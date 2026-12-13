@@ -360,9 +360,14 @@
 	}
 }
 
-/* on the desktop the bar is concentric with its capsule field (r 15 at an inset of 5) */
+/* Keep the field's focus ring and button highlights concentric with the floating bar. */
 html:not(.tn-phone) div.tn-find {
-	border-radius: 20px;
+	&,
+	.find-search,
+	.find-toggle,
+	.find-button {
+		border-radius: 999px;
+	}
 }
 
 /* ---------- FPS meter (stencil_devtools::fps, palette: Debug: Show FPS): a

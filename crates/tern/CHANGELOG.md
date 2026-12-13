@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- The focus ring in Find in scrollback now follows the curve of the floating bar
+
 ### Removed
 
 - Tern 0.9.8 and earlier can no longer reach a host by its endpoint id, only by its address
