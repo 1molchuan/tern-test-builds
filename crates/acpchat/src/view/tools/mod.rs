@@ -28,7 +28,7 @@ mod generic;
 mod search;
 mod shell;
 #[cfg(test)]
-mod testkit;
+pub(crate) mod testkit;
 mod todo;
 mod web;
 

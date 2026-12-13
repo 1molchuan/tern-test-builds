@@ -2283,6 +2283,39 @@
 	.sf-ov-card {
 		width: min(640px, 100%);
 	}
+	/* ACP: the form scrolls as a whole; the optional Other is its question's last row. */
+	.sf-ov-body {
+		scroll-padding: 12px 0;
+	}
+	.sf-col[data-role='omp.ask.form'] {
+		flex: none;
+		gap: 8px;
+		> [data-role='omp.ask.field'] {
+			margin-top: 12px;
+		}
+		> [data-role='omp.ask.other'] {
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 8px;
+			> .sf-input {
+				flex: 1 1 200px;
+			}
+			> :is([data-role='omp.ask.note'], [data-role='omp.ask.error']) {
+				order: 1;
+				flex: 1 0 100%;
+			}
+		}
+		/* Keep the recommendation beside a long label, not on a line of its own. */
+		.sf-list[data-role='omp.ask.options'] .sf-item-label {
+			flex: 1 1 0;
+			font-weight: 400;
+		}
+	}
+	.sf-ov-foot > .sf-row[data-role='omp.actions'] {
+		padding: 0;
+		gap: 8px;
+	}
 }
 /* the question and its preview are text to read and copy, in the composer's place (whose pane
    selects nothing by default) or a sheet */
@@ -2599,8 +2632,6 @@
 	}
 	.sf-input,
 	.sf-editor {
-		/* the caret and an empty line take --sf-lh: the text's line below, not the terminal's */
-		--sf-lh: 20px;
 		padding: 0 12px;
 		border-radius: var(--ctl-r);
 		background: var(--fld-bg);
@@ -2617,15 +2648,12 @@
 		min-height: 72px;
 		padding: 8px 12px;
 	}
-	.sf-ed-prompt {
-		display: none;
-	}
-	.sf-ed-text,
-	.sf-ed-ph {
+	/* A form in the composer's place still uses the form's line, including its line cap. */
+	.sf-ed-scroll {
 		font: 14px/20px var(--sans);
 	}
-	.sf-ed-ph {
-		color: var(--t4);
+	.sf-ed-prompt {
+		display: none;
 	}
 }
 .sf-list[data-role='omp.ask.options'] {

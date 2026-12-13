@@ -2,7 +2,8 @@
    chrome (status, seg, toast) and overlays. Variables from surface.css:
    --sf-fs/--sf-lh/--sf-cw, --tc (tone rgb). */
 
-/* ---------- editor / input: a quiet field, mono text */
+/* ---------- editor / input: a quiet field. Size in lines of the field's own face (1lh):
+   a sheet or composer can set its typography independently of the terminal grid. */
 .sf-editor,
 .sf-input {
 	position: relative;
@@ -30,7 +31,7 @@
 }
 .sf-input {
 	align-items: center;
-	height: calc(var(--sf-lh) + 8px);
+	height: calc(1lh + 8px);
 	padding: 0 8px;
 }
 :is(.sf-editor, .sf-input).focused {
@@ -49,7 +50,7 @@
 }
 /* `maxLines` (`--sf-ed-lines`, kinds/editor.rs): the text scrolls past that many lines */
 .sf-editor.capped .sf-ed-scroll {
-	max-height: calc(var(--sf-ed-lines) * var(--sf-lh));
+	max-height: calc(var(--sf-ed-lines) * 1lh);
 	overflow-y: auto;
 	scrollbar-width: thin;
 	scrollbar-color: rgb(from var(--t1) r g b / 40%) transparent;
@@ -76,7 +77,7 @@
 	position: relative;
 	/* the caret paints under the characters, over the field */
 	isolation: isolate;
-	min-height: var(--sf-lh);
+	min-height: 1lh;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	user-select: text;
@@ -120,7 +121,7 @@
 .sf-ed-eol {
 	display: inline-block;
 	width: 0;
-	height: var(--sf-lh);
+	height: 1lh;
 	vertical-align: top;
 }
 .sf-ed-prompt {
@@ -161,7 +162,7 @@
 	top: 0;
 	z-index: -1;
 	width: 2px;
-	height: var(--sf-lh);
+	height: 1lh;
 	pointer-events: none;
 	border-radius: 1px;
 	background: var(--tv-cur, var(--accent));

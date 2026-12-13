@@ -491,13 +491,15 @@ html.tn-phone {
 			color: #fff;
 		}
 	}
-	/* an approval: the command or diff scrolls in a shorter box, and the answers sit in the foot
-	   at finger size, clear of the medium detent's round corners */
+	/* An approval's command or diff scrolls in a shorter box. */
 	.sf-overlay.ph[data-role='omp.overlay.permission'] {
 		.sf-ov-body > .sf-col > .sf-code > .sf-code-body,
 		.sf-ov-body > .sf-col > .sf-diff {
 			max-height: min(calc(8 * var(--sf-lh) + 8px), 30vh);
 		}
+	}
+	/* Answer actions at finger size, clear of the medium detent's round corners. */
+	.sf-overlay.ph:is([data-role='omp.overlay.permission'], [data-role='omp.overlay.ask']) {
 		.sf-ov-foot {
 			padding: 10px 16px 14px;
 		}

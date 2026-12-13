@@ -670,11 +670,22 @@ impl Ask {
 			if field.companion.is_none()
 				&& field.typed()
 				&& let Some(question) = field.name.strip_suffix(OTHER_SUFFIX)
-				&& fields.iter().any(|f| f.name == question && !f.typed())
+				&& let Some(parent) = fields.iter().find(|f| f.name == question && !f.typed())
 			{
+				// omp repeats the question in its generated hint. Keep any
+				// instructions the agent supplied instead.
+				let repeated = field
+					.note
+					.as_deref()
+					.and_then(|note| note.strip_prefix("Optional free-form answer to: "))
+					== Some(parent.label.as_str());
 				let question = question.to_owned();
-				fields[i].companion = Some(question);
-				fields[i].other = true;
+				let field = &mut fields[i];
+				field.companion = Some(question);
+				field.other = true;
+				if repeated {
+					field.note = None;
+				}
 			}
 		}
 		let (notes, mut fields): (Vec<Field>, Vec<Field>) =
@@ -817,21 +828,28 @@ impl Ask {
 			.find_map(|seg| seg.strip_prefix('f').and_then(|n| n.parse().ok()))
 	}
 
-	/// The node of field `i`; `problem` shows under it.
-	fn field_node(id: &str, i: usize, field: &Field, problem: Option<String>) -> Node<Msg> {
+	/// The node of field `i`; a companion answer stays with its question.
+	fn field_node(&self, id: &str, i: usize, field: &Field) -> Node<Msg> {
 		let key = format!("f{i}");
-		let mut head = vec![ui::span(field.label.as_str()).style("strong")];
+		let (role, label) = if field.other {
+			("omp.ask.other", "omp.ask.label")
+		} else {
+			("omp.ask.field", "omp.ask.heading")
+		};
+		let mut head = vec![ui::span(field.label.as_str())];
 		if field.required {
 			head.push(ui::span(" *").style("dim"));
 		}
 		let mut col = ui::col()
-			.gap("xs")
+			.role(role)
+			.gap("sm")
 			.key(key.as_str())
-			.child(ui::text(head).key("label").wrap("word"));
+			.child(ui::text(head).key("label").role(label).wrap("word"));
 		if let Some(note) = &field.note {
 			col = col.child(
 				ui::text(ui::span(note.as_str()).style("muted"))
 					.key("note")
+					.role("omp.ask.note")
 					.wrap("word"),
 			);
 		}
@@ -839,6 +857,7 @@ impl Ask {
 			let input = ui::input()
 				.key("input")
 				.role("omp.ask.input")
+				.variant(ui::InputVariant::Field)
 				.text(field.shown())
 				.cursor(field.text.cursor)
 				.placeholder(field.placeholder())
@@ -853,7 +872,11 @@ impl Ask {
 				.into_iter()
 				.enumerate()
 				.map(|(r, (label, detail))| {
-					let mut choice = Choice::new(r.to_string(), label);
+					let recommended = label
+						.strip_prefix("(Recommended) ")
+						.filter(|text| !text.trim().is_empty());
+					let mut choice = Choice::new(r.to_string(), recommended.unwrap_or(&label));
+					choice.recommended = recommended.is_some();
 					choice.detail = detail.map(str::to_owned);
 					if many {
 						choice.role = "omp.ask.check";
@@ -864,16 +887,19 @@ impl Ask {
 					choice
 				})
 				.collect();
-			col.child(option_list(
-				KEY,
-				"options",
-				&format!("{id}.body.{key}.options"),
-				&choices,
-				field.selected,
-			))
+			let selected = if i == self.at { self.focus(id) } else { None };
+			col.child(option_list(KEY, &choices, selected))
 		};
-		if let Some(problem) = problem {
-			col = col.child(ui::text(problem).key("error").tone("error").wrap("word"));
+		if (self.submitted || field.touched)
+			&& let Some(problem) = field.problem()
+		{
+			col = col.child(
+				ui::text(problem)
+					.key("error")
+					.role("omp.ask.error")
+					.tone("error")
+					.wrap("word"),
+			);
 		}
 		col.into()
 	}
@@ -896,26 +922,34 @@ impl Overlay for Ask {
 	}
 
 	fn focus(&self, id: &str) -> Option<String> {
-		self
-			.fields
-			.get(self.at)
-			.filter(|f| f.typed())
-			.map(|_| format!("{id}.body.f{}.input", self.at))
+		let field = self.fields.get(self.at)?;
+		let at = self.at;
+		if field.typed() {
+			Some(format!("{id}.body.f{at}.input"))
+		} else {
+			// Focus reveals this row even when the whole form, not the list,
+			// scrolls.
+			(field.selected < field.count())
+				.then(|| format!("{id}.body.f{at}.options.{}", field.selected))
+		}
 	}
 
 	fn node(&self, id: &str) -> Node<Msg> {
 		let body = ui::col()
-			.gap("md")
+			.role("omp.ask.form")
 			.key("body")
 			.child(
 				ui::md(self.message.as_str())
 					.key("question")
 					.role("omp.ask.question"),
 			)
-			.children(self.fields.iter().enumerate().map(|(i, f)| {
-				let problem = (self.submitted || f.touched).then(|| f.problem()).flatten();
-				Self::field_node(id, i, f, problem)
-			}));
+			.children(
+				self
+					.fields
+					.iter()
+					.enumerate()
+					.map(|(i, f)| self.field_node(id, i, f)),
+			);
 		let hint = if self.fields.len() > 1 {
 			stencil_i18n::tr!("overlays_ask.enter_tab_next_field").into_owned()
 		} else {
@@ -931,7 +965,8 @@ impl Overlay for Ask {
 			.modal(true)
 			.key(KEY)
 			.role("omp.overlay.ask")
-			.child(body.child(actions_row(KEY, &[
+			.child(body)
+			.foot(actions_row(KEY, &[
 				Button {
 					act:     decline,
 					label:   &decline_label,
@@ -953,7 +988,7 @@ impl Overlay for Ask {
 					hint:    &hint,
 					primary: true,
 				},
-			])))
+			]))
 			.into()
 	}
 
@@ -1065,6 +1100,7 @@ mod tests {
 	use serde_json::json;
 
 	use super::*;
+	use crate::view::tools::testkit::all;
 
 	/// The sheet for a form request with `schema`.
 	fn form(schema: Value) -> Ask {
@@ -1339,6 +1375,43 @@ mod tests {
 			cursor::Answer { question_id: "q2".into(), option_ids: vec!["a".into(), "b".into()] },
 		]);
 		assert_eq!(result, expected.to_result());
+	}
+
+	#[test]
+	fn moving_between_questions_moves_only_the_highlight() {
+		fn highlighted(ask: &Ask) -> Vec<String> {
+			all(&ask.node("layer.ask"), "list")
+				.into_iter()
+				.filter_map(|node| node.props().get("selected")?.as_str().map(str::to_owned))
+				.collect()
+		}
+
+		let mut ask = omp_ask(Some(json!({"type": "boolean"})));
+		ask.key_press(&Key::named("2"));
+		assert_eq!(highlighted(&ask), ["layer.ask.body.f0.options.1"]);
+		ask.key_press(&Key::named("tab"));
+		assert!(highlighted(&ask).is_empty(), "Other has the keys");
+		ask.key_press(&Key::named("tab"));
+		assert_eq!(highlighted(&ask), ["layer.ask.body.f2.options.0"]);
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db":"pg","more":true}));
+	}
+
+	#[test]
+	fn a_recommendation_does_not_change_the_enum_value_sent_back() {
+		let mut ask = form(json!({
+			"type": "object",
+			"properties": {"db": {"type": "string", "enum": ["(Recommended) SQLite", "Postgres"]}},
+		}));
+		let sheet = ask.node("layer.ask");
+		let option = all(&sheet, "item")
+			.into_iter()
+			.find(|node| node.props().contains_key("value"))
+			.expect("recommended choice");
+		assert_eq!(option.props()["label"][0]["t"], "SQLite");
+		assert_eq!(
+			accepted(ask.key_press(&Key::named("enter"))),
+			json!({"db": "(Recommended) SQLite"})
+		);
 	}
 
 	#[test]

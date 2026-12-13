@@ -186,8 +186,8 @@ pub trait Overlay {
 		true
 	}
 
-	/// The field holding Tern's caret while this overlay is on top, given
-	/// the overlay's node id (`layer.<key>`); `None` for none.
+	/// The field or row holding the keys, given the overlay's node id
+	/// (`layer.<key>`).
 	fn focus(&self, _id: &str) -> Option<String> {
 		None
 	}
@@ -301,8 +301,8 @@ impl Stack {
 			.collect()
 	}
 
-	/// The field that holds the caret: the top overlay's, none under a
-	/// modal one without a field, else `input` (the composer).
+	/// Focus follows the top overlay, falling back to the composer only outside
+	/// a modal.
 	pub fn focus(&self, input: &str) -> Option<String> {
 		match self.list.last() {
 			None => Some(input.to_owned()),
@@ -394,23 +394,16 @@ impl Choice {
 	}
 }
 
-/// An ask sheet's options (`list role="omp.ask.options"`), the row
-/// `selected` highlighted; `id` is the list's node id.
-pub fn option_list(
-	key: &str,
-	list_key: &str,
-	id: &str,
-	choices: &[Choice],
-	selected: usize,
-) -> Node<Msg> {
+/// An ask sheet's choices. Only the list holding the keys highlights a row.
+pub fn option_list(key: &str, choices: &[Choice], selected: Option<String>) -> Node<Msg> {
 	let (select, activate) = (key.to_owned(), key.to_owned());
 	let mut list = ui::list()
-		.key(list_key)
+		.key("options")
 		.role("omp.ask.options")
 		.on_select(move |item| msg(&select, Action::Select(item.to_owned())))
 		.on_activate(move |item| msg(&activate, Action::Activate(item.to_owned())));
-	if let Some(choice) = choices.get(selected) {
-		list = list.selected(format!("{id}.{}", choice.id));
+	if let Some(row) = selected {
+		list = list.selected(row);
 	}
 	list
 		.children(choices.iter().map(|c| {

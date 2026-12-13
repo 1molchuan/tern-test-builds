@@ -4954,6 +4954,47 @@ fn a_pasted_texts_preview_keeps_its_lines_when_the_first_overflows() {
 }
 
 #[test]
+fn field_carets_fit_their_text_even_when_the_grid_is_taller_or_shorter() {
+	let mut pane = Pane::new();
+	pane
+		.app
+		.ui
+		.add_sheet("fields.css", ".sf-input, .sf-editor { font: 14px/22px sans-serif }");
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "answer", "k": "input", "p": {"placeholder": "Type here", "cursor": 0}},
+			{"id": "draft", "k": "editor", "p": {"text": "first\nsecond\n", "cursor": 13, "maxLines": 2}},
+		]}],
+		["focus", "answer"],
+	]));
+	for grid in [14.0, 32.0] {
+		pane.cell = Size::new(8.0, grid);
+		for text in ["", "filled"] {
+			pane.frame(json!([["set", "answer", {"text": text, "cursor": text.len()}]]));
+			pane.sync();
+			let ui = &pane.app.ui;
+			let field = ui.rect_now(pane.el("answer").unwrap());
+			let caret = ui.rect_now(classed_under(&pane, "answer", "sf-caret"));
+			let line = ui.rect_now(classed_under(&pane, "answer", "sf-ed-text"));
+			assert!((caret.center().y - field.center().y).abs() < 0.6, "{caret:?} in {field:?}");
+			assert!((caret.h - line.h).abs() < 0.6, "{caret:?} on {line:?}");
+		}
+		let ui = &pane.app.ui;
+		let scroller = ui.rect_now(classed_under(&pane, "draft", "sf-ed-scroll"));
+		let caret = ui.rect_now(classed_under(&pane, "draft", "sf-caret"));
+		let flow = classed_under(&pane, "draft", "sf-ed-text");
+		let start = ui.children(flow)[0];
+		let first = ui.caret_rect(TextPos::new(start, 0)).expect("first line");
+		assert!((scroller.h - 2.0 * first.h).abs() < 0.6, "two visible lines: {scroller:?}");
+		assert!((caret.h - first.h).abs() < 0.6, "same height on the trailing blank line");
+		assert!(
+			(caret.y + caret.h - scroller.y - scroller.h).abs() < 0.6,
+			"{caret:?} in {scroller:?}"
+		);
+	}
+}
+
+#[test]
 fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
 	// ⇧⏎ at the end of a draft: the program's text ends in "\n".
 	let mut pane = Pane::new();
@@ -6006,6 +6047,20 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 	assert_eq!(classed(&pane, "ed", "md-hide"), "# ****");
 	assert_eq!(classed(&pane, "ed", "md-b"), "hi");
 	assert_eq!(classed(&pane, "ed", "md-h1"), "# Plan");
+	// A heading raises the line height, without stretching the beam or pinning
+	// it to the top.
+	pane.frame(json!([["set", "ed", {"cursor": 4}]]));
+	pane.sync();
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("composer");
+	let heading = host.lines[0].rect;
+	assert!(
+		(host.caret.center().y - heading.center().y).abs() < 0.6,
+		"{:?} on {heading:?}",
+		host.caret
+	);
 	// The program moves the caret into the emphasis: its syntax shows.
 	pane.frame(json!([["set", "ed", {"cursor": 17}]]));
 	pane.sync();

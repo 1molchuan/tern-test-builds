@@ -443,13 +443,8 @@ impl Overlay for Auth {
 					choice
 				})
 				.collect();
-			body = body.child(option_list(
-				KEY,
-				"options",
-				&format!("{id}.body.options"),
-				&choices,
-				self.selected,
-			));
+			let selected = format!("{id}.body.options.{}", self.selected);
+			body = body.child(option_list(KEY, &choices, Some(selected)));
 		}
 		if self.waiting {
 			body = body.child(

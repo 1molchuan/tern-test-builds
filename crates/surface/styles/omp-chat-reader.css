@@ -2067,9 +2067,17 @@
 }
 /* ask: the composer's glass holding the question (omp-panels.css); the chosen radio or check in
    ink, as the primary is solid; rows rounded to the glass */
-.sf-chat-reader .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card {
-	width: min(var(--rd-composer), 100%);
-	border-radius: 22px;
+.sf-chat-reader .sf-overlay[data-role='omp.overlay.ask'] {
+	.sf-ov-card {
+		width: min(var(--rd-composer), 100%);
+		border-radius: 22px;
+	}
+	&:not(.ph) .sf-list[data-role='omp.ask.options'] {
+		--ask-row-y: 6px;
+		.sf-item {
+			min-height: 32px;
+		}
+	}
 }
 .sf-chat-reader.sf-dock .sf-col[data-role='omp.editor.ask'] {
 	--ask-t: 16px;

@@ -3595,8 +3595,11 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 		Vec2::new(layout.border.left, layout.border.top),
 		Vec2::new(layout.padding.left, layout.padding.top),
 	);
+	// A heading or inline formula can make this line taller than the field's
+	// own line. Center the beam in it, in layout space even mid-transform.
 	let p = caret_place(ui, flow, caret)
-		.and_then(|r| ui.to_local(flow, r.x, r.y))
+		.and_then(|r| ui.to_local(flow, r.x, r.center().y))
+		.map(|p| p - Vec2::new(0.0, ui.box_size(caret).h * 0.5))
 		.or_else(|| lead_end(ui, flow, ed.lead?))
 		.unwrap_or(border + padding);
 	let at = p - border;
@@ -3625,37 +3628,26 @@ fn caret_place<A: 'static>(ui: &Ui<A>, flow: NodeId, caret: NodeId) -> Option<gf
 		})
 		.find_map(|a| match a {
 			Anchor::Text(node, ..) => ui.caret_rect(TextPos::new(node, 0)),
-			Anchor::Math(el) => math_caret_rect(ui, el, caret, false),
+			Anchor::Math(el) => math_caret_rect(ui, el, false),
 		})
 		.or_else(|| {
 			anchors(ui, &kids[..at], true).find_map(|a| match a {
 				Anchor::Text(node, len, _) => ui.caret_rect(TextPos::new(node, len)),
-				Anchor::Math(el) => math_caret_rect(ui, el, caret, true),
+				Anchor::Math(el) => math_caret_rect(ui, el, true),
 			})
 		})
 }
 
 /// Caret rect at the left (`!after`) or right (`after`) edge of rendered
 /// formula `el`'s `<svg>`.
-fn math_caret_rect<A: 'static>(
-	ui: &Ui<A>,
-	el: NodeId,
-	caret: NodeId,
-	after: bool,
-) -> Option<gfx::Rect> {
+fn math_caret_rect<A: 'static>(ui: &Ui<A>, el: NodeId, after: bool) -> Option<gfx::Rect> {
 	let target = ui.children(el).first().copied().unwrap_or(el);
 	let r = ui.rect_now(target);
 	if r.w <= 0.0 && r.h <= 0.0 {
 		return None;
 	}
-	let caret_h = ui.box_size(caret).h;
 	let x = if after { r.x + r.w } else { r.x };
-	let y = if caret_h > 0.0 {
-		r.y + (r.h - caret_h) * 0.5
-	} else {
-		r.y
-	};
-	Some(gfx::Rect::new(x, y, 0.0, if caret_h > 0.0 { caret_h } else { r.h }))
+	Some(gfx::Rect::new(x, r.y, 0.0, r.h))
 }
 
 /// One laid-out item inside `flow` that can anchor the caret.
