@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 - Closing the open tab passes its highlight on to the tab you land on: its title fades toward that tab and + slides in behind, instead of the tab being cut off at once
 - AI usage widgets name monthly limits 30d, like the 5h and 7d ones, instead of Monthly
 - In Settings, the highlight in the list of pages glides to the page you pick instead of jumping there
+- The Notification Center stacks what's working into one card until you click it open, and its rows no longer repeat "Working…" under the Working heading
 
 #### omp & agent chats
 

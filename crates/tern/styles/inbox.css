@@ -232,6 +232,15 @@ html.lay-dock .tn-ib {
 		text-shadow: var(--plat-halo);
 		text-box: trim-both cap alphabetic;
 	}
+	/* Show less, after the note while the working rows show unfolded
+	   (inbox.rs); it fades in a beat after the rows set off */
+	.tn-ib-less {
+		margin-left: 0;
+		animation: tnIbHead 0.24s var(--out) 0.12s backwards;
+		&[hidden] {
+			display: none;
+		}
+	}
 }
 /* the pills and round buttons standing on the stage, each its own small
    platter: Show less, clear the history, clear a group, Notification
@@ -296,12 +305,19 @@ html.lay-dock .tn-ib {
 	display: none;
 }
 
-/* ---------- Working: one small platter per pane, a progress bar under its
-   step */
+/* ---------- Working: one small platter per pane, a progress bar under what
+   it says it does; two or more fold into a stack (below) until unfolded */
 .tn-ib-work {
+	position: relative;
+	isolation: isolate;
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
+	perspective: 900px;
+	/* a row's face comes back as it unfolds */
+	> .tn-ib-wr > * {
+		transition: opacity 220ms var(--ease);
+	}
 }
 .tn-ib-wr {
 	position: relative;
@@ -314,12 +330,18 @@ html.lay-dock .tn-ib {
 	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--plat-shadow);
 	color: var(--plat-ink);
-	/* a press tints at once (a row is wider than anything that dips) and
-	   lets go slowly, as the selection does */
-	transition: background-image 0.3s var(--out);
+	/* it stands, leans and travels on its bottom edge, as a card does */
+	transform-origin: 50% 100%;
+	/* its depth cross-fades; a press tints at once (a row is wider than
+	   anything that dips) and lets go slowly, as the selection does */
+	transition:
+		opacity 220ms var(--ease),
+		background-image 0.3s var(--out);
 	&:active {
 		background-image: linear-gradient(var(--plat-fill), var(--plat-fill));
-		transition: background-image 0s;
+		transition:
+			opacity 220ms var(--ease),
+			background-image 0s;
 	}
 	@media (prefers-contrast: more) {
 		background-color: var(--pop-face);
@@ -334,7 +356,7 @@ html.lay-dock .tn-ib {
 	flex: none;
 	width: 22px;
 	height: 22px;
-	> .tn-dk {
+	.tn-dk {
 		--dk: 26px;
 		position: absolute;
 		left: -2px;
@@ -356,16 +378,20 @@ html.lay-dock .tn-ib {
 	font-size: 13px;
 }
 /* one line each, cut at the sides only: the descenders hang under the
-   line */
+   line. The name takes the line unless a step stands beside it. */
 .tn-ib-wn {
-	flex: none;
-	max-width: 45%;
+	flex: 0 1 auto;
+	min-width: 0;
 	overflow-x: clip;
 	overflow-y: visible;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-weight: 600;
 	color: var(--plat-ink);
+}
+.tn-ib-wl:has(> .tn-ib-ws) > .tn-ib-wn {
+	flex: none;
+	max-width: 45%;
 }
 .tn-ib-ws {
 	flex: 1;
@@ -378,6 +404,7 @@ html.lay-dock .tn-ib {
 }
 .tn-ib-wp {
 	flex: none;
+	margin-left: auto;
 	font-size: 11px;
 	color: var(--plat-ink-2);
 	font-variant-numeric: tabular-nums;
@@ -769,12 +796,8 @@ html.lay-dock .tn-ib {
 	}
 }
 
-/* ---------- history stacks, as the needs-you stacks (needs.css, the same
-   numbers): folded, the cards behind the front one take its box and show as
-   its edges, the same platter each level 8px lower, 5% narrower, dimmer and
-   a hair tilted back, their faces out; past two edges they wait unseen
-   under the second. Unfolded, a header (title, Show less, ×) over every
-   card. inbox.rs carries the cards between the two. */
+/* ---------- history stacks, folded as the working rows (below): unfolded, a
+   header (title, Show less, ×) over every card */
 .tn-ib-grp {
 	position: relative;
 	/* one row centered on the title's capitals. Unfolding, its parts fade
@@ -812,11 +835,18 @@ html.lay-dock .tn-ib {
 	.tn-ib-card > :not(.tn-ib-x) {
 		transition: opacity 220ms var(--ease);
 	}
-	&.folded .tn-ib-cards {
-		gap: 0;
-		padding-bottom: calc(var(--edges, 0) * 8px);
-	}
-	&.folded .tn-ib-card {
+}
+/* ---------- a folded stack (a history group's cards, the working rows), as
+   the needs-you stacks (needs.css, the same numbers): the rows behind the
+   front one take its box and show as its edges, the same platter each level
+   8px lower, 5% narrower, dimmer and a hair tilted back, their faces out;
+   past two edges they wait unseen under the second. inbox.rs carries the
+   rows between folded and unfolded. */
+.tn-ib-grp.folded .tn-ib-cards,
+.tn-ib-work.folded {
+	gap: 0;
+	padding-bottom: calc(var(--edges, 0) * 8px);
+	> * {
 		z-index: 3;
 		&.e1,
 		&.e2,

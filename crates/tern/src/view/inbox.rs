@@ -21,8 +21,10 @@
 //!   surface mounts them into [`needs_host`] ([`super::needs`]).
 //! - **Working**, like Live Activities: one compact row per pane whose program
 //!   works (it says so, or reports progress, or works on Carly's prompt): its
-//!   app icon, tab, current step and a progress bar (indeterminate without a
-//!   percentage). Enter or a click goes there.
+//!   app icon, tab, what it says it is doing (if anything) and a progress bar
+//!   (indeterminate without a percentage). Enter or a click goes there. Two
+//!   or more fold into one stack, as the history's do, until a click (or
+//!   Space, →) unfolds them; the section's Show less folds them back.
 //! - **Notification Center**, with × to clear it: a tab that rang the bell
 //!   [`crate::inbox::CHATTY`] times gets a card asking to Keep it or Mute this
 //!   tab; then the history: the inbox entries that are not needs-you items
@@ -41,14 +43,14 @@
 //! them ([`super::needs::key`]) until they leave it above or below; elsewhere
 //! ↑↓ (j/k, ⌃P/⌃N) move the selection
 //! across rows and sections, a folded stack being one stop, Home/End; Space
-//! or → unfolds a stack, Space or ← on an unfolded group's card folds it;
+//! or → unfolds a stack, Space or ← on an unfolded stack's row folds it;
 //! Enter picks (goes to the pane, or Keep on a chatty tab); ⌫ dismisses the
-//! selected card (or a folded stack's every card), ⌘⌫ its whole group; Esc
-//! folds an unfolded group, then closes. Nothing is modal: the terminals keep
-//! running underneath and the column follows the log while open. Every row is
-//! a stable element keyed by what it shows (cards by pane and kind of entry,
-//! groups by tab), so a change moves and fills rows instead of rebuilding
-//! them.
+//! selected card (or a folded history stack's every card), ⌘⌫ its whole
+//! group; Esc folds an unfolded stack, then closes. Nothing is modal: the
+//! terminals keep running underneath and the column follows the log while
+//! open. Every row is a stable element keyed by what it shows (cards by pane
+//! and kind of entry, groups by tab), so a change moves and fills rows
+//! instead of rebuilding them.
 //!
 //! On the desktop a banner announces only completed work
 //! ([`super::banners`]); the badge counts an entry once its banner has
@@ -272,6 +274,15 @@ impl Owner {
 	}
 }
 
+/// What folds into one stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Pile {
+	/// The Working section's rows.
+	Working,
+	/// A history group.
+	Group(Owner),
+}
+
 /// A history card's key: its pane and the kind of its entry (a repeat takes
 /// the entry's place and keeps the card).
 type CardKey = (u64, Kind);
@@ -330,7 +341,9 @@ struct Chat {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct View {
 	/// Working panes, in tab order.
-	working: Vec<Work>,
+	working:      Vec<Work>,
+	/// The working rows unfolded.
+	working_open: bool,
 	/// Chatty tabs.
 	chatty:  Vec<Chat>,
 	/// The history, newest group first.
@@ -338,6 +351,11 @@ struct View {
 }
 
 impl View {
+	/// Whether the working rows show as one folded stack.
+	const fn working_folded(&self) -> bool {
+		self.working.len() > 1 && !self.working_open
+	}
+
 	/// The group card `key` is in.
 	fn group_of(&self, key: CardKey) -> Option<&Group> {
 		self
@@ -354,25 +372,27 @@ impl View {
 	/// Source identities in layout order. A group boundary matters even
 	/// when unfolded: a parked pane can return to a different tab.
 	fn shape(&self) -> impl Iterator<Item = (Stop, bool)> + '_ {
-		self
-			.working
-			.iter()
-			.map(|w| (Stop::Working(w.pane), false))
+		std::iter::once((Stop::Stack(Pile::Working), self.working_folded()))
+			.chain(self.working.iter().map(|w| (Stop::Working(w.pane), false)))
 			.chain(self.chatty.iter().map(|c| (Stop::Chatty(c.tab), false)))
 			.chain(self.groups.iter().flat_map(|g| {
-				std::iter::once((Stop::Stack(g.owner), g.folded()))
+				std::iter::once((Stop::Stack(Pile::Group(g.owner)), g.folded()))
 					.chain(g.cards.iter().map(|c| (Stop::Card(c.key()), false)))
 			}))
 	}
 
-	/// Its keyboard stops in order: working rows, chatty prompts, then each
-	/// group's folded stack or its cards.
+	/// Its keyboard stops in order: the working stack folded or its rows,
+	/// chatty prompts, then each group's folded stack or its cards.
 	fn stops(&self) -> Vec<Stop> {
-		let mut stops: Vec<Stop> = self.working.iter().map(|w| Stop::Working(w.pane)).collect();
+		let mut stops: Vec<Stop> = if self.working_folded() {
+			vec![Stop::Stack(Pile::Working)]
+		} else {
+			self.working.iter().map(|w| Stop::Working(w.pane)).collect()
+		};
 		stops.extend(self.chatty.iter().map(|c| Stop::Chatty(c.tab)));
 		for g in &self.groups {
 			if g.folded() {
-				stops.push(Stop::Stack(g.owner));
+				stops.push(Stop::Stack(Pile::Group(g.owner)));
 			} else {
 				stops.extend(g.cards.iter().map(|c| Stop::Card(c.key())));
 			}
@@ -390,8 +410,8 @@ enum Stop {
 	Working(u64),
 	/// A chatty tab's prompt.
 	Chatty(u64),
-	/// A folded history stack.
-	Stack(Owner),
+	/// A folded stack.
+	Stack(Pile),
 	/// A history card (alone, or in an unfolded group).
 	Card(CardKey),
 }
@@ -422,8 +442,8 @@ pub struct Inbox {
 	keyed:    bool,
 	/// The keyboard stops in order.
 	stops:    Vec<Stop>,
-	/// The unfolded history groups.
-	unfolded: HashSet<Owner>,
+	/// The unfolded stacks.
+	unfolded: HashSet<Pile>,
 	/// The pane in sight and, until it has stayed [`READ_MS`], the timer
 	/// that marks it read ([`sync_sight`]).
 	sight:    Option<(u64, Option<TimerId>)>,
@@ -469,7 +489,7 @@ enum InboxAction {
 	Hover(Stop),
 	Pick(Stop),
 	Dismiss(Stop),
-	Fold(Owner),
+	Fold(Pile),
 	Keep(u64),
 	Mute(u64),
 	Clear,
@@ -497,7 +517,7 @@ fn dispatch(app: &mut Tern, root: NodeId, action: InboxAction) {
 		InboxAction::Hover(stop) => hover(app, stop),
 		InboxAction::Pick(stop) => pick(app, stop),
 		InboxAction::Dismiss(stop) => dismiss(app, stop),
-		InboxAction::Fold(owner) => fold(app, owner, false),
+		InboxAction::Fold(pile) => fold(app, pile, false),
 		InboxAction::Keep(tab) => keep(app, tab),
 		InboxAction::Mute(tab) => mute(app, tab),
 		InboxAction::Clear => clear_history(app),
@@ -558,7 +578,11 @@ fn stop_node(app: &Tern, stop: Stop) -> Option<NodeId> {
 				.copied()
 				.find(|&n| ui.state::<Stop>(n) == Some(&stop))
 		},
-		Stop::Stack(_) => {
+		Stop::Stack(Pile::Working) => {
+			let work = child(ui, section(app, "working"), "tn-ib-work");
+			ui.children(work).first().copied()
+		},
+		Stop::Stack(Pile::Group(_)) => {
 			let groups = child(ui, section(app, "history"), "tn-ib-hist");
 			let group = ui
 				.children(groups)
@@ -944,6 +968,8 @@ fn mount(app: &mut Tern, root: NodeId) {
 			<div class="tn-ib-sh">
 				<span class="tn-ib-st">{tr!("phone.inbox.working")}</span>
 				<span class="tn-ib-sn">{tr!("phone.inbox.live")}</span>
+				<button class="tn-ib-less" tabindex="-1" hidden
+					on:click={InboxAction::Fold(Pile::Working)}>{tr!("phone.inbox.show_less")}</button>
 			</div>
 			<div class="tn-ib-work"/>
 		</div>
@@ -1263,9 +1289,14 @@ fn ring(app: &mut Tern, shown: bool) {
 	}
 }
 
-/// What the column shows of session `s`, `unfolded` naming the open groups.
-fn view(s: &Session, unfolded: &HashSet<Owner>) -> View {
-	View { working: working(s), chatty: chatty(s), groups: history(s, unfolded) }
+/// What the column shows of session `s`, `unfolded` naming the open stacks.
+fn view(s: &Session, unfolded: &HashSet<Pile>) -> View {
+	View {
+		working:      working(s),
+		working_open: unfolded.contains(&Pile::Working),
+		chatty:       chatty(s),
+		groups:       history(s, unfolded),
+	}
 }
 
 /// The panes whose program works, in tab order: it says it works, reports
@@ -1320,7 +1351,7 @@ fn chatty(s: &Session) -> Vec<Chat> {
 /// The history: inbox entries that are no needs-you items (finishes,
 /// bells), grouped per tab (a parked pane alone), the group with the newest
 /// entry first, newest first within each.
-fn history(s: &Session, unfolded: &HashSet<Owner>) -> Vec<Group> {
+fn history(s: &Session, unfolded: &HashSet<Pile>) -> Vec<Group> {
 	let mut groups: Vec<Group> = Vec::new();
 	for e in s.inbox.entries().iter().filter(|e| !needs_you(e.alert)) {
 		let tab = s.pane_tab(e.pane);
@@ -1341,7 +1372,7 @@ fn history(s: &Session, unfolded: &HashSet<Owner>) -> Vec<Group> {
 				owner,
 				title: tab.map_or_else(|| row.label.clone(), |t| s.tab_title(t)),
 				session,
-				open: unfolded.contains(&owner),
+				open: unfolded.contains(&Pile::Group(owner)),
 				cards: vec![row],
 			});
 		}
@@ -1352,7 +1383,12 @@ fn history(s: &Session, unfolded: &HashSet<Owner>) -> Vec<Group> {
 /// Scratch references from a single patch. The document owns the keyed
 /// rows; only keyboard stops and running travels cross render boundaries.
 type Rows = HashMap<Stop, NodeId>;
-type Stacks = HashMap<Owner, (bool, usize)>;
+/// How each stack showed before a change: folded, and how many rows.
+type Stacks = HashMap<Pile, (bool, usize)>;
+/// How a row travels into place ([`settle`]): the row, whether it is a card
+/// (it grows or shrinks), its depth under a folded stack's front, its delay
+/// (ms) and how it comes in when new.
+type Travel = (NodeId, bool, usize, f64, Arrival);
 
 fn before_change(
 	app: &mut Tern,
@@ -1366,15 +1402,16 @@ fn before_change(
 		return None;
 	}
 	let ui = &app.ui;
-	let old = ui
-		.children(working)
-		.iter()
-		.chain(ui.children(chats))
-		.chain(ui.children(history).iter().flat_map(|group| {
-			let host = child(ui, *group, "tn-ib-cards");
-			std::iter::once(group).chain(ui.children(host))
-		}))
-		.filter_map(|&node| ui.state::<Stop>(node).map(|&stop| (stop, node)));
+	let old = std::iter::once((Stop::Stack(Pile::Working), working)).chain(
+		ui.children(working)
+			.iter()
+			.chain(ui.children(chats))
+			.chain(ui.children(history).iter().flat_map(|group| {
+				let host = child(ui, *group, "tn-ib-cards");
+				std::iter::once(group).chain(ui.children(host))
+			}))
+			.filter_map(|&node| ui.state::<Stop>(node).map(|&stop| (stop, node))),
+	);
 	if old
 		.clone()
 		.map(|(key, n)| (key, ui.has_class(n, "folded")))
@@ -1392,13 +1429,17 @@ fn before_change(
 	let mut leaving = Vec::new();
 	let mut whole = false;
 	for (key, root) in old {
+		if key == Stop::Stack(Pile::Working) {
+			was.insert(Pile::Working, (ui.has_class(root, "folded"), ui.children(root).len()));
+			continue;
+		}
 		nodes.push(root);
-		if let Stop::Stack(owner) = key {
+		if let Stop::Stack(pile @ Pile::Group(_)) = key {
 			let head = child(ui, root, "tn-ib-gh");
 			let cards = ui.children(child(ui, root, "tn-ib-cards"));
 			let folded = ui.has_class(root, "folded");
 			nodes.push(head);
-			was.insert(owner, (folded, cards.len()));
+			was.insert(pile, (folded, cards.len()));
 			// A group that loses its last pane to a different tab must
 			// let the shared key scope reparent that card before pruning.
 			whole = !keep.contains(&key)
@@ -1582,49 +1623,26 @@ fn depart(app: &mut Tern, leavers: Vec<Leaver>, swept: bool) {
 /// Carry retained rows from their previous geometry. Unfold front to
 /// back and fold back to front, bumping a stack as an entry joins it.
 fn settle(app: &mut Tern, before: &Places, was: &Stacks, view: &View, nodes: &Rows) {
-	let mut steps: Vec<(NodeId, bool, usize, f64, Arrival)> = Vec::new();
+	let mut steps: Vec<Travel> = Vec::new();
 	let mut bumps = Vec::new();
 	{
+		let ui = &app.ui;
 		for sec in [section(app, "working"), section(app, "history")] {
-			steps.push((child(&app.ui, sec, "tn-ib-sh"), false, 0, 0.0, Arrival::None));
+			steps.push((child(ui, sec, "tn-ib-sh"), false, 0, 0.0, Arrival::None));
 		}
-		for source in view
-			.working
-			.iter()
-			.map(|w| Stop::Working(w.pane))
-			.chain(view.chatty.iter().map(|c| Stop::Chatty(c.tab)))
-		{
-			steps.push((nodes[&source], false, 0, 0.0, Arrival::Slide));
+		// An empty section's stack is a new one.
+		let old = was.get(&Pile::Working).copied().filter(|&(_, n)| n > 0);
+		let rows = view.working.iter().map(|w| nodes[&Stop::Working(w.pane)]);
+		travel(ui, &mut steps, &mut bumps, rows, view.working_folded(), old, "tn-ib-wic");
+		for c in &view.chatty {
+			steps.push((nodes[&Stop::Chatty(c.tab)], false, 0, 0.0, Arrival::Slide));
 		}
 		for g in &view.groups {
-			let group = nodes[&Stop::Stack(g.owner)];
-			steps.push((child(&app.ui, group, "tn-ib-gh"), false, 0, 0.0, Arrival::None));
-			let folded = g.folded();
-			let old = was.get(&g.owner);
-			let turned = old.is_some_and(|&(was_folded, _)| was_folded != folded);
-			let last = (g.cards.len() - 1).min(STAGGER_MAX);
-			for (i, c) in g.cards.iter().enumerate() {
-				let card = nodes[&Stop::Card(c.key())];
-				let depth = if folded { i.min(EDGES) } else { 0 };
-				let step = i.min(STAGGER_MAX);
-				let delay = match (turned && i > 0, folded) {
-					(false, _) => 0.0,
-					(true, false) => step as f64 * STAGGER_MS,
-					(true, true) => (last - step) as f64 * STAGGER_MS,
-				};
-				let arrival = match depth {
-					_ if i > EDGES && folded => Arrival::None,
-					0 => Arrival::Slide,
-					// A stack that is new comes in whole.
-					_ if old.is_none() => Arrival::Slide,
-					_ => Arrival::Tuck,
-				};
-				steps.push((card, true, depth, delay, arrival));
-				if i == 0 && folded && old.is_some_and(|&(_, count)| count < g.cards.len()) {
-					let icon = child(&app.ui, card, "tn-ib-icw");
-					bumps.push(child(&app.ui, icon, "tn-ib-cnt"));
-				}
-			}
+			let group = nodes[&Stop::Stack(Pile::Group(g.owner))];
+			steps.push((child(ui, group, "tn-ib-gh"), false, 0, 0.0, Arrival::None));
+			let cards = g.cards.iter().map(|c| nodes[&Stop::Card(c.key())]);
+			let old = was.get(&Pile::Group(g.owner)).copied();
+			travel(ui, &mut steps, &mut bumps, cards, g.folded(), old, "tn-ib-icw");
 		}
 	}
 	for (node, card, depth, delay, arrival) in steps {
@@ -1642,6 +1660,44 @@ fn settle(app: &mut Tern, before: &Places, was: &Stacks, view: &View, nodes: &Ro
 		}));
 		app.ui
 			.animate(count, keys, timing(BUMP_MS, TimingFunction::Linear, Fill::None));
+	}
+}
+
+/// Plans how a stack's `rows` (front first) travel onto `steps`, as it
+/// shows now (`folded`) from how it showed before (`old`, [`Stacks`];
+/// `None`: it is new). The front's count, in its `icon` slot, swells onto
+/// `bumps` when a row joined the folded stack.
+fn travel(
+	ui: &Document,
+	steps: &mut Vec<Travel>,
+	bumps: &mut Vec<NodeId>,
+	rows: impl ExactSizeIterator<Item = NodeId>,
+	folded: bool,
+	old: Option<(bool, usize)>,
+	icon: &str,
+) {
+	let n = rows.len();
+	let turned = old.is_some_and(|(was_folded, _)| was_folded != folded);
+	let last = n.saturating_sub(1).min(STAGGER_MAX);
+	for (i, row) in rows.enumerate() {
+		let depth = if folded { i.min(EDGES) } else { 0 };
+		let step = i.min(STAGGER_MAX);
+		let delay = match (turned && i > 0, folded) {
+			(false, _) => 0.0,
+			(true, false) => step as f64 * STAGGER_MS,
+			(true, true) => (last - step) as f64 * STAGGER_MS,
+		};
+		let arrival = match depth {
+			_ if i > EDGES && folded => Arrival::None,
+			0 => Arrival::Slide,
+			// A stack that is new comes in whole.
+			_ if old.is_none() => Arrival::Slide,
+			_ => Arrival::Tuck,
+		};
+		steps.push((row, true, depth, delay, arrival));
+		if i == 0 && folded && old.is_some_and(|(_, count)| count < n) {
+			bumps.push(child(ui, child(ui, row, icon), "tn-ib-cnt"));
+		}
 	}
 }
 
@@ -1701,6 +1757,7 @@ fn patch_rows(
 	chats: NodeId,
 	history: NodeId,
 ) -> Rows {
+	let less = child(&app.ui, child(&app.ui, section(app, "working"), "tn-ib-sh"), "tn-ib-less");
 	let ui = &mut app.ui;
 	let mut roots = Rows::default();
 	ui!(patch ui, working =>
@@ -1708,14 +1765,21 @@ fn patch_rows(
 			for w in &view.working, key = w.pane {
 				<div ref={roots.entry(Stop::Working(w.pane)).or_default()}
 					class="tn-ib-wr" role="option" aria-selected="false"
-					id={format!("tn-ib-w-{}", w.pane)}
-					on:pointermove={InboxAction::Hover(Stop::Working(w.pane))}
-					on:click={InboxAction::Pick(Stop::Working(w.pane))}/>
+					id={format!("tn-ib-w-{}", w.pane)}/>
 			}
 		</div>
 	);
-	for w in &view.working {
-		work_row(ui, roots[&Stop::Working(w.pane)], w);
+	let folded = view.working_folded();
+	ui.toggle_class(working, "folded", folded);
+	let edges = if folded {
+		(view.working.len() - 1).min(EDGES)
+	} else {
+		0
+	};
+	ui.style(working).var("--edges", edges);
+	ui.set_attr(less, "hidden", !(view.working_open && view.working.len() > 1));
+	for (i, w) in view.working.iter().enumerate() {
+		work_row(ui, roots[&Stop::Working(w.pane)], view, i);
 	}
 	ui!(patch ui, chats =>
 		<div>
@@ -1733,17 +1797,17 @@ fn patch_rows(
 	ui!(patch ui, history =>
 		<div>
 			for group in &view.groups, key = group.owner {
-				<div ref={roots.entry(Stop::Stack(group.owner)).or_default()}
+				<div ref={roots.entry(Stop::Stack(Pile::Group(group.owner))).or_default()}
 					class="tn-ib-grp" role="group" aria-label={&group.title}
 					class:folded={group.folded()}>
 					<div class="tn-ib-gh" hidden>
 						<span class="tn-ib-gt">{&group.title}</span>
 						<span class="tn-ib-gs">{&group.session}</span>
 						<button class="tn-ib-less" tabindex="-1"
-							on:click={InboxAction::Fold(group.owner)}>{tr!("phone.inbox.show_less")}</button>
+							on:click={InboxAction::Fold(Pile::Group(group.owner))}>{tr!("phone.inbox.show_less")}</button>
 						<button class="tn-ib-gx" tabindex="-1" aria-label={tr!("phone.inbox.clear_group")}
 							title={tr!("phone.inbox.clear_group")}
-							on:click={InboxAction::Dismiss(Stop::Stack(group.owner))}><i:x/></button>
+							on:click={InboxAction::Dismiss(Stop::Stack(Pile::Group(group.owner)))}><i:x/></button>
 					</div>
 					<div class="tn-ib-cards">
 						for row in &group.cards, key = row.key() {
@@ -1756,7 +1820,7 @@ fn patch_rows(
 		</div>
 	);
 	for group in &view.groups {
-		let root = roots[&Stop::Stack(group.owner)];
+		let root = roots[&Stop::Stack(Pile::Group(group.owner))];
 		let open = group.open && group.cards.len() > 1;
 		if ui.has_class(root, "open") != open {
 			ui.toggle_class(root, "open", open);
@@ -1787,24 +1851,48 @@ fn patch_rows(
 	roots
 }
 
-fn work_row(ui: &mut Document, root: NodeId, work: &Work) {
-	let label = work.face.beside(work.label.clone());
-	let step = if work.step.is_empty() {
-		tr!("phone.inbox.working_now")
+/// Patches working row `i` of `view` into `root`: folded, the front row
+/// wears the stack's count and the rows behind it show as its edges.
+fn work_row(ui: &mut Document, root: NodeId, view: &View, i: usize) {
+	let work = &view.working[i];
+	let folded = view.working_folded();
+	let count = folded && i == 0;
+	let edge = folded && i > 0;
+	let expanded =
+		(i == 0 && view.working.len() > 1).then_some(if folded { "false" } else { "true" });
+	let stop = if folded {
+		Stop::Stack(Pile::Working)
 	} else {
-		std::borrow::Cow::Borrowed(work.step.as_str())
+		Stop::Working(work.pane)
+	};
+	let label = work.face.beside(work.label.clone());
+	let step = (!work.step.is_empty()).then_some(work.step.as_str());
+	let description = if count {
+		tr!("phone.inbox.working_stack", count = view.working.len())
+	} else if let Some(step) = step {
+		format!("{label} · {step}")
+	} else {
+		label.clone()
 	};
 	let mut fill = NodeId::default();
 	ui!(patch ui, root =>
-		<div class:ind={work.progress.is_none()} aria-label={format!("{label} · {step}")}>
-			<span class="tn-ib-wic" aria-hidden="true" memo={work.face}>
-				{|doc, parent| super::deck::mount(doc, parent,
-					&super::deck::Deck { cards: vec![work.face], ..Default::default() }, None)}
+		<div class:ind={work.progress.is_none()}
+			class:e1={edge && i == 1} class:e2={edge && i == 2} class:far={edge && i > EDGES}
+			aria-hidden={edge} aria-expanded={expanded} aria-label={description}
+			on:pointermove={InboxAction::Hover(stop)} on:click={InboxAction::Pick(stop)}>
+			<span class="tn-ib-wic" aria-hidden="true">
+				<span class="tn-ib-wdk" memo={work.face}>
+					{|doc, parent| super::deck::mount(doc, parent,
+						&super::deck::Deck { cards: vec![work.face], ..Default::default() }, None)}
+				</span>
+				<span class="tn-ib-cnt" hidden={!count}>{count.then(|| view.working.len().to_string())}</span>
 			</span>
 			<div class="tn-ib-wtx">
 				<div class="tn-ib-wl">
 					<span class="tn-ib-wn">{label}</span>
-					<span class="tn-ib-ws">{step}</span>
+					if let Some(step) = step {
+						<span class="tn-ib-ws">{step}</span>
+					}
 					<span class="tn-ib-wp">{work.progress.map(|p| format!("{p}%"))}</span>
 				</div>
 				<div class="tn-ib-bar" aria-hidden="true"><span ref={&mut fill} class="tn-ib-fill"/></div>
@@ -1855,7 +1943,7 @@ fn history_row(ui: &mut Document, root: NodeId, s: &Session, group: &Group, i: u
 	};
 	let key = row.key();
 	let stop = if folded {
-		Stop::Stack(group.owner)
+		Stop::Stack(Pile::Group(group.owner))
 	} else {
 		Stop::Card(key)
 	};
@@ -1947,15 +2035,19 @@ fn sync_stops(app: &mut Tern, view: &View) {
 			return Some(sel);
 		}
 		match sel {
-			Stop::Stack(owner) => view
+			Stop::Stack(Pile::Working) => view.working.first().map(|w| Stop::Working(w.pane)),
+			Stop::Stack(Pile::Group(owner)) => view
 				.group(owner)
 				.and_then(|g| g.cards.first())
 				.map(|c| Stop::Card(c.key())),
+			Stop::Working(pane) => (view.working_folded()
+				&& view.working.iter().any(|w| w.pane == pane))
+			.then_some(Stop::Stack(Pile::Working)),
 			Stop::Card(key) => view
 				.group_of(key)
 				.filter(|g| g.folded())
-				.map(|g| Stop::Stack(g.owner)),
-			Stop::Needs | Stop::Working(_) | Stop::Chatty(_) => None,
+				.map(|g| Stop::Stack(Pile::Group(g.owner))),
+			Stop::Needs | Stop::Chatty(_) => None,
 		}
 	});
 	let needy = app.inbox.needy;
@@ -1996,7 +2088,7 @@ fn select(app: &mut Tern) {
 	if let Some(i) = at {
 		app.inbox.at = i;
 	}
-	let can_fold_escape = app.inbox.sel.and_then(|sel| open_group(app, sel)).is_some();
+	let can_fold_escape = app.inbox.sel.and_then(|sel| open_stack(app, sel)).is_some();
 	let old = marked_node(app);
 	app.ui.set_state(list, InboxKeyState {
 		in_needs: app.inbox.sel == Some(Stop::Needs),
@@ -2140,30 +2232,39 @@ fn to_stop(app: &mut Tern, i: usize) {
 	select(app);
 }
 
-/// Unfolds (`open`) or folds the group of `owner`, the selection following
-/// it (to its front card, or to the stack).
-fn fold(app: &mut Tern, owner: Owner, open: bool) {
+/// Unfolds (`open`) or folds `pile`, the selection following it (to its
+/// front row once unfolded, [`sync_stops`], or to the stack).
+fn fold(app: &mut Tern, pile: Pile, open: bool) {
 	if open {
-		app.inbox.unfolded.insert(owner);
-		app.inbox.sel = entries(&app.session, owner)
-			.next()
-			.map(|entry| Stop::Card((entry.pane, Kind::of(entry.alert))));
+		app.inbox.unfolded.insert(pile);
 	} else {
-		app.inbox.unfolded.remove(&owner);
-		app.inbox.sel = Some(Stop::Stack(owner));
+		app.inbox.unfolded.remove(&pile);
 	}
+	app.inbox.sel = Some(Stop::Stack(pile));
 	app.render();
 	focus_list(app);
 }
 
-/// The group of the card `stop` is, while unfolded.
-fn open_group(app: &Tern, stop: Stop) -> Option<Owner> {
-	let Stop::Card(key) = stop else {
-		return None;
-	};
-	let owner = Owner::of(&app.session, key.0);
-	(app.inbox.unfolded.contains(&owner) && entries(&app.session, owner).nth(1).is_some())
-		.then_some(owner)
+/// The stack row `stop` is in, while it shows unfolded.
+fn open_stack(app: &Tern, stop: Stop) -> Option<Pile> {
+	match stop {
+		// Working rows are stops of their own only unfolded: two of them
+		// make an unfolded stack.
+		Stop::Working(_) => app
+			.inbox
+			.stops
+			.iter()
+			.filter(|s| matches!(s, Stop::Working(_)))
+			.nth(1)
+			.map(|_| Pile::Working),
+		Stop::Card(key) => {
+			let owner = Owner::of(&app.session, key.0);
+			let pile = Pile::Group(owner);
+			(app.inbox.unfolded.contains(&pile) && entries(&app.session, owner).nth(1).is_some())
+				.then_some(pile)
+		},
+		Stop::Needs | Stop::Chatty(_) | Stop::Stack(_) => None,
+	}
 }
 
 /// Resolve commands against the live log: a repeat has the same card key
@@ -2192,21 +2293,21 @@ fn pick(app: &mut Tern, stop: Stop) {
 		Stop::Needs => {},
 		Stop::Working(pane) => peek(app, pane),
 		Stop::Chatty(tab) => keep(app, tab),
-		Stop::Stack(owner) => fold(app, owner, true),
+		Stop::Stack(pile) => fold(app, pile, true),
 		Stop::Card((pane, _)) => jump(app, pane),
 	}
 }
 
-/// Dismisses `stop` (⌫, its ×): a card's entry, a folded stack's every
-/// entry; a chatty prompt is kept.
+/// Dismisses `stop` (⌫, its ×): a card's entry, a folded history stack's
+/// every entry; a chatty prompt is kept.
 fn dismiss(app: &mut Tern, stop: Stop) {
 	match stop {
-		Stop::Needs | Stop::Working(_) => return,
+		Stop::Needs | Stop::Working(_) | Stop::Stack(Pile::Working) => return,
 		Stop::Chatty(tab) => {
 			keep(app, tab);
 			return;
 		},
-		Stop::Stack(owner) => {
+		Stop::Stack(Pile::Group(owner)) => {
 			dismiss_group(app, owner);
 			return;
 		},
@@ -2231,7 +2332,7 @@ fn sweep(app: &mut Tern) {
 fn dismiss_group(app: &mut Tern, owner: Owner) {
 	let seqs: Vec<_> = entries(&app.session, owner).map(|e| e.seq).collect();
 	app.session.take_entries(&seqs);
-	app.inbox.unfolded.remove(&owner);
+	app.inbox.unfolded.remove(&Pile::Group(owner));
 	sweep(app);
 }
 
@@ -2307,8 +2408,8 @@ pub fn go(app: &mut Tern) -> bool {
 pub fn selected(app: &Tern) -> Option<u64> {
 	match app.inbox.sel.filter(|_| app.inbox.open)? {
 		Stop::Card(key) => sequence(&app.session, key),
-		Stop::Stack(owner) => entries(&app.session, owner).next().map(|e| e.seq),
-		Stop::Needs | Stop::Working(_) | Stop::Chatty(_) => None,
+		Stop::Stack(Pile::Group(owner)) => entries(&app.session, owner).next().map(|e| e.seq),
+		Stop::Needs | Stop::Working(_) | Stop::Chatty(_) | Stop::Stack(Pile::Working) => None,
 	}
 }
 
@@ -2342,7 +2443,7 @@ pub fn peek_next_waiting(app: &mut Tern) {
 /// The column's keys, while its list has focus (a button in it takes its
 /// own): ↑↓ (j/k, ⌃P/⌃N), Home/End select; Space and →/← unfold and fold;
 /// ↵ picks; ⌫ dismisses, ⌘⌫ the selection's whole group; Esc folds an
-/// unfolded group before it closes the column.
+/// unfolded stack before it closes the column.
 fn keydown(app: &mut Tern, key: Key, m: Modifiers) {
 	if app.inbox.sel == Some(Stop::Needs) && !m.alt && !m.secondary {
 		let list = list_node(app);
@@ -2372,10 +2473,12 @@ fn keydown(app: &mut Tern, key: Key, m: Modifiers) {
 				return;
 			};
 			match (sel, key) {
-				(Stop::Stack(owner), Key::Space | Key::Right) => fold(app, owner, true),
-				(Stop::Card(_), Key::Space | Key::Left) => match open_group(app, sel) {
-					Some(owner) => fold(app, owner, false),
-					None => return,
+				(Stop::Stack(pile), Key::Space | Key::Right) => fold(app, pile, true),
+				(Stop::Card(_) | Stop::Working(_), Key::Space | Key::Left) => {
+					match open_stack(app, sel) {
+						Some(pile) => fold(app, pile, false),
+						None => return,
+					}
 				},
 				_ => return,
 			}
@@ -2385,10 +2488,10 @@ fn keydown(app: &mut Tern, key: Key, m: Modifiers) {
 			None => return,
 		},
 		Key::Backspace if m.primary => match sel {
-			Some(Stop::Stack(owner)) => dismiss_group(app, owner),
-			Some(stop @ Stop::Card(_)) => match open_group(app, stop) {
-				Some(owner) => dismiss_group(app, owner),
-				None => dismiss(app, stop),
+			Some(Stop::Stack(Pile::Group(owner))) => dismiss_group(app, owner),
+			Some(stop @ Stop::Card(_)) => match open_stack(app, stop) {
+				Some(Pile::Group(owner)) => dismiss_group(app, owner),
+				_ => dismiss(app, stop),
 			},
 			_ => return,
 		},
@@ -2396,10 +2499,10 @@ fn keydown(app: &mut Tern, key: Key, m: Modifiers) {
 			Some(sel) => dismiss(app, sel),
 			None => return,
 		},
-		// Esc steps back one level: an unfolded group folds; else the
+		// Esc steps back one level: an unfolded stack folds; else the
 		// column's layer closes it.
-		Key::Escape => match sel.and_then(|sel| open_group(app, sel)) {
-			Some(owner) => fold(app, owner, false),
+		Key::Escape => match sel.and_then(|sel| open_stack(app, sel)) {
+			Some(pile) => fold(app, pile, false),
 			None => return,
 		},
 		_ => return,
@@ -2557,8 +2660,11 @@ fn stop_state(stop: Stop) -> serde_json::Value {
 		Stop::Needs => serde_json::json!("needs"),
 		Stop::Working(pane) => serde_json::json!({ "working": pane }),
 		Stop::Chatty(tab) => serde_json::json!({ "chatty": tab }),
-		Stop::Stack(Owner::Tab(tab)) => serde_json::json!({ "stack": tab }),
-		Stop::Stack(Owner::Parked(pane)) => serde_json::json!({ "stack_parked": pane }),
+		Stop::Stack(Pile::Working) => serde_json::json!("working_stack"),
+		Stop::Stack(Pile::Group(Owner::Tab(tab))) => serde_json::json!({ "stack": tab }),
+		Stop::Stack(Pile::Group(Owner::Parked(pane))) => {
+			serde_json::json!({ "stack_parked": pane })
+		},
 		Stop::Card((pane, kind)) => serde_json::json!({ "card": pane, "kind": format!("{kind:?}") }),
 	}
 }
@@ -2601,6 +2707,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		let v = view(s, &app.inbox.unfolded);
 		serde_json::json!({
 			"needs": app.inbox.needy,
+			"working_folded": v.working_folded(),
 			"working": v.working.iter().map(|w| serde_json::json!({
 				"pane": w.pane,
 				"label": w.label,
@@ -2707,10 +2814,10 @@ mod tests {
 			(first, Kind::Bell)
 		]]);
 		let view = View { groups, ..View::default() };
-		let stack = Stop::Stack(view.groups[1].owner);
+		let stack = Stop::Stack(Pile::Group(view.groups[1].owner));
 		assert_eq!(view.stops(), [Stop::Card((second, Kind::Finished)), stack]);
 
-		open.insert(view.groups[1].owner);
+		open.insert(Pile::Group(view.groups[1].owner));
 		let view = View { groups: history(&app.session, &open), ..View::default() };
 		assert_eq!(view.stops(), [
 			Stop::Card((second, Kind::Finished)),

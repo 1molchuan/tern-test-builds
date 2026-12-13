@@ -4290,8 +4290,8 @@ en = "Working"
 [phone.inbox.live]
 en = "live"
 
-[phone.inbox.working_now]
-en = "Working…"
+[phone.inbox.working_stack]
+en = "{count, plural, one {# pane working} other {# panes working}}"
 
 [phone.inbox.clear_notifications]
 en = "Clear notifications"

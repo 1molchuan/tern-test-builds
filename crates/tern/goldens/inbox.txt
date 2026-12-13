@@ -1,5 +1,5 @@
 # The Notification Center: a glass column at the window's right edge over the
-# stage. Working shows an agent at 45% and one with no percentage; the history
+# stage. Working stacks an agent at 45% on one with no percentage; the history
 # groups finishes and bells per tab, newest group first: "notes" rang twice
 # (one card, ×2) and finished, folded into a stack with an edge behind it;
 # "web" and "api" finished once each. What waits on you or failed stays out of

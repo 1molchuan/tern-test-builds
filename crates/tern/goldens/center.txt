@@ -2,7 +2,7 @@
 # an omp edit waiting for permission (Approvals), Claude waiting on a
 # notification (Waiting) and a failed build (Failed), each a stack, the waits
 # aged past 2 min (error timers and eyebrows; the bell bumped once). Working:
-# an agent at 45% and one with no percentage. Notification Center: "ovfs"
+# an agent at 45% stacked on one with no percentage. Notification Center: "ovfs"
 # rang the bell ten times (Keep / Mute this tab), then the history, newest
 # group first: "spin" finished, and "prs" finished and rang, folded into a
 # stack with its count and an edge. The footer: Notification settings and ×.
