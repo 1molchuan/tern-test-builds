@@ -305,7 +305,7 @@ cp "${notices[@]}" "$work/assets/"
 mkdir -p "$work/gen"
 link=(--java "$work/gen" --custom-package so.stencil.platform)
 tools/android/file-media.sh "$work/gen"
-java_roots=(crates/platform/src/android/java crates/filetype/android "$work/gen")
+java_roots=(crates/platform/src/android/java "$work/gen")
 classpath=()
 if [[ -n $push_strings ]]; then
 	link+=("${push_packages[@]}")

@@ -14,9 +14,7 @@
 //! minimal line-level [`ChangeSet`] via [`super::diff::line_changes`], keeping
 //! cursors, selections, folds, scroll anchors and undo history intact.
 
-use std::ops::Range;
-#[cfg(native)]
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 use stencil_textbuf::{ChangeSet, Rope};
 use thiserror::Error;
@@ -73,10 +71,7 @@ pub enum FormatError {
 /// Canonical language identifier inferred from a file's path/extension.
 pub fn language_id_for_path(path: &str) -> Option<&'static str> {
 	use stencil_filetype::FileType as T;
-	// Format the syntax of the suffix, even for named files such as Cargo.toml.
-	let name = path.rsplit(['/', '\\']).next()?;
-	let (_, ext) = name.rsplit_once('.')?;
-	match T::from_extension(ext)? {
+	match T::from_path(Path::new(path))?.syntax() {
 		T::Rust => Some("rust"),
 		T::TypeScript | T::Tsx => Some("typescript"),
 		T::JavaScript | T::Jsx => Some("javascript"),
@@ -658,6 +653,9 @@ mod tests {
 		assert_eq!(language_id_for_path("/repo/script.py"), Some("python"));
 		assert_eq!(language_id_for_path("/repo/main.go"), Some("go"));
 		assert_eq!(language_id_for_path("/repo/Cargo.toml"), Some("toml"));
+		assert_eq!(language_id_for_path("/repo/.prettierrc"), Some("json"));
+		assert_eq!(language_id_for_path("/repo/bun.lock"), Some("json"));
+		assert_eq!(language_id_for_path("/repo/.zshrc"), Some("shell"));
 		assert_eq!(language_id_for_path("/repo/flake.nix"), Some("nix"));
 		assert_eq!(language_id_for_path("/repo/init.lua"), Some("lua"));
 		assert_eq!(language_id_for_path("/repo/main.zig"), Some("zig"));

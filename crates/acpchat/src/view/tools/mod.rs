@@ -625,7 +625,7 @@ fn line_href(href: String, line: Option<impl std::fmt::Display>) -> String {
 /// The highlight grammar used by tool previews for this file.
 pub fn lang_of(path: &Path) -> Option<&'static str> {
 	use FileType as F;
-	Some(match F::from_path(path)? {
+	Some(match F::from_path(path)?.syntax() {
 		F::C => "c",
 		F::Cpp => "cpp",
 		F::Css => "css",
@@ -633,15 +633,7 @@ pub fn lang_of(path: &Path) -> Option<&'static str> {
 		F::Html | F::Xhtml => "html",
 		F::Java => "java",
 		F::JavaScript => "javascript",
-		F::Json
-		| F::Jsonc
-		| F::Json5
-		| F::PackageJson
-		| F::NpmLock
-		| F::GeoJson
-		| F::WebManifest
-		| F::Har
-		| F::Ipynb => "json",
+		F::Json | F::Jsonc | F::Json5 => "json",
 		F::Jsx => "jsx",
 		F::Markdown | F::Mdx => "markdown",
 		F::Python => "python",
@@ -649,10 +641,10 @@ pub fn lang_of(path: &Path) -> Option<&'static str> {
 		F::Rust => "rust",
 		F::Shell | F::Bash | F::Zsh => "bash",
 		F::Swift => "swift",
-		F::Toml | F::CargoToml | F::CargoLock => "toml",
+		F::Toml => "toml",
 		F::TypeScript => "typescript",
 		F::Tsx => "tsx",
-		F::Yaml | F::Compose | F::GitHubWorkflow | F::PnpmLock => "yaml",
+		F::Yaml => "yaml",
 		_ => return None,
 	})
 }

@@ -2,7 +2,25 @@
 
 use crate::FileType as F;
 
-pub(super) fn sniff(bytes: &[u8]) -> Option<F> {
+impl F {
+	/// Whether this format is a CPU, heap, or trace performance profile.
+	pub const fn is_profile(self) -> bool {
+		matches!(
+			self,
+			Self::CpuProfile
+				| Self::FirefoxProfile
+				| Self::FoldedProfile
+				| Self::SpeedscopeProfile
+				| Self::TraceProfile
+				| Self::PerfText
+				| Self::Pprof
+				| Self::PerfProfile
+				| Self::PprofGz
+		)
+	}
+}
+
+pub fn sniff(bytes: &[u8]) -> Option<F> {
 	match bytes.first()? {
 		b'{' | b'[' => {},
 		_ => return None,

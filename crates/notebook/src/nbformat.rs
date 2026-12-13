@@ -15,8 +15,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
-use stencil_filetype::{mime, notebook};
+use stencil_filetype::mime;
 use web_time::{SystemTime, UNIX_EPOCH};
+
+use crate::media;
 
 /// A whole notebook.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,7 +300,7 @@ impl MimeBundle {
 
 	/// The first MIME type of `order` this bundle holds.
 	pub fn best(&self, order: &[&str]) -> Option<&str> {
-		notebook::preferred_key(self.0.keys().map(String::as_str), order)
+		media::preferred_key(self.0.keys().map(String::as_str), order)
 	}
 }
 
@@ -623,7 +625,7 @@ const V3_MULTILINE: &[&str] = &["text", "html", "svg", "latex", "javascript", "j
 
 /// Renames nbformat 3 short keys to MIME types (`to_mime_key`).
 fn v3_mime_keys(map: &mut Map<String, Value>) {
-	for (alias, mime) in notebook::V3_MIMES {
+	for (alias, mime) in media::V3_MIMES {
 		if let Some(value) = map.remove(*alias) {
 			map.insert((*mime).to_owned(), value);
 		}
@@ -990,7 +992,7 @@ fn write_bundle(out: &mut String, bundle: &MimeBundle, depth: usize) {
 	for (mime, value) in &bundle.0 {
 		object.key(mime);
 		match value {
-			Value::String(text) if notebook::splits_lines(mime) => {
+			Value::String(text) if media::splits_lines(mime) => {
 				write_lines(object.out, text, depth + 1)
 			},
 			value => write_value(object.out, value, depth + 1),

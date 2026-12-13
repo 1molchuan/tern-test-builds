@@ -46,17 +46,17 @@ pub const ASCIIDOC_CONVERTER: MarkupConverter = MarkupConverter {
 
 /// Recognizes `.adoc`, `.asciidoc`, and non-PGP `.asc` text files.
 fn matches_asciidoc(path: &Path, head: &[u8]) -> bool {
-	let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-		return false;
-	};
 	let window = &head[..head.len().min(crate::SNIFF_LEN)];
 	if window.contains(&0) {
 		return false;
 	}
-	if ext.eq_ignore_ascii_case("adoc") || ext.eq_ignore_ascii_case("asciidoc") {
+	if stencil_filetype::FileType::from_path(path) == Some(stencil_filetype::FileType::AsciiDoc) {
 		return true;
 	}
-	if ext.eq_ignore_ascii_case("asc") {
+	if path
+		.extension()
+		.is_some_and(|e| e.eq_ignore_ascii_case("asc"))
+	{
 		let trimmed = window
 			.strip_prefix(b"\xef\xbb\xbf")
 			.unwrap_or(window)

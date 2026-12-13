@@ -38,7 +38,7 @@ EOF
 mkdir "$work/classes"
 tools/android/file-media.sh "$work"
 javac --release 8 -classpath "$android_jar" -d "$work/classes" \
-	$(find crates/platform/src/android/java crates/filetype/android -name '*.java') \
+	$(find crates/platform/src/android/java -name '*.java') \
 	"$work/so/stencil/platform/FileMediaCatalog.java" \
 	"$work/so/stencil/platform/R.java" tools/android/tests/ImeReplayTest.java
 "$tools/d8" --min-api 28 --lib "$android_jar" --output "$work" \

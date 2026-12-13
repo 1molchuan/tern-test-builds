@@ -313,9 +313,7 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		&& app.session.settings.disasm.open_executables
 		&& head.is_some_and(|bytes| {
 			let owner = stencil_disasm::BackendId::database_owner(&path);
-			let compatible = owner.is_none()
-				|| ty == T::from_path(&path)
-				|| (owner == Some(stencil_disasm::BackendId::Binja) && ty == Some(T::Sqlite));
+			let compatible = owner.is_none() || ty == T::from_path(&path);
 			compatible && stencil_disasm::is_supported_binary(&path, bytes)
 		}) {
 		Body::Disasm(Box::new(DisasmBlock::new(path, None, &app.session.settings.disasm)))

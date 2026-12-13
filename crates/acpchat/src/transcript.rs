@@ -1822,10 +1822,7 @@ fn image_mime(path: &Path) -> Option<&'static str> {
 		return None;
 	}
 	let kind = FileType::from_path(path)?;
-	if matches!(kind, FileType::Svg | FileType::Svgz) {
-		return Some(FileType::Svg.mime());
-	}
-	Format::from_file_type(kind).map(|_| kind.mime())
+	stencil_image::is_picture_type(kind.unwrapped().unwrap_or(kind)).then_some(kind.mime())
 }
 
 /// Ends a running thought at `now`.

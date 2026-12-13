@@ -11,6 +11,7 @@
 
 use std::{fmt::Write as _, path::Path};
 
+use stencil_filetype::FileType;
 use stencil_hash::{HashMap, HashSet};
 
 /// Maximum DOT source size accepted (2 MiB).
@@ -38,20 +39,23 @@ pub enum DiagramKind {
 }
 
 impl DiagramKind {
-	/// Returns the diagram kind for an extension without a leading dot.
-	pub const fn from_extension(ext: &str) -> Option<Self> {
-		if ext.eq_ignore_ascii_case("mmd") || ext.eq_ignore_ascii_case("mermaid") {
-			Some(Self::Mermaid)
-		} else if ext.eq_ignore_ascii_case("dot") || ext.eq_ignore_ascii_case("gv") {
-			Some(Self::Dot)
-		} else {
-			None
+	/// Returns the diagram kind for a catalog [`FileType`].
+	pub const fn from_file_type(file_type: FileType) -> Option<Self> {
+		match file_type {
+			FileType::Mermaid => Some(Self::Mermaid),
+			FileType::Graphviz => Some(Self::Dot),
+			_ => None,
 		}
 	}
 
-	/// Returns the diagram kind suggested by `path`'s extension.
+	/// Returns the diagram kind for an extension without a leading dot.
+	pub fn from_extension(ext: &str) -> Option<Self> {
+		FileType::from_extension(ext).and_then(Self::from_file_type)
+	}
+
+	/// Returns the diagram kind suggested by `path`.
 	pub fn from_path(path: &Path) -> Option<Self> {
-		path.extension()?.to_str().and_then(Self::from_extension)
+		FileType::from_path(path).and_then(Self::from_file_type)
 	}
 }
 

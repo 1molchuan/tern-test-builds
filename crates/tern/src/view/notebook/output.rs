@@ -8,8 +8,8 @@
 //!
 //! - Streams (stderr tinted), errors (`ename: evalue` and the ANSI traceback)
 //!   and `text/plain`: ANSI-colored mono text, web addresses as links.
-//! - Rich data: the representation [`mime::choose`] picks. HTML as native DOM
-//!   ([`html`]), or in a web view ([`web`]) when it carries scripts and
+//! - Rich data: the representation [`MimeBundle::choose`] picks. HTML as native
+//!   DOM ([`html`]), or in a web view ([`web`]) when it carries scripts and
 //!   interactive HTML is on (`application/javascript` too); Markdown and LaTeX
 //!   through the kit's markdown view; raster images decoded and SVG commands
 //!   retained off the UI thread ([`Images`]), sized by the output's metadata
@@ -27,7 +27,6 @@
 mod html;
 pub(crate) mod images;
 mod json;
-mod mime;
 mod stream;
 pub(super) mod text;
 mod web;
@@ -41,12 +40,16 @@ use std::{
 
 use serde_json::{Map, Value};
 use stencil_encoding::base64::decode_forgiving;
-use stencil_filetype::{FileType, notebook::Kind};
+use stencil_filetype::FileType;
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_markdown_view::{Hold, MarkdownHandle, MarkdownView, Picture};
 use stencil_media::{Look, Svg, SvgFonts};
-use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
+use stencil_notebook::{
+	MimeBundle, Output, Stream, ansi,
+	media::{Destination, Kind},
+	outputs::Outputs,
+};
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_termview::TermHost as _;
 use stencil_tern_icons::Icon;
@@ -523,7 +526,7 @@ fn rich(
 		file: None,
 		url:  None,
 	};
-	let choice = mime::choose(data, cx.interactive_html);
+	let choice = data.choose(Destination::Display { interactive: cx.interactive_html });
 	let Some((mime, kind)) = choice.show else {
 		let note = if choice.widget {
 			tr!("blocks.notebook.widgets_need_ipython_s_widget_comms").into_owned()

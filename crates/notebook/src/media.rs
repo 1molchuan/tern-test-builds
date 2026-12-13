@@ -1,7 +1,9 @@
 //! MIME policy for Jupyter display bundles and nbformat. Bundle values and
 //! metadata stay with the caller; a selection always borrows its offered key.
 
-use crate::{FileType, mime};
+use stencil_filetype::{FileType, mime};
+
+use crate::MimeBundle;
 
 /// How a notebook representation is consumed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +203,30 @@ pub fn extracted<'a>(
 				})
 				.map(|key| (key, file))
 		})
+}
+
+impl MimeBundle {
+	/// Selects the best representation in this bundle for `destination`,
+	/// returning its original key.
+	pub fn choose(&self, destination: Destination) -> Choice<'_> {
+		choose(self.0.keys().map(String::as_str), destination)
+	}
+
+	/// The first attachment key in nbconvert's extraction order.
+	pub fn attachment_key(&self) -> Option<&str> {
+		attachment(self.0.keys().map(String::as_str))
+	}
+
+	/// The first offered image attachment key and its recognized [`FileType`],
+	/// if any.
+	pub fn image_attachment(&self) -> Option<(&str, Option<FileType>)> {
+		image_attachment(self.0.keys().map(String::as_str))
+	}
+
+	/// Formats extracted beside Markdown exports, in nbconvert's order.
+	pub fn extracted(&self) -> impl Iterator<Item = (&str, FileType)> {
+		extracted(self.0.keys().map(String::as_str))
+	}
 }
 
 /// Which raw cells an exported document includes.

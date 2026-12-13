@@ -673,7 +673,7 @@ impl Writer<'_, '_> {
 			ImageKind::Raster(raster) => {
 				let bytes = raster.bytes();
 				if !bytes.is_empty() {
-					let mime = FileType::from_signature(bytes)
+					let mime = FileType::sniff(bytes)
 						.filter(|kind| kind.class() == Class::Image)
 						.map_or(stencil_filetype::mime::APPLICATION_OCTET_STREAM, FileType::mime);
 					self.data_href(mime, bytes);

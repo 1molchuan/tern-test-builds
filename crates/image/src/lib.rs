@@ -229,6 +229,12 @@ impl PixelRect {
 	}
 }
 
+/// Whether `file_type` is an SVG drawing or a raster format supported by this
+/// build.
+pub const fn is_picture_type(file_type: FileType) -> bool {
+	matches!(file_type, FileType::Svg) || Format::from_file_type(file_type).is_some()
+}
+
 /// A picture identified by the raster decoders or an SVG root element.
 pub fn picture_type(bytes: &[u8]) -> Option<FileType> {
 	Format::sniff(bytes)

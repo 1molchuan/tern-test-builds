@@ -1637,9 +1637,7 @@ fn package_media_path(href: &str) -> Option<String> {
 /// Whether `path` has a raster/SVG image extension preferred over legacy
 /// metafiles (`.svm`, `.wmf`, `.emf`).
 fn is_preferred_image(path: &str) -> bool {
-	FileType::from_path(Path::new(path)).is_some_and(|kind| {
-		kind == FileType::Svg || stencil_image::Format::from_file_type(kind).is_some()
-	})
+	FileType::from_path(Path::new(path)).is_some_and(stencil_image::is_picture_type)
 }
 
 /// Replaces control characters with spaces.

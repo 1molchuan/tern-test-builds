@@ -247,6 +247,8 @@ file_types! {
 	Binary: Data, "Binary File", binary, ["bin"], [mime::APPLICATION_OCTET_STREAM], [];
 
 	Sqlite: Database, "SQLite Database", binary, ["db", "sqlite", "sqlite3", "db3", "s3db", "itdb"], ["application/vnd.sqlite3", "application/x-sqlite3"], [];
+	IdaDatabase: Database, "IDA Database", binary, ["i64", "idb"], [], [];
+	BinjaDatabase: Database, "Binary Ninja Database", binary, ["bndb"], [], [];
 
 	Sqbpro: Config, "SQLite Project", text, ["sqbpro"], ["application/x-sqbpro"], [];
 

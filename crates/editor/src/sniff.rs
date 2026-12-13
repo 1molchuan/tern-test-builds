@@ -181,34 +181,11 @@ fn probe_fixed_signature(_path: &Path, head: &[u8]) -> Option<Kind> {
 /// (`\x00\x01\x00\x00` / `true` with a valid table directory header, or
 /// `\x00\x01\x00\x00` under a font extension).
 fn probe_font(path: &Path, head: &[u8]) -> Option<Kind> {
-	if head.len() < 12 {
-		return None;
+	if FileType::sniff(head).is_some_and(|ty| ty.class() == stencil_filetype::Class::Font) {
+		return Some(Kind::Font);
 	}
-	match &head[..4] {
-		b"wOFF" | b"wOF2" => Some(Kind::Font),
-		b"ttcf" if matches!(&head[4..8], b"\x00\x01\x00\x00" | b"\x00\x02\x00\x00") => {
-			Some(Kind::Font)
-		},
-		b"OTTO" => {
-			let num_tables = u16::from_be_bytes([head[4], head[5]]);
-			let valid = (1..=512).contains(&num_tables) && {
-				let es = num_tables.ilog2() as u16;
-				let sr = (1u16 << es) * 16;
-				let rs = num_tables * 16 - sr;
-				u16::from_be_bytes([head[6], head[7]]) == sr
-					&& u16::from_be_bytes([head[8], head[9]]) == es
-					&& u16::from_be_bytes([head[10], head[11]]) == rs
-			};
-			valid.then_some(Kind::Font)
-		},
-		b"\x00\x01\x00\x00" => {
-			let is_font = crate::font_file::woff::is_valid_truetype_header(head)
-				|| Kind::guess(path) == Kind::Font;
-			is_font.then_some(Kind::Font)
-		},
-		b"true" if crate::font_file::woff::is_valid_truetype_header(head) => Some(Kind::Font),
-		_ => None,
-	}
+	(head.len() >= 12 && head.starts_with(b"\x00\x01\x00\x00") && Kind::guess(path) == Kind::Font)
+		.then_some(Kind::Font)
 }
 
 /// ISO BMFF `ftyp` boxes: non-Apple HEIF stills (`Kind::Unsupported`),
@@ -252,21 +229,24 @@ fn probe_gzip(path: &Path, head: &[u8]) -> Option<Kind> {
 /// SVGZ, or man-page formats (intentionally excludes generic ZIP and gzip so
 /// specific formats always take precedence).
 fn probe_archive_unambiguous(_path: &Path, head: &[u8]) -> Option<Kind> {
-	let is_archive = head.starts_with(b"7z\xbc\xaf\x27\x1c")
-		|| head.starts_with(b"Rar!\x1a\x07")
-		|| head.starts_with(b"\xfd7zXZ\x00")
-		|| head.starts_with(b"\x28\xb5\x2f\xfd")
-		|| head.starts_with(b"\xed\xab\xee\xdb")
-		|| head.starts_with(b"MSCF\0\0\0\0")
-		|| head.starts_with(b"!<arch>\n")
-		|| head.starts_with(b"xar!")
-		|| head.starts_with(b"BOMStore")
-		|| (head.len() >= 10
-			&& head.starts_with(b"BZh")
-			&& head[3].is_ascii_digit()
-			&& head[3] != b'0'
-			&& &head[4..10] == b"\x31\x41\x59\x26\x53\x59");
-	is_archive.then_some(Kind::Archive)
+	matches!(
+		FileType::sniff(head),
+		Some(
+			FileType::SevenZ
+				| FileType::Rar
+				| FileType::Xz
+				| FileType::Zstd
+				| FileType::Rpm
+				| FileType::Cab
+				| FileType::UnixAr
+				| FileType::Deb
+				| FileType::Xar
+				| FileType::Car
+				| FileType::Bzip2
+				| FileType::CompressZ
+		)
+	)
+	.then_some(Kind::Archive)
 }
 
 /// Machine-learning & scientific binary/tensor containers.
@@ -296,33 +276,10 @@ fn probe_torrent(path: &Path, head: &[u8]) -> Option<Kind> {
 
 /// Verifies content for paths whose extension guessed [`Kind::Archive`].
 fn archive_content(path: &Path, head: &[u8], binary: bool) -> bool {
-	if stencil_archive::Format::sniff(head).is_some() {
-		return true;
-	}
-	if head.starts_with(ZIP)
-		|| head.starts_with(b"PK\x05\x06")
-		|| head.starts_with(b"PK\x07\x08")
-		|| head.starts_with(GZIP)
-		|| head.starts_with(b"BZh")
-		|| head.starts_with(b"\xfd7zXZ\x00")
-		|| head.starts_with(b"\x28\xb5\x2f\xfd")
-		|| head.starts_with(b"7z\xbc\xaf\x27\x1c")
-		|| head.starts_with(b"Rar!\x1a\x07")
-		|| head.starts_with(b"MSCF")
-		|| head.starts_with(b"\xed\xab\xee\xdb")
-		|| head.starts_with(b"!<arch>\n")
-		|| head.starts_with(b"xar!")
-		|| head.starts_with(b"BOMStore")
-		|| head.starts_with(b"070701")
-		|| head.starts_with(b"070702")
-		|| head.starts_with(b"070707")
-		|| head.starts_with(b"\xc7\x71")
-		|| head.starts_with(b"\x71\xc7")
-		|| head.starts_with(b"\x60\xea")
-		|| head.starts_with(b"\x1f\x9d")
-		|| (head.len() >= 7 && (&head[2..5] == b"-lh" || &head[2..5] == b"-lz"))
-		|| (head.len() >= 262 && &head[257..262] == b"ustar")
-		|| (head.len() >= 16 && head.starts_with(b"\x04\x00\x00\x00"))
+	if stencil_archive::Format::sniff(head).is_some()
+		|| FileType::sniff(head)
+			.and_then(stencil_archive::Format::from_file_type)
+			.is_some()
 	{
 		return true;
 	}

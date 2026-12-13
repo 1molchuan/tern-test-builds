@@ -56,9 +56,11 @@ pub fn preferred<'a>(
 		})
 }
 
-/// The narrowest MIME pattern that advertises both share items. Unknown
-/// vendor types retain their family, and items of unrelated families accept
-/// any type. Parameters on otherwise equal types do not change the family.
+/// The narrowest MIME pattern that advertises both share items.
+///
+/// Unknown vendor types retain their family, and items of unrelated families
+/// accept any type. Parameters on otherwise equal types do not change the
+/// family.
 pub fn share_type<'a>(a: &'a str, b: &'a str) -> Cow<'a, str> {
 	if a == b {
 		return Cow::Borrowed(a);

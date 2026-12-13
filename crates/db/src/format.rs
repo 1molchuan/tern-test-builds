@@ -359,25 +359,6 @@ pub fn by_name(path: &Path) -> Option<&'static Format> {
 	for_type(FileType::from_path(path)?).filter(|f| !f.requires_content_check())
 }
 
-/// Whether `head` begins a classic PCAP (LE/BE, microsecond/nanosecond) or
-/// PCAPNG capture file.
-const fn is_pcap_head(head: &[u8]) -> bool {
-	if head.len() < 4 {
-		return false;
-	}
-	match [head[0], head[1], head[2], head[3]] {
-		[0xd4, 0xc3, 0xb2, 0xa1]
-		| [0xa1, 0xb2, 0xc3, 0xd4]
-		| [0x4d, 0x3c, 0xb2, 0xa1]
-		| [0xa1, 0xb2, 0x3c, 0x4d] => true,
-		[0x0a, 0x0d, 0x0d, 0x0a] if head.len() >= 12 => matches!(
-			[head[8], head[9], head[10], head[11]],
-			[0x4d, 0x3c, 0x2b, 0x1a] | [0x1a, 0x2b, 0x3c, 0x4d]
-		),
-		_ => false,
-	}
-}
-
 /// Checks whether a 128-byte OLE2 directory sector contains a stream named
 /// `"Workbook"` or `"Book"` (case-insensitive).
 fn ole2_dir_sector_has_workbook(sector: &[u8]) -> bool {
@@ -506,9 +487,7 @@ fn reader_for(
 	identify: impl FnOnce() -> Option<FileType>,
 	has_workbook: impl FnOnce() -> bool,
 ) -> Option<&'static Format> {
-	if is_pcap_head(head) {
-		Some(&PCAP)
-	} else if head.starts_with(OLE2_MAGIC) && has_workbook() {
+	if head.starts_with(OLE2_MAGIC) && has_workbook() {
 		Some(&XLS)
 	} else {
 		for_type(identify()?).filter(|f| f.matches_content(head))
@@ -544,9 +523,12 @@ pub fn is_text_table(path: &Path) -> bool {
 	FileType::from_path(path)
 		.filter(|ty| ty.is_text())
 		.and_then(for_type)
-		.is_some_and(|f| {
-			!f.requires_content_check()
-				|| read_head(path).is_some_and(|(head, n)| f.matches_content(&head[..n]))
+		.is_some_and(|f| match read_head(path) {
+			Some((head, n)) => {
+				let slice = &head[..n];
+				!stencil_filetype::sniff_binary(slice) && f.matches_content(slice)
+			},
+			None => !f.requires_content_check(),
 		})
 }
 

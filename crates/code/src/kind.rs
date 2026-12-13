@@ -208,27 +208,23 @@ impl From<FileType> for Kind {
 			F::CargoLock | F::NpmLock | F::PnpmLock | F::BunLock | F::YarnLock => Self::Lockfile,
 			F::GitIgnore | F::GitAttributes | F::DockerIgnore | F::Ignore => Self::Rules,
 			F::Justfile => Self::Tasks,
-			F::Json
-			| F::Jsonc
-			| F::Json5
-			| F::Jsonl
-			| F::GeoJson
-			| F::WebManifest
-			| F::Toml
-			| F::Yaml
-			| F::Compose
-			| F::Ini
-			| F::Npmrc
-			| F::Yarnrc
-			| F::EditorConfig
-			| F::GitModules
-			| F::GitConfig
-			| F::Properties
-			| F::Dotenv
-			| F::DesktopEntry
-			| F::SpeedscopeProfile
-			| F::TraceProfile => Self::Data,
 			F::Bson | F::MsgPack | F::Cbor => Self::BinaryData,
+			_ if matches!(file.class(), Class::Data | Class::Config)
+				&& matches!(
+					file.syntax(),
+					F::Json
+						| F::Jsonc
+						| F::Json5
+						| F::Jsonl
+						| F::Toml
+						| F::Yaml
+						| F::Ini
+						| F::Properties
+						| F::Dotenv
+				) =>
+			{
+				Self::Data
+			},
 			F::Markdown => Self::Markdown,
 			F::Svg => Self::Vector,
 			F::Svgz => Self::Image,

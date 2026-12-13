@@ -259,16 +259,8 @@ fn read(
 /// tells (OBJ has no signature, nor binary STL).
 fn format_of(name: &str, bytes: &[u8]) -> Option<Format> {
 	Format::sniff(bytes).or_else(|| {
-		let file = name
-			.rsplit(['/', '\\'])
-			.next()
-			.unwrap_or(name)
-			.to_ascii_lowercase();
-		let file = file.strip_suffix(".gz").unwrap_or(&file);
-		match file.rsplit_once('.')?.1 {
-			"wrz" | "x3dvz" => Some(Format::Vrml),
-			ext => Format::from_name(ext),
-		}
+		let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+		stencil_filetype::FileType::from_name(file.as_bytes()).and_then(Format::from_file_type)
 	})
 }
 

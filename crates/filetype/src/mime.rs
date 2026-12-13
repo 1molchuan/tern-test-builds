@@ -105,10 +105,8 @@ wire_types! {
 	APPLICATION_X_IPYNB_JSON = "application/x-ipynb+json";
 	APPLICATION_X_LZMA = "application/x-lzma";
 	APPLICATION_X_NDJSON = "application/x-ndjson";
-	APPLICATION_X_OMP_RICHTEXT = "application/x-omp-richtext";
 	APPLICATION_X_PEM_FILE = "application/x-pem-file";
 	APPLICATION_X_PKCS12 = "application/x-pkcs12";
-	APPLICATION_X_STENCIL_DRAG = "application/x-stencil-drag";
 	APPLICATION_X_TAR = "application/x-tar";
 	APPLICATION_X_WWW_FORM_URLENCODED = "application/x-www-form-urlencoded";
 	APPLICATION_X_XAR = "application/x-xar";

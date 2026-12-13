@@ -24,6 +24,7 @@ pub mod ansi;
 pub mod export;
 pub mod html;
 pub mod kernel;
+pub mod media;
 pub mod nbformat;
 pub mod outputs;
 pub mod python;

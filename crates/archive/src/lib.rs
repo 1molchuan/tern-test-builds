@@ -145,75 +145,91 @@ impl Format {
 		Self::Lzma,
 	];
 
-	/// Catalog identities backed by this container, container itself first.
-	const fn types(self) -> &'static [FileType] {
+	/// Primary catalog identity of this container format.
+	pub const fn file_type(self) -> FileType {
 		use FileType as F;
 		match self {
-			Self::Zip => &[
-				F::Zip,
-				F::Jar,
-				F::War,
-				F::Ear,
-				F::Apk,
-				F::Aar,
-				F::Egg,
-				F::Wheel,
-				F::Ipa,
-				F::Xpi,
-				F::Vsix,
-				F::NuPkg,
-				F::Cbz,
-				F::Crx,
-				F::Docx,
-				F::Xlsx,
-				F::Xlsm,
-				F::Pptx,
-				F::Odt,
-				F::Ods,
-				F::Odp,
-				F::Epub,
-				F::ThreeMf,
-				F::Usdz,
-				F::Kmz,
-			],
-			Self::Tar => &[F::Tar],
-			Self::TarGz => &[F::TarGz],
-			Self::TarBz2 => &[F::TarBz2],
-			Self::TarXz => &[F::TarXz],
-			Self::TarZst => &[F::TarZst],
-			Self::TarZ => &[F::TarZ],
-			Self::Asar => &[F::Asar],
-			Self::Rar => &[F::Rar],
-			Self::SevenZ => &[F::SevenZ],
-			Self::Iso => &[F::Iso],
-			Self::Cab => &[F::Cab],
-			Self::Cpio => &[F::Cpio],
-			Self::Rpm => &[F::Rpm],
-			Self::UnixAr => &[F::UnixAr],
-			Self::Deb => &[F::Deb],
-			Self::Lzh => &[F::Lzh],
-			Self::Arj => &[F::Arj],
-			Self::Xar => &[F::Xar],
-			Self::Car => &[F::Car],
-			Self::Gzip => &[F::Gzip, F::Svgz, F::VrmlGz, F::X3dvGz, F::X3dGz],
-			Self::Bzip2 => &[F::Bzip2],
-			Self::Xz => &[F::Xz],
-			Self::Zstd => &[F::Zstd],
-			Self::CompressZ => &[F::CompressZ],
-			Self::Lzma => &[F::Lzma],
+			Self::Zip => F::Zip,
+			Self::Tar => F::Tar,
+			Self::TarGz => F::TarGz,
+			Self::TarBz2 => F::TarBz2,
+			Self::TarXz => F::TarXz,
+			Self::TarZst => F::TarZst,
+			Self::TarZ => F::TarZ,
+			Self::Asar => F::Asar,
+			Self::Rar => F::Rar,
+			Self::SevenZ => F::SevenZ,
+			Self::Iso => F::Iso,
+			Self::Cab => F::Cab,
+			Self::Cpio => F::Cpio,
+			Self::Rpm => F::Rpm,
+			Self::UnixAr => F::UnixAr,
+			Self::Deb => F::Deb,
+			Self::Lzh => F::Lzh,
+			Self::Arj => F::Arj,
+			Self::Xar => F::Xar,
+			Self::Car => F::Car,
+			Self::Gzip => F::Gzip,
+			Self::Bzip2 => F::Bzip2,
+			Self::Xz => F::Xz,
+			Self::Zstd => F::Zstd,
+			Self::CompressZ => F::CompressZ,
+			Self::Lzma => F::Lzma,
+		}
+	}
+
+	const fn direct(ty: FileType) -> Option<Self> {
+		use FileType as F;
+		Some(match ty {
+			F::Zip => Self::Zip,
+			F::Tar => Self::Tar,
+			F::TarGz => Self::TarGz,
+			F::TarBz2 => Self::TarBz2,
+			F::TarXz => Self::TarXz,
+			F::TarZst => Self::TarZst,
+			F::TarZ => Self::TarZ,
+			F::Asar => Self::Asar,
+			F::Rar => Self::Rar,
+			F::SevenZ => Self::SevenZ,
+			F::Iso => Self::Iso,
+			F::Cab => Self::Cab,
+			F::Cpio => Self::Cpio,
+			F::Rpm => Self::Rpm,
+			F::UnixAr => Self::UnixAr,
+			F::Deb => Self::Deb,
+			F::Lzh => Self::Lzh,
+			F::Arj => Self::Arj,
+			F::Xar => Self::Xar,
+			F::Car => Self::Car,
+			F::Gzip => Self::Gzip,
+			F::Bzip2 => Self::Bzip2,
+			F::Xz => Self::Xz,
+			F::Zstd => Self::Zstd,
+			F::CompressZ => Self::CompressZ,
+			F::Lzma => Self::Lzma,
+			_ => return None,
+		})
+	}
+
+	/// Archive or outer compression container backing `ty` (`Docx` → `Zip`,
+	/// `PprofGz` / `ObjGz` → `Gzip`, `TarGz` → `TarGz`, …).
+	pub const fn from_file_type(ty: FileType) -> Option<Self> {
+		if let Some(format) = Self::direct(ty) {
+			Some(format)
+		} else if let Some(outer) = ty.container() {
+			Self::direct(outer)
+		} else {
+			None
 		}
 	}
 
 	/// Lowercase extensions of this container and its named package formats.
 	pub fn extensions(self) -> impl Iterator<Item = &'static str> {
-		self
-			.types()
+		FileType::ALL
 			.iter()
+			.copied()
+			.filter(move |&ty| Self::from_file_type(ty) == Some(self))
 			.flat_map(|ty| ty.extensions().iter().copied())
-	}
-
-	fn for_type(ty: FileType) -> Option<Self> {
-		Self::ALL.iter().copied().find(|f| f.types().contains(&ty))
 	}
 
 	/// Detects a container or compression format from the contents of `bytes`.
@@ -308,17 +324,26 @@ impl Format {
 		let file = if let Some((_, file)) = name.rsplit_once(['/', '\\']) {
 			file
 		} else {
-			if let Some(format) = FileType::from_extension(name).and_then(Self::for_type) {
+			if let Some(format) = FileType::from_extension(name).and_then(Self::from_file_type) {
 				return Some(format);
 			}
 			name
 		};
-		let (_, outer) = file.rsplit_once('.')?;
-		FileType::from_name(file.as_bytes())
-			.and_then(Self::for_type)
-			// A specific identity such as a gzipped profile still has an outer
-			// compression stream we can open, independently of its payload.
-			.or_else(|| FileType::from_extension(outer).and_then(Self::for_type))
+		FileType::from_name(file.as_bytes()).and_then(Self::from_file_type)
+	}
+
+	/// Resolves `bytes` and `name`: byte signatures win over misleading names,
+	/// while a compatible compound name (`backup.tar.gz`) refines an outer
+	/// compression signature (`Gzip` → `TarGz`).
+	pub fn detect(name: &str, bytes: &[u8]) -> Option<Self> {
+		let named = Self::from_name(name);
+		match Self::sniff(bytes) {
+			Some(sniffed) => {
+				let refined = sniffed.file_type().refine(named.map(Self::file_type));
+				Self::from_file_type(refined)
+			},
+			None => named,
+		}
 	}
 
 	/// Short display label for this format (`"ZIP"`, `"TAR.GZ"`, `"7z"`, …).

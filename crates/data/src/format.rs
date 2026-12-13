@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use stencil_filetype::FileType;
+use stencil_filetype::{Class, FileType};
 
 /// A structured data syntax.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,39 +39,33 @@ pub enum Format {
 }
 
 impl Format {
+	/// The structured data syntax of a [`FileType`] (`None` when it is not
+	/// structured data this crate reads).
+	pub const fn from_file_type(file_type: FileType) -> Option<Self> {
+		if !matches!(file_type.class(), Class::Data | Class::Config) {
+			return None;
+		}
+		Some(match file_type.syntax() {
+			FileType::Json => Self::Json,
+			FileType::Jsonc => Self::Jsonc,
+			FileType::Json5 => Self::Json5,
+			FileType::Jsonl => Self::Jsonl,
+			FileType::Toml => Self::Toml,
+			FileType::Yaml => Self::Yaml,
+			FileType::Ini => Self::Ini,
+			FileType::Properties => Self::Properties,
+			FileType::Dotenv => Self::Env,
+			FileType::Bson => Self::Bson,
+			FileType::MsgPack => Self::MsgPack,
+			FileType::Cbor => Self::Cbor,
+			_ => return None,
+		})
+	}
+
 	/// The format a file's name says (`None`: not structured data this crate
 	/// reads).
 	pub fn from_path(path: &Path) -> Option<Self> {
-		use FileType as F;
-
-		Some(match FileType::from_path(path)? {
-			F::Json
-			| F::GeoJson
-			| F::WebManifest
-			| F::Har
-			| F::PackageJson
-			| F::NpmLock
-			| F::SpeedscopeProfile
-			| F::TraceProfile => Self::Json,
-			F::Jsonc | F::BunLock => Self::Jsonc,
-			F::Json5 => Self::Json5,
-			F::Jsonl => Self::Jsonl,
-			F::Toml | F::CargoToml | F::CargoLock => Self::Toml,
-			F::Yaml | F::GitHubWorkflow | F::Compose | F::PnpmLock => Self::Yaml,
-			F::Ini
-			| F::GitConfig
-			| F::GitModules
-			| F::Npmrc
-			| F::Yarnrc
-			| F::EditorConfig
-			| F::DesktopEntry => Self::Ini,
-			F::Properties => Self::Properties,
-			F::Dotenv => Self::Env,
-			F::Bson => Self::Bson,
-			F::MsgPack => Self::MsgPack,
-			F::Cbor => Self::Cbor,
-			_ => return None,
-		})
+		FileType::from_path(path).and_then(Self::from_file_type)
 	}
 
 	/// Whether files of this format are binary (decoded read-only).

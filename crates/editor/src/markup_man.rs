@@ -14,16 +14,15 @@
 use std::{borrow::Cow, fmt::Write as _, path::Path};
 
 use stencil_archive::{Limits, gzip};
+use stencil_filetype::FileType;
 use stencil_hash::HashMap;
 
 use crate::markup::MarkupConverter;
 
 /// Gzip magic header bytes (`ID1`, `ID2`).
 const GZIP_MAGIC: &[u8] = b"\x1f\x8b";
-/// Explicit man-page extensions (unambiguous without inspecting content).
-const EXPLICIT_EXTS: &[&str] = &["man", "mdoc"];
-/// Numeric/section man-page extensions (verified for roff markers when plain).
-const SECTION_EXTS: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8", "9", "1p", "3p", "3pm"];
+/// Explicit man-page suffixes (unambiguous without inspecting roff markers).
+const EXPLICIT_SUFFIXES: &[&str] = &[".man", ".mdoc", ".man.gz", ".mdoc.gz"];
 /// Maximum length of a single logically joined continuation line (bytes).
 const MAX_JOINED_LINE: usize = 64 * 1024;
 /// Maximum recursion depth for `mdoc` callable macro evaluation.
@@ -37,30 +36,22 @@ pub const MAN_CONVERTER: MarkupConverter =
 
 /// Whether `head` at `path` is a man page (plain or gzip-compressed).
 fn matches_man(path: &Path, head: &[u8]) -> bool {
-	let Some(ext) = extension(path) else {
+	let Some(ty) = FileType::from_path(path) else {
 		return false;
 	};
-	let is_gzip = head.starts_with(GZIP_MAGIC);
-	let binary = has_nul(head);
-	if ext == "gz" {
-		let Some(inner) = path.file_stem().map(Path::new).and_then(extension) else {
-			return false;
-		};
-		if EXPLICIT_EXTS.contains(&inner.as_str()) {
-			return is_gzip || !binary;
-		}
-		if SECTION_EXTS.contains(&inner.as_str()) {
-			return is_gzip || (!binary && looks_like_roff(head));
-		}
+	if ty != FileType::Man && ty.unwrapped() != Some(FileType::Man) {
 		return false;
 	}
-	if EXPLICIT_EXTS.contains(&ext.as_str()) {
-		return is_gzip || !binary;
+	if head.starts_with(GZIP_MAGIC) {
+		return true;
 	}
-	if SECTION_EXTS.contains(&ext.as_str()) {
-		return is_gzip || (!binary && looks_like_roff(head));
+	if has_nul(head) {
+		return false;
 	}
-	false
+	let name = path
+		.file_name()
+		.map_or_default(|n| n.to_string_lossy().to_ascii_lowercase());
+	EXPLICIT_SUFFIXES.iter().any(|s| name.ends_with(s)) || looks_like_roff(head)
 }
 
 /// Converts a plain or gzip-compressed `man`/`mdoc` file into Markdown.

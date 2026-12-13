@@ -35,7 +35,7 @@ use stencil_encoding::{
 	data_url::{DataUrl, strip_scheme},
 	percent,
 };
-use stencil_filetype::{FileType, notebook::image_attachment};
+use stencil_filetype::FileType;
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits, PremulBitmap};
@@ -529,7 +529,7 @@ fn read_from<R>(
 		let bundle = attachments
 			.get(name)
 			.or_else(|| attachments.get(percent::decode_str_lossy(name).as_ref()))?;
-		let (key, file) = image_attachment(bundle.0.keys().map(String::as_str))?;
+		let (key, file) = bundle.image_attachment()?;
 		let data = bundle.0[key].as_str()?;
 		if file == Some(FileType::Svg) {
 			Src::Bytes(data.as_bytes())

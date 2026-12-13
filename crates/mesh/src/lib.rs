@@ -100,16 +100,14 @@ pub enum Format {
 }
 
 impl Format {
-	/// The format a fence language or file extension names ("obj", "ply",
-	/// "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda",
-	/// "usdc", "usdz", "3ds"; ASCII case-insensitive); markdown fences and
-	/// the file viewer pick the parser with it.
-	pub fn from_name(name: &str) -> Option<Self> {
-		// Fence languages are bare tokens, not dotted filename suffixes.
-		if name.contains('.') {
-			return None;
-		}
-		Some(match FileType::from_extension(name)? {
+	/// The 3D model format for `file_type`, unwrapping gzip-compressed model
+	/// variants (`ObjGz` → `Obj`, `VrmlGz` → `Vrml`, `X3dGz` → `X3dXml`, …).
+	pub const fn from_file_type(file_type: FileType) -> Option<Self> {
+		let kind = match file_type.unwrapped() {
+			Some(inner) => inner,
+			None => file_type,
+		};
+		Some(match kind {
 			FileType::Obj => Self::Obj,
 			FileType::Ply => Self::Ply,
 			FileType::Vrml | FileType::X3dv => Self::Vrml,
@@ -122,13 +120,25 @@ impl Format {
 			FileType::Collada => Self::Collada,
 			FileType::ThreeMf => Self::ThreeMf,
 			FileType::Amf => Self::Amf,
-			FileType::X3d | FileType::X3dGz => Self::X3dXml,
+			FileType::X3d => Self::X3dXml,
 			FileType::Off => Self::Off,
 			FileType::Xyz | FileType::Pts => Self::Xyz,
 			FileType::Pcd => Self::Pcd,
 			FileType::Las => Self::Las,
 			_ => return None,
 		})
+	}
+
+	/// The format a fence language or file extension names ("obj", "ply",
+	/// "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda",
+	/// "usdc", "usdz", "3ds"; ASCII case-insensitive); markdown fences and
+	/// the file viewer pick the parser with it.
+	pub fn from_name(name: &str) -> Option<Self> {
+		// Fence languages are bare tokens, not dotted filename suffixes.
+		if name.contains('.') {
+			return None;
+		}
+		FileType::from_extension(name).and_then(Self::from_file_type)
 	}
 
 	/// The format first bytes prove: `ply` then `\n` or `\r\n` → Ply; a

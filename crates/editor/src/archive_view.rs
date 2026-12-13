@@ -1095,7 +1095,7 @@ fn submit_password_input<A: EditorHost>(app: &mut A, id: u64) {
 
 /// Resolves the [`Format`] of `bytes` named `name`.
 fn resolve_format(name: &str, bytes: &[u8]) -> Option<Format> {
-	Format::from_name(name).or_else(|| Format::sniff(bytes))
+	Format::detect(name, bytes)
 }
 
 /// Opens an archive from `bytes` (with an optional `password` when supported).

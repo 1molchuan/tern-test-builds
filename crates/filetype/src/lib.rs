@@ -18,7 +18,6 @@ use stencil_hash::HashMap;
 pub mod clipboard;
 mod detect;
 pub mod mime;
-pub mod notebook;
 mod profile;
 pub use detect::{BINARY_HEAD_BYTES, HEAD_BYTES, sniff_binary};
 
@@ -82,6 +81,7 @@ macro_rules! file_types {
 	($($id:ident: $class:ident, $label:literal, $text:ident,
 		[$($ext:literal),* $(,)?], [$($mime:expr),* $(,)?], [$($name:literal),* $(,)?];)*) => {
 		/// A known format or named file convention, shared by viewers, codecs and transport.
+		#[allow(clippy::doc_markdown, reason = "display labels double as variant docs")]
 		#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 		pub enum FileType { $(#[doc = $label] $id,)* }
 
@@ -158,6 +158,144 @@ impl FileType {
 		}
 	}
 
+	/// The underlying language or structured-data syntax a named convention is
+	/// written in (`self` when it defines its own syntax).
+	pub const fn syntax(self) -> Self {
+		match self {
+			Self::PackageJson
+			| Self::NpmLock
+			| Self::FlakeLock
+			| Self::GeoJson
+			| Self::WebManifest
+			| Self::SourceMap
+			| Self::Har
+			| Self::Ipynb
+			| Self::Gltf
+			| Self::CpuProfile
+			| Self::FirefoxProfile
+			| Self::SpeedscopeProfile
+			| Self::TraceProfile => Self::Json,
+			Self::BunLock => Self::Jsonc,
+			Self::CargoToml | Self::CargoLock | Self::PoetryLock => Self::Toml,
+			Self::Compose | Self::GitHubWorkflow | Self::PnpmLock => Self::Yaml,
+			Self::GitModules
+			| Self::GitConfig
+			| Self::EditorConfig
+			| Self::Npmrc
+			| Self::Yarnrc
+			| Self::DesktopEntry => Self::Ini,
+			Self::Collada | Self::X3d | Self::Sqbpro => Self::Xml,
+			Self::Rakefile => Self::Ruby,
+			_ => self,
+		}
+	}
+
+	/// The inner format of a single-stream compressed convention (`Svgz` →
+	/// `Svg`, `TarGz` → `Tar`, `ObjGz` → `Obj`, …).
+	pub const fn unwrapped(self) -> Option<Self> {
+		Some(match self {
+			Self::Svgz => Self::Svg,
+			Self::ManGz => Self::Man,
+			Self::PprofGz => Self::Pprof,
+			Self::TarGz | Self::TarBz2 | Self::TarXz | Self::TarZst | Self::TarZ => Self::Tar,
+			Self::ObjGz => Self::Obj,
+			Self::PlyGz => Self::Ply,
+			Self::VrmlGz => Self::Vrml,
+			Self::X3dvGz => Self::X3dv,
+			Self::StlGz => Self::Stl,
+			Self::GltfGz => Self::Gltf,
+			Self::GlbGz => Self::Glb,
+			Self::FbxGz => Self::Fbx,
+			Self::UsdGz => Self::Usd,
+			Self::UsdaGz => Self::Usda,
+			Self::UsdcGz => Self::Usdc,
+			Self::ThreeDsGz => Self::ThreeDs,
+			Self::ColladaGz => Self::Collada,
+			Self::ThreeMfGz => Self::ThreeMf,
+			Self::AmfGz => Self::Amf,
+			Self::X3dGz => Self::X3d,
+			Self::OffGz => Self::Off,
+			Self::XyzGz => Self::Xyz,
+			Self::PtsGz => Self::Pts,
+			Self::PcdGz => Self::Pcd,
+			Self::LasGz => Self::Las,
+			_ => return None,
+		})
+	}
+
+	/// The outer byte container or compression envelope a packaged format uses
+	/// on disk (`Docx` → `Zip`, `TarGz` / `Svgz` → `Gzip`, `Deb` → `UnixAr`, …).
+	pub const fn container(self) -> Option<Self> {
+		Some(match self {
+			Self::Svgz
+			| Self::ManGz
+			| Self::PprofGz
+			| Self::TarGz
+			| Self::ObjGz
+			| Self::PlyGz
+			| Self::VrmlGz
+			| Self::X3dvGz
+			| Self::StlGz
+			| Self::GltfGz
+			| Self::GlbGz
+			| Self::FbxGz
+			| Self::UsdGz
+			| Self::UsdaGz
+			| Self::UsdcGz
+			| Self::ThreeDsGz
+			| Self::ColladaGz
+			| Self::ThreeMfGz
+			| Self::AmfGz
+			| Self::X3dGz
+			| Self::OffGz
+			| Self::XyzGz
+			| Self::PtsGz
+			| Self::PcdGz
+			| Self::LasGz => Self::Gzip,
+			Self::TarBz2 => Self::Bzip2,
+			Self::TarXz => Self::Xz,
+			Self::TarZst => Self::Zstd,
+			Self::TarZ => Self::CompressZ,
+			Self::Deb => Self::UnixAr,
+			Self::Docx
+			| Self::Xlsx
+			| Self::Xlsm
+			| Self::Pptx
+			| Self::Odt
+			| Self::Ods
+			| Self::Odp
+			| Self::Epub
+			| Self::ThreeMf
+			| Self::Usdz
+			| Self::Npz
+			| Self::PyTorch
+			| Self::Jar
+			| Self::War
+			| Self::Ear
+			| Self::Wheel
+			| Self::Apk
+			| Self::Aar
+			| Self::Ipa
+			| Self::Xpi
+			| Self::Vsix
+			| Self::NuPkg
+			| Self::Cbz
+			| Self::Crx
+			| Self::Egg
+			| Self::Kmz => Self::Zip,
+			Self::Opus => Self::Ogg,
+			Self::M4a => Self::Mp4,
+			Self::Wmv | Self::Wma => Self::Asf,
+			Self::Otc => Self::Ttc,
+			Self::Illustrator => Self::Pdf,
+			Self::BinjaDatabase => Self::Sqlite,
+			Self::Collada | Self::X3d | Self::Sqbpro | Self::Xslt | Self::Xhtml | Self::Plist => {
+				Self::Xml
+			},
+			_ => return None,
+		})
+	}
+
 	/// Recognizes common fixed file signatures without parsing or relying on a
 	/// filename. `None` means inconclusive: decoder-specific probes still
 	/// recognize other formats.
@@ -182,13 +320,26 @@ impl FileType {
 		}
 	}
 
-	/// Distinguishes an SVG root from other XML. A nested `<svg>` does not type
-	/// its document. A root not found within the first 8 KiB gives no hint.
+	/// Identifies a specific XML vocabulary (`svg`, `COLLADA`, `X3D`, `amf`,
+	/// `plist`, `sqlb_project`) from its root element, falling back to generic
+	/// [`Self::Xml`]. A nested `<svg>` does not type its document. A root not
+	/// found within the first 8 KiB gives no hint.
 	pub fn from_xml_root(bytes: &[u8]) -> Option<Self> {
 		let root = stencil_xml::RootTag::sniff(&bytes[..bytes.len().min(8192)])?;
 		let tag = root.tag_name();
+		let qualified = root.qualified_name();
 		Some(if tag.name() == "svg" && matches!(tag.namespace(), None | Some(stencil_xml::SVG_NS)) {
 			Self::Svg
+		} else if qualified == "COLLADA" {
+			Self::Collada
+		} else if qualified == "X3D" {
+			Self::X3d
+		} else if qualified.eq_ignore_ascii_case("amf") {
+			Self::Amf
+		} else if qualified == "plist" {
+			Self::Plist
+		} else if qualified == "sqlb_project" {
+			Self::Sqbpro
 		} else {
 			Self::Xml
 		})
@@ -397,7 +548,31 @@ mod tests {
 			FileType::from_xml_root(br#"<s:svg xmlns:s="http://www.w3.org/2000/svg"/>"#),
 			Some(FileType::Svg)
 		);
+		assert_eq!(FileType::from_xml_root(b"<COLLADA/>"), Some(FileType::Collada));
+		assert_eq!(FileType::from_xml_root(b"<X3D/>"), Some(FileType::X3d));
+		assert_eq!(FileType::from_xml_root(b"<amf/>"), Some(FileType::Amf));
+		assert_eq!(FileType::from_xml_root(b"<plist version='1.0'/>"), Some(FileType::Plist));
+		assert_eq!(FileType::from_xml_root(b"<sqlb_project/>"), Some(FileType::Sqbpro));
 		assert_eq!(FileType::from_xml_root(b"not XML"), None);
+	}
+
+	#[test]
+	fn syntax_and_container_relationships_are_consistent() {
+		for &kind in FileType::ALL {
+			let syntax = kind.syntax();
+			assert_eq!(syntax.syntax(), syntax, "{kind:?} syntax must be idempotent");
+			if let Some(inner) = kind.unwrapped() {
+				assert!(kind.container().is_some(), "{kind:?} unwraps to {inner:?} without container");
+				assert_ne!(inner, kind, "{kind:?}");
+			}
+		}
+		assert_eq!(FileType::CargoToml.syntax(), FileType::Toml);
+		assert_eq!(FileType::BunLock.syntax(), FileType::Jsonc);
+		assert_eq!(FileType::FlakeLock.syntax(), FileType::Json);
+		assert_eq!(FileType::Svgz.unwrapped(), Some(FileType::Svg));
+		assert_eq!(FileType::VrmlGz.unwrapped(), Some(FileType::Vrml));
+		assert_eq!(FileType::TarZst.container(), Some(FileType::Zstd));
+		assert_eq!(FileType::BinjaDatabase.container(), Some(FileType::Sqlite));
 	}
 
 	#[test]

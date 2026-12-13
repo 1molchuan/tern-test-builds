@@ -228,7 +228,7 @@ impl Lang {
 		if path.extension().is_some_and(|ext| ext == "C" || ext == "H") {
 			return Some(Self::Cpp);
 		}
-		Some(match F::from_path(path)? {
+		Some(match F::from_path(path)?.syntax() {
 			F::Astro => Self::Astro,
 			F::Bash | F::Zsh | F::Shell | F::Dotenv | F::Cgi | F::Tmux => Self::Bash,
 			F::C => Self::C,
@@ -252,12 +252,7 @@ impl Lang {
 			F::Ini | F::Conf | F::Properties => Self::Ini,
 			F::Java => Self::Java,
 			F::JavaScript | F::Jsx => Self::JavaScript,
-			F::Json
-			| F::Jsonc
-			| F::PackageJson
-			| F::NpmLock
-			| F::TraceProfile
-			| F::SpeedscopeProfile => Self::Json,
+			F::Json | F::Jsonc => Self::Json,
 			F::Justfile => Self::Just,
 			F::Julia => Self::Julia,
 			F::Kotlin => Self::Kotlin,
@@ -281,14 +276,14 @@ impl Lang {
 			F::Starlark => Self::Starlark,
 			F::Svelte => Self::Svelte,
 			F::Swift => Self::Swift,
-			F::Toml | F::CargoToml => Self::Toml,
+			F::Toml => Self::Toml,
 			F::Tla => Self::Tlaplus,
 			F::Tsx => Self::Tsx,
 			F::TypeScript => Self::TypeScript,
 			F::Verilog | F::SystemVerilog => Self::Verilog,
 			F::Vue => Self::Vue,
 			F::Xml | F::Xslt | F::Svg | F::Plist => Self::Xml,
-			F::Yaml | F::Compose | F::GitHubWorkflow | F::PnpmLock => Self::Yaml,
+			F::Yaml => Self::Yaml,
 			F::Zig => Self::Zig,
 			_ => return None,
 		})

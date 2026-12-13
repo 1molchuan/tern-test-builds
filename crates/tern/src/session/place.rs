@@ -163,23 +163,6 @@ pub enum TargetKind {
 	File,
 }
 
-fn is_profile_type(ty: Option<FileType>) -> bool {
-	matches!(
-		ty,
-		Some(
-			FileType::CpuProfile
-				| FileType::FirefoxProfile
-				| FileType::Pprof
-				| FileType::PprofGz
-				| FileType::FoldedProfile
-				| FileType::PerfProfile
-				| FileType::PerfText
-				| FileType::SpeedscopeProfile
-				| FileType::TraceProfile
-		)
-	)
-}
-
 /// Default block policy for a file on its owning host. A missing file has
 /// no header; an empty regular file has an empty one.
 pub(crate) fn target_for_head(
@@ -192,8 +175,8 @@ pub(crate) fn target_for_head(
 	use stencil_db::format;
 
 	let named = FileType::from_path(path);
-	// A packet-capture or OLE workbook header can identify a table even
-	// when the generic catalog had only a misleading name to go on.
+	// An OLE workbook header can identify a table even when the generic
+	// catalog had only a misleading name to go on.
 	let format = format::for_head(ty, head.unwrap_or_default());
 	if let Some(format) = format {
 		let primary = format.types()[0];
@@ -211,8 +194,8 @@ pub(crate) fn target_for_head(
 			TargetKind::File
 		};
 	}
-	if is_profile_type(ty) {
-		return if has_line && !is_profile_type(named) {
+	if ty.is_some_and(FileType::is_profile) {
+		return if has_line && !named.is_some_and(FileType::is_profile) {
 			TargetKind::File
 		} else {
 			TargetKind::Profile
@@ -504,5 +487,18 @@ mod target_tests {
 		)
 		.expect("firefox");
 		assert_eq!(classify_target(&firefox, false, &settings), TargetKind::Profile);
+
+		// Binary garbage named like a text table, notebook, profile, or SQLite
+		// project stays `TargetKind::File` (hex) rather than hijacking
+		// specialized blocks; Binary Ninja `.bndb` SQLite databases also stay
+		// `File` so the disassembler route can claim them.
+		for name in ["bad.csv", "bad.ipynb", "bad.cpuprofile", "bad.sqbpro"] {
+			let bad = dir.path().join(name);
+			std::fs::write(&bad, b"\x00\x01\x02\x03binary").expect("binary garbage");
+			assert_eq!(classify_target(&bad, false, &settings), TargetKind::File, "{name}");
+		}
+		let bndb = dir.path().join("sample.bndb");
+		std::fs::write(&bndb, b"SQLite format 3\0rest").expect("bndb");
+		assert_eq!(classify_target(&bndb, false, &settings), TargetKind::File);
 	}
 }

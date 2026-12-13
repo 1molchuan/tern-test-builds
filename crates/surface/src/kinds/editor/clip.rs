@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The MIME type of a structured omp clipboard payload.
-pub const OMP_RICHTEXT_MIME: &str = stencil_filetype::mime::APPLICATION_X_OMP_RICHTEXT;
+pub const OMP_RICHTEXT_MIME: &str = "application/x-omp-richtext";
 
 /// The same flavor under the platform's clipboard type name.
 pub const OMP_RICHTEXT_FLAVOR: &str = if cfg!(target_vendor = "apple") {

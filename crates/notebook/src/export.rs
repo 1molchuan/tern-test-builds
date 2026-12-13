@@ -15,15 +15,13 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 use serde_json::{Map, Value};
 use stencil_encoding::base64::{Engine as _, STANDARD, decode_lenient};
-use stencil_filetype::{
-	FileType,
-	notebook::{self, Destination, Export, Kind},
-};
+use stencil_filetype::FileType;
 use stencil_markdown::{Block, Options};
 
 use crate::{
 	Cell, CellKind, MimeBundle, Notebook, Output, Stream,
 	ansi::{self, Color},
+	media::{Destination, Export, Kind},
 	nbformat::split_lines,
 };
 
@@ -696,11 +694,6 @@ fn add_file(files: &mut Vec<(String, Vec<u8>)>, path: String, bytes: Vec<u8>) {
 	}
 }
 
-/// The offered representation to use for an exported attachment.
-fn attachment(bundle: &MimeBundle) -> Option<&str> {
-	notebook::attachment(bundle.0.keys().map(String::as_str))
-}
-
 /// Saves a cell's attachments under `dir` and points its `attachment:`
 /// references at them (`ExtractAttachmentsPreprocessor`).
 fn extract_attachments(cell: &Cell, dir: &str, files: &mut Vec<(String, Vec<u8>)>) -> String {
@@ -710,7 +703,7 @@ fn extract_attachments(cell: &Cell, dir: &str, files: &mut Vec<(String, Vec<u8>)
 		if file.is_empty() {
 			continue;
 		}
-		let Some(data) = attachment(bundle).and_then(|key| bundle.text(key)) else {
+		let Some(data) = bundle.attachment_key().and_then(|key| bundle.text(key)) else {
 			continue;
 		};
 		let path = format!("{dir}/{file}");
@@ -780,7 +773,7 @@ fn extract_output<'a>(
 	files: &mut Vec<(String, Vec<u8>)>,
 ) -> BTreeMap<&'a str, String> {
 	let mut names = BTreeMap::new();
-	for (mime, file) in notebook::extracted(data.0.keys().map(String::as_str)) {
+	for (mime, file) in data.extracted() {
 		let ext = file.extension().expect("extracted formats have extensions");
 		let bytes = match &data.0[mime] {
 			Value::String(text) if file == FileType::Svg => text.as_bytes().to_vec(),
@@ -811,7 +804,7 @@ fn extract_output<'a>(
 
 /// The best representation of an output's data in the Markdown export.
 fn markdown_data(out: &mut String, data: &MimeBundle, names: &BTreeMap<&str, String>) {
-	let choice = notebook::choose(data.0.keys().map(String::as_str), Destination::Markdown);
+	let choice = data.choose(Destination::Markdown);
 	let Some((mime, kind)) = choice.show else {
 		return;
 	};
@@ -1104,7 +1097,7 @@ fn html_output(out: &mut String, output: &Output) {
 
 /// The best static representation of an output's data.
 fn html_data(out: &mut String, data: &MimeBundle, metadata: &Map<String, Value>) {
-	let choice = notebook::choose(data.0.keys().map(String::as_str), Destination::Html);
+	let choice = data.choose(Destination::Html);
 	let Some((mime, kind)) = choice.show else {
 		return;
 	};

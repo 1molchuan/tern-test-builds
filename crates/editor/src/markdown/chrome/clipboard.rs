@@ -375,10 +375,8 @@ fn dropped<A: EditorHost>(app: &A, id: u64, data: &DragData) -> Option<Dropped> 
 
 /// Whether `path` names an image a drop shows as one.
 fn is_image(path: &Path) -> bool {
-	FileType::from_path(path).is_some_and(|kind| {
-		matches!(kind, FileType::Svg | FileType::Svgz)
-			|| stencil_image::Format::from_file_type(kind).is_some()
-	})
+	FileType::from_path(path)
+		.is_some_and(|kind| stencil_image::is_picture_type(kind.unwrapped().unwrap_or(kind)))
 }
 
 /// A link destination as written: bare when it has no spaces, parentheses

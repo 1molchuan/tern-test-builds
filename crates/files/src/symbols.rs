@@ -227,7 +227,7 @@ impl Language {
 	/// Infers the language family from a file path's extension.
 	pub fn from_path(path: &str) -> Self {
 		use stencil_filetype::FileType as F;
-		match F::from_path(path.as_ref()) {
+		match F::from_path(path.as_ref()).map(F::syntax) {
 			Some(F::Rust) => Self::Rust,
 			Some(F::TypeScript | F::Tsx | F::JavaScript | F::Jsx) => Self::TypeScript,
 			Some(F::Python) => Self::Python,
@@ -235,16 +235,9 @@ impl Language {
 			Some(F::C | F::Cpp | F::ObjectiveC | F::ObjectiveCpp) => Self::Cpp,
 			Some(F::Java | F::Kotlin | F::CSharp) => Self::Java,
 			Some(F::Markdown | F::Mdx) => Self::Markdown,
-			Some(F::Toml | F::CargoToml) => Self::Toml,
-			Some(
-				F::Json
-				| F::Jsonc
-				| F::PackageJson
-				| F::NpmLock
-				| F::SpeedscopeProfile
-				| F::TraceProfile,
-			) => Self::Json,
-			Some(F::Yaml | F::GitHubWorkflow | F::Compose | F::PnpmLock) => Self::Yaml,
+			Some(F::Toml) => Self::Toml,
+			Some(F::Json | F::Jsonc) => Self::Json,
+			Some(F::Yaml) => Self::Yaml,
 			_ => Self::Generic,
 		}
 	}

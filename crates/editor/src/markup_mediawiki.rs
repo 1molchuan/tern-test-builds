@@ -34,14 +34,8 @@ pub const MEDIAWIKI_CONVERTER: MarkupConverter =
 
 /// Recognizes `.mediawiki` and `.wiki` text files (case-insensitive).
 fn matches(path: &Path, head: &[u8]) -> bool {
-	let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-		return false;
-	};
-	if !(ext.eq_ignore_ascii_case("mediawiki") || ext.eq_ignore_ascii_case("wiki")) {
-		return false;
-	}
-	let window = &head[..head.len().min(crate::SNIFF_LEN)];
-	!window.contains(&0)
+	stencil_filetype::FileType::from_path(path) == Some(stencil_filetype::FileType::MediaWiki)
+		&& !head[..head.len().min(crate::SNIFF_LEN)].contains(&0)
 }
 
 /// Converts `MediaWiki` source `bytes` into GFM Markdown.

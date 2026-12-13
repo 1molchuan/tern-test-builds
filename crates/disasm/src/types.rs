@@ -69,16 +69,18 @@ impl BackendId {
 		}
 	}
 
+	/// Backend owning a disassembler database [`stencil_filetype::FileType`].
+	pub const fn from_file_type(file_type: stencil_filetype::FileType) -> Option<Self> {
+		match file_type {
+			stencil_filetype::FileType::IdaDatabase => Some(Self::Ida),
+			stencil_filetype::FileType::BinjaDatabase => Some(Self::Binja),
+			_ => None,
+		}
+	}
+
 	/// Whether `path` names an existing database owned by this backend.
 	pub fn is_database_path(self, path: &Path) -> bool {
-		let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-			return false;
-		};
-		match self {
-			Self::Ida => ext.eq_ignore_ascii_case("i64") || ext.eq_ignore_ascii_case("idb"),
-			Self::Ghidra => false,
-			Self::Binja => ext.eq_ignore_ascii_case("bndb"),
-		}
+		Self::database_owner(path) == Some(self)
 	}
 
 	/// Unpacked companion file extension created while the vendor GUI has the DB
@@ -98,7 +100,7 @@ impl BackendId {
 
 	/// Backend whose database format `path` names, if any.
 	pub fn database_owner(path: &Path) -> Option<Self> {
-		Self::ALL.into_iter().find(|b| b.is_database_path(path))
+		stencil_filetype::FileType::from_path(path).and_then(Self::from_file_type)
 	}
 }
 

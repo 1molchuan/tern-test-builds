@@ -247,9 +247,7 @@ impl Hover {
 fn names_picture(href: &str) -> bool {
 	let path = href.split(['?', '#']).next().unwrap_or(href);
 	let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-	FileType::from_name(name.as_bytes()).is_some_and(|kind| {
-		kind == FileType::Svg || stencil_image::Format::from_file_type(kind).is_some()
-	})
+	FileType::from_name(name.as_bytes()).is_some_and(stencil_image::is_picture_type)
 }
 
 /// The target of `el` when it is an inline link (`a[href]`, an `href` span)

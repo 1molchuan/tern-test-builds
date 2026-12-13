@@ -18,20 +18,13 @@ use objc2::{
 	runtime::{AnyClass, AnyObject},
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSIndexSet, NSString, NSURL};
+use stencil_filetype::clipboard::{CHAT_PICTURES, PNG};
 
 use super::uikit::UIPasteboard;
 use crate::{ClipboardData, Image};
 
 /// The UTI of HTML.
 const HTML: &str = "public.html";
-/// The UTI of JPEG images.
-const JPEG: &str = "public.jpeg";
-/// The UTI of PNG images.
-const PNG: &str = "public.png";
-/// The UTI of GIF images.
-const GIF: &str = "com.compuserve.gif";
-/// The UTI of WebP images.
-const WEBP: &str = "org.webmproject.webp";
 /// The UTI of UTF-8 plain text.
 const TEXT: &str = "public.utf8-plain-text";
 /// The UTI every picture's type conforms to.
@@ -153,9 +146,10 @@ pub fn read() -> ClipboardData {
 /// out untouched), else in the first picture type it lists.
 fn picture(board: &UIPasteboard, items: &[Vec<String>]) -> Option<Image> {
 	items.iter().enumerate().find_map(|(index, kinds)| {
-		let kind = [PNG, JPEG, GIF, WEBP]
-			.into_iter()
-			.find(|known| kinds.iter().any(|kind| kind == known))
+		let kind = CHAT_PICTURES
+			.iter()
+			.map(|picture| picture.apple_uti)
+			.find(|&known| kinds.iter().any(|kind| kind == known))
 			.or_else(|| {
 				kinds
 					.iter()
@@ -243,7 +237,7 @@ pub fn write(data: &ClipboardData) {
 		values.push(Retained::into_super(Retained::into_super(NSData::with_bytes(html.as_bytes()))));
 	}
 	if let Some(png) = data.image.as_ref().and_then(crate::clipboard_png::encode) {
-		keys.push(NSString::from_str(PNG));
+		keys.push(NSString::from_str(PNG.apple_uti));
 		values.push(Retained::into_super(Retained::into_super(NSData::from_vec(png))));
 	}
 	if let Some(url) = data

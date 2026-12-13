@@ -45,7 +45,7 @@ use crate::{Blob, DVec2, DragData, DragKinds, DragOps, DropOp, Event, Image, Mod
 
 /// `DataTransfer` type marking this page's own drags; its value is the
 /// drag's token.
-const MARKER: &str = stencil_filetype::mime::APPLICATION_X_STENCIL_DRAG;
+const MARKER: &str = "application/x-stencil-drag";
 /// Side of the drag image used when the app gives none, in CSS px.
 const DEFAULT_IMAGE: f64 = 24.0;
 /// Fill of the default drag image (gray at 35%).

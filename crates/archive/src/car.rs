@@ -760,18 +760,13 @@ const fn is_bgra_format(pixel_format: [u8; 4]) -> bool {
 
 /// Sniffs a file extension from embedded asset magic bytes.
 fn sniff_magic_extension(bytes: &[u8]) -> Option<&'static str> {
-	if let Some(ty @ (FileType::Pdf | FileType::Png | FileType::Jpeg)) =
-		FileType::from_signature(bytes)
+	if let Some(
+		ty @ (FileType::Pdf | FileType::Png | FileType::Jpeg | FileType::Svg | FileType::Xml),
+	) = FileType::sniff(bytes)
 	{
 		return ty.extension();
 	}
 	let trimmed = bytes.trim_ascii_start();
-	if FileType::from_xml_root(trimmed) == Some(FileType::Svg) {
-		return FileType::Svg.extension();
-	}
-	if trimmed.starts_with(b"<?xml") {
-		return FileType::Xml.extension();
-	}
 	if (trimmed.starts_with(b"{") || trimmed.starts_with(b"[")) && std::str::from_utf8(bytes).is_ok()
 	{
 		return FileType::Json.extension();

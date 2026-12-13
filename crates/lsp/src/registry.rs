@@ -193,7 +193,7 @@ pub const BUILTIN_SERVERS: &[ServerSpec] = &[
 #[must_use]
 pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
 	use stencil_filetype::FileType as F;
-	Some(match F::from_path(path)? {
+	Some(match F::from_path(path)?.syntax() {
 		F::GoMod => "gomod",
 		F::GoWork => "gowork",
 		F::Makefile => "makefile",
@@ -217,10 +217,10 @@ pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
 		F::Css => "css",
 		F::Scss => "scss",
 		F::Less => "less",
-		F::Json | F::PackageJson | F::NpmLock | F::SpeedscopeProfile | F::TraceProfile => "json",
+		F::Json => "json",
 		F::Jsonc => "jsonc",
-		F::Yaml | F::Compose | F::GitHubWorkflow | F::PnpmLock => "yaml",
-		F::Toml | F::CargoToml => "toml",
+		F::Yaml => "yaml",
+		F::Toml => "toml",
 		F::Markdown | F::Mdx => "markdown",
 		_ => return None,
 	})

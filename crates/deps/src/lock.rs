@@ -51,17 +51,14 @@ impl Lock {
 	/// [`Error::Unknown`] for a name it does not read, [`Error::Syntax`] when
 	/// the text does not parse.
 	pub fn parse(name: &str, text: &str) -> Result<Self, Error> {
-		let file = name
-			.rsplit(['/', '\\'])
-			.next()
-			.unwrap_or(name)
-			.to_ascii_lowercase();
-		let (ecosystem, graph) = match file.as_str() {
-			"cargo.lock" => (Ecosystem::Cargo, cargo::parse(text)?),
-			"bun.lock" => (Ecosystem::Npm, npm::bun(text)?),
-			"package-lock.json" | "npm-shrinkwrap.json" => (Ecosystem::Npm, npm::package_lock(text)?),
-			"pnpm-lock.yaml" => (Ecosystem::Npm, pnpm::parse(text)?),
-			"yarn.lock" => (Ecosystem::Npm, yarn::parse(text)?),
+		use stencil_filetype::FileType as F;
+		let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+		let (ecosystem, graph) = match F::from_name(file.as_bytes()) {
+			Some(F::CargoLock) => (Ecosystem::Cargo, cargo::parse(text)?),
+			Some(F::BunLock) => (Ecosystem::Npm, npm::bun(text)?),
+			Some(F::NpmLock) => (Ecosystem::Npm, npm::package_lock(text)?),
+			Some(F::PnpmLock) => (Ecosystem::Npm, pnpm::parse(text)?),
+			Some(F::YarnLock) => (Ecosystem::Npm, yarn::parse(text)?),
 			_ => return Err(Error::Unknown(name.to_owned())),
 		};
 		Ok(graph.finish(ecosystem))

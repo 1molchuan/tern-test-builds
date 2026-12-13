@@ -22,10 +22,9 @@
 
 use serde_json::{Map, Value};
 use stencil_code::{CodeView, Document, Layout, WrapMode};
-use stencil_filetype::notebook::RawFormat;
 use stencil_i18n::tr;
 use stencil_kit::{Select, SelectHandle, SelectOption};
-use stencil_notebook::CellKind;
+use stencil_notebook::{CellKind, media::RawFormat};
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
 
 use super::{CODE_KEYS, NotebookView, code_id, model};
