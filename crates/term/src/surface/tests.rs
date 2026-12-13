@@ -1367,7 +1367,15 @@ fn a_screen_surface_opened_inline_stands_in_for_the_live_inline_surface() {
 	let inline = key_of(&s);
 	s.feed(&msg("o", &json!({"id": "s2", "mode": "screen", "inline": true})));
 	let over = s.surfaces().live_id().expect("live");
-	assert_eq!(s.surfaces().stand_in(), Some(StandIn { screen: over, inline }));
+	assert_eq!(s.surfaces().stand_in(), Some(StandIn { screen: over, inline, drawn: false }));
+	assert_eq!(s.anchors(), vec![(1, inline)], "nothing to draw yet: the inline surface shows");
+	assert_eq!(s.owning_anchor(), Some((1, inline)));
+	assert!(s.surfaces().page().is_none(), "not a page while its first frame is on its way");
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s2", "s": 1, "ops": [["add", "dock", "s2", null, {"id": "dock", "k": "col"}]]}),
+	));
+	assert_eq!(s.surfaces().stand_in(), Some(StandIn { screen: over, inline, drawn: true }));
 	assert_eq!(s.anchors(), vec![(1, over)], "it draws at the inline surface's anchor");
 	assert_eq!(s.owning_anchor(), Some((1, over)));
 	assert!(s.surfaces().page().is_none());

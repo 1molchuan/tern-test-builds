@@ -55,7 +55,10 @@ live surface of each mode per screen buffer.
   it: Tern draws it as it draws the inline surface (`main` in the pane,
   scrolling with it, in the chat style's column; `dock` and `layer` as
   the pane's), and keeps the inline surface's document, unseen and
-  unchanged, until the screen surface closes. Show another chat this way
+  unchanged, until the screen surface closes. It takes the inline surface's
+  place once its document holds a node: until your first frame for it
+  lands, the pane keeps showing the inline surface, though input already
+  goes to the screen surface. Show another chat this way
   (omp shows a subagent's) and return to your session without describing it
   again. As it opens and as it closes, the pane goes to the end of the chat
   it then shows.

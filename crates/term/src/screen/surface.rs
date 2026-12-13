@@ -295,10 +295,10 @@ impl Screen {
 			return Vec::new();
 		}
 		// A screen surface standing in for the live inline one draws at its
-		// anchor ([`Surfaces::stand_in`]).
+		// anchor once it has something to draw ([`Surfaces::stand_in`]).
 		let stand_in = self.tsp.surfaces.stand_in();
 		let drawn = |key: SurfaceId| match stand_in {
-			Some(s) if s.inline == key => s.screen,
+			Some(s) if s.drawn && s.inline == key => s.screen,
 			_ => key,
 		};
 		let mut out: Vec<(i64, SurfaceId)> = self
@@ -324,12 +324,13 @@ impl Screen {
 	/// around its document. `None` while the surface is suspended (the grid
 	/// is handed back), closed, covered by a screen surface, or absent, and
 	/// for flow surfaces, which never own the pane. A screen surface standing
-	/// in for it ([`Surfaces::stand_in`]) owns the pane at its anchor.
+	/// in for it ([`Surfaces::stand_in`]) owns the pane at its anchor once
+	/// drawn; until then the inline surface still does.
 	#[must_use]
 	pub fn owning_anchor(&self) -> Option<(i64, SurfaceId)> {
 		let surfaces = &self.tsp.surfaces;
 		let key = if let Some(stand_in) = surfaces.stand_in() {
-			stand_in.screen
+			if stand_in.drawn { stand_in.screen } else { stand_in.inline }
 		} else {
 			let live = surfaces.live()?;
 			if live.mode() != SurfaceMode::Inline || live.state() != SurfaceState::Live {

@@ -43,6 +43,11 @@ pub struct StandIn {
 	pub screen: SurfaceId,
 	/// The inline surface it covers, its document kept unseen.
 	pub inline: SurfaceId,
+	/// The screen surface's document holds something to draw. Until it
+	/// does (its first frame still on its way), hosts keep drawing the
+	/// inline surface: the pane, composer included, never shows an empty
+	/// chat between the two.
+	pub drawn:  bool,
 }
 
 /// A screen-local handle of a surface: what an anchor row carries. Not the
@@ -779,11 +784,13 @@ impl Surfaces {
 
 	/// The live screen-mode surface standing in for the live inline surface
 	/// it covers (`o`'s `inline:true`), with that inline surface. Hosts draw
-	/// it where the inline surface draws: [`crate::Screen::anchors`] give it
-	/// the inline surface's anchor, its `dock` and `layer` are the pane's,
-	/// and the inline surface's document stays, unseen, until it closes.
-	/// `None` without one, or without a live inline surface in its buffer
-	/// beneath it: it then covers the pane as a page ([`Surfaces::page`]).
+	/// it where the inline surface draws once it is [`StandIn::drawn`]:
+	/// [`crate::Screen::anchors`] give it the inline surface's anchor, its
+	/// `dock` and `layer` are the pane's, and the inline surface's document
+	/// stays, unseen, until it closes. Before, the inline surface still
+	/// shows, though the screen surface is live and takes the input. `None`
+	/// without one, or without a live inline surface in its buffer beneath
+	/// it: it then covers the pane as a page ([`Surfaces::page`]).
 	#[must_use]
 	pub fn stand_in(&self) -> Option<StandIn> {
 		let screen = self
@@ -793,7 +800,7 @@ impl Surfaces {
 			.open_in(screen.buffer, SurfaceMode::Inline)
 			.and_then(|key| self.get(key))
 			.filter(|s| s.state() == SurfaceState::Live)?;
-		Some(StandIn { screen: screen.key, inline: inline.key })
+		Some(StandIn { screen: screen.key, inline: inline.key, drawn: !screen.doc.is_empty() })
 	}
 
 	/// Whether `surface` covers the pane as a page (an app, omp's rewind):

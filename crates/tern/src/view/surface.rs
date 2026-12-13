@@ -185,9 +185,9 @@ pub struct Views {
 	heard:         VecDeque<Value>,
 	/// The live screen-mode surface on its way over the pane.
 	page:          Option<Page>,
-	/// The screen surface standing in for the inline one as last synced
-	/// ([`stencil_term::Surfaces::stand_in`]): the pane goes to the end of
-	/// whichever chat shows once it comes or goes.
+	/// The screen surface standing in for the inline one as last synced,
+	/// once drawn ([`stencil_term::Surfaces::stand_in`]): the pane goes to
+	/// the end of whichever chat shows once it comes or goes.
 	stand_in:      Option<stencil_term::StandIn>,
 }
 
@@ -826,6 +826,10 @@ impl Views {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		let stand_in = surfaces.stand_in();
+		// A stand-in with nothing to draw yet (its first frame still on its
+		// way) mounts nothing: the inline surface, composer included, shows
+		// until it has.
+		let waiting = stand_in.filter(|s| !s.drawn).map(|s| s.screen);
 		grid.set_underlap(cx.chat.underlap());
 		grid.set_docking(cx.chat.docking());
 		let mut changed = false;
@@ -868,12 +872,15 @@ impl Views {
 		let cell = cell(grid, screen);
 		let tail = surfaces
 			.iter()
-			.rfind(|surface| !surfaces.covers(surface))
+			.rfind(|surface| !surfaces.covers(surface) && Some(surface.key()) != waiting)
 			.map(|surface| surface.key());
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surfaces.covers(surface);
 			if !self.mounted.iter().any(|m| m.key == key) {
+				if Some(key) == waiting {
+					continue;
+				}
 				// A page's dock and overlays live in the cover with it: the
 				// pane's dock and layer hold the inline surface's, hidden
 				// with the rest of it while covered. A screen surface standing
@@ -915,7 +922,7 @@ impl Views {
 			let drawn = m.view.sync(ui, surface, &env);
 			m.remark |= drawn;
 			changed |= drawn;
-			let under = stand_in.is_some_and(|s| s.inline == key);
+			let under = stand_in.is_some_and(|s| s.drawn && s.inline == key);
 			if under != m.under {
 				m.under = under;
 				m.view.set_hidden(ui, under);
@@ -943,6 +950,7 @@ impl Views {
 		}
 		// Another chat shows in the pane (a subagent's in place of the
 		// session's, or the session's back): it opens at its end.
+		let stand_in = stand_in.filter(|s| s.drawn);
 		if stand_in != self.stand_in {
 			self.stand_in = stand_in;
 			grid.scroll_to_end(ui, term);

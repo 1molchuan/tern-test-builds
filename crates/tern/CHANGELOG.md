@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - In a review, the buttons that expand unchanged lines between changes work on the first click
 - The selected tab's highlight no longer blinks as it lands on a tab (tiles, float and studio layouts)
 - In omp chats, pictures from `bash`, `eval` and other tools now appear alongside file previews under Working and Worked for
+- In omp chats, opening a subagent's chat no longer blanks the pane, composer included, for a moment
 
 ### Removed
 
