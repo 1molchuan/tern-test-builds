@@ -563,6 +563,8 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	&.on {
 		color: var(--tt-ink-on);
 		background: var(--tt-on);
+		/* its fill shows at once: the gliding fill hands it back on the frame it lands (tabbar.rs end_motion) */
+		transition: color 0.15s var(--ease);
 	}
 	> .tn-dk {
 		display: none;

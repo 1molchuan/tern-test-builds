@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 - The image annotator's Cancel and Done buttons line up with its tools, without the bent divider before Cancel
 - The caret in chat composers and form fields lines up with the text even when the terminal uses a different line height
 - In a review, the buttons that expand unchanged lines between changes work on the first click
+- The selected tab's highlight no longer blinks as it lands on a tab (tiles, float and studio layouts)
 
 ### Removed
 
