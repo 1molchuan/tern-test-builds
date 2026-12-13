@@ -326,8 +326,9 @@
 }
 /* recipe 11: the query's field ends in Aa ab .* ⌶, the replacement's in
    its replace and replace-all glyphs */
-.find-search,
-.find-rfield {
+/* `.fld` keeps the field's own gap and padding ahead of kit's
+   `@scope (.fld)` shape, whose scope root sits nearer than this sheet */
+:is(.find-search, .find-rfield).fld {
 	flex: 1;
 	min-width: 0;
 	gap: 2px;
@@ -338,15 +339,18 @@
 		margin: 0 0 0 2px;
 	}
 }
-.find-rfield {
+.find-rfield.fld {
 	height: 26px;
 	padding-left: 8px;
 }
+/* kit's `.fld-in` (font-size 13px, `@scope (.fld)`) would win the tie
+   against the base rule below; state the field's own font here */
 :is(.find-search, .find-rfield) .find-in {
 	height: auto;
 	padding: 0;
 	background: transparent;
 	box-shadow: none;
+	font: 400 12.5px/26px var(--mono);
 	&:focus {
 		box-shadow: none;
 	}

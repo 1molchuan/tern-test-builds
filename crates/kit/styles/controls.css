@@ -492,9 +492,21 @@
 .fld-area-suffix:empty {
 	display: none;
 }
-/* `.fld-status` and `.fld-unit` moved to the field family's component sheet
-   (kit/styles/field.css): they are field-owned parts, exposed through
-   `:host::part(status)` / `:host::part(unit)`. */
+/* `.fld-status` and `.fld-unit` have a component sheet skin
+   (`:host::part(status)` / `:host::part(unit)`, kit/styles/field.css) that
+   only reaches exported parts; callers that render the classes without the
+   field component host keep the document-level skin here. */
+.fld-status {
+	flex: none;
+	color: var(--t3);
+	font: var(--fs-meta) var(--sans);
+	font-variant-numeric: tabular-nums;
+}
+.fld-unit {
+	flex: none;
+	font: 12px var(--sans);
+	color: var(--t3);
+}
 .fld-step {
 	display: flex;
 	flex-direction: column;
