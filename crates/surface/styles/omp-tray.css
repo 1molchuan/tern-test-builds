@@ -1,5 +1,5 @@
 /* omp's tray (tray.rs, host feature `tray`): a row of live cards, one per running subagent and
-   background job, tucked 16px behind the composer: the popover glass with its own edge light and
+   background job, tucked 16px behind the composer: see-through glass with its own edge light and
    shadow (the transcript scrolls under it), rounded on top, where the open composer in front is
    painted. What floats over its cards (chevrons, the scrubber's name) is solid, never a second
    glass. The status row
@@ -88,7 +88,10 @@
 	border-radius: 16px 16px 0 0;
 	overflow: hidden;
 	background-color: var(--pop-fill);
-	backdrop-filter: var(--pop-filter);
+	/* fully frosted, so what scrolls under the cards blurs away, but only a fifth of the tint:
+	   over the usual plain pane the face stays the pane's color and the glass reads see-through,
+	   where the popover glass lifted it to an opaque-looking gray */
+	backdrop-filter: glass(frosted, rgb(from var(--glass-tint, var(--pop-face)) r g b / 20%));
 	/* no ring: glass lights its own edge, and a hairline over it read as a painted card */
 	box-shadow: var(--pop-shadow);
 	font: 13px/16px var(--sans);
