@@ -74,8 +74,10 @@ pub(super) struct Stage {
 	width:                 f32,
 	/// Grid: tiles per row the content was laid out with.
 	cols:                  usize,
-	/// The inline rename field, while its item is mounted.
-	rename:                Option<NodeId>,
+	/// The inline rename field and the entry it renames. A rebuild parks it
+	/// ([`keep_rename`]) and the remounted row takes it back, so the listing
+	/// changing never interrupts typing.
+	rename:                Option<(PathBuf, NodeId)>,
 }
 
 impl Stage {
@@ -164,6 +166,13 @@ enum Card {
 	Loading,
 	Failed(String),
 	Empty(&'static str, &'static str),
+}
+
+/// The entry being renamed, and its field when a rebuild parked it.
+#[derive(Clone, Copy)]
+struct Rename<'a> {
+	path:  &'a Path,
+	field: Option<NodeId>,
 }
 
 /// Items one mount built that need the app afterwards.
@@ -294,12 +303,12 @@ fn build_frame(
 	card: Option<&Card>,
 ) {
 	park_preview(ui, view);
+	keep_rename(ui, view);
 	let stage_el = view.stage_el;
 	ui.clear_children(stage_el);
 	let stage = &mut view.shown.stage;
 	stage.slots = Slots::default();
 	stage.columns.clear();
-	stage.rename = None;
 	stage.content = 0;
 	stage.generation += 1;
 	let pane_id = cx.pane_id;
@@ -362,11 +371,30 @@ fn build_frame(
 	}
 }
 
+/// Before a rebuild frees the items around it, parks the rename field on the
+/// root, still attached, so it keeps its text, caret and focus until its
+/// row remounts and takes it back; a field whose rename ended goes.
+fn keep_rename(ui: &mut Ui<Tern>, view: &mut ExplorerView) {
+	let Some((path, field)) = view.shown.stage.rename.take() else {
+		return;
+	};
+	if !ui.contains(field) {
+		return;
+	}
+	if view.renaming.as_deref() == Some(path.as_path()) {
+		ui.append(view.root, field);
+		ui.add_class(field, "parked");
+		view.shown.stage.rename = Some((path, field));
+	} else {
+		ui.remove(field);
+	}
+}
+
 /// Lays the visible entries out as the frame's items: their keys and
 /// extents, which the engine mounts from as the stage scrolls.
 fn build_content(ui: &mut Ui<Tern>, view: &mut ExplorerView, cx: &Cx, rec: bool) {
 	park_preview(ui, view);
-	view.shown.stage.rename = None;
+	keep_rename(ui, view);
 	view.shown.stage.generation += 1;
 	let slots = view.shown.stage.slots;
 	if let Some(head) = slots.head {
@@ -555,8 +583,8 @@ fn mount(app: &mut Tern, pane_id: u64, list: List, i: usize) -> NodeId {
 			mark(ui, view, el, i);
 		}
 		ui.detach(el);
-		if let Some(input) = built.rename {
-			view.shown.stage.rename = Some(input);
+		if let (Some(input), Some(path)) = (built.rename, view.renaming.clone()) {
+			view.shown.stage.rename = Some((path, input));
 			if view.rename_needs_focus {
 				ui.after(0.0, move |app: &mut Tern| focus_rename(app, pane_id));
 			}
@@ -580,7 +608,14 @@ fn mount_line(
 ) -> Option<NodeId> {
 	let stage = &view.shown.stage;
 	let container = stage.slots.lines?;
-	let renaming = view.renaming.as_deref();
+	let renaming = view.renaming.as_deref().map(|path| Rename {
+		path,
+		field: stage
+			.rename
+			.as_ref()
+			.filter(|(p, _)| p == path)
+			.map(|&(_, field)| field),
+	});
 	Some(match *stage.lines.get(i)? {
 		Line::Group(g) => {
 			let (title, count) = stage.groups.get(g)?;
@@ -678,6 +713,8 @@ fn focus_rename(app: &mut Tern, pane_id: u64) {
 		.shown
 		.stage
 		.rename
+		.as_ref()
+		.map(|&(_, field)| field)
 		.filter(|&n| view.rename_needs_focus && app.ui.contains(n))
 	else {
 		return;
@@ -765,7 +802,7 @@ fn list_row(
 	parent: NodeId,
 	entry: &EntryItem,
 	idx: usize,
-	(rel, renaming): (bool, Option<&Path>),
+	(rel, renaming): (bool, Option<Rename>),
 	built: &mut Built,
 ) -> NodeId {
 	let pane_id = cx.pane_id;
@@ -790,8 +827,8 @@ fn list_row(
 		</div>
 	);
 	Component::<Tern>::mount(entry.icon, ui, row.ico);
-	if renaming == Some(entry.path.as_path()) {
-		built.rename = Some(rename_input(ui, pane_id, row.name, &entry.path, &entry.name));
+	if let Some(rename) = renaming.filter(|r| r.path == entry.path) {
+		built.rename = Some(rename_field(ui, pane_id, row.name, entry, rename.field));
 		return row.root;
 	}
 	let rel_dir = rel
@@ -824,7 +861,7 @@ fn tile(
 	parent: NodeId,
 	entry: &EntryItem,
 	idx: usize,
-	renaming: Option<&Path>,
+	renaming: Option<Rename>,
 	built: &mut Built,
 ) -> NodeId {
 	let pane_id = cx.pane_id;
@@ -854,8 +891,8 @@ fn tile(
 		built.thumbs.push((thumb_key(cx, entry), thumb, false));
 	}
 	git_mark(ui, tile.art, entry, "ex-tile-git");
-	if renaming == Some(entry.path.as_path()) {
-		built.rename = Some(rename_input(ui, pane_id, tile.lbl, &entry.path, &entry.name));
+	if let Some(rename) = renaming.filter(|r| r.path == entry.path) {
+		built.rename = Some(rename_field(ui, pane_id, tile.lbl, entry, rename.field));
 	} else {
 		ui!(ui, tile.lbl => <span class="ex-tile-name">{entry.name.clone()}</span>);
 	}
@@ -972,16 +1009,22 @@ fn thumb_key(cx: &Cx, entry: &EntryItem) -> ThumbKey {
 	ThumbKey { host: cx.host, path: entry.path.clone(), mtime: entry.mtime, size: entry.size }
 }
 
-/// Mounts the inline rename field for `path` inside `parent`.
-fn rename_input(
+/// Puts the inline rename field for `entry` inside `parent`: the `parked`
+/// one a rebuild kept, or a new one holding the name.
+fn rename_field(
 	ui: &mut Ui<Tern>,
 	pane_id: u64,
 	parent: NodeId,
-	path: &Path,
-	current_name: &str,
+	entry: &EntryItem,
+	parked: Option<NodeId>,
 ) -> NodeId {
-	let from_enter = path.to_path_buf();
-	let from_blur = path.to_path_buf();
+	if let Some(field) = parked.filter(|&f| ui.contains(f)) {
+		ui.remove_class(field, "parked");
+		ui.append(parent, field);
+		return field;
+	}
+	let from_enter = entry.path.clone();
+	let from_blur = entry.path.clone();
 	let input = ui!(ui, parent =>
 		<input class="ex-ren" type="text"
 			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.stop()}
@@ -1015,7 +1058,7 @@ fn rename_input(
 			}}/>
 	)
 	.root;
-	ui.set_input_value(input, current_name);
+	ui.set_input_value(input, &entry.name);
 	input
 }
 

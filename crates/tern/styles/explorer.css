@@ -770,6 +770,13 @@
 	font-family: var(--sans);
 	font-size: 12.5px;
 	outline: none;
+	/* Parked on the root while a rebuild remounts its row (`items::keep_rename`):
+	   attached, so it keeps its text, caret and focus, but out of sight. */
+	&.parked {
+		position: absolute;
+		opacity: 0;
+		pointer-events: none;
+	}
 }
 
 /* ---------- Grid (Icons + Thumbnails) view */

@@ -588,6 +588,17 @@ fn refresh_visible(
 		view.visible = items;
 		view.shown.load = load;
 		view.shown.error = error;
+		// A rename whose entry left the listing (moved or deleted elsewhere)
+		// ends.
+		if load == Load::Loaded
+			&& view
+				.renaming
+				.as_ref()
+				.is_some_and(|p| !view.visible.iter().any(|e| e.path == *p))
+		{
+			view.renaming = None;
+			view.rename_needs_focus = false;
+		}
 	}
 
 	if !rec {
