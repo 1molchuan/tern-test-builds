@@ -37,8 +37,8 @@ use stencil_termview::Keyboard;
 use stencil_ui::{Document, Event, Key, KeyPress, Keymap, Modifiers, NodeId, PointerButton};
 use web_time::Instant;
 
-use super::{Face, ScreenPane, ScreenView, Tern, block_of, paint, paint::Zoom};
-use crate::view::{commands::Command, defer, keymap::Action, keys};
+use super::{Face, ScreenPane, ScreenView, Tern, control_on, paint, paint::Zoom};
+use crate::view::{commands::Command, defer, defer_tracked, keymap::Action, keys};
 
 /// USB HID usage of the C key (the copy chord's).
 pub const HID_C: u16 = 0x06;
@@ -326,7 +326,7 @@ pub(super) fn press(doc: &mut Document, root: NodeId, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
-	defer(doc, move |app| pointer_down(app, id, btn, Vec2::new(x, y), spot, held));
+	defer_tracked(doc, move |app| pointer_down(app, id, btn, Vec2::new(x, y), spot, held));
 }
 
 /// A press on block `id`'s canvas: with control on, a press over the frame
@@ -347,7 +347,7 @@ fn pointer_down(
 		grab_button(app, id, btn, true, held_mods);
 		return;
 	}
-	let control = block_of(app, id).control;
+	let control = control_on(app, id);
 	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.registered_mut::<crate::view::screen::ScreenView>(id) else {
@@ -377,7 +377,7 @@ pub(super) fn motion(doc: &mut Document, id: u64, grabbed: bool, ev: &mut Event)
 		ev.prevent();
 	}
 	let (x, y, held_mods) = (ev.x, ev.y, ev.mods);
-	defer(doc, move |app| pointer_move(app, id, x, y, held_mods));
+	defer_tracked(doc, move |app| pointer_move(app, id, x, y, held_mods));
 }
 
 /// The pointer moved over block `id`'s canvas (or anywhere, captured): the
@@ -393,7 +393,7 @@ fn pointer_move(app: &mut Tern, id: u64, x: f32, y: f32, held_mods: Modifiers) {
 		grab_motion(app, id, delta, held_mods);
 		return;
 	}
-	let control = block_of(app, id).control;
+	let control = control_on(app, id);
 	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.registered_mut::<crate::view::screen::ScreenView>(id) else {
@@ -432,7 +432,7 @@ pub(super) fn lift(doc: &mut Document, id: u64, drives: bool, zoom: Zoom, ev: &m
 		ev.stop();
 	}
 	let (btn, x, y, held_mods) = (ev.button, ev.x, ev.y, ev.mods);
-	defer(doc, move |app| pointer_up(app, id, btn, x, y, held_mods));
+	defer_tracked(doc, move |app| pointer_up(app, id, btn, x, y, held_mods));
 }
 
 /// A release over (or captured by) block `id`'s canvas: the host releases
@@ -451,7 +451,7 @@ fn pointer_up(app: &mut Tern, id: u64, btn: PointerButton, x: f32, y: f32, held_
 	let Some(view) = stage.registered_mut::<crate::view::screen::ScreenView>(id) else {
 		return;
 	};
-	if view.panning.take().is_some() {
+	if btn == PointerButton::Primary && view.panning.take().is_some() {
 		ui.release_pointer_capture();
 		return;
 	}
@@ -637,7 +637,7 @@ pub(super) fn magnify(doc: &mut Document, id: u64, ev: &mut Event) {
 	let at = Vec2::new(ev.x, ev.y) - r.origin();
 	ev.prevent();
 	ev.stop();
-	defer(doc, move |app| {
+	defer_tracked(doc, move |app| {
 		if let Some(view) = app.stage.registered::<ScreenView>(id) {
 			let zoom = paint::pinched(view.zoom(), fit, scale);
 			super::set_zoom(app, id, zoom, Some(at));
@@ -652,13 +652,13 @@ pub(super) fn wheel(doc: &mut Document, id: u64, grabbed: bool, live: bool, ev: 
 	let (delta, precise, held) = (ev.delta, ev.precise, ev.mods);
 	let viewer = held.alt && (held.secondary || held.primary);
 	if grabbed {
-		defer(doc, move |app| grab_wheel(app, id, delta, precise, held));
+		defer_tracked(doc, move |app| grab_wheel(app, id, delta, precise, held));
 	} else if (viewer || !live)
 		&& doc
 			.painted::<paint::Canvas>(ev.current)
 			.is_some_and(|p| p.0.borrow().zoom != Zoom::Fit)
 	{
-		defer(doc, move |app| {
+		defer_tracked(doc, move |app| {
 			if let Some(view) = app.stage.registered::<ScreenView>(id) {
 				pan_by(&mut app.ui, view, delta);
 			}
@@ -667,8 +667,8 @@ pub(super) fn wheel(doc: &mut Document, id: u64, grabbed: bool, live: bool, ev: 
 		&& let Some(Spot { at, inside: true, per, .. }) = locate(doc, ev.current, ev.x, ev.y)
 	{
 		let d = if precise { delta * per } else { delta / LINE };
-		defer(doc, move |app| {
-			let control = block_of(app, id).control;
+		defer_tracked(doc, move |app| {
+			let control = control_on(app, id);
 			if let Some(view) = app
 				.stage
 				.registered_mut::<ScreenView>(id)
@@ -759,7 +759,7 @@ fn route_key(app: &mut Tern, id: u64, press: &KeyPress, time: f64, route: KeyRou
 		KeyRoute::Text => return,
 		KeyRoute::Host => {},
 	}
-	let control = block_of(app, id).control;
+	let control = control_on(app, id);
 	let keyboard = app.session.settings.keyboard();
 	let Some(view) = app
 		.stage
@@ -851,7 +851,7 @@ pub(super) fn text(doc: &mut Document, id: u64, input: NodeId) {
 	let typed = typed.to_owned();
 	doc.set_input_value(input, "");
 	defer(doc, move |app| {
-		let control = block_of(app, id).control;
+		let control = control_on(app, id);
 		if let Some(view) = app
 			.stage
 			.registered_mut::<ScreenView>(id)
@@ -875,7 +875,7 @@ fn again(app: &Tern, id: u64, press: &KeyPress, at: f64) -> bool {
 	};
 	released.lifted
 		&& at - released.at <= AGAIN_MS
-		&& !block_of(app, id).control
+		&& !control_on(app, id)
 		&& keys::binds(press, &Action::Run(Command::ReleaseScreen))
 }
 

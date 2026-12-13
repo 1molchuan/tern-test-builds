@@ -615,15 +615,15 @@ enum HeaderAction {
 /// A divider being dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drag {
-	/// The split.
-	split: u64,
-	/// Its axis.
-	axis:  Axis,
-	/// Its area (fractions of the stage).
-	area:  Rect,
+	/// The grip that captured the pointer.
+	grip:    NodeId,
+	/// Split geometry when the press began.
+	divider: Divider,
 	/// The ratio the pointer moved it to since the last frame, which
 	/// [`tick`] takes.
-	to:    Option<f32>,
+	to:      Option<f32>,
+	/// A live resize needs publishing on release.
+	changed: bool,
 }
 
 /// The mounted stage.
@@ -1340,7 +1340,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// taking focus (a click into a page, which the native view keeps from
 	// the document).
 	doc.on_capture_event(inner, EventKind::PointerDown, move |doc, _| {
-		super::defer(doc, move |app| {
+		super::defer_tracked(doc, move |app| {
 			app.stage.pressed = (app.session.focus_id() != Some(id)).then_some(id);
 			claim(app, id);
 		});
@@ -1349,7 +1349,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// release's click target is already hit-tested.
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
 		doc.on_capture_event(inner, kind, move |doc, _| {
-			super::defer(doc, move |app| {
+			super::defer_tracked(doc, move |app| {
 				if app.stage.pressed.take() == Some(id) {
 					app.render();
 				}
@@ -1362,7 +1362,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	doc.on_capture_event(inner, EventKind::FocusIn, move |doc, ev| {
 		let target = ev.target;
 		if doc.focused() == Some(target) {
-			super::defer(doc, move |app| {
+			super::defer_tracked(doc, move |app| {
 				// A click queued ahead of this claim may already have moved
 				// focus to a newly opened tab.
 				if app.ui.focused() == Some(target) {
@@ -1373,7 +1373,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	});
 	doc.on_capture_event(inner, EventKind::Native, move |doc, ev| {
 		if matches!(WebEvent::of(ev), Some(WebEvent::Focus(true))) {
-			super::defer(doc, move |app| claim(app, id));
+			super::defer_tracked(doc, move |app| claim(app, id));
 		}
 	});
 	super::files::drag::attach_pane_body(ui, inner, id);
@@ -3246,7 +3246,7 @@ fn edges(doc: &mut Document, root: NodeId, at: Option<Rect>) {
 fn sync_dividers(app: &mut Tern, dividers: &[Divider], root: Option<&Node>) {
 	let stage = app.stage.root;
 	if let Some(drag) = &app.stage.drag
-		&& !dividers.iter().any(|d| d.split == drag.split)
+		&& !dividers.iter().any(|d| d.split == drag.divider.split)
 	{
 		app.stage.drag = None;
 		app.ui.remove_class(stage, "sizing");
@@ -3287,21 +3287,32 @@ impl RetainedComponent for Grip {
 			<div class="tn-div" class:row={d.axis == Axis::Row} class:col={d.axis == Axis::Column}
 				title={tr!("stage.stage.drag_to_resize_double_click_to_even")}
 				on:pointerdown={|doc, ev| {
+					if ev.button != stencil_ui::PointerButton::Primary {
+						return;
+					}
 					ev.prevent();
 					ev.stop();
 					let current = ev.current;
 					doc.set_pointer_capture(current);
-					super::defer(doc, move |app| drag_start(app, current));
+					super::defer_tracked(doc, move |app| drag_start(app, current));
 				}}
 				on:pointermove={|doc, ev| {
-					let (x, y) = (ev.x, ev.y);
-					super::defer(doc, move |app| drag_move(app, x, y));
+					if doc.input().pressed() == Some(stencil_ui::PointerButton::Primary) {
+						let (current, x, y) = (ev.current, ev.x, ev.y);
+						super::defer_tracked(doc, move |app| drag_move(app, current, x, y));
+					}
 				}}
-				on:pointerup={|doc, ev| release_grip(doc, ev)}
+				on:pointerup={|doc, ev| {
+					if ev.button == stencil_ui::PointerButton::Primary {
+						release_grip(doc, ev);
+					}
+				}}
 				on:pointercancel={|doc, ev| release_grip(doc, ev)}
-				on:dblclick={move |doc, _| super::defer(doc, move |app| {
-					app.session.set_ratio(split, 0.5, floor(app));
-					app.render_screens();
+				on:lostpointercapture={|doc, ev| release_grip(doc, ev)}
+				on:dblclick={move |doc, _| super::defer_tracked(doc, move |app| {
+					if move_split(app, split, 0.5) {
+						app.edited();
+					}
 				})}/>
 		);
 		let at = d.at(ratio) * 100.0;
@@ -3322,7 +3333,7 @@ impl RetainedComponent for Grip {
 
 fn release_grip(doc: &mut Document, event: &mut Event) {
 	let current = event.current;
-	super::defer(doc, move |app| drag_end(app, current));
+	super::defer_tracked(doc, move |app| drag_end(app, current));
 }
 
 /// The smallest pane as a [`Floor`] of the stage at its last layout.
@@ -3399,24 +3410,37 @@ fn drag_start(app: &mut Tern, current: NodeId) {
 	app.ui.add_class(current, "dragging");
 	// `.sizing`: the panes' grid sizes show while it drags (stage.css).
 	app.ui.add_class(app.stage.root, "sizing");
-	app.stage.drag = Some(Drag { split: d.split, axis: d.axis, area: d.area, to: None });
+	app.stage.drag = Some(Drag { grip: current, divider: d, to: None, changed: false });
 }
 
 /// Follows the pointer with the dragged divider: notes the ratio for the
 /// next frame ([`drag_apply`]). Reads the stage's box as last laid out, so
 /// the moves queued between frames lay nothing out.
-fn drag_move(app: &mut Tern, x: f32, y: f32) {
-	let Some(d) = app.stage.drag.as_mut() else {
+fn drag_move(app: &mut Tern, current: NodeId, x: f32, y: f32) {
+	let Some(drag) = app.stage.drag.as_mut().filter(|d| d.grip == current) else {
 		return;
 	};
 	let r = app.ui.rect_now(app.stage.root).raw();
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return;
 	}
-	d.to = Some(match d.axis {
+	let d = drag.divider;
+	drag.to = Some(match d.axis {
 		Axis::Row => ((x - r.x) / r.w - d.area.x) / d.area.w,
 		Axis::Column => ((y - r.y) / r.h - d.area.y) / d.area.h,
 	});
+}
+
+/// A pointer past the pane floor can keep moving while the split stands still.
+fn move_split(app: &mut Tern, split: u64, ratio: f32) -> bool {
+	let Some(before) = app.session.tab().and_then(|tab| tab.root.ratio(split)) else {
+		return false;
+	};
+	if before == ratio {
+		return false;
+	}
+	app.session.set_ratio(split, ratio, floor(app));
+	app.session.tab().and_then(|tab| tab.root.ratio(split)) != Some(before)
 }
 
 /// Moves the dragged divider to the ratio its pointer last asked for.
@@ -3425,23 +3449,32 @@ fn drag_apply(app: &mut Tern) {
 		.stage
 		.drag
 		.as_mut()
-		.and_then(|d| Some((d.split, d.to.take()?)))
+		.and_then(|d| Some((d.divider.split, d.to.take()?)))
 	else {
 		return;
 	};
-	app.session.set_ratio(split, ratio, floor(app));
-	app.render_screens();
+	if move_split(app, split, ratio) {
+		if let Some(drag) = &mut app.stage.drag {
+			drag.changed = true;
+		}
+		app.render_screens();
+	}
 }
 
 /// Ends a divider drag (released or canceled) where the pointer last took
 /// it.
 fn drag_end(app: &mut Tern, current: NodeId) {
+	if app.stage.drag.is_none_or(|d| d.grip != current) {
+		return;
+	}
 	// Still dragging: the last move lands without the arrangement's motion.
 	drag_apply(app);
-	if app.stage.drag.take().is_some() {
+	if let Some(drag) = app.stage.drag.take() {
 		app.ui.remove_class(current, "dragging");
 		app.ui.remove_class(app.stage.root, "sizing");
-		app.render();
+		if drag.changed {
+			app.edited();
+		}
 	}
 }
 

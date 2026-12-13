@@ -6,7 +6,7 @@ use stencil_kit::{AttachedPopover, Kbd, Popover, PopoverDismiss};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, ui};
 
-use super::{Tern, defer};
+use super::{Tern, defer, defer_tracked};
 
 /// A mounted card and its body slot.
 pub struct Card {
@@ -125,7 +125,8 @@ pub fn pane(ui: &mut Document, root: NodeId, actions: PaneActions) {
 	);
 }
 
-/// Pointer and gesture hooks supplied by a floating card's host.
+/// Pointer and gesture hooks supplied by a floating card's host. Hooks
+/// patch the card directly and request a render for changes to other views.
 pub struct Interactions {
 	pub press:        fn(&mut Tern, u64, &mut Event),
 	pub drag:         fn(&mut Tern, u64, &mut Event),
@@ -177,13 +178,14 @@ pub fn interactions(ui: &mut Document, root: NodeId, id: u64, hooks: Interaction
 					}
 				},
 				EventKind::PointerMove if doc.has_class(root, "pip-dragging") => ev.stop(),
+				EventKind::PointerUp if ev.button != PointerButton::Primary => return,
 				EventKind::PointerUp if ev.target == root && doc.has_class(root, "pip-lift") => {
 					ev.stop();
 				},
 				_ => {},
 			}
 			let mut event = ev.clone();
-			defer(doc, move |app| hook(app, id, &mut event));
+			defer_tracked(doc, move |app| hook(app, id, &mut event));
 		});
 	}
 	for (kind, hook) in [
@@ -192,7 +194,14 @@ pub fn interactions(ui: &mut Document, root: NodeId, id: u64, hooks: Interaction
 		(EventKind::PointerEnter, hooks.enter),
 		(EventKind::PointerLeave, hooks.leave),
 	] {
-		ui.on_event(root, kind, move |doc, _| defer(doc, move |app| hook(app, id)));
+		ui.on_event(root, kind, move |doc, _| {
+			if matches!(kind, EventKind::PointerEnter | EventKind::PointerLeave)
+				&& !doc.has_class(root, "pip")
+			{
+				return;
+			}
+			defer_tracked(doc, move |app| hook(app, id));
+		});
 	}
 }
 

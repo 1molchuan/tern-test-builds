@@ -35,7 +35,7 @@ use stencil_ui::{
 };
 
 use super::FileRef;
-use crate::view::{Tern, glimpse, quicklook};
+use crate::view::{Tern, defer_tracked, glimpse, quicklook};
 
 /// How long (ms) the pointer rests on a file row before its card shows.
 /// Matches the surface hovercard's 350/200/150 ms timing.
@@ -87,7 +87,9 @@ pub fn attach(app: &mut Tern) {
 	let (root, body) = (app.tree.root, app.ui.body());
 	app.ui.on_action::<FlyoutAction>(root, |doc, action| {
 		let action = *action;
-		crate::view::defer(doc, move |app| match action {
+		// Quick Look renders an opened card and schedules a closed card's
+		// cleanup. Following the pointer or waiting for a rest needs neither.
+		defer_tracked(doc, move |app| match action {
 			FlyoutAction::Follow => {
 				app.tree.flyout.noted = false;
 				settle(app);
@@ -98,27 +100,26 @@ pub fn attach(app: &mut Tern) {
 	});
 	app.ui.on(root, EventKind::PointerMove, |doc, ev| {
 		let touch = ev.pointer.kind == PointerType::Touch;
-		crate::view::defer(doc, move |app| moved(app, touch));
+		defer_tracked(doc, move |app| moved(app, touch));
 	});
 	app.ui
-		.on(root, EventKind::PointerLeave, |doc, _| crate::view::defer(doc, follow));
+		.on(root, EventKind::PointerLeave, |doc, _| defer_tracked(doc, follow));
 	app.ui
-		.on(root, EventKind::Wheel, |doc, _| crate::view::defer(doc, dismiss));
+		.on(root, EventKind::Wheel, |doc, _| defer_tracked(doc, dismiss));
 	app.ui.on_capture(body, EventKind::PointerDown, |doc, ev| {
 		let touch = ev.pointer.kind == PointerType::Touch;
 		let primary = ev.button == PointerButton::Primary;
 		let target = ev.target;
-		crate::view::defer(doc, move |app| press(app, touch, primary, target));
+		defer_tracked(doc, move |app| press(app, touch, primary, target));
 	});
-	app.ui.on_capture(body, EventKind::PointerUp, |doc, _| {
-		crate::view::defer(doc, |app| app.tree.flyout.pressed = false);
-	});
-	app.ui.on(body, EventKind::DragEnd, |doc, _| {
-		crate::view::defer(doc, |app| app.tree.flyout.pressed = false);
-	});
+	for kind in [EventKind::PointerUp, EventKind::PointerCancel, EventKind::DragEnd] {
+		app.ui.on_capture(body, kind, |doc, _| {
+			defer_tracked(doc, |app| app.tree.flyout.pressed = false);
+		});
+	}
 	app.ui.on_capture(body, EventKind::KeyDown, |doc, ev| {
 		let escape = ev.key == Some(Key::Escape);
-		crate::view::defer(doc, move |app| key(app, escape));
+		defer_tracked(doc, move |app| key(app, escape));
 	});
 }
 
@@ -246,10 +247,9 @@ fn show(app: &mut Tern, file: &FileRef, host: NodeId, warm: bool) {
 		HoverWatch::<FileRef>::suppress_tooltip(&mut app.ui, card, true);
 		if app.tree.flyout.wired != Some(card) {
 			app.tree.flyout.wired = Some(card);
-			app.ui
-				.on(card, EventKind::PointerMove, |doc, _| crate::view::defer(doc, follow));
-			app.ui
-				.on(card, EventKind::PointerLeave, |doc, _| crate::view::defer(doc, follow));
+			for kind in [EventKind::PointerMove, EventKind::PointerLeave] {
+				app.ui.on(card, kind, |doc, _| defer_tracked(doc, follow));
+			}
 		}
 	}
 }

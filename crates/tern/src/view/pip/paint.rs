@@ -49,15 +49,43 @@ pub fn attach(ui: &mut Document, root: NodeId, id: u64) {
 	wire(ui, root, id);
 }
 
-#[derive(Clone, Copy, Default)]
-struct SizingGrip(bool);
+/// Present on the grip that owns a resize, from press through release.
+struct SizingGrip;
+
+fn is_lifted(app: &Tern, id: u64) -> bool {
+	app.pip.drag.as_ref().is_some_and(|d| d.pane == id && d.lifted)
+}
 
 pub(super) fn wire(ui: &mut Document, root: NodeId, id: u64) {
 	crate::view::card::interactions(ui, root, id, crate::view::card::Interactions {
-		press: |app, id, ev| press(app, id, ev, false),
-		drag: drag_move,
+		press: |app, id, ev| {
+			let menu = app.menus.root();
+			press(app, id, ev, false);
+			if app.menus.root() != menu || is_lifted(app, id) {
+				app.edited();
+			}
+		},
+		drag: |app, id, ev| {
+			let lifted = is_lifted(app, id);
+			drag_move(app, id, ev);
+			// Lifting changes the deck and which cards fit. From then on
+			// only the held transform and guides follow the pointer.
+			if !lifted && is_lifted(app, id) {
+				app.edited();
+			}
+		},
 		release,
-		cancel,
+		cancel: |app, id| {
+			let Some(d) = app.pip.drag.as_ref().filter(|d| d.pane == id) else {
+				return;
+			};
+			if d.lifted {
+				app.edited();
+			} else {
+				app.ui.remove_class(d.root, "pip-lift");
+			}
+			cancel(app, id);
+		},
 		double_click: dblclick,
 		enter: |app, id| hover(app, Some(id)),
 		leave: |app, id| {
@@ -75,35 +103,34 @@ pub(super) fn wire(ui: &mut Document, root: NodeId, id: u64) {
 	] {
 		let grip = ui!(retain ui, root => <div class="tn-pip-grip" aria-label={label}/>);
 		ui.add_class(grip, axis);
-		ui.set_state(grip, SizingGrip(false));
 		ui.on_event(grip, EventKind::PointerDown, move |doc, ev| {
-			if ev.button == PointerButton::Primary {
-				doc.set_state(ev.current, SizingGrip(true));
-				ev.stop();
-				ev.prevent();
+			if ev.button != PointerButton::Primary {
+				return;
 			}
+			doc.set_state(ev.current, SizingGrip);
+			ev.stop();
+			ev.prevent();
 			let mut ev = ev.clone();
-			super::super::defer(doc, move |app| {
-				grip_press(app, id, axes, &mut ev);
-			});
+			crate::view::defer_tracked(doc, move |app| grip_press(app, id, axes, &mut ev));
 		});
 		ui.on_event(grip, EventKind::PointerMove, move |doc, ev| {
-			if doc.state::<SizingGrip>(ev.current).is_some_and(|g| g.0) {
-				ev.stop();
+			if doc.state::<SizingGrip>(ev.current).is_none() {
+				return;
 			}
+			ev.stop();
 			let mut ev = ev.clone();
-			super::super::defer(doc, move |app| {
-				grip_move(app, id, &mut ev);
+			crate::view::defer_tracked(doc, move |app| grip_move(app, id, &mut ev));
+		});
+		for kind in [EventKind::PointerUp, EventKind::PointerCancel, EventKind::LostPointerCapture] {
+			ui.on_event(grip, kind, move |doc, ev| {
+				if kind == EventKind::PointerUp && ev.button != PointerButton::Primary {
+					return;
+				}
+				if doc.take_state::<SizingGrip>(ev.current).is_some() {
+					crate::view::defer_tracked(doc, move |app| grip_release(app, id));
+				}
 			});
-		});
-		ui.on_event(grip, EventKind::PointerUp, move |doc, ev| {
-			doc.set_state(ev.current, SizingGrip(false));
-			super::super::defer(doc, move |app| grip_release(app, id));
-		});
-		ui.on_event(grip, EventKind::LostPointerCapture, move |doc, ev| {
-			doc.set_state(ev.current, SizingGrip(false));
-			super::super::defer(doc, move |app| grip_release(app, id));
-		});
+		}
 	}
 }
 

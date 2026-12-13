@@ -95,7 +95,7 @@ pub fn mount(ui: &mut Document, button: NodeId, icon: IconHandle, strip: NodeId)
 			<button class="icon-btn tb-blk" aria-label={name.clone()} title={title(&name, command)}
 				on:pointerdown={move |doc, ev| {
 					let ev = ev.clone();
-					super::defer(doc, move |app| panedrag::arm(app, Dragged::Block(command), &ev));
+					super::defer_tracked(doc, move |app| panedrag::arm(app, Dragged::Block(command), &ev));
 				}}
 				on:click={move |doc, _| super::defer(doc, move |app| choose(app, command))}/>
 		);
@@ -107,15 +107,16 @@ pub fn mount(ui: &mut Document, button: NodeId, icon: IconHandle, strip: NodeId)
 	ui.set_attr(button, "aria-haspopup", "true");
 	ui.set_attr(button, "aria-controls", "tb-blocks");
 	ui.set_attr(button, "aria-expanded", "false");
-	ui.on_layer_dismiss(strip, |doc| super::defer(doc, close));
+	ui.on_layer_dismiss(strip, |doc| super::defer_tracked(doc, close));
 	ui.on_event(button, EventKind::PointerDown, press);
-	ui.on_event(button, EventKind::PointerUp, |doc, _| super::defer(doc, stop_timer));
-	ui.on_event(button, EventKind::PointerCancel, |doc, _| super::defer(doc, stop_timer));
+	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
+		ui.on_event(button, kind, |doc, _| super::defer_tracked(doc, stop_timer));
+	}
 	for node in [button, strip] {
 		ui.on_event(node, EventKind::KeyDown, move |doc, ev| key(doc, button, strip, ev));
-		ui.on_event(node, EventKind::PointerEnter, |doc, _| super::defer(doc, enter));
+		ui.on_event(node, EventKind::PointerEnter, |doc, _| super::defer_tracked(doc, enter));
 		ui.on_event(node, EventKind::PointerLeave, |doc, _| {
-			super::defer(doc, |app| {
+			super::defer_tracked(doc, |app| {
 				app.tabbar.add.over = false;
 				stop_timer(app);
 				leave(app);
@@ -159,14 +160,14 @@ pub fn click(app: &mut Tern, _: &mut Event) {
 fn press(doc: &mut Document, ev: &mut Event) {
 	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary) {
 		ev.stop();
-		super::defer(doc, |app| {
+		super::defer_tracked(doc, |app| {
 			app.tabbar.add.held = false;
 			open(app, false);
 		});
 		return;
 	}
 	let ev = ev.clone();
-	super::defer(doc, move |app| arm(app, &ev));
+	super::defer_tracked(doc, move |app| arm(app, &ev));
 }
 
 fn arm(app: &mut Tern, ev: &Event) {
@@ -183,7 +184,7 @@ fn arm(app: &mut Tern, ev: &Event) {
 		return;
 	};
 	let timer = app.ui.after_for(button, HOLD_MS, |doc| {
-		super::defer(doc, |app| {
+		super::defer_tracked(doc, |app| {
 			app.tabbar.add.timer = None;
 			app.tabbar.add.held = true;
 			open(app, false);
@@ -203,7 +204,7 @@ fn enter(app: &mut Tern) {
 		return;
 	};
 	let timer = app.ui.after_for(button, HOVER_MS, |doc| {
-		super::defer(doc, |app| {
+		super::defer_tracked(doc, |app| {
 			app.tabbar.add.timer = None;
 			if app.tabbar.add.over && !app.tabbar.add.open {
 				open(app, true);
@@ -222,8 +223,8 @@ fn leave(app: &mut Tern) {
 	let Some(button) = app.tabbar.add.button else {
 		return;
 	};
-	app.ui.after_for(button, LEAVE_MS, |doc| {
-		super::defer(doc, |app| {
+	app.ui.debounce(button, LEAVE_MS, |doc| {
+		super::defer_tracked(doc, |app| {
 			let add = &app.tabbar.add;
 			if add.open && add.hovered && !add.over {
 				close(app);
@@ -277,8 +278,11 @@ fn open(app: &mut Tern, hovered: bool) {
 		.show_top_layer(strip, LayerTier::Popover, InputTrap::None);
 	app.ui.set_layer_light_dismiss(strip, Some(button));
 	let add = &mut app.tabbar.add;
-	add.open = true;
 	add.hovered = hovered;
+	if !add.open {
+		add.open = true;
+		app.edited();
+	}
 }
 
 /// Folds the strip back into +, handing focus back to + if it was inside.
@@ -312,6 +316,7 @@ fn close(app: &mut Tern) {
 	}
 	// An auto-hidden column it held out may go back in now.
 	super::sidebar::sync(app);
+	app.edited();
 }
 
 /// Keys on + and in the strip: ↓ or → on + opens it, focus staying on +
@@ -321,7 +326,7 @@ fn key(doc: &mut Document, button: NodeId, strip: NodeId, ev: &mut Event) {
 	if !doc.has_class(strip, "open") {
 		if matches!(ev.key, Some(Key::Down | Key::Right)) {
 			ev.prevent();
-			super::defer(doc, |app| open(app, false));
+			super::defer_tracked(doc, |app| open(app, false));
 		}
 		return;
 	}
@@ -333,7 +338,7 @@ fn key(doc: &mut Document, button: NodeId, strip: NodeId, ev: &mut Event) {
 		(Some(Key::Escape), _) => {
 			ev.prevent();
 			ev.stop();
-			super::defer(doc, close);
+			super::defer_tracked(doc, close);
 			return;
 		},
 		(Some(Key::Right), Some(i)) => (i + 1) % items.len(),

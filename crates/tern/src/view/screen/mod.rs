@@ -475,9 +475,9 @@ impl RetainedComponent for ScreenPane {
 						on:pointerdown={move |doc, ev| input::press(doc, root, id, ev)}
 						on:pointermove={move |doc, ev| input::motion(doc, id, grabbed, ev)}
 						on:pointerup={move |doc, ev| input::lift(doc, id, grabbed || live, zoom, ev)}
-						on:pointerleave={move |doc, _| super::defer(doc, move |app| input::pointer_left(app, id))}
-						on:lostpointercapture={move |doc, _| super::defer(doc, move |app| input::lost(app, id))}
-						on:pointercancel={move |doc, _| super::defer(doc, move |app| input::lost(app, id))}
+						on:pointerleave={move |doc, _| super::defer_tracked(doc, move |app| input::pointer_left(app, id))}
+						on:lostpointercapture={move |doc, _| super::defer_tracked(doc, move |app| input::lost(app, id))}
+						on:pointercancel={move |doc, _| super::defer_tracked(doc, move |app| input::lost(app, id))}
 						on:wheel={move |doc, ev| input::wheel(doc, id, grabbed, live, ev)}
 						on:magnify={move |doc, ev| input::magnify(doc, id, ev)}/>
 				</div>
@@ -487,7 +487,7 @@ impl RetainedComponent for ScreenPane {
 					on:keydown={|doc, ev| input::key_down(doc, ev)}
 					on:keyup={move |doc, ev| input::key_up(doc, id, live, ev)}
 					on:input={move |doc, ev| input::text(doc, id, ev.current)}
-					on:blur={move |doc, _| super::defer(doc, move |app| input::blurred(app, id))}/>
+					on:blur={move |doc, _| super::defer_tracked(doc, move |app| input::blurred(app, id))}/>
 				<div class="sc-banner" class:on={face.banner.is_some()} role="status">
 					if let Some((reason, fixable)) = &face.banner {
 						<div class="sc-pill" title={reason.as_str()}>
@@ -898,6 +898,14 @@ pub fn release_control(app: &mut Tern) {
 		view.released = Some(input::Released { at, lifted: false });
 	}
 	app.render();
+}
+
+/// Reads the input mode without cloning the display name on every move.
+fn control_on(app: &Tern, id: u64) -> bool {
+	app.session
+		.pane(id)
+		.and_then(Pane::screen)
+		.map_or(ScreenBlock::new().control, |block| block.control)
 }
 
 /// Screen block `id`'s display and modes (the defaults once it is gone).
@@ -1621,7 +1629,7 @@ fn main_display(app: &mut Tern, id: u64) {
 
 /// Switches block `id` between control and view only.
 fn toggle_control(app: &mut Tern, id: u64) {
-	let on = block_of(app, id).control;
+	let on = control_on(app, id);
 	app.session.set_screen_control(id, !on);
 	app.render();
 }
@@ -1753,7 +1761,7 @@ fn zoom_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 /// it go. The host's pointer starts where it was last sent, or in the
 /// display's middle.
 pub fn grab(app: &mut Tern, id: u64, on: bool) {
-	let control = block_of(app, id).control;
+	let control = control_on(app, id);
 	let Some(view) = app
 		.stage
 		.registered_mut::<crate::view::screen::ScreenView>(id)
@@ -1837,7 +1845,7 @@ pub fn toggle_focused_grab(app: &mut Tern) {
 /// grabbed).
 pub fn drives(app: &Tern) -> bool {
 	focused_id(app).is_some_and(|id| {
-		let control = block_of(app, id).control;
+		let control = control_on(app, id);
 		app.stage
 			.registered::<crate::view::screen::ScreenView>(id)
 			.is_some_and(|v| v.live(control))
@@ -2234,7 +2242,7 @@ pub fn host_sync(app: &mut Tern, host: &mut stencil_platform::Host) {
 /// copies comes back to this clipboard); false for other blocks and while
 /// the host isn't driven.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	let control = block_of(app, id).control;
+	let control = control_on(app, id);
 	let Some(view) = app
 		.stage
 		.registered_mut::<crate::view::screen::ScreenView>(id)
@@ -2253,7 +2261,7 @@ pub fn paste(app: &mut Tern, text: &str) -> bool {
 	let Some(id) = app.session.focus_id().filter(|_| focused(app)) else {
 		return false;
 	};
-	let control = block_of(app, id).control;
+	let control = control_on(app, id);
 	let Some(view) = app
 		.stage
 		.registered_mut::<crate::view::screen::ScreenView>(id)

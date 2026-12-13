@@ -243,7 +243,7 @@ const fn link_mod(mods: Modifiers) -> bool {
 pub fn attach(ui: &mut Document, body: NodeId, pane: u64) {
 	underline(ui, body, false);
 	ui.on_action(body, move |doc, &input: &Input| {
-		super::defer(doc, move |app| match input {
+		super::defer_tracked(doc, move |app| match input {
 			Input::Move(over, mods) => {
 				hover(app, Some(over));
 				let held = link_mod(mods);
@@ -444,6 +444,8 @@ pub(super) fn open_path(
 	match kind {
 		Kind::File => {
 			app.session.focus(pane);
+			// A plugin may handle the open without rendering the focus change.
+			app.edited();
 			let how = if beside {
 				Where::Beside
 			} else {
