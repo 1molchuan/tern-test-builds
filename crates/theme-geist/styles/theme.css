@@ -50,6 +50,13 @@
 	--carly-block-gradient: linear-gradient(120deg, #ff4f9a, #8b5cf6 55%, #3b82f6);
 	--console-pane: light-dark(#fcfcfa, #232327);
 	--composer-specular: rgba(255, 255, 255, 0.55);
+	/* the open composer (and the bars and cards standing in for it) is a painted face over a
+	   blur, not `glass()`: what you write in reads as a surface; folded it is glass */
+	--composer-face: light-dark(
+		rgb(from var(--pop-face) r g b/86%),
+		rgb(from var(--pop-face) r g b/88%)
+	);
+	--composer-filter: blur(30px) saturate(180%);
 	--composer-shadow: 0 18px 50px -14px rgba(0, 0, 0, 0.28);
 	--composer-shadow-dark: 0 24px 60px -16px rgba(0, 0, 0, 0.75);
 	--omp-panel-well: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
@@ -275,6 +282,8 @@
 }
 [data-theme='dark'] {
 	color-scheme: dark;
+	/* the dark's blur darkens what it covers, so light ink stays readable over it */
+	--composer-filter: blur(30px) saturate(160%) brightness(0.85);
 	/* solid raised surfaces are edged by hairlines; depth is lightness, not glow */
 	--sheet-rim: linear-gradient(rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.09));
 	--sheet-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);

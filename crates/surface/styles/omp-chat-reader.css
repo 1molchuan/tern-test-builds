@@ -1151,10 +1151,6 @@
    none within 0.9s; at rest the glass carries no hue (apple-craft §5) */
 .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
 	&::before {
-		content: '';
-		position: absolute;
-		z-index: -1;
-		pointer-events: none;
 		inset: auto 10% -18px;
 		height: 44px;
 		background: conic-gradient(from 0deg, var(--rd-aurora));
@@ -2514,10 +2510,13 @@
 	margin-top: calc(-1 * var(--rd-gap));
 }
 
-/* a non-omp chat's empty card (a plugin's welcome, holding the composer's slot): a content card, solid
-   under the float's shadow; its seated composer's text, footer and the card's text share one column */
+/* a non-omp chat's empty card (a plugin's welcome, holding the composer's slot): the open
+   composer's painted face over its blur, rimmed; its seated composer's text, footer and the card's
+   text share one column */
 .sf-chat-reader .sf-card:not([data-role^='omp.']):has(> .sf-slot) {
-	background: var(--card);
+	background: var(--composer-face);
+	backdrop-filter: var(--composer-filter);
+	-stencil-rim: var(--rim);
 	box-shadow: var(--pop-shadow);
 }
 .sf-chat-reader.sf-dock > .sf-col:not([data-role]) > .sf-editor {

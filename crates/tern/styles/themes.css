@@ -228,6 +228,8 @@ html.tn-themed.inactive {
 		--pop-fill: var(--tn-pop);
 		--modal-filter: none;
 		--pop-filter: none;
+		--composer-face: var(--tn-pop);
+		--composer-filter: none;
 		/* what floats takes the opaque fill and no glass (the tokens above) and an outline */
 		&.lay-float #tabbar .tb-in,
 		.cmdk,

@@ -28,6 +28,7 @@ Glass belongs **only to the floating functional and navigation layer** above con
 | **Glass on glass** (sticky headers/footers pinned inside a glass sheet) | **Never** | Plain `blur()` scroll-edge band (`--ov-frost`) or `mask-image` fade |
 | **Non-interactive status badges** painted over content | **Never** | Solid chip or quiet fill (glass reads as interactive) |
 | **Solid layout skins** (Tern dock layout) | **Never** | Solid `--dock-ink` (`--pop-filter: none`, `--modal-filter: none`) |
+| **The open chat composer** (and a plugin's welcome card holding it), by the user's call | **Never** | Painted `--composer-face` over `--composer-filter`, rimmed (`omp-composer.css`); only the folded composer is small glass |
 
 ## 3. Picking a token or variant
 
