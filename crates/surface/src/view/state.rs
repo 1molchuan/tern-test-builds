@@ -82,7 +82,11 @@ impl Nodes {
 		if let Entry::Occupied(old) = &entry
 			&& Self::indexed(old.get().kind)
 		{
-			indexed = self.by_kind.get_mut(&old.get().kind).unwrap().take(old.key());
+			indexed = self
+				.by_kind
+				.get_mut(&old.get().kind)
+				.unwrap()
+				.take(old.key());
 		}
 		if Self::indexed(m.kind) {
 			self
@@ -179,8 +183,9 @@ impl State {
 
 	/// Where `main`'s top-level block holding node `id` sits, drawn or not:
 	/// its `(top, height)` in `main`'s px (from its border box) by the
-	/// blocks' laid-out, else estimated, extents. `None` when `id` is not
-	/// in `main` or `main`'s items are not taken yet.
+	/// units' laid-out, else estimated, extents, a block joining a unit
+	/// ([`Blocks`]) at its unit's. `None` when `id` is not in `main` or
+	/// `main`'s items are not taken yet.
 	pub(super) fn estimate(
 		&self,
 		ui: &stencil_ui::Document,
@@ -188,12 +193,12 @@ impl State {
 		id: &str,
 	) -> Option<(f32, f32)> {
 		let main = self.regions[0];
-		let index = Self::block_index(doc, id)?;
-		if index >= ui.items_len(main) {
+		let unit = self.transcript.blocks.unit(Self::block_index(doc, id)?)?;
+		if unit >= ui.items_len(main) {
 			return None;
 		}
-		let e = ui.item_extent(main, index);
-		let top = ui.node(main).layout().border.top + ui.item_top(main, index);
+		let e = ui.item_extent(main, unit);
+		let top = ui.node(main).layout().border.top + ui.item_top(main, unit);
 		Some((top, (e.px - e.after).max(0.0)))
 	}
 
@@ -210,6 +215,7 @@ impl State {
 	) -> bool {
 		!self.dirty
 			&& !self.look.force
+			&& !self.transcript.blocks.regroup
 			&& self.pointer.acts.is_empty()
 			&& self.composer.fold.unfold_end.is_none()
 			&& self.look.metrics == look

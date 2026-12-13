@@ -423,7 +423,9 @@ impl View {
 				(None, None) => false,
 			};
 			if stale
-				|| (i == 0 && (reflow || cx.st.transcript.blocks.unfolded) && doc.get(region).is_some())
+				|| (i == 0
+					&& (reflow || cx.st.transcript.blocks.unfolded || cx.st.transcript.blocks.regroup)
+					&& doc.get(region).is_some())
 			{
 				changed |= sync_region(&mut cx, region, el, reflow);
 				if i == 1 {

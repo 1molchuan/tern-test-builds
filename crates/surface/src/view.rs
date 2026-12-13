@@ -43,7 +43,10 @@
 //! whose items are its blocks, keyed by id ([`Blocks`]): the engine keeps
 //! each block's extent (laid out once mounted, else estimated from its
 //! content rows, [`Wraps`]), picks the blocks `main`'s clip viewport
-//! reaches after each layout and positions them by the persistent model. The
+//! reaches after each layout and positions them by the persistent model. A
+//! block the work fold folds away with nothing of its run's before it joins
+//! the item of the block before it, unmounted: the items are units of
+//! blocks ([`regroup`]), so a screen of folded work is a few items. The
 //! view mounts the blocks it wants ([`mount_main`]) as it syncs and fits. A
 //! selection spanning the transcript keeps only the blocks holding its
 //! ends mounted ([`stencil_ui::ItemSelection::Stored`]), copying the
@@ -1409,8 +1412,9 @@ pub struct Mounted {
 	pub(crate) swipes:      bool,
 	/// The [`Walk::pass`] that last drew it.
 	drawn:                  u64,
-	/// A folded block's stand-in element, hydrated in place by `sync_node`
-	/// when its fold opens.
+	/// A folded block's stand-in element (one starting a unit of `main`'s
+	/// items, [`Blocks`]), hydrated in place by `sync_node` when its fold
+	/// opens.
 	pub(crate) folded_stub: bool,
 	/// The kind's decorations leading its slot (a button row's glyph): the
 	/// walk projects them onto whichever child comes first after each
@@ -2248,6 +2252,13 @@ struct Filling {
 /// `main`'s blocks as the items of its engine virtual container, kept in
 /// step with the document between syncs: a streaming frame revisits only
 /// the blocks stamped since the last one, and a scroll none.
+///
+/// The items are units of blocks ([`Self::units`]): a block folded away
+/// with no fold decoration before it (a step the head holds, a folded
+/// step's blocks after its first) takes no room and shows nothing, so it
+/// joins the unit of the block before it, keyed, stamped, estimated and
+/// mounted as that unit's first block. A screen of folded work is then a
+/// few items, not one per block, however many steps a run holds.
 pub(crate) struct Blocks {
 	/// `main`'s `version` (its child list) `keys` and `sigs` follow;
 	/// `None`: not projected yet.
@@ -2267,22 +2278,35 @@ pub(crate) struct Blocks {
 	pub(crate) dirty_from: Option<usize>,
 	/// Prompt indices and the geometry [`View::marks`] last projected them onto.
 	prompts:               queries::Prompts,
-	/// The blocks' elements mounted in `main` — the window and the engine's
-	/// held blocks — in child order.
+	/// The elements of the units' first blocks mounted in `main` — the
+	/// window and the engine's held units — in child order.
 	order:                 Vec<NodeId>,
 	/// Scratch for the next child order, reused across sync and fit.
 	next:                  Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
 	listed:                HashSet<Arc<str>>,
-	/// The blocks of the work fold's folded steps: mounted as stubs instead
-	/// of their whole trees.
+	/// The blocks of the work fold's folded steps: a unit's first block
+	/// mounts as a stub instead of its whole tree, the others join the unit
+	/// before them.
 	folded:                HashSet<Arc<str>>,
+	/// The blocks the work fold seats decorations before (a run's head,
+	/// pictures and held steps, a step's line), closing ones included: a
+	/// folded one still starts a unit, where they show.
+	decorated:             HashSet<Arc<str>>,
+	/// `main`'s engine items: each unit's first block index, ascending (the
+	/// first is 0) over the `grouped` blocks they were taken for.
+	units:                 Vec<usize>,
+	/// How many blocks `units` cover.
+	grouped:               usize,
+	/// A block folded, unfolded or changed decorations since `units` were
+	/// taken: the next `sync_region` takes them again ([`regroup`]).
+	pub(crate) regroup:    bool,
 	/// At least one folded block was unfolded since the last `sync_region` and
 	/// needs its stub hydrated.
 	pub(crate) unfolded:   bool,
-	/// Scratch block indices mounted in `main`, reused across sync and fit.
+	/// Scratch unit indices mounted in `main`, reused across sync and fit.
 	mounted:               Vec<usize>,
-	/// Scratch `(index, el)` pairs for held blocks outside `main`'s window.
+	/// Scratch `(unit, el)` pairs for held units outside `main`'s window.
 	held:                  Vec<(usize, NodeId)>,
 	/// Scratch previous `m.kids` buffer reused when mounted blocks change.
 	prev_kids:             Vec<String>,
@@ -2304,6 +2328,10 @@ impl Blocks {
 			next:       Vec::new(),
 			listed:     HashSet::default(),
 			folded:     HashSet::default(),
+			decorated:  HashSet::default(),
+			units:      Vec::new(),
+			grouped:    0,
+			regroup:    false,
 			unfolded:   false,
 			mounted:    Vec::new(),
 			held:       Vec::new(),

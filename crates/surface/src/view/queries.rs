@@ -9,9 +9,11 @@ impl State {
 		let Some(layer) = doc.get("layer") else {
 			return false;
 		};
-		*self.editing.layered.borrow_mut().update(doc.subtree_epoch(layer), |_| {
-			doc.children(layer).any(|n| n.kind() != Kind::Toast)
-		})
+		*self
+			.editing
+			.layered
+			.borrow_mut()
+			.update(doc.subtree_epoch(layer), |_| doc.children(layer).any(|n| n.kind() != Kind::Toast))
 	}
 
 	fn popover_open(&self, ui: &stencil_ui::Document) -> bool {
@@ -611,8 +613,9 @@ impl View {
 		let blocks = &mut st.transcript.blocks;
 		let len = ui.items_len(main);
 		let in_step = main_node.is_some_and(|m| Some(doc.node_epoch(m)) == blocks.version)
-			&& len == ids.len()
-			&& blocks.prompts.len == len;
+			&& len == blocks.units.len()
+			&& blocks.grouped == ids.len()
+			&& blocks.prompts.len == ids.len();
 		// Before reconciliation the prompt labels may already have changed;
 		// out of step even the positions can come from individual DOM boxes.
 		let key =
@@ -687,17 +690,20 @@ impl View {
 				report(id, node, top, None);
 			}
 		} else {
-			let top = |i| base + ui.item_top(main, i);
+			// Prompts are units of their own (they never fold), read off the
+			// engine by unit.
+			let top = |u| base + ui.item_top(main, u);
 			let mut next = 0;
-			for &i in &st.transcript.blocks.prompts.indices {
+			let blocks = &st.transcript.blocks;
+			for &i in &blocks.prompts.indices {
 				let id = &ids[i];
-				let Some(node) = doc.get(id) else {
+				let (Some(node), Some(u)) = (doc.get(id), blocks.unit(i)) else {
 					continue;
 				};
-				if next <= i {
-					next = ui.next_positive_item(main, i + 1).unwrap_or(len);
+				if next <= u {
+					next = ui.next_positive_item(main, u + 1).unwrap_or(len);
 				}
-				report(id, node, top(i), (next < len).then(|| top(next)));
+				report(id, node, top(u), (next < len).then(|| top(next)));
 			}
 		}
 		if reported.len() > n {

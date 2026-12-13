@@ -232,14 +232,15 @@ pub(super) fn scroll(cx: &mut Cx<'_>) {
 /// is drawn, after the fits, and lets it go: scroll anchoring holds it in
 /// view as blocks above it settle to their heights.
 ///
-/// Until then, while `main`'s window leaves the node's block out, scrolls
-/// to the block's place as the engine holds it
-/// ([`stencil_ui::Document::reveal_item`]) for the next layout to mount,
-/// again after every fit: the blocks a seek mounts trade their estimated
-/// heights for measured ones while anchoring holds the line above them,
-/// moving the block away from where it was sought (on a long session, past
-/// the window). A node gone from the document, or not drawn by its mounted
-/// block, lets go.
+/// Until then, while `main`'s window leaves out the unit holding the
+/// node's block ([`Blocks`]), scrolls to the unit's place as the engine
+/// holds it ([`stencil_ui::Document::reveal_item`]) for the next layout to
+/// mount, again after every fit: the blocks a seek mounts trade their
+/// estimated heights for measured ones while anchoring holds the line above
+/// them, moving the block away from where it was sought (on a long session,
+/// past the window). While the units are about to change (a step the fold
+/// just opened takes units of its own) it waits for them. A node gone from
+/// the document, or not drawn by its mounted unit, lets go.
 pub(super) fn repin(cx: &mut Cx<'_>) {
 	let Some(pin) = cx.st.scrolling.pin.take() else {
 		return;
@@ -258,13 +259,18 @@ pub(super) fn repin(cx: &mut Cx<'_>) {
 		return;
 	}
 	let main = cx.st.regions[0];
-	let Some(index) = State::block_index(cx.doc(), id) else {
-		return;
-	};
-	if cx.ui.mounted_items(main).contains(&index) {
+	let blocks = &cx.st.transcript.blocks;
+	if blocks.regroup {
+		cx.st.scrolling.pin = Some(pin);
 		return;
 	}
-	cx.ui.reveal_item(main, index, block);
+	let Some(unit) = State::block_index(cx.doc(), id).and_then(|index| blocks.unit(index)) else {
+		return;
+	};
+	if cx.ui.mounted_items(main).contains(&unit) {
+		return;
+	}
+	cx.ui.reveal_item(main, unit, block);
 	cx.st.scrolling.pin = Some(pin);
 }
 

@@ -1,6 +1,6 @@
-//! `main`'s blocks as engine virtual items: reconciling the regions,
-//! estimating unmounted blocks' extents and mounting the window (see the
-//! module docs).
+//! `main`'s blocks as engine virtual items, grouped in units ([`Blocks`]):
+//! reconciling the regions, estimating unmounted blocks' extents and
+//! mounting the window (see the module docs).
 
 use stencil_ui::ItemSelection;
 
@@ -14,8 +14,10 @@ use super::*;
 /// ([`mount_main`]), a streaming frame restamps the blocks stamped since the
 /// last, and the work fold and thought chains are found again only when
 /// what they read of a block ([`decor_sig`]) changed, marked again when
-/// that or the blocks mounted changed. After a `reflow` (width, spacing or
-/// look) the blocks never laid out are estimated again.
+/// that or the blocks mounted changed. The units the fold groups the
+/// blocks into follow it before the window mounts ([`regroup`]). After a
+/// `reflow` (width, spacing or look) the blocks never laid out are
+/// estimated again.
 pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -> bool {
 	let doc = cx.doc();
 	let Some(node) = doc.get(id) else {
@@ -71,15 +73,17 @@ pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -
 	let fresh = (reflow || force || b.version != Some(epoch) || b.subtree != Some(subtree))
 		&& blocks(cx, node, reflow, &mut decor);
 	// Find the work fold's runs before the window mounts, so a block of a
-	// folded step takes no room and mounts as a lightweight stub.
+	// folded step takes no room, mounting as a lightweight stub or joining
+	// the unit before it.
 	if decor {
 		thoughts::sync_tail(cx, node);
 		fold::rescan(cx, node);
 	}
-	// A new child list leaves the engine's window as of the old one: the
-	// blocks mounted, followed to where they are now, stay until the next
-	// layout says what it wants.
-	let wanted = if fresh {
+	let regrouped = (fresh || cx.st.transcript.blocks.regroup) && regroup(cx, node, fresh);
+	// A new child list or new units leave the engine's window as of the old
+	// ones: the units mounted, followed to where they are now, stay until
+	// the next layout says what it wants.
+	let wanted = if fresh || regrouped {
 		cx.ui.mounted_items(el)
 	} else {
 		cx.ui.wanted_items(el)
@@ -88,8 +92,9 @@ pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -
 	let mut changed = Vec::new();
 	// A reflow can update estimates without changing the last layout's
 	// window, held items or copied selection yet.
-	let mount = !reflow || stale || fresh || decor || unfolded || cx.ui.items_pending(el);
-	let mounted = mount && mount_main(cx, node, &mut m, wanted, &mut changed);
+	let mount =
+		!reflow || stale || fresh || regrouped || decor || unfolded || cx.ui.items_pending(el);
+	let mut mounted = mount && mount_main(cx, node, &mut m, wanted, &mut changed);
 	m.version = Some(epoch);
 	m.subtree = Some(subtree);
 	cx.st.nodes.insert(key, m);
@@ -99,12 +104,31 @@ pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -
 		fold::sync(cx, el, &changed, unfolded);
 		thoughts::sync(cx, node, decor);
 	}
+	// Seating the runs can change their units (a line leaving at once): the
+	// items and the window follow in this sync.
+	if cx.st.transcript.blocks.regroup
+		&& regroup(cx, node, false)
+		&& let Some((key, mut m)) = cx.st.nodes.remove_entry(id)
+	{
+		changed.clear();
+		let wanted = cx.ui.mounted_items(el);
+		let again = mount_main(cx, node, &mut m, wanted, &mut changed);
+		cx.st.nodes.insert(key, m);
+		if again {
+			fold::sync(cx, el, &changed, false);
+			thoughts::sync(cx, node, false);
+		}
+		mounted |= again;
+	}
 	stale || mounted || unfolded
 }
 
 impl Blocks {
-	/// Updates `id`'s folded status in `region`'s virtual item model and
-	/// records whether `mount_block` may stand it in with a stub.
+	/// Updates `main`'s block `id`'s folded status in `region`'s virtual
+	/// item model (as its unit's first block) and in the units: a folded
+	/// block mounts as a stub when it starts a unit and not at all when it
+	/// joins one ([`regroup`]). Ids that are not `main`'s blocks are left
+	/// alone.
 	pub(crate) fn fold_block(
 		&mut self,
 		ui: &mut stencil_ui::Document,
@@ -112,18 +136,47 @@ impl Blocks {
 		id: &str,
 		folded: bool,
 	) {
-		if let Some(&key) = self.keys.get(id) {
-			ui.set_item_boxless(region, key, folded);
-		}
-		if folded {
-			let id = self
+		let Some((id, &key)) = self.keys.get_key_value(id) else {
+			return;
+		};
+		ui.set_item_boxless(region, key, folded);
+		let changed = if folded {
+			self.folded.insert(Arc::clone(id))
+		} else {
+			let unfolded = self.folded.remove(&**id);
+			self.unfolded |= unfolded;
+			unfolded
+		};
+		self.regroup |= changed && !self.decorated.contains(&**id);
+	}
+
+	/// Records whether the work fold seats decorations before `main`'s
+	/// block `id` (a run's head, pictures and held steps, a step's line;
+	/// closing ones too): a folded block with them starts a unit, one
+	/// without joins the unit before it ([`regroup`]).
+	pub(crate) fn decorate(&mut self, id: &str, on: bool) {
+		let changed = if on {
+			self
 				.keys
 				.get_key_value(id)
-				.map_or_else(|| Arc::from(id), |(k, _)| Arc::clone(k));
-			self.folded.insert(id);
-		} else if self.folded.remove(id) {
-			self.unfolded = true;
+				.is_some_and(|(id, _)| self.decorated.insert(Arc::clone(id)))
+		} else {
+			self.decorated.remove(id)
+		};
+		self.regroup |= changed && self.folded.contains(id);
+	}
+
+	/// The unit (`main`'s engine item) holding block `index`, by the child
+	/// list the units were taken for: a block joining a unit resolves to
+	/// it. `None` past that list, or while [`mount_main`] has the units out.
+	pub(super) fn unit(&self, index: usize) -> Option<usize> {
+		if index >= self.grouped {
+			return None;
 		}
+		self
+			.units
+			.partition_point(|&first| first <= index)
+			.checked_sub(1)
 	}
 }
 
@@ -168,11 +221,13 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 	h.finish()
 }
 
-/// Brings `main`'s items ([`Blocks`], the engine's keyed items of `main`)
-/// up to date with its blocks; true when its child list was taken anew. A
-/// block keeps its laid-out extent by key whatever moves around it; one
-/// not laid out yet stands in by its content rows ([`Wraps`]), counted
-/// again when its content changes or a `rebuild` (a reflow) rewraps it.
+/// Brings `main`'s blocks ([`Blocks`]) up to date with the document and
+/// the engine's items of them that stay ([`regroup`] takes a new child
+/// list's); true when its child list was taken anew. A block keeps its
+/// laid-out extent by key whatever moves around it; one not laid out yet
+/// stands in by its content rows ([`Wraps`]), counted again when its
+/// content changes or a `rebuild` (a reflow) rewraps it. Only a unit's
+/// first block is an item: the others' restamps and estimates go nowhere.
 /// Updates the child list as needed and recalculates [`decor_sig`] only
 /// where stamps are new or cannot be compared. Sets `decor` when the fold
 /// has not yet read a child-list or signature change.
@@ -185,9 +240,6 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 	let force = cx.st.look.force;
 	let line = cx.st.text_line();
 	let b = &mut cx.st.transcript.blocks;
-	// Item stamps carry the document instance: a block of a document read
-	// anew at the same sequence is never taken for the one measured.
-	let stamp = |id: &str| doc.get(id).map_or_default(|n| doc.subtree_epoch(n).stamp());
 	// A document read anew (a restored snapshot, a remote reconnect) can
 	// list other blocks under the same sequence: its revisions are no
 	// baseline for the ones taken, so every block is read again.
@@ -209,13 +261,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 			});
 			b.keys.insert(Arc::clone(id), key);
 		}
-		let (keys, wraps) = (&b.keys, &mut b.wraps);
-		cx.ui.sync_items(
-			main,
-			ItemSelection::Stored,
-			ids.iter().map(|id| (keys[id], stamp(id))),
-			|i, _| wraps.rows(doc, &ids[i], cols).max(ESTIMATE_LINES) * line,
-		);
+		let keys = &b.keys;
 		if reset {
 			dirty = Some(0);
 		} else if ids.len() < b.sigs.len() {
@@ -255,6 +301,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 		b.wraps.retain(|id| keys.contains_key(id));
 		b.listed.retain(|id| keys.contains_key(id));
 		b.folded.retain(|id| keys.contains_key(id));
+		b.decorated.retain(|id| keys.contains_key(id));
 		b.version = Some(epoch);
 	} else if b.subtree != Some(doc.subtree_epoch(node)) {
 		// Same instance, same child list: the blocks stamped past the last
@@ -299,6 +346,64 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 	b.dirty_from = dirty;
 	*decor = dirty.is_some();
 	fresh
+}
+
+/// Groups `main`'s blocks into units anew ([`Blocks`]) as the work fold
+/// shows them: a block starts a unit unless it is folded with no
+/// decoration before it, when it joins the unit before it (the first
+/// block always starts one). Hands the engine the units as `main`'s items
+/// when they moved or the child list is `fresh` (taken anew, its keys
+/// with it): each keyed, stamped and estimated as its first block, and
+/// standing in without a box while that one is folded. A unit whose first
+/// block stays keeps its measured extent by key. True when the items
+/// changed.
+pub(super) fn regroup(cx: &mut Cx<'_>, node: &Node, fresh: bool) -> bool {
+	let main = cx.st.regions[0];
+	let ids = node.children();
+	let b = &mut cx.st.transcript.blocks;
+	b.regroup = false;
+	let mut moved = b.grouped != ids.len();
+	let mut n = 0;
+	for (i, id) in ids.iter().enumerate() {
+		if i > 0 && b.folded.contains(&**id) && !b.decorated.contains(&**id) {
+			continue;
+		}
+		if b.units.get(n) != Some(&i) {
+			moved = true;
+			b.units.truncate(n);
+			b.units.push(i);
+		}
+		n += 1;
+	}
+	moved |= b.units.len() != n;
+	b.units.truncate(n);
+	b.grouped = ids.len();
+	if !(moved || fresh) {
+		return false;
+	}
+	let width = cx.ui.node(main).layout().width;
+	let cols = cx.cols(width);
+	let line = cx.st.text_line();
+	let doc = cx.doc();
+	let b = &mut cx.st.transcript.blocks;
+	// Item stamps carry the document instance: a block of a document read
+	// anew at the same sequence is never taken for the one measured.
+	let stamp = |id: &str| doc.get(id).map_or_default(|n| doc.subtree_epoch(n).stamp());
+	let (keys, units, folded, wraps) = (&b.keys, &b.units, &b.folded, &mut b.wraps);
+	let changed = cx.ui.sync_items(
+		main,
+		ItemSelection::Stored,
+		units.iter().map(|&i| (keys[&ids[i]], stamp(&ids[i]))),
+		|u, _| wraps.rows(doc, &ids[units[u]], cols).max(ESTIMATE_LINES) * line,
+	);
+	// A unit new to the engine takes its first block's fold; one whose
+	// first block folded while it joined another has it to catch up on.
+	for &i in units {
+		let id = &ids[i];
+		cx.ui
+			.set_item_boxless(main, keys[id], folded.contains(&**id));
+	}
+	changed
 }
 
 /// Blocks' content as their wrapped-height estimates count it, by block id:
@@ -473,15 +578,16 @@ impl<F: FnMut(usize, bool)> Lines<F> {
 	}
 }
 
-/// Mounts `main`'s blocks `wanted` (the engine's window, clamped to the
-/// blocks) as its children in order, releasing the blocks leaving it and
+/// Mounts `main`'s units `wanted` (the engine's window, clamped to the
+/// units) as its children in order, each by its first block (the blocks
+/// joining it are never mounted), releasing the blocks leaving and
 /// drawing the ones staying (a block stamped since is patched), and tells
 /// the engine ([`stencil_ui::Document::set_mounted_items_held`]). Beyond the
-/// window it mounts the blocks the engine holds
-/// ([`stencil_ui::Document::held_items`]: a pinned block, and in a copied
+/// window it mounts the units the engine holds
+/// ([`stencil_ui::Document::held_items`]: a pinned unit, and in a copied
 /// container those holding the selection's ends), so a selection spanning
-/// the transcript keeps only its ends mounted; the text of the blocks
-/// between comes from the surface document
+/// the transcript keeps only its ends mounted; the text of the units
+/// between comes from the surface document, all their blocks'
 /// ([`stencil_ui::Document::set_item_text`]). True when the blocks mounted
 /// changed. `changed` collects mounts, releases, hydrations and blocks
 /// whose decorations may have moved relative to them.
@@ -492,22 +598,40 @@ pub(super) fn mount_main(
 	wanted: Range<usize>,
 	changed: &mut Vec<String>,
 ) -> bool {
+	// Taken out while blocks mount, which needs the whole context.
+	let units = std::mem::take(&mut cx.st.transcript.blocks.units);
+	let mounted = mount_units(cx, node, m, wanted, changed, &units);
+	cx.st.transcript.blocks.units = units;
+	mounted
+}
+
+/// [`mount_main`] over `units`, the first block index of each.
+fn mount_units(
+	cx: &mut Cx<'_>,
+	node: &Node,
+	m: &mut Mounted,
+	wanted: Range<usize>,
+	changed: &mut Vec<String>,
+	units: &[usize],
+) -> bool {
 	let main = cx.st.regions[0];
 	let ids = node.children();
-	let wanted = wanted.start.min(ids.len())..wanted.end.min(ids.len());
-	let wanted = paced(cx, wanted, ids);
-	// The blocks the engine keeps mounted outside the window, ascending.
+	// Unit `u`'s first block, the one it mounts.
+	let at = |u: usize| &ids[units[u]];
+	let wanted = wanted.start.min(units.len())..wanted.end.min(units.len());
+	let wanted = paced(cx, wanted, ids, units);
+	// The units the engine keeps mounted outside the window, ascending.
 	let mut held = cx.ui.held_items(main);
-	held.retain(|i| *i < ids.len() && !wanted.contains(i));
+	held.retain(|u| *u < units.len() && !wanted.contains(u));
 	// Their place among the children: before the window when they precede
 	// it, after it when they follow.
 	let ordered = || {
 		held
 			.iter()
 			.copied()
-			.filter(|&i| i < wanted.start)
+			.filter(|&u| u < wanted.start)
 			.chain(wanted.clone())
-			.chain(held.iter().copied().filter(|&i| i >= wanted.end))
+			.chain(held.iter().copied().filter(|&u| u >= wanted.end))
 	};
 	let ordered_len = held.len() + (wanted.end - wanted.start);
 	let same = m.kids.len() == ordered_len
@@ -515,16 +639,16 @@ pub(super) fn mount_main(
 			.kids
 			.iter()
 			.zip(ordered())
-			.all(|(a, i)| a.as_str() == &*ids[i]);
+			.all(|(a, u)| a.as_str() == &**at(u));
 	if !same {
 		let mut prev_kids = std::mem::take(&mut cx.st.transcript.blocks.prev_kids);
 		std::mem::swap(&mut prev_kids, &mut m.kids);
 		let live: Option<HashSet<&str>> =
-			(ordered_len > 16).then(|| ordered().map(|i| &*ids[i]).collect());
+			(ordered_len > 16).then(|| ordered().map(|u| &**at(u)).collect());
 		#[expect(clippy::iter_with_drain, reason = "the emptied list is kept as `prev_kids`")]
 		for old in prev_kids.drain(..) {
 			let kept = live.as_ref().map_or_else(
-				|| ordered().any(|i| &*ids[i] == old.as_str()),
+				|| ordered().any(|u| &**at(u) == old.as_str()),
 				|live| live.contains(old.as_str()),
 			);
 			if !kept {
@@ -537,15 +661,15 @@ pub(super) fn mount_main(
 	let mut order = std::mem::take(&mut cx.st.transcript.blocks.next);
 	order.clear();
 	order.reserve(ordered_len);
-	// What `order` mounts, by block index: held blocks before the window, the
-	// window as far as it mounts, held blocks after it.
+	// What `order` mounts, by unit index: held units before the window, the
+	// window as far as it mounts, held units after it.
 	let mut mounted = std::mem::take(&mut cx.st.transcript.blocks.mounted);
 	mounted.clear();
 	let mut held_pairs = std::mem::take(&mut cx.st.transcript.blocks.held);
 	held_pairs.clear();
 	let mut hydrated = false;
-	let mut mount = |i: usize| {
-		let id = &ids[i];
+	let mut mount = |u: usize| {
+		let id = at(u);
 		let (el, was_stub) = mount_block(cx, id)?;
 		if was_stub {
 			hydrated = true;
@@ -553,58 +677,73 @@ pub(super) fn mount_main(
 		}
 		Some(el)
 	};
-	for i in held.iter().copied().filter(|&i| i < wanted.start) {
-		if let Some(el) = mount(i) {
+	for u in held.iter().copied().filter(|&u| u < wanted.start) {
+		if let Some(el) = mount(u) {
 			order.push(el);
-			held_pairs.push((i, el));
+			held_pairs.push((u, el));
 			if !same {
-				mounted.push(i);
+				mounted.push(u);
 			}
 		}
 	}
 	let first = order.len();
-	for i in wanted.clone() {
-		let Some(el) = mount(i) else {
+	for u in wanted.clone() {
+		let Some(el) = mount(u) else {
 			break;
 		};
 		order.push(el);
 		if !same {
-			mounted.push(i);
+			mounted.push(u);
 		}
 	}
 	let len = order.len() - first;
-	for i in held.iter().copied().filter(|&i| i >= wanted.end) {
-		if let Some(el) = mount(i) {
+	for u in held.iter().copied().filter(|&u| u >= wanted.end) {
+		if let Some(el) = mount(u) {
 			order.push(el);
-			held_pairs.push((i, el));
+			held_pairs.push((u, el));
 			if !same {
-				mounted.push(i);
+				mounted.push(u);
 			}
 		}
 	}
 	if !same {
 		m.kids.clear();
 		m.kids.reserve(mounted.len());
-		for &i in &mounted {
-			m.kids.push(ids[i].to_string());
-			if !cx.st.transcript.blocks.listed.contains(&*ids[i]) {
-				cx.st.transcript.blocks.listed.insert(Arc::clone(&ids[i]));
+		for &u in &mounted {
+			let id = at(u);
+			m.kids.push(id.to_string());
+			if !cx.st.transcript.blocks.listed.contains(id) {
+				cx.st.transcript.blocks.listed.insert(Arc::clone(id));
 			}
 		}
 	}
 	let range = wanted.start..wanted.start + len;
-	// The selected blocks the app keeps unmounted: copying takes their text
-	// from the surface document instead of mounting every block between a
+	// The selected units the app keeps unmounted: copying takes their text
+	// from the surface document instead of mounting every unit between a
 	// selection's ends.
 	let doc = cx.doc();
-	for i in cx.ui.missing_item_texts(main) {
-		let Some(block) = ids.get(i).and_then(|id| doc.get(id)) else {
+	for u in cx.ui.missing_item_texts(main) {
+		let Some(&start) = units.get(u) else {
 			continue;
 		};
-		let text: Rc<str> = Rc::from(copy_text(doc, block));
+		let end = units.get(u + 1).copied().unwrap_or(ids.len());
 		// An md block copies its source in the DOM ([`kinds::md`]): its text
-		// is set apart by a blank line like it.
-		cx.ui.set_item_text(main, i, text, block.kind() == Kind::Md);
+		// is set apart by a blank line like it. The blocks of a unit join
+		// as their items would, the unit set apart when either end is.
+		let mut blocks = ids[start..end].iter().filter_map(|id| doc.get(id));
+		let Some(lead) = blocks.next() else {
+			continue;
+		};
+		let mut text = copy_text(doc, lead);
+		let spaced = lead.kind() == Kind::Md;
+		let mut last = spaced;
+		for block in blocks {
+			let md = block.kind() == Kind::Md;
+			text.push_str(if last || md { "\n\n" } else { "\n" });
+			text.push_str(&copy_text(doc, block));
+			last = md;
+		}
+		cx.ui.set_item_text(main, u, Rc::from(text), spaced || last);
 	}
 	if order == cx.st.transcript.blocks.order && cx.ui.mounted_items(main) == range {
 		cx.st.transcript.blocks.next = order;
@@ -645,14 +784,16 @@ pub(super) fn mount_main(
 	true
 }
 
-/// Mounts or draws block `id` of `main` ([`sync_node`]). A block mounted
-/// before scrolls back rather than arriving: `.sf-back` skips its arrival
-/// animations, which would fade in every block a scroll remounts. The
-/// second result reports whether an existing stub was hydrated.
+/// Mounts or draws block `id` of `main` ([`sync_node`]), a unit's first.
+/// A block mounted before scrolls back rather than arriving: `.sf-back`
+/// skips its arrival animations, which would fade in every block a scroll
+/// remounts. The second result reports whether an existing stub was
+/// hydrated.
 fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
-	// A block of a folded step mounts as a lightweight stub (its whole tree
-	// is hidden anyway) or keeps the stub it has; `sync_node` hydrates it in
-	// place when the fold opens.
+	// A folded block starting a unit (the decorations of its run seat
+	// before it) mounts as a lightweight stub (its whole tree is hidden
+	// anyway) or keeps the stub it has; `sync_node` hydrates it in place
+	// when the fold opens.
 	if cx.st.transcript.blocks.folded.contains(&**id) {
 		if let Some(m) = cx.st.nodes.get_mut(&**id) {
 			m.drawn = cx.st.walk.pass;
@@ -688,12 +829,13 @@ fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 /// multi-page reply as a single short message.
 const VISIBLE_MOUNT: usize = 12;
 
-/// Mounts the blocks the clip shows at once, then grows the window over the
-/// remaining frame budget. A first or returning fill hides its region only
-/// until the visible blocks are in; the lookahead follows over the next
-/// frames. A folded block costs no budget: it mounts as a stub, so a long
-/// folded transcript fills in one layout.
-fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>]) -> Range<usize> {
+/// Mounts the units (first block indices `units`) the clip shows at once,
+/// then grows the window over the remaining frame budget. A first or
+/// returning fill hides its region only until the visible units are in;
+/// the lookahead follows over the next frames. A unit costs what its first
+/// block does, the only one it mounts, and a folded one nothing: it mounts
+/// as a stub, so a long folded transcript fills in one layout.
+fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize]) -> Range<usize> {
 	if !(cx.st.transcript.paced && cx.env.visible) {
 		return wanted;
 	}
@@ -702,12 +844,13 @@ fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>]) -> Range<usize
 	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
 	let blocks = &cx.st.transcript.blocks;
 	let doc = cx.doc();
-	let cost = |i: usize| {
-		if held.contains(&i) || blocks.folded.contains(&*ids[i]) {
+	let cost = |u: usize| {
+		let id = &ids[units[u]];
+		if held.contains(&u) || blocks.folded.contains(&**id) {
 			0
 		} else {
-			doc.get(&ids[i])
-				.and_then(|block| blocks.wraps.0.get(&ids[i])?.get(doc.subtree_epoch(block)))
+			doc.get(id)
+				.and_then(|block| blocks.wraps.0.get(id)?.get(doc.subtree_epoch(block)))
 				.map_or(1, |wrap| wrap.cost)
 		}
 	};

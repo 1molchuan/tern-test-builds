@@ -3513,7 +3513,7 @@ fn a_paced_fill_ends_while_the_timeline_stands_still() {
 }
 
 #[test]
-fn folded_work_blocks_mount_as_stubs_and_do_not_delay_the_bottom_answer() {
+fn folded_work_blocks_mount_as_stubs_or_not_at_all_and_do_not_delay_the_bottom_answer() {
 	let mut pane = Pane::new();
 	pane.work = true;
 	pane.view.pace(true);
@@ -3538,6 +3538,7 @@ fn folded_work_blocks_mount_as_stubs_and_do_not_delay_the_bottom_answer() {
 		pane.el("t0.out").is_none(),
 		"folded tool children are not eagerly mounted before expansion"
 	);
+	assert!(pane.el("t1").is_none(), "a step the head holds joins its first and mounts nothing");
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
 	pane.pass(FOLDED_MS);
@@ -3546,6 +3547,41 @@ fn folded_work_blocks_mount_as_stubs_and_do_not_delay_the_bottom_answer() {
 	assert!(
 		pane.el("t0.out").is_some(),
 		"opening a folded step hydrates its tool and body on demand"
+	);
+}
+
+/// A run holding far more steps under its "+N" than the engine mounts live
+/// rows: the steps it holds take no room and are no items of their own, so
+/// the window reaches the blocks after the run on the same screen.
+#[test]
+fn a_run_holding_hundreds_of_steps_leaves_the_blocks_after_it_mounted() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let mut blocks: Vec<Value> = vec![json!({"id": "q", "k": "md", "p": {"text": "Fix it"}})];
+	blocks.extend((0..700).map(|i| bash(&format!("t{i}"), &format!("Step {i}"), "done")));
+	blocks.extend([
+		answer("a"),
+		json!({"id": "q2", "k": "md", "p": {"text": "Thanks"}}),
+		answer("a2"),
+	]);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.clip(2000.0);
+	pane.sync();
+	assert_eq!(pane.child_text(with_class(&pane, "sf-work-more")[0], "sf-work-more-count"), "+695");
+	for id in ["q", "a", "q2", "a2"] {
+		assert!(pane.el(id).is_some(), "{id} past the run mounts");
+	}
+	assert!(pane.el("t300").is_none(), "a step the head holds mounts nothing");
+	let main = pane.region();
+	assert!(
+		pane.app.ui.items_len(main) < 20,
+		"the held steps join the run's first: {} items",
+		pane.app.ui.items_len(main)
+	);
+	assert!(
+		pane.app.ui.children(main).len() < 40,
+		"main holds no element per folded step: {}",
+		pane.app.ui.children(main).len()
 	);
 }
 
@@ -13936,9 +13972,7 @@ fn spotlight_notes_fold_with_the_work_run_they_follow() {
 	assert_eq!(work_lines(&pane), ["Bash", "Read", "Bash"], "notes add no step");
 	let ui = &pane.app.ui;
 	for id in ["t1", "n1", "t2", "n2", "n3", "t3", "n4"] {
-		let el = pane.el(id).expect("drawn");
-		let folded = ui.has_class(el, "sf-work") && ui.has_class(el, "sf-folded");
-		assert!(folded, "{id} folds with its run");
+		assert!(folds(&pane, id), "{id} folds with its run");
 	}
 	for id in ["q", "a", "b"] {
 		assert!(!ui.has_class(pane.el(id).expect("drawn"), "sf-work"), "{id} is no run's");
@@ -13970,7 +14004,7 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	assert_eq!(heads.len(), 1, "an empty reply splits no run");
 	let ui = &pane.app.ui;
 	for id in ["r0", "t0", "r1", "t1", "r2", "t2"] {
-		assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{id} folds with its run");
+		assert!(folds(&pane, id), "{id} folds with its run");
 	}
 	assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
 	pane.click(heads[0]);
@@ -14013,7 +14047,7 @@ fn a_reply_interrupted_before_it_answered_keeps_the_work_run_whole() {
 		let heads = with_class(&pane, "sf-work-head");
 		assert_eq!(heads.len(), 1, "the interrupted reply splits no run");
 		let ui = &pane.app.ui;
-		assert!(ui.has_class(pane.el("r1").expect("drawn"), "sf-folded"), "it folds with the run");
+		assert!(folds(&pane, "r1"), "it folds with the run");
 		assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
 		pane.click(heads[0]);
 		pane.sync();
@@ -14061,10 +14095,7 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 		assert_eq!(heads.len(), 1, "{chat:?}: a request's usage line splits no run");
 		let ui = &pane.app.ui;
 		for id in ["t0", "t1", "u0", "t2", "u1"] {
-			assert!(
-				ui.has_class(pane.el(id).expect("drawn"), "sf-folded"),
-				"{chat:?}: {id} folds with its run"
-			);
+			assert!(folds(&pane, id), "{chat:?}: {id} folds with its run");
 		}
 		let ids = ["a", "u2", "u2.row", "a.tu", "next"].map(|id| pane.el(id).expect("drawn"));
 		assert!(!ui.has_class(ids[1], "sf-work"), "{chat:?}: the answer's usage line is no run's");
@@ -14303,6 +14334,16 @@ fn an_incoming_irc_message_between_tool_calls_is_a_step_of_their_run() {
 /// Longer than the work fold's motion (`fold::MOTION_MS`): what closes has
 /// folded or gone.
 const FOLDED_MS: f64 = 300.0;
+
+/// Whether `main`'s block `id` folds with its run: drawn as folded work, or
+/// not drawn at all, as a folded block with nothing of its run seated
+/// before it joins the item of the block before it.
+fn folds(pane: &Pane, id: &str) -> bool {
+	let ui = &pane.app.ui;
+	pane
+		.el(id)
+		.is_none_or(|el| ui.has_class(el, "sf-work") && ui.has_class(el, "sf-folded"))
+}
 
 /// The texts of the work fold's lines shown in `main`, in order.
 fn work_lines(pane: &Pane) -> Vec<String> {
@@ -14686,7 +14727,7 @@ fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_i
 	let heads = with_class(&pane, "sf-work-head");
 	assert_eq!(heads.len(), 1, "the gallery splits no run");
 	let ui = &pane.app.ui;
-	assert!(ui.has_class(pane.el("g").expect("drawn"), "sf-folded"), "it folds with its step");
+	assert!(folds(&pane, "g"), "it folds with its step");
 	let shots = with_class(&pane, "sf-work-shots");
 	assert_eq!(shots.len(), 1);
 	let titles: Vec<String> = ui
@@ -14782,12 +14823,7 @@ fn an_omp_notice_rides_with_the_step_before_it() {
 		answer("a"),
 	]);
 	assert_eq!(with_class(&pane, "sf-work-head").len(), 1, "the rule splits no run");
-	assert!(
-		pane
-			.app
-			.ui
-			.has_class(pane.el("n").expect("drawn"), "sf-folded")
-	);
+	assert!(folds(&pane, "n"));
 }
 
 #[test]
@@ -15151,8 +15187,7 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 		assert!(!ui.has_class(now, "sf-folded"), "the step running shows whole");
 		assert!(ui.has_class(now, "sf-work-now"));
 		for i in 0..6 {
-			let el = pane.el(&format!("t{i}")).expect("drawn");
-			assert!(ui.has_class(el, "sf-folded"), "t{i} shows as a line or not at all");
+			assert!(folds(&pane, &format!("t{i}")), "t{i} shows as a line or not at all");
 		}
 	}
 	// The head lines up every step.
@@ -15275,7 +15310,7 @@ fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 	assert!(!ui.has_class(pane.el("t0").expect("drawn"), "sf-folded"));
 	assert!(work_lines(&pane).contains(&"Build it".to_owned()));
 	for id in ["n0", "n1"] {
-		assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{id} stays folded");
+		assert!(folds(&pane, id), "{id} stays folded");
 	}
 }
 
@@ -15339,8 +15374,8 @@ fn the_work_heads_full_spotlight_total_changes_star_at_the_notice_threshold() {
 	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}9.5k");
 }
 
-/// The notes stay unmounted stubs: the figure runs the note's action from
-/// the document, not from a handler the note never got.
+/// The notes are never mounted: the figure runs the note's action from the
+/// document, not from a handler the note never got.
 #[test]
 fn a_click_on_a_spotlight_figure_runs_its_notes_action_and_keeps_the_step_open() {
 	let mut pane = Pane::new();
@@ -15701,13 +15736,7 @@ fn a_finished_run_reads_its_last_lines_and_its_head_lines_up_every_step() {
 	let last = ["Step 2", "Step 3", "Step 4", "Step 5", "Step 6"];
 	assert_eq!(work_lines(&pane), last, "the last steps read as lines, the last one too");
 	for id in ["t0", "t1"] {
-		assert!(
-			pane
-				.app
-				.ui
-				.has_class(pane.el(id).expect("drawn"), "sf-folded"),
-			"{id} folds"
-		);
+		assert!(folds(&pane, id), "{id} folds");
 	}
 	let head = with_class(&pane, "sf-work-head")[0];
 	let answer_top = |pane: &mut Pane| {
@@ -16386,15 +16415,17 @@ fn a_chat_without_omp_roles_folds_its_work_chains_its_thoughts_and_marks_its_pro
 	{
 		let ui = &pane.app.ui;
 		let has = |id: &str, class: &str| ui.has_class(pane.el(id).expect("drawn"), class);
-		for id in ["a", "b", "t", "t2"] {
+		for id in ["a", "t", "t2"] {
 			assert!(has(id, "sf-work"), "{id} is work");
 		}
+		assert!(folds(&pane, "b"), "the chained reply folds with its step");
 		for id in ["p1", "c", "p2"] {
 			assert!(!has(id, "sf-work"), "{id} is no work");
 		}
 	}
-	// Folded steps mount as lightweight stubs until opened; opening the step
-	// hydrates its replies and marks their chained thoughts.
+	// A folded step mounts its first block as a lightweight stub and the
+	// others not at all until opened; opening the step draws its replies and
+	// marks their chained thoughts.
 	pane.click(work_line(&pane, "Thought for 3s"));
 	pane.sync();
 	{

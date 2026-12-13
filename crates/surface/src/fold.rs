@@ -18,7 +18,8 @@
 //! A toast shows over the view,
 //! not in it (omp's status lines, such as a service tier change): the fold
 //! passes over it, neither ending a run nor folding it, so it draws its notice
-//! (a folded block mounts as a stub that draws nothing). An event is a step too
+//! (a folded block draws nothing: a stub, or not mounted at all). An event
+//! is a step too
 //! ([`Event`]): what arrived while the agent worked, not what it did, a
 //! finished background agent's or job's receipt (omp's `omp.fleet.receipt`,
 //! alone or in the `omp.status-block` delivering it, with its notes) or
@@ -107,6 +108,12 @@
 //! ([`stencil_ui::Extents::record_none`]), and stands in so before it
 //! mounts ([`State::fold_block`]): a view first showing folded work finds
 //! its window in one layout, not one per screenful of estimated blocks.
+//! A folded block the run seats decorations before (its head, pictures and
+//! held steps, a step's line, closing ones too) mounts as a stub that
+//! draws nothing; one without (a step the head holds, a folded step's
+//! blocks after its first) joins the item of the block before it
+//! ([`view::Blocks`]) and is not mounted at all, so a run holding hundreds
+//! of steps is a few of `main`'s items, not one per block.
 //! A projected line and its anchor share a source index, so find, copy and
 //! scroll use the same positions whether a step is open or folded.
 //!
@@ -228,8 +235,9 @@ pub struct Head {
 	/// ([`close_el`]): every sync applies the run again until none is, so a
 	/// block released mid-close still folds in the item model.
 	closing:     bool,
-	/// Steps opened while their blocks were stubs, by first block id,
-	/// waiting for hydration before opening their disclosures.
+	/// Steps opened while their blocks were stubs or not mounted, by first
+	/// block id, waiting for them to mount before opening their
+	/// disclosures.
 	pending:     HashSet<String>,
 }
 
@@ -981,8 +989,8 @@ struct Spot {
 	/// The notes' node ids: their blocks stay folded.
 	ids:   Vec<String>,
 	/// The first note with a click action, and the action: a click on the
-	/// figure runs it. Read from the document, as the notes stay unmounted
-	/// stubs whose actions no handler holds.
+	/// figure runs it. Read from the document, as the notes stay folded,
+	/// never mounted, so no handler holds their actions.
 	click: Option<(String, String)>,
 	/// The leading note's star, if any.
 	star:  Option<Span>,
@@ -1458,9 +1466,10 @@ struct LineBody {
 ///
 /// Finds the runs again ([`rescan_runs`]) and marks their blocks ([`apply`])
 /// before `main`'s window mounts: a block of a folded step takes no room
-/// ([`State::fold_block`]) and mounts as a stub, so a first view of a long
-/// folded transcript fills in one layout. [`sync`] then draws the runs'
-/// heads and lines once the blocks are placed.
+/// ([`State::fold_block`]) and mounts as a stub or joins the unit before
+/// it, so a first view of a long folded transcript fills in one layout.
+/// [`sync`] then draws the runs' heads and lines once the blocks are
+/// placed.
 pub fn rescan(cx: &mut Cx<'_>, main: &Node) {
 	rescan_runs(cx, main);
 	let keys = std::mem::take(&mut cx.st.transcript.fold_touched);
@@ -1757,6 +1766,7 @@ fn unmark(cx: &mut Cx<'_>, marked: &[String]) {
 			}
 		}
 		cx.st.fold_block(cx.ui, id, false);
+		cx.st.transcript.blocks.decorate(id, false);
 	}
 }
 
@@ -2125,10 +2135,12 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 		.iter()
 		.find(|s| s.ids[0] == step)
 		.map_or_default(|s| s.ids.clone());
-	let has_stub = ids
+	// A stub hydrates, and a block joining the unit before it mounts, only
+	// once the step's blocks unfold in the next sync.
+	let unmounted = ids
 		.iter()
-		.any(|id| st.nodes.get(id).is_some_and(|m| m.folded_stub));
-	if has_stub {
+		.any(|id| st.nodes.get(id).is_none_or(|m| m.folded_stub));
+	if unmounted {
 		head.pending.insert(step.to_owned());
 	} else {
 		let opened = open_step(ui, st, &ids);
@@ -2144,8 +2156,8 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	refold(ui, st, key);
 }
 
-/// Opens disclosures of steps whose blocks were stubs when clicked, now that
-/// `mount_main` has hydrated them.
+/// Opens disclosures of steps whose blocks were stubs or not mounted when
+/// clicked, now that `mount_main` has mounted them.
 fn open_pending(ui: &mut UiDocument, st: &mut State, key: &str) {
 	let Some(pending) = st
 		.transcript
@@ -2323,8 +2335,25 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 	// The rails whose seats change: the first steps the head holds, and the
 	// rails of a step that read on from one another.
 	let mut seats: Vec<(String, Seat)> = Vec::new();
-	for (step, &ProjectedItem { show, held, .. }) in head.steps.iter().zip(plan) {
+	for (step, &ProjectedItem { show, held, head: first, .. }) in head.steps.iter().zip(plan) {
 		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
+		if model {
+			// The block the step's decorations sit before starts a unit of
+			// `main`'s items even folded ([`view::Blocks`]): the run's head
+			// (its pictures and held steps with it) and a line that shows,
+			// closes or will close as it showed ([`place`]). Its other
+			// blocks carry none.
+			let lined = show.line()
+				|| head.lines.get(&step.ids[0]).is_some_and(|line| {
+					ui.is_exiting(line.el)
+						|| (ms.is_some() && ui.parent(line.el).is_some() && shown(ui, line.el))
+				});
+			let blocks = &mut st.transcript.blocks;
+			for id in step.ids.iter().filter(|id| **id != step.at) {
+				blocks.decorate(id, false);
+			}
+			blocks.decorate(&step.at, first || lined);
+		}
 		// A thought reading inline, also as the growing run's last step: its
 		// head gives way to its steps once it ends.
 		let inline = show == Show::Inline
@@ -2386,7 +2415,9 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 					started |= closes && !was;
 				} else {
 					stay(ui, el);
-					if hand && ui.has_class(el, "sf-folded") {
+					// Folded until now, or mounted for it just now (it joined
+					// the unit before it while folded).
+					if hand && !shown(ui, el) && !arriving.contains(&el) {
 						arriving.push(el);
 					}
 				}
@@ -2477,7 +2508,10 @@ fn place(ui: &mut UiDocument, st: &mut State, key: &str, region: NodeId) {
 	};
 	let closed = &st.transcript.fold_closed;
 	let arriving = &mut st.transcript.fold_arriving;
-	let moving = std::mem::take(&mut head.moving) && ms.is_some();
+	let moving = head.moving && ms.is_some();
+	// The steps the units about to change mount ([`view::Blocks`]) seat in
+	// the next sync: what they bring arrives then.
+	head.moving &= st.transcript.blocks.regroup;
 	// What closes here (a line, the steps it holds) is the run's too.
 	let mut exiting = false;
 	for (step, item) in head.steps.iter().zip(&head.projection.items) {
