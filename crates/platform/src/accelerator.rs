@@ -520,17 +520,22 @@ mod tests {
 		assert!(!letter.matches(Key::Char('A'), mods("⇧⌘"), Keymap::Apple));
 	}
 
+	/// What a PC keymap calls the Meta key on this platform.
+	fn pc_meta() -> &'static str {
+		if cfg!(any(target_os = "linux", target_os = "android")) {
+			"Super"
+		} else {
+			"Win"
+		}
+	}
+
 	#[test]
 	fn labels_follow_platform_conventions() {
 		let accel = parse("CmdOrCtrl+Alt+Shift+Z");
 		assert_eq!(accel.label(Keymap::Apple), "⌥⇧⌘Z");
 		assert_eq!(accel.label(Keymap::Pc), "Ctrl+Alt+Shift+Z");
 		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Apple), "⌃⌘⌫");
-		let win = if cfg!(any(target_os = "linux", target_os = "android")) {
-			"Super"
-		} else {
-			"Win"
-		};
+		let win = pc_meta();
 		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Pc), format!("Ctrl+{win}+Backspace"));
 		assert_eq!(parse("F11").label(Keymap::Pc), "F11");
 		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Apple), "⌘+");
@@ -545,7 +550,8 @@ mod tests {
 		assert_eq!(parse("shift+SHIFT").to_string(), "Shift+Shift");
 		assert_eq!(twice.label(Keymap::Apple), "⌘⌘");
 		assert_eq!(twice.label(Keymap::Pc), "Ctrl Ctrl");
-		assert_eq!(parse("Meta+Meta").label(Keymap::Pc), "Win Win");
+		let win = pc_meta();
+		assert_eq!(parse("Meta+Meta").label(Keymap::Pc), format!("{win} {win}"));
 		// AppKit draws ⌘ then the glyph, which no key types.
 		assert_eq!(twice.characters(), Some('⌘'));
 		assert_eq!(parse("Ctrl+Ctrl").characters(), Some('⌃'));
