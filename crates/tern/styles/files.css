@@ -104,7 +104,7 @@
 	   lift and gutter: layouts.css), and its rows dissolve before the edge, scrolling clear of it at their end */
 	html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) & {
 		bottom: calc(
-			var(--tn-card-in) - 26px * var(--tn-zoom, 1) - var(--tn-wg-lift) - var(--tn-wg-gutter, 0px)
+			var(--tn-card-in) - 26px * var(--tn-zoom, 1) - var(--tn-wg-lift) - var(--tn-inset)
 		);
 		.ft-body {
 			padding-bottom: 28px;

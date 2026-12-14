@@ -4680,6 +4680,9 @@ vi = "Đổi độ nhòe…"
 zh-Hans = "调整模糊程度…"
 zh-Hant = "調整模糊程度…"
 
+[core.commands.gaps]
+en = "Change gaps…"
+
 [core.commands.appearance_system]
 en = "System appearance"
 ar = "مظهر النظام"
@@ -12329,6 +12332,9 @@ ur = "ڈیک|الگ رکھیں|چھوٹا کریں"
 vi = "xếp|cất đi|thu nhỏ"
 zh-Hans = "收纳区|收起|最小化"
 zh-Hant = "收納區|收起|最小化"
+
+[core.command_keywords.gaps]
+en = "spacing|gutter|margin|padding"
 
 [core.command_keywords.parked_panes]
 en = "deck|unpark|bring back"

@@ -40,22 +40,20 @@
 			   html is .tn-over with some */
 			--tn-over: 0px;
 			--tn-home-clear: min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px));
-			/* the pane cards of tiles and of islands (style.css, studio.css): the
-			   room each side of a card (two cards are twice it apart), in window px
-			   at the zoom, as the frame around them. --tn-inset is how far a card's
-			   edge sits inside the window's: its corners (--tn-card-r, themes.css)
-			   are the window's less it, concentric with the window; inside a zoomed
-			   element (a pane header) they are divided by the zoom */
-			--tn-tile-gap: calc(3px * var(--tn-zoom, 1));
-			--tn-island-gap: calc(4px * var(--tn-zoom, 1));
-			&.lay-tiles {
-				--tn-inset: calc(2 * var(--tn-tile-gap));
-			}
-			&.dense-islands {
-				--tn-inset: calc(2 * var(--tn-island-gap));
-			}
-			&.lay-tiles.dense-islands {
-				--tn-inset: calc(var(--tn-tile-gap) + 2 * var(--tn-island-gap));
+			/* the pane cards of tiles and of islands (style.css), in window px:
+			   --tn-gap apart (each pane pads half of it, --tn-card-in), their
+			   outer edges --tn-inset inside the window's sides and foot; their
+			   tops meet the bar's foot or sit --tn-inset down where none stands
+			   over them. Both are the Change gaps… settings at the zoom
+			   (--tn-pane-gap, --tn-edge-gap: view/picker.rs sync_style,
+			   Settings::gaps). A card's
+			   corners (--tn-card-r, themes.css) are the window's less the inset,
+			   concentric with the window; inside a zoomed element (a pane header)
+			   they are divided by the zoom */
+			&:is(.lay-tiles, .dense-islands) {
+				--tn-gap: calc(var(--tn-pane-gap) * var(--tn-zoom, 1));
+				--tn-inset: calc(var(--tn-edge-gap) * var(--tn-zoom, 1));
+				--tn-card-in: calc(var(--tn-gap) / 2);
 			}
 		}
 	}
@@ -779,8 +777,8 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
 /* ---------- widget bar: under the panes while it holds a widget or its
    editor is open. It runs from the bottom edge up to the cards' feet, its
    26px row centered in that strip: the stage keeps 26px for it, and the
-   layouts that inset their cards from the stage's foot (tiles, islands)
-   name that inset --tn-wg-gutter (window px). The row (its text 6px off its
+   cards of tiles and islands stand their inset (--tn-inset, window px)
+   above it. The row (its text 6px off its
    foot) rises by --tn-wg-lift (window px) to keep the text --tn-home-clear
    above the edge. The strip over the cards' padding lets the pointer
    through to them */
@@ -788,7 +786,7 @@ html.tn-widgets {
 	--tn-wg-lift: max(0px, calc(var(--tn-home-clear) - 6px * var(--tn-zoom, 1)));
 	/* a toast (zoomed: its own px) lands 12px clear of the bar's strip, not on it */
 	--toast-bottom: calc(
-		26px + (var(--tn-wg-lift) + var(--tn-wg-gutter, 0px)) / var(--tn-zoom, 1) + 12px
+		26px + (var(--tn-wg-lift) + var(--tn-inset, 0px)) / var(--tn-zoom, 1) + 12px
 	);
 	.tn-stage {
 		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-wg-lift));
@@ -799,7 +797,7 @@ html.tn-widgets {
 		left: 0;
 		right: 0;
 		bottom: 0;
-		height: calc(26px + (var(--tn-wg-lift) + var(--tn-wg-gutter, 0px)) / var(--tn-zoom, 1));
+		height: calc(26px + (var(--tn-wg-lift) + var(--tn-inset, 0px)) / var(--tn-zoom, 1));
 		display: flex;
 		align-items: center;
 		padding: 0 16px calc(var(--tn-wg-lift) / var(--tn-zoom, 1));
@@ -1143,18 +1141,16 @@ html.lay-float {
 	transition: opacity 0.3s var(--ease);
 }
 
-/* ---------- tiles: every pane its own card on the glass, 6px apart (at
-   the zoom: --tn-tile-gap); tabs as text in a 40px bar with the pane
-   tools, 6px clear of the window's top and the cards like the cards' own
-   gaps; the tabs clear the traffic lights (--tl-inset, window px). A tab
+/* ---------- tiles: every pane its own card on the glass, on the window's
+   edge (--tn-gap, --tn-inset: above); tabs as text in a 40px bar with the
+   pane tools, the cards starting at its foot; the tabs clear the traffic
+   lights (--tl-inset, window px). A tab
    is as wide as its title, as in float; crowded tabs scroll rather than
    shrink. Shrinking needs a floor or tabs squeeze down to their icons,
    and none is "its own width, at most N": a `min-width` pads short titles
    out to N, a `width` (with `flex-basis: content`) sizes the strip to the
    floors */
 html.lay-tiles {
-	/* the cards' feet over the widget bar: the panel's inset and the pane's */
-	--tn-wg-gutter: calc(2 * var(--tn-tile-gap));
 	#tabbar {
 		top: 0;
 		left: 0;
@@ -1174,32 +1170,10 @@ html.lay-tiles {
 	.tb-tools {
 		display: flex;
 	}
+	/* the panel starts --tn-inset above the bar's foot, so the cards, that far
+	   inside its every edge (style.css), start at the foot */
 	#panel {
-		top: calc(var(--tn-bar) - var(--tn-tile-gap));
-		left: var(--tn-tile-gap);
-		right: var(--tn-tile-gap);
-		bottom: var(--tn-tile-gap);
-		background: transparent;
-	}
-	.tn-pane {
-		padding: var(--tn-tile-gap);
-	}
-	/* the cards' rows keep the panel's gap, the pane's and the grid's
-	   padding (--tn-pad-y, stage.css) or the home indicator's clearance
-	   off the window's foot; islands' panes pad their own gap (style.css) */
-	&:not(.tn-widgets) .tn-stage {
-		bottom: max(0px, calc(var(--tn-home-clear) - 2 * var(--tn-tile-gap) - var(--tn-pad-y)));
-	}
-	&.dense-islands:not(.tn-widgets) .tn-stage {
-		bottom: max(
-			var(--tn-island-gap),
-			calc(var(--tn-home-clear) - var(--tn-tile-gap) - var(--tn-island-gap) - var(--tn-pad-y))
-		);
-	}
-	.tn-body {
-		overflow: hidden;
-		border-radius: var(--tn-card-r);
-		background: var(--panel);
+		top: calc(var(--tn-bar) - var(--tn-inset));
 	}
 }
 }

@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Pane gaps**: Change gaps… in the palette, or Settings › Appearance › Pane gap and Edge gap, sets how far apart pane cards stand and how far they sit from the window's edges in Tiles and with the Islands density
 - DevTools can reset live Elements edits without restarting Tern and save CSS diffs from Changes as `.patch` files
 - Sent pasted tldraw selections to terminal programs that read pastes as rendered PNGs instead of markup
 - **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
@@ -61,6 +62,7 @@ versions (`src/changelog.rs`).
 - Git drops the select-all checkbox and Staged dot from Changes headers. On desktop, Unstaged shows line totals; Stage all changes stays in the palette
 - A long command that fails, or a shell that exits with an error, shows a banner that stays until you click it (to go there) or dismiss it, instead of a needs-you card
 - Tabs that run past the edge of a crowded tab bar fade out more smoothly, without a visible seam where the fade ends
+- Tiles: pane cards reach the window's edges and start right under the tab bar
 
 #### omp & agent chats
 

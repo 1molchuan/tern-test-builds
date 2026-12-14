@@ -9,6 +9,16 @@ use serde::{Deserialize, Serialize};
 use stencil_surface::Intro;
 use stencil_window::grammar::Grammar;
 
+/// The pane cards' spacing, px at the interface's zoom
+/// ([`super::Settings::gaps`]; `styles/layouts.css` scales it by the zoom).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gaps {
+	/// Between two cards.
+	pub pane: u8,
+	/// Between a card and the window's side or foot.
+	pub edge: u8,
+}
+
 /// How much chrome frames the terminals, switched at runtime (palette, ⌃⌘L).
 ///
 /// Every layout is terminal-first (the window is the terminal, a

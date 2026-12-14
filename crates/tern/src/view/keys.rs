@@ -2455,12 +2455,12 @@ mod tests {
 		assert!(dismiss_chrome(&mut app));
 		assert!(!local_keys(&app));
 
-		crate::view::glass::open(&mut app, crate::view::glass::Knob::Opacity);
+		crate::view::hud::open(&mut app, crate::view::hud::Knob::Opacity);
 		app.render();
-		assert_eq!(app.ui.top_layer(), app.ui.get_element_by_id("glass"));
+		assert_eq!(app.ui.top_layer(), app.ui.get_element_by_id("hud"));
 		assert!(blocks_back(&app));
 		type_key(&mut app, &KeyPress::new(Key::Escape, NONE));
-		assert!(!crate::view::glass::is_open(&app));
+		assert!(!crate::view::hud::is_open(&app));
 		assert!(app.ui.top_layer().is_none());
 
 		prefs::open(&mut app, None);

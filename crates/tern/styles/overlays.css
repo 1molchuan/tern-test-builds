@@ -401,11 +401,11 @@
 	}
 }
 
-/* ---------- glass HUD (view/glass.rs): a glass card at the top of the
-   window in the manner of macOS's brightness HUD, one slider per knob
-   (opacity, blur); no dimmed backdrop, so the change is seen across the
-   whole window */
-@scope (#glass) {
+/* ---------- HUD (view/hud.rs): a glass card at the top of the window in
+   the manner of macOS's brightness HUD, one slider per knob of its panel
+   (opacity and blur, or the pane gaps); no dimmed backdrop, so the change
+   is seen across the whole window */
+@scope (#hud) {
 	:scope {
 	z-index: 93;
 	background: transparent;
@@ -499,7 +499,8 @@
 	margin-top: 2px;
 }
 /* the ends: opacity a hollow disc (clear) and a filled one (opaque); blur a
-   crisp disc (sharp) and a haloed one (blurred) */
+   crisp disc (sharp) and a haloed one (blurred); a gap two blocks close
+   together and far apart */
 .tn-op-end {
 	flex: none;
 	width: 12px;
@@ -527,6 +528,16 @@
 			margin: 0 2px 8px;
 			background: var(--t3);
 			box-shadow: 0 0 4px 2px var(--t3);
+		}
+	}
+	.tn-op-knob.gap & {
+		width: 14px;
+		height: 10px;
+		border-radius: 2px;
+		box-shadow: none;
+		background: linear-gradient(to right, var(--t2) 0 6px, transparent 6px 8px, var(--t2) 8px);
+		&.hi {
+			background: linear-gradient(to right, var(--t2) 0 4px, transparent 4px 10px, var(--t2) 10px);
 		}
 	}
 }

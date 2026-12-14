@@ -78,7 +78,7 @@ use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
 	Document, Event, InlineStyle, Key, NodeId, Tag,
-	css::{Property as P, TransformFn},
+	css::{Length, Property as P, TransformFn},
 	ui,
 };
 use stencil_window::grammar::Grammar;
@@ -506,14 +506,16 @@ pub fn mount(app: &mut Tern) {
 /// `mat-glass`/`mat-clear`/`mat-solid` (solid takes `glass` off, so the kit
 /// paints its opaque surfaces over the window's material),
 /// `dense-compact`/`dense-islands` (`styles/style.css`), the glass's alpha
-/// for the opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`) and
-/// floating glass's frost, 0–1 (`--glass-frost`).
+/// for the opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`),
+/// floating glass's frost, 0–1 (`--glass-frost`), and the pane cards' gaps
+/// (`--tn-pane-gap`/`--tn-edge-gap`, `styles/layouts.css`).
 /// The window's backdrop follows in `Doc::sync` (`view::window`).
 pub fn sync_style(app: &mut Tern) {
 	let s = &app.session.settings;
 	let (material, islands) = (s.material, s.density == Density::Islands);
 	let alpha = (s.opacity, app.theme == Theme::Dark);
 	let frost = f32::from(s.glass_frost) / 100.0;
+	let gaps = s.gaps(super::shell::layout(app));
 	let html = app.ui.root();
 	let ui = &mut app.ui;
 	if ui.has_class(html, "glass") {
@@ -529,7 +531,9 @@ pub fn sync_style(app: &mut Tern) {
 	ui.style(html)
 		.var("--tn-panel-a", panel)
 		.var("--tn-page-a", page)
-		.var("--glass-frost", frost);
+		.var("--glass-frost", frost)
+		.var("--tn-pane-gap", Length::Px(f32::from(gaps.pane)))
+		.var("--tn-edge-gap", Length::Px(f32::from(gaps.edge)));
 }
 
 /// The glass's panel and page alpha for `opacity` (%) in the dark or light

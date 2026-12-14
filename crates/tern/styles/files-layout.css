@@ -13,7 +13,7 @@
 	--ft-free: max(
 		0px,
 		calc(
-			(var(--ft-room, 0px) + var(--tn-wg-gutter) - var(--tb-lead-w, 0px)) / var(--tn-zoom, 1) +
+			(var(--ft-room, 0px) + var(--tn-inset) - var(--tb-lead-w, 0px)) / var(--tn-zoom, 1) +
 				var(--st-to-tab) - max(12px, calc(var(--tl-inset, 0px) / var(--tn-zoom, 1)))
 		)
 	);

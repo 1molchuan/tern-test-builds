@@ -10,7 +10,8 @@
 //! Notification Center its chrome badge opens ([`inbox`]) with the
 //! banners announcing completed work ([`banners`]), the quick
 //! pickers ([`picker`]: interface style, go to directory, insert path,
-//! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
+//! move pane to tab), the HUD's sliders for the glass's opacity and blur
+//! and the pane cards' gaps ([`hud`]),
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
 //! Tab completions under the cursor ([`complete`]), a file block's
 //! breadcrumb picker ([`crumbs`]), a program's image shown
@@ -96,12 +97,12 @@ pub mod framing;
 pub mod git;
 #[cfg(native)]
 pub mod gitworld;
-pub mod glass;
 pub mod glimpse;
 pub mod guard;
 #[cfg(native)]
 pub mod hangs;
 pub mod hosts;
+pub mod hud;
 pub mod inbox;
 pub(crate) mod keymap;
 pub(crate) mod keys;
@@ -455,8 +456,8 @@ pub struct Tern {
 	pub tab_drag:             tabdrag::TabDrag,
 	/// The theme picker.
 	pub theme_picker:         theme_picker::ThemePicker,
-	/// The glass HUD.
-	pub glass:                glass::Hud,
+	/// The HUD (glass, gaps).
+	pub hud:                  hud::Hud,
 	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
 	pub tint:                 Option<crate::themes::Variant>,
@@ -854,7 +855,7 @@ impl Tern {
 			pane_drag: panedrag::PaneDrag::default(),
 			tab_drag: tabdrag::TabDrag::default(),
 			theme_picker: theme_picker::ThemePicker::default(),
-			glass: glass::Hud::default(),
+			hud: hud::Hud::default(),
 			tint: None,
 			overlay: None,
 			inbox: inbox::Inbox::default(),
@@ -966,7 +967,7 @@ impl Tern {
 		crumbs::mount(&mut app);
 		panedrag::mount(&mut app);
 		theme_picker::mount(&mut app);
-		glass::mount(&mut app);
+		hud::mount(&mut app);
 		banners::mount(&mut app);
 		needs::mount(&mut app);
 		notices::mount(&mut app);

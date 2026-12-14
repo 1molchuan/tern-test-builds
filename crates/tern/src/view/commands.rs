@@ -953,19 +953,28 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.theme"),
 		icon: Icon::Sun,
 	}],
-	/// Open the glass HUD on its opacity slider (live).
+	/// Open the HUD on the glass's opacity slider (live).
 	Opacity => [{
 		id: "opacity",
 		label: "Change opacity…",
 		localized: stencil_i18n::tr!("core.commands.opacity"),
 		icon: Icon::Eye,
 	}],
-	/// Open the glass HUD on its blur slider (live).
+	/// Open the HUD on the glass's blur slider (live).
 	Blur => [{
 		id: "blur",
 		label: "Change blur…",
 		localized: stencil_i18n::tr!("core.commands.blur"),
 		icon: Icon::Blur,
+	}],
+	/// Open the HUD on the pane cards' gaps (live).
+	Gaps => [{
+		id: "gaps",
+		label: "Change gaps…",
+		localized: stencil_i18n::tr!("core.commands.gaps"),
+		icon: Icon::Split,
+		keywords: &["spacing", "gutter", "margin", "padding"],
+		localized_keywords: "core.command_keywords.gaps",
 	}],
 	/// Follow the system appearance, or keep light or dark.
 	Appearance(ThemePref) => [
@@ -3223,11 +3232,15 @@ impl Command {
 				return;
 			},
 			Self::Opacity => {
-				super::glass::open(app, super::glass::Knob::Opacity);
+				super::hud::open(app, super::hud::Knob::Opacity);
 				return;
 			},
 			Self::Blur => {
-				super::glass::open(app, super::glass::Knob::Blur);
+				super::hud::open(app, super::hud::Knob::Blur);
+				return;
+			},
+			Self::Gaps => {
+				super::hud::open(app, super::hud::Knob::PaneGap);
 				return;
 			},
 			Self::Appearance(appearance) => s.set_appearance(appearance),

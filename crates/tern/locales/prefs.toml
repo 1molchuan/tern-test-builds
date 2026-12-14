@@ -16920,6 +16920,18 @@ vi = "Các khối sát nhau, hoặc mỗi khối là một tấm thẻ riêng."
 zh-Hans = "块可以紧贴排列，也可以各自显示为卡片。"
 zh-Hant = "區塊可以緊貼排列，也可以各自顯示為卡片。"
 
+[prefs.appearance.pane_gap]
+en = "Pane gap"
+
+[prefs.appearance.how_far_apart_pane_cards_stand]
+en = "How far apart pane cards stand in Tiles or with the Islands density."
+
+[prefs.appearance.edge_gap]
+en = "Edge gap"
+
+[prefs.appearance.how_far_pane_cards_sit_inside_the]
+en = "How far pane cards sit inside the window's sides and foot."
+
 [prefs.appearance.program_icons]
 en = "Program icons"
 ar = "أيقونات البرامج"

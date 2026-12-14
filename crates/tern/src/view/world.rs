@@ -2279,6 +2279,7 @@ impl Tern {
 			.into_iter()
 			.map(|(id, cols, rows)| json!({ "id": id, "cols": cols, "rows": rows }))
 			.collect();
+		let gaps = s.settings.gaps(super::shell::layout(self));
 		let mut state = json!({
 			"tabs": tabs,
 			"focused": focused,
@@ -2306,7 +2307,8 @@ impl Tern {
 			"material": s.settings.material.label(),
 			"opacity": s.settings.opacity,
 			"blur": s.settings.blur,
-			"glass_hud": super::glass::is_open(self),
+			"hud": super::hud::state(self),
+			"gaps": { "pane": gaps.pane, "edge": gaps.edge },
 			"density": s.settings.density.label(),
 			"picker": super::picker::state(self),
 			"pane_drag": self.pane_drag.dragging().map(|dragged| json!({

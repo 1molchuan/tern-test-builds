@@ -23,7 +23,7 @@ pub use files::{
 };
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
 pub use layout::{
-	Layout, PaneHeaders, ProgramSettings, TabOrientation, WelcomeIntro, random_intro,
+	Gaps, Layout, PaneHeaders, ProgramSettings, TabOrientation, WelcomeIntro, random_intro,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -101,6 +101,10 @@ pub const DEFAULT_PADDING: u8 = 10;
 
 /// Largest [`Settings::padding_x`] and [`Settings::padding_y`] (px).
 pub const MAX_PADDING: u8 = 40;
+
+/// Largest [`Settings::pane_gap`] and [`Settings::edge_gap`] (px at the
+/// interface's zoom).
+pub const MAX_GAP: u8 = 20;
 
 /// Smallest and largest [`Settings::scroll_speed`] (%).
 pub const SCROLL_SPEED_RANGE: (u16, u16) = (25, 500);
@@ -653,6 +657,14 @@ pub struct Settings {
 	pub glass_frost:             u8,
 	/// Pane cards or flush panes.
 	pub density:                 Density,
+	/// How far apart pane cards stand (the Tiles layout, the Islands
+	/// density), px at the interface's zoom, 0–[`MAX_GAP`] (Change gaps…);
+	/// `None` keeps the look's own ([`Self::gaps`]).
+	pub pane_gap:                Option<u8>,
+	/// How far pane cards sit inside the window's sides and foot, px at the
+	/// interface's zoom, 0–[`MAX_GAP`] (Change gaps…); `None` keeps the
+	/// layout's own ([`Self::gaps`]).
+	pub edge_gap:                Option<u8>,
 	/// Programs that speak the Tern Surface Protocol (omp) draw native
 	/// surfaces; off, Tern never answers their `hello` and they paint cells.
 	/// Plugin blocks and canvases, which have no cells to fall back to, keep
@@ -1273,6 +1285,8 @@ impl Default for Settings {
 			blur:                    DEFAULT_BLUR,
 			glass_frost:             DEFAULT_GLASS_FROST,
 			density:                 Density::default(),
+			pane_gap:                None,
+			edge_gap:                None,
 			native_surfaces:         true,
 			command_lenses:          true,
 			lenses_disabled:         Vec::new(),
@@ -1374,6 +1388,23 @@ impl Settings {
 	/// [`Settings::padding_y`].
 	pub fn padding(&self) -> Size {
 		Size::new(f32::from(self.padding_x), f32::from(self.padding_y))
+	}
+
+	/// The pane cards' gaps under `layout` (`None`: the phone shell's):
+	/// [`Settings::pane_gap`] and [`Settings::edge_gap`], else the look's own.
+	/// Tiles' compact cards stand 6 px apart, islands 8; Tiles' cards sit on
+	/// the window's 1 px edge, islands one pane gap inside it.
+	pub fn gaps(&self, layout: Option<Layout>) -> Gaps {
+		let pane = self.pane_gap.unwrap_or(match self.density {
+			Density::Compact => 6,
+			Density::Islands => 8,
+		});
+		let edge = self.edge_gap.unwrap_or(if layout == Some(Layout::Tiles) {
+			1
+		} else {
+			pane
+		});
+		Gaps { pane, edge }
 	}
 
 	/// The interface's font size (px): [`Settings::ui_font_size`], else the
@@ -1660,6 +1691,8 @@ impl Settings {
 		settings.blur = settings.blur.min(MAX_BLUR);
 		settings.glass_frost = settings.glass_frost.min(100);
 		settings.unfocused_dim = settings.unfocused_dim.min(MAX_DIM);
+		settings.pane_gap = settings.pane_gap.map(|px| px.min(MAX_GAP));
+		settings.edge_gap = settings.edge_gap.map(|px| px.min(MAX_GAP));
 		settings.padding_x = settings.padding_x.min(MAX_PADDING);
 		settings.padding_y = settings.padding_y.min(MAX_PADDING);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);

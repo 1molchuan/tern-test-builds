@@ -19671,6 +19671,18 @@ vi = "Đặc: luôn không trong suốt"
 zh-Hans = "纯色：始终不透明"
 zh-Hant = "純色：始終不透明"
 
+[stage.gaps.gaps]
+en = "Gaps"
+
+[stage.gaps.between_panes]
+en = "Between panes"
+
+[stage.gaps.at_the_edges]
+en = "At the edges"
+
+[stage.gaps.only_cards]
+en = "Panes stand apart as cards in Tiles or with the Islands density."
+
 [stage.guard.is_locked]
 en = "“{name}” is locked"
 ar = "«{name}» مقفلة"

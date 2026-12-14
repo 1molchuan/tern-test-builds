@@ -96,10 +96,12 @@
 --tn-cyan-mark     <color>             inline
 --tn-dim           <number>            inline
 --tn-grad-face     <image>             inline
+--tn-edge-gap      <length>            inline
 --tn-home-clear    <length>
---tn-island-gap    <length>
+--tn-inset         <length>
 --tn-over          <length>
 --tn-pad-y         <length>            inline
+--tn-pane-gap      <length>            inline
 --tn-page          <color>             inline
 --tn-page-a        <number>            inline
 --tn-panel-a       <number>            inline
@@ -108,9 +110,7 @@
 --tn-rx            <length>            inline
 --tn-ry            <length>            inline
 --tn-sel           <color>             inline
---tn-tile-gap      <length>
 --tn-veil          <color>
---tn-wg-gutter     <length>
 --tn-wg-lift       <length>
 --tn-yellow-mark   <color>             inline
 --tp-drop          <shadow>

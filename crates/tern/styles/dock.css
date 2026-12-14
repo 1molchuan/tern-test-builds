@@ -427,7 +427,7 @@
 		bottom: var(--tn-dock);
 	}
 	&.dense-islands #panel .tn-stage {
-		top: max(var(--tn-bar), var(--tn-island-gap));
+		top: max(var(--tn-bar), calc(var(--tn-inset) - var(--tn-card-in)));
 	}
 	&.dense-compact .tn-stage > .tn-pane.foot.dim {
 		box-shadow: 0 var(--tn-dock) 0 0 rgb(from var(--tn-veil) r g b / var(--tn-dim));

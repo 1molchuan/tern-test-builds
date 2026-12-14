@@ -91,7 +91,7 @@ inactive features may be `null` or empty.
 | `theme_dark`, `theme_light`, `theme_preview`, `theme` | Selected themes and preview. |
 | `layout`, `tab_orientation`, `tab_badges`, `pane_headers` | Pane and tab presentation. |
 | `widgets` | The widget bar: its `ids`, whether it is `shown`, whether its editor is `editing`. |
-| `material`, `opacity`, `blur`, `glass_hud`, `density`, `viewport`, `csd` | Window appearance, viewport and decorations. |
+| `material`, `opacity`, `blur`, `hud`, `density`, `gaps`, `viewport`, `csd` | Window appearance, viewport and decorations: `hud` names the HUD panel showing (`glass`, `gaps`), `gaps` the pane cards' `pane` and `edge` gaps in px. |
 | `font`, `ui_font`, `font_family`, `face`, `faces` | Terminal and interface font sizes, requested family and resolved faces by style. |
 | `inbox`, `hosts`, `prefs`, `peek`, `pips`, `pip_commits`, `files` | Feature-specific state. |
 | `file_blocks`, `task_manager_blocks`, `screen_blocks`, `sqlite_blocks`, `board_blocks`, `profile_blocks` | Block-specific state. |

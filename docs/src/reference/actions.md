@@ -231,6 +231,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `theme` | Change theme… | ⌃⌘T | Ctrl+Shift+M | |
 | `opacity` | Change opacity… | | | |
 | `blur` | Change blur… | | | |
+| `gaps` | Change gaps… | | | |
 | `appearance:system` | System appearance | | | |
 | `appearance:light` | Light appearance | | | |
 | `appearance:dark` | Dark appearance | | | |

@@ -798,7 +798,7 @@ fn crowded(app: &Tern) -> bool {
 		|| super::attention::is_open(app)
 		|| super::complete::is_open(app)
 		|| super::crumbs::is_open(app)
-		|| super::glass::is_open(app)
+		|| super::hud::is_open(app)
 		|| super::lightbox::is_open(app)
 		|| super::annotate::is_open(app)
 		|| super::quicklook::is_open(app)

@@ -286,28 +286,16 @@
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
 
-/* ---------- islands: every pane a rounded card on the tint, 8px apart;
-   the card is one shape behind the header and the grid (style.css's
-   ::before, which studio fills), so they read as one surface with one
-   hairline; corners and edge are every card's (style.css) */
+/* ---------- islands: every pane a rounded card on the tint, starting at
+   the titlebar's foot; the card is one shape behind the header and the grid
+   (style.css's ::before, which studio fills), so they read as one surface
+   with one hairline; gaps, corners and edge are every card's (style.css) */
 	:scope.dense-islands {
 	.tn-stage {
-		top: calc(var(--tn-bar) - var(--tn-island-gap));
-		left: var(--tn-island-gap);
-		right: var(--tn-island-gap);
-		bottom: max(
-			var(--tn-island-gap),
-			calc(var(--tn-home-clear) - var(--tn-island-gap) - var(--tn-pad-y))
-		);
+		top: calc(var(--tn-bar) - var(--tn-card-in));
 	}
-	&.tn-widgets .tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-island-gap) + var(--tn-wg-lift));
-	}
-	.tn-pane {
-		padding: var(--tn-island-gap);
-		&::before {
-			background: var(--panel);
-		}
+	.tn-pane::before {
+		background: var(--panel);
 	}
 	.tn-stage .tn-pane.headed .tn-head {
 		background: none;
@@ -350,8 +338,8 @@
 	&.dense-islands {
 		--tn-head-h: 32px;
 		.tn-stage {
-			top: var(--tn-island-gap);
-			left: calc(var(--vt-room) * var(--tn-zoom, 1) - var(--tn-island-gap));
+			top: calc(var(--tn-inset) - var(--tn-card-in));
+			left: calc(var(--vt-room) * var(--tn-zoom, 1) - var(--tn-card-in));
 		}
 	}
 	/* auto-hidden (tabs.css): the column takes its head along, so the panes
@@ -371,7 +359,7 @@
 		}
 		&.dense-islands {
 			.tn-stage {
-				top: calc(var(--tn-bar) - var(--tn-island-gap));
+				top: calc(var(--tn-bar) - var(--tn-card-in));
 				--pip-head-top: 30px;
 				--pip-head-min: 0px;
 			}

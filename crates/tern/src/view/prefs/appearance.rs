@@ -62,9 +62,9 @@ use crate::{
 	profile::{Face, FontStyle},
 	settings::{
 		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
-		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING,
-		MarkdownColors, Material, PaneHeaders, PointerShape, ProgramSettings, Ripples, Settings,
-		TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE, WelcomeIntro,
+		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP,
+		MAX_PADDING, MarkdownColors, Material, PaneHeaders, PointerShape, ProgramSettings, Ripples,
+		Settings, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{Tern, commands::Command, keymap},
 	widgets,
@@ -234,7 +234,30 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		|s| s.density,
 		|s, v| s.density = v,
 	);
+	// The phone shell lays its panes and tabs out on its own.
 	if !phone {
+		stepper(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.appearance.pane_gap"),
+			&stencil_i18n::tr!("prefs.appearance.how_far_apart_pane_cards_stand"),
+			|s| i64::from(s.gaps(Some(s.layout)).pane),
+			|s, v| s.pane_gap = u8::try_from(v).ok(),
+			Steps::new(0, i64::from(MAX_GAP), 1).unit(stencil_i18n::tr!("prefs.units.px")),
+		);
+		stepper(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.appearance.edge_gap"),
+			&stencil_i18n::tr!("prefs.appearance.how_far_pane_cards_sit_inside_the"),
+			|s| i64::from(s.gaps(Some(s.layout)).edge),
+			|s, v| s.edge_gap = u8::try_from(v).ok(),
+			Steps::new(0, i64::from(MAX_GAP), 1).unit(stencil_i18n::tr!("prefs.units.px")),
+		);
 		window_tabs(doc, prefs, model, sec);
 	}
 	text(

@@ -1,18 +1,22 @@
-//! The glass HUD (palette: Change opacity…, Change blur…), which sets the
-//! window glass's [`Knob`]s live.
+//! The HUD (palette: Change opacity…, Change blur…, Change gaps…), which
+//! slides the window's look live, one [`Panel`] of [`Knob`]s at a time.
 //!
 //! A glass card at the top of the window, in the manner of macOS's
-//! brightness HUD, with one slider each for the opacity
-//! ([`Settings::opacity`]) and the blur ([`Settings::blur`]).
+//! brightness HUD, with one slider per knob of its panel: the glass's
+//! opacity ([`Settings::opacity`]) and blur ([`Settings::blur`]), or the
+//! pane cards' gaps between them ([`Settings::pane_gap`]) and at the
+//! window's edges ([`Settings::edge_gap`]).
 //!
-//! ←/→ step the focused slider (5 % or 4 pt, ⌥ by 1), Home/End go to its
-//! ends and ↑/↓ move between the sliders; a press on a track sets it and a
-//! drag follows the pointer. Each change shows at once and is saved (a drag
+//! ←/→ step the focused slider (5 %, 4 pt or 1 px, ⌥ by 1), Home/End go to
+//! its ends and ↑/↓ move between the sliders; a press on a track sets it and
+//! a drag follows the pointer. Each change shows at once and is saved (a drag
 //! when it ends); Esc, ↵ or a press outside the HUD dismisses it.
 //!
 //! Liquid Glass blurs through the system vibrancy, which has no radius, so
 //! a blur change there switches the material to [`Material::Clear`], whose
 //! window-server blur takes it.
+
+use std::borrow::Cow;
 
 use stencil_i18n::tr;
 use stencil_kit::{
@@ -20,13 +24,49 @@ use stencil_kit::{
 };
 use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton, RetainedComponent, ui};
 
-use super::{Tern, palette, picker, stage};
-use crate::settings::{DEFAULT_BLUR, FIXED_BLUR, MAX_BLUR, Material, Settings};
+use super::{Tern, palette, picker, shell, stage};
+use crate::settings::{
+	DEFAULT_BLUR, Density, FIXED_BLUR, Layout, MAX_BLUR, MAX_GAP, Material, Settings,
+};
 
 /// Tick marks under each bar: every tenth of its range.
 const TICKS: usize = 11;
 
-/// A glass setting the HUD slides.
+/// The knobs the HUD shows together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+	/// The window glass: [`Knob::Opacity`] and [`Knob::Blur`].
+	Glass,
+	/// The pane cards' spacing: [`Knob::PaneGap`] and [`Knob::EdgeGap`].
+	Gaps,
+}
+
+impl Panel {
+	/// Its sliders, top to bottom.
+	const fn knobs(self) -> [Knob; 2] {
+		match self {
+			Self::Glass => [Knob::Opacity, Knob::Blur],
+			Self::Gaps => [Knob::PaneGap, Knob::EdgeGap],
+		}
+	}
+
+	/// The name `state` reports it by.
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Glass => "glass",
+			Self::Gaps => "gaps",
+		}
+	}
+
+	fn title(self) -> Cow<'static, str> {
+		match self {
+			Self::Glass => tr!("stage.glass.glass"),
+			Self::Gaps => tr!("stage.gaps.gaps"),
+		}
+	}
+}
+
+/// A setting the HUD slides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Knob {
 	/// [`Settings::opacity`], 0–100 %.
@@ -34,16 +74,26 @@ pub enum Knob {
 	/// [`Settings::blur`], 0–[`MAX_BLUR`] pt; off/on ([`DEFAULT_BLUR`]) where
 	/// [`FIXED_BLUR`].
 	Blur,
+	/// [`Settings::pane_gap`], 0–[`MAX_GAP`] px.
+	PaneGap,
+	/// [`Settings::edge_gap`], 0–[`MAX_GAP`] px.
+	EdgeGap,
 }
 
 impl Knob {
-	/// The sliders, top to bottom.
-	const ALL: [Self; 2] = [Self::Opacity, Self::Blur];
+	const fn panel(self) -> Panel {
+		match self {
+			Self::Opacity | Self::Blur => Panel::Glass,
+			Self::PaneGap | Self::EdgeGap => Panel::Gaps,
+		}
+	}
 
-	fn label(self) -> std::borrow::Cow<'static, str> {
+	fn label(self) -> Cow<'static, str> {
 		match self {
 			Self::Opacity => tr!("stage.glass.opacity"),
 			Self::Blur => tr!("stage.glass.blur"),
+			Self::PaneGap => tr!("stage.gaps.between_panes"),
+			Self::EdgeGap => tr!("stage.gaps.at_the_edges"),
 		}
 	}
 
@@ -53,6 +103,7 @@ impl Knob {
 			Self::Opacity => 100,
 			Self::Blur if FIXED_BLUR => DEFAULT_BLUR,
 			Self::Blur => MAX_BLUR,
+			Self::PaneGap | Self::EdgeGap => MAX_GAP,
 		}
 	}
 
@@ -67,25 +118,41 @@ impl Knob {
 			Self::Opacity => 5,
 			Self::Blur if FIXED_BLUR => i16::from(DEFAULT_BLUR),
 			Self::Blur => 4,
+			Self::PaneGap | Self::EdgeGap => 1,
 		}
 	}
 
-	/// The setting's value.
-	const fn get(self, s: &Settings) -> u8 {
+	/// The setting's value as this window shows it.
+	fn get(self, app: &Tern) -> u8 {
+		let s = &app.session.settings;
 		match self {
 			Self::Opacity => s.opacity,
 			Self::Blur if FIXED_BLUR && s.blur > 0 => DEFAULT_BLUR,
 			Self::Blur => s.blur,
+			Self::PaneGap => s.gaps(shell::layout(app)).pane,
+			Self::EdgeGap => s.gaps(shell::layout(app)).edge,
 		}
 	}
 
-	/// The value as the HUD reads it: `60%`, `64 pt`, `Off`.
+	/// Whether the window's look ignores it: any glass knob on Solid, blur
+	/// on Liquid Glass, the gaps without pane cards.
+	fn off(self, app: &Tern) -> bool {
+		let s = &app.session.settings;
+		match self {
+			Self::Opacity => s.material == Material::Solid,
+			Self::Blur => s.material != Material::Clear,
+			Self::PaneGap | Self::EdgeGap => !cards(app),
+		}
+	}
+
+	/// The value as the HUD reads it: `60%`, `64 pt`, `Off`, `8 px`.
 	fn text(self, v: u8) -> String {
 		match self {
 			Self::Opacity => format!("{v}%"),
 			Self::Blur if v == 0 => tr!("stage.glass.off").into_owned(),
 			Self::Blur if FIXED_BLUR => tr!("stage.glass.on").into_owned(),
 			Self::Blur => format!("{v} pt"),
+			Self::PaneGap | Self::EdgeGap => format!("{v} px"),
 		}
 	}
 
@@ -94,20 +161,42 @@ impl Knob {
 		if self.binary() && step != 0 {
 			DEFAULT_BLUR
 		} else {
-			u8::try_from(step).expect("glass slider step")
+			u8::try_from(step).expect("HUD slider step")
+		}
+	}
+
+	/// Sets the setting to `v`.
+	const fn set(self, s: &mut Settings, v: u8) {
+		match self {
+			Self::Opacity => s.opacity = v,
+			Self::Blur => s.blur = v,
+			Self::PaneGap => s.pane_gap = Some(v),
+			Self::EdgeGap => s.edge_gap = Some(v),
 		}
 	}
 }
 
+/// Whether the window's panes are cards with gaps: Tiles, or the Islands
+/// density (`styles/style.css`).
+fn cards(app: &Tern) -> bool {
+	shell::layout(app) == Some(Layout::Tiles) || app.session.settings.density == Density::Islands
+}
+
 /// The overlay owns focus restoration and the lifetime of both controls.
-#[derive(Default)]
 pub struct Hud {
 	layer: Option<PopoverHandle>,
+	panel: Panel,
+}
+
+impl Default for Hud {
+	fn default() -> Self {
+		Self { layer: None, panel: Panel::Glass }
+	}
 }
 
 /// The HUD supplies its own skin and keyboard increments. The kit owns
 /// pointer capture, stepping on the bar, and ending or cancelling a drag.
-struct GlassSlider;
+struct HudSlider;
 
 struct Slide<'a> {
 	knob:  Knob,
@@ -135,7 +224,7 @@ impl Slide<'_> {
 	}
 }
 
-impl RetainedComponent for GlassSlider {
+impl RetainedComponent for HudSlider {
 	type Action = SliderAction;
 	type Props<'a> = Slide<'a>;
 	type State = SliderHandle;
@@ -179,44 +268,53 @@ impl RetainedComponent for GlassSlider {
 
 /// Initializes the HUD, which is mounted when opened.
 pub fn mount(app: &mut Tern) {
-	app.glass = Hud::default();
+	app.hud = Hud::default();
 }
 
-/// Mounts the HUD in a registered overlay.
-fn build(app: &mut Tern) {
+/// Mounts the HUD for `panel` in a registered overlay.
+fn build(app: &mut Tern, panel: Panel) {
 	let ui = &mut app.ui;
 	let layer = Popover::new()
 		.dismiss(PopoverDismiss::Modal)
 		.focus(PopoverFocus::Restore)
-		.role("dialog", tr!("stage.glass.glass"))
+		.role("dialog", panel.title())
 		.open_window_with(ui, |doc| super::defer(doc, close));
 	let root = layer.root;
 	if let Some(backdrop) = ui.parent(root) {
-		ui.set_attr(backdrop, "id", "glass");
+		ui.set_attr(backdrop, "id", "hud");
 		ui.add_class(backdrop, "tn-op-layer");
 	}
 	ui.set_focus_boundary(root, true);
-	app.glass.layer = Some(layer);
+	app.hud = Hud { layer: Some(layer), panel };
 }
 
 /// Whether the HUD shows.
 pub const fn is_open(app: &Tern) -> bool {
-	app.glass.layer.is_some()
+	app.hud.layer.is_some()
 }
 
-/// Shows the HUD on the current settings, `knob`'s slider focused.
+/// The panel showing (`glass`, `gaps`), for the world state.
+pub fn state(app: &Tern) -> Option<&'static str> {
+	is_open(app).then(|| app.hud.panel.name())
+}
+
+/// Shows the HUD on the current settings, `knob`'s panel with its slider
+/// focused; another panel showing closes first.
 pub fn open(app: &mut Tern, knob: Knob) {
 	super::menus::close(app);
 	palette::close(app);
+	if is_open(app) && app.hud.panel != knob.panel() {
+		close(app);
+	}
 	if !is_open(app) {
-		build(app);
+		build(app, knob.panel());
 	}
 	show(app, Some(knob));
 }
 
 /// Hides the HUD and gives the focus back to the terminal.
 pub fn close(app: &mut Tern) {
-	let Some(layer) = app.glass.layer.take() else {
+	let Some(layer) = app.hud.layer.take() else {
 		return;
 	};
 	layer.close(&mut app.ui);
@@ -227,34 +325,50 @@ pub fn close(app: &mut Tern) {
 
 /// Patch both controls in place, moving focus only on a navigation request.
 fn show(app: &mut Tern, focus: Option<Knob>) {
-	let Some(layer) = app.glass.layer else {
+	let Hud { layer: Some(layer), panel } = app.hud else {
 		return;
 	};
+	let knobs = panel
+		.knobs()
+		.map(|knob| (knob, knob.get(app), knob.off(app)));
 	let s = &app.session.settings;
-	let m = s.material;
-	let chip = match m {
-		Material::Glass => tr!("stage.glass.liquid_glass"),
-		Material::Clear => tr!("stage.glass.clear"),
-		Material::Solid => tr!("stage.glass.solid"),
+	let (chip, note) = match panel {
+		Panel::Glass => (
+			match s.material {
+				Material::Glass => tr!("stage.glass.liquid_glass"),
+				Material::Clear => tr!("stage.glass.clear"),
+				Material::Solid => tr!("stage.glass.solid"),
+			},
+			(s.material == Material::Glass)
+				.then(|| tr!("stage.glass.liquid_glass_blurs_on_its_own_moving")),
+		),
+		Panel::Gaps => (
+			if shell::layout(app) == Some(Layout::Tiles) {
+				Layout::Tiles.localized_label()
+			} else {
+				s.density.localized_label()
+			},
+			(!cards(app)).then(|| tr!("stage.gaps.only_cards")),
+		),
 	};
 	let ui = &mut app.ui;
 	ui!(patch ui, layer.root =>
 		<div class:tn-op={true}>
 			<div class="tn-op-head">
-				<span class="tn-op-t">{tr!("stage.glass.glass")}</span>
+				<span class="tn-op-t">{panel.title()}</span>
 				<span class="tn-op-chip">{&*chip}</span>
 			</div>
-			for knob in Knob::ALL, key = knob as u8 {
+			for (knob, value, off) in knobs, key = knob as u8 {
 				<div class="tn-op-knob" class:blur={knob == Knob::Blur}
-					class:off={m == Material::Solid || (knob == Knob::Blur && m == Material::Glass)}>
+					class:gap={panel == Panel::Gaps} class:off={off}>
 					<div class="tn-op-label">
 						<span class="nm">{knob.label()}</span>
-						<span class="v">{knob.text(knob.get(s))}</span>
+						<span class="v">{knob.text(value)}</span>
 					</div>
 					<div class="tn-op-row">
 						<i class="tn-op-end lo" aria-hidden="true"/>
 						<div class="tn-op-track">
-							<GlassSlider props={Slide { knob, value: knob.get(s), chip: &chip, focus: focus == Some(knob) }}
+							<HudSlider props={Slide { knob, value, chip: &chip, focus: focus == Some(knob) }}
 								on:action={move |doc, _, action: &SliderAction| {
 									let action = *action;
 									super::defer(doc, move |app| {
@@ -275,8 +389,8 @@ fn show(app: &mut Tern, focus: Option<Knob>) {
 					</div>
 				</div>
 			}
-			<div class="tn-op-note" hidden={(m != Material::Glass).then_some(true)}>
-				{tr!("stage.glass.liquid_glass_blurs_on_its_own_moving")}
+			<div class="tn-op-note" hidden={note.is_none().then_some(true)}>
+				{note.as_deref().unwrap_or_default()}
 			</div>
 		</div>
 	);
@@ -285,16 +399,13 @@ fn show(app: &mut Tern, focus: Option<Knob>) {
 /// Sets `knob` to `v` on the window (unsaved); a blur change on Liquid Glass
 /// switches the material to Clear.
 fn preview(app: &mut Tern, knob: Knob, v: u8) {
-	let s = &mut app.session.settings;
 	let v = v.min(knob.max());
-	let to_clear = knob == Knob::Blur && s.material == Material::Glass;
-	if knob.get(s) == v && !to_clear {
+	let to_clear = knob == Knob::Blur && app.session.settings.material == Material::Glass;
+	if knob.get(app) == v && !to_clear {
 		return;
 	}
-	match knob {
-		Knob::Opacity => s.opacity = v,
-		Knob::Blur => s.blur = v,
-	}
+	let s = &mut app.session.settings;
+	knob.set(s, v);
 	if to_clear {
 		s.material = Material::Clear;
 	}
@@ -313,8 +424,8 @@ fn commit(app: &mut Tern) {
 	app.render();
 }
 
-/// ←/→ and Home/End set `knob`, ↑/↓ (Tab, ⇧Tab) move to the other slider,
-/// Esc and ↵ dismiss.
+/// ←/→ and Home/End set `knob`, ↑/↓ (Tab, ⇧Tab) move to the panel's other
+/// slider, Esc and ↵ dismiss.
 fn keydown(doc: &mut Document, ev: &mut Event, knob: Knob) {
 	let Some(key) = ev.key else {
 		return;
@@ -341,28 +452,24 @@ fn key_step(app: &mut Tern, knob: Knob, key: Key, alt: bool) {
 	} else {
 		knob.step()
 	};
-	let now = i16::from(knob.get(&app.session.settings));
+	let now = i16::from(knob.get(app));
 	let max = i16::from(knob.max());
+	let [first, second] = knob.panel().knobs();
 	let to = match key {
 		Key::Left => now - step,
 		Key::Right => now + step,
 		Key::Home => 0,
 		Key::End => max,
 		Key::Up => {
-			show(app, Some(Knob::Opacity));
+			show(app, Some(first));
 			return;
 		},
 		Key::Down => {
-			show(app, Some(Knob::Blur));
+			show(app, Some(second));
 			return;
 		},
 		Key::Tab => {
-			let other = if knob == Knob::Opacity {
-				Knob::Blur
-			} else {
-				Knob::Opacity
-			};
-			show(app, Some(other));
+			show(app, Some(if knob == first { second } else { first }));
 			return;
 		},
 		Key::Enter => {

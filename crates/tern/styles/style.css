@@ -19,12 +19,6 @@
 @layer defaults;
 
 @scope (html) {
-	:scope.lay-tiles {
-		--tn-card-in: var(--tn-tile-gap);
-	}
-	:scope.dense-islands {
-		--tn-card-in: var(--tn-island-gap);
-	}
 	:scope:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 	/* the card's hairline is stronger in the dark, where a faint line is what parts a card from the
 	   gutter at all (a shadow hardly shows on near-black) */
@@ -119,35 +113,26 @@
 	}
 }
 
-/* ---------- islands */
-	:scope.dense-islands {
-	/* the cards' feet over the widget bar (layouts.css): the stage's gap
-	   below them and the pane's own (studio.css keeps both) */
-	--tn-wg-gutter: calc(2 * var(--tn-island-gap));
+/* ---------- the cards' frame (tiles, islands): every pane pads --tn-card-in, so the stage reaches that far past the
+   cards' outer edges, which sit --tn-inset (layouts.css) inside the panel's top and sides and above the window's
+   foot: above the widget bar while it shows, else by the home indicator's clearance (layouts.css) less the grid's
+   padding (--tn-pad-y, stage.css) where that is more. A layout with a bar over the cards starts them at its foot
+   (tiles: layouts.css; studio.css) */
+	:scope:is(.lay-tiles, .dense-islands) {
 	#panel {
 		background: transparent;
 	}
-	/* the cards' rows keep the gutter's gap, the pane's and the grid's
-	   padding (--tn-pad-y, stage.css) or the home indicator's clearance off
-	   the window's foot (layouts.css) */
 	.tn-stage {
-		top: var(--tn-island-gap);
-		left: var(--tn-island-gap);
-		right: var(--tn-island-gap);
-		bottom: max(
-			var(--tn-island-gap),
-			calc(var(--tn-home-clear) - var(--tn-island-gap) - var(--tn-pad-y))
-		);
+		top: calc(var(--tn-inset) - var(--tn-card-in));
+		left: calc(var(--tn-inset) - var(--tn-card-in));
+		right: calc(var(--tn-inset) - var(--tn-card-in));
+		bottom: calc(max(var(--tn-inset), var(--tn-home-clear) - var(--tn-pad-y)) - var(--tn-card-in));
 	}
 	&.tn-widgets .tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-island-gap) + var(--tn-wg-lift));
+		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-wg-lift) + var(--tn-inset) - var(--tn-card-in));
 	}
 	.tn-pane {
-		padding: var(--tn-island-gap);
-	}
-	/* tiles' panel keeps its own inset above the window's foot too */
-	&.lay-tiles {
-		--tn-wg-gutter: calc(var(--tn-tile-gap) + 2 * var(--tn-island-gap));
+		padding: var(--tn-card-in);
 	}
 	.tn-body {
 		overflow: hidden;

@@ -356,7 +356,7 @@ html:is(.csd-tl, .tl-sys).lay-float.tabs-h.dense-islands {
 		pointer-events: auto;
 	}
 	.tn-stage {
-		top: calc(var(--tn-bar) - var(--tn-island-gap));
+		top: calc(var(--tn-bar) - var(--tn-card-in));
 	}
 }
 html.csd-tl body {
