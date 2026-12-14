@@ -343,6 +343,7 @@
 	&.caret-block .sf-ed-text .sf-caret,
 	&.caret-underline .sf-ed-text .sf-caret {
 		width: var(--sf-cw, 0.6em);
+		line-height: inherit;
 	}
 	&.caret-block .sf-editor.focused .sf-ed-text .sf-caret {
 		opacity: 0.6;

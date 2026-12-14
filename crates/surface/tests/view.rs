@@ -5097,31 +5097,35 @@ fn field_carets_fit_their_text_even_when_the_grid_is_taller_or_shorter() {
 		for text in ["", "filled"] {
 			pane.frame(json!([["set", "answer", {"text": text, "cursor": text.len()}]]));
 			pane.sync();
+			let beam = classed_under(&pane, "answer", "sf-caret");
+			// As tall as the 14px font's text, not its 22px line.
+			let font = pane.app.ui.font_metrics(beam).expect("caret").metrics.extent;
 			let ui = &pane.app.ui;
 			let field = ui.rect_now(pane.el("answer").unwrap()).raw();
-			let caret = ui
-				.rect_now(classed_under(&pane, "answer", "sf-caret"))
-				.raw();
+			let caret = ui.rect_now(beam).raw();
 			let line = ui
 				.rect_now(classed_under(&pane, "answer", "sf-ed-text"))
 				.raw();
 			assert!((caret.center().y - field.center().y).abs() < 0.6, "{caret:?} in {field:?}");
-			assert!((caret.h - line.h).abs() < 0.6, "{caret:?} on {line:?}");
+			assert!((caret.h - font).abs() < 0.6 && caret.h < line.h, "{caret:?} on {line:?}");
 		}
+		let beam = classed_under(&pane, "draft", "sf-caret");
+		let font = pane.app.ui.font_metrics(beam).expect("caret").metrics.extent;
 		let ui = &pane.app.ui;
 		let scroller = ui
 			.rect_now(classed_under(&pane, "draft", "sf-ed-scroll"))
 			.raw();
-		let caret = ui.rect_now(classed_under(&pane, "draft", "sf-caret")).raw();
+		let caret = ui.rect_now(beam).raw();
 		let flow = classed_under(&pane, "draft", "sf-ed-text");
 		let start = ui.children(flow)[0];
 		let first = ui
 			.caret_rect(TextPos::new(ui, start, 0))
 			.expect("first line");
 		assert!((scroller.h - 2.0 * first.h).abs() < 0.6, "two visible lines: {scroller:?}");
-		assert!((caret.h - first.h).abs() < 0.6, "same height on the trailing blank line");
+		assert!((caret.h - font).abs() < 0.6, "same height on the trailing blank line");
+		// Revealing the caret brings its whole line into view, not only the beam.
 		assert!(
-			(caret.y + caret.h - scroller.y - scroller.h).abs() < 0.6,
+			(caret.center().y - (scroller.bottom() - first.h * 0.5)).abs() < 0.6,
 			"{caret:?} in {scroller:?}"
 		);
 	}

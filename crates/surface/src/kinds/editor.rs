@@ -3488,8 +3488,10 @@ fn scroll_to(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	}
 	let c = ui.rect_now(caret).raw();
 	let to = if multi {
+		// The beam's line, not only the beam.
+		let inset = ed.text.map_or_default(|flow| beam_inset(ui, flow, caret));
 		let top = c.y - s.y + at[1];
-		Vec2::new(at[0], reveal(top, top + c.h, at[1], view.h, content.h))
+		Vec2::new(at[0], reveal(top - inset, top + c.h + inset, at[1], view.h, content.h))
 	} else {
 		let air = cx.env.cell.w;
 		let left = c.x - s.x + at[0];
@@ -3587,17 +3589,28 @@ fn place_caret(ui: &mut Document, ed: &mut Ed, zoom: f32) {
 	);
 	// A heading or inline formula can make this line taller than the field's
 	// own line. Center the beam in it, in layout space even mid-transform.
-	let p = caret_place(ui, flow, caret)
-		.and_then(|r| ui.to_local(flow, r.x, r.center().y))
-		.map(|p| p - Vec2::new(0.0, ui.box_size(caret).h * 0.5))
-		.or_else(|| lead_end(ui, flow, ed.lead?))
-		.unwrap_or(border + padding);
+	let p = match caret_place(ui, flow, caret).and_then(|r| ui.to_local(flow, r.x, r.center().y)) {
+		Some(mid) => mid - Vec2::new(0.0, ui.box_size(caret).h * 0.5),
+		None => {
+			let start = ed.lead.and_then(|lead| lead_end(ui, flow, lead));
+			start.unwrap_or(border + padding) + Vec2::new(0.0, beam_inset(ui, flow, caret))
+		},
+	};
 	let at = p - border;
 	if at != ed.at {
 		ed.at = at;
 		ui.style(caret)
 			.set(P::Transform, Transform::translate(at.x / zoom, at.y / zoom));
 	}
+}
+
+/// How far caret `caret` stops short of each edge of a line of its flow
+/// `flow`: the leading a beam as tall as the font leaves (`input.css`),
+/// none for a caret that fills its cell, negative where the font outgrows
+/// the line.
+fn beam_inset(ui: &mut Document, flow: NodeId, caret: NodeId) -> f32 {
+	let line = ui.font_metrics(flow).map_or_default(|font| font.line_height);
+	(line - ui.box_size(caret).h) * 0.5
 }
 
 /// Where caret `caret` goes among the text its flow `flow` draws (a

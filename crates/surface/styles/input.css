@@ -155,8 +155,10 @@
 		background: light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/34%));
 	}
 	/* the caret: a 2px beam over the text, never a box in its lines (one would be a place for a line to break),
-	   that kinds/editor.rs moves to its place; under the characters, as a terminal's block cursor; blinks while
-	   focused, dim otherwise */
+	   that kinds/editor.rs centers on its line; as tall as the font's text (`normal` makes 1lh its ascent and
+	   descent), not the line's leading, as a native text view draws it; carets drawn as cells (block, underline)
+	   take the line back with `line-height: inherit`. Under the characters, as a terminal's block cursor; blinks
+	   while focused, dim otherwise */
 	.sf-caret {
 		position: absolute;
 		left: 0;
@@ -164,6 +166,7 @@
 		z-index: -1;
 		width: 2px;
 		height: 1lh;
+		line-height: normal;
 		pointer-events: none;
 		border-radius: 1px;
 		background: var(--tv-cur, var(--accent));

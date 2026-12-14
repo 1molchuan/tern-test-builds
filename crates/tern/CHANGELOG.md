@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- The text caret in chat composers and fields is as tall as the text instead of the whole line; block and underline carets still fill the line
+
 ## 0.9.56
 
 ### Fixed

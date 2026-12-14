@@ -1685,9 +1685,10 @@
 		box-shadow: none;
 		font: inherit;
 	}
-	/* a block caret, as a terminal draws it */
+	/* a block caret, as a terminal draws it: the whole cell */
 	:scope .sf-col[data-role^='omp.editor'] .sf-caret {
 		width: var(--sf-cw);
+		line-height: inherit;
 		border-radius: 0;
 		background: var(--t2);
 		opacity: 0.55;
@@ -2659,6 +2660,7 @@
 		)
 		.sf-caret {
 		width: var(--sf-cw);
+		line-height: inherit;
 		border-radius: 0;
 		background: var(--t2);
 		opacity: 0.45;
