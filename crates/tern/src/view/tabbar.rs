@@ -1345,13 +1345,11 @@ fn pin(ui: &mut Document, node: NodeId, place: Rect) {
 
 /// Tab button `root`'s box in the strip's content coordinates (what an
 /// absolutely placed child of `.tb-tabs` uses, in its px at zoom `zoom`:
-/// what its styles and animations write): its place in the last layout, or
-/// where a drag that just dropped left it ([`tabdrag::shift`]).
+/// what its styles and animations write): its place in the last layout.
 fn place(app: &Tern, root: NodeId, zoom: Zoom) -> Rect {
 	let at = app.ui.offset_in(root, app.tabbar.tabs);
 	let size = zoom.local_size(app.ui.box_size(root));
-	let shift = tabdrag::shift(app, root);
-	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)) + shift, size)
+	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)), size)
 }
 
 /// The strip's zoom as last laid out, without flushing pending stage changes.
@@ -1456,13 +1454,14 @@ fn animate_tabs(
 ) {
 	let host = app.tabbar.tabs;
 	// Start at the last displayed geometry, not an intermediate layout of
-	// the new stage with the old tabs. All buttons share one zoom and scroll.
+	// the new stage with the old tabs, and where a drag that just dropped
+	// left them ([`tabdrag::shift`]). All buttons share one zoom and scroll.
 	let zoom = strip_zoom(app);
 	let origin = scrolled(app, zoom);
 	let old_size = zoom.local_size(app.ui.client_size(host));
 	let was: HashMap<u64, Rect> = old
 		.iter()
-		.map(|&(id, node)| (id, place(app, node, zoom) - origin))
+		.map(|&(id, node)| (id, place(app, node, zoom) + tabdrag::shift(app, node) - origin))
 		.collect();
 	let active_was = previous.map(|(tab, root)| Spot {
 		tab,
@@ -1532,6 +1531,7 @@ fn animate_tabs(
 			if let Some((anim, ms)) = travel {
 				motion.anims.push(anim);
 				span = span.max(ms);
+				tabdrag::carries(app, node, ms);
 			}
 			continue;
 		}

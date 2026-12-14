@@ -748,19 +748,24 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
 #tabbar .tb-tabs.dragging .tt {
 	pointer-events: none;
 	transition: transform 0.32s var(--out);
-	/* the card is the popover's color whole: glass would let the titles it
-	   passes over show through it (and float's pill is glass already) */
 	&.lifted {
-		z-index: 2;
 		pointer-events: auto;
 		transition: none;
-		color: var(--t1);
-		background: var(--pop-face);
-		box-shadow: var(--pop-shadow);
-		&::before,
-		&::after {
-			display: none;
-		}
+	}
+}
+/* the card, held and as the drop carries it into its place over the tabs
+   it passed (.landing), is the popover's color whole: glass would let the
+   titles it passes over show through it (and float's pill is glass
+   already). It stays over the fill gliding under it too, which takes the
+   open tab's own off meanwhile (.flying) */
+#tabbar .tb-tabs:is(.dragging, .landing) .tt.lifted {
+	z-index: 2;
+	color: var(--t1);
+	background: var(--pop-face);
+	box-shadow: var(--pop-shadow);
+	&::before,
+	&::after {
+		display: none;
 	}
 }
 

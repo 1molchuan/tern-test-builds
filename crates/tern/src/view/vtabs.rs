@@ -512,9 +512,14 @@ fn sync(app: &mut Tern) {
 			|| app.ui.children(list).len()
 				!= heads.len() + groups.len() + usize::from(empty.is_some()));
 	let was = moving.then(|| {
+		// Where each part shows, off its place where a drag that just
+		// dropped left it ([`tabdrag::shift`]).
+		let zoom = app.ui.zoom_of(list);
 		let mut was = HashMap::new();
 		for (key, node) in parts(app) {
-			was.insert(key, app.ui.rect(node).raw());
+			let at = tabdrag::shift(app, node);
+			let shown = Vec2::new(zoom.window(at.x), zoom.window(at.y));
+			was.insert(key, app.ui.rect(node).raw() + shown);
 		}
 		lift(app, &groups, &was);
 		was
@@ -559,7 +564,9 @@ fn sync(app: &mut Tern) {
 		for (key, node) in parts(app) {
 			let to = local(app.ui.rect(node).raw());
 			if let Some(&from) = was.get(&key) {
-				motion.play(&mut app.ui, node, local(from), to);
+				if let Some((_, ms)) = motion.play(&mut app.ui, node, local(from), to) {
+					tabdrag::carries(app, node, ms);
+				}
 			} else {
 				flip(&mut app.ui, node, to, to, 0.0, fade_in);
 			}
