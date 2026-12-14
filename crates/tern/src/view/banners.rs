@@ -17,9 +17,9 @@
 //! `Document::set_native_hole`): the native page draws above the document.
 //!
 //! A card leaves one of four ways:
-//! - **Seen**: its entries went (a click on it goes to the pane, focusing it
-//!   clears them; or the pane closed, or the inbox dismissed them): it fades
-//!   where it is.
+//! - **Seen**: its entries went (a click on it goes to the pane and reads
+//!   them at once; or the pane was seen or closed, or the inbox dismissed
+//!   them): it fades where it is.
 //! - **Swiped**: two or three fingers swiping right over it, or a press
 //!   dragging it right, take it along; let go past half the swipe and it slides
 //!   off and its entries are dismissed, short of that it springs back. Its ×
@@ -703,8 +703,8 @@ const fn stay(alert: Alert) -> f64 {
 	}
 }
 
-/// Goes to card `slot`'s pane, switching tab and session; seeing it clears
-/// its entries, and the card fades.
+/// Goes to card `slot`'s pane, switching tab and session, and reads the
+/// card's entries: it fades at once.
 fn activate(app: &mut Tern, slot: NodeId) {
 	let root = app.banners.root;
 	let Some(b) = banners::stack_mut::<Note>(&mut app.ui, root).and_then(|s| s.get_mut(slot)) else {
@@ -722,7 +722,10 @@ fn activate(app: &mut Tern, slot: NodeId) {
 	}
 	touch::haptic(app, Haptic::Light);
 	app.session.focus(pane);
-	app.render();
+	// Clicked on purpose, unlike a pane passed through: read now rather
+	// than after the pane's dwell in sight, which a summoned pane in front
+	// or a pane already in sight never starts.
+	dismissed(app, slot);
 }
 
 /// Dismisses card `slot`'s entries.

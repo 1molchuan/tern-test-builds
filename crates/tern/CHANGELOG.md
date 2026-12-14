@@ -80,6 +80,7 @@ versions (`src/changelog.rs`).
 - In omp chats, pasted text opens as text again in the draft editor (⌃G, Ctrl+G) instead of as its label
 - In omp chats, a long conversation no longer crashes its pane with “virtual row budget exceeded”
 - In omp chats, messages after a long stretch of folded work no longer go missing while you scroll
+- Clicking a notification banner (such as an agent's Finished) takes it away at once instead of leaving it up
 
 ### Removed
 
