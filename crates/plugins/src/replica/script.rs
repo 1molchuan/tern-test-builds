@@ -93,10 +93,14 @@ impl Script {
 			.set_environment(env.clone())
 			.into_function()?;
 		let kit_thread = lua.create_thread(kit)?;
-		deadline.set(Instant::now() + Duration::from_millis(8));
+		let budget = source.budget();
+		deadline.set(Instant::now() + budget);
 		let helpers: Table = kit_thread.resume(())?;
 		if kit_thread.status() != ThreadStatus::Finished {
-			return Err(mlua::Error::runtime("UI kit initialization exceeded 8ms"));
+			return Err(mlua::Error::runtime(format!(
+				"UI kit initialization exceeded {}ms",
+				budget.as_millis()
+			)));
 		}
 		helpers.set_readonly(true);
 		let tern = lua.create_table()?;
@@ -236,7 +240,6 @@ impl Script {
 		)?;
 		api.set_readonly(true);
 		let thread = lua.create_thread(entry)?;
-		let budget = source.budget();
 		deadline.set(Instant::now() + budget);
 		let hooks: Table = thread.resume(())?;
 		if thread.status() != ThreadStatus::Finished || Instant::now() >= deadline.get() {

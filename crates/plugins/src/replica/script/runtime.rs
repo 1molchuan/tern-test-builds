@@ -51,8 +51,10 @@ pub struct Source {
 	pub builtin:      bool,
 }
 
-/// How long one hook or timer callback of a package's UI may run.
-pub const PACKAGE_BUDGET: Duration = Duration::from_millis(8);
+/// How long one hook or timer callback of a package's UI may run. Wall time,
+/// like the window's 50 ms: enough for a slow or virtualized machine, still
+/// short enough to stop a runaway script.
+pub const PACKAGE_BUDGET: Duration = Duration::from_millis(50);
 /// How long one hook or timer callback of a built-in renderer may run: past a
 /// full table's work, still short of a hung window.
 pub const BUILTIN_BUDGET: Duration = Duration::from_millis(100);
