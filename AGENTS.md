@@ -247,6 +247,19 @@ pub enum SessionError {
 - **Time in the UI**: animations and timers read the document clock (`ui.now`), never `Instant::now`.
 - **Floating chrome (native CSS)**: floating surfaces use the built-in `glass()` material through the tokens (`--pop-fill`/`--pop-filter`, `--modal-fill`/`--modal-filter`, or `glass(clear|frosted)`), never a hand-rolled `blur()`/`saturate()` stack or rim; see the `native-app-design` skill (`references/glass.md`).
 
+### Banned UI Patterns
+
+Each of these reads as generated UI. Never add one, in native CSS (`crates/*/styles/*.css`), views, plugin sheets or docs samples; one you find in code you touch is yours to replace. The `native-app-design` skill has what replaces them (`references/recipes.md`).
+
+- **Side stripes on rounded boxes**: no colored bar down the leading or trailing edge of anything with a `border-radius`, where it bends around the corner or is cut by it: `box-shadow: inset 2px 0 0 <color>`, `border-left: 2px solid <color>`, a `::before` or `<i>` strip pinned to the edge, and the half-rounded callout built around one (`border-radius: 0 6px 6px 0`). A status goes on one icon, dot or chip, or on a filled symbol (a disc of the tone under a white glyph, as the notification badge `.tn-bn-k`); a note is a tinted callout rounded on every corner with a hairline of its own tone (the chip recipe's fill and ring); where a dragged item lands is a mark in the gap between items, not a bar on an item's edge. A straight bar on a square, full-bleed row (a marked code line, a diff gutter) and a blockquote's rule are not this.
+- **Accent for selection**: no accent bar, accent tint or accent ring on a selected row. Rows take the neutral plate (`--row-cur`, `--row-cur-idle`), sidebar-like lists the lifted card (`--sel-bg`, `--sel-shadow`), a chosen content row a check glyph; the accent ring is the keyboard's (`--row-focus`).
+- **Two markers for one fact**: what a chip, an icon or a tint already says gets no second marker (a stripe beside a mode chip, a bar on a tinted card). Pick one carrier; a marker a newer one replaced is deleted in the same change.
+- **Decorative hue**: idle chrome is ink (`--t2`, `--t3`); a hue appears only where it says something (a state, a tone, a diff sign, the one primary action), never one per item for variety. No gradient text or fill outside the few hero marks `--grad` is for, and no colored glow or tinted shadow: shadows are black at low alpha (`bun tools/css/shadows.ts`), and only `--live` presence and omp's thinking level glow.
+- **ALL-CAPS labels**: no ALL-CAPS section labels, no `text-transform: uppercase`.
+- **Web-page defaults**: no underlined links, no default scrollbars (`scrollbar-width: thin|none`), no browser-blue focus rings.
+
+`rg -n 'inset -?[2-4]px 0 0|border-(left|right): *[2-3]px solid' crates/*/styles sdk` lists the side bars the sheets hold, to check a change against: a new hit must sit on a square, full-bleed row or be a blockquote's rule.
+
 ### Logging & Diagnostics
 
 - No `eprintln!` or ad-hoc loggers. Crates log through the `tracing` facade (`trace_span!`, `debug_span!`, `info!`, `warn!`, `error!`).
