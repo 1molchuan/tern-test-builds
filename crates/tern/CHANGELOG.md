@@ -54,6 +54,7 @@ versions (`src/changelog.rs`).
 - With Settings › Keyboard › Ctrl and ⌘ swapped on, menus, tooltips and keycaps show shortcuts in macOS's symbols (⇧⌘V) instead of Ctrl+Shift+V
 - In Settings, the highlight in the list of pages glides to the page you pick instead of jumping there
 - The Notification Center stacks what's working into one card until you click it open, and its rows no longer repeat "Working…" under the Working heading
+- Git drops the select-all checkbox and Staged dot from Changes headers. On desktop, Unstaged shows line totals; Stage all changes stays in the palette
 
 #### omp & agent chats
 
@@ -66,6 +67,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- New text files in Git Changes show how many lines they add before you stage them
 - Closing a Project Search block stops a search still running in it
 - Picking an element on macOS leaves DevTools focused instead of switching to the inspected window
 - The focus ring in Find in scrollback now follows the curve of the floating bar

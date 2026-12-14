@@ -427,8 +427,8 @@ pub struct WorkingFile {
 	/// the index, or binary).
 	#[serde(default)]
 	pub staged_stat:    Option<(u32, u32)>,
-	/// `(added, removed)` lines of the unstaged change (`None`: unchanged in
-	/// the worktree, untracked, or binary).
+	/// `(added, removed)` lines of the unstaged change, including untracked
+	/// text files. `None` when unchanged or a line count is unavailable.
 	#[serde(default)]
 	pub unstaged_stat:  Option<(u32, u32)>,
 	/// How an unmerged path conflicts (`None` unless both sides are

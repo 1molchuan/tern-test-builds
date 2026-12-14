@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 #[cfg(desktop)]
-pub(crate) use exec::{EMPTY_TREE, first_parent, git_diff, patch_under, unstaged_patch};
+pub(crate) use exec::{EMPTY_TREE, first_parent, git_diff, is_binary, patch_under, unstaged_patch};
 #[cfg(desktop)]
 pub use exec::{bases, diff, file, whole};
 

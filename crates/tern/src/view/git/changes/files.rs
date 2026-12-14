@@ -1911,6 +1911,31 @@ pub struct Pick {
 	pub only:  Option<Change>,
 }
 
+/// Combined line changes, when the list has a nonzero diffstat to show.
+pub(super) fn line_totals(entries: &[Entry]) -> Option<Diffstat> {
+	let mut stat = Diffstat::default();
+	let mut known = false;
+	for e in entries {
+		known |= e.stats;
+		if e.change.is_some() {
+			stat.added += e.adds as usize;
+			stat.removed += e.dels as usize;
+		}
+	}
+	(known && (stat.added > 0 || stat.removed > 0)).then_some(stat)
+}
+
+/// Patches the colored addition and deletion totals into `node`.
+pub(super) fn patch_line_totals(doc: &mut Document, node: NodeId, stat: Diffstat) {
+	let (plus, minus) = patch_view::diffstat_parts(stat, Zeros::Show);
+	ui!(patch doc, node =>
+		<span class="ki-lines">
+			if let Some(a) = plus.as_deref() { <span class="a">{a}</span> }
+			if let Some(d) = minus.as_deref() { <span class="d">{d}</span> }
+		</span>
+	);
+}
+
 /// Mounts or patches the colored `3 modified · 1 added` counts (and line totals
 /// when known) into `parent`; with `pick` and more than one kind, each count
 /// is a toggle showing its kind alone in that list.
@@ -1924,20 +1949,9 @@ pub fn mount_counts(app: &mut Tern, parent: NodeId, entries: &[Entry], pick: Opt
 	}
 	let counts = counts(entries);
 	let pick = pick.filter(|_| counts.len() > 1);
-	let changed = entries.iter().filter(|e| e.change.is_some());
-	let stat = changed.fold(Diffstat::default(), |mut stat, e| {
-		stat.added += e.adds as usize;
-		stat.removed += e.dels as usize;
-		stat
-	});
-	let show_lines = entries.iter().any(|e| e.stats) && (stat.added > 0 || stat.removed > 0);
-	let (plus, minus) = if show_lines {
-		patch_view::diffstat_parts(stat, Zeros::Show)
-	} else {
-		(None, None)
-	};
+	let stat = line_totals(entries);
 	let empty = counts.is_empty().then_some((parent, Token::Empty, 0));
-	let lines = (plus.is_some() || minus.is_some()).then_some((parent, Token::Lines, 0));
+	let lines = stat.map(|_| (parent, Token::Lines, 0));
 	let tokens = counts.into_iter().enumerate().flat_map(|(i, (change, n))| {
 		let sep = (i != 0).then_some((parent, Token::Sep(change), 0));
 		sep.into_iter()
@@ -1985,12 +1999,9 @@ pub fn mount_counts(app: &mut Tern, parent: NodeId, entries: &[Entry], pick: Opt
 			}
 		},
 		Token::Lines => {
-			ui!(patch doc, node =>
-				<span class="ki-lines">
-					if let Some(a) = plus.as_deref() { <span class="a">{a}</span> }
-					if let Some(d) = minus.as_deref() { <span class="d">{d}</span> }
-				</span>
-			);
+			if let Some(stat) = stat {
+				patch_line_totals(doc, node, stat);
+			}
 		},
 	};
 	app.ui.reconcile_children(
@@ -2008,11 +2019,6 @@ pub fn mount_counts(app: &mut Tern, parent: NodeId, entries: &[Entry], pick: Opt
 		},
 		patch,
 	);
-}
-
-/// Every entry's path (hover actions and bulk buttons).
-pub fn paths(entries: &[Entry]) -> Vec<String> {
-	entries.iter().map(|e| e.path.clone()).collect()
 }
 
 #[cfg(test)]

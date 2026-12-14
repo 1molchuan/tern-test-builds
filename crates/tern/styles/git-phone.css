@@ -145,9 +145,6 @@
 			padding: 4px 7px;
 			border-radius: 6px;
 		}
-		.ki-gdot {
-			width: 16px;
-		}
 		.ki-gtools {
 			gap: 8px;
 			.btn.sm.kp-pill,

@@ -36,6 +36,7 @@
 use std::{
 	fmt::Write as _,
 	fs,
+	io::Read as _,
 	path::{Component, Path, PathBuf},
 };
 
@@ -43,7 +44,10 @@ use stencil_hash::{Fnv64, HashMap, HashSet, StableHasher, stable_hash};
 use stencil_i18n::tr;
 
 use crate::{
-	GitError, Repo, graph,
+	GitError, Repo,
+	asset::MAX_FILE_BYTES,
+	diff::is_binary,
+	graph,
 	model::{
 		Branch, Change, Commit, CommitDetail, Conflict, FileChange, Head, Operation, OperationKind,
 		RangeDetail, RefKind, RefLabel, Remote, RepoPrefs, ReviewDetail, ReviewSource, Scope,
@@ -383,8 +387,6 @@ pub fn patch(repo: &Repo, scope: &Scope, max_bytes: usize) -> Result<String, Git
 /// The first `max_bytes` of the worktree root's `AGENTS.md` (lossy UTF-8);
 /// `None` when it is absent, unreadable or blank.
 pub fn agents_md(repo: &Repo, max_bytes: usize) -> Option<String> {
-	use std::io::Read as _;
-
 	let path = repo.abs("AGENTS.md");
 	let mut bytes = Vec::new();
 	let read = fs::File::open(&path).and_then(|file| {
@@ -1238,9 +1240,9 @@ fn label(
 }
 
 /// Index and worktree status (`status --porcelain=v2`), with per-side line
-/// counts from `diff [--cached] --numstat`. The in-process index-vs-HEAD
-/// diff is not used here: on a live index-v4 worktree it missed most staged
-/// paths that git reports.
+/// counts from `diff [--cached] --numstat` and a bounded read of untracked
+/// files. The in-process index-vs-HEAD diff missed most staged paths on a live
+/// index-v4 worktree.
 fn working(repo: &Repo) -> Result<Working, GitError> {
 	let out = repo.git_bytes(&["status", "--porcelain=v2", "-z", "--untracked-files=all"], None)?;
 	let mut working =
@@ -1277,12 +1279,46 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 			parse_numstat(&out)
 		};
 		let (staged, unstaged) = (stats(true), stats(false));
+		let mut bytes = Vec::new();
 		for file in &mut working.files {
 			file.staged_stat = staged.get(&file.path).copied();
-			file.unstaged_stat = unstaged.get(&file.path).copied();
+			file.unstaged_stat = if file.unstaged == Some(Change::Untracked) {
+				untracked_stat(&repo.abs(&file.path), &mut bytes)
+			} else {
+				unstaged.get(&file.path).copied()
+			};
 		}
 	}
 	Ok(working)
+}
+
+/// Counts a new file against an empty base without spawning git per path.
+fn untracked_stat(path: &Path, bytes: &mut Vec<u8>) -> Option<(u32, u32)> {
+	fn additions(bytes: &[u8]) -> Option<(u32, u32)> {
+		if is_binary(bytes) {
+			return None;
+		}
+		let lines = bytes.split_inclusive(|&b| b == b'\n').count();
+		Some((u32::try_from(lines).ok()?, 0))
+	}
+
+	let meta = fs::symlink_metadata(path).ok()?;
+	if meta.file_type().is_symlink() {
+		return additions(fs::read_link(path).ok()?.as_os_str().as_encoded_bytes());
+	}
+	if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+		return None;
+	}
+	bytes.clear();
+	fs::File::open(path)
+		.ok()?
+		.take(MAX_FILE_BYTES + 1)
+		.read_to_end(bytes)
+		.ok()?;
+	if bytes.len() as u64 > MAX_FILE_BYTES {
+		return None;
+	}
+	additions(bytes)
 }
 
 /// Parses `diff --numstat -z` into `path → (added, removed)`, keyed by the
@@ -2052,7 +2088,13 @@ mod tests {
 		t.write("both.txt", "2\n");
 		t.git(&["add", "both.txt"]);
 		t.write("both.txt", "3\n");
-		t.write("dir with space/untracked.txt", "u\n");
+		t.write("dir with space/untracked.txt", "first\r\n\nlast");
+		t.write("binary.bin", "not\0text\n");
+		t.write("empty.txt", "");
+		fs::File::create(t.repo.abs("large.txt"))
+			.unwrap()
+			.set_len(MAX_FILE_BYTES + 1)
+			.unwrap();
 
 		let (working, operation) = status(&t.repo).unwrap();
 		assert!(operation.is_none());
@@ -2066,7 +2108,12 @@ mod tests {
 		assert_eq!(renamed.old_path.as_deref(), Some("old name.txt"));
 		assert_eq!(find("both.txt").staged, Some(Change::Modified));
 		assert_eq!(find("both.txt").unstaged, Some(Change::Modified));
-		assert_eq!(find("dir with space/untracked.txt").unstaged, Some(Change::Untracked));
+		let untracked = find("dir with space/untracked.txt");
+		assert_eq!(untracked.unstaged, Some(Change::Untracked));
+		assert_eq!(untracked.unstaged_stat, Some((3, 0)));
+		assert_eq!(find("binary.bin").unstaged_stat, None);
+		assert_eq!(find("empty.txt").unstaged_stat, Some((0, 0)));
+		assert_eq!(find("large.txt").unstaged_stat, None);
 		assert_eq!(find("staged.txt").staged_stat, Some((1, 1)));
 		assert_eq!(find("staged.txt").unstaged_stat, None);
 		assert_eq!(find("both.txt").staged_stat, Some((1, 1)));

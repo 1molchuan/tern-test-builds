@@ -1,7 +1,7 @@
 //! The working tree: unstaged and staged changes.
 //!
-//! Each list has a header with its count and bulk actions (Stage all /
-//! Stage selected, Unstage all); rows carry a checkbox (unstaged), the
+//! The Unstaged header shows line totals on desktop and Stage all on the
+//! phone; Staged offers Unstage all. Rows carry a checkbox (unstaged), the
 //! status pill and hover actions (Stage / discard, Unstage). An operation
 //! in progress (merge, rebase…) shows as a banner with its conflicts; a
 //! clean tree shows a calm empty state. The composer sits under the lists
@@ -34,7 +34,6 @@ enum WipAction {
 	PhoneAiStage(Sheet),
 	DismissAiStage(Sheet),
 	UndoAiStage(Sheet),
-	ToggleCheckAll(stencil_git::repos::Place, Vec<String>),
 	Run(Origin, Op),
 	RunHaptic(Origin, Op),
 }
@@ -72,12 +71,6 @@ fn handle_action(app: &mut Tern, act: &WipAction) -> bool {
 			touch::haptic(app, Haptic::Light);
 			app.render();
 		},
-		WipAction::ToggleCheckAll(root, everything) => {
-			app.session
-				.repos
-				.with(root, |repo, _| repo.toggle_checked(everything));
-			app.render();
-		},
 		WipAction::Run(origin, op) => {
 			git::run(app, origin, op.clone());
 			app.render();
@@ -98,8 +91,6 @@ pub struct WipFrame {
 	status:     u64,
 	/// Checked paths.
 	checked:    usize,
-	/// Every unstaged path the list shows is checked.
-	all:        bool,
 	/// The kind of change each list shows alone.
 	only:       Only,
 	/// The operation in progress.
@@ -131,16 +122,9 @@ pub(in crate::view::git) fn fingerprint(working: &Working) -> u64 {
 /// The working-tree frame.
 pub fn frame(repo: &RepoSession, tree: bool) -> WipFrame {
 	let working = &repo.snap.working;
-	let only = repo.only.unstaged;
-	let shown = || {
-		working
-			.unstaged()
-			.filter(move |f| only.is_none_or(|k| f.unstaged == Some(k)))
-	};
 	WipFrame {
 		status: fingerprint(working),
 		checked: repo.checked.len(),
-		all: shown().next().is_some() && shown().all(|f| repo.checked.contains(&f.path)),
 		only: repo.only,
 		op: repo.snap.operation.clone(),
 		tree,
@@ -178,9 +162,9 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		.iter()
 		.filter_map(|w| w.staged.map(|c| Entry::working(w, c, w.staged_stat)))
 		.collect();
-	let checked: Vec<String> = repo.checked.iter().cloned().collect();
 	let dirty = working.is_dirty();
 	let phone = crate::view::phone::on(app);
+	let checked = (!phone && f.checked > 0).then(|| repo.checked.iter().cloned().collect());
 
 	if dirty && !phone {
 		let act_slots = super::reconcile_slots(&mut app.ui, acts, &[
@@ -269,15 +253,19 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	// Unstaged.
 	let unstaged_sec = next_slot();
 	let only_unstaged = f.only.unstaged;
-	let unstaged = narrow(unstaged_all.clone(), only_unstaged);
-	let everything = files::paths(&unstaged);
 	let ai_busy = f.stage_busy == Some(true);
-	let (stage_op, stage_label, stage_title) = match only_unstaged {
+	let phone_stage = (phone && unstaged_n > 0).then(|| match only_unstaged {
 		Some(kind) => {
+			let paths: Vec<_> = unstaged_all
+				.iter()
+				.filter(|e| e.change == Some(kind))
+				.map(|e| e.path.clone())
+				.collect();
+			let count = paths.len();
 			let label = kind.label();
 			(
-				Op::Stage(files::paths(&unstaged)),
-				tr!("git.changes_wip.stage_count_label", count = unstaged.len(), label = &label),
+				Op::Stage(paths),
+				tr!("git.changes_wip.stage_count_label", count = count, label = &label),
 				tr!("git.changes_wip.stage_every_label_file", label = &label),
 			)
 		},
@@ -286,66 +274,69 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			tr!("git.changes_wip.stage_all").into_owned(),
 			tr!("git.changes_wip.stage_every_change").into_owned(),
 		),
+	});
+	let stat = if phone {
+		None
+	} else {
+		files::line_totals(&unstaged_all)
 	};
+	let mut unstaged_lines = None;
 	let mut unstaged_counts = None;
-	let checked_k = checked.len();
+	let checked_k = f.checked;
 	ui!(patch &mut app.ui, unstaged_sec =>
 		<section class="ki-sec ki-group">
 		<div class="ki-ghead">
-			if !phone {
-				<button class="ki-cb" class:on={f.all} class:some={!f.all && f.checked > 0}
-					class:off={unstaged_n == 0} disabled={unstaged_n == 0}
-					title={tr!("git.changes_wip.select_all")} aria-label={tr!("git.changes_wip.select_all")}
-					role="checkbox"
-					aria-checked={if f.all { "true" } else if f.checked > 0 { "mixed" } else { "false" }}
-					on:click={WipAction::ToggleCheckAll(origin.root.clone(), everything)}>
-					<i:check/>
-				</button>
-			}
 			<span class="ki-gtitle">{tr!("git.changes_wip.unstaged")}</span>
 			<span class="ki-fn">{unstaged_n.to_string()}</span>
 			<span class="grow"/>
 			<span class="ki-gtools">
-				if !checked.is_empty() && !phone {
+				if let Some(checked) = checked {
 					<button class="btn sm on" title={tr!("git.changes_wip.stage_the_checked_files")}
 						on:click={WipAction::Run(origin.clone(), Op::Stage(checked))}>
 						<i:plus/>{tr!("git.changes_wip.stage_selected_k", k = checked_k)}
 					</button>
 				}
-				if unstaged_n > 0 {
-					if phone {
-						<button class="kp-pill ai tp-press tp-btn" disabled={ai_busy}
-							title={tr!("git.changes_wip.stage_only_the_changes_a_description")}
-							on:click={WipAction::PhoneAiStage(sheet)}>
-							<i:sparkle/>{tr!("git.changes_wip.ai_stage")}
-						</button>
-					} else {
-						<button class="icon-btn ki-aistage" disabled={ai_busy}
-							title={tr!("git.changes_wip.ai_stage_stage_only_the_changes")}
-							aria-label={tr!("git.changes_wip.ai_stage")}
-							on:click={WipAction::OpenAiStage(origin.clone())}>
-							<i:wand/>
-						</button>
-					}
+				if let Some((stage_op, stage_label, stage_title)) = phone_stage {
+					<button class="kp-pill ai tp-press tp-btn" disabled={ai_busy}
+						title={tr!("git.changes_wip.stage_only_the_changes_a_description")}
+						on:click={WipAction::PhoneAiStage(sheet)}>
+						<i:sparkle/>{tr!("git.changes_wip.ai_stage")}
+					</button>
 					<button class="btn sm tint kp-pill tp-press tp-btn" title={stage_title}
 						on:click={WipAction::RunHaptic(origin.clone(), stage_op)}>
 						{stage_label}
 					</button>
+				} else if unstaged_n > 0 {
+					<button class="icon-btn ki-aistage" disabled={ai_busy}
+						title={tr!("git.changes_wip.ai_stage_stage_only_the_changes")}
+						aria-label={tr!("git.changes_wip.ai_stage")}
+						on:click={WipAction::OpenAiStage(origin.clone())}>
+						<i:wand/>
+					</button>
+					if stat.is_some() {
+						<span ref={&mut unstaged_lines} class="ki-lines"/>
+					}
 				}
 			</span>
 		</div>
-		if unstaged_n > 0 {
-			<div ref={&mut unstaged_counts} class="ki-counts"/>
-		} else {
-			<div class="ki-counts"><span class="ki-none">{tr!("git.changes_wip.no_unstaged_changes")}</span></div>
+		if phone {
+			if unstaged_n > 0 {
+				<div ref={&mut unstaged_counts} class="ki-counts"/>
+			} else {
+				<div class="ki-counts"><span class="ki-none">{tr!("git.changes_wip.no_unstaged_changes")}</span></div>
+			}
 		}
 		</section>
 	);
+	if let (Some(node), Some(stat)) = (unstaged_lines, stat) {
+		files::patch_line_totals(&mut app.ui, node, stat);
+	}
 	if let Some(counts_slot) = unstaged_counts {
 		let pick = Pick { root: origin.root.clone(), scope: Scope::Unstaged, only: only_unstaged };
 		files::mount_counts(app, counts_slot, &unstaged_all, Some(&pick));
 	}
 	if unstaged_n > 0 {
+		let unstaged = narrow(unstaged_all, only_unstaged.filter(|_| phone));
 		let list_slot = next_slot();
 		files::mount(app, sheet, list_slot, ListKind::Unstaged, unstaged);
 	}
@@ -358,7 +349,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		Some(kind) => {
 			let label = kind.label();
 			(
-				Op::Unstage(files::paths(&staged)),
+				Op::Unstage(staged.iter().map(|e| e.path.clone()).collect()),
 				tr!("git.changes_wip.unstage_count_label", count = staged.len(), label = &label),
 				tr!("git.changes_wip.unstage_every_label_file", label = &label),
 			)
@@ -373,7 +364,6 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	ui!(patch &mut app.ui, staged_sec =>
 		<section class="ki-sec ki-group staged">
 		<div class="ki-ghead">
-			<span class="ki-gdot"/>
 			<span class="ki-gtitle">{tr!("git.changes_wip.staged")}</span>
 			<span class="ki-fn">{staged_n.to_string()}</span>
 			<span class="grow"/>

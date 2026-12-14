@@ -1,5 +1,5 @@
-# The working tree's row selected in the graph: the block's inspector shows it (staged, unstaged
-# and untracked files, the commit composer).
+# The working tree's row selected in the graph: its inspector shows line totals in the Unstaged
+# header above the changed files, followed by the Staged list and the commit composer.
 ready
 git open fixture
 zoom
