@@ -3032,6 +3032,72 @@ mod tests {
 		}
 	}
 
+	/// A horizontal glide must not move an icon or a trimmed label up or
+	/// down when the animation takes a layer, releases it, or paints inline.
+	#[test]
+	fn horizontal_translation_preserves_ink_rows() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for scale in [1.0, 2.0] {
+			let mut doc = Document::new();
+			doc.set_viewport(80.0, 40.0, scale);
+			let errors = doc.add_sheet(
+				"glide.css",
+				"body{margin:0;color:black;font:16px/16px sans-serif}
+				.mover{position:absolute;top:10.3px;left:4px;width:20px;height:20px}
+				.icon{position:absolute;top:.3px;width:10px;height:10px;background:black}
+				.label{left:32px;width:auto;height:auto;text-box:trim-both cap alphabetic}
+				.moving{animation:glide 1s linear}
+				@keyframes glide{from{translate:8px 0px}to{translate:0px 0px}}
+				.shifted{transform:translateX(4px)}",
+			);
+			assert!(errors.is_empty(), "{errors:?}");
+			let icon = doc.create(Tag::Div);
+			let label = doc.create(Tag::Div);
+			for node in [icon, label] {
+				doc.add_class(node, "mover");
+				doc.add_class(node, "moving");
+				doc.append(doc.body(), node);
+			}
+			let mark = doc.create(Tag::Div);
+			doc.add_class(mark, "icon");
+			doc.append(icon, mark);
+			doc.add_class(label, "label");
+			doc.append_text(label, "Hg");
+
+			let mut ink = |doc: &mut Document, time| {
+				doc.update(time);
+				doc.scene(&gpu, &mut renderer);
+				let (scene, glyphs) = doc.last_frame();
+				let image = renderer.render_to_image(
+					&gpu,
+					scene,
+					glyphs,
+					(80.0 * scale) as u32,
+					(40.0 * scale) as u32,
+					scale,
+					Rgba::WHITE,
+				);
+				[(0, 28), (28, 80)].map(|(left, right)| {
+					let columns = (left as f32 * scale) as u32..(right as f32 * scale) as u32;
+					let mut rows = (0..image.height)
+						.filter(|&y| columns.clone().any(|x| image.pixel(x, y).0[0] < 128));
+					let first = rows.next().expect("the icon and label both paint");
+					(first, rows.next_back().unwrap_or(first))
+				})
+			};
+			doc.update(0.0);
+			let moving = ink(&mut doc, 500.0);
+			let settled = ink(&mut doc, 1000.0);
+			for node in [icon, label] {
+				doc.add_class(node, "shifted");
+			}
+			let shifted = ink(&mut doc, 1010.0);
+			assert_eq!(moving, settled, "composited translation at {scale}x");
+			assert_eq!(shifted, settled, "inline translation at {scale}x");
+		}
+	}
+
 	/// `text-decoration-skip-ink: auto` (initial) breaks an underline where
 	/// descenders cross it; `none` draws it through in one piece.
 	#[test]

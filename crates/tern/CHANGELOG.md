@@ -78,6 +78,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Text and icons in chat composers no longer jump up and down a pixel as the composer folds or unfolds
 - Typing the first letter in the Settings search no longer freezes the window for a moment
 - The DevTools element picker can select the tab strip and other draggable areas without moving the window
 - New text files in Git Changes show how many lines they add before you stage them

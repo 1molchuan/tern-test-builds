@@ -574,8 +574,7 @@ impl<'a> Emitter<'a> {
 						geo.snap
 					};
 					let shape = own_clip(plan, node, index, geo.clip);
-					let layer =
-						self.layer(node, geo.origin, plan.border(node), transform, Holds::Subtree, shape);
+					let layer = self.layer(node, plan.layer_box(node), transform, Holds::Subtree, shape);
 					let to_screen = self.screen(plan, node, space);
 					self.open(node, layer, to_screen, geo.clip);
 				},
@@ -1085,14 +1084,7 @@ impl<'a> Emitter<'a> {
 			Holds::Recording(overflow)
 		};
 		let geo = plan.geos[geo as usize];
-		self.layer(
-			node,
-			geo.origin,
-			plan.border(node),
-			transform,
-			holds,
-			own_clip(plan, node, push, geo.clip),
-		)
+		self.layer(node, plan.layer_box(node), transform, holds, own_clip(plan, node, push, geo.clip))
 	}
 
 	/// Where fragment root context `plan.items[push..]` is drawn when it
@@ -1684,14 +1676,12 @@ impl<'a> Emitter<'a> {
 		CULL_SLACK + CULL_SLACK / self.scale
 	}
 
-	/// The layer for stacking context `node` with its box at `origin` (outer
-	/// space) and optional space-changing `transform`, bounded by what it
-	/// `holds` (or, masked, by its border box).
+	/// The layer for stacking context `node`, bounded in its own space by
+	/// what it `holds` (or, masked, by its border box).
 	fn layer(
 		&mut self,
 		node: NodeId,
-		origin: Vec2,
-		snapped: geometry::SnappedBox,
+		geo: &super::order::Geo,
 		transform: Option<Mat4>,
 		holds: Holds<'_>,
 		clip: Option<&geometry::ResolvedClip>,
@@ -1700,11 +1690,8 @@ impl<'a> Emitter<'a> {
 		let n = doc.node(node);
 		let style = &*n.style.computed;
 		let (w, h) = (n.layout.width, n.layout.height);
-		let local = if transform.is_some() {
-			Vec2::ZERO
-		} else {
-			origin
-		};
+		let local = geo.origin;
+		let snapped = geo.border;
 		if self.capture_local
 			&& self.capture_root.is_some_and(|root| {
 				root != node
@@ -2879,14 +2866,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 		r = r.union(&shape);
 	}
 	for inline in l.inline.iter().chain(&l.anonymous) {
-		let p = &inline.paragraph;
-		let w = p
-			.lines
-			.iter()
-			.map(|line| line.width)
-			.fold(p.width, f32::max);
-		let text = gfx::Rect::from_origin_size(inline.origin, gfx::Size::new(w, p.height));
-		r = r.union(&text);
+		r = r.union(&inline.paint_bounds());
 	}
 	let axes = look.clip();
 	if (l.inline.is_some() || !l.anonymous.is_empty())

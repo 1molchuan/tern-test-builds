@@ -246,6 +246,22 @@ impl InlineLayout {
 			&& same_line_geometry(&self.paragraph, &other.paragraph)
 	}
 
+	/// Raster bounds in the holder's border box. Trimming and tight line
+	/// heights shorten the paragraph, not the font's ascenders and descenders.
+	pub(crate) fn paint_bounds(&self) -> Rect {
+		let p = &self.paragraph;
+		let width = p
+			.lines
+			.iter()
+			.map(|line| line.width)
+			.fold(p.width, f32::max);
+		let mut bounds = Rect::new(0.0, 0.0, width, p.height);
+		for segment in &self.segments {
+			bounds = bounds.union(&segment.rect);
+		}
+		p.physical_rect(bounds) + self.origin
+	}
+
 	/// Fragments of a node's inline content relative to the owner's border
 	/// box, one rect per line it touches, top to bottom: text nodes
 	/// and atomic boxes give their content area; inline elements the union

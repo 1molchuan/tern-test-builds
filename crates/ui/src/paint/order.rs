@@ -131,7 +131,7 @@ impl Space {
 			parent,
 			doc.scale,
 			&self.transform,
-			&plan.border(owner).local().raw(),
+			&plan.layer_box(owner).border.local().raw(),
 			self.to_viewport,
 			last,
 		);
@@ -314,8 +314,7 @@ enum Outcome {
 	Space(u32),
 }
 
-/// A stacking context's transform: the inputs [`Plan::matrix`] computes
-/// it from.
+/// Inputs to [`Plan::matrix`] for a transformed stacking context.
 #[derive(Clone, Copy, Debug)]
 struct Transform {
 	/// The context root.
@@ -1400,7 +1399,7 @@ impl Plan {
 		let style = &n.style.computed;
 		t.local =
 			geometry::transform(style, || geometry::transform_box(n, style)).unwrap_or(Mat4::IDENTITY);
-		Some(self.matrix(&t, scale))
+		Some(self.matrix(&t, scale).0)
 	}
 
 	/// What a hit test last worked out of box `node` and its run, while it
@@ -1869,18 +1868,20 @@ impl Plan {
 					return false;
 				}
 				let t = *t;
-				let m = self.matrix(&t, doc.scale);
-				if !self.apply(t.node, outcome, t.outer, m, t.force_space) {
+				let (matrix, residual) = self.matrix(&t, doc.scale);
+				if !self.apply(&t, outcome, matrix, residual) {
 					return false;
 				}
 				let geo = match outcome {
 					Outcome::Space(_) => {
-						self
+						let local = self
 							.recs
 							.get(t.node)
 							.expect("transformed context")
 							.slots
-							.local
+							.local;
+						self.geos[local as usize].origin = if records { Vec2::ZERO } else { residual };
+						local
 					},
 					Outcome::Folded(geo) => geo,
 				};
@@ -2008,9 +2009,9 @@ impl Plan {
 		clip
 	}
 
-	/// Snapped local border of the box owning a compositing layer.
-	pub(super) fn border(&self, node: NodeId) -> geometry::SnappedBox {
-		self.geos[self.by_node(node).expect("layer owns a box") as usize].border
+	/// The layer owner's box in the space its contents paint in.
+	pub(super) fn layer_box(&self, node: NodeId) -> &Geo {
+		&self.geos[self.by_node(node).expect("layer owns a box") as usize]
 	}
 
 	/// The geometry descendants of `node` position against, when it has a
@@ -2058,48 +2059,55 @@ impl Plan {
 		geo
 	}
 
-	/// The layer transform (local to its outer space) of context transform
-	/// `t` at the current geometry, `scale` device pixels per CSS px.
-	fn matrix(&self, t: &Transform, scale: f32) -> Mat4 {
+	/// Local-to-parent matrix and the subpixel paint offset inside it.
+	fn matrix(&self, t: &Transform, scale: f32) -> (Mat4, Vec2) {
 		// The parent's perspective, in this box's outer space.
 		let persp = t.persp.map_or(Mat4::IDENTITY, |(_, parent, p)| {
 			let o = self.geos[parent as usize].origin;
 			let to = geometry::translate(o.x, o.y);
 			to * p * to.inverse()
 		});
-		// Blink rounds a transformed element's paint offset to whole device
-		// px in the parent's snapping space and drops the subpixel remainder;
-		// the transform itself (including a fractional translation) applies
-		// unrounded, and descendants snap from the element's local origin.
+		// Round the layer's placement, not the layout of its contents.
+		// Otherwise a horizontal glide can change the row a baseline rounds to.
 		let outer = self.geos[t.outer as usize];
-		let snapped = [
+		let snapped = Vec2::new(
 			geometry::snap_from(outer.origin.x, outer.snap.x, scale),
 			geometry::snap_from(outer.origin.y, outer.snap.y, scale),
-		];
-		persp * geometry::translate(snapped[0], snapped[1]) * t.local
+		);
+		let m = persp * geometry::translate(snapped.x, snapped.y) * t.local;
+		// As in Blink's CanPropagateSubpixelAccumulation, only pass the
+		// fraction through on axes that won't rotate or scale it.
+		let mut residual = outer.origin - snapped;
+		if residual != Vec2::ZERO {
+			let Some((sx, sy, ..)) = gfx::axis_aligned(&m) else {
+				return (m, Vec2::ZERO);
+			};
+			if sx != 1.0 {
+				residual.x = 0.0;
+			}
+			if sy != 1.0 {
+				residual.y = 0.0;
+			}
+		}
+		(m, residual)
 	}
 
-	/// Stores layer transform `m` of the context with outer geometry `outer`
-	/// into `outcome`. `false` when `m` no longer fits it.
-	fn apply(
-		&mut self,
-		node: NodeId,
-		outcome: Outcome,
-		outer: u32,
-		m: Mat4,
-		force_space: bool,
-	) -> bool {
-		match (outcome, geometry::as_translation(&m)) {
-			(Outcome::Folded(geo), Some(t)) if !force_space => {
+	/// Applies `matrix` to `outcome`, returning `false` if the order no
+	/// longer fits the transform.
+	fn apply(&mut self, t: &Transform, outcome: Outcome, matrix: Mat4, residual: Vec2) -> bool {
+		match (outcome, geometry::as_translation(&matrix)) {
+			(Outcome::Folded(geo), Some(offset)) if !t.force_space => {
 				let g = &mut self.geos[geo as usize];
-				g.origin = t;
-				g.snap = t;
+				// Equivalent to a layer with its box at `residual` and grid
+				// at zero, translated as a whole by the authored transform.
+				g.origin = offset + residual;
+				g.snap = offset;
 			},
-			(Outcome::Space(space), translation) if force_space || translation.is_none() => {
-				let outer = self.geos[outer as usize].space;
-				let to_viewport = self.spaces[outer as usize].to_viewport * m;
+			(Outcome::Space(space), translation) if t.force_space || translation.is_none() => {
+				let parent = self.geos[t.outer as usize].space;
+				let to_viewport = self.spaces[parent as usize].to_viewport * matrix;
 				self.spaces[space as usize] =
-					Space { to_viewport, transform: m, owner: Some(node), parent: outer };
+					Space { to_viewport, transform: matrix, owner: Some(t.node), parent };
 			},
 			_ => return false,
 		}
@@ -2419,7 +2427,8 @@ impl Plan {
 		let look = Look::of_node(n);
 		let mut geo = outer;
 		let mut space = None;
-		let force_space = local_effects(doc, node, &look, self.records_subtree(doc, node));
+		let records = self.records_subtree(doc, node);
+		let force_space = local_effects(doc, node, &look, records);
 		let local = if look.transform() || force_space {
 			let local =
 				geometry::node_transform(doc, node).or_else(|| force_space.then_some(Mat4::IDENTITY));
@@ -2430,6 +2439,7 @@ impl Plan {
 		} else {
 			None
 		};
+		let mut local_origin = Vec2::ZERO;
 		if let Some(local) = local {
 			let persp = layout::layout_parent(doc, node)
 				.filter(|_| !doc.layer_root(node))
@@ -2442,8 +2452,8 @@ impl Plan {
 			let t = Transform { node, outer, local, force_space, persp };
 			let slot = &mut rec.slots.transform;
 			let transform = Self::fill(&mut self.transforms, &mut self.live, slot, t);
-			let m = self.matrix(&t, doc.scale);
-			let outcome = if !force_space && geometry::as_translation(&m).is_some() {
+			let (matrix, residual) = self.matrix(&t, doc.scale);
+			let outcome = if !force_space && geometry::as_translation(&matrix).is_some() {
 				let g = self.geos[outer as usize];
 				geo = self.geo_in(&mut rec.slots.folded, g);
 				Outcome::Folded(geo)
@@ -2454,10 +2464,14 @@ impl Plan {
 				}
 				let s = Self::fill(&mut self.spaces, &mut self.live, slot, Space::VIEWPORT);
 				space = Some(s);
+				// Moving a fragment must not change its recording.
+				if !records {
+					local_origin = residual;
+				}
 				Outcome::Space(s)
 			};
 			self.steps.push(Step::Transform { transform, outcome });
-			self.apply(node, outcome, outer, m, force_space);
+			self.apply(&t, outcome, matrix, residual);
 			if let Outcome::Folded(geo) = outcome {
 				let g = &mut self.geos[geo as usize];
 				g.border = geometry::SnappedBox::of(n, g.origin, g.snap, doc.scale);
@@ -2472,9 +2486,9 @@ impl Plan {
 		}
 		if let Some(space) = space {
 			let clip = self.geos[geo as usize].clip;
-			let border = geometry::SnappedBox::of(n, Vec2::ZERO, Vec2::ZERO, doc.scale);
-			let at_origin = Geo { origin: Vec2::ZERO, border, clip, space, snap: Vec2::ZERO };
-			geo = self.geo_in(&mut rec.slots.local, at_origin);
+			let border = geometry::SnappedBox::of(n, local_origin, Vec2::ZERO, doc.scale);
+			let local = Geo { origin: local_origin, border, clip, space, snap: Vec2::ZERO };
+			geo = self.geo_in(&mut rec.slots.local, local);
 		}
 		let g = self.geos[geo as usize];
 		if look.basic_clip()

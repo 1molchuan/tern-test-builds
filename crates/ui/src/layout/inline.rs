@@ -1134,9 +1134,9 @@ pub(super) struct Placement {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Segment {
 	/// The span.
-	span: u32,
-	/// Its box (two corners) relative to the content origin.
-	rect: gfx::Rect,
+	span:            u32,
+	/// Its box relative to the content origin, in inline/block coordinates.
+	pub(super) rect: gfx::Rect,
 }
 
 /// The [`Segment`]s of `paragraph`, in line and visual order, and where each
