@@ -309,6 +309,19 @@ impl Open {
 		}
 	}
 
+	/// The diff to show and act on: `doc` once it diffs the requested file
+	/// and trees, under any whitespace mode. A whitespace change keeps the
+	/// previous mode's diff up until its replacement arrives, rather than
+	/// dropping the view to a loading state for what is often the same diff.
+	pub fn diff(&self) -> Option<&Rc<DiffDoc>> {
+		let request = &self.request;
+		self.doc.as_ref().filter(|d| {
+			d.request.path == request.path
+				&& d.request.old_path == request.old_path
+				&& d.request.scope == request.scope
+		})
+	}
+
 	/// The picked rows as line selections (changed rows only).
 	pub fn line_selection(&self) -> Vec<LineSel> {
 		let Some(doc) = &self.doc else {
@@ -1751,11 +1764,7 @@ impl RepoSession {
 		let Some(open) = &mut self.open else {
 			return;
 		};
-		let hunks = open
-			.doc
-			.as_ref()
-			.filter(|d| d.request == open.request)
-			.map_or_default(|d| d.hunks.len());
+		let hunks = open.diff().map_or_default(|d| d.hunks.len());
 		match hunk_move(open.hunk, hunks, delta) {
 			HunkMove::To(hunk) => {
 				open.hunk = hunk;
@@ -1777,13 +1786,7 @@ impl RepoSession {
 		let Some(open) = &mut self.open else {
 			return;
 		};
-		let Some(row) = open
-			.doc
-			.as_ref()
-			.filter(|d| d.request == open.request)
-			.and_then(|d| d.hunks.get(hunk))
-			.map(|h| h.row)
-		else {
+		let Some(row) = open.diff().and_then(|d| d.hunks.get(hunk)).map(|h| h.row) else {
 			return;
 		};
 		open.hunk = hunk;
@@ -2837,6 +2840,11 @@ mod tests {
 		assert!(s.step_file(1, false));
 		settle(&mut s, &mut notes, loaded("b.txt", 1));
 		s.set_whitespace(crate::model::Whitespace::IgnoreSpace);
+		assert_eq!(
+			s.open.as_ref().and_then(Open::diff).map(|d| d.hunks.len()),
+			Some(1),
+			"the exact diff shows until the whitespace-blind one arrives"
+		);
 		settle(&mut s, &mut notes, loaded("b.txt", 0));
 		let doc = s.open.as_ref().and_then(|o| o.doc.clone()).expect("doc");
 		assert!(!doc.patchable, "whitespace-blind rows are not stageable");

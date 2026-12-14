@@ -1069,7 +1069,7 @@ fn change(app: &mut Tern, id: u64, delta: isize, edge: Option<Land>) {
 	let Some(open) = git::repo(app, id).and_then(|r| r.open.as_ref()) else {
 		return;
 	};
-	let doc = open.doc.as_ref().filter(|d| d.request == open.request);
+	let doc = open.diff();
 	let (hunks, current) = (doc.map(|d| d.hunks.len()), open.hunk);
 	if hunks.is_none() && !diff::decided(app, id) {
 		return;

@@ -6,7 +6,9 @@
 //! Lines are split into spans at token, intraline-mark and find-hit
 //! boundaries; tokens come from a background highlight [`Job`], so rows
 //! first show plain and re-render as their spans land. While a diff streams
-//! in, the new side shows as a provisional whole-file view; the whole file
+//! in, the new side shows as a provisional whole-file view, unless the same
+//! file and trees showed a diff already (a reload, or another whitespace
+//! mode): that one stays until the new one arrives. The whole file
 //! itself (File mode) is the read-only code view
 //! ([`crate::view::git::editor`]), shown in place of the rows. Long lines
 //! scroll sideways together (a shared offset applied to every row's text)
@@ -516,11 +518,7 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 		}
 	};
 	Some(match open.mode {
-		OpenMode::Diff => open
-			.doc
-			.as_ref()
-			.filter(|d| d.request == open.request)
-			.map_or_else(pending, of_doc),
+		OpenMode::Diff => open.diff().map_or_else(pending, of_doc),
 		OpenMode::File => open.file.as_ref().map_or(Show::Loading, |f| {
 			if f.binary {
 				Show::Binary
@@ -2600,9 +2598,7 @@ fn apply_hunk(app: &mut Tern, id: u64, revision: u64, header: usize, action: Row
 	// document. Expanding gaps and wrapping never renumber source rows.
 	if b.data.revision != revision
 		|| !super::open(app, id).is_some_and(|o| {
-			o.mode == OpenMode::Diff
-				&& o.request == doc.request
-				&& o.doc.as_ref().is_some_and(|d| Rc::ptr_eq(d, doc))
+			o.mode == OpenMode::Diff && o.diff().is_some_and(|d| Rc::ptr_eq(d, doc))
 		}) {
 		return;
 	}

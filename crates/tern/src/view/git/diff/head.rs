@@ -142,7 +142,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 	let req = &open.request;
-	let doc = open.doc.as_ref().filter(|d| d.request == *req);
+	let doc = open.diff();
 	let wip = matches!(req.scope, Scope::Staged | Scope::Unstaged);
 	let sides = wip.then(|| {
 		let file = repo.snap.working.files.iter().find(|f| f.path == req.path);

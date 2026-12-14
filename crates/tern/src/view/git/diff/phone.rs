@@ -102,7 +102,7 @@ pub(super) fn sync_head(app: &mut Tern, id: u64, ctl: NodeId) {
 		return;
 	};
 	let req = &open.request;
-	let doc = open.doc.as_ref().filter(|d| d.request == *req);
+	let doc = open.diff();
 	let sides = side(app, id).map(|on_staged| {
 		let other = repo.snap.working.files.iter().any(|f| {
 			f.path == req.path
@@ -200,11 +200,7 @@ pub(super) fn sync_bar(app: &mut Tern, id: u64, bar: NodeId) {
 		let primary_label = format!("{verb} {count}");
 		(staged, lines, count, action, primary_label)
 	});
-	let (cur, n) = o
-		.doc
-		.as_ref()
-		.filter(|d| d.request == o.request)
-		.map_or((0, 0), |d| (o.hunk, d.hunks.len()));
+	let (cur, n) = o.diff().map_or((0, 0), |d| (o.hunk, d.hunks.len()));
 	let busy = side.is_some()
 		&& pick.is_none()
 		&& git::repo(app, id).is_some_and(|r| {
