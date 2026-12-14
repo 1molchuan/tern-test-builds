@@ -1320,15 +1320,17 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	card_host(ui, inner);
 	sync_wait(ui, inner, None);
 	let rec = super::record::Pill::mount(ui, inner);
-	// The unfocused wash and the zoom ring of a pane filling the stage
-	// (`.tn-pane.zoomed`, stage.css) are decoration a web page drawn above
-	// the window hides: they neither cover the page nor take its pointer.
+	// The unfocused wash, the zoom ring of a pane filling the stage
+	// (`.tn-pane.zoomed`, stage.css) and the focus light are decoration a web
+	// page drawn above the window hides: they neither cover the page nor take
+	// its pointer.
 	let doc: &mut Document = ui;
 	let veil = ui!(retain doc, inner => <div class="tn-veil"/>);
 	doc.set_native_decor(veil, true);
 	let ring = ui!(retain doc, inner => <div class="tn-zoomring" aria-hidden="true"/>);
 	doc.set_native_decor(ring, true);
-	ui!(retain doc, inner => <div class="tn-focus" aria-hidden="true"/>);
+	let focus = ui!(retain doc, inner => <div class="tn-focus" aria-hidden="true"/>);
+	doc.set_native_decor(focus, true);
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
 	sync_progress(doc, inner, None);
