@@ -90,6 +90,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The Files sidebar slides in the first time you open it instead of appearing instantly
 - CSS animations keep full turns when later transforms change type, and `perspective(0px)` no longer removes the 3D effect
 - Text and icons in chat composers no longer jump up and down a pixel as the composer folds or unfolds
 - Typing the first letter in the Settings search no longer freezes the window for a moment

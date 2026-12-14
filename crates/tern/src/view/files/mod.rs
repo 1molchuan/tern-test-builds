@@ -915,6 +915,8 @@ pub fn sync(app: &mut Tern) {
 	filetree::set_shown(&mut app.session, open);
 	if !mounted(app) {
 		if !open {
+			// The stage has already shown its closed layout; the first open should slide.
+			app.tree.width = Some((0, false));
 			drag::sync_meta(app);
 			return;
 		}
@@ -1901,4 +1903,40 @@ pub fn prefetch(app: &mut Tern, node: NodeIx) {
 		return;
 	}
 	app.session.files.list(node, Prio::Prefetch);
+}
+
+#[cfg(all(test, native))]
+mod tests {
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn first_open_slides_but_restoring_an_open_pane_does_not() {
+		for restored in [false, true] {
+			let mut settings = Settings::default();
+			settings.file_tree.open = restored;
+			let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+			app.ui.update(0.0);
+			if !restored {
+				toggle(&mut app);
+				app.ui.update(0.0);
+			}
+			let pane = app.tree.root;
+			let start = app.ui.rect(pane).raw();
+			app.ui.update(100.0);
+			let mid = app.ui.rect(pane).raw();
+			app.ui.update(1000.0);
+			let end = app.ui.rect(pane).raw();
+			assert!(end.w > 0.0 && end.center().x > 0.0, "Files should land on screen: {end:?}");
+			if restored {
+				assert_eq!(start.x, end.x);
+				assert_eq!(mid.x, end.x);
+			} else {
+				assert!(
+					start.x < mid.x && mid.x < end.x,
+					"Files should slide: {start:?} → {mid:?} → {end:?}"
+				);
+			}
+		}
+	}
 }
