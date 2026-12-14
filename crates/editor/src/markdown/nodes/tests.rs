@@ -257,8 +257,19 @@ fn nodes_draw_as_kits_renderer_draws_them() {
 	same("math", 1);
 	same("mfig", 4);
 	same("md-img", 2);
-	same("callout", 5);
 	same("cb", 2);
+	// Callouts: the kit's shape, less the title line it opens the body with —
+	// the editor's body is the callout's editable text (its view strips
+	// strays), so the kind shows by its icon alone.
+	let ours = with_class(ui, ed, "callout");
+	let theirs = with_class(ui, ro, "callout");
+	assert_eq!(ours.len(), 5, "callout: drawn");
+	assert_eq!(theirs.len(), 5, "callout: kit draws");
+	for (o, t) in ours.iter().zip(&theirs) {
+		let kit = shape(ui, *t);
+		assert!(kit.contains("div.co-body[div.co-title,"), "{kit}");
+		assert_eq!(shape(ui, *o), kit.replace("div.co-title,", ""), "callout");
+	}
 	for class in ["sfig", "m3d", "mmd", "framed", "missing", "co-ic"] {
 		assert_eq!(with_class(ui, ed, class).len(), with_class(ui, ro, class).len(), "{class}");
 	}
