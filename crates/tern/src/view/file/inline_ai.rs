@@ -19,6 +19,8 @@ use std::{
 use serde_json::{Value, json};
 use stencil_code::InlineAiRequest;
 
+#[cfg(native)]
+use super::predict::Omp;
 use super::predict::is_sensitive_path;
 use crate::{session::Pane, settings::Settings, view::Tern};
 
@@ -64,7 +66,7 @@ pub struct InlineAiEngine {
 	rx:      flume::Receiver<StreamEnvelope>,
 	/// Shared native `omp auth-gateway stdio` handle.
 	#[cfg(native)]
-	omp:     Option<stencil_git::omp::Omp>,
+	omp:     Option<Omp>,
 }
 
 impl Default for InlineAiEngine {
@@ -94,6 +96,7 @@ pub fn provider_label(settings: &Settings) -> String {
 				model.to_owned()
 			};
 		}
+		#[cfg(desktop)]
 		if crate::omp::command().is_some() {
 			return format!("Carly ({})", settings.carly.model());
 		}
@@ -214,17 +217,20 @@ pub fn submit(app: &mut Tern, id: u64, slot: u32, request: InlineAiRequest) {
 	#[cfg(native)]
 	{
 		let settings = app.session.settings.clone();
+		#[cfg(desktop)]
 		let omp = if crate::omp::command().is_some() {
 			Some(
 				app.files
 					.inline_ai
 					.omp
-					.get_or_insert_with(|| stencil_git::omp::Omp::new(crate::omp::command))
+					.get_or_insert_with(|| Omp::new(crate::omp::command))
 					.clone(),
 			)
 		} else {
 			None
 		};
+		#[cfg(not(desktop))]
+		let omp: Option<Omp> = None;
 		let spawned = stencil_thread::Builder::new("tern-inline-ai", stencil_thread::Qos::User)
 			.spawn(move || {
 				let emit = |event: StreamEvent| {
@@ -407,7 +413,7 @@ mod native_stream {
 	use serde_json::{Value, json};
 	use stencil_code::InlineAiRequest;
 
-	use super::{build_messages, parse_ollama_ndjson, parse_sse_delta};
+	use super::{Omp, build_messages, parse_ollama_ndjson, parse_sse_delta};
 	use crate::{settings::Settings, view::file::predict::http_agent};
 
 	/// Global timeout for one streaming inline edit request.
@@ -415,7 +421,7 @@ mod native_stream {
 
 	pub(super) fn run(
 		settings: &Settings,
-		omp: Option<&stencil_git::omp::Omp>,
+		omp: Option<&Omp>,
 		path: Option<&Path>,
 		req: &InlineAiRequest,
 		cancel: &AtomicBool,
@@ -458,6 +464,9 @@ mod native_stream {
 		//    is absent.
 		// Prefer omp first when installed so Carly's user sign-ins & model roles
 		// apply seamlessly.
+		#[cfg(not(desktop))]
+		let _ = omp;
+		#[cfg(desktop)]
 		if let Some(omp) = omp {
 			let model = settings.carly.model();
 			let mut all_msgs = Vec::with_capacity(messages.len() + 1);

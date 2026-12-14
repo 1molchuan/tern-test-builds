@@ -25,9 +25,18 @@ use std::{
 };
 
 use stencil_code::Document;
+// The `omp auth-gateway stdio` handle edit predictions and inline edits
+// prefer over other providers.
+#[cfg(desktop)]
+pub(super) use stencil_git::omp::Omp;
 use stencil_textbuf::Rope;
 
 use crate::{session::Pane, settings::Settings, view::Tern};
+
+/// Phones run no omp ([`crate::omp`] is desktop-only): no gateway handle
+/// exists there.
+#[cfg(all(native, not(desktop)))]
+pub(super) enum Omp {}
 
 /// Debounce delay after the last keystroke before requesting a prediction (ms).
 pub const DEBOUNCE_MS: f64 = 250.0;
@@ -361,7 +370,7 @@ pub struct PredictEngine {
 	provider_override: Option<Arc<dyn PredictProvider>>,
 	/// Shared native `omp auth-gateway stdio` handle (lazy-initialized).
 	#[cfg(native)]
-	omp:               Option<stencil_git::omp::Omp>,
+	omp:               Option<Omp>,
 }
 
 impl Default for PredictEngine {
@@ -726,7 +735,7 @@ mod native_providers {
 	use serde_json::{Value, json};
 	use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-	use super::{PredictError, PredictProvider, PredictRequest, build_fim_prompt};
+	use super::{Omp, PredictError, PredictProvider, PredictRequest, build_fim_prompt};
 	use crate::settings::Settings;
 
 	/// Timeout for a single edit-prediction request.
@@ -750,7 +759,7 @@ mod native_providers {
 	/// Resolves the best available native provider from settings + environment.
 	pub(super) fn resolve_native_provider(
 		settings: &Settings,
-		omp_slot: &mut Option<stencil_git::omp::Omp>,
+		omp_slot: &mut Option<Omp>,
 	) -> Option<Arc<dyn PredictProvider>> {
 		let endpoint = settings.files.edit_prediction_endpoint.trim();
 		let env_endpoint = std::env::var("TERN_FIM_ENDPOINT").unwrap_or_default();
@@ -778,6 +787,9 @@ mod native_providers {
 
 		// Prefer Tern's built-in `omp auth-gateway stdio` (Carly's sign-ins &
 		// model roles).
+		#[cfg(not(desktop))]
+		let _ = omp_slot;
+		#[cfg(desktop)]
 		if crate::omp::command().is_some() {
 			let omp = omp_slot
 				.get_or_insert_with(|| stencil_git::omp::Omp::new(crate::omp::command))
@@ -821,11 +833,13 @@ mod native_providers {
 	}
 
 	/// Prediction provider backed by Tern's `omp auth-gateway stdio`.
+	#[cfg(desktop)]
 	struct OmpProvider {
-		omp:   stencil_git::omp::Omp,
+		omp:   Omp,
 		model: String,
 	}
 
+	#[cfg(desktop)]
 	impl PredictProvider for OmpProvider {
 		fn name(&self) -> &str {
 			"omp"
