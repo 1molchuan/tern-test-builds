@@ -3303,12 +3303,16 @@ fn preedit_caret(p: &Preedit) -> usize {
 }
 
 /// Reserves a shared gutter column and puts the caret at its place
-/// ([`place_caret`]).
-pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
+/// ([`place_caret`]). A fit that moves the text (its lead or gutter
+/// changed) leaves the caret to the refit after that is laid out: placed
+/// now, it would read the text where it was (the composer's mode chip
+/// appearing in an empty draft left the caret under the chip).
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let ed = m.state::<Ed>();
+	let mut moved = false;
 	if let Some(flow) = ed.text {
-		fit_lead(cx, el, flow, ed);
+		moved = fit_lead(cx, el, flow, ed);
 		let width = cx
 			.ui
 			.children(flow)
@@ -3322,12 +3326,18 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 			if ed.gutter_pad != Some(pad) {
 				ed.gutter_pad = Some(pad);
 				cx.ui.style(flow).set(P::PaddingLeft, pad);
+				moved = true;
 			}
 		} else if ed.gutter_pad.take().is_some() {
 			cx.ui.style(flow).clear(P::PaddingLeft);
+			moved = true;
 		}
 	}
-	place_caret(cx.ui, ed, cx.st.zoom);
+	if moved {
+		cx.st.refit.push(node.id().to_owned());
+	} else {
+		place_caret(cx.ui, ed, cx.st.zoom);
+	}
 }
 
 /// Leaves the start of the text's first line to the element just before
@@ -3337,16 +3347,18 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 /// to the element's right edge and its `margin-right` (the stylesheet's)
 /// keeps the gap, so the text starts after the element and its later lines
 /// run under it. The field is `.leads` meanwhile (Console moves its `❯`
-/// into that gap).
-fn fit_lead(cx: &mut Cx<'_>, el: NodeId, flow: NodeId, ed: &mut Ed) {
+/// into that gap). Whether it moved the text: the lead came, went, or
+/// changed width.
+fn fit_lead(cx: &mut Cx<'_>, el: NodeId, flow: NodeId, ed: &mut Ed) -> bool {
 	let width = lead_width(cx.ui, el, flow);
 	cx.ui.toggle_class(el, "leads", width.is_some());
 	let Some(width) = width else {
-		if let Some(lead) = ed.lead.take() {
-			cx.ui.remove(lead);
-			ed.lead_w = 0.0;
-		}
-		return;
+		let Some(lead) = ed.lead.take() else {
+			return false;
+		};
+		cx.ui.remove(lead);
+		ed.lead_w = 0.0;
+		return true;
 	};
 	let width = cx.st.css(width);
 	let ui = &mut *cx.ui;
@@ -3356,14 +3368,18 @@ fn fit_lead(cx: &mut Cx<'_>, el: NodeId, flow: NodeId, ed: &mut Ed) {
 		ui.set_attr(lead, "aria-hidden", "true");
 		lead
 	});
+	let mut moved = false;
 	if ui.parent(lead) != Some(flow) {
 		let first = ui.children(flow).first().copied();
 		ui.insert_before(flow, lead, first);
+		moved = true;
 	}
 	if ed.lead_w != width {
 		ed.lead_w = width;
 		ui.style(lead).set(P::Width, width);
+		moved = true;
 	}
+	moved
 }
 
 /// How far into text flow `flow` (from its content box's left edge, layout

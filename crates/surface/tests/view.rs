@@ -4660,6 +4660,44 @@ fn the_composer_grows_to_contain_wrapped_drafts() {
 	}
 }
 
+/// `?` in an empty draft starts a /btw ask: omp lays its mode chip over the
+/// draft's first line, and the caret goes past the chip, where typing
+/// starts, not under it.
+#[test]
+fn a_mode_chip_coming_into_an_empty_draft_puts_the_caret_past_it() {
+	let mut pane = Pane::new();
+	let dock = pane.app.ui.children(pane.app.ui.body())[1];
+	pane
+		.app
+		.ui
+		.set_style(dock, "position:absolute;left:0;right:0;bottom:0");
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "k", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "k.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+					{"id": "k.input", "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 18}},
+				]},
+			]},
+		]}],
+		["focus", "k.input"],
+	]));
+	pane.sync();
+	pane.frame(json!([
+		["set", "k", {"role": "omp.editor.btw-ask"}],
+		["add", "k.line/mode", "k.line", "k.input", {"id": "k.line/mode", "k": "row",
+			"p": {"role": "omp.composer.mode", "align": "center"},
+			"c": [{"id": "k.line/mode/icon", "k": "icon", "p": {"name": "help"}}]}],
+	]));
+	pane.sync();
+	pane.app.ui.update(pane.now);
+	let ui = &pane.app.ui;
+	let chip = ui.rect_now(pane.el("k.line/mode").unwrap()).raw();
+	let caret = ui
+		.rect_now(classed_under(&pane, "k.input", "sf-caret"))
+		.raw();
+	assert!(caret.x >= chip.x + chip.w, "the caret {caret:?} past the chip {chip:?}");
+}
+
 #[test]
 fn a_long_draft_scrolls_within_its_share_of_the_pane() {
 	let mut pane = Pane::new();
