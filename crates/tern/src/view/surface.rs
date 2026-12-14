@@ -81,10 +81,12 @@ use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Chat, ChatWidth, Env, Hosts, Intro, Output, Ran, RunId, Shell, View,
+	Caption, CaptionState, Chat, ChatWidth, Env, Hosts, Intro, Output, Ran, RunId, Shell, View,
 	find::{Hit, Query},
 };
-use stencil_term::{RevealAt, SurfaceId, SurfaceMode, SurfaceState, Terminal, surface::part};
+use stencil_term::{
+	RevealAt, SurfaceId, SurfaceMode, SurfaceState, Terminal, status::State, surface::part,
+};
 use stencil_termview::{Align, Cover, Fit, Grid, GridHandle, Target};
 use stencil_ui::{Document, EventKind, Key, KeyPress, Modifiers, NodeId, ui};
 use stencil_window::grammar::{Arg, Grammar};
@@ -385,7 +387,7 @@ pub struct PaneCx<'a> {
 	pub focused:  bool,
 	/// What the pane is called ([`crate::session::Pane::label`]): the
 	/// folded composer's caption.
-	pub caption:  &'a str,
+	pub caption:  Caption<'a>,
 	/// The pane's directory for the composer bar
 	/// ([`stencil_surface::Env::place`]), none when the window shows it
 	/// already (the widget bar's Directory widget, a pane header).
@@ -751,6 +753,29 @@ fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (Size, f32) {
 		},
 		|cell| (cell.size(), cell.advance()),
 	)
+}
+
+/// The folded chat label, keeping omp's title glyph separate from its text.
+pub(super) fn caption<'a>(pane: &crate::session::Pane, label: &'a str) -> Caption<'a> {
+	use super::deck::Mark;
+	use crate::session::mark;
+
+	let (glyph, title) = if mark::Mark::of(label).is_some() {
+		label.split_once(' ').unwrap_or(("", label))
+	} else {
+		("", label)
+	};
+	let state = if pane.state() == Some(State::Working) {
+		Some(CaptionState::Working)
+	} else {
+		match Mark::of(pane) {
+			Some(Mark::Failed) => Some(CaptionState::Failed),
+			Some(Mark::Waiting) => None,
+			Some(Mark::Done) => Some(CaptionState::Finished),
+			_ => Some(CaptionState::Idle),
+		}
+	};
+	Caption { title, glyph, state }
 }
 
 /// What a view of `surfaces` in pane `pane` syncs and fits with.

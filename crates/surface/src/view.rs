@@ -455,11 +455,9 @@ pub struct Env<'a> {
 	/// chat is its composer alone, omp's notices folded into a chip in its
 	/// bar ([`sync_notes`]); a conversation takes tighter spacing.
 	pub compact:           bool,
-	/// What the host calls the program (omp's session name, else its
-	/// command): the folded composer's caption ([`sync_caption`],
-	/// `.sf-caption`), except on a phone, whose top bar names it. Empty:
-	/// none.
-	pub caption:           &'a str,
+	/// The folded composer's session title and activity, except on a phone,
+	/// whose top bar names the session.
+	pub caption:           Caption<'a>,
 	/// Where the program works, as the host names it: a chip in the dock's
 	/// composer bar ([`sync_place`], `.sf-place`) that asks to move the
 	/// session elsewhere ([`Output::MoveSession`]).
@@ -537,6 +535,42 @@ pub struct Env<'a> {
 	/// ([`stencil_webview::WebDocument::set_web_addresses`]). `None`: as
 	/// written.
 	pub web:               Option<&'a stencil_webview::WebAddresses>,
+}
+
+/// The host's session label and activity for the folded composer.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Caption<'a> {
+	/// The title without its leading icon.
+	pub title: &'a str,
+	/// The title's icon as text, empty for an unadorned title.
+	pub glyph: &'a str,
+	/// The session's turn state, when the host can report one.
+	pub state: Option<CaptionState>,
+}
+
+/// What to highlight in the folded composer's session label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionState {
+	/// No turn is running and no result needs attention.
+	Idle,
+	/// The agent is working on a turn.
+	Working,
+	/// The agent finished a turn.
+	Finished,
+	/// The agent could not finish a turn.
+	Failed,
+}
+
+impl CaptionState {
+	/// The caption's `data-turn` value.
+	const fn key(self) -> &'static str {
+		match self {
+			Self::Idle => "idle",
+			Self::Working => "working",
+			Self::Finished => "finished",
+			Self::Failed => "failed",
+		}
+	}
 }
 
 impl Env<'_> {
@@ -1529,12 +1563,16 @@ struct AskBar {
 }
 
 /// The folded composer's caption as drawn ([`sync_caption`]).
-struct Caption {
+struct CaptionView {
 	/// `div.sf-caption`.
 	el:     NodeId,
 	/// The name it shows ([`Env::caption`]; on a phone, who a message goes
 	/// to).
 	name:   String,
+	/// The name's leading glyph, if any.
+	glyph:  String,
+	/// The last turn state drawn on the caption.
+	turn:   Option<CaptionState>,
 	/// The draft preview it shows ([`draft`]).
 	draft:  String,
 	/// The composer's editor, which a click on the caption focuses.
@@ -1753,7 +1791,7 @@ pub(crate) struct Composer {
 	/// The dock's composer and its bar as last found ([`composer_node`]).
 	ids:            RefCell<ComposerIds>,
 	/// The folded composer's caption deco, while it is drawn.
-	caption:        Option<Caption>,
+	caption:        Option<CaptionView>,
 	/// The program's mark leading the composer bar ([`sync_brand`]), while
 	/// drawn, and the app it was drawn for.
 	brand:          Option<(NodeId, String)>,
@@ -2114,8 +2152,10 @@ struct Drawn {
 	/// [`Env::fold_unfocused`], [`Env::attach`], [`Env::draft_editor`] and
 	/// [`Env::settings_window`].
 	flags:   [bool; 9],
-	/// [`Env::caption`].
+	/// [`Env::caption`]'s title, glyph and turn.
 	caption: String,
+	glyph:   String,
+	turn:    Option<CaptionState>,
 	/// [`Env::place`].
 	place:   Placed,
 	/// [`Env::tags`].
@@ -2143,7 +2183,9 @@ impl Drawn {
 		self.doc == surface.doc().epoch()
 			&& self.output == is_output(surface)
 			&& self.flags == Self::flags(env)
-			&& self.caption == env.caption
+			&& self.caption == env.caption.title
+			&& self.glyph == env.caption.glyph
+			&& self.turn == env.caption.state
 			&& self.place.holds(env.place)
 			&& self.tags.holds(env.tags)
 	}
@@ -2155,15 +2197,21 @@ impl Drawn {
 			output:  false,
 			flags:   [false; 9],
 			caption: String::new(),
+			glyph:   String::new(),
+			turn:    None,
 			place:   Placed::default(),
 			tags:    Tagged::default(),
 		});
 		d.doc = surface.doc().epoch();
 		d.output = is_output(surface);
 		d.flags = Self::flags(env);
-		if d.caption != env.caption {
-			env.caption.clone_into(&mut d.caption);
+		if d.caption != env.caption.title {
+			env.caption.title.clone_into(&mut d.caption);
 		}
+		if d.glyph != env.caption.glyph {
+			env.caption.glyph.clone_into(&mut d.glyph);
+		}
+		d.turn = env.caption.state;
 		if !d.place.holds(env.place) {
 			d.place.set(env.place);
 		}

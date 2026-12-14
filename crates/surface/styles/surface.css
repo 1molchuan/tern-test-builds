@@ -486,7 +486,8 @@
    background paints with the gradient alone: token colors inside need no override and show again
    under `background: none`. */
 @scope (.sf-region) {
-	.sf-fx-shimmer {
+	.sf-fx-shimmer,
+	:scope.sf-folded .sf-caption[data-turn='working'] .sf-caption-title {
 		--sh-edge: var(--sh-lo, var(--t3));
 		--sh-half: var(--sh-mid, var(--t2));
 		--sh-peak: var(--sh-hi, var(--t1));
@@ -507,6 +508,16 @@
 		-webkit-background-clip: text;
 		background-clip: text;
 		animation: sf-sh 2s linear infinite;
+	}
+	:scope.sf-folded .sf-caption[data-turn='working'] .sf-caption-title {
+		--sh-lo: var(--t2);
+		--sh-mid: var(--t2);
+		-stencil-vibrancy: none;
+	}
+	:scope.sf-folded.sf-blurred .sf-caption[data-turn='working'] .sf-caption-title {
+		background: none;
+		color: var(--t1);
+		animation: none;
 	}
 	.sf-shimmer.kitt {
 		--sh-pad: 0em;

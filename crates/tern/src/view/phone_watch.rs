@@ -341,7 +341,7 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 		id:       pane,
 		dir:      p.dir.path.clone(),
 		focused:  false,
-		caption:  &caption,
+		caption:  surface::caption(p, &caption),
 		place:    None,
 		run_code: false,
 		attach:   false,

@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 
 - **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
 - Files shows photo and video thumbnails in Grid and Gallery, including on remote hosts without downloading the whole movie
+- Copy from tldraw and paste as editable shapes in a canvas block or as an image attachment in an omp chat
 - Plugin and program stylesheets can adapt to block size with `@container`, confine rules with `@scope`, and animate elements as they appear with `@starting-style`
 - Plugin blocks can pair a host service with a restricted UI bundle using native text fields, layers and virtual lists
 - Plugins can show their UI in the sidebar, the widget bar, a popover, a dialog, a menu or their command lens blocks without opening a pane (`tern.ui.mount`), and it stays put when you switch tabs
@@ -44,7 +45,7 @@ versions (`src/changelog.rs`).
 - **Task manager**: one view for every width and client: a narrow pane drops columns and the phone and the browser show the same table, meters, process page and actions, scrolling smoothly however many processes run. On the phone a row swiped left past a short distance rests open on Quit and Force; a long swipe asks to quit it. Quit, Stop and Copy act on the whole selection, however large; one that changed while the confirmation was open is left alone, and each process is named by when the system created it, so a new process that took a confirmed one's id is left alone, and one Tern can't identify is not signaled
 - **Liquid glass**: menus, popovers, the palette, notifications, toasts and floating bars are glass that bends what's behind it at the rim and takes on its colors while its text stays legible; larger glass frosts more, and Settings › Appearance › Glass frost sets how much
 - Phone sheets turn from glass to solid as you pull them to full height, and the knob of a switch, slider or segmented control turns to glass while you hold it
-- While Tern's window isn't focused, floating glass frosts over and working panes' glows pause
+- While Tern's window wasn't focused, floating glass frosted over, working panes' glows paused and folded chat titles stopped shimmering
 - The palette's tabs fit on one row: Branches and Commits are one Git tab, and the Sessions tab lists your hosts too
 - File listings, editors and chat attachments recognize the same filename extensions, including aliases like `.jpe` for JPEG
 - File editors use softer syntax colors and zoom separately from terminals. Set text size, line height and macOS text thickness in Settings › Files & Editor
@@ -62,6 +63,7 @@ versions (`src/changelog.rs`).
 - **`?` answers in a glass card**: while omp works, the Stencil mark glows beside its thoughts as they stream in; a proposed command takes the card's place with a red backspace and a green return at its end, what it does under it
 - A message you send while Claude Code, Codex or another ACP agent works interrupts it and goes next, as in omp; Ctrl+Enter (or Ctrl+Q) sends it after the turn instead
 - Agent questions group Other with its choices, mark recommendations separately and keep Submit in reach while you scroll
+- Folded chat titles shimmer while working and dim when idle; their icons turn green on completion or red on failure
 - The welcome animation in new omp chats moves more smoothly, especially as the Shockwave logo shrinks into place
 - A run's review lists the files the agent wrote, and every file shows an A, M, D or R badge instead of some showing a plain file icon
 - A run's review fits small windows: its file list waits at the right edge and slides in when you point there (Files in the review's header keeps it open), paths read relative to the chat's folder, and the list's scrollbar no longer covers its counts

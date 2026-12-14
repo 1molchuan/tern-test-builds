@@ -23,7 +23,7 @@
 //!     expand_thoughts: false, thought_lines: 1, wrap_code: true, chat: Chat::Reader,
 //!     focused: true,
 //!     fold_unfocused: true,
-//!     window_focused: true, phone: false, caption: "",
+//!     window_focused: true, phone: false, caption: Caption::default(),
 //!     place: Place::default(), dir: "", tags: Tags::default(), chat_width: ChatWidth::Standard,
 //!     intro: Intro::Shockwave,
 //!     settings_window: false, native_editing: true, markdown_composer: false,
@@ -135,8 +135,9 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, FileKind,
-		Hosts, Intro, MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
+		Attachment, AttachmentKind, Caption, CaptionState, Chat, ChatWidth, Checkout, CopiedTable,
+		Draft, Env, FileKind, Hosts, Intro, MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags,
+		View, Zoomed,
 	},
 };
 

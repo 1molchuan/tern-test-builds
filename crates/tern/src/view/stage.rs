@@ -1847,12 +1847,13 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 		session.pane_mut(w.pane),
 	) {
 		(Some(handle), Some(views), Some(pane)) => {
-			let caption = pane.label();
+			let label = pane.label();
+			let caption = super::surface::caption(pane, &label);
 			let me = super::surface::PaneCx {
 				id: w.pane,
 				dir: pane.dir.path.clone(),
 				focused: look.typed == Some(w.pane),
-				caption: &caption,
+				caption,
 				place: place.as_ref(),
 				run_code,
 				attach: super::surface::attaches(pane),
@@ -2342,12 +2343,13 @@ fn sync(app: &mut Tern) {
 				// The phone's touch controls over the cells (term_blocks.rs).
 				grid.set_touch(doc, one);
 				grid.set_font(doc, font);
-				let caption = pane.label();
+				let label = pane.label();
+				let caption = super::surface::caption(pane, &label);
 				let me = super::surface::PaneCx {
 					id: view.id,
 					dir: pane.dir.path.clone(),
 					focused: worn.typed == Some(view.id),
-					caption: &caption,
+					caption,
 					place: composer_place(worn.places, || &place),
 					run_code,
 					attach: super::surface::attaches(pane),
@@ -4167,12 +4169,13 @@ pub fn fit(app: &mut Tern) {
 		let focused = typed == Some(view.id);
 		handle.with_grid(ui, |grid, doc| {
 			if let Some((planned, place, run_code, tags, checkout)) = prep {
-				let caption = pane.label();
+				let label = pane.label();
+				let caption = super::surface::caption(pane, &label);
 				let me = super::surface::PaneCx {
 					id: view.id,
 					dir: pane.dir.path.clone(),
 					focused,
-					caption: &caption,
+					caption,
 					place: place.as_ref(),
 					run_code,
 					attach: super::surface::attaches(pane),
@@ -4340,12 +4343,13 @@ pub fn tick(app: &mut Tern) -> bool {
 			let tags = session.chat_tags(view.id);
 			let checkout = session.shows_checkout(view.id);
 			if let Some(pane) = session.pane_mut(view.id) {
-				let caption = pane.label();
+				let label = pane.label();
+				let caption = super::surface::caption(pane, &label);
 				let me = super::surface::PaneCx {
 					id: view.id,
 					dir: pane.dir.path.clone(),
 					focused: typed == Some(view.id),
-					caption: &caption,
+					caption,
 					place: place.as_ref(),
 					run_code,
 					attach: super::surface::attaches(pane),

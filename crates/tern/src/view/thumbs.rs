@@ -1068,7 +1068,7 @@ pub fn fit(app: &mut Tern) {
 			id,
 			dir: pane.dir.path.clone(),
 			focused: focus == id,
-			caption: &caption,
+			caption: surface::caption(pane, &caption),
 			place: None,
 			run_code: false,
 			attach: false,

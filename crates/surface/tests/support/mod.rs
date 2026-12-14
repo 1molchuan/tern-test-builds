@@ -306,7 +306,7 @@ impl Pane {
 			window_focused:    self.window,
 			phone:             self.phone,
 			compact:           false,
-			caption:           &self.caption,
+			caption:           stencil_surface::Caption { title: &self.caption, ..Default::default() },
 			place:             Place {
 				label: &self.place.0,
 				path:  &self.place.1,

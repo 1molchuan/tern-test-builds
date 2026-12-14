@@ -1620,6 +1620,15 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 }
 
+/* A card-form title can start with color emoji. Draw its result in one ink,
+   as on a Deck face, without recoloring the rest of the folded title. */
+.sf-caption:is([data-turn='finished'], [data-turn='failed']) .sf-caption-glyph {
+	filter: monochrome(currentColor 1 1px);
+	> span {
+		color: black;
+	}
+}
+
 /* ---------- Settings › Context line off (`tn-no-context`, view/shell.rs): omp's composer draws
    no context line */
 @scope (html.tn-no-context) {

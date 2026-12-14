@@ -419,9 +419,21 @@ pub(super) fn sync_caption(cx: &mut Cx<'_>) -> bool {
 	let name = if cx.env.phone {
 		Cow::Owned(tr!("view_composer.message_recipient", name = crate::agents::addressee(cx)))
 	} else {
-		Cow::Borrowed(cx.env.caption)
+		Cow::Borrowed(cx.env.caption.title)
+	};
+	let (glyph, turn) = if cx.env.phone {
+		("", None)
+	} else {
+		(cx.env.caption.glyph, cx.env.caption.state)
 	};
 	let col = composer_node(cx.st, cx.doc());
+	let turn = if turn == Some(CaptionState::Idle)
+		&& col.is_some_and(|col| Props(col.props()).tone() == Some("pending"))
+	{
+		Some(CaptionState::Working)
+	} else {
+		turn
+	};
 	let draft = col.map_or_default(|col| draft(cx.doc(), col));
 	let host = col
 		.filter(|_| !name.is_empty() || !draft.is_empty())
@@ -463,9 +475,11 @@ pub(super) fn sync_caption(cx: &mut Cx<'_>) -> bool {
 				st.event(json!({ "ev": "focus", "id": id }));
 			}
 		});
-		Caption {
+		CaptionView {
 			el,
 			name: String::new(),
+			glyph: String::new(),
+			turn: None,
 			draft: String::new(),
 			editor: None,
 			status: None,
@@ -478,10 +492,26 @@ pub(super) fn sync_caption(cx: &mut Cx<'_>) -> bool {
 		cx.ui.insert_before(host, cap.el, first);
 		changed = true;
 	}
-	if cap.name != name || cap.draft != draft {
-		draw_caption(cx.ui, cap.el, &name, &draft);
-		cap.name = name.into_owned();
+	let fallback = if glyph.is_empty() {
+		outcome_icon(turn)
+	} else {
+		None
+	};
+	if cap.name != name
+		|| cap.glyph != glyph
+		|| cap.draft != draft
+		|| (glyph.is_empty() && outcome_icon(cap.turn) != fallback)
+	{
+		draw_caption(cx.ui, cap.el, &name, glyph, fallback, &draft);
+		name.as_ref().clone_into(&mut cap.name);
+		glyph.clone_into(&mut cap.glyph);
 		cap.draft = draft;
+		changed = true;
+	}
+	if cap.turn != turn {
+		cx.ui
+			.patch_attr(cap.el, "data-turn", turn.map(CaptionState::key));
+		cap.turn = turn;
 		changed = true;
 	}
 	changed |= sync_status(cx, &mut cap);
@@ -537,7 +567,7 @@ fn total(p: Props<'_>) -> Option<String> {
 /// While it shows something the caption is `.sf-busy` and holds the
 /// composer's usage too, which the sheet sets under the turn's time. True
 /// when the DOM changed.
-fn sync_status(cx: &mut Cx<'_>, cap: &mut Caption) -> bool {
+fn sync_status(cx: &mut Cx<'_>, cap: &mut CaptionView) -> bool {
 	let doc = cx.doc();
 	let status = (cx.env.phone && composer_folds(cx.env, cx.st, doc))
 		.then(|| status_column(doc))
@@ -1711,10 +1741,24 @@ fn bar_el(cx: &Cx<'_>) -> Option<NodeId> {
 		.map(|m| m.el)
 }
 
-/// Fills caption `el`: `span.sf-caption-name`, then `span.sf-caption-draft`
-/// (a pen and the preview) when `draft` isn't empty, `.sf-drafted` on `el`
-/// meanwhile. A status column shown in it ([`sync_status`]) stays first.
-fn draw_caption(ui: &mut stencil_ui::Document, el: NodeId, name: &str, draft: &str) {
+/// The result symbol for a title without its own glyph.
+fn outcome_icon(turn: Option<CaptionState>) -> Option<Icon> {
+	match turn {
+		Some(CaptionState::Finished) => Some(Icon::Check),
+		Some(CaptionState::Failed) => Some(Icon::X),
+		_ => None,
+	}
+}
+
+/// Fills the title and draft without moving a ported status column.
+fn draw_caption(
+	ui: &mut stencil_ui::Document,
+	el: NodeId,
+	name: &str,
+	glyph: &str,
+	fallback: Option<Icon>,
+	draft: &str,
+) {
 	for i in (0..ui.children(el).len()).rev() {
 		let part = ui.children(el)[i];
 		if ui.has_class(part, "sf-caption-name") || ui.has_class(part, "sf-caption-draft") {
@@ -1725,11 +1769,33 @@ fn draw_caption(ui: &mut stencil_ui::Document, el: NodeId, name: &str, draft: &s
 	if !name.is_empty() {
 		let n = ui.create(Tag::Span);
 		ui.add_class(n, "sf-caption-name");
-		ui.append_text(n, name);
+		if !glyph.is_empty() || fallback.is_some() {
+			let icon = ui.create(Tag::Span);
+			ui.add_class(icon, "sf-caption-icon");
+			ui.set_attr(icon, "aria-hidden", "true");
+			if let Some(fallback) = fallback {
+				chips::append_icon(ui, icon, fallback);
+			} else {
+				ui.add_class(icon, "sf-caption-glyph");
+				let text = ui.create(Tag::Span);
+				ui.append_text(text, glyph);
+				ui.append(icon, text);
+			}
+			ui.append(n, icon);
+		}
+		let text = ui.create(Tag::Span);
+		ui.add_class(text, "sf-caption-title");
+		ui.append_text(text, name);
+		ui.append(n, text);
 		ui.append(el, n);
 	}
+	let title = if glyph.is_empty() {
+		Cow::Borrowed(name)
+	} else {
+		Cow::Owned(format!("{glyph} {name}"))
+	};
 	let title = if draft.is_empty() {
-		name.to_owned()
+		title
 	} else {
 		let d = ui.create(Tag::Span);
 		ui.add_class(d, "sf-caption-draft");
@@ -1739,12 +1805,12 @@ fn draw_caption(ui: &mut stencil_ui::Document, el: NodeId, name: &str, draft: &s
 		ui.append(d, t);
 		ui.append(el, d);
 		if name.is_empty() {
-			tr!("view_composer.draft_text", draft = draft)
+			Cow::Owned(tr!("view_composer.draft_text", draft = draft))
 		} else {
-			format!("{name}\nDraft: {draft}")
+			Cow::Owned(format!("{title}\nDraft: {draft}"))
 		}
 	};
-	ui.set_attr(el, "title", title);
+	ui.set_attr(el, "title", title.into_owned());
 }
 
 #[cfg(test)]

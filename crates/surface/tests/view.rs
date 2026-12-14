@@ -7473,7 +7473,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		window_focused:    true,
 		phone:             false,
 		compact:           false,
-		caption:           "",
+		caption:           Default::default(),
 		place:             Place::default(),
 		dir:               "",
 		tags:              Tags::default(),

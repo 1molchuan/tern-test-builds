@@ -61,7 +61,7 @@ impl Keyboard {
 			window_focused:    true,
 			phone:             false,
 			compact:           false,
-			caption:           "",
+			caption:           Default::default(),
 			place:             Place::default(),
 			dir:               "",
 			tags:              Tags::default(),
