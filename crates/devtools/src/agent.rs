@@ -222,6 +222,12 @@ impl Inspector {
 		rendering::frame(&mut self.agent.rendering, stats);
 	}
 
+	/// Whether the inspected window is waiting for a click to pick an element.
+	#[cfg(target_os = "macos")]
+	pub(crate) const fn picking(&self) -> bool {
+		self.core.picking
+	}
+
 	/// The selected element (`$0`), as of the last serve or pick.
 	pub const fn selected(&self) -> Option<NodeId> {
 		self.core.selected

@@ -67,6 +67,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Closing a Project Search block stops a search still running in it
+- Picking an element on macOS leaves DevTools focused instead of switching to the inspected window
 - The focus ring in Find in scrollback now follows the curve of the floating bar
 - The image annotator's Cancel and Done buttons line up with its tools, without the bent divider before Cancel
 - The caret in chat composers and form fields lines up with the text even when the terminal uses a different line height

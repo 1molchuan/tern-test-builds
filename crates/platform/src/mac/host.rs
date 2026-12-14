@@ -356,6 +356,12 @@ impl Host {
 		}
 	}
 
+	/// Lets clicks in the rendered view activate and raise the window (the
+	/// default). `false` still delivers mouse events without taking focus.
+	pub fn set_click_activates_window(&mut self, on: bool) {
+		self.view.set_click_activates_window(on);
+	}
+
 	/// Whether the user is live-resizing the window.
 	pub fn live_resizing(&self) -> bool {
 		self.view.live_resizing()

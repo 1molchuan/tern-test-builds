@@ -336,6 +336,8 @@ pub struct ViewIvars {
 	drag_source: Cell<Option<Source>>,
 	/// Three fingers on the trackpad, as the swipe tracker follows them.
 	fingers: Cell<Fingers>,
+	/// Whether a click in this view can activate and raise its window.
+	click_activates_window: Cell<bool>,
 	/// The `eventNumber` of the press AppKit asked `acceptsFirstMouse:`
 	/// about while the window was not key: the click that activates it.
 	first_mouse: Cell<Option<isize>>,
@@ -415,6 +417,7 @@ impl ViewIvars {
 			drop_target: DropTarget::new(),
 			drag_source: Cell::new(None),
 			fingers: Cell::new(Fingers::Idle),
+			click_activates_window: Cell::new(true),
 			first_mouse: Cell::new(None),
 		}
 	}
@@ -454,6 +457,11 @@ define_class!(
 				.first_mouse
 				.set(event.filter(|_| !key).map(NSEvent::eventNumber));
 			true
+		}
+
+		#[unsafe(method(shouldDelayWindowOrderingForEvent:))]
+		fn should_delay_window_ordering(&self, _event: &NSEvent) -> bool {
+			!self.ivars().click_activates_window.get()
 		}
 
 		#[unsafe(method(mouseDownCanMoveWindow))]
@@ -2431,6 +2439,11 @@ impl StencilView {
 		result
 	}
 
+	/// Sets whether clicks in this view can activate and raise the window.
+	pub(crate) fn set_click_activates_window(&self, on: bool) {
+		self.ivars().click_activates_window.set(on);
+	}
+
 	/// [`dispatch`](Self::dispatch) while `ns_event` is the current event.
 	fn dispatch_ns(&self, ns_event: &NSEvent, event: Event) -> bool {
 		self.with_event(ns_event, || self.dispatch(event))
@@ -2525,8 +2538,14 @@ impl StencilView {
 		let mut pointer = input::pointer(event);
 		let mods = modifiers(event.modifierFlags());
 		let translated = if down {
+			let activate = self.ivars().click_activates_window.get();
+			if !activate {
+				// Delaying alone lets AppKit order the window on mouse-up.
+				NSApplication::sharedApplication(self.mtm()).preventWindowOrdering();
+			}
 			self.pointer_dragging(event);
-			pointer.activating = self.ivars().first_mouse.take() == Some(event.eventNumber());
+			pointer.activating =
+				self.ivars().first_mouse.take() == Some(event.eventNumber()) && activate;
 			let clicks = event.clickCount().max(0) as u32;
 			Event::PointerDown { pos, button, clicks, pointer, mods }
 		} else {

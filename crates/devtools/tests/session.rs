@@ -162,6 +162,21 @@ fn a_click_while_picking_selects_the_element_instead_of_reaching_the_app() {
 }
 
 #[test]
+fn escape_in_devtools_cancels_the_pick_and_restores_app_clicks() {
+	let out = tempfile::tempdir().expect("a temp dir");
+	let mut session = lab(out.path());
+
+	run(&mut session, "devtools");
+	run(&mut session, "target devtools");
+	run(&mut session, PICK);
+	run(&mut session, "wait 50");
+	run(&mut session, "key Escape");
+	run(&mut session, "target main");
+	run(&mut session, "click .go");
+	assert_eq!(session.app().clicks.get(), 1, "the canceled picker left the click to the app");
+}
+
+#[test]
 fn an_apps_own_devtools_binding_opens_and_closes_them() {
 	let out = tempfile::tempdir().expect("a temp dir");
 	let mut session = lab(out.path());

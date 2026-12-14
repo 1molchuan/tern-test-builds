@@ -32,6 +32,8 @@ use stencil_i18n::tr;
 use stencil_platform::{Event, Host, Key, Size, WindowOptions};
 use stencil_thread::Wake;
 use stencil_ui::{Document, InputEvent, Preferences};
+#[cfg(target_os = "macos")]
+use stencil_window::Synced;
 use stencil_window::{
 	Doc, Driver, Extension, Extensions, FrameTiming, Opening,
 	grammar::{CommandSet, Form, Token},
@@ -264,6 +266,15 @@ impl<D: Doc> Extension<D> for Devtools {
 			driver.request_frame_after(ms);
 		}
 		metered || driver.document().generation() != generation
+	}
+
+	#[cfg(target_os = "macos")]
+	fn synced(&mut self, cx: &mut Synced<'_>) -> bool {
+		if let Some(host) = cx.host.as_deref_mut() {
+			let picking = self.inspector.as_ref().is_some_and(Inspector::picking);
+			host.set_click_activates_window(!picking);
+		}
+		false
 	}
 
 	fn intercept(&mut self, driver: &mut dyn Driver, event: &InputEvent) -> bool {

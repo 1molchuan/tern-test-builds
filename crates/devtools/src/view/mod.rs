@@ -835,6 +835,10 @@ impl FrontState {
 				self.step_tab(ui, Tab::ALL.len() - 1);
 				true
 			},
+			Key::Escape if self.model().picking => {
+				self.send(Request::Pick(false));
+				true
+			},
 			Key::Escape if !typing => {
 				let drawer = self.view().drawer;
 				let last = self.shell.last;
