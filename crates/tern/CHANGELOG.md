@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.55
+
 ### Breaking Changes
 
 - Plugin CSS: `--pop-bg`, `--pop-glass`, `--modal-bg`, `--modal-rim`, `--glass-tone`, `--glass-veil` and `analytic-lens()` are gone; use `--pop-fill` with `--pop-filter`, or `glass()`
