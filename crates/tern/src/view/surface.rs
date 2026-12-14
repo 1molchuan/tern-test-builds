@@ -84,7 +84,7 @@ use stencil_surface::{
 	Chat, ChatWidth, Env, Hosts, Intro, Output, Ran, RunId, Shell, View,
 	find::{Hit, Query},
 };
-use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal, surface::part};
+use stencil_term::{RevealAt, SurfaceId, SurfaceMode, SurfaceState, Terminal, surface::part};
 use stencil_termview::{Align, Cover, Fit, Grid, GridHandle, Target};
 use stencil_ui::{Document, EventKind, Key, KeyPress, Modifiers, NodeId, ui};
 use stencil_window::grammar::{Arg, Grammar};
@@ -981,7 +981,14 @@ impl Views {
 			}
 		}
 		let inline = tail.and_then(|key| surfaces.get(key));
-		let dock = inline.map(|s| (s.key(), s.doc().epoch(), ui.structure_generation()));
+		let live_id = surfaces.live_id();
+		let live_inline = inline.filter(|s| {
+			Some(s.key()) == live_id
+				&& s.mode() == SurfaceMode::Inline
+				&& s.state() == SurfaceState::Live
+		});
+		let dock = inline
+			.map(|s| (s.key(), s.doc().epoch(), ui.structure_generation(), live_inline.is_some()));
 		ui.memo::<Grid, _>(grid.dock(), dock, |ui, _| {
 			let live = inline.and_then(|s| {
 				let at = self
@@ -994,6 +1001,7 @@ impl Views {
 			grid.set_floor(floor);
 			grid.set_bare(live.and_then(|(view, _)| view.bare(ui, floor?)));
 			grid.set_slot(live.and_then(|(view, _)| view.slot(ui)));
+			grid.suppress_scrollbar(live_inline.is_some_and(View::empty_chat));
 		});
 		let work = inline.and_then(|s| {
 			let doc = s.doc();
@@ -1004,11 +1012,10 @@ impl Views {
 		});
 		// The IME composition in the grid's field draws in the live view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
-		let live = surfaces.live_id();
 		let preedit = grid.composition(ui).cloned();
 		for m in &mut self.mounted {
 			m.view
-				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == live));
+				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == live_id));
 		}
 		// Another chat shows in the pane (a subagent's in place of the
 		// session's, or the session's back): it opens at its end.

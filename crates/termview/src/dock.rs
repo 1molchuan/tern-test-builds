@@ -160,22 +160,26 @@ impl Grid {
 		let py = self.options.padding.y;
 		let pane = ui.box_size(self.root).h;
 		let cut = self.cut(ui);
-		// Both as they would lie without the lift, in the pane's px.
-		let mid = ui.offset_in(slot, self.root)[1] + ui.box_size(slot).h / 2.0 - lifted;
-		let end = ui.offset_in(block.el, self.root)[1] + ui.box_size(block.el).h - lifted;
-		// What shows of the pane follows the content ([`Grid::set_shown`]):
-		// there is no middle to lift the slot to.
+		let top = py + block.shown?.0;
+		let height = ui.box_size(block.el).h - lifted;
+		let mid = ui.offset_in(slot, block.el)[1] + ui.box_size(slot).h / 2.0 - lifted;
+		// Compute lift in content coordinates. Fitting against the scrolled
+		// block would turn every pixel of overflow into room for more lift.
+		let start = top + px(self.view.scroll);
 		let lift = if self.dock.shown.is_some() {
+			// The pane follows the content, so there is no middle to lift to.
 			0.0
 		} else {
-			(pane / 2.0 - mid).min(pane - py - end).max(0.0).round()
+			(pane / 2.0 - start - mid)
+				.round()
+				.max(0.0)
+				.min((pane - cut - py - start - height).max(0.0))
 		};
-		let top = mid + lift - dock / 2.0;
-		let bottom = (pane - top - dock)
+		let bottom = (pane - (top + mid + lift) - dock / 2.0)
 			.min(pane - py - dock)
 			.max(py + cut)
 			.round();
-		let cramped = ui.box_size(block.el).h - lifted > pane - cut - 2.0 * py + 0.5;
+		let cramped = height > pane - cut - 2.0 * py + 0.5;
 		Some(Seat { block: block.el, lift, dock, bottom, cramped })
 	}
 

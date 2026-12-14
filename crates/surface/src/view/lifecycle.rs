@@ -358,7 +358,7 @@ impl View {
 			&& !env.phone
 			&& !env.surfaces.covers(surface)
 			&& env.surfaces.live_id() == Some(surface.key())
-			&& opening(surface.doc()).is_some();
+			&& opening(surface.doc()).is_some_and(|opening| opening.welcome.is_some());
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);

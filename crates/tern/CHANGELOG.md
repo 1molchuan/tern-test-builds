@@ -82,6 +82,7 @@ versions (`src/changelog.rs`).
 - In omp chats, a long conversation no longer crashes its pane with “virtual row budget exceeded”
 - In omp chats, typing `?` to ask a side question puts the caret after the `?` badge instead of under it
 - In omp chats, messages after a long stretch of folded work no longer go missing while you scroll
+- Empty agent chats no longer show an outer scrollbar or jump around as you type
 - Clicking a notification banner (such as an agent's Finished) takes it away at once instead of leaving it up
 
 ### Removed

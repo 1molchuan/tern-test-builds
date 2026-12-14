@@ -93,12 +93,16 @@ pub(super) fn find<'d>(
 	doc.children(root).find_map(|child| find(doc, child, want))
 }
 
-/// The chat's welcome card while `doc`'s transcript has nothing said yet:
-/// `main` holds the card (a `card` whose chat part is `welcome`) and
-/// otherwise only what a chat shows before the first prompt (spacers,
-/// toasts, role-less text, notices). Stops at the first child that is none
-/// of these, so a long transcript costs its first few children.
-pub(super) fn opening(doc: &Document) -> Option<&Node> {
+/// A transcript before its first turn, with or without a welcome card.
+pub(super) struct Opening<'a> {
+	/// The welcome card that seats a floating composer, when present.
+	pub(super) welcome: Option<&'a Node>,
+}
+
+/// Finds the opening if `main` holds only a welcome card and startup
+/// chrome (spacers, toasts, role-less text, notices). Stops at the first
+/// transcript item, so a long chat costs its first few children.
+pub(super) fn opening(doc: &Document) -> Option<Opening<'_>> {
 	let mut welcome = None;
 	for node in doc.children(doc.get("main")?) {
 		match (node.kind(), part::chat(node)) {
@@ -109,7 +113,7 @@ pub(super) fn opening(doc: &Document) -> Option<&Node> {
 			_ => return None,
 		}
 	}
-	welcome
+	Some(Opening { welcome })
 }
 
 /// The dock's composer column (omp's `omp.editor*`) node in `doc`, if omp
@@ -822,7 +826,7 @@ pub(super) fn sync_slot(cx: &mut Cx<'_>) -> bool {
 		.st
 		.composer
 		.fresh
-		.then(|| opening(cx.doc()))
+		.then(|| opening(cx.doc()).and_then(|opening| opening.welcome))
 		.flatten()
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el);
@@ -861,6 +865,7 @@ pub(super) fn fit_slot(cx: &mut Cx<'_>) {
 		return;
 	};
 	let logo = opening(cx.doc())
+		.and_then(|opening| opening.welcome)
 		.and_then(|card| find(cx.doc(), card, |n| n.kind() == Kind::Image))
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el);

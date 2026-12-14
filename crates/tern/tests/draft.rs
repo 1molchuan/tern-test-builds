@@ -104,6 +104,66 @@ fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
 	assert!(focused.contains("tv-input"), "the composer's grid has the keys: {focused}");
 }
 
+#[test]
+fn an_empty_chat_keeps_startup_notices_in_place_as_the_draft_grows() {
+	let dir = tempfile::tempdir().expect("scratch directory");
+	let recording =
+		fs::read_to_string(checkout::crate_dir().join("goldens/fixtures/omp-fresh.jsonl"))
+			.expect("fresh chat recording");
+	let (opening, conversation) = recording.trim_end().rsplit_once('\n').expect("first turn");
+	let mut conversation: Value = serde_json::from_str(conversation).expect("first turn frame");
+	conversation["body"]["s"] = json!(4);
+	let draft = "draft\nsecond line\nthird line\nfourth line\nfifth line";
+	let edit = json!({
+		"dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 3, "ops": [
+			["set", "k.line/input", {"text": draft, "cursor": draft.len()}]
+		]}
+	});
+	let path = dir.path().join("fresh.jsonl");
+	fs::write(&path, format!("{opening}\n{edit}\n{conversation}\n")).expect("write fixture");
+
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 826.0, height: 650.0, scale: 1.0 };
+	session
+		.open("fresh-chat-draft", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	let play = |range| format!("surface-play {:?} {range}", path.display().to_string());
+	let start = play("until 2");
+	for line in ["ready", &start, "wait 1200", "size 826 454", "wait 200"] {
+		run(&mut session, line);
+	}
+	let geometry = |session: &mut Session<Tern>| {
+		let ui = &session.app().ui;
+		let rect = |sel| {
+			let el = ui.query_all(sel).unwrap()[0];
+			ui.rect_now(el).raw()
+		};
+		assert!(ui.query_all(".tv-bar.has").unwrap().is_empty(), "no rail before the first turn");
+		let notice = rect("[data-role='omp.notice.info']");
+		let pane = rect(".tv");
+		assert!(notice.y >= pane.y && notice.bottom() <= pane.bottom(), "{notice:?}");
+		let dock = rect(".tv-dock.seated");
+		let slot = rect(".sf-slot.open");
+		assert!((dock.center().y - slot.center().y).abs() <= 1.0, "{dock:?} vs {slot:?}");
+		(notice.y, rect(".sf-editor").h)
+	};
+	let (before, short) = geometry(&mut session);
+	let grow = play("from 2 until 3");
+	for line in ["click .sf-editor", "type draft", &grow, "wait 200"] {
+		run(&mut session, line);
+	}
+	let (after, tall) = geometry(&mut session);
+	assert!(tall > short, "the typed draft grew: {short} to {tall}");
+	assert!((before - after).abs() <= 1.0, "the notice jumped: {before} to {after}");
+
+	let respond = play("from 3 until 4");
+	for line in [&respond, "size 826 320", "wait 900"] {
+		run(&mut session, line);
+	}
+	let ui = &session.app().ui;
+	assert!(!ui.query_all(".tv-bar.has").unwrap().is_empty(), "the transcript overflows");
+}
+
 /// The attachments fixture: omp's composer holding a picture (`IMG #1`)
 /// and 124 lines of pasted text (`TXT #2`, sent whole), its caret at the
 /// end; its second frame is omp taking a pasted picture (`IMG #3`).

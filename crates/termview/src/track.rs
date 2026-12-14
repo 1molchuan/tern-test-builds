@@ -78,6 +78,12 @@ impl Grid {
 		overview::set_marks(ui, self.track.bar, marks);
 	}
 
+	/// Hides the scroll rail on the next draw while the host shows an empty
+	/// chat. Startup notices can still scroll by wheel, touch or keys.
+	pub const fn suppress_scrollbar(&mut self, suppressed: bool) {
+		self.track.suppressed = suppressed;
+	}
+
 	/// Gives the scrollbar's rail the view and the ticks for the content (in
 	/// content px: the viewport's height, the content's and the scroll
 	/// position) and reveals the bar when a plain grid's view scrolled (not
@@ -101,14 +107,15 @@ impl Grid {
 		}
 		self.view.scrolled = Some(now);
 		let total = self.view.layout.total();
-		let shown = total > self.view.view_h && !screen.alt_screen();
+		let scrollable = total > self.view.view_h && !screen.alt_screen();
+		let shown = scrollable && !self.track.suppressed;
 		ui.toggle_class(self.track.bar, "has", shown);
 		// The grid scrolls by itself: its root (`.tv`) reports the view to
 		// scroll timelines as a scroll container's offset would (a phone top
 		// bar's edge fades in as output scrolls under it). Nothing to scroll
 		// back to (the alternate screen, content shorter than the view): the
 		// timeline is inactive.
-		let max = if shown {
+		let max = if scrollable {
 			(total - self.view.view_h).max(0.0) as f32
 		} else {
 			0.0
@@ -140,9 +147,12 @@ impl Grid {
 		overview::set_view(ui, self.track.bar, self.view.view_h, total, self.view.scroll);
 	}
 
-	/// Shows the scrollbar for a moment (it fades [`BAR_HOLD_MS`] after the
-	/// last call).
+	/// Shows the scrollbar unless suppressed (it fades [`BAR_HOLD_MS`] after
+	/// the last call).
 	pub(super) fn show_bar(&mut self, ui: &mut Document) {
+		if self.track.suppressed {
+			return;
+		}
 		self.track.bar_until = ui.now + BAR_HOLD_MS;
 		ui.add_class(self.track.bar, "on");
 	}

@@ -1253,16 +1253,18 @@ struct Dock {
 struct Track {
 	/// `.tv-bar`, the overlay scrollbar: a kit rail ([`overview`]) painting
 	/// the thumb and the marks' ticks.
-	bar:       NodeId,
+	bar:        NodeId,
 	/// Document time the scrollbar fades at (0: hidden).
-	bar_until: f64,
+	bar_until:  f64,
+	/// The host is showing startup chrome instead of a transcript.
+	suppressed: bool,
 	/// The turn rail's scrubber in the track ([`rail`]).
-	grip:      rail::Grip,
+	grip:       rail::Grip,
 	/// A finger on the turn rail ([`rail`]).
-	finger:    Option<rail::Finger>,
+	finger:     Option<rail::Finger>,
 	/// The ticks on the track, one per mark shown, in content order: the
 	/// rail's marks, in its order ([`Hit::Mark`]).
-	tick_at:   Vec<Tick>,
+	tick_at:    Vec<Tick>,
 }
 
 /// The back-to-live pill: how far back the view is and the live turn.

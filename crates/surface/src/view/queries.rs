@@ -140,6 +140,11 @@ impl View {
 			.find(|&a| ui.parent(a) == Some(dock))
 	}
 
+	/// Whether an agent session's transcript still shows only startup chrome.
+	pub fn empty_chat(surface: &Surface) -> bool {
+		surface.chat() && opening(surface.doc()).is_some()
+	}
+
 	/// The composer's place in an empty chat: `div.sf-slot` closing omp's
 	/// welcome card while the transcript shows only its opening, in a chat
 	/// style whose composer floats ([`sync_slot`]). The host seats its dock
