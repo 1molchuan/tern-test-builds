@@ -5,7 +5,10 @@ use std::sync::Arc;
 use serde::{
 	Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::SerializeSeq as _,
 };
-use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	data_url::DataUrl,
+};
 use stencil_math::DVec2;
 
 use super::{
@@ -526,6 +529,22 @@ impl Asset {
 			height: info.height,
 			bytes:  Arc::from(bytes),
 		})
+	}
+
+	/// The image a base64 `data:` URL carries; `None` when it is no such URL
+	/// or its bytes are no image [`Asset::image`] reads.
+	#[must_use]
+	pub fn from_data_url(url: &str) -> Option<Self> {
+		let data = DataUrl::parse(url)?;
+		if !data.is_base64() {
+			return None;
+		}
+		let asset = Self::image(data.decode().ok()?.into_owned())?;
+		let declared = data.media_type();
+		if !stencil_filetype::mime::is(declared, &asset.mime) {
+			tracing::debug!(declared, mime = asset.mime, "image data URL declares another type");
+		}
+		Some(asset)
 	}
 }
 

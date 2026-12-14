@@ -5,11 +5,13 @@
 //!    where pasteboards hold no custom types: the web),
 //! 2. a Freeform copy (only when it carries Freeform's own types: every app's
 //!    image copy has the PNG/TIFF renders the importer also reads),
-//! 3. image files (a Finder copy also carries the file's icon as a picture,
+//! 3. a tldraw copy (its markup in the HTML, or in the text where the browser
+//!    lacked the async Clipboard API),
+//! 4. image files (a Finder copy also carries the file's icon as a picture,
 //!    which must not win),
-//! 4. an image flavor as encoded (keeping its density and compression), else
+//! 5. an image flavor as encoded (keeping its density and compression), else
 //!    the host's decoded bitmap,
-//! 5. text: SVG markup as a picture, anything else (HTML without plain text
+//! 6. text: SVG markup as a picture, anything else (HTML without plain text
 //!    stripped to it) as a text box.
 
 use std::path::PathBuf;
@@ -21,6 +23,7 @@ use crate::{
 	editor::{CLIP_TYPE, Clip, Decoded, Paste, Picture, SvgPicture},
 	freeform,
 	model::Ids,
+	tldraw,
 };
 
 /// What a paste or a drop brings ([`read`], [`dropped`]).
@@ -60,6 +63,13 @@ pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Incoming> {
 	let standard = board.data();
 	if let Some(bytes) = standard.html.as_deref().and_then(Clip::from_html) {
 		return Some(Incoming::Paste(Paste::Clip(bytes)));
+	}
+	if let Some(import) = [&standard.html, &standard.text]
+		.into_iter()
+		.flatten()
+		.find_map(|markup| tldraw::import(markup, &mut Ids::new(1)))
+	{
+		return Some(Incoming::Paste(Paste::Shapes(import)));
 	}
 	let pictures = files(&standard.files, fonts);
 	if !pictures.is_empty() {

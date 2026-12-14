@@ -55,10 +55,13 @@ use stencil_color::{ColorSpace as _, DisplayP3, Rgba8, Srgb};
 use stencil_image::Format;
 use stencil_math::{BVec2, DVec2};
 
-use crate::model::{
-	Align, Arrow, Asset, AssetId, Color, Crop, Easing, Form, Geo, Head, Heads, Id, Ids, Image, Ink,
-	InkPoint, Kind, Label, Line, Pen, Polygon, Pressure, Route, Shape, Stroke, Terminal, Text,
-	TextStyle, VAlign, ZIndex,
+use crate::{
+	editor::Import,
+	model::{
+		Align, Arrow, Asset, AssetId, Color, Crop, Easing, Form, Geo, Head, Heads, Id, Ids, Image,
+		Ink, InkPoint, Kind, Label, Line, Pen, Polygon, Pressure, Route, Shape, Stroke, Terminal,
+		Text, TextStyle, VAlign, ZIndex,
+	},
 };
 
 /// The pasteboard types an import reads, besides the dynamic
@@ -117,19 +120,9 @@ pub fn native(uti: &str) -> bool {
 		)
 }
 
-/// What a Freeform paste adds to a document.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Import {
-	/// The shapes, parents before their children. Top-level shapes have no
-	/// parent and keys ordered back to front; their page bounds start at
-	/// `(0, 0)`.
-	pub shapes: Vec<Shape>,
-	/// The image assets the shapes show, one per distinct [`AssetId`].
-	pub assets: Vec<Asset>,
-}
-
 /// Decodes pasteboard `flavors` (exact type, bytes) and maps them to shapes
-/// minted from `ids`; `None` when nothing usable decoded.
+/// minted from `ids`, the top-level ones' page bounds starting at `(0, 0)`;
+/// `None` when nothing usable decoded.
 pub fn import(flavors: Vec<(String, Vec<u8>)>, ids: &mut Ids) -> Option<Import> {
 	let flavors = flavors
 		.into_iter()

@@ -51,12 +51,11 @@ pub use self::{
 use crate::{
 	camera::{Camera, Frame, Scrolling},
 	doc::{Doc, History},
-	freeform::Import,
 	geom::DRect,
 	ink::Brush,
 	model::{
-		Align, Change, Color, Dash, FillStyle, Form, Head, Heads, Id, Kind, Look, Op, Paper, Route,
-		Snapshot, Swatch, TextStyle, VAlign,
+		Align, Asset, Change, Color, Dash, FillStyle, Form, Head, Heads, Id, Kind, Look, Op, Paper,
+		Route, Shape, Snapshot, Swatch, TextStyle, VAlign,
 	},
 	overlay::{self, Overlay},
 };
@@ -518,12 +517,25 @@ pub enum Command {
 pub enum Paste {
 	/// The canvas's own clip ([`CLIP_TYPE`] bytes).
 	Clip(Vec<u8>),
-	/// Shapes decoded elsewhere (Apple Freeform).
+	/// Shapes decoded from another app's copy.
 	Shapes(Import),
 	/// Plain text: a text box.
 	Text(String),
 	/// Pictures, laid out together ([`Decoded::read`] reads image files).
 	Pictures(Vec<Picture>),
+}
+
+/// Shapes decoded from another app's copy ([`crate::freeform`],
+/// [`crate::tldraw`]): what [`Paste::Shapes`] lands, centered where the
+/// paste goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+	/// The shapes, parents before their children. Top-level shapes have no
+	/// parent and keys ordered back to front.
+	pub shapes: Vec<Shape>,
+	/// The image assets the shapes show, one per distinct
+	/// [`AssetId`](crate::model::AssetId).
+	pub assets: Vec<Asset>,
 }
 
 /// What [`Editor::copy`] gives the host for the pasteboard.

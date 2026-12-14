@@ -20,7 +20,6 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::{Map, Value};
 use stencil_color::Rgba8;
-use stencil_encoding::data_url::DataUrl;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::DVec2;
 
@@ -411,7 +410,7 @@ impl<'a> Import<'a> {
 				let w = num(p, "w").unwrap_or(200.0 * scale);
 				let h = num(p, "h").unwrap_or(200.0 * scale + grow);
 				let color = text(p, &["color"])
-					.and_then(tldraw_color)
+					.and_then(crate::tldraw::color)
 					.or_else(|| color(p, "color"))
 					.unwrap_or(Color::Swatch(Swatch::YELLOW));
 				Kind::Geo(Geo {
@@ -656,7 +655,7 @@ impl<'a> Import<'a> {
 			Some(Value::String(url)) => url.as_str(),
 			_ => src,
 		};
-		let decoded = decode_data_url(url);
+		let decoded = Asset::from_data_url(url);
 		if decoded.is_none() {
 			tracing::warn!(src = %src.chars().take(64).collect::<String>(), "skipping an image whose pixels are missing");
 		}
@@ -668,20 +667,6 @@ impl<'a> Import<'a> {
 		self.sources.insert(src, id);
 		id
 	}
-}
-
-/// The bytes of a base64 `data:` URL as an asset.
-fn decode_data_url(url: &str) -> Option<Asset> {
-	let data = DataUrl::parse(url)?;
-	if !data.is_base64() {
-		return None;
-	}
-	let asset = Asset::image(data.decode().ok()?.into_owned())?;
-	let declared = data.media_type();
-	if !stencil_filetype::mime::is(declared, &asset.mime) {
-		tracing::debug!(declared, mime = asset.mime, "image data URL declares another type");
-	}
-	Some(asset)
 }
 
 /// Assigns keys to shapes whose old index was missing or malformed (after
@@ -805,35 +790,21 @@ fn stroke(props: &Map<String, Value>, color_key: &str) -> Stroke {
 	}
 }
 
-/// A shape's `fill`: an old color token (painted solid), or one of
-/// tldraw's fill styles in the shape's `color`: `semi` the paper, `solid`
-/// and `fill` solid (`solid` is tldraw's light tint, so black's is the pale
-/// slot, not a black slab), `pattern` and `lined-fill` hatched; `none` and
-/// `transparent` leave it hollow.
+/// A shape's `fill`: one of tldraw's fill styles in the shape's `color`
+/// ([`crate::tldraw::fill`]), else an old color token (painted solid);
+/// `none` and `transparent` leave it hollow.
 fn fill(props: &Map<String, Value>) -> (Option<Color>, FillStyle) {
-	let style = match text(props, &["fill"]) {
-		Some("semi") => FillStyle::Semi,
-		Some("solid" | "fill") => FillStyle::Solid,
-		Some("pattern" | "lined-fill") => FillStyle::Pattern,
-		_ => {
-			let color = match token(props, "fill") {
-				Some(Token::Color(c)) => Some(c),
-				Some(Token::Clear) | None => None,
-			};
-			return (color, FillStyle::Solid);
-		},
-	};
 	let color = color(props, "color").unwrap_or_default();
-	let ink = Color::Swatch(Swatch::INK);
-	let tint = text(props, &["fill"]) == Some("solid") && color == ink;
-	(
-		Some(if tint {
-			Color::Swatch(Swatch::PALE)
-		} else {
-			color
-		}),
-		style,
-	)
+	if let Some((color, style)) =
+		text(props, &["fill"]).and_then(|name| crate::tldraw::fill(name, color))
+	{
+		return (Some(color), style);
+	}
+	let color = match token(props, "fill") {
+		Some(Token::Color(c)) => Some(c),
+		Some(Token::Clear) | None => None,
+	};
+	(color, FillStyle::Solid)
 }
 
 fn color(props: &Map<String, Value>, key: &str) -> Option<Color> {
@@ -865,26 +836,6 @@ fn align(name: Option<&str>, default: Align) -> Align {
 		Some("right" | "end") => Align::End,
 		_ => default,
 	}
-}
-
-/// One of tldraw's named colors as the palette slot nearest it.
-fn tldraw_color(name: &str) -> Option<Color> {
-	let slot = match name {
-		"black" => Swatch::INK,
-		"grey" => Swatch::MUTED,
-		"light-violet" | "violet" => Swatch::VIOLET,
-		"blue" => Swatch::BLUE,
-		"light-blue" => Swatch::SKY,
-		"yellow" => Swatch::YELLOW,
-		"orange" => Swatch::ORANGE,
-		"green" => Swatch::GREEN,
-		"light-green" => Swatch::EMERALD,
-		"light-red" => Swatch::PINK,
-		"red" => Swatch::RED,
-		"white" => Swatch::PAPER,
-		_ => return None,
-	};
-	Some(Color::Swatch(slot))
 }
 
 fn valign(name: Option<&str>, default: VAlign) -> VAlign {

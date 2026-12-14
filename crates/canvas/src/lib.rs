@@ -20,7 +20,8 @@
 //!   document: where the view looks and the transient chrome over it.
 //! - [`render`], [`text`] and [`theme`]: the document, camera and overlay as
 //!   `gfx` commands, the world in cached tile layers.
-//! - [`freeform`]: Apple Freeform pasteboard data as shapes.
+//! - [`freeform`] and [`tldraw`]: Apple Freeform pasteboard data and tldraw
+//!   clipboard content as shapes.
 //! - [`view`]: the `stencil-ui` widget: input, in-place text, chrome.
 
 mod i18n;
@@ -40,4 +41,5 @@ pub mod render;
 mod testing;
 pub mod text;
 pub mod theme;
+pub mod tldraw;
 pub mod view;

@@ -350,6 +350,42 @@ fn copy_and_cut_keys_hand_the_clip_to_the_host() {
 }
 
 #[test]
+fn tldraw_paste_inserts_editable_text_and_undo_restores_the_canvas() {
+	let markup = r#"<div><div data-tldraw="">
+		{"type":"application/tldraw","version":2,"data":{"shapes":[
+			{"id":"shape:t","type":"text","x":4000,"y":100,"props":{"text":"A </div> label","w":200,"autoSize":false}}
+		]}}
+	</div></div>"#;
+	let boards = [
+		stencil_ui::ClipboardData {
+			html: Some(markup.into()),
+			text: Some("plain fallback".into()),
+			..Default::default()
+		},
+		stencil_ui::ClipboardData { text: Some(markup.into()), ..Default::default() },
+	];
+	let mut app = App::new(Snapshot::default(), Options::default());
+	let view = app.view().clone();
+	for board in boards {
+		assert!(view.paste_board(&mut app.ui, &board, None, false));
+		let editor = view.editor();
+		let [id] = editor.doc().paint_order() else {
+			panic!("one imported text box");
+		};
+		let shape = editor.doc().shape(*id).expect("imported shape");
+		let Kind::Text(text) = &shape.kind else {
+			panic!("not a native text box");
+		};
+		assert_eq!(text.text, "A </div> label");
+		assert_eq!(text.w, 200.0);
+		assert!(text.h > 0.0);
+		drop(editor);
+		assert!(view.run(&mut app.ui, Command::Undo));
+		assert_eq!(app.shapes(), 0);
+	}
+}
+
+#[test]
 fn copy_and_export_as_hand_the_host_the_selection_or_the_whole_canvas() {
 	let mut empty = App::new(Snapshot::default(), Options::default());
 	let empty_view = empty.view().clone();

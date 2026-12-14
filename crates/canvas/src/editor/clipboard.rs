@@ -1,7 +1,7 @@
 //! Copying shapes out ([`CLIP_TYPE`](super::CLIP_TYPE) JSON plus plain
-//! text) and putting shapes in: pasted clips, Freeform imports, text,
-//! pictures and duplicates. Every insertion remints ids, remaps parents and
-//! the bindings internal to it (others are dropped), lands above
+//! text) and putting shapes in: pasted clips, Freeform and tldraw imports,
+//! text, pictures and duplicates. Every insertion remints ids, remaps parents
+//! and the bindings internal to it (others are dropped), lands above
 //! everything at the current group level, unlocked, is one undo step and
 //! selects what landed.
 //!
@@ -579,8 +579,8 @@ fn paste_clip(core: &mut Core, bytes: &[u8], spot: Spot) -> bool {
 	!insert(core, &data.shapes, &data.assets, offset).is_empty()
 }
 
-/// Pastes shapes decoded elsewhere (their top-left at the origin)
-/// centered at page point `at`, autosized text boxes fitted to their text.
+/// Centers imported shapes at `at`, fitting text boxes that autosize or
+/// that the source left without a height.
 fn paste_shapes(
 	core: &mut Core,
 	mut shapes: Vec<Shape>,
@@ -593,7 +593,7 @@ fn paste_shapes(
 	}
 	let look = core.doc.meta().look;
 	for shape in &mut shapes {
-		if matches!(&shape.kind, Kind::Text(t) if t.autosize) {
+		if matches!(&shape.kind, Kind::Text(t) if t.autosize || t.h == 0.0) {
 			super::edit::fit(shape, look, measure);
 		}
 	}
@@ -797,13 +797,29 @@ mod tests {
 		let style = TextStyle::default();
 		let text = Text { text: "hello".into(), w: 0.0, h: 0.0, style, autosize: true };
 		let shapes = vec![Shape::new(Id(1), ZIndex::first(), Kind::Text(text))];
-		let import = crate::freeform::Import { shapes, assets: Vec::new() };
+		let import = super::super::Import { shapes, assets: Vec::new() };
 		assert!(ed.paste(Paste::Shapes(import), None, &mut Mono));
 		let Kind::Text(t) = &only(&ed).kind else {
 			panic!("expected text")
 		};
 		let em = f64::from(style.size);
 		assert_eq!((t.w, t.h), (5.0 * em * 0.6, em * 1.2));
+	}
+
+	#[test]
+	fn imported_fixed_width_text_takes_the_height_it_wraps_to() {
+		let mut ed = editor(Vec::new());
+		let style = TextStyle::default();
+		let text = Text { text: "hello".into(), w: 18.0, h: 0.0, style, autosize: false };
+		let shapes = vec![Shape::new(Id(1), ZIndex::first(), Kind::Text(text))];
+		let import = super::super::Import { shapes, assets: Vec::new() };
+		assert!(ed.paste(Paste::Shapes(import), None, &mut Mono));
+		let Kind::Text(t) = &only(&ed).kind else {
+			panic!("expected text")
+		};
+		// Five letters 0.6 em wide wrap into three 1-em rows.
+		let em = f64::from(style.size);
+		assert_eq!((t.w, t.h), (18.0, 3.0 * em * 1.2));
 	}
 
 	#[test]

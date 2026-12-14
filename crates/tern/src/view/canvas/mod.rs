@@ -24,9 +24,9 @@
 //! text editor; Space, Esc, ⏎, ⌫ and the arrows reach the canvas itself.
 //! ⌘C/⌘X put the selection on the pasteboard as the canvas's own flavor,
 //! its text and a PNG (on the web the flavor rides in the HTML); ⌘V (and
-//! Edit › Paste) takes the canvas's own shapes, Apple Freeform's, image
-//! files, an image or text, ⇧⌘V the canvas's own shapes exactly where they
-//! were copied. A secondary press opens the object menu; the pane menu
+//! Edit › Paste) takes the canvas's own shapes, Apple Freeform's, tldraw's,
+//! image files, an image or text, ⇧⌘V the canvas's own shapes exactly where
+//! they were copied. A secondary press opens the object menu; the pane menu
 //! exports PNG, SVG or a portable canvas file. Closing a canvas keeps it
 //! while its Undo toast is up (⌘Z reopens it, as a closed note), then
 //! deletes it; an empty one goes at once.
@@ -1287,7 +1287,8 @@ pub const fn ask_paste(app: &mut Tern, id: u64, in_place: bool) {
 ///
 /// In the order [`stencil_canvas::view::read`] gives every host: the canvas's
 /// own shapes (its copies carry a picture too, which must not win), Apple
-/// Freeform's, image files, an image, else text. Whether anything landed.
+/// Freeform's, tldraw's, image files, an image, else text. Whether anything
+/// landed.
 pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
 	let Some((id, at, in_place)) = app
 		.canvases
