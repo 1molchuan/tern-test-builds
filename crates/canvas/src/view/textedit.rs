@@ -23,6 +23,22 @@ use crate::{
 	theme::Theme,
 };
 
+/// Measures text as the edit shows it: the empty line the caret sits on
+/// after a trailing newline counts (the committed layout leaves it out).
+struct EditMeasure<'a>(&'a mut FontSystem);
+
+impl Measure for EditMeasure<'_> {
+	fn measure(&mut self, text: &str, style: &TextStyle, look: Look, width: Option<f64>) -> DVec2 {
+		let layout = text::layout(self.0, text, style, look, width);
+		let extra = if text.ends_with('\n') {
+			layout.line_height
+		} else {
+			0.0
+		};
+		DVec2::new(layout.width, layout.height + extra)
+	}
+}
+
 /// Wires the textarea's handlers.
 pub(super) fn wire(doc: &mut Document, area: NodeId, cv_root: NodeId) {
 	doc.on_event(area, EventKind::Input, move |doc, _| {
@@ -115,7 +131,7 @@ pub(super) fn retype(doc: &mut Document, inner: &Inner) {
 	let text = doc.input_value(inner.text).to_owned();
 	let mut st = inner.state.borrow_mut();
 	if st.edit.is_some() {
-		st.editor.edit_text(&text, &mut Measurer(&mut doc.fonts));
+		st.editor.edit_text(&text, &mut EditMeasure(&mut doc.fonts));
 	}
 }
 
