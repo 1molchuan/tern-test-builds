@@ -70,9 +70,11 @@
 //!   and code around the Markdown between its tags (not in a mapped build,
 //!   whose runs are the tags), comments hidden.
 //! - Rich blocks (`:::name Title` directives, [`stencil_markdown::Block`]): a
-//!   callout is `div.callout.KIND > svg.co-ic + div.co-body`, its first line
-//!   `div.co-title` (the title, else the kind's localized label), toned per
-//!   kind; a fold (`:::details`) is the `div.md-details` disclosure a README
+//!   callout is `div.callout.KIND > svg.co-ic + div.co-body` (its glyph toned
+//!   per kind), opening with `div.co-title` (the title, else the kind's
+//!   localized label; `.punct` when it ends in its own punctuation, which
+//!   `markdown.css` otherwise closes with a period where the title runs into a
+//!   paragraph); a fold (`:::details`) is the `div.md-details` disclosure a README
 //!   `<details>` draws, closed; a tab group is `div.md-tabs` (kit's tab list
 //!   `div.md-tab-strip` of `div.md-tab[role=tab]`, then a `div.md-tab-panel`
 //!   per tab, the chosen one `.on`; a click, Space or Enter on a tab chooses
@@ -2995,6 +2997,9 @@ impl<'b> Builder<'b> {
 				let body = self.el(callout, Tag::Div, &["co-body"]);
 				let head = self.el(body, Tag::Div, &["co-title"]);
 				self.title(head, title, LocalText::Callout(*kind));
+				if plain(title).trim_end().ends_with(['.', '!', '?', ':', '…']) {
+					self.doc.add_class(head, "punct");
+				}
 				for b in blocks {
 					self.block(body, b);
 				}

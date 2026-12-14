@@ -881,28 +881,6 @@
 	}
 	:scope .sf-md .md .callout {
 		gap: var(--sf-cw);
-		padding: 0 0 0 calc(1.5 * var(--sf-cw));
-		border-radius: 0;
-		background: none;
-		box-shadow: inset 1px 0 0 rgb(from var(--accent) r g b/50%);
-		font-size: inherit;
-		line-height: inherit;
-	}
-	/* the rule in the kind's tone, as markdown.css tones the callout box */
-	:scope .sf-md .md .callout.tip {
-		box-shadow: inset 1px 0 0 rgb(from var(--ok) r g b/70%);
-	}
-	:scope .sf-md .md .callout.important {
-		box-shadow: inset 1px 0 0 rgb(from var(--tk-keyword) r g b/70%);
-	}
-	:scope .sf-md .md .callout.warning {
-		box-shadow: inset 1px 0 0 var(--warn);
-	}
-	:scope .sf-md .md .callout.caution {
-		box-shadow: inset 1px 0 0 var(--bad);
-	}
-	:scope .sf-md .md .callout.insight {
-		box-shadow: inset 1px 0 0 rgb(from var(--tk-type) r g b/70%);
 	}
 	/* tabs and folds on the transcript's rhythm */
 	:scope .sf-md .md :is(.md-tabs, .md-details, .md-columns) {

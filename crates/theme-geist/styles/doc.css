@@ -262,30 +262,20 @@
 		color: var(--t2);
 	}
 }
+/* a callout: no box, its kind's glyph beside the text, centered on the first line */
 .callout {
 	display: flex;
-	gap: 12px;
-	margin: 4px 0 20px;
-	padding: 14px 16px;
-	border-radius: 12px;
-	background: rgb(from var(--accent) r g b/6%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/14%);
-	font-size: 14px;
-	line-height: 1.6;
+	gap: 8px;
+	margin: 0 0 14px;
 	.co-ic {
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 		flex: none;
-		margin-top: 2px;
+		margin-top: calc((1lh - 16px) / 2);
 		color: var(--accent);
 	}
 	.co-body p:last-child {
 		margin-bottom: 0;
-	}
-	&.warning,
-	&.caution {
-		background: rgb(from var(--warn) r g b/7%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/22%);
 	}
 	&.warning .co-ic,
 	&.caution .co-ic {

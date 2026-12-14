@@ -275,12 +275,10 @@
 	.md-details:not(.open) > .md-details-body {
 		display: none;
 	}
-	/* callouts (`:::KIND Title`, `> [!KIND] Title`): the box, its rim, icon and title line in
-	   the kind's tone; important and insight take the violet and teal of the highlight hues */
+	/* callouts (`:::KIND Title`, `> [!KIND] Title`): no box, only the glyph in the kind's tone;
+	   important and insight take the violet and teal of the highlight hues */
 	.callout {
 		--co-tone: var(--accent);
-		background: rgb(from var(--co-tone) r g b/6%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--co-tone) r g b/16%);
 		.co-ic {
 			color: var(--co-tone);
 		}
@@ -300,10 +298,18 @@
 			--co-tone: var(--tk-type);
 		}
 	}
+	/* the title in bold ink; ahead of a paragraph it runs into its first line, closed by a period
+	   unless it ends in its own punctuation (`.punct`) */
 	.co-title {
 		margin: 0 0 4px;
 		font-weight: 600;
-		color: var(--co-tone);
+		&:has(+ p) {
+			float: left;
+			margin: 0 0.3em 0 0;
+			&:not(.punct)::after {
+				content: '.';
+			}
+		}
 	}
 	/* `[INFERENCE]`: a severity pill (its dot and word) on a tint of its tone */
 	.md-pill {
