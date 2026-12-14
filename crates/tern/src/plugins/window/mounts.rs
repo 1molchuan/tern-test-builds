@@ -692,7 +692,12 @@ mod tests {
 		}
 		let node = mounted(&app, "other").expect("mounted with a terminal request");
 		let picker = app.ui.query_all_in(node, "button").expect("parses");
-		assert_eq!(picker.len(), 1, "the host's own source picker, no pane behind the mount");
+		assert_eq!(
+			picker.len(),
+			1,
+			"the host's own source picker, no pane behind the mount: {:?}",
+			app.ui.text_content(node)
+		);
 		// A real terminal on this connection is the valid source.
 		let source = app.session.focus_id().expect("a pane");
 		app.session.pane_mut(source).expect("the pane").term = Some(stencil_term::Terminal::remote(
