@@ -1,343 +1,466 @@
-/* Project Search & Replace block (`view::search`). */
+/* Project search (view/search): a bar that drops from the top of the window over the dim, the
+   Replace and filters bars under it, and the card its matches stream into. Each is its own glass
+   on the modal step of the shadow ladder: the bars are capsules, as Spotlight's, the card a
+   rounded panel whose rows sit concentric in it. Sizes are drawn at the default font size and
+   follow it (`zoom: var(--tn-zoom)`); vh and vw stay window px under the zoom. */
 
-:host {
-	display: flex;
-	flex-direction: column;
-	height: 100%;
-	min-height: 0;
-	background: var(--page);
-	color: var(--fg);
-	font-family: var(--sans);
-	font-size: 13px;
+@layer defaults;
+
+@scope (#tn-ps) {
+	:scope {
+		position: fixed;
+		inset: 0;
+		z-index: 91;
+		background: var(--modal-dim);
+		backdrop-filter: var(--modal-dim-filter);
+		/* Esc, a press outside and an opened match fade it as one (motion.css `.closing`) */
+		--leave: var(--leave-modal);
+		&[hidden] {
+			display: none;
+		}
+	}
+	/* arrivals: the dim fades in, the bar drops from above as its glass forms, its content a beat
+	   later; a bar opened later buds down out of the one above it, and the card rises under them
+	   as the first matches stream in */
+	:scope:not(.closing) {
+		animation: fadeIn 0.18s var(--ease);
+		.ps-bar {
+			animation:
+				glassIn 0.38s var(--out),
+				psDrop 0.38s var(--out);
+			> * {
+				animation: psFace 0.2s var(--out) 0.06s backwards;
+			}
+		}
+		.ps-sub {
+			animation:
+				glassIn 0.26s var(--out),
+				psBud 0.26s var(--out);
+		}
+		.ps-card {
+			animation:
+				glassIn 0.28s var(--out),
+				psBud 0.28s var(--out);
+			> * {
+				animation: psFace 0.18s var(--out) 0.05s backwards;
+			}
+		}
+	}
+
+	.ps-col {
+		position: absolute;
+		left: 50%;
+		top: 10vh;
+		width: min(680px, calc(100vw - 48px));
+		transform: translateX(-50%);
+		zoom: var(--tn-zoom, 1);
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.ps-bar,
+	.ps-card {
+		background: var(--modal-fill);
+		backdrop-filter: var(--modal-filter);
+		box-shadow: var(--modal-shadow);
+		-stencil-backdrop-sense: auto;
+		&:-stencil-backdrop-busy {
+			box-shadow: var(--modal-shadow-busy);
+		}
+	}
+
+	/* the query's bar: a 52px capsule, the glyph, the query at 20px, then the options */
+	.ps-bar {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		height: 52px;
+		padding: 0 10px 0 18px;
+		border-radius: 26px;
+		> .ico {
+			flex: none;
+			width: 18px;
+			height: 18px;
+			color: var(--t3);
+		}
+		&.off {
+			display: none;
+		}
+	}
+	/* the Replace and filters bars: 44px capsules, their fields at 14px */
+	.ps-sub {
+		gap: 10px;
+		height: 44px;
+		padding: 0 8px 0 18px;
+		border-radius: 22px;
+		> .ico {
+			width: 15px;
+			height: 15px;
+		}
+		.ps-in {
+			font-size: 14px;
+			letter-spacing: -0.003em;
+		}
+	}
+
+	.ps-in {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: 0;
+		outline: none;
+		background: none;
+		box-shadow: none;
+		font: 400 20px/24px var(--sans);
+		letter-spacing: -0.016em;
+		color: var(--t1);
+		caret-color: var(--accent);
+		&::placeholder {
+			color: var(--t3);
+		}
+	}
+
+	/* Aa ab .* and the bar glyphs: bare until hovered, an accent plate while on */
+	.ps-opts {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+	.ps-opt {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 30px;
+		height: 30px;
+		padding: 0 6px;
+		border: 0;
+		border-radius: 9px;
+		background: none;
+		color: var(--t3);
+		font: 500 13px/1 var(--sans);
+		-stencil-vibrancy: secondary;
+		> .ico {
+			width: 16px;
+			height: 16px;
+		}
+		&:hover {
+			background: var(--l1);
+			color: var(--t1);
+			-stencil-vibrancy: primary;
+		}
+		&:active {
+			background: var(--l2);
+		}
+		&.on {
+			background: rgb(from var(--accent) r g b/16%);
+			color: var(--accent-ink);
+			-stencil-vibrancy: none;
+		}
+		/* the funnel while its bar shows with no filter set */
+		&.open:not(.on) {
+			background: var(--l1);
+			color: var(--t1);
+		}
+		&.word {
+			text-decoration: underline;
+		}
+	}
+	.ps-sep {
+		flex: none;
+		width: 1px;
+		height: 18px;
+		margin: 0 6px;
+		background: var(--l2);
+	}
+
+	/* Replace All, and its question once asked: flat chips, the destructive one in red ink */
+	.ps-ask {
+		flex: none;
+		font: 13px/16px var(--sans);
+		color: var(--t2);
+		white-space: nowrap;
+		&.off {
+			display: none;
+		}
+	}
+	.ps-btn {
+		flex: none;
+		height: 28px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--ctl-r, 6px);
+		background: var(--ctl-bg);
+		color: var(--t1);
+		font: 500 13px/1 var(--sans);
+		&:hover {
+			background: var(--ctl-bg-hover);
+		}
+		&:active {
+			background: var(--ctl-bg-press);
+		}
+		&.bad {
+			background: rgb(from var(--bad) r g b/12%);
+			color: var(--bad-ink);
+			-stencil-vibrancy: none;
+			&:hover {
+				background: rgb(from var(--bad) r g b/18%);
+			}
+		}
+		&.off {
+			display: none;
+		}
+	}
+
+	/* the card the matches stream into: the list, a calm line when nothing matched, the tally */
+	.ps-card {
+		display: flex;
+		flex-direction: column;
+		border-radius: 22px;
+		overflow: hidden;
+		&.off {
+			display: none;
+		}
+	}
+	/* a long list fades out over the footer's hairline instead of cutting a row in half */
+	.ps-list {
+		max-height: min(560px, calc(88vh - 180px));
+		overflow-y: auto;
+		padding: 6px 6px 14px;
+		scroll-padding: 6px 6px 20px;
+		scrollbar-width: thin;
+		mask-image: linear-gradient(#000 calc(100% - 18px), transparent);
+		&.off {
+			display: none;
+		}
+	}
+
+	/* rows: a file's head, then its matching lines indented under its name, the house plate on
+	   hover and selection; a row's buttons take its count's place while it's under the pointer */
+	.ps-file,
+	.ps-hit {
+		display: flex;
+		align-items: center;
+		border-radius: 10px;
+		&:hover {
+			background: var(--row-hover);
+		}
+		&.on {
+			background: var(--row-cur);
+		}
+		&:active {
+			background: var(--row-press);
+		}
+		&:hover {
+			.ps-acts {
+				display: flex;
+			}
+			.ps-lno,
+			.ps-count {
+				display: none;
+			}
+		}
+	}
+	.ps-file {
+		height: 32px;
+		gap: 8px;
+		padding: 0 10px 0 12px;
+	}
+	.ps-file-ic {
+		flex: none;
+		display: flex;
+		color: var(--t2);
+		> .ico {
+			width: 15px;
+			height: 15px;
+		}
+	}
+	.ps-name {
+		flex: none;
+		max-width: 60%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 550 13px/16px var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t1);
+	}
+	.ps-dir {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		-stencil-ellipsis-at: path;
+		white-space: nowrap;
+		font: 12px/16px var(--sans);
+		color: var(--t3);
+	}
+	.ps-count {
+		flex: none;
+		font: 12px/16px var(--sans);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+	}
+	.ps-fold {
+		flex: none;
+		display: flex;
+		color: var(--t4);
+		transition: transform 0.2s var(--ease);
+		> .ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+	.ps-file.folded .ps-fold {
+		transform: rotate(-90deg);
+	}
+	.ps-hit {
+		height: 26px;
+		gap: 10px;
+		padding: 0 10px 0 35px;
+	}
+	.ps-code {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: pre;
+		font: 12px/16px var(--mono);
+		color: var(--t2);
+	}
+	.ps-lno {
+		flex: none;
+		min-width: 24px;
+		text-align: right;
+		font: 11px/16px var(--sans);
+		font-variant-numeric: tabular-nums;
+		color: var(--t4);
+	}
+	/* a match lifts to primary ink on an accent wash; while Replace shows, the match is struck in
+	   red and what replaces it follows in green */
+	.ps-mark {
+		border-radius: 3px;
+		background: rgb(from var(--accent) r g b/22%);
+		color: var(--t1);
+	}
+	.ps-del {
+		border-radius: 3px;
+		background: rgb(from var(--bad) r g b/14%);
+		color: var(--bad-ink);
+		text-decoration: line-through;
+	}
+	.ps-ins {
+		border-radius: 3px;
+		background: rgb(from var(--ok) r g b/16%);
+		color: var(--ok-ink);
+	}
+	.ps-acts {
+		flex: none;
+		display: none;
+		align-items: center;
+		gap: 2px;
+	}
+	.ps-act {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		border: 0;
+		border-radius: 6px;
+		background: none;
+		color: var(--t3);
+		> .ico {
+			width: 13px;
+			height: 13px;
+		}
+		&:hover {
+			background: var(--l2);
+			color: var(--t1);
+		}
+	}
+
+	.ps-empty {
+		padding: 17px 20px;
+		font: 13px/16px var(--sans);
+		color: var(--t3);
+		&.off {
+			display: none;
+		}
+	}
+	.ps-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		min-height: 34px;
+		padding: 0 18px;
+		border-top: 1px solid var(--l1);
+		font: 12px/16px var(--sans);
+		color: var(--t3);
+		&.flush {
+			border-top: 0;
+		}
+		&.off {
+			display: none;
+		}
+	}
+	.ps-status {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		font-variant-numeric: tabular-nums;
+		/* a search under way breathes a live dot before its count */
+		&.live::before {
+			content: '';
+			flex: none;
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+			background: var(--live);
+			animation: psPulse 0.9s var(--ease) infinite alternate;
+		}
+		&.err {
+			padding: 9px 0;
+			color: var(--bad-ink);
+		}
+	}
+	.ps-hint {
+		flex: none;
+		white-space: nowrap;
+		&.off {
+			display: none;
+		}
+	}
 }
 
-:host::part(toolbar) {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	padding: 10px 12px 8px;
-	border-bottom: 1px solid var(--l2);
-	background: var(--panel);
-	flex-shrink: 0;
+/* a phone has no room above the bar: it hangs under the status bar, nearly as wide as the screen */
+html.tn-phone #tn-ps .ps-col {
+	top: calc(var(--tn-top, 0px) + 10px);
+	width: calc(100vw - 16px);
 }
 
-.sr-row {
-	display: flex;
-	align-items: center;
-	gap: 6px;
+@keyframes psDrop {
+	from {
+		transform: translateY(-34px);
+	}
 }
-
-.sr-row.off {
-	display: none;
+@keyframes psBud {
+	from {
+		transform: translateY(-10px) scale(0.985);
+	}
 }
-
-.sr-chevron {
-	width: 24px;
-	height: 26px;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	border: none;
-	border-radius: 6px;
-	background: transparent;
-	color: var(--t3);
-	cursor: pointer;
-	flex-shrink: 0;
+@keyframes psFace {
+	from {
+		opacity: 0;
+	}
 }
-
-.sr-chevron:hover {
-	background: var(--l1);
-	color: var(--fg);
-}
-
-.sr-grow {
-	flex: 1;
-	min-width: 0;
-}
-
-.sr-toggles {
-	display: flex;
-	align-items: center;
-	gap: 3px;
-	flex-shrink: 0;
-}
-
-.sr-toggle {
-	height: 24px;
-	padding: 0 6px;
-	border: 1px solid transparent;
-	border-radius: 5px;
-	background: transparent;
-	color: var(--t3);
-	font-family: var(--mono);
-	font-size: 11.5px;
-	font-weight: 500;
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	align-content: center;
-	text-box: trim-both cap alphabetic;
-}
-
-.sr-toggle:hover {
-	background: var(--l1);
-	color: var(--fg);
-}
-
-.sr-toggle.on {
-	background: light-dark(rgba(0, 112, 243, 0.14), rgba(50, 145, 255, 0.22));
-	border-color: light-dark(rgba(0, 112, 243, 0.35), rgba(50, 145, 255, 0.45));
-	color: var(--accent);
-}
-
-.sr-btn {
-	height: 28px;
-	padding: 0 10px;
-	border: 1px solid var(--border);
-	border-radius: 6px;
-	background: var(--panel);
-	color: var(--fg);
-	font-family: var(--sans);
-	font-size: 12px;
-	font-weight: 500;
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	align-content: center;
-	text-box: trim-both cap alphabetic;
-	flex-shrink: 0;
-}
-
-.sr-btn:hover {
-	background: var(--l1);
-}
-
-.sr-btn.primary {
-	background: var(--accent);
-	border-color: var(--accent);
-	color: #fff;
-}
-
-.sr-btn.danger {
-	background: light-dark(#e5484d, #e5484d);
-	border-color: light-dark(#e5484d, #e5484d);
-	color: #fff;
-}
-
-.sr-glob-row {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding-left: 30px;
-}
-
-.sr-glob-row.off {
-	display: none;
-}
-
-.sr-glob-label {
-	font-size: 11px;
-	color: var(--t3);
-	flex-shrink: 0;
-	text-box: trim-both cap alphabetic;
-}
-
-.sr-status {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 4px 12px;
-	font-size: 11.5px;
-	color: var(--t3);
-	border-bottom: 1px solid var(--l2);
-	background: var(--panel);
-	flex-shrink: 0;
-}
-
-.sr-status.err {
-	color: light-dark(#c62828, #ff7b72);
-}
-
-.sr-confirm {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 6px 12px;
-	background: light-dark(rgba(229, 72, 77, 0.08), rgba(229, 72, 77, 0.14));
-	border-bottom: 1px solid light-dark(rgba(229, 72, 77, 0.25), rgba(229, 72, 77, 0.35));
-	font-size: 12px;
-	flex-shrink: 0;
-}
-
-.sr-confirm.off {
-	display: none;
-}
-
-.sr-confirm-actions {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-}
-
-.sr-body {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	padding: 6px 0;
-}
-
-.sr-empty {
-	padding: 32px 16px;
-	text-align: center;
-	color: var(--t3);
-	font-size: 12.5px;
-}
-
-.sr-empty.off {
-	display: none;
-}
-
-.sr-file {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 4px 12px;
-	cursor: pointer;
-	user-select: none;
-	font-weight: 500;
-	color: var(--fg);
-}
-
-.sr-file:hover {
-	background: var(--l1);
-}
-
-.sr-file.on {
-	background: var(--sel-bg);
-}
-
-.sr-file-icon {
-	display: inline-flex;
-	align-items: center;
-	color: var(--t3);
-	flex-shrink: 0;
-}
-
-.sr-file-path {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: 12.5px;
-}
-
-.sr-count {
-	padding: 1px 6px;
-	border-radius: 10px;
-	background: var(--l1);
-	color: var(--t3);
-	font-size: 11px;
-	font-variant-numeric: tabular-nums;
-	flex-shrink: 0;
-}
-
-.sr-row-actions {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	flex-shrink: 0;
-}
-
-.sr-mini-btn {
-	height: 20px;
-	padding: 0 6px;
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	background: var(--panel);
-	color: var(--t3);
-	font-size: 11px;
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	align-content: center;
-	text-box: trim-both cap alphabetic;
-}
-
-.sr-mini-btn:hover {
-	background: var(--l1);
-	color: var(--fg);
-}
-
-.sr-hit {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 3px 12px 3px 28px;
-	cursor: pointer;
-	font-family: var(--mono);
-	font-size: 12px;
-	line-height: 1.45;
-}
-
-.sr-hit:hover {
-	background: var(--l1);
-}
-
-.sr-hit.on {
-	background: var(--sel-bg);
-}
-
-.sr-lno {
-	width: 42px;
-	text-align: right;
-	color: var(--t3);
-	font-variant-numeric: tabular-nums;
-	flex-shrink: 0;
-	user-select: none;
-}
-
-.sr-code {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: var(--fg);
-}
-
-.sr-mark {
-	background: light-dark(rgba(255, 212, 59, 0.45), rgba(255, 193, 7, 0.28));
-	color: var(--fg);
-	border-radius: 2px;
-}
-
-.sr-del {
-	background: light-dark(rgba(229, 72, 77, 0.18), rgba(229, 72, 77, 0.28));
-	color: light-dark(#b42318, #ff9b9b);
-	text-decoration: line-through;
-	border-radius: 2px;
-}
-
-.sr-ins {
-	background: light-dark(rgba(48, 164, 108, 0.18), rgba(48, 164, 108, 0.28));
-	color: light-dark(#18794e, #7ce2a8);
-	border-radius: 2px;
-	margin-left: 2px;
-}
-
-.sr-ctx {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 1px 12px 1px 28px;
-	font-family: var(--mono);
-	font-size: 11.5px;
-	color: var(--t3);
-	opacity: 0.78;
+@keyframes psPulse {
+	to {
+		opacity: 0.35;
+	}
 }

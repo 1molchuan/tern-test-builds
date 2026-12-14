@@ -258,6 +258,10 @@ pub struct CodePolicy {
 	/// Steps backward (`forward == false`: Vim `⌃O`) or forward (`⌃I`) in the
 	/// host's global jump list. Returns `true` if the host navigated.
 	pub jump_nav:       Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, bool) -> bool>>,
+	/// Find (⌘F) pressed again while the find bar has the keyboard: the host
+	/// searches more than this document for the bar's query (Tern: the
+	/// project) and the bar closes; `false` re-selects the bar's query instead.
+	pub widen:          Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, &str) -> bool>>,
 }
 
 fn default_chord(_doc: &stencil_ui::Document, _root: NodeId, press: &KeyPress) -> Option<Chord> {
@@ -274,6 +278,7 @@ impl Default for CodePolicy {
 			lsp_click:      None,
 			peek:           None,
 			jump_nav:       None,
+			widen:          None,
 		}
 	}
 }
@@ -295,6 +300,7 @@ impl PartialEq for CodePolicy {
 			&& opt_rc_eq(&self.lsp_click, &other.lsp_click)
 			&& opt_rc_eq(&self.peek, &other.peek)
 			&& opt_rc_eq(&self.jump_nav, &other.jump_nav)
+			&& opt_rc_eq(&self.widen, &other.widen)
 	}
 }
 
@@ -307,6 +313,7 @@ impl fmt::Debug for CodePolicy {
 			.field("lsp_click", &self.lsp_click.is_some())
 			.field("peek", &self.peek.is_some())
 			.field("jump_nav", &self.jump_nav.is_some())
+			.field("widen", &self.widen.is_some())
 			.finish_non_exhaustive()
 	}
 }

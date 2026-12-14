@@ -34,8 +34,14 @@ Download to this machine** move files between the host and your computer.
 A file block is an editor. Open one with:
 
 - **Open file…** ⌘P (Ctrl+F12), which finds files by name.
-- **Search in project…** ⇧⌘F (Ctrl+Alt+Shift+F), which searches file
-  contents.
+- **Search in project…** ⇧⌘F (Ctrl+Alt+Shift+F), or Find pressed again in
+  a find bar (⌘F ⌘F), which searches file contents: a search bar drops from
+  the top of the window and the matching lines stream in under it, grouped
+  by file. ↑↓ choose a line, ↵ opens it (⌘↵ beside the focused pane), Esc
+  puts the bar away and keeps the search for next time. Aa, ab and .* match
+  case, whole words and regular expressions; the replace glyph (⇧⌘H) adds a
+  Replace bar, and the funnel include and exclude globs and hidden and
+  ignored files.
 - A file link in terminal output, or the Files pane.
 - `tern open PATH[:LINE[:COL]]` from a shell in Tern; `--split right`,
   `--split down`, `--tab` and `--preview` choose where it opens.

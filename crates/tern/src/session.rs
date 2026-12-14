@@ -4205,7 +4205,6 @@ mod record;
 #[cfg(native)]
 mod relaunch;
 pub mod screen;
-pub mod search;
 pub mod shell_events;
 pub mod sqlite;
 mod summon;

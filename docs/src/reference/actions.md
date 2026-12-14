@@ -184,7 +184,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `open_file` | Open file… | ⌘O, ⌘P | Ctrl+F12 | |
-| `search_project` | Search in project… | ⇧⌘F | Ctrl+Alt+Shift+F | The palette's Search scope: every line holding the query in the files of the focused pane's project (its git repository's root, else its folder), on the pane's host; git-ignored, hidden and binary files and files over 1 MiB are skipped; an uppercase letter makes the case count. ↵ opens the file at the line |
+| `search_project` | Search in project… | ⇧⌘F | Ctrl+Alt+Shift+F | A search bar dropping from the top of the window lists every line holding the query in the files of the focused pane's project (its git repository's root, else its folder), on the pane's host, grouped by file; git-ignored and hidden files are skipped unless the funnel's switch includes them, binary files and files over 1 MiB always; an uppercase letter makes the case count. ↵ opens the file at the line. `find` pressed again while its bar has the keyboard opens it with that bar's query |
+| `replace_in_project` | Replace in project… | ⇧⌘H | Ctrl+Alt+Shift+H | The project search with its Replace bar |
 | `new_note` | New note | ⌥⌘N | Ctrl+Alt+Shift+N | |
 | `session_note` | Session note | | | |
 | `pane_note` | Block note | | | |

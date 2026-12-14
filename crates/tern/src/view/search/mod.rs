@@ -1,669 +1,501 @@
-//! Persistent Project Search & Replace pane (`Body::Search`).
+//! Project search: a bar that drops from the top of the window and streams
+//! the project's lines holding the query in under it, grouped by file.
 //!
-//! Opened with `⇧⌘F` (Search) or `⇧⌘H` (Replace). Supports regex, smart/exact
-//! case, whole-word, include/exclude globs, hidden/ignored toggles, streaming
-//! grouped results by file, inline replace diff previews (old match struck
-//! through → replacement highlighted), dismissing individual matches or files,
-//! Replace Match / Replace in File / Replace All (with confirmation and summary
-//! toast, undoable for open files), and full keyboard navigation.
+//! Find pressed again while the find bar has the keyboard (⌘F ⌘F, in a
+//! pane's scrollback or in a file) widens that search to the project,
+//! carrying its query here; ⇧⌘F opens the bar directly and ⇧⌘H with its
+//! Replace bar. It searches the project of the pane focused when it opened
+//! (its repository's root, else its folder) on that pane's host, as the
+//! query is typed, through the host's file hub. ↑↓ move through the rows,
+//! ⏎ opens the selected match (⌘⏎ beside) and puts the bar away, as Esc
+//! and a press outside it do; the query and its matches stay for the next
+//! time.
+//!
+//! Aa, ab and .* match case, whole words and regular expressions. The
+//! replace glyph adds the Replace bar: every row then replaces its matches
+//! and Replace All (or ⏎ in the replacement) every match listed, once
+//! confirmed. The funnel adds the include and exclude globs and the switch
+//! that searches hidden and git-ignored files too.
 
-use std::{
-	borrow::Cow,
-	cell::RefCell,
-	path::{Path, PathBuf},
-	rc::Rc,
-};
+mod results;
 
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+use results::{At, Results, Row, snippet};
 use stencil_files::search::{
-	self, CaseMode, ContextLine, File as SearchFile, Line as SearchLine, ReplaceFilter,
-	preview_line_replacements,
+	CaseMode, File as SearchFile, ReplaceFilter, SearchOptions, parse_globs,
 };
-use stencil_kit::{Button, FieldAction, SearchField, TextField};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, Event, ItemSelection, Key, NodeId, RetainedComponent, ScrollBlock, Sheet, Tag, ui,
+	Document, Event, ItemSelection, Key, NodeId, ScrollBlock,
+	top_layer::{InputTrap, LayerTier},
+	ui,
 };
 
 use super::{
 	Tern,
-	block::Factory,
+	commands::Command,
 	file::{self, FileRef, Open, Where},
+	keymap,
 };
 use crate::{
 	files::wire::{ReplaceError, ReplaceTarget},
-	session::{hosts::HostId, search::SearchBlock},
+	session::hosts::{self, HostId},
 };
 
-/// One file group in the search pane's results.
-struct ResultFile {
-	path:      String,
-	collapsed: bool,
-	matches:   usize,
-	lines:     Vec<SearchLine>,
+/// The bar's look: the dim, the glass bars, the results card and its rows.
+const SHEET: stencil_ui::Sheet =
+	stencil_ui::sheet!("search.css", "../../../styles/search.css", tokens = "styles/sheets.tokens");
+
+/// Row heights (px), as `search.css` draws them.
+const FILE_ROW: f32 = 32.0;
+const HIT_ROW: f32 = 26.0;
+
+/// What the bar asks: the query, the replacement and the options.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Fields {
+	/// The pattern, literal or a regular expression.
+	pub query:        String,
+	/// What replaces each match (`$1` names a regex group).
+	pub replacement:  String,
+	/// The Replace bar shows.
+	pub replace_open: bool,
+	/// The filters bar shows.
+	pub filters_open: bool,
+	/// The query is a regular expression (`.*`).
+	pub regex:        bool,
+	/// How case counts (`Aa`).
+	pub case_mode:    CaseMode,
+	/// Matches are whole words (`ab`).
+	pub whole_word:   bool,
+	/// Comma-separated globs a file must match (`*.rs, crates/**`).
+	pub include:      String,
+	/// Comma-separated globs no file may match (`target/**, *.lock`).
+	pub exclude:      String,
+	/// Hidden and git-ignored files are searched too.
+	pub every_file:   bool,
 }
 
-/// A location in the live result set. The list, keyboard and row actions
-/// all use the same index, including context lines around each match.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum At {
-	/// A file's header.
-	File(usize),
-	/// A matching line.
-	Hit { file: usize, line: usize },
-	/// A context line around a hit: `before`/`after` of hit `line`, item `at`.
-	Context { file: usize, line: usize, after: bool, at: usize },
+impl Fields {
+	/// The hub's options for these fields.
+	fn options(&self) -> SearchOptions {
+		SearchOptions {
+			regex: self.regex,
+			case_mode: self.case_mode,
+			whole_word: self.whole_word,
+			include_globs: parse_globs(&self.include),
+			exclude_globs: parse_globs(&self.exclude),
+			include_hidden: self.every_file,
+			include_ignored: self.every_file,
+			..SearchOptions::default()
+		}
+	}
+
+	/// The filters change which files are searched.
+	fn filtering(&self) -> bool {
+		self.every_file || !self.include.trim().is_empty() || !self.exclude.trim().is_empty()
+	}
 }
 
-/// A virtual row borrows its content only while the list binds it.
-enum Row<'a> {
-	File(&'a ResultFile),
-	Hit(&'a SearchLine),
-	Context(&'a ContextLine),
-}
-
-/// The window's search stream. Batches extend the files and their visible
-/// index in place. The renderer and commands share this one result set.
-#[derive(Default)]
-struct Results {
-	ticket:                 Option<u64>,
-	done:                   bool,
-	root:                   Option<PathBuf>,
-	files:                  Vec<ResultFile>,
-	index:                  Vec<At>,
-	selected:               Option<usize>,
-	total_lines:            usize,
-	total_matches:          usize,
-	capped:                 bool,
-	error:                  Option<String>,
-	confirming_replace_all: bool,
-}
-
-#[derive(Clone, Copy)]
-enum RowAction {
-	Open { split: bool },
-	Replace,
-	Dismiss,
-}
-
-/// The status line's text and whether it reports an error.
-struct Status {
-	text: String,
-	err:  bool,
-}
-
-/// A header field of the Project Search block.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A field of the bars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
-	/// The Search field.
 	Query,
-	/// The Replace field.
 	Replace,
-	/// The Include globs field.
 	Include,
-	/// The Exclude globs field.
 	Exclude,
 }
 
-/// What the block's parts ask of it. Rows name themselves by key, which
-/// survives the rebuilds that shift indices; the fields name themselves, so
-/// the window can route their edits.
+impl Field {
+	/// Tab order.
+	const ALL: [Self; 4] = [Self::Query, Self::Replace, Self::Include, Self::Exclude];
+}
+
+/// The mounted bars' inputs.
+#[derive(Clone, Copy)]
+struct Inputs {
+	query:   NodeId,
+	replace: NodeId,
+	include: NodeId,
+	exclude: NodeId,
+}
+
+impl Inputs {
+	fn of(self, field: Field) -> NodeId {
+		match field {
+			Field::Query => self.query,
+			Field::Replace => self.replace,
+			Field::Include => self.include,
+			Field::Exclude => self.exclude,
+		}
+	}
+
+	fn field(self, node: NodeId) -> Option<Field> {
+		Field::ALL.into_iter().find(|&f| self.of(f) == node)
+	}
+}
+
+/// The mounted overlay.
+#[derive(Clone, Copy)]
+struct Nodes {
+	/// `#tn-ps`: the dim over the window, the top-layer root.
+	root:   NodeId,
+	/// The column of bars and results; presses outside it put it away.
+	column: NodeId,
+	inputs: Inputs,
+	/// Replace All's Cancel, focused while it asks.
+	cancel: NodeId,
+	/// The results list.
+	list:   NodeId,
+}
+
+/// The window's project search: its overlay, what it asks, where it looks
+/// and what it found.
+#[derive(Default)]
+pub struct Search {
+	nodes:     Option<Nodes>,
+	fields:    Rc<Fields>,
+	/// The host and folder searched: the focused pane's as the bar opened.
+	target:    Option<(HostId, PathBuf)>,
+	/// The folder the bar names: the project's root where it can tell.
+	place:     String,
+	/// The search's stream, shared with the list's rows.
+	results:   Rc<RefCell<Results>>,
+	/// The replace request under way.
+	replacing: Option<u64>,
+	/// What held the keyboard as the bar opened.
+	restore:   Option<NodeId>,
+}
+
+/// What a row's press or button asks.
+#[derive(Clone, Copy)]
+enum How {
+	/// Opens a match (beside the focused pane), or folds a file.
+	Open { beside: bool },
+	/// Replaces the row's matches.
+	Replace,
+	/// Drops the row from the list.
+	Dismiss,
+}
+
+/// What the overlay's parts ask of the window.
 #[derive(Clone)]
-enum SearchAction {
-	/// A click, ⏎ or one of a row's buttons.
-	Row { key: u64, action: RowAction },
-	/// The header's Replace disclosure.
+enum Act {
+	/// A field's text changed.
+	Edit(Field, String),
+	Case,
+	Word,
+	Regex,
+	EveryFile,
 	ToggleReplace,
-	/// The Match Case toggle (Smart → exact → ignore).
-	ToggleCase,
-	/// The Whole Word toggle.
-	ToggleWord,
-	/// The Regular Expression toggle.
-	ToggleRegex,
-	/// The Include Hidden & Ignored toggle.
-	ToggleHidden,
-	/// The Include/Exclude globs disclosure.
 	ToggleFilters,
-	/// Ask to replace every match across the project.
+	/// Asks to replace every match listed.
 	ReplaceAll,
-	/// Confirm the Replace All the block is asking about.
-	ConfirmReplace,
-	/// Dismiss the confirmation.
-	CancelConfirm,
-	/// Move the results selection (↑ ↓).
-	Move { down: bool },
-	/// Focus the Search field.
-	FocusQuery,
-	/// Focus the Replace field when its row is open, else the Search field.
-	FocusReplace,
-	/// Focus the Include globs field.
-	FocusInclude,
-	/// Esc pressed inside the block.
-	Escape,
-	/// A header field's edit, mapped from its typed [`FieldAction`].
-	Edit { field: Field, text: String },
-	/// ⏎ in the Search field.
-	Submit,
+	/// Confirms Replace All.
+	Confirm,
+	/// Answers Replace All's question with Cancel.
+	Cancel,
+	/// A row's press or one of its buttons; rows name themselves by key.
+	Row {
+		key: u64,
+		how: How,
+	},
 }
 
-/// The Project Search block's stylesheet: the toolbar, fields, notices,
-/// confirmation and results list.
-const SEARCH_SHEET: Sheet =
-	stencil_ui::sheet!("search.css", "../../../styles/search.css", tokens = "styles/sheets.tokens");
-
-/// Mounted Project Search & Replace block: the window's side of the pane —
-/// the hub tickets its search and replace streams carry, the results it
-/// shows and its selection. The DOM it draws is [`SearchPane`]'s Document
-/// state.
-pub struct SearchView {
-	id:             u64,
-	host:           HostId,
-	dir:            PathBuf,
-	root:           NodeId,
-	results:        Rc<RefCell<Results>>,
-	replace_ticket: Option<u64>,
-}
-
-impl SearchView {
-	/// Whether keyboard focus is anywhere inside this Search pane.
-	pub fn holds_focus(&self, ui: &Document) -> bool {
-		ui.focused_within(self.root).is_some()
-	}
-
-	/// Focuses the Search field.
-	pub fn focus(&self, ui: &mut Document) {
-		ui.emit(self.root, SearchAction::FocusQuery);
-	}
-
-	/// Focuses the Replace field when its row is open, else the Search field.
-	pub fn focus_replace(&self, ui: &mut Document) {
-		ui.emit(self.root, SearchAction::FocusReplace);
-	}
-}
-
-impl Results {
-	/// Finished searches retain their identity for the rows the list pulls.
-	fn pending(&self) -> Option<u64> {
-		self.ticket.filter(|_| !self.done)
-	}
-
-	/// The question the confirmation asks, while Replace All is confirming.
-	fn confirm_message(&self) -> Option<String> {
-		self.confirming_replace_all.then(|| {
-			format!(
-				"Replace {} match{} across {} file{}?",
-				self.total_matches,
-				if self.total_matches == 1 { "" } else { "es" },
-				self.files.len(),
-				if self.files.len() == 1 { "" } else { "s" }
-			)
-		})
-	}
-}
-
-/// The mounted pane and the virtual renderer share the same search options.
-struct PaneProps {
-	id:      u64,
-	block:   Rc<SearchBlock>,
-	results: Rc<RefCell<Results>>,
-}
-
-/// The Project Search block's retained DOM: its toolbar (the query, Replace
-/// and globs fields and their toggles), its notice line, the Replace All
-/// confirmation and the keyed results list.
-struct SearchPane;
-
-impl RetainedComponent for SearchPane {
-	type Action = SearchAction;
-	type Props<'a> = PaneProps;
-	type State = PaneProps;
-
-	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("project-search", &SEARCH_SHEET));
-
-	fn mount(doc: &mut Document, parent: NodeId, props: PaneProps) -> (NodeId, PaneProps) {
-		let root = doc.create(Tag::Div);
-		doc.append(parent, root);
-		(root, props)
-	}
-
-	fn patch(_doc: &mut Document, _root: NodeId, state: &mut PaneProps, props: PaneProps) {
-		*state = props;
-	}
-
-	fn render(doc: &mut Document, root: NodeId, state: &mut PaneProps) {
-		let active = doc
-			.use_context::<super::ActivePane>(root)
-			.is_none_or(|pane| pane.id == Some(state.id));
-		let block = &state.block;
-		let results = state.results.borrow();
-		let notice = notice_of(block, &results);
-		let confirm = results.confirm_message();
-		let empty = if block.query.is_empty() {
-			"Enter a search term to find matches across your project."
-		} else if results.pending().is_some() {
-			"Searching…"
-		} else {
-			"No matching lines found."
+/// The host and folder a search from the focused pane looks in: a file's
+/// folder, else the pane's. The palette's Search and Workspace Symbols
+/// scopes look there too.
+pub(super) fn target(app: &Tern) -> Option<(HostId, PathBuf)> {
+	app.session.focused().map(|pane| {
+		let dir = match pane.file() {
+			Some(b) if !b.is_note() => b.file.dir(),
+			_ => pane.dir.path.clone(),
 		};
-		let case_title = match block.case_mode {
-			CaseMode::Smart => "Case: Smart (click for exact case)",
-			CaseMode::Sensitive => "Case: Match exact case (click for smart case)",
-			CaseMode::Insensitive => "Case: Ignore case (click for exact case)",
-		};
-		let chevron = if block.replace_open { "▾" } else { "▸" };
-		let mut list = None;
-		ui!(patch doc, root =>
-			<div class="tn-search" role="region" aria-label="Project Search"
-				on:keydown={move |doc, ev| on_key(doc, root, ev)}>
-				<div class="sr-head" part="toolbar">
-					<div class="sr-row">
-						<button class="sr-chevron" type="button" title="Toggle Replace"
-							aria-label="Toggle Replace"
-							on:click={SearchAction::ToggleReplace}>{chevron}</button>
-						<SearchField class="sr-grow" data-field="query" host-escape claim-submit mono
-							label="Search in project" placeholder="Search in project…"
-							value={block.query.as_str()} on:action={Field::Query.forward()}/>
-						<div class="sr-toggles" role="group" aria-label="Search options">
-							<Button class="sr-toggle" label="Aa" title={case_title}
-								on={block.case_mode == CaseMode::Sensitive}
-								on:click={SearchAction::ToggleCase}/>
-							<Button class="sr-toggle" label="ab" title="Whole Word"
-								on={block.whole_word} on:click={SearchAction::ToggleWord}/>
-							<Button class="sr-toggle" label=".*" title="Regular Expression"
-								on={block.regex} on:click={SearchAction::ToggleRegex}/>
-							<Button class="sr-toggle" label="+git"
-								title="Include Hidden & Ignored Files"
-								on={block.include_hidden || block.include_ignored}
-								on:click={SearchAction::ToggleHidden}/>
-							<Button class="sr-toggle" label="…" title="Files to Include / Exclude"
-								on={block.filters_open} on:click={SearchAction::ToggleFilters}/>
-						</div>
-					</div>
-					<div class="sr-row" class:off={!block.replace_open}>
-						<span class="sr-chevron" aria-hidden="true"/>
-						<TextField class="sr-grow" data-field="replace" mono label="Replace with"
-							placeholder="Replace with… ($1 for regex captures)"
-							value={block.replacement.as_str()} on:action={Field::Replace.forward()}/>
-						<Button class="sr-btn primary" label="Replace All"
-							on:click={SearchAction::ReplaceAll}/>
-					</div>
-					<div class="sr-glob-row" class:off={!block.filters_open}>
-						<span class="sr-glob-label">{"Include"}</span>
-						<TextField class="sr-grow" data-field="include" mono label="Include globs"
-							placeholder="*.rs, crates/**" value={block.include_globs.as_str()}
-							on:action={Field::Include.forward()}/>
-						<span class="sr-glob-label">{"Exclude"}</span>
-						<TextField class="sr-grow" data-field="exclude" mono label="Exclude globs"
-							placeholder="target/**, *.lock" value={block.exclude_globs.as_str()}
-							on:action={Field::Exclude.forward()}/>
-					</div>
-				</div>
-				<div class="sr-confirm" class:off={confirm.is_none()}>
-					<span>{confirm.as_deref().unwrap_or("")}</span>
-					<div class="sr-confirm-actions">
-						<Button class="sr-btn danger" label="Confirm Replace"
-							on:click={SearchAction::ConfirmReplace}/>
-						<Button class="sr-btn" label="Cancel"
-							on:click={SearchAction::CancelConfirm}/>
-					</div>
-				</div>
-				<div class="sr-status" class:err={notice.err}>{notice.text.as_str()}</div>
-				<div class="sr-body">
-					<div ref={&mut list} part="results" role="tree" aria-label="Search Results"/>
-					<div class="sr-empty" class:off={!results.files.is_empty()}>{empty}</div>
-				</div>
-			</div>
-		);
-		if let Some(list) = list {
-			show_results(doc, list, state);
-			if active && let Some(index) = results.selected {
-				doc.after_layout(list, move |doc| doc.reveal_item(list, index, ScrollBlock::Nearest));
-			}
-		}
-	}
-
-	fn action(
-		doc: &mut Document,
-		root: NodeId,
-		state: &mut PaneProps,
-		action: &SearchAction,
-	) -> bool {
-		let target = match action {
-			SearchAction::FocusReplace if state.block.replace_open => "replace",
-			SearchAction::FocusInclude if state.block.filters_open => "include",
-			SearchAction::FocusQuery | SearchAction::FocusReplace | SearchAction::FocusInclude => {
-				"query"
-			},
-			// While Replace All asks, the window handles Esc to cancel the
-			// confirmation.
-			SearchAction::Escape if !state.results.borrow().confirming_replace_all => "query",
-			// The same key bubbles from the query field to the selected row.
-			SearchAction::Submit if state.results.borrow().selected.is_some() => return true,
-			SearchAction::Move { down } => {
-				state.results.borrow_mut().step(*down);
-				return true;
-			},
-			_ => return false,
-		};
-		if let Some(input) = header_input(doc, root, target)
-			&& doc.focused() != Some(input)
-		{
-			doc.focus(input);
-		}
-		true
-	}
-}
-
-/// The `<input>` of a mounted kit field `root`, through the field's own
-/// handle.
-fn field_input(doc: &Document, root: NodeId) -> Option<NodeId> {
-	if let Some(state) = doc.component_state::<SearchField>(root) {
-		return Some(state.field().input);
-	}
-	doc.component_state::<TextField>(root)
-		.map(|state| state.field().input)
-}
-
-/// Visible fields in keyboard order. Only focus commands visit the toolbar;
-/// no result rows or other panes participate.
-fn header_inputs(
-	doc: &Document,
-	root: NodeId,
-) -> impl DoubleEndedIterator<Item = (NodeId, NodeId)> + '_ {
-	doc.children(root)
-		.iter()
-		.find(|&&n| doc.has_class(n, "sr-head"))
-		.into_iter()
-		.flat_map(|&head| doc.children(head))
-		.filter(|&&row| !doc.has_class(row, "off"))
-		.flat_map(|&row| doc.children(row))
-		.filter_map(|&field| field_input(doc, field).map(|input| (field, input)))
-}
-
-fn header_input(doc: &Document, root: NodeId, target: &str) -> Option<NodeId> {
-	header_inputs(doc, root).find_map(|(field, input)| {
-		(doc
-			.attr(field, "data-field")
-			.and_then(|v| v.text())
-			.as_deref()
-			== Some(target))
-		.then_some(input)
+		(hosts::host_of(pane.id), dir)
 	})
 }
 
-fn next_input(mut inputs: impl Iterator<Item = NodeId>, focused: NodeId) -> Option<NodeId> {
-	let first = inputs.next()?;
-	if focused != first {
-		inputs.find(|&input| input == focused)?;
+/// How the bar names folder `dir` on `host`: this machine's project root
+/// (its repository's, as the hub searches it) under `~`; another host's
+/// folder as it is.
+fn place(host: HostId, dir: &std::path::Path) -> String {
+	#[cfg(native)]
+	if host == hosts::LOCAL {
+		return crate::session::display_path(&stencil_files::search::project_root(dir));
 	}
-	Some(inputs.next().unwrap_or(first))
+	#[cfg(not(native))]
+	let _ = host;
+	dir.display().to_string()
 }
 
-/// Keep plain Tab inside the active fields, leaving all other stops native.
-fn cycle_inputs(doc: &mut Document, ev: &mut Event) {
-	if ev.key != Some(Key::Tab) || ev.mods.primary || ev.mods.secondary || ev.mods.alt {
-		return;
-	}
-	let inputs = header_inputs(doc, ev.current).map(|(_, input)| input);
-	let next = if ev.mods.shift {
-		next_input(inputs.rev(), ev.target)
-	} else {
-		next_input(inputs, ev.target)
-	};
-	if let Some(next) = next {
-		doc.focus(next);
-		ev.prevent();
-		ev.stop();
-	}
-}
-
-/// Opens or focuses the Project Search & Replace pane (`⇧⌘F` / `⇧⌘H`).
-pub fn open(app: &mut Tern, replace_open: bool, seed_query: Option<String>) {
-	let id = app.session.open_search(replace_open, seed_query);
-	app.render();
-	run_search(app, id);
-	if let Some(view) = app.stage.registered::<SearchView>(id) {
-		if replace_open
-			&& app
-				.session
-				.pane(id)
-				.and_then(|p| p.search())
-				.is_some_and(|b| !b.query.is_empty())
-		{
-			view.focus_replace(&mut app.ui);
-		} else {
-			view.focus(&mut app.ui);
-		}
-	}
-}
-
-/// The Project Search block's stage registration: closing the block ends
-/// its search on the file hub.
-pub(in crate::view) static FACTORY: Factory = Factory {
-	accepts: |_, pane| pane.search().is_some(),
-	prepare: None,
-	mount:   |mut cx| {
-		cx.chrome(Icon::Search, "search");
-		let pane = cx.pane;
-		let block = pane.search().expect("a search block");
-		let host = crate::session::hosts::host_of(pane.id);
-		Box::new(mount(cx.ui, cx.slots.body, pane.id, host, pane.dir.path.clone(), block))
-	},
-	sync:    None,
-	detach:  Some(closing),
-	focus:   Some(|app, id| {
-		super::block::take_keys(app, id, SearchView::holds_focus, SearchView::focus);
-	}),
-	fit:     None,
-	head:    None,
-	phone:   None,
-};
-
-/// Mounts a Project Search & Replace block view inside `body`.
-fn mount(
-	ui: &mut Document,
-	body: NodeId,
-	id: u64,
-	host: HostId,
-	dir: PathBuf,
-	block: &SearchBlock,
-) -> SearchView {
-	let results = Rc::new(RefCell::new(Results::default()));
-	let props = PaneProps { id, block: Rc::new(block.clone()), results: Rc::clone(&results) };
-	let root = ui.mount_component::<SearchPane>(body, props);
-	ui.on_action::<SearchAction>(root, move |doc, action| {
-		let action = action.clone();
-		crate::view::defer(doc, move |app| on_action(app, id, action));
+/// Mounts the hidden overlay into `<body>`.
+pub fn mount(app: &mut Tern) {
+	let ui = &mut app.ui;
+	stencil_kit::add_sheets(ui, &[SHEET]);
+	let body = ui.body();
+	let mut column = None;
+	let root = ui!(retain ui, body => <div id="tn-ps"><div ref={&mut column}/></div>);
+	let column = column.expect("the overlay's column");
+	ui.set_attr(root, "hidden", true);
+	ui.on_action::<Act>(root, |doc, act| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| run(app, act));
 		true
 	});
-	SearchView { id, host, dir, root, results, replace_ticket: None }
+	render_into(app, root, column);
 }
 
-/// Cancels any active search when search block `id` is closed.
-fn closing(app: &mut Tern, id: u64) {
-	if let Some(ticket) = app
-		.stage
-		.registered::<SearchView>(id)
-		.and_then(|v| v.results.borrow().pending())
-	{
+/// Opens the bar, or takes the keyboard back to it, its query selected so
+/// typing replaces it; `query` replaces what it asks when given (the find
+/// bar's).
+pub fn open(app: &mut Tern, query: Option<String>) {
+	show(app, query);
+	focus(app, Field::Query, true);
+}
+
+/// Opens the bar with its Replace bar (⇧⌘H): the replacement takes the
+/// keyboard once there is a query to replace.
+pub fn open_replace(app: &mut Tern) {
+	show(app, None);
+	if !app.search.fields.replace_open {
+		Rc::make_mut(&mut app.search.fields).replace_open = true;
+		render(app);
+	}
+	let field = if app.search.fields.query.is_empty() {
+		Field::Query
+	} else {
+		Field::Replace
+	};
+	focus(app, field, true);
+}
+
+/// Find pressed again on a find bar holding the keyboard: its `query`
+/// goes on to the project (an empty one keeps the bar's last).
+pub fn widen(app: &mut Tern, query: &str) {
+	open(app, (!query.is_empty()).then(|| query.to_owned()));
+}
+
+/// Shows the overlay over the focused pane's project, starting the search
+/// it asks for when its project, its query or a search cut short calls
+/// for one.
+fn show(app: &mut Tern, query: Option<String>) {
+	super::menus::close(app);
+	super::palette::close(app);
+	let Some(nodes) = app.search.nodes else {
+		return;
+	};
+	if !is_open(app) {
+		let root = nodes.root;
+		app.search.restore = app.ui.focused();
+		app.ui.cancel_exit(root);
+		app.ui.remove_attr(root, "hidden");
+		app.ui
+			.show_top_layer(root, LayerTier::Modal, InputTrap::OverStage);
+		app.ui.set_layer_light_boundary(root, nodes.column, None);
+		app.ui
+			.on_layer_dismiss(root, |doc| crate::view::defer(doc, close));
+	}
+	let target = target(app);
+	let moved = target.is_some() && target != app.search.target;
+	if moved {
+		if let Some((host, dir)) = &target {
+			app.search.place = place(*host, dir);
+		}
+		app.search.target = target;
+	}
+	let asked = query.is_some_and(|query| {
+		let changed = query != app.search.fields.query;
+		if changed {
+			Rc::make_mut(&mut app.search.fields).query = query;
+		}
+		changed
+	});
+	let cut_short = {
+		let results = app.search.results.borrow();
+		!results.done && results.ticket.is_none() && !app.search.fields.query.is_empty()
+	};
+	if moved || asked || cut_short {
+		search(app);
+	} else {
+		render(app);
+	}
+}
+
+/// Puts the overlay away, ending a search still under way (the next open
+/// runs it again); the keyboard goes back where it was.
+pub fn close(app: &mut Tern) {
+	if !is_open(app) {
+		return;
+	}
+	let Some(Nodes { root, .. }) = app.search.nodes else {
+		return;
+	};
+	let pending = {
+		let mut results = app.search.results.borrow_mut();
+		results.confirming = false;
+		let pending = results.pending();
+		if pending.is_some() {
+			results.ticket = None;
+		}
+		pending
+	};
+	if let Some(ticket) = pending {
 		file::end_search(app, ticket);
 	}
+	let inside = has_focus(app);
+	app.ui.retire_top_layer(root);
+	stencil_kit::motion::leave(&mut app.ui, root, move |doc| {
+		doc.hide_top_layer(root);
+		doc.set_attr(root, "hidden", true);
+	});
+	let restore = app.search.restore.take();
+	if inside {
+		app.ui.blur();
+		super::stage::return_focus(app, restore);
+	}
 }
 
-/// Structured summary of search block `id` (for `view::read`).
-pub fn read(app: &Tern, id: u64) -> serde_json::Value {
-	let Some(view) = app.stage.registered::<SearchView>(id) else {
-		return serde_json::json!({});
-	};
-	let query = app
-		.session
-		.pane(id)
-		.and_then(|p| p.search())
-		.map(|b| b.query.as_str())
-		.unwrap_or("");
-	let results = view.results.borrow();
-	let files: Vec<_> = results
-		.files
-		.iter()
-		.map(|f| {
-			serde_json::json!({
-				"path": f.path,
-				"lines": f.lines.len(),
-			})
+/// Whether the overlay shows (and is not leaving).
+pub fn is_open(app: &Tern) -> bool {
+	app.search
+		.nodes
+		.is_some_and(|n| app.ui.attr(n.root, "hidden").is_none() && !app.ui.is_exiting(n.root))
+}
+
+/// Whether the overlay holds the keyboard.
+pub fn has_focus(app: &Tern) -> bool {
+	is_open(app)
+		&& app.search.nodes.is_some_and(|n| {
+			app.ui
+				.focused()
+				.is_some_and(|f| app.ui.inclusive_ancestors(f).any(|a| a == n.root))
 		})
-		.collect();
-	serde_json::json!({
-		"query": query,
-		"matches": results.total_matches,
-		"files": files,
+}
+
+/// No search streams: the last one ended or none runs (scenario waits).
+pub fn settled(app: &Tern) -> bool {
+	app.search.results.borrow().pending().is_none()
+}
+
+/// The open overlay's query, folder and matches (automation state).
+pub fn state(app: &Tern) -> Option<serde_json::Value> {
+	is_open(app).then(|| {
+		let results = app.search.results.borrow();
+		let files: Vec<_> = results
+			.files
+			.iter()
+			.map(|f| serde_json::json!({ "path": f.path, "lines": f.lines.len() }))
+			.collect();
+		serde_json::json!({
+			"query": app.search.fields.query,
+			"replacement": app.search.fields.replacement,
+			"place": app.search.place,
+			"matches": results.matches,
+			"files": files,
+			"done": results.done,
+			"selected": results.selected,
+		})
 	})
 }
 
-impl Field {
-	/// Only the query owns submit and Escape. Other fields forward edits alone.
-	fn forward(self) -> impl Fn(&mut Document, NodeId, &FieldAction) -> bool {
-		move |doc, node, action| {
-			let mapped = match action {
-				FieldAction::Input(text) => SearchAction::Edit { field: self, text: text.clone() },
-				FieldAction::Submit(_) if self == Self::Query => SearchAction::Submit,
-				FieldAction::Escape if self == Self::Query => SearchAction::Escape,
-				_ => return false,
-			};
-			doc.emit(node, mapped);
-			true
-		}
+/// Focuses `field`, selecting its text when `select`.
+fn focus(app: &mut Tern, field: Field, select: bool) {
+	let Some(nodes) = app.search.nodes else {
+		return;
+	};
+	let input = nodes.inputs.of(field);
+	app.ui.focus(input);
+	if select {
+		app.ui.select_input(input);
 	}
 }
 
-/// A block action [`SearchPane`] did not consume: the window's toolbar, the
-/// fields' edits and the row buttons.
-fn on_action(app: &mut Tern, id: u64, action: SearchAction) {
-	match action {
-		SearchAction::Edit { field, text } => {
-			let Some(block) = app.session.pane_mut(id).and_then(|p| p.search_mut()) else {
-				return;
+/// Runs what the overlay's parts asked for.
+fn run(app: &mut Tern, act: Act) {
+	match act {
+		Act::Edit(field, text) => {
+			let fields = Rc::make_mut(&mut app.search.fields);
+			let slot = match field {
+				Field::Query => &mut fields.query,
+				Field::Replace => &mut fields.replacement,
+				Field::Include => &mut fields.include,
+				Field::Exclude => &mut fields.exclude,
 			};
-			match field {
-				Field::Query => block.query = text,
-				Field::Replace => block.replacement = text,
-				Field::Include => block.include_globs = text,
-				Field::Exclude => block.exclude_globs = text,
+			if *slot == text {
+				return;
 			}
+			*slot = text;
 			if field == Field::Replace {
-				let block = block.clone();
-				patch_options(app, id, block);
+				render(app);
 			} else {
-				run_search(app, id);
+				search(app);
 			}
 		},
-		SearchAction::Submit => run_search(app, id),
-		SearchAction::ToggleReplace => toggle_replace(app, id),
-		SearchAction::ToggleCase => toggle_case(app, id),
-		SearchAction::ToggleWord => toggle_word(app, id),
-		SearchAction::ToggleRegex => toggle_regex(app, id),
-		SearchAction::ToggleHidden => toggle_hidden(app, id),
-		SearchAction::ToggleFilters => toggle_filters(app, id),
-		SearchAction::ReplaceAll => ask_replace_all(app, id),
-		SearchAction::ConfirmReplace => confirm_replace_all(app, id),
-		SearchAction::CancelConfirm => cancel_confirm(app, id),
-		SearchAction::Escape => cancel_confirm(app, id),
-		SearchAction::Move { .. }
-		| SearchAction::FocusQuery
-		| SearchAction::FocusReplace
-		| SearchAction::FocusInclude => {},
-		SearchAction::Row { key, action } => act(app, id, key, action),
+		Act::Case => {
+			option(app, |f| {
+				f.case_mode = match f.case_mode {
+					CaseMode::Sensitive => CaseMode::Smart,
+					CaseMode::Smart | CaseMode::Insensitive => CaseMode::Sensitive,
+				};
+			});
+		},
+		Act::Word => option(app, |f| f.whole_word = !f.whole_word),
+		Act::Regex => option(app, |f| f.regex = !f.regex),
+		Act::EveryFile => option(app, |f| f.every_file = !f.every_file),
+		Act::ToggleReplace => {
+			let fields = Rc::make_mut(&mut app.search.fields);
+			fields.replace_open = !fields.replace_open;
+			let open = fields.replace_open;
+			app.search.results.borrow_mut().confirming = false;
+			render(app);
+			focus(app, if open { Field::Replace } else { Field::Query }, false);
+		},
+		Act::ToggleFilters => {
+			let fields = Rc::make_mut(&mut app.search.fields);
+			fields.filters_open = !fields.filters_open;
+			let open = fields.filters_open;
+			render(app);
+			focus(app, if open { Field::Include } else { Field::Query }, false);
+		},
+		Act::ReplaceAll => ask_replace_all(app),
+		Act::Confirm => replace_all(app),
+		Act::Cancel => {
+			app.search.results.borrow_mut().confirming = false;
+			render(app);
+			focus(app, Field::Replace, false);
+		},
+		Act::Row { key, how } => row(app, key, how),
 	}
 }
 
-/// Changes block `id`'s options with `f`, dropping any pending confirmation.
-fn option<T>(app: &mut Tern, id: u64, f: impl FnOnce(&mut SearchBlock) -> T) -> Option<T> {
-	let value = f(app.session.pane_mut(id).and_then(|p| p.search_mut())?);
-	if let Some(view) = app.stage.registered::<SearchView>(id) {
-		view.results.borrow_mut().confirming_replace_all = false;
-	}
-	Some(value)
+/// Changes an option with `f` and searches again, the keyboard staying in
+/// the query.
+fn option(app: &mut Tern, f: impl FnOnce(&mut Fields)) {
+	f(Rc::make_mut(&mut app.search.fields));
+	search(app);
+	focus(app, Field::Query, false);
 }
 
-fn toggle_replace(app: &mut Tern, id: u64) {
-	let Some(block) = option(app, id, |block| {
-		block.replace_open = !block.replace_open;
-		block.clone()
-	}) else {
-		return;
-	};
-	let opened = block.replace_open;
-	patch_options(app, id, block);
-	if opened && let Some(view) = app.stage.registered::<SearchView>(id) {
-		view.focus_replace(&mut app.ui);
-	}
-}
-
-fn toggle_case(app: &mut Tern, id: u64) {
-	option(app, id, |block| {
-		block.case_mode = match block.case_mode {
-			CaseMode::Sensitive => CaseMode::Smart,
-			CaseMode::Smart | CaseMode::Insensitive => CaseMode::Sensitive,
-		};
-	});
-	run_search(app, id);
-}
-
-fn toggle_word(app: &mut Tern, id: u64) {
-	option(app, id, |block| block.whole_word = !block.whole_word);
-	run_search(app, id);
-}
-
-fn toggle_regex(app: &mut Tern, id: u64) {
-	option(app, id, |block| block.regex = !block.regex);
-	run_search(app, id);
-}
-
-fn toggle_hidden(app: &mut Tern, id: u64) {
-	option(app, id, |block| {
-		let next = !(block.include_hidden || block.include_ignored);
-		block.include_hidden = next;
-		block.include_ignored = next;
-	});
-	run_search(app, id);
-}
-
-fn toggle_filters(app: &mut Tern, id: u64) {
-	let Some(block) = option(app, id, |block| {
-		block.filters_open = !block.filters_open;
-		block.clone()
-	}) else {
-		return;
-	};
-	let opened = block.filters_open;
-	patch_options(app, id, block);
-	if opened && let Some(view) = app.stage.registered::<SearchView>(id) {
-		app.ui.emit(view.root, SearchAction::FocusInclude);
-	}
-}
-
-/// Starts a new streaming search for search block `id`.
-pub fn run_search(app: &mut Tern, id: u64) {
-	let Some(block) = app.session.pane(id).and_then(|p| p.search()).cloned() else {
-		return;
-	};
-	let Some(view) = app.stage.registered::<SearchView>(id) else {
-		return;
-	};
-	let old = view.results.borrow().pending();
-	let target = (!block.query.is_empty()).then(|| (view.host, view.dir.clone()));
-	let results = Rc::clone(&view.results);
+/// Starts the search the fields ask for, ending the one before; an empty
+/// query only ends it.
+fn search(app: &mut Tern) {
+	let old = app.search.results.borrow().pending();
 	if let Some(ticket) = old {
 		file::end_search(app, ticket);
 	}
-	let ticket = target
-		.map(|(host, dir)| file::search_with_options(app, host, &dir, &block.query, block.options()));
-	*results.borrow_mut() = Results { ticket, ..Results::default() };
-	patch_options(app, id, block);
+	let fields = Rc::clone(&app.search.fields);
+	let ticket = match app.search.target.clone() {
+		Some((host, dir)) if !fields.query.is_empty() => {
+			Some(file::search_with_options(app, host, &dir, &fields.query, fields.options()))
+		},
+		_ => None,
+	};
+	*app.search.results.borrow_mut() = Results { ticket, ..Results::default() };
+	render(app);
 }
 
-/// Receives a streaming batch of search results from the file hub.
-///
-/// Takes the batch only if `ticket` belongs to a mounted Search pane.
-/// Otherwise the same files pass on to the palette.
+/// Takes a streamed batch of search `ticket`'s files when the bar's search
+/// is that one (the palette's Search scope takes the others).
 pub(super) fn found(
 	app: &mut Tern,
 	ticket: u64,
@@ -672,554 +504,218 @@ pub(super) fn found(
 	done: bool,
 	capped: bool,
 ) -> bool {
-	let Some(view) = app
-		.stage
-		.registered_views::<SearchView>()
-		.find(|v| v.results.borrow().pending() == Some(ticket))
-	else {
-		return false;
-	};
-	let mut results = view.results.borrow_mut();
-	results.root.get_or_insert_with(|| PathBuf::from(root));
-	results.files.reserve(files.len());
-	for file in files.drain(..) {
-		results.push(file);
+	{
+		let mut results = app.search.results.borrow_mut();
+		if results.pending() != Some(ticket) {
+			return false;
+		}
+		results.root.get_or_insert_with(|| PathBuf::from(root));
+		for file in files.drain(..) {
+			results.push(file);
+		}
+		if done {
+			results.done = true;
+			results.capped = capped;
+		}
 	}
-	if done {
-		results.done = true;
-		results.capped = capped;
-	}
-	app.ui.invalidate(view.root);
+	render(app);
 	true
 }
 
-/// Receives a completion summary for a project replace request.
+/// Takes the outcome of replace request `ticket` when it is the bar's: a
+/// toast tells what changed, and the search runs again over the files as
+/// they are now.
 pub(super) fn replaced(
 	app: &mut Tern,
 	ticket: u64,
 	files_changed: u32,
 	replacements: u32,
 	open_buffers_updated: u32,
-	errors: Vec<ReplaceError>,
+	errors: &[ReplaceError],
 ) -> bool {
-	let owner = app
-		.stage
-		.registered_views::<SearchView>()
-		.find(|v| v.replace_ticket == Some(ticket))
-		.map(|v| v.id);
-	let Some(id) = owner else {
+	if app.search.replacing != Some(ticket) {
 		return false;
-	};
-	if let Some(view) = app.stage.registered_mut::<SearchView>(id) {
-		view.replace_ticket = None;
 	}
+	app.search.replacing = None;
+	let plural = |n: u32, one: &'static str, many: &'static str| if n == 1 { one } else { many };
 	let detail = if open_buffers_updated > 0 {
 		format!(
-			"{open_buffers_updated} open buffer{} updated (undoable with ⌘Z)",
-			if open_buffers_updated == 1 { "" } else { "s" }
+			"{open_buffers_updated} open {} updated (undoable with ⌘Z)",
+			plural(open_buffers_updated, "file", "files")
 		)
 	} else {
 		String::new()
 	};
-	if errors.is_empty() {
-		stencil_kit::toast(
+	match errors.first() {
+		None => stencil_kit::toast(
 			&mut app.ui,
 			&format!(
-				"Replaced {replacements} match{} in {files_changed} file{}",
-				if replacements == 1 { "" } else { "es" },
-				if files_changed == 1 { "" } else { "s" }
+				"Replaced {replacements} {} in {files_changed} {}",
+				plural(replacements, "match", "matches"),
+				plural(files_changed, "file", "files")
 			),
 			&detail,
-		);
-	} else {
-		stencil_kit::toast_level(
+		),
+		Some(first) => stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Warning,
-			&format!("Replaced {replacements} matches ({} errors)", errors.len()),
-			&errors[0].message,
-		);
+			&format!(
+				"Replaced {replacements} {}, {} failed",
+				plural(replacements, "match", "matches"),
+				errors.len()
+			),
+			&first.message,
+		),
 	}
-	// Re-run search to reflect updated files.
-	run_search(app, id);
+	search(app);
 	true
 }
 
-/// Handles a failed search or replace request owned by a Search pane.
+/// Takes the failure of request `ticket` when it is the bar's search or
+/// replace: the status line shows why.
 pub(super) fn failed(app: &mut Tern, ticket: u64, error: &crate::files::wire::Error) -> bool {
-	let owner = app
-		.stage
-		.registered_views::<SearchView>()
-		.find(|v| v.results.borrow().pending() == Some(ticket) || v.replace_ticket == Some(ticket))
-		.map(|v| v.id);
-	let Some(id) = owner else {
-		return false;
-	};
-	if let Some(view) = app.stage.registered_mut::<SearchView>(id) {
-		let mut results = view.results.borrow_mut();
-		if results.pending() == Some(ticket) {
+	let replace = app.search.replacing == Some(ticket);
+	{
+		let mut results = app.search.results.borrow_mut();
+		let search = results.pending() == Some(ticket);
+		if !search && !replace {
+			return false;
+		}
+		if search {
 			results.done = true;
 		}
-		if view.replace_ticket == Some(ticket) {
-			view.replace_ticket = None;
-		}
 		results.error = Some(error.to_string());
-		app.ui.invalidate(view.root);
 	}
+	if replace {
+		app.search.replacing = None;
+	}
+	render(app);
 	true
 }
 
-/// The block's notice line: its error, its progress, or its tally.
-fn notice_of(block: &SearchBlock, view: &Results) -> Status {
-	let query = block.query.as_str();
-	let (text, err) = if let Some(err) = &view.error {
-		(err.clone(), true)
-	} else if query.is_empty() {
-		(String::from("Type to search across project files"), false)
-	} else if view.pending().is_some() {
-		(format!("Searching… {} matches in {} files", view.total_matches, view.files.len()), false)
-	} else if view.files.is_empty() {
-		(format!("No results for \"{query}\""), false)
-	} else if view.capped {
-		(
-			format!(
-				"Showing first {} matches ({} lines) in {} files (capped)",
-				view.total_matches,
-				view.total_lines,
-				view.files.len()
-			),
-			false,
-		)
-	} else {
-		(
-			format!(
-				"{} match{} in {} file{}",
-				view.total_matches,
-				if view.total_matches == 1 { "" } else { "es" },
-				view.files.len(),
-				if view.files.len() == 1 { "" } else { "s" }
-			),
-			false,
-		)
-	};
-	Status { text, err }
-}
-
-/// Only option edits patch the fields. Stream updates invalidate the mounted
-/// pane without replacing its options or copying any results.
-fn patch_options(app: &mut Tern, id: u64, block: SearchBlock) {
-	if let Some(view) = app.stage.registered::<SearchView>(id) {
-		let props = PaneProps { id, block: Rc::new(block), results: Rc::clone(&view.results) };
-		app.ui.patch_component::<SearchPane>(view.root, props);
-	}
-}
-
-impl Results {
-	fn push(&mut self, file: SearchFile) {
-		let matches = file
-			.lines
-			.iter()
-			.map(|line| line.ranges.len().max(1))
-			.sum::<usize>();
-		self.total_matches += matches;
-		self.total_lines += file.lines.len();
-		let i = self.files.len();
-		self
-			.files
-			.push(ResultFile { path: file.path, collapsed: false, matches, lines: file.lines });
-		self.index_file(i);
-	}
-
-	fn index_file(&mut self, file: usize) {
-		self.index.push(At::File(file));
-		let group = &self.files[file];
-		if group.collapsed {
-			return;
-		}
-		for (line, hit) in group.lines.iter().enumerate() {
-			self
-				.index
-				.extend((0..hit.before.len()).map(|at| At::Context { file, line, after: false, at }));
-			self.index.push(At::Hit { file, line });
-			self
-				.index
-				.extend((0..hit.after.len()).map(|at| At::Context { file, line, after: true, at }));
-		}
-	}
-
-	/// A fold or dismissal changes only the index from this file on. Keep
-	/// the selected key, falling back to the same selectable position.
-	fn edit(&mut self, file: usize, edit: impl FnOnce(&mut Self)) {
-		let selected = self
-			.selected
-			.map(|i| (self.key(i), self.selectable().take_while(|&j| j < i).count()));
-		let first = self
-			.index
-			.iter()
-			.position(|&at| at == At::File(file))
-			.expect("indexed file");
-		edit(self);
-		self.index.truncate(first);
-		for i in file..self.files.len() {
-			self.index_file(i);
-		}
-		self.selected = selected.and_then(|(key, position)| {
-			self.find(key).or_else(|| {
-				self
-					.selectable()
-					.nth(position)
-					.or_else(|| self.selectable().next_back())
-			})
-		});
-	}
-
-	fn selectable(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-		(0..self.index.len()).filter(|&i| !matches!(self.index[i], At::Context { .. }))
-	}
-
-	fn step(&mut self, down: bool) {
-		let selectable = |&i: &usize| !matches!(self.index[i], At::Context { .. });
-		let next = match self.selected {
-			None => self.selectable().next(),
-			Some(i) if down => (i + 1..self.index.len()).find(selectable),
-			Some(i) => (0..i).rfind(selectable),
-		};
-		self.selected = next.or(self.selected);
-	}
-
-	fn key(&self, index: usize) -> u64 {
-		match self.index[index] {
-			At::File(file) => stencil_hash::hash(("file", &self.files[file].path)),
-			At::Hit { file, line } => {
-				let group = &self.files[file];
-				stencil_hash::hash(("hit", &group.path, group.lines[line].number))
-			},
-			At::Context { file, line, after, at } => {
-				let group = &self.files[file];
-				stencil_hash::hash(("ctx", &group.path, group.lines[line].number, after, at))
-			},
-		}
-	}
-
-	fn find(&self, key: u64) -> Option<usize> {
-		self.selectable().find(|&i| self.key(i) == key)
-	}
-
-	fn row(&self, index: usize) -> Row<'_> {
-		match self.index[index] {
-			At::File(file) => Row::File(&self.files[file]),
-			At::Hit { file, line } => Row::Hit(&self.files[file].lines[line]),
-			At::Context { file, line, after, at } => {
-				let hit = &self.files[file].lines[line];
-				Row::Context(if after {
-					&hit.after[at]
-				} else {
-					&hit.before[at]
-				})
-			},
-		}
-	}
-
-	/// Identity comes from the path and line. A new search owns immutable
-	/// line contents; only the replacement and selection can change a hit.
-	fn items(&self, block: &SearchBlock) -> impl Iterator<Item = (u64, u64)> + '_ {
-		let replace = block.replace_open;
-		let preview = replace.then(|| {
-			stencil_hash::hash((
-				&block.query,
-				&block.replacement,
-				block.case_mode,
-				block.regex,
-				block.whole_word,
-			))
-		});
-		let hit = stencil_hash::hash((self.ticket, preview));
-		self.index.iter().enumerate().map(move |(i, at)| {
-			let selected = self.selected == Some(i);
-			let content = match *at {
-				At::File(file) => {
-					let group = &self.files[file];
-					stencil_hash::hash((group.collapsed, group.matches, replace, selected))
-				},
-				At::Hit { .. } => stencil_hash::hash((hit, selected)),
-				At::Context { .. } => self.ticket.unwrap_or_default(),
-			};
-			(self.key(i), content)
-		})
-	}
-}
-
-/// A hit's text in runs, each with its class: matches marked, or while
-/// Replace shows each match struck through and followed by what replaces it.
-fn snippet<'a>(
-	line: &'a SearchLine,
-	block: &SearchBlock,
-	preview: Option<&search::SearchOptions>,
-) -> Vec<(&'static str, Cow<'a, str>)> {
-	let text = line.text.as_str();
-	let mut runs = Vec::new();
-	let mut cursor = 0usize;
-	let previews = preview.map_or_else(Vec::new, |options| {
-		preview_line_replacements(text, &block.query, &block.replacement, options)
-	});
-	if previews.is_empty() {
-		for r in &line.ranges {
-			let s = (r.start as usize).min(text.len());
-			let e = (r.end as usize).min(text.len()).max(s);
-			plain(&mut runs, text, cursor, s);
-			if e > s {
-				runs.push(("sr-mark", Cow::Borrowed(&text[s..e])));
-			}
-			cursor = e;
-		}
-	} else {
-		for (range, expanded) in previews {
-			let s = (range.start as usize).min(text.len());
-			let e = (range.end as usize).min(text.len()).max(s);
-			plain(&mut runs, text, cursor, s);
-			runs.push(("sr-del", Cow::Borrowed(&text[s..e])));
-			if !expanded.is_empty() {
-				runs.push(("sr-ins", Cow::Owned(expanded)));
-			}
-			cursor = e;
-		}
-	}
-	plain(&mut runs, text, cursor, text.len());
-	runs
-}
-
-/// The unmarked run of `text` from `from` to `to`, if any.
-fn plain<'a>(runs: &mut Vec<(&'static str, Cow<'a, str>)>, text: &'a str, from: usize, to: usize) {
-	if to > from {
-		runs.push(("", Cow::Borrowed(&text[from..to])));
-	}
-}
-
-/// The icon of a file row.
-fn file_icon(path: &str) -> Icon {
-	stencil_code::Kind::guess(Path::new(path)).icon().into()
-}
-
-/// Pull visible rows directly from the stream shared with the pane.
-fn show_results(ui: &mut Document, list: NodeId, pane: &PaneProps) {
-	let rows = pane.results.borrow();
-	let data = Rc::clone(&pane.results);
-	let block = Rc::clone(&pane.block);
-	let selected = rows.selected;
-	let preview = (block.replace_open && !rows.index.is_empty()).then(|| block.options());
-	ui!(patch ui, list =>
-		<VirtualList selection={ItemSelection::Widget}
-			rows={rows.items(&pane.block)}
-			estimate={|index, _| match rows.index[index] {
-				At::File(_) => 26.0,
-				At::Hit { .. } => 24.0,
-				At::Context { .. } => 19.0,
-			}}>
-			|index, key| match data.borrow().row(index) {
-				Row::File(file) => <div class="sr-file" class:on={selected == Some(index)} role="treeitem"
-					aria-selected={if selected == Some(index) { "true" } else { "false" }}
-					on:click={move |doc, ev| clicked(doc, ev, key)}>
-					<span>{if file.collapsed { "▸" } else { "▾" }}</span>
-					<span class="sr-file-icon" aria-hidden="true"><i:{file_icon(&file.path)}/></span>
-					<span class="sr-file-path">{file.path.as_str()}</span>
-					<span class="sr-count">{file.matches}</span>
-					<span class="sr-row-actions">
-						if block.replace_open {
-							<button class="sr-mini-btn" type="button" title="Replace all matches in this file"
-								on:click={move |doc, ev| row_button(doc, ev, key, RowAction::Replace)}>"Replace"</button>
-						}
-						<button class="sr-mini-btn" type="button" title="Dismiss file from results"
-							on:click={move |doc, ev| row_button(doc, ev, key, RowAction::Dismiss)}>"×"</button>
-					</span>
-				</div>,
-				Row::Hit(line) => <div class="sr-hit" class:on={selected == Some(index)} role="treeitem"
-					aria-selected={if selected == Some(index) { "true" } else { "false" }}
-					on:click={move |doc, ev| clicked(doc, ev, key)}>
-					<span class="sr-lno">{line.number}</span>
-					<span class="sr-code">
-						for (run, (class, text)) in snippet(line, &block, preview.as_ref()).into_iter().enumerate(), key = run {
-							<span class={class}>{text}</span>
-						}
-					</span>
-					<span class="sr-row-actions">
-						if block.replace_open {
-							<button class="sr-mini-btn" type="button" title="Replace matches on this line"
-								on:click={move |doc, ev| row_button(doc, ev, key, RowAction::Replace)}>"Replace"</button>
-						}
-						<button class="sr-mini-btn" type="button" title="Dismiss match"
-							on:click={move |doc, ev| row_button(doc, ev, key, RowAction::Dismiss)}>"×"</button>
-					</span>
-				</div>,
-				Row::Context(line) => <div class="sr-ctx">
-					<span class="sr-lno">{line.number}</span>
-					<span class="sr-code">{line.text.as_str()}</span>
-				</div>,
-			}
-		</VirtualList>
-	);
-}
-
-/// A click on row `key`: ⌘ or ⌥ opens a hit beside.
-fn clicked(doc: &mut Document, ev: &mut Event, key: u64) {
-	let split = ev.mods.primary || ev.mods.alt;
-	doc.emit(ev.current, SearchAction::Row { key, action: RowAction::Open { split } });
-}
-
-/// A row's mini button: acts on its row without the row's own click.
-fn row_button(doc: &mut Document, ev: &mut Event, key: u64, action: RowAction) {
-	ev.stop();
-	doc.emit(ev.current, SearchAction::Row { key, action });
-}
-
-fn act(app: &mut Tern, id: u64, key: u64, action: RowAction) {
-	let Some(view) = app.stage.registered::<SearchView>(id) else {
-		return;
-	};
+/// A row's press or one of its buttons.
+fn row(app: &mut Tern, key: u64, how: How) {
 	let at = {
-		let results = view.results.borrow();
+		let mut results = app.search.results.borrow_mut();
 		let Some(i) = results.find(key) else {
 			return;
 		};
+		if matches!(how, How::Open { .. }) {
+			results.selected = Some(i);
+		}
 		results.index[i]
 	};
-	match (action, at) {
-		(RowAction::Open { .. }, At::File(file)) => {
-			view.results.borrow_mut().edit(file, |results| {
+	match (how, at) {
+		(How::Open { .. }, At::File(file)) => {
+			app.search.results.borrow_mut().edit(file, |results| {
 				let group = &mut results.files[file];
 				group.collapsed = !group.collapsed;
 			});
-			app.ui.invalidate(view.root);
+			render(app);
 		},
-		(RowAction::Open { split }, At::Hit { file, line }) => open_hit(app, id, file, line, split),
-		(RowAction::Replace, At::File(file)) => replace_in_file(app, id, file),
-		(RowAction::Replace, At::Hit { file, line }) => replace_line(app, id, file, line),
-		(RowAction::Dismiss, At::File(file)) => {
-			view.results.borrow_mut().edit(file, |results| {
+		(How::Open { beside }, At::Hit { file, line }) => open_hit(app, file, line, beside),
+		(How::Replace, At::File(file)) => replace(app, file, None),
+		(How::Replace, At::Hit { file, line }) => replace(app, file, Some(line)),
+		(How::Dismiss, At::File(file)) => {
+			app.search.results.borrow_mut().edit(file, |results| {
 				let removed = results.files.remove(file);
-				results.total_lines -= removed.lines.len();
-				results.total_matches -= removed.matches;
+				results.matches -= removed.matches;
 			});
-			app.ui.invalidate(view.root);
+			render(app);
 		},
-		(RowAction::Dismiss, At::Hit { file, line }) => {
-			view.results.borrow_mut().edit(file, |results| {
+		(How::Dismiss, At::Hit { file, line }) => {
+			app.search.results.borrow_mut().edit(file, |results| {
 				let group = &mut results.files[file];
 				let removed = group.lines.remove(line).ranges.len().max(1);
 				group.matches -= removed;
-				results.total_lines -= 1;
-				results.total_matches -= removed;
+				results.matches -= removed;
 				if group.lines.is_empty() {
 					results.files.remove(file);
 				}
 			});
-			app.ui.invalidate(view.root);
+			render(app);
 		},
-		(_, At::Context { .. }) => {},
 	}
 }
 
-fn open_hit(app: &mut Tern, id: u64, file_idx: usize, line_idx: usize, split: bool) {
-	let target = app.stage.registered::<SearchView>(id).and_then(|view| {
-		let results = view.results.borrow();
-		let root = results.root.as_deref().unwrap_or(&view.dir);
-		let file = results.files.get(file_idx)?;
-		let line = file.lines.get(line_idx)?;
-		let path = stencil_files::proto::join(root, file.path.as_bytes());
-		Some((view.host, path, line.number, line.column))
-	});
-	let Some((host, path, line, col)) = target else {
+/// The folder the hub searched, with the host it is on.
+fn searched(app: &Tern) -> Option<(HostId, PathBuf)> {
+	let (host, dir) = app.search.target.as_ref()?;
+	let root = app.search.results.borrow().root.clone();
+	Some((*host, root.unwrap_or_else(|| dir.clone())))
+}
+
+/// Opens hit `line` of file `file` at its first match (`beside` the
+/// focused pane), putting the bar away first.
+fn open_hit(app: &mut Tern, file: usize, line: usize, beside: bool) {
+	let Some((host, root)) = searched(app) else {
 		return;
 	};
-	let how = if split { Where::Beside } else { Where::Default };
+	let at = {
+		let results = app.search.results.borrow();
+		results.files.get(file).and_then(|group| {
+			let hit = group.lines.get(line)?;
+			Some((stencil_files::proto::join(&root, group.path.as_bytes()), hit.number, hit.column))
+		})
+	};
+	let Some((path, line, col)) = at else {
+		return;
+	};
+	close(app);
+	let how = if beside {
+		Where::Beside
+	} else {
+		Where::Default
+	};
 	let open = Open { file: FileRef { host, path }, line: Some(line), col: Some(col), how };
 	file::open_from(app, open, crate::plugins::Origin::Palette);
 }
 
-fn replace_line(app: &mut Tern, id: u64, file_idx: usize, line_idx: usize) {
-	let Some(block) = app.session.pane(id).and_then(|p| p.search()).cloned() else {
-		return;
+/// Replaces the matches of file `file`, or of its hit `line` alone.
+fn replace(app: &mut Tern, file: usize, line: Option<usize>) {
+	let target = {
+		let results = app.search.results.borrow();
+		results.files.get(file).map(|group| ReplaceTarget {
+			path:   group.path.clone(),
+			filter: ReplaceFilter::Lines(match line {
+				Some(line) => group
+					.lines
+					.get(line)
+					.map(|l| l.number)
+					.into_iter()
+					.collect(),
+				None => group.lines.iter().map(|l| l.number).collect(),
+			}),
+		})
 	};
-	if block.query.is_empty() {
-		return;
-	}
-	let Some((host, dir, target)) = app.stage.registered::<SearchView>(id).and_then(|v| {
-		let results = v.results.borrow();
-		let f = results.files.get(file_idx)?;
-		let l = f.lines.get(line_idx)?;
-		let dir = results.root.as_ref().unwrap_or(&v.dir).clone();
-		Some((v.host, dir, ReplaceTarget {
-			path:   f.path.clone(),
-			filter: ReplaceFilter::Lines(vec![l.number]),
-		}))
-	}) else {
-		return;
-	};
-	let ticket =
-		file::replace(app, host, &dir, &block.query, &block.replacement, block.options(), vec![
-			target,
-		]);
-	if let Some(view) = app.stage.registered_mut::<SearchView>(id) {
-		view.replace_ticket = Some(ticket);
+	if let Some(target) = target {
+		send_replace(app, vec![target]);
 	}
 }
 
-fn replace_in_file(app: &mut Tern, id: u64, file_idx: usize) {
-	let Some(block) = app.session.pane(id).and_then(|p| p.search()).cloned() else {
-		return;
-	};
-	if block.query.is_empty() {
-		return;
-	}
-	let Some((host, dir, target)) = app.stage.registered::<SearchView>(id).and_then(|v| {
-		let results = v.results.borrow();
-		let f = results.files.get(file_idx)?;
-		let dir = results.root.as_ref().unwrap_or(&v.dir).clone();
-		let lines: Vec<u32> = f.lines.iter().map(|l| l.number).collect();
-		Some((v.host, dir, ReplaceTarget {
-			path:   f.path.clone(),
-			filter: ReplaceFilter::Lines(lines),
-		}))
-	}) else {
-		return;
-	};
-	let ticket =
-		file::replace(app, host, &dir, &block.query, &block.replacement, block.options(), vec![
-			target,
-		]);
-	if let Some(view) = app.stage.registered_mut::<SearchView>(id) {
-		view.replace_ticket = Some(ticket);
-	}
-}
-
-fn ask_replace_all(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.registered::<SearchView>(id) {
-		let mut results = view.results.borrow_mut();
-		if !results.files.is_empty() {
-			results.confirming_replace_all = true;
-			app.ui.invalidate(view.root);
+/// Asks before Replace All, Cancel taking the keyboard so a reflex ⏎
+/// never replaces.
+fn ask_replace_all(app: &mut Tern) {
+	{
+		let mut results = app.search.results.borrow_mut();
+		if results.files.is_empty() || results.pending().is_some() {
+			return;
 		}
+		results.confirming = true;
+	}
+	render(app);
+	if let Some(nodes) = app.search.nodes {
+		app.ui.focus(nodes.cancel);
 	}
 }
 
-fn cancel_confirm(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.registered::<SearchView>(id) {
-		view.results.borrow_mut().confirming_replace_all = false;
-		app.ui.invalidate(view.root);
-	}
-}
-
-fn confirm_replace_all(app: &mut Tern, id: u64) {
-	let Some(block) = app.session.pane(id).and_then(|p| p.search()).cloned() else {
-		return;
-	};
-	if block.query.is_empty() {
-		return;
-	}
-	let Some((host, dir, targets)) = app.stage.registered::<SearchView>(id).map(|v| {
-		let results = v.results.borrow();
-		let dir = results.root.as_ref().unwrap_or(&v.dir).clone();
-		// Target only non-dismissed files & lines when results are complete,
-		// or all matching project files if results were capped.
-		let targets = if results.capped {
+/// Replaces every match listed (the lines not dismissed), or every match in
+/// the project when a bound cut the list short.
+fn replace_all(app: &mut Tern) {
+	let targets = {
+		let mut results = app.search.results.borrow_mut();
+		results.confirming = false;
+		if results.capped {
 			Vec::new()
 		} else {
 			results
@@ -1230,58 +726,351 @@ fn confirm_replace_all(app: &mut Tern, id: u64) {
 					filter: ReplaceFilter::Lines(f.lines.iter().map(|l| l.number).collect()),
 				})
 				.collect()
-		};
-		(v.host, dir, targets)
-	}) else {
+		}
+	};
+	render(app);
+	send_replace(app, targets);
+	focus(app, Field::Replace, false);
+}
+
+/// Sends a replace of the query's matches in `targets` (every file when
+/// empty) to the searched folder's hub.
+fn send_replace(app: &mut Tern, targets: Vec<ReplaceTarget>) {
+	let fields = Rc::clone(&app.search.fields);
+	if fields.query.is_empty() {
+		return;
+	}
+	let Some((host, root)) = searched(app) else {
 		return;
 	};
-	cancel_confirm(app, id);
-	let ticket =
-		file::replace(app, host, &dir, &block.query, &block.replacement, block.options(), targets);
-	if let Some(view) = app.stage.registered_mut::<SearchView>(id) {
-		view.replace_ticket = Some(ticket);
+	let ticket = file::replace(
+		app,
+		host,
+		&root,
+		&fields.query,
+		&fields.replacement,
+		fields.options(),
+		targets,
+	);
+	app.search.replacing = Some(ticket);
+}
+
+/// Moves the selection a row, bringing it into view.
+fn step(app: &mut Tern, down: bool) {
+	let selected = {
+		let mut results = app.search.results.borrow_mut();
+		results.step(down);
+		results.selected
+	};
+	render(app);
+	if let (Some(index), Some(nodes)) = (selected, app.search.nodes) {
+		let list = nodes.list;
+		app.ui
+			.after_layout(list, move |doc| doc.reveal_item(list, index, ScrollBlock::Nearest));
 	}
 }
 
-fn on_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
+/// ⏎ in a field: opens the selected match (`beside` the focused pane) or
+/// folds the selected file; in the replacement, asks to replace them all.
+fn submit(app: &mut Tern, field: Field, beside: bool) {
+	if field == Field::Replace {
+		ask_replace_all(app);
+		return;
+	}
+	let key = {
+		let results = app.search.results.borrow();
+		results.selected.map(|i| results.key(i))
+	};
+	if let Some(key) = key {
+		row(app, key, How::Open { beside });
+	}
+}
+
+/// Tab and ⇧Tab move between the bars' fields that show, wrapping.
+fn cycle(app: &mut Tern, from: NodeId, back: bool) {
+	let Some(nodes) = app.search.nodes else {
+		return;
+	};
+	let fields = &app.search.fields;
+	let shown: Vec<Field> = Field::ALL
+		.into_iter()
+		.filter(|f| match f {
+			Field::Query => true,
+			Field::Replace => fields.replace_open,
+			Field::Include | Field::Exclude => fields.filters_open,
+		})
+		.collect();
+	let at = nodes
+		.inputs
+		.field(from)
+		.and_then(|f| shown.iter().position(|&s| s == f))
+		.unwrap_or(0);
+	let next = if back {
+		(at + shown.len() - 1) % shown.len()
+	} else {
+		(at + 1) % shown.len()
+	};
+	focus(app, shown[next], true);
+}
+
+/// Keys in the overlay: Tab between fields, ↑↓ through the rows, ⏎ in a
+/// field, Esc (one layer: Replace All's question, then the overlay).
+fn keydown(doc: &mut Document, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
+	let target = ev.target;
+	let mods = ev.mods;
+	let input = doc.closest(target, "input").is_some();
 	match key {
-		Key::Tab => cycle_inputs(doc, ev),
-		Key::Down | Key::Up => {
-			if !doc
-				.component_state::<SearchPane>(root)
-				.is_some_and(|pane| !pane.results.borrow().index.is_empty())
-			{
-				return;
-			}
-			doc.emit(root, SearchAction::Move { down: matches!(key, Key::Down) });
-			ev.stop();
+		Key::Tab if !mods.primary && !mods.secondary && !mods.alt => {
+			let back = mods.shift;
+			crate::view::defer(doc, move |app| cycle(app, target, back));
 		},
-		Key::Enter => {
-			let selected = doc.component_state::<SearchPane>(root).and_then(|pane| {
-				let results = pane.results.borrow();
-				results.selected.map(|i| results.key(i))
+		Key::Down | Key::Up if !mods.primary && !mods.alt => {
+			let down = key == Key::Down;
+			crate::view::defer(doc, move |app| step(app, down));
+		},
+		Key::Enter if input => {
+			let beside = mods.primary || mods.alt;
+			crate::view::defer(doc, move |app| {
+				if let Some(field) = app.search.nodes.and_then(|n| n.inputs.field(target)) {
+					submit(app, field, beside);
+				}
 			});
-			if let Some(key) = selected {
-				let split = ev.mods.primary || ev.mods.alt;
-				doc.emit(root, SearchAction::Row { key, action: RowAction::Open { split } });
-				ev.prevent();
-				ev.stop();
-			}
 		},
 		Key::Escape => {
-			if doc.focused() == header_input(doc, root, "query")
-				&& !doc
-					.component_state::<SearchPane>(root)
-					.is_some_and(|pane| pane.results.borrow().confirming_replace_all)
-			{
-				return;
-			}
-			doc.emit(root, SearchAction::Escape);
-			ev.stop();
+			crate::view::defer(doc, |app| {
+				if app.search.results.borrow().confirming {
+					run(app, Act::Cancel);
+				} else {
+					close(app);
+				}
+			});
 		},
-		_ => {},
+		_ => return,
 	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// A field's edit, as the text it now holds.
+fn edited(doc: &mut Document, ev: &Event, field: Field) {
+	let text = doc.input_value(ev.target).to_owned();
+	doc.emit(ev.current, Act::Edit(field, text));
+}
+
+/// A press on row `key`: ⌘ or ⌥ opens a match beside.
+fn clicked(doc: &mut Document, ev: &mut Event, key: u64) {
+	let beside = ev.mods.primary || ev.mods.alt;
+	doc.emit(ev.current, Act::Row { key, how: How::Open { beside } });
+}
+
+/// A row's button: acts on its row without the row's own press.
+fn row_button(doc: &mut Document, ev: &mut Event, key: u64, how: How) {
+	ev.stop();
+	doc.emit(ev.current, Act::Row { key, how });
+}
+
+/// The icon of a file row.
+fn file_icon(path: &str) -> Icon {
+	stencil_code::Kind::guess(std::path::Path::new(path))
+		.icon()
+		.into()
+}
+
+/// Redraws the overlay from the fields and the results.
+fn render(app: &mut Tern) {
+	if let Some(nodes) = app.search.nodes {
+		render_into(app, nodes.root, nodes.column);
+	}
+}
+
+/// Draws the overlay's column (`column`, in the dim `root`).
+fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
+	let Tern { ui, search, .. } = app;
+	let fields = &*search.fields;
+	let results = search.results.borrow();
+	let case_title = match fields.case_mode {
+		CaseMode::Sensitive => "Match Case: on",
+		CaseMode::Smart | CaseMode::Insensitive => {
+			"Match Case: off (an uppercase letter in the query still counts)"
+		},
+	};
+	let placeholder = if search.place.is_empty() {
+		String::from("Search in project")
+	} else {
+		format!("Search in {}", search.place)
+	};
+	let asked = !fields.query.is_empty();
+	let listed = !results.files.is_empty();
+	let pending = results.pending().is_some();
+	let status = results.status();
+	let question = results.question();
+	let empty = format!(
+		"No matches in {}",
+		if search.place.is_empty() {
+			"the project"
+		} else {
+			&search.place
+		}
+	);
+	let replace_title = match Command::ReplaceInProject.shortcut() {
+		keys if keys.is_empty() => String::from("Replace"),
+		keys => format!("Replace  {keys}"),
+	};
+	let hint = format!("{} Open to the side", keymap::chord_label("cmd+enter"));
+	let (mut list, mut cancel) = (None, None);
+	let (mut query, mut replace, mut include, mut exclude) = (None, None, None, None);
+	ui!(patch ui, column =>
+		<div class="ps-col" role="dialog" aria-label="Search in project"
+			on:keydown={|doc, ev| keydown(doc, ev)}>
+			<div class="ps-bar" role="search">
+				<i:search/>
+				<input class="ps-in" ref={&mut query} type="text" spellcheck="false"
+					placeholder={placeholder.as_str()} aria-label="Search in project"
+					on:input={|doc, ev| edited(doc, ev, Field::Query)}/>
+				<span class="ps-opts" role="group" aria-label="Search options">
+					<button class="ps-opt" class:on={fields.case_mode == CaseMode::Sensitive}
+						title={case_title} aria-label="Match Case" on:click={Act::Case}>"Aa"</button>
+					<button class="ps-opt word" class:on={fields.whole_word}
+						title="Match Whole Word" aria-label="Match Whole Word" on:click={Act::Word}>"ab"</button>
+					<button class="ps-opt" class:on={fields.regex}
+						title="Use Regular Expression" aria-label="Use Regular Expression"
+						on:click={Act::Regex}>".*"</button>
+					<span class="ps-sep" aria-hidden="true"/>
+					<button class="ps-opt" class:on={fields.replace_open}
+						title={replace_title.as_str()} aria-label="Replace"
+						on:click={Act::ToggleReplace}><i:replace/></button>
+					<button class="ps-opt" class:on={fields.filtering()} class:open={fields.filters_open}
+						title="Files to Include and Exclude" aria-label="Files to Include and Exclude"
+						on:click={Act::ToggleFilters}><i:funnel/></button>
+				</span>
+			</div>
+			<div class="ps-bar ps-sub" class:off={!fields.replace_open}>
+				<i:replace/>
+				<input class="ps-in" ref={&mut replace} type="text" spellcheck="false"
+					placeholder="Replace with ($1 for a regex group)" aria-label="Replace with"
+					on:input={|doc, ev| edited(doc, ev, Field::Replace)}/>
+				<span class="ps-ask" class:off={!results.confirming}>{question.as_str()}</span>
+				<button class="ps-btn" ref={&mut cancel} class:off={!results.confirming}
+					on:click={Act::Cancel}>"Cancel"</button>
+				<button class="ps-btn bad" class:off={!results.confirming}
+					on:click={Act::Confirm}>"Replace"</button>
+				<button class="ps-btn" class:off={results.confirming}
+					title="Replace every match listed" on:click={Act::ReplaceAll}>"Replace All"</button>
+			</div>
+			<div class="ps-bar ps-sub" class:off={!fields.filters_open}>
+				<i:funnel/>
+				<input class="ps-in" ref={&mut include} type="text" spellcheck="false"
+					placeholder="Include: *.rs, crates/**" aria-label="Files to include"
+					on:input={|doc, ev| edited(doc, ev, Field::Include)}/>
+				<span class="ps-sep" aria-hidden="true"/>
+				<input class="ps-in" ref={&mut exclude} type="text" spellcheck="false"
+					placeholder="Exclude: target/**" aria-label="Files to exclude"
+					on:input={|doc, ev| edited(doc, ev, Field::Exclude)}/>
+				<button class="ps-opt" class:on={fields.every_file}
+					title="Search Hidden and Ignored Files" aria-label="Search Hidden and Ignored Files"
+					on:click={Act::EveryFile}><i:eye/></button>
+			</div>
+			<div class="ps-card" class:off={!asked}>
+				<div class="ps-list" class:off={!listed}>
+					<div ref={&mut list} role="tree" aria-label="Matches"/>
+				</div>
+				<div class="ps-empty" class:off={listed || pending || results.error.is_some()}>
+					{empty.as_str()}
+				</div>
+				<div class="ps-foot" class:off={!listed && !pending && results.error.is_none()}
+					class:flush={!listed}>
+					<span class="ps-status" class:live={pending} class:err={results.error.is_some()}>
+						{status.as_str()}
+					</span>
+					<span class="ps-hint" class:off={!listed}>{hint.as_str()}</span>
+				</div>
+			</div>
+		</div>
+	);
+	let (Some(list), Some(cancel)) = (list, cancel) else {
+		return;
+	};
+	let (Some(query), Some(replace), Some(include), Some(exclude)) =
+		(query, replace, include, exclude)
+	else {
+		return;
+	};
+	let inputs = Inputs { query, replace, include, exclude };
+	for field in Field::ALL {
+		let value = match field {
+			Field::Query => &fields.query,
+			Field::Replace => &fields.replacement,
+			Field::Include => &fields.include,
+			Field::Exclude => &fields.exclude,
+		};
+		ui.sync_input_value(inputs.of(field), None, value);
+	}
+	show_rows(ui, list, &search.results, &search.fields);
+	drop(results);
+	search.nodes = Some(Nodes { root, column, inputs, cancel, list });
+}
+
+/// Binds the list's rows to the result set, pulled as they scroll in.
+fn show_rows(ui: &mut Document, list: NodeId, results: &Rc<RefCell<Results>>, fields: &Rc<Fields>) {
+	let rows = results.borrow();
+	let data = Rc::clone(results);
+	let fields = Rc::clone(fields);
+	let selected = rows.selected;
+	let replacing = fields.replace_open;
+	let preview = (replacing && !rows.index.is_empty()).then(|| fields.options());
+	ui!(patch ui, list =>
+		<VirtualList selection={ItemSelection::Widget}
+			rows={rows.items(&fields)}
+			estimate={|index, _| match rows.index[index] {
+				At::File(_) => FILE_ROW,
+				At::Hit { .. } => HIT_ROW,
+			}}>
+			|index, key| match data.borrow().row(index) {
+				Row::File(group) => <div class="ps-file" class:on={selected == Some(index)}
+					class:folded={group.collapsed} role="treeitem"
+					aria-expanded={if group.collapsed { "false" } else { "true" }}
+					aria-selected={if selected == Some(index) { "true" } else { "false" }}
+					on:click={move |doc, ev| clicked(doc, ev, key)}>
+					<span class="ps-file-ic" aria-hidden="true"><i:{file_icon(&group.path)}/></span>
+					<span class="ps-name">{group.path.rsplit('/').next().unwrap_or(&group.path)}</span>
+					<span class="ps-dir">{group.path.rsplit_once('/').map_or("", |(dir, _)| dir)}</span>
+					<span class="ps-count">{group.matches}</span>
+					<span class="ps-acts">
+						if replacing {
+							<button class="ps-act" title="Replace the matches in this file"
+								aria-label="Replace in file"
+								on:click={move |doc, ev| row_button(doc, ev, key, How::Replace)}><i:replace/></button>
+						}
+						<button class="ps-act" title="Remove from the results" aria-label="Remove from the results"
+							on:click={move |doc, ev| row_button(doc, ev, key, How::Dismiss)}><i:x/></button>
+					</span>
+					<span class="ps-fold" aria-hidden="true"><i:chev/></span>
+				</div>,
+				Row::Hit(line) => <div class="ps-hit" class:on={selected == Some(index)} role="treeitem"
+					aria-selected={if selected == Some(index) { "true" } else { "false" }}
+					on:click={move |doc, ev| clicked(doc, ev, key)}>
+					<span class="ps-code">
+						for (run, (class, text)) in snippet(line, &fields, preview.as_ref())
+							.into_iter()
+							.enumerate(), key = run {
+							<span class={class}>{text}</span>
+						}
+					</span>
+					<span class="ps-lno">{line.number}</span>
+					<span class="ps-acts">
+						if replacing {
+							<button class="ps-act" title="Replace the matches on this line"
+								aria-label="Replace on line"
+								on:click={move |doc, ev| row_button(doc, ev, key, How::Replace)}><i:replace/></button>
+						}
+						<button class="ps-act" title="Remove from the results" aria-label="Remove from the results"
+							on:click={move |doc, ev| row_button(doc, ev, key, How::Dismiss)}><i:x/></button>
+					</span>
+				</div>,
+			}
+		</VirtualList>
+	);
 }

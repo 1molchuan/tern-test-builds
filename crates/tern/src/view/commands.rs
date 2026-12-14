@@ -1794,8 +1794,8 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.open_file"),
 		icon: Icon::File,
 	}],
-	/// Find text in the focused pane's project (opens the persistent Search
-	/// & Replace pane).
+	/// Find text in the focused pane's project: the search bar that drops
+	/// from the top of the window (also Find pressed twice).
 	SearchProject => [{
 		id: "search_project",
 		label: "Search in project…",
@@ -3166,6 +3166,16 @@ impl Command {
 			},
 			Self::Find => {
 				palette::close(app);
+				// Find again where a find already has the keyboard widens it
+				// to the project.
+				if super::search::has_focus(app) {
+					super::search::open(app, None);
+					return;
+				}
+				if find::has_focus(app) {
+					find::widen(app);
+					return;
+				}
 				let block = super::sqlite::find(app);
 				let block = block || super::notebook::find(app);
 				let block = block
@@ -3570,13 +3580,11 @@ impl Command {
 				return;
 			},
 			Self::SearchProject => {
-				palette::close(app);
-				super::search::open(app, false, None);
+				super::search::open(app, None);
 				return;
 			},
 			Self::ReplaceInProject => {
-				palette::close(app);
-				super::search::open(app, true, None);
+				super::search::open_replace(app);
 				return;
 			},
 			Self::FormatDocument => {

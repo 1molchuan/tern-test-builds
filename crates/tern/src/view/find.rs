@@ -282,6 +282,15 @@ pub fn open(app: &mut Tern) {
 	apply(app);
 }
 
+/// Find pressed again while the bar has the keyboard (⌘F ⌘F): the bar
+/// closes and its query goes on to the project search
+/// ([`super::search::widen`]).
+pub fn widen(app: &mut Tern) {
+	let query = app.find.bar().query(&app.ui).to_owned();
+	close(app);
+	super::search::widen(app, &query);
+}
+
 /// Closes the bar and clears the marks.
 pub fn close(app: &mut Tern) {
 	let Some(id) = app.find.pane.take() else {
@@ -825,7 +834,27 @@ mod tests {
 		(input.anchor(), input.caret())
 	}
 
-	/// Find again on an open bar selects the query kept from the last
+	/// Find pressed again while the bar has the keyboard (⌘F ⌘F) puts the
+	/// bar away and searches the project for its query.
+	#[test]
+	fn find_again_widens_to_the_project() {
+		use crate::view::{commands::Command, search};
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		Command::Find.run(&mut app);
+		set_query(&mut app, "needle");
+		assert!(has_focus(&app));
+		Command::Find.run(&mut app);
+		app.drain_deferred();
+		assert!(!is_open(&app));
+		assert!(search::has_focus(&app));
+		assert_eq!(search::state(&app).expect("open")["query"], "needle");
+	}
+
+	/// Opening an open bar again selects the query kept from the last
 	/// search, so typing replaces it.
 	#[test]
 	fn opening_again_selects_the_query() {

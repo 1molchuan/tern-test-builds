@@ -425,6 +425,8 @@ pub struct Tern {
 	pub palette:              palette::Palette,
 	/// The find bar.
 	pub find:                 find::Find,
+	/// The project search.
+	pub search:               search::Search,
 	/// The open context menu or rename field.
 	pub menus:                menus::Menus,
 	/// Input under way ([`Input`]).
@@ -840,6 +842,7 @@ impl Tern {
 			stage: stage::Stage::default(),
 			palette: palette::Palette::default(),
 			find: find::Find::default(),
+			search: search::Search::default(),
 			menus: menus::Menus::default(),
 			input: Input::default(),
 			quit: false,

@@ -40,6 +40,7 @@ In the same section:
 | --- | --- |
 | **Find in scrollback** | ⌘F (Ctrl+Shift+F) |
 | Older and newer match | ⌘G ⇧⌘G (F3 Shift+F3) |
+| Search the project for the query | ⌘F again (Ctrl+Shift+F again) |
 | **Jump to previous prompt**, **Jump to next prompt** | ⌘↑ ⌘↓ (Ctrl+Shift+Z Ctrl+Shift+X) |
 | **Scroll up a page**, **Scroll down a page** | ⌘PgUp ⌘PgDn (Ctrl+Shift+PgUp Ctrl+Shift+PgDn) |
 | **Scroll to top**, **Scroll to bottom** | ⌘Home ⌘End (Ctrl+Shift+Home Ctrl+Shift+End) |

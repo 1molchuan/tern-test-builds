@@ -1040,7 +1040,6 @@ fn kind(pane: &Pane) -> &'static str {
 		Body::Carly => "Carly chat",
 		Body::Workplane(_) => "Workplane",
 		Body::Chooser => "block chooser",
-		Body::Search(_) => "project search",
 		Body::Explorer(_) => "files",
 	}
 }

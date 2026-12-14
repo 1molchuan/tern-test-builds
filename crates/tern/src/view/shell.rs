@@ -61,6 +61,7 @@ pub fn mount(app: &mut Tern) {
 	super::phone::mount(app);
 	super::find::mount(app);
 	super::palette::mount(app);
+	super::search::mount(app);
 }
 
 /// The layout framing the terminals ([`chrome`]), none while the phone

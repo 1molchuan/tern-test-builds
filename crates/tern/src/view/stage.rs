@@ -3609,7 +3609,6 @@ fn sync_head(
 		None if pane.is_carly() => tr!("stage.stage.carly_block").into_owned(),
 		None if pane.is_workplane() => tr!("stage.stage.workplane").into_owned(),
 		None if pane.is_chooser() => tr!("stage.stage.block_chooser").into_owned(),
-		None if pane.is_search() => String::from("Project Search"),
 		None if head.agent => tr!("stage.stage.agent_block").into_owned(),
 		None => tr!("stage.stage.shell_block").into_owned(),
 	};
@@ -3956,6 +3955,7 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 pub fn focus_grid(app: &mut Tern) {
 	if super::account::is_shown(app)
 		|| palette::is_open(app)
+		|| super::search::is_open(app)
 		|| menus::is_open(app)
 		|| find::has_focus(app)
 		|| super::inbox::is_open(app)

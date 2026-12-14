@@ -308,9 +308,6 @@ enum Action {
 	/// Open file target `n` of [`Palette::targets`] at the line a search
 	/// found (where ↵'s modifiers say).
 	Hit(usize),
-	/// Open the persistent Project Search & Replace pane seeded with the
-	/// current palette query.
-	OpenSearchPane,
 	/// Jump to a document symbol (0-based line, 0-based column) in the
 	/// focused file block.
 	DocSymbol(u32, u32),
@@ -1955,9 +1952,6 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 					.unwrap_or_default();
 				return Some((item, marks, 0.0, i));
 			}
-			if item.action == Action::OpenSearchPane {
-				return Some((item, Vec::new(), 1000.0, i));
-			}
 			if let Action::WorkspaceSym(_) = item.action {
 				let marks = fuzzy(query, &item.label).map_or_default(|m| m.hits);
 				return Some((item, marks, (1000usize.saturating_sub(i)) as f64, i));
@@ -2455,11 +2449,6 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 		super::stage::focus_grid(app);
 		return;
 	}
-	if action == Action::OpenSearchPane {
-		let q = query(app);
-		super::search::open(app, false, (!q.is_empty()).then_some(q));
-		return;
-	}
 	// A git row: a scope row lists that scope, the rest run on the
 	// focused repository.
 	if let Action::Git(n) = action {
@@ -2562,11 +2551,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				app.render();
 			}
 		},
-		Action::OpenFile(..)
-		| Action::Hit(_)
-		| Action::DocSymbol(..)
-		| Action::WorkspaceSym(_)
-		| Action::OpenSearchPane => {},
+		Action::OpenFile(..) | Action::Hit(_) | Action::DocSymbol(..) | Action::WorkspaceSym(_) => {},
 		Action::Git(_) => {},
 	}
 	// Rows that opened another overlay already focused it.
@@ -2766,13 +2751,7 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 /// and an empty query only ends it.
 fn start_search(app: &mut Tern) {
 	let query = query(app);
-	let asked = app.session.focused().map(|pane| {
-		let dir = match pane.file() {
-			Some(b) if !b.is_note() => b.file.dir(),
-			_ => pane.dir.path.clone(),
-		};
-		(crate::session::hosts::host_of(pane.id), dir, query)
-	});
+	let asked = super::search::target(app).map(|(host, dir)| (host, dir, query));
 	if asked.is_some() && app.palette.search.asked == asked {
 		return;
 	}
@@ -2992,13 +2971,7 @@ fn symbols_status(app: &mut Tern) {
 /// Starts or updates the Workspace Symbols background query (`⌘T`).
 fn start_workspace_symbols(app: &mut Tern) {
 	let query = query(app);
-	let asked = app.session.focused().map(|pane| {
-		let dir = match pane.file() {
-			Some(b) if !b.is_note() => b.file.dir(),
-			_ => pane.dir.path.clone(),
-		};
-		(crate::session::hosts::host_of(pane.id), dir, query)
-	});
+	let asked = super::search::target(app).map(|(host, dir)| (host, dir, query));
 	if asked.is_some() && app.palette.ws_symbols.asked == asked {
 		return;
 	}

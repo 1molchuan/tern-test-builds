@@ -1810,9 +1810,29 @@ pub(crate) fn run_chord(ui: &mut stencil_ui::Document, root: NodeId, c: Chord) {
 			ui.emit(root, CodeAction::ToggleWrap);
 		},
 		Chord::Find(replace) => {
-			host::lend(ui, root, |ui, view, doc| {
-				view.open_find(ui, doc, find::Mode::Find, replace);
-			});
+			// Find again while the bar has the keyboard: the host may widen the
+			// search past this document ([`CodePolicy::widen`]), closing the bar.
+			let widen = (!replace)
+				.then(|| ui.context::<CodePolicy>(root).and_then(|p| p.widen.clone()))
+				.flatten();
+			let mut query = None;
+			if widen.is_some() {
+				host::lend(ui, root, |ui, view, _| {
+					let bar = &view.search.find;
+					if bar.is_open() && ui.focused_within(bar.nodes().root).is_some() {
+						query = Some(bar.query(ui).to_owned());
+					}
+				});
+			}
+			if let (Some(widen), Some(query)) = (widen, query)
+				&& widen(ui, root, &query)
+			{
+				host::lend(ui, root, |ui, view, doc| view.close_find(ui, doc));
+			} else {
+				host::lend(ui, root, |ui, view, doc| {
+					view.open_find(ui, doc, find::Mode::Find, replace);
+				});
+			}
 		},
 		Chord::Goto => {
 			host::lend(ui, root, |ui, view, doc| {

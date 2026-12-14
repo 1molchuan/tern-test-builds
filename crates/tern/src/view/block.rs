@@ -128,7 +128,6 @@ const FACTORIES: &[&Factory] = &[
 	&super::procs::FACTORY,
 	&super::replica::FACTORY,
 	&super::chooser::FACTORY,
-	&super::search::FACTORY,
 	&super::carly::block::FACTORY,
 	&super::screen::FACTORY,
 	&super::sqlite::FACTORY,

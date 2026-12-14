@@ -301,7 +301,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				files_changed,
 				replacements,
 				open_buffers_updated,
-				errors,
+				&errors,
 			);
 			false
 		},

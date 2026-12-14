@@ -1104,6 +1104,7 @@ fn find_next(app: &mut Tern, id: u64, text: &str) {
 fn overlay_open(app: &Tern) -> bool {
 	super::phone_sheet::is_open(app)
 		|| super::palette::is_open(app)
+		|| super::search::is_open(app)
 		|| super::menus::is_open(app)
 		|| super::picker::is_open(app)
 		|| super::theme_picker::is_open(app)

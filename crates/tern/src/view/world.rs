@@ -179,6 +179,11 @@ pub enum World {
 	/// Finds in the focused pane's scrollback.
 	#[op("find {query}")]
 	Find(String),
+	/// Opens the project search over the focused pane's project, searching
+	/// for the query when one is given (the rest of the line), and waits for
+	/// the search to finish.
+	#[op("project-search {query...}")]
+	ProjectSearch(String),
 	/// Opens the pane or tab popover menu.
 	#[op("context {menu}")]
 	Context(Menu),
@@ -737,6 +742,10 @@ impl scenario::World for World {
 				find::open(app);
 				find::set_query(app, query);
 				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::ProjectSearch(query) => {
+				super::search::open(app, (!query.is_empty()).then(|| query.clone()));
+				return Ok(Settle::Until { done: super::search::settled, then: SETTLED_MS });
 			},
 			Self::Context(menu) => {
 				app.render();
@@ -2294,6 +2303,7 @@ impl Tern {
 			"find": find::state(self).map(|(query, hits, current, nudge)| {
 				json!({ "query": query, "hits": hits, "current": current, "nudge": nudge })
 			}),
+			"project_search": super::search::state(self),
 			"theme_dark": s.themes.get(s.theme(true)).map(|t| t.name.clone()),
 			"theme_light": s.themes.get(s.theme(false)).map(|t| t.name.clone()),
 			"theme_preview": super::theme_picker::state(self),

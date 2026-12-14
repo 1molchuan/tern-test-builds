@@ -152,7 +152,6 @@ pub const fn default_size(pane: &Pane) -> Size {
 		// It never floats: any size will do.
 		Body::Workplane(_) => TERMINAL_SIZE,
 		Body::Chooser => FILE_SIZE,
-		Body::Search(_) => FILE_SIZE,
 		Body::Explorer(_) => FILE_SIZE,
 	}
 }

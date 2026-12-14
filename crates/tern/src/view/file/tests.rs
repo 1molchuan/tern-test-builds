@@ -907,8 +907,11 @@ fn project_search_lists_matching_lines_and_opens_the_file_at_one() {
 	assert_eq!(opened.goto, Some((1, 5)));
 }
 
+/// The project search's Tab moves between the fields that show, wrapping
+/// past the hidden filters, and each field's edits reach what it asks,
+/// after the redraws its edits caused too.
 #[test]
-fn search_cycles_only_open_fields_and_routes_their_edits_after_a_patch() {
+fn project_search_tab_cycles_the_shown_fields_and_routes_their_edits() {
 	use stencil_ui::{InputEvent, Key, Modifiers};
 
 	use super::super::search as search_view;
@@ -916,14 +919,14 @@ fn search_cycles_only_open_fields_and_routes_their_edits_after_a_patch() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let hub = hub();
 	let (mut app, _) = window_on(&hub, dir.path());
-	search_view::open(&mut app, true, Some("needle".into()));
-	let pane = app.session.panes.iter().find(|p| p.is_search()).unwrap().id;
+	search_view::open(&mut app, Some("needle".into()));
+	search_view::open_replace(&mut app);
 	let replace = app.ui.focused().expect("Replace on a seeded search");
 	app.ui.handle_input(InputEvent::Text("thread".into()));
 	app.drain_deferred();
-	let block = app.session.pane(pane).and_then(Pane::search).unwrap();
-	assert_eq!(block.replacement, "thread");
-	assert_eq!(block.query, "needle");
+	let state = search_view::state(&app).expect("open");
+	assert_eq!(state["replacement"], "thread");
+	assert_eq!(state["query"], "needle");
 
 	let tab = |app: &mut Tern, mods| {
 		app.ui.handle_input(InputEvent::KeyDown {
@@ -942,24 +945,19 @@ fn search_cycles_only_open_fields_and_routes_their_edits_after_a_patch() {
 	assert_eq!(app.ui.input_value(query), "needle");
 	tab(&mut app, Modifiers { shift: true, ..Modifiers::default() });
 	assert_eq!(app.ui.focused(), Some(replace));
+	// Tab selects the field's text, so typing replaces it.
 	app.ui.handle_input(InputEvent::Text("s".into()));
 	app.drain_deferred();
-	assert_eq!(
-		app.session
-			.pane(pane)
-			.and_then(Pane::search)
-			.unwrap()
-			.replacement,
-		"threads"
-	);
+	assert_eq!(search_view::state(&app).expect("open")["replacement"], "s");
 }
 
+/// The project search streams the matches in; ⏎ in the query opens the
+/// first one at its line and puts the bar away.
 #[test]
-fn persistent_search_pane_streams_results_and_workspace_symbols_jump() {
-	use super::super::{
-		palette::{self, Scope},
-		search as search_view,
-	};
+fn project_search_streams_matches_and_enter_opens_the_first() {
+	use stencil_ui::{InputEvent, Key, Modifiers};
+
+	use super::super::search as search_view;
 
 	let dir = tempfile::tempdir().expect("tmp");
 	let hub = hub();
@@ -969,29 +967,45 @@ fn persistent_search_pane_streams_results_and_workspace_symbols_jump() {
 		"engine.rs",
 		"pub struct QuantumCore {}\nimpl QuantumCore {\n\tpub fn ignite_core(&self) {}\n}\n",
 	);
-
-	// 1. Persistent Project Search pane opens, streams matches, and reports
-	//    state.
-	search_view::open(&mut app, true, Some(String::from("QuantumCore")));
-	let search_id = app
+	search_view::open(&mut app, Some(String::from("QuantumCore")));
+	until(&mut app, "project search results", |app| {
+		search_view::state(app).is_some_and(|s| s["done"] == true)
+	});
+	let state = search_view::state(&app).expect("open");
+	assert_eq!(state["query"], "QuantumCore");
+	assert_eq!(state["matches"], 2);
+	app.ui.handle_input(InputEvent::KeyDown {
+		key:      Key::Enter,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	app.drain_deferred();
+	assert!(!search_view::is_open(&app), "opening a match puts the bar away");
+	let opened = app
 		.session
 		.panes
 		.iter()
-		.find(|p| p.is_search())
-		.expect("search pane")
-		.id;
-	until(&mut app, "search pane results", |app| {
-		search_view::read(app, search_id)["matches"]
-			.as_u64()
-			.unwrap_or(0)
-			>= 2
-	});
-	let state = search_view::read(&app, search_id);
-	assert_eq!(state["query"], "QuantumCore");
-	assert_eq!(state["matches"], 2);
+		.filter_map(Pane::file)
+		.find(|b| b.file.name() == "engine.rs")
+		.expect("engine.rs opened");
+	assert_eq!(opened.goto, Some((0, 11)), "at the first match");
+}
 
-	// 2. Workspace Symbols scope indexes symbols and opens the file at the
-	//    symbol.
+/// The palette's Workspace Symbols scope indexes symbols and opens the
+/// file at the symbol.
+#[test]
+fn workspace_symbols_jump_to_the_symbol() {
+	use super::super::palette::{self, Scope};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	file_in(
+		dir.path(),
+		"engine.rs",
+		"pub struct QuantumCore {}\nimpl QuantumCore {\n\tpub fn ignite_core(&self) {}\n}\n",
+	);
 	palette::open_scope(&mut app, Scope::WorkspaceSymbols);
 	palette::set_query(&mut app, "ignite");
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -1014,40 +1028,6 @@ fn persistent_search_pane_streams_results_and_workspace_symbols_jump() {
 		.find(|b| b.file.name() == "engine.rs")
 		.expect("engine.rs opened");
 	assert_eq!(opened.goto.map(|(line, _)| line), Some(2));
-}
-
-/// The Project Search pane's options live in its session block, reached
-/// through [`Pane::search`] / [`Pane::search_mut`]: every toolbar toggle and
-/// the toolbar's key handler read and write the block through them, so the
-/// pane and the block must agree.
-#[test]
-fn project_search_options_round_trip_through_the_pane() {
-	use stencil_files::search::CaseMode;
-
-	let dir = tempfile::tempdir().expect("tmp");
-	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
-	let mut session = Session::new(settings, dir.path().to_path_buf(), true);
-	let id = session.open_search(true, Some(String::from("needle")));
-	let block = session
-		.pane(id)
-		.and_then(Pane::search)
-		.expect("a search block");
-	assert!(block.replace_open, "the Replace row opened");
-	assert_eq!(block.query, "needle");
-	let block = session
-		.pane_mut(id)
-		.and_then(Pane::search_mut)
-		.expect("a search block");
-	block.case_mode = CaseMode::Sensitive;
-	block.whole_word = true;
-	block.regex = true;
-	let block = session
-		.pane(id)
-		.and_then(Pane::search)
-		.expect("a search block");
-	assert_eq!(block.case_mode, CaseMode::Sensitive);
-	assert!(block.whole_word && block.regex);
-	assert!(session.pane(id).is_some_and(Pane::is_search));
 }
 
 /// One block holds a document on each of two files, each saving its

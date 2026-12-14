@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Project search**: press Find twice (⌘F ⌘F, Ctrl+Shift+F twice) in a terminal or a file, or ⇧⌘F (Ctrl+Alt+Shift+F), and a search bar drops from the top of the window with the project's matching lines streaming in under it, grouped by file; ⇧⌘H adds a Replace bar
 - **Pane gaps**: Change gaps… in the palette, or Settings › Appearance › Pane gap and Edge gap, sets how far apart pane cards stand and how far they sit from the window's edges in Tiles and with the Islands density
 - DevTools can reset live Elements edits without restarting Tern and save CSS diffs from Changes as `.patch` files
 - Sent pasted tldraw selections to terminal programs that read pastes as rendered PNGs instead of markup
@@ -85,7 +86,6 @@ versions (`src/changelog.rs`).
 - Typing the first letter in the Settings search no longer freezes the window for a moment
 - The DevTools element picker can select the tab strip and other draggable areas without moving the window
 - New text files in Git Changes show how many lines they add before you stage them
-- Closing a Project Search block stops a search still running in it
 - Picking an element on macOS leaves DevTools focused instead of switching to the inspected window
 - The focus ring in Find in scrollback now follows the curve of the floating bar
 - The image annotator's Cancel and Done buttons line up with its tools, without the bent divider before Cancel

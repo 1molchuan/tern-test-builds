@@ -71,6 +71,7 @@ pub(super) struct SwipeGateInput {
 pub(super) fn gate_input(app: &Tern) -> SwipeGateInput {
 	SwipeGateInput {
 		free: !palette::is_open(app)
+			&& !super::search::is_open(app)
 			&& !picker::is_open(app)
 			&& !peek::is_open(app)
 			&& !peek::zooming(app),
@@ -337,6 +338,7 @@ fn swipe(doc: &mut Document, ev: &mut Event) {
 /// session, nothing modal up, the stage not moved by the peek.
 fn can(app: &Tern, way: Way) -> bool {
 	!palette::is_open(app)
+		&& !super::search::is_open(app)
 		&& !picker::is_open(app)
 		&& !peek::is_open(app)
 		&& !peek::zooming(app)

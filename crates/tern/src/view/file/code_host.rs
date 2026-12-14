@@ -72,6 +72,11 @@ pub(in crate::view) fn policy(id: u64) -> CodePolicy {
 			});
 			true
 		})),
+		widen: Some(Rc::new(|doc, _root, query| {
+			let query = query.to_owned();
+			crate::view::defer(doc, move |app| crate::view::search::widen(app, &query));
+			true
+		})),
 		..CodePolicy::default()
 	}
 }
