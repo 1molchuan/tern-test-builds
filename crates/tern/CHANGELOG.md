@@ -54,6 +54,7 @@ versions (`src/changelog.rs`).
 - File listings, editors and chat attachments recognize the same filename extensions, including aliases like `.jpe` for JPEG
 - File editors use softer syntax colors and zoom separately from terminals. Set text size, line height and macOS text thickness in Settings › Files & Editor
 - Closing the open tab passes its highlight on to the tab you land on: its title fades toward that tab and + slides in behind, instead of the tab being cut off at once
+- Switching tabs stretches the highlight toward the new tab as one drop whose tail tapers off behind it, instead of two shapes pulled apart
 - AI usage widgets name monthly limits 30d, like the 5h and 7d ones, instead of Monthly
 - A shortcut's keycap is one cap instead of a cap per key, and on Windows and Linux menus, tooltips and keycaps drop the + signs and show ⇧ for Shift, ↵ for Enter and the Windows logo for the Windows key
 - With Settings › Keyboard › Ctrl and ⌘ swapped on, menus, tooltips and keycaps show shortcuts in macOS's symbols (⇧⌘V) instead of Ctrl+Shift+V

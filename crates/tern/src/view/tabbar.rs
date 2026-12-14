@@ -42,9 +42,11 @@
 //! leading end is a box the layout pass carries to the active tab on
 //! [`TAB_SPRING`] with the tabs (critically damped,
 //! ~280 ms, no overshoot), its trailing end follows on the softer
-//! [`TRAIL_SPRING`], so the fill stretches toward the new tab, necks and
-//! parts on a long way, and draws back into one pill there, turning from
-//! the old tab's fill into the new one's as its leading end goes (their
+//! [`TRAIL_SPRING`], so the fill stretches toward the new tab like a
+//! teardrop, its tail tapering off behind it to a tip that shrinks the
+//! further it trails ([`outline`]), and draws back into one pill there,
+//! turning from the old tab's fill into the new one's as its leading end
+//! goes (their
 //! color labels crossfade; the tabs' own fill hides meanwhile,
 //! `.tb-tabs.flying`), and each label it passes takes the open tab's ink
 //! as its leading end covers it, frame for frame, the close button of the
@@ -63,7 +65,12 @@
 //! over the frame that shows the tab it glides to ([`hold_motion`]); a
 //! press on a tab lets it set off before then ([`select`]).
 
-use std::{slice, sync::LazyLock};
+use std::{
+	f64::consts::{FRAC_PI_2, PI},
+	fmt::Write as _,
+	slice,
+	sync::LazyLock,
+};
 
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
@@ -134,17 +141,20 @@ pub(super) const TAB_SPRING: (f64, f64) = (529.0, 46.0);
 const TRAIL_SPRING: (f64, f64) = (289.0, 34.0);
 /// How long the fill's trailing end holds before it follows (ms).
 const TRAIL_DELAY_MS: f64 = 40.0;
-/// How much the fill's trailing end narrows and flattens at full stretch
-/// (fractions of its width and height): the tail. A drop that parts on a
-/// long way stays under 60 % of a tab, so it never reads as a second
-/// selected tab.
-const TAIL: (f64, f64) = (0.45, 0.35);
-/// The least smoothness of the fill's union while its ends are apart (px).
-const SMOOTH_MIN: f64 = 6.0;
+/// How much the fill's trailing end narrows at full stretch (a fraction of
+/// its width): the tail stays under 60 % of a tab, so it never reads as a
+/// second selected tab.
+const TAIL: f64 = 0.45;
+/// How much the tail's tip shrinks at full stretch (a fraction of the
+/// thickness of the tab the fill goes to).
+const TIP: f64 = 0.65;
 /// How far the fill's trailing end may fall behind its leading one: the
-/// gap between them, in smoothnesses (past ½ the two drops would part, and
-/// a distant switch would read as two selected tabs): it necks, never parts.
+/// gap between their boxes, in half heights of the tab it goes to, which
+/// the tail's taper bridges: the fill never parts.
 const REACH: f64 = 0.4;
+/// How many beads trace the fill's tail ([`outline`]): spaced by their own
+/// size, finely enough that their union reads as one smooth contour.
+const BEADS: usize = 32;
 /// How long a new tab's contents take to come in (ms; opaque at 60 %).
 const ARRIVE_MS: f64 = 250.0;
 /// How far right of its place a new tab's contents start (px).
@@ -1585,12 +1595,14 @@ fn animate_tabs(
 			let (start, end) = (f64::from(start), f64::from(end));
 			let room = |x: f64| end + (start - end) * (1.0 - x);
 			let (keys, ms) = match hand {
-				Some((from, to, _)) => {
+				Some((from, to, pill)) => {
+					let radius = pill.radius(to.rect);
 					let keys = frames(WAYS.0.iter().map(|&way| {
-						// Where its bodies end together, their smooth
-						// union swells a quarter of its smoothness past them.
-						let (lead, tail, smooth) = drops((from.rect, to.rect), way);
-						let fill = far(&lead).max(far(&tail)) + smooth / 4.0;
+						let (head, tail, stretch) = drops((from.rect, to.rect), way);
+						let fill = outline(head, tail, stretch, radius)
+							.iter()
+							.map(|(r, _)| far(r))
+							.fold(f64::MIN, f64::max);
 						Frame::new().set(side, room(way.0).max(fill.min(start)))
 					}));
 					(keys, WAYS.1)
@@ -1749,17 +1761,15 @@ fn ride(
 	// Room for the fill from any tab the strip shows, on every side (the
 	// way may run either way, and the leading box may set off wider than
 	// the glide it ends as): [`bodies`] holds the tail within [`REACH`] of
-	// smoothing (at most half a tab's height) of the leading box, no wider
-	// or taller than the widest and tallest tab. Each travel's plan grows
+	// half a tab's height of the leading box, no wider or taller than the
+	// widest and tallest tab. Each travel's plan grows
 	// it to what it really reaches ([`retrace`]).
 	let (wide, tall) = labels
 		.iter()
 		.flat_map(|l| [l.from, l.to])
 		.chain([a, b])
 		.fold((0.0_f64, 0.0_f64), |(w, h), r| (w.max(f64::from(r.w)), h.max(f64::from(r.h))));
-	let smooth = (tall / 2.0).max(SMOOTH_MIN);
-	let swell = REACH * smooth + smooth / 4.0 + REACH_MARGIN;
-	let side = wide.max(tall) + swell;
+	let side = wide.max(tall) + REACH * tall / 2.0 + REACH_MARGIN;
 	let reach = Sides { left: side, top: side, right: side, bottom: side };
 	let glide = ui.create(Tag::Span);
 	ui.append(into, glide);
@@ -1785,7 +1795,7 @@ fn ride(
 }
 
 /// The least room the riding body keeps past what its plan reaches (px):
-/// the union's swell past its bodies and the drop shadow's contact.
+/// the rounding where its beads cross and the drop shadow's contact.
 const REACH_MARGIN: f64 = 2.0;
 
 /// The fill at rest on a glide `w` × `h` (px) in a body reaching `reach`
@@ -1838,10 +1848,10 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 		.unwrap_or(from);
 	let size = (from.w.min(to.w), to.h);
 	let mut trail = Vec::with_capacity(WAYS.0.len());
-	// Each sample's leading box, tail and smoothness, and what they reach
-	// past the glide (its box is `to`'s size wherever it is drawn).
+	// Each sample's outline (its head first), and what it reaches past the
+	// glide (its box is `to`'s size wherever it is drawn).
 	let mut need = Sides::default();
-	let plan: Vec<(DRect, DRect, f64)> = WAYS
+	let plan: Vec<[Blob; BEADS + 1]> = WAYS
 		.0
 		.iter()
 		.enumerate()
@@ -1853,37 +1863,38 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 			};
 			let base = between(tail_from, to, behind);
 			trail.push(base);
-			let (head, tail, smooth) = bodies(between(from, to, lead), base, size);
-			let swell = smooth / 4.0 + REACH_MARGIN;
-			let (x, y) = (tail.x - head.x, tail.y - head.y);
-			need = need.max(Sides {
-				left:   -x + swell,
-				top:    -y + swell,
-				right:  (x + tail.w).max(head.w) - to.w + swell,
-				bottom: (y + tail.h).max(head.h) - to.h + swell,
-			});
-			(head, tail, smooth)
+			let (head, tail, stretch) = bodies(between(from, to, lead), base, size);
+			let blobs = outline(head, tail, stretch, radius);
+			for &(r, _) in &blobs {
+				let (x, y) = (r.x - head.x, r.y - head.y);
+				need = need.max(Sides {
+					left:   -x + REACH_MARGIN,
+					top:    -y + REACH_MARGIN,
+					right:  x + r.w - to.w + REACH_MARGIN,
+					bottom: y + r.h - to.h + REACH_MARGIN,
+				});
+			}
+			blobs
 		})
 		.collect();
 	let reach = held.max(need);
 	let keys: Vec<KeyframeSpec> = plan
 		.iter()
-		.map(|&(head, tail, smooth)| {
-			let round = |r: DRect| {
-				format!(
-					"round-rect({:.2}px {:.2}px {:.2}px {:.2}px / {:.2}px)",
-					reach.left + r.x - head.x,
-					reach.top + r.y - head.y,
-					r.w,
-					r.h,
-					radius
-				)
-			};
+		.map(|blobs| {
+			let head = blobs[0].0;
+			let mut shape = String::from("shape-union(0px");
+			for &(r, corner) in blobs {
+				let (x, y) = (reach.left + r.x - head.x, reach.top + r.y - head.y);
+				// Writing to a String never fails.
+				let _ = write!(
+					shape,
+					", round-rect({x:.2}px {y:.2}px {:.2}px {:.2}px / {corner:.2}px)",
+					r.w, r.h
+				);
+			}
+			shape.push(')');
 			Frame::new()
-				.set(
-					stencil_effects::shape::property(),
-					format!("shape-union({:.2}px, {}, {})", smooth, round(head), round(tail)),
-				)
+				.set(stencil_effects::shape::property(), shape)
 				.into()
 		})
 		.collect();
@@ -1912,7 +1923,7 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 		doc.anim_defer_start(body);
 	}
 	if travel.retarget {
-		let heads: Vec<DRect> = plan.iter().map(|&(head, ..)| head).collect();
+		let heads: Vec<DRect> = plan.iter().map(|blobs| blobs[0].0).collect();
 		let inks = reink(doc, inks, &heads, travel.deferred);
 		if let Some(ride) = doc.state_mut::<Ride>(glide) {
 			ride.inks = inks;
@@ -2139,38 +2150,95 @@ fn between(a: DRect, b: DRect, x: f64) -> DRect {
 	DRect::from((a + (b - a) * x).to_array())
 }
 
-/// The liquid fill's two bodies with its leading end `lead` and its
-/// trailing end `trail` of the way from tab box `from` to `to` (in their
-/// px), and the smoothness of their union (px) ([`bodies`]).
+/// The liquid fill's skeleton with its leading end `lead` and its trailing
+/// end `trail` of the way from tab box `from` to `to` (in their px)
+/// ([`bodies`]).
 fn drops((from, to): (Rect, Rect), (lead, trail): (f64, f64)) -> (DRect, DRect, f64) {
 	let (a, b) = (from.as_drect(), to.as_drect());
 	bodies(between(a, b, lead), between(a, b, trail), (a.w.min(b.w), b.h))
 }
 
-/// The liquid fill's two bodies from its leading box `lead_box` and its
+/// The liquid fill's skeleton from its leading box `lead_box` and its
 /// tail's unnarrowed box `trail_box`, on a way between tabs at least
-/// `size.0` wide that ends on one `size.1` high, and the smoothness of
-/// their union (px): the leading box and the tail, whose smoothness (up
-/// to half the tab's height half a tab's width apart) and [`TAIL`] (in
-/// full a tab's width apart) grow with how far apart the ends are, the
-/// tail held within [`REACH`] of the leading box.
+/// `size.0` wide that ends on one `size.1` high: the leading box, the
+/// tail's box, narrowed by [`TAIL`] and held within [`REACH`] of the
+/// leading box, and how stretched the fill is (0 at rest, 1 a tab's width
+/// apart), which [`outline`] draws.
 fn bodies(lead_box: DRect, trail_box: DRect, (narrow, high): (f64, f64)) -> (DRect, DRect, f64) {
 	let d = lead_box.center() - trail_box.center();
 	let apart = d.length();
 	let stretch = (apart / narrow.max(1.0)).min(1.0);
-	// Never sharper than SMOOTH_MIN once the ends part by a couple of px:
-	// two rectangles a pixel off each other in a near-sharp union show a
-	// step where they meet. Exactly one tab at rest (k 0).
-	let smooth = ((2.0 * stretch).min(1.0) * high / 2.0).max(SMOOTH_MIN * (apart / 2.0).min(1.0));
-	let (nw, nh) = (trail_box.w * (1.0 - TAIL.0 * stretch), trail_box.h * (1.0 - TAIL.1 * stretch));
-	let reach = f64::midpoint(lead_box.w, nw) + REACH * smooth;
+	let nw = trail_box.w * (1.0 - TAIL * stretch);
+	let reach = f64::midpoint(lead_box.w, nw) + REACH * (2.0 * stretch).min(1.0) * high / 2.0;
 	let pull = if apart > reach {
 		1.0 - reach / apart
 	} else {
 		0.0
 	};
 	let c = trail_box.center() + d * pull;
-	(lead_box, DRect::new(c.x - nw / 2.0, c.y - nh / 2.0, nw, nh), smooth)
+	(lead_box, DRect::new(c.x - nw / 2.0, c.y - trail_box.h / 2.0, nw, trail_box.h), stretch)
+}
+
+/// One rounded rectangle of the fill's outline ([`outline`]): its box and
+/// corner radius (px).
+type Blob = (DRect, f64);
+
+/// The liquid fill's outline from its skeleton ([`bodies`]): the leading
+/// box `head` (corners `radius` at rest, a capsule once its tail trails it)
+/// and [`BEADS`] circles tracing its tail as a teardrop, from a round tip
+/// at the back of `tail` ([`TIP`]) swelling along a quarter sine into the
+/// head's back at its full thickness, so the fill stretches as one drop
+/// rather than as two boxes. Exactly `head` at rest, unioned with no
+/// smoothing: the beads' own curve is the contour.
+fn outline(head: DRect, tail: DRect, stretch: f64, radius: f64) -> [Blob; BEADS + 1] {
+	/// 0 → 1 along a half cosine: flat at both ends.
+	fn wave(x: f64) -> f64 {
+		0.5 - 0.5 * (PI * x.clamp(0.0, 1.0)).cos()
+	}
+	let d = head.center() - tail.center();
+	let apart = d.length();
+	// Along the way and across it: a row of tabs or a column.
+	let row = d.x.abs() >= d.y.abs();
+	let along = |r: DRect| if row { (r.w, r.h) } else { (r.h, r.w) };
+	let ((head_along, head_across), (tail_along, _)) = (along(head), along(tail));
+	let rh = head_across / 2.0;
+	let corner = radius + (rh - radius) * wave(apart / rh.max(1.0));
+	let mut blobs = [(head, corner); BEADS + 1];
+	if apart < 1e-3 {
+		return blobs;
+	}
+	let u = d / apart;
+	// Positions along the way from the tail's center: the tip's, its back
+	// where the tail's box ends, and the center of the head's back cap,
+	// where the tail meets the head at its full thickness.
+	let cap = apart - (head_along / 2.0 - rh);
+	let tip = rh * (1.0 - TIP * stretch);
+	let start = (tip - tail_along / 2.0).min(cap);
+	let len = cap - start;
+	let thick = |x: f64| tip + (rh - tip) * (FRAC_PI_2 * x.clamp(0.0, 1.0)).sin();
+	// Beads at even steps of length over thickness, so thin stretches get
+	// as many as their curve needs: `measure[i]` is that sum up to sample i.
+	const SAMPLES: usize = 64;
+	let mut measure = [0.0; SAMPLES + 1];
+	for i in 1..=SAMPLES {
+		let x = i as f64 / SAMPLES as f64;
+		measure[i] = measure[i - 1] + len / SAMPLES as f64 / thick(x).max(0.5);
+	}
+	for (k, blob) in blobs[1..].iter_mut().enumerate() {
+		let goal = measure[SAMPLES] * k as f64 / (BEADS - 1) as f64;
+		let i = measure.partition_point(|&m| m < goal).clamp(1, SAMPLES);
+		let span = measure[i] - measure[i - 1];
+		let within = if span > 0.0 {
+			(goal - measure[i - 1]) / span
+		} else {
+			0.0
+		};
+		let x = ((i - 1) as f64 + within) / SAMPLES as f64;
+		let r = thick(x);
+		let c = tail.center() + u * (start + len * x);
+		*blob = (DRect::new(c.x - r, c.y - r, 2.0 * r, 2.0 * r), r);
+	}
+	blobs
 }
 
 /// An opacity fade `from` → `to`.
@@ -2575,8 +2643,9 @@ mod tests {
 			} else {
 				f64::from(tab_flip().progress(i as f64 * step))
 			};
-			let (head, tail, _) = bodies(between(from, to, lead), base, (from.w.min(to.w), to.h));
-			for r in [head, tail] {
+			let (head, tail, stretch) =
+				bodies(between(from, to, lead), base, (from.w.min(to.w), to.h));
+			for (r, _) in outline(head, tail, stretch, 12.0) {
 				let (x, y) = (r.x - head.x, r.y - head.y);
 				assert!(
 					x >= -reach.left
@@ -2589,5 +2658,35 @@ mod tests {
 		}
 		let ink = ride.inks[0];
 		assert!(ink.color.is_some(), "the label the fill now reaches is inked from the new travel");
+	}
+
+	/// The fill is exactly its tab at rest, and on a long way one body: its
+	/// beads run from the tail's tip into the head's back, each overlapping
+	/// the next and no thinner than the one behind it, so the tail tapers
+	/// off without a gap or a pinch.
+	#[test]
+	fn the_liquid_outline_rests_as_the_tab_and_tapers_unbroken() {
+		let tab = DRect::new(0.0, 0.0, 120.0, 26.0);
+		for blob in outline(tab, tab, 0.0, 8.0) {
+			assert_eq!(blob, (tab, 8.0), "at rest the fill is its tab");
+		}
+		let (head, tail, stretch) = bodies(DRect::new(500.0, 0.0, 120.0, 26.0), tab, (120.0, 26.0));
+		assert!(stretch > 0.99, "a long way stretches the fill fully");
+		let blobs = outline(head, tail, stretch, 8.0);
+		let beads = &blobs[1..];
+		for &[(a, _), (b, _)] in beads.array_windows() {
+			assert!(
+				(a.center() - b.center()).length() < (a.w + b.w) / 2.0,
+				"neighboring beads overlap: {a:?} {b:?}"
+			);
+			assert!(b.h >= a.h - 1e-9, "the tail thickens toward the head: {a:?} {b:?}");
+		}
+		let (tip, cap) = (beads[0].0, beads[BEADS - 1].0);
+		assert!((tip.x - tail.x).abs() < 1e-6, "the tip ends where the tail does: {tip:?}");
+		assert!(tip.h < head.h / 2.0, "a long way shrinks the tip: {tip:?}");
+		assert!(
+			cap.x >= head.x - 1e-6 && cap.right() <= head.right() + 1e-6 && cap.h >= head.h - 1e-6,
+			"the last bead fills the head's back cap: {cap:?} {head:?}"
+		);
 	}
 }
