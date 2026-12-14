@@ -1164,6 +1164,14 @@ opt-level = 0
 [profile.dev.package.stencil-i18n-macros]
 opt-level = 3
 
+# stencil-tern (~640k lines) is the last unit of every build and test run, and
+# the lib and its unit tests compile on one frontend thread each. The parallel
+# frontend checks it 2-2.5x faster (48 s -> 21 s with 8 threads under load).
+# It makes the .rmeta nondeterministic, which costs cache hits only for the
+# binaries and tests above it, and those rebuild whenever it changes anyway.
+[profile.dev.package.stencil-tern]
+rustflags = ["-Clto=off", "-Zthreads=8"]
+
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
 # ThinLTO still inlines across them and across crates. One unit would leave
 # ThinLTO only crate boundaries to work on and serialize the largest crate
@@ -1192,6 +1200,12 @@ codegen-units = 16
 opt-level = 3
 codegen-units = 16
 
+# The parallel frontend for stencil-tern, as in dev. A package's rustflags
+# replace its profile's, so `ci` and `wasm-player`, which set their own, repeat
+# them in stencil-tern entries of their own.
+[profile.release.package.stencil-tern]
+rustflags = ["-Zthreads=8"]
+
 # What CI ships (tools/build/package-tern.sh): `release` with panic and
 # #[track_caller] locations redacted by -Zlocation-detail=none. stencil_shipping
 # removes automatic tracing source metadata, the developer fixture-root lookup and
@@ -1210,6 +1224,11 @@ debug = "line-tables-only"
 strip = "none"
 trim-paths = "all"
 rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]
+
+# `ci`'s rustflags plus the parallel frontend: the stencil-tern entry `ci`
+# inherits from `release` would otherwise replace them.
+[profile.ci.package.stencil-tern]
+rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 
 # `release` with symbols kept for `samply`/Instruments.
 # `cargo build --profile release-profiling`.
@@ -1232,6 +1251,10 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]
 [profile.wasm-player.package."*"]
 opt-level = "s"
 codegen-units = 1
+
+# As `[profile.ci.package.stencil-tern]`: tern-web links stencil-tern.
+[profile.wasm-player.package.stencil-tern]
+rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 
 # merman-render 0.9.2 with `// stencil patch:` fixes that match the web
 # prototype's mermaid 11.16 (PLAN.md, diagram section) and omit invalid
