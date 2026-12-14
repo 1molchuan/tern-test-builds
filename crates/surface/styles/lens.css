@@ -199,7 +199,7 @@
 	   neutral hairline and contact shadow, a 6% tint of the tone; the tone
 	   itself is carried by the head's leading icon and word. One tone carrier
 	   per block: a failed block's rail stays quiet when its cards are toned */
-	.sf-block-body .sf-card[data-tone]:not([data-tone='neutral']):not(.selected) {
+	.sf-block-body .sf-card[data-tone]:not([data-tone='neutral'], [data-role='lens.build.issue'], .selected) {
 		background: color-mix(in srgb, var(--tc) 6%, var(--card));
 		box-shadow:
 			0 0 0 1px var(--l1),
@@ -461,6 +461,140 @@
 		height: 16px;
 		padding: 0 6px;
 		font-size: 11px;
+	}
+
+	/* Build results stay in the terminal flow: one outcome and the Raw
+	   controls above the output, no rail around the run or its issues. */
+	.sf-block:has(> .sf-block-body [data-role='lens.build.result']) {
+		padding: 0;
+		&::before {
+			content: none;
+		}
+	}
+	html:not(.tn-phone) .sf-block:has(> .sf-block-body [data-role='lens.build.result']) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0 8px;
+		> .sf-block-body {
+			grid-column: 1 / -1;
+			grid-row: 2;
+			padding-top: 4px;
+			box-shadow: inset 0 1px 0 var(--l1);
+		}
+		> .sf-block-foot {
+			grid-column: 1;
+			grid-row: 1;
+			justify-content: flex-end;
+			margin: 0;
+			color: var(--t3);
+			> .sf-badge {
+				padding: 0;
+				gap: 4px;
+				font-size: 12px;
+				color: var(--t2);
+				background: none;
+				box-shadow: none;
+				&::before {
+					content: '⊗';
+					color: var(--bad);
+				}
+			}
+		}
+		> .sf-block-bar {
+			grid-column: 2;
+			grid-row: 1;
+			position: static;
+			height: 24px;
+			padding: 0;
+			color: var(--t2);
+			background: none;
+			box-shadow: none;
+			backdrop-filter: none;
+			opacity: 1;
+			transform: none;
+			transition: none;
+			.sf-block-lens, .sf-block-opt.on {
+				display: none;
+			}
+			.sf-block-seg {
+				height: auto;
+				padding: 0;
+				background: none;
+			}
+			.sf-block-opt, .sf-block-copy {
+				height: 20px;
+				&:hover {
+					background: var(--l1);
+				}
+			}
+			.sf-block-copy {
+				width: 20px;
+			}
+		}
+	}
+	.sf-block-body .sf-col[data-role='lens.build.result'] {
+		gap: 4px;
+	}
+	.sf-block-body [data-role='lens.build.summary'] {
+		font: 12px/18px var(--sans);
+	}
+	/* An issue is a row, not a card. Only the source gets a quiet well. */
+	.sf-block-body .sf-card[data-role='lens.build.issue'] {
+		--issue-leading: 44px;
+		background: none;
+		box-shadow: none;
+		> .sf-card-head {
+			flex-wrap: wrap;
+			column-gap: 6px;
+			row-gap: 0;
+			min-height: 28px;
+			padding: 3px 4px;
+			border-radius: var(--row-r);
+			> .sf-chev {
+				order: -1;
+				width: 14px;
+				height: 14px;
+				margin: 0;
+			}
+			> .sf-card-ic {
+				width: 14px;
+				height: 14px;
+			}
+			> .sf-head {
+				flex: 1 1 12em;
+			}
+			> .sf-card-meta:not(.sf-hidden) {
+				flex: none;
+				max-width: 100%;
+				margin-left: auto;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+				font: 12px/16px var(--sans);
+				.sf-link {
+					color: var(--accent-ink);
+				}
+			}
+		}
+		&:not(.collapsible) > .sf-card-head > .sf-chev {
+			display: grid;
+			visibility: hidden;
+		}
+		> .sf-card-body {
+			padding: 0 0 4px var(--issue-leading);
+			> .sf-text {
+				font: 12px/17px var(--sans);
+			}
+			> .sf-code {
+				border-radius: 6px;
+				background: var(--l1);
+				.sf-ln.mk {
+					background: none;
+					box-shadow: none;
+				}
+			}
+		}
 	}
 
 	/* a diagnostic's `:line:col` in its card head: a quiet fact of its own, a

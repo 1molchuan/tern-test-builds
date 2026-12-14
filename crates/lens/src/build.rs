@@ -800,11 +800,7 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 	head.push(span(d.message.clone(), "strong"));
 	let mut body = Vec::new();
 	if let Some(p) = &d.path {
-		let place = match (d.line, d.col) {
-			(Some(l), Some(c)) => format!(":{l}:{c}"),
-			(Some(l), None) => format!(":{l}"),
-			_ => String::new(),
-		};
+		let place = diagnostic_position(d);
 		let url = href(p, cwd, d.line, d.col);
 		// Under its file's section the location joins the head, its own
 		// quiet span after the message (`--t3`), never a line of its own.
@@ -827,8 +823,57 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 			body.push(text(spans));
 		}
 	}
+	body.extend(diagnostic_details(d));
+	card(head, body).tone(tone).key(diagnostic_key(d))
+}
+
+/// An issue row with a separate source link and locally collapsible compiler
+/// detail.
+pub fn inline_diagnostic(d: &Diag, cwd: Option<&Path>, open: bool) -> Node {
+	let mut head = vec![span(d.message.clone(), "strong")];
+	if let Some(code) = &d.code {
+		head.push(span(format!("  {code}"), "muted"));
+	}
+	let body = diagnostic_details(d);
+	let collapsible = !body.is_empty();
+	let icon = match d.severity {
+		Severity::Error => "error",
+		Severity::Warning => "warning",
+		Severity::Note | Severity::Help => "info",
+	};
+	let mut issue = card(head, body)
+		.role("lens.build.issue")
+		.tone(d.severity.tone())
+		.prop("icon", icon)
+		.key(format!("{}:{}", diagnostic_key(d), d.message));
+	if let Some(path) = &d.path {
+		let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+		let label = format!("{name}{}", diagnostic_position(d));
+		let location = match href(path, cwd, d.line, d.col) {
+			Some(url) => link(label, url, "loc"),
+			None => span(label, "loc"),
+		};
+		issue = issue.prop("meta", json!([location]));
+	}
+	if collapsible {
+		issue = issue.collapsed(!open);
+	}
+	issue
+}
+
+fn diagnostic_position(d: &Diag) -> String {
+	match (d.line, d.col) {
+		(Some(l), Some(c)) => format!(":{l}:{c}"),
+		(Some(l), None) => format!(":{l}"),
+		_ => String::new(),
+	}
+}
+
+fn diagnostic_details(d: &Diag) -> Vec<Node> {
+	let mut body = Vec::new();
 	let lang = d.path.as_deref().map(lang_of);
 	let lang = lang.as_deref();
+	let tone = d.severity.tone();
 	if let Some((start, snippet)) = &d.snippet {
 		let mark = d.line.unwrap_or(*start);
 		body.push(
@@ -841,14 +886,17 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 		body.push(text(vec![span(message.clone(), "muted")]));
 		body.push(code(suggestion.clone(), lang, Some(*start)));
 	}
-	let key = format!(
+	body
+}
+
+fn diagnostic_key(d: &Diag) -> String {
+	format!(
 		"{}:{}:{}:{}",
 		d.path.as_deref().unwrap_or_default(),
 		d.line.map_or_default(|l| l.to_string()),
 		d.col.map_or_default(|c| c.to_string()),
 		d.code.as_deref().unwrap_or_default(),
-	);
-	card(head, body).tone(tone).key(key)
+	)
 }
 
 /// Pass/fail/skip meter with counts and duration.

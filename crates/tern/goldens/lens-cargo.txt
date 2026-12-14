@@ -1,4 +1,4 @@
-# Command lenses: a real rustc type error as a diagnostic card (code, message, snippet with the marked line, help/notes).
+# Command lenses: a rustc type error with its snippet and compiler notes expanded inline.
 ready
 run "rustc --edition 2021 --crate-type lib -o /dev/null crates/tern/goldens/fixtures/lens-broken.rs"
 wait 1500

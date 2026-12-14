@@ -316,10 +316,10 @@ fn trailer(line: &str) -> bool {
 		"test failed, to rerun",
 		"doctest failed, to rerun",
 		"test run failed",
-		"Recipe `",
 	]
 	.iter()
 	.any(|p| rest.starts_with(p))
+		|| just_failure(line).is_some()
 		|| (rest.starts_with('`') && rest.contains(" generated "))
 		|| rest.ends_with(" targets failed:")
 		|| rest.ends_with(" warning emitted")
@@ -785,6 +785,26 @@ fn diag_sections(diags: &[&Diag], cwd: Option<&Path>) -> Vec<Node> {
 	out
 }
 
+/// Issue rows in output order. Open the first error with useful detail, not
+/// every warning.
+fn inline_diagnostics(diags: &[&Diag], cwd: Option<&Path>) -> impl Iterator<Item = Node> {
+	let open = diags.iter().position(|d| {
+		d.severity == Severity::Error
+			&& (d.snippet.is_some() || !d.notes.is_empty() || !d.suggestions.is_empty())
+	});
+	diags
+		.iter()
+		.take(MAX_ROWS)
+		.enumerate()
+		.map(move |(i, d)| build::inline_diagnostic(d, cwd, open == Some(i)))
+		.chain((diags.len() > MAX_ROWS).then(|| build::overflow(diags.len() - MAX_ROWS)))
+}
+
+/// Identifies build results that use the frameless status and issue layout.
+fn build_result(nodes: Vec<Node>) -> Node {
+	build::col(nodes).role("lens.build.result")
+}
+
 /// What cargo's own status lines said.
 #[derive(Default)]
 struct Cargo<'a> {
@@ -849,30 +869,21 @@ impl<'a> Cargo<'a> {
 		}
 	}
 
-	/// State badge, profile and crate count, and diagnostic counts. Cargo's
-	/// duration shows only when the command went on to run something
-	/// (`ran`): otherwise the block's foot already says how long it took.
-	fn head(&self, diags: &[&Diag], exit: Option<i32>, ran: bool) -> Node {
-		let (errors, _) = tally(diags);
-		let failed = self.failed
-			|| errors > 0
-			|| (!ran && self.finished.is_none() && exit.is_some_and(|s| s != 0));
-		let (state, tone) = if failed {
-			("Failed", "error")
-		} else if self.finished.is_some() || ran {
-			("Finished", "success")
-		} else if exit.is_some() {
-			("Done", "neutral")
-		} else {
-			("Compiling", "pending")
-		};
-		let detail = self.detail(ran);
-		let mut c = vec![build::badge(state, tone)];
-		if !detail.is_empty() {
-			c.push(build::text(detail));
+	/// Build metadata; the command's own status already reports a failed exit.
+	/// A successful build before `cargo run` is distinct from the program's
+	/// exit.
+	fn summary(&self, exit: Option<i32>, ran: bool) -> Option<Node> {
+		if !ran && exit != Some(0) && self.finished.is_none() {
+			return None;
 		}
-		c.extend(count_badges(diags));
-		build::row(c)
+		let mut detail = self.detail(ran);
+		if self.finished.is_some() || ran {
+			detail.insert(0, span(stencil_i18n::tr!("rust.done"), "muted"));
+			if detail.len() > 1 {
+				detail.insert(1, span(" · ", "muted"));
+			}
+		}
+		(!detail.is_empty()).then(|| build::text(detail).role("lens.build.summary"))
 	}
 
 	/// Profile, cargo's duration (with `took`) and crate count as muted
@@ -975,11 +986,11 @@ fn cargo_build(
 		return None;
 	}
 	let cwd = ctx.cwd.as_deref();
-	let mut c = vec![cargo.head(&diags, exit, tail.is_some())];
+	let mut c: Vec<_> = cargo.summary(exit, tail.is_some()).into_iter().collect();
 	if exit.is_none() && cargo.finished.is_none() && tail.is_none() {
 		c.push(cargo.progress());
 	}
-	c.extend(diag_sections(&diags, cwd));
+	c.extend(inline_diagnostics(&diags, cwd));
 	if let Some(page) = cargo.generated {
 		c.push(build::text(vec![
 			span(stencil_i18n::tr!("rust.generated"), "muted"),
@@ -999,11 +1010,8 @@ fn cargo_build(
 		if out.len() > hidden {
 			c.push(build::ansi(out[hidden..].join("\n")).prop("follow", exit.is_none()));
 		}
-		if let Some(s) = exit.filter(|&s| s != 0) {
-			c.push(build::badge(stencil_i18n::tr!("rust.exit", s = s), "error"));
-		}
 	}
-	Some(build::col(c))
+	Some(build_result(c))
 }
 
 /// How a test ended.
@@ -1421,18 +1429,18 @@ fn test_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 	let cwd = ctx.cwd.as_deref();
 	let mut c = Vec::new();
 	if run.is_empty() {
-		c.push(cargo.head(&diags, exit, false));
+		c.extend(cargo.summary(exit, false));
 		if exit.is_none() && cargo.finished.is_none() {
 			c.push(cargo.progress());
 		}
-		c.extend(diag_sections(&diags, cwd));
+		c.extend(inline_diagnostics(&diags, cwd));
 	} else {
 		let mut nodes = run.nodes(exit, cwd).into_iter();
 		c.extend(nodes.next());
-		c.extend(diag_sections(&diags, cwd));
+		c.extend(inline_diagnostics(&diags, cwd));
 		c.extend(nodes);
 	}
-	Some(build::col(c))
+	Some(build_result(c))
 }
 
 /// Name and version of a `cargo tree` entry (`syn v2.0.119 (proc-macro)`);
@@ -1512,8 +1520,7 @@ fn tree_view(lines: &[OutputLine], _exit: Option<i32>, _ctx: &Ctx) -> Option<Nod
 	Some(build::col(c))
 }
 
-/// `rustc`/`clang`/`gcc`/`cc`/`swiftc`: diagnostic cards grouped by file,
-/// under the error/warning counts when there are several groups.
+/// `rustc`/`clang`/`gcc`/`cc`/`swiftc`: inline compiler diagnostics.
 fn diag_view(lines: &[OutputLine], _exit: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	let texts = texts(lines);
 	let pieces = pieces(&texts);
@@ -1521,13 +1528,7 @@ fn diag_view(lines: &[OutputLine], _exit: Option<i32>, ctx: &Ctx) -> Option<Node
 	if diags.is_empty() {
 		return None;
 	}
-	let badges = count_badges(&diags);
-	let mut c = Vec::new();
-	if !badges.is_empty() {
-		c.push(build::row(badges));
-	}
-	c.extend(diag_sections(&diags, ctx.cwd.as_deref()));
-	Some(build::col(c))
+	Some(build_result(inline_diagnostics(&diags, ctx.cwd.as_deref()).collect()))
 }
 
 /// `[12/40] Building foo.o` (ninja, `SwiftPM`; spaces around `/` allowed) →
@@ -1560,12 +1561,18 @@ fn echo(t: &str) -> bool {
 	TOOLS.contains(&base) || compiler(base)
 }
 
+/// Just's recipe failure is a command result, not a compiler diagnostic.
+fn just_failure(t: &str) -> Option<&str> {
+	let text = t.strip_prefix("error: ")?;
+	let (word, _) = text.split_once(" `")?;
+	matches!(word, "Recipe" | "recipe").then_some(text)
+}
+
 /// Whether `t` is a build runner's failure line.
 fn runner_error(t: &str) -> bool {
 	(t.starts_with("make") && t.contains(": *** "))
 		|| t.starts_with("FAILED: ")
 		|| t.starts_with("ninja: build stopped")
-		|| t.starts_with("error: Recipe `")
 }
 
 /// Whether piece `p` belongs to a cargo run inside a build runner's output:
@@ -1575,8 +1582,10 @@ fn cargo_part(p: &Piece<'_>) -> bool {
 	match *p {
 		Piece::Diag(_) => true,
 		Piece::Line(line) => {
-			line.trim().is_empty()
-				|| trailer(line)
+			let t = line.trim();
+			t.is_empty()
+				|| noise(t)
+				|| (trailer(t) && just_failure(t).is_none())
 				|| verb(line).is_some_and(|(w, _)| !matches!(w, "Running" | "Doc-tests"))
 		},
 	}
@@ -1586,11 +1595,9 @@ fn cargo_part(p: &Piece<'_>) -> bool {
 /// into a collapsed Output section.
 const OPEN_STEPS: usize = 10;
 
-/// `build.make`: make/just/ninja/cmake --build as progress, diagnostic cards
-/// and the output's rows (a cargo run folded into one, tool echoes muted,
-/// runner errors red). The block's chrome carries state, exit and duration,
-/// so no summary row repeats them. Declines output with no build structure
-/// at all.
+/// `build.make`: inline diagnostics, live progress and build steps. A failed
+/// Cargo run leaves its diagnostics and the command's exit rather than a second
+/// failed status. Declines output with no build structure.
 fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	let texts = texts(lines);
 	let pieces = pieces(&texts);
@@ -1614,7 +1621,9 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 			let cargo = Cargo::read(&pieces[i - 1..end]);
 			if cargo.built() {
 				let live = exit.is_none() && end == pieces.len() && cargo.finished.is_none();
-				steps.push(cargo.item(live));
+				if !cargo.failed || exit.is_none_or(|status| status == 0) {
+					steps.push(cargo.item(live));
+				}
 				compiling = live.then_some(cargo);
 				structured = true;
 				i = end;
@@ -1630,6 +1639,13 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 				value: vec![span(format!("{n}/{m}"), "num")],
 				..Item::default()
 			}
+		} else if let Some(failure) = just_failure(t) {
+			structured = true;
+			let text = failure
+				.rsplit_once(" with exit code ")
+				.filter(|(_, code)| exit.is_some_and(|exit| code.parse::<i32>() == Ok(exit)))
+				.map_or(failure, |(message, _)| message);
+			Item { label: vec![span(text, "muted")], ..Item::default() }
 		} else if runner_error(t) {
 			structured = true;
 			Item { label: vec![span(t, "error")], tone: Some("error"), ..Item::default() }
@@ -1656,10 +1672,6 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 		return None;
 	}
 	let mut c = Vec::new();
-	let badges = count_badges(&diags);
-	if !badges.is_empty() {
-		c.push(build::row(badges));
-	}
 	if let Some(cargo) = compiling {
 		c.push(cargo.progress());
 	} else if exit.is_none()
@@ -1668,7 +1680,7 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 		let label = vec![span(format!("{n}/{m}"), "num"), span(format!("  {what}"), "muted")];
 		c.push(build::progress((m > 0).then(|| f64::from(n) / f64::from(m)), label));
 	}
-	c.extend(diag_sections(&diags, ctx.cwd.as_deref()));
+	c.extend(inline_diagnostics(&diags, ctx.cwd.as_deref()));
 	if !steps.is_empty() {
 		let total = steps.len();
 		let rows = build::list(steps.into_iter().take(MAX_ROWS).collect()).role("output");
@@ -1686,7 +1698,7 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 			c.push(build::section(head, body).key("output").collapsed(true));
 		}
 	}
-	Some(build::col(c))
+	Some(build_result(c))
 }
 
 /// `just --list`: recipes (name bold, parameters muted, doc comment as detail)
@@ -2024,20 +2036,24 @@ mod tests {
 	}
 
 	#[test]
-	fn cargo_groups_diagnostics_by_file_and_reports_failure() {
+	fn cargo_opens_the_first_error_and_keeps_each_source_link() {
 		let v = view(
 			collect("rust.cargo", cargo_view, ctx()),
 			include_str!("../tests/fixtures/rust/cargo_build_multi.txt"),
 			101,
 		)
 		.unwrap();
-		assert_eq!(keys(&v, "section"), ["src/util.rs", "src/main.rs"]);
-		let heads: Vec<&str> = find(&v, "badge")
+		let issues = find(&v, "card");
+		let open: Vec<_> = issues
 			.iter()
-			.filter_map(|b| b["p"]["text"].as_str())
+			.filter(|n| n["p"]["collapsed"] == false)
 			.collect();
-		assert_eq!(heads, ["Failed", "1 error", "3 warnings"]);
+		assert_eq!(open.len(), 1);
+		assert_eq!(open[0]["p"]["meta"][0]["href"], "file:///tmp/lensfix/src/main.rs#L11C17");
+		assert_eq!(issues.len(), 4);
+		assert!(issues.iter().all(|n| n["p"]["meta"][0]["href"].is_string()));
 		assert!(find(&v, "progress").is_empty());
+		assert!(find(&v, "badge").is_empty(), "the command reports its own outcome");
 	}
 
 	#[test]
@@ -2063,12 +2079,7 @@ mod tests {
 
 		let done = view(collect("rust.cargo", cargo_view, ctx()), fixture, 0).unwrap();
 		assert!(find(&done, "progress").is_empty());
-		let badges: Vec<&str> = find(&done, "badge")
-			.iter()
-			.filter_map(|b| b["p"]["text"].as_str())
-			.collect();
-		assert_eq!(badges, ["Finished"], "the lone file section carries the count");
-		assert_eq!(keys(&done, "section"), ["Cargo.toml"]);
+		assert_eq!(find(&done, "card")[0]["p"]["meta"][0]["t"], "Cargo.toml:7:1");
 	}
 
 	#[test]
@@ -2184,7 +2195,7 @@ mod tests {
 			2,
 		)
 		.unwrap();
-		assert_eq!(keys(&v, "section"), ["broken.c"], "two output rows stay open");
+		assert_eq!(find(&v, "card")[0]["p"]["meta"][0]["t"], "broken.c:4:6");
 		let steps: Vec<&Node> = find(&v, "item");
 		assert_eq!(steps.len(), 2);
 		assert_eq!(steps[1]["p"]["tone"], "error");
@@ -2226,9 +2237,7 @@ mod tests {
 		assert_eq!(diags[0].notes, ["details: `cargo report future-incompatibilities --id 1`"]);
 
 		let done = view(collect("build.make", make_view, ctx()), fixture, 0).unwrap();
-		assert!(find(&done, "badge").is_empty(), "a lone card needs no count row");
-		assert!(find(&done, "section").is_empty());
-		assert_eq!(find(&done, "card").len(), 1);
+		assert_eq!(find(&done, "card")[0]["p"]["collapsed"], true, "the warning is collapsed");
 		let items = find(&done, "item");
 		let labels: Vec<String> = items.iter().map(|i| spans(i, "label")).collect();
 		assert_eq!(labels, [
@@ -2245,6 +2254,20 @@ mod tests {
 		let running = make_view(&lines[..3], None, &ctx()).unwrap();
 		assert_eq!(find(&running, "progress").len(), 1);
 		assert_eq!(spans(find(&running, "item")[0], "label"), "Compiling");
+	}
+
+	#[test]
+	fn just_recipe_failures_are_reported_as_results_not_extra_issues() {
+		for word in ["Recipe", "recipe"] {
+			let output = format!(
+				"{}\nerror: {word} `install` failed on line 3 with exit code 101\n",
+				include_str!("../tests/fixtures/rust/cargo_build_errors.txt")
+			);
+			let v = view(collect("build.make", make_view, ctx()), &output, 101).unwrap();
+			assert_eq!(find(&v, "card").len(), 1, "{word} is not a second issue");
+			let labels: Vec<_> = find(&v, "item").iter().map(|n| spans(n, "label")).collect();
+			assert_eq!(labels, [format!("{word} `install` failed on line 3")]);
+		}
 	}
 
 	#[test]

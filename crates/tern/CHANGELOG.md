@@ -70,6 +70,7 @@ versions (`src/changelog.rs`).
 - Rounded cards and rows no longer carry a coloured bar along one edge: diff review comments, stack frames, document notes, tool cards and DevTools tree rows drop it, editor diagnostics lead with a filled symbol and notebook stderr with a dot
 - Dragging onto a drop target in a program's view shows an insertion mark, a line with a ring at its head in the gap where the item will land, instead of a bar on the target's edge
 - Saved Git review comments keep Ask, Edit and Delete in one actions menu
+- Cargo and Just show build issues as inline rows, open the first error’s source, and keep the run’s exit status separate from diagnostics
 - Callouts in replies and Markdown files drop their tinted box: the kind's symbol leads in its colour, and the bold title runs into the first line of text
 - `rg`, `grep`, `ag`, `ack` and `git grep` results look like omp's grep results: each file's path and match count over its numbered lines, matches marked by their line numbers alone, without folds, frames or highlights
 
