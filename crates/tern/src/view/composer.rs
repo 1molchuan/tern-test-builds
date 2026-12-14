@@ -699,19 +699,22 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
 		return false;
 	};
-	let Some(view) = stage.surfaces_only_mut(id).and_then(|v| v.live_mut(term)) else {
+	let Some(views) = stage.surfaces_only_mut(id) else {
 		return false;
 	};
-	let Some(edited) = view.edit(ui, op) else {
+	let Some(edited) = views.edit(ui, term, op) else {
 		return false;
 	};
-	if let Some(event) = &edited.event {
-		term.respond(|s| s.surface_event(event));
-	}
-	if let Some(copied) = edited.copy {
+	if let Some(copied) = edited.copy
+		&& let Some(view) = views.live(term)
+	{
 		system.set_clipboard(view.clipboard(copied, term.screen().surfaces()));
 	}
 	publish(app);
+	// The edit changed what the composer takes (typing goes over a new
+	// selection) without touching the DOM yet, so `keys::refresh` would
+	// keep the stale context for the next key.
+	super::keys::publish(app);
 	app.render();
 	!edited.pass
 }

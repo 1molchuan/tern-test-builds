@@ -81,7 +81,8 @@ use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Caption, CaptionState, Chat, ChatWidth, Env, Hosts, Intro, Output, Ran, RunId, Shell, View,
+	Caption, CaptionState, Chat, ChatWidth, EditOp, Edited, Env, Hosts, Intro, Output, Ran, RunId,
+	Shell, View,
 	find::{Hit, Query},
 };
 use stencil_term::{
@@ -1651,6 +1652,23 @@ impl Views {
 		term.respond(|s| s.surface_event(&event));
 		self.hear(event);
 		true
+	}
+
+	/// Applies native editing `op` to the live view's focused editor
+	/// ([`View::edit`]), sending the program its `edit` event; `None` when
+	/// the editor does not take `op`. The copy and the pass are the caller's.
+	pub fn edit(
+		&mut self,
+		ui: &mut Document,
+		term: &mut Terminal,
+		op: EditOp<'_>,
+	) -> Option<Edited> {
+		let mut edited = self.live_mut(term)?.edit(ui, op)?;
+		if let Some(event) = edited.event.take() {
+			term.respond(|s| s.surface_event(&event));
+			self.hear(event);
+		}
+		Some(edited)
 	}
 
 	/// Moves the live view's program's session to directory `dir` (omp's

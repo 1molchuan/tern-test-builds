@@ -105,6 +105,34 @@ fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
 }
 
 #[test]
+fn typing_right_after_select_all_replaces_the_whole_draft() {
+	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
+	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
+	session
+		.open("select-all", std::env::temp_dir().join("stencil-select-all"), viewport, false, "")
+		.expect("tern boots");
+	let path = checkout::crate_dir().join("goldens/fixtures/omp-composer-draft-edit.jsonl");
+	let play = format!("surface-play {:?} until 1", path.display().to_string());
+	// No frame passes between ⌘A and the first typed key but the one ⌘A
+	// draws: that key must already see the selection.
+	for line in ["ready", &play, "wait 700", "key Meta+a", "type \"keep\""] {
+		run(&mut session, line);
+	}
+	let state = state(&mut session);
+	let edit = state["focused"]["surface_events"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.find(|e| e["ev"] == "edit")
+		.unwrap_or_else(|| panic!("an edit event: {state}"));
+	assert_eq!(edit["from"], 0, "{edit}");
+	assert_eq!(edit["to"], DRAFT.len(), "{edit}");
+	assert_eq!(edit["len"], DRAFT.len(), "no key reached the program ahead of it: {edit}");
+	assert_eq!(edit["text"], "k", "the first key replaces the selection: {edit}");
+}
+
+#[test]
 fn an_empty_chat_keeps_startup_notices_in_place_as_the_draft_grows() {
 	let dir = tempfile::tempdir().expect("scratch directory");
 	let recording =
