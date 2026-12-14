@@ -15,10 +15,10 @@
 //! thread and replace it after [`WASM_STORE_BYTE_BUDGET`] bytes.
 
 use std::path::PathBuf;
-#[cfg(native)]
-use std::sync::OnceLock;
 #[cfg(desktop)]
-use std::{cell::RefCell, sync::LazyLock};
+use std::cell::RefCell;
+#[cfg(native)]
+use std::sync::{LazyLock, OnceLock};
 
 #[cfg(native)]
 use parking_lot::Mutex;
