@@ -280,7 +280,8 @@ mod tests {
 	/// glass too thin to pass 1 stays as frosted.
 	#[test]
 	fn thick_glass_deepens_past_frosted() {
-		let tinted = |frost| Glass { tint: Some(Rgba([0.1, 0.1, 0.2, 0.7])), ..Glass::new(frost, true) };
+		let tinted =
+			|frost| Glass { tint: Some(Rgba([0.1, 0.1, 0.2, 0.7])), ..Glass::new(frost, true) };
 		let pass = |glass: Glass, short| 1.0 - glass.face(short).tone[2];
 		let frosted = pass(tinted(0.5), 200.0);
 		assert!((frosted - (1.0 - 0.737 * 0.7)).abs() < 1e-6);

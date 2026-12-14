@@ -915,7 +915,8 @@ pub fn sync(app: &mut Tern) {
 	filetree::set_shown(&mut app.session, open);
 	if !mounted(app) {
 		if !open {
-			// The stage has already shown its closed layout; the first open should slide.
+			// The stage has already shown its closed layout; the first open should
+			// slide.
 			app.tree.width = Some((0, false));
 			drag::sync_meta(app);
 			return;
