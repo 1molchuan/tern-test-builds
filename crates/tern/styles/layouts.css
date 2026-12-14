@@ -115,23 +115,22 @@ html.lay-studio {
 	overflow-x: auto;
 	scrollbar-width: none;
 	html:not(.lay-rail) & {
+		/* each fade eases in along smoothstep over 36px: a linear ramp shows a
+		   seam where it meets full ink */
+		--tb-fade: transparent, rgb(0 0 0 / 0.07) 6px, rgb(0 0 0 / 0.26) 12px,
+			rgb(0 0 0 / 0.5) 18px, rgb(0 0 0 / 0.74) 24px, rgb(0 0 0 / 0.93) 30px, #000 36px;
 		/* the open tab scrolled into view (tabbar.rs follow) stops clear of the fades */
 		scroll-padding-left: 36px;
 		scroll-padding-right: 36px;
 		&.more-start {
-			mask-image: linear-gradient(90deg, transparent, #000 36px);
+			mask-image: linear-gradient(90deg, var(--tb-fade));
 		}
 		&.more-end {
-			mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+			mask-image: linear-gradient(270deg, var(--tb-fade));
 		}
 		&.more-start.more-end {
-			mask-image: linear-gradient(
-				90deg,
-				transparent,
-				#000 36px,
-				#000 calc(100% - 36px),
-				transparent
-			);
+			mask-image: linear-gradient(90deg, var(--tb-fade)), linear-gradient(270deg, var(--tb-fade));
+			mask-composite: intersect;
 		}
 	}
 }
