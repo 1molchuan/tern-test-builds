@@ -117,10 +117,7 @@ fn press(doc: &mut Document, ev: &mut Event, tab: u64, list: List) {
 pub(super) fn mount(doc: &mut Document, parent: NodeId, tab: u64, list: List) -> NodeId {
 	let root = doc.create(Tag::Button);
 	doc.append(parent, root);
-	doc.set_state(root, Target {
-		props: Props { tab, ..Props::default() },
-		..Target::default()
-	});
+	doc.set_state(root, Target { props: Props { tab, ..Props::default() }, ..Target::default() });
 	if list == List::Vertical {
 		doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
 			let m = ev.mods;
@@ -205,7 +202,12 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 	changed |= remember(&mut last.deck, row.deck);
 	changed |= remember(&mut last.sub, sub);
 	changed |= remember(&mut last.hits, hits);
-	if !changed && last.keymap.as_ref().is_some_and(|old| Rc::ptr_eq(old, &map)) {
+	if !changed
+		&& last
+			.keymap
+			.as_ref()
+			.is_some_and(|old| Rc::ptr_eq(old, &map))
+	{
 		return false;
 	}
 	last.props = props;
@@ -316,7 +318,8 @@ mod tests {
 		let mut doc = Document::new();
 		let body = doc.body();
 		let root = mount(&mut doc, body, 1, List::Bar);
-		let card = Card { pane: 2, program: Program::Shell, icon: None, glyph: None, mark: None };
+		let card =
+			Card { pane: 2, program: Program::Shell, icon: None, glyph: None, mark: None };
 		let mut deck = Deck { cards: vec![card], ..Deck::default() };
 		let mut faces = [card];
 		let paint = |doc: &mut Document, deck: &Deck, faces: &[Card]| {

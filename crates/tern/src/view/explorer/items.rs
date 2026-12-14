@@ -172,9 +172,11 @@ impl Stage {
 fn tile_cols(mode: ViewMode, grid_size: u16, strip_rows: u8, width: f32) -> Option<usize> {
 	match mode {
 		ViewMode::Grid => Some(grid_cols(width, grid_size)),
-		ViewMode::Gallery if strip_rows > 1 => {
-			Some(((width - STRIP_PAD + STRIP_GAP) / STRIP_ITEM).floor().max(1.0) as usize)
-		},
+		ViewMode::Gallery if strip_rows > 1 => Some(
+			((width - STRIP_PAD + STRIP_GAP) / STRIP_ITEM)
+				.floor()
+				.max(1.0) as usize,
+		),
 		ViewMode::Gallery | ViewMode::List | ViewMode::Columns => None,
 	}
 }
@@ -187,7 +189,9 @@ pub(super) fn strip_height(rows: u8) -> f32 {
 /// The whole rows a Gallery strip dragged to `height` (the sheet's px)
 /// shows, from one to [`MAX_STRIP_ROWS`].
 pub(super) fn strip_rows_at(height: f32) -> u8 {
-	((height - STRIP_FRAME) / STRIP_ROW).round().clamp(1.0, f32::from(MAX_STRIP_ROWS)) as u8
+	((height - STRIP_FRAME) / STRIP_ROW)
+		.round()
+		.clamp(1.0, f32::from(MAX_STRIP_ROWS)) as u8
 }
 
 /// Grid tiles per row in a stage `width` (the sheet's px) wide, for tiles

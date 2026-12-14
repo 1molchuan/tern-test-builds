@@ -2597,9 +2597,9 @@ fn apply_hunk(app: &mut Tern, id: u64, revision: u64, header: usize, action: Row
 	// A deferred action must not stage the same numeric row of a new
 	// document. Expanding gaps and wrapping never renumber source rows.
 	if b.data.revision != revision
-		|| !super::open(app, id).is_some_and(|o| {
-			o.mode == OpenMode::Diff && o.diff().is_some_and(|d| Rc::ptr_eq(d, doc))
-		}) {
+		|| !super::open(app, id)
+			.is_some_and(|o| o.mode == OpenMode::Diff && o.diff().is_some_and(|d| Rc::ptr_eq(d, doc)))
+	{
 		return;
 	}
 	let doc = Rc::clone(doc);

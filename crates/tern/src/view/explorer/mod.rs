@@ -28,10 +28,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Document, EventKind, NodeId};
 
 use self::{
-	backend::ExplorerBackend,
-	model::EntryItem,
-	preview::EmbeddedPreview,
-	thumbs::ThumbCache,
+	backend::ExplorerBackend, model::EntryItem, preview::EmbeddedPreview, thumbs::ThumbCache,
 };
 use crate::{
 	session::{
@@ -227,7 +224,11 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 	mount:   |mut cx| {
 		cx.chrome(Icon::Folder, "explorer");
 		let waker: stencil_thread::Wake = cx.prepared();
-		let dir = cx.pane.explorer().map_or(&cx.pane.dir.path, |b| &b.dir).clone();
+		let dir = cx
+			.pane
+			.explorer()
+			.map_or(&cx.pane.dir.path, |b| &b.dir)
+			.clone();
 		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, dir, waker))
 	},
 	sync:    Some(sync),

@@ -1643,7 +1643,10 @@ fn hosted_show(session: &Session, profiles: &Profiles, id: u64) -> Show {
 			.host(host)
 			.map_or_else(|| tr!("widgets.profiler.the_host").into_owned(), |h| h.name.clone())
 	};
-	if session.screen_client(host).is_some_and(|c| !c.runs_profiles()) {
+	if session
+		.screen_client(host)
+		.is_some_and(|c| !c.runs_profiles())
+	{
 		let old = super::hosts::too_old(&name(), &tr!("widgets.profiler.profile_its_processes_here"));
 		return Show::Failed(old.title, old.detail);
 	}

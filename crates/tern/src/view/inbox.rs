@@ -22,9 +22,9 @@
 //! - **Working**, like Live Activities: one compact row per pane whose program
 //!   works (it says so, or reports progress, or works on Carly's prompt): its
 //!   app icon, tab, what it says it is doing (if anything) and a progress bar
-//!   (indeterminate without a percentage). Enter or a click goes there. Two
-//!   or more fold into one stack, as the history's do, until a click (or
-//!   Space, →) unfolds them; the section's Show less folds them back.
+//!   (indeterminate without a percentage). Enter or a click goes there. Two or
+//!   more fold into one stack, as the history's do, until a click (or Space, →)
+//!   unfolds them; the section's Show less folds them back.
 //! - **Notification Center**, with × to clear it: a tab that rang the bell
 //!   [`crate::inbox::CHATTY`] times gets a card asking to Keep it or Mute this
 //!   tab; then the history: the inbox entries that are not needs-you items
@@ -345,9 +345,9 @@ struct View {
 	/// The working rows unfolded.
 	working_open: bool,
 	/// Chatty tabs.
-	chatty:  Vec<Chat>,
+	chatty:       Vec<Chat>,
 	/// The history, newest group first.
-	groups:  Vec<Group>,
+	groups:       Vec<Group>,
 }
 
 impl View {

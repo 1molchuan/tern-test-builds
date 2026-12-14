@@ -1718,7 +1718,11 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>>
 		.or_else(|| caps.pop())
 		.unwrap_or(Cow::Borrowed("?"));
 	let m = shortcut.mods;
-	let win = if matches!(keyboard, Keyboard::Linux) { "Super" } else { "Win" };
+	let win = if matches!(keyboard, Keyboard::Linux) {
+		"Super"
+	} else {
+		"Win"
+	};
 	caps.clear();
 	caps.extend(
 		[(m.primary, "Ctrl"), (m.secondary, win), (m.alt, "Alt"), (m.shift, "Shift")]
@@ -2283,7 +2287,10 @@ mod tests {
 	fn a_swapped_mac_shows_its_pc_chords_in_macos_glyphs() {
 		// The Ctrl key reaches Tern (and every menu macOS draws) as ⌘.
 		let (map, _) = Keymap::on(Keyboard::Swapped, &Settings::default(), &[]);
-		let first = map.keys(&Action::Run(Command::NewTab)).next().expect("bound");
+		let first = map
+			.keys(&Action::Run(Command::NewTab))
+			.next()
+			.expect("bound");
 		assert_eq!(caps_on(Keyboard::Swapped, first), ["⇧", "⌘", "T"]);
 		let secondary = keybind_keys(Keyboard::Swapped, "cmd+k").expect("parses");
 		assert_eq!(caps_on(Keyboard::Swapped, &secondary), ["⌃", "K"]);

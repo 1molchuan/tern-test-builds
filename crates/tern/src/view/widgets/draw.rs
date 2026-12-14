@@ -201,7 +201,9 @@ impl RetainedComponent for Face {
 		let Some(face) = face else { return };
 		if state.as_ref() == Some(&face)
 			&& (!matches!(face, Face::Blank(_) | Face::Git(_))
-				|| doc.state::<FaceLocale>(root).is_some_and(|l| l.0 == stencil_i18n::revision()))
+				|| doc
+					.state::<FaceLocale>(root)
+					.is_some_and(|l| l.0 == stencil_i18n::revision()))
 		{
 			return;
 		}

@@ -717,8 +717,11 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 			let zoom = crate::view::zoom::factor(app).max(0.5);
 			match drag {
 				GripDrag::Inspector { x: from, width } => {
-					let width = (f32::from(width) - (*x - from) / zoom).clamp(220.0, 560.0).round() as u16;
-					app.session.update_explorer(pane_id, |b| b.preview_width = width);
+					let width = (f32::from(width) - (*x - from) / zoom)
+						.clamp(220.0, 560.0)
+						.round() as u16;
+					app.session
+						.update_explorer(pane_id, |b| b.preview_width = width);
 				},
 				GripDrag::Strip { y: from, rows } => {
 					let rows = items::strip_rows_at(items::strip_height(rows) + (from - *y) / zoom);
@@ -730,7 +733,8 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 					if unchanged {
 						return;
 					}
-					app.session.update_explorer(pane_id, |b| b.strip_rows = rows);
+					app.session
+						.update_explorer(pane_id, |b| b.strip_rows = rows);
 				},
 			}
 			app.render();
@@ -962,9 +966,12 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		.collect();
 
 	// Home: the pane's working directory, where the block opened.
-	let (cwd, at_home) = app.session.pane(pane_id).map_or_else(Default::default, |p| {
-		(p.dir.path.display().to_string(), p.dir.path == block.dir)
-	});
+	let (cwd, at_home) = app
+		.session
+		.pane(pane_id)
+		.map_or_else(Default::default, |p| {
+			(p.dir.path.display().to_string(), p.dir.path == block.dir)
+		});
 	let repo = app
 		.stage
 		.registered::<ExplorerView>(pane_id)

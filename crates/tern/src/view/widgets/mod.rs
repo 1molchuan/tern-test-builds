@@ -431,13 +431,19 @@ impl Lines {
 		let screen = pane.term.as_ref()?.screen();
 		if screen.alt_screen()
 			|| screen.history_len() == 0
-			|| app.stage.registered::<stencil_editor::FileHandle>(pane.id).is_some()
+			|| app
+				.stage
+				.registered::<stencil_editor::FileHandle>(pane.id)
+				.is_some()
 		{
 			return None;
 		}
 		Some(Self {
 			history: screen.history_bars_stamp(),
-			grid:    screen.grid_bars().map(|(row, bar)| (row, bar.status())).collect(),
+			grid:    screen
+				.grid_bars()
+				.map(|(row, bar)| (row, bar.status()))
+				.collect(),
 			lines:   screen.history_len(),
 			rows:    screen.rows(),
 			limit:   app.session.settings.scrollback_lines,
@@ -480,12 +486,20 @@ fn draw_all(app: &mut Tern, editing: bool) {
 				))
 			)
 		});
-	let plugged = editing || list.iter().any(|w| matches!(w.kind(), Some(Kind::Plugin { .. })));
+	let plugged = editing
+		|| list
+			.iter()
+			.any(|w| matches!(w.kind(), Some(Kind::Plugin { .. })));
 	let status = app.plugins.formatters().status && crate::widgets::holds(list, Builtin::Status);
 	// Host halves publish live widget lists independently of their plugin
 	// catalogs. Only a window-only list has a registration revision.
-	let version = (plugged && app.session.hosts().iter().all(|h| h.plugins.widgets.is_empty()))
-		.then(|| app.plugins.version());
+	let version = (plugged
+		&& app
+			.session
+			.hosts()
+			.iter()
+			.all(|h| h.plugins.widgets.is_empty()))
+	.then(|| app.plugins.version());
 	let decls = if plugged {
 		app.widgets
 			.decls
@@ -497,7 +511,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	};
 	let facts = paned.then(|| pane::facts(app, app.widgets.facts.as_ref()));
 	let pane = if plugged || status {
-		app.session.focused().map(|p| PaneInput::of(&app.session, p))
+		app.session
+			.focused()
+			.map(|p| PaneInput::of(&app.session, p))
 	} else {
 		None
 	};
@@ -537,7 +553,10 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	for root in slots(app) {
 		let at = index_of(app, root).expect("mounted widget");
 		let base = &app.session.settings.widgets[at];
-		let old = app.ui.component_state::<Face>(root).and_then(Option::as_ref);
+		let old = app
+			.ui
+			.component_state::<Face>(root)
+			.and_then(Option::as_ref);
 		let preview = drawn.preview.filter(|(key, _)| *key == root);
 		let same_style = previous.filter(|d| d.preview.filter(|(k, _)| *k == root) == preview);
 		let reuse = same_style.is_some_and(|d| drawn.reusable(d, base, &cx));
@@ -565,7 +584,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	for (root, at, preview, face, next, name) in patches {
 		ui.toggle_class(root, "next", next);
 		if let Some(face) = face {
-			let placed = preview.as_ref().unwrap_or(&app.session.settings.widgets[at]);
+			let placed = preview
+				.as_ref()
+				.unwrap_or(&app.session.settings.widgets[at]);
 			ui.patch_component::<Face>(root, (placed, Some(face)));
 		}
 		if let Some(name) = name {

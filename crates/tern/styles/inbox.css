@@ -43,7 +43,7 @@
 	}
 	/* it swings from its top as a banner lands in it (inbox.rs land) */
 	> .ico {
-		transform-origin: 50% 12%;
+		transform-origin: 50% 10%;
 	}
 }
 /* the count pip: kept while the count changes, so its digits roll inside it.

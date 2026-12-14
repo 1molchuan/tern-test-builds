@@ -53,7 +53,10 @@ pub fn attach(ui: &mut Document, root: NodeId, id: u64) {
 struct SizingGrip;
 
 fn is_lifted(app: &Tern, id: u64) -> bool {
-	app.pip.drag.as_ref().is_some_and(|d| d.pane == id && d.lifted)
+	app.pip
+		.drag
+		.as_ref()
+		.is_some_and(|d| d.pane == id && d.lifted)
 }
 
 pub(super) fn wire(ui: &mut Document, root: NodeId, id: u64) {

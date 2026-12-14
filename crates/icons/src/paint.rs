@@ -499,7 +499,7 @@ mod tests {
 		style.set(Property::StrokeWidth, Value::Number(3.0));
 		let rect = gfx::Rect::new(0.0, 0.0, 16.0, 16.0);
 		for (icon, transform, filled) in [
-			(Icon::Check, Some([9.0, 0.0, 0.0, 7.0, 3.5, 4.5]), false),
+			(Icon::Split, Some([12.0, 0.0, 0.0, 12.0, 2.0, 2.0]), false),
 			(Icon::FillSolid, Some([10.5, 0.0, 0.0, 10.5, 2.75, 2.75]), true),
 			(Icon::Minus, None, false),
 		] {
