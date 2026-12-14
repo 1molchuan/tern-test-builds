@@ -177,10 +177,10 @@ jobs:
          - name: Clippy
            run: just clippy
 
-         # The test build compiles stencil-tern's library and its unit-test
-         # crate side by side, ~6 GB of rustc each, which with the rest of
-         # the build outgrows the runner's 16 GB (rustc was SIGKILLed); swap
-         # takes the overlap instead.
+         # stencil-tern's library and its unit-test crate take ~6 GB of rustc
+         # each, more on -Zthreads=8 (see Cargo.toml); with the rest of the
+         # test build that outgrows the runner's 16 GB (rustc was SIGKILLed),
+         # so swap takes the overflow.
          - name: Add swap
            run: |
               if [[ -z $(swapon --noheadings --show) ]]; then
@@ -191,8 +191,14 @@ jobs:
               fi
               free -g
 
+         # Side by side, the two still got rustc SIGKILLed with swap: build
+         # the library alone first, so `just test` reuses it and compiles
+         # only the unit-test crate. A test build, not `cargo build`: tests
+         # turn on dev-dependencies' features, so the library differs.
          - name: Test
-           run: just test
+           run: |
+              cargo test -p stencil-tern --test it --no-run --locked
+              just test
 
          - name: Record the cache's source tree
            if: github.ref == 'refs/heads/main'
