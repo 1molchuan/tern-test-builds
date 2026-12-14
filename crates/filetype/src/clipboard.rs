@@ -89,10 +89,14 @@ pub struct PictureFlavor {
 	windows:   Option<&'static str>,
 }
 
+/// PNG, the flavor hosts write a copied raster picture in.
+pub const PNG: PictureFlavor =
+	PictureFlavor { kind: FileType::Png, apple: "public.png", windows: Some("PNG") };
+
 /// Pictures chat programs can receive without re-encoding. This is a
 /// clipboard capability, not a restriction on files a decoder can open.
 pub const CHAT_PICTURES: [PictureFlavor; 4] = [
-	PictureFlavor { kind: FileType::Png, apple: "public.png", windows: Some("PNG") },
+	PNG,
 	PictureFlavor { kind: FileType::Jpeg, apple: "public.jpeg", windows: Some("JFIF") },
 	PictureFlavor { kind: FileType::Gif, apple: "com.compuserve.gif", windows: Some("GIF") },
 	PictureFlavor { kind: FileType::Webp, apple: "org.webmproject.webp", windows: None },

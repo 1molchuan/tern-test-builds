@@ -148,7 +148,7 @@ fn picture(board: &UIPasteboard, items: &[Vec<String>]) -> Option<Image> {
 	items.iter().enumerate().find_map(|(index, kinds)| {
 		let kind = CHAT_PICTURES
 			.iter()
-			.map(|picture| picture.apple_uti)
+			.map(|picture| picture.apple)
 			.find(|&known| kinds.iter().any(|kind| kind == known))
 			.or_else(|| {
 				kinds
@@ -237,7 +237,7 @@ pub fn write(data: &ClipboardData) {
 		values.push(Retained::into_super(Retained::into_super(NSData::with_bytes(html.as_bytes()))));
 	}
 	if let Some(png) = data.image.as_ref().and_then(crate::clipboard_png::encode) {
-		keys.push(NSString::from_str(PNG.apple_uti));
+		keys.push(NSString::from_str(PNG.apple));
 		values.push(Retained::into_super(Retained::into_super(NSData::from_vec(png))));
 	}
 	if let Some(url) = data
