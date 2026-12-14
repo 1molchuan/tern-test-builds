@@ -194,20 +194,22 @@ mod tests {
 			changed: Condvar::new(),
 			latest:  Mutex::new(None),
 		});
-		let (resume, gate) = std::sync::mpsc::channel();
+		let (resume, gate) = flume::unbounded();
 		let worker = shared.clone();
-		let (finished, done) = std::sync::mpsc::channel();
-		let thread = std::thread::spawn(move || {
-			gate
-				.recv_timeout(Duration::from_secs(2))
-				.expect("cancel returns before sample completes");
-			let emitted = publish(
-				&worker,
-				&Wake::new(|| panic!("retired sample woke a window")),
-				Arc::new(crate::synthetic::snapshot(1)),
-			);
-			finished.send(emitted).unwrap();
-		});
+		let (finished, done) = flume::unbounded();
+		let thread = Builder::new("procs-test", Qos::User)
+			.spawn(move || {
+				gate
+					.recv_timeout(Duration::from_secs(2))
+					.expect("cancel returns before sample completes");
+				let emitted = publish(
+					&worker,
+					&Wake::new(|| panic!("retired sample woke a window")),
+					Arc::new(crate::synthetic::snapshot(1)),
+				);
+				finished.send(emitted).unwrap();
+			})
+			.unwrap();
 		Monitor { shared: shared.clone(), thread: Some(thread) }.cancel();
 		resume.send(()).unwrap();
 		assert!(!done.recv_timeout(Duration::from_secs(2)).unwrap());

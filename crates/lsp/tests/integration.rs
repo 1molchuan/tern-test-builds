@@ -9,10 +9,11 @@
 use std::{
 	io::BufWriter,
 	path::Path,
-	sync::{Arc, Mutex},
+	sync::Arc,
 	time::{Duration, Instant},
 };
 
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_lsp::{
 	LspConfig, LspManager, ManagerEvent, ServerOverride, ServerStatus,
@@ -22,13 +23,14 @@ use stencil_lsp::{
 	types::{CompletionContext, CompletionTriggerKind, FormattingOptions, Position, Range},
 };
 use stencil_textbuf::{ChangeSet, Rope};
+use stencil_thread::{Builder, Qos};
 
 // Pause exactly one executable search on demand so the test edits an open
 // buffer during startup without timing sleeps or depending on machine load.
 static SEARCH_GATE: Mutex<Option<(flume::Sender<()>, flume::Receiver<()>)>> = Mutex::new(None);
 
 fn test_env(_program: &str) -> HostEnvironment {
-	let gate = SEARCH_GATE.lock().unwrap().take();
+	let gate = SEARCH_GATE.lock().take();
 	if let Some((entered, release)) = gate {
 		entered.send(()).unwrap();
 		release.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -564,7 +566,7 @@ fn run_tests() {
 	enabled_cfg.servers.insert("vtsls".to_owned(), ts_override);
 	let (entered, waiting) = flume::bounded(1);
 	let (release, latch) = flume::bounded(1);
-	*SEARCH_GATE.lock().unwrap() = Some((entered, latch));
+	*SEARCH_GATE.lock() = Some((entered, latch));
 	mgr.set_config(enabled_cfg);
 	waiting.recv_timeout(Duration::from_secs(5)).unwrap();
 	let before = Rope::from(format!("// ERR\n{initial}").as_str());
@@ -619,11 +621,13 @@ fn run_tests() {
 		let (alive, stop) = flume::bounded(0);
 		let server = &rust;
 		let path = file.as_path();
-		let slow = scope.spawn(move || {
-			server
-				.queries(Some(&stop))
-				.hover(path, Position::new(999, 0))
-		});
+		let slow = Builder::new("lsp-test-hover", Qos::User)
+			.spawn_scoped(scope, move || {
+				server
+					.queries(Some(&stop))
+					.hover(path, Position::new(999, 0))
+			})
+			.unwrap();
 		let deadline = Instant::now() + Duration::from_secs(5);
 		loop {
 			let event = mgr

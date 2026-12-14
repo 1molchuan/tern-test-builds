@@ -2582,8 +2582,8 @@ mod tests {
 	};
 
 	use super::{
-		HunkMove, NAV_DEPTH, OpenMode, Quiet, RepoSession, Selection, Travel, adjacent, diff_hits,
-		graph_hits, hunk_move,
+		HunkMove, NAV_DEPTH, Open, OpenMode, Quiet, RepoSession, Selection, Travel, adjacent,
+		diff_hits, graph_hits, hunk_move,
 	};
 	use crate::{
 		GitConfig,
