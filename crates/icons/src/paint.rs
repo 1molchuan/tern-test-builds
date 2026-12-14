@@ -315,12 +315,18 @@ impl ParsedIcon {
 				.shape_boxes()
 				.iter()
 				.map(|&bounds| {
-					// An object-relative paint server has no paint on a zero-area
-					// box.
-					if !positive_size(bounds.size()) {
-						return gfx::Paint::Solid(Rgba::TRANSPARENT);
+					if positive_size(bounds.size()) {
+						return accent_gradient(rect_transform(bounds));
 					}
-					accent_gradient(rect_transform(bounds))
+					let side = bounds.w.max(bounds.h);
+					if side == 0.0 {
+						return gfx::Paint::Solid(AG_STOPS[0].color);
+					}
+					// Give axis-aligned strokes a square paint box in their own
+					// coordinates so the selection accent doesn't erase them.
+					let x = bounds.x - (side - bounds.w) / 2.0;
+					let y = bounds.y - (side - bounds.h) / 2.0;
+					accent_gradient(rect_transform(gfx::Rect::new(x, y, side, side)))
 				})
 				.collect()
 		});
@@ -501,7 +507,7 @@ mod tests {
 		for (icon, transform, filled) in [
 			(Icon::Split, Some([12.0, 0.0, 0.0, 12.0, 2.0, 2.0]), false),
 			(Icon::FillSolid, Some([10.5, 0.0, 0.0, 10.5, 2.75, 2.75]), true),
-			(Icon::Minus, None, false),
+			(Icon::Sliders, None, false),
 		] {
 			let expected = transform.map(|m| accent_gradient(Affine2::from_cols_array(&m)));
 			let painted = IconPainted::new(icon.any());
@@ -515,17 +521,16 @@ mod tests {
 						saw_fill = true;
 					},
 					gfx::RecordedCommand::StrokePath { paint, .. } => {
+						assert!(matches!(paint, gfx::Paint::Gradient(_)), "{icon:?}: {paint:?}");
 						if let Some(expected) = &expected {
 							assert_eq!(paint, expected, "{icon:?}");
-							saw_gradient = true;
-						} else {
-							assert_eq!(paint, &gfx::Paint::Solid(Rgba::TRANSPARENT));
 						}
+						saw_gradient = true;
 					},
 					_ => {},
 				});
 			}
-			assert_eq!(saw_gradient, expected.is_some(), "{icon:?}");
+			assert!(saw_gradient, "{icon:?}");
 			assert_eq!(saw_fill, filled, "{icon:?}");
 		}
 	}
