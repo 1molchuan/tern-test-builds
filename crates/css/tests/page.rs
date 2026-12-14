@@ -396,66 +396,33 @@ fn structural_pseudo_classes_parse_with_specificity() {
 
 #[test]
 fn individual_transform_properties_parse_and_interpolate() {
-	use stencil_css::TransformFn;
+	use stencil_css::Transform;
 	let one = |p: Property, src: &str| match parse_value(p, src).expect(src) {
 		Value::Transforms(list) => list,
 		other => panic!("{src}: {other:?}"),
 	};
-	assert!(one(Property::Scale, "none").is_empty());
-	assert_eq!(one(Property::Scale, ".25"), [TransformFn::Scale(0.25, 0.25, 1.0)]);
-	assert_eq!(one(Property::Scale, "50% 2 3"), [TransformFn::Scale(0.5, 2.0, 3.0)]);
-	assert_eq!(one(Property::Translate, "0"), [TransformFn::Translate(
-		Length::ZERO,
-		Length::ZERO,
-		Length::ZERO
-	)]);
-	assert_eq!(one(Property::Translate, "-7px 10% 2px"), [TransformFn::Translate(
-		Length::Px(-7.0),
-		Length::Percent(10.0),
-		Length::Px(2.0)
-	)]);
-	assert!(parse_value(Property::Translate, "1px 2px 3%").is_err());
-	assert_eq!(one(Property::Rotate, "45deg"), [TransformFn::Rotate {
-		x:     0.0,
-		y:     0.0,
-		z:     1.0,
-		angle: 45.0,
-	}]);
-	assert_eq!(one(Property::Rotate, "y 90deg"), [TransformFn::Rotate {
-		x:     0.0,
-		y:     1.0,
-		z:     0.0,
-		angle: 90.0,
-	}]);
-	assert_eq!(one(Property::Rotate, "1 0 0 .5turn"), [TransformFn::Rotate {
-		x:     1.0,
-		y:     0.0,
-		z:     0.0,
-		angle: 180.0,
-	}]);
-	assert!(
-		Property::Scale.animatable()
-			&& Property::Scale.initial() == Some(Value::Transforms(Vec::new()))
+	assert_eq!(one(Property::Scale, ".25"), Transform::scale(0.25));
+	assert_eq!(one(Property::Scale, "50% 2 3"), Transform::scale3d(0.5, 2.0, 3.0));
+	assert_eq!(one(Property::Translate, "0"), Transform::translate(0.0, 0.0));
+	assert_eq!(
+		one(Property::Translate, "-7px 10% 2px"),
+		Transform::translate3d(-7.0, Length::Percent(10.0), 2.0)
 	);
+	assert!(parse_value(Property::Translate, "1px 2px 3%").is_err());
+	assert_eq!(one(Property::Rotate, "45deg"), Transform::rotate(45.0));
+	assert_eq!(one(Property::Rotate, "y 90deg"), Transform::rotate_y(90.0));
+	assert_eq!(one(Property::Rotate, "1 0 0 .5turn"), Transform::rotate_x(180.0));
+	assert!(Property::Scale.animatable());
+	assert!(matches!(Property::Scale.initial(), Some(Value::Transforms(list)) if list.is_empty()));
 
 	// `none` interpolates as the identity; components interpolate one by one.
 	let none = parse_value(Property::Scale, "none").unwrap();
 	let quarter = parse_value(Property::Scale, ".25").unwrap();
-	assert_eq!(
-		interpolate(&none, &quarter, 0.5),
-		Some(Value::Transforms(vec![TransformFn::Scale(0.625, 0.625, 1.0)]))
-	);
+	assert_eq!(interpolate(&none, &quarter, 0.5), Some(Value::from(Transform::scale(0.625))));
 	let shake = interpolate(
 		&parse_value(Property::Translate, "-7px").unwrap(),
 		&parse_value(Property::Translate, "6px").unwrap(),
 		0.5,
 	);
-	assert_eq!(
-		shake,
-		Some(Value::Transforms(vec![TransformFn::Translate(
-			Length::Px(-0.5),
-			Length::ZERO,
-			Length::ZERO
-		)]))
-	);
+	assert_eq!(shake, Some(Value::from(Transform::translate_x(-0.5))));
 }

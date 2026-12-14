@@ -51,7 +51,7 @@ use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, ItemSelection, NodeId, PointerButton, ScrollBehavior, Tag,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	ui,
 };
 
@@ -2201,8 +2201,7 @@ fn code(
 		</span>
 	);
 	if kx > 0.0 {
-		ui.style(run)
-			.set(P::Transform, TransformFn::translate_x(-kx));
+		ui.style(run).set(P::Transform, Transform::translate_x(-kx));
 	} else {
 		ui.style(run).clear(P::Transform);
 	}
@@ -2534,8 +2533,7 @@ pub fn wheel(doc: &mut Document, space: NodeId, ev: &mut Event) {
 			continue;
 		};
 		for t in runs.old.into_iter().chain(runs.new) {
-			doc.style(t)
-				.set(P::Transform, TransformFn::translate_x(-kx));
+			doc.style(t).set(P::Transform, Transform::translate_x(-kx));
 		}
 	}
 }

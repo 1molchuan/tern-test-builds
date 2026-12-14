@@ -67,7 +67,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, NodeId, PointerButton, ScrollPhase,
 	anim::{AnimId, Fill},
-	css::{Calc, Length, Position, Property, TimingFunction, TransformFn, Value},
+	css::{Calc, Length, Position, Property, TimingFunction, Transform, Value},
 	gfx, ui,
 };
 use stencil_window::grammar::{Arg, Grammar};
@@ -336,7 +336,7 @@ struct Drag {
 	/// Its tilt from its place now (deg), under the lean.
 	tilt:      (f32, f32),
 	/// The transform it shows now.
-	transform: Vec<TransformFn>,
+	transform: Transform,
 }
 
 /// A glance card leaning toward the pointer over it, one spring per axis
@@ -441,7 +441,7 @@ pub struct Pips {
 	stage_seen:    stencil_math::Size,
 	/// What each `PiP`'s style says (the key it was written from) and the
 	/// resting transform it shows (`None`: unknown, the next one is written).
-	styles:        Vec<(u64, InlineStyle, Option<Vec<TransformFn>>)>,
+	styles:        Vec<(u64, InlineStyle, Option<Transform>)>,
 	/// Cards in flight.
 	flights:       Vec<Flight>,
 	/// A card being dragged.

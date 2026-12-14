@@ -11,7 +11,7 @@ use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, NodeId, PointerButton, RetainedComponent, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -631,8 +631,7 @@ fn drag(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let ui = &mut app.ui;
 	ui.add_class(face, "dragging");
 	ui.remove_class(face, "settle");
-	ui.style(face)
-		.set(P::Transform, TransformFn::translate_x(at));
+	ui.style(face).set(P::Transform, Transform::translate_x(at));
 	if let Some(feel) = feel {
 		touch::haptic(app, feel);
 	}
@@ -660,7 +659,7 @@ fn release(app: &mut Tern, id: u64) {
 	ui.remove_class(s.face, "dragging");
 	ui.add_class(s.face, "settle");
 	ui.style(s.face)
-		.set(P::Transform, TransformFn::translate_x(if open { -ACTIONS_W } else { 0.0 }));
+		.set(P::Transform, Transform::translate_x(if open { -ACTIONS_W } else { 0.0 }));
 	// The click a mouse release makes comes after this; a finger's swipe
 	// clicks nothing.
 	let list = view.phone.db.list;
@@ -693,7 +692,7 @@ fn close_swipe(app: &mut Tern, id: u64) {
 		app.ui.add_class(face, "settle");
 		app.ui
 			.style(face)
-			.set(P::Transform, TransformFn::translate_x(0.0));
+			.set(P::Transform, Transform::translate_x(0.0));
 	}
 }
 
@@ -712,7 +711,7 @@ pub fn reveal(app: &mut Tern, id: u64, table: &str) -> bool {
 	app.ui.add_class(face, "settle");
 	app.ui
 		.style(face)
-		.set(P::Transform, TransformFn::translate_x(-ACTIONS_W));
+		.set(P::Transform, Transform::translate_x(-ACTIONS_W));
 	if let Some(view) = app
 		.stage
 		.registered_mut::<crate::view::sqlite::SqliteView>(id)

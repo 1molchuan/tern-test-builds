@@ -57,7 +57,7 @@ use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	Document, DropOp, Event, NodeId, PointerButton,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	gfx, ui,
 };
 
@@ -442,16 +442,16 @@ fn stand(ui: &mut Document, node: NodeId, rise: NodeId, card: FanCard, i: usize,
 	let lift = if card.calling { -LIFT } else { 0.0 };
 	ui.style(node)
 		.set(P::ZIndex, z(i, n, card.turn))
-		.set(P::Transform, vec![TransformFn::rotate(card.angle), TransformFn::translate_y(lift)]);
+		.set(P::Transform, [Transform::rotate(card.angle), Transform::translate_y(lift)]);
 	let (raise, turn, grow) = if card.turn.over() {
 		(-RAISE, -card.angle, GROW)
 	} else {
 		(0.0, 0.0, 1.0)
 	};
-	ui.style(rise).set(P::Transform, vec![
-		TransformFn::translate_y(raise),
-		TransformFn::rotate(turn),
-		TransformFn::scale(grow),
+	ui.style(rise).set(P::Transform, [
+		Transform::translate_y(raise),
+		Transform::rotate(turn),
+		Transform::scale(grow),
 	]);
 }
 

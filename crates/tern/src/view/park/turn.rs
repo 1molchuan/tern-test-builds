@@ -10,7 +10,7 @@
 
 use stencil_ui::{
 	Document, NodeId,
-	css::{Property as P, TimingFunction, TransformFn},
+	css::{Property as P, TimingFunction, Transform},
 };
 
 /// A whole turn, face to back (ms).
@@ -84,13 +84,8 @@ pub(super) fn draw(ui: &mut Document, card: NodeId, over: f32) {
 	if turning {
 		let rise = 1.0 + RISE * (over * std::f32::consts::PI).sin();
 		style
-			.set(P::Rotate, vec![TransformFn::Rotate {
-				x:     0.0,
-				y:     1.0,
-				z:     0.0,
-				angle: 180.0 * over,
-			}])
-			.set(P::Scale, vec![TransformFn::Scale(rise, rise, 1.0)]);
+			.set(P::Rotate, Transform::rotate_y(180.0 * over))
+			.set(P::Scale, Transform::scale(rise));
 	} else {
 		style.clear(P::Rotate).clear(P::Scale);
 	}

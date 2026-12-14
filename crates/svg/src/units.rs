@@ -3,7 +3,7 @@
 use std::{f32::consts::SQRT_2, fmt, ptr};
 
 use stencil_css::{
-	FontLengthMetrics, Length, LengthContext, Property, TransformFn, Unit, Value,
+	FontLengthMetrics, Length, LengthContext, Property, Transform, Unit, Value,
 	svg::{angle_degrees, length_dimension, length_token, number_token, scan_list, svg_space},
 };
 use stencil_math::{Affine2, Mat4, Rect, Size, Vec2, Vec4};
@@ -394,7 +394,7 @@ pub(crate) fn parse_transform_attribute(mut s: &str) -> Option<Affine2> {
 /// cascading with CSS without accepting CSS-only transform functions.
 pub fn transform_hint(s: &str) -> Option<Value> {
 	if let Some(transform) = parse_transform_attribute(s) {
-		return Some(Value::Transforms(vec![TransformFn::Matrix(affine_matrix(transform))]));
+		return Some(Transform::matrix(affine_matrix(transform)).into());
 	}
 	let value = stencil_css::svg::parse_presentation(Property::Transform, s);
 	match &value {

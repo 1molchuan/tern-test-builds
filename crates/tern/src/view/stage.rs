@@ -86,7 +86,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, NodeId, RetainedComponent, Retention, Tag, TimerId,
 	anim::{AnimId, Fill},
-	css::{InsetRect, Length, Property, TimingFunction, TransformFn},
+	css::{InsetRect, Length, Property, TimingFunction, Transform},
 	gfx,
 	retention::{Recording, Styling},
 	ui,
@@ -2924,7 +2924,7 @@ fn start_slide(app: &mut Tern) {
 	let t = timing(ms, TimingFunction::Linear, Fill::Both);
 	let go = |doc: &mut Document, node: NodeId, base: f32| {
 		let at = |x: &f64| {
-			Frame::new().set(Property::Transform, TransformFn::translate(f64::from(base) + x, 0.0))
+			Frame::new().set(Property::Transform, Transform::translate(f64::from(base) + x, 0.0))
 		};
 		doc.animate(node, frames(curve.iter().map(at)), t)
 	};
@@ -2932,7 +2932,7 @@ fn start_slide(app: &mut Tern) {
 	// `translate`, which carries that along.
 	let go_card = |doc: &mut Document, node: NodeId, base: f32| {
 		let at = |x: &f64| {
-			Frame::new().set(Property::Translate, TransformFn::translate(f64::from(base) + x, 0.0))
+			Frame::new().set(Property::Translate, Transform::translate(f64::from(base) + x, 0.0))
 		};
 		doc.animate(node, frames(curve.iter().map(at)), t)
 	};

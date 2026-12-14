@@ -16,6 +16,8 @@ stencil-i18n.workspace = true
 cssparser.workspace = true
 parking_lot.workspace = true
 serde = { workspace = true, optional = true }
+servo_arc.workspace = true
+smallvec.workspace = true
 stencil-color.workspace = true
 stencil-math.workspace = true
 stencil-path.workspace = true

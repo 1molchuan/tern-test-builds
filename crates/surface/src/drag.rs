@@ -37,7 +37,7 @@ use stencil_term::Node;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, NodeKind, PointerButton, PointerType, Tag,
 	anim::Fill,
-	css::{Property, TransformFn},
+	css::{Property, Transform},
 	gfx::Rect,
 };
 
@@ -400,7 +400,7 @@ fn follow_pointer(st: &mut State, ui: &mut Document) {
 	let base = r.origin() - h.shift;
 	h.shift = h.pointer - h.grab - base;
 	ui.style(h.el)
-		.set(Property::Transform, TransformFn::translate(z.local(h.shift.x), z.local(h.shift.y)));
+		.set(Property::Transform, Transform::translate(z.local(h.shift.x), z.local(h.shift.y)));
 }
 
 /// Moves the slot (or the drop mark) to where the lifted child would land.
@@ -615,8 +615,8 @@ fn glide(st: &State, ui: &mut Document, el: NodeId, from: Rect) {
 	ui.animate(
 		el,
 		frames([
-			Frame::new().set(Property::Transform, TransformFn::translate(z.local(d.x), z.local(d.y))),
-			Frame::new().set(Property::Transform, TransformFn::translate(0.0_f32, 0.0_f32)),
+			Frame::new().set(Property::Transform, Transform::translate(z.local(d.x), z.local(d.y))),
+			Frame::new().set(Property::Transform, Transform::translate(0.0_f32, 0.0_f32)),
 		]),
 		timing(GLIDE_MS, OUT, Fill::None),
 	);

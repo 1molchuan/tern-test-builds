@@ -40,7 +40,7 @@ use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, NodeId, PointerButton, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -771,7 +771,7 @@ fn drag(app: &mut Tern, x: f32, won: bool) {
 	app.ui.toggle_class(row, "full", past);
 	app.ui
 		.style(face)
-		.set(P::Transform, TransformFn::translate_x(s.at));
+		.set(P::Transform, Transform::translate_x(s.at));
 	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.swipe = Some(s);
 	}
@@ -829,8 +829,7 @@ fn settle(app: &mut Tern, seq: u64, at: f32) {
 	if at == 0.0 {
 		ui.style(face).clear(P::Transform);
 	} else {
-		ui.style(face)
-			.set(P::Transform, TransformFn::translate_x(at));
+		ui.style(face).set(P::Transform, Transform::translate_x(at));
 	}
 }
 

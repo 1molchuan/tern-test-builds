@@ -2014,7 +2014,8 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::TransformBox => {
 			kw(input, &[K::ContentBox, K::BorderBox, K::FillBox, K::StrokeBox, K::ViewBox])
 		},
-		P::Perspective => length_or(input, &[K::None], false),
+		P::Perspective => values::perspective(input)
+			.map(|depth| depth.map_or(Value::Keyword(K::None), Value::Length)),
 		P::Filter | P::BackdropFilter => values::filters(input).map(Value::Filters),
 		P::StencilCaretAnimation => crate::native::property(property, input),
 		P::MixBlendMode => kw(input, BLEND),

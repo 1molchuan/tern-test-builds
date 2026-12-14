@@ -214,7 +214,7 @@ use stencil_ui::{
 	AccessibleText, Atom, CARET_BLINK_TIMEOUT_MS, Document, Event, EventKind, InlineStyle, KeyPress,
 	Keymap, Modifiers, NodeId, PaintCx, Painted, PointerButton, Retention, ScrollPhase, Sheet, Tag,
 	TimerId, WheelScroll,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	gfx,
 	input::Preedit,
 	sheet,

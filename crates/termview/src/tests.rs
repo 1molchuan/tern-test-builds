@@ -1027,7 +1027,7 @@ fn a_scaled_grid_maps_the_pointer_to_the_cell_it_shows() {
 			.with(P::Top, 20.0)
 			.with(P::Width, 640.0)
 			.with(P::Height, 400.0)
-			.with(P::Transform, vec![TransformFn::scale(0.5)]),
+			.with(P::Transform, Transform::scale(0.5)),
 	);
 	let mut grid = Grid::mount(&mut ui, host);
 	let inbox = stencil_term::Inbox::new();

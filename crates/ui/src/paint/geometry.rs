@@ -712,6 +712,18 @@ mod tests {
 	}
 
 	#[test]
+	fn zero_and_subpixel_perspective_project_at_one_pixel() {
+		let mut style = ComputedStyle::initial();
+		assert!(perspective(&style, 100.0, 50.0).is_none());
+		let child = Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5));
+		for depth in ["0px", "0.5px"] {
+			style.set(Property::Perspective, css::parse_value(Property::Perspective, depth).unwrap());
+			let m = perspective(&style, 100.0, 50.0).unwrap() * child;
+			assert_eq!(project(&m, 60.0, 25.0), Some(Vec2::new(70.0, 25.0)));
+		}
+	}
+
+	#[test]
 	fn individual_transforms_compose_before_transform_about_the_origin() {
 		let mut style = ComputedStyle::initial();
 		let reference = || gfx::Rect::new(0.0, 0.0, 100.0, 50.0);

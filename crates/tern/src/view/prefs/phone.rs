@@ -19,7 +19,7 @@ use stencil_kit::prefs::{self as kit, Feel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -101,7 +101,7 @@ fn edge_move(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 	edge.past = past;
 	if let Some(scroll) = super::scroller(doc, prefs) {
 		doc.style(scroll)
-			.set(P::Transform, TransformFn::translate_x(drag.at * drag.width));
+			.set(P::Transform, Transform::translate_x(drag.at * drag.width));
 	}
 	if crossed {
 		crate::view::defer(doc, |app| touch::haptic(app, Haptic::Light));

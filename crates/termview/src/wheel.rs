@@ -22,7 +22,7 @@ fn overscroll(ui: &mut Document, grid: &mut Grid, ev: &Event, delta: f32, past: 
 	};
 	ui.remove_class(grid.body, "settle");
 	ui.style(grid.body)
-		.set(P::Transform, TransformFn::translate_y(grid.scrolling.band.over));
+		.set(P::Transform, Transform::translate_y(grid.scrolling.band.over));
 	if !restart {
 		return;
 	}
@@ -43,7 +43,7 @@ fn overscroll(ui: &mut Document, grid: &mut Grid, ev: &Event, delta: f32, past: 
 fn spring_back(ui: &mut Document, grid: &Grid) {
 	ui.add_class(grid.body, "settle");
 	ui.style(grid.body)
-		.set(P::Transform, TransformFn::translate_y(0.0));
+		.set(P::Transform, Transform::translate_y(0.0));
 }
 
 /// A frame's step of a flick's [`Coast`]: the travel its decaying speed

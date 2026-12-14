@@ -6,7 +6,7 @@
 //! in `0..=1`. `none` for list-valued properties (`box-shadow`, `transform`,
 //! `filter`) is the empty list.
 
-use std::{fmt, rc::Rc, sync::Arc, time::Duration};
+use std::{fmt, iter, rc::Rc, sync::Arc, time::Duration};
 
 use cssparser::{CowRcStr, ParseError as CssError, Parser, Token};
 use stencil_color::{
@@ -16,10 +16,12 @@ use stencil_color::{
 use stencil_math::{Mat4, Vec2, Vec3};
 
 use crate::{
+	Transform,
 	diagnostic::{Cause, ResultAt, Text, reject, unexpected},
 	keywords::Keyword,
 	properties::Property,
 	timing::{StepPosition, TimingFunction},
+	transform::Op,
 };
 
 /// Exact float zero test (CSS `0` literals).
@@ -309,6 +311,7 @@ impl Length {
 
 /// Units of a plain [`Length`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Unit {
 	/// `px`.
 	Px,
@@ -850,71 +853,6 @@ impl Shadow {
 			spread: Length::ZERO,
 			color: Some(Rgba::TRANSPARENT),
 		}
-	}
-}
-
-/// A primitive transform function (derived forms normalize to these).
-#[derive(Clone, Debug, PartialEq)]
-pub enum TransformFn {
-	/// `translate*()`; z must be absolute.
-	Translate(Length, Length, Length),
-	/// `scale*()`.
-	Scale(f32, f32, f32),
-	/// `rotate*()` around the axis `(x, y, z)` by an angle in degrees.
-	Rotate {
-		/// Axis x.
-		x:     f32,
-		/// Axis y.
-		y:     f32,
-		/// Axis z.
-		z:     f32,
-		/// Angle in degrees.
-		angle: f32,
-	},
-	/// `skew*()` angles in degrees.
-	Skew(Vec2),
-	/// `perspective()`; `None` is `perspective(none)`.
-	Perspective(Option<Length>),
-	/// `matrix()` / `matrix3d()` in column-major order.
-	Matrix(Mat4),
-	/// A matrix interpolation that needs the reference box to resolve (relative
-	/// lengths).
-	Interpolated {
-		/// Start list.
-		from:     Vec<Self>,
-		/// End list.
-		to:       Vec<Self>,
-		/// Progress in `0..=1` (may overshoot).
-		progress: f32,
-	},
-}
-
-impl TransformFn {
-	/// `translate(x, y)`.
-	pub fn translate(x: impl Into<Length>, y: impl Into<Length>) -> Self {
-		Self::Translate(x.into(), y.into(), Length::ZERO)
-	}
-
-	/// `translateX(x)`.
-	pub fn translate_x(x: impl Into<Length>) -> Self {
-		Self::Translate(x.into(), Length::ZERO, Length::ZERO)
-	}
-
-	/// `translateY(y)`.
-	pub fn translate_y(y: impl Into<Length>) -> Self {
-		Self::Translate(Length::ZERO, y.into(), Length::ZERO)
-	}
-
-	/// `scale(s)`.
-	#[must_use]
-	pub const fn scale(s: f32) -> Self {
-		Self::Scale(s, s, 1.0)
-	}
-
-	/// `rotate(<degrees>deg)`.
-	#[must_use]
-	pub const fn rotate(degrees: f32) -> Self {
-		Self::Rotate { x: 0.0, y: 0.0, z: 1.0, angle: degrees }
 	}
 }
 
@@ -1482,7 +1420,7 @@ pub enum Value {
 	/// Shadows, front to back (`none` is empty).
 	Shadows(Vec<Shadow>),
 	/// Transform functions in application order (`none` is empty).
-	Transforms(Vec<TransformFn>),
+	Transforms(Transform),
 	/// Filter functions in order (`none` is empty).
 	Filters(Vec<FilterFn>),
 	/// Easing functions.
@@ -1631,13 +1569,13 @@ impl From<Duration> for Value {
 		Self::Times([v.as_secs_f32()].into())
 	}
 }
-impl From<TransformFn> for Value {
-	fn from(v: TransformFn) -> Self {
-		Self::Transforms(vec![v])
+impl<const N: usize> From<[Transform; N]> for Value {
+	fn from(v: [Transform; N]) -> Self {
+		Self::Transforms(v.into())
 	}
 }
-impl From<Vec<TransformFn>> for Value {
-	fn from(v: Vec<TransformFn>) -> Self {
+impl From<Transform> for Value {
+	fn from(v: Transform) -> Self {
 		Self::Transforms(v)
 	}
 }
@@ -3140,15 +3078,17 @@ pub fn timing<'i>(input: &mut Parser<'i>) -> ResultAt<'i, TimingFunction> {
 }
 
 /// Parses a transform list (`none` is empty).
-pub fn transforms<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TransformFn>> {
+pub fn transforms<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Transform> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-		return Ok(Vec::new());
+		return Ok(Transform::default());
 	}
-	let mut list = Vec::new();
-	while !input.is_exhausted() {
-		let name = input.expect_function()?.to_ascii_lowercase();
-		list.push(input.parse_nested_block(|i| transform_fn(name, i))?);
-	}
+	let list = iter::from_fn(|| {
+		(!input.is_exhausted()).then(|| {
+			let name = input.expect_function()?.to_ascii_lowercase();
+			input.parse_nested_block(|i| transform_fn(name, i))
+		})
+	})
+	.collect::<Result<Transform, _>>()?;
 	if list.is_empty() {
 		return reject!("error.expected_a_transform_function");
 	}
@@ -3157,9 +3097,9 @@ pub fn transforms<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TransformFn>> 
 
 /// Parses the `translate` property (`none` | `x [y [z]]`) as a one-function
 /// transform list (`none` is empty).
-pub fn translate_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TransformFn>> {
+pub fn translate_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Transform> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-		return Ok(Vec::new());
+		return Ok(Transform::default());
 	}
 	let x = length(input, false)?;
 	let y = input
@@ -3172,14 +3112,14 @@ pub fn translate_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<Transf
 		Ok(z) => z,
 		Err(_) => Length::ZERO,
 	};
-	Ok(vec![TransformFn::Translate(x, y, z)])
+	Ok(Transform::translate3d(x, y, z))
 }
 
 /// Parses the `rotate` property (`none` | `<angle> && [x | y | z |
 /// <number>{3}]?`) as a one-function transform list (`none` is empty).
-pub fn rotate_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TransformFn>> {
+pub fn rotate_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Transform> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-		return Ok(Vec::new());
+		return Ok(Transform::default());
 	}
 	let axis = |i: &mut Parser<'i>| -> ResultAt<'i, Vec3> {
 		if let Ok(name) = i.try_parse(ident_lower) {
@@ -3198,19 +3138,28 @@ pub fn rotate_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<Transform
 		let v = axis(input)?;
 		(angle(input)?, v)
 	};
-	Ok(vec![TransformFn::Rotate { x: axis.x, y: axis.y, z: axis.z, angle }])
+	Ok(Transform::rotate3d(axis.x, axis.y, axis.z, angle))
 }
 
 /// Parses the `scale` property (`none` | `<number | percentage>{1,3}`) as a
 /// one-function transform list (`none` is empty).
-pub fn scale_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TransformFn>> {
+pub fn scale_property<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Transform> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-		return Ok(Vec::new());
+		return Ok(Transform::default());
 	}
 	let x = scale_factor(input)?;
 	let y = input.try_parse(scale_factor).unwrap_or(x);
 	let z = input.try_parse(scale_factor).unwrap_or(1.0);
-	Ok(vec![TransformFn::Scale(x, y, z)])
+	Ok(Transform::scale3d(x, y, z))
+}
+
+/// The authored perspective depth; the one-pixel minimum applies only at use.
+pub fn perspective<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Option<Length>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		Ok(None)
+	} else {
+		length_no_percentage(input, false, true).map(Some)
+	}
 }
 
 /// Parses `n` comma-separated numbers.
@@ -3231,7 +3180,7 @@ fn scale_factor<'i>(input: &mut Parser<'i>) -> ResultAt<'i, f32> {
 }
 
 /// Parses the arguments of one transform function.
-fn transform_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, TransformFn> {
+fn transform_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, Op> {
 	let comma = |i: &mut Parser<'_>| i.try_parse(|i| i.expect_comma()).is_ok();
 	Ok(match name.as_str() {
 		"translate" => {
@@ -3241,17 +3190,17 @@ fn transform_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, Transf
 			} else {
 				Length::ZERO
 			};
-			TransformFn::Translate(x, y, Length::ZERO)
+			Op::Translate(x, y, Length::ZERO)
 		},
-		"translatex" => TransformFn::Translate(length(input, false)?, Length::ZERO, Length::ZERO),
-		"translatey" => TransformFn::Translate(Length::ZERO, length(input, false)?, Length::ZERO),
-		"translatez" => TransformFn::Translate(Length::ZERO, Length::ZERO, length(input, false)?),
+		"translatex" => Op::Translate(length(input, false)?, Length::ZERO, Length::ZERO),
+		"translatey" => Op::Translate(Length::ZERO, length(input, false)?, Length::ZERO),
+		"translatez" => Op::Translate(Length::ZERO, Length::ZERO, length(input, false)?),
 		"translate3d" => {
 			let x = length(input, false)?;
 			input.expect_comma()?;
 			let y = length(input, false)?;
 			input.expect_comma()?;
-			TransformFn::Translate(x, y, length(input, false)?)
+			Op::Translate(x, y, length(input, false)?)
 		},
 		"scale" => {
 			let x = scale_factor(input)?;
@@ -3260,49 +3209,43 @@ fn transform_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, Transf
 			} else {
 				x
 			};
-			TransformFn::Scale(x, y, 1.0)
+			Op::Scale(x, y, 1.0)
 		},
-		"scalex" => TransformFn::Scale(scale_factor(input)?, 1.0, 1.0),
-		"scaley" => TransformFn::Scale(1.0, scale_factor(input)?, 1.0),
-		"scalez" => TransformFn::Scale(1.0, 1.0, scale_factor(input)?),
+		"scalex" => Op::Scale(scale_factor(input)?, 1.0, 1.0),
+		"scaley" => Op::Scale(1.0, scale_factor(input)?, 1.0),
+		"scalez" => Op::Scale(1.0, 1.0, scale_factor(input)?),
 		"scale3d" => {
 			let x = scale_factor(input)?;
 			input.expect_comma()?;
 			let y = scale_factor(input)?;
 			input.expect_comma()?;
-			TransformFn::Scale(x, y, scale_factor(input)?)
+			Op::Scale(x, y, scale_factor(input)?)
 		},
 		"rotate" | "rotatez" => {
-			TransformFn::Rotate { x: 0.0, y: 0.0, z: 1.0, angle: angle(input)? }
+			Op::Rotate { x: 0.0, y: 0.0, z: 1.0, angle: angle(input)? }
 		},
-		"rotatex" => TransformFn::Rotate { x: 1.0, y: 0.0, z: 0.0, angle: angle(input)? },
-		"rotatey" => TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: angle(input)? },
+		"rotatex" => Op::Rotate { x: 1.0, y: 0.0, z: 0.0, angle: angle(input)? },
+		"rotatey" => Op::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: angle(input)? },
 		"rotate3d" => {
 			let [x, y, z] = numbers::<3>(input)?;
 			input.expect_comma()?;
-			TransformFn::Rotate { x, y, z, angle: angle(input)? }
+			Op::Rotate { x, y, z, angle: angle(input)? }
 		},
 		"skew" => {
 			let ax = angle(input)?;
 			let ay = if comma(input) { angle(input)? } else { 0.0 };
-			TransformFn::Skew(Vec2::new(ax, ay))
+			Op::Skew(Vec2::new(ax, ay))
 		},
-		"skewx" => TransformFn::Skew(Vec2::new(angle(input)?, 0.0)),
-		"skewy" => TransformFn::Skew(Vec2::new(0.0, angle(input)?)),
+		"skewx" => Op::Skew(Vec2::new(angle(input)?, 0.0)),
+		"skewy" => Op::Skew(Vec2::new(0.0, angle(input)?)),
 		"matrix" => {
 			let [a, b, c, d, e, f] = numbers::<6>(input)?;
-			TransformFn::Matrix(Mat4::from_cols_array(&[
+			Op::Matrix(Mat4::from_cols_array(&[
 				a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0,
 			]))
 		},
-		"matrix3d" => TransformFn::Matrix(Mat4::from_cols_array(&numbers::<16>(input)?)),
-		"perspective" => {
-			if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-				TransformFn::Perspective(None)
-			} else {
-				TransformFn::Perspective(Some(length(input, false)?))
-			}
-		},
+		"matrix3d" => Op::Matrix(Mat4::from_cols_array(&numbers::<16>(input)?)),
+		"perspective" => Op::Perspective(perspective(input)?),
 		_ => return reject!("error.unsupported_transform_function", name = name),
 	})
 }

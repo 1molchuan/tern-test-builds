@@ -29,7 +29,7 @@ use std::array;
 use stencil_ui::{
 	Document, NodeId,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{Property, TimingFunction, TransformFn},
+	css::{Property, TimingFunction, Transform},
 	gfx::Rect,
 };
 
@@ -325,7 +325,7 @@ fn run(
 	let frame = |r: Rect| match draw {
 		Draw::Reveal if slides => Frame::new().set(
 			Property::Transform,
-			TransformFn::translate(f64::from(r.x - layout.x), f64::from(r.y - layout.y)),
+			Transform::translate(f64::from(r.x - layout.x), f64::from(r.y - layout.y)),
 		),
 		Draw::Reveal => reveal_frame(layout, r, glide.pin, glide.radius),
 		Draw::Crop => clip_frame(layout, r, glide.radius),

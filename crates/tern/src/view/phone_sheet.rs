@@ -46,7 +46,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, Key, NodeId, PointerButton, Tag,
 	anim::Fill,
-	css::{InsetRect, Keyword, Length, Property as P, TransformFn, Value as Css},
+	css::{InsetRect, Keyword, Length, Property as P, Transform, Value as Css},
 	ui,
 };
 
@@ -439,8 +439,8 @@ impl Geom {
 
 	/// The sheet's `transform` with it at `at`: its offset below Large and
 	/// [`Self::scale`].
-	fn transform(self, at: f32) -> Vec<TransformFn> {
-		vec![TransformFn::translate_y(at), TransformFn::scale(self.scale(at))]
+	fn transform(self, at: f32) -> [Transform; 2] {
+		[Transform::translate_y(at), Transform::scale(self.scale(at))]
 	}
 
 	/// The sheet's `clip-path` with it at `at`, in its own (unscaled) px:
@@ -956,7 +956,7 @@ fn slide(ui: &mut Document, page: NodeId, share: f32) {
 		Fill::None,
 		move |x, _, _| {
 			Frame::new()
-				.set(P::Transform, TransformFn::translate_x(from * (1.0 - x)))
+				.set(P::Transform, Transform::translate_x(from * (1.0 - x)))
 				.set(P::Opacity, x.clamp(0.0, 1.0))
 		},
 		SpringCallbacks::default(),
@@ -1001,7 +1001,7 @@ fn place(ui: &mut Document, (root, foot, scrim): (NodeId, NodeId, NodeId), geom:
 		.set(P::ClipPath, geom.clip(at))
 		.var("--ps-rise", geom.rise(at));
 	ui.style(foot)
-		.set(P::Transform, TransformFn::translate_y(geom.foot(at)));
+		.set(P::Transform, Transform::translate_y(geom.foot(at)));
 	ui.style(scrim).set(P::Opacity, geom.shade(at));
 }
 
@@ -1074,7 +1074,7 @@ fn spring(
 		ui,
 		foot,
 		Fill::None,
-		move |x, _, _| Frame::new().set(P::Transform, TransformFn::translate_y(geom.foot(x as f32))),
+		move |x, _, _| Frame::new().set(P::Transform, Transform::translate_y(geom.foot(x as f32))),
 		SpringCallbacks::default(),
 	);
 	let scrim = track.run(

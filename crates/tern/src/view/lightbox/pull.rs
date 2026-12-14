@@ -20,7 +20,7 @@ use stencil_editor::ImageHandle;
 use stencil_kit::motion::fling::VelocityTracker;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, ScrollPhase, TimerId,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	gfx::Vec2,
 };
 
@@ -356,8 +356,8 @@ fn pulled(ui: &Document, root: NodeId, dy: f32) -> f32 {
 }
 
 /// The frame's transform `dy` px off its rest, `pulled` of the way.
-fn transform(dy: f32, pulled: f32) -> Vec<TransformFn> {
-	vec![TransformFn::translate_y(dy), TransformFn::scale(1.0 - 0.15 * pulled)]
+fn transform(dy: f32, pulled: f32) -> [Transform; 2] {
+	[Transform::translate_y(dy), Transform::scale(1.0 - 0.15 * pulled)]
 }
 
 /// Puts a pulled picture back where it rests (CSS eases it there).

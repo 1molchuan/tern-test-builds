@@ -203,7 +203,7 @@ fn moved(app: &mut Tern, row: NodeId, x: f32, won: bool) {
 	layer(app, &s);
 	app.ui
 		.style(row)
-		.set(P::Transform, stencil_ui::css::TransformFn::translate_x(s.dx));
+		.set(P::Transform, stencil_ui::css::Transform::translate_x(s.dx));
 	app.git.changes.swipe = Some(s);
 }
 
@@ -338,7 +338,7 @@ fn settle(app: &mut Tern, mut s: Swipe, to: f32) {
 	app.ui.add_class(row, "kp-settle");
 	app.ui
 		.style(row)
-		.set(P::Transform, stencil_ui::css::TransformFn::translate_x(to));
+		.set(P::Transform, stencil_ui::css::Transform::translate_x(to));
 	s.dx = to;
 	s.from = to;
 	s.past = false;

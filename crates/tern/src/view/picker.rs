@@ -78,7 +78,7 @@ use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
 	Document, Event, InlineStyle, Key, NodeId, Tag,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	ui,
 };
 use stencil_window::grammar::Grammar;
@@ -1743,7 +1743,7 @@ fn place(app: &mut Tern, left: f32, top: f32) {
 		InlineStyle::new()
 			.with(P::Left, zoom.local(left))
 			.with(P::Top, zoom.local(top))
-			.with(P::Transform, Vec::<TransformFn>::new()),
+			.with(P::Transform, Transform::default()),
 	);
 }
 

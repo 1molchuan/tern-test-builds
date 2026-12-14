@@ -2919,6 +2919,24 @@ fn zoom_compounds_and_rescales_what_children_inherit() {
 }
 
 #[test]
+fn zoom_scales_transform_lengths_but_not_percentages() {
+	let mut doc = doc_with(
+		".pair{zoom:2;transform:translate(4px, 6px) scale(2)}
+		 .mixed{zoom:2;font-size:10px;transform:translate(calc(20% - 4px), 1em)}",
+	);
+	let body = doc.body();
+	for (class, expected) in [("pair", (8.0, 12.0)), ("mixed", (12.0, 20.0))] {
+		let node = el(&mut doc, body, Tag::Div, class);
+		let s = style(&mut doc, node);
+		let Value::Transforms(list) = s.get(Property::Transform) else {
+			panic!("missing transform for {class}");
+		};
+		let m = crate::css::transform_matrix(list, &s.length_context(0.0), 100.0, 50.0);
+		assert_eq!((m.w_axis.x, m.w_axis.y), expected, "{class}");
+	}
+}
+
+#[test]
 fn changing_a_zoom_restyles_children_that_declare_their_lengths() {
 	let mut doc = doc_with(".c{font-size:10px;line-height:14px}");
 	let body = doc.body();

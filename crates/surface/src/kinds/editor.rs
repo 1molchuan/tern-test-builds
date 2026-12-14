@@ -148,7 +148,7 @@ use stencil_textbuf::segment;
 use stencil_ui::{
 	Document, EditCommand, Event, EventKind, FieldLine, HostText, InlineStyle, NodeId, NodeKind,
 	PointerButton, ScrollbarPolicy, SvgElement, Tag, TextPos,
-	css::{Keyword, Length, Property as P, TransformFn},
+	css::{Keyword, Length, Property as P, Transform},
 	gfx,
 	input::{Preedit, selection_range},
 };
@@ -3596,7 +3596,7 @@ fn place_caret(ui: &mut Document, ed: &mut Ed, zoom: f32) {
 	if at != ed.at {
 		ed.at = at;
 		ui.style(caret)
-			.set(P::Transform, TransformFn::translate(at.x / zoom, at.y / zoom));
+			.set(P::Transform, Transform::translate(at.x / zoom, at.y / zoom));
 	}
 }
 

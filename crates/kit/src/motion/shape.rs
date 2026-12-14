@@ -4,11 +4,11 @@ use stencil_math::{DVec2, DVec4};
 use stencil_ui::{
 	Document, NodeId,
 	anim::Fill,
-	css::{Length, Property, TimingFunction, TransformFn, Value},
+	css::{Length, Property, TimingFunction, Transform, Value},
 	gfx::Rect,
 };
 
-use super::{Frame, SpringAnimation, SpringCallbacks, SpringRun, run::attach, timing};
+use super::{Frame, SpringAnimation, SpringCallbacks, SpringRun, origin, run::attach, timing};
 
 /// A FLIP endpoint in a shared CSS-pixel coordinate space, including each
 /// circular corner radius in clockwise order: top-left, top-right,
@@ -93,13 +93,12 @@ impl FlipGeometry {
 	/// The parent keyframe; origin is top-left so scale and translation use
 	/// exactly the same coordinate system as the measured rectangles.
 	pub fn frame(self) -> Frame {
-		let mut frame =
-			Frame::new()
-				.set(Property::TransformOrigin, "0px 0px")
-				.set(Property::Transform, vec![
-					TransformFn::translate(self.translation[0] as f32, self.translation[1] as f32),
-					TransformFn::Scale(self.scale[0] as f32, self.scale[1] as f32, 1.0),
-				]);
+		let mut frame = Frame::new()
+			.set(Property::TransformOrigin, origin(0.0, 0.0))
+			.set(Property::Transform, [
+				Transform::translate(self.translation[0] as f32, self.translation[1] as f32),
+				Transform::scale3d(self.scale[0] as f32, self.scale[1] as f32, 1.0),
+			]);
 		for (property, DVec2 { x: rx, y: ry }) in [
 			Property::BorderTopLeftRadius,
 			Property::BorderTopRightRadius,
@@ -117,10 +116,12 @@ impl FlipGeometry {
 	/// Content wrapper's keyframe. With top-left origin, the parent moves
 	/// the wrapper's anchor while glyphs and images keep their natural size.
 	pub fn content_frame(self) -> Frame {
-		Frame::new().set(Property::TransformOrigin, "0px 0px").set(
-			Property::Transform,
-			TransformFn::Scale(self.counter_scale[0] as f32, self.counter_scale[1] as f32, 1.0),
-		)
+		Frame::new()
+			.set(Property::TransformOrigin, origin(0.0, 0.0))
+			.set(
+				Property::Transform,
+				Transform::scale3d(self.counter_scale[0] as f32, self.counter_scale[1] as f32, 1.0),
+			)
 	}
 }
 

@@ -30,7 +30,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, Key, Modifiers, NodeId,
 	anim::{AnimId, AnimPlayState, Fill, Timing},
-	css::{Length, Property, TimingFunction, TransformFn, Value as Css},
+	css::{FilterFn, Length, Property, TimingFunction, Transform, Value as Css},
 	ui,
 };
 
@@ -445,11 +445,11 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 		spec,
 		frames([
 			Frame::new()
-				.set(Property::Transform, TransformFn::translate_y(Length::Percent(-60.0)))
+				.set(Property::Transform, Transform::translate_y(Length::Percent(-60.0)))
 				.set(Property::Opacity, "0"),
 			Frame::new().at(0.25).set(Property::Opacity, ".9"),
 			Frame::new()
-				.set(Property::Transform, TransformFn::translate_y(Length::Percent(160.0)))
+				.set(Property::Transform, Transform::translate_y(Length::Percent(160.0)))
 				.set(Property::Opacity, "0"),
 		]),
 		Timing {
@@ -467,10 +467,7 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 				frames([
 					Frame::new()
 						.set(Property::Opacity, "0")
-						.set(Property::Transform, vec![
-							TransformFn::translate_y(16.0),
-							TransformFn::scale(0.985),
-						])
+						.set(Property::Transform, [Transform::translate_y(16.0), Transform::scale(0.985)])
 						.set(Property::Filter, "blur(6px)"),
 					Frame::new()
 						.set(Property::Opacity, "1")
@@ -674,10 +671,7 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 						.set(Property::Transform, "none"),
 					Frame::new()
 						.set(Property::Opacity, "0")
-						.set(Property::Transform, vec![
-							TransformFn::translate_y(8.0),
-							TransformFn::scale(0.99),
-						]),
+						.set(Property::Transform, [Transform::translate_y(8.0), Transform::scale(0.99)]),
 				]),
 				Timing {
 					duration: FADE_MS,

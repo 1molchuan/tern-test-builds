@@ -193,7 +193,7 @@ impl Grid {
 		ui.style(self.typing.input)
 			.set(P::Left, Length::ZERO)
 			.set(P::Top, Length::ZERO)
-			.set(P::Transform, TransformFn::translate(at.x, at.y));
+			.set(P::Transform, Transform::translate(at.x, at.y));
 	}
 
 	/// Shows the cursor element at its box as of now: on its way while it

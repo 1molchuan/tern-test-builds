@@ -80,7 +80,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 		armed: None,
 		mode,
 		tilt: (0.0, 0.0),
-		transform: Vec::new(),
+		transform: Transform::default(),
 	});
 	// Layered before it moves, so the first move composites a cached raster.
 	app.ui.add_class(root, "pip-lift");
@@ -167,7 +167,7 @@ pub(super) fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 		return;
 	};
 	d.tilt = t;
-	write_transform(&mut d.transform, offset, shown, None);
+	d.transform = transform_of(offset, shown, None);
 	let t = d.transform.clone();
 	app.ui.style(root).set(Property::Transform, t);
 	// The card's cached rest transform no longer shows: the landing writes it.
@@ -214,10 +214,7 @@ pub(super) fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 				};
 				InlineStyle::new()
 					.with(Property::Opacity, 1.0)
-					.with(Property::Transform, vec![
-						TransformFn::translate(x, y),
-						TransformFn::rotate(turn),
-					])
+					.with(Property::Transform, [Transform::translate(x, y), Transform::rotate(turn)])
 			},
 			_ => InlineStyle::new().with(Property::Opacity, 0.0),
 		};

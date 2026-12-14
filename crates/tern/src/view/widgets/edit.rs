@@ -33,7 +33,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, Key, Modifiers, NodeId, PointerButton, Tag,
 	anim::Fill,
-	css::{Keyword, Length, Property, TimingFunction, TransformFn},
+	css::{Keyword, Length, Property, TimingFunction, Transform},
 	gfx::Rect,
 	ui,
 };
@@ -188,10 +188,10 @@ pub fn edit(app: &mut Tern) {
 	doc.add_class(bar, "editing");
 	let rise = frames([
 		Frame::new()
-			.set(Property::Transform, TransformFn::translate(0.0, offset))
+			.set(Property::Transform, Transform::translate(0.0, offset))
 			.set(Property::Opacity, "0"),
 		Frame::new()
-			.set(Property::Transform, TransformFn::translate(0.0, 0.0))
+			.set(Property::Transform, Transform::translate(0.0, 0.0))
 			.set(Property::Opacity, "1"),
 	]);
 	doc.animate(gallery, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
@@ -234,7 +234,7 @@ pub fn done(app: &mut Tern) {
 			frames([
 				Frame::new().set(Property::Opacity, "1"),
 				Frame::new()
-					.set(Property::Transform, TransformFn::translate(0.0, offset))
+					.set(Property::Transform, Transform::translate(0.0, offset))
 					.set(Property::Opacity, "0"),
 			])
 		} else {
@@ -818,7 +818,7 @@ fn place(app: &mut Tern) {
 	});
 	app.ui
 		.style(ghost)
-		.set(Property::Transform, TransformFn::translate(f64::from(x), f64::from(y)));
+		.set(Property::Transform, Transform::translate(f64::from(x), f64::from(y)));
 	app.ui.toggle_class(ghost, "out", !over);
 	if to == prev {
 		return;
@@ -930,7 +930,7 @@ fn vanish(doc: &mut Document, ghost: NodeId, scale: f32) {
 		Frame::new().set(Property::Opacity, "1"),
 		Frame::new()
 			.set(Property::Opacity, "0")
-			.set(Property::Scale, TransformFn::scale(scale)),
+			.set(Property::Scale, Transform::scale(scale)),
 	]);
 	let anim = doc.animate(ghost, keys, timing(SINK_MS, TimingFunction::EASE, Fill::Forwards));
 	doc.on_finish(anim, move |doc| {

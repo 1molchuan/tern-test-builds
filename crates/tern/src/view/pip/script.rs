@@ -300,7 +300,7 @@ pub(super) fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::Comma
 		armed: None,
 		mode: mode_of(app, id),
 		tilt: (0.0, 0.0),
-		transform: Vec::new(),
+		transform: Transform::default(),
 	});
 	app.ui.add_class(root, "pip-lift");
 	lifted(app, root);

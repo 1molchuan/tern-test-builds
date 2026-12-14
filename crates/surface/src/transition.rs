@@ -30,13 +30,13 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_kit::motion::{
 	Frame, frames,
 	layout::{self, Carrier, LAYOUT_MS, LAYOUT_MS_MAX, LayoutRun, Travel},
-	timing,
+	origin, timing,
 };
 use stencil_term::{Document, Node, surface::EpochId};
 use stencil_ui::{
 	Document as UiDocument, ExitTransition, InlineStyle, NodeId, NodeKind,
 	anim::{AnimId, Fill},
-	css::{Length, Property, TimingFunction, TransformFn},
+	css::{Length, Property, TimingFunction, Transform},
 	gfx::Rect,
 };
 
@@ -462,13 +462,12 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 		});
 		if !idle || m.enters {
 			let keys = places.iter().zip(&samples).map(|((offset, scale), &e)| {
-				let frame = Frame::new().set(Property::TransformOrigin, "0px 0px").set(
-					Property::Transform,
-					vec![
-						TransformFn::translate(offset.x * unzoom, offset.y * unzoom),
-						TransformFn::Scale(scale.x as f32, scale.y as f32, 1.0),
-					],
-				);
+				let frame = Frame::new()
+					.set(Property::TransformOrigin, origin(0.0, 0.0))
+					.set(Property::Transform, [
+						Transform::translate(offset.x * unzoom, offset.y * unzoom),
+						Transform::scale3d(scale.x as f32, scale.y as f32, 1.0),
+					]);
 				if m.enters {
 					frame.set(Property::Opacity, e)
 				} else {
@@ -484,10 +483,12 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 			.iter()
 			.map(|&e| {
 				let scale = m.travel.scale(e);
-				Frame::new().set(Property::TransformOrigin, "0px 0px").set(
-					Property::Transform,
-					TransformFn::Scale((1.0 / scale.x) as f32, (1.0 / scale.y) as f32, 1.0),
-				)
+				Frame::new()
+					.set(Property::TransformOrigin, origin(0.0, 0.0))
+					.set(
+						Property::Transform,
+						Transform::scale3d((1.0 / scale.x) as f32, (1.0 / scale.y) as f32, 1.0),
+					)
 			})
 			.collect();
 		let kids: Vec<NodeId> = ui

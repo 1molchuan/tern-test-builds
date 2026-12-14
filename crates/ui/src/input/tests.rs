@@ -5570,11 +5570,8 @@ fn animated_scale(app: &App, node: NodeId) -> f32 {
 		.find(|(p, _)| *p == crate::css::Property::Scale)
 	{
 		None => 1.0,
-		Some((_, crate::css::Value::Transforms(list))) => match list.as_slice() {
-			[] => 1.0,
-			[crate::css::TransformFn::Scale(x, ..)] => *x,
-			other => panic!("unexpected scale {other:?}"),
-		},
+		Some((_, crate::css::Value::Transforms(list))) if list.is_empty() => 1.0,
+		Some((_, crate::css::Value::Transforms(list))) => list.as_scale().expect("scale").x,
 		Some((_, other)) => panic!("unexpected scale {other:?}"),
 	}
 }

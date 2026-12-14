@@ -65,7 +65,7 @@ use stencil_tern_icons::Icon;
 use stencil_thread::{Qos, Wake};
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, ScrollPhase, Sheet,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	sheet, ui,
 };
 use stencil_webview::{
@@ -633,7 +633,7 @@ fn swipe_tabs(ui: &mut Document, url: NodeId, view: Browser, id: u64) {
 		if p.along {
 			let zoom = doc.current_zoom(ev.current);
 			doc.style(ev.current)
-				.set(P::Transform, TransformFn::translate_x(dx / zoom));
+				.set(P::Transform, Transform::translate_x(dx / zoom));
 		}
 	});
 	ui.on(url, EventKind::PointerUp, move |doc, ev| {

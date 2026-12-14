@@ -885,7 +885,7 @@ mod tests {
 	use super::{Hits, Plan, client_rect, hit_in, hit_test, hits};
 	use crate::{
 		Document, NodeId, Tag,
-		css::{Keyword as K, Property as P, TransformFn},
+		css::{Keyword as K, Property as P, Transform},
 	};
 
 	/// [`hit_test`] at `(x, y)`, checked against a paint order built afresh.
@@ -1032,7 +1032,7 @@ mod tests {
 		doc.flush();
 		assert_eq!(hit(&doc, 50.0, 50.0), Some(a));
 		doc.style(a)
-			.set(P::Transform, TransformFn::translate_x(300.0));
+			.set(P::Transform, Transform::translate_x(300.0));
 		hit(&doc, 50.0, 50.0);
 		doc.flush();
 		assert_eq!(hit(&doc, 50.0, 50.0), Some(b));
@@ -1114,8 +1114,7 @@ mod tests {
 		up_to_date(&doc);
 		assert_eq!(builds(&doc), built, "scrolling reuses the order");
 
-		doc.style(moved)
-			.set(P::Transform, TransformFn::rotate(45.0));
+		doc.style(moved).set(P::Transform, Transform::rotate(45.0));
 		doc.flush();
 		hit(&doc, 30.0, 30.0);
 		up_to_date(&doc);

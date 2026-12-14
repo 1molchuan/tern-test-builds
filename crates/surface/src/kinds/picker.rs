@@ -98,7 +98,7 @@ use stencil_term::{Node, RevealAt};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, ScrollBehavior, Tag,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	gfx,
 	placement::{Side, place},
 };

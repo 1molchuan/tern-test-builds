@@ -26,7 +26,7 @@ use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, NodeId, PointerButton, RetainedComponent, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -1121,7 +1121,7 @@ fn grip_move(app: &mut Tern, id: u64, y: f32) {
 		let zoom = ui.current_zoom(me).max(0.01);
 		let dy = y - drag.y0;
 		ui.style(me)
-			.set(P::Transform, TransformFn::translate_y(dy / zoom));
+			.set(P::Transform, Transform::translate_y(dy / zoom));
 		let last = drag.rows.len().saturating_sub(1) as f32;
 		let at = (drag.from as f32 + (dy / drag.room.max(1.0)).round()).clamp(0.0, last) as usize;
 		if at == drag.at {
@@ -1141,7 +1141,7 @@ fn grip_move(app: &mut Tern, id: u64, y: f32) {
 				0.0
 			};
 			ui.style(row)
-				.set(P::Transform, TransformFn::translate_y(offset / zoom));
+				.set(P::Transform, Transform::translate_y(offset / zoom));
 		}
 	});
 	if ticked {

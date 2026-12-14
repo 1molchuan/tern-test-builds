@@ -38,6 +38,7 @@ mod serialize;
 /// SVG presentation-attribute lookup and value parsing.
 pub mod svg;
 mod timing;
+mod transform;
 mod uncomment;
 mod urls;
 mod values;
@@ -52,8 +53,8 @@ pub use crate::{
 		filter_fn, image_fn, register_filter_fn, register_image_fn, register_paint_name,
 	},
 	interpolate::{
-		IDENTITY, function_matrix, interpolate, interpolate_matrices, interpolate_property,
-		lerp_color, lerp_length, lerp_transforms, transform_matrix,
+		IDENTITY, interpolate, interpolate_matrices, interpolate_property, lerp_color, lerp_length,
+		lerp_transforms, transform_matrix,
 	},
 	keywords::Keyword,
 	native_value::{Absolutize, Native, NativeValue},
@@ -72,6 +73,7 @@ pub use crate::{
 	},
 	serialize::CssColor,
 	timing::{StepPosition, TimingFunction},
+	transform::Transform,
 	uncomment::{uncomment, uncommented_len},
 	urls::rewrite_urls,
 	values::{
@@ -80,8 +82,7 @@ pub use crate::{
 		FontLengthMetrics, GenericFamily, Glass, GradientInterpolation, GridLine, Image, InsetRect,
 		Length, LengthContext, LinearDirection, LinearGradient, PaintFallback, Position,
 		RadialGradient, RadialShape, RadialSize, RepeatStyle, ScrollAxis, Scroller, Shadow,
-		ShapeRadius, TextFit, Timeline, TrackList, TrackSize, TransformFn, TransitionTarget, Unit,
-		Value,
+		ShapeRadius, TextFit, Timeline, TrackList, TrackSize, TransitionTarget, Unit, Value,
 	},
 };
 

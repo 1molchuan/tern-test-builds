@@ -144,7 +144,7 @@ use stencil_ui::{
 	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton,
 	RetainedComponent, ScrollPhase, Sheet, SwipeDirection, SwipeKind, Tag, TimerId,
 	anim::Fill,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	gfx, sheet, ui,
 };
 use stencil_webview::{
@@ -2323,7 +2323,7 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 		let left = (x - grab).clamp(start, (end - width).max(start));
 		let zoom = ui.current_zoom(head);
 		ui.style(head)
-			.set(P::Transform, TransformFn::translate_x((left - slot) / zoom));
+			.set(P::Transform, Transform::translate_x((left - slot) / zoom));
 	});
 }
 

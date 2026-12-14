@@ -1,7 +1,10 @@
 //! Typed values: how a bare number declares each longhand, and length text
 //! that parses back to the same length.
 
-use stencil_css::{DeclValue, Length, Property, TransformFn, Value, parse_inline};
+use stencil_css::{
+	DeclValue, Length, LengthContext, Property, Transform, Value, lerp_transforms, parse_inline,
+	parse_value, transform_matrix,
+};
 
 /// The value `css` declares for `property`.
 fn parsed(property: Property, css: &str) -> Value {
@@ -90,12 +93,94 @@ fn filter_amounts_reject_negative_values_but_accept_extended_ranges() {
 #[test]
 fn transform_constructors_match_parsed_transforms() {
 	assert_eq!(
-		Value::from(vec![
-			TransformFn::translate(3.0, Length::Percent(50.0)),
-			TransformFn::translate_y(2.0),
-			TransformFn::scale(1.5),
-			TransformFn::rotate(45.0),
+		Value::from([
+			Transform::translate(3.0, Length::Percent(50.0)),
+			Transform::from([Transform::translate_y(2.0), Transform::scale(1.5)]),
+			Transform::default(),
+			Transform::rotate(45.0),
 		]),
 		parsed(Property::Transform, "translate(3px, 50%) translateY(2px) scale(1.5) rotate(45deg)"),
 	);
+}
+
+#[test]
+fn transform_composition_has_no_group_boundaries() {
+	let a = Transform::from([Transform::translate_x(4.0), Transform::rotate(360.0)]);
+	let b =
+		Transform::from([Transform::perspective_none(), Transform::rotate3d(1.0, 2.0, 3.0, 90.0)]);
+	let composed: Transform = [a, b, Transform::skew(15.0, 0.0)].into_iter().collect();
+	assert_eq!(
+		composed,
+		transform(
+			"translateX(4px) rotate(1turn) perspective(none) rotate3d(1,2,3,90deg) skewX(15deg)"
+		)
+	);
+}
+
+fn transform(css: &str) -> Transform {
+	let Value::Transforms(ops) = parsed(Property::Transform, css) else {
+		panic!("expected transform list: {css}");
+	};
+	ops
+}
+
+#[test]
+fn transform_mismatch_keeps_turns_and_resolves_only_the_suffix_against_the_box() {
+	let end = transform("rotate(360deg) scale(1)");
+	for (css, width, x) in [
+		("rotate(0deg) translateX(40px)", 100.0, -20.0),
+		("rotate(0deg) translateX(50%)", 100.0, -25.0),
+		("rotate(0deg) translateX(50%)", 200.0, -50.0),
+	] {
+		let halfway = lerp_transforms(&transform(css), &end, 0.5);
+		let m = transform_matrix(&halfway, &LengthContext::default(), width, 80.0);
+		assert!((m.x_axis.x + 1.0).abs() < 1e-5, "{css}: {m:?}");
+		assert!((m.w_axis.x - x).abs() < 1e-4, "{css}: {m:?}");
+	}
+
+	// The relative prefix is not part of either matrix and must not be applied
+	// twice.
+	let half = lerp_transforms(
+		&transform("translateX(10%) scale(2)"),
+		&transform("translateX(30%) translateY(50%)"),
+		0.5,
+	);
+	let m = transform_matrix(&half, &LengthContext::default(), 200.0, 80.0);
+	assert_eq!((m.w_axis.x, m.w_axis.y), (40.0, 20.0));
+	assert_eq!(m.x_axis.x, 1.5);
+}
+
+#[test]
+fn transform_singular_suffix_is_discrete_without_losing_the_prefix() {
+	let a = transform("translateX(0px) scale(0) rotate(40deg)");
+	let b = transform("translateX(80px) rotate(90deg)");
+	for (t, scale) in [(0.25, 0.0), (0.75, 1.0)] {
+		let mid = lerp_transforms(&a, &b, t);
+		let m = transform_matrix(&mid, &LengthContext::default(), 0.0, 0.0);
+		assert_eq!(m.w_axis.x, t * 80.0);
+		assert!((m.x_axis.y - scale).abs() < 1e-5);
+	}
+}
+
+#[test]
+fn perspective_keeps_authored_depth_but_clamps_before_projection_and_interpolation() {
+	let none = transform("perspective(none)");
+	let projection = |ops: &Transform| {
+		transform_matrix(ops, &LengthContext::default(), 80.0, 50.0)
+			.z_axis
+			.w
+	};
+	assert_eq!(projection(&none), 0.0);
+	assert!(!none.is_empty());
+	for css in ["perspective(0px)", "perspective(0.5px)", "perspective(1px)"] {
+		let near = transform(css);
+		assert_eq!(Value::from(near.clone()).to_string(), css);
+		assert_eq!(projection(&near), -1.0);
+		assert_eq!(projection(&lerp_transforms(&none, &near, 0.5)), -0.5);
+	}
+	assert_eq!(projection(&transform("perspective(500px)")), -0.002);
+	for bad in ["-1px", "10%", "calc(100% - 1px)"] {
+		assert!(parse_value(Property::Perspective, bad).is_err());
+		assert!(parse_value(Property::Transform, &format!("perspective({bad})")).is_err());
+	}
 }

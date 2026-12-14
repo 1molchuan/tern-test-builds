@@ -31,7 +31,7 @@ use stencil_term::Node;
 use stencil_ui::{
 	Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, PointerType,
 	anim::{AnimId, Fill},
-	css::{Length, Property, TimingFunction, TransformFn},
+	css::{Length, Property, TimingFunction, Transform},
 };
 
 use crate::{
@@ -442,9 +442,9 @@ fn show(st: &mut State, ui: &mut Document) {
 	ui.style(h.el)
 		.set(
 			Property::Translate,
-			TransformFn::translate(Length::Px(z.local(d.x)), Length::Px(z.local(d.y))),
+			Transform::translate(Length::Px(z.local(d.x)), Length::Px(z.local(d.y))),
 		)
-		.set(Property::Rotate, TransformFn::rotate(h.tilt()))
+		.set(Property::Rotate, Transform::rotate(h.tilt()))
 		.var("--sf-swipe-x", p.x.clamp(-MAX_PROGRESS, MAX_PROGRESS))
 		.var("--sf-swipe-y", p.y.clamp(-MAX_PROGRESS, MAX_PROGRESS));
 	for side in Side::ALL {
@@ -482,8 +482,8 @@ fn unstyle(ui: &mut Document, el: NodeId) {
 /// at `opacity`.
 fn pose(by: Vec2, tilt: f32, opacity: f32) -> Frame {
 	Frame::new()
-		.set(Property::Translate, TransformFn::translate(by.x, by.y))
-		.set(Property::Rotate, TransformFn::rotate(tilt))
+		.set(Property::Translate, Transform::translate(by.x, by.y))
+		.set(Property::Rotate, Transform::rotate(tilt))
 		.set(Property::Opacity, opacity)
 }
 

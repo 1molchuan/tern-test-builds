@@ -40,7 +40,7 @@ use std::convert::Infallible;
 
 use stencil_ui::{
 	Document, NodeId, RetainedComponent, Sheet, Tag,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	sheet,
 };
 
@@ -167,7 +167,7 @@ pub fn arrange(doc: &mut Document, deck: NodeId, cards: &[NodeId], front: usize)
 		if at == 0 {
 			doc.remove_attr(card, "aria-hidden");
 			doc.style(card)
-				.text(P::Transform, "none")
+				.set(P::Transform, Transform::default())
 				.text(P::Filter, "none")
 				.set(P::Opacity, 1.0)
 				.set(P::ZIndex, order);
@@ -176,14 +176,10 @@ pub fn arrange(doc: &mut Document, deck: NodeId, cards: &[NodeId], front: usize)
 		doc.set_attr(card, "aria-hidden", "true");
 		let side = if at < 0 { -1.0 } else { 1.0 };
 		let place = Place::of(n);
-		let transform = vec![
-			TransformFn::Translate(
-				Length::Percent((side * place.x * 100.0) as f32),
-				Length::ZERO,
-				Length::ZERO,
-			),
-			TransformFn::Translate(Length::ZERO, Length::ZERO, Length::from(-place.z)),
-			TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: (-side * TURN) as f32 },
+		let transform = [
+			Transform::translate_x(Length::Percent((side * place.x * 100.0) as f32)),
+			Transform::translate3d(Length::ZERO, Length::ZERO, -place.z),
+			Transform::rotate_y((-side * TURN) as f32),
 		];
 		let filter = format!("brightness({:.3}) saturate({:.3})", place.bright, place.bright);
 		doc.style(card)

@@ -169,53 +169,44 @@ pub(super) fn peek_of(deck: Deck, bottom: bool) -> Option<(f32, f32)> {
 	}
 }
 
-/// Writes a card's transform into `out`: offset (px), deck peek, tilt
-/// (empty is `none`).
-pub(super) fn write_transform(
-	out: &mut Vec<TransformFn>,
+/// A card's transform: offset (px), deck peek, tilt (empty is `none`).
+pub(super) fn transform_of(
 	offset: DVec2,
 	(yaw, pitch): (f32, f32),
 	peek: Option<(f32, f32)>,
-) {
-	let (dx, dy) = (offset.x, offset.y);
-	out.clear();
+) -> Transform {
 	let flat = yaw.abs() < 0.01 && pitch.abs() < 0.01;
-	if dx.abs() < 0.005 && dy.abs() < 0.005 && flat && peek.is_none() {
-		return;
+	if flat && peek.is_none() && offset.x.abs() < 0.005 && offset.y.abs() < 0.005 {
+		return Transform::default();
 	}
-	out.push(TransformFn::translate(dx, dy));
-	if let Some((lift, scale)) = peek {
-		out.push(TransformFn::translate_y(lift));
-		out.push(TransformFn::scale(scale));
+	let translate = Transform::translate(offset.x, offset.y);
+	// Keep the lift separate so keyframes pair each translation in order.
+	let peek = peek.map(|(lift, scale)| [Transform::translate_y(lift), Transform::scale(scale)]);
+	if flat {
+		return match peek {
+			Some([lift, scale]) => [translate, lift, scale].into(),
+			None => translate,
+		};
 	}
-	if !flat {
-		// Turned about its outer edges, which stay where the flat card has
-		// them (its inset from the frame kept, nothing spilling past the
-		// owner), while the inner edges recede. Percentages are of the card's
-		// own box, from its transform origin: the center, or the edge a deck
-		// peek scales from (the inner one).
-		let reach = if peek.is_some() { 100.0 } else { 50.0 };
-		let side = |a: f32| if a.abs() < 0.01 { 0.0 } else { a.signum() };
-		let (px, py) = (-side(yaw) * 50.0, side(pitch) * reach);
-		out.extend([
-			TransformFn::Perspective(Some(Length::Px(PERSPECTIVE))),
-			TransformFn::translate(Length::Percent(px), Length::Percent(py)),
-			TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: yaw },
-			TransformFn::Rotate { x: 1.0, y: 0.0, z: 0.0, angle: pitch },
-			TransformFn::translate(Length::Percent(-px), Length::Percent(-py)),
-		]);
-	}
-}
-
-/// A transform's keyframe list (empty is `none`).
-pub(super) fn transform_of(
-	offset: DVec2,
-	t: (f32, f32),
-	peek: Option<(f32, f32)>,
-) -> Vec<TransformFn> {
-	let mut fns = Vec::new();
-	write_transform(&mut fns, offset, t, peek);
-	fns
+	// Turned about its outer edges, which stay where the flat card has
+	// them (its inset from the frame kept, nothing spilling past the
+	// owner), while the inner edges recede. Percentages are of the card's
+	// own box, from its transform origin: the center, or the edge a deck
+	// peek scales from (the inner one).
+	let reach = if peek.is_some() { 100.0 } else { 50.0 };
+	let side = |a: f32| if a.abs() < 0.01 { 0.0 } else { a.signum() };
+	let (px, py) = (-side(yaw) * 50.0, side(pitch) * reach);
+	Transform::from_iter(
+		std::iter::once(translate)
+			.chain(peek.into_iter().flatten())
+			.chain([
+				Transform::perspective(PERSPECTIVE),
+				Transform::translate(Length::Percent(px), Length::Percent(py)),
+				Transform::rotate_y(yaw),
+				Transform::rotate_x(pitch),
+				Transform::translate(Length::Percent(-px), Length::Percent(-py)),
+			]),
+	)
 }
 
 /// `calc(<frac>% ± <px>px)`: stage-relative anchoring.

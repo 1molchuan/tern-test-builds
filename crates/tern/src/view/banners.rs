@@ -62,7 +62,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, NodeId, PointerButton, Sheet, Tag,
 	anim::Fill,
-	css::{Property as P, TimingFunction, TransformFn},
+	css::{Property as P, TimingFunction, Transform},
 	sheet, ui,
 };
 
@@ -522,7 +522,7 @@ fn phone_move(app: &mut Tern, slot: NodeId, time: f64, x: f32, y: f32, won: bool
 	app.ui.add_class(card, "held");
 	app.ui
 		.style(card)
-		.set(P::Transform, TransformFn::translate_y(y));
+		.set(P::Transform, Transform::translate_y(y));
 }
 
 /// The finger lifted: swiped up past a third of the card (not flicked back
@@ -692,7 +692,7 @@ fn nudge(app: &mut Tern, slot: NodeId) {
 	};
 	let keys = frames([1.0, 1.035, 1.0].map(|s| {
 		Frame::new()
-			.set(P::Transform, TransformFn::scale(s as f32))
+			.set(P::Transform, Transform::scale(s as f32))
 			.ease(OUT)
 	}));
 	app.ui
@@ -756,7 +756,7 @@ fn fly(app: &mut Tern, slot: NodeId) {
 		let h = app.ui.local_rect(card).raw().h;
 		app.ui
 			.style(card)
-			.set(P::Transform, TransformFn::translate_y(-(h + GO_PAST)));
+			.set(P::Transform, Transform::translate_y(-(h + GO_PAST)));
 	}
 	if let Some(b) = banners::stack_mut::<Note>(&mut app.ui, stack).and_then(|s| s.get_mut(slot)) {
 		b.data.flying = true;

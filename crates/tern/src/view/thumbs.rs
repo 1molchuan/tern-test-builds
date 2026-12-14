@@ -43,7 +43,7 @@ use std::{
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painted, Retention,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	gfx,
 	snapshot::SnapshotError,
 	ui,
@@ -696,7 +696,7 @@ fn place_style(r: Rect, zoomed: Option<(f32, Size)>) -> InlineStyle {
 		Some((zoom, size)) => at
 			.with(P::Width, size.w)
 			.with(P::Height, size.h)
-			.with(P::Transform, vec![TransformFn::scale(zoom)]),
+			.with(P::Transform, Transform::scale(zoom)),
 		None => at
 			.with(P::Width, Length::Percent(r.w * 100.0))
 			.with(P::Height, Length::Percent(r.h * 100.0)),

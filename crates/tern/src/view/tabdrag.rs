@@ -40,7 +40,7 @@ use stencil_math::Vec2;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, TimerId, Zoom,
 	anim::{AnimId, Fill},
-	css::{Property, TimingFunction, TransformFn},
+	css::{Property, TimingFunction, Transform},
 	ui,
 };
 
@@ -510,10 +510,10 @@ fn place(app: &mut Tern) {
 	};
 	let step = held.size + gap;
 	let to = p.to;
-	let axis: fn(f32) -> TransformFn = if p.vertical {
-		TransformFn::translate_y
+	let axis: fn(f32) -> Transform = if p.vertical {
+		Transform::translate_y
 	} else {
-		TransformFn::translate_x
+		Transform::translate_x
 	};
 	for (j, slot) in p.slots.iter_mut().enumerate() {
 		let shift = if j == from {
@@ -697,7 +697,7 @@ fn settle(app: &mut Tern, p: &Press) {
 		.map(f64::from);
 	let (k, c) = tabbar::TAB_SPRING;
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
-		Frame::new().set(Property::Transform, TransformFn::translate(dx * (1.0 - x), dy * (1.0 - x)))
+		Frame::new().set(Property::Transform, Transform::translate(dx * (1.0 - x), dy * (1.0 - x)))
 	});
 	let anim = app
 		.ui

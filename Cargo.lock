@@ -7174,6 +7174,8 @@ dependencies = [
  "cssparser 0.38.0",
  "parking_lot",
  "serde",
+ "servo_arc",
+ "smallvec",
  "stencil-color",
  "stencil-i18n",
  "stencil-math",

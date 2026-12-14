@@ -446,7 +446,7 @@ fn presentation_keyword(property: P, text: &str) -> Option<Value> {
 		},
 		P::Filter if text.eq_ignore_ascii_case("none") => return Some(Value::Filters(Vec::new())),
 		P::Transform if text.eq_ignore_ascii_case("none") => {
-			return Some(Value::Transforms(Vec::new()));
+			return Some(Value::Transforms(crate::Transform::default()));
 		},
 		P::Display => &[K::None, K::Block, K::Inline],
 		P::Visibility => &[K::Visible, K::Hidden, K::Collapse],

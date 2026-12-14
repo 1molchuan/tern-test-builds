@@ -1,14 +1,17 @@
 //! Value interpolation for transitions and animations, plus transform-list
 //! matrix resolution and CSS Transforms 2 decomposition.
 
+use std::{borrow::Cow, iter};
+
 use stencil_color::{PremulRgba, Rgba};
 use stencil_math::{DMat4, DQuat, DVec3, DVec4, Mat4, Vec2, Vec3};
 
 use crate::{
-	Property, Syntax,
+	Property, Syntax, Transform,
+	transform::Op,
 	values::{
 		BgSize, Calc, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackList,
-		TrackSize, TransformFn, Value, lerp,
+		TrackSize, Value, lerp,
 	},
 };
 
@@ -355,18 +358,14 @@ fn lerp_filters(a: &[FilterFn], b: &[FilterFn], t: f32) -> Option<Vec<FilterFn>>
 // ---------------------------------------------------------------------------
 
 /// The identity function of the same primitive as `f`.
-const fn transform_identity(f: &TransformFn) -> TransformFn {
+const fn transform_identity(f: &Op) -> Op {
 	match f {
-		TransformFn::Translate(..) => {
-			TransformFn::Translate(Length::ZERO, Length::ZERO, Length::ZERO)
-		},
-		TransformFn::Scale(..) => TransformFn::Scale(1.0, 1.0, 1.0),
-		TransformFn::Rotate { x, y, z, .. } => {
-			TransformFn::Rotate { x: *x, y: *y, z: *z, angle: 0.0 }
-		},
-		TransformFn::Skew(..) => TransformFn::Skew(Vec2::ZERO),
-		TransformFn::Perspective(_) => TransformFn::Perspective(None),
-		TransformFn::Matrix(_) | TransformFn::Interpolated { .. } => TransformFn::Matrix(IDENTITY),
+		Op::Translate(..) => Op::Translate(Length::ZERO, Length::ZERO, Length::ZERO),
+		Op::Scale(..) => Op::Scale(1.0, 1.0, 1.0),
+		Op::Rotate { x, y, z, .. } => Op::Rotate { x: *x, y: *y, z: *z, angle: 0.0 },
+		Op::Skew(..) => Op::Skew(Vec2::ZERO),
+		Op::Perspective(_) => Op::Perspective(None),
+		Op::Matrix(_) | Op::Interpolated { .. } => Op::Matrix(IDENTITY),
 	}
 }
 
@@ -380,17 +379,23 @@ fn unit_axis(x: f32, y: f32, z: f32) -> Vec3 {
 	}
 }
 
+/// CSS Transforms 2 §12.2 clamps a numeric depth at use, never in the authored
+/// value.
+const fn inverse_depth(depth: f32) -> f32 {
+	depth.max(1.0).recip()
+}
+
 /// Inverse perspective depth (`0` for `none`), if absolute.
 fn perspective_inverse(p: Option<&Length>) -> Option<f32> {
 	match p {
 		None => Some(0.0),
-		Some(l) => l.as_px().map(|d| if d > 0.0 { 1.0 / d } else { 0.0 }),
+		Some(l) => l.as_px().map(inverse_depth),
 	}
 }
 
 /// Interpolates two primitives of the same kind; `None` if they need matrices.
-fn lerp_primitive(a: &TransformFn, b: &TransformFn, t: f32) -> Option<TransformFn> {
-	use TransformFn as T;
+fn lerp_primitive(a: &Op, b: &Op, t: f32) -> Option<Op> {
+	use Op as T;
 	Some(match (a, b) {
 		(T::Translate(ax, ay, az), T::Translate(bx, by, bz)) => {
 			T::Translate(lerp_length(ax, bx, t), lerp_length(ay, by, t), lerp_length(az, bz, t))
@@ -425,74 +430,66 @@ fn lerp_primitive(a: &TransformFn, b: &TransformFn, t: f32) -> Option<TransformF
 	})
 }
 
-/// Whether every length in a transform list is absolute (resolvable without a
-/// box).
-fn lengths_absolute(list: &[TransformFn]) -> bool {
-	list.iter().all(|f| match f {
-		TransformFn::Translate(x, y, z) => {
-			x.as_px().is_some() && y.as_px().is_some() && z.as_px().is_some()
-		},
-		TransformFn::Perspective(p) => p.as_ref().is_none_or(|l| l.as_px().is_some()),
-		TransformFn::Interpolated { from, to, .. } => lengths_absolute(from) && lengths_absolute(to),
-		_ => true,
+/// Only the suffix starting at the first mismatch needs matrix interpolation.
+/// Defer it when the box is unknown; a singular matrix selects a discrete
+/// suffix.
+fn lerp_suffix(a: &Transform, b: &Transform, start: usize, t: f32) -> Option<Op> {
+	let relative = |l: &Length| l.as_px().is_none();
+	if a.any_length(start, &relative) || b.any_length(start, &relative) {
+		return Some(Op::Interpolated { from: a.clone(), to: b.clone(), start, progress: t });
+	}
+	let cx = LengthContext::default();
+	let ma = suffix_matrix(a, start, &cx, 0.0, 0.0);
+	let mb = suffix_matrix(b, start, &cx, 0.0, 0.0);
+	interpolate_matrices(&ma, &mb, t).map(Op::Matrix)
+}
+
+/// Interpolates CSS transform lists, padding the shorter list with identities.
+/// Matching primitives keep their authored angles even if a later pair requires
+/// matrix decomposition.
+#[must_use]
+pub fn lerp_transforms(a: &Transform, b: &Transform, t: f32) -> Transform {
+	let mut indices = 0..a.len().max(b.len());
+	let mut discrete: Option<&Transform> = None;
+	iter::from_fn(|| {
+		let i = indices.next()?;
+		if let Some(list) = discrete {
+			return list.get(i).map(Cow::into_owned);
+		}
+		let pair = match (a.get(i), b.get(i)) {
+			(Some(x), Some(y)) => lerp_primitive(&x, &y, t),
+			(Some(x), None) => lerp_primitive(&x, &transform_identity(&x), t),
+			(None, Some(y)) => lerp_primitive(&transform_identity(&y), &y, t),
+			(None, None) => unreachable!(),
+		};
+		if pair.is_some() {
+			return pair;
+		}
+		if let Some(suffix) = lerp_suffix(a, b, i, t) {
+			indices = 0..0;
+			return Some(suffix);
+		}
+		let side = if t < 0.5 { a } else { b };
+		discrete = Some(side);
+		side.get(i).map(Cow::into_owned)
 	})
+	.collect()
 }
 
-/// Interpolates transform lists per CSS Transforms 2.
-///
-/// Shorter lists are padded with identity functions and primitives interpolate
-/// pairwise; otherwise matrices are decomposed (deferred to layout via
-/// [`TransformFn::Interpolated`] when relative lengths are involved).
-#[must_use]
-pub fn lerp_transforms(a: &[TransformFn], b: &[TransformFn], t: f32) -> Vec<TransformFn> {
-	let n = a.len().max(b.len());
-	let mut pairwise = Vec::with_capacity(n);
-	for i in 0..n {
-		let x = a
-			.get(i)
-			.cloned()
-			.unwrap_or_else(|| transform_identity(&b[i]));
-		let y = b
-			.get(i)
-			.cloned()
-			.unwrap_or_else(|| transform_identity(&a[i]));
-		match lerp_primitive(&x, &y, t) {
-			Some(f) => pairwise.push(f),
-			None => break,
-		}
-	}
-	if pairwise.len() == n {
-		return pairwise;
-	}
-	if lengths_absolute(a) && lengths_absolute(b) {
-		let cx = LengthContext::default();
-		let ma = transform_matrix(a, &cx, 0.0, 0.0);
-		let mb = transform_matrix(b, &cx, 0.0, 0.0);
-		if let Some(m) = interpolate_matrices(&ma, &mb, t) {
-			return vec![TransformFn::Matrix(m)];
-		}
-		return if t < 0.5 { a.to_vec() } else { b.to_vec() };
-	}
-	vec![TransformFn::Interpolated { from: a.to_vec(), to: b.to_vec(), progress: t }]
-}
-
-/// The matrix of one transform function (`width`/`height` resolve translate
-/// percentages).
-#[must_use]
-pub fn function_matrix(f: &TransformFn, cx: &LengthContext, width: f32, height: f32) -> Mat4 {
+fn function_matrix(f: &Op, cx: &LengthContext, width: f32, height: f32) -> Mat4 {
 	let mut m = Mat4::IDENTITY;
 	match f {
-		TransformFn::Translate(x, y, z) => {
+		Op::Translate(x, y, z) => {
 			m.w_axis.x = x.resolve(&LengthContext { percent_base: width, ..*cx });
 			m.w_axis.y = y.resolve(&LengthContext { percent_base: height, ..*cx });
 			m.w_axis.z = z.resolve(&LengthContext { percent_base: 0.0, ..*cx });
 		},
-		TransformFn::Scale(x, y, z) => {
+		Op::Scale(x, y, z) => {
 			m.x_axis.x = *x;
 			m.y_axis.y = *y;
 			m.z_axis.z = *z;
 		},
-		TransformFn::Rotate { x, y, z, angle } => {
+		Op::Rotate { x, y, z, angle } => {
 			let Vec3 { x, y, z } = unit_axis(*x, *y, *z);
 			let half = angle.to_radians() / 2.0;
 			let sc = half.sin() * half.cos();
@@ -509,22 +506,16 @@ pub fn function_matrix(f: &TransformFn, cx: &LengthContext, width: f32, height: 
 			m.y_axis.z = 2.0 * (y * z * sq + x * sc);
 			m.z_axis.z = 1.0 - 2.0 * (x * x + y * y) * sq;
 		},
-		TransformFn::Skew(skew) => {
+		Op::Skew(skew) => {
 			m.y_axis.x = skew.x.to_radians().tan();
 			m.x_axis.y = skew.y.to_radians().tan();
 		},
-		TransformFn::Perspective(p) => {
-			if let Some(l) = p {
-				let d = l.resolve(cx);
-				if d > 0.0 {
-					m.z_axis.w = -1.0 / d;
-				}
-			}
-		},
-		TransformFn::Matrix(matrix) => m = *matrix,
-		TransformFn::Interpolated { from, to, progress } => {
-			let ma = transform_matrix(from, cx, width, height);
-			let mb = transform_matrix(to, cx, width, height);
+		Op::Perspective(None) => {},
+		Op::Perspective(Some(l)) => m.z_axis.w = -inverse_depth(l.resolve(cx)),
+		Op::Matrix(matrix) => m = *matrix,
+		Op::Interpolated { from, to, start, progress } => {
+			let ma = suffix_matrix(from, *start, cx, width, height);
+			let mb = suffix_matrix(to, *start, cx, width, height);
 			m = interpolate_matrices(&ma, &mb, *progress).unwrap_or(if *progress < 0.5 {
 				ma
 			} else {
@@ -538,10 +529,23 @@ pub fn function_matrix(f: &TransformFn, cx: &LengthContext, width: f32, height: 
 /// The combined matrix of a transform list for a `width` × `height` reference
 /// box (origin handling is the caller's).
 #[must_use]
-pub fn transform_matrix(list: &[TransformFn], cx: &LengthContext, width: f32, height: f32) -> Mat4 {
+pub fn transform_matrix(list: &Transform, cx: &LengthContext, width: f32, height: f32) -> Mat4 {
+	suffix_matrix(list, 0, cx, width, height)
+}
+
+fn suffix_matrix(
+	list: &Transform,
+	start: usize,
+	cx: &LengthContext,
+	width: f32,
+	height: f32,
+) -> Mat4 {
 	list
 		.iter()
-		.fold(Mat4::IDENTITY, |acc, f| acc * function_matrix(f, cx, width, height))
+		.skip(start)
+		.map(|op| function_matrix(&op, cx, width, height))
+		.reduce(|a, b| a * b)
+		.unwrap_or(Mat4::IDENTITY)
 }
 
 /// A decomposed 3D matrix (CSS Transforms 2 §"Decomposing a 3D matrix").

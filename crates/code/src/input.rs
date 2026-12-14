@@ -23,7 +23,7 @@ use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Keymap, Modifiers, NodeId,
 	PointerButton, ScrollPhase,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	gfx,
 };
 
@@ -2578,7 +2578,7 @@ fn overscroll(
 	};
 	ui.remove_class(view.nodes.text, "settle");
 	ui.style(view.nodes.text)
-		.set(P::Transform, TransformFn::translate_y(view.scroll.band.over));
+		.set(P::Transform, Transform::translate_y(view.scroll.band.over));
 	if !restart {
 		return;
 	}
@@ -2598,7 +2598,7 @@ fn overscroll(
 fn spring_back(ui: &mut stencil_ui::Document, view: &CodeView) {
 	ui.add_class(view.nodes.text, "settle");
 	ui.style(view.nodes.text)
-		.set(P::Transform, TransformFn::translate_y(0.0));
+		.set(P::Transform, Transform::translate_y(0.0));
 }
 
 /// Pinch: the shared font size, through the host (the line under the

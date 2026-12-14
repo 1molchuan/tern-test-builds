@@ -24,7 +24,7 @@ use stencil_i18n::tr;
 use stencil_math::{Rect, Size, Vec2};
 use stencil_ui::{
 	Document, Event, InlineStyle, NodeId, PointerButton, TimerId,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -448,10 +448,7 @@ fn frame(app: &mut Tern, pane: u64, pic: NodeId) {
 		InlineStyle::new()
 			.with(P::Width, stage.w)
 			.with(P::Height, stage.h)
-			.with(P::Transform, vec![
-				TransformFn::translate_y(-off * scale),
-				TransformFn::scale(scale),
-			]),
+			.with(P::Transform, [Transform::translate_y(-off * scale), Transform::scale(scale)]),
 	);
 }
 
@@ -504,7 +501,7 @@ fn place(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui.toggle_class(root, "pwt-tucked", tucked);
 	ui.style(root)
-		.set(P::Transform, vec![TransformFn::translate_x(x), TransformFn::translate_y(y)]);
+		.set(P::Transform, [Transform::translate_x(x), Transform::translate_y(y)]);
 }
 
 /// Only the pointer captured by this card can move it. Track ownership
@@ -579,7 +576,7 @@ fn watch_moved(app: &mut Tern, x: f32, y: f32, time: f64) {
 	let at = p.at + d;
 	app.ui
 		.style(root)
-		.set(P::Transform, vec![TransformFn::translate_x(at.x), TransformFn::translate_y(at.y)]);
+		.set(P::Transform, [Transform::translate_x(at.x), Transform::translate_y(at.y)]);
 	app.phone_ui.bar.watch.press = Some(p);
 }
 

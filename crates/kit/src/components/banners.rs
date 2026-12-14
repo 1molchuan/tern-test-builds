@@ -30,7 +30,7 @@ use std::rc::Rc;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, RetainedComponent, Sheet, SwipeDirection,
 	SwipeKind, Tag, TimerId,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	sheet,
 };
 
@@ -429,7 +429,7 @@ pub fn slide_off<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) -> 
 	doc.remove_class(card, "held");
 	doc.add_class(card, "go");
 	doc.style(card)
-		.set(P::Transform, TransformFn::translate_x(w + GO_PAST))
+		.set(P::Transform, Transform::translate_x(w + GO_PAST))
 		.set(P::Opacity, 0.0);
 	let ms = doc.state::<Stack<T>>(root).map_or(0.0, |s| s.times.go);
 	leave::<T>(doc, root, slot, ms);
@@ -521,7 +521,7 @@ fn follow<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, dx: f32) {
 	let x = if dx < 0.0 { dx * 0.2 } else { dx };
 	let gone = (x / w).clamp(0.0, 1.0);
 	doc.style(card)
-		.set(P::Transform, TransformFn::translate_x(x / zoom))
+		.set(P::Transform, Transform::translate_x(x / zoom))
 		.set(P::Opacity, gone.mul_add(-0.7, 1.0));
 }
 

@@ -45,7 +45,7 @@ use stencil_termview::{Align, Target};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, Key, NodeId,
-	css::{Calc, Length, Property as P, TransformFn},
+	css::{Calc, Length, Property as P, Transform},
 	gfx, ui,
 };
 
@@ -397,7 +397,7 @@ fn place(app: &mut Tern) {
 		InlineStyle::new()
 			.with(P::Right, edge(right, 12.0))
 			.with(P::Top, edge(top, 10.0))
-			.with(P::Transform, TransformFn::translate_y(nudge)),
+			.with(P::Transform, Transform::translate_y(nudge)),
 	);
 }
 

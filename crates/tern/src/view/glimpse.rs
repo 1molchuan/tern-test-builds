@@ -27,7 +27,7 @@ use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_ui::{
 	Document, EventKind, NodeId,
 	anim::Fill,
-	css::{Length, Property as P, TimingFunction, TransformFn},
+	css::{Property as P, TimingFunction, Transform},
 	gfx, ui,
 };
 
@@ -80,7 +80,7 @@ impl Pull {
 	fn show(self, ui: &mut Document) {
 		let stencil_math::Vec2 { x: dx, y: dy } = self.lean;
 		ui.style(self.root)
-			.set(P::Transform, vec![TransformFn::translate(Length::Px(dx), Length::Px(dy))]);
+			.set(P::Transform, Transform::translate(dx, dy));
 	}
 }
 
@@ -217,15 +217,15 @@ fn grow(doc: &mut Document, root: NodeId, from: gfx::Rect) {
 	let (sx, sy) = (f64::from(from.w / to.w), f64::from(from.h / to.h));
 	let keys = frames([
 		Frame::new()
-			.set(P::Transform, vec![
-				TransformFn::translate(dx, dy),
-				TransformFn::Scale(sx as f32, sy as f32, 1.0),
+			.set(P::Transform, [
+				Transform::translate(dx, dy),
+				Transform::scale3d(sx as f32, sy as f32, 1.0),
 			])
 			.set(P::Opacity, "0.6")
 			.ease(OUT),
 		Frame::new()
 			.at(1.0)
-			.set(P::Transform, vec![TransformFn::translate(0.0, 0.0), TransformFn::scale(1.0)])
+			.set(P::Transform, [Transform::translate(0.0, 0.0), Transform::scale(1.0)])
 			.set(P::Opacity, "1"),
 	]);
 	doc.animate(root, keys, timing(GROW_MS, TimingFunction::Linear, Fill::Backwards));

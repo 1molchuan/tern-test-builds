@@ -60,7 +60,7 @@ use stencil_math::{Rect, Size, Vec2, Vec4};
 use stencil_ui::{
 	Document, InlineStyle, NodeId, ScrollPhase, Tag, TimerId,
 	css::{
-		BgSize, FilterFn, InsetRect, Length, LengthContext, Position, Property, TransformFn,
+		BgSize, FilterFn, InsetRect, Length, LengthContext, Position, Property, Transform,
 		Value as Css, transform_matrix,
 	},
 	ui,
@@ -186,27 +186,26 @@ pub struct Edge {
 impl Placed {
 	/// The transform its box is written with ([`write`]): the zoom about its
 	/// corner, then its pose about its center.
-	fn transform(&self) -> Vec<TransformFn> {
-		let mut tf = Vec::new();
-		if (self.k - 1.0).abs() > 1e-4 {
-			tf.push(TransformFn::scale(self.k));
-		}
-		if let Some(d) = self.depth {
-			let (hw, hh) = (self.w / 2.0, self.h / 2.0);
-			tf.extend([
-				TransformFn::translate(hw, hh),
-				TransformFn::Perspective(Some(Length::Px(PERSPECTIVE))),
-				TransformFn::Translate(Length::Px(d.x), Length::Px(d.y), Length::Px(d.z)),
-			]);
-			if d.rx != 0.0 {
-				tf.push(TransformFn::Rotate { x: 1.0, y: 0.0, z: 0.0, angle: d.rx });
-			}
-			if d.ry != 0.0 {
-				tf.push(TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: d.ry });
-			}
-			tf.extend([TransformFn::scale(d.s), TransformFn::translate(-hw, -hh)]);
-		}
-		tf
+	fn transform(&self) -> Transform {
+		let zoom = ((self.k - 1.0).abs() > 1e-4).then(|| Transform::scale(self.k));
+		let Some(d) = self.depth else {
+			return zoom.unwrap_or_default();
+		};
+		let (hw, hh) = (self.w / 2.0, self.h / 2.0);
+		let rx = (d.rx != 0.0).then(|| Transform::rotate_x(d.rx));
+		let ry = (d.ry != 0.0).then(|| Transform::rotate_y(d.ry));
+		Transform::from_iter(
+			zoom
+				.into_iter()
+				.chain([
+					Transform::translate(hw, hh),
+					Transform::perspective(PERSPECTIVE),
+					Transform::translate3d(d.x, d.y, d.z),
+				])
+				.chain(rx)
+				.chain(ry)
+				.chain([Transform::scale(d.s), Transform::translate(-hw, -hh)]),
+		)
 	}
 
 	/// The inset of its layout box (`clip-path: inset()`, layout px) that
@@ -215,10 +214,10 @@ impl Placed {
 	/// reaches past it to the edge, so a flat box's clip rounds where the
 	/// surface does. A posed box's edges map to slanted lines: its inset is
 	/// the widest rect inside them, which stops at the edge or just short.
-	fn clip(&self) -> Option<InsetRect> {
+	fn clip(&self, transform: &Transform) -> Option<InsetRect> {
 		/// Bounds no edge sets.
 		const OPEN: f32 = f32::MAX;
-		let m = transform_matrix(&self.transform(), &LengthContext::default(), self.w, self.h);
+		let m = transform_matrix(transform, &LengthContext::default(), self.w, self.h);
 		// What its corner and its unit steps right and down map to before the
 		// perspective divide: each edge's test is affine in the box's point.
 		let o = m * Vec4::new(0.0, 0.0, 0.0, 1.0);
@@ -658,7 +657,7 @@ impl WorkplaneView {
 		struct Camera;
 		ui.memo::<Camera, _>(self.root, (tx, ty, k), |doc, root| {
 			doc.style(self.world)
-				.set(Property::Transform, vec![TransformFn::translate(tx, ty), TransformFn::scale(k)]);
+				.set(Property::Transform, [Transform::translate(tx, ty), Transform::scale(k)]);
 			let pitch = || Some(Length::Px(round(GRID * k, 100.0)));
 			let grid = grid(doc, root);
 			doc.style(grid)
@@ -939,13 +938,13 @@ pub(super) fn write(ui: &mut Document, root: NodeId, p: &Placed) {
 			style = style.with(Property::Filter, vec![FilterFn::Blur(Length::Px(d.blur))]);
 		}
 	}
-	if !tf.is_empty() {
-		style = style.with(Property::Transform, tf);
-	}
 	if !p.away
-		&& let Some(inset) = p.clip()
+		&& let Some(inset) = p.clip(&tf)
 	{
 		style = style.with(Property::ClipPath, Css::from(inset));
+	}
+	if !tf.is_empty() {
+		style = style.with(Property::Transform, tf);
 	}
 	let fog = p.depth.map_or(0.0, |d| d.fog.clamp(0.0, 1.0));
 	ui.set_style(root, style.with_var("--wp-fog", fog));
@@ -1831,7 +1830,7 @@ mod tests {
 		// Its corner 100px left of the surface's left edge, 40px below its top.
 		let p = lens.placed(Rect::new(0.0, 0.0, 640.0, 580.0), 1, false);
 		let p = Placed { x: 3.0 - 100.0, y: 5.0 + 40.0, ..p };
-		let inset = p.clip().expect("it crosses the left edge");
+		let inset = p.clip(&p.transform()).expect("it crosses the left edge");
 		let [t, r, b, l] = sides(&inset);
 		// In its layout px (the zoom halves them): the surface's box exactly.
 		assert!((l - 200.0).abs() < 1e-3, "left {l}");
@@ -1841,10 +1840,10 @@ mod tests {
 		assert_eq!(inset.radii[0], (Length::Px(24.0), Length::Px(24.0)));
 		// Inside with room for its shadow: nothing clips it.
 		let inside = Placed { x: 3.0 + SHADOW + 1.0, y: 5.0 + SHADOW + 1.0, ..p };
-		assert!(inside.clip().is_none());
+		assert!(inside.clip(&inside.transform()).is_none());
 		// Its shadow reaching past the edge: the edge stops that.
 		let near = Placed { x: 3.0 + SHADOW - 1.0, ..inside };
-		assert!(near.clip().is_some());
+		assert!(near.clip(&near.transform()).is_some());
 	}
 
 	#[test]
@@ -1854,7 +1853,9 @@ mod tests {
 		// A tile on the right wing of a sheet near the surface's bottom right
 		// corner, astride its right edge and over its bottom.
 		let p = lens.posed(Vec2::new(200.0, 100.0), Size::new(640.0, 860.0), depth, 1, true);
-		let inset = p.clip().expect("it crosses the right and bottom edges");
+		let inset = p
+			.clip(&p.transform())
+			.expect("it crosses the right and bottom edges");
 		let [t, r, b, l] = sides(&inset);
 		let e = p.edge.rect;
 		let (right, bottom) = (p.w - r, p.h - b);

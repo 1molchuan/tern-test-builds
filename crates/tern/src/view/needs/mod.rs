@@ -64,7 +64,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Code, Document, Event, EventKind, Key as UiKey, Modifiers, NodeId, PointerButton, Sheet,
 	SwipeDirection, SwipeKind, TimerId,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	sheet, ui,
 };
 use stencil_window::grammar::Grammar;
@@ -1877,7 +1877,7 @@ fn follow(doc: &mut Document, root: NodeId, dx: f32) {
 	let x = if dx < 0.0 { dx * 0.2 } else { dx };
 	let gone = (x / w).clamp(0.0, 1.0);
 	doc.style(root)
-		.set(P::Transform, TransformFn::translate_x(x / zoom))
+		.set(P::Transform, Transform::translate_x(x / zoom))
 		.set(P::Opacity, gone.mul_add(-0.7, 1.0));
 }
 

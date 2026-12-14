@@ -22,7 +22,7 @@ use crate::{
 	css::{
 		self, BgSize, Calc, ClipShape, CssWide, DeclValue, Declaration, FilterFn, FontLengthMetrics,
 		Image, Keyword, Length, LengthContext, Property, PseudoElement, RadialSize, Scheme, Shadow,
-		ShapeRadius, TrackSize, TransformFn, Value,
+		ShapeRadius, TrackSize, Value,
 	},
 	font_metrics::{self, LengthSource},
 	gfx,
@@ -1285,7 +1285,7 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 			}
 		},
 		Value::Shadows(list) => list.iter_mut().for_each(|s| shadow(s, cx)),
-		Value::Transforms(list) => list.iter_mut().for_each(|t| transform(t, cx)),
+		Value::Transforms(list) => list.absolutize(cx.zoom, |l| length(l, cx)),
 		Value::Filters(list) => {
 			for f in list {
 				match f {
@@ -1426,25 +1426,6 @@ fn calc(tree: &mut Calc, cx: &mut Units) {
 fn shadow(s: &mut Shadow, cx: &mut Units) {
 	for l in [&mut s.x, &mut s.y, &mut s.blur, &mut s.spread] {
 		length(l, cx);
-	}
-}
-
-/// Absolutizes a transform function.
-fn transform(t: &mut TransformFn, cx: &mut Units) {
-	match t {
-		TransformFn::Translate(x, y, z) => {
-			length(x, cx);
-			length(y, cx);
-			length(z, cx);
-		},
-		TransformFn::Perspective(Some(l)) => length(l, cx),
-		TransformFn::Interpolated { from, to, .. } => {
-			from
-				.iter_mut()
-				.chain(to.iter_mut())
-				.for_each(|t| transform(t, cx));
-		},
-		_ => {},
 	}
 }
 

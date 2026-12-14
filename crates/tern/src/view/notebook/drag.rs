@@ -23,7 +23,7 @@ use stencil_kit::{
 use stencil_ui::{
 	NodeId,
 	anim::Fill,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	gfx::{Rect, Vec2},
 };
 
@@ -192,7 +192,7 @@ pub fn moved(app: &mut Tern, id: u64, x: f32, y: f32) {
 			let zoom = ui.current_zoom(list).max(0.01);
 			let py = y - origin;
 			ui.style(me)
-				.set(P::Transform, TransformFn::translate_y((py - slide.y0) / zoom));
+				.set(P::Transform, Transform::translate_y((py - slide.y0) / zoom));
 			drag.target = slide_target(slide, drag.key, py);
 			let from = slide.slots.iter().position(|s| s.0 == drag.key);
 			for (j, &(key, _, h)) in slide.slots.iter().enumerate() {
@@ -211,11 +211,11 @@ pub fn moved(app: &mut Tern, id: u64, x: f32, y: f32) {
 				slide.offsets.insert(key, offset);
 				if let Some(cv) = views.get(key) {
 					ui.style(cv.root)
-						.set(P::Transform, TransformFn::translate_y(offset / zoom));
+						.set(P::Transform, Transform::translate_y(offset / zoom));
 				}
 			}
 		} else {
-			ui.style(me).set(P::Transform, TransformFn::translate_y(dy));
+			ui.style(me).set(P::Transform, Transform::translate_y(dy));
 			// The gap under the pointer: before the first cell whose middle is
 			// below it.
 			let mut target = model.cells.len();

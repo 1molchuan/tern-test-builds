@@ -48,7 +48,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, Items, Key, NodeId, PaintCx, Painted, PointerButton,
 	RetainedComponent, ScrollBehavior, Tag,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	gfx, ui,
 };
 
@@ -841,7 +841,7 @@ fn history_view(
 		let scroll = doc.node(scroller).scroll;
 		let x = doc.zoom_of(scroller).local(-scroll.x);
 		doc.style(track)
-			.set(P::Transform, TransformFn::translate_x(x));
+			.set(P::Transform, Transform::translate_x(x));
 		doc.toggle_class(root, "scrolled", scroll.y > 1.0);
 		let end = doc.wanted_items(rows).end;
 		// Paging in renders itself.

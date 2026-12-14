@@ -29,7 +29,7 @@ use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, NodeId, PointerButton, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -506,7 +506,7 @@ fn moved(doc: &mut Document, list: NodeId, ev: &mut Event) {
 		drag.swipe = Some(w);
 	}
 	doc.style(w.face)
-		.set(P::Transform, TransformFn::translate_x(w.at));
+		.set(P::Transform, Transform::translate_x(w.at));
 	doc.toggle_class(w.face, "ta-commit", commit);
 	if crossed && commit {
 		super::defer(doc, |app| touch::haptic(app, Haptic::Rigid));
@@ -550,7 +550,7 @@ fn up(doc: &mut Document, list: NodeId, ev: &mut Event) {
 	}
 	if open {
 		doc.style(w.face)
-			.set(P::Transform, TransformFn::translate_x(-ACTIONS_W));
+			.set(P::Transform, Transform::translate_x(-ACTIONS_W));
 	} else {
 		doc.style(w.face).clear(P::Transform);
 	}
@@ -570,7 +570,7 @@ fn cancelled(doc: &mut Document, list: NodeId, _: &mut Event) {
 		doc.style(w.face).clear(P::Transform);
 	} else {
 		doc.style(w.face)
-			.set(P::Transform, TransformFn::translate_x(w.from));
+			.set(P::Transform, Transform::translate_x(w.from));
 	}
 }
 

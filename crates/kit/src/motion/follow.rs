@@ -5,7 +5,7 @@ use stencil_math::DVec2;
 pub use stencil_ui::css::physics::FollowParams;
 use stencil_ui::{
 	Document, NodeId,
-	css::{Property, TransformFn, physics::FollowState},
+	css::{Property, Transform, physics::FollowState},
 };
 
 use super::fling::VelocityTracker;
@@ -121,9 +121,9 @@ impl Follow {
 			return sample;
 		}
 		self.applied = Some((node, sample));
-		doc.style(node).set(Property::Transform, vec![
-			TransformFn::translate(sample.position.x as f32, sample.position.y as f32),
-			TransformFn::Scale(sample.scale.x as f32, sample.scale.y as f32, 1.0),
+		doc.style(node).set(Property::Transform, [
+			Transform::translate(sample.position.x as f32, sample.position.y as f32),
+			Transform::scale3d(sample.scale.x as f32, sample.scale.y as f32, 1.0),
 		]);
 		sample
 	}

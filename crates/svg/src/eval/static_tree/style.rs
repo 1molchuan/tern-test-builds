@@ -17,7 +17,7 @@ use stencil_css::{
 	AttrSelector, ClipShape, CssWide, DeclValue, Declaration, FilterFn, FontFamily,
 	FontLengthMetrics, GenericFamily, Keyword as K, Length, MediaEnv, MediaQuery,
 	ParsedSelectorTree, Position, Property as P, PseudoClass, Scheme, Selector, SelectorMatcher,
-	SelectorTree, ShapeRadius, TransformFn, Unit, Value, contains_var, for_each_var, parse_inline,
+	SelectorTree, ShapeRadius, Unit, Value, contains_var, for_each_var, parse_inline,
 	parse_stylesheet, resolve_unresolved, substitute_vars,
 	svg::{parse_presentation_with_dpi, presentation_property},
 };
@@ -1645,9 +1645,7 @@ fn compute_value<'a>(
 				units.absolutize(&mut p.x);
 				units.absolutize(&mut p.y);
 			},
-			Value::Transforms(list) => {
-				list.iter_mut().for_each(|t| absolutize_transform(t, units));
-			},
+			Value::Transforms(list) => list.absolutize(1.0, |l| units.absolutize(l)),
 			Value::Filters(list) => {
 				for filter in list {
 					match filter {
@@ -1677,22 +1675,11 @@ fn contextual(length: &Length) -> bool {
 }
 
 fn value_needs_length_context(value: &Value) -> bool {
-	fn transform_needs_context(transform: &TransformFn) -> bool {
-		match transform {
-			TransformFn::Translate(x, y, z) => contextual(x) || contextual(y) || contextual(z),
-			TransformFn::Perspective(Some(l)) => contextual(l),
-			TransformFn::Interpolated { from, to, .. } => {
-				from.iter().chain(to).any(transform_needs_context)
-			},
-			_ => false,
-		}
-	}
-
 	match value {
 		Value::Length(l) => contextual(l),
 		Value::Dashes(list) => list.iter().any(contextual),
 		Value::Position(p) => contextual(&p.x) || contextual(&p.y),
-		Value::Transforms(list) => list.iter().any(transform_needs_context),
+		Value::Transforms(list) => list.needs_length_context(),
 		Value::Filters(list) => list.iter().any(|filter| match filter {
 			FilterFn::Blur(l) => contextual(l),
 			FilterFn::DropShadow(shadow) => {
@@ -1761,24 +1748,6 @@ fn absolutize_clip(shape: &mut ClipShape, units: &UnitsContext<'_>) {
 			}
 		},
 		ClipShape::Path(..) => {},
-	}
-}
-
-fn absolutize_transform(transform: &mut TransformFn, units: &UnitsContext<'_>) {
-	match transform {
-		TransformFn::Translate(x, y, z) => {
-			units.absolutize(x);
-			units.absolutize(y);
-			units.absolutize(z);
-		},
-		TransformFn::Perspective(Some(l)) => units.absolutize(l),
-		TransformFn::Interpolated { from, to, .. } => {
-			from
-				.iter_mut()
-				.chain(to)
-				.for_each(|f| absolutize_transform(f, units));
-		},
-		_ => {},
 	}
 }
 
@@ -2080,6 +2049,9 @@ mod tests {
 				<g id="css" transform="translate(40 30)"/>
 				<g id="attribute" transform="rotate(90 1 2)"/>
 				<g id="none" transform="scale(2)" style="transform: none"/>
+				<g style="font-size: 15px; transform: translate(2em, 25%)">
+					<g id="inherited" style="font-size: 10px; transform: inherit"/>
+				</g>
 			</svg>
 		"#,
 		)
@@ -2096,5 +2068,7 @@ mod tests {
 		let point = attribute.transform_point2(Vec2::new(2.0, 2.0));
 		assert!((point - Vec2::new(1.0, 3.0)).length() < 0.0001);
 		assert!(transform(&resolve(&doc, &index, "none")).is_none());
+		let inherited = transform(&resolve(&doc, &index, "inherited")).unwrap();
+		assert_eq!(inherited.transform_point2(Vec2::ZERO), Vec2::new(30.0, 25.0));
 	}
 }

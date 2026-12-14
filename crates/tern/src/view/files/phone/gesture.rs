@@ -17,7 +17,7 @@
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, NodeId, PointerButton, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -438,7 +438,7 @@ fn moved(app: &mut Tern, current: NodeId, x: f32) {
 	if let Some(s) = slide(app, press.row) {
 		app.ui
 			.style(s)
-			.set(P::Transform, TransformFn::translate_x(at));
+			.set(P::Transform, Transform::translate_x(at));
 	}
 	app.ui
 		.style(press.row)
@@ -590,7 +590,7 @@ fn settle(app: &mut Tern, row: NodeId, at: f32) {
 	if at == 0.0 {
 		ui.style(s).clear(P::Transform);
 	} else {
-		ui.style(s).set(P::Transform, TransformFn::translate_x(at));
+		ui.style(s).set(P::Transform, Transform::translate_x(at));
 	}
 	ui.style(row)
 		.var("--fb-dx", stencil_ui::css::Length::Px(at.abs()));

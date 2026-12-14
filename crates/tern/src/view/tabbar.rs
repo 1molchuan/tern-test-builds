@@ -77,7 +77,7 @@ use stencil_ui::{
 	Document, Event, EventKind, Flip, FlipTravel, GlideFrom, InlineStyle, Key, Modifiers, NodeId,
 	PointerButton, Retention, Sheet, Tag, TimerId, Zoom,
 	anim::{AnimId, Fill, KeyframeSpec},
-	css::{Keyword, Length, Property, TimingFunction, TransformFn},
+	css::{FilterFn, Keyword, Length, Property, TimingFunction, Transform},
 	gfx::Rect,
 	sheet, ui,
 };
@@ -281,14 +281,7 @@ impl Sides {
 			.with(Property::Top, 0.0_f32)
 			.with(Property::Right, -(self.left + self.right) as f32)
 			.with(Property::Bottom, -(self.top + self.bottom) as f32)
-			.with(
-				Property::Transform,
-				TransformFn::Translate(
-					Length::Px(-self.left as f32),
-					Length::Px(-self.top as f32),
-					Length::Px(0.0),
-				),
-			)
+			.with(Property::Transform, Transform::translate(-self.left as f32, -self.top as f32))
 	}
 }
 
@@ -1410,7 +1403,7 @@ fn carry(ui: &mut Document, motion: &mut Motion, node: NodeId, (from, to): (Rect
 	if drift != Vec2::ZERO {
 		let (dx, dy) = (f64::from(drift.x), f64::from(drift.y));
 		let keys = frames(WAYS.0.iter().map(|&(_, trail)| {
-			Frame::new().set(Property::Transform, TransformFn::translate(dx * trail, dy * trail))
+			Frame::new().set(Property::Transform, Transform::translate(dx * trail, dy * trail))
 		}));
 		let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
 		motion.anims.push(ui.animate(node, keys, t));
@@ -1548,11 +1541,11 @@ fn animate_tabs(
 		} else {
 			let keys = frames([
 				Frame::new()
-					.set(Property::Transform, TransformFn::translate(ARRIVE_DX, 0.0))
+					.set(Property::Transform, Transform::translate(ARRIVE_DX, 0.0))
 					.set(Property::Opacity, "0"),
 				Frame::new().at(0.6).set(Property::Opacity, "1"),
 				Frame::new()
-					.set(Property::Transform, TransformFn::translate(0.0, 0.0))
+					.set(Property::Transform, Transform::translate(0.0, 0.0))
 					.set(Property::Opacity, "1"),
 			]);
 			(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))

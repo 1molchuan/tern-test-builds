@@ -6,29 +6,29 @@
 use std::{
 	alloc::{GlobalAlloc, Layout, System},
 	cell::Cell,
+	hint::black_box,
 	path::Path,
-	sync::atomic::{AtomicU64, Ordering},
 };
 
 use stencil_color::Rgba;
-use stencil_ui::{Document, PaintCx, Painted, Tag, gfx};
+use stencil_math::Mat4;
+use stencil_ui::{
+	Document, InlineStyle, PaintCx, Painted, Tag,
+	css::{Length, Property, Transform, lerp_transforms},
+	gfx,
+};
 
 /// Counts allocations made on this thread while counting is on.
 struct Counting;
 
 thread_local! {
-	/// Counting is on.
-	static ON: Cell<bool> = const { Cell::new(false) };
+	/// Counts are per test thread, including under the parallel libtest runner.
+	static COUNT: Cell<Option<u64>> = const { Cell::new(None) };
 }
-
-/// Allocations counted.
-static COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// Counts one allocation when counting is on.
 fn tally() {
-	if ON.try_with(Cell::get).unwrap_or(false) {
-		COUNT.fetch_add(1, Ordering::Relaxed);
-	}
+	let _ = COUNT.try_with(|count| count.update(|n| n.map(|n| n + 1)));
 }
 
 // SAFETY: forwards every call to the system allocator unchanged.
@@ -62,11 +62,46 @@ static ALLOC: Counting = Counting;
 
 /// Allocations `f` makes on this thread.
 fn counted(f: impl FnOnce()) -> u64 {
-	let before = COUNT.load(Ordering::Relaxed);
-	ON.with(|on| on.set(true));
+	COUNT.set(Some(0));
 	f();
-	ON.with(|on| on.set(false));
-	COUNT.load(Ordering::Relaxed) - before
+	COUNT.take().unwrap()
+}
+
+#[test]
+fn transform_writes_and_samples_allocate_only_for_shared_lists() {
+	let n = counted(|| {
+		for op in [
+			Transform::translate(10.0, Length::Percent(30.0)),
+			Transform::rotate(720.0),
+			Transform::scale(2.0),
+			Transform::perspective(800.0),
+		] {
+			black_box(InlineStyle::new().with(Property::Transform, op));
+		}
+		let pair = Transform::from([Transform::translate(4.0, 5.0), Transform::scale(1.5)]);
+		let sample = lerp_transforms(&pair, &Transform::default(), 0.5);
+		black_box(InlineStyle::new().with(Property::Transform, sample).clone());
+	});
+	assert_eq!(n, 0);
+
+	let n = counted(|| {
+		let ordinary = Transform::from([
+			Transform::rotate(30.0),
+			Transform::translate_x(10.0),
+			Transform::scale(0.9),
+		]);
+		black_box(ordinary.clone());
+		black_box(ordinary);
+	});
+	assert_eq!(n, 1);
+
+	let n = counted(|| {
+		let matrices = Transform::matrices([Mat4::IDENTITY; 5]);
+		let style = InlineStyle::new().with(Property::Transform, matrices);
+		black_box(style.clone());
+		black_box(style);
+	});
+	assert_eq!(n, 1);
 }
 
 const CSS: &str = r"

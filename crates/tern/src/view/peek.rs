@@ -56,7 +56,7 @@ use stencil_kit::{
 };
 use stencil_ui::{
 	Document, Event, EventKind, Key, NodeId, PointerButton, ScrollPhase, SwipeDirection,
-	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
+	css::{Length, Position, Property as P, TimingFunction, Transform, Value},
 	ui,
 };
 use stencil_window::grammar::Grammar;
@@ -1590,7 +1590,7 @@ fn apply(app: &mut Tern) {
 		let (tx, ty) = (x * (1.0 - t), y * (1.0 - t));
 		let (kx, ky) = (sx + (1.0 - sx) * t, sy + (1.0 - sy) * t);
 		ui.style(stage)
-			.set(P::Transform, vec![TransformFn::translate(tx, ty), TransformFn::Scale(kx, ky, 1.0)])
+			.set(P::Transform, [Transform::translate(tx, ty), Transform::scale3d(kx, ky, 1.0)])
 			.set(P::TransformOrigin, Value::Position(Position { x: Length::ZERO, y: Length::ZERO }))
 			.set(P::Opacity, 1.0)
 			.set(P::ZIndex, 31);
@@ -1614,7 +1614,7 @@ fn apply(app: &mut Tern) {
 	let h = g.stage.h;
 	let y = peek * g.push + deep * (h - g.push + PAD);
 	ui.style(stage)
-		.set(P::Transform, TransformFn::translate_y(y))
+		.set(P::Transform, Transform::translate_y(y))
 		.set(P::Opacity, 1.0 - deep * 0.5);
 	let strip_y = (peek - 1.0) * g.push - deep * 24.0;
 	// The strip comes in a beat after the stage sets off (its first sixth
@@ -1625,15 +1625,12 @@ fn apply(app: &mut Tern) {
 	// gone by a third of the way to Mission Control, the grid comes in from
 	// there, rising 12 px into place as it resolves.
 	ui.style(strip)
-		.set(P::Transform, TransformFn::translate_y(strip_y))
+		.set(P::Transform, Transform::translate_y(strip_y))
 		.set(P::Opacity, (shown - deep / 0.35).clamp(0.0, 1.0));
 	let grid = ((deep - 0.3) / 0.5).clamp(0.0, 1.0);
 	let scale = 0.97 + 0.03 * grid;
 	ui.style(mc)
-		.set(P::Transform, vec![
-			TransformFn::translate_y((1.0 - grid) * 12.0),
-			TransformFn::scale(scale),
-		])
+		.set(P::Transform, [Transform::translate_y((1.0 - grid) * 12.0), Transform::scale(scale)])
 		.set(P::Opacity, grid);
 }
 

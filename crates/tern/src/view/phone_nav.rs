@@ -27,7 +27,7 @@ use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, TimerId,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -251,11 +251,11 @@ pub fn edge_move(app: &mut Tern, ev: &Event) -> bool {
 	let chip = app.phone_ui.bar.nav.chip;
 	let ui = &mut app.ui;
 	ui.style(panel)
-		.set(P::Transform, TransformFn::translate_x(drag.at * drag.width));
+		.set(P::Transform, Transform::translate_x(drag.at * drag.width));
 	// The chip comes out from under the page's edge, firm once it pops.
 	ui.style(chip)
 		.set(P::Opacity, (drag.at * 4.0).min(1.0))
-		.set(P::Transform, TransformFn::translate_x((drag.at * 4.0).min(1.0).mul_add(12.0, -12.0)));
+		.set(P::Transform, Transform::translate_x((drag.at * 4.0).min(1.0).mul_add(12.0, -12.0)));
 	ui.toggle_class(chip, "ready", past);
 	if crossed {
 		touch::haptic(app, Haptic::Light);
@@ -316,7 +316,7 @@ fn leave(app: &mut Tern, width: f32) {
 	ui.remove_class(panel, "ph-popping");
 	ui.add_class(panel, "ph-settle");
 	ui.style(panel)
-		.set(P::Transform, TransformFn::translate_x(width));
+		.set(P::Transform, Transform::translate_x(width));
 	let timer = ui.after_for(panel, LEAVE_MS, move |doc| {
 		doc.set_state(panel, Motion::Pop);
 		super::defer(doc, move |app| {

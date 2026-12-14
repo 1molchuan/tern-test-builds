@@ -32,7 +32,7 @@ use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, NodeId, PointerButton, TimerId,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -418,8 +418,7 @@ fn fail_move(doc: &mut Document, ev: &mut Event) {
 	let y = if dy > 0.0 { dy * 0.2 } else { dy };
 	let fail = ev.current;
 	doc.add_class(fail, "held");
-	doc.style(fail)
-		.set(P::Transform, TransformFn::translate_y(y));
+	doc.style(fail).set(P::Transform, Transform::translate_y(y));
 }
 
 /// Let go: past [`HIDE`] up it hides, short of that it springs back.

@@ -18,7 +18,7 @@
 //! hex parser produces exactly, else as `rgb(r g b / a)` with channels picked
 //! to parse back to the identical `f32`s.
 //!
-//! What cannot round-trip: [`TransformFn::Interpolated`] (a computed
+//! What cannot round-trip: [`Op::Interpolated`] (a computed
 //! mid-animation state with no CSS syntax; it prints as the pseudo-function
 //! `-stencil-interpolate(<from>, <to>, <progress>)`), a never-matching
 //! [`MediaQuery`] without a `prefers-contrast`,
@@ -39,7 +39,7 @@ use crate::{
 	LinearDirection, LinearGradient, MediaQuery, Nth, PaintFallback, Position, Property,
 	PseudoClass, PseudoElement, RadialGradient, RadialShape, RadialSize, RepeatStyle, Scheme,
 	ScrollAxis, Scroller, Selector, Shadow, StepPosition, Syntax, TextFit, Timeline, TimingFunction,
-	TrackList, TrackSize, TransformFn, TransitionTarget, Value,
+	TrackList, TrackSize, Transform, TransitionTarget, Value, transform::Op,
 };
 
 // ---------------------------------------------------------------------------
@@ -470,9 +470,9 @@ impl Display for Image {
 
 /// The most specific transform function that parses back to this primitive
 /// (`translateX(10px)`, `scale(2)`, `rotate(45deg)`, `matrix(…)` for 2D
-/// matrices). [`TransformFn::Interpolated`] has no CSS form and prints as
+/// matrices). [`Op::Interpolated`] has no CSS form and prints as
 /// `-stencil-interpolate(<from>, <to>, <progress>)`, which does not parse.
-impl Display for TransformFn {
+impl Display for Op {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		let zero = |l: &Length| *l == Length::ZERO;
 		match self {
@@ -513,11 +513,11 @@ impl Display for TransformFn {
 					write!(f, "matrix3d({})", Sep(&c, ", "))
 				}
 			},
-			Self::Interpolated { from, to, progress } => {
+			Self::Interpolated { from, to, start, progress } => {
 				f.write_str("-stencil-interpolate(")?;
-				write_list(from, " ", f)?;
+				write_transform_suffix(from, *start, f)?;
 				f.write_str(", ")?;
-				write_list(to, " ", f)?;
+				write_transform_suffix(to, *start, f)?;
 				write!(f, ", {progress})")
 			},
 		}
@@ -1216,15 +1216,30 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 	}
 }
 
+fn write_transform_suffix(list: &Transform, start: usize, f: &mut Formatter<'_>) -> fmt::Result {
+	let mut ops = list.iter().skip(start);
+	let Some(first) = ops.next() else {
+		return f.write_str("none");
+	};
+	write!(f, "{first}")?;
+	for op in ops {
+		write!(f, " {op}")?;
+	}
+	Ok(())
+}
+
 /// A transform list, in the `translate` / `rotate` / `scale` property syntax
 /// for those properties.
 fn write_transforms(
-	list: &[TransformFn],
+	list: &Transform,
 	property: Option<Property>,
 	f: &mut Formatter<'_>,
 ) -> fmt::Result {
-	match (property, list) {
-		(Some(Property::Translate), [TransformFn::Translate(x, y, z)]) => {
+	if !matches!(property, Some(Property::Translate | Property::Rotate | Property::Scale)) {
+		return write_transform_suffix(list, 0, f);
+	}
+	match (property, list.single().as_deref()) {
+		(Some(Property::Translate), Some(Op::Translate(x, y, z))) => {
 			write!(f, "{x}")?;
 			if *z != Length::ZERO {
 				write!(f, " {y} {z}")
@@ -1234,13 +1249,13 @@ fn write_transforms(
 				Ok(())
 			}
 		},
-		(Some(Property::Rotate), &[TransformFn::Rotate { x, y, z, angle }]) => match [x, y, z] {
+		(Some(Property::Rotate), Some(&Op::Rotate { x, y, z, angle })) => match [x, y, z] {
 			[0.0, 0.0, 1.0] => write!(f, "{}", Deg(angle)),
 			[1.0, 0.0, 0.0] => write!(f, "x {}", Deg(angle)),
 			[0.0, 1.0, 0.0] => write!(f, "y {}", Deg(angle)),
 			_ => write!(f, "{x} {y} {z} {}", Deg(angle)),
 		},
-		(Some(Property::Scale), &[TransformFn::Scale(x, y, z)]) => {
+		(Some(Property::Scale), Some(&Op::Scale(x, y, z))) => {
 			if z != 1.0 {
 				write!(f, "{x} {y} {z}")
 			} else if y != x {
@@ -1249,7 +1264,7 @@ fn write_transforms(
 				write!(f, "{x}")
 			}
 		},
-		_ => write_list(list, " ", f),
+		_ => write_transform_suffix(list, 0, f),
 	}
 }
 
@@ -2129,12 +2144,14 @@ mod tests {
 		all(Property::Translate, &["none", "10px", "10px 20%", "10px 20px 30px", "0 0 1em"]);
 		all(Property::Rotate, &["none", "45deg", "x 30deg", "y 10deg", "1 2 3 10deg", "z 1turn"]);
 		all(Property::Scale, &["none", "2", "1 2", "1 2 3", "50%", "2 2 1"]);
-		let interpolated = Value::Transforms(vec![TransformFn::Interpolated {
-			from:     vec![TransformFn::translate_x(Length::Percent(50.0))],
-			to:       Vec::new(),
-			progress: 0.5,
-		}]);
-		assert_eq!(interpolated.to_string(), "-stencil-interpolate(translateX(50%), none, 0.5)");
+		let from =
+			Transform::from([Transform::rotate(0.0), Transform::translate_x(Length::Percent(50.0))]);
+		let to = Transform::from([Transform::rotate(90.0), Transform::scale(2.0)]);
+		let interpolated = Value::from(crate::lerp_transforms(&from, &to, 0.5));
+		assert_eq!(
+			interpolated.to_string(),
+			"rotate(45deg) -stencil-interpolate(translateX(50%), scale(2), 0.5)"
+		);
 	}
 
 	#[test]

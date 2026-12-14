@@ -3,7 +3,7 @@
 //! tag chips, the welcome card's slot, the bar's chips in an ask).
 
 use stencil_i18n::tr;
-use stencil_ui::{VarValue, css::TransformFn};
+use stencil_ui::{VarValue, css::Transform};
 
 use super::*;
 
@@ -251,8 +251,8 @@ pub(super) fn glide_bar(cx: &mut Cx<'_>) {
 		let anim = cx.ui.animate(
 			el,
 			frames([
-				Frame::new().set(Property::Translate, TransformFn::translate_x(dx)),
-				Frame::new().set(Property::Translate, "0px 0px"),
+				Frame::new().set(Property::Translate, Transform::translate_x(dx)),
+				Frame::new().set(Property::Translate, Transform::translate(0.0_f32, 0.0_f32)),
 			]),
 			timing(FOLD_MS, TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0), Fill::None),
 		);

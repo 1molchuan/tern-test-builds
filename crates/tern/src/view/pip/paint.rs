@@ -371,21 +371,6 @@ pub(super) fn page_vars(app: &Tern, s: InlineStyle, bx: gfx::Rect, p: &Placed) -
 		.with_var("--pip-edge", Length::Px(EDGE))
 }
 
-/// Sets `PiP` `pane`'s resting transform unless it already shows it.
-pub(super) fn set_transform(app: &mut Tern, root: NodeId, pane: u64, value: &[TransformFn]) {
-	let entry = app.pip.styles.iter_mut().find(|(id, ..)| *id == pane);
-	match entry {
-		Some((_, _, Some(t))) if t.as_slice() == value => {},
-		Some((_, _, t)) => {
-			*t = Some(value.to_vec());
-			app.ui.style(root).set(Property::Transform, value.to_vec());
-		},
-		None => {
-			app.ui.style(root).set(Property::Transform, value.to_vec());
-		},
-	}
-}
-
 /// Toggles `PiP` `p`'s classes and names it for assistive technology.
 pub(super) fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	let ui = &mut app.ui;
@@ -513,9 +498,14 @@ pub(super) fn catch(app: &mut Tern, pane: u64) -> Option<(DVec2, DVec2)> {
 
 /// Shows card `p` at rest with tilt `tilt`.
 pub(super) fn rest_with(app: &mut Tern, root: NodeId, p: &Placed, tilt: (f32, f32)) {
-	let mut s = Vec::new();
-	write_transform(&mut s, DVec2::ZERO, tilt, peek_of(p.deck, p.corner.bottom()));
-	set_transform(app, root, p.pane, &s);
+	let value = transform_of(DVec2::ZERO, tilt, peek_of(p.deck, p.corner.bottom()));
+	if let Some((_, _, cached)) = app.pip.styles.iter_mut().find(|(id, ..)| *id == p.pane) {
+		if cached.as_ref() == Some(&value) {
+			return;
+		}
+		*cached = Some(value.clone());
+	}
+	app.ui.style(root).set(Property::Transform, value);
 }
 
 /// Shows card `p` at rest (leaning toward the pointer, when it does).

@@ -8,12 +8,12 @@
 //! # Example
 //! ```ignore
 //! use stencil_kit::motion::{Frame, spring_animate};
-//! use stencil_ui::{anim::Fill, css::{Property as P, TransformFn}};
+//! use stencil_ui::{anim::Fill, css::{Property as P, Transform}};
 //!
 //! // The glass bar's opening squash (`openBar`).
 //! spring_animate(ui, bar, 190.0, 15.5, Fill::Both, |a, _v, t| {
 //! 	Frame::new()
-//! 		.set(P::Transform, TransformFn::scale((0.45 + 0.55 * a) as f32))
+//! 		.set(P::Transform, Transform::scale((0.45 + 0.55 * a) as f32))
 //! 		.set(P::Opacity, (t / 0.09).min(1.0) as f32)
 //! });
 //! ```
@@ -24,7 +24,7 @@ use stencil_math::{DInsets, DRect, DVec2};
 use stencil_ui::{
 	Document, NodeId,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{InsetRect, Length, Property, TimingFunction, TransformFn, Value},
+	css::{FilterFn, InsetRect, Length, Property, TimingFunction, Transform, Value},
 	gfx::Rect,
 };
 
@@ -75,7 +75,7 @@ impl Frame {
 
 	/// Sets longhand `property` to `value`.
 	///
-	/// A typed value ([`TransformFn`], [`Value`], a number) is written as CSS
+	/// A typed value ([`Transform`], [`Value`], a number) is written as CSS
 	/// for the property; a string is kept as CSS text for what has no typed form
 	/// (`var()`, `calc()`, gradients) — see [`FrameValue`]. A float literal
 	/// needs a suffix (`1.0_f32`), as the typed forms take `f32` and `f64`.
@@ -109,15 +109,15 @@ impl From<Value> for FrameValue {
 	}
 }
 
-impl From<TransformFn> for FrameValue {
-	fn from(f: TransformFn) -> Self {
-		Self::Value(Value::Transforms(vec![f]))
+impl From<Transform> for FrameValue {
+	fn from(transform: Transform) -> Self {
+		Self::Value(Value::from(transform))
 	}
 }
 
-impl From<Vec<TransformFn>> for FrameValue {
-	fn from(list: Vec<TransformFn>) -> Self {
-		Self::Value(Value::Transforms(list))
+impl<const N: usize> From<[Transform; N]> for FrameValue {
+	fn from(list: [Transform; N]) -> Self {
+		Self::Value(Value::from(list))
 	}
 }
 
@@ -254,6 +254,11 @@ impl DropRect {
 	}
 }
 
+/// `transform-origin: <x> <y>` in CSS px.
+pub fn origin(x: f64, y: f64) -> Value {
+	Value::Position(stencil_ui::css::Position { x: Length::from(x), y: Length::from(y) })
+}
+
 /// `clip-path: inset(<top> <right> <bottom> <left> round <radius>)` in CSS px,
 /// the crop every reveal and clip-glide frame uses.
 pub fn inset(top: f64, right: f64, bottom: f64, left: f64, radius: f64) -> Value {
@@ -293,10 +298,10 @@ pub fn flip(
 	}
 	let keys = frames([
 		Frame::new()
-			.set(Property::Transform, TransformFn::translate(d.x, d.y))
+			.set(Property::Transform, Transform::translate(d.x, d.y))
 			.set(Property::Opacity, fade),
 		Frame::new()
-			.set(Property::Transform, TransformFn::translate(Length::ZERO, Length::ZERO))
+			.set(Property::Transform, Transform::translate(Length::ZERO, Length::ZERO))
 			.set(Property::Opacity, 1.0_f32),
 	]);
 	let anim = ui.animate(node, keys, timing);
@@ -474,8 +479,7 @@ pub fn flip_spring(
 		return None;
 	}
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
-		Frame::new()
-			.set(Property::Transform, TransformFn::translate(d.x * (1.0 - x), d.y * (1.0 - x)))
+		Frame::new().set(Property::Transform, Transform::translate(d.x * (1.0 - x), d.y * (1.0 - x)))
 	});
 	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
 	let spring = fling::SpringParams { k, c };
@@ -584,7 +588,7 @@ pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> (DVec2, 
 fn reveal_frame(l: Rect, v: Rect, pin: (Pin, Pin), radius: f32) -> Frame {
 	let (offset, crop) = reveal_geometry(l, v, pin);
 	Frame::new()
-		.set(Property::Transform, TransformFn::translate(offset.x, offset.y))
+		.set(Property::Transform, Transform::translate(offset.x, offset.y))
 		.set(
 			Property::ClipPath,
 			inset(crop.top, crop.right, crop.bottom, crop.left, f64::from(radius)),

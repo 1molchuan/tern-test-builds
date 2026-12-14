@@ -93,7 +93,7 @@ use stencil_ui::{
 	Document, EventKind, ExitTransition, Key, Modifiers, NodeId, PointerButton, ScrollBlock, Sheet,
 	TimerId,
 	anim::{AnimId, Fill, Timing},
-	css::{Length, Property as P, TimingFunction, TransformFn},
+	css::{Length, Property as P, TimingFunction, Transform},
 	gfx::Rect,
 	sheet, ui,
 };
@@ -1273,7 +1273,7 @@ fn ring(app: &mut Tern, shown: bool) {
 	let sway = TimingFunction::CubicBezier(0.37, 0.0, 0.63, 1.0);
 	let tilt = |deg: f32| {
 		Frame::new()
-			.set(P::Transform, TransformFn::rotate(deg))
+			.set(P::Transform, Transform::rotate(deg))
 			.ease(sway)
 	};
 	if let Some(bell) = bell(app) {
@@ -1285,7 +1285,7 @@ fn ring(app: &mut Tern, shown: bool) {
 	if shown {
 		let keys = frames([1.0, 1.32, 1.0].map(|s| {
 			Frame::new()
-				.set(P::Transform, TransformFn::scale(s as f32))
+				.set(P::Transform, Transform::scale(s as f32))
 				.ease(sway)
 		}));
 		let pip = child(&app.ui, badge, "tn-ib-pip");
@@ -1547,10 +1547,10 @@ fn glide(app: &mut Tern, node: NodeId, from: Rect, to: Rect, card: bool, depth: 
 	let (keys, ms) = spring_frames(p.k, p.c, |x, _, _| {
 		let m = 1.0 - x;
 		let (sx, sy) = (1.0 + grow.0 * m, 1.0 + grow.1 * m);
-		let frame = Frame::new()
-			.set(P::Translate, TransformFn::translate(d.0 * m, d.1 * m + (1.0 - sy) * pose));
+		let frame =
+			Frame::new().set(P::Translate, Transform::translate(d.0 * m, d.1 * m + (1.0 - sy) * pose));
 		if scales {
-			frame.set(P::Scale, TransformFn::Scale(sx as f32, sy as f32, 1.0))
+			frame.set(P::Scale, Transform::scale3d(sx as f32, sy as f32, 1.0))
 		} else {
 			frame
 		}
@@ -1578,7 +1578,7 @@ fn arrive(app: &mut Tern, node: NodeId, how: Arrival, depth: usize) {
 	let (keys, ms) = spring_frames(p.k, p.c, |x, _, _| {
 		let m = 1.0 - x;
 		Frame::new()
-			.set(P::Translate, TransformFn::translate(from.0 * m, from.1 * m))
+			.set(P::Translate, Transform::translate(from.0 * m, from.1 * m))
 			.set(P::Opacity, dim * (x * 1.8).clamp(0.0, 1.0))
 	});
 	let anim = app
@@ -1660,7 +1660,7 @@ fn settle(app: &mut Tern, before: &Places, was: &Stacks, view: &View, nodes: &Ro
 	for count in bumps {
 		let keys = frames([1.0, COUNT_BUMP, 1.0].map(|s| {
 			Frame::new()
-				.set(P::Scale, TransformFn::scale(s as f32))
+				.set(P::Scale, Transform::scale(s as f32))
 				.ease(TimingFunction::CubicBezier(0.37, 0.0, 0.63, 1.0))
 		}));
 		app.ui
@@ -1739,7 +1739,7 @@ fn finish_shift(app: &mut Tern) {
 	let d = left + f64::from(was - h) / zoom;
 	app.inbox.shift = Some((now, d));
 	let (keys, ms) = spring_frames(p.k, p.c, |x, _, _| {
-		Frame::new().set(P::Translate, TransformFn::translate(0.0, d * (1.0 - x)))
+		Frame::new().set(P::Translate, Transform::translate(0.0, d * (1.0 - x)))
 	});
 	for class in ["working", "history", "tn-ib-none"] {
 		let sec = section(app, class);

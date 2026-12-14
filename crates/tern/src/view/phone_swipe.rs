@@ -24,7 +24,7 @@ use std::{borrow::Cow, rc::Rc};
 use stencil_math::Vec2;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -297,7 +297,7 @@ fn swipe_moved(app: &mut Tern, wrap: NodeId, x: f32, y: f32, time: f64, won: boo
 	p.last = (x, time);
 	app.ui
 		.style(p.row)
-		.set(P::Transform, TransformFn::translate_x(p.at));
+		.set(P::Transform, Transform::translate_x(p.at));
 	app.phone_ui.bar.swipes.press = Some(p);
 }
 
@@ -364,6 +364,6 @@ fn settle(app: &mut Tern, wrap: NodeId, row: NodeId, at: f32) {
 	} else {
 		app.ui
 			.style(row)
-			.set(P::Transform, TransformFn::translate_x(at));
+			.set(P::Transform, Transform::translate_x(at));
 	}
 }

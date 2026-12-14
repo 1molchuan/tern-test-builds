@@ -47,7 +47,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, Tag,
 	anim::Fill,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -920,7 +920,7 @@ fn flip(doc: &mut Document, prefs: kit::Prefs, (side, at): (Side, usize), from: 
 			item,
 			Fill::None,
 			move |x, _, _| {
-				Frame::new().set(P::Transform, TransformFn::translate_y(f64::from(dy) * (1.0 - x)))
+				Frame::new().set(P::Transform, Transform::translate_y(f64::from(dy) * (1.0 - x)))
 			},
 			SpringCallbacks::default(),
 		);
@@ -1415,7 +1415,7 @@ fn drag(doc: &mut Document, cols: NodeId, ev: &mut Event, press: &mut Press) -> 
 			if Some(i) == held {
 				doc.add_class(item, "lifted");
 				doc.style(item)
-					.set(P::Transform, TransformFn::translate(scale.local(d.x), scale.local(d.y)));
+					.set(P::Transform, Transform::translate(scale.local(d.x), scale.local(d.y)));
 				continue;
 			}
 			// Where it sits among the others, and whether the held one goes
@@ -1431,7 +1431,7 @@ fn drag(doc: &mut Document, cols: NodeId, ev: &mut Event, press: &mut Press) -> 
 				doc.style(item).clear(P::Transform);
 			} else {
 				doc.style(item)
-					.set(P::Transform, TransformFn::translate_y(scale.local(shift)));
+					.set(P::Transform, Transform::translate_y(scale.local(shift)));
 			}
 			slot += 1;
 		}

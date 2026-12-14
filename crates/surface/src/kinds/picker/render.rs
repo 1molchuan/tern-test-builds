@@ -692,7 +692,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		let (y, h) = (ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom), ps.entry_h(i));
 		ui.remove_class(dom.selbar, "sf-hidden");
 		ui.style(dom.selbar)
-			.set(P::Transform, TransformFn::translate_y(y))
+			.set(P::Transform, Transform::translate_y(y))
 			.set(P::Height, h);
 		set_attr_opt(
 			ui,

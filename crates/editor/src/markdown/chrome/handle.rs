@@ -54,7 +54,7 @@ use stencil_markdown::{
 use stencil_math::Vec2;
 use stencil_ui::{
 	Document as UiDoc, Event, EventKind, Key, KeyPress, NodeId, PointerButton, PointerType,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	placement::{Side, place},
 	ui,
 };
@@ -628,7 +628,7 @@ fn geometry(ui: &UiDoc, el: Option<NodeId>, col: NodeId) -> Option<(f32, f32)> {
 /// Sets `el`'s vertical translation (column px).
 fn translate(ui: &mut UiDoc, el: NodeId, dy: f32) {
 	ui.style(el)
-		.set(P::Translate, TransformFn::translate(Length::ZERO, dy));
+		.set(P::Translate, Transform::translate(Length::ZERO, dy));
 }
 
 /// The drag follows the pointer at viewport (`x`, `y`): the lifted blocks

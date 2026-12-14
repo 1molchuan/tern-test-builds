@@ -29,7 +29,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, NodeId, RetainedComponent, ScrollPhase, SwipeDirection,
 	SwipeKind,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -381,15 +381,15 @@ fn preview(ui: &mut Document, root: NodeId, frame: Preview<'_>) {
 				None => ui.clear_painted(still),
 			}
 			ui.style(still)
-				.set(P::Transform, TransformFn::translate_x(offset));
+				.set(P::Transform, Transform::translate_x(offset));
 			ui.style(chip).set(P::Opacity, 0.0).clear(P::Transform);
 		},
 		Preview::Move { opacity, slide, offset } => {
 			ui.style(chip)
 				.set(P::Opacity, opacity)
-				.set(P::Transform, TransformFn::translate_x(slide));
+				.set(P::Transform, Transform::translate_x(slide));
 			ui.style(still)
-				.set(P::Transform, TransformFn::translate_x(offset));
+				.set(P::Transform, Transform::translate_x(offset));
 		},
 		Preview::End => {
 			ui.clear_painted(still);
@@ -460,8 +460,7 @@ fn follow(app: &mut Tern, progress: f32) {
 	ui.toggle_class(root, "ready", p >= tuning.commit);
 	// Rubber-banded: the stage lags the fingers more as it goes.
 	let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
-	ui.style(stage)
-		.set(P::Transform, TransformFn::translate_x(x));
+	ui.style(stage).set(P::Transform, Transform::translate_x(x));
 	// The tab coming in rides a stage's width behind it.
 	let w = ui.box_size(root).w;
 	preview(ui, root, Preview::Move {
@@ -491,7 +490,7 @@ fn commit(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui.add_class(stage, "tsw-go");
 	ui.style(stage)
-		.set(P::Transform, TransformFn::translate_x(s.way.sign() * w * 0.5))
+		.set(P::Transform, Transform::translate_x(s.way.sign() * w * 0.5))
 		.set(P::Opacity, 0.0);
 	app.tabswipe.leaving = Some(s);
 }

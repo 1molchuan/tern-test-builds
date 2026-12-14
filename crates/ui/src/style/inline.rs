@@ -20,7 +20,7 @@ use stencil_math::FiniteF32;
 
 use crate::{
 	Document, NodeId,
-	css::{self, CssWide, DeclValue, Declaration, Keyword, Length, Property, TransformFn, Value},
+	css::{self, CssWide, DeclValue, Declaration, Keyword, Length, Property, Transform, Value},
 };
 
 /// A value an inline slot holds: what the slotted longhands' grammars produce.
@@ -136,7 +136,7 @@ slots! {
 pub struct InlineStyle {
 	slots:     Slots,
 	/// `transform` (`none` is the empty list).
-	transform: Option<Box<[TransformFn]>>,
+	transform: Option<Transform>,
 	/// Other longhands, `var()` text (shorthands included), `!important`
 	/// declarations and custom properties, in source order.
 	rest:      Box<[Declaration]>,
@@ -181,10 +181,7 @@ impl InlineStyle {
 	/// The typed value of slotted longhand `property` (or `transform`).
 	pub(crate) fn value(&self, property: Property) -> Option<Value> {
 		if property == Property::Transform {
-			return self
-				.transform
-				.as_ref()
-				.map(|t| Value::Transforms(t.to_vec()));
+			return self.transform.clone().map(Value::Transforms);
 		}
 		self.slots.get(property).cloned().map(SlotValue::into_value)
 	}
@@ -261,9 +258,8 @@ impl InlineStyle {
 		let value = match value {
 			Value::Transforms(list) if property == Property::Transform => {
 				let removed = self.remove_rest(|e| e.property == property && !e.important);
-				let list = Some(list.into_boxed_slice());
-				let changed = self.transform != list;
-				self.transform = list;
+				let changed = self.transform.as_ref() != Some(&list);
+				self.transform = Some(list);
 				return changed || removed;
 			},
 			value if Slots::has(property) => match SlotValue::from_value(value) {
@@ -302,7 +298,7 @@ impl InlineStyle {
 		if ordered == Property::All
 			&& let Some(transform) = self.transform.take()
 		{
-			move_to_rest(Property::Transform, Value::Transforms(transform.into_vec()));
+			move_to_rest(Property::Transform, Value::Transforms(transform));
 		}
 		if let Some(rest) = rest {
 			self.rest = rest.into_boxed_slice();

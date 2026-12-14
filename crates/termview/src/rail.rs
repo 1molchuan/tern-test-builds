@@ -17,7 +17,7 @@ use stencil_math::Vec2;
 use stencil_term::Terminal;
 use stencil_ui::{
 	Document, Event, NodeId, TimerId,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 };
 
 use crate::{Grid, GridNode, TermAction, Tick, lend};
@@ -207,7 +207,7 @@ fn seek(ui: &mut Document, grid: &mut Grid, term: &mut Terminal, y: f32) -> bool
 	let track = ui.rect(grid.track.bar).raw();
 	let y = (y - track.y).clamp(0.0, track.h.max(0.0));
 	ui.style(grid.track.grip.el)
-		.set(P::Transform, TransformFn::translate_y(y));
+		.set(P::Transform, Transform::translate_y(y));
 	let nearest = grid
 		.track
 		.tick_at

@@ -157,7 +157,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document as UiDocument, EventKind, ExitTransition, InlineStyle, Key, NodeId, Tag,
 	anim::Fill,
-	css::{Keyword, Length, Property, TransformFn, Value},
+	css::{Keyword, Length, Property, Transform, Value},
 };
 
 use crate::{
@@ -1140,10 +1140,10 @@ impl SpotFigure {
 			None => text::render(ui, self.icon, &[]),
 		}
 		if swaps && !ui.reduced_motion {
-			let from: Vec<TransformFn> = if shooting {
-				vec![TransformFn::translate_x(-4.0_f32), TransformFn::scale(0.8)]
+			let from = if shooting {
+				Transform::from([Transform::translate_x(-4.0_f32), Transform::scale(0.8)])
 			} else {
-				vec![TransformFn::scale(0.85)]
+				Transform::scale(0.85)
 			};
 			ui.animate(
 				self.icon,

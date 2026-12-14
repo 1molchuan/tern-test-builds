@@ -15,7 +15,7 @@ use stencil_git::repo::{Selection, Travel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 	ui,
 };
 
@@ -259,13 +259,12 @@ fn follow(app: &mut Tern, id: u64, progress: f32) {
 	// The chevron slides in from the edge and firms up at full progress.
 	ui.style(edge)
 		.set(P::Opacity, p)
-		.set(P::Transform, TransformFn::translate_x(sign * p.mul_add(18.0, -18.0)));
+		.set(P::Transform, Transform::translate_x(sign * p.mul_add(18.0, -18.0)));
 	ui.toggle_class(edge, "ready", p >= 1.0);
 	if let Some(node) = s.follow {
 		// Rubber-banded: the surface lags the fingers more as it goes.
 		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
-		ui.style(node)
-			.set(P::Transform, TransformFn::translate_x(x));
+		ui.style(node).set(P::Transform, Transform::translate_x(x));
 		set_swipe(app, id, Some(Swipe { moved: true, ..s }));
 	}
 }
@@ -289,7 +288,7 @@ fn commit(app: &mut Tern, id: u64) {
 	ui.remove_class(node, "gb-swiping");
 	ui.add_class(node, "gb-swipe-go");
 	ui.style(node)
-		.set(P::Transform, TransformFn::translate_x(sign * w * 0.5))
+		.set(P::Transform, Transform::translate_x(sign * w * 0.5))
 		.set(P::Opacity, 0.0);
 }
 

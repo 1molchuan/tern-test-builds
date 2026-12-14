@@ -640,6 +640,7 @@ sysinfo = { version = "0.40.0", default-features = false, features = ["system", 
 # One build: runtime enables the defaults; miniz_oxide (syntect's flate2 in
 # stencil-kit's build script) leaves them off.
 simd-adler32 = "0.3.10"
+servo_arc = "0.4.3"
 slotmap = "1.1.1"
 smallvec = { version = "1.16", features = ["union", "const_generics"] }
 # stencil-net: UDP socket buffer sizing and enum names.

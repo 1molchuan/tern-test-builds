@@ -53,7 +53,7 @@ use stencil_kit::motion::{Frame, Spring, clip_frame, timing};
 use stencil_ui::{
 	VarValue,
 	anim::{AnimId, Fill, KeyframeSpec},
-	css::{Length, TimingFunction, TransformFn, physics::SpringParams},
+	css::{Length, TimingFunction, Transform, physics::SpringParams},
 	gfx::Rect,
 };
 
@@ -766,9 +766,9 @@ impl Bar {
 				let grown = ((b.s.x - PARKED) / (1.0 - PARKED)).clamp(0.0, 1.0);
 				frames.push(
 					Frame::new()
-						.set(P::Transform, vec![
-							TransformFn::translate_x(b.x.x - x),
-							TransformFn::scale(b.s.x.clamp(0.0, 1.25) as f32),
+						.set(P::Transform, [
+							Transform::translate_x(b.x.x - x),
+							Transform::scale(b.s.x.clamp(0.0, 1.25) as f32),
 						])
 						.set(P::Opacity, clear * grown)
 						.into(),

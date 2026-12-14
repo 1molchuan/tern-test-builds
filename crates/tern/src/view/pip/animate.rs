@@ -99,7 +99,7 @@ pub(super) fn step_leans(app: &mut Tern) -> bool {
 			tilt.0 -= deg * lx;
 			tilt.1 += deg * ly;
 			if let Some(d) = app.pip.drag.as_mut() {
-				write_transform(&mut d.transform, offset, tilt, None);
+				d.transform = transform_of(offset, tilt, None);
 				let t = d.transform.clone();
 				app.ui.style(root).set(Property::Transform, t);
 			}
@@ -250,10 +250,10 @@ pub(super) fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 	let keys = frames([
 		Frame::new()
 			.set(Property::Opacity, "0")
-			.set(Property::Scale, TransformFn::scale(0.96)),
+			.set(Property::Scale, Transform::scale(0.96)),
 		Frame::new()
 			.set(Property::Opacity, "1")
-			.set(Property::Scale, TransformFn::scale(1.0)),
+			.set(Property::Scale, Transform::scale(1.0)),
 	]);
 	// Its first frame lays out the new card: the fade starts after it.
 	let anim =
@@ -440,10 +440,7 @@ pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 		let d = (to.origin() - from.origin()) * q;
 		let crop = (from.size() - Size::new(cw, ch)) * q;
 		Frame::new()
-			.set(Property::Transform, vec![
-				TransformFn::translate(d.x, d.y),
-				TransformFn::scale(scale),
-			])
+			.set(Property::Transform, [Transform::translate(d.x, d.y), Transform::scale(scale)])
 			.set(
 				Property::ClipPath,
 				inset(
@@ -498,7 +495,7 @@ pub(super) fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 		return;
 	}
 	let keys = frames([
-		Frame::new().set(Property::Transform, "none"),
+		Frame::new().set(Property::Transform, Transform::default()),
 		Frame::new().set(Property::Transform, transform_of(DVec2::ZERO, rest_tilt(p), None)),
 	]);
 	// It comes with the relayout at the card's new size.
@@ -546,10 +543,7 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
 		let k = (1.0 - x) as f32;
 		Frame::new()
-			.set(Property::Transform, vec![
-				TransformFn::translate(d.x, d.y),
-				TransformFn::scale(scale),
-			])
+			.set(Property::Transform, [Transform::translate(d.x, d.y), Transform::scale(scale)])
 			.set(
 				Property::ClipPath,
 				inset(0.0, f64::from(crop.w), f64::from(crop.h), 0.0, f64::from(radius * k / scale)),

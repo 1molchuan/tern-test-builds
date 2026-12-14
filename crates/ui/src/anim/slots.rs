@@ -19,7 +19,7 @@ use stencil_math::Vec2;
 use super::{Refresh, effect::Kind};
 use crate::{
 	ComputedStyle, Dirty, Document, NodeId,
-	css::{self, Keyword, Property, TimingFunction, TransformFn, Unit, Value},
+	css::{self, Keyword, Property, TimingFunction, Unit, Value},
 	gfx, layout, paint, style,
 };
 
@@ -245,32 +245,29 @@ impl Envelope {
 			let Value::Transforms(list) = value else {
 				return None;
 			};
-			let [primitive] = list.as_slice() else {
+			let ty = if list.as_rotate_z().is_some_and(|angle| angle.abs() < 1e6) {
+				Primitive::Turn
+			} else if list
+				.as_scale()
+				.is_some_and(|s| s.z == 1.0 && s.x.abs() <= 1.0 && s.y.abs() <= 1.0)
+			{
+				Primitive::Scale
+			} else if let Some(([Unit::Px | Unit::Percent, Unit::Px | Unit::Percent, _], p)) =
+				list.as_translation()
+				&& p.z == 0.0
+				&& p.x.abs() < 1e6
+				&& p.y.abs() < 1e6
+			{
+				let m = css::transform_matrix(list, &cx, w, h);
+				let v = Vec2::new(m.w_axis.x, m.w_axis.y);
+				if !v.is_finite() {
+					return None;
+				}
+				min = min.min(v);
+				max = max.max(v);
+				Primitive::Translate
+			} else {
 				return None;
-			};
-			let ty = match primitive {
-				TransformFn::Rotate { x: 0.0, y: 0.0, z: 1.0, angle } if angle.abs() < 1e6 => {
-					Primitive::Turn
-				},
-				TransformFn::Scale(x, y, 1.0) if x.abs() <= 1.0 && y.abs() <= 1.0 => Primitive::Scale,
-				TransformFn::Translate(x, y, z)
-					if z.is_zero()
-						&& [x, y].iter().all(|l| {
-							l.split().is_some_and(|(u, v)| {
-								matches!(u, Unit::Px | Unit::Percent) && v.abs() < 1e6
-							})
-						}) =>
-				{
-					let m = css::function_matrix(primitive, &cx, w, h);
-					let v = Vec2::new(m.w_axis.x, m.w_axis.y);
-					if !v.is_finite() {
-						return None;
-					}
-					min = min.min(v);
-					max = max.max(v);
-					Primitive::Translate
-				},
-				_ => return None,
 			};
 			if kind.replace(ty).is_some_and(|old| old != ty) {
 				return None;

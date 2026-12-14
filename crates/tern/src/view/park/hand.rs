@@ -56,7 +56,7 @@ use stencil_math::{Size, Vec2};
 use stencil_term::surface::EpochId;
 use stencil_ui::{
 	Document, Event, Key, NodeId, PointerButton, TimerId,
-	css::{Length, Property as P, TransformFn},
+	css::{Length, Property as P, Transform},
 	gfx, ui,
 };
 
@@ -169,12 +169,12 @@ impl Flight {
 	const RISING: Self = Self { by: Vec2::new(0.0, RISE), turn: 0.0, scale: 0.6 };
 
 	/// The transform `p` of the way from the pile (0) to its place (1).
-	fn at(self, p: f32) -> Vec<TransformFn> {
+	fn at(self, p: f32) -> [Transform; 3] {
 		let k = 1.0 - p;
-		vec![
-			TransformFn::translate(self.by.x * k, self.by.y * k),
-			TransformFn::rotate(self.turn * k),
-			TransformFn::scale(self.scale * k + p),
+		[
+			Transform::translate(self.by.x * k, self.by.y * k),
+			Transform::rotate(self.turn * k),
+			Transform::scale(self.scale * k + p),
 		]
 	}
 }
@@ -1354,14 +1354,14 @@ mod tests {
 	fn a_flight_ends_in_the_cards_place_at_its_own_size() {
 		let flight = Flight { by: Vec2::new(120.0, 300.0), turn: -13.0, scale: 0.3 };
 		assert_eq!(flight.at(0.0), [
-			TransformFn::translate(120.0, 300.0),
-			TransformFn::rotate(-13.0),
-			TransformFn::scale(0.3)
+			Transform::translate(120.0, 300.0),
+			Transform::rotate(-13.0),
+			Transform::scale(0.3)
 		]);
 		assert_eq!(flight.at(1.0), [
-			TransformFn::translate(0.0, 0.0),
-			TransformFn::rotate(0.0),
-			TransformFn::scale(1.0)
+			Transform::translate(0.0, 0.0),
+			Transform::rotate(0.0),
+			Transform::scale(1.0)
 		]);
 	}
 

@@ -8,7 +8,7 @@ use stencil_math::{DRect, DSize};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, NodeId, Tag,
-	css::{Property as P, TransformFn},
+	css::{Property as P, Transform},
 };
 
 use super::paint::ease_out_back;
@@ -159,7 +159,7 @@ impl Chrome {
 				};
 				doc.style(*dot)
 					.set(P::Opacity, opacity as f32)
-					.set(P::Transform, TransformFn::translate_y(bob as f32));
+					.set(P::Transform, Transform::translate_y(bob as f32));
 			}
 			for (segment, provider) in self.providers.iter_mut().zip(AgentProvider::ALL) {
 				update_segment(doc, segment, s.provider_counts.get(provider));
@@ -254,7 +254,7 @@ impl Chrome {
 				.set(P::Left, x as f32)
 				.set(P::Top, y as f32)
 				.set(P::Opacity, alpha as f32)
-				.set(P::Transform, TransformFn::scale(pop_in as f32));
+				.set(P::Transform, Transform::scale(pop_in as f32));
 		}
 	}
 }
