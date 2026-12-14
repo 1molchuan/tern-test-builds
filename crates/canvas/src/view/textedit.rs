@@ -17,8 +17,8 @@ use stencil_ui::{Document, EventKind, Key, NodeId};
 
 use super::{Inner, Measurer, inner_of, settle};
 use crate::{
-	editor::{Editing, Side},
-	model::{Align, Color, Look, VAlign},
+	editor::{Editing, Measure, Side},
+	model::{Align, Color, Look, TextStyle, VAlign},
 	text,
 	theme::Theme,
 };
@@ -173,13 +173,19 @@ fn place(doc: &mut Document, inner: &Inner) {
 /// `value` laid out as the canvas draws the edited text: a shape label
 /// fitted to its box (possibly at a smaller size), else at the style size.
 fn laid_out(fonts: &mut FontSystem, editing: &Editing, value: &str) -> text::TextLayout {
-	if editing.fit {
+	let mut laid = if editing.fit {
 		let [c0, c1, _, c3] = editing.corners;
 		let (w, h) = ((c1 - c0).length(), (c3 - c0).length());
 		text::fit(fonts, value, &editing.style, editing.look, w, h)
 	} else {
 		text::layout(fonts, value, &editing.style, editing.look, editing.width)
+	};
+	// The textarea needs the empty line the caret is on after a trailing
+	// newline; the renderer's layout stops at the last ink.
+	if value.ends_with('\n') {
+		laid.height += laid.line_height;
 	}
+	laid
 }
 
 /// The textarea's inline style: the text box's top-left at `origin` (view
@@ -304,6 +310,24 @@ mod tests {
 
 	fn rect(x: f64, y: f64, w: f64, h: f64) -> [DVec2; 4] {
 		stencil_math::DRect::new(x, y, w, h).corners()
+	}
+
+	#[test]
+	fn a_trailing_newline_gives_the_caret_an_empty_line() {
+		let mut fonts = FontSystem::new();
+		let style = TextStyle { valign: VAlign::Top, ..TextStyle::default() };
+		let e = editing(rect(0.0, 0.0, 100.0, 22.0), None, style);
+		let one = laid_out(&mut fonts, &e, "asdsadda");
+		let two = laid_out(&mut fonts, &e, "asdsadda\n");
+		assert!((two.height - one.height - one.line_height).abs() < 1e-6);
+		let css = style_of(&e, DVec2::ZERO, 1.0, 1.0, DVec2::new(two.width, two.height));
+		assert!(css.contains(&format!("height:{}px", two.height.ceil())), "{css}");
+		// Idle layout stays one line: only the editor grows.
+		let idle = text::layout(&mut fonts, "asdsadda\n", &style, Look::Clean, None);
+		assert_eq!(idle.lines.len(), 1);
+		assert!((idle.height - one.height).abs() < 1e-6);
+		let measured = EditMeasure(&mut fonts).measure("asdsadda\n", &style, Look::Clean, None);
+		assert!((measured.y - two.height).abs() < 1e-6);
 	}
 
 	#[test]

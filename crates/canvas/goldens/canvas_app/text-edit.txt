@@ -12,3 +12,16 @@ shot text-edit-grown
 key Escape
 wait 300
 shot text-edit-done
+run tool_text
+click 200 200
+type "asdsadda"
+wait 200
+key Enter
+wait 200
+shot text-edit-enter
+type "s"
+wait 200
+shot text-edit-enter-typed
+key Escape
+wait 200
+shot text-edit-enter-done
