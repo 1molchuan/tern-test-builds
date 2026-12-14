@@ -3047,9 +3047,10 @@ mod tests {
 	fn frame(app: &mut Harness, now: f64) -> bool {
 		app.doc.set_time(now);
 		app.doc.run_callbacks();
-		let busy = app.file.tick(&mut app.doc, now, true);
+		let mut busy = app.file.tick(&mut app.doc, now, true);
 		app.doc.begin_layout_batch();
-		app.doc.update(now);
+		// A smooth scroll still moving keeps the page readout changing.
+		busy |= app.doc.update(now);
 		app.doc.finish_layout(|doc| {
 			app.file
 				.with(doc, |doc, view, data| view.fit(doc, data.as_deref()));
