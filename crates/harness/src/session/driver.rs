@@ -78,6 +78,7 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 			.apply(&mut session.app, &mut session.media.applied);
 		if was.focused != emulation.focused {
 			let focused = emulation.focused.unwrap_or(session.media.system.focused);
+			Pane::window_focus(&mut session.app, focused);
 			Pane::input(&mut session.app, InputEvent::WindowFocus(focused));
 		}
 		session.pacing.wants = true;

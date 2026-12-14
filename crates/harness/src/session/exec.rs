@@ -194,6 +194,7 @@ impl<A: Harness> Session<A> {
 				}
 				// An extension holds the main document's focus where it set it.
 				if self.target != 0 || self.media.emulated.focused.is_none() {
+					self.target().window_focus(*on);
 					self.platform(platform::Event::WindowFocus(*on));
 				}
 				self.frame();

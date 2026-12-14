@@ -1958,6 +1958,10 @@ impl<D: Doc> DocWindow<D> {
 			// An extension holds the document's focus where it set it.
 			#[cfg(native)]
 			Event::WindowFocus(_) if self.emulated.focused.is_some() => true,
+			Event::WindowFocus(on) => {
+				self.doc.window_focus(on);
+				self.input(host, event, time)
+			},
 			Event::Fullscreen(_) => {
 				self.sync_inset(host);
 				self.doc.host_event(host, &event)

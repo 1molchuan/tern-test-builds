@@ -430,6 +430,12 @@ pub trait Doc: 'static {
 		false
 	}
 
+	/// The window became the key window (`true`) or stopped being it, as the
+	/// host, an extension's emulation or a scenario's `window-focus` says,
+	/// before the document hears it. Every driver, unlike
+	/// [`Self::host_event`].
+	fn window_focus(&mut self, _focused: bool) {}
+
 	/// Edit ▸ Paste (the paste shortcut or Edit menu command, a host paste
 	/// command, the scenario's paste key) is about to insert the clipboard's
 	/// text into the focused field: return `true` to paste yourself instead,

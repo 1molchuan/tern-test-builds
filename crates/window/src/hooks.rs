@@ -198,6 +198,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 		self.window.sync_media();
 		if was.focused != emulation.focused {
 			let focused = emulation.focused.unwrap_or(self.window.settings.focused);
+			self.window.doc.window_focus(focused);
 			self.window.dispatch(InputEvent::WindowFocus(focused));
 		}
 		self.host.request_frame();

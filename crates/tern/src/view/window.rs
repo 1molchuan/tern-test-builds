@@ -1306,44 +1306,47 @@ impl Doc for Tern {
 		if matches!(event, Event::CloseRequested) {
 			return super::guard::window_requested(self);
 		}
-		if let Event::WindowFocus(focused) = event {
-			self.session.set_window_focused(*focused);
-			// An inactive window recedes: its glass frosts, its glows rest
-			// (`html.inactive` in the sheets).
-			let html = self.ui.root();
-			self.ui.toggle_class(html, "inactive", !*focused);
-			// Time out of the window's focus doesn't count towards reading
-			// the pane in sight; coming back starts the wait over.
-			super::inbox::sync_sight(self);
-			super::windows::focus(self, *focused);
-			// The banners' clocks run while the window is in front.
-			super::banners::rearm(self);
-			if *focused {
-				crate::filetree::refresh_status(&self.session);
-				super::git::window_focus(self, true);
-				#[cfg(target_os = "macos")]
-				super::permissions::window_focus(self);
-				self.render();
-			} else {
-				super::git::window_focus(self, false);
-				// Keys and buttons held on screens' hosts let go.
-				super::screen::window_blurred(self);
-				// ⌥'s release goes to whichever window has focus now, as does
-				// a tap's.
-				tabbar::hold_numbers(self, false);
-				self.input.taps = super::keys::Taps::default();
-				super::termlinks::modifiers(self, Modifiers::default());
-				super::file::window_blurred(self);
-				super::carly::dictate::window_blurred(self);
-				// The lock badge goes with the window's focus, as do the
-				// traffic lights' colors.
-				super::secure::sync(self);
-				super::csd::sync(self);
-				#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-				super::quick::blurred(self);
-			}
-		}
 		false
+	}
+
+	fn window_focus(&mut self, focused: bool) {
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
+		self.session.set_window_focused(focused);
+		// An inactive window recedes: its glass frosts, its glows rest
+		// (`html.inactive` in the sheets).
+		let html = self.ui.root();
+		self.ui.toggle_class(html, "inactive", !focused);
+		// Time out of the window's focus doesn't count towards reading
+		// the pane in sight; coming back starts the wait over.
+		super::inbox::sync_sight(self);
+		super::windows::focus(self, focused);
+		// The banners' clocks run while the window is in front.
+		super::banners::rearm(self);
+		if focused {
+			crate::filetree::refresh_status(&self.session);
+			super::git::window_focus(self, true);
+			#[cfg(target_os = "macos")]
+			super::permissions::window_focus(self);
+			self.render();
+		} else {
+			super::git::window_focus(self, false);
+			// Keys and buttons held on screens' hosts let go.
+			super::screen::window_blurred(self);
+			// ⌥'s release goes to whichever window has focus now, as does
+			// a tap's.
+			tabbar::hold_numbers(self, false);
+			self.input.taps = super::keys::Taps::default();
+			super::termlinks::modifiers(self, Modifiers::default());
+			super::file::window_blurred(self);
+			super::carly::dictate::window_blurred(self);
+			// The lock badge goes with the window's focus, as do the
+			// traffic lights' colors.
+			super::secure::sync(self);
+			super::csd::sync(self);
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			super::quick::blurred(self);
+		}
 	}
 
 	/// Edit › Paste while a canvas holds the keys: its own shapes, Apple

@@ -63,6 +63,8 @@ pub trait Pane {
 	fn menu_closed(&mut self);
 	/// [`Doc::paste`].
 	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool;
+	/// [`Doc::window_focus`].
+	fn window_focus(&mut self, focused: bool);
 	/// It lent to an extension's hook.
 	fn lent(&mut self) -> Lent<'_>;
 }
@@ -164,6 +166,10 @@ impl<D: Doc> Pane for D {
 
 	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool {
 		Doc::paste(self, clipboard)
+	}
+
+	fn window_focus(&mut self, focused: bool) {
+		Doc::window_focus(self, focused);
 	}
 
 	fn lent(&mut self) -> Lent<'_> {
