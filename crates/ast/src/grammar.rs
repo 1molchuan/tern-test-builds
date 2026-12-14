@@ -154,7 +154,20 @@ pub enum GrammarError {
 }
 
 #[cfg(desktop)]
-static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
+	#[cfg(target_os = "macos")]
+	{
+		// Wasmtime's native backend does not use MAP_JIT, so macOS can kill
+		// a hardened process when the grammar first runs.
+		let mut config = wasmtime::Config::new();
+		config
+			.target("pulley64")
+			.expect("valid Wasmtime interpreter target");
+		Engine::new(&config).expect("initialize the Wasmtime interpreter")
+	}
+	#[cfg(not(target_os = "macos"))]
+	Engine::default()
+});
 
 static GRAMMAR_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
 

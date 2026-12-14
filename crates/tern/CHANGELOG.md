@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - On Windows, icons and chart labels no longer appear as blocks or triangles
+- On macOS, opening or restoring a file that uses a downloaded syntax grammar no longer crashes Tern
 
 ## 0.9.55
 

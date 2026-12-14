@@ -48,6 +48,10 @@ ureq.workspace = true
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 tree-sitter = { workspace = true, features = ["wasm"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Enable the interpreter in tree-sitter's re-exported Wasmtime.
+wasmtime = { version = "36", default-features = false, features = ["pulley"] }
+
 [build-dependencies]
 stencil-cfg.workspace = true
 
