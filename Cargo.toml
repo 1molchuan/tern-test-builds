@@ -1106,29 +1106,24 @@ too_many_lines = "allow"     # Arbitrary limits don't account for necessary comp
 # incremental rebuilds fast while cutting most of the opt-level 0 overhead, and
 # skipping DWARF shrinks objects and link time. Panic messages keep file:line
 # (those come from `Location`, not DWARF); backtraces show symbols only. Use
-# `release-profiling` when you need line info in a profiler. No LTO: above
-# opt-level 0 rustc otherwise runs ThinLTO across a crate's codegen units, and
-# an incremental build reruns it over all of them for a one-line edit (20 of
-# 32 s rebuilding stencil-tern; 7.5 s in total without it). The flag, not
-# `lto = "off"`, which would reach dependencies too. Mirrored in
-# .cargo/config.toml so user-global [profile.dev] config cannot override it.
+# `release-profiling` when you need line info in a profiler. Disable LTO for
+# the whole dev graph: rustc otherwise runs crate-local ThinLTO at opt-level
+# above 0, even across unchanged codegen units in an incremental rebuild.
+# Mirrored in .cargo/config.toml so user-global config cannot override it.
 [profile.dev]
 opt-level = 1
 debug = false
-rustflags = ["-Clto=off"]
+lto = "off"
 
-# Dependencies are optimized at opt-level 3 in every profile: the edit loop
-# renders and inspects frames, and naga and the rest of the render path
-# crawl at opt-level 0. Pinning it on `package."*"` also covers build scripts,
-# proc-macros and their deps, which the built-in `build-override` would
-# otherwise compile at opt-level 0 (in release, a second copy of every crate
-# shared between build and runtime). Custom profiles inherit it from `release`.
-# They keep rustc's ThinLTO across their codegen units: built once, run hot.
+# Dependencies build at opt-level 1 in dev: avoids opt-level 0 slowdowns without
+# paying opt-level 3 LLVM time on 600+ cold crates; hot render/text/codec crates
+# below stay at opt-level 3. Pinning it on `package."*"` also covers build
+# scripts, proc-macros and their deps, which `build-override` would otherwise
+# compile at opt-level 0. Custom profiles inherit opt-level 3 from `release`.
 # Mirrored in .cargo/config.toml.
 [profile.dev.package."*"]
-opt-level = 3
+opt-level = 1
 debug = false
-rustflags = []
 
 # Broad framework bindings: defer codegen to the few items we actually call.
 [profile.dev.package.objc2-app-kit]
@@ -1142,16 +1137,41 @@ hint-mostly-unused = true
 [profile.dev.package.objc2-quartz-core]
 hint-mostly-unused = true
 
-# Mermaid diagrams (stencil-diagram) build like workspace members: at opt-level 3
-# merman-core and merman-render took 155 CPU-s, mostly LLVM on one thread while
-# the rest of a cold build held every jobserver token; opt-level 1 without
-# rustc's crate-local ThinLTO takes 98.
-[profile.dev.package.merman-core]
-opt-level = 1
-rustflags = ["-Clto=off"]
-[profile.dev.package.merman-render]
-opt-level = 1
-rustflags = ["-Clto=off"]
+# Hot render, text-shaping, and image/compression loops stay at opt-level 3.
+[profile.dev.package.naga]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.harfrust]
+opt-level = 3
+[profile.dev.package.sqzer-rav1d]
+opt-level = 3
+[profile.dev.package.jxl-render]
+opt-level = 3
+[profile.dev.package.jxl-vardct]
+opt-level = 3
+[profile.dev.package.jxl-modular]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.hayro-jpeg2000]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
 
 # stencil-macros builds as a member (opt-level 1) and as stencil-ui's and
 # stencil-window's proc-macro (build-override, opt-level 0); naming it gives
@@ -1171,7 +1191,7 @@ opt-level = 3
 # It makes the .rmeta nondeterministic, which costs cache hits only for the
 # binaries and tests above it, and those rebuild whenever it changes anyway.
 [profile.dev.package.stencil-tern]
-rustflags = ["-Clto=off", "-Zthreads=8"]
+rustflags = ["-Zthreads=8"]
 
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
 # ThinLTO still inlines across them and across crates. One unit would leave

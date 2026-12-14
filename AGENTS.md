@@ -6,7 +6,7 @@ Commands live in `justfile` (`just --list`). Repo layout and overview live in `R
 
 - **JS/TS**: Bun only — never `npm`, `pnpm`, or `yarn`. **Python**: `uv run` only — never `pip`.
 - **CDN assets**: test fixtures, reference images, and doc figures live on CDN (`tools/assets/manifest.tsv`), not in Git. Builds need none of them; tests, clippy, shots, and docs need `just assets` (their `just` recipes run it).
-- **Compile cache (`kache`)**: iterate in dev profile (`cargo check -p <crate>`, `cargo nextest run -p <crate>`). Don't use `--release` for tests, don't add `--all-features` or extra `--features` unless needed, and never set a custom `CARGO_TARGET_DIR` (all bust `kache` and trigger full workspace rebuilds; `kache explain <crate>` diagnoses misses).
+- **Build cache**: iterate in dev profile (`cargo check -p <crate>`, `cargo nextest run -p <crate>`). Don't use `--release` for tests, don't add `--all-features` or extra `--features` unless needed, and never set a custom `CARGO_TARGET_DIR` (all bypass the warm `target/` directory and trigger full workspace rebuilds).
 - **Build locks**: `Blocking waiting for file lock on build directory` (or silent waiting) means queued, not stuck — wait. Only cancel builds you started through the tool that started them, never by pattern (`pkill -f nextest`, `pkill -f "cargo build"`): pattern kills hit other sessions and orphan `cargo test --no-run` holding the lock.
 - **Framework boundary**: framework crates must not depend on app crates or mention app names (`just boundary`).
 
