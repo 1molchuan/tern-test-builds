@@ -65,6 +65,7 @@ versions (`src/changelog.rs`).
 - A long command that fails, or a shell that exits with an error, shows a banner that stays until you click it (to go there) or dismiss it, instead of a needs-you card
 - Tabs that run past the edge of a crowded tab bar fade out more smoothly, without a visible seam where the fade ends
 - Tiles: pane cards reach the window's edges and start right under the tab bar
+- `rg`, `grep`, `ag`, `ack` and `git grep` results look like omp's grep results: each file's path and match count over its numbered lines, matches marked by their line numbers alone, without folds, frames or highlights
 
 #### omp & agent chats
 

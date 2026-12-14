@@ -1570,12 +1570,9 @@ fn grid(names: &[&str]) -> Node {
 		.iter()
 		.take(MAX_ROWS)
 		.map(|n| {
-			build::row(vec![
-				json!({"k": "icon", "p": {"name": "box"}}),
-				build::text(vec![span(*n, "")]),
-			])
-			.prop("gap", "xs")
-			.prop("align", "center")
+			build::row(vec![build::icon("box"), build::text(vec![span(*n, "")])])
+				.prop("gap", "xs")
+				.prop("align", "center")
 		})
 		.collect();
 	capped(build::row(chips).prop("wrap", true).prop("gap", "md"), names.len())

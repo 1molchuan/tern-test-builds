@@ -162,6 +162,39 @@
 		color: var(--t3);
 	}
 
+	/* grep results (search.rs) as omp's grep tool draws them (omp-tools.css): each file a 22px
+	   row in the UI face, its directory quiet and its name strong, over its lines, flush and
+	   frameless; a match is its number in the mark color, no bar */
+	.sf-block[data-role='lens.search.grep'] [data-role='lens.search.file'] > .sf-row {
+		min-height: 22px;
+		gap: 8px;
+		font: 13px/16px var(--sans);
+		letter-spacing: -0.003em;
+		-stencil-font-thicken: none;
+		.sf-t-path {
+			color: var(--t1);
+			font-weight: 550;
+		}
+		.sf-t-path .dir {
+			color: var(--t3);
+			font-weight: 400;
+		}
+	}
+	.sf-block[data-role='lens.search.grep'] .sf-code {
+		background: none;
+		box-shadow: none;
+		border-radius: 0;
+	}
+	.sf-block[data-role='lens.search.grep'] .sf-code-body {
+		padding: 0;
+	}
+	.sf-block[data-role='lens.search.grep'] :is(.sf-lt, .sf-code.numbers .sf-gut) {
+		padding-left: 0;
+	}
+	.sf-block[data-role='lens.search.grep'] .sf-ln.mk {
+		box-shadow: none;
+	}
+
 	/* a lens's toned cards (a compiler's diagnostics): no colored ring. A
 	   neutral hairline and contact shadow, a 6% tint of the tone; the tone
 	   itself is carried by the head's leading icon and word. One tone carrier

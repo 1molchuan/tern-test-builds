@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use serde_json::json;
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
@@ -581,7 +580,7 @@ fn head_row(head: &Head) -> Option<Node> {
 		spans.push(build::span(" → ", "muted"));
 		spans.push(build::span(u.as_str(), "muted"));
 	}
-	let mut c = vec![json!({"k": "icon", "p": {"name": "branch"}}), build::text(spans)];
+	let mut c = vec![build::icon("branch"), build::text(spans)];
 	if head.detached {
 		c.push(build::badge(stencil_i18n::tr!("git_tree.detached"), "warning"));
 	}

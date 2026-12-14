@@ -159,6 +159,25 @@ pub fn rule(label: Vec<Span>) -> Node {
 	node("rule", props([("label", label)]), Vec::new())
 }
 
+/// A named-icon node.
+pub fn icon(name: &str) -> Node {
+	node("icon", props([("name", name.into())]), Vec::new())
+}
+
+/// A file's row as omp's tool output draws one (acpchat's `file_row`).
+///
+/// A `file` icon (the link's own file icon replaces it once the host finds
+/// the file), [`path`] `p` on one line, cut in the middle when it runs long,
+/// then `chip`.
+pub fn file_row(p: &str, cwd: Option<&Path>, chip: Node) -> Node {
+	let path = text(vec![path(p, cwd)])
+		.prop("lines", 1)
+		.prop("truncate", "middle")
+		.prop("shrink", 1)
+		.prop("title", p);
+	row(vec![icon("file"), path, chip]).prop("align", "center")
+}
+
 /// A pill chip of `t` in `tone`.
 pub fn badge(t: impl Into<String>, tone: &str) -> Node {
 	node("badge", props([("text", Value::String(t.into())), ("tone", tone.into())]), Vec::new())

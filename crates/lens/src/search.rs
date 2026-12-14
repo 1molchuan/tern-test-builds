@@ -1,11 +1,9 @@
 //! `search.grep`: `rg`, `grep`, `ag`, `ack` and `git grep` results grouped by
-//! file, each file a section of line-numbered code runs with the match lines
-//! marked; `-l` becomes a list of paths and `-c` a count table.
+//! file as omp's grep tool draws them: each file a row (path and match count)
+//! over its line-numbered lines, matches marked; `-l` becomes a list of paths
+//! and `-c` a count table.
 
-use std::{
-	ops::Range,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use regex::{Regex, RegexBuilder};
 use serde_json::json;
@@ -410,9 +408,9 @@ fn is_file(path: &str, cwd: Option<&Path>) -> bool {
 struct Run {
 	start: Option<u32>,
 	text:  Vec<String>,
-	/// Match lines (absolute numbers, or 1-based indexes when the output has no
-	/// line numbers) and the byte ranges of their matches.
-	marks: Vec<(u32, Vec<Range<usize>>)>,
+	/// Match lines: absolute numbers, or 1-based indexes when the output has no
+	/// line numbers.
+	marks: Vec<u32>,
 }
 
 /// A file's hits.
@@ -424,8 +422,8 @@ struct File {
 }
 
 impl File {
-	/// Appends `hit` (with its match `ranges` in `hit.text`) to this file.
-	fn push(&mut self, broken: &mut bool, hit: &Hit<'_>, ranges: Vec<Range<usize>>) {
+	/// Appends `hit` (holding `matches` matches) to this file.
+	fn push(&mut self, broken: &mut bool, hit: &Hit<'_>, matches: usize) {
 		let next = self
 			.runs
 			.last()
@@ -444,8 +442,8 @@ impl File {
 				Some(start) => start + run.text.len() as u32 - 1,
 				None => run.text.len() as u32,
 			};
-			self.matches += ranges.len().max(1);
-			run.marks.push((line, ranges));
+			self.matches += matches.max(1);
+			run.marks.push(line);
 		}
 	}
 }
@@ -455,8 +453,8 @@ impl File {
 trait ResultsSink {
 	/// Marks the current run broken (on `--` or a new file header).
 	fn break_run(&mut self);
-	/// Appends `hit` (with its match `ranges` in `hit.text`) to `path`.
-	fn push(&mut self, path: &str, hit: &Hit<'_>, ranges: Vec<Range<usize>>);
+	/// Appends `hit` (holding `matches` matches) to `path`.
+	fn push(&mut self, path: &str, hit: &Hit<'_>, matches: usize);
 }
 
 /// Files and their runs, in output order.
@@ -472,7 +470,7 @@ impl ResultsSink for Results {
 		self.broken = true;
 	}
 
-	fn push(&mut self, path: &str, hit: &Hit<'_>, ranges: Vec<Range<usize>>) {
+	fn push(&mut self, path: &str, hit: &Hit<'_>, matches: usize) {
 		let file = match self.files.last_mut() {
 			Some(file) if file.path == path => file,
 			_ => {
@@ -482,7 +480,7 @@ impl ResultsSink for Results {
 					.push_mut(File { path: path.to_owned(), runs: Vec::new(), matches: 0 })
 			},
 		};
-		file.push(&mut self.broken, hit, ranges);
+		file.push(&mut self.broken, hit, matches);
 	}
 }
 
@@ -507,7 +505,7 @@ impl ResultsSink for ResultsOverlay<'_> {
 		self.broken = true;
 	}
 
-	fn push(&mut self, path: &str, hit: &Hit<'_>, ranges: Vec<Range<usize>>) {
+	fn push(&mut self, path: &str, hit: &Hit<'_>, matches: usize) {
 		let file = if self.extra.last().is_some_and(|f| f.path == path) {
 			self.extra.last_mut().expect("checked non-empty")
 		} else if self.extra.is_empty() && self.updated.as_ref().is_some_and(|f| f.path == path) {
@@ -524,7 +522,7 @@ impl ResultsSink for ResultsOverlay<'_> {
 				.extra
 				.push_mut(File { path: path.to_owned(), runs: Vec::new(), matches: 0 })
 		};
-		file.push(&mut self.broken, hit, ranges);
+		file.push(&mut self.broken, hit, matches);
 	}
 }
 
@@ -548,32 +546,28 @@ const fn magenta(color: Color) -> bool {
 	matches!(color, Color::Indexed(5 | 13))
 }
 
-/// Match ranges of `hit` in `line`, relative to `hit.text`: the tool's red
-/// highlights (adjacent ones merged), or, when it printed none, the matches of
-/// the searched pattern.
-fn match_ranges(mode: &Mode, line: &OutputLine, hit: &Hit<'_>) -> Vec<Range<usize>> {
-	let mut out: Vec<Range<usize>> = Vec::new();
+/// How many matches `hit` in `line` holds: the tool's red highlights
+/// (adjacent ones merged), or, when it printed none, the matches of the
+/// searched pattern.
+fn match_count(mode: &Mode, line: &OutputLine, hit: &Hit<'_>) -> usize {
+	let mut count = 0;
+	let mut end = None;
 	for (range, pen) in &line.styles {
 		if range.start < hit.at || !red(pen.fg) {
 			continue;
 		}
-		let r = range.start - hit.at..range.end - hit.at;
-		match out.last_mut() {
-			Some(last) if last.end == r.start => last.end = r.end,
-			_ => out.push(r),
+		if end != Some(range.start) {
+			count += 1;
 		}
+		end = Some(range.end);
 	}
-	if out.is_empty()
+	if count == 0
 		&& hit.matched
 		&& let Some(re) = &mode.pattern
 	{
-		out = re
-			.find_iter(hit.text)
-			.filter(|m| !m.is_empty())
-			.map(|m| m.range())
-			.collect();
+		count = re.find_iter(hit.text).filter(|m| !m.is_empty()).count();
 	}
-	out
+	count
 }
 
 /// The path at the start of `line` painted magenta, when the tool colored it.
@@ -821,21 +815,21 @@ fn feed_match(
 			},
 		};
 		let hit = body(mode, text, 0, None);
-		sink.push(&path, &hit, match_ranges(mode, line, &hit));
+		sink.push(&path, &hit, match_count(mode, line, &hit));
 		*current = Some(path);
 	} else if mode.prefixed {
 		let Some(hit) = prefixed(mode, line, current.as_deref()) else {
 			return;
 		};
 		let path = hit.path.unwrap_or_default();
-		sink.push(path, &hit, match_ranges(mode, line, &hit));
+		sink.push(path, &hit, match_count(mode, line, &hit));
 		*current = Some(path.to_owned());
 	} else {
 		if text.is_empty() {
 			return;
 		}
 		let hit = body(mode, text, 0, None);
-		sink.push(mode.single.as_deref().unwrap_or_default(), &hit, match_ranges(mode, line, &hit));
+		sink.push(mode.single.as_deref().unwrap_or_default(), &hit, match_count(mode, line, &hit));
 	}
 }
 
@@ -935,7 +929,7 @@ fn render_matches<'a>(
 			hidden += shown;
 			continue;
 		}
-		c.push(section(file, cwd, &mut budget, &mut hidden));
+		c.push(group(file, cwd, &mut budget, &mut hidden));
 	}
 	if hidden > 0 {
 		c.push(build::overflow(hidden));
@@ -943,46 +937,48 @@ fn render_matches<'a>(
 	Some(build::col(c))
 }
 
-/// One file's section: path and match count in the head, code runs separated by
-/// `⋯` rules.
-fn section(file: &File, cwd: Option<&Path>, budget: &mut usize, hidden: &mut usize) -> Node {
-	let lang = build::lang_of(&file.path);
-	let lang = Some(lang.as_str());
-	let mut body = Vec::new();
+/// One file's matches as omp's grep tool draws them (acpchat's
+/// `search_file`, role `lens.search.file`): its [`build::file_row`] with the
+/// match count over one code block of its runs, match lines marked. Numbered
+/// runs keep their numbers (`nums` where they jump: the surface draws a `…`
+/// row there unless both sides are matches); unnumbered ones count on.
+fn group(file: &File, cwd: Option<&Path>, budget: &mut usize, hidden: &mut usize) -> Node {
+	let numbered = file.runs.iter().all(|r| r.start.is_some());
+	let mut lines: Vec<&str> = Vec::new();
+	let mut nums: Vec<u32> = Vec::new();
+	let mut marks = Vec::new();
 	for run in &file.runs {
-		if *budget == 0 {
-			*hidden += run.text.len();
-			continue;
-		}
-		if !body.is_empty() {
-			body.push(build::rule(vec![build::span("⋯", "muted")]));
-		}
 		let take = run.text.len().min(*budget);
 		*hidden += run.text.len() - take;
 		*budget -= take;
 		let base = run.start.unwrap_or(1);
-		let marks: Vec<_> = run
-			.marks
-			.iter()
-			.filter(|(m, _)| ((m - base) as usize) < take)
-			.map(|(m, ranges)| {
-				let ranges: Vec<[usize; 2]> = ranges.iter().map(|r| [r.start, r.end]).collect();
-				json!({"line": m, "tone": "accent", "ranges": ranges})
-			})
-			.collect();
-		body.push(
-			build::code(run.text[..take].join("\n"), lang, Some(base))
-				.prop("numbers", run.start.is_some())
-				.prop("marks", marks),
+		let at = lines.len() as u32;
+		marks.extend(
+			run.marks
+				.iter()
+				.filter(|&&m| ((m - base) as usize) < take)
+				.map(|&m| {
+					let line = if numbered { m } else { at + m - base + 1 };
+					json!({"line": line, "tone": "accent"})
+				}),
 		);
+		if numbered {
+			nums.extend(base..base + take as u32);
+		}
+		lines.extend(run.text[..take].iter().map(String::as_str));
 	}
-	let count = stencil_i18n::tr!("search.matches_2", count = file.matches);
-	build::section(
-		vec![build::path(file.path.as_str(), cwd), build::span(format!("  {count}"), "muted")],
-		body,
-	)
-	.prop("collapsible", true)
-	.key(file.path.clone())
+	let lang = build::lang_of(&file.path);
+	let mut code =
+		build::code(lines.join("\n"), Some(&lang), nums.first().copied()).prop("marks", marks);
+	if nums.array_windows().any(|&[a, b]| b != a + 1) {
+		code = code.prop("nums", nums);
+	}
+	let chip = build::badge(file.matches.to_string(), "neutral")
+		.prop("title", stencil_i18n::tr!("search.matches_2", count = file.matches));
+	build::col(vec![build::file_row(&file.path, cwd, chip), code])
+		.prop("gap", "xs")
+		.role("lens.search.file")
+		.key(file.path.clone())
 }
 
 #[cfg(test)]
@@ -1008,14 +1004,29 @@ mod tests {
 		view(lens, ansi, status).expect("a view")
 	}
 
-	/// Concatenated span texts of a section's head.
-	fn head(section: &Value) -> String {
-		section["p"]["head"]
+	/// Every file's group.
+	fn groups(node: &Value) -> Vec<&Value> {
+		find(node, "col")
+			.into_iter()
+			.filter(|c| c["p"]["role"] == "lens.search.file")
+			.collect()
+	}
+
+	/// A group's row: its path and its match count chip.
+	fn head(group: &Value) -> (String, String) {
+		let path = find(group, "text")[0]["p"]["spans"]
 			.as_array()
 			.unwrap()
 			.iter()
 			.map(|s| s["t"].as_str().unwrap())
-			.collect()
+			.collect();
+		(
+			path,
+			find(group, "badge")[0]["p"]["text"]
+				.as_str()
+				.unwrap()
+				.to_owned(),
+		)
 	}
 
 	fn summary(node: &Value) -> String {
@@ -1025,19 +1036,27 @@ mod tests {
 			.to_owned()
 	}
 
-	/// `(start, text, marked lines)` of every code node.
-	fn codes(node: &Value) -> Vec<(u64, String, Vec<u64>)> {
+	/// `(line numbers, text, marked lines)` of every code node; an
+	/// unnumbered one's lines count from 1.
+	fn codes(node: &Value) -> Vec<(Vec<u64>, String, Vec<u64>)> {
 		find(node, "code")
 			.into_iter()
 			.map(|c| {
 				let p = &c["p"];
+				let text = p["text"].as_str().unwrap().to_owned();
+				let nums = if let Some(nums) = p["nums"].as_array() {
+					nums.iter().map(|n| n.as_u64().unwrap()).collect()
+				} else {
+					let start = p["start"].as_u64().unwrap_or(1);
+					(start..).take(text.split('\n').count()).collect()
+				};
 				let marks = p["marks"]
 					.as_array()
 					.unwrap()
 					.iter()
 					.map(|m| m["line"].as_u64().unwrap())
 					.collect();
-				(p["start"].as_u64().unwrap_or(1), p["text"].as_str().unwrap().to_owned(), marks)
+				(nums, text, marks)
 			})
 			.collect()
 	}
@@ -1049,23 +1068,22 @@ mod tests {
 			include_str!("../tests/fixtures/search/rg_heading.txt"),
 			0,
 		);
-		let sections = find(&v, "section");
-		assert_eq!(sections.len(), 2);
-		assert_eq!(head(sections[0]), "crates/term/src/cell.rs  2 matches");
+		let files = groups(&v);
+		assert_eq!(files.len(), 2);
+		assert_eq!(head(files[0]), ("crates/term/src/cell.rs".into(), "2".into()));
 		// Line 41 highlights `pub use` and the `pub` of `pty`.
-		assert_eq!(head(sections[1]), "crates/term/src/lib.rs  2 matches");
+		assert_eq!(head(files[1]), ("crates/term/src/lib.rs".into(), "2".into()));
 		assert_eq!(summary(&v), "4 matches in 2 files");
+		// A file's runs are one block, numbered across the jump between them.
 		let c = codes(&v);
-		assert_eq!(c.len(), 3);
-		assert_eq!(c[0].0, 111);
-		assert_eq!(c[0].2, vec![112]);
+		assert_eq!(c.len(), 2);
+		assert_eq!(c[0].0, vec![111, 112, 113, 136, 137, 138]);
+		assert_eq!(c[0].2, vec![112, 137]);
 		assert!(c[0].1.starts_with("#[derive"));
-		assert_eq!((c[1].0, c[1].2.clone()), (136, vec![137]));
 		// Context line 138 is empty: `split`, not `lines`, which drops a trailing
 		// empty line.
-		assert_eq!(c[1].1.split('\n').count(), 3);
-		assert_eq!((c[2].0, c[2].2.clone()), (40, vec![41]));
-		assert_eq!(find(&v, "rule").len(), 1);
+		assert_eq!(c[0].1.split('\n').count(), 6);
+		assert_eq!((c[1].0.clone(), c[1].2.clone()), (vec![40, 41, 42], vec![41]));
 	}
 
 	#[test]
@@ -1075,13 +1093,13 @@ mod tests {
 			include_str!("../tests/fixtures/search/rg_no_heading.txt"),
 			0,
 		);
-		let sections = find(&v, "section");
-		assert_eq!(sections.len(), 2);
-		assert_eq!(head(sections[1]), "crates/term/src/cell-x.rs  1 match");
+		let files = groups(&v);
+		assert_eq!(files.len(), 2);
+		assert_eq!(head(files[1]), ("crates/term/src/cell-x.rs".into(), "1".into()));
 		let c = codes(&v);
-		assert_eq!(c.iter().map(|c| c.0).collect::<Vec<_>>(), vec![11, 82, 9]);
-		assert_eq!(c[2].1, "// context\npub enum ColorSpace {");
-		assert_eq!(c[2].2, vec![10]);
+		assert_eq!(c.iter().map(|c| c.0.clone()).collect::<Vec<_>>(), [vec![11, 82], vec![9, 10]]);
+		assert_eq!(c[1].1, "// context\npub enum ColorSpace {");
+		assert_eq!(c[1].2, vec![10]);
 	}
 
 	#[test]
@@ -1093,7 +1111,7 @@ mod tests {
 		);
 		assert_eq!(summary(&v), "3 matches in 2 files");
 		let c = codes(&v);
-		assert_eq!((c[0].0, c[0].2.clone()), (3, vec![3, 4]));
+		assert_eq!((c[0].0.clone(), c[0].2.clone()), (vec![3, 4], vec![3, 4]));
 		assert_eq!(c[0].1, "use crate::SurfaceEnv;\npub struct Surface {");
 	}
 
@@ -1106,50 +1124,35 @@ mod tests {
 		);
 		assert_eq!(summary(&v), "3 matches in 2 files");
 		let c = codes(&v);
-		assert_eq!(c.len(), 3);
-		assert_eq!((c[0].0, c[0].2.clone()), (1, vec![2]));
-		assert_eq!(c[0].1.lines().count(), 3);
-		assert_eq!((c[1].0, c[1].2.clone()), (9, vec![9]));
+		assert_eq!(c.len(), 2);
+		assert_eq!((c[0].0.clone(), c[0].2.clone()), (vec![1, 2, 3, 9], vec![2, 9]));
+		assert_eq!((c[1].0.clone(), c[1].2.clone()), (vec![4], vec![4]));
 	}
 
 	#[test]
-	fn uncolored_output_marks_pattern_matches() {
-		let ranges = |v: &Node| -> Vec<Value> {
-			find(v, "code")[0]["p"]["marks"]
-				.as_array()
-				.unwrap()
-				.iter()
-				.map(|m| m["ranges"].clone())
-				.collect()
+	fn unnumbered_runs_count_on_in_one_block() {
+		let v = run(
+			"grep -r -A1 'let' src",
+			"src/a.rs:let x = 1;\nsrc/a.rs-}\n--\nsrc/a.rs:let y = x;\n",
+			0,
+		);
+		let c = codes(&v);
+		assert_eq!(c.len(), 1);
+		assert!(find(&v, "code")[0]["p"].get("numbers").is_none());
+		assert_eq!(c[0].1, "let x = 1;\n}\nlet y = x;");
+		assert_eq!(c[0].2, vec![1, 3]);
+	}
+
+	#[test]
+	fn uncolored_output_counts_pattern_matches() {
+		let count = |line: &str| {
+			let v = run(line, "src/a.rs:1:let x = 1; let x = 2;\n", 0);
+			head(groups(&v)[0]).1
 		};
-		let v = run(
-			"grep -rn -C1 'let x' src",
-			include_str!("../tests/fixtures/search/grep_plain_context.txt"),
-			0,
-		);
-		let text = find(&v, "code")[0]["p"]["text"]
-			.as_str()
-			.unwrap()
-			.lines()
-			.nth(1)
-			.unwrap()
-			.to_owned();
-		let r = &ranges(&v)[0][0];
-		let (s, e) = (r[0].as_u64().unwrap() as usize, r[1].as_u64().unwrap() as usize);
-		assert_eq!(&text[s..e], "let x");
-		// Case, fixed strings and an uncompilable pattern.
-		let v = run(
-			"grep -rniF -C1 'LET X' src",
-			include_str!("../tests/fixtures/search/grep_plain_context.txt"),
-			0,
-		);
-		assert_eq!(ranges(&v)[0][0], serde_json::json!([s, e]));
-		let v = run(
-			"grep -rn -C1 '(let x' src",
-			include_str!("../tests/fixtures/search/grep_plain_context.txt"),
-			0,
-		);
-		assert_eq!(ranges(&v)[0], serde_json::json!([]));
+		assert_eq!(count("grep -rn 'let x' src"), "2");
+		// Case, fixed strings and an uncompilable pattern (one match per line).
+		assert_eq!(count("grep -rniF 'LET X' src"), "2");
+		assert_eq!(count("grep -rn '(let x' src"), "1");
 	}
 
 	#[test]
@@ -1159,16 +1162,17 @@ mod tests {
 			include_str!("../tests/fixtures/search/grep_single.txt"),
 			0,
 		);
-		assert_eq!(head(find(&v, "section")[0]), "src/main.rs  2 matches");
-		assert_eq!(codes(&v)[0].0, 12);
+		assert_eq!(head(groups(&v)[0]), ("src/main.rs".into(), "2".into()));
+		assert_eq!(codes(&v)[0].0, vec![12, 13]);
 	}
 
 	#[test]
 	fn vimgrep_drops_columns() {
 		let v = run("rg --vimgrep foo", include_str!("../tests/fixtures/search/vimgrep.txt"), 0);
 		let c = codes(&v);
-		assert_eq!(c.len(), 2);
-		assert_eq!(c[0].1, "let foo = 1;");
+		assert_eq!(c.len(), 1);
+		assert_eq!(c[0].0, vec![3, 5]);
+		assert_eq!(c[0].1, "let foo = 1;\nfoo();");
 	}
 
 	#[test]
@@ -1179,7 +1183,7 @@ mod tests {
 			0,
 		);
 		let c = codes(&v);
-		assert_eq!(c[0].0, 67);
+		assert_eq!(c[0].0, vec![67]);
 		assert!(c[0].1.trim_start().starts_with("Screen, SelectionMode,"));
 	}
 

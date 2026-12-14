@@ -788,11 +788,6 @@ fn path_label(full: &str, label: &str, kind: Kind, cwd: Option<&Path>) -> Span {
 	s
 }
 
-/// A named-icon node.
-fn icon(name: &str) -> Node {
-	json!({"k": "icon", "p": {"name": name}})
-}
-
 /// A chip mounts a row, icon and label even offscreen; larger listings use
 /// the table's viewport-sized row pool instead.
 const MAX_CHIPS: usize = 200;
@@ -1110,7 +1105,7 @@ fn chips(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>) -> Node {
 		.iter()
 		.map(|e| {
 			let label = path_label(&join(dir, &e.name), &e.name, e.kind, cwd);
-			build::row(vec![icon(e.kind.icon()), build::text(vec![label])])
+			build::row(vec![build::icon(e.kind.icon()), build::text(vec![label])])
 				.prop("gap", "xs")
 				.prop("align", "center")
 		})
