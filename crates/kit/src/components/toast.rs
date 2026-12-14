@@ -138,6 +138,19 @@ pub fn toast_level(doc: &mut Document, level: ToastLevel, text: &str, sub: &str)
 	let _ = ToastSpec { level, text, sub, ..ToastSpec::default() }.show(doc);
 }
 
+/// A button of a toast ([`ToastSpec::actions`]).
+pub struct ToastAction<'a> {
+	/// What the button says.
+	pub label:    &'a str,
+	/// Its shortcut after the label (`⌘Z`); none when empty.
+	pub keys:     &'a str,
+	/// The toast's main action (`.primary`): solid accent under white ink,
+	/// where the others are tinted.
+	pub primary:  bool,
+	/// Runs once the click has taken the toast away.
+	pub on_click: Box<dyn Fn(&mut Document)>,
+}
+
 /// Shows a toast with one action button (e.g. **Undo ⌘Z**) that stays 6 s.
 ///
 /// It is [`toast_level`]'s toast plus `<button class="toast-act">label<kbd>keys
@@ -172,22 +185,38 @@ impl ToastSpec<'_> {
 		keys: &str,
 		on_click: impl Fn(&mut Document) + 'static,
 	) -> Option<NodeId> {
+		let on_click = Box::new(on_click);
+		self.actions(doc, [ToastAction { label, keys, primary: false, on_click }])
+	}
+
+	/// Show a notice with buttons in the given order (a primary one last),
+	/// returning its element unless already expired. Each is a `<button
+	/// class="toast-act [primary]">` as [`toast_action`]'s; a click on any
+	/// removes the toast and runs its [`ToastAction::on_click`].
+	pub fn actions<'a>(
+		self,
+		doc: &mut Document,
+		actions: impl IntoIterator<Item = ToastAction<'a>>,
+	) -> Option<NodeId> {
 		let root = self.mount(doc, Interaction::Button)?;
-		let btn = doc.create(Tag::Button);
-		doc.add_class(btn, "toast-act");
-		doc.set_attr(btn, "part", "action");
-		doc.set_attr(btn, "type", "button");
-		doc.append_text(btn, label);
-		if !keys.is_empty() {
-			let kbd = doc.create(Tag::Kbd);
-			doc.append_text(kbd, keys);
-			doc.append(btn, kbd);
+		for ToastAction { label, keys, primary, on_click } in actions {
+			let btn = doc.create(Tag::Button);
+			doc.add_class(btn, "toast-act");
+			doc.toggle_class(btn, "primary", primary);
+			doc.set_attr(btn, "part", "action");
+			doc.set_attr(btn, "type", "button");
+			doc.append_text(btn, label);
+			if !keys.is_empty() {
+				let kbd = doc.create(Tag::Kbd);
+				doc.append_text(kbd, keys);
+				doc.append(btn, kbd);
+			}
+			doc.append(root, btn);
+			doc.on_event(btn, EventKind::Click, move |doc, _| {
+				go(doc, root);
+				on_click(doc);
+			});
 		}
-		doc.append(root, btn);
-		doc.on_event(btn, EventKind::Click, move |doc, _| {
-			go(doc, root);
-			on_click(doc);
-		});
 		clear_sheet(doc, root);
 		Some(root)
 	}

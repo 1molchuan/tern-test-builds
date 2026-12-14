@@ -17,7 +17,9 @@
 //! and id) takes its place. A report the build service could not take now
 //! (408, 429, 5xx, no network) goes again shortly after a later window
 //! starts ([`start`]). A development build only saves: the window offers to
-//! show the folder. `TERN_REPORTS=1` sends from any build, `=0` from none.
+//! show the folder and, for a performance report, to start an agent on it in
+//! the checkout ([`fix_prompt`]). `TERN_REPORTS=1` sends from any build, `=0`
+//! from none.
 
 use std::{
 	fs::{self, File},

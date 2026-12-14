@@ -24,16 +24,22 @@
 //! ([`stencil_trace::profile`]).
 //!
 //! Filing runs on a worker ([`crate::report::file`]); a toast says where
-//! the report went: sent, saved (with Reveal in Finder), or kept for a later
-//! launch.
+//! the report went: sent, saved (with Reveal in Finder, and for a
+//! performance report in a development build Fix it, which starts an agent
+//! on it in Tern's checkout), or kept for a later launch.
 
-use std::{borrow::Cow, path::PathBuf, time::Duration};
+use std::{
+	borrow::Cow,
+	iter,
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 use stencil_i18n::tr;
 use stencil_image::{Bitmap, PremulBitmap};
 use stencil_kit::{
 	Dialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextAreaAction, TextAreaHandle,
-	ToastLevel,
+	ToastAction, ToastLevel, ToastSpec,
 };
 use stencil_tern_icons::Icon;
 use stencil_thread::{Builder, Qos};
@@ -44,8 +50,12 @@ use stencil_ui::{
 	ui,
 };
 
-use super::Tern;
-use crate::report::{self, Draft, Filed, Kind};
+use super::{Tern, stage};
+use crate::{
+	plugins::ops::agents,
+	report::{self, Draft, Filed, Kind},
+	settings::AgentPlacement,
+};
 
 /// How long a performance report profiles (ms).
 const PROFILE_MS: f64 = 20_000.0;
@@ -59,7 +69,8 @@ const THUMB_MAX: u32 = 480;
 const THUMB_HEIGHT: f32 = 72.0;
 
 /// Report.css: the profiling pill and its notice (on their own roots), the
-/// banners stack it pushes down and the kit dialog it opens.
+/// banners stack it pushes down, the kit dialog it opens and the toast
+/// offering Fix it.
 const REPORT: stencil_ui::Sheet =
 	stencil_ui::sheet!("report.css", "../../styles/report.css", tokens = "styles/sheets.tokens");
 /// The `data-component` identity of the profiling pill and the notice.
@@ -709,7 +720,8 @@ fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>)
 }
 
 /// A toast saying where a report of `kind` went; a performance report's
-/// pill goes.
+/// pill goes. A report saved here offers to show its folder and, a
+/// performance report in a development build, Fix it ([`fix_it`]).
 fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 	if kind == Kind::Performance {
 		clear_perf(app);
@@ -725,8 +737,16 @@ fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 			move |doc| {
 				let dir = dir.clone();
 				super::defer(doc, move |app| app.system.reveal_path(dir));
-			},
-		);
+			}),
+		};
+		let fixes = fix.is_some();
+		let toast = ToastSpec { level, text, sub, ..ToastSpec::default() };
+		if let Some(toast) = toast.actions(&mut app.ui, iter::once(reveal).chain(fix))
+			&& fixes
+		{
+			app.ui.attach_component_sheets(toast, stencil_kit::TOAST_HOST, &[REPORT]);
+			app.ui.add_class(toast, "tn-fix");
+		}
 	};
 	match filed {
 		Filed::Sent(_) => {

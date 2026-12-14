@@ -84,7 +84,7 @@
 	transition: box-shadow 0s;
 	box-shadow: var(--pop-shadow-busy);
 }
-/* toast_action: one action button (Undo ⌘Z) */
+/* toast_action: an action button (Undo ⌘Z); ToastSpec::actions puts more side by side */
 :host .toast-act,
 :host::part(action) {
 	display: inline-flex;
@@ -122,6 +122,28 @@
 	font-size: var(--fs-cap);
 	font-weight: 500;
 	color: var(--t3);
+}
+/* a second button sits a button's gap from the first, not the toast's */
+:host .toast-act + .toast-act {
+	margin-left: -4px;
+}
+/* the toast's main action (Fix it beside Reveal in Finder): solid, white ink, as a dialog's primary button
+   (base.css `.btn.accent`); it darkens (light) or lightens (dark) a step under the pointer */
+:host .toast-act.primary {
+	color: #fff;
+	background: var(--accent-fill);
+}
+:host .toast-act.primary:hover {
+	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+}
+:host .toast-act.primary:active {
+	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+}
+:host .toast-act.primary:focus-visible {
+	box-shadow: inset 0 0 0 1px rgb(255 255 255/60%);
+}
+:host .toast-act.primary kbd {
+	color: rgb(255 255 255/70%);
 }
 /* a phone-narrow window: the title over the detail, both wrapping, the detail
    in the body face (in one row a long detail squeezed the title into a column
@@ -166,6 +188,9 @@
 		grid-column: 2;
 		justify-self: start;
 		margin: 6px 0 0;
+	}
+	:host .toast-act + .toast-act {
+		margin-left: 0;
 	}
 }
 /* held while a modal sheet too tall to clear covers where it would land (toast.rs clear_sheet): it
