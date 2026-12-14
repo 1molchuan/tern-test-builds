@@ -2123,7 +2123,7 @@ mod tests {
 		let mut sorted = paths.clone();
 		sorted.sort_unstable();
 		assert_eq!(paths, sorted);
-		assert_eq!(paths.len(), 5);
+		assert_eq!(paths.len(), 8);
 	}
 
 	#[test]
