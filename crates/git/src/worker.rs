@@ -1,12 +1,16 @@
 //! The background worker: one `git-worker` thread that runs every read and
-//! mutation for a repository in FIFO order, off the UI thread.
+//! mutation for a repository, off the UI thread.
 //!
 //! The UI [`Worker::submit`]s [`Job`]s and gets a ticket back; results come
 //! back as [`Event`]s tagged with their job's ticket through
 //! [`Worker::drain`], and `wake` fires after each so the UI knows to drain.
-//! Consecutive queued [`Job::Refresh`]es run once, and a newer diff, detail
-//! or file request drops the queued older one of its kind (the UI only wants
-//! the latest); a newer diff also cancels the one streaming.
+//! Jobs run in queue order, except that a read someone waits to see (a
+//! diff, file, detail) runs before queued snapshots and refreshes, never
+//! before a queued mutation. Consecutive queued [`Job::Refresh`]es run
+//! once, and a newer diff, detail or file request drops the queued older one
+//! of its kind (the UI only wants the latest); a newer diff also cancels the
+//! one streaming. Events under ticket 0 answer a refresh the worker queued
+//! itself (an ovnfs checkout's change count landed different).
 
 #[cfg(desktop)]
 pub use runner::Worker;

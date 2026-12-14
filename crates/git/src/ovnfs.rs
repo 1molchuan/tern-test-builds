@@ -38,17 +38,26 @@
 //! about those alone. A checkout starts as a copy of the folder, uncommitted
 //! edits included; those it has not touched are not counted. The count is
 //! the checkout's own uncommitted work.
+//!
+//! Counting still takes seconds for a checkout with a thousand changed paths
+//! (`ovnfs diff`, then that `status` through the mount), so a repository's
+//! worker counts on a thread of its own ([`Checkouts::background`]): a
+//! snapshot shows each checkout's last count meanwhile, and a count that
+//! lands different asks the worker to read again.
 
 use std::{
+	fmt,
 	io::Read as _,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
+	sync::Arc,
 	thread,
 	time::Duration,
 };
 
+use parking_lot::Mutex;
 use serde::{Deserialize, de::DeserializeOwned};
-use stencil_hash::HashSet;
+use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
 
 use crate::{
@@ -306,24 +315,46 @@ pub struct Checkouts {
 	entries: Vec<Entry>,
 	/// They read differently than at the last [`Self::read`].
 	moved:   bool,
+	/// Counts changes off the reading thread ([`Self::background`]);
+	/// `None`: inline.
+	counter: Option<Arc<Counter>>,
 }
 
 /// One checkout of [`Checkouts`].
 #[derive(Debug)]
 struct Entry {
-	/// ovnfs' `touched` when it was read.
+	/// ovnfs' `touched` when its `HEAD` was read.
 	touched:  String,
-	/// Its changes were counted.
-	counted:  bool,
+	/// The `touched` its changes were counted at; `None` while uncounted, and
+	/// while there are too many checkouts to count.
+	counted:  Option<String>,
 	/// What was read; its `head` is the checkout's own, whether the
 	/// repository has that commit or not.
 	worktree: Worktree,
 }
 
+impl Entry {
+	/// Whether its count is behind its `touched` (always without one: ovnfs
+	/// cannot say whether it changed).
+	fn count_due(&self) -> bool {
+		self.touched.is_empty() || self.counted.as_ref() != Some(&self.touched)
+	}
+}
+
 impl Checkouts {
+	/// Checkouts for a repository's worker, counting changes on a thread of
+	/// their own: a read shows each checkout's last count while a new one
+	/// runs, and `landed` runs (on that thread) once a count lands unlike
+	/// the one the read showed, so the worker reads again.
+	pub fn background(landed: impl Fn() + Send + Sync + 'static) -> Self {
+		let counter = Counter { counts: Mutex::default(), landed: Box::new(landed) };
+		Self { counter: Some(Arc::new(counter)), ..Self::default() }
+	}
+
 	/// The repository's checkout remotes and its live checkouts by name:
 	/// where each is mounted, its `HEAD` and branch, and its uncommitted
-	/// changes while there are at most [`COUNTED_WORKTREES`].
+	/// changes while there are at most [`COUNTED_WORKTREES`] (counted in
+	/// the background, the last count: [`Self::background`]).
 	///
 	/// A `HEAD` commit `repo` lacks is fetched from the checkout's remote.
 	/// No checkouts when no ovnfs is found or its daemon does not run; a
@@ -387,6 +418,7 @@ impl Checkouts {
 		let count = mounts.len() <= COUNTED_WORKTREES;
 		let before: Vec<Worktree> = self.entries.iter().map(|e| e.worktree.clone()).collect();
 		let mut old = std::mem::take(&mut self.entries);
+		// Whether each entry's `HEAD` is read again.
 		let mut stale = Vec::with_capacity(mounts.len());
 		for listed in mounts {
 			let known = old
@@ -402,13 +434,15 @@ impl Checkouts {
 			{
 				continue;
 			}
-			let kept = known.filter(|e| {
-				!listed.touched.is_empty() && e.touched == listed.touched && e.counted == count
-			});
-			stale.push(kept.is_none());
-			self.entries.push(kept.unwrap_or(Entry {
-				touched:  listed.touched,
-				counted:  count,
+			stale.push(
+				known
+					.as_ref()
+					.is_none_or(|e| listed.touched.is_empty() || e.touched != listed.touched),
+			);
+			// A checkout read again keeps its last count until a new one lands.
+			let mut entry = known.unwrap_or_else(|| Entry {
+				touched:  String::new(),
+				counted:  None,
 				worktree: Worktree {
 					name:    listed.name,
 					path:    listed.path,
@@ -418,18 +452,188 @@ impl Checkouts {
 					locked:  false,
 					kind:    WorktreeKind::Checkout,
 				},
-			}));
+			});
+			entry.touched = listed.touched;
+			if !count {
+				entry.counted = None;
+				entry.worktree.changes = 0;
+			}
+			self.entries.push(entry);
 		}
 		if let Some(cli) = &self.cli {
-			let mut stale: Vec<&mut Entry> = self
+			let inline = self.counter.is_none();
+			let mut work: Vec<(&mut Entry, bool, bool)> = self
 				.entries
 				.iter_mut()
 				.zip(stale)
-				.filter_map(|(entry, stale)| stale.then_some(entry))
+				.map(|(entry, head)| {
+					let count = count && inline && entry.count_due();
+					(entry, head, count)
+				})
+				.filter(|&(_, head, count)| head || count)
 				.collect();
-			probe_all(repo, cli, &mut stale);
+			in_parallel(&mut work, |(entry, head, count)| {
+				if *head {
+					read_head(repo, &mut entry.worktree);
+				}
+				if *count {
+					let there = Repo { root: entry.worktree.path.clone(), config: repo.config.clone() };
+					entry.worktree.changes = changes(&there, &cli.changed(&entry.worktree.name));
+					entry.counted = Some(entry.touched.clone());
+				}
+			});
+			if count && let Some(counter) = &self.counter {
+				for entry in self.entries.iter_mut().filter(|e| e.count_due()) {
+					counter.sync(repo, cli, entry);
+				}
+			}
 		}
 		self.moved |= before.iter().ne(self.entries.iter().map(|e| &e.worktree));
+	}
+}
+
+/// Counts checkouts' changes on a thread of its own for
+/// [`Checkouts::background`].
+struct Counter {
+	/// What was asked and what landed.
+	counts: Mutex<Counts>,
+	/// Runs once a count lands unlike the one its read showed.
+	landed: Box<dyn Fn() + Send + Sync>,
+}
+
+impl fmt::Debug for Counter {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("Counter").finish_non_exhaustive()
+	}
+}
+
+/// A [`Counter`]'s shared state.
+#[derive(Default)]
+struct Counts {
+	/// The last count per checkout name, with the `touched` it was taken at.
+	done:    HashMap<String, (String, usize)>,
+	/// Counts asked for that have not landed, by checkout name.
+	asked:   HashMap<String, Ask>,
+	/// A thread is counting.
+	running: bool,
+}
+
+/// One count asked of a [`Counter`].
+struct Ask {
+	/// The checkout's `touched` when asked.
+	touched: String,
+	/// The checkout's root, with the repository's call settings.
+	there:   Repo,
+	/// The count its read showed: a count landing like it asks no new read.
+	shown:   usize,
+	/// A counting thread took it.
+	started: bool,
+}
+
+/// One count a [`Counter`]'s thread takes.
+struct Count {
+	/// The checkout's name.
+	name:    String,
+	/// Its `touched` when asked.
+	touched: String,
+	/// Where to count.
+	there:   Repo,
+	/// The count its read showed.
+	shown:   usize,
+	/// The count taken.
+	changes: usize,
+}
+
+impl Counter {
+	/// Gives `entry` the count that landed for its `touched`, and asks for
+	/// one when none has (without a `touched`, always again).
+	fn sync(self: &Arc<Self>, repo: &Repo, cli: &Cli, entry: &mut Entry) {
+		let mut counts = self.counts.lock();
+		let landed = counts
+			.done
+			.get(&entry.worktree.name)
+			.filter(|(at, _)| *at == entry.touched)
+			.map(|&(_, changes)| changes);
+		if let Some(changes) = landed {
+			entry.worktree.changes = changes;
+			entry.counted = Some(entry.touched.clone());
+			if !entry.touched.is_empty() {
+				return;
+			}
+		}
+		let name = &entry.worktree.name;
+		if counts
+			.asked
+			.get(name)
+			.is_none_or(|ask| ask.touched != entry.touched)
+		{
+			counts.asked.insert(name.clone(), Ask {
+				touched: entry.touched.clone(),
+				there:   Repo { root: entry.worktree.path.clone(), config: repo.config.clone() },
+				shown:   entry.worktree.changes,
+				started: false,
+			});
+		}
+		if !counts.running && counts.asked.values().any(|ask| !ask.started) {
+			let (counter, cli) = (Arc::clone(self), cli.clone());
+			match Builder::new("git-checkouts", Qos::Utility).spawn(move || counter.run(&cli)) {
+				Ok(_) => counts.running = true,
+				Err(error) => tracing::warn!(%error, "cannot start the checkout counter"),
+			}
+		}
+	}
+
+	/// Counts what is asked until nothing is left, running `landed` after
+	/// each batch in which a count differs from what its read showed.
+	fn run(&self, cli: &Cli) {
+		loop {
+			let mut batch: Vec<Count> = {
+				let mut counts = self.counts.lock();
+				let batch: Vec<Count> = counts
+					.asked
+					.iter_mut()
+					.filter(|(_, ask)| !ask.started)
+					.map(|(name, ask)| {
+						ask.started = true;
+						Count {
+							name:    name.clone(),
+							touched: ask.touched.clone(),
+							there:   ask.there.clone(),
+							shown:   ask.shown,
+							changes: 0,
+						}
+					})
+					.collect();
+				if batch.is_empty() {
+					counts.running = false;
+					return;
+				}
+				batch
+			};
+			let _span = tracing::debug_span!("ovnfs_count", checkouts = batch.len()).entered();
+			in_parallel(&mut batch, |count| {
+				count.changes = changes(&count.there, &cli.changed(&count.name));
+			});
+			let mut differ = false;
+			{
+				let mut counts = self.counts.lock();
+				for count in batch {
+					differ |= count.changes != count.shown;
+					// A newer ask, for a later `touched`, stays for the next batch.
+					if counts
+						.asked
+						.get(&count.name)
+						.is_some_and(|ask| ask.started && ask.touched == count.touched)
+					{
+						counts.asked.remove(&count.name);
+					}
+					counts.done.insert(count.name, (count.touched, count.changes));
+				}
+			}
+			if differ {
+				(self.landed)();
+			}
+		}
 	}
 }
 
@@ -445,48 +649,41 @@ fn mounts_git_dir(root: &Path, git_dir: &Path) -> bool {
 	})
 }
 
-/// Reads each of `entries`' checkouts ([`probe`]), [`PROBERS`] at a time: the
-/// first share on this thread, so one checkout starts none.
-fn probe_all(repo: &Repo, cli: &Cli, entries: &mut [&mut Entry]) {
-	let per = entries.len().div_ceil(PROBERS).max(1);
-	let run = |some: &mut [&mut Entry]| {
-		for entry in some {
-			probe(repo, cli, &mut entry.worktree, entry.counted);
-		}
-	};
+/// Runs `run` on each of `items`, [`PROBERS`] at a time: the first share on
+/// this thread, so one item starts no thread.
+fn in_parallel<T: Send>(items: &mut [T], run: impl Fn(&mut T) + Sync) {
+	let per = items.len().div_ceil(PROBERS).max(1);
+	let run = &run;
 	thread::scope(|scope| {
-		let mut shares = entries.chunks_mut(per);
+		let mut shares = items.chunks_mut(per);
 		let here = shares.next();
 		for some in shares {
-			let probes =
-				Builder::new("git-checkouts", Qos::User).spawn_scoped(scope, move || run(some));
+			let probes = Builder::new("git-checkouts", Qos::User)
+				.spawn_scoped(scope, move || some.iter_mut().for_each(run));
 			if let Err(error) = probes {
 				tracing::warn!(%error, "cannot start a checkout probe thread");
 			}
 		}
 		if let Some(some) = here {
-			run(some);
+			some.iter_mut().for_each(run);
 		}
 	});
 }
 
-/// Reads `checkout`'s `HEAD` and branch and, when `count`, its uncommitted
-/// changes.
-fn probe(repo: &Repo, cli: &Cli, checkout: &mut Worktree, count: bool) {
+/// Reads `checkout`'s `HEAD` and branch: none while `HEAD` is unborn or
+/// git fails.
+fn read_head(repo: &Repo, checkout: &mut Worktree) {
 	let there = Repo { root: checkout.path.clone(), config: repo.config.clone() };
-	// The commit, then the ref `HEAD` points at (`HEAD` itself when detached);
-	// an unborn `HEAD` fails.
-	if let Ok(out) = there.git(&["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]) {
-		let mut lines = out.lines();
-		checkout.head = lines.next().filter(|oid| is_oid(oid)).map(str::to_owned);
-		checkout.branch = lines
-			.next()
-			.and_then(|full| full.strip_prefix("refs/heads/"))
-			.map(str::to_owned);
-	}
-	if count {
-		checkout.changes = changes(&there, &cli.changed(&checkout.name));
-	}
+	// The commit, then the ref `HEAD` points at (`HEAD` itself when detached).
+	let out = there
+		.git(&["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"])
+		.unwrap_or_default();
+	let mut lines = out.lines();
+	checkout.head = lines.next().filter(|oid| is_oid(oid)).map(str::to_owned);
+	checkout.branch = lines
+		.next()
+		.and_then(|full| full.strip_prefix("refs/heads/"))
+		.map(str::to_owned);
 }
 
 /// How many of `paths` (relative to `there`'s root) `git status` reports
@@ -647,6 +844,12 @@ pub mod fixture {
 			Checkouts { cli: Some(self.cli.clone()), ..Checkouts::default() }
 		}
 
+		/// [`Self::checkouts`] counting in the background
+		/// ([`Checkouts::background`]).
+		pub fn background(&self, landed: impl Fn() + Send + Sync + 'static) -> Checkouts {
+			Checkouts { cli: Some(self.cli.clone()), ..Checkouts::background(landed) }
+		}
+
 		/// Starts or stops the daemon: `ovnfs status` answers or fails.
 		pub fn daemon(&self, running: bool) {
 			let status = self.base.join("replies/status");
@@ -727,6 +930,16 @@ pub mod fixture {
 				.collect();
 			let diff = serde_json::json!({ "from": "base", "changes": changes });
 			fs::write(self.base.join(format!("replies/diff-{name}")), diff.to_string()).unwrap();
+		}
+	}
+
+	impl Checkouts {
+		/// Whether no count is asked for or running.
+		pub fn counted_all(&self) -> bool {
+			self.counter.as_ref().is_none_or(|counter| {
+				let counts = counter.counts.lock();
+				!counts.running && counts.asked.is_empty()
+			})
 		}
 	}
 
@@ -893,6 +1106,61 @@ mod tests {
 		assert!(checkouts.moved(&f.repo));
 		let read = checkouts.read(&f.repo, &f.common()).1;
 		assert_eq!((read[0].head.as_deref(), read[0].changes), (Some(made.as_str()), 0));
+	}
+
+	#[test]
+	fn a_background_count_lands_after_the_read_and_asks_again_only_when_it_differs() {
+		use std::{
+			sync::atomic::{AtomicUsize, Ordering},
+			time::Instant,
+		};
+
+		let f = Fixture::new("background");
+		let path = f.checkout("agent");
+		fs::write(path.join("a.txt"), "edited\n").unwrap();
+		f.set_changed("agent", &["a.txt"]);
+		let landed = Arc::new(AtomicUsize::new(0));
+		let calls = Arc::clone(&landed);
+		let mut checkouts = f.background(move || {
+			calls.fetch_add(1, Ordering::SeqCst);
+		});
+		let wait_for = |n: usize| {
+			let deadline = Instant::now() + Duration::from_secs(10);
+			while landed.load(Ordering::SeqCst) < n {
+				assert!(Instant::now() < deadline, "no count landed");
+				thread::sleep(Duration::from_millis(5));
+			}
+		};
+
+		let idle = |checkouts: &Checkouts| {
+			let deadline = Instant::now() + Duration::from_secs(10);
+			while !checkouts.counted_all() {
+				assert!(Instant::now() < deadline, "the count never finished");
+				thread::sleep(Duration::from_millis(5));
+			}
+		};
+
+		let first = checkouts.read(&f.repo, &f.common()).1;
+		assert_eq!(first[0].changes, 0, "the read does not wait for the count");
+		wait_for(1);
+		assert!(checkouts.moved(&f.repo));
+		assert_eq!(checkouts.read(&f.repo, &f.common()).1[0].changes, 1);
+
+		// Touched, counting the same: no new read is asked for.
+		f.touch("agent");
+		assert!(!checkouts.moved(&f.repo));
+		idle(&checkouts);
+		assert_eq!(landed.load(Ordering::SeqCst), 1);
+
+		// Touched with a second change: the last count shows until the new
+		// one lands different.
+		fs::write(path.join("new.txt"), "new\n").unwrap();
+		f.set_changed("agent", &["a.txt", "new.txt"]);
+		f.touch("agent");
+		assert!(!checkouts.moved(&f.repo));
+		wait_for(2);
+		assert!(checkouts.moved(&f.repo));
+		assert_eq!(checkouts.read(&f.repo, &f.common()).1[0].changes, 2);
 	}
 
 	#[test]

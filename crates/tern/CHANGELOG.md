@@ -21,6 +21,9 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tern no longer freezes in repositories with tens of thousands of branches or tags: Branches & tags, the commit inspector, graph rows and the palette show the first ones with a "+N more" entry
+- Git views and diffs open at once instead of waiting seconds for ovnfs checkouts' change counts or a repository refresh; a checkout's count fills in once ready
+- Git views refresh less often while refreshing is slow, and per-file line counts no longer vanish when more than about 30,000 files changed
 - Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
 
 ## 0.9.56

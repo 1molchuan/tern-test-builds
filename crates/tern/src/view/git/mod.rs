@@ -116,7 +116,9 @@ const INSPECTOR_MIN: f32 = 280.0;
 /// Widest inspector as a fraction of the block.
 const INSPECTOR_MAX: f32 = 0.6;
 /// How often the repositories on screen re-read their status while the
-/// window has focus (ms).
+/// window has focus (ms), at the most: a repository whose refresh is
+/// unanswered, or still resting after a slow one
+/// ([`stencil_git::repo::POLL_REST`]), sits a tick out.
 const POLL_MS: f64 = 2500.0;
 /// How often the auto-fetch clocks are checked (ms).
 const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
@@ -473,7 +475,7 @@ pub(in crate::view) fn install(app: &mut Tern) {
 		crate::view::defer_tracked(doc, move |app| match act {
 			GitTimer::Poll => {
 				if app.session.window_focused {
-					refresh_shown(app);
+					poll_shown(app);
 				}
 				schedule_poll(app);
 			},
@@ -834,21 +836,41 @@ pub fn window_focus(app: &mut Tern, focused: bool) {
 	}
 }
 
-/// Re-reads the repositories the blocks, their inspectors and the Files
-/// tabs show.
-fn refresh_shown(app: &mut Tern) {
+/// The repositories the blocks, their inspectors and the Files tabs show.
+fn shown_roots(app: &Tern) -> Vec<Place> {
 	let visible = blocks(app);
 	let mut roots: Vec<Place> = visible.iter().filter_map(|&id| root(app, id)).collect();
 	roots.extend(sheet_roots(app, &visible));
 	roots.sort();
 	roots.dedup();
-	for root in roots {
+	roots
+}
+
+/// Re-reads the repositories on screen now.
+fn refresh_shown(app: &mut Tern) {
+	for root in shown_roots(app) {
 		app.session.repos.refresh(&root);
 	}
 }
 
-/// Re-reads the repositories on screen every [`POLL_MS`] while the window
-/// has focus.
+/// Re-reads the repositories on screen a periodic poll may read now
+/// ([`stencil_git::repo::RepoSession::poll_due`]).
+fn poll_shown(app: &mut Tern) {
+	let now = Instant::now();
+	for root in shown_roots(app) {
+		if app
+			.session
+			.repos
+			.get(&root)
+			.is_some_and(|r| r.poll_due(now))
+		{
+			app.session.repos.refresh(&root);
+		}
+	}
+}
+
+/// Polls the repositories on screen every [`POLL_MS`] while the window has
+/// focus.
 fn schedule_poll(app: &mut Tern) {
 	let owner = app.stage.root();
 	app.ui.after_for(owner, POLL_MS, move |doc| {

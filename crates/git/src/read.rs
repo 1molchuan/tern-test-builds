@@ -1239,6 +1239,19 @@ fn label(
 	}
 }
 
+/// The most changed paths `diff --numstat` names one by one. Past it, the
+/// diff runs over the whole tree instead: git matches every index entry
+/// against every pathspec (20,000 paths in a 78,000-file repository took 8 s
+/// against 1.2 s for the whole diff), and the command line overflows near
+/// 30,000.
+const NUMSTAT_PATHSPECS: usize = 64;
+
+/// Whether a side's change has line counts from `diff --numstat` (untracked
+/// files are counted apart, conflicts not at all).
+const fn numstat_counts(side: Option<Change>) -> bool {
+	matches!(side, Some(c) if !matches!(c, Change::Untracked | Change::Conflicted))
+}
+
 /// Index and worktree status (`status --porcelain=v2`), with per-side line
 /// counts from `diff [--cached] --numstat` and a bounded read of untracked
 /// files. The in-process index-vs-HEAD diff missed most staged paths on a live
@@ -1252,10 +1265,7 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 			let files: Vec<String> = working
 				.files
 				.iter()
-				.filter(|f| {
-					let side = if cached { f.staged } else { f.unstaged };
-					side.is_some_and(|c| !matches!(c, Change::Untracked | Change::Conflicted))
-				})
+				.filter(|f| numstat_counts(if cached { f.staged } else { f.unstaged }))
 				.flat_map(|f| std::iter::once(f.path.clone()).chain(f.old_path.clone()))
 				.collect();
 			if files.is_empty() {
@@ -1266,8 +1276,10 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 			if cached {
 				args.push("--cached");
 			}
-			args.push("--");
-			args.extend(files.iter().map(String::as_str));
+			if files.len() <= NUMSTAT_PATHSPECS {
+				args.push("--");
+				args.extend(files.iter().map(String::as_str));
+			}
 			let out = repo.git(&args).unwrap_or_else(|error| {
 				tracing::warn!(
 					cmd = "diff --numstat",
@@ -1281,11 +1293,16 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 		let (staged, unstaged) = (stats(true), stats(false));
 		let mut bytes = Vec::new();
 		for file in &mut working.files {
-			file.staged_stat = staged.get(&file.path).copied();
+			// A whole-tree diff also lists paths status counts otherwise.
+			file.staged_stat = numstat_counts(file.staged)
+				.then(|| staged.get(&file.path).copied())
+				.flatten();
 			file.unstaged_stat = if file.unstaged == Some(Change::Untracked) {
 				untracked_stat(&repo.abs(&file.path), &mut bytes)
 			} else {
-				unstaged.get(&file.path).copied()
+				numstat_counts(file.unstaged)
+					.then(|| unstaged.get(&file.path).copied())
+					.flatten()
 			};
 		}
 	}

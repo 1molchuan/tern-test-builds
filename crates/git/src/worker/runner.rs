@@ -48,19 +48,68 @@ impl Pending {
 		self.jobs.push_back((ticket, job));
 	}
 
-	/// The next job; a run of queued refreshes comes out as one carrying the
-	/// newest ticket.
+	/// The next job: the first [`Lane::Read`] queued before any
+	/// [`Lane::Barrier`] (a diff waits for no refresh or snapshot), else the
+	/// oldest. A run of queued refreshes comes out as one carrying the
+	/// highest ticket, so the worker's own ([`OWN_TICKET`]) never stands in
+	/// for one a view waits on.
 	fn pop(&mut self) -> Option<(u64, Job)> {
+		let read = self
+			.jobs
+			.iter()
+			.take_while(|(_, job)| lane(job) != Lane::Barrier)
+			.position(|(_, job)| lane(job) == Lane::Read);
+		if let Some(at) = read {
+			return self.jobs.remove(at);
+		}
 		let (mut ticket, job) = self.jobs.pop_front()?;
 		if job == Job::Refresh {
 			while let Some((next, _)) = self
 				.jobs
 				.pop_front_if(|(_, job)| matches!(job, Job::Refresh))
 			{
-				ticket = next;
+				ticket = ticket.max(next);
 			}
 		}
 		Some((ticket, job))
+	}
+}
+
+/// The ticket of a refresh the worker queues itself, once an ovnfs
+/// checkout's change count landed different ([`ovnfs::Checkouts::background`]):
+/// no view submitted it, so none waits on its events.
+const OWN_TICKET: u64 = 0;
+
+/// How [`Pending::pop`] orders a job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+	/// A read someone waits to see: runs before queued background jobs.
+	Read,
+	/// Whole-repository reads and work nobody watches finish: queue order.
+	Background,
+	/// Changes what later jobs read: nothing moves past it.
+	Barrier,
+}
+
+/// `job`'s [`Lane`].
+const fn lane(job: &Job) -> Lane {
+	match job {
+		Job::Detail { .. }
+		| Job::Range { .. }
+		| Job::Review(_)
+		| Job::Diff(_)
+		| Job::Peek(_)
+		| Job::File(_)
+		| Job::FileHistory { .. }
+		| Job::HeadMessage
+		| Job::Blob { .. } => Lane::Read,
+		Job::Open
+		| Job::Snapshot { .. }
+		| Job::Refresh
+		| Job::Patch { .. }
+		| Job::RepoPrefs
+		| Job::StageUnits { .. } => Lane::Background,
+		Job::Op(_) | Job::Configure(_) => Lane::Barrier,
 	}
 }
 
@@ -104,13 +153,20 @@ impl Worker {
 	) -> Self {
 		let queue = Arc::new(Queue::default());
 		let inbox = Inbox::default();
+		let own = Arc::downgrade(&queue);
 		let mut runner = Runner {
 			repo,
 			queue: Arc::clone(&queue),
 			cache_dir,
 			limit: limit.max(1),
 			refs_sig: None,
-			checkouts: ovnfs::Checkouts::default(),
+			// A count that lands different reads the repository again.
+			checkouts: ovnfs::Checkouts::background(move || {
+				if let Some(queue) = own.upgrade() {
+					queue.pending.lock().push(OWN_TICKET, Job::Refresh);
+					queue.ready.notify_one();
+				}
+			}),
 			inbox: Arc::clone(&inbox),
 			wake,
 		};
@@ -503,9 +559,9 @@ mod tests {
 			stencil_thread::Wake::Noop,
 		);
 		let open = first.submit(Job::Open);
-		// The cache is written after the snapshot event; a later job's event
-		// proves the store finished.
-		let after = first.submit(Job::HeadMessage);
+		// The cache is written after the snapshot event; a later background
+		// job's event proves the store finished (a read would run first).
+		let after = first.submit(Job::RepoPrefs);
 		let events = drain_until(&first, |events| events.iter().any(|(t, _)| *t == after));
 		assert!(
 			matches!(events.first(), Some((t, Event::Snapshot(s))) if *t == open && !s.provisional)
@@ -533,7 +589,7 @@ mod tests {
 	}
 
 	#[test]
-	fn refreshes_coalesce_and_newer_reads_supersede() {
+	fn reads_go_first_refreshes_coalesce_and_newer_reads_supersede() {
 		let diff = |path: &str| {
 			Job::Diff(DiffRequest {
 				path:       path.to_owned(),
@@ -551,12 +607,34 @@ mod tests {
 		pending.push(6, diff("b"));
 		pending.push(7, Job::Refresh);
 
-		assert_eq!(pending.pop(), Some((2, Job::Refresh)));
+		// Diff 3 gave way to diff 6; the reads pass the refreshes, which then
+		// neighbor and run once.
 		assert_eq!(pending.pop(), Some((4, Job::Detail { id: String::from("x"), tree: false })));
-		// Refresh 5 no longer neighbors 7 once diff 6 sits between them.
-		assert_eq!(pending.pop(), Some((5, Job::Refresh)));
 		assert_eq!(pending.pop(), Some((6, diff("b"))));
 		assert_eq!(pending.pop(), Some((7, Job::Refresh)));
+		assert_eq!(pending.pop(), None);
+	}
+
+	#[test]
+	fn reads_never_pass_a_mutation_and_merged_refreshes_keep_the_highest_ticket() {
+		let diff = Job::Diff(DiffRequest {
+			path:       String::from("a"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		});
+		let stage = Job::Op(Op::Stage(vec![String::from("a")]));
+		let mut pending = Pending::default();
+		pending.push(5, Job::Refresh);
+		pending.push(6, stage.clone());
+		pending.push(7, diff.clone());
+		pending.push(8, Job::Refresh);
+		pending.push(OWN_TICKET, Job::Refresh);
+
+		assert_eq!(pending.pop(), Some((5, Job::Refresh)));
+		assert_eq!(pending.pop(), Some((6, stage)));
+		assert_eq!(pending.pop(), Some((7, diff)));
+		assert_eq!(pending.pop(), Some((8, Job::Refresh)), "the view's refresh is answered");
 		assert_eq!(pending.pop(), None);
 	}
 }

@@ -17,6 +17,7 @@ use std::{
 
 use serde_json::Value;
 use stencil_i18n::tr;
+use web_time::Instant;
 
 use crate::{
 	GitConfig,
@@ -26,7 +27,7 @@ use crate::{
 	model::{
 		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, Progress,
 		RangeDetail, Record, RepoPrefs, Rev, ReviewDetail, ReviewSource, RowKind, Scope, Snapshot,
-		Update, Whitespace, WorkingFile,
+		Update, Whitespace, Working, WorkingFile,
 	},
 	notes::{Level, Notes},
 	ops::{Op, Outcome},
@@ -38,6 +39,15 @@ use crate::{Repo, worker::Worker};
 
 /// Back / forward entries kept per repository ([`RepoSession::travel`]).
 const NAV_DEPTH: usize = 50;
+
+/// How many times its own cost periodic polls rest after a refresh.
+///
+/// After a refresh that took `t` (asked to answered), polls leave the
+/// repository be for `t × POLL_REST` ([`RepoSession::poll_due`]), so they
+/// keep its worker busy at most a fifth of the time (a `git status` taking
+/// 2 s, every 10 s), leaving the rest for diffs and operations. The spacing
+/// the Files pane and the terminal's git marks give their status runs.
+pub const POLL_REST: u32 = 4;
 
 /// History rows requested first.
 pub const FIRST_PAGE: usize = 500;
@@ -600,6 +610,11 @@ pub struct RepoSession {
 	/// Stored file reads by ticket ([`Self::read_blob`]): `None` until their
 	/// answer arrived.
 	blobs:               HashMap<u64, Option<Blob>>,
+	/// The newest [`Self::refresh`] not answered yet: its ticket and when it
+	/// was asked.
+	refreshing:          Option<(u64, Instant)>,
+	/// Polls leave the repository be until then ([`POLL_REST`]).
+	rest_until:          Option<Instant>,
 }
 
 /// AI-assisted staging of the working tree ([`crate::ai_stage`]).
@@ -710,6 +725,8 @@ impl RepoSession {
 			nav: Nav::default(),
 			tickets: Tickets { snapshot, ..Tickets::default() },
 			blobs: HashMap::new(),
+			refreshing: None,
+			rest_until: None,
 		}
 	}
 
@@ -799,6 +816,14 @@ impl RepoSession {
 		quiet: Quiet,
 	) -> Option<AiPatch> {
 		let _span = tracing::trace_span!("repo_event", ticket).entered();
+		if let Event::Snapshot(_) | Event::Status { .. } = &event {
+			self.refresh_answered(ticket, Instant::now());
+		}
+		if let Event::Failed { what, .. } = &event
+			&& matches!(&**what, "refresh" | "status" | "snapshot")
+		{
+			self.refresh_answered(ticket, Instant::now());
+		}
 		match event {
 			Event::Snapshot(snap) => {
 				if ticket < self.tickets.snapshot && snap.provisional {
@@ -813,20 +838,22 @@ impl RepoSession {
 				);
 				self.tickets.snapshot = self.tickets.snapshot.max(ticket);
 				self.ready |= !snap.provisional;
+				let changed = self.open_changed(&snap.working);
 				self.set_snapshot(Rc::from(snap));
-				self.after_snapshot();
+				self.after_snapshot(changed);
 			},
 			Event::Status { working, operation } => {
 				if ticket < self.tickets.snapshot {
 					return None;
 				}
-				let snap = Rc::make_mut(&mut self.snap);
-				if snap.working == working && snap.operation == operation {
+				if self.snap.working == working && self.snap.operation == operation {
 					return None;
 				}
+				let changed = self.open_changed(&working);
+				let snap = Rc::make_mut(&mut self.snap);
 				snap.working = working;
 				snap.operation = operation;
-				self.after_status();
+				self.after_status(changed);
 			},
 			Event::Detail(detail) => {
 				if ticket != self.tickets.detail {
@@ -1130,8 +1157,9 @@ impl RepoSession {
 	}
 
 	/// Keeps selection, detail and the open diff consistent with a new
-	/// snapshot.
-	fn after_snapshot(&mut self) {
+	/// snapshot; `changed`: the open file's status entry changed
+	/// ([`Self::open_changed`]).
+	fn after_snapshot(&mut self, changed: bool) {
 		if let Selection::Commits { ids, anchor } = &mut self.sel {
 			let snap = &self.snap;
 			ids.retain(|id| {
@@ -1151,14 +1179,33 @@ impl RepoSession {
 			search.hits = graph_hits(&self.snap.commits, &search.query);
 			search.cur = search.cur.min(search.hits.len().saturating_sub(1));
 		}
-		self.after_status();
+		self.after_status(changed);
 	}
 
-	/// Reloads a working-tree diff that the new status may have changed (a
-	/// file that left its scope switches to the other one or closes), and
-	/// shows every kind again in a list left without the one it showed
-	/// alone, or with it alone.
-	fn after_status(&mut self) {
+	/// Whether the open working-tree file's status entry in `working` differs
+	/// from the current one, or carries no stamp for the open scope (a host
+	/// running an older Tern), so a change to its content cannot be ruled
+	/// out. False when no working-tree diff is open.
+	fn open_changed(&self, working: &Working) -> bool {
+		let Some(open) = &self.open else {
+			return false;
+		};
+		let scope = &open.request.scope;
+		if !matches!(scope, Scope::Staged | Scope::Unstaged) {
+			return false;
+		}
+		let path = &open.request.path;
+		let new = working.files.iter().find(|f| &f.path == path);
+		let old = self.snap.working.files.iter().find(|f| &f.path == path);
+		new != old || new.is_some_and(|f| f.stamp(scope) == 0)
+	}
+
+	/// Keeps a working-tree diff in step with the new status: reloads it
+	/// when its file's entry `changed` ([`Self::open_changed`]), switches it
+	/// to the other scope when its own emptied, closes it when its file left
+	/// the status. Shows every kind again in a list left without the one it
+	/// showed alone, or with it alone.
+	fn after_status(&mut self, changed: bool) {
 		let files = &self.snap.working.files;
 		let keeps = |kind: Change, side: fn(&WorkingFile) -> Option<Change>| {
 			let mut kinds = files.iter().filter_map(side);
@@ -1188,6 +1235,7 @@ impl RepoSession {
 			_ => None,
 		};
 		match next {
+			Some(next) if next == scope && !changed => {},
 			Some(scope) => {
 				let mode = open.mode;
 				let mut request = open.request.clone();
@@ -1203,9 +1251,32 @@ impl RepoSession {
 
 	// ---------------------------------------------------------------- reads
 
-	/// Re-reads status (and history when refs moved).
+	/// Re-reads status (and history when refs moved), whatever an earlier
+	/// refresh costs: window focus, a finished command, a manual refresh.
+	/// Periodic polls ask [`Self::poll_due`] first.
 	pub fn refresh(&mut self) {
-		self.worker.submit(Job::Refresh);
+		let ticket = self.worker.submit(Job::Refresh);
+		self.refreshing = Some((ticket, Instant::now()));
+	}
+
+	/// Whether a periodic poll may refresh it at `now`: no refresh is
+	/// unanswered, and it rested [`POLL_REST`] times the last one's duration
+	/// since that one was answered.
+	pub fn poll_due(&self, now: Instant) -> bool {
+		self.refreshing.is_none() && self.rest_until.is_none_or(|until| now >= until)
+	}
+
+	/// Notes an event answering a refresh with `ticket` at `now`: the worker
+	/// answers a run of queued refreshes once, with the newest ticket, so it
+	/// answers every refresh asked up to `ticket`.
+	fn refresh_answered(&mut self, ticket: u64, now: Instant) {
+		let Some((asked, at)) = self.refreshing.filter(|&(asked, _)| ticket >= asked) else {
+			return;
+		};
+		let took = now.saturating_duration_since(at);
+		tracing::trace!(ticket = asked, took_ms = took.as_millis(), "refresh answered");
+		self.refreshing = None;
+		self.rest_until = Some(now + took * POLL_REST);
 	}
 
 	/// Doubles the history limit (graph paging), up to [`MAX_LIMIT`].
@@ -1558,7 +1629,7 @@ impl RepoSession {
 			Some((mut request, mode)) => {
 				request.whitespace = self.whitespace;
 				self.load_open(request, mode, false);
-				self.after_status();
+				self.after_status(false);
 			},
 			None => self.open = None,
 		}
@@ -2575,22 +2646,113 @@ fn file_name(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
 	use std::{
+		cell::{Cell, RefCell},
 		path::{Path, PathBuf},
 		process::Command,
+		rc::Rc,
 		sync::Arc,
 		time::{Duration, Instant},
 	};
 
 	use super::{
-		HunkMove, NAV_DEPTH, Open, OpenMode, Quiet, RepoSession, Selection, Travel, adjacent,
-		diff_hits, graph_hits, hunk_move,
+		HunkMove, NAV_DEPTH, Open, OpenMode, Quiet, RepoPlace, RepoSession, Selection, Travel,
+		adjacent, diff_hits, graph_hits, hunk_move,
 	};
 	use crate::{
 		GitConfig,
-		model::{Change, Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope},
+		model::{
+			Change, Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope, Snapshot, Working,
+			WorkingFile,
+		},
 		notes::{Level, Notes},
 		ops::Op,
+		worker::{Engine, Event, Job},
 	};
+
+	/// An engine that keeps the jobs it is given and answers with the
+	/// events a test queues.
+	#[derive(Clone, Default)]
+	struct Script(Rc<ScriptState>);
+
+	/// What a [`Script`] and its test share.
+	#[derive(Default)]
+	struct ScriptState {
+		/// The last ticket given.
+		ticket: Cell<u64>,
+		/// Every job submitted, oldest first.
+		jobs:   RefCell<Vec<Job>>,
+		/// Events not drained yet.
+		events: RefCell<Vec<(u64, Event)>>,
+	}
+
+	impl Engine for Script {
+		fn submit(&self, job: Job) -> u64 {
+			self.0.ticket.set(self.0.ticket.get() + 1);
+			self.0.jobs.borrow_mut().push(job);
+			self.0.ticket.get()
+		}
+
+		fn drain(&self) -> Vec<(u64, Event)> {
+			self.0.events.take()
+		}
+	}
+
+	impl Script {
+		/// A session on this engine (its `Open` job gets ticket 1).
+		fn session(&self) -> RepoSession {
+			let place = RepoPlace::local(PathBuf::from("/scripted"));
+			RepoSession::with_engine(place, Box::new(self.clone()))
+		}
+
+		/// Delivers `event` for `ticket` to `s`.
+		fn answer(&self, s: &mut RepoSession, ticket: u64, event: Event) {
+			self.0.events.borrow_mut().push((ticket, event));
+			s.poll(&mut Notes::default(), Quiet::default());
+		}
+
+		/// The diff requests submitted so far.
+		fn diffs(&self) -> Vec<DiffRequest> {
+			let jobs = self.0.jobs.borrow();
+			jobs
+				.iter()
+				.filter_map(|j| match j {
+					Job::Diff(request) => Some(request.clone()),
+					_ => None,
+				})
+				.collect()
+		}
+
+		/// How many refreshes were submitted so far.
+		fn refreshes(&self) -> usize {
+			self
+				.0
+				.jobs
+				.borrow()
+				.iter()
+				.filter(|j| matches!(j, Job::Refresh))
+				.count()
+		}
+	}
+
+	/// A status event of `files`.
+	fn status(files: Vec<WorkingFile>) -> Event {
+		Event::Status { working: Working { files }, operation: None }
+	}
+
+	/// A worktree edit of `path`, its content stamped `stamp`.
+	fn edited(path: &str, stamp: u64) -> WorkingFile {
+		WorkingFile {
+			path:           path.to_owned(),
+			old_path:       None,
+			staged:         None,
+			unstaged:       Some(Change::Modified),
+			staged_stat:    None,
+			unstaged_stat:  Some((1, 1)),
+			conflict:       None,
+			staged_stamp:   1,
+			unstaged_stamp: stamp,
+		}
+	}
 
 	/// A throwaway repository, deleted on drop.
 	struct TempRepo(PathBuf);
@@ -3245,5 +3407,91 @@ mod tests {
 		assert_eq!(gone, Some(Blob::Missing));
 		assert_eq!((s.take_blob(read), s.take_blob(canceled)), (None, None));
 		assert_eq!(s.version, version, "blob answers render nothing");
+	}
+
+	#[test]
+	fn polls_wait_for_the_refresh_answer_then_rest_after_its_cost() {
+		let script = Script::default();
+		let mut s = script.session();
+		let start = Instant::now();
+		assert!(s.poll_due(start), "nothing asked yet");
+
+		s.refresh();
+		let first = script.0.ticket.get();
+		assert!(!s.poll_due(start + Duration::from_secs(600)), "its refresh is unanswered");
+		script.answer(&mut s, first - 1, status(Vec::new()));
+		let failed = Event::Failed { what: "diff".into(), error: String::from("x") };
+		script.answer(&mut s, first + 1, failed);
+		assert!(!s.poll_due(start + Duration::from_secs(600)), "an older or unrelated answer");
+
+		s.refresh();
+		assert_eq!(script.refreshes(), 2, "an explicit refresh never waits");
+		let merged = script.0.ticket.get();
+		script.answer(&mut s, first, status(Vec::new()));
+		assert!(!s.poll_due(start + Duration::from_secs(600)), "the newer refresh is unanswered");
+
+		// The run answered once with the newest ticket, asked a second ago.
+		let asked = Instant::now()
+			.checked_sub(Duration::from_secs(1))
+			.expect("a second after boot");
+		s.refreshing = Some((merged, asked));
+		script.answer(&mut s, merged, status(Vec::new()));
+		let rest = s.rest_until.expect("answered");
+		assert!(rest >= asked + Duration::from_secs(1) * (1 + super::POLL_REST));
+		let before = rest.checked_sub(Duration::from_millis(1)).expect("after asking");
+		assert!(!s.poll_due(before), "still resting");
+		assert!(s.poll_due(rest));
+
+		// The worker's own refresh (ticket 0) leaves ours waiting; a newer
+		// refresh's answer clears it, a failed one too.
+		s.refresh();
+		let ours = script.0.ticket.get();
+		script.answer(&mut s, 0, status(Vec::new()));
+		assert!(s.refreshing.is_some(), "ours is still queued");
+		let failed = Event::Failed { what: "status".into(), error: String::from("x") };
+		script.answer(&mut s, ours + 3, failed);
+		assert!(s.refreshing.is_none());
+	}
+
+	#[test]
+	fn an_open_diff_reloads_only_when_its_own_entry_changes() {
+		let script = Script::default();
+		let mut s = script.session();
+		let working = Working { files: vec![edited("a", 10), edited("b", 20)] };
+		script.answer(
+			&mut s,
+			1,
+			Event::Snapshot(Box::new(Snapshot { working, ..Snapshot::default() })),
+		);
+		let request = DiffRequest {
+			path:       String::from("a"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		s.open_file(request, OpenMode::Diff);
+		assert_eq!(script.diffs().len(), 1);
+
+		script.answer(&mut s, 1, status(vec![edited("a", 10), edited("b", 21)]));
+		assert_eq!(script.diffs().len(), 1, "only another file changed");
+
+		script.answer(&mut s, 1, status(vec![edited("a", 11), edited("b", 21)]));
+		assert_eq!(script.diffs().len(), 2, "its content changed");
+
+		let staged = WorkingFile {
+			staged: Some(Change::Modified),
+			unstaged: None,
+			staged_stamp: 5,
+			..edited("a", 0)
+		};
+		script.answer(&mut s, 1, status(vec![staged, edited("b", 21)]));
+		let diffs = script.diffs();
+		assert_eq!(diffs.len(), 3, "its side emptied");
+		assert_eq!(diffs[2].scope, Scope::Staged);
+		assert_eq!(s.open.as_ref().map(|o| &o.request.scope), Some(&Scope::Staged));
+
+		script.answer(&mut s, 1, status(vec![edited("b", 21)]));
+		assert!(s.open.is_none(), "its file left the status");
+		assert_eq!(script.diffs().len(), 3);
 	}
 }
