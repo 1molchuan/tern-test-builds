@@ -14,9 +14,9 @@
 //! `WasmStore` to run a wasm grammar; [`parse`] and [`parse_rope`] keep one per
 //! thread and replace it after [`WASM_STORE_BYTE_BUDGET`] bytes.
 
-use std::path::PathBuf;
 #[cfg(desktop)]
 use std::cell::RefCell;
+use std::path::PathBuf;
 #[cfg(native)]
 use std::sync::{LazyLock, OnceLock};
 

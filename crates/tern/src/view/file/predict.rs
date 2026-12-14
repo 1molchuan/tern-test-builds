@@ -792,7 +792,7 @@ mod native_providers {
 		#[cfg(desktop)]
 		if crate::omp::command().is_some() {
 			let omp = omp_slot
-				.get_or_insert_with(|| stencil_git::omp::Omp::new(crate::omp::command))
+				.get_or_insert_with(|| Omp::new(crate::omp::command))
 				.clone();
 			let model = if configured_model.is_empty() {
 				settings.carly.model().to_owned()
