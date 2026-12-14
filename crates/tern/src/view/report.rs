@@ -727,14 +727,25 @@ fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 		clear_perf(app);
 	}
 	let reveal = |app: &mut Tern, level, text: &str, sub: &str, dir: PathBuf| {
-		stencil_kit::toast_action(
-			&mut app.ui,
-			level,
-			text,
-			sub,
-			&stencil_platform::reveal_label(),
-			"",
-			move |doc| {
+		let reveal_label = stencil_platform::reveal_label();
+		let fix_label = tr!("stage.report.fix_it");
+		let fix = (kind == Kind::Performance).then(checkout).flatten().map(|root| {
+				let dir = dir.clone();
+				ToastAction {
+					label:    &fix_label,
+					keys:     "",
+					primary:  true,
+					on_click: Box::new(move |doc| {
+						let (root, dir) = (root.clone(), dir.clone());
+						super::defer(doc, move |app| fix_it(app, root, &dir));
+					}),
+				}
+			});
+		let reveal = ToastAction {
+			label:    &reveal_label,
+			keys:     "",
+			primary:  false,
+			on_click: Box::new(move |doc| {
 				let dir = dir.clone();
 				super::defer(doc, move |app| app.system.reveal_path(dir));
 			}),
@@ -784,6 +795,45 @@ fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 				ToastLevel::Error,
 				&tr!("stage.report.couldn_t_save_the_report"),
 				why,
+			);
+		},
+	}
+}
+
+/// The Tern checkout a development build runs from: the Cargo workspace
+/// holding this crate, found at run time ([`stencil_harness::SourceCrate`]).
+/// `None` in a shipping build, or when neither the working directory nor
+/// the executable lies in one.
+fn checkout() -> Option<PathBuf> {
+	if cfg!(stencil_shipping) {
+		return None;
+	}
+	let tern =
+		stencil_harness::SourceCrate { package: env!("CARGO_PKG_NAME"), source: file!() }.dir()?;
+	tern
+		.ancestors()
+		.find(|dir| dir.join("Cargo.lock").is_file())
+		.map(Path::to_owned)
+}
+
+/// Fix it: starts Settings' agent in checkout `root`, in a tab of its own,
+/// on the performance report saved in `dir` ([`report::fix_prompt`]); the
+/// agent takes focus.
+fn fix_it(app: &mut Tern, root: PathBuf, dir: &Path) {
+	let prompt = report::fix_prompt(dir);
+	match agents::start(app, root, None, prompt, Some(AgentPlacement::NewTab), false) {
+		Ok(pane) => {
+			tracing::info!(pane, report = %dir.display(), "agent started on a performance report");
+			app.render();
+			stage::focus_grid(app);
+		},
+		Err(error) => {
+			tracing::warn!(%error, "cannot start an agent on a performance report");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("stage.report.couldn_t_start_the_agent"),
+				&error,
 			);
 		},
 	}

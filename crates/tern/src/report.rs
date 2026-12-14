@@ -231,6 +231,20 @@ pub fn start(access: account::Access) {
 	}
 }
 
+/// The first prompt of the agent Fix it starts on the performance report
+/// saved in `dir` (a development build's toast, `view::report`), working
+/// in Tern's checkout.
+pub fn fix_prompt(dir: &Path) -> String {
+	format!(
+		"Tern was slow while I recorded a performance report, saved in {dir}: {TRACE} is a gzipped \
+		 Chrome trace of Tern over that time (every thread's spans and events, as ui.perfetto.dev \
+		 reads them), and {REPORT} holds the build, the system, the window, the frames it drew \
+		 meanwhile and the end of Tern's log. Find what made Tern slow and fix it in this checkout, \
+		 then tell me what it was and what you changed.",
+		dir = dir.display(),
+	)
+}
+
 /// The build service's report intake.
 fn url() -> String {
 	format!("{}/api/products/{PRODUCT}/reports", update::build_url())
