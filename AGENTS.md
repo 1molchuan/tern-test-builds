@@ -301,6 +301,8 @@ kache (`rustc-wrapper` in `~/.cargo/config.toml`, where set up) serves a crate o
 
 `cargo build --release -p stencil-tern` links `tern` alone; the bundle's helper `tern-tray` is a package of its own (`-p stencil-tern-tray`). `kache explain <crate>` names why a crate missed; `kache stats` shows the hit rate.
 
+Builds of one checkout and profile take turns on a lock over the build directory; the others print `Blocking waiting for file lock on build directory`, or nothing, and wait. That build is queued, not stuck: wait for it. Stop only a build you started, through the tool that started it, never by pattern (`pkill -f nextest`, `pkill -f "cargo build"`): the pattern matches every session's builds, and killing `cargo nextest` leaves its `cargo test --no-run` child building for nobody, holding the lock, until it dies on a broken pipe.
+
 ---
 
 ## Testing & QA
