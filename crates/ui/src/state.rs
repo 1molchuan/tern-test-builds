@@ -449,11 +449,11 @@ impl Document {
 			.entry(node)
 			.or_default()
 			.push(ContextWatch {
-				kind: TypeId::of::<T>(),
+				kind:    TypeId::of::<T>(),
 				resolve: Self::context_source::<T>,
-				source: Cell::new(source),
-				run: Some(run.clone()),
-				reader: None,
+				source:  Cell::new(source),
+				run:     Some(run.clone()),
+				reader:  None,
 			});
 		run(self, node);
 	}

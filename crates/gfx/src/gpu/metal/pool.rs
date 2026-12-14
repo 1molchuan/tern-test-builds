@@ -137,9 +137,9 @@ pub(super) struct Pool {
 #[derive(Default)]
 struct Published {
 	/// [`State::leased`] of the frame shown last.
-	order:      u64,
+	order:     u64,
 	/// Frames published so far.
-	count:      u64,
+	count:     u64,
 	/// Scale of the configured buffers, never sampled from AppKit on a
 	/// Metal scheduling thread.
 	scale:     f64,

@@ -514,7 +514,10 @@ impl Changes<'_> {
 		if self.repeated.contains_key(&id) && raw.version != old.version {
 			// A publication overrides all earlier references, whereas one
 			// changed edge alone cannot decide a repeated id's winner.
-			if self.newest.get(&id).is_none_or(|p| p.version != raw.version)
+			if self
+				.newest
+				.get(&id)
+				.is_none_or(|p| p.version != raw.version)
 				|| raw.version < old.version
 			{
 				return false;
@@ -526,7 +529,10 @@ impl Changes<'_> {
 	fn replace(&mut self, raw: &Arc<Fragment>, depth: usize) -> bool {
 		let id = raw.id;
 		let new = self.repeats.and_then(|r| r.pane(raw)).unwrap_or(raw);
-		let old = self.latest.get_mut(&id).expect("edge has a selected recording");
+		let old = self
+			.latest
+			.get_mut(&id)
+			.expect("edge has a selected recording");
 		if old.version == new.version && old.scene.realization() == new.scene.realization() {
 			return true;
 		}

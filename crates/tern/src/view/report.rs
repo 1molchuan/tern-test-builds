@@ -729,7 +729,10 @@ fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 	let reveal = |app: &mut Tern, level, text: &str, sub: &str, dir: PathBuf| {
 		let reveal_label = stencil_platform::reveal_label();
 		let fix_label = tr!("stage.report.fix_it");
-		let fix = (kind == Kind::Performance).then(checkout).flatten().map(|root| {
+		let fix = (kind == Kind::Performance)
+			.then(checkout)
+			.flatten()
+			.map(|root| {
 				let dir = dir.clone();
 				ToastAction {
 					label:    &fix_label,
@@ -755,7 +758,8 @@ fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 		if let Some(toast) = toast.actions(&mut app.ui, iter::once(reveal).chain(fix))
 			&& fixes
 		{
-			app.ui.attach_component_sheets(toast, stencil_kit::TOAST_HOST, &[REPORT]);
+			app.ui
+				.attach_component_sheets(toast, stencil_kit::TOAST_HOST, &[REPORT]);
 			app.ui.add_class(toast, "tn-fix");
 		}
 	};

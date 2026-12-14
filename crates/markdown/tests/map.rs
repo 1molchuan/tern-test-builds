@@ -9,7 +9,8 @@ use std::{fs, path::PathBuf};
 use serde_json::Value;
 use stencil_markdown::{
 	Block, BlockKind, Cell, Definitions, Document, Inline, ListItem, Marks, Options, Pos, RunKind,
-	SourceMap, StepsPart, TreeNode, chunk_iter, chunks, definitions, parse, parse_mapped, parse_with,
+	SourceMap, StepsPart, TreeNode, chunk_iter, chunks, definitions, parse, parse_mapped,
+	parse_with,
 };
 
 /// Constructs worth mapping that the fixtures do not all cover.
@@ -34,10 +35,14 @@ const CORPUS: &[&str] = &[
 	"> [!tip] Obsidian *title*\n> body\n\n:::details\nfolded\n\n:::insight\nnested\n:::\n\nPill \
 	 [INFERENCE] here.\n",
 	"- item\n  :::note\n  in a list\n\n  still\n  :::\n- next\n\n:::fold Unclosed\ntext\n\nmore\n",
-	":::steps\nDone so far:\n\n1. ✓ Reproduced with `bun test`\n2. [!] Suite: *two* failures\n3. [ ] Benchmark\n   not run\n\nThat's all.\n:::\n",
-	":::stats\n- 40 ms → 2 ms · p50 *latency*\n- 1.2 GB -> 300 MB · peak · memory\n- 682 · tests\n- just a value\n\n  more\n:::\n",
-	":::tree\n- src/\n  - main.rs: *entry*\n  - parse/\n    - block.rs\n- Cargo.toml\n\n  notes\n:::\n\n:::card A\none\n:::\n\n:::card\ntwo\n:::\n",
-	"See src/foo.ts:42, `./a/b.rs:3:7` and [x.rs:1](y). Not Makefile:3.\n\n```diff src/a.rs\n@@ -1 +1 @@\n-a\n+b\n```\n",
+	":::steps\nDone so far:\n\n1. ✓ Reproduced with `bun test`\n2. [!] Suite: *two* failures\n3. [ \
+	 ] Benchmark\n   not run\n\nThat's all.\n:::\n",
+	":::stats\n- 40 ms → 2 ms · p50 *latency*\n- 1.2 GB -> 300 MB · peak · memory\n- 682 · \
+	 tests\n- just a value\n\n  more\n:::\n",
+	":::tree\n- src/\n  - main.rs: *entry*\n  - parse/\n    - block.rs\n- Cargo.toml\n\n  \
+	 notes\n:::\n\n:::card A\none\n:::\n\n:::card\ntwo\n:::\n",
+	"See src/foo.ts:42, `./a/b.rs:3:7` and [x.rs:1](y). Not Makefile:3.\n\n```diff src/a.rs\n@@ -1 \
+	 +1 @@\n-a\n+b\n```\n",
 	"Text with trailing   \nspaces and `` ` `` ticks, `  padded  `, [a *b* c](</x y>)\n",
 	"<!--\n\ncomment with blank lines\n\n-->\n\nafter\n",
 	"para\n\n```\norphan fence\n\n# Heading\n\n| a | b |\n|---|---|\n",

@@ -697,7 +697,8 @@ impl backend::Commands<Metal> for Commands {
 				height: height as usize,
 			});
 		}
-		// `self.state` is already `State::EMPTY` (initialized empty and reset in `end_pass_encoder`).
+		// `self.state` is already `State::EMPTY` (initialized empty and reset in
+		// `end_pass_encoder`).
 		self.render = Some(Obj(render));
 		self.blank = desc.stamp.map(|stamp| Stamped {
 			watch: stamp.watch.clone(),

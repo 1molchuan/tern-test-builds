@@ -733,8 +733,8 @@ impl Bar {
 				.min(1.0);
 			let k = GOO * to.d * (1.0 - (1.0 - astir).powi(2));
 			whole.push(union(to.d, k, body.pill.x, body.blobs.iter()));
-			let mut frame = Frame::new().set(shape, UserValue(&union(to.d, k, body.pill.x, self.ringed(body))));
-			if self.active.is_some() {
+			let mut frame =
+				Frame::new().set(shape, UserValue(&union(to.d, k, body.pill.x, self.ringed(body))));			if self.active.is_some() {
 				// The new hue spreads from where the pill ended: left over
 				// the pill's old one, right over the incoming bubble.
 				let over = ease((t - dt) / WIPE_S);

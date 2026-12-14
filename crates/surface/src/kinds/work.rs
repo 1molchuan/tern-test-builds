@@ -472,7 +472,10 @@ fn open_pop(ui: &Document, m: &Mounted) -> Option<NodeId> {
 }
 
 fn pop_el(ui: &Document, root: NodeId) -> Option<NodeId> {
-	ui.children(root).iter().copied().find(|&c| ui.has_class(c, "sf-ck-pop"))
+	ui.children(root)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "sf-ck-pop"))
 }
 
 /// Presents HUD checklist popover `pop` in the top layer with light-dismiss
@@ -484,7 +487,9 @@ fn present_pop(ui: &mut Document, pop: NodeId, pill: NodeId) {
 
 /// Whether a HUD checklist's popover is open.
 pub fn popover_open(st: &State, ui: &Document) -> bool {
-	st.nodes.of_kind(Kind::Checklist).any(|m| open_pop(ui, m).is_some())
+	st.nodes
+		.of_kind(Kind::Checklist)
+		.any(|m| open_pop(ui, m).is_some())
 }
 
 /// Closes every open HUD popover (Escape), as a click on its pill does;

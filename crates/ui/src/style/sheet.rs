@@ -353,9 +353,10 @@ impl Rule {
 		trivial: bool,
 	) -> Option<u32> {
 		// Isolated media and inspector probes don't have an index entry.
-		let contextual = self.conditions.as_ref().is_some_and(|group| {
-			self.source.iter().any(|source| group.contextual(source))
-		});
+		let contextual = self
+			.conditions
+			.as_ref()
+			.is_some_and(|group| self.source.iter().any(|source| group.contextual(source)));
 		let test = SubjectTest::new(proven, trivial, contextual);
 		self.match_selector(doc, node, selector, test, |group| {
 			let active = doc.styles.index.active_scopes(doc, node);
@@ -778,18 +779,15 @@ impl RuleIndex {
 		let compiled = &rule.selectors[usize::from(selector)];
 		let filter = compiled.ancestor_filter(values);
 		let (filing, state, proven) = compiled.filing();
-		let (scopes, contextual) = rule.conditions.as_ref().map_or((ScopeMask::EMPTY, false), |group| {
-			(group.mask, group.contextual(&rule.source[usize::from(selector)]))
-		});
+		let (scopes, contextual) = rule
+			.conditions
+			.as_ref()
+			.map_or((ScopeMask::EMPTY, false), |group| {
+				(group.mask, group.contextual(&rule.source[usize::from(selector)]))
+			});
 		let test = SubjectTest::new(proven, proven && compiled.is_single(), contextual);
-		let entry = || Entry {
-			filter: filter.clone(),
-			scopes,
-			rule: Rc::clone(rule),
-			selector,
-			state,
-			test,
-		};
+		let entry =
+			|| Entry { filter: filter.clone(), scopes, rule: Rc::clone(rule), selector, state, test };
 		match filing {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
 			Filing::Parent(keys) => keys

@@ -324,8 +324,12 @@ mod tests {
 			.iter()
 			.filter(|&&n| doc.has_class(n, "kbd"))
 			.map(|&kbd| {
-				let caps: Vec<_> =
-					doc.children(kbd).iter().copied().filter(|&c| doc.has_class(c, "kbd-cap")).collect();
+				let caps: Vec<_> = doc
+					.children(kbd)
+					.iter()
+					.copied()
+					.filter(|&c| doc.has_class(c, "kbd-cap"))
+					.collect();
 				if caps.is_empty() {
 					return vec![doc.text_content(kbd)];
 				}
@@ -341,7 +345,10 @@ mod tests {
 					.collect()
 			})
 			.collect();
-		let then = doc.children(root).iter().any(|&n| doc.has_class(n, "kbd-then"));
+		let then = doc
+			.children(root)
+			.iter()
+			.any(|&n| doc.has_class(n, "kbd-then"));
 		(chords, then)
 	}
 
@@ -373,7 +380,10 @@ mod tests {
 	fn a_sequence_draws_a_cap_per_chord_with_then_only_between_caps() {
 		let keys = written_caps("Ctrl+B %");
 		let boxed = drawn(Kbds::default().keys(&keys));
-		assert_eq!(boxed, (vec![vec!["Ctrl".to_owned(), "B".to_owned()], vec!["%".to_owned()]], true));
+		assert_eq!(
+			boxed,
+			(vec![vec!["Ctrl".to_owned(), "B".to_owned()], vec!["%".to_owned()]], true)
+		);
 		let plain = drawn(Kbds::default().keys(&keys).plain(true));
 		assert_eq!(plain, (boxed.0, false));
 	}

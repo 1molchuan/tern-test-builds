@@ -1736,7 +1736,12 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 
 	/// Opens list item `id` in the map (its marker, and the `marker` range
 	/// of a task box or status marker).
-	fn open_item(&self, id: usize, marker: Option<std::ops::Range<usize>>, m: &mut Mapper<'_>) -> (Opened, usize) {
+	fn open_item(
+		&self,
+		id: usize,
+		marker: Option<std::ops::Range<usize>>,
+		m: &mut Mapper<'_>,
+	) -> (Opened, usize) {
 		let node = &self.nodes[id];
 		let width = match node.kind {
 			Kind::Item { width, .. } => width,
@@ -1804,7 +1809,8 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 	fn tile(&self, id: usize, mermaid: &mut usize, m: &mut Mapper<'_>) -> Tile<'a> {
 		let (open, own_end) = self.open_item(id, None, m);
 		let children = &self.nodes[id].children;
-		let mut tile = Tile { from: None, value: None, label: None, delta: None, blocks: Vec::new() };
+		let mut tile =
+			Tile { from: None, value: None, label: None, delta: None, blocks: Vec::new() };
 		let mut rest = &children[..];
 		if let Some(&first) = children.first()
 			&& let Kind::Paragraph(lines) = &self.nodes[first].kind
@@ -1881,9 +1887,8 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			None => (rest, None, &[][..]),
 		};
 		self.blocks_of(head, mermaid, m, &mut blocks);
-		let kids: Vec<TreeNode<'a>> = list.map_or_default(|list| {
-			self.list_items(list, m, |id, m| self.tree_node(id, mermaid, m))
-		});
+		let kids: Vec<TreeNode<'a>> = list
+			.map_or_default(|list| self.list_items(list, m, |id, m| self.tree_node(id, mermaid, m)));
 		let mut after = Vec::new();
 		self.blocks_of(tail, mermaid, m, &mut after);
 		m.close(open, own_end);

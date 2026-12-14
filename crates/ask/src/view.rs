@@ -60,7 +60,8 @@ const CARD: &str = "card";
 /// Enter's green (`[data-variant]` outranks the quiet look's own color,
 /// whose scope sits closer); questions in bold; no gap above a said line's
 /// first paragraph or below its last.
-pub const CSS: &str = "\
+pub const CSS: &str =
+	"\
 [data-role='ask.thought'] { font-style: italic; color: var(--sf-c-muted); }
 [data-role='ask.text'] { color: var(--sf-c-muted); }
 .sf-row[data-role^='ask.card'] { align-self: flex-start; max-width: 100%; min-height: 32px; \

@@ -225,19 +225,18 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 				Frame::new()
 					.set(Property::Transform, Transform::translate_y((h * 0.25).min(4.0)))
 					.set(
-					Property::ClipPath,
-					Value::ClipPath(Box::new(ClipPath {
-						reference: ClipBox::Border,
-						shape:     Some(ClipShape::Inset(InsetRect {
-							top:    Length::Percent(100.0),
-							right:  Length::ZERO,
-							bottom: Length::ZERO,
-							left:   Length::ZERO,
-							radii:  InsetRect::SQUARE,
+						Property::ClipPath,
+						Value::ClipPath(Box::new(ClipPath {
+							reference: ClipBox::Border,
+							shape:     Some(ClipShape::Inset(InsetRect {
+								top:    Length::Percent(100.0),
+								right:  Length::ZERO,
+								bottom: Length::ZERO,
+								left:   Length::ZERO,
+								radii:  InsetRect::SQUARE,
+							})),
 						})),
-					})),
-				),
-				Frame::new()
+					),				Frame::new()
 					.set(Property::Transform, Transform::translate_y(0.0_f32))
 					.set(Property::ClipPath, inset(0.0, 0.0, 0.0, 0.0, 0.0)),
 			]),

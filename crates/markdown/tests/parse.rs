@@ -1173,7 +1173,8 @@ fn chunked_parse_equals_a_whole_parse_across_directives() {
 
 #[test]
 fn step_markers_set_the_status_and_leave_the_content() {
-	let src = ":::steps\nBefore.\n\n1. ✓ a\n2. ✔ b\n3. [x] c\n4. ✗ d\n5. ✘ e\n6. [!] f\n7. ○ g\n8. [ ] h\n9. i\n- ✓x\n\nAfter.\n:::";
+	let src = ":::steps\nBefore.\n\n1. ✓ a\n2. ✔ b\n3. [x] c\n4. ✗ d\n5. ✘ e\n6. [!] f\n7. ○ g\n8. \
+	           [ ] h\n9. i\n- ✓x\n\nAfter.\n:::";
 	let [Block::Steps(parts)] = &blocks(src)[..] else {
 		panic!("{:?}", blocks(src));
 	};
@@ -1185,15 +1186,29 @@ fn step_markers_set_the_status_and_leave_the_content() {
 			StepsPart::Block(b) => got.push(format!("block {}", outline(std::slice::from_ref(b)))),
 			StepsPart::Steps(steps) => {
 				got.push("list".to_owned());
-				got.extend(steps.iter().map(|s| format!("{:?} {}", s.status, outline(&s.blocks))));
+				got.extend(
+					steps
+						.iter()
+						.map(|s| format!("{:?} {}", s.status, outline(&s.blocks))),
+				);
 			},
 		}
 	}
 	let want: Vec<String> = ["block Before.".to_owned(), "list".to_owned()]
 		.into_iter()
 		.chain(
-			[(Done, "a"), (Done, "b"), (Done, "c"), (Failed, "d"), (Failed, "e"), (Failed, "f"), (Pending, "g"), (Pending, "h"), (Pending, "i")]
-				.map(|(s, t)| format!("{s:?} {t}")),
+			[
+				(Done, "a"),
+				(Done, "b"),
+				(Done, "c"),
+				(Failed, "d"),
+				(Failed, "e"),
+				(Failed, "f"),
+				(Pending, "g"),
+				(Pending, "h"),
+				(Pending, "i"),
+			]
+			.map(|(s, t)| format!("{s:?} {t}")),
 		)
 		// A marker must be followed by whitespace.
 		.chain(["list".to_owned(), "Pending ✓x".to_owned(), "block After.".to_owned()])
@@ -1218,22 +1233,29 @@ fn tiles(src: &str) -> Vec<(String, String, String, Option<i64>)> {
 
 #[test]
 fn stats_split_at_the_last_dot_and_compute_deltas() {
-	let t = |a: &str, b: &str, c: &str, d: Option<i64>| (a.to_owned(), b.to_owned(), c.to_owned(), d);
+	let t =
+		|a: &str, b: &str, c: &str, d: Option<i64>| (a.to_owned(), b.to_owned(), c.to_owned(), d);
 	assert_eq!(tiles(":::stats\n- 40 ms → 2 ms · p50 latency\n- 3 · x · y\n- 682\n:::"), [
 		t("40 ms", "2 ms", "p50 latency", Some(-95)),
 		t("", "3 · x", "y", None),
 		t("", "682", "", None),
 	]);
-	assert_eq!(tiles(":::metrics\n- 1.2 GB -> 300 MB · peak\n- 0 → 5 · zero\n- 1000 → 1001 · tiny\n- 8 → 9 · half\n- 200 → 199 · down half\n- -4 → +2 · signs\n:::"), [
-		// Unit mismatch, before 0, rounds to 0: no delta.
-		t("1.2 GB", "300 MB", "peak", None),
-		t("0", "5", "zero", None),
-		t("1000", "1001", "tiny", None),
-		// 12.5 rounds up, -0.5 to 0 (as JavaScript's `Math.round`).
-		t("8", "9", "half", Some(13)),
-		t("200", "199", "down half", None),
-		t("-4", "+2", "signs", Some(-150)),
-	]);
+	assert_eq!(
+		tiles(
+			":::metrics\n- 1.2 GB -> 300 MB · peak\n- 0 → 5 · zero\n- 1000 → 1001 · tiny\n- 8 → 9 · \
+			 half\n- 200 → 199 · down half\n- -4 → +2 · signs\n:::"
+		),
+		[
+			// Unit mismatch, before 0, rounds to 0: no delta.
+			t("1.2 GB", "300 MB", "peak", None),
+			t("0", "5", "zero", None),
+			t("1000", "1001", "tiny", None),
+			// 12.5 rounds up, -0.5 to 0 (as JavaScript's `Math.round`).
+			t("8", "9", "half", Some(13)),
+			t("200", "199", "down half", None),
+			t("-4", "+2", "signs", Some(-150)),
+		]
+	);
 	// Grouping commas are no number.
 	assert_eq!(tiles(":::stats\n- 1,000 → 2,000 · n\n:::")[0].3, None);
 }
@@ -1256,10 +1278,14 @@ fn trees_nest_their_lists() {
 			.collect::<Vec<_>>()
 			.join(" ")
 	}
-	let src = ":::tree\n- src/\n  - main.rs: entry\n  - parse\n\n    notes\n\n    - block.rs\n- Cargo.toml\n:::";
+	let src = ":::tree\n- src/\n  - main.rs: entry\n  - parse\n\n    notes\n\n    - block.rs\n- \
+	           Cargo.toml\n:::";
 	match &blocks(src)[..] {
 		[Block::Tree { nodes, .. }] => {
-			assert_eq!(shape(nodes), "src//(main.rs: entry[] parse/(block.rs[])[notes])[] Cargo.toml[]");
+			assert_eq!(
+				shape(nodes),
+				"src//(main.rs: entry[] parse/(block.rs[])[notes])[] Cargo.toml[]"
+			);
 		},
 		other => panic!("{other:?}"),
 	}
@@ -1267,7 +1293,8 @@ fn trees_nest_their_lists() {
 
 #[test]
 fn cards_group_like_tabs_and_chunk_whole() {
-	let src = ":::card A\none\n:::\n\n:::card\ntwo\n:::\n\npara\n\n::::grid\nlead\n:::card C\nc\n:::\n::::\n";
+	let src = ":::card A\none\n:::\n\n:::card\ntwo\n:::\n\npara\n\n::::grid\nlead\n:::card \
+	           C\nc\n:::\n::::\n";
 	assert_eq!(outline(&blocks(src)), "cards[A:one | :two] para cards[C:lead c]");
 	let parts = chunks(src);
 	let chunked: Vec<_> = parts
@@ -1313,7 +1340,10 @@ fn file_locations_link_in_text_and_code() {
 		pair("x.rs:1–2", "x.rs#L1-L2"),
 		pair("~/n.md:9", "~/n.md#L9"),
 	]);
-	assert_eq!(in_app("`src/foo.ts:42` and `docs/a.md`"), [pair("src/foo.ts:42", "code"), pair("docs/a.md", "code")]);
+	assert_eq!(in_app("`src/foo.ts:42` and `docs/a.md`"), [
+		pair("src/foo.ts:42", "code"),
+		pair("docs/a.md", "code")
+	]);
 	// Not locations, or not where they may stand.
 	for no in [
 		"Makefile:3 localhost:8080 0.0.0.0:3000 foo.ts:0",
@@ -1340,4 +1370,3 @@ fn diff_fences_name_their_file() {
 		other => panic!("{other:?}"),
 	}
 }
-

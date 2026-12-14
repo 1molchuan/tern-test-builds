@@ -55,9 +55,8 @@ impl RepeatPlan {
 				let plain = |f: &Fragment| {
 					!f.scene.has_repeat_drawings() && f.scene.fragment_commands().len() == 0
 				};
-				self.dirty |= self.panes.contains_key(&id)
-					|| !plain(new)
-					|| !selected.is_some_and(plain);
+				self.dirty |=
+					self.panes.contains_key(&id) || !plain(new) || !selected.is_some_and(plain);
 			} else {
 				// Explicit removal releases the old published recording's
 				// realization and any children it alone reached immediately.
@@ -296,13 +295,8 @@ mod tests {
 		let record = |version, x, color| {
 			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
-			let leaf = Arc::new(Fragment {
-				id: child,
-				version,
-				size: rect.size(),
-				origin: Vec2::ZERO,
-				scene,
-			});
+			let leaf =
+				Arc::new(Fragment { id: child, version, size: rect.size(), origin: Vec2::ZERO, scene });
 			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fragment(Rect::new(x, 0.0, 10.0, 10.0), &leaf);
 			// A changing amount of inline ink above the child prevents
@@ -311,13 +305,7 @@ mod tests {
 				scene.fill(Rect::new(0.0, 0.0, 1.0, 1.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 			}
 			scene.repeatable(Vec2::ONE, &ink);
-			Arc::new(Fragment {
-				id: parent,
-				version,
-				size: rect.size(),
-				origin: Vec2::ZERO,
-				scene,
-			})
+			Arc::new(Fragment { id: parent, version, size: rect.size(), origin: Vec2::ZERO, scene })
 		};
 		let root = |pane: &Arc<Fragment>| {
 			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);

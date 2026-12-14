@@ -1006,7 +1006,9 @@ impl Blends {
 			// layout. Check the path even above the first isolating group.
 			let mut at = node;
 			while at != doc.root() {
-				let Some(parent) = doc.parent(at) else { continue 'blend };
+				let Some(parent) = doc.parent(at) else {
+					continue 'blend;
+				};
 				if self.ancestors.contains(&parent) {
 					break;
 				}

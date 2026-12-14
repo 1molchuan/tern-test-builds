@@ -526,7 +526,11 @@ mod tests {
 		assert_eq!(accel.label(Keymap::Apple), "⌥⇧⌘Z");
 		assert_eq!(accel.label(Keymap::Pc), "Ctrl+Alt+Shift+Z");
 		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Apple), "⌃⌘⌫");
-		let win = if cfg!(any(target_os = "linux", target_os = "android")) { "Super" } else { "Win" };
+		let win = if cfg!(any(target_os = "linux", target_os = "android")) {
+			"Super"
+		} else {
+			"Win"
+		};
 		assert_eq!(parse("Ctrl+Meta+Backspace").label(Keymap::Pc), format!("Ctrl+{win}+Backspace"));
 		assert_eq!(parse("F11").label(Keymap::Pc), "F11");
 		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Apple), "⌘+");

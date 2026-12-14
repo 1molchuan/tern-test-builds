@@ -384,8 +384,8 @@ fn step(
 		read_only,
 	});
 	phone_sheet::retitle(app, title(&s.values), Some(sub(s.at, s.of)));
-	let keys = frames([Frame::new().set(P::Opacity, 0.0_f32), Frame::new().set(P::Opacity, 1.0_f32)]);
-	app.ui.animate(page, keys, timing(STEP_MS, OUT, Fill::None));
+	let keys =
+		frames([Frame::new().set(P::Opacity, 0.0_f32), Frame::new().set(P::Opacity, 1.0_f32)]);	app.ui.animate(page, keys, timing(STEP_MS, OUT, Fill::None));
 	if let Some(t) = super::file_handle(app, id)
 		.and_then(|h| h.view(&app.ui))
 		.and_then(|v| v.table())

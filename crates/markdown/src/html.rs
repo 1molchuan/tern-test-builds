@@ -9,7 +9,9 @@
 
 use std::fmt::Write as _;
 
-use crate::{Align, Block, Cell, Inline, LengthUnit, Options, StepStatus, StepsPart, TreeNode, parse};
+use crate::{
+	Align, Block, Cell, Inline, LengthUnit, Options, StepStatus, StepsPart, TreeNode, parse,
+};
 
 /// The HTML rendering of Markdown `src`.
 pub fn render(src: &str) -> String {

@@ -276,8 +276,11 @@ fn droplet_frames(samples: &[DropRect]) -> Vec<Frame> {
 		.enumerate()
 		.map(|(i, d)| {
 			let px = |v: f64| {
-				Length::from(if i == last { v } else { (v * 10.0).round() / 10.0 })
-			};
+				Length::from(if i == last {
+					v
+				} else {
+					(v * 10.0).round() / 10.0
+				})			};
 			Frame::new()
 				.set(Property::Left, px(d.rect.x))
 				.set(Property::Top, px(d.rect.y))

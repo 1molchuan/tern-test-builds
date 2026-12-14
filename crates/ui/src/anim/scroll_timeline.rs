@@ -46,7 +46,8 @@ use crate::{
 	gfx::Vec2,
 };
 
-/// An effect id survives transitions starting or ending earlier in composite order.
+/// An effect id survives transitions starting or ending earlier in composite
+/// order.
 struct Target {
 	node: NodeId,
 	id:   u64,
@@ -99,18 +100,20 @@ impl Plan {
 				let (source, axis) = resolver
 					.source(node, &link.timeline)
 					.map_or((None, 0), |(src, axis)| (Some(src), axis));
-				self.sources.entry(source).or_default().targets.push(Target {
-					node,
-					id: effect.id,
-					axis,
-				});
+				self
+					.sources
+					.entry(source)
+					.or_default()
+					.targets
+					.push(Target { node, id: effect.id, axis });
 			}
 		}
 	}
 }
 
 /// Active scroll-driven effects, indexed by node on mutation and by source
-/// when sampling. The document's general mutation clock is not a timeline input.
+/// when sampling. The document's general mutation clock is not a timeline
+/// input.
 #[derive(Default)]
 pub(super) struct Cache {
 	linked:       HashMap<NodeId, SmallVec<[(u64, f64); 1]>>,
@@ -318,9 +321,8 @@ pub fn sync(doc: &mut Document) -> bool {
 				.find(|e| e.id == id)
 				.expect("active scroll effect");
 			let link = effect.scroll.as_deref_mut().expect("active scroll link");
-			let local = position.and_then(|(offset, max)| {
-				local_time_at(offset[axis], max[axis], link, &effect.timing)
-			});
+			let local = position
+				.and_then(|(offset, max)| local_time_at(offset[axis], max[axis], link, &effect.timing));
 			if local != link.local {
 				link.local = local;
 				plan.moved.push(node);
@@ -399,7 +401,10 @@ impl<'a> Resolver<'a> {
 
 	fn scrolls(&mut self, node: NodeId) -> bool {
 		let doc = self.doc;
-		*self.watch(node).scroller.get_or_insert_with(|| scrolls(doc, node))
+		*self
+			.watch(node)
+			.scroller
+			.get_or_insert_with(|| scrolls(doc, node))
 	}
 
 	fn source(&mut self, node: NodeId, timeline: &'a Timeline) -> Option<Resolved> {
@@ -411,7 +416,10 @@ impl<'a> Resolver<'a> {
 				let source = match scroller {
 					Scroller::Nearest => {
 						self.watch(node);
-						let source = doc.inclusive_ancestors(node).skip(1).find(|&n| self.scrolls(n))?;
+						let source = doc
+							.inclusive_ancestors(node)
+							.skip(1)
+							.find(|&n| self.scrolls(n))?;
 						return Some((source, axis.index()));
 					},
 					Scroller::Root => {
@@ -456,7 +464,12 @@ impl<'a> Resolver<'a> {
 			}
 			for at in doc.inclusive_ancestors(node).skip(1) {
 				self.watch(at);
-				if doc.node(at).style.computed.is(Property::TimelineScope, Keyword::None) {
+				if doc
+					.node(at)
+					.style
+					.computed
+					.is(Property::TimelineScope, Keyword::None)
+				{
 					continue;
 				}
 				for (name, axis) in names(doc, node) {
@@ -485,7 +498,9 @@ fn names(doc: &Document, node: NodeId) -> impl Iterator<Item = (&str, usize)> {
 	let axes = style.get(Property::ScrollTimelineAxis);
 	names.iter().enumerate().map(move |(i, name)| {
 		let axis = match axes {
-			Value::Keywords(axes) if !axes.is_empty() => ScrollAxis::from_keyword(axes[i % axes.len()]),
+			Value::Keywords(axes) if !axes.is_empty() => {
+				ScrollAxis::from_keyword(axes[i % axes.len()])
+			},
 			_ => None,
 		};
 		(name.as_str(), axis.unwrap_or_default().index())
@@ -507,7 +522,8 @@ fn scopes(doc: &Document, node: NodeId, name: &str) -> bool {
 /// scroll position of its own ([`Document::set_timeline_scroll`]).
 fn scrolls(doc: &Document, node: NodeId) -> bool {
 	doc.node(node).layout.has_box
-		&& (doc.anim.sources.contains_key(&node) || crate::input::scroll::programmatic_scroller(doc, node))
+		&& (doc.anim.sources.contains_key(&node)
+			|| crate::input::scroll::programmatic_scroller(doc, node))
 }
 
 #[cfg(test)]

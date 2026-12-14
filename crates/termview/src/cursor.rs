@@ -36,7 +36,8 @@ impl Grid {
 			let style = self.options.composer;
 			let moving = ui.placement_animating(c)
 				|| ui.placement_animating(self.drawn.rows_el)
-				|| ((style.glide_ms > 0 || style.effects()) && ui.placement_animating(self.editor.fx_top));
+				|| ((style.glide_ms > 0 || style.effects())
+					&& ui.placement_animating(self.editor.fx_top));
 			(
 				c,
 				ui.generation(),
@@ -95,7 +96,9 @@ impl Grid {
 				let p1 = ui.to_local(self.editor.fx_top, r.right(), r.bottom())?;
 				Some(gfx::Rect::from_origin_size(p0, (p1 - p0).into()))
 			});
-		if old != node && let Some(old) = old.filter(|&c| ui.contains(c)) {
+		if old != node
+			&& let Some(old) = old.filter(|&c| ui.contains(c))
+		{
 			ui.remove_class(old, "tv-gliding");
 		}
 		// set_options handles the style itself; only Vim mode can override it.
@@ -113,7 +116,9 @@ impl Grid {
 				ui.add_class(c, "tv-gliding");
 			}
 		} else {
-			if self.editor.composer_fx.gliding() && let Some(c) = node {
+			if self.editor.composer_fx.gliding()
+				&& let Some(c) = node
+			{
 				ui.remove_class(c, "tv-gliding");
 			}
 			self.editor.composer_fx.hide();

@@ -593,12 +593,7 @@ fn composite_hash(layer: &Layer, opacity: f32, images: &HashMap<u64, ImageEntry>
 /// parent's origin `parent`: an affine transform with its translation taken
 /// between the two anchors; a perspective one (not translation-invariant)
 /// with both anchors.
-fn placement(
-	layer: &Layer,
-	m: &Mat4,
-	parent: Origin,
-	last: &mut Option<([u32; 16], u64)>,
-) -> u64 {
+fn placement(layer: &Layer, m: &Mat4, parent: Origin, last: &mut Option<([u32; 16], u64)>) -> u64 {
 	let o = anchor(layer);
 	let mut h = hasher();
 	if m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.z_axis.w == 0.0 && m.w_axis.w == 1.0 {
@@ -861,56 +856,56 @@ impl SceneHashes {
 			let cmds = &owner.local_commands()[range];
 			for (j, (cmd, cmd_out)) in cmds.iter().zip(out).enumerate() {
 				let i = start + j;
-				let own =
-					match cmd {
-						Cmd::PushLayer(layer) => {
-							let layer = owner.data.layer(*layer);
-							let mut h = hasher();
-							raster_params(layer, images, &mut h);
-							backdrops += usize::from(layer.reads_backdrop());
-							vibrant += usize::from(layer.vibrancy.is_some());
-							// Resolve here while we have the physical owner. A pop
-							// can be many splices away from its matching push.
-							let (opacity, transform) = slots.values(layer);
-							let at = placement(layer, transform, origin, &mut self.affine);
-							origin = Origin::of(layer);
-							open.push(OpenLayer {
-								at: i,
-								content: h,
-								before: (backdrops, vibrant),
-								origin,
-								composite: composite_with_opacity(layer, opacity, images),
-								placement: at,
-							});
-							if !same {
-								self.layers.push(i);
-							}
+				let own = match cmd {
+					Cmd::PushLayer(layer) => {
+						let layer = owner.data.layer(*layer);
+						let mut h = hasher();
+						raster_params(layer, images, &mut h);
+						backdrops += usize::from(layer.reads_backdrop());
+						vibrant += usize::from(layer.vibrancy.is_some());
+						// Resolve here while we have the physical owner. A pop
+						// can be many splices away from its matching push.
+						let (opacity, transform) = slots.values(layer);
+						let at = placement(layer, transform, origin, &mut self.affine);
+						origin = Origin::of(layer);
+						open.push(OpenLayer {
+							at: i,
+							content: h,
+							before: (backdrops, vibrant),
+							origin,
+							composite: composite_with_opacity(layer, opacity, images),
+							placement: at,
+						});
+						if !same {
+							self.layers.push(i);
+						}
+						*cmd_out = 0;
+						continue;
+					},
+					Cmd::PopLayer => {
+						let Some(layer) = open.pop() else {
 							*cmd_out = 0;
 							continue;
-						},
-						Cmd::PopLayer => {
-							let Some(layer) = open.pop() else {
-								*cmd_out = 0;
-								continue;
-							};
-							origin = open.last().map_or(Origin::CANVAS, |o| o.origin);
-							self.end[layer.at] = i + 1;
-							self.backdrop_below[layer.at] = backdrops != layer.before.0;
-							self.vibrant_below[layer.at] = vibrant != layer.before.1;
-							let content = layer.content.finish();
-							self.layer[layer.at] = content;
-							mix(mix(layer.composite, content), layer.placement)
-						},
-						Cmd::Image { .. } | Cmd::Mask { .. } => live_hash(owner, cmd, images, origin)
-							.expect("a live command hashes live state"),
-						#[cfg(feature = "custom-gpu")]
-						Cmd::Node { .. } => {
-							self.live = true;
-							live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
-						},
-						_ if same => self.kept[i],
-						_ => cmd_hash(owner, cmd, base + j, origin, cache),
-					};
+						};
+						origin = open.last().map_or(Origin::CANVAS, |o| o.origin);
+						self.end[layer.at] = i + 1;
+						self.backdrop_below[layer.at] = backdrops != layer.before.0;
+						self.vibrant_below[layer.at] = vibrant != layer.before.1;
+						let content = layer.content.finish();
+						self.layer[layer.at] = content;
+						mix(mix(layer.composite, content), layer.placement)
+					},
+					Cmd::Image { .. } | Cmd::Mask { .. } => {
+						live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
+					},
+					#[cfg(feature = "custom-gpu")]
+					Cmd::Node { .. } => {
+						self.live = true;
+						live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
+					},
+					_ if same => self.kept[i],
+					_ => cmd_hash(owner, cmd, base + j, origin, cache),
+				};
 				*cmd_out = own;
 				if let Some(parent) = open.last_mut() {
 					parent.content.write_u64(own);

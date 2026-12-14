@@ -1025,10 +1025,7 @@ pub fn toggle(app: &mut Tern) {
 		let (d, fade) = from
 			.iter()
 			.find(|(t, _)| *t == tab)
-			.map_or((Vec2::new(-16.0, 0.0), 0.0_f32), |(_, r)| {
-				(r.origin() - to.origin(), 0.55_f32)
-			});
-		let (dx, dy) = (f64::from(zoom.local(d.x)), f64::from(zoom.local(d.y)));
+			.map_or((Vec2::new(-16.0, 0.0), 0.0_f32), |(_, r)| (r.origin() - to.origin(), 0.55_f32));		let (dx, dy) = (f64::from(zoom.local(d.x)), f64::from(zoom.local(d.y)));
 		let keys = frames([
 			Frame::new()
 				.set(Property::Transform, Transform::translate(dx, dy))

@@ -395,7 +395,12 @@ impl Needs {
 			seen.push(fresh.key);
 			changed |= self.put(fresh, again.contains(&pane.id), now);
 		}
-		for e in s.inbox.entries().iter().filter(|e| e.alert == Alert::Failed) {
+		for e in s
+			.inbox
+			.entries()
+			.iter()
+			.filter(|e| e.alert == Alert::Failed)
+		{
 			let Some(pane) = s.pane(e.pane) else {
 				continue;
 			};

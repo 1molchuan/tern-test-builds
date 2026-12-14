@@ -17417,4 +17417,3 @@ fn a_run_moved_by_a_block_before_it_keeps_its_lines_their_focus_and_the_selectio
 	assert!(pane.app.ui.has_class(t1, "sf-folded"));
 	assert!(pane.app.ui.attr(t1, "inert").is_none(), "no closing is left behind");
 }
-

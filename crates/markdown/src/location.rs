@@ -74,7 +74,8 @@ pub(crate) fn bare(s: &str, at: usize) -> Option<(Location, usize)> {
 	let mut found = 0;
 	let loc = read(s, at, |end| {
 		let right = s[end..].chars().next().is_none_or(|c| {
-			c.is_whitespace() || matches!(c, ')' | ']' | '"' | '\'' | ',' | '.' | ';' | ':' | '!' | '?')
+			c.is_whitespace()
+				|| matches!(c, ')' | ']' | '"' | '\'' | ',' | '.' | ';' | ':' | '!' | '?')
 		});
 		if right {
 			found = end;
@@ -116,7 +117,11 @@ fn read(s: &str, at: usize, mut ends: impl FnMut(usize) -> bool) -> Option<Locat
 		slash = true;
 	} else {
 		while b[i..].starts_with(b"./") || b[i..].starts_with(b"../") {
-			i += if b[i] == b'.' && b.get(i + 1) == Some(&b'.') { 3 } else { 2 };
+			i += if b[i] == b'.' && b.get(i + 1) == Some(&b'.') {
+				3
+			} else {
+				2
+			};
 			slash = true;
 		}
 	}
@@ -183,10 +188,32 @@ mod tests {
 
 	#[test]
 	fn whole_locations() {
-		for yes in ["foo.ts:42", "src/foo.ts:42-50", "./a/b.rs:3:7", "../../x/y.py:1", "~/n.md:9", "/abs/Makefile:3", "a-b.c@2.rs:7–9", "src/Makefile:3"] {
+		for yes in [
+			"foo.ts:42",
+			"src/foo.ts:42-50",
+			"./a/b.rs:3:7",
+			"../../x/y.py:1",
+			"~/n.md:9",
+			"/abs/Makefile:3",
+			"a-b.c@2.rs:7–9",
+			"src/Makefile:3",
+		] {
 			assert!(location(yes).is_some(), "{yes}");
 		}
-		for no in ["Makefile:3", "localhost:8080", "0.0.0.0:3000", "foo.ts:0", "foo.ts:12345678", "foo.ts:", "foo.ts", "src/:3", "a.1x:3", "a.toolongextension1:3", ".bashrc:3", "foo.ts:4x"] {
+		for no in [
+			"Makefile:3",
+			"localhost:8080",
+			"0.0.0.0:3000",
+			"foo.ts:0",
+			"foo.ts:12345678",
+			"foo.ts:",
+			"foo.ts",
+			"src/:3",
+			"a.1x:3",
+			"a.toolongextension1:3",
+			".bashrc:3",
+			"foo.ts:4x",
+		] {
 			assert!(location(no).is_none(), "{no}");
 		}
 		let loc = location("./a/b.rs:3:7").expect("location");

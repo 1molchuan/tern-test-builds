@@ -308,9 +308,9 @@ impl<'a> Block<'a> {
 		}
 		match self {
 			Self::List { items, .. } => items.iter().for_each(|item| f(&item.blocks)),
-			Self::Quote(blocks)
-			| Self::Callout { blocks, .. }
-			| Self::Details { blocks, .. } => f(blocks),
+			Self::Quote(blocks) | Self::Callout { blocks, .. } | Self::Details { blocks, .. } => {
+				f(blocks)
+			},
 			Self::Tabs(panes) | Self::Columns(panes) | Self::Cards(panes) => {
 				panes.iter().for_each(|pane| f(&pane.blocks));
 			},

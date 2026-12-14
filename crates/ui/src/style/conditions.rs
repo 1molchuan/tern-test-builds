@@ -586,8 +586,7 @@ impl Conditions {
 					let limits = list(limits).into_boxed_slice();
 					// The registry matches roots without a host or enclosing scope.
 					// A negative contextual test could otherwise prune a valid rule.
-					if !roots.is_empty()
-						&& !roots.iter().any(|s| needs_context(s, component.is_some()))
+					if !roots.is_empty() && !roots.iter().any(|s| needs_context(s, component.is_some()))
 					{
 						let id = styles
 							.index
@@ -637,10 +636,14 @@ impl Conditions {
 						|n| doc.nodes[n].parent,
 						|n| {
 							(roots.is_empty() && ctx.root.unwrap_or(outer) == n)
-								|| roots.iter().any(|s| s.matches_in_scope(doc, n, ctx.root, ctx.host))
+								|| roots
+									.iter()
+									.any(|s| s.matches_in_scope(doc, n, ctx.root, ctx.host))
 						},
 						(!limits.is_empty()).then_some(|n, root| {
-							limits.iter().any(|s| s.matches_in_scope(doc, n, Some(root), ctx.host))
+							limits
+								.iter()
+								.any(|s| s.matches_in_scope(doc, n, Some(root), ctx.host))
 						}),
 					)?;
 					outer = root;

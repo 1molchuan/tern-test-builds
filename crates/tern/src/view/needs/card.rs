@@ -445,13 +445,7 @@ pub struct CardNodes {
 pub fn mount(ui: &mut Document, parent: NodeId, key: Key, armed_at: f64) -> CardNodes {
 	let root = ui.create(Tag::Div);
 	ui.append(parent, root);
-	CardNodes {
-		key,
-		root,
-		plate: false,
-		spot: (usize::MAX, usize::MAX),
-		armed_at,
-	}
+	CardNodes { key, root, plate: false, spot: (usize::MAX, usize::MAX), armed_at }
 }
 
 /// Patch the card, returning its stack-count anchor for the join motion.

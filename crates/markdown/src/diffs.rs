@@ -120,7 +120,8 @@ pub fn diff_files<'a>(path: Option<&'a str>, text: &'a str) -> Vec<DiffFile<'a>>
 	for (k, &line) in lines.iter().enumerate() {
 		let in_hunk = !file.hunks.is_empty();
 		let next_plus = lines.get(k + 1).is_some_and(|l| l.starts_with("+++ "));
-		let starts_file = line.starts_with("diff ") || (in_hunk && line.starts_with("--- ") && next_plus);
+		let starts_file =
+			line.starts_with("diff ") || (in_hunk && line.starts_with("--- ") && next_plus);
 		if starts_file && (in_hunk || !file.header.is_empty()) {
 			files.push(std::mem::take(&mut file));
 		}
@@ -132,7 +133,12 @@ pub fn diff_files<'a>(path: Option<&'a str>, text: &'a str) -> Vec<DiffFile<'a>>
 			let (o, n) = hunk_starts(line);
 			(old, new) = (o, n);
 			changed = true;
-			file.hunks.push(DiffHunk { header: Some(line), old_start: o, new_start: n, lines: Vec::new() });
+			file.hunks.push(DiffHunk {
+				header:    Some(line),
+				old_start: o,
+				new_start: n,
+				lines:     Vec::new(),
+			});
 			continue;
 		}
 		if file.hunks.is_empty() {
@@ -158,7 +164,9 @@ pub fn diff_files<'a>(path: Option<&'a str>, text: &'a str) -> Vec<DiffFile<'a>>
 			new = new.map(|n| n + 1);
 		}
 		let hunk = file.hunks.last_mut().expect("a hunk");
-		hunk.lines.push(DiffLine { kind, text: body, old: o, new: n });
+		hunk
+			.lines
+			.push(DiffLine { kind, text: body, old: o, new: n });
 	}
 	files.push(file);
 	if !changed {
@@ -177,7 +185,8 @@ mod tests {
 
 	#[test]
 	fn paths_take_the_info_string_then_plus_then_git() {
-		let git = "diff --git a/old.rs b/new.rs\nindex 1..2\n--- a/old.rs\n+++ b/plus.rs\n@@ -1 +1 @@\n-a\n+b";
+		let git = "diff --git a/old.rs b/new.rs\nindex 1..2\n--- a/old.rs\n+++ b/plus.rs\n@@ -1 +1 \
+		           @@\n-a\n+b";
 		assert_eq!(diff_files(Some("info.rs"), git)[0].path, Some("info.rs"));
 		assert_eq!(diff_files(None, git)[0].path, Some("plus.rs"));
 		let deleted = "--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-a";
@@ -189,13 +198,18 @@ mod tests {
 
 	#[test]
 	fn sections_hunks_and_line_numbers() {
-		let text = "--- a/a.rs\n+++ b/a.rs\n@@ -10,2 +10,3 @@ fn f\n ctx\n-old\n+new\n+more\n\\ No newline\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-x\n+y";
+		let text = "--- a/a.rs\n+++ b/a.rs\n@@ -10,2 +10,3 @@ fn f\n ctx\n-old\n+new\n+more\n\\ No \
+		            newline\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-x\n+y";
 		let files = diff_files(None, text);
 		assert_eq!(files.len(), 2);
 		assert_eq!((files[0].path, files[1].path), (Some("a.rs"), Some("b.rs")));
 		let hunk = &files[0].hunks[0];
 		assert_eq!((hunk.old_start, hunk.new_start), (Some(10), Some(10)));
-		let kinds: Vec<_> = hunk.lines.iter().map(|l| (l.kind, l.text, l.old, l.new)).collect();
+		let kinds: Vec<_> = hunk
+			.lines
+			.iter()
+			.map(|l| (l.kind, l.text, l.old, l.new))
+			.collect();
 		assert_eq!(kinds, [
 			(DiffLineKind::Context, "ctx", Some(10), Some(10)),
 			(DiffLineKind::Del, "old", Some(11), None),
@@ -211,7 +225,12 @@ mod tests {
 		assert_eq!(files.len(), 1);
 		assert_eq!(files[0].hunks.len(), 1);
 		assert_eq!(files[0].hunks[0].header, None);
-		assert!(files[0].hunks[0].lines.iter().all(|l| l.old.is_none() && l.new.is_none()));
+		assert!(
+			files[0].hunks[0]
+				.lines
+				.iter()
+				.all(|l| l.old.is_none() && l.new.is_none())
+		);
 		// Nothing added or deleted: not a diff.
 		assert!(diff_files(None, "just text\nmore").is_empty());
 	}

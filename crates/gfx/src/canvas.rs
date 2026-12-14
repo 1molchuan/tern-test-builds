@@ -905,9 +905,7 @@ fn place_glyphs(
 fn bucket(max_dim: u32, v: u32) -> u32 {
 	let v = v.max(1);
 	let step = (v.next_power_of_two() >> 2).max(64);
-	(v.div_ceil(step) * step)
-		.min(max_dim)
-		.max(v.min(max_dim))
+	(v.div_ceil(step) * step).min(max_dim).max(v.min(max_dim))
 }
 
 /// Window or side-render frames a free pool target stays with its canvas
@@ -915,7 +913,8 @@ fn bucket(max_dim: u32, v: u32) -> u32 {
 /// before moving to the [`Recycler`]; also how long an unused multisampled
 /// shadow is kept.
 const POOL_FRAMES: u64 = 30;
-/// Idle frames before shrinking a canvas's grown frame streams (~3.6s at 165Hz).
+/// Idle frames before shrinking a canvas's grown frame streams (~3.6s at
+/// 165Hz).
 const STREAM_IDLE_FRAMES: u64 = 600;
 /// Most texel bytes of free targets the [`Recycler`] keeps (the oldest
 /// arrivals are dropped beyond it).

@@ -989,8 +989,15 @@ impl Fragments {
 			.is_none_or(|known| known.version < fragment.version);
 		if newer {
 			let old = self.newest.insert(fragment.id, Arc::clone(fragment));
-			let selected = self.scheduling.spare.latest.get(&fragment.id).map(Arc::as_ref);
-			self.repeats.published(fragment.id, old.as_deref(), Some(fragment), selected);
+			let selected = self
+				.scheduling
+				.spare
+				.latest
+				.get(&fragment.id)
+				.map(Arc::as_ref);
+			self
+				.repeats
+				.published(fragment.id, old.as_deref(), Some(fragment), selected);
 			self.scheduling.graph.publications.insert(fragment.id);
 		}
 	}

@@ -19,8 +19,9 @@ use stencil_color::Rgba8;
 use crate::{
 	ImageSize, Inline, MAX_DEPTH, Math, Options, Pill,
 	content::{Content, TextRuns},
-	entity, is_artifact_path, location,
+	entity, is_artifact_path,
 	link::{self, Refs, Target},
+	location,
 	map::{AtomKind, Marks, RunKind},
 	tag,
 };
@@ -1211,7 +1212,12 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			match entry {
 				Entry::Node(node) => tree.push(node),
 				Entry::Bare { text, href, internal } if tree.links == 0 => {
-					tree.push(Inline::Link { content: vec![Inline::Text(text)], href, title: None, internal });
+					tree.push(Inline::Link {
+						content: vec![Inline::Text(text)],
+						href,
+						title: None,
+						internal,
+					});
 				},
 				Entry::Bare { text, .. } => tree.push(Inline::Text(text)),
 				Entry::Run(run) => {
