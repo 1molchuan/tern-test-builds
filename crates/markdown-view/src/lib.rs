@@ -1749,6 +1749,7 @@ impl MarkdownHandle {
 		}
 		self.open_start = start
 			+ stencil_markdown::chunk_iter(&self.source[start..])
+				.eager()
 				.last()
 				.map_or(0, |range| range.start);
 
@@ -1826,7 +1827,11 @@ impl MarkdownHandle {
 	/// Builds the document's DOM anew.
 	fn render(&mut self, doc: &mut Document) {
 		self.dirty = false;
+		// The open chunk is the last one, and its last line may still be
+		// unfinished: take the boundary before it as soon as that line starts a
+		// block.
 		self.open_start = stencil_markdown::chunk_iter(&self.source)
+			.eager()
 			.last()
 			.map_or(0, |range| range.start);
 		self.source_defs = stencil_markdown::definitions(&self.source);
@@ -3454,7 +3459,9 @@ impl<'b> Builder<'b> {
 				range: copied,
 			});
 		}
-		if !lang.is_empty() {
+		// A mapped render's sink records the nodes it drew; the fill would
+		// replace them, so there the host highlights the runs it mapped itself.
+		if !lang.is_empty() && self.sink.is_none() {
 			if self.code_index == self.highlights.len() {
 				self.highlights.push(highlight::Fill::default());
 			}
