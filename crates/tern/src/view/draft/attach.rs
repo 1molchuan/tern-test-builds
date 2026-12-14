@@ -908,15 +908,27 @@ fn show_peek(app: &mut Tern, label: &str, rect: gfx::Rect) {
 ///
 /// They go to the program as a paste into its pane does
 /// ([`super::super::window`]), and the editor watches for what it inserts.
-/// False when the editor is closed or `data` holds neither.
-pub fn paste(app: &mut Tern, data: stencil_window::ClipboardData) -> bool {
+/// False when the editor is closed or the paste belongs to the text editor.
+pub fn paste(
+	app: &mut Tern,
+	data: stencil_window::ClipboardData,
+	canvas: Option<stencil_ui::picture::Picture>,
+) -> bool {
 	let Some(open) = app.draft.open.as_ref().filter(|o| o.composer().is_some()) else {
 		return false;
 	};
-	if data.files.is_empty() && data.image.is_none() && data.custom.is_empty() {
+	let pane = open.pane;
+	if let Some(canvas) = canvas {
+		watch(app);
+		super::super::window::paste_canvas(app, pane, canvas);
+		return true;
+	}
+	if data.files.is_empty()
+		&& (data.text.as_deref().is_some_and(|text| !text.is_empty())
+			|| (data.image.is_none() && data.custom.is_empty()))
+	{
 		return false;
 	}
-	let pane = open.pane;
 	watch(app);
 	super::super::window::paste_pane(app, pane, data);
 	true

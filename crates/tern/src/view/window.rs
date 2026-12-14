@@ -13,7 +13,15 @@
 
 use std::collections::VecDeque;
 
+use stencil_canvas::{
+	doc::Doc as CanvasDoc,
+	export,
+	model::{Ids, Snapshot},
+	tldraw,
+	view::Measurer,
+};
 use stencil_filetype::clipboard::{PictureAs, PictureBytes, chat_picture_keys, sniff_picture};
+use stencil_kit::Theme;
 #[cfg(native)]
 use stencil_math::DSize;
 use stencil_platform::{
@@ -25,9 +33,11 @@ use stencil_platform::{Display, Rect};
 use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
-use stencil_ui::{Document, InputEvent, Modifiers, Preferences, input::EditMenu};
+use stencil_ui::{
+	Document, InputEvent, Modifiers, Preferences, input::EditMenu, picture::Picture as CanvasPicture,
+};
 use stencil_webview::{WebCalls, WebReport};
-use stencil_window::{Doc, GpuPolicy, Menus, RenderOptions};
+use stencil_window::{ClipboardData, Doc, GpuPolicy, Menus, RenderOptions};
 
 use super::{
 	Tern, commands::Command, menus, palette, peek, services::Capability, stage, tabbar,
@@ -593,17 +603,50 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 	app.render();
 }
 
-/// A paste into the focused draft editor: its composer's program attaches
-/// pasted files, and a picture pasted without text
-/// ([`super::draft::paste`]); text is the editor's own. Whether it took the
-/// paste.
+/// A paste into the focused draft editor: its program takes files and
+/// pictures; text is the editor's own.
 fn paste_draft(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> bool {
-	if super::draft::focused(app).is_none() {
+	if super::draft::focused(app).is_none() || super::draft::value_focused(app) {
 		return false;
 	}
-	let data = pane_data(clipboard);
-	let text = data.text.as_deref().is_some_and(|t| !t.is_empty());
-	(!data.files.is_empty() || !text) && super::draft::paste(app, data)
+	let mut data = pane_data(clipboard);
+	let had_text = data.text.is_some();
+	let canvas = canvas_clip(app, &mut data);
+	let consumed = had_text && data.text.is_none();
+	super::draft::paste(app, data, canvas) || consumed
+}
+
+/// Takes the tldraw clipboard envelope out of the flavors offered to a
+/// program and prepares a picture of the entire selection.
+fn canvas_clip(app: &mut Tern, data: &mut ClipboardData) -> Option<CanvasPicture> {
+	if !data.files.is_empty() {
+		return None;
+	}
+	let take = |field: &mut Option<String>| field.take_if(|text| tldraw::carries_copy(text));
+	let html = take(&mut data.html);
+	let text = take(&mut data.text);
+	let mut import = [html, text]
+		.into_iter()
+		.flatten()
+		.find_map(|markup| tldraw::import(&markup, &mut Ids::new(1)))?;
+	let snapshot = Snapshot::default();
+	import.fit_text(snapshot.meta.look, &mut Measurer(&mut app.ui.fonts));
+	let doc = CanvasDoc::new(Snapshot { shapes: import.shapes, assets: import.assets, ..snapshot });
+	export::picture(
+		&doc,
+		None,
+		app.theme == Theme::Dark,
+		&export::Options::default(),
+		&mut app.ui.fonts,
+		export::SCALE,
+	)
+	.inspect_err(|error| tracing::debug!(%error, "paste: tldraw preview could not be prepared"))
+	.ok()
+}
+
+/// Offers a rendered canvas to the program as a PNG, not clipboard markup.
+pub(super) fn paste_canvas(app: &mut Tern, pane: u64, picture: CanvasPicture) {
+	hand_on(app, pane, "", Vec::new(), Picture::Work(Job::Draw(picture)));
 }
 
 /// The clipboard's standard flavors, with pictures and omp's `RichText` as
@@ -665,16 +708,27 @@ pub(super) fn paste_pane(app: &mut Tern, pane: u64, mut data: stencil_window::Cl
 		super::upload::start(app, hosts::host_of(pane), data.files, target);
 		return;
 	}
+	let screen = app
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.map(|t| t.screen());
+	let reads = screen.is_some_and(|s| s.paste_events());
+	let surface = screen.is_some_and(|s| s.surfaces().live().is_some());
+	if (reads || surface)
+		&& let Some(picture) = canvas_clip(app, &mut data)
+	{
+		if super::composer::focused_grid(app) == Some(pane) {
+			super::composer::insert(app, "");
+		}
+		paste_canvas(app, pane, picture);
+		return;
+	}
 	let text = if data.files.is_empty() {
 		data.text.take().filter(|t| !t.is_empty())
 	} else {
 		super::files::drag::paths_text(app, pane, &data.files)
 	};
-	let reads = app
-		.session
-		.pane(pane)
-		.and_then(|p| p.term.as_ref())
-		.is_some_and(|t| t.screen().paste_events());
 	if data.files.is_empty() && super::composer::focused_grid(app) == Some(pane) {
 		if reads {
 			if text.is_some() || data.html.is_some() || data.image.is_some() || !data.custom.is_empty()
@@ -709,11 +763,18 @@ enum Picture {
 	None,
 	/// Ready as it was copied (MIME type, bytes).
 	Ready(String, Vec<u8>),
-	/// Needs a worker: encoding decoded pixels, or decoding a copied picture
-	/// no program reads as it is and writing a PNG.
-	Encode(Encode),
-	/// Its worker is running; the answer replaces it ([`finish_paste`]).
+	/// Needs drawing or encoding before it can be offered.
+	Work(Job),
+	/// Its job is running; the answer replaces it ([`finish_paste`]).
 	Running,
+}
+
+/// Work at the head of a pane's paste queue.
+enum Job {
+	/// Rasterize the canvas selection on the window renderer.
+	Draw(CanvasPicture),
+	/// Encode a PNG on a worker.
+	Encode(Encode),
 }
 
 /// A picture a worker makes for a queued pane paste: the UI thread must not
@@ -725,6 +786,8 @@ enum Encode {
 	/// The bytes of a copied picture in a type programs read (JPEG, GIF,
 	/// WebP), decoded with [`stencil_image`] and written out as a PNG.
 	Decode(Vec<u8>),
+	/// Rendered pixels for a canvas clipboard preview.
+	Canvas(stencil_image::PremulBitmap),
 }
 
 /// A pane paste queued for its picture's worker, or behind one, in order
@@ -808,8 +871,10 @@ fn paste_picture(
 ) -> Picture {
 	match (target.select(copied.into_iter().map(|(_, bytes)| bytes)), decoded) {
 		(Some(PictureBytes::Ready(kind, bytes)), _) => Picture::Ready(kind.mime().to_owned(), bytes),
-		(_, Some(image)) => Picture::Encode(Encode::Pixels(image)),
-		(Some(PictureBytes::Decode(bytes)), None) => Picture::Encode(Encode::Decode(bytes)),
+		(_, Some(image)) => Picture::Work(Job::Encode(Encode::Pixels(image))),
+		(Some(PictureBytes::Decode(bytes)), None) => {
+			Picture::Work(Job::Encode(Encode::Decode(bytes)))
+		},
 		(None, None) => Picture::None,
 	}
 }
@@ -843,6 +908,13 @@ const LIMITS: stencil_image::Limits =
 fn encode(job: Encode) -> Option<(String, Vec<u8>)> {
 	match job {
 		Encode::Pixels(image) => encoded(image.width, image.height, &image.pixels, Some(image.scale)),
+		Encode::Canvas(pixels) => {
+			let size = [pixels.width, pixels.height];
+			let bytes = export::png(size, Some(pixels))
+				.inspect_err(|error| tracing::debug!(%error, "paste: tldraw preview did not encode"))
+				.ok()?;
+			Some((stencil_filetype::mime::IMAGE_PNG.to_owned(), bytes))
+		},
 		Encode::Decode(bytes) => {
 			let format = stencil_image::Format::sniff(&bytes)?;
 			let bitmap = stencil_image::decode(format, &bytes, LIMITS)
@@ -872,7 +944,7 @@ fn hand_on(app: &mut Tern, pane: u64, text: &str, rest: Vec<(String, Vec<u8>)>, 
 		.queue
 		.get(&pane)
 		.is_some_and(|queue| !queue.is_empty());
-	if !waiting && !matches!(picture, Picture::Encode(_)) {
+	if !waiting && !matches!(picture, Picture::Work(_)) {
 		super::ask::paste(app, pane, text, offered(picture, rest));
 		return;
 	}
@@ -895,8 +967,8 @@ fn advance(app: &mut Tern, pane: u64) {
 		while let Some(head) = queue.front_mut() {
 			match std::mem::replace(&mut head.picture, Picture::Running) {
 				Picture::Running => break,
-				Picture::Encode(encode) => {
-					job = Some(encode);
+				Picture::Work(work) => {
+					job = Some(work);
 					break;
 				},
 				picture => {
@@ -910,8 +982,18 @@ fn advance(app: &mut Tern, pane: u64) {
 			app.pastes.queue.remove(&pane);
 		}
 	}
-	if let Some(job) = job {
-		spawn_encode(app, pane, job);
+	match job {
+		Some(Job::Draw(picture)) => {
+			app.ui
+				.picture_for(app.stage.root(), picture, move |doc, pixels| {
+					super::defer(doc, move |app| match pixels {
+						Some(pixels) => spawn_encode(app, pane, Encode::Canvas(pixels)),
+						None => finish_paste(app, (pane, None)),
+					});
+				});
+		},
+		Some(Job::Encode(job)) => spawn_encode(app, pane, job),
+		None => {},
 	}
 	for (text, flavors) in ready {
 		super::ask::paste(app, pane, &text, flavors);
@@ -979,8 +1061,8 @@ fn paste_asked(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) {
 		super::carly::attach::paste(app, clipboard.data());
 		app.render();
 	}
-	// A canvas reads every flavor: its own shapes, Freeform's, an image,
-	// text.
+	// A canvas reads every flavor: its own shapes, Freeform's, tldraw's, an
+	// image, text.
 	if app.input.paste.is_some() && super::canvas::takes_paste(app) {
 		app.input.paste = None;
 		super::canvas::paste(app, clipboard);
@@ -1350,8 +1432,8 @@ impl Doc for Tern {
 	}
 
 	/// Edit › Paste while a canvas holds the keys: its own shapes, Apple
-	/// Freeform's, an image or text land on it. While the draft editor has
-	/// them, its program attaches files and a picture ([`paste_draft`]).
+	/// Freeform's, tldraw's, an image or text land on it. While the draft editor
+	/// has them, its program attaches files and a picture ([`paste_draft`]).
 	/// While a grid has them, the pane's paste ([`paste_pane`]): files,
 	/// text over the composer's selection, an image to a program that reads
 	/// pastes; a middle click on the grid pastes the primary selection the
@@ -2029,7 +2111,10 @@ mod tests {
 		// for a program reading no pastes, encoded off the UI thread.
 		let image = ClipboardData { image: Some(icon), ..ClipboardData::default() };
 		assert!(kinds(image.clone(), PictureAs::Png).is_empty(), "the picture comes apart");
-		assert!(matches!(flavors(image, PictureAs::Png).1, Picture::Encode(Encode::Pixels(_))));
+		assert!(matches!(
+			flavors(image, PictureAs::Png).1,
+			Picture::Work(Job::Encode(Encode::Pixels(_)))
+		));
 	}
 
 	/// The picture a paste hands on, encoding a job as its worker would.
@@ -2037,8 +2122,10 @@ mod tests {
 		match picture {
 			Picture::None => None,
 			Picture::Ready(mime, bytes) => Some((mime, bytes)),
-			Picture::Encode(job) => encode(job),
-			Picture::Running => unreachable!("no worker is running here"),
+			Picture::Work(Job::Encode(job)) => encode(job),
+			Picture::Work(Job::Draw(_)) | Picture::Running => {
+				unreachable!("no render job is running here")
+			},
 		}
 	}
 

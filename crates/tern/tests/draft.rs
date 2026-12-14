@@ -324,6 +324,37 @@ fn the_draft_opens_its_paste_in_place_of_its_label() {
 }
 
 #[test]
+fn a_tldraw_copy_is_an_attachment_not_markup_in_the_draft() {
+	let envelope = json!({
+		"type": "application/tldraw",
+		"kind": "content",
+		"version": 2,
+		"data": { "shapes": [
+			{"id":"shape:note","type":"note","props":{"text":"A board","color":"yellow"}}
+		]}
+	});
+	for (i, clipboard) in [
+		format!("clipboard html {:?} text \"A board\"", format!("<div data-tldraw>{envelope}</div>")),
+		format!("clipboard text {:?}", envelope.to_string()),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let mut session = open_attached(&format!("draft-tldraw-{i}"));
+		let opened = text(&mut session);
+		for line in [clipboard.as_str(), "key Meta+v", "wait 200"] {
+			run(&mut session, line);
+		}
+		assert_eq!(text(&mut session), opened, "the markup must not land in the editor");
+		assert_eq!(
+			state(&mut session)["draft"]["attachments"]["waiting"],
+			true,
+			"the copied canvas takes the attachment path"
+		);
+	}
+}
+
+#[test]
 fn a_picture_pasted_into_the_draft_lands_at_its_caret_once_the_program_attaches_it() {
 	let mut session = open_attached("draft-paste");
 	let opened = text(&mut session);

@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Sent pasted tldraw selections to terminal programs that read pastes as rendered PNGs instead of markup
 - **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
 - Files shows photo and video thumbnails in Grid and Gallery, including on remote hosts without downloading the whole movie
 - Copy from tldraw and paste as editable shapes in a canvas block or as an image attachment in an omp chat

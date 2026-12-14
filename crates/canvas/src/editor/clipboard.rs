@@ -581,12 +581,7 @@ fn paste_clip(core: &mut Core, bytes: &[u8], spot: Spot) -> bool {
 
 /// Centers imported shapes at `at`, fitting text boxes that autosize or
 /// that the source left without a height.
-fn paste_shapes(
-	core: &mut Core,
-	mut import: Import,
-	at: DVec2,
-	measure: &mut dyn Measure,
-) -> bool {
+fn paste_shapes(core: &mut Core, mut import: Import, at: DVec2, measure: &mut dyn Measure) -> bool {
 	if import.shapes.is_empty() {
 		return false;
 	}

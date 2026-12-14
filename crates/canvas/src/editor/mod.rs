@@ -539,7 +539,8 @@ pub struct Import {
 }
 
 impl Import {
-	/// Fits imported text to the canvas font before inserting or rendering the shapes.
+	/// Fits imported text to the canvas font before inserting or rendering the
+	/// shapes.
 	pub fn fit_text(&mut self, look: Look, measure: &mut dyn Measure) {
 		for shape in &mut self.shapes {
 			if matches!(&shape.kind, Kind::Text(t) if t.autosize || t.h == 0.0) {
