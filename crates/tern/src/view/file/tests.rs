@@ -1283,8 +1283,10 @@ fn saving_a_new_file_on_close_writes_it_before_the_block_closes() {
 	let file = FileRef::local(&path);
 	let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
 	let h = open_document(&mut app, shown, &file, true);
-	until(&mut app, "the load", |app| loaded(app, h));
-	assert!(app.files.doc_of_block(shown).is_some_and(|d| d.new_file), "not on disk yet");
+	// The handle's load and the block's own document arrive apart.
+	until(&mut app, "the load of a file not on disk yet", |app| {
+		loaded(app, h) && app.files.doc_of_block(shown).is_some_and(|d| d.new_file)
+	});
 	replace_document(&mut app, h, "fresh\n");
 
 	assert!(!close_pane(&mut app, shown), "unsaved text asks first");
