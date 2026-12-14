@@ -311,13 +311,13 @@ html.tn-w-git .tn-head .tn-git {
    at the top. The light takes the top corners alone: a bottom one inherited from a card's foot would bend the
    run inward, and its box never changes, so neither does its corner: every motion is a mask layer's size or
    place. One mask, bottom layer up: the border box less its top row and less the content box (the curve and the
-   sides), the bloom added, both cut by the fold (how far down the reflection reaches), then the line's top row
-   added by three layers anchored left, right and middle, so a sweep can grow or shrink from any of them.
+   sides), the bloom added, both cut by the fold (how far down the reflection reaches), the line's top row
+   added, and the whole cut by three gates anchored left, right and middle, so a sweep can grow or shrink the
+   light from any of them as one piece.
 
-   Every pane that can take focus wears it; --tn-line and --tn-fold (the pane's state, below) show it. The line
-   comes and goes at once, or sweeps in a handoff. The reflection is a transition of the fold's place, so it
-   keeps going after the handoff's classes are gone: it grows slowly down from the line once the line has
-   mostly landed, and folds back up as slowly when focus leaves, the light hidden once it has. */
+   Every pane that can take focus wears it; --tn-fold and --tn-lit (the pane's state, below) show it. The
+   reflection is a transition of the fold's place: it grows slowly down from the line once the line has mostly
+   landed, and folds back up as focus leaves, the light hidden as the handoff ends. */
 .tn-stage .tn-pane.headed.multi .tn-head::before,
 .tn-stage .tn-pane.multi:not(.headed) .tn-body::before,
 .tn-stage .tn-pane.pip .tn-head::before {
@@ -335,10 +335,11 @@ html.tn-w-git .tn-head .tn-git {
 	pointer-events: none;
 	background: var(--grad);
 	opacity: var(--tn-lit, 0);
-	/* line ×3 · fold (twice the box's height, its fade ending at the box's foot: placed y 100% it overhangs
-	   the box entirely, so sliding it up folds the reflection in place) · bloom (below the line's row) ·
-	   content box · border box (less the row under it) · the line's row */
+	/* gate ×3 · line · fold (twice the box's height, its fade ending at the box's foot: placed y 100% it
+	   overhangs the box entirely, so sliding it up folds the reflection in place) · bloom (below the line's
+	   row) · content box · border box (less the row under it) · the line's row */
 	mask-image:
+		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
@@ -353,66 +354,58 @@ html.tn-w-git .tn-head .tn-git {
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0);
-	mask-size:
-		var(--tn-line, 0%) 1px,
-		var(--tn-line, 0%) 1px,
-		var(--tn-line, 0%) 1px,
-		100% 200%,
-		auto,
-		auto,
-		auto,
-		100% 1px;
-	mask-position: 0 0, 100% 0, 50% 0, 0 var(--tn-fold, 100%), 0 0, 0 0, 0 0, 0 0;
+	mask-size: 100% 100%, 100% 100%, 100% 100%, 100% 1px, 100% 200%, auto, auto, auto, 100% 1px;
+	mask-position: 0 0, 100% 0, 50% 0, 0 0, 0 var(--tn-fold, 100%), 0 0, 0 0, 0 0, 0 0;
 	mask-repeat: no-repeat;
 	mask-clip:
-		border-box, border-box, border-box, border-box, border-box, content-box, border-box, border-box;
-	mask-composite: add, add, add, intersect, add, exclude, subtract, add;
+		border-box, border-box, border-box, border-box, border-box, border-box, content-box, border-box,
+		border-box;
+	mask-composite: intersect, intersect, intersect, add, intersect, add, exclude, subtract, add;
 	transition: var(--tn-focus-tr);
 	animation: var(--tn-focus-a, none);
 }
 .tn-pane {
-	--tn-focus-tr: mask-position 0.6s cubic-bezier(0.4, 0, 0.6, 1), opacity 0s linear 0.6s;
+	--tn-focus-tr: mask-position 0.26s cubic-bezier(0.5, 0, 0.75, 0), opacity 0s linear 0.24s;
 	&.multi.on,
 	&.pip-focus {
-		--tn-line: 100%;
 		--tn-fold: 0%;
 		--tn-lit: 1;
 		--tn-focus-tr: mask-position 0.9s cubic-bezier(0.4, 0, 0.2, 1) 0.16s, opacity 0s;
 	}
 }
-/* focus handoff (stage.rs hand_off_focus): the line leaving (.was) drains toward the pane taking focus while that
-   pane's fills in from the near side; go-l/go-r is the way focus moved sideways, go-c a move up or down (both
-   lines from their middles). Every focus move hands it off, keyboard ones too: the line travelling the way focus
-   went is what tells you where it landed, so it keeps its .26s (stage.rs HANDOFF_MS). --tn-sweep-l/-r/-c pick
-   the line layer anchored at the end the sweep leaves from (.on) or goes to (.was). */
+/* focus handoff (stage.rs hand_off_focus): the light leaving (.was) drains toward the pane taking focus, line,
+   corner and reflection as one piece, while that pane's line fills in from the near side; go-l/go-r is the way
+   focus moved sideways, go-c a move up or down (both lights from their middles). Every focus move hands it off,
+   keyboard ones too: the light travelling the way focus went is what tells you where it landed, so it keeps its
+   .26s (stage.rs HANDOFF_MS), and the leaving light is hidden by its end, so a quick run of moves leaves
+   nothing shining behind the line. --tn-sweep-l/-r/-c close the gate anchored at the end the sweep leaves
+   from (.on) or goes to (.was). */
 .tn-pane {
 	&.on.go-r,
 	&.was.go-l {
-		--tn-sweep-l: 100%;
+		--tn-sweep-l: 0%;
 	}
 	&.on.go-l,
 	&.was.go-r {
-		--tn-sweep-r: 100%;
+		--tn-sweep-r: 0%;
 	}
 	&.go-c {
-		--tn-sweep-c: 100%;
+		--tn-sweep-c: 0%;
 	}
 	&.on:is(.go-l, .go-r, .go-c) {
 		--tn-focus-a: tnFocusIn 0.26s var(--out) both;
 	}
 	&.was {
-		--tn-focus-a: tnFocusOut 0.26s var(--out) both;
+		--tn-focus-a: tnFocusOut 0.26s cubic-bezier(0.45, 0, 0.55, 1) both;
 	}
 }
 @keyframes tnFocusIn {
 	from {
-		mask-size: 0% 1px, 0% 1px, 0% 1px, 100% 200%, auto, auto, auto, 100% 1px;
-	}
-	to {
 		mask-size:
-			var(--tn-sweep-l, 0%) 1px,
-			var(--tn-sweep-r, 0%) 1px,
-			var(--tn-sweep-c, 0%) 1px,
+			var(--tn-sweep-l, 100%) 100%,
+			var(--tn-sweep-r, 100%) 100%,
+			var(--tn-sweep-c, 100%) 100%,
+			100% 1px,
 			100% 200%,
 			auto,
 			auto,
@@ -421,19 +414,17 @@ html.tn-w-git .tn-head .tn-git {
 	}
 }
 @keyframes tnFocusOut {
-	from {
+	to {
 		mask-size:
-			var(--tn-sweep-l, 0%) 1px,
-			var(--tn-sweep-r, 0%) 1px,
-			var(--tn-sweep-c, 0%) 1px,
+			var(--tn-sweep-l, 100%) 100%,
+			var(--tn-sweep-r, 100%) 100%,
+			var(--tn-sweep-c, 100%) 100%,
+			100% 1px,
 			100% 200%,
 			auto,
 			auto,
 			auto,
 			100% 1px;
-	}
-	to {
-		mask-size: 0% 1px, 0% 1px, 0% 1px, 100% 200%, auto, auto, auto, 100% 1px;
 	}
 }
 
