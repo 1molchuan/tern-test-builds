@@ -27,7 +27,10 @@
 //! (<https://github.com/shayann07/liquidglass>, `docs/research/measured-model.md`),
 //! linear between; the rim's bead starts from those captures, moved in and
 //! widened so it doesn't sit on the antialiased edge. They are a
-//! reconstruction from measurements, not Apple's shader.
+//! reconstruction from measurements, not Apple's shader. Thick glass frosts
+//! past 1 (up to 2): what the face passes of the backdrop falls eightfold per
+//! unit beyond frosted, so frost keeps acting on sheets and palettes after
+//! their size alone has frosted them.
 //!
 //! The shader is `shaders/glass.wgsl`; the planner (`plan/glass.rs`) runs it.
 //! CSS writes it as `backdrop-filter: glass()`, a filter function built into
@@ -48,7 +51,8 @@ pub struct Glass {
 	/// From 0 (clear: most of the backdrop's detail, the least tint) through
 	/// ½ (regular) to 1 (frosted: the backdrop's mean alone under the most
 	/// tint). Larger glass is thicker: from 64 to 160 px on its short side,
-	/// the frost used grows to twice this (at most 1).
+	/// the frost used grows to twice this, its face deepening toward the
+	/// tint past 1.
 	pub frost:  f32,
 	/// The dark appearance: a gray tint over the backdrop, its dark detail
 	/// kept instead of its light.
@@ -76,6 +80,10 @@ impl Glass {
 	/// Dark: the rim bead's strength (light glass: 1).
 	const DARK_LIGHT: f32 = 0.35;
 	const DARK_TINT: [f32; 3] = [0.34, 0.311, 0.186];
+	/// Past frosted, the share of frosted's backdrop the face still passes per
+	/// further unit of frost (thicker glass absorbs geometrically): large
+	/// glass at frost 1 passes an eighth of it.
+	const DEEP: f32 = 0.125;
 	/// Share of the backdrop's detail the face keeps at frosts 0, ½, 1.
 	const DETAIL: [f32; 3] = [0.78, 0.275, 0.0];
 	/// Light: how far the face blends toward the tint, and the neutral tint.
@@ -135,7 +143,8 @@ impl Glass {
 		} else {
 			0.5
 		};
-		let t = (frost * (1.0 + thick)).min(1.0);
+		let depth = frost * (1.0 + thick);
+		let t = depth.min(1.0);
 		// The weight of the frost-½ fit, whose terms the others lack.
 		let lab = 1.0 - (t - 0.5).abs() * 2.0;
 		let piece = |[a, b, c]: [f32; 3]| {
@@ -162,6 +171,7 @@ impl Glass {
 			Some(Rgba([r, g, b, a])) => ([r, g, b], alpha * a.clamp(0.0, 1.0)),
 			None => ([neutral; 3], alpha),
 		};
+		let alpha = 1.0 - (1.0 - alpha) * Self::DEEP.powf(depth - t);
 		let k = lerp(1.0, piece(Self::DETAIL), formed);
 		let c = sided * lab * formed;
 		let g0 = lerp(1.0, lerp(1.0, g0, lab), formed);
@@ -263,6 +273,22 @@ mod tests {
 		]);
 		assert!(glass.is_identity());
 		assert_eq!(glass.margin(), 0.0);
+	}
+
+	/// Thick glass frosted past 1 passes less of the backdrop the further it
+	/// goes, a translucent tint included, down to an eighth at frost 1;
+	/// glass too thin to pass 1 stays as frosted.
+	#[test]
+	fn thick_glass_deepens_past_frosted() {
+		let tinted = |frost| Glass { tint: Some(Rgba([0.1, 0.1, 0.2, 0.7])), ..Glass::new(frost, true) };
+		let pass = |glass: Glass, short| 1.0 - glass.face(short).tone[2];
+		let frosted = pass(tinted(0.5), 200.0);
+		assert!((frosted - (1.0 - 0.737 * 0.7)).abs() < 1e-6);
+		let between = pass(tinted(0.7), 200.0);
+		assert!(between < frosted && between > frosted / 8.0, "{between} vs {frosted}");
+		assert!((pass(tinted(1.0), 200.0) - frosted / 8.0).abs() < 1e-6);
+		assert_eq!(tinted(1.0).face(48.0), Glass { frost: 1.0, ..tinted(0.5) }.face(48.0));
+		assert!((pass(tinted(1.0), 48.0) - frosted).abs() < 1e-6);
 	}
 
 	/// A tint's alpha scales how far the face blends toward it.

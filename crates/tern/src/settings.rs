@@ -652,8 +652,8 @@ pub struct Settings {
 	pub blur:                    u8,
 	/// How much floating glass (menus, popovers, the palette, dialogs)
 	/// frosts what lies behind it, 0–100 %: 0 clear, 50 regular, 100
-	/// frosted; larger glass frosts up to twice as much (`--glass-frost`,
-	/// `styles/themes.css`).
+	/// frosted; larger glass frosts up to twice as much, past frosted
+	/// turning toward opaque (`--glass-frost`, `styles/themes.css`).
 	pub glass_frost:             u8,
 	/// Pane cards or flush panes.
 	pub density:                 Density,

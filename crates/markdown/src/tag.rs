@@ -533,7 +533,7 @@ pub fn open_elements<'a>(
 /// ([`open_elements`], outermost first) and followed by the tags `after`,
 /// still lacks its closing tag.
 ///
-/// Zed's count: the closing tags of its name that follow at its level,
+/// It does when the closing tags of its name that follow at its level,
 /// before one of another name ends the element around them, number fewer
 /// than it and the elements of its name it directly sits in.
 pub fn needs_closing<'a>(

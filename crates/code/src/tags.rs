@@ -1,15 +1,14 @@
 //! Tags closing as they're typed, in the languages that write them
 //! ([`Tags`]: HTML, Markdown, XML, JSX).
 //!
-//! As Zed closes JSX tags: the `>` that finishes an opening tag adds its
-//! closing tag after the caret, unless the tag closes itself (`/>`), is a
-//! void element (HTML's `<br>`), or is already closed (Zed's count: closing
-//! tags of its name after it, at its level and before one of another name
-//! ends the enclosing element, number at least the elements of that name
-//! it opens and directly sits in). As VS Code's HTML: `/` typed right after
-//! `<` completes the closing tag of the innermost element still open; when
-//! that closing tag already follows the caret (the one `>` added), it is
-//! typed over instead.
+//! The `>` that finishes an opening tag adds its closing tag after the
+//! caret, unless the tag closes itself (`/>`), is a void element (HTML's
+//! `<br>`), or is already closed (closing tags of its name after it, at its
+//! level and before one of another name ends the enclosing element, number
+//! at least the elements of that name it opens and directly sits in). As
+//! VS Code's HTML: `/` typed right after `<` completes the closing tag of
+//! the innermost element still open; when that closing tag already follows
+//! the caret (the one `>` added), it is typed over instead.
 //!
 //! No grammar is involved: the scans read the text [`super::BRACKET_SCAN`]
 //! bytes each way, skip comments and declarations, let quoted attribute
@@ -402,7 +401,7 @@ fn open_elements<'a>(
 /// ([`open_elements`], outermost first) and followed by the tags `after`,
 /// still lacks its closing tag.
 ///
-/// Zed's count: the closing tags of its name that follow at its level,
+/// It does when the closing tags of its name that follow at its level,
 /// before one of another name ends the element around them, number fewer
 /// than it and the elements of its name it directly sits in. (Rendered
 /// Markdown closes tags by the same count, in stencil-markdown's `tag`.)

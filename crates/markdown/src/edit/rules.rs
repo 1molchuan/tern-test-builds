@@ -764,11 +764,10 @@ fn inline_math(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 /// that block (the parser reads the line back as one); an `<img>` tag in
 /// prose is its image; else html-marked text.
 ///
-/// The `>` of an opening tag also adds its closing tag after the caret, as
-/// Zed closes tags, unless one follows ([`needs_closing`] over the
-/// paragraph's inline HTML, or over the HTML blocks around it): inline, the
-/// caret between the two, typing plain text; as blocks, in an empty
-/// paragraph between them.
+/// The `>` of an opening tag also adds its closing tag after the caret,
+/// unless one follows ([`needs_closing`] over the paragraph's inline HTML,
+/// or over the HTML blocks around it): inline, the caret between the two,
+/// typing plain text; as blocks, in an empty paragraph between them.
 fn html(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	let raw = m.text.as_str();
 	let doc = cx.doc();

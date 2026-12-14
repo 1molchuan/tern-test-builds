@@ -304,10 +304,11 @@ negatives); an empty function takes its default (`1` for amounts, `0` for `blur(
 (`backdrop-filter` only; as `filter` it does nothing): a blurred, tinted face, a lens along the edge 0.6 × the largest
 corner radius wide (none on square glass), and light just inside the top and bottom edges, along the element's
 `-stencil-shape` when set, else its rounded border box. The frost is `clear` (0), `regular` (½, default), `frosted` (1)
-or a number 0–1, and doubles as the short side grows from 64 to 160px; the percentage is how far the glass has formed
-(default 100%), and `none` or a shorter list ramps it from 0%, so glass forms by transition instead of fading; the
-color is a tint whose alpha sets how far the face blends toward it. Glass follows the element's `color-scheme` and is
-frosted under Increase Contrast.
+or a number 0–1, and doubles as the short side grows from 64 to 160px (past frosted, the face passes less of the
+backdrop: an eighth of frosted's at twice frosted, so a large `frosted` sheet is nearly opaque); the percentage is how
+far the glass has formed (default 100%), and `none` or a shorter list ramps it from 0%, so glass forms by transition
+instead of fading; the color is a tint whose alpha sets how far the face blends toward it. Glass follows the element's
+`color-scheme` and is frosted under Increase Contrast.
 
 The filtered backdrop replaces what lies under the element's border box (rounded by its `border-radius`), and the
 element's opacity and mask apply to it. Where the filtered backdrop is translucent, as over a see-through window, what
