@@ -320,7 +320,7 @@ impl ScopeRegistry {
 
 	/// Advance the parent's scope state to `node`. Unregistered component
 	/// hosts still hide their descendants from the enclosing sheet.
-	fn extend(&self, doc: &Document, node: NodeId, active: &mut ActiveScopes) {
+	pub(super) fn extend(&self, doc: &Document, node: NodeId, active: &mut ActiveScopes) {
 		if !self.by_component.is_empty() {
 			for host in active.hosts.iter_mut().flatten() {
 				host.hops += 1;

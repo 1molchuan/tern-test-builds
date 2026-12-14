@@ -5295,18 +5295,10 @@ pub(crate) fn environment_changed(doc: &mut Document) {
 pub(crate) fn viewport_changed(doc: &mut Document, old: gfx::Size) {
 	let now = doc.media_env();
 	let before = css::MediaEnv { width: old.w, height: old.h, ..now };
-	let flipped: Vec<Rc<sheet::Rule>> = doc
-		.styles
-		.sheets
-		.iter()
-		.flat_map(|s| &s.rules)
-		.filter(|r| {
-			r.media
-				.as_ref()
-				.is_some_and(|m| m.matches(&before) != m.matches(&now))
-		})
-		.cloned()
-		.collect();
+	for node in sheet::media_changes(doc, &before, &now) {
+		// The applicable rules changed, not the features that `:has()` sees.
+		doc.mark_own_style(node);
+	}
 	// `::selection` styles are shared across hosts, keyed by their rules and
 	// the host's vars: a flip that changes either misses the cache, so only
 	// entries whose values read the viewport can go stale. Their hosts
@@ -5314,53 +5306,24 @@ pub(crate) fn viewport_changed(doc: &mut Document, old: gfx::Size) {
 	doc.styles
 		.selection_cache
 		.retain(|_, (_, style)| !style.reads_viewport);
-	if flipped.is_empty() {
-		let mut readers = std::mem::take(&mut doc.styles.viewport_readers);
-		readers.retain(|&node| {
-			let Some(n) = doc.nodes.get(node) else {
-				return false;
-			};
-			let s = &n.style;
-			let recascade = s.base.reads_viewport || pseudo_reads_viewport(s);
-			let animated = s.computed.reads_viewport;
+	let mut readers = std::mem::take(&mut doc.styles.viewport_readers);
+	readers.retain(|&node| {
+		let Some(n) = doc.nodes.get(node) else {
+			return false;
+		};
+		let s = &n.style;
+		let recascade = s.base.reads_viewport || pseudo_reads_viewport(s);
+		let animated = s.computed.reads_viewport;
+		if !n.dirty.contains(Dirty::STYLE) {
 			if recascade {
 				doc.mark_cascade(node);
 			} else if animated {
 				doc.mark_animated(node);
 			}
-			recascade || animated
-		});
-		doc.styles.viewport_readers = readers;
-		return;
-	}
-	let mut stack = vec![doc.root()];
-	while let Some(node) = stack.pop() {
-		let n = &doc.nodes[node];
-		stack.extend(n.children.iter().copied());
-		// Generated nodes follow their host's pseudo-element styles; text
-		// shares its parent's.
-		if n.is_text() || n.pseudo.is_some() {
-			continue;
 		}
-		// A selector's subject is the host for pseudo-element rules.
-		let flips = flipped.iter().any(|r| {
-			r.selectors
-				.iter()
-				.any(|s| r.proximity(doc, node, s, false, false).is_some())
-		});
-		if flips {
-			doc.mark_style(node);
-			continue;
-		}
-		let n = &doc.nodes[node];
-		let s = &n.style;
-		let recascade = s.base.reads_viewport || pseudo_reads_viewport(s);
-		if recascade {
-			doc.mark_cascade(node);
-		} else if s.computed.reads_viewport {
-			doc.mark_animated(node);
-		}
-	}
+		recascade || animated
+	});
+	doc.styles.viewport_readers = readers;
 }
 
 /// Incremental restyles: what a change re-matches, and that what the walk

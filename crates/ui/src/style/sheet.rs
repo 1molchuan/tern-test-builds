@@ -341,27 +341,42 @@ enum Body {
 }
 
 impl Rule {
-	/// Match under this rule's binding and conditions, ignoring @media (so a
-	/// changed media environment can invalidate both entering and leaving
-	/// rules).
-	pub(super) fn proximity(
+	/// Which selectors of an already matched rule the inspector should
+	/// highlight.
+	#[cfg(feature = "inspect")]
+	pub(super) fn matching_selectors(
 		&self,
 		doc: &Document,
 		node: NodeId,
-		selector: &CompiledSelector,
-		proven: bool,
-		trivial: bool,
-	) -> Option<u32> {
-		// Isolated media and inspector probes don't have an index entry.
-		let contextual = self
-			.conditions
-			.as_ref()
-			.is_some_and(|group| self.source.iter().any(|source| group.contextual(source)));
-		let test = SubjectTest::new(proven, trivial, contextual);
-		self.match_selector(doc, node, selector, test, |group| {
-			let active = doc.styles.index.active_scopes(doc, node);
-			group.resolve(doc, node, &active, selector.exposes_part())
-		})
+		pseudo: Option<PseudoElement>,
+	) -> Vec<bool> {
+		let mut contexts = Contexts::default();
+		let active = OnceCell::new();
+		self
+			.selectors
+			.iter()
+			.zip(&self.source)
+			.map(|(selector, source)| {
+				if selector.pseudo_element != pseudo || selector.never_matches() {
+					return false;
+				}
+				let test = if self
+					.conditions
+					.as_ref()
+					.is_some_and(|group| group.contextual(source))
+				{
+					SubjectTest::Contextual
+				} else {
+					SubjectTest::Candidate { proven: false }
+				};
+				self
+					.match_selector(doc, node, selector, test, |group| {
+						let active = active.get_or_init(|| doc.styles.index.active_scopes(doc, node));
+						contexts.get(doc, node, active, group, selector.exposes_part())
+					})
+					.is_some()
+			})
+			.collect()
 	}
 
 	fn match_selector(
@@ -506,6 +521,40 @@ struct Entry {
 	/// Required state of the subject.
 	state:    ElementState,
 	test:     SubjectTest,
+}
+
+impl Entry {
+	/// The resize walk passes no media environment: entering and leaving rules
+	/// both invalidate their subjects.
+	#[inline]
+	fn proximity(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		bloom: &Bloom,
+		active: &ActiveScopes,
+		contexts: &mut Contexts,
+		env: Option<&css::MediaEnv>,
+	) -> Option<u32> {
+		if !doc.nodes[node].element_state.contains(self.state)
+			|| !active.contains(self.scopes)
+			|| !self.filter.admits(bloom)
+		{
+			return None;
+		}
+		if let Some(env) = env
+			&& let Some(media) = &self.rule.media
+			&& !media.matches(env)
+		{
+			return None;
+		}
+		let selector = &self.rule.selectors[usize::from(self.selector)];
+		self
+			.rule
+			.match_selector(doc, node, selector, self.test, |group| {
+				contexts.get(doc, node, active, group, selector.exposes_part())
+			})
+	}
 }
 
 /// The registration boundary follows a slot across editor replacement and
@@ -760,20 +809,43 @@ impl Buckets {
 /// element tests only the rules it may match.
 #[derive(Debug, Default)]
 pub(super) struct RuleIndex {
-	/// By the subject's features.
-	own:               Buckets,
-	/// Universal subjects linked by `>` (`.row > *`), by their parent
-	/// compound's features: tested on the children of elements having one.
-	parent:            Buckets,
-	/// Everything else.
-	universal:         Bucket,
+	selectors:         SelectorIndex,
+	/// Only size-dependent rules need checking on every resize event.
+	viewport:          Vec<Rc<Rule>>,
 	/// Registered `@scope` preludes and component host boundaries.
 	pub(super) scopes: super::conditions::ScopeRegistry,
 	/// Per-epoch cache of active scope masks by ancestor node.
 	scope_cache:       RefCell<super::conditions::ScopeCache>,
 }
 
-impl RuleIndex {
+/// Shared by the full cascade and the subset of rules crossing a breakpoint.
+#[derive(Debug, Default)]
+struct SelectorIndex {
+	own:       Buckets,
+	/// Universal subjects linked by `>` (`.row > *`), by their parent's
+	/// features.
+	parent:    Buckets,
+	universal: Bucket,
+}
+
+impl SelectorIndex {
+	fn add(&mut self, rule: &Rc<Rule>, values: &mut BloomValues) {
+		for (i, selector) in rule.selectors.iter().enumerate() {
+			if !selector.never_matches() {
+				let i = u16::try_from(i).expect("fewer than 65536 selectors in a rule");
+				self.insert(rule, i, values);
+			}
+		}
+	}
+
+	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&Bucket)) {
+		self.own.each(doc, node, &mut consider);
+		if let Some(parent) = doc.nodes[node].parent {
+			self.parent.each(doc, parent, &mut consider);
+		}
+		consider(&self.universal);
+	}
+
 	/// Files one selector of `rule` where [`CompiledSelector::filing`] says.
 	fn insert(&mut self, rule: &Rc<Rule>, selector: u16, values: &mut BloomValues) {
 		let compiled = &rule.selectors[usize::from(selector)];
@@ -796,13 +868,27 @@ impl RuleIndex {
 			Filing::Universal => self.universal.push(entry()),
 		}
 	}
+}
+
+impl RuleIndex {
+	fn add(&mut self, rule: &Rc<Rule>, values: &mut BloomValues) {
+		self.selectors.add(rule, values);
+		if rule
+			.media
+			.is_some_and(|m| m.max_width.is_some() || m.max_height.is_some())
+		{
+			self.viewport.push(Rc::clone(rule));
+		}
+	}
 
 	/// Drops the entries whose rule is in `rules`, and any bucket left empty.
 	pub(super) fn remove_rules(&mut self, rules: &[Rc<Rule>]) {
-		let mut keep = |entry: &Entry| !rules.iter().any(|rule| Rc::ptr_eq(rule, &entry.rule));
-		self.own.retain(&mut keep);
-		self.parent.retain(&mut keep);
-		self.universal.retain(&mut keep);
+		let retained = |r: &Rc<Rule>| !rules.iter().any(|rule| Rc::ptr_eq(rule, r));
+		self.viewport.retain(retained);
+		let mut keep = |entry: &Entry| retained(&entry.rule);
+		self.selectors.own.retain(&mut keep);
+		self.selectors.parent.retain(&mut keep);
+		self.selectors.universal.retain(&mut keep);
 		for rule in rules {
 			if let Some(group) = &rule.conditions {
 				self.scopes.release(&group.ids);
@@ -815,6 +901,8 @@ impl RuleIndex {
 		self.scope_cache.get_mut().clear_all();
 	}
 
+	/// `node`'s scope state, from its ancestors' (memoized only while no
+	/// mutation is pending).
 	fn active_scopes(&self, doc: &Document, node: NodeId) -> ActiveScopes {
 		if self.scopes.is_empty() {
 			return ActiveScopes::default();
@@ -824,6 +912,76 @@ impl RuleIndex {
 			.borrow_mut()
 			.active(&self.scopes, doc, node)
 	}
+}
+
+/// Find subjects of changed media rules against the live tree, including
+/// mutations pending since the last style pass. No scope cache is read or
+/// populated: each level inherits its parent's scopes and bloom filter.
+pub(super) fn media_changes(
+	doc: &Document,
+	before: &css::MediaEnv,
+	now: &css::MediaEnv,
+) -> Vec<NodeId> {
+	let index = &doc.styles.index;
+	let mut flipped = index
+		.viewport
+		.iter()
+		.filter(|rule| {
+			rule
+				.media
+				.is_some_and(|m| m.matches(before) != m.matches(now))
+		})
+		.peekable();
+	if flipped.peek().is_none() {
+		return Vec::new();
+	}
+
+	let mut selectors = SelectorIndex::default();
+	let mut values = BloomValues::default();
+	for rule in flipped {
+		selectors.add(rule, &mut values);
+	}
+	let mut bloom = Bloom::default();
+	bloom.ensure(values);
+	let mut changed = Vec::new();
+	let root = [doc.root()];
+	let mut path = vec![(root.iter(), ActiveScopes::default(), 0)];
+	while let Some((siblings, inherited, checkpoint)) = path.last_mut() {
+		let Some(&node) = siblings.next() else {
+			bloom.pop(*checkpoint);
+			path.pop();
+			continue;
+		};
+		let n = &doc.nodes[node];
+		let subject = !n.is_text() && n.pseudo.is_none();
+		if !subject && n.children.is_empty() {
+			continue;
+		}
+		let mut active = *inherited;
+		if !index.scopes.is_empty() {
+			index.scopes.extend(doc, node, &mut active);
+		}
+		if subject {
+			// Pseudo-element selectors also invalidate the host.
+			let mut contexts = Contexts::default();
+			let mut found = false;
+			selectors.each(doc, node, |bucket| {
+				found = found
+					|| bucket.entries.iter().any(|entry| {
+						entry
+							.proximity(doc, node, &bloom, &active, &mut contexts, None)
+							.is_some()
+					});
+			});
+			if found {
+				changed.push(node);
+			}
+		}
+		if !n.children.is_empty() {
+			path.push((n.children.iter(), active, bloom.push(n)));
+		}
+	}
+	changed
 }
 
 /// Parses the UA sheet into `styles`, its declarations as rules first match
@@ -949,15 +1107,7 @@ fn add_parsed<D>(
 		if compiled.deferred.is_none() {
 			note(styles, &compiled);
 		}
-		for (i, selector) in compiled.selectors.iter().enumerate() {
-			if selector.never_matches() {
-				continue;
-			}
-			let i = u16::try_from(i).expect("fewer than 65536 selectors in a rule");
-			styles
-				.index
-				.insert(&compiled, i, &mut styles.deps.bloom_values);
-		}
+		styles.index.add(&compiled, &mut styles.deps.bloom_values);
 		record.rules.push(compiled);
 	}
 	for keyframes in sheet.keyframes {
@@ -1606,15 +1756,9 @@ impl Document {
 			return true;
 		}
 		let mut found = false;
-		let mut consider = |bucket: &Bucket| {
+		self.styles.index.selectors.each(self, node, |bucket| {
 			found = found || bucket.may_declare(property);
-		};
-		let index = &self.styles.index;
-		index.own.each(self, node, &mut consider);
-		if let Some(parent) = n.parent {
-			index.parent.each(self, parent, &mut consider);
-		}
-		consider(&index.universal);
+		});
 		found
 	}
 
@@ -1640,26 +1784,15 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 	let active_scopes = index.active_scopes(doc, node);
 	let mut contexts = Contexts::default();
 	let env = doc.media_env();
-	let mut consider = |bucket: &Bucket| {
+	index.selectors.each(doc, node, |bucket| {
 		for entry in &bucket.entries {
-			if !n.element_state.contains(entry.state)
-				|| !active_scopes.contains(entry.scopes)
-				|| !entry.filter.admits(bloom)
-			{
-				continue;
-			}
-			let rule = &entry.rule;
-			if let Some(media) = &rule.media
-				&& !media.matches(&env)
-			{
-				continue;
-			}
-			let selector = &rule.selectors[usize::from(entry.selector)];
-			let Some(proximity) = rule.match_selector(doc, node, selector, entry.test, |group| {
-				contexts.get(doc, node, &active_scopes, group, selector.exposes_part())
-			}) else {
+			let Some(proximity) =
+				entry.proximity(doc, node, bloom, &active_scopes, &mut contexts, Some(&env))
+			else {
 				continue;
 			};
+			let rule = &entry.rule;
+			let selector = &rule.selectors[usize::from(entry.selector)];
 			note(&doc.styles, rule);
 			out.push(Matched {
 				rule: Rc::clone(rule),
@@ -1669,12 +1802,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				seq: u16::try_from(out.len()).unwrap_or(u16::MAX),
 			});
 		}
-	};
-	index.own.each(doc, node, &mut consider);
-	if let Some(parent) = n.parent {
-		index.parent.each(doc, parent, &mut consider);
-	}
-	consider(&index.universal);
+	});
 	if out.len() > 1 {
 		merge_duplicates(out);
 		out.sort_unstable_by_key(|m| (m.key(), m.seq));

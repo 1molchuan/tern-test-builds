@@ -1275,6 +1275,41 @@ fn media_flip_restyles_only_what_flipped_rules_match() {
 }
 
 #[test]
+fn scoped_media_flip_restyles_only_subjects_in_scope() {
+	let mut doc = doc_with(
+		".b{width:10px} @scope (.card) { @media (max-width:600px) { :scope .b{width:5px} } }",
+	);
+	let body = doc.body();
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let mid = el(&mut doc, card, Tag::Div, "");
+	let inside = el(&mut doc, mid, Tag::Div, "b");
+	let late = el(&mut doc, body, Tag::Div, "");
+	let joined = el(&mut doc, late, Tag::Div, "b");
+	let outside = el(&mut doc, body, Tag::Div, "b");
+	fillers(&mut doc, body, 3);
+	doc.set_viewport(1000.0, 800.0, 1.0);
+
+	// The resize walks a tree with a pending new scope root.
+	let restyled = restyled_by(&mut doc, |doc| {
+		doc.add_class(late, "card");
+		doc.set_viewport(550.0, 800.0, 1.0);
+	});
+	assert!(restyled.contains(&inside), "{restyled:?}");
+	assert!(!restyled.contains(&outside), "{restyled:?}");
+	assert_eq!([inside, joined, outside].map(|n| px(&style(&mut doc, n), Property::Width)), [
+		5.0, 5.0, 10.0
+	]);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(1000.0, 800.0, 1.0));
+	assert_eq!(restyled, [inside, joined]);
+	assert_eq!(px(&style(&mut doc, inside), Property::Width), 10.0);
+
+	doc.replace_sheet("test.css", "@media (max-width:600px) { .card > *{height:20px} }");
+	let restyled = restyled_by(&mut doc, |doc| doc.set_viewport(550.0, 800.0, 1.0));
+	assert_eq!(restyled, [mid, joined], "only the replacement rule still applies");
+}
+
+#[test]
 fn changed_variables_recascade_only_their_readers() {
 	let mut doc = doc_with(
 		"body{--side:244px;--c:#010203} body.narrow{--side:224px}

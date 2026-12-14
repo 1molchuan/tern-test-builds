@@ -448,15 +448,7 @@ impl Trace {
 		let declarations = self.take(r, statuses);
 		let m = self.runs[r].rule.as_ref().expect("a rule run");
 		let rule = &m.rule;
-		let matched = rule
-			.selectors
-			.iter()
-			.map(|s| {
-				s.pseudo_element == m.pseudo
-					&& !s.never_matches()
-					&& rule.proximity(doc, node, s, false, false).is_some()
-			})
-			.collect();
+		let matched = rule.matching_selectors(doc, node, m.pseudo);
 		let record = doc.styles.sheets.iter().find(|s| s.slot == rule.sheet);
 		let sheet = record.map_or_default(|s| s.name.to_string());
 		let layer = record
