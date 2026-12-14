@@ -30,6 +30,7 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession, RowAction, Selection, Travel},
 	repos::Place,
 };
+use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::{fuzzy, long_match};
@@ -463,14 +464,16 @@ pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
 		.iter()
 		.filter_map(|&group| {
 			let cap = group.cap(scope, querying);
-			let mut hits = match group {
-				Group::Commits => commits(ctx, q),
-				_ => rank(items(ctx, group), q),
+			let (mut hits, total) = match group {
+				Group::Editor => counted(rank(editor_items(ctx), q)),
+				Group::Commands => counted(rank(commands(ctx), q)),
+				Group::Branches => branch_hits(ctx, q, cap),
+				Group::Commits => counted(commits(ctx, q)),
 			};
 			if hits.is_empty() {
 				return None;
 			}
-			let more = hits.len().saturating_sub(cap);
+			let more = total.saturating_sub(cap);
 			hits.truncate(cap);
 			Some(Section { group, hits, more })
 		})
@@ -483,16 +486,32 @@ fn long_hit(query: &str, text: &str) -> Option<(f64, Vec<usize>)> {
 	long_match(query, text).map(|m| (m.score - 0.5, m.hits))
 }
 
+/// Hits with how many match: all of them.
+fn counted(hits: Vec<Hit>) -> (Vec<Hit>, usize) {
+	let total = hits.len();
+	(hits, total)
+}
+
 /// Matches `query` against an item: the label (highlighted), else the sub
 /// line, else the keywords, each a little weaker.
 fn score(item: &Item, query: &str) -> Option<(f64, Vec<usize>)> {
-	if let Some(m) = fuzzy(query, &item.label) {
+	score_parts(query, &item.label, item.sub.as_deref(), item.keywords)
+}
+
+/// [`score`] of an item with this label, sub line and keywords.
+fn score_parts(
+	query: &str,
+	label: &str,
+	sub: Option<&str>,
+	keywords: &str,
+) -> Option<(f64, Vec<usize>)> {
+	if let Some(m) = fuzzy(query, label) {
 		return Some((m.score, m.hits));
 	}
-	if let Some(m) = item.sub.as_deref().and_then(|s| fuzzy(query, s)) {
+	if let Some(m) = sub.and_then(|s| fuzzy(query, s)) {
 		return Some((m.score - 3.0, Vec::new()));
 	}
-	fuzzy(query, item.keywords).map(|m| (m.score - 4.0, Vec::new()))
+	fuzzy(query, keywords).map(|m| (m.score - 4.0, Vec::new()))
 }
 
 /// Keeps the items matching `query`, best first (registry order breaks
@@ -509,16 +528,6 @@ fn rank(items: Vec<Item>, query: &str) -> Vec<Hit> {
 		hits.sort_by(|a, b| b.score.total_cmp(&a.score));
 	}
 	hits
-}
-
-/// Every candidate of `group` in registry order.
-fn items(ctx: &Context<'_>, group: Group) -> Vec<Item> {
-	match group {
-		Group::Editor => editor_items(ctx),
-		Group::Commands => commands(ctx),
-		Group::Branches => branch_items(ctx),
-		Group::Commits => Vec::new(),
-	}
 }
 
 /// The editor variant: diff-surface commands while a diff is open.
@@ -1069,46 +1078,108 @@ fn selected_commands(repo: &RepoCtx<'_>, id: &str, items: &mut Vec<Item>) {
 	);
 }
 
-/// Local branches, then remote branches without a local namesake.
-fn branch_items(ctx: &Context<'_>) -> Vec<Item> {
-	let Some(repo) = &ctx.repo else {
-		return Vec::new();
-	};
-	let g = Group::Branches;
-	let local: Vec<&Branch> = repo
-		.branches
+/// A branch the Branches group offers.
+#[derive(Clone, Copy)]
+enum BranchItem<'a> {
+	/// A local branch.
+	Local(&'a Branch),
+	/// A remote branch without a local namesake.
+	Remote(&'a Branch),
+}
+
+impl<'a> BranchItem<'a> {
+	/// Its label, sub line and keywords, as its [`Item`] has them.
+	fn parts(self) -> (&'a str, Option<&'a str>, &'static str) {
+		match self {
+			Self::Local(b) => (b.name.as_str(), b.upstream.as_deref(), "checkout switch"),
+			Self::Remote(b) => (b.name.as_str(), None, "checkout track remote"),
+		}
+	}
+
+	/// Its row.
+	fn item(self) -> Item {
+		let g = Group::Branches;
+		match self {
+			Self::Local(b) => {
+				let mut item = if b.current {
+					Item::new(g, b.name.clone(), Icon::Check, Action::Jump(b.target.clone()))
+						.note(tr!("git.palette.current"))
+				} else {
+					Item::new(g, b.name.clone(), Icon::Branch, Action::Checkout(b.name.clone()))
+				};
+				if let Some(up) = &b.upstream {
+					item = item.sub(up.clone());
+				}
+				if !b.current && (b.ahead > 0 || b.behind > 0) {
+					item = item.note(ahead_behind(b.ahead, b.behind));
+				}
+				item.keys("checkout switch")
+			},
+			Self::Remote(b) => {
+				Item::new(g, b.name.clone(), Icon::Globe, Action::Checkout(b.name.clone()))
+					.note(tr!("git.palette.remote"))
+					.keys("checkout track remote")
+			},
+		}
+	}
+}
+
+/// The Branches group in registry order: the current branch, the other
+/// local branches, then remote branches without a local namesake.
+fn branch_list(branches: &[Branch]) -> impl Iterator<Item = BranchItem<'_>> {
+	let locals: HashSet<&str> = branches
 		.iter()
 		.filter(|b| b.remote.is_none())
+		.map(|b| b.name.as_str())
 		.collect();
-	let mut items = Vec::new();
-	let mut ordered = local.clone();
-	ordered.sort_by_key(|b| !b.current);
-	for b in ordered {
-		let mut item = if b.current {
-			Item::new(g, b.name.clone(), Icon::Check, Action::Jump(b.target.clone()))
-				.note(tr!("git.palette.current"))
-		} else {
-			Item::new(g, b.name.clone(), Icon::Branch, Action::Checkout(b.name.clone()))
-		};
-		if let Some(up) = &b.upstream {
-			item = item.sub(up.clone());
+	let local = |current: bool| {
+		branches
+			.iter()
+			.filter(move |b| b.remote.is_none() && b.current == current)
+			.map(BranchItem::Local)
+	};
+	let remote = branches
+		.iter()
+		.filter(move |b| b.remote.is_some() && b.short() != "HEAD" && !locals.contains(b.short()))
+		.map(BranchItem::Remote);
+	local(true).chain(local(false)).chain(remote)
+}
+
+/// The Branches group's best `cap` hits for `query` (as [`rank`] orders
+/// them) and how many match. Only the hits that show become [`Item`]s, so a
+/// keystroke over tens of thousands of remote branches scores them without
+/// building a row for each.
+fn branch_hits(ctx: &Context<'_>, query: &str, cap: usize) -> (Vec<Hit>, usize) {
+	let Some(repo) = &ctx.repo else {
+		return (Vec::new(), 0);
+	};
+	let list = branch_list(repo.branches);
+	if query.is_empty() {
+		let mut hits = Vec::new();
+		let mut total = 0;
+		for b in list {
+			if hits.len() < cap {
+				hits.push(Hit { item: b.item(), score: 0.0, marks: Vec::new() });
+			}
+			total += 1;
 		}
-		if !b.current && (b.ahead > 0 || b.behind > 0) {
-			item = item.note(ahead_behind(b.ahead, b.behind));
-		}
-		items.push(item.keys("checkout switch"));
+		return (hits, total);
 	}
-	for b in repo.branches.iter().filter(|b| b.remote.is_some()) {
-		if b.short() == "HEAD" || local.iter().any(|l| l.name == b.short()) {
-			continue;
-		}
-		items.push(
-			Item::new(g, b.name.clone(), Icon::Globe, Action::Checkout(b.name.clone()))
-				.note(tr!("git.palette.remote"))
-				.keys("checkout track remote"),
-		);
-	}
-	items
+	let mut found: Vec<(f64, usize, Vec<usize>, BranchItem<'_>)> = list
+		.enumerate()
+		.filter_map(|(i, b)| {
+			let (label, sub, keywords) = b.parts();
+			let (score, marks) = score_parts(query, label, sub, keywords)?;
+			Some((score, i, marks, b))
+		})
+		.collect();
+	let total = found.len();
+	super::refs::least(&mut found, cap, |a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+	let hits = found
+		.into_iter()
+		.map(|(score, _, marks, b)| Hit { item: b.item(), score, marks })
+		.collect();
+	(hits, total)
 }
 
 /// `↑2 ↓1`.
@@ -1978,5 +2049,87 @@ mod tests {
 		let labels = all_labels(&ctx, Scope::All);
 		assert_eq!(labels, ["Clone repository…", "Create repository…"]);
 		assert!(search(&ctx, Scope::Git, "").is_empty());
+	}
+
+	/// The Branches section as every branch made into a row, ranked and
+	/// cut: what [`branch_hits`] must keep showing.
+	fn branches_by_ranking_all(
+		branches: &[Branch],
+		query: &str,
+		cap: usize,
+	) -> (Vec<String>, usize) {
+		let local: Vec<&Branch> = branches.iter().filter(|b| b.remote.is_none()).collect();
+		let mut ordered = local.clone();
+		ordered.sort_by_key(|b| !b.current);
+		let mut items: Vec<Item> = ordered
+			.into_iter()
+			.map(|b| BranchItem::Local(b).item())
+			.collect();
+		items.extend(
+			branches
+				.iter()
+				.filter(|b| b.remote.is_some())
+				.filter(|b| b.short() != "HEAD" && !local.iter().any(|l| l.name == b.short()))
+				.map(|b| BranchItem::Remote(b).item()),
+		);
+		let hits = rank(items, query);
+		let total = hits.len();
+		(hits.into_iter().take(cap).map(|h| h.item.label).collect(), total)
+	}
+
+	#[test]
+	fn branch_hits_rank_as_building_every_row_did() {
+		let mut f = Fixture::new();
+		f.branches = vec![
+			branch("dev", None, false),
+			branch("main", None, true),
+			branch("feature/login", None, false),
+			branch("origin/HEAD", Some("origin"), false),
+			branch("origin/main", Some("origin"), false),
+			branch("origin/dev", Some("origin"), false),
+		];
+		// Equal scores past the cut: the tie keeps registry order.
+		for i in 0..40 {
+			f.branches
+				.push(branch(&format!("origin/topic-{i:02}"), Some("origin"), false));
+		}
+		f.branches
+			.push(branch("upstream/login", Some("upstream"), false));
+		let ctx = f.ctx(None);
+		for (query, cap) in [("", 5), ("", 300), ("topic", 8), ("login", 8), ("tpc1", 3), ("zzz", 8)]
+		{
+			let (hits, total) = branch_hits(&ctx, query, cap);
+			let labels: Vec<String> = hits.into_iter().map(|h| h.item.label).collect();
+			assert_eq!((labels, total), branches_by_ranking_all(&f.branches, query, cap), "{query:?}");
+		}
+		let (hits, _) = branch_hits(&ctx, "", 300);
+		let labels: Vec<&str> = hits.iter().map(|h| h.item.label.as_str()).collect();
+		assert_eq!(
+			labels[..4],
+			["main", "dev", "feature/login", "origin/topic-00"],
+			"no remote twin, no HEAD"
+		);
+	}
+
+	#[test]
+	fn branch_section_counts_the_matches_past_its_rows() {
+		let mut f = Fixture::new();
+		f.branches = (0..8)
+			.map(|i| branch(&format!("origin/t{i}"), Some("origin"), false))
+			.collect();
+		// Exactly the All scope's 8 rows while typing: nothing more.
+		let at_cap = search(&f.ctx(None), Scope::All, "t");
+		let sec = at_cap
+			.iter()
+			.find(|s| s.group == Group::Branches)
+			.expect("branches");
+		assert_eq!((sec.hits.len(), sec.more), (8, 0));
+		f.branches.push(branch("origin/t8", Some("origin"), false));
+		let past = search(&f.ctx(None), Scope::All, "t");
+		let sec = past
+			.iter()
+			.find(|s| s.group == Group::Branches)
+			.expect("branches");
+		assert_eq!((sec.hits.len(), sec.more), (8, 1));
 	}
 }

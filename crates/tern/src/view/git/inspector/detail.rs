@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use stencil_git::{
-	model::{Commit, CommitDetail, Oid, RangeDetail, Stash, short},
+	model::{Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, Stash, short},
 	ops::Op,
 	repo::{AiAsk, AiPanel, AiState, RepoSession},
 };
@@ -58,6 +58,8 @@ enum DetailAction {
 	PushCommit(u64, Oid),
 	OpenDialog(Origin, Form),
 	ToggleMore(u64, NodeId, NodeId),
+	/// Shows the next page of ref pills in block `id`'s message section.
+	MoreRefs(u64, NodeId),
 	DismissAi(u64),
 	ToggleAllFiles(u64),
 	RangeCommitClick(u64, Oid),
@@ -134,6 +136,7 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 		},
 		DetailAction::PushCommit(id, to) => git::pages::push_commit(app, *id, to),
 		DetailAction::OpenDialog(origin, form) => dialog::open(app, origin, form.clone()),
+		DetailAction::MoreRefs(id, sec) => more_refs(app, *id, *sec),
 		DetailAction::ToggleMore(id, body, more) => {
 			if let Some(m) = msg(app, *id) {
 				m.open = !m.open;
@@ -179,6 +182,66 @@ pub struct MessageBox {
 	/// Grip drag: pointer y, box height (px at the sheet's zoom) and the
 	/// zoom at press.
 	drag:   Option<(f32, f32, stencil_ui::Zoom)>,
+	/// Ref pill pages past the first opened, and the commit they are of.
+	refs:   Option<(Oid, usize)>,
+}
+
+/// Ref pills the message shows before its `+N more` pill; each click on it
+/// shows [`git::refs::PAGE`] more.
+const REF_PILLS: usize = 24;
+
+/// The ref pills of `refs` shown with `pages` pages past the first opened,
+/// in pill order, and how many the `+N more` pill stands for.
+fn pill_refs(refs: &[RefLabel], pages: usize) -> (Vec<&RefLabel>, usize) {
+	let shown: Vec<&RefLabel> = ordered_refs(refs)
+		.take(REF_PILLS + pages * git::refs::PAGE)
+		.collect();
+	let hidden = refs.len() - shown.len();
+	(shown, hidden)
+}
+
+/// Pill order: `HEAD`, local branches, worktrees, tags, then remote
+/// branches.
+const fn ref_rank(label: &RefLabel) -> u8 {
+	if label.head {
+		return 0;
+	}
+	match label.kind {
+		RefKind::Head => 0,
+		RefKind::Branch if label.local => 1,
+		RefKind::Worktree => 2,
+		RefKind::Tag => 3,
+		RefKind::Branch => 4,
+	}
+}
+
+/// `refs` in pill order ([`ref_rank`], then as listed), lazily: taking the
+/// first few reads every ref a few times and copies none.
+fn ordered_refs(refs: &[RefLabel]) -> impl Iterator<Item = &RefLabel> {
+	(0..=4).flat_map(move |rank| refs.iter().filter(move |r| ref_rank(r) == rank))
+}
+
+/// Shows the next page of ref pills in block `id`'s message section `sec`.
+fn more_refs(app: &mut Tern, id: u64, sec: NodeId) {
+	let Some(view) = git::view_mut(app, id) else {
+		return;
+	};
+	let phone = view.inspector.phone;
+	let shown = view.inspector.shown.take();
+	if let Some(super::Frame::Commit(c)) = &shown {
+		let m = &mut view.inspector.msg;
+		m.refs = Some(match m.refs.take() {
+			Some((oid, pages)) if oid == c.id => (oid, pages + 1),
+			_ => (c.id.clone(), 1),
+		});
+		if let Some(origin) = Origin::block(app, id) {
+			let detail = c.detail.as_ref().map(|d| d.0.as_ref());
+			mount_message(app, id, sec, c, detail, &origin, phone);
+		}
+	}
+	if let Some(view) = git::view_mut(app, id) {
+		view.inspector.shown = shown;
+	}
 }
 
 impl MessageBox {
@@ -351,6 +414,15 @@ fn mount_message(
 		subject
 	};
 	let refs = c.commit.as_ref().map_or(&[][..], |c| c.refs.as_slice());
+	let pages = msg(app, id)
+		.and_then(|m| m.refs.as_ref())
+		.filter(|(oid, _)| *oid == c.id)
+		.map_or(0, |(_, pages)| *pages);
+	let (shown, hidden) = pill_refs(refs, pages);
+	let pills: Vec<_> = shown
+		.into_iter()
+		.map(|r| ref_label::describe(r, ref_label::Style::Inspector))
+		.collect();
 	let stash_on = c.stash.as_ref().filter(|_| phone).and_then(|stash| {
 		stash
 			.message
@@ -371,12 +443,16 @@ fn mount_message(
 		<section class="ki-sec ki-msg" class:gp-cmsg={phone}>
 			if !refs.is_empty() || stash_on.is_some() || (phone && local) {
 				<div class="ki-refs">
-					for (base, kind_cls, text, icon) in refs.iter()
-						.map(|r| ref_label::describe(r, ref_label::Style::Inspector)), key = (kind_cls, text.clone()) {
+					for (base, kind_cls, text, icon) in pills, key = (kind_cls, text.clone()) {
 						<span class={format!("{base} {kind_cls}")}>
 							<i:{icon}/>
 							<span>{text}</span>
 						</span>
+					}
+					if hidden > 0 {
+						<button class="ki-ref more" on:click={DetailAction::MoreRefs(id, sec)}>
+							<span>{git::refs::more_label(hidden)}</span>
+						</button>
 					}
 					if let Some(on) = stash_on {
 						<span class="gp-np st">{on}</span>
@@ -1044,5 +1120,61 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 			files::mount(app, Sheet::Block(id), slots[2], ListKind::Range { oldest, newest }, entries);
 		},
 		None => mount_skeleton(app, slots[1]),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn label(kind: RefKind, name: &str, local: bool, head: bool) -> RefLabel {
+		RefLabel {
+			kind,
+			name: name.to_owned(),
+			local,
+			remotes: if local {
+				Vec::new()
+			} else {
+				vec![String::from("origin")]
+			},
+			head,
+			checkout: false,
+		}
+	}
+
+	#[test]
+	fn ref_pills_put_head_then_locals_tags_and_remotes() {
+		let refs = [
+			label(RefKind::Branch, "r1", false, false),
+			label(RefKind::Tag, "v1", false, false),
+			label(RefKind::Branch, "dev", true, false),
+			label(RefKind::Branch, "r2", false, false),
+			label(RefKind::Branch, "main", true, true),
+			label(RefKind::Tag, "v2", false, false),
+		];
+		let names: Vec<&str> = ordered_refs(&refs).map(|r| r.name.as_str()).collect();
+		assert_eq!(names, ["main", "dev", "v1", "v2", "r1", "r2"]);
+	}
+
+	#[test]
+	fn ref_pills_stop_at_the_page() {
+		let page = REF_PILLS + git::refs::PAGE;
+		let refs: Vec<RefLabel> = (0..=page)
+			.map(|i| label(RefKind::Tag, &format!("v{i}"), false, false))
+			.collect();
+		let count = |refs: &[RefLabel], pages| {
+			let (shown, hidden) = pill_refs(refs, pages);
+			(shown.len(), hidden)
+		};
+		assert_eq!(count(&refs[..REF_PILLS], 0), (REF_PILLS, 0), "exactly a page: no more pill");
+		assert_eq!(count(&refs[..=REF_PILLS], 0), (REF_PILLS, 1));
+		assert_eq!(count(&refs, 1), (page, 1));
+		let (shown, hidden) = pill_refs(&refs, 2);
+		assert_eq!(hidden, 0);
+		assert_eq!(
+			shown.last().map(|r| r.name.clone()),
+			Some(format!("v{page}")),
+			"in listing order"
+		);
 	}
 }

@@ -138,10 +138,10 @@
 			color: var(--ok-ink);
 		}
 	}
+	&:is(.folder, .more) .lbl {
+		color: var(--t3);
+	}
 	&.folder {
-		.lbl {
-			color: var(--t3);
-		}
 		.fchev {
 			width: 11px;
 			height: 11px;
@@ -242,6 +242,10 @@
 	&:active {
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
+	}
+	&.more {
+		color: var(--t3);
+		background: none;
 	}
 	span {
 		min-width: 0;

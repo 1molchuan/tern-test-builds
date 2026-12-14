@@ -119,6 +119,12 @@ const REFS_PAD: f32 = 14.0;
 const CHIP_GAP: f32 = 4.0;
 /// Width reserved for the `+N` chip (px).
 const MORE_W: f32 = 30.0;
+/// Narrowest a chip measures ([`Chip::width`] of an empty name, px).
+const CHIP_MIN_W: f32 = 26.0;
+/// Hidden refs the `+N` chip's tooltip names before counting the rest.
+const MORE_TITLE_NAMES: usize = 10;
+/// Hidden refs the `+N` chip's menu lists at a time.
+const MORE_MENU_REFS: usize = 50;
 /// Rows from the end at which scrolling pages in older history.
 const PAGE_AHEAD: usize = 40;
 /// Skeleton rows while the first snapshot loads.
@@ -417,35 +423,48 @@ impl ChipKind {
 			WorktreeKind::Checkout => Self::Checkout,
 		}
 	}
+
+	/// The chip kind of `label`.
+	const fn of_label(label: &RefLabel) -> Self {
+		match label.kind {
+			RefKind::Branch if label.local => Self::Local,
+			RefKind::Branch => Self::Remote,
+			RefKind::Tag => Self::Tag,
+			RefKind::Worktree if label.checkout => Self::Checkout,
+			RefKind::Worktree => Self::Worktree,
+			RefKind::Head => Self::Detached,
+		}
+	}
+
+	/// Display order of a chip of this kind ([`LAST_RANK`] at most):
+	/// `HEAD` first, then local branches, remote branches, tags and
+	/// worktrees.
+	const fn rank(self, head: bool) -> u8 {
+		if head {
+			return 0;
+		}
+		match self {
+			Self::Detached => 0,
+			Self::Local => 1,
+			Self::Remote => 2,
+			Self::Tag => 3,
+			Self::Worktree => 4,
+			Self::Checkout => 5,
+		}
+	}
 }
+
+/// The highest [`ChipKind::rank`].
+const LAST_RANK: u8 = 5;
 
 impl Chip {
 	/// The chip for `label`.
 	fn of(label: &RefLabel) -> Self {
-		let kind = match label.kind {
-			RefKind::Branch if label.local => ChipKind::Local,
-			RefKind::Branch => ChipKind::Remote,
-			RefKind::Tag => ChipKind::Tag,
-			RefKind::Worktree if label.checkout => ChipKind::Checkout,
-			RefKind::Worktree => ChipKind::Worktree,
-			RefKind::Head => ChipKind::Detached,
-		};
-		Self { kind, name: label.name.clone(), remotes: label.remotes.clone(), head: label.head }
-	}
-
-	/// Display order: `HEAD` first, then local branches, remote branches,
-	/// tags and worktrees.
-	const fn rank(&self) -> u8 {
-		if self.head {
-			return 0;
-		}
-		match self.kind {
-			ChipKind::Detached => 0,
-			ChipKind::Local => 1,
-			ChipKind::Remote => 2,
-			ChipKind::Tag => 3,
-			ChipKind::Worktree => 4,
-			ChipKind::Checkout => 5,
+		Self {
+			kind:    ChipKind::of_label(label),
+			name:    label.name.clone(),
+			remotes: label.remotes.clone(),
+			head:    label.head,
 		}
 	}
 
@@ -542,20 +561,32 @@ impl Chip {
 	}
 }
 
-/// The chips of `refs` in display order.
-fn chips(refs: &[RefLabel]) -> Vec<Chip> {
-	let mut out: Vec<Chip> = refs.iter().map(Chip::of).collect();
-	out.sort_by_key(Chip::rank);
-	out
+/// `refs` in chip display order ([`ChipKind::rank`], then as listed),
+/// lazily: a row takes the few it shows without copying or sorting the
+/// rest.
+fn in_chip_order(refs: &[RefLabel]) -> impl Iterator<Item = &RefLabel> {
+	(0..=LAST_RANK).flat_map(move |rank| {
+		refs
+			.iter()
+			.filter(move |r| ChipKind::of_label(r).rank(r.head) == rank)
+	})
 }
 
-/// How many chips of `widths` show in `avail` px: all when they fit, else
-/// as many as fit beside a `+N` chip of `more` px (at least one, which
-/// then ellipsizes).
-fn fit_chips(widths: &[f32], avail: f32, gap: f32, more: f32) -> usize {
-	let total: f32 = widths.iter().sum::<f32>() + gap * px(widths.len().saturating_sub(1));
-	if total <= avail {
-		return widths.len();
+/// Chips a row measures in `avail` px: one more than fit at their
+/// narrowest, so none past them can show.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a small count")]
+fn chip_scan(avail: f32) -> usize {
+	(avail.max(0.0) / (CHIP_MIN_W + CHIP_GAP)) as usize + 1
+}
+
+/// How many chips of a row of `total` show in `avail` px, given the
+/// `widths` of its first ones: all when `widths` holds them all and they
+/// fit, else as many as fit beside a `+N` chip of `more` px (at least one,
+/// which then ellipsizes).
+fn fit_chips(widths: &[f32], total: usize, avail: f32, gap: f32, more: f32) -> usize {
+	let sum: f32 = widths.iter().sum::<f32>() + gap * px(widths.len().saturating_sub(1));
+	if widths.len() == total && sum <= avail {
+		return total;
 	}
 	let mut used = more;
 	let mut n = 0;
@@ -567,6 +598,22 @@ fn fit_chips(widths: &[f32], avail: f32, gap: f32, more: f32) -> usize {
 		n += 1;
 	}
 	n.max(1).min(widths.len())
+}
+
+/// The `+N` chip's tooltip: the first [`MORE_TITLE_NAMES`] of the
+/// `hidden` chips (`count` in all), then how many more.
+fn more_title(hidden: &[Chip], count: usize) -> String {
+	let names: Vec<String> = hidden
+		.iter()
+		.take(MORE_TITLE_NAMES)
+		.map(Chip::target)
+		.collect();
+	let value = names.join(", ");
+	if count > names.len() {
+		tr!("git.graph.value_and_count_more", value = value, count = count - names.len())
+	} else {
+		value
+	}
 }
 
 /// Where to scroll to bring the row at `y` into a view `height` px tall
@@ -627,8 +674,17 @@ enum GraphAction {
 	LoadMore,
 	ChipClick(String),
 	ChipOpen(Chip),
-	ChipMenu { chip: Chip, x: f32, y: f32 },
-	MoreMenu { anchor: NodeId, hidden: Vec<Chip>, commit: String },
+	ChipMenu {
+		chip: Chip,
+		x:    f32,
+		y:    f32,
+	},
+	/// The `+N` chip's menu: commit `commit`'s refs past the first `skip`.
+	MoreMenu {
+		anchor: NodeId,
+		commit: String,
+		skip:   usize,
+	},
 }
 
 /// Handles a [`GraphAction`] for git block `id`.
@@ -673,8 +729,8 @@ fn on_action(app: &mut Tern, id: u64, action: &GraphAction) {
 			crate::view::touch::haptic(app, Haptic::Medium);
 			chip_menu(app, id, chip, *x, *y);
 		},
-		GraphAction::MoreMenu { anchor, hidden, commit } => {
-			more_menu(app, id, *anchor, hidden, commit);
+		GraphAction::MoreMenu { anchor, commit, skip } => {
+			more_menu(app, id, *anchor, commit, *skip);
 		},
 	}
 }
@@ -1573,8 +1629,7 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 		let show_author = src.show_author;
 		let want = (avatar || show_author).then(|| commit.email.clone());
 		let images = src.images.clone();
-		let mut all_chips = chips(&commit.refs);
-		let has_chips = !all_chips.is_empty();
+		let has_chips = !commit.refs.is_empty();
 		let cols = doc.state::<Cols>(src.graph_root).copied();
 		let avail = if on_phone {
 			let lanes = cols.map_or(LANES_MIN, |c| c.lanes) * PHONE_LANES;
@@ -1582,18 +1637,21 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 		} else {
 			cols.map_or(REFS_DEFAULT, |c| c.refs) - REFS_PAD
 		};
-		let widths: Vec<f32> = all_chips.iter().map(Chip::width).collect();
+		// Only the chips that can show, and the tooltip's names past them.
+		let scan = chip_scan(avail);
+		let mut all_chips: Vec<Chip> = in_chip_order(&commit.refs)
+			.take(scan + MORE_TITLE_NAMES)
+			.map(Chip::of)
+			.collect();
+		let widths: Vec<f32> = all_chips.iter().take(scan).map(Chip::width).collect();
 		let shown_n = if has_chips {
-			fit_chips(&widths, avail, CHIP_GAP, MORE_W)
+			fit_chips(&widths, commit.refs.len(), avail, CHIP_GAP, MORE_W)
 		} else {
 			0
 		};
 		let hidden = all_chips.split_off(shown_n);
-		let more_title = hidden
-			.iter()
-			.map(Chip::target)
-			.collect::<Vec<_>>()
-			.join(", ");
+		let hidden_len = commit.refs.len() - shown_n;
+		let more_title = more_title(&hidden, hidden_len);
 		let origin = src.origin.clone();
 		let repo_key = origin.as_ref().map(refdrag::repo_key);
 		let paint = RowPaint {
@@ -1631,8 +1689,8 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 			color,
 			has_chips,
 			chips,
-			hidden_len: hidden.len(),
-			hidden,
+			hidden_len,
+			more_skip: shown_n,
 			more_title,
 			more_commit: commit.id.clone(),
 			repo_key,
@@ -1754,8 +1812,8 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 										ev.stop();
 										doc.emit(ev.current, GraphAction::MoreMenu {
 											anchor: ev.current,
-											hidden: c.hidden.clone(),
 											commit: c.more_commit.clone(),
+											skip:   c.more_skip,
 										});
 									}}>{format!("+{}", c.hidden_len)}</span>
 							}
@@ -1826,8 +1884,10 @@ struct CommitFill<'a> {
 	color:       u8,
 	has_chips:   bool,
 	chips:       Vec<ChipCell>,
-	hidden:      Vec<Chip>,
+	/// Refs past the shown chips.
 	hidden_len:  usize,
+	/// Shown chips (the `+N` menu lists the refs past them).
+	more_skip:   usize,
 	more_title:  String,
 	more_commit: String,
 	repo_key:    Option<String>,
@@ -1946,12 +2006,29 @@ fn chip_menu(app: &mut Tern, id: u64, chip: &Chip, x: f32, y: f32) {
 	}
 }
 
-/// The `+N` chip's menu in git block `id`: every hidden ref, each opening
-/// its own menu, then commit `commit`'s actions.
-fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, hidden: &[Chip], commit: &str) {
+/// The `+N` chip's menu in git block `id`: commit `commit`'s refs past the
+/// first `skip` ([`MORE_MENU_REFS`] of them, each opening its own menu,
+/// then a `+N more` item listing the next ones), then the commit's
+/// actions.
+fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, commit: &str, skip: usize) {
+	let Some((page, rest)) = super::repo(app, id)
+		.and_then(|repo| repo.snap.commits.iter().find(|c| c.id == commit))
+		.map(|c| {
+			let page: Vec<Chip> = in_chip_order(&c.refs)
+				.skip(skip)
+				.take(MORE_MENU_REFS)
+				.map(Chip::of)
+				.collect();
+			let rest = c.refs.len().saturating_sub(skip + page.len());
+			(page, rest)
+		})
+	else {
+		return;
+	};
 	let r = app.ui.rect_now(anchor).raw();
 	let (x, y) = (r.x, r.y + r.h + 6.0);
-	let mut items: Vec<MenuItem> = hidden
+	let next = skip + page.len();
+	let mut items: Vec<MenuItem> = page
 		.iter()
 		.map(|chip| {
 			let c = chip.clone();
@@ -1963,6 +2040,20 @@ fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, hidden: &[Chip], commit: &
 				})
 		})
 		.collect();
+	if rest > 0 {
+		let commit = commit.to_owned();
+		items.push(
+			MenuItem::new(super::refs::more_label(rest))
+				.lead(Icon::More)
+				.on_click(move |doc| {
+					let commit = commit.clone();
+					crate::view::defer(doc, move |app| {
+						crate::view::menus::close(app);
+						more_menu(app, id, anchor, &commit, next);
+					});
+				}),
+		);
+	}
 	items.push(MenuItem::separator());
 	let commit = commit.to_owned();
 	items.push(
@@ -2590,14 +2681,44 @@ mod tests {
 
 	#[test]
 	fn chips_fit_or_collapse_into_more() {
-		assert_eq!(fit_chips(&[], 100.0, 4.0, 30.0), 0);
-		assert_eq!(fit_chips(&[40.0, 40.0], 84.0, 4.0, 30.0), 2);
+		assert_eq!(fit_chips(&[], 0, 100.0, 4.0, 30.0), 0);
+		assert_eq!(fit_chips(&[40.0, 40.0], 2, 84.0, 4.0, 30.0), 2);
 		// 40 + 4 + 40 + 4 + 30 > 100: one chip and +1.
-		assert_eq!(fit_chips(&[40.0, 40.0, 40.0], 100.0, 4.0, 30.0), 1);
-		assert_eq!(fit_chips(&[30.0, 30.0, 30.0, 30.0], 110.0, 4.0, 30.0), 2);
+		assert_eq!(fit_chips(&[40.0, 40.0, 40.0], 3, 100.0, 4.0, 30.0), 1);
+		assert_eq!(fit_chips(&[30.0, 30.0, 30.0, 30.0], 4, 110.0, 4.0, 30.0), 2);
 		// A single chip wider than the column still shows (ellipsized).
-		assert_eq!(fit_chips(&[400.0], 100.0, 4.0, 30.0), 1);
-		assert_eq!(fit_chips(&[400.0, 20.0], 100.0, 4.0, 30.0), 1);
+		assert_eq!(fit_chips(&[400.0], 1, 100.0, 4.0, 30.0), 1);
+		assert_eq!(fit_chips(&[400.0, 20.0], 2, 100.0, 4.0, 30.0), 1);
+		// Unmeasured chips remain: the measured ones that would all fit
+		// leave room for the +N chip.
+		assert_eq!(fit_chips(&[40.0, 40.0], 3, 84.0, 4.0, 30.0), 1);
+	}
+
+	#[test]
+	fn a_row_measures_only_the_chips_that_can_show() {
+		for avail in [0.0, 29.0, 30.0, 333.0, 1200.0] {
+			let scan = chip_scan(avail);
+			let narrowest = vec![CHIP_MIN_W; scan];
+			// Far more refs than measured: the measured ones never all show.
+			let shown = fit_chips(&narrowest, 60_000, avail, CHIP_GAP, MORE_W);
+			assert!(shown < scan || scan == 1, "{avail}: {shown} of {scan}");
+			let all = vec![CHIP_MIN_W; 60_000];
+			assert_eq!(shown, fit_chips(&all, 60_000, avail, CHIP_GAP, MORE_W), "{avail}");
+		}
+	}
+
+	#[test]
+	fn more_title_names_a_few_and_counts_the_rest() {
+		let chip = |i: usize| Chip::of(&label(RefKind::Tag, &format!("v{i}"), false, &[], false));
+		let few: Vec<Chip> = (0..MORE_TITLE_NAMES).map(chip).collect();
+		assert_eq!(
+			more_title(&few, MORE_TITLE_NAMES),
+			few.iter().map(Chip::target).collect::<Vec<_>>().join(", ")
+		);
+		let title = more_title(&few, 60_000);
+		assert!(title.starts_with("v0, v1, "), "{title}");
+		assert!(title.contains(&(60_000 - MORE_TITLE_NAMES).to_string()), "{title}");
+		assert!(!title.contains(&format!("v{MORE_TITLE_NAMES}")), "{title}");
 	}
 
 	#[test]
@@ -2610,8 +2731,9 @@ mod tests {
 			label(RefKind::Branch, "dev", true, &[], false),
 			label(RefKind::Branch, "main", true, &["origin"], true),
 		];
-		let chips = chips(&refs);
-		let order: Vec<(ChipKind, &str)> = chips.iter().map(|c| (c.kind, c.name.as_str())).collect();
+		let order: Vec<(ChipKind, &str)> = in_chip_order(&refs)
+			.map(|r| (ChipKind::of_label(r), r.name.as_str()))
+			.collect();
 		assert_eq!(order, [
 			(ChipKind::Local, "main"),
 			(ChipKind::Local, "dev"),

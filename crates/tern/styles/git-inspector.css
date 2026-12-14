@@ -531,6 +531,16 @@
 			color: var(--live);
 			background: rgb(from var(--live) r g b/9%);
 		}
+		/* the `+N more` pill after the shown refs */
+		&.more {
+			padding: 0 7px;
+			color: var(--accent-ink);
+			transition: color 0.15s var(--ease);
+			&:hover {
+				color: var(--t1);
+				transition: color 0s;
+			}
+		}
 	}
 	.ki-local {
 		display: inline-flex;

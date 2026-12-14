@@ -695,6 +695,13 @@
 				transform: rotate(-90deg);
 			}
 		}
+		/* a refs list's `+N more` row (pages.rs) */
+		&.gp-mref {
+			min-height: 48px;
+			.gp-nm {
+				color: var(--accent-ink);
+			}
+		}
 		/* the current branch: a neutral plate and its check */
 		&.cur {
 			background-color: var(--l2);

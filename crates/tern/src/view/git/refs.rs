@@ -14,6 +14,11 @@
 //! Kinds with nothing to list fold into one dim line. Changes are not here:
 //! the graph's working-tree row opens the Changes tab.
 //!
+//! Branches, each remote's branches and tags show [`PAGE`] refs at a time,
+//! then a `+N more` row (a chip among the tags) that shows the next page,
+//! so a repository with tens of thousands of refs builds a few hundred
+//! rows; the filter reaches the rest.
+//!
 //! The foot holds an in-progress-operation card and the branch footer
 //! (head, ahead/behind, upstream and commit count under a hairline).
 //!
@@ -32,7 +37,7 @@ use stencil_git::{
 	ops::Op,
 	repos::Place,
 };
-use stencil_hash::HashSet;
+use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::{
 	DotState, NavGroup, NavGroupAction, NavGroupHandle, Selection, StatusDot, TreeDriver, TreeNav,
@@ -55,6 +60,10 @@ use crate::{filetree::FilesTab, view::Tern};
 
 /// Remote branches a remote's sub-list shows before it scrolls.
 const SUB_ROWS: usize = 5;
+
+/// Rows (tag chips) a list shows before its `+N more` row, and how many
+/// more each click on it shows.
+pub(super) const PAGE: usize = 200;
 
 /// A kind of ref: one section of the digest, named in world commands
 /// (`git refs fold tags`) by its key.
@@ -149,6 +158,9 @@ pub struct Refs {
 	query: String,
 	/// Sections folded while filtering (reset with the filter).
 	shut: HashSet<Kind>,
+	/// Pages past the first each list shows, by list key (`b:` branches,
+	/// `r:<remote>` a remote's branches, `t:` tags).
+	more: HashMap<String, usize>,
 }
 
 /// One section's content and header count.
@@ -277,6 +289,11 @@ enum Item {
 		/// Its path.
 		path: String,
 	},
+	/// The `+N more` row (chip) ending list `key` ([`Refs::more`]).
+	More {
+		/// The list's key.
+		key: String,
+	},
 }
 
 impl Item {
@@ -290,7 +307,7 @@ impl Item {
 			},
 			Self::Stash { target, .. } => target.into(),
 			Self::Worktree { path, .. } => path.as_os_str().to_owned(),
-			Self::Submodule { path } => path.into(),
+			Self::Submodule { path } | Self::More { key: path } => path.into(),
 		};
 		(std::mem::discriminant(self), path)
 	}
@@ -810,13 +827,14 @@ fn section(app: &Tern, kind: Kind) -> Section {
 				.filter(|b| b.remote.is_none() && keep(&b.name))
 				.collect();
 			let mut rows = Vec::new();
-			tree(
+			let hidden = tree(
 				&locals,
 				|b| b.name.as_str(),
 				"b:",
 				0,
 				&mut closed,
 				!q.is_empty(),
+				limit(app, "b:"),
 				&mut rows,
 				&|b, label, depth| Row {
 					item: Item::Branch { name: b.name.clone(), target: b.target.clone() },
@@ -833,6 +851,9 @@ fn section(app: &Tern, kind: Kind) -> Section {
 					cur: current == Some(b.name.as_str()),
 				},
 			);
+			if hidden > 0 {
+				rows.push(more_row(String::from("b:"), hidden, 0));
+			}
 			Section { count: locals.len(), content: Content::Rows(rows) }
 		},
 		Kind::Remotes => {
@@ -851,13 +872,15 @@ fn section(app: &Tern, kind: Kind) -> Section {
 				if list.is_empty() && !q.is_empty() {
 					continue;
 				}
-				list.sort_by(|a, b| a.short().cmp(b.short()));
-				count += list.len();
+				let total = list.len();
+				count += total;
 				let is_closed = q.is_empty() && closed.is_closed(&["r:", &remote.name]);
 				let rows = if is_closed {
 					Vec::new()
 				} else {
-					list
+					let key = format!("r:{}", remote.name);
+					least(&mut list, limit(app, &key), |a, b| a.short().cmp(b.short()));
+					let mut rows: Vec<Row> = list
 						.iter()
 						.map(|b| {
 							let name = b.short();
@@ -879,11 +902,15 @@ fn section(app: &Tern, kind: Kind) -> Section {
 								cur:   false,
 							}
 						})
-						.collect()
+						.collect();
+					if total > list.len() {
+						rows.push(more_row(key, total - list.len(), 1));
+					}
+					rows
 				};
 				remotes.push(Remote {
 					name: remote.name.clone(),
-					count: list.len(),
+					count: total,
 					closed: is_closed,
 					rows,
 				});
@@ -891,20 +918,33 @@ fn section(app: &Tern, kind: Kind) -> Section {
 			Section { count, content: Content::Remotes(remotes) }
 		},
 		Kind::Tags => {
-			let mut tags: Vec<_> = snap.tags.iter().collect();
-			tags.sort_by(|a, b| version_cmp(&b.name, &a.name));
-			let newest = tags.first().map(|t| t.name.clone());
-			let chips: Vec<Chip> = tags
+			let newest = snap
+				.tags
+				.iter()
+				.min_by(|a, b| version_cmp(&b.name, &a.name))
+				.map(|t| t.name.as_str());
+			let mut tags: Vec<_> = snap.tags.iter().filter(|t| keep(&t.name)).collect();
+			let total = tags.len();
+			least(&mut tags, limit(app, "t:"), |a, b| version_cmp(&b.name, &a.name));
+			let mut chips: Vec<Chip> = tags
 				.into_iter()
-				.filter(|t| keep(&t.name))
 				.map(|t| Chip {
 					item:   Item::Tag { name: t.name.clone(), target: t.target.clone() },
 					label:  t.name.clone(),
 					title:  format!("{} · {}", t.name, short(&t.target)),
-					latest: newest.as_deref() == Some(t.name.as_str()),
+					latest: newest == Some(t.name.as_str()),
 				})
 				.collect();
-			Section { count: chips.len(), content: Content::Chips(chips) }
+			if total > chips.len() {
+				let label = more_label(total - chips.len());
+				chips.push(Chip {
+					item: Item::More { key: String::from("t:") },
+					title: label.clone(),
+					label,
+					latest: false,
+				});
+			}
+			Section { count: total, content: Content::Chips(chips) }
 		},
 		Kind::Stashes => {
 			let now = fmt::now();
@@ -1042,8 +1082,42 @@ fn version_cmp(a: &str, b: &str) -> Ordering {
 	}
 }
 
-/// Appends `items` as a folder tree on `/` (flat when `flat`): folders
-/// keyed `prefix + path`, leaves built by `leaf(item, label, depth)`.
+/// Rows list `key` shows: [`PAGE`] for its first page and each one its
+/// `+N more` row opened.
+fn limit(app: &Tern, key: &str) -> usize {
+	PAGE * (1 + app.git.refs.more.get(key).copied().unwrap_or(0))
+}
+
+/// The `+N more` row ending list `key`, `hidden` refs past it.
+fn more_row(key: String, hidden: usize, depth: u8) -> Row {
+	Row {
+		item: Item::More { key },
+		dim: String::new(),
+		label: more_label(hidden),
+		depth,
+		meta: Meta::None,
+		cur: false,
+	}
+}
+
+/// The `+N more` label of an entry showing `hidden` refs past a page.
+pub(super) fn more_label(hidden: usize) -> String {
+	tr!("git.refs.count_more", count = hidden)
+}
+
+/// Keeps the first `n` of `items` in `cmp` order, sorted, without sorting
+/// the rest.
+pub(super) fn least<T>(items: &mut Vec<T>, n: usize, mut cmp: impl FnMut(&T, &T) -> Ordering) {
+	if items.len() > n {
+		items.select_nth_unstable_by(n, &mut cmp);
+		items.truncate(n);
+	}
+	items.sort_by(cmp);
+}
+
+/// Appends `items` as a folder tree on `/` (flat when `flat`) until `out`
+/// holds `limit` rows: folders keyed `prefix + path`, leaves built by
+/// `leaf(item, label, depth)`. Returns how many items the limit left out.
 #[allow(clippy::too_many_arguments, reason = "a private recursive builder")]
 fn tree<T>(
 	items: &[&T],
@@ -1052,22 +1126,27 @@ fn tree<T>(
 	depth: u8,
 	closed: &mut Probe<'_>,
 	flat: bool,
+	limit: usize,
 	out: &mut Vec<Row>,
 	leaf: &dyn Fn(&T, String, u8) -> Row,
-) {
+) -> usize {
 	if flat {
-		for item in items {
-			out.push(leaf(item, name(item).to_owned(), depth));
-		}
-		return;
+		let shown = items.len().min(limit.saturating_sub(out.len()));
+		out.extend(
+			items[..shown]
+				.iter()
+				.map(|item| leaf(item, name(item).to_owned(), depth)),
+		);
+		return items.len() - shown;
 	}
 	let mut sorted: Vec<&T> = items.to_vec();
 	sorted.sort_by(|a, b| name(a).cmp(name(b)));
-	nest(&sorted, name, prefix, "", depth, closed, out, leaf);
+	nest(&sorted, name, prefix, "", depth, closed, limit, out, leaf)
 }
 
 /// One level of [`tree`]: names under `path` (a folder path ending in `/`
-/// or empty).
+/// or empty) until `out` holds `limit` rows. Returns how many items the
+/// limit left out.
 #[allow(clippy::too_many_arguments, reason = "a private recursive builder")]
 fn nest<T>(
 	items: &[&T],
@@ -1076,11 +1155,16 @@ fn nest<T>(
 	path: &str,
 	depth: u8,
 	closed: &mut Probe<'_>,
+	limit: usize,
 	out: &mut Vec<Row>,
 	leaf: &dyn Fn(&T, String, u8) -> Row,
-) {
+) -> usize {
+	let mut hidden = 0;
 	let mut i = 0;
 	while i < items.len() {
+		if out.len() >= limit {
+			return hidden + items.len() - i;
+		}
 		let rest = &name(items[i])[path.len()..];
 		match rest.split_once('/') {
 			None => {
@@ -1103,12 +1187,14 @@ fn nest<T>(
 					cur: false,
 				});
 				if !is_closed {
-					nest(&items[i..end], name, prefix, &sub, depth + 1, closed, out, leaf);
+					hidden +=
+						nest(&items[i..end], name, prefix, &sub, depth + 1, closed, limit, out, leaf);
 				}
 				i = end;
 			},
 		}
 	}
+	hidden
 }
 
 /// Foot state and which kinds have anything.
@@ -1286,6 +1372,7 @@ fn row_icon(row: &Row) -> Icon {
 			checkout: *kind == WorktreeKind::Checkout,
 		}),
 		Item::Submodule { .. } => Icon::Box,
+		Item::More { .. } => Icon::More,
 	}
 }
 
@@ -1371,6 +1458,7 @@ fn patch_rows(doc: &mut Document, container: NodeId, origin: Option<&Origin>, ro
 			};
 			let folder = fold_key.is_some();
 			let closed = matches!(row.item, Item::Folder { closed: true, .. });
+			let more = matches!(row.item, Item::More { .. });
 			let class = if row.depth > 0 {
 				format!("nav-row depth-{}", row.depth.min(4))
 			} else {
@@ -1378,7 +1466,7 @@ fn patch_rows(doc: &mut Document, container: NodeId, origin: Option<&Origin>, ro
 			};
 			ui!(patch doc, node =>
 				<button class={class} class:cur={row.cur} class:folder={folder}
-					class:closed={closed} title={row_title(row)}
+					class:closed={closed} class:more={more} title={row_title(row)}
 					data-ref-depth={row.depth.to_string()}
 					aria-expanded={folder.then_some(if closed { "false" } else { "true" })}
 					data-ref-fold={fold_key}>
@@ -1475,7 +1563,8 @@ fn patch_chips(doc: &mut Document, items: NodeId, origin: Option<&Origin>, chips
 		|chip| &chip.item,
 		|doc, node, chip| {
 			ui!(patch doc, node =>
-				<button class="ks-chip" class:latest={chip.latest} title={&chip.title}>
+				<button class="ks-chip" class:latest={chip.latest}
+					class:more={matches!(chip.item, Item::More { .. })} title={&chip.title}>
 					<span>{&chip.label}</span>
 				</button>
 			);
@@ -1487,16 +1576,24 @@ fn patch_chips(doc: &mut Document, items: NodeId, origin: Option<&Origin>, chips
 /// a git block, stashes open in its inspector, worktrees and submodules
 /// open in git blocks of their own.
 fn click(app: &mut Tern, item: &Item) {
-	if let Item::Folder { key, .. } = item {
-		app.git.refs.closed.toggle(key);
-		sync(app);
-		return;
+	match item {
+		Item::Folder { key, .. } => {
+			app.git.refs.closed.toggle(key);
+			sync(app);
+			return;
+		},
+		Item::More { key } => {
+			*app.git.refs.more.entry(key.clone()).or_default() += 1;
+			sync(app);
+			return;
+		},
+		_ => {},
 	}
 	let Some(root) = app.git.refs.root.clone() else {
 		return;
 	};
 	match item {
-		Item::Folder { .. } => {},
+		Item::Folder { .. } | Item::More { .. } => {},
 		Item::Branch { target, .. } | Item::Remote { target, .. } | Item::Tag { target, .. } => {
 			if super::reveal(app, &root).is_none() {
 				return;
@@ -1692,7 +1789,7 @@ fn sync_chrome(doc: &mut Document, foot: NodeId, c: Chrome) {
 						<li>{path}</li>
 					}
 					if more > 0 {
-						<li>{tr!("git.refs.count_more", count = more)}</li>
+						<li>{more_label(more)}</li>
 					}
 				</ul>
 				<div class="row">
@@ -1738,7 +1835,7 @@ fn finish(app: &mut Tern, op: Op) {
 mod tests {
 	use std::cmp::Ordering;
 
-	use super::{Item, Keys, Meta, Row, fold_line, nest, stash_label, version_cmp};
+	use super::{Item, Keys, Meta, Row, fold_line, least, nest, stash_label, version_cmp};
 
 	fn leaf(name: &&str, label: String, depth: u8) -> Row {
 		Row {
@@ -1761,7 +1858,9 @@ mod tests {
 		let items: Vec<&&str> = names.iter().collect();
 		let mut out = Vec::new();
 		let keys = Keys::default();
-		nest(&items, |n: &&str| *n, "b:", "", 0, &mut keys.probe(), &mut out, &leaf);
+		let hidden =
+			nest(&items, |n: &&str| *n, "b:", "", 0, &mut keys.probe(), usize::MAX, &mut out, &leaf);
+		assert_eq!(hidden, 0);
 		assert_eq!(labels(&out), [
 			("a".into(), 0),
 			("feat".into(), 0),
@@ -1772,10 +1871,32 @@ mod tests {
 		]);
 		let closed = Keys::from_iter([String::from("b:feat")]);
 		let mut out = Vec::new();
-		nest(&items, |n: &&str| *n, "b:", "", 0, &mut closed.probe(), &mut out, &leaf);
+		nest(&items, |n: &&str| *n, "b:", "", 0, &mut closed.probe(), usize::MAX, &mut out, &leaf);
 		assert_eq!(labels(&out), [("a".into(), 0), ("feat".into(), 0), ("main".into(), 0)]);
 		assert!(matches!(&out[1].item, Item::Folder { closed: true, .. }));
 		assert_eq!(out[1].meta, Meta::Text(String::from("2")), "the folder counts its branches");
+	}
+
+	#[test]
+	fn a_full_tree_counts_the_branches_it_left_out_inside_and_after_a_folder() {
+		let names = ["a", "feat/x", "feat/y/z", "main"];
+		let items: Vec<&&str> = names.iter().collect();
+		let keys = Keys::default();
+		let mut out = Vec::new();
+		let hidden = nest(&items, |n: &&str| *n, "b:", "", 0, &mut keys.probe(), 3, &mut out, &leaf);
+		assert_eq!(labels(&out), [("a".into(), 0), ("feat".into(), 0), ("x".into(), 1)]);
+		assert_eq!(hidden, 2, "feat/y/z and main are left out");
+		assert_eq!(out[1].meta, Meta::Text(String::from("2")), "the folder still counts all of its");
+	}
+
+	#[test]
+	fn least_keeps_the_first_n_in_order() {
+		let mut v = vec![5, 3, 9, 1, 7, 2];
+		least(&mut v, 3, Ord::cmp);
+		assert_eq!(v, [1, 2, 3]);
+		let mut short = vec![2, 1];
+		least(&mut short, 3, Ord::cmp);
+		assert_eq!(short, [1, 2]);
 	}
 
 	#[test]

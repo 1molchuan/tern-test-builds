@@ -33,7 +33,7 @@
 use std::{fmt::Write as _, rc::Rc};
 
 use stencil_git::{
-	model::{Commit, Head, Oid, PullMode, ResetMode, WorktreeKind, short},
+	model::{Branch, Commit, Head, Oid, PullMode, ResetMode, Tag as GitTag, WorktreeKind, short},
 	ops::Op,
 	repo::{PendingKind, Selection},
 };
@@ -114,6 +114,9 @@ pub struct State {
 	filter:           String,
 	/// Folded branch folders and remotes (by name) and sections.
 	folded:           HashSet<String>,
+	/// Pages past the first each refs list shows, by list key (`b`
+	/// branches, `t` tags, `r:<remote>` a remote's branches).
+	more:             HashMap<String, usize>,
 	/// Operations that were running at the last sync (their end plays a
 	/// haptic).
 	busy:             Vec<u64>,
@@ -133,6 +136,8 @@ enum PagesAction {
 	ViewRange,
 	Filter(String),
 	Fold(String),
+	/// Shows the next page of refs list `key` ([`State::more`]).
+	MoreRefs(String),
 	OpenForm(Form),
 	OpenBranch(BranchRef),
 	HoldBranch(BranchRef, Vec2),
@@ -317,6 +322,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, tools: NodeId) {
 		if let Some(s) = state_mut(app, id) {
 			s.range = None;
 			s.filter.clear();
+			s.more.clear();
 		}
 	}
 	sync_content(app, id);
@@ -401,6 +407,12 @@ fn handle_action(app: &mut Tern, id: u64, action: &PagesAction) {
 			sync_content(app, id);
 		},
 		PagesAction::Fold(key) => fold(app, id, key),
+		PagesAction::MoreRefs(key) => {
+			if let Some(s) = state_mut(app, id) {
+				*s.more.entry(key.clone()).or_default() += 1;
+			}
+			sync_content(app, id);
+		},
 		PagesAction::OpenForm(form) => {
 			let form = match form {
 				Form::CreateTag { .. } => {
@@ -856,6 +868,9 @@ enum RefRow {
 	RemoteBranch { remote: String, name: String, target: Oid },
 	/// A linked worktree, or an ovnfs checkout (`checkout`).
 	Worktree { name: String, path: String, checkout: bool },
+	/// The `+N more` row ending refs list `key` ([`State::more`]), `hidden`
+	/// refs past it.
+	More { key: String, hidden: usize },
 }
 
 /// One section of the digest.
@@ -878,7 +893,81 @@ struct RefsModel {
 	filtered: bool,
 }
 
-/// The digest of git block `id`.
+/// One entry of the branches list before it becomes rows.
+enum BranchEntry<'a> {
+	/// A folder (`feature/`), its matching branch count and folded.
+	Folder(&'a str, usize, bool),
+	/// A local branch, maybe inside a folder.
+	Branch(&'a Branch, bool),
+}
+
+impl BranchEntry<'_> {
+	/// Display order, as the mock reads: the current branch, then plain
+	/// names, then folders, each with its branches.
+	fn order(&self) -> (u8, &str) {
+		match self {
+			Self::Branch(b, _) if b.current => (0, ""),
+			Self::Branch(b, false) => (1, &b.name),
+			Self::Folder(f, ..) => (2, f),
+			Self::Branch(b, true) => (2, &b.name),
+		}
+	}
+}
+
+/// The rows of `entries` (in [`BranchEntry::order`]) until `limit` rows,
+/// then a `+N more` row (key `b`) when branches remain.
+fn branch_rows(entries: &[BranchEntry<'_>], limit: usize) -> Vec<RefRow> {
+	let mut rows = Vec::new();
+	let mut hidden = 0;
+	for e in entries {
+		if rows.len() >= limit {
+			hidden += usize::from(matches!(e, BranchEntry::Branch(..)));
+			continue;
+		}
+		rows.push(match e {
+			BranchEntry::Folder(f, n, folded) => RefRow::Folder((*f).to_owned(), *n, *folded),
+			BranchEntry::Branch(b, nested) => RefRow::Branch {
+				name:     b.name.clone(),
+				target:   b.target.clone(),
+				current:  b.current,
+				upstream: b.upstream.clone(),
+				ab:       (b.ahead, b.behind),
+				gone:     b.gone,
+				nested:   *nested,
+			},
+		});
+	}
+	if hidden > 0 {
+		rows.push(RefRow::More { key: String::from("b"), hidden });
+	}
+	rows
+}
+
+/// Up to `limit` of `items` as rows by `row`, then a `+N more` row for
+/// list `key` when more remain.
+fn paged_rows<T>(
+	items: impl Iterator<Item = T>,
+	limit: usize,
+	key: impl FnOnce() -> String,
+	mut row: impl FnMut(T) -> RefRow,
+) -> Vec<RefRow> {
+	let mut rows = Vec::new();
+	let mut hidden = 0;
+	for item in items {
+		if rows.len() < limit {
+			rows.push(row(item));
+		} else {
+			hidden += 1;
+		}
+	}
+	if hidden > 0 {
+		rows.push(RefRow::More { key: key(), hidden });
+	}
+	rows
+}
+
+/// The digest of git block `id`. Branches, tags and each remote's
+/// branches show [`super::refs::PAGE`] refs a page, as the Refs tab does.
 fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 	let repo = super::repo(app, id)?;
 	let s = state(app, id)?;
@@ -886,57 +975,48 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 	let q = s.filter.trim().to_lowercase();
 	let hit = |t: &str| q.is_empty() || t.to_lowercase().contains(&q);
 	let folded = |k: &str| s.folded.contains(k) && q.is_empty();
-	let time_of = |oid: &str| snap.commits.iter().find(|c| c.id == oid).map(|c| c.time);
+	let limit = |key: &str| super::refs::PAGE * (1 + s.more.get(key).copied().unwrap_or(0));
 	let mut sections = Vec::new();
 	let mut empty = Vec::new();
 
 	// Branches, one level of folders.
-	let local: Vec<_> = snap
+	let local: Vec<&Branch> = snap
 		.branches
 		.iter()
-		.filter(|b| b.remote.is_none())
+		.filter(|b| b.remote.is_none() && hit(&b.name))
 		.collect();
-	let mut rows = Vec::new();
-	let mut seen_folders = HashSet::default();
-	for b in local.iter().filter(|b| hit(&b.name)) {
-		let folder = b.name.split_once('/').map(|(f, _)| format!("{f}/"));
-		if let Some(f) = &folder {
-			if seen_folders.insert(f.clone()) {
-				let n = local
-					.iter()
-					.filter(|o| o.name.starts_with(f.as_str()) && hit(&o.name))
-					.count();
-				rows.push(RefRow::Folder(f.clone(), n, folded(&format!("dir:{f}"))));
-			}
-			if folded(&format!("dir:{f}")) {
-				continue;
-			}
+	let mut folders: HashMap<&str, usize> = HashMap::default();
+	for b in &local {
+		if let Some(i) = b.name.find('/') {
+			*folders.entry(&b.name[..=i]).or_default() += 1;
 		}
-		rows.push(RefRow::Branch {
-			name:     b.name.clone(),
-			target:   b.target.clone(),
-			current:  b.current,
-			upstream: b.upstream.clone(),
-			ab:       (b.ahead, b.behind),
-			gone:     b.gone,
-			nested:   folder.is_some(),
-		});
 	}
-	// Folders after the top-level branches, as the mock reads: current
-	// first, then plain names, then folders.
-	rows.sort_by_key(|r| match r {
-		RefRow::Branch { current: true, .. } => (0, String::new()),
-		RefRow::Branch { name, nested: false, .. } => (1, name.clone()),
-		RefRow::Folder(f, ..) => (2, f.clone()),
-		RefRow::Branch { name, .. } => (2, name.clone()),
-		_ => (3, String::new()),
-	});
+	let rows = if folded("sec:branches") {
+		Vec::new()
+	} else {
+		let shut: HashSet<&str> = folders
+			.keys()
+			.copied()
+			.filter(|f| folded(&format!("dir:{f}")))
+			.collect();
+		let mut entries: Vec<BranchEntry<'_>> = folders
+			.iter()
+			.map(|(f, n)| BranchEntry::Folder(f, *n, shut.contains(f)))
+			.collect();
+		entries.extend(local.iter().filter_map(|b| {
+			let folder = b.name.find('/').map(|i| &b.name[..=i]);
+			(!folder.is_some_and(|f| shut.contains(f)))
+				.then_some(BranchEntry::Branch(b, folder.is_some()))
+		}));
+		entries.sort_by(|a, b| a.order().cmp(&b.order()));
+		branch_rows(&entries, limit("b"))
+	};
 	push_section(
 		&mut sections,
 		&mut empty,
 		"branches",
 		tr!("git.pages.branches"),
-		local.len(),
+		snap.branches.iter().filter(|b| b.remote.is_none()).count(),
 		folded("sec:branches"),
 		rows,
 	);
@@ -960,19 +1040,47 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		rows,
 	);
 
-	let mut tags: Vec<_> = snap.tags.iter().collect();
-	tags.sort_by_key(|t| std::cmp::Reverse(time_of(&t.target).unwrap_or_default()));
-	let rows = tags
-		.iter()
-		.enumerate()
-		.filter(|(_, t)| hit(&t.name))
-		.map(|(i, t)| RefRow::Tag {
-			name:   t.name.clone(),
-			target: t.target.clone(),
-			date:   time_of(&t.target),
-			newest: i == 0,
-		})
-		.collect();
+	let rows = if folded("sec:tags") || snap.tags.is_empty() {
+		Vec::new()
+	} else {
+		let times: HashMap<&str, i64> = snap
+			.commits
+			.iter()
+			.map(|c| (c.id.as_str(), c.time))
+			.collect();
+		let time_of = |oid: &str| times.get(oid).copied();
+		// Newest first, ties in listing order.
+		let order = |&(i, t): &(usize, &GitTag)| {
+			(std::cmp::Reverse(time_of(&t.target).unwrap_or_default()), i)
+		};
+		let newest = snap
+			.tags
+			.iter()
+			.enumerate()
+			.min_by_key(order)
+			.map(|(i, _)| i);
+		let mut tags: Vec<_> = snap
+			.tags
+			.iter()
+			.enumerate()
+			.filter(|(_, t)| hit(&t.name))
+			.collect();
+		let total = tags.len();
+		super::refs::least(&mut tags, limit("t"), |a, b| order(a).cmp(&order(b)));
+		let mut rows: Vec<RefRow> = tags
+			.iter()
+			.map(|&(i, t)| RefRow::Tag {
+				name:   t.name.clone(),
+				target: t.target.clone(),
+				date:   time_of(&t.target),
+				newest: Some(i) == newest,
+			})
+			.collect();
+		if total > rows.len() {
+			rows.push(RefRow::More { key: String::from("t"), hidden: total - rows.len() });
+		}
+		rows
+	};
 	push_section(
 		&mut sections,
 		&mut empty,
@@ -984,34 +1092,41 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 	);
 
 	let mut rows = Vec::new();
-	for r in &snap.remotes {
-		let branches: Vec<_> = snap
-			.branches
-			.iter()
-			.filter(|b| b.remote.as_deref() == Some(r.name.as_str()) && b.name != "HEAD")
-			.collect();
-		let any = hit(&r.name) || branches.iter().any(|b| hit(&b.name));
+	for r in snap.remotes.iter().filter(|_| !folded("sec:remotes")) {
+		let of_remote = || {
+			snap
+				.branches
+				.iter()
+				.filter(|b| b.remote.as_deref() == Some(r.name.as_str()) && b.name != "HEAD")
+		};
+		let remote_hit = hit(&r.name);
+		let shut = !s.folded.contains(&format!("open:{}", r.name)) && q.is_empty();
+		let mut count = 0;
+		let mut any = remote_hit;
+		for b in of_remote() {
+			count += 1;
+			any = any || hit(&b.name);
+		}
 		if !any {
 			continue;
 		}
-		let shut = !s.folded.contains(&format!("open:{}", r.name)) && q.is_empty();
 		rows.push(RefRow::Remote {
 			name:     r.name.clone(),
 			url:      r.url.clone(),
-			branches: branches.len(),
+			branches: count,
 			folded:   shut,
 		});
 		if !shut {
-			rows.extend(
-				branches
-					.iter()
-					.filter(|b| hit(&b.name) || hit(&r.name))
-					.map(|b| RefRow::RemoteBranch {
-						remote: r.name.clone(),
-						name:   b.name.clone(),
-						target: b.target.clone(),
-					}),
-			);
+			rows.extend(paged_rows(
+				of_remote().filter(|b| remote_hit || hit(&b.name)),
+				limit(&format!("r:{}", r.name)),
+				|| format!("r:{}", r.name),
+				|b| RefRow::RemoteBranch {
+					remote: r.name.clone(),
+					name:   b.name.clone(),
+					target: b.target.clone(),
+				},
+			));
 		}
 	}
 	push_section(
@@ -1096,6 +1211,7 @@ fn ref_row_key(row: &RefRow) -> String {
 		RefRow::Remote { name, .. } => format!("rm:{name}"),
 		RefRow::RemoteBranch { remote, name, .. } => format!("rb:{remote}/{name}"),
 		RefRow::Worktree { path, .. } => format!("wt:{path}"),
+		RefRow::More { key, .. } => format!("more:{key}"),
 	}
 }
 
@@ -1306,6 +1422,14 @@ fn patch_ref(doc: &mut Document, node: NodeId, row: &RefRow) {
 						<span class="gp-sub">{short(target)}</span>
 					</span>
 					<span class="gp-chev"><i:chev-r/></span>
+				</button>
+			);
+		},
+		RefRow::More { key, hidden } => {
+			ui!(patch doc, node =>
+				<button class="gp-row gp-mref tp-press" class:nested={key.starts_with("r:")}
+					on:click={PagesAction::MoreRefs(key.clone())}>
+					<span class="gp-nm">{super::refs::more_label(*hidden)}</span>
 				</button>
 			);
 		},
@@ -3070,4 +3194,72 @@ fn lfs_page(app: &mut Tern, origin: &Origin) {
 				.mount(&mut app.ui, group);
 		}
 	});
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn local(name: &str, current: bool) -> Branch {
+		Branch {
+			name: name.to_owned(),
+			remote: None,
+			target: "0".repeat(40),
+			upstream: None,
+			ahead: 0,
+			behind: 0,
+			gone: false,
+			current,
+		}
+	}
+
+	fn more(rows: &[RefRow]) -> Option<(&str, usize)> {
+		match rows.last() {
+			Some(RefRow::More { key, hidden }) => Some((key.as_str(), *hidden)),
+			_ => None,
+		}
+	}
+
+	#[test]
+	fn a_list_at_its_limit_shows_no_more_row() {
+		let row = |i: usize| RefRow::Tag {
+			name:   i.to_string(),
+			target: String::new(),
+			date:   None,
+			newest: false,
+		};
+		let at = paged_rows(0..3, 3, || String::from("t"), row);
+		assert_eq!((at.len(), more(&at)), (3, None));
+		let past = paged_rows(0..5, 3, || String::from("t"), row);
+		assert_eq!((past.len(), more(&past)), (4, Some(("t", 2))));
+	}
+
+	#[test]
+	fn branch_pages_count_folders_as_rows_and_hide_only_branches() {
+		let (main, b, x, y) =
+			(local("main", true), local("b", false), local("f/x", false), local("f/y", false));
+		let mut entries = vec![
+			BranchEntry::Branch(&y, true),
+			BranchEntry::Branch(&b, false),
+			BranchEntry::Folder("f/", 2, false),
+			BranchEntry::Branch(&main, false),
+			BranchEntry::Branch(&x, true),
+		];
+		entries.sort_by(|a, b| a.order().cmp(&b.order()));
+		let names = |rows: &[RefRow]| -> Vec<String> {
+			rows
+				.iter()
+				.map(|r| match r {
+					RefRow::Folder(f, ..) => f.clone(),
+					RefRow::Branch { name, .. } => name.clone(),
+					_ => String::from("+"),
+				})
+				.collect()
+		};
+		let all = branch_rows(&entries, 5);
+		assert_eq!(names(&all), ["main", "b", "f/", "f/x", "f/y"], "current, plain, then folders");
+		let cut = branch_rows(&entries, 3);
+		assert_eq!(names(&cut), ["main", "b", "f/", "+"]);
+		assert_eq!(more(&cut), Some(("b", 2)), "the folder's two branches, not its row");
+	}
 }
