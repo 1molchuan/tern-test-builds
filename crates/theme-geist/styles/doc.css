@@ -274,6 +274,10 @@
 		margin-top: calc((1lh - 16px) / 2);
 		color: var(--accent);
 	}
+	.co-body {
+		flex: 1;
+		min-width: 0;
+	}
 	.co-body p:last-child {
 		margin-bottom: 0;
 	}

@@ -316,6 +316,9 @@
 	}
 	.sf-md .md .callout {
 		margin: 0 0 calc(0.5 * var(--sf-lh));
+		.co-body > :last-child {
+			margin-bottom: 0;
+		}
 	}
 	.sf-md .md .math-display {
 		margin: calc(0.25 * var(--sf-lh)) 0 calc(0.5 * var(--sf-lh));
