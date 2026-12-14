@@ -37,8 +37,9 @@
 # tools) are SHA-256 checked; the tools are kept under target/cross. The host
 # provides curl, git, zip, unzip, clang, lld and llvm (ld64.lld, lld-link,
 # llvm-ar, llvm-rc on PATH or in llvm-config's bindir; Android needs none of
-# the LLVM tools), and for macOS targets cmake, zlib and bzip2
-# headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
+# the LLVM tools), cmake for desktop targets (wasmtime-c-api-impl's build
+# script; the glibc container installs its own), and for macOS targets zlib
+# and bzip2 headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
 # libbz2-dev hfsprogs zip unzip); glibc legs use their container's objcopy,
 # musl legs llvm-objcopy.
 # Every package carries LICENSE and THIRD-PARTY-NOTICES.txt (the notices of
@@ -228,7 +229,9 @@ in_container() {
 case $target in
 linux-x86_64 | linux-arm64)
 	if [[ ! -e /etc/almalinux-release ]]; then
-		in_container almalinux:8 almalinux 'dnf install -qy gcc gcc-c++ git tar gzip >/dev/null'
+		# cmake: tree-sitter's wasm feature builds wasmtime-c-api-impl, whose
+		# build script runs it.
+		in_container almalinux:8 almalinux 'dnf install -qy gcc gcc-c++ cmake git tar gzip >/dev/null'
 	fi
 	;;
 esac
