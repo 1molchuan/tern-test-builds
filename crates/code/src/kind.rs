@@ -669,8 +669,10 @@ mod tests {
 		assert_eq!(guess("package-lock.json"), Kind::Lockfile);
 		assert_eq!(guess("pnpm-lock.yaml"), Kind::Lockfile);
 		assert_eq!(guess("yarn.lock"), Kind::Lockfile);
-		// Other `.lock` files and look-alikes stay text.
-		assert_eq!(guess("flake.lock"), Kind::Code);
+		// Other lockfiles take their base syntax; unknown `.lock` files and
+		// look-alikes stay text.
+		assert_eq!(guess("flake.lock"), Kind::Data);
+		assert_eq!(guess("deps.lock"), Kind::Code);
 		assert_eq!(guess("Cargo.toml.orig"), Kind::Code);
 		// Dotfiles named without a telling extension.
 		assert_eq!(guess(".env"), Kind::Data);

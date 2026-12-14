@@ -80,7 +80,9 @@ fn raster_image<'a>(tree: &'a Tree, id: &str) -> &'a Arc<RasterImage> {
 	raster
 }
 
-const BMP: &[u8] = b"BM\x01";
+/// A BMP file header plus the start of a 2×1 `BITMAPINFOHEADER`: enough for
+/// the signature sniff, which needs a known DIB header size at offset 14.
+const BMP: &[u8] = b"BM\x3e\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x02\0\0\0\x01\0\0\0";
 const OVERSIZED_BMP: &[u8] = b"BM\xff";
 const CORRUPT_PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
