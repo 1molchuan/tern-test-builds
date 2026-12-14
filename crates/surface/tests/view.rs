@@ -7028,6 +7028,89 @@ fn a_narrow_composer_bar_drops_facts_before_the_folder_and_the_cost() {
 }
 
 #[test]
+fn a_working_sessions_bar_keeps_its_cut_folder_out_of_layout() {
+	// A turn changes what the bar says many times (tok/s, the cost, the
+	// checkout's counts, the draft its caption previews). None of it lays the
+	// folder that gave way out again: measuring the row would, for a frame
+	// the host can end on and paint.
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "model", "k": "row", "p": {"role": "omp.composer.model"}, "c": [
+					{"id": "model.t", "k": "text", "p": {"text": "GPT-6.3 Astra", "wrap": "none"}},
+				]},
+				{"id": "rate", "k": "rate", "p": {"role": "omp.composer.rate", "value": 39.4, "unit": "tok/s"}},
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras", "transparent": true, "grow": 1}},
+				{"id": "usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$141.41 (+105.52)", "wrap": "none"}},
+				{"id": "send", "k": "kbd", "p": {"role": "omp.composer.send", "keys": ["enter"]}},
+			]},
+		]},
+	]}]]));
+	pane.place = ("work/tern-x2ui".into(), "/work/tern-x2ui".into());
+	let git =
+		Checkout { branch: Some("main".into()), ahead: 55, modified: 65, ..Checkout::default() };
+	pane.git = Some(git.clone());
+	let folder = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		ui.children(pane.el("bar").expect("bar drawn"))
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-place"))
+			.expect("folder drawn")
+	};
+	let cut = |pane: &Pane| pane.app.ui.has_class(folder(pane), "sf-cut");
+	let width = (300..=800)
+		.step_by(20)
+		.map(|w| w as f32)
+		.find(|&w| {
+			pane.app.ui.set_viewport(w, 600.0, 1.0);
+			for _ in 0..3 {
+				pane.sync();
+			}
+			!cut(&pane)
+		})
+		.expect("room for the folder");
+	pane.app.ui.set_viewport(width - 20.0, 600.0, 1.0);
+	for _ in 0..3 {
+		pane.sync();
+	}
+	assert!(cut(&pane), "{}px: the folder gave way", width - 20.0);
+	// Every layout from here on: whether the folder has a box in it.
+	fn watch(ui: &mut Document, el: NodeId, laid: Rc<Cell<u32>>) {
+		ui.after_layout(el, move |ui| {
+			if ui.node(el).layout().has_box {
+				laid.update(|n| n + 1);
+			}
+			watch(ui, el, laid);
+		});
+	}
+	let laid = Rc::new(Cell::new(0));
+	let el = folder(&pane);
+	watch(&mut pane.app.ui, el, Rc::clone(&laid));
+	for i in 0..6 {
+		pane.frame(json!([
+			["set", "rate", {"value": 39.4 + f64::from(i)}],
+			["set", "usage", {"text": format!("$141.{} (+105.52)", 41 + i)}],
+			["set", "ed", {"text": format!("rebase o{}", "n".repeat(i as usize)), "cursor": 8 + i}],
+		]));
+		pane.git = Some(Checkout { modified: 65 + i, ..git.clone() });
+		pane.sync();
+		assert_eq!(laid.get(), 0, "frame {i}: the folder never laid out");
+		assert!(cut(&pane), "frame {i}: the folder stays cut");
+	}
+	// Room for it, once there is, brings it back.
+	pane.app.ui.set_viewport(width, 600.0, 1.0);
+	for _ in 0..3 {
+		pane.sync();
+	}
+	assert!(!cut(&pane), "{width}px: the folder is back");
+}
+
+#[test]
 fn the_programs_hello_brands_its_regions_and_composer() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
