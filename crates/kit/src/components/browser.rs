@@ -1002,7 +1002,7 @@ impl BrowserView {
 			.label(stencil_i18n::tr!("navigation.forward"))
 			.mount_in(ui, nav);
 		let reload = IconButton::default()
-			.icon(Icon::Redo)
+			.icon(Icon::Refresh)
 			.label(stencil_i18n::tr!("browser.reload"))
 			.mount_in(ui, nav);
 		let add = IconButton::default()
@@ -1468,22 +1468,16 @@ impl BrowserView {
 		ui.sync_input_value(self.field, tab.key, &page.url);
 		ui.set_attr(self.back, "disabled", !page.back);
 		ui.set_attr(self.forward, "disabled", !page.forward);
-		let loading = page.loading.is_some();
-		ui.reconcile_children(
-			self.reload,
-			std::iter::once((self.reload, loading, ())),
-			|doc, parent, &loading, _| {
-				IconHandle::mount(if loading { Icon::Stop } else { Icon::Refresh }, doc, parent).root
-			},
-			|_, _, _, _| {},
-		);
-		let label = if loading {
-			stencil_i18n::tr!("browser.stop")
+		let reload = if page.loading.is_some() {
+			IconButton::default()
+				.icon(Icon::Stop)
+				.label(stencil_i18n::tr!("browser.stop"))
 		} else {
-			stencil_i18n::tr!("browser.reload")
+			IconButton::default()
+				.icon(Icon::Refresh)
+				.label(stencil_i18n::tr!("browser.reload"))
 		};
-		ui.set_attr(self.reload, "title", label.clone());
-		ui.set_attr(self.reload, "aria-label", label);
+		ui.patch_component::<IconButton>(self.reload, reload);
 		ui.set_attr(self.key, "hidden", !page.security_key || tab.key_shut);
 		set_text(ui, self.hint, page.media_hint.as_deref().unwrap_or_default());
 		ui.set_attr(self.media, "hidden", page.media_hint.is_none() || tab.hint_shut);
@@ -3249,6 +3243,26 @@ mod tests {
 		app.ui.update(0.0);
 		assert!(attr(&app, "hidden").is_some());
 		assert_eq!(app.ui.web_slot(node).and_then(|s| s.proxy.as_ref()), None);
+	}
+
+	/// The reload button wears one icon, a stop while the page loads.
+	#[test]
+	fn the_reload_button_turns_into_stop_while_the_page_loads() {
+		let mut app = app("https://a.dev");
+		let reload = the_view(&app).reload;
+		let load = |app: &mut App, loading: Option<f32>| {
+			edit(app, |ui, view| {
+				let mut tabs = view.tabs().clone();
+				tabs.shown_mut().loading = loading;
+				view.show(ui, &tabs);
+			});
+			app.ui.update(0.0);
+			let icons = app.ui.children(reload).to_vec();
+			assert_eq!(icons.len(), 1, "one icon in the button");
+			IconHandle { root: icons[0] }.current(&app.ui)
+		};
+		assert_eq!(load(&mut app, Some(0.5)), Some(Icon::Stop.any()));
+		assert_eq!(load(&mut app, None), Some(Icon::Refresh.any()));
 	}
 
 	#[test]
