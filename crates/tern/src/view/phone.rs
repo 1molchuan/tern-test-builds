@@ -1908,7 +1908,7 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 	let scale = 1.0 - SHRINK * at;
 	ui.style(win)
 		.set(P::Transform, [Transform::translate_x(at * width), Transform::scale(scale)])
-		.set(P::BorderRadius, Css::Radius(Length::from(ROUND * at), Length::from(ROUND * at)));
+		.text(P::BorderRadius, &format!("{:.1}px", ROUND * at));
 }
 
 /// The pointer let go: a drag settles open or closed (by speed past

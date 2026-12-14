@@ -30,7 +30,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, Key, Modifiers, NodeId,
 	anim::{AnimId, AnimPlayState, Fill, Timing},
-	css::{FilterFn, Length, Property, TimingFunction, Transform, Value as Css},
+	css::{FilterFn, Length, Property, TimingFunction, Transform},
 	ui,
 };
 
@@ -562,7 +562,7 @@ fn settle(app: &mut Tern, id: u64, serial: u64) {
 	put_rect(app, shell, rect);
 	app.ui
 		.style(shell)
-		.set(Property::BorderRadius, Css::Radius(Length::from(RADIUS), Length::from(RADIUS)));
+		.text(Property::BorderRadius, &format!("{RADIUS}px"));
 	app.ui.style(dim).set(Property::Opacity, 1.0_f32);
 	app.ui.remove_class(shell, "refract");
 	app.ui.remove_class(shell, "frost");

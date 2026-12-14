@@ -27,7 +27,7 @@ use stencil_media::{Look, Svg};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, Tag,
-	css::{Keyword as K, Length, Property as P, Value},
+	css::{Keyword as K, Length, Property as P},
 	gfx, ui,
 };
 
@@ -897,7 +897,7 @@ fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f
 			ShapeKind::RoundRect => {
 				let rad = (8.0 * scale).clamp(3.0, 20.0);
 				ui.style(shape_el)
-					.set(P::BorderRadius, Value::Radius(Length::Px(rad), Length::Px(rad)));
+					.text(P::BorderRadius, &format!("{rad:.1}px"));
 			},
 			ShapeKind::Ellipse => {
 				ui.style(shape_el).text(P::BorderRadius, "50%");
