@@ -164,18 +164,21 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				if let Some(indent) = detected {
 					text.meta.indent = indent;
 				}
-				let end = text
-					.text
-					.floor_char(text.text.len().min(stencil_editor::SNIFF_LEN));
-				let head = text.text.text(0..end);
-				let kind = stencil_editor::sniff(&d.file.path, head.as_bytes());
+				// A note has no name to sniff: it is Markdown whatever it holds.
+				let kind = if d.file.is_note() {
+					Kind::Markdown
+				} else {
+					let end = text
+						.text
+						.floor_char(text.text.len().min(stencil_editor::SNIFF_LEN));
+					stencil_editor::sniff(&d.file.path, text.text.text(0..end).as_bytes())
+				};
 				if crate::files::accepts_text(kind) {
 					d.kind = kind;
 					text.meta.kind = kind;
 				} else if !d.restored && !d.new_file && mine.is_none() && !files.dirty(doc) {
 					// Older hubs may have decoded a byte-backed format as text.
 					// Ask for its original bytes, not a re-encoding of the rope.
-					drop(head);
 					drop(text);
 					d.text = None;
 					let size = d.size;

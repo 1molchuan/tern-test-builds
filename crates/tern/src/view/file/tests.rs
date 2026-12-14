@@ -1299,6 +1299,25 @@ fn saving_a_new_file_on_close_writes_it_before_the_block_closes() {
 	assert_eq!(std::fs::read_to_string(&path).expect("the new file"), "fresh\n");
 }
 
+/// A note's `note:` name has no extension to sniff: it stays Markdown,
+/// rendered, once its text loads.
+#[test]
+fn a_new_note_shows_rendered_markdown_once_loaded() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let note = app.session.new_note().expect("a note block");
+	until(&mut app, "the note loading", |app| {
+		app.files.doc_of_block(note).is_some_and(|d| d.load == Load::Ready)
+	});
+	app.render();
+	let shown = app.session.pane(note).and_then(Pane::file).map(|b| (b.kind, b.mode));
+	assert_eq!(shown, Some((Kind::Markdown, Mode::Rendered)));
+	let view = super::views::file_handle(&app, note)
+		.and_then(|h| h.view(&app.ui))
+		.expect("file view");
+	assert_eq!(view.mode(), Mode::Rendered);
+}
+
 /// Closing a session's note keeps its file: no Undo runs out on it, and
 /// the note comes back with its saved text.
 #[test]

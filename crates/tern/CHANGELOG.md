@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - The text caret in chat composers and fields is as tall as the text instead of the whole line; block and underline carets still fill the line
 
+### Fixed
+
+- Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
+
 ## 0.9.56
 
 ### Fixed
