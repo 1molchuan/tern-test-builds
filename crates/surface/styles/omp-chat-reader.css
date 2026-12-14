@@ -443,9 +443,6 @@
 		background: none;
 		box-shadow: none;
 	}
-	:scope .sf-tool > .sf-tool-bar {
-		display: none;
-	}
 	:scope .sf-tool > .sf-tool-head {
 		min-height: 24px;
 		gap: 8px;
@@ -2136,11 +2133,10 @@
 		gap: 8px;
 		font: 600 14px/1.3 var(--sans);
 	}
-	/* the dock's error banner: tinted, rounded, no edge bar */
+	/* the dock's error banner: rounded to the composer under it */
 	:scope .sf-row[data-role='omp.errorBanner'] {
 		padding: 9px 10px 9px 16px;
 		border-radius: 14px;
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/22%);
 	}
 	/* ask: the composer's glass holding the question (omp-panels.css); the chosen radio or check in
 	   ink, as the primary is solid; rows rounded to the glass */

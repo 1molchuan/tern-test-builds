@@ -555,9 +555,6 @@
 		background: transparent;
 		box-shadow: none;
 	}
-	:scope.sf-main > .sf-tool > .sf-tool-bar {
-		display: none;
-	}
 	:scope.sf-main > .sf-tool > .sf-tool-head {
 		min-height: 28px;
 		margin: 0 -6px;
@@ -830,13 +827,8 @@
 		background: var(--sp-node);
 	}
 	/* the error keeps its frame; its node turns bad */
-	:scope .sf-card[data-role='omp.error'] {
-		overflow: visible;
-	}
 	:scope.sf-main > .sf-card[data-role='omp.error']::before,
 	:scope.sf-main > [data-role^='omp.assistant'] > .sf-card[data-role='omp.error']::before {
-		right: auto;
-		bottom: auto;
 		background: radial-gradient(circle, var(--sf-bad) 0 2.5px, var(--sp-node) 3px);
 		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/50%);
 	}
@@ -904,42 +896,6 @@
 		content: none;
 		display: none;
 	}
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-col[data-role='omp.editor.bash'] {
-		padding-left: 12px;
-		box-shadow: inset 2px 0 0 var(--omp-bashMode, var(--warn));
-	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-col[data-role='omp.editor.bash'] {
-	padding-left: 12px;
-	box-shadow: inset 2px 0 0 var(--omp-bashMode, var(--warn));
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-col[data-role='omp.editor.python'] {
-		padding-left: 12px;
-		box-shadow: inset 2px 0 0 var(--omp-pythonMode, var(--sf-info));
-	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-col[data-role='omp.editor.python'] {
-	padding-left: 12px;
-	box-shadow: inset 2px 0 0 var(--omp-pythonMode, var(--sf-info));
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-col[data-role='omp.editor.btw-ask'] {
-		padding-left: 12px;
-		box-shadow: inset 2px 0 0 var(--omp-btwMode, var(--accent));
-	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-col[data-role='omp.editor.btw-ask'] {
-	padding-left: 12px;
-	box-shadow: inset 2px 0 0 var(--omp-btwMode, var(--accent));
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {

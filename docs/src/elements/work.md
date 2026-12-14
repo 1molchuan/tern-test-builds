@@ -102,8 +102,8 @@ ui.node("col", { gap = "sm" }, {
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-work-tool.light.png" srcset="../figures/elements-work-tool.light.png 2x" alt="Four tool steps: a pending Deploy with a prod badge, a running Build with a spinner, a live timer and its output, a done Edit of a path with a +8 −1 diff stat, and a failed Test with a red tint and bar, a 2 failed note, an exit 101 chip and an x-circle">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-work-tool.dark.png" srcset="../figures/elements-work-tool.dark.png 2x" alt="Four tool steps: a pending Deploy with a prod badge, a running Build with a spinner, a live timer and its output, a done Edit of a path with a +8 −1 diff stat, and a failed Test with a red tint and bar, a 2 failed note, an exit 101 chip and an x-circle">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-work-tool.light.png" srcset="../figures/elements-work-tool.light.png 2x" alt="Four tool steps: a pending Deploy with a prod badge, a running Build with a spinner, a live timer and its output, a done Edit of a path with a +8 −1 diff stat, and a failed Test with a red tint, a 2 failed note, an exit 101 chip and an x-circle">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-work-tool.dark.png" srcset="../figures/elements-work-tool.dark.png 2x" alt="Four tool steps: a pending Deploy with a prod badge, a running Build with a spinner, a live timer and its output, a done Edit of a path with a +8 −1 diff stat, and a failed Test with a red tint, a 2 failed note, an exit 101 chip and an x-circle">
 <figcaption>Pending, running, done and error. The Edit's 640 ms is under a second, so its timer waits for a hover.</figcaption>
 </figure>
 
@@ -348,7 +348,6 @@ button, `value` the selected scope. Plus the common `actions` on the node.
 ```html
 <div class="sf sf-tool card st-running collapsible [collapsed] [nopreview] [clamped] [tail] [clamp-children] [inline] [ask-card|ask-strip|ask-scopes]"
 	data-id="…" data-tk="command">
-	<i class="sf-tool-bar"></i>
 	<div class="sf-tool-head" role="button" tabindex="0" aria-expanded="true">
 		<span class="sf-tool-ic"><!-- icon --></span>
 		<span class="sf-tool-line">
@@ -391,7 +390,6 @@ button, `value` the selected scope. Plus the common `actions` on the node.
 | A status | `.sf-tool.st-pending`, `.st-running`, `.st-done`, `.st-error`, `.st-cancelled` |
 | Target kind | `.sf-tool[data-tk='path']` |
 | Collapse states | `.sf-tool.collapsible`, `.collapsed`, `.nopreview` (collapsed without preview), `.clamped` (preview clamp active), `.tail` (tail preview), `.clamp-children` (`preview = "children"`) |
-| Left status bar | `.sf-tool-bar` (inner, may change) |
 | Head, icon, line | `.sf-tool-head`, `.sf-tool-ic`, `.sf-tool-line` (inner, may change) |
 | Verb, target, meta | `.sf-tool-title`, `.sf-tool-target.<kind>` with `.cmd .flag .str .var .op` / `.dir .name .ln` / `.q`, `.sf-tool-meta .add` / `.del` (inner, may change) |
 | Note, exit, timer, glyph | `.sf-tool-note`, `.sf-tool-exit`, `.sf-tool-time` (`.fast`), `.sf-tool-st`, `.sf-tool-spin` (inner, may change) |

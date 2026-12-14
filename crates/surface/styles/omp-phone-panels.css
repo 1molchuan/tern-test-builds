@@ -437,7 +437,7 @@
 			border-radius: 14px;
 			font: 15px/1.45 var(--sans);
 			background: rgb(from var(--ink-pen, var(--warn)) r g b / 12%);
-			box-shadow: inset 3px 0 0 var(--ink-pen, var(--warn));
+			box-shadow: inset 0 0 0 1px rgb(from var(--ink-pen, var(--warn)) r g b / 22%);
 			> .sf-text:first-child:not(:last-child) {
 				color: var(--ink-pen, var(--warn));
 			}

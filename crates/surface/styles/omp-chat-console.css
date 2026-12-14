@@ -422,7 +422,6 @@
 		background: none;
 		box-shadow: none;
 	}
-	:scope .sf-tool-bar,
 	:scope .sf-tool-st {
 		display: none;
 	}
@@ -1156,17 +1155,15 @@
 		box-shadow:
 			inset 0 1px 0 rgb(from var(--sf-bad) r g b/18%),
 			inset 0 -1px 0 rgb(from var(--sf-bad) r g b/18%);
-		overflow: visible;
 	}
 	:scope .sf-card[data-role='omp.error']::before {
 		content: '✗';
+		position: absolute;
 		left: calc(12px - var(--cn-gut));
 		top: 6px;
-		bottom: auto;
 		width: calc(2 * var(--sf-cw));
 		text-align: center;
 		line-height: var(--sf-lh);
-		background: none;
 		color: var(--sf-bad);
 	}
 	:scope .sf-card[data-role='omp.error'] > .sf-card-head {
@@ -1579,27 +1576,6 @@
 			box-shadow 0.3s var(--ease),
 			opacity 0.18s var(--ease),
 			margin 0.32s var(--ease);
-	}
-	:scope
-		.sf-col[data-role='omp.editor.bash']
-		> :is([data-role='omp.composer.line'], .sf-editor) {
-		box-shadow:
-			inset 0 0 0 1px var(--l3),
-			inset 2px 0 0 var(--omp-bashMode, var(--warn));
-	}
-	:scope
-		.sf-col[data-role='omp.editor.python']
-		> :is([data-role='omp.composer.line'], .sf-editor) {
-		box-shadow:
-			inset 0 0 0 1px var(--l3),
-			inset 2px 0 0 var(--omp-pythonMode, var(--sf-info));
-	}
-	:scope
-		.sf-col[data-role='omp.editor.btw-ask']
-		> :is([data-role='omp.composer.line'], .sf-editor) {
-		box-shadow:
-			inset 0 0 0 1px var(--l3),
-			inset 2px 0 0 var(--omp-btwMode, var(--accent));
 	}
 	/* talking to a /btw note: the box rings in the accent and glows */
 	:scope

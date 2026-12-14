@@ -64,21 +64,22 @@
 	overflow-x: auto;
 	overflow-y: hidden;
 	/* stderr is a log, not a failure (tqdm, warnings): a quiet well with a
-	   --warn leading bar; only an error wears --bad */
+	   --warn dot before its first line; only an error wears --bad */
 	.nbo-row.stderr & {
+		--nbo-dot: 6px;
 		position: relative;
+		padding-left: calc((var(--nb-code-x, 10px) + 8px) * var(--nb-zoom, 1) + var(--nbo-dot));
 		background: var(--l1);
 		border-radius: 6px;
 		margin: 1px 0;
-		/* a straight bar inside the well, clear of its rounded corners */
 		&::before {
 			content: '';
 			position: absolute;
-			top: 4px;
-			bottom: 4px;
-			left: 0;
-			width: 2px;
-			border-radius: 1px;
+			top: calc(4px * var(--nb-zoom, 1) + (var(--nbo-lh) - var(--nbo-dot)) / 2);
+			left: calc(var(--nb-code-x, 10px) * var(--nb-zoom, 1));
+			width: var(--nbo-dot);
+			height: var(--nbo-dot);
+			border-radius: 50%;
 			background: var(--warn-mark, var(--warn));
 		}
 	}

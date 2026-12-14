@@ -67,11 +67,15 @@ versions (`src/changelog.rs`).
 - A long command that fails, or a shell that exits with an error, shows a banner that stays until you click it (to go there) or dismiss it, instead of a needs-you card
 - Tabs that run past the edge of a crowded tab bar fade out more smoothly, without a visible seam where the fade ends
 - Tiles: pane cards reach the window's edges and start right under the tab bar
+- Rounded cards and rows no longer carry a coloured bar along one edge: diff review comments, stack frames, document notes, tool cards and DevTools tree rows drop it, editor diagnostics lead with a filled symbol and notebook stderr with a dot
+- Dragging onto a drop target in a program's view shows an insertion mark, a line with a ring at its head in the gap where the item will land, instead of a bar on the target's edge
 - `rg`, `grep`, `ag`, `ack` and `git grep` results look like omp's grep results: each file's path and match count over its numbered lines, matches marked by their line numbers alone, without folds, frames or highlights
 
 #### omp & agent chats
 
 - **`?` answers in a glass card**: while omp works, the Stencil mark glows beside its thoughts as they stream in; a proposed command takes the card's place with a red backspace and a green return at its end, what it does under it
+- Error and advisor cards are plain cards with a filled symbol in place of a coloured edge bar, and notes on a plan or a review are tinted callouts rounded on every corner
+- Bash, Python and /btw modes no longer add a stripe beside the prompt in the Spine and Console chat styles: the mode chip and prompt already name them
 - A message you send while Claude Code, Codex or another ACP agent works interrupts it and goes next, as in omp; Ctrl+Enter (or Ctrl+Q) sends it after the turn instead
 - Agent questions group Other with its choices, mark recommendations separately and keep Submit in reach while you scroll
 - Folded chat titles shimmer while working and show green on success. Red failure icons clear after you focus the pane for one second

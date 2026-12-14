@@ -3,10 +3,12 @@
    the pointer (.sf-lifted: out of the flow, its size kept, the translation
    inline) over the slot it would land in (.sf-drag-slot, the board's slot:
    an accent-tinted hollow of its size). Over a `drop` node outside the
-   container the slot closes (.sf-gone) and the node shows the child going
-   before or after it (.sf-drop-at[.sf-drop-after][.sf-drop-across]): an
-   accent bar on that edge. */
-@scope (.sf-region, .sf-drag-item, .sf-drag-slot, .sf-drop-at) {
+   container the slot closes (.sf-gone) and an insertion mark shows the child
+   going before or after the node (.sf-drop-mark[.sf-across], placed by
+   drag.rs in the gap on that side: a line with a ring at its head); the node
+   itself only carries .sf-drop-at[.sf-drop-after][.sf-drop-across] for a
+   program's own sheet. */
+@scope (.sf-region, .sf-drag-item, .sf-drag-slot, .sf-drop-mark) {
 	.sf-drag-item {
 		cursor: grab;
 		user-select: none;
@@ -51,16 +53,45 @@
 	.sf-drag-gone {
 		display: none;
 	}
-	.sf-drop-at {
-		box-shadow: inset 0 2px 0 var(--accent);
-		&.sf-drop-after {
-			box-shadow: inset 0 -2px 0 var(--accent);
+	/* its place (a translation) and length (--sf-mark-len) are inline; the line is centered on
+	   that place, under the lifted child */
+	.sf-drop-mark {
+		--sf-mark: 2px;
+		--sf-mark-ring: 8px;
+		position: absolute;
+		left: 0;
+		top: 0;
+		z-index: 39;
+		width: var(--sf-mark-len, 0px);
+		height: var(--sf-mark);
+		margin: calc(var(--sf-mark) / -2) 0 0;
+		border-radius: calc(var(--sf-mark) / 2);
+		background: var(--accent);
+		pointer-events: none;
+		&::before {
+			content: '';
+			position: absolute;
+			right: 100%;
+			top: calc((var(--sf-mark) - var(--sf-mark-ring)) / 2);
+			box-sizing: border-box;
+			width: var(--sf-mark-ring);
+			height: var(--sf-mark-ring);
+			border: var(--sf-mark) solid var(--accent);
+			border-radius: 50%;
 		}
-		&.sf-drop-across {
-			box-shadow: inset 2px 0 0 var(--accent);
-			&.sf-drop-after {
-				box-shadow: inset -2px 0 0 var(--accent);
+		&.sf-across {
+			width: var(--sf-mark);
+			height: var(--sf-mark-len, 0px);
+			margin: 0 0 0 calc(var(--sf-mark) / -2);
+			&::before {
+				right: auto;
+				bottom: 100%;
+				top: auto;
+				left: calc((var(--sf-mark) - var(--sf-mark-ring)) / 2);
 			}
+		}
+		&.sf-gone {
+			display: none;
 		}
 	}
 	/* a finger's long press lifts the child: it presses in first */

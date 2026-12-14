@@ -74,11 +74,6 @@
 		&:not(.active, .orphan) {
 			display: none;
 		}
-		&.active {
-			box-shadow:
-				inset 2px 0 0 var(--sf-doc-ink),
-				var(--pop-shadow);
-		}
 	}
 	/* The tints behind the quoted text; the caret and selection over it. */
 	.sf-doc-hls,
@@ -187,7 +182,6 @@
 			opacity 0.12s var(--ease);
 		&.active {
 			box-shadow:
-				inset 2px 0 0 var(--sf-doc-ink),
 				inset 0 0 0 1px var(--l3),
 				0 6px 18px -6px rgb(0 0 0 / 24%);
 		}

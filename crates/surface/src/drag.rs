@@ -9,10 +9,12 @@
 //! where it would land among its siblings: before the first one past the
 //! pointer, row by row when they run across (a wrapping row of chips).
 //! Outside the container, over a node with `drop: act` (the smallest one
-//! under the pointer), the slot closes and that node shows the child going
-//! before or after it (`.sf-drop-at[.sf-drop-after][.sf-drop-across]`).
-//! Anywhere else the slot stays where the pointer is nearest. A finger's
-//! drag ticks a selection haptic at each new place.
+//! under the pointer), the slot closes and an insertion mark
+//! (`div.sf-deco.sf-drop-mark[.sf-across]`: a line with a ring at its head)
+//! shows the child going before or after that node, in the gap on that side
+//! of it; the node carries `.sf-drop-at[.sf-drop-after][.sf-drop-across]`
+//! meanwhile. Anywhere else the slot stays where the pointer is nearest. A
+//! finger's drag ticks a selection haptic at each new place.
 //!
 //! Nothing reaches the program until the release, which sends one event:
 //!
@@ -37,7 +39,7 @@ use stencil_term::Node;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, NodeKind, PointerButton, PointerType, Tag,
 	anim::Fill,
-	css::{Property, Transform},
+	css::{Length, Property, Transform},
 	gfx::Rect,
 };
 
@@ -56,6 +58,10 @@ const SETTLE_MS: f64 = 1500.0;
 
 /// How long a released child glides into its place (ms).
 const GLIDE_MS: f64 = 180.0;
+
+/// The widest gap the insertion mark centers in (window px): beside a wider
+/// one it stays half this far from its `drop` node.
+const MARK_GAP: f32 = 16.0;
 
 /// The view's drag containers and drop targets, the drag under way and the
 /// drop waiting for the program.
@@ -103,6 +109,8 @@ struct Held {
 	shift:   Vec2,
 	/// The slot open where it would land.
 	slot:    Option<NodeId>,
+	/// The insertion mark beside the `drop` node it would land on.
+	mark:    Option<NodeId>,
 	/// Where it would land.
 	target:  Option<Target>,
 }
@@ -287,6 +295,7 @@ fn press(st: &mut State, ui: &mut Document, list: &str, ev: &mut Event) {
 		grab: Vec2::ZERO,
 		shift: Vec2::ZERO,
 		slot: None,
+		mark: None,
 		target: None,
 	});
 	if long {
@@ -446,12 +455,16 @@ fn retarget(st: &mut State, ui: &mut Document) {
 			});
 			ui.remove_class(slot, "sf-gone");
 			ui.insert_before(h.parent, slot, before);
+			if let Some(mark) = h.mark {
+				ui.add_class(mark, "sf-gone");
+			}
 		},
 		Target::Drop { el, after, across, .. } => {
 			ui.add_class(slot, "sf-gone");
 			ui.add_class(el, "sf-drop-at");
 			ui.toggle_class(el, "sf-drop-after", after);
 			ui.toggle_class(el, "sf-drop-across", across);
+			place_mark(ui, h, el, after, across);
 		},
 	}
 	if h.touch {
@@ -510,10 +523,10 @@ fn finish(st: &mut State, ui: &mut Document, commit: bool) {
 		},
 		_ => false,
 	};
-	if let Some(slot) = h.slot
-		&& ui.contains(slot)
-	{
-		ui.remove(slot);
+	for deco in [h.slot, h.mark].into_iter().flatten() {
+		if ui.contains(deco) {
+			ui.remove(deco);
+		}
 	}
 	if landed {
 		st.chrome.drag.landed = Some(Landed {
@@ -622,12 +635,90 @@ fn glide(st: &State, ui: &mut Document, el: NodeId, from: Rect) {
 	);
 }
 
-/// Takes the drop mark off `el`.
+/// Takes the drop target's classes off `el`.
 fn unmark(ui: &mut Document, el: NodeId) {
 	if ui.contains(el) {
 		ui.remove_class(el, "sf-drop-at");
 		ui.remove_class(el, "sf-drop-after");
 		ui.remove_class(el, "sf-drop-across");
+	}
+}
+
+/// Shows the insertion mark on the side of `drop` node `el` the lifted child
+/// would land on (see [`mark_line`]).
+fn place_mark(ui: &mut Document, h: &mut Held, el: NodeId, after: bool, across: bool) {
+	let mark = match h.mark {
+		Some(mark) => mark,
+		None => {
+			let mark = ui.create(Tag::Div);
+			// It draws no node: the view's placement of the children leaves it be.
+			ui.add_class(mark, "sf-deco");
+			ui.add_class(mark, "sf-drop-mark");
+			ui.set_attr(mark, "aria-hidden", "true");
+			ui.append(h.parent, mark);
+			h.mark = Some(mark);
+			mark
+		},
+	};
+	ui.remove_class(mark, "sf-gone");
+	ui.toggle_class(mark, "sf-across", across);
+	let r = ui.rect(el).raw();
+	let near = neighbour(ui, el, after);
+	let (start, len) = mark_line(r, near, after, across);
+	// The mark lies where the lifted child does untranslated: both sit at
+	// their container's origin.
+	let at = start - (ui.rect(h.el).raw().origin() - h.shift);
+	let z = ui.zoom_of(h.el);
+	ui.style(mark)
+		.set(Property::Transform, Transform::translate(z.local(at.x), z.local(at.y)))
+		.var("--sf-mark-len", Length::Px(z.local(len)));
+}
+
+/// The box of the sibling a child landing before `el` (`after`: after it)
+/// would lie against: the nearest one on that side that takes room.
+fn neighbour(ui: &mut Document, el: NodeId, after: bool) -> Option<Rect> {
+	let kids = ui.children(ui.parent(el)?).to_vec();
+	let at = kids.iter().position(|&c| c == el)?;
+	let mut boxed = |&c: &NodeId| {
+		if matches!(ui.node(c).kind, NodeKind::Text(_)) {
+			return None;
+		}
+		let r = ui.rect(c).raw();
+		(r.w > 0.0 || r.h > 0.0).then_some(r)
+	};
+	if after {
+		kids[at + 1..].iter().find_map(&mut boxed)
+	} else {
+		kids[..at].iter().rev().find_map(&mut boxed)
+	}
+}
+
+/// Where the insertion mark's line runs for a child landing before (`after`:
+/// after) a node boxed `r` whose neighbour on that side is boxed `near`: its
+/// start (window px) and length. It runs along the node's side, midway into
+/// the gap between the two, at most [`MARK_GAP`] / 2 from the node; on the
+/// node's edge itself with no neighbour there or one that overlaps it.
+fn mark_line(r: Rect, near: Option<Rect>, after: bool, across: bool) -> (Vec2, f32) {
+	// Along the way the siblings run: a box's near and far edge.
+	let span = |b: Rect| {
+		if across {
+			(b.x, b.x + b.w)
+		} else {
+			(b.y, b.y + b.h)
+		}
+	};
+	let (lo, hi) = span(r);
+	let side = if after { hi } else { lo };
+	let gap = near.map_or(0.0, |n| {
+		let (lo, hi) = span(n);
+		if after { lo - side } else { side - hi }
+	});
+	let out = gap.clamp(0.0, MARK_GAP) / 2.0;
+	let at = if after { side + out } else { side - out };
+	if across {
+		(Vec2::new(at, r.y), r.h)
+	} else {
+		(Vec2::new(r.x, at), r.w)
 	}
 }
 
@@ -767,6 +858,24 @@ mod tests {
 
 	fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 		Rect { x, y, w, h }
+	}
+
+	#[test]
+	fn the_mark_runs_in_the_gap_on_the_landing_side() {
+		let node = rect(10.0, 20.0, 100.0, 30.0);
+		// After it, an 8px gap down: the gap's middle, as wide as the node.
+		let next = rect(10.0, 58.0, 100.0, 30.0);
+		assert_eq!(mark_line(node, Some(next), true, false), (Vec2::new(10.0, 54.0), 100.0));
+		// Before it with nothing above: its own top edge.
+		assert_eq!(mark_line(node, None, false, false), (Vec2::new(10.0, 20.0), 100.0));
+		// In a row, a neighbour far to the left keeps the mark by the node, as
+		// tall as it.
+		let far = rect(-300.0, 20.0, 100.0, 30.0);
+		assert_eq!(mark_line(node, Some(far), false, true), (Vec2::new(2.0, 20.0), 30.0));
+		// A neighbour wrapped to the next line starts before the node ends: no
+		// gap to split.
+		let wrapped = rect(0.0, 60.0, 40.0, 30.0);
+		assert_eq!(mark_line(node, Some(wrapped), true, true), (Vec2::new(110.0, 20.0), 30.0));
 	}
 
 	#[test]

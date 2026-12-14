@@ -1511,29 +1511,28 @@
 			margin-right: calc(14px * var(--tn-zoom, 1));
 			padding: 0 calc(12px * var(--tn-zoom, 1));
 			background: light-dark(var(--card), var(--raise));
+			/* one card over its rows: each draws its sides of the hairline */
 			box-shadow:
-				inset 3px 0 0 var(--accent),
+				inset 1px 0 0 var(--l2),
 				inset -1px 0 0 var(--l2);
 		}
 		&.top .kd-nc {
 			border-radius: calc(8px * var(--tn-zoom, 1)) calc(8px * var(--tn-zoom, 1)) 0 0;
 			box-shadow:
-				inset 3px 0 0 var(--accent),
+				inset 1px 0 0 var(--l2),
 				inset -1px 0 0 var(--l2),
 				inset 0 1px 0 var(--l2);
 		}
 		&.end .kd-nc {
 			border-radius: 0 0 calc(8px * var(--tn-zoom, 1)) calc(8px * var(--tn-zoom, 1));
 			box-shadow:
-				inset 3px 0 0 var(--accent),
+				inset 1px 0 0 var(--l2),
 				inset -1px 0 0 var(--l2),
 				inset 0 -1px 0 var(--l2);
 		}
 		&.top.end .kd-nc {
 			border-radius: calc(8px * var(--tn-zoom, 1));
-			box-shadow:
-				inset 3px 0 0 var(--accent),
-				inset 0 0 0 1px var(--l2);
+			box-shadow: inset 0 0 0 1px var(--l2);
 		}
 	}
 	.kd-view.split .kd-r.nt .kd-nl {

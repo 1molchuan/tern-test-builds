@@ -10,7 +10,7 @@
 //!
 //! DOM: `div.sf-tool.{card|inline}.st-<status>[.clamp-children]
 //! [data-tk=<targetKind>] >
-//! [i.sf-tool-bar, div.sf-tool-head(role=button when collapsible) >
+//! [div.sf-tool-head(role=button when collapsible) >
 //! [span.sf-tool-ic, span.sf-tool-title, span.sf-tool-target.<kind>,
 //! span.sf-tool-meta…, span.sf-badge…, span.sf-tool-sp, span.sf-tool-note,
 //! span.sf-chip.st-error (exit), span.sf-tool-time, span.sf-tool-st,
@@ -280,8 +280,6 @@ fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 	// Every element is built detached and appended once: drawing a class,
 	// attr, or child on one already under `m.el` would restyle its ancestors
 	// on each call.
-	let bar = detached(ui, Tag::I, "sf-tool-bar");
-	ui.set_attr(bar, "aria-hidden", "true");
 	let head = detached(ui, Tag::Div, "sf-tool-head");
 	let icon = el(ui, head, Tag::Span, "sf-tool-ic");
 	ui.set_attr(icon, "aria-hidden", "true");
@@ -302,7 +300,7 @@ fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 	ui.add_class(ask, "sf-hidden");
 	let body = detached(ui, Tag::Div, "sf-tool-body");
 	let more = detached(ui, Tag::Button, "sf-tool-more");
-	for e in [bar, head, ask, body, more] {
+	for e in [head, ask, body, more] {
 		ui.append(m.el, e);
 	}
 	m.state = Some(Box::new(Tool {

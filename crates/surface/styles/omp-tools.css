@@ -35,34 +35,6 @@
 		--sf-run-a: 0.05;
 	}
 
-	/* the leading bar: steady while running, bad on error; it
-	   retracts from the top when the call settles */
-	.sf-tool-bar {
-		position: absolute;
-		left: 0;
-		top: 10px;
-		bottom: 10px;
-		width: 2px;
-		border-radius: 0 2px 2px 0;
-		background: var(--live);
-		transform: scaleY(0);
-		transform-origin: top;
-		transition:
-			transform 0.3s var(--out),
-			background 0.18s var(--ease);
-		pointer-events: none;
-	}
-	.sf-tool.card.st-running > .sf-tool-bar {
-		transform: none;
-	}
-	.sf-tool.card.st-error > .sf-tool-bar {
-		transform: none;
-		background: var(--bad);
-	}
-	.sf-tool.inline > .sf-tool-bar {
-		display: none;
-	}
-
 	/* ---------- tool: head */
 	.sf-tool-head {
 		display: flex;
@@ -519,9 +491,6 @@
 		background: none;
 		box-shadow: none;
 		border-radius: 0;
-	}
-	.sf-tool-body .sf-tool > .sf-tool-bar {
-		display: none;
 	}
 	.sf-tool-body .sf-tool > .sf-tool-head {
 		min-height: 28px;

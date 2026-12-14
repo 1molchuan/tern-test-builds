@@ -51,6 +51,18 @@ impl Pane {
 	fn has(&self, id: &str, class: &str) -> bool {
 		self.app.ui.has_class(self.el(id).expect("drawn"), class)
 	}
+
+	/// The box of the insertion mark the layers' drag shows, while it shows one.
+	fn drop_mark(&mut self) -> Option<stencil_ui::gfx::Rect> {
+		let list = self.el("layers").expect("drawn");
+		let ui = &mut self.app.ui;
+		let mark = ui
+			.children(list)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-drop-mark") && !ui.has_class(c, "sf-gone"))?;
+		Some(ui.rect(mark).raw())
+	}
 }
 
 /// A row of text `id`.
@@ -164,15 +176,25 @@ fn a_child_dropped_on_another_containers_node_names_it_and_the_side() {
 	let from = pane.middle_id("a");
 	pane.press(from, 1);
 	pane.move_to(to);
-	// The slot closes; f1 shows the child going after it.
+	// The slot closes; the insertion mark lies in the gap after f1, as wide as
+	// it.
 	assert!(pane.has("f1", "sf-drop-at"));
 	assert!(pane.has("f1", "sf-drop-after"));
+	let (f1, f2) = (pane.bounds("f1"), pane.bounds("f2"));
+	let mark = pane.drop_mark().expect("shown");
+	assert!(mark.y >= f1.bottom() && mark.bottom() <= f2.y, "{mark:?} between {f1:?} and {f2:?}");
+	assert!((mark.x - f1.x).abs() < 0.5 && (mark.w - f1.w).abs() < 0.5, "{mark:?} along {f1:?}");
 	assert_eq!(pane.events(), Vec::<Value>::new());
+	// Back over the layers the slot takes over.
+	pane.move_to(from);
+	assert_eq!(pane.drop_mark(), None);
+	pane.move_to(to);
 	pane.release(to);
 	assert_eq!(pane.events(), [json!({
 		"ev": "action", "sf": "s1", "id": "f1", "act": "move-fact", "item": "a", "value": "after",
 	})]);
 	assert!(!pane.has("f1", "sf-drop-at"));
+	assert_eq!(pane.drop_mark(), None);
 	assert!(pane.has("a", "sf-drag-gone"), "hidden until the program moves it");
 	assert_eq!(pane.order("layers"), ["a", "b", "c"]);
 

@@ -1467,26 +1467,25 @@
 		align-self: flex-start;
 	}
 
-	/* ---------- error frame: one frame, a 2px leading bar, the message once, actions */
-	.sf-card[data-role='omp.error'] {
-		overflow: hidden;
-		background: var(--sf-tint-error, rgb(from var(--sf-bad) r g b/6%));
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/14%);
+	/* a filled symbol: the tone as a disc under a white glyph, the one colored thing on a neutral
+	   frame (the error frame's icon, an advisor head's severity) */
+	.sf-card[data-role='omp.error'] > .sf-card-head .sf-card-ic,
+	.sf-row[data-role='omp.advisor.head'] > .sf-icon:is([data-tone='error'], [data-tone='warning'], [data-tone='info']) {
+		border-radius: 50%;
+		color: #fff;
+		/* dark enough for the white glyph, whatever the theme's tone */
+		background: oklch(from var(--tc) min(l, 0.56) c h);
+		.ico {
+			width: 10px;
+			height: 10px;
+		}
 	}
-	.sf-card[data-role='omp.error']::before {
-		content: '';
-		position: absolute;
-		left: 0;
-		top: 0;
-		bottom: 0;
-		width: 2px;
-		background: var(--sf-bad);
+	/* ---------- error frame: one neutral frame, its symbol filled, the message once, actions */
+	.sf-card[data-role='omp.error'] {
+		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.sf-card[data-role='omp.error'] > .sf-card-head {
 		padding: 10px 12px 4px 14px;
-	}
-	.sf-card[data-role='omp.error'] > .sf-card-head .sf-card-ic {
-		color: var(--sf-bad);
 	}
 	.sf-card[data-role='omp.error'] > .sf-card-head .sf-head {
 		font: 550 13px/1.3 var(--sans);
@@ -1717,15 +1716,12 @@
 	   several notes each row hangs its own severity icon in that column, the text on the head's. */
 	.sf-card[data-role='omp.advisor'] {
 		--r-card: 6px;
-		/* neutral card; the severity is the leading icon and a 2px bar */
+		/* neutral card; the severity is the head's filled symbol */
 		background: var(--sf-card-bg);
-		box-shadow:
-			inset 2px 0 0 var(--tc),
-			inset 0 0 0 1px var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.sf-card[data-role='omp.advisor'][data-tone='neutral'] {
 		background: var(--sf-tint-neutral, var(--sf-card-bg));
-		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.sf-row[data-role='omp.advisor.head'] {
 		gap: 8px;

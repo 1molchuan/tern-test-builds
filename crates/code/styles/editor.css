@@ -569,12 +569,13 @@
 
 /* ---------- diagnostic note: the message of the squiggle under the caret
    or the pointer, a small glass card under (.above: over) its first
-   character, a 2px tone bar on its leading edge */
+   character, its tone a filled symbol before the message */
 .ed-diag {
 	position: absolute;
 	z-index: 3;
 	max-width: min(520px, calc(100% - 24px));
-	padding: 5px 10px 6px 12px;
+	--ed-diag-sym: 14px;
+	padding: 5px 10px 6px calc(16px + var(--ed-diag-sym));
 	border-radius: 8px;
 	pointer-events: none;
 	white-space: pre-wrap;
@@ -584,17 +585,33 @@
 	letter-spacing: -0.003em;
 	background: var(--pop-fill, transparent);
 	backdrop-filter: var(--pop-filter, glass());
-	/* one shadow for the three tones: the bar takes the tone, the rest is the popovers' ladder */
 	--ed-diag-tone: var(--ed-diag-error);
-	box-shadow:
-		inset 2px 0 0 var(--ed-diag-tone),
-		var(--pop-shadow, 0 0 0 1px var(--l2), 0 8px 22px -10px rgba(0, 0, 0, 0.32));
+	box-shadow: var(--pop-shadow, 0 0 0 1px var(--l2), 0 8px 22px -10px rgba(0, 0, 0, 0.32));
 	animation: edDiag 0.16s var(--out);
+	/* the symbol: a disc of the tone, dark enough for its white glyph, centered on the first line */
+	&::before {
+		content: '!';
+		position: absolute;
+		left: 9px;
+		top: calc(5px + (1.45em - var(--ed-diag-sym)) / 2);
+		display: grid;
+		place-items: center;
+		width: var(--ed-diag-sym);
+		height: var(--ed-diag-sym);
+		border-radius: 50%;
+		font: 700 10px var(--sans);
+		text-box: trim-both cap alphabetic;
+		color: #fff;
+		background: oklch(from var(--ed-diag-tone) min(l, 0.56) c h);
+	}
 	&.warn {
 		--ed-diag-tone: var(--ed-diag-warn);
 	}
 	&.info {
 		--ed-diag-tone: var(--ed-diag-info);
+		&::before {
+			content: 'i';
+		}
 	}
 }
 @keyframes edDiag {

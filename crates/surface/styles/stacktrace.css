@@ -348,9 +348,8 @@
 				color: var(--t4);
 			}
 			&.sel {
-				background: var(--l2);
+				background: var(--row-cur);
 				color: var(--t1);
-				box-shadow: inset 2px 0 0 var(--bad);
 			}
 		}
 		.sf-st-foot {
