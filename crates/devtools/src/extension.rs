@@ -118,9 +118,8 @@ impl Devtools {
 	fn companion(driver: &mut dyn Driver, title: &str) -> Result<Inspector, String> {
 		let (mut inspector, front) = Inspector::open(title);
 		inspector.set_waker(driver.waker());
-		let extensions = Extensions::default().with(Chrome::default());
 		driver
-			.open(Opening::new(NAME, options(front.title()), front, extensions))
+			.open(Opening::new(NAME, options(front.title()), front, extensions()))
 			.map_err(|why| tr!("command.open_failed", why = why.as_str()))?;
 		Ok(inspector)
 	}
@@ -284,11 +283,26 @@ impl<D: Doc> Extension<D> for Devtools {
 			.is_some_and(|inspector| inspector.intercept(driver, event))
 	}
 
+	fn intercept_chrome(&mut self, driver: &mut dyn Driver, event: &InputEvent) -> bool {
+		self
+			.inspector
+			.as_mut()
+			.is_some_and(|inspector| inspector.picking() && inspector.intercept(driver, event))
+	}
+
 	fn frame(&mut self, timing: &FrameTiming<'_>) {
 		if let Some(inspector) = &mut self.inspector {
 			inspector.frame(&FrameStats::from(timing));
 		}
 	}
+}
+
+/// The integrations used by both the companion document and the desktop child.
+pub(crate) fn extensions() -> Extensions<Front> {
+	let extensions = Extensions::default().with(Chrome::default());
+	#[cfg(feature = "sources")]
+	let extensions = extensions.with(stencil_system::Integration::default());
+	extensions
 }
 
 /// The devtools window: `title`, beside the inspected window, its traffic
@@ -311,6 +325,9 @@ pub(crate) fn options(title: String) -> WindowOptions {
 const TITLE_ATTR: &str = "data-window-title";
 
 impl Doc for Front {
+	#[cfg(feature = "sources")]
+	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+
 	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}

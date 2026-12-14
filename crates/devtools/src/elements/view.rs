@@ -22,7 +22,7 @@ use stencil_kit::{
 	popup::{MenuItemSpec, MenuRow, MenuSpec},
 	rows::VirtualList,
 };
-use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton, Tag};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton, Tag, ui};
 
 use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
@@ -333,6 +333,8 @@ pub struct Panel {
 	pub root:   NodeId,
 	/// The tree scroller (`role=tree`).
 	tree:       NodeId,
+	/// Restores the inspected document's Elements edits.
+	reset:      NodeId,
 	/// Its rows.
 	list:       VirtualList,
 	/// Keyboard navigation state.
@@ -383,10 +385,21 @@ impl Panel {
 			fill_row,
 		);
 		let find = mount_find(ui, root);
-		let crumbs = ui.create(Tag::Nav);
-		ui.add_class(crumbs, "dt-el-crumbs");
-		ui.set_attr(crumbs, "aria-label", stencil_i18n::tr!("inspect.elements.ancestors"));
-		ui.append(root, crumbs);
+		let mut crumbs = NodeId::default();
+		let mut reset = NodeId::default();
+		ui!(retain ui, root =>
+			<div class="dt-el-foot">
+				<nav ref={&mut crumbs} class="dt-el-crumbs" aria-label={stencil_i18n::tr!("inspect.elements.ancestors")}/>
+				<button ref={&mut reset} class="dt-el-reset" hidden
+					title={stencil_i18n::tr!("inspect.elements.reset_title")}
+					on:click={|doc, _| with_front(doc, |doc, dt| {
+						doc.focus(dt.panels.elements.tree);
+						dt.send(Request::Elements(R::Reset));
+					})}>
+					{stencil_i18n::tr!("inspect.elements.reset")}
+				</button>
+			</div>
+		);
 
 		ui.on(tree, EventKind::Click, |doc, ev| with_front(doc, |ui, dt| tree_click(ui, dt, ev)));
 		ui.on(tree, EventKind::DblClick, |doc, ev| {
@@ -442,6 +455,7 @@ impl Panel {
 		Self {
 			root,
 			tree,
+			reset,
 			list,
 			nav: TreeNav::default(),
 			crumbs,
@@ -588,7 +602,7 @@ fn close_find(ui: &mut Document, dt: &mut FrontState) {
 /// Renders the tree, the breadcrumbs, the search count and reveals the
 /// selection when asked.
 fn render_tree(ui: &mut Document, dt: &mut FrontState) {
-	let (len, reveal, target, selected, crumbs, search) = {
+	let (len, reveal, target, selected, crumbs, search, can_undo) = {
 		let m = dt.model();
 		let e = &m.elements;
 		let target = e.reveal_node.and_then(|n| {
@@ -599,9 +613,14 @@ fn render_tree(ui: &mut Document, dt: &mut FrontState) {
 		let selected = m
 			.selected
 			.and_then(|n| e.rows.iter().position(|r| r.node == n && navigable(r)));
-		(e.rows.len(), e.reveal, target, selected, e.crumbs.clone(), e.search.clone())
+		(e.rows.len(), e.reveal, target, selected, e.crumbs.clone(), e.search.clone(), e.can_undo)
 	};
 	let panel = &mut dt.panels.elements;
+	if can_undo {
+		ui.remove_attr(panel.reset, "hidden");
+	} else {
+		ui.set_attr(panel.reset, "hidden", true);
+	}
 	panel.list.set_len(ui, len);
 	if let Some(i) = selected {
 		ui.set_attr(panel.tree, "aria-activedescendant", format!("tree-{:?}-{i}", panel.tree));

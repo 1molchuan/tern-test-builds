@@ -13,8 +13,9 @@ pub mod disk;
 mod editor;
 pub mod view;
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
+pub(crate) use changes::save_patch;
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
 
@@ -75,6 +76,8 @@ impl Group {
 pub struct Sheet {
 	/// Its name (`theme.css`).
 	pub name:     String,
+	/// Source path, when the runtime knows it.
+	pub file:     Option<String>,
 	/// Where it comes from.
 	pub group:    Group,
 	/// Its current text.
@@ -224,7 +227,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		&& sheets
 			.iter()
 			.zip(&model.sheets)
-			.all(|(s, m)| s.name == m.name);
+			.all(|(s, m)| s.name == m.name && s.file.and_then(Path::to_str) == m.file.as_deref());
 	if same_set && !edited && !force {
 		return;
 	}
@@ -246,6 +249,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		});
 		next.push(Sheet {
 			name: info.name.to_owned(),
+			file: info.file.and_then(Path::to_str).map(str::to_owned),
 			group: Group::of(info.name, info.user_agent, kit),
 			source,
 			original,

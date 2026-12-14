@@ -1479,30 +1479,38 @@ impl<D: Doc> DocWindow<D> {
 				}
 			},
 		}
-		// Linux title bars drawn by the app: a right-click opens the
-		// compositor's window menu.
-		#[cfg(target_os = "linux")]
-		if let Event::PointerDown { pos, button: PointerButton::Secondary, .. } = event
+		if let Event::PointerDown { pos, button, mods, clicks, pointer } = event
+			&& (button == PointerButton::Primary
+				|| cfg!(target_os = "linux") && button == PointerButton::Secondary)
 			&& self.doc.ui().drag_region_at(pos.x, pos.y)
 		{
-			host.show_window_menu(pos);
-			return true;
-		}
-		if let Event::PointerDown { pos, button: PointerButton::Primary, mods, clicks, pointer } =
-			event
-		{
 			let (x, y) = (pos.x, pos.y);
-			if self.doc.ui().drag_region_at(x, y) {
-				if clicks == 2 {
-					host.titlebar_double_click();
-				} else {
-					host.begin_window_drag();
-				}
-				// The native drag loop swallows the mouse-up.
-				let button = PointerButton::Primary;
-				self.dispatch(InputEvent::PointerUp { x, y, button, pointer, mods });
+			#[cfg(native)]
+			if self.intercept_chrome_extensions(host, &InputEvent::PointerDown {
+				x,
+				y,
+				button,
+				clicks,
+				pointer,
+				mods,
+			}) {
 				return true;
 			}
+			// Linux title bars drawn by the app: a right-click opens the
+			// compositor's window menu.
+			#[cfg(target_os = "linux")]
+			if button == PointerButton::Secondary {
+				host.show_window_menu(pos);
+				return true;
+			}
+			if clicks == 2 {
+				host.titlebar_double_click();
+			} else {
+				host.begin_window_drag();
+			}
+			// The native drag loop swallows the mouse-up.
+			self.dispatch(InputEvent::PointerUp { x, y, button, pointer, mods });
+			return true;
 		}
 		let time = time.filter(|_| !self.injecting);
 		// Predictions belong to the contact move being delivered (deferred

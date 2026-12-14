@@ -350,6 +350,13 @@ pub trait Extension<A: 'static>: 'static {
 		false
 	}
 
+	/// A press claimed by a native window drag region, before the window
+	/// acts on it. Returns whether the extension took it instead.
+	#[cfg(native)]
+	fn intercept_chrome(&mut self, _driver: &mut dyn Driver, _event: &InputEvent) -> bool {
+		false
+	}
+
 	/// Input about to reach the document: whether the extension took it, so
 	/// the document never sees it (the devtools' element picker).
 	#[cfg(native)]

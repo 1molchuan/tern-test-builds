@@ -208,24 +208,27 @@ pub(crate) fn with_front(doc: &mut Document, f: impl FnOnce(&mut Document, &mut 
 /// Front-end state shared with [`Document`] callbacks.
 pub(crate) struct FrontState {
 	/// Shared with the inspected window's [`crate::Inspector`].
-	pub(crate) link: Shared,
+	pub(crate) link:          Shared,
 	/// The panels.
-	pub panels:      Panels,
+	pub panels:               Panels,
 	/// The shell.
-	shell:           Shell,
+	shell:                    Shell,
 	/// Host requests not yet taken.
-	effects:         Vec<Effect>,
+	effects:                  Vec<Effect>,
+	/// The patch to hand to the save dialog on the next tick.
+	#[cfg(feature = "sources")]
+	pub(crate) patch_to_save: Option<String>,
 	/// The system appearance is dark.
-	system_dark:     bool,
+	system_dark:              bool,
 	/// The theme setting: `None` follows the system.
-	theme:           Option<bool>,
+	theme:                    Option<bool>,
 	/// The core model version last rendered.
-	seen:            u64,
+	seen:                     u64,
 	/// The translation revision last mounted.
-	locale:          u64,
+	locale:                   u64,
 	/// The open menu: one at a time, closed by input outside it (kit
 	/// [`Menu`] light dismiss).
-	menu:            Option<OpenMenu>,
+	menu:                     Option<OpenMenu>,
 }
 
 /// The devtools window's document and front-end state.
@@ -236,6 +239,16 @@ pub struct Front {
 	pub(crate) link:  Shared,
 	/// Front-end state shared with document callbacks.
 	pub(crate) state: Rc<RefCell<FrontState>>,
+	/// This window's native file dialogs.
+	#[cfg(feature = "sources")]
+	system:           stencil_system::System,
+}
+
+#[cfg(feature = "sources")]
+impl stencil_system::HasSystem for Front {
+	fn system(&mut self) -> &mut stencil_system::System {
+		&mut self.system
+	}
 }
 
 /// A menu [`Front`] opened.
@@ -265,6 +278,8 @@ impl Front {
 			panels,
 			shell,
 			effects: Vec::new(),
+			#[cfg(feature = "sources")]
+			patch_to_save: None,
 			system_dark: false,
 			theme: None,
 			seen: u64::MAX,
@@ -272,7 +287,13 @@ impl Front {
 			menu: None,
 		}));
 		ui.set_state(root, FrontHandle(Rc::clone(&state)));
-		let mut dt = Self { ui, link, state };
+		let mut dt = Self {
+			ui,
+			link,
+			state,
+			#[cfg(feature = "sources")]
+			system: stencil_system::System::default(),
+		};
 		dt.refresh();
 		dt
 	}
@@ -308,7 +329,11 @@ impl Front {
 	/// needed on every refresh.
 	#[cfg(feature = "sources")]
 	pub fn tick(&mut self, now_ms: f64) -> bool {
-		self.state.borrow_mut().tick(&mut self.ui, now_ms)
+		let mut state = self.state.borrow_mut();
+		if let Some(patch) = state.patch_to_save.take() {
+			sources::save_patch(&mut self.system, patch);
+		}
+		state.tick(&mut self.ui, now_ms)
 	}
 
 	/// Advances frame-driven front-end work to `now_ms`: none without the

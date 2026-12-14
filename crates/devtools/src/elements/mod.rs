@@ -323,6 +323,8 @@ pub enum Request {
 	Undo,
 	/// Redoes the last undone edit.
 	Redo,
+	/// Restores all Elements edits in one step.
+	Reset,
 	/// Toggles inline `visibility: hidden` (H).
 	ToggleHidden(NodeId),
 	/// Inserts a deep copy after `node` (handlers are not copied).
@@ -371,6 +373,7 @@ impl Request {
 			| Self::RemoveListeners(node, _) => Some(*node),
 			Self::Undo
 			| Self::Redo
+			| Self::Reset
 			| Self::Search(_)
 			| Self::SearchStep(_)
 			| Self::ListenerAncestors(_) => None,
@@ -487,16 +490,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 		Request::SetAttr { node, name, value } => set_attr(state, cx, node, &name, Some(&value)),
 		Request::RemoveAttr { node, name } => set_attr(state, cx, node, &name, None),
 		Request::RenameAttr { node, from, to } => rename_attr(state, cx, node, &from, &to),
-		Request::SetText { node, text } => {
-			let doc = cx.doc();
-			let old = match &doc.node(node).kind {
-				NodeKind::Text(t) => t.clone(),
-				NodeKind::Element(_) => doc.text_content(node),
-			};
-			if old != text {
-				commit(state, cx, Edit::Text { node, old, new: text });
-			}
-		},
+		Request::SetText { node, text } => set_text(state, cx, node, text),
 		Request::Remove(node) => remove(state, cx, node),
 		Request::Undo => {
 			if let Some(edit) = state.undo.pop() {
@@ -510,6 +504,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 				state.undo.push(edit);
 			}
 		},
+		Request::Reset => reset(state, cx.doc()),
 		Request::ToggleHidden(node) => {
 			let doc = cx.doc();
 			if doc.node(node).is_text() {
@@ -675,10 +670,11 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	}
 }
 
-/// Undoes what the domain changed in the inspected document: forced
-/// states and layout outlines.
+/// Restores Elements edits and clears forced states and layout outlines.
 pub(crate) fn detach(state: &mut State, cx: &mut Cx<'_>) {
 	let doc = cx.target.document();
+	reset(state, doc);
+	discard_redo(state, doc);
 	for (node, flags) in state.forced.drain(..) {
 		if doc.contains(node) {
 			doc.node_mut(node).element_state.set(flags, false);
@@ -751,9 +747,50 @@ fn reapply_forced(state: &mut State, doc: &mut Document) {
 
 /// Applies `edit` and remembers it for undo.
 fn commit(state: &mut State, cx: &mut Cx<'_>, edit: Edit) {
-	apply(cx.doc(), &edit, true);
+	let doc = cx.doc();
+	apply(doc, &edit, true);
 	state.undo.push(edit);
-	state.redo.clear();
+	discard_redo(state, doc);
+}
+
+/// Rolls back live edits in reverse order, keeping the reset redoable as one
+/// step.
+fn reset(state: &mut State, doc: &mut Document) {
+	if state.undo.is_empty() {
+		return;
+	}
+	for edit in state.undo.iter().rev() {
+		apply(doc, edit, false);
+	}
+	let edit = if state.undo.len() == 1 {
+		state.undo.pop().unwrap()
+	} else {
+		Edit::Batch(std::mem::take(&mut state.undo))
+	};
+	state.redo.push(edit);
+}
+
+/// Releases detached nodes created by edits that are no longer redoable.
+fn discard_redo(state: &mut State, doc: &mut Document) {
+	fn discard(doc: &mut Document, edit: Edit) {
+		match edit {
+			Edit::Place { node, from: None, .. }
+				if doc.contains(node) && doc.parent(node).is_none() =>
+			{
+				doc.remove(node);
+			},
+			Edit::Batch(edits) => {
+				for edit in edits {
+					discard(doc, edit);
+				}
+			},
+			_ => {},
+		}
+	}
+
+	for edit in state.redo.drain(..) {
+		discard(doc, edit);
+	}
 }
 
 /// Applies `edit` forward, or reverts it.
@@ -907,8 +944,41 @@ fn rename_attr(state: &mut State, cx: &mut Cx<'_>, node: NodeId, from: &str, to:
 	}
 	if !batch.is_empty() {
 		state.undo.push(Edit::Batch(batch));
-		state.redo.clear();
+		discard_redo(state, cx.doc());
 	}
+}
+
+/// Replaces text without destroying the original children or their handlers.
+fn set_text(state: &mut State, cx: &mut Cx<'_>, node: NodeId, text: String) {
+	let overlay = cx.core.overlay.root();
+	let doc = cx.doc();
+	let target = match doc.children(node) {
+		[only] if doc.node(*only).is_text() && doc.node(*only).pseudo.is_none() => *only,
+		_ => node,
+	};
+	if let NodeKind::Text(old) = &doc.node(target).kind {
+		if *old != text {
+			let edit = Edit::Text { node: target, old: old.clone(), new: text };
+			commit(state, cx, edit);
+		}
+		return;
+	}
+	if doc.text_content(node) == text {
+		return;
+	}
+	let children = doc.children(node);
+	let mut edits = Vec::with_capacity(children.len() + 1);
+	for (i, &child) in children.iter().enumerate() {
+		if doc.node(child).pseudo.is_none() && Some(child) != overlay {
+			let from = Some((node, children.get(i + 1).copied()));
+			edits.push(Edit::Place { node: child, from, to: None });
+		}
+	}
+	if !text.is_empty() {
+		let child = doc.create_text(&text);
+		edits.push(Edit::Place { node: child, from: None, to: Some((node, None)) });
+	}
+	commit(state, cx, Edit::Batch(edits));
 }
 
 /// Attribute `name` as text (`class` and `style` too).

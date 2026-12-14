@@ -1,3 +1,9 @@
+[inspect.elements.reset]
+en = "Reset DOM edits"
+
+[inspect.elements.reset_title]
+en = "Restore all changes made in Elements"
+
 [inspect.elements.dom_tree]
 en = "DOM tree"
 ar = "شجرة DOM"

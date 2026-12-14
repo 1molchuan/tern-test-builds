@@ -7280,6 +7280,7 @@ dependencies = [
  "stencil-kit",
  "stencil-math",
  "stencil-platform",
+ "stencil-system",
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-thread",

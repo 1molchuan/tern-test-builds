@@ -1,21 +1,27 @@
 //! The Changes drawer: per stylesheet the devtools edited, a unified diff
 //! of its original text against the current one (+/− line tints, old and new
-//! line numbers), Revert per sheet, Copy all changes, an empty state.
-//! Unchanged texts keep their diff sections, even across a publication
+//! line numbers), Revert per sheet, Copy all changes, Save patch, an empty
+//! state. Unchanged texts keep their diff sections, even across a publication
 //! from another process.
 
-use std::{fmt::Write as _, sync::Arc};
+use std::{
+	borrow::Cow,
+	fmt::Write as _,
+	path::{Component, Path},
+	sync::Arc,
+};
 
 use stencil_diff::{Hunk, structured_patch_hunks};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_kit::Empty;
+use stencil_kit::{Empty, ToastLevel};
+use stencil_system::{DialogResult, FileFilter, SaveDialog, System};
 use stencil_ui::{Document, NodeId, Tag, ui};
 
-use super::Request;
+use super::{Request, Sheet};
 use crate::{
 	link::{DrawerTab, Request as LinkRequest},
-	view::{FrontState, with_front},
+	view::{Front, FrontState, with_front},
 };
 
 /// Context lines around each change.
@@ -41,6 +47,8 @@ pub(super) struct Drawer {
 	count:    NodeId,
 	/// Copy all changes.
 	copy:     NodeId,
+	/// Save the patch.
+	save:     NodeId,
 	/// Shown with nothing edited.
 	empty:    NodeId,
 	/// Rendered sections, in first-edit order.
@@ -52,7 +60,7 @@ pub(super) struct Drawer {
 impl Drawer {
 	/// Mounts the drawer into `host`.
 	pub(super) fn mount(ui: &mut Document, host: NodeId) -> Self {
-		let (mut count, mut copy, mut list, mut empty) = Default::default();
+		let (mut count, mut copy, mut save, mut list, mut empty) = Default::default();
 		ui!(retain ui, host =>
 			<div class="dt-changes">
 				<div class="dt-chg-bar">
@@ -61,6 +69,13 @@ impl Drawer {
 					<button ref={&mut copy} class="dt-chg-btn" title={tr!("changes.copy_all_title")}
 						aria-label={tr!("changes.copy_all")}
 						on:click={|doc, _| with_front(doc, |doc, dt| copy_all(doc, dt))}><i:copy/><span>{tr!("changes.copy_all")}</span></button>
+					<button ref={&mut save} class="dt-chg-btn dt-chg-save"
+						on:click={|doc, _| with_front(doc, |_, dt| {
+							let patch = unified(dt);
+							if !patch.is_empty() {
+								dt.patch_to_save = Some(patch);
+							}
+						})}><i:save/><span>{tr!("changes.save_patch")}</span></button>
 				</div>
 				<div ref={&mut list} class="dt-chg-list" role="list" aria-label={tr!("changes.list_label")}/>
 				<div ref={&mut empty}/>
@@ -75,7 +90,7 @@ impl Drawer {
 				..Default::default()
 			})
 			.mount_into(ui, empty);
-		Self { list, count, copy, empty, sections: Vec::new(), seen: None }
+		Self { list, count, copy, save, empty, sections: Vec::new(), seen: None }
 	}
 }
 
@@ -136,7 +151,9 @@ pub(super) fn render(ui: &mut Document, dt: &mut FrontState) {
 	ui.set_text(d.count, &summary);
 	ui.toggle_class(d.empty, "hidden", n > 0);
 	ui.toggle_class(d.list, "hidden", n == 0);
-	ui.toggle_class(d.copy, "hidden", n == 0);
+	let no_changes = added == 0 && removed == 0;
+	ui.toggle_class(d.copy, "hidden", no_changes);
+	ui.toggle_class(d.save, "hidden", no_changes);
 }
 
 /// Added and removed line counts of `original` → `source`.
@@ -240,17 +257,24 @@ fn diff_rows(ui: &mut Document, parent: NodeId, hunk: &Hunk) {
 /// Every edited sheet's changes as one unified diff.
 pub(super) fn unified(dt: &FrontState) -> String {
 	let mut out = String::new();
-	for (name, original, source) in edited(dt) {
-		let hunks = structured_patch_hunks(&original, &source, Some(CONTEXT));
+	for sheet in &dt.model().sources.sheets {
+		let Some(original) = &sheet.original else {
+			continue;
+		};
+		let hunks = structured_patch_hunks(original, &sheet.source, Some(CONTEXT));
 		if hunks.is_empty() {
 			continue;
 		}
-		let _ = writeln!(out, "--- a/{name}\n+++ b/{name}");
+		let path = patch_path(sheet);
+		let _ = writeln!(out, "--- a/{path}\n+++ b/{path}");
 		for h in hunks {
 			let _ = writeln!(
 				out,
 				"@@ -{},{} +{},{} @@",
-				h.old_start, h.old_lines, h.new_start, h.new_lines
+				h.old_start - u32::from(h.old_lines == 0),
+				h.old_lines,
+				h.new_start - u32::from(h.new_lines == 0),
+				h.new_lines,
 			);
 			for line in h.lines {
 				out.push_str(&line);
@@ -261,10 +285,57 @@ pub(super) fn unified(dt: &FrontState) -> String {
 	out
 }
 
+/// Use the actual checkout-relative source path when available, not the
+/// cascade's display name. Shipping builds may have only the name.
+fn patch_path(sheet: &Sheet) -> Cow<'_, str> {
+	let path = sheet
+		.file
+		.as_deref()
+		.filter(|path| {
+			Path::new(path)
+				.components()
+				.all(|c| matches!(c, Component::Normal(_)))
+		})
+		.unwrap_or(&sheet.name);
+	if cfg!(windows) {
+		Cow::Owned(path.replace('\\', "/"))
+	} else {
+		Cow::Borrowed(path)
+	}
+}
+
 /// Copies every change to the clipboard.
 fn copy_all(ui: &mut Document, dt: &mut FrontState) {
 	let text = unified(dt);
 	if !text.is_empty() {
 		dt.copy(ui, text);
 	}
+}
+
+/// Exports the patch captured when Save was clicked, without changing its
+/// sources.
+pub(crate) fn save_patch(system: &mut System, patch: String) {
+	system.save_file_then(
+		SaveDialog {
+			title: Some(tr!("changes.save_patch").into_owned()),
+			button: Some(tr!("sources.save").into_owned()),
+			name: Some("devtools-changes.patch".to_owned()),
+			filters: vec![FileFilter {
+				name:       tr!("changes.patch_file").into_owned(),
+				extensions: vec!["patch".to_owned()],
+			}],
+			..SaveDialog::default()
+		},
+		patch.into_bytes().into(),
+		|front: &mut Front, result| {
+			if let DialogResult::Written(Err(error)) = result {
+				stencil_kit::toast_level(
+					&mut front.ui,
+					ToastLevel::Error,
+					&tr!("sources.save_failed", error = error.as_str()),
+					"",
+				);
+			}
+		},
+	);
 }

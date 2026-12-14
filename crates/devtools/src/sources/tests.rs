@@ -116,6 +116,110 @@ fn an_edit_typed_in_the_editor_applies_and_shows_in_changes() {
 }
 
 #[test]
+fn saving_the_changes_patch_can_cancel_write_and_report_failure() {
+	use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
+	use stencil_platform::WindowOptions;
+	use stencil_ui::{Document, Sheet};
+	use stencil_window::{App, Doc, Extensions, Mode};
+
+	const CSS: Sheet = Sheet {
+		name:    "patch.css",
+		css:     ".card { color: red; }",
+		include: Some(("crates/example/src/view.rs", "../styles/patch.css")),
+	};
+
+	struct Lab(Document);
+
+	impl Doc for Lab {
+		fn ui(&mut self) -> &mut Document {
+			&mut self.0
+		}
+	}
+
+	impl Harness for Lab {
+		type World = NoWorld<Self>;
+	}
+
+	impl App for Lab {
+		const ID: &'static str = "com.example.devtools-save";
+		const NAME: &'static str = "devtools-save";
+
+		fn window() -> WindowOptions {
+			WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Document::new();
+			ui.add_compiled(&CSS);
+			Ok(Self(ui))
+		}
+
+		fn extensions<D: Doc>() -> Extensions<D> {
+			Extensions::default()
+				.with(crate::Devtools::default())
+				.with(stencil_system::Integration::default())
+		}
+	}
+
+	let out = tempfile::tempdir().unwrap();
+	let mut session = Session::<Lab>::new(Vec::new()).unwrap();
+	let viewport = Viewport { width: 1024.0, height: 768.0, scale: 1.0 };
+	session
+		.open("devtools-save", out.path().into(), viewport, false, "")
+		.unwrap();
+	let mut run = |line: &str| session.control(line).0.expect(line).unwrap_or_default();
+	const SAVE: &str = "click .dt-chg-save";
+
+	for line in [
+		"devtools",
+		"target devtools",
+		"click .dt-tabs > .dt-tab:nth-child(3)",
+		"wait 200",
+		"click .tree-node[data-id=\"sheet:patch.css\"] > .tree-row",
+		"click .dt-src-pane.on .ed-code",
+		"key Meta+f",
+		"type \"red\"",
+		"key Enter",
+		"key Escape",
+		"type \"green\"",
+		"wait 500",
+		"key Escape",
+		"click .dt-drawer .dt-subtab:nth-child(4)",
+	] {
+		run(line);
+	}
+	let save = |run: &mut dyn FnMut(&str) -> serde_json::Value, answer: &str| {
+		run(SAVE);
+		run("wait 20");
+		run(answer);
+	};
+	save(&mut run, "dialog cancel");
+	assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0, "cancel did not write");
+	let alert = "tree [data-component=kit-toast][role=alert]";
+	assert_eq!(run(alert)["count"], 0, "cancel did not report an error");
+
+	let patch = out.path().join("changes.patch");
+	save(&mut run, &format!("dialog save \"{}\"", patch.display()));
+	assert_eq!(
+		fs::read_to_string(patch).unwrap(),
+		concat!(
+			"--- a/crates/example/styles/patch.css\n",
+			"+++ b/crates/example/styles/patch.css\n",
+			"@@ -1,1 +1,1 @@\n",
+			"-.card { color: red; }\n",
+			"\\ No newline at end of file\n",
+			"+.card { color: green; }\n",
+			"\\ No newline at end of file\n",
+		),
+	);
+
+	let missing = out.path().join("missing/changes.patch");
+	save(&mut run, &format!("dialog save \"{}\"", missing.display()));
+	assert_eq!(run(alert)["count"], 1, "failed writes show an error");
+	assert!(!missing.exists());
+}
+
+#[test]
 fn revert_restores_the_original_and_empties_changes() {
 	let mut p = pair();
 	p.front.show_drawer(Some(DrawerTab::Changes));

@@ -1,8 +1,9 @@
 //! A [`DocWindow`]'s side of its extensions' driver hooks
 //! ([`Extension::key`], [`Extension::serve`], [`Extension::intercept`],
-//! [`Extension::frame`], [`Extension::command`]): it lends itself to each
-//! as its [`Driver`] ([`WindowDriver`]), the extension sitting out of the
-//! window's other calls meanwhile.
+//! [`Extension::intercept_chrome`], [`Extension::frame`],
+//! [`Extension::command`]). It lends itself to each as its [`Driver`]
+//! ([`WindowDriver`]), the extension sitting out of the window's other calls
+//! meanwhile.
 
 use serde_json::Value as Json;
 use stencil_platform::{Event, Host, Size};
@@ -47,6 +48,21 @@ impl<D: Doc> DocWindow<D> {
 	/// then updates it again before painting).
 	pub(crate) fn serve_extensions(&mut self, host: &mut Host) -> bool {
 		self.lend(host, false, |extension, driver| extension.serve(driver))
+	}
+
+	/// Shows a press claimed by native window chrome to the extensions
+	/// ([`Extension::intercept_chrome`]): whether one took it instead.
+	pub(crate) fn intercept_chrome_extensions(
+		&mut self,
+		host: &mut Host,
+		event: &InputEvent,
+	) -> bool {
+		let taken =
+			self.lend(host, true, |extension, driver| extension.intercept_chrome(driver, event));
+		if taken {
+			host.request_frame();
+		}
+		taken
 	}
 
 	/// Shows `event`, about to reach the document, to the extensions first

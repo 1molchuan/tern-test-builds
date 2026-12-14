@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- DevTools can reset live Elements edits without restarting Tern and save CSS diffs from Changes as `.patch` files
 - Sent pasted tldraw selections to terminal programs that read pastes as rendered PNGs instead of markup
 - **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
 - Files shows photo and video thumbnails in Grid and Gallery, including on remote hosts without downloading the whole movie
@@ -73,6 +74,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The DevTools element picker can select the tab strip and other draggable areas without moving the window
 - New text files in Git Changes show how many lines they add before you stage them
 - Closing a Project Search block stops a search still running in it
 - Picking an element on macOS leaves DevTools focused instead of switching to the inspected window

@@ -1,4 +1,4 @@
-use stencil_ui::{ElementState, InputEvent, Modifiers, NodeId, Pointer, Tag};
+use stencil_ui::{ElementState, InputEvent, Key, Modifiers, NodeId, Pointer, Tag};
 use stencil_window::Driver as _;
 
 use super::{Copy, Request as R, Row, RowKind};
@@ -169,6 +169,44 @@ fn edits_undo_and_redo_restore_structure() {
 	let doc = p.target.document();
 	assert_eq!(doc.parent(ul), None);
 	assert_eq!(doc.text_content(h1), "Chat");
+}
+
+#[test]
+fn resetting_dom_edits_restores_the_original_subtree_and_can_be_redone() {
+	let mut p = Pair::default();
+	let [main, h1, ul, li, li2] = page(&mut p);
+	p.send(Request::Elements(R::SetAttr {
+		node:  main,
+		name:  "id".into(),
+		value: "edited".into(),
+	}));
+	p.send(Request::Elements(R::Remove(li)));
+	p.send(Request::Elements(R::SetText { node: main, text: "replacement".into() }));
+	p.settle();
+	assert_eq!(p.target.document().text_content(main), "replacement");
+
+	let reset = p.front.ui.query_all(".dt-el-reset").unwrap()[0];
+	p.front.ui.click(reset);
+	p.settle();
+	let doc = p.target.document();
+	assert_eq!(doc.query_all("#app").unwrap(), [main]);
+	assert_eq!(doc.children(main), [h1, ul]);
+	assert_eq!(doc.children(ul), [li, li2]);
+
+	p.front.ui.handle_input(InputEvent::KeyDown {
+		key:      Key::Char('z'),
+		mods:     Modifiers { primary: true, shift: true, ..Modifiers::default() },
+		repeat:   false,
+		physical: Default::default(),
+	});
+	p.settle();
+	assert_eq!(p.target.document().text_content(main), "replacement");
+
+	p.inspector.detach(&mut p.target);
+	let doc = p.target.document();
+	assert_eq!(doc.query_all("#app").unwrap(), [main]);
+	assert_eq!(doc.children(main), [h1, ul]);
+	assert_eq!(doc.children(ul), [li, li2]);
 }
 
 #[test]
