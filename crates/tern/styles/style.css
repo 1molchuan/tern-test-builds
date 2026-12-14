@@ -11,8 +11,9 @@
 /* ---------- cards (tiles, islands; studio's islands add their fill, studio.css): every pane is
    one card around its header and its grid (::before), its corners the window's less its inset
    (--tn-card-r, themes.css), so they run concentric with the window's. The card wears the static
-   card's hairline and contact shadow; the focused pane of a split is marked by the stripe along
-   its top (stage.css), which its corners clip. A headed pane's header is the card's top: the
+   card's hairline and contact shadow; the focused pane of a split is marked by the light along
+   its top (stage.css), which follows a rounded top corner a little way down its side
+   (--tn-focus-l/-r, set with the corner). A headed pane's header is the card's top: the
    card's fill and corners (the header is zoomed, so its corners are divided by the zoom), the
    body squared under it. */
 @layer defaults;
@@ -47,12 +48,14 @@
 		border-radius: 0;
 	}
 	&.edge-t.edge-l {
+		--tn-focus-l: 1px;
 		&::before,
 		.tn-body {
 			border-top-left-radius: var(--tn-card-r);
 		}
 	}
 	&.edge-t.edge-r {
+		--tn-focus-r: 1px;
 		&::before,
 		.tn-body {
 			border-top-right-radius: var(--tn-card-r);

@@ -39,6 +39,9 @@
 /* ---------- the card */
 	:scope .tn-pane.pip {
 	border-radius: var(--pip-r);
+	/* every corner is round: the focus light (stage.css) runs down both sides */
+	--tn-focus-l: 1px;
+	--tn-focus-r: 1px;
 	background: var(--tv-bg);
 	overflow: hidden;
 	cursor: grab;
@@ -164,7 +167,8 @@
 	box-shadow: inset 0 -1px 0 var(--l1);
 	/* a header, not more body: a faint wash under the card's rim light */
 	background: light-dark(rgb(0 0 0/4%), rgb(255 255 255/4%));
-	border-radius: 0;
+	/* the card's top corners, which the focus light (stage.css) inherits */
+	border-radius: var(--pip-r) var(--pip-r) 0 0;
 	transition: opacity 0.3s var(--ease);
 	/* the buttons' hover plate (layouts.css) travels this strip's pitch: a button and the gap to the next */
 	--pip-hb: 20px;
@@ -217,15 +221,6 @@
 		> .tn-head:has(> .tn-hb:hover):has(> .tn-close:hover) {
 			--hp-to: var(--hp-d);
 		}
-	}
-	&.pip-focus .tn-head::before {
-		content: '';
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: 0;
-		height: 1px;
-		background: var(--grad);
 	}
 	&.pip {
 		&.on .tn-head {

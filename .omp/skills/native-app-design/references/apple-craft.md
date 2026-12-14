@@ -75,7 +75,7 @@ Horizontally the same structure holds: the field's left end has the contact line
 - **A highlight is lighter than the face it lies on.** On near-white glass that means white at a high alpha; an accent- or ink-colored "highlight" on near-white is *darker* than the face and reads as an outline. [Measured on Tern before the fix: the rim pixel was (216,195,255) on a (246,248,254) face — a purple line, not light.]
 - **Light at the top and the bottom.** The bottom highlight is as bright as the top one. A gradient rim that fades to nothing (or to ink) at the bottom loses half the edge.
 - **The contact line is strong and neutral.** ~1 pt at 17–25% below its surroundings. It's the core of the shadow, not a border: no hue, and it never sits next to a second dark line (an inner ink rim plus an outer hairline is a 2 px border).
-- **Color on an edge means state.** A focus ring, the active scope's ring. Never decoration. Ours: a field's focus ring and the active scope's ring; a focused Tern pane is marked by the 1px `--grad` stripe along its top in every layout, never by a ring around its card (SKILL §1).
+- **Color on an edge means state.** A focus ring, the active scope's ring. Never decoration. Ours: a field's focus ring and the active scope's ring; a focused Tern pane is marked by the `--grad` focus light along its top in every layout (a crisp line over an inward bloom, running a little way down the side where a top corner is round), never by a ring around its card (SKILL §1).
 
 ### 3.3 In our engine
 
