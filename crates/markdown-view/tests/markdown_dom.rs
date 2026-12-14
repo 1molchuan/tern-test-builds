@@ -258,6 +258,11 @@ fn from_dom(doc: &Document, id: NodeId, in_pre: bool) -> N {
 				.iter()
 				.filter_map(|(k, v)| {
 					let (k, mut v) = (k.text().to_string(), v.text()?.into_owned());
+					// Kit stamps a retained component host with its `data-component`
+					// identity; the page's HTML has no notion of one.
+					if k == "data-component" {
+						return None;
+					}
 					if let Some(target) = target.as_deref().filter(|_| k == "title") {
 						if v == target {
 							return None;

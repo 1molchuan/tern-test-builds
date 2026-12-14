@@ -8,7 +8,8 @@ use std::{fmt::Write as _, fs, path::PathBuf};
 
 use serde_json::Value;
 use stencil_markdown::{
-	Align, Block, CalloutKind, Cell, Document, Inline, ListItem, Options, mermaid_kind, parse,
+	Align, Block, CalloutKind, Cell, Document, Inline, ListItem, Options, location, mermaid_kind,
+	parse,
 };
 
 /// The prototype's `IC.info` icon body.
@@ -242,9 +243,21 @@ fn inlines(out: &mut String, nodes: &[Inline]) {
 			Inline::SoftBreak => out.push(' '),
 			Inline::Break => out.push_str("<br>"),
 			Inline::Code { text, path: true, .. } => {
-				out.push_str(r#"<code class="ref" data-go=""#);
-				esc(out, text);
-				out.push_str(r#"">"#);
+				// A reference draws as a chip: a location as `.md-loc` with its
+				// `#L…` target, a tab stop and the file glyph; an artifact path as
+				// `ref` with the path itself (markdown-view's `loc_chip`).
+				match location(text) {
+					Some(loc) => {
+						out.push_str(r#"<code class="md-loc ref" data-go=""#);
+						esc(out, &loc.href(text));
+						out.push_str(r#"" tabindex="0"><svg class="ico md-loc-ic"></svg>"#);
+					},
+					None => {
+						out.push_str(r#"<code class="ref" data-go=""#);
+						esc(out, text);
+						out.push_str(r#"">"#);
+					},
+				}
 				esc(out, text);
 				out.push_str("</code>");
 			},
