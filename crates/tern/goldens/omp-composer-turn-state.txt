@@ -37,7 +37,7 @@ focus up
 wait 700
 focus down
 wait 700
-shot omp-composer-turn-dismissed
+shot omp-composer-turn-finished-seen
 tab new
 ready
 surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
@@ -47,3 +47,8 @@ feed "goldens/fixtures/status-error.txt"
 focus down
 wait 700
 shot omp-composer-turn-failed
+focus up
+wait 700
+focus down
+wait 700
+shot omp-composer-turn-failed-seen

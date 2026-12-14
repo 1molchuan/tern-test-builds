@@ -285,9 +285,9 @@ pub struct PaneSignals {
 	/// Pieces of work its program said it finished so far (OSC 7501
 	/// `done`; the view closes the edge ring when it grows).
 	pub turns:        u32,
-	/// The current program status has been seen; the composer does not
-	/// highlight its outcome again until the program enters a new state.
-	pub outcome_seen: bool,
+	/// The composer should not highlight a failure from the current status
+	/// after it has been seen. A new status resets this.
+	pub failure_seen: bool,
 	/// When its program's status ([`Pane::state`]) last changed
 	/// ([`stencil_time::clock::now`]: pinned in headless runs); `None` before
 	/// it said any or once it cleared it. The Agents widget's card tells how
@@ -411,7 +411,7 @@ impl Pane {
 				alert:        None,
 				bells:        0,
 				turns:        0,
-				outcome_seen: false,
+				failure_seen: false,
 				since:        None,
 				progress:     None,
 			},

@@ -67,7 +67,7 @@ versions (`src/changelog.rs`).
 - **`?` answers in a glass card**: while omp works, the Stencil mark glows beside its thoughts as they stream in; a proposed command takes the card's place with a red backspace and a green return at its end, what it does under it
 - A message you send while Claude Code, Codex or another ACP agent works interrupts it and goes next, as in omp; Ctrl+Enter (or Ctrl+Q) sends it after the turn instead
 - Agent questions group Other with its choices, mark recommendations separately and keep Submit in reach while you scroll
-- Folded chat titles shimmer while working. Green and red result icons clear after you focus the pane for one second
+- Folded chat titles shimmer while working and show green on success. Red failure icons clear after you focus the pane for one second
 - The welcome animation in new omp chats moves more smoothly, especially as the Shockwave logo shrinks into place
 - A run's review lists the files the agent wrote, and every file shows an A, M, D or R badge instead of some showing a plain file icon
 - A run's review fits small windows: its file list waits at the right edge and slides in when you point there (Files in the review's header keeps it open), paths read relative to the chat's folder, and the list's scrollbar no longer covers its counts

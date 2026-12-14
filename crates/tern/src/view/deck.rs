@@ -98,10 +98,11 @@ impl Mark {
 		Self::reported(p).into_iter().chain(Self::alert(p)).min()
 	}
 
-	/// A folded composer marks a reported result only until it is seen.
+	/// The folded composer keeps a reported success and dismisses a seen
+	/// failure.
 	pub(super) fn for_composer(p: &Pane) -> Option<Self> {
 		Self::reported(p)
-			.filter(|m| !p.signals.outcome_seen || !matches!(m, Self::Done | Self::Failed))
+			.filter(|&m| m != Self::Failed || !p.signals.failure_seen)
 			.into_iter()
 			.chain(Self::alert(p))
 			.min()

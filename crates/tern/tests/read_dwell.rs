@@ -57,7 +57,7 @@ fn a_hop_through_a_tab_leaves_it_unread_and_a_stay_reads_it() {
 }
 
 #[test]
-fn a_folded_composer_dismisses_each_reported_result_after_focus_dwell() {
+fn a_folded_composer_keeps_success_but_dismisses_failure_after_focus_dwell() {
 	let dir = tempfile::tempdir().expect("fixtures and shots");
 	let feed = |state| {
 		let path = dir.path().join(format!("{state}.txt"));
@@ -98,31 +98,30 @@ fn a_folded_composer_dismisses_each_reported_result_after_focus_dwell() {
 	}
 	folded(&mut session, "finished");
 
-	// Time in a different pane does not dismiss the result. Neither does a hop
-	// back.
-	for line in ["wait 1200", "focus up", "focus down"] {
+	// Seeing the pane does not dismiss a reported success.
+	for line in ["focus up", "wait 600", "focus down"] {
 		run(&mut session, line);
 	}
 	folded(&mut session, "finished");
 
-	for line in ["focus up", "wait 600", "focus down"] {
-		run(&mut session, line);
-	}
-	folded(&mut session, "idle");
-
-	// A new result in a pane we're already looking at is seen on arrival.
+	// A failure in a pane we're already looking at is seen on arrival.
 	for line in ["focus up", "wait 600", &error, "focus down"] {
 		run(&mut session, line);
 	}
 	folded(&mut session, "idle");
 
-	// Starting another turn rearms the indicator. A new failure before
-	// the dwell is over survives a hop just like the earlier success.
+	// Starting another turn replaces the result and rearms the indicator.
 	for line in ["focus up", &working, "focus down"] {
 		run(&mut session, line);
 	}
 	folded(&mut session, "working");
 	for line in ["focus up", &error, "focus down"] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "failed");
+
+	// Waiting elsewhere or briefly hopping through the pane does not dismiss it.
+	for line in ["wait 1200", "focus up", "focus down"] {
 		run(&mut session, line);
 	}
 	folded(&mut session, "failed");
