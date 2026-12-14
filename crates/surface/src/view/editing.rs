@@ -658,7 +658,11 @@ pub(super) fn composer_editor<'s>(
 		.and_then(|id| st.nodes.get_key_value(id))
 		.filter(|(_, m)| inside(m));
 	focused
-		.or_else(|| st.nodes.entries_of_kind(Kind::Editor).find(|(_, m)| inside(m)))
+		.or_else(|| {
+			st.nodes
+				.entries_of_kind(Kind::Editor)
+				.find(|(_, m)| inside(m))
+		})
 		.map(|(id, m)| (id.as_str(), m))
 }
 
@@ -760,8 +764,10 @@ fn lists_at_caret(ui: &stencil_ui::Document, st: &State, op: EditOp<'_>) -> bool
 		EditCommand::MoveLeft { extend } | EditCommand::MoveRight { extend } => {
 			inline_picker(ui, st).is_some_and(|el| extend || ui.has_class(el, "lay-tiles"))
 		},
-		_ => Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
-			&& list_at_caret(ui, st),
+		_ => {
+			Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
+				&& list_at_caret(ui, st)
+		},
 	}
 }
 

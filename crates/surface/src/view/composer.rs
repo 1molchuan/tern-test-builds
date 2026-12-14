@@ -23,14 +23,19 @@ fn click(node: &Node) -> Option<&str> {
 }
 
 impl Composer {
-	/// Whether [`ancestors`] would offer a way back, without building any labels.
+	/// Whether [`ancestors`] would offer a way back, without building any
+	/// labels.
 	pub(super) fn has_ancestors(&self, doc: &Document) -> bool {
 		let Some(dock) = doc.get("dock") else {
 			return false;
 		};
-		*self.ids.borrow_mut().ancestors.update(doc.subtree_epoch(dock), |_| {
-			find(doc, dock, |n| part::composer(n) == Some("exit") && click(n).is_some()).is_some()
-		})
+		*self
+			.ids
+			.borrow_mut()
+			.ancestors
+			.update(doc.subtree_epoch(dock), |_| {
+				find(doc, dock, |n| part::composer(n) == Some("exit") && click(n).is_some()).is_some()
+			})
 	}
 }
 
@@ -86,7 +91,8 @@ pub(super) fn find<'d>(
 	root: &'d Node,
 	want: impl Fn(&Node) -> bool + Copy,
 ) -> Option<&'d Node> {
-	// TSP bounds the tree depth, so the call stack suffices even for a wide dock.
+	// TSP bounds the tree depth, so the call stack suffices even for a wide
+	// dock.
 	if want(root) {
 		return Some(root);
 	}

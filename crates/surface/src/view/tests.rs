@@ -35,7 +35,9 @@ impl Keyboard {
 	fn frame(&mut self, ops: Value) {
 		self.seq += 1;
 		let frame = json!({"sf":"s1", "s":self.seq, "ops":ops});
-		self.screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		self
+			.screen
+			.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
 		let env = Env {
 			surfaces:          self.screen.surfaces(),
 			dark:              false,
@@ -77,7 +79,9 @@ impl Keyboard {
 			draft_editor:      false,
 			web:               None,
 		};
-		self.view.sync(&mut self.ui, env.surfaces.live().unwrap(), &env);
+		self
+			.view
+			.sync(&mut self.ui, env.surfaces.live().unwrap(), &env);
 		assert!(self.view.crash_why().is_none(), "{:?}", self.view.crash_why());
 	}
 }
@@ -102,7 +106,16 @@ fn keyboard_lists_follow_kind_replacement_removal_and_remount() {
 		["add", "menu", "layer", null, {"id":"menu", "k":"overlay", "p":{"anchor":{"caret":"ed"}}}]
 	]));
 	assert!(list(&pane));
-	assert!(pane.view.st.borrow().nodes.of_kind(Kind::Picker).next().is_none());
+	assert!(
+		pane
+			.view
+			.st
+			.borrow()
+			.nodes
+			.of_kind(Kind::Picker)
+			.next()
+			.is_none()
+	);
 	pane.frame(json!([["del", "menu"]]));
 	assert!(!list(&pane));
 
@@ -110,7 +123,8 @@ fn keyboard_lists_follow_kind_replacement_removal_and_remount() {
 		["add", "menu", "layer", null, {"id":"menu", "k":"picker", "p":{"modal":false}}],
 		["add", "hint", "layer", null, {"id":"hint", "k":"overlay", "p":{"anchor":{"caret":"ed"}}}]
 	]));
-	// A replacement can also arrive under an occupied id without a separate unmount.
+	// A replacement can also arrive under an occupied id without a separate
+	// unmount.
 	{
 		let mut st = pane.view.st.borrow_mut();
 		let hint = st.nodes.remove("hint").unwrap();
@@ -139,7 +153,14 @@ fn leaving_an_agent_tracks_actionable_exits_and_layer_changes() {
 	]));
 	assert!(!leaves(&pane), "a crumb without a clickable exit is not a way back");
 	pane.frame(json!([["set", "exit", {"actions":{"click":"root"}}]]));
-	assert!(pane.view.st.borrow().composer.has_ancestors(pane.surface().doc()));
+	assert!(
+		pane
+			.view
+			.st
+			.borrow()
+			.composer
+			.has_ancestors(pane.surface().doc())
+	);
 	assert!(leaves(&pane));
 	pane.frame(json!([["add", "layer", "s1", null, {"id":"layer", "k":"col", "c":[
 		{"id":"notice", "k":"toast", "p":{"text":"Saved"}}
