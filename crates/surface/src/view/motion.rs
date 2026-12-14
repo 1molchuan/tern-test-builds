@@ -1,6 +1,7 @@
 //! The dock's own motion: exits kept as [`Ghost`]s, arrivals revealed and
 //! the glide of `main` they cause ([`Flip`]), and swapped text.
 
+use stencil_kit::motion::inset;
 use stencil_ui::css::{ClipBox, ClipPath, ClipShape, InsetRect, Length, Transform, Value};
 
 use super::*;
@@ -223,10 +224,22 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 			frames([
 				Frame::new()
 					.set(Property::Transform, Transform::translate_y((h * 0.25).min(4.0)))
-					.set(Property::ClipPath, "inset(100% 0px 0px 0px)"),
+					.set(
+					Property::ClipPath,
+					Value::ClipPath(Box::new(ClipPath {
+						reference: ClipBox::Border,
+						shape:     Some(ClipShape::Inset(InsetRect {
+							top:    Length::Percent(100.0),
+							right:  Length::ZERO,
+							bottom: Length::ZERO,
+							left:   Length::ZERO,
+							radii:  InsetRect::SQUARE,
+						})),
+					})),
+				),
 				Frame::new()
 					.set(Property::Transform, Transform::translate_y(0.0_f32))
-					.set(Property::ClipPath, "inset(0% 0px 0px 0px)"),
+					.set(Property::ClipPath, inset(0.0, 0.0, 0.0, 0.0, 0.0)),
 			]),
 			timing(glide * SPRING_TAIL, easing, Fill::None),
 		);
@@ -275,7 +288,7 @@ pub fn swap_text(ui: &mut stencil_ui::Document, el: NodeId) -> bool {
 			el,
 			frames([
 				Frame::new().set(Property::MinWidth, width),
-				Frame::new().set(Property::MinWidth, "0px"),
+				Frame::new().set(Property::MinWidth, 0.0_f32),
 			]),
 			timing(SWAP_GLIDE_MS * SPRING_TAIL, easing, Fill::None),
 		);

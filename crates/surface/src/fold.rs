@@ -1149,11 +1149,11 @@ impl SpotFigure {
 				self.icon,
 				frames([
 					Frame::new()
-						.set(Property::Opacity, "0.35")
+						.set(Property::Opacity, 0.35_f32)
 						.set(Property::Transform, from),
 					Frame::new()
-						.set(Property::Opacity, "1")
-						.set(Property::Transform, "none"),
+						.set(Property::Opacity, 1.0_f32)
+						.set(Property::Transform, Transform::default()),
 				]),
 				timing(220.0, OUT, Fill::None),
 			);
@@ -2779,14 +2779,14 @@ fn grow(ui: &mut UiDocument, el: NodeId, ms: f64, zoom: f32) {
 		el,
 		frames([
 			Frame::new()
-				.set(Property::Height, "0px")
-				.set(Property::MinHeight, "0px")
+				.set(Property::Height, 0.0_f32)
+				.set(Property::MinHeight, 0.0_f32)
 				.set(Property::MarginBottom, bottom)
 				.set(Property::ClipPath, cut())
-				.set(Property::Opacity, "0"),
+				.set(Property::Opacity, 0.0_f32),
 			Frame::new()
 				.set(Property::Height, height)
-				.set(Property::MinHeight, "0px")
+				.set(Property::MinHeight, 0.0_f32)
 				.set(Property::ClipPath, cut()),
 		]),
 		timing(ms, OUT, Fill::None),

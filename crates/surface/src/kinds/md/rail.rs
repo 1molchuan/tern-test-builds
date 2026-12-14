@@ -576,11 +576,11 @@ pub(super) fn ease(ui: &mut Document, st: &mut State) -> bool {
 			frames([
 				Frame::new()
 					.set(Property::Height, from)
-					.set(Property::MinHeight, "0px")
+					.set(Property::MinHeight, 0.0_f32)
 					.set(Property::ClipPath, fold::cut()),
 				Frame::new()
 					.set(Property::Height, to)
-					.set(Property::MinHeight, "0px")
+					.set(Property::MinHeight, 0.0_f32)
 					.set(Property::ClipPath, fold::cut()),
 			]),
 			timing(ms, OUT, Fill::None),

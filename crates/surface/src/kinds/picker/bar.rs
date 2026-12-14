@@ -49,7 +49,7 @@
 use std::fmt::Write as _;
 
 use stencil_i18n::tr;
-use stencil_kit::motion::{Frame, Spring, clip_frame, timing};
+use stencil_kit::motion::{Frame, Spring, UserValue, clip_frame, timing};
 use stencil_ui::{
 	VarValue,
 	anim::{AnimId, Fill, KeyframeSpec},
@@ -733,7 +733,7 @@ impl Bar {
 				.min(1.0);
 			let k = GOO * to.d * (1.0 - (1.0 - astir).powi(2));
 			whole.push(union(to.d, k, body.pill.x, body.blobs.iter()));
-			let mut frame = Frame::new().set(shape, union(to.d, k, body.pill.x, self.ringed(body)));
+			let mut frame = Frame::new().set(shape, UserValue(&union(to.d, k, body.pill.x, self.ringed(body))));
 			if self.active.is_some() {
 				// The new hue spreads from where the pill ended: left over
 				// the pill's old one, right over the incoming bubble.
@@ -746,17 +746,20 @@ impl Bar {
 				#[expect(clippy::cast_possible_truncation, reason = "px on a bar")]
 				let shown = Rect::new(new as f32, 0.0, (end - new).max(0.0) as f32, to.d as f32);
 				hot.push(clip_frame(face, shown, round).into());
-				frame = frame.set(P::BackgroundColor, "transparent").set(
-					P::BackgroundImage,
-					format!(
-						"linear-gradient(90deg, var(--pk-was, transparent) {}, var(--pk-ring) {}, \
-						 var(--pk-ring) {}, transparent {})",
-						Length::from(old),
-						Length::from(new),
-						Length::from(end),
-						Length::from(end + FEATHER),
-					),
+				let gradient = format!(
+					"linear-gradient(90deg, var(--pk-was, transparent) {}, var(--pk-ring) {}, \
+					 var(--pk-ring) {}, transparent {})",
+					Length::from(old),
+					Length::from(new),
+					Length::from(end),
+					Length::from(end + FEATHER),
 				);
+				frame = frame
+					.set(
+						P::BackgroundColor,
+						stencil_ui::css::Value::Color(stencil_ui::color::Rgba::TRANSPARENT),
+					)
+					.set(P::BackgroundImage, UserValue(&gradient));
 			}
 			ring.push(frame.into());
 			for ((frames, b), &(x, _)) in buttons.iter_mut().zip(&body.blobs).zip(&to.blobs) {
@@ -780,7 +783,7 @@ impl Bar {
 		let run = || timing(ms, TimingFunction::Linear, Fill::None);
 		let whole: Vec<KeyframeSpec> = whole
 			.iter()
-			.map(|css| Frame::new().set(shape, css.as_str()).into())
+			.map(|css| Frame::new().set(shape, UserValue(css)).into())
 			.collect();
 		let mut anims: Vec<AnimId> = self
 			.whole

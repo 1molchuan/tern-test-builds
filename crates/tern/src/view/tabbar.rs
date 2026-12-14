@@ -76,7 +76,9 @@ use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	Kbds,
-	motion::{FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, frames, spring_frames, timing},
+	motion::{
+		FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, UserValue, frames, spring_frames, timing,
+	},
 };
 use stencil_math::{DRect, DVec4, Vec2};
 use stencil_tern_icons::Icon;
@@ -811,8 +813,8 @@ const FLASH_MS: f64 = 600.0;
 /// on it was seen and kept the current session.
 fn flash(app: &mut Tern, node: NodeId) {
 	let keys = frames([
-		Frame::new().set(Property::BackgroundColor, "rgb(from var(--accent) r g b/24%)"),
-		Frame::new().set(Property::BackgroundColor, "rgb(from var(--accent) r g b/0%)"),
+		Frame::new().set(Property::BackgroundColor, UserValue("rgb(from var(--accent) r g b/24%)")),
+		Frame::new().set(Property::BackgroundColor, UserValue("rgb(from var(--accent) r g b/0%)")),
 	]);
 	app.ui
 		.animate(node, keys, timing(FLASH_MS, OUT, Fill::None));
@@ -1426,11 +1428,11 @@ fn carry(ui: &mut Document, motion: &mut Motion, node: NodeId, (from, to): (Rect
 	}
 	let out = frames([
 		Frame::new()
-			.set(Property::Opacity, "1")
-			.set(Property::Filter, "blur(0)"),
+			.set(Property::Opacity, 1.0_f32)
+			.set(Property::Filter, FilterFn::Blur(Length::ZERO)),
 		Frame::new()
-			.set(Property::Opacity, "0")
-			.set(Property::Filter, "blur(3px)"),
+			.set(Property::Opacity, 0.0_f32)
+			.set(Property::Filter, FilterFn::Blur(Length::Px(3.0))),
 	]);
 	let t = timing(CARRY_MS, TimingFunction::EASE_IN_OUT, Fill::Forwards);
 	motion.anims.push(ui.animate(node, out, t));
@@ -1558,11 +1560,11 @@ fn animate_tabs(
 			let keys = frames([
 				Frame::new()
 					.set(Property::Transform, Transform::translate(ARRIVE_DX, 0.0))
-					.set(Property::Opacity, "0"),
-				Frame::new().at(0.6).set(Property::Opacity, "1"),
+					.set(Property::Opacity, 0.0_f32),
+				Frame::new().at(0.6).set(Property::Opacity, 1.0_f32),
 				Frame::new()
 					.set(Property::Transform, Transform::translate(0.0, 0.0))
-					.set(Property::Opacity, "1"),
+					.set(Property::Opacity, 1.0_f32),
 			]);
 			(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))
 		};
@@ -1805,8 +1807,8 @@ fn rest_shape(reach: Sides, w: f64, h: f64, radius: f64) -> Frame {
 		"round-rect({:.2}px {:.2}px {:.2}px {:.2}px / {:.2}px)",
 		reach.left, reach.top, w, h, radius
 	);
-	Frame::new()
-		.set(stencil_effects::shape::property(), format!("shape-union({:.2}px, {body})", 0.0))
+	let shape = format!("shape-union({:.2}px, {body})", 0.0);
+	Frame::new().set(stencil_effects::shape::property(), UserValue(&shape))
 }
 
 /// Plans the riding fill's liquid body (`pill` on `glide`, [`Ride`]) for a
@@ -1894,7 +1896,7 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 			}
 			shape.push(')');
 			Frame::new()
-				.set(stencil_effects::shape::property(), shape)
+				.set(stencil_effects::shape::property(), UserValue(&shape))
 				.into()
 		})
 		.collect();
@@ -2101,13 +2103,11 @@ fn covered(fill: DRect, label: DRect) -> f64 {
 /// toward the open tab's as much as it is covered.
 fn ink_keys(covers: &[f64]) -> Vec<KeyframeSpec> {
 	frames(covers.iter().map(|c| {
-		Frame::new().set(
-			Property::Color,
-			format!(
-				"color-mix(in oklab, var(--tt-ink, var(--t2)), var(--tt-ink-on, var(--t1)) {:.1}%)",
-				c * 100.0
-			),
-		)
+		let ink = format!(
+			"color-mix(in oklab, var(--tt-ink, var(--t2)), var(--tt-ink-on, var(--t1)) {:.1}%)",
+			c * 100.0
+		);
+		Frame::new().set(Property::Color, UserValue(&ink))
 	}))
 }
 

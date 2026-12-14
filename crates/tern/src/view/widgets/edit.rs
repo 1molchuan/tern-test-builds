@@ -189,10 +189,10 @@ pub fn edit(app: &mut Tern) {
 	let rise = frames([
 		Frame::new()
 			.set(Property::Transform, Transform::translate(0.0, offset))
-			.set(Property::Opacity, "0"),
+			.set(Property::Opacity, 0.0_f32),
 		Frame::new()
 			.set(Property::Transform, Transform::translate(0.0, 0.0))
-			.set(Property::Opacity, "1"),
+			.set(Property::Opacity, 1.0_f32),
 	]);
 	doc.animate(gallery, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
 	doc.animate(scrim, fade(0.0, 1.0), timing(RISE_MS, motion::OUT, Fill::Backwards));
@@ -232,10 +232,10 @@ pub fn done(app: &mut Tern) {
 		ui.set_attr(node, "inert", true);
 		let keys = if node == ed.gallery {
 			frames([
-				Frame::new().set(Property::Opacity, "1"),
+				Frame::new().set(Property::Opacity, 1.0_f32),
 				Frame::new()
 					.set(Property::Transform, Transform::translate(0.0, offset))
-					.set(Property::Opacity, "0"),
+					.set(Property::Opacity, 0.0_f32),
 			])
 		} else {
 			fade(1.0, 0.0)
@@ -927,9 +927,9 @@ fn land(doc: &mut Document, root: NodeId, from: Rect) {
 fn vanish(doc: &mut Document, ghost: NodeId, scale: f32) {
 	doc.set_attr(ghost, "inert", true);
 	let keys = frames([
-		Frame::new().set(Property::Opacity, "1"),
+		Frame::new().set(Property::Opacity, 1.0_f32),
 		Frame::new()
-			.set(Property::Opacity, "0")
+			.set(Property::Opacity, 0.0_f32)
 			.set(Property::Scale, Transform::scale(scale)),
 	]);
 	let anim = doc.animate(ghost, keys, timing(SINK_MS, TimingFunction::EASE, Fill::Forwards));

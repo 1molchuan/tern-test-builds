@@ -219,8 +219,8 @@ fn fold_row(cx: &mut Cx<'_>, row: NodeId, height: f32) {
 		let anim = cx.ui.animate(
 			row,
 			frames([
-				Frame::new().set(Property::MaxHeight, format!("{from}px")),
-				Frame::new().set(Property::MaxHeight, format!("{to}px")),
+				Frame::new().set(Property::MaxHeight, from),
+				Frame::new().set(Property::MaxHeight, to),
 			]),
 			timing(FOLD_MS, TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0), Fill::None),
 		);

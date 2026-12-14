@@ -221,12 +221,12 @@ fn grow(doc: &mut Document, root: NodeId, from: gfx::Rect) {
 				Transform::translate(dx, dy),
 				Transform::scale3d(sx as f32, sy as f32, 1.0),
 			])
-			.set(P::Opacity, "0.6")
+			.set(P::Opacity, 0.6_f32)
 			.ease(OUT),
 		Frame::new()
 			.at(1.0)
 			.set(P::Transform, [Transform::translate(0.0, 0.0), Transform::scale(1.0)])
-			.set(P::Opacity, "1"),
+			.set(P::Opacity, 1.0_f32),
 	]);
 	doc.animate(root, keys, timing(GROW_MS, TimingFunction::Linear, Fill::Backwards));
 }

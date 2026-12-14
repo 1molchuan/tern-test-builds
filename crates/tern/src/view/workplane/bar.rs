@@ -312,9 +312,9 @@ fn condense(app: &mut Tern, id: u64, node: NodeId, input: NodeId, pane: u64) {
 	ui.animate(
 		node,
 		frames([
-			Frame::new().set(Property::Opacity, "1"),
-			Frame::new().at(0.5).set(Property::Opacity, "1"),
-			Frame::new().set(Property::Opacity, "0"),
+			Frame::new().set(Property::Opacity, 1.0_f32),
+			Frame::new().at(0.5).set(Property::Opacity, 1.0_f32),
+			Frame::new().set(Property::Opacity, 0.0_f32),
 		]),
 		timing(820.0, TimingFunction::CubicBezier(0.4, 0.0, 0.8, 0.6), Fill::Forwards),
 	);

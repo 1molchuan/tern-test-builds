@@ -527,7 +527,7 @@ fn arrive(ui: &mut Document, node: NodeId, spring: SpringParams) -> AnimId {
 
 /// Fades a newcomer in, to whatever opacity it rests at.
 fn fade(ui: &mut Document, node: NodeId) {
-	let keys = frames([Frame::new().at(0.0).set(P::Opacity, "0"), Frame::new().at(1.0)]);
+	let keys = frames([Frame::new().at(0.0).set(P::Opacity, 0.0_f32), Frame::new().at(1.0)]);
 	ui.animate(node, keys, timing(FADE_MS, OUT, Fill::Backwards));
 }
 
@@ -552,10 +552,10 @@ pub(super) fn head(app: &mut Tern, shelf: Shelf, head: NodeId, open: bool, fresh
 	if open && moving {
 		let keys = frames([
 			Frame::new()
-				.set(P::Opacity, "0")
+				.set(P::Opacity, 0.0_f32)
 				.set(P::Transform, Transform::translate_y(-6.0)),
 			Frame::new()
-				.set(P::Opacity, "1")
+				.set(P::Opacity, 1.0_f32)
 				.set(P::Transform, Transform::translate_y(0.0)),
 		]);
 		let timing = Timing {

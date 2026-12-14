@@ -270,17 +270,13 @@ fn drop_rect(r: Rect, radius: f32) -> DropRect {
 /// Droplet samples as `left/top/width/height/border-radius` keyframes, to a
 /// tenth of a px; the last lands exactly.
 fn droplet_frames(samples: &[DropRect]) -> Vec<Frame> {
-	let n = samples.len();
+	let last = samples.len().saturating_sub(1);
 	samples
 		.iter()
 		.enumerate()
 		.map(|(i, d)| {
 			let px = |v: f64| {
-				if i + 1 == n {
-					format!("{v}px")
-				} else {
-					format!("{v:.1}px")
-				}
+				Length::from(if i == last { v } else { (v * 10.0).round() / 10.0 })
 			};
 			Frame::new()
 				.set(Property::Left, px(d.rect.x))
@@ -446,11 +442,11 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 		frames([
 			Frame::new()
 				.set(Property::Transform, Transform::translate_y(Length::Percent(-60.0)))
-				.set(Property::Opacity, "0"),
-			Frame::new().at(0.25).set(Property::Opacity, ".9"),
+				.set(Property::Opacity, 0.0_f32),
+			Frame::new().at(0.25).set(Property::Opacity, 0.9_f32),
 			Frame::new()
 				.set(Property::Transform, Transform::translate_y(Length::Percent(160.0)))
-				.set(Property::Opacity, "0"),
+				.set(Property::Opacity, 0.0_f32),
 		]),
 		Timing {
 			duration: dur * 0.9,
@@ -466,13 +462,13 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 				node,
 				frames([
 					Frame::new()
-						.set(Property::Opacity, "0")
+						.set(Property::Opacity, 0.0_f32)
 						.set(Property::Transform, [Transform::translate_y(16.0), Transform::scale(0.985)])
-						.set(Property::Filter, "blur(6px)"),
+						.set(Property::Filter, FilterFn::Blur(Length::Px(6.0))),
 					Frame::new()
-						.set(Property::Opacity, "1")
-						.set(Property::Transform, "none")
-						.set(Property::Filter, "blur(0)"),
+						.set(Property::Opacity, 1.0_f32)
+						.set(Property::Transform, Transform::default())
+						.set(Property::Filter, FilterFn::Blur(Length::ZERO)),
 				]),
 				Timing {
 					duration: ENTER_MS,
@@ -667,10 +663,10 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 				node,
 				frames([
 					Frame::new()
-						.set(Property::Opacity, "1")
-						.set(Property::Transform, "none"),
+						.set(Property::Opacity, 1.0_f32)
+						.set(Property::Transform, Transform::default()),
 					Frame::new()
-						.set(Property::Opacity, "0")
+						.set(Property::Opacity, 0.0_f32)
 						.set(Property::Transform, [Transform::translate_y(8.0), Transform::scale(0.99)]),
 				]),
 				Timing {
@@ -693,9 +689,9 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 	anims.push(ui.animate(
 		shell,
 		frames([
-			Frame::new().set(Property::Opacity, "1"),
-			Frame::new().at(0.7).set(Property::Opacity, "1"),
-			Frame::new().set(Property::Opacity, "0"),
+			Frame::new().set(Property::Opacity, 1.0_f32),
+			Frame::new().at(0.7).set(Property::Opacity, 1.0_f32),
+			Frame::new().set(Property::Opacity, 0.0_f32),
 		]),
 		Timing { duration: dur + CLOSE_DELAY, fill: Fill::Forwards, ..Timing::default() },
 	));

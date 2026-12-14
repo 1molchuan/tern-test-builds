@@ -2843,7 +2843,7 @@ fn travel(
 		.fold(0.0, f64::max);
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "≤ 2 s of frames")]
 	let n = (end * SAMPLE_HZ).ceil().max(1.0) as usize;
-	let pct = |v: f64| format!("{:.4}%", v * 100.0);
+	let pct = |v: f64| Length::Percent(((v * 100.0 * 10_000.0).round() / 10_000.0) as f32);
 	let frame = |r: [f64; 4]| {
 		Frame::new()
 			.set(Property::Left, pct(r[0]))

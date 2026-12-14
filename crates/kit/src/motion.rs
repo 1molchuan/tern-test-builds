@@ -76,31 +76,47 @@ impl Frame {
 	/// Sets longhand `property` to `value`.
 	///
 	/// A typed value ([`Transform`], [`Value`], a number) is written as CSS
-	/// for the property; a string is kept as CSS text for what has no typed form
-	/// (`var()`, `calc()`, gradients) — see [`FrameValue`]. A float literal
-	/// needs a suffix (`1.0_f32`), as the typed forms take `f32` and `f64`.
+	/// for the property. CSS text has no typed form here on purpose: a frame
+	/// only carries it wrapped in [`UserValue`], which resolves against the
+	/// element's style when the animation starts (`var()`, `calc()`, gradients),
+	/// so an untyped string cannot slip into a keyframe by accident. A float
+	/// literal needs a suffix (`1.0_f32`), as the typed forms take `f32`/`f64`.
 	#[must_use]
 	pub fn set(mut self, property: Property, value: impl Into<FrameValue>) -> Self {
 		let text = match value.into() {
 			FrameValue::Value(value) => value.css(property).to_string(),
-			FrameValue::Text(text) => text,
+			FrameValue::User(text) => text,
 		};
 		self.0.props.push((property, text));
 		self
 	}
 }
 
-/// What [`Frame::set`] takes: a typed CSS value, or CSS text.
+/// What [`Frame::set`] takes: a typed CSS value, or explicit user CSS text.
 ///
-/// Text is resolved against the element's style when the animation starts, so
-/// `var()` and `light-dark()` work in a frame; everything else should be typed,
-/// so frames carry the engine's canonical text rather than hand-built strings.
+/// The typed forms make a keyframe carry the engine's canonical text; the
+/// only way to pass a raw string is [`UserValue`], for what has no typed form
+/// yet (`var()`, `calc()`, gradients). Text is resolved against the element's
+/// style when the animation starts, so `var()` and `light-dark()` work there.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FrameValue {
 	/// A typed value, written as CSS for the property it is set on.
 	Value(Value),
-	/// CSS text.
-	Text(String),
+	/// User CSS text.
+	User(String),
+}
+
+/// CSS text with no typed form, passed to [`Frame::set`] deliberately.
+///
+/// A frame cannot take a bare `&str`/`String`: wrap it here so every untyped
+/// keyframe value is a visible decision at the call site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UserValue<'a>(pub &'a str);
+
+impl<'a> From<UserValue<'a>> for FrameValue {
+	fn from(text: UserValue<'a>) -> Self {
+		Self::User(text.0.to_owned())
+	}
 }
 
 impl From<Value> for FrameValue {
@@ -121,6 +137,18 @@ impl<const N: usize> From<[Transform; N]> for FrameValue {
 	}
 }
 
+impl From<Length> for FrameValue {
+	fn from(length: Length) -> Self {
+		Self::Value(Value::Length(length))
+	}
+}
+
+impl From<FilterFn> for FrameValue {
+	fn from(f: FilterFn) -> Self {
+		Self::Value(Value::Filters(vec![f]))
+	}
+}
+
 impl From<f32> for FrameValue {
 	fn from(n: f32) -> Self {
 		Self::Value(Value::Number(n))
@@ -130,18 +158,6 @@ impl From<f32> for FrameValue {
 impl From<f64> for FrameValue {
 	fn from(n: f64) -> Self {
 		Self::Value(Value::Number(n as f32))
-	}
-}
-
-impl From<&str> for FrameValue {
-	fn from(text: &str) -> Self {
-		Self::Text(text.to_owned())
-	}
-}
-
-impl From<String> for FrameValue {
-	fn from(text: String) -> Self {
-		Self::Text(text)
 	}
 }
 

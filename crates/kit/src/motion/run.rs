@@ -342,7 +342,7 @@ mod tests {
 	}
 
 	fn frame(x: f64, _: f64, _: f64) -> Frame {
-		Frame::new().set(Property::Opacity, x.to_string())
+		Frame::new().set(Property::Opacity, x)
 	}
 
 	fn callbacks(events: &Rc<RefCell<Vec<&'static str>>>) -> SpringCallbacks {

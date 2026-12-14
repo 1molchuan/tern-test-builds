@@ -975,7 +975,7 @@ pub(super) fn end_fill(cx: &mut Cx<'_>) {
 	}
 	cx.ui.animate(
 		main,
-		frames([Frame::new().set(Property::Opacity, "0"), Frame::new().set(Property::Opacity, "1")]),
+		frames([Frame::new().set(Property::Opacity, 0.0_f32), Frame::new().set(Property::Opacity, 1.0_f32)]),
 		timing(FILL_FADE_MS, stencil_kit::motion::OUT, Fill::None),
 	);
 }

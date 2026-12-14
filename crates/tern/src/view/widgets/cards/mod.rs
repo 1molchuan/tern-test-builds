@@ -507,10 +507,10 @@ fn show(app: &mut Tern, key: NodeId, pinned: bool) {
 		let rise = frames([
 			Frame::new()
 				.set(Property::Transform, Transform::translate(0.0, if top { -4.0 } else { 4.0 }))
-				.set(Property::Opacity, "0"),
+				.set(Property::Opacity, 0.0_f32),
 			Frame::new()
 				.set(Property::Transform, Transform::translate(0.0, 0.0))
-				.set(Property::Opacity, "1"),
+				.set(Property::Opacity, 1.0_f32),
 		]);
 		doc.animate(handle.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
 	}

@@ -249,10 +249,10 @@ pub(super) fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 	rest(app, root, p);
 	let keys = frames([
 		Frame::new()
-			.set(Property::Opacity, "0")
+			.set(Property::Opacity, 0.0_f32)
 			.set(Property::Scale, Transform::scale(0.96)),
 		Frame::new()
-			.set(Property::Opacity, "1")
+			.set(Property::Opacity, 1.0_f32)
 			.set(Property::Scale, Transform::scale(1.0)),
 	]);
 	// Its first frame lays out the new card: the fade starts after it.
@@ -310,8 +310,8 @@ pub(super) fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		)
 	} else {
 		let keys = frames([
-			Frame::new().set(Property::Opacity, "1"),
-			Frame::new().set(Property::Opacity, "0"),
+			Frame::new().set(Property::Opacity, 1.0_f32),
+			Frame::new().set(Property::Opacity, 0.0_f32),
 		]);
 		(
 			app.ui

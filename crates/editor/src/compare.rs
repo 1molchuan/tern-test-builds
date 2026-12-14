@@ -51,7 +51,7 @@ const FOLD_NODES: usize = 40;
 /// (.5, 0).
 pub(crate) fn fold_motion(ui: &mut UiDocument, parent: NodeId, node: NodeId, delta: f32) {
 	let fade =
-		frames([Frame::new().set(Property::Opacity, "0"), Frame::new().set(Property::Opacity, "1")]);
+		frames([Frame::new().set(Property::Opacity, 0.0_f32), Frame::new().set(Property::Opacity, 1.0_f32)]);
 	ui.animate(node, fade, timing(250.0, OUT, Fill::Backwards));
 	if delta.abs() < 0.5 {
 		return;

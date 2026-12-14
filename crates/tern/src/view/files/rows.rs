@@ -174,8 +174,8 @@ impl Motion {
 		match self.came(row) {
 			Came::New(k) => {
 				let keys = motion::frames([
-					Frame::new().set(Property::Opacity, "0"),
-					Frame::new().set(Property::Opacity, "1"),
+					Frame::new().set(Property::Opacity, 0.0_f32),
+					Frame::new().set(Property::Opacity, 1.0_f32),
 				]);
 				let mut timing = motion::timing(Self::FADE_MS, motion::OUT, AnimFill::Backwards);
 				timing.delay = k.min(Self::STAGGERED) as f64 * Self::STAGGER_MS;
