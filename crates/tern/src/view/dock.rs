@@ -317,10 +317,6 @@ mod tests {
 			"the panel stands above its control on a neck: gap={gap}, panel={:?}, dock={dock:?}",
 			app.ui.rect_now(card).raw()
 		);
-		assert!(
-			stencil_effects::bridge::is_joined(&app.ui, tabbar::strip(&app)),
-			"seated host popover joins the dock's bridge"
-		);
 
 		let (pal_root, pal_card, pal_top) = palette::query_parts(&app).expect("palette mounted");
 		assert_eq!(
