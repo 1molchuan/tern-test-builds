@@ -161,6 +161,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			sec,
 			&stencil_i18n::tr!("prefs.keyboard.prefix"),
 			&stencil_i18n::tr!("prefs.keyboard.press_it_then_a_key_of_tmux"),
+			"",
 			&[prefix.as_slice()],
 			edit,
 		);
@@ -225,19 +226,18 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 				reset: row.changed.then_some(reset),
 				then: Some(spell),
 			};
-			let ctl =
-				keys::<TernPrefsModel, Rc<Row>>(doc, prefs, sec, &row.label, &row.hint, &chords, edit);
 			// The keymap name (what `settings.json` binds by) stays findable
 			// and on hover, out of the sentence.
-			if let Target::One(action) = &row.target
+			let name = match &row.target {
+				Target::One(action) => action.to_string(),
+				Target::Tabs => String::new(),
+			};
+			let ctl = keys::<TernPrefsModel, Rc<Row>>(
+				doc, prefs, sec, &row.label, &row.hint, &name, &chords, edit,
+			);
+			if !name.is_empty()
 				&& let Some(line) = doc.parent(ctl)
 			{
-				let name = action.to_string();
-				let q = doc
-					.attr(line, "data-q")
-					.and_then(|v| v.text())
-					.map_or_default(Cow::into_owned);
-				doc.set_attr(line, "data-q", format!("{q} {}", name.to_lowercase()));
 				doc.set_attr(
 					line,
 					"title",
@@ -384,7 +384,7 @@ fn global_hotkeys(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel)
 			reset:  None,
 			then:   None,
 		};
-		keys::<TernPrefsModel, Hotkey>(doc, prefs, sec, label, hint, chords.as_slice(), edit);
+		keys::<TernPrefsModel, Hotkey>(doc, prefs, sec, label, hint, "", chords.as_slice(), edit);
 	}
 }
 

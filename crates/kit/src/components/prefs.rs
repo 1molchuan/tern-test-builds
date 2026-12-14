@@ -2931,35 +2931,58 @@ pub fn section(doc: &mut Document, prefs: Prefs, title: &str) -> NodeId {
 /// the rest a footnote under its group, and a tap anywhere on a row
 /// holding a switch flips it.
 pub fn row(doc: &mut Document, prefs: Prefs, sec: NodeId, label: &str, hint: &str) -> NodeId {
-	let q = format!("{label} {hint}").to_lowercase();
+	searched_row(doc, prefs, sec, label, hint, format!("{label} {hint}").to_lowercase(), &[])
+}
+
+/// A [`row`] whose search text is `q` (lowercase) and which carries
+/// `classes` besides `pf-row`; returns the control slot. Built once and
+/// never re-patched, so each element is made directly, its classes and
+/// attributes set before it joins the row.
+fn searched_row(
+	doc: &mut Document,
+	prefs: Prefs,
+	sec: NodeId,
+	label: &str,
+	hint: &str,
+	q: String,
+	classes: &[&str],
+) -> NodeId {
 	let stacked = prefs.stacked(doc);
 	// One line of help under the title (its first sentence, the full hint
 	// the row's tooltip); the rest goes to the section's footnote.
 	let (sub, rest) = split_hint(hint);
+	if !rest.is_empty() {
+		footnote(doc, sec, label, &q, rest);
+	}
 	let row_root = doc.create(Tag::Div);
+	doc.add_class(row_root, "pf-row");
+	for &class in classes {
+		doc.add_class(row_root, class);
+	}
+	doc.set_attr(row_root, "data-q", q);
+	doc.set_attr(row_root, "tabindex", "-1");
+	if !rest.is_empty() {
+		doc.set_attr(row_root, "title", hint.trim().to_owned());
+	}
 	doc.append(sec, row_root);
-	let mut lbl = NodeId::default();
-	let mut t = NodeId::default();
-	let mut ctl = NodeId::default();
-	ui!(patch doc, row_root =>
-		<div class="pf-row" data-q={q.clone()} tabindex="-1">
-			<div ref={&mut lbl} class="pf-lbl">
-				<div ref={&mut t} class="t"/>
-			</div>
-			<div ref={&mut ctl} class="pf-ctl"/>
-		</div>
-	);
-	doc.set_text(t, label);
+	let lbl = doc.create(Tag::Div);
+	doc.add_class(lbl, "pf-lbl");
+	doc.append(row_root, lbl);
+	let t = doc.create(Tag::Div);
+	doc.add_class(t, "t");
+	if !label.is_empty() {
+		doc.append_text(t, label);
+	}
+	doc.append(lbl, t);
 	if !sub.is_empty() {
 		let h = doc.create(Tag::Div);
 		doc.add_class(h, "h");
+		doc.append_text(h, sub);
 		doc.append(lbl, h);
-		doc.set_text(h, sub);
 	}
-	if !rest.is_empty() {
-		doc.set_attr(row_root, "title", hint.trim().to_owned());
-		footnote(doc, sec, label, &q, rest);
-	}
+	let ctl = doc.create(Tag::Div);
+	doc.add_class(ctl, "pf-ctl");
+	doc.append(row_root, ctl);
 	if stacked {
 		let root = prefs.root;
 		doc.on_event(row_root, EventKind::Click, move |doc, ev| tap_row(doc, root, ev));
@@ -4779,50 +4802,56 @@ pub struct KeyEdit<M, K> {
 /// [`Kbds::THEN`] between them), the first one
 /// strongest, each with a × that removes it, then a + that records a new
 /// one ([`KeyEdit`]). Search matches the keys too, as keycaps (`⌘T`) or
-/// spelled out (`cmd+t`, `ctrl+b>%`).
+/// spelled out (`cmd+t`, `ctrl+b>%`), and `words` (more search words, such
+/// as the name a settings file binds the row by; may be empty).
 pub fn keys<M: PrefsModel, K: Clone + 'static>(
 	doc: &mut Document,
 	prefs: Prefs,
 	sec: NodeId,
 	label: &str,
 	hint: &str,
+	words: &str,
 	chords: &[&[&str]],
 	edit: KeyEdit<M, K>,
 ) -> NodeId {
 	let KeyEdit { key, remove, add, reset, then } = edit;
-	let recorder = stencil_i18n::tr!("prefs.add_shortcut_for", label = label);
-	let ctl = row(doc, prefs, sec, label, hint);
+	let classes: &[&str] = if reset.is_some() {
+		&["pf-key", "changed"]
+	} else {
+		&["pf-key"]
+	};
+	let q = key_search(label, hint, words, chords);
+	let ctl = searched_row(doc, prefs, sec, label, hint, q, classes);
 	let root = prefs.root;
-	if let Some(row) = doc.parent(ctl) {
-		let typed: Vec<String> = chords
-			.iter()
-			.map(|c| format!("{} {}", c.concat(), spelled(c)))
-			.collect();
-		let q = format!("{label} {hint} {}", typed.join(" ")).to_lowercase();
-		doc.set_attr(row, "data-q", q);
-		doc.add_class(row, "pf-key");
-		if let Some(reset) = reset {
-			doc.add_class(row, "changed");
-			let dot = doc.create(Tag::Span);
-			doc.add_class(dot, "pf-dot");
-			doc.set_attr(dot, "title", stencil_i18n::tr!("prefs.shortcuts_changed"));
-			let first = doc.children(row).first().copied();
-			doc.insert_before(row, dot, first);
-			let (key, back) = (key.clone(), recorder.clone());
-			let reset_btn = doc.create(Tag::Button);
-			doc.append(ctl, reset_btn);
-			ui!(patch doc, reset_btn =>
-				<button class="pf-reset" title={stencil_i18n::tr!("prefs.shortcuts_restore")}
-					aria-label={stencil_i18n::tr!("prefs.shortcuts_restore_for", label = label)}/>
-			);
-			IconHandle::mount(Icon::Undo, doc, reset_btn);
-			doc.on_event(reset_btn, EventKind::Click, move |doc, _| {
-				if let Some(cell) = model_cell::<M>(doc, root) {
-					reset(doc, &mut *cell.borrow_mut(), &key);
-				}
-				edited::<M>(doc, Prefs { root }, &back);
-			});
-		}
+	// The recorder: its aria-label is how an edit finds the row again after
+	// the rebuild ([`edited`]); handlers read it when they run.
+	let add_btn = doc.create(Tag::Button);
+	if let Some(reset) = reset
+		&& let Some(row) = doc.parent(ctl)
+	{
+		let dot = doc.create(Tag::Span);
+		doc.add_class(dot, "pf-dot");
+		doc.set_attr(dot, "title", stencil_i18n::tr!("prefs.shortcuts_changed"));
+		let first = doc.children(row).first().copied();
+		doc.insert_before(row, dot, first);
+		let reset_btn = doc.create(Tag::Button);
+		doc.add_class(reset_btn, "pf-reset");
+		doc.set_attr(reset_btn, "title", stencil_i18n::tr!("prefs.shortcuts_restore"));
+		doc.set_attr(
+			reset_btn,
+			"aria-label",
+			stencil_i18n::tr!("prefs.shortcuts_restore_for", label = label),
+		);
+		doc.append(ctl, reset_btn);
+		IconHandle::mount(Icon::Undo, doc, reset_btn);
+		let key = key.clone();
+		doc.on_event(reset_btn, EventKind::Click, move |doc, _| {
+			let back = recorder_label(doc, add_btn);
+			if let Some(cell) = model_cell::<M>(doc, root) {
+				reset(doc, &mut *cell.borrow_mut(), &key);
+			}
+			edited::<M>(doc, Prefs { root }, &back);
+		});
 	}
 	for (i, &chord) in chords.iter().enumerate() {
 		let span = doc.create(Tag::Span);
@@ -4832,38 +4861,46 @@ pub fn keys<M: PrefsModel, K: Clone + 'static>(
 		let Some(remove) = remove else {
 			continue;
 		};
-		let name: String = chord
-			.split(|&k| k == Kbds::THEN)
-			.map(<[&str]>::concat)
-			.collect::<Vec<_>>()
-			.join(" ");
-		let (key, back) = (key.clone(), recorder.clone());
+		// The chord as written, a sequence's chords spaced (`⌃B %`).
+		let mut name = String::new();
+		for (j, part) in chord.split(|&k| k == Kbds::THEN).enumerate() {
+			if j > 0 {
+				name.push(' ');
+			}
+			part.iter().for_each(|k| name.push_str(k));
+		}
 		let x_btn = doc.create(Tag::Button);
-		doc.append(span, x_btn);
-		ui!(patch doc, x_btn =>
-			<button class="pf-chord-x" title={stencil_i18n::tr!("prefs.remove_shortcut", name = name.as_str())}
-				aria-label={stencil_i18n::tr!("prefs.remove_shortcut_from", name = name.as_str(), label = label)}/>
+		doc.add_class(x_btn, "pf-chord-x");
+		doc.set_attr(
+			x_btn,
+			"title",
+			stencil_i18n::tr!("prefs.remove_shortcut", name = name.as_str()),
 		);
+		doc.set_attr(
+			x_btn,
+			"aria-label",
+			stencil_i18n::tr!("prefs.remove_shortcut_from", name = name.as_str(), label = label),
+		);
+		doc.append(span, x_btn);
 		IconHandle::mount(Icon::X, doc, x_btn);
+		let key = key.clone();
 		doc.on_event(x_btn, EventKind::Click, move |doc, _| {
+			let back = recorder_label(doc, add_btn);
 			if let Some(cell) = model_cell::<M>(doc, root) {
 				remove(doc, &mut *cell.borrow_mut(), &key, i);
 			}
 			edited::<M>(doc, Prefs { root }, &back);
 		});
 	}
-	let up = key.clone();
-	let add_btn = doc.create(Tag::Button);
+	doc.add_class(add_btn, "pf-add");
+	doc.set_attr(add_btn, "title", stencil_i18n::tr!("prefs.add_shortcut"));
+	doc.set_attr(add_btn, "aria-label", stencil_i18n::tr!("prefs.add_shortcut_for", label = label));
 	doc.append(ctl, add_btn);
-	let mut rec = NodeId::default();
-	ui!(patch doc, add_btn =>
-		<button class="pf-add" title={stencil_i18n::tr!("prefs.add_shortcut")} aria-label={recorder}>
-			<span ref={&mut rec} class="pf-rec"/>
-		</button>
-	);
-	let ico = IconHandle::mount(Icon::Plus, doc, add_btn).root;
-	doc.insert_before(add_btn, ico, Some(rec));
-	doc.set_text(rec, &stencil_i18n::tr!("prefs.shortcut_prompt"));
+	IconHandle::mount(Icon::Plus, doc, add_btn);
+	let rec = doc.create(Tag::Span);
+	doc.add_class(rec, "pf-rec");
+	doc.append_text(rec, &stencil_i18n::tr!("prefs.shortcut_prompt"));
+	doc.append(add_btn, rec);
 	bind_activation(doc, add_btn, move |doc| {
 		// Space and ↵ recorded in a sequence also activate the button.
 		if !doc.has_class(add_btn, "rec") {
@@ -4871,6 +4908,7 @@ pub fn keys<M: PrefsModel, K: Clone + 'static>(
 		}
 	});
 	doc.on_event(add_btn, EventKind::Blur, move |doc, ev| record(doc, root, ev.current, false));
+	let up = key.clone();
 	doc.on_event(add_btn, EventKind::KeyDown, move |doc, ev| {
 		recorded::<M, K>(doc, root, ev, &key, add, then);
 	});
@@ -4878,6 +4916,33 @@ pub fn keys<M: PrefsModel, K: Clone + 'static>(
 		released::<M, K>(doc, root, ev, &up, add, then);
 	});
 	ctl
+}
+
+/// A [`keys`] row's search text, lowercase: its label and hint, each chord
+/// as keycaps and spelled out ([`spell_into`]), then `words`.
+fn key_search(label: &str, hint: &str, words: &str, chords: &[&[&str]]) -> String {
+	let mut q = format!("{label} {hint} ");
+	for (i, chord) in chords.iter().enumerate() {
+		if i > 0 {
+			q.push(' ');
+		}
+		chord.iter().for_each(|k| q.push_str(k));
+		q.push(' ');
+		spell_into(&mut q, chord);
+	}
+	if !words.is_empty() {
+		q.push(' ');
+		q.push_str(words);
+	}
+	q.to_lowercase()
+}
+
+/// The aria-label of a [`keys`] row's recorder `add_btn`, by which
+/// [`edited`] finds it again after the rebuild.
+fn recorder_label(doc: &Document, add_btn: NodeId) -> String {
+	doc.attr(add_btn, "aria-label")
+		.and_then(|v| v.text())
+		.map_or_default(Cow::into_owned)
 }
 
 /// Starts (focusing it) or stops shortcut recorder `node` listening; either
@@ -5044,11 +5109,8 @@ fn commit<M: PrefsModel, K>(
 	};
 	match res {
 		Ok(()) => {
-			let recorder = doc
-				.attr(node, "aria-label")
-				.and_then(|v| v.text())
-				.map(String::from);
-			edited::<M>(doc, Prefs { root }, &recorder.unwrap_or_default());
+			let recorder = recorder_label(doc, node);
+			edited::<M>(doc, Prefs { root }, &recorder);
 		},
 		Err(why) => {
 			doc.add_class(node, "bad");
@@ -5076,26 +5138,26 @@ fn edited<M: PrefsModel>(doc: &mut Document, prefs: Prefs, recorder: &str) {
 	}
 }
 
-/// Keycaps with their modifiers spelled out (`cmd+shift+t`), a sequence's
-/// chords `>`-joined (`ctrl+b>%`).
-fn spelled(keys: &[&str]) -> String {
-	let chords: Vec<String> = keys
-		.split(|&key| key == Kbds::THEN)
-		.map(|chord| {
-			let words: Vec<&str> = chord
-				.iter()
-				.map(|&key| match key {
-					"⌃" => "ctrl",
-					"⌥" => "opt",
-					"⇧" => "shift",
-					"⌘" => "cmd",
-					key => key,
-				})
-				.collect();
-			words.join("+")
-		})
-		.collect();
-	chords.join(">")
+/// Appends keycaps with their modifiers spelled out (`cmd+shift+t`), a
+/// sequence's chords `>`-joined (`ctrl+b>%`).
+fn spell_into(out: &mut String, keys: &[&str]) {
+	for (i, chord) in keys.split(|&key| key == Kbds::THEN).enumerate() {
+		if i > 0 {
+			out.push('>');
+		}
+		for (j, &key) in chord.iter().enumerate() {
+			if j > 0 {
+				out.push('+');
+			}
+			out.push_str(match key {
+				"⌃" => "ctrl",
+				"⌥" => "opt",
+				"⇧" => "shift",
+				"⌘" => "cmd",
+				key => key,
+			});
+		}
+	}
 }
 
 #[cfg(test)]
