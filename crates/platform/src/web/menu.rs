@@ -52,30 +52,7 @@ const ICON_SIZE: f64 = 16.0;
 /// The overlay's stylesheet: system font at 13 px, 8 px rounded translucent
 /// panels with a subtle shadow and backdrop blur, light and dark schemes, no
 /// animation under Reduce Motion. The layer resets the UA popover styles.
-const STYLE: &str = r#"
-.stencil-menu-layer{position:fixed;inset:0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:visible;outline:none;z-index:2147483647;color-scheme:light dark}
-.stencil-menu{position:fixed;left:0;top:0;box-sizing:border-box;min-width:160px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:5px;border-radius:8px;font:13px/16px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:rgba(0,0,0,.85);background:rgba(246,246,246,.8);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 10px 30px rgba(0,0,0,.2),0 2px 6px rgba(0,0,0,.08);outline:none;cursor:default;user-select:none;-webkit-user-select:none;animation:stencil-menu-in .12s ease-out}
-@keyframes stencil-menu-in{from{opacity:0}}
-.stencil-menu-row{display:flex;align-items:center;min-height:22px;padding:0 10px 0 4px;border-radius:4px;white-space:nowrap}
-.stencil-menu-row[data-active]{background:#0a64d9;color:#fff}
-@supports (color:AccentColor){.stencil-menu-row[data-active]{background:AccentColor;color:AccentColorText}}
-.stencil-menu-row[aria-disabled="true"]{opacity:.38}
-.stencil-menu-check{flex:none;width:16px;margin-right:2px;text-align:center}
-.stencil-menu-icon{flex:none;display:flex;align-items:center;justify-content:center;width:16px;height:16px;margin-right:6px}
-.stencil-menu-label{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding:3px 0}
-.stencil-menu-text{overflow:hidden;text-overflow:ellipsis}
-.stencil-menu-sublabel{overflow:hidden;text-overflow:ellipsis;font-size:11px;line-height:14px;opacity:.6}
-.stencil-menu-accel{flex:none;margin-left:24px;opacity:.5;letter-spacing:.04em}
-.stencil-menu-arrow{flex:none;width:5px;height:5px;margin:0 3px 0 24px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);opacity:.6}
-.stencil-menu-row[data-active] .stencil-menu-accel,.stencil-menu-row[data-active] .stencil-menu-sublabel,.stencil-menu-row[data-active] .stencil-menu-arrow{opacity:.85}
-.stencil-menu-separator{height:1px;margin:5px 10px;background:rgba(0,0,0,.1)}
-.stencil-menu-header{padding:5px 10px 2px 22px;font-size:11px;line-height:14px;font-weight:600;opacity:.5;white-space:nowrap}
-@media (prefers-color-scheme:dark){
-.stencil-menu{color:rgba(255,255,255,.88);background:rgba(38,38,40,.78);box-shadow:0 0 0 .5px rgba(0,0,0,.7),inset 0 0 0 .5px rgba(255,255,255,.14),0 10px 30px rgba(0,0,0,.45)}
-.stencil-menu-separator{background:rgba(255,255,255,.12)}
-}
-@media (prefers-reduced-motion:reduce){.stencil-menu{animation:none}}
-"#;
+const STYLE: &str = include_str!("../../styles/menu.css");
 
 #[wasm_bindgen]
 extern "C" {

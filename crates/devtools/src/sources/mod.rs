@@ -61,7 +61,7 @@ impl Group {
 	pub fn of(name: &str, user_agent: bool, kit: &[&str]) -> Self {
 		if user_agent {
 			Self::UserAgent
-		} else if name == "inspector.css" || name == crate::fps::SHEET {
+		} else if name == "inspector.css" || name == crate::fps::SHEET.name {
 			Self::Front
 		} else if kit.contains(&name) {
 			Self::Kit

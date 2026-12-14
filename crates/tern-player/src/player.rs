@@ -19,7 +19,7 @@ use std::{cell::RefCell, rc::Rc};
 use stencil_kit::Theme;
 use stencil_math::Size;
 use stencil_term::{Corrupt, Screen};
-use stencil_ui::{Document, EditCommand, InputEvent, Plugin, Preferences, Tag};
+use stencil_ui::{Document, EditCommand, InputEvent, Plugin, Preferences, Sheet, Tag, sheet};
 use stencil_window::{Doc, Event, Host, Wake};
 
 use crate::pane::{self, Pane};
@@ -28,25 +28,8 @@ use crate::pane::{self, Pane};
 /// pane sits centered in it at its natural size. The pointer selects text
 /// as in a Tern pane (the grid's cells, a surface's text); nothing reaches
 /// the recording.
-const SHEET: &str = "
-html { background: var(--tv-bg); }
-body { margin: 0; }
-.tp-stage {
-	position: absolute;
-	inset: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	overflow: clip;
-}
-.tp-pane {
-	display: flex;
-	flex: none;
-	position: relative;
-	width: var(--tp-w);
-	height: var(--tp-h);
-}
-";
+const SHEET: Sheet =
+	sheet!("tern-player.css", "../styles/player.css", tokens = "styles/sheets.tokens");
 
 /// How far (relative) the zoom may drift from the pane's current natural
 /// size before it fits again: the cell snaps to device pixels at each
@@ -193,8 +176,7 @@ impl Player {
 		stencil_termview::add_symbols(&mut ui.fonts);
 		stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
 		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
-		let errors = ui.add_sheet("tern-player.css", SHEET);
-		debug_assert!(errors.is_empty(), "tern-player.css: {errors:?}");
+		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let stage = ui.create(Tag::Div);
 		ui.add_class(stage, "tp-stage");
 		let body = ui.body();

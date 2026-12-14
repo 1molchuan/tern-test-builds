@@ -144,16 +144,18 @@ pub use self::{
 /// The stylesheets in cascade order, which hosts add once
 /// ([`stencil_kit::add_sheets`]) after kit's and termview's, before their own.
 ///
-/// The kinds in both themes come first, then the `omp.*` role sheets, then
-/// one sheet per [`Chat`] style, so a later sheet's rule beats an earlier
-/// one's of equal specificity. Each chat style is an `@scope` rooted at its
-/// region class and limited by the other two (`@scope (.sf-chat-reader) to
-/// (.sf-chat-spine, .sf-chat-console)`), so a region of one style inside
-/// another's takes none of the outer style's rules, and the nearest region's
-/// win. The role sheets' region-rooted rules (`.sf-main …`, `.sf-region.sf-dock
-/// …`) are `@scope (.sf-main)` / `@scope (.sf-region)` with `:scope` keeping
-/// their specificity: on one region element every scope has the same
-/// proximity, so source order still settles them against the chat styles.
+/// The kinds in both themes come first, then the `ask.*` and `omp.*` role
+/// sheets (first-party programs' looks, refining the kinds through
+/// `data-role`), then one sheet per [`Chat`] style, so a later sheet's rule
+/// beats an earlier one's of equal specificity. Each chat style is an
+/// `@scope` rooted at its region class and limited by the other two
+/// (`@scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console)`), so a
+/// region of one style inside another's takes none of the outer style's
+/// rules, and the nearest region's win. The role sheets' region-rooted rules
+/// (`.sf-main …`, `.sf-region.sf-dock …`) are `@scope (.sf-main)` /
+/// `@scope (.sf-region)` with `:scope` keeping their specificity: on one
+/// region element every scope has the same proximity, so source order still
+/// settles them against the chat styles.
 /// A scoped rule beats an unscoped one of equal specificity wherever it
 /// stands, so a region rule a later unscoped rule overrides at equal
 /// specificity stays unscoped. Their own tokens (`--rd-*`, `--sp-*`, `--cn-*`)
@@ -199,6 +201,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("surface-switch.css", "../styles/switch.css", tokens = "styles/sheets.tokens"),
 	sheet!("surface-trace.css", "../styles/trace.css", tokens = "styles/sheets.tokens"),
 	sheet!("surface-web.css", "../styles/web.css", tokens = "styles/sheets.tokens"),
+	sheet!("ask.css", "../styles/ask.css", tokens = "styles/sheets.tokens"),
 	sheet!("omp.css", "../styles/omp.css", tokens = "styles/sheets.tokens"),
 	sheet!("omp-pickers.css", "../styles/omp-pickers.css", tokens = "styles/sheets.tokens"),
 	sheet!("omp-prefs.css", "../styles/omp-prefs.css", tokens = "styles/sheets.tokens"),

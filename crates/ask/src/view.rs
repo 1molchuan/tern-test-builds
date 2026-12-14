@@ -25,6 +25,9 @@
 //! (Ask). The model's name is the mark's tooltip. All of it sits right
 //! under the transcript, not at the pane's foot: the exchange is the prompt
 //! line's output.
+//!
+//! The look ships with Tern, not here: its `ask.css` role sheet
+//! (`stencil_surface::SHEETS`) styles each node by its `role`.
 
 use std::borrow::Cow;
 
@@ -49,65 +52,6 @@ const MARK: &str = "✻";
 /// The `motionKey` of the card that pops up for the turn: the live one,
 /// then the open proposal it turns into.
 const CARD: &str = "card";
-
-/// The surface's sheet: the live card's reasoning in dim italics (text it
-/// writes dim); the cards in glass (a decided one without it), the live one
-/// lit from its mark by the mark's colors, drifting; the mark in the glyph
-/// column's width; the
-/// command and the field without their wells, the field in the interface
-/// face; a past command faded; what a proposal does under its command;
-/// the icon buttons inside the card's line, bare glyphs, Esc's red and
-/// Enter's green (`[data-variant]` outranks the quiet look's own color,
-/// whose scope sits closer); questions in bold; no gap above a said line's
-/// first paragraph or below its last.
-pub const CSS: &str =
-	"\
-[data-role='ask.thought'] { font-style: italic; color: var(--sf-c-muted); }
-[data-role='ask.text'] { color: var(--sf-c-muted); }
-.sf-row[data-role^='ask.card'] { align-self: flex-start; max-width: 100%; min-height: 32px; \
-                       padding: 4px 12px 4px 8px; gap: 8px; border-radius: 16px; transition: \
-                       background-color 0.3s, backdrop-filter 0.3s, box-shadow 0.3s; }
-.sf-row[data-role='ask.card'], .sf-row[data-role='ask.card.open'] { background: var(--pop-fill); \
-                       backdrop-filter: var(--pop-filter); box-shadow: var(--pop-shadow); }
-.sf-row[data-role='ask.card.open'] { padding-right: 5px; }
-.sf-row[data-role='ask.card'] { position: relative; overflow: hidden; }
-.sf-row[data-role='ask.card']::before { content: ''; position: absolute; inset: 0; z-index: -1; \
-                       pointer-events: none; background: radial-gradient(64px 40px at 14px 78%, \
-                       light-dark(rgb(192 132 252 / 40%), rgb(192 132 252 / 55%)), transparent \
-                       70%), radial-gradient(52px 34px at 30px 8%, light-dark(rgb(56 189 248 / \
-                       35%), rgb(56 189 248 / 50%)), transparent 70%), radial-gradient(60px 38px \
-                       at 0 45%, light-dark(rgb(244 114 182 / 30%), rgb(244 114 182 / 45%)), \
-                       transparent 70%); animation: ask-glow 2.6s ease-in-out infinite alternate; }
-@keyframes ask-glow { from { opacity: 0.6; transform: translateX(-5px); } to { opacity: 1; \
-                       transform: translateX(5px); } }
-[data-role^='ask.logo'], [data-role='ask.mark'] { flex: none; width: 16px; display: flex; \
-                       justify-content: center; }
-.sf-spinner[data-role^='ask.logo'] { height: 24px; color: var(--sf-c-accent); }
-.sf-spinner[data-role^='ask.logo'] .sf-spindle { width: 15px; height: 23px; }
-.sf-spinner[data-role='ask.logo.still'] { --sf-spindle: still; }
-.sf-text[data-role='ask.mark'] { color: var(--sf-c-accent); }
-.sf-code[data-role^='ask.command'] { background: none; box-shadow: none; border-radius: 0; }
-.sf-code[data-role^='ask.command'] > .sf-code-body { padding: 0; }
-.sf-code[data-role^='ask.command'] .sf-lt { padding: 0; }
-.sf-code[data-role='ask.command.past'] { opacity: 0.5; }
-[data-role='ask.why'] { padding-left: 32px; color: var(--sf-c-muted); }
-.sf-input[data-role^='ask.field'], .sf-input[data-role^='ask.field'].focused { --sf-lh: 18px; \
-                       height: 24px; padding: 0; background: none; box-shadow: none; font: 400 \
-                       13px/18px var(--sans); letter-spacing: -0.003em; }
-.sf-input[data-role='ask.field.change'] { margin-left: 32px; }
-.sf-button[data-role^='ask.act'] { margin: -2px 0; }
-.sf-button[data-variant][data-role='ask.act.drop'], \
-                       .sf-button[data-variant][data-role='ask.act.drop']:hover { color: \
-                       var(--bad-ink); }
-.sf-button[data-variant][data-role='ask.act.take'], \
-                       .sf-button[data-variant][data-role='ask.act.take']:hover { margin-left: \
-                       -4px; color: var(--ok-ink); }
-.sf-md[data-role='ask.asked'] { font-weight: 600; }
-.sf-md[data-role='ask.asked'] .md > :first-child, .sf-md[data-role='ask.reply'] .md > :first-child \
-                       { margin-top: 0; }
-.sf-md[data-role='ask.asked'] .md > :last-child, .sf-md[data-role='ask.reply'] .md > :last-child { \
-                       margin-bottom: 0; }
-";
 
 /// What the view's handlers report.
 #[derive(Clone, Debug, PartialEq, Eq)]

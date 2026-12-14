@@ -15,7 +15,7 @@ use stencil_kit::{
 	Grid, GridEvent, GridHandle, GridModel, SelectMode, Theme,
 	grid::{Cell, CellKind, CellStyle, EditStart, GridPolicy, GridSource, Header, Pos, Sort},
 };
-use stencil_ui::{Document, NodeId, color::Rgba, gfx, ui};
+use stencil_ui::{Document, NodeId, Sheet, color::Rgba, gfx, sheet, ui};
 
 /// Window size in CSS px.
 const SIZE: (u32, u32) = (1280, 720);
@@ -25,23 +25,7 @@ const ROWS: usize = 100_000;
 const COLS: usize = 50;
 
 /// The page around the grid and the app's filter inputs.
-const CSS: &str =
-	"
-.demo{position:absolute;left:24px;top:20px;right:24px;bottom:24px;display:flex;flex-direction:\
-	 column;gap:12px}
-.demo-head{display:flex;align-items:baseline;gap:10px;padding:0 4px}
-.demo-t{font-size:16px;font-weight:550;letter-spacing:-.014em}
-.demo-m{font:12px var(--mono);color:var(--t3)}
-.demo-card{position:relative;flex:1;min-height:0;display:flex;border-radius:12px;overflow:hidden;\
-	 box-shadow:0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.04),0 24px 60px -36px rgba(24,30,70,.3)}
-.demo-f{width:100%;height:24px;padding:0 \
-	 8px;border:0;border-radius:6px;background:var(--l1);font:12px var(--sans);color:var(--t1)}
-.demo-pop{min-width:180px;padding:4px;border-radius:10px;background:var(--pop-fill);\
-	 backdrop-filter:var(--pop-filter);box-shadow:var(--pop-shadow)}
-.demo-pop div{height:26px;display:flex;align-items:center;padding:0 \
-	 8px;border-radius:6px;font-size:12.5px;color:var(--t2)}
-.demo-pop .on{background:rgb(from var(--accent) r g b/12%);color:var(--t1)}
-";
+const SHEET: Sheet = sheet!("gallery-grid.css", "demo.css", tokens = "styles/sheets.tokens");
 
 /// First names cells cycle through.
 const NAMES: [&str; 12] = [
@@ -270,8 +254,7 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 			let mut renderer = gfx::Renderer::new(gpu);
 			let mut doc = Document::new();
 			stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
-			let errors = doc.add_sheet("gallery-grid.css", CSS);
-			assert!(errors.is_empty(), "{errors:?}");
+			stencil_kit::add_sheets(&mut doc, &[SHEET]);
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 			doc.set_viewport(SIZE.0 as f32, SIZE.1 as f32, crate::SCALE);
 			theme.apply(&mut doc);

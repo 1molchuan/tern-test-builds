@@ -243,7 +243,6 @@ fn exchange(
 	ask: &mut Ask,
 	mut omp: Option<&mut Omp>,
 ) -> Result<(), Error> {
-	session.stylesheet(sf, "ask", Some(view::CSS))?;
 	let mut field = Field::default();
 	// The field focused last; it moves with what the user answers.
 	let mut focused: Option<String> = None;

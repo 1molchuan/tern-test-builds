@@ -22,36 +22,17 @@
 //! `[data-devtools="fps"]`.
 
 use stencil_i18n::tr;
-use stencil_ui::{Document, NodeId, SheetOrigin, Tag};
+use stencil_ui::{Document, NodeId, Sheet, SheetOrigin, Tag, sheet};
 
 use crate::ATTR;
 
 /// How often the readout updates (ms).
 const SAMPLE_MS: f64 = 1000.0;
 
-/// The name of the meter's sheet in the inspected document.
-pub const SHEET: &str = "devtools-fps.css";
-
-/// The meter's neutral look, in the user origin (every property an app
-/// sets on `[data-devtools="fps"]` wins).
-const CSS: &str = r#"[data-devtools="fps"] {
-	position: fixed;
-	right: 12px;
-	bottom: 12px;
-	z-index: 2147483647;
-	height: 22px;
-	padding: 0 9px;
-	border-radius: 999px;
-	pointer-events: none;
-	display: flex;
-	align-items: center;
-	font: 600 11px var(--sans, system-ui);
-	color: #fff;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-	background: rgba(0, 0, 0, 0.75);
-}
-"#;
+/// The meter's neutral look, added to the inspected document in the user
+/// origin (every property an app sets on `[data-devtools="fps"]` wins).
+pub const SHEET: Sheet =
+	sheet!("devtools-fps.css", "../styles/fps.css", tokens = "styles/sheets.tokens");
 
 /// The meter in one document ([`Document::ext`]).
 #[derive(Debug, Default)]
@@ -84,7 +65,7 @@ pub fn toggle(doc: &mut Document) {
 	}
 	if !meter.styled {
 		meter.styled = true;
-		doc.replace_sheet_in(SHEET, CSS, SheetOrigin::User);
+		doc.replace_sheet_in(SHEET.name, SHEET.css, SheetOrigin::User);
 	}
 	let root = doc.create(Tag::Div);
 	doc.set_attr(root, ATTR, "fps");
