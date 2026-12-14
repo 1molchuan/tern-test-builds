@@ -2100,9 +2100,9 @@ mod tests {
 	}
 
 	/// The Markdown block's mode control segment tooltips on `settings`'
-	/// keyboard, whose keymap the toggle key comes from: Ctrl+E where ⌘ is
-	/// Ctrl (a Mac with `swap_ctrl_cmd`, Windows, Linux), ⌘E on Apple
-	/// keyboards.
+	/// keyboard, whose keymap the toggle key comes from: the PC keymap's
+	/// Ctrl+E where ⌘ is Ctrl (Windows, Linux, a Mac with `swap_ctrl_cmd`,
+	/// which draws that Ctrl key as ⌘E as macOS does), ⌘E on Apple keyboards.
 	#[test]
 	fn the_mode_control_tooltip_shows_the_keymap_key() {
 		let titles = |settings: crate::settings::Settings| {
@@ -2146,7 +2146,12 @@ mod tests {
 			..crate::settings::Settings::default()
 		};
 		assert!(pc.keyboard().is_pc());
-		assert_eq!(titles(pc), ["Rendered  Ctrl+E", "Source  Ctrl+E"]);
+		let shown = if cfg!(target_os = "macos") {
+			"⌘E"
+		} else {
+			"Ctrl+E"
+		};
+		assert_eq!(titles(pc), [format!("Rendered  {shown}"), format!("Source  {shown}")]);
 		// A Mac's own keys.
 		#[cfg(target_os = "macos")]
 		{
