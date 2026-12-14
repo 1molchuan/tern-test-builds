@@ -1839,8 +1839,10 @@ fn rebuild(doc: &mut Document, root: NodeId, page: u64) {
 	}
 	doc.emit(root, PrefsAction::Clearing);
 	nav(doc, root, (!searching).then_some(page));
+	// The replacement is built below in this frame: drop the old page's
+	// storage over the following frames instead of inside this one.
 	for child in doc.children(doc_node).to_vec() {
-		doc.remove(child);
+		doc.discard(child);
 	}
 	doc.toggle_class(doc_node, "arrive", !same_page);
 	doc.toggle_class(doc_node, "pf-push", pushed);
@@ -1866,6 +1868,7 @@ fn rebuild(doc: &mut Document, root: NodeId, page: u64) {
 		for child in doc.children(off).to_vec() {
 			doc.append(doc_node, child);
 		}
+		// Empty by now: nothing for `discard` to spread.
 		doc.remove(off);
 	}
 	// Publish the completed build before scrolling: a geometry request can
