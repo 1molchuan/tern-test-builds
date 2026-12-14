@@ -74,14 +74,14 @@
 //!   per kind), opening with `div.co-title` (the title, else the kind's
 //!   localized label; `.punct` when it ends in its own punctuation, which
 //!   `markdown.css` otherwise closes with a period where the title runs into a
-//!   paragraph); a fold (`:::details`) is the `div.md-details` disclosure a README
-//!   `<details>` draws, closed; a tab group is `div.md-tabs` (kit's tab list
-//!   `div.md-tab-strip` of `div.md-tab[role=tab]`, then a `div.md-tab-panel`
-//!   per tab, the chosen one `.on`; a click, Space or Enter on a tab chooses
-//!   it, emitting [`MarkdownAction::Tab`]); a column group is `div.md-columns >
-//!   div.md-column`, side by side until the column is too narrow. What the
-//!   reader chose in a [`MarkdownView`]'s tab groups and folds survives its
-//!   renders (a streamed source re-rendering). `[INFERENCE]` is a
+//!   paragraph); a fold (`:::details`) is the `div.md-details` disclosure a
+//!   README `<details>` draws, closed; a tab group is `div.md-tabs` (kit's tab
+//!   list `div.md-tab-strip` of `div.md-tab[role=tab]`, then a
+//!   `div.md-tab-panel` per tab, the chosen one `.on`; a click, Space or Enter
+//!   on a tab chooses it, emitting [`MarkdownAction::Tab`]); a column group is
+//!   `div.md-columns > div.md-column`, side by side until the column is too
+//!   narrow. What the reader chose in a [`MarkdownView`]'s tab groups and folds
+//!   survives its renders (a streamed source re-rendering). `[INFERENCE]` is a
 //!   `span.sev.md-pill.warning` pill.
 //! - Other raw HTML stays literal source text, its markup colored by the
 //!   `.tk-*` classes ([`stencil_markdown::html_tokens`]): blocks are
@@ -142,7 +142,7 @@ use stencil_diagram_view::attach_fence;
 use stencil_diff::layout;
 use stencil_highlight::{self as highlight, Grammar};
 use stencil_icons::{Icon, IconSet};
-use stencil_kit::{Button, ButtonHandle, Tabs, decorative_icon, lazy_box};
+use stencil_kit::{Button, ButtonHandle, IconButton, Tabs, decorative_icon, lazy_box};
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, DiffFile, DiffLine, DiffLineKind,
 	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Math, Options, Pane,
@@ -348,6 +348,12 @@ pub enum MarkdownAction {
 	/// path (against [`Hooks::cwd`]) and its line as `#L42` (`#L42C7`,
 	/// `#L42-L50`).
 	Goto(String),
+	/// A diff fence's layout toggle asked for every diff unified (`true`)
+	/// or side by side ([`Hooks::on_diff_layout`]).
+	DiffLayout {
+		/// Unified asked for.
+		unified: bool,
+	},
 }
 
 /// What the reader chose in a view's tab groups and folds, by their
@@ -535,52 +541,62 @@ impl Fence {
 #[derive(Clone, Default)]
 pub struct Hooks {
 	/// Copy button clicked (receives the code).
-	pub on_copy:       Option<OnCopy>,
+	pub on_copy:        Option<OnCopy>,
 	/// Mermaid figure's Open button or drawing clicked (no button without
 	/// it).
-	pub on_open:       Option<OnOpen>,
+	pub on_open:        Option<OnOpen>,
 	/// A complete SVG figure's drawing clicked, to show it large (without it
 	/// the drawing takes no click).
-	pub on_zoom:       Option<OnZoom>,
+	pub on_zoom:        Option<OnZoom>,
 	/// Draws prose text in place of a plain text node (ignored with a
 	/// [`Sink`], whose runs map to plain text nodes).
-	pub on_prose:      Option<OnProse>,
+	pub on_prose:       Option<OnProse>,
 	/// Draws a code span's text in place of a plain text node (ignored
 	/// with a [`Sink`], as [`Hooks::on_prose`]).
-	pub on_code_span:  Option<OnCodeSpan>,
+	pub on_code_span:   Option<OnCodeSpan>,
 	/// Resolves images (without it every image shows its chip).
-	pub on_image:      Option<OnImage>,
+	pub on_image:       Option<OnImage>,
 	/// A drawn image outside a link clicked, to show it large (without it
 	/// images take no click).
-	pub on_image_zoom: Option<OnImageZoom>,
+	pub on_image_zoom:  Option<OnImageZoom>,
 	/// Task box toggled (with it the boxes are toggles).
-	pub on_task:       Option<OnTask>,
+	pub on_task:        Option<OnTask>,
 	/// A README `<details>`' summary toggled it: its element
 	/// (`div.md-details`) and whether it is open now.
-	pub on_details:    Option<OnDetails>,
+	pub on_details:     Option<OnDetails>,
 	/// Mounts a code block's view instead of the static one.
-	pub on_code:       Option<OnCode>,
+	pub on_code:        Option<OnCode>,
 	/// Records the code blocks kit draws itself, for a host adding its own
 	/// controls to them ([`MarkdownHandle::take_fences`]).
-	pub fences:        bool,
+	pub fences:         bool,
 	/// Complete figures get a Source toggle showing their fence's code in
 	/// place of the drawing and a Copy button ([`Builder::figure_tools`]);
 	/// their tools, Open too, are titled with their words, so a host's sheet
 	/// may draw them as their icons.
-	pub sources:       bool,
+	pub sources:        bool,
 	/// Code blocks' Copy is an icon (a check once copied), its word its
 	/// tooltip and accessible name, for a compact head
 	/// ([`MarkdownView::code_icons`]).
-	pub code_icons:    bool,
+	pub code_icons:     bool,
 	/// The directory relative file location chips resolve against (the
 	/// session's working directory).
-	pub cwd:           Option<Rc<str>>,
+	pub cwd:            Option<Rc<str>>,
 	/// A file location chip clicked ([`MarkdownAction::Goto`]'s target).
-	pub on_goto:       Option<OnGoto>,
+	pub on_goto:        Option<OnGoto>,
+	/// Diff fences show unified even where side by side fits
+	/// (`.diffs-unified` on the view, [`MarkdownView::unified_diffs`]).
+	pub unified_diffs:  bool,
+	/// A diff fence's layout toggle clicked. No toggle without it: the host
+	/// owns the choice, answering with [`MarkdownHandle::set_unified_diffs`].
+	pub on_diff_layout: Option<OnDiffLayout>,
 }
 
 /// File location callback: a chip clicked, with its target.
 pub type OnGoto = Rc<dyn Fn(&mut Document, &str)>;
+
+/// Diff layout callback: a diff fence's layout toggle asked for every diff
+/// unified (`true`) or side by side.
+pub type OnDiffLayout = Rc<dyn Fn(&mut Document, bool)>;
 
 fn opt_rc_eq<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
 	match (a, b) {
@@ -606,6 +622,7 @@ fn hooks_eq(a: &Hooks, b: &Hooks) -> bool {
 		&& a.code_icons == b.code_icons
 		&& a.cwd == b.cwd
 		&& opt_rc_eq(&a.on_goto, &b.on_goto)
+		&& opt_rc_eq(&a.on_diff_layout, &b.on_diff_layout)
 }
 
 /// Where a mapped render records its DOM (see [`Builder::sink`]).
@@ -1279,6 +1296,23 @@ impl MarkdownView {
 		self
 	}
 
+	/// Shows diff fences unified even where side by side fits
+	/// ([`Hooks::unified_diffs`]).
+	#[must_use]
+	pub const fn unified_diffs(mut self, unified: bool) -> Self {
+		self.hooks.unified_diffs = unified;
+		self
+	}
+
+	/// Gives diff fences a layout toggle that tells `f` the layout asked for
+	/// ([`OnDiffLayout`]); the host shows it with
+	/// [`MarkdownHandle::set_unified_diffs`].
+	#[must_use]
+	pub fn on_diff_layout(mut self, f: impl Fn(&mut Document, bool) + 'static) -> Self {
+		self.hooks.on_diff_layout = Some(Rc::new(f));
+		self
+	}
+
 	/// Tells `f` the target of a file location chip clicked
 	/// ([`Hooks::on_goto`]).
 	#[must_use]
@@ -1291,6 +1325,7 @@ impl MarkdownView {
 	pub fn mount(self, doc: &mut Document, parent: NodeId) -> MarkdownHandle {
 		let root = doc.create(Tag::Div);
 		doc.add_class(root, "md");
+		doc.toggle_class(root, "diffs-unified", self.hooks.unified_diffs);
 		doc.append(parent, root);
 		let mut handle = MarkdownHandle {
 			root,
@@ -1427,6 +1462,8 @@ enum LocalText {
 	Details,
 	/// The label of the tab at this 1-based position without a title.
 	Tab(usize),
+	/// A diff layout toggle's button: unified, else side by side.
+	Layout(bool),
 }
 
 /// Where a button shows its word.
@@ -1497,6 +1534,11 @@ fn update_local_text(doc: &mut Document, node: NodeId) {
 		Some(&LocalText::Callout(kind)) => doc.set_text(node, &kind.label()),
 		Some(LocalText::Details) => doc.set_text(node, &stencil_markdown::details_label()),
 		Some(&LocalText::Tab(n)) => doc.set_text(node, &stencil_markdown::tab_label(n)),
+		Some(&LocalText::Layout(unified)) => {
+			let word = layout_word(unified);
+			doc.set_attr(node, "title", word.clone());
+			doc.set_attr(node, "aria-label", word);
+		},
 		None => {},
 	}
 }
@@ -1507,6 +1549,38 @@ fn mermaid_kind(kind: Option<&str>) -> Cow<'_, str> {
 
 fn mermaid_label(kind: Option<&str>) -> String {
 	stencil_i18n::tr!("figure.mermaid_label", kind = mermaid_kind(kind))
+}
+
+/// A diff layout toggle button's word: unified, else side by side.
+fn layout_word(unified: bool) -> Cow<'static, str> {
+	if unified {
+		stencil_i18n::tr!("diff.unified")
+	} else {
+		stencil_i18n::tr!("diff.side_by_side")
+	}
+}
+
+/// Marks the diff layout toggles (`.md-lay`) under `node` for `unified`.
+fn mark_layouts(doc: &mut Document, node: NodeId, unified: bool) {
+	if doc.has_class(node, "md-lay") {
+		mark_layout(doc, node, unified);
+		return;
+	}
+	for i in 0..doc.children(node).len() {
+		let child = doc.children(node)[i];
+		mark_layouts(doc, child, unified);
+	}
+}
+
+/// Marks diff layout toggle `group`'s button for `unified` chosen (`.on`,
+/// pressed), the other not.
+fn mark_layout(doc: &mut Document, group: NodeId, unified: bool) {
+	for i in 0..doc.children(group).len() {
+		let button = doc.children(group)[i];
+		let on = doc.has_class(button, "md-lay-u") == unified;
+		doc.toggle_class(button, "on", on);
+		doc.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
+	}
 }
 
 fn source_title(open: bool) -> Cow<'static, str> {
@@ -1552,6 +1626,18 @@ impl MarkdownHandle {
 			self.dirty = true;
 			self.hooks.cwd = cwd.map(Rc::from);
 		}
+	}
+
+	/// Shows every diff fence unified or side by side where it fits
+	/// ([`MarkdownView::unified_diffs`]) in place, their layout toggles
+	/// following: nothing is drawn again.
+	pub fn set_unified_diffs(&mut self, doc: &mut Document, unified: bool) {
+		if self.hooks.unified_diffs == unified {
+			return;
+		}
+		self.hooks.unified_diffs = unified;
+		doc.toggle_class(self.root, "diffs-unified", unified);
+		mark_layouts(doc, self.root, unified);
 	}
 
 	/// The code blocks drawn since the last call, with
@@ -1899,6 +1985,7 @@ impl RetainedComponent for MarkdownView {
 	}
 
 	fn patch(doc: &mut Document, _root: NodeId, state: &mut MarkdownHandle, props: Self) {
+		state.set_unified_diffs(doc, props.hooks.unified_diffs);
 		let source_changed = state.source != props.source;
 		let config_changed = state.opts != props.opts
 			|| state.streaming != props.streaming
@@ -2645,11 +2732,22 @@ impl<'b> Builder<'b> {
 	/// the path, a location link to the first hunk's new line or the file),
 	/// then its rows twice, side by side (`div.md-diff-split`, a row per
 	/// pair) and unified (`div.md-diff-unified`), the diff's width showing
-	/// one. Paired changed lines mark their changed words (`span.md-dw`).
+	/// one. Paired changed lines mark their changed words (`span.md-dw`,
+	/// [`stencil_diff::emphasis`]); the indentation all of a file's lines
+	/// share is dropped ([`shared_indent`]), and a file without line numbers
+	/// (no `@@` header) draws no number column (`.nonum`). With
+	/// [`Hooks::on_diff_layout`] the head ends in the layout toggle
+	/// ([`Self::diff_layout`]).
 	fn diff(&mut self, parent: NodeId, files: &[DiffFile]) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["md-diff"]);
 		for file in files {
 			let section = self.el(wrap, Tag::Div, &["md-diff-file"]);
+			let numbered = file
+				.hunks
+				.iter()
+				.flat_map(|h| &h.lines)
+				.any(|l| l.old.is_some() || l.new.is_some());
+			self.doc.toggle_class(section, "nonum", !numbered);
 			let head = self.el(section, Tag::Div, &["md-diff-head"]);
 			let name = self.el(head, Tag::Span, &["md-diff-path"]);
 			if let Some(path) = file.path {
@@ -2660,22 +2758,50 @@ impl<'b> Builder<'b> {
 				self.loc_chip(name, &href);
 			}
 			self.text(name, file.path.unwrap_or("diff"));
+			if let Some(f) = self.hooks.on_diff_layout.clone() {
+				self.diff_layout(head, &f);
+			}
 			let rows = diff_rows(file);
+			let indent = shared_indent(file);
 			let layout: Vec<layout::Row> = rows.iter().map(|r| r.row).collect();
 			let split = self.el(section, Tag::Div, &["md-diff-split"]);
 			for vis in layout::split(&layout).vis {
-				self.diff_vis(split, &rows, vis);
+				self.diff_vis(split, &rows, indent, vis);
 			}
 			let unified = self.el(section, Tag::Div, &["md-diff-unified"]);
 			for vis in layout::unified(&layout).vis {
-				self.diff_vis(unified, &rows, vis);
+				self.diff_vis(unified, &rows, indent, vis);
 			}
 		}
 		wrap
 	}
 
-	/// Draws visual row `vis` of a diff's `rows` into `parent`.
-	fn diff_vis(&mut self, parent: NodeId, rows: &[DiffRow<'_>], vis: layout::Vis) {
+	/// A diff head's layout toggle, as the git block's: `span.md-lay` of a
+	/// unified (`.md-lay-u`) and a side by side (`.md-lay-s`) icon button,
+	/// the shown layout's `.on`. A click asks the host `f` for its layout.
+	fn diff_layout(&mut self, head: NodeId, f: &OnDiffLayout) {
+		let group = self.el(head, Tag::Span, &["md-lay"]);
+		for (unified, icon, class) in
+			[(true, Icon::Unified, "md-lay-u"), (false, Icon::Split, "md-lay-s")]
+		{
+			let button = IconButton::default()
+				.icon(icon)
+				.label(layout_word(unified))
+				.mount_in(self.doc, group);
+			self.doc.add_class(button, class);
+			set_local_text(self.doc, button, LocalText::Layout(unified));
+			let f = Rc::clone(f);
+			self.doc.on_event(button, EventKind::Click, move |doc, _| {
+				f(doc, unified);
+				doc.emit(button, MarkdownAction::DiffLayout { unified });
+			});
+		}
+		mark_layout(self.doc, group, self.hooks.unified_diffs);
+	}
+
+	/// Draws visual row `vis` of a diff's `rows` into `parent`, their shared
+	/// `indent` dropped.
+	fn diff_vis(&mut self, parent: NodeId, rows: &[DiffRow<'_>], indent: &str, vis: layout::Vis) {
 		match vis {
 			layout::Vis::Hunk { row, .. } => {
 				let sep = self.el(parent, Tag::Div, &["md-dsep"]);
@@ -2684,29 +2810,34 @@ impl<'b> Builder<'b> {
 			layout::Vis::Line { row, side } => {
 				let r = &rows[row];
 				match side {
-					layout::Side::Old => self.diff_cell(parent, r.old, &r.old_spans, "del"),
-					layout::Side::New => self.diff_cell(parent, r.new, &r.new_spans, "add"),
-					layout::Side::Both => self.diff_cell(parent, r.new, &[], "ctx"),
+					layout::Side::Old => self.diff_cell(parent, r.old, &r.old_spans, indent, "del"),
+					layout::Side::New => self.diff_cell(parent, r.new, &r.new_spans, indent, "add"),
+					layout::Side::Both => self.diff_cell(parent, r.new, &[], indent, "ctx"),
 				}
 			},
 			layout::Vis::Pair { row } => {
 				let r = &rows[row];
 				let line = self.el(parent, Tag::Div, &["md-dr"]);
 				let context = r.row.kind == layout::Kind::Context;
-				self.diff_cell(line, r.old, &r.old_spans, if context { "ctx" } else { "del" });
-				self.diff_cell(line, r.new, &r.new_spans, if context { "ctx" } else { "add" });
+				let del = if context { "ctx" } else { "del" };
+				let add = if context { "ctx" } else { "add" };
+				self.diff_cell(line, r.old, &r.old_spans, indent, del);
+				self.diff_cell(line, r.new, &r.new_spans, indent, add);
 			},
 			_ => {},
 		}
 	}
 
 	/// One side of a diff row: `div.md-dl.{class}` (`.nil` without a line)
-	/// with its number, marker and text, `spans` marked.
+	/// with its number, marker, indentation past the file's shared `indent`
+	/// (`span.md-di`, so a wrapped line continues under its text) and text,
+	/// `spans` marked.
 	fn diff_cell(
 		&mut self,
 		parent: NodeId,
 		line: Option<&DiffLine<'_>>,
 		spans: &[Range<usize>],
+		indent: &str,
 		class: &str,
 	) {
 		let Some(line) = line else {
@@ -2728,8 +2859,16 @@ impl<'b> Builder<'b> {
 			"del" => "-",
 			_ => " ",
 		});
+		let body = line.text.trim_start_matches([' ', '\t']);
+		let mut at = line.text.len() - body.len();
+		// A blank line may hold less than the shared indentation.
+		let shared = common_prefix(line.text, indent);
+		if at > shared {
+			let own = self.el(el, Tag::Span, &["md-di"]);
+			self.text(own, &line.text[shared..at]);
+		}
 		let text = self.el(el, Tag::Span, &["md-dt"]);
-		let mut at = 0;
+		// Emphasis never covers the indentation.
 		for span in spans {
 			self.text(text, &line.text[at..span.start]);
 			let em = self.el(text, Tag::Span, &["md-dw"]);
@@ -3878,16 +4017,43 @@ struct DiffRow<'a> {
 	old:       Option<&'a DiffLine<'a>>,
 	/// The new side's line.
 	new:       Option<&'a DiffLine<'a>>,
-	/// Changed bytes of the old line (a paired change).
+	/// Changed bytes of the old line (a paired change,
+	/// [`stencil_diff::emphasis`]).
 	old_spans: Vec<Range<usize>>,
 	/// Changed bytes of the new line.
 	new_spans: Vec<Range<usize>>,
 }
 
+/// The indentation every non-blank line of `file` starts with, which its
+/// drawn lines drop: an excerpt's depth costs no width. Empty when two
+/// lines' indentations differ from their first byte (tabs and spaces).
+fn shared_indent<'a>(file: &DiffFile<'a>) -> &'a str {
+	let mut shared: Option<&'a str> = None;
+	for line in file.hunks.iter().flat_map(|h| &h.lines) {
+		let body = line.text.trim_start_matches([' ', '\t']);
+		if line.kind == DiffLineKind::Note || body.is_empty() {
+			continue;
+		}
+		let own = &line.text[..line.text.len() - body.len()];
+		let next = shared.map_or(own, |s| &s[..common_prefix(s, own)]);
+		if next.is_empty() {
+			return "";
+		}
+		shared = Some(next);
+	}
+	shared.unwrap_or_default()
+}
+
+/// The length of the byte prefix `a` and `b` share; a char boundary when
+/// the prefix is ASCII (indentation).
+fn common_prefix(a: &str, b: &str) -> usize {
+	a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
 /// The aligned rows of `file`: per hunk its header row (when it has one),
 /// context rows, and each run of deleted then added lines paired row by
 /// row (the i-th deletion beside the i-th addition, their changed words
-/// marked). Notes draw no row.
+/// marked unless mostly rewritten). Notes draw no row.
 fn diff_rows<'a>(file: &'a DiffFile<'a>) -> Vec<DiffRow<'a>> {
 	let mut rows = Vec::new();
 	let row = |kind, old: bool, new: bool| layout::Row { kind, old, new };
@@ -3933,10 +4099,10 @@ fn diff_rows<'a>(file: &'a DiffFile<'a>) -> Vec<DiffRow<'a>> {
 				.collect();
 			for i in 0..dels.len().max(adds.len()) {
 				let (old, new) = (dels.get(i).copied(), adds.get(i).copied());
-				let (old_spans, new_spans) = match (old, new) {
-					(Some(o), Some(n)) => stencil_diff::word_ranges(o.text, n.text),
-					_ => (Vec::new(), Vec::new()),
-				};
+				let [old_spans, new_spans] = old
+					.zip(new)
+					.and_then(|(o, n)| stencil_diff::emphasis(o.text, n.text))
+					.unwrap_or_default();
 				rows.push(DiffRow {
 					row: row(layout::Kind::Change, old.is_some(), new.is_some()),
 					header: None,

@@ -74,8 +74,8 @@ use crate::{
 	plugins::TurnEnd,
 	profile, program,
 	settings::{
-		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, MarkdownColors,
-		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
+		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, DiffLayout, Headings, Layout,
+		MarkdownColors, PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
 	},
 	view::services::{Capability, CapabilityBus},
 };
@@ -3698,8 +3698,16 @@ impl Session {
 
 	/// Switches surface edits between inline and split and saves it.
 	pub fn toggle_surface_diffs(&mut self) {
-		self.settings.surface_diffs = self.settings.surface_diffs.next();
-		self.save_settings();
+		self.set_surface_diffs(self.settings.surface_diffs.next());
+	}
+
+	/// Lays surface edits out as `layout` and saves it (a diff fence's
+	/// layout toggle).
+	pub fn set_surface_diffs(&mut self, layout: DiffLayout) {
+		if self.settings.surface_diffs != layout {
+			self.settings.surface_diffs = layout;
+			self.save_settings();
+		}
 	}
 
 	/// Turns folding agent work in chat transcripts on or off and saves it

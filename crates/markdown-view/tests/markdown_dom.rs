@@ -634,6 +634,82 @@ fn extensions_render_their_documented_markup() {
 }
 
 #[test]
+fn diff_lines_drop_shared_indentation_and_unknown_numbers() {
+	let src = "```diff a.rs\n@@ -1,4 +1,4 @@\n \t\tfn f() {\n-\t\t\told();\n+\t\t\tnew();\n \n \
+	           \t\t}\n```\n\n```diff b.rs\n-\t\ttabs();\n+    spaces();\n```";
+	let (doc, md) = mount(src);
+	// Each unified line's indentation and text, as drawn.
+	let lines = |diff: NodeId| -> Vec<String> {
+		let unified = with_class(&doc, diff, "md-diff-unified")[0];
+		with_class(&doc, unified, "md-dl")
+			.into_iter()
+			.map(|dl| {
+				let part = |class| {
+					with_class(&doc, dl, class)
+						.first()
+						.map_or_default(|&n| doc.text_content(n))
+				};
+				part("md-di") + &part("md-dt")
+			})
+			.collect()
+	};
+	let diffs = with_class(&doc, md, "md-diff");
+	assert_eq!(lines(diffs[0]), ["fn f() {", "\told();", "\tnew();", "", "}"]);
+	// Tabs against spaces share nothing: both keep their indentation.
+	assert_eq!(lines(diffs[1]), ["\t\ttabs();", "    spaces();"]);
+	// Without an `@@` header there are no numbers to give a column.
+	let nonum: Vec<bool> = with_class(&doc, md, "md-diff-file")
+		.into_iter()
+		.map(|f| doc.has_class(f, "nonum"))
+		.collect();
+	assert_eq!(nonum, [false, true]);
+}
+
+#[test]
+fn diff_layout_toggles_ask_the_host_and_follow_its_choice() {
+	let src = "```diff a.rs\n-a\n+b\n```\n\n```diff b.rs\n-c\n+d\n```";
+	// Without the host's hook a diff has no toggle.
+	let (doc, md) = mount(src);
+	assert!(with_class(&doc, md, "md-lay").is_empty());
+
+	let mut doc = Document::new();
+	setup(&mut doc);
+	// Wide enough to show side by side, where the toggle shows.
+	doc.set_viewport(1200.0, 600.0, 1.0);
+	let asked = Rc::new(Cell::new(None));
+	let body = doc.body();
+	let mut view = MarkdownView::default()
+		.source(src)
+		.on_diff_layout({
+			let asked = Rc::clone(&asked);
+			move |_, unified| asked.set(Some(unified))
+		})
+		.mount(&mut doc, body);
+	doc.update(0.0);
+	let root = view.root;
+	// Each toggle's shown layout: side by side until the host says otherwise.
+	let shown = |doc: &Document| -> Vec<(bool, Option<String>)> {
+		with_class(doc, root, "md-lay-u")
+			.into_iter()
+			.map(|u| (doc.has_class(u, "on"), attr(doc, u, "aria-pressed")))
+			.collect()
+	};
+	let side = (false, Some(String::from("false")));
+	assert_eq!(shown(&doc), [side.clone(), side.clone()]);
+	assert!(!doc.has_class(root, "diffs-unified"));
+	// A click only asks: the host owns the choice.
+	let second = with_class(&doc, root, "md-lay-u")[1];
+	click(&mut doc, second);
+	assert_eq!(asked.get(), Some(true));
+	assert_eq!(shown(&doc), [side.clone(), side]);
+	// The host's answer lays every diff out in place.
+	view.set_unified_diffs(&mut doc, true);
+	let unified = (true, Some(String::from("true")));
+	assert_eq!(shown(&doc), [unified.clone(), unified]);
+	assert!(doc.has_class(root, "diffs-unified"));
+}
+
+#[test]
 fn links_are_titled_with_their_target_under_their_own_title() {
 	let (doc, root) = mount("[a](https://x.dev/a) [b](https://x.dev/b \"Bee\") [c](docs/c.md)");
 	let titles: Vec<_> = elements(&doc, elements(&doc, root)[0].1)

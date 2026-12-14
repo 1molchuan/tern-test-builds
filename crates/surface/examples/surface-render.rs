@@ -38,6 +38,9 @@ Options:
   --width PX    page width in CSS px (default 560, else <meta name="width">)
   --chat STYLE  reader, spine or console: the chat style an inline or screen
                 surface reads in (default reader)
+  --unified-diffs
+                Tern's Edits setting on Inline (default Split: diffs side by
+                side when wide)
   --dom         print the regions' DOM (Tern's elements, classes, attributes)
   --replies     print every message Tern answers (errors always go to stderr)
 
@@ -117,6 +120,8 @@ struct Options {
 	width:   Option<u32>,
 	/// The chat style of inline and screen surfaces.
 	chat:    Chat,
+	/// Tern's Edits setting on Split ([`Env::split_diffs`]), its default.
+	split:   bool,
 	/// Print the regions' DOM.
 	dom:     bool,
 	/// Print every answer, not only errors.
@@ -185,6 +190,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
 		themes:  vec![Theme::Light, Theme::Dark],
 		width:   None,
 		chat:    Chat::Reader,
+		split:   true,
 		dom:     false,
 		replies: false,
 		inputs:  Vec::new(),
@@ -213,6 +219,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
 					.find(|chat| chat.label().eq_ignore_ascii_case(&style))
 					.ok_or_else(|| format!("unknown chat style {style}"))?;
 			},
+			"--unified-diffs" => opts.split = false,
 			"--dom" => opts.dom = true,
 			"--replies" => opts.replies = true,
 			flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
@@ -267,7 +274,7 @@ fn render(input: &Path, opts: &Options, gfx: &mut Gfx) -> Result<bool, String> {
 	let mut errors = 0;
 	for (i, &theme) in opts.themes.iter().enumerate() {
 		let path = opts.out.join(format!("{stem}.{}.png", theme.name()));
-		let page = Page { theme, width, chat: opts.chat, dom: opts.dom && i == 0 };
+		let page = Page { theme, width, chat: opts.chat, split: opts.split, dom: opts.dom && i == 0 };
 		let drawn = draw(&screen, &figure, page, &path, gfx)?;
 		println!("{name}: {} ({width}×{})", path.display(), drawn.height);
 		// Both pages report the same; the first one's is enough.
@@ -313,6 +320,8 @@ struct Page {
 	width: u32,
 	/// The chat style of an inline or screen surface.
 	chat:  Chat,
+	/// Diffs side by side when wide ([`Env::split_diffs`]).
+	split: bool,
 	/// Print the regions' DOM.
 	dom:   bool,
 }
@@ -328,7 +337,7 @@ fn draw(
 	path: &Path,
 	gfx: &mut Gfx,
 ) -> Result<Drawn, String> {
-	let Page { theme, width, chat, dom } = page;
+	let Page { theme, width, chat, split, dom } = page;
 	let now = 0.0;
 	// A fresh document mints its own glyph and layer keys.
 	gfx.renderer.reset_caches();
@@ -395,7 +404,7 @@ fn draw(
 		visible: true,
 		sized_headings: false,
 		theme_markdown: false,
-		split_diffs: false,
+		split_diffs: split,
 		tab_width: TAB_WIDTH,
 		fold_work: false,
 		expand_thoughts: false,

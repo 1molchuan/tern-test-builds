@@ -40,7 +40,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **Rich blocks in replies**: titled callouts (including a new insight callout), folds that open on a click, tabs you click through, side-by-side columns, and an inference pill marking unverified claims. Markdown files show them too
+- **Rich blocks in replies**: titled callouts (including a new insight callout), folds that open on a click, tabs you click through, side-by-side columns, diffs side by side when there's room (in chats, a toggle in their header switches to inline), and an inference pill marking unverified claims. Markdown files show them too
 - Click a pasted text's label (such as 📄 #3) in a message you sent to read all of it in the draft editor
 
 ### Changed
@@ -86,6 +86,7 @@ versions (`src/changelog.rs`).
 - The welcome animation in new omp chats moves more smoothly, especially as the Shockwave logo shrinks into place
 - A run's review lists the files the agent wrote, and every file shows an A, M, D or R badge instead of some showing a plain file icon
 - A run's review fits small windows: its file list waits at the right edge and slides in when you point there (Files in the review's header keeps it open), paths read relative to the chat's folder, and the list's scrollbar no longer covers its counts
+- Edits show side by side by default when the pane is wide enough; choose Inline in Settings › Appearance › Edits or from a diff's header toggle
 
 ### Fixed
 

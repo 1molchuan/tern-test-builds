@@ -800,6 +800,80 @@ pub fn word_changes(old: &str, new: &str) -> Vec<Change<String>> {
 	changes
 }
 
+/// Lines longer than this (bytes) get no [`emphasis`].
+const EMPHASIS_MAX_BYTES: usize = 1000;
+
+/// Word-level emphasis of removed line `old` paired with added line `new`,
+/// for diff views marking changed words ([`word_changes`] underneath).
+///
+/// The changed byte ranges of each side, words trimmed (indentation never
+/// marked) and adjacent ranges joined over whitespace; `None` when there is
+/// nothing to show: identical words, a blank or too long line, or a rewrite
+/// keeping under a third of the pair's word bytes (shared punctuation alone
+/// pairs nothing; whole-line color says it better than marks everywhere).
+pub fn emphasis(old: &str, new: &str) -> Option<[Vec<Range<usize>>; 2]> {
+	if old.len() > EMPHASIS_MAX_BYTES
+		|| new.len() > EMPHASIS_MAX_BYTES
+		|| old.trim().is_empty()
+		|| new.trim().is_empty()
+	{
+		return None;
+	}
+	let texts = [old, new];
+	let mut ranges: [Vec<Range<usize>>; 2] = [Vec::new(), Vec::new()];
+	let mut at = [0_usize; 2];
+	for change in word_changes(old, new) {
+		let word = change.value.trim();
+		if word.is_empty() {
+			continue;
+		}
+		let sides: &[usize] = if change.added {
+			&[1]
+		} else if change.removed {
+			&[0]
+		} else {
+			&[0, 1]
+		};
+		for &side in sides {
+			let text = texts[side];
+			let found = text.get(at[side]..)?.find(word)? + at[side];
+			let r = found..found + word.len();
+			at[side] = r.end;
+			if change.added || change.removed {
+				let list = &mut ranges[side];
+				match list.last_mut() {
+					Some(last) if text[last.end..r.start].trim().is_empty() => last.end = r.end,
+					_ => list.push(r),
+				}
+			}
+		}
+	}
+	if ranges.iter().all(Vec::is_empty) {
+		return None;
+	}
+	let [(old_words, old_kept), (new_words, new_kept)] =
+		[0, 1].map(|side| word_bytes(texts[side], &ranges[side]));
+	(3 * (old_kept + new_kept) >= old_words + new_words).then_some(ranges)
+}
+
+/// The bytes of `text` in words (alphanumerics and `_`), and how many of
+/// them lie outside `marked` (sorted, disjoint byte ranges).
+fn word_bytes(text: &str, marked: &[Range<usize>]) -> (usize, usize) {
+	let mut marks = marked.iter().peekable();
+	let (mut all, mut kept) = (0, 0);
+	for (i, c) in text.char_indices() {
+		if !(c.is_alphanumeric() || c == '_') {
+			continue;
+		}
+		while marks.next_if(|m| m.end <= i).is_some() {}
+		all += c.len_utf8();
+		if marks.peek().is_none_or(|m| m.start > i) {
+			kept += c.len_utf8();
+		}
+	}
+	(all, kept)
+}
+
 /// The changed byte ranges of two versions of one line, word by word.
 ///
 /// For intra-line highlights: both sides split into word runs, whitespace runs
@@ -976,6 +1050,29 @@ mod tests {
 		assert_eq!((old.len(), new.len()), (1, 1));
 		assert_eq!((old[0].clone(), new[0].clone()), (2..5, 2..5));
 		assert_eq!(word_ranges("same", "same"), (vec![], vec![]));
+	}
+
+	#[test]
+	fn emphasis_marks_changed_words_and_skips_rewrites() {
+		let [old, new] = emphasis("return foo(a, b);", "return bar(a, b);").expect("a word changed");
+		assert_eq!(&"return foo(a, b);"[old[0].clone()], "foo");
+		assert_eq!(&"return bar(a, b);"[new[0].clone()], "bar");
+		// A reindented line marks its changed word, never the indentation.
+		let (o, n) = ("\tcall(a, b);", "\t\tcall(a, c);");
+		let [old, new] = emphasis(o, n).expect("a word changed");
+		assert_eq!((old.len(), &o[old[0].clone()]), (1, "b"));
+		assert_eq!((new.len(), &n[new[0].clone()]), (1, "c"));
+		assert_eq!(emphasis("alpha beta", "gamma delta"), None);
+		assert_eq!(emphasis("\tui.reconcile(", "\t\tlet reload = Button::new();"), None);
+		// Shared punctuation and one shared word do not make a pair.
+		assert_eq!(
+			emphasis(
+				"std::iter::once((self.reload, loading, ())),",
+				"IconButton::default().icon(Icon::Refresh).label(tr!(\"browser.reload\"))"
+			),
+			None
+		);
+		assert_eq!(emphasis("same", "same"), None);
 	}
 
 	#[test]

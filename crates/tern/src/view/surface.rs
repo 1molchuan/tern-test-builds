@@ -94,7 +94,11 @@ use stencil_window::grammar::{Arg, Grammar};
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
 #[cfg(native)]
 use crate::session::Pane;
-use crate::{session::place::Place, settings::random_intro, view::notebook::output::Images};
+use crate::{
+	session::place::Place,
+	settings::{DiffLayout, random_intro},
+	view::notebook::output::Images,
+};
 
 /// Largest APC body the player sends in one message (the protocol's
 /// default `apc` limit); longer ones are chunked.
@@ -289,7 +293,7 @@ impl Look {
 			dark: env.dark,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			theme_markdown: app.session.settings.md_colors() == crate::settings::MarkdownColors::Theme,
-			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
+			split_diffs: app.session.settings.surface_diffs == DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold_work,
 			expand_thoughts: !app.session.settings.surface_fold_thinking,
@@ -459,6 +463,9 @@ pub enum Ask {
 	/// A chat's full-screen page opened or closed: the phone's top bar
 	/// shows the way back (`‹ Chat`) again.
 	Paged,
+	/// Lay diffs out side by side (`true`) or inline: Settings › Appearance
+	/// › Edits, chosen from a diff fence's layout toggle.
+	SplitDiffs(bool),
 	/// Offer what to attach to pane `pane`'s prompt ([`super::attach`]).
 	Attach {
 		/// The pane.
@@ -1223,6 +1230,7 @@ impl Views {
 					Output::MoveSession => asks.push(Ask::MoveSession { pane }),
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
 					Output::Paged => asks.push(Ask::Paged),
+					Output::SplitDiffs(split) => asks.push(Ask::SplitDiffs(split)),
 					Output::Compose => asks.push(Ask::Compose { pane }),
 					Output::Attach { anchor } => asks.push(Ask::Attach { pane, anchor }),
 					Output::EditDraft => asks.push(Ask::EditDraft { pane }),
@@ -2705,6 +2713,10 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::picker::open_browse(app, super::picker::Browse::MoveSession);
 			},
 			Ask::Paged => app.render(),
+			Ask::SplitDiffs(split) => {
+				app.session.set_surface_diffs(if split { DiffLayout::Split } else { DiffLayout::Inline });
+				app.render();
+			},
 			Ask::Compose { pane } => {
 				if app.session.focus_id() != Some(pane) {
 					app.session.focus(pane);

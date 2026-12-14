@@ -19,10 +19,10 @@
 //! [`Env::split_diffs`]: crate::Env::split_diffs
 //!
 //! Paired removed/added lines (the i-th `-` and i-th `+` of one change
-//! block) get word-level emphasis from [`stencil_diff::word_changes`]
-//! ([`emphasis`]). Both sides highlight on kit's background job (stream 0
-//! the old side, stream 1 the new, restarting at every hunk); spans are kept
-//! per line, so switching modes repaints without re-highlighting.
+//! block) get word-level emphasis ([`stencil_diff::emphasis`]). Both sides
+//! highlight on kit's background job (stream 0 the old side, stream 1 the
+//! new, restarting at every hunk); spans are kept per line, so switching
+//! modes repaints without re-highlighting.
 //!
 //! A new `text` or `hunks` (a diff streaming in) redraws only what changed:
 //! each side's lines the old and new diff share (their common head and tail,
@@ -71,8 +71,6 @@ use crate::{
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
-/// Lines longer than this (bytes) get no word emphasis.
-const EMPHASIS_MAX_BYTES: usize = 1000;
 /// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for row
 /// height estimates.
 const SEP_MARGINS: f32 = 6.0;
@@ -218,59 +216,6 @@ pub fn from_hunks(values: &[Value]) -> Vec<Hunk> {
 			})
 		})
 		.collect()
-}
-
-/// Word-level emphasis of removed line `old` paired with added line `new`.
-///
-/// The changed byte ranges of each side (adjacent ranges joined over
-/// whitespace); `None` when there is nothing to show: identical words, a
-/// line too long, or both sides mostly rewritten (emphasis would be noise).
-pub fn emphasis(old: &str, new: &str) -> Option<[Vec<Range<usize>>; 2]> {
-	if old.len() > EMPHASIS_MAX_BYTES
-		|| new.len() > EMPHASIS_MAX_BYTES
-		|| old.trim().is_empty()
-		|| new.trim().is_empty()
-	{
-		return None;
-	}
-	let texts = [old, new];
-	let mut ranges: [Vec<Range<usize>>; 2] = [Vec::new(), Vec::new()];
-	let mut at = [0_usize; 2];
-	for change in stencil_diff::word_changes(old, new) {
-		let word = change.value.trim();
-		if word.is_empty() {
-			continue;
-		}
-		let sides: &[usize] = if change.added {
-			&[1]
-		} else if change.removed {
-			&[0]
-		} else {
-			&[0, 1]
-		};
-		for &side in sides {
-			let text = texts[side];
-			let found = text.get(at[side]..)?.find(word)? + at[side];
-			let r = found..found + word.len();
-			at[side] = r.end;
-			if change.added || change.removed {
-				let list = &mut ranges[side];
-				match list.last_mut() {
-					Some(last) if text[last.end..r.start].trim().is_empty() => last.end = r.end,
-					_ => list.push(r),
-				}
-			}
-		}
-	}
-	if ranges.iter().all(Vec::is_empty) {
-		return None;
-	}
-	// Mostly rewritten on both sides: whole-line color says it better.
-	let rewritten = (0..2).all(|side| {
-		let marked: usize = ranges[side].iter().map(ExactSizeIterator::len).sum();
-		marked * 10 > texts[side].trim().len() * 7
-	});
-	(!rewritten).then_some(ranges)
 }
 
 /// One line of one side.
@@ -430,7 +375,9 @@ impl Model {
 					adds.push(n);
 				}
 				for (&o, &n) in dels.iter().zip(&adds) {
-					if let Some([eo, en]) = emphasis(&m.sides[0][o].text, &m.sides[1][n].text) {
+					if let Some([eo, en]) =
+						stencil_diff::emphasis(&m.sides[0][o].text, &m.sides[1][n].text)
+					{
 						m.sides[0][o].emph = eo;
 						m.sides[1][n].emph = en;
 					}
@@ -1935,15 +1882,6 @@ mod tests {
 		// Repeated lines carry once: no two old lines take the same new one.
 		assert_eq!(carried(&side(&["x", "x"]), &side(&["x"])), [Some(0), None]);
 		assert_eq!(carried(&side(&["x"]), &side(&["x", "x"])), [Some(0)]);
-	}
-
-	#[test]
-	fn emphasis_marks_changed_words_and_skips_rewrites() {
-		let [old, new] = emphasis("return foo(a, b);", "return bar(a, b);").expect("a word changed");
-		assert_eq!(&"return foo(a, b);"[old[0].clone()], "foo");
-		assert_eq!(&"return bar(a, b);"[new[0].clone()], "bar");
-		assert_eq!(emphasis("alpha beta", "gamma delta"), None);
-		assert_eq!(emphasis("same", "same"), None);
 	}
 
 	#[test]

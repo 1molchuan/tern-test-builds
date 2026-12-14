@@ -375,6 +375,10 @@
 	.sf-md .md :is(.md-diff, .mfig-src) {
 		tab-size: var(--sf-tab);
 	}
+	/* diff fences split where `diff` nodes do (kinds/diff), Tern's Edits setting choosing (kinds::md) */
+	.sf-md .md .md-diff {
+		--md-split-at: calc(112 * var(--sf-cw));
+	}
 	/* and are code: the terminal's thickening and cell width (a sheet setting its own size resets the
 	   spacing, which fits --sf-fs only) */
 	.sf-md .md .code pre,

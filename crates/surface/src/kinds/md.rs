@@ -230,6 +230,9 @@ pub(crate) struct Content<'a> {
 	/// The node's `cwd`: where file location chips resolve
 	/// ([`MarkdownView::cwd`]).
 	pub cwd:         Option<&'a str>,
+	/// Diff fences show unified ([`MarkdownView::unified_diffs`]): Tern's
+	/// Edits setting off ([`crate::Env::split_diffs`]).
+	pub unified:     bool,
 }
 
 /// Mounts a markdown view of `src` into `parent`.
@@ -238,8 +241,9 @@ pub(crate) struct Content<'a> {
 /// `streaming` while `src` is still arriving; its Copy buttons queue
 /// [`Output::Copy`], its mermaid figures' Open buttons and drawings
 /// [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`], its
-/// 3D model figures' drawings [`Output::Model`] and its drawn images
-/// [`Output::Image`] on the view state.
+/// 3D model figures' drawings [`Output::Model`], its drawn images
+/// [`Output::Image`] and its diff fences' layout toggles
+/// [`Output::SplitDiffs`] on the view state.
 pub(crate) fn mount_view(
 	ui: &mut Document,
 	parent: NodeId,
@@ -256,6 +260,7 @@ pub(crate) fn mount_view(
 		images,
 		code_icons,
 		cwd,
+		unified,
 	} = content;
 	let code_marks = Rc::clone(&marks);
 	let code_hosts = Rc::clone(&mark_hosts);
@@ -265,6 +270,7 @@ pub(crate) fn mount_view(
 		.math(math)
 		.code_icons(code_icons)
 		.cwd(cwd)
+		.unified_diffs(unified)
 		.streaming(streaming)
 		.definitions(definitions)
 		.fences(true)
@@ -319,6 +325,10 @@ pub(crate) fn mount_view(
 			move |_ui, _, source: &str, _| {
 				push(&st, Output::Diagram(source.to_owned()));
 			}
+		})
+		.on_diff_layout({
+			let st = st.clone();
+			move |_ui, unified| push(&st, Output::SplitDiffs(!unified))
 		});
 	if let Some(images) = images {
 		let st = st.clone();
@@ -647,6 +657,10 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	s.run_code = run_code;
 	s.code = code;
 	s.body = body;
+	// The Edits setting lays the drawn diff fences out in place.
+	for view in s.chunks.iter_mut().filter_map(|c| c.view.as_mut()) {
+		view.set_unified_diffs(cx.ui, !cx.env.split_diffs);
+	}
 	if !first
 		&& !new_revision
 		&& !stream
@@ -889,6 +903,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 				images:      images.clone(),
 				code_icons:  s.code.icons,
 				cwd:         s.code.cwd(),
+				unified:     !cx.env.split_diffs,
 			}));
 			chunk.dirty = false;
 			chunk.live = live;
