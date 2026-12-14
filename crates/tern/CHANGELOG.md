@@ -15,113 +15,90 @@ versions (`src/changelog.rs`).
 
 ### Breaking Changes
 
-- Plugin CSS: `--pop-bg`, `--pop-glass`, `--modal-bg`, `--modal-rim`, `--glass-tone`, `--glass-veil` and `analytic-lens()` are gone; float a surface on `background: var(--pop-fill)` and `backdrop-filter: var(--pop-filter)`, or on `backdrop-filter: glass()`
-- `plugin.toml`: a UI is now a named `[ui.<name>]` table (`entry`, `slot`, `styles`, `modules`, `locales`, `images`, `capabilities`); the old `ui = "…"`, `slot`, `ui_styles` and `ui_modules` keys no longer load. Move them to `[ui.main]` (`ui_styles` → `styles`, `ui_modules` → `modules`) and repeat `terminal.embed`/`web.embed` in the entry's `capabilities`. A plugin UI from a host running an older Tern, or one shown in an older Tern, now fails with the reason instead of appearing without its UI
-- Plugins' declared capabilities are no longer granted on install: turn each one on per UI entry (and for the window entry) in Settings › Plugins
+- Plugin CSS: `--pop-bg`, `--pop-glass`, `--modal-bg`, `--modal-rim`, `--glass-tone`, `--glass-veil` and `analytic-lens()` are gone; use `--pop-fill` with `--pop-filter`, or `glass()`
+- `plugin.toml`: each UI is a named `[ui.<name>]` table; move `ui`, `slot`, `ui_styles` and `ui_modules` into `[ui.main]` as `entry`, `slot`, `styles` and `modules`
+- `plugin.toml`: list `terminal.embed` and `web.embed` in each UI's `capabilities`
+- Plugin UIs from a host on an older Tern, or shown in an older Tern, fail with the reason instead of loading without their UI
+- Plugin capabilities are no longer granted on install: turn them on per UI in Settings › Plugins
 
 ### Added
 
-- **Project search**: press Find twice (⌘F ⌘F, Ctrl+Shift+F twice) in a terminal or a file, or ⇧⌘F (Ctrl+Alt+Shift+F), and a search bar drops from the top of the window with the project's matching lines streaming in under it, grouped by file; ⇧⌘H adds a Replace bar
-- **Pane gaps**: Change gaps… in the palette, or Settings › Appearance › Pane gap and Edge gap, sets how far apart pane cards stand and how far they sit from the window's edges in Tiles and with the Islands density
-- DevTools can reset live Elements edits without restarting Tern and save CSS diffs from Changes as `.patch` files
-- Sent pasted tldraw selections to terminal programs that read pastes as rendered PNGs instead of markup
-- **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
-- Files shows photo and video thumbnails in Grid and Gallery, including on remote hosts without downloading the whole movie
-- Copy from tldraw and paste as editable shapes in a canvas block or as an image attachment in an omp chat
-- Plugin and program stylesheets can adapt to block size with `@container`, confine rules with `@scope`, and animate elements as they appear with `@starting-style`
-- Plugin blocks can pair a host service with a restricted UI bundle using native text fields, layers and virtual lists
-- Plugins can show their UI in the sidebar, the widget bar, a popover, a dialog, a menu or their command lens blocks without opening a pane (`tern.ui.mount`), and it stays put when you switch tabs
-- Plugins can ship several named UIs and, with your approval, use Git, files and SQLite on Windows, macOS and Linux, read panes and settings, and copy to the clipboard
-- Plugins can read boards in a browser tab and edit them in a native window
-- `tern.kit` includes selects, switches, sliders, tooltips and tables, and supports split panes, canvas drawings and scroll following in keyed views
-- The command palette and Settings › Keyboard list the focused plugin pane's own shortcuts (the Task Manager's Quit, Force Quit, Filter and Copy among them), and choosing one there runs it in that pane
-- Plugin UIs can follow pointer moves for scrubbers and sliders, hover and scroll over regions of their drawings, clip and transform drawings, keep a log scrolled to its end until you scroll back, and scroll any of their elements into view
-- In Claude Code, Codex and Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
+- **Project search**: press Find twice (⌘F ⌘F, Ctrl+Shift+F twice) or ⇧⌘F (Ctrl+Alt+Shift+F) to search the whole project by file; ⇧⌘H adds Replace
+- **Code intelligence**: file editors get completion, go to definition, hover docs, signature help, inlay hints, diagnostics and format on save from language servers
+- **AI edits**: ⌘I (Ctrl+I) rewrites the selection from a prompt, and edit predictions (Settings › Files & Editor) suggest your next change as ghost text
+- File editors add Vim mode, sticky scroll, a minimap, column rulers, Git blame, visible whitespace, ligatures and relative line numbers (Settings › Files & Editor)
+- **Pane gaps**: set the space between pane cards and around the window's edge in Settings › Appearance, or with Change gaps… in the palette
+- Files shows photo and video thumbnails in Grid and Gallery, remote hosts included
+- Copy from tldraw and paste editable shapes into a canvas block, or an image into an omp chat or a terminal program
+- The palette and Settings › Keyboard list the focused plugin pane's shortcuts and can run them
+- DevTools can reset live Elements edits and save CSS changes as patch files
 
 #### omp & agent chats
 
-- **Rich blocks in replies**: titled callouts (including a new insight callout), folds that open on a click, tabs you click through, side-by-side columns, and an inference pill marking unverified claims. Diffs in replies open side by side when there's room; each file's header switches just that file to inline. Markdown files show rich blocks too
-- Click a pasted text's label (such as 📄 #3) in a message you sent to read all of it in the draft editor
+- **Rich blocks in replies**: callouts, folds, tabs, columns, inference pills and side-by-side diffs, in chats and Markdown files
+- In Claude Code, Codex and Antigravity chats, click a subagent above the composer to follow it live
+- Click a pasted text's label (📄 #3) in a sent message to read all of it
+
+#### Plugins
+
+- Show UI in the sidebar, the widget bar, popovers, dialogs, menus or command lens blocks without a pane, and ship several named UIs
+- With your approval, use Git, files and SQLite, read panes, settings and boards, and copy to the clipboard
+- `tern.kit` adds selects, switches, sliders, tooltips, tables, split panes, canvas drawing and pointer tracking
+- Stylesheets support `@container`, `@scope` and `@starting-style`; blocks can pair a host service with a restricted native UI
 
 ### Changed
 
-- **Boards**: one board for every width: a narrow pane or a split stacks the lanes under lane chips that follow the scroll and opens a card as a full page, as the phone does, and a board keeps its selection, folds and an unfinished card title when it's closed and reopened or hidden and shown again. A card's details take any due date (Today, Tomorrow and In a week stay as presets), add and remove tags, and reorder subtasks by dragging them, with ⌥↑ ⌥↓ or from their menu
-- **Task manager**: one view for every width and client: a narrow pane drops columns and the phone and the browser show the same table, meters, process page and actions, scrolling smoothly however many processes run. On the phone a row swiped left past a short distance rests open on Quit and Force; a long swipe asks to quit it. Quit, Stop and Copy act on the whole selection, however large; one that changed while the confirmation was open is left alone, and each process is named by when the system created it, so a new process that took a confirmed one's id is left alone, and one Tern can't identify is not signaled
-- **Liquid glass**: menus, popovers, the palette, notifications, toasts and floating bars are glass that bends what's behind it at the rim and takes on its colors while its text stays legible; larger glass frosts more, and Settings › Appearance › Glass frost sets how much, up to nearly opaque dialogs, settings and the palette
-- Icons throughout Tern are now drawn from the Lucide icon set at the same weight, so they share one size and centering; the Settings gear and the bell no longer sit higher than the buttons beside them
-- Phone sheets turn from glass to solid as you pull them to full height, and the knob of a switch, slider or segmented control turns to glass while you hold it
-- While Tern's window wasn't focused, floating glass frosted over, working panes' glows paused and folded chat titles stopped shimmering
-- The palette's tabs fit on one row: Branches and Commits are one Git tab, and the Sessions tab lists your hosts too
-- File listings, editors and chat attachments recognize the same filename extensions, including aliases like `.jpe` for JPEG
-- File editors use softer syntax colors and zoom separately from terminals. Set text size, line height and macOS text thickness in Settings › Files & Editor
-- Closing the open tab passes its highlight on to the tab you land on: its title fades toward that tab and + slides in behind, instead of the tab being cut off at once
-- Switching tabs stretches the highlight toward the new tab as one drop whose tail tapers off behind it, instead of two shapes pulled apart
-- AI usage widgets name monthly limits 30d, like the 5h and 7d ones, instead of Monthly
-- A shortcut's keycap is one cap instead of a cap per key, and on Windows and Linux menus, tooltips and keycaps drop the + signs and show ⇧ for Shift, ↵ for Enter and the Windows logo for the Windows key
-- With Settings › Keyboard › Ctrl and ⌘ swapped on, menus, tooltips and keycaps show shortcuts in macOS's symbols (⇧⌘V) instead of Ctrl+Shift+V
-- The focused pane’s highlight follows the top corners, with a soft glow tucked just beneath it. When you move focus, the line slides over before the glow settles
-- In Settings, the highlight in the list of pages glides to the page you pick instead of jumping there
-- The Notification Center stacks what's working into one card until you click it open, and its rows no longer repeat "Working…" under the Working heading
-- Moving through the Notification Center and needs-you cards with the keys shades the card you reach, instead of a colored border sliding from card to card
-- Git drops the select-all checkbox and Staged dot from Changes headers. On desktop, Unstaged shows line totals; Stage all changes stays in the palette
-- A long command that fails, or a shell that exits with an error, shows a banner that stays until you click it (to go there) or dismiss it, instead of a needs-you card
-- Tabs that run past the edge of a crowded tab bar fade out more smoothly, without a visible seam where the fade ends
-- Tiles: pane cards reach the window's edges and start right under the tab bar
-- Rounded cards and rows no longer carry a coloured bar along one edge: diff review comments, stack frames, document notes, tool cards and DevTools tree rows drop it, editor diagnostics lead with a filled symbol and notebook stderr with a dot
-- Dragging onto a drop target in a program's view shows an insertion mark, a line with a ring at its head in the gap where the item will land, instead of a bar on the target's edge
-- Saved Git review comments keep Ask, Edit and Delete in one actions menu
-- Cargo and Just show build issues as inline rows, open the first error’s source, and keep the run’s exit status separate from diagnostics
-- Callouts in replies and Markdown files drop their tinted box: the kind's symbol leads in its colour, and the bold title runs into the first line of text
-- `rg`, `grep`, `ag`, `ack` and `git grep` results look like omp's grep results: each file's path and match count over its numbered lines, matches marked by their line numbers alone, without folds, frames or highlights
+- **Liquid glass**: menus, popovers, the palette, notifications and floating bars are refracting glass; Settings › Appearance › Glass frost sets how frosted
+- **Boards**: one layout for every width, as on the phone; boards keep selection, folds and drafts, and cards take any due date, tags and reorderable subtasks
+- **Task manager**: the same table, meters and actions on desktop, phone and browser; swipe a row to quit on the phone; Quit skips processes that changed since you confirmed
+- Icons throughout Tern come from one set (Lucide), evenly sized and aligned
+- Tab, focused-pane and Settings highlights glide to their new place; phone sheets and held switches and sliders turn to glass
+- While Tern's window is in the background, glass frosts over and working glows and shimmers pause
+- File editors have softer syntax colors and their own zoom, text size and line height (Settings › Files & Editor)
+- The palette's tabs fit one row: Branches and Commits merge into Git, and Sessions lists your hosts
+- Shortcuts show as one keycap, with symbols (⇧, ↵) instead of + signs on Windows and Linux, and macOS symbols with Ctrl and ⌘ swapped
+- A failed long command or shell shows a banner until you click or dismiss it, instead of a needs-you card
+- The Notification Center stacks what's working into one card you click open
+- Tiles: pane cards reach the window's edges, right under the tab bar
+- Cards, rows and callouts drop their colored edge bars and tinted boxes for a leading symbol
+- `rg`, `grep`, `ag`, `ack` and `git grep` results look like omp's: numbered lines grouped by file
+- Cargo and Just show build issues inline and open the first error's source
+- Git Changes headers are simpler, Unstaged shows line totals, and saved review comments keep their actions in one menu
 
 #### omp & agent chats
 
-- **`?` answers in a glass card**: while omp works, the Stencil mark glows beside its thoughts as they stream in; a proposed command takes the card's place with a red backspace and a green return at its end, what it does under it
-- Error and advisor cards are plain cards with a filled symbol in place of a coloured edge bar, and notes on a plan or a review are tinted callouts rounded on every corner
-- Bash, Python and /btw modes no longer add a stripe beside the prompt in the Spine and Console chat styles: the mode chip and prompt already name them
-- Spine shows the context numbers above the composer’s top line
-- Tool calls in Reader and Spine chats hang off the conversation's line, which glows while they work; beside a command or eval cell it turns green when it succeeds and ends in the exit code when it fails
-- A message you send while Claude Code, Codex or another ACP agent works interrupts it and goes next, as in omp; Ctrl+Enter (or Ctrl+Q) sends it after the turn instead
-- Agent questions group Other with its choices, mark recommendations separately and keep Submit in reach while you scroll
-- Folded chat titles shimmer while working and show green on success. Red failure icons clear after you focus the pane for one second
-- The welcome animation in new omp chats moves more smoothly, especially as the Shockwave logo shrinks into place
-- A run's review lists the files the agent wrote, and every file shows an A, M, D or R badge instead of some showing a plain file icon
-- A run's review fits small windows: its file list waits at the right edge and slides in when you point there (Files in the review's header keeps it open), paths read relative to the chat's folder, and the list's scrollbar no longer covers its counts
+- **`?` answers in a glass card**: thoughts stream in as omp works, and a proposed command shows what it does before you run it
+- Messages sent while Claude Code, Codex or another ACP agent works interrupt it, as in omp; Ctrl+Enter (Ctrl+Q) sends after the turn instead
+- Tool calls in Reader and Spine hang off the conversation line, which glows while they run and ends in success or the exit code
+- Folded chat titles shimmer while working and turn green when done
+- Run reviews list every file the agent wrote with A, M, D or R badges, and fit small windows
+- Agent questions keep Other with its choices and Submit in reach
 
 ### Fixed
 
-- Resizing a window with many panes no longer pauses briefly at certain widths or heights
-- The Files sidebar slides in the first time you open it instead of appearing instantly
-- CSS animations keep full turns when later transforms change type, and `perspective(0px)` no longer removes the 3D effect
-- Text and icons in chat composers no longer jump up and down a pixel as the composer folds or unfolds
-- Typing the first letter in the Settings search no longer freezes the window for a moment
-- Settings icons no longer disappear or lose strokes when you select a page
-- The DevTools element picker can select the tab strip and other draggable areas without moving the window
-- New text files in Git Changes show how many lines they add before you stage them
-- Picking an element on macOS leaves DevTools focused instead of switching to the inspected window
-- The focus ring in Find in scrollback now follows the curve of the floating bar
-- The image annotator's Cancel and Done buttons line up with its tools, without the bent divider before Cancel
-- The caret in chat composers and form fields lines up with the text even when the terminal uses a different line height
-- In a review, the buttons that expand unchanged lines between changes work on the first click
-- Changing how a git diff treats whitespace (¶) keeps the diff on screen instead of flashing a loading placeholder or the whole file
-- The selected tab's highlight no longer blinks as it lands on a tab (tiles, float and studio layouts)
-- In omp chats, pictures from `bash`, `eval` and other tools now appear alongside file previews under Working and Worked for
-- In omp chats, opening a subagent's chat no longer blanks the pane, composer included, for a moment
-- In omp chats, pasted text opens as text again in the draft editor (⌃G, Ctrl+G) instead of as its label
-- In omp chats, a long conversation no longer crashes its pane with “virtual row budget exceeded”
-- In omp chats, typing `?` to ask a side question puts the caret after the `?` badge instead of under it
-- In omp chats, the folder chip no longer flashes in and out of a narrow composer bar while the agent works or as you type
-- In omp chats, messages after a long stretch of folded work no longer go missing while you scroll
-- Empty agent chats no longer show an outer scrollbar or jump around as you type
-- Clicking a notification banner (such as an agent's Finished) takes it away at once instead of leaving it up
-- In omp chats, an SVG figure in a reply no longer stops drawing partway through or falls back to showing its source
-- In agent chats, a file reference with a line number shows only its file's icon instead of a generic file icon beside it
-- omp sessions with a 7- or 8-letter card code (`⚠️ CALLOUT: …`) show their icon on Deck tiles and parked cards instead of the whole title
+- Resizing a window with many panes no longer stutters
+- Typing in Settings search no longer freezes the window for a moment
+- The DevTools element picker can pick the tab strip without moving the window, and keeps DevTools focused on macOS
+- New files in Git Changes show their line count before you stage them
+- In diffs and reviews, expanding unchanged lines works on the first click, and toggling whitespace (¶) no longer flashes
+- The caret and text in chat composers and form fields stay aligned at any terminal line height
+- Clicking a notification banner dismisses it at once
+
+#### omp & agent chats
+
+- Long conversations no longer crash with “virtual row budget exceeded” or lose messages after folded work while you scroll
+- Opening a subagent's chat no longer blanks the pane for a moment
+- Pasted text opens as text again in the draft editor (⌃G, Ctrl+G)
+- SVG figures in replies no longer stop drawing partway or show their source
+- Pictures from tools appear with file previews under Working and Worked for
+- Empty agent chats no longer show an extra scrollbar or jump as you type
+- Typing `?` puts the caret after its badge, and the folder chip no longer flickers in a narrow composer
+- omp sessions with 7- or 8-letter card codes show their icon on Deck tiles instead of the whole title
 
 ### Removed
 
 - Tern 0.9.8 and earlier can no longer reach a host by its endpoint id, only by its address
-- The menu beside a bash command's Raw/Pseudo switch in omp chats (layers, split and inspect)
+- The menu beside a bash command's Raw/Pseudo switch in omp chats
 
 ## 0.9.54
 
