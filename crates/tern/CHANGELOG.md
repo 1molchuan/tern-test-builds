@@ -101,6 +101,7 @@ versions (`src/changelog.rs`).
 - In omp chats, messages after a long stretch of folded work no longer go missing while you scroll
 - Empty agent chats no longer show an outer scrollbar or jump around as you type
 - Clicking a notification banner (such as an agent's Finished) takes it away at once instead of leaving it up
+- In omp chats, an SVG figure in a reply no longer stops drawing partway through or falls back to showing its source
 
 ### Removed
 

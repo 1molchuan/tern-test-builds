@@ -9,9 +9,10 @@
 //! click on it.
 //!
 //! A fence still being written draws what has arrived, drawing each shape on
-//! as it comes ([`stencil_diagram_view::figure`]); a finished one whose
-//! SVG does not parse shows as an `svg` code block. A mapped render (an
-//! editor) shows every SVG fence as the code block it edits as.
+//! as it comes ([`stencil_diagram_view::figure`]); a finished one whose SVG
+//! does not parse draws from its repaired source when that parses, and shows
+//! as an `svg` code block only when neither does. A mapped render (an editor)
+//! shows every SVG fence as the code block it edits as.
 //!
 //! TikZ fences draw through the same figure ([`Builder::svg_figure`]), the
 //! picture [`stencil_tikz`] made of them in place of the fence's SVG.
@@ -41,7 +42,7 @@ impl Builder<'_> {
 	/// language `lang` (`partial` while still being written): headed by
 	/// `icon` and `lang`, its tools showing `source`, named by the root's
 	/// `aria-label` or else `label`; the fence's code block when `svg`
-	/// does not parse.
+	/// does not parse even repaired.
 	pub(crate) fn svg_figure(
 		&mut self,
 		parent: NodeId,

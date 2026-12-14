@@ -279,8 +279,10 @@ struct Figures {
 	order:   VecDeque<u64>,
 	/// Figure states by (markdown root, fence position).
 	states:  HashMap<(NodeId, usize), Rc<RefCell<State>>>,
-	/// Whether a finished source parses, by hash, with its intrinsic size.
-	checked: HashMap<u64, Option<Size>>,
+	/// A finished source as drawn, by hash: the source to draw (its own
+	/// text, or its [`repair`]ed form) with its intrinsic size; `None` for
+	/// a source that parses neither way.
+	checked: HashMap<u64, Option<(Arc<str>, Size)>>,
 }
 
 thread_local! {
@@ -388,16 +390,30 @@ pub enum Fence {
 		/// Its intrinsic size.
 		size:  Option<Size>,
 	},
-	/// Its source, as code: a finished source that does not parse.
+	/// Its source, as code: a finished source that does not parse, even
+	/// [`repair`]ed.
 	Code,
+}
+
+/// Finished fence `text` as drawn: its own text when it parses, else its
+/// [`repair`]ed form when that parses (an end tag left stray, content left
+/// open), `None` when neither does (it shows as its code).
+fn finished(text: &str) -> Option<(Arc<str>, Size)> {
+	if let Some(size) = size(text) {
+		return Some((Arc::from(text), size));
+	}
+	let repaired = repair(text)?;
+	let size = size(&repaired)?;
+	Some((Arc::from(repaired), size))
 }
 
 /// The state of the figure fence `text` at position `at` of the markdown
 /// view rooted at `root` draws, `partial` while the fence is still being
 /// written.
 ///
-/// A finished source is checked (parsed) here, once per source:
-/// one that does not parse is code.
+/// A finished source is checked (parsed) here, once per source: its own
+/// text when it parses, else its [`repair`]ed form when that parses
+/// ([`finished`]), and its code when neither does.
 pub fn fence(doc: &Document, root: NodeId, at: usize, text: &str, partial: bool) -> Fence {
 	crate::adopt_fonts(&doc.fonts);
 	let (source, size) = if partial {
@@ -406,12 +422,17 @@ pub fn fence(doc: &Document, root: NodeId, at: usize, text: &str, partial: bool)
 		(repaired.map(Arc::from), size)
 	} else {
 		let key = hash(text);
-		let size = FIGURES.with_borrow_mut(|f| *f.checked.entry(key).or_insert_with(|| size(text)));
-		if size.is_none() {
+		let Some((source, size)) = FIGURES.with_borrow_mut(|f| {
+			f.checked
+				.entry(key)
+				.or_insert_with(|| finished(text))
+				.clone()
+		}) else {
 			return Fence::Code;
-		}
-		(Some(Arc::from(text)), size)
+		};
+		(Some(source), Some(size))
 	};
+
 	let source = source.map(|s: Arc<str>| (hash(&*s), s));
 	let state = FIGURES.with_borrow_mut(|f| {
 		f.states.retain(|(r, _), _| doc.contains(*r));

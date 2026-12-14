@@ -254,10 +254,12 @@ fn root_tag(src: &str) -> Option<(Range<usize>, &str)> {
 /// A trailing construct that has not ended yet is cut (a comment, CDATA
 /// section, processing instruction or declaration; a start or end tag
 /// without its `>`, quoted attribute values holding `>` included; an entity
-/// reference without its `;`), then every element still open is closed,
-/// innermost first. Content after the root's end tag is dropped.
+/// reference without its `;`), every element still open is closed,
+/// innermost first, and an end tag with nothing open to close is dropped.
+/// Content after the root's end tag is dropped.
 pub fn repair(partial: &str) -> Option<String> {
 	let mut open: Vec<&str> = Vec::new();
+	let mut dropped: Vec<Range<usize>> = Vec::new();
 	let mut rooted = false;
 	let mut cut = partial.len();
 	let mut at = 0;
@@ -289,10 +291,10 @@ pub fn repair(partial: &str) -> Option<String> {
 					open.push(name);
 				}
 			},
-			Mark::End(name) => {
-				if let Some(depth) = open.iter().rposition(|n| *n == name) {
-					open.truncate(depth);
-				}
+			Mark::End(name) => match open.iter().rposition(|n| *n == name) {
+				Some(depth) => open.truncate(depth),
+				// Nothing open to close: the end tag is dropped.
+				None => dropped.push(start..past),
 			},
 			Mark::Other => {},
 		}
@@ -306,7 +308,12 @@ pub fn repair(partial: &str) -> Option<String> {
 		return None;
 	}
 	let mut out = String::with_capacity(cut + open.iter().map(|n| n.len() + 3).sum::<usize>());
-	out.push_str(&partial[..cut]);
+	let mut copied = 0;
+	for range in dropped {
+		out.push_str(&partial[copied..range.start]);
+		copied = range.end;
+	}
+	out.push_str(&partial[copied..cut]);
 	for name in open.iter().rev() {
 		out.push_str("</");
 		out.push_str(name);
@@ -346,6 +353,15 @@ mod tests {
 			Some(r#"<g fill="red"><rect width="5"/><text x="1">Hi</text></g></svg>"#)
 		);
 		assert_eq!(fixed("<g><g></g>").as_deref(), Some("<g><g></g></g></svg>"));
+	}
+
+	#[test]
+	fn an_end_tag_with_nothing_open_is_dropped() {
+		assert_eq!(fixed("<g><rect/></g></g>").as_deref(), Some("<g><rect/></g></svg>"));
+		assert_eq!(fixed("<rect/></g>").as_deref(), Some("<rect/></svg>"));
+		let repaired = repair(&format!("{ROOT}<g><rect/></g></g></svg>")).expect("rooted");
+		Svg::parse_with(normalize(&repaired).as_bytes(), Options::default())
+			.unwrap_or_else(|e| panic!("{e}: {repaired}"));
 	}
 
 	#[test]

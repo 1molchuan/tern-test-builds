@@ -732,7 +732,7 @@ d(x,y) = d(y,x)
 }
 
 #[test]
-fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
+fn svg_fences_draw_as_they_stream_and_repair_a_broken_finish() {
 	let mut doc = Document::new();
 	setup(&mut doc);
 	let body = doc.body();
@@ -763,12 +763,39 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 		"sized by the root tag, as written"
 	);
 
-	// A finished source that does not parse shows as its code.
+	// A finished source that does not parse as written draws from what its
+	// repair makes of it: the tag the writer left open is closed.
 	handle.set_streaming(false);
 	handle.set_source(&mut doc, &format!("{partial}\n```"));
+	doc.update(0.0);
+	let svg = drawing(&doc, handle.root).expect("the repaired figure draws");
+	assert_eq!(
+		doc.box_size(svg),
+		stencil_ui::gfx::Size::new(300.0, 100.0),
+		"sized by the root tag, as written"
+	);
+
+	// A stray end tag is dropped, not turned into code.
+	handle.set_source(
+		&mut doc,
+		"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 100\"><rect \
+		 width=\"30\" height=\"40\"/></g></svg>\n```",
+	);
+	doc.update(0.0);
+	assert!(with_class(&doc, handle.root, "code").is_empty(), "not code");
+	let svg = drawing(&doc, handle.root).expect("the figure draws without its stray end tag");
+	assert_eq!(doc.box_size(svg), stencil_ui::gfx::Size::new(300.0, 100.0));
+
+	// What repair cannot make parse is still its code.
+	handle.set_source(
+		&mut doc,
+		"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 100\"><g><rect \
+		 width=\"30\"/></svg>\n```",
+	);
+	doc.update(0.0);
 	assert!(with_class(&doc, handle.root, "sfig").is_empty());
 	let [code] = with_class(&doc, handle.root, "code")[..] else {
-		panic!("the broken figure is one code block")
+		panic!("a source repair cannot make parse is one code block")
 	};
 	assert_eq!(
 		doc.text_content(with_class(&doc, code, "code-head")[0])
