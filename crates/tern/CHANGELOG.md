@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- On Windows, icons and chart labels no longer appear as blocks or triangles
+
 ## 0.9.55
 
 ### Breaking Changes

@@ -197,6 +197,29 @@ fn vector_layer_density_keeps_glyph_source_metrics() {
 }
 
 #[test]
+fn small_path_keeps_its_hole_with_crisp_and_smooth_edges() {
+	use stencil_gfx::Edges;
+	use stencil_math::Affine2;
+
+	let mut builder = PathBuilder::new();
+	builder.push_rect(2.0, 2.0, 12.0, 12.0, 0.0, 0.0);
+	builder.push_rect(5.25, 5.25, 5.5, 5.5, 0.0, 0.0);
+	let outline = builder.finish().unwrap();
+	let mut scene = Scene::new(Rgba8::TRANSPARENT);
+	for (x, edges) in [(0.0, Edges::Crisp), (16.0, Edges::Smooth)] {
+		let transform = Affine2::from_translation(Vec2::new(x, 0.0));
+		scene.fill_path_edges(&outline, FillRule::EvenOdd, transform, &Paint::Solid(RED), edges);
+	}
+	let image = render(&scene, 32, 16, Rgba::WHITE);
+	let green = |x| image.pixel(x, 8).0[1];
+	for x in [0, 16] {
+		assert_eq!([green(x), green(x + 3), green(x + 8), green(x + 12)], [255, 0, 255, 0]);
+	}
+	assert_eq!(green(5), 255);
+	assert!((1..255).contains(&green(21)));
+}
+
+#[test]
 fn retained_path_preserves_fractional_clip_coverage() {
 	let clip = Rect::new(10.75, 0.0, 10.0, 32.0);
 	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);

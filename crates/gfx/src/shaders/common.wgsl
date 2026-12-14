@@ -171,6 +171,13 @@ fn path_inside(winding: i32, evenodd: bool) -> f32 {
 	return select(select(0.0, 1.0, winding != 0), f32(abs(winding) % 2), evenodd);
 }
 
+// Cast before indexing: FXC lowers a dynamic float4 lookup to a dot
+// product, which flushes the bits of small row indices to zero.
+fn path_edge(list: u32, i: u32, stored: bool) -> vec4f {
+	let indices = bitcast<vec4u>(path_row(list + i / 4u, stored));
+	return path_row(indices[i % 4u], stored);
+}
+
 // Fixed-size spatial bins bound fragment work to nearby geometry. Empty
 // interior bins require no edge reads at all. Near edges, integrate winding
 // rather than distance: intersecting/overlapping contours have no fake seams.
@@ -222,7 +229,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		let ray = local + (center - p) - reference;
 		var winding = initial;
 		for (var i = 0u; i < count; i++) {
-			let e = path_row(bitcast<u32>(path_row(list + i / 4u, stored)[i % 4u]), stored);
+			let e = path_edge(list, i, stored);
 			winding += edge_crossing(e.xy - reference, e.zw - reference, ray);
 		}
 		return path_inside(winding, evenodd);
@@ -232,7 +239,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	var winding = initial;
 	var distance2 = 1e30;
 	for (var i = 0u; i < count; i++) {
-		let e = path_row(bitcast<u32>(path_row(list + i / 4u, stored)[i % 4u]), stored);
+		let e = path_edge(list, i, stored);
 		let delta = e.zw - e.xy;
 		let t = clamp(dot(local - e.xy, delta) / max(dot(delta, delta), 1e-30), 0.0, 1.0);
 		let d = local - (e.xy + t * delta);
@@ -254,7 +261,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		var w0 = vec4i(initial);
 		var w1 = vec4i(initial);
 		for (var i = 0u; i < count; i++) {
-			let e = path_row(bitcast<u32>(path_row(list + i / 4u, stored)[i % 4u]), stored);
+			let e = path_edge(list, i, stored);
 			let a = e.xy - reference;
 			let b = e.zw - reference;
 			w0 += vec4i(
