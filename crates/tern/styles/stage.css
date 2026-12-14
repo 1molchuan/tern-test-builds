@@ -305,45 +305,56 @@ html.tn-w-git .tn-head .tn-git {
 }
 /* the focus light of a split's focused pane (its header's top, else its body's; the veil alone hardly shows over a
    task-manager block and not at all over a browser block's page) and of a focused PiP (its strip's): a crisp
-   --grad line across the whole top over a soft reflection falling ~18px into the pane. Where a top corner is
-   rounded, the line follows the curve and runs a little way down that side before fading out (--tn-focus-l/-r,
+   --grad line across the whole top over a soft reflection. Where a top corner is
+   rounded, the line follows the curve and fades over the radius ±3px (--tn-focus-l/-r,
    the line's width there: style.css and pip.css set them with the corners they round); a square corner ends it
    at the top. The light takes the top corners alone: a bottom one inherited from a card's foot would bend the
    run inward, and its box never changes, so neither does its corner: every motion is a mask layer's size or
-   place. One mask, bottom layer up: the border box less its top row and less the content box (the curve and the
+   place. One mask, bottom layer up: the area below the top row less the content box (the curve and the
    sides), the bloom added, both cut by the fold (how far down the reflection reaches), the line's top row
    added, and the whole cut by three gates anchored left, right and middle, so a sweep can grow or shrink the
    light from any of them as one piece.
 
    Every pane that can take focus wears it; --tn-fold and --tn-lit (the pane's state, below) show it. The
-   reflection is a transition of the fold's place: it grows slowly down from the line once the line has mostly
-   landed, and folds back up as focus leaves, the light hidden as the handoff ends. */
-.tn-stage .tn-pane.headed.multi .tn-head::before,
-.tn-stage .tn-pane.multi:not(.headed) .tn-body::before,
-.tn-stage .tn-pane.pip .tn-head::before {
-	content: '';
+   reflection unfolds as the line lands and folds back up as focus leaves, the light hidden as the handoff ends. */
+.tn-focus {
+	display: none;
+}
+.tn-stage .tn-pane.headed.multi .tn-head > .tn-focus,
+.tn-stage .tn-pane.multi:not(.headed) .tn-body > .tn-focus,
+.tn-stage .tn-pane.pip .tn-head > .tn-focus {
+	display: block;
 	position: absolute;
 	left: 0;
 	right: 0;
 	top: 0;
 	z-index: 7;
+	/* A continuous corner needs up to 1.53 radii in its half of the box. This
+	   bounds the raster only; the fade below uses the host's radius, not its height. */
 	height: 100%;
-	max-height: calc(var(--tn-card-r) + 24px);
+	max-height: calc(3.1 * var(--tn-focus-radius));
 	padding: 1px var(--tn-focus-r, 0px) 0 var(--tn-focus-l, 0px);
 	border-top-left-radius: inherit;
 	border-top-right-radius: inherit;
 	pointer-events: none;
-	background: var(--grad);
 	opacity: var(--tn-lit, 0);
-	/* gate ×3 · line · fold (twice the box's height, its fade ending at the box's foot: placed y 100% it
-	   overhangs the box entirely, so sliding it up folds the reflection in place) · bloom (below the line's
-	   row) · content box · border box (less the row under it) · the line's row */
+	/* The host clips the outer curve once. Keep the paint and sweep masks rectangular:
+	   repeating the rounded clip multiplies away the antialiasing at the edge. Only the
+	   content-box cutout needs the inherited radii, for the line's inner curve. */
+	&::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: var(--grad);
+	}
+	/* gate ×3 · line · fold · bloom · area below the line's row · content box */
+	--tn-reach: calc(var(--tn-focus-radius) + 3px);
 	mask-image:
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
-		linear-gradient(#000 12px, transparent 50%),
+		linear-gradient(#000 calc(var(--tn-focus-radius) - 3px), transparent var(--tn-reach)),
 		linear-gradient(
 			transparent 1px,
 			rgb(0 0 0/15%) 1px,
@@ -352,25 +363,23 @@ html.tn-w-git .tn-head .tn-git {
 			transparent 19px
 		),
 		linear-gradient(#000 0 0),
-		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0);
-	mask-size: 100% 100%, 100% 100%, 100% 100%, 100% 1px, 100% 200%, auto, auto, auto, 100% 1px;
-	mask-position: 0 0, 100% 0, 50% 0, 0 0, 0 var(--tn-fold, 100%), 0 0, 0 0, 0 0, 0 0;
+	mask-size: 100% 100%, 100% 100%, 100% 100%, 100% 1px, auto, auto, auto, auto;
+	mask-position: 0 0, 100% 0, 50% 0, 0 0, 0 var(--tn-fold, calc(-1 * var(--tn-reach))), 0 0, 0 1px, 0 0;
 	mask-repeat: no-repeat;
-	mask-clip:
-		border-box, border-box, border-box, border-box, border-box, border-box, content-box, border-box,
-		border-box;
-	mask-composite: intersect, intersect, intersect, add, intersect, add, exclude, subtract, add;
+	mask-clip: no-clip, no-clip, no-clip, no-clip, no-clip, no-clip, no-clip, content-box;
+	mask-composite: intersect, intersect, intersect, add, intersect, add, subtract, add;
 	transition: var(--tn-focus-tr);
 	animation: var(--tn-focus-a, none);
 }
 .tn-pane {
+	--tn-focus-radius: var(--tn-card-r);
 	--tn-focus-tr: mask-position 0.26s cubic-bezier(0.5, 0, 0.75, 0), opacity 0s linear 0.24s;
 	&.multi.on,
 	&.pip-focus {
-		--tn-fold: 0%;
+		--tn-fold: 0px;
 		--tn-lit: 1;
-		--tn-focus-tr: mask-position 0.9s cubic-bezier(0.4, 0, 0.2, 1) 0.16s, opacity 0s;
+		--tn-focus-tr: mask-position 0.5s cubic-bezier(0.4, 0, 0.2, 1) 0.12s, opacity 0s;
 	}
 }
 /* focus handoff (stage.rs hand_off_focus): the light leaving (.was) drains toward the pane taking focus, line,
@@ -406,11 +415,10 @@ html.tn-w-git .tn-head .tn-git {
 			var(--tn-sweep-r, 100%) 100%,
 			var(--tn-sweep-c, 100%) 100%,
 			100% 1px,
-			100% 200%,
 			auto,
 			auto,
 			auto,
-			100% 1px;
+			auto;
 	}
 }
 @keyframes tnFocusOut {
@@ -420,11 +428,10 @@ html.tn-w-git .tn-head .tn-git {
 			var(--tn-sweep-r, 100%) 100%,
 			var(--tn-sweep-c, 100%) 100%,
 			100% 1px,
-			100% 200%,
 			auto,
 			auto,
 			auto,
-			100% 1px;
+			auto;
 	}
 }
 

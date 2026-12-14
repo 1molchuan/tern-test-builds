@@ -115,7 +115,7 @@
 	#panel.ph-chat .tn-body {
 		padding-bottom: 0;
 	}
-	.tn-stage .tn-pane.multi > :is(.tn-head, .tn-body)::before,
+	#panel .tn-focus,
 	.tn-grip {
 		display: none;
 	}

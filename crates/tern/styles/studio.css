@@ -237,7 +237,7 @@
 		--hp-gap: 7px;
 		--hp-d: 31px;
 	}
-	.tn-stage .tn-pane.headed.multi .tn-head::before {
+	.tn-stage .tn-pane.headed.multi .tn-head > .tn-focus {
 		display: none;
 	}
 	.tn-glyph {

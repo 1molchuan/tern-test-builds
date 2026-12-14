@@ -75,14 +75,15 @@
 	}
 	&.headed {
 		.tn-head {
+			--tn-focus-radius: calc(var(--tn-card-r) / var(--tn-zoom, 1));
 			overflow: hidden;
 			background-color: var(--panel);
 		}
 		&.edge-t.edge-l .tn-head {
-			border-top-left-radius: calc(var(--tn-card-r) / var(--tn-zoom, 1));
+			border-top-left-radius: var(--tn-focus-radius);
 		}
 		&.edge-t.edge-r .tn-head {
-			border-top-right-radius: calc(var(--tn-card-r) / var(--tn-zoom, 1));
+			border-top-right-radius: var(--tn-focus-radius);
 		}
 		&.edge-t .tn-body,
 		.tn-body {

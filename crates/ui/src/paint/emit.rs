@@ -4137,6 +4137,36 @@ mod tests {
 	}
 
 	#[test]
+	fn unclipped_masks_keep_the_whole_snapped_edge_at_fractional_bounds() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;background:#fff}
+			.ring{position:absolute;left:2.25px;top:2.25px;width:13.5px;height:13.5px;
+				box-sizing:border-box;padding:1px;background:#000;
+				mask-image:linear-gradient(#000 0 0),linear-gradient(#000 0 0);
+				mask-repeat:no-repeat;mask-clip:no-clip,content-box;mask-composite:subtract}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		div(&mut doc, body, "ring");
+		doc.set_viewport(20.0, 20.0, 1.0);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		let output = render(&mut doc, &gpu, &mut renderer);
+		let black = Rgba8([0, 0, 0, 255]);
+		let white = Rgba8([255, 255, 255, 255]);
+		for (x, y) in [(2, 8), (15, 8), (8, 2), (8, 15)] {
+			assert_eq!(output.pixel(x, y), black, "edge at {x},{y}");
+		}
+		assert_eq!(output.pixel(8, 8), white);
+		assert_eq!(output.pixel(16, 8), white);
+	}
+
+	#[test]
 	fn svg_image_mask_modes_respect_tile_position_and_repeat() {
 		let Ok(gpu) = gfx::Gpu::new() else {
 			return;

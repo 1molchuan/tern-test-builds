@@ -40,6 +40,7 @@
 	:scope .tn-pane.pip {
 	border-radius: var(--pip-r);
 	/* every corner is round: the focus light (stage.css) runs down both sides */
+	--tn-focus-radius: var(--pip-r);
 	--tn-focus-l: 1px;
 	--tn-focus-r: 1px;
 	background: var(--tv-bg);

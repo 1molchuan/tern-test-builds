@@ -1328,6 +1328,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	doc.set_native_decor(veil, true);
 	let ring = ui!(retain doc, inner => <div class="tn-zoomring" aria-hidden="true"/>);
 	doc.set_native_decor(ring, true);
+	ui!(retain doc, inner => <div class="tn-focus" aria-hidden="true"/>);
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
 	sync_progress(doc, inner, None);
@@ -3683,6 +3684,7 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 				let mut cloned = ev.clone();
 				super::defer(doc, move |app| head_press(app, id, &mut cloned));
 			}}>
+			<div class="tn-focus" aria-hidden="true"/>
 			<span ref={&mut glyph} class="tn-glyph" aria-hidden="true"/>
 			<span class="tn-st" memo={(head.agent, live, locale)}>
 				if head.agent {

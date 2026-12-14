@@ -55,7 +55,7 @@ versions (`src/changelog.rs`).
 - AI usage widgets name monthly limits 30d, like the 5h and 7d ones, instead of Monthly
 - A shortcut's keycap is one cap instead of a cap per key, and on Windows and Linux menus, tooltips and keycaps drop the + signs and show ⇧ for Shift, ↵ for Enter and the Windows logo for the Windows key
 - With Settings › Keyboard › Ctrl and ⌘ swapped on, menus, tooltips and keycaps show shortcuts in macOS's symbols (⇧⌘V) instead of Ctrl+Shift+V
-- Focused panes glow softly along their top edge and around rounded corners instead of a thin line cut off at the corners; moving focus slides the line over before the glow settles
+- The focused pane’s highlight follows the top corners smoothly, with a soft glow beneath it. When you move focus, the line slides over before the glow settles
 - In Settings, the highlight in the list of pages glides to the page you pick instead of jumping there
 - The Notification Center stacks what's working into one card until you click it open, and its rows no longer repeat "Working…" under the Working heading
 - Git drops the select-all checkbox and Staged dot from Changes headers. On desktop, Unstaged shows line totals; Stage all changes stays in the palette

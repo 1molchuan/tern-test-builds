@@ -7,7 +7,11 @@ use smallvec::SmallVec;
 use stencil_color::Rgba;
 use stencil_math::Vec2;
 
-use super::{PaintCx, emit::Emitter, geometry::BoxGeom};
+use super::{
+	PaintCx,
+	emit::Emitter,
+	geometry::{BoxGeom, LocalPx, PxRect},
+};
 use crate::{
 	ComputedStyle, Document, NodeId,
 	css::{
@@ -925,6 +929,7 @@ pub(super) fn apply_mask(e: &mut Emitter<'_>, node: NodeId, g: &BoxGeom, bounds:
 	let reads = FragmentReads::default();
 	let style = &*e.doc.node(node).style.computed;
 	let layers = images(style, Property::MaskImage);
+	let mut footprint = None;
 	e.scene.push_mask(bounds, BlendMode::DestinationIn, false);
 	for (i, image) in layers.iter().enumerate().rev() {
 		let mode = keyword_at(style, Property::MaskMode, i, Keyword::MatchSource);
@@ -960,7 +965,23 @@ pub(super) fn apply_mask(e: &mut Emitter<'_>, node: NodeId, g: &BoxGeom, bounds:
 			if let Image::Url(url) = image {
 				reads.url(e.doc, url);
 			}
-			paint_mask_image(e, node, g, bounds, style, i, image);
+			let clip = keyword_at(style, Property::MaskClip, i, Keyword::BorderBox);
+			let area = if clip == Keyword::NoClip {
+				// Ink bounds limit the raster, not mask coverage. A fractional
+				// edge would dim the last texel once per intersecting layer.
+				let rect = footprint.get_or_insert_with(|| {
+					let phase = e.offset / e.scale;
+					PxRect::<LocalPx>::new(bounds + phase)
+						.cover(e.scale)
+						.at_density(e.scale)
+						.raw()
+						- phase
+				});
+				(*rect, gfx::Radii::ZERO)
+			} else {
+				g.area(clip)
+			};
+			paint_mask_image(e, node, g, area, style, i, image);
 		}
 		if group {
 			e.scene.pop_layer();
@@ -974,17 +995,11 @@ fn paint_mask_image(
 	e: &mut Emitter<'_>,
 	node: NodeId,
 	g: &BoxGeom,
-	bounds: gfx::Rect,
+	(clip, radii): (gfx::Rect, gfx::Radii),
 	style: &ComputedStyle,
 	i: usize,
 	image: &Image,
 ) {
-	let clip = keyword_at(style, Property::MaskClip, i, Keyword::BorderBox);
-	let (clip, radii) = if clip == Keyword::NoClip {
-		(bounds, gfx::Radii::ZERO)
-	} else {
-		g.area(clip)
-	};
 	if clip.is_empty() {
 		return;
 	}
