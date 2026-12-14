@@ -30,9 +30,18 @@
 //! out after each. A folder still there then gets its leading directories
 //! back, capped (`max-width`) by what they overflow with every fact shown,
 //! or stays its last directory while not even an ellipsized leading one
-//! fits. It runs when the bar's
-//! width or its node's subtree changed, or when a sync changed the view's
-//! decos in it or how anything measures ([`Bar::due`]).
+//! fits. It runs when the bar's width changed, when a sync changed the
+//! view's decos in it or how anything measures ([`Bar::refit`]), and when
+//! what its items say changed (its node's subtree, a deco's text:
+//! [`Bar::check`]).
+//!
+//! A change in what the items say keeps the last fit while it still holds
+//! ([`holds`]): the row still shows whole, has the same items, the facts
+//! are unchanged, and the items that keep their natural width (all but the
+//! folder and the facts) have not given up the room the last item cut needs
+//! to come back ([`Held::headroom`]). Measuring lays every item out at its
+//! natural width, a layout a frame can end on and paint; a working session's
+//! tok/s, cost and checkout counts change many times a turn.
 //!
 //! The folded composer's caption (the view's `.sf-caption` deco, laid over
 //! the bar) then gets the room up to the usage ([`end_caption`]), so a long
@@ -44,7 +53,7 @@
 //! model chip; `--sf-caption-end` on the caption.
 
 use stencil_i18n::tr;
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{Document, Kind, Node, surface::EpochId};
 use stencil_ui::{
 	Atom, Document as UiDocument, EventKind, NodeId, Tag,
 	css::{Keyword, Length, Property},
@@ -84,27 +93,77 @@ const FACTS: usize = 5;
 /// The bar's fit, kept in the view's state.
 #[derive(Default)]
 pub struct Bar {
-	/// A sync changed the view's decos in the bar or how its items measure
-	/// (a new look): the next fit runs even if nothing else moved.
-	pub due:     bool,
+	/// What a sync asked of the next fit ([`Self::check`], [`Self::refit`]).
+	due:         Due,
 	/// The bar element last fitted, its width (px) and its node's subtree
 	/// revision.
-	fitted:      Option<(NodeId, f32, stencil_term::surface::EpochId)>,
+	fitted:      Option<(NodeId, f32, EpochId)>,
 	/// Measurement to consume on the next layout of this same subtree.
 	trial:       Option<Trial>,
+	/// Where the last fit left the row, while nothing measures it.
+	held:        Option<Held>,
 	/// The caption and its last written inset, in CSS px.
 	caption_end: Option<(NodeId, Option<f32>)>,
 	/// The effort glyph merged into the model chip, while drawn.
 	merged:      Option<Merged>,
 }
 
+impl Bar {
+	/// What an item in the bar says changed (a deco's text), or the caption
+	/// joined the bar: the next fit keeps its cuts while they still hold
+	/// ([`holds`]).
+	pub(crate) fn check(&mut self) {
+		if self.due == Due::None {
+			self.due = Due::Check;
+		}
+	}
+
+	/// The view's decos in the bar came, went or moved, or how its items
+	/// measure changed (a new look, a fold): the next fit measures every item
+	/// again.
+	pub(crate) const fn refit(&mut self) {
+		self.due = Due::Full;
+	}
+
+	/// Whether a sync asked for a fit ([`Self::check`], [`Self::refit`]).
+	pub(crate) fn due(&self) -> bool {
+		self.due != Due::None
+	}
+}
+
+/// How much of the bar's fit a sync asked for.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Due {
+	#[default]
+	None,
+	/// See [`Bar::check`].
+	Check,
+	/// See [`Bar::refit`].
+	Full,
+}
+
+/// Where the last fit left the bar's row ([`holds`]).
+struct Held {
+	/// The items in the row that keep their natural width (all but the
+	/// folder, the facts and what grows), with their widths (px).
+	widths:   Vec<(NodeId, f32)>,
+	/// The facts' subtree revision: they size themselves within the row, so
+	/// a change in them is measured again.
+	facts:    Option<EpochId>,
+	/// How many px those items must give up before the last item cut fits
+	/// again; infinite with nothing cut.
+	headroom: f32,
+}
+
 enum Trial {
-	/// The remaining steps after an earlier cut (or all items at natural width).
-	Cut { from: usize, merged: bool },
+	/// The remaining steps after an earlier cut (or all items at natural
+	/// width), and the room the last item cut took (px).
+	Cut { from: usize, merged: bool, last: Option<f32> },
 	/// Compare the full path with the space its last directory occupied.
 	Place { leaf: f32 },
-	/// Use the ordinary flex layout to end the caption and fit the facts.
-	Caption,
+	/// Use the ordinary flex layout to end the caption and fit the facts,
+	/// then hold the row ([`Held::headroom`]).
+	Caption { headroom: f32 },
 }
 
 pub(crate) fn fitting(st: &view::State) -> bool {
@@ -139,14 +198,23 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 	};
 	let width = cx.ui.box_size(el).w;
 	let key = (el, width, doc.subtree_epoch(bar));
+	let measuring = cx.ui.has_class(el, "sf-measure");
 	let state = &mut cx.st.composer.bar;
 	if width <= 0.0 {
 		state.trial = None;
 		state.fitted = None;
+		state.held = None;
 		return false;
 	}
-	let trial = if state.due || state.fitted != Some(key) {
-		state.due = false;
+	// Only what the items say changed, in a row this element fitted at this
+	// width and no longer measures: the last fit may still hold.
+	let mut check = false;
+	let trial = if state.due != Due::None || state.fitted != Some(key) {
+		check = state.due != Due::Full
+			&& state.trial.is_none()
+			&& !measuring
+			&& state.fitted.is_some_and(|(e, w, _)| e == el && w == width);
+		state.due = Due::None;
 		state.fitted = Some(key);
 		state.trial = None;
 		None
@@ -176,31 +244,36 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 	});
 	let [place, ..] = steps;
 	let extras = child(doc, bar, "extras");
+	let facts = extras.map(|n| doc.subtree_epoch(n));
+	let flexible = [place, steps[FACTS]];
 	let cut = Atom::new("sf-cut");
 	if let Some(trial) = trial {
 		match trial {
-			Trial::Cut { from, merged } => {
+			Trial::Cut { from, merged, last } => {
 				let model = drawn("model");
 				let effort = child(doc, bar, "effort");
 				let give = extras.map_or(0.0, |x| give(cx, x, steps[FACTS]));
-				cut_items(cx, el, steps, from, merged, model.zip(effort), give);
+				let pair = model.zip(effort);
+				cut_items(cx, el, steps, Cutting { from, merged, last, pair, give });
 			},
 			Trial::Place { leaf } => {
 				if let Some(place) = place {
 					fit_place(cx, el, place, leaf);
 				}
-				finish_measure(cx, el);
+				finish_measure(cx, el, f32::INFINITY);
 			},
-			Trial::Caption => {
+			Trial::Caption { headroom } => {
 				end_caption(cx, bar, el, steps[USAGE]);
 				if let Some(extras) = extras {
 					cx.st.refit.push(extras.id().to_owned());
 				}
+				let widths = rigid(cx.ui, el, flexible);
+				cx.st.composer.bar.held = Some(Held { widths, facts, headroom });
 			},
 		}
 		return cx.ui.generation() != before;
 	}
-	if !cx.ui.has_class(el, "sf-measure")
+	if !measuring
 		&& cx.st.composer.bar.merged.is_none()
 		&& extras.is_none_or(|n| n.kind() == Kind::Status)
 		&& steps
@@ -217,12 +290,19 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 		&& fits_whole(cx.ui, el)
 	{
 		end_caption(cx, bar, el, steps[USAGE]);
+		let widths = rigid(cx.ui, el, flexible);
+		cx.st.composer.bar.held = Some(Held { widths, facts, headroom: f32::INFINITY });
 		return cx.ui.generation() != before;
 	}
+	if check && holds(cx, el, place, flexible, facts) {
+		end_caption(cx, bar, el, steps[USAGE]);
+		return cx.ui.generation() != before;
+	}
+	cx.st.composer.bar.held = None;
 	// Without items to give way there is nothing to measure.
 	if extras.is_none() && cx.st.composer.bar.merged.is_none() && steps.iter().all(Option::is_none) {
-		if cx.ui.has_class(el, "sf-measure") {
-			finish_measure(cx, el);
+		if measuring {
+			finish_measure(cx, el, f32::INFINITY);
 		} else {
 			end_caption(cx, bar, el, None);
 		}
@@ -245,21 +325,102 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 		view::with_mounted(cx, extras.id(), kinds::unfit);
 	}
 	cx.ui.add_class(el, "sf-measure");
-	cx.st.composer.bar.trial = Some(Trial::Cut { from: 0, merged: false });
+	cx.st.composer.bar.trial = Some(Trial::Cut { from: 0, merged: false, last: None });
 	cx.ui.generation() != before
+}
+
+/// Whether the last fit of bar `el` still holds after what its items say
+/// changed (see the module docs): its row still shows whole, with the same
+/// items keeping their natural width, the same `facts` revision, and short
+/// of room for the last item cut. A folder squeezed to fit (`place` capped,
+/// or its last directory alone) also wants none of that room back. Holding,
+/// the row is kept as the items' new widths left it.
+fn holds(
+	cx: &mut Cx<'_>,
+	el: NodeId,
+	place: Option<NodeId>,
+	flexible: [Option<NodeId>; 2],
+	facts: Option<EpochId>,
+) -> bool {
+	let ui = &*cx.ui;
+	let Some(held) = cx.st.composer.bar.held.as_mut() else {
+		return false;
+	};
+	if held.facts != facts || overflow(ui, el) > SLACK {
+		return false;
+	}
+	let widths = rigid(ui, el, flexible);
+	if widths.len() != held.widths.len()
+		|| widths
+			.iter()
+			.zip(&held.widths)
+			.any(|((a, _), (b, _))| a != b)
+	{
+		return false;
+	}
+	let l = ui.node(el).layout();
+	let (left, right) = (l.border.left + l.padding.left, l.width - l.border.right - l.padding.right);
+	let drop = Atom::new("sf-drop");
+	if !widths
+		.iter()
+		.all(|&(item, _)| child_whole(ui, item, left, right, drop))
+	{
+		return false;
+	}
+	let grew = widths.iter().map(|&(_, w)| w).sum::<f32>()
+		- held.widths.iter().map(|&(_, w)| w).sum::<f32>();
+	let squeezed = place.is_some_and(|p| {
+		let n = ui.node(p);
+		n.layout().has_box
+			&& (n.has_class(Atom::new("sf-leaf"))
+				|| !n.style().computed.is(Property::MaxWidth, Keyword::None))
+	});
+	if held.headroom + grew <= 0.0 || (squeezed && grew < -SLACK) {
+		return false;
+	}
+	held.headroom += grew;
+	held.widths = widths;
+	true
+}
+
+/// The children of bar `el` in its row that keep their natural width once
+/// it fits, with their widths (px): all but the `flexible` ones (the folder,
+/// the facts) and what grows into the room left.
+fn rigid(ui: &UiDocument, el: NodeId, flexible: [Option<NodeId>; 2]) -> Vec<(NodeId, f32)> {
+	ui.children(el)
+		.iter()
+		.copied()
+		.filter(|&c| {
+			let n = ui.node(c);
+			let style = &n.style().computed;
+			n.layout().has_box
+				&& !flexible.contains(&Some(c))
+				&& !style.is(Property::Position, Keyword::Absolute)
+				&& !style.is(Property::Position, Keyword::Fixed)
+				&& style.number(Property::FlexGrow).unwrap_or(0.0) <= 0.0
+		})
+		.map(|c| (c, ui.node(c).layout().width))
+		.collect()
+}
+
+/// Where [`cut_items`] goes on from, and what it works with.
+struct Cutting<'a> {
+	/// The first step still to take.
+	from:   usize,
+	/// Whether the effort chip merged into the model chip.
+	merged: bool,
+	/// The room (px) the last item cut took.
+	last:   Option<f32>,
+	/// The model chip and the effort chip's node, to merge.
+	pair:   Option<(NodeId, &'a Node)>,
+	/// What the facts give up dropping to their narrowest one ([`give`]).
+	give:   f32,
 }
 
 /// Cut every item known to be necessary from this snapshot. Merging can
 /// change the model width, so wait for its layout before deciding on usage.
-fn cut_items(
-	cx: &mut Cx<'_>,
-	el: NodeId,
-	steps: [Option<NodeId>; STEPS.len()],
-	from: usize,
-	mut merged: bool,
-	pair: Option<(NodeId, &Node)>,
-	give: f32,
-) {
+fn cut_items(cx: &mut Cx<'_>, el: NodeId, steps: [Option<NodeId>; STEPS.len()], at: Cutting<'_>) {
+	let Cutting { from, mut merged, mut last, pair, give } = at;
 	let gap = cx.ui.node(el).style().computed.px(Property::ColumnGap, 0.0);
 	let mut over = overflow(cx.ui, el) - give;
 	let mut remaining = steps
@@ -285,11 +446,14 @@ fn cut_items(
 			merged = merge(cx, model, effort);
 		}
 		over -= save;
+		last = Some(save);
 		if remaining.peek().is_some() && (step == MERGE || over <= SLACK) {
-			cx.st.composer.bar.trial = Some(Trial::Cut { from: step + 1, merged });
+			cx.st.composer.bar.trial = Some(Trial::Cut { from: step + 1, merged, last });
 			return;
 		}
 	}
+	// Taking the last item cut back would overflow by `over + save`.
+	let headroom = last.map_or(f32::INFINITY, |save| over + save - SLACK);
 	if !merged
 		&& let Some(m) = cx.st.composer.bar.merged.take()
 		&& cx.ui.contains(m.el)
@@ -304,7 +468,7 @@ fn cut_items(
 			return;
 		}
 	}
-	finish_measure(cx, el);
+	finish_measure(cx, el, headroom);
 }
 
 fn fit_place(cx: &mut Cx<'_>, el: NodeId, place: NodeId, leaf: f32) {
@@ -329,9 +493,9 @@ fn fit_place(cx: &mut Cx<'_>, el: NodeId, place: NodeId, leaf: f32) {
 	}
 }
 
-fn finish_measure(cx: &mut Cx<'_>, el: NodeId) {
+fn finish_measure(cx: &mut Cx<'_>, el: NodeId, headroom: f32) {
 	cx.ui.remove_class(el, "sf-measure");
-	cx.st.composer.bar.trial = Some(Trial::Caption);
+	cx.st.composer.bar.trial = Some(Trial::Caption { headroom });
 }
 
 /// The drawn dictation control (`omp.composer.dictation`) of bar `bar`.
@@ -407,19 +571,25 @@ fn shows_whole(ui: &UiDocument, el: NodeId, drop: Atom) -> bool {
 			.iter()
 			.chain(&l.anonymous)
 			.all(|inline| inline.origin[0] + inline.paragraph.max_content <= right + SLACK)
-		&& ui.children(el).iter().all(|&child| {
-			let n = ui.node(child);
-			if n.classes.contains(&drop) {
-				return false;
-			}
-			let c = n.layout();
-			!c.has_box
-				|| n.style().computed.is(Property::Position, Keyword::Absolute)
-				|| n.style().computed.is(Property::Position, Keyword::Fixed)
-				|| (c.x >= left - SLACK
-					&& c.x + c.width <= right + SLACK
-					&& shows_whole(ui, child, drop))
-		})
+		&& ui
+			.children(el)
+			.iter()
+			.all(|&child| child_whole(ui, child, left, right, drop))
+}
+
+/// Whether `child` of an element whose content box spans `left..right` (px)
+/// stays inside it and shows whole ([`shows_whole`]); out of flow or boxless,
+/// it does.
+fn child_whole(ui: &UiDocument, child: NodeId, left: f32, right: f32, drop: Atom) -> bool {
+	let n = ui.node(child);
+	if n.classes.contains(&drop) {
+		return false;
+	}
+	let c = n.layout();
+	!c.has_box
+		|| n.style().computed.is(Property::Position, Keyword::Absolute)
+		|| n.style().computed.is(Property::Position, Keyword::Fixed)
+		|| (c.x >= left - SLACK && c.x + c.width <= right + SLACK && shows_whole(ui, child, drop))
 }
 
 /// The child of `bar` with composer capability `part`.

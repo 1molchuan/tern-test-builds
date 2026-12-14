@@ -289,7 +289,7 @@ pub(super) fn sync_fold(cx: &mut Cx<'_>) {
 	if flipped {
 		// The end slot leaves the bar's row or rejoins it (omp-composer.css):
 		// the caption's end moves with the usage, and what moved glides.
-		cx.st.composer.bar.due = true;
+		cx.st.composer.bar.refit();
 		cx.st.composer.fold.glide = bar_el(cx).map_or_default(|bar| {
 			cx.ui
 				.children(bar)

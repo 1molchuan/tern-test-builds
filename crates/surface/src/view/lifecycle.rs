@@ -472,21 +472,26 @@ impl View {
 		changed |= crate::hovercard::sync(&mut cx);
 		changed |= fold::review(&mut cx);
 		cx.st.look.force = false;
-		let mut decos = sync_caption(&mut cx);
-		decos |= crate::tray::sync(&mut cx);
+		// The caption and the checkout chip ask the bar for what their change
+		// calls for themselves: what they say changes far more often than
+		// what the bar holds.
+		changed |= sync_caption(&mut cx);
+		let mut decos = crate::tray::sync(&mut cx);
 		crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
 		decos |= sync_attach(&mut cx);
 		changed |= sync_expand(&mut cx);
 		changed |= sync_slot(&mut cx);
 		decos |= sync_place(&mut cx);
-		decos |= sync_tags(&mut cx);
+		changed |= sync_tags(&mut cx);
 		decos |= sync_notes(&mut cx);
 		decos |= sync_provider(&mut cx);
 		decos |= sync_ask_bar(&mut cx);
 		decos |= crate::rewind::sync(&mut cx);
 		// The bar holds other decos, or its items measure anew: fit it again.
-		cx.st.composer.bar.due |= decos || reflow;
+		if decos || reflow {
+			cx.st.composer.bar.refit();
+		}
 		changed |= decos;
 		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);

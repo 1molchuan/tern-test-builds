@@ -347,7 +347,7 @@ impl State {
 			&& self.scrolling.pin.is_none()
 			&& self.scrolling.hit.is_none()
 			&& self.scrolling.scrolled.is_some()
-			&& !self.composer.bar.due
+			&& !self.composer.bar.due()
 			&& !ui.items_pending(self.regions[0])
 			&& self.fit.tracked.iter().all(|&c| !ui.items_pending(c))
 			&& self
