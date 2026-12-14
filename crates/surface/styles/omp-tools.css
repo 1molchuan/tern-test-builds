@@ -1106,8 +1106,42 @@
 	   cell is a bead on the line.
 	   A run that arrives settled (a resumed session) draws as it stands. */
 	:is(.sf-chat-reader, .sf-chat-spine) .sf-tool {
+		/* the line's resting gray, the thought rail's: what runs on past a state's dot to the next
+		   step, so a run of steps reads as one line */
+		--line-rest: rgb(from var(--t3) r g b/45%);
 		&.clamp-children > .sf-tool-head .sf-tool-time {
 			display: inline;
+		}
+		/* an inline tool's body is inset behind a guide of its own; a run's body puts the line on
+		   the fold's axis instead, the resting line through the body (its run boxes draw theirs
+		   over it, with the state on top), so a folded run's line and the run's are one */
+		&.clamp-children > .sf-tool-body {
+			position: relative;
+			margin-left: 0;
+			padding-left: 0;
+			box-shadow: none;
+			&::before {
+				content: '';
+				position: absolute;
+				left: calc(var(--line-axis, 7px) - 0.5px);
+				top: 0;
+				bottom: 0;
+				width: 1px;
+				background: var(--line-rest);
+			}
+			/* what else it holds (a job's row, a note, a nested call, images) on the text column,
+			   clear of the line */
+			> :not(.sf-col[data-role='omp.run']) {
+				margin-left: var(--line-text, 22px);
+			}
+			/* a wait's job tiles are its result well: open on the line like the console box under
+			   them, the first tile's dot on the text column */
+			> .sf-row[data-role='omp.job.tiles'] {
+				margin-left: var(--line-axis, 7px);
+				border-top-left-radius: 0;
+				border-bottom-left-radius: 0;
+				box-shadow: none;
+			}
 		}
 		/* every other tool's body: its words on the text column, its wells (code, diffs, output)
 		   open on the line, and the stretch drawn down live while the tool works with a breathing
@@ -1115,7 +1149,7 @@
 		   it), red with the dot kept when it failed. Tools this frequent take the light version of
 		   a run's motion: no wash, no bloom. */
 		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
-			--tool-tone: rgb(from var(--t3) r g b/45%);
+			--tool-tone: var(--line-rest);
 			/* where the stretch ends: the middle of the body's last line */
 			--tool-end: 10px;
 			position: relative;
@@ -1127,7 +1161,7 @@
 			/* a subagent's work hangs off its own line, on its glyph's axis (one line per level),
 			   drawn in the parent line's resting tone */
 			.sf-agent-kids {
-				box-shadow: inset 1px 0 0 var(--tool-tone);
+				box-shadow: inset 1px 0 0 var(--line-rest);
 			}
 			> :is(.sf-code, .sf-diff, .sf-ansi) {
 				margin-left: calc(var(--line-axis, 7px) - var(--line-text, 22px));
@@ -1144,7 +1178,7 @@
 				z-index: 1;
 				left: calc(var(--line-axis, 7px) - 0.5px);
 				top: 0;
-				bottom: var(--tool-end);
+				bottom: 0;
 				width: 1px;
 				border-radius: 1px;
 				background: var(--tool-tone);
@@ -1174,9 +1208,15 @@
 		}
 		&:is(.st-running, .st-pending, .st-error, .st-ask):not(.clamp-children, .sf-irc)
 			> .sf-tool-body {
+			/* the state down to its dot, the resting line on under it */
 			&::before {
 				left: calc(var(--line-axis, 7px) - 1px);
 				width: 2px;
+				background:
+					linear-gradient(var(--tool-tone), var(--tool-tone)) top / 100%
+						calc(100% - var(--tool-end)) no-repeat,
+					linear-gradient(var(--line-rest), var(--line-rest)) bottom / 1px var(--tool-end)
+						no-repeat;
 			}
 			&::after {
 				opacity: 1;
@@ -1287,6 +1327,16 @@
 			position: relative;
 			z-index: 0;
 			margin-left: calc(var(--line-axis, 7px) - var(--run-lead));
+			/* the resting line through the whole box, under the state's stretch */
+			&::before {
+				content: '';
+				position: absolute;
+				left: calc(var(--run-lead) - 0.5px);
+				top: 0;
+				bottom: 0;
+				width: 1px;
+				background: var(--line-rest);
+			}
 			border-radius: 0 var(--run-r, 10px) var(--run-r, 10px) 0;
 			background: linear-gradient(
 				90deg,
@@ -1306,6 +1356,9 @@
 			}
 			[data-role='omp.run.facts'] {
 				padding: 2px 0 var(--run-py, 8px);
+				&:empty {
+					display: none;
+				}
 			}
 			[data-role='omp.run.time'] {
 				font-size: 0;
