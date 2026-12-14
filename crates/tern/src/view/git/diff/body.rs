@@ -46,7 +46,7 @@ use stencil_git::{
 };
 use stencil_highlight::{Grammar, Job, Spans};
 use stencil_i18n::tr;
-use stencil_kit::IconButton;
+use stencil_kit::{IconButton, MenuItem};
 use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -412,7 +412,7 @@ pub(super) fn install(ui: &mut Document, root: NodeId, space: NodeId, id: u64) {
 			RowsAction::ApplyHunk { revision, header, action } => {
 				apply_hunk(app, id, revision, header, action);
 			},
-			RowsAction::Note { comment, what } => note_action(app, id, comment, what),
+			RowsAction::NoteMenu { comment, anchor } => note_menu(app, id, comment, anchor),
 			RowsAction::Comment { shape, idx, old } => {
 				if surface(app, id).is_some_and(|d| d.body.data.shape == shape) {
 					comments::on_row(app, id, idx, old);
@@ -462,28 +462,34 @@ pub(super) enum RowsAction {
 	ApplyHunk { revision: u64, header: usize, action: RowAction },
 	/// Compose on a line of this visual layout.
 	Comment { shape: u64, idx: usize, old: bool },
-	/// Act on the comment with id `comment`.
-	Note { comment: u64, what: NoteAction },
+	/// Open the saved comment's action menu under `anchor`.
+	NoteMenu { comment: u64, anchor: NodeId },
 }
 
-/// What [`RowsAction::Note`] does with its comment.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum NoteAction {
-	/// Ask an agent about it.
-	Ask,
-	/// Edit it.
-	Edit,
-	/// Delete it.
-	Delete,
-}
-
-/// Applies [`RowsAction::Note`] to comment `comment` of block `id`.
-pub(super) fn note_action(app: &mut Tern, id: u64, comment: u64, what: NoteAction) {
-	match what {
-		NoteAction::Ask => comments::ask_comment(app, id, comment),
-		NoteAction::Edit => comments::edit(app, id, comment),
-		NoteAction::Delete => comments::delete(app, id, comment),
+fn note_menu(app: &mut Tern, id: u64, comment: u64, anchor: NodeId) {
+	if !app.ui.contains(anchor) {
+		return;
 	}
+	let run = |action: fn(&mut Tern, u64, u64)| {
+		move |doc: &mut Document| crate::view::defer(doc, move |app| action(app, id, comment))
+	};
+	menus::toggle_below(
+		app,
+		anchor,
+		vec![
+			MenuItem::new(tr!("git.diff_body.ask_an_agent_about_it"))
+				.lead(Icon::Sparkle)
+				.on_click(run(comments::ask_comment)),
+			MenuItem::new(tr!("git.diff_body.edit_comment"))
+				.lead(Icon::Pen)
+				.on_click(run(comments::edit)),
+			MenuItem::separator(),
+			MenuItem::new(tr!("git.diff_body.delete_comment"))
+				.lead(Icon::Trash)
+				.danger()
+				.on_click(run(comments::delete)),
+		],
+	);
 }
 
 /// What block `id`'s open file's body shows.
@@ -1883,19 +1889,12 @@ fn note_row(ui: &mut Document, b: &Body, node: NodeId, note: usize, line: u32) {
 						<span class="kd-no" title={tr!("git.diff_body.the_line_reads_otherwise_now")}>{tr!("git.diff_body.outdated")}</span>
 					}
 					<span class="kd-nd">{date_str}</span>
-					<span class="spacer"/>
-					<IconButton class="kd-nb" icon={Icon::Sparkle}
-						label={tr!("git.diff_body.ask_an_agent_about_it")}
-						title={tr!("git.diff_body.ask_an_agent_in_this_repository")}
-						on:click={RowsAction::Note { comment, what: NoteAction::Ask }}/>
-					<IconButton class="kd-nb" icon={Icon::Pen}
-						label={tr!("git.diff_body.edit_comment")}
-						title={tr!("git.diff_body.edit_comment")}
-						on:click={RowsAction::Note { comment, what: NoteAction::Edit }}/>
-					<IconButton class="kd-nb bad" icon={Icon::Trash}
-						label={tr!("git.diff_body.delete_comment")}
-						title={tr!("git.diff_body.delete_comment")}
-						on:click={RowsAction::Note { comment, what: NoteAction::Delete }}/>
+					<button class="icon-btn kd-nb" type="button" aria-haspopup="menu"
+						aria-label={tr!("git.toolbar.more_actions")}
+						title={tr!("git.toolbar.more_actions")}
+						on:click={move |doc: &mut Document, ev: &mut Event| {
+							doc.emit(ev.current, RowsAction::NoteMenu { comment, anchor: ev.current });
+						}}><i:more/></button>
 				</span>
 			</span>
 		</span>
@@ -2234,9 +2233,8 @@ fn diff_row_at(app: &mut Tern, id: u64, y: f32) -> Option<(usize, bool)> {
 }
 
 /// A press in block `id`'s rows: gutter presses pick (and start a drag
-/// pick), right-clicks open the rows menu, a review line's comment button
-/// opens the composer on it (or on the picked lines it is among); a
-/// comment's own buttons are left to click.
+/// pick), right-clicks open the rows menu, and a review line's comment
+/// button opens its composer. The saved comment's menu handles its own click.
 pub fn press(doc: &mut Document, id: u64, ev: &mut Event) {
 	if doc.closest(ev.target, ".kd-nb").is_some() {
 		return;

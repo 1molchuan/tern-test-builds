@@ -859,15 +859,16 @@
 		letter-spacing: -0.003em;
 	}
 	:scope.sf-dock > .sf-col:not([data-role]) {
+		--sp-paper-top: 12px;
 		position: relative;
 		gap: 4px;
-		padding: 12px var(--sp-side) 10px;
+		padding: var(--sp-paper-top) var(--sp-side) 10px;
 		background: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.018));
 		box-shadow: inset 0 1px 0 var(--l2);
 		transition: padding 0.32s var(--ease);
 	}
 	:scope.sf-folded.sf-dock > .sf-col:not([data-role]) {
-		padding-top: 5px;
+		--sp-paper-top: 5px;
 		padding-bottom: 5px;
 	}
 	/* talking to a /btw note: the strip's top edge turns the accent and glows up into the transcript */
@@ -888,6 +889,7 @@
 		border-radius: 0;
 		background: none;
 		backdrop-filter: none;
+		-stencil-rim: none;
 		box-shadow: none;
 		animation: none;
 	}
@@ -1190,7 +1192,14 @@
 		transition:
 			min-height 0.32s var(--ease),
 			gap 0.32s var(--ease),
-			padding 0.32s var(--ease);
+			padding 0.32s var(--ease),
+			margin 0.32s var(--ease);
+		/* Include the meter in the editor's paint bounds without moving the draft. */
+		&:has(> .sf-meter[data-role='omp.composer.context']) {
+			--sp-context-room: calc(var(--sp-paper-top, 0px) + 16px);
+			margin-top: calc(0px - var(--sp-context-room));
+			padding-top: var(--sp-context-room);
+		}
 	}
 	:scope.sf-folded .sf-col[data-role^='omp.editor'] {
 		min-height: 26px;
@@ -1209,12 +1218,6 @@
 	:scope .sf-meter[data-role='omp.composer.context'] {
 		left: calc(var(--sp-side) - 8px);
 		right: 16px;
-	}
-	/* the share and window read on the paper just under the hairline: the band above it is the
-	   transcript's, running on under the dock (Chat::underlap), and drew over them there. Folded,
-	   the paper's one line has no room for them until the pointer is on the line */
-	:scope .sf-meter[data-role='omp.composer.context'] :is(.sf-mt-lbl, .sf-mt-total) {
-		top: 13px;
 	}
 	:scope.sf-folded
 		.sf-meter[data-role='omp.composer.context']:not(:hover)

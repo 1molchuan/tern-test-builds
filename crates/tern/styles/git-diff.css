@@ -1554,10 +1554,6 @@
 		font: 500 calc(12px * var(--tn-zoom, 1)) / 1 var(--sans);
 		color: var(--t2);
 		user-select: none;
-		.spacer {
-			display: block;
-			flex: 1;
-		}
 	}
 	.kd-ni {
 		width: calc(12px * var(--tn-zoom, 1));
@@ -1581,31 +1577,19 @@
 		background: rgb(from var(--warn) r g b/12%);
 	}
 	.kd-nb {
+		--kd-nb-size: calc(var(--kd-rh, 20px) - 4px * var(--tn-zoom, 1));
 		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: calc(22px * var(--tn-zoom, 1));
-		height: calc(var(--kd-rh, 20px) - 4px * var(--tn-zoom, 1));
+		width: var(--kd-nb-size);
+		height: var(--kd-nb-size);
+		margin-left: auto;
 		border-radius: calc(5px * var(--tn-zoom, 1));
 		color: var(--t3);
-		transition:
-			background-color 0.15s var(--ease),
-			color 0.15s var(--ease);
-		.ico {
+		> .ico {
 			width: calc(12px * var(--tn-zoom, 1));
 			height: calc(12px * var(--tn-zoom, 1));
 		}
 		&:hover {
 			color: var(--t1);
-			background: var(--l1);
-			transition:
-				background-color 0s,
-				color 0s;
-		}
-		&.bad:hover {
-			color: var(--bad-ink);
-			background: rgb(from var(--bad) r g b/8%);
 		}
 	}
 }
