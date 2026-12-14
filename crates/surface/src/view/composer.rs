@@ -456,6 +456,7 @@ pub(super) fn sync_caption(cx: &mut Cx<'_>) -> bool {
 			unport(cx, id);
 		}
 		cx.ui.remove(old.el);
+		cx.st.composer.bar.refit();
 		return true;
 	};
 	let mut changed = false;
@@ -514,7 +515,16 @@ pub(super) fn sync_caption(cx: &mut Cx<'_>) -> bool {
 		cap.turn = turn;
 		changed = true;
 	}
-	changed |= sync_status(cx, &mut cap);
+	// Joining the bar or saying something else, the caption lies over the
+	// row and leaves its fit be while it holds; what it shows coming from
+	// the row or going back moves the row's items.
+	if changed {
+		cx.st.composer.bar.check();
+	}
+	if sync_status(cx, &mut cap) {
+		cx.st.composer.bar.refit();
+		changed = true;
+	}
 	cx.st.composer.caption = Some(cap);
 	fold_usage(cx);
 	changed
@@ -977,11 +987,18 @@ pub(super) fn sync_place(cx: &mut Cx<'_>) -> bool {
 		(el, Placed::default())
 	});
 	let before = extras.filter(|&e| cx.ui.parent(e) == Some(host));
+	// The checkout chip follows the place chip ([`sync_tags`]).
+	let tags = cx.st.composer.tags.as_ref().map(|&(t, _)| t);
 	let kids = cx.ui.children(host);
-	let placed = kids
-		.iter()
-		.position(|&k| k == el)
-		.is_some_and(|i| before.is_none() || kids.get(i + 1).copied() == before);
+	let placed = kids.iter().position(|&k| k == el).is_some_and(|i| {
+		let next = kids.get(i + 1).copied();
+		let next = if next.is_some() && next == tags {
+			kids.get(i + 2).copied()
+		} else {
+			next
+		};
+		before.is_none() || next == before
+	});
 	if !placed {
 		cx.ui.insert_before(host, el, before);
 		changed = true;
@@ -1072,6 +1089,7 @@ pub(super) fn sync_tags(cx: &mut Cx<'_>) -> bool {
 			return false;
 		};
 		cx.ui.remove(el);
+		cx.st.composer.bar.refit();
 		return true;
 	};
 	let mut changed = false;
@@ -1122,11 +1140,15 @@ pub(super) fn sync_tags(cx: &mut Cx<'_>) -> bool {
 	});
 	if !placed {
 		cx.ui.insert_before(host, el, before);
+		cx.st.composer.bar.refit();
 		changed = true;
 	}
+	// What the chip says (the checkout's counts) keeps the bar's fit while
+	// it holds.
 	if !drawn.holds(tags) {
 		draw_tags(cx.ui, el, tags);
 		drawn.set(tags);
+		cx.st.composer.bar.check();
 		changed = true;
 	}
 	cx.st.composer.tags = Some((el, drawn));
