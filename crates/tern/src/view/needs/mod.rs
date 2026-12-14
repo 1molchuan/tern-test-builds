@@ -804,8 +804,9 @@ fn armed(app: &Tern, shelf: Shelf, front: Key) -> bool {
 		.is_some_and(|c| c.armed_at <= app.ui.now)
 }
 
-/// Shows surface `shelf`'s selection: the selected card's ring (`.sel`),
-/// its highlighted row (`.hl`), and the located pane.
+/// Shows surface `shelf`'s selection: the selected card (`.sel`, shaded
+/// while the keys are there), its highlighted row (`.hl`), and the located
+/// pane.
 fn restyle(app: &mut Tern, shelf: Shelf) {
 	let Tern { ui, needs, .. } = &mut *app;
 	let sf = match shelf {
@@ -829,9 +830,6 @@ fn restyle(app: &mut Tern, shelf: Shelf) {
 			}
 		}
 	}
-	// The Center holds the keys itself: its selection here always shows.
-	let shown = shelf == Shelf::Center || focused_in(app, shelf);
-	motion::ring(app, shelf, sel, shown);
 	locate(app);
 }
 

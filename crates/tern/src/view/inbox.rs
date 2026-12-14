@@ -69,9 +69,9 @@
 //! [`STAGGER_MS`]), rows glide as others come and go, new ones arrive from
 //! the right ([`arrive`]), dismissed ones slide away to the right one after
 //! another and what went by itself fades ([`depart`]); the sections under
-//! Needs you follow its height ([`shift_sections`]). The keys' selection is
-//! one hairline gliding from row to row ([`sync_ring`]). Every travel starts
-//! from where things show, on the document's clock, and no key waits for one.
+//! Needs you follow its height ([`shift_sections`]). The keys' selection
+//! shades its row (`inbox.css`). Every travel starts from where things show,
+//! on the document's clock, and no key waits for one.
 //!
 //! A pane counts as read once it has stayed in sight (focused, its window in
 //! front) for [`READ_MS`] ([`sync_sight`]): tabs and sessions passed through
@@ -438,7 +438,7 @@ pub struct Inbox {
 	sel:      Option<Stop>,
 	/// Its index in `stops`, kept for when it goes.
 	at:       usize,
-	/// The last selection came from the keys: it wears the ring.
+	/// The last selection came from the keys: its row is shaded.
 	keyed:    bool,
 	/// The keyboard stops in order.
 	stops:    Vec<Stop>,
@@ -483,8 +483,6 @@ enum Bell {
 #[derive(Clone, Copy)]
 enum InboxAction {
 	FinishShift,
-	PlaceRing,
-	EnableRingGlide,
 	Key(Key, Modifiers),
 	Hover(Stop),
 	Pick(Stop),
@@ -511,8 +509,6 @@ fn dispatch(app: &mut Tern, root: NodeId, action: InboxAction) {
 	}
 	match action {
 		InboxAction::FinishShift => finish_shift(app),
-		InboxAction::PlaceRing => place_ring(app),
-		InboxAction::EnableRingGlide => enable_ring_glide(app),
 		InboxAction::Key(key, mods) => keydown(app, key, mods),
 		InboxAction::Hover(stop) => hover(app, stop),
 		InboxAction::Pick(stop) => pick(app, stop),
@@ -702,7 +698,7 @@ fn build(app: &mut Tern, parent: NodeId) -> NodeId {
 }
 
 /// A press on a badge toggles the Notification Center; opened so, its
-/// selection wears no ring until the keys move it.
+/// selection shows no shade until the keys move it.
 fn pressed(app: &mut Tern) {
 	toggle(app);
 	if app.inbox.open && app.inbox.keyed {
@@ -996,7 +992,6 @@ fn mount(app: &mut Tern, root: NodeId) {
 			.body(tr!("phone.inbox.bells_long_commands_failed_exits_and_agents_waiting"))
 			.skin(stencil_kit::EmptySkin { root: "tn-ib-empty", ..Default::default() }),
 	);
-	ui!(retain ui, list => <div class="tn-ib-ring" aria-hidden="true"/>);
 	ui!(retain ui, root =>
 		<div class="tn-ib-ft">
 			<button class="tn-ib-set" on:click={InboxAction::Settings}>{tr!("phone.inbox.notification_settings")}</button>
@@ -1754,8 +1749,6 @@ fn finish_shift(app: &mut Tern) {
 			.animate(sec, keys.clone(), timing(ms, TimingFunction::Linear, Fill::None));
 		app.ui.set_state(sec, Glide(anim));
 	}
-	// The selection's hairline goes with the row it is on.
-	sync_ring(app);
 }
 
 /// One key domain for all history cards, including cards that moved to
@@ -2082,8 +2075,8 @@ fn sync_stops(app: &mut Tern, view: &View) {
 	select(app);
 }
 
-/// Marks the selected stop (its hairline shows while the keys moved it,
-/// [`sync_ring`]) and, when the keys moved it, scrolls it into view.
+/// Marks the selected stop (shaded while the keys moved it, `inbox.css`)
+/// and, when the keys moved it, scrolls it into view.
 fn select(app: &mut Tern) {
 	let list = list_node(app);
 	let at = app
@@ -2114,7 +2107,6 @@ fn select(app: &mut Tern) {
 	ui.toggle_class(list, "kb", app.inbox.keyed);
 	let Some(node) = node else {
 		ui.remove_attr(list, "aria-activedescendant");
-		sync_ring(app);
 		return;
 	};
 	ui.set_attr(node, "aria-selected", "true");
@@ -2124,70 +2116,9 @@ fn select(app: &mut Tern) {
 	if reveal {
 		ui.scroll_into_view(node, ScrollBlock::Nearest);
 	}
-	sync_ring(app);
 }
 
-/// Lays the selection's hairline over the row the keys selected, where the
-/// row rests: moving from another row it glides there (`inbox.css`
-/// `.tn-ib-ring`), in step with a row traveling on the same spring
-/// ([`glide`]); first shown, it lands in place. It fades while the pointer
-/// leads or Needs you holds the selection (its cards draw their own).
-fn sync_ring(app: &mut Tern) {
-	let (ring, list) = (section(app, "tn-ib-ring"), list_node(app));
-	let row = if app.inbox.keyed {
-		marked_node(app)
-	} else {
-		None
-	};
-	if row.is_none() {
-		app.ui.remove_class(ring, "on");
-		app.ui.remove_class(ring, "glide");
-		return;
-	}
-	app.ui.after_layout(list, move |doc| {
-		doc.emit(list, InboxAction::PlaceRing);
-	});
-}
-
-fn place_ring(app: &mut Tern) {
-	let (ring, list) = (section(app, "tn-ib-ring"), list_node(app));
-	let Some(row) = (if app.inbox.keyed {
-		marked_node(app)
-	} else {
-		None
-	}) else {
-		app.ui.remove_class(ring, "on");
-		app.ui.remove_class(ring, "glide");
-		return;
-	};
-	let zoom = app.ui.zoom_of(list);
-	let at = app.ui.offset_in(row, list);
-	let size = app.ui.box_size(row);
-	let ui = &mut app.ui;
-	ui.style(ring)
-		.var("--rx", Length::Px(zoom.local(at[0])))
-		.var("--ry", Length::Px(zoom.local(at[1])))
-		.var("--rw", Length::Px(zoom.local(size.w)))
-		.var("--rh", Length::Px(zoom.local(size.h)));
-	ui.add_class(ring, "on");
-	if !ui.has_class(ring, "glide") {
-		// A style pass with it in place before it may travel.
-		ui.after_layout(list, move |doc| {
-			doc.emit(list, InboxAction::EnableRingGlide);
-		});
-	}
-}
-
-fn enable_ring_glide(app: &mut Tern) {
-	let still_on = app.inbox.keyed && marked_node(app).is_some();
-	if !still_on {
-		return;
-	}
-	let ring = section(app, "tn-ib-ring");
-	app.ui.add_class(ring, "glide");
-}
-
-/// The pointer rests on `stop`: it is selected, without the keys' ring.
+/// The pointer rests on `stop`: it is selected, without the keys' shade.
 fn hover(app: &mut Tern, stop: Stop) {
 	if app.inbox.sel == Some(stop) && !app.inbox.keyed {
 		return;

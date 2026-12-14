@@ -60,6 +60,7 @@ versions (`src/changelog.rs`).
 - The focused pane’s highlight follows the top corners smoothly, with a soft glow beneath it. When you move focus, the line slides over before the glow settles
 - In Settings, the highlight in the list of pages glides to the page you pick instead of jumping there
 - The Notification Center stacks what's working into one card until you click it open, and its rows no longer repeat "Working…" under the Working heading
+- Moving through the Notification Center and needs-you cards with the keys shades the card you reach, instead of a colored border sliding from card to card
 - Git drops the select-all checkbox and Staged dot from Changes headers. On desktop, Unstaged shows line totals; Stage all changes stays in the palette
 - A long command that fails, or a shell that exits with an error, shows a banner that stays until you click it (to go there) or dismiss it, instead of a needs-you card
 - Tabs that run past the edge of a crowded tab bar fade out more smoothly, without a visible seam where the fade ends

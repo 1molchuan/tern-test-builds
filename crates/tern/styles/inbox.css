@@ -11,7 +11,7 @@
    selection, .gone on what leaves). Motion: what follows from a state alone
    is here (the column sliding in and out, its sections setting off one
    after another, hover controls, presses, a progress bar easing between
-   values, the working shimmer, the selection hairline's glide); what
+   values, the working shimmer, the selection's shade); what
    follows from where rows were (a stack folding or unfolding card by card,
    rows gliding as others come and go, arrivals, exits, the count's bump) is
    inbox.rs. No row transitions `transform`, `translate` or `scale`:
@@ -518,40 +518,13 @@ html.lay-dock .tn-ib {
 	}
 }
 /* the selection, while the keys move it (the pointer's hover is its own
-   feedback): the row's face a shade brighter under a crisp accent hairline
-   along its edge, no glow. The hairline is one element the list owns, laid
-   over the selected row (inbox.rs sync_ring: --rx --ry --rw --rh), so it
-   glides from row to row on the stacks' spring; where it first shows it
-   lands in place (.glide comes a style pass after .on). */
+   feedback): the needs-you cards' shade (needs.css), shading at once and
+   letting go slowly */
 .tn-ib-list.kb :is(.tn-ib-card, .tn-ib-wr)[aria-selected='true'] {
 	background-image: linear-gradient(var(--plat-hl), var(--plat-hl));
 	transition:
 		opacity 220ms var(--ease),
 		background-image 0s;
-}
-.tn-ib-ring {
-	position: absolute;
-	left: 0;
-	top: 0;
-	z-index: 5;
-	width: var(--rw, 0px);
-	height: var(--rh, 0px);
-	translate: var(--rx, 0px) var(--ry, 0px);
-	border-radius: var(--plat-r);
-	box-shadow: inset 0 0 0 1.5px var(--accent);
-	pointer-events: none;
-	opacity: 0;
-	transition: opacity 0.15s var(--ease);
-	&.on {
-		opacity: 1;
-	}
-	&.on.glide {
-		transition:
-			translate 560ms spring(420ms, 0.12),
-			width 560ms spring(420ms, 0.12),
-			height 560ms spring(420ms, 0.12),
-			opacity 0.15s var(--ease);
-	}
 }
 /* a row on its way out (inbox.rs depart): lifted out of the flow where it
    stood, so the rows after it close the gap while it goes */

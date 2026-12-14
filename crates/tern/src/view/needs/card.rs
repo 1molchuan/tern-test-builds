@@ -437,7 +437,6 @@ fn preview(s: &Session, item: &Item) -> Vec<String> {
 pub struct CardNodes {
 	pub key:      Key,
 	pub root:     NodeId,
-	pub ring:     NodeId,
 	pub plate:    bool,
 	pub spot:     (usize, usize),
 	pub armed_at: f64,
@@ -449,7 +448,6 @@ pub fn mount(ui: &mut Document, parent: NodeId, key: Key, armed_at: f64) -> Card
 	CardNodes {
 		key,
 		root,
-		ring: NodeId::default(),
 		plate: false,
 		spot: (usize::MAX, usize::MAX),
 		armed_at,
@@ -511,7 +509,6 @@ pub fn patch(ui: &mut Document, c: &mut CardNodes, face: &Face, stage: bool) -> 
 				<span class="tn-nd-ol">{tr!("stage.needs.options")}</span><i:chev/>
 			</button>
 			<div ref={&mut xp} class="tn-nd-xp" hidden={!face.expanded} inert={!face.expanded}/>
-			<span ref={&mut c.ring} class="tn-nd-ring" aria-hidden="true"/>
 		</div>
 	);
 	if stage {

@@ -19,8 +19,7 @@
 //! onto the surface's ghost layer and leaves there (`--leave`, `.closing`):
 //! put off for later ([`put_off`]) it slides right, else it sinks away,
 //! while what stood under it glides up. A group's header fades in after its
-//! cards set off and out as they fold ([`head`]); the selection's hairline
-//! glides from the card it left ([`ring`]).
+//! cards set off and out as they fold ([`head`]).
 //!
 //! A card opening (›), the eyebrow, the answered line, the clock's colors
 //! and the hover controls are the stylesheet's own transitions. Time is the
@@ -46,8 +45,6 @@ use crate::needs::{Group, Key, Shelf};
 const UNFOLD: (f64, f64) = (0.42, 0.12);
 /// Everything else gliding to a new place: no bounce.
 const GLIDE: (f64, f64) = (0.38, 0.0);
-/// The selection's hairline gliding to another card.
-const RING: (f64, f64) = (0.3, 0.0);
 /// Between one card of a folding or unfolding stack setting off and the
 /// next (ms).
 const STAGGER: f64 = 30.0;
@@ -92,10 +89,6 @@ pub(super) struct Motion {
 	flights: Vec<AnimId>,
 	/// Cards put off by hand since the last change: they slide off.
 	off:     Vec<Key>,
-	/// The card wearing the selection's hairline.
-	ring:    Option<Key>,
-	/// The hairline's glide under way.
-	glide:   Option<AnimId>,
 }
 
 impl Motion {
@@ -598,48 +591,4 @@ pub(super) fn bump(ui: &mut Document, count: NodeId) {
 		Frame::new().set(P::Transform, TransformFn::scale(1.0)),
 	]);
 	ui.animate(count, keys, timing(BUMP_MS, TimingFunction::Linear, Fill::None));
-}
-
-/// The selection of surface `shelf` is `sel`: moving from one card to
-/// another while its hairline shows (`shown`), the hairline glides from the
-/// card it left to the one it is on, taking that one's size.
-pub(super) fn ring(app: &mut Tern, shelf: Shelf, sel: Option<Key>, shown: bool) {
-	let sf = surface_mut(app, shelf);
-	let was = std::mem::replace(&mut sf.motion.ring, sel);
-	if was == sel {
-		return;
-	}
-	let glide = sf.motion.glide.take();
-	let rings = was
-		.zip(sel)
-		.filter(|_| shown)
-		.and_then(|(a, b)| Some((sf.cards.get(&a)?.ring, sf.cards.get(&b)?.ring)));
-	let ui = &mut app.ui;
-	// Where the hairline shows now, its glide under way included.
-	let places = rings.map(|(from, to)| (to, ui.rect(from).raw(), ui.rect(to).raw()));
-	if let Some(glide) = glide {
-		ui.anim_cancel(glide);
-	}
-	let Some((node, from, to)) = places.filter(|(_, f, t)| f.w > 0.0 && t.w > 0.0 && t.h > 0.0)
-	else {
-		return;
-	};
-	let zoom = f64::from(ui.current_zoom(node)).max(0.01);
-	let (dx, dy) = (f64::from(from.x - to.x) / zoom, f64::from(from.y - to.y) / zoom);
-	let (sx, sy) = (f64::from(from.w / to.w), f64::from(from.h / to.h));
-	let spring = SpringParams::from_duration(RING.0, RING.1);
-	let (keys, ms) = spring_frames(spring.k, spring.c, |x, _, _| {
-		let back = 1.0 - x;
-		Frame::new().set(
-			P::Transform,
-			format!(
-				"{} scale({:.4},{:.4})",
-				kit::translate(dx * back, dy * back),
-				(sx - 1.0).mul_add(back, 1.0),
-				(sy - 1.0).mul_add(back, 1.0)
-			),
-		)
-	});
-	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
-	surface_mut(app, shelf).motion.glide = Some(anim);
 }
