@@ -305,9 +305,9 @@ html.tn-w-git .tn-head .tn-git {
 }
 /* the focus light of a split's focused pane (its header's top, else its body's; the veil alone hardly shows over a
    task-manager block and not at all over a browser block's page) and of a focused PiP (its strip's): a crisp
-   --grad line across the whole top over a soft reflection. Where a top corner is
-   rounded, the line follows the curve and fades over the radius ±3px (--tn-focus-l/-r,
-   the line's width there: style.css and pip.css set them with the corners they round); a square corner ends it
+   --grad line across the whole top over a soft reflection. At a rounded corner the line
+   follows the curve and fades around a third of the radius (the full radius on a PiP).
+   style.css and pip.css set --tn-focus-l/-r for the line's width there; a square corner ends it
    at the top. The light takes the top corners alone: a bottom one inherited from a card's foot would bend the
    run inward, and its box never changes, so neither does its corner: every motion is a mask layer's size or
    place. One mask, bottom layer up: the area below the top row less the content box (the curve and the
@@ -329,8 +329,8 @@ html.tn-w-git .tn-head .tn-git {
 	right: 0;
 	top: 0;
 	z-index: 7;
-	/* A continuous corner needs up to 1.53 radii in its half of the box. This
-	   bounds the raster only; the fade below uses the host's radius, not its height. */
+	/* A continuous corner needs up to 1.53 radii in its half of the box. Keep
+	   the full radius for the raster even when the light fades sooner. */
 	height: 100%;
 	max-height: calc(3.1 * var(--tn-focus-radius));
 	padding: 1px var(--tn-focus-r, 0px) 0 var(--tn-focus-l, 0px);
@@ -348,13 +348,14 @@ html.tn-w-git .tn-head .tn-git {
 		background: var(--grad);
 	}
 	/* gate ×3 · line · fold · bloom · area below the line's row · content box */
-	--tn-reach: calc(var(--tn-focus-radius) + 3px);
+	--tn-fade-depth: calc(var(--tn-focus-radius) / var(--tn-focus-fade-divisor, 3));
+	--tn-reach: calc(var(--tn-fade-depth) + 3px);
 	mask-image:
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
 		linear-gradient(#000 0 0),
-		linear-gradient(#000 calc(var(--tn-focus-radius) - 3px), transparent var(--tn-reach)),
+		linear-gradient(#000 calc(var(--tn-fade-depth) - 3px), transparent var(--tn-reach)),
 		linear-gradient(
 			transparent 1px,
 			rgb(0 0 0/15%) 1px,
