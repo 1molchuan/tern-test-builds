@@ -49,8 +49,8 @@ fn is_punct(token: &TokenTree, ch: char) -> bool {
 	matches!(token, TokenTree::Punct(punct) if punct.as_char() == ch)
 }
 
-/// Splits `ui_expr, parent_expr => markup` when a top-level `=>` precedes the
-/// first `<`; `None` means the deferred form.
+/// Splits `document, node => markup` when a top-level `=>` precedes the first
+/// `<`; `None` means no context was given.
 fn split_context(tokens: &[TokenTree]) -> syn::Result<Option<(Expr, Expr, TokenStream2)>> {
 	let markup_start = tokens
 		.iter()
@@ -75,10 +75,7 @@ fn split_context(tokens: &[TokenTree]) -> syn::Result<Option<(Expr, Expr, TokenS
 		} else {
 			error.span()
 		};
-		syn::Error::new(
-			span,
-			format!("expected `ui_expr, parent_expr =>` before the markup: {error}"),
-		)
+		syn::Error::new(span, format!("expected document, node => markup: {error}"))
 	})?;
 	Ok(Some((ui, parent, tokens[arrow + 2..].iter().cloned().collect())))
 }
