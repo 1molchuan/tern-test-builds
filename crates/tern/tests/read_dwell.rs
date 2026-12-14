@@ -55,3 +55,79 @@ fn a_hop_through_a_tab_leaves_it_unread_and_a_stay_reads_it() {
 	run(&mut session, "wait 200");
 	assert_eq!(unread(&mut session), (vec![None, bell, None], 1), "a stay reads the tab");
 }
+
+#[test]
+fn a_folded_composer_dismisses_each_reported_result_after_focus_dwell() {
+	let dir = tempfile::tempdir().expect("fixtures and shots");
+	let feed = |state| {
+		let path = dir.path().join(format!("{state}.txt"));
+		std::fs::write(&path, format!(r"\e]7501;state={state}:app=omp\a"))
+			.expect("write program report");
+		format!("feed {:?}", path.to_str().expect("test path"))
+	};
+	let done = feed("done");
+	let working = feed("working");
+	let error = feed("error");
+
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1200.0, height: 800.0, scale: 1.0 };
+	session
+		.open("composer-dwell", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	let folded = |session: &mut Session<Tern>, state| {
+		let ui = &session.app().ui;
+		let captions = ui
+			.query_all(".sf-folded .sf-caption")
+			.expect("caption selector");
+		assert_eq!(captions.len(), 1);
+		let turn = ui
+			.attr(captions[0], "data-turn")
+			.and_then(stencil_ui::AttrValue::text);
+		assert_eq!(turn.as_deref(), Some(state));
+	};
+	for line in [
+		"ready",
+		"layout tiles",
+		r#"surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1"#,
+		"split down",
+		"focus up",
+		&done,
+		"focus down",
+	] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "finished");
+
+	// Time in a different pane does not dismiss the result. Neither does a hop
+	// back.
+	for line in ["wait 1200", "focus up", "focus down"] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "finished");
+
+	for line in ["focus up", "wait 600", "focus down"] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "idle");
+
+	// A new result in a pane we're already looking at is seen on arrival.
+	for line in ["focus up", "wait 600", &error, "focus down"] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "idle");
+
+	// Starting another turn rearms the indicator. A new failure before
+	// the dwell is over survives a hop just like the earlier success.
+	for line in ["focus up", &working, "focus down"] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "working");
+	for line in ["focus up", &error, "focus down"] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "failed");
+	for line in ["focus up", "wait 600", "focus down"] {
+		run(&mut session, line);
+	}
+	folded(&mut session, "idle");
+}

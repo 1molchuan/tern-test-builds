@@ -1128,6 +1128,7 @@ impl Tern {
 			bundled::pump(&mut self.ui, &self.session);
 			self.needs.model.sync(&self.session, self.ui.now);
 		}
+		inbox::acknowledge_in_sight(self);
 		reactive::through(self, Phase::Stage);
 		// The focused pane now has its actual root. The chrome reads that
 		// root and the stage's final focus, screen and file state together.

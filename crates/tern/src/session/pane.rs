@@ -279,19 +279,22 @@ pub struct AgentTurn {
 /// progress.
 pub struct PaneSignals {
 	/// The newest unseen [`Alert`] (the inbox keeps the rest).
-	pub alert:    Option<Alert>,
+	pub alert:        Option<Alert>,
 	/// Bells rung so far (the view flashes when it grows).
-	pub bells:    u32,
+	pub bells:        u32,
 	/// Pieces of work its program said it finished so far (OSC 7501
 	/// `done`; the view closes the edge ring when it grows).
-	pub turns:    u32,
+	pub turns:        u32,
+	/// The current program status has been seen; the composer does not
+	/// highlight its outcome again until the program enters a new state.
+	pub outcome_seen: bool,
 	/// When its program's status ([`Pane::state`]) last changed
 	/// ([`stencil_time::clock::now`]: pinned in headless runs); `None` before
 	/// it said any or once it cleared it. The Agents widget's card tells how
 	/// long each agent has been working or waiting.
-	pub since:    Option<jiff::Timestamp>,
+	pub since:        Option<jiff::Timestamp>,
 	/// Progress the program reported (OSC 9;4): state and percent.
-	pub progress: Option<(ProgressState, u8)>,
+	pub progress:     Option<(ProgressState, u8)>,
 }
 
 /// What views other than a pane's surface views read of its program's
@@ -405,11 +408,12 @@ impl Pane {
 			exited: None,
 			error: None,
 			signals: PaneSignals {
-				alert:    None,
-				bells:    0,
-				turns:    0,
-				since:    None,
-				progress: None,
+				alert:        None,
+				bells:        0,
+				turns:        0,
+				outcome_seen: false,
+				since:        None,
+				progress:     None,
 			},
 			ended: None,
 			body: Body::Program,

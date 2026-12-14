@@ -1119,6 +1119,16 @@ fn in_sight(app: &Tern) -> Option<u64> {
 		.filter(|&id| !s.is_summoned(id))
 }
 
+/// A result arriving after the focused pane's dwell is already in sight.
+pub(super) fn acknowledge_in_sight(app: &mut Tern) {
+	if let Some((id, None)) = app.inbox.sight
+		&& in_sight(app) == Some(id)
+		&& let Some(pane) = app.session.pane_mut(id)
+	{
+		pane.signals.outcome_seen = true;
+	}
+}
+
 /// Pane `pane` stayed in sight [`READ_MS`]: its alert and entries go.
 fn read(app: &mut Tern, pane: u64) {
 	if app.inbox.sight.map(|(p, _)| p) != Some(pane) {

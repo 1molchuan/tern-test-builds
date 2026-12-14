@@ -768,7 +768,7 @@ pub(super) fn caption<'a>(pane: &crate::session::Pane, label: &'a str) -> Captio
 	let state = if pane.state() == Some(State::Working) {
 		Some(CaptionState::Working)
 	} else {
-		match Mark::of(pane) {
+		match Mark::for_composer(pane) {
 			Some(Mark::Failed) => Some(CaptionState::Failed),
 			Some(Mark::Waiting) => None,
 			Some(Mark::Done) => Some(CaptionState::Finished),

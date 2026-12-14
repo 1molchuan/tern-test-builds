@@ -270,6 +270,7 @@ impl Session {
 							continue;
 						}
 						pane.signals.since = state.map(|_| stencil_time::clock::now());
+						pane.signals.outcome_seen = false;
 						if state.is_some_and(State::under_way) {
 							// The agent took up the prompt handed to it.
 							if pane.agent.prompt.is_none() {

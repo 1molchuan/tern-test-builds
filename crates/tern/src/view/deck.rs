@@ -95,21 +95,36 @@ impl Mark {
 	/// one left from before the last shell prompt is old news, which the
 	/// alert carries until seen.
 	pub fn of(p: &Pane) -> Option<Self> {
+		Self::reported(p).into_iter().chain(Self::alert(p)).min()
+	}
+
+	/// A folded composer marks a reported result only until it is seen.
+	pub(super) fn for_composer(p: &Pane) -> Option<Self> {
+		Self::reported(p)
+			.filter(|m| !p.signals.outcome_seen || !matches!(m, Self::Done | Self::Failed))
+			.into_iter()
+			.chain(Self::alert(p))
+			.min()
+	}
+
+	fn reported(p: &Pane) -> Option<Self> {
 		let current = p.statuses().is_some_and(Records::reported);
-		let said = match p.state() {
+		match p.state() {
 			Some(State::Blocked) => Some(Self::Waiting),
 			Some(State::Error) if current => Some(Self::Failed),
 			Some(State::Done) if current => Some(Self::Done),
 			_ => p.busy().then_some(Self::Working),
-		};
-		let seen = p.signals.alert.map(|alert| match alert {
+		}
+	}
+
+	fn alert(p: &Pane) -> Option<Self> {
+		p.signals.alert.map(|alert| match alert {
 			Alert::Waiting => Self::Waiting,
 			Alert::Failed | Alert::Exited(_) => Self::Failed,
 			Alert::Done(status) if status != 0 => Self::Failed,
 			Alert::Done(_) | Alert::Finished => Self::Done,
 			Alert::Bell => Self::Bell,
-		});
-		said.into_iter().chain(seen).min()
+		})
 	}
 
 	/// Its `data-st` value (`deck.css`).

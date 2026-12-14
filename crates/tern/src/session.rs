@@ -2586,11 +2586,11 @@ impl Session {
 		}
 	}
 
-	/// Clears pane `id`'s alert and inbox entries: what it asked was seen
-	/// (in sight long enough, [`Self::seen`], or answered where it was
-	/// summoned).
+	/// Acknowledges pane `id`'s result and clears its alert and inbox entries:
+	/// it stayed in sight ([`Self::seen`]) or was answered where summoned.
 	pub fn mark_read(&mut self, id: u64) {
 		if let Some(pane) = self.pane_mut(id) {
+			pane.signals.outcome_seen = true;
 			pane.signals.alert = None;
 			self.inbox.clear_pane(id);
 		}
