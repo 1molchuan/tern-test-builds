@@ -538,6 +538,17 @@ pub struct Import {
 	pub assets: Vec<Asset>,
 }
 
+impl Import {
+	/// Fits imported text to the canvas font before inserting or rendering the shapes.
+	pub fn fit_text(&mut self, look: Look, measure: &mut dyn Measure) {
+		for shape in &mut self.shapes {
+			if matches!(&shape.kind, Kind::Text(t) if t.autosize || t.h == 0.0) {
+				edit::fit(shape, look, measure);
+			}
+		}
+	}
+}
+
 /// What [`Editor::copy`] gives the host for the pasteboard.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {

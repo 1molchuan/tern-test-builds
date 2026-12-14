@@ -24,7 +24,7 @@ use stencil_image::{Bitmap, Format, Limits, PremulBitmap};
 use stencil_math::DVec2;
 use stencil_media::{Svg, SvgFonts};
 
-use super::{Clip, Core, Measure, Paste};
+use super::{Clip, Core, Import, Measure, Paste};
 use crate::{
 	doc::Doc,
 	geom::DRect,
@@ -539,7 +539,7 @@ pub fn paste(core: &mut Core, paste: Paste, spot: Spot, measure: &mut dyn Measur
 	};
 	match paste {
 		Paste::Clip(bytes) => paste_clip(core, &bytes, spot),
-		Paste::Shapes(import) => paste_shapes(core, import.shapes, &import.assets, point, measure),
+		Paste::Shapes(import) => paste_shapes(core, import, point, measure),
 		Paste::Text(text) => paste_text(core, &text, point, measure),
 		Paste::Pictures(pictures) => paste_pictures(core, pictures, point),
 	}
@@ -583,20 +583,15 @@ fn paste_clip(core: &mut Core, bytes: &[u8], spot: Spot) -> bool {
 /// that the source left without a height.
 fn paste_shapes(
 	core: &mut Core,
-	mut shapes: Vec<Shape>,
-	assets: &[Asset],
+	mut import: Import,
 	at: DVec2,
 	measure: &mut dyn Measure,
 ) -> bool {
-	if shapes.is_empty() {
+	if import.shapes.is_empty() {
 		return false;
 	}
-	let look = core.doc.meta().look;
-	for shape in &mut shapes {
-		if matches!(&shape.kind, Kind::Text(t) if t.autosize || t.h == 0.0) {
-			super::edit::fit(shape, look, measure);
-		}
-	}
+	import.fit_text(core.doc.meta().look, measure);
+	let Import { shapes, assets } = import;
 	let probe = Doc::new(Snapshot { shapes: shapes.clone(), ..Snapshot::default() });
 	let bounds = probe
 		.children(None)
@@ -604,7 +599,7 @@ fn paste_shapes(
 		.map(|&id| probe.bounds(id))
 		.reduce(|a, b| a.union(&b))
 		.unwrap_or_default();
-	!insert(core, &shapes, assets, at - bounds.center()).is_empty()
+	!insert(core, &shapes, &assets, at - bounds.center()).is_empty()
 }
 
 /// `text` with its line endings and tabs as text boxes show them and no
@@ -797,7 +792,7 @@ mod tests {
 		let style = TextStyle::default();
 		let text = Text { text: "hello".into(), w: 0.0, h: 0.0, style, autosize: true };
 		let shapes = vec![Shape::new(Id(1), ZIndex::first(), Kind::Text(text))];
-		let import = super::super::Import { shapes, assets: Vec::new() };
+		let import = Import { shapes, assets: Vec::new() };
 		assert!(ed.paste(Paste::Shapes(import), None, &mut Mono));
 		let Kind::Text(t) = &only(&ed).kind else {
 			panic!("expected text")
@@ -812,7 +807,7 @@ mod tests {
 		let style = TextStyle::default();
 		let text = Text { text: "hello".into(), w: 18.0, h: 0.0, style, autosize: false };
 		let shapes = vec![Shape::new(Id(1), ZIndex::first(), Kind::Text(text))];
-		let import = super::super::Import { shapes, assets: Vec::new() };
+		let import = Import { shapes, assets: Vec::new() };
 		assert!(ed.paste(Paste::Shapes(import), None, &mut Mono));
 		let Kind::Text(t) = &only(&ed).kind else {
 			panic!("expected text")

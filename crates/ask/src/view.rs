@@ -57,8 +57,9 @@ const CARD: &str = "card";
 /// command and the field without their wells, the field in the interface
 /// face; a past command faded; what a proposal does under its command;
 /// the icon buttons inside the card's line, bare glyphs, Esc's red and
-/// Enter's green; questions in bold; no gap above a said line's first
-/// paragraph or below its last.
+/// Enter's green (`[data-variant]` outranks the quiet look's own color,
+/// whose scope sits closer); questions in bold; no gap above a said line's
+/// first paragraph or below its last.
 pub const CSS: &str = "\
 [data-role='ask.thought'] { font-style: italic; color: var(--sf-c-muted); }
 [data-role='ask.text'] { color: var(--sf-c-muted); }
@@ -94,9 +95,11 @@ pub const CSS: &str = "\
                        13px/18px var(--sans); letter-spacing: -0.003em; }
 .sf-input[data-role='ask.field.change'] { margin-left: 32px; }
 .sf-button[data-role^='ask.act'] { margin: -2px 0; }
-.sf-button[data-role='ask.act.drop'], .sf-button[data-role='ask.act.drop']:hover { color: \
+.sf-button[data-variant][data-role='ask.act.drop'], \
+                       .sf-button[data-variant][data-role='ask.act.drop']:hover { color: \
                        var(--bad-ink); }
-.sf-button[data-role='ask.act.take'], .sf-button[data-role='ask.act.take']:hover { margin-left: \
+.sf-button[data-variant][data-role='ask.act.take'], \
+                       .sf-button[data-variant][data-role='ask.act.take']:hover { margin-left: \
                        -4px; color: var(--ok-ink); }
 .sf-md[data-role='ask.asked'] { font-weight: 600; }
 .sf-md[data-role='ask.asked'] .md > :first-child, .sf-md[data-role='ask.reply'] .md > :first-child \

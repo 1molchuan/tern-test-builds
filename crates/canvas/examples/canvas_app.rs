@@ -645,16 +645,7 @@ impl WorldCommand for World {
 	fn run(&self, app: &mut App) -> Result<Settle<App>, CommandError> {
 		match *self {
 			Self::SeedDemo => app.load(demo(Look::Clean)),
-			Self::SeedEmpty => {
-				app.load(Snapshot::default());
-				if let Some(path) = std::env::var_os("TERN_TLDRAW_SMOKE") {
-					let html = std::fs::read_to_string(path).expect("clipboard HTML");
-					let board = ClipboardData { html: Some(html), ..Default::default() };
-					let view = app.view.clone().expect("canvas");
-					assert!(view.paste_board(&mut app.ui, &board, None, false));
-					assert_eq!(view.editor().doc().paint_order().len(), 8);
-				}
-			},
+			Self::SeedEmpty => app.load(Snapshot::default()),
 			Self::SeedImage => app.load(picture_board()),
 			Self::Look(look) => {
 				if let Some(view) = app.view.clone() {

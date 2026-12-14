@@ -29,6 +29,7 @@ mod lz;
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::{HashMap, HashSet};
@@ -97,15 +98,39 @@ pub fn import(markup: &str, ids: &mut Ids) -> Option<Import> {
 	Some(Import { shapes, assets })
 }
 
-/// The content object (`shapes`, `bindings`, `assets`) inside tldraw's div.
-fn content(markup: &str) -> Option<Value> {
+/// Whether `markup` carries tldraw's clipboard wrapper or bare envelope.
+#[must_use]
+pub fn carries_copy(markup: &str) -> bool {
+	#[derive(Deserialize)]
+	struct Marker<'a> {
+		#[serde(rename = "type")]
+		mime: &'a str,
+		kind: &'a str,
+	}
+
+	payload(markup).is_some()
+		|| (could_be_envelope(markup)
+			&& serde_json::from_str::<Marker<'_>>(markup)
+				.is_ok_and(|m| m.mime == "application/tldraw" && m.kind == "content"))
+}
+
+fn could_be_envelope(text: &str) -> bool {
+	text.trim_start().starts_with('{') && text.contains("\"application/tldraw\"")
+}
+
+fn payload(markup: &str) -> Option<&str> {
 	let (_, rest) = markup.split_once("<div data-tldraw")?;
 	if !rest.starts_with(|c: char| matches!(c, '=' | '>') || c.is_ascii_whitespace()) {
 		return None;
 	}
 	let (_, payload) = rest.split_once('>')?;
-	let payload = payload.trim_start();
-	let mut envelope: Value = if payload.starts_with('{') {
+	Some(payload.trim_start())
+}
+
+/// The content object (`shapes`, `bindings`, `assets`) from the clipboard.
+fn content(markup: &str) -> Option<Value> {
+	let payload = payload(markup);
+	let mut envelope: Value = if let Some(payload) = payload.filter(|p| p.starts_with('{')) {
 		// Read one object; the closing tag may also appear inside a JSON string.
 		let mut json = serde_json::Deserializer::from_str(payload).into_iter();
 		let envelope = json.next()?.ok()?;
@@ -116,9 +141,17 @@ fn content(markup: &str) -> Option<Value> {
 			return None;
 		}
 		envelope
-	} else {
+	} else if let Some(payload) = payload {
 		let (encoded, _) = payload.split_once("</div>")?;
 		serde_json::from_str(&lz::decompress_base64(encoded.trim_end())?).ok()?
+	} else if could_be_envelope(markup) {
+		let json: Value = serde_json::from_str(markup).ok()?;
+		if json.get("kind").and_then(Value::as_str) != Some("content") {
+			return None;
+		}
+		json
+	} else {
+		return None;
 	};
 	if envelope.get("type").and_then(Value::as_str) != Some("application/tldraw") {
 		return None;
