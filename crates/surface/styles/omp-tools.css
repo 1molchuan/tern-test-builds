@@ -1093,10 +1093,12 @@
 		color: var(--t4);
 	}
 
-	/* ---------- runs on the line (Reader and Spine): a run hangs off its tool's node. Its box opens
-	   on the left where the transcript's line runs (the icon axis, --run-axis from the tool body's
-	   edge; its words on the text column, --run-text), and that stretch of the line is the run's
-	   state. The foot's state word (omp.run.state) paints it by its tone and gives up its words:
+	/* ---------- tools on the line (Reader and Spine): a tool's body hangs off its node, on the line
+	   the transcript runs along (the icon axis, --line-axis from the tool body's edge; its words on
+	   the text column, --line-text), and the stretch of line beside it is the tool's state.
+
+	   Runs (bash, eval cells): each box opens on the left where the line runs, and the foot's state
+	   word (omp.run.state) paints its stretch by its tone and gives up its words:
 	   the stretch draws down from the node as the run starts, live and glowing while it runs with
 	   a breathing dot at its newest output; done, the outcome's color washes down from the top as
 	   the dot blooms away; failed, timed out or cancelled, the wash ends in the dot, which keeps
@@ -1106,6 +1108,166 @@
 	:is(.sf-chat-reader, .sf-chat-spine) .sf-tool {
 		&.clamp-children > .sf-tool-head .sf-tool-time {
 			display: inline;
+		}
+		/* every other tool's body: its words on the text column, its wells (code, diffs, output)
+		   open on the line, and the stretch drawn down live while the tool works with a breathing
+		   dot at its end, settling into the line's own gray once done (the dot sinking back into
+		   it), red with the dot kept when it failed. Tools this frequent take the light version of
+		   a run's motion: no wash, no bloom. */
+		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+			--tool-tone: rgb(from var(--t3) r g b/45%);
+			/* where the stretch ends: the middle of the body's last line */
+			--tool-end: 10px;
+			position: relative;
+			z-index: 0;
+			/* an inline tool's own guide (its body inset 7px behind a hairline) gives way to the line */
+			margin-left: 0;
+			padding-left: var(--line-text, 22px);
+			box-shadow: none;
+			/* a subagent's work hangs off its own line, on its glyph's axis (one line per level),
+			   drawn in the parent line's resting tone */
+			.sf-agent-kids {
+				box-shadow: inset 1px 0 0 var(--tool-tone);
+			}
+			> :is(.sf-code, .sf-diff, .sf-ansi) {
+				margin-left: calc(var(--line-axis, 7px) - var(--line-text, 22px));
+				border-top-left-radius: 0;
+				border-bottom-left-radius: 0;
+				box-shadow: none;
+			}
+			> .sf-code > .sf-code-body {
+				padding-left: calc(var(--line-text, 22px) - var(--line-axis, 7px));
+			}
+			&::before {
+				content: '';
+				position: absolute;
+				z-index: 1;
+				left: calc(var(--line-axis, 7px) - 0.5px);
+				top: 0;
+				bottom: var(--tool-end);
+				width: 1px;
+				border-radius: 1px;
+				background: var(--tool-tone);
+				transition:
+					background-color 0.4s var(--ease),
+					box-shadow 0.4s var(--ease),
+					left 0.3s var(--ease),
+					width 0.3s var(--ease);
+			}
+			&::after {
+				content: '';
+				position: absolute;
+				z-index: 1;
+				left: calc(var(--line-axis, 7px) - 3.5px);
+				bottom: calc(var(--tool-end) - 3.5px);
+				width: 7px;
+				height: 7px;
+				border-radius: 50%;
+				background: var(--tool-tone);
+				opacity: 0;
+				transform: scale(0.4);
+				transition:
+					background-color 0.3s var(--ease),
+					opacity 0.3s var(--ease),
+					transform 0.3s var(--ease);
+			}
+		}
+		&:is(.st-running, .st-pending, .st-error, .st-ask):not(.clamp-children, .sf-irc)
+			> .sf-tool-body {
+			&::before {
+				left: calc(var(--line-axis, 7px) - 1px);
+				width: 2px;
+			}
+			&::after {
+				opacity: 1;
+				transform: none;
+			}
+		}
+		&:is(.st-running, .st-pending):not(.clamp-children, .sf-irc) > .sf-tool-body {
+			--tool-tone: var(--live);
+			&::before {
+				box-shadow: 0 0 10px rgb(from var(--live) r g b/55%);
+				animation: sf-run-draw 0.45s var(--out) backwards;
+			}
+			&::after {
+				animation:
+					sf-run-dot-in 0.3s var(--out) 0.2s backwards,
+					sf-run-breathe 2s var(--ease) 0.8s infinite;
+			}
+		}
+		&.st-error:not(.clamp-children, .sf-irc) > .sf-tool-body {
+			--tool-tone: var(--omp-error, var(--bad));
+		}
+		&.st-ask:not(.clamp-children, .sf-irc) > .sf-tool-body {
+			--tool-tone: var(--ink-pen, var(--omp-warning, var(--warn)));
+		}
+		/* edits: a diff opens on the line, also each file's of a multi-file edit under its path and
+		   counts (on the text column); a changed row is its tint and its colored sign, its numbers
+		   and the fold rows' words starting on the text column, so the line stays the only thing on
+		   the axis */
+		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+			> .sf-section > .sf-section-body > .sf-diff {
+				margin-left: calc(var(--line-axis, 7px) - var(--line-text, 22px));
+				border-top-left-radius: 0;
+				border-bottom-left-radius: 0;
+				box-shadow: none;
+			}
+			> .sf-diff,
+			> .sf-section > .sf-section-body > .sf-diff {
+				.sf-dl > .sf-dg {
+					width: calc(var(--sf-gw) + 6px + var(--line-text, 22px) - var(--line-axis, 7px));
+					padding-left: calc(var(--line-text, 22px) - var(--line-axis, 7px));
+					box-shadow: none;
+				}
+				.sf-dsep {
+					padding-left: calc(var(--line-text, 22px) - var(--line-axis, 7px));
+				}
+			}
+		}
+		/* an inline tool's "N more" on the text column too (its base margin is for the inline guide) */
+		&.inline:not(.clamp-children, .sf-irc) > .sf-tool-more {
+			margin-left: calc(var(--line-text, 22px) - 6px);
+		}
+		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+			/* a file's runs split by `…` gaps (tool.rs `divide`) share one well open on the line:
+			   the gaps sit inside it under the line numbers (on the well's fill where the style
+			   gives it one), the flex gaps around them taken back, the corners where runs meet
+			   square */
+			> .sf-tool-gap {
+				margin: -8px 0 -8px calc(var(--line-axis, 7px) - var(--line-text, 22px));
+				padding: 0 22px 0 calc(var(--line-text, 22px) - var(--line-axis, 7px) + 10px);
+			}
+			> .sf-code.sf-tool-cont {
+				border-bottom-right-radius: 0;
+				> .sf-code-body {
+					padding-bottom: 2px;
+				}
+			}
+			> .sf-tool-gap + .sf-code {
+				border-top-right-radius: 0;
+				> .sf-code-body {
+					padding-top: 2px;
+				}
+			}
+			/* a written figure's card (a 3D model's stage, a drawing's source, a diagram mermaid
+			   rejects) is the file's preview: a well open on the line like the code under it, its
+			   words on the text column. Drawings stay pictures, centered in the text column */
+			> .sf-md > .md > .mfig {
+				&:not([data-m], .sfig),
+				&.source,
+				&:has(> .failed) {
+					margin-left: calc(var(--line-axis, 7px) - var(--line-text, 22px));
+					border-top-left-radius: 0;
+					border-bottom-left-radius: 0;
+					box-shadow: none;
+					> :is(.mfig-head, .mfig-body, .mfig-src) {
+						padding-left: calc(var(--line-text, 22px) - var(--line-axis, 7px));
+					}
+				}
+			}
+		}
+		&.inline:not(.clamp-children, .sf-irc) > .sf-tool-body > .sf-tool-gap {
+			margin-block: -6px;
 		}
 		/* a live tool's runs (an eval's cells as they come) resolve in place */
 		&:is(.st-running, .st-pending) .sf-col[data-role='omp.run'] {
@@ -1124,7 +1286,7 @@
 			--run-end: calc(var(--run-py, 8px) + 8px);
 			position: relative;
 			z-index: 0;
-			margin-left: calc(var(--run-axis, 7px) - var(--run-lead));
+			margin-left: calc(var(--line-axis, 7px) - var(--run-lead));
 			border-radius: 0 var(--run-r, 10px) var(--run-r, 10px) 0;
 			background: linear-gradient(
 				90deg,
@@ -1134,7 +1296,7 @@
 			box-shadow: none;
 			> * {
 				margin-left: var(--run-lead);
-				padding-left: calc(var(--run-text, 22px) - var(--run-axis, 7px));
+				padding-left: calc(var(--line-text, 22px) - var(--line-axis, 7px));
 			}
 			> .sf-row[data-role='omp.run.foot'] {
 				min-height: 0;
@@ -1274,7 +1436,7 @@
 					content: '';
 					position: absolute;
 					z-index: 1;
-					left: calc(var(--run-axis, 7px) - var(--run-text, 22px) - 3px);
+					left: calc(var(--line-axis, 7px) - var(--line-text, 22px) - 3px);
 					top: calc(50% - 3px);
 					width: 6px;
 					height: 6px;
@@ -1284,6 +1446,48 @@
 				}
 				&[data-tone='error']::before {
 					background: var(--omp-error, var(--bad));
+				}
+			}
+		}
+		/* search hits (grep, find): per file, its chip on the text column over its well on the
+		   line, whether the two come flat in the body or as a group. Groups part by air, not
+		   hairlines; a match row keeps its tint and gutter color but gives up its edge mark,
+		   which would stand beside the line; a file's count reads as the chip's own quiet
+		   number, not a chip in a chip. */
+		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+			> .sf-row[data-role='omp.tool.file'] + .sf-tool-hr::before,
+			> .sf-code + .sf-row[data-role='omp.tool.file'].sf-tool-hr::before {
+				display: none;
+			}
+			> .sf-code + .sf-row[data-role='omp.tool.file'] {
+				margin-top: 6px;
+			}
+			> .sf-col:is([data-role='omp.tool.search.file'], [data-role='omp.tool.find.hit'])
+				> .sf-code {
+				margin-left: calc(var(--line-axis, 7px) - var(--line-text, 22px));
+				border-top-left-radius: 0;
+				border-bottom-left-radius: 0;
+				box-shadow: none;
+				> .sf-code-body {
+					padding-left: calc(var(--line-text, 22px) - var(--line-axis, 7px));
+				}
+			}
+			.sf-code.matches .sf-ln.mk {
+				box-shadow: none;
+			}
+			.sf-row[data-role='omp.tool.file'] {
+				> [data-role='omp.tool.chip'] {
+					height: auto;
+					padding: 0;
+					background: none;
+					box-shadow: none;
+					color: var(--t3);
+					font-variant-numeric: tabular-nums;
+				}
+				/* a hit's score: a fixed bar, so the chip measures its path whole */
+				> .sf-meter {
+					flex: none;
+					width: 48px;
 				}
 			}
 		}

@@ -510,13 +510,14 @@
 	:scope .sf-tool.clamped > .sf-tool-body {
 		max-height: calc(var(--sf-clamp) + 6px);
 	}
+	/* on the text column, its words where the body's are */
 	:scope .sf-tool > .sf-tool-more {
-		margin: 4px 0 0 -6px;
+		margin: 4px 0 0 calc(var(--line-text) - 6px);
 		font: 12px/1 var(--sans);
 		color: var(--t3);
 	}
 	:scope .sf-tool.clamped.tail > .sf-tool-more {
-		margin: 4px 0 0 -6px;
+		margin: 4px 0 0 calc(var(--line-text) - 6px);
 	}
 	/* tools drawn as generic cards (card kind, role omp.tool.*): the same quiet row */
 	:scope.sf-main > .sf-card[data-role^='omp.tool'] {
@@ -597,49 +598,20 @@
 	:scope .sf-tool-body > .sf-code > .sf-code-body {
 		padding: 8px 12px;
 	}
-	/* a file's runs split by `…` gaps (tool.rs `divide`) share one well: the gaps sit inside it,
-	   the flex gaps around them taken back, the edges where runs meet open */
+	/* the `…` between a file's runs, on their well (omp-tools.css: tools on the line) */
 	:scope .sf-tool-body > .sf-tool-gap {
-		margin: -8px 0;
-		/* under the line numbers: the body's 12px and the gutter's 10px */
-		padding: 0 22px;
 		background: var(--code-bg);
-		box-shadow:
-			inset 1px 0 0 var(--rd-line, var(--l1)),
-			inset -1px 0 0 var(--rd-line, var(--l1));
-	}
-	:scope .sf-tool.inline > .sf-tool-body > .sf-tool-gap {
-		margin: -6px 0;
-	}
-	:scope .sf-tool-body > .sf-code.sf-tool-cont {
-		border-bottom-left-radius: 0;
-		border-bottom-right-radius: 0;
-		box-shadow:
-			inset 1px 0 0 var(--rd-line, var(--l1)),
-			inset -1px 0 0 var(--rd-line, var(--l1)),
-			inset 0 1px 0 var(--rd-line, var(--l1));
-	}
-	:scope .sf-tool-body > .sf-tool-gap + .sf-code {
-		border-top-left-radius: 0;
-		border-top-right-radius: 0;
-		box-shadow:
-			inset 1px 0 0 var(--rd-line, var(--l1)),
-			inset -1px 0 0 var(--rd-line, var(--l1)),
-			inset 0 -1px 0 var(--rd-line, var(--l1));
-	}
-	:scope .sf-tool-body > .sf-tool-gap + .sf-code.sf-tool-cont {
-		box-shadow:
-			inset 1px 0 0 var(--rd-line, var(--l1)),
-			inset -1px 0 0 var(--rd-line, var(--l1));
-	}
-	:scope .sf-tool-body > .sf-code.sf-tool-cont > .sf-code-body {
-		padding-bottom: 2px;
-	}
-	:scope .sf-tool-body > .sf-tool-gap + .sf-code > .sf-code-body {
-		padding-top: 2px;
 	}
 	:scope .sf-tool-body > .sf-diff > .sf-diff-body {
 		padding: 4px 0;
+	}
+	/* a multi-file edit: each file's diff in a well of its own under its path */
+	:scope .sf-tool-body > .sf-section > .sf-section-body > .sf-diff {
+		border-radius: 10px;
+		background: var(--code-bg);
+		> .sf-diff-body {
+			padding: 4px 0;
+		}
 	}
 	/* runs: the fence card's look (omp-tools.css draws the box) */
 	:scope .sf-tool [data-role='omp.run'] {
@@ -648,9 +620,12 @@
 		--run-py: 10px;
 		--run-ring: var(--rd-ring, var(--l2));
 		--run-line: var(--rd-line, var(--l1));
-		/* the run's line on the icon axis, its words on the head's text column */
-		--run-axis: 7px;
-		--run-text: 22px;
+	}
+	/* the transcript's line runs on the tools' icon axis, their words on the head's text column
+	   (omp-tools.css: tools on the line) */
+	:scope .sf-tool {
+		--line-axis: 7px;
+		--line-text: 22px;
 	}
 	:scope .sf-tool-body > .sf-ansi {
 		padding: 8px 12px;

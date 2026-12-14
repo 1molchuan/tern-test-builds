@@ -662,9 +662,16 @@
 		--run-ring: var(--l1);
 		--run-px: 14px;
 		--run-py: 10px;
-		/* the run's line on the rail, its words flush with the verb */
-		--run-axis: calc(var(--sp-disc) / 2 - var(--sp-gutter));
-		--run-text: 0px;
+	}
+	/* the transcript's line is the rail, the words flush with the verb (omp-tools.css: tools on the
+	   line); a tool nested in another's body has a plain icon of its own */
+	:scope.sf-main > .sf-tool {
+		--line-axis: calc(var(--sp-disc) / 2 - var(--sp-gutter));
+		--line-text: 0px;
+	}
+	:scope .sf-tool .sf-tool {
+		--line-axis: 7px;
+		--line-text: 22px;
 	}
 	:scope.sf-main > .sf-tool > .sf-tool-more {
 		margin: 2px 0 0 -6px;

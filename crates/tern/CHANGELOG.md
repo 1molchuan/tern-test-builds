@@ -79,7 +79,7 @@ versions (`src/changelog.rs`).
 - Error and advisor cards are plain cards with a filled symbol in place of a coloured edge bar, and notes on a plan or a review are tinted callouts rounded on every corner
 - Bash, Python and /btw modes no longer add a stripe beside the prompt in the Spine and Console chat styles: the mode chip and prompt already name them
 - Spine shows the context numbers above the composer’s top line
-- Commands and eval cells in Reader and Spine chats run along the conversation's line: it glows while they run, turns green when they're done and ends in the exit code when they fail
+- Tool calls in Reader and Spine chats hang off the conversation's line, which glows while they work; beside a command or eval cell it turns green when it succeeds and ends in the exit code when it fails
 - A message you send while Claude Code, Codex or another ACP agent works interrupts it and goes next, as in omp; Ctrl+Enter (or Ctrl+Q) sends it after the turn instead
 - Agent questions group Other with its choices, mark recommendations separately and keep Submit in reach while you scroll
 - Folded chat titles shimmer while working and show green on success. Red failure icons clear after you focus the pane for one second
