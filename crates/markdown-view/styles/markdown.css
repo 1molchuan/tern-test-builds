@@ -569,14 +569,13 @@
 			}
 		}
 	}
-	/* side by side once wider than --md-split-at, unless the view shows its diffs unified
-	   (.diffs-unified: MarkdownView::unified_diffs); the layout toggle only where side by side fits */
+	/* side by side once wider than --md-split-at, unless this file was switched to unified */
 	.md-diff-split,
 	.md-lay {
 		display: none;
 	}
 	@container md-diff (width > var(--md-split-at, 760px)) {
-		&:not(.diffs-unified) {
+		.md-diff-file:not(.unified) {
 			.md-diff-split {
 				display: block;
 			}
@@ -588,7 +587,7 @@
 			display: flex;
 		}
 	}
-	/* unified | side by side (Hooks::on_diff_layout), as the git block's: the two halves of one outlined
+	/* unified | side by side, as in the git block: the two halves of one outlined
 	   group, a hairline around and between them, the shown layout on a flat plate */
 	.md-diff-head .md-lay {
 		flex: none;

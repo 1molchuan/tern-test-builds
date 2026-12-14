@@ -401,10 +401,7 @@ pub struct Env<'a> {
 	/// diff signs and status tones.
 	pub theme_markdown:    bool,
 	/// Tern's "Edits" setting for `diff` nodes whose `mode` is absent or
-	/// `auto` and for `md` diff fences: side by side when the block is wide
-	/// enough; off, inline (unified). A program's explicit `mode` wins. A
-	/// fence's layout toggle asks the host to change it
-	/// ([`Output::SplitDiffs`]).
+	/// `auto`: side by side when the block is wide enough; off, inline.
 	pub split_diffs:       bool,
 	/// Tern's "Tab width" setting: columns per tab stop in `code`, `diff`,
 	/// Markdown code, ANSI output and code run output. Diffs draw their
@@ -1009,9 +1006,6 @@ pub enum Output {
 	/// chrome names the way back (Tern's phone: `‹ Chat`) refreshes it
 	/// ([`View::page_open`]).
 	Paged,
-	/// Lay diffs out side by side (`true`) or unified: an `md` diff fence's
-	/// layout toggle; the host keeps the choice as [`Env::split_diffs`].
-	SplitDiffs(bool),
 	/// Engage typing in this pane: unfold the composer and raise the
 	/// keyboard (the hold menu's Edit & resend, [`crate::hold`]); hosts
 	/// without a soft keyboard focus the composer.

@@ -463,9 +463,6 @@ pub enum Ask {
 	/// A chat's full-screen page opened or closed: the phone's top bar
 	/// shows the way back (`‹ Chat`) again.
 	Paged,
-	/// Lay diffs out side by side (`true`) or inline: Settings › Appearance
-	/// › Edits, chosen from a diff fence's layout toggle.
-	SplitDiffs(bool),
 	/// Offer what to attach to pane `pane`'s prompt ([`super::attach`]).
 	Attach {
 		/// The pane.
@@ -1230,7 +1227,6 @@ impl Views {
 					Output::MoveSession => asks.push(Ask::MoveSession { pane }),
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
 					Output::Paged => asks.push(Ask::Paged),
-					Output::SplitDiffs(split) => asks.push(Ask::SplitDiffs(split)),
 					Output::Compose => asks.push(Ask::Compose { pane }),
 					Output::Attach { anchor } => asks.push(Ask::Attach { pane, anchor }),
 					Output::EditDraft => asks.push(Ask::EditDraft { pane }),
@@ -2713,14 +2709,6 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::picker::open_browse(app, super::picker::Browse::MoveSession);
 			},
 			Ask::Paged => app.render(),
-			Ask::SplitDiffs(split) => {
-				app.session.set_surface_diffs(if split {
-					DiffLayout::Split
-				} else {
-					DiffLayout::Inline
-				});
-				app.render();
-			},
 			Ask::Compose { pane } => {
 				if app.session.focus_id() != Some(pane) {
 					app.session.focus(pane);

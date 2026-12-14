@@ -375,7 +375,7 @@
 	.sf-md .md :is(.md-diff, .mfig-src) {
 		tab-size: var(--sf-tab);
 	}
-	/* diff fences split where `diff` nodes do (kinds/diff), Tern's Edits setting choosing (kinds::md) */
+	/* diff fences use the same split breakpoint as `diff` nodes (kinds/diff) */
 	.sf-md .md .md-diff {
 		--md-split-at: calc(112 * var(--sf-cw));
 	}

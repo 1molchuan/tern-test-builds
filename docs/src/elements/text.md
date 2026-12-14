@@ -384,6 +384,9 @@ the viewport is not laid out and holds the height it last had (an estimate befor
 line groups of a long code fence and the items of a long list (once it stops streaming) do the same. Find and
 copy still see the whole source.
 
+**Diff fences.** Files show side by side where they fit and inline in a narrow pane. Each file's header
+switches its own layout without changing the Edits setting.
+
 **Images.** An `![alt](src)` image resolves through Tern, not the program: a file beside the pane (or an
 absolute path, `file://`, `~/`), a `data:` URI or an `http(s)` address is read and decoded off the UI thread
 and shows in place at its natural size, never wider than the column (a file on another host is read through
@@ -1086,10 +1089,10 @@ diff with no changes shows "No changes".
 | `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, numbered once per line (a removed line by its old number, the rest by their new one). `split`: old \| new side by side, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting |
 | `wrap` | bool | `true` | `true`: a long line wraps inside its row (or its half) under its text. `false`: every row stays one line tall and the lines scroll sideways together (a sideways wheel or Shift+wheel over the diff): one offset moves the text of every row, both halves of a split included, while the numbers and markers stay. The scroll stops at the widest line's end |
 
-**The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline draws
-unified; Split (the default) draws side by side when the block is wider than 112 cells and unified otherwise,
-re-deciding as the width changes. An explicit `mode` wins over the setting. Diff fences in an `md` node follow it
-too, and their header's unified | side-by-side toggle changes it.
+**The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the
+default) draws unified; Split draws side by side when the block is wider than 112 cells and unified otherwise,
+re-deciding as the width changes. An explicit `mode` wins over the setting. [Markdown diff fences](#md)
+do not use this setting.
 
 A line longer than 4,096 bytes is cut as in [`code`](#code), its note included.
 

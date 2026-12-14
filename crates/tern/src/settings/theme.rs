@@ -275,9 +275,9 @@ impl MarkdownColors {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DiffLayout {
 	/// One column, removed lines above added ones.
+	#[default]
 	Inline,
 	/// Old and new side by side when the pane is wide enough.
-	#[default]
 	Split,
 }
 

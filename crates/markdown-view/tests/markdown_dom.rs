@@ -666,47 +666,47 @@ fn diff_lines_drop_shared_indentation_and_unknown_numbers() {
 }
 
 #[test]
-fn diff_layout_toggles_ask_the_host_and_follow_its_choice() {
+fn diff_layout_toggles_only_the_file_under_its_header() {
 	let src = "```diff a.rs\n-a\n+b\n```\n\n```diff b.rs\n-c\n+d\n```";
-	// Without the host's hook a diff has no toggle.
 	let (doc, md) = mount(src);
 	assert!(with_class(&doc, md, "md-lay").is_empty());
 
 	let mut doc = Document::new();
 	setup(&mut doc);
-	// Wide enough to show side by side, where the toggle shows.
 	doc.set_viewport(1200.0, 600.0, 1.0);
-	let asked = Rc::new(Cell::new(None));
 	let body = doc.body();
-	let mut view = MarkdownView::default()
+	let view = MarkdownView::default()
 		.source(src)
-		.on_diff_layout({
-			let asked = Rc::clone(&asked);
-			move |_, unified| asked.set(Some(unified))
-		})
+		.diff_layout_toggle(true)
 		.mount(&mut doc, body);
 	doc.update(0.0);
-	let root = view.root;
-	// Each toggle's shown layout: side by side until the host says otherwise.
-	let shown = |doc: &Document| -> Vec<(bool, Option<String>)> {
-		with_class(doc, root, "md-lay-u")
+	let visible = |doc: &Document, class| {
+		with_class(doc, view.root, class)
 			.into_iter()
-			.map(|u| (doc.has_class(u, "on"), attr(doc, u, "aria-pressed")))
-			.collect()
+			.map(|el| {
+				let style = &doc.node(el).style().computed;
+				style.keyword(css::Property::Display) != Some(css::Keyword::None)
+			})
+			.collect::<Vec<_>>()
 	};
-	let side = (false, Some(String::from("false")));
-	assert_eq!(shown(&doc), [side.clone(), side.clone()]);
-	assert!(!doc.has_class(root, "diffs-unified"));
-	// A click only asks: the host owns the choice.
-	let second = with_class(&doc, root, "md-lay-u")[1];
-	click(&mut doc, second);
-	assert_eq!(asked.get(), Some(true));
-	assert_eq!(shown(&doc), [side.clone(), side]);
-	// The host's answer lays every diff out in place.
-	view.set_unified_diffs(&mut doc, true);
-	let unified = (true, Some(String::from("true")));
-	assert_eq!(shown(&doc), [unified.clone(), unified]);
-	assert!(doc.has_class(root, "diffs-unified"));
+	assert_eq!(visible(&doc, "md-diff-split"), [true, true]);
+	assert_eq!(visible(&doc, "md-diff-unified"), [false, false]);
+
+	let unified = with_class(&doc, view.root, "md-lay-u")[1];
+	let split = with_class(&doc, view.root, "md-lay-s")[1];
+	click(&mut doc, unified);
+	assert_eq!(attr(&doc, unified, "aria-pressed").as_deref(), Some("true"));
+	assert_eq!(visible(&doc, "md-diff-split"), [true, false]);
+	assert_eq!(visible(&doc, "md-diff-unified"), [false, true]);
+
+	click(&mut doc, split);
+	assert_eq!(visible(&doc, "md-diff-split"), [true, true]);
+	assert_eq!(visible(&doc, "md-diff-unified"), [false, false]);
+
+	doc.set_viewport(600.0, 600.0, 1.0);
+	doc.update(0.0);
+	assert_eq!(visible(&doc, "md-diff-unified"), [true, true]);
+	assert_eq!(visible(&doc, "md-lay"), [false, false]);
 }
 
 #[test]

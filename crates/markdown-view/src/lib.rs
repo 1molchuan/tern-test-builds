@@ -348,12 +348,6 @@ pub enum MarkdownAction {
 	/// path (against [`Hooks::cwd`]) and its line as `#L42` (`#L42C7`,
 	/// `#L42-L50`).
 	Goto(String),
-	/// A diff fence's layout toggle asked for every diff unified (`true`)
-	/// or side by side ([`Hooks::on_diff_layout`]).
-	DiffLayout {
-		/// Unified asked for.
-		unified: bool,
-	},
 }
 
 /// What the reader chose in a view's tab groups and folds, by their
@@ -541,62 +535,55 @@ impl Fence {
 #[derive(Clone, Default)]
 pub struct Hooks {
 	/// Copy button clicked (receives the code).
-	pub on_copy:        Option<OnCopy>,
+	pub on_copy:       Option<OnCopy>,
 	/// Mermaid figure's Open button or drawing clicked (no button without
 	/// it).
-	pub on_open:        Option<OnOpen>,
+	pub on_open:       Option<OnOpen>,
 	/// A complete SVG figure's drawing clicked, to show it large (without it
 	/// the drawing takes no click).
-	pub on_zoom:        Option<OnZoom>,
+	pub on_zoom:       Option<OnZoom>,
 	/// Draws prose text in place of a plain text node (ignored with a
 	/// [`Sink`], whose runs map to plain text nodes).
-	pub on_prose:       Option<OnProse>,
+	pub on_prose:      Option<OnProse>,
 	/// Draws a code span's text in place of a plain text node (ignored
 	/// with a [`Sink`], as [`Hooks::on_prose`]).
-	pub on_code_span:   Option<OnCodeSpan>,
+	pub on_code_span:  Option<OnCodeSpan>,
 	/// Resolves images (without it every image shows its chip).
-	pub on_image:       Option<OnImage>,
+	pub on_image:      Option<OnImage>,
 	/// A drawn image outside a link clicked, to show it large (without it
 	/// images take no click).
-	pub on_image_zoom:  Option<OnImageZoom>,
+	pub on_image_zoom: Option<OnImageZoom>,
 	/// Task box toggled (with it the boxes are toggles).
-	pub on_task:        Option<OnTask>,
+	pub on_task:       Option<OnTask>,
 	/// A README `<details>`' summary toggled it: its element
 	/// (`div.md-details`) and whether it is open now.
-	pub on_details:     Option<OnDetails>,
+	pub on_details:    Option<OnDetails>,
 	/// Mounts a code block's view instead of the static one.
-	pub on_code:        Option<OnCode>,
+	pub on_code:       Option<OnCode>,
 	/// Records the code blocks kit draws itself, for a host adding its own
 	/// controls to them ([`MarkdownHandle::take_fences`]).
-	pub fences:         bool,
+	pub fences:        bool,
 	/// Complete figures get a Source toggle showing their fence's code in
 	/// place of the drawing and a Copy button ([`Builder::figure_tools`]);
 	/// their tools, Open too, are titled with their words, so a host's sheet
 	/// may draw them as their icons.
-	pub sources:        bool,
+	pub sources:       bool,
 	/// Code blocks' Copy is an icon (a check once copied), its word its
 	/// tooltip and accessible name, for a compact head
 	/// ([`MarkdownView::code_icons`]).
-	pub code_icons:     bool,
+	pub code_icons:    bool,
 	/// The directory relative file location chips resolve against (the
 	/// session's working directory).
-	pub cwd:            Option<Rc<str>>,
+	pub cwd:           Option<Rc<str>>,
 	/// A file location chip clicked ([`MarkdownAction::Goto`]'s target).
-	pub on_goto:        Option<OnGoto>,
-	/// Diff fences show unified even where side by side fits
-	/// (`.diffs-unified` on the view, [`MarkdownView::unified_diffs`]).
-	pub unified_diffs:  bool,
-	/// A diff fence's layout toggle clicked. No toggle without it: the host
-	/// owns the choice, answering with [`MarkdownHandle::set_unified_diffs`].
-	pub on_diff_layout: Option<OnDiffLayout>,
+	pub on_goto:       Option<OnGoto>,
+	/// Let each diff file switch layouts in place
+	/// ([`MarkdownView::diff_layout_toggle`]).
+	pub diff_tools:    bool,
 }
 
 /// File location callback: a chip clicked, with its target.
 pub type OnGoto = Rc<dyn Fn(&mut Document, &str)>;
-
-/// Diff layout callback: a diff fence's layout toggle asked for every diff
-/// unified (`true`) or side by side.
-pub type OnDiffLayout = Rc<dyn Fn(&mut Document, bool)>;
 
 fn opt_rc_eq<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
 	match (a, b) {
@@ -622,7 +609,7 @@ fn hooks_eq(a: &Hooks, b: &Hooks) -> bool {
 		&& a.code_icons == b.code_icons
 		&& a.cwd == b.cwd
 		&& opt_rc_eq(&a.on_goto, &b.on_goto)
-		&& opt_rc_eq(&a.on_diff_layout, &b.on_diff_layout)
+		&& a.diff_tools == b.diff_tools
 }
 
 /// Where a mapped render records its DOM (see [`Builder::sink`]).
@@ -1296,20 +1283,10 @@ impl MarkdownView {
 		self
 	}
 
-	/// Shows diff fences unified even where side by side fits
-	/// ([`Hooks::unified_diffs`]).
+	/// Gives each file in a diff fence a layout toggle when side by side fits.
 	#[must_use]
-	pub const fn unified_diffs(mut self, unified: bool) -> Self {
-		self.hooks.unified_diffs = unified;
-		self
-	}
-
-	/// Gives diff fences a layout toggle that tells `f` the layout asked for
-	/// ([`OnDiffLayout`]); the host shows it with
-	/// [`MarkdownHandle::set_unified_diffs`].
-	#[must_use]
-	pub fn on_diff_layout(mut self, f: impl Fn(&mut Document, bool) + 'static) -> Self {
-		self.hooks.on_diff_layout = Some(Rc::new(f));
+	pub const fn diff_layout_toggle(mut self, enabled: bool) -> Self {
+		self.hooks.diff_tools = enabled;
 		self
 	}
 
@@ -1325,7 +1302,6 @@ impl MarkdownView {
 	pub fn mount(self, doc: &mut Document, parent: NodeId) -> MarkdownHandle {
 		let root = doc.create(Tag::Div);
 		doc.add_class(root, "md");
-		doc.toggle_class(root, "diffs-unified", self.hooks.unified_diffs);
 		doc.append(parent, root);
 		let mut handle = MarkdownHandle {
 			root,
@@ -1560,18 +1536,6 @@ fn layout_word(unified: bool) -> Cow<'static, str> {
 	}
 }
 
-/// Marks the diff layout toggles (`.md-lay`) under `node` for `unified`.
-fn mark_layouts(doc: &mut Document, node: NodeId, unified: bool) {
-	if doc.has_class(node, "md-lay") {
-		mark_layout(doc, node, unified);
-		return;
-	}
-	for i in 0..doc.children(node).len() {
-		let child = doc.children(node)[i];
-		mark_layouts(doc, child, unified);
-	}
-}
-
 /// Marks diff layout toggle `group`'s button for `unified` chosen (`.on`,
 /// pressed), the other not.
 fn mark_layout(doc: &mut Document, group: NodeId, unified: bool) {
@@ -1626,18 +1590,6 @@ impl MarkdownHandle {
 			self.dirty = true;
 			self.hooks.cwd = cwd.map(Rc::from);
 		}
-	}
-
-	/// Shows every diff fence unified or side by side where it fits
-	/// ([`MarkdownView::unified_diffs`]) in place, their layout toggles
-	/// following: nothing is drawn again.
-	pub fn set_unified_diffs(&mut self, doc: &mut Document, unified: bool) {
-		if self.hooks.unified_diffs == unified {
-			return;
-		}
-		self.hooks.unified_diffs = unified;
-		doc.toggle_class(self.root, "diffs-unified", unified);
-		mark_layouts(doc, self.root, unified);
 	}
 
 	/// The code blocks drawn since the last call, with
@@ -1985,7 +1937,6 @@ impl RetainedComponent for MarkdownView {
 	}
 
 	fn patch(doc: &mut Document, _root: NodeId, state: &mut MarkdownHandle, props: Self) {
-		state.set_unified_diffs(doc, props.hooks.unified_diffs);
 		let source_changed = state.source != props.source;
 		let config_changed = state.opts != props.opts
 			|| state.streaming != props.streaming
@@ -2736,7 +2687,7 @@ impl<'b> Builder<'b> {
 	/// [`stencil_diff::emphasis`]); the indentation all of a file's lines
 	/// share is dropped ([`shared_indent`]), and a file without line numbers
 	/// (no `@@` header) draws no number column (`.nonum`). With
-	/// [`Hooks::on_diff_layout`] the head ends in the layout toggle
+	/// [`Hooks::diff_tools`] the head ends in the layout toggle
 	/// ([`Self::diff_layout`]).
 	fn diff(&mut self, parent: NodeId, files: &[DiffFile]) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["md-diff"]);
@@ -2758,8 +2709,8 @@ impl<'b> Builder<'b> {
 				self.loc_chip(name, &href);
 			}
 			self.text(name, file.path.unwrap_or("diff"));
-			if let Some(f) = self.hooks.on_diff_layout.clone() {
-				self.diff_layout(head, &f);
+			if self.hooks.diff_tools {
+				self.diff_layout(section, head);
 			}
 			let rows = diff_rows(file);
 			let indent = shared_indent(file);
@@ -2778,8 +2729,8 @@ impl<'b> Builder<'b> {
 
 	/// A diff head's layout toggle, as the git block's: `span.md-lay` of a
 	/// unified (`.md-lay-u`) and a side by side (`.md-lay-s`) icon button,
-	/// the shown layout's `.on`. A click asks the host `f` for its layout.
-	fn diff_layout(&mut self, head: NodeId, f: &OnDiffLayout) {
+	/// the shown layout's `.on`. The choice belongs to this file.
+	fn diff_layout(&mut self, section: NodeId, head: NodeId) {
 		let group = self.el(head, Tag::Span, &["md-lay"]);
 		for (unified, icon, class) in
 			[(true, Icon::Unified, "md-lay-u"), (false, Icon::Split, "md-lay-s")]
@@ -2790,13 +2741,12 @@ impl<'b> Builder<'b> {
 				.mount_in(self.doc, group);
 			self.doc.add_class(button, class);
 			set_local_text(self.doc, button, LocalText::Layout(unified));
-			let f = Rc::clone(f);
 			self.doc.on_event(button, EventKind::Click, move |doc, _| {
-				f(doc, unified);
-				doc.emit(button, MarkdownAction::DiffLayout { unified });
+				doc.toggle_class(section, "unified", unified);
+				mark_layout(doc, group, unified);
 			});
 		}
-		mark_layout(self.doc, group, self.hooks.unified_diffs);
+		mark_layout(self.doc, group, false);
 	}
 
 	/// Draws visual row `vis` of a diff's `rows` into `parent`, their shared

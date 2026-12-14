@@ -38,9 +38,7 @@ Options:
   --width PX    page width in CSS px (default 560, else <meta name="width">)
   --chat STYLE  reader, spine or console: the chat style an inline or screen
                 surface reads in (default reader)
-  --unified-diffs
-                Tern's Edits setting on Inline (default Split: diffs side by
-                side when wide)
+  --split-diffs Tern's Edits setting on Split (default Inline)
   --dom         print the regions' DOM (Tern's elements, classes, attributes)
   --replies     print every message Tern answers (errors always go to stderr)
 
@@ -120,7 +118,7 @@ struct Options {
 	width:   Option<u32>,
 	/// The chat style of inline and screen surfaces.
 	chat:    Chat,
-	/// Tern's Edits setting on Split ([`Env::split_diffs`]), its default.
+	/// Tern's Edits setting on Split ([`Env::split_diffs`]).
 	split:   bool,
 	/// Print the regions' DOM.
 	dom:     bool,
@@ -190,7 +188,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
 		themes:  vec![Theme::Light, Theme::Dark],
 		width:   None,
 		chat:    Chat::Reader,
-		split:   true,
+		split:   false,
 		dom:     false,
 		replies: false,
 		inputs:  Vec::new(),
@@ -219,7 +217,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
 					.find(|chat| chat.label().eq_ignore_ascii_case(&style))
 					.ok_or_else(|| format!("unknown chat style {style}"))?;
 			},
-			"--unified-diffs" => opts.split = false,
+			"--split-diffs" => opts.split = true,
 			"--dom" => opts.dom = true,
 			"--replies" => opts.replies = true,
 			flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
