@@ -3,11 +3,13 @@
 
 use stencil_disasm::BackendChoice;
 #[cfg(native)]
-use stencil_kit::prefs::row;
+use stencil_disasm::{BackendConfig, BackendId, BackendProbe};
 use stencil_kit::prefs::{self as kit, section, segmented, switch, text};
+#[cfg(native)]
+use stencil_kit::prefs::{PrefsAction, row};
 use stencil_ui::Document;
 #[cfg(native)]
-use stencil_ui::{Tag, ui};
+use stencil_ui::{NodeId, Tag};
 
 use super::TernPrefsModel;
 use crate::settings::disasm::{DefaultDisasmView, DisasmSettings};
@@ -67,36 +69,248 @@ fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	);
 
 	#[cfg(native)]
-	{
-		let config = model.settings.disasm.backend_config();
-		let probes = stencil_disasm::supervisor::probe_all(&config);
-		let probes_copy = probes.clone();
-		crate::view::defer(doc, move |app| {
-			app.disasm.probes = probes_copy;
-		});
-		for probe in probes {
-			let title = probe.backend.label();
-			let hint = if let Some(dir) = &probe.install_dir {
-				format!("{} — {}", probe.detail, dir.display())
-			} else {
-				probe.detail.clone()
-			};
-			let (pill_text, tone_cls) = if probe.available {
-				let label = match &probe.version {
-					Some(ver) if !ver.is_empty() => format!("Ready · {ver}"),
-					_ => String::from("Ready"),
-				};
-				(label, "is-ok")
-			} else if probe.provisionable {
-				(String::from("Auto-provision"), "is-warn")
-			} else {
-				(String::from("Not found"), "is-off")
-			};
-			let ctl = row(doc, prefs, sec, title, &hint);
-			let pill = doc.create(Tag::Span);
-			doc.append(ctl, pill);
-			ui!(patch doc, pill => <span class="da-probe-pill" class={tone_cls}>{pill_text}</span>);
+	probe_rows(doc, prefs, model, sec);
+}
+
+/// Backend probe results kept on the prefs root, and the rows showing them:
+/// page builds (a search builds every page) read these instead of probing
+/// the filesystem, and a probe on a pool thread fills them in.
+#[cfg(native)]
+struct Probes {
+	/// The sheet whose root holds this state.
+	prefs:      kit::Prefs,
+	/// Latest results and the config they were probed with.
+	results:    Option<(BackendConfig, Vec<BackendProbe>)>,
+	/// Whether `results` predate this opening of Settings (a backend may
+	/// have been installed since).
+	stale:      bool,
+	/// Config of the probe in flight.
+	running:    Option<BackendConfig>,
+	/// Generation of the latest probe started; older ones' results are dropped.
+	generation: u64,
+	/// Rows built so far, patched in place as results arrive.
+	rows:       Vec<ProbeRow>,
+}
+
+#[cfg(native)]
+impl Probes {
+	/// Whether a probe for `config` must start: no current results for it and
+	/// none on the way.
+	fn wants(&self, config: &BackendConfig) -> bool {
+		let current = !self.stale && self.results.as_ref().is_some_and(|(c, _)| c == config);
+		!current && self.running.as_ref() != Some(config)
+	}
+}
+
+/// One backend's row on a built page.
+#[cfg(native)]
+struct ProbeRow {
+	backend: BackendId,
+	/// The `.pf-row` carrying the search text.
+	line:    NodeId,
+	/// Its help line under the title.
+	hint:    Option<NodeId>,
+	/// The status pill.
+	pill:    NodeId,
+}
+
+/// What a backend's row says.
+#[cfg(native)]
+struct Status {
+	hint: String,
+	pill: String,
+	/// Pill tone class; none is the neutral pill.
+	tone: Option<&'static str>,
+}
+
+/// Every pill tone class.
+#[cfg(native)]
+const TONES: [&str; 3] = ["is-ok", "is-warn", "is-off"];
+
+#[cfg(native)]
+impl Status {
+	/// Shown until the first probe answers.
+	fn checking() -> Self {
+		Self {
+			hint: String::from("Looking for an installation"),
+			pill: String::from("Checking…"),
+			tone: None,
 		}
+	}
+
+	fn of(probe: &BackendProbe) -> Self {
+		let hint = if let Some(dir) = &probe.install_dir {
+			format!("{} — {}", probe.detail, dir.display())
+		} else {
+			probe.detail.clone()
+		};
+		let (pill, tone) = if probe.available {
+			let label = match &probe.version {
+				Some(ver) if !ver.is_empty() => format!("Ready · {ver}"),
+				_ => String::from("Ready"),
+			};
+			(label, "is-ok")
+		} else if probe.provisionable {
+			(String::from("Auto-provision"), "is-warn")
+		} else {
+			(String::from("Not found"), "is-off")
+		};
+		Self { hint, pill, tone: Some(tone) }
+	}
+}
+
+/// The detected backends' rows, from cached results (a neutral checking
+/// state until there are some); starts a probe when they are missing, stale
+/// or for another config.
+#[cfg(native)]
+fn probe_rows(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
+	let root = prefs.root();
+	let config = model.settings.disasm.backend_config();
+	if doc.state::<Probes>(root).is_none() {
+		doc.set_state(root, Probes {
+			prefs,
+			results: None,
+			stale: false,
+			running: None,
+			generation: 0,
+			rows: Vec::new(),
+		});
+		doc.receive_action(root, closed);
+	}
+	let statuses = {
+		let results = doc
+			.state::<Probes>(root)
+			.and_then(|p| p.results.as_ref())
+			.filter(|(c, _)| *c == config)
+			.map(|(_, r)| r.as_slice())
+			.unwrap_or_default();
+		BackendId::ALL.map(|b| {
+			results
+				.iter()
+				.find(|p| p.backend == b)
+				.map_or_else(Status::checking, Status::of)
+		})
+	};
+	let mut built = Vec::with_capacity(statuses.len());
+	for (backend, status) in BackendId::ALL.into_iter().zip(statuses) {
+		let ctl = row(doc, prefs, sec, backend.label(), &status.hint);
+		let pill = doc.create(Tag::Span);
+		doc.append(ctl, pill);
+		doc.add_class(pill, "da-probe-pill");
+		paint(doc, pill, &status);
+		let line = doc.parent(ctl).unwrap_or(ctl);
+		let hint = doc.children(line).first().and_then(|&lbl| {
+			doc.children(lbl)
+				.iter()
+				.copied()
+				.find(|&n| doc.has_class(n, "h"))
+		});
+		built.push(ProbeRow { backend, line, hint, pill });
+	}
+	let Some(p) = doc.state_mut::<Probes>(root) else {
+		return;
+	};
+	let mut rows = std::mem::take(&mut p.rows);
+	rows.retain(|r| doc.contains(r.line));
+	rows.extend(built);
+	let Some(p) = doc.state_mut::<Probes>(root) else {
+		return;
+	};
+	p.rows = rows;
+	if p.wants(&config) {
+		spawn(doc, root, config);
+	}
+}
+
+/// Closing Settings makes the results stale: the next opening probes again.
+#[cfg(native)]
+fn closed(doc: &mut Document, root: NodeId, action: &PrefsAction) -> bool {
+	if matches!(action, PrefsAction::Closed)
+		&& let Some(p) = doc.state_mut::<Probes>(root)
+	{
+		p.stale = true;
+		p.running = None;
+	}
+	false
+}
+
+/// Probes every backend for `config` on a pool thread; [`arrived`] takes the
+/// results on the UI thread.
+#[cfg(native)]
+fn spawn(doc: &mut Document, root: NodeId, config: BackendConfig) {
+	let Some(p) = doc.state_mut::<Probes>(root) else {
+		return;
+	};
+	p.generation += 1;
+	p.running = Some(config.clone());
+	p.stale = false;
+	let generation = p.generation;
+	let (tx, rx) = flume::bounded::<(BackendConfig, Vec<BackendProbe>)>(1);
+	let wake = doc.receive(root, rx, move |doc, (config, probes)| {
+		arrived(doc, root, generation, config, probes);
+	});
+	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+		let _span = tracing::debug_span!("disasm_probe").entered();
+		let probes = stencil_disasm::supervisor::probe_all(&config);
+		if tx.send((config, probes)).is_ok() {
+			wake.wake();
+		}
+	});
+}
+
+/// Keeps the latest probe's results, patches the built rows in place and
+/// hands the results to the app.
+#[cfg(native)]
+fn arrived(
+	doc: &mut Document,
+	root: NodeId,
+	generation: u64,
+	config: BackendConfig,
+	probes: Vec<BackendProbe>,
+) {
+	let Some(p) = doc.state_mut::<Probes>(root) else {
+		return;
+	};
+	if p.generation != generation {
+		return;
+	}
+	p.running = None;
+	let prefs = p.prefs;
+	let mut rows = std::mem::take(&mut p.rows);
+	p.results = Some((config, probes.clone()));
+	rows.retain(|r| doc.contains(r.line));
+	for r in &rows {
+		if let Some(probe) = probes.iter().find(|p| p.backend == r.backend) {
+			show(doc, r, &Status::of(probe));
+		}
+	}
+	if let Some(p) = doc.state_mut::<Probes>(root) {
+		p.rows = rows;
+	}
+	// The rows' search text changed: filter the results again.
+	if prefs.is_open(doc) && !prefs.query(doc).is_empty() {
+		kit::sync(doc, prefs);
+	}
+	crate::view::defer_tracked(doc, move |app| app.disasm.probes = probes);
+}
+
+/// Rewrites a built row for `status`, as [`row`] builds it.
+#[cfg(native)]
+fn show(doc: &mut Document, r: &ProbeRow, status: &Status) {
+	let q = format!("{} {}", r.backend.label(), status.hint).to_lowercase();
+	doc.set_attr(r.line, "data-q", q);
+	if let Some(hint) = r.hint {
+		doc.set_text(hint, &status.hint);
+	}
+	paint(doc, r.pill, status);
+}
+
+/// Sets a pill's text and tone.
+#[cfg(native)]
+fn paint(doc: &mut Document, pill: NodeId, status: &Status) {
+	doc.set_text(pill, &status.pill);
+	for tone in TONES {
+		doc.toggle_class(pill, tone, status.tone == Some(tone));
 	}
 }
 

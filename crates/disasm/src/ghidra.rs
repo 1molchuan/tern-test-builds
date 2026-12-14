@@ -52,9 +52,12 @@ const GHIDRA_DIR_NAME: &str = "ghidra_12.2_PUBLIC";
 const READY_MARKER: &str = ".omp-ready";
 const USER_AGENT: &str = "Tern-Disasm/1.0";
 
-const HOMEBREW_GHIDRA_DIRS: [&str; 3] = [
+/// Homebrew Ghidra installs. Linuxbrew only on Linux: elsewhere `/home` may
+/// be an automounter (macOS autofs), where each failed lookup stalls.
+const HOMEBREW_GHIDRA_DIRS: &[&str] = &[
 	"/opt/homebrew/opt/ghidra/libexec",
 	"/usr/local/opt/ghidra/libexec",
+	#[cfg(target_os = "linux")]
 	"/home/linuxbrew/.linuxbrew/opt/ghidra/libexec",
 ];
 
@@ -132,7 +135,7 @@ pub fn probe(config: &BackendConfig) -> BackendProbe {
 		}
 	}
 
-	for candidate in HOMEBREW_GHIDRA_DIRS {
+	for &candidate in HOMEBREW_GHIDRA_DIRS {
 		let dir = PathBuf::from(candidate);
 		if let Some(version) = detect_ghidra_version(&dir) {
 			return BackendProbe {
@@ -833,7 +836,7 @@ fn ensure_ghidra_install(
 		}
 	}
 
-	for candidate in HOMEBREW_GHIDRA_DIRS {
+	for &candidate in HOMEBREW_GHIDRA_DIRS {
 		let dir = PathBuf::from(candidate);
 		if let Some(ver) = detect_ghidra_version(&dir) {
 			return Ok((dir, ver));
