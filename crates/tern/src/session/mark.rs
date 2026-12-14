@@ -11,14 +11,14 @@ use std::fmt;
 /// Most chars an icon has.
 const ICON_MAX: usize = 8;
 /// Most chars a code has.
-const CODE_MAX: usize = 6;
+const CODE_MAX: usize = 8;
 
 /// A title in the card form, in pieces ([`Pane::mark`](super::Pane::mark)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mark<'a> {
 	/// The icon picturing the work.
 	pub icon:  Glyph,
-	/// 1-6 capitals or digits naming it (`FLAKY`, `Z3`).
+	/// 1-8 capitals or digits naming it (`FLAKY`, `Z3`).
 	pub code:  &'a str,
 	/// The title after the card.
 	pub title: &'a str,
@@ -102,7 +102,8 @@ mod tests {
 		// Ordinary titles keep their colon.
 		assert_eq!(parts("Fix: the parser"), None);
 		assert_eq!(parts("🧪 Flaky: fix it"), None, "codes are capitals");
-		assert_eq!(parts("🧪 FLAKIEST: fix it"), None, "at most 6");
+		assert_eq!(parts("🧪 FLAKIEST: fix it"), card("🧪", "FLAKIEST", "fix it"));
+		assert_eq!(parts("🧪 FLAKINESS: fix it"), None, "at most 8");
 		assert_eq!(parts("ab CD: two letters are no icon"), None);
 		assert_eq!(parts("🧪🧪🧪🧪🧪🧪🧪🧪🧪 NINE: too long an icon"), None);
 		assert_eq!(parts("🧪 FLAKY: "), None, "a title follows");

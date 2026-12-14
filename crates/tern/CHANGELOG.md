@@ -112,6 +112,7 @@ versions (`src/changelog.rs`).
 - Clicking a notification banner (such as an agent's Finished) takes it away at once instead of leaving it up
 - In omp chats, an SVG figure in a reply no longer stops drawing partway through or falls back to showing its source
 - In agent chats, a file reference with a line number shows only its file's icon instead of a generic file icon beside it
+- omp sessions with a 7- or 8-letter card code (`⚠️ CALLOUT: …`) show their icon on Deck tiles and parked cards instead of the whole title
 
 ### Removed
 
