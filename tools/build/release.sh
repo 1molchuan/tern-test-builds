@@ -6,7 +6,7 @@
 # (.github/workflows/<product>.yml).
 #
 #   tools/build/release.sh PRODUCT [VERSION | patch | minor | major]
-#                          [--signing best-effort | required | skip] [-y]
+#                          [--signing best-effort | required | skip] [--skip-ci] [-y]
 #
 #   tools/build/release.sh tern           # next patch after the newest tern-v* tag
 #   tools/build/release.sh tern minor     # 0.3.4 -> 0.4.0
@@ -24,20 +24,23 @@
 # the changelog back. --signing writes a `Signing: <mode>` line into the tag's
 # message, which the release workflow reads: best-effort (its default) ships a
 # file unsigned when signing it fails, required fails the release instead,
-# skip signs nothing.
+# skip signs nothing. --skip-ci writes `CI: skip`: the workflow publishes once
+# the builds succeed, without waiting for the CI gate (emergency releases).
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 PRODUCT [VERSION | patch | minor | major] [--signing best-effort | required | skip] [-y]" >&2
+	echo "usage: $0 PRODUCT [VERSION | patch | minor | major] [--signing best-effort | required | skip] [--skip-ci] [-y]" >&2
 	exit 2
 }
 
 yes=
 signing=
+skip_ci=
 args=()
 while (($#)); do
 	case $1 in
 	-y | --yes) yes=1 ;;
+	--skip-ci) skip_ci=1 ;;
 	--signing)
 		(($# >= 2)) || usage
 		signing=$2
@@ -132,7 +135,7 @@ fi
 bun tools/build/changelog.ts cut "$changelog" "$version"
 # Until the notes are committed, any exit puts the changelog back.
 trap 'git checkout --quiet -- "$changelog"' EXIT
-echo "Releasing $product $version${latest:+ (after $latest)} on $(git log -1 --format='%h %s' HEAD)${signing:+, signing $signing}"
+echo "Releasing $product $version${latest:+ (after $latest)} on $(git log -1 --format='%h %s' HEAD)${signing:+, signing $signing}${skip_ci:+, skipping CI}"
 if [[ -z $yes ]]; then
 	read -r -p "Commit these notes, tag $tag and push both? [y/N] " answer
 	[[ $answer == [yY]* ]] || exit 1
@@ -144,6 +147,7 @@ fi
 trap - EXIT
 message=(--message "$product $version")
 if [[ -n $signing ]]; then message+=(--message "Signing: $signing"); fi
+if [[ -n $skip_ci ]]; then message+=(--message "CI: skip"); fi
 git tag --annotate "$tag" "${message[@]}" HEAD
 # Atomic: the tag never lands without the notes it publishes.
 if ! git push --quiet --atomic origin HEAD:refs/heads/main "refs/tags/$tag"; then
