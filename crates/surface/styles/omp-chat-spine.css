@@ -662,6 +662,9 @@
 		--run-ring: var(--l1);
 		--run-px: 14px;
 		--run-py: 10px;
+		/* the run's line on the rail, its words flush with the verb */
+		--run-axis: calc(var(--sp-disc) / 2 - var(--sp-gutter));
+		--run-text: 0px;
 	}
 	:scope.sf-main > .sf-tool > .sf-tool-more {
 		margin: 2px 0 0 -6px;

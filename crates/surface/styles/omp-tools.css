@@ -1093,6 +1093,202 @@
 		color: var(--t4);
 	}
 
+	/* ---------- runs on the line (Reader and Spine): a run hangs off its tool's node. Its box opens
+	   on the left where the transcript's line runs (the icon axis, --run-axis from the tool body's
+	   edge; its words on the text column, --run-text), and that stretch of the line is the run's
+	   state. The foot's state word (omp.run.state) paints it by its tone and gives up its words:
+	   the stretch draws down from the node as the run starts, live and glowing while it runs with
+	   a breathing dot at its newest output; done, the outcome's color washes down from the top as
+	   the dot blooms away; failed, timed out or cancelled, the wash ends in the dot, which keeps
+	   the outcome's color beside its word. The time is the head's, and a helper call of an eval
+	   cell is a bead on the line.
+	   A run that arrives settled (a resumed session) draws as it stands. */
+	:is(.sf-chat-reader, .sf-chat-spine) .sf-tool {
+		&.clamp-children > .sf-tool-head .sf-tool-time {
+			display: inline;
+		}
+		/* a live tool's runs (an eval's cells as they come) resolve in place */
+		&:is(.st-running, .st-pending) .sf-col[data-role='omp.run'] {
+			animation: sf-run-in 0.35s var(--out) backwards;
+		}
+		&:is(.st-running, .st-pending)
+			[data-role='omp.run.status']
+			.sf-row[data-role='omp.tool.eval.status']::before {
+			animation: sf-run-bead 0.4s var(--out) backwards;
+		}
+		.sf-col[data-role='omp.run'] {
+			/* the room left of the line, inside the box: the stretch's glow and its dot */
+			--run-lead: 20px;
+			/* where the stretch ends: the middle of the box's last line (the newest output, or the
+			   outcome's word under it) */
+			--run-end: calc(var(--run-py, 8px) + 8px);
+			position: relative;
+			z-index: 0;
+			margin-left: calc(var(--run-axis, 7px) - var(--run-lead));
+			border-radius: 0 var(--run-r, 10px) var(--run-r, 10px) 0;
+			background: linear-gradient(
+				90deg,
+				transparent var(--run-lead),
+				var(--run-bg, var(--code-bg)) var(--run-lead)
+			);
+			box-shadow: none;
+			> * {
+				margin-left: var(--run-lead);
+				padding-left: calc(var(--run-text, 22px) - var(--run-axis, 7px));
+			}
+			> .sf-row[data-role='omp.run.foot'] {
+				min-height: 0;
+				padding-top: 0;
+				padding-bottom: 0;
+				box-shadow: none;
+			}
+			[data-role='omp.run.facts'] {
+				padding: 2px 0 var(--run-py, 8px);
+			}
+			[data-role='omp.run.time'] {
+				font-size: 0;
+			}
+			[data-role='omp.run.state'] {
+				--run-tone: var(--t3);
+				position: static;
+				font-size: 0;
+				color: transparent;
+				transition: color 0.25s var(--ease) 0.35s;
+				&[data-tone='pending'] {
+					--run-tone: var(--live);
+				}
+				&[data-tone='success'] {
+					--run-tone: var(--omp-success, var(--ok));
+				}
+				&[data-tone='error'] {
+					--run-tone: var(--omp-error, var(--bad));
+				}
+				&[data-tone='warning'] {
+					--run-tone: var(--omp-warning, var(--warn));
+				}
+				/* failed, timed out or cancelled: the word on the text column, beside the line's
+				   end dot */
+				&:is([data-tone='error'], [data-tone='warning'], [data-tone='muted']) {
+					margin: 2px 0 var(--run-py, 8px);
+					font: 500 12px/16px var(--sans);
+					font-variant-numeric: tabular-nums;
+					color: var(--run-tone);
+				}
+				/* the stretch: drawn down from the node as the run starts */
+				&::before {
+					content: '';
+					position: absolute;
+					left: calc(var(--run-lead) - 1px);
+					top: 0;
+					bottom: var(--run-end);
+					width: 2px;
+					border-radius: 1px;
+					opacity: 1;
+					transform: none;
+					transform-origin: 50% 0;
+					background: var(--run-tone);
+					box-shadow: none;
+					transition:
+						background-color 0.3s var(--ease) 0.4s,
+						box-shadow 0.5s var(--ease);
+				}
+				&[data-tone='pending']::before {
+					box-shadow: 0 0 10px rgb(from var(--live) r g b/55%);
+					animation: sf-run-draw 0.6s var(--out) backwards;
+				}
+				/* the newest output's dot: lands as the stretch reaches it, breathes while the run
+				   runs, then blooms away in green as the wash arrives, or takes a failure's color
+				   and stays beside its word */
+				&::after {
+					content: '';
+					position: absolute;
+					left: calc(var(--run-lead) - 3.5px);
+					top: auto;
+					bottom: calc(var(--run-end) - 3.5px);
+					width: 7px;
+					height: 7px;
+					margin: 0;
+					border-radius: 50%;
+					background: var(--run-tone);
+					opacity: 0;
+					transform: scale(0.4);
+					animation: none;
+					transition:
+						opacity 0.15s var(--ease),
+						transform 0.15s var(--ease);
+				}
+				&[data-tone='pending']::after {
+					opacity: 1;
+					transform: none;
+					animation:
+						sf-run-dot-in 0.35s var(--out) 0.3s backwards,
+						sf-run-breathe 2s var(--ease) 0.8s infinite;
+				}
+				&:is([data-tone='error'], [data-tone='warning'], [data-tone='muted'])::after {
+					opacity: 1;
+					transform: none;
+					transition: background-color 0.2s var(--ease) 0.3s;
+				}
+				&[data-tone='success']::after {
+					transform: scale(2.6);
+					transition:
+						background-color 0.2s var(--ease) 0.3s,
+						opacity 0.6s var(--out) 0.35s,
+						transform 0.6s var(--out) 0.35s;
+				}
+			}
+			/* the outcome's wash, from the node down (the time gives up its words for it) */
+			[data-role='omp.run.state'] + [data-role='omp.run.time']::before {
+				content: '';
+				position: absolute;
+				left: calc(var(--run-lead) - 1px);
+				top: 0;
+				bottom: var(--run-end);
+				width: 2px;
+				border-radius: 1px;
+				transform-origin: 50% 0;
+				transform: scaleY(0);
+				transition: transform 0.5s var(--out);
+			}
+			[data-role='omp.run.state'][data-tone='success'] + [data-role='omp.run.time']::before {
+				transform: none;
+				background: var(--omp-success, var(--ok));
+			}
+			[data-role='omp.run.state']:is([data-tone='error'], [data-tone='warning'], [data-tone='muted'])
+				+ [data-role='omp.run.time']::before {
+				transform: none;
+			}
+			[data-role='omp.run.state'][data-tone='error'] + [data-role='omp.run.time']::before {
+				background: var(--omp-error, var(--bad));
+			}
+			[data-role='omp.run.state'][data-tone='warning'] + [data-role='omp.run.time']::before {
+				background: var(--omp-warning, var(--warn));
+			}
+			[data-role='omp.run.state'][data-tone='muted'] + [data-role='omp.run.time']::before {
+				background: var(--t3);
+			}
+			/* an eval cell's helper calls: beads on its stretch, a failed one red */
+			[data-role='omp.run.status'] .sf-row[data-role='omp.tool.eval.status'] {
+				position: relative;
+				&::before {
+					content: '';
+					position: absolute;
+					z-index: 1;
+					left: calc(var(--run-axis, 7px) - var(--run-text, 22px) - 3px);
+					top: calc(50% - 3px);
+					width: 6px;
+					height: 6px;
+					border-radius: 50%;
+					background: var(--t3);
+					box-shadow: 0 0 0 2px var(--run-bg, var(--code-bg));
+				}
+				&[data-tone='error']::before {
+					background: var(--omp-error, var(--bad));
+				}
+			}
+		}
+	}
+
 	/* ---------- checklist */
 	.sf-checklist {
 		display: flex;
@@ -1256,6 +1452,39 @@
 	}
 	.sf-ck-item.fresh .sf-ck-t {
 		animation: sf-ck-strike 0.3s var(--out) both;
+	}
+}
+/* runs on the line (see the section in the scope above): the stretch draws down from the node, the
+   dot and a helper call's bead land on it, the dot breathes, a live run's box resolves in place */
+@keyframes sf-run-draw {
+	from {
+		transform: scaleY(0);
+	}
+}
+@keyframes sf-run-dot-in {
+	from {
+		opacity: 0;
+		transform: scale(0.4);
+	}
+}
+@keyframes sf-run-breathe {
+	from {
+		box-shadow: 0 0 0 0 rgb(from var(--live) r g b/45%);
+	}
+	70%,
+	to {
+		box-shadow: 0 0 0 6px rgb(from var(--live) r g b/0%);
+	}
+}
+@keyframes sf-run-bead {
+	from {
+		transform: scale(0);
+	}
+}
+@keyframes sf-run-in {
+	from {
+		opacity: 0;
+		filter: blur(2px);
 	}
 }
 @keyframes sf-ck-pop {

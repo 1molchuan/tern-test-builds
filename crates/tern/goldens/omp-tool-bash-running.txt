@@ -1,4 +1,4 @@
-# Bash running: intent in the head; the command and the live output tail in the run box over a Running foot with a ticking clock.
+# Bash running: intent and the ticking time in the head; the command and the live output tail in the run box, its line live along the box's open side with a breathing dot at the newest output.
 ready
 # Fold work off (it is on by default): each tool call and thought on its own.
 palette "Fold work"

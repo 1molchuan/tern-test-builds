@@ -1,4 +1,4 @@
-# JavaScript notebook cell as a run box: the source, then console.table as a native table, then a Done foot.
+# JavaScript notebook cell as a run box: the source, then console.table as a native table, its line settled green.
 ready
 # Fold work off (it is on by default): each tool call and thought on its own.
 palette "Fold work"

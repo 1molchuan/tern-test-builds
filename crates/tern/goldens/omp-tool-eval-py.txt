@@ -1,4 +1,4 @@
-# Python notebook cell: title and language badge in the head; the code, its output and a Done foot in one run box.
+# Python notebook cell: title and language badge in the head; the code and its output in one run box, its line settled green.
 ready
 # Fold work off (it is on by default): each tool call and thought on its own.
 palette "Fold work"

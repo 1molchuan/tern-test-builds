@@ -648,9 +648,9 @@
 		--run-py: 10px;
 		--run-ring: var(--rd-ring, var(--l2));
 		--run-line: var(--rd-line, var(--l1));
-	}
-	:scope .sf-tool .sf-row[data-role='omp.run.foot'] {
-		min-height: 30px;
+		/* the run's line on the icon axis, its words on the head's text column */
+		--run-axis: 7px;
+		--run-text: 22px;
 	}
 	:scope .sf-tool-body > .sf-ansi {
 		padding: 8px 12px;
