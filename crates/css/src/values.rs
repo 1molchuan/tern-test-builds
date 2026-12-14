@@ -142,7 +142,7 @@ impl Length {
 	/// Resolves to CSS pixels using fallback font metrics.
 	#[must_use]
 	pub fn resolve(&self, cx: &LengthContext) -> f32 {
-		self.resolve_using(cx, &mut FontLengthMetrics::default, &mut FontLengthMetrics::default)
+		self.resolve_with(cx, FontLengthMetrics::default, FontLengthMetrics::default)
 	}
 
 	/// Resolves with font metrics fetched only when a unit needs them, at
@@ -154,7 +154,7 @@ impl Length {
 		current: impl FnMut() -> FontLengthMetrics,
 		root: impl FnMut() -> FontLengthMetrics,
 	) -> f32 {
-		self.resolve_using(cx, &mut lazy_metrics(current), &mut lazy_metrics(root))
+		censor_calc_nan(self.resolve_using(cx, &mut lazy_metrics(current), &mut lazy_metrics(root)))
 	}
 
 	fn resolve_using(
@@ -413,11 +413,21 @@ pub enum Calc {
 	Max(Vec<Self>),
 }
 
+/// CSS Values 4 censors a top-level NaN to zero. Do not do this inside
+/// the expression: e.g. adding a length to NaN still yields NaN.
+fn censor_calc_nan(px: f32) -> f32 {
+	if px.is_nan() { 0.0 } else { px }
+}
+
 impl Calc {
 	/// Evaluates to CSS pixels (numbers evaluate to themselves).
 	#[must_use]
 	pub fn resolve(&self, cx: &LengthContext) -> f32 {
-		self.resolve_using(cx, &mut FontLengthMetrics::default, &mut FontLengthMetrics::default)
+		censor_calc_nan(self.resolve_using(
+			cx,
+			&mut FontLengthMetrics::default,
+			&mut FontLengthMetrics::default,
+		))
 	}
 
 	fn resolve_using(

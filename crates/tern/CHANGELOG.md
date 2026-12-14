@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tern no longer crashes while measuring a pane's visible area
 - On Windows, icons and chart labels no longer appear as blocks or triangles
 - On macOS, opening or restoring a file that uses a downloaded syntax grammar no longer crashes Tern
 

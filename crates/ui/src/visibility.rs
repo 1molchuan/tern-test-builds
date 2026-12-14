@@ -1026,9 +1026,9 @@ fn exact_inner(doc: &Document, mut node: NodeId) -> (gfx::Vec2, gfx::Rect) {
 impl Document {
 	/// The vertical part `[top, bottom]` of `node`'s border box its clip
 	/// viewport shows, in px from the border-box top (empty when scrolled or
-	/// clipped away, `None` without a box). Reads the layout as it stands
-	/// (call after [`Self::update`]); ignores transforms. Painters that draw
-	/// only their visible rows read it.
+	/// clipped away, `None` without a measurable range). Reads the layout as
+	/// it stands (call after [`Self::update`]); ignores transforms. Painters
+	/// that draw only their visible rows read it.
 	pub fn visible_part(&self, node: NodeId) -> Option<[f32; 2]> {
 		let l = &self.nodes[node].layout;
 		if !l.has_box {
@@ -1039,6 +1039,14 @@ impl Document {
 			|parent| exact_inner(self, parent),
 		);
 		let (x, y) = (content.x + l.x, content.y + l.y);
+		if !y.is_finite()
+			|| !clip.y.is_finite()
+			|| !clip.h.is_finite()
+			|| !l.height.is_finite()
+			|| l.height < 0.0
+		{
+			return None;
+		}
 		let top = (clip.y - y).clamp(0.0, l.height);
 		let across = clip.w > 0.0 && x <= clip.right() && x + l.width >= clip.x;
 		if !across {
@@ -1138,6 +1146,57 @@ mod tests {
 				assert_eq!(doc.visible_part(node), Some([top, bottom]));
 			}
 		}
+	}
+
+	#[test]
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
+	fn collapsing_a_clip_keeps_visibility_measurable_when_its_calc_basis_reaches_zero() {
+		let mut doc = Document::new();
+		let css = "html,body{margin:0}.port{position:relative;width:100px;height:100px;overflow:\
+		           hidden}
+			.port.closed{height:0}.leaf{position:absolute;left:0;width:10px;height:30px;
+			top:calc(100px * (100% / 100%) - 10px)}";
+		assert!(doc.add_sheet("t.css", css).is_empty());
+		let body = doc.body();
+		let port = el(&mut doc, body, "port");
+		let leaf = el(&mut doc, port, "leaf");
+		doc.flush();
+		assert_eq!(doc.visible_part(leaf), Some([0.0, 10.0]));
+
+		doc.add_class(port, "closed");
+		doc.flush();
+		assert_eq!(doc.visible_part(leaf), Some([0.0, 0.0]));
+
+		doc.remove_class(port, "closed");
+		doc.flush();
+		assert_eq!(doc.visible_part(leaf), Some([0.0, 10.0]));
+	}
+
+	#[test]
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
+	fn opposite_unbounded_offsets_have_no_measurable_visible_part() {
+		let mut doc = Document::new();
+		let css = "html,body{margin:0}.port{position:relative;width:100px;height:100px;
+			overflow:hidden}.outer,.leaf{position:absolute;left:0;width:10px;height:30px}
+			.port.unbounded .outer{top:calc(10px / 0)}
+			.port.unbounded .leaf{top:calc(-10px / 0)}";
+		assert!(doc.add_sheet("t.css", css).is_empty());
+		let body = doc.body();
+		let port = el(&mut doc, body, "port");
+		let outer = el(&mut doc, port, "outer");
+		let leaf = el(&mut doc, outer, "leaf");
+		doc.flush();
+		assert_eq!(doc.visible_part(leaf), Some([0.0, 30.0]));
+
+		doc.add_class(port, "unbounded");
+		doc.flush();
+		assert_eq!(doc.visible_part(leaf), None);
 	}
 
 	/// A scroller handed a NaN offset (a caller's `0.0 / 0.0`) keeps its
