@@ -1215,7 +1215,8 @@ fn set_typing(app: &mut Tern, on: bool) {
 }
 
 /// Motion in progress follows a title or status change on the layout
-/// pass. A selection starts a new ride from the previously active button.
+/// pass. A selection starts a new ride from the previously active button,
+/// once the strip shows the selected one.
 fn update_tabs(
 	app: &mut Tern,
 	rows: &[TabRow],
@@ -1248,6 +1249,11 @@ fn update_tabs(
 	if let (Some((from_root, from, pill)), Some((row, to_root))) = (from, next)
 		&& from.rect.w > 0.0
 	{
+		// The fill rides in a view laid over what the strip shows ([`view`]):
+		// scrolled to the tab after that (by [`follow`]), the strip would
+		// leave the view behind, cutting the fill off where it showed before.
+		app.ui
+			.scroll_into_view(to_root, stencil_ui::ScrollBlock::Nearest);
 		let zoom = strip_zoom(app);
 		let to = Spot { tab: row.id, rect: place(app, to_root, zoom), color: row.color };
 		if to.rect.w > 0.0 && to.rect.h > 0.0 {
@@ -2388,6 +2394,45 @@ mod tests {
 			"the Tab stop moves with the selection"
 		);
 		assert_eq!(stop(&app, roots[left]).as_deref(), Some("-1"));
+	}
+
+	/// Selecting a tab the strip shows only part of scrolls the strip to it
+	/// before the fill sets off, so the view the fill rides in covers the
+	/// tab it lands on rather than where the strip showed before the scroll.
+	#[test]
+	fn a_selection_out_of_view_rides_in_the_scrolled_strip() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(640.0, 400.0, 1.0);
+		for _ in 0..5 {
+			app.session.new_tab();
+		}
+		for tab in &mut app.session.tabs {
+			tab.name = Some("identify the blurred gradient in the screenshot".into());
+		}
+		app.session.select_tab(0);
+		app.render();
+		app.ui.update(1000.0);
+		follow(&mut app);
+		let roots: Vec<NodeId> = buttons(&app).map(|(_, node)| node).collect();
+		let last = roots.len() - 1;
+		select(&mut app, last);
+		app.ui.update(1000.0);
+		follow(&mut app);
+		app.ui.update(1000.0);
+		assert!(app.ui.node(app.tabbar.tabs).scroll.x > 0.0, "the strip scrolled to the tab");
+		let glide = app
+			.tabbar
+			.motion
+			.as_ref()
+			.and_then(|m| m.glide)
+			.expect("a selection glides its fill");
+		let layer = app.ui.parent(glide).expect("the fill rides in a layer");
+		app.ui.update(3000.0);
+		let (view, tab) = (app.ui.rect_now(layer).raw(), app.ui.rect_now(roots[last]).raw());
+		assert!(
+			view.x <= tab.x + 0.5 && tab.x + tab.w <= view.x + view.w + 0.5,
+			"the view covers the tab the fill lands on: {view:?} {tab:?}"
+		);
 	}
 
 	#[test]
