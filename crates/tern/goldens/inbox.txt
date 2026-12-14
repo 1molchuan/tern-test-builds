@@ -7,7 +7,7 @@
 # click unfolds the "notes" stack under its header, and Esc folds it back.
 ready
 rename "build"
-alert done 1 "cargo test --workspace" 84
+alert failed "cargo test --workspace failed"
 tab new
 rename "notes"
 alert bell "vim notes.md"
@@ -25,7 +25,7 @@ rename "claude"
 alert waiting "Claude needs your permission to use Bash"
 split right
 ready
-alert exited 130
+alert failed
 alert finished
 tab new
 ready

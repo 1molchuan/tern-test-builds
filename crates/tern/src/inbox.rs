@@ -36,16 +36,27 @@ pub const fn completes(alert: Alert) -> bool {
 	matches!(alert, Alert::Finished | Alert::Done(0))
 }
 
-/// Whether `alert` needs you: a program waiting on you or one that failed.
+/// Whether `alert` says a command failed: a long one finished with a
+/// failing status, or the pane's program exited with one.
 ///
-/// A failed command and a failing exit count. On the desktop these become
-/// needs-you cards that stay until resolved instead of passing banners.
-pub const fn needs_you(alert: Alert) -> bool {
+/// Nothing waits on you there, so on the desktop these get a banner that
+/// stays until it is clicked, swiped or its pane seen, not a needs-you card;
+/// the Notification Center keeps them in its history.
+pub const fn command_failed(alert: Alert) -> bool {
 	match alert {
-		Alert::Waiting | Alert::Failed | Alert::Exited(_) => true,
+		Alert::Exited(_) => true,
 		Alert::Done(status) => status != 0,
-		Alert::Bell | Alert::Finished => false,
+		Alert::Bell | Alert::Waiting | Alert::Finished | Alert::Failed => false,
 	}
+}
+
+/// Whether `alert` needs you: a program waiting on you or one saying it
+/// failed (an agent's turn).
+///
+/// On the desktop these become needs-you cards that stay until resolved
+/// instead of banners.
+pub const fn needs_you(alert: Alert) -> bool {
+	matches!(alert, Alert::Waiting | Alert::Failed)
 }
 
 /// The detail of a finished command: `cargo test · exit 1 · 12.3s` (the
@@ -658,18 +669,19 @@ mod tests {
 	}
 
 	#[test]
-	fn failures_and_waits_need_you_and_only_finishes_complete() {
-		for (alert, needs, completes) in [
-			(Alert::Waiting, true, false),
-			(Alert::Failed, true, false),
-			(Alert::Exited(130), true, false),
-			(Alert::Done(1), true, false),
-			(Alert::Done(0), false, true),
-			(Alert::Finished, false, true),
-			(Alert::Bell, false, false),
+	fn waits_and_failed_turns_need_you_failed_commands_do_not() {
+		for (alert, needs, completes, failed) in [
+			(Alert::Waiting, true, false, false),
+			(Alert::Failed, true, false, false),
+			(Alert::Exited(130), false, false, true),
+			(Alert::Done(1), false, false, true),
+			(Alert::Done(0), false, true, false),
+			(Alert::Finished, false, true, false),
+			(Alert::Bell, false, false, false),
 		] {
 			assert_eq!(needs_you(alert), needs, "{alert:?}");
 			assert_eq!(super::completes(alert), completes, "{alert:?}");
+			assert_eq!(command_failed(alert), failed, "{alert:?}");
 		}
 	}
 }

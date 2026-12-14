@@ -4,8 +4,10 @@
 //!
 //! On the desktop a banner announces work that completed
 //! ([`crate::inbox::completes`]: an agent done with its turn, a long command
-//! that succeeded): what waits on you or failed stays on the stage as a
-//! needs-you card until it is resolved instead of passing by. On the phone
+//! that succeeded) and a command that failed ([`command_failed`]), whose
+//! card stays until it leaves by a hand or its pane is seen: what waits on
+//! you or an agent's failed turn stays on the stage as a needs-you card
+//! until it is resolved instead of passing by. On the phone
 //! every inbox entry that calls for you ([`Alert::is_calling`]: never a
 //! bell) gets one. A banner slides in from the right as a glass card under
 //! the layout's bar (under Carly while she shows), newest on top: the pane's
@@ -25,7 +27,8 @@
 //!   off and its entries are dismissed, short of that it springs back. Its ×
 //!   does the same at once.
 //! - **Landed**: after [`STAY_MS`] ([`WAITING_MS`] for a program waiting on
-//!   you) it slides off to the right like a swiped one, and the bell's count
+//!   you; never for a failed command on the desktop) it slides off to the
+//!   right like a swiped one, and the bell's count
 //!   takes its entries in once it is gone ([`inbox::land`]). The clock waits
 //!   while the pointer rests on the card or a finger holds it and while the
 //!   window is in the background; more than [`MAX`] cards send the oldest
@@ -72,7 +75,7 @@ use super::{
 	touch::{self, Haptic},
 };
 use crate::{
-	inbox::{Entry, completes, line},
+	inbox::{Entry, command_failed, completes, line},
 	session::{Alert, Session},
 };
 
@@ -184,9 +187,10 @@ pub fn mount(app: &mut Tern) {
 		if !focused {
 			return None;
 		}
+		let phone = doc.has_class(doc.root(), "tn-phone");
 		banners::stack::<Note>(doc, root)
 			.and_then(|s| s.get(slot))
-			.map(|b| stay(b.data.alert))
+			.and_then(|b| stay(phone, b.data.alert))
 	});
 	banners::init::<Note>(ui, root, TIMES, Some(stay));
 	ui.set_state(root, BannerFocused(front));
@@ -305,12 +309,13 @@ fn present(app: &mut Tern) {
 }
 
 /// Whether a banner announces `alert`: on the phone whatever calls for you,
-/// on the desktop only completed work (what needs you stays on the stage).
+/// on the desktop completed work and failed commands (what needs you stays
+/// on the stage).
 const fn announces(phone: bool, alert: Alert) -> bool {
 	if phone {
 		alert.is_calling()
 	} else {
-		completes(alert)
+		completes(alert) || command_failed(alert)
 	}
 }
 
@@ -695,11 +700,13 @@ fn nudge(app: &mut Tern, slot: NodeId) {
 		.animate(card, keys, timing(NUDGE_MS, TimingFunction::Linear, Fill::None));
 }
 
-/// How long a card showing `alert` stays.
-const fn stay(alert: Alert) -> f64 {
+/// How long a card showing `alert` stays; `None` until a hand takes it or
+/// its pane is seen (a failed command's on the desktop).
+const fn stay(phone: bool, alert: Alert) -> Option<f64> {
 	match alert {
-		Alert::Waiting => WAITING_MS,
-		_ => STAY_MS,
+		Alert::Waiting => Some(WAITING_MS),
+		_ if !phone && command_failed(alert) => None,
+		_ => Some(STAY_MS),
 	}
 }
 

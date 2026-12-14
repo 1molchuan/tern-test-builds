@@ -2800,7 +2800,7 @@ mod tests {
 		s.record(first, Alert::Waiting, String::from("allow?"));
 		s.new_tab();
 		let second = s.focus_id().expect("a pane");
-		s.record(second, Alert::Done(1), String::from("cargo test · exit 1"));
+		s.record(second, Alert::Failed, String::from("Build failed"));
 		s.record(second, Alert::Finished, String::from("done"));
 
 		let mut open = HashSet::default();

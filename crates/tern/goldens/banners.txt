@@ -1,11 +1,12 @@
-# Notification banners on the desktop announce completed work: three panes
-# finished out of sight, stacked at the window's top right under the bar,
-# newest on top: an agent in another session that finished, Claude done with
-# its turn and a long test run that passed, each on its pane's app icon with
-# the alert's badge; the bell counts none of them yet. A pane that waits on
-# you or failed gets no banner (it becomes a needs-you card). Then a press
-# drags the top card partway off to the right, and two fingers swiping right
-# over the next one dismiss it (its tab's mark goes too).
+# Notification banners on the desktop announce completed work and failed
+# commands: three panes out of sight, stacked at the window's top right under
+# the bar, newest on top: an agent in another session that finished, Claude
+# done with its turn and a long clippy run that failed after its test run
+# passed (one card, showing the newer), each on its pane's app icon with the
+# alert's badge; the bell counts none of them yet. A pane that waits on you
+# gets no banner (it becomes a needs-you card). Then a press drags the top
+# card partway off to the right, and two fingers swiping right over the next
+# one dismiss it (its tab's mark goes too).
 ready
 rename "build"
 tab new

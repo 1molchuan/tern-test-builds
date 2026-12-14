@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 - In Settings, the highlight in the list of pages glides to the page you pick instead of jumping there
 - The Notification Center stacks what's working into one card until you click it open, and its rows no longer repeat "Working…" under the Working heading
 - Git drops the select-all checkbox and Staged dot from Changes headers. On desktop, Unstaged shows line totals; Stage all changes stays in the palette
+- A long command that fails, or a shell that exits with an error, shows a banner that stays until you click it (to go there) or dismiss it, instead of a needs-you card
 
 #### omp & agent chats
 

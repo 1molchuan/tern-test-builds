@@ -17,7 +17,7 @@ alert waiting "Claude needs your permission to use Bash: git push"
 tab new
 ready
 rename "import"
-alert done 101 "cargo build" 72
+alert failed "cargo build failed"
 tab new
 ready
 feed "goldens/fixtures/status-progress.txt"

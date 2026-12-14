@@ -22,7 +22,7 @@ tab new
 ready
 rename "IMPORT"
 running "cargo build --release"
-alert done 101 "cargo build --release" 72
+alert failed "cargo build --release failed"
 tab new
 ready
 wait 500

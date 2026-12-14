@@ -4,10 +4,10 @@
 //! A pane waits on you while its program says it is blocked (OSC 7501), or,
 //! reporting no status, sent a notification (an [`Alert::Waiting`] inbox
 //! entry) that no Return answered while the command it ran goes on. A
-//! failure stays while its inbox entry does ([`Alert::Failed`],
-//! [`Alert::Exited`], a long command's [`Alert::Done`] with a failing
-//! status): seeing its pane, dismissing it or closing the pane ends it.
-//! Completions and bells never come here; panes of a muted tab neither.
+//! program saying it failed ([`Alert::Failed`], an agent's turn) stays while
+//! its inbox entry does: seeing its pane, dismissing it or closing the pane
+//! ends it. Completions, failed commands ([`inbox::command_failed`], a
+//! banner's) and bells never come here; panes of a muted tab neither.
 //!
 //! Each item has a [`Group`] (what kind of answer it wants), the document
 //! time the window first saw it (callers pass `now`: never the wall clock),
@@ -57,7 +57,7 @@ pub enum Group {
 	SignIns,
 	/// It waits on you without saying for what.
 	Waiting,
-	/// A program or command failed.
+	/// A program said it failed.
 	Failed,
 }
 
@@ -96,15 +96,6 @@ impl Group {
 			Self::Waiting => tr!("stage.needs.waiting"),
 			Self::Failed => tr!("stage.needs.failed"),
 		}
-	}
-}
-
-/// Whether inbox alert `alert` is a failure that needs you.
-pub const fn fails(alert: Alert) -> bool {
-	match alert {
-		Alert::Failed | Alert::Exited(_) => true,
-		Alert::Done(status) => status != 0,
-		Alert::Bell | Alert::Waiting | Alert::Finished => false,
 	}
 }
 
@@ -404,7 +395,7 @@ impl Needs {
 			seen.push(fresh.key);
 			changed |= self.put(fresh, again.contains(&pane.id), now);
 		}
-		for e in s.inbox.entries().iter().filter(|e| fails(e.alert)) {
+		for e in s.inbox.entries().iter().filter(|e| e.alert == Alert::Failed) {
 			let Some(pane) = s.pane(e.pane) else {
 				continue;
 			};
@@ -825,8 +816,16 @@ mod tests {
 		for (kind, blocker, group) in cases {
 			assert_eq!(Group::of(kind, blocker), group, "{kind:?} {blocker:?}");
 		}
-		assert!(fails(Alert::Done(1)) && fails(Alert::Exited(130)) && fails(Alert::Failed));
-		assert!(!fails(Alert::Done(0)) && !fails(Alert::Finished) && !fails(Alert::Bell));
+	}
+
+	#[test]
+	fn a_failed_command_needs_nothing() {
+		let (mut s, fed) = session();
+		let mut needs = Needs::default();
+		s.record(fed[0].0, Alert::Done(1), String::from("cargo test · exit 1"));
+		s.record(fed[1].0, Alert::Exited(130), String::from("exit 130 · /tmp"));
+		needs.sync(&s, 0.0);
+		assert!(needs.items().is_empty());
 	}
 
 	#[test]
@@ -897,7 +896,7 @@ mod tests {
 		let (mut s, fed) = session();
 		let mut needs = Needs::default();
 		s.record(fed[0].0, Alert::Waiting, String::from("Allow edit?"));
-		s.record(fed[1].0, Alert::Done(1), String::from("cargo test · exit 1"));
+		s.record(fed[1].0, Alert::Failed, String::from("Build failed"));
 		needs.sync(&s, 0.0);
 		let item = needs.item(Key::Waits(fed[0].0)).expect("a wait");
 		assert!(item.notice && item.reply && item.title == "Allow edit?");
@@ -907,7 +906,7 @@ mod tests {
 		assert!(needs.returned(fed[0].0));
 		needs.sync(&s, 200.0);
 		assert!(!needs.waits(fed[0].0), "a Return answered it");
-		let failed = Key::Failed(fed[1].0, Kind::Done);
+		let failed = Key::Failed(fed[1].0, Kind::Failed);
 		assert!(needs.close(&mut s, failed));
 		assert!(s.inbox.is_empty(), "its entry went with it");
 		needs.sync(&s, 300.0);
