@@ -64,8 +64,8 @@ SOURCE NOTICE: tools/licenses/rust-std-NOTICE.md
 # The Rust standard library
 
 Every Tern program has the Rust standard library compiled in (`core`, `alloc`, `std` and the crates
-they build from), built by the toolchain `rust-toolchain.toml` pins (nightly-2026-11-08, rustc
-commit `f5cedb83a788ea9581097abc36a2a8503a7f541c`). It is not in Cargo.lock, so the crate list does
+they build from), built by the toolchain `rust-toolchain.toml` pins (nightly-2026-12-13, rustc
+commit `fb83c26bd62fa7807a969a71d8ef9f3e04b07921`). It is not in Cargo.lock, so the crate list does
 not show it. The Rust project's `COPYRIGHT` at that commit:
 
 ```text
