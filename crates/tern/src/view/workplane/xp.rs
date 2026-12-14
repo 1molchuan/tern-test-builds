@@ -1079,7 +1079,8 @@ mod tests {
 				.map(|(_, v)| v.clone())
 				.collect::<Vec<String>>()
 		};
-		assert_eq!(values(0), ["0.2px", "3.0px", "8.0px", "10.0px", "1.0px"]);
+		// Halves round away from zero; whole px print without a fraction.
+		assert_eq!(values(0), ["0.3px", "3px", "8px", "10px", "1px"]);
 		assert_eq!(values(1), ["310px", "14px", "820.5px", "872px", "22px"]);
 		assert!(open_ms() > close_ms() - CLOSE_DELAY, "opening is the slower droplet");
 	}
