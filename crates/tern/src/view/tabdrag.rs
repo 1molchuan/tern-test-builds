@@ -56,6 +56,10 @@ use crate::{session::hosts::host_of, settings::Layout};
 const THRESHOLD: f32 = 4.0;
 /// How far (px) a held tab may travel past the first or last place.
 const OVERDRAG: f32 = 8.0;
+/// How long a landing card takes to fade back into a tab (ms), ending with
+/// the motion carrying it: the `.landing` transitions (`layouts.css`,
+/// `tabs.css`).
+const CARD_FADE_MS: f64 = 200.0;
 
 /// A tab list that drags run in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,9 +95,10 @@ pub struct TabDrag {
 }
 
 /// A dropped tab (or session group) on its way into its place: it stays a
-/// card over the elements it passes (`.lifted`, its list `.landing`) until
-/// the motion carrying it ends. Without it the drop leaves the tab
-/// transparent while the tabs it passed slide under it.
+/// card over the elements it passes (`.lifted`, its list `.landing`),
+/// fading back into a tab over the last [`CARD_FADE_MS`] of the motion
+/// carrying it. Without it the drop leaves the tab transparent while the
+/// tabs it passed slide under it.
 #[derive(Debug)]
 struct Landed {
 	/// The list's host.
@@ -103,7 +108,8 @@ struct Landed {
 	/// How long the motion carrying it lasts (ms): its spring's, or the
 	/// longest a list reported while the drop re-rendered ([`carries`]).
 	ms:     f64,
-	/// The timer that ends it, once its motion runs.
+	/// The timer of its next step (fading, then ending), once its motion
+	/// runs.
 	timer:  Option<TimerId>,
 	/// The spring carrying it back into its own place, if it went back.
 	spring: Option<AnimId>,
@@ -735,8 +741,30 @@ fn touch_down(app: &mut Tern) {
 		end_landing(app);
 		return;
 	}
-	let (host, node) = (l.host, l.node);
-	l.timer = Some(app.ui.after_for(host, l.ms, move |doc| unlift(doc, host, node)));
+	// Solid while the tabs it passed slide out from under it; the motion's
+	// tail is the card settling back into a tab.
+	let fade_at = (l.ms - CARD_FADE_MS).max(0.0);
+	l.timer = Some(app.ui.after_for(l.host, fade_at, |doc| {
+		reactive::defer_tracked(doc, fade_card);
+	}));
+}
+
+/// The landing card fades back into a tab (`.lifted` goes, its list's
+/// `.landing` transitions carry it), then the landing ends.
+fn fade_card(app: &mut Tern) {
+	let Some(l) = app.tab_drag.landed.as_mut() else {
+		return;
+	};
+	if app.ui.contains(l.node) {
+		app.ui.remove_class(l.node, "lifted");
+	}
+	l.timer = Some(app.ui.after_for(l.host, CARD_FADE_MS, |doc| {
+		reactive::defer_tracked(doc, |app| {
+			if let Some(l) = app.tab_drag.landed.take() {
+				unlift(&mut app.ui, l.host, l.node);
+			}
+		});
+	}));
 }
 
 /// Ends the landing card now (a new drag lifts), stopping its spring.

@@ -768,6 +768,14 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
 		display: none;
 	}
 }
+/* …which fades back into a tab over the landing motion's tail
+   (tabdrag.rs CARD_FADE_MS), through the strip's flight too */
+#tabbar .tb-tabs.landing .tt {
+	transition:
+		background-color 0.2s var(--ease),
+		box-shadow 0.2s var(--ease),
+		color 0.2s var(--ease);
+}
 
 /* ---------- widget bar: under the panes while it holds a widget or its
    editor is open. It runs from the bottom edge up to the cards' feet, its
