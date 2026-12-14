@@ -556,9 +556,9 @@ mod tests {
 		let errors = doc.add_sheet(
 			"range.css",
 			"html,body{margin:0}body{timeline-scope:--t}.s{height:100px;overflow:auto;\
-			 scroll-timeline-name:--t}.c{height:300px}.c.tall{height:500px}\
-			 @keyframes fade{from{opacity:0}to{opacity:1}}.bar{animation:fade linear both;\
-			 animation-timeline:--t}.bar.ink{color:red}",
+			 scroll-timeline-name:--t}.c{height:300px}.c.tall{height:500px}@keyframes \
+			 fade{from{opacity:0}to{opacity:1}}.bar{animation:fade linear \
+			 both;animation-timeline:--t}.bar.ink{color:red}",
 		);
 		assert!(errors.is_empty(), "{errors:?}");
 		let body = doc.body();

@@ -280,7 +280,8 @@ fn droplet_frames(samples: &[DropRect]) -> Vec<Frame> {
 					v
 				} else {
 					(v * 10.0).round() / 10.0
-				})			};
+				})
+			};
 			Frame::new()
 				.set(Property::Left, px(d.rect.x))
 				.set(Property::Top, px(d.rect.y))

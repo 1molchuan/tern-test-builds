@@ -2714,7 +2714,11 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			},
 			Ask::Paged => app.render(),
 			Ask::SplitDiffs(split) => {
-				app.session.set_surface_diffs(if split { DiffLayout::Split } else { DiffLayout::Inline });
+				app.session.set_surface_diffs(if split {
+					DiffLayout::Split
+				} else {
+					DiffLayout::Inline
+				});
 				app.render();
 			},
 			Ask::Compose { pane } => {

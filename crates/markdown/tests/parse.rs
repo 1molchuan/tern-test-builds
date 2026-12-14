@@ -1299,7 +1299,9 @@ fn cards_group_like_tabs_and_chunk_whole() {
 	let parts = chunks(src);
 	let chunked: Vec<_> = parts
 		.iter()
-		.flat_map(|p| parse_with(&src[p.clone()], &Options::default(), &Definitions::default()).blocks)
+		.flat_map(|p| {
+			parse_with(&src[p.clone()], &Options::default(), &Definitions::default()).blocks
+		})
 		.collect();
 	assert_eq!(chunked, blocks(src));
 	assert_eq!(&src[parts[0].clone()], ":::card A\none\n:::\n\n:::card\ntwo\n:::\n\n");
@@ -1314,7 +1316,9 @@ fn in_app(src: &str) -> Vec<(String, String)> {
 				Inline::Link { content, href, internal: true, .. } => {
 					out.push((flat(content), href.to_string()));
 				},
-				Inline::Code { text, path: true, .. } => out.push((text.to_string(), "code".to_owned())),
+				Inline::Code { text, path: true, .. } => {
+					out.push((text.to_string(), "code".to_owned()))
+				},
 				Inline::Link { content, .. } | Inline::Strong(content) | Inline::Em(content) => {
 					walk(content, out);
 				},

@@ -473,23 +473,19 @@ fn note_menu(app: &mut Tern, id: u64, comment: u64, anchor: NodeId) {
 	let run = |action: fn(&mut Tern, u64, u64)| {
 		move |doc: &mut Document| crate::view::defer(doc, move |app| action(app, id, comment))
 	};
-	menus::toggle_below(
-		app,
-		anchor,
-		vec![
-			MenuItem::new(tr!("git.diff_body.ask_an_agent_about_it"))
-				.lead(Icon::Sparkle)
-				.on_click(run(comments::ask_comment)),
-			MenuItem::new(tr!("git.diff_body.edit_comment"))
-				.lead(Icon::Pen)
-				.on_click(run(comments::edit)),
-			MenuItem::separator(),
-			MenuItem::new(tr!("git.diff_body.delete_comment"))
-				.lead(Icon::Trash)
-				.danger()
-				.on_click(run(comments::delete)),
-		],
-	);
+	menus::toggle_below(app, anchor, vec![
+		MenuItem::new(tr!("git.diff_body.ask_an_agent_about_it"))
+			.lead(Icon::Sparkle)
+			.on_click(run(comments::ask_comment)),
+		MenuItem::new(tr!("git.diff_body.edit_comment"))
+			.lead(Icon::Pen)
+			.on_click(run(comments::edit)),
+		MenuItem::separator(),
+		MenuItem::new(tr!("git.diff_body.delete_comment"))
+			.lead(Icon::Trash)
+			.danger()
+			.on_click(run(comments::delete)),
+	]);
 }
 
 /// What block `id`'s open file's body shows.

@@ -83,9 +83,14 @@ pub fn block_height(block: &Block<'_>, streaming: bool) -> f32 {
 				+ 24.0
 		},
 		Block::Quote(blocks) => blocks_height(blocks, streaming) + 20.0,
-		// The title runs into a leading paragraph, else takes a line over the body.
+		// The title runs into a leading paragraph, else takes a line over the
+		// body.
 		Block::Callout { blocks, .. } => {
-			let title = if matches!(blocks.first(), Some(Block::Paragraph(_))) { 0.0 } else { TITLE };
+			let title = if matches!(blocks.first(), Some(Block::Paragraph(_))) {
+				0.0
+			} else {
+				TITLE
+			};
 			blocks_height(blocks, streaming) + title
 		},
 		// Folds draw closed: their summary line.

@@ -75,7 +75,8 @@ use crate::{
 	profile, program,
 	settings::{
 		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, DiffLayout, Headings, Layout,
-		MarkdownColors, PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
+		MarkdownColors, PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation,
+		ThemePref,
 	},
 	view::services::{Capability, CapabilityBus},
 };

@@ -76,7 +76,8 @@ use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	Kbds,
-	motion::{FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, UserValue, frames, spring_frames, timing},};
+	motion::{FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, UserValue, frames, spring_frames, timing},
+};
 use stencil_math::{DRect, DVec4, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{

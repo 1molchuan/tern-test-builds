@@ -236,7 +236,8 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 								radii:  InsetRect::SQUARE,
 							})),
 						})),
-					),				Frame::new()
+					),
+				Frame::new()
 					.set(Property::Transform, Transform::translate_y(0.0_f32))
 					.set(Property::ClipPath, inset(0.0, 0.0, 0.0, 0.0, 0.0)),
 			]),
