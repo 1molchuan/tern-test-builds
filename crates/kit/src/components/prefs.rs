@@ -158,15 +158,19 @@ pub enum PrefsAction {
 #[derive(Clone, Default)]
 pub struct PrefsPolicy {
 	/// Localized title override for the sheet/page nav header.
-	pub title:      Option<Cow<'static, str>>,
+	pub title:            Option<Cow<'static, str>>,
 	/// Label for Back on a stacked sheet's root list (where closing returns).
-	pub exit_label: String,
+	pub exit_label:       String,
 	/// Whether a sheet uses the stacked (phone) presentation.
-	pub stacked:    bool,
+	pub stacked:          bool,
 	/// Whether an unstacked sheet uses the wide (labeled column) presentation.
-	pub wide:       bool,
+	pub wide:             bool,
 	/// Suggestions for a stacked text setting editor `(label, value)`.
-	pub suggest:    Option<Rc<dyn Fn(&str, &str) -> Vec<String>>>,
+	pub suggest:          Option<Rc<dyn Fn(&str, &str) -> Vec<String>>>,
+	/// The host calls [`sync`] after every [`PrefsAction::Query`]: [`set_query`]
+	/// only records the query, so the results build once, from the host's
+	/// refreshed model.
+	pub host_syncs_query: bool,
 }
 
 impl fmt::Debug for PrefsPolicy {
@@ -177,6 +181,7 @@ impl fmt::Debug for PrefsPolicy {
 			.field("stacked", &self.stacked)
 			.field("wide", &self.wide)
 			.field("suggest", &self.suggest.as_ref().map(|_| ".."))
+			.field("host_syncs_query", &self.host_syncs_query)
 			.finish()
 	}
 }
@@ -187,6 +192,7 @@ impl PartialEq for PrefsPolicy {
 			&& self.exit_label == other.exit_label
 			&& self.stacked == other.stacked
 			&& self.wide == other.wide
+			&& self.host_syncs_query == other.host_syncs_query
 			&& match (&self.suggest, &other.suggest) {
 				(Some(a), Some(b)) => Rc::ptr_eq(a, b),
 				(None, None) => true,
@@ -1645,7 +1651,8 @@ pub fn focus_search(doc: &mut Document, prefs: Prefs) -> bool {
 	true
 }
 
-/// Searches for `query` (automation types it; the field calls this).
+/// Searches for `query` (automation types it; the field calls this). Shows
+/// the results now unless the host syncs ([`PrefsPolicy::host_syncs_query`]).
 pub fn set_query(doc: &mut Document, prefs: Prefs, query: &str) {
 	let root = prefs.root;
 	let search_field = {
@@ -1661,7 +1668,12 @@ pub fn set_query(doc: &mut Document, prefs: Prefs, query: &str) {
 		field.set_value(doc, query);
 	}
 	doc.emit(root, PrefsAction::Query(query.trim().to_owned()));
-	sync(doc, prefs);
+	if !doc
+		.context::<PrefsPolicy>(root)
+		.is_some_and(|p| p.host_syncs_query)
+	{
+		sync(doc, prefs);
+	}
 }
 
 /// Shows or hides the page, applies a stacked sheet's face and rebuilds the

@@ -74,6 +74,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Typing the first letter in the Settings search no longer freezes the window for a moment
 - The DevTools element picker can select the tab strip and other draggable areas without moving the window
 - New text files in Git Changes show how many lines they add before you stage them
 - Closing a Project Search block stops a search still running in it

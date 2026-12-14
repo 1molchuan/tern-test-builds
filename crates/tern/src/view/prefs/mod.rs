@@ -97,7 +97,7 @@ use stencil_ui::{
 use stencil_window::grammar::Grammar;
 
 use super::{
-	Tern, defer,
+	Tern, defer, defer_tracked,
 	fixture::Fixture,
 	menus, palette,
 	reactive::{self, Change, Phase, Reaction},
@@ -1268,6 +1268,7 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 		stacked,
 		wide,
 		suggest,
+		host_syncs_query: true,
 	});
 	if stacked {
 		app.ui.blur();
@@ -1388,6 +1389,10 @@ fn on_prefs_action(doc: &mut Document, stage: NodeId, prefs: kit::Prefs, action:
 			let window = !with_model(doc, prefs, |m| m.phone);
 			dim(doc, stage, window);
 		},
+		// The kit leaves a new query's results to `present`
+		// (`host_syncs_query`), which first refreshes the model the pages
+		// read (the focused repository), so they build once and right.
+		PrefsAction::Query(_) => defer_tracked(doc, present),
 		PrefsAction::Save => prompt::relayout(doc, prefs),
 		PrefsAction::Closed => {
 			dim(doc, stage, false);
@@ -1429,11 +1434,12 @@ pub fn mount(app: &mut Tern) {
 	app.ui
 		.provide(root, ClientSettings(app.session.settings.clone()));
 	app.ui.provide(root, PrefsPolicy {
-		title:      Some(stencil_i18n::tr!("prefs.mod.settings")),
-		exit_label: String::new(),
-		stacked:    false,
-		wide:       false,
-		suggest:    Some(suggest),
+		title:            Some(stencil_i18n::tr!("prefs.mod.settings")),
+		exit_label:       String::new(),
+		stacked:          false,
+		wide:             false,
+		suggest:          Some(suggest),
+		host_syncs_query: true,
 	});
 	app.ui
 		.on_event(scrim, EventKind::Click, move |doc, _| kit::close(doc, kit));
@@ -1568,6 +1574,7 @@ pub fn stage_resized(app: &mut Tern) {
 			stacked: false,
 			wide,
 			suggest,
+			host_syncs_query: true,
 		});
 		app.render();
 	}
@@ -1657,6 +1664,7 @@ fn present(app: &mut Tern) {
 		stacked,
 		wide,
 		suggest,
+		host_syncs_query: true,
 	});
 	sync_look(&mut app.ui, kit);
 	kit::sync(&mut app.ui, kit);
