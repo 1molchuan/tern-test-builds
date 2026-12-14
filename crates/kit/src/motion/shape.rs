@@ -4,7 +4,7 @@ use stencil_math::{DVec2, DVec4};
 use stencil_ui::{
 	Document, NodeId,
 	anim::Fill,
-	css::{Property, TimingFunction},
+	css::{Length, Property, TimingFunction, TransformFn, Value},
 	gfx::Rect,
 };
 
@@ -93,13 +93,13 @@ impl FlipGeometry {
 	/// The parent keyframe; origin is top-left so scale and translation use
 	/// exactly the same coordinate system as the measured rectangles.
 	pub fn frame(self) -> Frame {
-		let mut frame = Frame::new().set(Property::TransformOrigin, "0px 0px").set(
-			Property::Transform,
-			format!(
-				"translate({:.6}px,{:.6}px) scale({:.8},{:.8})",
-				self.translation[0], self.translation[1], self.scale[0], self.scale[1]
-			),
-		);
+		let mut frame =
+			Frame::new()
+				.set(Property::TransformOrigin, "0px 0px")
+				.set(Property::Transform, vec![
+					TransformFn::translate(self.translation[0] as f32, self.translation[1] as f32),
+					TransformFn::Scale(self.scale[0] as f32, self.scale[1] as f32, 1.0),
+				]);
 		for (property, DVec2 { x: rx, y: ry }) in [
 			Property::BorderTopLeftRadius,
 			Property::BorderTopRightRadius,
@@ -109,7 +109,7 @@ impl FlipGeometry {
 		.into_iter()
 		.zip(self.radii)
 		{
-			frame = frame.set(property, format!("{rx:.8}px {ry:.8}px"));
+			frame = frame.set(property, Value::Radius(Length::from(rx), Length::from(ry)));
 		}
 		frame
 	}
@@ -119,7 +119,7 @@ impl FlipGeometry {
 	pub fn content_frame(self) -> Frame {
 		Frame::new().set(Property::TransformOrigin, "0px 0px").set(
 			Property::Transform,
-			format!("scale({:.8},{:.8})", self.counter_scale[0], self.counter_scale[1]),
+			TransformFn::Scale(self.counter_scale[0] as f32, self.counter_scale[1] as f32, 1.0),
 		)
 	}
 }

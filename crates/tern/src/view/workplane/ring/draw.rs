@@ -15,7 +15,7 @@ use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	Document, NodeId, SvgElement, Tag,
 	anim::Fill,
-	css::{Keyword, Length, Property, TimingFunction, Value},
+	css::{Keyword, Length, Property, TimingFunction, TransformFn, Value},
 };
 
 /// Segments per rail (`RAIL_N`).
@@ -375,10 +375,12 @@ pub(super) fn ghost(
 	#[expect(clippy::cast_possible_truncation, reason = "a scale")]
 	let s = g.s as f32 * k;
 	let tf = |x: f32, y: f32, z: f32, rx: f64, s: f32| {
-		format!(
-			"perspective(900px) translate3d({x:.1}px,{y:.1}px,{z}px) rotateX({rx:.2}deg) \
-			 scale({s:.3})"
-		)
+		vec![
+			TransformFn::Perspective(Some(Length::Px(900.0))),
+			TransformFn::Translate(Length::Px(x), Length::Px(y), Length::Px(z)),
+			TransformFn::Rotate { x: 1.0, y: 0.0, z: 0.0, angle: rx as f32 },
+			TransformFn::scale(s),
+		]
 	};
 	let kf = frames([
 		Frame::new()

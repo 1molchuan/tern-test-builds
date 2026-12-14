@@ -26,14 +26,14 @@ use stencil_i18n::tr;
 use stencil_kit::{
 	Segmented, SegmentedAction,
 	drag::{self, Arm, Axis},
-	motion::{self, FlipMotion, Frame, frames, timing, translate},
+	motion::{self, FlipMotion, Frame, frames, timing},
 };
 use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, Key, Modifiers, NodeId, PointerButton, Tag,
 	anim::Fill,
-	css::{Keyword, Length, Property, TimingFunction},
+	css::{Keyword, Length, Property, TimingFunction, TransformFn},
 	gfx::Rect,
 	ui,
 };
@@ -188,10 +188,10 @@ pub fn edit(app: &mut Tern) {
 	doc.add_class(bar, "editing");
 	let rise = frames([
 		Frame::new()
-			.set(Property::Transform, translate(0.0, offset))
+			.set(Property::Transform, TransformFn::translate(0.0, offset))
 			.set(Property::Opacity, "0"),
 		Frame::new()
-			.set(Property::Transform, translate(0.0, 0.0))
+			.set(Property::Transform, TransformFn::translate(0.0, 0.0))
 			.set(Property::Opacity, "1"),
 	]);
 	doc.animate(gallery, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
@@ -234,7 +234,7 @@ pub fn done(app: &mut Tern) {
 			frames([
 				Frame::new().set(Property::Opacity, "1"),
 				Frame::new()
-					.set(Property::Transform, translate(0.0, offset))
+					.set(Property::Transform, TransformFn::translate(0.0, offset))
 					.set(Property::Opacity, "0"),
 			])
 		} else {
@@ -253,10 +253,7 @@ pub fn done(app: &mut Tern) {
 
 /// An opacity fade `from` → `to`.
 fn fade(from: f32, to: f32) -> Vec<stencil_ui::anim::KeyframeSpec> {
-	frames([
-		Frame::new().set(Property::Opacity, format!("{from}")),
-		Frame::new().set(Property::Opacity, format!("{to}")),
-	])
+	frames([Frame::new().set(Property::Opacity, from), Frame::new().set(Property::Opacity, to)])
 }
 
 /// Makes `host` (the bar, the gallery) carry the drags it captures (the
@@ -821,7 +818,7 @@ fn place(app: &mut Tern) {
 	});
 	app.ui
 		.style(ghost)
-		.text(Property::Transform, &translate(f64::from(x), f64::from(y)));
+		.set(Property::Transform, TransformFn::translate(f64::from(x), f64::from(y)));
 	app.ui.toggle_class(ghost, "out", !over);
 	if to == prev {
 		return;
@@ -933,7 +930,7 @@ fn vanish(doc: &mut Document, ghost: NodeId, scale: f32) {
 		Frame::new().set(Property::Opacity, "1"),
 		Frame::new()
 			.set(Property::Opacity, "0")
-			.set(Property::Scale, format!("{scale}")),
+			.set(Property::Scale, TransformFn::scale(scale)),
 	]);
 	let anim = doc.animate(ghost, keys, timing(SINK_MS, TimingFunction::EASE, Fill::Forwards));
 	doc.on_finish(anim, move |doc| {

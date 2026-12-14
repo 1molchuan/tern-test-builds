@@ -76,10 +76,7 @@ use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::Browser,
 	font::quoted_families,
-	motion::{
-		Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, px, timing,
-		translate,
-	},
+	motion::{Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, timing},
 };
 use stencil_math::{Size, Vec2};
 use stencil_plugins::replica::slots::{Slot, register, resolve};
@@ -89,7 +86,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, NodeId, RetainedComponent, Retention, Tag, TimerId,
 	anim::{AnimId, Fill},
-	css::{InsetRect, Length, Property, TimingFunction},
+	css::{InsetRect, Length, Property, TimingFunction, TransformFn},
 	gfx,
 	retention::{Recording, Styling},
 	ui,
@@ -2925,14 +2922,16 @@ fn start_slide(app: &mut Tern) {
 	let ms = samples as f64 / SAMPLE_HZ * 1000.0;
 	let t = timing(ms, TimingFunction::Linear, Fill::Both);
 	let go = |doc: &mut Document, node: NodeId, base: f32| {
-		let at = |x: &f64| Frame::new().set(Property::Transform, translate(f64::from(base) + x, 0.0));
+		let at = |x: &f64| {
+			Frame::new().set(Property::Transform, TransformFn::translate(f64::from(base) + x, 0.0))
+		};
 		doc.animate(node, frames(curve.iter().map(at)), t)
 	};
 	// A card wears its plane's zoom as its transform: it slides by its
 	// `translate`, which carries that along.
 	let go_card = |doc: &mut Document, node: NodeId, base: f32| {
 		let at = |x: &f64| {
-			Frame::new().set(Property::Translate, format!("{} 0px", px(f64::from(base) + x)))
+			Frame::new().set(Property::Translate, TransformFn::translate(f64::from(base) + x, 0.0))
 		};
 		doc.animate(node, frames(curve.iter().map(at)), t)
 	};
@@ -3965,7 +3964,7 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::draft::is_open(app)
 		|| super::lightbox::is_open(app)
 		|| super::annotate::is_open(app)
-		|| super::glass::is_open(app)
+		|| super::hud::is_open(app)
 		|| super::hosts::popover_open(app)
 		|| super::prefs::has_focus(app)
 		|| super::files::has_focus(app)

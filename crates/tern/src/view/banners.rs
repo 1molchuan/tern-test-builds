@@ -19,20 +19,19 @@
 //! `Document::set_native_hole`): the native page draws above the document.
 //!
 //! A card leaves one of four ways:
-//! - **Seen**: its entries went (a click on it goes to the pane and reads
-//!   them at once; or the pane was seen or closed, or the inbox dismissed
-//!   them): it fades where it is.
+//! - **Seen**: its entries went (a click on it goes to the pane and reads them
+//!   at once; or the pane was seen or closed, or the inbox dismissed them): it
+//!   fades where it is.
 //! - **Swiped**: two or three fingers swiping right over it, or a press
 //!   dragging it right, take it along; let go past half the swipe and it slides
 //!   off and its entries are dismissed, short of that it springs back. Its ×
 //!   does the same at once.
 //! - **Landed**: after [`STAY_MS`] ([`WAITING_MS`] for a program waiting on
-//!   you; never for a failed command on the desktop) it slides off to the
-//!   right like a swiped one, and the bell's count
-//!   takes its entries in once it is gone ([`inbox::land`]). The clock waits
-//!   while the pointer rests on the card or a finger holds it and while the
-//!   window is in the background; more than [`MAX`] cards send the oldest
-//!   early.
+//!   you; never for a failed command on the desktop) it slides off to the right
+//!   like a swiped one, and the bell's count takes its entries in once it is
+//!   gone ([`inbox::land`]). The clock waits while the pointer rests on the
+//!   card or a finger holds it and while the window is in the background; more
+//!   than [`MAX`] cards send the oldest early.
 //! - **Stowed**: opening the Notification Center puts every card away, its
 //!   history shows them.
 //!
@@ -523,7 +522,7 @@ fn phone_move(app: &mut Tern, slot: NodeId, time: f64, x: f32, y: f32, won: bool
 	app.ui.add_class(card, "held");
 	app.ui
 		.style(card)
-		.text(P::Transform, &format!("translateY({y:.1}px)"));
+		.set(P::Transform, TransformFn::translate_y(y));
 }
 
 /// The finger lifted: swiped up past a third of the card (not flicked back
@@ -693,7 +692,7 @@ fn nudge(app: &mut Tern, slot: NodeId) {
 	};
 	let keys = frames([1.0, 1.035, 1.0].map(|s| {
 		Frame::new()
-			.set(P::Transform, format!("scale({s})"))
+			.set(P::Transform, TransformFn::scale(s as f32))
 			.ease(OUT)
 	}));
 	app.ui

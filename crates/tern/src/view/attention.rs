@@ -38,7 +38,11 @@ use std::{
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, EventKind, NodeId, PointerButton, Tag, css::Property as P, ui};
+use stencil_ui::{
+	Document, EventKind, NodeId, PointerButton, Tag,
+	css::{Property as P, TransformFn},
+	ui,
+};
 
 use super::{
 	Tern, carly,
@@ -767,7 +771,7 @@ fn drag(app: &mut Tern, x: f32, won: bool) {
 	app.ui.toggle_class(row, "full", past);
 	app.ui
 		.style(face)
-		.text(P::Transform, &format!("translateX({:.1}px)", s.at));
+		.set(P::Transform, TransformFn::translate_x(s.at));
 	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.swipe = Some(s);
 	}
@@ -826,7 +830,7 @@ fn settle(app: &mut Tern, seq: u64, at: f32) {
 		ui.style(face).clear(P::Transform);
 	} else {
 		ui.style(face)
-			.text(P::Transform, &format!("translateX({at:.1}px)"));
+			.set(P::Transform, TransformFn::translate_x(at));
 	}
 }
 

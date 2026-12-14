@@ -51,7 +51,7 @@
 //! per axis stepped each frame, and eases back when the pointer leaves or
 //! presses. Any motion that carries the card drops its lean first.
 
-use std::{borrow::Cow, fmt::Write as _, num::NonZero, rc::Rc, str::FromStr};
+use std::{borrow::Cow, num::NonZero, rc::Rc, str::FromStr};
 
 use stencil_hash::HashMap;
 use stencil_kit::{
@@ -59,7 +59,7 @@ use stencil_kit::{
 	motion::{
 		Frame, Pin, SAMPLE_HZ as HZ, Spring,
 		fling::{self, SpringParams, VelocityTracker},
-		frames, reveal_geometry, timing,
+		frames, inset, reveal_geometry, timing,
 	},
 };
 use stencil_math::{DVec2, Size, Vec2};

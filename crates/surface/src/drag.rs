@@ -31,7 +31,7 @@
 
 use serde_json::json;
 use stencil_hash::HashMap;
-use stencil_kit::motion::{Frame, OUT, frames, timing, translate};
+use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_math::Vec2;
 use stencil_term::Node;
 use stencil_ui::{
@@ -615,9 +615,8 @@ fn glide(st: &State, ui: &mut Document, el: NodeId, from: Rect) {
 	ui.animate(
 		el,
 		frames([
-			Frame::new()
-				.set(Property::Transform, translate(f64::from(z.local(d.x)), f64::from(z.local(d.y)))),
-			Frame::new().set(Property::Transform, translate(0.0, 0.0)),
+			Frame::new().set(Property::Transform, TransformFn::translate(z.local(d.x), z.local(d.y))),
+			Frame::new().set(Property::Transform, TransformFn::translate(0.0_f32, 0.0_f32)),
 		]),
 		timing(GLIDE_MS, OUT, Fill::None),
 	);

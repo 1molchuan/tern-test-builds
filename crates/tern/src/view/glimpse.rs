@@ -217,12 +217,15 @@ fn grow(doc: &mut Document, root: NodeId, from: gfx::Rect) {
 	let (sx, sy) = (f64::from(from.w / to.w), f64::from(from.h / to.h));
 	let keys = frames([
 		Frame::new()
-			.set(P::Transform, format!("translate({dx:.2}px,{dy:.2}px) scale({sx:.4},{sy:.4})"))
+			.set(P::Transform, vec![
+				TransformFn::translate(dx, dy),
+				TransformFn::Scale(sx as f32, sy as f32, 1.0),
+			])
 			.set(P::Opacity, "0.6")
 			.ease(OUT),
 		Frame::new()
 			.at(1.0)
-			.set(P::Transform, "translate(0px,0px) scale(1,1)")
+			.set(P::Transform, vec![TransformFn::translate(0.0, 0.0), TransformFn::scale(1.0)])
 			.set(P::Opacity, "1"),
 	]);
 	doc.animate(root, keys, timing(GROW_MS, TimingFunction::Linear, Fill::Backwards));

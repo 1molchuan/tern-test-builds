@@ -45,13 +45,13 @@ mod version;
 use stencil_i18n::tr;
 use stencil_kit::{
 	Popover, PopoverAnchor, PopoverDismiss, PopoverHandle, PopoverOwner,
-	motion::{self, Frame, frames, timing, translate},
+	motion::{self, Frame, frames, timing},
 };
 use stencil_plugins::widget::{CardRow, WidgetAction};
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerType, Sheet,
 	anim::Fill,
-	css::Property,
+	css::{Property, TransformFn},
 	input::{HoverTiming, HoverWatch},
 	placement::Side,
 	sheet, ui,
@@ -506,10 +506,10 @@ fn show(app: &mut Tern, key: NodeId, pinned: bool) {
 	if !warm {
 		let rise = frames([
 			Frame::new()
-				.set(Property::Transform, translate(0.0, if top { -4.0 } else { 4.0 }))
+				.set(Property::Transform, TransformFn::translate(0.0, if top { -4.0 } else { 4.0 }))
 				.set(Property::Opacity, "0"),
 			Frame::new()
-				.set(Property::Transform, translate(0.0, 0.0))
+				.set(Property::Transform, TransformFn::translate(0.0, 0.0))
 				.set(Property::Opacity, "1"),
 		]);
 		doc.animate(handle.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));

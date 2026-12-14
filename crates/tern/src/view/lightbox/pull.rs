@@ -19,7 +19,8 @@
 use stencil_editor::ImageHandle;
 use stencil_kit::motion::fling::VelocityTracker;
 use stencil_ui::{
-	Document, Event, EventKind, NodeId, PointerButton, ScrollPhase, TimerId, css::Property as P,
+	Document, Event, EventKind, NodeId, PointerButton, ScrollPhase, TimerId,
+	css::{Property as P, TransformFn},
 	gfx::Vec2,
 };
 
@@ -285,7 +286,7 @@ fn follow(ui: &mut Document, root: NodeId, travel: Vec2, time: f64) -> bool {
 	}
 	let pulled = pulled(ui, root, travel.y);
 	ui.style(state.frame)
-		.text(P::Transform, &transform(travel.y, pulled));
+		.set(P::Transform, transform(travel.y, pulled));
 	ui.style(root).text(
 		P::BackgroundColor,
 		&format!("rgb(from var(--lb-dim) r g b / calc(alpha * {:.3}))", 1.0 - 0.7 * pulled),
@@ -319,7 +320,7 @@ fn release(ui: &mut Document, root: NodeId, time: f64) -> bool {
 		ui.remove_class(root, "pulling");
 		ui.add_class(root, "leaving");
 		ui.style(state.frame)
-			.text(P::Transform, &transform(out, pulled));
+			.set(P::Transform, transform(out, pulled));
 		let timer = ui.after_for(root, LEAVE_MS, move |doc| slid(doc, root));
 		state.pull = Pull::Leaving { timer, coasting: false, out: false };
 	} else {
@@ -355,8 +356,8 @@ fn pulled(ui: &Document, root: NodeId, dy: f32) -> f32 {
 }
 
 /// The frame's transform `dy` px off its rest, `pulled` of the way.
-fn transform(dy: f32, pulled: f32) -> String {
-	format!("translateY({dy:.1}px) scale({:.3})", 1.0 - 0.15 * pulled)
+fn transform(dy: f32, pulled: f32) -> Vec<TransformFn> {
+	vec![TransformFn::translate_y(dy), TransformFn::scale(1.0 - 0.15 * pulled)]
 }
 
 /// Puts a pulled picture back where it rests (CSS eases it there).

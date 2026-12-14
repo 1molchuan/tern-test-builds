@@ -71,7 +71,7 @@ use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
 	Document, Event, EventKind, Held, InlineStyle, Key, NodeId,
-	css::Property as P,
+	css::{Length, Property as P},
 	placement::Side,
 	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
 	ui,
@@ -468,7 +468,7 @@ fn dock(app: &mut Tern) {
 		.max(1);
 	app.ui
 		.style(app.complete.input)
-		.text(P::Width, &format!("{typed}ch"));
+		.set(P::Width, Length::Ch(typed as f32));
 	let (_, bottom, max_h, _) = sheet_metrics(app, pane);
 	let root = app.complete.root;
 	app.ui.set_style(

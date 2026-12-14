@@ -69,9 +69,7 @@ use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	Kbds,
-	motion::{
-		FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, frames, px, spring_frames, timing, translate,
-	},
+	motion::{FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, frames, spring_frames, timing},
 };
 use stencil_math::{DRect, DVec4, Vec2};
 use stencil_tern_icons::Icon;
@@ -361,7 +359,11 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 				Node::Leaf(id) => slice::from_ref(id),
 				Node::Split(_) => &t.root.leaves(),
 			};
-			let panes = if extra { t.root.leaves().len() } else { blocks.len() };
+			let panes = if extra {
+				t.root.leaves().len()
+			} else {
+				blocks.len()
+			};
 			let mut labels = Vec::with_capacity(blocks.len());
 			let mut faces = Vec::with_capacity(if flat { blocks.len() } else { 0 });
 			let mut cards = deck.cards.iter().peekable();
@@ -1408,7 +1410,7 @@ fn carry(ui: &mut Document, motion: &mut Motion, node: NodeId, (from, to): (Rect
 	if drift != Vec2::ZERO {
 		let (dx, dy) = (f64::from(drift.x), f64::from(drift.y));
 		let keys = frames(WAYS.0.iter().map(|&(_, trail)| {
-			Frame::new().set(Property::Transform, translate(dx * trail, dy * trail))
+			Frame::new().set(Property::Transform, TransformFn::translate(dx * trail, dy * trail))
 		}));
 		let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
 		motion.anims.push(ui.animate(node, keys, t));
@@ -1463,11 +1465,8 @@ fn animate_tabs(
 		.iter()
 		.map(|&(id, node)| (id, place(app, node, zoom) + tabdrag::shift(app, node) - origin))
 		.collect();
-	let active_was = previous.map(|(tab, root)| Spot {
-		tab,
-		rect: was[&tab],
-		color: tint_of(&app.ui, root),
-	});
+	let active_was =
+		previous.map(|(tab, root)| Spot { tab, rect: was[&tab], color: tint_of(&app.ui, root) });
 	let next: HashSet<_> = rows.iter().map(|row| row.id).collect();
 	let swap = !old.iter().any(|(id, _)| next.contains(id));
 	let on = rows.iter().find(|row| row.on);
@@ -1504,7 +1503,11 @@ fn animate_tabs(
 	}
 	stencil_kit::focus::rove(&mut app.ui, host);
 	let live: Buttons = buttons(app).collect();
-	let stays = |id: u64| live.iter().find_map(|&(key, node)| (key == id).then_some(node));
+	let stays = |id: u64| {
+		live
+			.iter()
+			.find_map(|&(key, node)| (key == id).then_some(node))
+	};
 	let left_root = active_was.and_then(|was| stays(was.tab));
 	let to_root = on.and_then(|row| stays(row.id));
 	// Reveal lays out the new strip. Snapshot the destination before any
@@ -1545,11 +1548,11 @@ fn animate_tabs(
 		} else {
 			let keys = frames([
 				Frame::new()
-					.set(Property::Transform, translate(ARRIVE_DX, 0.0))
+					.set(Property::Transform, TransformFn::translate(ARRIVE_DX, 0.0))
 					.set(Property::Opacity, "0"),
 				Frame::new().at(0.6).set(Property::Opacity, "1"),
 				Frame::new()
-					.set(Property::Transform, translate(0.0, 0.0))
+					.set(Property::Transform, TransformFn::translate(0.0, 0.0))
 					.set(Property::Opacity, "1"),
 			]);
 			(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))
@@ -1589,13 +1592,13 @@ fn animate_tabs(
 						// union swells a quarter of its smoothness past them.
 						let (lead, tail, smooth) = drops((from.rect, to.rect), way);
 						let fill = far(&lead).max(far(&tail)) + smooth / 4.0;
-						Frame::new().set(side, px(room(way.0).max(fill.min(start))))
+						Frame::new().set(side, room(way.0).max(fill.min(start)))
 					}));
 					(keys, WAYS.1)
 				},
-				None => spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
-					Frame::new().set(side, px(room(x)))
-				}),
+				None => {
+					spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| Frame::new().set(side, room(x)))
+				},
 			};
 			let t = timing(ms, TimingFunction::Linear, Fill::Backwards);
 			motion.anims.push(ui.animate(host, keys, t));
@@ -1672,7 +1675,7 @@ fn tint(
 		color(ui, fill, tint);
 		if fades {
 			let (keys, ms) = spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
-				Frame::new().set(Property::Opacity, format!("{}", if rise { x } else { 1.0 - x }))
+				Frame::new().set(Property::Opacity, if rise { x } else { 1.0 - x })
 			});
 			motion.anims.push(ui.animate(
 				fill,
@@ -1790,14 +1793,11 @@ const REACH_MARGIN: f64 = 2.0;
 /// past it, corners `radius`.
 fn rest_shape(reach: Sides, w: f64, h: f64, radius: f64) -> Frame {
 	let body = format!(
-		"round-rect({} {} {} {} / {})",
-		px(reach.left),
-		px(reach.top),
-		px(w),
-		px(h),
-		px(radius)
+		"round-rect({:.2}px {:.2}px {:.2}px {:.2}px / {:.2}px)",
+		reach.left, reach.top, w, h, radius
 	);
-	Frame::new().set(stencil_effects::shape::property(), format!("shape-union({}, {body})", px(0.0)))
+	Frame::new()
+		.set(stencil_effects::shape::property(), format!("shape-union({:.2}px, {body})", 0.0))
 }
 
 /// Plans the riding fill's liquid body (`pill` on `glide`, [`Ride`]) for a
@@ -1872,18 +1872,18 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 		.map(|&(head, tail, smooth)| {
 			let round = |r: DRect| {
 				format!(
-					"round-rect({} {} {} {} / {})",
-					px(reach.left + r.x - head.x),
-					px(reach.top + r.y - head.y),
-					px(r.w),
-					px(r.h),
-					px(radius)
+					"round-rect({:.2}px {:.2}px {:.2}px {:.2}px / {:.2}px)",
+					reach.left + r.x - head.x,
+					reach.top + r.y - head.y,
+					r.w,
+					r.h,
+					radius
 				)
 			};
 			Frame::new()
 				.set(
 					stencil_effects::shape::property(),
-					format!("shape-union({}, {}, {})", px(smooth), round(head), round(tail)),
+					format!("shape-union({:.2}px, {}, {})", smooth, round(head), round(tail)),
 				)
 				.into()
 		})
@@ -2107,7 +2107,7 @@ fn shown_keys(covers: &[f64]) -> Vec<KeyframeSpec> {
 	frames(
 		covers
 			.iter()
-			.map(|c| Frame::new().set(Property::Opacity, format!("{c:.3}"))),
+			.map(|c| Frame::new().set(Property::Opacity, *c)),
 	)
 }
 
@@ -2176,10 +2176,7 @@ fn bodies(lead_box: DRect, trail_box: DRect, (narrow, high): (f64, f64)) -> (DRe
 
 /// An opacity fade `from` → `to`.
 fn fade(from: f32, to: f32) -> Vec<KeyframeSpec> {
-	frames([
-		Frame::new().set(Property::Opacity, format!("{from}")),
-		Frame::new().set(Property::Opacity, format!("{to}")),
-	])
+	frames([Frame::new().set(Property::Opacity, from), Frame::new().set(Property::Opacity, to)])
 }
 
 /// Whether the strip's motion is under way (tabs sliding, the fill
@@ -2415,8 +2412,14 @@ mod tests {
 		app.session.select_tab(2);
 		sync(&mut app);
 		assert!(!app.ui.has_class(middle, "post"), "only its predecessor changed");
-		assert!(app.ui.matches(first, r#"[aria-selected="false"][tabindex="-1"]"#));
-		assert!(app.ui.matches(last, r#"[aria-selected="true"][tabindex="0"]"#));
+		assert!(
+			app.ui
+				.matches(first, r#"[aria-selected="false"][tabindex="-1"]"#)
+		);
+		assert!(
+			app.ui
+				.matches(last, r#"[aria-selected="true"][tabindex="0"]"#)
+		);
 
 		app.session.tabs[2].name = Some("notes".into());
 		sync(&mut app);

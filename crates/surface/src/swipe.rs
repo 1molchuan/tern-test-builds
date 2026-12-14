@@ -482,9 +482,9 @@ fn unstyle(ui: &mut Document, el: NodeId) {
 /// at `opacity`.
 fn pose(by: Vec2, tilt: f32, opacity: f32) -> Frame {
 	Frame::new()
-		.set(Property::Translate, format!("{}px {}px", by.x, by.y))
-		.set(Property::Rotate, format!("{tilt}deg"))
-		.set(Property::Opacity, opacity.to_string())
+		.set(Property::Translate, TransformFn::translate(by.x, by.y))
+		.set(Property::Rotate, TransformFn::rotate(tilt))
+		.set(Property::Opacity, opacity)
 }
 
 /// Ends the drag under way: the node springs home.

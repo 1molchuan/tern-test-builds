@@ -920,8 +920,7 @@ fn flip(doc: &mut Document, prefs: kit::Prefs, (side, at): (Side, usize), from: 
 			item,
 			Fill::None,
 			move |x, _, _| {
-				Frame::new()
-					.set(P::Transform, format!("translateY({:.2}px)", f64::from(dy) * (1.0 - x)))
+				Frame::new().set(P::Transform, TransformFn::translate_y(f64::from(dy) * (1.0 - x)))
 			},
 			SpringCallbacks::default(),
 		);

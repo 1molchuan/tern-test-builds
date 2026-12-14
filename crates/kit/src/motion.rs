@@ -8,23 +8,23 @@
 //! # Example
 //! ```ignore
 //! use stencil_kit::motion::{Frame, spring_animate};
-//! use stencil_ui::{anim::Fill, css::Property as P};
+//! use stencil_ui::{anim::Fill, css::{Property as P, TransformFn}};
 //!
 //! // The glass bar's opening squash (`openBar`).
 //! spring_animate(ui, bar, 190.0, 15.5, Fill::Both, |a, _v, t| {
 //! 	Frame::new()
-//! 		.set(P::Transform, format!("scale({:.4})", 0.45 + 0.55 * a))
-//! 		.set(P::Opacity, format!("{}", (t / 0.09).min(1.0)))
+//! 		.set(P::Transform, TransformFn::scale((0.45 + 0.55 * a) as f32))
+//! 		.set(P::Opacity, (t / 0.09).min(1.0) as f32)
 //! });
 //! ```
 
-use std::{collections::HashMap, hash::Hash};
+use std::{array, collections::HashMap, hash::Hash};
 
 use stencil_math::{DInsets, DRect, DVec2};
 use stencil_ui::{
 	Document, NodeId,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{Property, TimingFunction},
+	css::{InsetRect, Length, Property, TimingFunction, TransformFn, Value},
 	gfx::Rect,
 };
 
@@ -73,11 +73,75 @@ impl Frame {
 		self
 	}
 
-	/// Sets `property` to CSS text `value` (shorthands expand; `var()` allowed).
+	/// Sets longhand `property` to `value`.
+	///
+	/// A typed value ([`TransformFn`], [`Value`], a number) is written as CSS
+	/// for the property; a string is kept as CSS text for what has no typed form
+	/// (`var()`, `calc()`, gradients) — see [`FrameValue`]. A float literal
+	/// needs a suffix (`1.0_f32`), as the typed forms take `f32` and `f64`.
 	#[must_use]
-	pub fn set(mut self, property: Property, value: impl Into<String>) -> Self {
-		self.0.props.push((property, value.into()));
+	pub fn set(mut self, property: Property, value: impl Into<FrameValue>) -> Self {
+		let text = match value.into() {
+			FrameValue::Value(value) => value.css(property).to_string(),
+			FrameValue::Text(text) => text,
+		};
+		self.0.props.push((property, text));
 		self
+	}
+}
+
+/// What [`Frame::set`] takes: a typed CSS value, or CSS text.
+///
+/// Text is resolved against the element's style when the animation starts, so
+/// `var()` and `light-dark()` work in a frame; everything else should be typed,
+/// so frames carry the engine's canonical text rather than hand-built strings.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FrameValue {
+	/// A typed value, written as CSS for the property it is set on.
+	Value(Value),
+	/// CSS text.
+	Text(String),
+}
+
+impl From<Value> for FrameValue {
+	fn from(value: Value) -> Self {
+		Self::Value(value)
+	}
+}
+
+impl From<TransformFn> for FrameValue {
+	fn from(f: TransformFn) -> Self {
+		Self::Value(Value::Transforms(vec![f]))
+	}
+}
+
+impl From<Vec<TransformFn>> for FrameValue {
+	fn from(list: Vec<TransformFn>) -> Self {
+		Self::Value(Value::Transforms(list))
+	}
+}
+
+impl From<f32> for FrameValue {
+	fn from(n: f32) -> Self {
+		Self::Value(Value::Number(n))
+	}
+}
+
+impl From<f64> for FrameValue {
+	fn from(n: f64) -> Self {
+		Self::Value(Value::Number(n as f32))
+	}
+}
+
+impl From<&str> for FrameValue {
+	fn from(text: &str) -> Self {
+		Self::Text(text.to_owned())
+	}
+}
+
+impl From<String> for FrameValue {
+	fn from(text: String) -> Self {
+		Self::Text(text)
 	}
 }
 
@@ -190,14 +254,17 @@ impl DropRect {
 	}
 }
 
-/// CSS px with two decimals.
-pub fn px(v: f64) -> String {
-	format!("{v:.2}px")
-}
-
-/// `translate(x, y)` in px.
-pub fn translate(x: f64, y: f64) -> String {
-	format!("translate({},{})", px(x), px(y))
+/// `clip-path: inset(<top> <right> <bottom> <left> round <radius>)` in CSS px,
+/// the crop every reveal and clip-glide frame uses.
+pub fn inset(top: f64, right: f64, bottom: f64, left: f64, radius: f64) -> Value {
+	let px = Length::from;
+	Value::from(InsetRect {
+		top:    px(top),
+		right:  px(right),
+		bottom: px(bottom),
+		left:   px(left),
+		radii:  array::from_fn(|_| (px(radius), px(radius))),
+	})
 }
 
 // ---------------------------------------------------------- layout motion
@@ -226,11 +293,11 @@ pub fn flip(
 	}
 	let keys = frames([
 		Frame::new()
-			.set(Property::Transform, translate(d.x, d.y))
-			.set(Property::Opacity, format!("{fade}")),
+			.set(Property::Transform, TransformFn::translate(d.x, d.y))
+			.set(Property::Opacity, fade),
 		Frame::new()
-			.set(Property::Transform, translate(0.0, 0.0))
-			.set(Property::Opacity, "1"),
+			.set(Property::Transform, TransformFn::translate(Length::ZERO, Length::ZERO))
+			.set(Property::Opacity, 1.0_f32),
 	]);
 	let anim = ui.animate(node, keys, timing);
 	glide::record(ui, node, anim, glide::Path::Eased { from, to, timing });
@@ -407,7 +474,8 @@ pub fn flip_spring(
 		return None;
 	}
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
-		Frame::new().set(Property::Transform, translate(d.x * (1.0 - x), d.y * (1.0 - x)))
+		Frame::new()
+			.set(Property::Transform, TransformFn::translate(d.x * (1.0 - x), d.y * (1.0 - x)))
 	});
 	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
 	let spring = fling::SpringParams { k, c };
@@ -514,19 +582,12 @@ pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> (DVec2, 
 
 /// [`reveal`]'s keyframe showing rectangle `v` of a box laid out at `l`.
 fn reveal_frame(l: Rect, v: Rect, pin: (Pin, Pin), radius: f32) -> Frame {
-	let (offset, inset) = reveal_geometry(l, v, pin);
+	let (offset, crop) = reveal_geometry(l, v, pin);
 	Frame::new()
-		.set(Property::Transform, translate(offset.x, offset.y))
+		.set(Property::Transform, TransformFn::translate(offset.x, offset.y))
 		.set(
 			Property::ClipPath,
-			format!(
-				"inset({} {} {} {} round {})",
-				px(inset.top),
-				px(inset.right),
-				px(inset.bottom),
-				px(inset.left),
-				px(f64::from(radius))
-			),
+			inset(crop.top, crop.right, crop.bottom, crop.left, f64::from(radius)),
 		)
 }
 
@@ -537,7 +598,7 @@ mod tests {
 	#[test]
 	fn spring_settles_near_target_and_ends_exactly_on_it() {
 		let (frames, ms) =
-			spring_frames(190.0, 15.5, |x, _, _| Frame::new().set(Property::Opacity, format!("{x}")));
+			spring_frames(190.0, 15.5, |x, _, _| Frame::new().set(Property::Opacity, x));
 		// SAMPLE_HZ samples plus the forced final frame.
 		#[expect(clippy::cast_precision_loss, reason = "frame counts are small")]
 		let expected = (frames.len() - 1) as f64 * 1000.0 / SAMPLE_HZ;
@@ -560,29 +621,20 @@ mod tests {
 		let entering = Rect::new(500.0, 0.0, 0.0, 300.0);
 		assert_eq!(
 			reveal_text(box_, entering, (Pin::Start, Pin::Start)),
-			(
-				String::from("translate(400.00px,0.00px)"),
-				String::from("inset(0.00px 400.00px 0.00px 0.00px round 0.00px)"),
-			)
+			(String::from("translateX(400px)"), String::from("inset(0px 400px 0px 0px)"))
 		);
 		// Giving way to the right, pinned to the edge that stays put: not
 		// moved, cropped on the right.
 		let half = Rect::new(100.0, 0.0, 200.0, 300.0);
 		assert_eq!(
 			reveal_text(box_, half, (Pin::Start, Pin::Start)),
-			(
-				String::from("translate(0.00px,0.00px)"),
-				String::from("inset(0.00px 200.00px 0.00px 0.00px round 0.00px)"),
-			)
+			(String::from("translate(0px, 0px)"), String::from("inset(0px 200px 0px 0px)"))
 		);
 		// The same span pinned to its right edge: the box shifts left so its
 		// right half shows.
 		assert_eq!(
 			reveal_text(box_, half, (Pin::End, Pin::Start)),
-			(
-				String::from("translate(-200.00px,0.00px)"),
-				String::from("inset(0.00px 0.00px 0.00px 200.00px round 0.00px)"),
-			)
+			(String::from("translateX(-200px)"), String::from("inset(0px 0px 0px 200px)"))
 		);
 	}
 

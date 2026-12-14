@@ -207,27 +207,15 @@ pub(super) fn write_transform(
 	}
 }
 
-/// A transform's keyframe text (allocating: keyframes take CSS text).
-pub(super) fn transform_of(offset: DVec2, t: (f32, f32), peek: Option<(f32, f32)>) -> String {
+/// A transform's keyframe list (empty is `none`).
+pub(super) fn transform_of(
+	offset: DVec2,
+	t: (f32, f32),
+	peek: Option<(f32, f32)>,
+) -> Vec<TransformFn> {
 	let mut fns = Vec::new();
 	write_transform(&mut fns, offset, t, peek);
-	if fns.is_empty() {
-		return String::from("none");
-	}
-	let mut s = String::new();
-	for f in &fns {
-		let sep = if s.is_empty() { "" } else { " " };
-		let _ = match f {
-			TransformFn::Translate(x, y, z) => write!(s, "{sep}translate3d({x},{y},{z})"),
-			TransformFn::Scale(x, y, z) => write!(s, "{sep}scale3d({x},{y},{z})"),
-			TransformFn::Rotate { x, y, z, angle } => {
-				write!(s, "{sep}rotate3d({x},{y},{z},{angle}deg)")
-			},
-			TransformFn::Perspective(Some(d)) => write!(s, "{sep}perspective({d})"),
-			_ => unreachable!("write_transform writes translate, scale, rotate, perspective"),
-		};
-	}
-	s
+	fns
 }
 
 /// `calc(<frac>% ± <px>px)`: stage-relative anchoring.

@@ -12,8 +12,6 @@
 //! drag frame (sample, rubber band, write a transform into a reused buffer)
 //! is allocation free.
 
-use std::fmt::Write as _;
-
 use stencil_math::DVec2;
 use stencil_ui::anim::KeyframeSpec;
 
@@ -212,13 +210,6 @@ pub fn spring_frames_from(
 	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 	let ms = (n as f64 * dt * 1000.0).max(1000.0 / hz);
 	(out, ms)
-}
-
-/// Writes `translate(x px, y px)` into `out` (cleared first), reusing its
-/// buffer: a drag frame's transform without allocating.
-pub fn write_translate(out: &mut String, x: f64, y: f64) {
-	out.clear();
-	let _ = write!(out, "translate({x:.2}px,{y:.2}px)");
 }
 
 #[cfg(test)]

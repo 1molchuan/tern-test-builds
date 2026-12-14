@@ -251,9 +251,9 @@ impl SpringAnimation {
 	///
 	/// ```ignore
 	/// use stencil_kit::motion::{Frame, SpringAnimation, SpringCallbacks};
-	/// use stencil_ui::{anim::Fill, css::Property};
+	/// use stencil_ui::{anim::Fill, css::{Property, TransformFn}};
 	/// let run = SpringAnimation::snappy().run(doc, card, Fill::Both,
-	///     |x, _, _| Frame::new().set(Property::Transform, format!("translateY({}px)", 24.0 * (1.0-x))),
+	///     |x, _, _| Frame::new().set(Property::Transform, TransformFn::translate_y(24.0 * (1.0 - x))),
 	///     SpringCallbacks::default().perceptual(|doc| ...).settled(|doc| ...));
 	/// // Store `run`; run.retarget(...) inherits its current position and velocity.
 	/// ```

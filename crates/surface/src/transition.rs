@@ -36,7 +36,7 @@ use stencil_term::{Document, Node, surface::EpochId};
 use stencil_ui::{
 	Document as UiDocument, ExitTransition, InlineStyle, NodeId, NodeKind,
 	anim::{AnimId, Fill},
-	css::{Length, Property, TimingFunction},
+	css::{Length, Property, TimingFunction, TransformFn},
 	gfx::Rect,
 };
 
@@ -464,16 +464,13 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 			let keys = places.iter().zip(&samples).map(|((offset, scale), &e)| {
 				let frame = Frame::new().set(Property::TransformOrigin, "0px 0px").set(
 					Property::Transform,
-					format!(
-						"translate({:.3}px,{:.3}px) scale({:.6},{:.6})",
-						offset.x * unzoom,
-						offset.y * unzoom,
-						scale.x,
-						scale.y
-					),
+					vec![
+						TransformFn::translate(offset.x * unzoom, offset.y * unzoom),
+						TransformFn::Scale(scale.x as f32, scale.y as f32, 1.0),
+					],
 				);
 				if m.enters {
-					frame.set(Property::Opacity, format!("{e:.4}"))
+					frame.set(Property::Opacity, e)
 				} else {
 					frame
 				}
@@ -489,7 +486,7 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 				let scale = m.travel.scale(e);
 				Frame::new().set(Property::TransformOrigin, "0px 0px").set(
 					Property::Transform,
-					format!("scale({:.6},{:.6})", 1.0 / scale.x, 1.0 / scale.y),
+					TransformFn::Scale((1.0 / scale.x) as f32, (1.0 / scale.y) as f32, 1.0),
 				)
 			})
 			.collect();

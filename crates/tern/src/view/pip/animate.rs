@@ -250,10 +250,10 @@ pub(super) fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 	let keys = frames([
 		Frame::new()
 			.set(Property::Opacity, "0")
-			.set(Property::Scale, "0.96"),
+			.set(Property::Scale, TransformFn::scale(0.96)),
 		Frame::new()
 			.set(Property::Opacity, "1")
-			.set(Property::Scale, "1"),
+			.set(Property::Scale, TransformFn::scale(1.0)),
 	]);
 	// Its first frame lays out the new card: the fade starts after it.
 	let anim =
@@ -371,10 +371,7 @@ pub(super) fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 			(t_from.0 + (t_to.0 - t_from.0) * x as f32, t_from.1 + (t_to.1 - t_from.1) * x as f32);
 		Frame::new()
 			.set(Property::Transform, transform_of(offset, t, None))
-			.set(
-				Property::ClipPath,
-				format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px round {radius}px)"),
-			)
+			.set(Property::ClipPath, inset(top, right, bottom, left, f64::from(radius)))
 	});
 	let anim = app
 		.ui
@@ -443,17 +440,18 @@ pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 		let d = (to.origin() - from.origin()) * q;
 		let crop = (from.size() - Size::new(cw, ch)) * q;
 		Frame::new()
-			.set(
-				Property::Transform,
-				format!("translate({:.2}px,{:.2}px) scale({scale:.4})", d.x, d.y),
-			)
+			.set(Property::Transform, vec![
+				TransformFn::translate(d.x, d.y),
+				TransformFn::scale(scale),
+			])
 			.set(
 				Property::ClipPath,
-				format!(
-					"inset(0 {:.2}px {:.2}px 0 round {:.2}px)",
-					crop.w,
-					crop.h,
-					radius * q / scale.max(0.01)
+				inset(
+					0.0,
+					f64::from(crop.w),
+					f64::from(crop.h),
+					0.0,
+					f64::from(radius * q / scale.max(0.01)),
 				),
 			)
 	});
@@ -548,13 +546,13 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
 		let k = (1.0 - x) as f32;
 		Frame::new()
-			.set(
-				Property::Transform,
-				format!("translate({:.2}px,{:.2}px) scale({scale:.4})", d.x, d.y),
-			)
+			.set(Property::Transform, vec![
+				TransformFn::translate(d.x, d.y),
+				TransformFn::scale(scale),
+			])
 			.set(
 				Property::ClipPath,
-				format!("inset(0 {:.2}px {:.2}px 0 round {:.2}px)", crop.w, crop.h, radius * k / scale),
+				inset(0.0, f64::from(crop.w), f64::from(crop.h), 0.0, f64::from(radius * k / scale)),
 			)
 	});
 	let anim = app

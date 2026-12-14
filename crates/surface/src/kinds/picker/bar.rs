@@ -49,11 +49,11 @@
 use std::fmt::Write as _;
 
 use stencil_i18n::tr;
-use stencil_kit::motion::{Frame, Spring, clip_frame, px, timing};
+use stencil_kit::motion::{Frame, Spring, clip_frame, timing};
 use stencil_ui::{
 	VarValue,
 	anim::{AnimId, Fill, KeyframeSpec},
-	css::{TimingFunction, physics::SpringParams},
+	css::{Length, TimingFunction, TransformFn, physics::SpringParams},
 	gfx::Rect,
 };
 
@@ -647,13 +647,13 @@ impl Bar {
 	/// place (`.off` while its scope waits in the pill), and the body's
 	/// layers' and the ring's shapes.
 	fn place(&self, ui: &mut Document, rest: &Rest) {
-		ui.style(self.pill).text(P::Width, &px(rest.pill));
-		ui.style(self.hot).text(P::Width, &px(rest.pill));
+		ui.style(self.pill).set(P::Width, rest.pill);
+		ui.style(self.hot).set(P::Width, rest.pill);
 		for (scope, &(x, shown)) in self.scopes.iter().zip(&rest.blobs) {
 			let b = scope.button;
 			ui.style(b)
-				.text(P::Width, &px(rest.d))
-				.text(P::Left, &px(x - rest.d / 2.0));
+				.set(P::Width, rest.d)
+				.set(P::Left, x - rest.d / 2.0);
 			ui.toggle_class(b, "off", !shown);
 			set_attr_opt(ui, b, "aria-hidden", (!shown).then_some("true"));
 			set_attr_opt(ui, b, "tabindex", (!shown).then_some("-1"));
@@ -751,10 +751,10 @@ impl Bar {
 					format!(
 						"linear-gradient(90deg, var(--pk-was, transparent) {}, var(--pk-ring) {}, \
 						 var(--pk-ring) {}, transparent {})",
-						px(old),
-						px(new),
-						px(end),
-						px(end + FEATHER),
+						Length::from(old),
+						Length::from(new),
+						Length::from(end),
+						Length::from(end + FEATHER),
 					),
 				);
 			}
@@ -766,8 +766,11 @@ impl Bar {
 				let grown = ((b.s.x - PARKED) / (1.0 - PARKED)).clamp(0.0, 1.0);
 				frames.push(
 					Frame::new()
-						.set(P::Transform, travel(b.x.x - x, b.s.x))
-						.set(P::Opacity, format!("{:.3}", clear * grown))
+						.set(P::Transform, vec![
+							TransformFn::translate_x(b.x.x - x),
+							TransformFn::scale(b.s.x.clamp(0.0, 1.25) as f32),
+						])
+						.set(P::Opacity, clear * grown)
 						.into(),
 				);
 			}
@@ -855,18 +858,18 @@ fn ease(t: f64) -> f64 {
 fn union<'a>(d: f64, k: f64, pill: f64, blobs: impl Iterator<Item = &'a Blob>) -> String {
 	let mut css = format!(
 		"shape-union({}, round-rect(0px 0px {} 100% / var(--pk-sb-r, 50%))",
-		px(k),
-		px(pill.max(0.0))
+		Length::from(k),
+		Length::from(pill.max(0.0))
 	);
 	let mut any = false;
 	let blob = |css: &mut String, x: f64, size: f64| {
 		_ = write!(
 			css,
 			", round-rect({} {} {} {} / var(--pk-sb-r, 50%))",
-			px(x - size / 2.0),
-			px((d - size) / 2.0),
-			px(size),
-			px(size)
+			Length::from(x - size / 2.0),
+			Length::from((d - size) / 2.0),
+			Length::from(size),
+			Length::from(size)
 		);
 	};
 	for b in blobs {
@@ -878,12 +881,6 @@ fn union<'a>(d: f64, k: f64, pill: f64, blobs: impl Iterator<Item = &'a Blob>) -
 	}
 	css.push(')');
 	css
-}
-
-/// The `transform` of a button whose blob is `dx` px from where the button
-/// rests, `scale` of its size.
-fn travel(dx: f64, scale: f64) -> String {
-	format!("translateX({}) scale({:.3})", px(dx), scale.clamp(0.0, 1.25))
 }
 
 #[cfg(test)]

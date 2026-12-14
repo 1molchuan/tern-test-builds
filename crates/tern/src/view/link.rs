@@ -30,7 +30,11 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, Event, NodeId, PointerButton, TimerId, css::Property as P, ui};
+use stencil_ui::{
+	Document, Event, NodeId, PointerButton, TimerId,
+	css::{Property as P, TransformFn},
+	ui,
+};
 
 use super::{
 	Tern,
@@ -324,9 +328,7 @@ fn place_keys(app: &mut Tern, keys: NodeId) {
 		.filter(|r| r.h > 0.0 && r.y < vh);
 	match row {
 		Some(r) => {
-			app.ui
-				.style(keys)
-				.text(P::Bottom, &format!("{:.0}px", vh - r.y + 10.0));
+			app.ui.style(keys).set(P::Bottom, vh - r.y + 10.0);
 		},
 		None => {
 			app.ui.style(keys).clear(P::Bottom);
@@ -417,7 +419,7 @@ fn fail_move(doc: &mut Document, ev: &mut Event) {
 	let fail = ev.current;
 	doc.add_class(fail, "held");
 	doc.style(fail)
-		.text(P::Transform, &format!("translateY({y:.1}px)"));
+		.set(P::Transform, TransformFn::translate_y(y));
 }
 
 /// Let go: past [`HIDE`] up it hides, short of that it springs back.

@@ -29,11 +29,11 @@ use std::array;
 use stencil_ui::{
 	Document, NodeId,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{Property, TimingFunction},
+	css::{Property, TimingFunction, TransformFn},
 	gfx::Rect,
 };
 
-use super::{Frame, Pin, SAMPLE_HZ, fling::SpringParams, px, reveal_frame, timing, translate};
+use super::{Frame, Pin, SAMPLE_HZ, fling::SpringParams, inset, reveal_frame, timing};
 
 /// How a [`glide`] moves: its spring, the edges its content keeps to, the
 /// crop's corner radius and the animation's fill.
@@ -243,13 +243,12 @@ pub fn clip_frame(layout: Rect, shown: Rect, radius: f32) -> Frame {
 	let left = (shown.x - layout.x).max(0.0);
 	Frame::new().set(
 		Property::ClipPath,
-		format!(
-			"inset({} {} {} {} round {})",
-			px(f64::from(top)),
-			px(f64::from(right)),
-			px(f64::from(bottom)),
-			px(f64::from(left)),
-			px(f64::from(radius))
+		inset(
+			f64::from(top),
+			f64::from(right),
+			f64::from(bottom),
+			f64::from(left),
+			f64::from(radius),
 		),
 	)
 }
@@ -324,8 +323,10 @@ fn run(
 	let slides =
 		draw == Draw::Reveal && full(start) && full(to) && v0[2].abs() < 1.0 && v0[3].abs() < 1.0;
 	let frame = |r: Rect| match draw {
-		Draw::Reveal if slides => Frame::new()
-			.set(Property::Transform, translate(f64::from(r.x - layout.x), f64::from(r.y - layout.y))),
+		Draw::Reveal if slides => Frame::new().set(
+			Property::Transform,
+			TransformFn::translate(f64::from(r.x - layout.x), f64::from(r.y - layout.y)),
+		),
 		Draw::Reveal => reveal_frame(layout, r, glide.pin, glide.radius),
 		Draw::Crop => clip_frame(layout, r, glide.radius),
 	};
@@ -436,6 +437,6 @@ mod tests {
 			7.0,
 		));
 		assert_eq!(spec.props.len(), 1);
-		assert_eq!(spec.props[0].1, "inset(2.00px 120.00px 2.00px 100.00px round 7.00px)");
+		assert_eq!(spec.props[0].1, "inset(2px 120px 2px 100px round 7px)");
 	}
 }

@@ -38,7 +38,11 @@
 
 use std::convert::Infallible;
 
-use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, css::Property as P, sheet};
+use stencil_ui::{
+	Document, NodeId, RetainedComponent, Sheet, Tag,
+	css::{Length, Property as P, TransformFn},
+	sheet,
+};
 
 /// The `data-component` identity of a [`CardStack`] deck.
 pub const CARD_STACK_HOST: &str = "card-stack";
@@ -172,15 +176,18 @@ pub fn arrange(doc: &mut Document, deck: NodeId, cards: &[NodeId], front: usize)
 		doc.set_attr(card, "aria-hidden", "true");
 		let side = if at < 0 { -1.0 } else { 1.0 };
 		let place = Place::of(n);
-		let transform = format!(
-			"translateX({x:.2}%) translateZ({z:.1}px) rotateY({turn:.1}deg)",
-			x = side * place.x * 100.0,
-			z = -place.z,
-			turn = -side * TURN
-		);
+		let transform = vec![
+			TransformFn::Translate(
+				Length::Percent((side * place.x * 100.0) as f32),
+				Length::ZERO,
+				Length::ZERO,
+			),
+			TransformFn::Translate(Length::ZERO, Length::ZERO, Length::from(-place.z)),
+			TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: (-side * TURN) as f32 },
+		];
 		let filter = format!("brightness({:.3}) saturate({:.3})", place.bright, place.bright);
 		doc.style(card)
-			.text(P::Transform, &transform)
+			.set(P::Transform, transform)
 			.text(P::Filter, &filter)
 			.set(P::Opacity, if place.shown { 1.0 } else { 0.0 })
 			.set(P::ZIndex, order);

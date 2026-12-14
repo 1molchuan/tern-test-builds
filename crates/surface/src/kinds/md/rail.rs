@@ -543,7 +543,7 @@ pub(super) fn count(src: &str) -> usize {
 
 /// Eases the steps on `st`'s rail moves, now laid out, from the height they
 /// showed to their new one over the work fold's motion ([`fold::motion_ms`]),
-/// what overflows meanwhile cut ([`fold::CUT`]). The view's fit calls it;
+/// what overflows meanwhile cut ([`fold::cut`]). The view's fit calls it;
 /// returns whether a step moved.
 pub(super) fn ease(ui: &mut Document, st: &mut State) -> bool {
 	if st.rail_moves.is_empty() {
@@ -575,13 +575,13 @@ pub(super) fn ease(ui: &mut Document, st: &mut State) -> bool {
 			el,
 			frames([
 				Frame::new()
-					.set(Property::Height, format!("{from}px"))
+					.set(Property::Height, from)
 					.set(Property::MinHeight, "0px")
-					.set(Property::ClipPath, fold::CUT),
+					.set(Property::ClipPath, fold::cut()),
 				Frame::new()
-					.set(Property::Height, format!("{to}px"))
+					.set(Property::Height, to)
 					.set(Property::MinHeight, "0px")
-					.set(Property::ClipPath, fold::CUT),
+					.set(Property::ClipPath, fold::cut()),
 			]),
 			timing(ms, OUT, Fill::None),
 		);

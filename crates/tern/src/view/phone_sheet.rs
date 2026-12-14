@@ -46,7 +46,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, Key, NodeId, PointerButton, Tag,
 	anim::Fill,
-	css::{Property as P, TransformFn},
+	css::{InsetRect, Keyword, Length, Property as P, TransformFn, Value as Css},
 	ui,
 };
 
@@ -439,8 +439,8 @@ impl Geom {
 
 	/// The sheet's `transform` with it at `at`: its offset below Large and
 	/// [`Self::scale`].
-	fn transform(self, at: f32) -> String {
-		format!("translateY({at:.2}px) scale({:.4})", self.scale(at))
+	fn transform(self, at: f32) -> Vec<TransformFn> {
+		vec![TransformFn::translate_y(at), TransformFn::scale(self.scale(at))]
 	}
 
 	/// The sheet's `clip-path` with it at `at`, in its own (unscaled) px:
@@ -448,21 +448,29 @@ impl Geom {
 	/// less the float inset (down to the lowest detent, then leaving with
 	/// the sheet), its corners going from Large's square-bottomed top ones to
 	/// the floating sheet's all round as it sinks; none at Large.
-	fn clip(self, at: f32) -> String {
+	fn clip(self, at: f32) -> Css {
 		let sink = 1.0 - self.rise(at);
 		let s = self.scale(at);
 		let foot = self.vh - FLOAT_INSET * sink + (at - self.low()).max(0.0);
 		let bottom = self.vh - self.h + at + self.h * s;
 		let cut = (bottom - foot) / s;
 		if cut < 0.5 && sink < 0.01 {
-			return "none".to_owned();
+			return Css::Keyword(Keyword::None);
 		}
 		let top = (TOP_R + (FLOAT_R - TOP_R) * sink) / s;
 		let low = FLOAT_R * sink / s;
-		format!(
-			"inset(0 0 {:.2}px 0 round {top:.2}px {top:.2}px {low:.2}px {low:.2}px)",
-			cut.max(0.0)
-		)
+		Css::from(InsetRect {
+			top:    Length::ZERO,
+			right:  Length::ZERO,
+			bottom: Length::from(cut.max(0.0)),
+			left:   Length::ZERO,
+			radii:  [
+				(Length::from(top), Length::from(top)),
+				(Length::from(top), Length::from(top)),
+				(Length::from(low), Length::from(low)),
+				(Length::from(low), Length::from(low)),
+			],
+		})
 	}
 
 	/// Where a sheet let go at `at` moving `v` px/s (down positive) lands:
@@ -948,8 +956,8 @@ fn slide(ui: &mut Document, page: NodeId, share: f32) {
 		Fill::None,
 		move |x, _, _| {
 			Frame::new()
-				.set(P::Transform, format!("translateX({:.2}px)", from * (1.0 - x)))
-				.set(P::Opacity, format!("{:.3}", x.clamp(0.0, 1.0)))
+				.set(P::Transform, TransformFn::translate_x(from * (1.0 - x)))
+				.set(P::Opacity, x.clamp(0.0, 1.0))
 		},
 		SpringCallbacks::default(),
 	);
@@ -989,8 +997,8 @@ fn measure(app: &mut Tern) {
 /// turns opaque on the way to Large, phone-sheet.css).
 fn place(ui: &mut Document, (root, foot, scrim): (NodeId, NodeId, NodeId), geom: Geom, at: f32) {
 	ui.style(root)
-		.text(P::Transform, &geom.transform(at))
-		.text(P::ClipPath, &geom.clip(at))
+		.set(P::Transform, geom.transform(at))
+		.set(P::ClipPath, geom.clip(at))
 		.var("--ps-rise", geom.rise(at));
 	ui.style(foot)
 		.set(P::Transform, TransformFn::translate_y(geom.foot(at)));
@@ -1066,16 +1074,14 @@ fn spring(
 		ui,
 		foot,
 		Fill::None,
-		move |x, _, _| {
-			Frame::new().set(P::Transform, format!("translateY({:.2}px)", geom.foot(x as f32)))
-		},
+		move |x, _, _| Frame::new().set(P::Transform, TransformFn::translate_y(geom.foot(x as f32))),
 		SpringCallbacks::default(),
 	);
 	let scrim = track.run(
 		ui,
 		scrim,
 		Fill::None,
-		move |x, _, _| Frame::new().set(P::Opacity, format!("{:.3}", geom.shade(x as f32))),
+		move |x, _, _| Frame::new().set(P::Opacity, geom.shade(x as f32)),
 		SpringCallbacks::default(),
 	);
 	vec![sheet, foot, scrim]
@@ -1651,9 +1657,7 @@ pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static
 		app.ui.add_class(toast, "ps-over-bar");
 	}
 	if let Some(bottom) = clear_of(app) {
-		app.ui
-			.style(toast)
-			.text(P::Bottom, &format!("{bottom:.0}px"));
+		app.ui.style(toast).set(P::Bottom, bottom);
 	}
 }
 

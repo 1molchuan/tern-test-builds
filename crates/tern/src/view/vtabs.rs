@@ -61,7 +61,7 @@ use stencil_ui::{
 	Document, Event, EventKind, ExitTransition, InlineStyle, Key, NodeId, ScrollBlock, ScrollPhase,
 	Sheet, Tag,
 	anim::Fill,
-	css::{Keyword, Property},
+	css::{Keyword, Property, TransformFn},
 	gfx::{Rect, Vec2},
 	ui,
 };
@@ -1029,10 +1029,10 @@ pub fn toggle(app: &mut Tern) {
 		let (dx, dy) = (f64::from(zoom.local(d.x)), f64::from(zoom.local(d.y)));
 		let keys = frames([
 			Frame::new()
-				.set(Property::Transform, format!("translate({dx:.1}px,{dy:.1}px)"))
+				.set(Property::Transform, TransformFn::translate(dx, dy))
 				.set(Property::Opacity, fade),
 			Frame::new()
-				.set(Property::Transform, "translate(0px,0px)")
+				.set(Property::Transform, TransformFn::translate(0.0, 0.0))
 				.set(Property::Opacity, "1"),
 		]);
 		let mut t = timing(TRAVEL_MS, OUT, Fill::Backwards);

@@ -21,7 +21,7 @@
 use stencil_ui::{
 	Document, NodeId,
 	anim::{AnimId, Fill},
-	css::{Property, TimingFunction},
+	css::{Property, TimingFunction, TransformFn},
 };
 
 use super::{Frame, OUT, fling::SpringParams, frames, spring_frames, timing};
@@ -98,14 +98,13 @@ pub fn replace(doc: &mut Document, node: NodeId, change: impl FnOnce(&mut Docume
 		},
 		None => (1.0, 1.0),
 	};
-	let scale = |s: f64| format!("{s:.4}");
 	let keys = frames([
 		Frame::new()
-			.set(Property::Opacity, format!("{:.3}", from.1))
-			.set(Property::Scale, scale(from.0)),
+			.set(Property::Opacity, from.1)
+			.set(Property::Scale, TransformFn::scale(from.0 as f32)),
 		Frame::new()
-			.set(Property::Opacity, "0")
-			.set(Property::Scale, scale(FROM_SCALE * from.0)),
+			.set(Property::Opacity, 0.0_f32)
+			.set(Property::Scale, TransformFn::scale((FROM_SCALE * from.0) as f32)),
 	]);
 	let ms = OUT_MS * from.1.max(0.3);
 	let anim = doc.animate(node, keys, timing(ms, OUT, Fill::Forwards));
@@ -129,8 +128,8 @@ fn arrive(doc: &mut Document, node: NodeId) {
 		let fade = (t * 1000.0 / IN_FADE_MS).min(1.0);
 		let scale = FROM_SCALE + (1.0 - FROM_SCALE) * x;
 		Frame::new()
-			.set(Property::Opacity, format!("{fade:.3}"))
-			.set(Property::Scale, format!("{scale:.4}"))
+			.set(Property::Opacity, fade)
+			.set(Property::Scale, TransformFn::scale(scale as f32))
 	});
 	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::None));
 	let start = doc.now;

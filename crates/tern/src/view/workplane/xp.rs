@@ -30,7 +30,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, Key, Modifiers, NodeId,
 	anim::{AnimId, AnimPlayState, Fill, Timing},
-	css::{Length, Property, TimingFunction},
+	css::{Length, Property, TimingFunction, TransformFn, Value as Css},
 	ui,
 };
 
@@ -445,11 +445,11 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 		spec,
 		frames([
 			Frame::new()
-				.set(Property::Transform, "translateY(-60%)")
+				.set(Property::Transform, TransformFn::translate_y(Length::Percent(-60.0)))
 				.set(Property::Opacity, "0"),
 			Frame::new().at(0.25).set(Property::Opacity, ".9"),
 			Frame::new()
-				.set(Property::Transform, "translateY(160%)")
+				.set(Property::Transform, TransformFn::translate_y(Length::Percent(160.0)))
 				.set(Property::Opacity, "0"),
 		]),
 		Timing {
@@ -467,7 +467,10 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 				frames([
 					Frame::new()
 						.set(Property::Opacity, "0")
-						.set(Property::Transform, "translateY(16px) scale(.985)")
+						.set(Property::Transform, vec![
+							TransformFn::translate_y(16.0),
+							TransformFn::scale(0.985),
+						])
 						.set(Property::Filter, "blur(6px)"),
 					Frame::new()
 						.set(Property::Opacity, "1")
@@ -562,7 +565,7 @@ fn settle(app: &mut Tern, id: u64, serial: u64) {
 	put_rect(app, shell, rect);
 	app.ui
 		.style(shell)
-		.text(Property::BorderRadius, &format!("{RADIUS}px"));
+		.set(Property::BorderRadius, Css::Radius(Length::from(RADIUS), Length::from(RADIUS)));
 	app.ui.style(dim).set(Property::Opacity, 1.0_f32);
 	app.ui.remove_class(shell, "refract");
 	app.ui.remove_class(shell, "frost");
@@ -671,7 +674,10 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 						.set(Property::Transform, "none"),
 					Frame::new()
 						.set(Property::Opacity, "0")
-						.set(Property::Transform, "translateY(8px) scale(.99)"),
+						.set(Property::Transform, vec![
+							TransformFn::translate_y(8.0),
+							TransformFn::scale(0.99),
+						]),
 				]),
 				Timing {
 					duration: FADE_MS,

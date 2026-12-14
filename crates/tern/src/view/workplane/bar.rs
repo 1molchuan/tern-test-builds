@@ -17,7 +17,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, Key, NodeId, Tag,
 	anim::Fill,
-	css::{Length, Position, Property, TimingFunction, Value as Css},
+	css::{Length, Position, Property, TimingFunction, TransformFn, Value as Css},
 	top_layer::{InputTrap, LayerTier},
 	ui,
 };
@@ -306,10 +306,10 @@ fn condense(app: &mut Tern, id: u64, node: NodeId, input: NodeId, pane: u64) {
 	);
 	spring_animate(ui, node, 110.0, 17.0, Fill::Forwards, move |x, _, _| {
 		let (x, s) = (x as f32, 1.0 + (shrink - 1.0) * (x as f32).clamp(0.0, 1.1));
-		Frame::new().set(
-			Property::Transform,
-			format!("translate({:.2}px,{:.2}px) scale({s:.4})", by.x * x, by.y * x),
-		)
+		Frame::new().set(Property::Transform, vec![
+			TransformFn::translate(by.x * x, by.y * x),
+			TransformFn::scale(s),
+		])
 	});
 	ui.animate(
 		node,

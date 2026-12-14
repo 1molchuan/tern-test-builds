@@ -203,7 +203,7 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 		ui.set_attr(meter, "aria-valuenow", format!("{:.0}", fill * 100.0));
 		if let Some(&bar) = ui.children(meter).first() {
 			ui.style(bar)
-				.text(stencil_ui::css::Property::Width, &format!("{:.1}%", fill * 100.0));
+				.set(stencil_ui::css::Property::Width, stencil_ui::css::Length::Percent(fill * 100.0));
 		}
 		ui.toggle_class(meter, "warn", *fill >= 0.66);
 	}

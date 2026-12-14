@@ -1,6 +1,8 @@
 //! The dock's own motion: exits kept as [`Ghost`]s, arrivals revealed and
 //! the glide of `main` they cause ([`Flip`]), and swapped text.
 
+use stencil_ui::css::TransformFn;
+
 use super::*;
 
 /// A spring of `ms` plays out over this many times its duration (a smooth
@@ -152,8 +154,8 @@ pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool
 		st.dock_motion.flip_anim = Some(ui.animate(
 			main,
 			frames([
-				Frame::new().set(Property::Transform, format!("translateY({}px)", st.css(by))),
-				Frame::new().set(Property::Transform, "translateY(0px)"),
+				Frame::new().set(Property::Transform, TransformFn::translate_y(st.css(by))),
+				Frame::new().set(Property::Transform, TransformFn::translate_y(0.0_f32)),
 			]),
 			timing(ms * SPRING_TAIL, easing, Fill::None),
 		));
@@ -220,10 +222,10 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 			el,
 			frames([
 				Frame::new()
-					.set(Property::Transform, format!("translateY({}px)", (h * 0.25).min(4.0)))
+					.set(Property::Transform, TransformFn::translate_y((h * 0.25).min(4.0)))
 					.set(Property::ClipPath, "inset(100% 0px 0px 0px)"),
 				Frame::new()
-					.set(Property::Transform, "translateY(0px)")
+					.set(Property::Transform, TransformFn::translate_y(0.0_f32))
 					.set(Property::ClipPath, "inset(0% 0px 0px 0px)"),
 			]),
 			timing(glide * SPRING_TAIL, easing, Fill::None),
@@ -272,7 +274,7 @@ pub fn swap_text(ui: &mut stencil_ui::Document, el: NodeId) -> bool {
 		ui.animate(
 			el,
 			frames([
-				Frame::new().set(Property::MinWidth, format!("{width}px")),
+				Frame::new().set(Property::MinWidth, width),
 				Frame::new().set(Property::MinWidth, "0px"),
 			]),
 			timing(SWAP_GLIDE_MS * SPRING_TAIL, easing, Fill::None),

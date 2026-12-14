@@ -84,7 +84,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, ImageKey, Key, NodeId, PatchChild, PointerButton, Retention, Tag,
 	anim::{AnimId, Fill},
-	css::{Property as P, TimingFunction, TransformFn},
+	css::{Length, Property as P, TimingFunction, TransformFn, Value as Css},
 	ui,
 };
 use stencil_window::grammar::{Grammar, OnOff};
@@ -1911,7 +1911,7 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 			TransformFn::translate_x(at * width),
 			TransformFn::Scale(scale, scale, 1.0),
 		])
-		.text(P::BorderRadius, &format!("{:.1}px", ROUND * at));
+		.set(P::BorderRadius, Css::Radius(Length::from(ROUND * at), Length::from(ROUND * at)));
 }
 
 /// The pointer let go: a drag settles open or closed (by speed past
@@ -2009,15 +2009,17 @@ fn settle(app: &mut Tern, drag: &Drag, open_it: bool) {
 /// and rounds (as [`follow_drag`] places them).
 fn drawer_frame(part: usize, at: f32, width: f32) -> Frame {
 	match part {
-		0 => {
-			Frame::new().set(P::Transform, format!("translateX({:.2}px)", (at - 1.0) * width * DEPTH))
-		},
-		1 => Frame::new().set(P::Opacity, format!("{:.3}", at.clamp(0.0, 1.0))),
+		0 => Frame::new().set(P::Transform, TransformFn::translate_x((at - 1.0) * width * DEPTH)),
+		1 => Frame::new().set(P::Opacity, at.clamp(0.0, 1.0)),
 		_ => {
 			let scale = 1.0 - SHRINK * at;
+			let round = ROUND * at.max(0.0);
 			Frame::new()
-				.set(P::Transform, format!("translateX({:.2}px) scale({scale:.4})", at * width))
-				.set(P::BorderRadius, format!("{:.1}px", ROUND * at.max(0.0)))
+				.set(P::Transform, vec![
+					TransformFn::translate_x(at * width),
+					TransformFn::scale(scale),
+				])
+				.set(P::BorderRadius, Css::Radius(Length::from(round), Length::from(round)))
 		},
 	}
 }

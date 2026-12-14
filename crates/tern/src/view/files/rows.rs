@@ -45,7 +45,7 @@ use stencil_kit::{
 use stencil_ui::{
 	Document, ExitTransition, NodeId, Tag,
 	anim::{AnimId, Fill as AnimFill},
-	css::{BgSize, Length, Property, Value},
+	css::{BgSize, Length, Property, TransformFn, Value},
 	ui,
 };
 
@@ -185,8 +185,8 @@ impl Motion {
 				let dy = (old as f64 - row as f64) * f64::from(stencil_kit::TREE_ROW);
 				let ms = if dy < 0.0 { Self::DOWN_MS } else { Self::UP_MS };
 				let keys = motion::frames([
-					Frame::new().set(Property::Transform, motion::translate(0.0, dy)),
-					Frame::new().set(Property::Transform, motion::translate(0.0, 0.0)),
+					Frame::new().set(Property::Transform, TransformFn::translate(0.0, dy)),
+					Frame::new().set(Property::Transform, TransformFn::translate(0.0, 0.0)),
 				]);
 				Some(doc.animate(node, keys, motion::timing(ms, motion::OUT, AnimFill::None)))
 			},

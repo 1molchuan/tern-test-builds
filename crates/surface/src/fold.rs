@@ -145,7 +145,7 @@ use std::{
 
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_kit::motion::{Frame, OUT, frames, timing};
+use stencil_kit::motion::{Frame, OUT, frames, inset, timing};
 use stencil_term::{
 	Document, Kind, Node,
 	surface::{
@@ -157,7 +157,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document as UiDocument, EventKind, ExitTransition, InlineStyle, Key, NodeId, Tag,
 	anim::Fill,
-	css::{Keyword, Length, Property},
+	css::{Keyword, Length, Property, TransformFn, Value},
 };
 
 use crate::{
@@ -1140,10 +1140,10 @@ impl SpotFigure {
 			None => text::render(ui, self.icon, &[]),
 		}
 		if swaps && !ui.reduced_motion {
-			let from = if shooting {
-				"translateX(-4px) scale(0.8)"
+			let from: Vec<TransformFn> = if shooting {
+				vec![TransformFn::translate_x(-4.0_f32), TransformFn::scale(0.8)]
 			} else {
-				"scale(0.85)"
+				vec![TransformFn::scale(0.85)]
 			};
 			ui.animate(
 				self.icon,
@@ -2604,7 +2604,7 @@ pub(crate) type Closed = Rc<RefCell<Vec<String>>>;
 /// (`omp-transcript.css`): the element gives back its room (`--sf-room`, its
 /// laid-out height, and `--sf-give`, the bottom margin giving back the
 /// rest, both CSS px: [`room`]), fading and cut off from the bottom up
-/// ([`CUT`]), as what follows rises. The engine keeps it, inert, until that
+/// ([`cut`]), as what follows rises. The engine keeps it, inert, until that
 /// animation has played ([`ExitTransition::class`]).
 pub(crate) const CLOSING: &str = "sf-closing";
 
@@ -2766,7 +2766,9 @@ fn room(ui: &UiDocument, el: NodeId, zoom: f32) -> (f32, f32) {
 /// What a closing or growing `el` shows: its box, and what spills past its
 /// sides and top (a ring, a shadow); what overflows its shrunken bottom is
 /// cut.
-pub(crate) const CUT: &str = "inset(-40px -40px 0px -40px)";
+pub(crate) fn cut() -> Value {
+	inset(-40.0, -40.0, 0.0, -40.0, 0.0)
+}
 
 /// Has `el`, seated as a closing began and now laid out, take its [`room`]
 /// over `ms`: it grows from nothing where it stands, fading in and revealed
@@ -2779,13 +2781,13 @@ fn grow(ui: &mut UiDocument, el: NodeId, ms: f64, zoom: f32) {
 			Frame::new()
 				.set(Property::Height, "0px")
 				.set(Property::MinHeight, "0px")
-				.set(Property::MarginBottom, format!("{bottom}px"))
-				.set(Property::ClipPath, CUT)
+				.set(Property::MarginBottom, bottom)
+				.set(Property::ClipPath, cut())
 				.set(Property::Opacity, "0"),
 			Frame::new()
-				.set(Property::Height, format!("{height}px"))
+				.set(Property::Height, height)
 				.set(Property::MinHeight, "0px")
-				.set(Property::ClipPath, CUT),
+				.set(Property::ClipPath, cut()),
 		]),
 		timing(ms, OUT, Fill::None),
 	);
@@ -2796,7 +2798,7 @@ fn grow(ui: &mut UiDocument, el: NodeId, ms: f64, zoom: f32) {
 fn ease_top(ui: &mut UiDocument, el: NodeId, from: f32, ms: f64) {
 	ui.animate(
 		el,
-		frames([Frame::new().set(Property::MarginTop, format!("{from}px")), Frame::new()]),
+		frames([Frame::new().set(Property::MarginTop, from), Frame::new()]),
 		timing(ms, OUT, Fill::None),
 	);
 }

@@ -33,7 +33,7 @@ use stencil_kit::{
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, Tag,
 	anim::{AnimId, Fill},
-	css::{Length, Property as P, TimingFunction},
+	css::{Length, Property as P, TimingFunction, TransformFn},
 	ui,
 };
 
@@ -635,15 +635,15 @@ impl HexView {
 					let x = spring.sample(elapsed).x;
 					frames.push(
 						Keys::new()
-							.set(P::Transform, format!("translateY({:.2}px)", 24.0 * (1.0 - x)))
-							.set(P::Opacity, format!("{:.3}", x.clamp(0.0, 1.0)))
+							.set(P::Transform, TransformFn::translate_y(24.0 * (1.0 - x)))
+							.set(P::Opacity, x.clamp(0.0, 1.0))
 							.into(),
 					);
 				}
 				frames.push(
 					Keys::new()
-						.set(P::Transform, "translateY(0.00px)")
-						.set(P::Opacity, "1.000")
+						.set(P::Transform, TransformFn::translate_y(0.0_f32))
+						.set(P::Opacity, 1.0_f32)
 						.into(),
 				);
 				t.card.anim = Some(ui.animate(

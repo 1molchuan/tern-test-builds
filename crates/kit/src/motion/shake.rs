@@ -7,7 +7,7 @@
 use stencil_ui::{
 	Document, NodeId,
 	anim::{AnimId, Fill},
-	css::{Property, TimingFunction},
+	css::{Property, TimingFunction, TransformFn},
 };
 
 use super::{Frame, frames, timing};
@@ -40,7 +40,7 @@ pub fn shake(doc: &mut Document, node: NodeId) {
 		Frame::new()
 			.at(at)
 			.ease(ease)
-			.set(Property::Translate, format!("{x}px 0px"))
+			.set(Property::Translate, TransformFn::translate_x(x))
 	}));
 	let id = doc.animate(node, keys, timing(MS, TimingFunction::Linear, Fill::None));
 	doc.set_state(node, Shaking(id));
