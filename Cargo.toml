@@ -1,7 +1,11 @@
 [workspace]
 members = ["crates/*", "sdk/rust"]
-# Patched third-party sources (see `[patch.crates-io]`) are not members.
-exclude = ["vendor/*"]
+# Patched third-party sources (see `[patch.crates-io]`) are not members, nor
+# is vendored omp-voice. `exclude` takes no globs, and a path dependency under
+# the workspace's folder joins it unless named here: as a member its
+# desktop-only dependencies' features (uuid's `v4`) would unify into the
+# wasm build.
+exclude = ["vendor/*", "vendor/omp-voice"]
 resolver = "3"
 
 # Members inherit every key here (`version.workspace = true`, …) and opt into
