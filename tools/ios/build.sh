@@ -51,8 +51,8 @@
 # is $TERN_IOS_BUILD_NUMBER, else that MAJOR.MINOR.PATCH. Info.plist records
 # the SDK and Xcode as Xcode's builds do (App Store Connect refuses a build
 # without), and the bundle carries tools/ios/PrivacyInfo.xcprivacy, LICENSE
-# and THIRD-PARTY-NOTICES.txt (tools/licenses/third-party-notices.sh; the
-# build fails without them). The extensions have the app's version and build
+# and THIRD-PARTY-NOTICES.txt (the build fails without them). The extensions
+# have the app's version and build
 # number, the notification extension its own privacy manifest.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

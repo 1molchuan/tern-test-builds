@@ -42,8 +42,7 @@
 # and bzip2 headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
 # libbz2-dev hfsprogs zip unzip); glibc legs use their container's objcopy,
 # musl legs llvm-objcopy.
-# Every package carries LICENSE and THIRD-PARTY-NOTICES.txt (the notices of
-# what it contains, tools/licenses/third-party-notices.sh); the script fails
+# Every package carries LICENSE and THIRD-PARTY-NOTICES.txt; the script fails
 # before building when either is missing. They sit in Tern.app's
 # Contents/Resources (so the signature seals them), beside the executable in
 # the tern/ folder of the Linux and Windows packages, and in the APK's

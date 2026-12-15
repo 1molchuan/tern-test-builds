@@ -670,8 +670,7 @@ const THIRD_PARTY_NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 /// there stays.
 const NOTICES: [&str; 2] = [LICENSE, THIRD_PARTY_NOTICES];
 
-/// The first line of [`THIRD_PARTY_NOTICES`]
-/// (`tools/licenses/header.txt`).
+/// The first line of [`THIRD_PARTY_NOTICES`].
 const NOTICES_HEADER: &[u8] = b"TERN THIRD-PARTY NOTICES";
 
 /// Whether `path`, an archive path, is one of the package's [`NOTICES`].

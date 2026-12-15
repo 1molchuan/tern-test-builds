@@ -48,12 +48,6 @@ For any view, stylesheet, motion, or interaction work, read `.omp/skills/native-
 - **Headless scenario waits**: virtual time freezes during `Settle::Until` / `Settle::Retry`. Waits that need app clock time (animations, `ui.after`) must return `Settle::Await` (`Awaiting::Work` vs `Awaiting::Clock`).
 - **Test observable behavior, not plumbing**: keep wire formats, edge cases, state-transition invariants, and regression proofs. Never add (and purge): assertion-less tests, static constant/metadata baking, fragile prose assertions, tautologies / bare does-not-panic checks, unparsed formatting assertions, or mock-mirroring tests.
 
-## Third-Party Notices
-
-- Any change to `Cargo.lock`, `about.toml`, or a listed notice requires regenerating and committing `THIRD-PARTY-NOTICES.txt` with `just third-party-notices` (CI fails if stale; packaging fails without it).
-- Never add a license to `about.toml` just to silence generation failure — verify it allows shipping in Tern first.
-- New third-party assets or code compiled into or shipped with Tern (fonts, icons, grammars, ported code) need a sibling `NOTICE.md` (what it is, upstream version/commit, upstream license text). Add shipped ones to `tools/licenses/components.txt`; leave test fixtures and docs-only assets out.
-
 ## Changelog (`crates/tern/CHANGELOG.md`)
 
 Baked into Tern ("What's new") and posted to Discord — write for Tern users (including plugin authors), not developers.

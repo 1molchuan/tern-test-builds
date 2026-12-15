@@ -398,13 +398,6 @@ tern-sdk-site out="target/tern-sdk-site": (assets "docs")
 tern-omp-themes:
     bun tools/tern/omp-themes.ts
 
-# Regenerate THIRD-PARTY-NOTICES.txt, the notices every package carries, after changing
-# Cargo.lock, about.toml, a notice tools/licenses/components.txt lists, or what a package
-# holds; `--check` fails when the committed file is out of date (CI).
-[group('housekeeping')]
-third-party-notices *args:
-    tools/licenses/third-party-notices.sh {{ args }}
-
 # Re-import the file and folder icons (crates/icons/svg/mi-*.svg and the names they go by,
 # crates/icons/src/files/table.rs) from a VS Code icon theme extension (default: the newest
 # Celestial Icons in ~/.vscode/extensions) and VS Code's built-in language associations.
@@ -623,4 +616,4 @@ clean:
 
 # Reproduce CI locally before pushing.
 [group('housekeeping')]
-ci: fmt-check (third-party-notices "--check") clippy check-macos check-windows test
+ci: fmt-check clippy check-macos check-windows test

@@ -23,8 +23,8 @@
 # rustls-platform-verifier's Android trust manager and its Kotlin runtime into
 # classes.dex. Android maps the uncompressed libraries directly from the signed
 # APK: both their ELF load segments and their ZIP offsets support 16 KiB pages.
-# LICENSE and THIRD-PARTY-NOTICES.txt (tools/licenses/third-party-notices.sh)
-# go in as assets/; the build fails without them.
+# LICENSE and THIRD-PARTY-NOTICES.txt go in as assets/; the build fails
+# without them.
 #
 # The manifest's version is $TERN_VERSION (the release, as package-tern.sh
 # sets it), else the workspace's; its version code MAJOR*10000+MINOR*100+PATCH.
