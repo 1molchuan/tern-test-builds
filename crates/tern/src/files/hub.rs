@@ -281,8 +281,20 @@ fn thumbnail(sink: &Sink, id: u64, path: &Path) -> Result<(), Error> {
 	Ok(())
 }
 
+/// The folder a search or replace from `dir` covers: the project holding
+/// it, or `dir` alone when `options` ask for that folder only.
+fn search_root(dir: &str, options: &stencil_files::search::SearchOptions) -> PathBuf {
+	let dir = expand_home(dir);
+	if options.folder_only {
+		dir
+	} else {
+		stencil_files::search::project_root(&dir)
+	}
+}
+
 /// Runs [`Request::Search`] `id` (on its own thread): `query` in the
-/// project holding `dir`, its finds to `sink` as they come, until `stop`.
+/// project holding `dir` (or `dir` alone), its finds to `sink` as they
+/// come, until `stop`.
 fn search(
 	sink: &Sink,
 	id: u64,
@@ -293,7 +305,7 @@ fn search(
 ) {
 	use stencil_files::search::{self, End, SearchError};
 
-	let root = search::project_root(&expand_home(dir));
+	let root = search_root(dir, options);
 	let public = stencil_files::proto::path_string(&root);
 	let result =
 		search::run_with_options(&root, query, options, stop, &mut |files: Vec<search::File>| {
@@ -1812,7 +1824,7 @@ impl State {
 					sink.send(Reply::Failed { id, error: Error::Denied });
 					return;
 				}
-				let root = stencil_files::search::project_root(&expand_home(&dir));
+				let root = search_root(&dir, &options);
 				let canonical_root = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
 				let globs = match stencil_files::search::GlobFilter::compile(
 					&options.include_globs,
@@ -3468,7 +3480,26 @@ fn read_text(
 
 #[cfg(test)]
 mod tests {
-	use super::{creatable, resolve};
+	use super::{creatable, resolve, search_root};
+
+	#[test]
+	fn a_folder_only_search_stays_in_its_folder_inside_a_repository() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let root = dunce::canonicalize(dir.path()).expect("canonical");
+		let folder = root.join("crates").join("a");
+		std::fs::create_dir_all(&folder).expect("mkdir");
+		let git = std::process::Command::new("git")
+			.args(["init", "-q"])
+			.current_dir(&root)
+			.status();
+		assert!(git.expect("git").success());
+		let asked = folder.to_str().expect("utf-8 path");
+		let mut options = stencil_files::search::SearchOptions::default();
+		let project = search_root(asked, &options);
+		assert_eq!(dunce::canonicalize(project).expect("canonical"), root);
+		options.folder_only = true;
+		assert_eq!(search_root(asked, &options), folder);
+	}
 
 	#[test]
 	fn a_create_open_in_a_missing_folder_resolves_to_its_absolute_path() {

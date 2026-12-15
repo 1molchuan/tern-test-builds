@@ -1515,6 +1515,7 @@ impl From<&search::SearchOptions> for pb::SearchOptions {
 			max_file_lines: opts.max_file_lines as u32,
 			context_before: opts.context_before,
 			context_after: opts.context_after,
+			folder_only: opts.folder_only,
 		}
 	}
 }
@@ -1546,6 +1547,7 @@ impl From<pb::SearchOptions> for search::SearchOptions {
 			},
 			context_before: opts.context_before,
 			context_after: opts.context_after,
+			folder_only: opts.folder_only,
 		}
 	}
 }
@@ -1720,6 +1722,7 @@ mod tests {
 					max_file_lines:  200,
 					context_before:  1,
 					context_after:   2,
+					folder_only:     true,
 				},
 			},
 			Request::EndSearch { id: 21 },

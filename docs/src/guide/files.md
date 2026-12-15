@@ -41,7 +41,12 @@ A file block is an editor. Open one with:
   puts the bar away and keeps the search for next time. Aa, ab and .* match
   case, whole words and regular expressions; the replace glyph (⇧⌘H) adds a
   Replace bar, and the funnel include and exclude globs and hidden and
-  ignored files.
+  ignored files. With the Replace bar open, every matching line shows the
+  match struck through and its replacement after it before you replace.
+- **Find in Folder…** in a folder's menu in the Files pane, or **Search in
+  current folder…** in the palette, opens the same bar over that one folder
+  rather than its whole project. A chip before the query names the folder;
+  its × searches the whole project again.
 - A file link in terminal output, or the Files pane.
 - `tern open PATH[:LINE[:COL]]` from a shell in Tern; `--split right`,
   `--split down`, `--tab` and `--preview` choose where it opens.

@@ -254,6 +254,12 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 					ops::cd_here,
 				)
 				.disabled(!terminal),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.find_in_folder"),
+					Icon::Search,
+					"",
+					find_in_folder,
+				),
 				MenuItem::separator(),
 				row(
 					&stencil_i18n::tr!("files_carly.files_menu.expand_all"),
@@ -500,6 +506,13 @@ fn pin_here(app: &mut Tern) {
 	if let Some((host, path, true)) = input::cursor(app).and_then(|i| super::row_path(app, i)) {
 		filetree::pin(&mut app.session, Some(RootKey { host, path }));
 		app.render();
+	}
+}
+
+/// Find in Folder…: the project search pinned to the cursor folder.
+fn find_in_folder(app: &mut Tern) {
+	if let Some((host, path, true)) = input::cursor(app).and_then(|i| super::row_path(app, i)) {
+		crate::view::search::open_folder(app, host, path);
 	}
 }
 

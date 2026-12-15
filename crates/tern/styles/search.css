@@ -122,6 +122,61 @@
 		}
 	}
 
+	/* the folder Find in Folder… pinned the search to: a flat chip before the query, its name
+	   cut in the middle, the × widening the search to the project */
+	.ps-scope {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 40%;
+		height: 28px;
+		padding: 0 4px 0 8px;
+		border-radius: var(--ctl-r, 6px);
+		background: var(--l1);
+		color: var(--t2);
+		font: 500 13px/16px var(--sans);
+		-stencil-vibrancy: secondary;
+		> .ico {
+			flex: none;
+			width: 14px;
+			height: 14px;
+			color: var(--t3);
+		}
+	}
+	.ps-scope-name {
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		-stencil-ellipsis-at: middle;
+		text-box: trim-both cap alphabetic;
+	}
+	.ps-scope-x {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		border-radius: 4px;
+		background: none;
+		color: var(--t3);
+		> .ico {
+			width: 12px;
+			height: 12px;
+		}
+		&:hover {
+			background: var(--l2);
+			color: var(--t1);
+		}
+		&:active {
+			background: var(--l3);
+		}
+	}
+
 	/* Aa ab .* and the bar glyphs: bare until hovered, an accent plate while on */
 	.ps-opts {
 		flex: none;

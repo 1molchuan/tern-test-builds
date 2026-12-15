@@ -71,6 +71,9 @@ pub struct SearchOptions {
 	pub context_before:  u32,
 	/// Number of context lines to include after each matching line.
 	pub context_after:   u32,
+	/// Search the folder asked for itself, not the project (repository)
+	/// holding it: Find in Folder.
+	pub folder_only:     bool,
 }
 
 impl Default for SearchOptions {
@@ -87,6 +90,7 @@ impl Default for SearchOptions {
 			max_file_lines:  MAX_FILE_LINES,
 			context_before:  0,
 			context_after:   0,
+			folder_only:     false,
 		}
 	}
 }

@@ -17,6 +17,12 @@
 //! and Replace All (or ⏎ in the replacement) every match listed, once
 //! confirmed. The funnel adds the include and exclude globs and the switch
 //! that searches hidden and git-ignored files too.
+//!
+//! Find in Folder… (a Files folder's menu) and Search in Current Folder
+//! pin the bar to one folder, searched alone rather than its project: a
+//! chip before the query names it, and its × widens the search to the
+//! project again. The pin holds across Esc until it opens from another
+//! pane's folder.
 
 mod light;
 mod results;
@@ -158,15 +164,26 @@ struct Nodes {
 	list:   NodeId,
 }
 
+/// A folder the bar is pinned to: searched alone, not its project.
+struct Pinned {
+	/// Where the bar would look unpinned ([`target`]) as it pinned: the pin
+	/// holds while the bar opens from there.
+	from: Option<(HostId, PathBuf)>,
+}
+
 /// The window's project search: its overlay, what it asks, where it looks
 /// and what it found.
 #[derive(Default)]
 pub struct Search {
 	nodes:     Option<Nodes>,
 	fields:    Rc<Fields>,
-	/// The host and folder searched: the focused pane's as the bar opened.
+	/// The host and folder searched: the focused pane's as the bar opened,
+	/// or the folder pinned.
 	target:    Option<(HostId, PathBuf)>,
-	/// The folder the bar names: the project's root where it can tell.
+	/// `target` is a folder searched alone (Find in Folder…).
+	pinned:    Option<Pinned>,
+	/// The folder the bar names: the project's root where it can tell, or
+	/// the folder pinned.
 	place:     String,
 	/// The search's stream, shared with the list's rows.
 	results:   Rc<RefCell<Results>>,
@@ -186,6 +203,12 @@ impl Search {
 	/// The held search's ticket while it streams.
 	fn held(&self) -> Option<u64> {
 		self.next.as_ref().and_then(Results::pending)
+	}
+
+	/// The hub's options: the fields', over the pinned folder alone when
+	/// one is.
+	fn options(&self) -> SearchOptions {
+		SearchOptions { folder_only: self.pinned.is_some(), ..self.fields.options() }
 	}
 }
 
@@ -217,6 +240,8 @@ enum Act {
 	Confirm,
 	/// Answers Replace All's question with Cancel.
 	Cancel,
+	/// The folder chip's ×: searches the pinned folder's project.
+	Unpin,
 	/// A row's press or one of its buttons; rows name themselves by key.
 	Row {
 		key: u64,
@@ -237,16 +262,20 @@ pub(super) fn target(app: &Tern) -> Option<(HostId, PathBuf)> {
 	})
 }
 
-/// How the bar names folder `dir` on `host`: this machine's project root
-/// (its repository's, as the hub searches it) under `~`; another host's
-/// folder as it is.
-fn place(host: HostId, dir: &std::path::Path) -> String {
+/// How the bar names folder `dir` on `host`: on this machine under `~`,
+/// the project root holding it (its repository's, as the hub searches it)
+/// unless the folder is `pinned`; another host's folder as it is.
+fn place(host: HostId, dir: &std::path::Path, pinned: bool) -> String {
 	#[cfg(native)]
 	if host == hosts::LOCAL {
-		return crate::session::display_path(&stencil_files::search::project_root(dir));
+		return crate::session::display_path(&if pinned {
+			dir.to_path_buf()
+		} else {
+			stencil_files::search::project_root(dir)
+		});
 	}
 	#[cfg(not(native))]
-	let _ = host;
+	let _ = (host, pinned);
 	dir.display().to_string()
 }
 
@@ -279,14 +308,30 @@ pub fn mount(app: &mut Tern) {
 /// typing replaces it; `query` replaces what it asks when given (the find
 /// bar's).
 pub fn open(app: &mut Tern, query: Option<String>) {
-	show(app, query);
+	show(app, query, None);
 	focus(app, Field::Query, true);
+}
+
+/// Opens the bar pinned to folder `dir` on `host` (Find in Folder…): it
+/// searches that folder alone.
+pub fn open_folder(app: &mut Tern, host: HostId, dir: PathBuf) {
+	show(app, None, Some((host, dir)));
+	focus(app, Field::Query, true);
+}
+
+/// Search in Current Folder: the bar pinned to the focused pane's folder
+/// (a file's own folder), else over the project as ever.
+pub fn open_here(app: &mut Tern) {
+	match target(app) {
+		Some((host, dir)) => open_folder(app, host, dir),
+		None => open(app, None),
+	}
 }
 
 /// Opens the bar with its Replace bar (⇧⌘H): the replacement takes the
 /// keyboard once there is a query to replace.
 pub fn open_replace(app: &mut Tern) {
-	show(app, None);
+	show(app, None, None);
 	if !app.search.fields.replace_open {
 		Rc::make_mut(&mut app.search.fields).replace_open = true;
 		render(app);
@@ -305,10 +350,11 @@ pub fn widen(app: &mut Tern, query: &str) {
 	open(app, (!query.is_empty()).then(|| query.to_owned()));
 }
 
-/// Shows the overlay over the focused pane's project, starting the search
-/// it asks for when its project, its query or a search cut short calls
-/// for one.
-fn show(app: &mut Tern, query: Option<String>) {
+/// Shows the overlay over the focused pane's project, or pinned to
+/// `folder`, or still pinned while it opens from where it pinned; starts
+/// the search it asks for when its folder, its query or a search cut short
+/// calls for one.
+fn show(app: &mut Tern, query: Option<String>, folder: Option<(HostId, PathBuf)>) {
 	super::menus::close(app);
 	super::palette::close(app);
 	let Some(nodes) = app.search.nodes else {
@@ -325,14 +371,24 @@ fn show(app: &mut Tern, query: Option<String>) {
 		app.ui
 			.on_layer_dismiss(root, |doc| crate::view::defer(doc, close));
 	}
-	let target = target(app);
-	let moved = target.is_some() && target != app.search.target;
+	let here = target(app);
+	let was_pinned = app.search.pinned.is_some();
+	let (target, pinned) = match folder {
+		Some(folder) => (Some(folder), Some(Pinned { from: here })),
+		None => match app.search.pinned.take() {
+			Some(pin) if pin.from == here => (app.search.target.clone(), Some(pin)),
+			_ => (here.or_else(|| app.search.target.clone()), None),
+		},
+	};
+	let moved =
+		target.is_some() && (target != app.search.target || pinned.is_some() != was_pinned);
 	if moved {
 		if let Some((host, dir)) = &target {
-			app.search.place = place(*host, dir);
+			app.search.place = place(*host, dir, pinned.is_some());
 		}
 		app.search.target = target;
 	}
+	app.search.pinned = pinned;
 	let asked = query.is_some_and(|query| {
 		let changed = query != app.search.fields.query;
 		if changed {
@@ -410,6 +466,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 			"query": app.search.fields.query,
 			"replacement": app.search.fields.replacement,
 			"place": app.search.place,
+			"folder": app.search.pinned.is_some(),
 			"matches": results.matches,
 			"files": files,
 			"done": results.done,
@@ -484,6 +541,15 @@ fn run(app: &mut Tern, act: Act) {
 			render(app);
 			focus(app, Field::Replace, false);
 		},
+		Act::Unpin => {
+			app.search.pinned = None;
+			if let Some((host, dir)) = &app.search.target {
+				app.search.place = place(*host, dir, false);
+			}
+			app.search.results.borrow_mut().confirming = false;
+			search(app);
+			focus(app, Field::Query, false);
+		},
 		Act::Row { key, how } => row(app, key, how),
 	}
 }
@@ -504,7 +570,8 @@ fn search(app: &mut Tern) {
 	let fields = Rc::clone(&app.search.fields);
 	let ticket = match app.search.target.clone() {
 		Some((host, dir)) if !fields.query.is_empty() => {
-			Some(file::search_with_options(app, host, &dir, &fields.query, fields.options()))
+			let options = app.search.options();
+			Some(file::search_with_options(app, host, &dir, &fields.query, options))
 		},
 		_ => None,
 	};
@@ -838,7 +905,7 @@ fn send_replace(app: &mut Tern, targets: Vec<ReplaceTarget>) {
 		&root,
 		&fields.query,
 		&fields.replacement,
-		fields.options(),
+		app.search.options(),
 		targets,
 	);
 	app.search.replacing = Some(ticket);
@@ -1011,6 +1078,15 @@ fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
 		keys => format!("Replace  {keys}"),
 	};
 	let hint = format!("{} Open to the side", keymap::chord_label("cmd+enter"));
+	// The pinned folder's chip: its name, the whole path in its tooltip.
+	let pinned = search.pinned.is_some();
+	let folder = search
+		.target
+		.as_ref()
+		.filter(|_| pinned)
+		.and_then(|(_, dir)| dir.file_name())
+		.map_or_else(|| search.place.clone(), |name| name.to_string_lossy().into_owned());
+	let unpin = stencil_i18n::tr!("core.search.unpin_folder");
 	let (mut list, mut cancel) = (None, None);
 	let (mut query, mut replace, mut include, mut exclude) = (None, None, None, None);
 	ui!(patch ui, column =>
@@ -1018,6 +1094,14 @@ fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
 			on:keydown={|doc, ev| keydown(doc, ev)}>
 			<div class="ps-bar" role="search">
 				<i:search/>
+				if pinned {
+					<span class="ps-scope" title={search.place.as_str()}>
+						<i:folder/>
+						<span class="ps-scope-name">{folder.as_str()}</span>
+						<button class="ps-scope-x" title={&*unpin} aria-label={&*unpin}
+							on:click={Act::Unpin}><i:x/></button>
+					</span>
+				}
 				<input class="ps-in" ref={&mut query} type="text" spellcheck="false"
 					placeholder={placeholder.as_str()} aria-label="Search in project"
 					on:input={|doc, ev| edited(doc, ev, Field::Query)}/>

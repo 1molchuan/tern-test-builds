@@ -1825,6 +1825,16 @@ define_commands! {
 		localized: Cow::Borrowed("Replace in project…"),
 		icon: Icon::Diff,
 	}],
+	/// The project search pinned to the focused pane's folder (a file's
+	/// own folder), searched alone rather than its whole project.
+	SearchFolder => [{
+		id: "search_folder",
+		label: "Search in current folder…",
+		localized: stencil_i18n::tr!("core.commands.search_folder"),
+		icon: Icon::Search,
+		keywords: &["find in folder", "find in files", "grep", "directory"],
+		localized_keywords: "core.command_keywords.search_folder",
+	}],
 	/// Format the focused text document using the configured or detected
 	/// external formatter.
 	FormatDocument => [{
@@ -3620,6 +3630,10 @@ impl Command {
 			},
 			Self::ReplaceInProject => {
 				super::search::open_replace(app);
+				return;
+			},
+			Self::SearchFolder => {
+				super::search::open_here(app);
 				return;
 			},
 			Self::FormatDocument => {

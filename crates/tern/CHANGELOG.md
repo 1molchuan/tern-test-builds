@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - Settings › Keyboard › Clear all shortcuts unbinds everything except the palette, Settings, Quit, the clipboard and text editing, with Undo
 - Copy relative path for files (⌥⌘C on macOS, Ctrl+Alt+Shift+R elsewhere), also in a file block's right-click menu
 - Focus Changes and Focus Branches & Tags open the Files pane on that tab (⌃⇧G and ⌃⇧B on macOS, Ctrl+Alt+Shift+G and B elsewhere)
+- Find in Folder: right-click a folder in the Files pane, or run Search in current folder…, to search and replace in that folder alone
 
 #### iOS & Android
 

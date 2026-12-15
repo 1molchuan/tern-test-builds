@@ -154,6 +154,8 @@ message SearchOptions {
   uint32 max_file_lines = 9;
   uint32 context_before = 10;
   uint32 context_after = 11;
+  // Search the folder asked for alone, not the project holding it.
+  bool folder_only = 12;
 }
 
 // Target selection for project replace within one file.

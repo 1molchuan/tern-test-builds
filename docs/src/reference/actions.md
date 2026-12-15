@@ -186,6 +186,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `open_file` | Open file… | ⌘O, ⌘P | Ctrl+F12 | |
 | `search_project` | Search in project… | ⇧⌘F | Ctrl+Alt+Shift+F | A search bar dropping from the top of the window lists every line holding the query in the files of the focused pane's project (its git repository's root, else its folder), on the pane's host, grouped by file; git-ignored and hidden files are skipped unless the funnel's switch includes them, binary files and files over 1 MiB always; an uppercase letter makes the case count. ↵ opens the file at the line. `find` pressed again while its bar has the keyboard opens it with that bar's query |
 | `replace_in_project` | Replace in project… | ⇧⌘H | Ctrl+Alt+Shift+H | The project search with its Replace bar |
+| `search_folder` | Search in current folder… | | | The project search over the focused block's folder alone (a file's own folder), not its whole project; the chip's × widens it to the project. The Files pane's folder menu has it as Find in Folder… |
 | `new_note` | New note | ⌥⌘N | Ctrl+Alt+Shift+N | |
 | `session_note` | Session note | | | |
 | `pane_note` | Block note | | | |
