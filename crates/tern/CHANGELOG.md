@@ -261,6 +261,7 @@ versions (`src/changelog.rs`).
 
 #### Windows
 
+- Hovering, opening or restoring a file whose syntax grammar Tern downloads, such as Dart, PowerShell or Vue, no longer crashes Tern
 - The Files pane's hover card shows a file's name apart from its folder
 - Pasting images is fast again
 - With ABKit, a browser page under a menu or dialog, or moving with its pane, shows its blurred picture instead of an empty or black pane

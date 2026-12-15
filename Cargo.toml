@@ -1329,6 +1329,12 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 # Syntect 5.3.0 propagates lazy regex compilation failures (including
 # Oniguruma running out of memory) through parsing errors instead of
 # panicking. Reapply vendor/syntect.patch until upstream does the same.
+# tree-sitter 0.26.13 with a `// stencil patch:` fix to its C build: it
+# defines `LIBWASM_STATIC`, so wasm_store.c calls the statically linked
+# wasmtime C API directly instead of through `__declspec(dllimport)` stubs,
+# which lld-link left pointing at the image base, crashing Tern on Windows
+# as soon as a downloaded grammar loaded. The change is also kept as
+# vendor/tree-sitter.patch; drop it once a release defines the macro itself.
 [patch.crates-io]
 android-activity = { path = "vendor/android-activity" }
 khronos-egl = { path = "vendor/khronos-egl" }
@@ -1337,4 +1343,5 @@ mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
 syntect = { path = "vendor/syntect" }
 tracing-core = { path = "vendor/tracing-core" }
+tree-sitter = { path = "vendor/tree-sitter" }
 x11rb = { path = "vendor/x11rb" }
