@@ -514,6 +514,7 @@ pub fn sync_style(app: &mut Tern) {
 	let s = &app.session.settings;
 	let (material, islands) = (s.material, s.density == Density::Islands);
 	let alpha = (s.opacity, app.theme == Theme::Dark);
+	let pane = s.pane_opacity;
 	let frost = f32::from(s.glass_frost) / 100.0;
 	let gaps = s.gaps(super::shell::layout(app));
 	let html = app.ui.root();
@@ -528,8 +529,10 @@ pub fn sync_style(app: &mut Tern) {
 	ui.toggle_class(html, "dense-islands", islands);
 	ui.toggle_class(html, "dense-compact", !islands);
 	let (panel, page) = glass_alpha(alpha.0, alpha.1);
+	ui.toggle_class(html, "pane-a", pane.is_some());
 	ui.style(html)
 		.var("--tn-panel-a", panel)
+		.var("--tn-pane-a", pane.map_or(panel, |o| glass_alpha(o, alpha.1).0))
 		.var("--tn-page-a", page)
 		.var("--glass-frost", frost)
 		.var("--tn-pane-gap", Length::Px(f32::from(gaps.pane)))

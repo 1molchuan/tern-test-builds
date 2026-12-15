@@ -141,3 +141,20 @@
 	}
 	}
 }
+
+/* ---------- pane opacity (Settings › Appearance › Pane opacity, view/picker.rs): through glass the
+   panes wear their own alpha (--tn-pane-a) apart from the window's; the panel behind them goes
+   clear so only the panes' fill covers the desktop, flush or as cards */
+@scope (html) {
+	:scope.glass.pane-a {
+		#panel {
+			background: transparent;
+		}
+		.tn-stage .tn-pane:not(.pip, .glimpse) {
+			--panel: rgb(from var(--tv-bg) r g b/var(--tn-pane-a));
+			.tn-body {
+				background: var(--panel);
+			}
+		}
+	}
+}

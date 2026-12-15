@@ -438,6 +438,17 @@ fn window_style(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s, v| s.opacity = u8::try_from(v).unwrap_or(100),
 		Steps::new(0, 100, 5).unit(stencil_i18n::tr!("prefs.units.percent")),
 	);
+	stepper(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.pane_opacity"),
+		&stencil_i18n::tr!("prefs.appearance.how_much_the_panes_background_hides"),
+		|s| i64::from(s.pane_opacity.unwrap_or(s.opacity)),
+		|s, v| s.pane_opacity = Some(u8::try_from(v).unwrap_or(100)),
+		Steps::new(0, 100, 5).unit(stencil_i18n::tr!("prefs.units.percent")),
+	);
 	if FIXED_BLUR {
 		switch(
 			doc,

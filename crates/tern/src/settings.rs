@@ -647,6 +647,11 @@ pub struct Settings {
 	/// to opaque, the page's in step
 	/// (`view::picker::glass_alpha`).
 	pub opacity:                 u8,
+	/// How much each pane's background covers what lies behind it through
+	/// glass, 0–100 %, apart from the window's [`Self::opacity`] (the pane
+	/// cards' `--tn-pane-a`, `view::picker::sync_style`); `None` follows
+	/// [`Self::opacity`].
+	pub pane_opacity:            Option<u8>,
 	/// The blur radius behind [`Material::Clear`] (pt, 0–[`MAX_BLUR`], 0:
 	/// sharp).
 	pub blur:                    u8,
@@ -1282,6 +1287,7 @@ impl Default for Settings {
 			tmux_status:             true,
 			material:                Material::default(),
 			opacity:                 DEFAULT_OPACITY,
+			pane_opacity:            None,
 			blur:                    DEFAULT_BLUR,
 			glass_frost:             DEFAULT_GLASS_FROST,
 			density:                 Density::default(),
@@ -1688,6 +1694,7 @@ impl Settings {
 		settings.font_weight = settings.font_weight.clamp(WEIGHT_RANGE.0, WEIGHT_RANGE.1);
 		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
 		settings.opacity = settings.opacity.min(100);
+		settings.pane_opacity = settings.pane_opacity.map(|o| o.min(100));
 		settings.blur = settings.blur.min(MAX_BLUR);
 		settings.glass_frost = settings.glass_frost.min(100);
 		settings.unfocused_dim = settings.unfocused_dim.min(MAX_DIM);

@@ -254,6 +254,10 @@ pub enum World {
 	/// composited over one.
 	#[op("glass {opacity}")]
 	Glass(Opacity),
+	/// Sets the panes' own opacity (%) through glass, apart from the
+	/// window's (Settings › Appearance › Pane opacity).
+	#[op("pane-glass {opacity}")]
+	PaneGlass(Opacity),
 	/// Switches the window layout.
 	#[op("layout {layout}")]
 	Layout(Layout),
@@ -765,6 +769,11 @@ impl scenario::World for World {
 			},
 			Self::Glass(Opacity(opacity)) => {
 				s.settings.opacity = *opacity;
+				s.save_settings();
+				stencil_kit::set_glass(&mut app.ui);
+			},
+			Self::PaneGlass(Opacity(opacity)) => {
+				s.settings.pane_opacity = Some(*opacity);
 				s.save_settings();
 				stencil_kit::set_glass(&mut app.ui);
 			},
