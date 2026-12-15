@@ -875,9 +875,22 @@ impl PageState {
 		let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
 		let used = (!matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP)).then_some(0);
 		let message = KeyMessage::new(wparam, lparam);
-		let held = input::held();
+		let mut held = input::held();
+		let typed = message
+			.characters(message.key(held), held)
+			.chars()
+			.next()
+			.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch));
+		// AltGr (Ctrl+Alt to Windows) typing a character (`@` on AZERTY):
+		// text for the page, no chord, which the engine would type nothing for.
+		let alt_gr = held.ctrl && held.alt && typed.is_some();
+		if alt_gr {
+			held.ctrl = false;
+			held.alt = false;
+		}
 		let escape = message.vk == VK_ESCAPE && !held.shift && self.escapes.get();
 		if pressed
+			&& !alt_gr
 			&& (held.ctrl || held.alt || (VK_F1..=VK_F24).contains(&message.vk) || escape)
 			&& let Some(shared) = self.shared.upgrade()
 		{
@@ -893,11 +906,6 @@ impl PageState {
 				return Some(0);
 			}
 		}
-		let typed = message
-			.characters(message.key(held), held)
-			.chars()
-			.next()
-			.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch));
 		// The physical key: `code` names Ctrl and the Windows key by role.
 		let code = crate::keycodes::pc_roles(message.code());
 		let Some(stroke) = keys::host_stroke(code, typed) else {

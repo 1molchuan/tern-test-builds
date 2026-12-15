@@ -169,6 +169,7 @@ versions (`src/changelog.rs`).
 - Pasting images is fast again
 - With ABKit, a browser page under a menu or dialog, or moving with its pane, shows its blurred picture instead of an empty or black pane
 - Claude Code chats open again when the `claude` on your PATH is npm's `claude.cmd`, instead of failing with spawn EINVAL
+- AltGr characters such as @ on AZERTY type in browser blocks
 
 #### Linux
 
