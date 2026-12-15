@@ -120,16 +120,15 @@
 	}
 	/* a video sent with a prompt (`media` of role `omp.user.video`, among its images): a 180px
 	   thumbnail at the video's own shape (`--ed-video-ar`, stencil-editor's av.css), at least
-	   240px wide for its controls, which show over it under the pointer; its name a small glass
-	   pill on top while it is paused or shows them (Tern's stage.css) */
+	   240px wide for its controls, which show over it under the pointer; its name on a slim
+	   glass sheet across the top while it is paused or shows them (Tern's stage.css) */
 	.sf-row > .sf-media[data-role='omp.user.video'] {
 		flex: none;
 		height: 180px;
 		min-height: 0;
 		min-width: min(240px, 100%);
 		max-width: 100%;
-		--tn-smedia-pill: 32px;
-		--tn-smedia-inset: 8px;
+		--tn-smedia-h: 32px;
 		> .ed-video {
 			width: max(240px, calc(180px * var(--ed-video-ar, 1.7778)));
 			max-width: 100%;
