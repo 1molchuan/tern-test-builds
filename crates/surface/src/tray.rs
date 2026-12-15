@@ -90,7 +90,8 @@
 //! [`Output::Menu`] on the tray node) offers Open chat (`tray.open`, the
 //! agent's transcript), Steer… for an agent under way
 //! (`agent.steer`), Stop turn or Cancel while it is live (`tray.stop`), Kill
-//! for an agent (`tray.kill`) and Dismiss once it settled (`tray.dismiss`); the
+//! for an agent (`tray.kill`) and Dismiss once it settled (`tray.dismiss`), with
+//! Dismiss All Finished (`tray.dismiss_all`) when two or more agents settled; the
 //! done card has none. Kill takes a second press within [`KILL_MS`]: the first
 //! draws `button.sf-deco.sf-tray-kill` ("Kill? Press again") over the card's
 //! last line, which sends it, as does the menu's item again.
@@ -1737,6 +1738,13 @@ fn card_menu(t: &Tray, card: NodeId, now: f64) -> Option<Vec<MenuItem>> {
 	}
 	if matches!(c.status, Status::Done | Status::Failed | Status::Stopped) {
 		items.push(item(format!("tray.dismiss={r}"), tr!("tray.dismiss"), "x"));
+		// Every settled agent at once, running ones left alone (omp's `tray.dismiss_all`).
+		let settled = |c: &&Card| {
+			c.agent && c.r#ref != "done" && matches!(c.status, Status::Done | Status::Failed | Status::Stopped)
+		};
+		if c.agent && t.cards.iter().filter(settled).nth(1).is_some() {
+			items.push(item("tray.dismiss_all=".into(), tr!("tray.dismiss_all"), "x"));
+		}
 	}
 	Some(items)
 }

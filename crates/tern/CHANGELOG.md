@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 
 - Android builds for x86_64, for Chromebooks and x86_64 emulators, ship next to arm64 as their own APK
 
+#### omp & agent chats
+
+- Dismiss All Finished in an agent card's menu clears every finished subagent from the tray at once
+
 ### Changed
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view
