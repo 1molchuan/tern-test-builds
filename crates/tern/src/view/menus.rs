@@ -866,33 +866,69 @@ pub(super) fn close_item() -> MenuItem {
 
 /// [`item`] under the menu's own `label`, for a menu whose target names
 /// itself: a block's Zoom, not the palette's Zoom block.
-fn short(command: Command, label: Cow<'static, str>) -> MenuItem {
+pub(super) fn short(command: Command, label: Cow<'static, str>) -> MenuItem {
 	let mut row = item(command);
 	row.label = label.into_owned();
 	row
 }
 
 /// A menu's Move submenu of `moves`, the places its target can go.
-fn move_submenu(moves: Vec<MenuItem>) -> MenuItem {
+pub(super) fn move_submenu(moves: Vec<MenuItem>) -> MenuItem {
 	MenuItem::submenu(stencil_i18n::tr!("core.menus.move"), moves).lead(Icon::ArrowRight)
 }
 
-/// A block's Split row: Split right and Split down as icon buttons on one
-/// line, each with its command's label and chord as its tooltip.
+/// A block's Split row: Split right and Split down on one line.
 fn split_row() -> MenuItem {
-	let buttons = MenuChild::new(|ui, slot| {
+	icon_row(stencil_i18n::tr!("core.menus.split"), Icon::Columns, vec![
+		RowButton::command(Command::SplitRight),
+		RowButton::command(Command::SplitDown),
+	])
+}
+
+/// One button of an [`icon_row`].
+pub(super) struct RowButton {
+	/// Its glyph.
+	pub icon:  Icon,
+	/// Its tooltip and accessible name: what it does, with its chord.
+	pub title: String,
+	/// Whether it is the current choice (a neutral plate, `.on`).
+	pub on:    bool,
+	/// What a click does (the menu closes).
+	pub run:   Rc<dyn Fn(&mut Tern)>,
+}
+
+impl RowButton {
+	/// A button running `command`, with its icon and [`Command::title`].
+	pub fn command(command: Command) -> Self {
+		Self {
+			icon:  command.icon(),
+			title: command.title(),
+			on:    false,
+			run:   Rc::new(move |app| command.run(app)),
+		}
+	}
+}
+
+/// A menu row of sibling choices as icon buttons on one line, after its
+/// `lead` icon and `label` (Split: right, down; a picture in picture's Dock
+/// and Corner): one row where a row each would repeat the label. Tooltips
+/// name the buttons; the current choice wears the neutral plate.
+pub(super) fn icon_row(label: impl Into<String>, lead: Icon, buttons: Vec<RowButton>) -> MenuItem {
+	let child = MenuChild::new(move |ui, slot| {
 		ui!(retain ui, slot =>
 			<span class="tn-mi-btns">
-				<button class="tn-mi-btn" role="menuitem" title={Command::SplitRight.title()}
-					aria-label={Command::SplitRight.label().into_owned()}
-					on:click={|doc: &mut Document, _| super::defer(doc, |app| Command::SplitRight.run(app))}><i:split/></button>
-				<button class="tn-mi-btn" role="menuitem" title={Command::SplitDown.title()}
-					aria-label={Command::SplitDown.label().into_owned()}
-					on:click={|doc: &mut Document, _| super::defer(doc, |app| Command::SplitDown.run(app))}><i:split-down/></button>
+				for (i, RowButton { icon, title, on, run }) in buttons.into_iter().enumerate(), key = i {
+					<button class="tn-mi-btn" class:on={on} role="menuitem" title={title.clone()}
+						aria-label={title.clone()}
+						on:click={move |doc: &mut Document, _: &mut Event| {
+							let run = Rc::clone(&run);
+							super::defer(doc, move |app| run(app));
+						}}><i:{icon}/></button>
+				}
 			</span>
 		);
 	});
-	MenuItem::row(stencil_i18n::tr!("core.menus.split"), buttons).lead(Icon::Columns)
+	MenuItem::row(label, child).lead(lead)
 }
 
 /// The pane menu's guesses for the word misspelled under (`x`, `y`) in
@@ -1084,9 +1120,9 @@ fn copy_item(label: &str, text: String) -> MenuItem {
 /// that runs a command on the active tab selects the tab first.
 ///
 /// Rename (which offers the tidy title), color label, resource limits and
-/// Send to cloud, then new, Move ([`tab_moves`]), lock its session and
-/// close: what acts on the tab itself. Toggle control `invoker` (the
-/// phone's title) opens and closes it.
+/// Send to cloud, then new, Move ([`tab_moves`]) and close: what acts on
+/// the tab itself (its session's lock is the session's menu's). Toggle
+/// control `invoker` (the phone's title) opens and closes it.
 pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f32, y: f32) {
 	if invoker.is_some_and(|i| untoggle(app, i)) {
 		return;
@@ -1096,8 +1132,8 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 		Some(id) => s.tab_by_id(id),
 		None => s.tab(),
 	};
-	let Some((id, color, limits, space, leaves)) =
-		target.map(|t| (t.id, t.color, t.limits, t.space, t.root.leaves().len()))
+	let Some((id, color, limits, leaves)) =
+		target.map(|t| (t.id, t.color, t.limits, t.root.leaves().len()))
 	else {
 		open(app, x, y, invoker, vec![item(Command::NewTab)]);
 		return;
@@ -1106,7 +1142,6 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	// The phone shows one block of a split tab at a time, headerless: its
 	// Close block lives here, beside Close tab, which would end them all.
 	let split = super::phone::on(app) && leaves > 1;
-	let locked = s.is_locked(space);
 	let swatches = swatches(id, color);
 	let mut items = vec![
 		item(Command::Rename),
@@ -1133,16 +1168,6 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	items.extend([MenuItem::separator(), item(Command::NewTab)]);
 	items.extend(tab_moves(app, id, inactive));
 	items.push(MenuItem::separator());
-	let lock = if locked {
-		stencil_i18n::tr!("core.menus.unlock_session")
-	} else {
-		stencil_i18n::tr!("core.menus.lock_session")
-	};
-	items.push(
-		MenuItem::new(lock)
-			.lead(Icon::Lock)
-			.on_click(|doc: &mut Document| super::defer(doc, |app| Command::LockSession.run(app))),
-	);
 	if split {
 		items.push(item(Command::ClosePane));
 	}
@@ -1529,18 +1554,20 @@ pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
 	if app.session.tab_by_id(id).is_none() {
 		return;
 	}
-	let destinations = session_destinations(app, id);
-	let no_destination = destinations.is_empty();
+	let sessions = session_destinations(app, id);
 	let mut items = vec![
 		MenuItem::new(stencil_i18n::tr!("core.menus.rename_tab"))
 			.lead(Icon::Pen)
 			.on_click(move |doc: &mut Document| {
 				super::defer(doc, move |app| rename_tab(app, id, anchor));
 			}),
-		MenuItem::submenu(stencil_i18n::tr!("core.menus.move_tab_to_session"), destinations)
-			.disabled(no_destination),
-		MenuItem::separator(),
 	];
+	if !sessions.is_empty() {
+		let mut moves = vec![MenuItem::section(stencil_i18n::tr!("core.menus.sessions"))];
+		moves.extend(sessions);
+		items.push(move_submenu(moves));
+	}
+	items.push(MenuItem::separator());
 	items.extend(limit_rows(app, id));
 	items.extend([
 		MenuItem::separator(),

@@ -1907,7 +1907,10 @@ fn down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 				.and_then(|at| v.camera.as_ref()?.pixel_at(at))
 		})
 		.flatten();
+		// The image's menu is the press's: a pane under it (a program's
+		// output) would open its own over it.
 		ev.prevent();
+		ev.stop();
 		doc.emit(root, EditorAction::Menu { x, y, at: MenuContext::Image { pixel } });
 		return;
 	}

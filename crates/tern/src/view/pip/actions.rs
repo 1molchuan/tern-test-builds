@@ -318,9 +318,12 @@ pub fn fit(app: &mut Tern) {
 
 // ------------------------------------------------------------ menu
 
-/// `PiP` `id`'s menu: focus, return to split, dock, corners, owner, the
-/// block's own items, close; opened from toggle control `invoker` when
-/// one opened it (its grip).
+/// `PiP` `id`'s menu: focus, return to split; Dock (a side of the split)
+/// and Corner as rows of icon buttons, the current corner on the plate,
+/// then float over another block; the program's own rows (Copy over a
+/// selection, Paste; a terminal's Find, Clear and Restart, which a chat
+/// stands over); Close. Opened from toggle control `invoker` when one
+/// opened it (its grip).
 pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32) {
 	let Some(p) = app.session.pip(id).cloned() else {
 		return;
@@ -355,31 +358,32 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 		),
 		MenuItem::separator(),
 	];
-	for dir in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+	let docks = [Dir::Left, Dir::Right, Dir::Up, Dir::Down].map(|dir| {
 		let command = Command::PipDock(dir);
-		items.push(item(
-			command.label(),
-			command.icon(),
-			String::new(),
-			Rc::new(move |app| {
+		menus::RowButton {
+			icon:  command.icon(),
+			title: command.label().into_owned(),
+			on:    false,
+			run:   Rc::new(move |app| {
 				app.session.focus(id);
 				dock_focused(app, Some(dir));
 			}),
-		));
-	}
-	items.push(MenuItem::separator());
-	for corner in Corner::ALL.into_iter().filter(|&c| c != p.corner) {
+		}
+	});
+	items.push(menus::icon_row(tr!("blocks.pip.dock"), Icon::Split, docks.into()));
+	let corners = Corner::ALL.map(|corner| {
 		let command = Command::PipCorner(corner);
-		items.push(item(
-			command.label(),
-			command.icon(),
-			String::new(),
-			Rc::new(move |app| {
+		menus::RowButton {
+			icon:  command.icon(),
+			title: command.label().into_owned(),
+			on:    corner == p.corner,
+			run:   Rc::new(move |app| {
 				app.session.focus(id);
 				to_corner(app, corner);
 			}),
-		));
-	}
+		}
+	});
+	items.push(menus::icon_row(tr!("blocks.pip.corner"), Icon::Pip, corners.into()));
 	items.push(item(
 		Command::PipOver.label(),
 		Command::PipOver.icon(),
@@ -390,11 +394,24 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 		}),
 	));
 	items.push(MenuItem::separator());
-	let program = app.session.pane(id).is_some_and(|p| p.body.is_program());
-	if program {
-		for command in
-			[Command::Copy, Command::Paste, Command::Find, Command::Clear, Command::Restart]
-		{
+	let pane = app.session.pane(id);
+	if pane.is_some_and(|p| p.body.is_program()) {
+		// Copy only over a selection (the grid's, or the chat's text); a
+		// chat stands over the terminal's scrollback and shell.
+		let grid = pane
+			.and_then(|p| p.term.as_ref())
+			.and_then(|t| t.screen().selection_text())
+			.is_some_and(|t| !t.is_empty());
+		let selected = grid || !stencil_ui::input::selection_text(&app.ui).is_empty();
+		let chat = pane.is_some_and(crate::session::Pane::shows_chat);
+		let commands = [
+			(Command::Copy, selected),
+			(Command::Paste, true),
+			(Command::Find, !chat),
+			(Command::Clear, !chat),
+			(Command::Restart, !chat),
+		];
+		for (command, _) in commands.into_iter().filter(|&(_, shown)| shown) {
 			items.push(item(
 				command.label(),
 				command.icon(),
@@ -408,7 +425,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 		items.push(MenuItem::separator());
 	}
 	items.push(item(
-		tr!("blocks.pip.close_block"),
+		tr!("core.menus.close"),
 		Icon::X,
 		Command::ClosePane.shortcut(),
 		Rc::new(move |app| {

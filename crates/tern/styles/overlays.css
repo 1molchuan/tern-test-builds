@@ -1595,6 +1595,11 @@ html.tn-touch:not(.tn-desk) .tn-an {
 		&:active {
 			background: var(--row-press);
 		}
+		/* the current choice (a picture in picture's corner): the neutral plate, never accent */
+		&.on {
+			background: var(--row-cur-idle);
+			color: var(--t1);
+		}
 	}
 	.mi-sec {
 		padding: 6px 9px 2px;
