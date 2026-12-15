@@ -464,8 +464,9 @@
 		border-radius: 5px;
 		background: var(--chip-bg);
 	}
+	/* code keeps step with the larger headings, as in Reader; h3/h4 are body size and keep 13px */
 	:scope.sf-main .sf-md .md :is(h1, h2) code {
-		font-size: 13px;
+		font-size: 0.86em;
 	}
 	:scope.sf-main .sf-md .md ul {
 		padding-left: 0;
