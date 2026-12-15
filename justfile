@@ -68,6 +68,10 @@ fmt-check:
 clippy: (assets test_assets)
     cargo clippy --workspace --all-targets --locked
 
+# Lint changed packages and their dependents, e.g. `just clippy-changed origin/main`.
+[group('format & lint')]
+clippy-changed base="HEAD": (_changed "clippy" base)
+
 # Check Rust formatting and run clippy (CI's gate). `bun run lint` covers the
 # SDK's TypeScript and the stylesheets.
 [group('format & lint')]
@@ -136,15 +140,47 @@ boundary *args:
 
 # Run every workspace test (nextest + doctests).
 [group('test')]
-test: (assets test_assets) && (doctest "--workspace")
+test: (assets test_assets) && doctest
     # --tests keeps unit and integration tests without linking ordinary examples
     # (including Tern's remote_bench). Clippy checks them with --all-targets.
     cargo nextest run --workspace --tests --locked --no-tests=pass
 
 # Run tests for a single crate, e.g. `just test-pkg stencil-term`.
 [group('test')]
-test-pkg pkg: (assets test_assets) && (doctest "-p" pkg)
+test-pkg pkg: (assets test_assets) && (doctest pkg)
     cargo nextest run -p {{ pkg }} --tests --locked --no-tests=pass
+
+# Run nextest and doctests for changed packages and their dependents, against HEAD by default.
+[group('test')]
+test-changed base="HEAD": (_changed "test" base)
+
+[private]
+[positional-arguments]
+_changed mode base: (assets test_assets)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mode=$1 base=$2
+    selected=$(uv run tools/build/changed-packages.py "$base")
+    if [[ -z $selected ]]; then
+        printf 'No workspace changes since %s.\n' "$base"
+        exit 0
+    fi
+    if [[ $selected == all ]]; then
+        exec "{{ just_executable() }}" "$mode"
+    fi
+
+    packages=()
+    flags=()
+    while IFS= read -r pkg; do
+        packages+=("$pkg")
+        flags+=(-p "$pkg")
+    done <<< "$selected"
+    printf 'Affected packages: %s\n' "${packages[*]}"
+    if [[ $mode == clippy ]]; then
+        exec cargo clippy "${flags[@]}" --all-targets --locked
+    fi
+    cargo nextest run "${flags[@]}" --tests --locked --no-tests=pass
+    exec "{{ just_executable() }}" doctest "${packages[@]}"
 
 # Fuzz Rust patch decoding or generation with ASan (apply, roundtrip).
 [group('test')]
@@ -162,12 +198,20 @@ sdk-test: (test-pkg "tern-sdk")
 # Doctests, which nextest skips. cargo rejects `--doc` for a selection without
 # library targets, so bin-only selections run none.
 [private]
-doctest flag pkg="":
+[positional-arguments]
+doctest *packages:
     #!/usr/bin/env bash
     set -euo pipefail
-    n=$(cargo metadata --no-deps --format-version 1 --locked | jq --arg pkg '{{ pkg }}' \
-        '[.packages[] | select($pkg == "" or .name == $pkg) | .targets[] | select(.doctest)] | length')
-    if (( n > 0 )); then cargo test --doc {{ flag }} {{ pkg }} --locked; fi
+    if (( $# == 0 )); then
+        exec cargo test --doc --workspace --locked
+    fi
+    selected=$(cargo metadata --no-deps --format-version 1 --locked | jq -r --args \
+        '$ARGS.positional as $packages | .packages[] | select(any(.targets[]; .doctest)) |
+         .name | select(. as $name | $packages | index($name))' "$@")
+    if [[ -z $selected ]]; then exit 0; fi
+    set --
+    while IFS= read -r pkg; do set -- "$@" -p "$pkg"; done <<< "$selected"
+    exec cargo test --doc "$@" --locked
 
 # ---------------------------------------------------------------------------
 # Clawdi
