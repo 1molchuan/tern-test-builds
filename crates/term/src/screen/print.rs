@@ -32,9 +32,7 @@ impl Screen {
 	/// ASCII when `ascii` says so.
 	pub(super) fn print_text(&mut self, text: &str, ascii: bool) {
 		let bytes = text.as_bytes();
-		// kitty clears a selection touching the row it draws into,
-		// so typing over selected text drops it.
-		self.clear_selection_on_line(self.cursor.row);
+		self.writing_row(self.cursor.row);
 		if ascii
 			&& let Some(&last) = bytes.last()
 			&& self.can_draw_ascii()
@@ -192,7 +190,7 @@ impl Screen {
 		};
 		let mut n = n.clamp(1, REP_MAX);
 		if c.is_ascii() && is_printable_ascii(c as u8) && self.can_draw_ascii() {
-			self.clear_selection_on_line(self.cursor.row);
+			self.writing_row(self.cursor.row);
 			let cell = self.text_cell(c);
 			self.draw_ascii_rows(n, |line, col, span| line.repeat_cell(col, col + span.len(), cell));
 			return;
@@ -619,7 +617,25 @@ impl Screen {
 		self.linefeed();
 		self.cursor.col = 0;
 		self.cursor.wrap_pending = false;
-		self.clear_selection_on_line(self.cursor.row);
+		self.writing_row(self.cursor.row);
+	}
+
+	/// Text is about to land on row `row`. kitty clears a selection touching
+	/// the row it draws into, so typing over selected text drops it. An
+	/// anchor row ([`Line::surface`]) holds no text: a program printing into
+	/// it (a full-screen program such as `top` redrawing the main screen in
+	/// place) takes the row back, and the surface anchored there goes at the
+	/// end of the feed ([`Screen::sweep_surface_anchors`]), as it does when
+	/// the row is erased. Not behind a `ConPTY`: it repaints rows from a
+	/// screen of its own that never saw the anchor (`Write-Progress`
+	/// restoring what it covered), which takes nothing back.
+	fn writing_row(&mut self, row: usize) {
+		self.clear_selection_on_line(row);
+		if !self.behind_conpty()
+			&& let Some(line) = self.grid.get_mut(row)
+		{
+			line.surface = None;
+		}
 	}
 
 	/// Appends `c` to the cluster of the cell before the cursor, widening or

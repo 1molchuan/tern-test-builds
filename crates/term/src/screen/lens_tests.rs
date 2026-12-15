@@ -553,6 +553,16 @@ fn blocks_go_with_their_anchor_row() {
 	s.feed(b"\x1b[H\x1b[2J\x1b[3J");
 	assert!(block(&s).is_none(), "clear");
 
+	// A full-screen program redrawing the main screen in place, as `top`
+	// does: it homes the cursor and rewrites every row without clearing.
+	let (mut s, _) = lensed(20, 6, 100);
+	s.feed(run("ls").as_bytes());
+	s.feed(b"a\r\n\x1b]133;D;0\x07");
+	assert!(block(&s).is_some());
+	s.feed(b"\x1b[Hload 0.42\x1b[K\r\nPID USER\x1b[K\r\n1 root\x1b[K");
+	assert!(block(&s).is_none(), "written over");
+	assert!(s.anchors().is_empty());
+
 	let (mut s, _) = lensed(20, 6, 100);
 	s.feed(run("ls").as_bytes());
 	s.feed(b"a\r\n\x1b]133;D;0\x07\x1bc");

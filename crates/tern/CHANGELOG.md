@@ -64,6 +64,7 @@ versions (`src/changelog.rs`).
 - Scrolling with the wheel or trackpad while dragging a selection extends it to the text that scrolls under the pointer
 - `tern serve --help`, `tern shot --help` and `tern ctl --help` show their help instead of starting
 - Hovering or clicking a file in the Files pane no longer previews or opens a different file after you clicked part of a compact folder path
+- Blocks such as command lenses no longer stay drawn over a program that redraws the screen in place, such as `top`
 
 #### omp & agent chats
 
