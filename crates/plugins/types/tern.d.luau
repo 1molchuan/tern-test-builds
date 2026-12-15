@@ -1391,7 +1391,7 @@ declare extern type SettingsCx with
 	function list(self, prefix: string?): {[string]: any}
 	--- Describes type, enum spellings, clamp range, default and existing preference documentation.
 	function describe(self, key: string): SettingDescription
-	--- Lists installed theme names; set theme_dark/theme_light to pin, nil to follow omp.
+	--- Lists installed theme ids; set theme_dark/theme_light to one to pin it (its dark or light look), nil to follow omp.
 	function themes(self): {string}
 	--- Lists the user's overrides (effective bindings are cx.actions:keys()).
 	function keybinds(self): {[string]: string | {string}}

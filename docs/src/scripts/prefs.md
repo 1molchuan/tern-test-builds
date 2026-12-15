@@ -62,7 +62,7 @@ This example follows the Appearance golden:
 ```text
 ready
 prefs appearance
-prefs preview "dark-nord"
+prefs preview "nord"
 shot prefs-appearance
 prefs close
 ```

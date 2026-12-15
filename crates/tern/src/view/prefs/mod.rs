@@ -411,10 +411,13 @@ pub(super) struct HostSnapshot {
 	pub(super) update_offered: Option<crate::daemon::remote::Upgrade>,
 }
 
-/// Snapshot of a theme catalog entry stored in [`TernPrefsModel`].
+/// Snapshot of a theme catalog look stored in [`TernPrefsModel`].
 #[derive(Clone)]
 pub(super) struct ThemeSnapshot {
-	pub(super) name:     String,
+	/// The theme's id, shared by its dark and light looks.
+	pub(super) id:       String,
+	/// The theme's display name.
+	pub(super) title:    String,
 	pub(super) variant:  crate::themes::Variant,
 	pub(super) dark:     bool,
 	pub(super) has_path: bool,
@@ -550,6 +553,9 @@ pub struct TernPrefsModel {
 	peek: Peek,
 	/// The theme the gallery previews (catalog index).
 	pub(super) preview: Option<usize>,
+	/// The appearance whose looks the gallery and the phone's list show and
+	/// keep (`true`: dark; `None`: the wanted one, [`Self::dark_slot`]).
+	pub(super) theme_slot: Option<bool>,
 	/// The background colors the prompt samples draw on.
 	prompt_look: prompt::Look,
 	/// Current interface font zoom.
@@ -619,14 +625,27 @@ impl TernPrefsModel {
 		}
 	}
 
-	/// Updates the pinned theme in the local settings copy for immediate UI
-	/// sync.
-	pub(super) fn set_theme_local(&mut self, dark: bool, index: usize, name: String) {
+	/// The appearance whose looks the gallery and the phone's list show and
+	/// keep: the one chosen there, else the wanted one.
+	pub(super) const fn slot(&self) -> bool {
+		match self.theme_slot {
+			Some(dark) => dark,
+			None => self.dark_slot,
+		}
+	}
+
+	/// Keeps look `index` for its own appearance in the local settings copy
+	/// for immediate UI sync.
+	pub(super) fn set_theme_local(&mut self, index: usize) {
+		let Some(look) = self.themes.get(index) else {
+			return;
+		};
+		let (id, dark) = (Some(look.id.clone()), look.dark);
 		if dark {
-			self.settings.theme_dark = Some(name);
+			self.settings.theme_dark = id;
 			self.saved_theme_dark = index;
 		} else {
-			self.settings.theme_light = Some(name);
+			self.settings.theme_light = id;
 			self.saved_theme_light = index;
 		}
 	}
@@ -968,6 +987,10 @@ impl PrefsModel for TernPrefsModel {
 
 	fn showing(&mut self, doc: &mut Document, page: Page) {
 		self.host = None;
+		if page == Page::Appearance {
+			// Each visit starts on the wanted appearance's looks.
+			self.theme_slot = None;
+		}
 		if page == Page::Git {
 			defer(doc, git::showing);
 		}
@@ -1100,7 +1123,8 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 		.themes
 		.iter()
 		.map(|t| ThemeSnapshot {
-			name:     t.name.clone(),
+			id:       t.id.clone(),
+			title:    t.title.clone(),
 			variant:  t.variant,
 			dark:     t.dark,
 			has_path: t.path.is_some(),
@@ -1741,7 +1765,7 @@ pub fn state(app: &Tern) -> Value {
 				"listing": kit.listing(&app.ui),
 				"wide": kit.wide(&app.ui),
 				"query": kit.query(&app.ui),
-				"preview": m.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
+				"preview": m.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.id.clone()),
 				"peek": m.peek.on,
 				"prompt_preview": prompt::state(app),
 				"look": appearance::state(app),
@@ -1757,7 +1781,9 @@ pub enum Script {
 	/// first.
 	#[op("prefs search {query...}")]
 	Search(String),
-	/// Previews a theme in the preferences gallery as if hovered.
+	/// Previews the look a name names in the preferences gallery as if
+	/// hovered ([`crate::themes::Themes::look`], the appearance the gallery
+	/// shows first), the gallery turning to its appearance.
 	#[op("prefs preview {theme}")]
 	Preview(String),
 	/// Makes the Hosts page read pinned host keys from a copy of the file
@@ -1779,7 +1805,7 @@ impl Script {
 	/// Runs it and settles.
 	///
 	/// # Errors
-	/// A theme no gallery tile shows.
+	/// A theme the catalog doesn't have.
 	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
@@ -1791,11 +1817,17 @@ impl Script {
 				kit::set_query(&mut app.ui, app.prefs.kit, query);
 			},
 			Self::Preview(name) => {
-				let index = app
-					.session
-					.themes
-					.position(name)
+				let slot = app.prefs.model.borrow().slot();
+				let themes = &app.session.themes;
+				let (index, dark) = themes
+					.look(name, slot)
+					.and_then(|i| Some((i, themes.get(i)?.dark)))
 					.ok_or_else(|| CommandError::Failed(format!("no theme called {name:?}")))?;
+				if dark != slot {
+					app.prefs.model.borrow_mut().theme_slot = Some(dark);
+					kit::refresh(&mut app.ui, app.prefs.kit);
+					app.render();
+				}
 				appearance::preview(app, Some(index));
 			},
 			Self::KnownHosts(file) => {

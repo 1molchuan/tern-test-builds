@@ -194,19 +194,29 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	Ok(meta)
 }
 
-/// What `describe` says about `key`: its metadata and default (and the theme
-/// names for the theme keys).
+/// The appearance theme setting `key` keeps a theme for (`theme_dark`:
+/// dark); `None` for every other key.
+fn theme_slot(key: &str) -> Option<bool> {
+	match key {
+		"theme_dark" => Some(true),
+		"theme_light" => Some(false),
+		_ => None,
+	}
+}
+
+/// What `describe` says about `key`: its metadata and default (and for the
+/// theme keys the ids of the themes with a look for that appearance).
 pub fn describe(app: &Tern, key: &str) -> Result<Value, String> {
 	let key = canonical(key);
 	let defaults = tree(&Settings::default())?;
 	let mut meta = meta(key)?;
 	meta.insert(String::from("default"), lookup(&defaults, key)?.clone());
-	if matches!(key, "theme_dark" | "theme_light") {
+	if let Some(dark) = theme_slot(key) {
 		let themes: Vec<_> = app
 			.session
 			.themes
-			.iter()
-			.map(|theme| theme.name.as_str())
+			.looks(dark)
+			.map(|(_, theme)| theme.id.as_str())
 			.collect();
 		meta.insert(String::from("type"), json!("enum"));
 		meta.insert(String::from("enum"), json!(themes));
@@ -439,7 +449,7 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 			continue;
 		}
 		if let Some(name) = value[key].as_str()
-			&& !app.session.themes.iter().any(|theme| theme.name == name)
+			&& theme_slot(key).is_some_and(|dark| app.session.themes.find(name, dark).is_none())
 		{
 			return Err(stencil_i18n::tr!(
 				"cli.plugins_ops_settings.unknown_theme_inspect_object_settings_and_cx",

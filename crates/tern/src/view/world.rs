@@ -2346,8 +2346,8 @@ impl Tern {
 				json!({ "query": query, "hits": hits, "current": current, "nudge": nudge })
 			}),
 			"project_search": super::search::state(self),
-			"theme_dark": s.themes.get(s.theme(true)).map(|t| t.name.clone()),
-			"theme_light": s.themes.get(s.theme(false)).map(|t| t.name.clone()),
+			"theme_dark": s.themes.get(s.theme(true)).map(|t| t.id.clone()),
+			"theme_light": s.themes.get(s.theme(false)).map(|t| t.id.clone()),
 			"theme_preview": super::theme_picker::state(self),
 			"term_select": super::term_select::state(self),
 			"menu": menus::is_open(self),

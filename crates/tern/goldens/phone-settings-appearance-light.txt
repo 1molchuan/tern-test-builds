@@ -1,5 +1,5 @@
 # Settings › Appearance on an iPhone, Light chosen in the System / Light / Dark segment: the whole
-# window turns light and the list shows the light themes; a tap on light-github keeps it, the
+# window turns light and the list shows the light themes; a tap on GitHub keeps it, the
 # pinned slice of the app retinting with it, and the page opened again lists it first, Recent.
 size 390 844 3
 phone
@@ -9,8 +9,8 @@ prefs appearance
 wait 500
 click ".ph-ap-seg button:nth-child(2)"
 wait 500
-a11y scroll-into-view ".ph-ap-r[aria-label='light-github']"
-click ".ph-ap-r[aria-label='light-github']"
+a11y scroll-into-view ".ph-ap-r[aria-label='GitHub']"
+click ".ph-ap-r[aria-label='GitHub']"
 wait 400
 prefs close
 wait 300

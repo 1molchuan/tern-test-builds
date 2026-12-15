@@ -1303,8 +1303,8 @@ impl Doc for Tern {
 	/// Tern's theme and motion settings pick over the system's. Only the
 	/// system appearance and motion feed the views, so only their changes
 	/// re-render; the others reach the document's media queries alone. The
-	/// color scheme stays the document's: the render applies the wanted one
-	/// with the theme's tokens, in one pass behind its cross-fade
+	/// color scheme stays the document's: the render applies the shown
+	/// look's with its tokens, in one pass behind its cross-fade
 	/// (`Tern::apply_theme`).
 	fn preferences(&mut self, system: Preferences) -> Preferences {
 		if (self.dark, self.system_motion) != (system.dark, system.reduce_motion) {

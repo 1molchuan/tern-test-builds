@@ -1862,9 +1862,14 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::Theme => s
 				.themes
 				.get(s.theme(app.dark_slot()))
-				.map_or_default(|t| t.name.clone()),
-			Command::Appearance(a) if a == s.settings.theme => {
-				stencil_i18n::tr!("core.palette.current").into_owned()
+				.map_or_default(|t| t.title.clone()),
+			Command::ToggleAppearance => {
+				let shown = if app.dark_slot() {
+					ThemePref::Dark
+				} else {
+					ThemePref::Light
+				};
+				shown.localized_label().into_owned()
 			},
 			Command::CopyOnSelect => (if s.settings.copy_on_select {
 				stencil_i18n::tr!("core.palette.on")

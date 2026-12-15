@@ -60,13 +60,7 @@ impl UserData for SettingsCx<'_> {
 		});
 		methods.add_method("themes", |lua, cx, ()| {
 			let app = borrow(&cx.app)?;
-			let themes: Vec<_> = app
-				.session
-				.themes
-				.iter()
-				.map(|theme| theme.name.as_str())
-				.collect();
-			lua_json::from_json(lua, &json!(themes))
+			lua_json::from_json(lua, &json!(app.session.themes.ids()))
 		});
 		methods.add_method("keybinds", |lua, cx, ()| {
 			let app = borrow(&cx.app)?;

@@ -21960,6 +21960,15 @@ vi = "Chủ đề"
 zh-Hans = "主题"
 zh-Hant = "主題"
 
+[prefs.appearance.kept_themes]
+en = "{dark} when dark, {light} when light."
+
+[prefs.appearance.dark_theme]
+en = "Dark theme"
+
+[prefs.appearance.light_theme]
+en = "Light theme"
+
 [prefs.appearance.aa]
 en = "Aa"
 ar = "Aa"

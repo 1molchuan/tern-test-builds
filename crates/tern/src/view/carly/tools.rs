@@ -1140,17 +1140,11 @@ fn json_answer(value: Value) -> Answer {
 }
 
 /// `inspect object="settings"`: the [`ops::settings::overview`] of the
-/// settings starting with `prefix`, the theme names `theme_dark` and
+/// settings starting with `prefix`, the theme ids `theme_dark` and
 /// `theme_light` take, and whether changes persist.
 fn preferences(app: &Tern, prefix: &str) -> Result<Value, String> {
 	let mut answer = ops::settings::overview(&app.session.settings, prefix)?;
-	let themes: Vec<_> = app
-		.session
-		.themes
-		.iter()
-		.map(|theme| theme.name.as_str())
-		.collect();
-	answer.insert(String::from("themes"), json!(themes));
+	answer.insert(String::from("themes"), json!(app.session.themes.ids()));
 	answer.insert(String::from("ephemeral"), json!(app.session.ephemeral()));
 	Ok(Value::Object(answer))
 }

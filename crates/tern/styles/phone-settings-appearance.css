@@ -1,8 +1,9 @@
 /* Settings › Appearance on the phone (html.tn-phone; view/prefs/appearance.rs): the specimen
    pinned on top (a slice of the app in the theme shown: --tv-* and --ansiN are the shown
-   theme's), the System / Light / Dark segment with icons, the theme rows of the appearance
-   shown, and the peek: a long press fades the sheet away to show the window itself in the
-   peeked theme, scaled to a card (--ph-ap-y, --ph-ap-s from Rust), its menu under it. */
+   theme's), the System / Light / Dark segment with icons, the Themes switch (Dark / Light, each
+   with its count of looks), the theme rows of the appearance it shows, and the peek: a long
+   press fades the sheet away to show the window itself in the peeked theme, scaled to a card
+   (--ph-ap-y, --ph-ap-s from Rust), its menu under it. */
 
 @layer defaults;
 
@@ -149,7 +150,8 @@
 		text-align: right;
 	}
 
-	/* ---------- System / Light / Dark, each with its icon */
+	/* ---------- System / Light / Dark and the Themes switch, each choice with its icon; the
+	   switch's options end in their count of looks */
 	.ph-ap-seg button {
 		display: inline-flex;
 		align-items: center;
@@ -160,9 +162,13 @@
 			width: 16px;
 			height: 16px;
 		}
+		.k {
+			color: var(--t3);
+			font-variant-numeric: tabular-nums;
+		}
 	}
 
-	/* ---------- the theme rows: the section's title counts each appearance */
+	/* ---------- the theme rows: the section's title counts the user's own themes */
 	.ph-ap-head {
 		display: flex;
 		align-items: baseline;
@@ -175,12 +181,6 @@
 		letter-spacing: 0;
 		color: var(--t3);
 		white-space: nowrap;
-		.on {
-			color: var(--t1);
-		}
-		.sep {
-			color: var(--t4);
-		}
 	}
 	.ph-ap-list {
 		display: flex;

@@ -79,6 +79,9 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Themes go by their names**: a theme's dark and light versions are one theme (Nord, Tokyo Night, GitHub) instead of `dark-nord` and `light-nord`, and your picks carry over
+- Change theme… and Settings › Appearance › Theme list one appearance's themes at a time; their Dark | Light switch (⇥ in the picker) picks the other appearance's theme, so a dark theme is never kept for light
+- Toggle appearance in the palette flips between light and dark, in place of System, Light and Dark appearance
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view
 - Side-by-side diffs (edits and diff fences) show inline when a line wouldn't fit beside its pair, instead of wrapping both halves into ragged rows; a diff still streaming in stays inline until it's complete
 - The commit summary stays on one line: a long one ends in an ellipsis and scrolls sideways under the caret while you type, instead of wrapping

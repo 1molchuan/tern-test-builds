@@ -1757,7 +1757,7 @@ Dotted paths name nested fields (`carly.model`, `sqlite.drop.quoted`);
 | `set_many(table)` | Atomically applies dotted-key or nested patches; returns all leaf values |
 | `list(prefix?)` | Dotted leaf keys mapped to current values |
 | `describe(key)` | `{type, enum, range, default, nullable, doc}` derived from Settings |
-| `themes()` | Installed theme names |
+| `themes()` | Installed theme ids, the values `theme_dark` and `theme_light` take |
 | `keybinds()` | User keybind overrides, not the effective keymap |
 | `bind(chord, action_or_actions)` | Binds an action or priority-ordered action array |
 | `unbind(chord)` | Writes an empty override, leaving the keys to the program |

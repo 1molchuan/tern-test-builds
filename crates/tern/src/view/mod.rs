@@ -1438,19 +1438,20 @@ impl Tern {
 				|| self.overlay != chosen.sheet
 				|| theme != self.theme
 				|| Theme::current(&self.ui) != theme
-				|| self.ui.preferences().dark != self.dark_slot()
+				|| self.ui.preferences().dark != chosen.dark
 		})
 	}
 
-	/// Sets `data-theme` to the shown theme's own appearance (the picker's
-	/// preview, else the preferences gallery's, else the choice for the
-	/// wanted appearance), and re-tints the window and the programs when
+	/// Sets `data-theme` to the shown look's appearance (the picker's
+	/// preview, else the preferences gallery's, else the look the wanted
+	/// appearance wears), and re-tints the window and the programs when
 	/// the shown colors changed. True when the appearance turned.
 	///
 	/// The document's color scheme (`prefers-color-scheme`, `light-dark()`)
-	/// follows the wanted appearance here, with the theme's tokens, rather
-	/// than when the system's changes (the window's `preferences` keeps the
-	/// scheme the document has): scheme, `data-theme` and tokens
+	/// follows the shown look here, with its tokens, rather than when the
+	/// system's changes (the window's `preferences` keeps the scheme the
+	/// document has), so a preview of the other appearance's look shows it
+	/// whole: scheme, `data-theme` and tokens
 	/// land in one pass, so a flip restyles each element once and the
 	/// cross-fade's capture shows the old appearance whole.
 	///
@@ -1493,7 +1494,7 @@ impl Tern {
 			theme.apply(&mut self.ui);
 			git::theme_changed(self);
 		}
-		let scheme = self.dark_slot();
+		let scheme = theme == Theme::Dark;
 		if self.ui.preferences().dark != scheme {
 			let preferences = self.ui.preferences();
 			self

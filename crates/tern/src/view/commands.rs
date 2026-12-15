@@ -1025,27 +1025,15 @@ define_commands! {
 		keywords: &["spacing", "gutter", "margin", "padding"],
 		localized_keywords: "core.command_keywords.gaps",
 	}],
-	/// Follow the system appearance, or keep light or dark.
-	Appearance(ThemePref) => [
-		(ThemePref::System) => {
-			id: "appearance:system",
-			label: "System appearance",
-			localized: stencil_i18n::tr!("core.commands.appearance_system"),
-			icon: Icon::Laptop,
-		},
-		(ThemePref::Light) => {
-			id: "appearance:light",
-			label: "Light appearance",
-			localized: stencil_i18n::tr!("core.commands.appearance_light"),
-			icon: Icon::Sun,
-		},
-		(ThemePref::Dark) => {
-			id: "appearance:dark",
-			label: "Dark appearance",
-			localized: stencil_i18n::tr!("core.commands.appearance_dark"),
-			icon: Icon::Moon,
-		},
-	],
+	/// Flip the window between light and dark (System stays in Settings).
+	ToggleAppearance => [{
+		id: "toggle_appearance",
+		label: "Toggle appearance",
+		localized: stencil_i18n::tr!("core.commands.toggle_appearance"),
+		icon: Icon::Moon,
+		keywords: &["dark", "light", "mode", "theme", "appearance"],
+		localized_keywords: "core.command_keywords.toggle_appearance",
+	}],
 	/// Copy selections as soon as they are made, or not.
 	CopyOnSelect => [{
 		id: "copy_on_select",
@@ -3386,7 +3374,10 @@ impl Command {
 				super::hud::open(app, super::hud::Knob::PaneGap);
 				return;
 			},
-			Self::Appearance(appearance) => s.set_appearance(appearance),
+			Self::ToggleAppearance => {
+				let pref = if app.dark_slot() { ThemePref::Light } else { ThemePref::Dark };
+				app.session.set_appearance(pref);
+			},
 			Self::CopyOnSelect => s.toggle_copy_on_select(),
 			Self::NativeSurfaces => s.toggle_native_surfaces(),
 			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),

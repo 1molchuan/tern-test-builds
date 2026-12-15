@@ -7,11 +7,14 @@
 //! base theme ([`css`]). A built-in's name stays the built-in's, and Tern's
 //! folder beats omp's. Tern's folder also takes omp-format `*.json` themes:
 //! the ones `tern themes import` and Settings › Appearance › Import theme
-//! write from terminal color schemes (`import`). Like omp, each theme is
-//! one appearance, and a dark
-//! and a light theme are chosen separately: Tern's own choice when the user
-//! made one in Tern, else the one omp shows, else omp's defaults
-//! ([`DEFAULT_DARK`], [`DEFAULT_LIGHT`]).
+//! write from terminal color schemes (`import`).
+//!
+//! omp names each appearance's look of a theme apart (`dark-nord`,
+//! `light-nord`); Tern lists them as one theme, Nord, with a look per
+//! appearance ([`Theme`], [`id_of`]). Each appearance keeps its own theme,
+//! always one of its looks: Tern's own choice when the user made one in
+//! Tern, else the one omp shows, else omp's defaults ([`DEFAULT_DARK`],
+//! [`DEFAULT_LIGHT`]; [`Themes::chosen`]).
 //!
 //! omp's directory is the folder Settings › Advanced › omp folder names,
 //! else the one omp itself would use ([`Source::find`]: its profile and
@@ -179,12 +182,22 @@ pub struct Chrome {
 	pub live:           Rgb8,
 }
 
-/// A theme of the catalog.
+/// One look of a theme in the catalog: the theme for one appearance.
+///
+/// omp names each look apart (`dark-nord`, `light-nord`); Tern shows them
+/// as one theme (Nord) with a look per appearance, the looks sharing an
+/// [`id`](Self::id) ([`id_of`]) and a [`title`](Self::title).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
-	/// omp's name for it (`titanium`, `dark-nord`, a custom file's stem).
+	/// The theme it is a look of (`nord`, `classic`, a custom file's stem):
+	/// what Tern's settings keep for each appearance.
+	pub id:      String,
+	/// The theme's name as Tern shows it (Nord, Tokyo Night, GitHub).
+	pub title:   String,
+	/// omp's name for this look (`titanium`, `dark-nord`, a custom file's
+	/// stem): what omp's `config.yml` and a CSS theme's `@import` name.
 	pub name:    String,
-	/// A dark theme (its background is, or a CSS theme's `color-scheme`).
+	/// A dark look (its background is, or a CSS theme's `color-scheme`).
 	pub dark:    bool,
 	/// Its colors.
 	pub variant: Variant,
@@ -194,6 +207,65 @@ pub struct Theme {
 	/// it builds on, then its own, every declaration `!important`
 	/// ([`css`]); `None` for omp's themes.
 	pub sheet:   Option<Arc<str>>,
+}
+
+impl Theme {
+	/// omp's look `name` as a look of its theme ([`id_of`], [`title_of`]).
+	fn new(
+		name: String,
+		dark: bool,
+		variant: Variant,
+		path: Option<PathBuf>,
+		sheet: Option<Arc<str>>,
+	) -> Self {
+		let id = id_of(&name).to_owned();
+		let title = title_of(&id);
+		Self { id, title, name, dark, variant, path, sheet }
+	}
+}
+
+/// The id of the theme omp's look `name` belongs to: the name without the
+/// `dark-` or `light-` omp tells a theme's looks apart with (`dark-nord`
+/// and `light-nord` are both `nord`), and for the built-in pairs named
+/// otherwise their theme's (omp's plain `dark` and `light` are `classic`,
+/// `light-aurora-day` is `aurora`). An id is its own id, so a setting
+/// that holds either reads the same ([`crate::settings::Settings`]
+/// migrates the names earlier versions kept).
+pub fn id_of(name: &str) -> &str {
+	if name.eq_ignore_ascii_case("dark") || name.eq_ignore_ascii_case("light") {
+		return "classic";
+	}
+	if name.eq_ignore_ascii_case("light-aurora-day") {
+		return "aurora";
+	}
+	["dark-", "light-"]
+		.into_iter()
+		.find_map(|prefix| {
+			let (head, rest) = name.split_at_checked(prefix.len())?;
+			(head.eq_ignore_ascii_case(prefix) && !rest.is_empty()).then_some(rest)
+		})
+		.unwrap_or(name)
+}
+
+/// The name Tern shows for theme `id`: its words capitalized (`tokyo-night`
+/// reads Tokyo Night), the names whose owners spell them otherwise as they
+/// do.
+fn title_of(id: &str) -> String {
+	match id {
+		"github" => return String::from("GitHub"),
+		"rose-pine" => return String::from("Rosé Pine"),
+		_ => {},
+	}
+	let mut title = String::with_capacity(id.len());
+	for word in id.split(['-', '_', ' ']).filter(|w| !w.is_empty()) {
+		if !title.is_empty() {
+			title.push(' ');
+		}
+		let mut chars = word.chars();
+		title.extend(chars.next().map(|c| c.to_uppercase()).into_iter().flatten());
+		title.push_str(chars.as_str());
+	}
+	title
 }
 
 /// Tern's own theme folder: `themes/` beside `settings.json`, on iOS and
@@ -596,9 +668,39 @@ impl Themes {
 		self.list.iter()
 	}
 
-	/// The index of the theme called `name` (case-insensitively).
-	pub fn position(&self, name: &str) -> Option<usize> {
-		named(&self.list, name.trim())
+	/// The looks of appearance `dark`, with their indices, in catalog order.
+	pub fn looks(&self, dark: bool) -> impl Iterator<Item = (usize, &Theme)> {
+		self.list
+			.iter()
+			.enumerate()
+			.filter(move |(_, t)| t.dark == dark)
+	}
+
+	/// Every theme's id, once each, in catalog order: what the dark and light
+	/// theme settings take.
+	pub fn ids(&self) -> Vec<&str> {
+		let mut ids: Vec<&str> = self.list.iter().map(|t| t.id.as_str()).collect();
+		ids.dedup();
+		ids
+	}
+
+	/// The index of the look for appearance `dark` of the theme `name` names
+	/// (case-insensitively): its id, its title, or omp's name of one of its
+	/// looks (`dark-nord` finds Nord's light look for the light appearance);
+	/// `None` when no theme is called that or it has no look for `dark`.
+	pub fn find(&self, name: &str, dark: bool) -> Option<usize> {
+		found(&self.list, name.trim(), dark)
+	}
+
+	/// The index of the look `name` names, preferring appearance `dark`:
+	/// the look omp calls `name` (`light-arctic` is that one, whatever
+	/// `dark` is), else the theme's look for `dark`, else its other one
+	/// ([`Self::find`]). For names typed to automation.
+	pub fn look(&self, name: &str, dark: bool) -> Option<usize> {
+		let name = name.trim();
+		named(&self.list, name)
+			.or_else(|| found(&self.list, name, dark))
+			.or_else(|| found(&self.list, name, !dark))
 	}
 
 	/// What omp's configuration chooses.
@@ -606,16 +708,17 @@ impl Themes {
 		&self.omp
 	}
 
-	/// The index of the theme for appearance `dark`: `pinned` (Tern's own
-	/// choice), else omp's, else omp's default, else the first theme of that
-	/// appearance; names that no longer exist fall through.
+	/// The index of the look for appearance `dark`: of `pinned` (Tern's own
+	/// choice, a theme id), else of omp's choice, else of omp's default,
+	/// else the first look of that appearance; a theme that no longer exists
+	/// or has no look for `dark` falls through ([`Self::find`]).
 	pub fn chosen(&self, dark: bool, pinned: Option<&str>) -> usize {
 		let default = if dark { DEFAULT_DARK } else { DEFAULT_LIGHT };
 		[pinned, self.omp.get(dark), Some(default)]
 			.into_iter()
 			.flatten()
-			.find_map(|name| self.position(name))
-			.or_else(|| self.list.iter().position(|t| t.dark == dark))
+			.find_map(|name| self.find(name, dark))
+			.or_else(|| self.looks(dark).next().map(|(i, _)| i))
 			.unwrap_or(0)
 	}
 }
@@ -645,7 +748,9 @@ impl<'a> IntoIterator for &'a Themes {
 /// settings file: `None` when that is present but unparsable, default when
 /// absent. A user theme that shares a built-in's name is skipped, as omp
 /// does, and so is one of omp's that shares a name with one of Tern's;
-/// unreadable ones are left out.
+/// unreadable ones are left out. A user theme whose theme a built-in also
+/// has a look of for its appearance (a light `paper.css` and the built-in
+/// `light-paper`) takes that look's place ([`shadow`]).
 fn read(dirs: &Dirs) -> (Vec<Theme>, Option<Choice>) {
 	let _span = tracing::debug_span!("themes_load", dirs = ?dirs).entered();
 	let mut list = BUILTIN.clone();
@@ -680,10 +785,11 @@ fn read(dirs: &Dirs) -> (Vec<Theme>, Option<Choice>) {
 			continue;
 		};
 		let (dark, variant) = derive(&json);
-		list.push(Theme { name, dark, variant, path: Some(path), sheet: None });
+		list.push(Theme::new(name, dark, variant, Some(path), None));
 	}
 	layer(&mut list, sheets);
-	list.sort_by(|a, b| a.name.cmp(&b.name));
+	shadow(&mut list);
+	sort(&mut list);
 	let config = dirs
 		.omp
 		.iter()
@@ -742,9 +848,7 @@ fn layer(list: &mut Vec<Theme>, mut pending: Vec<(String, PathBuf, css::Sheet)>)
 			Some(below) => format!("{below}\n{}", sheet.body),
 			None => sheet.body.clone(),
 		};
-		let theme =
-			Theme { name: name.clone(), dark, variant, path: Some(path), sheet: Some(overlay.into()) };
-		list.push(theme);
+		list.push(Theme::new(name.clone(), dark, variant, Some(path), Some(overlay.into())));
 		layered.insert(name, sheet);
 	}
 	for (_, path, sheet) in pending {
@@ -756,9 +860,45 @@ fn layer(list: &mut Vec<Theme>, mut pending: Vec<(String, PathBuf, css::Sheet)>)
 	}
 }
 
-/// The index of the theme of `list` called `name` (case-insensitively).
+/// The index of the look of `list` omp calls `name` (case-insensitively).
 fn named(list: &[Theme], name: &str) -> Option<usize> {
 	list.iter().position(|t| t.name.eq_ignore_ascii_case(name))
+}
+
+/// The index of the look of `list` for appearance `dark` of the theme
+/// `name` names ([`Themes::find`]).
+fn found(list: &[Theme], name: &str, dark: bool) -> Option<usize> {
+	let id = list
+		.iter()
+		.find(|t| t.name.eq_ignore_ascii_case(name) || t.title.eq_ignore_ascii_case(name))
+		.map_or_else(|| id_of(name), |t| t.id.as_str());
+	list
+		.iter()
+		.position(|t| t.dark == dark && t.id.eq_ignore_ascii_case(id))
+}
+
+/// Leaves one look per theme and appearance: a user's over a built-in's,
+/// else the one read first (Tern's folder before omp's). Before [`sort`].
+fn shadow(list: &mut Vec<Theme>) {
+	list.sort_by_key(|t| t.path.is_none());
+	let mut seen = stencil_hash::HashSet::default();
+	for left in list.extract_if(.., |t| !seen.insert((t.id.to_ascii_lowercase(), t.dark))) {
+		tracing::info!(name = %left.name, theme = %left.title, "look shadowed by a user theme");
+	}
+}
+
+/// Orders the catalog by title (case-insensitively), a theme's dark look
+/// before its light one, so a theme's looks sit together.
+fn sort(list: &mut [Theme]) {
+	fn fold(t: &Theme) -> impl Iterator<Item = char> + '_ {
+		t.title.chars().flat_map(char::to_lowercase)
+	}
+	list.sort_by(|a, b| {
+		fold(a)
+			.cmp(fold(b))
+			.then_with(|| a.id.cmp(&b.id))
+			.then(b.dark.cmp(&a.dark))
+	});
 }
 
 /// One catalog's event-driven worker, stopped and joined when the catalog goes.
@@ -1089,8 +1229,9 @@ fn stamp(dirs: &Dirs) -> Stamp {
 /// `tern themes`: every built-in theme's resolved colors as one JSON array
 /// on standard output.
 ///
-/// Each has `name`, `dark`, and `tokens` (the custom properties the view
-/// sets, `--omp-*` included), for the theme gallery's contrast audit.
+/// Each look has `name` (omp's), `id` and `title` (its theme's), `dark`,
+/// and `tokens` (the custom properties the view sets, `--omp-*`
+/// included), for the theme gallery's contrast audit.
 /// `tern themes import …` imports a terminal color scheme
 /// (`import::main`, desktop only).
 pub fn main() -> std::process::ExitCode {
@@ -1112,14 +1253,20 @@ pub fn main() -> std::process::ExitCode {
 						.filter_map(|(name, color)| Some((name, Value::String(color?)))),
 				)
 				.collect();
-			serde_json::json!({ "name": t.name, "dark": t.dark, "tokens": tokens })
+			serde_json::json!({
+				"name": t.name,
+				"id": t.id,
+				"title": t.title,
+				"dark": t.dark,
+				"tokens": tokens,
+			})
 		})
 		.collect();
 	stencil_trace::outln!("{}", Value::Array(themes));
 	std::process::ExitCode::SUCCESS
 }
 
-/// The parsed built-in themes, by name.
+/// The parsed built-in themes, in catalog order ([`sort`]).
 static BUILTIN: LazyLock<Vec<Theme>> = LazyLock::new(|| {
 	/// `themes/omp.json`.
 	#[derive(Deserialize)]
@@ -1138,14 +1285,16 @@ static BUILTIN: LazyLock<Vec<Theme>> = LazyLock::new(|| {
 		serde_json::from_str(BUNDLE)
 			.unwrap_or_else(|e| unreachable!("themes/omp.json is generated and parses: {e}"))
 	});
-	bundle
+	let mut list: Vec<Theme> = bundle
 		.themes
 		.into_iter()
 		.map(|(name, json)| {
 			let (dark, variant) = derive(&json);
-			Theme { name, dark, variant, path: None, sheet: None }
+			Theme::new(name, dark, variant, None, None)
 		})
-		.collect()
+		.collect();
+	sort(&mut list);
+	list
 });
 
 /// omp's `theme` setting in `config.yml`: `theme: {dark: …, light: …}`,
@@ -1851,6 +2000,12 @@ mod tests {
 		}
 	}
 
+	/// The index of the look omp calls `name`, else of a look of the theme
+	/// `name` names, the dark one first.
+	fn look(themes: &Themes, name: &str) -> Option<usize> {
+		themes.look(name, true)
+	}
+
 	/// The name of the theme chosen for appearance `dark` (nothing pinned).
 	fn chosen(themes: &Themes, dark: bool) -> String {
 		themes
@@ -1948,7 +2103,7 @@ mod tests {
 		let theme = r##"{"colors":{"accent":"#ff8800"},"export":{"pageBg":"#101010"}}"##;
 		std::fs::write(dir.path().join("themes/mine.json"), theme).expect("write");
 		settle(&mut themes, "the new theme");
-		assert!(themes.position("mine").is_some());
+		assert!(look(&themes, "mine").is_some());
 	}
 
 	#[test]
@@ -1960,29 +2115,29 @@ mod tests {
 		// The folder may not exist until the user makes it.
 		std::fs::create_dir(&folder).expect("themes dir");
 		let theme = ":root { color-scheme: light; --tv-bg: #fdf6e3; }";
-		std::fs::write(folder.join("paper.css"), theme).expect("write");
+		std::fs::write(folder.join("parchment.css"), theme).expect("write");
 		settle(&mut themes, "the new theme");
-		let paper = themes
-			.get(themes.position("paper").expect("paper"))
+		let parchment = themes
+			.get(look(&themes, "parchment").expect("parchment"))
 			.expect("theme");
-		assert!(!paper.dark);
-		assert_eq!(paper.variant.background, Rgb8::from_u32(0xfd_f6_e3));
+		assert!(!parchment.dark);
+		assert_eq!(parchment.variant.background, Rgb8::from_u32(0xfd_f6_e3));
 		// New entries must get their own watches, including after a rename.
-		std::fs::rename(folder.join("paper.css"), folder.join("renamed.css")).expect("rename");
+		std::fs::rename(folder.join("parchment.css"), folder.join("renamed.css")).expect("rename");
 		settle(&mut themes, "the rename");
-		assert_eq!(themes.position("paper"), None);
-		assert!(themes.position("renamed").is_some());
+		assert_eq!(look(&themes, "parchment"), None);
+		assert!(look(&themes, "renamed").is_some());
 		std::fs::write(folder.join("renamed.css"), ":root { color-scheme: dark; --tv-bg: #101010; }")
 			.expect("write");
 		settle(&mut themes, "the renamed theme's edit");
 		let renamed = themes
-			.get(themes.position("renamed").expect("renamed"))
+			.get(look(&themes, "renamed").expect("renamed"))
 			.expect("theme");
 		assert!(renamed.dark);
 		assert_eq!(renamed.variant.background, Rgb8::from_u32(0x10_10_10));
 		std::fs::remove_file(folder.join("renamed.css")).expect("remove");
 		settle(&mut themes, "the removal");
-		assert_eq!(themes.position("renamed"), None);
+		assert_eq!(look(&themes, "renamed"), None);
 	}
 
 	#[test]
@@ -1999,7 +2154,7 @@ mod tests {
 		write("loop-b.css", "@import \"loop-a\";");
 		write("old.json", r##"{"export":{"pageBg":"#fafafa"}}"##);
 		let themes = Themes::load_from(Dirs { tern: Some(dir.path().to_path_buf()), omp: None });
-		let theme = |name: &str| themes.get(themes.position(name).expect(name)).expect(name);
+		let theme = |name: &str| themes.get(look(&themes, name).expect(name)).expect(name);
 		let gruvbox = theme("dark-gruvbox");
 		let coal = theme("coal");
 		// Built on ember, built on gruvbox: gruvbox's colors, ember's
@@ -2012,12 +2167,15 @@ mod tests {
 		assert!(a < b, "the base's sheet first");
 		// No @import: omp's default for the appearance it names.
 		assert_eq!(theme("plain").variant, theme(DEFAULT_DARK).variant);
+		// A user's light paper takes the built-in light Paper's place.
 		let paper = theme("paper");
 		assert!(!paper.dark);
+		assert_eq!(paper.path, Some(dir.path().join("paper.css")));
 		assert_eq!(paper.variant, theme(DEFAULT_LIGHT).variant);
+		assert_eq!(themes.looks(false).filter(|(_, t)| t.id == "paper").count(), 1);
 		// A missing base and a loop are left out.
 		for name in ["lost", "loop-a", "loop-b"] {
-			assert_eq!(themes.position(name), None, "{name}");
+			assert_eq!(look(&themes, name), None, "{name}");
 		}
 		// JSON in Tern's folder is an omp theme (what an import writes).
 		let old = theme("old");
@@ -2025,6 +2183,36 @@ mod tests {
 		assert_eq!(old.sheet, None);
 		assert_eq!(old.variant.background, Rgb8::from_u32(0xfa_fa_fa));
 		assert_eq!(gruvbox.sheet, None);
+	}
+
+	#[test]
+	fn omps_looks_of_a_theme_are_one_theme_with_its_own_name() {
+		let themes = Themes::builtin();
+		let look = |name: &str, dark: bool| {
+			themes
+				.get(themes.find(name, dark).expect(name))
+				.map(|t| (t.name.as_str(), t.title.as_str()))
+		};
+		assert_eq!(look("nord", true), Some(("dark-nord", "Nord")));
+		assert_eq!(look("classic", true), Some(("dark", "Classic")));
+		assert_eq!(look("classic", false), Some(("light", "Classic")));
+		assert_eq!(look("Aurora", false), Some(("light-aurora-day", "Aurora")));
+		assert_eq!(look("rosé pine", true), Some(("dark-rose-pine", "Rosé Pine")));
+		assert_eq!(look("dark-github", false), Some(("light-github", "GitHub")));
+		assert_eq!(themes.find("nord", false), None, "Nord has no light look");
+		// One look per theme and appearance, a theme's looks side by side,
+		// and no name says its appearance.
+		let ids = themes.ids();
+		assert_eq!(ids.len(), themes.iter().map(|t| t.id.as_str()).collect::<std::collections::BTreeSet<_>>().len());
+		for t in &themes {
+			assert_eq!(themes.looks(t.dark).filter(|(_, o)| o.id == t.id).count(), 1, "{}", t.name);
+			let first = t.title.split(' ').next();
+			assert!(!matches!(first, Some("Dark" | "Light")), "{}: {}", t.name, t.title);
+		}
+		// Ids are their own ids; only a whole `dark-`/`light-` word goes.
+		for (name, id) in [("nord", "nord"), ("Dark-Foo", "Foo"), ("dark-", "dark-"), ("darkroom", "darkroom")] {
+			assert_eq!(id_of(name), id);
+		}
 	}
 
 	#[test]
@@ -2133,7 +2321,7 @@ mod tests {
 	fn a_ported_scheme_keeps_its_own_colors() {
 		let themes = Themes::builtin();
 		let github = themes
-			.get(themes.position("dark-github").expect("github"))
+			.get(look(&themes, "dark-github").expect("github"))
 			.expect("theme");
 		let v = github.variant;
 		// GitHub's canvas, not omp's darker export page, which is its chrome.
@@ -2143,7 +2331,7 @@ mod tests {
 		assert_eq!(v.ansi[6], Rgb8::from_u32(0x39_c5_cf));
 		// Solarized's text is its terminal section's own.
 		let solarized = themes
-			.get(themes.position("dark-solarized").expect("solarized"))
+			.get(look(&themes, "dark-solarized").expect("solarized"))
 			.expect("theme");
 		let bundle: Value = serde_json::from_str(BUNDLE).expect("bundle");
 		let file: Json =
@@ -2163,7 +2351,13 @@ mod tests {
 		assert_eq!(name(themes.chosen(true, None)).as_deref(), Some("dark-nord"));
 		assert_eq!(name(themes.chosen(false, None)).as_deref(), Some("light-arctic"));
 		assert_eq!(name(themes.chosen(true, Some("Amethyst"))).as_deref(), Some("amethyst"));
-		// A name that no longer exists falls through to omp's choice.
+		// A pin names a theme: each appearance wears that theme's own look.
+		assert_eq!(name(themes.chosen(true, Some("github"))).as_deref(), Some("dark-github"));
+		assert_eq!(name(themes.chosen(false, Some("dark-github"))).as_deref(), Some("light-github"));
+		assert_eq!(name(themes.chosen(false, Some("Tokyo Night"))).as_deref(), Some("light-tokyo-night"));
+		// A theme without a look for the appearance falls through, as does
+		// one that no longer exists.
+		assert_eq!(name(themes.chosen(false, Some("titanium"))).as_deref(), Some("light-arctic"));
 		assert_eq!(name(themes.chosen(true, Some("gone"))).as_deref(), Some("dark-nord"));
 		// The old flat setting fills its own appearance's slot.
 		let flat = choice("theme: light-arctic\n", &themes.list);
@@ -2187,7 +2381,7 @@ mod tests {
 		std::fs::write(tern.join("night.css"), "@import \"mine\";").expect("write");
 		let themes = Themes::load_from(Dirs { tern: Some(tern.clone()), ..omp(dir.path()) });
 		let path = |name: &str| {
-			let theme = themes.get(themes.position(name).expect(name)).expect(name);
+			let theme = themes.get(look(&themes, name).expect(name)).expect(name);
 			theme.path.clone()
 		};
 		assert_eq!(path("titanium"), None);

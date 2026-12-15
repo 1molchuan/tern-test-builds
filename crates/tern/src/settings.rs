@@ -412,11 +412,11 @@ pub struct Settings {
 	/// Appearance: follow the system, or always light or dark; it picks
 	/// [`Settings::theme_dark`] or [`Settings::theme_light`].
 	pub theme:                   ThemePref,
-	/// The omp theme ([`crate::themes`]) for the dark appearance; `None`
-	/// follows omp's own `theme.dark`.
+	/// The theme ([`crate::themes::Theme::id`]) whose dark look the dark
+	/// appearance wears; `None` follows omp's own `theme.dark`.
 	pub theme_dark:              Option<String>,
-	/// The omp theme for the light appearance; `None` follows omp's
-	/// `theme.light`.
+	/// The theme whose light look the light appearance wears; `None`
+	/// follows omp's `theme.light`.
 	pub theme_light:             Option<String>,
 	/// Finishing a selection copies it.
 	pub copy_on_select:          bool,
@@ -1719,8 +1719,18 @@ impl Settings {
 	/// Carries retired settings over to their successors in a file without
 	/// them: `"status_bar": true` loads the widgets the status line showed,
 	/// `"dim_unfocused": false` an [`Self::unfocused_dim`] of 0,
-	/// `"bell_ripple": true` [`Ripples::Full`].
+	/// `"bell_ripple": true` [`Ripples::Full`]; the omp look names
+	/// [`Self::theme_dark`] and [`Self::theme_light`] kept (`dark-nord`) as
+	/// the ids of their themes (`nord`, [`crate::themes::id_of`]).
 	fn migrate(&mut self, text: &[u8]) {
+		for slot in [&mut self.theme_dark, &mut self.theme_light] {
+			if let Some(name) = slot.as_mut() {
+				let id = crate::themes::id_of(name);
+				if id != name.as_str() {
+					*name = id.to_owned();
+				}
+			}
+		}
 		let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text) else {
 			return;
 		};

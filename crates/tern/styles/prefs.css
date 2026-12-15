@@ -1040,10 +1040,6 @@ html .tn-stage > .pf.sheet {
 		box-shadow:
 			0 0 0 1px rgb(from var(--accent) r g b/55%),
 			0 0 0 4px rgb(from var(--accent) r g b/12%);
-		transform: translateY(-1px);
-		&:active {
-			transform: translateY(-1px) scale(0.97);
-		}
 	}
 	/* the kept theme: the ring a selected card wears everywhere (peek, Mission Control) */
 	&.on {
@@ -1102,21 +1098,6 @@ html .tn-stage > .pf.sheet {
 	.tn-pg-t.on &,
 	.tn-pg-t.sel & {
 		color: var(--t1);
-	}
-}
-/* a theme made for the other appearance: after the rest, dimmed, still pickable */
-.tn-pg-t.other {
-	.tn-pg-sw,
-	.tn-pg-n {
-		opacity: 0.5;
-	}
-	&:hover .tn-pg-sw,
-	&:hover .tn-pg-n,
-	&.sel .tn-pg-sw,
-	&.sel .tn-pg-n,
-	&.on .tn-pg-sw,
-	&.on .tn-pg-n {
-		opacity: 0.8;
 	}
 }
 .tn-pg-n .ico {

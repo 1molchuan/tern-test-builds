@@ -240,9 +240,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `opacity` | Change opacity… | | | |
 | `blur` | Change blur… | | | |
 | `gaps` | Change gaps… | | | |
-| `appearance:system` | System appearance | | | |
-| `appearance:light` | Light appearance | | | |
-| `appearance:dark` | Dark appearance | | | |
+| `toggle_appearance` | Toggle appearance | | | |
 | `copy_on_select` | Copy on select | | | |
 | `native_surfaces` | Native program surfaces | | | |
 | `surface_headings:auto` | Markdown headings: Automatic | | | |

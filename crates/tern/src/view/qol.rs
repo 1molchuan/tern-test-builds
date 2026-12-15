@@ -9,19 +9,22 @@ use super::{Tern, keys, theme_picker};
 /// A `QoL` world command.
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Qol {
-	/// Keeps the named omp theme for its own appearance, or the one given.
+	/// Keeps the named theme's look for the appearance given; without one,
+	/// the look `name` names ([`crate::themes::Themes::look`]: omp's look of
+	/// that name, else the theme's look for the window's appearance, else
+	/// its other one) for its own appearance.
 	///
-	/// A dark theme is kept for dark, a light one for light; the other
-	/// appearance keeps its choice. One word is always a name (omp has a
-	/// theme called `dark`).
+	/// The name is a theme's id or title, or omp's name of one of its looks
+	/// (`dark-nord`); the other appearance keeps its choice.
 	#[op("theme [{appearance}] {name}")]
 	Theme {
-		/// The appearance to keep it for; `None`: the theme's own.
+		/// The appearance to keep it for; `None`: as above.
 		appearance: Option<Appearance>,
 		/// The theme's name.
 		name:       String,
 	},
-	/// Opens the theme picker, arrowed to the named theme when given.
+	/// Opens the theme picker, arrowed to the named theme when given (its
+	/// look for the picker's appearance, else its other one).
 	///
 	/// The arrowed theme previews live on the window.
 	#[op("themes [{name}]")]
@@ -58,12 +61,16 @@ impl Qol {
 	pub fn run(&self, app: &mut Tern) -> Result<(), CommandError> {
 		match self {
 			Self::Theme { appearance, name } => {
+				let wanted = app.dark_slot();
 				let s = &mut app.session;
-				let Some(theme) = s.themes.position(name) else {
+				let look = match appearance {
+					Some(a) => s.themes.find(name, *a == Appearance::Dark),
+					None => s.themes.look(name, wanted),
+				};
+				let Some(look) = look else {
 					return Err(CommandError::Failed(format!("no theme called {name:?}")));
 				};
-				let own = s.themes.get(theme).is_some_and(|t| t.dark);
-				s.set_theme(appearance.map_or(own, |a| a == Appearance::Dark), theme);
+				s.set_theme(look);
 				app.render();
 			},
 			Self::Themes(name) => {

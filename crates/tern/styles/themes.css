@@ -331,16 +331,35 @@
 		}
 	}
 }
+/* the Dark | Light switch: an outlined segmented pair of glyphs */
 .tn-thm-mode {
 	flex: none;
-	height: 20px;
-	padding: 0 7px;
-	border-radius: 999px;
 	display: inline-flex;
-	align-items: center;
-	font: 500 11px/1 var(--sans);
+	height: 24px;
+	border: 1px solid var(--l2);
+	border-radius: 6px;
+	overflow: hidden;
+}
+.tn-thm-opt {
+	display: grid;
+	place-items: center;
+	width: 28px;
 	color: var(--t3);
-	background: var(--l1);
+	background: none;
+	& + & {
+		border-left: 1px solid var(--l2);
+	}
+	&:hover {
+		color: var(--t2);
+	}
+	&.on {
+		color: var(--t1);
+		background: var(--l1);
+	}
+	.ico {
+		width: 13px;
+		height: 13px;
+	}
 }
 /* stops where the zoomed card would leave the window (as the palette's list: overlays.css), chrome 92px */
 .tn-thm-list {
@@ -359,14 +378,6 @@
 	.ck-label mark {
 		font-weight: inherit;
 		color: var(--accent-ink);
-	}
-	/* Other-appearance themes remain readable and selectable. Their
-	   ordering, swatch and tooltip distinguish them, not disabled ink. */
-	&.other .ck-label {
-		color: var(--t2);
-	}
-	&.other[aria-selected='true'] .ck-label {
-		color: var(--t1);
 	}
 }
 .tn-thm-cur {

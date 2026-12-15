@@ -3931,8 +3931,8 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// The catalog index of the theme for appearance `dark`: Tern's own
-	/// choice, else omp's ([`crate::themes::Themes::chosen`]).
+	/// The catalog index of the look appearance `dark` wears: of Tern's own
+	/// choice, else of omp's ([`crate::themes::Themes::chosen`]).
 	pub fn theme(&self, dark: bool) -> usize {
 		let pinned = if dark {
 			&self.settings.theme_dark
@@ -3942,10 +3942,10 @@ impl Session {
 		self.themes.chosen(dark, pinned.as_deref())
 	}
 
-	/// Pins theme `index` for appearance `dark` (Tern stops following omp's
-	/// choice for it) and saves it.
-	pub fn set_theme(&mut self, dark: bool, index: usize) {
-		let Some(name) = self.themes.get(index).map(|t| t.name.clone()) else {
+	/// Keeps look `index`'s theme for the look's own appearance (Tern stops
+	/// following omp's choice for it) and saves it.
+	pub fn set_theme(&mut self, index: usize) {
+		let Some((id, dark)) = self.themes.get(index).map(|t| (t.id.clone(), t.dark)) else {
 			return;
 		};
 		let slot = if dark {
@@ -3953,7 +3953,7 @@ impl Session {
 		} else {
 			&mut self.settings.theme_light
 		};
-		*slot = Some(name);
+		*slot = Some(id);
 		self.save_settings();
 	}
 

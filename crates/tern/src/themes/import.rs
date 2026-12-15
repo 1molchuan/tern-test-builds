@@ -167,10 +167,14 @@ pub fn import(source: &str, name: Option<&str>) -> Result<Imported, Error> {
 	Ok(Imported { name, path })
 }
 
-/// Whether `name` is a built-in theme's (which a user theme of that name
-/// cannot replace).
+/// Whether `name` is a built-in look's, or names a built-in theme (an
+/// import named `nord` would take the place of Nord's look,
+/// [`super::Theme::id`]).
 fn builtin(name: &str) -> bool {
-	super::BUILTIN.iter().any(|t| t.name.eq_ignore_ascii_case(name))
+	let id = super::id_of(name);
+	super::BUILTIN
+		.iter()
+		.any(|t| t.name.eq_ignore_ascii_case(name) || t.id.eq_ignore_ascii_case(id))
 }
 
 /// The scheme's text and the name its source gives it: a fetched URL's

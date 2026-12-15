@@ -3,12 +3,15 @@
 //! interface style, panes (headers and the widget bar: what a pane says
 //! about itself, the same in every layout) and the chat style.
 //!
-//! The gallery shows every omp theme (the current appearance's first) as a
-//! tile: its background, text and swatch colors. Hovering or arrowing onto
+//! Each appearance keeps a theme of its own. The gallery shows one
+//! appearance's looks as tiles (their background, text and swatch colors):
+//! the wanted appearance's, or the other's once the Themes row's ☾ / ☀
+//! switch over it chose that ([`slot_switch`]; its hint names the look kept
+//! for each). Hovering or arrowing onto
 //! a tile previews it on the whole window (as the theme picker does,
 //! [`super::super::theme_picker::shown`]), the settings window's dim
 //! lifting meanwhile; leaving the gallery restores the current theme; a
-//! click or ⏎ keeps it as the current appearance's theme. A mouse press
+//! click or ⏎ keeps it as its appearance's theme. A mouse press
 //! held on a tile peeks instead ([`hold_down`]): the settings window goes
 //! see-through until let go, the panes behind it whole in that theme, and
 //! the release keeps nothing.
@@ -21,7 +24,8 @@
 //! On the phone ([`super::super::phone`]) the page leads with a specimen
 //! pinned on top as the page scrolls: a slice of the app (a prompt with
 //! `git log`, an omp reply, the composer) in the kept theme's colors. Under
-//! it the System / Light / Dark segment, with icons, and the themes of the
+//! it the System / Light / Dark segment, with icons, then the Themes switch
+//! (Dark and Light, each with its count of looks) and the looks of the
 //! appearance it shows as full-width rows: Following omp, then the themes
 //! kept lately this session (Recent, [`Look`]), then the rest. A tap keeps
 //! a theme at once; a long press peeks at it: the sheet fades away to show
@@ -39,7 +43,7 @@ use stencil_kit::{
 	FontKind, FontPicker, Menu, MenuItem,
 	caret::{CaretShape, Pulse, Trail},
 	cell::CellAdjust,
-	focus,
+	focus::{self, Axis},
 	prefs::{
 		self, Get, Set, Steps, actions, row, section, segmented, stack, stepper, stepper_input,
 		switch, text,
@@ -1222,19 +1226,11 @@ fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 	)
 }
 
-/// The tile grid: every theme, the current appearance's first; the other
-/// appearance's dimmed (`.other`), their tooltip and description saying so.
+/// The Themes row ([`slot_switch`]) over the tile grid: the looks of the
+/// appearance it shows, each its background, text and hues, the kept one
+/// checked.
 fn gallery(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
-	let dark = model.dark_slot;
-	let saved = model.saved_theme(dark);
-	let previewing = model.preview;
-	let mut order: Vec<(usize, String, crate::themes::Variant, bool)> = model
-		.themes
-		.iter()
-		.enumerate()
-		.map(|(i, t)| (i, t.name.clone(), t.variant, t.dark != dark))
-		.collect();
-	order.sort_by_key(|&(i, _, _, other)| (other, i));
+	slot_switch(doc, prefs, model, sec);
 	let grid = doc.create(Tag::Div);
 	doc.append(sec, grid);
 	ui!(patch doc, grid =>
@@ -1263,21 +1259,53 @@ fn gallery(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: N
 			}}
 			on:keydown={move |doc: &mut Document, ev: &mut Event| gallery_key(doc, prefs, ev)}/>
 	);
-	for (i, name, variant, other) in order {
-		let on = i == saved;
-		let title = match (other, dark) {
-			(false, _) => name.clone(),
-			(true, true) => format!("{name} · Light theme"),
-			(true, false) => format!("{name} · Dark theme"),
-		};
+	let (looks, kept) = slot_looks(model);
+	fill_gallery(doc, prefs, grid, looks, kept, model.preview);
+	let hint = doc.create(Tag::P);
+	doc.append(sec, hint);
+	ui!(patch doc, hint =>
+		<p class="tn-pf-hint">{stencil_i18n::tr!("prefs.appearance.hover_a_theme_to_try_it_on")}</p>
+	);
+}
+
+/// A look a gallery tile shows: its catalog index, title and colors.
+type Tile = (usize, String, crate::themes::Variant);
+
+/// The looks of the appearance the gallery shows
+/// ([`TernPrefsModel::slot`]) in catalog order, and the index of the one
+/// kept for it.
+fn slot_looks(model: &TernPrefsModel) -> (Vec<Tile>, usize) {
+	let slot = model.slot();
+	let looks = model
+		.themes
+		.iter()
+		.enumerate()
+		.filter(|(_, t)| t.dark == slot)
+		.map(|(i, t)| (i, t.title.clone(), t.variant))
+		.collect();
+	(looks, model.saved_theme(slot))
+}
+
+/// Fills the gallery's `grid` with a tile per look, `kept`'s checked and
+/// `previewing`'s marked; its one Tab stop is the kept look's tile.
+fn fill_gallery(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	grid: NodeId,
+	looks: Vec<Tile>,
+	kept: usize,
+	previewing: Option<usize>,
+) {
+	for (i, title, variant) in looks {
+		let on = i == kept;
 		let mut sw = NodeId::default();
 		let mut fg = NodeId::default();
 		let mut dots = NodeId::default();
 		let tile = doc.create(Tag::Button);
 		doc.append(grid, tile);
 		ui!(patch doc, tile =>
-			<button class="tn-pg-t" class:on={on} class:sel={previewing == Some(i)} class:other={other} role="radio"
-				aria-checked={on.to_string()} aria-label={name.clone()} title={title} data-i={i.to_string()}
+			<button class="tn-pg-t" class:on={on} class:sel={previewing == Some(i)} role="radio"
+				aria-checked={on.to_string()} aria-label={title.clone()} title={title.clone()} data-i={i.to_string()}
 				on:pointerenter={move |doc: &mut Document, _| preview_pointer(doc, prefs, Some(i))}
 				on:focus={move |doc: &mut Document, _| preview_doc(doc, prefs, Some(i))}
 				on:click={move |doc: &mut Document, _| {
@@ -1291,7 +1319,7 @@ fn gallery(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: N
 					<span ref={&mut fg} class="tn-pg-fg">{stencil_i18n::tr!("prefs.appearance.aa")}</span>
 					<span ref={&mut dots} class="tn-pg-dots"/>
 				</span>
-				<span class="tn-pg-n"><span class="nm">{name}</span><i:check/></span>
+				<span class="tn-pg-n"><span class="nm">{title}</span><i:check/></span>
 			</button>
 		);
 		doc.set_style(
@@ -1305,13 +1333,126 @@ fn gallery(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: N
 			doc.set_style(dot, InlineStyle::new().with(P::BackgroundColor, Rgba::from(color)));
 		}
 	}
-	// One Tab stop: the kept theme's tile.
+	// One Tab stop: the kept look's tile.
 	focus::rove(doc, grid);
-	let hint = doc.create(Tag::P);
-	doc.append(sec, hint);
-	ui!(patch doc, hint =>
-		<p class="tn-pf-hint">{stencil_i18n::tr!("prefs.appearance.hover_a_theme_to_try_it_on")}</p>
+}
+
+/// The Themes row over the gallery and the phone's list: its hint names
+/// the look kept for each appearance ([`kept_themes`]), its segment which
+/// appearance's looks show under it to try on and keep ([`show_slot`]):
+/// ☾ and ☀ alone, on the phone each with its word and count of looks.
+fn slot_switch(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
+	let label = tr!("prefs.appearance.themes");
+	let ctl = row(doc, prefs, sec, &label, &kept_themes(model));
+	if let Some(row) = doc.parent(ctl) {
+		doc.add_class(row, "tn-pg-slot");
+	}
+	let phone = model.phone;
+	if phone {
+		stack(doc, ctl);
+	}
+	let slot = model.slot();
+	let seg = doc.create(Tag::Div);
+	doc.append(ctl, seg);
+	ui!(patch doc, seg =>
+		<div class="pf-seg" class:ph-ap-seg={phone} role="radiogroup" aria-label={label.clone()}/>
 	);
+	for dark in [true, false] {
+		let on = dark == slot;
+		let btn = doc.create(Tag::Button);
+		doc.append(seg, btn);
+		ui!(patch doc, btn =>
+			<button class:on={on} class:ico-seg={!phone} role="radio" aria-checked={on.to_string()}
+				on:click={move |doc: &mut Document, ev: &mut Event| show_slot(doc, prefs, dark, ev.current)}>
+				if dark { <i:moon/> } else { <i:sun/> }
+			</button>
+		);
+		if phone {
+			// The word and the count read as the option's name.
+			let pref = if dark { ThemePref::Dark } else { ThemePref::Light };
+			let word = pref.localized_label();
+			let looks = model.themes.iter().filter(|t| t.dark == dark).count();
+			let w = doc.create(Tag::Span);
+			doc.append_text(w, &word);
+			doc.append(btn, w);
+			let k = doc.create(Tag::Span);
+			doc.add_class(k, "k");
+			doc.append_text(k, &looks.to_string());
+			doc.append(btn, k);
+		} else {
+			let name = if dark {
+				tr!("prefs.appearance.dark_theme")
+			} else {
+				tr!("prefs.appearance.light_theme")
+			};
+			doc.set_attr(btn, "aria-label", name.to_string());
+			doc.set_attr(btn, "title", name.into_owned());
+		}
+	}
+	stencil_kit::slide_thumb(doc, seg);
+	focus::roving(doc, seg, Axis::Row);
+}
+
+/// The Themes row's hint: the title of the look kept for each appearance.
+fn kept_themes(model: &TernPrefsModel) -> String {
+	let title = |dark: bool| {
+		model
+			.themes
+			.get(model.saved_theme(dark))
+			.map_or_default(|t| t.title.clone())
+	};
+	tr!("prefs.appearance.kept_themes", dark = title(true), light = title(false)).into_owned()
+}
+
+/// Writes `hint` ([`kept_themes`]) into the Themes row once a look was kept
+/// in place.
+fn retell_kept(doc: &mut Document, prefs: kit::Prefs, hint: &str) {
+	let page = prefs.doc(doc);
+	if let Some(h) = find(doc, page, "tn-pg-slot").and_then(|row| find(doc, row, "h")) {
+		doc.set_text(h, hint);
+	}
+}
+
+/// The Themes switch chose appearance `dark` (its option `button`): the
+/// segment's plate slides there, a look tried on goes, and the gallery's
+/// tiles or the phone's rows turn into that appearance's looks in place.
+fn show_slot(doc: &mut Document, prefs: kit::Prefs, dark: bool, button: NodeId) {
+	let changed = super::with_model(doc, prefs, |m| {
+		let changed = m.slot() != dark;
+		m.theme_slot = Some(dark);
+		changed
+	});
+	if !changed {
+		return;
+	}
+	if let Some(seg) = doc.parent(button) {
+		for b in doc.children(seg).to_vec() {
+			if doc.has_class(b, "mthumb") {
+				continue;
+			}
+			doc.toggle_class(b, "on", b == button);
+			doc.set_attr(b, "aria-checked", (b == button).to_string());
+		}
+		stencil_kit::slide_thumb(doc, seg);
+	}
+	show(doc, prefs, None, true);
+	let page = prefs.doc(doc);
+	if let Some(grid) = find(doc, page, "tn-pg") {
+		let (looks, kept) = super::with_model(doc, prefs, |m| slot_looks(m));
+		for tile in doc.children(grid).to_vec() {
+			doc.remove(tile);
+		}
+		doc.set_scroll(grid, 0.0, 0.0);
+		fill_gallery(doc, prefs, grid, looks, kept, None);
+	}
+	if let Some(list) = find(doc, page, "ph-ap-list") {
+		let (rows, kept) = super::with_model(doc, prefs, |m| list_rows(m));
+		for row in doc.children(list).to_vec() {
+			doc.remove(row);
+		}
+		fill_list(doc, prefs, list, rows, kept);
+	}
+	crate::view::defer(doc, |app| touch::haptic(app, Haptic::Selection));
 }
 
 /// Where the themes come from: following omp's choice (what a running omp
@@ -1332,7 +1473,7 @@ fn follow(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: No
 	if s.theme_dark.is_none() && s.theme_light.is_none() {
 		let named = |dark: bool| {
 			let i = model.saved_theme(dark);
-			model.themes.get(i).map_or_default(|t| t.name.clone())
+			model.themes.get(i).map_or_default(|t| t.title.clone())
 		};
 		let key = if model.omp_has_themes {
 			"prefs.appearance.configured_omp_themes"
@@ -1436,8 +1577,9 @@ fn import(app: &mut Tern) {
 	app.render();
 }
 
-/// Keeps a finished import's theme for its appearance (the catalog read
-/// again so it lists the new file at once) and says so, or why it failed.
+/// Keeps a finished import's look for its appearance (the catalog read
+/// again so it lists the new file at once; the gallery turns to that
+/// appearance) and says so, or why it failed.
 #[cfg(desktop)]
 pub fn poll(app: &mut Tern) {
 	let Some(rx) = &app.prefs.theme_import.running else {
@@ -1456,14 +1598,21 @@ pub fn poll(app: &mut Tern) {
 			let kept = app
 				.session
 				.themes
-				.position(&theme.name)
-				.and_then(|i| Some((app.session.themes.get(i)?.dark, i)));
-			if let Some((dark, index)) = kept {
-				app.session.set_theme(dark, index);
-			}
+				.iter()
+				.enumerate()
+				.find(|(_, t)| t.path.as_deref() == Some(theme.path.as_path()))
+				.map(|(index, t)| (index, t.dark, t.title.clone()));
+			let title = match kept {
+				Some((index, dark, title)) => {
+					app.session.set_theme(index);
+					app.prefs.model.borrow_mut().theme_slot = Some(dark);
+					title
+				},
+				None => theme.name,
+			};
 			stencil_kit::toast(
 				&mut app.ui,
-				&tr!("prefs.appearance.imported_name", name = &theme.name),
+				&tr!("prefs.appearance.imported_name", name = &title),
 				&theme.path.display().to_string(),
 			);
 		},
@@ -1630,12 +1779,11 @@ fn preview_pointer(doc: &mut Document, prefs: kit::Prefs, index: Option<usize>) 
 /// Keeps theme `index` and ends the preview; the tiles update in place, so
 /// the gallery keeps its scroll and focus.
 fn commit(doc: &mut Document, prefs: kit::Prefs, index: usize) {
-	let Some(dark) = super::with_model(doc, prefs, |m| {
-		let name = m.themes.get(index)?.name.clone();
+	let Some(hint) = super::with_model(doc, prefs, |m| {
+		m.themes.get(index)?;
 		m.preview = None;
-		let dark = m.dark_slot;
-		m.set_theme_local(dark, index, name);
-		Some(dark)
+		m.set_theme_local(index);
+		Some(kept_themes(m))
 	}) else {
 		return;
 	};
@@ -1644,8 +1792,9 @@ fn commit(doc: &mut Document, prefs: kit::Prefs, index: usize) {
 		doc.toggle_class(tile, "sel", false);
 		doc.set_attr(tile, "aria-checked", (i == index).to_string());
 	}
+	retell_kept(doc, prefs, &hint);
 	crate::view::defer(doc, move |app| {
-		app.session.set_theme(dark, index);
+		app.session.set_theme(index);
 		app.render();
 	});
 }
@@ -1724,8 +1873,8 @@ const PEEK_MENU: f32 = 104.0;
 /// Settings keeps no list of themes used).
 #[derive(Default)]
 pub struct Look {
-	/// The themes kept lately, newest first (at most [`RECENT`]): the list
-	/// marks them Recent and lists them first.
+	/// The themes (ids) kept lately, newest first (at most [`RECENT`]): the
+	/// list marks their looks Recent and lists them first.
 	recent: Vec<String>,
 	/// The theme (catalog index) a long press peeks at while its menu shows.
 	peek:   Option<usize>,
@@ -1738,13 +1887,13 @@ pub(super) fn state(app: &Tern) -> Value {
 	let look = &model.look;
 	json!({
 		"recent": look.recent,
-		"peek": look.peek.and_then(|i| model.themes.get(i)).map(|t| t.name.clone()),
+		"peek": look.peek.and_then(|i| model.themes.get(i)).map(|t| t.id.clone()),
 	})
 }
 
 /// The phone's head of the page: the specimen pinned on top, the System /
-/// Light / Dark segment, then the themes of the appearance it shows; returns
-/// the section the text rows go on in.
+/// Light / Dark segment, then the Themes switch and the looks of the
+/// appearance it shows; returns the section the text rows go on in.
 fn phone_head(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) -> NodeId {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.appearance"));
 	let ctl = appearance(doc, prefs, model, sec);
@@ -1828,12 +1977,13 @@ fn specimen(doc: &mut Document, model: &TernPrefsModel, sec: NodeId) {
 	doc.insert_before(into, pv, Some(section));
 }
 
-/// The kept theme's name for the appearance shown.
+/// The title of the look kept for the appearance the window wants (the one
+/// the specimen wears).
 fn kept_name(model: &TernPrefsModel) -> String {
 	model
 		.themes
 		.get(model.saved_theme(model.dark_slot))
-		.map_or_default(|t| t.name.clone())
+		.map_or_default(|t| t.title.clone())
 }
 
 /// Whether Tern keeps a theme of its own for appearance `dark` (else it
@@ -1846,72 +1996,88 @@ const fn pinned(s: &Settings, dark: bool) -> bool {
 	}
 }
 
-/// The themes of the appearance shown as full-width rows: Following omp,
-/// then the Recent ones, then the rest. A tap keeps one; a long press peeks
-/// at it on the whole window ([`peek`]). The section's title counts the
-/// themes of each appearance.
+/// The Theme section on the phone: the Themes switch ([`slot_switch`]),
+/// then the looks of the appearance it shows as full-width rows
+/// ([`fill_list`]). The section's title counts the user's own themes.
 fn theme_list(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
-	let dark = model.dark_slot;
+	let mut yours: Vec<&str> = model
+		.themes
+		.iter()
+		.filter(|t| t.has_path)
+		.map(|t| t.id.as_str())
+		.collect();
+	yours.sort_unstable();
+	yours.dedup();
+	if !yours.is_empty() {
+		if let Some(head) = doc
+			.parent(sec)
+			.and_then(|s| doc.children(s).first().copied())
+		{
+			doc.add_class(head, "ph-ap-head");
+			let cnt = doc.create(Tag::Span);
+			doc.append(head, cnt);
+			ui!(patch doc, cnt => <span class="ph-ap-cnt">{format!("yours {}", yours.len())}</span>);
+		}
+	}
+	slot_switch(doc, prefs, model, sec);
+	let list = doc.create(Tag::Div);
+	doc.append(sec, list);
+	ui!(patch doc, list => <div class="ph-ap-list" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.appearance.themes")}/>);
+	let (rows, kept) = list_rows(model);
+	fill_list(doc, prefs, list, rows, kept);
+}
+
+/// A row of the phone's theme list: the look it keeps (`None`: Following
+/// omp), its title, the line under it and its colors.
+type ListRow = (Option<usize>, String, Option<String>, crate::themes::Variant);
+
+/// The phone list's rows for the appearance shown
+/// ([`TernPrefsModel::slot`]): Following omp, then the Recent looks, then
+/// the rest; and the checked row's look (`None`: Following omp).
+fn list_rows(model: &TernPrefsModel) -> (Vec<ListRow>, Option<usize>) {
+	let dark = model.slot();
 	let themes = &model.themes;
 	let kept = pinned(&model.settings, dark).then(|| model.saved_theme(dark));
-	let rows = listed(themes.iter().map(|t| (t.name.as_str(), t.dark)), dark, &model.look.recent);
-	let darks = themes.iter().filter(|t| t.dark).count();
-	let (yours, lights) = (themes.iter().filter(|t| t.has_path).count(), themes.len() - darks);
-	let mut counts = vec![(format!("Dark {darks}"), dark), (format!("Light {lights}"), !dark)];
-	if yours > 0 {
-		counts.push((format!("yours {yours}"), false));
-	}
+	let rows = listed(themes.iter().map(|t| (t.id.as_str(), t.dark)), dark, &model.look.recent);
 	// omp's choice for this appearance: what Following omp shows.
 	let omp = |d| themes.get(model.omp_theme(d));
 	let follow = format!(
 		"{} when dark, {} when light",
-		omp(true).map_or("", |t| t.name.as_str()),
-		omp(false).map_or("", |t| t.name.as_str())
+		omp(true).map_or("", |t| t.title.as_str()),
+		omp(false).map_or("", |t| t.title.as_str())
 	);
-	let entries: Vec<(Option<usize>, String, Option<String>, crate::themes::Variant)> =
-		std::iter::once(omp(dark).map(|t| {
-			(
-				None,
-				stencil_i18n::tr!("prefs.appearance.following_omp").into_owned(),
-				Some(follow),
-				t.variant,
-			)
-		}))
-		.flatten()
-		.chain(rows.into_iter().filter_map(|(i, recent)| {
-			let t = themes.get(i)?;
-			Some((
-				Some(i),
-				t.name.clone(),
-				recent.then(|| stencil_i18n::tr!("prefs.appearance.recent").into_owned()),
-				t.variant,
-			))
-		}))
-		.collect();
+	let entries = std::iter::once(omp(dark).map(|t| {
+		(
+			None,
+			stencil_i18n::tr!("prefs.appearance.following_omp").into_owned(),
+			Some(follow),
+			t.variant,
+		)
+	}))
+	.flatten()
+	.chain(rows.into_iter().filter_map(|(i, recent)| {
+		let t = themes.get(i)?;
+		Some((
+			Some(i),
+			t.title.clone(),
+			recent.then(|| stencil_i18n::tr!("prefs.appearance.recent").into_owned()),
+			t.variant,
+		))
+	}))
+	.collect();
+	(entries, kept)
+}
 
-	if let Some(head) = doc
-		.parent(sec)
-		.and_then(|s| doc.children(s).first().copied())
-	{
-		doc.add_class(head, "ph-ap-head");
-		let cnt = doc.create(Tag::Span);
-		doc.append(head, cnt);
-		doc.add_class(cnt, "ph-ap-cnt");
-		for (n, (text, on)) in counts.into_iter().enumerate() {
-			if n > 0 {
-				let sep = doc.create(Tag::Span);
-				doc.append(cnt, sep);
-				ui!(patch doc, sep => <span class="sep">" · "</span>);
-			}
-			let span = doc.create(Tag::Span);
-			doc.append(cnt, span);
-			ui!(patch doc, span => <span class:on={on}>{text}</span>);
-		}
-	}
-	let list = doc.create(Tag::Div);
-	doc.append(sec, list);
-	ui!(patch doc, list => <div class="ph-ap-list" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.appearance.themes")}/>);
-	for (index, name, sub, variant) in entries {
+/// Fills the phone's theme `list` with `rows`, `kept`'s checked. A tap
+/// keeps one; a long press peeks at it on the whole window ([`peek`]).
+fn fill_list(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	list: NodeId,
+	rows: Vec<ListRow>,
+	kept: Option<usize>,
+) {
+	for (index, name, sub, variant) in rows {
 		let on = index == kept;
 		let mut sw = NodeId::default();
 		let mut fg = NodeId::default();
@@ -1961,9 +2127,9 @@ fn theme_list(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 }
 
 /// The phone list's order for appearance `dark` out of the catalog's
-/// `(name, dark)` themes: the catalog indices of that appearance's themes,
-/// the `recent` ones first (newest first), then the rest in catalog order;
-/// each with whether it is recent.
+/// `(id, dark)` looks: the catalog indices of that appearance's looks,
+/// those of the `recent` themes first (newest first), then the rest in
+/// catalog order; each with whether it is recent.
 fn listed<'a>(
 	themes: impl Iterator<Item = (&'a str, bool)>,
 	dark: bool,
@@ -1972,40 +2138,40 @@ fn listed<'a>(
 	let mut rows: Vec<(usize, Option<usize>)> = themes
 		.enumerate()
 		.filter(|&(_, (_, d))| d == dark)
-		.map(|(i, (name, _))| (i, recent.iter().position(|r| r == name)))
+		.map(|(i, (id, _))| (i, recent.iter().position(|r| r == id)))
 		.collect();
 	rows.sort_by_key(|&(i, at)| (at.unwrap_or(usize::MAX), i));
 	rows.into_iter().map(|(i, at)| (i, at.is_some())).collect()
 }
 
-/// Puts theme `name` first among the `recent` ones, keeping [`RECENT`].
-fn remember(recent: &mut Vec<String>, name: &str) {
-	recent.retain(|r| r != name);
-	recent.insert(0, name.to_owned());
+/// Puts theme `id` first among the `recent` ones, keeping [`RECENT`].
+fn remember(recent: &mut Vec<String>, id: &str) {
+	recent.retain(|r| r != id);
+	recent.insert(0, id.to_owned());
 	recent.truncate(RECENT);
 }
 
-/// Keeps theme `index` for the appearance shown (`None`: follows omp's
-/// choice again) and ends any preview: the whole window retints, the rows'
-/// check and the specimen's name update in place (the list keeps its order
-/// until the page is built again). `feel` plays when the kept theme changed
-/// (a success always: Use from the peek).
+/// Keeps look `index` for its appearance, the one the list shows (`None`:
+/// follows omp's choice again), and ends any preview: the whole window
+/// retints, the rows' check, the Themes hint and the specimen's name
+/// update in place (the list keeps its order until the page is built
+/// again). `feel` plays when the kept theme changed (a success always: Use
+/// from the peek).
 fn keep(doc: &mut Document, prefs: kit::Prefs, index: Option<usize>, feel: Haptic) {
-	let Some((dark, kept, changed, name)) = super::with_model(doc, prefs, |m| {
-		let dark = m.dark_slot;
-		let was = pinned(&m.settings, dark).then(|| m.saved_theme(dark));
+	let Some((kept, changed, name, hint)) = super::with_model(doc, prefs, |m| {
+		let slot = m.slot();
+		let was = pinned(&m.settings, slot).then(|| m.saved_theme(slot));
 		match index {
 			Some(i) => {
-				let name = m.themes.get(i)?.name.clone();
-				m.set_theme_local(dark, i, name.clone());
-				remember(&mut m.look.recent, &name);
+				let id = m.themes.get(i)?.id.clone();
+				m.set_theme_local(i);
+				remember(&mut m.look.recent, &id);
 			},
 			None => m.follow_omp_local(),
 		}
 		m.preview = None;
-		let kept = pinned(&m.settings, dark).then(|| m.saved_theme(dark));
-		let name = kept_name(m);
-		Some((dark, kept, was != kept, name))
+		let kept = pinned(&m.settings, slot).then(|| m.saved_theme(slot));
+		Some((kept, was != kept, kept_name(m), kept_themes(m)))
 	}) else {
 		return;
 	};
@@ -2020,9 +2186,10 @@ fn keep(doc: &mut Document, prefs: kit::Prefs, index: Option<usize>, feel: Hapti
 	if let Some(label) = find(doc, page, "ph-ap-name") {
 		doc.set_text(label, &name);
 	}
+	retell_kept(doc, prefs, &hint);
 	crate::view::defer(doc, move |app| {
 		match index {
-			Some(i) => app.session.set_theme(dark, i),
+			Some(i) => app.session.set_theme(i),
 			None => app.session.follow_omp_themes(),
 		}
 		if changed || feel != Haptic::Selection {
@@ -2038,7 +2205,7 @@ fn keep(doc: &mut Document, prefs: kit::Prefs, index: Option<usize>, feel: Hapti
 /// ends the peek ([`end_peek`]).
 fn peek(doc: &mut Document, prefs: kit::Prefs, index: usize) {
 	let Some(name) = super::with_model(doc, prefs, |m| {
-		let name = m.themes.get(index)?.name.clone();
+		let name = m.themes.get(index)?.title.clone();
 		m.look.peek = Some(index);
 		m.preview = Some(index);
 		Some(name)
@@ -2127,15 +2294,16 @@ mod tests {
 			.collect()
 	}
 
-	/// Catalog-like `(name, dark)` themes.
+	/// Catalog-like `(id, dark)` looks: theme `d` has a dark and a light one.
 	const THEMES: [(&str, bool); 5] =
-		[("a", true), ("b", false), ("c", true), ("d", true), ("e", false)];
+		[("a", true), ("b", false), ("c", true), ("d", true), ("d", false)];
 
 	#[test]
 	fn the_phone_list_shows_one_appearance_with_recent_themes_first() {
 		let recent = vec![String::from("d"), String::from("b")];
 		assert_eq!(listed(THEMES.into_iter(), true, &recent), [(3, true), (0, false), (2, false)]);
-		assert_eq!(listed(THEMES.into_iter(), false, &recent), [(1, true), (4, false)]);
+		// A theme kept in one appearance is recent in the other too.
+		assert_eq!(listed(THEMES.into_iter(), false, &recent), [(4, true), (1, true)]);
 		assert_eq!(listed(THEMES.into_iter(), true, &[]), [(0, false), (2, false), (3, false)]);
 	}
 
@@ -2209,10 +2377,10 @@ mod tests {
 		app.render();
 		assert_eq!(app.session.theme(dark), index, "the tap kept the row's theme");
 		assert!(app.ui.has_class(row, "on"), "the row is checked");
-		let name = app.session.themes.get(index).map(|t| t.name.clone());
+		let id = app.session.themes.get(index).map(|t| t.id.clone());
 		assert_eq!(
 			app.prefs.model.borrow().look.recent.first(),
-			name.as_ref(),
+			id.as_ref(),
 			"the theme is recent"
 		);
 
@@ -2317,7 +2485,7 @@ mod tests {
 		let saved = app.session.theme(app.dark_slot());
 		let sweep: Vec<(NodeId, usize)> = shown(&mut app)
 			.into_iter()
-			.filter(|&(tile, i)| i != saved && !app.ui.has_class(tile, "other"))
+			.filter(|&(_, i)| i != saved)
 			.take(3)
 			.collect();
 		assert!(sweep.len() > 1, "tiles of the window's appearance show");
@@ -2356,7 +2524,7 @@ mod tests {
 		let saved = app.session.theme(dark);
 		let (tile, index) = shown(&mut app)
 			.into_iter()
-			.find(|&(tile, i)| i != saved && !app.ui.has_class(tile, "other"))
+			.find(|&(_, i)| i != saved)
 			.expect("another tile shows");
 		let r = app.ui.rect(tile).raw();
 		let Vec2 { x, y } = r.center();
@@ -2382,5 +2550,59 @@ mod tests {
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		app.render();
 		assert_eq!(app.session.theme(dark), index, "a click keeps the theme");
+	}
+
+	/// The gallery shows the window's appearance's looks; the Themes switch
+	/// turns it to the other appearance's, and a click there keeps that look
+	/// for its own appearance, the window's keeping its theme.
+	#[test]
+	fn the_switch_shows_the_other_appearance_and_keeps_its_theme_alone() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		stencil_window::update(&mut app, 1000.0);
+		stencil_window::update(&mut app, 2000.0);
+		let dark = app.dark_slot();
+		let saved = app.session.theme(dark);
+		let looks = |app: &Tern| -> Vec<bool> {
+			tiles(&app.ui, app.prefs.kit)
+				.into_iter()
+				.filter_map(|(_, i)| Some(app.session.themes.get(i)?.dark))
+				.collect()
+		};
+		assert!(looks(&app).iter().all(|&d| d == dark), "the window's appearance's looks show");
+
+		let page = app.prefs.kit.doc(&app.ui);
+		let seg = find(&app.ui, page, "tn-pg-slot")
+			.and_then(|row| find(&app.ui, row, "pf-seg"))
+			.expect("the Themes switch");
+		// Its options: dark, then light.
+		let other = app.ui.children(seg)[usize::from(dark)];
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
+		let Vec2 { x, y } = app.ui.rect(other).raw().center();
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		stencil_window::update(&mut app, 3000.0);
+		let shown_looks = looks(&app);
+		assert!(!shown_looks.is_empty(), "the other appearance has looks");
+		assert!(shown_looks.iter().all(|&d| d != dark), "only the other appearance's looks show");
+
+		let (tile, index) = shown(&mut app)
+			.into_iter()
+			.find(|&(_, i)| i != app.session.theme(!dark))
+			.expect("another look of the other appearance shows");
+		let Vec2 { x, y } = app.ui.rect(tile).raw().center();
+		input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert_eq!(app.session.theme(!dark), index, "the click kept the look for its appearance");
+		assert_eq!(app.session.theme(dark), saved, "the window's appearance keeps its theme");
 	}
 }

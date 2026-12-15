@@ -19,6 +19,6 @@ palette "Focus File Tree"
 key Enter
 wait 300
 shot files-view-tabs-tree
-theme dark "dark-nord"
+theme dark "nord"
 wait 300
 shot files-view-tabs-dark

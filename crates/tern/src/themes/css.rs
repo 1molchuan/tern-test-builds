@@ -260,7 +260,7 @@ mod tests {
 		assert_eq!(sheet.dark, Some(false));
 		let base = super::super::Themes::builtin();
 		let titanium = base
-			.get(base.position("titanium").expect("titanium"))
+			.get(base.find("titanium", true).expect("titanium"))
 			.expect("theme");
 		let v = sheet.apply(titanium.variant, false);
 		assert_eq!(v.background, Rgb8::from_u32(0xfb_f8_f1));

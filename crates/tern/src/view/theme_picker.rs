@@ -1,9 +1,11 @@
-//! The theme picker (Change theme, ⌃⌘T): every omp theme with a swatch strip of
-//! its colors, filtered by a fuzzy query, the current appearance's first.
+//! The theme picker (Change theme, ⌃⌘T): the looks of one appearance at a time,
+//! each with a swatch strip of its colors, filtered by a fuzzy query. It opens
+//! on the window's appearance; its Dark | Light switch (or ⇥) picks the other
+//! appearance's theme instead, keeping the query.
 //!
-//! The selected row previews live across the whole window; ↵ (or a click) keeps
-//! it as the theme of the current appearance, Esc (or a press outside) restores
-//! the theme it opened on.
+//! The selected row previews live across the whole window, in its own
+//! appearance; ↵ (or a click) keeps it as that appearance's theme, Esc (or a
+//! press outside) restores the theme the window shows.
 //!
 //! [`tint`] applies a theme variant: its tokens go on the root element, at
 //! once (a deliberate change cross-fades the whole window from a capture,
@@ -34,7 +36,6 @@ struct Choice {
 	background: Rgb8,
 	foreground: Rgb8,
 	swatches:   [Rgb8; 7],
-	other:      Option<bool>,
 	current:    bool,
 }
 
@@ -61,8 +62,8 @@ pub struct ThemePicker {
 	popover:    Option<AttachedPopover>,
 	/// The theme shown while open (the selected row's).
 	preview:    Option<usize>,
-	/// The appearance (dark) whose choice the rows were drawn for.
-	drawn:      Option<bool>,
+	/// The appearance (dark) whose theme the picker picks.
+	slot:       bool,
 	/// The catalog generation caught up with ([`catalog`]).
 	generation: u64,
 }
@@ -81,6 +82,7 @@ pub fn mount(app: &mut Tern) {
 				<div class="ck-foot">
 					<span><Kbd key="↑"/><Kbd key="↓"/>{tr!("stage.theme_picker.preview")}</span>
 					<span><Kbd key="↵"/>{tr!("stage.theme_picker.apply")}</span>
+					<span><Kbd key="⇥"/>{tr!("stage.theme_picker.switch_appearance")}</span>
 					<span class="grow"><Kbd key="esc"/>{tr!("stage.theme_picker.restore")}</span>
 				</div>
 			</div>
@@ -117,33 +119,57 @@ pub fn mount(app: &mut Tern) {
 }
 
 /// The dock moves this row between the card and the layer. Patch the row
-/// itself, never its parent, so a change of appearance keeps the live input.
+/// itself, never its parent, so a change of slot keeps the live input.
 fn query_row(ui: &mut Document, top: NodeId, dark: bool) -> NodeId {
 	let mut input = NodeId::default();
+	let checked = |on: bool| if on { "true" } else { "false" };
 	ui!(patch ui, top =>
 		<div class="ck-top">
-			<i:sun/>
+			<i:palette/>
 			<input ref={&mut input} autocomplete="off" spellcheck="false" placeholder={tr!("stage.theme_picker.filter_themes")}
 				aria-label={tr!("stage.theme_picker.filter_themes_2")}
 				on:input={|doc, ev| filter(doc, ev)} on:keydown={|doc, ev| keydown(doc, ev)}/>
-			<span class="tn-thm-mode">{if dark { tr!("stage.theme_picker.dark") } else { tr!("stage.theme_picker.light") }}</span>
+			<div class="tn-thm-mode" role="radiogroup">
+				<button class="tn-thm-opt" class:on={dark} role="radio" aria-checked={checked(dark)}
+					aria-label={tr!("stage.theme_picker.dark_theme")} title={tr!("stage.theme_picker.dark_theme")}
+					on:pointerdown={|_doc, ev| ev.prevent()}
+					on:click={|doc, _| super::defer(doc, |app| switch(app, true))}><i:moon/></button>
+				<button class="tn-thm-opt" class:on={!dark} role="radio" aria-checked={checked(!dark)}
+					aria-label={tr!("stage.theme_picker.light_theme")} title={tr!("stage.theme_picker.light_theme")}
+					on:pointerdown={|_doc, ev| ev.prevent()}
+					on:click={|doc, _| super::defer(doc, |app| switch(app, false))}><i:sun/></button>
+			</div>
 		</div>
 	);
 	input
 }
 
 /// The catalog index of the theme the window shows: the preview while
-/// the picker is open, else the preferences gallery's, else the setting.
+/// the picker is open, else the preferences gallery's, else the window's
+/// appearance's theme.
 pub fn shown(app: &Tern) -> usize {
 	app.theme_picker
 		.preview
 		.or_else(|| super::prefs::preview(app))
-		.unwrap_or_else(|| saved(app))
+		.unwrap_or_else(|| app.session.theme(app.dark_slot()))
 }
 
-/// The catalog index of the current appearance's theme.
+/// The catalog index of the picked appearance's kept theme.
 fn saved(app: &Tern) -> usize {
-	app.session.theme(app.dark_slot())
+	app.session.theme(app.theme_picker.slot)
+}
+
+/// Picks `dark`'s theme instead: redraws the rows under the same query and
+/// previews that appearance's kept theme.
+fn switch(app: &mut Tern, dark: bool) {
+	if !app.theme_picker.open || app.theme_picker.slot == dark {
+		return;
+	}
+	app.theme_picker.slot = dark;
+	let current = saved(app);
+	list(app);
+	highlight(app, current);
+	preview(app, current);
 }
 
 /// `#thm`, its `.cmdk` card and its `.ck-top` query row.
@@ -156,10 +182,12 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.theme_picker.open
 }
 
-/// Opens the picker on the current theme with an empty filter.
+/// Opens the picker on the window's appearance and the theme shown, with an
+/// empty filter.
 pub fn open(app: &mut Tern) {
 	super::menus::close(app);
 	palette::close(app);
+	let slot = app.dark_slot();
 	let current = shown(app);
 	let restore = if app.theme_picker.open {
 		app.theme_picker.restore
@@ -173,7 +201,7 @@ pub fn open(app: &mut Tern) {
 	p.open = true;
 	p.restore = restore;
 	p.preview = Some(current);
-	p.drawn = None;
+	p.slot = slot;
 	app.ui.cancel_exit(root);
 	app.ui.remove_attr(root, "hidden");
 	app.ui.set_input_value(input, "");
@@ -191,8 +219,8 @@ pub fn open(app: &mut Tern) {
 	app.ui.focus(input);
 }
 
-/// Closes the picker: `keep` saves the previewed theme, otherwise the one
-/// it opened on comes back.
+/// Closes the picker: `keep` saves the previewed look as its appearance's
+/// theme, otherwise the window's appearance's theme comes back.
 pub fn close(app: &mut Tern, keep: bool) {
 	if !app.theme_picker.open {
 		return;
@@ -200,8 +228,7 @@ pub fn close(app: &mut Tern, keep: bool) {
 	let root = app.theme_picker.root;
 	app.theme_picker.open = false;
 	if let Some(index) = app.theme_picker.preview.take().filter(|_| keep) {
-		let dark = app.dark_slot();
-		app.session.set_theme(dark, index);
+		app.session.set_theme(index);
 	}
 	stencil_kit::motion::leave(&mut app.ui, root, move |ui| ui.set_attr(root, "hidden", true));
 	if let Some(popover) = app.theme_picker.popover.take() {
@@ -213,12 +240,18 @@ pub fn close(app: &mut Tern, keep: bool) {
 	super::stage::return_focus(app, restore);
 }
 
-/// Previews the theme called `name` as if arrowed to (automation); `false`
-/// when no row shows it.
+/// Previews the look `name` names as if arrowed to (automation;
+/// [`crate::themes::Themes::look`], the picked appearance's first),
+/// switching to its appearance; `false` when no row shows it.
 pub fn preview_named(app: &mut Tern, name: &str) -> bool {
-	let Some(index) = app.session.themes.position(name) else {
+	let themes = &app.session.themes;
+	let Some((index, dark)) = themes
+		.look(name, app.theme_picker.slot)
+		.and_then(|i| Some((i, themes.get(i)?.dark)))
+	else {
 		return false;
 	};
+	switch(app, dark);
 	if !highlight(app, index) {
 		return false;
 	}
@@ -237,13 +270,13 @@ fn highlight(app: &mut Tern, index: usize) -> bool {
 		.select_source(&mut app.ui, source, ListboxReveal::Nearest)
 }
 
-/// The previewed theme's name while open (automation state).
+/// The previewed theme's id while open (automation state).
 pub fn state(app: &Tern) -> Option<String> {
 	let p = &app.theme_picker;
 	p.open
 		.then(|| p.preview.and_then(|i| app.session.themes.get(i)))
 		.flatten()
-		.map(|t| t.name.clone())
+		.map(|t| t.id.clone())
 }
 
 /// Catches up with omp's themes changing while Tern runs
@@ -297,51 +330,37 @@ pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>) {
 		}
 	}
 	app.ui.add_class(root, "tn-themed");
-	if app.theme_picker.open && app.theme_picker.drawn != Some(app.dark_slot()) {
-		list(app);
-		if let Some(index) = app.theme_picker.preview {
-			highlight(app, index);
-		}
-	}
 }
 
-/// Supply the catalog once per opening, appearance or catalog change. A
-/// blank query follows source order: current appearance first, then name.
+/// Supply the picked appearance's looks once per opening, slot or catalog
+/// change. A blank query follows catalog order (by title).
 fn list(app: &mut Tern) {
-	let dark = app.dark_slot();
+	let dark = app.theme_picker.slot;
 	let current = saved(app);
 	let themes = &app.session.themes;
 	let input = app.theme_picker.input;
-	app.theme_picker.drawn = Some(dark);
 	query_row(&mut app.ui, app.theme_picker.top, dark);
 	let list = app
 		.ui
 		.state_mut::<PickerBox>(input)
 		.expect("mounted theme picker");
 	list.rows.clear();
-	let mut rows = Vec::with_capacity(themes.iter().len());
-	for appearance in [dark, !dark] {
-		for (index, theme) in themes
-			.iter()
-			.enumerate()
-			.filter(|(_, t)| t.dark == appearance)
-		{
-			let choice = Choice {
-				index,
-				background: theme.variant.background,
-				foreground: theme.variant.foreground,
-				swatches: theme.variant.swatch(),
-				other: (theme.dark != dark).then_some(theme.dark),
-				current: index == current,
-			};
-			rows.push(ListboxRow {
-				label: theme.name.clone(),
-				key: Some(index as u64),
-				revision: stencil_hash::hash((themes.generation(), dark, choice.current)),
-				..ListboxRow::default()
-			});
-			list.rows.push(choice);
-		}
+	let mut rows = Vec::new();
+	for (index, theme) in themes.looks(dark) {
+		let choice = Choice {
+			index,
+			background: theme.variant.background,
+			foreground: theme.variant.foreground,
+			swatches: theme.variant.swatch(),
+			current: index == current,
+		};
+		rows.push(ListboxRow {
+			label: theme.title.clone(),
+			key: Some(index as u64),
+			revision: stencil_hash::hash((themes.generation(), choice.current)),
+			..ListboxRow::default()
+		});
+		list.rows.push(choice);
 	}
 	let handle = list.handle;
 	let query = app.ui.input_value(input).trim().to_owned();
@@ -414,20 +433,6 @@ fn theme_list(input: NodeId) -> Listbox {
 			if first != Some(strip) {
 				ui.insert_before(root, strip, first);
 			}
-			ui.toggle_class(root, "other", choice.other.is_some());
-			if let Some(theme_dark) = choice.other {
-				ui.set_attr(
-					root,
-					"title",
-					if theme_dark {
-						tr!("stage.theme_picker.dark_theme")
-					} else {
-						tr!("stage.theme_picker.light_theme")
-					},
-				);
-			} else {
-				ui.remove_attr(root, "title");
-			}
 			if choice.current {
 				ui!(retain ui, root =>
 					<span class="tn-thm-cur" title={tr!("stage.theme_picker.saved_theme")}><i:check/></span>
@@ -480,6 +485,11 @@ fn keydown(doc: &mut Document, ev: &mut Event) {
 				handle.select(doc, Some(next), ListboxReveal::Nearest);
 			}
 		},
+		// Tab and Shift+Tab switch the slot (focus stays trapped in the field).
+		Some(Key::Tab) => super::defer(doc, |app| {
+			let other = !app.theme_picker.slot;
+			switch(app, other);
+		}),
 		Some(Key::Escape) => super::defer(doc, |app| close(app, false)),
 		_ => return,
 	}

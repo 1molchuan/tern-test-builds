@@ -1,10 +1,14 @@
 # Custom Themes
 
-Tern uses omp's themes, and you can write your own in CSS. Each theme is
-either light or dark, and Tern picks one of each: the dark theme when the
-window is dark and the light one when it is light (Settings › Appearance ›
-Appearance). Add a theme, then choose it with **Change theme…** (⌃⌘T on
-macOS, Ctrl+Shift+M elsewhere) or in Settings › Appearance › Theme.
+Tern uses omp's themes, and you can write your own in CSS. A theme has a
+dark look, a light look or both: omp's `dark-github` and `light-github` are
+the two looks of one theme, GitHub. Tern keeps a theme for each appearance:
+the dark one's look when the window is dark and the light one's when it is
+light (Settings › Appearance › Appearance; **Toggle appearance** in the
+palette flips between them). Add a theme, then choose it with **Change
+theme…** (⌃⌘T on macOS, Ctrl+Shift+M elsewhere) or in Settings › Appearance
+› Theme. Both list one appearance's themes at a time; their Dark | Light
+switch (⇥ in the picker) picks the theme for the other appearance.
 
 ```css
 @import "dark-gruvbox";
@@ -20,18 +24,18 @@ macOS, Ctrl+Shift+M elsewhere) or in Settings › Appearance › Theme.
 }
 ```
 
-Save this as `<config>/themes/campfire.css` and a dark theme called
-`campfire` appears in the picker: gruvbox with a darker terminal, an orange
-accent, yellow headings in omp's chats and a bold current tab.
+Save this as `<config>/themes/campfire.css` and a theme called Campfire
+appears among the dark themes in the picker: gruvbox with a darker terminal,
+an orange accent, yellow headings in omp's chats and a bold current tab.
 
 ## CSS themes
 
 A CSS theme builds on another theme and lays its rules over it.
 
-- **The base.** A leading `@import "<theme>";` names the theme it builds
-  on: a built-in one, one of omp's, or another CSS theme, by the name the
-  picker shows. Without one it builds on omp's default theme for its
-  appearance (`titanium` dark, `light` light).
+- **The base.** A leading `@import "<look>";` names the look it builds on
+  by omp's name for it: a built-in one (`dark-gruvbox`, `light-github`),
+  one of omp's, or another theme's file name. Without one it builds on
+  omp's default look for its appearance (`titanium` dark, `light` light).
 - **Light or dark.** `color-scheme: light` or `color-scheme: dark` in a
   `:root` rule makes it that appearance; without one it is its base's, and
   without either, dark. `light-dark(<light>, <dark>)` values pick the side
@@ -103,9 +107,15 @@ the host's. To use a theme there that lives on your computer, copy its file
 into the `Themes` folder in the Files app, along with the CSS themes it
 builds on.
 
-- **Names.** A file's name without its extension is the theme's name. A
-  file named after a built-in theme (`titanium.css`) is skipped, as it is in
-  omp. When both folders have a theme of the same name, Tern uses its own.
+- **Names.** A file's name without its extension names the look, as it
+  does in omp. A leading `dark-` or `light-` only tells a theme's looks
+  apart: `dark-campfire.css` and `light-campfire.css` are the two looks of
+  one theme, Campfire. Tern shows the name with each word capitalized
+  (`tokyo-night` reads Tokyo Night). A file named after a built-in look
+  (`titanium.css`, `dark-nord.json`) is skipped, as it is in omp. A file
+  whose theme a built-in also has a look of for its appearance (a light
+  `paper.css` beside the built-in Paper) takes that look's place. When both
+  folders have a theme of the same name, Tern uses its own.
 - **Live edits.** Tern watches both folders. A new, changed or deleted file
   shows up within about a second, so you can edit a theme while it is
   showing.
@@ -116,10 +126,12 @@ builds on.
   A CSS declaration Tern can't parse is dropped and the rest applies. The
   [log](debugging.md#log-files) says why, with the line and column.
 - **Choosing.** Picking a theme in Tern saves it in `settings.json`
-  (`theme_dark` or `theme_light`). Until you pick one, Tern follows the
-  `theme.dark` and `theme.light` settings in omp's `config.yml`, which may
-  name a theme from either folder. Settings › Appearance › **Follow omp**
-  clears your picks so Tern follows omp again.
+  (`"theme_dark": "nord"` or `theme_light`), and that appearance wears the
+  theme's look for it. Until you pick one, Tern follows the `theme.dark` and
+  `theme.light` settings in omp's `config.yml`, which may name a look from
+  either folder; a look of the other appearance stands for its theme's look
+  of this one. Settings › Appearance › **Follow omp** clears your picks so
+  Tern follows omp again.
 - **omp profiles.** A pane running omp with another profile
   (`omp --profile work`, or `OMP_PROFILE=work omp`) colors its omp chat
   with that profile's `theme.dark` or `theme.light`, read from

@@ -113,23 +113,27 @@ top-level state fields.
 
 | Command | Does |
 | --- | --- |
-| `theme [dark\|light] "<name>"` | Keeps a named theme for its own appearance, or for the explicitly supplied appearance. |
-| `themes ["<name>"]` | Opens the theme picker, previewing the named theme when supplied. |
+| `theme [dark\|light] "<name>"` | Keeps a named theme's look for the supplied appearance, else the look the name names for its own appearance. |
+| `themes ["<name>"]` | Opens the theme picker, previewing the named look when supplied (switching the picker to its appearance). |
 | `scroll <lines>` | Scrolls the focused terminal back by a signed whole number of lines; negative values move toward the live end. |
 | `copy` | Copies the focused pane's selection and shows copy feedback. |
 
-A single argument to `theme` is always a name, even `dark` or `light`.
-Changing one appearance's theme preserves the other appearance's choice.
-Unknown theme names fail. `themes` with multiple arguments opens the picker
-without selecting a name; `copy` ignores arguments.
+A name is a theme's id (`nord`) or title (`"Tokyo Night"`), or omp's name of
+one of its looks (`dark-nord`, which names the dark look). Without an
+appearance, an id or title names the look for the window's appearance, else
+the theme's other look. A single argument to `theme` is always a name, even
+`dark` or `light`. Changing one appearance's theme preserves the other
+appearance's choice. Unknown theme names fail. `themes` with multiple
+arguments opens the picker without selecting a name; `copy` ignores
+arguments.
 
 Inline surfaces scroll with the terminal. For a surface cover or an overlay
 list that scrolls independently, use `move X Y` followed by `wheel DX DY`.
 `scroll` fails without a focused pane; a pane without a terminal does not
 scroll. `copy` without focus does nothing.
 
-State: `theme_dark`, `theme_light`, `theme_preview` and `theme` show theme
-choices and preview. `focused.selection` exposes selected terminal text;
+State: `theme_dark`, `theme_light` and `theme_preview` name themes by id, and
+`theme` shows the appearance. `focused.selection` exposes selected terminal text;
 there is no top-level scroll-position or clipboard field.
 
 ## Attention and overview

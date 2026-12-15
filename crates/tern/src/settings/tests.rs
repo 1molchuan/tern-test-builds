@@ -140,7 +140,7 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 	let dir = std::env::temp_dir().join(format!("tern-settings-{}", std::process::id()));
 	let settings = Settings {
 		theme: ThemePref::Dark,
-		theme_light: Some(String::from("dark-nord")),
+		theme_light: Some(String::from("nord")),
 		layout: Layout::Rail,
 		font_size: 15,
 		widgets: crate::widgets::classic(),
@@ -342,6 +342,16 @@ fn a_bell_ripple_turned_on_becomes_full_ripples_once() {
 	let _ = std::fs::remove_dir_all(&dir);
 	assert_eq!(migrated, Ripples::Full);
 	assert_eq!(reset.ripples, Ripples::Subtle);
+}
+
+#[test]
+fn kept_omp_look_names_become_their_themes() {
+	let loaded = Settings::parse(br#"{"theme_dark": "dark-nord", "theme_light": "light"}"#);
+	assert_eq!(loaded.theme_dark.as_deref(), Some("nord"));
+	assert_eq!(loaded.theme_light.as_deref(), Some("classic"));
+	// A light slot that kept a dark look keeps its theme: its light look.
+	let crossed = Settings::parse(br#"{"theme_light": "dark-github"}"#);
+	assert_eq!(crossed.theme_light.as_deref(), Some("github"));
 }
 
 #[test]
