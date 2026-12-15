@@ -73,9 +73,10 @@ impl RetainedComponent for Sessions {
 		};
 		ui!(patch doc, bar =>
 			<button hidden={chip.hidden} title={format!("{} · {}", chip.name, Command::SwitchSession.title())}
-				aria-label={stencil_i18n::tr!("core.sessions.switch_session")} aria-haspopup="dialog">
+				aria-label={chip.name.as_str()}
+				aria-description={stencil_i18n::tr!("core.sessions.switch_session")} aria-haspopup="dialog">
 				<i:stack/>
-				<span class="nm">{chip.name}</span>
+				<span class="nmw"><span class="nm">{chip.name.as_str()}</span></span>
 			</button>
 		);
 	}

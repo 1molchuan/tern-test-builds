@@ -46,6 +46,10 @@
 		height: 13px;
 		color: var(--t3);
 	}
+	/* the name's frame: none but where the Files views may fold the name away (files-layout.css) */
+	.nmw {
+		display: contents;
+	}
 	.nm {
 		max-width: 150px;
 		overflow: hidden;

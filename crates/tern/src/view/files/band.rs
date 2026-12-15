@@ -9,17 +9,21 @@
 //! pane is hidden the control is its Files segment alone, after the session
 //! button: the pane's opener, in place of the pane tools' Files toggle.
 //!
-//! Where the band has no room for it (a narrow pane, a long session name, a
-//! large avatar: [`fit`] measures each frame), it leaves the band and the
-//! header's title drops the views down instead ([`super::switch`]), as in
-//! every other layout, where the control never shows. While it shows, the
+//! Where the band has no room for it beside the session button's name, the
+//! name folds away and the button keeps its glyph (its name still its
+//! tooltip and accessible name). Where it has no room even so (a narrow
+//! pane, a large avatar: [`fit`] measures each frame), it leaves the band,
+//! the name comes back and the header's title drops the views down instead
+//! ([`super::switch`]), as in every other layout, where the control never
+//! shows. While it shows, the
 //! header leaves out what it says: the folder glyph, and the Changes
 //! sheet's ± (`.ft.band`, `.ft.tabs`).
 //!
 //! DOM (the tab bar's `.tb-lead`, after the session button):
 //!
 //! ```text
-//! div.tb-fv[role=group]  (.open: the pane shows; .out: no room in the band, inert)
+//! div.tb-fv[role=group]  (.open: the pane shows; .out: no room in the band, inert;
+//!                         the lead .fv-out with it, or .st-icon: the session name folded)
 //!   button.fv-b ×3       Files · Changes · Branches & tags (.on: shown)
 //! span.tb-fv-at          where the control ends while the pane shows ([`fit`])
 //! ```
@@ -34,6 +38,10 @@ use crate::view::{tabbar, zoom};
 /// and the control (`--fv-to`, files-layout.css).
 const TO: f32 = 4.0;
 
+/// The session name's room (CSS px) beyond the name: 6 before it, 2 after
+/// (files-layout.css, `.tn-session-tab .nm`).
+const NAME_ROOM: f32 = 8.0;
+
 /// The control in the band ([`mount`], [`fit`]).
 #[derive(Debug, Default)]
 pub struct Band {
@@ -43,8 +51,22 @@ pub struct Band {
 	at:   NodeId,
 	/// The layout has the band: the control shows (as measured).
 	here: bool,
-	/// The control has no room in the band beside the shown pane.
-	out:  bool,
+	/// How the control stands beside the shown pane.
+	fit:  Fit,
+	/// The session name's frame width last given (`--st-nm`, CSS px).
+	name: f32,
+}
+
+/// Whether the band beside the shown pane has room for the control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Fit {
+	/// Beside the session button whole.
+	#[default]
+	Full,
+	/// Only with the session button's name folded away.
+	Icon,
+	/// Not at all: the header's title drops the views down.
+	Out,
 }
 
 #[derive(Clone, Copy)]
@@ -100,7 +122,7 @@ fn pick(app: &mut Tern, tab: FilesTab) {
 /// Whether the control shows in the band beside the shown pane.
 pub(super) fn holds(app: &Tern) -> bool {
 	let band = &app.tree.band;
-	band.here && !band.out && super::shows(app)
+	band.here && band.fit != Fit::Out && super::shows(app)
 }
 
 /// Whether the control in the band shows the views: it [`holds`] the pane's
@@ -119,9 +141,11 @@ pub fn sync(app: &mut Tern) {
 	let open = super::shows(app);
 	let views = open && super::in_repo(app) && app.session.settings.file_tree.view_tabs;
 	let shown = super::tab(app);
-	let out = open && app.tree.band.out;
+	let out = open && app.tree.band.fit == Fit::Out;
 	let lead = tabbar::lead(app);
 	app.ui.toggle_class(lead, "fv-out", out);
+	app.ui
+		.toggle_class(lead, "st-icon", open && app.tree.band.fit == Fit::Icon);
 	app.ui
 		.memo::<Band, _>(root, (open, views, shown, out, stencil_i18n::revision()), |doc, root| {
 			doc.toggle_class(root, "open", open);
@@ -153,16 +177,32 @@ pub fn sync(app: &mut Tern) {
 
 /// Measures whether the control has room in the band beside the shown pane
 /// (each frame, after layout): from the lead's last button and [`TO`] to
-/// where it ends (`.tb-fv-at`, a gap before the pane's edge). The lead
-/// keeps the opener's room only while the control is in the band, so the
-/// room measured is the same either way: no answer flips the next.
+/// where it ends (`.tb-fv-at`, a gap before the pane's edge), counted as if
+/// the session button showed its name whole, then as if it showed none
+/// ([`Fit`]). The lead keeps the opener's room only while the control is in
+/// the band, and the name keeps its width however much of it shows, so the
+/// room measured is the same whatever the answer: no answer flips the next.
 pub fn fit(app: &mut Tern) {
-	let Band { root, at, here, out } = app.tree.band;
+	let Band { root, at, here, fit, .. } = app.tree.band;
 	if root == NodeId::default() {
 		return;
 	}
 	let now_here = app.ui.rendered(root);
-	let mut now_out = out;
+	let mut now_fit = fit;
+	let zoom = zoom::factor(app);
+	let name = now_here.then(|| session_name(app)).flatten();
+	// The name's frame is as wide as the name and its room, so its fold
+	// glides from there.
+	if let Some((_, full)) = name {
+		let px = full / zoom;
+		if (px - app.tree.band.name).abs() > 0.01 {
+			app.tree.band.name = px;
+			let lead = tabbar::lead(app);
+			app.ui
+				.style(lead)
+				.var("--st-nm", stencil_ui::css::Length::Px(px));
+		}
+	}
 	// Measured once the pane's room is the stage's (`sync_width`), not in
 	// a frame between the pane turning on and its sync.
 	if now_here && app.tree.open && super::shows(app) {
@@ -180,14 +220,43 @@ pub fn fit(app: &mut Tern) {
 			}
 		}
 		let end = app.ui.rect(at).raw().x;
-		let width = app.ui.rect(root).raw().w;
-		now_out = end - start - TO * zoom::factor(app) < width - 0.5;
+		let need = app.ui.rect(root).raw().w - 0.5;
+		// The name's frame shows `shown` of its `full` width now.
+		let (shown, full) = name.unwrap_or_default();
+		let whole = end - start - TO * zoom - (full - shown);
+		now_fit = if whole >= need {
+			Fit::Full
+		} else if whole + full >= need {
+			Fit::Icon
+		} else {
+			Fit::Out
+		};
 	}
-	if (now_here, now_out) == (here, out) {
+	if (now_here, now_fit) == (here, fit) {
 		return;
 	}
 	app.tree.band.here = now_here;
-	app.tree.band.out = now_out;
+	app.tree.band.fit = now_fit;
 	sync(app);
 	app.render();
+}
+
+/// The session button's name frame (`.nmw`, files-layout.css): the width
+/// it shows now and the name's own with its room, viewport px; `None` while
+/// the button is hidden (one session).
+fn session_name(app: &mut Tern) -> Option<(f32, f32)> {
+	let bar = crate::view::sessions::bar(app);
+	if !app.ui.rendered(bar) {
+		return None;
+	}
+	let frame = app
+		.ui
+		.children(bar)
+		.iter()
+		.copied()
+		.find(|&n| app.ui.has_class(n, "nmw"))?;
+	let name = app.ui.children(frame).first().copied()?;
+	let shown = app.ui.rect(frame).raw().w;
+	let full = app.ui.rect(name).raw().w + NAME_ROOM * zoom::factor(app);
+	Some((shown, full))
 }

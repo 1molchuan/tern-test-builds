@@ -16,7 +16,11 @@
    26px segment on its 2px track) --fv-to after them, the session button
    giving up the room it keeps before the hairline. Without room beside the
    shown pane (.fv-out) they go, and so does the opener's room. .tb-fv-at
-   marks where they end, for band.rs to measure the room. */
+   marks where they end, for band.rs to measure the room.
+   Where only the session button's name stands in their way, it folds away
+   (.st-icon), leaving the button its glyph; its frame (.nmw) is as wide as the
+   name and its room (--st-nm, band.rs), so the fold glides from there to none
+   on the panes' spring, the glyph standing still. */
 :root.lay-tiles.tabs-h #tabbar .tb-lead {
 	--st-to-tab: calc((var(--st-off) + var(--tb-gap) + 1px) / 2);
 	--fv-to: 4px;
@@ -43,6 +47,26 @@
 		.tn-session-tab {
 			margin-right: 0;
 		}
+	}
+	.tn-session-tab {
+		gap: 0;
+		padding-right: 8px;
+		.nmw {
+			display: flex;
+			overflow: hidden;
+			width: var(--st-nm, auto);
+			transition:
+				width 0.5s spring(0.32884s, 0),
+				opacity 0.2s var(--ease);
+		}
+		.nm {
+			flex: none;
+			margin: 0 2px 0 6px;
+		}
+	}
+	&.st-icon .tn-session-tab .nmw {
+		width: 0;
+		opacity: 0;
 	}
 	.tb-fv,
 	.tb-fv-at {

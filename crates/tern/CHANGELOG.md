@@ -91,7 +91,7 @@ versions (`src/changelog.rs`).
 - The commit summary stays on one line: a long one ends in an ellipsis and scrolls sideways under the caret while you type, instead of wrapping
 - A board card's details show its whole title and all of its notes, growing with the text, instead of cutting them off in a small box
 - Report issue or feature request… has an Include Tern's recent log checkbox, so you can send a report without your log
-- In a git checkout, Files, Changes and Branches & Tags are one-click tabs in the title bar above the Files pane (the header's dropdown where there's no room); they take over from the toolbar's Files button, which moved there too: it opens the pane, and a click on the view shown closes it. Settings › Files › View tabs turns the dropdown back on
+- In a git checkout, Files, Changes and Branches & Tags are one-click tabs in the title bar above the Files pane (where it's tight the session button shows just its icon, and where there's still no room they're the header's dropdown); they take over from the toolbar's Files button, which moved there too: it opens the pane, and a click on the view shown closes it. Settings › Files › View tabs turns the dropdown back on
 - Settings › General › Updates can turn off automatic updates of omp, ovnfs and ABKit; Tern keeps managing them and installs a new build when you choose Check for updates
 - Settings › General › Updates can stop the release notes from opening after Tern updates; the palette's What's new still shows them
 - Scripts without an extension are highlighted and get a language server from their `#!` line
