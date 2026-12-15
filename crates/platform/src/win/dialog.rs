@@ -687,7 +687,14 @@ impl Drop for Activation {
 
 /// Shows `message` as a task dialog, or with `MessageBoxW` when task dialogs
 /// are unavailable.
+///
+/// An owner behind other windows (Windows keeps a process that was not in
+/// the foreground from taking it, as after an update's relaunch) flashes its
+/// taskbar button until it comes forward, or the box would wait unseen.
 fn message_box(owner: HWND, id: DialogId, message: &MessageBox) -> DialogResult {
+	if !owner.is_null() {
+		super::taskbar::flash(owner, true);
+	}
 	Comctl6::get()
 		.and_then(|comctl6| task_dialog(comctl6, owner, id, message))
 		.unwrap_or_else(|| {

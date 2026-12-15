@@ -175,6 +175,7 @@ versions (`src/changelog.rs`).
 - Claude Code chats open again when the `claude` on your PATH is npm's `claude.cmd`, instead of failing with spawn EINVAL
 - AltGr characters such as @ on AZERTY type in browser blocks
 - Local HTML files open as pages in browser blocks instead of downloading
+- Questions such as Restart the session daemon to finish updating? flash Tern in the taskbar when they open behind other windows
 
 #### Linux
 
