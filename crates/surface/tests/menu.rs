@@ -290,3 +290,24 @@ fn a_rich_context_menu_keeps_its_rows_and_reports_checks() {
 		json!({"ev": "action", "id": "t", "act": "follow", "checked": false, "sf": "s1"})
 	]);
 }
+
+#[test]
+fn copy_on_a_list_row_copies_its_label_and_detail() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "l", "k": "list", "c": [
+		{"id": "pg", "k": "item", "p": {"label": [{"t": "Postgres"}], "detail": "Relational", "actions": {"menu": ["note"]}}},
+	]})]);
+	let acts: Vec<String> = context_menu(&mut pane, "pg")
+		.into_iter()
+		.map(|i| i.act)
+		.collect();
+	assert_eq!(acts, ["note", "copy"]);
+	pane.view.menu_chosen("pg", None, "copy");
+	pane.sync();
+	let out = pane.view.take();
+	assert!(
+		out.contains(&Output::Copy { text: "Postgres\nRelational".into(), node: Some("pg".into()) }),
+		"{out:?}"
+	);
+	assert!(!out.iter().any(|o| matches!(o, Output::Event(_))), "copy is Tern's: {out:?}");
+}

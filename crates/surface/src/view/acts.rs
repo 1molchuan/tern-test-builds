@@ -238,11 +238,24 @@ fn menu_check(st: &State, id: &str, act: &str) -> Option<bool> {
 }
 
 /// The text `copy` puts on the clipboard: markdown source for `md`, raw
-/// text for `code`/`ansi`/`text`, else the subtree's leaf text (an `el`'s
-/// own text first).
+/// text for `code`/`ansi`/`text`, a list row's label over its detail, else
+/// the subtree's leaf text (an `el`'s own text first).
 pub fn copy_text(doc: &Document, node: &Node) -> String {
-	if node.kind() == Kind::Stacktrace {
-		return kinds::stacktrace::text(node);
+	match node.kind() {
+		Kind::Stacktrace => return kinds::stacktrace::text(node),
+		Kind::Item => {
+			let p = Props(node.props());
+			let mut out = text::copy(&p.text("label"));
+			let detail = text::copy(&p.text("detail"));
+			if !detail.is_empty() {
+				if !out.is_empty() {
+					out.push('\n');
+				}
+				out.push_str(&detail);
+			}
+			return out;
+		},
+		_ => {},
 	}
 	if !node.text().is_empty() && node.kind() != Kind::El {
 		return node.text().to_owned();
