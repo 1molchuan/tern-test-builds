@@ -22,7 +22,7 @@ use crate::{
 /// renderer of the device.
 #[derive(Debug)]
 pub struct TurbulencePipe {
-	layout:   gpu::Layout,
+	layout:              gpu::Layout,
 	pub(crate) pipeline: gpu::Pipeline,
 }
 

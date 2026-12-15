@@ -343,12 +343,12 @@ impl Cx {
 	/// The window's context for pane views.
 	pub fn of(app: &mut Tern, visible: bool) -> Self {
 		Self {
-			stage_tick: app.stage.surface_tick().filter(|_| visible),
-			session:    app.session.version,
-			look:       Look::of(app, visible),
-			images:     app.notebooks.images.clone(),
+			stage_tick:            app.stage.surface_tick().filter(|_| visible),
+			session:               app.session.version,
+			look:                  Look::of(app, visible),
+			images:                app.notebooks.images.clone(),
 			#[cfg(native)]
-			routes:     Routes::snapshot(&mut app.stage.routes, &app.session),
+			routes:                Routes::snapshot(&mut app.stage.routes, &app.session),
 		}
 	}
 
@@ -411,9 +411,10 @@ impl Routes {
 		let current = cache.localhost == localhost
 			&& attached.clone().all(|(id, incarnation, client)| {
 				count += 1;
-				cache.hosts.get(&id).is_some_and(|route| {
-					route.incarnation == incarnation && route.client.same(client)
-				})
+				cache
+					.hosts
+					.get(&id)
+					.is_some_and(|route| route.incarnation == incarnation && route.client.same(client))
 			})
 			&& count == cache.hosts.len();
 		if !current {

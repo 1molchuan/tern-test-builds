@@ -1025,7 +1025,11 @@ fn extend_custom<T: Send>(
 			built.iter_mut().zip(kinds),
 			|(slot, kind)| *slot = Some(build(device, kind)),
 		);
-		pipelines.extend(built.into_iter().map(|p| p.expect("fan_out built each pipeline")));
+		pipelines.extend(
+			built
+				.into_iter()
+				.map(|p| p.expect("fan_out built each pipeline")),
+		);
 		return;
 	}
 	pipelines.extend(kinds.into_iter().map(|kind| build(device, kind)));
@@ -3840,15 +3844,16 @@ mod tests {
 			return;
 		}
 		let kind = crate::register_paint(PaintDesc {
-			label: "warm white",
-			wgsl: "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }".into(),
+			label:  "warm white",
+			wgsl:   "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }"
+				.into(),
 			encode: None,
 		});
 		let filter = crate::register_filter(FilterDesc {
-			label: "warm filter",
-			wgsl: "fn filter_main(q: vec2i, p: vec4f) -> vec4f { return p; }".into(),
-			margin: |_| 0.0,
-			passes: 1,
+			label:   "warm filter",
+			wgsl:    "fn filter_main(q: vec2i, p: vec4f) -> vec4f { return p; }".into(),
+			margin:  |_| 0.0,
+			passes:  1,
 			spatial: None,
 		});
 		gpu.warm();

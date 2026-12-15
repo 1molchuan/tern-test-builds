@@ -992,18 +992,18 @@ pub(crate) static PIPELINE_SERIAL: AtomicU32 = AtomicU32::new(0);
 /// A render pipeline. Cloning shares it.
 #[derive(Clone, Debug)]
 pub struct Pipeline<B: Backend = Native> {
-	raw:     Option<B::Pipeline>,
+	raw:               Option<B::Pipeline>,
 	#[cfg(all(test, windows))]
 	pub(crate) serial: u32,
 	/// [`Layout::id`] of its layout.
-	layout:  u32,
+	layout:            u32,
 	/// [`Group::shape`] of each group it reads (0: no such group).
-	shapes:  [u32; MAX_GROUPS],
+	shapes:            [u32; MAX_GROUPS],
 	/// A bit per vertex buffer slot.
-	buffers: u8,
-	format:  Format,
-	samples: u32,
-	depth:   bool,
+	buffers:           u8,
+	format:            Format,
+	samples:           u32,
+	depth:             bool,
 }
 
 #[cfg(windows)]

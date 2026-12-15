@@ -100,7 +100,10 @@ pub fn register_node_pipelines<T: Any + Send + Sync>(build: fn(&gpu::Device) -> 
 pub(crate) fn warm(device: &gpu::Device) -> NodePipelines {
 	// Build outside the registry lock; an app may be booting at the same time.
 	let builders = BUILDERS.lock().clone();
-	builders.into_iter().map(|(id, build)| (id, build(device))).collect()
+	builders
+		.into_iter()
+		.map(|(id, build)| (id, build(device)))
+		.collect()
 }
 
 /// What [`RenderNode::prepare`] uploads with.

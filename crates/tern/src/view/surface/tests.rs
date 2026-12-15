@@ -26,7 +26,9 @@ fn page_routes_follow_forwarding_and_reused_host_slots() {
 			plugins:  None,
 			window:   None,
 		};
-		let id = session.attach_client(address, client.clone(), welcome).expect("a host");
+		let id = session
+			.attach_client(address, client.clone(), welcome)
+			.expect("a host");
 		(id, client)
 	};
 	let mut cache = Rc::default();
@@ -43,7 +45,11 @@ fn page_routes_follow_forwarding_and_reused_host_slots() {
 	session.detach_host(slot);
 	let (reused, second) = attach(&mut session, "other");
 	assert_eq!(reused, slot);
-	assert!(Routes::snapshot(&mut cache, &session).hosts[&slot].client.same(&second));
+	assert!(
+		Routes::snapshot(&mut cache, &session).hosts[&slot]
+			.client
+			.same(&second)
+	);
 	session.detach_host(slot);
 	assert!(Routes::snapshot(&mut cache, &session).hosts.is_empty());
 }
