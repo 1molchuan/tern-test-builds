@@ -1316,7 +1316,8 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 	}
 	let source = &app.picker.source;
 	app.picker.children.clear();
-	app.picker.listing = Some(source.children(&dir, dirs_only, false));
+	// Dot-named children too: typing `.` lists them ([`browse_rows`]).
+	app.picker.listing = Some(source.children(&dir, dirs_only, true));
 	app.picker.walked.clear();
 	app.picker.walking = saving.is_none();
 	app.picker.walk = saving.is_none().then(|| source.walk(&dir, dirs_only, wake));
@@ -1548,7 +1549,11 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		}
 	};
 	let ask = p.asked.as_ref().filter(|_| kind == Browse::Pick);
-	let listed = |e: &&Entry| ask.is_none_or(|a| lists(&a.kind, e));
+	// Dot-named entries show once the query starts with `.`, and only then:
+	// the walk under `dir` skips them.
+	let dotted = query.starts_with('.');
+	let listed =
+		|e: &&Entry| (dotted || !e.rel.starts_with('.')) && ask.is_none_or(|a| lists(&a.kind, e));
 	let save = ask.and_then(|a| match &a.kind {
 		PathKind::Save { exts, .. } => Some((a, exts)),
 		PathKind::Open { .. } | PathKind::File => None,
@@ -1599,7 +1604,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 		);
 		return rows;
 	}
-	let pool = if p.walked.is_empty() {
+	let pool = if dotted || p.walked.is_empty() {
 		&p.children
 	} else {
 		&p.walked
