@@ -1118,8 +1118,11 @@ impl Runtime {
 		let Some(paths) = self.paths.clone() else {
 			return false;
 		};
-		let installed = manifest::load(&paths.plugins);
+		let mut installed = manifest::load(&paths.plugins);
 		self.catalog.plugins.retain(|e| e.id != id);
+		// The directory's problems are read again: one the reload fixed
+		// (a link target that is back) must not outlive it.
+		self.catalog.problems = std::mem::take(&mut installed.problems);
 		if let Some(package) = installed.packages.iter().find(|p| p.id() == id) {
 			let children = self.children.entry(id.to_owned()).or_default().clone();
 			let (entry, worker) = self.launch_one(package, &paths, children);

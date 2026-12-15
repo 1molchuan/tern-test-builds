@@ -227,6 +227,7 @@ versions (`src/changelog.rs`).
 - `cx.agents:ask` sent while an agent is mid-turn no longer leaves it stuck working and refusing every later ask
 - A plugin's `reopen` hook runs again for agent chats restored after the session daemon restarts, so chats started in a wrapper come back inside it
 - The plugin type definitions no longer promise that `mono` spans and columns draw in the mono face; they get tabular figures in the surface's face
+- `tern plugin reload ID` no longer keeps reporting a linked plugin's folder as missing after it is back
 
 #### Remote
 
