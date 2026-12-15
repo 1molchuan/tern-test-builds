@@ -1,4 +1,4 @@
-# Wait results: the jobs sit under the stopwatch without a generated caption; the model's intent, when present, sits beside the stopwatch.
+# Wait results: one job takes the title and its tiles need a click; several jobs stay visible under the model's intent.
 size 1440 900
 ready
 palette "Fold work"
@@ -6,6 +6,10 @@ key Enter
 surface-play "goldens/fixtures/omp-tool-wait.jsonl" until 1
 wait 300
 shot omp-tool-wait-single
+click "[data-role='omp.tool.wait'] > .sf-tool-head"
+wait 300
+shot omp-tool-wait-single-open
+click "[data-role='omp.tool.wait'] > .sf-tool-head"
 surface-play "goldens/fixtures/omp-tool-wait.jsonl" from 1 until 2
 wait 300
 shot omp-tool-wait-intent

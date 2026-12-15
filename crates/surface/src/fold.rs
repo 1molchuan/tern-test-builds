@@ -3392,19 +3392,25 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 		.str("name")
 		.or_else(|| part::omp_tool(node))
 		.unwrap_or_default();
-	let intent = p
-		.str("intent")
-		.map(str::trim)
-		.filter(|s| !s.is_empty())
-		.map(capitalized);
+	let wait_job = kinds::tool::single_wait_job_title(doc, node);
+	let intent = if wait_job.is_none() {
+		p.str("intent")
+			.map(str::trim)
+			.filter(|s| !s.is_empty())
+			.map(capitalized)
+	} else {
+		None
+	};
 	let cmd = match p.str("command").filter(|c| !c.is_empty()) {
 		Some(cmd) => cmd.to_owned(),
 		None => text::plain(&p.text("target")),
 	};
-	let intent_only = kinds::tool::wait_with_details(p);
+	let intent_only = wait_job.is_none() && kinds::tool::wait_with_details(p);
 	let call = Call {
 		icon: icons::for_role(&format!("omp.tool.{name}")),
-		title: if intent_only {
+		title: if let Some(job) = wait_job {
+			text::plain(&Props(job.props()).spans_or_text())
+		} else if intent_only {
 			capitalized(name)
 		} else {
 			title
