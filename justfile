@@ -35,15 +35,31 @@ assets-upload:
 # Format & lint
 # ---------------------------------------------------------------------------
 
+# Every workspace member's Rust file on disk, tracked or new; rustfmt.toml's `ignore` skips
+# fixtures and generated tables.
+rust_sources := "git ls-files -co --exclude-standard -- 'crates/*.rs' 'sdk/rust/*.rs' | grep -vxFf <(git ls-files -d)"
+
+# rustfmt over batches of `rust_sources` on every core, each file on its own (`skip_children`:
+# a file's `mod` children are in the list too). `cargo fmt` runs one rustfmt per crate root, in
+# turn, on one core: 67 s against 5 s.
+rustfmt := "xargs -P " + num_cpus() + " -n 32 rustfmt --config skip_children=true"
+
 # Format every Rust source in place (hard tabs, see rustfmt.toml).
 [group('format & lint')]
 fmt:
-    cargo fmt --all
+    {{ rust_sources }} | {{ rustfmt }}
 
 # Check formatting without writing (CI gate).
 [group('format & lint')]
 fmt-check:
-    cargo fmt --all -- --check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The parallel pass only names the files that would change: diffs from
+    # concurrent rustfmts would interleave. Parse errors are on stderr already.
+    if ! files=$({{ rust_sources }} | {{ rustfmt }} --check -l); then
+        if [[ -n $files ]]; then xargs rustfmt --check --config skip_children=true <<<"$files"; fi
+        exit 1
+    fi
 
 # Shares ./target: clippy and check/build artifacts coexist without rebuilds;
 # a separate target dir would only re-check every dependency.
