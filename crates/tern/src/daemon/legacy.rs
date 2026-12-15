@@ -269,14 +269,14 @@ impl<'a> Reader<'a> {
 	fn surfaces(&mut self) -> Result<SurfaceEnv, DecodeError> {
 		let bits = self.u8()?;
 		Ok(SurfaceEnv {
-			enabled:    bits & 1 != 0,
-			dark:       bits & 2 != 0,
-			// Bit 2 is retired (the window's Reduce Motion flag).
-			hour12:     false,
-			lenses:     bits & 8 != 0,
-			complete:   bits & 16 != 0,
-			fold_lines: NonZeroU32::new(crate::profile::FOLD_OUTPUT_LINES),
-			no_tray:    false,
+			enabled:       bits & 1 != 0,
+			dark:          bits & 2 != 0,
+			reduce_motion: bits & 4 != 0,
+			hour12:        false,
+			lenses:        bits & 8 != 0,
+			complete:      bits & 16 != 0,
+			fold_lines:    NonZeroU32::new(crate::profile::FOLD_OUTPUT_LINES),
+			no_tray:       false,
 		})
 	}
 

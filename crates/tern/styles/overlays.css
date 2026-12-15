@@ -1416,6 +1416,17 @@ html.tn-touch:not(.tn-desk) .tn-an {
 		opacity: 0;
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .tn-lb.phone {
+		animation: tnLbIn 0.15s linear;
+		.tn-lb-frame {
+			animation: tnLbIn 0.15s linear;
+		}
+		.tn-lb-hint {
+			animation-duration: 0.15s;
+		}
+	}
+}
 
 /* ---------- close question (ask.rs close): a kit alert over the panel; the program it would end
    reads in the text color, its label wrapping anywhere (a long title has few spaces) */

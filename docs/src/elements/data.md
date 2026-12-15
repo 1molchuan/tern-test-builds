@@ -792,7 +792,8 @@ any node.
 | Children group | `.sf-tree-kids > div` (inner; its `::before` draws the guide) |
 
 Rows are `var(--sf-lh) + 6px` tall with a 5px radius and a `var(--l1)` hover; the chevron is `--t4`, the icon `--t3`,
-guides `--l2`. In windowed mode guides are a repeating gradient on `.sf-tree-row::before`.
+guides `--l2`. In windowed mode guides are a repeating gradient on `.sf-tree-row::before`. Under reduced motion the
+fold and the chevron's turn apply at once; the row hover still fades.
 
 ```lua
 local ui = tern.ui
@@ -1438,7 +1439,7 @@ with an icon. The current thumbnail is ringed in the accent.
 
 Navigation is local and immediate, like the [`el`](el.md#el) controls: an arrow, a caption-row button, a dot, a
 thumbnail, a click on the peeking slide or a horizontal two-finger trackpad swipe moves the track at once (a .32 s
-glide) and the program hears `change` with the new index. The
+glide; a cut under Tern's reduced motion or the system's) and the program hears `change` with the new index. The
 position the user chose stays until your program's `index` changes, which wins; a program that mirrors `change` into
 `index` stays the owner. Without `loop` the ends stop: the arrows at an end fade away and the caption-row buttons
 dim. With `loop` the last slide moves on to the first and the first back to the last.
@@ -1484,7 +1485,8 @@ without `loop`. A carousel on a surface that is closed or opened with
 Home/End) and set `index`; show the keys with a [key legend](../guides/design.md#a-key-legend).
 
 **Gestures:** a horizontal two-finger swipe over the slide moves one slide the way the fingers went (fingers left:
-the next slide), when there is a slide that way. The track follows the fingers while they move and springs back when the swipe is canceled.
+the next slide), when there is a slide that way. The track follows the fingers while they move (not under reduced
+motion) and springs back when the swipe is canceled.
 
 **Styling:**
 

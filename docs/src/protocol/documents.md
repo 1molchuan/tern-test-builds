@@ -217,4 +217,8 @@ removes the shimmer and adds a closing line:
   countdown, and Tern stores `start = receive time − age`. There is no clock
   to sync, a patch of other props leaves the count running, and replaying a
   snapshot stays right because Tern rewrites ages when it takes the snapshot.
-- Per-kind details are in [Progress and Motion](../elements/motion.md).
+- **Reduce Motion** (the system's setting or Tern's) turns motion into still
+  equivalents: a still spinner with its label, no shimmer, timers that still
+  tick. The `hello` reply's `reduceMotion` and `motion` events tell you, so you
+  can drop motion-only nodes. Per-kind details are in
+  [Progress and Motion](../elements/motion.md).

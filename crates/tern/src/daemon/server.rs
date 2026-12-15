@@ -117,13 +117,14 @@ use crate::{
 /// output folding, in the dark, on a 24-hour clock.
 const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	SurfaceEnv {
-		enabled:    settings.native_surfaces,
-		dark:       true,
-		hour12:     false,
-		lenses:     settings.command_lenses,
-		complete:   settings.native_completion,
-		fold_lines: NonZeroU32::new(settings.fold_output_lines),
-		no_tray:    !settings.agents_tray,
+		enabled:       settings.native_surfaces,
+		dark:          true,
+		reduce_motion: false,
+		hour12:        false,
+		lenses:        settings.command_lenses,
+		complete:      settings.native_completion,
+		fold_lines:    NonZeroU32::new(settings.fold_output_lines),
+		no_tray:       !settings.agents_tray,
 	}
 }
 
@@ -2489,9 +2490,26 @@ impl Daemon {
 				let action = stencil_plugins::widget::WidgetAction { widget, row, act };
 				self.widget_action(from, &plugin, action);
 			},
-			Request::Surfaces { enabled, dark, lenses, complete, hour12, fold_lines, no_tray } => {
-				let surfaces =
-					SurfaceEnv { enabled, dark, hour12, lenses, complete, fold_lines, no_tray };
+			Request::Surfaces {
+				enabled,
+				dark,
+				reduce_motion,
+				lenses,
+				complete,
+				hour12,
+				fold_lines,
+				no_tray,
+			} => {
+				let surfaces = SurfaceEnv {
+					enabled,
+					dark,
+					reduce_motion,
+					hour12,
+					lenses,
+					complete,
+					fold_lines,
+					no_tray,
+				};
 				self.saves.dirty |= !self.defaults.told || surfaces != self.defaults.looks.surfaces;
 				self.defaults.looks.surfaces = surfaces;
 				self.defaults.told = true;

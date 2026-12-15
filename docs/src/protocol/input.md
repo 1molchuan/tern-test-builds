@@ -363,7 +363,7 @@ frame changes the node mid-drag, it springs back and nothing is sent.
 Every terminal → program message is an `e` event, `ESC _ tsp;e;{…} ESC \`
 (OSC 877 through a Windows ConPTY, see [Transport](transport.md#windows)). An
 event about one surface carries its id as `sf`: every event below but
-`theme`, `features`, and a `gone` answering an `adopt`; an `error` has it when
+`theme`, `motion`, `features`, and a `gone` answering an `adopt`; an `error` has it when
 the rejected message named a surface.
 
 | Event | Payload | When |
@@ -404,7 +404,7 @@ The algorithm, with a worked example, is in
 Whatever the terminal writes to the pty is typed text to a shell, so Tern
 sends only what a program reads:
 
-- Events Tern originates (`ack`, `resize`, `visible`, `checkout`, `theme`,
+- Events Tern originates (`ack`, `resize`, `visible`, `checkout`, `theme`, `motion`,
   `features`, pointer and view events) go out only while some surface of the pane is open,
   and an event that names a surface only while that surface is open.
 - A surface opened with `listen:false` never hears anything: no acks, events

@@ -2270,11 +2270,20 @@ impl Client {
 	/// [`Client::take_terminal`]) follow the same settings.
 	pub fn surfaces(&self, env: stencil_term::SurfaceEnv) {
 		self.shared.session.lock().looks.surfaces = env;
-		let stencil_term::SurfaceEnv { enabled, dark, hour12, lenses, complete, fold_lines, no_tray } =
-			env;
+		let stencil_term::SurfaceEnv {
+			enabled,
+			dark,
+			reduce_motion,
+			hour12,
+			lenses,
+			complete,
+			fold_lines,
+			no_tray,
+		} = env;
 		self.shared.send(&Request::Surfaces {
 			enabled,
 			dark,
+			reduce_motion,
 			lenses,
 			complete,
 			hour12,

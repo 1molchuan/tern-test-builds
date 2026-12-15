@@ -388,6 +388,9 @@ pub struct Tern {
 	pub theme:                Theme,
 	/// The system appearance is dark (for [`ThemePref::System`]).
 	pub dark:                 bool,
+	/// The system's Reduce Motion setting is on (for
+	/// [`ReduceMotion::System`](crate::settings::ReduceMotion::System)).
+	pub system_motion:        bool,
 	/// Mount points.
 	pub regions:              Regions,
 	#[cfg(native)]
@@ -827,6 +830,7 @@ impl Tern {
 			language,
 			theme: Theme::Light,
 			dark: false,
+			system_motion: false,
 			regions: Regions::default(),
 			#[cfg(native)]
 			subscriptions: Default::default(),
@@ -1183,6 +1187,12 @@ impl Tern {
 			..*self.ui.host_config()
 		};
 		self.ui.set_host_config(host);
+		let reduce = self
+			.session
+			.settings
+			.reduce_motion
+			.applies(self.system_motion);
+		self.ui.set_reduced_motion(reduce);
 		self.apply_text_snap();
 		self.apply_theme(true);
 		plugins::sync_css(self);
@@ -1445,8 +1455,8 @@ impl Tern {
 	/// With `fade`, once tinted, nothing changes in this frame: the window's
 	/// next paint is captured and the change lands after it, the whole
 	/// window (chrome and content alike) cross-fading from that capture
-	/// ([`stencil_effects::screen::play_then`]). No element transitions its
-	/// colors: a flip restyles once. Out of sight the window paints nothing
+	/// ([`stencil_effects::screen::play_then`]; a short fade under reduced
+	/// motion). No element transitions its colors: a flip restyles once. Out of sight the window paints nothing
 	/// to capture: the change lands at once.
 	pub(crate) fn apply_theme(&mut self, fade: bool) -> bool {
 		if fade && !self.ui.occluded() && self.tint.is_some() && self.theme_differs() {
@@ -1495,7 +1505,9 @@ impl Tern {
 			self.overlay = sheet;
 			self.session.set_colors(crate::profile::theme(&variant));
 		}
-		self.session.set_surface_view(theme == Theme::Dark);
+		self
+			.session
+			.set_surface_view(theme == Theme::Dark, self.ui.reduced_motion);
 		stage::sync_profiles(self);
 		turned
 	}

@@ -288,6 +288,7 @@ impl Pane {
 		let env = Env {
 			surfaces:          self.screen.surfaces(),
 			dark:              false,
+			reduce_motion:     false,
 			// The sheets' own size: no zoom, so their px are window px.
 			font:              DESIGN_FONT,
 			ui_font:           DESIGN_FONT,

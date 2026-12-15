@@ -73,8 +73,8 @@ cx:frame({ { "focus", "main.query" } })
 `main`; see [Blocks](../guides/blocks.md)). Raw ops bypass the diff, and the
 focus stays until another `focus` op changes it. Give the field a stable `key`
 so its id doesn't move. On a focused field the node gets `.focused` (an accent
-ring) and the caret blinks; it holds steady in a hidden
-pane and in a pane not typed in (`.sf-paused`, `.sf-unfocused`
+ring) and the caret blinks; it holds steady under reduced motion, in a hidden
+pane and in a pane not typed in (`.sf-still`, `.sf-paused`, `.sf-unfocused`
 on an ancestor).
 
 Focus only decides which field shows the live caret. Keys still go to your
@@ -806,7 +806,7 @@ the text). Tern draws, never edits. A cell never takes the keyboard focus.
 | `cursor` | integer \| `false` | the length of `text` | The active cell (0-based): accent ring, plus the caret when it is empty. Clamped to the first empty cell; equal to `length` (a full code by default), negative or `false` shows no active cell |
 | `variant` | `"cells"` \| `"joined"` \| `"underline"` | `"cells"` | The look (below). Other values read as `cells` |
 | `mask` | boolean \| string | `false` | Hide what was typed: `true` draws a dot in each filled cell, a string draws its first character instead (`"*"`) |
-| `state` | `"error"` \| `"success"` | none | `error` rings the cells in `--bad`, colors the hint and shakes the code once; `success` rings them in `--ok`. Other values read as none |
+| `state` | `"error"` \| `"success"` | none | `error` rings the cells in `--bad`, colors the hint and shakes the code once (not under reduced motion); `success` rings them in `--ok`. Other values read as none |
 | `hint` | string | none | A quiet line under the cells, 12px `--t3`: where the code went, a resend countdown, the error. Takes the state's color |
 | `disabled` | boolean or string | `false` | Dimmed, no active cell, clicks send nothing; class `disabled`, `aria-disabled="true"` |
 
@@ -824,9 +824,9 @@ stretches (`align-self: flex-start`).
 
 A typed character rises into its cell over .18 s; hover strengthens a cell's
 ring (or rule), a press settles it to 96%. The caret blinks like a field's
-and holds still in a paused or unfocused pane. The
+and holds still under reduced motion, in a paused or unfocused pane. The
 error shake (.32 s, a few pixels side to side) plays each time `state`
-becomes `"error"`; set another state (or
+becomes `"error"` and never under reduced motion; set another state (or
 none) in between to shake again.
 
 **Children:** none (ignored).
@@ -1046,7 +1046,8 @@ The common props work too: `title`, `aria` (the combobox's name), `key`,
 | either, `search = true` | Open: `field` turns into the search line inside its accent ring; `quiet` keeps its pill | `quiet`: the search line heads the menu on an `--l1` pill | More than a dozen options, or options from a search |
 
 The menu pops in with kit's `popIn` (.22s); a press scales the trigger to
-98.5% at once; hover and selection tints fade over .12–.15s.
+98.5% at once; hover and selection tints fade over .12–.15s. Under reduced
+motion the menu fades in without the pop and the caret stops blinking.
 
 **Children:** none (ignored).
 
@@ -1534,7 +1535,7 @@ value column keeps the width of its widest value (at least seven
 characters), so the track does not move while you drag and a column of
 sliders with short values lines its tracks up. On a range, the thumb nearer the press takes it and stops at
 the other thumb, never crossing it; from two thumbs together, the drag moves
-the one on the side it goes.
+the one on the side it goes. With Tern's reduced motion or the system's, nothing glides.
 
 **Children:** none (ignored).
 
@@ -1720,7 +1721,7 @@ siblings, else by id), `title`, `tone`, `actions` and the flex props.
 
 The knob slides on a spring (`--out`, .32 s) and stretches toward its
 destination while pressed; the segment's thumb slides the same way. Motion
-stops under `.sf-paused`. Disabled switches
+stops under reduced motion, `.sf-still` and `.sf-paused`. Disabled switches
 draw at 45% opacity.
 
 **Children:** none (ignored).
@@ -2141,7 +2142,8 @@ props and `w`/`min`/`max`). Text props take spans, so a hint can carry a
 | `row` | A grid: label (`500 13px`) over the note at the left, the control at the right and centred, 24px between, at least 52px tall with 10px above and below; an `--l1` hairline above every `row` field that follows another; text fields 180px wide | Settings, preferences, toggles |
 | `grid` | A right-aligned label column (`400 13px`, `--t2`, `labelWidth`) 14px before the control (28px row), the note 4px under the control | Dialogs and dense forms with several fields |
 
-An `error` or `warning` appears with a short fade and drop (.22 s); the ring follows the control's own transition.
+An `error` or `warning` appears with a short fade and drop (.22 s; the fade
+alone under reduced motion); the ring follows the control's own transition.
 While the control has the keys (an `input` or `editor` that is `focused`) or
 is open (a `select`, a `date`), the ring firms to the full tone and gains a
 3px halo, in place of the accent focus ring.

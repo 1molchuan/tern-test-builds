@@ -7651,6 +7651,7 @@ fn sync_data_cold(pane: &mut Pane) {
 	let env = Env {
 		surfaces:          pane.screen.surfaces(),
 		dark:              false,
+		reduce_motion:     false,
 		font:              DESIGN_FONT,
 		ui_font:           DESIGN_FONT,
 		cell:              pane.cell,

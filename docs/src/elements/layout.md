@@ -652,7 +652,7 @@ panes), `aria-valuenow` (the share of the pane before it, in percent), `aria-val
 and `aria-label="Resize panes"`; its grip and tip are `aria-hidden`.
 
 **Motion:** the grip fades and scales in on hover (0.22s `--out`), the divider and dots tint (0.15s `--ease`), the
-tip fades (0.14s). All of it is off in a hidden pane (`.sf-paused`).
+tip fades (0.14s). Under reduced motion nothing scales; all of it is off in a hidden pane (`.sf-paused`).
 
 **Styling:**
 
@@ -752,8 +752,8 @@ return {
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-scroll.light.png" srcset="../figures/elements-layout-scroll.light.png 2x" alt="Three cards: a file list with a thin scrollbar thumb at its right edge; a list of changes whose bottom lines fade out under a small chip reading 4 more changes; a server log at its start with a blue pill at the bottom reading 3 new lines">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-scroll.dark.png" srcset="../figures/elements-layout-scroll.dark.png 2x" alt="Three cards: a file list with a thin scrollbar thumb at its right edge; a list of changes whose bottom lines fade out under a small chip reading 4 more changes; a server log at its start with a blue pill at the bottom reading 3 new lines">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-scroll.light.png" srcset="../figures/elements-layout-scroll.light.png 2x" alt="Three cards: a file list with a thin scrollbar thumb at its right edge; a list of changes whose bottom lines fade out under a small chip reading 5 more changes; a server log at its start with a blue pill at the bottom reading 3 new lines">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-scroll.dark.png" srcset="../figures/elements-layout-scroll.dark.png 2x" alt="Three cards: a file list with a thin scrollbar thumb at its right edge; a list of changes whose bottom lines fade out under a small chip reading 5 more changes; a server log at its start with a blue pill at the bottom reading 3 new lines">
 <figcaption>The three looks: the overlay bar (shown here with <code>bar = "always"</code>; by default it shows while scrolling), <code>variant = "fade"</code> with its chip, and <code>stick = "end"</code> scrolled away from its end.</figcaption>
 </figure>
 

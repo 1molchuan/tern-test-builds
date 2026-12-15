@@ -39,13 +39,32 @@ Time travels as **ages**, never as wall-clock timestamps. `elapsed.age` is how m
 when you built the node. Tern sets the start to "time the age arrived − age", so a redraw, a late mount or a replay
 after reattaching still shows the right time.
 
-### Hidden and covered panes
+### Hidden, covered and reduced motion
 
 Tern puts state classes on each region (`.sf-main`, `.sf-dock`, `.sf-layer`):
 
 | Class | When | Effect on motion kinds |
 | --- | --- | --- |
 | `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes hold where they are; a skeleton shows its plain blocks; the Spindle mark holds its rest frame; a wave meter stops swinging |
+| `.sf-still` | Tern's Reduce Motion setting is on (it follows the system's by default; you can force it on or off) | As `.sf-paused`, and more: see the table below |
+| `@media (prefers-reduced-motion: reduce)` | With `.sf-still`: Tern turns both on together | The same; the engine also holds what moves and shortens fades for every sheet ([Transitions and animations](../styles/css.md#transitions-and-animations)) |
+
+Some things are not CSS, so Tern also reads Reduce Motion while it renders. A `meter` or `effort` then draws its
+value at once, without the first-show sweep.
+
+What each kind shows under reduced motion:
+
+| Kind | Reduced motion |
+| --- | --- |
+| `spinner` | The indicator's first frame stays still; the label stays |
+| `shimmer` | Plain text in its own color, no sweep |
+| `skeleton` | `shimmer` and `pulse` show plain soft blocks, no band and no breathing; `wire` is still anyway |
+| `elapsed` | Keeps ticking (it is text, not motion) |
+| `rate` | Keeps updating, and still eases: the ease runs on the view's tick, not in CSS |
+| `progress` | Determinate: the fill moves at once. Indeterminate: a full-width fill at 35% opacity |
+| `meter` | No first-show grow; later bar and ring values jump instead of easing. Block cells fade in 150 ms at most. A wave holds still at its level's height |
+| `chart` | Heatmap columns, bars, lines, areas, dots, legends and donut segments appear at once (no `omp-cell`/`omp-bar`/`sf-chart-*` arrival); hover dots and lines fade in 150 ms at most |
+| `effort` | No sweep or cross-fade; at `max` the fire shows but doesn't flicker |
 
 Under a sheet (for example a modal picker), Tern adds `.sf-covered`. Every animation under it holds its frame until
 the sheet goes away.
@@ -156,7 +175,7 @@ The same effect is available on any span as `fx = "shimmer"` (see [Text](text.md
 | `palette` | `{ low?, mid?, high? }` of span tokens | theme text colors | The three sweep colors. Each value's first span token sets `--sh-lo` / `--sh-mid` / `--sh-hi` to `var(--sf-c-<token>)`. Use a color token (`muted`, `dim`, `accent`, `info`, `success`, …); omp theme tokens map to theirs (`toolDiffAdded` → `ins`). A missing key, an unknown token or a token that names no color (`strong`) falls back to the default |
 
 Each span's style tokens become `sf-t-<token>` classes on a wrapper around that span's text. The sweep paints
-the text, so a color token on a span doesn't show while it runs. Other tokens,
+the text, so a color token on a span doesn't show while it runs (it does under reduced motion). Other tokens,
 such as `strong`, still apply.
 
 **Children:** none (ignored).
@@ -237,7 +256,8 @@ Three looks, picked by `variant`:
 | `pulse` | The same blocks breathing slowly (2 s) | A calmer loading state, many skeletons at once |
 | `wire` | Dashed hairline outlines with no fill and no motion: a wireframe of the layout to come | A view that waits on the user rather than the network (nothing picked yet), print-like sketches |
 
-In a hidden copy and while paused, `shimmer` and `pulse` hold still as plain soft blocks.
+Under reduced motion (Tern's setting, the system's), in a hidden copy and while paused, `shimmer` and `pulse` hold
+still as plain soft blocks.
 
 `tone` tints the shapes (an `accent` skeleton for the selected item's card). A program sheet that sets the
 shimmer's `--sh-lo` / `--sh-mid` / `--sh-hi` colors the skeleton too.
@@ -300,6 +320,12 @@ The same in TSX:
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-block.light.png" srcset="../figures/elements-motion-skeleton-block.light.png 2x" alt="Three tall rounded blocks side by side in shimmer, pulse and wire; under them a blue-tinted block beside three blue-tinted text lines">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-block.dark.png" srcset="../figures/elements-motion-skeleton-block.dark.png 2x" alt="Three tall rounded blocks side by side in shimmer, pulse and wire; under them a blue-tinted block beside three blue-tinted text lines">
 <figcaption><code>shape: "block"</code> sized by <code>min: { h: "5lines" }</code> in each variant; below, <code>tone: "accent"</code> with <code>max: { w: 0.3 }</code>.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-still.light.png" srcset="../figures/elements-motion-skeleton-still.light.png 2x" alt="Avatar, two text lines and three rows as plain soft gray blocks, without a band of light">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-still.dark.png" srcset="../figures/elements-motion-skeleton-still.dark.png 2x" alt="Avatar, two text lines and three rows as plain soft gray blocks, without a band of light">
+<figcaption>Under reduced motion the <code>shimmer</code> holds still as plain blocks.</figcaption>
 </figure>
 
 **Children:** none (ignored).
@@ -393,7 +419,7 @@ How ages work:
 | --- | --- |
 | The node | `.sf-elapsed` |
 
-It has no keyframes.
+It has no keyframes. Reduced motion doesn't stop it.
 
 ```lua
 local ui = tern.ui
@@ -488,7 +514,8 @@ hidden while it's empty.
 | Label | `.sf-progress .lbl` (inner, may change) |
 
 The keyframe is `sf-indet` (1.3 s, `translateX(-100%)` → `translateX(340%)`). The track is 4 px tall
-on `--l2`. The fill uses `--tc`, or `--accent` without a tone.
+on `--l2`. The fill uses `--tc`, or `--accent` without a tone. Under reduced motion an indeterminate bar becomes a
+full-width fill at 35% opacity.
 
 ```lua
 local ui = tern.ui
@@ -524,7 +551,8 @@ The shape comes from `style`. Tern never picks it from the value:
 On first show a bar or ring fill grows from zero over 0.6 s (`meter-fill`, a Web Animation, not a CSS keyframe).
 Later values ease over 0.4 s (CSS transitions on `width`/`left`, or `stroke-dasharray` for rings). Block cells
 don't grow; they change color over 0.3 s. A wave's bars ease to each value (a 90 ms time constant) while two waves
-travel across them, repainting at 30 Hz while the value is above zero.
+travel across them, repainting at 30 Hz while the value is above zero. Under reduced motion it draws the value at
+once and a wave holds still.
 
 A wave draws no parts (their sum is its level), marks or steps. Its bars are painted, not elements: they take the
 node's `--mt` color, and their width (2 px, 3 px at `lg`) follows the height a sheet gives `.sf-mt-wave`.
@@ -614,7 +642,7 @@ Variables: `--mt` is the fill color. It is `--accent` by default, `--warn` or `-
 node has a non-neutral tone. Override `--mt` to recolor every shape at once. Tracks use `--l2` (`--l3` for rings and
 stepped cells). The label is `--t3`, the total `--t4`. `--sf-mt-gap` sets the width of an icon mark's break.
 `--sf-meter` is the value, set by Tern. `--sf-wave: still` on `.sf-mt-wave` holds a wave's swing (Tern sets it under
-`.sf-paused` and `.sf-covered`). The meter rules live in the `omp-composer.css` sheet, but they aren't
+`.sf-still`, `.sf-paused` and `.sf-covered`). The meter rules live in the `omp-composer.css` sheet, but they aren't
 scoped to omp and apply to every surface.
 
 ```lua
@@ -1032,7 +1060,8 @@ ring with an infinity symbol rather than adding a seventh rung. Any other level 
 `auto` before it resolves) draws a dashed empty ring and sets class `unknown`.
 
 When the level changes, the arc sweeps to the new fill and the fire cross-fades (CSS transitions). On first show
-the arc sweeps from empty over 0.6 s. Under `.sf-paused` the fire holds still.
+the arc sweeps from empty over 0.6 s. Under reduced motion, `.sf-still` or `.sf-paused`, the fire holds still.
+Under reduced motion there is also no sweep.
 
 **Build it:** `tern.ui.node("effort", { level = "high" })`.
 
@@ -1114,6 +1143,6 @@ return ui.node("row", { gap = "lg" }, cells)
 
 - [Elements](index.md): common props and the full kind index.
 - [Text](text.md): span tokens and the `fx = "shimmer"` span effect.
-- [Styling views](../styles/index.md): sheets, hooks and state classes such as `.sf-paused`.
+- [Styling views](../styles/index.md): sheets, hooks and state classes such as `.sf-still`.
 - [Variables](../styles/variables.md): `--accent`, `--t1`…`--t4`, `--l1`…`--l3`, tone colors.
 - [Supported CSS](../styles/css.md): `@keyframes`, animation and transition support.

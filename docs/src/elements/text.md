@@ -293,8 +293,8 @@ The same in TSX, as footnotes with the sources list:
 `fx = "shimmer"` sweeps one band of light across the span, as the [`shimmer`](motion.md#shimmer) kind does
 (`--sh-lo`, `--sh-hi`, `--sh-mid` set the three colors, defaulting to `--t3`, `--t1`, `--t2`). `fx = "pulse"`
 adds `.sf-fx-pulse` (opacity 1 → 0.45 → 1 over 1.6s). Both carry `.sf-fx-<fx>` and keep the document clock's
-phase across redraws. While the pane is hidden (`.sf-paused`) they stop;
-a stopped shimmer shows its text in its own color.
+phase across redraws. Under reduced motion (`.sf-still`) and while the pane is hidden (`.sf-paused`) they stop;
+a still shimmer shows its text in its own color.
 
 **Children:** none (ignored).
 
@@ -677,7 +677,8 @@ In a card's field: Enter saves, ⇧Enter is a new line, Esc cancels.
 | The Comment bubble | `.sf-doc-bubble`, `.sf-doc-bubble.on`, `.sf-doc-bubble-comment` |
 
 Variables: `--sf-doc-ink` (the tint, `--ink-pen` else `--warn`), `--sf-doc-margin` (the margin's width, 240 px).
-Everything inside the node is inner and may change.
+Everything inside the node is inner and may change. Under Reduce Motion the caret does not blink and cards move
+without easing.
 
 ```lua
 local ui = tern.ui
@@ -946,7 +947,7 @@ Even a command that starts and ends between producer frames gets a trailer.
 Repainting or patching a row does not restart it. Explicit seek/reset epochs
 rebase trails; historical mounts do not animate ancient completions. Once the
 last final trail expires, a settled transcript returns to ordinary readable
-brightness.
+brightness. Reduced motion skips decay and keeps static active/inactive styling.
 Replay remains host-owned; this local visual decay never delays execution.
 
 **Variable notes.** Render only `row.annotations`, beside each scoped variable's
@@ -1072,11 +1073,11 @@ Producer preferences remain canonical; no local fake playback.
 `crates/term/tests/fixtures/tsp/shell.json` covers Raw/Pseudo, compact header,
 explicit replay inspector, split/hover, setter movement/rewind, uncompiled gaps,
 and fast completion/patch/settle/reset trails. Render light/dark at 360px and
-960px. Verify a single header line, no event counter,
+960px, with reduced motion too. Verify a single header line, no event counter,
 normal code click/drag copy, explicit chip/note and inspector-gutter activation,
 and no duplicated source LF spacing. Trail scenarios use UI clock offsets
-0/200/300/499/500ms: a patch must not restart decay, and historical mounts
-and explicit seeks must not replay ancient trails.
+0/200/300/499/500ms: a patch must not restart decay, and historical mounts,
+reduced motion and explicit seeks must not replay ancient trails.
 
 ## `diff`
 

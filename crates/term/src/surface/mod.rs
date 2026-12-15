@@ -621,30 +621,32 @@ impl Program {
 pub struct SurfaceEnv {
 	/// Model surfaces and answer `hello`; when false every TSP message is
 	/// ignored.
-	pub enabled:    bool,
+	pub enabled:       bool,
 	/// The appearance is dark.
-	pub dark:       bool,
+	pub dark:          bool,
+	/// Reduce Motion is on.
+	pub reduce_motion: bool,
 	/// The user's clock is 12-hour (the window's system's; `false`:
 	/// 24-hour), for the times programs write.
-	pub hour12:     bool,
+	pub hour12:        bool,
 	/// Divert recognized shell commands' output into lens blocks (with
 	/// `Config::lenses` installed).
-	pub lenses:     bool,
+	pub lenses:        bool,
 	/// The host answers native completion requests ([`crate::completion`]);
 	/// hosts that start programs say so in their environment.
-	pub complete:   bool,
+	pub complete:      bool,
 	/// With [`crate::Config::fold_long_output`] on, a finished shell
 	/// command's output longer than this many lines folds, and one command
 	/// keeps at least as many in the scrollback; `None` keeps every line as
 	/// it comes. Folds made before stay.
-	pub fold_lines: Option<NonZeroU32>,
+	pub fold_lines:    Option<NonZeroU32>,
 	/// Leave the `tray` feature out of the `hello` reply: programs show
 	/// their running agents and jobs their own way instead of in the
 	/// host's tray. A change reaches programs already running as a
 	/// `features` event the host sends ([`Screen::surface_features`]).
 	///
 	/// [`Screen::surface_features`]: crate::Screen::surface_features
-	pub no_tray:    bool,
+	pub no_tray:       bool,
 }
 
 /// What the views showing a screen cannot draw, which the `hello` reply

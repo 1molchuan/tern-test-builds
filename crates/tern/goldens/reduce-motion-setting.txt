@@ -1,0 +1,15 @@
+# Settings › Appearance › Reduce motion: System (the default, following the system's Reduce Motion), On or Off.
+# Turned On, the composer's fire at max effort holds still: the two shots 600 ms apart are the same frame.
+ready
+prefs appearance
+prefs search "reduce motion"
+shot reduce-motion-setting
+click ".pf-seg[aria-label='Reduce motion'] button:nth-child(2)"
+shot reduce-motion-setting-on
+prefs close
+surface-play "goldens/fixtures/omp-effort.jsonl" until 2
+freeze-anims
+motion-at 300
+shot reduce-motion-setting-still-300
+motion-at 900
+shot reduce-motion-setting-still-900

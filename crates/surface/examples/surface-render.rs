@@ -394,6 +394,7 @@ fn draw(
 	let env = Env {
 		surfaces,
 		dark: theme == Theme::Dark,
+		reduce_motion: false,
 		font: FONT,
 		ui_font: FONT,
 		cell: CELL,

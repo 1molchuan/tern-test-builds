@@ -267,7 +267,8 @@ The card has an optional title row (`head`, with an `icon`, muted `meta` and
 `end` controls, as a [`card`](layout.md#card)'s head has), a body that
 scrolls and holds the children, and an optional footer bar (`foot`) for the
 sheet's buttons. It arrives with a short pop (scale and fade, 220 ms), or a
-docked one slides in from its edge, and the backdrop fades in.
+docked one slides in from its edge, and the backdrop fades in; under reduced
+motion the card fades in where it rests, without the pop or the slide.
 
 Put overlays in your view's `layer`:
 
@@ -488,7 +489,7 @@ row and body take the sheet metrics.
 The card slides in from its edge (320 ms, `--out`); with `modal` the backdrop
 fades in under it, dims the view and takes the pointer. Without `modal` the
 rest of the layer lets the pointer through, so the view beside a sheet stays
-usable.
+usable. Under reduced motion the card fades in at its edge instead of sliding.
 
 `variant` picks the look:
 

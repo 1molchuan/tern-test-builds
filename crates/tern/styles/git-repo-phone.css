@@ -1894,6 +1894,19 @@ html.tn-phone .gp-norepo {
 		transform: translateY(14px);
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone {
+		:is(.gp-stack, .gp-menu, .gp-confirm .gp-sheet, .gb.gp .gp-page) {
+			animation: gpFade 0.15s var(--out);
+		}
+		.gb.gp .kg-row.gp-lift {
+			transform: none;
+		}
+		.gp-b.busy .gp-ic svg {
+			animation: gpFade 0.8s linear infinite alternate;
+		}
+	}
+}
 @keyframes gpRangeIn {
 	from {
 		translate: -40px 0;

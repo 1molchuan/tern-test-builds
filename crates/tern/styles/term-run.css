@@ -418,3 +418,20 @@
 		opacity: 0;
 	}
 }
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone {
+		.ta-bar,
+		.ta-cf-sheet,
+		.ta-sig {
+			animation-name: taFade;
+		}
+		.ta-exit {
+			animation: taFade 0.3s var(--out) 0.3s both;
+		}
+		.ta-primary:active,
+		.ta-stop-pill.tp-press.tp-btn:active {
+			transform: none;
+		}
+	}
+}

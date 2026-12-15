@@ -63,8 +63,9 @@ use crate::{
 	settings::{
 		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
 		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP,
-		MAX_PADDING, MarkdownColors, Material, PaneHeaders, PointerShape, ProgramSettings, Ripples,
-		Settings, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE, WelcomeIntro,
+		MAX_PADDING, MarkdownColors, Material, PaneHeaders, PointerShape, ProgramSettings,
+		ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
+		WelcomeIntro,
 	},
 	view::{Tern, commands::Command, keymap},
 	widgets,
@@ -189,6 +190,21 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		],
 		|s| s.ripples,
 		|s, v| s.ripples = v,
+	);
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.reduce_motion"),
+		&stencil_i18n::tr!("prefs.appearance.system_follows_your_system_s_reduce_motion"),
+		&[
+			(ReduceMotion::System, &stencil_i18n::tr!("prefs.pages.system")),
+			(ReduceMotion::On, &stencil_i18n::tr!("prefs.pages.on")),
+			(ReduceMotion::Off, &stencil_i18n::tr!("prefs.pages.off")),
+		],
+		|s| s.reduce_motion,
+		|s, v| s.reduce_motion = v,
 	);
 	switch(
 		doc,

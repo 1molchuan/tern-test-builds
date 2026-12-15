@@ -1419,6 +1419,31 @@
 		opacity: 0.7;
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	.sf-spin .strip,
+	.sf-dots > i,
+	.sf-orbit,
+	.sf-fx-shimmer,
+	.sf-fx-pulse,
+	.sf-chip .dot,
+	.sf-eff * {
+		animation: none !important;
+	}
+	.sf-spindle {
+		--sf-spindle: still;
+	}
+	.sf-mt-wave {
+		--sf-wave: still;
+	}
+	.sf-fx-shimmer {
+		background: none;
+	}
+	.sf-progress.indeterminate .fill {
+		animation: none !important;
+		width: 100%;
+		opacity: 0.35;
+	}
+}
 
 
 /* Hidden copies hold every animation, including program rows and inline SVG
@@ -1430,10 +1455,31 @@
 	}
 }
 @scope (.sf-region) {
+	/* reduced motion (Tern's Reduce motion setting, view/lifecycle.rs `.sf-still`; the system's is the block below
+	   plus kit's base.css): spinners hold their first frame, shimmer and pulses stop, timers still tick */
+	.sf-still .sf-spin .strip,
+	.sf-still .sf-dots > i,
+	.sf-still .sf-orbit,
+	.sf-still .sf-fx-shimmer,
+	.sf-still .sf-fx-pulse,
+	.sf-still .sf-chip .dot,
+	.sf-still .sf-eff * {
+		animation: none !important;
+	}
+	.sf-still .sf-fx-shimmer {
+		background: none;
+	}
+	.sf-still .sf-progress.indeterminate .fill {
+		animation: none !important;
+		width: 100%;
+		opacity: 0.35;
+	}
+	.sf-still .sf-spindle,
 	.sf-paused .sf-spindle {
 		--sf-spindle: still;
 	}
 	/* a wave meter (kinds/meter.rs) holds its swing and draws its level at once */
+	.sf-still .sf-mt-wave,
 	.sf-paused .sf-mt-wave,
 	.sf-covered .sf-mt-wave {
 		--sf-wave: still;

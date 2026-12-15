@@ -373,6 +373,10 @@ pub struct Env<'a> {
 	pub surfaces:          &'a Surfaces,
 	/// Dark theme.
 	pub dark:              bool,
+	/// Reduce Motion (Tern's setting or the system's): regions carry
+	/// `.sf-still`, so spinners, pulses and shimmers hold still; timers still
+	/// tick.
+	pub reduce_motion:     bool,
 	/// The terminal's font size (px): the text at `--sf-fs`, on the
 	/// terminal's cell.
 	pub font:              f32,
@@ -2146,11 +2150,11 @@ struct Drawn {
 	doc:     EpochId,
 	/// Command output (no chat skin, [`is_output`]).
 	output:  bool,
-	/// [`Env::visible`], [`Env::focused`], [`Env::window_focused`],
-	/// [`Env::sized_headings`], [`Env::theme_markdown`],
-	/// [`Env::fold_unfocused`], [`Env::attach`], [`Env::draft_editor`] and
-	/// [`Env::settings_window`].
-	flags:   [bool; 9],
+	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`],
+	/// [`Env::window_focused`], [`Env::sized_headings`],
+	/// [`Env::theme_markdown`], [`Env::fold_unfocused`], [`Env::attach`],
+	/// [`Env::draft_editor`] and [`Env::settings_window`].
+	flags:   [bool; 10],
 	/// [`Env::caption`]'s title, glyph and turn.
 	caption: String,
 	glyph:   String,
@@ -2163,8 +2167,9 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags(env: &Env<'_>) -> [bool; 9] {
+	const fn flags(env: &Env<'_>) -> [bool; 10] {
 		[
+			env.reduce_motion,
 			env.visible,
 			env.focused,
 			env.window_focused,
@@ -2194,7 +2199,7 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     surface.doc().epoch(),
 			output:  false,
-			flags:   [false; 9],
+			flags:   [false; 10],
 			caption: String::new(),
 			glyph:   String::new(),
 			turn:    None,

@@ -34,13 +34,14 @@ use crate::checkout;
 
 /// What windows tell the daemon: native surfaces and command lenses on.
 const SURFACES: SurfaceEnv = SurfaceEnv {
-	enabled:    true,
-	dark:       true,
-	hour12:     false,
-	lenses:     true,
-	complete:   false,
-	fold_lines: None,
-	no_tray:    false,
+	enabled:       true,
+	dark:          true,
+	reduce_motion: false,
+	hour12:        false,
+	lenses:        true,
+	complete:      false,
+	fold_lines:    None,
+	no_tray:       false,
 };
 
 /// A shell command the `hello` lens claims (`tern-hello x`), with two

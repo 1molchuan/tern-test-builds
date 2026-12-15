@@ -696,7 +696,7 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 
 /// How much of `source` (bytes) `node` draws, `old` the source it drew from
 /// until now when that changed: all of it, unless it streams in a shown
-/// pane and types out ([`Typing`]).
+/// pane without Reduce Motion and types out ([`Typing`]).
 fn typed(
 	cx: &mut Cx<'_>,
 	node: &Node,
@@ -707,7 +707,7 @@ fn typed(
 	first: bool,
 ) -> usize {
 	let id = node.id();
-	if !stream || !cx.env.visible {
+	if !stream || cx.env.reduce_motion || !cx.env.visible {
 		cx.st.clocks.typing.remove(id);
 		return source.len();
 	}

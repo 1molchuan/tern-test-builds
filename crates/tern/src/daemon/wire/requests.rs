@@ -162,21 +162,23 @@ pub enum Request {
 	/// setting, the window's appearance and its system's clock.
 	Surfaces {
 		/// Answer `hello` and model surfaces.
-		enabled:    bool,
+		enabled:       bool,
 		/// The appearance is dark.
-		dark:       bool,
+		dark:          bool,
+		/// Reduce Motion is on.
+		reduce_motion: bool,
 		/// Show recognized commands' output as native blocks.
-		lenses:     bool,
+		lenses:        bool,
 		/// The window shows native completion: shells start with
 		/// `TERN_COMPLETE=1`.
-		complete:   bool,
+		complete:      bool,
 		/// The window's system reads a 12-hour clock.
-		hour12:     bool,
+		hour12:        bool,
 		/// Long command output folds past this many lines (the "Fold output
 		/// longer than" setting); `None` keeps it whole: no budget, no folds.
-		fold_lines: Option<NonZeroU32>,
+		fold_lines:    Option<NonZeroU32>,
 		/// The "Agents tray" setting is off: `hello` leaves out `tray`.
-		no_tray:    bool,
+		no_tray:       bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.

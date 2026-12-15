@@ -247,3 +247,15 @@
 		}
 	}
 }
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .sf-rw-thumb {
+		transition: transform 0.15s var(--ease);
+	}
+	html.tn-phone .sf-row[data-role='omp.rewind.bar'] > [data-role='omp.actions'] > .sf-rw-primary {
+		&,
+		&:active {
+			transition: transform 0.15s var(--ease);
+		}
+	}
+}

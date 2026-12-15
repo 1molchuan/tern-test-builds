@@ -169,6 +169,18 @@
 		transform: translateY(4px) scale(0.97);
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	.tn-perf-notice {
+		animation: none;
+	}
+	.tn-perf .tn-perf-dot {
+		animation: none;
+	}
+	.tn-perf-notice-layer.out .tn-perf-notice {
+		animation: none;
+		opacity: 0;
+	}
+}
 
 /* Report issue or feature request… (view/report.rs): a kit dialog, out of the way for the paint that takes the
    window's screenshot (`.tn-fb-shooting`). The attached screenshot shows as a thumbnail over the text, 72px tall at

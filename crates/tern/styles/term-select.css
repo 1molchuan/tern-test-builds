@@ -98,3 +98,17 @@
 		transform: translateX(-18px);
 	}
 }
+@keyframes tsFade {
+	from {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ts-menu {
+		& .ts-pill,
+		&.paged .ts-page,
+		&.paged.back .ts-page {
+			animation: tsFade 0.15s linear both;
+		}
+	}
+}

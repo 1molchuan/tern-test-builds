@@ -305,9 +305,22 @@
 	}
 }
 
+@media (prefers-reduced-motion: reduce) {
+	/* the peek fades in, no growth */
+	html.tn-phone.ph-ap-peek #tn-ph-win {
+		animation: phApFade 0.15s var(--out);
+	}
+}
+
 @keyframes phApCheck {
 	from {
 		opacity: 0;
 		transform: scale(0.6);
+	}
+}
+
+@keyframes phApFade {
+	from {
+		opacity: 0;
 	}
 }

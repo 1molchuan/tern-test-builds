@@ -81,6 +81,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
 | `credits` | How many frames you may have unacknowledged (2; [Flow control](operations.md#flow-control)). |
 | `cols`, `cell` | The pane's width in columns and its cell size in pixels. You only need them for `rows` fallback and ANSI-width decisions; `resize` events update them. |
 | `dark` | Whether the terminal shows its dark appearance (`theme` events update it). |
+| `reduceMotion` | Whether Reduce Motion is on (`motion` events update it). You may drop motion-only nodes then. |
 | `hour12` | Whether the user's system reads a 12-hour clock (`3:05 PM`) rather than 24-hour (`15:05`): the window's regional settings (macOS's 24-Hour Time, Windows' short time format, GNOME's or Cinnamon's clock format, else `LC_TIME`, on Linux), even when your program runs on another machine. Format the times you show with it (`hour12` in JavaScript's `toLocaleTimeString`); your own process's locale may not know. |
 
 Terminal features:
@@ -130,7 +131,7 @@ Waiting for the reply delays the first paint by a round trip. When the
 environment names Tern (`TERM_PROGRAM=tern`) and you aren't inside a
 multiplexer (tmux included), you may send `o` and your first `f` at once,
 on assumed v1 capabilities: every kind, `apc` 65536 and `credits` 2, `cols` from the
-terminal size, `hour12` false. Switch the tty to raw input before the
+terminal size, `reduceMotion` and `hour12` false. Switch the tty to raw input before the
 query goes out, so Tern's events aren't echoed by a cooked tty. The reply
 still decides when it arrives: its `kinds`, `apc`, `credits` and appearance
 replace the assumptions. If DA1 answers without a reply, or none arrives

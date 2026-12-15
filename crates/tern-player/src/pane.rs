@@ -331,6 +331,7 @@ fn env(
 	Env {
 		surfaces,
 		dark,
+		reduce_motion: false,
 		font,
 		ui_font: font,
 		cell,

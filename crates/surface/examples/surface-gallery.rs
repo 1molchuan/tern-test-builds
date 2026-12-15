@@ -106,6 +106,7 @@ fn main() {
 			let env = Env {
 				surfaces: screen.surfaces(),
 				dark: theme == Theme::Dark,
+				reduce_motion: false,
 				font: FONT,
 				ui_font: FONT,
 				cell: CELL,

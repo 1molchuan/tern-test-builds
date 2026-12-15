@@ -229,3 +229,10 @@
 		transform: translateY(-6px);
 	}
 }
+
+@media (prefers-reduced-motion: reduce) {
+	.tpp-row {
+		animation-name: ppFade;
+		animation-delay: 0s;
+	}
+}

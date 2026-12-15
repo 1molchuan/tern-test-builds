@@ -368,9 +368,11 @@
 	&.caret-fade .sf-editor.focused .sf-caret {
 		animation: tv-caret-fade 1s steps(6) infinite;
 	}
+	.sf-still &.caret-fade .sf-editor.focused .sf-caret,
 	.sf-paused &.caret-fade .sf-editor.focused .sf-caret,
 	.sf-unfocused &.caret-fade .sf-editor.focused .sf-caret,
 	.sf-blurred &.caret-fade .sf-editor.focused .sf-caret,
+	&.caret-fade .sf-still .sf-editor.focused .sf-caret,
 	&.caret-fade .sf-paused .sf-editor.focused .sf-caret,
 	&.caret-fade .sf-unfocused .sf-editor.focused .sf-caret,
 	&.caret-fade .sf-blurred .sf-editor.focused .sf-caret {
@@ -627,6 +629,13 @@ html.tn-phone .tv.live .tv-back {
 		}
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .tv-back,
+	html.tn-phone .tv .tv-back.far,
+	html.tn-phone .tv .tv-back.far:active {
+		transform: translateX(-50%);
+	}
+}
 @keyframes tvBack {
 	from {
 		opacity: 0;
@@ -865,6 +874,16 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 		transform: translateY(40%);
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	.tv-step,
+	.tv .tv-step.scrolled {
+		transform: none;
+		transition: opacity 0.15s var(--ease);
+	}
+	.tv-chip:active .tv-chip-pill {
+		transform: none;
+	}
+}
 
 /* ---------- overlay scrollbar: a kit rail (Grid::bar) painting the thumb
    and the marks' ticks into its content box, which the horizontal padding
@@ -1058,6 +1077,12 @@ html.tn-phone {
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .tv-bar.has.marked,
+	html.tn-phone .tv-bar.has.marked.scrub {
+		transition: opacity 0.12s var(--ease);
 	}
 }
 /* rubber band: the cells spring back to rest after an overscroll */
@@ -1529,6 +1554,22 @@ html.tn-phone {
 		transform: scale(1);
 	}
 }
+/* reduced motion: the copy feedback holds still for its moment instead */
+@media (prefers-reduced-motion: reduce) {
+	.tv-hitpulse.on {
+		animation: none !important;
+		opacity: 0;
+	}
+	.tv-copied.on {
+		animation: none !important;
+		opacity: 1;
+	}
+	.tv-flashes.on .tv-flash {
+		animation: none !important;
+		opacity: 1;
+		background: rgb(from var(--accent) r g b/28%);
+	}
+}
 
 /* ---------- touch selection (termview `touchsel`, TermHost::touch_select):
    teardrop handles at the selection's ends (44px targets), the loupe above a
@@ -1626,5 +1667,18 @@ html.tn-phone {
 	from {
 		opacity: 0;
 		transform: scale(0.94);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tv-handle {
+		animation: tvHandleFade 0.15s linear both;
+	}
+	.tv-tsel.dragging .tv-loupe {
+		animation: tvHandleFade 0.12s linear both;
+	}
+}
+@keyframes tvHandleFade {
+	from {
+		opacity: 0;
 	}
 }

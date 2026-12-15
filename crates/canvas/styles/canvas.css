@@ -951,6 +951,16 @@
 	}
 }
 
+/* Reduced motion: the palette fades in and out (kit stills the rest). */
+@media (prefers-reduced-motion: reduce) {
+	.cv .cv-pal {
+		animation: cvFade 0.15s linear backwards !important;
+		&.out {
+			animation: cvPalOut 0.1s linear forwards !important;
+		}
+	}
+}
+
 /* The eraser's mode words in the style panel (Object, Partial). */
 .cv .cv-opt.cv-word {
 	font: 500 12px/1 var(--sans);

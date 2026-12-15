@@ -1182,5 +1182,17 @@ button.cp-sw:hover {
 			box-shadow: none;
 		}
 	}
+
+	/* ---------- reduced motion: the caret holds */
+	.sf-still & .sf-select-caret {
+		animation: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.kit-controlled-select {
+		.sf-select-caret {
+			animation: none;
+		}
+	}
 }
 }

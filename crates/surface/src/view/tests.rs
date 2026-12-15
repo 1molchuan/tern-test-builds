@@ -41,6 +41,7 @@ impl Keyboard {
 		let env = Env {
 			surfaces:          self.screen.surfaces(),
 			dark:              false,
+			reduce_motion:     false,
 			font:              DESIGN_FONT,
 			ui_font:           DESIGN_FONT,
 			cell:              Size::new(8.0, 17.0),

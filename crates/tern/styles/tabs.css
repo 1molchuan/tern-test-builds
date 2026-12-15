@@ -604,7 +604,8 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
    The title dims to --t3 (--t2 on the active or hovered tab) under a --t1
    band: a 200% gradient whose band starts and ends just off either edge
    (it travels 1.6× the title's width per sweep), holding still between
-   sweeps (surface.css: the engine sleeps through a flat stretch). */
+   sweeps (surface.css: the engine sleeps through a flat stretch).
+   Reduced motion holds it at rest, dimmed. */
 .tt.working .nm,
 .tn-vt .nav-row.working .lbl {
 	--sh-lo: var(--t3);

@@ -24,7 +24,7 @@
 //! ([`stencil_term::Terminal::set_visible`]).
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
-//! hidden or shown (the appearance goes out from
+//! hidden or shown (the appearance and Reduce Motion go out from
 //! [`crate::session::Session::set_surface_view`]). A session daemon of
 //! the sight level tells `visible` itself, from what every window shows
 //! ([`stencil_term::Sight::FarEnd`]); a window going out of sight tells
@@ -211,6 +211,8 @@ const WARM_MS: f64 = 250.0;
 struct Look {
 	/// Dark appearance.
 	pub dark:              bool,
+	/// Reduce Motion.
+	pub reduce_motion:     bool,
 	/// Markdown headings scale by level (else annotated).
 	pub sized_headings:    bool,
 	/// Chats' Markdown headings, inline code and bullets take the theme's
@@ -295,6 +297,7 @@ impl Look {
 		let env = app.session.surface_env();
 		Self {
 			dark: env.dark,
+			reduce_motion: env.reduce_motion,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			theme_markdown: app.session.settings.md_colors() == crate::settings::MarkdownColors::Theme,
 			split_diffs: app.session.settings.surface_diffs == DiffLayout::Split,
@@ -804,6 +807,7 @@ fn env<'a>(
 	Env {
 		surfaces,
 		dark: cx.dark,
+		reduce_motion: cx.reduce_motion,
 		font: cx.font,
 		ui_font: cx.ui_font,
 		cell,

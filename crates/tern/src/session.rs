@@ -708,6 +708,7 @@ impl Session {
 				surfaces: stencil_term::SurfaceEnv {
 					enabled: native_surfaces,
 					dark: true,
+					reduce_motion: false,
 					// The system's clock, read once; headless runs keep 24-hour so
 					// they stay deterministic.
 					hour12: !ephemeral && stencil_platform::hour12().unwrap_or(false),
@@ -3751,7 +3752,8 @@ impl Session {
 	pub fn toggle_native_surfaces(&mut self) {
 		self.settings.native_surfaces = !self.settings.native_surfaces;
 		self.save_settings();
-		self.set_surface_view(self.looks.surfaces.dark);
+		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.looks.surfaces;
+		self.set_surface_view(dark, reduce_motion);
 	}
 
 	/// Sets surface Markdown headings (`None`: the chat style's) and saves it.
@@ -4066,7 +4068,8 @@ impl Session {
 		settings.clamp();
 		self.settings = settings;
 		self.save_settings();
-		self.set_surface_view(self.looks.surfaces.dark);
+		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.looks.surfaces;
+		self.set_surface_view(dark, reduce_motion);
 	}
 
 	/// Saves the settings (never for ephemeral sessions; written off this

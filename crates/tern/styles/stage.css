@@ -689,6 +689,18 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 }
 
+@media (prefers-reduced-motion: reduce) {
+	.tn-pane.bell .tn-body::after {
+		animation: none;
+	}
+	.tn-body:is(.rip-bell, .rip-drop) {
+		filter: none;
+		animation: none;
+	}
+	.tn-glow :is(.tn-glow-ring, .tn-glow-band) {
+		animation: none;
+	}
+}
 @media (prefers-contrast: more) {
 	.tn-glow {
 		.tn-glow-bloom {
@@ -739,7 +751,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 
 /* a pane whose output is recorded (view/record.rs): the agent glow's edge light in red, --bad into a deeper (light) or
    brighter (dark) red and back, over an agent's glow and a finished turn's ring, so the pane reads as on air in every
-   window showing it; paused or full, the light dims and stands. More contrast drops the
+   window showing it; paused or full, the light dims and stands. Reduced motion keeps it still; more contrast drops the
    bloom as for the agent glow. The phone keeps its edge dark (attention.css) and shows the pill alone. */
 .tn-pane.recording .tn-glow {
 	--tn-rec-hi: light-dark(
@@ -909,6 +921,16 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		transform: none;
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	.tn-pane.recording .tn-glow :is(.tn-glow-ring, .tn-glow-band) {
+		animation: none;
+	}
+	.tn-rec {
+		.tn-rec-dot {
+			animation: none;
+		}
+	}
+}
 @media (prefers-contrast: more) {
 	.tn-rec {
 		box-shadow:
@@ -1044,6 +1066,14 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	to {
 		opacity: 0;
 		background-image: perimeter-gradient(10px, 1, var(--tn-secure-stops));
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tn-secure {
+		transform: none;
+		:is(.tn-secure-ring, .tn-secure-band) {
+			animation: none;
+		}
 	}
 }
 @media (prefers-contrast: more) {

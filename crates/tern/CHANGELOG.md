@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 - Files pane: **Sort By** sorts each folder by Name, Date Modified, Date Created or Manual; under Manual, drag rows or press ⇧⌘↑/⇧⌘↓, and Tern remembers each folder's order
 - **Wikilinks**: type `[[` in a Markdown file or note to pick a note to link, ⌘-click a `[[name]]` link to open it, and create the note when it doesn't exist yet
 - **tmux control mode**: run `tmux -CC` (or `tmux -CC attach`, also over ssh) in a pane and each tmux window opens as a tab with its panes as Tern panes; typing, resizing and closing go to tmux, and Escape in the `tmux -CC` pane detaches
+- **Reduce motion**: Settings › Appearance › Reduce motion stills Tern's spinners, pulses and shimmers and settles transitions at once; System, the default, follows your system's Reduce Motion setting
 
 #### iOS & Android
 

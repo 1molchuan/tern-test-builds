@@ -107,6 +107,9 @@
 			&.open {
 				background-color: rgb(from var(--accent) r g b/9%);
 			}
+			&.flash {
+				animation: tn-sd-flash 0.15s linear;
+			}
 			&.lifted {
 				scale: 1.02;
 				border-radius: 12px;

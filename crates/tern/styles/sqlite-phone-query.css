@@ -64,6 +64,11 @@
 	.sqq-push {
 		animation: sqqPush 500ms spring(500ms, 0) both;
 	}
+	@media (prefers-reduced-motion: reduce) {
+		.sqq-push {
+			animation: sqqPushFade 200ms ease-out both;
+		}
+	}
 
 	.sqq-help,
 	.sqq-note {
@@ -1204,5 +1209,14 @@
 	}
 	to {
 		transform: translateX(0);
+	}
+}
+
+@keyframes sqqPushFade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
 	}
 }

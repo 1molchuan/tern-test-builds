@@ -28,7 +28,7 @@ with the program's other output.
 | --- | --- | --- |
 | What is shown | The program | A document of nodes from the [element vocabulary](../elements/index.md), changed by frames of ops. |
 | Layout | Tern | The program never measures text. It needs the width in cells (`cols` in the hello reply and `resize` events) only for the `rows` fallback and ANSI output width. |
-| Animation | Tern | Motion kinds (`spinner`, `shimmer`, `elapsed`, …) are clocked by Tern. The program sends no per-frame updates. |
+| Animation | Tern | Motion kinds (`spinner`, `shimmer`, `elapsed`, …) are clocked by Tern, which honors Reduce Motion. The program sends no per-frame updates. |
 | State and input | The program | Keys reach the program as pty input. Its editors, selection lists and modes stay its own state machines, drawn from the state it sends. Pointer actions come back as events. |
 | View-only state | Tern | Hover and scroll position are Tern's alone and reported only by a `scroll` node with `report`. Folding and a click on an `el` checkbox or radio change at once in the window and are reported (`toggle`, `change`), so the program can mirror them. |
 | Theme | Tern | Tern's theme colors the surface; a program can add its own stylesheets. |

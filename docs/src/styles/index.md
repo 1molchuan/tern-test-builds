@@ -200,6 +200,7 @@ Sheets can read them; don't set them.
 | `.sf-sans` | The surface opened with `font: "sans"`: the UI face (`13px/18px` Geist), identifiers in tabular figures, code in mono ([Surfaces](../protocol/surfaces.md#open-and-close)). |
 | `.sf-main` / `.sf-dock` / `.sf-layer` | Which region. |
 | `.sf-chat-reader` / `.sf-chat-spine` / `.sf-chat-console` | Tern's Chat style setting. Inline and screen surfaces (omp sessions, plugin blocks); flow output and lens blocks take none. See [Chat skins](#chat-skins). |
+| `.sf-still` | Reduce Motion is on: loops stop, shimmers go plain, indeterminate bars hold still. |
 | `.sf-paused` | The pane is hidden: loops pause and resume where they were. |
 | `.sf-unfocused` | The pane isn't the one being typed in: carets hold steady. |
 | `.sf-folded` | The pane isn't the one being typed in and Tern's Keep composer open setting (`keep_composer_open` in `settings.json`) is off, the default: omp's composer folds to one row. |
@@ -351,15 +352,20 @@ for the shown theme. Two ways to follow it:
 color with Tern's variables (`--t1`…`--t4`, `--accent`, `--ok`, `--sf-c-*`,
 `--tc`), which already switch. See [CSS Variables](variables.md).
 
-## Motion and hidden panes
+## Reduced motion and hidden panes
 
-Tern runs all motion. It does not honor the system's Reduce Motion setting:
-`@media (prefers-reduced-motion: reduce)` parses and never matches.
+Tern runs all motion and honors Reduce Motion two ways:
+
+- `.sf-still` on the regions while the setting is on. Tern's sheets stop
+  spinners, shimmers, pulses and effort arcs under it.
+- `@media (prefers-reduced-motion: reduce)`, which Tern supports.
 
 `.sf-paused` (a hidden pane) and `.sf-covered` (a sheet over the pane) pause
 animations without resetting them. If you add your own endless animation,
-pause it under `.sf-paused`. Transitions and one-off animations need nothing
-from you.
+stop it under `.sf-still` and pause it under `.sf-paused`. Transitions and
+one-off animations need nothing from you: under Reduce Motion the engine
+holds what moves and shortens fades
+([Transitions and animations](css.md#transitions-and-animations)).
 
 Write endless animations with ordinary easing; Tern paces them. Motion
 (transforms, positions, sizes, background positions) runs at the display's
@@ -372,6 +378,9 @@ jump, such as a blink:
 ```css
 .sf-main[data-surface='plugin.build.status'] [data-role='build.live'] {
 	animation: build-pulse 1.2s ease-in-out infinite;
+}
+.sf-still [data-role='build.live'] {
+	animation: none;
 }
 .sf-paused [data-role='build.live'] {
 	animation-play-state: paused;

@@ -409,6 +409,24 @@
 		}
 	}
 }
+/* reduced motion: the window and its content come in on one short fade, never a blank slab first */
+@media (prefers-reduced-motion: reduce) {
+	.tn-stage > .pf.sheet.on {
+		animation: tnPfFade 0.15s var(--ease);
+		> .pf-nav,
+		> .pf-scroll {
+			animation: none;
+		}
+	}
+	.tn-stage > .pf.sheet .pf-doc.arrive {
+		animation: none;
+	}
+}
+@keyframes tnPfFade {
+	from {
+		opacity: 0;
+	}
+}
 @keyframes tnPfIn {
 	from {
 		background-color: transparent;

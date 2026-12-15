@@ -1310,7 +1310,8 @@ parents and glides from where it showed to its new place and size in
 200 ms (`transitionMs` sets another, up to 1000; 0 snaps), and so do the
 siblings and section heads it pushes when they carry one. New keys fade in
 where they land; a key that leaves fades out where it was. Counts, state
-and actions are the new view's at once: only the drawing catches up. Two nodes sharing a `motionKey` in one
+and actions are the new view's at once: only the drawing catches up. With
+reduced motion everything snaps. Two nodes sharing a `motionKey` in one
 container animate neither, and Tern logs it once. Without `transition`
 nothing moves.
 
@@ -1356,7 +1357,7 @@ To reopen a sidebar at the width the user left it, read its share before
 closing it from `cx.session:layout(tab)`: a `TabTree` split's `ratio` is
 its first child's share, so a left sidebar's share is its split's `ratio`
 and a right one's `1 - ratio`. The pane beside still gives way with the
-usual split motion.
+usual split motion, which `reduce_motion` turns off.
 
 ```lua
 local pane, err = cx.canvas:open({

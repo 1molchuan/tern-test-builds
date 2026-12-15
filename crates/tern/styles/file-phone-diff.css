@@ -467,3 +467,21 @@
 		transform: scale(1.06);
 	}
 }
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ed.touch {
+		.ed-disk-card {
+			animation-name: edDiskCardFade;
+			animation-duration: 0.15s;
+		}
+		.ed-mg-stage.on {
+			animation: none;
+		}
+	}
+}
+
+@keyframes edDiskCardFade {
+	from {
+		opacity: 0;
+	}
+}

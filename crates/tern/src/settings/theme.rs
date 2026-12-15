@@ -344,3 +344,29 @@ impl ComposerText {
 		}
 	}
 }
+
+/// Whether Tern's motion is reduced: animations and transitions jump to
+/// their end, the fire and the running pulses hold still, and programs are
+/// told to drop their own motion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReduceMotion {
+	/// As the system's Reduce Motion setting says.
+	#[default]
+	System,
+	/// Always reduced.
+	On,
+	/// Never reduced, whatever the system says.
+	Off,
+}
+
+impl ReduceMotion {
+	/// Whether motion is reduced while the system's setting is `system`.
+	pub const fn applies(self, system: bool) -> bool {
+		match self {
+			Self::System => system,
+			Self::On => true,
+			Self::Off => false,
+		}
+	}
+}

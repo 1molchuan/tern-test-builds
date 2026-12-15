@@ -43,8 +43,8 @@ use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
 pub use theme::{
-	ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors, Material, Ripples,
-	ThemePref,
+	ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors, Material,
+	ReduceMotion, Ripples, ThemePref,
 };
 
 /// The settings file name inside [`config_dir`].
@@ -445,6 +445,8 @@ pub struct Settings {
 	pub pointer_shape:           PointerShape,
 	/// When terminals show their scrollbar: while scrolling, always or never.
 	pub scrollbar:               Scrollbar,
+	/// Whether motion is reduced: following the system, always, or never.
+	pub reduce_motion:           ReduceMotion,
 	/// How hard terminals ripple when files are dropped onto them or a
 	/// bell rings.
 	pub ripples:                 Ripples,
@@ -1304,6 +1306,7 @@ impl Default for Settings {
 			cursor:                  CursorSettings::default(),
 			pointer_shape:           PointerShape::default(),
 			scrollbar:               Scrollbar::default(),
+			reduce_motion:           ReduceMotion::System,
 			ripples:                 Ripples::default(),
 			crt_power_off:           false,
 			link_click:              LinkClick::default(),

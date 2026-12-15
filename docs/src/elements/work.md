@@ -410,7 +410,8 @@ defined, else `--live` / `--sf-bad`; `--sf-run-a` is the running tint's
 alpha (0.04 dark, 0.05 light). The approval card's ring and tint, the strip
 and the chip's dot read `--warn`. Colors are Tern's semantic token colors
 (see [CSS Variables](../styles/variables.md)). The spinner, bar and head
-motion and the chip's pulse animate.
+motion and the chip's pulse stop under reduced motion and in still views
+(`.sf-still`); the approval panel then fades in without its drop.
 
 ```lua
 local ui = tern.ui
@@ -591,7 +592,8 @@ Plus the common `actions`.
 | Line 2 | `.sf-agent-now` with `.ic`, `.tn`, `.intent`, `.time`, `.retry` (inner, may change) |
 | Content | `.sf-agent-kids` (inner, may change) |
 
-Variables: `--sf-depth` (set per node). The pulse and the meter fill animate.
+Variables: `--sf-depth` (set per node). The pulse and the meter fill animate,
+and stop under reduced motion and in still views.
 
 ```lua
 local ui = tern.ui
@@ -810,7 +812,8 @@ Plus the common `actions` on the node.
 | Content, body | `.sf-trace-body`, `.sf-trace-prose` (inner, may change) |
 | Sources | `.sf-trace-srcs`, `.sf-trace-srcs-l`, `.sf-trace-src[data-hue]` (0–5), `.sf-trace-src .dot` (inner, may change) |
 
-The ring, the shimmer and the folds animate.
+The ring, the shimmer and the folds animate, and stop under reduced motion and in
+still views (`.sf-still`); timers still tick.
 
 ## `stacktrace`
 
@@ -1008,7 +1011,8 @@ the host's open, or reuse what you do for `activate`).
 | Foot | `.sf-st-foot` (inner, may change) |
 
 Variables: `--st-row` on the node is the height of a `mono` line and of a
-library-fold row (24px). The folds and the `split` code pane animate in.
+library-fold row (24px). The folds and the `split` code pane animate in: a fade
+in place under reduced motion.
 
 ## `checklist`
 
@@ -1105,7 +1109,9 @@ folds and the reminder disclosure are local and send nothing.
 | HUD | `.sf-ck-pill` with `.t`, `.n`; `.sf-ck-pop` (inner, may change) |
 | Reminder | `.sf-ck-rh` with `.ic`, `.t`, `.n`, `.sf-chev` (inner, may change) |
 
-The ring's fill is a `stroke-dasharray` set inline.
+The ring's fill is a `stroke-dasharray` set inline. Under reduced motion the pop,
+the strike and the popover are short fades in place, the ring fills at once and
+the active dot stops pulsing.
 
 ```lua
 local ui = tern.ui
@@ -1339,7 +1345,8 @@ Parts with nothing to show carry `.sf-hidden`.
 
 Variables on the node: `--msg-bubble` (the end-side bubble fill), `--msg-other` (the
 start-side bubble fill in `bubble`), `--msg-av` (the avatar column's width and the
-avatar's size). Messages arrive with a short rise and fade.
+avatar's size). Messages arrive with a short rise and fade; it, the hover fades and
+the pending shimmer stop under reduced motion and in still views (`.sf-still`).
 
 ## `suggestions`
 
@@ -1357,7 +1364,8 @@ clicked; the program puts the text in the composer or sends it.
 - `cards`: a two-column grid of small cards, the text over a muted `detail` (the
   reason to pick it). An item's `icon` shows at its top left.
 
-Items arrive staggered and lift a little under the pointer. Long texts end in an ellipsis: on one line in chips and rows, after two
+Items arrive staggered and lift a little under the pointer (neither under reduced
+motion). Long texts end in an ellipsis: on one line in chips and rows, after two
 lines in cards.
 
 ```lua
@@ -1434,7 +1442,8 @@ numbers) binds them itself and acts as on `activate`; the keycaps only show them
 | Icon, text, detail | `.sf-sug-ic`, `.sf-sug-body`, `.sf-sug-text`, `.sf-sug-detail` (inner, may change) |
 | Keycaps (`rows`) | `.sf-sug-keys.kbds > .kbd` (inner, may change) |
 
-Variables: `--i` on an item is its index (up to 12), which staggers the entrance.
+Variables: `--i` on an item is its index (up to 12), which staggers the entrance. The
+entrance and the lift stop under reduced motion and in still views (`.sf-still`).
 
 ## `questions`
 
@@ -1607,7 +1616,8 @@ with `aria-valuenow`; a list question is a `group` named by its prompt.
 | A `list` question | `.q-q` (`.open`, `.done`), `.q-num`, `.q-ok`, `.q-sum` (inner, may change) |
 | Foot | `.q-foot`, `.q-fill`; the buttons are `.sf-button`s (inner, may change) |
 
-The choices' transitions are off in a hidden pane (`.sf-paused`).
+The choices' transitions last 150 ms at most under reduced motion and are off in
+a hidden pane (`.sf-paused`).
 
 ## `block`
 

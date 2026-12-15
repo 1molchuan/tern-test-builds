@@ -51,9 +51,23 @@ const CREDITS: u64 = 2;
 /// Features the `hello` reply lists ([`Screen::surface_features`] leaves
 /// `tray` out while [`SurfaceEnv::no_tray`], and what the views cannot draw,
 /// [`Screen::set_surface_blind`]).
-const FEATURES: [&str; 15] = [
-	"blobs", "settle", "adopt", "dock", "aside", "scroll", "styles", "flow", "font", "pace", "tray",
-	"annotate", "window", "jobs", "inline",
+const FEATURES: [&str; 16] = [
+	"blobs",
+	"settle",
+	"adopt",
+	"dock",
+	"reduce-motion",
+	"aside",
+	"scroll",
+	"styles",
+	"flow",
+	"font",
+	"pace",
+	"tray",
+	"annotate",
+	"window",
+	"jobs",
+	"inline",
 ];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
@@ -221,7 +235,7 @@ impl Screen {
 
 	/// Sets what the `hello` reply tells programs, and whether surfaces are
 	/// modeled at all (when not, every TSP message is ignored). Sends
-	/// nothing: the host reports `theme`/`features` changes itself.
+	/// nothing: the host reports `theme`/`motion`/`features` changes itself.
 	pub const fn set_surface_env(&mut self, env: SurfaceEnv) {
 		self.tsp.surfaces.env = env;
 	}
@@ -631,6 +645,7 @@ impl Screen {
 					"cols": self.cols,
 					"cell": {"w": self.cell_px.width, "h": self.cell_px.height},
 					"dark": self.tsp.surfaces.env.dark,
+					"reduceMotion": self.tsp.surfaces.env.reduce_motion,
 					"hour12": self.tsp.surfaces.env.hour12,
 				});
 				self.surface_reply("r", &reply);

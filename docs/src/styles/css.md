@@ -973,7 +973,7 @@ A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()
 ### `@media`
 
 ```css
-@media (max-width: 720px) and (prefers-contrast: more) { … }
+@media (max-width: 720px) and (prefers-reduced-motion: reduce) { … }
 ```
 
 | Feature | Values |
@@ -1083,6 +1083,25 @@ of values that cannot interpolate.
 `backdrop-filter: none` → `glass()` forms the glass at `opacity: 1`. Lists that differ in kind at some position,
 or hold `url()` or a registered function without an identity, switch discretely. Background colors interpolate with
 their alpha in premultiplied sRGB, so a glass face can arrive from `transparent` at `opacity: 1`.
+
+Under Reduce Motion (`prefers-reduced-motion: reduce`) the engine makes motion gentler for every sheet, with no rules
+of yours:
+
+- A transition of a travel property (`transform`, `translate`, `scale`, `rotate`, `top`/`right`/`bottom`/`left`,
+  `width`/`height` and their `min-`/`max-` limits, margins, paddings, `flex-basis`, `gap`, `grid-template-rows` and
+  `grid-template-columns`, `clip-path`, `background-position`, `stroke-dasharray`, `stroke-dashoffset`,
+  `-stencil-shape`) does not run: the new value applies at once.
+- A `@keyframes` animation (and a Rust `animate()` one) holds each travel property on the keyframe it rests on: where
+  a finite animation ends, where an endless one starts.
+- Everything else (opacity, colors, `filter` and `backdrop-filter`, shadows, custom properties) still animates. A
+  finite transition or animation then lasts at most 150ms, and `spring()` easings lose their bounce. Endless
+  animations keep their pace.
+- Scroll-driven animations (`animation-timeline` other than `auto`) follow the user's own scrolling and are left as
+  authored.
+
+Use `@media (prefers-reduced-motion: reduce) { … }` only for what the engine cannot know, such as stopping a looping
+pulse. The caret already does. Rust code that picks its own reduced form calls `Document::animate_exact`, which plays
+its keyframes as given.
 
 ## Scoped sheets
 

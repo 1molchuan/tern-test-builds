@@ -843,6 +843,19 @@ body > .pop.closing {
 	-stencil-rail-hover: var(--t1);
 }
 
+/* accessibility, whatever the theme: under reduced motion (the system's, or Settings › Appearance › Reduce motion) the
+   engine drops travel itself (a transform, inset or size change lands at once, arrivals hold their resting place and
+   fade over at most 150ms); here looping motion stops: spinners, pulses and shimmers run once and rest */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-iteration-count: 1 !important;
+	}
+	.sdot.live::after {
+		animation: none;
+	}
+}
 /* a scroll container whose content passes under chrome or a floating bar: its top and bottom edges fade
    (Scroll::fade_edges adds it) */
 .kit-scroll-fade {

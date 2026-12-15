@@ -309,3 +309,23 @@
 		transform: translateY(8px);
 	}
 }
+@keyframes cmpFade {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes cmpFadeOut {
+	to {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone {
+		#cmp {
+			animation: cmpFade 0.2s var(--out);
+			&.out {
+				animation: cmpFadeOut 0.2s var(--out) forwards;
+			}
+		}
+	}
+}

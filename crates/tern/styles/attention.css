@@ -1121,6 +1121,11 @@
 		transform: translate(-50%, 8px);
 	}
 }
+@keyframes lkFade {
+	from {
+		opacity: 0;
+	}
+}
 @keyframes atRing {
 	to {
 		transform: scale(1);
@@ -1142,5 +1147,38 @@
 	100% {
 		opacity: 0;
 		transform: translateX(250%);
+	}
+}
+
+/* fewer and gentler: no travel, no fill motion, no glint; the check just
+   shows */
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone {
+		.lk-ring,
+		.lk-busy {
+			animation: none;
+		}
+		#tn-ph-top.lk-on .lk-fill {
+			transform: none;
+			animation: none;
+		}
+		.lk-pill,
+		.lk-fail,
+		.lk-keys {
+			animation: lkFade 0.15s var(--ease);
+		}
+		.at-glint {
+			display: none;
+		}
+		.at-check.on {
+			.at-ring {
+				transform: none;
+				animation: none;
+			}
+			.at-tick {
+				clip-path: none;
+				animation: none;
+			}
+		}
 	}
 }

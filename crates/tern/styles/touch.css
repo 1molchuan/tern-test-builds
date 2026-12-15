@@ -61,6 +61,12 @@
 	}
 }
 
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .tp-press.tp-btn:active {
+		transform: none;
+	}
+}
+
 /* The keyboard and panel are sibling hosts on a tablet and card children on
    the phone. Both use the same keyboard clearance. */
 @scope (:root.tn-touch) {

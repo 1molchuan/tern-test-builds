@@ -180,3 +180,8 @@
 		opacity: 0;
 	}
 }
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .sf-block-seg::before {
+		transition: transform 0.15s var(--ease);
+	}
+}

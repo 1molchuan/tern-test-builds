@@ -55,11 +55,28 @@ impl From<&Request> for pb::Request {
 			},
 			&Request::CancelList { id } => Kind::CancelList(request::CancelList { id }),
 			&Request::Whoami { pane } => Kind::Whoami(request::Whoami { pane }),
-			&Request::Surfaces { enabled, dark, lenses, complete, hour12, fold_lines, no_tray } => {
-				Kind::Surfaces(
-					SurfaceEnv { enabled, dark, hour12, lenses, complete, fold_lines, no_tray }.into(),
-				)
-			},
+			&Request::Surfaces {
+				enabled,
+				dark,
+				reduce_motion,
+				lenses,
+				complete,
+				hour12,
+				fold_lines,
+				no_tray,
+			} => Kind::Surfaces(
+				SurfaceEnv {
+					enabled,
+					dark,
+					reduce_motion,
+					hour12,
+					lenses,
+					complete,
+					fold_lines,
+					no_tray,
+				}
+				.into(),
+			),
 			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
 			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
 			&Request::Process { id, pane } => Kind::Process(request::Process { id, pane }),
@@ -319,9 +336,26 @@ impl TryFrom<pb::Request> for Request {
 			Kind::CancelList(m) => Self::CancelList { id: m.id },
 			Kind::Whoami(m) => Self::Whoami { pane: m.pane },
 			Kind::Surfaces(m) => {
-				let SurfaceEnv { enabled, dark, hour12, lenses, complete, fold_lines, no_tray } =
-					m.into();
-				Self::Surfaces { enabled, dark, lenses, complete, hour12, fold_lines, no_tray }
+				let SurfaceEnv {
+					enabled,
+					dark,
+					reduce_motion,
+					hour12,
+					lenses,
+					complete,
+					fold_lines,
+					no_tray,
+				} = m.into();
+				Self::Surfaces {
+					enabled,
+					dark,
+					reduce_motion,
+					lenses,
+					complete,
+					hour12,
+					fold_lines,
+					no_tray,
+				}
 			},
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
 			Kind::Inspect(m) => Self::Inspect { id: m.id },
