@@ -708,8 +708,9 @@ struct Book {
 	remotes:   Vec<SocketAddr>,
 	/// Whether the peer's candidates changed since the last look.
 	refresh:   bool,
-	/// When the next probing round is due (a dialer's, while no direct
-	/// path carries the connection).
+	/// When the next probing round is due (a dialer's, while one can run:
+	/// no direct path carries the connection and both ends have
+	/// candidates; [`Book::round_due`]).
 	round_at:  Option<Instant>,
 	/// Rounds since the connection last left a direct path.
 	rounds:    u32,
@@ -956,6 +957,7 @@ impl Book {
 			Side::Dialer => select(&seen, self.selected),
 			Side::Acceptor => follow(&seen, self.chosen),
 		};
+		let mut left_direct = false;
 		if chosen != self.selected {
 			let was_direct = self.selected.is_some() && !self.relayed_selected();
 			self.selected = chosen;
@@ -965,14 +967,48 @@ impl Book {
 				track.heard = now;
 			}
 			self.apply(quic);
-			if self.relayed_selected() && was_direct {
-				self.rounds = 0;
-				self.round_at = Some(now + EAGER_EVERY);
-			}
+			left_direct = was_direct && self.relayed_selected();
 		}
-		if self.side == Side::Dialer {
+		let arrived = self.side == Side::Dialer && self.refresh;
+		if arrived {
+			self.refresh = false;
+			self.remotes = quic
+				.get_remote_nat_traversal_addresses()
+				.unwrap_or_default();
+		}
+		if self.round_due(left_direct, arrived, now) {
 			self.probe(quic, now);
 		}
+	}
+
+	/// Settles when the next probing round is due, at `now`, after the
+	/// connection `left` a direct path (rounds start over, the first
+	/// [`EAGER_EVERY`] on) and the peer's candidates `arrived` (one within
+	/// [`FIRST_ROUND`]); whether one is due now. Only a dialer probes, and
+	/// only while no direct path carries the connection and both ends have
+	/// candidates. Otherwise none is due: a deadline left to pass would wake
+	/// the connection's task at once, pass after pass.
+	fn round_due(&mut self, left: bool, arrived: bool, now: Instant) -> bool {
+		if left {
+			self.rounds = 0;
+		}
+		let direct = self.selected.is_some() && !self.relayed_selected();
+		if self.side == Side::Acceptor
+			|| direct
+			|| self.remotes.is_empty()
+			|| self.locals.is_empty()
+		{
+			self.round_at = None;
+			return false;
+		}
+		if left {
+			self.round_at = Some(now + EAGER_EVERY);
+		}
+		if arrived {
+			let soon = now + FIRST_ROUND;
+			self.round_at = Some(self.round_at.map_or(soon, |at| at.min(soon)));
+		}
+		now >= *self.round_at.get_or_insert(now)
 	}
 
 	/// Gives the selected path the connection and the others standby
@@ -1014,30 +1050,10 @@ impl Book {
 		}
 	}
 
-	/// The dialer's probing: a round when the peer's candidates are known,
-	/// no direct path carries the connection, and one is due.
+	/// The dialer's probing round, due at `now` ([`Book::round_due`]): it
+	/// advertises and permits, sends the peer its candidates, and has noq
+	/// probe the peer's.
 	fn probe(&mut self, quic: &noq::Connection, now: Instant) {
-		if self.refresh {
-			self.refresh = false;
-			self.remotes = quic
-				.get_remote_nat_traversal_addresses()
-				.unwrap_or_default();
-			if !self.remotes.is_empty() {
-				let soon = now + FIRST_ROUND;
-				self.round_at = Some(self.round_at.map_or(soon, |at| at.min(soon)));
-			}
-		}
-		let direct = self.selected.is_some() && !self.relayed_selected();
-		if direct || self.remotes.is_empty() || self.locals.is_empty() {
-			if direct {
-				self.round_at = None;
-			}
-			return;
-		}
-		let due = *self.round_at.get_or_insert(now);
-		if now < due {
-			return;
-		}
 		self.advertise(quic);
 		if let Some(permits) = &self.direct.0.permits {
 			for remote in &self.remotes {
@@ -1071,6 +1087,7 @@ mod tests {
 	use std::net::Ipv4Addr;
 
 	use super::*;
+	use crate::conn::PathKind;
 
 	/// A path as the selection sees it.
 	fn seen(id: u32, relayed: bool, rtt_ms: u64, rank: u8, samples: u32, silent: bool) -> Seen {
@@ -1310,5 +1327,67 @@ mod tests {
 		assert!(permits.allows(dialed, now), "the permit outlives the flood");
 		assert!(permits.allows(source(flood - 1), now), "the source that made room is heard");
 		assert!(!permits.allows(source(0), now), "the flood's first sources are forgotten");
+	}
+
+	/// A `side` connection task's book at `now`: on the relay (path 0) with
+	/// a direct path (1) beside it, both ends' candidates known.
+	fn book(side: Side, now: Instant) -> Book {
+		let at = SocketAddr::from(([192, 168, 1, 7], 8376));
+		let track = |relayed| Track { remote: at, relayed, rx: 0, heard: now, samples: 0 };
+		let active = ActivePath { kind: PathKind::Relayed, addr: None, rtt: None, id: PathId::ZERO };
+		Book {
+			side,
+			direct: Direct::new(Candidates::None, at, None, None, None),
+			state: Arc::new(PathState::live(active)),
+			paths: HashMap::from([(PathId::ZERO, track(true)), (PathId::from(1_u32), track(false))]),
+			pending: Vec::new(),
+			selected: Some(PathId::ZERO),
+			chosen: None,
+			locals: vec![at],
+			remotes: vec![at],
+			refresh: false,
+			round_at: None,
+			rounds: 0,
+			open: true,
+			permitted: None,
+		}
+	}
+
+	/// An acceptor back on the relay from a direct path has no round due
+	/// (it never probes), so once a round's time passes its task still
+	/// sleeps until its next look instead of waking at once, pass after
+	/// pass (one core spun under `tern remote serve`).
+	#[test]
+	fn an_acceptor_back_on_the_relay_never_has_a_round_due() {
+		let now = Instant::now();
+		let mut book = book(Side::Acceptor, now);
+		assert!(!book.round_due(true, false, now));
+		let later = now + EAGER_EVERY;
+		assert!(!book.round_due(false, false, later));
+		assert_eq!(book.round_at, None);
+		assert!(book.wake(later).is_some_and(|wake| wake > later), "the task sleeps");
+	}
+
+	/// A dialer's round is due only while one can run: the peer
+	/// withdrawing its candidates, or a direct path taking the connection,
+	/// clears the deadline instead of leaving it to pass; the candidates
+	/// coming back bring a round within [`FIRST_ROUND`].
+	#[test]
+	fn a_dialer_has_a_round_due_only_while_one_can_run() {
+		let now = Instant::now();
+		let mut book = book(Side::Dialer, now);
+		assert!(!book.round_due(true, false, now), "back on the relay, the next round waits");
+		assert_eq!(book.round_at, Some(now + EAGER_EVERY));
+		let later = now + EAGER_EVERY;
+		let remotes = std::mem::take(&mut book.remotes);
+		assert!(!book.round_due(false, true, later));
+		assert_eq!(book.round_at, None, "no peer candidates, no round due");
+		assert!(book.wake(later).is_some_and(|wake| wake > later), "the task sleeps");
+		book.remotes = remotes;
+		assert!(!book.round_due(false, true, later));
+		assert!(book.round_due(false, false, later + FIRST_ROUND));
+		book.selected = Some(PathId::from(1_u32));
+		assert!(!book.round_due(false, false, later + LAZY_EVERY));
+		assert_eq!(book.round_at, None, "a direct path carries the connection");
 	}
 }

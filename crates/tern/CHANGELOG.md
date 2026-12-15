@@ -50,6 +50,7 @@ versions (`src/changelog.rs`).
 - Pane cards keep their outline along the top and sides of the window with Settings › Appearance › Edge gap at 0, as they already did along the bottom
 - Dialogs on Windows and Linux show Ctrl+Enter on their send button instead of ⌘⏎
 - Report issue or feature request… sends reports again instead of failing with error 413
+- `tern remote serve` no longer keeps a CPU core at 100% after its connection moves between a direct path and the relay
 
 ## 0.9.56
 
