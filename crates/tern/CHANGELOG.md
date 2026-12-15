@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 - Git views and diffs open at once instead of waiting seconds for ovnfs checkouts' change counts or a repository refresh; a checkout's count fills in once ready
 - Git views refresh less often while refreshing is slow, and per-file line counts no longer vanish when more than about 30,000 files changed
 - Git views update from file changes instead of re-reading the repository every few seconds, and the Files pane, pane headers and git views share one status read per change
+- On Linux, the Files pane's git marks update when a file is written in place, not only when an editor saves it by replacing the file
 - Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
 
 ## 0.9.56

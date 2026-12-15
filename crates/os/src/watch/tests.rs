@@ -104,6 +104,27 @@ fn file_watch_follows_writes_atomic_saves_and_removal() {
 }
 
 #[test]
+fn tree_watch_reports_a_file_written_in_place() {
+	use std::io::Write as _;
+
+	let scratch = Scratch::new();
+	let file = scratch.0.join("f.txt");
+	fs::write(&file, "x").unwrap();
+	let (sink, events) = channel();
+	let watch = tree(&scratch.0, LATENCY, sink).unwrap();
+	watch.add(&scratch.0);
+	settle(&events);
+	// Appending keeps every entry: only the content changes.
+	fs::OpenOptions::new()
+		.append(true)
+		.open(&file)
+		.unwrap()
+		.write_all(b"y")
+		.unwrap();
+	expect(&events, &Event::Dir(scratch.0.clone()));
+}
+
+#[test]
 fn dropped_watches_never_call_the_sink() {
 	let scratch = Scratch::new();
 	let file = scratch.0.join("f.txt");

@@ -29,12 +29,15 @@ use super::{
 };
 
 /// What tree watches listen for: entries coming and going, their
-/// attributes, and the directory itself going.
+/// attributes, a file written (once, as the writer closes it; a file kept
+/// open while written to shows when it closes), and the directory itself
+/// going.
 const TREE_MASK: u32 = libc::IN_CREATE
 	| libc::IN_DELETE
 	| libc::IN_MOVED_FROM
 	| libc::IN_MOVED_TO
 	| libc::IN_ATTRIB
+	| libc::IN_CLOSE_WRITE
 	| libc::IN_DELETE_SELF
 	| libc::IN_MOVE_SELF
 	| libc::IN_ONLYDIR;
