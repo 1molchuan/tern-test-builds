@@ -498,3 +498,22 @@ fn old_fold_switches_carry_over_to_the_fold_switches() {
 	}
 	let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn saving_keeps_a_symlinked_file_a_link() {
+	let root = std::env::temp_dir().join(format!("tern-settings-link-{}", std::process::id()));
+	let dir = root.join("config");
+	let dotfiles = root.join("dotfiles");
+	std::fs::create_dir_all(&dir).expect("dir");
+	std::fs::create_dir_all(&dotfiles).expect("dotfiles");
+	let real = dotfiles.join(FILE);
+	std::fs::write(&real, b"{}").expect("write");
+	std::os::unix::fs::symlink(&real, dir.join(FILE)).expect("link");
+	let settings = Settings { font_size: 17, ..Settings::default() };
+	write(&dir, settings.changes().expect("json")).expect("save");
+	assert!(std::fs::symlink_metadata(dir.join(FILE)).expect("meta").file_type().is_symlink());
+	assert!(std::fs::read_to_string(&real).expect("read").contains(r#""font_size": 17"#));
+	assert_eq!(Settings::load_from(&dir).font_size, 17);
+	std::fs::remove_dir_all(&root).ok();
+}

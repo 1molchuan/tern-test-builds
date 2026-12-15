@@ -1992,17 +1992,21 @@ fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &
 
 /// Writes `changes` ([`Settings::changes`]) to `dir/settings.json`
 /// atomically, keeping what the file held that the settings did not read
-/// ([`with_unread`]).
+/// ([`with_unread`]). A symlinked `settings.json` (dotfiles managers) stays a
+/// link: the file it points at is replaced instead.
 #[cfg(native)]
 fn write(dir: &Path, changes: Value) -> io::Result<()> {
 	let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
 	std::fs::create_dir_all(dir)?;
-	let old = std::fs::read(dir.join(FILE)).ok();
+	let link = dir.join(FILE);
+	let target = std::fs::canonicalize(&link).unwrap_or(link);
+	let old = std::fs::read(&target).ok();
 	let json =
 		serde_json::to_vec_pretty(&with_unread(changes, old.as_deref())).map_err(io::Error::other)?;
-	let tmp = dir.join(format!("{FILE}.tmp"));
+	let mut tmp = target.clone().into_os_string();
+	tmp.push(".tmp");
 	std::fs::write(&tmp, json)?;
-	std::fs::rename(&tmp, dir.join(FILE))
+	std::fs::rename(&tmp, &target)
 }
 
 /// The window's own settings a plugin UI's `settings` capability reads
