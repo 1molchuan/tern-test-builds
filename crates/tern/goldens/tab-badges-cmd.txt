@@ -1,0 +1,16 @@
+# Holding ⌘ alone (PCs: Ctrl+Shift) for half a second numbers the current session's first nine tabs too, as ⌥
+# does, since ⌘1…⌘9 jump there; ⌘2 picks the second tab and the numbers stay while ⌘ is held.
+ready
+run "ls -G"
+tab new
+rename "build"
+running "cargo watch -x test"
+tab new
+split right
+running "nvim src/main.rs"
+keydown Meta
+wait 600
+shot tab-badges-cmd
+key Meta+2
+shot tab-badges-cmd-picked
+keyup Meta

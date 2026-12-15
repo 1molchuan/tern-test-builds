@@ -664,6 +664,8 @@ pub struct Stage {
 	pressed:            Option<u64>,
 	/// `.tn-stage` size last passed to [`resized`].
 	last_size:          gfx::Size,
+	/// How many panes each tab shown held at its last sync ([`balance`]).
+	counts:             HashMap<u64, usize>,
 }
 
 impl Stage {
@@ -1922,6 +1924,25 @@ fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
 	})
 }
 
+/// Evens out the active tab's splits once a block opened or closed in it
+/// since it last showed, with Settings › Appearance › Panes › Balance splits
+/// on ([`Settings::balance_splits`](crate::settings::Settings)). A tab first
+/// seen (the window opening, a restored session) keeps its dividers.
+fn balance(app: &mut Tern) {
+	let Some((tab, count)) = app.session.tab().map(|t| (t.id, t.root.count())) else {
+		return;
+	};
+	let before = app.stage.counts.insert(tab, count);
+	if app.stage.counts.len() > app.session.tabs.len() {
+		let tabs = &app.session.tabs;
+		app.stage.counts.retain(|id, _| tabs.iter().any(|t| t.id == *id));
+	}
+	if app.session.settings.balance_splits && before.is_some_and(|n| n != count) {
+		let floor = floor(app);
+		app.session.equalize(tab, floor);
+	}
+}
+
 /// Syncs panes, layout, dividers, headers, cards and grids with the
 /// session, and gives the focused pane keyboard focus.
 fn sync(app: &mut Tern) {
@@ -1929,6 +1950,7 @@ fn sync(app: &mut Tern) {
 	let ripples = app.session.settings.ripples;
 	let heading = std::mem::take(&mut app.stage.heading);
 	sync_face(app);
+	balance(app);
 	app.session.fit(floor(app));
 	// The headers' git parts: read the directories now on screen.
 	app.session.watch_git();

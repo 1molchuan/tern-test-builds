@@ -530,17 +530,17 @@ pub fn tooltip(
 	out
 }
 
-/// How long ⌥ stays down alone before the tabs show their numbers (ms): the
-/// rest of a chord begun with it (⌃⌥⇧, ⌥⌫, ⌥←) comes well within it, so
-/// chords never flash them.
+/// How long ⌥ or ⌘ stays down alone before the tabs show their numbers
+/// (ms): the rest of a chord begun with it (⌃⌥⇧, ⌥⌫, ⌘T) comes well within
+/// it, so chords never flash them.
 const NUMBERS_MS: f64 = 500.0;
 
-/// Where ⌥'s tab numbers stand ([`hold_numbers`]).
+/// Where the tab numbers stand ([`hold_numbers`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Numbers {
 	#[default]
 	Hidden,
-	/// ⌥ is down alone: they show when the timer fires, [`NUMBERS_MS`] after
+	/// ⌥ or ⌘ is down alone: they show when the timer fires, [`NUMBERS_MS`] after
 	/// it went down.
 	Held(TimerId),
 	Shown,
@@ -551,7 +551,7 @@ pub const fn numbers(app: &Tern) -> bool {
 	matches!(app.tabbar.nums, Numbers::Shown)
 }
 
-/// Whether ⌥ alone is held for the tabs' numbers: they show, or will once
+/// Whether ⌥ or ⌘ alone is held for the tabs' numbers: they show, or will once
 /// it has stayed down for [`NUMBERS_MS`].
 pub const fn numbers_held(app: &Tern) -> bool {
 	!matches!(app.tabbar.nums, Numbers::Hidden)
@@ -568,7 +568,7 @@ fn sync_lead_width(doc: &mut Document, lead: NodeId) {
 	doc.style(lead).var("--tb-lead-w", Length::Px(w));
 }
 
-/// Follows whether ⌥ alone is held (`keys::numbers`): the tabs show their
+/// Follows whether ⌥ or ⌘ alone is held (`keys::numbers`): the tabs show their
 /// numbers once it has stayed down for [`NUMBERS_MS`], and hide them (or
 /// never show them) as it ends.
 pub fn hold_numbers(app: &mut Tern, held: bool) {

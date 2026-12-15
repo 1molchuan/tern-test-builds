@@ -28,6 +28,8 @@ versions (`src/changelog.rs`).
 - Settings › Pinch to zoom text turns off pinch zoom of the text size; ⌘+, ⌘− and ⌘0 keep working, and web pages keep their own pinch
 - **Import themes**: paste a terminalcolors.com theme page, or a Ghostty or Alacritty color scheme's URL or file, into Settings › Appearance › Import theme, or run `tern themes import`
 - **Tern's manual in a pane**: `tern docs --pane`, Open Tern manual (also in the Help menu) and Search Tern manual… show the built-in manual offline, rendered, with links between pages
+- **Resize splits from the palette**: Grow block, Shrink block and Size block to 1/3, 1/2 or 2/3, each bindable to a key
+- **Balance splits**: Settings › Appearance › Panes › Balance splits evens out a tab's splits whenever a block opens or closes in it
 
 #### iOS & Android
 
@@ -89,6 +91,7 @@ versions (`src/changelog.rs`).
 
 - With pane headers on, the open tab of a split shows only its block icons, since the headers already name its panes
 - A tab's hover card shows each pane's full name, an omp session's title included, wrapping long names instead of cutting them short
+- Holding ⌘ (Ctrl+Shift on Windows and Linux) shows the tab numbers too, as holding ⌥ does
 
 #### Remote
 

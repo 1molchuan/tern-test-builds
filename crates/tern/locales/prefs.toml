@@ -21657,6 +21657,12 @@ vi = "dòng trạng thái tmux"
 zh-Hans = "tmux 状态栏"
 zh-Hant = "tmux 狀態列"
 
+[prefs.appearance.balance_splits]
+en = "Balance splits"
+
+[prefs.appearance.balance_splits_hint]
+en = "Even out a tab's splits whenever a block opens or closes in it."
+
 [prefs.appearance.macos_s_own_close_minimize_and_full]
 en = "macOS's own close, minimize and full screen buttons in the tab bar; off, Tern draws its own in their place."
 ar = "يعرض أزرار macOS الأصلية للإغلاق والتصغير وملء الشاشة في شريط علامات التبويب. عند تعطيل الخيار، يعرض Tern أزراره الخاصة بدلًا منها."

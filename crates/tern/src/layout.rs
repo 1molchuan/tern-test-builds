@@ -127,6 +127,29 @@ const fn extent(rect: Rect, axis: Axis) -> f32 {
 /// (and, deep in nested splits, lower it).
 pub const MIN_RATIO: f32 = 0.1;
 
+/// A preset size for a pane: its share of the split holding it
+/// (`size_pane:…`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Share {
+	/// A third.
+	Third,
+	/// Half.
+	Half,
+	/// Two thirds.
+	TwoThirds,
+}
+
+impl Share {
+	/// The share as a fraction.
+	pub const fn fraction(self) -> f32 {
+		match self {
+			Self::Third => 1.0 / 3.0,
+			Self::Half => 0.5,
+			Self::TwoThirds => 2.0 / 3.0,
+		}
+	}
+}
+
 /// The smallest pane, in fractions of the tab's width and height: the
 /// absolute minimum every split keeps for the panes on both its sides,
 /// however deeply they nest.
@@ -347,6 +370,14 @@ impl Node {
 		let mut out = Vec::new();
 		self.collect(&mut out);
 		out
+	}
+
+	/// How many panes are under this node.
+	pub fn count(&self) -> usize {
+		match self {
+			Self::Leaf(_) => 1,
+			Self::Split(s) => s.a.count() + s.b.count(),
+		}
 	}
 
 	/// Appends the pane ids under this node to `out`.
@@ -688,6 +719,30 @@ impl Node {
 		}
 		let (a, b) = cut(area, s.axis, s.ratio);
 		s.a.set_ratio_in(a, split, ratio, floor) || s.b.set_ratio_in(b, split, ratio, floor)
+	}
+
+	/// Pane `pane`'s share (0 to 1) of the split it is a direct child of;
+	/// `None` when no split holds it directly.
+	pub fn share(&self, pane: u64) -> Option<f32> {
+		let Self::Split(s) = self else {
+			return None;
+		};
+		if *s.a == Self::Leaf(pane) {
+			Some(s.ratio)
+		} else if *s.b == Self::Leaf(pane) {
+			Some(1.0 - s.ratio)
+		} else {
+			s.a.share(pane).or_else(|| s.b.share(pane))
+		}
+	}
+
+	/// Grows pane `pane` by `step` of the split it is a direct child of (a
+	/// negative `step` shrinks it), clamped as [`Self::set_ratio`] clamps;
+	/// false when no split holds it directly.
+	pub fn grow(&mut self, pane: u64, step: f32, floor: Floor) -> bool {
+		self
+			.share(pane)
+			.is_some_and(|share| self.set_share(pane, share + step, floor))
 	}
 
 	/// Gives pane `pane` `share` (a fraction, 0 to 1) of the split it is a
@@ -1218,6 +1273,24 @@ mod tests {
 		assert!(near(root.ratio(10), 0.2));
 		assert!(!root.set_share(9, 0.5, Floor::NONE));
 		assert!(!Node::Leaf(1).set_share(1, 0.5, Floor::NONE));
+	}
+
+	#[test]
+	fn growing_a_pane_moves_only_its_own_split_its_way() {
+		let mut root = tree();
+		let near = |r: Option<f32>, want: f32| r.is_some_and(|r| (r - want).abs() < EPS);
+		// Pane 3 is split 11's second child: growing it lowers the ratio.
+		assert!(root.grow(3, 0.1, Floor::NONE));
+		assert!(near(root.share(3), 0.6));
+		assert!(near(root.ratio(11), 0.4));
+		assert!(near(root.ratio(10), 0.5), "only the pane's own split moves");
+		assert!(root.grow(1, -0.1, Floor::NONE));
+		assert!(near(root.share(1), 0.4));
+		// Held to the floor.
+		assert!(root.grow(1, -5.0, Floor { w: 0.2, h: 0.1 }));
+		assert!(near(root.share(1), 0.2));
+		assert!(!Node::Leaf(1).grow(1, 0.1, Floor::NONE));
+		assert_eq!(root.share(9), None);
 	}
 
 	/// 1 / (2 / (3 / 4)): four panes stacked by three nested splits.

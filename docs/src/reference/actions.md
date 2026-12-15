@@ -104,6 +104,11 @@ Every command can be overridden. The override is consulted at the top of the com
 | `close_pane` | Close block | ⌘W | Ctrl+Shift+W | Destructive (palette tints it) |
 | `zoom` | Zoom block | ⇧⌘⏎ | Ctrl+Shift+R | |
 | `equalize` | Even out splits | ⌃⌘= | Alt+Shift+= | |
+| `grow_pane` | Grow block | | | Grows the focused block within the split holding it, a step at a time |
+| `shrink_pane` | Shrink block | | | |
+| `size_pane:third` | Size block to 1/3 | | | Gives the focused block that share of the split holding it |
+| `size_pane:half` | Size block to 1/2 | | | |
+| `size_pane:two_thirds` | Size block to 2/3 | | | |
 | `next_pane` | Next block | ⌘] | Ctrl+Shift+] | In a browser block ⌘] goes forward in the page instead ([`browser.forward`](#browser-blocks-browser)) |
 | `previous_pane` | Previous block | ⌘[ | Ctrl+Shift+[ | In a browser block ⌘[ goes back in the page instead ([`browser.back`](#browser-blocks-browser)) |
 | `move_pane:left` | Move pane left | ⌥⇧⌘← | Ctrl+Alt+Shift+Home | |

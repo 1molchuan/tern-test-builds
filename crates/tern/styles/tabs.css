@@ -401,7 +401,7 @@ html.csd {
 	}
 }
 
-/* tab numbers: once ⌥ alone has stayed down a moment (view/keys.rs) .tn-nums
+/* tab numbers: once ⌥ or ⌘ alone has stayed down a moment (view/keys.rs) .tn-nums
    sits on each tab list's host (#tabbar's tabs, #sidebar; tabbar.rs
    hold_numbers) and the current session's first nine tabs show the digit
    ⌥N picks them with, a kit keycap in place of their alert, dot or

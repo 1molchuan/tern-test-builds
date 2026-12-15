@@ -653,6 +653,10 @@ pub struct Settings {
 	/// tmux running in a pane has its status line drawn as Tern's own, in
 	/// the pane headers' look (`view::tmux`).
 	pub tmux_status:             bool,
+	/// A tab's splits even out whenever a block opens in it or closes, as
+	/// Even out splits does (`view::stage`); off by default, so dividers
+	/// stay where they were dragged.
+	pub balance_splits:          bool,
 	/// Glass, clear or solid surfaces.
 	pub material:                Material,
 	/// How much of the terminal's background covers the desktop through
@@ -1316,6 +1320,7 @@ impl Default for Settings {
 			widget_look:             crate::widgets::Look::default(),
 			widgets_hidden:          false,
 			tmux_status:             true,
+			balance_splits:          false,
 			material:                Material::default(),
 			opacity:                 DEFAULT_OPACITY,
 			pane_opacity:            None,

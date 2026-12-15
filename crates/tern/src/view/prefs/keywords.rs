@@ -36,6 +36,10 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 		(stencil_i18n::tr!("prefs.agents.thought_lines"), "thought lines thinking lines max lines"),
 		(stencil_i18n::tr!("prefs.pages.show_hidden_files"), "dotfiles"),
 		(stencil_i18n::tr!("prefs.pages.auto_save"), "autosave"),
+		(
+			stencil_i18n::tr!("prefs.appearance.balance_splits"),
+			"equalize even out auto resize panes blocks",
+		),
 		(stencil_i18n::tr!("core.update_view.update_automatically"), "auto update upgrade"),
 	];
 	let table = table.map(|(label, words)| (label.to_lowercase(), words));

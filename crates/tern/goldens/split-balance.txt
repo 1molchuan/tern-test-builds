@@ -1,0 +1,18 @@
+# Settings › Appearance › Panes › Balance splits: with it on, a third block opening beside the second evens out
+# all three (a third each, not a half and two quarters), and closing it gives the two left a half each.
+ready
+prefs appearance
+prefs search "balance splits"
+click "[aria-label=\"Balance splits\"]"
+shot split-balance-prefs
+prefs close
+run "ls -G"
+split right
+run "git status -sb"
+split right
+run "git log --oneline -6 --color=always"
+wait 300
+shot split-balance-open
+close
+wait 300
+shot split-balance-close

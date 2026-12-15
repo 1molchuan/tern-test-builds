@@ -350,6 +350,16 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		|s| s.tmux_status,
 		|s, v| s.tmux_status = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.balance_splits"),
+		&stencil_i18n::tr!("prefs.appearance.balance_splits_hint"),
+		|s| s.balance_splits,
+		|s, v| s.balance_splits = v,
+	);
 
 	programs(doc, prefs, model);
 }

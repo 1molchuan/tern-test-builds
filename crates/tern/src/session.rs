@@ -2726,6 +2726,31 @@ impl Session {
 		self.touch();
 	}
 
+	/// Grows the focused pane by [`RESIZE_STEP`] of the split holding it, or
+	/// shrinks it, every pane keeping `floor`.
+	pub fn grow_focused(&mut self, grow: bool, floor: Floor) {
+		if let Some(tab) = self.tab_mut() {
+			let step = if grow { RESIZE_STEP } else { -RESIZE_STEP };
+			tab.root.grow(tab.focus, step, floor);
+		}
+		self.touch();
+	}
+
+	/// Gives the focused pane `share` of the split holding it, every pane
+	/// keeping `floor`.
+	pub fn size_focused(&mut self, share: crate::layout::Share, floor: Floor) {
+		if let Some(tab) = self.tab_mut() {
+			tab.root.set_share(tab.focus, share.fraction(), floor);
+		}
+		self.touch();
+	}
+
+	/// Whether the focused pane shares a split with another, for
+	/// [`Self::grow_focused`] and [`Self::size_focused`].
+	pub fn focused_in_split(&self) -> bool {
+		self.tab().is_some_and(|t| t.root.share(t.focus).is_some())
+	}
+
 	/// Sets split `split`'s ratio in the active tab, every pane keeping
 	/// `floor`.
 	pub fn set_ratio(&mut self, split: u64, ratio: f32, floor: Floor) {

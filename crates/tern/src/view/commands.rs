@@ -18,7 +18,7 @@ use stencil_ui::Shortcut;
 
 use super::{Tern, find, hosts, keymap, menus, palette, picker, prefs, theme_picker, vtabs};
 use crate::{
-	layout::{Axis, Corner, Dir},
+	layout::{Axis, Corner, Dir, Share},
 	session::Scroll,
 	settings::{
 		self, BlockKind, FocusEdge, Headings, Layout, MarkdownColors, PaneHeaders, TabOrientation,
@@ -681,6 +681,45 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.equalize"),
 		icon: Icon::Split,
 	}],
+	/// Grow the focused pane within the split holding it.
+	GrowPane => [{
+		id: "grow_pane",
+		label: "Grow block",
+		localized: stencil_i18n::tr!("core.commands.grow_pane"),
+		icon: Icon::Split,
+		keywords: &["resize", "split", "bigger", "larger", "divider"],
+		localized_keywords: "core.command_keywords.grow_pane",
+	}],
+	/// Shrink the focused pane within the split holding it.
+	ShrinkPane => [{
+		id: "shrink_pane",
+		label: "Shrink block",
+		localized: stencil_i18n::tr!("core.commands.shrink_pane"),
+		icon: Icon::Split,
+		keywords: &["resize", "split", "smaller", "divider"],
+		localized_keywords: "core.command_keywords.shrink_pane",
+	}],
+	/// Give the focused pane a preset share of the split holding it.
+	SizePane(Share) => [
+		(Share::Third) => {
+			id: "size_pane:third",
+			label: "Size block to 1/3",
+			localized: stencil_i18n::tr!("core.commands.size_pane_third"),
+			icon: Icon::Split,
+		},
+		(Share::Half) => {
+			id: "size_pane:half",
+			label: "Size block to 1/2",
+			localized: stencil_i18n::tr!("core.commands.size_pane_half"),
+			icon: Icon::Split,
+		},
+		(Share::TwoThirds) => {
+			id: "size_pane:two_thirds",
+			label: "Size block to 2/3",
+			localized: stencil_i18n::tr!("core.commands.size_pane_two_thirds"),
+			icon: Icon::Split,
+		},
+	],
 	/// Focus the next pane.
 	NextPane => [{
 		id: "next_pane",
@@ -2652,6 +2691,8 @@ impl Command {
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
 			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
+			// A block sharing a split to grow, shrink or size within it.
+			Self::GrowPane | Self::ShrinkPane | Self::SizePane(_) => app.session.focused_in_split(),
 			// A pane to park, or to move in with another tab's: a block that
 			// has its tab to itself stays with it.
 			Self::ParkPane | Self::MovePaneToTab => app
@@ -3176,6 +3217,14 @@ impl Command {
 				if let Some(id) = app.session.tab().map(|t| t.id) {
 					app.session.equalize(id, floor);
 				}
+			},
+			Self::GrowPane | Self::ShrinkPane => {
+				let floor = super::stage::floor(app);
+				app.session.grow_focused(self == Self::GrowPane, floor);
+			},
+			Self::SizePane(share) => {
+				let floor = super::stage::floor(app);
+				app.session.size_focused(share, floor);
 			},
 			Self::NextPane => s.focus_cycle(1),
 			Self::PrevPane => s.focus_cycle(-1),

@@ -33,11 +33,12 @@
 //! kitty's Ctrl+Shift chords (Ctrl+Shift+T, Ctrl+Shift+Enter, …), so plain
 //! Ctrl chords reach the program; the Windows/Super key has no defaults.
 //!
-//! While ⌥ alone is held, the tab lists show each of the current session's
-//! first nine tabs' numbers, the digits ⌥1…9 pick them with
-//! ([`numbers`]); releasing ⌥, another modifier joining, a key other than a
-//! digit (⌥⌫, ⌥←) or the window losing focus hides them. An auto-hidden
-//! tab column comes out for them only once ⌥ has stayed down a moment
+//! While ⌥ or ⌘ alone is held (PCs: Alt, or Ctrl+Shift), the tab lists show
+//! each of the current session's first nine tabs' numbers, the digits ⌥1…9
+//! and ⌘1…9 pick them with ([`numbers`]); releasing it, another modifier
+//! joining, a key other than a digit (⌥⌫, ⌘T) or the window losing focus
+//! hides them. An auto-hidden
+//! tab column comes out for them only once the key has stayed down a moment
 //! (`sidebar`).
 //!
 //! | keys | action |
@@ -870,6 +871,9 @@ const fn moves_stage(action: &Action) -> bool {
 					| Command::SplitRight
 					| Command::SplitDown
 					| Command::Equalize
+					| Command::GrowPane
+					| Command::ShrinkPane
+					| Command::SizePane(_)
 					| Command::Zoom
 					| Command::MovePane(_)
 					| Command::NextLayout
@@ -1309,15 +1313,16 @@ fn follow_numbers_event(doc: &mut Document, ev: &mut Event) {
 	super::defer_tracked(doc, move |app| follow_numbers(app, &press, down));
 }
 
-/// The document's capture-phase key listener: follows ⌥ alone held for the
-/// tabs' numbers ([`numbers`], [`tabbar::hold_numbers`]) whatever handles
-/// the key, as a focused grid keeps
-/// ⌥⌫ from the document's own listeners. None show while the left ⌥ types
-/// characters ([`option_types`]).
+/// The document's capture-phase key listener: follows ⌥ or ⌘ alone held for
+/// the tabs' numbers ([`numbers`], [`tabbar::hold_numbers`]) whatever
+/// handles the key, as a focused grid keeps
+/// ⌥⌫ from the document's own listeners. ⌥ shows none while the left ⌥
+/// types characters ([`option_types`]).
 fn follow_numbers(app: &mut Tern, press: &KeyPress, down: bool) {
 	let held = tabbar::numbers_held(app);
 	let typing = option_types(app, Modifiers { alt: true, alt_right: false, ..press.mods });
-	tabbar::hold_numbers(app, !typing && numbers(held, press, down));
+	let keyboard = app.session.settings.keyboard();
+	tabbar::hold_numbers(app, numbers(held, press, down, !typing, keyboard));
 }
 
 fn interrupt_event(doc: &mut Document, ev: &mut Event) {
@@ -1559,20 +1564,41 @@ pub(super) fn keyup_app(app: &mut Tern, mods: Modifiers, time: f64, up: Option<&
 	}
 }
 
-/// Whether ⌥ alone is held for the tabs' numbers after a key event (`down`:
-/// a press; `held`: whether it was before it): from a press of the left ⌥
-/// alone until ⌥ goes up, another modifier joins or a key other than a
-/// digit goes down (an ⌥ chord such as ⌥⌫ picks no tab). Hosts report a
-/// modifier key's own flag before (Wayland) or after (macOS, the web) its
-/// change, so ⌥'s own event decides by `down` and every other key by the
+/// Whether a tab-picking modifier alone is held for the tabs' numbers after
+/// a key event (`down`: a press; `held`: whether it was before it): the
+/// left ⌥ (when `option` lets it pick tabs rather than type) or ⌘ —
+/// Ctrl+Shift on a PC `keyboard`, where ⌘ chords land — from the press
+/// completing it until a modifier goes up, another joins or a key other
+/// than a digit goes down (⌥⌫ or ⌘T picks no tab). Hosts report a modifier
+/// key's own flag before (Wayland) or after (macOS, the web) its change, so
+/// a modifier's own event sets its flag by `down`, every other key's by the
 /// flags it carries.
-fn numbers(held: bool, press: &KeyPress, down: bool) -> bool {
-	let m = press.mods;
-	let others = m.secondary || m.shift || m.primary;
+fn numbers(held: bool, press: &KeyPress, down: bool, option: bool, keyboard: Keyboard) -> bool {
+	let mut m = press.mods;
+	let picks = |m: Modifiers| {
+		let option_alone = option && m.alt && !m.alt_right && !(m.secondary || m.shift || m.primary);
+		let cmd = if keyboard.is_pc() { m.primary && m.shift } else { m.primary && !m.shift };
+		option_alone || (cmd && !m.alt && !m.secondary)
+	};
 	match press.key {
-		OPTION => down && !others,
-		Key::Other(code) if code.is_modifier() => false,
-		_ => held && m.alt && !m.alt_right && !others && (!down || digit(press)),
+		Key::Other(code) if code.is_modifier() => {
+			let Some(own) = press.key.modifier() else {
+				return false;
+			};
+			let set = |flag: &mut bool, mine: bool| {
+				if mine {
+					*flag = down;
+				}
+			};
+			set(&mut m.shift, own.shift);
+			set(&mut m.secondary, own.secondary);
+			set(&mut m.alt, own.alt);
+			set(&mut m.primary, own.primary);
+			// The right Option types characters.
+			m.alt_right |= code == Code::AltRight;
+			down && picks(m)
+		},
+		_ => held && picks(m) && (!down || digit(press)),
 	}
 }
 
@@ -2395,6 +2421,7 @@ mod tests {
 		let alt = mods(false, false, true, false);
 		let chord = KeyPress::new;
 		let option = OPTION;
+		let numbers = |held, press: &KeyPress, down| numbers(held, press, down, true, Keyboard::Apple);
 		// macOS and the web report ⌥'s own flag after the change, Wayland
 		// before it.
 		assert!(numbers(false, &chord(option, alt), true));
@@ -2424,6 +2451,33 @@ mod tests {
 		assert!(!numbers(false, &chord(option, mods(true, false, true, false)), true));
 		// The right Option types characters: no numbers.
 		assert!(!numbers(false, &chord(Key::Other(Code::AltRight), alt), true));
+	}
+
+	#[test]
+	fn numbers_show_while_the_tab_chords_modifier_alone_is_held() {
+		let chord = KeyPress::new;
+		let cmd = mods(false, false, false, true);
+		let cmd_key = Key::Other(Code::MetaLeft);
+		let apple = |held, press: &KeyPress, down| numbers(held, press, down, true, Keyboard::Apple);
+		// ⌘ alone, as hosts report its flag after or before the change.
+		assert!(apple(false, &chord(cmd_key, cmd), true));
+		assert!(apple(false, &chord(cmd_key, NONE), true));
+		assert!(!apple(true, &chord(cmd_key, NONE), false), "⌘ up");
+		assert!(apple(true, &chord(Key::Char('3'), cmd), true), "⌘3 keeps them");
+		assert!(!apple(true, &chord(Key::Char('t'), cmd), true), "⌘T hides them");
+		assert!(!apple(true, &chord(Key::Other(Code::ShiftLeft), cmd), true), "⇧⌘ hides them");
+		// On a PC ⌘ chords are Ctrl+Shift: Ctrl alone is the program's.
+		let ctrl_shift = mods(true, false, false, true);
+		let pc = |held, press: &KeyPress, down| numbers(held, press, down, true, Keyboard::Linux);
+		assert!(!pc(false, &chord(cmd_key, cmd), true), "Ctrl alone");
+		assert!(pc(false, &chord(Key::Other(Code::ShiftLeft), cmd), true), "then Shift");
+		assert!(pc(false, &chord(cmd_key, mods(true, false, false, false)), true), "Shift, then Ctrl");
+		assert!(pc(true, &chord(Key::Char('2'), ctrl_shift), true));
+		assert!(!pc(true, &chord(Key::Other(Code::ShiftLeft), ctrl_shift), false), "Shift up");
+		// ⌥ that types characters shows none; ⌘ still does.
+		let typing = |held, press: &KeyPress, down| numbers(held, press, down, false, Keyboard::Apple);
+		assert!(!typing(false, &chord(OPTION, NONE), true));
+		assert!(typing(false, &chord(cmd_key, NONE), true));
 	}
 
 	#[test]
