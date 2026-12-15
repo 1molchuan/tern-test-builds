@@ -14,11 +14,18 @@
 use std::{
 	cell::Cell,
 	ffi::{CStr, c_char, c_int, c_uint, c_void},
+	path::{Path, PathBuf},
 	rc::Rc,
 };
 
-use super::glib::{self, AsyncReady, GError, GList, Glib};
-use crate::{WebContextMenu, WebNav, WebProxy, WebViewEvent, dl::api, webview::SCRIPT_WORLD};
+use super::{
+	engine::Engine,
+	glib::{self, AsyncReady, GError, GList, Glib},
+};
+use crate::{
+	WebContextMenu, WebNav, WebProxy, WebViewEvent, dl::api, webdrive::unique_path,
+	webview::SCRIPT_WORLD,
+};
 
 api! {
 	/// The `WebKitWebView` functions both engines export.
@@ -98,6 +105,7 @@ api! {
 		fn webkit_cookie_manager_add_cookie_finish(*mut c_void, *mut c_void, *mut *mut GError) -> c_int;
 		fn webkit_cookie_manager_delete_cookie(*mut c_void, *mut c_void, *mut c_void, AsyncReady, *mut c_void);
 		fn webkit_cookie_manager_delete_cookie_finish(*mut c_void, *mut c_void, *mut *mut GError) -> c_int;
+		fn webkit_cookie_manager_set_persistent_storage(*mut c_void, *const c_char, c_uint);
 		fn soup_cookie_new(*const c_char, *const c_char, *const c_char, *const c_char, c_int) -> *mut c_void;
 		fn soup_cookie_free(*mut c_void);
 		fn soup_cookie_get_name(*mut c_void) -> *const c_char;
@@ -206,6 +214,106 @@ pub fn clear_data(
 	}
 }
 
+/// `WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE`.
+const COOKIES_SQLITE: c_uint = 1;
+
+/// Keeps the cookies of a persistent store in a SQLite file in `data`, its
+/// data directory (made when missing), through its `cookies` manager:
+/// WebKit holds a store's cookies in memory alone, so they would go with
+/// the process, unless told where to keep them.
+pub fn keep_cookies(api: &Api, cookies: *mut c_void, data: &Path) {
+	if let Err(e) = std::fs::create_dir_all(data) {
+		tracing::warn!(error = %e, "cannot create a web store's directory to keep its cookies");
+		return;
+	}
+	let file = glib::c_string(&data.join("cookies.sqlite").to_string_lossy());
+	// SAFETY: a live cookie manager of a persistent store and a
+	// NUL-terminated path, which it copies.
+	unsafe {
+		(api.webkit_cookie_manager_set_persistent_storage)(cookies, file.as_ptr(), COOKIES_SQLITE);
+	}
+}
+
+/// Saves the downloads of a store (`source`: its network session or web
+/// context, which emits `download-started`) into the user's Downloads
+/// folder, each under a name no file there has yet, unless a driven page's
+/// own directory took it first (`super::drive`, whose handlers run before
+/// these). WebKit's default saves into the home folder where no Downloads
+/// folder is set up, and fails once a file of the name is there.
+pub fn save_downloads(glib: &Glib, source: *mut c_void) {
+	// SAFETY: a live session or context, whose `download-started` passes
+	// the download; the handler takes no data.
+	unsafe {
+		let started: glib::Callback =
+			std::mem::transmute(on_download_started as unsafe extern "C" fn(_, _, _));
+		glib.connect_after(source, c"download-started", started, std::ptr::null_mut());
+	}
+}
+
+/// A store's `download-started`: the download's destination is decided
+/// here ([`on_destination`]) unless a handler before it decides.
+unsafe extern "C" fn on_download_started(
+	_source: *mut c_void,
+	download: *mut c_void,
+	_data: *mut c_void,
+) {
+	let Some(engine) = Engine::loaded() else {
+		return;
+	};
+	// SAFETY: GObject passes the live download; the handler takes no data.
+	unsafe {
+		let destination: glib::Callback =
+			std::mem::transmute(on_destination as unsafe extern "C" fn(_, _, _) -> _);
+		engine
+			.glib()
+			.connect(download, c"decide-destination", destination, std::ptr::null_mut(), None);
+	}
+}
+
+/// A download's `decide-destination`: a new file named after `name` (the
+/// suggested name) in the user's Downloads folder ([`downloads_dir`]).
+unsafe extern "C" fn on_destination(
+	download: *mut c_void,
+	name: *const c_char,
+	_data: *mut c_void,
+) -> c_int {
+	let Some(engine) = Engine::loaded() else {
+		return 0;
+	};
+	let Some(dir) = downloads_dir(engine.glib()) else {
+		return 0;
+	};
+	if let Err(e) = std::fs::create_dir_all(&dir) {
+		tracing::warn!(error = %e, "cannot create the Downloads folder");
+		return 0;
+	}
+	// SAFETY: GObject passes the suggested name.
+	let name = unsafe { glib::text(name) }.unwrap_or_default();
+	let path = glib::c_string(&unique_path(&dir, &name).to_string_lossy());
+	// SAFETY: a live download; WebKit copies the path.
+	unsafe { (engine.webkit().webkit_download_set_destination)(download, path.as_ptr()) };
+	tracing::debug!("web download saving into the Downloads folder");
+	1
+}
+
+/// The user's Downloads folder: the system's (XDG's `XDG_DOWNLOAD_DIR` on
+/// Linux), else `Downloads` in the home folder.
+fn downloads_dir(glib: &Glib) -> Option<PathBuf> {
+	// SAFETY: GLib owns the name it returns.
+	unsafe { glib::text((glib.api.g_get_user_special_dir)(glib::USER_DIRECTORY_DOWNLOAD)) }
+		.map(PathBuf::from)
+		.or_else(|| stencil_sys::user::home().map(|home| home.join("Downloads")))
+}
+
+/// Whether a navigation response that is no attachment is saved rather
+/// than shown: content the engine cannot show, as browsers save it
+/// (WebKit's default drops it), but a `204`, which holds nothing.
+pub const fn saves(shows: bool, status: u16) -> bool {
+	/// `SOUP_STATUS_NO_CONTENT`.
+	const NO_CONTENT: u16 = 204;
+	!shows && status != NO_CONTENT
+}
+
 /// `SoupMessageHeadersForeachFunc`: a header's name and value, the data.
 pub type HeaderEach = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
 
@@ -215,6 +323,8 @@ const LOAD_COMMITTED: c_uint = 2;
 const LOAD_FINISHED: c_uint = 3;
 /// `WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION`.
 const NEW_WINDOW_ACTION: c_uint = 1;
+/// `WEBKIT_POLICY_DECISION_TYPE_RESPONSE`.
+const RESPONSE: c_uint = 2;
 /// `WEBKIT_NETWORK_ERROR_CANCELLED`.
 const CANCELED: c_int = 302;
 /// `WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE`: the response
@@ -355,6 +465,8 @@ struct Hooks {
 	/// frame ([`WebViewEvent::Painted`]); `None` where the engine draws
 	/// the page itself (WebKitGTK): a finished load stands in.
 	painting: Option<Rc<Cell<bool>>>,
+	/// A driver decides the page's navigation responses ([`View::drive`]).
+	driven:   Cell<bool>,
 }
 
 /// One `WebKitWebView` (a reference the wrapper owns) and the handlers
@@ -393,7 +505,14 @@ impl View {
 		gdk_event: bool,
 		painting: Option<Rc<Cell<bool>>>,
 	) -> Self {
-		let hooks = Box::into_raw(Box::new(Hooks { api, glib, view: raw, report, painting }));
+		let hooks = Box::into_raw(Box::new(Hooks {
+			api,
+			glib,
+			view: raw,
+			report,
+			painting,
+			driven: Cell::new(false),
+		}));
 		let data = hooks.cast::<c_void>();
 		// SAFETY: a live view; each handler matches its signal's signature
 		// and `data` lives until `Drop` disconnects them.
@@ -442,6 +561,14 @@ impl View {
 	/// The `WebKitWebView`.
 	pub const fn raw(&self) -> *mut c_void {
 		self.raw
+	}
+
+	/// Leaves the page's navigation responses to its driver
+	/// (`super::drive`), whose `decide-policy` handler runs after this
+	/// view's: it reports each before deciding it.
+	pub fn drive(&self) {
+		// SAFETY: the hooks live as long as the view.
+		unsafe { (*self.hooks).driven.set(true) };
 	}
 
 	/// Loads `url`.
@@ -904,20 +1031,56 @@ unsafe extern "C" fn on_context_menu_gdk(
 	unsafe { on_context_menu(view, menu, hit, data) }
 }
 
-/// `decide-policy`: a new-window request is reported and ignored.
+/// `decide-policy`: a new-window request is reported and ignored; a
+/// navigation response the engine cannot show is saved ([`saves`]) unless
+/// the page is driven ([`View::drive`]).
 unsafe extern "C" fn on_decide_policy(
 	_view: *mut c_void,
 	decision: *mut c_void,
 	kind: c_uint,
 	data: *mut c_void,
 ) -> c_int {
-	if kind != NEW_WINDOW_ACTION {
+	// SAFETY: GObject passes the data.
+	let hooks = unsafe { &*data.cast::<Hooks>() };
+	match kind {
+		// SAFETY: GObject passes a navigation decision for this kind.
+		NEW_WINDOW_ACTION => unsafe { new_window(hooks, decision) },
+		// SAFETY: GObject passes a response decision for this kind.
+		RESPONSE if !hooks.driven.get() => unsafe { save_unshown(hooks.api, decision) },
+		_ => 0,
+	}
+}
+
+/// A response `decision`: saved when [`saves`] says so (handled), else
+/// WebKit's default (which saves attachments).
+///
+/// # Safety
+/// `decision` is a live response policy decision.
+unsafe fn save_unshown(api: &Api, decision: *mut c_void) -> c_int {
+	// SAFETY: per the caller; the response is borrowed.
+	let (shows, status) = unsafe {
+		let response = (api.webkit_response_policy_decision_get_response)(decision);
+		(
+			(api.webkit_response_policy_decision_is_mime_type_supported)(decision) != 0,
+			u16::try_from((api.webkit_uri_response_get_status_code)(response)).unwrap_or(0),
+		)
+	};
+	if !saves(shows, status) {
 		return 0;
 	}
-	// SAFETY: GObject passes a navigation decision for this kind, and the
-	// data.
+	// SAFETY: per the caller.
+	unsafe { (api.webkit_policy_decision_download)(decision) };
+	tracing::debug!("web response saved: the engine cannot show it");
+	1
+}
+
+/// A new-window request `decision`: reported and ignored (handled).
+///
+/// # Safety
+/// `decision` is a live navigation policy decision.
+unsafe fn new_window(hooks: &Hooks, decision: *mut c_void) -> c_int {
+	// SAFETY: per the caller.
 	unsafe {
-		let hooks = &*data.cast::<Hooks>();
 		let api = hooks.api;
 		let action = (api.webkit_navigation_policy_decision_get_navigation_action)(decision);
 		let request = if action.is_null() {

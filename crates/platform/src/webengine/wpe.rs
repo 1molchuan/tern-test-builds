@@ -488,7 +488,8 @@ struct Opened {
 }
 
 /// Opens WPE WebKit: the user's own ([`installed`]), else on Linux the
-/// system's.
+/// system's, which sandboxes its web processes where bubblewrap runs
+/// (`super::engine::settle_sandbox`).
 fn open() -> Result<Opened, String> {
 	if let Some(dir) = installed(LIBRARY) {
 		let path = glib::c_string(&dir.join(LIBRARY).to_string_lossy());
@@ -501,6 +502,7 @@ fn open() -> Result<Opened, String> {
 	#[cfg(target_os = "linux")]
 	{
 		let name = glib::c_string(LIBRARY);
+		super::engine::settle_sandbox();
 		let lib = Library::open(&[&name]).ok_or_else(|| format!("{LIBRARY} not found"))?;
 		Ok(Opened { lib, installed: false })
 	}
@@ -694,18 +696,25 @@ impl Engine {
 	}
 
 	/// The network session of the persistent store kept in `dir`
-	/// ([`store_dir`]; made once).
+	/// ([`store_dir`]; made once), keeping its cookies with its data
+	/// ([`webkit::keep_cookies`]) and saving its downloads
+	/// ([`webkit::save_downloads`]).
 	fn session(&self, dir: &str) -> *mut c_void {
 		if let Some(&session) = self.sessions.borrow().get(dir) {
 			return session as *mut c_void;
 		}
-		let (data, cache) = store_dirs(dir);
-		let path =
-			|dir: Option<std::path::PathBuf>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
-		let (data, cache) = (path(data), path(cache));
+		let (data_dir, cache) = store_dirs(dir);
+		let path = |dir: Option<&std::path::Path>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
+		let (data, cache) = (path(data_dir.as_deref()), path(cache.as_deref()));
 		let ptr = |s: &Option<std::ffi::CString>| s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
 		// SAFETY: NUL-terminated directories (or null: WebKit's defaults).
 		let session = unsafe { (self.wpe_kit.webkit_network_session_new)(ptr(&data), ptr(&cache)) };
+		if let Some(data) = &data_dir {
+			// SAFETY: a live session, which owns its cookie manager.
+			let cookies = unsafe { (self.wpe_kit.webkit_network_session_get_cookie_manager)(session) };
+			webkit::keep_cookies(&self.webkit, cookies, data);
+		}
+		webkit::save_downloads(&self.glib, session);
 		tracing::debug!("web network session created");
 		self
 			.sessions
@@ -854,8 +863,12 @@ impl Engine {
 		let dir = store_dir(store);
 		let session = match &dir {
 			Some(dir) => self.session(dir),
-			// SAFETY: a plain constructor; the reference is ours.
-			None => unsafe { (self.wpe_kit.webkit_network_session_new_ephemeral)() },
+			None => {
+				// SAFETY: a plain constructor; the reference is ours.
+				let session = unsafe { (self.wpe_kit.webkit_network_session_new_ephemeral)() };
+				webkit::save_downloads(&self.glib, session);
+				session
+			},
 		};
 		if let Some(proxy) = proxy {
 			self.route(session, proxy);

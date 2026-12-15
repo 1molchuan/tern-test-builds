@@ -114,6 +114,7 @@ api! {
 		fn g_date_time_to_unix(*mut c_void) -> i64;
 		fn g_date_time_unref(*mut c_void);
 		fn g_quark_to_string(u32) -> *const c_char;
+		fn g_get_user_special_dir(c_uint) -> *const c_char;
 	}
 }
 
@@ -133,6 +134,10 @@ thread_local! {
 
 /// `G_SIGNAL_MATCH_DATA`.
 const MATCH_DATA: c_uint = 1 << 4;
+/// `G_CONNECT_AFTER`.
+const CONNECT_AFTER: c_uint = 1;
+/// `G_USER_DIRECTORY_DOWNLOAD`.
+pub const USER_DIRECTORY_DOWNLOAD: c_uint = 2;
 
 /// The loaded GLib.
 pub struct Glib {
@@ -265,6 +270,32 @@ impl Glib {
 		// SAFETY: per the caller.
 		unsafe {
 			(self.api.g_signal_connect_data)(instance, signal.as_ptr(), handler, data, destroy, 0)
+		};
+	}
+
+	/// Connects `handler` to `instance`'s `signal` to run after the handlers
+	/// [`connect`](Self::connect)ed, passing `data`, which outlives
+	/// `instance`.
+	///
+	/// # Safety
+	/// As for [`connect`](Self::connect).
+	pub unsafe fn connect_after(
+		&self,
+		instance: *mut c_void,
+		signal: &CStr,
+		handler: Callback,
+		data: *mut c_void,
+	) {
+		// SAFETY: per the caller.
+		unsafe {
+			(self.api.g_signal_connect_data)(
+				instance,
+				signal.as_ptr(),
+				handler,
+				data,
+				None,
+				CONNECT_AFTER,
+			)
 		};
 	}
 

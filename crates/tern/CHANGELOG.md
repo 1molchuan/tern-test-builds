@@ -36,6 +36,10 @@ versions (`src/changelog.rs`).
 
 - In a chat on iPhone and Android, ctrl on the key row offers ^J for a new line, since Return sends the message
 
+#### Linux
+
+- Web pages on the system's WPE WebKit or WebKitGTK run in WebKit's bubblewrap sandbox wherever bubblewrap works
+
 ### Fixed
 
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
@@ -93,6 +97,11 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - The Files pane's hover card shows a file's name apart from its folder
+
+#### Linux
+
+- Browser blocks keep you logged in after Tern restarts: each profile saves its cookies to disk
+- Download links in browser blocks save to your Downloads folder, numbering the name when the file exists, including files the page can't show and downloads in pages an agent drives
 
 ## 0.9.56
 

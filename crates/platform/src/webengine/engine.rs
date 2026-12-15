@@ -8,8 +8,8 @@
 //! are the shared [`View`](super::webkit::View)'s; page driving
 //! (`super::drive`) asks the engine here for what differs between them.
 //!
-//! On Linux web processes run without WebKit's bubblewrap sandbox
-//! ([`NO_SANDBOX`]): isolating them is the system's business, not the app's.
+//! On Linux web processes run in WebKit's bubblewrap sandbox where `bwrap`
+//! runs, else without it ([`settle_sandbox`]); ABKit's builds have none.
 //!
 //! On macOS a page may instead be a block of an `ABHost` process
 //! ([`super::agent`], `STENCIL_WEBKIT=agent`): the same [`Page`] to its
@@ -349,11 +349,73 @@ pub enum Engine {
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
 
 /// WebKit's switch that launches web processes without its bubblewrap
-/// sandbox. WPE WebKit's API always sandboxes them, and a `bwrap` that is
-/// missing or cannot make its namespaces (user namespaces restricted, a
-/// container) makes WebKit abort the app on the first page.
+/// sandbox. WPE WebKit's API always sandboxes them (WebKitGTK 4.1's where
+/// asked, [`sandboxed`]), and a `bwrap` that is missing or cannot make its
+/// namespaces (user namespaces restricted, a container) makes WebKit abort
+/// the app on the first page, so it is set where `bwrap` does not run
+/// ([`settle_sandbox`]).
 #[cfg(target_os = "linux")]
 const NO_SANDBOX: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
+
+/// Turns WebKit's bubblewrap sandbox off ([`NO_SANDBOX`]) where it cannot
+/// run ([`sandbox_runs`]), once, before the system's WPE WebKit or
+/// WebKitGTK opens (ABKit's builds have no sandbox, so it is not tried for
+/// them). A value the user set stays.
+#[cfg(target_os = "linux")]
+pub fn settle_sandbox() {
+	static SETTLED: std::sync::Once = std::sync::Once::new();
+	SETTLED.call_once(|| {
+		if std::env::var_os(NO_SANDBOX).is_none() && !sandbox_runs() {
+			tracing::warn!("bubblewrap cannot run here; web pages run without WebKit's sandbox");
+			// SAFETY: once, on the main thread (which loads the engine),
+			// before a sandboxing engine starts; the app's threads read the
+			// environment through `std::env`, which this write locks out.
+			unsafe { std::env::set_var(NO_SANDBOX, "1") };
+		}
+	});
+}
+
+/// Whether web processes run in WebKit's bubblewrap sandbox: [`NO_SANDBOX`]
+/// is unset (or `0`), as [`settle_sandbox`] leaves it where `bwrap` runs.
+#[cfg(target_os = "linux")]
+pub fn sandboxed() -> bool {
+	std::env::var_os(NO_SANDBOX).is_none_or(|value| value == "0")
+}
+
+/// Whether WebKit's bubblewrap sandbox can start web processes here:
+/// `bwrap` makes its namespaces (tried as WebKit tries it in a container)
+/// and, with a session bus, `xdg-dbus-proxy` is there to filter it, else
+/// WebKit aborts the app on the first page. Under Flatpak, Snap or a
+/// Podman container WebKit decides by itself.
+#[cfg(target_os = "linux")]
+fn sandbox_runs() -> bool {
+	use std::{
+		path::Path,
+		process::{Command, Stdio},
+	};
+
+	let set = |name: &str| std::env::var_os(name);
+	let snap = ["SNAP", "SNAP_NAME", "SNAP_REVISION"]
+		.into_iter()
+		.all(|name| set(name).is_some());
+	if snap || Path::new("/.flatpak-info").exists() || Path::new("/run/.containerenv").exists() {
+		return true;
+	}
+	let _span = tracing::debug_span!("web_sandbox_probe").entered();
+	let started = std::time::Instant::now();
+	let ran = Command::new("bwrap")
+		.args(["--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--unshare-all", "true"])
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.status();
+	let proxy = set("DBUS_SESSION_BUS_ADDRESS").is_none()
+		|| set("PATH").is_some_and(|path| {
+			std::env::split_paths(&path).any(|dir| dir.join("xdg-dbus-proxy").is_file())
+		});
+	tracing::debug!(status = ?ran, proxy, elapsed = ?started.elapsed(), "sandbox probe finished");
+	ran.is_ok_and(|status| status.success()) && proxy
+}
 
 // SAFETY: the engines (their function tables, GLib's acquired context) are
 // only ever used on the main thread, which runs the host; the `static` only
@@ -401,17 +463,12 @@ impl Engine {
 	/// WebKitGTK when no ABKit engine stayed loaded.
 	#[cfg(target_os = "linux")]
 	fn load(caps: Caps) -> Result<Self, String> {
-		// WebKit reads it as it launches each web process; a value the user
-		// set stays.
-		if std::env::var_os(NO_SANDBOX).is_none() {
-			// SAFETY: once, on the main thread, before any engine starts; the
-			// app's threads read the environment through `std::env`, which
-			// this write locks out.
-			unsafe { std::env::set_var(NO_SANDBOX, "1") };
-		}
 		let choice = std::env::var("STENCIL_WEBKIT").unwrap_or_default();
 		let wpe = || wpe::Engine::load(caps).map(Self::Wpe);
-		let gtk = || gtk::Engine::load(caps.display).map(Self::Gtk);
+		let gtk = || {
+			settle_sandbox();
+			gtk::Engine::load(caps.display).map(Self::Gtk)
+		};
 		let engine = match choice.as_str() {
 			"wpe" => wpe().map_err(|e| format!("WPE WebKit is unavailable ({e})")),
 			"gtk" => gtk().map_err(|e| format!("WebKitGTK is unavailable ({e})")),

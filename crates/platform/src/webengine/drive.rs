@@ -237,7 +237,8 @@ struct Drive {
 	dialog:      Option<*mut c_void>,
 	/// The file chooser held (a `WebKitFileChooserRequest` reference).
 	chooser:     Option<*mut c_void>,
-	/// Where downloads go.
+	/// Where downloads go (`None`: the store's default,
+	/// [`webkit::save_downloads`]).
 	downloads:   Option<PathBuf>,
 	/// Downloads in progress.
 	loads:       Vec<Download>,
@@ -308,7 +309,12 @@ impl Driver {
 		clipboard: impl Clipboard + 'static,
 		report: impl Fn(WebViewEvent) + 'static,
 	) -> Option<Self> {
-		let view = web.page.borrow().as_ref()?.view()?.raw();
+		let view = {
+			let page = web.page.borrow();
+			let view = page.as_ref()?.view()?;
+			view.drive();
+			view.raw()
+		};
 		let api = engine.webkit();
 		// SAFETY: a live view.
 		let manager = unsafe { (api.webkit_web_view_get_user_content_manager)(view) };
@@ -1687,7 +1693,7 @@ unsafe extern "C" fn on_tls_error(
 }
 
 /// `decide-policy`: navigations to hosts [`WebCall::Allow`] leaves out are
-/// blocked; navigation responses are reported and shown, saved or dropped.
+/// blocked; navigation responses are reported and shown or saved.
 unsafe extern "C" fn on_decide_policy(
 	_view: *mut c_void,
 	decision: *mut c_void,
@@ -1746,8 +1752,8 @@ impl Inner {
 		1
 	}
 
-	/// A navigation response: reported, then shown when the engine can show
-	/// it, else saved while downloads are, else dropped.
+	/// A navigation response: reported, then saved when it is an attachment
+	/// or [`webkit::saves`] says so, else shown.
 	///
 	/// # Safety
 	/// `decision` is a live response policy decision.
@@ -1786,16 +1792,14 @@ impl Inner {
 					.to_ascii_lowercase()
 					.starts_with("attachment")
 		});
+		let save = attachment || webkit::saves(shows, status);
 		self.page(WebPageEvent::Response { url, status, mime, headers, main });
-		let saving = self.drive.borrow().downloads.is_some();
 		// SAFETY: per the caller.
 		unsafe {
-			if saving && (attachment || !shows) {
+			if save {
 				(api.webkit_policy_decision_download)(decision);
-			} else if shows {
-				(api.webkit_policy_decision_use)(decision);
 			} else {
-				(api.webkit_policy_decision_ignore)(decision);
+				(api.webkit_policy_decision_use)(decision);
 			}
 		}
 		1
@@ -1870,7 +1874,9 @@ unsafe extern "C" fn on_load_failed(
 }
 
 /// `download-started` (of the store's session or context): this page's
-/// downloads are saved while downloads are, else canceled.
+/// downloads are saved into [`WebCall::Downloads`]' directory and reported
+/// while it is set, else left to the store's default
+/// ([`webkit::save_downloads`]).
 unsafe extern "C" fn on_download(_source: *mut c_void, download: *mut c_void, data: *mut c_void) {
 	// SAFETY: GObject passes the driver connected and the live download.
 	let inner = unsafe { inner(data) };
@@ -1881,10 +1887,6 @@ unsafe extern "C" fn on_download(_source: *mut c_void, download: *mut c_void, da
 	}
 	let mut drive = inner.drive.borrow_mut();
 	if drive.downloads.is_none() {
-		drop(drive);
-		tracing::debug!("web download canceled: downloads are not enabled");
-		// SAFETY: a live download.
-		unsafe { (api.webkit_download_cancel)(download) };
 		return;
 	}
 	drive.last_load += 1;

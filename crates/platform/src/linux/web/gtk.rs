@@ -57,8 +57,8 @@ use stencil_input::Held;
 
 use super::{
 	engine::{
-		Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, WheelStep, store_dir,
-		store_dirs,
+		Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, WheelStep, sandboxed,
+		store_dir, store_dirs,
 	},
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
@@ -149,6 +149,7 @@ api! {
 		fn webkit_javascript_result_get_js_value(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_get_context(*mut c_void) -> *mut c_void;
 		fn webkit_web_context_get_cookie_manager(*mut c_void) -> *mut c_void;
+		fn webkit_web_context_set_sandbox_enabled(*mut c_void, c_int);
 		fn webkit_web_context_allow_tls_certificate_for_host(*mut c_void, *mut c_void, *const c_char);
 		fn webkit_web_view_get_snapshot(*mut c_void, c_uint, c_uint, *mut c_void, AsyncReady, *mut c_void);
 		fn webkit_web_view_get_snapshot_finish(*mut c_void, *mut c_void, *mut *mut GError) -> *mut c_void;
@@ -427,6 +428,9 @@ pub struct Engine {
 	/// Web contexts of the persistent stores, by directory ([`store_dir`];
 	/// kept for the process's life).
 	contexts: RefCell<HashMap<String, usize>>,
+	/// Web processes run in WebKit's bubblewrap sandbox ([`sandboxed`]),
+	/// which WebKitGTK 4.1 leaves to each context to turn on.
+	sandbox:  bool,
 	/// GTK's dark preference before pages were given an appearance.
 	dark:     Cell<Option<c_int>>,
 	/// WebKitGTK steps a mouse's wheel tick by the view's size, not
@@ -496,6 +500,7 @@ impl Engine {
 			get,
 			set,
 			contexts: RefCell::default(),
+			sandbox: sandboxed(),
 			dark: Cell::new(None),
 			steps: version >= (2, 42),
 			proxy: webkit::ProxyApi::load(lib)
@@ -632,16 +637,15 @@ impl Engine {
 	}
 
 	/// The web context of the persistent store kept in `dir` ([`store_dir`];
-	/// made once), with its own website data manager keeping data and cache
-	/// under [`store_dirs`].
+	/// made once), with its own website data manager keeping data, cookies
+	/// ([`webkit::keep_cookies`]) and cache under [`store_dirs`].
 	fn context(&self, dir: &str) -> Result<*mut c_void, String> {
 		if let Some(&context) = self.contexts.borrow().get(dir) {
 			return Ok(context as *mut c_void);
 		}
-		let (data, cache) = store_dirs(dir);
-		let path =
-			|dir: Option<std::path::PathBuf>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
-		let (data, cache) = (path(data), path(cache));
+		let (data_dir, cache) = store_dirs(dir);
+		let path = |dir: Option<&std::path::Path>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
+		let (data, cache) = (path(data_dir.as_deref()), path(cache.as_deref()));
 		let ptr = |s: &Option<std::ffi::CString>| s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
 		// SAFETY: the data manager type with its construct properties
 		// (NUL-terminated directories, or null: WebKit's defaults), the list
@@ -669,11 +673,28 @@ impl Engine {
 		if context.is_null() {
 			return Err(stencil_i18n::tr!("web_error.gtk_context").into_owned());
 		}
+		self.ready(context);
+		if let Some(data) = &data_dir {
+			// SAFETY: a live context, which owns its cookie manager.
+			let cookies = unsafe { (self.gtk.webkit_web_context_get_cookie_manager)(context) };
+			webkit::keep_cookies(&self.webkit, cookies, data);
+		}
 		self
 			.contexts
 			.borrow_mut()
 			.insert(dir.to_owned(), context as usize);
 		Ok(context)
+	}
+
+	/// Readies new web `context` before it starts a web process: sandboxed
+	/// where the sandbox runs ([`sandboxed`]), saving its downloads
+	/// ([`webkit::save_downloads`]).
+	fn ready(&self, context: *mut c_void) {
+		if self.sandbox {
+			// SAFETY: a live context that has started no web process yet.
+			unsafe { (self.gtk.webkit_web_context_set_sandbox_enabled)(context, 1) };
+		}
+		webkit::save_downloads(&self.glib, context);
 	}
 
 	/// Sends the connections of web `context`'s store through `proxy`.
@@ -754,8 +775,12 @@ impl Engine {
 		let ephemeral = dir.is_none();
 		let context = match &dir {
 			Some(dir) => self.context(dir)?,
-			// SAFETY: a plain constructor; the reference is ours.
-			None => unsafe { (self.gtk.webkit_web_context_new_ephemeral)() },
+			None => {
+				// SAFETY: a plain constructor; the reference is ours.
+				let context = unsafe { (self.gtk.webkit_web_context_new_ephemeral)() };
+				self.ready(context);
+				context
+			},
 		};
 		if let Some(proxy) = proxy {
 			self.route(context, proxy);
