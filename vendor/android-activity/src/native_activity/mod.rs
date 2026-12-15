@@ -196,7 +196,9 @@ impl AndroidAppInner {
             let mut source: *mut c_void = ptr::null_mut();
 
             let timeout_milliseconds = if let Some(timeout) = timeout {
-                timeout.as_millis() as i32
+                // Round up: truncating a sub-millisecond wait to 0 makes the
+                // looper return at once and the event loop spin.
+                timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
             } else {
                 -1
             };

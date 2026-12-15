@@ -123,6 +123,7 @@ versions (`src/changelog.rs`).
 - Android tablets and other wide screens can pair with a computer by scanning its code again, instead of failing with “Couldn't ask before pairing”
 - On Android, moving Tern between the phone screen and Samsung DeX or another display resizes it for that display instead of keeping the size it opened with
 - Tapping the blurred space beside an omp hold menu closes it
+- Tern on Android no longer keeps a CPU core busy while idle
 
 #### macOS
 
