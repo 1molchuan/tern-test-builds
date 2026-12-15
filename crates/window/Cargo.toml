@@ -68,5 +68,9 @@ stencil-theme-geist.workspace = true
 # `HungGpus`' unit tests.
 tempfile.workspace = true
 
+# The GPU opening tests end a worker thread in place.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+libc.workspace = true
+
 [lints]
 workspace = true

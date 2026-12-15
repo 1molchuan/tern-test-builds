@@ -56,7 +56,8 @@ struct Completion<T, W>(Arc<Mutex<OpeningState<T, W>>>);
 
 enum OpeningState<T, W> {
 	Waiting(Option<W>),
-	/// `None` if the worker exited without running the opening work.
+	/// `None` if the worker exited without a result: before running the
+	/// opening work, or ended in place during it.
 	Ready(Option<OpeningResult<T>>),
 }
 
@@ -78,7 +79,20 @@ impl<T, W> Completion<T, W> {
 		// Capture the publisher before the worker starts, so dropping it
 		// also reports an exit before `work` runs.
 		let (completion, publisher) = Self::pair(wake);
-		drop(Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || publisher.run(work))?);
+		let worker =
+			Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || publisher.run(work))?;
+		// A graphics driver can end the worker in place (a raw exit, a
+		// seccomp kill), so its publisher never drops: once the thread is
+		// gone, a result still missing reads as an exit without one instead
+		// of leaving the window waiting forever.
+		let state = Arc::clone(&completion.0);
+		let watched = Builder::new("stencil-gpu-watch", Qos::Utility).spawn(move || {
+			stencil_thread::wait_exit(worker);
+			publish(&state, None, wake);
+		});
+		if let Err(err) = watched {
+			tracing::warn!(error = %err, "cannot watch the gpu worker's exit");
+		}
 		Ok(completion)
 	}
 
@@ -133,11 +147,26 @@ impl<T, W> PublishesOpening<T, W> {
 
 impl<T, W> Drop for PublishesOpening<T, W> {
 	fn drop(&mut self) {
-		let previous =
-			std::mem::replace(&mut *self.state.lock(), OpeningState::Ready(self.result.take()));
-		if let OpeningState::Waiting(Some(waker)) = previous {
-			(self.wake)(&waker);
-		}
+		publish(&self.state, self.result.take(), self.wake);
+	}
+}
+
+/// Publishes `result` unless one is in already, then wakes a waiting window
+/// outside the lock.
+fn publish<T, W>(
+	state: &Mutex<OpeningState<T, W>>,
+	result: Option<OpeningResult<T>>,
+	wake: fn(&W),
+) {
+	let mut state = state.lock();
+	let OpeningState::Waiting(waker) = &mut *state else {
+		return;
+	};
+	let waker = waker.take();
+	*state = OpeningState::Ready(result);
+	drop(state);
+	if let Some(waker) = waker {
+		wake(&waker);
 	}
 }
 
@@ -553,6 +582,42 @@ mod tests {
 		drop(publisher);
 		woken.recv_timeout(WAIT).unwrap();
 		assert_eq!(completion.take(), Err("GPU opening worker exited without a result".into()));
+	}
+
+	/// A graphics driver may end the worker in place, so its publisher never
+	/// drops.
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	#[test]
+	fn gpu_opening_worker_ended_in_place_wakes_with_an_error() {
+		let (start, started) = flume::bounded::<()>(1);
+		let (wake, woken) = flume::bounded(1);
+		let completion = Completion::<(), _>::spawn(signal, move || {
+			started.recv().unwrap();
+			end_thread_in_place()
+		})
+		.unwrap();
+		assert!(completion.wake_when_ready(wake));
+		start.send(()).unwrap();
+
+		woken.recv_timeout(WAIT).unwrap();
+		assert_eq!(completion.take(), Err("GPU opening worker exited without a result".into()));
+	}
+
+	/// Ends the calling thread without unwinding it: its frames' values leak.
+	#[cfg(target_os = "linux")]
+	fn end_thread_in_place() -> ! {
+		// SAFETY: the raw exit ends only this thread and skips glibc's
+		// unwinding and cleanup; nothing touches its frames again.
+		unsafe { libc::syscall(libc::SYS_exit, 0) };
+		unreachable!("SYS_exit returned")
+	}
+
+	/// Ends the calling thread without unwinding it: its frames' values leak.
+	#[cfg(target_os = "macos")]
+	fn end_thread_in_place() -> ! {
+		// SAFETY: Darwin's `pthread_exit` ends only this thread without
+		// unwinding it; nothing touches its frames again.
+		unsafe { libc::pthread_exit(std::ptr::null_mut()) }
 	}
 
 	#[test]

@@ -23,8 +23,12 @@ stencil-cfg.workspace = true
 rayon.workspace = true
 ureq = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+# `wait_exit`; on macOS also the task's role.
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [lints]
 workspace = true

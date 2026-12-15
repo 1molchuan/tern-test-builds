@@ -138,7 +138,7 @@ versions (`src/changelog.rs`).
 - Going to a symbol in the workspace no longer crashes Tern on C and C++ files with a byte order mark or other non-ASCII character right before a name
 - The commit summary and description show in the interface font again instead of monospace
 - Tern no longer freezes in repositories with tens of thousands of branches or tags: Branches & tags, the commit inspector, graph rows and the palette show the first ones with a "+N more" entry
-- Tern no longer crashes during startup on some Linux ARM64 systems
+- On Linux ARM64 systems whose graphics driver ends Tern's GPU setup, Tern reports that no GPU is available instead of crashing at startup
 - Git views and diffs open at once instead of waiting seconds for ovnfs checkouts' change counts or a repository refresh; a checkout's count fills in once ready
 - Edits to displayed text no longer occasionally crash Tern during redraw
 - Git views refresh less often while refreshing is slow, and per-file line counts no longer vanish when more than about 30,000 files changed

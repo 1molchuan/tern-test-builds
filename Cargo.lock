@@ -8875,6 +8875,7 @@ dependencies = [
  "stencil-cfg",
  "tracing",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9037,6 +9038,7 @@ version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "flume",
+ "libc",
  "parking_lot",
  "png",
  "serde",

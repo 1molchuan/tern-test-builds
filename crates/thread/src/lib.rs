@@ -380,6 +380,42 @@ impl Builder {
 	}
 }
 
+/// Waits until `thread` has ended, however it ended, and frees it.
+///
+/// [`JoinHandle::join`] also takes the thread's result, and panics ("threads
+/// should not terminate unexpectedly") for a thread that ended without
+/// returning, which a library can do to the thread it runs on (a raw exit,
+/// a seccomp kill, `pthread_exit` past frames it cannot unwind). Callers that
+/// hand the result over another way wait here to learn the thread is gone,
+/// as stencil-window's GPU opening does.
+#[cfg(native)]
+pub fn wait_exit<T>(thread: JoinHandle<T>) {
+	#[cfg(unix)]
+	{
+		use std::os::unix::thread::JoinHandleExt as _;
+		let thread = thread.into_pthread_t();
+		// SAFETY: `into_pthread_t` hands over a joinable thread that nothing
+		// else joins or detaches; its exit value is not read.
+		unsafe { libc::pthread_join(thread, std::ptr::null_mut()) };
+	}
+	#[cfg(windows)]
+	{
+		use std::os::windows::io::IntoRawHandle as _;
+
+		use windows_sys::Win32::{
+			Foundation::CloseHandle,
+			System::Threading::{INFINITE, WaitForSingleObject},
+		};
+		let handle = thread.into_raw_handle();
+		// SAFETY: `into_raw_handle` hands over the thread's own handle, which
+		// is waited on and then closed once.
+		unsafe {
+			WaitForSingleObject(handle, INFINITE);
+			CloseHandle(handle);
+		}
+	}
+}
+
 /// The shared pool of `qos`, started on first use with a thread per core
 /// (`RAYON_NUM_THREADS` overrides), threads named `stencil-<class>-N`.
 ///
