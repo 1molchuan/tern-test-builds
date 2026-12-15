@@ -99,6 +99,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - The Files pane's hover card shows a file's name apart from its folder
+- Pasting images is fast again
 
 #### Linux
 

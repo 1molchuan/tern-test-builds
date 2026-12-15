@@ -142,8 +142,9 @@ pub fn set_text(owner: HWND, text: &str) {
 
 /// Every flavor on the clipboard: text, HTML (the fragment), the image (a
 /// `PNG` when offered, else the `CF_DIBV5` bitmap the system provides for
-/// any bitmap) and files. Empty when the clipboard cannot be opened.
-pub fn read(owner: HWND) -> ClipboardData {
+/// any bitmap; only when `decode`, the rest is left `None` without paying
+/// for the decode) and files. Empty when the clipboard cannot be opened.
+pub fn read(owner: HWND, decode: bool) -> ClipboardData {
 	let _span = tracing::debug_span!("clipboard_read").entered();
 	let Some(_open) = Open::new(owner) else {
 		return ClipboardData::default();
@@ -158,7 +159,7 @@ pub fn read(owner: HWND) -> ClipboardData {
 		drag::files(HDROP(files))
 	};
 	// Copied files carry their icon: it is not a pasted image.
-	let image = if files.is_empty() {
+	let image = if decode && files.is_empty() {
 		with_bytes(get(FORMATS.png), decode_png)
 			.flatten()
 			.or_else(|| with_bytes(get(u32::from(CF_DIBV5)), decode_dib).flatten())

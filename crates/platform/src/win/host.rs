@@ -680,16 +680,16 @@ impl Host {
 	/// offered, else the `CF_DIBV5` bitmap; straight alpha, scale 1) and
 	/// files (`CF_HDROP`). Empty when the clipboard cannot be opened.
 	pub fn clipboard(&self) -> ClipboardData {
-		clipboard::read(self.shared.hwnd())
+		clipboard::read(self.shared.hwnd(), true)
 	}
 
 	/// Every flavor on the clipboard but the image, left `None`: what a
 	/// paste that hands the picture on as it was copied reads
 	/// ([`Clipboard::data_undecoded`](crate::Clipboard::data_undecoded)).
 	///
-	/// Windows: [`Self::clipboard`] with `image` dropped.
+	/// Windows: [`Self::clipboard`] without reading or decoding the image.
 	pub fn clipboard_undecoded(&self) -> ClipboardData {
-		ClipboardData { image: None, ..self.clipboard() }
+		clipboard::read(self.shared.hwnd(), false)
 	}
 
 	/// The type names present on the clipboard, distinct, in pasteboard
