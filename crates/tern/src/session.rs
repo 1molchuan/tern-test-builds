@@ -3386,7 +3386,8 @@ impl Session {
 
 	/// What Tidy tab title names tab `id`: the focused pane's
 	/// [`program::tidy`] label, then another pane's when it differs (`nvim
-	/// notes.md · btop`). The rename field offers it too (`view::menus`).
+	/// notes.md · btop`); `None` when that is its title already, so tidying
+	/// would change nothing. The rename field offers it too (`view::menus`).
 	pub fn tidy_name(&self, id: u64) -> Option<String> {
 		let tab = self.tab_by_id(id)?;
 		let mut labels: Vec<String> = Vec::new();
@@ -3397,7 +3398,8 @@ impl Session {
 			}
 		}
 		labels.truncate(2);
-		Some(labels.join(" · "))
+		let name = labels.join(" · ");
+		(!name.is_empty() && name != self.tab_title(tab)).then_some(name)
 	}
 
 	/// Wakes the session to consume its updates.

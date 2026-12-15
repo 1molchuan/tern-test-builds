@@ -2731,6 +2731,11 @@ impl Command {
 					})
 			},
 			Self::ReopenClosedTab => app.session.closed_tabs().next().is_some(),
+			// A tidy title that differs from the one the tab has.
+			Self::TidyTabTitle => app
+				.session
+				.tab()
+				.is_some_and(|t| app.session.tidy_name(t.id).is_some()),
 			// A terminal grid holding the keys.
 			Self::SelectAll => super::composer::focused_grid(app).is_some(),
 			// Another session on the focused pane's host to take it.

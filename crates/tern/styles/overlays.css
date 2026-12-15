@@ -719,9 +719,12 @@
 		color: var(--t3);
 	}
 	.tn-rename-offer {
-		> span {
+		> .tn-rename-name {
+			flex: 1 1 0;
+			min-width: 0;
 			overflow: hidden;
 			text-overflow: ellipsis;
+			text-align: start;
 		}
 		&:hover {
 			background: var(--row-cur);

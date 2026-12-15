@@ -19899,6 +19899,9 @@ zh-Hant = "新增設定檔"
 [core.menus.profile_name]
 en = "Profile name"
 
+[core.menus.suggested]
+en = "Suggested"
+
 [core.menus.could_not_save_the_host_s_name]
 en = "Could not save the host's name"
 ar = "تعذّر حفظ اسم المضيف"

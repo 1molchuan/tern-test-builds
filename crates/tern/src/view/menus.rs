@@ -1620,10 +1620,7 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 	};
 	let current = app.session.tab_title(tab);
 	let blank = app.session.auto_title(tab);
-	let tidy = app
-		.session
-		.tidy_name(id)
-		.filter(|name| !name.is_empty() && *name != current);
+	let tidy = app.session.tidy_name(id);
 	open_rename(
 		app,
 		&stencil_i18n::tr!("core.menus.rename_tab_2"),
@@ -1748,6 +1745,9 @@ fn open_rename(
 	.expect("shell menu mount");
 	let ui = &mut app.ui;
 	let (mut row, mut field, mut offer) = (NodeId::default(), NodeId::default(), NodeId::default());
+	// Patch markup binds only a closure literal as a handler (any other
+	// expression is an action it emits): the offer's click takes its own copy.
+	let offered = tidy.clone().unwrap_or_default();
 	let pop = ui!(retain ui, body =>
 		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
 			<div class="tn-rename-row sel" ref={&mut row}>
@@ -1757,21 +1757,18 @@ fn open_rename(
 			</div>
 			if let Some(name) = tidy.clone() {
 				<button class="tn-rename-offer" ref={&mut offer} tabindex="-1"
-					title={Command::TidyTabTitle.label().into_owned()}
 					on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
-					on:click={{
-						let name = name.clone();
-						move |doc: &mut Document, _: &mut Event| {
-							let name = name.clone();
-							super::defer(doc, move |app| {
-								if let Some(pop) = app.menus.rename {
-									rename_commit(app, pop, &name);
-								}
-							});
-						}
+					on:click={move |doc: &mut Document, _: &mut Event| {
+						let name = offered.clone();
+						super::defer(doc, move |app| {
+							if let Some(pop) = app.menus.rename {
+								rename_commit(app, pop, &name);
+							}
+						});
 					}}>
 					<i:wand/>
-					<span>{name.clone()}</span>
+					<span class="tn-rename-name">{name}</span>
+					<span class="tn-rename-act">{stencil_i18n::tr!("core.menus.suggested")}</span>
 				</button>
 			}
 		</div>
