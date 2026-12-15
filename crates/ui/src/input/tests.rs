@@ -1611,8 +1611,12 @@ fn field_select_all_copy_cut_and_paste() {
 	assert_eq!(app.ui.input_value(input), "");
 	assert_eq!(app.log, ["input"]);
 
-	send(&mut app, InputEvent::Paste("line\none".into()), None);
-	assert_eq!(app.ui.input_value(input), "lineone", "single-line fields strip line breaks");
+	send(&mut app, InputEvent::Paste("line\r\none\rtwo\n".into()), None);
+	assert_eq!(
+		app.ui.input_value(input),
+		"line one two",
+		"single-line fields take line breaks as spaces, dropping trailing ones"
+	);
 	assert!(!command(&mut app, EditCommand::Paste), "the host answers Paste with InputEvent::Paste");
 }
 

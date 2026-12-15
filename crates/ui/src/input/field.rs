@@ -166,8 +166,9 @@ fn is_textarea(doc: &Document, node: NodeId) -> bool {
 	doc.node(node).tag() == Some(Tag::Textarea)
 }
 
-/// `text` as field content: a textarea's line breaks normalized to `\n`, an
-/// input's stripped (like a browser's single-line field).
+/// `text` as field content: a textarea's line breaks normalized to `\n`; an
+/// input's trailing ones dropped and each other one a space, as a browser's
+/// single-line field takes inserted text (Blink's `TextFieldInputType`).
 fn clean(textarea: bool, text: &str) -> Cow<'_, str> {
 	if textarea {
 		if text.contains('\r') {
@@ -176,7 +177,8 @@ fn clean(textarea: bool, text: &str) -> Cow<'_, str> {
 			Cow::Borrowed(text)
 		}
 	} else if text.contains(['\r', '\n']) {
-		Cow::Owned(text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect())
+		let text = text.trim_end_matches(['\r', '\n']);
+		Cow::Owned(text.replace("\r\n", " ").replace(['\r', '\n'], " "))
 	} else {
 		Cow::Borrowed(text)
 	}
