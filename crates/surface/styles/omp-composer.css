@@ -332,14 +332,15 @@
 	   rest on the flat of the top edge. A bud rises out of the edge as its tab grows from
 	   `--bud-tab-flat` (the tab sunk under the edge, a blend's depth below it so the union rests
 	   flat) in every layer at once, and sinks back into it as it goes (`--sf-exit`: view.rs
-	   `Ghost`) */
+	   `Ghost`); what its room over the composer pushes up glides there and back down
+	   (`--sf-glide-in`/`-out`: view.rs `Flip`) */
 	:scope:not(.sf-compact) {
 		--bud-h: 22px;
 		--bud-f: 6px;
 		--bud-at: 16px;
 		--bud-r: 7px;
-		--bud-in: 340ms var(--out);
-		--bud-out: 180ms var(--ease);
+		--bud-in: 260ms var(--out);
+		--bud-out: 150ms var(--ease);
 	}
 	:scope:not(.sf-compact) .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.line'] {
 		overflow: visible;
@@ -519,7 +520,9 @@
 				calc(2 * var(--bud-f)) / var(--bud-r)
 		);
 		--bud-plate: round-rect(0 var(--bud-h) 100% var(--bud-h) / 0px);
-		--sf-exit: 180ms;
+		--sf-exit: 150ms;
+		--sf-glide-in: 260ms;
+		--sf-glide-out: 200ms;
 		position: absolute;
 		left: var(--bud-at);
 		bottom: 100%;
@@ -535,6 +538,8 @@
 		animation: omp-bud-rise var(--bud-in) backwards;
 		* {
 			--sf-exit: 0s;
+			--sf-glide-in: 0s;
+			--sf-glide-out: 0s;
 		}
 		> * {
 			animation: omp-bud-face-in var(--bud-in) backwards;
@@ -814,13 +819,13 @@
 @keyframes omp-bud-face-in {
 	from {
 		opacity: 0;
-		translate: 0 8px;
+		translate: 0 3px;
 	}
 }
 @keyframes omp-bud-face-out {
 	to {
 		opacity: 0;
-		translate: 0 6px;
+		translate: 0 2px;
 	}
 }
 

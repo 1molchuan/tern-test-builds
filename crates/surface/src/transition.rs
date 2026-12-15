@@ -79,6 +79,12 @@ impl Transitions {
 	pub fn skip(&mut self) {
 		self.before = None;
 	}
+
+	/// Whether element `el` is a container's keyed box, which its runs move
+	/// ([`collect`]).
+	pub fn keyed(&self, el: NodeId) -> bool {
+		self.owners.contains_key(&el)
+	}
 }
 
 /// A container as [`collect`] listed it.

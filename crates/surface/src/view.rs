@@ -1770,18 +1770,19 @@ struct Walk {
 struct DockMotion {
 	/// Dropped dock and layer elements whose exit the engine plays
 	/// ([`Ghost`]).
-	ghosts:    Vec<Ghost>,
-	/// The glides of `main` the end of a ghost's exit asked for: where
-	/// `main` showed as it went and the spring's duration (ms). Shared with
-	/// the exits' completions, which run inside the engine ([`reap`] arms
-	/// them).
-	gone:      Rc<RefCell<Vec<(f32, f64)>>>,
-	/// New dock children to reveal once laid out ([`glide_in`]).
-	arrivals:  Vec<NodeId>,
-	/// A glide of `main` waiting for the host to move it ([`Flip`]).
-	flip:      Option<Flip>,
-	/// The glide of `main` under way ([`settle_flip`]).
-	flip_anim: Option<AnimId>,
+	ghosts:     Vec<Ghost>,
+	/// The glides the end of a ghost's exit asked for: where `main` and the
+	/// rows above it showed as it went and the spring's duration (ms).
+	/// Shared with the exits' completions, which run inside the engine
+	/// ([`reap`] arms them).
+	gone:       Rc<RefCell<Vec<(Shown, f64)>>>,
+	/// New dock elements to reveal or glide for once laid out
+	/// ([`glide_in`]).
+	arrivals:   Vec<NodeId>,
+	/// A glide waiting for the host to move what it moves ([`Flip`]).
+	flip:       Option<Flip>,
+	/// The glides of `main` and the rows under way ([`settle_flip`]).
+	flip_anims: Vec<AnimId>,
 }
 
 /// The dock's composer as last found and the decos the view draws around
@@ -2433,7 +2434,10 @@ pub struct Cx<'a> {
 ///   a smooth spring of this duration ([`Flip`]).
 /// - `--sf-glide-in`: a new child of the dock takes its height at once and is
 ///   revealed upward on a smooth spring (`transform` and `clip-path`, its
-///   layout box put), while what it pushed up glides there ([`glide_in`]).
+///   layout box put), while what it pushed up glides there ([`glide_in`]). A
+///   new element deeper in the dock (a mode chip budding from the composer's
+///   rim, whose room it adds) pushes what is above it the same way, its own
+///   entrance its stylesheet's.
 ///
 /// Height changes are thus one step each: the host lays its pane out once,
 /// and the motion is transforms alone (skill §6: measure, change, measure,
@@ -2454,16 +2458,27 @@ struct Ghost {
 	glide: Option<f64>,
 }
 
-/// A FLIP of `main` around a dock height change: where `main` showed before
-/// it (viewport px), and the spring it glides from there to where the host
-/// puts it once laid out ([`settle_flip`]).
-#[derive(Clone, Copy)]
+/// A FLIP of `main` and the dock's rows above a dock height change: where
+/// they showed before it, and the spring they glide from there to where the
+/// host puts them once laid out ([`settle_flip`]).
 struct Flip {
-	/// `main`'s top before the change, as shown (transforms included).
-	from:  f32,
+	/// Where they showed before the change.
+	from:  Shown,
 	/// The glide's spring duration (ms); `None` until an arrival's CSS says
 	/// ([`glide_in`]).
 	ms:    Option<f64>,
-	/// Fits and ticks left to see `main` move.
+	/// Fits and ticks left to see `main` or a row move.
 	tries: u8,
+}
+
+/// Where what a dock height change moves showed (viewport px, transforms
+/// included): `main`'s top and the bottoms of the dock's rows
+/// ([`motion::shown`]). Bottoms, so a row holding the change, grown at its
+/// top, reads as staying.
+#[derive(Clone)]
+struct Shown {
+	/// `main`'s top.
+	main: f32,
+	/// Each row and its bottom.
+	rows: Vec<(NodeId, f32)>,
 }

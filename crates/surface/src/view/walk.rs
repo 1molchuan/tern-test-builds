@@ -215,6 +215,18 @@ impl Mounted {
 	}
 }
 
+/// Whether `node` lies in the dock, at any depth.
+fn in_dock(doc: &Document, node: &Node) -> bool {
+	let mut up = node.parent();
+	while let Some(id) = up {
+		if id == "dock" {
+			return true;
+		}
+		up = doc.get(id).and_then(|n| n.parent());
+	}
+	false
+}
+
 /// Draws node `id` (see the module docs) and returns its element.
 pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 	let Some(node) = cx.doc().get(id) else {
@@ -278,14 +290,11 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 			cx.ui.set_attr(el, "data-id", id.to_owned());
 			// Drawn again while its last element is still leaving: that exit
 			// ends now, the new element in its room. A new dock child is
-			// revealed once laid out, what it pushes up gliding ([`Flip`]);
-			// out of sight it is simply there.
+			// revealed once laid out, and what it or a new element deeper in
+			// the dock pushes up glides ([`Flip`]); out of sight it is simply
+			// there.
 			let took = revive(cx.ui, cx.st, id);
-			if node.parent() == Some("dock")
-				&& cx.st.sync.drawn.is_some()
-				&& !took
-				&& cx.st.host.visible
-			{
+			if cx.st.sync.drawn.is_some() && !took && cx.st.host.visible && in_dock(cx.doc(), node) {
 				cx.st.dock_motion.arrivals.push(el);
 				if cx.st.dock_motion.flip.is_none() {
 					arm_flip(cx.ui, cx.st, None);

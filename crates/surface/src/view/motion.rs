@@ -1,5 +1,6 @@
 //! The dock's own motion: exits kept as [`Ghost`]s, arrivals revealed and
-//! the glide of `main` they cause ([`Flip`]), and swapped text.
+//! the glide of `main` and the dock's rows they cause ([`Flip`]), and
+//! swapped text.
 
 use stencil_kit::motion::inset;
 use stencil_ui::css::{ClipBox, ClipPath, ClipShape, InsetRect, Length, Transform, Value};
@@ -17,6 +18,11 @@ const SWAP_GLIDE_MS: f64 = 300.0;
 /// Fits and ticks a [`Flip`] waits for the host to move `main` before it
 /// lets go.
 const FLIP_TRIES: u8 = 4;
+
+/// How deep under the dock a [`Flip`] looks for rows to glide: the dock's
+/// children, theirs, and theirs (a prompt box's attachments over the room a
+/// mode chip takes, Console).
+const ROW_DEPTH: usize = 3;
 
 /// Custom property `name` of `el` as a time in ms (`120ms`, `.3s`); `None`
 /// unless set and positive.
@@ -48,17 +54,17 @@ pub(super) fn exits(ui: &stencil_ui::Document, st: &State, el: NodeId) -> bool {
 /// once they have, or once its `--sf-exit` is over, whichever comes first:
 /// what else still plays in it (an entrance under way) never keeps it
 /// longer than it declares ([`reap`]). A ghost that held up what follows
-/// (`--sf-glide-out`) asks, as it goes, for `main` to glide from where it
-/// showed then.
+/// (`--sf-glide-out`) asks, as it goes, for `main` and the rows above it to
+/// glide from where they showed then.
 pub(super) fn ghost(ui: &mut stencil_ui::Document, st: &mut State, id: &str, el: NodeId) {
 	let glide = var_ms(ui, el, "--sf-glide-out");
 	let until = ui.now + var_ms(ui, el, "--sf-exit").unwrap_or_default();
 	ui.remove_attr(el, "data-id");
 	ui.set_attr(el, "aria-hidden", "true");
-	let main = st.regions[0];
+	let [main, dock, _] = st.regions;
 	let gone = Rc::clone(&st.dock_motion.gone);
 	ui.exit_then(el, ExitTransition::class("sf-ghost"), move |doc| {
-		leave(doc, el, main, glide, &gone);
+		leave(doc, el, [main, dock], glide, &gone);
 	});
 	if ui.contains(el) {
 		st.dock_motion
@@ -70,18 +76,19 @@ pub(super) fn ghost(ui: &mut stencil_ui::Document, st: &mut State, id: &str, el:
 }
 
 /// Removes ghost `el`, its exit over: what it held up (`glide`) glides from
-/// where `main` shows as it goes (the removal is not laid out yet).
+/// where `main` and the dock's rows above it show as it goes (the removal is
+/// not laid out yet).
 fn leave(
 	doc: &mut stencil_ui::Document,
 	el: NodeId,
-	main: NodeId,
+	[main, dock]: [NodeId; 2],
 	glide: Option<f64>,
-	gone: &RefCell<Vec<(f32, f64)>>,
+	gone: &RefCell<Vec<(Shown, f64)>>,
 ) {
 	if let Some(ms) = glide.filter(|_| doc.node(el).layout().has_box)
 		&& doc.contains(main)
 	{
-		gone.borrow_mut().push((doc.rect_now(main).raw().y, ms));
+		gone.borrow_mut().push((shown(doc, main, dock), ms));
 	}
 	doc.remove(el);
 	let now = doc.now;
@@ -110,31 +117,55 @@ pub(super) fn revive(ui: &mut stencil_ui::Document, st: &mut State, id: &str) ->
 	took
 }
 
-/// Arms a [`Flip`] of `main` from where it shows now (the last layout, a
-/// running flip included, which this one takes over). None while `main`
-/// shows nowhere to glide from: its view is out of sight
-/// ([`Host::visible`]), or that layout gave it no box (a pane just laid
-/// out again, whose transcript would glide in from the window's top).
+/// Where `main` and the dock's rows show now: the dock's elements down to
+/// [`ROW_DEPTH`], in tree order, so a row comes before what it holds.
+fn shown(ui: &stencil_ui::Document, main: NodeId, dock: NodeId) -> Shown {
+	let mut rows = Vec::new();
+	let mut stack: Vec<(NodeId, usize)> = ui.children(dock).iter().rev().map(|&c| (c, 1)).collect();
+	while let Some((row, depth)) = stack.pop() {
+		let node = ui.node(row);
+		if node.pseudo.is_some() || matches!(node.kind, NodeKind::Text(_)) || !node.layout().has_box {
+			continue;
+		}
+		let r = ui.rect_now(row).raw();
+		rows.push((row, r.y + r.h));
+		if depth < ROW_DEPTH {
+			stack.extend(ui.children(row).iter().rev().map(|&c| (c, depth + 1)));
+		}
+	}
+	Shown { main: ui.rect_now(main).raw().y, rows }
+}
+
+/// Arms a [`Flip`] of `main` and the dock's rows from where they show now
+/// (the last layout, a running flip included, which this one takes over).
+/// None while `main` shows nowhere to glide from: its view is out of sight
+/// ([`Host::visible`]), or that layout gave it no box (a pane just laid out
+/// again, whose transcript would glide in from the window's top).
 pub(super) fn arm_flip(ui: &mut stencil_ui::Document, st: &mut State, ms: Option<f64>) {
-	let from = ui.rect_now(st.regions[0]).raw().y;
+	let from = shown(ui, st.regions[0], st.regions[1]);
 	arm_flip_from(ui, st, from, ms);
 }
 
-/// [`arm_flip`] from `from`, where `main` showed (viewport px).
-fn arm_flip_from(ui: &mut stencil_ui::Document, st: &mut State, from: f32, ms: Option<f64>) {
+/// [`arm_flip`] from `from`, where they showed.
+fn arm_flip_from(ui: &mut stencil_ui::Document, st: &mut State, from: Shown, ms: Option<f64>) {
 	let main = st.regions[0];
 	if !st.host.visible || !ui.node(main).layout().has_box {
 		return;
 	}
-	if let Some(anim) = st.dock_motion.flip_anim.take() {
+	for anim in st.dock_motion.flip_anims.drain(..) {
 		ui.anim_cancel(anim);
 	}
 	st.dock_motion.flip = Some(Flip { from, ms, tries: FLIP_TRIES });
 }
 
-/// Plays an armed [`Flip`] once the host has moved `main` (read from the
-/// layout as it is, never forcing one): `main` slides from where it showed
-/// to its new place on `transform` alone. True while it still waits.
+/// Plays an armed [`Flip`] once the host has moved `main` or a row (read
+/// from the layout as it is, never forcing one): each slides from where it
+/// showed to its new place on transforms alone, `main` on `transform`, a
+/// row on `translate`. A row moves by its bottom, so one that holds the
+/// change, grown or shrunk at its top, stays; what a moved row holds moves
+/// with it. A row a layout transition owns glides with its container's run
+/// instead ([`crate::transition`]), and one leaving plays its exit where it
+/// is. True while it still waits.
 pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool {
 	let Some(mut flip) = st.dock_motion.flip.take() else {
 		return false;
@@ -143,8 +174,30 @@ pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool
 		return false;
 	};
 	let main = st.regions[0];
-	let by = flip.from - ui.rect_now(main).raw().y;
-	if by.abs() < 0.5 {
+	let by = flip.from.main - ui.rect_now(main).raw().y;
+	// Rows come before what they hold: one under a row that moves (or that
+	// moves on its own) goes with it.
+	let mut rows: Vec<(NodeId, f32)> = Vec::new();
+	let mut owned: Vec<NodeId> = Vec::new();
+	for &(row, bottom) in &flip.from.rows {
+		if !ui.contains(row)
+			|| !ui.node(row).layout().has_box
+			|| ui.ancestors(row).any(|a| owned.contains(&a))
+		{
+			continue;
+		}
+		if ui.is_exiting(row) || st.chrome.transitions.keyed(row) {
+			owned.push(row);
+			continue;
+		}
+		let r = ui.rect_now(row).raw();
+		let by = bottom - (r.y + r.h);
+		if by.abs() >= 0.5 {
+			owned.push(row);
+			rows.push((row, by));
+		}
+	}
+	if by.abs() < 0.5 && rows.is_empty() {
 		flip.tries = flip.tries.saturating_sub(1);
 		st.dock_motion.flip = (flip.tries > 0).then_some(flip);
 		return st.dock_motion.flip.is_some();
@@ -152,14 +205,31 @@ pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool
 	if !st.out_of_sight() {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
 		let easing = TimingFunction::Spring { duration: (ms / 1000.0) as f32, bounce: 0.0 };
-		st.dock_motion.flip_anim = Some(ui.animate(
-			main,
-			frames([
-				Frame::new().set(Property::Transform, Transform::translate_y(st.css(by))),
-				Frame::new().set(Property::Transform, Transform::translate_y(0.0_f32)),
-			]),
-			timing(ms * SPRING_TAIL, easing, Fill::None),
-		));
+		let run = timing(ms * SPRING_TAIL, easing, Fill::None);
+		if by.abs() >= 0.5 {
+			let by = st.css(by);
+			let anim = ui.animate(
+				main,
+				frames([
+					Frame::new().set(Property::Transform, Transform::translate_y(by)),
+					Frame::new().set(Property::Transform, Transform::translate_y(0.0_f32)),
+				]),
+				run,
+			);
+			st.dock_motion.flip_anims.push(anim);
+		}
+		for (row, by) in rows {
+			let by = st.css(by);
+			let anim = ui.animate(
+				row,
+				frames([
+					Frame::new().set(Property::Translate, Transform::translate_y(by)),
+					Frame::new().set(Property::Translate, Transform::translate(0.0_f32, 0.0_f32)),
+				]),
+				run,
+			);
+			st.dock_motion.flip_anims.push(anim);
+		}
 	}
 	false
 }
@@ -172,7 +242,7 @@ pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool
 pub(super) fn reap(ui: &mut stencil_ui::Document, st: &mut State, now: f64) -> Option<f64> {
 	let mut next: Option<f64> = None;
 	let mut due = |t: f64| next = Some(next.map_or(t, |n: f64| n.min(t)));
-	let main = st.regions[0];
+	let [main, dock, _] = st.regions;
 	for g in &st.dock_motion.ghosts {
 		if !ui.contains(g.el) {
 			continue;
@@ -180,16 +250,15 @@ pub(super) fn reap(ui: &mut stencil_ui::Document, st: &mut State, now: f64) -> O
 		if g.until > now {
 			due(g.until);
 		} else if ui.cancel_exit(g.el) {
-			leave(ui, g.el, main, g.glide, &st.dock_motion.gone);
+			leave(ui, g.el, [main, dock], g.glide, &st.dock_motion.gone);
 		}
 	}
 	st.dock_motion.ghosts.retain(|g| ui.contains(g.el));
-	// What the gone ghosts held up glides down from where `main` showed as
-	// the first of them went, on the longest of their springs.
+	// What the gone ghosts held up glides down from where it showed as the
+	// first of them went, on the longest of their springs.
 	let gone = std::mem::take(&mut *st.dock_motion.gone.borrow_mut());
-	let from = gone.first().map(|&(from, _)| from);
 	let ms = gone.iter().map(|&(_, ms)| ms).reduce(f64::max);
-	if let (Some(from), Some(ms)) = (from, ms) {
+	if let (Some((from, _)), Some(ms)) = (gone.into_iter().next(), ms) {
 		arm_flip_from(ui, st, from, Some(ms));
 	}
 	if settle_flip(ui, st) || st.dock_motion.flip.is_some() {
@@ -201,7 +270,8 @@ pub(super) fn reap(ui: &mut stencil_ui::Document, st: &mut State, now: f64) -> O
 /// Reveals the dock's new children that declare `--sf-glide-in`, now laid
 /// out, upward from their bottom edge (`clip-path` and `transform`, their
 /// layout boxes put), and gives the [`Flip`] armed when they arrived its
-/// spring, so what they pushed up glides there.
+/// spring, so what they pushed up glides there. A new element deeper in
+/// the dock declaring it only gives the spring: its entrance is its own.
 pub(super) fn glide_in(cx: &mut Cx<'_>) {
 	let mut ms = None;
 	for el in std::mem::take(&mut cx.st.dock_motion.arrivals) {
@@ -213,7 +283,7 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 			continue;
 		};
 		ms = Some(ms.map_or(glide, |m: f64| m.max(glide)));
-		if cx.st.out_of_sight() {
+		if cx.st.out_of_sight() || ui.parent(el) != Some(cx.st.regions[1]) {
 			continue;
 		}
 		let h = cx.st.css(ui.node(el).layout().height);
