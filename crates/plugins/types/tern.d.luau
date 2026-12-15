@@ -525,7 +525,7 @@ export type Col = {
 	grow: number?,
 	--- Where cells that don't fit are cut (default `"end"`).
 	truncate: Truncate?,
-	--- Cells in the mono face, for machine strings (ids, hashes, sizes) in a sans surface.
+	--- Cells as identifiers, for machine strings (ids, hashes, sizes): tabular figures in the region's face.
 	mono: boolean?,
 }
 
@@ -849,8 +849,9 @@ export type BlockDef<S> = {
 	--- agent: it wears the Agent chip, and the Agents widget, `cx.agents` and Carly reach it.
 	chat: boolean?,
 	--- The face of the block's surface (the `o` `font`): "sans" sets people's text (labels, heads, kv, lists, tables)
-	--- in the UI face on 18px lines while machine strings (`mono`/`code`/`num`/`path`/`key` spans) and kinds (code,
-	--- diff, editor, json, …) stay mono; "mono" (the default) keeps the terminal's face throughout.
+	--- in the UI face on 18px lines, `mono`/`num`/`path`/`key` spans included (`mono` and `num` with tabular figures),
+	--- while `code` spans and kinds (code, diff, editor, json, …) stay mono; "mono" (the default) keeps the terminal's
+	--- face throughout.
 	font: ("sans" | "mono")?,
 	--- Called when the pane resizes to `cols` × `rows` cells, then the block renders and saves; without it the block
 	--- still re-renders (no save), with `cx.cols`/`cx.rows` updated.
