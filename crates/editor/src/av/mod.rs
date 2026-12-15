@@ -222,7 +222,7 @@ impl Painted for VolumeBarPainted {
 		}
 		let [track_tok, fill_tok, thumb_tok] = &mut self.tokens;
 		track_tok.sync(cx.style, "--ed-av-track");
-		fill_tok.sync(cx.style, "--accent");
+		fill_tok.sync(cx.style, "--ed-av-fill");
 		thumb_tok.sync(cx.style, "--t1");
 
 		let track_col = track_tok.get(Rgba::new(0.5, 0.5, 0.54, 0.28));

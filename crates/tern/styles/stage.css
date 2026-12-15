@@ -1680,8 +1680,29 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 /* ---------- a surface's `media` node (view/surface_media.rs): inside its slot (`.sf-media`, a
    flex column) a bar naming the file, its git revision, the viewer's controls (zoom menu,
    `ⓘ`) and Expand (a picture into the lightbox), the viewer (`.ed-img`, `.ed-mdl`, `.ed-ext`,
-   `.ed-mcard`) filling the rest. */
+   `.ed-mcard`) filling the rest. Over a video (`.ed-video`) the bar floats on the picture's top
+   on a dark fade, showing while the player shows its controls (`hud`, editor av.css). */
 @scope (.sf-media) {
+	.sf-media:has(> .ed-video:not(.ed-off)) > .tn-smedia-bar {
+		position: absolute;
+		z-index: 2;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: 40px;
+		padding: 0 10px 12px;
+		color: #fff;
+		color-scheme: dark;
+		background: linear-gradient(rgb(0 0 0 / 55%), rgb(0 0 0 / 0%));
+		box-shadow: none;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 0.11s var(--ease);
+	}
+	.sf-media:has(> .ed-video.hud) > .tn-smedia-bar {
+		opacity: 1;
+		transition-duration: 0.18s;
+	}
 	.tn-smedia-bar {
 		display: flex;
 		align-items: center;
