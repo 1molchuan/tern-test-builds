@@ -808,7 +808,6 @@
 		:is(
 			.sf-row[data-role='omp.hud.activity'],
 			.sf-col[data-role='omp.hud.jobs'],
-			.sf-row[data-role='omp.console.bar'],
 			.sf-col[data-role='omp.queue'],
 			.sf-row[data-role='omp.hud'],
 			.sf-col[data-role='omp.tray'],
@@ -838,8 +837,7 @@
 		--job-trunk: 8px;
 		margin-bottom: 4px;
 	}
-	:scope .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']),
-	:scope .sf-row[data-role='omp.hud.activity']:has(+ .sf-row[data-role='omp.console.bar']) {
+	:scope .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
 		margin-bottom: 0;
 	}
 	:scope [data-role='omp.hud.activity'] > :is([data-role='omp.hud.todo'], .sf-tray-dots:last-child) {
