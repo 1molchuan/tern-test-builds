@@ -220,6 +220,7 @@ jobs:
               echo "$RUNNER_TEMP/binaryen-$version/bin" >>"$GITHUB_PATH"
 
          - name: Restore the build cache
+           id: cache
            uses: actions/cache/restore@v4
            with:
               path: |
@@ -232,7 +233,9 @@ jobs:
                  tern-ci-web-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
                  tern-ci-web-
 
+         # On a miss the pre-built target matches the template's own mtimes.
          - name: Restore unchanged files' mtimes
+           if: steps.cache.outputs.cache-matched-key != ''
            run: tools/build/cache-mtimes.py apply
 
          - name: Build
@@ -242,11 +245,12 @@ jobs:
            run: wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
 
          - name: Record the cache's source tree
+           id: record
            if: env.SAVE_CACHE == 'true'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
@@ -459,20 +463,18 @@ jobs:
            continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
            run: bun tools/build/codesign.ts sign "dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}-setup.exe"
 
-         # The tree the cache now matches, for the next run's mtimes. A failed
-         # or cancelled build keeps the restored record: what changed since
-         # still counts as changed.
+         # Never publish a partial build with the previous tree's mtimes.
          - name: Record the cache's source tree
+           id: record
            if: env.SAVE_CACHE == 'true' && startsWith(matrix.os, 'blacksmith-')
            run: tools/build/cache-mtimes.py record
 
-         # Saved on main even when the build fails or is cancelled.
          - name: Own the container build cache
-           if: always() && env.SAVE_CACHE == 'true' && startsWith(matrix.os, 'blacksmith-') && hashFiles('target/almalinux/cargo/env') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/almalinux/cargo/env') != ''
            run: sudo chown -R "$(id -u):$(id -g)" target/almalinux
 
          - name: Save the build cache
-           if: always() && env.SAVE_CACHE == 'true' && startsWith(matrix.os, 'blacksmith-') && hashFiles('target/.rustc_info.json', 'target/almalinux/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json', 'target/almalinux/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
@@ -692,11 +694,12 @@ jobs:
            run: tools/ios/testflight.sh "${{ needs.version.outputs.version }}" dist
 
          - name: Record the cache's source tree
+           id: record
            if: env.SAVE_CACHE == 'true'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |

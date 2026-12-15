@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Carries source mtimes across CI's restored Cargo cache (.github/workflows/tern.yml).
+"""Carries source mtimes across CI's restored Cargo caches.
 
     tools/build/cache-mtimes.py record   # after a successful build
     tools/build/cache-mtimes.py apply    # after restoring the cache, before building
@@ -14,10 +14,11 @@ rebuilds its package and everything above it: for Tern, nearly all of it.
 directory's mtime, to target/source-tree.json, which the cache saves. `apply` gives each
 file whose entry is unchanged its recorded mtime back, and each directory too unless a
 path below it was removed (only a directory's own mtime shows that). Changed and added
-files keep the checkout's, newer than any build script's last run. `apply` does nothing
-without a record, or when a Cargo manifest, Cargo.lock, Cargo config or the toolchain
-changed: the build may then reach a build script whose last run predates the record, so
-every watched input keeps counting as changed.
+files get fresh dates: on a pre-built checkout a revert to the template's version can
+otherwise look older than the restored build. Without a record, or when a Cargo
+manifest, Cargo.lock, Cargo config or the toolchain changed, every watched input must
+count as changed: the build may reach a script whose last run predates the record.
+On a cache miss leave the pre-built checkout alone instead of running `apply`.
 """
 
 import json
@@ -25,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -78,37 +80,40 @@ def record() -> None:
 def apply() -> None:
     # Ours before a Linux leg's container makes it as root, for `record`.
     RECORD.parent.mkdir(exist_ok=True)
-    if not RECORD.exists():
-        print(f"no {RECORD.relative_to(ROOT)}: keeping the checkout's mtimes")
-        return
-    then = json.loads(RECORD.read_text())
-    files: dict[str, list] = then["files"]
     now = index()
-    differ = {
-        path
-        for path in now.keys() | files.keys()
-        if path not in files or files[path][0] != now.get(path)
-    }
-    if any(GRAPH.search(path) for path in differ):
-        print("the Cargo build changed since the cache was built: keeping the checkout's mtimes")
-        return
+    fresh = time.time_ns()
+    if RECORD.exists():
+        then = json.loads(RECORD.read_text())
+        files: dict[str, list] = then["files"]
+        dirs: dict[str, int] = then["dirs"]
+        if any(
+            GRAPH.search(path) and (path not in files or files[path][0] != now.get(path))
+            for path in now.keys() | files.keys()
+        ):
+            print("the Cargo build changed since the cache was built: refreshing source mtimes")
+            files = {}
+            dirs = {}
+    else:
+        print(f"no {RECORD.relative_to(ROOT)}: refreshing source mtimes")
+        files = {}
+        dirs = {}
+
     restored = 0
-    for path in now.keys() - differ:
+    for path, meta in now.items():
         if os.path.lexists(ROOT / path):
-            set_mtime(path, files[path][1])
-            restored += 1
-    kept = set()
+            if path in files and files[path][0] == meta:
+                set_mtime(path, files[path][1])
+                restored += 1
+            else:
+                set_mtime(path, fresh)
     for path in files.keys() - now.keys():
-        kept.add(".")
+        dirs.pop(".", None)
         while path := os.path.dirname(path):
-            kept.add(path)
-    for path, ns in then["dirs"].items():
-        if path not in kept and (ROOT / path).is_dir() and not (ROOT / path).is_symlink():
-            set_mtime(path, ns)
-    print(
-        f"restored {restored} unchanged files' mtimes;"
-        f" left {len(differ)} changed, added or removed paths as checked out"
-    )
+            dirs.pop(path, None)
+    for path in directories():
+        if not (ROOT / path).is_symlink():
+            set_mtime(path, dirs.get(path, fresh))
+    print(f"restored {restored} unchanged files' mtimes")
 
 
 if __name__ == "__main__":

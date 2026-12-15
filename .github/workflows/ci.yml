@@ -50,8 +50,10 @@ name: CI
 #
 # Build caches work like tern.yml's: each job restores the newest target
 # directory a main run saved and the source mtimes recorded with it
-# (tools/build/cache-mtimes.py). Only main saves one here: a release tag
-# gates on main's run (tern.yml's `main-ci`) rather than running its own.
+# (tools/build/cache-mtimes.py). On a miss, keep stencil-ci's pre-built
+# checkout and target together. Only main saves, and only with a new record
+# after a complete build. `just test` propagates nextest's exit 100 for a
+# failed test (not a failed build, 101): keep that build but fail the gate.
 on:
    push:
       branches: [main]
@@ -162,6 +164,7 @@ jobs:
               echo "COMPILER_PATH=/usr/libexec/mold" >> "$GITHUB_ENV"
 
          - name: Restore the build cache
+           id: cache
            uses: actions/cache/restore@v4
            with:
               path: |
@@ -175,6 +178,7 @@ jobs:
                  ci-linux-
 
          - name: Restore unchanged files' mtimes
+           if: steps.cache.outputs.cache-matched-key != ''
            run: tools/build/cache-mtimes.py apply
 
          - name: Clippy
@@ -195,14 +199,21 @@ jobs:
               free -g
 
          - name: Test
-           run: just test
+           id: test
+           run: |
+              just test || {
+                 status=$?
+                 echo "status=$status" >>"$GITHUB_OUTPUT"
+                 exit "$status"
+              }
 
          - name: Record the cache's source tree
-           if: github.ref == 'refs/heads/main'
+           id: record
+           if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (success() || steps.test.outputs.status == '100') }}
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
+           if: ${{ !cancelled() && steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != '' }}
            uses: actions/cache/save@v4
            with:
               path: |
@@ -233,6 +244,7 @@ jobs:
               tool: just
 
          - name: Restore the build cache
+           id: cache
            uses: actions/cache/restore@v4
            with:
               path: |
@@ -246,6 +258,7 @@ jobs:
                  ci-macos-clippy-
 
          - name: Restore unchanged files' mtimes
+           if: steps.cache.outputs.cache-matched-key != ''
            run: tools/build/cache-mtimes.py apply
 
          # The SDK is stencil-ci's $TERN_MACOS_SDK (package-tern.sh's pin).
@@ -253,11 +266,12 @@ jobs:
            run: just check-macos
 
          - name: Record the cache's source tree
+           id: record
            if: github.ref == 'refs/heads/main'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
@@ -320,6 +334,7 @@ jobs:
               tool: just,cargo-nextest
 
          - name: Restore the build cache
+           id: cache
            uses: actions/cache/restore@v4
            with:
               path: |
@@ -333,17 +348,25 @@ jobs:
                  ci-macos-test-
 
          - name: Restore unchanged files' mtimes
+           if: steps.cache.outputs.cache-matched-key != ''
            run: tools/build/cache-mtimes.py apply
 
          - name: Test
-           run: just test
+           id: test
+           run: |
+              just test || {
+                 status=$?
+                 echo "status=$status" >>"$GITHUB_OUTPUT"
+                 exit "$status"
+              }
 
          - name: Record the cache's source tree
-           if: github.ref == 'refs/heads/main'
+           id: record
+           if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (success() || steps.test.outputs.status == '100') }}
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
+           if: ${{ !cancelled() && steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != '' }}
            uses: actions/cache/save@v4
            with:
               path: |
@@ -374,6 +397,7 @@ jobs:
            run: rustup toolchain install
 
          - name: Restore the build cache
+           id: cache
            uses: actions/cache/restore@v4
            with:
               path: |
@@ -387,6 +411,7 @@ jobs:
                  ci-windows-
 
          - name: Restore unchanged files' mtimes
+           if: steps.cache.outputs.cache-matched-key != ''
            run: tools/build/cache-mtimes.py apply
 
          # `just check-windows` through cargo-xwin, whose clang-cl and MSVC
@@ -403,11 +428,12 @@ jobs:
               PATH=$xwin:$PATH cargo xwin clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc
 
          - name: Record the cache's source tree
+           id: record
            if: github.ref == 'refs/heads/main'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
