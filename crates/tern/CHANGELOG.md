@@ -151,6 +151,7 @@ versions (`src/changelog.rs`).
 - Web pages inside omp chats go live when clicked instead of staying blurred
 - The Delete key deletes a session in an ACP chat's Sessions picker, as Backspace does
 - Pasting into an agent question's Other field puts the text there instead of in the composer underneath
+- Clear screen and scrollback no longer starts omp's live voice call in an omp chat
 
 #### iOS & Android
 

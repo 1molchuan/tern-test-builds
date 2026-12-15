@@ -2557,6 +2557,12 @@ impl Session {
 	/// prompt (^L); a daemon's pane is cleared there, for every window.
 	pub fn clear(&mut self, id: u64) {
 		if let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut()) {
+			// A native view (omp's chat, a plugin) has no screen to clear, and
+			// the ^L that has a shell redraw is its program's own key: omp
+			// starts a live voice call on it.
+			if term.screen().surfaces().live().is_some() {
+				return;
+			}
 			term.clear();
 			term.pump();
 			self.touch();
