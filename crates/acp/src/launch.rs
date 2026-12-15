@@ -66,9 +66,13 @@ pub fn spec(agent: &Agent, dirs: &Dirs, path: &OsStr) -> Result<Spec, LaunchErro
 			let runner = installed.runner.as_deref().unwrap_or("node");
 			let program = stencil_os::path::which(runner, path, None).ok_or(LaunchError::NoRunner)?;
 			let script = dirs.agents.join(&agent.id).join(bin);
+			// Node (since 20.12, CVE-2024-27980) refuses to spawn a Windows
+			// `.cmd`/`.bat` shim, as npm installs CLIs, without a shell; the
+			// adapter then falls back to its bundled executable.
 			let env = agent
 				.cli_path
 				.iter()
+				.filter(|cli| !is_batch_shim(cli))
 				.map(|cli| ((*cli_env).to_owned(), cli.to_string_lossy().into_owned()))
 				.collect();
 			Ok(Spec { program, args: vec![script.to_string_lossy().into_owned()], env })
@@ -79,6 +83,11 @@ pub fn spec(agent: &Agent, dirs: &Dirs, path: &OsStr) -> Result<Spec, LaunchErro
 			Ok(Spec { program, args: args.clone(), env: env.clone() })
 		},
 	}
+}
+
+/// A Windows batch file (`claude.cmd`), which Node cannot spawn directly.
+fn is_batch_shim(path: &std::path::Path) -> bool {
+	path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
 }
 
 /// `program` as a path: itself when absolute and existing, else found on
