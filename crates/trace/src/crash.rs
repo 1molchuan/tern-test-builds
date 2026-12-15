@@ -1,9 +1,11 @@
-//! Crash reports a panic leaves for the app to send.
+//! Crash and freeze reports for the app to send.
 //!
 //! A process whose [`Config`](crate::Config) asked for them
 //! ([`Config::with_crash_reports`](crate::Config::with_crash_reports)) leaves
 //! a [`Report`] in `<log dir>/crashes/<ms>-<pid>.json` when it panics, which
 //! the app's uploader reads from [`folder`].
+//! Desktop apps can also report an unresponsive UI thread with the freeze
+//! watchdog.
 //!
 //! A report is the build service's crash body as JSON
 //! (`POST /api/products/{product}/crashes`): the app's [`crash_context`]
@@ -18,10 +20,9 @@
 //! A report the user sends (Tern's Report issue…) carries the same
 //! description of the process without a panic: [`snapshot`].
 //!
-//! Bounded so a crash loop can't fill the disk: [`PER_PROCESS`] reports a
-//! process, [`KEEP`] pending in the folder (the oldest go), each at most
-//! [`MAX_BYTES`] (the log's oldest lines go first). Writing never panics; a
-//! failure is logged and the panic goes on.
+//! Bounded so a crash loop can't fill the disk: [`PER_PROCESS`] panic
+//! reports per process, [`KEEP`] pending in the folder (the oldest go),
+//! each at most [`MAX_BYTES`] (the log's oldest lines go first).
 
 use std::{
 	collections::BTreeMap,
@@ -46,7 +47,7 @@ pub const DIR: &str = "crashes";
 pub const MAX_BYTES: usize = 256 << 10;
 /// The most of the log a report carries, newest lines kept.
 pub const MAX_LOG: usize = 192 << 10;
-/// Reports one process writes at most.
+/// Panic reports one process writes at most.
 pub const PER_PROCESS: u32 = 3;
 /// Pending reports the folder keeps; a new one deletes the oldest past it.
 pub const KEEP: usize = 10;
@@ -79,8 +80,8 @@ const STALE_TMP: Duration = Duration::from_mins(1);
 /// `system`.
 const TOP: [&str; 4] = ["version", "commit", "target", "channel"];
 
-/// One crash, as written and sent (`snake_case` JSON; empty optional fields
-/// left out).
+/// One crash or freeze as sent (`snake_case` JSON; empty optional fields
+/// omitted).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
 	/// The app's release (`0.9.10`).
@@ -93,15 +94,15 @@ pub struct Report {
 	/// Its release channel (`stable`, `canary`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub channel:    Option<String>,
-	/// When it panicked, RFC 3339 UTC.
+	/// When the crash or freeze was reported, RFC 3339 UTC.
 	pub crashed_at: String,
 	/// The process's role (`tern`, `tern-daemon`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub process:    Option<String>,
-	/// The panicking thread's name.
+	/// The affected thread's name.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub thread:     Option<String>,
-	/// The panic's message.
+	/// The panic message or freeze description.
 	pub message:    String,
 	/// Where it panicked (`file:line:col`; `<redacted>:0:0` in a shipped
 	/// build).
@@ -176,7 +177,7 @@ static CONTEXT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 /// Where this process writes its reports, once [`enable`] ran.
 static SETUP: OnceLock<Setup> = OnceLock::new();
 
-/// Reports this process started to write.
+/// Panic reports this process started to write.
 static WRITTEN: AtomicU32 = AtomicU32::new(0);
 
 /// This process's reports.
@@ -243,31 +244,59 @@ fn home() -> Option<String> {
 		.and_then(|home| home.into_os_string().into_string().ok())
 }
 
-/// A panic as the hook saw it.
-pub(crate) struct Panic<'a> {
-	/// The thread's name.
-	pub thread:   &'a str,
-	/// The message.
-	pub message:  &'a str,
-	/// Where.
-	pub location: Option<&'a str>,
-	/// The backtrace as `{:#}` prints it: every frame with its address.
-	pub trace:    &'a str,
+/// The incident-specific fields of a crash or freeze report.
+struct Incident<'a> {
+	thread:   &'a str,
+	message:  &'a str,
+	location: Option<&'a str>,
+	frames:   Vec<String>,
 }
 
-/// Writes `panic`'s report when reports are on and this process has
-/// written fewer than [`PER_PROCESS`], then hands its path to the app.
-pub(crate) fn report(panic: &Panic<'_>) {
+/// Spools a panic's report unless it was injected or the process hit its cap.
+pub(crate) fn report_panic(thread: &str, message: &str, location: Option<&str>, trace: &str) {
 	let Some(setup) = SETUP.get() else { return };
 	if WRITTEN.fetch_add(1, Ordering::Relaxed) >= PER_PROCESS {
 		return;
 	}
+	spool(setup, Incident { thread, message, location, frames: panic_frames(trace) });
+}
+
+/// Whether this process has a report spool, independent of upload consent.
+#[cfg(desktop)]
+pub(crate) fn enabled() -> bool {
+	SETUP.get().is_some()
+}
+
+/// Spools a UI freeze using the watched thread's sampled stack, not the
+/// watchdog's.
+#[cfg(desktop)]
+pub(crate) fn report_freeze(thread: &str, stack: &[usize]) {
+	let Some(setup) = SETUP.get() else { return };
+	spool(setup, freeze_incident(thread, stack));
+}
+
+#[cfg(desktop)]
+fn freeze_incident<'a>(thread: &'a str, stack: &[usize]) -> Incident<'a> {
+	let frames = stack
+		.iter()
+		.take(MAX_FRAMES)
+		.enumerate()
+		.filter(|&(_, &address)| address != 0)
+		// The symbolicator subtracts one from return addresses. The first
+		// sampled frame is already an instruction pointer.
+		.map(|(i, &address)| format!("{:#x}", address + usize::from(i == 0)))
+		.collect();
+	Incident { thread, message: "Desktop UI froze", location: None, frames }
+}
+
+/// Writes the incident with bounded context and hands its path to the app.
+fn spool(setup: &Setup, incident: Incident<'_>) {
 	let now = jiff::Timestamp::now();
 	let context = CONTEXT
 		.try_lock_for(LOCK_WAIT)
 		.map_or_default(|context| context.clone());
 	let log = crate::ring::tail(MAX_LOG, LOCK_WAIT);
-	let report = build(&context, panic, &Facts {
+	let report = build(&context, incident, &Facts {
 		crashed_at: now,
 		role: &setup.role,
 		home: setup.home.as_deref(),
@@ -279,18 +308,18 @@ pub(crate) fn report(panic: &Panic<'_>) {
 		.and_then(|json| write(&setup.dir, &json, now.as_millisecond(), std::process::id()));
 	match written {
 		Ok(path) => {
-			tracing::info!(path = %path.display(), "crash report written");
 			if let Some(then) = setup.hooks.written {
 				then(&path);
 			}
+			tracing::info!(path = %path.display(), "crash report written");
 		},
 		Err(e) => tracing::warn!(error = %e, "cannot write the crash report"),
 	}
 }
 
-/// What a report knows besides the panic and the app's context.
+/// What a report knows besides the incident and the app's context.
 struct Facts<'a> {
-	/// When it panicked.
+	/// When the incident was reported.
 	crashed_at: jiff::Timestamp,
 	/// The process's role.
 	role:       &'a str,
@@ -302,8 +331,8 @@ struct Facts<'a> {
 	log:        Option<String>,
 }
 
-/// The report of `panic` with `context`.
-fn build(context: &BTreeMap<String, String>, panic: &Panic<'_>, facts: &Facts<'_>) -> Report {
+/// The report of `incident` with `context`.
+fn build(context: &BTreeMap<String, String>, incident: Incident<'_>, facts: &Facts<'_>) -> Report {
 	let top = |key: &str| context.get(key).cloned();
 	Report {
 		version:    top("version").unwrap_or_default(),
@@ -312,13 +341,13 @@ fn build(context: &BTreeMap<String, String>, panic: &Panic<'_>, facts: &Facts<'_
 		channel:    top("channel"),
 		crashed_at: facts.crashed_at.to_string(),
 		process:    Some(clip(facts.role, MAX_SHORT).to_owned()).filter(|role| !role.is_empty()),
-		thread:     Some(clip(panic.thread, MAX_THREAD).to_owned()),
-		message:    clip(&tilde(panic.message, facts.home), MAX_MESSAGE).to_owned(),
-		location:   panic
+		thread:     Some(clip(incident.thread, MAX_THREAD).to_owned()),
+		message:    clip(&tilde(incident.message, facts.home), MAX_MESSAGE).to_owned(),
+		location:   incident
 			.location
 			.map(|location| clip(&tilde(location, facts.home), MAX_LOCATION).to_owned()),
 		image_base: (facts.image_base != 0).then(|| format!("{:#x}", facts.image_base)),
-		frames:     frames(panic.trace),
+		frames:     incident.frames,
 		system:     system(context),
 		log:        facts
 			.log
@@ -342,7 +371,7 @@ fn system(context: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 /// The instruction pointers of a backtrace `{:#}` printed, innermost first,
 /// at most [`MAX_FRAMES`]: each frame's first line, `N: 0x… - name`
 /// (inlined callers follow on lines without a number or address).
-fn frames(trace: &str) -> Vec<String> {
+fn panic_frames(trace: &str) -> Vec<String> {
 	trace
 		.lines()
 		.filter_map(|line| {
@@ -422,22 +451,33 @@ fn encode(mut report: Report) -> Option<Vec<u8>> {
 /// the folder to [`KEEP`] reports.
 fn write(dir: &Path, json: &[u8], millis: i64, pid: u32) -> io::Result<PathBuf> {
 	fs::create_dir_all(dir)?;
-	// The same millisecond twice in one process takes the next one.
-	let path = (millis..millis + 16)
-		.map(|ms| dir.join(format!("{ms}-{pid}.json")))
-		.find(|path| !path.exists())
-		.ok_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists))?;
-	let name = path.file_name().unwrap_or_default().to_string_lossy();
-	let tmp = dir.join(format!(".{name}.tmp"));
-	let written = File::create(&tmp)
-		.and_then(|mut file| file.write_all(json))
-		.and_then(|()| fs::rename(&tmp, &path));
-	if let Err(e) = written {
-		let _ = fs::remove_file(&tmp);
-		return Err(e);
+	for ms in millis..millis + 16 {
+		let name = format!("{ms}-{pid}.json");
+		let path = dir.join(&name);
+		if path.exists() {
+			continue;
+		}
+		let tmp = dir.join(format!(".{name}.tmp"));
+		let mut file = match File::create_new(&tmp) {
+			Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+			result => result?,
+		};
+		// Another report may have just renamed its temporary file to this path.
+		if path.exists() {
+			drop(file);
+			let _ = fs::remove_file(&tmp);
+			continue;
+		}
+		let written = file.write_all(json);
+		drop(file);
+		if let Err(e) = written.and_then(|()| fs::rename(&tmp, &path)) {
+			let _ = fs::remove_file(&tmp);
+			return Err(e);
+		}
+		prune(dir, KEEP);
+		return Ok(path);
 	}
-	prune(dir, KEEP);
-	Ok(path)
+	Err(io::ErrorKind::AlreadyExists.into())
 }
 
 /// The report files in `dir`, oldest first.
@@ -484,14 +524,16 @@ fn prune(dir: &Path, keep: usize) {
 mod tests {
 	use super::*;
 
-	/// A panic with `message`, no location, and a two-frame trace.
-	fn panic(message: &str) -> Panic<'_> {
-		Panic {
+	const TRACE: &str = "   0:     0x5581aa01 - std::backtrace::Backtrace::create\n             at \
+	                     /rustc/library/std/src/backtrace.rs:331:13\n   1:     0x5581ab02 - \
+	                     <unknown>\n";
+
+	fn panic(message: &str) -> Incident<'_> {
+		Incident {
 			thread: "main",
 			message,
 			location: Some("/home/ann/src/main.rs:3:9"),
-			trace: "   0:     0x5581aa01 - std::backtrace::Backtrace::create\n             at \
-			        /rustc/library/std/src/backtrace.rs:331:13\n   1:     0x5581ab02 - <unknown>\n",
+			frames: panic_frames(TRACE),
 		}
 	}
 
@@ -514,7 +556,7 @@ mod tests {
 
 	#[test]
 	fn a_report_round_trips_as_the_contract_json() {
-		let report = build(&context(), &panic("boom"), &facts(Some("a\nb")));
+		let report = build(&context(), panic("boom"), &facts(Some("a\nb")));
 		let json = encode(report.clone()).unwrap();
 		let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
 		for key in ["version", "target", "crashed_at", "message"] {
@@ -533,7 +575,7 @@ mod tests {
 	#[test]
 	fn the_home_folder_reads_tilde_only_as_a_whole_path_part() {
 		let report =
-			build(&context(), &panic("open /home/ann/x and /home/anna/y"), &facts(Some("/home/ann")));
+			build(&context(), panic("open /home/ann/x and /home/anna/y"), &facts(Some("/home/ann")));
 		assert_eq!(report.message, "open ~/x and /home/anna/y");
 		assert_eq!(report.location.as_deref(), Some("~/src/main.rs:3:9"));
 		assert_eq!(report.log.as_deref(), Some("~"));
@@ -548,7 +590,7 @@ mod tests {
 			.map(|i| format!("{i:03}{line}"))
 			.collect::<Vec<_>>()
 			.join("\n");
-		let report = build(&context(), &panic("boom"), &facts(Some(&log)));
+		let report = build(&context(), panic("boom"), &facts(Some(&log)));
 		let json = encode(report).unwrap();
 		assert!(json.len() <= MAX_BYTES);
 		let back: Report = serde_json::from_slice(&json).unwrap();
@@ -582,9 +624,38 @@ mod tests {
 		let tmp = tempfile::tempdir().unwrap();
 		enable(tmp.path(), "test", CrashHooks::default());
 		for _ in 0..PER_PROCESS + 2 {
-			report(&panic("boom"));
+			report_panic("main", "boom", None, TRACE);
 		}
 		assert_eq!(pending(&tmp.path().join(DIR)).len(), PER_PROCESS as usize);
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn freeze_uses_the_crash_spool_with_the_watched_threads_frames() {
+		let tmp = tempfile::tempdir().unwrap();
+		let setup = Setup {
+			dir:   tmp.path().join(DIR),
+			role:  String::from("window"),
+			home:  None,
+			hooks: CrashHooks::default(),
+		};
+		let target = crate::sample::Target::current();
+		stencil_thread::Builder::new("freeze-test", stencil_thread::Qos::Utility)
+			.spawn(move || {
+				let mut stack = [0; crate::sample::MAX_DEPTH];
+				let len = target.capture(&mut stack);
+				assert!(len > 0 && stack[0] != 0, "could not capture the blocked test thread");
+				spool(&setup, freeze_incident("ui", &stack[..len]));
+				let files = pending(&setup.dir);
+				let report: Report = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
+				assert_eq!(report.thread.as_deref(), Some("ui"));
+				assert_eq!(report.message, "Desktop UI froze");
+				assert_eq!(report.frames[0], format!("{:#x}", stack[0] + 1));
+				assert!(report.location.is_none());
+			})
+			.unwrap()
+			.join()
+			.unwrap();
 	}
 
 	#[test]

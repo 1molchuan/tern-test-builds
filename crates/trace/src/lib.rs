@@ -122,6 +122,8 @@ mod console;
 pub mod crash;
 #[cfg(native)]
 mod file;
+#[cfg(desktop)]
+pub mod freeze;
 mod i18n;
 #[cfg(native)]
 mod native;
@@ -209,8 +211,8 @@ pub struct CrashHooks {
 	/// on (a log file in a log directory): where the app fills
 	/// [`crash_context`].
 	pub start:   Option<fn()>,
-	/// Runs from the panic hook with a report's path once it is written:
-	/// it must not panic, and should be quick (the process is going down).
+	/// Runs with a crash or freeze report's path once it is written.
+	/// It must not panic and should be quick (the process may be going down).
 	pub written: Option<fn(&std::path::Path)>,
 }
 

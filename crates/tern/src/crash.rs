@@ -1,4 +1,4 @@
-//! Crash reports: a Tern that panics tells build.stencil.so what happened.
+//! Crash and freeze reports: Tern tells build.stencil.so what happened.
 //!
 //! Every Tern process with a log file writes a report when it panics
 //! ([`stencil_trace::crash`]: bounded, in the logs folder's `crashes/`);
@@ -13,8 +13,8 @@
 //! will never take (400, 404, 413) is deleted; one it could not take now
 //! (429, 5xx, no network) waits for the next run (`keep`). A desktop
 //! window sends what is pending shortly after it starts ([`start`]); a crash
-//! starts `tern crash-report send`, a detached process that sends and exits,
-//! so a Tern that crashes at every launch still reports.
+//! or freeze starts `tern crash-report send`, a detached sender that can
+//! upload even if the UI thread never runs again.
 //!
 //! Only shipped builds send, and only with Settings › Advanced › Send crash
 //! reports on ([`allowed`]); `TERN_CRASH_REPORTS=0` or `=1` overrides both.
@@ -196,7 +196,7 @@ pub fn start(access: account::Access) {
 	}
 }
 
-/// A report was written (the panic hook): a shipped build, or one
+/// A report was written: a shipped build, or one
 /// [`ENV`] turns on, starts `tern crash-report send` detached, which reads
 /// the setting and sends.
 fn written(_report: &Path) {

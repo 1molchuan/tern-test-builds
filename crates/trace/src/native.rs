@@ -265,12 +265,7 @@ fn hook_panics() {
 			image_base = format_args!("{:#x}", image_base()),
 			"panicked: {message}\n{trace}"
 		);
-		crate::crash::report(&crate::crash::Panic {
-			thread,
-			message,
-			location: location.as_deref(),
-			trace: &trace,
-		});
+		crate::crash::report_panic(thread, message, location.as_deref(), &trace);
 		crate::flush();
 		previous(info);
 	}));

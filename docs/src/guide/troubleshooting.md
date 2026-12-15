@@ -66,8 +66,10 @@ the logs folder in the Files pane, with a snapshot of what Tern shows now
 beside it. The `STENCIL_LOG` environment variable sets how much the logs
 record. **Open app data folder** opens Tern's state folder.
 
-Settings › Advanced › Diagnostics › Send crash reports sends the error,
-recent log lines and system and GPU details to Stencil when Tern crashes.
+Settings › Advanced › Diagnostics › Send crash reports sends a stack
+trace, recent log lines and system and GPU details to Stencil when Tern
+crashes or the desktop interface stops responding during an update. When
+sending is off, reports stay in the logs folder.
 
 ## Reporting a problem
 

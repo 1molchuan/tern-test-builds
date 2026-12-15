@@ -2089,6 +2089,8 @@ fn doc_name<D>() -> &'static str {
 
 impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn attached(&mut self, host: &mut Host) {
+		#[cfg(desktop)]
+		let _turn = stencil_trace::freeze::turn();
 		crate::perf::launch_mark("attached");
 		if matches!(self.setup, Setup::Failed(_)) {
 			if let Setup::Failed(error) = std::mem::replace(&mut self.setup, Setup::Refused) {
@@ -2231,6 +2233,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
+		#[cfg(desktop)]
+		let _turn = stencil_trace::freeze::turn();
 		if matches!(self.setup, Setup::Refused) {
 			return;
 		}
@@ -2283,6 +2287,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn frame(&mut self, host: &mut Host, time: FrameTime) {
+		#[cfg(desktop)]
+		let _turn = stencil_trace::freeze::turn();
 		if matches!(self.setup, Setup::Refused) {
 			return;
 		}
@@ -2598,6 +2604,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn event(&mut self, host: &mut Host, event: Event) -> bool {
+		#[cfg(desktop)]
+		let _turn = stencil_trace::freeze::turn();
 		if matches!(self.setup, Setup::Refused) {
 			return false;
 		}
@@ -2647,6 +2655,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn wake(&mut self, host: &mut Host) {
+		#[cfg(desktop)]
+		let _turn = stencil_trace::freeze::turn();
 		if matches!(self.setup, Setup::Refused) {
 			return;
 		}

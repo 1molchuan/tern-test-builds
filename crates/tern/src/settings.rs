@@ -891,7 +891,7 @@ pub struct Settings {
 	/// since the version launched before (`crate::changelog`); off, it
 	/// doesn't, and the palette's What's new still shows them.
 	pub whats_new:               bool,
-	/// A shipped Tern sends the crash reports its panics leave in the logs
+	/// A shipped Tern sends crash and freeze reports from the logs
 	/// folder to build.stencil.so (`crate::crash`; Settings › Advanced ›
 	/// Send crash reports); off, they stay on disk unsent.
 	/// `TERN_CRASH_REPORTS=0|1` overrides it.

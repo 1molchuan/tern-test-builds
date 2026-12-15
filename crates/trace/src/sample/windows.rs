@@ -36,9 +36,10 @@ use windows_sys::{
 			},
 			Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_READWRITE, VirtualQuery},
 			Threading::{
-				GetCurrentProcessId, GetCurrentThreadId, GetThreadDescription, OpenThread,
-				ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_QUERY_LIMITED_INFORMATION,
-				THREAD_SUSPEND_RESUME, THREAD_SYNCHRONIZE, WaitForSingleObject,
+				GetCurrentProcessId, GetCurrentThreadId, GetProcessIdOfThread, GetThreadDescription,
+				OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
+				THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME, THREAD_SYNCHRONIZE,
+				WaitForSingleObject,
 			},
 			WindowsProgramming::QueryThreadCycleTime,
 		},
@@ -174,6 +175,37 @@ pub fn current_tid() -> u64 {
 	u64::from(unsafe { GetCurrentThreadId() })
 }
 
+/// A single thread to sample on demand, even when it has not run.
+pub(crate) struct Target(u32);
+
+impl Target {
+	/// Records the calling thread's Windows thread id.
+	pub(crate) fn current() -> Self {
+		// SAFETY: no preconditions.
+		Self(unsafe { GetCurrentThreadId() })
+	}
+
+	/// Samples this thread from another thread, returning the number of frames.
+	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> usize {
+		let access = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION;
+		// SAFETY: no preconditions; null when refused or ended.
+		let handle = unsafe { OpenThread(access, 0, self.0) };
+		if handle.is_null() {
+			return 0;
+		}
+		// SAFETY: the handle is open with query access. Never suspend a thread
+		// in another process if the original id has since been reused.
+		let own = unsafe { GetProcessIdOfThread(handle) == GetCurrentProcessId() };
+		let depth = if own {
+			capture_stack(handle, &mut Context(CONTEXT::default()), &mut stack_buffer(), frames)
+		} else {
+			0
+		};
+		close(handle);
+		depth
+	}
+}
+
 /// A thread the sampler knows.
 struct Thread {
 	/// Its handle (suspend, context, limited query and synchronize access).
@@ -225,7 +257,7 @@ impl Sampler {
 			threads: Vec::new(),
 			refresh: 0,
 			context: Context(CONTEXT::default()),
-			stack:   vec![0; STACK_WORDS + STACK_ALIGN / WORD].into_boxed_slice(),
+			stack:   stack_buffer(),
 			frames:  [0; MAX_DEPTH],
 		})
 	}
@@ -256,17 +288,8 @@ impl Sampler {
 			if thread.busy == 0 {
 				continue;
 			}
-			let Some(copied) = take(thread.handle, &mut self.context, &mut self.stack) else {
-				continue;
-			};
-			let depth = if copied.is_empty() {
-				self.frames[0] = arch::pc(&self.context.0);
-				1
-			} else {
-				let copy = &mut self.stack[copied];
-				rewrite(&mut self.context.0, copy);
-				unwind(&mut self.context.0, copy, &mut self.frames)
-			};
+			let depth =
+				capture_stack(thread.handle, &mut self.context, &mut self.stack, &mut self.frames);
 			out.push(u64::from(thread.tid), &self.frames[..depth]);
 		}
 	}
@@ -391,6 +414,30 @@ fn take(thread: HANDLE, context: &mut Context, buffer: &mut [usize]) -> Option<R
 	// SAFETY: suspended just above.
 	unsafe { ResumeThread(thread) };
 	copied
+}
+
+fn stack_buffer() -> Box<[usize]> {
+	vec![0; STACK_WORDS + STACK_ALIGN / WORD].into_boxed_slice()
+}
+
+/// Captures the interrupted PC and unwinds the stack once the thread resumes.
+fn capture_stack(
+	thread: HANDLE,
+	context: &mut Context,
+	stack: &mut [usize],
+	frames: &mut [usize; MAX_DEPTH],
+) -> usize {
+	let Some(copied) = take(thread, context, stack) else {
+		return 0;
+	};
+	if copied.is_empty() {
+		frames[0] = arch::pc(&context.0);
+		1
+	} else {
+		let copy = &mut stack[copied];
+		rewrite(&mut context.0, copy);
+		unwind(&mut context.0, copy, frames)
+	}
 }
 
 /// Copies the suspended thread's stack from `sp` to its top into `buffer`,

@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Send crash reports also sends the frozen thread’s stack trace to Stencil if Tern freezes while rendering or handling input on desktop.
 - Background profiling (Settings › Advanced › Background profiling, off by default): Tern profiles itself for a few seconds now and then while you use it and keeps a summary in the logs folder; `tern perf` prints where the time went
 - `tern remote pair` prints a code that pairs your phone with a computer that has no Tern window, such as a server you reach over SSH
 - Drag a board's lanes by their header to reorder them

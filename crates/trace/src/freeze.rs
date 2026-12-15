@@ -1,0 +1,162 @@
+//! Samples a desktop UI thread that stays inside one callback for five seconds.
+//!
+//! Windows render on demand: the watchdog times an unfinished callback, not
+//! the interval between frames. Idle or hidden windows need no extra wakes.
+
+use std::{
+	cell::Cell,
+	marker::PhantomData,
+	sync::{
+		OnceLock,
+		atomic::{AtomicU64, Ordering},
+	},
+	thread,
+	time::{Duration, Instant},
+};
+
+use stencil_thread::{Builder, Qos};
+
+use crate::{crash, sample};
+
+const POLL_MS: u64 = 1_000;
+const FREEZE_MS: u64 = 5_000;
+const MAX_REPORTS: usize = 3;
+
+struct Heartbeat {
+	epoch: Instant,
+	/// Millisecond at which the outermost callback began, or zero while idle.
+	busy:  AtomicU64,
+}
+
+impl Heartbeat {
+	fn now(&self) -> u64 {
+		self.epoch.elapsed().as_millis() as u64 + 1
+	}
+}
+
+static HEARTBEAT: OnceLock<Heartbeat> = OnceLock::new();
+
+thread_local! {
+	static WATCHED: Cell<Option<&'static Heartbeat>> = const { Cell::new(None) };
+}
+
+/// Starts the process's watchdog from the UI thread, if crash reports are
+/// configured.
+pub fn watch() {
+	if !crash::enabled()
+		|| HEARTBEAT
+			.set(Heartbeat { epoch: Instant::now(), busy: AtomicU64::new(0) })
+			.is_err()
+	{
+		return;
+	}
+	let heartbeat = HEARTBEAT.get().unwrap();
+	let target = sample::Target::current();
+	let ui = thread::current();
+	match Builder::new("stencil-freeze", Qos::Utility)
+		.stack_size(256 * 1024)
+		.spawn(move || monitor(heartbeat, target, ui.name().unwrap_or("main")))
+	{
+		Ok(_) => WATCHED.set(Some(heartbeat)),
+		Err(error) => tracing::warn!(%error, "cannot start the freeze watchdog"),
+	}
+}
+
+/// Marks an active desktop UI callback. Dropping the guard restores idle.
+pub fn turn() -> Turn {
+	let heartbeat = WATCHED.get().filter(|heartbeat| {
+		if heartbeat.busy.load(Ordering::Relaxed) != 0 {
+			return false; // A nested callback must not reset the outer one's deadline.
+		}
+		heartbeat.busy.store(heartbeat.now(), Ordering::Release);
+		true
+	});
+	Turn { heartbeat, _thread: PhantomData }
+}
+
+/// A callback on the watched UI thread; only the outermost guard clears it.
+#[must_use]
+pub struct Turn {
+	heartbeat: Option<&'static Heartbeat>,
+	_thread:   PhantomData<*mut ()>,
+}
+
+impl Drop for Turn {
+	fn drop(&mut self) {
+		if let Some(heartbeat) = self.heartbeat {
+			heartbeat.busy.store(0, Ordering::Release);
+		}
+	}
+}
+
+#[derive(Default)]
+struct Progress {
+	polled_at:   u64,
+	resumed_at:  u64,
+	reported_at: u64,
+}
+
+impl Progress {
+	fn overdue(&mut self, now: u64, busy: u64) -> bool {
+		if now - std::mem::replace(&mut self.polled_at, now) >= 2 * POLL_MS {
+			// The watchdog wasn't running either (sleep, debugger, or suspension).
+			self.resumed_at = now;
+		}
+		busy != 0
+			&& busy != self.reported_at
+			&& now.saturating_sub(busy.max(self.resumed_at)) >= FREEZE_MS
+	}
+}
+
+fn monitor(heartbeat: &Heartbeat, target: sample::Target, name: &str) {
+	let mut progress = Progress { polled_at: heartbeat.now(), ..Progress::default() };
+	let mut remaining = MAX_REPORTS;
+	while remaining != 0 {
+		thread::sleep(Duration::from_millis(POLL_MS));
+		let busy = heartbeat.busy.load(Ordering::Acquire);
+		if !progress.overdue(heartbeat.now(), busy) {
+			continue;
+		}
+		let mut stack = [0; sample::MAX_DEPTH];
+		let depth = target.capture(&mut stack);
+		if heartbeat.busy.load(Ordering::Acquire) != busy {
+			continue; // The UI recovered before the sample could identify the stalled callback.
+		}
+		progress.reported_at = busy;
+		remaining -= 1;
+		crash::report_freeze(name, &stack[..depth]);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn idle_and_new_turns_do_not_inherit_a_stall() {
+		let mut progress = Progress::default();
+		assert!(!progress.overdue(10_000, 0));
+		for now in (11_000..16_000).step_by(1_000) {
+			assert!(!progress.overdue(now, 11_000));
+		}
+		assert!(progress.overdue(16_000, 11_000));
+		progress.reported_at = 11_000;
+		assert!(!progress.overdue(17_000, 11_000));
+		assert!(!progress.overdue(18_000, 0));
+		for now in (19_000..24_000).step_by(1_000) {
+			assert!(!progress.overdue(now, 19_000));
+		}
+		assert!(progress.overdue(24_000, 19_000));
+	}
+
+	#[test]
+	fn time_when_the_watchdog_did_not_run_does_not_count() {
+		let mut progress = Progress::default();
+		assert!(!progress.overdue(1_000, 1));
+		assert!(!progress.overdue(31_000, 1));
+		for now in (32_000..36_000).step_by(1_000) {
+			assert!(!progress.overdue(now, 1));
+		}
+		assert!(progress.overdue(36_000, 1));
+	}
+}

@@ -56,6 +56,8 @@ cfg_select! {
 	},
 }
 
+#[cfg(desktop)]
+pub(crate) use system::Target;
 pub use system::current_tid;
 
 /// How often the sampler takes stacks.

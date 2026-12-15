@@ -20,7 +20,7 @@ use std::{
 	ffi::{c_int, c_void},
 	fs, io,
 	mem::MaybeUninit,
-	sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+	sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
 	time::{Duration, Instant},
 };
 
@@ -74,8 +74,10 @@ static NUMBER: AtomicU32 = AtomicU32::new(0);
 static PC: AtomicUsize = AtomicUsize::new(0);
 static SP: AtomicUsize = AtomicUsize::new(0);
 static FP: AtomicUsize = AtomicUsize::new(0);
-/// Whether a [`Sampler`] holds the signal: one at a time.
-static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// The previous signal action and its current users; also serializes stack
+/// walks.
+static SIGNAL_STATE: parking_lot::Mutex<Option<(libc::sigaction, usize)>> =
+	parking_lot::Mutex::new(None);
 
 /// The calling thread's system id, including on glibc before its `gettid` wrapper.
 fn thread_id() -> pid_t {
@@ -279,6 +281,29 @@ struct Window {
 	words: [usize; WINDOW / size_of::<usize>()],
 }
 
+/// A single thread to sample on demand, even when it has not run.
+#[cfg(target_os = "linux")]
+pub(crate) struct Target(pid_t);
+
+#[cfg(target_os = "linux")]
+impl Target {
+	/// Records the calling thread's Linux thread id.
+	pub(crate) fn current() -> Self {
+		Self(thread_id())
+	}
+
+	/// Samples this thread from another thread, returning the number of frames.
+	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> usize {
+		if blocks_signal(self.0) {
+			return 0;
+		}
+		let Ok(mut sampler) = Sampler::new() else {
+			return 0;
+		};
+		stop_and_walk(sampler.pid, self.0, &mut sampler.window, frames).unwrap_or_default()
+	}
+}
+
 /// The sampler of this process's threads.
 pub(super) struct Sampler {
 	/// The threads known.
@@ -287,8 +312,6 @@ pub(super) struct Sampler {
 	refresh:  u32,
 	/// This process's id.
 	pid:      pid_t,
-	/// The signal's action before [`Sampler::new`], restored on drop.
-	previous: libc::sigaction,
 	/// One walk's frames.
 	frames:   [usize; MAX_DEPTH],
 	/// The stack being walked.
@@ -296,37 +319,22 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-	/// A sampler of this process's threads, its signal handler installed.
+	/// A sampler of this process's threads, sharing the signal handler.
 	///
 	/// # Errors
-	/// Another sampler holds the signal, or the system refused the handler.
+	/// The system refused the handler.
 	pub(super) fn new() -> io::Result<Self> {
-		if INSTALLED.swap(true, Ordering::AcqRel) {
-			return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a sampler is running"));
-		}
-		// SAFETY: `sigaction` is plain data, valid zeroed.
-		let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-		let handler: extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void) = on_signal;
-		action.sa_sigaction = handler as libc::sighandler_t;
-		action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART | libc::SA_ONSTACK;
-		// SAFETY: as `action`.
-		let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
-		// SAFETY: `sa_mask` is writable; the handler is async-signal-safe and
-		// `previous` writable.
-		let installed = unsafe {
-			libc::sigemptyset(&raw mut action.sa_mask);
-			libc::sigaction(SIGNAL, &raw const action, &raw mut previous)
-		};
-		if installed != 0 {
-			INSTALLED.store(false, Ordering::Release);
-			return Err(io::Error::last_os_error());
+		let mut state = SIGNAL_STATE.lock();
+		if let Some((_, users)) = &mut *state {
+			*users += 1;
+		} else {
+			*state = Some((install_signal()?, 1));
 		}
 		Ok(Self {
 			threads: Vec::new(),
 			refresh: 0,
 			// SAFETY: `getpid` has no preconditions.
 			pid: unsafe { libc::getpid() },
-			previous,
 			frames: [0; MAX_DEPTH],
 			window: Window { base: usize::MAX, len: 0, words: [0; WINDOW / size_of::<usize>()] },
 		})
@@ -354,7 +362,7 @@ impl Sampler {
 			}
 			thread.cpu = cpu;
 			let tid = thread.tid;
-			if let Some(depth) = self.stop_and_walk(tid) {
+			if let Some(depth) = stop_and_walk(self.pid, tid, &mut self.window, &mut self.frames) {
 				out.push(tid as u64, &self.frames[..depth]);
 			} else {
 				// Not scheduled in time, or it blocks the signal: then it is
@@ -362,41 +370,6 @@ impl Sampler {
 				self.threads[i].deaf = blocks_signal(tid);
 			}
 		}
-	}
-
-	/// Signals thread `tid`, walks its frames into `self.frames` while it is
-	/// parked in the handler and lets it go: how many frames it wrote
-	/// (`Some(0)` once the thread ended), `None` when it did not answer.
-	fn stop_and_walk(&mut self, tid: pid_t) -> Option<usize> {
-		let number = match NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1) {
-			0 => NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
-			number => number,
-		};
-		let request = (u64::from(number) << 32) | u64::from(tid as u32);
-		REQUEST.store(request, Ordering::Release);
-		// SAFETY: plain system call; `tid` names a thread of this process or
-		// none (then it fails).
-		if unsafe { libc::syscall(libc::SYS_tgkill, self.pid, tid, SIGNAL) } != 0 {
-			REQUEST.store(0, Ordering::Relaxed);
-			return Some(0);
-		}
-		let parked = wait_for(&PARKED, number, ANSWER)
-			// Withdrawn unless the handler took it just now: then it parks
-			// within a few instructions.
-			|| (REQUEST.compare_exchange(request, 0, Ordering::AcqRel, Ordering::Acquire).is_err()
-				&& wait_for(&PARKED, number, ANSWER));
-		// From here until the release, nothing allocates, locks or logs.
-		let depth = parked.then(|| {
-			let regs = Regs {
-				pc: PC.load(Ordering::Relaxed),
-				sp: SP.load(Ordering::Relaxed),
-				fp: FP.load(Ordering::Relaxed),
-			};
-			walk(&regs, self.pid, &mut self.window, &mut self.frames)
-		});
-		RELEASED.store(number, Ordering::Release);
-		futex_wake(&RELEASED);
-		depth
 	}
 
 	/// Reads the thread list: new threads are added (named in `out`), gone
@@ -442,20 +415,88 @@ impl Sampler {
 
 impl Drop for Sampler {
 	fn drop(&mut self) {
+		let mut state = SIGNAL_STATE.lock();
+		let (previous, users) = state.as_mut().unwrap();
+		*users -= 1;
+		if *users != 0 {
+			return;
+		}
 		// A signal still pending for a thread that never answered would meet
 		// the default action, which ends the process: ignoring the signal
 		// discards it first.
-		if self.previous.sa_sigaction == libc::SIG_DFL {
+		if previous.sa_sigaction == libc::SIG_DFL {
 			// SAFETY: `sigaction` is plain data, valid zeroed.
 			let mut ignore: libc::sigaction = unsafe { std::mem::zeroed() };
 			ignore.sa_sigaction = libc::SIG_IGN;
 			// SAFETY: `ignore` is a valid action.
 			unsafe { libc::sigaction(SIGNAL, &raw const ignore, std::ptr::null_mut()) };
 		}
-		// SAFETY: `previous` is the action `sigaction` reported in `new`.
-		unsafe { libc::sigaction(SIGNAL, &raw const self.previous, std::ptr::null_mut()) };
-		INSTALLED.store(false, Ordering::Release);
+		// SAFETY: `previous` is the action `sigaction` reported at installation.
+		unsafe { libc::sigaction(SIGNAL, previous, std::ptr::null_mut()) };
+		*state = None;
 	}
+}
+
+fn install_signal() -> io::Result<libc::sigaction> {
+	// SAFETY: `sigaction` is plain data, valid zeroed.
+	let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+	let handler: extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void) = on_signal;
+	action.sa_sigaction = handler as libc::sighandler_t;
+	action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART | libc::SA_ONSTACK;
+	// SAFETY: as `action`.
+	let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+	// SAFETY: `sa_mask` is writable; the handler is async-signal-safe and
+	// `previous` writable.
+	let installed = unsafe {
+		libc::sigemptyset(&raw mut action.sa_mask);
+		libc::sigaction(SIGNAL, &raw const action, &raw mut previous)
+	};
+	if installed == 0 {
+		Ok(previous)
+	} else {
+		Err(io::Error::last_os_error())
+	}
+}
+
+/// Walks `tid` while it is parked in the signal handler and then releases it.
+/// `None` when the thread did not answer, `Some(0)` when sending failed.
+fn stop_and_walk(
+	pid: pid_t,
+	tid: pid_t,
+	window: &mut Window,
+	frames: &mut [usize; MAX_DEPTH],
+) -> Option<usize> {
+	// Profiling and on-demand snapshots share one signal and register exchange.
+	let _exchange = SIGNAL_STATE.lock();
+	let number = match NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1) {
+		0 => NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
+		number => number,
+	};
+	let request = (u64::from(number) << 32) | u64::from(tid as u32);
+	REQUEST.store(request, Ordering::Release);
+	// SAFETY: plain system call; `tid` names a thread of this process or
+	// none (then it fails).
+	if unsafe { libc::syscall(libc::SYS_tgkill, pid, tid, SIGNAL) } != 0 {
+		REQUEST.store(0, Ordering::Relaxed);
+		return Some(0);
+	}
+	let parked = wait_for(&PARKED, number, ANSWER)
+		// Withdrawn unless the handler took it just now: then it parks
+		// within a few instructions.
+		|| (REQUEST.compare_exchange(request, 0, Ordering::AcqRel, Ordering::Acquire).is_err()
+			&& wait_for(&PARKED, number, ANSWER));
+	// From here until the release, nothing allocates, locks or logs.
+	let depth = parked.then(|| {
+		let regs = Regs {
+			pc: PC.load(Ordering::Relaxed),
+			sp: SP.load(Ordering::Relaxed),
+			fp: FP.load(Ordering::Relaxed),
+		};
+		walk(&regs, pid, window, frames)
+	});
+	RELEASED.store(number, Ordering::Release);
+	futex_wake(&RELEASED);
+	depth
 }
 
 impl Window {

@@ -31,6 +31,8 @@ unsafe extern "C" {
 		count: *mut mach_msg_type_number_t,
 	) -> kern_return_t;
 	fn mach_port_deallocate(task: mach_port_t, name: mach_port_t) -> kern_return_t;
+	#[cfg(target_os = "macos")]
+	fn mach_thread_self() -> mach_port_t;
 	fn mach_vm_region(
 		task: mach_port_t,
 		address: *mut u64,
@@ -91,6 +93,36 @@ pub fn current_tid() -> u64 {
 	// SAFETY: a null thread is the calling one; `tid` is writable.
 	unsafe { libc::pthread_threadid_np(0, &raw mut tid) };
 	tid
+}
+
+/// A single thread to sample on demand, even when it has not run.
+#[cfg(target_os = "macos")]
+pub(crate) struct Target {
+	port:  mach_port_t,
+	stack: (usize, usize),
+}
+
+#[cfg(target_os = "macos")]
+impl Target {
+	/// Retains the calling thread's Mach port and records its stack bounds.
+	pub(crate) fn current() -> Self {
+		// SAFETY: both calls identify the calling thread; Mach returns a send
+		// right we own.
+		let (port, pthread) = unsafe { (mach_thread_self(), libc::pthread_self()) };
+		Self { port, stack: stack_extent(pthread) }
+	}
+
+	/// Samples this thread from another thread, returning the number of frames.
+	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> usize {
+		walk_suspended(self.port, self.stack, frames)
+	}
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Target {
+	fn drop(&mut self) {
+		deallocate(self.port);
+	}
 }
 
 /// A thread the sampler knows.
@@ -267,22 +299,26 @@ fn describe(port: mach_port_t) -> Option<(u64, (usize, usize), u64, String)> {
 	// SAFETY: `port` names a thread of this task; for a thread pthreads did
 	// not create, it answers null.
 	let pthread = unsafe { libc::pthread_from_mach_thread_np(port) };
-	let stack = if pthread == 0 {
-		(0, 0)
-	} else {
-		// SAFETY: `pthread` is a live thread of this process (its port is
-		// held); both only read its descriptor.
-		let (top, size) = unsafe {
-			(libc::pthread_get_stackaddr_np(pthread).addr(), libc::pthread_get_stacksize_np(pthread))
-		};
-		(top.saturating_sub(size), top)
-	};
+	let stack = stack_extent(pthread);
 	let info = extended(port)?;
 	// SAFETY: `pth_name` is a NUL-terminated C string the kernel wrote.
 	let name = unsafe { CStr::from_ptr(info.pth_name.as_ptr()) }
 		.to_string_lossy()
 		.into_owned();
 	Some((tid, stack, cpu_ns(&info), name))
+}
+
+/// The pthread stack, or unknown for a thread pthreads did not create.
+fn stack_extent(pthread: libc::pthread_t) -> (usize, usize) {
+	if pthread == 0 {
+		return (0, 0);
+	}
+	// SAFETY: the callers pass the calling pthread or a thread whose Mach port
+	// they hold; both functions only read its descriptor.
+	let (top, size) = unsafe {
+		(libc::pthread_get_stackaddr_np(pthread).addr(), libc::pthread_get_stacksize_np(pthread))
+	};
+	(top.saturating_sub(size), top)
 }
 
 /// Suspends thread `port`, walks its frames within `stack` into `frames`
