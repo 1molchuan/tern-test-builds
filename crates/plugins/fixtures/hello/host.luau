@@ -351,9 +351,10 @@ tern.block.define("layers", {
 })
 
 -- Block `feed`: a chat-like `scroll` that reports where it rests
--- (`report`). It opens at its end; coming to rest within 40 px of the top
--- loads 20 older messages above, and the status line says where the view
--- last rested. "Oldest" takes the view to its start with the `scroll` op.
+-- (`report`). Coming to rest within 40 px of the top loads 20 older
+-- messages above, and the status line says where the view last rested.
+-- "Newest" and "Oldest" take the view to its end and its start with the
+-- `scroll` op.
 
 local FEED_PAGE = 20
 
@@ -377,20 +378,14 @@ tern.block.define("feed", {
 		return {
 			main = ui.col({
 				with(ui.text({ ui.span(status, "muted") }), { key = "status" }),
-				badge("Oldest", "accent", "oldest"),
-				ui.node("scroll", {
-					key = "feed",
-					stick = "end",
-					report = true,
-					noun = { "message", "messages" },
-					max = { h = "12lines" },
-				}, messages),
+				ui.row({ badge("Newest", "accent", "newest"), badge("Oldest", "accent", "oldest") }),
+				ui.node("scroll", { key = "feed", report = true, max = { h = "12lines" } }, messages),
 			}),
 		}
 	end,
 	event = function(state, ev, cx)
-		if ev.ev == "action" and ev.act == "oldest" then
-			cx:frame({ { "scroll", "main.feed", "start" } })
+		if ev.ev == "action" and (ev.act == "newest" or ev.act == "oldest") then
+			cx:frame({ { "scroll", "main.feed", if ev.act == "newest" then "end" else "start" } })
 		elseif ev.ev == "scroll" and ev.id == "main.feed" then
 			state.rest = ev.value
 			if ev.value.top < 40 and state.first > 1 then
