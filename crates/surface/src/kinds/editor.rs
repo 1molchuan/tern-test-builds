@@ -517,6 +517,10 @@ struct Ed {
 	word:       Option<(usize, usize)>,
 	/// A finger held in the focused field ([`hold`]), until it lifts.
 	hold:       Option<Hold>,
+	/// The host's text system selected under the finger or pen still down
+	/// ([`select`]: its long press or double tap, Android's): the lift is
+	/// that selection's, not a click placing the caret ([`pointer_up`]).
+	host_held:  bool,
 	/// The x (viewport px) a run of ↑/↓ keeps to.
 	goal:       Option<f32>,
 	/// Where the caret is drawn: its offset from the text flow's padding
@@ -1119,6 +1123,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 				let ed = m.state::<Ed>();
 				ed.word = None;
 				ed.hold = None;
+				ed.host_held = false;
 			}
 		});
 		let clicked = id.clone();
@@ -1725,6 +1730,9 @@ pub fn select(
 	let mut out = Edited::default();
 	ed.goal = None;
 	ed.word = None;
+	// A long press or double tap selecting while its finger is down: its
+	// lift keeps what it selected.
+	ed.host_held = ui.input().pressed_pointer().is_some_and(|(p, _)| ui.direct(p));
 	if anchor == focus {
 		ed.anchor = None;
 		ed.sel = None;
@@ -2104,6 +2112,7 @@ fn pointer_down(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 	let el = m.el;
 	let ed = m.state::<Ed>();
 	ed.word = None;
+	ed.host_held = false;
 	if ev.clicks != 2 || ui.direct(ev.pointer) || !native || ed.modal {
 		return;
 	}
@@ -2261,11 +2270,13 @@ fn pointer_move(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 /// A primary press ending in editor `id`: on a field without the focus it
 /// first asks the program for it (the `focus` event). Then text selected by
 /// dragging (or a triple click) inside it becomes its native selection, a
-/// double click keeps the words it selected ([`pointer_down`]) and a plain
-/// click places the program's caret, except on the click that activated the
-/// window ([`Pointer::activating`](stencil_ui::Pointer::activating)). A
-/// finger that held the field ([`hold`]) and did not drag asks the host for
-/// the field's menu where it lifts.
+/// double click keeps the words it selected ([`pointer_down`]), as a finger
+/// keeps what the host's text system selected under it ([`select`]: the
+/// edit menu its lift offers acts on that), and a plain click places the
+/// program's caret, except on the click that activated the window
+/// ([`Pointer::activating`](stencil_ui::Pointer::activating)). A finger that
+/// held the field ([`hold`]) and did not drag asks the host for the field's
+/// menu where it lifts.
 fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	if ev.button != PointerButton::Primary {
 		return;
@@ -2288,11 +2299,11 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	{
 		return;
 	}
-	if st
-		.nodes
-		.get_mut(id)
-		.is_some_and(|m| m.state::<Ed>().word.take().is_some())
-	{
+	if st.nodes.get_mut(id).is_some_and(|m| {
+		let ed = m.state::<Ed>();
+		let word = ed.word.take().is_some();
+		std::mem::take(&mut ed.host_held) || word
+	}) {
 		return;
 	}
 	if st.editing.focus.as_deref() != Some(id) {

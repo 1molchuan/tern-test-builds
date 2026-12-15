@@ -573,6 +573,12 @@ impl Pane {
 
 	/// A finger's tap at `(x, y)`: down and lifted there.
 	pub fn tap_at(&mut self, at: Vec2) {
+		self.touch_down(at);
+		self.lift(at);
+	}
+
+	/// Puts a finger down at `(x, y)`, leaving it there.
+	pub fn touch_down(&mut self, at: Vec2) {
 		self.app.ui.handle_input(InputEvent::PointerDown {
 			x:       at.x,
 			y:       at.y,
@@ -581,7 +587,6 @@ impl Pane {
 			pointer: FINGER,
 			mods:    Modifiers::default(),
 		});
-		self.lift(at);
 	}
 
 	/// Lifts the finger at `(x, y)`.

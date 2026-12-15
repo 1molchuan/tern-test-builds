@@ -170,3 +170,32 @@ fn a_long_press_without_native_editing_only_asks_for_the_menu() {
 	assert!(carets(&out).is_empty(), "{out:?}");
 	assert!(field_menu(&out), "{out:?}");
 }
+
+/// Where the host's text system selects under a finger (Android's long
+/// press and double tap select the word there), the finger's lift is that
+/// selection's: it keeps it for the edit menu the host offers, instead of
+/// placing the caret where it lifts.
+#[test]
+fn a_finger_lifting_from_the_hosts_selection_keeps_it() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "in", "k": "input", "p": {"text": "hello world", "cursor": 0}},
+	]}], ["focus", "in"]]));
+	pane.sync();
+	let at = pane.caret_at() + Vec2::new(2.0, 0.0);
+	pane.frame(json!([["set", "in", {"cursor": 11}]]));
+	pane.sync();
+	pane.view.take();
+
+	pane.touch_down(at);
+	pane.view.host_select(&mut pane.app.ui, 6, 11).expect("selects");
+	pane.lift(at);
+	let out = pane.view.take();
+	assert!(carets(&out).is_empty(), "{out:?}");
+	let host = pane.view.host_text(&mut pane.app.ui, true).expect("published");
+	assert_eq!(host.selection, (6, 11), "\"world\" stays selected");
+
+	// A tap still places the caret.
+	pane.tap_at(at);
+	assert!(matches!(carets(&pane.view.take())[..], [0 | 1]));
+}

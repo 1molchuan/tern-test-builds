@@ -67,6 +67,7 @@ versions (`src/changelog.rs`).
 
 - Pages from a computer's `localhost` load again on iPhone after the phone was locked, without restarting Tern
 - Opening a `localhost` page again on iPhone no longer sends Tern's own gate address to the page's server
+- A long press in a chat's composer on Android shows Cut, Copy, Paste and Select All again and keeps the word it selected
 
 #### macOS
 
