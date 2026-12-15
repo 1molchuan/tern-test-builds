@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 - Panes showing diffs, code, tables or block output no longer crash with "index out of bounds" when their rows change while a text selection spans them
 - The Markdown editor no longer crashes when picking up changes made outside Tern
 - The × on Carly's pill, submenus, the dock's tools, block toolbars and hover cards no longer vanish or switch while the pointer is on its way to them
+- Pane cards keep their outline along the top and sides of the window with Settings › Appearance › Edge gap at 0, as they already did along the bottom
 
 ## 0.9.56
 

@@ -46,13 +46,16 @@
 			   tops meet the bar's foot or sit --tn-inset down where none stands
 			   over them. Both are the Change gaps… settings at the zoom
 			   (--tn-pane-gap, --tn-edge-gap: view/picker.rs sync_style,
-			   Settings::gaps). A card's
+			   Settings::gaps). The inset never drops under the card's 1px
+			   hairline (--tn-card-edge, style.css), drawn outside its box: less
+			   puts that ring past the panel's top and the window's sides, where
+			   it is clipped while the foot over the widget bar keeps it. A card's
 			   corners (--tn-card-r, themes.css) are the window's less the inset,
 			   concentric with the window; inside a zoomed element (a pane header)
 			   they are divided by the zoom */
 			&:is(.lay-tiles, .dense-islands) {
 				--tn-gap: calc(var(--tn-pane-gap) * var(--tn-zoom, 1));
-				--tn-inset: calc(var(--tn-edge-gap) * var(--tn-zoom, 1));
+				--tn-inset: max(1px, calc(var(--tn-edge-gap) * var(--tn-zoom, 1)));
 				--tn-card-in: calc(var(--tn-gap) / 2);
 			}
 		}
