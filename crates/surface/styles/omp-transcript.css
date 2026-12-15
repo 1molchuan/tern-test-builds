@@ -59,7 +59,7 @@
    (stencil-editor's `.ed-audio`, av.css) as a voice note on one line, play, the waveform that
    scrubs, the time, without the slot's file bar or the player's cover, title and transport */
 @scope (.sf-region) {
-	.sf-media[data-role='omp.user.audio'] {
+	.sf-row > .sf-media[data-role='omp.user.audio'] {
 		flex: none;
 		width: 340px;
 		max-width: 100%;
