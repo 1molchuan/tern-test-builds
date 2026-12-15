@@ -23133,6 +23133,9 @@ vi = "quá nhiều máy chủ"
 zh-Hans = "主机数量过多"
 zh-Hant = "主機數量過多"
 
+[cli.session_hosts.not_a_saved_host]
+en = "{address} isn't a saved host: add it with Add remote host… or tern remote setup first"
+
 [cli.session_hosts.permission_denied]
 en = "permission denied"
 ar = "رُفض الإذن"

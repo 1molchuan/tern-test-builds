@@ -1692,7 +1692,8 @@ impl HasSystem for Tern {
 				return;
 			},
 			// A registered link: a "Connect from mobile" code pairs, a link to
-			// an omp session comes back to it; any other opens as a link in
+			// an omp session comes back to it, one to a host's window
+			// (`tern remote attach`) shows it; any other opens as a link in
 			// the focused pane would.
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(native)]
@@ -1700,7 +1701,8 @@ impl HasSystem for Tern {
 					return;
 				}
 				#[cfg(desktop)]
-				if super::session_link::open_url(self, url) {
+				if super::session_link::open_url(self, url) || super::hosts::open_url(self, url)
+				{
 					return;
 				}
 				let focus = self.session.focus_id().unwrap_or_default();

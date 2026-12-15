@@ -565,6 +565,11 @@ impl Script {
 	pub(super) fn keep_loopback(&mut self, socket: PathBuf, dir: PathBuf) {
 		self.loopbacks.push(Loopback { socket, dir });
 	}
+
+	/// The socket of the daemon `remote loopback` started last.
+	pub(super) fn last_loopback(&self) -> Option<PathBuf> {
+		self.loopbacks.last().map(|l| l.socket.clone())
+	}
 }
 
 /// A command line `run` typed into a pane.

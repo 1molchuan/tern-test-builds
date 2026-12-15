@@ -340,6 +340,12 @@ pub struct Host {
 	/// window, there or elsewhere, owns it).
 	#[cfg(native)]
 	pub(super) picked: Option<String>,
+	/// Its daemon kept no sessions for the window key it took this window
+	/// as when it last attached, so the window opened a new session there
+	/// (remote hosts): Add remote host then offers the host's running
+	/// windows instead (`view::picker::offer_host_windows`).
+	#[cfg(native)]
+	pub new_session:   bool,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
 	#[cfg(desktop)]
 	cloud_resume:      CloudResume,
@@ -660,6 +666,8 @@ impl Host {
 			key: None,
 			#[cfg(native)]
 			picked: None,
+			#[cfg(native)]
+			new_session: false,
 			#[cfg(desktop)]
 			cloud_resume: CloudResume::default(),
 			settable: false,
@@ -1708,6 +1716,7 @@ impl Session {
 			spec: Some(spec),
 			key: None,
 			picked: None,
+			new_session: false,
 			#[cfg(hosts)]
 			cloud_resume: CloudResume::default(),
 			settable: false,
@@ -2079,6 +2088,48 @@ impl Session {
 			tracing::warn!(host = id, error = %error, "cannot remember the host's window");
 		}
 		self.connect_host(id);
+	}
+
+	/// Shows window `key` of the saved host at `address` in this window
+	/// (`tern remote attach`): [`Self::show_host_window`] when the window
+	/// has the host already, else connects to it showing that window rather
+	/// than a session of this window's own key, remembered as
+	/// [`Self::show_host_window`] remembers it.
+	///
+	/// # Errors
+	/// When the address does not parse, the host is neither in the window
+	/// nor saved (a link alone never adds a host), or every host slot is
+	/// taken.
+	#[cfg(hosts)]
+	pub fn attach_host_window(&mut self, address: &str, key: String) -> Result<HostId, String> {
+		let spec = parse(address)?;
+		let address = spec.to_string();
+		if let Some(id) = self.hosts.iter().find(|h| h.address() == address).map(|h| h.id) {
+			self.show_host_window(id, key);
+			return Ok(id);
+		}
+		let saved = remote::hosts().into_iter().find(|h| h.spec == spec).ok_or_else(|| {
+			stencil_i18n::tr!("cli.session_hosts.not_a_saved_host", address = address.as_str())
+				.into_owned()
+		})?;
+		// Until this machine's daemon took the window (a launch the link
+		// started), its own key may still change: the pick stays explicit
+		// and is not remembered under a key that may not be the window's.
+		let own = self.window_key.clone();
+		let settled = self.attached();
+		let picked = (key != own || !settled).then_some(key);
+		if settled
+			&& !self.ephemeral
+			&& let Err(error) = remote::set_picked_window(&spec, &own, picked.as_deref())
+		{
+			tracing::warn!(error = %error, "cannot remember the host's window");
+		}
+		let id = self.register_host(spec, saved.name, Some(Show::Saved))?;
+		if let Some(host) = self.host_mut(id) {
+			host.picked = picked;
+		}
+		self.connect_asked(id);
+		Ok(id)
 	}
 
 	/// The window remote host `id` was picked to show is gone there (its

@@ -25,7 +25,9 @@
 //!   act as. The first connection stops on the host key's fingerprint for the
 //!   user to compare and trust (the pin is kept; a changed key later is
 //!   refused); an endpoint id is the key, so it connects straight away. Once
-//!   attached the dialog closes on the host's sessions. Hosts in
+//!   attached the dialog closes on the host's sessions (offering the host's
+//!   running windows when it kept none for this one:
+//!   [`super::picker::offer_host_windows`]). Hosts in
 //!   `~/.ssh/config` not added yet are listed too: one of them, or a host a
 //!   plain connect could not reach or log in to, is set up over SSH in place
 //!   (`setup`: Tern installed, its service started, the key pinned).
@@ -2088,6 +2090,43 @@ fn peer_key(doc: &mut Document, ev: &Event) -> bool {
 	true
 }
 
+/// Shows the host window a `tern://attach` link names (`tern remote
+/// attach` has Tern open one) in this window, connecting to the saved
+/// host first when the window has none of it
+/// ([`Session::attach_host_window`](crate::session::Session::attach_host_window));
+/// a toast says why when it can't. `false` for any other link.
+#[cfg(desktop)]
+pub fn open_url(app: &mut Tern, url: &str) -> bool {
+	use crate::daemon::remote::attach;
+	if !attach::is_link(url) {
+		return false;
+	}
+	match attach::Link::parse(url) {
+		Some(link) => {
+			tracing::info!(host = %link.host, "attaching to a host's window from a link");
+			if let Err(error) = app.session.attach_host_window(&link.host, link.window) {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					&tr!("stage.hosts.couldn_t_attach_to", host = link.host.as_str()),
+					&error,
+				);
+			}
+		},
+		None => {
+			tracing::warn!(url, "not an attach link Tern takes");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				&tr!("stage.session_link.tern_can_t_open_this_link"),
+				&tr!("stage.hosts.not_a_link_to_a_host_window"),
+			);
+		},
+	}
+	app.render();
+	true
+}
+
 /// Waits on host `id` (automation: the dialog follows a staged host).
 pub fn follow(app: &mut Tern, id: HostId) {
 	app.hosts.dialog.error = None;
@@ -2160,6 +2199,12 @@ fn sync_dialog(app: &mut Tern) {
 			&tr!("stage.hosts.its_sessions_are_in_the_tab_list"),
 		);
 		super::stage::focus_grid(app);
+		// Connecting opened a new session there: its running ones may be
+		// what the user came for.
+		#[cfg(native)]
+		if let Some(id) = pending {
+			super::picker::offer_host_windows(app, id);
+		}
 		return;
 	}
 

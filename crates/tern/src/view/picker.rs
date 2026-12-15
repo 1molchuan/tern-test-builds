@@ -40,6 +40,10 @@
 //!   no window open), each with its panes; ↵ shows that window here in place of
 //!   the one shown
 //!   ([`Session::show_host_window`](crate::session::Session::show_host_window)).
+//!   Connecting with Add remote host offers it unasked ([`offer_host_windows`])
+//!   when the host kept nothing for this window, so a new session opened
+//!   there, while other windows of the host run sessions: ↵ attaches to one
+//!   of those instead, Esc keeps the new session.
 //! - **Picture in picture over…**: every split block of every tab on the
 //!   focused block's host; ↵ floats the focused block over it (bottom right).
 //! - **Send selection to agent**: the session's agent blocks, the one focused
@@ -308,6 +312,16 @@ struct HostWindows {
 	summary: Option<crate::daemon::wire::Summary>,
 }
 
+/// Add remote host's offer of a host's running windows
+/// ([`offer_host_windows`]), waiting on the host's first summary.
+#[cfg(native)]
+struct Offer {
+	/// The host just connected.
+	host: HostId,
+	/// Its daemon's summaries.
+	feed: crate::daemon::client::AttentionFeed,
+}
+
 /// One listed row.
 struct Row {
 	/// What choosing it does.
@@ -374,6 +388,9 @@ pub struct Picker {
 	/// The host windows Switch host window… lists.
 	#[cfg(native)]
 	windows:  Option<HostWindows>,
+	/// The host windows Add remote host offers once the host says them.
+	#[cfg(native)]
+	offer:    Option<Offer>,
 }
 
 impl Picker {
@@ -769,32 +786,111 @@ pub fn open_move_to_window(app: &mut Tern, moving: Moving) {
 /// connected, or too old).
 #[cfg(native)]
 pub fn open_host_windows(app: &mut Tern, host: HostId) {
-	let name = app.session.host(host).map_or_default(|h| h.name.clone());
 	let feed = match app.session.follow_host_windows(host) {
 		Ok(feed) => feed,
 		Err(why) => {
+			let name = app.session.host(host).map_or_default(|h| h.name.clone());
 			let title =
 				tr!("stage.picker.couldn_t_list_the_windows_of", name = AsRef::<str>::as_ref(&name),);
 			stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &title, why);
 			return;
 		},
 	};
-	let label = tr!("stage.picker.windows_of", name = AsRef::<str>::as_ref(&name));
-	open(
-		app,
-		Mode::HostWindows(host),
-		Icon::Monitor,
-		&label,
-		&tr!("stage.picker.show_the_host_s_window"),
-	);
-	app.picker.windows = Some(HostWindows { feed, summary: None });
-	app.picker.walking = true;
+	show_host_windows(app, host, HostWindows { feed, summary: None }, false);
+}
+
+/// Opens the host window picker for `host` on `windows` (`offered`: as Add
+/// remote host's offer of its running windows, [`offer_host_windows`]).
+#[cfg(native)]
+fn show_host_windows(app: &mut Tern, host: HostId, windows: HostWindows, offered: bool) {
+	let name = app.session.host(host).map_or_default(|h| h.name.clone());
+	let name = AsRef::<str>::as_ref(&name);
+	let label = tr!("stage.picker.windows_of", name = name);
+	let (placeholder, pick, keep) = if offered {
+		(
+			tr!("stage.picker.attach_to_a_session_running_on", name = name),
+			tr!("stage.picker.hint_attach"),
+			tr!("stage.picker.hint_keep_new_session"),
+		)
+	} else {
+		(
+			tr!("stage.picker.show_the_host_s_window"),
+			Cow::Borrowed("show"),
+			tr!("stage.picker.hint_cancel"),
+		)
+	};
+	open(app, Mode::HostWindows(host), Icon::Monitor, &label, &placeholder);
+	app.picker.walking = windows.summary.is_none();
+	app.picker.windows = Some(windows);
 	legend(app, &[
 		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
-		(&["↵"], "show"),
-		(&["esc"], &tr!("stage.picker.hint_cancel")),
+		(&["↵"], &pick),
+		(&["esc"], &keep),
 	]);
 	render(app);
+}
+
+/// Offers, once remote host `host` (just connected with Add remote host)
+/// says what its windows show, to show one of them here instead: when its
+/// daemon kept nothing for this window ([`Host::new_session`]) and another
+/// of its windows runs panes ([`runs_elsewhere`]), the host window picker
+/// opens on them. A host too old to say, or one with nothing else running,
+/// offers nothing.
+///
+/// [`Host::new_session`]: crate::session::hosts::Host::new_session
+#[cfg(native)]
+pub fn offer_host_windows(app: &mut Tern, host: HostId) {
+	app.picker.offer = app
+		.session
+		.host(host)
+		.is_some_and(|h| {
+			h.new_session
+				&& h
+					.link
+					.client()
+					.is_some_and(|c| !c.shows_every())
+		})
+		.then(|| app.session.follow_host_windows(host).ok())
+		.flatten()
+		.map(|feed| Offer { host, feed });
+}
+
+/// Opens the offered host windows ([`offer_host_windows`]) once the host's
+/// first summary came, if the host still shows here connected, nothing
+/// else asks for the user, and another of its windows runs panes.
+#[cfg(native)]
+fn take_offer(app: &mut Tern) {
+	let Some(summary) = app.picker.offer.as_ref().and_then(|o| o.feed.latest()) else {
+		return;
+	};
+	let Some(Offer { host, feed }) = app.picker.offer.take() else {
+		return;
+	};
+	let connected = app
+		.session
+		.host(host)
+		.is_some_and(|h| h.link.state == crate::session::hosts::HostState::Connected);
+	if !connected
+		|| app.session.current_host() != host
+		|| is_open(app)
+		|| super::palette::is_open(app)
+		|| !runs_elsewhere(&summary, &app.session.host_window(host))
+	{
+		return;
+	}
+	show_host_windows(app, host, HostWindows { feed, summary: Some(summary) }, true);
+}
+
+/// Whether a window of the host listed in `summary` other than the one
+/// this window shows (`shown`) runs panes, the quick terminal's aside: one
+/// Switch host window… would list.
+#[cfg(native)]
+fn runs_elsewhere(summary: &crate::daemon::wire::Summary, shown: &str) -> bool {
+	summary.panes.iter().any(|p| {
+		p.window != shown
+			&& p.window != crate::daemon::QUICK_WINDOW
+			&& (summary.attached.contains(&p.window) || summary.kept.contains(&p.window))
+	})
 }
 
 /// Opens Picture in picture over… for the focused block.
@@ -1216,6 +1312,8 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 /// Takes the children and what the background walk found so far and
 /// re-lists (called on wakes).
 pub fn poll(app: &mut Tern) {
+	#[cfg(native)]
+	take_offer(app);
 	#[cfg(native)]
 	let windows = take_windows(app);
 	#[cfg(wasm)]
@@ -2930,5 +3028,81 @@ mod tests {
 		assert_eq!(listed(&app).len(), 2);
 		super::cancel(&mut app);
 		assert!(app.picker.windows.is_none(), "it stops following the host");
+	}
+
+	/// A host that kept nothing for this window (connecting opened a new
+	/// session there) offers its other windows running panes once its
+	/// daemon says them; with none running elsewhere nothing opens.
+	#[test]
+	#[cfg(native)]
+	fn connecting_offers_the_host_s_running_windows_instead_of_the_new_session() {
+		use crate::{
+			attention::AttentionState,
+			daemon::{
+				client::{self, Welcome},
+				identity::Identity,
+				wire::{self, PaneSummary, Reply, Summary},
+			},
+			session::Session,
+			settings::Settings,
+			view::Tern,
+		};
+
+		let pane = |pane: u64, window: &str| PaneSummary {
+			pane,
+			window: window.to_owned(),
+			label: String::from("zsh"),
+			program: String::from("zsh"),
+			cwd: String::from("~"),
+			state: AttentionState::Idle,
+			message: String::new(),
+			state_ms: 0,
+			approval: None,
+			shown: false,
+		};
+		let connect = |kept: Option<&str>| {
+			let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+			let (client, _sent) = client::recording(wire::VERSION, None);
+			let welcome = Welcome {
+				ids:      1 << 20,
+				layout:   None,
+				identity: Identity::local(),
+				conn:     1,
+				build:    None,
+				version:  wire::VERSION,
+				plugins:  None,
+				window:   Some(String::from("2")),
+			};
+			let host = app
+				.session
+				.attach_client("box", client.clone(), welcome)
+				.expect("a host");
+			assert!(app.session.host(host).is_some_and(|h| h.new_session));
+			super::offer_host_windows(&mut app, host);
+			let mut panes = vec![pane(1, "2")];
+			panes.extend(kept.map(|key| pane(2, key)));
+			client.hear(Reply::Attention(Summary {
+				panes,
+				attached: vec![String::from("2")],
+				kept: kept.map(str::to_owned).into_iter().collect(),
+				..Summary::default()
+			}));
+			super::poll(&mut app);
+			app
+		};
+		let offered = connect(Some("3"));
+		assert!(matches!(offered.picker.mode, Some(super::Mode::HostWindows(_))));
+		let rows: Vec<(String, bool)> = offered
+			.picker
+			.content
+			.borrow()
+			.rows
+			.iter()
+			.map(|r| (r.label.clone(), r.check))
+			.collect();
+		assert_eq!(rows, [(String::from("Window 2"), true), (String::from("Window 3"), false)]);
+		let alone = connect(None);
+		assert!(!super::is_open(&alone), "nothing else runs there");
+		assert!(alone.picker.offer.is_none(), "the offer is spent");
 	}
 }

@@ -54,6 +54,10 @@ versions (`src/changelog.rs`).
 
 - Show running tabs… lists the panes of every session where a command or agent works or waits on you; the palette's Panes tab flips to it with Running only
 
+#### Remote
+
+- **Attach to a running session**: connecting to a computer offers its running sessions instead of a new one; `tern remote windows HOST` lists them and `tern remote attach HOST [WINDOW]` opens one
+
 ### Changed
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view

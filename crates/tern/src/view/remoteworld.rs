@@ -173,6 +173,16 @@ pub enum Remote {
 	/// Detaches the people attached from a machine.
 	#[op("remote peer-leave {name}")]
 	PeerLeave(String),
+	/// Starts a session called `session` (a shell) for window key `window`
+	/// of the host `remote loopback` attached last, which no window shows:
+	/// it runs there kept, as the sessions of a window that quit do.
+	#[op("remote kept-session {window} {session}")]
+	KeptSession(String, String),
+	/// Offers a host's running windows as connecting with Add remote host
+	/// does once it opened a new session there; the command ends once the
+	/// picker shows them (it never does when no other window runs panes).
+	#[op("remote offer-windows {name}")]
+	OfferWindows(String),
 }
 
 /// A host's link state as `remote state` spells it ([`HostState`]).
@@ -530,6 +540,23 @@ impl Remote {
 			Self::Wait => return Ok(Settle::Until { done: dialed, then: SETTLED_MS }),
 			Self::PeerJoin(name, identity) => peer_join(app, name, identity).map_err(failed)?,
 			Self::PeerLeave(name) => peer_leave(app, name).map_err(failed)?,
+			Self::KeptSession(window, session) => {
+				let socket = app
+					.script
+					.last_loopback()
+					.ok_or_else(|| failed(String::from("no loopback host")))?;
+				crate::daemon::script::Script::connect_in(&socket, window)
+					.and_then(|mut script| {
+						script.new_session(session, &crate::daemon::script::Launch::default())
+					})
+					.map_err(|e| failed(e.to_string()))?;
+			},
+			Self::OfferWindows(name) => {
+				let id = host(app, name)?;
+				super::picker::offer_host_windows(app, id);
+				app.render();
+				return Ok(Settle::Until { done: super::picker::is_open, then: SETTLED_MS });
+			},
 		}
 		app.render();
 		Ok(Settle::After(SETTLED_MS))

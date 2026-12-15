@@ -625,6 +625,8 @@ const REMOTE: &[Cmd] = &[
 	},
 	cmd("hosts", "the hosts you added"),
 	Cmd { args: &[Arg::Host], ..cmd("forget", "forget a host you added") },
+	Cmd { args: &[Arg::Host], ..cmd("windows", "a host's windows and what they run") },
+	Cmd { args: &[Arg::Host, Arg::Text], ..cmd("attach", "show a host's running window in Tern") },
 	cmd("discover", "hosts on your networks"),
 ];
 

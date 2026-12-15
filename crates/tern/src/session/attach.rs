@@ -1334,6 +1334,12 @@ impl Session {
 			self.daemon.restore_shown(structure.shown.take());
 		}
 		let saved = saved.filter(|s| !s.spaces.is_empty());
+		#[cfg(native)]
+		if host != LOCAL
+			&& let Some(h) = self.host_mut(host)
+		{
+			h.new_session = saved.is_none();
+		}
 		let mode = match show {
 			_ if rejoin => Adopt::Update,
 			_ if host == LOCAL => Adopt::Show(Show::Saved),

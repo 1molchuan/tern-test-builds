@@ -362,8 +362,9 @@ pub(in crate::view) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
 /// (`crate::view::world::BUNDLE`'s desktop entry,
 /// `crate::view::world::boot`'s launch directory). The `tern:`
 /// scheme carries "Connect from mobile" codes (`tern://pair?…`,
-/// [`crate::view::pair`]) and links to omp sessions (`tern://omp?…`,
-/// `crate::view::session_link`).
+/// [`crate::view::pair`]), links to omp sessions (`tern://omp?…`,
+/// `crate::view::session_link`) and to a host's window (`tern://attach?…`,
+/// `tern remote attach`).
 pub fn associations() -> stencil_window::Associations {
 	use stencil_window::{FileRole, FileType, UrlScheme};
 	/// The OS's owned description for one kind of file.

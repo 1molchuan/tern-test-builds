@@ -22158,6 +22158,12 @@ vi = "Các phiên của nó nằm trong danh sách thẻ"
 zh-Hans = "此主机的会话位于标签页列表中"
 zh-Hant = "此主機的工作階段位於分頁列表中"
 
+[stage.hosts.not_a_link_to_a_host_window]
+en = "It is not a link to a window of a host."
+
+[stage.hosts.couldn_t_attach_to]
+en = "Couldn't attach to {host}"
+
 [stage.hosts.its_sessions_keep_running_there]
 en = "Its sessions keep running there"
 ar = "تظل جلساته قيد التشغيل هناك"
@@ -35456,6 +35462,15 @@ ur = "{name} کی ونڈوز"
 vi = "Cửa sổ của {name}"
 zh-Hans = "{name} 的窗口"
 zh-Hant = "{name} 的視窗"
+
+[stage.picker.attach_to_a_session_running_on]
+en = "Attach to a session running on {name} instead…"
+
+[stage.picker.hint_attach]
+en = "attach"
+
+[stage.picker.hint_keep_new_session]
+en = "keep the new session"
 
 [stage.place.ahead]
 en = " · {a} ahead of {upstream}"

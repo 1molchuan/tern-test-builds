@@ -30,10 +30,24 @@ per-user service after a reboot. For unattended startup, opt in below.
 | Command | Does |
 | --- | --- |
 | **Switch host…** ⌃⌘H (Ctrl+Shift+J) | Show another host's sessions |
+| **Switch host window…** | Show another of the current host's windows here: the sessions its window there runs, or those a window left running |
 | **New session on host…** | Start a session there |
 | **Disconnect from host…** | Close the connection; the host's programs keep running |
 | **Forget saved host…** | Remove a host from the list |
 | **Update remote host…** | Update a host running an older Tern (also **Update** on its row in Settings › Hosts, or `tern remote update HOST`): it installs the newest build there with your Stencil sign-in, and your sessions there carry on |
+
+Connecting opens a session of your own on the host when it kept none for
+this window. If the host's other windows run sessions, **Add remote host…**
+then offers them: pick one to attach to it instead (the window remembers
+the choice), or press Esc to keep the new session. From a shell:
+
+```sh
+tern remote windows HOST          # the host's windows and what they run
+tern remote attach HOST [WINDOW]  # show one of them in Tern
+```
+
+`tern remote attach` picks the window running sessions when there's only
+one and asks which otherwise; `1` names the host's first window.
 
 The Files pane works on the host's files; **Files: Upload files to remote
 folder…** and **Files: Download to this machine** copy between machines.

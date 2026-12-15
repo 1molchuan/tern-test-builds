@@ -334,6 +334,10 @@ pub use spec::{
 // The service's policy file: stencil-net's policy and Tern's `pam` switch.
 #[cfg(desktop)]
 mod access;
+// `tern remote windows` and `tern remote attach`, and the `tern://attach`
+// links the latter has a window open.
+#[cfg(desktop)]
+pub mod attach;
 // The direct addresses hosts reached by endpoint id answered at, kept
 // beside `known_hosts`.
 #[cfg(native)]
@@ -437,7 +441,7 @@ pub fn main() -> ExitCode {
 	// service's side (`doctor --host`, perhaps under sudo) has no business
 	// there.
 	#[cfg(hosts)]
-	if command == "setup"
+	if matches!(command, "setup" | "windows" | "attach")
 		|| (command == "update" && !rest.is_empty())
 		|| (command == "doctor" && rest.first().is_none_or(|a| a != "--host"))
 	{
@@ -477,6 +481,10 @@ pub fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		"forget" => forget_main(rest),
+		#[cfg(hosts)]
+		"windows" => attach::windows_main(rest),
+		#[cfg(hosts)]
+		"attach" => attach::attach_main(rest),
 		"discover" => {
 			for peer in discover() {
 				stencil_trace::outln!("{}\t{}\t{}", peer.name, peer.spec, peer.source);
