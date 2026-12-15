@@ -2318,6 +2318,13 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	}) {
 		return;
 	}
+	// A press on a link run (a skill chip) is its click's: placing the caret
+	// would redraw the runs and detach the pressed span, and the document
+	// sends no click for a detached target ([`view::State::link_click`]
+	// opens it).
+	if st.link_click(ui, ev).is_some() {
+		return;
+	}
 	if st.editing.focus.as_deref() != Some(id) {
 		let readonly = st
 			.nodes
