@@ -1815,7 +1815,8 @@
 		--job-line: rgb(from var(--t4) r g b/55%);
 		margin: 0 12px 6px;
 	}
-	.sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
+	.sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']),
+	.sf-row[data-role='omp.hud.activity']:has(+ .sf-row[data-role='omp.console.bar']) {
 		margin-bottom: 0;
 	}
 	.sf-row:is([data-role='omp.hud.job'], [data-role='omp.hud.job.more']) {
@@ -1992,43 +1993,52 @@
 		font-size: 10px;
 	}
 
-	/* ---------- a minimized console: one 26px row as a queued prompt's, the program's command
-	   and state, then Show and Force kill as quiet text buttons */
+	/* ---------- a minimized console: a program running on in the background, so one line as a
+	   background job's (the job lines above): in the activity line's column, the console icon where
+	   a job's dot stands (it says console, so omp's "Console" label goes), the command as a job's
+	   name, its state as a job's clock, then Show and Force kill as quiet text buttons */
 	.sf-row[data-role='omp.console.bar'] {
-		height: 26px;
-		margin: 0 12px 6px;
+		height: 22px;
+		box-sizing: border-box;
+		margin: 0 12px 4px;
 		gap: 8px;
-		padding: 0 3px 0 10px;
-		border-radius: var(--ctl-r);
-		background: var(--l1);
-		font: 13px/1 var(--sans);
-		color: var(--t2);
+		padding: 0 0 0 2px;
+		font: 400 12px/22px var(--sans);
+		color: var(--t3);
 		animation: omp-rise 0.22s var(--out) both;
 		> .sf-icon {
 			flex: none;
-			width: 14px;
-			height: 14px;
+			width: 13px;
+			height: 13px;
 			color: var(--t3);
 		}
 		> .sf-text {
 			flex: none;
 			white-space: nowrap;
-			font-size: 12px;
 		}
 		> .sf-text:nth-child(2) {
-			flex: 1;
+			flex: 0 1 auto;
 			min-width: 0;
 			overflow: hidden;
 			text-overflow: ellipsis;
-			font-size: 13px;
+			color: var(--t2);
+			.sf-t-accent {
+				display: none;
+			}
+			.sf-t-muted {
+				color: inherit;
+			}
+		}
+		.sf-t-warning {
+			color: var(--t4);
 		}
 	}
 	.sf-row[data-role='omp.console.bar.act'] {
 		flex: none;
 		height: 20px;
-		padding: 0 8px;
+		padding: 0 6px;
 		border-radius: var(--ctl-r-sm);
-		font: 500 12px/1 var(--sans);
+		font: 400 12px/1 var(--sans);
 		color: var(--t3);
 		transition:
 			background-color 0.15s var(--ease),
