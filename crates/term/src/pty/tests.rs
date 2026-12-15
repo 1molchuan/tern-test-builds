@@ -611,58 +611,58 @@ fn a_program_inherits_no_descriptor_when_linux_close_range_is_limited() {
 		// starts, not to other tests. It cannot be removed from the thread.
 		stencil_thread::Builder::new("seccomp-close-range", stencil_thread::Qos::User)
 			.spawn(move || {
-			let insn = |code: u32, jt, jf, k| libc::sock_filter { code: code as u16, jt, jf, k };
-			let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
-			let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
-			let ret = libc::BPF_RET | libc::BPF_K;
-			let errno = if flags_only {
-				libc::EINVAL
-			} else {
-				libc::ENOSYS
-			};
-			// struct seccomp_data: syscall number at 0, args[2] at 32.
-			// `close_range` reads only the low word of the flags argument.
-			let flags_offset = if cfg!(target_endian = "little") {
-				32
-			} else {
-				36
-			};
-			let mut filter = [
-				insn(load, 0, 0, 0),
-				insn(equal, 0, 3, libc::SYS_close_range as u32),
-				insn(load, 0, 0, flags_offset),
-				insn(equal, u8::from(flags_only), 0, 0),
-				insn(ret, 0, 0, libc::SECCOMP_RET_ERRNO | errno as u32),
-				insn(ret, 0, 0, libc::SECCOMP_RET_ALLOW),
-			];
-			let program = libc::sock_fprog {
-				len:    u16::try_from(filter.len()).unwrap(),
-				filter: filter.as_mut_ptr(),
-			};
-			// SAFETY: both prctl calls affect only this thread; `program`
-			// names a live filter that PR_SET_SECCOMP copies.
-			unsafe {
-				let zero: libc::c_ulong = 0;
-				assert_eq!(
-					libc::prctl(libc::PR_SET_NO_NEW_PRIVS, zero + 1, zero, zero, zero),
-					0,
-					"PR_SET_NO_NEW_PRIVS: {}",
-					std::io::Error::last_os_error(),
-				);
-				assert_eq!(
-					libc::prctl(
-						libc::PR_SET_SECCOMP,
-						libc::c_ulong::from(libc::SECCOMP_MODE_FILTER),
-						&raw const program,
-						zero,
-						zero,
-					),
-					0,
-					"PR_SET_SECCOMP: {}",
-					std::io::Error::last_os_error(),
-				);
-			}
-			a_program_inherits_no_descriptor_but_its_terminal();
+				let insn = |code: u32, jt, jf, k| libc::sock_filter { code: code as u16, jt, jf, k };
+				let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
+				let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+				let ret = libc::BPF_RET | libc::BPF_K;
+				let errno = if flags_only {
+					libc::EINVAL
+				} else {
+					libc::ENOSYS
+				};
+				// struct seccomp_data: syscall number at 0, args[2] at 32.
+				// `close_range` reads only the low word of the flags argument.
+				let flags_offset = if cfg!(target_endian = "little") {
+					32
+				} else {
+					36
+				};
+				let mut filter = [
+					insn(load, 0, 0, 0),
+					insn(equal, 0, 3, libc::SYS_close_range as u32),
+					insn(load, 0, 0, flags_offset),
+					insn(equal, u8::from(flags_only), 0, 0),
+					insn(ret, 0, 0, libc::SECCOMP_RET_ERRNO | errno as u32),
+					insn(ret, 0, 0, libc::SECCOMP_RET_ALLOW),
+				];
+				let program = libc::sock_fprog {
+					len:    u16::try_from(filter.len()).unwrap(),
+					filter: filter.as_mut_ptr(),
+				};
+				// SAFETY: both prctl calls affect only this thread; `program`
+				// names a live filter that PR_SET_SECCOMP copies.
+				unsafe {
+					let zero: libc::c_ulong = 0;
+					assert_eq!(
+						libc::prctl(libc::PR_SET_NO_NEW_PRIVS, zero + 1, zero, zero, zero),
+						0,
+						"PR_SET_NO_NEW_PRIVS: {}",
+						std::io::Error::last_os_error(),
+					);
+					assert_eq!(
+						libc::prctl(
+							libc::PR_SET_SECCOMP,
+							libc::c_ulong::from(libc::SECCOMP_MODE_FILTER),
+							&raw const program,
+							zero,
+							zero,
+						),
+						0,
+						"PR_SET_SECCOMP: {}",
+						std::io::Error::last_os_error(),
+					);
+				}
+				a_program_inherits_no_descriptor_but_its_terminal();
 			})
 			.expect("spawn")
 			.join()
