@@ -61,7 +61,7 @@ mod tests;
 mod write;
 
 pub use self::{
-	decor::{code_swatch, code_swatch_of, severity, swatches},
+	decor::{WikiLink, code_swatch, code_swatch_of, severity, swatches, wikilinks},
 	parse::{OPTIONS, Parsed, parse},
 	plain::write_slice_plain,
 	style::Style,

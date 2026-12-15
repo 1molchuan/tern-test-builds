@@ -73,6 +73,13 @@ Markdown files open as formatted text you edit in place; **Toggle Markdown
 source** shows the source. **Revert to saved**, **Reopen with encoding…**
 and **Convert line endings…** are in the palette.
 
+Type `[[` in a Markdown file or note to link another note: Tern lists the
+Markdown files in the file's folder and the rest of its repository (a note's:
+its pane's folder), best match first as you type, and ⏎ writes `[[name]]`.
+⌘-click (Ctrl-click) a `[[name]]` link to open the note, or ⌥⌘-click to open
+it beside; `[[name|shown text]]` and `[[name#Heading]]` work too. A link to a
+note that doesn't exist yet offers to create it next to the file.
+
 JSON Lines (`.jsonl` and `.ndjson`) opens in the JSON outline with one row per
 record, in file order. Expand a row to inspect or edit its fields. Use the
 filter above the rows (⌘F / Ctrl+F) to search keys and values without regard

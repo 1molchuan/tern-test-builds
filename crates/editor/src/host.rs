@@ -219,6 +219,10 @@ pub struct EditorPolicy {
 	pub pick_image:         Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId) -> bool>>,
 	/// Resolves a dropped file `path` into a document link target.
 	pub link_path: Option<Rc<dyn Fn(&stencil_ui::Document, NodeId, &Path) -> Option<String>>>,
+	/// Whether `[[` in rendered Markdown lists notes to link: the host
+	/// answers [`EditorAction::WikiNotes`] and opens
+	/// [`EditorAction::OpenWiki`].
+	pub wiki_links:         bool,
 	/// Optional host override for opening popup menus (`open_popup` falls back
 	/// to `stencil_kit::popup::open_menu` when `None`).
 	pub popup:
@@ -248,6 +252,7 @@ impl Default for EditorPolicy {
 			paste_image:        None,
 			pick_image:         None,
 			link_path:          None,
+			wiki_links:         false,
 			popup:              None,
 		}
 	}
@@ -275,6 +280,7 @@ impl PartialEq for EditorPolicy {
 			&& opt_rc_eq(&self.paste_image, &other.paste_image)
 			&& opt_rc_eq(&self.pick_image, &other.pick_image)
 			&& opt_rc_eq(&self.link_path, &other.link_path)
+			&& self.wiki_links == other.wiki_links
 			&& opt_rc_eq(&self.popup, &other.popup)
 	}
 }
@@ -293,6 +299,7 @@ impl fmt::Debug for EditorPolicy {
 			.field("paste_image", &self.paste_image.is_some())
 			.field("pick_image", &self.pick_image.is_some())
 			.field("link_path", &self.link_path.is_some())
+			.field("wiki_links", &self.wiki_links)
 			.field("popup", &self.popup.is_some())
 			.finish_non_exhaustive()
 	}
@@ -501,6 +508,18 @@ pub enum EditorAction {
 		/// Modifiers held at the click.
 		mods:   Modifiers,
 	},
+	/// Opens the note a `[[wikilink]]` names, as written (`target`, any
+	/// `#heading` included), creating it if the user agrees when there is
+	/// none; ⌘-clicked, or clicked while read-only (`beside`: ⌥ held).
+	OpenWiki {
+		/// What the link names.
+		target: String,
+		/// Open beside.
+		beside: bool,
+	},
+	/// The wikilink palette opened: send the notes a link can name
+	/// ([`crate::markdown::MarkdownEditor::set_wiki_notes`]).
+	WikiNotes,
 	/// Opens the context menu at viewport `(x, y)`.
 	Menu {
 		/// Viewport x.

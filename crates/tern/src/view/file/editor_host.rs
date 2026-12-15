@@ -92,6 +92,7 @@ pub(in crate::view) fn policy(id: u64, waker: stencil_thread::Wake) -> EditorPol
 			let dir = base.0.as_deref()?;
 			relative_link(dir, path)
 		})),
+		wiki_links: true,
 		..EditorPolicy::default()
 	}
 }
@@ -105,6 +106,8 @@ pub(in crate::view) fn dispatch(app: &mut Tern, id: u64, action: EditorAction) {
 		EditorAction::Edited(tx) => super::code_host::edited(app, id, &tx),
 		EditorAction::SelectionChanged => super::code_host::selection_changed(app, id),
 		EditorAction::Open { target, mods } => super::code_host::open(app, id, &target, mods),
+		EditorAction::OpenWiki { target, beside } => super::wiki::open(app, id, &target, beside),
+		EditorAction::WikiNotes => super::wiki::notes(app, id),
 		EditorAction::Menu { x, y, at } => menu(app, id, x, y, &at),
 		EditorAction::Feel(f) => super::code_host::feel(app, f),
 		EditorAction::Undoable(what) => super::code_host::undoable(app, id, 0, what),

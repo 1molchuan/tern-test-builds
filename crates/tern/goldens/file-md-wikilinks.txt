@@ -1,0 +1,30 @@
+# Markdown rendered: `[[` lists the Markdown notes around the file on the slash menu's glass, each name with its folder dim after it (two Ideas, so each shows its folder), best match first as you type, and a New note row for a name no note has; ⏎ writes `[[name]]`. Links read as links with quiet brackets; ⌘-click on one to a note that doesn't exist yet asks to create it, and Create opens it saved; light, then the palette in dark.
+ready
+file open goldens/fixtures/wiki/Home.md split
+file goto 9:7
+type " [["
+wait 300
+shot file-md-wikilinks
+type road
+wait 300
+shot file-md-wikilinks-filter
+key Enter
+type " and [[Garden"
+wait 300
+shot file-md-wikilinks-new
+key Enter
+wait 300
+shot file-md-wikilinks-links
+appearance dark
+type " [["
+wait 300
+shot file-md-wikilinks-dark
+key Escape
+appearance light
+click .wikilink meta
+wait 300
+shot file-md-wikilinks-create
+key Enter
+file wait loaded
+wait 300
+shot file-md-wikilinks-created

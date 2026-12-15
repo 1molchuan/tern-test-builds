@@ -396,8 +396,8 @@ pub(super) fn event(ed: &mut MarkdownEditor, ui: &mut Document, ev: &EditorEvent
 }
 
 /// Whether position `pos` is in code (a code block or front matter), where
-/// a `/` is text.
-fn in_code(ed: &MarkdownEditor, pos: usize) -> bool {
+/// a `/` (or `[[`) is text.
+pub(super) fn in_code(ed: &MarkdownEditor, pos: usize) -> bool {
 	let doc = &ed.editor.state().doc;
 	let pos = pos.min(doc.content().size());
 	matches!(doc.resolve(pos).parent().kind(), NodeType::CodeBlock | NodeType::FrontMatter)
@@ -658,7 +658,7 @@ fn highlight(ui: &mut Document, open: &mut Open, index: usize, reveal: bool) {
 
 /// Scrolls `list` (only it: never the document) by the least that shows
 /// `node` whole.
-fn scroll_to_show(ui: &mut Document, list: NodeId, node: NodeId) {
+pub(super) fn scroll_to_show(ui: &mut Document, list: NodeId, node: NodeId) {
 	// In layout px (the glass's opening scale aside).
 	let y = ui.scrolled_offset_in(node, list)[1];
 	let h = ui.box_size(node).h;
@@ -692,6 +692,30 @@ pub(in crate::markdown) fn follow(ed: &mut MarkdownEditor, ui: &mut Document) {
 		return;
 	}
 	let (pop, list) = (open.pop, open.list);
+	fit(ed, ui, anchor, pane, pop, list);
+	if let Some(open) = &mut ed.chrome.slash.open {
+		open.placed = Some((anchor, pane));
+		// The highlighted row stays in view in the resized list.
+		if let Some(&row) = open.rows.get(open.index)
+			&& open.index > 0
+		{
+			ui.after_layout(row, move |ui| scroll_to_show(ui, list, row));
+		}
+	}
+}
+
+/// Places palette `pop` (glass around its scrolling `list`) by `anchor`,
+/// the caret rect of its trigger's start: below it, above it when there is
+/// no room below, as tall as the room in `pane` (at most [`MAX_H`]) and
+/// shifted to stay inside the pane.
+pub(super) fn fit(
+	ed: &MarkdownEditor,
+	ui: &mut Document,
+	anchor: Rect,
+	pane: Rect,
+	pop: NodeId,
+	list: NodeId,
+) {
 	let z = ui.node(ed.col).style().computed.zoom();
 	let z = if z > 0.0 { z } else { 1.0 };
 	// Scroll height includes the clipped rows, so a growing pane can
@@ -708,15 +732,6 @@ pub(in crate::markdown) fn follow(ed: &mut MarkdownEditor, ui: &mut Document) {
 	ui.style(list)
 		.set(P::MaxHeight, ((max_h - chrome_h) / z).floor().max(0.0));
 	ui.toggle_class(pop, "above", p.side == Side::Above);
-	if let Some(open) = &mut ed.chrome.slash.open {
-		open.placed = Some((anchor, pane));
-		// The highlighted row stays in view in the resized list.
-		if let Some(&row) = open.rows.get(open.index)
-			&& open.index > 0
-		{
-			ui.after_layout(row, move |ui| scroll_to_show(ui, list, row));
-		}
-	}
 }
 
 /// Closes the palette.

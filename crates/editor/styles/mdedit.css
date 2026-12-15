@@ -78,9 +78,26 @@
 		cursor: default;
 	}
 	a,
-	.ilink {
+	.ilink,
+	.wikilink {
 		cursor: text;
 	}
+}
+
+/* Wikilinks (`[[note]]`): the text between the brackets reads as a link,
+   the brackets stay quiet; ⌘-click (any click while read-only) opens it. */
+.md .wikilink {
+	color: var(--accent-ink);
+	text-decoration: underline;
+	text-decoration-color: rgb(from var(--accent) r g b/35%);
+	cursor: pointer;
+	transition: text-decoration-color 0.15s;
+	&:hover {
+		text-decoration-color: rgb(from var(--accent) r g b/70%);
+	}
+}
+.md .wl-br {
+	color: var(--t4);
 }
 
 /* Atoms: one caret stop, a ring when selected; math unpacks into inline text on click. */
@@ -215,6 +232,30 @@
 	padding: 6px 9px;
 	font-size: 13px;
 	color: var(--t3);
+}
+
+/* ---------- wikilink palette */
+/* The slash palette's glass listing notes: each name, then its folder dim
+   and cut in the middle when the row runs out of room. */
+:scope.pop.mde-slash.mde-wiki {
+	width: 288px;
+	.mi {
+		.ck-label {
+			min-width: 0;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.ck-sub {
+			flex: 0 1 auto;
+			min-width: 0;
+			max-width: 55%;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			-stencil-ellipsis-at: path;
+		}
+	}
 }
 
 /* ---------- bubble editor bar */

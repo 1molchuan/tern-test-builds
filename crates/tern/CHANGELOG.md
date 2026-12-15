@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 - **Word completion**: in files no language server completes, three typed letters (or Ctrl+Space) suggest words already in the file, nearest first
 - Image diffs in git changes and reviews show a before/after slider: drag the divider, or use ←/→, to compare; the header's toggle switches back to side by side
 - Files pane: **Sort By** sorts each folder by Name, Date Modified, Date Created or Manual; under Manual, drag rows or press ⇧⌘↑/⇧⌘↓, and Tern remembers each folder's order
+- **Wikilinks**: type `[[` in a Markdown file or note to pick a note to link, ⌘-click a `[[name]]` link to open it, and create the note when it doesn't exist yet
 
 #### iOS & Android
 

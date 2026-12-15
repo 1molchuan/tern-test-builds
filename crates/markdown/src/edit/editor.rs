@@ -127,6 +127,9 @@ pub enum EditorEvent {
 	SelectionChanged,
 	/// Open a link's target (⌘-click; `true`: beside, ⌥⌘-click).
 	Open(String, bool),
+	/// Open the note a `[[wikilink]]` names (its target, ⌘-click; `true`:
+	/// beside, ⌥⌘-click).
+	Wiki(String, bool),
 	/// The secondary button was pressed at viewport point (`x`, `y`), over
 	/// document position `pos`: show the context menu.
 	ContextMenu {
@@ -820,6 +823,12 @@ impl Editor {
 				self.events.push(EditorEvent::Open(href, mods.alt));
 				return true;
 			}
+			if mods.primary
+				&& let Some(target) = self.wikilink_at(ui, hit)
+			{
+				self.events.push(EditorEvent::Wiki(target, mods.alt));
+				return true;
+			}
 		}
 		ui.focus(root);
 		let column = ui.rect_now(root).raw();
@@ -1489,6 +1498,31 @@ impl Editor {
 		};
 		self.apply(ui, tr, EditKind::Delete, Motion::default(), views);
 		true
+	}
+
+	/// The target of the `[[wikilink]]` drawn at or around element `node`
+	/// (its `span.wikilink` or a bracket's `span.wl-br`), if any.
+	pub fn wikilink_at(&self, ui: &Document, node: NodeId) -> Option<String> {
+		let root = self.view.root();
+		let span = std::iter::once(node)
+			.chain(ui.ancestors(node))
+			.take_while(|&n| n != root)
+			.find(|&n| ui.has_class(n, "wikilink") || ui.has_class(n, "wl-br"))?;
+		let start = self.view.pos_from_dom(ui, span, 0, 1)?;
+		let doc = &self.state.doc;
+		// One in, so the position is inside the text node holding the piece
+		// (every piece is at least two bytes).
+		let rp = doc.resolve((start + 1).min(doc.content().size()));
+		let text = rp.parent().maybe_child(rp.index(rp.depth()))?;
+		if !text.is_text() {
+			return None;
+		}
+		let at = rp.text_offset().checked_sub(1)?;
+		let s = text.text_str();
+		source::wikilinks(s)
+			.into_iter()
+			.find(|link| link.range.contains(&at))
+			.map(|link| s[link.target].to_owned())
 	}
 
 	/// The target of the link drawn by element `a`.

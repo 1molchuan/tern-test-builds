@@ -9,6 +9,7 @@ use super::*;
 pub fn poll(app: &mut Tern) {
 	let _span = tracing::trace_span!("file_poll").entered();
 	web::land(app);
+	wiki::poll(app);
 	let now = app.ui.now;
 	let events: Vec<FileEvent> = app.files.client.poll().collect();
 	let mut render = poll_io(app);
@@ -190,6 +191,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			if let Some(mine) = mine {
 				reopened(app, doc, mine, now);
 			}
+			wiki::loaded(app, doc, now);
 			true
 		},
 		FileEvent::Reopened { doc, meta, version, size, dirty } => {

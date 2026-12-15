@@ -5,6 +5,7 @@
 //! | Feature | File | Dispatch points |
 //! |---|---|---|
 //! | Slash menu (`/`, ↑↓ ⏎ Tab Esc, type to filter) | `slash.rs` | [`event`] (`Trigger`, `TriggerExit`; placed at `Editor::coords_at_pos(range.start)`, a choice runs `Editor::run` deleting `range` first), [`key`] |
+//! | Wikilink palette (`[[`, ↑↓ ⏎ Tab Esc, type to filter; hosts with `EditorPolicy::wiki_links`) | `wiki.rs` | [`event`] (`Trigger`, `TriggerExit`; placed as the slash menu, a choice replaces `range` with `[[name]]`), [`key`] |
 //! | Bubble editor bar on text selections | `bubble.rs` | [`event`] (`SelectionChanged`), [`key`] (⌥Tab into the bar, Esc), [`scrolled`], [`after`] and [`tick`] (focus, selection, document, drags, resize, show delay) |
 //! | Block handle (`⋮⋮` drag with live shift, block menu, `+`), block selection look | `handle.rs` | [`event`] (`SelectionChanged`, `Changed`: `.mde-picked`, touch), [`key`] (Esc cancels a drag; typing hides the handle), [`hover`], [`leave`], [`scrolled`], [`tick`] (mount, autoscroll, settle); its own grip and `+` handlers |
 //! | Link card (⇧⌘K, hover 400 ms) | `link_card.rs` | [`event`] (`LinkCard`), [`hover`], [`key`], [`tick`] |
@@ -24,6 +25,7 @@ pub(super) mod link_card;
 pub(super) mod place;
 pub(super) mod slash;
 pub(super) mod source;
+pub(super) mod wiki;
 
 use stencil_markdown::edit::EditorEvent;
 use stencil_ui::{Document, Event, KeyPress, NodeId};
@@ -35,6 +37,8 @@ use super::{MarkdownEditor, input::Did};
 pub(super) struct Chrome {
 	/// The slash palette, while open.
 	pub(super) slash:     slash::Slash,
+	/// The wikilink palette and the notes it lists.
+	pub(super) wiki:      wiki::Wiki,
 	/// The link card and its hover delay.
 	pub(super) card:      link_card::LinkCard,
 	/// The atom source popover, while open.
@@ -59,7 +63,7 @@ pub(super) fn event(ed: &mut MarkdownEditor, ui: &mut Document, ev: &EditorEvent
 	if let EditorEvent::LinkCard { .. } = ev {
 		return link_card::event(ed, ui);
 	}
-	slash::event(ed, ui, ev)
+	slash::event(ed, ui, ev) || wiki::event(ed, ui, ev)
 }
 
 /// The edits of a popover editing live share one undo step: the caret
@@ -79,6 +83,7 @@ pub(super) fn key(
 ) -> bool {
 	handle::key(ed, ui, press)
 		|| slash::key(ed, ui, press, out)
+		|| wiki::key(ed, ui, press)
 		|| link_card::key(ed, ui, press)
 		|| source::key(ed, ui, press)
 		|| bubble::key(ed, ui, press)

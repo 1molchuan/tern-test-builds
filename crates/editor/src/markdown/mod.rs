@@ -364,11 +364,18 @@ impl MarkdownEditor {
 		let mut kit = KitViews::new(root, waker, &mut ui.fonts);
 		let hooks = hooks(ui, root);
 		let mut editor = Editor::mount(ui, col, "", &mut kit.views(&hooks));
-		editor.set_triggers(vec![stencil_markdown::edit::Trigger {
-			id:    "slash".into(),
-			text:  "/".into(),
-			start: stencil_markdown::edit::TriggerStart::SpaceStart,
-		}]);
+		editor.set_triggers(vec![
+			stencil_markdown::edit::Trigger {
+				id:    "slash".into(),
+				text:  "/".into(),
+				start: stencil_markdown::edit::TriggerStart::SpaceStart,
+			},
+			stencil_markdown::edit::Trigger {
+				id:    "wiki".into(),
+				text:  "[[".into(),
+				start: stencil_markdown::edit::TriggerStart::Anywhere,
+			},
+		]);
 		editor.set_editable(ui, false);
 		let over = ui.create(Tag::Div);
 		ui.append(col, over);
@@ -651,6 +658,9 @@ impl MarkdownEditor {
 		}
 		for ev in events {
 			if chrome::event(self, ui, &ev) {
+				if self.chrome.wiki.take_ask() {
+					out.push(Did::WikiNotes);
+				}
 				continue;
 			}
 			match ev {
@@ -666,6 +676,7 @@ impl MarkdownEditor {
 					}
 				},
 				EditorEvent::Open(href, beside) => out.push(Did::Open(input::target_of(&href), beside)),
+				EditorEvent::Wiki(target, beside) => out.push(Did::Wiki(target, beside)),
 				EditorEvent::ContextMenu { x, y, pos } => {
 					self.chrome.clipboard.menu = chrome::clipboard::menu_at(self, ui, x, y, pos);
 					out.push(Did::Menu(Vec2::new(x, y)));
@@ -1009,6 +1020,14 @@ impl MarkdownEditor {
 		self.kit.asset(path, bytes);
 	}
 
+	/// The Markdown notes a `[[` wikilink can link to, as paths relative to
+	/// the document's folder (`/`-separated): the host's answer to
+	/// [`EditorAction::WikiNotes`], given again as it finds more. An open
+	/// wikilink palette lists them at once.
+	pub fn set_wiki_notes(&mut self, ui: &mut stencil_ui::Document, notes: Rc<[String]>) {
+		chrome::wiki::set_notes(self, ui, notes);
+	}
+
 	/// Inserts an image of `path` (relative to the document) at the
 	/// selection: the host's answer to a pasted or picked image
 	/// ([`EditorPolicy::paste_image`], [`EditorPolicy::pick_image`]). The
@@ -1175,6 +1194,7 @@ impl MarkdownEditor {
 		}
 		self.place(ui);
 		chrome::slash::follow(self, ui);
+		chrome::wiki::follow(self, ui);
 		self.schedule_a11y(ui, doc, ui.now);
 		if self.dirty {
 			self.dirty = false;

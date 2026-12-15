@@ -1011,3 +1011,20 @@ fn swatches_and_severity_pills_are_found_as_the_parser_finds_them() {
 		assert_eq!(tree_decor(&parse(&src).doc), parser_decor(&src), "{name}");
 	}
 }
+
+#[test]
+fn wikilinks_need_both_bracket_pairs_and_a_target() {
+	let found = |text: &str| -> Vec<(&str, &str)> {
+		super::wikilinks(text)
+			.into_iter()
+			.map(|l| (&text[l.range], &text[l.target]))
+			.collect()
+	};
+	assert_eq!(found("see [[Ideas]] and [[ notes/Plan | the plan ]]."), [
+		("[[Ideas]]", "Ideas"),
+		("[[ notes/Plan | the plan ]]", "notes/Plan"),
+	]);
+	assert_eq!(found("[[[nested]]]"), [("[[nested]]", "nested")]);
+	assert!(found("[[open] and [[ ]] and [[|alias]] and [[two\nlines]]").is_empty());
+	assert_eq!(found("[[é]][[b]]"), [("[[é]]", "é"), ("[[b]]", "b")]);
+}

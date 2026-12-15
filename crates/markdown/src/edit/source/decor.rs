@@ -1,4 +1,5 @@
-//! What views draw over plain text: hex color swatches and severity pills.
+//! What views draw over plain text: hex color swatches, severity pills and
+//! `[[wikilinks]]`.
 //!
 //! The tree keeps them as the text they are (they have no syntax of their
 //! own, so the writer writes them back byte for byte); these are the
@@ -13,6 +14,45 @@ use crate::{
 	Severity,
 	edit::model::{MarkType, Node, NodeType},
 };
+
+/// A `[[target]]` or `[[target|shown text]]` in text ([`wikilinks`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WikiLink {
+	/// The whole link, brackets included (byte range in the text).
+	pub range:  Range<usize>,
+	/// What it links to: the text before any `|`, spaces trimmed.
+	pub target: Range<usize>,
+}
+
+/// The wikilinks in the text of a text node without a code or link mark:
+/// `[[`, text with no `[`, `]` or line break whose target (before any `|`)
+/// is not blank, then `]]`. Only views draw them; the tree keeps the text.
+pub fn wikilinks(text: &str) -> Vec<WikiLink> {
+	let b = text.as_bytes();
+	let mut out = Vec::new();
+	let mut from = 0;
+	while let Some(found) = text[from..].find("[[") {
+		let start = from + found;
+		let open = start + 2;
+		let close = b[open..]
+			.iter()
+			.position(|&c| matches!(c, b'[' | b']' | b'\n' | b'\r'))
+			.map_or(b.len(), |n| open + n);
+		if !text[close..].starts_with("]]") {
+			from = start + 1;
+			continue;
+		}
+		let inner = &text[open..close];
+		let name = inner.split_once('|').map_or(inner, |(name, _)| name);
+		let lead = name.len() - name.trim_start().len();
+		let target = open + lead..open + name.trim_end().len();
+		if !target.is_empty() {
+			out.push(WikiLink { range: start..close + 2, target });
+		}
+		from = close + 2;
+	}
+	out
+}
 
 /// The hex color swatches in the text of a text node without a code mark:
 /// each one's byte range in `text` and its color.

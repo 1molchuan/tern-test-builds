@@ -30,6 +30,10 @@ pub enum Did {
 	Refused,
 	/// Open a link (`true`: beside).
 	Open(OpenTarget, bool),
+	/// Open the note a `[[wikilink]]` names (`true`: beside).
+	Wiki(String, bool),
+	/// Ask the host for the notes a wikilink can name.
+	WikiNotes,
 	/// Show the context menu at viewport point.
 	Menu(Vec2),
 	/// Ask the host policy for a clipboard image.
@@ -87,6 +91,12 @@ pub fn report(ui: &mut stencil_ui::Document, root: NodeId, dids: Vec<Did>) {
 			Did::Open(target, beside) => {
 				let mods = Modifiers { primary: true, alt: beside, ..Modifiers::default() };
 				ui.emit(root, EditorAction::Open { target, mods });
+			},
+			Did::Wiki(target, beside) => {
+				ui.emit(root, EditorAction::OpenWiki { target, beside });
+			},
+			Did::WikiNotes => {
+				ui.emit(root, EditorAction::WikiNotes);
 			},
 			Did::Menu(..) => {},
 			Did::PasteImage => {
@@ -420,12 +430,15 @@ fn press(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) -> bool {
 		{
 			return false;
 		}
-		if button == PointerButton::Primary
-			&& !ed.editor.editable()
-			&& let Some(t) = link_target(ui, target)
-		{
-			out.push(Did::Open(t, mods.alt));
-			return true;
+		if button == PointerButton::Primary && !ed.editor.editable() {
+			if let Some(t) = link_target(ui, target) {
+				out.push(Did::Open(t, mods.alt));
+				return true;
+			}
+			if let Some(note) = ed.editor.wikilink_at(ui, target) {
+				out.push(Did::Wiki(note, mods.alt));
+				return true;
+			}
 		}
 		// Beside the column (its padding, the scroller's sides) a press
 		// lands on the line there; left of the text it selects blocks.

@@ -530,7 +530,8 @@ fn estimate(node: &Node) -> f32 {
 /// colors it ([`html_tokens`]), in an HTML block and in html-marked text; a
 /// code block's highlights from the host; elsewhere what the read-only
 /// renderer draws over plain text: hex color swatches (in prose and as
-/// whole code spans) and a body cell's severity pill.
+/// whole code spans) and a body cell's severity pill; and `[[wikilinks]]`
+/// outside links ([`wiki_decorations`]).
 fn decorations(node: &Node, views: &mut dyn NodeViews) -> Vec<(Range<usize>, Rc<Deco>)> {
 	if node.kind() == NodeType::HtmlBlock {
 		let mut out = Vec::new();
@@ -562,13 +563,50 @@ fn decorations(node: &Node, views: &mut dyn NodeViews) -> Vec<(Range<usize>, Rc<
 			let deco = Deco { classes: Rc::from(""), lead: Lead::Chip(color) };
 			out.push((off..off + child.node_size(), Rc::new(deco)));
 		} else if !child.marks().has(MarkType::Code) {
-			for (range, color) in source::swatches(child.text_str()) {
+			let text = child.text_str();
+			let links = if child.marks().has(MarkType::Link) {
+				Vec::new()
+			} else {
+				source::wikilinks(text)
+			};
+			let mut own = Vec::new();
+			wiki_decorations(&links, off, &mut own);
+			for (range, color) in source::swatches(text) {
+				if links
+					.iter()
+					.any(|l| l.range.start < range.end && range.start < l.range.end)
+				{
+					continue;
+				}
 				let deco = Deco { classes: Rc::from("swatch"), lead: Lead::Chip(color) };
-				out.push((off + range.start..off + range.end, Rc::new(deco)));
+				own.push((off + range.start..off + range.end, Rc::new(deco)));
 			}
+			own.sort_by_key(|(range, _)| range.start);
+			out.extend(own);
 		}
 	}
 	out
+}
+
+/// Appends the pieces of `links` (at `off` in their textblock's content):
+/// the brackets as `span.wl-br`, what sits between them as
+/// `span.wikilink`, the part a click opens.
+fn wiki_decorations(
+	links: &[source::WikiLink],
+	off: usize,
+	out: &mut Vec<(Range<usize>, Rc<Deco>)>,
+) {
+	if links.is_empty() {
+		return;
+	}
+	let deco = |class: &str| Rc::new(Deco { classes: Rc::from(class), lead: Lead::None });
+	let (bracket, name) = (deco("wl-br"), deco("wikilink"));
+	for link in links {
+		let (start, end) = (off + link.range.start, off + link.range.end);
+		out.push((start..start + 2, Rc::clone(&bracket)));
+		out.push((start + 2..end - 2, Rc::clone(&name)));
+		out.push((end - 2..end, Rc::clone(&bracket)));
+	}
 }
 
 /// Appends the `span.tk-*` decorations of raw HTML `raw` (at `off` in its
