@@ -197,6 +197,10 @@ fn bare_autolinks_trim_and_respect_left_boundaries() {
 		render("(see https://a.b/c). and https://a.b/(c)"),
 		"(see <a https://a.b/c>https://a.b/c</a>). and <a https://a.b/(c)>https://a.b/(c)</a>"
 	);
+	assert_eq!(
+		render("a \"l (https://x)\" b"),
+		"a \"l (<a https://x>https://x</a>)\" b"
+	);
 	assert_eq!(render("www.x.com, now"), "<a http://www.x.com>www.x.com</a>, now");
 	assert_eq!(render("~/meta/www.share/x and xhttp://a.b"), "~/meta/www.share/x and xhttp://a.b");
 	assert_eq!(render("*https://a.b/c*"), "<em><a https://a.b/c>https://a.b/c</a></em>");

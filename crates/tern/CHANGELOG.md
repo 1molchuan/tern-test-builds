@@ -186,6 +186,7 @@ versions (`src/changelog.rs`).
 - Pane cards keep their outline along the top and sides of the window with Settings › Appearance › Edge gap at 0, as they already did along the bottom
 - Dialogs on Windows and Linux show Ctrl+Enter on their send button instead of ⌘⏎
 - Report issue or feature request… sends reports again instead of failing with error 413
+- Links written in Markdown text no longer take a closing quote or an unmatched `)` after them, as in `"(https://x.dev)"`
 - A needs-you card at the top right leaves once you click or type in its pane to answer it, and comes back only if you leave the pane still waiting
 - `tern remote serve` no longer keeps a CPU core at 100% after its connection moves between a direct path and the relay
 - Binding Ctrl+Shift+1–9 or Alt+1–9 (⌘1–9 or ⌥1–9 on Mac) to another command takes the key from Show tab by number with an Undo, instead of the tab still answering

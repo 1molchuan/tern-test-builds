@@ -1002,7 +1002,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// A GFM bare URL (`http://`, `https://`, `ftp://`, `www.`), or a bare
 	/// `file://` URL as omp writes local pages, at a left
 	/// boundary (start, whitespace, `*`, `_`, `~`, `(`), trimmed of trailing
-	/// punctuation, unbalanced `)` and an entity-like `&name;`. Inside link
+	/// punctuation and quotes, unbalanced `)` and an entity-like `&name;`. Inside link
 	/// text it ends before `]`, so the enclosing link still closes.
 	fn bare_url(&mut self, pos: usize) -> Option<usize> {
 		let b = &self.s.as_bytes()[pos..];
@@ -1044,7 +1044,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 						end - 1
 					};
 				},
-				b'.' | b',' | b':' | b'!' | b'?' | b'*' | b'_' | b'~' => end -= 1,
+				b'.' | b',' | b':' | b'!' | b'?' | b'*' | b'_' | b'~' | b'\'' | b'"' => end -= 1,
 				b')' if closes > opens => {
 					closes -= 1;
 					end -= 1;
