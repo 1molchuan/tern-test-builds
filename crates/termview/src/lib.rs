@@ -934,6 +934,11 @@ impl Painted for Effects {
 		caret::draw(cx.scene, &self.0, ink, [cx.content.raw().x, cx.content.raw().y].into());
 	}
 
+	/// Between trails the layer covers no page under it.
+	fn blank(&self) -> bool {
+		self.0.is_empty()
+	}
+
 	/// Trails run wherever the caret went: never culled.
 	fn ink(
 		&self,

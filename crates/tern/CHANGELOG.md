@@ -140,6 +140,7 @@ versions (`src/changelog.rs`).
 - Copy in an agent question's right-click menu copies the answer's text instead of leaving the clipboard unchanged
 - ACP chats from agents that send both config options and modes, such as pi-acp, show one thinking-level picker instead of two
 - On phones, the thinking-level menu shows all its levels instead of being cut off behind the chat
+- Web pages inside omp chats go live when clicked instead of staying blurred
 
 #### iOS & Android
 

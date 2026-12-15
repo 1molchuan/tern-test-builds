@@ -60,6 +60,14 @@ pub trait Painted: Any {
 		Some(border_box)
 	}
 
+	/// Whether [`Self::paint`] draws nothing now (an effect layer between
+	/// effects): such a node covers nothing, so a native view under it
+	/// still shows live. `false` (the default): it may draw anywhere in
+	/// its box.
+	fn blank(&self) -> bool {
+		false
+	}
+
 	/// The generation of the text [`Self::accessible_text`] returns,
 	/// changing whenever that text would: `None` (the default) exposes the
 	/// node's DOM content instead. Polled by the accessibility tree only

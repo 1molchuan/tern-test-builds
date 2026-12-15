@@ -368,7 +368,7 @@ fn paints(n: &Node) -> bool {
 			|| look.outline()
 			|| n.layout.inline.is_some()
 			|| !n.layout.anonymous.is_empty()
-			|| n.painted.is_some()
+			|| n.painted.as_ref().is_some_and(|p| p.value.try_borrow().map_or(true, |v| !v.blank()))
 			|| n.layout.symbol.is_some()
 			|| n.tag() == Some(Tag::Svg)
 			|| (look.layer() && convert::has_filters(&n.style.computed, Property::BackdropFilter)))

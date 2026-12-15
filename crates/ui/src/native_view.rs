@@ -566,6 +566,27 @@ mod tests {
 		assert!(!derive(&mut doc).0[0].occluded(), "painting above it all, nothing covers it");
 	}
 
+	/// An effect layer over a page covers it only while it draws something.
+	#[test]
+	fn a_blank_painted_layer_covers_nothing() {
+		struct Fx(bool);
+		impl crate::Painted for Fx {
+			fn paint(&mut self, _: &mut crate::PaintCx<'_>) {}
+
+			fn blank(&self) -> bool {
+				!self.0
+			}
+		}
+		let (mut doc, stage, _) = scene("position:absolute;left:0;top:0;width:200px;height:200px");
+		let fx = doc.create(Tag::Div);
+		doc.set_style(fx, "position:absolute;inset:0;pointer-events:none");
+		doc.append(stage, fx);
+		doc.set_painted(fx, Fx(false));
+		assert!(!derive(&mut doc).0[0].occluded(), "between effects");
+		doc.update_painted::<Fx, _>(fx, |fx| fx.0 = true);
+		assert!(derive(&mut doc).0[0].occluded(), "drawing a trail over it");
+	}
+
 	#[test]
 	fn views_stack_in_paint_order() {
 		let (mut doc, stage, back) = scene("position:absolute;width:100px;height:100px;z-index:2");
