@@ -76,6 +76,7 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - With pane headers on, the open tab of a split shows only its block icons, since the headers already name its panes
+- A tab's hover card shows each pane's full name, an omp session's title included, wrapping long names instead of cutting them short
 
 ### Fixed
 

@@ -4,7 +4,8 @@
    .tbc                    the card, under <body> (.warm: shown at once, no entrance)
    .tbc-head               the tab's name (.tbc-name) · its shortcut (.tbc-keys)
    .tbc-pane               a block: its app icon (.tn-dk) · label (.tbc-label) · the shortcut
-                           on the first when the tab has no name
+                           on the first when the tab has no name; the name and labels wrap
+                           whole (up to four lines), as the tab itself cuts them short
    .tbc-load               what its processes use, one .tbc-fig each for CPU and memory:
      .tbc-fig              icon (.tbc-ico) · value (.tbc-v) · gauge (.tbc-g > .tbc-gf), a
                            full-width fill scaled to its share (--v, tabcard.rs) on a spring;
@@ -52,13 +53,21 @@
 	margin-bottom: 2px;
 	font: 600 13px/18px var(--sans);
 }
+/* a wrapped label keeps its icon and shortcut on its first line: every
+   child is one 16px line tall, so the row's padding centers a single line */
+.tbc-pane {
+	align-items: flex-start;
+	min-height: 0;
+	padding-block: 3px;
+}
 .tbc-name,
 .tbc-label {
 	flex: 1;
 	min-width: 0;
 	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
+	overflow-wrap: anywhere;
+	text-wrap: pretty;
+	line-clamp: 4;
 }
 .tbc-pane .tn-dk {
 	--dk: 16px;
