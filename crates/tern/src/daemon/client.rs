@@ -402,6 +402,26 @@ fn unanswered(error: &io::Error) -> bool {
 	matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
+/// A timeout on the socket or pipe alone applies separately to every
+/// read. A partial length or payload must not renew the hello's budget.
+#[cfg(native)]
+struct HelloReader<'a> {
+	stream:   &'a mut Stream,
+	deadline: Instant,
+}
+
+#[cfg(native)]
+impl io::Read for HelloReader<'_> {
+	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+		let left = self.deadline.saturating_duration_since(Instant::now());
+		if left.is_zero() {
+			return Err(io::ErrorKind::TimedOut.into());
+		}
+		self.stream.set_read_timeout(Some(left))?;
+		io::Read::read(self.stream, buf)
+	}
+}
+
 /// What the daemon's prompt engine sent for a pane ([`Update::Prompt`]):
 /// the latest of each kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1155,7 +1175,7 @@ impl Client {
 	) -> io::Result<(Self, Welcome)> {
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
 		let peer = transport::peer_pid(&stream).ok();
-		stream.set_read_timeout(Some(wait))?;
+		stream.set_write_timeout(Some(wait))?;
 		wire::write_frame(
 			&mut stream,
 			&Request::Hello {
@@ -1168,8 +1188,10 @@ impl Client {
 			}
 			.frame()?,
 		)?;
+		stream.set_write_timeout(None)?;
 		let malformed = |e: DecodeError| io::Error::new(io::ErrorKind::InvalidData, e);
-		let first = match wire::read_frame(&mut stream) {
+		let mut hello = HelloReader { stream: &mut stream, deadline: Instant::now() + wait };
+		let first = match wire::read_frame(&mut hello) {
 			Ok(first) => first,
 			// A daemon from before protocol 12 reads a protobuf hello as
 			// malformed and hangs up without a word.
@@ -1212,6 +1234,11 @@ impl Client {
 			let _ = shared.daemon_pid.set(pid);
 		}
 		tracing::debug!(id = conn, kind = ?kind, "daemon connection welcomed");
+		// Older daemons push every pane before switching to live traffic.
+		// Give each a full idle timeout, not the remainder of the hello.
+		if panes != 0 {
+			stream.set_read_timeout(Some(wait))?;
+		}
 		for _ in 0..panes {
 			let reply =
 				Reply::decode(Bytes::from(wire::read_frame(&mut stream)?)).map_err(malformed)?;

@@ -284,6 +284,15 @@ pub(super) struct Attached {
 	/// A worker redialling this machine's daemon, which went away or has
 	/// not answered yet ([`Redial::awaited`]).
 	redial:                Option<Redial>,
+	/// Initial attach or replacement of a daemon too old to talk to.
+	#[cfg(native)]
+	connecting:            Option<Dial>,
+	/// Owns the successor's hello, even when the old link goes away first.
+	#[cfg(native)]
+	restart:               Option<Dial<Restart, RestartError>>,
+	/// A handover failed; the view may ask permission to stop the programs.
+	#[cfg(native)]
+	kept:                  Option<String>,
 	/// The window's size and place ([`WindowGeometry`]).
 	geometry:              WindowGeometry,
 	/// Who else is attached to each host.
@@ -367,6 +376,130 @@ pub(super) struct Redial {
 	/// Else it went away after the window attached.
 	#[cfg(native)]
 	awaited: bool,
+}
+
+/// One local handshake, including any launch or restart leading up to it.
+/// The worker and window only hold the lock to exchange ownership. In
+/// particular, closing a window never waits for the handshake.
+#[cfg(native)]
+pub(crate) struct Dial<T = (), E = ConnectError> {
+	state: Arc<Mutex<Delivery<DialResult<T, E>>>>,
+}
+
+#[cfg(native)]
+type DialResult<T, E> = Result<(Client, Welcome, T), E>;
+
+#[cfg(native)]
+enum Delivery<R> {
+	Waiting,
+	Ready(R),
+	/// The window left before delivery. Only a *permanent* close of a
+	/// window whose sessions were already visible forgets those sessions.
+	Left {
+		close: bool,
+	},
+}
+
+#[cfg(native)]
+impl<T: Send + 'static, E: Send + 'static> Dial<T, E> {
+	fn start(
+		wake: Wake,
+		dial: impl FnOnce() -> DialResult<T, E> + Send + 'static,
+	) -> std::io::Result<Self> {
+		let state = Arc::new(Mutex::new(Delivery::Waiting));
+		let window = Arc::clone(&state);
+		stencil_thread::Builder::new("tern-daemon-attach", stencil_thread::Qos::User).spawn(
+			move || {
+				let result = dial();
+				let mut slot = window.lock();
+				if let Delivery::Left { close } = *slot {
+					drop(slot);
+					discard(result, close);
+				} else {
+					*slot = Delivery::Ready(result);
+					drop(slot);
+					wake.wake();
+				}
+			},
+		)?;
+		Ok(Self { state })
+	}
+
+	pub(crate) fn take(&self) -> Option<DialResult<T, E>> {
+		let mut slot = self.state.lock();
+		match std::mem::replace(&mut *slot, Delivery::Waiting) {
+			Delivery::Ready(result) => Some(result),
+			_ => None,
+		}
+	}
+}
+
+#[cfg(native)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DialMode {
+	/// Launch a missing daemon.
+	Launch,
+	/// Also replace an incompatible one with the user's consent.
+	Replace,
+	/// A secondary window only joins a running daemon.
+	Join,
+}
+
+#[cfg(native)]
+impl Dial {
+	pub(crate) fn connect(
+		wake: Wake,
+		window: String,
+		attach: Attach,
+		mode: DialMode,
+	) -> Result<Self, ConnectError> {
+		Self::start(wake, move || {
+			let _span = tracing::debug_span!("daemon_handshake", ?mode).entered();
+			let (client, welcome) = match Client::connect_running(&window, attach) {
+				Err(ConnectError::Stale(stale)) if mode == DialMode::Replace => {
+					Client::replace_local(&stale, &window, attach).map_err(ConnectError::Failed)
+				},
+				Err(ConnectError::Failed(_)) if mode != DialMode::Join => Client::launch()
+					.map_err(ConnectError::Failed)
+					.and_then(|()| Client::connect_launched(&window, attach)),
+				result => result,
+			}?;
+			Ok((client, welcome, ()))
+		})
+		.map_err(|error| ConnectError::Failed(error.to_string()))
+	}
+}
+
+#[cfg(native)]
+impl<T, E> Dial<T, E> {
+	fn leave(&self, close: bool) {
+		let mut slot = self.state.lock();
+		if !matches!(*slot, Delivery::Left { .. })
+			&& let Delivery::Ready(result) = std::mem::replace(&mut *slot, Delivery::Left { close })
+		{
+			drop(slot);
+			discard(result, close);
+		}
+	}
+}
+
+#[cfg(native)]
+impl<T, E> Drop for Dial<T, E> {
+	fn drop(&mut self) {
+		self.leave(false);
+	}
+}
+
+/// The socket reader owns a clone, so dropping the client alone would
+/// leave the abandoned window listed at the daemon.
+#[cfg(native)]
+fn discard<T, E>(result: Result<(Client, Welcome, T), E>, close: bool) {
+	if let Ok((client, ..)) = result {
+		if close {
+			client.close_window();
+		}
+		client.detach();
+	}
 }
 
 /// Who else is attached to one host's daemon.
@@ -820,61 +953,19 @@ enum Adopt {
 }
 
 impl Session {
-	/// Attaches to the user's daemon before any program starts (boot): a
-	/// running daemon's saved structure and screens replace the fresh tab at
-	/// once. With none running this starts one, and [`Session::set_wake`]
-	/// (after the first frame) connects to it before starting programs. An
-	/// older build's daemon is offered for replacement
-	/// ([`Session::stale_daemon`], [`Session::replace_daemon`]).
-	/// Remote hosts the last session used reconnect once the wake exists.
+	/// Start connecting in parallel with constructing the window. Its
+	/// programs wait for the welcome, not its first frame.
 	#[cfg(native)]
 	pub fn attach_daemon(&mut self) {
-		let _span = tracing::debug_span!("daemon_handshake").entered();
 		self.daemon.restore.get_or_insert_default();
-		// A launch while another window here shows this key opens a window
-		// of its own, as New Window does (one another machine's window shows
-		// it mirrors); a restart's replacement takes its predecessor's.
-		match Client::connect_running(&self.window_key, self.boot_attach()) {
-			Ok((client, welcome)) => self.attach(client, welcome),
-			// An older daemon that hung up is offered for replacement, given
-			// a process to replace.
-			Err(ConnectError::Stale(stale)) if stale.pid.is_some() => {
-				self.daemon.stale = Some(stale);
-			},
-			// A daemon that hung up holds the socket: one started now would
-			// only wait for it.
-			Err(error @ ConnectError::Stale(_)) => {
-				self.no_daemon(&error.to_string());
-			},
-			// One that holds the socket answers later: the window waits for
-			// it, as one started now would.
-			Err(ConnectError::Silent) => self.wait_for_daemon(),
-			Err(ConnectError::Failed(_)) => match Client::launch() {
-				Ok(()) => self.daemon.starting = true,
-				Err(error) => self.no_daemon(&error),
-			},
-		}
-		// The handshake and restore (or the daemon's launch) in the launch
-		// timing, apart from the rest of boot.
-		stencil_window::perf::launch_mark("daemon");
+		self.connect_daemon(DialMode::Launch);
 	}
 
-	/// Attaches a window that opens beside the first (New Window,
-	/// [`Attach::Fresh`]: the daemon may give it another key no window
-	/// takes; or one whose sessions the daemon kept, [`Attach::Restore`])
-	/// to this machine's running daemon. Unlike [`Session::attach_daemon`]
-	/// it never starts, replaces or does without one: the first window
-	/// settled that, and this one opens only attached.
-	///
-	/// # Errors
-	/// As [`Client::connect_running`].
-	#[cfg(native)]
-	pub fn join_daemon(&mut self, attach: Attach) -> Result<(), ConnectError> {
-		let _span = tracing::debug_span!("daemon_handshake").entered();
-		let (client, welcome) = Client::connect_running(&self.window_key, attach)?;
+	/// A secondary window opens only once its worker has joined the daemon.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub(crate) fn join_daemon(&mut self, client: Client, welcome: Welcome) {
 		self.daemon.restore.get_or_insert_default();
 		self.attach(client, welcome);
-		Ok(())
 	}
 
 	/// Whether this machine's side of the window has settled: past the first
@@ -883,7 +974,13 @@ impl Session {
 	/// open into stays.
 	#[cfg(native)]
 	pub const fn local_settled(&self) -> bool {
-		self.wakes.ready && !self.daemon.holds_panes() && !self.awaiting_daemon()
+		self.wakes.ready && !self.opening_daemon()
+	}
+
+	/// The launch's temporary tabs might still be replaced by a welcome.
+	#[cfg(native)]
+	pub(crate) const fn opening_daemon(&self) -> bool {
+		self.daemon.holds_panes() || self.awaiting_daemon()
 	}
 
 	/// Whether the window waits for this machine's daemon to open its
@@ -891,7 +988,8 @@ impl Session {
 	/// with it.
 	#[cfg(native)]
 	pub(super) const fn awaiting_daemon(&self) -> bool {
-		matches!(self.attached.redial, Some(Redial { awaited: true, .. }))
+		self.attached.connecting.is_some()
+			|| matches!(self.attached.redial, Some(Redial { awaited: true, .. }))
 	}
 
 	/// Waits on a worker, up to [`AWAIT`], for this machine's daemon, which
@@ -899,14 +997,9 @@ impl Session {
 	/// becoming another build in place), rather than running this window's
 	/// programs here: this machine's panes wait with it
 	/// ([`Session::awaiting_daemon`]) and its sessions open once it answers
-	/// ([`Session::poll_awaited`]). Before the window has its wake,
-	/// [`Session::set_wake`] starts the wait.
+	/// ([`Session::poll_awaited`]).
 	#[cfg(native)]
-	pub(super) fn wait_for_daemon(&mut self) {
-		if !self.wakes.ready {
-			self.daemon.silent = true;
-			return;
-		}
+	fn wait_for_daemon(&mut self) {
 		tracing::info!(within = ?AWAIT, "session daemon silent; waiting for it");
 		let (window, attach) = (self.window_key.clone(), self.boot_attach());
 		self.attached.redial = Some(Redial {
@@ -938,6 +1031,7 @@ impl Session {
 	pub fn files_in_process(&self) -> bool {
 		!self.attached.closed
 			&& self.local_settled()
+			&& !self.restarting_daemon()
 			&& self.attached.redial.is_none()
 			&& self.host(LOCAL).is_none_or(|h| !h.link.attached())
 	}
@@ -951,68 +1045,70 @@ impl Session {
 		self.daemon.deferred = true;
 	}
 
-	/// Attaches to this machine's daemon after [`Session::defer_daemon`]:
-	/// [`Session::attach_daemon`], and when the window is already up the
-	/// rest of [`Session::set_wake`]'s daemon work at once (connecting to a
-	/// daemon it started, reconnecting the last remote hosts, starting the
-	/// waiting panes).
+	/// Attaches to this machine's daemon after [`Session::defer_daemon`].
 	#[cfg(target_os = "macos")]
 	pub fn resume_daemon(&mut self) {
-		if !std::mem::take(&mut self.daemon.deferred) {
-			return;
+		if std::mem::take(&mut self.daemon.deferred) {
+			self.attach_daemon();
 		}
-		self.attach_daemon();
+	}
+
+	/// Ask again before replacing: another window may already have done it.
+	#[cfg(native)]
+	pub fn replace_daemon(&mut self) {
+		if self.daemon.stale.take().is_some() {
+			self.connect_daemon(DialMode::Replace);
+		}
+	}
+
+	#[cfg(native)]
+	fn connect_daemon(&mut self, mode: DialMode) {
+		let wake = if self.wakes.ready {
+			self.waker()
+		} else {
+			Wake::Later(self.daemon.starting.get_or_insert_default().clone())
+		};
+		match Dial::connect(wake, self.window_key.clone(), self.boot_attach(), mode) {
+			Ok(worker) => self.attached.connecting = Some(worker),
+			Err(error) => {
+				self.no_daemon(&error.to_string());
+				self.settle_daemon();
+			},
+		}
+	}
+
+	#[cfg(native)]
+	fn poll_attach(&mut self) -> bool {
 		if !self.wakes.ready {
+			return false;
+		}
+		let Some(result) = self.attached.connecting.as_ref().and_then(Dial::take) else {
+			return false;
+		};
+		self.attached.connecting = None;
+		match result {
+			Ok((client, welcome, ())) => self.attach(client, welcome),
+			Err(ConnectError::Stale(stale)) if stale.pid.is_some() => self.daemon.stale = Some(stale),
+			Err(ConnectError::Silent) => self.wait_for_daemon(),
+			Err(error) => self.no_daemon(&error.to_string()),
+		}
+		self.settle_daemon();
+		stencil_window::perf::launch_mark("daemon");
+		self.touch();
+		true
+	}
+
+	/// The saved structure names the remote host to show. Don't restore
+	/// hosts or start programs against the temporary launch structure.
+	#[cfg(native)]
+	pub(super) fn settle_daemon(&mut self) {
+		if !self.local_settled() {
 			return;
 		}
-		self.finish_attach();
 		if let Some(restore) = self.daemon.restore.take()
 			&& self.settings.reconnect_hosts
 		{
 			self.restore_hosts(restore);
-		}
-		self.start_waiting();
-	}
-
-	/// Connects to the daemon [`Session::attach_daemon`] started, if it did.
-	#[cfg(native)]
-	pub(super) fn finish_attach(&mut self) {
-		let _span = tracing::debug_span!("daemon_launched_handshake").entered();
-		if !std::mem::take(&mut self.daemon.starting) {
-			return;
-		}
-		match Client::connect_launched(&self.window_key, self.boot_attach()) {
-			Ok((client, welcome)) => self.attach(client, welcome),
-			Err(ConnectError::Silent) => self.wait_for_daemon(),
-			Err(error) => self.no_daemon(&error.to_string()),
-		}
-	}
-
-	/// Replaces the older daemon [`Session::stale_daemon`] names with this
-	/// build's, attaches to it and starts the waiting panes there. Asks the
-	/// socket again first: another window may have replaced it already, or
-	/// it may be gone.
-	#[cfg(native)]
-	pub fn replace_daemon(&mut self) {
-		let _span = tracing::debug_span!("daemon_replace").entered();
-		if self.daemon.stale.take().is_none() {
-			return;
-		}
-		let (window, attach) = (self.window_key.as_str(), self.boot_attach());
-		let attached = match Client::connect_running(window, attach) {
-			Ok(attached) => Ok(attached),
-			Err(ConnectError::Stale(stale)) => {
-				Client::replace_local(&stale, window, attach).map_err(ConnectError::Failed)
-			},
-			Err(ConnectError::Failed(_)) => Client::launch()
-				.map_err(ConnectError::Failed)
-				.and_then(|()| Client::connect_launched(window, attach)),
-			Err(silent @ ConnectError::Silent) => Err(silent),
-		};
-		match attached {
-			Ok((client, welcome)) => self.attach(client, welcome),
-			Err(ConnectError::Silent) => self.wait_for_daemon(),
-			Err(error) => self.no_daemon(&error.to_string()),
 		}
 		self.start_waiting();
 	}
@@ -1035,7 +1131,7 @@ impl Session {
 	/// available for them.
 	#[cfg(native)]
 	pub fn daemon_restartable(&self) -> bool {
-		self.daemon.not_newer() && self.attached()
+		self.daemon.not_newer() && self.attached() && !self.restarting_daemon()
 	}
 
 	/// Whether this machine's attached daemon process holds another code
@@ -1051,48 +1147,30 @@ impl Session {
 		self.daemon.stale_identity && self.daemon_restartable()
 	}
 
-	/// Whether restarting this machine's attached daemon
-	/// ([`Session::restart_daemon`]) keeps its programs running: it hands
-	/// them to a new process of this build
-	/// ([`client::hands_on`](crate::daemon::client::hands_on)), or it
-	/// upgrades in place
-	/// ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place))
-	/// and the restart does not move it under Tern's launch agent
-	/// (`Client::moves_to_agent`, which asks launchd).
-	#[cfg(target_os = "macos")]
-	pub fn daemon_restart_keeps_programs(&self) -> bool {
-		self.daemon.hands_on()
-			|| (self.daemon.upgrades_in_place()
-				&& !self
-					.host(LOCAL)
-					.and_then(|h| h.link.client())
-					.is_some_and(Client::moves_to_agent))
-	}
-
-	/// Whether restarting this machine's attached daemon
-	/// ([`Session::restart_daemon`]) keeps its programs running: it upgrades
-	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)).
-	#[cfg(not(any(wasm, target_os = "macos")))]
-	pub const fn daemon_restart_keeps_programs(&self) -> bool {
-		self.daemon.upgrades_in_place()
-	}
-
-	/// Whether restarting this machine's attached daemon
-	/// ([`Session::restart_daemon`]) loses nothing as far as it can tell:
-	/// it keeps no other window's sessions and serves no other window, and
-	/// each of this window's panes there has ended, rests at its shell's
-	/// prompt or holds an agent between turns, whose session resumes
-	/// (`rests`). False when the daemon can't say (one before
-	/// [`wire::PROCS_LEVEL`], a question unanswered). Asks the daemon, so it
-	/// blocks while it answers.
+	/// A worker checks launchd and, only if needed, asks about every
+	/// program. The answer belongs to this incarnation of the link only.
 	#[cfg(native)]
-	pub fn daemon_restart_loses_nothing(&self) -> bool {
-		if self.attached.reopen.has_others() || !self.daemon.lists_procs() {
-			return false;
+	pub(crate) fn restart_probe(
+		&self,
+	) -> impl FnOnce(bool, bool) -> (bool, bool) + Send + 'static + use<> {
+		let client = self.host(LOCAL).and_then(|h| h.link.client().cloned());
+		let inspect = !self.attached.reopen.has_others() && self.daemon.lists_procs();
+		let in_place = self.daemon.upgrades_in_place();
+		#[cfg(target_os = "macos")]
+		let hands_on = self.daemon.hands_on();
+		move |check_idle, force_end| {
+			let Some(client) = client else {
+				return (false, false);
+			};
+			#[cfg(target_os = "macos")]
+			let in_place = hands_on || (in_place && !client.moves_to_agent());
+			let keeps = !force_end && in_place;
+			(keeps, !keeps && check_idle && inspect && Self::loses_nothing(&client))
 		}
-		let Some(client) = self.host(LOCAL).and_then(|h| h.link.client()) else {
-			return false;
-		};
+	}
+
+	#[cfg(native)]
+	fn loses_nothing(client: &Client) -> bool {
 		let Ok(inspect) = client.inspect() else {
 			return false;
 		};
@@ -1117,15 +1195,59 @@ impl Session {
 	/// scrollback. Other windows reconnect by themselves. Toasts say how it
 	/// went.
 	///
-	/// Why the daemon runs on unchanged, still attached, when it could not
-	/// become this build keeping its programs and [`Programs::Keep`] allowed
-	/// nothing else: the caller may offer the restart that ends them.
+	/// The old link stays usable until it actually goes away. Only this
+	/// worker may take our key on the new daemon; other windows redial.
 	#[cfg(native)]
-	pub fn restart_daemon(&mut self, programs: Programs) -> Option<String> {
-		let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
-		let client = self.host(LOCAL).and_then(|h| h.link.client().cloned())?;
-		let mut kept = None;
-		match client.restart_local(&self.window_key, self.daemon.version, programs) {
+	pub fn restart_daemon(&mut self, programs: Programs) {
+		let Some(client) = self.host(LOCAL).and_then(|h| h.link.client().cloned()) else {
+			return;
+		};
+		let (window, version) = (self.window_key.clone(), self.daemon.version);
+		self.restart_with(move || {
+			let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
+			client.restart_local(&window, version, programs)
+		});
+	}
+
+	#[cfg(native)]
+	fn restart_with(
+		&mut self,
+		restart: impl FnOnce() -> Result<(Client, Welcome, Restart), RestartError> + Send + 'static,
+	) {
+		if !self.daemon_restartable() {
+			return;
+		}
+		match Dial::start(self.waker(), restart) {
+			Ok(worker) => self.attached.restart = Some(worker),
+			Err(error) => self.finish_restart(Err(RestartError::Failed(error.to_string()))),
+		}
+		self.touch();
+	}
+
+	#[cfg(native)]
+	pub(crate) const fn restarting_daemon(&self) -> bool {
+		self.attached.restart.is_some()
+	}
+
+	#[cfg(native)]
+	pub(crate) fn take_kept(&mut self) -> Option<String> {
+		self.attached.kept.take()
+	}
+
+	#[cfg(native)]
+	fn poll_restart(&mut self) -> bool {
+		let Some(result) = self.attached.restart.as_ref().and_then(Dial::take) else {
+			return false;
+		};
+		self.attached.restart = None;
+		self.finish_restart(result);
+		self.touch();
+		true
+	}
+
+	#[cfg(native)]
+	fn finish_restart(&mut self, result: Result<(Client, Welcome, Restart), RestartError>) {
+		match result {
 			Ok((client, welcome, restart)) => {
 				self.drop_terminals(LOCAL, "The session daemon restarted");
 				self.join_host(LOCAL, client, welcome, true);
@@ -1155,7 +1277,9 @@ impl Session {
 					),
 					pane:  None,
 				});
-				kept = Some(why);
+				if self.attached() {
+					self.attached.kept = Some(why);
+				}
 			},
 			Err(RestartError::Failed(error)) => {
 				tracing::warn!(error = %error, "cannot restart session daemon");
@@ -1168,8 +1292,13 @@ impl Session {
 				});
 			},
 		}
-		self.touch();
-		kept
+		// If Lost came first we suppressed ordinary recovery. If it's
+		// still queued, lose_host will start recovery when it arrives.
+		if !self.attached() && !self.daemon_stopped() {
+			self.attached.redial = Some(redial(self.waker(), self.window_key.clone()));
+		} else if self.attached() {
+			self.start_waiting();
+		}
 	}
 
 	/// Keeps the older daemon [`Session::stale_daemon`] names: this window's
@@ -1179,7 +1308,7 @@ impl Session {
 		if let Some(stale) = self.daemon.stale.take() {
 			self.no_daemon(&stale.reason);
 		}
-		self.start_waiting();
+		self.settle_daemon();
 	}
 
 	/// Says programs run in this window because the daemon is unavailable.
@@ -1528,6 +1657,13 @@ impl Session {
 	/// publishes nothing more.
 	pub fn close_window(&mut self) {
 		#[cfg(native)]
+		{
+			self.attached.connecting = None;
+			if let Some(restart) = self.attached.restart.take() {
+				restart.leave(true);
+			}
+		}
+		#[cfg(native)]
 		let key = self.window_key.clone();
 		#[cfg(native)]
 		if let Some(redial) = self.attached.redial.take() {
@@ -1585,6 +1721,8 @@ impl Session {
 	#[cfg(native)]
 	pub fn leave_daemon(&mut self) {
 		self.publish();
+		self.attached.connecting = None;
+		self.attached.restart = None;
 		if let Some(redial) = self.attached.redial.take()
 			&& let Ok((client, _)) = redial.rx.try_recv()
 		{
@@ -2119,6 +2257,9 @@ impl Session {
 	/// Applies what every host's daemon sent since the last call; true when
 	/// anything changed.
 	pub(super) fn apply_daemon(&mut self) -> bool {
+		#[cfg(native)]
+		let mut changed = self.poll_attach() | self.poll_restart() | self.poll_redial();
+		#[cfg(wasm)]
 		let mut changed = self.poll_redial();
 		let ids: Vec<HostId> = self
 			.hosts
@@ -2643,18 +2784,30 @@ impl Session {
 	/// host's: its panes stay, marked, until a retry reattaches them.
 	fn lose_host(&mut self, host: HostId) {
 		tracing::info!(host, "daemon detached");
+		#[cfg(native)]
+		let restarting = host == LOCAL && self.restarting_daemon();
 		let Some(h) = self.host_mut(host) else {
 			return;
 		};
 		let local = host == LOCAL;
 		h.link.lose(!local);
+		#[cfg(native)]
+		if restarting {
+			h.link.state = hosts::HostState::Reconnecting { attempt: 1, error: String::new() };
+		}
 		// Asked again from the next daemon (perhaps another build).
 		h.prefs = None;
 		let name = h.name.clone();
 		let address = h.address().to_owned();
-		self.power_off |= local;
 		self.attached.presence.remove(&host);
 		if local {
+			#[cfg(native)]
+			if restarting {
+				self.drop_terminals(host, "Reconnecting…");
+				self.touch();
+				return;
+			}
+			self.power_off = true;
 			// A browser tab always attaches as the first window.
 			#[cfg(wasm)]
 			let redial = Some(Redial { rx: redial(self.wakes.wake.clone()) });
@@ -2786,7 +2939,7 @@ impl Session {
 				value_1 = stencil_i18n::Arg::display(&(AWAIT.as_secs())),
 			)),
 		}
-		self.start_waiting();
+		self.settle_daemon();
 		self.touch();
 		true
 	}

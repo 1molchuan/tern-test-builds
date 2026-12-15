@@ -246,7 +246,6 @@ fn launches_racing_the_daemons_start_open_windows_of_their_own() {
 
 /// The wait for a welcome the hand-over tests give a hello, briefer than
 /// [`HANDSHAKE`].
-#[cfg(unix)]
 const BRIEF_HANDSHAKE: Duration = Duration::from_millis(100);
 
 /// A window that `tern restart` relaunched says hello while the daemon
@@ -294,12 +293,13 @@ fn a_window_attaches_through_a_daemon_handing_itself_over() {
 /// becoming another build in place) is silent, not missing: the window
 /// waits for it instead of starting another or running its programs
 /// itself.
-#[cfg(unix)]
 #[test]
 fn a_hello_nobody_takes_is_silent() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let socket = super::super::private_socket(dir.path());
-	let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("listens");
+	let (_claim, _listener) = transport::bind(&socket)
+		.expect("listens")
+		.expect("private socket");
 	let error = Client::connect_window_within(&socket, "", Attach::Fresh, BRIEF_HANDSHAKE)
 		.map(drop)
 		.expect_err("nobody answers");

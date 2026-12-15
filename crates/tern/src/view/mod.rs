@@ -766,6 +766,10 @@ pub struct DaemonPrompts {
 	/// The outdated daemon was upgraded or its restart offered
 	/// ([`daemon::offer`]).
 	pub offered: bool,
+	/// Checking whether a restart would end a running program.
+	pub probe:   Option<daemon::Probe>,
+	/// Files requested at launch, before the saved tabs replace the fresh tab.
+	pub files:   Vec<file::Open>,
 	/// The card offering to restart a daemon whose code identity macOS
 	/// privacy holds against its programs ([`daemon::renew`]).
 	#[cfg(target_os = "macos")]

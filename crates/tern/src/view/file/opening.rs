@@ -81,6 +81,11 @@ pub(super) const fn how_name(how: Where) -> &'static str {
 /// when its host is not attached, or it is a directory, which the file
 /// tree shows instead).
 pub fn open(app: &mut Tern, open: Open) -> Option<u64> {
+	#[cfg(native)]
+	if open.file.host == crate::session::hosts::LOCAL && app.session.opening_daemon() {
+		app.daemon_ux.files.push(open);
+		return None;
+	}
 	open_with_policy(app, open, false)
 }
 

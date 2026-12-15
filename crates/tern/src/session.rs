@@ -351,12 +351,8 @@ pub struct LocalDaemon {
 	attempts:       hosts::Attempts,
 	/// Remote hosts to reconnect to once the wake exists (a relaunch).
 	restore:        Option<hosts::Restore>,
-	/// A daemon was started at boot; [`Session::set_wake`] connects to it.
-	starting:       bool,
-	/// This machine's daemon left the window's hello unanswered before the
-	/// window had its wake; [`Session::set_wake`] waits for it
-	/// ([`Session::wait_for_daemon`]).
-	silent:         bool,
+	/// Boot's handshake may finish before the first window has a wake.
+	starting:       Option<stencil_thread::Later>,
 	/// This machine's daemon is an older build the user has not yet chosen
 	/// to replace or keep ([`Session::replace_daemon`],
 	/// [`Session::keep_stale_daemon`]); this machine's panes wait for the
@@ -690,8 +686,7 @@ impl Session {
 				stopped: false,
 				attempts: hosts::Attempts::default(),
 				restore: None,
-				starting: false,
-				silent: false,
+				starting: None,
 				stale: None,
 				build: None,
 				version: 0,
@@ -900,9 +895,10 @@ impl Session {
 			self.repos.set_wake(self.wakes.wake.clone());
 		}
 		#[cfg(native)]
-		self.finish_attach();
-		#[cfg(native)]
 		{
+			if let Some(starting) = self.daemon.starting.take() {
+				starting.set(self.waker());
+			}
 			let git_wake = self.waker_for(Capability::Git);
 			self.git.start(git_wake.clone());
 			// Headless sessions ask GitHub nothing, so their output does not
@@ -923,15 +919,8 @@ impl Session {
 		}
 		self.wakes.ready = true;
 		#[cfg(native)]
-		if std::mem::take(&mut self.daemon.silent) {
-			self.wait_for_daemon();
-		}
-		#[cfg(native)]
-		if let Some(restore) = self.daemon.restore.take()
-			&& self.settings.reconnect_hosts
-		{
-			self.restore_hosts(restore);
-		}
+		self.settle_daemon();
+		#[cfg(wasm)]
 		self.start_waiting();
 	}
 
@@ -1508,7 +1497,7 @@ impl Session {
 		// Where this machine's panes run waits on the stale daemon's answer,
 		// on a deferred daemon and on a silent one.
 		#[cfg(native)]
-		if here && (self.daemon.holds_panes() || self.awaiting_daemon()) {
+		if here && (self.opening_daemon() || self.restarting_daemon()) {
 			return;
 		}
 		let daemon = self

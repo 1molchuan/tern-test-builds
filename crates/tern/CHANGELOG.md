@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - Slow startup no longer counts as a freeze before the first window is ready for input
 - Tern could crash while editing a canvas text as its pane redrew, such as when switching to the phone layout
 - Tern could freeze for seconds while agent chats updated, especially with several panes or remote hosts open
+- Tern could freeze while restarting its background session or reconnecting its windows after an update
 
 #### macOS
 

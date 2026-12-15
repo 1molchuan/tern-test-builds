@@ -14,7 +14,7 @@
 //! starts new panes with its own build's code: its shell integration, its
 //! `TERM_PROGRAM_VERSION`. [`offer`] has a packaged window upgrade it as
 //! soon as it attaches when nothing is lost by it
-//! ([`Session::daemon_restart_keeps_programs`]: from protocol 13 on Unix the
+//! ([`Session::restart_probe`]: from protocol 13 on Unix the
 //! daemon becomes this build in place, and from protocol 67 on macOS it
 //! hands everything to a new daemon process of this build; either way every
 //! program keeps running), the way an update finishes. Otherwise an older
@@ -23,7 +23,7 @@
 //! Tern spawned itself, which Tern's launch agent replaces (else the app
 //! stays "Running in Background" in the Dock after it quits): a Tern that
 //! Restart to Update started restarts it all the same when no program would
-//! end ([`Session::daemon_restart_loses_nothing`]), else a dialog asks at
+//! end, else a dialog asks at
 //! every launch until it is restarted (a development build offers it once
 //! per window in a toast instead). The
 //! palette's Restart session daemon (listed whenever the daemon can become
@@ -55,8 +55,7 @@
 //! [`Session::replace_daemon`]: crate::session::Session::replace_daemon
 //! [`Session::keep_stale_daemon`]: crate::session::Session::keep_stale_daemon
 //! [`Session::daemon_outdated`]: crate::session::Session::daemon_outdated
-//! [`Session::daemon_restart_keeps_programs`]: crate::session::Session::daemon_restart_keeps_programs
-//! [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
+//! [`Session::restart_probe`]: crate::session::Session::restart_probe
 //! [`Session::restart_daemon`]: crate::session::Session::restart_daemon
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,6 +75,17 @@ use crate::daemon::client::Programs;
 /// [`Session::stale_daemon`](crate::session::Session::stale_daemon) names;
 /// after Restart to Update, replaces it at once.
 pub fn ask(app: &mut Tern) {
+	if app.session.local_settled() {
+		for open in std::mem::take(&mut app.daemon_ux.files) {
+			super::file::open(app, open);
+		}
+	}
+	if let Some(why) = app.session.take_kept()
+		&& restartable(app)
+	{
+		ask_ending(app, Some(&why));
+	}
+	poll_probe(app);
 	if app.daemon_ux.asking {
 		return;
 	}
@@ -141,7 +151,7 @@ pub fn restartable(app: &Tern) -> bool {
 	if super::update::behind(app) {
 		return false;
 	}
-	app.session.daemon_restartable()
+	app.daemon_ux.probe.is_none() && app.session.daemon_restartable()
 }
 
 /// The process asked [`offer`]'s question already: its windows ask once per
@@ -220,25 +230,119 @@ fn untold(keeps_programs: bool, loses_nothing: impl FnOnce() -> bool) -> Option<
 /// this build; Later leaves the palette's Restart session daemon. A
 /// development build's windows offer [`restart`] in a toast instead.
 pub fn offer(app: &mut Tern) {
+	// A temporary disconnect must not re-arm an automatic upgrade that
+	// failed and left the old daemon running.
+	if app.session.restarting_daemon() || app.daemon_ux.probe.is_some() {
+		return;
+	}
 	let outdated = outdated(app);
 	if std::mem::replace(&mut app.daemon_ux.offered, outdated) || !outdated {
 		return;
 	}
-	let keeps_programs = app.session.daemon_restart_keeps_programs();
 	#[cfg(hosts)]
 	let restarted = crate::update::restarted();
 	#[cfg(not(hosts))]
 	let restarted = false;
-	let session = &app.session;
-	let packaged = crate::commit().is_some();
-	match upgrade(packaged, keeps_programs, restarted, || session.daemon_restart_loses_nothing()) {
-		Upgrade::Now(programs) => {
-			tracing::info!(?programs, restarted, "restarting the outdated session daemon");
-			restart_with(app, programs);
+	probe(app, Intent::Upgrade { restarted });
+}
+
+/// The question to answer after inspecting the running daemon.
+#[derive(Clone, Copy)]
+enum Intent {
+	Upgrade {
+		restarted: bool,
+	},
+	Restart,
+	#[cfg(target_os = "macos")]
+	Renew,
+}
+
+/// A question about one connection only: never apply permission to stop
+/// programs to a different daemon than the one the worker inspected.
+pub struct Probe {
+	incarnation: u64,
+	intent:      Intent,
+	rx:          flume::Receiver<(bool, bool)>,
+}
+
+fn probe(app: &mut Tern, intent: Intent) {
+	if !restartable(app) {
+		return;
+	}
+	let Some(local) = app.session.host(crate::session::hosts::LOCAL) else {
+		return;
+	};
+	let incarnation = local.link.incarnation;
+	let inspect = app.session.restart_probe();
+	let wake = app.session.waker();
+	let (tx, rx) = flume::bounded(1);
+	let (idle, end) = match intent {
+		Intent::Upgrade { restarted } => (restarted && crate::commit().is_some(), false),
+		Intent::Restart => (true, false),
+		#[cfg(target_os = "macos")]
+		Intent::Renew => (true, true),
+	};
+	let idle = idle && !super::windows::restoring(app);
+	let started = stencil_thread::Builder::new("tern-daemon-probe", stencil_thread::Qos::User)
+		.spawn(move || {
+			if tx.send(inspect(idle, end)).is_ok() {
+				wake.wake();
+			}
+		});
+	match started {
+		Ok(_) => app.daemon_ux.probe = Some(Probe { incarnation, intent, rx }),
+		Err(error) => {
+			tracing::warn!(%error, "cannot inspect the session daemon");
+			// Unknown means ask, never an unattended stop.
+			decide(app, intent, false, false);
 		},
-		Upgrade::Ask if !ASKED.swap(true, Ordering::Relaxed) => ask_restart(app, keeps_programs),
-		Upgrade::Ask => {},
-		Upgrade::Offer => offer_restart(app, keeps_programs),
+	}
+}
+
+fn poll_probe(app: &mut Tern) {
+	let Some(probe) = &app.daemon_ux.probe else {
+		return;
+	};
+	let same = app
+		.session
+		.host(crate::session::hosts::LOCAL)
+		.is_some_and(|local| local.link.incarnation == probe.incarnation);
+	if !same {
+		app.daemon_ux.probe = None;
+		offer(app);
+		return;
+	}
+	let Ok((keeps, idle)) = probe.rx.try_recv() else {
+		return;
+	};
+	let intent = probe.intent;
+	app.daemon_ux.probe = None;
+	if restartable(app) {
+		decide(app, intent, keeps, idle);
+	}
+}
+
+fn decide(app: &mut Tern, intent: Intent, keeps: bool, idle: bool) {
+	match intent {
+		Intent::Upgrade { restarted } => {
+			match upgrade(crate::commit().is_some(), keeps, restarted, || idle) {
+				Upgrade::Now(programs) => {
+					tracing::info!(?programs, restarted, "restarting the outdated session daemon");
+					restart_with(app, programs);
+				},
+				Upgrade::Ask if !ASKED.swap(true, Ordering::Relaxed) => ask_restart(app, keeps),
+				Upgrade::Ask => {},
+				Upgrade::Offer => offer_restart(app, keeps),
+			}
+		},
+		Intent::Restart => match untold(keeps, || idle) {
+			Some(programs) => restart_with(app, programs),
+			None => ask_ending(app, None),
+		},
+		#[cfg(target_os = "macos")]
+		Intent::Renew if idle => renew_now(app),
+		#[cfg(target_os = "macos")]
+		Intent::Renew => ask_renew(app),
 	}
 }
 
@@ -347,12 +451,7 @@ pub fn refuse_window(app: &mut Tern) {
 /// toasts: in place keeping them, else ending them only when that loses
 /// nothing ([`untold`]), else asking first ([`ask_ending`]).
 pub fn restart(app: &mut Tern) {
-	let keeps_programs = app.session.daemon_restart_keeps_programs();
-	let session = &app.session;
-	match untold(keeps_programs, || session.daemon_restart_loses_nothing()) {
-		Some(programs) => restart_with(app, programs),
-		None => ask_ending(app, None),
-	}
+	probe(app, Intent::Restart);
 }
 
 /// Restarts the daemon as this build's, doing to its programs only what
@@ -360,10 +459,10 @@ pub fn restart(app: &mut Tern) {
 /// not become this build in place, offers the restart that ends them
 /// ([`ask_ending`]).
 fn restart_with(app: &mut Tern, programs: Programs) {
-	if let Some(why) = app.session.restart_daemon(programs) {
-		ask_ending(app, Some(&why));
+	if restartable(app) {
+		app.session.restart_daemon(programs);
+		app.render();
 	}
-	app.render();
 }
 
 /// The card offering to restart a daemon whose code identity macOS privacy
@@ -450,20 +549,17 @@ fn later(app: &mut Tern) {
 }
 
 /// The card's Restart: stops the daemon and starts this build's
-/// ([`renew_now`]), its programs ending, asking first unless nothing would
-/// be lost ([`Session::daemon_restart_loses_nothing`], which asks the
-/// daemon).
-///
-/// [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
+/// ([`renew_now`]), asking first unless nothing would be lost.
 #[cfg(target_os = "macos")]
 fn renew_daemon(app: &mut Tern) {
 	if app.daemon_ux.renew.asking {
 		return;
 	}
-	if app.session.daemon_restart_loses_nothing() {
-		renew_now(app);
-		return;
-	}
+	probe(app, Intent::Renew);
+}
+
+#[cfg(target_os = "macos")]
+fn ask_renew(app: &mut Tern) {
 	const ENDS: &str = "Programs are running in it, in this window or others. Restarting it ends \
 	                    them: omp sessions resume, agents and editors start again, other panes \
 	                    come back as shells with their scrollback.";
@@ -494,8 +590,7 @@ fn renew_daemon(app: &mut Tern) {
 #[cfg(target_os = "macos")]
 fn renew_now(app: &mut Tern) {
 	tracing::info!("restarting the session daemon under this build's code identity");
-	app.session.restart_daemon(Programs::End);
-	app.render();
+	restart_with(app, Programs::End);
 }
 
 #[cfg(test)]

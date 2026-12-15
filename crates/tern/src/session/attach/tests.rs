@@ -1052,6 +1052,145 @@ fn a_window_closed_while_its_daemon_is_redialled_is_closed_there() {
 	assert!(attached(other.conn_id()), "the other window stays");
 }
 
+/// A launch may get its answer before the first frame. Its programs must
+/// not start locally, and the saved sibling windows must still reopen.
+#[test]
+#[cfg(native)]
+fn a_restart_launch_delivers_its_welcome_after_the_first_frame() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut previous = attached(dir.path());
+	let first = previous.focus_id().expect("pane to restore");
+	previous.publish();
+	previous
+		.host(LOCAL)
+		.and_then(|h| h.link.client())
+		.expect("attached")
+		.inspect()
+		.expect("the first window's layout has arrived");
+	let socket = crate::daemon::private_socket(dir.path());
+	let mut s = Session::new(previous.settings.clone(), dir.path().to_owned(), true);
+	s.restore_windows(vec![String::from("2"), String::from("3")]);
+	let key = s.window_key().to_owned();
+	let attach = s.boot_attach();
+	let later = s.daemon.starting.get_or_insert_default().clone();
+	let (done, ready) = flume::bounded(1);
+	let launch = Wake::Later(later);
+	let early = Wake::new(move || {
+		launch.wake();
+		let _ = done.try_send(());
+	});
+	s.attached.connecting = Some(
+		Dial::start(early, move || {
+			let (client, welcome) = Client::connect_window(&socket, &key, attach)?;
+			Ok((client, welcome, ()))
+		})
+		.expect("start the launch worker"),
+	);
+	ready
+		.recv_timeout(Duration::from_secs(5))
+		.expect("welcome before first frame");
+	let (tx, rx) = flume::bounded(1);
+	s.set_wake(Wake::Channel(tx));
+	rx.recv_timeout(Duration::from_secs(5))
+		.expect("early wake delivered");
+	assert!(!s.local_settled());
+	assert!(s.panes.iter().all(|p| p.term.is_none()), "no local shell");
+	assert!(s.poll_attach());
+	assert!(s.local_settled() && s.attached());
+	assert_eq!(s.focus_id(), Some(first));
+	assert_eq!(s.take_reopen(), ["3"]);
+	previous.leave_daemon();
+	s.close_window();
+}
+
+/// Hold the hello until after Lost. The old window must still be able to
+/// poll, and no competing redial or second restart may take its key.
+#[test]
+#[cfg(native)]
+fn a_restart_owns_the_reconnect_until_the_window_wakes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	let socket = crate::daemon::private_socket(dir.path());
+	let old = s
+		.host(LOCAL)
+		.and_then(|h| h.link.client().cloned())
+		.expect("attached");
+	let pane = s.focus_id().expect("the original pane");
+	s.set_wake(Wake::Noop);
+	s.publish();
+	old.inspect().expect("published before the window leaves");
+	let (release, gate) = flume::bounded(1);
+	let (woke, wake) = flume::bounded(1);
+	s.wakes.wake = Wake::Channel(woke);
+	s.restart_with(move || {
+		gate.recv_timeout(Duration::from_secs(5)).expect("released");
+		let (client, welcome) = Client::connect_window(&socket, "2", Attach::Restore)
+			.expect("a new connection for the same window");
+		Ok((client, welcome, Restart::HandedOver))
+	});
+	assert!(s.restarting_daemon());
+	assert!(!s.daemon_restartable());
+	assert!(!s.poll_restart(), "poll must not wait on a pending hello");
+	let (duplicate, attempted) = flume::bounded(1);
+	s.restart_with(move || {
+		duplicate.send(()).expect("receiver");
+		Err(RestartError::Failed(String::from("second restart")))
+	});
+	assert!(attempted.is_disconnected(), "second request discarded without starting");
+	old.detach();
+	s.lose_host(LOCAL);
+	assert!(!s.attached());
+	assert!(s.attached.redial.is_none(), "one worker owns the key");
+	assert!(matches!(s.host(LOCAL).expect("local host").link.state, HostState::Reconnecting { .. }));
+	assert!(!s.files_in_process());
+	release.send(()).expect("worker still waiting");
+	wake
+		.recv_timeout(Duration::from_secs(5))
+		.expect("new welcome wakes the window");
+	assert!(s.poll_restart());
+	assert!(!s.restarting_daemon());
+	assert!(s.daemon_restartable());
+	assert_eq!(s.window_key(), "2");
+	assert_eq!(s.focus_id(), Some(pane), "the same pane is restored");
+	s.close_window();
+}
+
+/// A refusal must keep the original link and deliver the explanation
+/// exactly once. A failed retry must not leave the window stuck pending.
+#[test]
+#[cfg(native)]
+fn an_unsuccessful_restart_leaves_the_running_daemon_usable() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	let original = s.host(LOCAL).expect("local host").link.incarnation;
+	let (woke, wake) = flume::bounded(1);
+	s.wakes.wake = Wake::Channel(woke);
+	s.restart_with(|| Err(RestartError::Kept(String::from("handover declined"))));
+	wake
+		.recv_timeout(Duration::from_secs(5))
+		.expect("refusal wakes the window");
+	assert!(s.poll_restart());
+	assert_eq!(s.take_kept().as_deref(), Some("handover declined"));
+	assert!(s.take_kept().is_none());
+	assert!(s.daemon_restartable());
+	s.restart_with(|| Err(RestartError::Failed(String::from("cannot start"))));
+	wake
+		.recv_timeout(Duration::from_secs(5))
+		.expect("failure wakes the window");
+	assert!(s.poll_restart());
+	assert!(s.take_kept().is_none(), "no offer to end programs on failure");
+	assert!(s.daemon_restartable());
+	assert!(s.attached.redial.is_none());
+	let link = &s.host(LOCAL).expect("local host").link;
+	assert_eq!(link.incarnation, original);
+	link
+		.client()
+		.expect("attached")
+		.inspect()
+		.expect("the same daemon still answers");
+	s.leave_daemon();
+}
+
 /// A window waiting for a silent daemon runs nothing of its own
 /// meanwhile and opens the daemon's sessions once it answers; a wait
 /// that runs out runs the window's programs here.
