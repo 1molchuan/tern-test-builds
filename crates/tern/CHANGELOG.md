@@ -88,7 +88,7 @@ versions (`src/changelog.rs`).
 - Scripts without an extension are highlighted and get a language server from their `#!` line
 - File editors use language servers Zed downloaded when the host's PATH has none
 - On laptops with two graphics chips (Windows and Linux), the Automatic renderer draws with the integrated GPU so the discrete one can sleep; Settings › Advanced › Rendering › Renderer › GPU still picks it
-- Under the pointer, the scrollbar of terminals and agent chats is a rounded track floating clear of the pane's edges and following its rounded corners, its thumb sitting evenly inside, instead of a boxed column with edge lines
+- Under the pointer, the scrollbar of terminals and agent chats is a rounded track floating clear of the pane's edges and following the rounded corners of the pane and the window in every layout, its thumb sitting evenly inside, instead of a boxed column with edge lines
 
 #### omp & agent chats
 

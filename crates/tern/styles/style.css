@@ -97,6 +97,19 @@
 	}
 }
 
+/* ---------- flush panes in the window's corners: where the stage's corner is the window's (.win-tr, .win-br:
+   stage.rs window_corners), the pane there keeps its scrollbar's ends clear of the window's rounded corner as a
+   card keeps them clear of its own (--tv-corner-tr/-br, termview.css); a card's body sets its own corners over
+   these. Not under a pane header, nor on a phone, whose screen corners and home indicator are its own */
+	:scope:not(.tn-phone) {
+	.tn-stage.win-tr > .tn-pane.edge-t.edge-r:not(.headed) {
+		--tv-corner-tr: var(--win-r, 16px);
+	}
+	.tn-stage.win-br > .tn-pane.foot.edge-r {
+		--tv-corner-br: var(--win-r, 16px);
+	}
+	}
+
 /* ---------- cards (tiles, islands): the gap between two is their divider.
    No line at rest; the accent's along the cards' edges with the pointer or
    the drag (stage.css times it) */
