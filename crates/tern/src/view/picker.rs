@@ -814,7 +814,7 @@ fn show_host_windows(app: &mut Tern, host: HostId, windows: HostWindows, offered
 		)
 	} else {
 		(
-			tr!("stage.picker.show_the_host_s_window"),
+			tr!("stage.picker.show_the_host_s_window").into_owned(),
 			Cow::Borrowed("show"),
 			tr!("stage.picker.hint_cancel"),
 		)

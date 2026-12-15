@@ -2110,7 +2110,6 @@ impl Session {
 		}
 		let saved = remote::hosts().into_iter().find(|h| h.spec == spec).ok_or_else(|| {
 			stencil_i18n::tr!("cli.session_hosts.not_a_saved_host", address = address.as_str())
-				.into_owned()
 		})?;
 		// Until this machine's daemon took the window (a launch the link
 		// started), its own key may still change: the pick stays explicit

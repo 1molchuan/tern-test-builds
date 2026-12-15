@@ -964,10 +964,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 				.zip(shapes.iter())
 				.find(|((run, _), _)| run.col <= col && col < run.col + run.cols);
 			// Reverse video takes the cell's own colors.
-			let (cell_fg, cell_bg) = under_cursor.map_or(
-				(inks.tone(Tone::Fg), inks.tone(Tone::Bg)),
+			let (cell_fg, cell_bg) = under_cursor.map_or_else(
+				|| (inks.tone(Tone::Fg), inks.tone(Tone::Bg)),
 				|((_, look), _)| {
-					(inks.tone(look.fg), look.back.map_or(inks.tone(Tone::Bg), |b| inks.back(b)))
+					(inks.tone(look.fg), look.back.map_or_else(|| inks.tone(Tone::Bg), |b| inks.back(b)))
 				},
 			);
 			let resolve = |color: ExtraCursorColor, own: Rgba, special: Rgba| match color {

@@ -528,7 +528,7 @@ fn describe(id: String, phase: &Phase, has_action: bool, active: Option<&ExtTab>
 		},
 		Phase::Ready(context) => context,
 	};
-	let text = |s: Option<Retained<NSString>>| s.map(|s| s.to_string()).unwrap_or_default();
+	let text = |s: Option<Retained<NSString>>| s.map_or_default(|s| s.to_string());
 	// SAFETY: plain reads of a loaded context and its extension, on the main
 	// thread.
 	unsafe {

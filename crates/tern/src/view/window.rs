@@ -73,7 +73,7 @@ const CARLY_ITEM: &str = "view.carly";
 /// The Help menu's Tern Help item (the documentation site).
 const HELP_ITEM: &str = "help.docs";
 /// The Help menu's Open Tern manual item (the book built in).
-const MANUAL_ITEM: &str = "help.manual";
+const MANUAL_ITEM: &str = "open_manual";
 
 /// The window's wake, held until the first frame is up.
 pub struct Launch {

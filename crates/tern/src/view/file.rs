@@ -1018,6 +1018,11 @@ impl From<Option<u64>> for Opened {
 }
 
 impl Files {
+	/// Whether the file service has a live link to `host`'s hub, so a read there can succeed.
+	pub(crate) fn reaches(&self, host: HostId) -> bool {
+		self.client.reaches(host)
+	}
+
 	/// Whether host `host`'s hub is linked ([`link_hosts`](bind::link_hosts)):
 	/// its blocks open their files.
 	fn is_linked(&self, host: HostId) -> bool {

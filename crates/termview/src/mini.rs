@@ -524,7 +524,7 @@ impl PaintedText for Cells {
 		let Some(m) = inner.metrics().filter(|m| m.w > 0.0 && m.h > 0.0) else {
 			return 0;
 		};
-		let (origin, zoom) = (doc.rect(self.root).raw(), shown_scale(doc, self.root));
+		let (origin, zoom) = (doc.rect_now(self.root).raw(), shown_scale(doc, self.root));
 		let (x, y) = ((pos.x - origin.x) / zoom, (pos.y - origin.y) / zoom);
 		if y < 0.0 {
 			return 0;

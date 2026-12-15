@@ -459,7 +459,7 @@ fn flash(ui: &mut Document, s: &mut Scroll) {
 
 /// Sends `scroll` for node `id`: where its view rests, its size and its
 /// content's, in CSS px.
-fn report(st: &mut State, ui: &mut Document, id: &str) {
+fn report(st: &mut State, ui: &Document, id: &str) {
 	let z = st.zoom.max(0.01);
 	let Some(s) = st.nodes.get_mut(id).and_then(scroll_of) else {
 		return;

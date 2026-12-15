@@ -983,7 +983,7 @@ return {
 		a.set_service_sink(Rc::new(move |ev: &crate::replica::UiEvent| {
 			sink
 				.borrow_mut()
-				.push((ev.key.to_string(), ev.name.to_string(), ev.value.to_string()));
+				.push((ev.key.clone(), ev.name.clone(), ev.value.clone()));
 		}));
 		let list = node(&a, "list");
 		doc.set_scroll(list, 0.0, 70_000.0 * 20.0);
@@ -1046,7 +1046,7 @@ return {
 		a.set_service_sink(Rc::new(move |ev: &crate::replica::UiEvent| {
 			sink
 				.borrow_mut()
-				.push((ev.key.to_string(), ev.name.to_string(), ev.value.to_string()));
+				.push((ev.key.clone(), ev.name.clone(), ev.value.clone()));
 		}));
 		let first = doc.rect(node(&a, "L1")).raw();
 		let last = doc.rect(node(&a, "L3")).raw();

@@ -185,9 +185,9 @@ fn look(spec: &HostSpec) -> Result<Vec<Window>, String> {
 	let name = spec.to_string();
 	let summary = match client.attend() {
 		Some(feed) => feed.recv_timeout(ANSWER).ok_or_else(|| {
-			tr!("daemon.remote_attach.no_answer", host = name.as_str()).into_owned()
+			tr!("daemon.remote_attach.no_answer", host = name.as_str())
 		}),
-		None => Err(tr!("daemon.remote_attach.too_old", host = name.as_str()).into_owned()),
+		None => Err(tr!("daemon.remote_attach.too_old", host = name.as_str())),
 	};
 	client.detach();
 	summary.map(|summary| windows_of(&summary))
@@ -253,7 +253,7 @@ fn attach(host: &str, asked: Option<String>) -> Result<(), String> {
 	add_host(&spec).map_err(|error| error.to_string())?;
 	let link = Link { host: spec.to_string(), window: window.key.clone() };
 	launch(&link.to_url()).map_err(|error| {
-		tr!("daemon.remote_attach.cannot_start_tern", error = Arg::display(&error)).into_owned()
+		tr!("daemon.remote_attach.cannot_start_tern", error = Arg::display(&error))
 	})?;
 	stencil_trace::outln!(
 		"{}",
@@ -271,7 +271,7 @@ fn no_such_window(host: &str, window: &str, windows: &[Window]) -> String {
 		window = if window.is_empty() { "1" } else { window },
 		windows = named.join(", ").as_str(),
 	)
-	.into_owned()
+	
 }
 
 /// The window to attach to when none was named: the only one running
@@ -280,14 +280,14 @@ fn no_such_window(host: &str, window: &str, windows: &[Window]) -> String {
 fn pick<'a>(host: &str, windows: &'a [Window]) -> Result<&'a Window, String> {
 	let running: Vec<&Window> = windows.iter().filter(|w| !w.panes.is_empty()).collect();
 	match running.as_slice() {
-		[] => Err(tr!("daemon.remote_attach.nothing_running", host = host).into_owned()),
+		[] => Err(tr!("daemon.remote_attach.nothing_running", host = host)),
 		[only] => Ok(only),
 		several => {
 			for window in several {
 				stencil_trace::errln!("{}", window.line());
 			}
 			if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
-				return Err(tr!("daemon.remote_attach.name_one", host = host).into_owned());
+				return Err(tr!("daemon.remote_attach.name_one", host = host));
 			}
 			let numbers: Vec<&str> = several.iter().map(|w| w.number()).collect();
 			let question =
@@ -297,7 +297,7 @@ fn pick<'a>(host: &str, windows: &'a [Window]) -> Result<&'a Window, String> {
 			if write!(io::stderr().lock(), "{question} ").is_err()
 				|| io::stdin().read_line(&mut answer).is_err()
 			{
-				return Err(tr!("daemon.remote_attach.name_one", host = host).into_owned());
+				return Err(tr!("daemon.remote_attach.name_one", host = host));
 			}
 			let key = window_key(&answer);
 			several

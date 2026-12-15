@@ -12,7 +12,8 @@
 //! and a base32 form counts only when it decodes to 32 or 33 bytes.
 
 use std::{
-	fmt, io,
+	fmt::{self, Write as _},
+	io,
 	path::{Path, PathBuf},
 	str::FromStr,
 };
@@ -255,7 +256,7 @@ pub fn escape_user(user: &str) -> std::borrow::Cow<'_, str> {
 		if c == '%' || c.is_whitespace() {
 			let mut buf = [0; 4];
 			for b in c.encode_utf8(&mut buf).bytes() {
-				out.push_str(&format!("%{b:02X}"));
+				let _ = write!(out, "%{b:02X}");
 			}
 		} else {
 			out.push(c);

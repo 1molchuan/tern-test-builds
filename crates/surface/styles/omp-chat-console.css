@@ -4164,7 +4164,7 @@
 			}
 		}
 		.sf-text[data-role='omp.jobs.group'] {
-			padding-left: calc(3 * var(--sf-cw) - 6px);
+			padding-left: max(0px, calc(3 * var(--sf-cw) - 6px));
 		}
 	}
 	/* pause: no tile, the glyph bare in the attention ink; the clock a bold line */

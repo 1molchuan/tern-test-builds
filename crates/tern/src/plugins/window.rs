@@ -54,7 +54,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 22] = [
+const EVENTS: [&str; 23] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -1941,6 +1941,8 @@ pub fn notification_action(app: &mut Tern, plugin: &str, id: &str, pane: Option<
 			);
 		}
 	});
+}
+
 /// Hands `hover`, the word a file editor's pointer rests on, to every
 /// plugin's `editor_hover` handlers, in plugin then registration order.
 /// The first `ev:reply` answers it; the editor shows it once the call

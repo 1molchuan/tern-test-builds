@@ -900,7 +900,7 @@ pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
 	};
 	let h = &mut app.surface_media.hosted[at];
 	if let Some(file) = &h.file
-		&& !app.files.client.reaches(file.host)
+		&& !app.files.reaches(file.host)
 	{
 		h.load = Load::Down;
 	}
@@ -1143,7 +1143,7 @@ pub fn poll(app: &mut Tern) {
 					&& app.surface_media.hosted[at]
 						.file
 						.as_ref()
-						.is_some_and(|f| app.files.client.reaches(f.host))
+						.is_some_and(|f| app.files.reaches(f.host))
 				{
 					load(app, at);
 				}

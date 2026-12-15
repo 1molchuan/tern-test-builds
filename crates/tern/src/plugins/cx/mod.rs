@@ -357,11 +357,11 @@ impl UserData for Cx<'_> {
 				silent: opts.get::<Option<bool>>("sound")? == Some(false),
 				pane: opts.get::<Option<i64>>("pane")?.map(app_id),
 			};
-			Ok(notices::post_for_plugin(&mut borrow(&cx.app)?, plugin, notice))
+			Ok(notices::post_for_plugin(&mut **borrow(&cx.app)?, plugin, notice))
 		});
 		methods.add_method("remove_notification", |_, cx, id: Option<String>| {
 			let plugin = notifier(&cx.caller)?;
-			notices::remove_for_plugin(&mut borrow(&cx.app)?, plugin, id.as_deref().unwrap_or_default());
+			notices::remove_for_plugin(&mut **borrow(&cx.app)?, plugin, id.as_deref().unwrap_or_default());
 			Ok(())
 		});
 		methods.add_method("copy", |_, cx, text: String| {

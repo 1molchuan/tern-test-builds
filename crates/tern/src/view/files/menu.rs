@@ -505,7 +505,7 @@ fn general(app: &Tern) -> Vec<MenuItem> {
 /// Sort By: the keys, then the direction (none for a manual order). Picking
 /// a date shows the newest first, a name A first.
 fn sort_rows(s: &FileTreeSettings) -> Vec<MenuItem> {
-	let key = |label: String, icon: Icon, sort: FilesSort| {
+	let key = |label: std::borrow::Cow<'static, str>, icon: Icon, sort: FilesSort| {
 		row(&label, icon, "", move |app| {
 			toggle(app, |s| {
 				if s.sort != sort {
@@ -517,7 +517,7 @@ fn sort_rows(s: &FileTreeSettings) -> Vec<MenuItem> {
 		.checked(s.sort == sort)
 	};
 	let manual = s.sort == FilesSort::Manual;
-	let direction = |label: String, icon: Icon, descending: bool| {
+	let direction = |label: std::borrow::Cow<'static, str>, icon: Icon, descending: bool| {
 		row(&label, icon, "", move |app| toggle(app, |s| s.descending = descending))
 			.checked(!manual && s.descending == descending)
 			.disabled(manual)

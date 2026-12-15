@@ -223,11 +223,8 @@ pub(in crate::view) fn section(doc: &mut Document, prefs: kit::Prefs) {
 			Some(WebExtensionPhase::Failed(why)) => (why.clone(), true),
 			Some(WebExtensionPhase::Ready(_)) => {
 				let may = live.map_or_else(String::new, |r| r.permissions.join(", "));
-				if may.is_empty() {
-					tr!("prefs.webext.asks_for_nothing").into_owned()
-				} else {
-					may
-				}
+				let may = if may.is_empty() { tr!("prefs.webext.asks_for_nothing").into_owned() } else { may };
+				(may, false)
 			},
 		};
 		let row = list.row(doc, "tn-webext-row");
@@ -295,7 +292,7 @@ fn report(app: &mut Tern, added: io::Result<Installed>) {
 	match added {
 		Ok(added) => {
 			let what = if added.version.is_empty() {
-				added.name.clone()
+				added.name
 			} else {
 				format!("{} {}", added.name, added.version)
 			};

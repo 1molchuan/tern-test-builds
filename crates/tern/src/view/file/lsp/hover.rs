@@ -177,8 +177,7 @@ fn ask_plugins(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::R
 	let host = app
 		.session
 		.host(d.file.host)
-		.map(|h| h.name.clone())
-		.unwrap_or_default();
+		.map_or_default(|h| h.name.clone());
 	let path = &d.file.path;
 	let (uri, language) = (
 		stencil_lsp::uri::path_to_uri(path),

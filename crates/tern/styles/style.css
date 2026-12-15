@@ -176,7 +176,7 @@
 			background: transparent;
 		}
 		.tn-stage .tn-pane:not(.pip, .glimpse) {
-			--panel: rgb(from var(--tv-bg) r g b/var(--tn-pane-a));
+			--panel: rgb(from var(--tv-bg) r g b/var(--tn-pane-a, 1));
 			.tn-body {
 				background: var(--panel);
 			}

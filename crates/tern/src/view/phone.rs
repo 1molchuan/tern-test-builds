@@ -190,6 +190,7 @@ const COMPACT: f32 = 600.0;
 /// least 600 dp across ([`unfolded`]): a foldable phone opened up (the Galaxy
 /// Z Fold's and Pixel Fold's inner screens, about 750 × 830, either way up),
 /// short of the smallest tablets' long side.
+#[cfg(target_os = "android")]
 const UNFOLDED: i32 = 960;
 /// How far behind its place the drawer waits under the window, as a
 /// fraction of its width (the `-0.3` in `phone.css`): it follows the window

@@ -745,7 +745,7 @@ fn uncookied(head: &[u8], cookie: &str) -> Vec<u8> {
 					.split(';')
 					.map(str::trim)
 					.filter(|pair| !pair.is_empty())
-					.filter(|pair| pair.split_once('=').map_or(true, |(n, _)| n != cookie))
+					.filter(|pair| pair.split_once('=').is_none_or(|(n, _)| n != cookie))
 					.collect();
 				if !kept.is_empty() {
 					out.push_str(name);

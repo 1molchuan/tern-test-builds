@@ -77,11 +77,21 @@ pub struct Imported {
 pub enum Error {
 	/// `url` could not be fetched (`why`: the transport's error or the
 	/// HTTP status).
-	Fetch { url: String, why: String },
+	Fetch {
+		/// The address asked for.
+		url: String,
+		/// The transport's error or the HTTP status.
+		why: String,
+	},
 	/// A terminalcolors.com page that links no Ghostty download.
 	NoDownload(String),
 	/// The file `path` could not be read.
-	Read { path: String, why: String },
+	Read {
+		/// The file asked for.
+		path: String,
+		/// The read error.
+		why: String,
+	},
 	/// Neither a Ghostty nor an Alacritty color scheme.
 	Format,
 	/// The scheme leaves these colors out (`background`, `palette 3`, …).
@@ -93,7 +103,12 @@ pub enum Error {
 	/// Tern has no theme folder (no config directory).
 	NoFolder,
 	/// The theme file `path` could not be written.
-	Write { path: String, why: String },
+	Write {
+		/// The theme file.
+		path: String,
+		/// The write error.
+		why: String,
+	},
 }
 
 impl std::fmt::Display for Error {
@@ -102,11 +117,11 @@ impl std::fmt::Display for Error {
 			Self::Fetch { url, why } => tr!("cli.themes_import.fetch", url = url, why = why),
 			Self::NoDownload(url) => tr!("cli.themes_import.no_download", url = url),
 			Self::Read { path, why } => tr!("cli.themes_import.read", path = path, why = why),
-			Self::Format => tr!("cli.themes_import.format"),
+			Self::Format => tr!("cli.themes_import.format").into_owned(),
 			Self::Missing(colors) => tr!("cli.themes_import.missing", colors = colors),
-			Self::Name => tr!("cli.themes_import.name"),
+			Self::Name => tr!("cli.themes_import.name").into_owned(),
 			Self::Taken(name) => tr!("cli.themes_import.taken", name = name),
-			Self::NoFolder => tr!("cli.themes_import.no_folder"),
+			Self::NoFolder => tr!("cli.themes_import.no_folder").into_owned(),
 			Self::Write { path, why } => tr!("cli.themes_import.write", path = path, why = why),
 		};
 		f.write_str(&text)

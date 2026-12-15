@@ -1177,7 +1177,9 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 				});
 			}),
 		row(Command::CloseSession).on_click(move |doc: &mut Document| {
-			super::defer(doc, move |app| guard::close(app, guard::Target::Space(space)));
+			super::defer(doc, move |app| {
+				guard::close(app, guard::Target::Space(space));
+			});
 		}),
 	];
 	open_at(app, x, y, items);

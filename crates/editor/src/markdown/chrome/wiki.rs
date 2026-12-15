@@ -170,7 +170,7 @@ pub(super) fn key(ed: &mut MarkdownEditor, ui: &mut Document, press: &KeyPress) 
 
 /// How many rows `PageUp` and `PageDown` move: the rows that fit in the list
 /// less one (at least one).
-fn page(ui: &mut Document, open: &Open) -> usize {
+fn page(ui: &Document, open: &Open) -> usize {
 	let Some(&row) = open.rows.first() else {
 		return 1;
 	};

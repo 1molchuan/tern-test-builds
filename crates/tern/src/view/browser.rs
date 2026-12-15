@@ -1334,7 +1334,7 @@ mod tests {
 		app.render();
 		let focused = |app: &mut Tern| {
 			sync(app);
-			let page = web(&app, id)
+			let page = web(app, id)
 				.and_then(|web| web.page(&app.ui))
 				.expect("the block's view");
 			app.ui.web_slot(page).expect("its web view").focused

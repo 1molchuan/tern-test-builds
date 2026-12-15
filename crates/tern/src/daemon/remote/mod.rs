@@ -525,7 +525,6 @@ fn usage() -> String {
 				"[--start]"
 			},
 		)
-		.into_owned()
 	}
 }
 

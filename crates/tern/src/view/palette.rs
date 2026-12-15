@@ -334,6 +334,7 @@ enum Action {
 	WorkspaceSym(usize),
 	/// Open page `n` of Tern's manual (`stencil_docs::pages`) at a line
 	/// (1-based; `None`: its top).
+	#[cfg_attr(not(desktop), expect(dead_code, reason = "Tern's manual ships on desktops only"))]
 	Manual(usize, Option<u32>),
 	/// Run a command.
 	Run(Command),

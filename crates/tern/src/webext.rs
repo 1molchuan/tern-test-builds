@@ -64,7 +64,7 @@ pub fn installed() -> Vec<Installed> {
 			read(&entry.path(), id).ok()
 		})
 		.collect();
-	found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+	found.sort_by_cached_key(|e| e.name.to_lowercase());
 	found
 }
 
