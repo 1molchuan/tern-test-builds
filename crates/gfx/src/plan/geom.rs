@@ -379,8 +379,112 @@ pub(super) struct BandRaster {
 	pub(super) shows: u64,
 }
 
+/// The pure placement part of layer planning. Raster cache hits, folding,
+/// damage and backdrop reads are still decided against the current frame.
+#[derive(Debug, Default)]
+pub(crate) struct LayerPlanning {
+	frame: u64,
+	layers: HashMap<usize, PlacementMemo>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PlacementKey {
+	/// Stamp and arena index of the physical owner (possibly a spliced chunk).
+	layer: (u64, u32),
+	/// Visible rect, parent offset and origin, parent/device density and size limit.
+	surface: [u32; 11],
+	/// Only slotted layers can change values without changing their owner.
+	slot: Option<LayerValues>,
+}
+
+#[derive(Debug)]
+struct PlacementMemo {
+	key: PlacementKey,
+	used: u64,
+	placement: LayerPlacement,
+}
+
+/// Foreground and backdrop placement for one layer.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LayerPlacement {
+	pub(super) backdrop: Option<(Rect, Radii)>,
+	/// `None` when the foreground cannot show.
+	pub(super) raster: Option<LayerRaster>,
+}
+
+/// The foreground geometry, snapped placement and identity-filter status.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LayerRaster {
+	pub(super) geom: LayerGeom,
+	pub(super) matrix: Mat4,
+	pub(super) need_src: Rect,
+	pub(super) unfiltered: bool,
+}
+
+impl LayerPlanning {
+	/// Retain only placements of the last plan. A frame target reset does
+	/// not change pure geometry; changed recording or viewport inputs miss
+	/// via the exact key below.
+	pub(super) fn begin(&mut self, frame: u64) {
+		if self.frame != frame {
+			let previous = std::mem::replace(&mut self.frame, frame);
+			self.layers.retain(|_, memo| memo.used == previous);
+		}
+	}
+
+	/// Reuses deterministic placement math for the same layer and surface.
+	pub(super) fn placement(
+		&mut self,
+		at: usize,
+		owner: (u64, u32),
+		layer: &Layer,
+		to_parent: &Mat4,
+		parent: &Surf,
+		device: f32,
+		max: f32,
+	) -> LayerPlacement {
+		let visible = parent.visible();
+		let [x, y, w, h] = visible.to_array();
+		let Vec2 { x: ox, y: oy } = parent.offset;
+		let Vec2 { x: px, y: py } = parent.origin;
+		let key = PlacementKey {
+			layer: owner,
+			surface: [x, y, w, h, ox, oy, px, py, parent.scale, device, max].map(f32::to_bits),
+			slot: layer.slot.map(|_| layer_values((layer.opacity, &layer.transform))),
+		};
+		if let Some(memo) = self.layers.get_mut(&at)
+			&& memo.key == key
+		{
+			memo.used = self.frame;
+			return memo.placement;
+		}
+		let backdrop = layer.backdrop_coverage();
+		let raster = layer_geom(layer, to_parent, &visible, parent.scale, device, max).map(|geom| {
+			let origin = geom.origin_of(geom.need);
+			// Explicit raster phase already puts the texels on the right grid.
+			let matrix = if geom.offset.is_some() {
+				*to_parent
+			} else {
+				snap_transform(to_parent, origin, geom.scale, parent)
+			};
+			let [_, _, w, h] = geom.need;
+			let need_src =
+				Rect::from_origin_size(origin, Size::new(w as f32, h as f32) / geom.scale);
+			let unfiltered = layer.filters.iter().all(|f| identity_filter(f, geom.scale));
+			LayerRaster { geom, matrix, need_src, unfiltered }
+		});
+		let placement = LayerPlacement { backdrop, raster };
+		// Custom target and margin hooks are callbacks, not recorded values.
+		if !layer.filters.iter().any(|f| matches!(f, Filter::Custom { .. })) {
+			self.layers.insert(at, PlacementMemo { key, used: self.frame, placement });
+		}
+		placement
+	}
+}
+
 /// Where a layer's raster lies when planned under a surface whose visible
 /// rect is `visible` at `parent` texels per logical px ([`layer_geom`]).
+#[derive(Clone, Copy, Debug)]
 pub(super) struct LayerGeom {
 	pub(super) opacity:            f32,
 	pub(super) clears_transparent: bool,
@@ -634,7 +738,15 @@ pub fn fragment_layout(scene: &Scene) -> u64 {
 	h.finish()
 }
 
-/// Calls `f` with every fragment reference of `scene` that can show, the
+/// The exact recording whose fragment references a canvas can show.
+pub(crate) enum RefScene<'a> {
+	/// The frame's root scene.
+	Root(&'a Scene),
+	/// A retained fragment's selected recording.
+	Fragment(&'a Arc<Fragment>),
+}
+
+/// Calls `f` with every fragment reference of `input` that can show, the
 /// device scale it draws at and the visible rect around it (its clips'
 /// bounds) in the fragment's local px, unclipped to the fragment (what its
 /// canvas's window must hold), walking layers like planning does: the top
@@ -647,51 +759,42 @@ pub fn fragment_layout(scene: &Scene) -> u64 {
 /// reported, with every part of it planning can composite. `device` is the
 /// frame's device scale, `max` the texture size limit.
 ///
-/// The scene of a fragment met by an earlier walk on this thread is walked
-/// once per set of these parameters and slot values ([`Analysed`]); asked
-/// again, its references are reported from what that walk found.
-pub fn fragment_refs(
-	scene: &Scene,
+/// The last walk of each recording is kept per [`Analyses`], and a hit
+/// does not read any reference commands.
+pub(crate) fn fragment_refs(
+	input: RefScene<'_>,
 	bounds: Rect,
 	base: f32,
 	device: f32,
 	max: f32,
 	slots: &Slots,
-	f: &mut dyn FnMut(&Arc<Fragment>, f32, Rect),
+	f: &mut dyn FnMut(VisibleFragment),
 ) {
-	// Nothing past the last reference can report one, and only the layers
-	// and clips around a reference decide what shows of it.
-	let structure = scene.structure_to_last_fragment();
-	if structure.is_empty() {
+	let (scene, recording) = match input {
+		RefScene::Root(scene) => (scene, None),
+		RefScene::Fragment(recording) => (&recording.scene, Some(recording)),
+	};
+	if scene.fragment_commands().len() == 0 {
 		return;
 	}
-	let at = ptr::from_ref(scene).addr();
 	let params = [bounds.x, bounds.y, bounds.w, bounds.h, base, device, max].map(f32::to_bits);
-	let (known, found) = ANALYSED.with_borrow(|analysed| analysed.recall(at, &params, slots));
-	if let Some(refs) = found {
-		for seen in refs.iter() {
-			match scene.command(seen.cmd as usize) {
-				(scene, Cmd::Fragment { fragment, .. }) => {
-					f(scene.data.fragment(*fragment), seen.scale, seen.visible);
-				},
-				(scene, Cmd::PushLayer(layer)) => {
-					if let Some((fragment, _)) = scene
-						.data
-						.layer(*layer)
-						.filter_contents()
-						.find(|(fragment, _)| Some(fragment.id) == seen.graph)
-					{
-						f(fragment, seen.scale, seen.visible);
-					}
-				},
-				_ => {},
-			}
-		}
+	if let Some(walked) =
+		ANALYSED.with_borrow(|analysed| analysed.recall(scene, recording, &params, slots))
+	{
+		walked.refs.iter().copied().for_each(f);
 		return;
 	}
-	let mut walked = known.then(Walked::default);
-	walk_refs(scene, structure, bounds, base, device, max, slots, walked.as_mut(), f);
-	if let Some(walked) = walked {
-		ANALYSED.with_borrow_mut(|analysed| analysed.keep(at, params, walked));
-	}
+	let mut walked = Walked::default();
+	walk_refs(
+		scene,
+		scene.structure_to_last_fragment(),
+		bounds,
+		base,
+		device,
+		max,
+		slots,
+		&mut walked,
+		f,
+	);
+	ANALYSED.with_borrow_mut(|analysed| analysed.keep(scene, recording, params, walked));
 }

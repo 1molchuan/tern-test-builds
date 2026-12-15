@@ -796,17 +796,20 @@ impl Canvas {
 					// A nested layer composites as one draw; blending it with
 					// the group's content alone needs the group's raster.
 					next = self.damage.hashes.end[i];
-					let inner = sh.slots.resolve(scene.data.layer(*inner));
+					let inner = scene.data.layer(*inner);
 					if inner.blend != BlendMode::Normal {
 						return None;
 					}
-					// Its filters spread it; a registered one who knows where.
-					let custom = |f: &Filter| matches!(f, Filter::Custom { .. });
-					let spread = inner.bounds.outset(filter_margin(&inner.filters));
-					let bounds = if inner.filters.iter().any(custom) {
-						None
+					// Only a fading group needs proof that its draws don't
+					// overlap. A custom filter can spread outside these bounds.
+					let bounds = if fades
+						&& !inner.filters.iter().any(|f| matches!(f, Filter::Custom { .. }))
+					{
+						let (_, transform) = sh.slots.values(inner);
+						let spread = inner.bounds.outset(filter_margin(&inner.filters));
+						project_bounds(transform, &spread)
 					} else {
-						project_bounds(&inner.transform, &spread)
+						None
 					};
 					(bounds, true)
 				},
@@ -817,7 +820,7 @@ impl Canvas {
 					(Some(*rect), true)
 				},
 				Cmd::FillShape { shape, paint } => {
-					(Some(scene.data.shape(*shape).bounds()), solid(paint))
+					(fades.then(|| scene.data.shape(*shape).bounds()), solid(paint))
 				},
 				Cmd::Shadow { .. } => (None, true),
 				Cmd::Glyphs { paint, .. }

@@ -17,6 +17,9 @@ pub(in crate::canvas) struct RepeatPlan {
 	root_ink:  Vec<FragmentId>,
 	reachable: HashSet<FragmentId>,
 	shared:    HashSet<FragmentId>,
+	/// Counting scratch kept from one discovery to the next.
+	seen_ink:  HashSet<FragmentId>,
+	next_shared: HashSet<FragmentId>,
 	root:      Option<Arc<Scene>>,
 	panes:     HashMap<FragmentId, Arc<Fragment>>,
 	/// Raw discovery is also the scheduler's discovery. Lowering may only
@@ -114,11 +117,12 @@ impl RepeatPlan {
 		} else {
 			self.reachable.extend(latest.keys().copied());
 		}
-		let mut seen = HashSet::default();
-		let mut shared = HashSet::default();
+		self.seen_ink.clear();
+		let shared = &mut self.next_shared;
+		shared.clear();
 		let mut count = |s: &Scene| {
 			for id in s.repeat_ids() {
-				if !seen.insert(id) {
+				if !self.seen_ink.insert(id) {
 					shared.insert(id);
 				}
 			}
@@ -127,14 +131,17 @@ impl RepeatPlan {
 		for id in &self.reachable {
 			count(&latest[id].scene);
 		}
+		let shared_changed = self.shared != *shared;
+		// A publication can change the recording but not which drawing ids
+		// are shared. In that case no unchanged recording needs an ink scan.
 		let changed = |s: &Scene| {
-			s.repeat_ids()
-				.any(|id| self.shared.contains(&id) != shared.contains(&id))
+			shared_changed
+				&& s.repeat_ids()
+					.any(|id| self.shared.contains(&id) != shared.contains(&id))
 		};
 		if !same_root || changed(scene) {
-			self.root = (scene.repeat_ids().len() != 0).then(|| Arc::new(scene.realize(&shared)));
+			self.root = (scene.repeat_ids().len() != 0).then(|| Arc::new(scene.realize(shared)));
 		}
-		let shared_changed = self.shared != shared;
 		self
 			.panes
 			.retain(|id, _| self.reachable.contains(id) && latest[id].scene.repeat_ids().len() != 0);
@@ -154,11 +161,11 @@ impl RepeatPlan {
 					version: source.version,
 					size:    source.size,
 					origin:  source.origin,
-					scene:   source.scene.realize(&shared),
+					scene:   source.scene.realize(shared),
 				}),
 			);
 		}
-		self.shared = shared;
+		std::mem::swap(&mut self.shared, shared);
 		// New source versions are checked by the graph itself. Only a
 		// changed sharing decision can relower an unchanged version.
 		shared_changed

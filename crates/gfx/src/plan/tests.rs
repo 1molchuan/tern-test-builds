@@ -808,36 +808,78 @@ fn a_known_fragment_scene_is_walked_once_per_parameters_and_slot_values() {
 	let inner = fragment(scene);
 	let mut outer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	outer.fragment(whole, &inner);
-	let refs = |scene: &Scene, bounds: Rect, base: f32, slots: &Slots| {
+	let refs = |recording: RefScene<'_>, bounds: Rect, base: f32, slots: &Slots| {
 		let mut out = Vec::new();
-		fragment_refs(scene, bounds, base, 2.0, 8192.0, slots, &mut |f, scale, visible| {
-			out.push((f.id, scale, visible));
+		fragment_refs(recording, bounds, base, 2.0, 8192.0, slots, &mut |f| {
+			out.push((f.id, f.scale, f.visible));
 		});
 		out
 	};
 	let mut slots = Slots::default();
-	// Walking the scene that draws it makes `inner` known.
-	assert_eq!(refs(&outer, whole, 2.0, &slots), [(inner.id, 2.0, whole)]);
 	let walks = WALKS.get();
-	let first = refs(&inner.scene, whole, 2.0, &slots);
+	// A selected recording need not have been visited through a parent.
+	let first = refs(RefScene::Fragment(&inner), whole, 2.0, &slots);
 	assert_eq!(first.len(), 2);
 	assert_eq!(first[0], (leaf.id, 2.0, whole));
 	assert_eq!(WALKS.get(), walks + 1);
-	assert_eq!(refs(&inner.scene, whole, 2.0, &slots), first);
+	assert_eq!(refs(RefScene::Fragment(&inner), whole, 2.0, &slots), first);
 	assert_eq!(WALKS.get(), walks + 1, "reported again without a walk");
 	// Other bounds, another scale and a new slot value each walk again.
 	let left = Rect::new(0.0, 0.0, 30.0, 100.0);
-	let narrowed = refs(&inner.scene, left, 2.0, &slots);
+	let narrowed = refs(RefScene::Fragment(&inner), left, 2.0, &slots);
 	assert_eq!(narrowed[0], (leaf.id, 2.0, left));
 	assert_eq!(narrowed[1], first[1], "the layer's surface holds the reference whole");
-	let denser = refs(&inner.scene, left, 4.0, &slots);
+	let denser = refs(RefScene::Fragment(&inner), left, 4.0, &slots);
 	assert_eq!(denser[0], (leaf.id, 4.0, left));
 	slots.set(slot, crate::SlotValue { opacity: Some(0.0), transform: None });
-	assert_eq!(refs(&inner.scene, left, 4.0, &slots), [(leaf.id, 4.0, left)], "layer gone");
+	assert_eq!(
+		refs(RefScene::Fragment(&inner), left, 4.0, &slots),
+		[(leaf.id, 4.0, left)],
+		"layer gone"
+	);
 	assert_eq!(WALKS.get(), walks + 4);
-	// The scene nothing drew is walked every time.
-	assert_eq!(refs(&outer, whole, 2.0, &slots).len(), 1);
+	assert_eq!(refs(RefScene::Root(&outer), whole, 2.0, &slots), [(inner.id, 2.0, whole)]);
+	assert_eq!(refs(RefScene::Root(&outer), whole, 2.0, &slots), [(inner.id, 2.0, whole)]);
 	assert_eq!(WALKS.get(), walks + 5);
+}
+
+#[test]
+fn cached_graph_refs_keep_each_source_recordings_size() {
+	use crate::{FilterGraph, FilterInput, FilterOp};
+
+	let id = FragmentId::next();
+	let source = |version, length| {
+		Arc::new(Fragment {
+			id,
+			version,
+			size: Size::new(length, length),
+			origin: Vec2::ZERO,
+			scene: Scene::new(stencil_color::Rgba8::TRANSPARENT),
+		})
+	};
+	let region = Rect::new(0.0, 0.0, 64.0, 64.0);
+	let mut layer = Layer::new(region);
+	for fragment in [source(1, 32.0), source(2, 64.0)] {
+		layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+			region,
+			vec![graph_node(region, FilterOp::Content { fragment, rect: region })],
+			FilterInput::Node(0),
+		))));
+	}
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	scene.push_layer(layer);
+	scene.pop_layer();
+	let slots = Slots::default();
+	let refs = || {
+		let mut out = Vec::new();
+		fragment_refs(RefScene::Root(&scene), region, 1.0, 1.0, 8192.0, &slots, &mut |f| {
+			out.push((f.id, f.size, f.scale));
+		});
+		out
+	};
+	let expected = [(id, Size::new(32.0, 32.0), 2.0), (id, region.size(), 1.0)];
+	assert_eq!(refs(), expected);
+	assert_eq!(refs(), expected);
 }
 
 #[test]

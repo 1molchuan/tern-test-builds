@@ -166,12 +166,10 @@ impl Fragments {
 		// own canvas's scale.
 		let max = sh.max_dim as f32;
 		let want = |wanted: &mut HashMap<FragmentId, (f32, Seen)>,
-		            f: &Arc<Fragment>,
-		            s: f32,
-		            visible: Rect| {
-			let (w, seen) = wanted.entry(f.id).or_default();
-			*w = w.max(s);
-			seen.add(visible, f.size);
+		            crate::plan::VisibleFragment { id, size, scale, visible }| {
+			let (w, seen) = wanted.entry(id).or_default();
+			*w = w.max(scale);
+			seen.add(visible, size);
 		};
 		// Whether the present pass draws the scene's top-level fragments: its
 		// commands from the first reference on then only clip and reference.
@@ -207,19 +205,22 @@ impl Fragments {
 						(x1 - x0) as f32 / scale,
 						(y1 - y0) as f32 / scale,
 					);
-					want(&mut *wanted, frag, scale, visible);
+					want(wanted, crate::plan::VisibleFragment {
+						id: frag.id,
+						size: frag.size,
+						scale,
+						visible,
+					});
 				}
 			} else {
 				crate::plan::fragment_refs(
-					scene,
+					crate::plan::RefScene::Root(scene),
 					bounds,
 					scale,
 					scale,
 					max,
 					&sh.slots,
-					&mut |f, s, visible| {
-						want(&mut *wanted, f, s, visible);
-					},
+					&mut |f| want(wanted, f),
 				);
 			}
 			views.clear();
@@ -267,18 +268,18 @@ impl Fragments {
 				);
 				kid_seen.clear();
 				crate::plan::fragment_refs(
-					&frag.scene,
+					crate::plan::RefScene::Fragment(frag),
 					local,
 					raster,
 					scale,
 					max,
 					&sh.slots,
-					&mut |f, s, v| {
+					&mut |f| {
 						if done.contains(&f.id) {
 							return;
 						}
 						clash |= composed && hoists.contains(&f.id);
-						want(&mut *wanted, f, s, v);
+						want(wanted, f);
 						if kid_seen.insert(f.id) {
 							kid_ids.push(f.id);
 						}

@@ -615,6 +615,8 @@ pub struct Canvas {
 	/// The top-level leaves the last plan drew, which a partial plan of the
 	/// same view defers ([`crate::plan::Leaves`]).
 	pub(crate) leaves:   crate::plan::Leaves,
+	/// Pure layer geometry from the last plan, independent of GPU resources.
+	pub(crate) layer_planning: crate::plan::LayerPlanning,
 }
 
 /// The persistent frame target and where it sits: what damage tracking and
@@ -1093,6 +1095,7 @@ impl Canvas {
 			timings:  crate::FrameTimings::default(),
 			replay:   crate::plan::Replay::default(),
 			leaves:   crate::plan::Leaves::default(),
+			layer_planning: crate::plan::LayerPlanning::default(),
 		}
 	}
 

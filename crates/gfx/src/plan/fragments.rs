@@ -4,100 +4,117 @@ use smallvec::{SmallVec, smallvec};
 
 use super::*;
 
-/// A fragment reference a walk reported: its command in the scene, the
-/// device scale it draws at and the visible rect around it in the
-/// fragment's local px.
+/// One visible reference, in recording order. The size is that of the
+/// recording actually referenced, not necessarily the version scheduled.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Seen {
-	pub(super) cmd:     u32,
-	/// A graph source is reported at its enclosing layer command.
-	pub(super) graph:   Option<FragmentId>,
-	pub(super) scale:   f32,
-	pub(super) visible: Rect,
+pub(crate) struct VisibleFragment {
+	/// Canvas the reference draws.
+	pub(crate) id:      FragmentId,
+	/// Logical size of the referenced recording.
+	pub(crate) size:    Size,
+	/// Device density this reference asks for.
+	pub(crate) scale:   f32,
+	/// Bounds of the enclosing clips, in fragment-local px.
+	pub(crate) visible: Rect,
 }
 
-/// What a walk of a fragment's scene read besides the scene and found.
+/// Exact bits of the effective opacity and transform of a layer.
+pub(super) type LayerValues = (u32, [u32; 16]);
+
+pub(super) fn layer_values((opacity, transform): (f32, &Mat4)) -> LayerValues {
+	(opacity.to_bits(), transform.to_cols_array().map(f32::to_bits))
+}
+
+/// What a walk read besides the immutable scene and found.
 #[derive(Debug, Default)]
 pub(super) struct Walked {
-	/// The slots of the layers it resolved, each with the hash of its value
-	/// then ([`Slots::hash`]).
-	pub(super) slots: Vec<(SlotId, u64)>,
-	pub(super) refs:  Vec<Seen>,
+	/// Layer commands that resolved slots, and the effective values they read.
+	slots:           SmallVec<[(u32, LayerValues); 1]>,
+	/// Reports in the original walk's order; no command lookup on a hit.
+	pub(super) refs: SmallVec<[VisibleFragment; 4]>,
+	/// A registered custom filter can compute bounds through app callbacks.
+	uncacheable: bool,
 }
-
-/// A fragment whose scene [`fragment_refs`] may be asked about, and what its
-/// last walk found. An `Arc<Fragment>` never changes, so the references
-/// found hold while everything else the walk read does: the parameters
-/// (compared by their bits) and the values of the slots its layers name
-/// (by their hashes, as the canvases' own dependencies are). Anything else
-/// walks again and replaces what was found.
-#[derive(Debug)]
-pub(super) struct Analysed {
-	/// Keeps the fragment's address from being reused while this entry
-	/// names its scene by it.
-	pub(super) pin:   Weak<Fragment>,
-	pub(super) found: Option<Found>,
-}
-
-/// A walk's parameters, the slot values it read and what it saw.
-pub(super) type Found = (Bits, Vec<(SlotId, u64)>, Rc<[Seen]>);
 
 /// Bits of a walk's `bounds`, `base`, `device` and `max`.
-pub(super) type Bits = [u32; 7];
+pub(super) type RefParams = [u32; 7];
 
-/// The fragments whose scenes hold references themselves, as met by the
-/// walks of this thread, by the address of their scene.
+/// The immutable inputs of a walk and its result.
+type Found = (RefParams, Rc<Walked>);
+
+/// Last root walk and the last walk of each retained recording on the
+/// scheduling thread. A weak reference keeps a scene's address from being
+/// reused without keeping its recording (or its children) alive.
 #[derive(Debug, Default)]
 pub(super) struct Analyses {
-	pub(super) by_scene: HashMap<usize, Analysed>,
-	/// Entries at which those of dropped fragments are next looked for.
-	pub(super) sweep:    usize,
+	root:     Option<(u64, Found)>,
+	by_scene: HashMap<usize, (Weak<Fragment>, Found)>,
+	/// Number of entries at which to sweep dropped fragments next.
+	sweep:    usize,
 }
 
 impl Analyses {
-	/// Whether the scene at `scene` is a known fragment's, and its
-	/// references when its last walk read what a walk would read now.
+	/// What the last walk reported if the scene, parameters and every
+	/// consulted slot still match. Unvisited subtrees can't affect a walk.
 	pub(super) fn recall(
 		&self,
-		scene: usize,
-		params: &Bits,
+		scene: &Scene,
+		owner: Option<&Arc<Fragment>>,
+		params: &RefParams,
 		slots: &Slots,
-	) -> (bool, Option<Rc<[Seen]>>) {
-		let Some(known) = self.by_scene.get(&scene) else {
-			return (false, None);
+	) -> Option<Rc<Walked>> {
+		let (was, walked) = if let Some(fragment) = owner {
+			&self.by_scene.get(&ptr::from_ref(&fragment.scene).addr())?.1
+		} else {
+			let (stamp, found) = self.root.as_ref()?;
+			if *stamp != scene.stamp() {
+				return None;
+			}
+			found
 		};
-		let found = known
-			.found
-			.as_ref()
-			.filter(|(bits, read, _)| {
-				bits == params && read.iter().all(|&(id, hash)| slots.hash(id) == hash)
+		if was != params {
+			return None;
+		}
+		let mut read = scene.reader();
+		walked
+			.slots
+			.iter()
+			.all(|(at, values)| {
+				let (owner, Cmd::PushLayer(layer)) = read(*at as usize) else {
+					unreachable!("slot reads index layer commands");
+				};
+				layer_values(slots.values(owner.data.layer(*layer))) == *values
 			})
-			.map(|(.., refs)| Rc::clone(refs));
-		(true, found)
+			.then(|| Rc::clone(walked))
 	}
 
-	/// Makes `fragment`'s scene known, so that its next walk is kept.
-	pub(super) fn pin(&mut self, fragment: &Arc<Fragment>) {
-		let scene = ptr::from_ref(&fragment.scene).addr();
-		if self.by_scene.contains_key(&scene) {
+	/// Saves a walk of the actual scheduled recording, including a published
+	/// replacement or a realization never named by a parent reference.
+	pub(super) fn keep(
+		&mut self,
+		scene: &Scene,
+		owner: Option<&Arc<Fragment>>,
+		params: RefParams,
+		walked: Walked,
+	) {
+		if walked.uncacheable {
+			return;
+		}
+		let found = (params, Rc::new(walked));
+		let Some(fragment) = owner else {
+			self.root = Some((scene.stamp(), found));
+			return;
+		};
+		let at = ptr::from_ref(&fragment.scene).addr();
+		if let Some((_, old)) = self.by_scene.get_mut(&at) {
+			*old = found;
 			return;
 		}
 		if self.by_scene.len() >= self.sweep {
-			self
-				.by_scene
-				.retain(|_, known| known.pin.strong_count() > 0);
+			self.by_scene.retain(|_, (pin, _)| pin.strong_count() > 0);
 			self.sweep = (self.by_scene.len() * 2).max(16);
 		}
-		self
-			.by_scene
-			.insert(scene, Analysed { pin: Arc::downgrade(fragment), found: None });
-	}
-
-	/// Keeps what a walk of the known scene at `scene` found.
-	pub(super) fn keep(&mut self, scene: usize, params: Bits, walked: Walked) {
-		if let Some(known) = self.by_scene.get_mut(&scene) {
-			known.found = Some((params, walked.slots, walked.refs.into()));
-		}
+		self.by_scene.insert(at, (Arc::downgrade(fragment), found));
 	}
 }
 
@@ -113,11 +130,8 @@ thread_local! {
 	pub(super) static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// [`fragment_refs`] by walking the commands of `cmds` (a scene's) that
-/// `structure` lists: its layers, clips and references up to the last
-/// reference (`Scene::structure_to_last_fragment`), never what it draws
-/// between them. With `walked`, records there what it finds and the slot
-/// values it reads.
+/// [`fragment_refs`] by walking only layers, clips and references up to the
+/// last reference, recording the slot values read and each visible reference.
 pub(super) fn walk_refs(
 	scene: &Scene,
 	structure: &[u32],
@@ -126,8 +140,8 @@ pub(super) fn walk_refs(
 	device: f32,
 	max: f32,
 	slots: &Slots,
-	mut walked: Option<&mut Walked>,
-	f: &mut dyn FnMut(&Arc<Fragment>, f32, Rect),
+	walked: &mut Walked,
+	f: &mut dyn FnMut(VisibleFragment),
 ) {
 	/// A surface of the walk: its density and where its visible rects start
 	/// in the walk's stack of them (the first is the surface's own).
@@ -173,30 +187,25 @@ pub(super) fn walk_refs(
 				let (Some(level), Some(visible)) = (levels.last(), clips.last()) else {
 					return;
 				};
-				if let (Some(walked), Some(id)) = (walked.as_deref_mut(), layer.slot) {
-					walked.slots.push((id, slots.hash(id)));
-				}
 				let values = slots.values(layer);
+				if layer.slot.is_some() {
+					walked.slots.push((at, layer_values(values)));
+				}
+				walked.uncacheable |= layer.filters.iter().any(|f| matches!(f, Filter::Custom { .. }));
 				let mut report = |(fragment, placement): (&Arc<Fragment>, Rect), scale: f32| {
 					let k = (placement.w / fragment.size.w).max(placement.h / fragment.size.h);
 					if !k.is_finite() || k <= 0.0 {
 						return;
 					}
 					// Nonlocal primitives may sample any of the image's texels.
-					let local = Rect::from_origin_size(Vec2::ZERO, fragment.size);
-					let scale = scale * k;
-					if fragment.scene.fragment_commands().len() != 0 {
-						ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
-					}
-					if let Some(walked) = walked.as_deref_mut() {
-						walked.refs.push(Seen {
-							cmd: at,
-							graph: Some(fragment.id),
-							scale,
-							visible: local,
-						});
-					}
-					f(fragment, scale, local);
+					let seen = VisibleFragment {
+						id: fragment.id,
+						size: fragment.size,
+						scale: scale * k,
+						visible: Rect::from_origin_size(Vec2::ZERO, fragment.size),
+					};
+					walked.refs.push(seen);
+					f(seen);
 				};
 				// Backdrop graphs run in the parent's texel plane even when
 				// the foreground uses another density or cannot show at all.
@@ -280,17 +289,14 @@ pub(super) fn walk_refs(
 				let (w, h) = (fragment.size.w, fragment.size.h);
 				let k = (rect.w / w).abs().max((rect.h / h).abs());
 				if k.is_finite() && k > 0.0 && fragment_shows(rect, visible) {
-					if fragment.scene.fragment_commands().len() != 0 {
-						ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
-					}
-					let scale = level.scale * k;
-					let local = local_visible(rect, fragment.size, visible);
-					if let Some(walked) = walked.as_deref_mut() {
-						walked
-							.refs
-							.push(Seen { cmd: at, graph: None, scale, visible: local });
-					}
-					f(fragment, scale, local);
+					let seen = VisibleFragment {
+						id: fragment.id,
+						size: fragment.size,
+						scale: level.scale * k,
+						visible: local_visible(rect, fragment.size, visible),
+					};
+					walked.refs.push(seen);
+					f(seen);
 				}
 			},
 			_ => {},

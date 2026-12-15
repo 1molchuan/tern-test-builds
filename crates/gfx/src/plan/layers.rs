@@ -1,5 +1,7 @@
 //! Layers, caches, fragments and band rasters.
 
+use smallvec::{SmallVec, smallvec};
+
 use super::{
 	effects::{Read, Seed},
 	*,
@@ -17,6 +19,7 @@ impl Canvas {
 		sh: &mut Access<'_>,
 		cursor: &mut usize,
 		parent: &mut Surf,
+		owner: (u64, u32),
 		layer: &Layer,
 		top: bool,
 	) {
@@ -30,13 +33,14 @@ impl Canvas {
 		let at = *cursor - 1;
 		// What the fragments inside show keys its raster (`layer_showing`):
 		// a replay patches no raster key.
-		if !self.damage.hashes.refs_in(at).is_empty() {
+		let has_refs = !self.damage.hashes.refs_in(at).is_empty();
+		if has_refs {
 			self.replay.forget();
 		}
 		let max = sh.max_dim as f32;
-		let visible = parent.visible();
-		let backdrop = layer.backdrop_coverage();
-		let Some(geom) = layer_geom(layer, &to_parent, &visible, parent.scale, cx.scale, max) else {
+		let LayerPlacement { backdrop, raster } =
+			self.layer_planning.placement(at, owner, layer, &to_parent, parent, cx.scale, max);
+		let Some(LayerRaster { geom, matrix: m, need_src, unfiltered }) = raster else {
 			*cursor = self.damage.hashes.end[at];
 			// A foreground graph can produce no visible ink while the
 			// separate backdrop still paints (or senses) its own shape.
@@ -59,9 +63,7 @@ impl Canvas {
 			}
 			return;
 		};
-		let LayerGeom {
-			opacity, clears_transparent, margin, filter_target, scale, offset, need, ..
-		} = geom;
+		let LayerGeom { opacity, clears_transparent, margin, filter_target, scale, need, .. } = geom;
 		let glyph_scale = layer
 			.raster_scale
 			.filter(|s| s.is_finite() && *s > 0.0)
@@ -70,18 +72,7 @@ impl Canvas {
 		// the parent can see.
 		let Vec2 { x: fx, y: fy } = geom.phase();
 		let origin_of = |r: [i64; 4]| geom.origin_of(r);
-		// A producer-chosen raster translation already puts the texels on the
-		// right grid; otherwise nudge 1:1 axis-aligned layers onto it.
-		let m = if offset.is_some() {
-			to_parent
-		} else {
-			snap_transform(&to_parent, origin_of(need), scale, parent)
-		};
 		let fold = (scale, opacity);
-		let unfiltered = layer.filters.iter().all(|f| identity_filter(f, scale));
-		let origin = origin_of(need);
-		let need_src =
-			Rect::from_origin_size(origin, Size::new(need[2] as f32, need[3] as f32) / scale);
 		// As with no filter, a folded group's colors blend into the parent
 		// without rounding through an intermediate RGBA8 raster.
 		let foldable_filters = layer.filters.is_empty()
@@ -136,13 +127,17 @@ impl Canvas {
 		// What the fragments referenced inside show is part of the content:
 		// a recording kept around a fragment that recorded anew still holds
 		// the old one, while its references draw the newest.
-		let content = self.damage.hashes.layer_showing(cx.scene, at, |id| {
-			if cx.me == Some(id) {
-				0
-			} else {
-				cx.frags.get(id).map_or(0, |p| p.generation)
-			}
-		});
+		let content = if has_refs {
+			self.damage.hashes.layer_showing(cx.scene, at, |id| {
+				if cx.me == Some(id) {
+					0
+				} else {
+					cx.frags.get(id).map_or(0, |p| p.generation)
+				}
+			})
+		} else {
+			self.damage.hashes.layer[at]
+		};
 		let key = mix(content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
 		let hit = !inline
 			&& self.caches.cache.get(&key).is_some_and(|e| {
@@ -594,7 +589,7 @@ impl Canvas {
 	/// for when it is redrawn.
 	pub(super) fn keep(&mut self, sh: &Shared, key: u64) {
 		let frame = sh.frame;
-		let mut stack = vec![key];
+		let mut stack: SmallVec<[u64; 8]> = smallvec![key];
 		while let Some(k) = stack.pop() {
 			if let Some(e) = self.caches.cache.get_mut(&k)
 				&& e.used != frame
