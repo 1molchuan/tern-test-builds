@@ -6,7 +6,9 @@
 //! running that chat again on a fork of the session it reported
 //! ([`Reopen::Fork`]: its agent command relaunched with
 //! `--fork`, else a login shell typed `omp --fork FILE` or `tern acp --fork
-//! AGENT:SESSION`, with `--handoff TOKEN` when an ACP chat's op names the
+//! AGENT:SESSION`: the block's own, or this host's when the block runs its
+//! chat with no shell around it, as a restore of the command the chat
+//! reported does; with `--handoff TOKEN` when an ACP chat's op names the
 //! handoff it left), focuses it and publishes the structure as a script's
 //! split would, so every window of the block's key adopts it at once. The
 //! chat that asked stays on its own session.
@@ -19,6 +21,7 @@ use super::{
 use crate::{
 	layout::Axis,
 	profile,
+	program::Program,
 	session::attach::{SavedPane, Structure},
 };
 
@@ -80,7 +83,7 @@ impl Daemon {
 			let cwd = source.dir().to_string_lossy();
 			self.filter_reopen(block, &cwd, &source.program, line, opening)
 		};
-		let (args, typed) = if let Some(mut args) =
+		let (program, args, typed) = if let Some(mut args) =
 			state::relaunch(&source.program, &source.args, Some(handle), Reopen::Fork, filter)
 		{
 			if let Some(token) = handoff
@@ -89,16 +92,16 @@ impl Daemon {
 			{
 				state::hand_over(command, token);
 			}
-			(args, None)
+			(source.program.clone(), args, None)
 		} else {
-			let args = profile::login_args(&source.program);
-			let mut typed =
-				state::typed_reopen(&source.program, &args, Some(handle), Reopen::Fork, filter)
-					.ok_or(ForkError::Unsupported("Tern cannot hand a session to this shell"))?;
+			let shell = typed_into(&source.program);
+			let args = profile::login_args(shell);
+			let mut typed = state::typed_reopen(shell, &args, Some(handle), Reopen::Fork, filter)
+				.ok_or(ForkError::Unsupported("Tern cannot hand a session to this shell"))?;
 			if let Some(token) = handoff {
 				state::hand_over(&mut typed, token);
 			}
-			(args, Some(typed))
+			(shell.to_owned(), args, Some(typed))
 		};
 		let window = source.window.clone();
 		let mut structure: Structure = self
@@ -164,7 +167,7 @@ impl Daemon {
 		let spawn = Spawn {
 			pane,
 			cwd: cwd.to_string_lossy().into_owned(),
-			program: source.program.clone(),
+			program,
 			args,
 			cols,
 			rows,
@@ -186,5 +189,35 @@ impl Daemon {
 		self.started(pane, from, None);
 		self.relay_layout(from, window, json);
 		Ok(Forked { block: pane, tab })
+	}
+}
+
+/// The login shell a fork of a block running `program` is typed into: that
+/// shell, or this host's (empty) when `program` is no shell but the chat
+/// itself, as a restore runs the command the chat reported
+/// (`omp --restore FILE`), so there is no shell of its own to reuse.
+fn typed_into(program: &str) -> &str {
+	if state::Flavor::of(program).is_none()
+		&& Program::named(&profile::shell_name(program)) != Program::Shell
+	{
+		""
+	} else {
+		program
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::typed_into;
+
+	#[test]
+	fn a_chat_restored_without_its_shell_forks_into_the_hosts() {
+		assert_eq!(typed_into(r"C:\Users\me\.bun\bin\omp.exe"), "");
+		assert_eq!(typed_into("/usr/local/bin/omp"), "");
+		// A shell, known or not, stays: one Tern can't type into refuses.
+		let pwsh = r"C:\Program Files\PowerShell\7\pwsh.exe";
+		assert_eq!(typed_into(pwsh), pwsh);
+		assert_eq!(typed_into("/bin/zsh"), "/bin/zsh");
+		assert_eq!(typed_into("/usr/bin/xonsh"), "/usr/bin/xonsh");
 	}
 }
