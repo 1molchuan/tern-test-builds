@@ -978,8 +978,8 @@ pub(super) fn fit_slot(cx: &mut Cx<'_>) {
 /// ([`takes_chip`]). True when the DOM changed.
 pub(super) fn sync_place(cx: &mut Cx<'_>) -> bool {
 	let place = cx.env.place;
-	let col = composer_node(cx.st, cx.doc())
-		.filter(|_| !place.label.is_empty() && takes_chip(cx, "place"));
+	let col =
+		composer_node(cx.st, cx.doc()).filter(|_| !place.label.is_empty() && takes_chip(cx, "place"));
 	let host = col.and_then(|_| bar_el(cx));
 	let extras = col
 		.and_then(|col| find(cx.doc(), col, |n| part::composer(n) == Some("extras")))

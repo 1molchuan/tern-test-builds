@@ -79,7 +79,8 @@ static FP: AtomicUsize = AtomicUsize::new(0);
 static SIGNAL_STATE: parking_lot::Mutex<Option<(libc::sigaction, usize)>> =
 	parking_lot::Mutex::new(None);
 
-/// The calling thread's system id, including on glibc before its `gettid` wrapper.
+/// The calling thread's system id, including on glibc before its `gettid`
+/// wrapper.
 fn thread_id() -> pid_t {
 	// SAFETY: the gettid system call takes no arguments and returns a pid_t.
 	pid_t::try_from(unsafe { libc::syscall(libc::SYS_gettid) }).unwrap_or_default()
@@ -307,15 +308,15 @@ impl Target {
 /// The sampler of this process's threads.
 pub(super) struct Sampler {
 	/// The threads known.
-	threads:  Vec<Thread>,
+	threads: Vec<Thread>,
 	/// Turns until the thread list is read again.
-	refresh:  u32,
+	refresh: u32,
 	/// This process's id.
-	pid:      pid_t,
+	pid:     pid_t,
 	/// One walk's frames.
-	frames:   [usize; MAX_DEPTH],
+	frames:  [usize; MAX_DEPTH],
 	/// The stack being walked.
-	window:   Window,
+	window:  Window,
 }
 
 impl Sampler {
@@ -334,9 +335,9 @@ impl Sampler {
 			threads: Vec::new(),
 			refresh: 0,
 			// SAFETY: `getpid` has no preconditions.
-			pid: unsafe { libc::getpid() },
-			frames: [0; MAX_DEPTH],
-			window: Window { base: usize::MAX, len: 0, words: [0; WINDOW / size_of::<usize>()] },
+			pid:     unsafe { libc::getpid() },
+			frames:  [0; MAX_DEPTH],
+			window:  Window { base: usize::MAX, len: 0, words: [0; WINDOW / size_of::<usize>()] },
 		})
 	}
 

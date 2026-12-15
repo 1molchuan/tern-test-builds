@@ -446,7 +446,8 @@ fn a_short_pane_shows_a_dot_per_card_in_card_order() {
 	assert_eq!(
 		dots(&p),
 		["running", "queued", "queued", "failed", "running"],
-		"as the cards and their scrubber segments, never by state; the settled ones have none while others are active"
+		"as the cards and their scrubber segments, never by state; the settled ones have none while \
+		 others are active"
 	);
 	p.frame(json!([["set", "a", {"status": "done"}], ["set", "q", {"status": "done"}],
 		["set", "c", {"status": "done"}], ["set", "d", {"status": "stopped"}],

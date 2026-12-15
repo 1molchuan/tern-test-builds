@@ -34,7 +34,6 @@
 	}
 }
 
-
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope.sf-main {
 		--sp-node: var(--tv-bg, var(--panel));
@@ -178,11 +177,7 @@
 	}
 	/* in a run, opened from its line or read inline: its dots on the rail where the lines' icons
 	   sit and its words on their column, the brain (inline) in the first step's node */
-	:scope.sf-main
-		> .sf-work
-		.sf-section[data-role^='omp.thinking']
-		> .sf-section-body
-		> .sf-rail,
+	:scope.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body > .sf-rail,
 	:scope.sf-main
 		> *
 		> .sf-section.sf-work[data-role^='omp.thinking']
@@ -655,9 +650,7 @@
 		margin-left: -22px;
 		padding-left: 22px;
 	}
-	:scope.sf-main
-		> .sf-tool[data-role='omp.tool.eval']
-		.sf-col[data-role='omp.tool.eval.cell'] {
+	:scope.sf-main > .sf-tool[data-role='omp.tool.eval'] .sf-col[data-role='omp.tool.eval.cell'] {
 		margin-left: -22px;
 	}
 	/* runs: the fence well of a message (omp-tools.css draws the box) */
@@ -1143,8 +1136,7 @@
 		color: var(--t2);
 		background: none;
 	}
-	:scope
-		.sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):hover {
+	:scope .sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):hover {
 		background: var(--l1);
 		color: var(--t1);
 	}
@@ -1501,7 +1493,6 @@
 	}
 }
 
-
 /* ---------- screen surfaces (apps, prefs, screen pickers) own the whole cover: no column, no rail */
 .tv-cover > .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind']) {
 	max-width: none;
@@ -1527,7 +1518,6 @@
 	)::before {
 	content: none;
 }
-
 
 /* ---------- shared vocabulary: keycaps, tabs, buttons, lists */
 /* keycaps: 10.5px mono in a hairline ring (reference .src .more kbd) */
@@ -2563,9 +2553,7 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope.sf-main
-		> .sf-card:is([data-role='omp.context'], [data-role='omp.jobs'])
-		> .sf-card-head {
+	:scope.sf-main > .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']) > .sf-card-head {
 		min-height: 28px;
 		padding: 0;
 	}
@@ -2582,9 +2570,7 @@
 		> .sf-card-ic {
 		display: none;
 	}
-	:scope.sf-main
-		> .sf-card:is([data-role='omp.context'], [data-role='omp.jobs'])
-		> .sf-card-body {
+	:scope.sf-main > .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']) > .sf-card-body {
 		padding: 4px 0 0;
 	}
 	/* agent hub preview: 550 13px head, mono facts */
@@ -2848,9 +2834,7 @@
 		border-radius: 7px 7px 0 0;
 		font: 500 12px/1 var(--sans);
 	}
-	:scope
-		.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy'])
-		.sf-tab:hover {
+	:scope .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab:hover {
 		background: var(--l1);
 	}
 }

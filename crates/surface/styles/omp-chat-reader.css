@@ -35,7 +35,6 @@
 	}
 }
 
-
 /* ---------- the measure; the bottom padding is the gap the last block's hover footer hangs in */
 @scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console) {
 	:scope.sf-main {
@@ -61,7 +60,6 @@
 	align-self: stretch;
 	max-width: none;
 }
-
 
 /* ---------- user: a right-hand bubble */
 @scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console) {
@@ -178,13 +176,7 @@
 			}
 		}
 	}
-	:scope
-		[data-role^='omp.assistant']
-		> .sf-md
-		.md
-		ul:not(.tasks)
-		ul:not(.tasks)
-		> li::before {
+	:scope [data-role^='omp.assistant'] > .sf-md .md ul:not(.tasks) ul:not(.tasks) > li::before {
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--t3);
 	}
@@ -228,12 +220,7 @@
 	:scope:not(.sf-h-annotated) [data-role^='omp.assistant'] > .sf-md .md h4 {
 		font-size: 14px;
 	}
-	:scope:not(.sf-h-annotated)
-		[data-role^='omp.assistant']
-		> .sf-md
-		.md
-		:is(h1, h2, h3, h4)
-		code {
+	:scope:not(.sf-h-annotated) [data-role^='omp.assistant'] > .sf-md .md :is(h1, h2, h3, h4) code {
 		font-size: 0.86em;
 	}
 	:scope.sf-h-annotated [data-role^='omp.assistant'] > .sf-md .md :is(h1, h2, h3, h4) {
@@ -241,11 +228,7 @@
 		font: 600 14px/1.5 var(--sans);
 		letter-spacing: -0.01em;
 	}
-	:scope.sf-h-annotated
-		[data-role^='omp.assistant']
-		> .sf-md
-		.md
-		:is(h1, h2, h3, h4)::before {
+	:scope.sf-h-annotated [data-role^='omp.assistant'] > .sf-md .md :is(h1, h2, h3, h4)::before {
 		font: 400 13px/1 var(--tv-font, var(--mono));
 		letter-spacing: 0;
 	}
@@ -839,7 +822,9 @@
 	:scope .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
 		margin-bottom: 0;
 	}
-	:scope [data-role='omp.hud.activity'] > :is([data-role='omp.hud.todo'], .sf-tray-dots:last-child) {
+	:scope
+		[data-role='omp.hud.activity']
+		> :is([data-role='omp.hud.todo'], .sf-tray-dots:last-child) {
 		margin-right: 42px;
 	}
 	:scope .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
@@ -1742,7 +1727,6 @@
 	}
 }
 
-
 /* status line: a centered mono footer, no pill chrome */
 @scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console) {
 	:scope .sf-status[data-role='omp.status'] {
@@ -2635,7 +2619,6 @@
 		filter: blur(0px);
 	}
 }
-
 
 /* ---------- a chain of thoughts (omp-transcript.css): a follower's message closes the main gap */
 @scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console) {

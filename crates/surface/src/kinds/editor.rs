@@ -3251,12 +3251,12 @@ fn draw_text(
 				.find(|(link, _)| link.start <= part.start && part.end <= link.end)
 				.map(|(_, href)| href.clone());
 			let span = Span {
-				t:      d.text[part].to_owned(),
-				s:      s.to_owned(),
-				fx:     fx.to_owned(),
+				t: d.text[part].to_owned(),
+				s: s.to_owned(),
+				fx: fx.to_owned(),
 				href,
-				title:  None,
-				cite:   Vec::new(),
+				title: None,
+				cite: Vec::new(),
 				status: None,
 			};
 			let into = match token {

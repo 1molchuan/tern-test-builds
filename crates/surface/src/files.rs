@@ -128,7 +128,8 @@ pub(crate) fn target(href: &str) -> Option<(String, Option<u32>)> {
 pub(crate) fn rebased(href: &str, base: &str) -> Option<String> {
 	let bytes = href.as_bytes();
 	let drive = bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-	if !names_path(href) || href.starts_with("file:") || href.starts_with(['/', '~', '\\']) || drive {
+	if !names_path(href) || href.starts_with("file:") || href.starts_with(['/', '~', '\\']) || drive
+	{
 		return None;
 	}
 	let rel = href.strip_prefix("./").unwrap_or(href);
@@ -519,7 +520,9 @@ mod tests {
 		assert_eq!(rebased("docs/a.md:12", "/repo/"), Some("/repo/docs/a.md:12".into()));
 		assert_eq!(rebased("./img/x.png", "/repo"), Some("/repo/img/x.png".into()));
 		assert_eq!(rebased("../b.md#L3", "~/work"), Some("~/work/../b.md#L3".into()));
-		for kept in ["/abs/a.md", "~/a.md", r"C:\x\a.md", r"\\srv\a.md", "file:///a.md", "https://x.dev/a.png"] {
+		for kept in
+			["/abs/a.md", "~/a.md", r"C:\x\a.md", r"\\srv\a.md", "file:///a.md", "https://x.dev/a.png"]
+		{
 			assert_eq!(rebased(kept, "/repo"), None, "{kept}");
 		}
 		assert_eq!(rebased("data:image/png;base64,AA", "/repo"), None);

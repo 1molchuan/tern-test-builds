@@ -254,8 +254,8 @@ pub(crate) struct Content<'a> {
 /// `src` is a chunk of a document with `defs`, its prose drawn with `marks`,
 /// `streaming` while `src` is still arriving; its Copy buttons and clicked
 /// code spans queue [`Output::Copy`], its mermaid figures' Open buttons and
-/// drawings [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`], its
-/// 3D model figures' drawings [`Output::Model`], and its drawn images
+/// drawings [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`],
+/// its 3D model figures' drawings [`Output::Model`], and its drawn images
 /// [`Output::Image`] on the view state.
 pub(crate) fn mount_view(
 	ui: &mut Document,

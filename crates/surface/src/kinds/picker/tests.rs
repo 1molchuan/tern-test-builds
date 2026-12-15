@@ -67,12 +67,12 @@ fn text_columns_grow_into_the_room_the_label_leaves() {
 #[test]
 fn a_dim_value_column_grows_to_its_widest_value() {
 	let mut cols = vec![Column {
-		id: "value".to_owned(),
-		head: String::new(),
-		fmt: Fmt::Dim,
+		id:       "value".to_owned(),
+		head:     String::new(),
+		fmt:      Fmt::Dim,
 		priority: 100.0,
-		width: Fmt::Dim.width(),
-		natural: Fmt::Dim.width(),
+		width:    Fmt::Dim.width(),
+		natural:  Fmt::Dim.width(),
 	}];
 	let items: HashMap<_, _> = [("model", "Gemini 4 Neon (High reasoning)")]
 		.into_iter()

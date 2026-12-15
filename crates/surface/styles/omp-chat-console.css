@@ -39,7 +39,6 @@
 	}
 }
 
-
 /* ---------- column: the gutter sits inside the region, left of the text; the bottom padding
    is a line for the last block's hover footer to hang in */
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
@@ -164,8 +163,7 @@
 		row-gap: 0;
 	}
 	:scope .sf-section[data-role^='omp.thinking'] > .sf-section-head::before,
-	:scope.sf-thoughts-open
-		.sf-section[data-role='omp.thinking']:not(.sf-thought-more)::before {
+	:scope.sf-thoughts-open .sf-section[data-role='omp.thinking']:not(.sf-thought-more)::before {
 		content: '✻';
 		position: absolute;
 		left: calc(0px - var(--cn-gut));
@@ -182,10 +180,7 @@
 	:scope .sf-section[data-role^='omp.thinking'].collapsed > .sf-section-head .sf-chev {
 		transform: rotate(-90deg);
 	}
-	:scope
-		.sf-section[data-role^='omp.thinking']:not(.collapsed)
-		> .sf-section-head
-		.sf-chev {
+	:scope .sf-section[data-role^='omp.thinking']:not(.collapsed) > .sf-section-head .sf-chev {
 		transform: none;
 	}
 	:scope .sf-section[data-role^='omp.thinking'] > .sf-section-body {
@@ -348,11 +343,7 @@
 	}
 	/* its steps' dots in the gutter where the lines' glyphs go (✻ for the first, read inline), so
 	   the body lets them out */
-	:scope.sf-main
-		> .sf-work
-		.sf-section[data-role^='omp.thinking']
-		> .sf-section-body
-		> .sf-rail,
+	:scope.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body > .sf-rail,
 	:scope.sf-main
 		> *
 		> .sf-section.sf-work[data-role^='omp.thinking']
@@ -620,10 +611,7 @@
 		user-select: none;
 		-webkit-user-select: none;
 	}
-	:scope
-		.sf-tool
-		[data-role='omp.run']
-		> .sf-code[data-role='omp.tool.bash.command']::before {
+	:scope .sf-tool [data-role='omp.run'] > .sf-code[data-role='omp.tool.bash.command']::before {
 		content: '```bash';
 	}
 	:scope .sf-tool [data-role='omp.run'] > .sf-code > .sf-code-body {
@@ -663,9 +651,7 @@
 		min-height: var(--sf-lh);
 		align-items: baseline;
 	}
-	:scope
-		.sf-tool-body
-		:is([data-role='omp.tool.source'], [data-role='omp.tool.file'])::before {
+	:scope .sf-tool-body :is([data-role='omp.tool.source'], [data-role='omp.tool.file'])::before {
 		content: '├─';
 		flex: none;
 		width: calc(3 * var(--sf-cw));
@@ -718,11 +704,7 @@
 		flex: 1 1 100%;
 		padding-left: calc(3 * var(--sf-cw));
 	}
-	:scope
-		.sf-tool-body
-		[data-role='omp.tool.source']
-		> [data-role='omp.tool.excerpt']
-		.sf-t-muted {
+	:scope .sf-tool-body [data-role='omp.tool.source'] > [data-role='omp.tool.excerpt'] .sf-t-muted {
 		color: var(--t4);
 	}
 	:scope .sf-tool-body [data-role='omp.tool.file'] > * + * {
@@ -845,7 +827,11 @@
 	}
 	:scope .sf-md .md a {
 		color: var(--omp-mdLink, var(--accent-ink));
-		text-decoration-color: color-mix(in srgb, var(--omp-mdLink, var(--accent-ink)) 38%, transparent);
+		text-decoration-color: color-mix(
+			in srgb,
+			var(--omp-mdLink, var(--accent-ink)) 38%,
+			transparent
+		);
 	}
 	:scope .sf-md .md a:hover {
 		text-decoration-color: var(--omp-mdLink, var(--accent-ink));
@@ -1085,7 +1071,6 @@
 	}
 }
 
-
 /* ---------- notices, markers, errors: one line each, the gutter carries the tone */
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
 	:scope .sf-section[data-role^='omp.notice.'] > .sf-section-head,
@@ -1177,10 +1162,7 @@
 		padding: 0 6px;
 		border-radius: 3px;
 	}
-	:scope
-		.sf-card:is([data-role='omp.custom'], [data-role='omp.hook'])
-		> .sf-card-head
-		.sf-head {
+	:scope .sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) > .sf-card-head .sf-head {
 		font: 600 var(--sf-fs)/var(--sf-lh) var(--tv-font, var(--mono));
 	}
 	:scope
@@ -1547,9 +1529,7 @@
 		top: 8px;
 		right: 8px;
 	}
-	:scope
-		.sf-col[data-role^='omp.editor']
-		> :is([data-role='omp.composer.line'], .sf-editor) {
+	:scope .sf-col[data-role^='omp.editor'] > :is([data-role='omp.composer.line'], .sf-editor) {
 		gap: var(--sf-cw);
 		align-items: baseline;
 		min-height: 40px;
@@ -1564,9 +1544,7 @@
 			margin 0.32s var(--ease);
 	}
 	/* talking to a /btw note: the box rings in the accent and glows */
-	:scope
-		.sf-col[data-role='omp.editor.btw']
-		> :is([data-role='omp.composer.line'], .sf-editor) {
+	:scope .sf-col[data-role='omp.editor.btw'] > :is([data-role='omp.composer.line'], .sf-editor) {
 		box-shadow:
 			inset 0 0 0 1px rgb(from var(--accent) r g b/70%),
 			0 0 0 3px rgb(from var(--accent) r g b/12%),
@@ -1949,13 +1927,11 @@
 		font: inherit;
 		color: var(--t3);
 	}
-	:scope
-		.sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):hover {
+	:scope .sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):hover {
 		background: var(--l1);
 		color: var(--t1);
 	}
-	:scope
-		.sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):active {
+	:scope .sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):active {
 		transform: none;
 		scale: none;
 	}
@@ -2141,14 +2117,12 @@
 	}
 }
 
-
 /* ---------- full-screen covers (apps, the prefs page, screen pickers) span the pane, off the transcript's measure */
 .tv-cover > .sf-chat-console.sf-main:not([data-surface='omp.rewind']) {
 	max-width: none;
 	margin: 0;
 	padding-left: 0;
 }
-
 
 /* ---------- frames: a hairline box on the pane's color; no glass, rim light or drop */
 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
@@ -3996,7 +3970,6 @@
 	}
 }
 
-
 /* ask: ( ) / (•) radios, [ ] / [x] checks marking what is chosen (the highlight is the row's
    fill), the recommended tag as text; in the composer's place, every part on the prompt box's
    measure and the action bar a key legend (esc skip) under a hairline */
@@ -4139,10 +4112,7 @@
 		line-height: var(--sf-lh);
 		color: var(--t3);
 	}
-	:scope
-		.sf-list[data-role='omp.ask.options']
-		.sf-item[data-role='omp.ask.other']
-		.sf-item-label {
+	:scope .sf-list[data-role='omp.ask.options'] .sf-item[data-role='omp.ask.other'] .sf-item-label {
 		font-weight: 400;
 		color: var(--t2);
 	}

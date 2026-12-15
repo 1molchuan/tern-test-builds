@@ -48,8 +48,7 @@ use stencil_term::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, NodeId, PaintCx, Painted, Retention, SvgElement, Tag, color::Rgba, css::Property,
-	gfx,
+	Document, NodeId, PaintCx, Painted, Retention, SvgElement, Tag, color::Rgba, css::Property, gfx,
 };
 
 use crate::{

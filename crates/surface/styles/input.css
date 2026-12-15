@@ -564,7 +564,11 @@
 	.sf-editor.markdown .md-link {
 		color: var(--omp-mdLink, var(--accent-ink));
 		text-decoration: underline;
-		text-decoration-color: color-mix(in srgb, var(--omp-mdLink, var(--accent-ink)) 38%, transparent);
+		text-decoration-color: color-mix(
+			in srgb,
+			var(--omp-mdLink, var(--accent-ink)) 38%,
+			transparent
+		);
 	}
 	.sf-editor.markdown :is(.md-h1, .md-h2, .md-h3, .md-h4) {
 		font-weight: 650;
@@ -1319,7 +1323,6 @@
 		opacity: 0;
 	}
 }
-
 
 /* ---------- a hidden pane, or a pane not typed in: a steady caret */
 @scope (.sf-region, .sf-editor, .sf-input, .sf-overlay, .sf-hovercard, .sf-toast) {

@@ -829,7 +829,6 @@
 	}
 }
 
-
 /* ---------- bottom bar: model chip · effort chip · tok/s · facts · usage ·
    send. Styles that mix Geist chip labels with mono numbers put them on one
    baseline (omp-chat-reader.css, omp-chat-spine.css) */
@@ -1973,7 +1972,6 @@
 	}
 }
 
-
 /* ---------- job lines: under the activity line, one line per background
    job of the turn still running (`omp.hud.job`: its state dot · what the
    job is for · its latest output line · its clock), two at most, then
@@ -2828,7 +2826,6 @@
 		opacity: 1;
 	}
 }
-
 
 /* phone: the context meter runs inside the pill, a 2pt track along its bottom inner edge, inset by the radius;
    share and window show only on hold */

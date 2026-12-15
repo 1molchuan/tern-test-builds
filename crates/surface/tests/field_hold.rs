@@ -188,11 +188,17 @@ fn a_finger_lifting_from_the_hosts_selection_keeps_it() {
 	pane.view.take();
 
 	pane.touch_down(at);
-	pane.view.host_select(&mut pane.app.ui, 6, 11).expect("selects");
+	pane
+		.view
+		.host_select(&mut pane.app.ui, 6, 11)
+		.expect("selects");
 	pane.lift(at);
 	let out = pane.view.take();
 	assert!(carets(&out).is_empty(), "{out:?}");
-	let host = pane.view.host_text(&mut pane.app.ui, true).expect("published");
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
 	assert_eq!(host.selection, (6, 11), "\"world\" stays selected");
 
 	// A tap still places the caret.

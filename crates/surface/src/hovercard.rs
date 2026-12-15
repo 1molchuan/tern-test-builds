@@ -37,10 +37,10 @@
 //! - the pointer resting [`DELAY_MS`] on a host opens its card, [`WARM_MS`]
 //!   while a tooltip shows or one just hid ([`InputState::tooltip_warm`]);
 //!   moving from an open card's host to another host switches at once;
-//! - it stays open while the pointer is over the host or the card, the
-//!   pointer heading for the card keeping the host hovered across the gap
-//!   ([`Document::set_aim_host`]: the safe triangle), and closes
-//!   [`GRACE_MS`] after it left both;
+//! - it stays open while the pointer is over the host or the card, the pointer
+//!   heading for the card keeping the host hovered across the gap
+//!   ([`Document::set_aim_host`]: the safe triangle), and closes [`GRACE_MS`]
+//!   after it left both;
 //! - a press, key or scroll ([`InputState::dismissals`]) closes it at once, and
 //!   that host opens none again until the pointer leaves it.
 //!

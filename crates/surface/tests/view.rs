@@ -5478,7 +5478,13 @@ fn field_carets_fit_their_text_even_when_the_grid_is_taller_or_shorter() {
 			pane.sync();
 			let beam = classed_under(&pane, "answer", "sf-caret");
 			// As tall as the 14px font's text, not its 22px line.
-			let font = pane.app.ui.font_metrics(beam).expect("caret").metrics.extent;
+			let font = pane
+				.app
+				.ui
+				.font_metrics(beam)
+				.expect("caret")
+				.metrics
+				.extent;
 			let ui = &pane.app.ui;
 			let field = ui.rect_now(pane.el("answer").unwrap()).raw();
 			let caret = ui.rect_now(beam).raw();
@@ -5489,7 +5495,13 @@ fn field_carets_fit_their_text_even_when_the_grid_is_taller_or_shorter() {
 			assert!((caret.h - font).abs() < 0.6 && caret.h < line.h, "{caret:?} on {line:?}");
 		}
 		let beam = classed_under(&pane, "draft", "sf-caret");
-		let font = pane.app.ui.font_metrics(beam).expect("caret").metrics.extent;
+		let font = pane
+			.app
+			.ui
+			.font_metrics(beam)
+			.expect("caret")
+			.metrics
+			.extent;
 		let ui = &pane.app.ui;
 		let scroller = ui
 			.rect_now(classed_under(&pane, "draft", "sf-ed-scroll"))
@@ -7420,7 +7432,6 @@ fn the_composer_bar_shows_only_the_host_chips_it_takes() {
 	pane.sync();
 	assert_eq!(shown(&pane), [true, true, true], "a bar naming none takes them all");
 }
-
 
 #[test]
 fn a_narrow_composer_bar_drops_whole_items_in_order() {
@@ -14486,15 +14497,18 @@ fn a_commit_chip_shows_its_commit_once_the_host_found_it() {
 
 	let full = format!("f474651040{}", "0".repeat(30));
 	let now = stencil_time::clock::now().as_second();
-	pane.view.commit_read(id, Some(CommitCard {
-		id:      full,
-		author:  String::from("Ada"),
-		time:    now - 2 * 3_600,
-		subject: String::from("Fix the parser's lookahead"),
-		files:   3,
-		adds:    42,
-		dels:    17,
-	}));
+	pane.view.commit_read(
+		id,
+		Some(CommitCard {
+			id:      full,
+			author:  String::from("Ada"),
+			time:    now - 2 * 3_600,
+			subject: String::from("Fix the parser's lookahead"),
+			files:   3,
+			adds:    42,
+			dels:    17,
+		}),
+	);
 	pane.sync();
 	let cards = with_class(&pane, "sf-hovercard");
 	assert_eq!(cards.len(), 1, "it opens in place once found");

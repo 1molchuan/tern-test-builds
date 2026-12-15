@@ -91,11 +91,12 @@
 //! [`Output::Menu`] on the tray node) offers Open chat (`tray.open`, the
 //! agent's transcript), Steer… for an agent under way
 //! (`agent.steer`), Stop turn or Cancel while it is live (`tray.stop`), Kill
-//! for an agent (`tray.kill`) and Dismiss once it settled (`tray.dismiss`), with
-//! Dismiss All Finished (`tray.dismiss_all`) when two or more agents settled; the
-//! done card has none. Kill takes a second press within [`KILL_MS`]: the first
-//! draws `button.sf-deco.sf-tray-kill` ("Kill? Press again") over the card's
-//! last line, which sends it, as does the menu's item again.
+//! for an agent (`tray.kill`) and Dismiss once it settled (`tray.dismiss`),
+//! with Dismiss All Finished (`tray.dismiss_all`) when two or more agents
+//! settled; the done card has none. Kill takes a second press within
+//! [`KILL_MS`]: the first draws `button.sf-deco.sf-tray-kill` ("Kill? Press
+//! again") over the card's last line, which sends it, as does the menu's item
+//! again.
 //!
 //! The lane under the cards holds the scrubber, the counts per state (of
 //! agents and jobs: the done card counts as the `count` finished agents it
@@ -157,13 +158,13 @@
 //! composer and its context line as without a tray, and in the status row
 //! (`.sf-tray-dotted`), right after its words and before its todo (CSS
 //! sizes the words to their text, so the working row's spinner always leads
-//! the line and the dots follow it), `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]
-//! [data-waiting][.stack]…, button.sf-tray-more]`: a dot per card
-//! ([`sync_dots`], in the cards' order as the scrubber's segments) while any
-//! is queued, running or failed, the settled ones (done, stopped) having
-//! none; once every card has settled, those in a row that settled alike
-//! share one, as does the done card, with how many they stand for after its
-//! glyph (`.stack >
+//! the line and the dots follow it), `span.sf-deco.sf-tray-dots >
+//! [i.sf-tray-pip[data-status] [data-waiting][.stack]…, button.sf-tray-more]`:
+//! a dot per card ([`sync_dots`], in the cards' order as the scrubber's
+//! segments) while any is queued, running or failed, the settled ones (done,
+//! stopped) having none; once every card has settled, those in a row that
+//! settled alike share one, as does the done card, with how many they stand for
+//! after its glyph (`.stack >
 //! span.sf-tray-pip-n`, [`dot_runs`]), at most [`MAX_DOTS`] dots then a
 //! `+N` pill (its title how many more);
 //! the tray mounts them again when the status row they sat in went
@@ -658,7 +659,8 @@ impl Tray {
 
 	/// The dot of card `i`, if it has one ([`dot_runs`]).
 	fn dot_of(&self, i: usize) -> Option<NodeId> {
-		self.dotted
+		self
+			.dotted
 			.iter()
 			.find_map(|&(card, el)| (card == i).then_some(el))
 	}
@@ -1816,9 +1818,12 @@ fn card_menu(t: &Tray, card: NodeId, now: f64) -> Option<Vec<MenuItem>> {
 	}
 	if matches!(c.status, Status::Done | Status::Failed | Status::Stopped) {
 		items.push(item(format!("tray.dismiss={r}"), tr!("tray.dismiss"), "x"));
-		// Every settled agent at once, running ones left alone (omp's `tray.dismiss_all`).
+		// Every settled agent at once, running ones left alone (omp's
+		// `tray.dismiss_all`).
 		let settled = |c: &&Card| {
-			c.agent && c.r#ref != "done" && matches!(c.status, Status::Done | Status::Failed | Status::Stopped)
+			c.agent
+				&& c.r#ref != "done"
+				&& matches!(c.status, Status::Done | Status::Failed | Status::Stopped)
 		};
 		if c.agent && t.cards.iter().filter(settled).nth(1).is_some() {
 			items.push(item("tray.dismiss_all=".into(), tr!("tray.dismiss_all"), "x"));
@@ -2273,8 +2278,11 @@ fn roll(ui: &mut UiDocument, t: &mut Tray, ev: &mut Event, d: f32) {
 
 /// The card of the dot `target` is in.
 fn dot_at(ui: &UiDocument, t: &Tray, target: NodeId) -> Option<usize> {
-	ui.inclusive_ancestors(target)
-		.find_map(|n| t.dotted.iter().find_map(|&(card, el)| (el == n).then_some(card)))
+	ui.inclusive_ancestors(target).find_map(|n| {
+		t.dotted
+			.iter()
+			.find_map(|&(card, el)| (el == n).then_some(card))
+	})
 }
 
 /// Where window x `x` falls on the scrubber, in cards (`0..n`).
