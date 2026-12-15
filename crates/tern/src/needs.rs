@@ -32,7 +32,11 @@
 use std::borrow::Cow;
 
 use stencil_i18n::tr;
-use stencil_term::status::{Blocker, Records, State};
+use stencil_term::{
+	Screen,
+	status::{Blocker, Records, State},
+	surface::Derived,
+};
 use web_time::Instant;
 
 use crate::{
@@ -321,6 +325,41 @@ pub struct Needs {
 	notices: Vec<Notice>,
 	/// Inbox entries numbered below it were read already.
 	next:    u64,
+	/// The structured prompt each waiting pane's live surface held when last
+	/// read: a sync reads a surface again only once its document changed.
+	asked:   stencil_hash::HashMap<u64, Asked>,
+}
+
+/// The prompt a pane's live surface `surface` asked at one revision of its
+/// document ([`attention::prompt_all`], which reads that document alone).
+#[derive(Debug)]
+struct Asked {
+	surface: String,
+	prompt:  Derived<Option<Prompt>>,
+}
+
+/// [`attention::prompt_all`] of `screen`, pane `pane`'s, reusing what
+/// `asked` read of the same surface at the same document revision.
+fn asked(
+	asked: &mut stencil_hash::HashMap<u64, Asked>,
+	pane: u64,
+	screen: &Screen,
+) -> Option<Prompt> {
+	let Some(surface) = screen.surfaces().live() else {
+		asked.remove(&pane);
+		return None;
+	};
+	let epoch = surface.doc().epoch();
+	if let Some(seen) = asked.get(&pane).filter(|a| a.surface == surface.id())
+		&& let Some(prompt) = seen.prompt.get(epoch)
+	{
+		return prompt.clone();
+	}
+	let prompt = attention::prompt_all(screen, "");
+	let mut read = Derived::default();
+	read.set(epoch, prompt.clone());
+	asked.insert(pane, Asked { surface: surface.id().to_owned(), prompt: read });
+	prompt
 }
 
 impl Needs {
@@ -371,7 +410,7 @@ impl Needs {
 			if (record.is_none() && notice.is_none()) || muted(s, pane.id) {
 				continue;
 			}
-			let prompt = attention::prompt_all(term.screen(), "");
+			let prompt = asked(&mut self.asked, pane.id, term.screen());
 			let group = Group::of(prompt.as_ref().map(|p| p.kind), record.and_then(|r| r.blocker));
 			let title = said(prompt.as_ref().map(|p| p.text.clone()))
 				.or_else(|| said(record.and_then(|r| r.msg.clone())))
@@ -401,6 +440,9 @@ impl Needs {
 			seen.push(fresh.key);
 			changed |= self.put(fresh, again.contains(&pane.id), now);
 		}
+		self
+			.asked
+			.retain(|pane, _| seen.contains(&Key::Waits(*pane)));
 		for e in s
 			.inbox
 			.entries()
@@ -828,6 +870,47 @@ mod tests {
 				(s.group, cards)
 			})
 			.collect()
+	}
+
+	#[test]
+	fn a_card_follows_its_surface_question_as_it_changes() {
+		let (mut s, fed) = session();
+		let feed = Inbox::new();
+		let screen = Screen::with_config(80, 24, stencil_term::Config {
+			surfaces: true,
+			..stencil_term::Config::default()
+		});
+		s.pane_mut(fed[3].0).expect("a pane").term = Some(Terminal::remote(screen, Played, &feed));
+		let pane = (fed[3].0, feed);
+		let frame = |seq: u64, ops: serde_json::Value| {
+			format!("\x1b_tsp;f;{}\x1b\\", serde_json::json!({"sf": "s1", "s": seq, "ops": ops}))
+		};
+		let open = format!(
+			"\x1b_tsp;o;{}\x1b\\",
+			serde_json::json!({"id": "s1", "mode": "inline", "role": "omp.session"})
+		);
+		let ask = frame(
+			1,
+			serde_json::json!([[
+				"add", "layer", "s1", null,
+				{"id": "layer", "k": "col", "c": [
+					{"id": "ask", "k": "overlay", "p": {"role": "omp.overlay.ask"}, "c": [
+						{"id": "ask.q", "k": "md", "p": {"role": "omp.ask.question", "md": "Which database?"}}
+					]}
+				]}
+			]]),
+		);
+		play(&mut s, &pane, &[QUESTION, open.as_bytes(), ask.as_bytes()].concat());
+		let mut needs = Needs::default();
+		let title = |needs: &Needs| needs.item(Key::Waits(pane.0)).map(|i| i.title.clone());
+		needs.sync(&s, 0.0);
+		assert_eq!(title(&needs).as_deref(), Some("Which database?"));
+		needs.sync(&s, 1.0);
+		assert_eq!(title(&needs).as_deref(), Some("Which database?"));
+		let reworded = frame(2, serde_json::json!([["set", "ask.q", {"md": "Which cache?"}]]));
+		play(&mut s, &pane, reworded.as_bytes());
+		needs.sync(&s, 2.0);
+		assert_eq!(title(&needs).as_deref(), Some("Which cache?"));
 	}
 
 	#[test]

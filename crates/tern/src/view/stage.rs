@@ -4184,7 +4184,7 @@ pub fn fit(app: &mut Tern) {
 			places,
 			run_code,
 		) {
-			plans.push((view.id, planned));
+			plans.push((view.id, planned, run_code));
 		}
 	}
 	if !plans.is_empty() {
@@ -4200,14 +4200,14 @@ pub fn fit(app: &mut Tern) {
 		};
 		let prep = plans
 			.iter()
-			.find(|(id, _)| *id == view.id)
-			.map(|(_, planned)| {
+			.find(|(id, ..)| *id == view.id)
+			.map(|&(_, planned, run_code)| {
 				(
-					*planned,
+					planned,
 					session
 						.pane(view.id)
 						.and_then(|p| composer_place(places, || session.place(p))),
-					super::runs::here(session, view.id),
+					run_code,
 					session.chat_tags(view.id),
 					session.shows_checkout(view.id),
 				)
@@ -4267,13 +4267,13 @@ pub fn fit(app: &mut Tern) {
 /// ([`stencil_termview::Resize::apply`]). The caller starts rewrapping
 /// immediately, with idle interactive workers helping when several panes
 /// resize.
-fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
+fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned, bool)]) {
 	use stencil_thread::Qos;
 	let jobs: Vec<_> = session
 		.panes
 		.iter_mut()
 		.filter_map(|pane| {
-			let (_, planned) = plans.iter().find(|(id, _)| *id == pane.id)?;
+			let (_, planned, _) = plans.iter().find(|(id, ..)| *id == pane.id)?;
 			Some((pane.term.as_mut()?, planned.fit.resize?))
 		})
 		.collect();
