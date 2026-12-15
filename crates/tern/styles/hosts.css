@@ -713,8 +713,13 @@
 		color: var(--t3);
 		flex: none;
 	}
+	/* a long name ellipsizes instead of pushing the row past the dialog */
 	.nm {
+		min-width: 0;
 		font: 500 13px var(--sans);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.sub {
 		margin-left: auto;
