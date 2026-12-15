@@ -42,19 +42,41 @@ use super::{
 	VolumeBarPainted, VolumeBarState, format_fps, format_rate, format_time_pair, format_timecode,
 	fraction_x, is_secondary_click, media_extension, next_rate, set_button_icon, set_vol_drag,
 };
-use crate::{EditorAction, host::with_state};
+use crate::{EditorAction, EditorPolicy, host::with_state};
 
 /// How long the transport bar stays after the pointer last moved over a
 /// playing video, a key acted or a tap raised it (ms).
 const HUD_IDLE_MS: f64 = 2_500.0;
 
 /// Identifies the source currently loaded or opening in [`VideoView`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum VideoSourceKey {
 	#[default]
 	None,
 	Path(PathBuf),
 	Bytes(Arc<[u8]>),
+}
+
+impl VideoSourceKey {
+	/// Whether both name the same file or the same bytes.
+	fn same(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Path(a), Self::Path(b)) => a == b,
+			(Self::Bytes(a), Self::Bytes(b)) => Arc::ptr_eq(a, b),
+			_ => false,
+		}
+	}
+}
+
+/// Where a video stands, carried between two players of it (an inline one
+/// and the host's larger view, [`crate::VideoFocus`]):
+/// [`VideoView::handoff`] takes it, [`VideoView::resume`] goes on from it.
+#[derive(Clone)]
+pub struct Handoff {
+	key:     VideoSourceKey,
+	source:  MediaSource,
+	at:      f64,
+	playing: bool,
 }
 
 /// Background worker task opening [`VideoPlayer`].
@@ -328,6 +350,11 @@ pub struct VideoView {
 	last_pos_secs:  f64,
 	duration_secs:  Option<f64>,
 	scrubbing_vol:  bool,
+	/// What it opened last, for a [`Handoff`].
+	source:         Option<MediaSource>,
+	/// Where to go, and whether to play, once the opening source lands
+	/// ([`VideoView::resume`]).
+	pending:        Option<(f64, bool)>,
 	/// Whether a mouse or pen is over the view.
 	hover:          bool,
 	/// Whether it rests on the transport bar (which holds the bar up).
@@ -358,8 +385,13 @@ impl VideoView {
 			NodeId::default(),
 			NodeId::default(),
 		);
-		let (mut error_box, mut err_ic, mut error_detail) =
-			(NodeId::default(), NodeId::default(), NodeId::default());
+		let (mut full, mut full_btn, mut error_box, mut err_ic, mut error_detail) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
 		let root = ui!(retain doc, parent =>
 			<div class="ed-video" tabindex="0" role="region" aria-label="Video player">
 				<div ref={&mut stage} class="ed-video-stage"/>
@@ -381,6 +413,9 @@ impl VideoView {
 							<button ref={&mut rate_btn} class="ed-av-rate" title="Playback speed" aria-label="Playback speed">"1×"</button>
 							<button ref={&mut loop_btn} class="ed-av-btn" title="Loop" aria-label="Toggle loop"/>
 						</div>
+						<div ref={&mut full} class="ed-av-group ed-video-full">
+							<button ref={&mut full_btn} class="ed-av-btn" title="Full screen (f)" aria-label="Full screen"/>
+						</div>
 					</div>
 				</div>
 				<div ref={&mut error_box} class="ed-av-error ed-off" role="alert">
@@ -397,6 +432,19 @@ impl VideoView {
 		decorative_icon(doc, Icon::Repeat, loop_btn);
 		set_button_icon(doc, mute_btn, Icon::Volume);
 		decorative_icon(doc, Icon::Warn, err_ic);
+		// The host's larger view, if it has one: the player opens it, or as
+		// that view goes back.
+		let large = doc
+			.context::<EditorPolicy>(root)
+			.and_then(|p| p.video_focus.as_ref().map(|f| f.large));
+		doc.toggle_class(full, "ed-off", large.is_none());
+		if large == Some(true) {
+			decorative_icon(doc, Icon::Shrink, full_btn);
+			doc.set_attr(full_btn, "title", "Exit full screen (f)");
+			doc.set_attr(full_btn, "aria-label", "Exit full screen");
+		} else {
+			decorative_icon(doc, Icon::Expand, full_btn);
+		}
 
 		doc.on(root, EventKind::KeyDown, move |doc, ev| on_keydown(doc, root, ev));
 		doc.on(root, EventKind::PointerMove, move |doc, ev| on_pointer_move(doc, root, ev));
@@ -412,9 +460,12 @@ impl VideoView {
 		doc.on(scrub, EventKind::PointerCancel, move |doc, _| on_scrub_cancel(doc, root));
 		doc.on(scrub, EventKind::PointerLeave, move |doc, _| on_scrub_leave(doc, root));
 
-		for btn in [play_btn, prev_btn, next_btn, rate_btn, loop_btn, mute_btn] {
+		for btn in [play_btn, prev_btn, next_btn, rate_btn, loop_btn, mute_btn, full_btn] {
 			doc.on(btn, EventKind::PointerDown, |_, ev| ev.stop());
 		}
+		doc.on(full_btn, EventKind::Click, move |doc, _| {
+			focus_toggle(doc, root);
+		});
 		doc.on(play_btn, EventKind::Click, move |doc, _| {
 			with_video(doc, root, |doc, v| v.toggle(doc));
 		});
@@ -482,6 +533,8 @@ impl VideoView {
 			last_pos_secs: 0.0,
 			duration_secs: None,
 			scrubbing_vol: false,
+			source: None,
+			pending: None,
 			hover: false,
 			over_hud: false,
 			hud_until: 0.0,
@@ -551,6 +604,8 @@ impl VideoView {
 	/// player and GPU texture.
 	fn open_source(&mut self, doc: &mut Document, source: MediaSource) {
 		self.clear_active(doc);
+		self.source = Some(source.clone());
+		self.pending = None;
 		self.error = None;
 		self.info = None;
 		self.duration_secs = None;
@@ -703,6 +758,48 @@ impl VideoView {
 	pub fn release(&mut self, doc: &mut Document) {
 		self.clear_active(doc);
 		self.source_key = VideoSourceKey::None;
+		self.source = None;
+		self.pending = None;
+	}
+
+	/// Where the video stands (its source, time, whether it plays), for
+	/// another player of it to go on from ([`Self::resume`]); `None` until
+	/// it opened.
+	pub fn handoff(&self) -> Option<Handoff> {
+		let st = self.player.as_ref()?.state();
+		Some(Handoff {
+			key:     self.source_key.clone(),
+			source:  self.source.clone()?,
+			at:      st.position_secs,
+			playing: st.playing,
+		})
+	}
+
+	/// Goes on from `from`: its time, playing if it played; opens its source
+	/// first when this player shows another.
+	pub fn resume(&mut self, doc: &mut Document, from: Handoff) {
+		let Handoff { key, source, at, playing } = from;
+		if self.player.is_some() && self.source_key.same(&key) {
+			self.go_to(doc, at, playing);
+			return;
+		}
+		self.source_key = key;
+		self.open_source(doc, source);
+		self.pending = Some((at, playing));
+	}
+
+	/// Seeks to `at` and plays or pauses.
+	fn go_to(&mut self, doc: &mut Document, at: f64, playing: bool) {
+		self.seek_to(doc, at);
+		if let Some(player) = &self.player {
+			if playing {
+				player.play();
+			} else {
+				player.pause();
+			}
+			let st = player.state();
+			self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
+		}
 	}
 
 	/// Drops the active player, open task, and GPU texture.
@@ -744,6 +841,9 @@ impl VideoView {
 				self.sync_timecode(doc, st.position_secs, self.duration_secs);
 				self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 				self.sync_ratio(doc);
+				if let Some((at, playing)) = self.pending.take() {
+					self.go_to(doc, at, playing);
+				}
 			},
 			Err(msg) => {
 				self.error = Some(msg.clone());
@@ -918,8 +1018,17 @@ impl VideoView {
 
 	fn seek_delta(&mut self, doc: &mut Document, delta_secs: f64) {
 		if let Some(player) = &self.player {
+			let at = player.state().position_secs + delta_secs;
+			self.seek_to(doc, at);
+		}
+	}
+
+	/// Seeks to `at` seconds, clamped to the video, moving the timeline and
+	/// time with it.
+	fn seek_to(&mut self, doc: &mut Document, at: f64) {
+		if let Some(player) = &self.player {
 			let st = player.state();
-			let target = (st.position_secs + delta_secs).max(0.0);
+			let target = at.max(0.0);
 			let target = st.duration_secs.map_or(target, |d| target.min(d));
 			player.seek(target);
 			self.last_pos_secs = target;
@@ -1060,6 +1169,15 @@ fn with_video(doc: &mut Document, root: NodeId, f: impl FnOnce(&mut Document, &m
 	with_state::<VideoView, _>(doc, root, f);
 }
 
+/// Opens the host's larger view of the video (or, from it, goes back):
+/// the full-screen button and `f` ([`crate::VideoFocus`]); whether it did.
+fn focus_toggle(doc: &mut Document, root: NodeId) -> bool {
+	let toggle = doc
+		.context::<EditorPolicy>(root)
+		.and_then(|p| p.video_focus.as_ref().map(|f| Rc::clone(&f.toggle)));
+	toggle.is_some_and(|toggle| toggle(doc, root))
+}
+
 /// A mouse or pen moved over the view: the bar shows for [`HUD_IDLE_MS`].
 fn on_pointer_move(doc: &mut Document, root: NodeId, ev: &Event) {
 	if ev.pointer.kind == PointerType::Touch {
@@ -1148,6 +1266,9 @@ fn on_keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			v.poke_hud(doc);
 		}
 	});
+	if !handled && key.lowercase() == Key::Char('f') {
+		handled = focus_toggle(doc, root);
+	}
 	if handled {
 		ev.prevent();
 		ev.stop();

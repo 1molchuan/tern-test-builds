@@ -207,6 +207,9 @@ pub struct EditorPolicy {
 	/// Opens an inline image view's picture large (lightbox); `false` toggles
 	/// fit ↔ 100% in place.
 	pub view_image:         Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId) -> bool>>,
+	/// The host's larger view for videos; `None` hides the player's
+	/// full-screen button (read when the player mounts).
+	pub video_focus:        Option<VideoFocus>,
 	/// Goes back (`forward == false`) or forward through shown files.
 	pub history:            Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, bool) -> bool>>,
 	/// The rendered Markdown chord `press` presses (defaults to
@@ -247,6 +250,7 @@ impl Default for EditorPolicy {
 			waker:              None,
 			open_value_editor:  None,
 			view_image:         None,
+			video_focus:        None,
 			history:            None,
 			markdown_chord:     default_markdown_chord,
 			paste_image:        None,
@@ -275,6 +279,10 @@ impl PartialEq for EditorPolicy {
 			&& opt_rc_eq(&self.waker, &other.waker)
 			&& opt_rc_eq(&self.open_value_editor, &other.open_value_editor)
 			&& opt_rc_eq(&self.view_image, &other.view_image)
+			&& match (&self.video_focus, &other.video_focus) {
+				(Some(a), Some(b)) => a.large == b.large && Rc::ptr_eq(&a.toggle, &b.toggle),
+				(a, b) => a.is_none() && b.is_none(),
+			}
 			&& opt_rc_eq(&self.history, &other.history)
 			&& std::ptr::fn_addr_eq(self.markdown_chord, other.markdown_chord)
 			&& opt_rc_eq(&self.paste_image, &other.paste_image)
@@ -295,6 +303,7 @@ impl fmt::Debug for EditorPolicy {
 			.field("waker", &self.waker.is_some())
 			.field("open_value_editor", &self.open_value_editor.is_some())
 			.field("view_image", &self.view_image.is_some())
+			.field("video_focus", &self.video_focus.as_ref().map(|f| f.large))
 			.field("history", &self.history.is_some())
 			.field("paste_image", &self.paste_image.is_some())
 			.field("pick_image", &self.pick_image.is_some())
@@ -303,6 +312,17 @@ impl fmt::Debug for EditorPolicy {
 			.field("popup", &self.popup.is_some())
 			.finish_non_exhaustive()
 	}
+}
+
+/// A host's larger view for an inline video (Tern's lightbox), behind the
+/// video player's full-screen button and `f` ([`EditorPolicy::video_focus`]).
+#[derive(Clone)]
+pub struct VideoFocus {
+	/// Whether the player is that larger view: its button goes back.
+	pub large:  bool,
+	/// Shows the player at the node large (or, from the larger view, back in
+	/// place); whether it did.
+	pub toggle: Rc<dyn Fn(&mut stencil_ui::Document, NodeId) -> bool>,
 }
 
 /// Returns the [`Wake`] from [`EditorPolicy`] at `node`, or `Wake::default()`.

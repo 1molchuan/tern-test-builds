@@ -248,6 +248,10 @@
 	backdrop-filter: var(--ed-av-filter);
 	box-shadow: var(--ed-av-shadow);
 }
+/* the full-screen capsule where the host has no larger view (video.rs) */
+.ed-av-group.ed-off {
+	display: none;
+}
 .ed-av-sp {
 	flex: 1 1 auto;
 	min-width: 4px;
