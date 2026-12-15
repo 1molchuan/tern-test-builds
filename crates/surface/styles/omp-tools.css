@@ -1652,9 +1652,13 @@
 	}
 	.sf-ck-t {
 		min-width: 0;
+		/* a path or a run of words joined by slashes breaks where it must
+		   rather than running past the list's edge */
+		overflow-wrap: anywhere;
 		color: var(--t2);
 	}
 	.sf-ck-note {
+		overflow-wrap: anywhere;
 		flex: 1 0 100%;
 		padding-left: 22px;
 		font-size: 12px;
