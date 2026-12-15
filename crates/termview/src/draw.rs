@@ -36,6 +36,8 @@ impl Grid {
 		self.cursor.seen = None;
 		self.cursor.travel = caret::Motion::default();
 		self.editor.composer_fx = caret::Motion::default();
+		self.editor.caret_read = None;
+		self.editor.placement.fx = None;
 		for fx in [self.cursor.fx, self.editor.fx_top] {
 			ui.update_painted::<Effects, _>(fx, |fx| fx.0.clear());
 		}
@@ -193,7 +195,7 @@ impl Grid {
 		let guessed = self.typing.predict.cursor().filter(|_| offset == 0);
 		let held = self.held_line();
 		let composition = compose::marked(&held, self.typing.preedit.as_ref())
-			.filter(|_| self.editor.caret_at.is_none())
+			.filter(|_| self.editor.placement.at.is_none())
 			.and_then(|p| {
 				let (r, c) = guessed.or_else(|| drawn.cursor_cell())?;
 				Composition::lay_out(&p, (r, c), screen.cols())

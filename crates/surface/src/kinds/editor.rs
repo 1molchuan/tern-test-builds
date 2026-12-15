@@ -510,6 +510,8 @@ struct Ed {
 	/// The text's geometry as last read for the host's text system
 	/// ([`host_text`]); dropped when the text draws anew.
 	geom:       Option<Geom>,
+	/// The last committed caret box read for the host's text system.
+	host_caret: Option<HostCaret>,
 	/// The program's selection anchor as last sent.
 	anchor:     Option<usize>,
 	/// The decorations as last sent.
@@ -584,6 +586,36 @@ struct Geom {
 	at:    gfx::Rect,
 	/// The lines.
 	lines: Vec<FieldLine>,
+}
+
+/// A caret's viewport box and the document state it was read from.
+struct HostCaret {
+	node:       NodeId,
+	generation: u64,
+	placement:  stencil_ui::layout::PlacementEpoch,
+	scale:      f32,
+	rect:       gfx::Rect,
+}
+
+impl HostCaret {
+	fn read(cache: &mut Option<Self>, ui: &Document, node: NodeId) -> gfx::Rect {
+		if ui.needs_flush() || ui.placement_animating(node) {
+			*cache = None;
+			return ui.rect_now(node).raw();
+		}
+		let generation = ui.generation();
+		let placement = ui.placement_epoch();
+		let scale = ui.scale;
+		if let Some(old) = cache.as_ref()
+			&& (old.node, old.generation, old.placement, old.scale)
+				== (node, generation, placement, scale)
+		{
+			return old.rect;
+		}
+		let rect = ui.rect_now(node).raw();
+		*cache = Some(Self { node, generation, placement, scale, rect });
+		rect
+	}
 }
 
 /// Typing a field keeps while its program cannot read input yet (the
@@ -1789,7 +1821,7 @@ pub fn host_text(ui: &Document, m: &mut Mounted) -> Option<HostText> {
 	let text = text.to_owned();
 	let selection = (utf16_to_byte(&text, anchor), utf16_to_byte(&text, focus));
 	let frame = ui.rect_now(scroll).raw();
-	let caret = ed.caret.map_or(frame, |c| ui.rect_now(c).raw());
+	let caret = ed.caret;
 	let typed = ed
 		.drawn
 		.as_ref()
@@ -1798,6 +1830,7 @@ pub fn host_text(ui: &Document, m: &mut Mounted) -> Option<HostText> {
 	let current = !ui.styles().dirty && !ui.layout().dirty;
 	let at = ui.rect_now(flow).raw();
 	let ed = m.state::<Ed>();
+	let caret = caret.map_or(frame, |c| HostCaret::read(&mut ed.host_caret, ui, c));
 	let lines = match (typed, ed.drawn.as_ref()) {
 		(Some(typed), Some(d)) => {
 			if let Some(g) = ed.geom.as_ref().filter(|g| !current || g.at == at) {

@@ -139,7 +139,7 @@ impl Grid {
 	/// Scrolls the focused field's caret in a block ([`Grid::set_caret`])
 	/// into view by as little as it takes, while it is out of view.
 	pub(super) fn reveal_field(&mut self, ui: &mut Document, term: &mut Terminal) {
-		let Some(caret) = self.editor.field.filter(|&c| ui.contains(c)) else {
+		let Some(caret) = self.editor.placement.field.filter(|&c| ui.contains(c)) else {
 			return;
 		};
 		let Some((key, el)) = self

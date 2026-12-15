@@ -1038,32 +1038,49 @@ struct Editor {
 	/// `.tv-fx.top`: the composer caret's trails, pulses and glide, over the
 	/// dock ([`Effects`]).
 	fx_top:        NodeId,
-	/// The composer's caret element while it has focus.
-	composer_at:   Option<NodeId>,
+	/// The committed geometry read last, when no layout work was pending.
+	caret_read:    Option<CaretRead>,
+	/// The last applied placement, independent of unrelated document changes.
+	placement:     CaretPlacement,
 	/// Where the composer's caret shows mid-glide and the boxes its effects
 	/// run between (`.tv` px).
 	composer_fx:   caret::Motion,
 	/// The dock's caret shape and blink classes as
 	/// [`Grid::style_composer`] last set them.
-	caret_classes: std::cell::Cell<Option<[bool; 6]>>,
-	/// The focused surface editor's caret in the cells' own px (from
-	/// `.tv-rows`' origin, before transforms, whole): the IME field follows
-	/// it instead of the terminal cursor.
-	caret_at:      Option<Vec2>,
-	/// The focused surface editor sits in the dock (the program's
-	/// composer): a plain Return in it sends, so it re-locks the tail.
-	composer:      bool,
+	caret_classes: Option<[bool; 6]>,
 	/// A plain Return in the composer keeps the view: its sends are answered
 	/// away from the live end ([`Grid::set_composer_stays`]).
 	stays:         bool,
-	/// The focused surface editor's caret element outside the dock (a field
-	/// in a block): typing into it keeps the view on it, not at the live
-	/// end ([`Grid::send_typed`]).
-	field:         Option<NodeId>,
 	/// The program keeps the keys for what its surface draws, no editor
 	/// focused (an ask walking its options): they move what shows there,
 	/// so the view stays ([`Grid::set_keys_held`]).
 	held:          bool,
+}
+
+/// Inputs that allow reusing the last committed caret geometry.
+#[derive(Clone, Copy, PartialEq)]
+struct CaretRead {
+	node:       NodeId,
+	generation: u64,
+	placement:  stencil_ui::layout::PlacementEpoch,
+	scale:      f32,
+	frame:      Option<u64>,
+	style:      CursorStyle,
+}
+
+/// Where a surface editor has focus and what follows its caret.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct CaretPlacement {
+	/// The focused caret in the cells' own px (rounded, before transforms).
+	at:       Option<Vec2>,
+	/// The focused caret in the dock: Return there resumes following.
+	composer: Option<NodeId>,
+	/// The focused caret outside the dock: keep it in view while typing.
+	field:    Option<NodeId>,
+	/// The composer's glide/effects target in `.tv-fx.top` px, when shown.
+	fx:       Option<gfx::Rect>,
+	/// Whether Vim mode overrides the composer's configured shape.
+	vim:      bool,
 }
 
 /// Keyboard input: the focused field, IME composition and echo.
@@ -1842,7 +1859,7 @@ impl Grid {
 	/// Whether the input field sits at the caret of a surface editor in the
 	/// dock, the program's composer ([`Grid::set_caret`]).
 	pub const fn at_composer(&self) -> bool {
-		self.editor.composer
+		self.editor.placement.composer.is_some()
 	}
 }
 

@@ -63,9 +63,9 @@ impl Grid {
 	/// its sends are answered elsewhere ([`Grid::set_composer_stays`]); a
 	/// field in a block keeps the view on it.
 	const fn follows_typing(&self, sending: bool) -> bool {
-		self.editor.field.is_none()
+		self.editor.placement.field.is_none()
 			&& !self.editor.held
-			&& (!self.editor.composer || (sending && !self.editor.stays))
+			&& (!self.at_composer() || (sending && !self.editor.stays))
 	}
 
 	/// Sends keys or text the user typed (`sending`: a plain Return) to the
@@ -99,7 +99,7 @@ impl Grid {
 	/// user (a paste, dropped or picked paths), as typing goes: the view
 	/// stays put while the docked composer has the keys.
 	pub fn show_input(&mut self, ui: &mut Document, term: &mut Terminal) {
-		if !self.editor.composer {
+		if !self.at_composer() {
 			self.scroll_to_end(ui, term);
 		}
 	}
