@@ -138,6 +138,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Scrolling the Files pane is smoother, especially in large windows with many panes
 - Menus opened from a button that shows on hover, such as the Files header's ⋯, no longer jump when the pointer moves into them
 - Dragging across a Files block no longer selects its names, dates and kinds as text
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke

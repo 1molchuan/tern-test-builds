@@ -1,9 +1,7 @@
-//! The Files pane follows the window's width as it changes: past the narrow
-//! threshold it floats over the stage, wider it pushes the stage over, both
-//! ways, without being toggled.
+//! Files pane layout and scrolling in a headless window.
 
 use stencil_harness::{Session, Viewport};
-use stencil_tern::view::Tern;
+use stencil_tern::view::{Tern, quicklook};
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) {
@@ -63,6 +61,24 @@ fn virtual_rows_keep_each_icon_and_name_on_one_line() {
 	assert!(row.h > 0.0 && row.bottom() <= next.y, "{row:?} overlaps {next:?}");
 	assert!(icon.w > 0.0 && icon.right() <= name.x && name.w > 0.0, "{icon:?}, {name:?}");
 	assert!(name.y <= icon.center().y && icon.center().y <= name.bottom(), "{icon:?}, {name:?}");
+}
+
+#[test]
+fn scrolling_past_files_does_not_open_a_preview_for_each_row() {
+	let mut session = files("files-scroll-preview", 1280.0);
+	run(&mut session, "files model 10000");
+	run(&mut session, "hover \".ft-row[data-name='file000_000006.rs']\"");
+	run(&mut session, "wait 500");
+	assert!(quicklook::row_card(session.app()).is_some(), "resting opens the preview");
+	for _ in 0..4 {
+		run(&mut session, "wheel 0 48");
+		run(&mut session, "wait 30");
+		assert!(quicklook::row_card(session.app()).is_none(), "the wheel dismissed the preview");
+	}
+	run(&mut session, "hover \".ft-row[data-name='file000_000017.rs']\"");
+	run(&mut session, "wait 500");
+	let (_, file) = quicklook::row_card(session.app()).expect("a new rest opens the new file");
+	assert!(file.path.ends_with("file000_000017.rs"));
 }
 
 #[test]

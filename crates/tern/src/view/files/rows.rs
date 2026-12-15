@@ -242,6 +242,22 @@ fn bind(
 /// The running fold animation belongs to this entry, even if its index moves.
 struct Travel(AnimId);
 
+/// Per-entry inputs that can change without changing the tree. Selection
+/// joins depend on the neighbours even when this row stays selected.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Marks {
+	on:      bool,
+	up:      bool,
+	down:    bool,
+	cursor:  bool,
+	opened:  Option<bool>,
+	cur:     bool,
+	cut:     bool,
+	here:    bool,
+	here_in: bool,
+	hit:     bool,
+}
+
 /// What rows are filled from, borrowed from the session per sync.
 pub struct Fill<'a> {
 	/// The root's absolute path on its host.
@@ -274,6 +290,8 @@ pub struct Fill<'a> {
 	runs:      Vec<(usize, usize, bool)>,
 	/// The view settings.
 	view:      View,
+	/// Revision of localized labels and accessibility text.
+	locale:    u64,
 	/// Places among siblings.
 	sets:      &'a mut Sets,
 	/// How the rows moved, played by this sync's fills.
@@ -291,6 +309,36 @@ impl Fill<'_> {
 				doc.set_state(node, Travel(id));
 			}
 		}
+		let tail = r.tail;
+		let on = self.sel.contains(&tail);
+		let on_at = |at: Option<usize>| {
+			on && at
+				.and_then(|i| self.flat.get(i))
+				.is_some_and(|n| self.sel.contains(&n.tail))
+		};
+		let marks = Marks {
+			on,
+			up: on_at(row.checked_sub(1)),
+			down: on_at(row.checked_add(1)),
+			cursor: self.sel.cursor() == Some(&tail),
+			opened: self.opened.get(&tail).copied(),
+			cur: self.cur == Some(tail),
+			cut: self.cut.contains(&tail),
+			here: self.here == Some(tail),
+			here_in: self.here_in == Some(tail),
+			hit: self
+				.filter
+				.as_ref()
+				.is_some_and(|(matched, _)| matched.contains(&tail)),
+		};
+		// The node key already includes the root, query generation and path.
+		// A scroll moves retained entries without changing their contents.
+		let revision = (self.tree.generation(), r, self.view, self.locale, marks);
+		doc.memo::<Row, _>(node, revision, |doc, node| self.patch(doc, node, r, marks));
+	}
+
+	fn patch(&mut self, doc: &mut Document, node: NodeId, r: Row, marks: Marks) {
+		let Marks { on, up, down, cursor, opened, cur, cut, here, here_in, hit } = marks;
 		let tree = self.tree;
 		let tail = r.tail;
 		let kind = tree.kind(tail);
@@ -298,42 +346,24 @@ impl Fill<'_> {
 		let open = dir && tree.is_open(tail);
 		let expanded = dir.then_some(if open { "true" } else { "false" });
 		let ignored = tree.flags(r.node).has(Flags::IGNORED);
-		let on = self.sel.contains(&tail);
-		let on_at = |at: Option<usize>| {
-			on && at
-				.and_then(|i| self.flat.get(i))
-				.is_some_and(|n| self.sel.contains(&n.tail))
-		};
-		let up = on_at(row.checked_sub(1));
-		let down = on_at(row.checked_add(1));
-		let cursor = self.sel.cursor() == Some(&tail);
-		let opened = self.opened.get(&tail).copied();
-		let hit = self
-			.filter
-			.as_ref()
-			.is_some_and(|(matched, _)| matched.contains(&tail));
 		let status = if dir {
 			tree.aggregate(tail)
 		} else {
 			tree.status(tail)
 		};
 		let (pos, size) = self.sets.of(tree, self.view, r.node);
-		doc.memo::<super::drag::RowDropTarget, _>(
-			node,
-			(tree.generation(), self.flat.generation(), row),
-			|doc, node| {
-				let parent = if dir { tail } else { tree.parent(r.node) };
-				tree.rel_path(parent, &mut self.scratch);
-				let into = stencil_files::proto::join(self.root_path, &self.scratch);
-				tree.rel_path(r.node, &mut self.scratch);
-				doc.set_state(node, super::drag::RowDropTarget {
-					dir: into,
-					path: stencil_files::proto::join(self.root_path, &self.scratch),
-					dir_row: dir,
-					open,
-				});
-			},
-		);
+		doc.memo::<super::drag::RowDropTarget, _>(node, (tree.generation(), r), |doc, node| {
+			let parent = if dir { tail } else { tree.parent(r.node) };
+			tree.rel_path(parent, &mut self.scratch);
+			let into = stencil_files::proto::join(self.root_path, &self.scratch);
+			tree.rel_path(r.node, &mut self.scratch);
+			doc.set_state(node, super::drag::RowDropTarget {
+				dir: into,
+				path: stencil_files::proto::join(self.root_path, &self.scratch),
+				dir_row: dir,
+				open,
+			});
+		});
 		let name = tree.name_str(tail);
 		let lower = name.to_lowercase();
 		let ext = if dir {
@@ -400,9 +430,9 @@ impl Fill<'_> {
 				class:loading={dir && tree.load(tail) == Load::Loading}
 				class:failed={dir && tree.load(tail) == Load::Failed}
 				class:denied={dir && tree.error(tail) == Some("No permission")}
-				class:cut={self.cut.contains(&tail) || tree.is_cut(tail)}
-				class:here={self.here == Some(tail)} class:here-in={self.here_in == Some(tail)}
-				class:opened={opened.is_some()} class:dirty={opened == Some(true)} class:cur={self.cur == Some(tail)}
+				class:cut={cut || tree.is_cut(tail)}
+				class:here={here} class:here-in={here_in}
+				class:opened={opened.is_some()} class:dirty={opened == Some(true)} class:cur={cur}
 				class:hit={hit} class:dim={self.filter.is_some() && !hit}
 				class:s-new={status == Status::Untracked} class:s-stg={status == Status::Staged}
 				class:s-mod={status == Status::Modified} class:s-bad={status == Status::Conflicted}
@@ -736,23 +766,17 @@ fn run(app: &mut Tern, motion: Option<Motion>) {
 		return;
 	};
 	super::set_rows_len(app);
-	let body = super::body(app);
 	let here = super::here(app);
 	let focused = super::has_focus(app);
 	let nav = app.tree.root;
 	app.ui.toggle_class(nav, "focus", focused);
-	let zoom = super::zoom::factor(app);
 	let Tern { ui, session, tree: view, .. } = app;
-	let line = view.path_node(ui);
 	let Some(root) = session.files.root() else {
 		ui.memo::<Selection<NodeIx>, _>(items, (0_u64, None::<NodeIx>), |doc, items| {
 			doc.pin_item(items, None);
 		});
 		bind(ui, items, &mut [], std::iter::empty());
 		ui.item_band(items, 0..0).place(ui, &[]);
-		ui.remove_class(body, "pathed");
-		ui.remove_class(body, "scrolled");
-		crumbs(ui, line, std::iter::empty(), false);
 		return;
 	};
 	let (tree, flat, sel) = root.shown();
@@ -816,13 +840,8 @@ fn run(app: &mut Tern, motion: Option<Motion>) {
 		.filter(|f| f.answered)
 		.map(|f| (&f.matched, PathMatcher::new(&f.query)));
 	let settings = crate::filetree::view_of(&session.settings.file_tree);
-	let query = root
-		.filter
-		.as_ref()
-		.filter(|f| f.answered)
-		.map(|f| f.generation);
+	let (domain, query) = domain(root);
 	view.sets.validate((tree.generation(), settings, query));
-	let domain = stencil_hash::hash(&(&root.key, query));
 	let mut fill = Fill {
 		root_path: &root.key.path,
 		tree,
@@ -839,6 +858,7 @@ fn run(app: &mut Tern, motion: Option<Motion>) {
 		text: String::new(),
 		runs: Vec::new(),
 		view: settings,
+		locale: stencil_i18n::revision(),
 		sets: &mut view.sets,
 		motion,
 	};
@@ -856,14 +876,22 @@ fn run(app: &mut Tern, motion: Option<Motion>) {
 		},
 		|doc, node, i| fill.paint(doc, node, i),
 	);
-	let scroll = ui.node(body).scroll[1] / zoom;
-	let was = std::mem::replace(&mut view.top, scroll);
-	path(ui, (body, line), &fill, (was, scroll, zoom), domain);
 }
 
-/// After a scroll: the path line and viewport follow.
-pub fn scrolled(app: &mut Tern) {
-	fill(app, None);
+/// Rows and crumbs share identity within a root and its current filter.
+fn domain(root: &crate::filetree::Root) -> (u64, Option<u32>) {
+	let query = root
+		.filter
+		.as_ref()
+		.filter(|f| f.answered)
+		.map(|f| f.generation);
+	(stencil_hash::hash(&(&root.key, query)), query)
+}
+
+/// The path line follows the scroll even when the mounted band hasn't moved.
+pub(super) fn scrolled(app: &mut Tern) {
+	demand(app);
+	path(app);
 }
 
 /// The path line over the body's top: the folders the scrolled rows sit
@@ -879,14 +907,21 @@ pub fn scrolled(app: &mut Tern) {
 /// leave upward and the new ones arrive from below, and the other way
 /// scrolling up (`.rise`, `.sink`, `.rise-out`, `.sink-out`: files.css).
 /// A leaving crumb keeps its presented box until its CSS exit finishes.
-fn path(
-	doc: &mut Document,
-	(body, line): (NodeId, NodeId),
-	fill: &Fill<'_>,
-	(was, scroll, zoom): (f32, f32, f32),
-	domain: u64,
-) {
-	let (tree, flat) = (fill.tree, fill.flat);
+pub(super) fn path(app: &mut Tern) {
+	let body = super::body(app);
+	let zoom = super::zoom::factor(app);
+	let doc = &mut app.ui;
+	let line = app.tree.path_node(doc);
+	let Some(root) = app.session.files.root() else {
+		doc.remove_class(body, "pathed");
+		doc.remove_class(body, "scrolled");
+		crumbs(doc, line, std::iter::empty(), false);
+		return;
+	};
+	let scroll = doc.node(body).scroll[1] / zoom;
+	let was = std::mem::replace(&mut app.tree.top, scroll);
+	let (tree, flat, sel) = root.shown();
+	let (domain, _) = domain(root);
 	let rows = folders(flat, scroll, stencil_kit::TREE_ROW);
 	doc.toggle_class(body, "scrolled", scroll >= 0.5);
 	doc.toggle_class(body, "pathed", !rows.is_empty());
@@ -930,11 +965,11 @@ fn path(
 			Crumb {
 				id: FolderId(domain, r.tail),
 				row,
-				dir: stencil_files::proto::join(fill.root_path, &tree.rel(r.tail)),
+				dir: stencil_files::proto::join(&root.key.path, &tree.rel(r.tail)),
 				name: chain_name(tree, r),
 				first: i == 0,
 				last: i + 1 == rows.len(),
-				selected: fill.sel.cursor() == Some(&r.tail),
+				selected: sel.cursor() == Some(&r.tail),
 			}
 		}),
 		down,

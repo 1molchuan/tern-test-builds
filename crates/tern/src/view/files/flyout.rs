@@ -7,7 +7,7 @@
 //! - while a card shows, moving to another file row moves the card there at
 //!   once (the same card, naming that file; the file itself is read once the
 //!   pointer rests on the row, so rows it only crosses read nothing), and for
-//!   [`WARM_MS`] after one hid the next rests no time;
+//!   [`WARM_MS`] after the pointer left a card the next rests no time;
 //! - it stays while the pointer is on its row or on the card, the pointer
 //!   heading for the card keeping its row hovered on the way
 //!   ([`stencil_ui::Document::set_aim_host`]: the safe triangle), and goes
@@ -163,7 +163,7 @@ fn settle(app: &mut Tern) {
 	let card = quicklook::row_card(app).map(|(_, f)| f.clone());
 	if blocked(app) {
 		if card.is_some() {
-			hide(app);
+			quicklook::hide_row(app);
 		}
 		app.tree.flyout.watch.clear();
 		return;
@@ -267,18 +267,13 @@ pub(crate) fn release_host(app: &mut Tern) {
 	}
 }
 
-/// Hides the card; the next one comes without a rest for a moment.
-fn hide(app: &mut Tern) {
-	quicklook::hide_row(app);
-	app.tree.flyout.watch.dismiss(None, app.ui.now, WARM_MS);
-}
-
 /// Hides the card and calls off a rest, silencing the row under the
 /// pointer until it leaves it (a press, a key, the wheel, a drag).
 pub fn dismiss(app: &mut Tern) {
 	let fly = &app.tree.flyout;
 	if fly.watch.shown().is_none()
 		&& fly.watch.pending().is_none()
+		&& fly.watch.warm_until() <= app.ui.now
 		&& quicklook::row_card(app).is_none()
 	{
 		return;
@@ -287,8 +282,10 @@ pub fn dismiss(app: &mut Tern) {
 		Under::Row(file, ..) => Some(file),
 		Under::Card | Under::Away => None,
 	};
-	hide(app);
-	app.tree.flyout.watch.dismiss(silenced, app.ui.now, WARM_MS);
+	quicklook::hide_row(app);
+	// Explicit dismissal ends the warm window. Otherwise the next row
+	// scrolling under a stationary pointer opens and reads its file at once.
+	app.tree.flyout.watch.dismiss(silenced, app.ui.now, 0.0);
 }
 
 /// A press anywhere: on the card or its row it stays (the row's click

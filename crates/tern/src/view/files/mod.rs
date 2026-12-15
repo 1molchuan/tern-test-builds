@@ -213,8 +213,6 @@ pub(super) enum TreeAction {
 	FlushStore,
 	SlideEnd,
 	SyncCard,
-	Scrolled,
-	Rows,
 	RevealDone { row: usize, focus: bool },
 	Prefetch(NodeIx),
 	EndTypeAhead(f64),
@@ -720,8 +718,6 @@ fn on_tree_action(app: &mut Tern, action: &TreeAction) -> bool {
 		TreeAction::FlushStore => app.session.files.store.flush_due(false),
 		TreeAction::SlideEnd => end_slide(app),
 		TreeAction::SyncCard => sync(app),
-		TreeAction::Scrolled => rows::scrolled(app),
-		TreeAction::Rows => rows::demand(app),
 		TreeAction::RevealDone { row, focus } => reveal_done(app, *row, *focus),
 		TreeAction::Prefetch(node) => prefetch(app, *node),
 		TreeAction::EndTypeAhead(deadline) => {
@@ -747,7 +743,9 @@ fn mount(app: &mut Tern) {
 		.set_uniform_items(items, stencil_ui::ItemSelection::Widget, 0, stride);
 	app.ui.on_item_demand(items, |doc, items| {
 		if doc.items_pending(items) {
-			doc.emit(items, TreeAction::Rows);
+			// Binding the viewport patches its own DOM. A tree action would
+			// present the whole window and bind the same rows a second time.
+			crate::view::defer_tracked(doc, rows::demand);
 		}
 	});
 	app.ui.on_action::<TreeAction>(root, |doc, action| {
@@ -1048,7 +1046,7 @@ fn rezoom(app: &mut Tern) {
 	if was > 0.0 {
 		app.ui.after_layout(body, move |doc| {
 			doc.set_scroll(body, 0.0, top * z);
-			doc.emit(body, TreeAction::Scrolled);
+			crate::view::defer_tracked(doc, rows::scrolled);
 		});
 	}
 }
@@ -1532,6 +1530,7 @@ fn sync_rows(app: &mut Tern) {
 		}
 	});
 	rows::fill(app, motion);
+	rows::path(app);
 }
 
 /// The least time (ms) skeleton rows stay once they show.
