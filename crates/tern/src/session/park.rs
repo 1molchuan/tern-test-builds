@@ -10,14 +10,16 @@
 //! stay there once seen. Dealing a card ([`Session::deal`]) splits it into
 //! the current tab beside the focused block and focuses it, whichever
 //! session's deck held it; parked panes do not remember where they came
-//! from. A card dragged onto a pane ([`Session::deal_onto`]) lands as a
-//! dragged pane does, a swap parking the pane it lands on. Closing a parked
+//! from, but one alone in a tab the user named or colored comes back as
+//! that tab, name and color included. A card dragged onto a pane
+//! ([`Session::deal_onto`]) lands as a dragged pane does, a swap parking
+//! the pane it lands on. Closing a parked
 //! pane, or its session, ends it like any other.
 
 use serde::{Deserialize, Serialize};
 use stencil_hash::{FixedState, HashMap, HashSet};
 
-use super::{Alert, Session, Tab, hosts, pip};
+use super::{Alert, Session, Tab, TabColor, hosts, pip};
 use crate::layout::{self, Dir, Node, Place};
 
 /// A session's parked panes (the deck): panes out of every tab whose
@@ -33,9 +35,25 @@ pub struct Park {
 	/// order they did.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub calling: Vec<u64>,
+	/// The name and color the user gave the tab a card was alone in, which
+	/// closed when it parked: a tab of its own gets them back on dealing.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub labels:  Vec<(u64, TabLabel)>,
 	/// Membership and stack index (`pane -> calling`) for O(1) lookup.
 	#[serde(skip)]
 	index:       HashMap<u64, bool>,
+}
+
+/// What the user called a tab and labeled it with ([`Tab::name`],
+/// [`Tab::color`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabLabel {
+	/// The tab's name.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub name:  Option<String>,
+	/// The tab's color.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub color: Option<TabColor>,
 }
 
 /// Wire representation of [`Park`] so deserialization builds [`Park::index`].
@@ -45,6 +63,8 @@ struct ParkData {
 	quiet:   Vec<u64>,
 	#[serde(default)]
 	calling: Vec<u64>,
+	#[serde(default)]
+	labels:  Vec<(u64, TabLabel)>,
 }
 
 impl From<ParkData> for Park {
@@ -59,13 +79,15 @@ impl From<ParkData> for Park {
 		for &id in &data.calling {
 			index.insert(id, true);
 		}
-		Self { quiet: data.quiet, calling: data.calling, index }
+		let mut labels = data.labels;
+		labels.retain(|(id, _)| index.contains_key(id));
+		Self { quiet: data.quiet, calling: data.calling, labels, index }
 	}
 }
 
 impl PartialEq for Park {
 	fn eq(&self, other: &Self) -> bool {
-		self.quiet == other.quiet && self.calling == other.calling
+		self.quiet == other.quiet && self.calling == other.calling && self.labels == other.labels
 	}
 }
 
@@ -140,11 +162,15 @@ impl Park {
 		true
 	}
 
-	/// Takes card `pane` out of the deck.
-	pub(crate) fn remove(&mut self, pane: u64) {
-		let Some(calling) = self.index.remove(&pane) else {
-			return;
-		};
+	/// Takes card `pane` out of the deck, with its tab's label
+	/// ([`Self::labels`]), which it returns.
+	pub(crate) fn remove(&mut self, pane: u64) -> Option<TabLabel> {
+		let calling = self.index.remove(&pane)?;
+		let label = self
+			.labels
+			.iter()
+			.position(|(id, _)| *id == pane)
+			.map(|at| self.labels.swap_remove(at).1);
 		let stack = if calling {
 			&mut self.calling
 		} else {
@@ -153,6 +179,7 @@ impl Park {
 		if let Some(at) = stack.iter().position(|&id| id == pane) {
 			stack.remove(at);
 		}
+		label
 	}
 
 	/// Keeps only the cards `keep` accepts, in order.
@@ -166,6 +193,8 @@ impl Park {
 		for &id in &self.calling {
 			self.index.insert(id, true);
 		}
+		let index = &self.index;
+		self.labels.retain(|(id, _)| index.contains_key(id));
 	}
 
 	/// Its cards through `f` (ids to and from a host's daemon), without
@@ -174,6 +203,11 @@ impl Park {
 		Self::from(ParkData {
 			quiet:   self.quiet.iter().filter_map(|&id| f(id)).collect(),
 			calling: self.calling.iter().filter_map(|&id| f(id)).collect(),
+			labels:  self
+				.labels
+				.iter()
+				.filter_map(|(id, label)| Some((f(*id)?, label.clone())))
+				.collect(),
 		})
 	}
 }
@@ -251,10 +285,14 @@ impl Session {
 		let tab = &self.tabs[at];
 		let (space, lone, floats) =
 			(tab.space, tab.root == Node::Leaf(pane), tab.pip(pane).is_some());
+		let label = TabLabel { name: tab.name.clone(), color: tab.color };
+		let mut kept = None;
 		tracing::debug!(id = pane, space, "pane parked");
 		if lone {
 			if !self.hand_over_pips(at, pane, pip::OVER_PARKED) {
 				self.remove_tab(at);
+				// The tab closed with it: a tab of its own gets its name back.
+				kept = (label != TabLabel::default()).then_some(label);
 			}
 		} else {
 			if !floats {
@@ -266,6 +304,9 @@ impl Session {
 		let calling = self.calling(pane);
 		if let Some(park) = self.park_mut(space) {
 			park.push(pane, calling);
+			if let Some(label) = kept {
+				park.labels.push((pane, label));
+			}
 		}
 		self.touch();
 		true
@@ -275,7 +316,9 @@ impl Session {
 	/// placement says ([`Node::placement`]) and focuses it, marking it
 	/// seen; a card of another session's deck moves to the current session. With
 	/// no tab here, a tab on another host or a tab its block has to itself
-	/// ([`Self::indivisible`]), it gets a new tab of its own: in the current
+	/// ([`Self::indivisible`]), or when it was alone in a tab the user named
+	/// or colored ([`Park::labels`]), it gets a new tab of its own (that
+	/// name and color back): in the current
 	/// session, or (a program cannot move machines) in the session that
 	/// parked it when the current one is on another host. A terminal block
 	/// dealt while a Workplane shows lies on its plane instead
@@ -291,12 +334,11 @@ impl Session {
 			self.mark_read(pane);
 			return true;
 		}
-		if let Some(park) = self.park_mut(from) {
-			park.remove(pane);
-		}
+		let label = self.park_mut(from).and_then(|park| park.remove(pane));
 		let host = hosts::host_of(pane);
 		let placement = self
 			.tab()
+			.filter(|_| label.is_none())
 			.map(Tab::focused_leaf)
 			.filter(|&leaf| hosts::host_of(leaf) == host && !self.indivisible(leaf))
 			.map(|leaf| self.placement(leaf));
@@ -315,7 +357,12 @@ impl Session {
 				from
 			};
 			let id = self.id_on(host);
-			self.push_tab(Tab::alone(id, space, pane));
+			let mut tab = Tab::alone(id, space, pane);
+			if let Some(label) = label {
+				tab.name = label.name;
+				tab.color = label.color;
+			}
+			self.push_tab(tab);
 		}
 		self.focus(pane);
 		// Dealt on purpose, unlike a tab passed through: read at once.
@@ -812,6 +859,30 @@ mod tests {
 		assert!(!s.parked(d));
 		assert!(s.pane(a).is_some());
 	}
+	/// Park pane / Parked panes round-trips a named, colored tab: its lone
+	/// pane comes back as that tab, not split into the focused one.
+	#[test]
+	fn a_named_tabs_lone_pane_deals_back_as_that_tab() {
+		let (mut s, ..) = two();
+		s.new_tab();
+		let lone = s.focus_id().expect("the second tab's pane");
+		s.rename_tab(Some("build-logs"));
+		s.tab_mut().expect("tab").color = Some(TabColor::Green);
+		let tabs = s.tabs.len();
+		assert!(s.park_pane(lone));
+		assert_eq!(s.tabs.len(), tabs - 1, "its tab closed with it");
+		let json = serde_json::to_string(s.park()).expect("serializes");
+		let restored: Park = serde_json::from_str(&json).expect("deserializes");
+		assert_eq!(&restored, s.park(), "the label survives a save");
+		assert!(s.deal(lone));
+		assert_eq!(s.tabs.len(), tabs, "it came back as a tab of its own");
+		let tab = s.tab().expect("its tab");
+		assert_eq!(tab.root, Node::Leaf(lone));
+		assert_eq!(tab.name.as_deref(), Some("build-logs"));
+		assert_eq!(tab.color, Some(TabColor::Green));
+		assert!(s.park().labels.is_empty());
+	}
+
 	#[test]
 	fn park_index_stays_in_sync_across_serde_and_mutations() {
 		let mut park = Park::default();
