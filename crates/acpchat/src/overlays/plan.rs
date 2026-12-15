@@ -1,4 +1,5 @@
-//! The plan sheet for Cursor's blocking `cursor/create_plan`: the plan's
+//! The plan sheet for Cursor's blocking `cursor/create_plan`, docked over
+//! the composer: the plan's
 //! name, overview, markdown and todos (by phase when it has phases). Enter
 //! accepts it; typing a reason and Enter asks for a revision; Esc cancels.
 //! The answer is a [`cursor::PlanOutcome`].
@@ -123,6 +124,10 @@ impl Overlay for PlanSheet {
 		Self::KEY
 	}
 
+	fn docked(&self) -> bool {
+		true
+	}
+
 	fn focus(&self, id: &str) -> Option<String> {
 		Some(format!("{id}.body.reason"))
 	}
@@ -178,13 +183,11 @@ impl Overlay for PlanSheet {
 		let accept = stencil_i18n::tr!("overlays_plan.accept");
 		let accept_hint = stencil_i18n::tr!("overlays_plan.enter_type_to_revise");
 		let revising = self.reason().is_some();
-		ui::overlay()
-			.anchor(ui::Anchor::Bottom)
-			.size("lg")
-			.modal(true)
+		ui::col()
 			.key(key)
 			.role("omp.overlay.ask")
-			.child(body.child(actions_row(key, &[
+			.child(body)
+			.child(actions_row(key, &[
 				Button {
 					act:     "cancel",
 					label:   &stencil_i18n::tr!("overlays_plan.cancel"),
@@ -209,7 +212,7 @@ impl Overlay for PlanSheet {
 						primary: true,
 					}
 				},
-			])))
+			]))
 			.into()
 	}
 
@@ -333,7 +336,7 @@ mod tests {
 		assert_eq!(phases.len(), 2);
 		assert_eq!(phases[1].title, Some("Cutover".into()));
 		assert_eq!(phases[1].items[0].status, Some(ItemStatus::Active));
-		let node = format!("{:?}", sheet.node("layer.plan"));
+		let node = format!("{:?}", sheet.node("dock.composer.dialog.plan"));
 		assert!(node.contains("# Steps") && node.contains("Move to Postgres"));
 	}
 }

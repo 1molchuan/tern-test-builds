@@ -797,6 +797,13 @@
 		width: calc(100% - 32px);
 		max-width: calc(var(--rd-composer) - 16px);
 	}
+	/* a dialog over the composer (omp-panels.css) at the composer's width and corners */
+	:scope.sf-dock > .sf-col:not([data-role]) > .sf-col[data-role='omp.dock.dialog'] {
+		width: calc(100% - 24px);
+		max-width: var(--rd-composer);
+		margin: 0 auto 8px;
+		border-radius: 22px;
+	}
 	:scope
 		:is(
 			.sf-row[data-role='omp.hud.activity'],
@@ -1799,8 +1806,13 @@
 		border-radius: 18px;
 		padding: 16px 20px 18px;
 	}
-	/* the extension prompt's parts carry their own insets so its hairlines run full-bleed */
-	:scope .sf-col[data-role='omp.overlay.hook-input'] {
+	/* the hook prompts' parts carry their own insets so their hairlines run full-bleed */
+	:scope
+		.sf-col:is(
+			[data-role='omp.overlay.hook-input'],
+			[data-role='omp.overlay.hook-select'],
+			[data-role='omp.overlay.hook-confirm']
+		) {
 		--hi-x: 20px;
 		gap: 0;
 		padding: 0;
@@ -2113,14 +2125,17 @@
 		padding: 9px 10px 9px 16px;
 		border-radius: 14px;
 	}
-	/* ask: the composer's glass holding the question (omp-panels.css); the chosen radio or check in
-	   ink, as the primary is solid; rows rounded to the glass */
-	:scope .sf-overlay[data-role='omp.overlay.ask'] {
-		.sf-ov-card {
-			width: min(var(--rd-composer), 100%);
-			border-radius: 22px;
-		}
-		&:not(.ph) .sf-list[data-role='omp.ask.options'] {
+	/* an agent's question over the composer (omp-panels.css): the dock panels' insets; the form's
+	   rows a step roomier */
+	:scope
+		.sf-col[data-role='omp.dock.dialog']
+		> .sf-col:is(
+			[data-role='omp.overlay.permission'],
+			[data-role='omp.overlay.ask'],
+			[data-role='omp.overlay.login']
+		) {
+		--aq-x: 20px;
+		.sf-list[data-role='omp.ask.options'] {
 			--ask-row-y: 6px;
 			.sf-item {
 				min-height: 32px;
@@ -2227,7 +2242,7 @@
 		border-radius: var(--ctl-r);
 	}
 	/* login: the code on a source card; the link and the answer field are the panels' wells */
-	:scope .sf-overlay[data-role='omp.overlay.login'] {
+	:scope :is(.sf-overlay, .sf-col)[data-role='omp.overlay.login'] {
 		--login-field-x: 14px;
 		[data-role='omp.login.code'] {
 			border-radius: 14px;

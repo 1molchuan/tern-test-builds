@@ -519,27 +519,29 @@
 				color: #fff;
 			}
 		}
-		/* An approval's command or diff scrolls in a shorter box. */
-		.sf-overlay.ph[data-role='omp.overlay.permission'] {
-			.sf-ov-body > .sf-col > .sf-code > .sf-code-body,
-			.sf-ov-body > .sf-col > .sf-diff {
+		/* An agent's question over the composer (omp-panels.css): an approval's command or diff
+		   scrolls in a shorter box; the answers at finger size. */
+		.sf-region.sf-dock
+			.sf-col[data-role='omp.dock.dialog']
+			> .sf-col:is(
+				[data-role='omp.overlay.permission'],
+				[data-role='omp.overlay.ask'],
+				[data-role='omp.overlay.login']
+			) {
+			--aq-x: 16px;
+			> .sf-col > :is(.sf-code > .sf-code-body, .sf-diff) {
 				max-height: min(calc(8 * var(--sf-lh) + 8px), 30vh);
 			}
-		}
-		/* Answer actions at finger size, clear of the medium detent's round corners. */
-		.sf-overlay.ph:is([data-role='omp.overlay.permission'], [data-role='omp.overlay.ask']) {
-			.sf-ov-foot {
-				padding: 10px 16px 14px;
-			}
-			.sf-ov-foot > .sf-row[data-role='omp.actions'] {
+			> .sf-row[data-role='omp.actions']:last-child {
 				gap: 8px;
-			}
-			.sf-ov-foot [data-role='omp.btn'] {
-				min-height: 32px;
-				margin: 6px 0;
-				padding: 0 14px;
-				border-radius: var(--ctl-r-touch);
-				font: 500 14px/1 var(--sans);
+				padding: 4px 16px;
+				[data-role='omp.btn'] {
+					min-height: 32px;
+					margin: 6px 0;
+					padding: 0 14px;
+					border-radius: var(--ctl-r-touch);
+					font: 500 14px/1 var(--sans);
+				}
 			}
 		}
 

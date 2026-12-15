@@ -1,6 +1,9 @@
 //! Floating panels in the `layer` region (← Hermes `overlay.ts`): a stack
 //! whose top overlay sees keys first, every overlay drawn into `layer`,
-//! modal ones covering the transcript and taking every key.
+//! modal ones covering the transcript and taking every key. The questions
+//! the agent waits on are docked instead: drawn over the composer in the
+//! dock (`omp.dock.dialog`), which stays and folds under them while they
+//! hold the keys, and lends it the keys back on a click on its folded row.
 //!
 //! An overlay never touches the app: keys and node events return a
 //! [`Step`], and the [`Effect`] a step carries is what the app does (answer
@@ -176,9 +179,10 @@ pub enum Feed {
 	TrafficAppend(Vec<traffic::Message>),
 }
 
-/// One floating panel in the `layer` region.
+/// One floating panel in the `layer` region, or a question docked over the
+/// composer.
 pub trait Overlay {
-	/// Unique among open overlays: the layer child's key.
+	/// Unique among open overlays: the node's key.
 	fn key(&self) -> &str;
 
 	/// Whether it covers the transcript and takes every key.
@@ -186,8 +190,16 @@ pub trait Overlay {
 		true
 	}
 
+	/// Whether it is a question the agent waits on, drawn over the composer
+	/// in the dock rather than floating in `layer`; it takes every key
+	/// until the composer is given them ([`Stack::lend`]).
+	fn docked(&self) -> bool {
+		false
+	}
+
 	/// The field or row holding the keys, given the overlay's node id
-	/// (`layer.<key>`).
+	/// (`layer.<key>`, or under the dock's dialog when
+	/// [`docked`](Self::docked)).
 	fn focus(&self, _id: &str) -> Option<String> {
 		None
 	}
@@ -231,15 +243,20 @@ pub enum Outcome {
 #[derive(Default)]
 pub struct Stack {
 	/// Bottom to top.
-	list: Vec<Box<dyn Overlay>>,
+	list:     Vec<Box<dyn Overlay>>,
+	/// The composer holds the keys under the docked question on top (a
+	/// click on its folded row lent them).
+	composer: bool,
 }
 
 impl Stack {
-	/// Pushes `overlay` on top, replacing an open one with the same key.
+	/// Pushes `overlay` on top, replacing an open one with the same key; it
+	/// takes the keys.
 	pub fn open(&mut self, overlay: impl Into<Box<dyn Overlay>>) {
 		let overlay = overlay.into();
 		self.list.retain(|o| o.key() != overlay.key());
 		self.list.push(overlay);
+		self.composer = false;
 	}
 
 	/// Closes the overlay `key`; whether one was open.
@@ -254,9 +271,35 @@ impl Stack {
 		self.list.iter().any(|o| o.key() == key)
 	}
 
-	/// Whether the top overlay is modal.
+	/// Whether the top overlay takes every key: a modal one, unless it is
+	/// the docked question that lent the composer the keys.
 	pub fn modal(&self) -> bool {
-		self.list.last().is_some_and(|o| o.modal())
+		self.list.last().is_some_and(|o| o.modal()) && !self.lent()
+	}
+
+	/// Whether the composer holds the keys under the docked question on top.
+	fn lent(&self) -> bool {
+		self.composer && self.list.last().is_some_and(|o| o.docked())
+	}
+
+	/// Gives the composer the keys under the docked question on top (a click
+	/// on its folded row); whether it took them.
+	pub fn lend(&mut self) -> bool {
+		let lend = !self.lent() && self.list.last().is_some_and(|o| o.docked());
+		self.composer |= lend;
+		lend
+	}
+
+	/// Gives the keys back to the docked question the composer held them
+	/// under; whether it had them.
+	pub fn reclaim(&mut self) -> bool {
+		std::mem::take(&mut self.composer) && self.list.last().is_some_and(|o| o.docked())
+	}
+
+	/// Whether the composer folds under a docked question that holds the
+	/// keys.
+	pub fn folded(&self) -> bool {
+		self.list.iter().any(|o| o.docked()) && !self.lent()
 	}
 
 	/// Hands `feed` to overlay `key`, when open.
@@ -266,8 +309,11 @@ impl Stack {
 		}
 	}
 
-	/// A key for the top overlay.
+	/// A key for the top overlay, unless it lent the composer the keys.
 	pub fn key_press(&mut self, key: &Key) -> Outcome {
+		if self.lent() {
+			return Outcome::Pass;
+		}
 		let Some(top) = self.list.last_mut() else {
 			return Outcome::Pass;
 		};
@@ -281,9 +327,13 @@ impl Stack {
 		!self.lent() && self.list.last_mut().is_some_and(|top| top.paste(text))
 	}
 
-	/// An event from overlay `key`'s nodes.
+	/// An event from overlay `key`'s nodes; a docked question used takes the
+	/// keys back from the composer.
 	pub fn action(&mut self, key: &str, action: Action) -> Option<Effect> {
 		let at = self.list.iter().position(|o| o.key() == key)?;
+		if self.list[at].docked() {
+			self.composer = false;
+		}
 		let step = self.list[at].action(action);
 		self.apply(at, step)
 	}
@@ -304,22 +354,39 @@ impl Stack {
 		}
 	}
 
-	/// Every overlay's node, bottom to top.
+	/// The node id of overlay `o`: under `layer`, or under `dialog` (the
+	/// dock's dialog id) when docked.
+	fn id(o: &dyn Overlay, dialog: &str) -> String {
+		let parent = if o.docked() { dialog } else { "layer" };
+		format!("{parent}.{}", o.key())
+	}
+
+	/// The floating overlays' nodes, bottom to top, for `layer`.
 	pub fn nodes(&self) -> Vec<Node<Msg>> {
 		self
 			.list
 			.iter()
+			.filter(|o| !o.docked())
 			.map(|o| o.node(&format!("layer.{}", o.key())))
 			.collect()
 	}
 
-	/// Focus follows the top overlay, falling back to the composer only outside
-	/// a modal.
-	pub fn focus(&self, input: &str) -> Option<String> {
+	/// The topmost docked question's node, for the dock's dialog `dialog`
+	/// (its id); one shows at a time.
+	pub fn dialog(&self, dialog: &str) -> Option<Node<Msg>> {
+		let o = self.list.iter().rev().find(|o| o.docked())?;
+		Some(o.node(&Self::id(o.as_ref(), dialog)))
+	}
+
+	/// Focus follows the top overlay, falling back to the composer outside a
+	/// modal and while a docked question lent it the keys; `dialog` is the
+	/// dock's dialog id.
+	pub fn focus(&self, input: &str, dialog: &str) -> Option<String> {
 		match self.list.last() {
 			None => Some(input.to_owned()),
+			Some(_) if self.lent() => Some(input.to_owned()),
 			Some(top) => {
-				let field = top.focus(&format!("layer.{}", top.key()));
+				let field = top.focus(&Self::id(top.as_ref(), dialog));
 				if field.is_some() || top.modal() {
 					field
 				} else {
@@ -349,8 +416,8 @@ pub struct Button<'a> {
 	pub primary: bool,
 }
 
-/// The row of buttons at the bottom of an ask sheet (`omp.actions`): the
-/// body's last child, or the overlay's `foot` (which keys it `foot`).
+/// The row of buttons at the bottom of an ask sheet (`omp.actions`, keyed
+/// `actions`): the sheet's (or its body's) last child.
 pub fn actions_row(key: &str, buttons: &[Button<'_>]) -> Node<Msg> {
 	ui::row()
 		.align("center")
@@ -475,4 +542,81 @@ pub fn digit(key: &Key, count: usize) -> Option<usize> {
 	}
 	let n = key.name.parse::<usize>().ok()?;
 	(1..=count.min(9)).contains(&n).then(|| n - 1)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// An overlay with one field, docked or floating.
+	struct Sheet {
+		key:    &'static str,
+		docked: bool,
+	}
+
+	impl Overlay for Sheet {
+		fn key(&self) -> &str {
+			self.key
+		}
+
+		fn docked(&self) -> bool {
+			self.docked
+		}
+
+		fn focus(&self, id: &str) -> Option<String> {
+			Some(format!("{id}.field"))
+		}
+
+		fn node(&self, _id: &str) -> Node<Msg> {
+			ui::col().key(self.key).into()
+		}
+
+		fn key_press(&mut self, _key: &Key) -> Step {
+			Step::Stay
+		}
+
+		fn action(&mut self, _action: Action) -> Step {
+			Step::Stay
+		}
+	}
+
+	fn taken(outcome: Outcome) -> bool {
+		matches!(outcome, Outcome::Taken(_))
+	}
+
+	#[test]
+	fn a_docked_question_holds_the_keys_until_it_lends_them_to_the_composer() {
+		let mut stack = Stack::default();
+		stack.open(Sheet { key: "ask", docked: true });
+		assert!(stack.nodes().is_empty(), "nothing floats in the layer");
+		assert!(stack.dialog("dialog").is_some());
+		assert!(stack.folded());
+		assert_eq!(stack.focus("input", "dialog").as_deref(), Some("dialog.ask.field"));
+		assert!(taken(stack.key_press(&Key::named("x"))));
+
+		assert!(stack.lend(), "a click on the folded composer");
+		assert!(!stack.lend(), "lent once");
+		assert!(!stack.modal() && !stack.folded());
+		assert_eq!(stack.focus("input", "dialog").as_deref(), Some("input"));
+		assert!(!taken(stack.key_press(&Key::named("x"))), "the composer types");
+
+		assert!(stack.reclaim(), "Esc in the composer");
+		assert!(!stack.reclaim());
+		assert_eq!(stack.focus("input", "dialog").as_deref(), Some("dialog.ask.field"));
+
+		stack.lend();
+		stack.action("ask", Action::Focus("field".into()));
+		assert!(stack.folded(), "a click in the question takes the keys back");
+
+		stack.lend();
+		stack.open(Sheet { key: "picker", docked: false });
+		assert_eq!(stack.nodes().len(), 1);
+		assert_eq!(stack.focus("input", "dialog").as_deref(), Some("layer.picker.field"));
+		stack.close("picker");
+		assert_eq!(
+			stack.focus("input", "dialog").as_deref(),
+			Some("dialog.ask.field"),
+			"the question has the keys again once the picker over it closes"
+		);
+	}
 }

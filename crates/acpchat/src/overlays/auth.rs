@@ -1,4 +1,5 @@
-//! The sign-in sheet (role `omp.overlay.ask`, modal): opens when a session
+//! The sign-in sheet (role `omp.overlay.ask`, docked over the composer, as
+//! the sign-out confirm): opens when a session
 //! request or a prompt fails with `-32000` (or Goose's unconfigured
 //! provider) and lists the agent's `authMethods`, the agent's error text
 //! under the head. An agent method is answered by `authenticate`; an
@@ -392,6 +393,10 @@ impl Overlay for Auth {
 		KEY
 	}
 
+	fn docked(&self) -> bool {
+		true
+	}
+
 	fn focus(&self, id: &str) -> Option<String> {
 		self.keying.map(|_| format!("{id}.body.key"))
 	}
@@ -501,13 +506,11 @@ impl Overlay for Auth {
 				},
 			]
 		};
-		ui::overlay()
-			.anchor(ui::Anchor::Bottom)
-			.size("md")
-			.modal(true)
+		ui::col()
 			.key(KEY)
 			.role("omp.overlay.ask")
-			.child(body.child(actions_row(KEY, &buttons)))
+			.child(body)
+			.child(actions_row(KEY, &buttons))
 			.into()
 	}
 
@@ -598,6 +601,10 @@ impl Overlay for SignOut {
 		SIGN_OUT
 	}
 
+	fn docked(&self) -> bool {
+		true
+	}
+
 	fn node(&self, _id: &str) -> Node<Msg> {
 		let button = |act: &str, label: &str, key: &str| {
 			ui::row()
@@ -628,13 +635,11 @@ impl Overlay for SignOut {
 			.child(
 				button("sign-out", &stencil_i18n::tr!("overlays_auth.sign_out"), "enter").tone("error"),
 			);
-		ui::overlay()
-			.anchor(ui::Anchor::Bottom)
-			.size("md")
-			.modal(true)
+		ui::col()
 			.key(SIGN_OUT)
 			.role("omp.overlay.ask")
-			.child(body.child(actions))
+			.child(body)
+			.child(actions)
 			.into()
 	}
 
@@ -803,7 +808,7 @@ mod tests {
 			let c = c.to_string();
 			auth.key_press(&Key { name: c.clone(), text: Some(c), ..Key::default() });
 		}
-		let node = format!("{:?}", auth.node("layer.auth"));
+		let node = format!("{:?}", auth.node("dock.composer.dialog.auth"));
 		assert!(!node.contains("AIza-secret"));
 		assert!(node.contains("Missing API key"));
 		match auth.key_press(&Key::named("enter")) {

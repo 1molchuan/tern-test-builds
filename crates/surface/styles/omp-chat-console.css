@@ -2142,6 +2142,15 @@
 		backdrop-filter: none;
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
+	/* a dialog over the composer: the dock panels' box, no glass */
+	:scope .sf-col[data-role='omp.dock.dialog'] {
+		margin: 0 0 8px;
+		border-radius: 6px;
+		background: light-dark(var(--cn-pane), var(--cn-box));
+		backdrop-filter: none;
+		-stencil-rim: none;
+		box-shadow: inset 0 0 0 1px var(--l3);
+	}
 	:scope [data-role='omp.sheet.head'] {
 		gap: var(--sf-cw);
 		font-weight: 600;
@@ -3749,20 +3758,54 @@
 		+ .sf-kbd {
 		display: inline-flex;
 	}
-	/* the extension's one-line prompt: the same legend (esc Cancel ⏎ Submit), its parts on the
-	   console's insets with the hairlines still full-bleed */
-	:scope .sf-col[data-role='omp.overlay.hook-input'] {
+	/* the hook prompts: the same legend (esc Cancel ⏎ Submit), their parts on the console's insets
+	   with the hairlines still full-bleed */
+	:scope
+		.sf-col:is(
+			[data-role='omp.overlay.hook-input'],
+			[data-role='omp.overlay.hook-select'],
+			[data-role='omp.overlay.hook-confirm']
+		) {
 		--hi-x: calc(2 * var(--sf-cw));
 		gap: 0;
 		padding: 0;
-		> .sf-col[data-role='omp.hook-input.head'] {
+		> .sf-col:is([data-role='omp.hook-input.head'], [data-role='omp.hook-select.head']) {
 			padding: 8px var(--hi-x);
 		}
 		> .sf-col[data-role='omp.hook-input.field'] {
 			padding: 4px var(--hi-x) 6px;
 		}
+		/* the options: the console's rows, ❯ in the gutter where the head's text starts */
+		> .sf-list[data-role='omp.hook-select.options'] {
+			padding: 4px 0;
+			.sf-item {
+				min-height: 0;
+				padding: 0 var(--hi-x) 0 calc(3 * var(--sf-cw));
+				font: inherit;
+				letter-spacing: 0;
+			}
+		}
 		> .sf-row[data-role='omp.actions']:last-child {
 			padding: 6px var(--hi-x);
+		}
+	}
+	/* an agent's question over the composer (omp-panels.css): the hook prompts' insets */
+	:scope
+		.sf-col[data-role='omp.dock.dialog']
+		> .sf-col:is(
+			[data-role='omp.overlay.permission'],
+			[data-role='omp.overlay.ask'],
+			[data-role='omp.overlay.login']
+		) {
+		--aq-x: calc(2 * var(--sf-cw));
+		> .sf-text[data-role='omp.sheet.head'] {
+			padding-top: 8px;
+		}
+		> .sf-col {
+			padding-block: 8px;
+		}
+		> .sf-row[data-role='omp.actions']:last-child {
+			padding: 6px var(--aq-x);
 		}
 	}
 	:scope .sf-row[data-role='omp.ask.head'] {
@@ -4276,7 +4319,7 @@
 
 	/* login: the pane's one mono face on the cell grid; the code and the link in hairline boxes,
 	   the field keeps its `> ` prompt */
-	:scope .sf-overlay[data-role='omp.overlay.login'] {
+	:scope :is(.sf-overlay, .sf-col)[data-role='omp.overlay.login'] {
 		--login-field-x: var(--sf-cw);
 		[data-role='omp.login.lead'],
 		[data-role='omp.login.label'],

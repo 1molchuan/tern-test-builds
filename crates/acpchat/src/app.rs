@@ -64,8 +64,12 @@ use prompts::Steer;
 use requests::{Request, Requests};
 use session::Place;
 
-/// The composer's `editor` node id (dock → composer → line → input).
-const INPUT_ID: &str = "dock.composer.line.input";
+/// The composer's `editor` node id (dock → the composer's column → the
+/// composer → line → input).
+const INPUT_ID: &str = "dock.composer.editor.line.input";
+/// The dialog over the composer holding a docked question (dock → the
+/// composer's column → dialog).
+const DIALOG_ID: &str = "dock.composer.dialog";
 /// The surface id.
 const SURFACE: &str = "acp";
 /// How long leaving waits for `session/close`'s answer before the agent

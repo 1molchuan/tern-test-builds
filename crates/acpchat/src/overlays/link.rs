@@ -1,5 +1,6 @@
-//! The URL elicitation sheet (role `omp.overlay.login`, modal; ← omp's login
-//! dialog): the agent asks the user to open a page (an MCP server's OAuth,
+//! The URL elicitation sheet (role `omp.overlay.login`, docked over the
+//! composer; ← omp's login dialog): the agent asks the user to open a page
+//! (an MCP server's OAuth,
 //! a device-code sign-in). Tern opens or copies the link itself; Continue
 //! accepts and the sheet waits for `elicitation/complete`.
 
@@ -129,6 +130,10 @@ impl Overlay for Link {
 		&self.key
 	}
 
+	fn docked(&self) -> bool {
+		true
+	}
+
 	fn node(&self, _id: &str) -> Node<Msg> {
 		let url = self.url.as_str();
 		let button = |key: &str, act: &str, title: &str, label: &str| {
@@ -217,13 +222,15 @@ impl Overlay for Link {
 				btn("continue", &stencil_i18n::tr!("overlays_link.continue"), "enter").tone("accent"),
 			);
 		}
-		ui::overlay()
-			.anchor(ui::Anchor::Center)
-			.size("md")
-			.modal(true)
+		ui::col()
 			.key(self.key.as_str())
 			.role("omp.overlay.login")
-			.head(self.head.as_str())
+			.child(
+				ui::text(self.head.as_str())
+					.key("head")
+					.role("omp.sheet.head")
+					.wrap("word"),
+			)
 			.child(steps)
 			.child(actions)
 			.into()

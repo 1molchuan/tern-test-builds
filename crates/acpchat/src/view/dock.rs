@@ -126,6 +126,9 @@ pub struct Dock<'a> {
 	pub cost:        Option<&'a Cost>,
 	/// The completion's ghost text.
 	pub ghost:       &'a str,
+	/// The composer folds to its one row: a docked question over it holds
+	/// the keys.
+	pub folded:      bool,
 }
 
 /// The message dock nodes send.
@@ -134,10 +137,11 @@ const fn msg(action: Action) -> Msg {
 }
 
 /// The `dock` region's nodes: the agents pill, the queue, the working row
-/// and the composer. The status line under the pill stays (empty) while
-/// subagents outlive the turn, so the pill never sits on the composer's top
-/// edge, where the context meter's labels are.
-pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
+/// and the composer's column: the `dialog` (a docked question) over the
+/// composer. The status line under the pill stays (empty) while subagents
+/// outlive the turn, so the pill never sits on the composer's top edge,
+/// where the context meter's labels are.
+pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 	let mut nodes = Vec::new();
 	let observed = cx.transcript.observed().next().is_some();
 	let tray = cx.tray && observed;
@@ -169,8 +173,25 @@ pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
 			nodes.push(status.into());
 		}
 	}
-	nodes.push(composer(cx));
+	nodes.push(column(cx, dialog));
 	nodes
+}
+
+/// The composer's column (a layout transition, so the dialog fades in over
+/// the composer and, answered, sinks back into it): the question the agent
+/// waits on in `omp.dock.dialog`, then the composer.
+fn column(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Node<Msg> {
+	let mut col = ui::col().key("composer").transition(ui::Transition::Layout);
+	if let Some(dialog) = dialog {
+		col = col.child(
+			ui::col()
+				.key("dialog")
+				.role("omp.dock.dialog")
+				.motion_key("dialog")
+				.child(dialog),
+		);
+	}
+	col.child(composer(cx)).into()
 }
 
 /// The running-work counter (`omp.hud.pill`) with its agents segment, opening
@@ -317,11 +338,14 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 /// The composer: meter, chips, editor and bar.
 fn composer(cx: &Dock<'_>) -> Node<Msg> {
 	let mut col = ui::col()
-		.key("composer")
+		.key("editor")
 		.role("omp.editor")
 		.prop("composerPart", "composer")
 		.prop("markdown", true)
 		.prop("foldUnfocused", true);
+	if cx.folded {
+		col = col.prop("folded", true);
+	}
 	for agent in cx.transcript.observed() {
 		col =
 			col.on_action(format!("focus:{}", agent.name), msg(Action::View(agent.tool.id.clone())));

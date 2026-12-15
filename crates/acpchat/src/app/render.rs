@@ -3,7 +3,7 @@
 use stencil_acp::{acp, ext::legacy};
 use tern_sdk::{View, ui};
 
-use super::{App, INPUT_ID, Ui};
+use super::{App, DIALOG_ID, INPUT_ID, Ui};
 use crate::{
 	config::{choices, current_name, select_of},
 	transcript::now_ms,
@@ -138,31 +138,35 @@ impl App {
 		} else {
 			self.draft.completion.ghost(&self.draft.composer)
 		};
-		let dock = dock::nodes(&dock::Dock {
-			composer: &self.draft.composer,
-			placeholder,
-			sendable: self.session.id.is_some() && !readonly,
-			readonly,
-			busy: age.map(|age| dock::Busy { label: &label, age }),
-			queued: &self.prompts.queue,
-			steering: self
-				.prompts
-				.steering
-				.as_ref()
-				.map(|s| s.prompt.text.as_str()),
-			account: self.sign_in.account.as_ref(),
-			limit: self.transcript.session.rate_limit.as_ref(),
-			transcript: &self.transcript,
-			tray: ui.tern.caps().has_feature("tray"),
-			child,
-			now,
-			model,
-			effort,
-			mode,
-			context: usage.map(|u| (u.used, u.size)),
-			cost: usage.and_then(|u| u.cost.as_ref()),
-			ghost: &ghost,
-		});
+		let dock = dock::nodes(
+			&dock::Dock {
+				composer: &self.draft.composer,
+				placeholder,
+				sendable: self.session.id.is_some() && !readonly,
+				readonly,
+				busy: age.map(|age| dock::Busy { label: &label, age }),
+				queued: &self.prompts.queue,
+				steering: self
+					.prompts
+					.steering
+					.as_ref()
+					.map(|s| s.prompt.text.as_str()),
+				account: self.sign_in.account.as_ref(),
+				limit: self.transcript.session.rate_limit.as_ref(),
+				transcript: &self.transcript,
+				tray: ui.tern.caps().has_feature("tray"),
+				child,
+				now,
+				model,
+				effort,
+				mode,
+				context: usage.map(|u| (u.used, u.size)),
+				cost: usage.and_then(|u| u.cost.as_ref()),
+				ghost: &ghost,
+				folded: child.is_none() && self.overlays.folded(),
+			},
+			self.overlays.dialog(DIALOG_ID),
+		);
 		let mut layer = self.overlays.nodes();
 		if !modal && let Some(node) = self.draft.completion.node(INPUT_ID) {
 			layer.push(node);
@@ -174,7 +178,7 @@ impl App {
 		}
 		let focus = self
 			.overlays
-			.focus(INPUT_ID)
+			.focus(INPUT_ID, DIALOG_ID)
 			.filter(|id| child.is_none() || id != INPUT_ID);
 		if focus != ui.focus {
 			if let Err(err) = ui.tern.focus(ui.sf, focus.as_deref()) {

@@ -11,8 +11,7 @@
    corner (--ov-r) and fill (--ov-face, which the pinned footer paints over what scrolls under it,
    blurring it with --ov-frost, a plain scroll-edge blur, when the face lets the glass through) and the body's insets
    (--ov-x sides, --ov-start a different left, --ov-y top, --ov-end bottom)
-   instead of restating the rules. acpchat's ask overlay keeps its own action row (omp's ask docks
-   in the composer's shell, `omp.editor.ask`). */
+   instead of restating the rules. */
 @scope (.sf-region, .sf-overlay) {
 	.sf-overlay[data-role^='omp.overlay.'] {
 		--ov-r: 16px;
@@ -83,10 +82,7 @@
 		.sf-t-code {
 			font: 13px var(--tv-font, var(--mono));
 		}
-		&:not([data-role='omp.overlay.ask'])
-			.sf-ov-body
-			> .sf-col
-			> .sf-row[data-role='omp.actions']:last-child {
+		.sf-ov-body > .sf-col > .sf-row[data-role='omp.actions']:last-child {
 			position: sticky;
 			bottom: 0;
 			margin: 4px calc(0px - var(--ov-x)) calc(0px - var(--ov-end))
@@ -98,14 +94,6 @@
 			backdrop-filter: var(--ov-frost);
 			box-shadow: inset 0 1px 0 var(--l1);
 		}
-	}
-	/* an approval's command or diff scrolls in its own box, so the options stay in reach under it
-	   (Deny and Choose are the sheet's foot, under the body) */
-	.sf-overlay[data-role='omp.overlay.permission'] .sf-ov-body > .sf-col > .sf-code > .sf-code-body,
-	.sf-overlay[data-role='omp.overlay.permission'] .sf-ov-body > .sf-col > .sf-diff {
-		max-height: min(calc(12 * var(--sf-lh) + 8px), 40vh);
-		overflow-y: auto;
-		overscroll-behavior-y: contain;
 	}
 	/* a sheet's button says what it does; its key is in its tooltip (`Close  esc`), not repeated on
 	   it. Sheets: panel overlays, dock sheets (extension input and editor, btw), the ask (docked or
@@ -263,6 +251,21 @@
 	}
 	to {
 		-stencil-time: 1.4s;
+	}
+}
+/* a dock dialog rising out of the composer under it (`omp.dock.dialog`); its fade is the layout
+   transition's */
+@keyframes omp-dock-dialog-rise {
+	from {
+		transform: translateY(10px) scale(0.97);
+	}
+	to {
+		transform: none;
+	}
+}
+@keyframes omp-dock-dialog-sink {
+	to {
+		transform: translateY(10px) scale(0.97);
 	}
 }
 
@@ -2288,25 +2291,74 @@
 		font-family: var(--sans);
 	}
 
-	/* ---------- ask: the agent's questions in the composer's place, in its shell (omp's
-	   `omp.editor.ask`; collapsed, `omp.editor.ask.hidden`): the question tabs, the question as the
-	   title, the answers as the palette's rows (a neutral fill and the gradient edge on the
-	   highlighted one) with a radio or check that marks what is chosen (the `accent`-toned rows,
-	   apart from the highlight), the Review tab's answers, and the action bar as a full-bleed footer
-	   under a hairline — labels only, keys in the tooltips. A chat style sets the shell's insets
-	   (--ask-t top, --ask-x sides) and the rows' metrics. acpchat's sheet (`omp.overlay.ask`) shares
-	   the content roles; its checked rows are `success`-toned. */
-	.sf-overlay[data-role='omp.overlay.ask'] {
-		padding-bottom: 12px;
-		.sf-ov-card {
-			width: min(640px, 100%);
+	/* ---------- agent questions: what an ACP agent waits on in Tern's own chat (acpchat) — a
+	   permission (`omp.overlay.permission`), a form, Cursor's questions or plan, a sign-in or
+	   sign-out (`omp.overlay.ask`), a page to open (`omp.overlay.login`) — docked over the composer
+	   in `omp.dock.dialog`, which the composer folds under while the question holds the keys. The
+	   question and what it is about (the command or diff, the form, the plan, the steps) scroll as
+	   one body inside the dialog's height; the answers stay under them, full-bleed under a
+	   hairline, labels only (keys in the tooltips). A chat style sets the insets (--aq-x sides).
+	   The form shares omp's ask roles; its checked rows are `success`-toned. */
+	.sf-col[data-role='omp.dock.dialog']
+		> .sf-col:is(
+			[data-role='omp.overlay.permission'],
+			[data-role='omp.overlay.ask'],
+			[data-role='omp.overlay.login']
+		) {
+		--aq-x: 18px;
+		gap: 0;
+		max-height: 60vh;
+		padding: 0;
+		overflow: hidden;
+		font: 13px/1.4 var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t1);
+		> * {
+			flex-shrink: 0;
 		}
-		/* ACP: the form scrolls as a whole; the optional Other is its question's last row. */
-		.sf-ov-body {
+		> .sf-text[data-role='omp.sheet.head'] {
+			padding: 14px var(--aq-x) 0;
+			font: 550 14px/1.35 var(--sans);
+			letter-spacing: -0.012em;
+			color: var(--t1);
+		}
+		/* the body: everything between the head and the answers, scrolling as a whole */
+		> .sf-col {
+			flex: 0 1 auto;
+			min-height: 0;
+			gap: 12px;
+			padding: 14px var(--aq-x) 16px;
+			overflow-y: auto;
+			overscroll-behavior-y: contain;
 			scroll-padding: 12px 0;
 		}
-		.sf-col[data-role='omp.ask.form'] {
-			flex: none;
+		> .sf-text[data-role='omp.sheet.head'] + .sf-col {
+			padding-top: 10px;
+		}
+		> .sf-col > .sf-md[data-role='omp.ask.question'] {
+			font: 550 14px/1.4 var(--sans);
+			letter-spacing: -0.012em;
+			color: var(--t1);
+		}
+		> .sf-row[data-role='omp.actions']:last-child {
+			gap: 8px;
+			padding: 9px 10px 9px 12px;
+			flex-wrap: nowrap;
+			box-shadow: inset 0 1px 0 var(--l1);
+		}
+	}
+	/* an approval's command or diff scrolls in its own box, so the question stays in sight over it */
+	.sf-col[data-role='omp.dock.dialog']
+		> .sf-col[data-role='omp.overlay.permission']
+		> .sf-col
+		> :is(.sf-code > .sf-code-body, .sf-diff) {
+		max-height: min(calc(12 * var(--sf-lh) + 8px), 40vh);
+		overflow-y: auto;
+		overscroll-behavior-y: contain;
+	}
+	/* the form: a field per question, the optional Other its question's last row */
+	.sf-col[data-role='omp.dock.dialog'] > .sf-col[data-role='omp.overlay.ask'] {
+		> .sf-col[data-role='omp.ask.form'] {
 			gap: 8px;
 			> [data-role='omp.ask.field'] {
 				margin-top: 12px;
@@ -2330,11 +2382,16 @@
 				font-weight: 400;
 			}
 		}
-		.sf-ov-foot > .sf-row[data-role='omp.actions'] {
-			padding: 0;
-			gap: 8px;
-		}
 	}
+
+	/* ---------- ask: the agent's questions in the composer's place, in its shell (omp's
+	   `omp.editor.ask`; collapsed, `omp.editor.ask.hidden`): the question tabs, the question as the
+	   title, the answers as the palette's rows (a neutral fill and the gradient edge on the
+	   highlighted one) with a radio or check that marks what is chosen (the `accent`-toned rows,
+	   apart from the highlight), the Review tab's answers, and the action bar as a full-bleed footer
+	   under a hairline — labels only, keys in the tooltips. A chat style sets the shell's insets
+	   (--ask-t top, --ask-x sides) and the rows' metrics. acpchat's questions (above) share the
+	   content roles. */
 	/* the question and its preview are text to read and copy, in the composer's place (whose pane
 	   selects nothing by default) or a sheet */
 	.sf-md:is([data-role='omp.ask.question'], [data-role='omp.ask.preview']) {
@@ -2843,7 +2900,7 @@
 	   then the flow's status (finished stages checked and quiet, the running one with a spinner).
 	   The footer carries Cancel and the one primary action. acpchat's URL sheet shares the roles
 	   (steps/step/code/url/waiting), so they read the same there. */
-	.sf-overlay[data-role='omp.overlay.login'] {
+	:is(.sf-overlay, .sf-col)[data-role='omp.overlay.login'] {
 		/* where text after the link field's icon starts, so the shortcut line hangs under the URL */
 		--login-field-x: 10px;
 		--login-hang: calc(var(--login-field-x) + 24px);
@@ -4654,13 +4711,67 @@
 		}
 	}
 
-	/* ---------- hook-input: the one-line prompt an extension asks for, in the composer's place. The
-	   palette's anatomy at prompt scale and the extension editor's grammar: the title (its countdown
-	   at the line's end in quiet mono) over its detail lines, a hairline, the answer written straight
-	   on the sheet like the palette's query (no box in a box: the caret says where it goes), then
-	   Cancel · Submit under a hairline, full-bleed. A refused submit tints the field's band with a
-	   leading error edge and says why under the text. Keys live in the buttons' tooltips. */
-	.sf-col[data-role='omp.overlay.hook-input'] {
+	/* ---------- dock dialog: a question omp asks over its composer (`omp.dock.dialog`: a selector, a
+	   yes/no question, a prompt). The composer stays and folds to its one row under it, the draft in
+	   its caption (omp folds it while the dialog holds the keys; a click there takes them back). The
+	   dialog wears the composer's material at the composer's width, 8px over it, so the two read as
+	   one object grown upward: it rises out of the composer's top edge (a short lift from a slightly
+	   smaller scale while the composer column's layout transition fades it in) and, answered, fades
+	   back over its place as the composer opens again. Whatever the dialog is (a prompt column, a
+	   card) gives its own chrome up to it. The composer's context line, which stands on the
+	   composer's top edge, steps aside while the dialog sits there. */
+	.sf-col[data-role='omp.dock.dialog'] {
+		position: relative;
+		isolation: isolate;
+		margin: 0 12px 8px;
+		border-radius: 16px;
+		overflow: hidden;
+		background: var(--composer-face);
+		backdrop-filter: var(--composer-filter);
+		-stencil-rim: var(--rim);
+		-stencil-backdrop-sense: auto;
+		box-shadow: var(--pop-shadow);
+		transform-origin: 50% 100%;
+		animation: omp-dock-dialog-rise 0.32s var(--out) backwards;
+		/* `.sf.sf-col` outranks the chat styles' `:scope` dock-panel glass on the dialog itself */
+		&.sf > .sf {
+			margin: 0;
+			border-radius: 0;
+			background: none;
+			backdrop-filter: none;
+			-stencil-rim: none;
+			box-shadow: none;
+		}
+	}
+	.sf-col[data-role='omp.dock.dialog']
+		+ .sf-col[data-role^='omp.editor']
+		> .sf-meter[data-role='omp.composer.context'] {
+		opacity: 0;
+		pointer-events: none;
+	}
+	/* answered, it leaves the column at once (the composer opens in its place): it fades riding on
+	   the column's top edge, which rises with the opening composer, and sinks into it */
+	.sf-col.sf-leaving[data-role='omp.dock.dialog'] {
+		top: auto !important;
+		bottom: 100%;
+		margin-bottom: 8px !important;
+		animation: omp-dock-dialog-sink 0.2s var(--ease) forwards;
+	}
+
+	/* ---------- hook prompts: what an extension or omp asks over the composer — a line of text
+	   (`omp.overlay.hook-input`), a pick from a list (`omp.overlay.hook-select`) or a yes/no question
+	   (`omp.overlay.hook-confirm`). The palette's anatomy at prompt scale and the extension editor's
+	   grammar: the title (its countdown at the line's end in quiet mono) over its detail lines, a
+	   hairline, the answer — written straight on the sheet like the palette's query (no box in a
+	   box: the caret says where it goes), or one of the palette's rows —, then the buttons under a
+	   hairline, full-bleed. A yes/no question has nothing between: its question runs into its
+	   buttons, the answers themselves, with no hairline. A refused submit tints the field's band with
+	   a leading error edge and says why under the text. Keys live in the buttons' tooltips. */
+	.sf-col:is(
+			[data-role='omp.overlay.hook-input'],
+			[data-role='omp.overlay.hook-select'],
+			[data-role='omp.overlay.hook-confirm']
+		) {
 		--hi-x: 18px;
 		gap: 0;
 		padding: 0;
@@ -4668,19 +4779,19 @@
 		font: 13px/1.4 var(--sans);
 		letter-spacing: -0.003em;
 		color: var(--t1);
-		> .sf-col[data-role='omp.hook-input.head'] {
+		> .sf-col:is([data-role='omp.hook-input.head'], [data-role='omp.hook-select.head']) {
 			gap: 3px;
 			min-width: 0;
 			padding: 14px var(--hi-x) 12px;
 			box-shadow: inset 0 -1px 0 var(--l1);
 		}
-		.sf-text[data-role='omp.hook-input.title'] {
+		.sf-text:is([data-role='omp.hook-input.title'], [data-role='omp.hook-select.title']) {
 			min-width: 0;
 			font: 550 14px/1.35 var(--sans);
 			letter-spacing: -0.012em;
 			color: var(--t1);
 		}
-		.sf-row[data-role='omp.hook-input.timer'] {
+		.sf-row:is([data-role='omp.hook-input.timer'], [data-role='omp.hook-select.timer']) {
 			flex: none;
 			.sf-elapsed {
 				font: 12px/1 var(--sans);
@@ -4688,9 +4799,33 @@
 				color: var(--t3);
 			}
 		}
-		.sf-text[data-role='omp.hook-input.detail'] {
+		.sf-text:is([data-role='omp.hook-input.detail'], [data-role='omp.hook-select.detail']) {
 			font: 13px/1.45 var(--sans);
 			letter-spacing: 0;
+			color: var(--t3);
+		}
+		/* the options: the palette's rows, inset by the sheet's own 6px */
+		> .sf-list[data-role='omp.hook-select.options'] {
+			padding: 6px;
+			.sf-list-slot {
+				gap: 1px;
+			}
+			.sf-item {
+				column-gap: 10px;
+				min-height: 34px;
+				padding: 0 12px;
+				border-radius: 10px;
+				font: 14px/20px var(--sans);
+				letter-spacing: -0.006em;
+			}
+			.sf-item-detail {
+				font-size: 13px;
+				color: var(--t3);
+			}
+		}
+		/* a search typed into a long list, under it */
+		> .sf-text:not([data-role]) {
+			padding: 0 var(--hi-x) 8px;
 			color: var(--t3);
 		}
 		> .sf-col[data-role='omp.hook-input.field'] {
@@ -4736,6 +4871,29 @@
 			padding: 9px 10px 9px 12px;
 			flex-wrap: nowrap;
 			box-shadow: inset 0 1px 0 var(--l1);
+			/* help beside the buttons (the paste menu's "Esc pastes inline") */
+			> .sf-text {
+				min-width: 0;
+				padding-left: calc(var(--hi-x) - 12px);
+				color: var(--t3);
+			}
+		}
+	}
+	/* a yes/no question is one band: the question at the start, its answers at the end (under it
+	   once the band is too narrow for both) */
+	.sf-col[data-role='omp.overlay.hook-confirm'] {
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: center;
+		> .sf-col[data-role='omp.hook-select.head'] {
+			flex: 1 1 260px;
+			box-shadow: none;
+		}
+		> .sf-row[data-role='omp.actions']:last-child {
+			flex: 0 0 auto;
+			margin-left: auto;
+			padding: 10px 14px 10px 0;
+			box-shadow: none;
 		}
 	}
 

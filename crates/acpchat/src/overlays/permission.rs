@@ -1,7 +1,8 @@
 //! The permission sheet for `session/request_permission` (← Hermes
-//! `prompts.tsx` approval): the tool's title, its command or diff, and the
-//! agent's options as the buttons of the sheet's foot, so a long command never
-//! scrolls them away: rejects first, then allows, the default last. Enter
+//! `prompts.tsx` approval), docked over the composer: the tool's title, its
+//! command or diff, and the agent's options as the buttons of the action row
+//! under them, so a long command never scrolls them away: rejects first,
+//! then allows, the default last. Enter
 //! picks the default (the first `allow_once`, else `allow_always`), Esc the
 //! first `reject_once` (else cancels), digits a button left to right.
 
@@ -162,8 +163,13 @@ impl Overlay for Permission {
 		KEY
 	}
 
-	/// The foot holds the options: each button keyed by its option's index,
-	/// except Esc's, keyed `deny` (where Tern's notifications find it).
+	fn docked(&self) -> bool {
+		true
+	}
+
+	/// The action row under the body holds the options: each button keyed by
+	/// its option's index, except Esc's, keyed `deny` (where Tern's
+	/// notifications find it).
 	fn node(&self, _id: &str) -> Node<Msg> {
 		let options = &self.request.options;
 		let (enter, escape) = (self.default(), self.rejecting());
@@ -208,10 +214,7 @@ impl Overlay for Permission {
 				primary: Some(i) == enter,
 			})
 			.collect();
-		ui::overlay()
-			.anchor(ui::Anchor::Bottom)
-			.size("md")
-			.modal(true)
+		ui::col()
 			.key(KEY)
 			.role("omp.overlay.permission")
 			.child(
@@ -225,7 +228,7 @@ impl Overlay for Permission {
 					)
 					.children(self.detail()),
 			)
-			.foot(actions_row(KEY, &buttons))
+			.child(actions_row(KEY, &buttons))
 			.into()
 	}
 
@@ -292,9 +295,9 @@ mod tests {
 	}
 
 	#[test]
-	fn the_options_are_the_foots_buttons_rejects_first_and_the_default_last() {
+	fn the_options_are_the_action_rows_buttons_rejects_first_and_the_default_last() {
 		let mut sheet = Permission::new(Value::from(9), request(), None);
-		let node = sheet.node("layer.permission");
+		let node = sheet.node("dock.composer.dialog.permission");
 		let prop = |n: &Node<Msg>, name: &str| {
 			n.props()
 				.get(name)
@@ -308,9 +311,9 @@ mod tests {
 				.find(|&c| prop(c, "key").as_deref() == Some(key))
 				.unwrap_or_else(|| panic!("the sheet's {key}"))
 		};
-		let foot = child("foot");
-		assert_eq!(prop(foot, "role").as_deref(), Some("omp.actions"));
-		let buttons: Vec<(String, Option<String>)> = foot
+		let actions = child("actions");
+		assert_eq!(prop(actions, "role").as_deref(), Some("omp.actions"));
+		let buttons: Vec<(String, Option<String>)> = actions
 			.child_nodes()
 			.iter()
 			.filter(|&b| prop(b, "role").as_deref() == Some("omp.btn"))

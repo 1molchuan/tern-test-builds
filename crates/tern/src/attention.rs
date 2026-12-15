@@ -469,10 +469,21 @@ fn read_prompt(screen: &Screen, fallback_msg: &str, cap: usize) -> Option<Prompt
 	if let Some(p) = find_tool_approval(doc, sf, fallback_msg) {
 		return Some(p);
 	}
-	// 2. Active modal overlays (layer region if present, else whole doc).
-	let scope = doc.get("layer").unwrap_or_else(|| doc.root());
-	if let Some(p) = find_overlay_prompt(doc, scope, sf, fallback_msg, cap) {
-		return Some(p);
+	// 2. Asking sheets: the modal overlays in `layer`, then the questions
+	// docked over the composer in `dock` (the whole doc without regions).
+	let regions: Vec<&Node> = ["layer", "dock"]
+		.into_iter()
+		.filter_map(|id| doc.get(id))
+		.collect();
+	let scopes = if regions.is_empty() {
+		vec![doc.root()]
+	} else {
+		regions
+	};
+	for scope in scopes {
+		if let Some(p) = find_overlay_prompt(doc, scope, sf, fallback_msg, cap) {
+			return Some(p);
+		}
 	}
 	// 3. Inline `Kind::Questions` questionnaire anywhere in the live surface.
 	find_questions_prompt(doc, doc.root(), sf, cap)
@@ -933,7 +944,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_permission_sheets_answers_are_its_buttons_the_default_first() {
+	fn a_permission_sheet_docked_over_the_composer_answers_with_its_buttons_the_default_first() {
 		let mut screen = Screen::with_config(80, 24, stencil_term::Config {
 			surfaces: true,
 			..stencil_term::Config::default()
@@ -942,7 +953,7 @@ mod tests {
 			screen.feed(format!("\x1b_tsp;{verb};{body}\x1b\\").as_bytes());
 		};
 		let button = |key: &str, label: &str, tone: Option<&str>| {
-			let id = format!("perm.foot.{key}");
+			let id = format!("perm.actions.{key}");
 			json!({"id": id, "k": "row", "p": {"role": "omp.btn", "tone": tone}, "c": [
 				{"id": format!("{id}.label"), "k": "text", "p": {"text": label}}
 			]})
@@ -955,16 +966,21 @@ mod tests {
 				"sf": "s1",
 				"s": 1,
 				"ops": [[
-					"add", "layer", "s1", null,
-					{"id": "layer", "k": "col", "c": [
-						{"id": "perm", "k": "overlay", "p": {"role": "omp.overlay.permission"}, "c": [
-							{"id": "perm.q", "k": "md", "p": {"role": "omp.ask.question", "md": "Run `ls`"}},
-							{"id": "perm.foot", "k": "row", "p": {"role": "omp.actions"}, "c": [
-								button("1", "Never", None),
-								button("deny", "Deny", None),
-								button("2", "Always allow", None),
-								button("0", "Allow", Some("accent")),
-							]}
+					"add", "dock", "s1", null,
+					{"id": "dock", "k": "col", "c": [
+						{"id": "dock.composer", "k": "col", "c": [
+							{"id": "dock.composer.dialog", "k": "col", "p": {"role": "omp.dock.dialog"}, "c": [
+								{"id": "perm", "k": "col", "p": {"role": "omp.overlay.permission"}, "c": [
+									{"id": "perm.q", "k": "md", "p": {"role": "omp.ask.question", "md": "Run `ls`"}},
+									{"id": "perm.actions", "k": "row", "p": {"role": "omp.actions"}, "c": [
+										button("1", "Never", None),
+										button("deny", "Deny", None),
+										button("2", "Always allow", None),
+										button("0", "Allow", Some("accent")),
+									]}
+								]}
+							]},
+							{"id": "dock.composer.editor", "k": "col", "p": {"role": "omp.editor", "folded": true}}
 						]}
 					]}
 				]]
@@ -978,11 +994,11 @@ mod tests {
 			"trailing first, Never past the cap"
 		);
 		let click = |id: &str| vec![json!({"ev": "action", "sf": "s1", "id": id, "act": "click"})];
-		assert_eq!(p.events(Answer::Option(0)), click("perm.foot.0"));
-		assert_eq!(p.events(Answer::Option(2)), click("perm.foot.deny"));
+		assert_eq!(p.events(Answer::Option(0)), click("perm.actions.0"));
+		assert_eq!(p.events(Answer::Option(2)), click("perm.actions.deny"));
 		assert!(p.events(Answer::Option(3)).is_empty());
-		assert_eq!(p.events(Answer::Once), click("perm.foot.0"));
-		assert_eq!(p.events(Answer::Session), click("perm.foot.0"));
-		assert_eq!(p.events(Answer::Deny), click("perm.foot.deny"));
+		assert_eq!(p.events(Answer::Once), click("perm.actions.0"));
+		assert_eq!(p.events(Answer::Session), click("perm.actions.0"));
+		assert_eq!(p.events(Answer::Deny), click("perm.actions.deny"));
 	}
 }

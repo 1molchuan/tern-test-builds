@@ -1659,11 +1659,26 @@
 		box-shadow: inset 0 -1px 0 var(--l2);
 		animation: none;
 	}
-	/* the extension's one-line prompt: its parts carry the insets, so its hairlines span the paper */
-	:scope .sf-col[data-role='omp.overlay.hook-input'] {
+	/* the hook prompts: their parts carry the insets, so their hairlines span the paper */
+	:scope
+		.sf-col:is(
+			[data-role='omp.overlay.hook-input'],
+			[data-role='omp.overlay.hook-select'],
+			[data-role='omp.overlay.hook-confirm']
+		) {
 		--hi-x: 12px;
 		gap: 0;
 		padding: 4px 0 6px;
+	}
+	/* a dialog over the composer shares the composer's paper, a hairline between them */
+	:scope .sf-col[data-role='omp.dock.dialog'] {
+		margin: 0 0 6px;
+		border-radius: 0;
+		overflow: visible;
+		background: none;
+		backdrop-filter: none;
+		-stencil-rim: none;
+		box-shadow: inset 0 -1px 0 var(--l2);
 	}
 	:scope [data-role='omp.sheet.head'] {
 		font: 550 13px/1.3 var(--sans);
@@ -1693,43 +1708,20 @@
 		color: var(--t2);
 	}
 
-	/* ---------- ask: docked flush across the pane like the composer, the options as dots */
-	:scope .sf-overlay[data-role='omp.overlay.ask'] {
-		padding: 0;
+	/* ---------- an agent's question over the composer (omp-panels.css), on the composer's paper:
+	   the hook prompts' insets, the options as dots (below) */
+	:scope
+		.sf-col[data-role='omp.dock.dialog']
+		> .sf-col:is(
+			[data-role='omp.overlay.permission'],
+			[data-role='omp.overlay.ask'],
+			[data-role='omp.overlay.login']
+		) {
+		--aq-x: 12px;
 	}
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card {
-		width: 100%;
-		max-width: none;
-		border-radius: 0;
-		background:
-			linear-gradient(rgba(255, 255, 255, 0.018), rgba(255, 255, 255, 0.018)), var(--sp-panel);
-		box-shadow: inset 0 1px 0 var(--l2);
-		animation: sf-fade 0.2s var(--out);
-	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card {
-	width: 100%;
-	max-width: none;
-	border-radius: 0;
-	background:
-		linear-gradient(rgba(255, 255, 255, 0.018), rgba(255, 255, 255, 0.018)), var(--sp-panel);
-	box-shadow: inset 0 1px 0 var(--l2);
-	animation: sf-fade 0.2s var(--out);
-}
-[data-theme='light'] .sf-chat-spine .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card {
-	background:
-		linear-gradient(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.55)), var(--sp-panel);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-body,
-	:scope .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card.nohead .sf-ov-body {
-		padding: 16px max(var(--sp-pad), calc(50% - (var(--sp-col) - 80px) / 2)) 12px;
-	}
 	/* ask in the composer's place: the paper strip's column, table-dense rows, accent dots on the
 	   rail's node fill (omp-panels.css has the anatomy) */
 	:scope.sf-dock .sf-col[data-role='omp.editor.ask'] {
@@ -2710,7 +2702,7 @@
 		border-radius: var(--ctl-r);
 	}
 	/* login: the code in a hairline frame instead of a well; fields as tight as the spine's corners */
-	:scope .sf-overlay[data-role='omp.overlay.login'] {
+	:scope :is(.sf-overlay, .sf-col)[data-role='omp.overlay.login'] {
 		[data-role='omp.login.lead'] {
 			font-size: 14px;
 		}

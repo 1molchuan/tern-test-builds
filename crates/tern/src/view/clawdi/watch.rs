@@ -252,9 +252,16 @@ impl Watched {
 					editor.props().get("tone").and_then(|v| v.as_str()) == Some("pending")
 				});
 		}
+		// What asks: a modal overlay in `layer`, else a question docked over
+		// the composer (acpchat's sheets).
 		let layer = doc.get("layer");
-		if since.is_none() || layer.is_none_or(|layer| doc.subtree_epoch(layer).newer_than(since)) {
-			self.overlay = layer.and_then(|layer| asks(doc, layer));
+		if dock_changed
+			|| since.is_none()
+			|| layer.is_none_or(|layer| doc.subtree_epoch(layer).newer_than(since))
+		{
+			self.overlay = layer
+				.and_then(|layer| asks(doc, layer))
+				.or_else(|| dock.and_then(|dock| asks(doc, dock)));
 		}
 		if since.is_none() {
 			self.agent_rows.clear();

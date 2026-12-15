@@ -921,6 +921,10 @@ impl Overlay for Ask {
 		KEY
 	}
 
+	fn docked(&self) -> bool {
+		true
+	}
+
 	fn focus(&self, id: &str) -> Option<String> {
 		let field = self.fields.get(self.at)?;
 		let at = self.at;
@@ -959,14 +963,11 @@ impl Overlay for Ask {
 			Reply::Elicitation => ("decline", stencil_i18n::tr!("overlays_ask.decline").into_owned()),
 			Reply::Cursor => ("skip", stencil_i18n::tr!("overlays_ask.skip").into_owned()),
 		};
-		ui::overlay()
-			.anchor(ui::Anchor::Bottom)
-			.size("md")
-			.modal(true)
+		ui::col()
 			.key(KEY)
 			.role("omp.overlay.ask")
 			.child(body)
-			.foot(actions_row(KEY, &[
+			.child(actions_row(KEY, &[
 				Button {
 					act:     decline,
 					label:   &decline_label,
@@ -1230,7 +1231,7 @@ mod tests {
 		}));
 		type_text(&mut ask, "a");
 		assert!(
-			format!("{:?}", ask.node("layer.ask")).contains("at least 2"),
+			format!("{:?}", ask.node("dock.composer.dialog.ask")).contains("at least 2"),
 			"shown as the user types"
 		);
 		assert!(matches!(ask.key_press(&Key::named("enter")), Step::Stay));
@@ -1252,7 +1253,7 @@ mod tests {
 				{"const": "a", "title": "Alpha", "description": "The first one"},
 			]}},
 		}));
-		assert!(format!("{:?}", ask.node("layer.ask")).contains("The first one"));
+		assert!(format!("{:?}", ask.node("dock.composer.dialog.ask")).contains("The first one"));
 	}
 
 	#[test]
@@ -1263,7 +1264,7 @@ mod tests {
 		}));
 		type_text(&mut ask, "hunter2");
 		assert_eq!(ask.fields[0].text.text, "hunter2");
-		let node = format!("{:?}", ask.node("layer.ask"));
+		let node = format!("{:?}", ask.node("dock.composer.dialog.ask"));
 		assert!(!node.contains("hunter2"));
 		assert!(node.contains("•••••••"));
 	}
@@ -1400,7 +1401,7 @@ mod tests {
 	#[test]
 	fn moving_between_questions_moves_only_the_highlight() {
 		fn highlighted(ask: &Ask) -> Vec<String> {
-			all(&ask.node("layer.ask"), "list")
+			all(&ask.node("dock.composer.dialog.ask"), "list")
 				.into_iter()
 				.filter_map(|node| node.props().get("selected")?.as_str().map(str::to_owned))
 				.collect()
@@ -1408,11 +1409,11 @@ mod tests {
 
 		let mut ask = omp_ask(Some(json!({"type": "boolean"})));
 		ask.key_press(&Key::named("2"));
-		assert_eq!(highlighted(&ask), ["layer.ask.body.f0.options.1"]);
+		assert_eq!(highlighted(&ask), ["dock.composer.dialog.ask.body.f0.options.1"]);
 		ask.key_press(&Key::named("tab"));
 		assert!(highlighted(&ask).is_empty(), "Other has the keys");
 		ask.key_press(&Key::named("tab"));
-		assert_eq!(highlighted(&ask), ["layer.ask.body.f2.options.0"]);
+		assert_eq!(highlighted(&ask), ["dock.composer.dialog.ask.body.f2.options.0"]);
 		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db":"pg","more":true}));
 	}
 
@@ -1422,7 +1423,7 @@ mod tests {
 			"type": "object",
 			"properties": {"db": {"type": "string", "enum": ["(Recommended) SQLite", "Postgres"]}},
 		}));
-		let sheet = ask.node("layer.ask");
+		let sheet = ask.node("dock.composer.dialog.ask");
 		let option = all(&sheet, "item")
 			.into_iter()
 			.find(|node| node.props().contains_key("value"))
@@ -1438,7 +1439,7 @@ mod tests {
 	fn clicks_answer_without_keys() {
 		let mut ask = cursor_ask();
 		let click = |ask: &mut Ask, row: &str| {
-			ask.action(Action::Select(format!("layer.ask.body.{row}")));
+			ask.action(Action::Select(format!("dock.composer.dialog.ask.body.{row}")));
 		};
 		click(&mut ask, "f0.options.1");
 		click(&mut ask, "f1.options.0");
@@ -1447,7 +1448,7 @@ mod tests {
 		// A double click on a checkbox: two clicks, then `activate`.
 		click(&mut ask, "f1.options.1");
 		click(&mut ask, "f1.options.1");
-		ask.action(Action::Activate("layer.ask.body.f1.options.1".into()));
+		ask.action(Action::Activate("dock.composer.dialog.ask.body.f1.options.1".into()));
 		let result = respond(ask.action(Action::Act("submit".into())));
 		let expected = cursor::AskOutcome::Answered(vec![
 			cursor::Answer { question_id: "q1".into(), option_ids: vec!["my".into()] },

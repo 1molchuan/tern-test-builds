@@ -205,6 +205,11 @@ impl App {
 		{
 			return;
 		}
+		// Esc in the composer under a docked question gives the question the
+		// keys back (its own Esc then answers it).
+		if key.is("escape") && self.overlays.reclaim() {
+			return;
+		}
 		// Only an Esc right after an Esc clears the draft.
 		let armed = self
 			.draft
@@ -411,12 +416,21 @@ impl App {
 	}
 
 	/// A Tern event no handler took.
-	fn tern_event(&self, ui: &mut Ui, event: &wire::Event) {
+	fn tern_event(&mut self, ui: &mut Ui, event: &wire::Event) {
+		let wire::Event::Focus(focus) = event else {
+			return;
+		};
+		if focus.id != INPUT_ID {
+			return;
+		}
+		// A click on the composer's folded row under a docked question: the
+		// composer opens with the keys, the question staying over it (the
+		// render moves the caret).
+		if self.overlays.lend() {
+			return;
+		}
 		// A click in the composer asks for the keys back from an overlay.
-		if let wire::Event::Focus(focus) = event
-			&& focus.id == INPUT_ID
-			&& !self.overlays.modal()
-		{
+		if !self.overlays.modal() {
 			ui.focus = Some(INPUT_ID.to_owned());
 			if let Err(err) = ui.tern.focus(ui.sf, Some(INPUT_ID)) {
 				tracing::warn!(%err, "focusing the composer failed");
