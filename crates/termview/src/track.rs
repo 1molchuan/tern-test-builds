@@ -135,12 +135,13 @@ impl Grid {
 		}
 		// The track stays laid out while invisible. A dock this draw moved
 		// moves its end by the same amount, through the pane's transforms.
-		let r = ui.rect_now(self.track.bar).raw();
-		let scale = match ui.box_size(self.track.bar).h {
-			h if h > 0.0 => r.h / h,
+		let bar = self.track.bar;
+		let scale = match ui.box_size(bar).h {
+			h if h > 0.0 => ui.rect_now(bar).raw().h / h,
 			_ => 1.0,
 		};
-		let track = (self.bar_lift(docked) - self.bar_lift(self.dock.docked)).mul_add(scale, r.h);
+		let track = (self.bar_lift(docked) - self.bar_lift(self.dock.docked))
+			.mul_add(scale, overview::track_rect(ui, bar).h);
 		self.sync_ticks(ui, track, total);
 		overview::set_view(ui, self.track.bar, self.view.view_h, total, self.view.scroll);
 	}

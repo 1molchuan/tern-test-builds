@@ -204,10 +204,12 @@ pub fn cancel(ui: &mut Document, grid: &mut Grid) {
 /// it is another than before, names its turn in the bubble and jumps the
 /// view there (true).
 fn seek(ui: &mut Document, grid: &mut Grid, term: &mut Terminal, y: f32) -> bool {
-	let track = ui.rect(grid.track.bar).raw();
+	// The grip hangs from the bar's top, the track its padding further in.
+	let top = ui.rect(grid.track.bar).raw().y;
+	let track = overview::track_rect(ui, grid.track.bar);
 	let y = (y - track.y).clamp(0.0, track.h.max(0.0));
 	ui.style(grid.track.grip.el)
-		.set(P::Transform, Transform::translate_y(y));
+		.set(P::Transform, Transform::translate_y(track.y - top + y));
 	let nearest = grid
 		.track
 		.tick_at

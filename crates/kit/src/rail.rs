@@ -39,8 +39,9 @@
 //! (`4..w-3`) and a lit one gets a stripe at the left edge; find hits and
 //! occurrences sit at the right edge, 3 px wide; landmarks are dashes ending
 //! 2 px short of the right edge that lengthen when lit and under the
-//! pointer. The track runs the content box's height, which hosts keep free
-//! of vertical padding and borders: presses map through the border box.
+//! pointer. The track is the content box: the rail paints into it, and
+//! presses and the pointer map through it ([`track_rect`]), so a host's
+//! padding can set the track in from the element's ends.
 //!
 //! The element has `.marked` while it has marks, `.drag` while a press holds
 //! it and `.at-mark` while the pointer is over a mark (whose label, if any,
@@ -634,9 +635,20 @@ pub fn set_marks(doc: &mut Document, el: NodeId, marks: impl IntoIterator<Item =
 	}
 }
 
-/// The track's border box and `ev`'s y in it.
-fn track(doc: &Document, el: NodeId, y: f32) -> (f32, f32) {
+/// The track, `el`'s content box, in viewport px: what the rail paints
+/// into and presses map through, and where hosts place what follows it (a
+/// scrubber's knob, their ticks).
+pub fn track_rect(doc: &Document, el: NodeId) -> gfx::Rect {
 	let r = doc.rect_now(el).raw();
+	let l = doc.node(el).layout();
+	// Layout px to viewport px, through zoom and transforms.
+	let k = if l.height > 0.0 { r.h / l.height } else { 1.0 };
+	r.inset(&((l.border + l.padding) * k))
+}
+
+/// The track's height and viewport y `y` in it.
+fn track(doc: &Document, el: NodeId, y: f32) -> (f32, f32) {
+	let r = track_rect(doc, el);
 	(r.h, y - r.y)
 }
 
@@ -732,7 +744,7 @@ fn sync_title(doc: &mut Document, el: NodeId) {
 /// The thumb and marks as the rail lays them out now, in viewport px
 /// (inspection: hosts' state reports).
 pub fn geometry(doc: &Document, el: NodeId) -> Option<Geometry> {
-	let r = doc.rect_now(el).raw();
+	let r = track_rect(doc, el);
 	let rail = doc.painted::<Rail>(el)?;
 	if rail.total <= 0.0 || r.h <= 0.0 {
 		return Some(Geometry::default());
