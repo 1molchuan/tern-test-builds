@@ -4,7 +4,7 @@ use super::{Reach, Source, TextEdit};
 use crate::edit::{
 	model::{Attrs, Fragment, Mark, MarkSet, MarkType, Node, NodeType},
 	source::{parse, write},
-	transform::{MarkRemoval, Step, Transform, can_split, find_wrapping, lift_target},
+	transform::{Mappable, MarkRemoval, Step, Transform, can_split, find_wrapping, lift_target},
 };
 
 /// A small deterministic random generator (xorshift).
@@ -452,19 +452,22 @@ fn read(
 ) -> (String, Node) {
 	let mut new_src = src.to_owned();
 	new_src.replace_range(range.clone(), text);
-	let step = source.read_edits(doc, &[(range, text.len())], &new_src);
-	let new_doc = match &step {
-		Some(s) => s.apply(doc).expect("the step applies"),
-		None => doc.clone(),
-	};
+	let mut tr = Transform::new(doc.clone());
+	assert!(
+		source
+			.read_edits(&mut tr, &[(range, text.len())], &new_src)
+			.is_none(),
+		"{what}"
+	);
 	let fresh = parse(&new_src).doc;
 	assert!(
-		same_sources(&new_doc, &fresh),
-		"{what}: read {new_src:?}\n  step {step:?}\n{}",
-		first_diff_sources(&new_doc, &fresh)
+		same_sources(tr.doc(), &fresh),
+		"{what}: read {new_src:?}\n  steps {:?}\n{}",
+		tr.steps(),
+		first_diff_sources(tr.doc(), &fresh)
 	);
 	same_index(source, &new_src, what);
-	(new_src, new_doc)
+	(new_src, tr.doc().clone())
 }
 
 #[test]
@@ -511,10 +514,14 @@ fn text_edits_read_back_after_transactions() {
 				// The tree may hold blocks without sources: compare structure.
 				let mut new_src = src.clone();
 				new_src.replace_range(range.clone(), &new);
-				let step = source.read_edits(&doc, &[(range, new.len())], &new_src);
-				if let Some(s) = step {
-					doc = s.apply(&doc).expect("the step applies");
-				}
+				let mut tr = Transform::new(doc);
+				assert!(
+					source
+						.read_edits(&mut tr, &[(range, new.len())], &new_src)
+						.is_none(),
+					"{what}"
+				);
+				doc = tr.doc().clone();
 				let fresh = parse(&new_src).doc;
 				assert!(doc == fresh, "{what}: read {new_src:?}\n{}", first_diff(&doc, &fresh));
 				same_index(&source, &new_src, &what);
@@ -774,13 +781,15 @@ fn read_one(src: &str, range: Range<usize>, text: &str) -> (Option<Step>, usize,
 	let mut new_src = src.to_owned();
 	new_src.replace_range(range.clone(), text);
 	source.work.set(0);
-	let step = source.read_edits(&doc, &[(range, text.len())], &new_src);
-	let new_doc = step
-		.as_ref()
-		.map_or_else(|| doc.clone(), |s| s.apply(&doc).unwrap());
-	assert!(same_sources(&new_doc, &parse(&new_src).doc), "reads {new_src:?}");
+	let mut tr = Transform::new(doc.clone());
+	assert!(
+		source
+			.read_edits(&mut tr, &[(range, text.len())], &new_src)
+			.is_none()
+	);
+	assert!(same_sources(tr.doc(), &parse(&new_src).doc), "reads {new_src:?}");
 	same_index(&source, &new_src, "read_one");
-	(step, source.work.get(), doc)
+	(tr.steps().first().cloned(), source.work.get(), doc)
 }
 
 #[test]
@@ -834,10 +843,13 @@ fn text_loaded_into_an_empty_source_keeps_its_final_line_ending() {
 	// An editor opened empty, then given the file (one outside change).
 	let (empty, mut source) = Source::open("");
 	let src = "# My Title\n\nBody\n".to_owned();
-	let step = source
-		.read_edits(&empty, &[(0..0, src.len())], &src)
-		.expect("a step");
-	let doc = step.apply(&empty).expect("the step applies");
+	let mut tr = Transform::new(empty);
+	assert!(
+		source
+			.read_edits(&mut tr, &[(0..0, src.len())], &src)
+			.is_none()
+	);
+	let doc = tr.doc().clone();
 	assert_eq!(*source.style(), parse(&src).style);
 	// An empty paragraph at the end, then `/` typed into it.
 	let end = doc.content().size();
@@ -861,11 +873,13 @@ fn a_final_line_ending_removed_in_the_text_stays_removed() {
 	let src = "a\n\nb\n";
 	let (doc, mut source) = Source::open(src);
 	let new_src = "a\n\nb";
-	let step = source.read_edits(&doc, &[(4..5, 0)], new_src);
-	let doc = match step {
-		Some(s) => s.apply(&doc).expect("the step applies"),
-		None => doc,
-	};
+	let mut read = Transform::new(doc);
+	assert!(
+		source
+			.read_edits(&mut read, &[(4..5, 0)], new_src)
+			.is_none()
+	);
+	let doc = read.doc().clone();
 	let mut tr = Transform::new(doc.clone());
 	let at = doc.content().offset(1) + 2;
 	tr.insert(at, Fragment::from_node(Node::text_node("c", MarkSet::none())))
@@ -879,6 +893,49 @@ fn an_unchanged_reread_is_no_step() {
 	let src = "a\n\nb\n";
 	let (step, ..) = read_one(src, 0..1, "a");
 	assert_eq!(step, None);
+}
+
+#[test]
+fn source_catch_up_rebuilds_mismatched_blocks_and_recovers_the_tail_caret() {
+	// The byte edits match the shorter indexed revision, but the tree still
+	// has the two extra blocks of the previous revision.
+	let indexed = "first\n\nmiddle\n\nlast écho\n";
+	let (indexed_doc, mut source) = Source::open(indexed);
+	let mut tr =
+		Transform::new(parse("first\n\nextra one\n\nextra two\n\nmiddle\n\nlast écho\n").doc);
+	let new_src = "first\n\ncenter\n\nlast écho\n";
+	let start = indexed.find("middle").unwrap();
+	let (doc, reopened) = source
+		.read_edits(&mut tr, &[(start..start + "middle".len(), "center".len())], new_src)
+		.expect("the old tree and index cannot be incrementally merged");
+	assert_eq!(doc, parse(new_src).doc);
+	let caret = doc.content().offset(2) + 1 + "last é".len();
+	let offset = new_src.find("écho").unwrap() + 'é'.len_utf8();
+	assert_eq!(reopened.offset_of(&doc, caret), offset);
+	assert_eq!(reopened.pos_of(&doc, offset), caret);
+	assert_eq!(source.offset_of(&indexed_doc, caret), offset);
+}
+
+#[test]
+fn source_catch_up_preserves_the_tail_caret_when_fences_become_blocks() {
+	let src = "Intro\n\n```md\n# Chapter\n\nDetails\n```\n\nLast écho\n";
+	let new_src = "Intro\n\n# Chapter\n\nDetails\n\nLast écho\n";
+	let (doc, mut source) = Source::open(src);
+	let old_offset = src.find("écho").unwrap() + 'é'.len_utf8();
+	let old_caret = source.pos_of(&doc, old_offset);
+	let open = src.find("```md\n").unwrap();
+	let close = src.rfind("```\n").unwrap();
+	let mut tr = Transform::new(doc);
+	assert!(
+		source
+			.read_edits(&mut tr, &[(open..open + 6, 0), (close..close + 4, 0)], new_src)
+			.is_none()
+	);
+	assert_eq!(tr.doc().child_count(), 4);
+	let new_caret = tr.mapping().map(old_caret, 1);
+	let new_offset = new_src.find("écho").unwrap() + 'é'.len_utf8();
+	assert_eq!(source.offset_of(tr.doc(), new_caret), new_offset);
+	assert_eq!(source.pos_of(tr.doc(), new_offset), new_caret);
 }
 
 #[test]
@@ -928,16 +985,18 @@ fn one_keystroke_in_a_megabyte_stays_local() {
 	let at = at + 3;
 	let mut new_src = src;
 	new_src.insert(at, 'y');
-	let step = source
-		.read_edits(&doc, &[(at..at, 1)], &new_src)
-		.expect("a step");
+	let mut tr = Transform::new(doc);
+	assert!(
+		source
+			.read_edits(&mut tr, &[(at..at, 1)], &new_src)
+			.is_none()
+	);
 	assert!(source.work.get() < 4096, "reading touched {} bytes", source.work.get());
-	let Step::Replace(r) = &step else {
+	let [Step::Replace(r)] = tr.steps() else {
 		panic!("a replace step")
 	};
 	assert_eq!(r.slice.content.child_count(), 1);
-	let doc = step.apply(&doc).unwrap();
-	assert_eq!(source.offset_of(&doc, source.pos_of(&doc, at)), at);
+	assert_eq!(source.offset_of(tr.doc(), source.pos_of(tr.doc(), at)), at);
 }
 
 /// An empty paragraph split off the block before definitions reads back:

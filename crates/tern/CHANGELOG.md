@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 - Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
 - Dragging a selection across a closing formula in Markdown no longer crashes Tern
 - Panes showing diffs, code, tables or block output no longer crash with "index out of bounds" when their rows change while a text selection spans them
+- The Markdown editor no longer crashes when picking up changes made outside Tern
 
 ## 0.9.56
 

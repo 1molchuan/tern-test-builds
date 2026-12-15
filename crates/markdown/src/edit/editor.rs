@@ -578,17 +578,11 @@ impl Editor {
 			self.state = EditorState::with_selection(clean.doc, sel);
 		}
 		let old = self.state.clone();
-		let step = self.source.read_edits(&self.state.doc, edits, new_src);
 		self.text.clear();
 		self.text.push_str(new_src);
 		self.preedit = None;
 		let mut tr = self.state.tr();
-		if let Some(step) = step
-			&& let Err(e) = tr.step(step)
-		{
-			// The source and the tree disagree: read the text afresh.
-			tracing::warn!("outside change did not apply to the tree: {e}");
-			let (doc, source) = Source::open(new_src);
+		if let Some((doc, source)) = self.source.read_edits(&mut tr, edits, new_src) {
 			self.reopen(doc, source);
 			tr = self.state.tr();
 		}

@@ -80,7 +80,7 @@ use crate::{
 	chunk_iter, definitions,
 	edit::{
 		model::{Attrs, Fence, Fragment, Node, NodeType, Slice},
-		transform::{Mappable, Mapping, Step},
+		transform::{Mappable, Mapping, Step, Transform},
 	},
 };
 
@@ -1059,6 +1059,8 @@ impl Source {
 		let len = patches
 			.iter()
 			.fold(src.len(), |n, p| n + p.text.len() - p.old.len());
+		debug_assert_eq!(after.child_count(), self.index.len());
+		debug_assert_eq!(len, self.index.total());
 		let text = Patched { src, patches, len };
 		// The conventions follow the text (an empty paragraph written last
 		// ends a text that had no final line ending with one).
@@ -1154,48 +1156,37 @@ impl Source {
 		}
 	}
 
-	/// Reads text edits into the tree: `edits` are ascending,
-	/// non-overlapping ranges of the old text (the one this index
-	/// describes, holding `doc`), each replaced by `len` bytes, making
-	/// `new_src`.
+	/// Reads text edits into `tr`: `edits` are ascending, non-overlapping
+	/// ranges of the old text (the one this index and `tr.doc()` describe),
+	/// each replaced by the given byte count, making `new_src`.
 	///
-	/// The top-level blocks the edits touch, widened to the parser's chunk
-	/// sync points, are re-read and swapped in with one replace step
-	/// (blocks that read back the same, sources included, stay); `None`
-	/// when every block reads back the same. The index then describes
-	/// `new_src` (and the document after the step).
+	/// Re-reads the affected parser chunks and applies one replace step
+	/// (blocks that read back the same, sources included, stay). The index
+	/// changes only after that step succeeds. If the old pair disagrees or the
+	/// step cannot land exactly the indexed blocks, returns a fresh pair from
+	/// `new_src` instead, leaving the transform and index alone.
+	#[must_use]
 	pub fn read_edits(
 		&mut self,
-		doc: &Node,
+		tr: &mut Transform,
 		edits: &[(Range<usize>, usize)],
 		new_src: &str,
-	) -> Option<Step> {
+	) -> Option<(Node, Self)> {
 		let _span = tracing::trace_span!("markdown_edit_read_edits", edits = edits.len()).entered();
-		debug_assert_eq!(doc.child_count(), self.index.len(), "the index describes `doc`");
-		let (first, last) = (edits.first()?, edits.last()?);
+		let doc = tr.doc();
+		let n = self.index.len();
 		let old_len = self.index.total();
-		let delta = new_src.len() as isize - old_len as isize;
-		// The conventions follow the text: whether it ends with a line ending
-		// (what the writer ends the last block with) on every change; all of
-		// them when text arrives in an empty source (a load into an editor
-		// opened empty), which is read whole anyway.
-		if old_len == 0 {
-			self.count(new_src.len());
-			self.style = parse(new_src).style;
-		} else {
-			self.style.final_eol = new_src.ends_with(['\n', '\r']);
+		let delta = edits
+			.iter()
+			.map(|(r, len)| *len as isize - r.len() as isize)
+			.sum::<isize>();
+		if doc.child_count() != n || old_len.checked_add_signed(delta) != Some(new_src.len()) {
+			tracing::warn!("outside change's text and tree do not match the source index");
+			return Some(Self::open(new_src));
 		}
-		debug_assert_eq!(
-			delta,
-			edits
-				.iter()
-				.map(|(r, n)| *n as isize - r.len() as isize)
-				.sum::<isize>(),
-			"the edits make `new_src`"
-		);
+		let (first, last) = (edits.first()?, edits.last()?);
 		let (o1, o2) = (first.0.start, last.0.end);
 		let n2 = (o2 as isize + delta) as usize;
-		let n = self.index.len();
 		let old_front = doc.first_child().map(Node::kind) == Some(NodeType::FrontMatter);
 		let (mut ia, mut a) = self.sync_before(new_src, o1).unwrap_or((0, 0));
 		let new_front = (a == 0 || !old_front && new_src.starts_with("---"))
@@ -1222,22 +1213,21 @@ impl Source {
 		// The orphan-fence repair reads lines by the whole text's fences:
 		// while it may drop one (in the document or the region), no part
 		// parses on its own. Lone `\r`s end lines chunks do not end.
-		let mut whole = self.orphans
+		let defs = (held.defs || holds.defs)
+			.then(|| {
+				let rest = front_matter(new_src).map_or_default(|f| f.rest);
+				self.count(new_src.len());
+				definitions(&new_src[rest..])
+			})
+			.filter(|defs| defs != &self.defs);
+		let whole = self.orphans
 			|| held.fences != holds.fences
 			|| held.math != holds.math
 			|| fence_touched
 			|| self.lone_cr > 0
 			|| holds.lone_cr > 0
+			|| defs.is_some()
 			|| may_drop_orphan_fence(&new_src[a..b]);
-		if held.defs || holds.defs {
-			let rest = front_matter(new_src).map_or_default(|f| f.rest);
-			let defs = definitions(&new_src[rest..]);
-			self.count(new_src.len());
-			if defs != self.defs {
-				self.defs = defs;
-				whole = true;
-			}
-		}
 		if whole && (a, b) != (0, new_src.len()) {
 			let rest = front_matter(new_src).map_or_default(|f| f.rest);
 			self.count(new_src.len());
@@ -1250,10 +1240,6 @@ impl Source {
 				)
 				.collect();
 		}
-		if (a, b) == (0, new_src.len()) {
-			let rest = front_matter(new_src).map_or_default(|f| f.rest);
-			self.orphans = may_drop_orphan_fence(&new_src[rest..]);
-		}
 		// Re-read, with the chunk after the region: while the edit changes how
 		// that chunk reads (something the region opened runs on), it joins
 		// the region and the next one is read too.
@@ -1263,8 +1249,12 @@ impl Source {
 			} else {
 				self.sync_after(new_src, b, b, b + 1, delta)
 			};
-			let (nodes, mut spans) =
-				parse_part(&new_src[a..b2], &self.defs, a == 0, b2 == new_src.len());
+			let (nodes, mut spans) = parse_part(
+				&new_src[a..b2],
+				defs.as_ref().unwrap_or(&self.defs),
+				a == 0,
+				b2 == new_src.len(),
+			);
 			self.count(b2 - a);
 			for s in &mut spans {
 				*s = s.start + a..s.end + a;
@@ -1307,19 +1297,46 @@ impl Source {
 		while suf < m.min(k) - pre && same(m - 1 - suf, &nodes[k - 1 - suf]) {
 			suf += 1;
 		}
-		// The index.
 		let prev_end = if ia > 0 { self.index.end(ia - 1) } else { 0 };
 		let (mut entries, end) = entries_of(new_src, prev_end, &spans);
 		mark_sync(&mut entries, &spans, &starts);
-		self.replace_entries(ia..ib, entries, &new_src[end..b]);
-		if pre + suf == m && pre + suf == k {
-			return None;
+		// Land the tree before committing the corresponding index splice.
+		let checkpoint = tr.steps().len();
+		if pre + suf != m || pre + suf != k {
+			let content = doc.content();
+			let from = content.offset(ia + pre);
+			let to = content.offset(ib - suf);
+			nodes.truncate(k - suf);
+			drop(nodes.drain(..pre));
+			let step = Step::replace(from, to, Slice::new(Fragment::from_vec(nodes), 0, 0));
+			if let Err(e) = tr.step(step) {
+				tracing::warn!("outside change did not apply to the tree: {e}");
+				return Some(Self::open(new_src));
+			}
 		}
-		let content = doc.content();
-		let from = content.offset(ia + pre);
-		let to = content.offset(ib - suf);
-		let fresh: Vec<Node> = nodes.drain(pre..k - suf).collect();
-		Some(Step::replace(from, to, Slice::new(Fragment::from_vec(fresh), 0, 0)))
+		if tr.doc().child_count() != n - m + entries.len() {
+			tracing::warn!("outside change produced a different block count than its source");
+			tr.truncate(checkpoint);
+			return Some(Self::open(new_src));
+		}
+		self.replace_entries(ia..ib, entries, &new_src[end..b]);
+		debug_assert_eq!(self.index.total(), new_src.len());
+		if let Some(defs) = defs {
+			self.defs = defs;
+		}
+		if a == 0 && doc_end {
+			let rest = front_matter(new_src).map_or_default(|f| f.rest);
+			self.orphans = may_drop_orphan_fence(&new_src[rest..]);
+		}
+		// All conventions are scanned on the first load; later edits only
+		// change whether the text ends with a line ending.
+		if old_len == 0 {
+			self.count(new_src.len());
+			self.style = parse(new_src).style;
+		} else {
+			self.style.final_eol = new_src.ends_with(['\n', '\r']);
+		}
+		None
 	}
 
 	/// What the old source held from block `ia` (from the source's start
