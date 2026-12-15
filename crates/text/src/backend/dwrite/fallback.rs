@@ -20,7 +20,7 @@ use windows::Win32::{
 };
 use windows_core::{HSTRING, OutRef, PCWSTR, implement};
 
-use super::{dwrite, load, with_collection};
+use super::{collection, dwrite, face_reference, load};
 use crate::fonts::{FaceId, FontSystem, Presentation, cjk_shared, emoji_presentation, font_name};
 
 /// Blink's locale for color emoji fallback (`kColorEmojiLocale`).
@@ -224,7 +224,7 @@ fn map(
 	}
 	let locale = HSTRING::from(locale(ch, presentation));
 	let source: IDWriteTextAnalysisSource = Cluster { text, len: len as u32, locale }.into();
-	let collection = with_collection(|collection| collection.fonts.0.clone())?;
+	let collection = collection()?;
 	let (mut mapped, mut font, mut scale) = (0, None, 0.0);
 	// SAFETY: the out pointers are live locals; the source and collection
 	// outlive the call.
@@ -233,7 +233,7 @@ fn map(
 			&source,
 			0,
 			len as u32,
-			&collection,
+			&*collection.fonts,
 			PCWSTR(family.as_ptr()),
 			weight,
 			style,
@@ -247,8 +247,7 @@ fn map(
 	.ok()?;
 	let font = font?;
 	// SAFETY: plain getters on a live font.
-	let (face, italic) =
-		unsafe { (font.CreateFontFace().ok()?, font.GetStyle() != DWRITE_FONT_STYLE_NORMAL) };
-	let found = load(fonts, &face, italic)?;
+	let italic = unsafe { font.GetStyle() != DWRITE_FONT_STYLE_NORMAL };
+	let found = load(fonts, face_reference(&font)?, italic)?;
 	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
 }

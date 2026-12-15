@@ -1,7 +1,7 @@
 //! DirectWrite backend: installed families from the system font collection
 //! (both family models), their faces picked by CSS font matching
 //! ([`match_face`]), and GDI family and PostScript names found through the
-//! system font set; fonts installed while the app runs found within
+//! system font set; installed fonts refreshed in the background every
 //! [`RECHECK`]; cascade fallback from DirectWrite's system fallback asked
 //! like Blink asks it ([`fallback`]); face bytes mapped by DirectWrite's own
 //! file loaders ([`files`]); and glyph rasterization with the setup of
@@ -19,24 +19,24 @@ mod raster;
 
 use std::{
 	ops::Deref,
-	sync::{Arc, LazyLock, Once},
+	sync::{Arc, LazyLock, Once, OnceLock},
 	time::{Duration, Instant},
 };
 
-use parking_lot::Mutex;
-use skrifa::raw::{FontData, FontRead, tables::fvar::Fvar};
+use parking_lot::{Mutex, MutexGuard};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, blocking};
 use windows::Win32::Graphics::DirectWrite::{
-	DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_CFF,
-	DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, DWRITE_FONT_FACE_TYPE_TRUETYPE,
+	DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_AXIS_RANGE, DWRITE_FONT_AXIS_TAG_WIDTH,
 	DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, DWRITE_FONT_PROPERTY,
-	DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME,
-	DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL,
-	DWRITE_FONT_WEIGHT, DWriteCreateFactory, IDWriteFactory2, IDWriteFactory3, IDWriteFactory6,
-	IDWriteFont1, IDWriteFontCollection, IDWriteFontFace, IDWriteFontFace3, IDWriteFontFallback,
-	IDWriteFontFamily, IDWriteFontFile, IDWriteFontFileLoader, IDWriteLocalFontFileLoader,
+	DWRITE_FONT_PROPERTY_ID, DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME,
+	DWRITE_FONT_PROPERTY_ID_STRETCH, DWRITE_FONT_PROPERTY_ID_STYLE, DWRITE_FONT_PROPERTY_ID_WEIGHT,
+	DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STYLE_NORMAL,
+	DWriteCreateFactory, IDWriteFactory2, IDWriteFactory6, IDWriteFont, IDWriteFont1, IDWriteFont3,
+	IDWriteFontCollection, IDWriteFontCollection1, IDWriteFontFace, IDWriteFontFaceReference,
+	IDWriteFontFallback, IDWriteFontFamily, IDWriteFontFamily2, IDWriteFontFile,
+	IDWriteFontFileLoader, IDWriteFontSet, IDWriteFontSet1, IDWriteLocalFontFileLoader,
 	IDWriteLocalizedStrings,
 };
 use windows_core::{BOOL, HSTRING, Interface, PCWSTR, w};
@@ -48,7 +48,7 @@ pub use self::{
 use super::color;
 use crate::fonts::{
 	Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontSystem, SYSTEM_MONO, SYSTEM_UI, family_key,
-	match_face, width_axis_range, width_percent,
+	match_face, width_percent,
 };
 
 /// A DirectWrite object kept across threads.
@@ -136,17 +136,13 @@ struct Collection {
 	/// whose families some names only name: `Segoe UI Variable`, where the
 	/// other model has `Segoe UI Variable Display` and `… Text`.
 	typographic: Option<Com<IDWriteFontCollection>>,
-	/// Changes to the collection seen so far.
-	generation:  u64,
-	/// When DirectWrite was last asked for changes.
-	checked:     Instant,
-	/// The family each [`family_key`] of a localized family name names,
-	/// listed on the first lookup: `fonts`' families, then the typographic
+	/// The same snapshot for GDI and PostScript names.
+	set:         Option<IDWriteFontSet>,
+	/// `fonts`' families by localized [`family_key`], then the typographic
 	/// families of names `fonts` lacks.
-	families:    Option<HashMap<String, FamilyAt>>,
-	/// `fonts`' families as [`installed_families`] lists them, on its first
-	/// call.
-	listing:     Option<Arc<[FamilyInfo]>>,
+	families:    HashMap<String, FamilyAt>,
+	/// `fonts`' families as [`installed_families`] lists them.
+	listing:     OnceLock<Arc<[FamilyInfo]>>,
 }
 
 /// Where a family is: its collection and index there.
@@ -159,20 +155,54 @@ struct FamilyAt {
 }
 
 impl Collection {
-	/// The family `key` names, listing the families on first use.
-	fn family(&mut self, key: &str) -> Option<IDWriteFontFamily> {
-		let families = self.families.get_or_insert_with(|| {
-			let _span = tracing::debug_span!("font_discovery").entered();
-			let start = Instant::now();
-			let mut families = HashMap::default();
-			list_families(&self.fonts, false, &mut families);
-			if let Some(typographic) = &self.typographic {
-				list_families(typographic, true, &mut families);
-			}
-			tracing::info!(count = families.len(), elapsed = ?start.elapsed(), "font database loaded");
-			families
+	/// DirectWrite collections are snapshots: a different one means other
+	/// fonts. Keep serving the old index until the new one is complete.
+	fn updated(previous: Option<&Self>) -> Option<Self> {
+		let factory = &dwrite()?.factory;
+		let mut fonts = None;
+		// SAFETY: the out pointer is a live local. Without forcing a check,
+		// DirectWrite still sees changes through the font cache service.
+		unsafe { factory.GetSystemFontCollection(&raw mut fonts, false) }
+			.inspect_err(|error| tracing::warn!(%error, "system font collection unavailable"))
+			.ok()?;
+		let fonts = fonts?;
+		if previous.is_some_and(|old| old.fonts.as_raw() == fonts.as_raw()) {
+			return None;
+		}
+		let typographic = factory.cast::<IDWriteFactory6>().ok().and_then(|factory| {
+			// SAFETY: plain getter on a live factory.
+			unsafe { factory.GetSystemFontCollection(false, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC) }
+				.ok()
+				.map(|fonts| Com(fonts.into()))
 		});
-		let at = *families.get(key)?;
+		Some(Self::index(fonts, typographic))
+	}
+
+	fn index(
+		fonts: IDWriteFontCollection,
+		typographic: Option<Com<IDWriteFontCollection>>,
+	) -> Self {
+		let set = fonts.cast::<IDWriteFontCollection1>().ok().and_then(|fonts| {
+			// SAFETY: plain getter on a live collection.
+			unsafe { fonts.GetFontSet() }.ok()
+		});
+		let _span = tracing::debug_span!("font_discovery").entered();
+		let start = Instant::now();
+		let mut families = HashMap::default();
+		list_families(&fonts, false, &mut families);
+		if let Some(typographic) = &typographic {
+			list_families(typographic, true, &mut families);
+		}
+		tracing::info!(count = families.len(), elapsed = ?start.elapsed(), "font database loaded");
+		Self { fonts: Com(fonts), typographic, set, families, listing: OnceLock::new() }
+	}
+
+	fn listing(&self) -> &Arc<[FamilyInfo]> {
+		self.listing.get_or_init(|| list_installed(&self.fonts))
+	}
+
+	fn family(&self, key: &str) -> Option<IDWriteFontFamily> {
+		let at = *self.families.get(key)?;
 		let fonts = if at.typographic {
 			self.typographic.as_deref()?
 		} else {
@@ -183,86 +213,66 @@ impl Collection {
 	}
 }
 
-/// The current [`Collection`], loaded on first use.
-static COLLECTION: Mutex<Option<Collection>> = Mutex::new(None);
-
-/// Runs `f` on the current [`Collection`], first taking DirectWrite's
-/// newer system collection when [`RECHECK`] has passed since the last look
-/// and the installed fonts changed. DirectWrite collections are snapshots:
-/// another one means other fonts. `None` without DirectWrite.
-fn with_collection<R>(f: impl FnOnce(&mut Collection) -> R) -> Option<R> {
-	let dwrite = dwrite()?;
-	let mut current = COLLECTION.lock();
-	let now = Instant::now();
-	if current
-		.as_ref()
-		.is_none_or(|collection| now.duration_since(collection.checked) >= RECHECK)
-	{
-		let mut fonts = None;
-		// SAFETY: the out pointer is a live local. Without forcing a check,
-		// DirectWrite still sees changes through the font cache service.
-		match unsafe {
-			dwrite
-				.factory
-				.GetSystemFontCollection(&raw mut fonts, false)
-		} {
-			Ok(()) => {},
-			Err(error) => tracing::warn!(%error, "system font collection unavailable"),
-		}
-		// SAFETY: plain getter on a live factory.
-		let typographic = || unsafe {
-			let factory: IDWriteFactory6 = dwrite.factory.cast().ok()?;
-			let fonts = factory
-				.GetSystemFontCollection(false, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)
-				.ok()?;
-			Some(Com(fonts.into()))
-		};
-		match (current.as_mut(), fonts) {
-			(Some(collection), Some(fonts)) if fonts.as_raw() != collection.fonts.as_raw() => {
-				tracing::info!("installed fonts changed");
-				collection.fonts = Com(fonts);
-				collection.typographic = typographic();
-				collection.generation += 1;
-				collection.families = None;
-				collection.listing = None;
-				collection.checked = now;
-			},
-			(Some(collection), _) => collection.checked = now,
-			(None, Some(fonts)) => {
-				*current = Some(Collection {
-					fonts:       Com(fonts),
-					typographic: typographic(),
-					generation:  0,
-					checked:     now,
-					families:    None,
-					listing:     None,
-				});
-			},
-			(None, None) => return None,
-		}
-	}
-	current.as_mut().map(f)
+/// Only publication is serialized. No DirectWrite call runs under this
+/// lock, even when a font was installed during layout.
+struct Catalog {
+	current:    Option<Arc<Collection>>,
+	generation: u64,
+	/// Last completed check; `None` while a worker is checking.
+	checked:    Option<Instant>,
 }
 
-/// A counter of changes to the installed fonts, for retrying family lookups
-/// that missed: a font installed while the app runs resolves within
-/// [`RECHECK`].
+impl Catalog {
+	fn publish(&mut self, updated: Option<Collection>) {
+		if let Some(collection) = updated {
+			self.current = Some(Arc::new(collection));
+			self.generation += 1;
+		}
+		self.checked = Some(Instant::now());
+	}
+}
+
+static CATALOG: LazyLock<Mutex<Catalog>> = LazyLock::new(|| {
+	Mutex::new(Catalog {
+		current:    Collection::updated(None).map(Arc::new),
+		generation: 0,
+		checked:    Some(Instant::now()),
+	})
+});
+
+fn catalog() -> MutexGuard<'static, Catalog> {
+	let mut catalog = CATALOG.lock();
+	if catalog.checked.is_some_and(|last| last.elapsed() >= RECHECK) {
+		catalog.checked = None;
+		let previous = catalog.current.clone();
+		if let Err(error) = blocking::run(Qos::Utility, move || {
+			let updated = Collection::updated(previous.as_deref());
+			CATALOG.lock().publish(updated);
+		}) {
+			catalog.checked = Some(Instant::now());
+			tracing::warn!(%error, "cannot check for newly installed fonts");
+		}
+	}
+	catalog
+}
+
+fn collection() -> Option<Arc<Collection>> {
+	catalog().current.clone()
+}
+
+/// Changes to the installed fonts, for retrying family lookups that missed.
 pub fn installed_generation() -> u64 {
-	with_collection(|collection| collection.generation).unwrap_or(0)
+	catalog().generation
 }
 
 /// The installed families (those of the weight-stretch-style model, as
 /// Chrome lists them), each once by its English name, with whether each is
 /// fixed-pitch.
 pub fn installed_families(_fonts: &FontSystem) -> Arc<[FamilyInfo]> {
-	with_collection(|collection| {
-		Arc::clone(
-			collection
-				.listing
-				.get_or_insert_with(|| list_installed(&collection.fonts)),
-		)
-	})
-	.unwrap_or_else(|| Arc::from([]))
+	let Some(collection) = collection() else {
+		return Arc::from([]);
+	};
+	Arc::clone(collection.listing())
 }
 
 /// Every family of `fonts` by its English name (its first one without),
@@ -371,84 +381,107 @@ fn localized(strings: &IDWriteLocalizedStrings) -> impl Iterator<Item = String> 
 	})
 }
 
-/// The design-space width range of a DirectWrite face, if variable.
-fn variable_width(face: &IDWriteFontFace) -> Option<(f32, f32)> {
-	let mut data = std::ptr::null_mut();
-	let mut len = 0;
-	let mut context = std::ptr::null_mut();
-	let mut exists = BOOL(0);
-	// SAFETY: out pointers name live variables; the face owns the table
-	// until we release its context, after parsing and copying the range.
-	unsafe {
-		face
-			.TryGetFontTable(
-				u32::from_le_bytes(*b"fvar"),
-				&raw mut data,
-				&raw mut len,
-				&raw mut context,
-				&raw mut exists,
-			)
-			.ok()?;
-		if !exists.as_bool() {
-			return None;
+/// Width range from the font set's metadata (Windows 10 1709, when
+/// DirectWrite gained variable fonts). Opening a face to read `fvar`
+/// instead builds DirectWrite's OpenType feature coverage cache for *every*
+/// candidate, even the ones no text will ever draw with.
+fn variable_width(set: &IDWriteFontSet1, index: u32) -> Option<(f32, f32)> {
+	let mut ranges = [DWRITE_FONT_AXIS_RANGE::default(); 8];
+	let mut count = 0;
+	let mut extra;
+	// SAFETY: the set checks the index, the out count is a live local and
+	// the bindings pass the buffer's length alongside its pointer.
+	let ranges = unsafe {
+		match set.GetFontAxisRanges(index, &mut ranges, &raw mut count) {
+			Ok(()) => &ranges[..count as usize],
+			Err(_) if count as usize > ranges.len() => {
+				extra = vec![DWRITE_FONT_AXIS_RANGE::default(); count as usize];
+				set.GetFontAxisRanges(index, &mut extra, &raw mut count).ok()?;
+				&extra[..count as usize]
+			},
+			Err(_) => return None,
 		}
-		let width = if data.is_null() {
-			None
-		} else {
-			let bytes = std::slice::from_raw_parts(data.cast::<u8>(), len as usize);
-			Fvar::read(FontData::new(bytes))
-				.ok()
-				.and_then(width_axis_range)
-		};
-		face.ReleaseFontTable(context);
-		width
-	}
+	};
+	let axis = ranges.iter().find(|axis| axis.axisTag == DWRITE_FONT_AXIS_TAG_WIDTH)?;
+	(axis.minValue < axis.maxValue).then_some((axis.minValue, axis.maxValue))
 }
 
-/// How CSS font matching sees a face of DirectWrite's `weight`, `stretch`
-/// and `style`.
-fn face_style(
-	face: &IDWriteFontFace,
-	weight: DWRITE_FONT_WEIGHT,
-	stretch: DWRITE_FONT_STRETCH,
-	style: DWRITE_FONT_STYLE,
-) -> FaceStyle {
-	let width = width_percent(stretch.0 as u16);
-	FaceStyle {
-		weight: weight.0 as f32,
-		width:  variable_width(face).unwrap_or((width, width)),
-		italic: style != DWRITE_FONT_STYLE_NORMAL,
+/// DirectWrite can return simulated styles in a family list that are not
+/// in its backing font set. Use the reference, not the list index.
+fn width_in_family(set: &IDWriteFontSet1, face: &IDWriteFontFaceReference) -> Option<(f32, f32)> {
+	let mut index = 0;
+	let mut exists = BOOL(0);
+	// SAFETY: the reference is live and both out pointers are live locals.
+	unsafe { set.FindFontFaceReference(face, &raw mut index, &raw mut exists) }.ok()?;
+	if !exists.as_bool() {
+		return None;
 	}
+	variable_width(set, index)
 }
 
-/// The face CSS font matching picks from installed family `name` (any of
-/// its localized names, compared by [`family_key`]) at `weight` and style,
-/// plus whether italic must be synthesized. DirectWrite's simulated faces
-/// are left out: this crate synthesizes italic itself and bold never.
+/// A reference gives shaping the file and face index without building a
+/// native raster face.
+fn face_reference(font: &IDWriteFont) -> Option<IDWriteFontFaceReference> {
+	let font = font.cast::<IDWriteFont3>().ok()?;
+	// SAFETY: plain getter on a live font.
+	unsafe { font.GetFontFaceReference() }.ok()
+}
+
+type Candidate = (IDWriteFontFaceReference, FaceStyle);
+
+/// The face CSS font matching picks from installed family `family`, plus
+/// whether italic must be synthesized. DirectWrite's simulated faces are
+/// left out: this crate synthesizes italic itself and bold never.
 fn family_font(
-	name: &str,
+	family: &IDWriteFontFamily,
 	weight: f32,
 	italic: bool,
 	width: f32,
-) -> Option<(IDWriteFontFace, bool, bool)> {
-	let key = family_key(name);
-	let family = with_collection(|collection| collection.family(&key))??;
+) -> Option<(IDWriteFontFaceReference, bool, bool)> {
 	// SAFETY: plain getter on a live family.
 	let count = unsafe { family.GetFontCount() };
-	let faces: SmallVec<[(IDWriteFontFace, FaceStyle); 8]> = (0..count)
-		// SAFETY: `index` is below the font count.
-		.filter_map(|index| unsafe { family.GetFont(index) }.ok())
-		// SAFETY: plain getters on live fonts.
-		.filter(|font| unsafe { font.GetSimulations() } == DWRITE_FONT_SIMULATIONS_NONE)
-		// SAFETY: plain getters on a live font.
-		.filter_map(|font| unsafe {
-			let face = font.CreateFontFace().ok()?;
-			let style = face_style(&face, font.GetWeight(), font.GetStretch(), font.GetStyle());
+	let set = family.cast::<IDWriteFontFamily2>().ok().and_then(|family| {
+		// SAFETY: plain getter on a live family.
+		unsafe { family.GetFontSet() }.ok()
+	});
+	let faces: SmallVec<[Candidate; 8]> = (0..count)
+		// SAFETY: `index` is below the font count; plain getters on a live font.
+		.filter_map(|index| unsafe {
+			let font = family.GetFont(index).ok()?;
+			if font.GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE {
+				return None;
+			}
+			let face = face_reference(&font)?;
+			let nominal = width_percent(font.GetStretch().0 as u16);
+			let style = FaceStyle {
+				weight: font.GetWeight().0 as f32,
+				width:  set
+					.as_ref()
+					.and_then(|set| width_in_family(set, &face))
+					.unwrap_or((nominal, nominal)),
+				italic: font.GetStyle() != DWRITE_FONT_STYLE_NORMAL,
+			};
 			Some((face, style))
 		})
 		.collect();
 	let ((face, style), synthetic) = match_face(&faces, |(_, style)| *style, weight, italic, width)?;
 	Some((face.clone(), style.italic, synthetic))
+}
+
+/// DirectWrite exposes weight, stretch and style as decimal strings in a
+/// font set. None is longer than three digits.
+fn number(set: &IDWriteFontSet, index: u32, property: DWRITE_FONT_PROPERTY_ID) -> Option<u16> {
+	let mut values = None;
+	let mut exists = BOOL(0);
+	let mut digits = [0u16; 4];
+	// SAFETY: both out pointers are live locals and the string getter
+	// checks the index and buffer size.
+	unsafe {
+		set.GetPropertyValues3(index, property, &raw mut exists, &raw mut values).ok()?;
+		values?.GetString(0, &mut digits).ok()?;
+	}
+	let end = digits.iter().position(|&digit| digit == 0)?;
+	Some(digits[..end].iter().fold(0, |value, &digit| value * 10 + (digit - u16::from(b'0'))))
 }
 
 /// The face CSS font matching picks at `weight` and style among the
@@ -458,14 +491,12 @@ fn family_font(
 /// font set (Windows 10); with whether it is italic and whether italic must
 /// be synthesized. The family models list neither name.
 fn named_face(
+	fonts: &IDWriteFontSet,
 	name: &str,
 	weight: f32,
 	italic: bool,
 	width: f32,
-) -> Option<(IDWriteFontFace, bool, bool)> {
-	let factory: IDWriteFactory3 = dwrite()?.factory.cast().ok()?;
-	// SAFETY: plain getter on a live factory.
-	let fonts = unsafe { factory.GetSystemFontSet() }.ok()?;
+) -> Option<(IDWriteFontFaceReference, bool, bool)> {
 	let name = HSTRING::from(name);
 	[DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME]
 		.into_iter()
@@ -477,22 +508,32 @@ fn named_face(
 			};
 			// SAFETY: the property's strings outlive the call; indices are
 			// below the count.
-			let faces: SmallVec<[(IDWriteFontFace3, FaceStyle); 4]> = unsafe {
+			let faces: SmallVec<[Candidate; 4]> = unsafe {
 				let found = fonts.GetMatchingFonts2(&[property]).ok()?;
+				let set = found.cast::<IDWriteFontSet1>().ok();
 				(0..found.GetFontCount())
-					.filter_map(|index| found.GetFontFaceReference(index).ok())
-					.filter(|reference| reference.GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE)
-					.filter_map(|reference| reference.CreateFontFace().ok())
-					.map(|face| {
-						let style =
-							face_style(&face, face.GetWeight(), face.GetStretch(), face.GetStyle());
-						(face, style)
+					.filter_map(|index| {
+						let face = found.GetFontFaceReference(index).ok()?;
+						if face.GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE {
+							return None;
+						}
+						let nominal =
+							width_percent(number(&found, index, DWRITE_FONT_PROPERTY_ID_STRETCH)?);
+						let style = FaceStyle {
+							weight: f32::from(number(&found, index, DWRITE_FONT_PROPERTY_ID_WEIGHT)?),
+							width:  set
+								.as_ref()
+								.and_then(|set| variable_width(set, index))
+								.unwrap_or((nominal, nominal)),
+							italic: number(&found, index, DWRITE_FONT_PROPERTY_ID_STYLE)? != 0,
+						};
+						Some((face, style))
 					})
 					.collect()
 			};
 			let ((face, style), synthetic) =
 				match_face(&faces, |(_, style)| *style, weight, italic, width)?;
-			Some((face.clone().into(), style.italic, synthetic))
+			Some((face.clone(), style.italic, synthetic))
 		})
 }
 
@@ -511,9 +552,12 @@ pub fn system(
 	if name == SYSTEM_UI || name == SYSTEM_MONO {
 		return None;
 	}
-	let (face, italic_face, synthetic) = family_font(name, weight, italic, width)
-		.or_else(|| named_face(name, weight, italic, width))?;
-	load(fonts, &face, italic_face).map(|face| (face, synthetic))
+	let collection = collection()?;
+	let (face, italic_face, synthetic) = collection
+		.family(&family_key(name))
+		.and_then(|family| family_font(&family, weight, italic, width))
+		.or_else(|| named_face(collection.set.as_ref()?, name, weight, italic, width))?;
+	load(fonts, face, italic_face).map(|face| (face, synthetic))
 }
 
 /// Font file (loader identity, reference key) and face index: what a loaded
@@ -536,11 +580,9 @@ impl Installed {
 	pub fn new() -> Self {
 		static PREWARM: Once = Once::new();
 		PREWARM.call_once(|| {
-			// Without a thread the first lookup lists them instead. It waits
-			// for this one otherwise: the user class.
-			if let Err(error) = Builder::new("font index", Qos::User)
-				.spawn(|| with_collection(|collection| collection.family("")))
-			{
+			if let Err(error) = Builder::new("font index", Qos::User).spawn(|| {
+				LazyLock::force(&CATALOG);
+			}) {
 				tracing::warn!(error = %error, "cannot start font indexing worker");
 			}
 		});
@@ -548,40 +590,11 @@ impl Installed {
 	}
 }
 
-/// The single file of `face`; `None` for faces of several files (Type 1).
-fn sole_file(face: &IDWriteFontFace) -> Option<IDWriteFontFile> {
-	let mut count = 0;
-	// SAFETY: the first call counts the files, the second fills that many.
-	unsafe {
-		face.GetFiles(&raw mut count, None).ok()?;
-		if count != 1 {
-			return None;
-		}
-		let mut file = None;
-		face.GetFiles(&raw mut count, Some(&raw mut file)).ok()?;
-		file
-	}
-}
-
-/// Loads installed face `face` into `fonts` once per font file and face
-/// index, its bytes mapped by its file's DirectWrite loader; `italic` is its
-/// style. The DirectWrite face drawn with has no bold or oblique simulation:
-/// CSS matching and synthetic italic are this crate's. `None` for faces
-/// skrifa cannot read (Type 1, bitmap and vector fonts).
-fn load(fonts: &mut FontSystem, face: &IDWriteFontFace, italic: bool) -> Option<FaceId> {
-	// SAFETY: plain getters on a live face.
-	let (kind, index, simulations) =
-		unsafe { (face.GetType(), face.GetIndex(), face.GetSimulations()) };
-	if ![
-		DWRITE_FONT_FACE_TYPE_TRUETYPE,
-		DWRITE_FONT_FACE_TYPE_CFF,
-		DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION,
-	]
-	.contains(&kind)
-	{
-		return None;
-	}
-	let file = sole_file(face)?;
+/// Map only the winning face, once per file and index. Layout reads the
+/// font bytes directly; only rasterization needs DirectWrite's native face.
+fn load(fonts: &mut FontSystem, face: IDWriteFontFaceReference, italic: bool) -> Option<FaceId> {
+	// SAFETY: plain getters on a live reference.
+	let (file, index) = unsafe { (face.GetFontFile().ok()?, face.GetFontFaceIndex()) };
 	let reference = files::FileRef::of(&file).ok()?;
 	let (loader, key) = reference.id();
 	let key = (loader, key, index);
@@ -594,16 +607,8 @@ fn load(fonts: &mut FontSystem, face: &IDWriteFontFace, italic: bool) -> Option<
 		.map()
 		.map_err(|error| tracing::warn!(path = %path, %error, "cannot read installed font"))
 		.ok()?;
-	let base = if simulations == DWRITE_FONT_SIMULATIONS_NONE {
-		face.clone()
-	} else {
-		let factory = &dwrite()?.factory;
-		// SAFETY: the face's own file and index.
-		unsafe { factory.CreateFontFace(kind, &[Some(file)], index, DWRITE_FONT_SIMULATIONS_NONE) }
-			.ok()?
-	};
 	let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(data);
-	let handle = FaceHandle { base: Base::Made(Com(base)), ..FaceHandle::default() };
+	let handle = FaceHandle { base: Base::Installed(face), ..FaceHandle::default() };
 	let face = Face::new(data.into(), index, None, italic, false, None, handle)
 		.map_err(|error| tracing::warn!(path = %path, %error, "cannot parse installed font"))
 		.ok()?;
@@ -635,15 +640,15 @@ enum Base {
 	/// A registered face's, made from its bytes on its first raster.
 	#[default]
 	Unmade,
+	/// An installed face, made from its reference on the first raster.
+	Installed(IDWriteFontFaceReference),
 	/// The face at its default variation position.
 	Made(Com<IDWriteFontFace>),
 	/// DirectWrite rejects the bytes; glyphs fill their outlines instead.
 	Rejected,
 }
 
-/// DirectWrite state of a face: its DirectWrite face (an installed face's
-/// from the start) and the parsed SVG documents every size of the face
-/// shares.
+/// DirectWrite state shared by every size of a face.
 #[derive(Default)]
 pub struct FaceHandle {
 	/// The DirectWrite face.
@@ -655,24 +660,35 @@ pub struct FaceHandle {
 
 impl FaceHandle {
 	/// The DirectWrite face of the face with bytes `data` and collection
-	/// `index`, made from them on first use for a registered face; `None`
-	/// when DirectWrite is missing or rejects them.
+	/// `index`, made on first raster; `None` when DirectWrite is missing
+	/// or rejects it. CSS matching and synthetic italic are this crate's.
 	fn base(&mut self, data: &FaceData, index: u32) -> Option<&IDWriteFontFace> {
-		if matches!(self.base, Base::Unmade) {
-			self.base = match register(data, index) {
-				Ok((face, registration)) => {
-					self.registration = Some(registration);
-					Base::Made(Com(face))
-				},
-				Err(error) => {
-					tracing::warn!(%error, "DirectWrite rejects a registered font");
-					Base::Rejected
-				},
-			};
-		}
+		let created = match &self.base {
+			Base::Installed(reference) => {
+				// SAFETY: the reference keeps the font file alive.
+				unsafe { reference.CreateFontFaceWithSimulations(DWRITE_FONT_SIMULATIONS_NONE) }
+					.map(Into::into)
+			},
+			Base::Unmade => register(data, index).map(|(face, registration)| {
+				self.registration = Some(registration);
+				face
+			}),
+			Base::Made(_) | Base::Rejected => return self.made(),
+		};
+		self.base = match created {
+			Ok(face) => Base::Made(Com(face)),
+			Err(error) => {
+				tracing::warn!(%error, "DirectWrite rejects a font");
+				Base::Rejected
+			},
+		};
+		self.made()
+	}
+
+	fn made(&self) -> Option<&IDWriteFontFace> {
 		match &self.base {
 			Base::Made(face) => Some(face),
-			Base::Unmade | Base::Rejected => None,
+			_ => None,
 		}
 	}
 }
@@ -705,4 +721,71 @@ fn register(
 			.CreateFontFace(kind, &[Some(file)], index, DWRITE_FONT_SIMULATIONS_NONE)?
 	};
 	Ok((face, registration))
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{path::Path, sync::Arc};
+
+	use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_SIMULATIONS_NONE, IDWriteFactory3};
+	use windows_core::{HSTRING, Interface};
+
+	use super::{Catalog, Collection, dwrite, family_font, load, named_face};
+	use crate::fonts::{FontSystem, family_key};
+
+	/// A private DirectWrite collection, without changing the machine's fonts.
+	fn snapshot(files: &[&str]) -> Collection {
+		let factory: IDWriteFactory3 = dwrite().unwrap().factory.cast().unwrap();
+		let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+		// SAFETY: the paths live through the calls, each fixture has a face at
+		// index zero, and the factory and builder outlive their uses.
+		let fonts = unsafe {
+			let builder = factory.CreateFontSetBuilder().unwrap();
+			for file in files {
+				let path = HSTRING::from(dir.join(file).as_os_str());
+				let face = factory
+					.CreateFontFaceReference2(&path, None, 0, DWRITE_FONT_SIMULATIONS_NONE)
+					.unwrap();
+				builder.AddFontFaceReference2(&face).unwrap();
+			}
+			let set = builder.CreateFontSet().unwrap();
+			factory.CreateFontCollectionFromFontSet(&set).unwrap()
+		};
+		Collection::index(fonts.into(), None)
+	}
+
+	#[test]
+	fn newly_installed_family_and_face_names_replace_the_cached_listing_together() {
+		let name = "Ioskeley Mono Term";
+		let key = family_key(name);
+		let before = Arc::new(snapshot(&["GeistVariable.ttf"]));
+		let mut catalog = Catalog { current: Some(Arc::clone(&before)), generation: 0, checked: None };
+		assert!(!before.listing().iter().any(|family| family.name == name));
+		assert!(before.family(&key).is_none());
+		assert!(named_face(before.set.as_ref().unwrap(), name, 400.0, false, 100.0).is_none());
+
+		catalog.publish(None);
+		assert_eq!(catalog.generation, 0);
+		catalog.publish(Some(snapshot(&["GeistVariable.ttf", "IoskeleyMonoTerm-Regular.ttf"])));
+		assert_ne!(catalog.generation, 0, "family misses must be retried");
+		let after = catalog.current.unwrap();
+		assert!(after.listing().iter().any(|family| family.name == name));
+		let family = after.family(&key).unwrap();
+		let (regular, _, _) = family_font(&family, 400.0, false, 100.0).unwrap();
+		let (gdi, italic, synthetic) =
+			named_face(after.set.as_ref().unwrap(), name, 400.0, true, 100.0).unwrap();
+		assert!(!italic && synthetic);
+		let mut fonts = FontSystem::new();
+		let id = load(&mut fonts, regular, false).unwrap();
+		assert_eq!(load(&mut fonts, gdi, italic), Some(id));
+		let face = &mut fonts.faces[id as usize];
+		let glyph = face.glyph('A');
+		assert_ne!(glyph, 0);
+		let raster = face.platform.base(&face.data, face.index).unwrap();
+		let mut drawn = 0;
+		let code = u32::from('A');
+		// SAFETY: one input code point and one writable glyph index.
+		unsafe { raster.GetGlyphIndices(&raw const code, 1, &raw mut drawn) }.unwrap();
+		assert_eq!(drawn, glyph, "the native raster face must agree with shaping");
+	}
 }

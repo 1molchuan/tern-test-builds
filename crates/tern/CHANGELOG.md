@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 - Reduced stalls while redrawing windows with many styled panes and controls
 - Tern could crash while editing a canvas text as its pane redrew, such as when switching to the phone layout
 
+#### Windows
+
+- Typing in the font picker could freeze Tern for several seconds
+
 ## 0.9.57
 
 ### Breaking Changes
