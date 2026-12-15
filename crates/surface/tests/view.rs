@@ -15746,6 +15746,14 @@ fn bash(id: &str, intent: &str, status: &str) -> Value {
 	json!({"id": id, "k": "tool", "p": p})
 }
 
+/// [`bash`] with output under its head: its line opens it (one with nothing
+/// to show is inert).
+fn ran(id: &str, intent: &str, status: &str) -> Value {
+	let mut call = bash(id, intent, status);
+	call["c"] = json!([{"id": format!("{id}.output"), "k": "ansi", "p": {"text": "ok"}}]);
+	call
+}
+
 /// omp's thought `id` in `role` (`omp.thinking`, or `omp.thinking.live`
 /// while it streams), a second long, its body `text`.
 fn thought(id: &str, role: &str, text: &str) -> Value {
@@ -16060,10 +16068,10 @@ fn a_narrow_review_hides_its_file_list_until_pointed_at_or_docked() {
 }
 
 #[test]
-fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_it() {
+fn what_the_reads_showed_rides_with_the_run_over_its_head_in_a_mosaic() {
 	let mut pane = Pane::new();
 	pane.work = true;
-	// 16:10 keeps its shape; 3:1 and 1:3 crop to twice and half as wide as tall.
+	// Shapes apart, each picture covers its cell.
 	let pngs = [image_png(160, 100), image_png(300, 100), image_png(100, 300)];
 	for (_, wire) in &pngs {
 		pane.screen.feed(wire);
@@ -16102,19 +16110,35 @@ fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_i
 	assert_eq!(at(heads[0]).map(|i| i + 1), at(shots[0]), "right under the head");
 	let boxes = ui.children(shots[0]).to_vec();
 	pane.app.ui.update(pane.now);
-	assert_eq!(pane.app.ui.box_size(boxes[0]), gfx::Size::new(80.0, 80.0), "square while it loads");
+	// The first leads two 160×90 cells by two; the next two stack beside it.
+	let cells = |pane: &Pane| -> Vec<gfx::Rect> {
+		boxes
+			.iter()
+			.map(|&b| pane.app.ui.rect_now(b).raw())
+			.collect()
+	};
+	let loading = cells(&pane);
+	let sizes: Vec<gfx::Size> = loading.iter().map(|r| r.size()).collect();
+	assert_eq!(sizes, [
+		gfx::Size::new(326.0, 186.0),
+		gfx::Size::new(160.0, 90.0),
+		gfx::Size::new(160.0, 90.0)
+	]);
+	assert_eq!(loading[1].x, loading[0].x + 332.0, "beside the first");
+	assert_eq!(loading[2].x, loading[1].x, "stacked");
+	assert_eq!(loading[2].y, loading[1].y + 96.0);
 	image_callbacks_until(&mut pane, |pane| {
 		boxes
 			.iter()
 			.all(|&b| pane.app.ui.has_class(b, "sf-thumb-ready"))
 	});
 	pane.app.ui.update(pane.now);
-	let sizes: Vec<gfx::Size> = boxes.iter().map(|&b| pane.app.ui.box_size(b)).collect();
-	assert_eq!(sizes, [
-		gfx::Size::new(128.0, 80.0),
-		gfx::Size::new(160.0, 80.0),
-		gfx::Size::new(40.0, 80.0)
-	]);
+	assert_eq!(cells(&pane), loading, "the cells stay put as the pictures land");
+	for &b in &boxes {
+		let ui = &pane.app.ui;
+		let thumb = ui.children(b)[0];
+		assert_eq!(ui.box_size(thumb), ui.box_size(b), "each covers its cell");
+	}
 }
 
 /// The lightbox steps through tool results and read galleries in transcript
@@ -16514,6 +16538,8 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	pane.work = true;
 	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
 	blocks.extend((0..6).map(|i| bash(&format!("t{i}"), &format!("Step {i}"), "done")));
+	// Step 1's line opens its output.
+	blocks[2] = ran("t1", "Step 1", "done");
 	blocks.push(bash("t6", "Step 6", "running"));
 	pane.main(&blocks);
 	assert_eq!(work_lines(&pane), ["Step 2", "Step 3", "Step 4", "Step 5"]);
@@ -16644,7 +16670,7 @@ fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 	};
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
-		bash("t0", "Build it", "done"),
+		ran("t0", "Build it", "done"),
 		note("n0", "374"),
 		note("n1", "1.8K"),
 		bash("t1", "Test it", "done"),
@@ -16743,7 +16769,7 @@ fn a_click_on_a_spotlight_figure_runs_its_notes_action_and_keeps_the_step_open()
 	pane.work = true;
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
-		bash("t0", "Build it", "done"),
+		ran("t0", "Build it", "done"),
 		json!({"id": "n0", "k": "text", "p": {"role": "omp.tool.spotlight", "tone": "accent",
 			"actions": {"click": "spotlight"},
 			"spans": [{"t": "\u{f005}", "s": "icon"}, {"t": "spotlight: saved 441 toks"}]}}),
@@ -18694,7 +18720,8 @@ fn a_run_moved_by_a_block_before_it_keeps_its_lines_their_focus_and_the_selectio
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
 		bash("t0", "Build it", "done"),
-		bash("t1", "Test it", "done"),
+		// A line that opens something takes focus.
+		ran("t1", "Test it", "done"),
 		answer("a"),
 	]);
 	let head = with_class(&pane, "sf-work-head")[0];
