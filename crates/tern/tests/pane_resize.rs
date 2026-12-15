@@ -28,14 +28,18 @@ fn a_background_chat_keeps_its_end_pinned_in_the_frame_a_divider_drag_rewraps_it
 	session
 		.open("pane-resize", dir.path().to_path_buf(), viewport, false, "")
 		.expect("tern boots");
-	// The shell split beside the chat takes the keys; the chat, neither
-	// focused nor hovered, goes to the background rate.
+	// The chat plays in the left pane of a split; the shell beside it takes
+	// the keys, so the chat, neither focused nor hovered, goes to the
+	// background rate. Split first and focus by clicks: world commands that
+	// wait for every pane's prompt never see one from the chat.
 	for line in [
 		"ready",
 		"layout tiles",
+		"split right",
+		"click 250 350",
 		r#"surface-play "goldens/fixtures/omp-chat.jsonl""#,
 		"wait 700",
-		"split right",
+		"click 750 350",
 		"wait 1000",
 	] {
 		run(&mut session, line);
