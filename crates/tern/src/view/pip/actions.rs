@@ -216,7 +216,13 @@ pub fn focused(app: &Tern) -> bool {
 /// pages shown from other tabs ([`guests`](super::place::guests)), or brings
 /// them all back.
 pub fn stash_all(app: &mut Tern) {
-	let hide = !(app.session.pips_hidden() || app.pip.guests_hidden);
+	// Decided by the active tab: hide while one of its floats shows, else
+	// bring its hidden ones back. The guests' flag is the window's, so it
+	// decides only for a tab without floats of its own.
+	let hide = match app.session.tab().filter(|t| !t.pips.is_empty()) {
+		Some(tab) => tab.pips.iter().any(|p| p.stashed.is_none()),
+		None => !app.pip.guests_hidden,
+	};
 	app.session.stash_all(hide);
 	app.pip.guests_hidden = hide;
 	app.render();

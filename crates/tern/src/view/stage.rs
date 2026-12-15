@@ -2055,8 +2055,16 @@ fn sync(app: &mut Tern) {
 			}
 			paths.retain(|(id, _)| !docked.contains(id));
 			// A moved, swapped or dropped pane (the focused one) travels
-			// over its neighbors.
-			if old.zoomed == new.zoomed && old.panes.len() == new.panes.len() {
+			// over its neighbors. A resize (the same splits holding the same
+			// panes, only the dividers moved) crosses nothing: every pane
+			// stays glass.
+			let resized = old.panes.iter().map(|p| p.0).eq(new.panes.iter().map(|p| p.0))
+				&& old
+					.dividers
+					.iter()
+					.map(|d| (d.0, d.1))
+					.eq(new.dividers.iter().map(|d| (d.0, d.1)));
+			if old.zoomed == new.zoomed && old.panes.len() == new.panes.len() && !resized {
 				flying = tab
 					.as_ref()
 					.map(|t| t.focus)

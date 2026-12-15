@@ -1099,7 +1099,7 @@ fn open_menu(app: &mut Tern, menu: Menu) {
 	if menu == Menu::Tab {
 		let anchor = super::tabbar::anchor(app);
 		let r = app.ui.rect(anchor).raw();
-		menus::tab_menu(app, None, r.x, r.y + r.h + 6.0);
+		menus::tab_menu(app, None, None, r.x, r.y + r.h + 6.0);
 		return;
 	}
 	let Some(id) = app.session.focus_id() else {

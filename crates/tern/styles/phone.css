@@ -1153,6 +1153,11 @@
 		bottom: 0;
 		display: flex;
 	}
+	/* at rest the actions aren't there at all: a row's ground lets them through where the page is
+	   translucent (a glass window's) */
+	.ph-sw:not(.ph-sw-open, :has(> .ph-sw-drag)) > .ph-sw-acts {
+		visibility: hidden;
+	}
 	.ph-sw-act {
 		display: grid;
 		place-items: center;

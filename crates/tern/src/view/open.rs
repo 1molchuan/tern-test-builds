@@ -185,6 +185,11 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, S
 		return Err(tr!("stage.open.a_preview_shows_one_file").into_owned());
 	}
 	let near = request.pane.filter(|&p| app.session.pane(p).is_some());
+	// A preview keeps the focus where the user has it: the asking pane is
+	// focused only to place the block beside it, in its own tab and session.
+	let kept = (request.place == Place::Preview)
+		.then(|| app.session.focus_id())
+		.flatten();
 	let mut blocks: Vec<Watch> = Vec::with_capacity(request.files.len());
 	for target in &request.files {
 		let file = FileRef { host, path: target.path.clone().into() };
@@ -217,6 +222,11 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, S
 		&& let Some(first) = blocks.first()
 	{
 		app.session.focus(first.block);
+		app.render();
+	} else if let Some(kept) = kept
+		&& app.session.focus_id() != Some(kept)
+	{
+		app.session.focus(kept);
 		app.render();
 	}
 	Ok(blocks)

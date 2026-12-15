@@ -179,6 +179,8 @@ impl RetainedComponent for NavGroup {
 		doc.set_attr(head, "part", "head");
 		doc.append(root, head);
 		let label = doc.create(Tag::Span);
+		doc.add_class(label, "lbl");
+		doc.set_attr(label, "part", "label");
 		doc.append_text(label, &props.label);
 		doc.append(head, label);
 		let count = doc.create(Tag::Span);

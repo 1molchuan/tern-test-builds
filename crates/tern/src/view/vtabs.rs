@@ -58,8 +58,8 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, Event, EventKind, ExitTransition, InlineStyle, Key, NodeId, ScrollBlock, ScrollPhase,
-	Sheet, Tag,
+	Document, Event, EventKind, ExitTransition, InlineStyle, Key, NodeId, PointerButton, ScrollBlock,
+	ScrollPhase, Sheet, Tag,
 	anim::Fill,
 	css::{Keyword, Property, Transform},
 	gfx::{Rect, Vec2},
@@ -740,7 +740,12 @@ fn mount_group(ui: &mut Document, parent: NodeId, group: &Group) -> NodeId {
 		let action = *action;
 		super::defer(doc, move |app| match action {
 			NavGroupAction::Action => {
-				app.session.switch_space(space);
+				// The shown session keeps its active tab: switching back to
+				// the tab it was last left on would start the new tab in that
+				// tab's directory instead of the focused pane's.
+				if space != app.session.space {
+					app.session.switch_space(space);
+				}
 				app.session.new_tab();
 				app.render();
 			},
@@ -749,7 +754,18 @@ fn mount_group(ui: &mut Document, parent: NodeId, group: &Group) -> NodeId {
 		true
 	});
 	panedrag::attach_space(ui, h.head, Some(space));
+	let head = h.head;
 	ui.on_event(h.head, EventKind::PointerDown, move |doc, ev| {
+		// The secondary button opens the session's menu (a ⌃-click stays
+		// the head's fold); the document's press handler would close it as
+		// a press outside.
+		if ev.button == PointerButton::Secondary {
+			ev.prevent();
+			ev.stop();
+			let (x, y) = (ev.x, ev.y);
+			super::defer(doc, move |app| super::menus::session_menu(app, space, head, x, y));
+			return;
+		}
 		let event = ev.clone();
 		super::defer(doc, move |app| tabdrag::arm_session(app, space, &event));
 	});

@@ -4064,16 +4064,17 @@
 		text-overflow: ellipsis;
 	}
 	/* jobs: the split already runs edge to edge, so its list stays in the master column (no gutter
-	   run-in); rows and group labels start on the head's text column */
+	   run-in); the selected row's box sits as far from the sheet's edge as from the divider, its
+	   icon whole, and group labels start on the head's text column */
 	:scope .sf-overlay[data-role='omp.overlay.jobs'] .sf-ov-body {
 		.sf-col[data-role='omp.jobs.master'] {
-			padding: 6px 0 10px;
+			padding: 6px 6px 10px;
 			> .sf-list {
 				margin: 0;
 			}
 		}
 		.sf-text[data-role='omp.jobs.group'] {
-			padding-left: calc(3 * var(--sf-cw));
+			padding-left: calc(3 * var(--sf-cw) - 6px);
 		}
 	}
 	/* pause: no tile, the glyph bare in the attention ink; the clock a bold line */

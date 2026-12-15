@@ -832,6 +832,19 @@ pub fn open(app: &mut Tern, from: Select) {
 	needs::sync_center(app);
 	badges(app);
 	column(app);
+	// The first row past the panes still working: what finished or waits
+	// is what the keys are usually after.
+	if from == Select::First
+		&& let Some((at, &stop)) = app
+			.inbox
+			.stops
+			.iter()
+			.enumerate()
+			.find(|(_, s)| !matches!(s, Stop::Needs | Stop::Working(_) | Stop::Stack(Pile::Working)))
+	{
+		app.inbox.sel = Some(stop);
+		app.inbox.at = at;
+	}
 	let list = list_node(app);
 	app.ui.focus(list);
 	// The first row is Needs you's first card while it shows.

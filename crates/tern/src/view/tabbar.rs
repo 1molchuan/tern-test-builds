@@ -682,14 +682,17 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 	if !(secondary && id.is_some_and(|id| picked(app).contains(&id))) {
 		app.tabbar.picked.clear();
 	}
-	select(app, index);
 	if secondary {
-		// The document's press handler would close the menu as a press
-		// outside it.
+		// The menu is about the pressed tab without switching to it, as a
+		// browser's is. The document's press handler would close the menu
+		// as a press outside it.
 		ev.stop();
 		touch::haptic(app, Haptic::Medium);
-		menus::tab_menu(app, None, ev.x, ev.y);
+		menus::tab_menu(app, None, id, ev.x, ev.y);
+		app.render();
+		return;
 	}
+	select(app, index);
 }
 
 /// Selects tab `index` for a press on it (the strip, the tab list) or a
@@ -1840,7 +1843,17 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 		return;
 	};
 	let (body, radius, held) = (ride.body, ride.radius, ride.reach);
-	let (from, to) = (travel.from.as_drect(), travel.to.as_drect());
+	// The travel is in layout px; the pill is drawn inside the zoomed strip
+	// (`#tabbar`'s `zoom`), in its own px as the rest shape is ([`place`]),
+	// else the zoom applies twice and the fill rides too big.
+	let zoom = f64::from(doc.node(glide).style().computed.zoom().max(f32::EPSILON));
+	let local = |r: stencil_math::DRect| stencil_math::DRect {
+		x: r.x / zoom,
+		y: r.y / zoom,
+		w: r.w / zoom,
+		h: r.h / zoom,
+	};
+	let (from, to) = (local(travel.from.as_drect()), local(travel.to.as_drect()));
 	let last = WAYS.0.len().saturating_sub(1);
 	let step = 1000.0 / SAMPLE_HZ;
 	// The tail's box when the travel sets off: the head's, or, on a
@@ -2694,5 +2707,33 @@ mod tests {
 			cap.x >= head.x - 1e-6 && cap.right() <= head.right() + 1e-6 && cap.h >= head.h - 1e-6,
 			"the last bead fills the head's back cap: {cap:?} {head:?}"
 		);
+	}
+
+	/// A right click on another tab opens that tab's menu and leaves the
+	/// open tab open, as a browser's tab strip does.
+	#[test]
+	fn a_right_click_on_another_tab_keeps_the_open_tab() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.session.new_tab();
+		app.render();
+		app.ui.update(1000.0);
+		let active = app.session.nav.active;
+		let other = app.session.tabs[1 - active].id;
+		let node = tab_nodes(&app)
+			.into_iter()
+			.find_map(|(id, n)| (id == other).then_some(n))
+			.expect("the other tab's button");
+		let c = app.ui.rect(node).raw().center();
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let button = PointerButton::Secondary;
+		app.ui
+			.handle_input(InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods });
+		app.drain_deferred();
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+		app.drain_deferred();
+		app.render();
+		assert_eq!(app.session.nav.active, active, "the open tab stays open");
 	}
 }

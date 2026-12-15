@@ -13,6 +13,7 @@
 use std::{
 	borrow::Cow,
 	num::{NonZeroU16, NonZeroU32},
+	rc::Rc,
 };
 
 use stencil_kit::{
@@ -1012,28 +1013,39 @@ fn copy_item(label: &str, text: String) -> MenuItem {
 		.on_click(move |doc: &mut Document| doc.copy(text.clone()))
 }
 
-/// The tab menu, about the active tab (a secondary press on a tab selects
-/// it first).
+/// The menu of tab `tab` (the active tab when `None`). A secondary press
+/// on another tab opens its menu without switching to it: choosing a row
+/// that runs a command on the active tab selects the tab first.
 ///
 /// Rename, tidy title, a link back to the omp chat it runs
 /// (`session_link`), color label, resource limits and Send to
-/// cloud, then new, move, lock its session and close. Toggle control
-/// `invoker` (the phone's title) opens and closes it.
-pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
+/// cloud, then new, move (to a side, a session, a window), lock its
+/// session and close. Toggle control `invoker` (the phone's title) opens
+/// and closes it.
+pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f32, y: f32) {
 	if invoker.is_some_and(|i| untoggle(app, i)) {
 		return;
 	}
 	let s = &app.session;
-	let Some((id, color, limits)) = s.tab().map(|t| (t.id, t.color, t.limits)) else {
+	let target = match tab {
+		Some(id) => s.tab_by_id(id),
+		None => s.tab(),
+	};
+	let Some((id, color, limits, space, leaves)) =
+		target.map(|t| (t.id, t.color, t.limits, t.space, t.root.leaves().len()))
+	else {
 		open(app, x, y, invoker, vec![item(Command::NewTab)]);
 		return;
 	};
-	let others = s.space_tabs(s.space).len() > 1;
+	let inactive = s.tab().is_none_or(|t| t.id != id);
+	let others = s.space_tabs(space).len() > 1;
 	// The phone shows one block of a split tab at a time, headerless: its
 	// Close block lives here, beside Close tab, which would end them all.
-	let split = super::phone::on(app) && s.tab().is_some_and(|t| t.root.leaves().len() > 1);
-	let locked = s.is_locked(s.space);
+	let split = super::phone::on(app) && leaves > 1;
+	let locked = s.is_locked(space);
 	let swatches = swatches(id, color);
+	let destinations = session_destinations(app, id);
+	let no_destination = destinations.is_empty();
 	let mut items = vec![item(Command::Rename), item(Command::TidyTabTitle)];
 	// A tab running an omp chat: a link back to it.
 	if Command::CopySessionLink.available(app) {
@@ -1073,6 +1085,10 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 			);
 		}
 	}
+	items.push(
+		MenuItem::submenu(stencil_i18n::tr!("core.menus.move_tab_to_session"), destinations)
+			.disabled(no_destination),
+	);
 	if Command::MoveTabToWindow.available(app) {
 		items.push(item(Command::MoveTabToWindow));
 	}
@@ -1100,9 +1116,92 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	if Command::ReopenClosedTab.available(app) {
 		items.push(item(Command::ReopenClosedTab));
 	}
+	if inactive {
+		for row in &mut items {
+			let Some(run) = row.on_click.take() else {
+				continue;
+			};
+			row.on_click = Some(Rc::new(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					if let Some(index) = app.session.tab_index(id) {
+						tabbar::select(app, index);
+					}
+				});
+				run(doc);
+			}));
+		}
+	}
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
 	draft(app, menu, id);
+}
+
+/// The menu of session `space`'s head `head` in the vertical tab list:
+/// rename, a new tab in it, lock and close, about that session without
+/// switching to it (but for New tab, which shows the tab it makes).
+pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
+	if app.session.space_of(space).is_none() {
+		return;
+	}
+	let lock = if app.session.is_locked(space) {
+		stencil_i18n::tr!("core.menus.unlock_session")
+	} else {
+		stencil_i18n::tr!("core.menus.lock_session")
+	};
+	let row = |command: Command| {
+		MenuItem::new(command.label_in(app))
+			.lead(command.icon())
+			.sub(keycaps(command))
+	};
+	let items = vec![
+		row(Command::RenameSession).on_click(move |doc: &mut Document| {
+			super::defer(doc, move |app| rename_session(app, space, head));
+		}),
+		row(Command::NewTab).on_click(move |doc: &mut Document| {
+			super::defer(doc, move |app| {
+				if space != app.session.space {
+					app.session.switch_space(space);
+				}
+				app.session.new_tab();
+				app.render();
+			});
+		}),
+		MenuItem::separator(),
+		MenuItem::new(lock)
+			.lead(Icon::Lock)
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					let locked = app.session.is_locked(space);
+					app.session.set_locked(space, !locked);
+					app.render();
+				});
+			}),
+		row(Command::CloseSession).on_click(move |doc: &mut Document| {
+			super::defer(doc, move |app| guard::close(app, guard::Target::Space(space)));
+		}),
+	];
+	open_at(app, x, y, items);
+}
+
+/// The Move to Session rows for tab `id`: every other session on its host.
+fn session_destinations(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(from) = app.session.tab_by_id(id).map(|t| t.space) else {
+		return Vec::new();
+	};
+	app.session
+		.spaces
+		.iter()
+		.filter(|s| s.id != from && host_of(s.id) == host_of(from))
+		.map(|space| {
+			let to = space.id;
+			MenuItem::new(space.name.clone()).on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					app.session.move_tab_to_space(id, to);
+					app.render();
+				});
+			})
+		})
+		.collect()
 }
 
 /// The tab menus' resource limit rows for tab `id`: a vCPU slider (Off,
@@ -1344,24 +1443,10 @@ fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
 
 /// Opens an overview card's menu without activating its tab or session.
 pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
-	let Some(tab) = app.session.tab_by_id(id) else {
+	if app.session.tab_by_id(id).is_none() {
 		return;
-	};
-	let destinations: Vec<MenuItem> = app
-		.session
-		.spaces
-		.iter()
-		.filter(|s| s.id != tab.space && host_of(s.id) == host_of(tab.space))
-		.map(|space| {
-			let to = space.id;
-			MenuItem::new(space.name.clone()).on_click(move |doc: &mut Document| {
-				super::defer(doc, move |app| {
-					app.session.move_tab_to_space(id, to);
-					app.render();
-				});
-			})
-		})
-		.collect();
+	}
+	let destinations = session_destinations(app, id);
 	let no_destination = destinations.is_empty();
 	let mut items = vec![
 		MenuItem::new(stencil_i18n::tr!("core.menus.rename_tab"))

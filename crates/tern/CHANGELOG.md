@@ -59,6 +59,7 @@ versions (`src/changelog.rs`).
 
 - Show running tabs… lists the panes of every session where a command or agent works or waits on you; the palette's Panes tab flips to it with Running only
 - Antigravity (`agy`) tabs show the Antigravity icon, and `program_icons` matches commands that start with `VAR=value` or `env`
+- Right-click a session in the vertical tab list to rename, lock or close it or add a tab, and move a tab to another session from its menu
 
 #### Remote
 
@@ -108,6 +109,7 @@ versions (`src/changelog.rs`).
 - With pane headers on, the open tab of a split shows only its block icons, since the headers already name its panes
 - A tab's hover card shows each pane's full name, an omp session's title included, wrapping long names instead of cutting them short
 - Holding ⌘ (Ctrl+Shift on Windows and Linux) shows the tab numbers too, as holding ⌥ does
+- The notification center opens on the first finished or waiting item instead of a pane still working
 
 #### Remote
 
@@ -310,6 +312,10 @@ versions (`src/changelog.rs`).
 - Float with side tabs on auto-hide hides the top bar with the column instead of leaving it over the terminal
 - Closing several selected tabs with Confirm before closing on asks once for all of them and closes them all
 - A renamed or colored tab whose only pane you park comes back as that tab, name and color included
+- Right-clicking a tab opens its menu without switching to it
+- Long session names end in an ellipsis instead of pushing the sidebar's buttons over the terminal
+- The sliding tab highlight is the size of the tab at font sizes other than 13
+- `tern open --preview` from a pane in another session no longer switches the window or takes the keyboard
 
 #### Browser blocks
 
