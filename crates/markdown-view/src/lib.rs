@@ -35,7 +35,10 @@
 //!   check once copied) named by its word.
 //! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
 //!   paths; a `span.chip` color chip before a hex color. Their text is a text
-//!   node unless [`MarkdownView::on_code_span`] draws it.
+//!   node unless [`MarkdownView::on_code_span`] draws it. With
+//!   [`MarkdownView::copy_code`] a plain click on one outside a link
+//!   (`code.copyable`) copies its text and marks it `.copied` (its
+//!   `data-copied` the word) for [`COPIED_MS`].
 //! - Swatches: `span.swatch > span.chip + text`.
 //! - Links are titled with their target, under their own `title` when they have
 //!   one: resting on a link shows where it leads.
@@ -316,7 +319,8 @@ pub type OnDetails = Rc<dyn Fn(&mut Document, NodeId, bool)>;
 /// via [`Document::emit`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownAction {
-	/// Copy button clicked with the copied text.
+	/// Copy button or a copyable code span ([`Hooks::copy_code`]) clicked
+	/// with the copied text.
 	Copy(String),
 	/// Mermaid figure's Open button or drawing clicked.
 	Open {
@@ -580,6 +584,9 @@ pub struct Hooks {
 	/// tooltip and accessible name, for a compact head
 	/// ([`MarkdownView::code_icons`]).
 	pub code_icons:    bool,
+	/// A plain click on a code span copies its text through
+	/// [`Self::on_copy`] ([`MarkdownView::copy_code`]).
+	pub copy_code:     bool,
 	/// The directory relative file location chips resolve against (the
 	/// session's working directory).
 	pub cwd:           Option<Rc<str>>,
@@ -615,6 +622,7 @@ fn hooks_eq(a: &Hooks, b: &Hooks) -> bool {
 		&& a.fences == b.fences
 		&& a.sources == b.sources
 		&& a.code_icons == b.code_icons
+		&& a.copy_code == b.copy_code
 		&& a.cwd == b.cwd
 		&& opt_rc_eq(&a.on_goto, &b.on_goto)
 		&& a.diff_tools == b.diff_tools
@@ -1281,6 +1289,16 @@ impl MarkdownView {
 	#[must_use]
 	pub const fn code_icons(mut self, icons: bool) -> Self {
 		self.hooks.code_icons = icons;
+		self
+	}
+
+	/// Lets a plain click on a code span outside a link copy its text
+	/// ([`Hooks::copy_code`]): a click that selected nothing, with no
+	/// modifier, so a drag still selects and a double click still selects
+	/// the span's text.
+	#[must_use]
+	pub const fn copy_code(mut self, copy: bool) -> Self {
+		self.hooks.copy_code = copy;
 		self
 	}
 
@@ -2488,6 +2506,40 @@ impl<'b> Builder<'b> {
 				f(doc, &target);
 			}
 			doc.emit(chip, MarkdownAction::Goto(target.clone()));
+		});
+	}
+
+	/// Makes code span `code` copy `text` on a plain click
+	/// ([`Hooks::copy_code`]): one press with no modifier that left nothing
+	/// selected (a drag selects instead; a double click's second press
+	/// selects the span), on a span outside a link that did not land on one
+	/// a host drew in it (`[href]`, `[data-href]`: a file path that opens).
+	/// It reads `.copied` for [`COPIED_MS`].
+	fn copyable(&mut self, code: NodeId, text: String) {
+		self.doc.add_class(code, "copyable");
+		let on_copy = self.hooks.on_copy.clone();
+		self.doc.on_event(code, EventKind::Click, move |doc, ev| {
+			let mods = ev.mods;
+			if ev.clicks != 1
+				|| mods.shift
+				|| mods.alt
+				|| mods.primary
+				|| mods.secondary
+				|| doc.closest(code, "a").is_some()
+				|| doc
+					.closest(ev.target, "[href],[data-href]")
+					.is_some_and(|link| doc.ancestors(link).any(|a| a == code))
+				|| !stencil_ui::input::selection_text(doc).is_empty()
+			{
+				return;
+			}
+			ev.stop();
+			code_copied(doc, code, true);
+			doc.debounce(code, COPIED_MS, move |doc| code_copied(doc, code, false));
+			if let Some(f) = &on_copy {
+				f(doc, &text);
+			}
+			doc.emit(code, MarkdownAction::Copy(text.clone()));
 		});
 	}
 
@@ -3903,6 +3955,9 @@ impl<'b> Builder<'b> {
 						},
 					}
 					self.origin_since(code, before, text);
+					if self.hooks.copy_code && !reference && self.sink.is_none() {
+						self.copyable(code, text.clone().into_owned());
+					}
 				},
 				Inline::Swatch { color, text } => {
 					let swatch = self.el(parent, Tag::Span, &["swatch"]);
@@ -4159,6 +4214,17 @@ fn choose_tab(doc: &mut Document, tabs: &[NodeId], panels: &[NodeId], chosen: us
 		doc.set_attr(tab, "aria-selected", if on { "true" } else { "false" });
 		doc.set_attr(tab, "tabindex", if on { "0" } else { "-1" });
 	}
+}
+
+/// Shows copyable code span `code` as just copied (`.copied`, its
+/// `data-copied` the word its badge reads) or not.
+fn code_copied(doc: &mut Document, code: NodeId, copied: bool) {
+	if copied {
+		doc.set_attr(code, "data-copied", stencil_i18n::tr!("controls.copied"));
+	} else {
+		doc.remove_attr(code, "data-copied");
+	}
+	doc.toggle_class(code, "copied", copied);
 }
 
 /// Shows Copy button `node` as having `copied` (Copied, its icon a check) or

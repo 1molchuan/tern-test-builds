@@ -942,6 +942,36 @@ fn double_clicking_inline_code_copies_just_its_text() {
 }
 
 #[test]
+fn clicking_inline_code_copies_it_but_a_drag_over_it_only_selects() {
+	let copies = |pane: &mut Pane| -> Vec<String> {
+		pane
+			.view
+			.take()
+			.into_iter()
+			.filter_map(|out| match out {
+				Output::Copy { text, .. } => Some(text),
+				_ => None,
+			})
+			.collect()
+	};
+	let (mut pane, _) = markdown_pane("Run `cargo test -p x` now.");
+	let code = all(&pane, ".md code")[0];
+	let r = pane.app.ui.rect(code).raw();
+	drag_select(&mut pane, r.origin() + 1.0, r.max() - 1.0);
+	assert!(!stencil_ui::input::selection_text(&pane.app.ui).is_empty());
+	assert!(copies(&mut pane).is_empty(), "a drag selects without copying");
+	assert!(!pane.app.ui.has_class(code, "copied"));
+
+	pane.click(code);
+	assert_eq!(copies(&mut pane), ["cargo test -p x"]);
+	assert!(pane.app.ui.has_class(code, "copied"), "the span reads Copied");
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "", "a click selects nothing");
+
+	pane.click_with(code, Modifiers { shift: true, ..Modifiers::default() });
+	assert!(copies(&mut pane).is_empty(), "a modified click is not a copy");
+}
+
+#[test]
 fn a_double_click_runs_the_dblclick_action_without_selecting_a_word() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "row", "k": "text", "p": {

@@ -77,9 +77,11 @@
 //! heading's `#`s, a list item's marker, a whole fence with its language,
 //! a link with its target).
 //!
-//! A code block's or figure's Copy button puts its code on the clipboard
-//! through the host ([`Output::Copy`]); a mermaid figure's Open or a click
-//! on its drawing shows it large ([`Output::Diagram`]), as a click on an SVG
+//! A code block's or figure's Copy button, or a plain click on inline code
+//! (one that selected nothing; it reads "Copied" in place), puts its code
+//! on the clipboard through the host ([`Output::Copy`]); a mermaid figure's
+//! Open or a click on its drawing shows it large ([`Output::Diagram`]), as a
+//! click on an SVG
 //! figure's drawing does ([`Output::Figure`]); a click on a 3D model figure's
 //! drawing (`figure.m3d`) asks the host to show it ([`Output::Model`]; a
 //! phone does, its inline models taking no input so a drag scrolls the
@@ -237,9 +239,9 @@ pub(crate) struct Content<'a> {
 /// Mounts a markdown view of `src` into `parent`.
 ///
 /// `src` is a chunk of a document with `defs`, its prose drawn with `marks`,
-/// `streaming` while `src` is still arriving; its Copy buttons queue
-/// [`Output::Copy`], its mermaid figures' Open buttons and drawings
-/// [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`], its
+/// `streaming` while `src` is still arriving; its Copy buttons and clicked
+/// code spans queue [`Output::Copy`], its mermaid figures' Open buttons and
+/// drawings [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`], its
 /// 3D model figures' drawings [`Output::Model`], and its drawn images
 /// [`Output::Image`] on the view state.
 pub(crate) fn mount_view(
@@ -267,6 +269,7 @@ pub(crate) fn mount_view(
 		.breaks(true)
 		.math(math)
 		.code_icons(code_icons)
+		.copy_code(true)
 		.cwd(cwd)
 		.diff_layout_toggle(diff_tools)
 		.streaming(streaming)
