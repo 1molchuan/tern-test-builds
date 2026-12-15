@@ -19,7 +19,8 @@
 //! the `portable` feature) it is pure Rust: installed families come from the
 //! platform's font directories (fontconfig's and the XDG ones on Linux, the
 //! system and per-user font folders on Windows, `/system/fonts` and
-//! `/product/fonts` on Android, plus `FontSystem::add_font_dir`), fallback
+//! `/product/fonts` on Android, plus `FontSystem::add_font_dir` and the
+//! process's `register_font_folder`, an app's own fonts folder), fallback
 //! walks the cascade-only faces of `FontSystem::add_fallback_data` and then
 //! the installed ones (per-script preferred families, then codepoint
 //! coverage), and glyphs are skrifa outlines filled by tiny-skia. As in
@@ -71,7 +72,9 @@ mod shape;
 #[cfg(all(target_os = "macos", coretext))]
 pub use backend::prefetch_rasterization;
 #[cfg(coretext)]
-pub use backend::{prefetch_families, register_font_folder};
+pub use backend::prefetch_families;
+#[cfg(any(coretext, portable))]
+pub use backend::register_font_folder;
 pub use bidi::Direction;
 #[cfg(portable)]
 pub use fonts::MissingHook;

@@ -1691,7 +1691,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			.spawn(stencil_ui::text::prefetch_families);
 	}
 	// Before the first text layout, so the Font setting finds their families.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	if !headless {
 		register_fonts();
 	}
@@ -2172,16 +2172,33 @@ fn file_manager_dir(cwd: &Path, home: &Path) -> bool {
 /// `SIMCTL_CHILD_TERN_DEVICE_KEY` through `simctl launch`.
 pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
 
-/// iOS: registers the font files of `<home>/Documents/Fonts` (the Files app's
-/// "On My iPhone › Tern › Fonts", beside Themes and Plugins, made when
-/// missing) for this process: an app sees only the system's fonts and the
-/// ones it registers.
-#[cfg(target_os = "ios")]
+/// The folder whose font files Tern registers at launch ([`register_fonts`]),
+/// which the user reaches without root: on iOS `<home>/Documents/Fonts`, the
+/// Files app's "On My iPhone › Tern › Fonts", beside Themes and Plugins; on
+/// Android `Fonts` in the app's external files, `Android/data/<package>/files`
+/// on shared storage (over USB, from a file manager, with `adb push`),
+/// else in its internal files when there is no shared storage.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn fonts_folder() -> Option<std::path::PathBuf> {
+	#[cfg(target_os = "ios")]
+	let base = stencil_sys::user::home().map(|home| home.join("Documents"));
+	#[cfg(target_os = "android")]
+	let base = stencil_platform::android::activity().and_then(|activity| {
+		activity
+			.external_data_path()
+			.or_else(|| activity.internal_data_path())
+	});
+	base.map(|base| base.join("Fonts"))
+}
+
+/// Registers the font files of [`fonts_folder`] (made when missing) for
+/// this process: an app sees only the system's fonts and the ones it
+/// registers.
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn register_fonts() {
-	let Some(home) = stencil_sys::user::home() else {
+	let Some(dir) = fonts_folder() else {
 		return;
 	};
-	let dir = home.join("Documents").join("Fonts");
 	if let Err(error) = std::fs::create_dir_all(&dir) {
 		tracing::warn!(error = %error, dir = %dir.display(), "cannot make the fonts folder");
 		return;

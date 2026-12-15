@@ -79,6 +79,8 @@ mod plugins;
 mod prompt;
 mod remote;
 mod segments;
+#[cfg(any(target_os = "android", test))]
+mod user_fonts;
 
 #[cfg(native)]
 use std::path::PathBuf;

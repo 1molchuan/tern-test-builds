@@ -44,7 +44,7 @@ pub use dwrite::{
 #[cfg(portable)]
 pub use portable::{
 	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_families,
-	installed_generation, latin, rasterize, system,
+	installed_generation, latin, rasterize, register_font_folder, system,
 };
 
 /// Largest bitmap edge rasterized, in device px.

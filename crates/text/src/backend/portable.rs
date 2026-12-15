@@ -27,7 +27,8 @@ use stencil_color::Rgb8;
 use tiny_skia::PathBuilder;
 
 pub use self::system::{
-	Installed, fallback, installed_families, installed_generation, latin, system,
+	Installed, fallback, installed_families, installed_generation, latin, register_font_folder,
+	system,
 };
 use super::{
 	color,

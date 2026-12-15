@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Android builds for x86_64, for Chromebooks and x86_64 emulators, ship next to arm64 as their own APK
+- **Custom fonts on Android**: fonts added with Settings › Appearance › Add font…, or copied into Tern's Fonts folder, show up in the font settings
 
 #### omp & agent chats
 

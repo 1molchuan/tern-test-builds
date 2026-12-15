@@ -147,6 +147,27 @@ fn face_names_pick_an_installed_family_s_face() {
 }
 
 #[test]
+fn a_folder_registered_later_resolves_in_font_systems_made_before() {
+	let dir = FontDir::new("registered", &[]);
+	let mut fonts = FontSystem::new();
+	let typed = style(&["Ioskeley Mono Term"]);
+	assert_eq!(fonts.resolved_face(&typed), None);
+	std::fs::copy(
+		Path::new(ASSETS).join("IoskeleyMonoTerm-Regular.ttf"),
+		dir.0.join("IoskeleyMonoTerm-Regular.ttf"),
+	)
+	.unwrap();
+	assert_eq!(stencil_text::register_font_folder(&dir.0), 1);
+	assert_eq!(fonts.resolved_face(&typed).as_deref(), Some("Ioskeley Mono Term"));
+	assert!(
+		fonts
+			.families()
+			.iter()
+			.any(|family| family.name == "Ioskeley Mono Term")
+	);
+}
+
+#[test]
 fn variation_selectors_pick_emoji_or_text_faces() {
 	// Apple Symbols has a text 🌐 and Zapf Dingbats a text ❤; no text face
 	// here maps 😀.

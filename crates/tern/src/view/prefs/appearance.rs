@@ -1022,11 +1022,14 @@ fn thicken(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, se
 }
 
 /// The Font row and under it the Bold, Italic and Bold italic font rows
-/// ([`font_row`]).
+/// ([`font_row`]); on Android then the fonts folder's
+/// ([`super::user_fonts`]).
 fn font(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
 	for style in FontStyle::ALL {
 		font_row(doc, prefs, model, sec, style);
 	}
+	#[cfg(target_os = "android")]
+	super::user_fonts::row(doc, prefs, sec);
 }
 
 /// The font row of `style`: its families as typed (the face that draws
@@ -1159,6 +1162,8 @@ fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 		None => {
 			let guidance = if cfg!(target_os = "ios") {
 				tr!("prefs.appearance.install_fonts_ios")
+			} else if cfg!(target_os = "android") {
+				tr!("prefs.appearance.install_fonts_android")
 			} else {
 				Cow::Borrowed("")
 			};

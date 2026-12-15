@@ -8,7 +8,10 @@
 use std::{
 	env,
 	path::{Path, PathBuf},
-	sync::{Arc, LazyLock, Once, OnceLock},
+	sync::{
+		Arc, LazyLock, Once, OnceLock,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use fontdb::{Database, FaceInfo, ID, Source, Style};
@@ -31,13 +34,54 @@ use crate::{
 /// Whether the target has platform font directories to scan: Windows,
 /// Linux, Android and the BSDs. Apple targets leave installed fonts to
 /// CoreText (the `portable` feature there sees only
-/// [`FontSystem::add_font_dir`]); the web has no file system.
+/// [`FontSystem::add_font_dir`] and [`register_font_folder`]); the web has
+/// no file system.
 const PLATFORM_FONTS: bool =
 	cfg!(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios")))));
 
 /// Faces of the platform's font directories, scanned once per process (on a
 /// background thread started by the first [`Installed::new`]).
 static PLATFORM: LazyLock<Index> = LazyLock::new(|| Index::scan(&platform_dirs()));
+
+/// The folders [`register_font_folder`] added for the whole process (an
+/// app's own fonts folder) and their faces, indexed together.
+static REGISTERED: Mutex<Registered> = Mutex::new(Registered { dirs: Vec::new(), index: None });
+
+/// Changes to [`REGISTERED`] ([`installed_generation`]).
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// See [`REGISTERED`].
+struct Registered {
+	/// The folders, in registration order.
+	dirs:  Vec<PathBuf>,
+	/// Their faces, once one is registered.
+	index: Option<Arc<Index>>,
+}
+
+/// Indexes the font files under `dir` (recursively) for every
+/// [`FontSystem`] of this process, after the directories
+/// [`FontSystem::add_font_dir`] added and before the platform's, so family
+/// lookups, the family list and fallback find them; it counts the change in
+/// [`installed_generation`]. Registering a folder again reads it again,
+/// picking up files added since. A missing folder indexes nothing; returns
+/// how many faces the registered folders gained.
+pub fn register_font_folder(dir: &Path) -> usize {
+	let mut registered = REGISTERED.lock();
+	if !registered.dirs.iter().any(|known| known == dir) {
+		registered.dirs.push(dir.to_owned());
+	}
+	let before = registered.index.as_ref().map_or(0, |index| index.scan.len());
+	let index = Index::scan(&dedupe(registered.dirs.clone()));
+	let gained = index.scan.len().saturating_sub(before);
+	registered.index = Some(Arc::new(index));
+	GENERATION.fetch_add(1, Ordering::Relaxed);
+	gained
+}
+
+/// The registered folders' faces as they are now ([`register_font_folder`]).
+fn registered() -> Option<Arc<Index>> {
+	REGISTERED.lock().index.clone()
+}
 
 /// Unicode codepoints per coverage block.
 const BLOCK: u32 = 256;
@@ -253,11 +297,14 @@ impl Pick {
 }
 
 /// Installed fonts of one [`FontSystem`]: the platform's font directories
-/// plus the ones added with [`FontSystem::add_font_dir`], the faces loaded
-/// from them and the fallback caches over them.
+/// plus the ones added with [`FontSystem::add_font_dir`] and the process's
+/// [`register_font_folder`], the faces loaded from them and the fallback
+/// caches over them.
 pub struct Installed {
 	/// Directories added with [`FontSystem::add_font_dir`].
 	dirs:      Vec<PathBuf>,
+	/// The [`installed_generation`] `preferred` and `chars` were filled at.
+	epoch:     u64,
 	/// Faces of `dirs`, searched before the platform's.
 	extra:     Option<Index>,
 	/// (file, collection index) → loaded face.
@@ -291,6 +338,7 @@ impl Installed {
 		}
 		Self {
 			dirs:      Vec::new(),
+			epoch:     installed_generation(),
 			extra:     None,
 			loaded:    HashMap::default(),
 			preferred: HashMap::default(),
@@ -308,17 +356,30 @@ impl Installed {
 		self.chars.clear();
 	}
 
-	/// Added directories first, then the platform's.
-	fn indexes(&self) -> impl Iterator<Item = &Index> {
-		self.extra.iter().chain([&*PLATFORM])
+	/// Added directories first, then the `registered` folders
+	/// ([`registered`]), then the platform's.
+	fn indexes<'a>(&'a self, registered: Option<&'a Index>) -> impl Iterator<Item = &'a Index> {
+		self.extra.iter().chain(registered).chain([&*PLATFORM])
 	}
 
 	/// CSS matching in the first index that has family `name`.
 	fn family(&self, name: &str, weight: f32, italic: bool, width: f32) -> Option<(Pick, bool)> {
 		let key = family_key(name);
+		let registered = registered();
 		self
-			.indexes()
+			.indexes(registered.as_deref())
 			.find_map(|index| index.family(&key, weight, italic, width))
+	}
+
+	/// Forgets the fallback picks made before [`register_font_folder`] last
+	/// changed the registered folders: a miss may be found now.
+	fn sync(&mut self) {
+		let generation = installed_generation();
+		if self.epoch != generation {
+			self.epoch = generation;
+			self.preferred.clear();
+			self.chars.clear();
+		}
 	}
 }
 
@@ -326,9 +387,10 @@ impl Installed {
 /// whether each is fixed-pitch.
 pub fn installed_families(fonts: &FontSystem) -> Arc<[FamilyInfo]> {
 	let mut seen = HashSet::default();
+	let registered = registered();
 	fonts
 		.installed
-		.indexes()
+		.indexes(registered.as_deref())
 		.flat_map(Index::families)
 		.filter(|family| seen.insert(family_key(&family.name)))
 		.cloned()
@@ -373,10 +435,11 @@ fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
 }
 
 /// A counter of changes to the installed fonts, for retrying family lookups
-/// that missed: always 0, the platform's directories are scanned once per
-/// process ([`FontSystem::add_font_dir`] forgets the misses itself).
-pub const fn installed_generation() -> u64 {
-	0
+/// that missed: the platform's directories are scanned once per process
+/// ([`FontSystem::add_font_dir`] forgets the misses itself), so it counts
+/// [`register_font_folder`]'s.
+pub fn installed_generation() -> u64 {
+	GENERATION.load(Ordering::Relaxed)
 }
 
 /// Installed family `name` at CSS `weight` and style, plus whether italic
@@ -401,6 +464,7 @@ pub fn system(
 /// nothing registered or aliased resolves, as fontconfig's default font
 /// does for Chrome on Linux.
 pub fn latin(fonts: &mut FontSystem) -> Option<FaceId> {
+	fonts.installed.sync();
 	search(fonts, 'a', Presentation::Text)
 }
 
@@ -432,6 +496,7 @@ pub fn fallback(
 		}
 	}
 	let key = (ch as u32, presentation);
+	fonts.installed.sync();
 	let found = if let Some(&found) = fonts.installed.chars.get(&key) {
 		found
 	} else {
@@ -488,9 +553,10 @@ fn search(fonts: &mut FontSystem, ch: char, presentation: Presentation) -> Optio
 /// without when `color` asks); the face found joins the faces later searches
 /// try first.
 fn scan(fonts: &mut FontSystem, ch: char, color: Option<bool>) -> Option<FaceId> {
+	let registered = registered();
 	let pick = fonts
 		.installed
-		.indexes()
+		.indexes(registered.as_deref())
 		.find_map(|index| index.covering(ch, color))?;
 	let face = load(fonts, pick)?;
 	if !fonts.installed.scanned.contains(&face) {

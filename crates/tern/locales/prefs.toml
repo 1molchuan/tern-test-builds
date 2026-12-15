@@ -15742,6 +15742,27 @@ vi = " Thêm tệp phông chữ trong ứng dụng Files, trong Trên iPhone c�
 zh-Hans = "请在“文件”App 的“我的 iPhone”或“我的 iPad” › Tern › Fonts 中添加字体文件，然后重新打开 Tern。"
 zh-Hant = "請在「檔案」App 的「我的 iPhone」或「我的 iPad」 › Tern › Fonts 中新增字型檔案，然後重新開啟 Tern。"
 
+[prefs.appearance.install_fonts_android]
+en = " Add it with Add font… below."
+
+[prefs.appearance.your_fonts]
+en = "Your fonts"
+
+[prefs.appearance.your_fonts_hint]
+en = "Font files (TTF, OTF, TTC) added here or put in {folder} show up in the font fields. Files put in the folder show up after reopening Tern."
+
+[prefs.appearance.add_font]
+en = "Add font…"
+
+[prefs.appearance.fonts_added]
+en = "Fonts added"
+
+[prefs.appearance.couldn_t_add_font]
+en = "Couldn't add {name}"
+
+[prefs.appearance.not_a_font]
+en = "It isn't a TrueType or OpenType font."
+
 [prefs.appearance.grid_font_size_hint]
 en = "{family} Beside it, the size of the grid and of code in editors, diffs and chats ({up} and {down} change it and the UI font size together)."
 ar = "{family} من الحقل المجاور يمكنك ضبط حجم الشبكة والشيفرة في المحررات والفروقات والمحادثات. يغيّر {up} و{down} هذا الحجم وحجم خط الواجهة معًا."
