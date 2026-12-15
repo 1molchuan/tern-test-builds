@@ -34,6 +34,10 @@ versions (`src/changelog.rs`).
 - Click inline code in a chat to copy it; a drag still selects, and ⌘-click and file links work as before
 - `/btw` notes have Follow up and Steer with this: follow up in the same note, or send the whole side conversation to the main chat
 
+#### Plugins
+
+- Go SDK: `ui.Picker` takes typed `Anchor`, `Search` and `Modal` fields, and `ui.Image` takes children drawn on the picture, such as a name label
+
 ### Changed
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view
