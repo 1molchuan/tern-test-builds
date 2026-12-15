@@ -176,6 +176,30 @@ pub fn large_screen() -> bool {
 		.is_some_and(|dp| dp >= 600)
 }
 
+/// The screen as the activity's configuration measures it, in dp, none of it
+/// changed by the software keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenDp {
+	/// The screen's smallest width (`sw`), whichever way it is turned.
+	pub smallest: i32,
+	/// The window's width as the device is turned now (its part in split
+	/// screen).
+	pub width:    i32,
+	/// The window's height as the device is turned now.
+	pub height:   i32,
+}
+
+/// The screen's measures ([`ScreenDp`]): `None` before the activity is up or
+/// while the system leaves one undefined.
+pub fn screen_dp() -> Option<ScreenDp> {
+	let config = activity()?.config();
+	Some(ScreenDp {
+		smallest: config.smallest_screen_width_dp()?,
+		width:    config.screen_width_dp()?,
+		height:   config.screen_height_dp()?,
+	})
+}
+
 /// The app's command line, without the program name: Android gives an app
 /// none, so it is empty but in a debuggable build a developer handed one
 /// ([`init`]).

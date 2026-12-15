@@ -1,0 +1,47 @@
+# Tern on a foldable phone. Opened up (a Galaxy Z Fold's or Pixel Fold's inner screen, about
+# 760 × 830): the phone shell, not the desktop layouts a tablet gets. The top bar names the tab,
+# a split tab shows one pane at a time with the drawer reaching the others (foldable-open), the
+# menu button slides the window aside onto the drawer (foldable-open-drawer); turned on its side
+# it keeps the shell (foldable-open-landscape). For comparison, the desktop layout the same
+# window had before (foldable-open-desktop). Folded, its squarish cover screen (about 480 × 620)
+# takes the shell as any phone does (foldable-cover), its drawer (foldable-cover-drawer), the
+# palette (foldable-cover-palette) and Settings (foldable-cover-settings).
+size 760 830 3
+phone
+phone unfolded
+home-indicator 24
+ready
+run "ls -G"
+tab new
+ready
+run "git log --oneline -6 --color=always"
+split right
+ready
+shot foldable-open
+click .ph-menu
+wait 600
+shot foldable-open-drawer
+click 740 420
+wait 600
+size 830 760 3
+wait 400
+shot foldable-open-landscape
+phone unfolded off
+wait 400
+shot foldable-open-desktop
+size 480 620 3
+wait 400
+shot foldable-cover
+click .ph-menu
+wait 600
+shot foldable-cover-drawer
+click 460 320
+wait 600
+palette
+wait 500
+shot foldable-cover-palette
+key Escape
+wait 300
+prefs
+wait 500
+shot foldable-cover-settings

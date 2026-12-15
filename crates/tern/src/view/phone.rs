@@ -2,7 +2,8 @@
 //!
 //! The iOS client ([`CLIENT`], the web client in a phone's or tablet's
 //! browser, or any window a scenario's `phone on` makes one) under
-//! [`COMPACT`] px wide trades its layout's chrome for a phone's
+//! [`COMPACT`] px wide, or filling a foldable phone opened up ([`unfolded`]),
+//! trades its layout's chrome for a phone's
 //! (`html.tn-phone`, `styles/phone.css`; no `lay-*` class applies meanwhile
 //! and [`super::shell::layout`] is `None`):
 //!
@@ -185,6 +186,11 @@ const HOSTLESS: bool = cfg!(not(hosts));
 /// The widest window that takes the shell (px): an iPhone in portrait, an
 /// iPad's Slide Over.
 const COMPACT: f32 = 600.0;
+/// The longest window side (dp) that still takes the shell on a screen at
+/// least 600 dp across ([`unfolded`]): a foldable phone opened up (the Galaxy
+/// Z Fold's and Pixel Fold's inner screens, about 750 × 830, either way up),
+/// short of the smallest tablets' long side.
+const UNFOLDED: i32 = 960;
 /// How far behind its place the drawer waits under the window, as a
 /// fraction of its width (the `-0.3` in `phone.css`): it follows the window
 /// out, a little slower.
@@ -223,6 +229,9 @@ pub struct Phone {
 	desk:              bool,
 	/// A scenario made its screen a large Android one (`phone large`).
 	large:             bool,
+	/// A scenario made its screen a foldable phone's opened up (`phone
+	/// unfolded`).
+	unfolded:          bool,
 	/// The drawer is open.
 	open:              bool,
 	/// Bumped as the drawer opens or closes, so a late hide leaves a newer
@@ -825,10 +834,28 @@ pub const fn touch_first(app: &mut Tern, touch_first: bool) {
 }
 
 /// Whether the window should show the shell: a phone client's, at most
-/// [`COMPACT`] px wide.
+/// [`COMPACT`] px wide or filling a foldable phone opened up ([`unfolded`]).
 fn wanted(app: &Tern) -> bool {
 	let width = app.ui.viewport.w;
-	!app.is_embed() && (CLIENT || app.phone_ui.bar.client) && width > 0.0 && width <= COMPACT
+	!app.is_embed()
+		&& (CLIENT || app.phone_ui.bar.client)
+		&& width > 0.0
+		&& (width <= COMPACT || unfolded(app))
+}
+
+/// Whether the window fills a foldable phone opened up: on Android, a screen
+/// at least 600 dp across (Android's line for tablet layouts) whose window is
+/// shorter than [`UNFOLDED`] either way, as the software keyboard leaves it.
+/// Too small for the desktop's panes side by side and too wide for
+/// [`COMPACT`], it is a phone held in two hands. A phone on its side (under
+/// 600 dp across) and a tablet keep the desktop layouts. A scenario's `phone
+/// unfolded` stands in for one.
+fn unfolded(app: &Tern) -> bool {
+	#[cfg(target_os = "android")]
+	if let Some(screen) = stencil_platform::android::screen_dp() {
+		return screen.smallest >= 600 && screen.width.max(screen.height) < UNFOLDED;
+	}
+	app.phone_ui.bar.unfolded
 }
 
 /// Whether the window's screen is a large Android one (a tablet, an
@@ -2117,6 +2144,7 @@ pub fn state(app: &Tern) -> Value {
 		"on": app.phone_ui.bar.on,
 		"client": client(app),
 		"desk": desk(app),
+		"unfolded": unfolded(app),
 		"drawer": app.phone_ui.bar.open,
 		"back": back,
 		"hello": greets(app),
@@ -2142,6 +2170,11 @@ pub enum Script {
 	/// the shell, the phone client there wears the desktop's sizes.
 	#[op("phone large [{on}]")]
 	Large(Option<OnOff>),
+	/// Makes the window's screen a foldable phone's opened up (bare: on), or
+	/// not: there, under 960 px either way, the phone client takes the shell
+	/// at any width.
+	#[op("phone unfolded [{on}]")]
+	Unfolded(Option<OnOff>),
 	/// Makes the window the phone client, as the iOS app is (bare: on), or
 	/// not: at most 600 px wide, it takes the phone shell.
 	///
@@ -2162,6 +2195,7 @@ impl Script {
 					.map_err(CommandError::Failed)?;
 			},
 			Self::Large(on) => app.phone_ui.bar.large = on.is_none_or(OnOff::on),
+			Self::Unfolded(on) => app.phone_ui.bar.unfolded = on.is_none_or(OnOff::on),
 			Self::Phone(on) => app.phone_ui.bar.client = on.is_none_or(OnOff::on),
 		}
 		app.render();

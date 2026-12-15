@@ -28,7 +28,10 @@
 		bottom: 0;
 		height: var(--ek-bar);
 		display: grid;
-		grid-template-columns: repeat(8, minmax(0, 1fr));
+		/* as wide as a phone's keys share it, at most 52pt: a foldable opened
+		   up (the phone shell up to 960 wide) centers the group */
+		grid-template-columns: repeat(8, minmax(0, 52px));
+		justify-content: center;
 		gap: 1px;
 		padding: 2px 3px;
 		background: var(--page);
