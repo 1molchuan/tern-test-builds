@@ -380,6 +380,7 @@ enum Run {
 	Target,
 	Meta,
 	Badge,
+	Language(Icon),
 	Spacer,
 	Note,
 	Exit,
@@ -397,6 +398,7 @@ impl Run {
 			Self::Target => &["sf-tool-target"],
 			Self::Meta => &["sf-tool-meta"],
 			Self::Badge => &["sf-badge"],
+			Self::Language(_) => &["sf-tool-language"],
 			Self::Spacer => &["sf-tool-sp"],
 			Self::Note => &["sf-tool-note"],
 			Self::Exit => &["sf-chip", "st-error", "sf-tool-exit"],
@@ -590,11 +592,19 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let badges = p
 		.arr("badges")
 		.iter()
-		.filter(|b| b.get("text").and_then(Value::as_str).is_some());
+		.filter_map(|b| Some((b, b.get("text")?.as_str()?)));
 	runs.extend(
 		badges
 			.enumerate()
-			.map(|(i, b)| ((Run::Badge, i, b.to_string()), Some(b.clone()))),
+			.map(|(i, (badge, label))| match (name, label) {
+				("eval", "python") => {
+					((Run::Language(Icon::AppPython), i, String::from("Python")), None)
+				},
+				("eval", "js") => {
+					((Run::Language(Icon::MiJavascript), i, String::from("JavaScript")), None)
+				},
+				_ => ((Run::Badge, i, badge.to_string()), Some(badge.clone())),
+			}),
 	);
 	runs.push(((Run::Spacer, 0, String::new()), None));
 	let note = p.text("note");
@@ -663,7 +673,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 		s.irc_preview = None;
 	}
 	let mut path_link = None;
-	for (r, (run, _, value)) in due {
+	for (r, (run, tag, value)) in due {
 		match run {
 			Run::Title => text::render(ui, r, &title),
 			// Filled in by `render`, which redraws it as the body changes too.
@@ -713,6 +723,12 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 					Some(title) => ui.set_attr(r, "title", title.to_owned()),
 					None => ui.remove_attr(r, "title"),
 				}
+			},
+			Run::Language(icon) => {
+				ui.set_attr(r, "role", "img");
+				ui.set_attr(r, "title", tag.clone());
+				ui.set_attr(r, "aria-label", tag);
+				chips::append_icon(ui, r, icon);
 			},
 			Run::Spacer | Run::Exit | Run::Ask | Run::Approved => {},
 			Run::Note => text::render(ui, r, &note),

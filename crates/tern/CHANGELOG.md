@@ -107,6 +107,7 @@ versions (`src/changelog.rs`).
 - Diff fences that only add or only remove lines show inline instead of side by side with one half blank; the header still switches them
 - Headings in your messages and a subagent's Shared context are quieter, a step above their text instead of page-title size
 - Bash commands in omp chats color their arguments: flags, paths, quoted strings and numbers each take their syntax color
+- Eval rows in omp chats show Python and JavaScript icons instead of language pills
 - After you switch an agent's model, the agent tray names the new model right away, with "(was …)" until it answers
 - Ask forms strike through checked boxes; click Add note beneath any option to write in place, then press Enter or click away to save without selecting it
 

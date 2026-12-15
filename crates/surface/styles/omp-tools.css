@@ -176,8 +176,18 @@
 	.sf-tool-meta .del {
 		color: var(--omp-toolDiffRemoved, var(--bad));
 	}
-	.sf-tool-line > .sf-badge {
+	.sf-tool-line > .sf-badge,
+	.sf-tool-language {
 		align-self: center;
+	}
+	.sf-tool-language {
+		flex: none;
+		color: var(--t2);
+		.ico {
+			display: block;
+			width: 14px;
+			height: 14px;
+		}
 	}
 	.sf-tool-sp {
 		flex: 1 1 0;
