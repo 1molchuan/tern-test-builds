@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use stencil_math::Vec2;
-use stencil_surface::{Output, tray};
+use stencil_surface::{Chat, Output, tray};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId};
 
 use crate::support::Pane;
@@ -382,6 +382,32 @@ fn a_queue_shows_between_the_status_row_and_the_tray_which_joins_the_composer() 
 		"the tray meets the composer: {tray_r:?} {composer:?}"
 	);
 	assert!(!p.app.ui.has_class(tray, "closed"));
+}
+
+#[test]
+fn queued_rows_stay_on_the_console_composer_measure() {
+	let mut p = Pane::new();
+	p.chat = Chat::Console;
+	p.app.ui.set_viewport(1440.0, 900.0, 1.0);
+	let mut p = dock(p, None);
+	p.frame(json!([
+		["add", "q", "dock", "g", {"id": "q", "k": "col", "p": {"role": "omp.queue"}, "c": [
+			{"id": "q.0", "k": "row", "p": {"role": "omp.queue.item"}, "c": [
+				{"id": "q.0.t", "k": "text", "p": {"text": "Also update the flow-control section",
+					"wrap": "none", "truncate": "end", "grow": 1}},
+			]},
+		]}],
+	]));
+	for width in [1440.0, 600.0] {
+		p.app.ui.set_viewport(width, 900.0, 1.0);
+		p.sync();
+		let [row, composer] = ["q.0", "n.input"].map(|id| p.app.ui.rect(p.el(id).unwrap()).raw());
+		assert!(row.w > 0.0 && row.x >= composer.x, "{width}: {row:?} {composer:?}");
+		assert!(
+			(row.x + row.w - composer.x - composer.w).abs() < 0.5,
+			"{width}: queue and composer should end at the same edge: {row:?} {composer:?}",
+		);
+	}
 }
 
 /// The queue above the tray takes its room from the transcript too.

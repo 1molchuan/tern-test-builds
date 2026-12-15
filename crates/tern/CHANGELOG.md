@@ -170,6 +170,7 @@ versions (`src/changelog.rs`).
 - Agent CLIs such as `hermes` get your keys right away
 - Charts give their first six series distinct colors in every theme
 - The Spine and Console chat styles line up their composer, context bar, headings and icons
+- Queued messages in Console stay aligned with the composer in wide panes
 
 #### iOS & Android
 

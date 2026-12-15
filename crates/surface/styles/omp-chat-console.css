@@ -1288,6 +1288,7 @@
 	:scope .sf-row[data-role='omp.hud'],
 	:scope .sf-col[data-role='omp.queue'],
 	:scope .sf-row[data-role='omp.track'] {
+		max-width: calc(min(100%, 1040px) - var(--cn-gut));
 		margin: 0 0 6px calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut));
 	}
 	/* the tray (omp-tray.css) on the transcript's measure, square-cornered like the prompt's box,
