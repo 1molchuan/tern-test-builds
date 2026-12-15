@@ -1343,6 +1343,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		super::defer_tracked(doc, move |app| {
 			app.stage.pressed = (app.session.focus_id() != Some(id)).then_some(id);
 			claim(app, id);
+			// Focused first: a wait is answered in sight.
+			super::needs::attend(app, id);
 		});
 	});
 	// The press that focused the pane ended: its composer unfolds. The

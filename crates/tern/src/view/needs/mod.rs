@@ -988,6 +988,15 @@ pub fn place(app: &mut Tern) {
 	}
 }
 
+/// You pressed in pane `pane` or sent its program input (the pane's press,
+/// the grid's input): a card waiting on it leaves the stage while the pane
+/// stays in sight ([`crate::needs::Needs::attend`]).
+pub fn attend(app: &mut Tern, pane: u64) {
+	if app.needs.model.attend(pane) {
+		app.render();
+	}
+}
+
 /// Whether the keyboard is in the needs-you stacks: the stage's, or a card's
 /// button or field in the Center's section. Overlays that hold the keys ask
 /// ([`stage::focus_grid`]).

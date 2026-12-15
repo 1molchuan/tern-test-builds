@@ -20,9 +20,11 @@
 //!   [`Needs::send_return`]): it says so for [`ANSWERED_MS`], then stays out of
 //!   sight until its pane stops waiting or asks again.
 //!
-//! A wait stays on the stage while its pane is in sight (focused, the window
-//! focused): only an answer, Later or Snooze takes it off. A failure in sight
-//! is off the stage while it stays so: seeing its pane reads it.
+//! A wait stays on the stage while its pane is merely in sight (focused, the
+//! window focused, a peeked or summoned pane too). Once you press in that
+//! pane or send its program input ([`Needs::attend`]), you answer it there:
+//! it is off the stage until its pane leaves sight still waiting. A failure
+//! in sight is off the stage while it stays so: seeing its pane reads it.
 //! [`Needs::stacks`] orders what shows: oldest first within a group, groups
 //! by their oldest item, failures last; items of a group asking the same
 //! thing from different panes fold into one [`Card`].
@@ -201,12 +203,15 @@ pub struct Item {
 	/// Snoozed: off the stage until this document time (ms).
 	pub snoozed:  Option<f64>,
 	/// Its pane is focused in sight: a failure is off the stage while it
-	/// stays so; a wait stays.
+	/// stays so; a wait once you answer it there ([`Needs::attend`]).
 	pub in_sight: bool,
 	/// Answered from its card.
 	pub answered: Option<Answered>,
 	/// It still waits, or its entry is still there, as of the last sync.
 	live:         bool,
+	/// You pressed in its pane or sent its program input while it waited;
+	/// cleared once its pane leaves sight.
+	attended:     bool,
 }
 
 impl Item {
@@ -220,7 +225,7 @@ impl Item {
 		let said = !matches!(self.answered, Some(Answered::Gone));
 		match shelf {
 			Shelf::Stage => {
-				let seen = self.in_sight && matches!(self.key, Key::Failed(..));
+				let seen = self.in_sight && (self.attended || matches!(self.key, Key::Failed(..)));
 				said && !self.later && self.snoozed.is_none() && !seen
 			},
 			Shelf::Center => said,
@@ -231,7 +236,8 @@ impl Item {
 /// Where items show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shelf {
-	/// The stage's stacks: neither put off, snoozed nor a failure in sight.
+	/// The stage's stacks: neither put off, snoozed, a failure in sight nor
+	/// a wait you answer in sight.
 	Stage,
 	/// The Notification Center's Needs you: every live item.
 	Center,
@@ -461,6 +467,7 @@ impl Needs {
 				in_sight: fresh.in_sight,
 				answered: None,
 				live:     true,
+				attended: false,
 			});
 			return true;
 		};
@@ -481,6 +488,10 @@ impl Needs {
 		changed |= set(&mut item.reply, fresh.reply);
 		changed |= set(&mut item.at, fresh.at);
 		changed |= set(&mut item.seq, fresh.seq);
+		// Out of sight it needs you again, whatever you did in it.
+		if !fresh.in_sight {
+			changed |= set(&mut item.attended, false);
+		}
 		changed | set(&mut item.in_sight, fresh.in_sight)
 	}
 
@@ -561,6 +572,18 @@ impl Needs {
 			})
 			.filter(|&at| at > now)
 			.min_by(f64::total_cmp)
+	}
+
+	/// You pressed in pane `pane` or sent its program input (keys, text, a
+	/// paste): you answer its wait there, so its card is off the stage while
+	/// the pane stays in sight, the pane's next asks included. False when it
+	/// does not wait or was attended already.
+	pub fn attend(&mut self, pane: u64) -> bool {
+		self
+			.items
+			.iter_mut()
+			.find(|i| i.key == Key::Waits(pane) && i.live)
+			.is_some_and(|item| set(&mut item.attended, true))
 	}
 
 	/// Puts item `key` off for later (× on its card): off the stage until its
@@ -995,6 +1018,32 @@ mod tests {
 			(Group::Waiting, vec![vec![here.0]]),
 			(Group::Failed, vec![vec![here.0]]),
 		]);
+		assert_eq!(needs.waiting_since(here.0), Some(0.0));
+	}
+
+	#[test]
+	fn a_wait_answered_in_sight_leaves_the_stage_until_its_pane_leaves_sight() {
+		let (mut s, fed) = session();
+		let mut needs = Needs::default();
+		let here = &fed[3];
+		play(&mut s, here, QUESTION);
+		needs.sync(&s, 0.0);
+		assert!(!needs.attend(fed[0].0), "a pane that waits on nothing");
+		assert!(needs.attend(here.0));
+		assert!(!needs.attend(here.0), "attended already");
+		needs.sync(&s, 100.0);
+		assert!(shows(&needs, Shelf::Stage).is_empty());
+		assert_eq!(shows(&needs, Shelf::Center).len(), 1, "the Center keeps it");
+		// Its next ask, answered in the same pane, stays off too.
+		play(&mut s, here, b"\x1b]7501;state=blocked:kind=question:app=omp:msg=TmV4dD8=\x07");
+		needs.sync(&s, 200.0);
+		assert!(shows(&needs, Shelf::Stage).is_empty());
+		// Left still waiting, it needs you again, its clock unchanged.
+		s.window_focused = false;
+		needs.sync(&s, 300.0);
+		s.window_focused = true;
+		needs.sync(&s, 400.0);
+		assert_eq!(shows(&needs, Shelf::Stage), [(Group::Questions, vec![vec![here.0]])]);
 		assert_eq!(needs.waiting_since(here.0), Some(0.0));
 	}
 

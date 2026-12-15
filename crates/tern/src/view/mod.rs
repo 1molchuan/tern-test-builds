@@ -1649,6 +1649,7 @@ fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) {
 }
 
 pub(crate) fn grid_sending(app: &mut Tern, id: u64, input: Sending<'_>) {
+	needs::attend(app, id);
 	summon::sending(app, id, input);
 	composer::sending(app, id, input);
 }
