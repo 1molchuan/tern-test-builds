@@ -20,14 +20,18 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use stencil_term::{
-	Config, DEFAULT_BLOCKS_PER_CHUNK, DecodedChunk, FrozenSurfaceArchive, Screen, SurfaceState,
+	Config, DEFAULT_BLOCKS_PER_CHUNK, DecodedChunk, FrozenSurfaceArchive, FrozenSurfaceHeader,
+	Screen, SurfaceState,
 };
 
 use super::{persist::Launch, *};
 use crate::{
 	attention::AttentionState,
-	daemon::wire::{SurfaceChunkData, SurfaceSearchHit},
-	session::attach::Structure,
+	daemon::wire::SurfaceSearchHit,
+	session::{
+		attach::Structure,
+		shell_events::{ACP_SESSION_VAR, OMP_SESSION_VAR},
+	},
 };
 
 /// The first bytes of a cold snapshot file.
@@ -179,8 +183,17 @@ pub(super) struct ColdMeta {
 	pub(super) draft:            Option<String>,
 	/// Its program showed a session surface ([`ColdSnapshot`]'s archive).
 	pub(super) has_surface:      bool,
+	/// Its archived inline surface had a `dock` region.
+	#[serde(default)]
+	pub(super) has_dock:         bool,
 	/// Its program showed the alternate screen.
 	pub(super) alt_screen:       bool,
+	/// Where paging the frozen screen's scrollback starts (`scrollback_end`).
+	#[serde(default)]
+	pub(super) history_lines:    u64,
+	/// Restored lazily for a hidden tab: wakes automatically when first shown.
+	#[serde(default)]
+	pub(super) wake_on_show:     bool,
 	/// Unix milliseconds when it went to sleep.
 	pub(super) hibernated_at_ms: u64,
 }
@@ -363,24 +376,24 @@ fn archive_of(section: &[u8]) -> io::Result<Option<FrozenSurfaceArchive>> {
 		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a malformed surface archive"))
 }
 
-/// The file name of pane `pane`'s cold snapshot.
-pub(super) fn snapshot_name(pane: u64) -> String {
-	format!("pane-{pane}.snap")
+/// The generation-unique file name of pane `pane`'s cold snapshot `snapshot`.
+pub(super) fn snapshot_name(pane: u64, snapshot: u64) -> String {
+	format!("pane-{pane}-{snapshot}.snap")
 }
 
 /// What windows show of a sleeping pane: its surface snapshot's header,
-/// its last screen and the newest chunks.
+/// its last screen and the indices of chunks embedded in that screen.
 #[derive(Clone)]
 pub(super) struct Frozen {
 	/// The surface snapshot's header ([`FrozenSurfaceArchive::encode_header`];
 	/// empty without a surface).
-	pub(super) header:         Bytes,
+	pub(super) header:        Bytes,
 	/// Its last screen ([`Screen::save`]), the surface's newest chunks in it.
-	pub(super) tail_screen:    Bytes,
+	pub(super) tail_screen:   Bytes,
 	/// How many cold chunks the snapshot holds.
-	pub(super) tail_chunks:    u32,
-	/// The newest chunks, raw.
-	pub(super) initial_chunks: Vec<SurfaceChunkData>,
+	pub(super) tail_chunks:   u32,
+	/// Indices of the chunks already embedded in `tail_screen`.
+	pub(super) loaded_chunks: Vec<u32>,
 }
 
 /// A pane on its way to sleep: its snapshot is written, its program asked
@@ -390,11 +403,20 @@ pub(super) struct HibernatingPane {
 	pub(super) cold:     HibernatedPane,
 	/// The job asked to stop.
 	job:                 process::Job,
-	/// Its interactive shell stays to run the resume command.
+	/// The pane runs inside an interactive shell (catches replacement jobs in
+	/// compound lines even when shell integration is absent).
+	interactive:         bool,
+	/// Its integrated interactive shell stays to run the resume command once
+	/// OSC 133 proves it returned to its prompt.
 	shell_kept:          bool,
-	/// The shell reclaimed the terminal on the preceding poll. Give it a
-	/// turn to hand it straight to the next command in a compound line.
-	shell_returned:      bool,
+	/// OS start stamp of the shell process captured before stopping the job.
+	shell_started:       Option<u64>,
+	/// OSC 133 prompt start count before stopping the job.
+	prompts_before:      usize,
+	/// Scrollback line push count before stopping the job.
+	pushed_before:       u64,
+	/// Whether the shell was already at an OSC 133 prompt when hibernate began.
+	was_at_prompt:       bool,
 	/// When to stop waiting for the program to exit voluntarily.
 	pub(super) deadline: Instant,
 	/// We asked over TSP and have not yet sent SIGTERM.
@@ -408,26 +430,38 @@ pub(super) struct HibernatingPane {
 /// A sleeping pane.
 pub(super) struct HibernatedPane {
 	/// The snapshot file.
-	pub(super) snapshot_path: PathBuf,
+	pub(super) snapshot_path:      PathBuf,
 	/// Its name.
-	pub(super) snapshot_name: String,
+	pub(super) snapshot_name:      String,
 	/// What the snapshot says of the pane (sizes follow its windows).
-	pub(super) meta:          ColdMeta,
+	pub(super) meta:               ColdMeta,
 	/// What windows show.
-	pub(super) frozen:        Frozen,
+	pub(super) frozen:             Frozen,
 	/// Why the last wake failed.
-	pub(super) wake_error:    Option<String>,
-	/// Its interactive shell, idle at its prompt, when it stayed.
-	pub(super) kept_shell:    Option<Terminal>,
+	pub(super) wake_error:         Option<String>,
+	/// Its integrated interactive shell, idle at its prompt, when it stayed.
+	pub(super) kept_shell:         Option<Terminal>,
+	/// OS start stamp of `kept_shell` for `exec`/PID-reuse verification.
+	pub(super) kept_shell_started: Option<u64>,
+	/// True only for panes lazily restored on a hidden tab: wake on first show.
+	pub(super) wake_on_show:       bool,
 	/// Input accepted since shutdown, including across failed wake attempts.
-	pub(super) pending:       PendingInput,
+	pub(super) pending:            PendingInput,
+}
+
+/// One queued input request, tagged with whether its sender was a CLI script
+/// at admission time so disconnected scripts are still retired on wake error.
+struct QueuedInput {
+	from:    u64,
+	is_cli:  bool,
+	request: Request,
 }
 
 /// Already-authorized input, in arrival order, charged for payload and
 /// request storage (even mouse events must cost something).
 #[derive(Default)]
 pub(super) struct PendingInput {
-	requests: Vec<(u64, Request)>,
+	requests: Vec<QueuedInput>,
 	bytes:    usize,
 	/// Script Inspect calls waiting for delivery or explicit rejection.
 	fences:   Vec<(u64, u64)>,
@@ -459,7 +493,7 @@ impl PendingInput {
 			Request::Mouse { .. } => 0,
 			_ => unreachable!("only input is held"),
 		};
-		size_of::<(u64, Request)>() + payload
+		size_of::<QueuedInput>() + payload
 	}
 
 	fn charge(&self, request: &Request) -> Result<usize, &'static str> {
@@ -523,7 +557,7 @@ impl Sleep {
 		pending
 			.requests
 			.iter()
-			.any(|(sender, _)| *sender == from)
+			.any(|entry| entry.from == from)
 			.then_some(pending)
 	}
 
@@ -619,34 +653,40 @@ pub(super) struct Freezing {
 	pub(super) archive: Option<FrozenSurfaceArchive>,
 }
 
-/// `screen` frozen: its session surface chunked apart from the rest.
-pub(super) fn freeze(screen: &Screen) -> Freezing {
-	let archived = screen.surfaces().active_inline().and_then(|surface| {
-		let archive = FrozenSurfaceArchive::from_surface(
-			surface,
-			&HashMap::<String, f32>::new(),
-			DEFAULT_BLOCKS_PER_CHUNK,
-		)?;
-		Some((surface.key(), archive))
-	});
+/// `screen` frozen: its session surface chunked apart from the rest at
+/// `screen.surface_clock()`. Returns `None` if an active inline surface could
+/// not be archived (e.g. a chunk or dock exceeded `MAX_UNPACKED`).
+pub(super) fn freeze(screen: &Screen) -> Option<Freezing> {
+	let archived = match screen.surfaces().active_inline() {
+		Some(surface) => {
+			let archive = FrozenSurfaceArchive::from_surface_at(
+				surface,
+				&HashMap::<String, f32>::new(),
+				DEFAULT_BLOCKS_PER_CHUNK,
+				screen.surface_clock(),
+			)?;
+			Some((surface.key(), archive))
+		},
+		None => None,
+	};
 	let saved = screen.save_hibernated(archived.as_ref().map(|(key, _)| *key));
 	let archive = archived.map(|(_, archive)| archive);
-	Freezing { screen: saved, history: screen.save_history(), archive }
+	Some(Freezing { screen: saved, history: screen.save_history(), archive })
 }
 
 /// What windows show of a pane frozen as `screen` (its transcript in `archive`)
 /// on a screen of `config`: the screen with the surface's newest chunks.
 pub(super) fn tail(
-	screen: Vec<u8>,
+	screen: &[u8],
 	archive: Option<&FrozenSurfaceArchive>,
 	config: Config,
 ) -> Frozen {
 	let Some(archive) = archive else {
 		return Frozen {
-			header:         Bytes::new(),
-			tail_screen:    Bytes::from(screen),
-			tail_chunks:    0,
-			initial_chunks: Vec::new(),
+			header:        Bytes::new(),
+			tail_screen:   Bytes::copy_from_slice(screen),
+			tail_chunks:   0,
+			loaded_chunks: Vec::new(),
 		};
 	};
 	let chunks = &archive.header.chunks;
@@ -658,27 +698,22 @@ pub(super) fn tail(
 		.iter()
 		.filter_map(|&index| archive.decode_chunk(index))
 		.collect();
-	let tail_screen = match Screen::restore(&screen, config) {
+	let (tail_screen, loaded_chunks) = match Screen::restore(screen, config) {
 		Ok(mut tail) => {
 			tail.load_hibernated_surface(&archive.header, &decoded);
-			tail.save()
+			let loaded = decoded.iter().map(|c| c.index).collect();
+			(Bytes::from(tail.save()), loaded)
 		},
 		Err(error) => {
 			tracing::warn!(%error, "cannot read a frozen screen back");
-			screen
+			(Bytes::copy_from_slice(screen), Vec::new())
 		},
 	};
 	Frozen {
-		header:         Bytes::from(archive.encode_header()),
-		tail_screen:    Bytes::from(tail_screen),
-		tail_chunks:    u32::try_from(chunks.len()).unwrap_or(u32::MAX),
-		initial_chunks: newest
-			.iter()
-			.filter_map(|&chunk| {
-				let bytes = Bytes::copy_from_slice(archive.raw_chunk(chunk)?);
-				Some(SurfaceChunkData { chunk, bytes })
-			})
-			.collect(),
+		header: Bytes::from(archive.encode_header()),
+		tail_screen,
+		tail_chunks: u32::try_from(chunks.len()).unwrap_or(u32::MAX),
+		loaded_chunks,
 	}
 }
 
@@ -720,13 +755,183 @@ fn foreground(term: &Terminal, interactive: bool) -> Option<process::Job> {
 }
 
 /// The line a kept interactive shell (`program`) is typed to resume what
-/// `launch` resumes: a chat's typed reopen, else the OSC 7577 command
-/// quoted for that shell.
+/// `launch` resumes, with [`RESUME_ENV`]`=1` scoped to that command: a chat's
+/// typed reopen, else the OSC 7577 command quoted for that shell.
 fn kept_line(program: &str, launch: &Launch) -> Option<String> {
-	launch
+	let flavor = state::Flavor::of(program)?;
+	let line = launch
 		.typed
 		.clone()
-		.or_else(|| state::Flavor::of(program)?.argv_line(launch.resume_argv.as_deref()?))
+		.or_else(|| flavor.argv_line(launch.resume_argv.as_deref()?))?;
+	Some(flavor.with_env(RESUME_ENV, "1", &line))
+}
+
+/// Whether `arg` names a known script interpreter whose `argv[1]` identifies
+/// the program running under it.
+fn is_script_interpreter(arg: &str) -> bool {
+	let Some(name) = Path::new(arg).file_name().and_then(|s| s.to_str()) else {
+		return false;
+	};
+	matches!(name, "bun" | "node" | "nodejs" | "sh" | "bash" | "zsh") || name.starts_with("python")
+}
+
+/// Whether `actual_argv` is running the OSC 7577 program recorded in
+/// `expected_argv`: exact basename match on `argv[0]` (and script `argv[1]` if
+/// recorded via an interpreter), or a known script interpreter running
+/// `expected_argv[0]` in `argv[1]`. Never matches arbitrary argument paths
+/// such as `cat /tmp/myprog`.
+pub(super) fn matches_osc7577_program(expected_argv: &[String], actual_argv: &[String]) -> bool {
+	let Some(expected) = expected_argv.first() else {
+		return false;
+	};
+	let Some(expected_name) = Path::new(expected).file_name() else {
+		return false;
+	};
+	let Some(actual_first) = actual_argv.first() else {
+		return false;
+	};
+	if Path::new(actual_first).file_name() == Some(expected_name) {
+		if is_script_interpreter(expected)
+			&& let Some(expected_script) = expected_argv.get(1).filter(|a| !a.starts_with('-'))
+		{
+			return actual_argv.get(1).and_then(|a| Path::new(a).file_name())
+				== Path::new(expected_script).file_name();
+		}
+		return true;
+	}
+	is_script_interpreter(actual_first)
+		&& actual_argv.get(1).and_then(|a| Path::new(a).file_name()) == Some(expected_name)
+}
+
+/// Latest OSC 1337 user variable value reported on `screen` for `name`.
+fn screen_user_var<'a>(screen: &'a Screen, name: &str) -> Option<&'a str> {
+	screen
+		.user_vars()
+		.iter()
+		.rev()
+		.find(|(k, _)| k == name)
+		.map(|(_, v)| v.as_str())
+}
+
+/// Whether `screen` has reported the expected omp session file.
+fn screen_has_omp_session(screen: &Screen, expected: &str) -> bool {
+	let Some(reported) = screen_user_var(screen, OMP_SESSION_VAR).and_then(state::session_file)
+	else {
+		return false;
+	};
+	reported == expected
+		|| std::fs::canonicalize(reported)
+			.ok()
+			.zip(std::fs::canonicalize(expected).ok())
+			.is_some_and(|(a, b)| a == b)
+}
+
+/// Whether `screen` has reported the expected ACP session handle.
+fn screen_has_acp_session(screen: &Screen, expected: &str) -> bool {
+	screen_user_var(screen, ACP_SESSION_VAR).and_then(state::acp_session) == Some(expected)
+}
+
+/// Positive proof that `pid` is still the original shell executable (not
+/// exited, PID-reused, or replaced via `exec`).
+fn is_same_shell(pid: Option<u32>, started: Option<u64>, program: &str) -> bool {
+	let Some(pid) = pid else {
+		return false;
+	};
+	if !process::same_alive(pid, started) {
+		return false;
+	}
+	let Some(expected) = state::Flavor::of(program) else {
+		return false;
+	};
+	process::name(pid).and_then(|name| state::Flavor::of(&name)) == Some(expected)
+}
+
+/// Whether an integrated shell has reached a fresh OSC 133 prompt since
+/// hibernation began.
+fn fresh_prompt(screen: &Screen, h: &HibernatingPane) -> bool {
+	state::at_prompt(screen)
+		&& (!h.was_at_prompt
+			|| screen.prompt_starts() > h.prompts_before
+			|| screen.lines_pushed() > h.pushed_before)
+}
+
+/// Whether a retained shell has started a replacement foreground job or been
+/// `exec`-replaced by another live executable.
+fn kept_shell_replaced(shell: &Terminal, started: Option<u64>, program: &str) -> bool {
+	shell_busy(shell)
+		|| shell.screen().command_running()
+		|| (shell
+			.child_pid()
+			.is_some_and(|pid| process::same_alive(pid, started))
+			&& !is_same_shell(shell.child_pid(), started, program))
+}
+
+/// Whether a retained shell is still the original integrated shell waiting at
+/// its OSC 133 prompt.
+fn kept_shell_ready(shell: &Terminal, started: Option<u64>, program: &str) -> bool {
+	shell.integrated()
+		&& !shell.output_closed()
+		&& is_same_shell(shell.child_pid(), started, program)
+		&& !shell_busy(shell)
+		&& state::at_prompt(shell.screen())
+}
+
+/// CPU time delta (ns) between two consecutive per-process samples.
+///
+/// Counts `cur_ns - prev_ns` for processes present in both samples with the
+/// same `(pid, started)` and full `cur_ns` for newly spawned processes.
+/// Returns `None` if any previously sampled process disappeared, had its PID
+/// reused, or its counter went backwards (discontinuous / not calm).
+pub(super) fn cpu_delta(prev: &[(u32, u64, u64)], cur: &[(u32, u64, u64)]) -> Option<u64> {
+	for &(pid, started, _) in prev {
+		if !cur
+			.iter()
+			.any(|&(cpid, cstarted, _)| cpid == pid && cstarted == started)
+		{
+			return None;
+		}
+	}
+	let mut total = 0u64;
+	for &(pid, started, cur_ns) in cur {
+		if let Some(&(_, _, prev_ns)) = prev
+			.iter()
+			.find(|&&(ppid, pstarted, _)| ppid == pid && pstarted == started)
+		{
+			total = total.saturating_add(cur_ns.checked_sub(prev_ns)?);
+		} else {
+			total = total.saturating_add(cur_ns);
+		}
+	}
+	Some(total)
+}
+
+/// Builds a [`Reply::Hibernated`] from its components (shared between live
+/// broadcasts and pre-flight frame-size checks).
+fn build_hibernated_reply(
+	pane: u64,
+	meta: &ColdMeta,
+	frozen: &Frozen,
+	keep_awake: bool,
+	wake_error: Option<String>,
+	instance: u64,
+) -> Reply {
+	Reply::Hibernated {
+		pane,
+		snapshot: meta.snapshot,
+		title: meta.title.clone(),
+		cwd: meta.cwd.clone(),
+		cols: meta.cols,
+		rows: meta.rows,
+		omp_session_file: meta.omp_session_file.clone(),
+		keep_awake,
+		header: frozen.header.clone(),
+		tail_screen: frozen.tail_screen.clone(),
+		tail_chunks: frozen.tail_chunks,
+		loaded_chunks: frozen.loaded_chunks.clone(),
+		wake_error,
+		instance,
+		history_lines: meta.history_lines,
+	}
 }
 
 /// The panes of `layouts` (window keys' structures) that only tabs not
@@ -762,7 +967,7 @@ impl Pane {
 	}
 
 	/// The sleeping pane windows show, to change.
-	fn frozen_mut(&mut self) -> Option<&mut HibernatedPane> {
+	pub(super) fn frozen_mut(&mut self) -> Option<&mut HibernatedPane> {
 		match &mut self.sleep {
 			Sleep::Hibernated(h) => Some(h),
 			Sleep::Waking(w) => Some(&mut w.hibernated),
@@ -780,21 +985,14 @@ impl Pane {
 	/// What a window at [`wire::HIBERNATE_LEVEL`] shows of it asleep.
 	pub(super) fn hibernated_reply(&self, pane: u64) -> Option<Reply> {
 		let h = self.frozen()?;
-		Some(Reply::Hibernated {
+		Some(build_hibernated_reply(
 			pane,
-			snapshot: h.meta.snapshot,
-			title: h.meta.title.clone(),
-			cwd: h.meta.cwd.clone(),
-			cols: h.meta.cols,
-			rows: h.meta.rows,
-			omp_session_file: h.meta.omp_session_file.clone(),
-			keep_awake: self.keep_awake,
-			header: h.frozen.header.clone(),
-			tail_screen: h.frozen.tail_screen.clone(),
-			tail_chunks: h.frozen.tail_chunks,
-			initial_chunks: h.frozen.initial_chunks.clone(),
-			wake_error: h.wake_error.clone(),
-		})
+			&h.meta,
+			&h.frozen,
+			self.keep_awake,
+			h.wake_error.clone(),
+			self.instance,
+		))
 	}
 
 	/// What an older window shows of it asleep: its last screen.
@@ -807,6 +1005,8 @@ impl Pane {
 			exited: None,
 			keep_open: self.keep_open,
 			screen: h.frozen.tail_screen.clone(),
+			instance: self.instance,
+			restart_id: 0,
 		})
 	}
 
@@ -1016,6 +1216,8 @@ impl Daemon {
 	pub(super) fn asleep_state(pane: u64, p: &Pane, h: &HibernatedPane) -> PaneState {
 		let mut state = Self::pane_state(pane, p, h.frozen.tail_screen.clone(), Bytes::new());
 		Self::apply_meta(&mut state, &h.meta);
+		state.keep_open = p.keep_open;
+		state.keep_awake = p.keep_awake;
 		state.hibernated = true;
 		state.hibernate_snapshot = Some(h.snapshot_path.to_string_lossy().into_owned());
 		state.hibernate_draft.clone_from(&h.meta.draft);
@@ -1062,7 +1264,14 @@ impl Daemon {
 				.map(|d| d.text)
 				.filter(|text| !text.is_empty()),
 			has_surface: freezing.archive.is_some(),
+			has_dock: freezing.archive.is_some()
+				&& screen
+					.surfaces()
+					.active_inline()
+					.is_some_and(|s| s.doc().get("dock").is_some()),
 			alt_screen: screen.alt_screen(),
+			history_lines: scrollback_end(screen),
+			wake_on_show: false,
 			hibernated_at_ms: state::unix_now_ms(),
 		}
 	}
@@ -1171,6 +1380,9 @@ impl Daemon {
 		let ids: Vec<u64> = self.panes.keys().copied().collect();
 		for pane in ids {
 			if focused.contains(&pane) {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					p.last_cpu = None;
+				}
 				continue;
 			}
 			let Some(p) = self.panes.get(&pane) else {
@@ -1181,29 +1393,34 @@ impl Daemon {
 			} else {
 				settings.idle_minutes
 			};
-			if minutes == 0 || p.wrote_at.elapsed() < Duration::from_secs(u64::from(minutes) * 60) {
+			let limit = Duration::from_secs(u64::from(minutes) * 60);
+			if minutes == 0 || p.wrote_at.elapsed() < limit || p.last_input_at.elapsed() < limit {
 				if let Some(p) = self.panes.get_mut(&pane) {
 					p.last_cpu = None;
 				}
 				continue;
 			}
 			let Ok((recipe, job)) = self.sleep_candidate(pane, false) else {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					p.last_cpu = None;
+				}
 				continue;
 			};
 			let Some(p) = self.panes.get_mut(&pane) else {
 				continue;
 			};
 			let now = Instant::now();
-			let (cpu, rss) = process::tree_usage(job.pid, !pressure && settings.min_rss_mb != 0);
-			let before = std::mem::replace(&mut p.last_cpu, cpu.map(|ns| (ns, now)));
-			let calm = match (cpu, before) {
-				(Some(ns), Some((then, at))) => {
-					u128::from(ns.saturating_sub(then)) * IDLE_CPU_PARTS
-						< now.duration_since(at).as_nanos()
+			let (samples, rss) = process::tree_usage(job.pid, !pressure && settings.min_rss_mb != 0);
+			let calm = match (&samples, p.last_cpu.as_ref()) {
+				(Some(cur), Some((prev, at))) => {
+					let elapsed = now.duration_since(*at).as_nanos();
+					elapsed > 0
+						&& cpu_delta(prev, cur)
+							.is_some_and(|delta| u128::from(delta) * IDLE_CPU_PARTS < elapsed)
 				},
-				(Some(_), None) => false,
-				(None, _) => true,
+				_ => false,
 			};
+			p.last_cpu = samples.map(|s| (s, now));
 			if calm
 				&& (pressure || rss >= u64::from(settings.min_rss_mb) << 20)
 				&& let Err(reason) = self.put_to_sleep(pane, false, recipe, job)
@@ -1230,23 +1447,41 @@ impl Daemon {
 		let dir = self
 			.hibernate_dir()
 			.ok_or("no state directory to put panes to sleep in")?;
+		let clock = self.clock();
+		if let Some(p) = self.panes.get_mut(&pane) {
+			p.term.set_surface_clock(clock);
+		}
 		let p = self.panes.get(&pane).ok_or("no such pane")?;
-		let freezing = freeze(p.term.screen());
+		let freezing = freeze(p.term.screen()).ok_or("its surface cannot be archived")?;
 		let meta = Self::cold_meta(p, recipe, &freezing);
 		let probe = Self::wake_state(pane, p, &meta, Bytes::new(), Bytes::new());
 		let launch = self
 			.launch_of(&probe)
 			.ok_or("its program cannot be started again")?;
-		let shell_kept = interactive_shell(p);
+		let interactive = interactive_shell(p);
+		let shell_kept = interactive && p.term.integrated();
 		if shell_kept && kept_line(&p.program, &launch).is_none() {
 			return Err("its shell cannot resume this job in place".into());
 		}
-		let surfaces = p.term.screen().surfaces();
+		let frozen = tail(&freezing.screen, freezing.archive.as_ref(), self.cold_config());
+		let preview =
+			build_hibernated_reply(pane, &meta, &frozen, p.keep_awake, None, p.instance + 1);
+		if shared_frame(&preview, wire::MAX_FRAME + size_of::<u32>()).is_none() {
+			return Err("its cold checkpoint exceeds the daemon frame limit".into());
+		}
+		let screen = p.term.screen();
+		let prompts_before = screen.prompt_starts();
+		let pushed_before = screen.lines_pushed();
+		let was_at_prompt = state::at_prompt(screen);
+		let shell_started = shell_kept
+			.then(|| p.term.child_pid().and_then(process::started))
+			.flatten();
+		let surfaces = screen.surfaces();
 		let told = surfaces
 			.live()
 			.filter(|_| surfaces.features().hibernate)
 			.map(|s| s.id().to_owned());
-		let name = snapshot_name(pane);
+		let name = snapshot_name(pane, meta.snapshot);
 		let path = dir.join(&name);
 		let archive = freezing
 			.archive
@@ -1255,8 +1490,7 @@ impl Daemon {
 		ColdSnapshot::save(&path, &meta, &freezing.screen, &freezing.history, &archive)
 			.map_err(|error| format!("cannot write the pane snapshot: {error}"))?;
 		drop(archive);
-		let Freezing { screen, archive, .. } = freezing;
-		let frozen = tail(screen, archive.as_ref(), self.cold_config());
+		drop(freezing);
 		let p = self.panes.get_mut(&pane).expect("checkpointed pane");
 		let cooperative = told.is_some();
 		// Serialization can take time. Never send to a replacement job.
@@ -1273,7 +1507,8 @@ impl Daemon {
 		}
 		// From this point the original process may exit at any time. Input
 		// can request a wake but must never cancel or discard the checkpoint.
-		p.sent = Replay::default();
+		p.seq += 1;
+		p.sent.invalidate(p.seq);
 		p.state_dirty = true;
 		p.sleep = Sleep::Hibernating(Box::new(HibernatingPane {
 			cold: HibernatedPane {
@@ -1283,11 +1518,17 @@ impl Daemon {
 				frozen,
 				wake_error: None,
 				kept_shell: None,
+				kept_shell_started: None,
+				wake_on_show: false,
 				pending: PendingInput::default(),
 			},
 			job,
+			interactive,
 			shell_kept,
-			shell_returned: false,
+			shell_started,
+			prompts_before,
+			pushed_before,
+			was_at_prompt,
 			deadline: Instant::now() + GRACE,
 			cooperative,
 			manual,
@@ -1333,7 +1574,7 @@ impl Daemon {
 		let _ = p.term.exit_status();
 		let expired = Instant::now() >= h.deadline;
 		let group = foreground_group(&p.term);
-		if h.shell_kept
+		if h.interactive
 			&& group.is_some_and(|g| g > 1 && g != h.job.group && Some(g) != p.term.child_pid())
 		{
 			// `chat; editor` did not return to a prompt. Do not stop the
@@ -1342,15 +1583,30 @@ impl Daemon {
 			return;
 		}
 		if !h.job.alive() {
-			if h.shell_kept && !p.term.output_closed() {
-				if group.is_none() || group != p.term.child_pid() {
+			if h.shell_kept {
+				if p.term.output_closed() {
+					h.shell_kept = false;
+					self.finish_hibernate(pane);
+					return;
+				}
+				if !is_same_shell(p.term.child_pid(), h.shell_started, &p.program) {
+					if p
+						.term
+						.child_pid()
+						.is_some_and(|pid| process::same_alive(pid, h.shell_started))
+					{
+						// The shell `exec`'d another program. Leave it live.
+						self.cancel_sleep(pane);
+						return;
+					}
+					h.shell_kept = false;
+					self.finish_hibernate(pane);
+					return;
+				}
+				if group != p.term.child_pid() || !fresh_prompt(p.term.screen(), h) {
 					if expired {
 						self.cancel_sleep(pane);
 					}
-					return;
-				}
-				if !h.shell_returned && !expired {
-					h.shell_returned = true;
 					return;
 				}
 			}
@@ -1393,14 +1649,19 @@ impl Daemon {
 			},
 			_ => unreachable!("only a stopping job or a retained shell can cancel sleep"),
 		};
-		ColdSnapshot::remove(&cold.snapshot_path);
-		p.wrote_at = Instant::now();
+		let now = Instant::now();
+		p.wrote_at = now;
+		p.last_input_at = now;
+		p.instance += 1;
+		p.seq += 1;
+		p.sent.invalidate(p.seq);
 		p.last_cpu = None;
 		p.state_dirty = true;
+		self.retire_snapshot(cold.snapshot_path);
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
 		self.answered(pane);
-		self.announce(pane, None, |_| true);
+		self.publish_live(pane);
 		self.update_sleep_state(pane);
 		if was_asleep {
 			self.emit(&Event::PaneWoke { pane });
@@ -1409,19 +1670,46 @@ impl Daemon {
 		self.resolve_input(pane, cold.pending, (!original).then_some(JOB_CHANGED));
 	}
 
+	/// Publishes pane `pane`'s live terminal after waking or canceling sleep:
+	/// pulling windows receive a live checkpoint (`save_live`, metered through
+	/// [`Self::sync_pane`]), and legacy push windows receive [`Self::announce`].
+	fn publish_live(&mut self, pane: u64) {
+		let Some(window) = self.panes.get(&pane).map(|p| p.window.clone()) else {
+			return;
+		};
+		let pulling: Vec<u64> = self
+			.clients
+			.iter()
+			.filter(|(_, c)| {
+				c.conn.ready && c.conn.kind.is_window() && c.pulls() && c.key.sees(&window)
+			})
+			.map(|(&id, _)| id)
+			.collect();
+		let epoch = self.epoch;
+		for client_id in pulling {
+			self.sync_pane(client_id, pane, epoch, None, false);
+		}
+		self.announce(pane, None, |version| version < wire::PULL_LEVEL);
+	}
+
 	/// Delivers or rejects the whole batch before releasing any script
 	/// inspections. Rechecking each fence also covers input to other panes.
 	pub(super) fn resolve_input(&mut self, pane: u64, pending: PendingInput, error: Option<&str>) {
 		if let Some(error) = error {
 			let mut told = HashSet::new();
-			for (from, _) in pending.requests {
-				if told.insert(from) {
-					self.send(from, &Reply::SleepAnswer { pane, error: Some(error.into()) });
+			for entry in pending.requests {
+				if told.insert(entry.from) {
+					self.send(entry.from, &Reply::SleepAnswer {
+						id: 0,
+						pane,
+						error: Some(error.into()),
+						input: true,
+					});
 				}
 			}
 		} else {
-			for (from, request) in pending.requests {
-				self.deliver_input(from, request);
+			for entry in pending.requests {
+				self.deliver_input(entry.from, entry.request);
 			}
 		}
 		for (from, id) in pending.fences {
@@ -1430,25 +1718,29 @@ impl Daemon {
 	}
 
 	/// A script must receive a definitive failure, not leave a command
-	/// behind to run on a future retry. Windows retain their pending edits.
+	/// behind to run on a future retry (even after disconnecting). Windows
+	/// retain their pending edits.
 	fn wake_error(&mut self, pane: u64, error: String) {
 		let Some(h) = self.panes.get_mut(&pane).and_then(Pane::frozen_mut) else {
 			return;
 		};
 		let pending = &mut h.pending;
 		let mut told = HashSet::new();
-		pending.requests.retain(|(from, request)| {
-			let Some(client) = self
-				.clients
-				.get(from)
-				.filter(|c| c.conn.kind == ClientKind::Cli)
-			else {
+		pending.requests.retain(|entry| {
+			if !entry.is_cli {
 				return true;
-			};
-			if told.insert(*from) {
-				client.send(&Reply::SleepAnswer { pane, error: Some(error.clone()) });
 			}
-			pending.bytes -= PendingInput::cost(request);
+			if told.insert(entry.from)
+				&& let Some(client) = self.clients.get(&entry.from)
+			{
+				client.send(&Reply::SleepAnswer {
+					id: 0,
+					pane,
+					error: Some(error.clone()),
+					input: true,
+				});
+			}
+			pending.bytes -= PendingInput::cost(&entry.request);
 			false
 		});
 		let fences = std::mem::take(&mut pending.fences);
@@ -1460,7 +1752,8 @@ impl Daemon {
 	}
 
 	/// A fresh screen for pane `pane`'s kept shell, in place of the one its
-	/// program filled.
+	/// program filled, seeded at its OSC 133 prompt mark so wake can verify
+	/// the shell remained idle at its prompt.
 	fn kept_screen(&self, pane: u64) -> Option<Screen> {
 		let p = self.panes.get(&pane)?;
 		let screen = p.term.screen();
@@ -1474,6 +1767,7 @@ impl Daemon {
 			fresh.set_resume_token(token.clone());
 		}
 		self.dress(&mut fresh);
+		fresh.feed(b"\x1b]133;A\x07");
 		Some(fresh)
 	}
 
@@ -1491,7 +1785,7 @@ impl Daemon {
 		let Sleep::Hibernating(h) = std::mem::replace(&mut p.sleep, Sleep::Awake) else {
 			return;
 		};
-		let HibernatingPane { mut cold, wake, .. } = *h;
+		let HibernatingPane { mut cold, wake, shell_started, .. } = *h;
 		let term = std::mem::replace(&mut p.term, asleep_term());
 		let kept_shell = match fresh {
 			Some(fresh) if !term.output_closed() => {
@@ -1508,12 +1802,15 @@ impl Daemon {
 		let kept = kept_shell.is_some();
 		p.open = false;
 		p.exited = None;
-		p.sent = Replay::default();
+		p.instance += 1;
+		p.seq += 1;
+		p.sent.invalidate(p.seq);
 		p.typed = None;
 		p.password = None;
 		p.last_cpu = None;
 		p.state_dirty = true;
 		cold.kept_shell = kept_shell;
+		cold.kept_shell_started = kept.then_some(shell_started).flatten();
 		p.sleep = Sleep::Hibernated(Box::new(cold));
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
@@ -1555,14 +1852,19 @@ impl Daemon {
 			Sleep::Hibernated(h) => {
 				if let Some(shell) = &mut h.kept_shell {
 					shell.pump();
-					if shell_busy(shell) {
+					if kept_shell_replaced(shell, h.kept_shell_started, &h.meta.program) {
 						self.cancel_sleep(pane);
 						return;
 					}
 					drop(shell.events());
-					if shell.output_closed() {
+					if shell.output_closed()
+						|| !shell
+							.child_pid()
+							.is_some_and(|pid| process::same_alive(pid, h.kept_shell_started))
+					{
 						tracing::debug!(pane, "a sleeping pane's kept shell ended");
 						h.kept_shell = None;
+						h.kept_shell_started = None;
 					}
 				}
 			},
@@ -1577,6 +1879,10 @@ impl Daemon {
 	/// Accepts input exactly once, whether the program is stopping, asleep,
 	/// waking, or already running. Accepted input survives failed resumes.
 	pub(super) fn pane_input(&mut self, from: u64, pane: u64, request: Request) {
+		let is_cli = self
+			.clients
+			.get(&from)
+			.is_some_and(|c| c.conn.kind == ClientKind::Cli);
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
@@ -1593,12 +1899,17 @@ impl Daemon {
 		let charge = match target.pending.charge(&request) {
 			Ok(charge) => charge,
 			Err(error) => {
-				self.send(from, &Reply::SleepAnswer { pane, error: Some(error.into()) });
+				self.send(from, &Reply::SleepAnswer {
+					id: 0,
+					pane,
+					error: Some(error.into()),
+					input: true,
+				});
 				return;
 			},
 		};
 		if let Err(error) = self.wake(pane) {
-			self.send(from, &Reply::SleepAnswer { pane, error: Some(error) });
+			self.send(from, &Reply::SleepAnswer { id: 0, pane, error: Some(error), input: true });
 			return;
 		}
 		let target = self
@@ -1607,7 +1918,10 @@ impl Daemon {
 			.and_then(|p| p.sleep.input_target())
 			.expect("accepted wake still pending until the next poll");
 		target.pending.bytes += charge;
-		target.pending.requests.push((from, request));
+		target
+			.pending
+			.requests
+			.push(QueuedInput { from, is_cli, request });
 	}
 
 	/// Wakes a pane, or schedules the wake immediately after shutdown.
@@ -1615,7 +1929,11 @@ impl Daemon {
 		let p = self.panes.get_mut(&pane).ok_or("no such pane")?;
 		match &mut p.sleep {
 			Sleep::Hibernating(h) => h.wake = true,
-			Sleep::Hibernated(h) if h.kept_shell.as_ref().is_some_and(shell_busy) => {
+			Sleep::Hibernated(h)
+				if h.kept_shell.as_ref().is_some_and(|shell| {
+					kept_shell_replaced(shell, h.kept_shell_started, &h.meta.program)
+				}) =>
+			{
 				self.cancel_sleep(pane);
 				return Err(JOB_CHANGED.into());
 			},
@@ -1673,62 +1991,95 @@ impl Daemon {
 			.launch_of(&state)
 			.ok_or("Nothing resumes its program")?;
 		let seed = state::seed(&state, self.cold_config());
-		let adopt = archive.filter(|_| meta.has_surface && session_unchanged(meta));
-		let line = kept_line(&meta.program, &launch).and_then(|line| {
+		// Decode every chunk up front before touching the retained shell or
+		// spawning: if any chunk is undecodable, skip adoption so the program
+		// redraws cleanly rather than adopting a partial transcript.
+		let adopt_chunks: Option<(FrozenSurfaceHeader, Vec<DecodedChunk>)> = archive
+			.filter(|_| meta.has_surface && session_unchanged(meta))
+			.and_then(|archive| {
+				let mut chunks = Vec::with_capacity(archive.header.chunks.len());
+				for chunk in &archive.header.chunks {
+					let Some(decoded) = archive.decode_chunk(chunk.index) else {
+						tracing::warn!(
+							pane,
+							chunk = chunk.index,
+							"cannot decode cold chunk; skipping surface adoption"
+						);
+						return None;
+					};
+					chunks.push(decoded);
+				}
+				Some((archive.header, chunks))
+			});
+		let program = meta.program.clone();
+		let line = kept_line(&program, &launch).and_then(|line| {
 			let shell = h.kept_shell.as_ref()?;
 			let cwd = shell.child_pid().and_then(process::cwd);
 			if cwd.as_deref() == Some(&launch.cwd) {
 				Some(line)
 			} else {
-				state::Flavor::of(&meta.program)?.in_dir(&launch.cwd, &line)
+				state::Flavor::of(&program)?.in_dir(&launch.cwd, &line)
 			}
 		});
 		let (cols, rows, pixels, keep_open) = (meta.cols, meta.rows, meta.pixels, meta.keep_open);
 		let (identity, window, prompt, limits) =
 			(p.identity.clone(), p.window.clone(), p.prompt, p.limits);
+		let kept_shell_started = h.kept_shell_started;
+		if let Some(shell) = h.kept_shell.as_ref()
+			&& kept_shell_replaced(shell, kept_shell_started, &program)
+		{
+			self.cancel_sleep(pane);
+			return Err(JOB_CHANGED.into());
+		}
 		let kept = self
 			.panes
 			.get_mut(&pane)
 			.and_then(Pane::frozen_mut)
-			.and_then(|h| h.kept_shell.take())
-			.filter(|shell| line.is_some() && !shell.output_closed());
+			.and_then(|h| {
+				let shell = h.kept_shell.take()?;
+				let started = h.kept_shell_started.take();
+				(line.is_some() && kept_shell_ready(&shell, started, &program))
+					.then_some((shell, started))
+			});
 		let interactive = kept.is_some() || launch.resume_argv.is_some() || launch.typed.is_some();
-		let (mut staging, typed_now, typed, resume_file) = if let Some(shell) = kept {
-			(shell, line, None, None)
-		} else {
-			let resume_file = launch
-				.resume_argv
-				.as_ref()
-				.map(|argv| {
-					self
-						.resume_file_for(pane, argv)
-						.ok_or("Cannot prepare the program's resume file")
-				})
-				.transpose()?;
-			let spawn = Spawn {
-				pane,
-				cwd: launch.cwd.clone(),
-				program: launch.program.clone(),
-				args: launch.args.clone(),
-				cols,
-				rows,
-				theme: None,
-				keep_open,
-				prompt,
-				plugin: None,
-				limits,
+		let (mut staging, typed_now, kept_started, mut typed, resume_file) =
+			if let Some((shell, started)) = kept {
+				(shell, line, started, None, None)
+			} else {
+				let resume_file = launch
+					.resume_argv
+					.as_ref()
+					.map(|argv| {
+						self
+							.resume_file_for(pane, argv)
+							.ok_or("Cannot prepare the program's resume file")
+					})
+					.transpose()?;
+				let spawn = Spawn {
+					pane,
+					cwd: launch.cwd.clone(),
+					program: launch.program.clone(),
+					args: launch.args.clone(),
+					cols,
+					rows,
+					theme: None,
+					keep_open,
+					prompt,
+					plugin: None,
+					limits,
+					reopens: None,
+				};
+				let env = [(String::from(RESUME_ENV), String::from("1"))];
+				match self.spawn_term(&spawn, &identity, &window, resume_file.as_deref(), &env) {
+					Ok(spawned) => (spawned.term, None, None, launch.typed, resume_file),
+					Err(error) => {
+						if let Some(path) = resume_file {
+							let _ = std::fs::remove_file(path);
+						}
+						return Err(format!("Cannot start its program: {error}"));
+					},
+				}
 			};
-			let env = [(String::from(RESUME_ENV), String::from("1"))];
-			match self.spawn_term(&spawn, &identity, &window, resume_file.as_deref(), &env) {
-				Ok(spawned) => (spawned.term, None, launch.typed, resume_file),
-				Err(error) => {
-					if let Some(path) = resume_file {
-						let _ = std::fs::remove_file(path);
-					}
-					return Err(format!("Cannot start its program: {error}"));
-				},
-			}
-		};
 		resize_term(&mut staging, cols, rows, pixels.0, pixels.1);
 		if let Some(seed) = seed {
 			let screen = staging.screen_mut();
@@ -1743,30 +2094,34 @@ impl Daemon {
 		}
 		// An omp whose session is as it left it takes its frozen surface
 		// back (`o` `adopt:true`) instead of drawing its transcript again.
-		if let Some(archive) = adopt {
-			let chunks: Vec<DecodedChunk> = archive
-				.header
-				.chunks
-				.iter()
-				.filter_map(|chunk| archive.decode_chunk(chunk.index))
-				.collect();
+		if let Some((header, chunks)) = adopt_chunks {
 			staging
 				.screen_mut()
-				.load_hibernated_surface(&archive.header, &chunks);
+				.load_hibernated_surface(&header, &chunks);
 		}
 		if let Some(line) = typed_now {
-			// The shell may have started its next job while the archive was
-			// being decoded. Never type the resume command into that job.
-			if shell_busy(&staging) {
+			// Re-verify the retained shell's identity and prompt state right
+			// before typing into it. Never type into a replacement job.
+			if kept_shell_replaced(&staging, kept_started, &program) {
 				let h = self
 					.panes
 					.get_mut(&pane)
 					.and_then(Pane::frozen_mut)
 					.expect("retained shell still belongs to the sleeping pane");
 				h.kept_shell = Some(staging);
+				h.kept_shell_started = kept_started;
 				self.cancel_sleep(pane);
 				return Err(JOB_CHANGED.into());
 			}
+			if !kept_shell_ready(&staging, kept_started, &program) {
+				return Err("Retained shell is no longer at its prompt".into());
+			}
+			staging.write(format!("{line}\r").as_bytes());
+		} else if !staging.integrated()
+			&& let Some(line) = typed.take()
+		{
+			// Shells without OSC 133 integration never mark a prompt; match
+			// `Pane::type_line` and write immediately on spawn.
 			staging.write(format!("{line}\r").as_bytes());
 		}
 		let p = self.panes.get_mut(&pane).expect("waking pane");
@@ -1775,6 +2130,8 @@ impl Daemon {
 		};
 		let mut hibernated = *h;
 		hibernated.wake_error = None;
+		hibernated.wake_on_show = false;
+		let instance = p.instance;
 		p.sleep = Sleep::Waking(Box::new(WakingPane {
 			hibernated,
 			staging,
@@ -1785,7 +2142,9 @@ impl Daemon {
 			resume_file,
 		}));
 		tracing::info!(pane, "pane waking");
-		self.tell_pane_at(pane, &Reply::Waking { pane }, |level| level >= wire::HIBERNATE_LEVEL);
+		self.tell_pane_at(pane, &Reply::Waking { pane, instance }, |level| {
+			level >= wire::HIBERNATE_LEVEL
+		});
 		Ok(())
 	}
 
@@ -1807,34 +2166,49 @@ impl Daemon {
 			return;
 		}
 		if w.typed.is_some() {
-			if state::at_prompt(w.staging.screen())
+			if (!w.staging.integrated() || state::at_prompt(w.staging.screen()))
 				&& let Some(line) = w.typed.take()
 			{
 				w.staging.write(format!("{line}\r").as_bytes());
 			}
 			return;
 		}
+		let Some(job) = foreground(&w.staging, w.interactive) else {
+			return;
+		};
+		let Some(argv) = process::argv(job.pid) else {
+			return;
+		};
 		let meta = &w.hibernated.meta;
+		let resumed = match &meta.resume_recipe {
+			ResumeRecipe::Osc7577(record, _) => matches_osc7577_program(&record.argv, &argv),
+			ResumeRecipe::OmpSession(expected) => {
+				state::runs_omp(&argv) && screen_has_omp_session(w.staging.screen(), expected)
+			},
+			ResumeRecipe::AcpSession(expected) => {
+				state::runs_acp(&argv) && screen_has_acp_session(w.staging.screen(), expected)
+			},
+		};
+		if !resumed {
+			return;
+		}
 		if meta.has_surface {
 			let Some(surface) = w
 				.staging
 				.screen()
 				.surfaces()
 				.live()
-				.filter(|s| s.seq() >= 1 && s.doc().get("dock").is_some())
+				.filter(|s| s.seq() >= 1 && (!meta.has_dock || s.doc().get("dock").is_some()))
 			else {
 				return;
 			};
-			if foreground(&w.staging, w.interactive).is_none() {
-				return;
-			}
-			// Restore an unsaved draft before publishing the live checkpoint.
-			// A client may immediately replace it against this exact revision.
-			if let Some(text) = &meta.draft {
-				let Some(draft) = surface.composer_draft() else {
-					return;
-				};
-				if draft.text.is_empty() && !w.redrafting {
+			// Restore an unsaved draft only when a writable prompt composer is
+			// focused and empty — never paste into unfocused fields or open
+			// login/ask dialogs.
+			if let Some(text) = &meta.draft
+				&& let Some(draft) = surface.composer_draft()
+			{
+				if draft.focused && draft.text.is_empty() && !w.redrafting {
 					w.redrafting = true;
 					w.staging.paste(text, Vec::new());
 					return;
@@ -1842,26 +2216,6 @@ impl Daemon {
 				if w.redrafting && draft.text != *text {
 					return;
 				}
-			}
-		} else {
-			let Some(job) = foreground(&w.staging, w.interactive) else {
-				return;
-			};
-			let Some(argv) = process::argv(job.pid) else {
-				return;
-			};
-			let resumed = match &meta.resume_recipe {
-				ResumeRecipe::Osc7577(record, _) => record.argv.first().is_some_and(|program| {
-					argv
-						.iter()
-						.take(2)
-						.any(|arg| Path::new(arg).file_name() == Path::new(program).file_name())
-				}),
-				ResumeRecipe::OmpSession(_) => state::runs_omp(&argv),
-				ResumeRecipe::AcpSession(_) => state::runs_acp(&argv),
-			};
-			if !resumed {
-				return;
 			}
 		}
 		self.finish_wake(pane);
@@ -1897,24 +2251,28 @@ impl Daemon {
 		};
 		let WakingPane { hibernated, staging, resume_file, .. } = *w;
 		drop(std::mem::replace(&mut p.term, staging));
+		let now = Instant::now();
 		p.open = true;
 		p.exited = None;
-		p.wrote_at = Instant::now();
-		p.sent = Replay::default();
+		p.wrote_at = now;
+		p.last_input_at = now;
+		p.instance += 1;
+		p.seq += 1;
+		p.sent.invalidate(p.seq);
 		p.typed = None;
 		p.resume.clear();
 		p.resume_file = resume_file;
 		p.last_cpu = None;
 		p.password = None;
 		p.state_dirty = true;
-		ColdSnapshot::remove(&hibernated.snapshot_path);
 		let held = hibernated.pending;
+		self.retire_snapshot(hibernated.snapshot_path);
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
 		tracing::info!(pane, "pane awake");
 		self.prompt_open(pane);
 		self.answered(pane);
-		self.announce(pane, None, |_| true);
+		self.publish_live(pane);
 		self.emit(&Event::PaneWoke { pane });
 		self.sync_panes();
 		self.update_sleep_state(pane);
@@ -1927,7 +2285,7 @@ impl Daemon {
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
-		let (events, hooks, observed, resume_changed) = answer(pane, p);
+		let (events, hooks, observed, resume_changed, _) = answer(pane, p);
 		self.saves.resume_dirty |= resume_changed;
 		if let Some((state, new_prompt)) = observed {
 			self.prompt_observe(pane, state, new_prompt);
@@ -1947,6 +2305,9 @@ impl Daemon {
 		let (Some(client), Some(p)) = (self.clients.get(&from), self.panes.get(&pane)) else {
 			return;
 		};
+		let Some(h) = p.frozen() else {
+			return;
+		};
 		let limit = wire::MAX_FRAME + size_of::<u32>();
 		let modern = client.conn.version >= wire::HIBERNATE_LEVEL;
 		let reply = if modern {
@@ -1964,11 +2325,17 @@ impl Daemon {
 			let state = Reply::SleepState { pane, can_sleep: false, keep_awake: p.keep_awake };
 			frames.extend(shared_frame(&state, limit));
 			if matches!(p.sleep, Sleep::Waking(_)) {
-				frames.extend(shared_frame(&Reply::Waking { pane }, limit));
+				frames.extend(shared_frame(&Reply::Waking { pane, instance: p.instance }, limit));
 			}
 		}
-		let synced =
-			Reply::Synced { pane, seq: p.seq, lines: 0, replayed: false, gone: false, generation: 0 };
+		let synced = Reply::Synced {
+			pane,
+			seq: p.seq,
+			lines: h.meta.history_lines,
+			replayed: false,
+			gone: false,
+			generation: h.meta.snapshot,
+		};
 		frames.extend(shared_frame(&synced, limit));
 		let client = self.clients.get_mut(&from).expect("syncing viewer");
 		Self::send_sync(client, pane, frames, resuming, None);
@@ -2072,16 +2439,39 @@ impl Daemon {
 		});
 	}
 
-	/// Removes the cold snapshots no pane holds.
+	/// Schedules cold snapshot `path` for unlinking after the next persisted
+	/// manifest commits; removes it immediately when no state is persisted.
+	pub(super) fn retire_snapshot(&mut self, path: PathBuf) {
+		if self.saves.stored || !self.windows.layouts.is_empty() {
+			self.saves.retire_snapshots.push(path);
+			self.saves.resume_dirty = true;
+		} else {
+			ColdSnapshot::remove(&path);
+		}
+	}
+
+	/// Keeps `snapshot`'s filename from being removed by [`Self::gc_snapshots`].
+	pub(super) fn retain_snapshot_name(&mut self, snapshot: Option<&str>) {
+		if let Some(name) = snapshot
+			.and_then(|p| Path::new(p).file_name())
+			.and_then(|n| n.to_str())
+		{
+			self.saves.retained_snapshots.insert(name.to_owned());
+		}
+	}
+
+	/// Removes the cold snapshots no pane holds (preserving any retained from
+	/// failed restores).
 	pub(super) fn gc_snapshots(&self) {
 		let Some(dir) = self.hibernate_dir() else {
 			return;
 		};
-		let keep: HashSet<String> = self
+		let mut keep: HashSet<String> = self
 			.panes
 			.values()
 			.filter_map(|p| p.sleep.snapshot_name().map(str::to_owned))
 			.collect();
+		keep.extend(self.saves.retained_snapshots.iter().cloned());
 		ColdSnapshot::gc_orphans(&dir, &keep);
 	}
 
@@ -2096,7 +2486,13 @@ impl Daemon {
 			.hibernate_snapshot
 			.as_deref()
 			.map(PathBuf::from)
-			.or_else(|| Some(self.hibernate_dir()?.join(snapshot_name(saved.pane))))
+			.or_else(|| {
+				Some(
+					self
+						.hibernate_dir()?
+						.join(format!("pane-{}.snap", saved.pane)),
+				)
+			})
 		else {
 			return false;
 		};
@@ -2107,22 +2503,27 @@ impl Daemon {
 				return false;
 			},
 		};
+		meta.keep_open = saved.keep_open;
 		meta.keep_awake = saved.keep_awake;
 		meta.draft = saved.hibernate_draft.clone().or(meta.draft);
 		meta.cols = saved.cols;
 		meta.rows = saved.rows;
 		meta.pixels = (saved.width, saved.height);
-		let frozen = tail(screen, archive.as_ref(), self.cold_config());
-		let snapshot_name = path
-			.file_name()
-			.map_or_else(|| snapshot_name(saved.pane), |name| name.to_string_lossy().into_owned());
+		let frozen = tail(&screen, archive.as_ref(), self.cold_config());
+		let name = path.file_name().map_or_else(
+			|| snapshot_name(saved.pane, meta.snapshot),
+			|name| name.to_string_lossy().into_owned(),
+		);
+		let wake_on_show = meta.wake_on_show;
 		self.insert_asleep(saved, window, HibernatedPane {
 			snapshot_path: path,
-			snapshot_name,
+			snapshot_name: name,
 			meta,
 			frozen,
 			wake_error: None,
 			kept_shell: None,
+			kept_shell_started: None,
+			wake_on_show,
 			pending: PendingInput::default(),
 		});
 		true
@@ -2156,7 +2557,9 @@ impl Daemon {
 		{
 			tracing::warn!(id = saved.pane, %error, "cannot restore pane history");
 		}
-		let freezing = freeze(&screen);
+		let Some(freezing) = freeze(&screen) else {
+			return false;
+		};
 		let meta = ColdMeta {
 			snapshot:         epoch(),
 			resume_recipe:    recipe,
@@ -2180,11 +2583,23 @@ impl Daemon {
 				.map(|d| d.text)
 				.filter(|text| !text.is_empty()),
 			has_surface:      freezing.archive.is_some(),
+			has_dock:         freezing.archive.is_some()
+				&& screen
+					.surfaces()
+					.active_inline()
+					.is_some_and(|s| s.doc().get("dock").is_some()),
 			alt_screen:       screen.alt_screen(),
+			history_lines:    scrollback_end(&screen),
+			wake_on_show:     true,
 			hibernated_at_ms: state::unix_now_ms(),
 		};
 		drop(screen);
-		let name = snapshot_name(saved.pane);
+		let frozen = tail(&freezing.screen, freezing.archive.as_ref(), self.cold_config());
+		let preview = build_hibernated_reply(saved.pane, &meta, &frozen, false, None, 1);
+		if shared_frame(&preview, wire::MAX_FRAME + size_of::<u32>()).is_none() {
+			return false;
+		}
+		let name = snapshot_name(saved.pane, meta.snapshot);
 		let path = dir.join(&name);
 		let archive = freezing
 			.archive
@@ -2197,8 +2612,7 @@ impl Daemon {
 			return false;
 		}
 		drop(archive);
-		let Freezing { screen, archive, .. } = freezing;
-		let frozen = tail(screen, archive.as_ref(), self.cold_config());
+		drop(freezing);
 		tracing::info!(id = saved.pane, "pane of a hidden tab restored asleep");
 		self.insert_asleep(saved, window, HibernatedPane {
 			snapshot_path: path,
@@ -2207,6 +2621,8 @@ impl Daemon {
 			frozen,
 			wake_error: None,
 			kept_shell: None,
+			kept_shell_started: None,
+			wake_on_show: true,
 			pending: PendingInput::default(),
 		});
 		true
@@ -2214,41 +2630,44 @@ impl Daemon {
 
 	/// Adds saved pane `saved` of window key `window`, asleep as `h`.
 	fn insert_asleep(&mut self, saved: &PaneState, window: &str, h: HibernatedPane) {
+		let now = Instant::now();
 		self.panes.insert(saved.pane, Pane {
-			term:        asleep_term(),
-			open:        false,
-			exited:      None,
-			identity:    saved.identity.clone(),
-			cwd:         PathBuf::from(&saved.cwd),
-			program:     saved.program.clone(),
-			pixels:      (saved.width, saved.height),
-			args:        saved.args.clone(),
-			keep_open:   saved.keep_open,
-			prompt:      saved.prompt,
-			wrote_at:    Instant::now(),
-			window:      window.to_owned(),
-			handles:     HandleTracker::new(),
-			resume:      Vec::new(),
-			resume_file: None,
-			typed:       None,
-			plugin:      None,
-			inbox:       None,
-			running:     None,
-			cut_off:     None,
-			moved_to:    None,
-			tmux:        FollowedTmux::default(),
-			password:    None,
-			shadow:      None,
-			cc:          None,
-			limits:      saved.limits,
-			seq:         0,
-			sent:        Replay::default(),
-			attention:   Attention::new(),
-			state_dirty: true,
-			persisted:   false,
-			sleep:       Sleep::Hibernated(Box::new(h)),
-			keep_awake:  saved.keep_awake,
-			last_cpu:    None,
+			term:          asleep_term(),
+			open:          false,
+			exited:        None,
+			identity:      saved.identity.clone(),
+			cwd:           PathBuf::from(&saved.cwd),
+			program:       saved.program.clone(),
+			pixels:        (saved.width, saved.height),
+			args:          saved.args.clone(),
+			keep_open:     saved.keep_open,
+			prompt:        saved.prompt,
+			wrote_at:      now,
+			last_input_at: now,
+			window:        window.to_owned(),
+			handles:       HandleTracker::new(),
+			resume:        Vec::new(),
+			resume_file:   None,
+			typed:         None,
+			plugin:        None,
+			inbox:         None,
+			running:       None,
+			cut_off:       None,
+			moved_to:      None,
+			tmux:          FollowedTmux::default(),
+			password:      None,
+			shadow:        None,
+			cc:            None,
+			limits:        saved.limits,
+			seq:           0,
+			sent:          Replay::default(),
+			attention:     Attention::new(),
+			state_dirty:   true,
+			persisted:     false,
+			sleep:         Sleep::Hibernated(Box::new(h)),
+			keep_awake:    saved.keep_awake,
+			instance:      1,
+			last_cpu:      None,
 		});
 		self.sync_panes();
 	}

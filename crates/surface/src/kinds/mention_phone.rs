@@ -334,6 +334,10 @@ fn file_rows(doc: &Document, node: &Node, dir: &str, out: &mut Vec<(String, Stri
 /// Replaces the `@` path `back` names with its parent folder in the
 /// composer, natively, sending omp the `edit`s.
 fn go_up(st: &mut State, ui: &mut UiDoc, back: &Back) {
+	if st.host.hibernated && !crate::view::replayable_field(ui, st, &back.editor) {
+		st.event(serde_json::json!({ "ev": "action", "id": back.editor }));
+		return;
+	}
 	let Some(m) = st.nodes.get_mut(&back.editor) else {
 		return;
 	};
@@ -344,7 +348,11 @@ fn go_up(st: &mut State, ui: &mut UiDoc, back: &Back) {
 	} else {
 		Op::Insert(&back.parent)
 	};
-	events.extend(editor::edit(ui, m, &back.editor, op, st.host.hibernated).and_then(|e| e.event));
+	let edited = editor::edit(ui, m, &back.editor, op, st.host.hibernated);
+	if st.host.hibernated && edited.is_some() {
+		st.editing.local_draft_dirty = true;
+	}
+	events.extend(edited.and_then(|e| e.event));
 	for ev in events {
 		st.event(ev);
 	}

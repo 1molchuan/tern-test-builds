@@ -195,7 +195,7 @@ impl Daemon {
 		{
 			p.type_line(line);
 		}
-		self.started(pane, from, None);
+		self.started(pane, from, None, 0);
 		self.relay_layout(from, window, json);
 		Ok(Forked { block: pane, tab })
 	}

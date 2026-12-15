@@ -1478,7 +1478,9 @@ impl Script {
 	/// # Errors
 	/// When the daemon predates hibernation, refuses or does not answer.
 	pub fn hibernate(&self, pane: u64) -> io::Result<()> {
-		self.client.sleep_command(pane, Client::hibernate)
+		self
+			.client
+			.sleep_command(|id| wire::Request::Hibernate { id, pane })
 	}
 
 	/// Wakes sleeping block `pane`: the daemon runs its program again.
@@ -1486,7 +1488,9 @@ impl Script {
 	/// # Errors
 	/// When the daemon predates hibernation, refuses or does not answer.
 	pub fn wake(&self, pane: u64) -> io::Result<()> {
-		self.client.sleep_command(pane, Client::wake)
+		self
+			.client
+			.sleep_command(|id| wire::Request::Wake { id, pane })
 	}
 
 	/// Pins block `pane` awake (`on`), or lets hibernation take it again.
@@ -1496,7 +1500,7 @@ impl Script {
 	pub fn keep_awake(&self, pane: u64, on: bool) -> io::Result<()> {
 		self
 			.client
-			.sleep_command(pane, |client, pane| client.set_keep_awake(pane, on))
+			.sleep_command(|id| wire::Request::SetKeepAwake { id, pane, on })
 	}
 
 	/// Waits until block `pane` meets `until`, at most `timeout`; its

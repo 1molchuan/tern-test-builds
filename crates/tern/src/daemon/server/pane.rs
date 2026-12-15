@@ -28,101 +28,107 @@ impl Typed {
 /// One pane's program.
 pub(super) struct Pane {
 	/// The program and its authoritative screen.
-	pub(super) term:        Terminal,
+	pub(super) term:          Terminal,
 	/// Its pseudoterminal is still open: its program runs, or its output
 	/// has not ended yet ([`Terminal::output_closed`]).
-	pub(super) open:        bool,
+	pub(super) open:          bool,
 	/// Its exit status once it ended.
-	pub(super) exited:      Option<i32>,
+	pub(super) exited:        Option<i32>,
 	/// Who started it (`tern whoami`).
-	pub(super) identity:    Identity,
+	pub(super) identity:      Identity,
 	/// Where it started.
-	pub(super) cwd:         PathBuf,
+	pub(super) cwd:           PathBuf,
 	/// The program started (a login shell resolved to its path).
-	pub(super) program:     String,
+	pub(super) program:       String,
 	/// The pixel size of its grid, as the window last said (0: unknown).
-	pub(super) pixels:      (u16, u16),
+	pub(super) pixels:        (u16, u16),
 	/// The program's arguments.
-	pub(super) args:        Vec<String>,
+	pub(super) args:          Vec<String>,
 	/// It stays after its program exits, until killed.
-	pub(super) keep_open:   bool,
+	pub(super) keep_open:     bool,
 	/// The native prompt style its shell started with.
-	pub(super) prompt:      Option<PromptStyle>,
+	pub(super) prompt:        Option<PromptStyle>,
 	/// When its program last wrote (or started).
-	pub(super) wrote_at:    Instant,
+	pub(super) wrote_at:      Instant,
+	/// When the pane last accepted user, script, or plugin input (separate from
+	/// [`Self::wrote_at`] so script idle waits are unaffected).
+	pub(super) last_input_at: Instant,
 	/// The window key whose windows show it.
-	pub(super) window:      String,
+	pub(super) window:        String,
 	/// Chat session handle tracked from OSC 1337 user variables across OSC 133
 	/// command boundaries (`shell_events`).
-	pub(super) handles:     HandleTracker,
+	pub(super) handles:       HandleTracker,
 	/// Accepted OSC 7577 program resume records for this pane, newest last.
-	pub(super) resume:      Vec<ResumeRecord>,
+	pub(super) resume:        Vec<ResumeRecord>,
 	/// One-time `TERN_RESUME_FILE` created for this restored pane, removed on
 	/// pane drop if the shell did not consume it.
-	pub(super) resume_file: Option<PathBuf>,
+	pub(super) resume_file:   Option<PathBuf>,
 	/// What its shell is typed at its first prompt to open a chat session
 	/// ([`state::typed_reopen`]) or run a program again
 	/// ([`state::typed_rerun`]): a restored shell's, the chat or program it
 	/// ran, or a fork's, the chat it forks; `None` once the command it
 	/// typed (or one the shell ran first) starts. Keys typed into the pane
 	/// meanwhile wait for that command ([`Pane::input`]).
-	pub(super) typed:       Option<Typed>,
+	pub(super) typed:         Option<Typed>,
 	/// The plugin block it runs in place of a program, with the state the
 	/// block saved last.
-	pub(super) plugin:      Option<PluginLaunch>,
+	pub(super) plugin:        Option<PluginLaunch>,
 	/// Where a plugin block's output goes (its terminal reads it).
-	pub(super) inbox:       Option<Inbox>,
+	pub(super) inbox:         Option<Inbox>,
 	/// The shell command it runs and when that began (hooks hear how long
 	/// it took).
-	pub(super) running:     Option<(String, Instant)>,
+	pub(super) running:       Option<(String, Instant)>,
 	/// The shell command that ended without its user quitting it
 	/// ([`state::quit`]: a shutdown's SIGTERM, a crash), with the chat it
 	/// reported; `None` once another starts. Saves keep both as though it
 	/// still ran, so a restore brings it back.
-	pub(super) cut_off:     Option<(String, Option<Handle>)>,
+	pub(super) cut_off:       Option<(String, Option<Handle>)>,
 	/// Where its program works, as the system last said
 	/// ([`Daemon::follow_dir`]; `None` until read): a pane running a
 	/// command, whose shell reports no directory, follows its program
 	/// (an agent resuming a session elsewhere moves there).
-	pub(super) moved_to:    Option<PathBuf>,
+	pub(super) moved_to:      Option<PathBuf>,
 	/// The tmux client in front of its shell ([`Daemon::follow_tmux`]).
-	pub(super) tmux:        FollowedTmux,
+	pub(super) tmux:          FollowedTmux,
 	/// Whether its windows were last told its program waits for a password
 	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
-	pub(super) password:    Option<bool>,
+	pub(super) password:      Option<bool>,
 	/// The tmux pane it mirrors ([`watch`]): no user's pane, so no
 	/// structure, state file, plugin or event names it, and only windows
 	/// at [`wire::TMUX_LEVEL`] get it.
-	pub(super) shadow:      Option<watch::Shadow>,
+	pub(super) shadow:        Option<watch::Shadow>,
 	/// The tmux pane of a `tmux -CC` client's session it shows ([`cc`]):
 	/// a user's pane like any other, but for the state file, which leaves
 	/// it out (tmux keeps the pane).
-	pub(super) cc:          Option<cc::CcPane>,
+	pub(super) cc:            Option<cc::CcPane>,
 	/// Its tab's resource ceilings, whose sandbox its program runs in
 	/// ([`Spawn::limits`]).
-	pub(super) limits:      Option<TabLimits>,
+	pub(super) limits:        Option<TabLimits>,
 	/// Its outputs teed so far ([`Reply::Output`]'s `seq`).
-	pub(super) seq:         u64,
+	pub(super) seq:           u64,
 	/// What windows that pull their screens got of it, for one resuming
 	/// ([`Daemon::sync`]).
-	pub(super) sent:        Replay,
+	pub(super) sent:          Replay,
 	/// What its program asks of its user, for the clients following it
 	/// ([`Request::Attention`]).
-	pub(super) attention:   Attention,
+	pub(super) attention:     Attention,
 	/// Whether any field serialized into [`PaneState`] changed since this pane
 	/// was last snapshotted for incremental autosave.
-	pub(super) state_dirty: bool,
+	pub(super) state_dirty:   bool,
 	/// Whether this pane has been sent to [`Store`] at least once.
-	pub(super) persisted:   bool,
+	pub(super) persisted:     bool,
 	/// Whether it sleeps ([`hibernate`](super::hibernate)): asleep, its
 	/// terminal is a one-cell stand-in and its output reaches nobody.
-	pub(super) sleep:       Sleep,
+	pub(super) sleep:         Sleep,
 	/// It is pinned awake: idling never puts it to sleep
 	/// ([`Request::SetKeepAwake`]).
-	pub(super) keep_awake:  bool,
-	/// Its processes' CPU time (ns) at the last idle scan and when it was
-	/// read, to tell a quiet program from a busy one.
-	pub(super) last_cpu:    Option<(u64, Instant)>,
+	pub(super) keep_awake:    bool,
+	/// Monotonic per-pane lifecycle instance (starts at 1; incremented on
+	/// restarts, hibernation completion, wake completion, and sleep cancel).
+	pub(super) instance:      u64,
+	/// Per-process `(pid, started, cpu_ns)` samples at the last idle scan and
+	/// when they were read, to tell a quiet program from a busy one.
+	pub(super) last_cpu:      Option<(Vec<(u32, u64, u64)>, Instant)>,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -154,6 +160,7 @@ impl Pane {
 	/// [`HOLD_TYPING`]: past that the line is given up and the keys held
 	/// go first.
 	pub(super) fn input(&mut self, bytes: &[u8]) {
+		self.last_input_at = Instant::now();
 		if let Some(typed) = &mut self.typed {
 			if typed.since.elapsed() < HOLD_TYPING {
 				typed.held.extend_from_slice(bytes);
@@ -338,7 +345,7 @@ impl Daemon {
 			let _ = std::fs::remove_file(path);
 		}
 		if let Some(path) = dropped.as_ref().and_then(|p| p.sleep.snapshot_path()) {
-			ColdSnapshot::remove(path);
+			self.retire_snapshot(path.to_path_buf());
 		}
 		if let Some(Sleep::Waking(w)) = dropped.as_ref().map(|p| &p.sleep)
 			&& let Some(path) = w.resume_file.as_deref()

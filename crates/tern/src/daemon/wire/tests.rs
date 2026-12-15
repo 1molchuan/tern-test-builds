@@ -452,20 +452,24 @@ fn every_message_round_trips_through_a_frame() {
 			room:     None,
 		},
 		Reply::Snapshot {
-			pane:      2,
-			cols:      80,
-			rows:      24,
-			exited:    Some(-1),
-			keep_open: true,
-			screen:    Bytes::from_static(b"\x1b[1;1Hx"),
+			pane:       2,
+			cols:       80,
+			rows:       24,
+			exited:     Some(-1),
+			keep_open:  true,
+			screen:     Bytes::from_static(b"\x1b[1;1Hx"),
+			instance:   5,
+			restart_id: 9,
 		},
 		Reply::Snapshot {
-			pane:      2,
-			cols:      80,
-			rows:      24,
-			exited:    None,
-			keep_open: false,
-			screen:    Bytes::new(),
+			pane:       2,
+			cols:       80,
+			rows:       24,
+			exited:     None,
+			keep_open:  false,
+			screen:     Bytes::new(),
+			instance:   0,
+			restart_id: 0,
 		},
 		Reply::History {
 			pane:       2,
@@ -673,8 +677,18 @@ fn every_message_round_trips_through_a_frame() {
 		Reply::Exited { pane: 2, status: 130 },
 		Reply::Layout { json: String::from("{}"), revision: 0 },
 		Reply::Layout { json: String::from("{\"spaces\":[]}"), revision: 7 },
-		Reply::Failed { pane: 2, error: String::from("no such file"), terminal: false },
-		Reply::Failed { pane: 2, error: String::from("block removed"), terminal: true },
+		Reply::Failed {
+			pane:       2,
+			error:      String::from("no such file"),
+			terminal:   false,
+			restart_id: 0,
+		},
+		Reply::Failed {
+			pane:       2,
+			error:      String::from("block removed"),
+			terminal:   true,
+			restart_id: 11,
+		},
 		Reply::Dir {
 			id:      3,
 			root:    String::from("/home/me/src"),
@@ -1532,10 +1546,10 @@ fn tds8(state: &State) -> Vec<u8> {
 #[test]
 fn hibernation_messages_round_trip_and_ride_their_streams() {
 	for request in [
-		Request::Hibernate { pane: 3 },
-		Request::Wake { pane: 3 },
-		Request::SetKeepAwake { pane: 3, on: true },
-		Request::SetKeepAwake { pane: 3, on: false },
+		Request::Hibernate { id: 1, pane: 3 },
+		Request::Wake { id: 2, pane: 3 },
+		Request::SetKeepAwake { id: 3, pane: 3, on: true },
+		Request::SetKeepAwake { id: 4, pane: 3, on: false },
 		Request::SurfaceChunk { pane: 3, snapshot: 42, chunk: 7 },
 		Request::SurfaceSearch {
 			id:             9,
@@ -1560,20 +1574,30 @@ fn hibernation_messages_round_trip_and_ride_their_streams() {
 		header:           Bytes::from_static(b"head"),
 		tail_screen:      Bytes::from_static(b"screen"),
 		tail_chunks:      12,
-		initial_chunks:   vec![
-			SurfaceChunkData { chunk: 10, bytes: Bytes::from_static(b"ten") },
-			SurfaceChunkData { chunk: 11, bytes: Bytes::from_static(b"eleven") },
-		],
+		loaded_chunks:    vec![10, 11],
 		wake_error:       Some(String::from("spawn failed")),
+		instance:         7,
+		history_lines:    120,
 	};
 	assert_eq!(hibernated.route(), Some(Route::Pane(3)));
 	assert_eq!(Reply::decode(Bytes::from(hibernated.encode())), Ok(hibernated));
-	let waking = Reply::Waking { pane: 3 };
+	let waking = Reply::Waking { pane: 3, instance: 8 };
 	assert_eq!(waking.route(), Some(Route::Pane(3)));
 	assert_eq!(Reply::decode(Bytes::from(waking.encode())), Ok(waking));
 	for answer in [
-		Reply::SleepAnswer { pane: 3, error: None },
-		Reply::SleepAnswer { pane: 3, error: Some(String::from("no resume recipe")) },
+		Reply::SleepAnswer { id: 1, pane: 3, error: None, input: false },
+		Reply::SleepAnswer {
+			id:    2,
+			pane:  3,
+			error: Some(String::from("no resume recipe")),
+			input: false,
+		},
+		Reply::SleepAnswer {
+			id:    0,
+			pane:  3,
+			error: Some(String::from("input queue full")),
+			input: true,
+		},
 		Reply::SleepState { pane: 3, can_sleep: true, keep_awake: false },
 		Reply::SleepState { pane: 3, can_sleep: false, keep_awake: true },
 	] {

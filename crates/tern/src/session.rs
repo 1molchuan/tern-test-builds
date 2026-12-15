@@ -1599,11 +1599,14 @@ impl Session {
 			daemon.surfaces(surfaces);
 			let config = profile::config(colors, scrollback, lenses);
 			let mut term = if replace {
-				let Some(term) = daemon.restart_pane(spawn, config) else {
-					pane.begin_restart();
-					return;
-				};
-				term
+				match daemon.restart_pane(spawn, config) {
+					crate::daemon::client::RestartOutcome::Atomic(restart_id) => {
+						pane.restart_id = Some(restart_id);
+						pane.begin_restart();
+						return;
+					},
+					crate::daemon::client::RestartOutcome::Legacy(term) => term,
+				}
 			} else {
 				daemon.spawn(spawn, config)
 			};

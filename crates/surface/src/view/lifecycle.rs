@@ -246,6 +246,7 @@ impl View {
 		if !returned && st.idle(surface, env, look) {
 			return false;
 		}
+		sync_replayable_composers(st, surface.doc());
 		let mut changed = std::mem::take(&mut st.dirty);
 		// Before the sheets: their `error` events carry the surface id.
 		if st.sf != surface.id() {

@@ -291,10 +291,7 @@ fn item_of(cold: &[Cold], unit: usize) -> usize {
 /// Selection endpoints and all intervening items must remain available for
 /// Copy.
 fn selected_items(ui: &stencil_ui::Document, main: NodeId) -> Option<Range<usize>> {
-	let selection = ui.input().selection()?;
-	let a = ui.item_index(main, selection.anchor.node)?;
-	let b = ui.item_index(main, selection.focus.node)?;
-	Some(a.min(b)..a.max(b) + 1)
+	ui.selected_item_range(main)
 }
 
 /// Cold items within the selection, without walking the rest of the archive.
@@ -763,9 +760,34 @@ pub(super) fn regroup(cx: &mut Cx<'_>, node: &Node, fresh: bool) -> bool {
 	b.grouped = ids.len();
 	let line = cx.st.text_line();
 	let b = &mut cx.st.transcript.blocks;
+	let prev_cold: Vec<(u32, u64)> = if b.cold.is_empty() {
+		Vec::new()
+	} else {
+		b.cold.iter().map(|c| (c.chunk, c.key)).collect()
+	};
 	moved |= b.take_cold(cx.surface.paged(), line);
 	if !(moved || fresh) {
 		return false;
+	}
+	if let Some(paged) = cx.surface.paged() {
+		for (chunk, old_key) in prev_cold {
+			if paged.is_loaded(chunk)
+				&& let Some(first_unit) = paged
+					.chunk_blocks
+					.get(chunk as usize)
+					.into_iter()
+					.flatten()
+					.find_map(|id| b.sigs.get(id.as_str()).map(|&(i, _)| i))
+					.and_then(|i| {
+						let u = b
+							.units
+							.partition_point(|&first| first <= i)
+							.checked_sub(1)?;
+						b.keys.get(&ids[b.units[u]]).copied()
+					}) {
+				cx.ui.remap_anchor_key(main, old_key, first_unit);
+			}
+		}
 	}
 	let width = cx.ui.node(main).layout().width;
 	let cols = cx.cols(width);
@@ -1255,6 +1277,8 @@ fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	let back = prior.is_none()
 		&& (cx.st.out_of_sight()
 			|| cx.st.transcript.covered
+			|| cx.st.host.hibernated
+			|| cx.surface.paged().is_some()
 			|| blocks.listed.contains(id)
 			|| (blocks.replayed_through != 0 && blocks.keys[id] <= blocks.replayed_through)
 			|| cx

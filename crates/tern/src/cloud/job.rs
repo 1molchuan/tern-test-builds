@@ -1588,7 +1588,7 @@ fn applied(
 		}
 		for update in client.updates() {
 			match update {
-				Update::Failed { pane: failed, error } if failed == pane => {
+				Update::Failed { pane: failed, error, .. } if failed == pane => {
 					return Err(Halt::Failed(stencil_i18n::tr!(
 						"daemon.cloud_job.machine_run",
 						MACHINE_TERN = stencil_i18n::Arg::display(&MACHINE_TERN),

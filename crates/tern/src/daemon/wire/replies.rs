@@ -44,17 +44,21 @@ pub enum Reply {
 	/// (`stencil_term::Screen::save`).
 	Snapshot {
 		/// The pane.
-		pane:      u64,
+		pane:       u64,
 		/// Columns of the screen it was taken from.
-		cols:      u16,
+		cols:       u16,
 		/// Rows.
-		rows:      u16,
+		rows:       u16,
 		/// The program's exit status, if it has exited.
-		exited:    Option<i32>,
+		exited:     Option<i32>,
 		/// The pane stays after its program exits: windows keep showing it.
-		keep_open: bool,
+		keep_open:  bool,
 		/// The screen (`stencil_term::Screen::restore` reads it).
-		screen:    Bytes,
+		screen:     Bytes,
+		/// Monotonic per-pane lifecycle instance ([`HIBERNATE_LEVEL`]).
+		instance:   u64,
+		/// Correlates an atomic [`Request::RestartPane`] ([`HIBERNATE_LEVEL`]).
+		restart_id: u64,
 	},
 	/// Pane `pane`'s scrollback (`stencil_term::Screen::save_history`) at
 	/// width `cols`.
@@ -161,12 +165,14 @@ pub enum Reply {
 	/// Pane `pane`'s program could not start.
 	Failed {
 		/// The pane.
-		pane:     u64,
+		pane:       u64,
 		/// Why.
-		error:    String,
+		error:      String,
 		/// The previous pane no longer exists after this failure
 		/// ([`HIBERNATE_LEVEL`]).
-		terminal: bool,
+		terminal:   bool,
+		/// Correlates an atomic [`Request::RestartPane`] ([`HIBERNATE_LEVEL`]).
+		restart_id: u64,
 	},
 	/// A batch of listing `id` ([`Request::ListDir`]).
 	Dir {
@@ -427,15 +433,21 @@ pub enum Reply {
 		tail_screen:      Bytes,
 		/// How many cold chunks the snapshot holds.
 		tail_chunks:      u32,
-		/// The newest chunks, sent ahead so the window scrolls at once.
-		initial_chunks:   Vec<SurfaceChunkData>,
+		/// Chunk indices already loaded.
+		loaded_chunks:    Vec<u32>,
 		/// Why the last wake failed, if it did.
 		wake_error:       Option<String>,
+		/// Monotonic per-pane lifecycle instance ([`HIBERNATE_LEVEL`]).
+		instance:         u64,
+		/// Scrollback history lines available on disk ([`HIBERNATE_LEVEL`]).
+		history_lines:    u64,
 	},
 	/// Sleeping pane `pane` started waking ([`HIBERNATE_LEVEL`]).
 	Waking {
 		/// The pane.
-		pane: u64,
+		pane:     u64,
+		/// Monotonic per-pane lifecycle instance ([`HIBERNATE_LEVEL`]).
+		instance: u64,
 	},
 	/// The answer to [`Request::SurfaceChunk`]: one cold chunk of sleeping
 	/// pane `pane`'s surface.
@@ -462,10 +474,15 @@ pub enum Reply {
 	},
 	/// Result of a hibernate, wake or keep-awake command ([`HIBERNATE_LEVEL`]).
 	SleepAnswer {
+		/// The requester's correlation id (0 for unsolicited input rejections).
+		id:    u64,
 		/// The pane.
 		pane:  u64,
 		/// Why the daemon refused, or `None` if it accepted the command.
 		error: Option<String>,
+		/// True when this reports an input/paste wake rejection rather than a
+		/// sleep command answer.
+		input: bool,
 	},
 	/// A pane's sleep eligibility and pin, on sync and changes
 	/// ([`HIBERNATE_LEVEL`]).

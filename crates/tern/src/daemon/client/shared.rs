@@ -13,15 +13,19 @@ use super::*;
 /// A pane's screen that arrived before the session built its terminal.
 pub(super) struct Pending {
 	/// [`Screen::save`] bytes.
-	pub(super) screen:    Bytes,
+	pub(super) screen:     Bytes,
 	/// The screen's size.
-	pub(super) size:      (u16, u16),
+	pub(super) size:       (u16, u16),
 	/// Where its output queues meanwhile.
-	pub(super) inbox:     Inbox,
+	pub(super) inbox:      Inbox,
+	/// Monotonic per-pane lifecycle instance.
+	pub(super) instance:   u64,
+	/// Correlation id for an atomic [`Request::RestartPane`].
+	pub(super) restart_id: u64,
 	/// Owned by this snapshot, not by the pane id. A newer snapshot or a
 	/// forgotten pane disconnects the old decoder, including on id reuse.
 	#[cfg(native)]
-	pub(super) restoring: Option<Receiver<Box<Screen>>>,
+	pub(super) restoring:  Option<Receiver<Box<Screen>>>,
 }
 
 /// A headless consumer drains every queue; a window subscribes by service.
@@ -180,31 +184,37 @@ pub(super) struct ConnMeta {
 #[derive(Default)]
 pub(super) struct PaneState {
 	/// Where its output queues.
-	pub(super) inbox:    Option<Inbox>,
+	pub(super) inbox:           Option<Inbox>,
+	/// Where [`Reply::Blob`]s queue while the pane is hibernated.
+	pub(super) cold_inbox:      Option<Inbox>,
+	/// Highest lifecycle instance accepted for this pane.
+	pub(super) last_instance:   u64,
+	/// In-flight atomic [`Request::RestartPane`] id, if any.
+	pub(super) pending_restart: Option<u64>,
 	/// Receipts received but not yet returned for this particular mirror.
-	credit:              Option<MirrorCredit>,
+	credit:                     Option<MirrorCredit>,
 	/// Its screen, waiting for a terminal.
-	pub(super) pending:  Option<Pending>,
+	pub(super) pending:         Option<Pending>,
 	/// A restart retired a waiting screen: its successor still replaces
 	/// the window's mirror, even if the original program survived.
-	pub(super) resync:   bool,
+	pub(super) resync:          bool,
 	/// Its program's exit status.
-	pub(super) exit:     Option<i32>,
+	pub(super) exit:            Option<i32>,
 	/// The last size it asked for: cols, rows, pixel width and height.
-	pub(super) size:     Option<(u16, u16, u16, u16)>,
+	pub(super) size:            Option<(u16, u16, u16, u16)>,
 	/// Whether this window reads its checkout and shows it itself, as it
 	/// last said ([`PaneLink::tell_checkout`]).
-	pub(super) checkout: Option<bool>,
+	pub(super) checkout:        Option<bool>,
 	/// What the daemon's prompt engine sent for it since the session last
 	/// took it ([`Client::take_prompt`]) or its screen came.
-	pub(super) prompt:   Option<PromptNews>,
+	pub(super) prompt:          Option<PromptNews>,
 	/// It stays after its program exits.
-	pub(super) kept:     bool,
+	pub(super) kept:            bool,
 	/// Its program waits for a password.
-	pub(super) password: bool,
+	pub(super) password:        bool,
 	/// Its recording as the daemon last said, and when that came
 	/// ([`Client::recording`]).
-	pub(super) record:   Option<(wire::RecordState, Instant)>,
+	pub(super) record:          Option<(wire::RecordState, Instant)>,
 }
 
 /// Only the callback of the current inbox may return credit for this pane.
@@ -258,6 +268,14 @@ impl Panes {
 	/// Pane `pane`'s output queue.
 	fn inbox(&self, pane: u64) -> Option<Inbox> {
 		self.map.get(&pane).and_then(|state| state.inbox.clone())
+	}
+
+	/// Pane `pane`'s blob queue: live inbox if present, else cold inbox.
+	fn blob_inbox(&self, pane: u64) -> Option<Inbox> {
+		self
+			.map
+			.get(&pane)
+			.and_then(|state| state.inbox.clone().or_else(|| state.cold_inbox.clone()))
 	}
 
 	/// Whether pane `pane`'s screen came and waits for a terminal.
@@ -401,6 +419,25 @@ impl Shared {
 		self.meta.conn.store(conn, Ordering::Relaxed);
 		self.meta.level.store(version, Ordering::Relaxed);
 		self.session.lock().room = room;
+		if version < wire::HIBERNATE_LEVEL {
+			self.subsystems().sleep.clear();
+			let failed: Vec<(u64, u64)> = {
+				let mut panes = self.panes.lock();
+				panes
+					.map
+					.iter_mut()
+					.filter_map(|(&pane, state)| Some((pane, state.pending_restart.take()?)))
+					.collect()
+			};
+			for (pane, restart_id) in failed {
+				self.push(Update::Failed {
+					pane,
+					error: "the session daemon predates hibernation".to_owned(),
+					terminal: false,
+					restart_id,
+				});
+			}
+		}
 		self.schedule(|panes, out| panes.pull.welcomed(version, out));
 		self.tell_checkouts();
 		self.notify(Capability::Session);
@@ -429,6 +466,13 @@ impl Shared {
 	pub(in crate::daemon) fn send(&self, request: &Request) {
 		crate::record::request(self.recording, request);
 		self.transport.send(request);
+	}
+
+	/// Sends a request bound to connection `generation` so a reconnect drops
+	/// it instead of replaying it onto a different daemon.
+	pub(super) fn send_gen(&self, request: &Request, generation: u64) {
+		crate::record::request(self.recording, request);
+		self.transport.send_pull(request, generation);
 	}
 
 	/// Forwards the text and all clipboard representations to the daemon.
@@ -702,13 +746,26 @@ impl Shared {
 		exited: Option<i32>,
 		keep_open: bool,
 		screen: Bytes,
+		instance: u64,
+		restart_id: u64,
 	) {
 		let (known, previous) = {
 			let mut panes = self.panes.lock();
+			let state = panes.map.entry(pane).or_default();
+			if instance != 0 && instance < state.last_instance {
+				return;
+			}
+			if instance > state.last_instance {
+				state.last_instance = instance;
+			}
+			if restart_id != 0 && state.pending_restart == Some(restart_id) {
+				state.pending_restart = None;
+			}
 			let inbox = self.pane_inbox(&mut panes, pane);
 			panes.pull.snapshot(pane);
 			let state = panes.map.entry(pane).or_default();
 			let known = state.inbox.replace(inbox.clone()).is_some() || state.resync;
+			state.cold_inbox = None;
 			state.resync = false;
 			// The screen carries what the engine sent before it.
 			state.prompt = None;
@@ -720,6 +777,8 @@ impl Shared {
 				screen,
 				size: (cols, rows),
 				inbox,
+				instance,
+				restart_id,
 				#[cfg(native)]
 				restoring: None,
 			};
@@ -772,7 +831,7 @@ impl Shared {
 				self.notify(Capability::Session);
 			},
 			Reply::Blob { pane, id, mime, bytes } => {
-				if let Some(inbox) = self.inbox(pane) {
+				if let Some(inbox) = self.panes.lock().blob_inbox(pane) {
 					inbox.push_blob(RelayedBlob { id, mime, bytes: Arc::from(&*bytes) });
 					self.notify(Capability::Session);
 				}
@@ -810,7 +869,16 @@ impl Shared {
 					}
 				}
 			},
-			Reply::Snapshot { pane, cols, rows, exited, keep_open, mut screen } => {
+			Reply::Snapshot {
+				pane,
+				cols,
+				rows,
+				exited,
+				keep_open,
+				mut screen,
+				instance,
+				restart_id,
+			} => {
 				let checkpoint = self.panes.lock().checkpoint.take_if(|(of, ..)| *of == pane);
 				if let Some((_, size, parts)) = checkpoint
 					&& screen.is_empty()
@@ -824,7 +892,7 @@ impl Shared {
 					}
 					screen = Bytes::from(joined);
 				}
-				self.snapshot(pane, (cols, rows), exited, keep_open, screen);
+				self.snapshot(pane, (cols, rows), exited, keep_open, screen, instance, restart_id);
 				self.notify(Capability::Session);
 			},
 			Reply::History { pane, bytes, top, more, generation, .. } => {
@@ -836,7 +904,13 @@ impl Shared {
 				self.notify(Capability::Session);
 			},
 			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
-			Reply::Failed { pane, error, terminal } => {
+			Reply::Failed { pane, error, terminal, restart_id } => {
+				if restart_id != 0
+					&& let Some(state) = self.panes.lock().map.get_mut(&pane)
+					&& state.pending_restart == Some(restart_id)
+				{
+					state.pending_restart = None;
+				}
 				if terminal {
 					// Failed and Snapshot share the pane stream. Discard earlier
 					// screens here, not when the window drains the failure: a
@@ -847,7 +921,7 @@ impl Shared {
 						panes.pull.pump(out);
 					});
 				}
-				self.push(Update::Failed { pane, error });
+				self.push(Update::Failed { pane, error, terminal, restart_id });
 			},
 			Reply::Dir { id, root, entries, done, error } => {
 				let listing = self.subsystems().listings.get(id).cloned();
@@ -914,16 +988,30 @@ impl Shared {
 				header,
 				tail_screen,
 				tail_chunks,
-				initial_chunks,
+				loaded_chunks,
 				wake_error,
+				instance,
+				history_lines,
 			} => {
+				let mut accepted = true;
 				// Retire only what preceded this snapshot. Waiting for the
 				// window to evict it could discard a subsequent wake instead.
 				self.schedule(|panes, out| {
+					let state = panes.map.entry(pane).or_default();
+					if instance != 0 && instance < state.last_instance {
+						accepted = false;
+						return;
+					}
+					if instance > state.last_instance {
+						state.last_instance = instance;
+					}
 					self.discard_inbox(panes, pane);
 					panes.checkpoint.take_if(|(of, ..)| *of == pane);
 					panes.pull.hibernated(pane, out);
 				});
+				if !accepted {
+					return;
+				}
 				self.push(Update::Hibernated {
 					pane,
 					snapshot,
@@ -936,23 +1024,39 @@ impl Shared {
 					header,
 					tail_screen,
 					tail_chunks,
-					initial_chunks,
+					loaded_chunks,
 					wake_error,
+					instance,
+					history_lines,
 				});
 			},
-			Reply::Waking { pane } => self.push(Update::Waking { pane }),
+			Reply::Waking { pane, instance } => {
+				{
+					let mut panes = self.panes.lock();
+					let state = panes.map.entry(pane).or_default();
+					if instance != 0 && instance < state.last_instance {
+						return;
+					}
+					if instance > state.last_instance {
+						state.last_instance = instance;
+					}
+				}
+				self.push(Update::Waking { pane, instance });
+			},
 			Reply::SurfaceChunk { pane, snapshot, chunk, bytes } => {
 				self.push(Update::SurfaceChunk { pane, snapshot, chunk, bytes });
 			},
 			Reply::SurfaceSearch { id, pane, snapshot, hits } => {
 				self.push(Update::SurfaceSearch { id, pane, snapshot, hits });
 			},
-			Reply::SleepAnswer { pane, error } => {
-				let waiter = self.subsystems().sleep.remove(&pane);
-				if let Some(waiter) = waiter {
+			Reply::SleepAnswer { id, pane, error, input } => {
+				if !input
+					&& id != 0
+					&& let Some(waiter) = self.subsystems().sleep.remove(&id)
+				{
 					let _ = waiter.send(error);
 				} else {
-					self.push(Update::SleepAnswer { pane, error });
+					self.push(Update::SleepAnswer { pane, error, input });
 				}
 			},
 			Reply::SleepState { pane, can_sleep, keep_awake } => {
@@ -1201,16 +1305,24 @@ impl Shared {
 	/// waited for a password or were recorded: that comes again with the
 	/// next welcome.
 	pub(in crate::daemon) fn end_pending(&self, error: &str) {
-		{
+		let failed_restarts: Vec<(u64, u64)> = {
 			let mut panes = self.panes.lock();
 			panes.checkpoint = None;
-			for state in panes.map.values_mut() {
+			let mut failed = Vec::new();
+			for (&pane, state) in &mut panes.map {
 				state.password = false;
 				state.record = None;
+				if let Some(restart_id) = state.pending_restart.take() {
+					failed.push((pane, restart_id));
+				}
 			}
 			panes.pull.lost();
 			let generation = panes.pull.generation();
 			self.meta.pull_gen.store(generation, Ordering::Relaxed);
+			failed
+		};
+		for (pane, restart_id) in failed_restarts {
+			self.push(Update::Failed { pane, error: error.to_owned(), terminal: false, restart_id });
 		}
 		let (listings, git) = {
 			let mut subsystems = self.subsystems();

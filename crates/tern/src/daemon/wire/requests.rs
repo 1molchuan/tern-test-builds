@@ -62,6 +62,8 @@ pub enum Request {
 	/// Replace the current program atomically, asleep or awake
 	/// ([`HIBERNATE_LEVEL`]).
 	RestartPane {
+		/// The requester's correlation id for this restart.
+		id:    u64,
 		/// The new program and the pane it replaces.
 		spawn: Spawn,
 	},
@@ -472,18 +474,24 @@ pub enum Request {
 	/// Put pane `pane` to sleep: stop its program and page its surface to
 	/// disk; answered by [`Reply::SleepAnswer`] ([`HIBERNATE_LEVEL`]).
 	Hibernate {
+		/// The requester's correlation id.
+		id:   u64,
 		/// The pane.
 		pane: u64,
 	},
 	/// Wake sleeping pane `pane`: run its program again; answered by
 	/// [`Reply::SleepAnswer`] ([`HIBERNATE_LEVEL`]).
 	Wake {
+		/// The requester's correlation id.
+		id:   u64,
 		/// The pane.
 		pane: u64,
 	},
 	/// Pin pane `pane` awake (`on`) or let hibernation take it again;
 	/// answered by [`Reply::SleepAnswer`] ([`HIBERNATE_LEVEL`]).
 	SetKeepAwake {
+		/// The requester's correlation id.
+		id:   u64,
 		/// The pane.
 		pane: u64,
 		/// Whether it stays awake.

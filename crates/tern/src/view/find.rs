@@ -68,21 +68,20 @@ enum Hit {
 	Cells(i64, u16, u16),
 	/// A surface node.
 	Node(NodeHit),
-	/// A match in a chunk of a hibernated pane's surface the window has not
-	/// loaded, as its daemon's archive counts it: stepping onto it loads the
-	/// chunk (the program stays asleep) and it becomes the [`Hit::Node`]
-	/// there.
-	ColdChunk {
+	/// Matches in a block of a hibernated pane's surface chunk the window has
+	/// not loaded, stored compressed as one entry per matching block (`count` >=
+	/// 1) and indexed by logical match ordinal.
+	ColdBlock {
 		/// The hibernated surface.
-		key:        SurfaceId,
+		key:      SurfaceId,
 		/// Its anchor range row.
-		row:        i64,
-		/// The archive chunk holding the match.
-		chunk:      u32,
-		/// The block of `main` the match is in.
-		block_id:   String,
-		/// Which of the block's matches, from 0.
-		occurrence: usize,
+		row:      i64,
+		/// The archive chunk holding the matches.
+		chunk:    u32,
+		/// The block of `main` the matches are in.
+		block_id: String,
+		/// Number of matches in `block_id`.
+		count:    usize,
 	},
 }
 
@@ -92,9 +91,47 @@ impl Hit {
 		match self {
 			Self::Cells(row, ..) => *row,
 			Self::Node(n) => n.row,
-			Self::ColdChunk { row, .. } => *row,
+			Self::ColdBlock { row, .. } => *row,
 		}
 	}
+
+	/// How many logical match ordinals this entry represents.
+	const fn count(&self) -> usize {
+		match self {
+			Self::Cells(..) | Self::Node(_) => 1,
+			Self::ColdBlock { count, .. } => *count,
+		}
+	}
+}
+
+/// Total logical match count across `hits`.
+fn total_hits(hits: &[Hit]) -> usize {
+	hits.iter().map(Hit::count).sum()
+}
+
+/// Maps a 0-based logical match ordinal to its `(&Hit, occurrence_in_block)`.
+fn hit_at(hits: &[Hit], ordinal: usize) -> Option<(&Hit, usize)> {
+	let mut seen = 0usize;
+	for hit in hits {
+		let count = hit.count();
+		if ordinal < seen + count {
+			return Some((hit, ordinal - seen));
+		}
+		seen += count;
+	}
+	None
+}
+
+/// Finds the 0-based logical ordinal of `(target, occurrence)` in `hits`.
+fn ordinal_of(hits: &[Hit], target: &Hit, occurrence: usize) -> Option<usize> {
+	let mut seen = 0usize;
+	for hit in hits {
+		if hit == target {
+			return (occurrence < hit.count()).then_some(seen + occurrence);
+		}
+		seen += hit.count();
+	}
+	None
 }
 
 /// Gap between a covered match and the bar moved below it (px).
@@ -114,15 +151,21 @@ struct SearchCache {
 	pane:           u64,
 	query:          String,
 	screen_version: u64,
-	/// Block counts for the whole immutable archive, including hits that
-	/// were resident at query time but can be evicted on a later step.
-	archive:        Option<(u64, Vec<SurfaceSearchHit>)>,
+	/// Block counts for the whole immutable archive, keyed by
+	/// `(snapshot, mirror_gen)`, including hits that were resident at query
+	/// time but can be evicted on a later step.
+	archive:        Option<(u64, u64, Vec<SurfaceSearchHit>)>,
 }
 
 /// Save resident block counts before the daemon searches the other pages.
-fn archive_hits(session: &Session, id: u64, hits: &[Hit]) -> Option<(u64, Vec<SurfaceSearchHit>)> {
+fn archive_hits(
+	session: &Session,
+	id: u64,
+	hits: &[Hit],
+) -> Option<(u64, u64, Vec<SurfaceSearchHit>)> {
 	let pane = session.pane(id)?;
-	let snapshot = pane.hibernate_meta.as_ref()?.snapshot;
+	let meta = pane.hibernate_meta.as_ref()?;
+	let (snapshot, mirror_gen) = (meta.snapshot, meta.mirror_gen);
 	let surface = pane.term.as_ref()?.screen().surfaces().hibernated()?;
 	let paged = surface.paged()?;
 	let mut blocks: Vec<SurfaceSearchHit> = Vec::new();
@@ -140,7 +183,7 @@ fn archive_hits(session: &Session, id: u64, hits: &[Hit]) -> Option<(u64, Vec<Su
 			blocks.push(SurfaceSearchHit { chunk, block_id: block.to_owned(), count: 1 });
 		}
 	}
-	Some((snapshot, blocks))
+	Some((snapshot, mirror_gen, blocks))
 }
 
 /// Completed off-thread scrollback search handed back via [`Capability::Find`].
@@ -376,8 +419,9 @@ pub fn has_focus(app: &Tern) -> bool {
 /// moved out of its way (automation state).
 pub fn state(app: &Tern) -> Option<(String, usize, Option<usize>, f32)> {
 	let f = &app.find;
-	f.pane
-		.map(|_| (f.bar().query(&app.ui).to_owned(), f.hits.len(), f.current.map(|i| i + 1), f.nudge))
+	f.pane.map(|_| {
+		(f.bar().query(&app.ui).to_owned(), total_hits(&f.hits), f.current.map(|i| i + 1), f.nudge)
+	})
 }
 
 /// Types `query` into the open bar (automation).
@@ -461,12 +505,13 @@ pub fn follow(app: &mut Tern) {
 	// Wake, restart or another hibernation can replace the entire
 	// transcript while a page is on its way. Never resolve the old match
 	// against a different (or no longer paged) surface.
-	if let Some((snapshot, _)) = app.find.cached.as_ref().and_then(|c| c.archive.as_ref())
+	if let Some((snapshot, mirror_gen, _)) =
+		app.find.cached.as_ref().and_then(|c| c.archive.as_ref())
 		&& app
 			.session
 			.pane(id)
 			.and_then(|p| p.hibernate_meta.as_ref())
-			.is_none_or(|meta| meta.snapshot != *snapshot)
+			.is_none_or(|meta| meta.snapshot != *snapshot || meta.mirror_gen != *mirror_gen)
 	{
 		app.find.cached = None;
 		app.find.pending = false;
@@ -475,17 +520,21 @@ pub fn follow(app: &mut Tern) {
 		apply_sync(app);
 		return;
 	}
-	let current = app.find.current.and_then(|i| app.find.hits.get(i)).cloned();
+	let current = app
+		.find
+		.current
+		.and_then(|i| hit_at(&app.find.hits, i))
+		.map(|(h, occ)| (h.clone(), occ));
 	// The chunk a cold match waited for is in: the match is a node now.
 	if app.find.pending
-		&& let Some(Hit::ColdChunk { chunk, block_id, occurrence, .. }) = &current
+		&& let Some((Hit::ColdBlock { chunk, block_id, .. }, occurrence)) = &current
 		&& !unloaded(&app.session, id, *chunk)
 	{
 		resolve_cold(app, id, block_id, *occurrence);
 		return;
 	}
 	if app.find.pending
-		&& let Some(Hit::Node(n)) = &current
+		&& let Some((Hit::Node(n), _)) = &current
 	{
 		let Tern { ui, session, stage, find, .. } = &mut *app;
 		if let Some((top, h)) = stage.surfaces(id).and_then(|views| views.hit_offset(n.key))
@@ -505,7 +554,7 @@ pub fn follow(app: &mut Tern) {
 	}
 	let Tern { ui, stage, find, .. } = app;
 	let hit: Option<gfx::Rect> = match current {
-		Some(Hit::Node(n)) => stage
+		Some((Hit::Node(n), _)) => stage
 			.surfaces(id)
 			.and_then(|views| views.hit_rect(ui, n.key)),
 		_ => stage
@@ -541,8 +590,8 @@ pub fn follow(app: &mut Tern) {
 
 /// Clears pane `id`'s marks and the current match.
 /// Cancels any debounced or running background scrollback search.
-fn cancel_search(app: &mut Tern) {
-	if let Some(id) = app.find.pane
+fn cancel_search(app: &mut Tern, pane: Option<u64>) {
+	if let Some(id) = pane
 		&& let Some(p) = app.session.pane_mut(id)
 	{
 		p.cold_search = None;
@@ -556,7 +605,7 @@ fn cancel_search(app: &mut Tern) {
 }
 
 fn unmark(app: &mut Tern, id: u64) {
-	cancel_search(app);
+	cancel_search(app, Some(id));
 	app.find.cached = None;
 	app.find.hits.clear();
 	app.find.current = None;
@@ -591,15 +640,19 @@ fn complete_cold(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	pane.cold_search = None;
-	let Some((_, archive)) = app.find.cached.as_mut().and_then(|c| c.archive.as_mut()) else {
+	let Some((_, _, archive)) = app.find.cached.as_mut().and_then(|c| c.archive.as_mut()) else {
 		return false;
 	};
 	archive.extend(found);
-	let current = app.find.current.and_then(|i| app.find.hits.get(i)).cloned();
+	let current = app
+		.find
+		.current
+		.and_then(|i| hit_at(&app.find.hits, i))
+		.map(|(h, occ)| (h.clone(), occ));
 	refresh_nodes(app, id);
 	app.find.current = current
-		.and_then(|was| app.find.hits.iter().position(|hit| *hit == was))
-		.or_else(|| app.find.hits.len().checked_sub(1));
+		.and_then(|(was, occ)| ordinal_of(&app.find.hits, &was, occ))
+		.or_else(|| total_hits(&app.find.hits).checked_sub(1));
 	if app.find.hits.is_empty() {
 		touch::haptic(app, Haptic::Warning);
 	}
@@ -634,17 +687,18 @@ fn refresh_nodes(app: &mut Tern, id: u64) {
 	};
 	cache.screen_version = screen.version();
 	app.find.hits.retain(|hit| matches!(hit, Hit::Cells(..)));
-	if let (Some(paged), Some((_, archive))) = (surface.paged(), &cache.archive) {
-		for hit in archive.iter().filter(|h| !paged.is_loaded(h.chunk)) {
-			app.find
-				.hits
-				.extend((0..hit.count as usize).map(|occurrence| Hit::ColdChunk {
-					key,
-					row,
-					chunk: hit.chunk,
-					block_id: hit.block_id.clone(),
-					occurrence,
-				}));
+	if let (Some(paged), Some((_, _, archive))) = (surface.paged(), &cache.archive) {
+		for hit in archive
+			.iter()
+			.filter(|h| h.count > 0 && !paged.is_loaded(h.chunk))
+		{
+			app.find.hits.push(Hit::ColdBlock {
+				key,
+				row,
+				chunk: hit.chunk,
+				block_id: hit.block_id.clone(),
+				count: hit.count as usize,
+			});
 		}
 	}
 	app.find.hits.extend(
@@ -716,7 +770,7 @@ fn order(hits: &mut [Hit], screen: &Screen) {
 			Hit::Node(n) if n.key == key => main_block(doc, &n.id)
 				.and_then(|block| chunk_of.get(block).copied())
 				.unwrap_or(u32::MAX),
-			Hit::ColdChunk { chunk, .. } => *chunk,
+			Hit::ColdBlock { chunk, .. } => *chunk,
 			Hit::Cells(..) | Hit::Node(_) => 0,
 		};
 		(hit.row(), chunk)
@@ -730,6 +784,7 @@ fn resolve_cold(app: &mut Tern, id: u64, block_id: &str, occurrence: usize) {
 	let was = app.find.current;
 	refresh_nodes(app, id);
 	let hits = &app.find.hits;
+	let total = total_hits(hits);
 	let at = app
 		.session
 		.pane(id)
@@ -737,19 +792,25 @@ fn resolve_cold(app: &mut Tern, id: u64, block_id: &str, occurrence: usize) {
 		.and_then(|t| {
 			let surface = t.screen().surfaces().hibernated()?;
 			let (key, doc) = (surface.key(), surface.doc());
-			hits
-				.iter()
-				.enumerate()
-				.filter(|(_, h)| {
-					matches!(h, Hit::Node(n)
-						if n.key == key && main_block(doc, &n.id) == Some(block_id))
-				})
-				.map(|(i, _)| i)
-				.take(occurrence + 1)
-				.last()
+			let mut seen = 0usize;
+			let mut found = None;
+			let mut matched = 0usize;
+			for h in hits {
+				if matches!(h, Hit::Node(n)
+					if n.key == key && main_block(doc, &n.id) == Some(block_id))
+				{
+					found = Some(seen);
+					if matched == occurrence {
+						break;
+					}
+					matched += 1;
+				}
+				seen += h.count();
+			}
+			found
 		})
-		.or_else(|| was.filter(|&i| i < hits.len()))
-		.or_else(|| hits.len().checked_sub(1));
+		.or_else(|| was.filter(|&i| i < total))
+		.or_else(|| total.checked_sub(1));
 	app.find.current = at;
 	show(app, id);
 }
@@ -758,7 +819,7 @@ fn resolve_cold(app: &mut Tern, id: u64, block_id: &str, occurrence: usize) {
 /// without a running program.
 fn search(app: &mut Tern, id: u64) -> bool {
 	let _span = tracing::trace_span!("pane_find", id).entered();
-	cancel_search(app);
+	cancel_search(app, Some(id));
 	let text = app.find.bar().query(&app.ui).to_owned();
 	let marker = (!text.is_empty())
 		.then(|| Marker::itext(&text, 1).ok())
@@ -817,7 +878,7 @@ fn apply_sync(app: &mut Tern) {
 	{
 		touch::haptic(app, Haptic::Warning);
 	}
-	app.find.current = app.find.hits.len().checked_sub(1);
+	app.find.current = total_hits(&app.find.hits).checked_sub(1);
 	show(app, id);
 }
 
@@ -839,7 +900,7 @@ fn apply(app: &mut Tern) {
 			.and_then(|p| p.term.as_ref())
 			.map_or(0, |t| t.screen().history_len());
 		if !text.is_empty() && history_len > ASYNC_SEARCH_THRESHOLD {
-			cancel_search(app);
+			cancel_search(app, Some(id));
 			app.find.cached = None;
 			let marker = Marker::itext(&text, 1).ok();
 			if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
@@ -961,7 +1022,7 @@ pub fn poll(app: &mut Tern) -> bool {
 		{
 			touch::haptic(app, Haptic::Warning);
 		}
-		app.find.current = app.find.hits.len().checked_sub(1);
+		app.find.current = total_hits(&app.find.hits).checked_sub(1);
 		show(app, done.pane);
 		true
 	}
@@ -973,7 +1034,11 @@ pub fn step(app: &mut Tern, back: bool) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
-	let was = app.find.current.and_then(|i| app.find.hits.get(i).cloned());
+	let was = app
+		.find
+		.current
+		.and_then(|i| hit_at(&app.find.hits, i))
+		.map(|(h, occ)| (h.clone(), occ));
 	let text = app.find.bar().query(&app.ui);
 	let pane = app.session.pane(id);
 	let version = pane
@@ -984,13 +1049,14 @@ pub fn step(app: &mut Tern, back: bool) {
 		.cached
 		.as_ref()
 		.filter(|c| c.pane == id && c.query == text);
-	let same_archive = cache
-		.and_then(|c| c.archive.as_ref())
-		.is_some_and(|(snapshot, _)| {
-			pane
-				.and_then(|p| p.hibernate_meta.as_ref())
-				.is_some_and(|m| m.snapshot == *snapshot)
-		});
+	let same_archive =
+		cache
+			.and_then(|c| c.archive.as_ref())
+			.is_some_and(|(snapshot, mirror_gen, _)| {
+				pane
+					.and_then(|p| p.hibernate_meta.as_ref())
+					.is_some_and(|m| m.snapshot == *snapshot && m.mirror_gen == *mirror_gen)
+			});
 	if cache.is_none_or(|c| Some(c.screen_version) != version) {
 		if same_archive {
 			// Splices and evictions change the screen version but not the
@@ -1000,14 +1066,14 @@ pub fn step(app: &mut Tern, back: bool) {
 			return;
 		}
 	}
-	let n = app.find.hits.len();
+	let n = total_hits(&app.find.hits);
 	let feel = if n == 0 {
 		app.find.current = None;
 		Haptic::Warning
 	} else {
 		// Where the previous match is now (new output may have shifted it).
 		let at = was
-			.and_then(|w| app.find.hits.iter().position(|h| *h == w))
+			.and_then(|(w, occ)| ordinal_of(&app.find.hits, &w, occ))
 			.or_else(|| app.find.current.filter(|&i| same_archive && i < n));
 		let wraps = if back {
 			at == Some(0)
@@ -1031,7 +1097,7 @@ pub fn step(app: &mut Tern, back: bool) {
 
 /// Shows the count, scrolls the current match into view and emphasises it.
 fn show(app: &mut Tern, id: u64) {
-	let (n, current) = (app.find.hits.len(), app.find.current);
+	let (n, current) = (total_hits(&app.find.hits), app.find.current);
 	let query_empty = app.find.bar().query(&app.ui).is_empty() || (n == 0 && searching(app, id));
 	let (at_text, of_text) = match (query_empty, n, current) {
 		(true, ..) => (String::new(), String::new()),
@@ -1046,7 +1112,9 @@ fn show(app: &mut Tern, id: u64) {
 		.expect("mounted find bar")
 		.set_count(&mut app.ui, &format!("{at_text}{of_text}"));
 	app.ui.toggle_class(root, "none", !query_empty && n == 0);
-	let hit = current.and_then(|i| app.find.hits.get(i).cloned());
+	let hit = current
+		.and_then(|i| hit_at(&app.find.hits, i))
+		.map(|(h, _)| h.clone());
 	let mut cold = None;
 	let Tern { ui, session, stage, find, .. } = app;
 	let (Some(term), Some(handle), Some(views)) = (
@@ -1058,7 +1126,7 @@ fn show(app: &mut Tern, id: u64) {
 	};
 	find.pending = false;
 	let pin = match &hit {
-		Some(Hit::ColdChunk { key, chunk, .. }) => Some((*key, *chunk)),
+		Some(Hit::ColdBlock { key, chunk, .. }) => Some((*key, *chunk)),
 		Some(Hit::Node(n)) => term
 			.screen()
 			.surfaces()
@@ -1099,7 +1167,7 @@ fn show(app: &mut Tern, id: u64) {
 		},
 		// Its chunk loads (the program stays asleep); `follow` makes the
 		// match the node it becomes and scrolls there.
-		Some(Hit::ColdChunk { chunk, .. }) => {
+		Some(Hit::ColdBlock { chunk, .. }) => {
 			views.set_hit(ui, None);
 			handle.with_grid(ui, |grid, ui| grid.set_hit(ui, term, None));
 			find.pending = true;
@@ -1129,6 +1197,31 @@ fn bar_keydown(doc: &mut Document, ev: &mut Event) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn compressed_cold_block_ordinals_map_without_expanding() {
+		let mut screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+			surfaces: true,
+			..Default::default()
+		});
+		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+		let key = screen.surfaces().active_inline_id().expect("surface id");
+		let hits = vec![
+			Hit::Cells(0, 0, 1),
+			Hit::ColdBlock { key, row: 1, chunk: 0, block_id: "b0".into(), count: 1000 },
+			Hit::Cells(2, 0, 1),
+		];
+		assert_eq!(hits.len(), 3);
+		assert_eq!(total_hits(&hits), 1002);
+		assert_eq!(hit_at(&hits, 0), Some((&hits[0], 0)));
+		assert_eq!(hit_at(&hits, 1), Some((&hits[1], 0)));
+		assert_eq!(hit_at(&hits, 500), Some((&hits[1], 499)));
+		assert_eq!(hit_at(&hits, 1000), Some((&hits[1], 999)));
+		assert_eq!(hit_at(&hits, 1001), Some((&hits[2], 0)));
+		assert_eq!(hit_at(&hits, 1002), None);
+		assert_eq!(ordinal_of(&hits, &hits[1], 499), Some(500));
+		assert_eq!(ordinal_of(&hits, &hits[2], 0), Some(1001));
+	}
 	use crate::settings::Settings;
 
 	/// The query, selected (anchor, caret) in the bar's field.
@@ -1278,7 +1371,7 @@ mod tests {
 		client.replay(answer(current, 42));
 		app.session.poll();
 		follow(&mut app);
-		assert!(matches!(app.find.hits.as_slice(), [Hit::ColdChunk { chunk: 0, .. }]));
+		assert!(matches!(app.find.hits.as_slice(), [Hit::ColdBlock { chunk: 0, count: 1, .. }]));
 		let page = |snapshot| Reply::SurfaceChunk {
 			pane: native,
 			snapshot,
@@ -1329,7 +1422,10 @@ mod tests {
 		follow(&mut app);
 		for turn in 0..10 {
 			step(&mut app, false);
-			if let Hit::ColdChunk { chunk, .. } = app.find.hits[app.find.current.unwrap()] {
+			if let Some((Hit::ColdBlock { chunk, .. }, _)) =
+				hit_at(&app.find.hits, app.find.current.unwrap())
+			{
+				let chunk = *chunk;
 				client.replay(Reply::SurfaceChunk {
 					pane: native,
 					snapshot: 42,
@@ -1339,8 +1435,8 @@ mod tests {
 				app.session.poll();
 				frame(&mut app);
 			}
-			match &app.find.hits[app.find.current.unwrap()] {
-				Hit::Node(n) => assert_eq!(n.id, format!("p{turn}")),
+			match hit_at(&app.find.hits, app.find.current.unwrap()).map(|(h, _)| h) {
+				Some(Hit::Node(n)) => assert_eq!(n.id, format!("p{turn}")),
 				other => panic!("expected prompt {turn}, got {other:?}"),
 			}
 		}
@@ -1385,12 +1481,12 @@ mod tests {
 		// The daemon's counts, given out of order.
 		let mut hits = loaded.clone();
 		for &chunk in cold.iter().rev() {
-			hits.push(Hit::ColdChunk {
+			hits.push(Hit::ColdBlock {
 				key,
 				row,
 				chunk,
 				block_id: archive.header.chunks[chunk as usize].first_block_id.clone(),
-				occurrence: 0,
+				count: 1,
 			});
 		}
 		order(&mut hits, screen);
@@ -1398,7 +1494,7 @@ mod tests {
 		let chunks: Vec<u32> = older
 			.iter()
 			.filter_map(|h| match h {
-				Hit::ColdChunk { chunk, .. } => Some(*chunk),
+				Hit::ColdBlock { chunk, .. } => Some(*chunk),
 				_ => None,
 			})
 			.collect();

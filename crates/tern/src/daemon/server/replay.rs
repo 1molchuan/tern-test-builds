@@ -88,6 +88,15 @@ impl Replay {
 		self.dropped(seq, output);
 	}
 
+	/// Clears retained frames and advances the completeness floor to `seq` so
+	/// any mirror with an older cursor gets a fresh checkpoint instead of an
+	/// empty delta replay.
+	pub(super) fn invalidate(&mut self, seq: u64) {
+		self.entries.clear();
+		self.size = 0;
+		self.complete = self.complete.max(seq);
+	}
+
 	fn dropped(&mut self, seq: u64, output: bool) {
 		// Dropping output `n` leaves everything after it; dropping what
 		// followed output `n` leaves only what follows output `n + 1`.

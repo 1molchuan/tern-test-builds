@@ -306,7 +306,7 @@ pub(super) struct Attached {
 	/// Scrollback pages that came, by pane (tagged id), oldest first: a poll
 	/// puts one on its pane's screen once that has a terminal
 	/// ([`Session::restore_history`]).
-	histories:             VecDeque<(u64, Bytes)>,
+	histories:             VecDeque<(u64, u64, Bytes)>,
 	/// Panes (tagged ids) whose screen came again after a reconnect: their
 	/// terminal is replaced as [`Session::restore_screens`] gets to them.
 	resyncs:               HashSet<u64>,
@@ -2317,9 +2317,10 @@ impl Session {
 	/// page or start waits for it here.
 	pub(super) fn let_go(&mut self, id: u64) {
 		if let Some(client) = self.host(host_of(id)).and_then(|h| h.link.client()) {
+			client.unregister_cold_inbox(native(id));
 			client.forget(native(id));
 		}
-		self.attached.histories.retain(|(pane, _)| *pane != id);
+		self.attached.histories.retain(|(pane, ..)| *pane != id);
 		self.plugin.ui_models.remove(&id);
 		self.attached.resyncs.remove(&id);
 		self.attached.deferred.remove(&id);
@@ -2452,12 +2453,14 @@ impl Session {
 		// Pages of panes since closed go; those of panes whose terminal is
 		// still to come keep for a later poll.
 		let mut pages = std::mem::take(&mut self.attached.histories);
-		pages.retain(|(id, _)| self.pane(*id).is_some() || self.mirror_host(*id).is_some());
-		let ready = pages.iter().position(|(id, _)| self.has_terminal(*id));
+		pages.retain(|(id, inst, _)| {
+			self.pane(*id).is_some_and(|p| p.instance == *inst) || self.mirror_host(*id).is_some()
+		});
+		let ready = pages.iter().position(|(id, ..)| self.has_terminal(*id));
 		let page = ready.and_then(|at| pages.remove(at));
-		self.attached.restoring |= pages.iter().any(|(id, _)| self.has_terminal(*id));
+		self.attached.restoring |= pages.iter().any(|(id, ..)| self.has_terminal(*id));
 		self.attached.histories = pages;
-		let Some((id, bytes)) = page else {
+		let Some((id, _, bytes)) = page else {
 			return false;
 		};
 		if let Some(term) = self.term_or_mirror_mut(id)
@@ -2567,22 +2570,8 @@ impl Session {
 				self.attached.restoring = true;
 				break;
 			}
-			if let Some(term) = daemon.take_terminal(native(pane.id), config.clone()) {
-				if pane.restarting {
-					pane.reset_for_restart();
-				} else {
-					pane.wake_error = None;
-				}
-				pane.install_mirror(term);
-				pane.error = None;
-				// Awake again; what was typed or clicked asleep stays for its
-				// live surface to replay.
-				pane.hibernated = false;
-				pane.waking = false;
-				pane.pending_chunks.clear();
-				pane.hibernate_meta = None;
-				pane.cold_search = None;
-				seed(pane);
+			if let Some(taken) = daemon.take_terminal_meta(native(pane.id), config.clone()) {
+				install_taken_terminal(pane, taken, daemon, Some(&mut self.attached.histories));
 				self.attached.resyncs.remove(&pane.id);
 				changed = true;
 				if !on_screen {
@@ -2670,7 +2659,9 @@ impl Session {
 			);
 			match update {
 				Update::History { pane, bytes } => {
-					self.attached.histories.push_back((tag(pane), bytes));
+					let id = tag(pane);
+					let inst = self.pane(id).map_or(0, |p| p.instance);
+					self.attached.histories.push_back((id, inst, bytes));
 				},
 				Update::Layout { json, revision } => {
 					if let Ok(structure) =
@@ -2727,14 +2718,17 @@ impl Session {
 						h.ids.sync.answered(id, swapped, revision);
 					}
 				},
-				Update::Failed { pane, error } => {
+				Update::Failed { pane, error, terminal: _, restart_id } => {
 					tracing::warn!(host, id = pane, error = %error, "daemon could not start pane");
 					let mut what = "shell";
 					if let Some(p) = self.pane_mut(tag(pane)) {
 						// A plugin is keyed by pane id; launching its replacement
 						// already retired the old block, even if startup failed.
-						let survived =
-							p.cancel_restart() && p.plugin.is_none() && (p.term.is_some() || p.hibernated);
+						let matches_restart = restart_id == 0 || p.restart_id == Some(restart_id);
+						let survived = matches_restart
+							&& p.cancel_restart()
+							&& p.plugin.is_none()
+							&& (p.term.is_some() || p.hibernated);
 						if !survived {
 							p.term = None;
 							p.ended = None;
@@ -2757,7 +2751,7 @@ impl Session {
 				Update::Resync { pane } => {
 					// The link came back: the daemon re-sent the screen, and
 					// the scrollback that waits went with the old one.
-					self.attached.histories.retain(|(id, _)| *id != tag(pane));
+					self.attached.histories.retain(|(id, ..)| *id != tag(pane));
 					if self.mirror_host(tag(pane)).is_some() {
 						if !daemon.screen_waits(pane) {
 							continue;
@@ -2897,9 +2891,9 @@ impl Session {
 				},
 				// Only the daemon's SleepState changes the checkmark, including
 				// when another window or a script was the requester.
-				Update::SleepAnswer { pane, error } => {
+				Update::SleepAnswer { pane, error, input } => {
 					if let Some(error) = error {
-						if let Some(p) = self.pane_mut(tag(pane)).filter(|p| p.waking) {
+						if !input && let Some(p) = self.pane_mut(tag(pane)).filter(|p| p.waking) {
 							p.wake_failed(error);
 						} else {
 							self.out.toast(Toast {
@@ -2923,20 +2917,27 @@ impl Session {
 					header,
 					tail_screen,
 					tail_chunks: _,
-					initial_chunks,
+					mut loaded_chunks,
 					wake_error,
+					instance,
+					history_lines: _,
 				} => {
 					let id = tag(pane);
-					let on_screen = order[..shown].contains(&id);
+					let on_screen = ranks.get(&id).is_some_and(|&at| at < shown);
 					self.hear_sleep_state(host, pane, false, keep_awake);
+					self.attached.histories.retain(|(pid, ..)| *pid != id);
 					let surfaces = self.looks.surfaces;
 					let Some(p) = self.pane_mut(id) else {
 						continue;
 					};
-					let mut loaded: Vec<_> = initial_chunks.iter().map(|c| c.chunk).collect();
-					loaded.sort_unstable();
+					let mirror_gen = p
+						.hibernate_meta
+						.as_ref()
+						.map_or(1, |m| m.mirror_gen.saturating_add(1));
+					loaded_chunks.sort_unstable();
 					let meta = HibernatedMeta {
 						snapshot,
+						mirror_gen,
 						title,
 						cwd,
 						cols,
@@ -2944,8 +2945,9 @@ impl Session {
 						omp_session_file,
 						header,
 						tail_screen,
-						loaded,
+						loaded: loaded_chunks,
 					};
+					p.instance = instance;
 					p.cold_search = None;
 					p.hibernated = true;
 					p.waking = false;
@@ -2964,25 +2966,28 @@ impl Session {
 					}
 					meta.title.clone_into(&mut p.title);
 					p.ended = None;
+					p.hibernate_meta = Some(meta);
 					if on_screen {
+						let queue = p.wake_queue().clone();
+						let meta = p.hibernate_meta.as_ref().expect("set above");
 						p.term = Some(hibernated_terminal(
 							pane,
-							&meta,
+							meta,
 							&daemon,
 							(*config).clone(),
 							surfaces,
-							p.wake_input.get_or_insert_default(),
+							&queue,
 						));
-						p.hibernate_meta = Some(meta);
 						seed(p);
 					} else {
 						p.term = None;
-						p.hibernate_meta = Some(meta);
+						daemon.unregister_cold_inbox(pane);
 						daemon.drop_hibernated_mirror(pane);
 					}
 				},
-				Update::Waking { pane } => {
+				Update::Waking { pane, instance } => {
 					if let Some(p) = self.pane_mut(tag(pane)) {
+						p.instance = instance;
 						p.waking = true;
 						p.wake_error = None;
 					}
@@ -3129,7 +3134,7 @@ impl Session {
 		self
 			.attached
 			.histories
-			.retain(|(id, _)| host_of(*id) != host);
+			.retain(|(id, ..)| host_of(*id) != host);
 		self.attached.resyncs.retain(|id| host_of(*id) != host);
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
 			pane.cancel_restart();
@@ -3769,11 +3774,9 @@ fn restore_pane(
 	}
 	if pane.term.is_none() && pane.body.is_program() {
 		// New here, or back after its host was lost.
-		pane.term = daemon.take_terminal(saved.id, config.clone());
-		if pane.term.is_some() {
-			pane.error = None;
+		if let Some(taken) = daemon.take_terminal_meta(saved.id, config.clone()) {
+			install_taken_terminal(&mut pane, taken, daemon, None);
 		}
-		seed(&mut pane);
 	}
 	pane
 }
@@ -3926,6 +3929,8 @@ impl Session {
 		pane.term = None;
 		pane.ended = None;
 		pane.pending_chunks.clear();
+		self.attached.histories.retain(|(pid, ..)| *pid != id);
+		client.unregister_cold_inbox(native(id));
 		client.drop_hibernated_mirror(native(id));
 	}
 
@@ -3951,21 +3956,17 @@ impl Session {
 		else {
 			return;
 		};
-		let Some(meta) = pane
+		if pane
 			.hibernate_meta
 			.as_ref()
-			.filter(|m| !m.tail_screen.is_empty() || !m.header.is_empty())
-		else {
+			.is_none_or(|m| m.tail_screen.is_empty() && m.header.is_empty())
+		{
 			return;
-		};
-		pane.term = Some(hibernated_terminal(
-			native(id),
-			meta,
-			&client,
-			(*config).clone(),
-			surfaces,
-			pane.wake_input.get_or_insert_default(),
-		));
+		}
+		let queue = pane.wake_queue().clone();
+		let meta = pane.hibernate_meta.as_ref().expect("checked above");
+		pane.term =
+			Some(hibernated_terminal(native(id), meta, &client, (*config).clone(), surfaces, &queue));
 		seed(pane);
 	}
 
@@ -4031,7 +4032,7 @@ impl stencil_term::Link for Asleep {
 				self.client.wake(self.pane);
 			}
 		} else {
-			self.client.input(self.pane, bytes);
+			self.client.asleep_input(self.pane, bytes);
 		}
 	}
 
@@ -4048,7 +4049,7 @@ impl stencil_term::Link for Asleep {
 				self.client.wake(self.pane);
 			}
 		} else {
-			self.client.paste(self.pane, text, flavors);
+			self.client.asleep_paste(self.pane, text, flavors);
 		}
 	}
 
@@ -4061,6 +4062,47 @@ impl stencil_term::Link for Asleep {
 	fn clear(&mut self) {
 		self.client.wake(self.pane);
 	}
+
+	fn holds_input(&self) -> bool {
+		self.client.holds_input()
+	}
+
+	fn want_blobs(&mut self, ids: Vec<String>) {
+		self.client.want_blobs(self.pane, ids);
+	}
+}
+
+/// Installs a live mirror taken from a daemon onto `pane`, clearing any
+/// hibernated/waking state and resolving an atomic restart only when its
+/// request id matches.
+fn install_taken_terminal(
+	pane: &mut Pane,
+	taken: crate::daemon::client::TakenTerminal,
+	daemon: &Client,
+	histories: Option<&mut VecDeque<(u64, u64, Bytes)>>,
+) {
+	let was_restarting =
+		pane.restarting && (pane.restart_id.is_none() || pane.restart_id == Some(taken.restart_id));
+	if was_restarting {
+		pane.reset_for_restart();
+	} else {
+		pane.wake_error = None;
+	}
+	pane.instance = taken.instance;
+	if let Some(histories) = histories {
+		histories.retain(|(id, inst, _)| *id != pane.id || *inst == taken.instance);
+	}
+	daemon.unregister_cold_inbox(native(pane.id));
+	pane.install_mirror(taken.term);
+	pane.error = None;
+	// Awake again; what was typed or clicked asleep stays for its
+	// live surface to replay.
+	pane.hibernated = false;
+	pane.waking = false;
+	pane.pending_chunks.clear();
+	pane.hibernate_meta = None;
+	pane.cold_search = None;
+	seed(pane);
 }
 
 /// Sleeping pane `pane`'s (the daemon's id) terminal, from what its daemon
@@ -4085,12 +4127,14 @@ fn hibernated_terminal(
 			tracing::warn!(pane, "cannot decode a sleeping pane's surface header");
 		}
 	}
+	let inbox = stencil_term::Inbox::new();
+	client.register_cold_inbox(pane, &inbox);
 	let mut term = stencil_term::Terminal::remote(
 		screen,
 		Asleep { pane, client: client.clone(), input: input.clone() },
-		&stencil_term::Inbox::new(),
+		&inbox,
 	);
-	term.suppress_focus_reports();
+	term.set_local_navigation(true);
 	term
 }
 

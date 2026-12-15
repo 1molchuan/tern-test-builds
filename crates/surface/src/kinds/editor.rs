@@ -230,6 +230,32 @@ impl Decor {
 			paste,
 		})
 	}
+
+	/// Serializes this decoration with remapped UTF-16 bounds `from..to`.
+	fn to_value(&self, from: usize, to: usize) -> Value {
+		let mut map = serde_json::Map::new();
+		map.insert("from".into(), Value::from(from));
+		map.insert("to".into(), Value::from(to));
+		if !self.s.is_empty() {
+			map.insert("s".into(), Value::String(self.s.clone()));
+		}
+		if !self.fx.is_empty() {
+			map.insert("fx".into(), Value::String(self.fx.clone()));
+		}
+		if let Some(blob) = &self.blob {
+			map.insert("blob".into(), Value::String(blob.clone()));
+		}
+		if let Some(atom) = self.atom {
+			map.insert("atom".into(), Value::Bool(atom));
+		}
+		if let Some(rich_atom) = &self.rich_atom {
+			map.insert("richAtom".into(), rich_atom.clone());
+		}
+		if let Some(plain) = &self.plain {
+			map.insert("plain".into(), Value::String(plain.clone()));
+		}
+		Value::Object(map)
+	}
 }
 
 /// One decoration's bounds in the text being edited. While native edits
@@ -2093,6 +2119,35 @@ pub fn replace(m: &Mounted, typo: &Misspelling, with: &str) -> Option<Value> {
 /// it: a modal or `readonly` field, a `secret`, typing kept for its program.
 pub fn content(ui: &Document, m: &Mounted) -> Option<(String, usize)> {
 	editable(ui, m).map(|(text, cursor)| (text.to_owned(), cursor))
+}
+
+/// Editor `m`'s text, caret (UTF-16), and remapped `decor` as native editing
+/// works on them ([`Ed::state`], [`Ed::edit_decor`]).
+///
+/// Returns `Some(Value::Null)` for `decor` when the node previously had
+/// decorations that were all removed by local edits, `Some(Value::Array(_))`
+/// when remapped decorations remain, or `None` when the node had no
+/// decorations.
+pub fn content_with_decor(ui: &Document, m: &Mounted) -> Option<(String, usize, Option<Value>)> {
+	let ed = m.get::<Ed>()?;
+	if ed.modal || ed.secret.is_some() || !ed.ahead.kept.is_empty() {
+		return None;
+	}
+	let (text, cursor) = ed.state(ui.now)?;
+	let decor = if ed.decor.is_empty() {
+		None
+	} else {
+		let remapped: Vec<Value> = ed
+			.edit_decor(ui.now)
+			.map(|d| d.decor.to_value(d.from, d.to))
+			.collect();
+		if remapped.is_empty() {
+			Some(Value::Null)
+		} else {
+			Some(Value::Array(remapped))
+		}
+	};
+	Some((text.to_owned(), cursor, decor))
 }
 
 /// Whether editor `m` has [`content`] now, without copying its text.

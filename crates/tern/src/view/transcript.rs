@@ -49,13 +49,14 @@ pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
 	let Some(handle) = app.stage.grid_handle(id) else {
 		return false;
 	};
-	if !handle
-		.with_grid(&mut app.ui, |grid, ui| grid.copy(ui, None))
-		.unwrap_or(false)
-	{
-		return false;
+	let outcome = handle
+		.with_grid(&mut app.ui, |grid, ui| grid.copy_outcome(ui, None, true))
+		.unwrap_or(stencil_termview::CopyOutcome::None);
+	match outcome {
+		stencil_termview::CopyOutcome::None => return false,
+		stencil_termview::CopyOutcome::Copied => app.ui.clear_selection(),
+		stencil_termview::CopyOutcome::Deferred => {},
 	}
-	app.ui.clear_selection();
 	app.render();
 	true
 }

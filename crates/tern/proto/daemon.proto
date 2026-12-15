@@ -762,15 +762,23 @@ message Request {
   // (level 84).
   message Hibernate {
     uint64 pane = 1;
+    uint64 id = 2;
   }
   // Wake a sleeping pane: run its program again (level 84).
   message Wake {
     uint64 pane = 1;
+    uint64 id = 2;
   }
   // Pin a pane awake (`on`) or let hibernation take it again (level 84).
   message SetKeepAwake {
     uint64 pane = 1;
     bool on = 2;
+    uint64 id = 3;
+  }
+  // Replace a pane's program atomically, asleep or awake (level 84).
+  message RestartPane {
+    Spawn spawn = 1;
+    uint64 id = 2;
   }
   // Ask for one cold chunk of a sleeping pane's surface (level 84).
   message SurfaceChunk {
@@ -1088,7 +1096,7 @@ message Request {
     SurfaceChunk surface_chunk = 90;
     SurfaceSearch surface_search = 91;
     // Stop the current program in any sleep phase and spawn its replacement.
-    Spawn restart_pane = 92;
+    RestartPane restart_pane = 92;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1350,6 +1358,10 @@ message Reply {
     // (`stencil_term::Screen::save`) since level 13; a level-12 daemon's
     // `TSS5` bytes, which `stencil_term::Screen::restore` also reads.
     bytes screen = 6;
+    // Monotonic per-pane lifecycle instance (level 84).
+    uint64 instance = 7;
+    // Correlates an atomic `Request.RestartPane` reply (level 84).
+    uint64 restart_id = 8;
   }
   // A pane's scrollback at width `cols`.
   message History {
@@ -1456,6 +1468,8 @@ message Reply {
     string error = 2;
     // The failed replacement retired the previous pane (level 84).
     bool terminal = 3;
+    // Correlates an atomic `Request.RestartPane` reply (level 84).
+    uint64 restart_id = 4;
   }
   // One entry of a directory listing.
   message Entry {
@@ -1900,16 +1914,22 @@ message Reply {
     bytes tail_screen = 9;
     // How many cold chunks the snapshot holds.
     uint32 tail_chunks = 10;
-    // The newest chunks, sent ahead so the window can scroll at once.
-    repeated SurfaceChunk initial_chunks = 11;
+    // Chunk indices already preloaded into the header/tail or sent ahead.
+    repeated uint32 loaded_chunks = 11;
     // Why the last wake failed, if it did.
     optional string wake_error = 12;
     // Identifies this snapshot across chunk and search requests.
     uint64 snapshot = 13;
+    // Monotonic per-pane lifecycle instance (level 84).
+    uint64 instance = 14;
+    // Number of scrollback history lines available on disk (level 84).
+    uint64 history_lines = 15;
   }
   // A sleeping pane started waking (level 84).
   message Waking {
     uint64 pane = 1;
+    // Monotonic per-pane lifecycle instance (level 84).
+    uint64 instance = 2;
   }
   // One cold chunk of a sleeping pane's surface (level 84).
   message SurfaceChunk {
@@ -1935,6 +1955,8 @@ message Reply {
   message SleepAnswer {
     uint64 pane = 1;
     optional string error = 2;
+    uint64 id = 3;
+    bool input = 4;
   }
   // Initial sleep eligibility and pin, and changes to either (level 84).
   message SleepState {

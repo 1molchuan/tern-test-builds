@@ -191,6 +191,9 @@ struct Modes {
 	/// screen of its own between the program and this one
 	/// ([`Screen::behind_conpty`]). A reset keeps it: the `ConPTY` stays.
 	win32_input:       bool,
+	/// Local-navigation mode for frozen/hibernated mirrors: suppresses host
+	/// reports and mouse reporting so the view scrolls locally.
+	local_navigation:  bool,
 }
 
 impl Default for Modes {
@@ -219,6 +222,7 @@ impl Default for Modes {
 			decsace:           false,
 			modify_other_keys: 0,
 			win32_input:       false,
+			local_navigation:  false,
 		}
 	}
 }

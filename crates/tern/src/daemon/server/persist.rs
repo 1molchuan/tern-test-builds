@@ -23,27 +23,35 @@ pub(super) struct Restart {
 /// The state file and when the state last went into it.
 pub(super) struct Saves {
 	/// The state file.
-	pub(super) store:        Store,
+	pub(super) store:              Store,
 	/// Panes changed (output, sizes, exits) since the last save.
-	pub(super) dirty:        bool,
+	pub(super) dirty:              bool,
 	/// A pane's OSC 7577 resume records changed and should be saved at once.
-	pub(super) resume_dirty: bool,
+	pub(super) resume_dirty:       bool,
 	/// A structure arrived since the last save.
-	pub(super) relaid:       bool,
+	pub(super) relaid:             bool,
 	/// The state file may hold a structure (one was saved, restored or
 	/// handed over): [`Daemon::state`] empties it once none is left.
-	pub(super) stored:       bool,
+	pub(super) stored:             bool,
 	/// When the state was last saved.
-	pub(super) saved_at:     Option<Instant>,
+	pub(super) saved_at:           Option<Instant>,
 	/// When a layout or pane autosave was last sent.
-	pub(super) relaid_at:    Option<Instant>,
+	pub(super) relaid_at:          Option<Instant>,
+	/// Cold snapshot paths queued to unlink only after the next manifest save
+	/// commits.
+	pub(super) retire_snapshots:   Vec<PathBuf>,
+	/// Cold snapshot filenames retained from GC after failed or panicked
+	/// pane restores.
+	pub(super) retained_snapshots: std::collections::HashSet<String>,
 }
 
 impl Saves {
 	/// Whether changed panes are due a save at `now`: immediately when OSC 7577
-	/// resume records changed, else every [`state::SAVE_EVERY`].
+	/// resume records changed or cold snapshots await retirement, else every
+	/// [`state::SAVE_EVERY`].
 	fn panes_due(&self, now: Instant) -> bool {
 		self.resume_dirty
+			|| !self.retire_snapshots.is_empty()
 			|| (self.dirty
 				&& self
 					.saved_at
@@ -120,14 +128,22 @@ impl Daemon {
 		}
 		if self.windows.layouts.is_empty() {
 			if self.saves.release() {
-				self.saves.store.save(StateUpdate::Full(State {
-					next_block: self.windows.next_block,
-					layouts:    BTreeMap::new(),
-					theme:      self.defaults.looks.theme,
-					surfaces:   self.defaults.told.then_some(self.defaults.looks.surfaces),
-					panes:      Vec::new(),
-				}));
+				let retire = std::mem::take(&mut self.saves.retire_snapshots);
+				self.saves.store.save(StateUpdate::full(
+					State {
+						next_block: self.windows.next_block,
+						layouts:    BTreeMap::new(),
+						theme:      self.defaults.looks.theme,
+						surfaces:   self.defaults.told.then_some(self.defaults.looks.surfaces),
+						panes:      Vec::new(),
+					},
+					retire,
+				));
 				self.saves.saved(now, true);
+			} else {
+				for path in self.saves.retire_snapshots.drain(..) {
+					ColdSnapshot::remove(&path);
+				}
 			}
 			// Nothing stored yet: clear `relaid` so the loop does not spin at
 			// 50 ms, but keep `dirty` and per-pane `state_dirty` so the first
@@ -154,14 +170,18 @@ impl Daemon {
 				Self::snapshot_pane(pane, p, state::PANE_HISTORY_CAP)
 			})
 			.collect();
-		self.saves.store.save(StateUpdate::Delta(StateDelta {
-			next_block: self.windows.next_block,
-			layouts: self.windows.layouts.clone(),
-			theme: self.defaults.looks.theme,
-			surfaces: self.defaults.told.then_some(self.defaults.looks.surfaces),
-			live_ids,
-			dirty_panes,
-		}));
+		let retire = std::mem::take(&mut self.saves.retire_snapshots);
+		self.saves.store.save(StateUpdate::delta(
+			StateDelta {
+				next_block: self.windows.next_block,
+				layouts: self.windows.layouts.clone(),
+				theme: self.defaults.looks.theme,
+				surfaces: self.defaults.told.then_some(self.defaults.looks.surfaces),
+				live_ids,
+				dirty_panes,
+			},
+			retire,
+		));
 		self.saves.saved(now, pane_due);
 	}
 
@@ -336,8 +356,14 @@ impl Daemon {
 					restored.push(id);
 					seeded.push(kept);
 				},
-				Some(false) => seeded.push(kept),
+				Some(false) => {
+					if !self.panes.contains_key(&id) {
+						self.retain_snapshot_name(kept.hibernate_snapshot.as_deref());
+					}
+					seeded.push(kept);
+				},
 				None => {
+					self.retain_snapshot_name(kept.hibernate_snapshot.as_deref());
 					self.drop_pane(id);
 					self.sync_panes();
 					lost.push(id);
@@ -367,8 +393,11 @@ impl Daemon {
 			return false;
 		}
 		// A pane that slept sleeps on, no program started.
-		if pane.hibernated && self.restore_asleep(&pane, &window) {
-			return false;
+		if pane.hibernated {
+			if self.restore_asleep(&pane, &window) {
+				return false;
+			}
+			self.retain_snapshot_name(pane.hibernate_snapshot.as_deref());
 		}
 		let seed = state::seed(
 			&pane,
@@ -431,8 +460,9 @@ impl Daemon {
 	pub(super) fn restart_plan(&self, pane: &PaneState, running: bool) -> Restart {
 		let Launch { program, args, cwd, relaunched, typed, resume_argv } =
 			self.plan_launch(pane, running);
-		let resume_file =
-			resume_argv.as_deref().and_then(|argv| self.resume_file_for(pane.pane, argv));
+		let resume_file = resume_argv
+			.as_deref()
+			.and_then(|argv| self.resume_file_for(pane.pane, argv));
 		Restart { program, args, cwd, relaunched, typed, resume_file }
 	}
 

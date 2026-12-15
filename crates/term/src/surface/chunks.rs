@@ -249,6 +249,19 @@ impl FrozenSurfaceArchive {
 		block_heights: &HashMap<String, f32, S>,
 		target_blocks_per_chunk: usize,
 	) -> Option<Self> {
+		Self::from_surface_at(surface, block_heights, target_blocks_per_chunk, 0)
+	}
+
+	/// Freezes `surface`'s `main` into chunks at surface clock `now`, freezing
+	/// clocked ages as snapshots do. Returns `None` without a `main` region or
+	/// if any serialized chunk or region exceeds [`MAX_UNPACKED`].
+	#[must_use]
+	pub fn from_surface_at<S: BuildHasher>(
+		surface: &Surface,
+		block_heights: &HashMap<String, f32, S>,
+		target_blocks_per_chunk: usize,
+		now: u64,
+	) -> Option<Self> {
 		let doc = surface.doc();
 		let root = doc.root();
 		let main = doc.get("main").filter(|n| n.parent() == Some(root.id()))?;
@@ -270,7 +283,9 @@ impl FrozenSurfaceArchive {
 		for (index, blocks) in runs.iter().enumerate() {
 			let (top_ids, nodes): (Vec<String>, Vec<Value>) = blocks
 				.iter()
-				.filter_map(|block| Some((block.id().to_owned(), doc.subtree_wire(block.id())?)))
+				.filter_map(|block| {
+					Some((block.id().to_owned(), doc.subtree_wire_at(block.id(), now)?))
+				})
 				.unzip();
 			let height: f32 = blocks
 				.iter()
@@ -302,10 +317,19 @@ impl FrozenSurfaceArchive {
 				});
 				put_text(&mut search, "");
 			}
+			if search.len() > MAX_UNPACKED {
+				return None;
+			}
 			let search = lz4_flex::compress_prepend_size(&search);
 			let chunk = DecodedChunk { index, top_ids, nodes, settled };
 			let json = serde_json::to_vec(&chunk).ok()?;
+			if json.len() > MAX_UNPACKED {
+				return None;
+			}
 			let packed = lz4_flex::compress_prepend_size(&json);
+			if packed.len() > MAX_UNPACKED {
+				return None;
+			}
 			let block_count = u32::try_from(chunk.top_ids.len()).ok()?;
 			chunks.push(ChunkMeta {
 				index,
@@ -334,10 +358,13 @@ impl FrozenSurfaceArchive {
 		remember(root);
 		remember(main);
 		if let Some(dock) = doc.get("dock").filter(|n| n.parent() == Some(root.id())) {
-			regions.push(doc.subtree_wire(dock.id())?);
+			regions.push(doc.subtree_wire_at(dock.id(), now)?);
 			doc.walk(dock, &mut remember);
 		}
 		let regions = serde_json::to_vec(&regions).ok()?;
+		if regions.len() > MAX_UNPACKED {
+			return None;
+		}
 		let header = FrozenSurfaceHeader {
 			surface_id: surface.id().to_owned(),
 			role: surface.role.clone(),

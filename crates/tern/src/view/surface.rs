@@ -809,6 +809,12 @@ pub enum Ask {
 		/// The surface's event (`{"ev": "action", …}`).
 		event: Value,
 	},
+	/// A hibernated surface's internal widget handler mutated the composer
+	/// draft locally; persist it to the screen and wake queue.
+	KeepDraft {
+		/// The pane whose composer draft changed.
+		pane: u64,
+	},
 }
 
 /// Whether hibernated surface event `event` is the user acting on a
@@ -817,7 +823,7 @@ pub enum Ask {
 fn wakes(event: &Value) -> bool {
 	matches!(
 		event.get("ev").and_then(Value::as_str),
-		Some("action" | "submit" | "change" | "activate")
+		Some("action" | "submit" | "change" | "activate" | "select")
 	)
 }
 
@@ -1310,6 +1316,9 @@ impl Views {
 				&& surface
 					.role()
 					.is_some_and(|role| role.starts_with("lens.plugin."));
+			if hibernated && m.view.take_local_draft_dirty() {
+				asks.push(Ask::KeepDraft { pane });
+			}
 			if let Some(r) = surface.reveal()
 				&& r.serial > m.reveal
 			{
@@ -1780,14 +1789,19 @@ impl Views {
 		term: &Terminal,
 		shown: bool,
 	) -> Option<stencil_ui::HostText> {
-		let live = term.screen().surfaces().live_id();
+		let surfaces = term.screen().surfaces();
+		let target = if asleep(surfaces) {
+			surfaces.active_inline_id()
+		} else {
+			surfaces.live_id()
+		};
 		let mut text = None;
 		let mut found = false;
 		for m in &mut self.mounted {
-			let is_live = !found && Some(m.key) == live;
-			found |= is_live;
-			let t = m.view.host_text(ui, shown && is_live);
-			if is_live {
+			let is_target = !found && Some(m.key) == target;
+			found |= is_target;
+			let t = m.view.host_text(ui, shown && is_target);
+			if is_target {
 				text = t;
 			}
 		}
@@ -1833,27 +1847,50 @@ impl Views {
 		}
 	}
 
+	/// [`Views::editing`], to edit through.
+	pub fn editing_mut(&mut self, term: &Terminal) -> Option<&mut View> {
+		if asleep(term.screen().surfaces()) {
+			self.active_inline_mut(term)
+		} else {
+			self.live_mut(term)
+		}
+	}
+
+	/// Drains queued teardown asks ([`Ask::Unmedia`], [`Ask::Gone`]) so callers
+	/// that unmount surfaces outside `after_draw` can dispatch them at once.
+	pub fn take_parted(&mut self, asks: &mut Vec<Ask>) {
+		asks.append(&mut self.parted);
+	}
+
 	/// The hibernated session surface's composer draft as edited here
 	/// ([`View::local_draft`]), kept on its screen
 	/// ([`stencil_term::Screen::set_hibernated_draft`]) so it draws at
 	/// once and survives the view; `None` while the pane is not asleep or
 	/// shows no composer editor.
-	pub fn keep_draft(&self, ui: &Document, term: &mut Terminal) -> Option<(String, String, usize)> {
+	pub fn keep_draft(
+		&self,
+		ui: &Document,
+		term: &mut Terminal,
+	) -> Option<stencil_surface::LocalDraft> {
 		let surfaces = term.screen().surfaces();
 		if !asleep(surfaces) {
 			return None;
 		}
 		let key = surfaces.active_inline_id()?;
-		let (node, text, cursor) = self
+		let draft = self
 			.mounted
 			.iter()
 			.find(|m| m.key == key)?
 			.view
 			.local_draft(ui)?;
-		term
-			.screen_mut()
-			.set_hibernated_draft(key, &node, text.clone(), cursor);
-		Some((node, text, cursor))
+		term.screen_mut().set_hibernated_draft(
+			key,
+			&draft.node,
+			draft.text.clone(),
+			draft.cursor,
+			draft.decor.clone(),
+		);
+		Some(draft)
 	}
 
 	/// Whether any surface is mounted.
@@ -1981,9 +2018,10 @@ impl Views {
 				.and_then(|view| view.redraft(ui, node, text, cursor))
 				.is_some();
 			if redrafted {
+				let decor = text.is_empty().then_some(Value::Null);
 				term
 					.screen_mut()
-					.set_hibernated_draft(key, node, text.to_owned(), cursor);
+					.set_hibernated_draft(key, node, text.to_owned(), cursor, decor);
 			}
 			return redrafted;
 		}
@@ -3191,11 +3229,14 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				let Some(p) = app.session.pane_mut(pane) else {
 					continue;
 				};
-				p.wake_input
-					.get_or_insert_default()
+				p.wake_queue()
 					.push(crate::session::WakeInput::Action(event));
 				app.session.wake_pane(pane);
 				app.render();
+			},
+			Ask::KeepDraft { pane } => {
+				let wake = app.session.settings.hibernate.wake_on_type;
+				super::composer::keep_draft(app, pane, wake);
 			},
 			Ask::Menu { pane, key, node, item, x, y, items, from } => {
 				let detail = if super::phone::on(app) {

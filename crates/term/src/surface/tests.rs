@@ -770,8 +770,13 @@ fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_sn
 	assert_eq!(s.surfaces().features(), ProgramFeatures::default());
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	assert_eq!(s.surfaces().app(), Some("omp"));
-	let both =
-		ProgramFeatures { edit: true, undo: true, send: true, live_audio: false, hibernate: false };
+	let both = ProgramFeatures {
+		edit:       true,
+		undo:       true,
+		send:       true,
+		live_audio: false,
+		hibernate:  false,
+	};
 	assert_eq!(s.surfaces().features(), both, "unknown features are ignored");
 	// A window attaching later restores the name and features without
 	// answering them.
@@ -3200,9 +3205,10 @@ fn a_hibernated_surface_keeps_main_and_dock_across_a_snapshot_and_is_adopted() {
 fn a_hibernated_composer_keeps_its_draft_edited_locally() {
 	let mut s = hibernation_screen(1);
 	let key = surface_s1(&s).key();
-	assert!(!s.set_hibernated_draft(key, "ed", "early".into(), 5), "only once hibernated");
+	assert!(!s.set_hibernated_draft(key, "ed", "early".into(), 5, None), "only once hibernated");
 	let draft = surface_s1(&s).composer_draft().expect("a composer");
 	assert_eq!((draft.node_id.as_str(), draft.text.as_str()), ("ed", "draft"));
+	assert!(draft.focused);
 	assert!(!draft.has_attachments);
 	s.feed(&msg(
 		"f",
@@ -3213,13 +3219,108 @@ fn a_hibernated_composer_keeps_its_draft_edited_locally() {
 	));
 	assert!(s.hibernate_live_surfaces());
 	let epoch = surface_s1(&s).doc().epoch();
-	assert!(s.set_hibernated_draft(key, "ed", "ȟ𝄞 words".into(), "ȟ𝄞".len()));
+	let decor = json!([{"from": 0, "to": 2, "kind": "mention"}]);
+	assert!(s.set_hibernated_draft(key, "ed", "ȟ𝄞 words".into(), "ȟ𝄞".len(), Some(decor.clone())));
 	assert!(surface_s1(&s).doc().epoch().newer_than(Some(epoch)));
 	let node = surface_s1(&s).doc().get("ed").unwrap();
 	assert_eq!(node.prop("cursor"), Some(&json!(3)));
 	assert!(node.prop("anchor").is_none());
-	assert!(!s.set_hibernated_draft(key, "p0", "x".into(), 1), "not a dock field");
+	assert_eq!(node.prop("decor"), Some(&decor));
+	assert!(s.set_hibernated_draft(key, "ed", "cleared".into(), 7, Some(Value::Null)));
+	assert!(
+		surface_s1(&s)
+			.doc()
+			.get("ed")
+			.unwrap()
+			.prop("decor")
+			.is_none()
+	);
+	assert!(!s.set_hibernated_draft(key, "p0", "x".into(), 1, None), "not a dock field");
 	let draft = surface_s1(&s).composer_draft().expect("a composer");
-	assert_eq!(draft.text, "ȟ𝄞 words");
+	assert_eq!(draft.text, "cleared");
 	assert!(draft.has_attachments);
+}
+
+#[test]
+fn composer_draft_respects_blocking_overlay_and_writable_prompt_rules() {
+	let mut s = hibernation_screen(1);
+	assert!(surface_s1(&s).composer_draft().unwrap().focused);
+
+	// A blocking overlay clears `focused` even while the editor holds doc focus.
+	s.feed(&msg(
+		"f",
+		&json!({"sf":"s1", "s":2, "ops":[
+			["add", "ov", "s1", null, {"id":"ov", "k":"col", "p":{"role":"omp.overlay.permission"}}]
+		]}),
+	));
+	assert!(!surface_s1(&s).composer_draft().unwrap().focused);
+
+	// Removing the overlay restores `focused`.
+	s.feed(&msg("f", &json!({"sf":"s1", "s":3, "ops":[["del", "ov"]]})));
+	assert!(surface_s1(&s).composer_draft().unwrap().focused);
+
+	// Readonly editor is not a writable prompt composer.
+	s.feed(&msg("f", &json!({"sf":"s1", "s":4, "ops":[["set", "ed", {"readonly": true}]]})));
+	assert!(surface_s1(&s).composer_draft().is_none());
+}
+
+#[test]
+fn from_surface_at_freezes_clocked_ages() {
+	let mut s = hibernation_screen(1);
+	s.set_surface_clock(1000);
+	s.feed(&msg(
+		"f",
+		&json!({"sf":"s1", "s":2, "ops":[
+			["add", "tm", "p0", null, {"id":"tm", "k":"elapsed", "p":{"age": 500}}],
+			["add", "cd", "p0", null, {"id":"cd", "k":"elapsed", "p":{"age": -1000}}]
+		]}),
+	));
+	s.set_surface_clock(4000);
+	assert_eq!(s.surface_clock(), 4000);
+	let archive = FrozenSurfaceArchive::from_surface_at(
+		surface_s1(&s),
+		&HashMap::<String, f32>::new(),
+		4,
+		s.surface_clock(),
+	)
+	.unwrap();
+	let chunk = archive.decode_chunk(0).unwrap();
+	let p0 = chunk.nodes.iter().find(|n| n["id"] == "p0").unwrap();
+	let tm = p0["c"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|n| n["id"] == "tm")
+		.unwrap();
+	let cd = p0["c"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|n| n["id"] == "cd")
+		.unwrap();
+	assert_eq!(tm["p"]["age"], json!(3500));
+	assert_eq!(cd["p"]["age"], json!(-1));
+}
+
+#[test]
+fn local_navigation_suppresses_mouse_and_host_reports() {
+	let mut s = Screen::new(80, 24);
+	// Enable mouse tracking (?1000), focus events (?1004), visibility (?2033),
+	// in-band resize (?2048).
+	s.feed(b"\x1b[?1000h\x1b[?1004h\x1b[?2033h\x1b[?2048h");
+	assert!(s.mouse_reporting());
+	assert!(s.focus_events());
+	assert!(s.visibility_reports());
+	assert!(s.inband_resize());
+
+	s.set_local_navigation(true);
+	assert!(s.local_navigation());
+	assert!(!s.mouse_reporting());
+	assert!(!s.focus_events());
+	assert!(!s.visibility_reports());
+	assert!(!s.inband_resize());
+
+	s.set_local_navigation(false);
+	assert!(!s.local_navigation());
+	assert!(s.mouse_reporting());
 }

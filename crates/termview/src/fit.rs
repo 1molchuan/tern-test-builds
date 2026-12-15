@@ -186,8 +186,13 @@ impl Grid {
 			reason = "cell sizes are small positive pixel counts"
 		)]
 		let cell = CellSize::new((m.w * scale).round() as u32, (m.h * scale).round() as u32);
+		let local_nav = screen.local_navigation();
+		if !local_nav {
+			self.sizing.last_local = None;
+		}
 		let changed = (cols, rows) != (screen.cols(), screen.rows()) || screen.cell_size() != cell;
-		if !changed && !term.size_untold() {
+		let local_same = local_nav && self.sizing.last_local == Some((cols, rows, cell));
+		if !changed && (!term.size_untold() || local_same) {
 			if term.has_deferred_reflow() {
 				let due = self.sizing.sized + PROMPT_HOLD_MS;
 				if ui.now < due {
@@ -203,6 +208,9 @@ impl Grid {
 		}
 		if changed {
 			self.sizing.sized = ui.now;
+		}
+		if local_nav {
+			self.sizing.last_local = Some((cols, rows, cell));
 		}
 		let due = self.sizing.sized + PROMPT_HOLD_MS;
 		let tell = !(screen.redraws_prompt() && ui.now < due);

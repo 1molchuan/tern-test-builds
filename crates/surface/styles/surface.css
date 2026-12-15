@@ -1442,6 +1442,10 @@
 	:scope ::after {
 		animation-play-state: paused !important;
 	}
+	:scope > :is([data-role='omp.user'], [data-role='omp.assistant'], [data-role='omp.error']),
+	.sf-main > :is([data-role='omp.user'], [data-role='omp.assistant'], [data-role='omp.error']) {
+		animation: none !important;
+	}
 }
 @scope (.sf-region) {
 	.sf-cold-chunk {

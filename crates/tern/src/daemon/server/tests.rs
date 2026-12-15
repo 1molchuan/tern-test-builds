@@ -3550,6 +3550,7 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		keep_open: false,
 		prompt: None,
 		wrote_at: Instant::now(),
+		last_input_at: Instant::now(),
 		window: window.to_owned(),
 		handles: HandleTracker::new(),
 		resume: Vec::new(),
@@ -3572,6 +3573,7 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		attention: Attention::new(),
 		sleep: Sleep::Awake,
 		keep_awake: false,
+		instance: 1,
 		last_cpu: None,
 	});
 }
@@ -5203,7 +5205,7 @@ fn a_cold_snapshot_reads_back_whole_or_by_the_chunk_and_orphans_go() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut screen = stencil_term::Screen::with_config(80, 24, surface_config());
 	screen.feed(&chat_surface(40));
-	let freezing = freeze(&screen);
+	let freezing = freeze(&screen).expect("freezes chat surface");
 	let archive = freezing
 		.archive
 		.as_ref()
@@ -5226,10 +5228,13 @@ fn a_cold_snapshot_reads_back_whole_or_by_the_chunk_and_orphans_go() {
 		command:          None,
 		draft:            Some(String::from("draft")),
 		has_surface:      true,
+		has_dock:         true,
 		alt_screen:       false,
+		history_lines:    0,
+		wake_on_show:     false,
 		hibernated_at_ms: 7,
 	};
-	let path = dir.path().join(snapshot_name(3));
+	let path = dir.path().join(snapshot_name(3, 4));
 	ColdSnapshot::save(&path, &meta, &freezing.screen, &freezing.history, &archive.encode())
 		.expect("saved");
 	assert_eq!(ColdSnapshot::load_meta(&path).expect("its metadata"), meta);
@@ -5246,18 +5251,15 @@ fn a_cold_snapshot_reads_back_whole_or_by_the_chunk_and_orphans_go() {
 	assert!(!archive.search_text("needle", false, &[]).is_empty());
 	assert!(archive.search_text("needle", true, &[]).is_empty(), "case counts when asked");
 	// Windows get the screen with the newest chunks.
-	let frozen = tail(freezing.screen.clone(), Some(archive), surface_config());
+	let frozen = tail(&freezing.screen, Some(archive), surface_config());
 	assert_eq!(frozen.tail_chunks as usize, archive.header.chunks.len());
-	assert!((1..=2).contains(&frozen.initial_chunks.len()), "{}", frozen.initial_chunks.len());
-	assert_eq!(
-		frozen.initial_chunks.last().map(|c| c.chunk),
-		archive.header.chunks.last().map(|c| c.index)
-	);
+	assert!((1..=2).contains(&frozen.loaded_chunks.len()), "{}", frozen.loaded_chunks.len());
+	assert_eq!(frozen.loaded_chunks.last().copied(), archive.header.chunks.last().map(|c| c.index));
 	// Anything else is no snapshot; snapshots no pane keeps go.
-	let junk = dir.path().join(snapshot_name(4));
+	let junk = dir.path().join(snapshot_name(4, 1));
 	std::fs::write(&junk, b"not a snapshot").expect("writes");
 	assert!(ColdSnapshot::load_meta(&junk).is_err());
-	ColdSnapshot::gc_orphans(dir.path(), &std::iter::once(snapshot_name(3)).collect());
+	ColdSnapshot::gc_orphans(dir.path(), &std::iter::once(snapshot_name(3, 4)).collect());
 	assert!(path.is_file());
 	assert!(!junk.exists());
 }
@@ -5275,6 +5277,7 @@ fn chat_program() {
 	use stencil_encoding::base64::{Engine as _, STANDARD};
 	let session = std::env::current_dir().unwrap().join("session.jsonl");
 	let encoded = STANDARD.encode(session.as_os_str().as_encoded_bytes());
+	let resumed = std::env::var_os("TERN_HIBERNATE_RESUME").is_some();
 	let mut output = std::io::stdout().lock();
 	output.write_all(&chat_surface(40)).unwrap();
 	write!(output, "\x1b]1337;SetUserVar=omp_session_file={encoded}\x07").unwrap();
@@ -5282,6 +5285,11 @@ fn chat_program() {
 	let mut line = String::new();
 	while std::io::stdin().read_line(&mut line).unwrap() > 0 {
 		std::fs::write("received", &line).unwrap();
+		if resumed {
+			std::fs::write("delivered", &line).unwrap();
+			write!(output, "got {line}").unwrap();
+			output.flush().unwrap();
+		}
 	}
 }
 
@@ -5335,6 +5343,7 @@ fn sleepy_daemon(dir: &Path, command: &str) -> (Wakeup, Daemon, Frames, PathBuf)
 			prompt:    None,
 			plugin:    None,
 			limits:    None,
+			reopens:   None,
 		}),
 	);
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -5372,25 +5381,29 @@ fn a_sleeping_pane_answers_asleep_and_wakes_with_what_was_typed() {
 		return;
 	}
 	let dir = tempfile::tempdir().expect("tmp");
-	let command = "cat chat.tsp; exec /usr/bin/awk '{ print \"got \" $0; fflush() }'";
-	let (wakeup, mut daemon, window, _session) = sleepy_daemon(dir.path(), command);
-	daemon.note(Note::Request(1, Request::Hibernate { pane: 7 }));
+	let command = format!("exec {CHAT_PROGRAM}");
+	let (wakeup, mut daemon, window, _session) = sleepy_daemon(dir.path(), &command);
+	daemon.note(Note::Request(1, Request::Hibernate { id: 1, pane: 7 }));
 	settle_sleep(&mut daemon, &wakeup);
 	let info = daemon.panes[&7].info(7, daemon.can_sleep(7));
 	assert!(info.hibernated && info.exited.is_none(), "{info:?}");
-	let snapshot = dir.path().join("hibernated").join(snapshot_name(7));
+	let generation = daemon.panes[&7].frozen().unwrap().meta.snapshot;
+	let snapshot = dir
+		.path()
+		.join("hibernated")
+		.join(snapshot_name(7, generation));
 	assert!(snapshot.is_file(), "{}", snapshot.display());
 	let replies = heard(&window);
 	let told = replies.iter().find_map(|reply| match reply {
-		Reply::Hibernated { pane: 7, tail_chunks, initial_chunks, omp_session_file, .. } => {
-			Some((*tail_chunks, initial_chunks.len(), omp_session_file.is_some()))
+		Reply::Hibernated { pane: 7, tail_chunks, loaded_chunks, omp_session_file, .. } => {
+			Some((*tail_chunks, loaded_chunks.len(), omp_session_file.is_some()))
 		},
 		_ => None,
 	});
-	let Some((tail_chunks, initial, omp)) = told else {
+	let Some((tail_chunks, loaded, omp)) = told else {
 		panic!("no sleep told: {replies:?}");
 	};
-	assert!(tail_chunks >= 1 && initial >= 1 && omp);
+	assert!(tail_chunks >= 1 && loaded >= 1 && omp);
 	daemon.note(Note::Request(1, Request::Resize {
 		pane:   7,
 		cols:   100,
@@ -5400,7 +5413,6 @@ fn a_sleeping_pane_answers_asleep_and_wakes_with_what_was_typed() {
 	}));
 	let info = daemon.panes[&7].info(7, daemon.can_sleep(7));
 	assert_eq!((info.cols, info.rows), (100, 30));
-	let generation = daemon.panes[&7].frozen().unwrap().meta.snapshot;
 	for snapshot in [generation.wrapping_add(1), generation] {
 		daemon.request(1, Request::SurfaceChunk { pane: 7, snapshot, chunk: 0 });
 	}
@@ -5473,7 +5485,7 @@ fn a_sleeping_pane_answers_asleep_and_wakes_with_what_was_typed() {
 	assert!(
 		heard(&window)
 			.iter()
-			.any(|r| matches!(r, Reply::Waking { pane: 7 }))
+			.any(|r| matches!(r, Reply::Waking { pane: 7, .. }))
 	);
 }
 
@@ -5485,16 +5497,13 @@ fn a_pane_nothing_resumes_stays_awake_and_a_pinned_one_never_idles_to_sleep() {
 	let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
 	fed_pane(&mut daemon, 7, "");
 	let _window = hello_at(&mut daemon, 1, wire::VERSION);
-	daemon.note(Note::Request(1, Request::Hibernate { pane: 7 }));
+	daemon.note(Note::Request(1, Request::Hibernate { id: 1, pane: 7 }));
 	assert!(daemon.panes[&7].sleep.is_awake(), "nothing would run its program again");
 	assert!(
-		!dir
-			.path()
-			.join("hibernated")
-			.join(snapshot_name(7))
-			.exists()
+		std::fs::read_dir(dir.path().join("hibernated"))
+			.map_or(true, |mut entries| entries.next().is_none())
 	);
-	daemon.note(Note::Request(1, Request::SetKeepAwake { pane: 7, on: true }));
+	daemon.note(Note::Request(1, Request::SetKeepAwake { id: 2, pane: 7, on: true }));
 	assert!(daemon.panes[&7].info(7, daemon.can_sleep(7)).keep_awake);
 	assert_eq!(daemon.sleep_blocker(7, false), Some("it is pinned awake"));
 	assert_eq!(daemon.sleep_blocker(7, true), None, "its user may still put it to sleep");
@@ -5504,9 +5513,9 @@ fn a_pane_nothing_resumes_stays_awake_and_a_pinned_one_never_idles_to_sleep() {
 #[test]
 fn a_sleeping_pane_whose_session_file_went_stays_asleep_and_says_why() {
 	let dir = tempfile::tempdir().expect("tmp");
-	let (wakeup, mut daemon, window, session) =
-		sleepy_daemon(dir.path(), "cat chat.tsp; exec /bin/cat > delivered");
-	daemon.note(Note::Request(1, Request::Hibernate { pane: 7 }));
+	let command = format!("exec {CHAT_PROGRAM}");
+	let (wakeup, mut daemon, window, session) = sleepy_daemon(dir.path(), &command);
+	daemon.note(Note::Request(1, Request::Hibernate { id: 1, pane: 7 }));
 	settle_sleep(&mut daemon, &wakeup);
 	assert!(daemon.panes[&7].is_hibernated());
 	heard(&window);
@@ -5521,12 +5530,17 @@ fn a_sleeping_pane_whose_session_file_went_stays_asleep_and_says_why() {
 		)),
 		"{replies:?}"
 	);
-	let snapshot = dir.path().join("hibernated").join(snapshot_name(7));
+	let snapshot = daemon.panes[&7].sleep.snapshot_path().unwrap().to_owned();
 	assert!(snapshot.is_file(), "the frozen transcript stays");
 	assert!(
 		replies
 			.iter()
-			.any(|reply| matches!(reply, Reply::SleepAnswer { pane: 7, error: Some(_) }))
+			.any(|reply| matches!(reply, Reply::SleepAnswer {
+				pane: 7,
+				error: Some(_),
+				input: true,
+				..
+			}))
 	);
 	// The rejected "x" must not be prepended to the sender's retry.
 	std::fs::write(&session, b"{}\n").unwrap();
@@ -5556,6 +5570,7 @@ mod hibernation {
 			prompt:    None,
 			plugin:    None,
 			limits:    None,
+			reopens:   None,
 		}
 	}
 
@@ -5641,8 +5656,10 @@ mod hibernation {
 		daemon.poll_sleepers();
 		assert!(daemon.panes[&7].sleep.is_awake() && job.alive());
 		assert!(!path.exists());
+		let mut replies = applied(&mut daemon, &window, 1);
+		replies.extend(applied(&mut daemon, &window, 1));
 		assert!(
-			heard(&window)
+			replies
 				.iter()
 				.any(|r| matches!(r, Reply::Snapshot { pane: 7, .. }))
 		);
@@ -5695,22 +5712,24 @@ mod hibernation {
 	#[test]
 	fn explicit_restart_wins_even_when_wake_already_committed() {
 		let dir = tempfile::tempdir().unwrap();
-		let (wakeup, mut daemon, window, _) =
-			sleepy_daemon(dir.path(), "cat chat.tsp; exec /bin/cat");
+		let command = format!("exec {CHAT_PROGRAM}");
+		let (wakeup, mut daemon, window, _) = sleepy_daemon(dir.path(), &command);
 		daemon.begin_hibernate(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
 		daemon.wake(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
 		let before = daemon.panes[&7].term.child_pid().unwrap();
-		heard(&window);
-		daemon
-			.request(1, Request::RestartPane { spawn: shell(dir.path(), &["-c", "exec /bin/cat"]) });
+		applied(&mut daemon, &window, 1);
+		daemon.request(1, Request::RestartPane {
+			id:    9,
+			spawn: shell(dir.path(), &["-c", "exec /bin/cat"]),
+		});
 		assert_ne!(daemon.panes[&7].term.child_pid().unwrap(), before);
 		let replies = heard(&window);
 		assert!(
 			replies
 				.iter()
-				.any(|r| matches!(r, Reply::Snapshot { pane: 7, .. }))
+				.any(|r| matches!(r, Reply::Snapshot { pane: 7, restart_id: 9, .. }))
 		);
 		assert!(
 			replies
@@ -5743,11 +5762,16 @@ mod hibernation {
 			started: owner.started,
 			exited_at_ms: None,
 		});
-		daemon.request(1, Request::Hibernate { pane: 7 });
+		daemon.request(1, Request::Hibernate { id: 1, pane: 7 });
 		assert!(
 			heard(&window)
 				.iter()
-				.any(|reply| matches!(reply, Reply::SleepAnswer { pane: 7, error: Some(_) }))
+				.any(|reply| matches!(reply, Reply::SleepAnswer {
+					id:    1,
+					pane:  7,
+					error: Some(_),
+					input: false,
+				}))
 		);
 		assert!(daemon.panes[&7].sleep.is_awake());
 		assert!(jobs.iter().all(|pid| process::same_alive(*pid, None)));
@@ -5771,7 +5795,7 @@ mod hibernation {
 		let replies = heard(frames);
 		let refusal = replies
 			.iter()
-			.position(|r| matches!(r, Reply::SleepAnswer { pane: 7, error: Some(_) }))
+			.position(|r| matches!(r, Reply::SleepAnswer { pane: 7, error: Some(_), input: true, .. }))
 			.expect("the script was told its input was rejected");
 		let fence = replies
 			.iter()
@@ -5784,8 +5808,8 @@ mod hibernation {
 	fn script_input_fence_waits_for_delivery_and_is_released_on_close() {
 		for close in [false, true] {
 			let dir = tempfile::tempdir().unwrap();
-			let (wakeup, mut daemon, _window, _) =
-				sleepy_daemon(dir.path(), "cat chat.tsp; exec /bin/cat > delivered");
+			let command = format!("exec {CHAT_PROGRAM}");
+			let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), &command);
 			let cli = script(&mut daemon);
 			daemon.begin_hibernate(7).unwrap();
 			settle_sleep(&mut daemon, &wakeup);
@@ -5835,7 +5859,7 @@ mod hibernation {
 		synced(&mut daemon, &second, 2, 7, epoch, None);
 		let mut spawn = shell(dir.path(), &[]);
 		spawn.plugin = Some(launch);
-		daemon.request(1, Request::RestartPane { spawn });
+		daemon.request(1, Request::RestartPane { id: 10, spawn });
 		assert!(!daemon.panes.contains_key(&7));
 		for window in [&first, &second] {
 			let replies = heard(window);
@@ -5869,6 +5893,7 @@ mod hibernation {
 		let term = &daemon.panes[&7].term;
 		let shell = term.child_pid().unwrap();
 		let chat = term.foreground_pgid().unwrap() as u32;
+		applied(&mut daemon, &window, 1);
 		let cli = script(&mut daemon);
 		daemon.begin_hibernate(7).unwrap();
 		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"private") });
@@ -5881,11 +5906,11 @@ mod hibernation {
 				.any(|r| matches!(r, Reply::Inspect { .. }))
 		);
 		assert!(
-			heard(&window)
+			applied(&mut daemon, &window, 1)
 				.iter()
 				.any(|r| matches!(r, Reply::Inspect { id: 43, .. }))
 		);
-		daemon.request(1, Request::Wake { pane: 7 });
+		daemon.request(1, Request::Wake { id: 1, pane: 7 });
 		let replacement = dir.path().join("replacement");
 		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
 			replacement.exists()
@@ -5900,12 +5925,14 @@ mod hibernation {
 		daemon.poll_sleepers();
 		assert!(daemon.panes[&7].sleep.is_awake());
 		assert_refused_before_fence(&cli);
-		let replies = heard(&window);
-		assert!(
-			replies
-				.iter()
-				.any(|r| matches!(r, Reply::SleepAnswer { pane: 7, error: Some(_) }))
-		);
+		let mut replies = applied(&mut daemon, &window, 1);
+		replies.extend(applied(&mut daemon, &window, 1));
+		assert!(replies.iter().any(|r| matches!(r, Reply::SleepAnswer {
+			pane: 7,
+			error: Some(_),
+			input: true,
+			..
+		})));
 		assert!(
 			replies
 				.iter()
@@ -5938,9 +5965,9 @@ mod hibernation {
 				_ => {},
 			}
 			applied(&mut daemon, &window, 1);
-			daemon.request(1, Request::RestartPane { spawn: spawn.clone() });
+			daemon.request(1, Request::RestartPane { id: 11, spawn: spawn.clone() });
 			let replies = applied(&mut daemon, &window, 1);
-			assert!(matches!(replies.first(), Some(Reply::Failed { pane: 7, .. })));
+			assert!(matches!(replies.first(), Some(Reply::Failed { pane: 7, restart_id: 11, .. })));
 			assert!(replies.iter().any(|r| matches!(r, Reply::Synced {
 				pane: 7,
 				replayed: false,
@@ -5962,21 +5989,32 @@ mod hibernation {
 			assert_eq!(
 				replies
 					.iter()
-					.any(|r| matches!(r, Reply::Waking { pane: 7 })),
+					.any(|r| matches!(r, Reply::Waking { pane: 7, .. })),
 				phase == 2
 			);
 		}
 	}
 
 	#[test]
-	fn hibernating_a_foreground_job_keeps_its_job_control_shell() {
+	fn hibernating_a_foreground_job_keeps_its_integrated_job_control_shell() {
 		let dir = tempfile::tempdir().unwrap();
 		let (wakeup, notes) = channel().unwrap();
 		let store = Store::new(Some(dir.path().join("daemon.state")));
 		let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
 		let _window = hello_at(&mut daemon, 1, wire::VERSION);
-		daemon.request(1, Request::Spawn(shell(dir.path(), &["-i"])));
-		let shell = daemon.panes[&7].term.child_pid().unwrap();
+		let integrated_shell = if Path::new("/bin/zsh").is_file() {
+			"/bin/zsh"
+		} else {
+			"/bin/bash"
+		};
+		let mut spawn = shell(dir.path(), &[]);
+		spawn.program = integrated_shell.into();
+		daemon.request(1, Request::Spawn(spawn));
+		assert!(daemon.panes[&7].term.integrated());
+		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+			state::at_prompt(daemon.panes[&7].term.screen())
+		});
+		let shell_pid = daemon.panes[&7].term.child_pid().unwrap();
 		install_chat(dir.path());
 		let token = stencil_term::resume::Token::generate().unwrap();
 		daemon
@@ -5985,10 +6023,8 @@ mod hibernation {
 			.unwrap()
 			.term
 			.set_resume_token(token.clone());
-		daemon.request(1, Request::Input {
-			pane:  7,
-			bytes: Bytes::from(format!("set -m; {CHAT_PROGRAM}\r")),
-		});
+		daemon
+			.request(1, Request::Input { pane: 7, bytes: Bytes::from(format!("{CHAT_PROGRAM}\r")) });
 		run_until(&mut daemon, &wakeup, &[], |daemon, _| daemon.panes[&7].handles.handle.is_some());
 		let group = daemon.panes[&7].term.foreground_pgid().unwrap() as u32;
 		daemon.begin_hibernate(7).unwrap();
@@ -5999,20 +6035,41 @@ mod hibernation {
 			.kept_shell
 			.as_ref()
 			.unwrap();
-		assert_eq!(kept.child_pid(), Some(shell));
+		assert_eq!(kept.child_pid(), Some(shell_pid));
 		assert_eq!(kept.resume_token(), Some(&token));
-		assert!(process::same_alive(shell, None));
+		assert!(state::at_prompt(kept.screen()));
+		assert!(process::same_alive(shell_pid, None));
 		assert!(!process::same_alive(group, None));
+	}
+
+	#[test]
+	fn non_integrated_shell_is_not_retained_without_osc_133_proof() {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, notes) = channel().unwrap();
+		let store = Store::new(Some(dir.path().join("daemon.state")));
+		let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
+		let _window = hello_at(&mut daemon, 1, wire::VERSION);
+		daemon.request(1, Request::Spawn(shell(dir.path(), &["-i"])));
+		assert!(!daemon.panes[&7].term.integrated());
+		install_chat(dir.path());
+		daemon.request(1, Request::Input {
+			pane:  7,
+			bytes: Bytes::from(format!("set -m; {CHAT_PROGRAM}\r")),
+		});
+		run_until(&mut daemon, &wakeup, &[], |daemon, _| daemon.panes[&7].handles.handle.is_some());
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		assert!(daemon.panes[&7].frozen().unwrap().kept_shell.is_none());
 	}
 
 	#[test]
 	fn sleep_then_immediate_wake_keeps_input_from_a_departed_sender_in_order() {
 		let dir = tempfile::tempdir().unwrap();
-		let command = "cat chat.tsp; exec /bin/cat > delivered";
-		let (wakeup, mut daemon, window, _) = sleepy_daemon(dir.path(), command);
-		daemon.request(1, Request::Hibernate { pane: 7 });
+		let command = format!("exec {CHAT_PROGRAM}");
+		let (wakeup, mut daemon, window, _) = sleepy_daemon(dir.path(), &command);
+		daemon.request(1, Request::Hibernate { id: 1, pane: 7 });
 		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"first") });
-		daemon.request(1, Request::Wake { pane: 7 });
+		daemon.request(1, Request::Wake { id: 2, pane: 7 });
 		assert!(Daemon::snapshot_pane(7, &daemon.panes[&7], 0).hibernated);
 		assert!(daemon.pack(-1, -1).is_err(), "no handoff in the middle of a stop");
 		daemon.request(1, Request::Paste {
@@ -6023,7 +6080,12 @@ mod hibernation {
 		assert!(
 			heard(&window)
 				.iter()
-				.any(|reply| matches!(reply, Reply::SleepAnswer { pane: 7, error: Some(_) }))
+				.any(|reply| matches!(reply, Reply::SleepAnswer {
+					pane: 7,
+					error: Some(_),
+					input: true,
+					..
+				}))
 		);
 		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b" second\r") });
 		daemon.note(Note::Gone(1));
@@ -6053,14 +6115,115 @@ mod hibernation {
 				.iter()
 				.any(|reply| matches!(reply, Reply::Hibernated { pane: 7, wake_error: Some(_), .. }))
 		);
-		std::fs::write(dir.path().join("chat.sh"), "cat chat.tsp; exec /bin/cat > delivered\n")
-			.unwrap();
+		std::fs::write(dir.path().join("chat.sh"), format!("exec {CHAT_PROGRAM}\n")).unwrap();
 		daemon.wake(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
 		run_until(&mut daemon, &wakeup, &[], |_, _| {
 			std::fs::read(dir.path().join("delivered")).is_ok_and(|text| text == b"saved\n")
 		});
 		assert!(!path.exists());
+	}
+
+	#[test]
+	fn an_unrelated_program_cannot_steal_queued_input_on_wake() {
+		let dir = tempfile::tempdir().unwrap();
+		let stolen = dir.path().join("stolen");
+		let command = "cat chat.tsp; exec /bin/cat > stolen";
+		let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), command);
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"secret\r") });
+		assert!(daemon.panes[&7].is_waking());
+		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+			let Sleep::Waking(w) = &daemon.panes[&7].sleep else {
+				return false;
+			};
+			w.staging.screen().surfaces().live().is_some()
+				&& w.staging.child_pid().and_then(process::name).as_deref() == Some("cat")
+		});
+		daemon.poll_sleepers();
+		assert!(daemon.panes[&7].is_waking(), "cat must not satisfy omp wake identity");
+		assert!(
+			std::fs::metadata(&stolen).map_or(true, |m| m.len() == 0),
+			"unrelated process must not receive queued input"
+		);
+		if let Sleep::Waking(w) = &mut daemon.panes.get_mut(&7).unwrap().sleep {
+			w.started = Instant::now() - Duration::from_secs(60);
+		}
+		daemon.poll_sleepers();
+		assert!(daemon.panes[&7].is_hibernated(), "wake fails back to hibernated on timeout");
+		assert!(std::fs::metadata(&stolen).map_or(true, |m| m.len() == 0));
+	}
+
+	#[test]
+	fn osc7577_program_matching_rejects_arbitrary_argv1_and_allows_interpreters() {
+		let s = |words: &[&str]| words.iter().map(|&w| w.to_owned()).collect::<Vec<_>>();
+		assert!(matches_osc7577_program(&s(&["/usr/local/bin/myprog"]), &s(&["myprog", "--flag"])));
+		assert!(matches_osc7577_program(
+			&s(&["/usr/local/bin/myprog"]),
+			&s(&["/usr/bin/python3", "/usr/local/bin/myprog"]),
+		));
+		assert!(
+			matches_osc7577_program(&s(&["/usr/local/bin/myprog"]), &s(&["bun", "/tmp/myprog"]),)
+		);
+		assert!(!matches_osc7577_program(
+			&s(&["/usr/local/bin/myprog"]),
+			&s(&["/bin/cat", "/tmp/myprog"]),
+		));
+		assert!(!matches_osc7577_program(&s(&["python3", "app.py"]), &s(&["python3", "other.py"]),));
+		assert!(matches_osc7577_program(
+			&s(&["python3", "app.py"]),
+			&s(&["python3", "/path/to/app.py"]),
+		));
+	}
+
+	#[test]
+	fn cpu_delta_treats_disappeared_process_as_discontinuous_and_counts_new_children() {
+		assert_eq!(cpu_delta(&[(10, 100, 50)], &[(10, 100, 80)]), Some(30));
+		assert_eq!(cpu_delta(&[(10, 100, 50)], &[(10, 100, 60), (20, 200, 40)]), Some(50));
+		assert_eq!(cpu_delta(&[(10, 100, 50), (20, 200, 40)], &[(10, 100, 60)]), None);
+		assert_eq!(cpu_delta(&[(10, 100, 50)], &[(10, 101, 60)]), None);
+	}
+
+	#[test]
+	fn disconnected_cli_input_is_retired_on_wake_error() {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), "exit 0");
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		let _cli = script(&mut daemon);
+		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"window\r") });
+		daemon.request(2, Request::Input { pane: 7, bytes: Bytes::from_static(b"cli-stale\r") });
+		daemon.note(Note::Gone(2));
+		settle_sleep(&mut daemon, &wakeup);
+		assert!(daemon.panes[&7].is_hibernated());
+		std::fs::write(dir.path().join("chat.sh"), format!("exec {CHAT_PROGRAM}\n")).unwrap();
+		daemon.wake(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		run_until(&mut daemon, &wakeup, &[], |_, _| {
+			std::fs::read(dir.path().join("delivered")).is_ok_and(|text| text == b"window\n")
+		});
+	}
+
+	#[test]
+	fn lazy_restore_wakes_on_shown_while_manual_hibernation_does_not() {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), "exit 0");
+		// Ordinary hibernated pane does NOT wake on Shown.
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		assert!(!daemon.panes[&7].frozen().unwrap().wake_on_show);
+		daemon.request(1, Request::Shown { panes: vec![7] });
+		assert!(daemon.panes[&7].is_hibernated(), "ordinary hibernate does not wake on tab show");
+		// Lazily restored pane wakes when first shown.
+		let saved = Daemon::snapshot_pane(7, &daemon.panes[&7], usize::MAX);
+		daemon.drop_pane(7);
+		let mut live_saved = saved;
+		live_saved.hibernated = false;
+		assert!(daemon.restore_lazily(&live_saved, ""));
+		assert!(daemon.panes[&7].frozen().unwrap().wake_on_show);
+		daemon.request(1, Request::Shown { panes: vec![7] });
+		assert!(daemon.panes[&7].is_waking(), "lazy restore wakes when first shown");
 	}
 
 	#[test]
@@ -6091,7 +6254,7 @@ mod hibernation {
 	fn pinned_live_pane_survives_ordinary_restart() {
 		let dir = tempfile::tempdir().unwrap();
 		let (wakeup, mut daemon, window, _) = sleepy_daemon(dir.path(), "exit 0");
-		daemon.request(1, Request::SetKeepAwake { pane: 7, on: true });
+		daemon.request(1, Request::SetKeepAwake { id: 1, pane: 7, on: true });
 		assert!(
 			heard(&window)
 				.iter()
@@ -6111,8 +6274,8 @@ mod hibernation {
 	#[test]
 	fn legacy_window_blocks_sleep_and_attaching_wakes_a_cold_pane() {
 		let dir = tempfile::tempdir().unwrap();
-		let (wakeup, mut daemon, _window, _) =
-			sleepy_daemon(dir.path(), "cat chat.tsp; exec /bin/cat");
+		let command = format!("exec {CHAT_PROGRAM}");
+		let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), &command);
 		let _legacy = hello_at(&mut daemon, 2, wire::HIBERNATE_LEVEL - 1);
 		assert!(daemon.sleep_blocker(7, false).is_some());
 		assert!(daemon.begin_hibernate(7).is_err());
@@ -6172,14 +6335,70 @@ mod hibernation {
 		let path = daemon.panes[&7].sleep.snapshot_path().unwrap().to_owned();
 		daemon.wake(7).unwrap();
 		heard(&window);
-		daemon
-			.request(1, Request::RestartPane { spawn: shell(dir.path(), &["-c", "exec /bin/cat"]) });
+		daemon.request(1, Request::RestartPane {
+			id:    12,
+			spawn: shell(dir.path(), &["-c", "exec /bin/cat"]),
+		});
 		assert!(daemon.panes[&7].sleep.is_awake());
 		assert!(!path.exists());
 		assert!(
 			heard(&window)
 				.iter()
-				.any(|reply| matches!(reply, Reply::Snapshot { pane: 7, .. }))
+				.any(|reply| matches!(reply, Reply::Snapshot { pane: 7, restart_id: 12, .. }))
+		);
+	}
+
+	#[test]
+	fn cold_scrollback_pages_while_hibernated() {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, mut daemon, window, _) = sleepy_daemon(dir.path(), "exit 0");
+		{
+			let screen = daemon.panes.get_mut(&7).unwrap().term.screen_mut();
+			for i in 0..40 {
+				screen.feed(format!("cold-history-line-{i}\r\n").as_bytes());
+			}
+		}
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		let snapshot = daemon.panes[&7].frozen().unwrap().meta.snapshot;
+		let history_lines = daemon.panes[&7].frozen().unwrap().meta.history_lines;
+		assert!(history_lines > 0, "scrollback lines recorded in ColdMeta");
+		applied(&mut daemon, &window, 1);
+		let epoch = daemon.epoch;
+		let replies = synced(&mut daemon, &window, 1, 7, epoch, None);
+		assert!(replies.iter().any(|r| matches!(
+			r,
+			Reply::Synced { pane: 7, lines, generation, .. }
+			if *lines == history_lines && *generation == snapshot
+		)));
+		daemon.request(1, Request::HistoryPage {
+			pane:       7,
+			before:     history_lines,
+			max:        64 * 1024,
+			generation: snapshot,
+		});
+		let page = heard(&window);
+		assert!(
+			page.iter().any(|r| matches!(
+				r,
+				Reply::History { pane: 7, bytes, generation, .. }
+				if !bytes.is_empty() && *generation == snapshot
+			)),
+			"expected non-empty cold scrollback page: {page:?}"
+		);
+		// Generation mismatch resyncs instead of returning stale lines.
+		daemon.request(1, Request::HistoryPage {
+			pane:       7,
+			before:     history_lines,
+			max:        64 * 1024,
+			generation: snapshot.wrapping_add(1),
+		});
+		let resync = applied(&mut daemon, &window, 1);
+		assert!(
+			resync
+				.iter()
+				.any(|r| matches!(r, Reply::Hibernated { pane: 7, .. })),
+			"generation mismatch should resync cold pane: {resync:?}"
 		);
 	}
 }

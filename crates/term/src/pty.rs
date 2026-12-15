@@ -1508,10 +1508,9 @@ impl Terminal {
 		}
 	}
 
-	/// Disables focus, visibility and in-band resize reports on a sleeping
-	/// mirror.
-	pub fn suppress_focus_reports(&mut self) {
-		self.state.screen_mut().suppress_focus_reports();
+	/// Enables or disables local-navigation mode on a frozen/hibernated mirror.
+	pub fn set_local_navigation(&mut self, on: bool) {
+		self.state.screen_mut().set_local_navigation(on);
 	}
 
 	/// Reports a focus transition to the program, when it asked for them

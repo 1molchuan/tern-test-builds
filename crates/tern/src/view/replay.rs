@@ -121,6 +121,8 @@ pub fn start(app: &mut Tern, dir: &Path) -> Result<(), String> {
 				exited,
 				keep_open,
 				screen: Bytes::from(screen),
+				instance: 0,
+				restart_id: 0,
 			});
 			let bytes = Bytes::from(history);
 			client.replay(Reply::History {

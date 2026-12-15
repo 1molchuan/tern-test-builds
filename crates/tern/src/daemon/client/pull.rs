@@ -230,6 +230,14 @@ impl Pull {
 		}
 	}
 
+	/// Clears pane `pane`'s live sync cursor so a reconnect asks for a fresh
+	/// snapshot rather than replaying against a discarded inbox.
+	pub(super) fn invalidate(&mut self, pane: u64) {
+		if let Some(mirror) = self.mirrors.get_mut(&pane) {
+			mirror.cursor = None;
+		}
+	}
+
 	/// The window dropped sleeping pane `pane`'s mirror: it is synced afresh
 	/// (no output to resume from) once the window shows the pane again.
 	pub(super) fn evict_hibernated(&mut self, pane: u64) {
@@ -267,8 +275,20 @@ impl Pull {
 			let epoch = self.epoch.unwrap_or(0);
 			let mirror = self.mirrors.entry(pane).or_insert_with(Mirror::due);
 			// Hibernated already completed this sync without a live
-			// cursor. The window may even have evicted it since.
+			// cursor. Record scrollback numbering so cold HistoryPage
+			// requests can run when lines > 0; reconnect still sends
+			// have: None while mirror.asleep is true.
 			if mirror.asleep {
+				if !replayed {
+					mirror.cursor = Some(SyncCursor::new(epoch, seq, numbering));
+					mirror.before = lines;
+					mirror.more = lines > 0;
+					mirror.first = mirror.more;
+					mirror.wanted = false;
+					if self.page == Some(pane) {
+						self.page = None;
+					}
+				}
 				self.pump(out);
 				return;
 			}
@@ -453,7 +473,10 @@ impl Pull {
 				out.push(Request::Sync {
 					pane,
 					epoch,
-					have: mirror.cursor.filter(|c| c.same_epoch(epoch)).map(|c| c.seq),
+					have: mirror
+						.cursor
+						.filter(|c| !mirror.asleep && c.same_epoch(epoch))
+						.map(|c| c.seq),
 				});
 			}
 		}

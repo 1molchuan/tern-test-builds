@@ -219,7 +219,7 @@ impl Reopen {
 /// The shell a pane runs in ([`crate::profile::shell`]), which decides how
 /// a relaunch of its `-c COMMAND` passes it the session file, and how a
 /// [`typed_reopen`] quotes it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Flavor {
 	/// A POSIX shell (`zsh`, `bash`, `sh`): the file is its first positional
 	/// parameter.
@@ -294,6 +294,54 @@ impl Flavor {
 			self.word_into(word, &mut line);
 		}
 		Some(line)
+	}
+
+	/// Runs `line` in this shell with environment variable `key=value` scoped
+	/// to that command alone.
+	pub(super) fn with_env(self, key: &str, value: &str, line: &str) -> String {
+		let mut command = String::new();
+		match self {
+			Self::Posix => {
+				command.push_str(key);
+				command.push('=');
+				self.word_into(value, &mut command);
+				command.push(' ');
+				command.push_str(line);
+			},
+			Self::Fish => {
+				command.push_str("env ");
+				command.push_str(key);
+				command.push('=');
+				self.word_into(value, &mut command);
+				command.push(' ');
+				command.push_str(line);
+			},
+			Self::Nu => {
+				command.push_str("with-env {");
+				command.push_str(key);
+				command.push_str(": ");
+				self.quoted_into(value, &mut command);
+				command.push_str("} { ");
+				command.push_str(line);
+				command.push_str(" }");
+			},
+			Self::PowerShell => {
+				command.push_str("$__tern_prev = $env:");
+				command.push_str(key);
+				command.push_str("; $env:");
+				command.push_str(key);
+				command.push_str(" = ");
+				self.quoted_into(value, &mut command);
+				command.push_str("; try { ");
+				command.push_str(line);
+				command.push_str(" } finally { if ($null -eq $__tern_prev) { Remove-Item Env:");
+				command.push_str(key);
+				command.push_str(" -ErrorAction SilentlyContinue } else { $env:");
+				command.push_str(key);
+				command.push_str(" = $__tern_prev } }");
+			},
+		}
+		command
 	}
 
 	/// Runs a resume line from `cwd` in a retained shell, never from a
@@ -1180,14 +1228,37 @@ pub(super) struct StateDelta {
 	pub(super) dirty_panes: Vec<PaneState>,
 }
 
-/// An update handed to [`Store::save`].
+/// The payload of a [`StateUpdate`]: a complete snapshot or an incremental
+/// delta.
 #[derive(Debug)]
-pub(super) enum StateUpdate {
+pub(super) enum StateUpdateKind {
 	/// A complete state snapshot (shutdown, handoff, or clearing an empty
 	/// state).
 	Full(State),
 	/// A delta updating only changed panes and pruning removed ones.
 	Delta(StateDelta),
+}
+
+/// An update handed to [`Store::save`], with any cold snapshot files that must
+/// only be unlinked once the manifest save commits.
+#[derive(Debug)]
+pub(super) struct StateUpdate {
+	/// Complete state snapshot or incremental delta.
+	pub(super) kind:             StateUpdateKind,
+	/// Cold snapshot paths retired once the manifest save succeeds.
+	pub(super) retire_snapshots: Vec<PathBuf>,
+}
+
+impl StateUpdate {
+	/// A complete state snapshot update.
+	pub(super) const fn full(state: State, retire_snapshots: Vec<PathBuf>) -> Self {
+		Self { kind: StateUpdateKind::Full(state), retire_snapshots }
+	}
+
+	/// An incremental delta update.
+	pub(super) const fn delta(delta: StateDelta, retire_snapshots: Vec<PathBuf>) -> Self {
+		Self { kind: StateUpdateKind::Delta(delta), retire_snapshots }
+	}
 }
 
 /// Top-level metadata and live pane ordering for an assembled [`State`].
@@ -1254,9 +1325,9 @@ impl Assembler {
 	}
 
 	/// Applies `update` in arrival order and returns the latest metadata.
-	fn apply(&mut self, update: StateUpdate) -> StateMeta {
+	fn apply(&mut self, update: StateUpdateKind) -> StateMeta {
 		match update {
-			StateUpdate::Full(state) => {
+			StateUpdateKind::Full(state) => {
 				self.panes.clear();
 				self.dirty.clear();
 				let mut live_ids = Vec::with_capacity(state.panes.len());
@@ -1272,7 +1343,7 @@ impl Assembler {
 					live_ids,
 				}
 			},
-			StateUpdate::Delta(delta) => {
+			StateUpdateKind::Delta(delta) => {
 				for pane in delta.dirty_panes {
 					self.insert(pane);
 				}
@@ -1479,20 +1550,22 @@ impl Store {
 		Some(self.path.as_ref()?.with_added_extension("push"))
 	}
 
-	/// The state a daemon before this one left, if it is readable.
-	pub(super) fn load(&self) -> Option<State> {
-		let path = self.path.as_ref()?;
+	/// The state a daemon before this one left: `Ok(Some(state))` when read,
+	/// `Ok(None)` when absent, and `Err(error)` when unreadable or corrupt.
+	pub(super) fn load(&self) -> io::Result<Option<State>> {
+		let Some(path) = self.path.as_ref() else {
+			return Ok(None);
+		};
 		let _span = tracing::debug_span!("daemon_state_load", path = %path.display()).entered();
 		match read_state(path) {
 			Ok(state) => {
 				tracing::info!(count = state.panes.len(), "daemon state loaded");
-				Some(state)
+				Ok(Some(state))
 			},
+			Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
 			Err(error) => {
-				if error.kind() != io::ErrorKind::NotFound {
-					tracing::warn!(path = %path.display(), error = %error, "cannot load daemon state");
-				}
-				None
+				tracing::warn!(path = %path.display(), error = %error, "cannot load daemon state");
+				Err(error)
 			},
 		}
 	}
@@ -1555,10 +1628,13 @@ pub fn read_state(path: &Path) -> io::Result<State> {
 fn write_all(path: &Path, rx: &Receiver<StateUpdate>, seed: Vec<PaneState>) {
 	let mut log = Log::new(path);
 	let mut assembler = Assembler::with_seed(seed);
+	let mut retire = Vec::new();
 	while let Ok(update) = rx.recv() {
-		let mut meta = assembler.apply(update);
+		retire.extend(update.retire_snapshots);
+		let mut meta = assembler.apply(update.kind);
 		while let Ok(newer) = rx.try_recv() {
-			meta = assembler.apply(newer);
+			retire.extend(newer.retire_snapshots);
+			meta = assembler.apply(newer.kind);
 		}
 		let manifest = assembler.manifest(&meta);
 		let _span = tracing::debug_span!(
@@ -1571,6 +1647,19 @@ fn write_all(path: &Path, rx: &Receiver<StateUpdate>, seed: Vec<PaneState>) {
 		match log.save_delta(&manifest, &assembler.dirty) {
 			Ok(bytes) => {
 				assembler.dirty.clear();
+				for snap in retire.drain(..) {
+					match std::fs::remove_file(&snap) {
+						Ok(()) => {},
+						Err(error) if error.kind() == io::ErrorKind::NotFound => {},
+						Err(error) => {
+							tracing::warn!(
+								path = %snap.display(),
+								%error,
+								"cannot remove retired cold pane snapshot"
+							);
+						},
+					}
+				}
 				tracing::debug!(bytes, "daemon state saved");
 			},
 			Err(error) => {
@@ -2528,7 +2617,7 @@ mod tests {
 		let small = state.panes[1].history.clone();
 		let pane_cap = state.panes[0].history.len() / 2;
 		let mut assembler = Assembler::default();
-		let meta = assembler.apply(StateUpdate::Full(state));
+		let meta = assembler.apply(StateUpdateKind::Full(state));
 		let manifest = assembler.manifest(&meta);
 		let pane_lines = |assembler: &Assembler, id: u64| {
 			let mut p = pane(id, 0);
@@ -2578,7 +2667,7 @@ mod tests {
 
 		// Layout-only delta keeps both prior panes in the manifest and leaves
 		// seeded payloads pending until flushed.
-		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
+		let meta = assembler.apply(StateUpdateKind::Delta(StateDelta {
 			next_block:  10,
 			layouts:     layout(r#"{"v":1}"#),
 			theme:       Theme::default(),
@@ -2600,7 +2689,7 @@ mod tests {
 		p1_next.cwd = String::from("/one-updated");
 		let mut p2_next = p2;
 		p2_next.cwd = String::from("/two-updated");
-		let _ = assembler.apply(StateUpdate::Delta(StateDelta {
+		let _ = assembler.apply(StateUpdateKind::Delta(StateDelta {
 			next_block:  11,
 			layouts:     layout(r#"{"v":2}"#),
 			theme:       Theme::default(),
@@ -2608,7 +2697,7 @@ mod tests {
 			live_ids:    vec![1, 2],
 			dirty_panes: vec![p1_next],
 		}));
-		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
+		let meta = assembler.apply(StateUpdateKind::Delta(StateDelta {
 			next_block:  12,
 			layouts:     layout(r#"{"v":3}"#),
 			theme:       Theme::default(),
@@ -2626,7 +2715,7 @@ mod tests {
 
 		// Removing pane 1 from `live_ids` prunes it from both metadata and
 		// pending dirty payloads while keeping pane 2.
-		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
+		let meta = assembler.apply(StateUpdateKind::Delta(StateDelta {
 			next_block:  13,
 			layouts:     layout(r#"{"v":4}"#),
 			theme:       Theme::default(),
@@ -2643,7 +2732,7 @@ mod tests {
 
 		// A full update replaces the pane map completely (e.g. closing all
 		// windows).
-		let meta = assembler.apply(StateUpdate::Full(State {
+		let meta = assembler.apply(StateUpdateKind::Full(State {
 			next_block: 14,
 			layouts:    BTreeMap::new(),
 			theme:      Theme::default(),
@@ -2668,34 +2757,43 @@ mod tests {
 		let mut store = Store::new(Some(path.clone()));
 		store.seed(vec![p1.clone(), p2]);
 		// First save is layout-only: seeded panes must stay on disk.
-		store.save(StateUpdate::Delta(StateDelta {
-			next_block:  5,
-			layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":1}"#))]),
-			theme:       Theme::default(),
-			surfaces:    None,
-			live_ids:    vec![1, 2],
-			dirty_panes: Vec::new(),
-		}));
+		store.save(StateUpdate::delta(
+			StateDelta {
+				next_block:  5,
+				layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":1}"#))]),
+				theme:       Theme::default(),
+				surfaces:    None,
+				live_ids:    vec![1, 2],
+				dirty_panes: Vec::new(),
+			},
+			Vec::new(),
+		));
 		// Back-to-back dirty deltas for distinct panes.
 		p1.cwd = String::from("/updated-1");
 		let mut p3 = pane(3, 5);
 		p3.cwd = String::from("/added-3");
-		store.save(StateUpdate::Delta(StateDelta {
-			next_block:  6,
-			layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":2}"#))]),
-			theme:       Theme::default(),
-			surfaces:    None,
-			live_ids:    vec![1, 2],
-			dirty_panes: vec![p1],
-		}));
-		store.save(StateUpdate::Delta(StateDelta {
-			next_block:  7,
-			layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":3}"#))]),
-			theme:       Theme::default(),
-			surfaces:    None,
-			live_ids:    vec![1, 3],
-			dirty_panes: vec![p3],
-		}));
+		store.save(StateUpdate::delta(
+			StateDelta {
+				next_block:  6,
+				layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":2}"#))]),
+				theme:       Theme::default(),
+				surfaces:    None,
+				live_ids:    vec![1, 2],
+				dirty_panes: vec![p1],
+			},
+			Vec::new(),
+		));
+		store.save(StateUpdate::delta(
+			StateDelta {
+				next_block:  7,
+				layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":3}"#))]),
+				theme:       Theme::default(),
+				surfaces:    None,
+				live_ids:    vec![1, 3],
+				dirty_panes: vec![p3],
+			},
+			Vec::new(),
+		));
 		store.close();
 
 		let loaded = read_state(&path).expect("saved state reads back");
@@ -2716,5 +2814,32 @@ mod tests {
 		assert!(at_prompt(&screen));
 		screen.feed(b"ls\r\n\x1b]133;C\x07out\r\n");
 		assert!(!at_prompt(&screen));
+	}
+
+	#[test]
+	fn store_load_distinguishes_absent_from_corrupt_and_retires_snapshots_after_save() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("daemon.state");
+		let mut store = Store::new(Some(path.clone()));
+		assert!(matches!(store.load(), Ok(None)), "absent file is Ok(None)");
+
+		std::fs::write(&path, b"corrupt state bytes").expect("writes corrupt");
+		assert!(store.load().is_err(), "corrupt file is Err");
+
+		let snap = dir.path().join("pane-1-42.snap");
+		std::fs::write(&snap, b"snapshot").expect("writes snap");
+		store.save(StateUpdate::full(
+			State {
+				next_block: 1,
+				layouts:    BTreeMap::from([(String::new(), String::from(r#"{"tabs":[]}"#))]),
+				theme:      Theme::default(),
+				surfaces:   None,
+				panes:      Vec::new(),
+			},
+			vec![snap.clone()],
+		));
+		store.close();
+		assert!(!snap.exists(), "retired snapshot unlinked after manifest save commits");
+		assert!(matches!(store.load(), Ok(Some(_))));
 	}
 }

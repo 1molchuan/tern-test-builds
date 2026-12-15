@@ -203,6 +203,7 @@ pub(in crate::view) fn asleep() -> Asleep {
 		tail_screen:      tail.save().into(),
 		loaded:           vec![newest],
 		snapshot:         42,
+		mirror_gen:       1,
 	};
 	let p = app.session.pane_mut(pane).expect("the pane");
 	p.term = None;
@@ -355,11 +356,10 @@ fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
 		header:           meta.header.clone(),
 		tail_screen:      meta.tail_screen.clone(),
 		tail_chunks:      archive.header.chunks.len() as u32,
-		initial_chunks:   vec![wire::SurfaceChunkData {
-			chunk,
-			bytes: bytes::Bytes::copy_from_slice(archive.raw_chunk(chunk).unwrap()),
-		}],
+		loaded_chunks:    vec![chunk],
 		wake_error:       Some("offline".into()),
+		instance:         1,
+		history_lines:    0,
 	});
 	app.session.poll();
 	app.render();
@@ -372,13 +372,16 @@ fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
 
 /// The replacement's first screen confirms an atomic restart.
 pub(in crate::view) fn confirm_restart(app: &mut Tern, client: &Client, id: u64) {
+	let restart_id = app.session.pane(id).and_then(|p| p.restart_id).unwrap_or(0);
 	client.replay(wire::Reply::Snapshot {
-		pane:      crate::session::hosts::native(id),
-		cols:      80,
-		rows:      24,
-		exited:    None,
+		pane: crate::session::hosts::native(id),
+		cols: 80,
+		rows: 24,
+		exited: None,
 		keep_open: false,
-		screen:    stencil_term::Screen::new(80, 24).save().into(),
+		screen: stencil_term::Screen::new(80, 24).save().into(),
+		instance: 1,
+		restart_id,
 	});
 	app.session.poll();
 }
@@ -391,9 +394,14 @@ fn failed_atomic_restart_keeps_the_original_mirror_and_its_editable_draft() {
 	assert!(composer::insert(&mut app, "unsaved"));
 	app.session.restart(pane);
 	client.replay(wire::Reply::Failed {
-		pane:     crate::session::hosts::native(pane),
-		error:    "cannot start".to_owned(),
-		terminal: false,
+		pane:       crate::session::hosts::native(pane),
+		error:      "cannot start".to_owned(),
+		terminal:   false,
+		restart_id: app
+			.session
+			.pane(pane)
+			.and_then(|p| p.restart_id)
+			.unwrap_or(0),
 	});
 	app.session.poll();
 	assert_eq!(draft(&app, pane), Some("unsaved"));
@@ -411,8 +419,10 @@ fn failed_wake_recovers_forwarded_paste_and_return_as_editable_text() {
 	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
 	term.write(b"\rnext");
 	client.replay(wire::Reply::SleepAnswer {
+		id:    0,
 		pane:  crate::session::hosts::native(pane),
 		error: Some("offline".into()),
+		input: false,
 	});
 	app.session.poll();
 	app.render();
@@ -476,8 +486,10 @@ fn off_tab_agent_prompt_requests_wake_and_only_the_daemon_confirms_a_pin() {
 	crate::plugins::ops::agents::ask(&mut app, pane, "review", true).unwrap();
 	assert!(waking(&app, pane));
 	client.replay(wire::Reply::SleepAnswer {
+		id:    0,
 		pane:  crate::session::hosts::native(pane),
 		error: Some("offline".into()),
+		input: false,
 	});
 	app.session.poll();
 	let agent = &app.session.pane(pane).unwrap().agent;
@@ -552,9 +564,14 @@ fn a_failed_plugin_restart_does_not_leave_an_interactive_looking_mirror() {
 	block.term = Some(term);
 	app.session.restart(other);
 	client.replay(wire::Reply::Failed {
-		pane:     crate::session::hosts::native(other),
-		error:    String::from("plugin unavailable"),
-		terminal: true,
+		pane:       crate::session::hosts::native(other),
+		error:      String::from("plugin unavailable"),
+		terminal:   true,
+		restart_id: app
+			.session
+			.pane(other)
+			.and_then(|p| p.restart_id)
+			.unwrap_or(0),
 	});
 	app.session.poll();
 	let block = app.session.pane(other).unwrap();
@@ -697,9 +714,14 @@ fn a_startup_deadline_that_passes_during_a_failed_restart_is_armed_again() {
 	app.session.restart(pane);
 	assert!(!app.session.pane_mut(pane).unwrap().expire_startup(1_000.0));
 	client.replay(wire::Reply::Failed {
-		pane:     crate::session::hosts::native(pane),
-		error:    "cannot start".to_owned(),
-		terminal: false,
+		pane:       crate::session::hosts::native(pane),
+		error:      "cannot start".to_owned(),
+		terminal:   false,
+		restart_id: app
+			.session
+			.pane(pane)
+			.and_then(|p| p.restart_id)
+			.unwrap_or(0),
 	});
 	app.session.poll();
 	let p = app.session.pane_mut(pane).unwrap();
@@ -1212,4 +1234,47 @@ fn only_a_pane_at_the_stages_foot_is_marked_so() {
 		.map(|&pane| app.ui.has_class(pane, "foot"))
 		.collect();
 	assert_eq!(at_foot, [false, true]);
+}
+
+#[test]
+fn failed_wake_recovery_does_not_duplicate_unsubmitted_draft_across_action() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	assert!(composer::insert(&mut app, "a"));
+	app.session
+		.pane_mut(pane)
+		.unwrap()
+		.wake_queue()
+		.push(crate::session::WakeInput::Action(serde_json::json!({"ev": "action", "id": "btn"})));
+	assert!(composer::insert(&mut app, "b"));
+	client.replay(wire::Reply::SleepAnswer {
+		id:    0,
+		pane:  crate::session::hosts::native(pane),
+		error: Some("offline".into()),
+		input: false,
+	});
+	app.session.poll();
+	app.render();
+	frame_at(&mut app, 16.66);
+	assert_eq!(draft(&app, pane), Some("ab"));
+}
+
+#[test]
+fn expanded_draft_is_preserved_when_sleeping_pane_tab_hides() {
+	use super::super::{composer, draft as draft_editor};
+	let Asleep { mut app, pane, .. } = asleep();
+	app.session.settings.hibernate.wake_on_type = false;
+	assert!(composer::insert(&mut app, "hello"));
+	assert!(draft_editor::open(&mut app, pane));
+	// Switch to a new tab so `pane` leaves the stage and is evicted.
+	app.session.new_tab();
+	app.render();
+	frame_at(&mut app, 16.66);
+	assert!(!draft_editor::is_open(&app));
+	assert!(app.session.pane(pane).unwrap().term.is_none());
+	// Return to the sleeping pane's tab: its draft must still be intact.
+	app.session.focus(pane);
+	app.render();
+	frame_at(&mut app, 33.33);
+	assert_eq!(draft(&app, pane), Some("hello"));
 }

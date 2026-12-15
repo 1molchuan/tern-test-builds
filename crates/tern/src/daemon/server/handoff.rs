@@ -177,7 +177,8 @@ impl Daemon {
 		// A build after that cannot take the handoff restores this instead,
 		// as after a crash.
 		if let Some(saved) = self.state() {
-			self.saves.store.save(StateUpdate::Full(saved));
+			let retire = std::mem::take(&mut self.saves.retire_snapshots);
+			self.saves.store.save(StateUpdate::full(saved, retire));
 		}
 		// The build after loads canvases from disk: what changed in the last
 		// second goes there first, or this image stays (windows already
@@ -298,6 +299,7 @@ impl Daemon {
 					.map(|id| (id, window.clone()))
 			})
 			.collect();
+		let mut restored = Vec::new();
 		let mut lost = Vec::new();
 		let mut seeded = Vec::with_capacity(state.panes.len());
 		for saved in state.panes {
@@ -313,7 +315,22 @@ impl Daemon {
 				if self.restore_asleep(&saved, &window) {
 					seeded.push(saved);
 				} else {
-					lost.push(saved.pane);
+					self.retain_snapshot_name(saved.hibernate_snapshot.as_deref());
+					tracing::warn!(
+						id = saved.pane,
+						"cold snapshot unreadable during handoff; recovering from saved state"
+					);
+					let mut recovered = saved.clone();
+					recovered.hibernated = false;
+					let id = recovered.pane;
+					if self.restore_pane(recovered, window) {
+						restored.push(id);
+					}
+					if self.panes.contains_key(&id) {
+						seeded.push(saved);
+					} else {
+						lost.push(id);
+					}
 				}
 				continue;
 			}
@@ -369,6 +386,7 @@ impl Daemon {
 				keep_open: saved.keep_open,
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
+				last_input_at: Instant::now(),
 				window: pane.window,
 				handles: HandleTracker { handle },
 				resume: saved.resume,
@@ -392,6 +410,7 @@ impl Daemon {
 				persisted: true,
 				sleep: super::Sleep::Awake,
 				keep_awake: saved.keep_awake,
+				instance: 1,
 				last_cpu: None,
 			});
 			// The engine starts over; the shell's state comes with its
@@ -399,9 +418,15 @@ impl Daemon {
 			self.prompt_open(saved.pane);
 		}
 		// A pane not taken over leaves the structure: no window keeps a
-		// leaf naming it.
+		// leaf naming it; any sleeping pane recovered as a login shell is
+		// marked restored.
 		for layout in self.windows.layouts.values_mut() {
-			*layout = super::without_panes(layout, &lost);
+			let marked = if restored.is_empty() {
+				layout.clone()
+			} else {
+				super::mark_restored(layout, &restored)
+			};
+			*layout = super::without_panes(&marked, &lost);
 		}
 		self.windows.revise_all();
 		// A descriptor no saved pane names (none should) closes.

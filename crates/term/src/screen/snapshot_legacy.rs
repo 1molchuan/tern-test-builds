@@ -222,6 +222,7 @@ fn read_modes(r: &mut Reader<'_>) -> Result<Modes, Corrupt> {
 		decsace,
 		modify_other_keys: 0,
 		win32_input: false,
+		local_navigation: false,
 	})
 }
 

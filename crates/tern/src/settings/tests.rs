@@ -584,3 +584,13 @@ fn saving_keeps_a_symlinked_file_a_link() {
 	assert_eq!(Settings::load_from(&dir).font_size, 17);
 	std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn hibernate_settings_route_host_and_viewer_sides() {
+	use stencil_settings::Side;
+	assert_eq!(side::of("hibernate.idle_minutes"), Some(Side::HOST));
+	assert_eq!(side::of("hibernate.visible_idle_minutes"), Some(Side::HOST));
+	assert_eq!(side::of("hibernate.min_rss_mb"), Some(Side::HOST));
+	assert_eq!(side::of("hibernate.lazy_restore"), Some(Side::HOST));
+	assert_eq!(side::of("hibernate.wake_on_type"), Some(Side::VIEWER));
+}

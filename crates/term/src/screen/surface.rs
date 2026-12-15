@@ -379,6 +379,13 @@ impl Screen {
 		self.tsp.surfaces.clock = now_ms;
 	}
 
+	/// The host clock (monotonic milliseconds) last passed to
+	/// [`Self::set_surface_clock`].
+	#[must_use]
+	pub const fn surface_clock(&self) -> u64 {
+		self.tsp.surfaces.clock
+	}
+
 	/// Every anchor row of the active buffer whose surface exists, oldest
 	/// first, as range rows: a grid row at offset 0, negative for the
 	/// scrollback (`-1` is its newest line). Nothing while the alternate
@@ -731,12 +738,13 @@ impl Screen {
 		node_id: &str,
 		text: String,
 		cursor: usize,
+		decor: Option<serde_json::Value>,
 	) -> bool {
 		let set = self
 			.tsp
 			.surfaces
 			.get_mut(key)
-			.is_some_and(|s| s.set_local_draft(node_id, text, cursor));
+			.is_some_and(|s| s.set_local_draft(node_id, text, cursor, decor));
 		if set {
 			self.touch();
 			self.surface_changed(key);

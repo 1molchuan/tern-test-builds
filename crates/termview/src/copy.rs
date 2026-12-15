@@ -5,10 +5,30 @@ use stencil_ui::{Tag, input::TextPos};
 
 use super::*;
 
+/// Result of [`Grid::copy_outcome`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyOutcome {
+	/// Nothing was selected.
+	None,
+	/// Selection text was copied immediately.
+	Copied,
+	/// Selection crosses unloaded pages; copy will complete once they load.
+	Deferred,
+}
+
+#[derive(Clone)]
+struct PendingCopy {
+	grid:        NodeId,
+	selection:   stencil_ui::input::Selection,
+	clear_after: bool,
+	primary:     bool,
+	containers:  Vec<NodeId>,
+}
+
 /// A paged transcript's Copy gate: never publish a partial document selection.
 pub struct PagedCopy {
 	missing: Box<dyn Fn(&Document) -> bool>,
-	pending: Option<(NodeId, stencil_ui::input::Selection)>,
+	pending: Option<PendingCopy>,
 }
 
 impl PagedCopy {
@@ -23,48 +43,128 @@ impl PagedCopy {
 		!(self.missing)(ui) && ui.missing_item_texts(main).is_empty()
 	}
 
+	/// Every `PagedCopy`-bound container intersected by `selection`.
+	fn intersected_containers(
+		ui: &Document,
+		selection: stencil_ui::input::Selection,
+	) -> Vec<NodeId> {
+		let anchor = selection.anchor.node;
+		let focus = selection.focus.node;
+		let mut containers = Vec::new();
+		let mut push_unique = |node: NodeId| {
+			if !containers.contains(&node) {
+				containers.push(node);
+			}
+		};
+		let anchor_ancestors: Vec<NodeId> = ui.ancestors(anchor).collect();
+		for &node in &anchor_ancestors {
+			if ui.state::<Self>(node).is_some() {
+				push_unique(node);
+			}
+		}
+		if anchor == focus {
+			return containers;
+		}
+		let mut lca = None;
+		for node in ui.ancestors(focus) {
+			if ui.state::<Self>(node).is_some() {
+				push_unique(node);
+			}
+			if lca.is_none() && anchor_ancestors.contains(&node) {
+				lca = Some(node);
+			}
+		}
+		let Some(lca) = lca else {
+			return containers;
+		};
+		// Pre-order DFS over `lca` to find any bound containers between
+		// `anchor` and `focus` in document order.
+		let mut stack = vec![lca];
+		let mut in_range = false;
+		while let Some(node) = stack.pop() {
+			let boundary = node == anchor || node == focus;
+			if boundary {
+				in_range = !in_range;
+			}
+			if (in_range || boundary) && ui.state::<Self>(node).is_some() {
+				push_unique(node);
+			}
+			let children = ui.children(node);
+			for &child in children.iter().rev() {
+				stack.push(child);
+			}
+		}
+		containers
+	}
+
 	/// Queues this exact selection if its text still needs pages.
-	fn defer(ui: &mut Document, grid: NodeId) -> bool {
+	fn defer(ui: &mut Document, grid: NodeId, clear_after: bool) -> bool {
+		Self::defer_inner(ui, grid, clear_after, false)
+	}
+
+	/// Queues this exact selection for Linux primary-selection publication if
+	/// its text still needs pages.
+	pub(crate) fn defer_primary(ui: &mut Document, grid: NodeId) -> bool {
+		Self::defer_inner(ui, grid, false, true)
+	}
+
+	fn defer_inner(ui: &mut Document, grid: NodeId, clear_after: bool, primary: bool) -> bool {
 		let Some(selection) = ui.input().selection() else {
 			return false;
 		};
-		let main = ui
-			.ancestors(selection.anchor.node)
-			.find(|&node| ui.state::<Self>(node).is_some());
-		let Some(main) = main else {
-			return false;
-		};
-		let gate = ui.state::<Self>(main).expect("bound transcript");
-		if gate.ready(ui, main) {
+		let containers = Self::intersected_containers(ui, selection);
+		if containers.is_empty() {
 			return false;
 		}
-		ui.state_mut::<Self>(main)
-			.expect("bound transcript")
-			.pending = Some((grid, selection));
+		let all_ready = containers
+			.iter()
+			.all(|&c| ui.state::<Self>(c).is_none_or(|gate| gate.ready(ui, c)));
+		if all_ready {
+			return false;
+		}
+		let pending =
+			PendingCopy { grid, selection, clear_after, primary, containers: containers.clone() };
+		for c in containers {
+			if let Some(gate) = ui.state_mut::<Self>(c) {
+				gate.pending = Some(pending.clone());
+			}
+		}
 		true
 	}
 
 	/// Completes a queued Copy after the selected items have their text, unless
 	/// selection changed.
 	pub fn finish(ui: &mut Document, main: NodeId) {
-		let Some(gate) = ui.state::<Self>(main) else {
+		let Some(pending) = ui.state::<Self>(main).and_then(|g| g.pending.clone()) else {
 			return;
 		};
-		let Some((grid, selection)) = gate.pending else {
-			return;
-		};
-		let current = ui.input().selection() == Some(selection);
-		if current && !gate.ready(ui, main) {
-			return;
+		let current = ui.input().selection() == Some(pending.selection);
+		if current {
+			let all_ready = pending
+				.containers
+				.iter()
+				.all(|&c| ui.state::<Self>(c).is_none_or(|gate| gate.ready(ui, c)));
+			if !all_ready {
+				return;
+			}
 		}
-		ui.state_mut::<Self>(main)
-			.expect("bound transcript")
-			.pending = None;
+		for &c in &pending.containers {
+			if let Some(gate) = ui.state_mut::<Self>(c) {
+				gate.pending = None;
+			}
+		}
 		if current {
 			let text = stencil_ui::input::selection_text(ui);
 			if !text.is_empty() {
-				ui.copy(text);
-				run_bare(ui, grid, |grid, ui| grid.flash_selection(ui));
+				if pending.primary {
+					ui.set_primary_selection(text);
+				} else {
+					ui.copy(text);
+					run_bare(ui, pending.grid, |grid, ui| grid.flash_selection(ui));
+					if pending.clear_after {
+						ui.clear_selection();
+					}
+				}
 			}
 		}
 	}
@@ -294,25 +394,40 @@ impl Grid {
 	/// chip; without one, the text selected inside a surface block. False
 	/// when nothing is selected.
 	pub fn copy(&mut self, ui: &mut Document, term: Option<&Terminal>) -> bool {
+		self.copy_outcome(ui, term, false) != CopyOutcome::None
+	}
+
+	/// Copies the active terminal or surface selection, deferring publication
+	/// when the selection crosses unloaded pages. When `clear_after` is true,
+	/// clears the document selection only after the complete text is copied.
+	pub fn copy_outcome(
+		&mut self,
+		ui: &mut Document,
+		term: Option<&Terminal>,
+		clear_after: bool,
+	) -> CopyOutcome {
 		let text = term
 			.and_then(|t| t.screen().selection_text())
 			.filter(|t| !t.is_empty());
 		if let Some(text) = text {
 			ui.copy(text);
 			self.flash_copied(ui);
-			return true;
+			return CopyOutcome::Copied;
 		}
 		// Text selected inside a surface block is the document's selection.
-		if PagedCopy::defer(ui, self.root) {
-			return true;
+		if PagedCopy::defer(ui, self.root, clear_after) {
+			return CopyOutcome::Deferred;
 		}
 		let text = stencil_ui::input::selection_text(ui);
 		if text.is_empty() {
-			return false;
+			return CopyOutcome::None;
 		}
 		ui.copy(text);
 		self.flash_selection(ui);
-		true
+		if clear_after {
+			ui.clear_selection();
+		}
+		CopyOutcome::Copied
 	}
 }
 

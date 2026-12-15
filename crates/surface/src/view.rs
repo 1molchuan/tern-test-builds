@@ -174,7 +174,7 @@ pub(crate) use self::{
 pub use self::{
 	acts::{click_selected, run_action, run_item_action},
 	composer::FOLD_MS,
-	editing::{Attachment, AttachmentKind, Draft, commit_composition},
+	editing::{Attachment, AttachmentKind, Draft, LocalDraft, commit_composition},
 	isolate::isolating,
 	state::Nodes,
 };
@@ -2088,21 +2088,27 @@ impl Scrolling {
 #[derive(Default)]
 pub struct Editing {
 	/// Whether a non-toast layer takes the composer's navigation keys.
-	layered:     RefCell<Derived<bool>>,
+	layered: RefCell<Derived<bool>>,
 	/// Focused node drawn.
-	pub focus:   Option<String>,
+	pub focus: Option<String>,
 	/// The focus moved to a node since the last fit, which brings it into
 	/// view ([`reveal_focus`]).
 	focus_moved: bool,
 	/// The editor drawing the host's IME composition ([`View::compose`]).
-	composing:   Option<String>,
+	composing: Option<String>,
 	/// The editor whose caret and selection the host's text interaction
 	/// draws ([`View::host_text`]).
-	hosted:      Option<String>,
+	hosted: Option<String>,
 	/// The editor and the range of its text (UTF-16 offsets) a picker's
 	/// search bar shows in its place ([`elide`]): the editor leaves it and
 	/// its caret out of its drawing.
-	pub elided:  Option<(String, (usize, usize))>,
+	pub elided: Option<(String, (usize, usize))>,
+	/// Writable prompt composer editor node ids in `dock` as of the last sync
+	/// (empty when a blocking prerequisite overlay/ask dialog is active).
+	pub(crate) replayable_composers: Vec<String>,
+	/// Whether an internal widget handler mutated a hibernated composer draft
+	/// locally since the host last checked ([`View::take_local_draft_dirty`]).
+	pub(crate) local_draft_dirty: bool,
 }
 
 /// Pointer actions: each node's `actions` prop, and the actions waiting

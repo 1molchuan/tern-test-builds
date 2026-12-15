@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use stencil_hash::HashMap;
 use stencil_math::Size;
 use stencil_term::{
 	Config, FrozenSurfaceArchive, Kind, Screen, Surface, SurfaceId, SurfaceState, Surfaces,
@@ -10,6 +11,7 @@ use super::{
 	Chat, ChatWidth, DESIGN_FONT, EditOp, Env, FIT_SIGHT_READS, Hosts, Intro, Output, Place,
 	Settled, TAB_WIDTH, Tags, View, isolating, list_at_caret, spacing,
 };
+use crate::LocalDraft;
 
 struct Keyboard {
 	ui:     UiDocument,
@@ -324,7 +326,7 @@ fn a_hibernated_non_composer_field_leaves_keys_for_the_program() {
 		settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
 		assert!(!pane.view.accepts(&pane.ui, EditOp::Insert("x")));
 		assert!(pane.view.edit(&mut pane.ui, EditOp::Insert("x")).is_none());
-		assert_eq!(pane.view.local_draft(&pane.ui).unwrap().1, "draft");
+		assert_eq!(pane.view.local_draft(&pane.ui).unwrap().text, "draft");
 	}
 }
 
@@ -363,18 +365,24 @@ fn a_hibernated_surface_draws_main_and_dock_edits_locally_and_its_controls_still
 		.edit(&mut pane.ui, EditOp::Insert("hi"))
 		.expect("a local edit");
 	assert!(edited.event.is_some(), "the edit is the host's to replay on wake");
-	let draft = ("ed".to_owned(), "hi".to_owned(), 2);
+	let draft =
+		LocalDraft { node: "ed".to_owned(), text: "hi".to_owned(), cursor: 2, decor: None };
 	assert_eq!(pane.view.local_draft(&pane.ui).as_ref(), Some(&draft));
 	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
 	assert_eq!(pane.view.local_draft(&pane.ui).as_ref(), Some(&draft), "no frame takes it back");
-	let (id, text, cursor) = draft;
-	assert!(pane.screen.set_hibernated_draft(key, &id, text, cursor));
+	assert!(pane.screen.set_hibernated_draft(
+		key,
+		&draft.node,
+		draft.text,
+		draft.cursor,
+		draft.decor,
+	));
 	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
 	pane
 		.view
 		.edit(&mut pane.ui, EditOp::Insert("!"))
 		.expect("continued typing");
-	assert_eq!(pane.view.local_draft(&pane.ui).unwrap().1, "hi!", "the caret survived redraw");
+	assert_eq!(pane.view.local_draft(&pane.ui).unwrap().text, "hi!", "the caret survived redraw");
 
 	// A program's button still reports its click, for the host to wake the
 	// program with.
@@ -608,4 +616,162 @@ fn a_paged_main_stands_in_cold_chunks_asks_for_near_ones_and_takes_them_in_place
 		.scroll_anchor(main)
 		.expect("the reading line stays anchored");
 	assert!((held - ui.item_top(main, 5) - 8.0).abs() < 1.0, "the same line remains in sight");
+}
+
+#[test]
+fn hibernated_and_cold_paged_blocks_receive_sf_back() {
+	let mut pane = Keyboard::new();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "b0", "k": "text", "p": {"role": "omp.user", "text": "hello"}}
+		]}]
+	]));
+	assert!(pane.screen.hibernate_live_surfaces());
+	let key = pane.surface().key();
+	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+	let st = pane.view.st.borrow();
+	let el = st.nodes.get("b0").expect("b0 mounted").el;
+	assert!(pane.ui.has_class(el, "sf-back"), "hibernated block must not play entrance animation");
+}
+
+#[test]
+fn hydrating_two_consecutive_cold_pages_preserves_scroll_anchor() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	let mut source = Keyboard::new();
+	source.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "b0", "k": "text", "p": {"chatPart": "prompt", "text": "chunk 0 a"}},
+			{"id": "b1", "k": "text", "p": {"text": "chunk 0 b"}},
+			{"id": "b2", "k": "text", "p": {"chatPart": "prompt", "text": "chunk 1 a"}},
+			{"id": "b3", "k": "text", "p": {"text": "chunk 1 b"}},
+			{"id": "b4", "k": "text", "p": {"chatPart": "prompt", "text": "chunk 2 a"}},
+			{"id": "b5", "k": "text", "p": {"text": "chunk 2 b"}}
+		]}]
+	]));
+	let heights: HashMap<String, f32> = (0..6).map(|i| (format!("b{i}"), 100.0)).collect();
+	let archive =
+		FrozenSurfaceArchive::from_surface(source.surface(), &heights, 2).expect("archive");
+	assert_eq!(archive.header.chunks.len(), 3);
+
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	let key =
+		screen.load_hibernated_surface(&archive.header, &[archive.decode_chunk(2).expect("chunk 2")]);
+	let mut ui = UiDocument::new();
+	<stencil_effects::Effects as stencil_ui::Plugin>::install(&mut ui);
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
+	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
+	ui.set_viewport(800.0, 400.0, 1.0);
+	assert!(
+		ui.add_sheet("pager.css", ".pager { height: 240px; overflow-y: auto }")
+			.is_empty()
+	);
+	let body = ui.body();
+	let pager = ui.create(Tag::Div);
+	ui.add_class(pager, "pager");
+	ui.append(body, pager);
+	let mut view = View::mount(&mut ui, Hosts { main: pager, dock: body, layer: body });
+	settle(&mut ui, &mut view, &screen, key);
+	let main = view.st.borrow().regions[0];
+
+	// Anchor inside cold chunk 0 (item 0), right before cold chunk 1 (item 1).
+	let anchor_y = ui.item_top(main, 0) + 40.0;
+	ui.set_scroll_anchor(main, Some(anchor_y));
+	assert!(ui.scroll_anchor(main).is_some());
+
+	// Hydrate BOTH consecutive cold pages (chunks 0 and 1) before the next sync.
+	assert!(screen.splice_surface_chunk(key, archive.decode_chunk(0).expect("chunk 0")));
+	assert!(screen.splice_surface_chunk(key, archive.decode_chunk(1).expect("chunk 1")));
+	settle(&mut ui, &mut view, &screen, key);
+
+	let held = ui
+		.scroll_anchor(main)
+		.expect("scroll anchor must survive hydrating two consecutive cold pages");
+	assert!(
+		(held - ui.item_top(main, 0) - 40.0).abs() < 1.0,
+		"viewport offset within chunk 0 must be preserved: held={held}"
+	);
+}
+
+#[test]
+fn hibernated_non_prompt_editors_are_excluded_from_local_drafts() {
+	for role in ["omp.editor.ask", "omp.editor.bash", "omp.editor.python"] {
+		let mut pane = Keyboard::new();
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "col", "k": "col", "p": {"role": role}, "c": [
+					{"id": "ed", "k": "editor", "p": {"role": role, "text": "keep"}}
+				]}
+			]}],
+			["focus", "ed"]
+		]));
+		assert!(pane.screen.hibernate_live_surfaces());
+		let key = pane.surface().key();
+		settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+		assert!(
+			pane.view.local_draft(&pane.ui).is_none(),
+			"{role} must not be treated as a prompt composer draft"
+		);
+		assert!(
+			!pane.view.accepts(&pane.ui, EditOp::Insert("x")),
+			"{role} must not accept local edits while hibernated"
+		);
+		assert!(pane.view.edit(&mut pane.ui, EditOp::Insert("x")).is_none());
+	}
+}
+
+#[test]
+fn hibernated_atomic_decor_delete_remaps_decor_for_subsequent_edits() {
+	let mut pane = Keyboard::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "col", "k": "col", "p": {"composerPart": "composer"}, "c": [
+				{"id": "ed", "k": "editor", "p": {
+					"text": "ABCDtail",
+					"cursor": 4,
+					"decor": [{"from": 0, "to": 4, "atom": true, "s": "chip"}]
+				}}
+			]}
+		]}],
+		["focus", "ed"]
+	]));
+	assert!(pane.screen.hibernate_live_surfaces());
+	let key = pane.surface().key();
+	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+
+	// Backspace deletes the entire atomic decoration "ABCD" (0..4).
+	assert!(
+		pane
+			.view
+			.edit(&mut pane.ui, EditOp::Command(stencil_ui::EditCommand::DeleteBackward))
+			.is_some()
+	);
+	let draft = pane.view.local_draft(&pane.ui).expect("local draft");
+	assert_eq!(draft.text, "tail");
+	assert_eq!(draft.cursor, 0);
+	assert_eq!(draft.decor, Some(serde_json::Value::Null), "removed atom clears decor");
+
+	// Persisting the draft clears decor on the hibernated surface.
+	assert!(pane.screen.set_hibernated_draft(
+		key,
+		&draft.node,
+		draft.text,
+		draft.cursor,
+		draft.decor,
+	));
+	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+
+	// A subsequent forward delete removes only 't', not "tail".
+	assert!(
+		pane
+			.view
+			.edit(&mut pane.ui, EditOp::Command(stencil_ui::EditCommand::DeleteForward))
+			.is_some()
+	);
+	let after = pane
+		.view
+		.local_draft(&pane.ui)
+		.expect("local draft after delete");
+	assert_eq!(after.text, "ail");
+	assert_eq!(after.cursor, 0);
+	assert_eq!(after.decor, None);
 }

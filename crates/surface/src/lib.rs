@@ -136,8 +136,8 @@ pub use self::{
 	},
 	view::{
 		Attachment, AttachmentKind, Caption, CaptionState, Chat, ChatWidth, Checkout, CommitCard,
-		CopiedTable, Draft, Env, FileKind, Hosts, Intro, MarkdownAt, MenuItem, Output, Place, Pull,
-		ReadId, Tags, View, Zoomed,
+		CopiedTable, Draft, Env, FileKind, Hosts, Intro, LocalDraft, MarkdownAt, MenuItem, Output,
+		Place, Pull, ReadId, Tags, View, Zoomed,
 	},
 };
 

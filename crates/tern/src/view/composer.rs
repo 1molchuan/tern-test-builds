@@ -448,15 +448,18 @@ fn sleeping_return(app: &mut Tern, press: &KeyPress) -> Option<bool> {
 	let pane = app.session.pane_mut(id)?;
 	let term = pane.term.as_mut()?;
 	let views = app.stage.surfaces_only_mut(id)?;
-	let (node, text, cursor) = views.keep_draft(&app.ui, term)?;
+	let draft = views.keep_draft(&app.ui, term)?;
 	// The next key edits a fresh draft, even in the same dispatch turn.
-	if !views.redraft(&mut app.ui, term, &node, "", 0) {
+	if !views.redraft(&mut app.ui, term, &draft.node, "", 0) {
 		return None;
 	}
-	pane
-		.wake_input
-		.get_or_insert_default()
-		.push(WakeInput::Draft { node, text, cursor, submit: true });
+	pane.wake_queue().push(WakeInput::Draft {
+		node:   draft.node,
+		text:   draft.text,
+		cursor: draft.cursor,
+		decor:  draft.decor,
+		submit: true,
+	});
 	app.session.wake_pane(id);
 	publish(app);
 	super::keys::publish(app);
@@ -472,12 +475,15 @@ pub(super) fn keep_draft(app: &mut Tern, id: u64, wake: bool) {
 		return;
 	};
 	if let Some(term) = pane.term.as_mut()
-		&& let Some((node, text, cursor)) = stage.surfaces(id).and_then(|v| v.keep_draft(ui, term))
+		&& let Some(draft) = stage.surfaces(id).and_then(|v| v.keep_draft(ui, term))
 	{
-		pane
-			.wake_input
-			.get_or_insert_default()
-			.push(WakeInput::Draft { node, text, cursor, submit: false });
+		pane.wake_queue().push(WakeInput::Draft {
+			node:   draft.node,
+			text:   draft.text,
+			cursor: draft.cursor,
+			decor:  draft.decor,
+			submit: false,
+		});
 	}
 	if wake {
 		session.wake_pane(id);
@@ -640,7 +646,10 @@ pub fn select(app: &mut Tern, id: u64, anchor: usize, focus: usize) -> bool {
 	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
 		return false;
 	};
-	let Some(view) = stage.surfaces_only_mut(id).and_then(|v| v.live_mut(term)) else {
+	let Some(view) = stage
+		.surfaces_only_mut(id)
+		.and_then(|v| v.editing_mut(term))
+	else {
 		return false;
 	};
 	let Some(edited) = view.host_select(ui, anchor, focus) else {
@@ -648,6 +657,9 @@ pub fn select(app: &mut Tern, id: u64, anchor: usize, focus: usize) -> bool {
 	};
 	if let Some(event) = &edited.event {
 		term.respond(|s| s.surface_event(event));
+	}
+	if sleeping(app, id) {
+		keep_draft(app, id, false);
 	}
 	publish(app);
 	app.render();
@@ -872,8 +884,6 @@ fn edit(app: &mut Tern, op: EditOp<'_>) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-	use serde_json::Value;
-
 	use super::*;
 
 	const fn mods(shift: bool, alt: bool, meta: bool) -> Modifiers {

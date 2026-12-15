@@ -220,6 +220,11 @@ pub struct Pane {
 	pub hibernated:           bool,
 	/// Awaiting confirmation of an atomic restart; its old program may survive.
 	pub(super) restarting:    bool,
+	/// Request id of the in-flight atomic restart (`Request::RestartPane`), if
+	/// any.
+	pub(crate) restart_id:    Option<u64>,
+	/// Latest daemon instance generation observed for this pane.
+	pub(super) instance:      u64,
 	/// It sleeps and its wake is under way: its live screen follows.
 	pub waking:               bool,
 	/// Its daemon never puts it to sleep ([`Session::set_keep_awake`]).
@@ -275,7 +280,13 @@ struct WakeBuffer {
 /// One immutable boundary in the input stream, except for the trailing editable
 /// draft.
 pub enum WakeInput {
-	Draft { node: String, text: String, cursor: usize, submit: bool },
+	Draft {
+		node:   String,
+		text:   String,
+		cursor: usize,
+		decor:  Option<serde_json::Value>,
+		submit: bool,
+	},
 	Action(serde_json::Value),
 	Bytes(Vec<u8>),
 	Paste(String, Vec<(String, Vec<u8>)>),
@@ -370,18 +381,31 @@ impl WakeQueue {
 	// return plain text for the detached draft instead of arming a retry.
 	fn recover(&self, detached: bool) -> (Option<String>, bool) {
 		let mut queue = self.0.write();
-		let mut draft: Option<(Option<String>, String, usize)> = None;
+		let mut draft: Option<(Option<String>, String, usize, Option<serde_json::Value>, bool)> =
+			None;
 		let mut canceled = false;
 		let edited_since_restart = queue.restart.is_some_and(|at| at < queue.items.len());
 		for item in std::mem::take(&mut queue.items) {
 			let addition = match item {
-				WakeInput::Draft { node, text, cursor, .. } => {
-					if let Some((_, joined, caret)) = draft.as_mut() {
-						joined.push('\n');
-						*caret = joined.len() + cursor;
-						joined.push_str(&text);
+				WakeInput::Draft { node, text, cursor, decor, submit } => {
+					if let Some((prev_node, joined, caret, prev_decor, prev_submitted)) = draft.as_mut()
+					{
+						if *prev_submitted {
+							joined.push('\n');
+							*caret = joined.len() + cursor;
+							joined.push_str(&text);
+							*prev_node = Some(node);
+							*prev_decor = None;
+							*prev_submitted = submit;
+						} else {
+							*prev_node = Some(node);
+							*joined = text;
+							*caret = cursor;
+							*prev_decor = decor;
+							*prev_submitted = submit;
+						}
 					} else {
-						draft = Some((Some(node), text, cursor));
+						draft = Some((Some(node), text, cursor, decor, submit));
 					}
 					continue;
 				},
@@ -412,23 +436,24 @@ impl WakeQueue {
 					continue;
 				},
 			};
-			if let Some((_, text, caret)) = &mut draft {
+			if let Some((_, text, caret, decor, _)) = &mut draft {
 				text.insert_str(*caret, &addition);
 				*caret += addition.len();
+				*decor = None;
 			} else if detached {
 				let cursor = addition.len();
-				draft = Some((None, addition, cursor));
+				draft = Some((None, addition, cursor, None, false));
 			} else {
 				canceled = true;
 			}
 		}
 		if detached {
-			return (draft.map(|(_, text, _)| text), canceled);
+			return (draft.map(|(_, text, ..)| text), canceled);
 		}
-		if let Some((Some(node), text, cursor)) = draft {
+		if let Some((Some(node), text, cursor, decor, _)) = draft {
 			queue
 				.items
-				.push(WakeInput::Draft { node, text, cursor, submit: false });
+				.push(WakeInput::Draft { node, text, cursor, decor, submit: false });
 		}
 		if queue.restart.is_some() {
 			queue.restart = Some(if edited_since_restart {
@@ -442,7 +467,7 @@ impl WakeQueue {
 
 	pub(crate) fn restore(&self, screen: &mut stencil_term::Screen) {
 		let queue = self.0.read();
-		if let Some(WakeInput::Draft { node, text, cursor, submit }) = queue
+		if let Some(WakeInput::Draft { node, text, cursor, decor, submit }) = queue
 			.items
 			.iter()
 			.rev()
@@ -450,20 +475,44 @@ impl WakeQueue {
 			&& let Some(key) = screen.surfaces().active_inline_id()
 		{
 			if *submit {
-				screen.set_hibernated_draft(key, node, String::new(), 0);
+				screen.set_hibernated_draft(key, node, String::new(), 0, Some(serde_json::Value::Null));
 			} else {
-				screen.set_hibernated_draft(key, node, text.clone(), *cursor);
+				screen.set_hibernated_draft(key, node, text.clone(), *cursor, decor.clone());
 			}
 		}
 	}
 }
 
 impl Pane {
+	/// The chat identity associated with this pane's hibernated or live program.
+	pub(crate) fn wake_target(&self) -> Option<shell_events::SessionHandle> {
+		self.reported_chat().or_else(|| {
+			self
+				.hibernate_meta
+				.as_ref()
+				.and_then(|m| m.omp_session_file.clone())
+				.map(shell_events::SessionHandle::Omp)
+		})
+	}
+
+	/// Returns the wake input queue, creating it bound to the pane's current
+	/// chat identity when absent.
+	pub(crate) fn wake_queue(&mut self) -> &WakeQueue {
+		let target = self.wake_target();
+		let queue = self.wake_input.get_or_insert_default();
+		let mut buffer = queue.0.write();
+		if buffer.target.is_none() {
+			buffer.target = target;
+		}
+		drop(buffer);
+		queue
+	}
+
 	/// Mark the current input boundary while the old mirror stays visible.
 	pub(super) fn begin_restart(&mut self) {
 		self.restarting = true;
 		if self.hibernated || self.wake_input.is_some() {
-			self.wake_input.get_or_insert_default().begin_restart();
+			self.wake_queue().begin_restart();
 		}
 	}
 
@@ -472,6 +521,7 @@ impl Pane {
 		if !std::mem::take(&mut self.restarting) {
 			return false;
 		}
+		self.restart_id = None;
 		if let Some(queue) = &self.wake_input {
 			queue.finish_restart(false);
 		}
@@ -554,6 +604,7 @@ impl Pane {
 			self.wake_input = None;
 		}
 		self.restarting = false;
+		self.restart_id = None;
 		self.term = None;
 		self.ended = None;
 		self.hibernated = false;
@@ -712,6 +763,15 @@ impl Pane {
 		let Some(term) = &mut self.term else {
 			return false;
 		};
+		// A launcher can print warnings before opening the chat. Only a
+		// marked shell prompt, exit, or the startup deadline ends the wait.
+		// Check shell prompt return before `direct_input` so an agent that
+		// showed a surface and then exited back to its integrated shell
+		// recovers queued submissions immediately instead of leaving them armed.
+		if term.screen().surfaces().live().is_none() && term.screen().shell_prompt_ready() {
+			self.recover_wake_input();
+			return true;
+		}
 		// Keep the blank startup screen behind the draft, but allow a
 		// foreground login to take input once the program closed its surface.
 		if queue.direct_input(term) {
@@ -720,12 +780,6 @@ impl Pane {
 				return true;
 			}
 			return false;
-		}
-		// A launcher can print warnings before opening the chat. Only a
-		// marked shell prompt, exit, or the startup deadline ends the wait.
-		if term.screen().surfaces().live().is_none() && term.screen().shell_prompt_ready() {
-			self.recover_wake_input();
-			return true;
 		}
 		if !term.deferring_input() {
 			term.defer_input(Some(Box::new(queue.clone())));
@@ -805,6 +859,9 @@ impl Pane {
 pub struct HibernatedMeta {
 	/// Generation of the archive on the daemon.
 	pub snapshot:         u64,
+	/// Monotonic counter bumped whenever the frozen mirror is rebuilt or
+	/// refreshed (even for the same snapshot) so cold Find restarts cleanly.
+	pub mirror_gen:       u64,
 	/// The title its program set last.
 	pub title:            String,
 	/// Its working directory.
@@ -1044,6 +1101,8 @@ impl Pane {
 			surface_facts: None,
 			hibernated: false,
 			restarting: false,
+			restart_id: None,
+			instance: 0,
 			waking: false,
 			keep_awake: false,
 			can_sleep: false,

@@ -408,12 +408,18 @@ impl View {
 	/// caret as a byte offset into it. Unlike [`View::draft`], it asks
 	/// nothing of the program. `None` without a drawn composer editor or
 	/// while native editing steps aside from it ([`kinds::editor::content`]).
-	pub fn local_draft(&self, ui: &stencil_ui::Document) -> Option<(String, String, usize)> {
+	pub fn local_draft(&self, ui: &stencil_ui::Document) -> Option<LocalDraft> {
 		let st = self.st.borrow();
 		let (node, m) = composer_editor(ui, &st)?;
-		let (text, cursor) = kinds::editor::content(ui, m)?;
+		let (text, cursor, decor) = kinds::editor::content_with_decor(ui, m)?;
 		let cursor = utf16_to_byte(&text, cursor);
-		Some((node.to_owned(), text, cursor))
+		Some(LocalDraft { node: node.to_owned(), text, cursor, decor })
+	}
+
+	/// Whether an internal widget handler (such as a phone form or mention chip)
+	/// mutated a hibernated composer draft locally since the last check.
+	pub fn take_local_draft_dirty(&self) -> bool {
+		std::mem::take(&mut self.st.borrow_mut().editing.local_draft_dirty)
 	}
 
 	/// What `copied` (an [`Edited::copy`]) puts on the clipboard
@@ -469,6 +475,20 @@ impl View {
 		let caret = st.nodes.get(st.editing.focus.as_deref()?)?.caret?;
 		ui.contains(caret).then_some(caret)
 	}
+}
+
+/// The dock composer's local draft ([`View::local_draft`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalDraft {
+	/// The composer editor's node id.
+	pub node:   String,
+	/// Its text, local edits of a hibernated surface included.
+	pub text:   String,
+	/// The caret, a byte offset into `text`.
+	pub cursor: usize,
+	/// Remapped `decor` array (`Some(Value::Array(_))`), `Some(Value::Null)`
+	/// when all prior decorations were removed, or `None` when none existed.
+	pub decor:  Option<Value>,
 }
 
 /// The dock composer's draft ([`View::draft`]).
@@ -754,8 +774,49 @@ pub fn elide(
 	}
 }
 
-/// With no program to receive edits, only the field `local_draft` returns can
-/// consume input.
+/// Refreshes the set of writable prompt composer editor ids in `dock` from
+/// `doc` (empty when a blocking prerequisite overlay/ask dialog is active).
+pub(super) fn sync_replayable_composers(st: &mut State, doc: &stencil_term::surface::Document) {
+	st.editing.replayable_composers.clear();
+	if doc.has_blocking_overlay() {
+		return;
+	}
+	let Some(dock) = doc.get("dock") else {
+		return;
+	};
+	fn collect(
+		doc: &stencil_term::surface::Document,
+		node: &stencil_term::surface::Node,
+		out: &mut Vec<String>,
+	) {
+		if node.prop("hidden").and_then(Value::as_bool) == Some(true)
+			|| stencil_term::surface::part::asks(node)
+		{
+			return;
+		}
+		if node.kind() == Kind::Editor {
+			let role = node.role();
+			let non_prompt_role =
+				matches!(role, Some("omp.editor.ask" | "omp.editor.bash" | "omp.editor.python"));
+			let readonly = node.prop("readonly").and_then(Value::as_bool) == Some(true);
+			let disabled = node.prop("disabled").and_then(Value::as_bool) == Some(true);
+			if !non_prompt_role
+				&& !readonly
+				&& !disabled
+				&& stencil_term::surface::part::in_prompt_composer(doc, node)
+			{
+				out.push(node.id().to_owned());
+			}
+		}
+		for child in doc.children(node) {
+			collect(doc, child, out);
+		}
+	}
+	collect(doc, dock, &mut st.editing.replayable_composers);
+}
+
+/// With no program to receive edits, only a writable prompt composer field can
+/// consume input locally.
 fn replayable(ui: &stencil_ui::Document, st: &State) -> bool {
 	!st.host.hibernated
 		|| composer_editor(ui, st).is_some_and(|(id, m)| {
@@ -763,8 +824,18 @@ fn replayable(ui: &stencil_ui::Document, st: &State) -> bool {
 		})
 }
 
-/// The dock composer's editor (node id and mounted state): the focused
-/// editor when it is one, else the first drawn in the composer.
+/// Whether field `id` may be edited locally (always when live; only writable
+/// prompt composers when hibernated).
+pub(crate) fn replayable_field(ui: &stencil_ui::Document, st: &State, id: &str) -> bool {
+	!st.host.hibernated
+		|| (st.editing.replayable_composers.iter().any(|r| r == id)
+			&& st.nodes.get(id).is_some_and(|m| {
+				m.kind == Kind::Editor && ui.contains(m.el) && kinds::editor::has_content(ui, m)
+			}))
+}
+
+/// The dock composer's writable prompt editor (node id and mounted state): the
+/// focused editor when it is one, else the first drawn in the composer.
 pub(super) fn composer_editor<'s>(
 	ui: &stencil_ui::Document,
 	st: &'s State,
@@ -779,20 +850,23 @@ pub(super) fn composer_editor<'s>(
 		.and_then(|id| st.nodes.get(id))
 		.map(|m| m.el)
 		.filter(|&el| ui.contains(el) && ui.ancestors(el).any(|a| a == dock))?;
-	let inside = |m: &Mounted| {
-		m.kind == Kind::Editor && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == col)
+	let inside = |id: &str, m: &Mounted| {
+		m.kind == Kind::Editor
+			&& st.editing.replayable_composers.iter().any(|r| r == id)
+			&& ui.contains(m.el)
+			&& ui.ancestors(m.el).any(|a| a == col)
 	};
 	let focused = st
 		.editing
 		.focus
 		.as_ref()
 		.and_then(|id| st.nodes.get_key_value(id))
-		.filter(|(_, m)| inside(m));
+		.filter(|(id, m)| inside(id, m));
 	focused
 		.or_else(|| {
 			st.nodes
 				.entries_of_kind(Kind::Editor)
-				.find(|(_, m)| inside(m))
+				.find(|(id, m)| inside(id, m))
 		})
 		.map(|(id, m)| (id.as_str(), m))
 }

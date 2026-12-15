@@ -748,4 +748,25 @@ impl Document {
 	pub fn scroll_anchor(&self, root: NodeId) -> Option<f32> {
 		self.anchors.get(&root).filter(|a| a.held).map(|a| a.line)
 	}
+
+	/// Transfers any scroll anchor slot targeting `container`'s item `old_key`
+	/// to `new_key` (with the same `top`, preserving its vertical offset), so
+	/// replacing a placeholder item with its real content keeps the anchor
+	/// even when consecutive placeholders are replaced together.
+	pub fn remap_anchor_key(&mut self, container: NodeId, old_key: u64, new_key: u64) {
+		for a in self.anchors.values_mut() {
+			for slot in &mut a.slots {
+				if slot.container == container {
+					if slot.key == old_key {
+						slot.key = new_key;
+					}
+					if let Some((next_key, _)) = &mut slot.next
+						&& *next_key == old_key
+					{
+						*next_key = new_key;
+					}
+				}
+			}
+		}
+	}
 }

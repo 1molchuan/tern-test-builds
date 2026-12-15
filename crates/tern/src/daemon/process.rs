@@ -161,10 +161,9 @@ pub(super) fn runs_other_identity(pid: u32, program: &std::path::Path) -> bool {
 	other || runs_replaced(pid, program)
 }
 
-/// Its arguments and environment from `KERN_PROCARGS2` ([`split_procargs`]).
+/// Cached `KERN_ARGMAX` ceiling for `KERN_PROCARGS2` reads on macOS.
 #[cfg(target_os = "macos")]
-fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
-	let pid = libc::c_int::try_from(pid).ok()?;
+static ARGMAX: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
 	let mut max: libc::c_int = 0;
 	let mut len = std::mem::size_of::<libc::c_int>();
 	let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
@@ -180,28 +179,57 @@ fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
 			0,
 		)
 	};
-	if rc != 0 {
-		return None;
+	if rc == 0 {
+		usize::try_from(max).unwrap_or(256 * 1024).max(8192)
+	} else {
+		256 * 1024
 	}
-	let mut buf = vec![0u8; usize::try_from(max).ok()?];
-	let mut len = buf.len();
+});
+
+/// Initial buffer size for `KERN_PROCARGS2` reads before growing to [`ARGMAX`].
+#[cfg(target_os = "macos")]
+const PROCARGS_INIT: usize = 8192;
+
+/// Its arguments and environment from `KERN_PROCARGS2` ([`split_procargs`]).
+#[cfg(target_os = "macos")]
+fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
+	std::thread_local! {
+		static BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+	}
+	let pid = libc::c_int::try_from(pid).ok()?;
 	let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-	// SAFETY: `buf` is valid for writes of `len` bytes; the kernel writes at
-	// most that many and stores the count in `len`.
-	let rc = unsafe {
-		libc::sysctl(
-			mib.as_mut_ptr(),
-			3,
-			buf.as_mut_ptr().cast(),
-			&raw mut len,
-			std::ptr::null_mut(),
-			0,
-		)
-	};
-	if rc != 0 {
-		return None;
-	}
-	split_procargs(&buf[..len.min(buf.len())])
+	BUF.with(|cell| {
+		let mut buf = cell.borrow_mut();
+		if buf.len() < PROCARGS_INIT {
+			buf.resize(PROCARGS_INIT, 0);
+		}
+		loop {
+			let mut len = buf.len();
+			// SAFETY: `buf` is valid for writes of `len` bytes; the kernel writes
+			// at most that many and stores the count in `len`.
+			let rc = unsafe {
+				libc::sysctl(
+					mib.as_mut_ptr(),
+					3,
+					buf.as_mut_ptr().cast(),
+					&raw mut len,
+					std::ptr::null_mut(),
+					0,
+				)
+			};
+			if rc == 0 {
+				return split_procargs(&buf[..len.min(buf.len())]);
+			}
+			let argmax = *ARGMAX;
+			if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOMEM)
+				&& buf.len() < argmax
+			{
+				buf.resize(argmax, 0);
+				continue;
+			}
+			return None;
+		}
+	})
 }
 
 /// A `KERN_PROCARGS2` answer's arguments and environment: the argument
@@ -517,9 +545,16 @@ pub(super) fn validate_resume_owner(pid: u32, child_pid: Option<u32>) -> Option<
 
 /// Process `pid`'s OS start stamp, as [`same_alive`] compares it; `None` when
 /// it is gone or a zombie.
-#[cfg(target_os = "macos")]
 pub(super) fn started(pid: u32) -> Option<u64> {
-	live_meta(pid).map(|meta| meta.started)
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	{
+		live_meta(pid).map(|meta| meta.started)
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	{
+		let _ = pid;
+		None
+	}
 }
 
 /// Whether `pid` is still alive (not a zombie) and, if `started` was captured,
@@ -715,26 +750,24 @@ impl Job {
 	}
 }
 
-/// Samples CPU time (ns) and optionally resident memory (bytes) in one
-/// walk of the job's tree. A missing root CPU sample means unknown.
-pub(super) fn tree_usage(root: u32, memory: bool) -> (Option<u64>, u64) {
+/// Samples per-process `(pid, started, cpu_ns)` and optionally resident memory
+/// (bytes) in one walk of the job's tree. A missing root sample returns `None`.
+pub(super) fn tree_usage(root: u32, memory: bool) -> (Option<Vec<(u32, u64, u64)>>, u64) {
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	{
-		let mut cpu = cpu_ns(root);
-		let mut rss = if memory {
-			rss_bytes(root).unwrap_or(0)
-		} else {
-			0
+		let Some((root_started, root_cpu, mut rss)) = proc_usage(root, memory) else {
+			return (None, 0);
 		};
-		for pid in descendants(root) {
-			if let Some(total) = &mut cpu {
-				*total = total.saturating_add(cpu_ns(pid).unwrap_or(0));
-			}
-			if memory {
-				rss = rss.saturating_add(rss_bytes(pid).unwrap_or(0));
+		let kids = descendants(root);
+		let mut samples = Vec::with_capacity(1 + kids.len());
+		samples.push((root, root_started, root_cpu));
+		for pid in kids {
+			if let Some((started, cpu, mem)) = proc_usage(pid, memory) {
+				samples.push((pid, started, cpu));
+				rss = rss.saturating_add(mem);
 			}
 		}
-		(cpu, rss)
+		(Some(samples), rss)
 	}
 	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 	{
@@ -808,20 +841,16 @@ fn task_info(pid: u32) -> Option<libc::proc_taskinfo> {
 	(read == size).then_some(info)
 }
 
-/// `pid`'s resident memory in bytes.
+/// `pid`'s `(started, cpu_ns, rss_bytes)`, reading `PROC_PIDTASKINFO` once.
 #[cfg(target_os = "macos")]
-fn rss_bytes(pid: u32) -> Option<u64> {
-	task_info(pid).map(|info| info.pti_resident_size)
-}
-
-/// `pid`'s user plus system CPU time in ns, its Mach ticks scaled by the
-/// timebase.
-#[cfg(target_os = "macos")]
-fn cpu_ns(pid: u32) -> Option<u64> {
+fn proc_usage(pid: u32, memory: bool) -> Option<(u64, u64, u64)> {
+	let started = live_meta(pid)?.started;
 	let info = task_info(pid)?;
 	let ticks = info.pti_total_user.saturating_add(info.pti_total_system);
 	let (numer, denom) = *MACH_TIMEBASE;
-	u64::try_from(u128::from(ticks) * u128::from(numer) / u128::from(denom)).ok()
+	let cpu = u64::try_from(u128::from(ticks) * u128::from(numer) / u128::from(denom)).ok()?;
+	let rss = if memory { info.pti_resident_size } else { 0 };
+	Some((started, cpu, rss))
 }
 
 /// The Mach tick's length as nanoseconds = ticks × `.0` / `.1`.
@@ -852,23 +881,30 @@ fn rss_bytes(pid: u32) -> Option<u64> {
 	Some(pages.saturating_mul(page))
 }
 
-/// `pid`'s user plus system CPU time in ns (`/proc/<pid>/stat` clock ticks).
+/// `pid`'s `(started, cpu_ns, rss_bytes)`, reading `/proc/<pid>/stat` once.
 #[cfg(target_os = "linux")]
-fn cpu_ns(pid: u32) -> Option<u64> {
+fn proc_usage(pid: u32, memory: bool) -> Option<(u64, u64, u64)> {
 	let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
 	// Fields after the parenthesized name, which may hold spaces: state is
-	// the first, utime the 12th, stime the 13th.
-	let mut fields = stat
-		.get(stat.rfind(')')? + 1..)?
-		.split_whitespace()
-		.skip(11);
-	let user: u64 = fields.next()?.parse().ok()?;
+	// field 0 (overall 3), utime 11 (14), stime 12 (15), starttime 19 (22).
+	let mut fields = stat.get(stat.rfind(')')? + 1..)?.split_whitespace();
+	if fields.next()? == "Z" {
+		return None;
+	}
+	let user: u64 = fields.nth(10)?.parse().ok()?;
 	let system: u64 = fields.next()?.parse().ok()?;
+	let started: u64 = fields.nth(6)?.parse().ok()?;
 	// SAFETY: `sysconf` only reads a system constant.
 	let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
 		.ok()
 		.filter(|&hz| hz > 0)?;
-	Some(user.saturating_add(system).saturating_mul(1_000_000_000) / hz)
+	let cpu = user.saturating_add(system).saturating_mul(1_000_000_000) / hz;
+	let rss = if memory {
+		rss_bytes(pid).unwrap_or(0)
+	} else {
+		0
+	};
+	Some((started, cpu, rss))
 }
 
 // Arguments and directories are only read on macOS and Linux.
@@ -1029,9 +1065,10 @@ mod tests {
 	#[test]
 	fn this_process_tree_has_memory_and_cpu_time() {
 		let me = std::process::id();
-		let (cpu, rss) = tree_usage(me, true);
+		let (samples, rss) = tree_usage(me, true);
 		assert!(rss > 0);
-		assert!(cpu.is_some());
+		let samples = samples.expect("root process sampled");
+		assert!(samples.iter().any(|&(pid, ..)| pid == me));
 	}
 
 	#[test]

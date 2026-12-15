@@ -927,6 +927,18 @@ impl Document {
 		self.nodes.get(id).map(|node| self.export(node))
 	}
 
+	/// One subtree in wire form with its clocked ages advanced to `now`,
+	/// `None` for an unknown id.
+	#[must_use]
+	pub fn subtree_wire_at(&self, id: &str, now: u64) -> Option<Value> {
+		let node = self.nodes.get(id)?;
+		let mut written = Written::new(self.subtree_epoch(node));
+		self.write_subtree(node, &mut written);
+		let mut out = Vec::with_capacity(written.text.len());
+		self.emit(&written, now, &mut out);
+		serde_json::from_slice(&out).ok()
+	}
+
 	/// `node` and its subtree in wire form.
 	fn export(&self, node: &Node) -> Value {
 		let mut out = Map::new();

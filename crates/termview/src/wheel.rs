@@ -125,6 +125,9 @@ pub fn scroll_by(
 	if wheel_scrollback(ui, grid, term, ev, dy, precise) {
 		return;
 	}
+	if term.screen().local_navigation() {
+		return;
+	}
 	let Some(m) = grid.sizing.metrics else {
 		return;
 	};
@@ -185,7 +188,9 @@ fn wheel_scrollback(
 	precise: bool,
 ) -> bool {
 	let screen = term.screen();
-	if (screen.mouse_reporting() && !ev.mods.shift) || screen.alt_screen() {
+	if !screen.local_navigation()
+		&& ((screen.mouse_reporting() && !ev.mods.shift) || screen.alt_screen())
+	{
 		grid.scrolling.motion.clear();
 		grid.scrolling.glide = None;
 		return false;

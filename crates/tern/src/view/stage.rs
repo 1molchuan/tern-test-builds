@@ -2506,6 +2506,7 @@ fn sync(app: &mut Tern) {
 	let window_focused = session.window_focused;
 	let tick = stage.ticks;
 	let in_tick = stage.in_tick;
+	let mut evicted = Vec::new();
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
@@ -2585,11 +2586,10 @@ fn sync(app: &mut Tern) {
 			};
 			// A sleeping pane out of sight keeps nothing alive: its views,
 			// their DOM and its mirror go, its tail comes back with sight.
+			// Defer until after the loop so any open draft editor commits
+			// before unmounting and media teardown asks dispatch immediately.
 			if evict {
-				if let Some(handle) = view.body.grid_handle() {
-					handle.with_grid(ui, |grid, doc| view.surfaces.unmount_all(doc, grid, me));
-				}
-				session.evict_hibernated_pane(me);
+				evicted.push(me);
 			}
 			continue;
 		};
@@ -2761,6 +2761,25 @@ fn sync(app: &mut Tern) {
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
 	}
 	reactive::through(app, Phase::Documents);
+	if !evicted.is_empty() {
+		let mut evicted_asks = Vec::new();
+		for me in evicted {
+			if super::draft::owner(app) == Some(me) {
+				super::draft::close(app);
+			}
+			let Tern { ui, stage, .. } = app;
+			if let Some(view) = stage.panes.iter_mut().find(|v| v.id == me) {
+				if let Some(handle) = view.body.grid_handle() {
+					handle.with_grid(ui, |grid, doc| view.surfaces.unmount_all(doc, grid, me));
+				}
+				view.surfaces.take_parted(&mut evicted_asks);
+			}
+			app.session.evict_hibernated_pane(me);
+		}
+		if !evicted_asks.is_empty() {
+			super::surface::answer(app, evicted_asks);
+		}
+	}
 	super::quicklook::sync(app);
 	reactive::blocks(app);
 	#[cfg(native)]

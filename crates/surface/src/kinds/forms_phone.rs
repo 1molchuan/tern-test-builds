@@ -489,6 +489,10 @@ fn clear_field(st: &mut State, ui: &mut UiDoc, id: &str) {
 
 /// Applies `op` to field `id` natively and sends the program its `edit`.
 fn edit(st: &mut State, ui: &mut UiDoc, id: &str, op: Op<'_>) {
+	if st.host.hibernated && !crate::view::replayable_field(ui, st, id) {
+		st.event(serde_json::json!({ "ev": "action", "id": id }));
+		return;
+	}
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -496,6 +500,9 @@ fn edit(st: &mut State, ui: &mut UiDoc, id: &str, op: Op<'_>) {
 		tracing::debug!(id, "hook field: native edit refused");
 		return;
 	};
+	if st.host.hibernated {
+		st.editing.local_draft_dirty = true;
+	}
 	if let Some(ev) = edited.event {
 		st.event(ev);
 	}

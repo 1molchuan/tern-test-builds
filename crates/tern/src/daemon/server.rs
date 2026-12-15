@@ -829,6 +829,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		daemon.tray = tray::Tray::of(socket, settings.tray_icon, &daemon.notes);
 	}
 	accept(listener, Arc::clone(&daemon.notes))?;
+	let mut gc_ok = true;
 	match handoff {
 		#[cfg(unix)]
 		Some(handoff) => daemon.take_over(handoff),
@@ -840,12 +841,16 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			if let Some(path) = daemon.saves.store.handoff() {
 				let _ = std::fs::remove_file(path);
 			}
-			if let Some(saved) = daemon.saves.store.load() {
-				daemon.restore(saved);
+			match daemon.saves.store.load() {
+				Ok(Some(saved)) => daemon.restore(saved),
+				Ok(None) => {},
+				Err(_) => gc_ok = false,
 			}
 		},
 	}
-	daemon.gc_snapshots();
+	if gc_ok {
+		daemon.gc_snapshots();
+	}
 	#[cfg(hosts)]
 	{
 		let keeper_notes = Arc::clone(&daemon.notes);
@@ -867,7 +872,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	if matches!(end, End::Stopped(_) | End::Idle)
 		&& let Some(saved) = daemon.state()
 	{
-		daemon.saves.store.save(StateUpdate::Full(saved));
+		let retire = std::mem::take(&mut daemon.saves.retire_snapshots);
+		daemon.saves.store.save(StateUpdate::full(saved, retire));
 	}
 	let signal = match end {
 		End::Stopped(signal) => signal,
@@ -1106,6 +1112,8 @@ impl Daemon {
 				stored: false,
 				saved_at: None,
 				relaid_at: None,
+				retire_snapshots: Vec::new(),
+				retained_snapshots: std::collections::HashSet::new(),
 			},
 			life: Lifecycle {
 				idle_since:        None,
@@ -1427,6 +1435,7 @@ impl Daemon {
 		}
 		pane.password = Some(on);
 		self.tell_pane(id, &Reply::PasswordInput { pane: id, on });
+		self.update_sleep_state(id);
 	}
 
 	/// [`Daemon::check_password`] for every pane whose windows' news is old.
@@ -1536,8 +1545,14 @@ impl Daemon {
 			self.resume_paused_panes();
 			self.reap();
 			self.poll_sleepers();
-			if capabilities.elapsed() >= Duration::from_secs(1) {
-				self.refresh_sleep_states();
+			if capabilities.elapsed() >= Duration::from_secs(10) {
+				if self
+					.clients
+					.values()
+					.any(|c| c.conn.ready && c.conn.kind.is_window())
+				{
+					self.refresh_sleep_states();
+				}
 				capabilities = Instant::now();
 			}
 			if scanned.elapsed() >= SCAN_EVERY {
@@ -1691,6 +1706,7 @@ impl Daemon {
 			return;
 		}
 		let mut answers = Vec::new();
+		let mut unblocked = Vec::new();
 		self.waits.retain(|w| {
 			let outcome = match self.panes.get(&w.pane) {
 				Some(pane) => pane.meets(w.until, w.since),
@@ -1699,6 +1715,7 @@ impl Daemon {
 			let Some(outcome) = outcome else {
 				return true;
 			};
+			unblocked.push(w.pane);
 			answers.push((w.client, match outcome {
 				Ok(status) => Reply::Waited { id: w.id, status },
 				Err(error) => Reply::Error { id: w.id, error: error.to_owned() },
@@ -1707,6 +1724,9 @@ impl Daemon {
 		});
 		for (client, reply) in answers {
 			self.send(client, &reply);
+		}
+		for pane in unblocked {
+			self.update_sleep_state(pane);
 		}
 	}
 
@@ -1778,7 +1798,7 @@ impl Daemon {
 		self.saves.dirty = true;
 		pane.state_dirty = true;
 		pane.wrote_at = Instant::now();
-		let (events, hooks, observed, resume_changed) = answer(id, pane);
+		let (events, hooks, observed, resume_changed, sleep_changed) = answer(id, pane);
 		// Nobody hears of a mirror: its program is the tmux pane's.
 		let (events, hooks, observed) = if shadow {
 			(Vec::new(), Vec::new(), None)
@@ -1899,6 +1919,9 @@ impl Daemon {
 		// thing the program prints before it waits, so while more output is
 		// on its way (whose batch asks again) the terminal isn't asked: a
 		// stream costs no `tcgetattr` per batch.
+		if !shadow && sleep_changed {
+			self.update_sleep_state(id);
+		}
 		if self
 			.panes
 			.get(&id)
@@ -2041,17 +2064,20 @@ impl Daemon {
 	fn check_resumes(&mut self) {
 		let now = state::unix_now_ms();
 		let mut pruned_any = false;
-		for pane in self.panes.values_mut() {
+		let mut updated = Vec::new();
+		for (&id, pane) in &mut self.panes {
 			// A sleeping pane's records are its snapshot's to keep.
 			if pane.shadow.is_some() || pane.resume.is_empty() || !pane.sleep.is_awake() {
 				continue;
 			}
 			let mut changed = false;
+			let mut exited_now = false;
 			for record in &mut pane.resume {
 				if record.exited_at_ms.is_none() && !process::same_alive(record.pid, record.started) {
 					record.exited_at_ms = Some(now);
 					pane.state_dirty = true;
 					self.saves.dirty = true;
+					exited_now = true;
 				}
 			}
 			let before = pane.resume.len();
@@ -2067,9 +2093,15 @@ impl Daemon {
 				pane.state_dirty = true;
 				pruned_any = true;
 			}
+			if changed || exited_now {
+				updated.push(id);
+			}
 		}
 		if pruned_any {
 			self.saves.resume_dirty = true;
+		}
+		for id in updated {
+			self.update_sleep_state(id);
 		}
 	}
 
@@ -2249,6 +2281,7 @@ impl Daemon {
 			self.tell_pane(pane, &Reply::Exited { pane, status });
 			self.emit(&Event::PaneExited { pane, status });
 			self.hook(pane, Hook::Exited(status));
+			self.update_sleep_state(pane);
 		}
 		self.sync_panes();
 	}
@@ -2271,7 +2304,11 @@ impl Daemon {
 				if let Some(hub) = &self.hubs.canvases {
 					hub.leave(id);
 				}
+				let mut legacy_left = false;
 				if let Some(mut client) = self.clients.remove(&id) {
+					legacy_left = client.conn.ready
+						&& client.conn.kind.is_window()
+						&& client.conn.version < wire::HIBERNATE_LEVEL;
 					#[cfg(hosts)]
 					if let Some(rt) = &self.hubs.plugins {
 						rt.ui_disconnect(id);
@@ -2321,7 +2358,15 @@ impl Daemon {
 						self.emit(&Event::ClientLeft(client.info(id)));
 					}
 				}
-				self.waits.retain(|w| w.client != id);
+				let mut unblocked = Vec::new();
+				self.waits.retain(|w| {
+					if w.client == id {
+						unblocked.push(w.pane);
+						false
+					} else {
+						true
+					}
+				});
 				if self.windows.focused == Some(id) {
 					self.windows.focused = None;
 				}
@@ -2335,6 +2380,13 @@ impl Daemon {
 				self.apply_screen_env();
 				// What it showed may be shown nowhere now.
 				self.tell_sight();
+				if legacy_left {
+					self.refresh_sleep_states();
+				} else {
+					for pane in unblocked {
+						self.update_sleep_state(pane);
+					}
+				}
 			},
 			Note::Request(id, request) => self.request(id, request),
 			Note::SurfaceSearch { from, id, pane, snapshot, hits } => {
@@ -2486,11 +2538,11 @@ impl Daemon {
 			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
-				self.spawn(from, &spawn, false);
+				self.spawn(from, &spawn, false, 0);
 			},
-			Request::RestartPane { spawn } => {
+			Request::RestartPane { id, spawn } => {
 				self.spend(from);
-				self.spawn(from, &spawn, true);
+				self.spawn(from, &spawn, true, id);
 			},
 			Request::Input { pane, .. }
 			| Request::Key { pane, .. }
@@ -2691,12 +2743,26 @@ impl Daemon {
 			// The network service orders its streams by it; here it says
 			// which panes somebody looks at.
 			Request::Shown { panes } => {
+				let mut wake = Vec::new();
 				if let Some(client) = self.clients.get_mut(&from) {
 					client.view.shown = panes;
 					client.view.said = true;
+					for &pane in &client.view.shown {
+						if let Some(p) = self.panes.get_mut(&pane)
+							&& client.key.sees(&p.window)
+							&& let Sleep::Hibernated(h) = &mut p.sleep
+							&& h.wake_on_show
+						{
+							h.wake_on_show = false;
+							wake.push(pane);
+						}
+					}
 				}
 				self.tell_sight();
 				self.live_shown();
+				for pane in wake {
+					let _ = self.wake(pane);
+				}
 			},
 			Request::LiveAudio => self.live_offered(from),
 			Request::LiveReply { pane, call, op, sdp, error } => {
@@ -2755,7 +2821,12 @@ impl Daemon {
 				};
 				let reply = match self.panes.get(&pane) {
 					Some(p) => Reply::Identity(p.identity.clone()),
-					None => Reply::Failed { pane, error: String::from(NO_PANE), terminal: false },
+					None => Reply::Failed {
+						pane,
+						error: String::from(NO_PANE),
+						terminal: false,
+						restart_id: 0,
+					},
 				};
 				queue(&client.conn.tx, &reply);
 			},
@@ -2764,6 +2835,11 @@ impl Daemon {
 					return;
 				};
 				p.keep_open = on;
+				if let Sleep::Hibernating(h) = &mut p.sleep {
+					h.cold.meta.keep_open = on;
+				} else if let Some(h) = p.frozen_mut() {
+					h.meta.keep_open = on;
+				}
 				p.state_dirty = true;
 				self.saves.dirty = true;
 				self.tell_pane(pane, &Reply::KeepOpen { pane, on });
@@ -2834,6 +2910,7 @@ impl Daemon {
 					self
 						.waits
 						.push(Waiter { client: from, id, pane, until, since: Instant::now() });
+					self.update_sleep_state(pane);
 				} else {
 					self.send(from, &Reply::Error { id, error: String::from(NO_PANE) });
 				}
@@ -2926,9 +3003,9 @@ impl Daemon {
 			},
 			Request::TmuxWindow { pane, window } => self.tmux_select_window(pane, window),
 			Request::TmuxPane { pane } => self.tmux_select_pane(pane),
-			Request::Hibernate { pane }
-			| Request::Wake { pane }
-			| Request::SetKeepAwake { pane, .. } => {
+			Request::Hibernate { id, pane }
+			| Request::Wake { id, pane }
+			| Request::SetKeepAwake { id, pane, .. } => {
 				let result = if self
 					.panes
 					.get(&pane)
@@ -2946,7 +3023,7 @@ impl Daemon {
 				} else {
 					Err("no such pane".into())
 				};
-				self.send(from, &Reply::SleepAnswer { pane, error: result.err() });
+				self.send(from, &Reply::SleepAnswer { id, pane, error: result.err(), input: false });
 			},
 			Request::SurfaceChunk { pane, snapshot, chunk } => {
 				self.surface_chunk(from, pane, snapshot, chunk);
@@ -2965,11 +3042,13 @@ impl Daemon {
 				if self.is_gateway(pane) => {},
 			Request::Key { pane, key, mods } => {
 				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
+					p.last_input_at = Instant::now();
 					let _ = p.term.press(key, mods);
 				}
 			},
 			Request::Mouse { pane, action, button, col, row, mods } => {
 				if let Some(p) = self.panes.get_mut(&pane) {
+					p.last_input_at = Instant::now();
 					let cell = p.term.screen().cell_size();
 					let _ = p.term.mouse(&MouseEvent {
 						action,
@@ -3347,6 +3426,8 @@ impl Daemon {
 				exited: p.exited,
 				keep_open: p.keep_open,
 				screen: Bytes::from(bytes),
+				instance: p.instance,
+				restart_id: 0,
 			};
 			let mut whole = Vec::new();
 			for &(pane, p) in &shown {
@@ -3425,11 +3506,15 @@ impl Daemon {
 			self.emit(&Event::ClientConnected(joined));
 		}
 		// The key's other windows learn what this one just did.
+		let legacy_window = kind.is_window() && version < wire::HIBERNATE_LEVEL;
 		for pane in shown {
-			if kind.is_window() && version < wire::HIBERNATE_LEVEL {
+			if legacy_window {
 				let _ = self.wake(pane);
 			}
 			self.check_password(pane);
+		}
+		if legacy_window {
+			self.refresh_sleep_states();
 		}
 		self.joined_while_stopping(id, kind);
 	}
@@ -3445,13 +3530,14 @@ impl Daemon {
 	/// under its id, as does one [`Request::Kill`] removed.
 	/// Only an explicit restart can replace a running or sleeping pane,
 	/// regardless of whether a concurrent wake has already committed.
-	fn spawn(&mut self, from: u64, spawn: &Spawn, restart: bool) {
+	fn spawn(&mut self, from: u64, spawn: &Spawn, restart: bool, restart_id: u64) {
 		let current = self.panes.get(&spawn.pane);
 		if current.is_some_and(|p| p.shadow.is_some() || !self.sees(from, &p.window)) {
 			self.send(from, &Reply::Failed {
-				pane:     spawn.pane,
-				error:    NO_PANE.into(),
+				pane: spawn.pane,
+				error: NO_PANE.into(),
 				terminal: false,
+				restart_id,
 			});
 			return;
 		}
@@ -3459,7 +3545,12 @@ impl Daemon {
 			tracing::warn!(client = from, id = spawn.pane, "spawn of a running pane refused");
 			if let Some(client) = self.clients.get(&from) {
 				let error = String::from("it is running already");
-				queue(&client.conn.tx, &Reply::Failed { pane: spawn.pane, error, terminal: false });
+				queue(&client.conn.tx, &Reply::Failed {
+					pane: spawn.pane,
+					error,
+					terminal: false,
+					restart_id,
+				});
 			}
 			return;
 		}
@@ -3472,23 +3563,36 @@ impl Daemon {
 		let replacing_block =
 			(restart && current.is_some() && spawn.plugin.is_some()).then(|| window.clone());
 		match self.start_reopened(spawn, identity, window) {
-			Ok(()) => self.started(spawn.pane, from, skip),
+			Ok(()) => self.started(spawn.pane, from, skip, restart_id),
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
-				let failed =
-					Reply::Failed { pane: spawn.pane, error, terminal: replacing_block.is_some() };
+				let failed = Reply::Failed {
+					pane: spawn.pane,
+					error,
+					terminal: replacing_block.is_some(),
+					restart_id,
+				};
 				self.send(from, &failed);
 				if let Some(window) = replacing_block {
 					// The plugin host recycles the old instance before starting
 					// a new one. Failed is terminal for a block, in every mirror.
 					// Its pane flow has already been forgotten by drop_pane.
+					let broadcast_failed = Reply::Failed {
+						pane:       spawn.pane,
+						error:      match &failed {
+							Reply::Failed { error, .. } => error.clone(),
+							_ => unreachable!(),
+						},
+						terminal:   true,
+						restart_id: 0,
+					};
 					for (&id, client) in &self.clients {
 						if id != from
 							&& client.conn.ready
 							&& client.conn.kind.is_window()
 							&& client.key.sees(&window)
 						{
-							client.send(&failed);
+							client.send(&broadcast_failed);
 						}
 					}
 					self.saves.dirty = true;
@@ -3506,13 +3610,13 @@ impl Daemon {
 	/// Tells pane `pane`'s windows (but `skip`, which has it already) about
 	/// it, just started for client `by`: its blank screen, so its output
 	/// has somewhere to go, and subscribers that it started.
-	fn started(&mut self, pane: u64, by: u64, skip: Option<u64>) {
+	fn started(&mut self, pane: u64, by: u64, skip: Option<u64>, restart_id: u64) {
 		self.saves.dirty = true;
 		if !self.panes.contains_key(&pane) {
 			return;
 		}
 		self.tell_sight();
-		self.announce(pane, skip, |_| true);
+		self.announce_with(pane, skip, |_| true, restart_id);
 		self.emit(&Event::PaneSpawned { pane, by });
 	}
 
@@ -3522,6 +3626,18 @@ impl Daemon {
 	/// reaches them from the first on. `skip` has it already: one that pulls
 	/// is in sync with the blank mirror it made.
 	fn announce(&mut self, pane: u64, skip: Option<u64>, level: impl Fn(u32) -> bool) {
+		self.announce_with(pane, skip, level, 0);
+	}
+
+	/// Like [`Self::announce`], carrying `restart_id` on the
+	/// [`Reply::Snapshot`].
+	fn announce_with(
+		&mut self,
+		pane: u64,
+		skip: Option<u64>,
+		level: impl Fn(u32) -> bool,
+		restart_id: u64,
+	) {
 		let Some(p) = self.panes.get(&pane) else {
 			return;
 		};
@@ -3544,6 +3660,8 @@ impl Daemon {
 			exited: None,
 			keep_open: p.keep_open,
 			screen: Bytes::from(screen.save()),
+			instance: p.instance,
+			restart_id,
 		};
 		let synced = Reply::Synced {
 			pane,
@@ -3686,6 +3804,8 @@ impl Daemon {
 				exited: p.exited,
 				keep_open: p.keep_open,
 				screen: screen_bytes,
+				instance: p.instance,
+				restart_id: 0,
 			};
 			let Some(frame) = shared_frame(&snapshot, wire::MAX_FRAME + size_of::<u32>()) else {
 				tracing::warn!(from, pane, "terminal checkpoint exceeds the daemon frame limit");
@@ -3766,24 +3886,47 @@ impl Daemon {
 		let Some(client) = self.clients.get(&from) else {
 			return;
 		};
-		let stale = self.panes.get(&pane).is_some_and(|p| {
-			client.key.sees(&p.window) && !p.term.screen().history_numbered_below(generation, before)
-		});
+		let visible = self.panes.get(&pane).filter(|p| client.key.sees(&p.window));
+		if let Some(p) = visible
+			&& let Some(h) = p.frozen()
+		{
+			if generation != h.meta.snapshot {
+				tracing::debug!(
+					id = from,
+					pane,
+					before,
+					"cold scrollback generation mismatch; pane synced afresh"
+				);
+				self.sync(from, pane, self.epoch, None);
+				return;
+			}
+			let snapshot = h.meta.snapshot;
+			let max = usize::try_from(max).unwrap_or(usize::MAX);
+			let (cols, bytes, top, more, hist_gen) = match self.cold_screen(pane, true, false) {
+				Ok(screen) => {
+					let (bytes, top, more) = screen.save_history_page(before, max);
+					(screen.cols(), Bytes::from(bytes), top, more, snapshot)
+				},
+				Err(error) => {
+					tracing::warn!(id = from, pane, %error, "cannot read cold scrollback page");
+					(0, Bytes::new(), before, false, generation)
+				},
+			};
+			self.send(from, &Reply::History { pane, cols, bytes, top, more, generation: hist_gen });
+			return;
+		}
+		let stale =
+			visible.is_some_and(|p| !p.term.screen().history_numbered_below(generation, before));
 		if stale {
 			tracing::debug!(id = from, pane, before, "scrollback renumbered; pane synced afresh");
 			self.sync(from, pane, self.epoch, None);
 			return;
 		}
-		let page = self
-			.panes
-			.get(&pane)
-			.filter(|p| client.key.sees(&p.window))
-			.map(|p| p.term.screen())
-			.map(|screen| {
-				let max = usize::try_from(max).unwrap_or(usize::MAX);
-				let (bytes, top, more) = screen.save_history_page(before, max);
-				(screen.cols(), Bytes::from(bytes), top, more, screen.history_generation())
-			});
+		let page = visible.map(|p| p.term.screen()).map(|screen| {
+			let max = usize::try_from(max).unwrap_or(usize::MAX);
+			let (bytes, top, more) = screen.save_history_page(before, max);
+			(screen.cols(), Bytes::from(bytes), top, more, screen.history_generation())
+		});
 		let (cols, bytes, top, more, generation) =
 			page.unwrap_or((0, Bytes::new(), before, false, generation));
 		self.send(from, &Reply::History { pane, cols, bytes, top, more, generation });
@@ -3847,12 +3990,13 @@ impl Daemon {
 		resume_file: Option<&Path>,
 	) -> Result<(), String> {
 		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
+		let instance = self.panes.get(&spawn.pane).map_or(1, |p| p.instance + 1);
 		if let Some(launch) = &spawn.plugin {
 			// The plugin host keys its running blocks by pane id.
 			if self.panes.contains_key(&spawn.pane) {
 				self.drop_pane(spawn.pane);
 			}
-			return self.start_block(spawn, launch, identity, window);
+			return self.start_block(spawn, launch, identity, window, instance);
 		}
 		let Spawned { term, program, args, cwd } =
 			self.spawn_term(spawn, &identity, &window, resume_file, &[])?;
@@ -3867,6 +4011,7 @@ impl Daemon {
 		if self.panes.contains_key(&spawn.pane) {
 			self.drop_pane(spawn.pane);
 		}
+		let now = Instant::now();
 		self.panes.insert(spawn.pane, Pane {
 			term,
 			open: true,
@@ -3878,7 +4023,8 @@ impl Daemon {
 			args,
 			keep_open: spawn.keep_open,
 			prompt: spawn.prompt,
-			wrote_at: Instant::now(),
+			wrote_at: now,
+			last_input_at: now,
 			window,
 			handles: HandleTracker::new(),
 			resume: Vec::new(),
@@ -3901,6 +4047,7 @@ impl Daemon {
 			persisted: false,
 			sleep: Sleep::Awake,
 			keep_awake: false,
+			instance,
 			last_cpu: None,
 		});
 		self.prompt_open(spawn.pane);
@@ -4221,7 +4368,7 @@ fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
 /// directory changed or the shell reported its state, the last state
 /// reported and whether a new prompt came ([`Observed`]). What the program
 /// asks of its user goes to the pane's [`Attention`].
-fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
+fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool, bool) {
 	let events = pane.term.events();
 	let mut heard = Vec::new();
 	let mut hooks = Vec::new();
@@ -4230,15 +4377,26 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
 	// again once the events are through.
 	let mut asked = false;
 	let mut resume_changed = false;
+	let mut sleep_changed = false;
 	for event in events {
 		match shell_events::classify_event(event) {
-			ShellEvent::HandleVar(var) => pane.handles.apply_var(var),
+			ShellEvent::HandleVar(var) => {
+				let had = pane.handles.handle.clone();
+				pane.handles.apply_var(var);
+				if pane.handles.handle != had {
+					sleep_changed = true;
+				}
+			},
 			ShellEvent::Resume(report) => {
 				if apply_resume_report(pane, report) {
 					resume_changed = true;
+					sleep_changed = true;
 				}
 			},
 			ShellEvent::CommandStarted { cmdline } => {
+				if pane.handles.handle.is_some() {
+					sleep_changed = true;
+				}
 				pane.handles.command_started();
 				pane.cut_off = None;
 				// The chat it typed runs: the keys typed meanwhile are its.
@@ -4257,6 +4415,9 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
 			},
 			ShellEvent::CommandFinished { exit_status, quit } => {
 				let handle = pane.handles.command_finished();
+				if handle.is_some() {
+					sleep_changed = true;
+				}
 				pane.attention.answered();
 				asked = true;
 				if let Some((line, began)) = pane.running.take() {
@@ -4271,6 +4432,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
 					if record.exited_at_ms.is_none() && !process::same_alive(record.pid, record.started)
 					{
 						record.exited_at_ms = Some(now);
+						sleep_changed = true;
 					}
 				}
 			},
@@ -4321,7 +4483,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
 	if asked {
 		pane.attention.settle(pane.term.screen());
 	}
-	(heard, hooks, observed, resume_changed)
+	(heard, hooks, observed, resume_changed, sleep_changed)
 }
 
 /// Applies an authenticated OSC 7577 report to `pane`'s resume records.

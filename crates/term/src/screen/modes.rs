@@ -22,7 +22,7 @@ impl Screen {
 	/// (kitty lets shift override this).
 	#[must_use]
 	pub const fn mouse_reporting(&self) -> bool {
-		!matches!(self.modes.mouse_tracking, MouseTracking::Off)
+		!self.modes.local_navigation && !matches!(self.modes.mouse_tracking, MouseTracking::Off)
 	}
 
 	/// Whether a Windows `ConPTY` runs between the program and this screen:
@@ -141,12 +141,22 @@ impl Screen {
 		!matches!(self.host.visibility, super::Visibility::Hidden)
 	}
 
-	/// A mirror with no running program must not turn host state changes into
-	/// input.
-	pub(crate) const fn suppress_focus_reports(&mut self) {
-		self.modes.focus_events = false;
-		self.modes.visibility = false;
-		self.modes.inband_resize = false;
+	/// Enables or disables local-navigation mode on a frozen/hibernated mirror:
+	/// suppresses focus, visibility, in-band resize and mouse reporting, and
+	/// lets the view scroll locally without sending input to the program.
+	pub const fn set_local_navigation(&mut self, on: bool) {
+		self.modes.local_navigation = on;
+		if on {
+			self.modes.focus_events = false;
+			self.modes.visibility = false;
+			self.modes.inband_resize = false;
+		}
+	}
+
+	/// Whether local-navigation mode is active on this screen.
+	#[must_use]
+	pub const fn local_navigation(&self) -> bool {
+		self.modes.local_navigation
 	}
 
 	/// Records a visibility change (`Terminal::set_visible`); the report goes

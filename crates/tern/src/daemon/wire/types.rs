@@ -550,15 +550,6 @@ pub struct PaneInfo {
 	pub can_sleep:        bool,
 }
 
-/// One cold chunk of a sleeping pane's surface ([`Reply::Hibernated`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SurfaceChunkData {
-	/// The chunk's index in its snapshot.
-	pub chunk: u32,
-	/// The chunk.
-	pub bytes: Bytes,
-}
-
 /// One chunk matching a [`Request::SurfaceSearch`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SurfaceSearchHit {

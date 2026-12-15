@@ -2732,6 +2732,8 @@ mod tests {
 			exited: None,
 			keep_open: false,
 			screen: Bytes::new(),
+			instance: 0,
+			restart_id: 0,
 		};
 		let history = |pane, text: &'static str| Reply::History {
 			pane,

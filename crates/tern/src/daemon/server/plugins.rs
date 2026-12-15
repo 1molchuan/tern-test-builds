@@ -257,6 +257,7 @@ impl Daemon {
 		launch: &PluginLaunch,
 		identity: Identity,
 		window: String,
+		instance: u64,
 	) -> Result<(), String> {
 		#[cfg(hosts)]
 		{
@@ -311,6 +312,7 @@ impl Daemon {
 				keep_open: spawn.keep_open,
 				prompt: None,
 				wrote_at: Instant::now(),
+				last_input_at: Instant::now(),
 				window,
 				handles: HandleTracker::new(),
 				resume: Vec::new(),
@@ -333,6 +335,7 @@ impl Daemon {
 				persisted: false,
 				sleep: super::Sleep::Awake,
 				keep_awake: false,
+				instance,
 				last_cpu: None,
 			});
 			self.sync_panes();
@@ -340,7 +343,7 @@ impl Daemon {
 		}
 		#[cfg(not(hosts))]
 		{
-			let _ = (spawn, identity, window);
+			let _ = (spawn, identity, window, instance);
 			Err(no_block(&launch.kind))
 		}
 	}
@@ -1077,9 +1080,10 @@ impl Daemon {
 				}
 			},
 			Out::PaneWrite { pane, bytes } => {
-				if let Some(p) = self.panes.get_mut(&pane) {
-					p.term.write(&bytes);
-				}
+				self.pane_input(0, pane, super::Request::Input {
+					pane,
+					bytes: super::Bytes::from(bytes),
+				});
 			},
 			Out::Widgets => self.tell_windows(&self.widgets_reply()),
 		}

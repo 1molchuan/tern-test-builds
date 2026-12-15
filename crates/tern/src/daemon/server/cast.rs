@@ -711,6 +711,7 @@ impl Daemon {
 			.insert(pane, Cast { id, starter: from, clock, phase, size });
 		tracing::info!(pane, id, "pane recording started");
 		self.tell_cast(pane);
+		self.update_sleep_state(pane);
 		Ok(())
 	}
 
@@ -759,6 +760,7 @@ impl Daemon {
 			queue(to, &failed(pane, "the daemon's recorder stopped"));
 		}
 		self.tell_cast(pane);
+		self.update_sleep_state(pane);
 		true
 	}
 

@@ -1980,17 +1980,21 @@ pub const MAX_HIBERNATE_RSS_MB: u32 = 1024 * 1024;
 #[serde(default)]
 pub struct HibernateSettings {
 	/// Minutes a hidden pane idles before it hibernates (0: never).
+	#[side(host)]
 	pub idle_minutes:         u32 = 15,
 	/// Minutes a visible, unfocused pane idles before it hibernates (0:
 	/// never).
+	#[side(host)]
 	pub visible_idle_minutes: u32 = 45,
 	/// The process-tree resident memory (MiB) a pane must use before idling
 	/// hibernates it.
+	#[side(host)]
 	pub min_rss_mb:           u32 = 100,
 	/// The first keystroke in a hibernated chat's composer starts waking its
 	/// agent; off, it waits for submit or an action.
 	pub wake_on_type:         bool = true,
 	/// A daemon restart starts resumable panes of inactive tabs hibernated.
+	#[side(host)]
 	pub lazy_restore:         bool = true,
 }
 

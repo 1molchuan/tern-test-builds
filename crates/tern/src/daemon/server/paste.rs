@@ -35,6 +35,7 @@ impl Daemon {
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
+		p.last_input_at = std::time::Instant::now();
 		// A tmux mirror types a paste into its tmux pane: no paste event.
 		let reads = p.shadow.is_none() && p.term.screen().paste_events();
 		let image = flavors

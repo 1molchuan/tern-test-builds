@@ -832,7 +832,7 @@ fn return_run(
 				Update::Lost => {
 					return Err(stencil_i18n::tr!("daemon.cloud_back.connection_lost",).into_owned());
 				},
-				Update::Failed { pane: failed, error } if failed == pane => return Err(error),
+				Update::Failed { pane: failed, error, .. } if failed == pane => return Err(error),
 				_ => {},
 			}
 		}

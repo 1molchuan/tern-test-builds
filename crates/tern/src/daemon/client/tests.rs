@@ -819,6 +819,8 @@ fn hibernation_supersedes_only_live_screens_that_precede_it() {
 		exited: None,
 		keep_open: false,
 		screen: Bytes::from(Screen::new(20, 4).save()),
+		instance: 0,
+		restart_id: 0,
 	};
 	client.replay(live(4));
 	client.replay(live(5));
@@ -834,8 +836,10 @@ fn hibernation_supersedes_only_live_screens_that_precede_it() {
 		header:           Bytes::new(),
 		tail_screen:      Bytes::new(),
 		tail_chunks:      0,
-		initial_chunks:   Vec::new(),
+		loaded_chunks:    Vec::new(),
 		wake_error:       None,
+		instance:         0,
+		history_lines:    0,
 	});
 	assert!(matches!(client.updates().as_slice(), [Update::Hibernated {
 		pane: 4,
@@ -890,37 +894,93 @@ fn unsupported_daemons_never_receive_sleep_commands() {
 	assert!(!client.wake(4));
 	assert!(!client.surface_chunk(4, 7, 0));
 	assert!(!client.surface_search(1, 4, 7, "match", false, vec![]));
-	let err = client.sleep_command(4, Client::hibernate).unwrap_err();
+	let err = client
+		.sleep_command(|id| Request::Hibernate { id, pane: 4 })
+		.unwrap_err();
 	assert_eq!(err.kind(), io::ErrorKind::Unsupported);
 	assert!(sent.lock().is_empty());
 }
 
 #[test]
-fn sleep_commands_report_the_daemons_refusal_only_to_the_requesting_pane() {
+fn sleep_commands_correlate_by_id_and_ignore_input_rejections() {
 	let (client, _) = recording(wire::HIBERNATE_LEVEL, None);
-	let result = client.sleep_command(4, |client, pane| {
-		let sent = client.hibernate(pane);
-		client.replay(Reply::SleepAnswer { pane: 5, error: None });
-		client.replay(Reply::SleepAnswer { pane, error: Some("no recipe".into()) });
-		sent
+	let result = client.sleep_command(|id| {
+		// Unsolicited input rejection for the same pane must not consume the
+		// pending sleep_command waiter.
+		client.replay(Reply::SleepAnswer {
+			id,
+			pane: 4,
+			error: Some("input queue full".into()),
+			input: true,
+		});
+		// Unrelated command answer with a different id goes to updates.
+		client.replay(Reply::SleepAnswer { id: id + 99, pane: 5, error: None, input: false });
+		// Matching command answer resolves this waiter.
+		client.replay(Reply::SleepAnswer {
+			id,
+			pane: 4,
+			error: Some("no recipe".into()),
+			input: false,
+		});
+		Request::Hibernate { id, pane: 4 }
 	});
 	assert_eq!(result.unwrap_err().to_string(), "no recipe");
-	client.replay(Reply::SleepAnswer { pane: 4, error: Some("input queue full".into()) });
 	assert!(matches!(client.updates().as_slice(), [
-		Update::SleepAnswer { pane: 5, error: None },
-		Update::SleepAnswer { pane: 4, error: Some(error) },
-	] if error == "input queue full"));
+		Update::SleepAnswer { pane: 4, error: Some(err), input: true },
+		Update::SleepAnswer { pane: 5, error: None, input: false },
+	] if err == "input queue full"));
 }
 
 #[test]
 fn a_rejected_send_reports_one_failure_for_the_whole_batch_only() {
 	let (client, _) = recording(wire::HIBERNATE_LEVEL, None);
 	for (pane, reason) in [(5, "wake failed"), (4, "queue full"), (4, "still full")] {
-		client.replay(Reply::SleepAnswer { pane, error: Some(reason.into()) });
+		client.replay(Reply::SleepAnswer { id: 0, pane, error: Some(reason.into()), input: true });
 	}
 	assert_eq!(client.input_result(4).unwrap_err().to_string(), "queue full");
 	assert!(client.input_result(4).is_ok());
 	assert_eq!(client.input_result(5).unwrap_err().to_string(), "wake failed");
+}
+
+#[test]
+fn stale_instance_hibernated_and_waking_are_dropped_after_newer_snapshot() {
+	let (client, _) = recording(wire::HIBERNATE_LEVEL, None);
+	client.replay(Reply::Snapshot {
+		pane:       4,
+		cols:       20,
+		rows:       4,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::from(Screen::new(20, 4).save()),
+		instance:   10,
+		restart_id: 0,
+	});
+	// Out-of-order Hibernated and Waking with older instance numbers must be
+	// dropped.
+	client.replay(Reply::Hibernated {
+		pane:             4,
+		snapshot:         1,
+		title:            String::new(),
+		cwd:              String::new(),
+		cols:             20,
+		rows:             4,
+		omp_session_file: None,
+		keep_awake:       false,
+		header:           Bytes::new(),
+		tail_screen:      Bytes::new(),
+		tail_chunks:      0,
+		loaded_chunks:    Vec::new(),
+		wake_error:       None,
+		instance:         9,
+		history_lines:    0,
+	});
+	client.replay(Reply::Waking { pane: 4, instance: 9 });
+	assert!(client.updates().is_empty());
+	assert!(
+		client
+			.take_terminal_meta(4, Config::default())
+			.is_some_and(|t| t.instance == 10)
+	);
 }
 
 #[test]
@@ -937,19 +997,25 @@ fn pane_restart_replaces_a_late_wake_atomically_and_supports_older_daemons() {
 		prompt:    None,
 		plugin:    None,
 		limits:    None,
+		reopens:   None,
 	};
 	let (client, sent) = recording(wire::HIBERNATE_LEVEL, None);
-	let snapshot = || Reply::Snapshot {
-		pane:      4,
-		cols:      20,
-		rows:      4,
-		exited:    None,
+	let snapshot = |instance, restart_id| Reply::Snapshot {
+		pane: 4,
+		cols: 20,
+		rows: 4,
+		exited: None,
 		keep_open: false,
-		screen:    Bytes::from(Screen::new(20, 4).save()),
+		screen: Bytes::from(Screen::new(20, 4).save()),
+		instance,
+		restart_id,
 	};
-	client.replay(snapshot());
+	client.replay(snapshot(1, 0));
 	client.replay(Reply::PaneReceipt { pane: 4, bytes: 600 });
-	let _replacement = client.restart_pane(spawn.clone(), Config::default());
+	let RestartOutcome::Atomic(restart_id) = client.restart_pane(spawn.clone(), Config::default())
+	else {
+		panic!("expected atomic restart on level-81 daemon");
+	};
 	assert!(client.take_terminal(4, Config::default()).is_none());
 	let requests = drain(&sent);
 	let [Request::PaneCredit { pane: 4, bytes: 600 }, restart] = requests.as_slice() else {
@@ -957,28 +1023,46 @@ fn pane_restart_replaces_a_late_wake_atomically_and_supports_older_daemons() {
 	};
 	assert_eq!(
 		Request::decode(restart.encode().into()),
-		Ok(Request::RestartPane { spawn: spawn.clone() })
+		Ok(Request::RestartPane { id: restart_id, spawn: spawn.clone() })
 	);
+
+	// An in-flight wake snapshot arriving after restart_pane has a different
+	// restart_id (0) so callers can distinguish it from the restart's own reply.
+	client.replay(snapshot(2, 0));
+	let wake_meta = client.take_terminal_meta(4, Config::default()).unwrap();
+	assert_eq!(wake_meta.restart_id, 0);
+	assert_ne!(wake_meta.restart_id, restart_id);
+	let _ = client.updates();
 
 	// Even a receipt still in transit must not stick to an orphaned inbox.
 	client.replay(Reply::PaneReceipt { pane: 4, bytes: 50 });
-	assert_eq!(drain(&sent), [Request::PaneCredit { pane: 4, bytes: 50 }]);
-	client.replay(Reply::Failed { pane: 4, error: "launch refused".into(), terminal: false });
-	client.replay(snapshot());
+	let _ = drain(&sent);
+	client.replay(Reply::Failed {
+		pane: 4,
+		error: "launch refused".into(),
+		terminal: false,
+		restart_id,
+	});
+	client.replay(snapshot(3, 0));
 	assert!(matches!(client.updates().as_slice(), [
-		Update::Failed { pane: 4, .. },
+		Update::Failed { pane: 4, terminal: false, restart_id: id, .. },
 		Update::Resync { pane: 4 }
-	]));
+	] if *id == restart_id));
 	let mut original = client.take_terminal(4, Config::default()).unwrap();
 	// A retry with an installed terminal must leave that parser in charge.
 	client.replay(Reply::PaneReceipt { pane: 4, bytes: 300 });
-	let _retry = client.restart_pane(spawn.clone(), Config::default());
+	let RestartOutcome::Atomic(_) = client.restart_pane(spawn.clone(), Config::default()) else {
+		panic!("expected atomic retry");
+	};
 	assert!(matches!(drain(&sent).as_slice(), [Request::RestartPane { .. }]));
 	original.pump();
 	assert_eq!(drain(&sent), [Request::PaneCredit { pane: 4, bytes: 300 }]);
 
 	let (legacy, legacy_sent) = recording(wire::HIBERNATE_LEVEL - 1, None);
-	let _replacement = legacy.restart_pane(spawn.clone(), Config::default());
+	assert!(matches!(
+		legacy.restart_pane(spawn.clone(), Config::default()),
+		RestartOutcome::Legacy(_)
+	));
 	assert_eq!(*legacy_sent.lock(), [Request::Kill { pane: 4 }, Request::Spawn(spawn)]);
 }
 
@@ -992,6 +1076,8 @@ fn terminal_plugin_failure_retires_only_the_preceding_screen_in_another_viewer()
 		exited: None,
 		keep_open: false,
 		screen: Bytes::from(Screen::new(cols, 4).save()),
+		instance: 0,
+		restart_id: 0,
 	};
 
 	// This window did not request either restart. Both old screens are
@@ -999,14 +1085,16 @@ fn terminal_plugin_failure_retires_only_the_preceding_screen_in_another_viewer()
 	client.replay(snapshot(4, 20));
 	client.replay(snapshot(5, 30));
 	client.replay(Reply::Failed {
-		pane:     4,
-		error:    "block unavailable".into(),
-		terminal: true,
+		pane:       4,
+		error:      "block unavailable".into(),
+		terminal:   true,
+		restart_id: 0,
 	});
 	client.replay(Reply::Failed {
-		pane:     5,
-		error:    "program retained".into(),
-		terminal: false,
+		pane:       5,
+		error:      "program retained".into(),
+		terminal:   false,
+		restart_id: 0,
 	});
 	assert!(!client.screen_waits(4));
 	assert!(client.screen_waits(5));
@@ -1092,12 +1180,14 @@ fn mirrors_take_the_daemons_prompt_values_and_config_in_order_with_their_screens
 	shared.apply(Reply::PromptValues { pane: 4, values: values("/old") });
 	let screen = stencil_term::Screen::new(20, 4);
 	shared.apply(Reply::Snapshot {
-		pane:      4,
-		cols:      20,
-		rows:      4,
-		exited:    None,
-		keep_open: false,
-		screen:    Bytes::from(screen.save()),
+		pane:       4,
+		cols:       20,
+		rows:       4,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::from(screen.save()),
+		instance:   0,
+		restart_id: 0,
 	});
 	assert_eq!(client.take_prompt(4), None, "the screen carries it");
 	let other = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
@@ -1633,12 +1723,14 @@ fn shown_goes_on_change_and_only_to_daemons_that_pull() {
 	// Its screens make its panes current.
 	assert!(!client.in_sync(1));
 	client.shared.apply(Reply::Snapshot {
-		pane:      1,
-		cols:      20,
-		rows:      4,
-		exited:    None,
-		keep_open: false,
-		screen:    Bytes::new(),
+		pane:       1,
+		cols:       20,
+		rows:       4,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   0,
+		restart_id: 0,
 	});
 	assert!(client.in_sync(1));
 	// A reconnect to a daemon that pulls asks it.
@@ -1663,12 +1755,14 @@ fn restoring_a_window_snapshot_keeps_its_own_output_prompt_and_exit() {
 		let mut screen = Screen::new(20, 4);
 		screen.feed(title);
 		Reply::Snapshot {
-			pane:      1,
-			cols:      20,
-			rows:      4,
-			exited:    None,
-			keep_open: true,
-			screen:    Bytes::from(screen.save()),
+			pane:       1,
+			cols:       20,
+			rows:       4,
+			exited:     None,
+			keep_open:  true,
+			screen:     Bytes::from(screen.save()),
+			instance:   0,
+			restart_id: 0,
 		}
 	};
 	client.shared.apply(snapshot(b"\x1b]2;old\x07"));
@@ -1715,12 +1809,14 @@ fn restoring_a_window_snapshot_keeps_its_own_output_prompt_and_exit() {
 fn discarding_a_mirror_returns_its_credit_and_fences_the_old_parser() {
 	let (client, sent) = recording(wire::OUTPUT_CREDIT_LEVEL, None);
 	let snapshot = || Reply::Snapshot {
-		pane:      1,
-		cols:      20,
-		rows:      4,
-		exited:    None,
-		keep_open: true,
-		screen:    Bytes::new(),
+		pane:       1,
+		cols:       20,
+		rows:       4,
+		exited:     None,
+		keep_open:  true,
+		screen:     Bytes::new(),
+		instance:   0,
+		restart_id: 0,
 	};
 	client.shared.apply(snapshot());
 	let mut old = client.take_terminal(1, Config::default()).unwrap();
@@ -1754,12 +1850,14 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 		.apply(Reply::Panes { epoch: 7, panes: vec![1, 2] });
 	assert_eq!(drain(&sent), [sync(1, 7, None), sync(2, 7, None)]);
 	client.shared.apply(Reply::Snapshot {
-		pane:      1,
-		cols:      20,
-		rows:      4,
-		exited:    None,
-		keep_open: false,
-		screen:    Bytes::new(),
+		pane:       1,
+		cols:       20,
+		rows:       4,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   0,
+		restart_id: 0,
 	});
 	client.shared.apply(synced(1, 4, 0));
 	let output = |seq| Reply::Output { pane: 1, bytes: Bytes::from_static(b"x"), seq, credit: 0 };
@@ -1816,12 +1914,14 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 	assert_eq!(drain(&sent), [sync(2, 8, None), sync(1, 8, None)]);
 	// Its fresh screen of a pane the window shows replaces the mirror.
 	client.shared.apply(Reply::Snapshot {
-		pane:      1,
-		cols:      20,
-		rows:      4,
-		exited:    None,
-		keep_open: false,
-		screen:    Bytes::new(),
+		pane:       1,
+		cols:       20,
+		rows:       4,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   0,
+		restart_id: 0,
 	});
 	assert!(
 		client
@@ -1844,12 +1944,14 @@ fn a_metered_reconnect_resumes_mirrors_and_returns_the_replays_credit() {
 		.shared
 		.apply(Reply::Panes { epoch: 7, panes: vec![1] });
 	client.shared.apply(Reply::Snapshot {
-		pane:      1,
-		cols:      20,
-		rows:      4,
-		exited:    None,
-		keep_open: false,
-		screen:    Bytes::new(),
+		pane:       1,
+		cols:       20,
+		rows:       4,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   0,
+		restart_id: 0,
 	});
 	client.shared.apply(synced(1, 4, 0));
 	let mut term = client

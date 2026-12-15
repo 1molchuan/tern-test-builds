@@ -267,7 +267,7 @@ impl Mirror {
 					self.views.push((block, view));
 				},
 				Update::Effects(effects) => self.effects.push(effects),
-				Update::Failed { pane, error } => self.failures.push((pane, error)),
+				Update::Failed { pane, error, .. } => self.failures.push((pane, error)),
 				_ => {},
 			}
 		}

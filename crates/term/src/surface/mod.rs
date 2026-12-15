@@ -229,6 +229,31 @@ pub struct ComposerDraft {
 	/// The composer holds attachments (`attachment` nodes, or the field's
 	/// `attachments` or `decor` blobs) besides the text.
 	pub has_attachments: bool,
+	/// True iff the writable prompt composer itself has focus and no
+	/// prerequisite dialog/overlay is active in the surface.
+	pub focused:         bool,
+}
+
+/// Whether `node` is a writable prompt composer field (not an ask/bash/python
+/// editor, and not readonly, disabled or hidden).
+fn is_writable_prompt_field(doc: &Document, node: &Node) -> bool {
+	if !part::in_prompt_composer(doc, node) {
+		return false;
+	}
+	if node
+		.role()
+		.is_some_and(|r| matches!(r, "omp.editor.ask" | "omp.editor.bash" | "omp.editor.python"))
+	{
+		return false;
+	}
+	if node.prop("readonly").and_then(Value::as_bool) == Some(true) {
+		return false;
+	}
+	!std::iter::successors(Some(node), |n| n.parent().and_then(|id| doc.get(id))).any(|n| {
+		part::asks(n)
+			|| n.prop("disabled").and_then(Value::as_bool) == Some(true)
+			|| n.prop("hidden").and_then(Value::as_bool) == Some(true)
+	})
 }
 
 /// A surface's [`doc::WireMemo`], locked as snapshots read the screen
@@ -366,7 +391,7 @@ impl Surface {
 		let (mut first, mut focused, mut attached) = (None, None, false);
 		doc.walk(dock, &mut |node| {
 			attached |= node.kind() == Kind::Attachment;
-			if matches!(node.kind(), Kind::Editor | Kind::Input) && part::in_prompt_composer(doc, node)
+			if matches!(node.kind(), Kind::Editor | Kind::Input) && is_writable_prompt_field(doc, node)
 			{
 				first.get_or_insert(node);
 				if focus == Some(node.id()) {
@@ -384,16 +409,24 @@ impl Surface {
 			node_id:         field.id().to_owned(),
 			text:            field.text().to_owned(),
 			has_attachments: attached || listed || decorated,
+			focused:         focus == Some(field.id()) && !doc.has_blocking_overlay(),
 		})
 	}
 
-	/// Replaces a hibernated dock editor's draft and caret (byte offset)
-	/// together.
-	pub fn set_local_draft(&mut self, node_id: &str, text: String, cursor: usize) -> bool {
+	/// Replaces a hibernated dock editor's draft, caret (byte offset) and
+	/// optional `decor` together.
+	pub fn set_local_draft(
+		&mut self,
+		node_id: &str,
+		text: String,
+		cursor: usize,
+		decor: Option<Value>,
+	) -> bool {
 		let doc = &self.doc;
 		if !self.hibernated
 			|| !doc.get(node_id).is_some_and(|node| {
 				node.kind() == Kind::Editor
+					&& is_writable_prompt_field(doc, node)
 					&& std::iter::successors(Some(node), |n| n.parent().and_then(|id| doc.get(id)))
 						.any(|n| n.id() == "dock" && n.parent() == Some(doc.root().id()))
 			}) {
@@ -405,6 +438,9 @@ impl Surface {
 		let cursor = prefix.encode_utf16().count();
 		let mut changes = json!({"cursor": cursor, "anchor": null});
 		changes["text"] = Value::String(text);
+		if let Some(decor) = decor {
+			changes["decor"] = decor;
+		}
 		let op = Value::Array(vec![Value::from("set"), Value::from(node_id), changes]);
 		self.doc.apply_frame(&[op], 0).is_empty()
 	}

@@ -449,6 +449,24 @@ impl PromptNews {
 	}
 }
 
+/// Result of [`Client::restart_pane`].
+pub enum RestartOutcome {
+	/// Atomic restart sent to a level-81+ daemon; replies carry this id.
+	Atomic(u64),
+	/// Legacy daemon: killed and spawned a fresh blank terminal immediately.
+	Legacy(Terminal),
+}
+
+/// A pane's restored terminal together with its snapshot metadata.
+pub struct TakenTerminal {
+	/// The restored terminal.
+	pub term:       Terminal,
+	/// Monotonic per-pane lifecycle instance from [`wire::Reply::Snapshot`].
+	pub instance:   u64,
+	/// Correlation id from [`wire::Reply::Snapshot`] (0 if not a restart).
+	pub restart_id: u64,
+}
+
 /// News from the daemon the session applies on the UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {
@@ -484,9 +502,13 @@ pub enum Update {
 	/// A pane's program could not start.
 	Failed {
 		/// The pane.
-		pane:  u64,
+		pane:       u64,
 		/// Why.
-		error: String,
+		error:      String,
+		/// The previous pane no longer exists after this failure.
+		terminal:   bool,
+		/// Correlates an atomic [`Client::restart_pane`] (0 otherwise).
+		restart_id: u64,
 	},
 	/// A reconnected link re-sent pane `pane`'s screen: replace its terminal
 	/// with [`Client::take_terminal`] (its scrollback follows as
@@ -636,8 +658,8 @@ pub enum Update {
 	},
 	/// Pane `pane` sleeps ([`wire::Reply::Hibernated`]): its program
 	/// stopped and its surface lives on the daemon's disk; the window shows
-	/// it from `header`, `tail_screen` and `initial_chunks`, and pulls older
-	/// chunks with [`Client::surface_chunk`].
+	/// it from `header` and `tail_screen`, and pulls older chunks with
+	/// [`Client::surface_chunk`].
 	Hibernated {
 		/// The pane.
 		pane:             u64,
@@ -661,16 +683,22 @@ pub enum Update {
 		tail_screen:      Bytes,
 		/// How many cold chunks the snapshot holds.
 		tail_chunks:      u32,
-		/// The newest chunks, sent ahead so the window scrolls at once.
-		initial_chunks:   Vec<wire::SurfaceChunkData>,
+		/// Chunk indices already loaded.
+		loaded_chunks:    Vec<u32>,
 		/// Why the last wake failed, if it did.
 		wake_error:       Option<String>,
+		/// Monotonic per-pane lifecycle instance.
+		instance:         u64,
+		/// Scrollback history lines available on disk.
+		history_lines:    u64,
 	},
 	/// Sleeping pane `pane` started waking ([`wire::Reply::Waking`]); its
 	/// live screen follows once its program is back.
 	Waking {
 		/// The pane.
-		pane: u64,
+		pane:     u64,
+		/// Monotonic per-pane lifecycle instance.
+		instance: u64,
 	},
 	/// Cold chunk `chunk` of sleeping pane `pane`'s surface came
 	/// ([`Client::surface_chunk`]).
@@ -695,12 +723,16 @@ pub enum Update {
 		/// The matching chunks, excluding those searched locally.
 		hits:     Vec<wire::SurfaceSearchHit>,
 	},
-	/// The result of a hibernate, wake or keep-awake command.
+	/// The result of a hibernate, wake or keep-awake command, or an input
+	/// rejection while sleeping (`input == true`).
 	SleepAnswer {
 		/// The pane.
 		pane:  u64,
 		/// Why the daemon refused, or `None` if it accepted the command.
 		error: Option<String>,
+		/// True when this reports an input/paste wake rejection rather than a
+		/// sleep command answer.
+		input: bool,
 	},
 	/// A pane's sleep eligibility and pin, on sync and changes.
 	SleepState {
@@ -1463,30 +1495,37 @@ impl Client {
 		self.spawn_terminal(spawn, config, false)
 	}
 
-	/// Requests an atomic replacement, returning a blank mirror only for
-	/// legacy daemons. Otherwise keep displaying the old one until sync.
-	pub fn restart_pane(&self, spawn: Spawn, config: Config) -> Option<Terminal> {
+	/// Requests an atomic replacement, returning [`RestartOutcome::Legacy`]
+	/// only for daemons predating hibernation. Otherwise keep displaying the
+	/// old mirror until the correlated snapshot or failure arrives.
+	pub fn restart_pane(&self, spawn: Spawn, config: Config) -> RestartOutcome {
 		let pane = spawn.pane;
 		if !self.hibernates() {
 			self.shared.send(&Request::Kill { pane });
-			return Some(self.spawn_terminal(spawn, config, true));
+			return RestartOutcome::Legacy(self.spawn_terminal(spawn, config, true));
 		}
-		{
+		let restart_id = self.shared.subsystems().answers.next_id();
+		let generation = {
 			let mut panes = self.shared.panes.lock();
+			let generation = panes.pull.generation();
+			panes.pull.invalidate(pane);
 			// A pending screen has no parser to repay its receipts. Release
 			// its credit before the daemon tries to sync a replacement (or
 			// the original if restart fails). Keep an installed mirror live.
-			if let Some(state) = panes.map.get_mut(&pane) {
-				state.exit = None;
-				if state.pending.is_some() {
-					state.resync = true;
-					self.shared.discard_inbox(&mut panes, pane);
-				}
+			let state = panes.map.entry(pane).or_default();
+			state.exit = None;
+			state.pending_restart = Some(restart_id);
+			if state.pending.is_some() {
+				state.resync = true;
+				self.shared.discard_inbox(&mut panes, pane);
 			}
 			panes.checkpoint.take_if(|(of, ..)| *of == pane);
-		}
-		self.shared.send(&Request::RestartPane { spawn });
-		None
+			generation
+		};
+		self
+			.shared
+			.send_gen(&Request::RestartPane { id: restart_id, spawn }, generation);
+		RestartOutcome::Atomic(restart_id)
 	}
 
 	/// Opens the mirror before sending the start or restart request.
@@ -1503,6 +1542,7 @@ impl Client {
 			let state = panes.map.entry(pane).or_default();
 			state.pending = None;
 			state.inbox = Some(inbox.clone());
+			state.cold_inbox = None;
 			panes.pull.spawned(pane);
 			inbox
 		};
@@ -1535,6 +1575,12 @@ impl Client {
 	/// wakes the session. Until then its inbox and prompt keep accumulating
 	/// on that exact snapshot, and [`Self::screen_due`] stays true.
 	pub fn take_terminal(&self, pane: u64, config: Config) -> Option<Terminal> {
+		self.take_terminal_meta(pane, config).map(|t| t.term)
+	}
+
+	/// Pane `pane`'s terminal together with its snapshot metadata
+	/// (`instance`, `restart_id`); `None` until a snapshot came.
+	pub fn take_terminal_meta(&self, pane: u64, config: Config) -> Option<TakenTerminal> {
 		#[cfg(native)]
 		let background =
 			matches!(&*self.shared.delivery.lock(), Delivery::Window(bus) if bus.has_driver());
@@ -1570,6 +1616,8 @@ impl Client {
 			screen,
 			size,
 			inbox,
+			instance,
+			restart_id,
 			#[cfg(native)]
 			restoring,
 		} = pending;
@@ -1595,7 +1643,9 @@ impl Client {
 		if let Some(news) = news {
 			news.apply(&mut screen);
 		}
-		Some(Terminal::remote(screen, PaneLink { pane, shared: Arc::clone(&self.shared) }, &inbox))
+		let term =
+			Terminal::remote(screen, PaneLink { pane, shared: Arc::clone(&self.shared) }, &inbox);
+		Some(TakenTerminal { term, instance, restart_id })
 	}
 
 	/// Replaying a checkpoint can rebuild a large surface tree and read
@@ -1804,53 +1854,51 @@ impl Client {
 		self.shared.level() >= wire::HIBERNATE_LEVEL
 	}
 
-	/// Sends a hibernation request only to a daemon that understands it.
+	/// Sends a hibernation request bound to the current connection generation,
+	/// only to a daemon that understands it.
 	fn send_sleep(&self, request: impl FnOnce() -> Request) -> bool {
 		if !self.hibernates() {
 			return false;
 		}
-		self.shared.send(&request());
+		let generation = self.shared.meta.pull_gen.load(Ordering::Relaxed);
+		self.shared.send_gen(&request(), generation);
 		true
 	}
 
 	/// Asks the daemon to stop `pane` and page its surface to disk. Returns
 	/// whether the request went out; [`Update::SleepAnswer`] gives the result.
 	pub fn hibernate(&self, pane: u64) -> bool {
-		self.send_sleep(|| Request::Hibernate { pane })
+		let id = self.shared.subsystems().answers.next_id();
+		self.send_sleep(|| Request::Hibernate { id, pane })
 	}
 
 	/// Asks the daemon to wake `pane`. Returns whether the request went out;
 	/// [`Update::SleepAnswer`] gives the result.
 	pub fn wake(&self, pane: u64) -> bool {
-		self.send_sleep(|| Request::Wake { pane })
+		let id = self.shared.subsystems().answers.next_id();
+		self.send_sleep(|| Request::Wake { id, pane })
 	}
 
 	/// Asks to pin `pane` awake (`on`) or release it. Returns whether the
 	/// request went out; [`Update::SleepAnswer`] gives the result.
 	pub fn set_keep_awake(&self, pane: u64, on: bool) -> bool {
-		self.send_sleep(|| Request::SetKeepAwake { pane, on })
+		let id = self.shared.subsystems().answers.next_id();
+		self.send_sleep(|| Request::SetKeepAwake { id, pane, on })
 	}
 
-	/// Waits for a script's hibernation command, without consuming window
-	/// updates. A pane has one command in flight until its answer or disconnect,
-	/// even after timeout: a late answer must never satisfy another command.
+	/// Waits for a script's hibernation command, correlated by request `id`,
+	/// without consuming window updates.
 	#[cfg(native)]
-	pub(super) fn sleep_command(
-		&self,
-		pane: u64,
-		send: impl FnOnce(&Self, u64) -> bool,
-	) -> io::Result<()> {
+	pub(super) fn sleep_command(&self, request: impl FnOnce(u64) -> Request) -> io::Result<()> {
 		let (tx, rx) = flume::bounded(1);
-		{
+		let id = {
 			let mut subsystems = self.shared.subsystems();
-			let std::collections::hash_map::Entry::Vacant(waiter) = subsystems.sleep.entry(pane)
-			else {
-				return Err(io::ErrorKind::WouldBlock.into());
-			};
-			waiter.insert(tx);
-		}
-		if !send(self, pane) {
-			self.shared.subsystems().sleep.remove(&pane);
+			let id = subsystems.answers.next_id();
+			subsystems.sleep.insert(id, tx);
+			id
+		};
+		if !self.send_sleep(|| request(id)) {
+			self.shared.subsystems().sleep.remove(&id);
 			return Err(io::Error::new(
 				io::ErrorKind::Unsupported,
 				"the session daemon predates hibernation: restart it (Restart session daemon) first",
@@ -1859,14 +1907,80 @@ impl Client {
 		match rx.recv_timeout(QUERY) {
 			Ok(None) => Ok(()),
 			Ok(Some(error)) => Err(io::Error::other(error)),
-			Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
-				io::ErrorKind::TimedOut,
-				stencil_i18n::tr!("daemon.client.session_did_answer_2",).into_owned(),
-			)),
+			Err(RecvTimeoutError::Timeout) => {
+				self.shared.subsystems().sleep.remove(&id);
+				Err(io::Error::new(
+					io::ErrorKind::TimedOut,
+					stencil_i18n::tr!("daemon.client.session_did_answer_2",).into_owned(),
+				))
+			},
 			Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
 				io::ErrorKind::ConnectionAborted,
 				stencil_i18n::tr!("daemon.client.session_went_away",).into_owned(),
 			)),
+		}
+	}
+
+	/// Sends input to a sleeping pane (waking it on the daemon), or holds it
+	/// while input is held across a disconnect.
+	pub fn asleep_input(&self, pane: u64, bytes: &[u8]) {
+		{
+			let mut session = self.shared.session.lock();
+			if session.held.on {
+				session.held.keep(pane, bytes);
+				return;
+			}
+		}
+		self
+			.shared
+			.send(&Request::Input { pane, bytes: Bytes::copy_from_slice(bytes) });
+	}
+
+	/// Sends a paste to a sleeping pane (waking it on the daemon), or holds
+	/// its text bytes while input is held across a disconnect.
+	pub fn asleep_paste(&self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		{
+			let mut session = self.shared.session.lock();
+			if session.held.on {
+				if !text.is_empty() {
+					session.held.keep(pane, text.as_bytes());
+				}
+				return;
+			}
+		}
+		self.shared.paste(pane, text, flavors);
+	}
+
+	/// Whether pane input is currently held across a disconnect.
+	pub fn holds_input(&self) -> bool {
+		self.shared.session.lock().held.on
+	}
+
+	/// Asks the daemon for image blobs `ids` for pane `pane` (e.g. a frozen
+	/// mirror), if the daemon supports [`wire::BLOBS_LEVEL`].
+	pub fn want_blobs(&self, pane: u64, ids: Vec<String>) {
+		if self.shared.level() >= wire::BLOBS_LEVEL {
+			self.shared.send(&Request::Blobs { pane, ids });
+		}
+	}
+
+	/// Registers `inbox` to receive [`wire::Reply::Blob`]s for sleeping pane
+	/// `pane` without reinstating a live output inbox.
+	pub fn register_cold_inbox(&self, pane: u64, inbox: &Inbox) {
+		self
+			.shared
+			.panes
+			.lock()
+			.map
+			.entry(pane)
+			.or_default()
+			.cold_inbox = Some(inbox.clone());
+	}
+
+	/// Unregisters sleeping pane `pane`'s cold blob inbox.
+	pub fn unregister_cold_inbox(&self, pane: u64) {
+		if let Some(state) = self.shared.panes.lock().map.get_mut(&pane) {
+			state.cold_inbox = None;
 		}
 	}
 
@@ -1960,7 +2074,7 @@ impl Client {
 	fn input_result(&self, pane: u64) -> io::Result<()> {
 		let mut refused = None;
 		self.shared.session.lock().updates.retain_mut(|update| {
-			if let Update::SleepAnswer { pane: of, error } = update
+			if let Update::SleepAnswer { pane: of, error, input: true } = update
 				&& *of == pane
 				&& error.is_some()
 			{

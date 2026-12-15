@@ -218,17 +218,18 @@ fn has_draft(app: &Tern, pane: u64) -> bool {
 		|| p
 			.term
 			.as_ref()
-			.and_then(|term| app.stage.surfaces(pane)?.live(term))
+			.and_then(|term| app.stage.surfaces(pane)?.editing(term))
 			.is_some_and(|view| view.has_draft(&app.ui))
 }
 
-/// Pane `pane`'s composer draft, when its live surface has one to edit.
+/// Pane `pane`'s composer draft, when its live or hibernated surface has one to
+/// edit.
 fn draft(app: &Tern, pane: u64) -> Option<stencil_surface::Draft> {
 	let term = app.session.pane(pane)?.term.as_ref()?;
-	let surface = term.screen().surfaces().live()?;
+	let surface = term.screen().surfaces().active_inline()?;
 	app.stage
 		.surfaces(pane)?
-		.live(term)?
+		.active_inline(term)?
 		.draft(&app.ui, surface)
 }
 

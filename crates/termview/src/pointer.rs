@@ -565,12 +565,13 @@ pub fn pointerup(doc: &mut Document, root: NodeId, ev: &Event) {
 			term.screen_mut().finish_selection();
 		}
 		let surface = std::mem::take(&mut grid.mouse.surface_press);
+		let surface_deferred = surface && PagedCopy::defer_primary(ui, grid.root);
 		// Surface text the press selected (a drag, or a finger's long press:
 		// no tap).
-		let surface_text = surface
+		let surface_text = (surface && !surface_deferred)
 			.then(|| stencil_ui::input::selection_text(ui))
 			.filter(|t| !t.is_empty());
-		let surface_selected = surface_text.is_some();
+		let surface_selected = surface_deferred || surface_text.is_some();
 		let touch = grid.fingers.touch.take();
 		let tap = touch.is_some_and(|t| !t.panned) && !surface_selected;
 		// A pan the finger flicked off coasts on.

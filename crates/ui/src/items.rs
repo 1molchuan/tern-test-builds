@@ -2109,6 +2109,16 @@ impl Document {
 		self.virtuals.get(&container)?.item_of(self, container, el)
 	}
 
+	/// The item range the document's current selection covers in `container`,
+	/// including when one or both endpoints lie outside `container`.
+	pub fn selected_item_range(&self, container: NodeId) -> Option<Range<usize>> {
+		let bounds = crate::input::Bounds::new(self)?;
+		self
+			.virtuals
+			.get(&container)?
+			.selected(self, container, &bounds)
+	}
+
 	/// Item `index`'s extent and identity (a host's position ruler).
 	///
 	/// # Panics

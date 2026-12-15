@@ -233,7 +233,7 @@ use self::{
 	wheel::wheel,
 };
 pub use self::{
-	copy::PagedCopy,
+	copy::{CopyOutcome, PagedCopy},
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
 	prompt::{PromptGlyphs, PromptSample},
@@ -1128,6 +1128,10 @@ struct Sizing {
 	/// Width reserved at the right edge for a sheet in the layer (px,
 	/// [`Grid::set_aside`]).
 	aside:        f32,
+	/// Last `(cols, rows, cell)` applied locally while `local_navigation` is
+	/// active, so unchanged frames do not re-emit identical `Resize` plans
+	/// while `size_untold` remains set.
+	last_local:   Option<(u16, u16, CellSize)>,
 }
 
 /// The cells' element and mirrors, and what paints with the runs.

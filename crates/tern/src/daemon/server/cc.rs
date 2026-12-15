@@ -453,6 +453,7 @@ impl Daemon {
 			keep_open: false,
 			prompt: None,
 			wrote_at: Instant::now(),
+			last_input_at: Instant::now(),
 			window,
 			handles: HandleTracker::new(),
 			resume: Vec::new(),
@@ -475,6 +476,7 @@ impl Daemon {
 			persisted: false,
 			sleep: super::Sleep::Awake,
 			keep_awake: false,
+			instance: 1,
 			last_cpu: None,
 		});
 		self.announce(pane, None, |_| true);

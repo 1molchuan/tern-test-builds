@@ -1168,7 +1168,7 @@ mod tests {
 		daemon
 			.saves
 			.store
-			.save(super::state::StateUpdate::Full(saved));
+			.save(super::state::StateUpdate::full(saved, Vec::new()));
 		daemon.saves.store.close();
 		assert!(crate::daemon::state::read_state(&path).is_ok(), "saving goes on");
 	}

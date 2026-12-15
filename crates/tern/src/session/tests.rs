@@ -1637,12 +1637,14 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	assert!(asked, "its screen is asked for");
 	let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config::default());
 	client.hear(Reply::Snapshot {
-		pane:      native,
-		cols:      80,
-		rows:      24,
-		exited:    None,
-		keep_open: false,
-		screen:    Bytes::from(screen.save()),
+		pane:       native,
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::from(screen.save()),
+		instance:   0,
+		restart_id: 0,
 	});
 	client.hear(synced(false));
 	s.poll();

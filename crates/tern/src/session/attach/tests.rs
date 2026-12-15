@@ -35,7 +35,7 @@ fn restart_is_one_replacement_even_if_the_mirror_missed_the_wake() {
 			matches!(r, Request::Kill { .. } | Request::Spawn(_) | Request::RestartPane { .. })
 		});
 		assert!(
-			matches!(commands.next(), Some(Request::RestartPane { spawn }) if spawn.pane == native(id))
+			matches!(commands.next(), Some(Request::RestartPane { spawn, .. }) if spawn.pane == native(id))
 		);
 		assert!(commands.next().is_none(), "no race window between kill and spawn");
 	}

@@ -17,7 +17,10 @@ impl From<&Request> for pb::Request {
 				})
 			},
 			Request::Spawn(spawn) => Kind::Spawn(pb::Spawn::from(spawn)),
-			Request::RestartPane { spawn } => Kind::RestartPane(pb::Spawn::from(spawn)),
+			Request::RestartPane { id, spawn } => Kind::RestartPane(request::RestartPane {
+				spawn: Some(pb::Spawn::from(spawn)),
+				id:    *id,
+			}),
 			Request::Input { pane, bytes } => {
 				Kind::Input(request::Input { pane: *pane, bytes: bytes.clone() })
 			},
@@ -209,10 +212,10 @@ impl From<&Request> for pb::Request {
 			Request::ViewerSettings(settings) => {
 				Kind::ViewerSettings(request::ViewerSettings { settings: settings.clone() })
 			},
-			&Request::Hibernate { pane } => Kind::Hibernate(request::Hibernate { pane }),
-			&Request::Wake { pane } => Kind::Wake(request::Wake { pane }),
-			&Request::SetKeepAwake { pane, on } => {
-				Kind::SetKeepAwake(request::SetKeepAwake { pane, on })
+			&Request::Hibernate { id, pane } => Kind::Hibernate(request::Hibernate { pane, id }),
+			&Request::Wake { id, pane } => Kind::Wake(request::Wake { pane, id }),
+			&Request::SetKeepAwake { id, pane, on } => {
+				Kind::SetKeepAwake(request::SetKeepAwake { pane, on, id })
 			},
 			&Request::SurfaceChunk { pane, snapshot, chunk } => {
 				Kind::SurfaceChunk(request::SurfaceChunk { pane, snapshot, chunk })
@@ -343,7 +346,10 @@ impl TryFrom<pb::Request> for Request {
 				every:    m.every,
 			},
 			Kind::Spawn(m) => Self::Spawn(m.try_into()?),
-			Kind::RestartPane(m) => Self::RestartPane { spawn: m.try_into()? },
+			Kind::RestartPane(m) => Self::RestartPane {
+				id:    m.id,
+				spawn: m.spawn.ok_or(DecodeError::Malformed)?.try_into()?,
+			},
 			Kind::Input(m) => Self::Input { pane: m.pane, bytes: m.bytes },
 			Kind::Resize(m) => Self::Resize {
 				pane:   m.pane,
@@ -504,9 +510,9 @@ impl TryFrom<pb::Request> for Request {
 			Kind::PluginUiSync(m) => Self::PluginUiSync { pane: m.pane, headless: m.headless },
 			Kind::BundledView(m) => Self::BundledView { view: m.view, packet: m.packet },
 			Kind::ViewerSettings(m) => Self::ViewerSettings(m.settings),
-			Kind::Hibernate(m) => Self::Hibernate { pane: m.pane },
-			Kind::Wake(m) => Self::Wake { pane: m.pane },
-			Kind::SetKeepAwake(m) => Self::SetKeepAwake { pane: m.pane, on: m.on },
+			Kind::Hibernate(m) => Self::Hibernate { id: m.id, pane: m.pane },
+			Kind::Wake(m) => Self::Wake { id: m.id, pane: m.pane },
+			Kind::SetKeepAwake(m) => Self::SetKeepAwake { id: m.id, pane: m.pane, on: m.on },
 			Kind::SurfaceChunk(m) => {
 				Self::SurfaceChunk { pane: m.pane, snapshot: m.snapshot, chunk: m.chunk }
 			},
@@ -663,14 +669,16 @@ impl From<&Reply> for pb::Reply {
 				cpus:       room.map(|r| u32::from(r.cpus)),
 				memory_mib: room.map(|r| r.memory_mib),
 			}),
-			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
+			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen, instance, restart_id } => {
 				Kind::Snapshot(reply::Snapshot {
-					pane:      *pane,
-					cols:      u32::from(*cols),
-					rows:      u32::from(*rows),
-					exited:    *exited,
-					keep_open: *keep_open,
-					screen:    screen.clone(),
+					pane:       *pane,
+					cols:       u32::from(*cols),
+					rows:       u32::from(*rows),
+					exited:     *exited,
+					keep_open:  *keep_open,
+					screen:     screen.clone(),
+					instance:   *instance,
+					restart_id: *restart_id,
 				})
 			},
 			Reply::History { pane, cols, bytes, top, more, generation } => {
@@ -720,10 +728,11 @@ impl From<&Reply> for pb::Reply {
 			Reply::Layout { json, revision } => {
 				Kind::Layout(reply::Layout { json: json.clone(), revision: *revision })
 			},
-			Reply::Failed { pane, error, terminal } => Kind::Failed(reply::Failed {
-				pane:     *pane,
-				error:    error.clone(),
-				terminal: *terminal,
+			Reply::Failed { pane, error, terminal, restart_id } => Kind::Failed(reply::Failed {
+				pane:       *pane,
+				error:      error.clone(),
+				terminal:   *terminal,
+				restart_id: *restart_id,
 			}),
 			Reply::Dir { id, root, entries, done, error } => Kind::Dir(reply::Dir {
 				id:      *id,
@@ -809,8 +818,10 @@ impl From<&Reply> for pb::Reply {
 				header,
 				tail_screen,
 				tail_chunks,
-				initial_chunks,
+				loaded_chunks,
 				wake_error,
+				instance,
+				history_lines,
 			} => Kind::Hibernated(reply::Hibernated {
 				pane:             *pane,
 				snapshot:         *snapshot,
@@ -823,21 +834,18 @@ impl From<&Reply> for pb::Reply {
 				header:           header.clone(),
 				tail_screen:      tail_screen.clone(),
 				tail_chunks:      *tail_chunks,
-				initial_chunks:   initial_chunks
-					.iter()
-					.map(|c| reply::SurfaceChunk {
-						pane:     *pane,
-						snapshot: *snapshot,
-						chunk:    c.chunk,
-						bytes:    c.bytes.clone(),
-					})
-					.collect(),
+				loaded_chunks:    loaded_chunks.clone(),
 				wake_error:       wake_error.clone(),
+				instance:         *instance,
+				history_lines:    *history_lines,
 			}),
-			&Reply::Waking { pane } => Kind::Waking(reply::Waking { pane }),
-			Reply::SleepAnswer { pane, error } => {
-				Kind::SleepAnswer(reply::SleepAnswer { pane: *pane, error: error.clone() })
-			},
+			&Reply::Waking { pane, instance } => Kind::Waking(reply::Waking { pane, instance }),
+			Reply::SleepAnswer { id, pane, error, input } => Kind::SleepAnswer(reply::SleepAnswer {
+				pane:  *pane,
+				error: error.clone(),
+				id:    *id,
+				input: *input,
+			}),
 			&Reply::SleepState { pane, can_sleep, keep_awake } => {
 				Kind::SleepState(reply::SleepState { pane, can_sleep, keep_awake })
 			},
@@ -995,12 +1003,14 @@ impl TryFrom<pb::Reply> for Reply {
 				},
 			},
 			Kind::Snapshot(m) => Self::Snapshot {
-				pane:      m.pane,
-				cols:      u16_of(m.cols)?,
-				rows:      u16_of(m.rows)?,
-				exited:    m.exited,
-				keep_open: m.keep_open,
-				screen:    m.screen,
+				pane:       m.pane,
+				cols:       u16_of(m.cols)?,
+				rows:       u16_of(m.rows)?,
+				exited:     m.exited,
+				keep_open:  m.keep_open,
+				screen:     m.screen,
+				instance:   m.instance,
+				restart_id: m.restart_id,
 			},
 			Kind::History(m) => Self::History {
 				pane:       m.pane,
@@ -1029,8 +1039,11 @@ impl TryFrom<pb::Reply> for Reply {
 			},
 			Kind::Exited(m) => Self::Exited { pane: m.pane, status: m.status },
 			Kind::Layout(m) => Self::Layout { json: m.json, revision: m.revision },
-			Kind::Failed(m) => {
-				Self::Failed { pane: m.pane, error: m.error, terminal: m.terminal }
+			Kind::Failed(m) => Self::Failed {
+				pane:       m.pane,
+				error:      m.error,
+				terminal:   m.terminal,
+				restart_id: m.restart_id,
 			},
 			Kind::Dir(m) => Self::Dir {
 				id:      m.id,
@@ -1102,15 +1115,15 @@ impl TryFrom<pb::Reply> for Reply {
 				header:           m.header,
 				tail_screen:      m.tail_screen,
 				tail_chunks:      m.tail_chunks,
-				initial_chunks:   m
-					.initial_chunks
-					.into_iter()
-					.map(|c| SurfaceChunkData { chunk: c.chunk, bytes: c.bytes })
-					.collect(),
+				loaded_chunks:    m.loaded_chunks,
 				wake_error:       m.wake_error,
+				instance:         m.instance,
+				history_lines:    m.history_lines,
 			},
-			Kind::Waking(m) => Self::Waking { pane: m.pane },
-			Kind::SleepAnswer(m) => Self::SleepAnswer { pane: m.pane, error: m.error },
+			Kind::Waking(m) => Self::Waking { pane: m.pane, instance: m.instance },
+			Kind::SleepAnswer(m) => {
+				Self::SleepAnswer { id: m.id, pane: m.pane, error: m.error, input: m.input }
+			},
 			Kind::SleepState(m) => Self::SleepState {
 				pane:       m.pane,
 				can_sleep:  m.can_sleep,
