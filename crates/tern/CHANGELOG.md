@@ -213,6 +213,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Switching between omp agents no longer flashes a blank chat or leaves the previous agent's timer at the edge of the pane
+- Bash previews show the last lines of output right away instead of sometimes staying blank until expanded
 - Icons in compaction dividers (such as the ❄ of a cold-resume Spotlit) sit centered instead of a pixel low, and icons right after a word keep a space from it
 - The Spotlight savings and chevron on Working and Worked for headings match the size and line of the diff counts instead of sitting smaller and lower
 - In the Console chat style, the chevrons on Working and Worked for headings and on tool cards sit on their line instead of 2px high

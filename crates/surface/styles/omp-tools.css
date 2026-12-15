@@ -872,10 +872,12 @@
 	.sf-tool:not(.st-running, .st-pending) [data-role='omp.run'] > .sf-ansi > .sf-term-clip {
 		height: var(--sf-clip, auto);
 		overflow: hidden;
-		transition: height 0.3s var(--out);
-	}
-	.sf-tool:not(.st-running, .st-pending) [data-role='omp.run'] > .sf-ansi > .sf-term-clip > .tv-mini {
-		transition: margin-top 0.3s var(--out);
+		&.glide {
+			transition: height 0.3s var(--out);
+			> .tv-mini {
+				transition: margin-top 0.3s var(--out);
+			}
+		}
 	}
 	.sf-tool [data-role='omp.run'] > [data-role='omp.run.caption'] {
 		padding-top: 6px;

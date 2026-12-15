@@ -598,6 +598,14 @@ impl FitBatch {
 					};
 					with_mounted(cx, &t.id, |cx, node, m| {
 						if m.el == t.el && cx.ui.layout_ready(m.el) {
+							// Record the interval the painter actually reads. Its
+							// writes can yield to layout and move the viewport before
+							// Stage::Record.
+							if m.fit.is_some_and(|when| when.scroll)
+								&& (self.stage == Stage::Settle || !has_settle(t.kind))
+							{
+								m.sight = cx.ui.visible_part(m.el);
+							}
 							run(cx, node, m);
 						}
 					});
@@ -618,11 +626,6 @@ impl FitBatch {
 				if let Some(m) = cx.st.nodes.get_mut(&t.id).filter(|m| m.el == t.el) {
 					m.layout = cx.ui.layout_revision(m.el);
 					m.region_rev = region_rev;
-					// A sibling can push this node out of sight before the host
-					// scrolls it back to the pass-start interval.
-					if m.fit.is_some_and(|when| when.scroll) {
-						m.sight = cx.ui.visible_part(m.el);
-					}
 				}
 			}
 			self.targets.truncate(start);

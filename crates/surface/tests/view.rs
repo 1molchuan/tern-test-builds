@@ -4360,6 +4360,46 @@ fn run_tool(collapsed: bool) -> Value {
 }
 
 #[test]
+fn a_finished_run_mounts_at_its_tail_without_scrolling_through_the_log() {
+	let mut pane = Pane::new();
+	let mut tool = run_tool(true);
+	let mut children = tool["c"].take();
+	children[1]["p"]["text"] = json!("output\n".repeat(120));
+	tool["c"] = json!([{"id": "run", "k": "col", "p": {"role": "omp.run"}, "c": children}]);
+	pane.main(&[tool]);
+	let ui = &pane.app.ui;
+	let clip = with_class(&pane, "sf-term-clip")[0];
+	let root = with_class(&pane, "tv-mini")[0];
+	let rows = with_class(&pane, "tv-mini-rows")[0];
+	let bottom = |el| ui.offset_in(el, clip)[1] + ui.box_size(el).h;
+	assert_eq!(bottom(root), ui.box_size(clip).h, "last line is in the clip");
+	assert_eq!(bottom(rows), bottom(root), "last line is painted");
+}
+
+#[test]
+fn output_follows_a_host_scroll_between_painting_rows_and_recording_the_fit() {
+	let mut pane = Pane::new();
+	pane.clip(240.0);
+	pane.main(&[json!({"id": "out", "k": "ansi", "p": {"text": "starting"}})]);
+	let host = pane.host;
+	let rows = with_class(&pane, "tv-mini-rows")[0];
+	pane
+		.app
+		.ui
+		.observe_size(rows, move |ui: &mut Document, _, _| {
+			if ui.box_size(rows).h > 100.0 {
+				ui.scroll_to(host, 0.0, ui.max_scroll(host)[1], ScrollBehavior::Instant);
+			}
+		});
+	pane.frame(json!([["text", "out", "append", "\nline".repeat(200)]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let root = with_class(&pane, "tv-mini")[0];
+	assert!(pane.scroll_top() > 2000.0, "host followed the output");
+	assert_eq!(ui.offset_in(rows, root)[1] + ui.box_size(rows).h, ui.box_size(root).h);
+}
+
+#[test]
 fn a_children_preview_keeps_a_collapsed_tools_body_whole() {
 	let mut pane = Pane::new();
 	pane.main(&[run_tool(true)]);

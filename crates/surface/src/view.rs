@@ -1432,7 +1432,7 @@ pub struct Mounted {
 	size:                   Size,
 	/// The visible interval a scroll-dependent fitter last fitted to, else
 	/// last read by a fit pass ([`stencil_ui::Document::visible_part`]).
-	sight:                  Option<[f32; 2]>,
+	pub(crate) sight:       Option<[f32; 2]>,
 	/// Its [`FitWhen::items`] container's items revision when a fit pass
 	/// last took it.
 	items:                  Option<ItemsRevision>,

@@ -172,6 +172,7 @@ impl Panel {
 		};
 		let clamped = shown < lines;
 		let (root, clip) = (self.mini.root(), self.clip);
+		let was_clamped = ui.has_class(clip, "clamped");
 		ui.toggle_class(clip, "clamped", clamped);
 		ui.toggle_class(clip, "fade-top", clamped && self.follow);
 		ui.toggle_class(clip, "fade-bottom", clamped && !self.follow);
@@ -182,6 +183,9 @@ impl Panel {
 		// the same geometry (or parse three inline declarations) on every fit.
 		let moved = self.geometry != Some(geometry);
 		if moved {
+			// Glide only between two measured states, never from row zero
+			// through the whole log on the first placement of a tail preview.
+			ui.toggle_class(clip, "glide", self.geometry.is_some() && was_clamped != clamped);
 			ui.style(clip).var("--sf-clip", Length::Px(geometry[0]));
 			ui.style(root)
 				.set(P::Height, geometry[1])
@@ -456,7 +460,7 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 /// Paints the output window after all sibling blocks applied their geometry.
 pub fn settle(cx: &mut Cx<'_>, m: &mut Mounted) {
 	let el = m.el;
-	let visible = cx.ui.visible_part(el).map(|[top, bottom]| (top, bottom));
+	let visible = m.sight.map(|[top, bottom]| (top, bottom));
 	let scrolls = cx.ui.has_class(el, "scroll");
 	if let Some(panel) = m.state::<Term>().panel.as_mut() {
 		panel.settle(cx.ui, el, visible, scrolls);
