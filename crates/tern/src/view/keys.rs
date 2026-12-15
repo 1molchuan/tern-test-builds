@@ -317,9 +317,10 @@ pub fn resolve(app: &Tern, press: &KeyPress) -> Option<Resolved> {
 /// next key of the sequence under way ([`next`]), else the first keymap
 /// binding that [`applies`] of the first of its chords bound, or the first
 /// key of a sequence ([`first`]). A modifier alone changes nothing. Outside
-/// a sequence text fields keep keys without ⌘ or ⌃ (a terminal's input is
-/// no text field here), and an Option that is no Alt types the layout's
-/// characters ([`option_types`]: `|` on German ⌥7).
+/// a sequence text fields keep keys without ⌘ or ⌃ and their own editing
+/// chords on `keyboard` (Ctrl+A selects all even where a keybind took it;
+/// a terminal's input is no text field here), and an Option that is no
+/// Alt types the layout's characters ([`option_types`]: `|` on German ⌥7).
 fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
 	let keymap = keymap::current();
 	let here = Here::new(app);
@@ -330,20 +331,22 @@ fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
 		press,
 		|action| applies_at(app, &here, action),
 		|mods| option_types(app, mods),
+		app.session.settings.keyboard(),
 		media,
 	)
 }
 
 /// [`advance`] in document `doc` with `keymap`, given which actions apply
-/// (`here`), whether Option types characters (`option_types`) and whether
-/// a media view has focus (`media`): the app's own or as it published them
-/// for dispatch ([`KeyContext`]).
+/// (`here`), whether Option types characters (`option_types`), the
+/// `keyboard`'s conventions and whether a media view has focus (`media`):
+/// the app's own or as it published them for dispatch ([`KeyContext`]).
 fn advance_in(
 	doc: &Document,
 	keymap: &Keymap,
 	press: &KeyPress,
 	here: impl Fn(&Action) -> bool + Copy,
 	option_types: impl Fn(Modifiers) -> bool,
+	keyboard: Keyboard,
 	media: bool,
 ) -> (Option<Resolved>, Sequence) {
 	if matches!(press.key, Key::Other(code) if code.is_modifier()) {
@@ -371,7 +374,11 @@ fn advance_in(
 				| Key::End
 				| Key::Char(_)
 		);
-	if typed || media_key || (!chord && doc.focused().is_some_and(|n| is_field_in(doc, n))) {
+	let field = doc.focused().is_some_and(|n| is_field_in(doc, n));
+	if typed
+		|| media_key
+		|| (field && (!chord || super::composer::press_command(keyboard, press).is_some()))
+	{
 		return (None, Sequence::default());
 	}
 	first(keymap, press, here)
@@ -999,7 +1006,7 @@ impl KeyContext {
 		let layout = doc.host_config().caps.keyboard_layout.map(Atom::text);
 		let here = |action: &Action| self.applies.contains(&address(action));
 		let option = |mods| option_types_by(self.option, layout.as_deref(), self.keyboard, mods);
-		advance_in(doc, &self.keymap, press, here, option, self.media).0
+		advance_in(doc, &self.keymap, press, here, option, self.keyboard, self.media).0
 	}
 
 	/// Whether `press` is the transcript's copy ([`super::transcript::takes`]).
@@ -2082,6 +2089,40 @@ mod tests {
 		assert_eq!(resolve(&app, &paste), Some(Resolved::Run(Action::Edit(EditCommand::Paste))));
 		type_key(&mut app, &paste);
 		assert_eq!(app.input.paste, Some(crate::view::Paste::Text));
+	}
+
+	/// A focused text field keeps its own editing chords (Ctrl+A selects
+	/// all) even where a keybind took the chord for the window (#366).
+	#[test]
+	fn a_focused_field_keeps_its_editing_chords_over_keybinds() {
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			swap_ctrl_cmd: true,
+			keybinds: [(String::from("ctrl+a"), crate::settings::Binding::One("palette".into()))]
+				.into(),
+			..Default::default()
+		};
+		let keyboard = settings.keyboard();
+		let keymap = Keymap::new(&settings, &[]).0;
+		let dir = tempfile::tempdir().expect("tmp");
+		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.render();
+		let ctrl = Held { ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
+		let select_all = letter('a', ctrl);
+		let resolve_with = |app: &Tern| {
+			advance_in(&app.ui, &keymap, &select_all, |_| true, |_| false, keyboard, false).0
+		};
+		assert!(resolve_with(&app).is_some(), "the keybind runs outside fields");
+		let field = app.ui.create(Tag::Input);
+		let body = app.ui.body();
+		app.ui.append(body, field);
+		app.render();
+		app.ui.focus(field);
+		assert_eq!(resolve_with(&app), None, "the field selects all");
 	}
 
 	/// On PC keyboards Ctrl+S saves a Markdown block, as in every PC editor

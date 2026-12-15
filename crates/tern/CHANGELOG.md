@@ -148,6 +148,7 @@ versions (`src/changelog.rs`).
 - Git blocks show a changed submodule as its old and new Subproject commit instead of Couldn't load this file
 - A git block that can't open its folder as a repository has a Close button
 - Git change marks in rendered Markdown appear as soon as the diff is ready instead of after a click
+- Ctrl+A, Ctrl+Z and the other editing keys act on a focused text field instead of running a keybind you put on them
 
 #### omp & agent chats
 

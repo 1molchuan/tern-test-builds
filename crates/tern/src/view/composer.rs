@@ -209,7 +209,7 @@ pub(super) fn focused_grid(app: &Tern) -> Option<u64> {
 /// The text-field command `press` is on `keyboard`, its letter read as its
 /// US key on a non-Latin layout or input source ([`KeyPress::latin_key`]:
 /// ⌘C typing Hangul `ㅊ` or Cyrillic `с` still copies).
-fn press_command(keyboard: Keyboard, press: &KeyPress) -> Option<EditCommand> {
+pub(super) fn press_command(keyboard: Keyboard, press: &KeyPress) -> Option<EditCommand> {
 	command(keyboard, press.latin_key(), press.mods)
 }
 
