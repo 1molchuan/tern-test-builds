@@ -38,8 +38,8 @@ use std::{
 use stencil_i18n::tr;
 use stencil_image::{Bitmap, PremulBitmap};
 use stencil_kit::{
-	Dialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextAreaAction, TextAreaHandle,
-	ToastAction, ToastLevel, ToastSpec,
+	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, SubmitPolicy, TextArea,
+	TextAreaAction, TextAreaHandle, ToastAction, ToastLevel, ToastSpec,
 };
 use stencil_tern_icons::Icon;
 use stencil_thread::{Builder, Qos};
@@ -230,6 +230,8 @@ struct Feedback {
 	add:    NodeId,
 	/// The screenshot attached.
 	shot:   Option<Shot>,
+	/// Include Tern's recent log (on until the user leaves it out).
+	log:    CheckboxHandle,
 }
 
 /// A screenshot attached to a report.
@@ -374,6 +376,7 @@ fn finish(app: &mut Tern) {
 		trace: None,
 		screenshot: None,
 		facts,
+		log: true,
 	};
 	file(app, draft, Some((trace, took)));
 	app.render();
@@ -519,12 +522,17 @@ pub fn feedback(app: &mut Tern) {
 			title={tr!("stage.report.attach_a_screenshot_of_this_window")}
 			on:click={|doc, _| super::defer(doc, shoot)}><i:plus/>{tr!("stage.report.screenshot")}</button>
 	);
+	let log = Checkbox::<()>::default()
+		.label(tr!("stage.report.include_tern_s_recent_log"))
+		.checked(true)
+		.render(ui, handle.body);
+	ui.add_class(log.root, "tn-fb-log");
 	ui!(retain ui, handle.body =>
-		<p class="tn-fb-note">{tr!("stage.report.tern_adds_its_version_your_system_and")}</p>
+		<p class="tn-fb-note">{tr!("stage.report.tern_adds_its_version_and_your_system")}</p>
 	);
 	handle.set_primary_enabled(ui, false);
 	area.focus(ui);
-	app.desktop.report.dialog = Some(Feedback { handle, area, kind, add, shot: None });
+	app.desktop.report.dialog = Some(Feedback { handle, area, kind, add, shot: None, log });
 }
 
 /// The dialog's title for `kind`.
@@ -671,10 +679,11 @@ fn submit(app: &mut Tern) {
 	let Some(dialog) = app.desktop.report.dialog.take() else {
 		return;
 	};
+	let log = dialog.log.checked(&app.ui);
 	dialog.handle.close(&mut app.ui);
 	let screenshot = dialog.shot.map(|shot| shot.image);
 	let facts = facts(app);
-	file(app, Draft { kind: dialog.kind, message, trace: None, screenshot, facts }, None);
+	file(app, Draft { kind: dialog.kind, message, trace: None, screenshot, facts, log }, None);
 	app.render();
 }
 

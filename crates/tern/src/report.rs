@@ -119,6 +119,9 @@ pub struct Draft {
 	/// What the window adds to the system's facts (`system`): its size and
 	/// look, and for a performance report the frames it drew meanwhile.
 	pub facts:      Vec<(&'static str, String)>,
+	/// Whether the end of Tern's log comes along (the user may leave it out
+	/// of an issue or feature request).
+	pub log:        bool,
 }
 
 /// Where a report went ([`file`]).
@@ -306,7 +309,7 @@ fn write(dir: &Path, draft: &Draft) -> io::Result<()> {
 	if let Some(shot) = &draft.screenshot {
 		fs::write(dir.join(SCREENSHOT), screenshot_png(shot)?)?;
 	}
-	let mut about = stencil_trace::crash::snapshot(MAX_LOG);
+	let mut about = stencil_trace::crash::snapshot(if draft.log { MAX_LOG } else { 0 });
 	for (key, value) in &draft.facts {
 		about.system.insert((*key).to_owned(), value.clone());
 	}
@@ -600,6 +603,7 @@ mod tests {
 			message:    String::new(),
 			trace:      Some((trace, Duration::from_secs(20))),
 			screenshot: None,
+			log:        true,
 			facts:      vec![("frames", String::from("1200"))],
 		};
 		save(&root.join(DIR), draft).unwrap()

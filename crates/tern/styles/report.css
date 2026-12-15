@@ -173,7 +173,8 @@
 /* Report issue or feature request… (view/report.rs): a kit dialog, out of the way for the paint that takes the
    window's screenshot (`.tn-fb-shooting`). The attached screenshot shows as a thumbnail over the text, 72px tall at
    the window's aspect, a hairline around it and a round × on its corner; the Screenshot button (+) sits under the
-   text until one is attached; a quiet line under the field says what comes along. */
+   text until one is attached; under the field, the checkbox that leaves Tern's log out, then a quiet line saying what
+   comes along anyway. */
 @scope (.mdl-layer) {
 	:scope.tn-fb-shooting {
 	display: none;
@@ -188,8 +189,11 @@
 	.fld-area-leading {
 		padding-bottom: 4px;
 	}
+	.tn-fb-log {
+		margin: 10px 2px 0;
+	}
 	.tn-fb-note {
-		margin: 8px 2px 0;
+		margin: 6px 2px 0;
 		font-size: 12px;
 		color: var(--t3);
 	}

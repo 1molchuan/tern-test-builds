@@ -1,0 +1,18 @@
+# Report issue or feature request… from the palette: the kit dialog (Issue / Feature request tabs) with the
+# text box and its Screenshot (+) button, then "Include Tern's recent log" checked by default and the quiet
+# line "Tern adds its version and your system." under it; Send is dim until there are words and carries the
+# platform's keycap (⌘⏎ on macOS, Ctrl ↵ on Windows and Linux). Then words typed (Send lights up) and the
+# checkbox clicked off, leaving the log out of the report.
+ready
+palette "report issue"
+key Enter
+wait 450
+freeze-anims
+shot report-issue
+thaw
+type "The tab bar flickers when I switch layouts."
+click ".tn-fb-log"
+wait 200
+freeze-anims
+shot report-issue-no-log
+thaw

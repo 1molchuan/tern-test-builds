@@ -38,6 +38,7 @@ versions (`src/changelog.rs`).
 - Side-by-side diffs (edits and diff fences) show inline when a line wouldn't fit beside its pair, instead of wrapping both halves into ragged rows; a diff still streaming in stays inline until it's complete
 - The commit summary stays on one line: a long one ends in an ellipsis and scrolls sideways under the caret while you type, instead of wrapping
 - A board card's details show its whole title and all of its notes, growing with the text, instead of cutting them off in a small box
+- Report issue or feature request… has an Include Tern's recent log checkbox, so you can send a report without your log
 
 #### omp & agent chats
 
