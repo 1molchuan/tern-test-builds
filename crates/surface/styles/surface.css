@@ -883,9 +883,12 @@
 		width: 14px;
 		height: 14px;
 	}
+	/* the icon centered on the box, even a box narrower than it (Console's one-cell chevrons):
+	   the box turns about its center, so an icon off it would land off the text's line */
 	.sf-chev {
 		flex: none;
 		display: grid;
+		place-content: center;
 		place-items: center;
 		width: 16px;
 		height: 16px;

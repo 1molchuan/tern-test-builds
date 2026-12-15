@@ -208,6 +208,7 @@ versions (`src/changelog.rs`).
 
 - Icons in compaction dividers (such as the ❄ of a cold-resume Spotlit) sit centered instead of a pixel low, and icons right after a word keep a space from it
 - The Spotlight savings and chevron on Working and Worked for headings match the size and line of the diff counts instead of sitting smaller and lower
+- In the Console chat style, the chevrons on Working and Worked for headings and on tool cards sit on their line instead of 2px high
 - A swipe deck's dots wrap onto more lines under the cards instead of running past the edges of the question when there are many cards
 - Code in a swipe deck card's question and in the Spine chat style's large headings is sized to match the text around it instead of shrinking
 - Long agent chats no longer lose their newest messages past the memory budget while older tool cards are still running
