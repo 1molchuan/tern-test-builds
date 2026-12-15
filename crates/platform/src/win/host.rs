@@ -1055,8 +1055,9 @@ impl Host {
 			.defer(Deferred::Web(WebMutation::Order(order.to_vec())));
 	}
 
-	/// Takes a still of web view `id`'s page (`CapturePreview`), delivered
-	/// as [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot).
+	/// Takes a still of web view `id`'s page (`CapturePreview`, or WPE
+	/// WebKit's frame or its host process's capture), delivered as
+	/// [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot).
 	#[cfg(feature = "webview")]
 	pub fn webview_snapshot(&mut self, id: WebViewId) {
 		if self.shared.wpe.has(id) {

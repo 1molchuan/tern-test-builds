@@ -30,7 +30,8 @@
 //! the display's refreshes while a presented page is visible, which pace
 //! the host's pages ([`Clock`]). Windows: the page's web process draws
 //! straight into the page's window ([`Page::present_into`]), pacing itself;
-//! nothing comes back. A host that cannot present that way gives ABKit up.
+//! nothing comes back, so a still of the page is the host's capture
+//! ([`Page::still`]). A host that cannot present that way gives ABKit up.
 //!
 //! A [`Page`] is to its host what the in-process engines' pages are: it
 //! reports through the same events, takes the same input (as the host's

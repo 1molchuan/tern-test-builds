@@ -1493,8 +1493,10 @@ impl Views {
 
 	/// Reports a still of web view `id`'s frame ([`WebViewEvent::Snapshot`]):
 	/// the frame its window paints, or, where the engine presents into the
-	/// window itself, its next frame, handed over for this. Nothing before
-	/// the first frame, nor from a page that draws none in time.
+	/// window itself, its next frame, handed over for this, or a host
+	/// process's capture of its page (its web process draws into the window
+	/// and hands nothing back). Nothing before the first frame, nor from a
+	/// page that draws none in time.
 	pub fn snapshot(&self, shared: &Rc<Shared>, id: WebViewId) {
 		let Some(web) = self.web(id) else {
 			return;
@@ -1503,6 +1505,16 @@ impl Views {
 		let still = web.present.borrow().snapshot();
 		if let Some(still) = still {
 			report(&window, id, WebViewEvent::Snapshot(still));
+			return;
+		}
+		if let Ok(page) = web.page.try_borrow()
+			&& let Some(engine::Page::Agent(page)) = page.as_ref()
+		{
+			page.still(move |png| {
+				if let (Some(png), Some(shared)) = (png, window.upgrade()) {
+					shared.webviews.deliver_png(&shared, id, png);
+				}
+			});
 			return;
 		}
 		let (width, height, _) = web.layout.get();

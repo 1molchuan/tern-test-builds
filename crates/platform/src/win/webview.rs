@@ -410,17 +410,7 @@ impl WebViews {
 				tracing::warn!(id = id.0, "cannot read the web view capture");
 				return Ok(());
 			};
-			let stills = Arc::clone(&stills);
-			pool(Qos::User).spawn(move || {
-				let _span =
-					tracing::debug_span!("webview_still_decode", id = id.0, bytes = png.len()).entered();
-				let Some(still) = decode(&png) else {
-					return;
-				};
-				stills.lock().push((id, still));
-				// SAFETY: posting to the app's window, which drains the queue.
-				unsafe { PostMessageW(hwnd as _, WM_WEBVIEW, 0, 0) };
-			});
+			decode_later(Arc::clone(&stills), hwnd, id, png);
 			Ok(())
 		}));
 		// SAFETY: a live web view on its own thread; the handler runs later
@@ -431,6 +421,13 @@ impl WebViews {
 		if let Err(e) = started {
 			tracing::debug!(id = id.0, error = %e, "cannot start the web view capture");
 		}
+	}
+
+	/// Delivers `png`, a still of web view `id`'s page taken by another
+	/// engine (an ABKit host's capture), as this one's own: decoded on the
+	/// user pool, then from [`WM_WEBVIEW`].
+	pub fn deliver_png(&self, shared: &Shared, id: WebViewId, png: Vec<u8>) {
+		decode_later(Arc::clone(&self.stills), shared.hwnd() as isize, id, png);
 	}
 
 	/// Delivers the stills decoded meanwhile (`WM_WEBVIEW`).
@@ -960,6 +957,21 @@ fn stream_bytes(stream: &windows::Win32::System::Com::IStream) -> Option<Vec<u8>
 		GlobalUnlock(global.0);
 		Some(bytes)
 	}
+}
+
+/// Decodes `png`, a still of web view `id`'s page, on the user pool into
+/// `stills`, and posts [`WM_WEBVIEW`] to window `hwnd` to deliver it.
+fn decode_later(stills: Stills, hwnd: isize, id: WebViewId, png: Vec<u8>) {
+	pool(Qos::User).spawn(move || {
+		let _span =
+			tracing::debug_span!("webview_still_decode", id = id.0, bytes = png.len()).entered();
+		let Some(still) = decode(&png) else {
+			return;
+		};
+		stills.lock().push((id, still));
+		// SAFETY: posting to the app's window, which drains the queue.
+		unsafe { PostMessageW(hwnd as _, WM_WEBVIEW, 0, 0) };
+	});
 }
 
 /// A PNG still as premultiplied RGBA.

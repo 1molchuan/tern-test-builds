@@ -36,6 +36,8 @@ use std::{sync::Arc, time::Instant};
 #[cfg(target_os = "macos")]
 use objc2_core_foundation::CFRetained;
 use serde_json::{Value as Json, json};
+#[cfg(windows)]
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_input::Held;
 
 #[cfg(feature = "webview-drive")]
@@ -426,6 +428,29 @@ impl Page {
 			}
 		}
 		true
+	}
+
+	/// Takes a still of the page as it shows, at its own scale, handed to
+	/// `then` as PNG bytes (`None` when the host took none: the block went,
+	/// or nothing drew in time). Its web process draws into the page's
+	/// window itself and hands no frame back to take one from: the host
+	/// captures it.
+	#[cfg(windows)]
+	pub fn still(&self, then: impl FnOnce(Option<Vec<u8>>) + 'static) {
+		let captured: Answered = Box::new(move |answer: Answer| {
+			let png = answer
+				.inspect_err(|fault| {
+					tracing::debug!(error = %fault.message, "a web page's still was not taken");
+				})
+				.ok()
+				.and_then(|value| {
+					let data = value.get("data")?.as_str()?;
+					STANDARD.decode(data).ok()
+				});
+			then(png);
+		});
+		let fields = json!({ "format": "png", "scale": self.inner.scale.get() });
+		self.inner.send("capture", fields, Some(captured));
 	}
 
 	/// Carries out `edit` on the page's selection, `clipboard` (the
