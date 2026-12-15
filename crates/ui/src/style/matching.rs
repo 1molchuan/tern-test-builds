@@ -2,6 +2,7 @@
 //! the ancestor bloom filter used while restyling.
 
 use std::{
+	borrow::Cow,
 	cell::RefCell,
 	fmt::{self, Write},
 	hash::{Hash, Hasher},
@@ -756,7 +757,6 @@ enum DescendantKey {
 	Class(Atom),
 	Attr(Atom),
 	State(usize),
-	Has,
 }
 
 /// A feature of an element that changed.
@@ -1501,11 +1501,11 @@ impl AncestorDeps {
 		}
 		// Only `>` links to the ancestor compound are checked (against the
 		// subject's root); any other link is matched as a descendant one.
-		let mut parts = parts.to_vec();
-		if parts[0].0 != Combinator::Child {
-			parts[0].0 = Combinator::Descendant;
+		let mut parts = Cow::Borrowed(parts);
+		if !matches!(parts[0].0, Combinator::Child | Combinator::Descendant) {
+			parts.to_mut()[0].0 = Combinator::Descendant;
 		}
-		if let Some(interned) = self.subjects.get(parts.as_slice()) {
+		if let Some(interned) = self.subjects.get(&*parts) {
 			return Some(Rc::clone(interned));
 		}
 		let interned: Subject = parts.into();
@@ -1513,38 +1513,18 @@ impl AncestorDeps {
 		Some(interned)
 	}
 
-	/// Adds a descendant invalidation entry for `feature` (once).
-	fn add_descendant(&mut self, feature: Feature, filter: Relaxed, subject: Option<&Subject>) {
-		let key = match feature {
-			Feature::Class(class) => DescendantKey::Class(class),
-			Feature::Attr(name) => DescendantKey::Attr(name),
-			Feature::State(state) => match state_index(state) {
-				Some(i) => DescendantKey::State(i),
-				None => return,
-			},
-			Feature::Has => DescendantKey::Has,
-		};
+	/// Interned subjects stay alive in `self.subjects`, so their addresses
+	/// identify them without scanning the feature's growing list.
+	fn add_descendant(&mut self, key: DescendantKey, filter: Relaxed, subject: Option<&Subject>) {
 		let at = subject.map_or(0, |s| Rc::as_ptr(s).cast::<()>().addr());
 		if !self.descendant_seen.insert((key, filter.clone(), at)) {
 			return;
 		}
-		let list = match feature {
-			Feature::Class(class) => self.descendant_classes.entry(class).or_default(),
-			Feature::Attr(name) => self.descendant_attrs.entry(name).or_default(),
-			Feature::State(state) => match state_index(state) {
-				Some(i) => &mut self.descendant_states[i],
-				None => return,
-			},
-			Feature::Has => &mut self.descendant_has,
+		let list = match key {
+			DescendantKey::Class(class) => self.descendant_classes.entry(class).or_default(),
+			DescendantKey::Attr(name) => self.descendant_attrs.entry(name).or_default(),
+			DescendantKey::State(i) => &mut self.descendant_states[i],
 		};
-		let same = |e: &DescendantEntry| {
-			e.filter == filter
-				&& match (&e.subject, subject) {
-					(Some(a), Some(b)) => Rc::ptr_eq(a, b),
-					(a, b) => a.is_none() && b.is_none(),
-				}
-		};
-		debug_assert!(!list.iter().any(same));
 		list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
 	}
 
@@ -2030,7 +2010,6 @@ fn relaxed_prefix(
 impl CompiledSelector {
 	/// Compiles `selector`, recording its ancestor features into `deps`.
 	pub(super) fn new(selector: &Selector, deps: &mut AncestorDeps) -> Self {
-		let last = selector.parts.len().saturating_sub(1);
 		let parts: Box<[(Combinator, CompiledCompound)]> = selector
 			.parts
 			.iter()
@@ -2043,6 +2022,36 @@ impl CompiledSelector {
 				(*combinator, compiled)
 			})
 			.collect();
+		Self::record_path(&parts, deps);
+		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
+	}
+
+	/// Records how changes to this scope boundary can affect `subject`.
+	/// Both selectors already registered their own dependencies.
+	pub(super) fn record_boundary(&self, subject: &Self, deps: &mut AncestorDeps) {
+		// For a simple root joined by a descendant step, only the root's
+		// descendant entries are new. Sibling and position tests index the
+		// complete prefix, so they still need the joined path.
+		if let [(_, root)] = &*self.parts
+			&& root.pseudo.is_empty()
+			&& subject.parts[0].0 == Combinator::Descendant
+			&& !subject
+				.parts
+				.iter()
+				.any(|(link, c)| link.is_sibling() || c.placement().any())
+		{
+			if !root.never && !subject.never_matches() {
+				let below = deps.intern(&subject.parts);
+				root.record_descendants(&Relaxed::default(), below.as_ref(), deps, true);
+			}
+			return;
+		}
+		let path = [self.parts.as_ref(), subject.parts.as_ref()].concat();
+		Self::record_path(&path, deps);
+	}
+
+	fn record_path(parts: &[(Combinator, CompiledCompound)], deps: &mut AncestorDeps) {
+		let last = parts.len().saturating_sub(1);
 		// Descendant invalidation sets: every compound linked to its successor
 		// by a child or descendant step is an ancestor of the subject (the
 		// successor being the subject, an ancestor of it or a sibling of one).
@@ -2050,7 +2059,7 @@ impl CompiledSelector {
 		// cover them.
 		if last > 0 && !parts.iter().any(|(_, c)| c.never) {
 			for i in 0..last {
-				if !selector.parts[i + 1].0.is_sibling() {
+				if !parts[i + 1].0.is_sibling() {
 					let subject = deps.intern(&parts[i + 1..]);
 					parts[i]
 						.1
@@ -2079,7 +2088,7 @@ impl CompiledSelector {
 		// decides its successor's match, recorded as that one's).
 		let mut ancestor = true;
 		for i in (0..=last).rev() {
-			if i < last && selector.parts[i + 1].0.is_sibling() {
+			if i < last && parts[i + 1].0.is_sibling() {
 				ancestor = false;
 			}
 			if i < last && !ancestor {
@@ -2087,7 +2096,7 @@ impl CompiledSelector {
 			}
 			// Contexts inside its `:is()`s are `record_contexts`'.
 			deps.record_placed(&parts[..=i], i < last);
-			if i > 0 && selector.parts[i].0.is_sibling() {
+			if i > 0 && parts[i].0.is_sibling() {
 				if follows_any(&parts[..=i]) {
 					deps.record_following(&parts[..=i], i < last);
 				} else {
@@ -2095,7 +2104,6 @@ impl CompiledSelector {
 				}
 			}
 		}
-		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
 	}
 
 	/// Whether no element can ever match (unknown type selector somewhere).
@@ -2626,18 +2634,24 @@ impl CompiledCompound {
 	) {
 		let relaxed = outer.with(self);
 		for &class in &self.classes {
-			deps.add_descendant(Feature::Class(class), relaxed.without(class), subject);
+			deps.add_descendant(DescendantKey::Class(class), relaxed.without(class), subject);
 		}
 		for (name, _) in &self.attrs {
-			deps.add_descendant(Feature::Attr(*name), relaxed.without_attr(*name), subject);
+			deps.add_descendant(DescendantKey::Attr(*name), relaxed.without_attr(*name), subject);
 		}
 		if self.id.is_some() {
-			deps.add_descendant(Feature::Attr(Atom::ID), relaxed.without_attr(Atom::ID), subject);
+			deps.add_descendant(
+				DescendantKey::Attr(Atom::ID),
+				relaxed.without_attr(Atom::ID),
+				subject,
+			);
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
 				CompiledPseudo::State(state) => {
-					deps.add_descendant(Feature::State(*state), relaxed.clone(), subject);
+					if let Some(i) = state_index(*state) {
+						deps.add_descendant(DescendantKey::State(i), relaxed.clone(), subject);
+					}
 				},
 				CompiledPseudo::Has(_) => {
 					deps.add_has_descendant(self, own, relaxed.clone(), subject);

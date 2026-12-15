@@ -1072,13 +1072,8 @@ fn add_parsed<D>(
 	};
 	let mut groups = Groups::default();
 	for rule in sheet.rules {
-		let selectors: Box<[CompiledSelector]> = rule
-			.selectors
-			.iter()
-			.map(|s| CompiledSelector::new(s, &mut styles.deps))
-			.collect();
-		styles.uses_position |= selectors.iter().any(CompiledSelector::uses_position);
-		styles.uses_siblings |= selectors.iter().any(CompiledSelector::uses_siblings);
+		let (selectors, conditions) =
+			groups.compile(styles, rule.conditions, component, &rule.selectors);
 		let (parsed, deferred) = match body(rule.declarations) {
 			Body::Parsed(declarations) => (OnceCell::from(Parsed::new(declarations, origin)), None),
 			Body::Deferred(lazy) => (OnceCell::new(), Some(lazy)),
@@ -1086,7 +1081,6 @@ fn add_parsed<D>(
 		let layer = rule
 			.layer
 			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
-		let conditions = groups.compile(styles, rule.conditions, component, &rule.selectors);
 		let compiled = Rc::new(Rule {
 			selectors,
 			source: rule.selectors,

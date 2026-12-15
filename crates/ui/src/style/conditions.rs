@@ -105,7 +105,7 @@ impl ActiveScopes {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ScopeKey {
 	Component(&'static str),
-	Roots(Box<[Selector]>),
+	Roots(Rc<[Selector]>),
 }
 
 #[derive(Debug)]
@@ -272,15 +272,15 @@ impl ScopeRegistry {
 
 	fn acquire_roots(
 		&mut self,
-		source: Box<[Selector]>,
-		compiled: Rc<[CompiledSelector]>,
+		source: Rc<[Selector]>,
+		compiled: &Rc<[CompiledSelector]>,
 	) -> ScopeId {
 		let key = ScopeKey::Roots(source);
 		if let Some(&id) = self.by_key.get(&key) {
 			self.retain(id);
 			return id;
 		}
-		let id = self.alloc(key, Rc::clone(&compiled));
+		let id = self.alloc(key, Rc::clone(compiled));
 		for sel in compiled.iter() {
 			if sel.never_matches() {
 				continue;
@@ -453,16 +453,35 @@ enum Condition {
 	Container(Rc<ContainerQuery>),
 }
 
-/// Record boundary changes using the normal selector dependency index. The
-/// extra descendant subject is for invalidation only: it contributes no
-/// specificity and does not change the selector used for matching.
-fn boundary(styles: &mut Styles, root: &Selector, subjects: &[Selector]) {
+/// Both flags are unions over individual compounds and their incoming
+/// links, so joining a boundary to a subject adds no further tests.
+fn compile_selector(styles: &mut Styles, source: &Selector) -> CompiledSelector {
+	let selector = CompiledSelector::new(source, &mut styles.deps);
+	styles.uses_position = styles.uses_position || selector.uses_position();
+	styles.uses_siblings = styles.uses_siblings || selector.uses_siblings();
+	selector
+}
+
+fn host_boundary(styles: &mut Styles) -> CompiledSelector {
+	let selector = Selector {
+		parts:          vec![(Combinator::Descendant, Compound {
+			attrs: vec![css::AttrSelector {
+				name:             "data-component".into(),
+				op:               css::AttrOp::Exists,
+				value:            String::new(),
+				case_insensitive: false,
+			}],
+			..Default::default()
+		})],
+		specificity:    0,
+		pseudo_element: None,
+	};
+	CompiledSelector::new(&selector, &mut styles.deps)
+}
+
+fn boundary(styles: &mut Styles, root: &CompiledSelector, subjects: &[CompiledSelector]) {
 	for subject in subjects {
-		let mut path = root.clone();
-		path.parts.extend_from_slice(&subject.parts);
-		let dep = CompiledSelector::new(&path, &mut styles.deps);
-		styles.uses_position |= dep.uses_position();
-		styles.uses_siblings |= dep.uses_siblings();
+		root.record_boundary(subject, &mut styles.deps);
 	}
 }
 
@@ -482,19 +501,50 @@ type Group = (Vec<css::RuleCondition>, Rc<Conditions>);
 
 /// Temporary interner for one sheet, whose rules all have the same binding.
 #[derive(Default)]
-pub(super) struct Groups(HashMap<u64, SmallVec<[Group; 1]>>);
+pub(super) struct Groups {
+	by_hash: HashMap<u64, SmallVec<[Group; 1]>>,
+	host:    Option<CompiledSelector>,
+}
 
 impl Groups {
-	/// File invalidation dependencies for every subject, compiling each
-	/// distinct chain of matching predicates only once.
+	/// Compile each chain once, but file its boundary dependencies for
+	/// every rule, including those reusing an interned chain.
 	pub(super) fn compile(
 		&mut self,
 		styles: &mut Styles,
 		conditions: Vec<css::RuleCondition>,
 		component: Option<&'static str>,
-		subjects: &[Selector],
+		source: &[Selector],
+	) -> (Box<[CompiledSelector]>, Option<Rc<Conditions>>) {
+		let subjects: Box<[_]> = source.iter().map(|s| compile_selector(styles, s)).collect();
+		// Even a document rule without conditions can cross a host via ::part.
+		if component.is_some()
+			|| source
+				.iter()
+				.any(|s| s.parts.iter().any(|(link, _)| *link == Combinator::Part))
+		{
+			let host = self.host.get_or_insert_with(|| host_boundary(styles));
+			boundary(styles, host, &subjects);
+		}
+		let group = self.intern(styles, conditions, component);
+		if let Some(group) = &group {
+			for condition in &group.chain {
+				if let Condition::Scope { roots, limits } = condition {
+					for root in roots.iter().chain(limits) {
+						boundary(styles, root, &subjects);
+					}
+				}
+			}
+		}
+		(subjects, group)
+	}
+
+	fn intern(
+		&mut self,
+		styles: &mut Styles,
+		conditions: Vec<css::RuleCondition>,
+		component: Option<&'static str>,
 	) -> Option<Rc<Conditions>> {
-		record_boundaries(styles, &conditions, component, subjects);
 		if component.is_none() && conditions.is_empty() {
 			return None;
 		}
@@ -507,7 +557,7 @@ impl Groups {
 				css::RuleCondition::Container(query) => query.name.hash(&mut hash),
 			}
 		}
-		let bucket = self.0.entry(hash.finish()).or_default();
+		let bucket = self.by_hash.entry(hash.finish()).or_default();
 		if let Some((_, group)) = bucket.iter().find(|(source, _)| *source == conditions) {
 			for &id in &group.ids {
 				styles.index.scopes.retain(id);
@@ -517,41 +567,6 @@ impl Groups {
 		let group = Rc::new(Conditions::compile(styles, &conditions, component));
 		bucket.push((conditions, Rc::clone(&group)));
 		Some(group)
-	}
-}
-
-fn record_boundaries(
-	styles: &mut Styles,
-	conditions: &[css::RuleCondition],
-	component: Option<&'static str>,
-	subjects: &[Selector],
-) {
-	if component.is_some()
-		|| subjects
-			.iter()
-			.any(|s| s.parts.iter().any(|(link, _)| *link == Combinator::Part))
-	{
-		let boundary_selector = Selector {
-			parts:          vec![(Combinator::Descendant, css::Compound {
-				attrs: vec![css::AttrSelector {
-					name:             "data-component".into(),
-					op:               css::AttrOp::Exists,
-					value:            String::new(),
-					case_insensitive: false,
-				}],
-				..Default::default()
-			})],
-			specificity:    0,
-			pseudo_element: None,
-		};
-		boundary(styles, &boundary_selector, subjects);
-	}
-	for condition in conditions {
-		if let css::RuleCondition::Scope { roots, limits } = condition {
-			for selector in roots.iter().chain(limits) {
-				boundary(styles, selector, subjects);
-			}
-		}
 	}
 }
 
@@ -576,14 +591,9 @@ impl Conditions {
 					Condition::Container(Rc::new(q.clone()))
 				},
 				css::RuleCondition::Scope { roots, limits } => {
-					let mut list = |list: &[Selector]| -> Vec<CompiledSelector> {
-						list
-							.iter()
-							.map(|s| CompiledSelector::new(s, &mut styles.deps))
-							.collect()
-					};
-					let compiled: Rc<[CompiledSelector]> = list(roots).into();
-					let limits = list(limits).into_boxed_slice();
+					let mut compile = |s: &Selector| compile_selector(styles, s);
+					let compiled: Rc<[CompiledSelector]> = roots.iter().map(&mut compile).collect();
+					let limits = limits.iter().map(compile).collect();
 					// The registry matches roots without a host or enclosing scope.
 					// A negative contextual test could otherwise prune a valid rule.
 					if !roots.is_empty() && !roots.iter().any(|s| needs_context(s, component.is_some()))
@@ -591,7 +601,7 @@ impl Conditions {
 						let id = styles
 							.index
 							.scopes
-							.acquire_roots(roots.as_slice().into(), Rc::clone(&compiled));
+							.acquire_roots(roots.as_slice().into(), &compiled);
 						mask.insert(id);
 						ids.push(id);
 					}
