@@ -1,0 +1,12 @@
+# Files on the phone under the iOS status bar: the page's bar (Back · title · ⋯) sits below the
+# status bar's 54px strip, not under it, so Back stays tappable.
+size 390 844 3
+phone
+home-indicator 34
+status-bar 54
+ready
+files fixture git
+ready
+files page
+wait 600
+shot phone-files-status-bar

@@ -69,7 +69,8 @@
 	display: block;
 }
 
-/* The phone page brings its own bar; the key row stays with the terminal. */
+/* The phone page brings its own bar (below the status bar, files.css .fb);
+   the key row stays with the terminal. */
 :root.tn-phone.fb-on {
 	#tn-ph-top,
 	#tn-ph-keys {
@@ -77,6 +78,7 @@
 	}
 	#panel,
 	#panel.ph-keys {
+		/* .fb keeps its content under the status bar's strip */
 		top: 0;
 		bottom: 0;
 	}

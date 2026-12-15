@@ -1419,6 +1419,9 @@ html.tn-phone .fb {
 	flex-direction: column;
 	min-height: 0;
 	overflow: hidden;
+	/* the page runs up under the status bar (#panel at top 0, files-layout.css):
+	   its bar stays below it, where Back can be tapped */
+	padding-top: var(--tn-top, 0px);
 	background: var(--page);
 	color: var(--t1);
 	&[hidden] {
