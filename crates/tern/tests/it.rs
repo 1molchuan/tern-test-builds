@@ -17,6 +17,7 @@ mod draft;
 mod files_width;
 mod mission_blocks;
 mod monochrome;
+mod pane_resize;
 mod park_dodge;
 mod pdf_view;
 mod plan_doc;

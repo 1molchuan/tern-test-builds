@@ -620,7 +620,7 @@ impl PanePace {
 		// grid and views place it on the held reading position in this frame
 		// (a content batch for the frame), not a sample later, which would
 		// show the content a frame or more off where it is held.
-		if false && resized {
+		if resized {
 			self.sample = Some((ui.now, tick));
 			self.armed = false;
 		}
