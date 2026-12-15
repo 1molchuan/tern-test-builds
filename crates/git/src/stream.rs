@@ -11,7 +11,6 @@
 
 use std::{
 	fs::File,
-	io::Read,
 	path::Path,
 	process::Stdio,
 	sync::atomic::{AtomicBool, Ordering},
@@ -24,7 +23,7 @@ use stencil_thread::{Builder, Qos};
 
 use crate::{
 	Encoding, GitError, Repo,
-	asset::{self, MAX_FILE_BYTES, Source},
+	asset::{self, MAX_FILE_BYTES, Sides, Source},
 	diff,
 	model::{DiffDoc, DiffRequest, Progress, Scope, Side, Update, Whitespace, short},
 };
@@ -47,6 +46,22 @@ const CONTEXT: u32 = 3;
 
 /// Changed lines past which the in-process differ hands over to git.
 const MAX_EDIT: usize = 20_000;
+
+/// Working-tree sides up to this size skip the provisional stream: `git diff`
+/// shows them sooner than a stream would show anything.
+const STREAM_BYTES: u64 = 256 * 1024;
+
+/// What a side's reader hands over to the final diff besides the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Read {
+	/// Nothing: a worktree file (read from disk again when needed) or a blob
+	/// read only in part (binary, too large, canceled).
+	Nothing,
+	/// The whole blob, in the stream.
+	Blob,
+	/// No such side.
+	Missing,
+}
 
 /// One side's bytes and where its complete lines end.
 #[derive(Debug, Default)]
@@ -286,14 +301,14 @@ pub fn read_file(
 
 /// Reads blob `spec` (`HEAD:path`, `:0:path`, `<id>:path`) into `side`
 /// through `git cat-file blob`; a missing blob reads as empty.
-pub fn read_blob(
+fn read_blob(
 	repo: &Repo,
 	stream: &DiffStream,
 	side: Side,
 	spec: &str,
 	max_bytes: u64,
 	cancel: &AtomicBool,
-) -> std::io::Result<()> {
+) -> std::io::Result<Read> {
 	let started = Instant::now();
 	let mut child = repo
 		.command(&["cat-file", "blob", spec])
@@ -305,8 +320,10 @@ pub fn read_blob(
 		.inspect_err(|error| tracing::warn!(error = %error, "cannot start git cat-file"))?;
 	let stdout = child.stdout.take().expect("piped stdout");
 	let read = read_chunks(stream, side, stdout, max_bytes, cancel);
-	// Stopped early (binary, too large, canceled): the rest is unwanted.
-	let _ = child.kill();
+	if !matches!(read, Ok(true)) {
+		// Stopped early (binary, too large, canceled): the rest is unwanted.
+		let _ = child.kill();
+	}
 	// A failed `cat-file` (no such blob) printed nothing: the side is empty.
 	let status = child.wait()?;
 	tracing::debug!(
@@ -315,28 +332,33 @@ pub fn read_blob(
 		elapsed = ?started.elapsed(),
 		"git finished"
 	);
-	read?;
+	let whole = read?;
 	stream.finish_side(side);
-	Ok(())
+	Ok(match (whole, status.success()) {
+		(false, _) => Read::Nothing,
+		(true, true) => Read::Blob,
+		(true, false) => Read::Missing,
+	})
 }
 
-/// Pushes `reader`'s bytes into `side` until EOF, binary content, the size
-/// limit (the side becomes too large) or cancellation.
+/// Pushes `reader`'s bytes into `side` until EOF (`true`), or binary
+/// content, the size limit (the side becomes too large) or cancellation
+/// (`false`).
 fn read_chunks(
 	stream: &DiffStream,
 	side: Side,
-	mut reader: impl Read,
+	mut reader: impl std::io::Read,
 	max_bytes: u64,
 	cancel: &AtomicBool,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
 	let mut buf = vec![0; CHUNK];
 	let mut total = 0u64;
 	loop {
 		if cancel.load(Ordering::Relaxed) {
-			return Ok(());
+			return Ok(false);
 		}
 		let n = match reader.read(&mut buf) {
-			Ok(0) => return Ok(()),
+			Ok(0) => return Ok(true),
 			Ok(n) => n,
 			Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
 			Err(error) => return Err(error),
@@ -344,10 +366,10 @@ fn read_chunks(
 		total += n as u64;
 		if total > max_bytes {
 			stream.mark_too_large(side);
-			return Ok(());
+			return Ok(false);
 		}
 		if stream.push(side, &buf[..n]).binary {
-			return Ok(());
+			return Ok(false);
 		}
 	}
 }
@@ -359,13 +381,15 @@ fn read_source(
 	side: Side,
 	source: &Source,
 	cancel: &AtomicBool,
-) -> std::io::Result<()> {
+) -> std::io::Result<Read> {
 	match source {
 		Source::None => {
 			stream.finish_side(side);
-			Ok(())
+			Ok(Read::Missing)
 		},
-		Source::Worktree(path) => read_file(stream, side, &repo.abs(path), MAX_FILE_BYTES, cancel),
+		Source::Worktree(path) => {
+			read_file(stream, side, &repo.abs(path), MAX_FILE_BYTES, cancel).map(|()| Read::Nothing)
+		},
 		Source::Blob(spec) => read_blob(repo, stream, side, spec, MAX_FILE_BYTES, cancel),
 	}
 }
@@ -377,11 +401,16 @@ fn read_source(
 /// then the aligned diff is returned. `canceled` is polled between chunks;
 /// once it returns `true` the stream stops and the result is `None`.
 ///
+/// A working-tree change whose sides are both at most [`STREAM_BYTES`] (or
+/// either one over [`MAX_FILE_BYTES`]) is not streamed: the doc comes
+/// straight from [`diff::diff`], without updates.
+///
 /// A commit or range diff of two text sides with exact whitespace is
 /// aligned in process from the streamed bytes ([`stencil_diff`], git's
 /// default hunk function context); working-tree diffs (whose rows must
 /// match what line staging applies), whitespace modes, binary, oversized,
-/// image and LFS-pointer sides go through [`diff::diff`].
+/// image and LFS-pointer sides go through [`diff::diff`], handed the sizes
+/// and blobs already read.
 pub fn diff(
 	repo: &Repo,
 	req: &DiffRequest,
@@ -389,7 +418,18 @@ pub fn diff(
 	emit: &mut dyn FnMut(Update),
 ) -> Result<Option<DiffDoc>, GitError> {
 	let _span = tracing::debug_span!("diff_stream", path = %req.path).entered();
-	let (old_source, new_source) = asset::sources(repo, req)?;
+	let mut sides = Sides::of(repo, req)?;
+	if matches!(req.scope, Scope::Staged | Scope::Unstaged) {
+		sides.probe(repo, req)?;
+		let largest = sides.largest();
+		if largest <= STREAM_BYTES || largest > MAX_FILE_BYTES {
+			if canceled() {
+				return Ok(None);
+			}
+			return diff::diff_sides(repo, req, sides).map(Some);
+		}
+	}
+	let (old_source, new_source) = (&sides.old.source, &sides.new.source);
 	let stream = DiffStream::new();
 	let cancel = AtomicBool::new(false);
 	let encoding = repo.config.encoding;
@@ -397,9 +437,9 @@ pub fn diff(
 	let readers = std::thread::scope(|scope| -> std::io::Result<_> {
 		// The sides block on files and `git cat-file` pipes: a thread each.
 		let old = Builder::new("git-diff-old", Qos::User)
-			.spawn_scoped(scope, || read_source(repo, &stream, Side::Old, &old_source, &cancel))?;
+			.spawn_scoped(scope, || read_source(repo, &stream, Side::Old, old_source, &cancel))?;
 		let new = Builder::new("git-diff-new", Qos::User)
-			.spawn_scoped(scope, || read_source(repo, &stream, Side::New, &new_source, &cancel))
+			.spawn_scoped(scope, || read_source(repo, &stream, Side::New, new_source, &cancel))
 			// Stops the old side's reader, which the scope then waits for.
 			.inspect_err(|_| cancel.store(true, Ordering::Relaxed))?;
 		let mut next = Instant::now() + TICK;
@@ -422,8 +462,7 @@ pub fn diff(
 	if cancel.load(Ordering::Relaxed) {
 		return Ok(None);
 	}
-	old?;
-	new?;
+	let (old, new) = (old?, new?);
 	stream.finish_side(Side::Old);
 	stream.finish_side(Side::New);
 	let progress = stream.progress();
@@ -438,19 +477,23 @@ pub fn diff(
 		&& !progress.binary
 		&& !progress.too_large
 		&& !asset::path_is_image(&req.path);
-	let aligned = if in_process {
-		let [old, new] = stream.into_bytes();
-		let lfs =
-			asset::parse_lfs_pointer(&old).is_some() || asset::parse_lfs_pointer(&new).is_some();
-		if lfs {
-			None
-		} else {
-			align(repo, req, &old, &new)?
+	let [old_bytes, new_bytes] = stream.into_bytes();
+	for (known, read, bytes) in [(&mut sides.old, old, old_bytes), (&mut sides.new, new, new_bytes)]
+	{
+		match read {
+			Read::Blob => known.read(Some(bytes)),
+			Read::Missing => known.read(None),
+			Read::Nothing => {},
 		}
-	} else {
-		None
-	};
-	aligned.map_or_else(|| diff::diff(repo, req), Ok).map(Some)
+	}
+	if in_process {
+		let (old, new) = (sides.old.bytes(), sides.new.bytes());
+		let lfs = asset::parse_lfs_pointer(old).is_some() || asset::parse_lfs_pointer(new).is_some();
+		if !lfs && let Some(doc) = align(repo, req, sides.parent.as_deref(), old, new) {
+			return Ok(Some(doc));
+		}
+	}
+	diff::diff_sides(repo, req, sides).map(Some)
 }
 
 /// Queues the lines completed since the last update, if anything changed.
@@ -474,33 +517,30 @@ fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
 }
 
 /// The aligned diff of a commit, range or comparison from both sides'
-/// bytes, labeled as [`diff::diff`] labels it; `None` past [`MAX_EDIT`]
+/// bytes, labeled as [`diff::diff`] labels it (`parent`: the commit's or
+/// the range's oldest commit's first parent); `None` past [`MAX_EDIT`]
 /// changed lines.
 fn align(
 	repo: &Repo,
 	req: &DiffRequest,
+	parent: Option<&str>,
 	old: &[u8],
 	new: &[u8],
-) -> Result<Option<DiffDoc>, GitError> {
+) -> Option<DiffDoc> {
+	let empty = || tr!("diff.empty").into_owned();
 	let (old_label, newest) = match &req.scope {
-		Scope::Commit(id) => match diff::first_parent(repo, id)? {
-			None => (tr!("diff.empty").into_owned(), id),
-			Some(parent) => (short(&parent).to_owned(), id),
-		},
-		Scope::Range { oldest, newest } => match diff::first_parent(repo, oldest)? {
-			None => (tr!("diff.empty").into_owned(), newest),
-			Some(_) => (format!("{}^", short(oldest)), newest),
+		Scope::Commit(id) => (parent.map_or_else(empty, |parent| short(parent).to_owned()), id),
+		Scope::Range { oldest, newest } => {
+			(parent.map_or_else(empty, |_| format!("{}^", short(oldest))), newest)
 		},
 		Scope::Compare { base, tip } => (short(base).to_owned(), tip),
-		Scope::Staged | Scope::Unstaged => return Ok(None),
+		Scope::Staged | Scope::Unstaged => return None,
 	};
-	let Some(patch) = unified(old, new) else {
-		return Ok(None);
-	};
+	let patch = unified(old, new)?;
 	let parsed = diff::parse(&patch);
 	let (rows, hunks) = diff::align(&parsed.hunks, repo.config.encoding);
 	let (adds, dels) = parsed.counts();
-	Ok(Some(DiffDoc {
+	Some(DiffDoc {
 		request: req.clone(),
 		old_label,
 		new_label: short(newest).to_owned(),
@@ -511,7 +551,7 @@ fn align(
 		dels,
 		patchable: false,
 		assets: None,
-	}))
+	})
 }
 
 /// The hunks of `old` → `new` as `git diff -U3` body text (headers with
@@ -777,14 +817,151 @@ mod tests {
 	#[test]
 	fn binary_and_missing_sides() {
 		let temp = TempRepo::new();
-		temp.write("b.bin", b"\0\x01\x02");
+		let size = STREAM_BYTES as usize + 1;
+		temp.write("b.bin", [b"\0".as_slice(), &vec![b'x'; size]].concat());
 		let (doc, updates) = run(&temp, &request("b.bin", Scope::Unstaged));
 		assert!(updates.last().unwrap().progress.binary);
 		assert!(doc.binary);
-		temp.write("t.txt", "one\n");
+		temp.write("t.txt", "one\n".repeat(size / 4 + 1));
 		let (_, updates) = run(&temp, &request("t.txt", Scope::Unstaged));
 		let [o, n] = replay(&updates);
-		assert_eq!((o.len(), n), (0, vec![String::from("one")]));
+		assert_eq!((o.len(), n.len()), (0, size / 4 + 1));
+	}
+
+	#[test]
+	fn only_mid_sized_working_tree_changes_stream() {
+		let temp = TempRepo::new();
+		let line = |byte: u8| [vec![byte; 63], vec![b'\n']].concat();
+		// `bytes` long: a first line of `first`, the rest `x` lines.
+		let file =
+			|first: u8, bytes: u64| [line(first), line(b'x').repeat(bytes as usize / 64 - 1)].concat();
+		temp.write("at.txt", file(b'a', STREAM_BYTES));
+		temp.write("over.txt", file(b'a', STREAM_BYTES + 64));
+		temp.write("huge.txt", file(b'a', 128));
+		temp.commit("base");
+		temp.write("at.txt", file(b'b', STREAM_BYTES));
+		temp.write("over.txt", file(b'b', STREAM_BYTES + 64));
+		temp.write("huge.txt", file(b'b', MAX_FILE_BYTES + 64));
+
+		let (at, updates) = run(&temp, &request("at.txt", Scope::Unstaged));
+		assert!(updates.is_empty());
+		assert_eq!((at.adds, at.dels), (1, 1));
+		let (over, updates) = run(&temp, &request("over.txt", Scope::Unstaged));
+		assert!(updates.last().unwrap().progress.done());
+		assert_eq!((over.adds, over.dels), (1, 1));
+		// Past the limit: placeholders, neither diffed nor streamed.
+		let (huge, updates) = run(&temp, &request("huge.txt", Scope::Unstaged));
+		assert!(updates.is_empty() && huge.rows.is_empty());
+		let assets = huge.assets.unwrap();
+		assert_eq!(assets.old, asset::Side::Text { size: 128, lfs: None });
+		assert_eq!(assets.new, asset::Side::TooLarge { size: MAX_FILE_BYTES + 64, lfs: None });
+	}
+
+	#[test]
+	fn streamed_sides_hand_over_without_changing_the_doc() {
+		use std::fmt::Write as _;
+
+		let temp = TempRepo::new();
+		let binary = |byte: u8| [byte, 0, 1].repeat(STREAM_BYTES as usize / 2);
+		let text = |edit: usize| {
+			(0..30_000).fold(String::new(), |mut text, i| {
+				let _ = writeln!(text, "line {i}{}", if i == edit { " edited" } else { "" });
+				text
+			})
+		};
+		let svg = |w: u32| {
+			format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='4'><rect/></svg>\n")
+		};
+		temp.write("mid.txt", text(usize::MAX));
+		temp.write("mid.bin", binary(1));
+		temp.write("gone.bin", binary(2));
+		temp.write("logo.svg", svg(4));
+		temp.commit("base");
+		temp.write("logo.svg", svg(8));
+		std::fs::remove_file(temp.dir.join("gone.bin")).unwrap();
+		let id = temp.commit("edit");
+		temp.write("mid.txt", text(15_000));
+		temp.write("mid.bin", binary(3));
+		temp.git(&["add", "mid.bin"]);
+
+		let mut docs = Vec::new();
+		for req in [
+			request("mid.txt", Scope::Unstaged),
+			request("mid.bin", Scope::Staged),
+			request("gone.bin", Scope::Commit(id.clone())),
+			request("logo.svg", Scope::Commit(id)),
+		] {
+			let (doc, updates) = run(&temp, &req);
+			assert!(!updates.is_empty(), "{req:?} streams");
+			assert_eq!(doc, diff::diff(&temp.repo(), &req).unwrap(), "{req:?}");
+			docs.push(doc);
+		}
+		assert_eq!((docs[0].adds, docs[0].dels), (1, 1));
+		let media = |side: &asset::Side| match side {
+			asset::Side::Media { bytes, .. } => bytes.to_vec(),
+			other => panic!("not media: {other:?}"),
+		};
+		let staged = docs[1].assets.as_deref().unwrap();
+		assert_eq!((media(&staged.old), media(&staged.new)), (binary(1), binary(3)));
+		let deleted = docs[2].assets.as_deref().unwrap();
+		assert_eq!((media(&deleted.old), &deleted.new), (binary(2), &asset::Side::Empty));
+		let drawing = docs[3].assets.as_deref().unwrap();
+		assert_eq!(media(&drawing.new), svg(8).into_bytes());
+	}
+
+	#[test]
+	fn unstaged_paths_diff_as_git_shows_them() {
+		let temp = TempRepo::new();
+		temp.write("conflict.txt", "a\n");
+		temp.commit("base");
+		temp.git(&["checkout", "-q", "-b", "side"]);
+		temp.write("conflict.txt", "b\n");
+		temp.commit("side");
+		temp.git(&["checkout", "-q", "main"]);
+		temp.write("conflict.txt", "c\n");
+		temp.commit("main");
+		let merge = std::process::Command::new("git")
+			.arg("-C")
+			.arg(&temp.dir)
+			.args(["merge", "-q", "side"])
+			.output()
+			.unwrap();
+		assert!(!merge.status.success(), "the merge conflicts");
+		temp.write("new.txt", "n\n");
+		temp.write("added.txt", "i\n");
+		temp.git(&["add", "-N", "added.txt"]);
+		let repo = temp.repo();
+		for path in ["conflict.txt", "new.txt", "added.txt"] {
+			let (doc, _) = run(&temp, &request(path, Scope::Unstaged));
+			let patch = diff::unstaged_patch(&repo, path, &["-M"], &[path]).unwrap();
+			let sections = diff::sections(&patch);
+			let (rows, hunks) =
+				diff::align(&diff::parse(diff::pick(&sections, path)).hunks, Encoding::Utf8);
+			// An unmerged path's combined diff has no rows; as a new file it
+			// would show its conflict markers added.
+			assert_eq!((doc.rows, doc.hunks), (rows, hunks), "{path}");
+		}
+	}
+
+	#[test]
+	fn odd_paths_size_and_read_their_own_sides() {
+		let temp = TempRepo::new();
+		temp.write("base", "x\n");
+		temp.commit("base");
+		// A missing side's batch line ends in `12 missing`; a line break
+		// cannot go into a batch at all.
+		for path in ["a 12.bin", "line\nbreak.bin"] {
+			temp.write(path, b"\0bin");
+			temp.git(&["add", "--", path]);
+			let (doc, _) = run(&temp, &request(path, Scope::Staged));
+			let assets = doc.assets.unwrap();
+			assert_eq!(assets.old, asset::Side::Empty, "{path:?}");
+			assert!(
+				matches!(&assets.new, asset::Side::Media { size: 4, bytes, .. } if **bytes == *b"\0bin"),
+				"{path:?}: {:?}",
+				assets.new
+			);
+		}
 	}
 
 	#[test]

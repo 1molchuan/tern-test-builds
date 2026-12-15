@@ -5,13 +5,16 @@
 //! resolve from the local object store, and files too large to diff stay
 //! placeholders, each as an explicit [`Side`] the diff surface can show.
 //!
-//! [`load`] runs on the worker for a [`DiffRequest`] whose diff is binary,
-//! names an image or carries an LFS pointer; [`sizes_exceed`] is the guard
-//! that keeps oversized files out of `git diff` altogether. [`blob`] reads
+//! [`Sides`] holds both sides of a [`DiffRequest`] on the worker: its
+//! [`Sides::sizes_exceed`] is the guard that keeps oversized files out of
+//! `git diff` altogether, and [`Sides::load`] classifies the sides of a diff
+//! that is binary, names an image or carries an LFS pointer. [`blob`] reads
 //! one stored version of a file (`<rev>:<path>`) for a viewer
 //! ([`crate::worker::Job::Blob`]): a media node naming a revision, a 3D
 //! model's sibling files at its revision.
 
+#[cfg(desktop)]
+use std::borrow::Cow;
 use std::{
 	fs,
 	path::{Path, PathBuf},
@@ -238,102 +241,372 @@ pub enum Source {
 }
 
 #[cfg(desktop)]
-/// The old and new sources of `req`'s sides.
-pub fn sources(repo: &Repo, req: &DiffRequest) -> Result<(Source, Source), GitError> {
-	let old_path = req.old_path.as_deref().unwrap_or(&req.path);
-	let tree = |base: &str| {
-		if base == EMPTY_TREE {
-			Source::None
-		} else {
-			Source::Blob(format!("{base}:{old_path}"))
+/// One side of a change and what is known of it so far.
+#[derive(Debug)]
+pub struct Known {
+	/// Where its bytes come from.
+	pub source: Source,
+	/// Its size, once probed or read.
+	size:       Size,
+	/// A blob's whole content, once read (a worktree side is read from disk
+	/// when it is needed).
+	bytes:      Option<Vec<u8>>,
+}
+
+#[cfg(desktop)]
+impl Known {
+	/// The side at `source`, nothing known of it yet.
+	const fn new(source: Source) -> Self {
+		Self { source, size: Size::Unknown, bytes: None }
+	}
+
+	/// Hands over a blob read in full elsewhere (a stream): its bytes, or
+	/// `None` when there is no such blob.
+	pub fn read(&mut self, bytes: Option<Vec<u8>>) {
+		self.size = Size::of(bytes.as_ref().map(|bytes| bytes.len() as u64));
+		self.bytes = bytes;
+	}
+
+	/// The blob's bytes as read (empty when it does not exist or was not
+	/// read).
+	pub fn bytes(&self) -> &[u8] {
+		self.bytes.as_deref().unwrap_or_default()
+	}
+
+	/// The blob spec of a blob side.
+	fn spec(&self) -> Option<&str> {
+		match &self.source {
+			Source::Blob(spec) => Some(spec),
+			Source::None | Source::Worktree(_) => None,
 		}
-	};
-	Ok(match &req.scope {
-		Scope::Commit(id) => {
-			let base = first_parent(repo, id)?.unwrap_or_else(|| EMPTY_TREE.to_owned());
-			(tree(&base), Source::Blob(format!("{id}:{}", req.path)))
-		},
-		Scope::Range { oldest, newest } => {
-			let base = first_parent(repo, oldest)?.unwrap_or_else(|| EMPTY_TREE.to_owned());
-			(tree(&base), Source::Blob(format!("{newest}:{}", req.path)))
-		},
-		Scope::Compare { base, tip } => (tree(base), Source::Blob(format!("{tip}:{}", req.path))),
-		Scope::Staged => {
-			(Source::Blob(format!("HEAD:{old_path}")), Source::Blob(format!(":0:{}", req.path)))
-		},
-		Scope::Unstaged => {
-			(Source::Blob(format!(":0:{}", req.path)), Source::Worktree(req.path.clone()))
-		},
-	})
-}
+	}
 
-#[cfg(desktop)]
-/// The size of a source (`None` when it does not exist).
-fn size_of(repo: &Repo, source: &Source) -> Option<u64> {
-	match source {
-		Source::None => None,
-		Source::Worktree(path) => fs::metadata(repo.abs(path)).ok().map(|m| m.len()),
-		Source::Blob(spec) => repo
-			.git(&["cat-file", "-s", spec])
-			.ok()?
-			.trim()
-			.parse()
-			.ok(),
+	/// What classifying this side starts from (size known): its bytes, a
+	/// worktree file read now.
+	fn content(&self, repo: &Repo) -> Content<'_> {
+		let bytes = match self.size.bytes() {
+			None => return Content::Missing,
+			Some(size) if size > MAX_FILE_BYTES => return Content::Large(size),
+			Some(_) => match &self.source {
+				Source::Worktree(path) => fs::read(repo.abs(path)).ok().map(Cow::Owned),
+				Source::Blob(_) => self.bytes.as_deref().map(Cow::Borrowed),
+				Source::None => None,
+			},
+		};
+		bytes.map_or(Content::Missing, Content::Bytes)
 	}
 }
 
 #[cfg(desktop)]
-/// The bytes of a source (`None` when it does not exist).
-fn bytes_of(repo: &Repo, source: &Source) -> Option<Vec<u8>> {
-	match source {
-		Source::None => None,
-		Source::Worktree(path) => fs::read(repo.abs(path)).ok(),
-		Source::Blob(spec) => repo.git_bytes(&["cat-file", "blob", spec], None).ok(),
+/// What is known of a side's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Size {
+	/// Not looked up yet.
+	Unknown,
+	/// The side does not exist.
+	Missing,
+	/// This many bytes.
+	Bytes(u64),
+}
+
+#[cfg(desktop)]
+impl Size {
+	/// `size` looked up (`None`: the side does not exist).
+	const fn of(size: Option<u64>) -> Self {
+		match size {
+			Some(size) => Self::Bytes(size),
+			None => Self::Missing,
+		}
+	}
+
+	/// The bytes, when the side is known to exist.
+	const fn bytes(self) -> Option<u64> {
+		match self {
+			Self::Bytes(size) => Some(size),
+			Self::Unknown | Self::Missing => None,
+		}
 	}
 }
 
 #[cfg(desktop)]
-/// One side from `source` of `size` bytes (`None`: it does not exist):
-/// over [`MAX_FILE_BYTES`] a placeholder, else read and classified with
-/// LFS pointers resolved from `store`.
-fn side(repo: &Repo, source: &Source, size: Option<u64>, store: Option<&Path>) -> Side {
-	match size {
-		None => Side::Empty,
-		Some(size) if size > MAX_FILE_BYTES => Side::TooLarge { size, lfs: None },
-		Some(_) => bytes_of(repo, source).map_or(Side::Empty, |bytes| classify(&bytes, store)),
+/// A side's content as far as classifying it goes.
+enum Content<'a> {
+	/// It does not exist (or could not be read).
+	Missing,
+	/// Larger than [`MAX_FILE_BYTES`] (this many bytes): not read.
+	Large(u64),
+	/// Its bytes.
+	Bytes(Cow<'a, [u8]>),
+}
+
+#[cfg(desktop)]
+/// Both sides of a [`DiffRequest`]: where they come from, what is known of
+/// them so far, the first parent a commit or range diffs against and, for
+/// an unstaged change, whether its path is untracked.
+///
+/// Lookups are batched and never repeated: [`Self::probe`] answers every
+/// unknown size (and whether the path is tracked) with one
+/// `git cat-file --batch-check`, [`Self::sizes_exceed`] and [`Self::load`]
+/// read the blobs they still need with one `git cat-file --batch`, and a
+/// stream hands over the blobs it read in full ([`Known::read`]).
+#[derive(Debug)]
+pub struct Sides {
+	/// The old side.
+	pub old:    Known,
+	/// The new side.
+	pub new:    Known,
+	/// The first parent of a commit (of a range's oldest commit); `None` for
+	/// a root commit and the other scopes.
+	pub parent: Option<String>,
+	/// Unstaged: the path is in the worktree but at no index stage, once
+	/// probed (`Some(false)` for the other scopes).
+	untracked:  Option<bool>,
+}
+
+#[cfg(desktop)]
+impl Sides {
+	/// The sides of `req`, a commit's or range's first parent looked up;
+	/// nothing else is read yet.
+	///
+	/// # Errors
+	/// A failed first-parent lookup.
+	pub fn of(repo: &Repo, req: &DiffRequest) -> Result<Self, GitError> {
+		let old_path = req.old_path.as_deref().unwrap_or(&req.path);
+		let parent = match &req.scope {
+			Scope::Commit(id) | Scope::Range { oldest: id, .. } => first_parent(repo, id)?,
+			Scope::Compare { .. } | Scope::Staged | Scope::Unstaged => None,
+		};
+		let tree = |base: Option<&str>| {
+			base
+				.filter(|base| *base != EMPTY_TREE)
+				.map_or(Source::None, |base| Source::Blob(format!("{base}:{old_path}")))
+		};
+		let (old, new) = match &req.scope {
+			Scope::Commit(id) => (tree(parent.as_deref()), Source::Blob(format!("{id}:{}", req.path))),
+			Scope::Range { newest, .. } => {
+				(tree(parent.as_deref()), Source::Blob(format!("{newest}:{}", req.path)))
+			},
+			Scope::Compare { base, tip } => {
+				(tree(Some(base)), Source::Blob(format!("{tip}:{}", req.path)))
+			},
+			Scope::Staged => {
+				(Source::Blob(format!("HEAD:{old_path}")), Source::Blob(format!(":0:{}", req.path)))
+			},
+			Scope::Unstaged => {
+				(Source::Blob(format!(":0:{old_path}")), Source::Worktree(req.path.clone()))
+			},
+		};
+		Ok(Self {
+			old: Known::new(old),
+			new: Known::new(new),
+			parent,
+			untracked: (req.scope != Scope::Unstaged).then_some(false),
+		})
+	}
+
+	/// Looks up every size not yet known (a worktree side on disk, blobs
+	/// with one `git cat-file --batch-check`) and, unstaged, whether
+	/// `req.path` is untracked: in the worktree but at no index stage (the
+	/// same batch).
+	///
+	/// # Errors
+	/// A failed `git cat-file`.
+	pub fn probe(&mut self, repo: &Repo, req: &DiffRequest) -> Result<(), GitError> {
+		for known in [&mut self.old, &mut self.new] {
+			if known.size == Size::Unknown {
+				known.size = match &known.source {
+					Source::None => Size::Missing,
+					Source::Worktree(path) => {
+						Size::of(fs::metadata(repo.abs(path)).ok().map(|m| m.len()))
+					},
+					Source::Blob(_) => Size::Unknown,
+				};
+			}
+		}
+		if self.untracked.is_none() && fs::symlink_metadata(repo.abs(&req.path)).is_err() {
+			self.untracked = Some(false);
+		}
+		let pending = [self.old.size, self.new.size].map(|size| size == Size::Unknown);
+		let stages = self.untracked.is_none();
+		let mut specs: Vec<String> = [&self.old, &self.new]
+			.into_iter()
+			.zip(pending)
+			.filter_map(|(known, pending)| known.spec().filter(|_| pending).map(str::to_owned))
+			.collect();
+		if stages {
+			specs.extend((0..4).map(|stage| format!(":{stage}:{}", req.path)));
+		}
+		if specs.is_empty() {
+			return Ok(());
+		}
+		let mut sizes = batch_sizes(repo, &specs)?.into_iter();
+		for (known, pending) in [&mut self.old, &mut self.new].into_iter().zip(pending) {
+			if pending {
+				known.size = Size::of(sizes.next().flatten());
+			}
+		}
+		if stages {
+			self.untracked = Some(sizes.all(|size| size.is_none()));
+		}
+		Ok(())
+	}
+
+	/// The larger side's size, as far as known (0 when neither exists).
+	pub fn largest(&self) -> u64 {
+		self
+			.old
+			.size
+			.bytes()
+			.max(self.new.size.bytes())
+			.unwrap_or(0)
+	}
+
+	/// Whether an unstaged change's path is untracked (once probed).
+	pub fn untracked(&self) -> bool {
+		self.untracked == Some(true)
+	}
+
+	/// The size guard (sizes probed): when either side exceeds
+	/// [`MAX_FILE_BYTES`], that side's placeholder beside the other one
+	/// classified, else `None`.
+	///
+	/// # Errors
+	/// A failed `git cat-file`.
+	pub fn sizes_exceed(&mut self, repo: &Repo) -> Result<Option<Assets>, GitError> {
+		if self.largest() <= MAX_FILE_BYTES {
+			return Ok(None);
+		}
+		self.assets(repo).map(Some)
+	}
+
+	/// Both sides classified (sizes probed; LFS pointers resolved, media
+	/// with their bytes), or `None` when both are diffable text.
+	///
+	/// # Errors
+	/// A failed `git cat-file`.
+	pub fn load(&mut self, repo: &Repo) -> Result<Option<Assets>, GitError> {
+		let _span = tracing::debug_span!("asset_load").entered();
+		let assets = self.assets(repo)?;
+		Ok((!assets.is_text()).then_some(assets))
+	}
+
+	/// Both sides classified: placeholders over [`MAX_FILE_BYTES`], the
+	/// rest read (blobs not yet read in one `git cat-file --batch`), the
+	/// LFS object store looked up only for a pointer to resolve.
+	fn assets(&mut self, repo: &Repo) -> Result<Assets, GitError> {
+		let pending = [&self.old, &self.new].map(|known| {
+			known.spec().is_some()
+				&& known.bytes.is_none()
+				&& known
+					.size
+					.bytes()
+					.is_some_and(|size| size <= MAX_FILE_BYTES)
+		});
+		let specs: Vec<String> = [&self.old, &self.new]
+			.into_iter()
+			.zip(pending)
+			.filter_map(|(known, pending)| known.spec().filter(|_| pending).map(str::to_owned))
+			.collect();
+		if !specs.is_empty() {
+			let mut blobs = batch_blobs(repo, &specs)?.into_iter();
+			for (known, pending) in [&mut self.old, &mut self.new].into_iter().zip(pending) {
+				if pending {
+					known.bytes = blobs.next().flatten();
+				}
+			}
+		}
+		let (old, new) = (self.old.content(repo), self.new.content(repo));
+		let pointer = |content: &Content<'_>| matches!(content, Content::Bytes(bytes) if parse_lfs_pointer(bytes).is_some());
+		let store = if pointer(&old) || pointer(&new) {
+			lfs_store(repo)
+		} else {
+			None
+		};
+		let side = |content: Content<'_>| match content {
+			Content::Missing => Side::Empty,
+			Content::Large(size) => Side::TooLarge { size, lfs: None },
+			Content::Bytes(bytes) => classify(&bytes, store.as_deref()),
+		};
+		Ok(Assets { old: side(old), new: side(new) })
 	}
 }
 
 #[cfg(desktop)]
-/// The size guard: when either side exceeds [`MAX_FILE_BYTES`], that side's
-/// placeholder beside the other one classified, else `None`.
-pub fn sizes_exceed(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> {
-	let (old, new) = sources(repo, req)?;
-	let (old_size, new_size) = (size_of(repo, &old), size_of(repo, &new));
-	if old_size.max(new_size).unwrap_or(0) <= MAX_FILE_BYTES {
-		return Ok(None);
-	}
-	let store = lfs_store(repo);
-	let store = store.as_deref();
-	Ok(Some(Assets {
-		old: side(repo, &old, old_size, store),
-		new: side(repo, &new, new_size, store),
-	}))
+/// Whether `spec` fits on one line of a `git cat-file` batch.
+fn batchable(spec: &str) -> bool {
+	!spec.contains(['\n', '\r'])
 }
 
 #[cfg(desktop)]
-/// Both sides of `req` classified (LFS pointers resolved, media with their
-/// bytes), or `None` when both are diffable text.
-pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> {
-	let _span = tracing::debug_span!("asset_load", path = %req.path).entered();
-	let (old, new) = sources(repo, req)?;
-	let store = lfs_store(repo);
-	let store = store.as_deref();
-	let assets = Assets {
-		old: side(repo, &old, size_of(repo, &old), store),
-		new: side(repo, &new, size_of(repo, &new), store),
-	};
-	Ok((!assets.is_text()).then_some(assets))
+/// `specs` as `git cat-file` batch input, one per line.
+fn batch_input(specs: &[String]) -> Vec<u8> {
+	let mut input = Vec::with_capacity(specs.iter().map(|spec| spec.len() + 1).sum());
+	for spec in specs {
+		input.extend_from_slice(spec.as_bytes());
+		input.push(b'\n');
+	}
+	input
+}
+
+#[cfg(desktop)]
+/// The size of each object `specs` name (`None`: no such object), from one
+/// `git cat-file --batch-check` (one `cat-file -s` each when a spec cannot
+/// go on a line).
+fn batch_sizes(repo: &Repo, specs: &[String]) -> Result<Vec<Option<u64>>, GitError> {
+	if !specs.iter().all(|spec| batchable(spec)) {
+		return Ok(specs
+			.iter()
+			.map(|spec| {
+				repo
+					.git(&["cat-file", "-s", spec])
+					.ok()?
+					.trim()
+					.parse()
+					.ok()
+			})
+			.collect());
+	}
+	let out = repo.git_bytes(&["cat-file", "--batch-check"], Some(&batch_input(specs)))?;
+	let mut lines = out.split(|&byte| byte == b'\n');
+	// `<oid> <type> <size>` per spec, or `<spec> missing` (`ambiguous`).
+	Ok(specs
+		.iter()
+		.map(|_| {
+			let size = lines.next()?.rsplit(|&byte| byte == b' ').next()?;
+			std::str::from_utf8(size).ok()?.parse().ok()
+		})
+		.collect())
+}
+
+#[cfg(desktop)]
+/// The content of each blob `specs` name (`None`: no such blob), from one
+/// `git cat-file --batch` (one `cat-file blob` each when a spec cannot go
+/// on a line).
+fn batch_blobs(repo: &Repo, specs: &[String]) -> Result<Vec<Option<Vec<u8>>>, GitError> {
+	if !specs.iter().all(|spec| batchable(spec)) {
+		return Ok(specs
+			.iter()
+			.map(|spec| repo.git_bytes(&["cat-file", "blob", spec], None).ok())
+			.collect());
+	}
+	let out = repo.git_bytes(&["cat-file", "--batch"], Some(&batch_input(specs)))?;
+	let mut rest = out.as_slice();
+	// `<oid> <type> <size>`, the content and a newline per spec, or
+	// `<spec> missing` (`ambiguous`).
+	Ok(specs
+		.iter()
+		.map(|_| {
+			let end = rest.iter().position(|&byte| byte == b'\n')?;
+			let header = &rest[..end];
+			rest = &rest[end + 1..];
+			let mut fields = header.rsplitn(3, |&byte| byte == b' ');
+			let size: usize = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
+			let kind = fields.next()?;
+			let content = rest.get(..size)?;
+			rest = rest.get(size + 1..).unwrap_or_default();
+			(kind == b"blob").then(|| content.to_vec())
+		})
+		.collect())
 }
 
 #[cfg(desktop)]

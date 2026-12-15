@@ -140,22 +140,6 @@ pub fn first_parent(repo: &Repo, id: &str) -> Result<Option<String>, GitError> {
 	Ok(out.split_whitespace().nth(1).map(str::to_owned))
 }
 
-/// The base tree-ish and old-side label for a diff whose oldest commit is
-/// `oldest` (its first parent, else the empty tree).
-fn base(
-	repo: &Repo,
-	oldest: &str,
-	label: impl FnOnce(&str) -> String,
-) -> Result<(String, String), GitError> {
-	Ok(match first_parent(repo, oldest)? {
-		Some(parent) => {
-			let label = label(&parent);
-			(parent, label)
-		},
-		None => (EMPTY_TREE.to_owned(), tr!("diff.empty").into_owned()),
-	})
-}
-
 /// One file's diff for `req`: rename-aware (`-M` with both paths), aligned
 /// into rows with a hunk index, decoded with `repo.config.encoding`, with
 /// `req.whitespace` applied.
@@ -164,8 +148,19 @@ fn base(
 /// `assets`); binary diffs, image paths and LFS pointer changes get their
 /// sides classified into `assets` (previews, resolved LFS objects).
 pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
+	diff_sides(repo, req, asset::Sides::of(repo, req)?)
+}
+
+/// [`diff`] of `sides`, without looking up again what is known of them
+/// (sizes probed, blobs a stream read, a commit's first parent).
+pub fn diff_sides(
+	repo: &Repo,
+	req: &DiffRequest,
+	mut sides: asset::Sides,
+) -> Result<DiffDoc, GitError> {
 	let _span = tracing::debug_span!("diff_doc", path = %req.path).entered();
-	if let Some(assets) = asset::sizes_exceed(repo, req)? {
+	sides.probe(repo, req)?;
+	if let Some(assets) = sides.sizes_exceed(repo)? {
 		let (old_label, new_label) = match &req.scope {
 			Scope::Staged => (String::from("HEAD"), String::from("index")),
 			Scope::Unstaged => (String::from("index"), String::from("worktree")),
@@ -190,17 +185,27 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 	paths.extend(req.old_path.as_deref().filter(|old| *old != req.path));
 	let ws = req.whitespace.diff_args();
 	let with = |first: &[&'static str]| -> Vec<&'static str> { [first, ws].concat() };
+	// A commit or range diffs against its first parent, a root against the
+	// empty tree.
+	let base = sides.parent.as_deref().unwrap_or(EMPTY_TREE);
+	let empty = || tr!("diff.empty").into_owned();
 	let (out, old_label, new_label) = match &req.scope {
 		Scope::Commit(id) => {
-			let (base, old_label) = base(repo, id, |parent| short(parent).to_owned())?;
+			let old_label = sides
+				.parent
+				.as_deref()
+				.map_or_else(empty, |parent| short(parent).to_owned());
 			let mut args: Vec<&str> = with(&["-M"]);
-			args.extend([base.as_str(), id.as_str()]);
+			args.extend([base, id.as_str()]);
 			(git_diff(repo, &args, &paths)?, old_label, short(id).to_owned())
 		},
 		Scope::Range { oldest, newest } => {
-			let (base, old_label) = base(repo, oldest, |_| format!("{}^", short(oldest)))?;
+			let old_label = sides
+				.parent
+				.as_ref()
+				.map_or_else(empty, |_| format!("{}^", short(oldest)));
 			let mut args: Vec<&str> = with(&["-M"]);
-			args.extend([base.as_str(), newest.as_str()]);
+			args.extend([base, newest.as_str()]);
 			(git_diff(repo, &args, &paths)?, old_label, short(newest).to_owned())
 		},
 		Scope::Compare { base, tip } => {
@@ -213,11 +218,13 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 			String::from("HEAD"),
 			String::from("index"),
 		),
-		Scope::Unstaged => (
-			unstaged_patch(repo, &req.path, &with(&["-M"]), &paths)?,
-			String::from("index"),
-			String::from("worktree"),
-		),
+		// `git diff` shows nothing of an untracked path.
+		Scope::Unstaged if sides.untracked() => {
+			(new_file_patch(repo, &req.path, &[])?, String::from("index"), String::from("worktree"))
+		},
+		Scope::Unstaged => {
+			(git_diff(repo, &with(&["-M"]), &paths)?, String::from("index"), String::from("worktree"))
+		},
 	};
 	let sections = sections(&out);
 	let patch = parse(pick(&sections, &req.path));
@@ -237,7 +244,7 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 			})
 	});
 	let assets = if patch.binary || lfs_pointer || asset::path_is_image(&req.path) {
-		asset::load(repo, req)?.map(Box::new)
+		sides.load(repo)?.map(Box::new)
 	} else {
 		None
 	};
