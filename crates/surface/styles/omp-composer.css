@@ -2069,6 +2069,12 @@
 		padding: 0 10px 0 11px;
 		border-radius: 7px;
 	}
+	/* the row under the pointer is the one the file preview shows: a plate as clear as the
+	   key's, ringed so the two stay apart, not the overlays' faint hover tint */
+	.sf-overlay[data-role='omp.autocomplete'] .sf-list .sf-item:hover:not(.sel) {
+		background-color: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--pop-edge);
+	}
 	.sf-overlay[data-role='omp.autocomplete'] .sf-item-ic {
 		color: var(--t3);
 	}
