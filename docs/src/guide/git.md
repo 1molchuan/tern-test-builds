@@ -53,10 +53,10 @@ checkout sections apply to the repository in focus.
 **Review changes** reads your changes file after file: the working tree's,
 unstaged or staged, or, picked at the top of its sheet, the checked-out
 branch since it left the default branch (as a pull request shows it), the
-branch's pull request when `gh` knows one, or a recent commit. **Review
-commit** in a commit's menu in a git block reviews that commit, or every
-commit selected with it as one change; **Review branch** in a branch's menu
-reviews that branch.
+branch's pull request when `gh` knows one, or a recent commit. **Review**
+in a commit's menu in a git block reviews that commit (**Review selected
+commits** with several selected reviews them as one change); **Review** in
+a branch's menu reviews that branch.
 
 - **Comments**: pick lines in the gutter (click, ⇧-click or drag) and
   press c, or **Comment** in the bar over the picked lines; or hover a

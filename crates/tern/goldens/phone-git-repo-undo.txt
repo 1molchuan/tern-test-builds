@@ -1,4 +1,4 @@
-# Undo after a branch's reversible actions on the phone (git-repo-12): Delete branch from its page's
+# Undo after a branch's reversible actions on the phone (git-repo-12): Delete in its page's
 # ⋯ lands as an Undo toast; Undo recreates the branch at its tip, back in Refs and tracking its
 # upstream again. With the changes stashed, Merge into main from fix/long-subjects's pill lands the
 # same way; Undo resets main to the commit before the merge, and the branch's page shows its commit

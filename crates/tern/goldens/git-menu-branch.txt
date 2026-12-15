@@ -1,4 +1,4 @@
-# The current branch's context menu.
+# The current branch's context menu: Review; Create branch here…, Rename…, Copy name.
 ready
 git open fixture
 zoom

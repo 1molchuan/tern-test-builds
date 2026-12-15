@@ -1,4 +1,5 @@
-# A changed working-tree file's context menu: stage, discard, open, history.
+# A changed working-tree file's context menu: Stage, Stash, Ignore; History, Edit, the apps here,
+# Copy path; Discard changes…, Delete….
 ready
 git open fixture
 zoom

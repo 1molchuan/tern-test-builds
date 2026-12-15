@@ -1664,11 +1664,14 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 		},
 		Item::Folder { key, .. } if key.starts_with("r:") => {
 			let remote = key[2..].to_owned();
-			let items = vec![
-				stencil_kit::MenuItem::new(tr!(
-					"git.refs.fetch_remote",
-					remote = stencil_i18n::Arg::display(&remote)
-				))
+			// Open on the web only for a remote with a web page.
+			let web = app.session.repos.get(&origin.root).is_some_and(|r| {
+				r.snap
+					.remotes
+					.iter()
+					.any(|x| x.name == remote && menus::remote_page(&x.url).is_some())
+			});
+			let mut items = vec![stencil_kit::MenuItem::new(tr!("git.refs.fetch"))
 				.lead(Icon::Fetch)
 				.on_click({
 					let origin = origin.clone();
@@ -1679,18 +1682,23 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 							app.render();
 						});
 					}
-				}),
-				stencil_kit::MenuItem::new(tr!("git.refs.open_on_the_web"))
-					.lead(Icon::Globe)
-					.on_click({
-						let (origin, remote) = (origin.clone(), remote.clone());
-						move |doc| {
+				})];
+			if web {
+				items.push(
+					stencil_kit::MenuItem::new(tr!("git.refs.open_on_the_web"))
+						.lead(Icon::Globe)
+						.on_click({
 							let (origin, remote) = (origin.clone(), remote.clone());
-							crate::view::defer(doc, move |app| {
-								menus::open_remote(app, &origin, &remote);
-							});
-						}
-					}),
+							move |doc| {
+								let (origin, remote) = (origin.clone(), remote.clone());
+								crate::view::defer(doc, move |app| {
+									menus::open_remote(app, &origin, &remote);
+								});
+							}
+						}),
+				);
+			}
+			items.extend([
 				stencil_kit::MenuItem::new(tr!("git.refs.copy_url"))
 					.lead(Icon::Copy)
 					.on_click({
@@ -1712,11 +1720,9 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 						}
 					}),
 				stencil_kit::MenuItem::separator(),
-				stencil_kit::MenuItem::new(tr!(
-					"git.refs.remove_remote",
-					remote = stencil_i18n::Arg::display(&remote)
-				))
+				stencil_kit::MenuItem::new(tr!("git.refs.remove_ellipsis"))
 				.lead(Icon::Trash)
+				.danger()
 				.on_click(move |doc| {
 					let origin = origin.clone();
 					let remote = remote.clone();
@@ -1733,7 +1739,7 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 						});
 					});
 				}),
-			];
+			]);
 			menus::open_at(app, x, y, items);
 		},
 		_ => {},

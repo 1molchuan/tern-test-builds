@@ -1,7 +1,8 @@
 # The phone's git sheets (git-changes-03, 08, 09, 10): a long press on a changed file's row opens
 # its sheet (its side, status and stats over its first hunk, then every file action down to
-# Delete…); the diff's View sheet (Diff | Whole file | History, whitespace, Wrap, One change at a
-# time, Side by side, then the file's actions); the top bar's file name opens every changed file,
+# Discard changes… and Delete…); the diff's View sheet (Diff | Whole file | History,
+# whitespace, Wrap, One change at a time, Side by side, then the file's actions); the top bar's
+# file name opens every changed file,
 # Unstaged | Staged with a filter; and Discard on a hunk asks with its exact scope, Cancel leading.
 size 390 844 3
 phone

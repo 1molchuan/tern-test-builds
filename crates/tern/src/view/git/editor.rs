@@ -716,7 +716,7 @@ pub fn state(app: &Tern, id: u64) -> Value {
 // ------------------------------------------------------------------ actions
 
 /// The context menu of block `id`'s whole file at viewport (`x`, `y`):
-/// Copy, Select all, Find selection.
+/// Copy and Find selection over a selection, Select all.
 fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: MenuContext) {
 	let MenuContext::Text { selection, .. } = at else {
 		return;
@@ -737,16 +737,19 @@ fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: MenuContext) {
 	}
 	items.push(
 		MenuItem::new(tr!("git.editor.select_all"))
+			.lead(Icon::Selection)
 			.sub(crate::view::menus::spelled("cmd+a"))
 			.on_click(run(ContextCommand::SelectAll)),
 	);
-	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new(tr!("git.editor.find_selection"))
-			.lead(Icon::Search)
-			.sub(crate::view::menus::spelled("cmd+e"))
-			.on_click(run(ContextCommand::FindSelection)),
-	);
+	if selection {
+		items.push(MenuItem::separator());
+		items.push(
+			MenuItem::new(tr!("git.editor.find_selection"))
+				.lead(Icon::Search)
+				.sub(crate::view::menus::spelled("cmd+e"))
+				.on_click(run(ContextCommand::FindSelection)),
+		);
+	}
 	crate::view::menus::open_at(app, x, y, items);
 }
 

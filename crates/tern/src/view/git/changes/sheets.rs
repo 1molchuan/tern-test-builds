@@ -239,7 +239,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 			}
 		};
 		if staged {
-			Row::new(tr!("git.changes_sheets.unstage_file"))
+			Row::new(tr!("git.changes_sheets.unstage"))
 				.icon(stencil_tern_icons::Icon::Minus)
 				.on_click(run(Op::Unstage(vec![path.clone()])))
 				.mount(ui, group);
@@ -247,34 +247,25 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 			let label = if change == Some(Change::Conflicted) {
 				tr!("git.changes_sheets.mark_resolved")
 			} else {
-				tr!("git.changes_sheets.stage_file")
+				tr!("git.changes_sheets.stage")
 			};
 			Row::new(label)
 				.icon(stencil_tern_icons::Icon::Plus)
 				.on_click(run(Op::Stage(vec![path.clone()])))
 				.mount(ui, group);
-			let (o, p) = (origin.clone(), path.clone());
-			Row::new(tr!("git.changes_sheets.discard_changes"))
-				.icon(stencil_tern_icons::Icon::Revert)
-				.destructive()
-				.on_click(move |doc| {
-					let (o, p) = (o.clone(), p.clone());
-					crate::view::defer(doc, move |app| {
-						phone_sheet::close(app);
-						discard_files(app, &o, std::slice::from_ref(&p));
-					});
-				})
-				.mount(ui, group);
 		}
-		Row::new(tr!("git.changes_sheets.stash_file"))
+		Row::new(tr!("git.changes_sheets.stash"))
 			.icon(stencil_tern_icons::Icon::Stash)
 			.on_click(run(Op::StashFile(path.clone())))
 			.mount(ui, group);
 		let group = phone_sheet::group(ui, parts.page, &tr!("git.changes_sheets.more"));
-		Row::new(tr!("git.changes_sheets.ignore_file"))
-			.icon(stencil_tern_icons::Icon::Eye)
-			.on_click(run(Op::Ignore(path.clone())))
-			.mount(ui, group);
+		// Ignoring the file itself only takes while it is untracked.
+		if change == Some(Change::Untracked) {
+			Row::new(tr!("git.changes_sheets.ignore"))
+				.icon(stencil_tern_icons::Icon::Eye)
+				.on_click(run(Op::Ignore(path.clone())))
+				.mount(ui, group);
+		}
 		if let Some(ext) = Path::new(&path).extension().and_then(|e| e.to_str()) {
 			Row::new(tr!("git.changes_sheets.ignore_all_ext_files", ext = ext))
 				.icon(stencil_tern_icons::Icon::Eye)
@@ -282,7 +273,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 				.mount(ui, group);
 		}
 		let (o, p) = (origin.clone(), path.clone());
-		Row::new(tr!("git.changes_sheets.file_history"))
+		Row::new(tr!("git.changes_sheets.history"))
 			.icon(stencil_tern_icons::Icon::History)
 			.on_click(move |doc| {
 				let (o, p) = (o.clone(), p.clone());
@@ -303,7 +294,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 			.mount(ui, group);
 		if can_edit {
 			let (o, p) = (origin.clone(), path.clone());
-			Row::new(tr!("git.changes_sheets.edit_file"))
+			Row::new(tr!("git.changes_sheets.edit"))
 				.icon(stencil_tern_icons::Icon::Pen)
 				.on_click(move |doc| {
 					let (o, p) = (o.clone(), p.clone());
@@ -317,7 +308,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 		let abs = stencil_files::proto::join(&origin.root.root, path.as_bytes())
 			.display()
 			.to_string();
-		Row::new(tr!("git.changes_sheets.copy_file_path"))
+		Row::new(tr!("git.changes_sheets.copy_path"))
 			.icon(stencil_tern_icons::Icon::Copy)
 			.on_click(move |doc| {
 				let abs = abs.clone();
@@ -329,8 +320,20 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 			.mount(ui, group);
 		if !staged {
 			let group = phone_sheet::group(ui, parts.page, &tr!("git.changes_sheets.delete"));
+			let (o, p) = (origin.clone(), path.clone());
+			Row::new(tr!("git.changes_sheets.discard_changes"))
+				.icon(stencil_tern_icons::Icon::Revert)
+				.destructive()
+				.on_click(move |doc| {
+					let (o, p) = (o.clone(), p.clone());
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						discard_files(app, &o, std::slice::from_ref(&p));
+					});
+				})
+				.mount(ui, group);
 			let (o, p, n) = (origin.clone(), path.clone(), name.clone());
-			Row::new(tr!("git.changes_sheets.delete_file"))
+			Row::new(tr!("git.changes_sheets.delete_ellipsis"))
 				.icon(stencil_tern_icons::Icon::Trash)
 				.destructive()
 				.on_click(move |doc| {

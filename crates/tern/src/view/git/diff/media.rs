@@ -964,7 +964,8 @@ pub fn zoom(app: &mut Tern, id: u64, step: Zoom) -> bool {
 }
 
 /// The context menu of image view `media_root` at viewport (`x`, `y`); `pixel`:
-/// the pointer is over the image (Copy color applies).
+/// the pointer is over the image (Copy color applies). Fit and Actual size
+/// share a Zoom row, Fit's plate lit while the image is fitted.
 pub fn menu(app: &mut Tern, media_root: NodeId, x: f32, y: f32, pixel: bool) {
 	let mut items = vec![
 		MenuItem::new(tr!("git.diff_media.copy_image"))
@@ -980,30 +981,45 @@ pub fn menu(app: &mut Tern, media_root: NodeId, x: f32, y: f32, pixel: bool) {
 				.on_click(move |doc| editor_media::copy_color(doc, media_root)),
 		);
 	}
+	let fitted = MediaHandle::from_root(media_root)
+		.with(&mut app.ui, |doc, view| {
+			view.image()
+				.and_then(|img| img.with(doc, |_, v| v.fitted()))
+		})
+		.flatten()
+		.unwrap_or(true);
+	let zoom = move |to: ImageZoom| -> std::rc::Rc<dyn Fn(&mut Tern)> {
+		std::rc::Rc::new(move |app: &mut Tern| {
+			MediaHandle::from_root(media_root).with(&mut app.ui, |doc, view| {
+				if let Some(img) = view.image() {
+					img.with(doc, |doc, v| v.zoom(doc, to, None));
+				}
+			});
+		})
+	};
+	let fit = tr!("git.diff_media.fit");
+	let fit = match "cmd+0".parse::<stencil_ui::Shortcut>() {
+		Ok(keys) => {
+			let caps = crate::view::keymap::caps(&[keys]);
+			format!("{fit}  {}", crate::view::keymap::label(&caps))
+		},
+		Err(_) => fit.into_owned(),
+	};
 	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new(tr!("git.diff_media.fit"))
-			.lead(Icon::Fit)
-			.sub(crate::view::menus::spelled("cmd+0"))
-			.on_click(move |doc| {
-				MediaHandle::from_root(media_root).with(doc, |doc, view| {
-					if let Some(img) = view.image() {
-						img.with(doc, |doc, v| v.zoom(doc, ImageZoom::Fit, None));
-					}
-				});
-			}),
-	);
-	items.push(
-		MenuItem::new(tr!("git.diff_media.actual_size"))
-			.lead(Icon::ZoomIn)
-			.on_click(move |doc| {
-				MediaHandle::from_root(media_root).with(doc, |doc, view| {
-					if let Some(img) = view.image() {
-						img.with(doc, |doc, v| v.zoom(doc, ImageZoom::Hundred, None));
-					}
-				});
-			}),
-	);
+	items.push(crate::view::menus::icon_row(tr!("git.diff_media.zoom"), Icon::ZoomIn, vec![
+		crate::view::menus::RowButton {
+			icon:  Icon::Fit,
+			title: fit,
+			on:    fitted,
+			run:   zoom(ImageZoom::Fit),
+		},
+		crate::view::menus::RowButton {
+			icon:  Icon::Expand,
+			title: tr!("git.diff_media.actual_size").into_owned(),
+			on:    false,
+			run:   zoom(ImageZoom::Hundred),
+		},
+	]));
 	crate::view::menus::open_at(app, x, y, items);
 }
 

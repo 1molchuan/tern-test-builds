@@ -33,7 +33,9 @@
 use std::{fmt::Write as _, rc::Rc};
 
 use stencil_git::{
-	model::{Branch, Commit, Head, Oid, PullMode, ResetMode, Tag as GitTag, WorktreeKind, short},
+	model::{
+		Branch, Commit, Head, Oid, PullMode, ResetMode, Snapshot, Tag as GitTag, WorktreeKind, short,
+	},
 	ops::Op,
 	repo::{PendingKind, Selection},
 };
@@ -1553,6 +1555,45 @@ fn reach(commits: &[Commit], index: &HashMap<&str, usize>, tip: &str) -> HashSet
 	seen
 }
 
+/// How a commit stands to the checked-out one ([`lineage`]): which of
+/// merge, rebase and fast-forward onto it would move HEAD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Lineage {
+	/// It is in HEAD's history (HEAD itself included): merging it or
+	/// rebasing onto it changes nothing.
+	pub merged: bool,
+	/// HEAD is in its history and short of it: a fast-forward reaches it.
+	pub ahead:  bool,
+}
+
+impl Lineage {
+	/// Unknown (a commit past the loaded history): every move is offered.
+	pub const UNKNOWN: Self = Self { merged: false, ahead: true };
+}
+
+/// How commit `tip` stands to HEAD among `snap`'s loaded commits.
+pub(super) fn lineage(snap: &Snapshot, tip: &str) -> Lineage {
+	let Some(head) = snap.head.oid() else {
+		return Lineage::UNKNOWN;
+	};
+	if head == tip {
+		return Lineage { merged: true, ahead: false };
+	}
+	let index: HashMap<&str, usize> = snap
+		.commits
+		.iter()
+		.enumerate()
+		.map(|(i, c)| (c.id.as_str(), i))
+		.collect();
+	let (Some(&h), Some(&t)) = (index.get(head), index.get(tip)) else {
+		return Lineage::UNKNOWN;
+	};
+	Lineage {
+		merged: reach(&snap.commits, &index, head).contains(&t),
+		ahead:  reach(&snap.commits, &index, tip).contains(&h),
+	}
+}
+
 /// The branch page of git block `id`, while one shows.
 fn page_model(app: &Tern, id: u64) -> Option<PageModel> {
 	let b = state(app, id)?.branch.clone()?;
@@ -1737,8 +1778,6 @@ pub struct Act {
 	note:   Option<String>,
 	/// The destructive tone.
 	bad:    bool,
-	/// Dimmed, with why.
-	off:    Option<String>,
 	/// What it does.
 	run:    Option<Run>,
 	/// Choices it unfolds into in place (Reset's modes).
@@ -1753,7 +1792,6 @@ impl Act {
 			icon,
 			note: None,
 			bad: false,
-			off: None,
 			run: Some(Rc::new(f)),
 			unfold: Vec::new(),
 		}
@@ -1766,7 +1804,6 @@ impl Act {
 			icon,
 			note: None,
 			bad: false,
-			off: None,
 			run: None,
 			unfold: choices,
 		}
@@ -1783,13 +1820,6 @@ impl Act {
 	#[must_use]
 	pub const fn bad(mut self) -> Self {
 		self.bad = true;
-		self
-	}
-
-	/// Dimmed when `why` is `Some`.
-	#[must_use]
-	pub fn off(mut self, why: Option<String>) -> Self {
-		self.off = why;
 		self
 	}
 }
@@ -1884,25 +1914,20 @@ fn mount_act(app: &mut Tern, g: NodeId, a: Act) {
 	let ui = &mut app.ui;
 	let el = ui.create(Tag::Button);
 	ui.append(g, el);
-	let off = a.off;
 	let has_unfold = !a.unfold.is_empty();
-	let expanded = (off.is_none() && has_unfold).then_some("false");
+	let expanded = has_unfold.then_some("false");
 	ui!(patch ui, el =>
-		<button class="gp-mi tp-press" class:bad={a.bad} role="menuitem"
-			disabled={off.is_some()} title={off.clone()} aria-expanded={expanded}>
+		<button class="gp-mi tp-press" class:bad={a.bad} role="menuitem" aria-expanded={expanded}>
 			<i:{a.icon} aria-hidden="true"/>
 			<span class="lb">{a.label}</span>
 			if let Some(note) = a.note {
 				<span class="nt">{note}</span>
 			}
-			if off.is_none() && has_unfold {
+			if has_unfold {
 				<span class="gp-tw"><i:chev-r/></span>
 			}
 		</button>
 	);
-	if off.is_some() {
-		return;
-	}
 	if has_unfold {
 		let sub = ui.create(Tag::Div);
 		ui.append(g, sub);
@@ -2005,50 +2030,32 @@ pub fn branch_actions_for(
 			app.render();
 		}
 	};
+	// Merge, rebase and fast-forward show only where they would move HEAD.
+	let stand = tip.as_deref().map_or(Lineage::UNKNOWN, |t| lineage(snap, t));
 	let mut first = Vec::new();
 	if !current {
 		first.push(Act::new(tr!("git.pages.checkout"), Icon::Check, run(Op::Checkout(full.clone()))));
-		first.push(Act::new(
-			tr!("git.pages.merge_into_head", head = stencil_i18n::Arg::display(&head)),
-			Icon::Merge,
-			merge(origin, &full, &head),
-		));
-	}
-	let mut second = Vec::new();
-	if !current {
-		second.push(Act::new(
-			tr!("git.pages.rebase_head_onto_it", head = stencil_i18n::Arg::display(&head)),
-			Icon::Rebase,
-			run(Op::Rebase(full.clone())),
-		));
-		// Fast-forward only when the checked-out branch is an ancestor.
-		let behind_only = snap.head.oid().is_some_and(|h| {
-			tip.as_deref().is_some_and(|t| {
-				let index: HashMap<&str, usize> = snap
-					.commits
-					.iter()
-					.enumerate()
-					.map(|(i, c)| (c.id.as_str(), i))
-					.collect();
-				reach(&snap.commits, &index, t).contains(&index.get(h).copied().unwrap_or(usize::MAX))
-			})
-		});
-		let why = (!behind_only).then(|| {
-			tr!(
-				"git.pages.head_has_commits_full_doesn_t",
-				head = stencil_i18n::Arg::display(&head),
-				full = stencil_i18n::Arg::display(&full)
-			)
-		});
-		second.push(
-			Act::new(
+		if !stand.merged {
+			first.push(Act::new(
+				tr!("git.pages.merge_into_head", head = stencil_i18n::Arg::display(&head)),
+				Icon::Merge,
+				merge(origin, &full, &head),
+			));
+			first.push(Act::new(
+				tr!("git.pages.rebase_head_onto_it", head = stencil_i18n::Arg::display(&head)),
+				Icon::Rebase,
+				run(Op::Rebase(full.clone())),
+			));
+		}
+		if stand.ahead {
+			first.push(Act::new(
 				tr!("git.pages.fast_forward_head_to_it", head = stencil_i18n::Arg::display(&head)),
 				Icon::Push,
 				run(Op::FastForward(full.clone())),
-			)
-			.off(why),
-		);
+			));
+		}
 	}
+	let mut second = Vec::new();
 	{
 		let (o, at) = (origin.clone(), tip);
 		second.push(Act::new(tr!("git.pages.create_branch_here"), Icon::Branch, move |app| {
@@ -2070,7 +2077,7 @@ pub fn branch_actions_for(
 	if b.remote.is_none() && !current {
 		let (o, n) = (origin.clone(), b.name.clone());
 		third.push(
-			Act::new(tr!("git.pages.delete_branch"), Icon::Trash, move |app| {
+			Act::new(tr!("git.pages.delete"), Icon::Trash, move |app| {
 				let op = Op::DeleteBranches(vec![n.clone()]);
 				super::run_undoable(
 					app,
@@ -2152,8 +2159,16 @@ fn tag_actions(app: &Tern, id: u64, name: &str) -> Vec<Vec<Act>> {
 	let Some(origin) = Origin::block(app, id) else {
 		return Vec::new();
 	};
-	let remotes: Vec<String> = super::repo(app, id)
-		.map_or_default(|r| r.snap.remotes.iter().map(|r| r.name.clone()).collect());
+	let Some(repo) = super::repo(app, id) else {
+		return Vec::new();
+	};
+	let snap = &repo.snap;
+	let remotes: Vec<String> = snap.remotes.iter().map(|r| r.name.clone()).collect();
+	let target = snap
+		.tags
+		.iter()
+		.find(|t| t.name == name)
+		.map(|t| t.target.as_str());
 	let run = |op: Op| {
 		let o = origin.clone();
 		move |app: &mut Tern| {
@@ -2163,25 +2178,48 @@ fn tag_actions(app: &Tern, id: u64, name: &str) -> Vec<Vec<Act>> {
 		}
 	};
 	let n = name.to_owned();
-	let head = super::repo(app, id)
-		.and_then(|r| r.snap.head.branch().map(str::to_owned))
-		.unwrap_or_else(|| String::from("HEAD"));
-	let mut first = vec![
-		Act::new(tr!("git.pages.checkout"), Icon::Tag, run(Op::CheckoutDetached(n.clone()))),
-		Act::new(tr!("git.pages.merge_into_current_branch"), Icon::Merge, merge(&origin, &n, &head)),
-	];
-	for r in remotes {
+	let head = snap.head.branch().unwrap_or("HEAD").to_owned();
+	let mut first = Vec::new();
+	// Checkout hides where HEAD is detached at the tag, Merge where HEAD
+	// already holds it.
+	let detached_here = matches!(&snap.head, Head::Detached { oid } if Some(oid.as_str()) == target);
+	if !detached_here {
 		first.push(Act::new(
-			tr!("git.pages.push_to_r", r = stencil_i18n::Arg::display(&r)),
-			Icon::Push,
-			run(Op::PushTag { remote: r, name: n.clone() }),
+			tr!("git.pages.checkout"),
+			Icon::Tag,
+			run(Op::CheckoutDetached(n.clone())),
 		));
 	}
+	if !target.is_some_and(|t| lineage(snap, t).merged) {
+		first.push(Act::new(
+			tr!("git.pages.merge_into_current_branch"),
+			Icon::Merge,
+			merge(&origin, &n, &head),
+		));
+	}
+	// One remote: Push to it; several: Push to, unfolding into them.
+	let mut pushes: Vec<Act> = remotes
+		.into_iter()
+		.map(|r| {
+			let label = if snap.remotes.len() > 1 {
+				r.clone()
+			} else {
+				tr!("git.pages.push_to_r", r = stencil_i18n::Arg::display(&r))
+			};
+			Act::new(label, Icon::Push, run(Op::PushTag { remote: r, name: n.clone() }))
+		})
+		.collect();
+	if pushes.len() > 1 {
+		first.push(Act::unfold(tr!("git.pages.push_to"), Icon::Push, pushes));
+	} else {
+		first.append(&mut pushes);
+	}
 	let copy = n.clone();
-	vec![first, vec![
-		Act::new(tr!("git.pages.copy_name"), Icon::Copy, move |app| menus::copy(app, &copy)),
-		Act::new(tr!("git.pages.delete_tag"), Icon::Trash, run(Op::DeleteTag(n))).bad(),
-	]]
+	vec![
+		first,
+		vec![Act::new(tr!("git.pages.copy_name"), Icon::Copy, move |app| menus::copy(app, &copy))],
+		vec![Act::new(tr!("git.pages.delete"), Icon::Trash, run(Op::DeleteTag(n))).bad()],
+	]
 }
 
 /// The actions on stash `index`.
@@ -2229,13 +2267,16 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 		let o = origin.clone();
 		move |app: &mut Tern| super::dialog::open(app, &o, form.clone())
 	};
-	let make = vec![
-		Act::new(
-			tr!("git.pages.checkout_this_commit"),
+	let mut make = Vec::new();
+	// The checked-out commit has no Checkout.
+	if !is_head {
+		make.push(Act::new(
+			tr!("git.pages.checkout"),
 			Icon::Commit,
 			run(Op::CheckoutDetached(c.clone())),
-		)
-		.off(is_head.then(|| tr!("git.pages.it_is_checked_out").into_owned())),
+		));
+	}
+	make.extend([
 		Act::new(
 			tr!("git.pages.create_branch_here"),
 			Icon::Branch,
@@ -2246,7 +2287,7 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			Icon::Tag,
 			open(Form::CreateTag { at: c.clone() }),
 		),
-	];
+	]);
 	let mut rewrite = Vec::new();
 	if is_head {
 		let o = origin.clone();
@@ -2260,35 +2301,44 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			super::dialog::open(app, &o, Form::EditMessage { summary, body });
 		}));
 	}
-	rewrite.push(Act::new(
-		tr!("git.pages.cherry_pick"),
-		Icon::Cherry,
-		run(Op::CherryPick(c.clone())),
-	));
-	rewrite.push(Act::new(tr!("git.pages.revert_commit"), Icon::Revert, run(Op::Revert(c.clone()))));
+	// HEAD itself is already on its branch: no cherry-pick, no soft reset.
+	if !is_head {
+		rewrite.push(Act::new(
+			tr!("git.pages.cherry_pick"),
+			Icon::Cherry,
+			run(Op::CherryPick(c.clone())),
+		));
+	}
+	rewrite.push(Act::new(tr!("git.pages.revert"), Icon::Revert, run(Op::Revert(c.clone()))));
 	let hard = c.clone();
-	rewrite.push(Act::unfold(
-		tr!("git.pages.reset_branch_here", branch = stencil_i18n::Arg::display(&branch)),
-		Icon::Rewind,
-		vec![
+	let mut modes = Vec::new();
+	if !is_head {
+		modes.push(
 			Act::new(
 				tr!("git.pages.keep_all_changes"),
 				Icon::Check,
 				run(Op::Reset { to: c.clone(), mode: ResetMode::Soft }),
 			)
 			.note("soft"),
-			Act::new(
-				tr!("git.pages.keep_working_copy"),
-				Icon::File,
-				run(Op::Reset { to: c.clone(), mode: ResetMode::Mixed }),
-			)
-			.note("mixed"),
-			Act::new(tr!("git.pages.discard_all_changes"), Icon::Trash, move |app| {
-				reset_hard(app, id, &hard);
-			})
-			.note("hard")
-			.bad(),
-		],
+		);
+	}
+	modes.extend([
+		Act::new(
+			tr!("git.pages.keep_working_copy"),
+			Icon::File,
+			run(Op::Reset { to: c.clone(), mode: ResetMode::Mixed }),
+		)
+		.note("mixed"),
+		Act::new(tr!("git.pages.discard_all_changes"), Icon::Trash, move |app| {
+			reset_hard(app, id, &hard);
+		})
+		.note("hard")
+		.bad(),
+	]);
+	rewrite.push(Act::unfold(
+		tr!("git.pages.reset_branch_here", branch = stencil_i18n::Arg::display(&branch)),
+		Icon::Rewind,
+		modes,
 	));
 	let share = vec![
 		{
