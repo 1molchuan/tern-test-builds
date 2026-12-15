@@ -23,10 +23,10 @@ tokio = { version = "1", features = ["full"] }
 webrtc = "0.21.1"
 
 [target.'cfg(all(target_os = "windows", target_arch = "aarch64"))'.dependencies]
-# libopus's Arm CPU detection calls MSVC's `__emit`, which clang-cl (the
-# Windows Arm64 cross build's compiler) lacks. Arm64 always has NEON, so
-# presume it instead of detecting it.
-opusic-sys = { version = "0.7.9", features = ["no-runtime-feature-detection"] }
+# libopus's NEON code does not build with clang-cl (the Windows Arm64 cross
+# build's compiler): its CPU detection calls MSVC's `__emit`, and presuming
+# NEON calls `celt_inner_prod_neon` undeclared. Plain C is ample for voice.
+opusic-sys = { version = "0.7.9", features = ["no-simd"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # dlopen/dlsym for the PulseAudio and ALSA backends: no link-time dependency
