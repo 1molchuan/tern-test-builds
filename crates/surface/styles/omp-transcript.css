@@ -667,6 +667,12 @@
 		+ .sf-col:has(> [data-role='omp.usage.turn']):has(+ :not(.sf-card[data-role='omp.user'])) {
 		margin-bottom: var(--sf-turn-gap);
 	}
+	/* work right under that footer keeps the gap it hangs in: no pulling up to the reply */
+	.sf-main
+		> [data-role='omp.assistant']:has(> [data-role='omp.turn.usage'])
+		+ :is(.sf-work, .sf-work-lead, .sf-work-head) {
+		margin-top: 0;
+	}
 	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 		position: absolute;
 		top: 100%;
