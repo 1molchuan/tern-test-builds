@@ -512,20 +512,15 @@ impl LspManager {
 				let (tx, rx) = flume::unbounded();
 				let env = host_env(&worker_key.group);
 				let zed = crate::registry::zed_languages(|name| env.var(name));
-				let launch = match resolve_server(
-					lang,
-					&worker_key.workspace,
-					&config,
-					env.path(),
-					&zed,
-				) {
-					Ok(spec) => {
-						let result =
-							LspClient::start(&spec, env.vars(), tx, &stop).map_err(|err| err.to_string());
-						(spec.name, result)
-					},
-					Err(err) => (worker_key.group.clone(), Err(err)),
-				};
+				let launch =
+					match resolve_server(lang, &worker_key.workspace, &config, env.path(), &zed) {
+						Ok(spec) => {
+							let result = LspClient::start(&spec, env.vars(), tx, &stop)
+								.map_err(|err| err.to_string());
+							(spec.name, result)
+						},
+						Err(err) => (worker_key.group.clone(), Err(err)),
+					};
 				Self::serve(&owner, &worker_key, instance, lang, launch, &rx);
 			},
 		);

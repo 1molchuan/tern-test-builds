@@ -69,10 +69,10 @@ mod raster;
 mod registrations;
 mod shape;
 
-#[cfg(all(target_os = "macos", coretext))]
-pub use backend::prefetch_rasterization;
 #[cfg(coretext)]
 pub use backend::prefetch_families;
+#[cfg(all(target_os = "macos", coretext))]
+pub use backend::prefetch_rasterization;
 #[cfg(any(coretext, portable))]
 pub use backend::register_font_folder;
 pub use bidi::Direction;

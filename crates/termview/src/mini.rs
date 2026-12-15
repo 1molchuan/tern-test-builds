@@ -446,13 +446,18 @@ impl Inner {
 			(line, 0) => (line - 1, cols - 1),
 			(line, c) => (line, col(c.min(usize::from(cols))) - 1),
 		};
-		let end = if end.0 > last_line { (last_line, cols - 1) } else { end };
+		let end = if end.0 > last_line {
+			(last_line, cols - 1)
+		} else {
+			end
+		};
 		(start <= end).then_some((start, end))
 	}
 
 	/// The line visible row 0 shows (`history − display offset`).
 	fn first_shown(&self) -> usize {
-		self.screen
+		self
+			.screen
 			.history_len()
 			.saturating_sub(self.screen.display_offset())
 	}
@@ -469,7 +474,9 @@ impl Inner {
 		} else {
 			self.screen.begin_selection((row, a.1));
 			let row = self.reveal(b.0);
-			self.screen.extend_selection((row, b.1), SelectionMode::Char);
+			self
+				.screen
+				.extend_selection((row, b.1), SelectionMode::Char);
 		}
 		self.scroll_to(0);
 	}
@@ -486,10 +493,7 @@ impl Inner {
 		let ((r0, c0), (r1, c1)) = self.screen.selection_ends()?;
 		let stride = self.stride();
 		let line = |row: i64| usize::try_from(i64::try_from(first).ok()? + row).ok();
-		Some((
-			line(r0)? * stride + usize::from(c0),
-			line(r1)? * stride + usize::from(c1) + 1,
-		))
+		Some((line(r0)? * stride + usize::from(c0), line(r1)? * stride + usize::from(c1) + 1))
 	}
 
 	/// The offsets around offset `at` that `pick` selects at its cell
@@ -536,9 +540,7 @@ impl PaintedText for Cells {
 		)]
 		let (line, col) = (
 			(y / m.h).floor() as usize,
-			(x / m.w)
-				.round()
-				.clamp(0.0, f32::from(inner.screen.cols())) as usize,
+			(x / m.w).round().clamp(0.0, f32::from(inner.screen.cols())) as usize,
 		);
 		if line >= inner.lines() {
 			return inner.end();
@@ -547,15 +549,17 @@ impl PaintedText for Cells {
 	}
 
 	fn word(&self, at: usize) -> (usize, usize) {
-		self.inner
+		self
+			.inner
 			.try_borrow_mut()
 			.map_or((at, at), |mut inner| inner.around(at, Screen::select_word))
 	}
 
 	fn line(&self, at: usize) -> (usize, usize) {
-		self.inner.try_borrow_mut().map_or((at, at), |mut inner| {
-			inner.around(at, |screen, (row, _)| screen.select_line(row))
-		})
+		self
+			.inner
+			.try_borrow_mut()
+			.map_or((at, at), |mut inner| inner.around(at, |screen, (row, _)| screen.select_line(row)))
 	}
 
 	fn text(&self, from: usize, to: usize) -> String {
@@ -668,7 +672,11 @@ mod tests {
 		}
 		want.push_str("line");
 		assert_eq!(text, want);
-		assert_eq!(mini.inner.borrow().screen.display_offset(), 0, "reading rows sees the live screen");
+		assert_eq!(
+			mini.inner.borrow().screen.display_offset(),
+			0,
+			"reading rows sees the live screen"
+		);
 		assert!(!mini.inner.borrow().screen.has_selection(), "nothing shown");
 	}
 

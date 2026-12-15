@@ -87,7 +87,9 @@ pub fn spec(agent: &Agent, dirs: &Dirs, path: &OsStr) -> Result<Spec, LaunchErro
 
 /// A Windows batch file (`claude.cmd`), which Node cannot spawn directly.
 fn is_batch_shim(path: &std::path::Path) -> bool {
-	path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+	path
+		.extension()
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
 }
 
 /// `program` as a path: itself when absolute and existing, else found on

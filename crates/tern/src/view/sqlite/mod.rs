@@ -3991,8 +3991,7 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 		items.push(MenuItem::separator());
 	}
 	items.extend([
-		MenuItem::submenu(tr!("sqlite.database.database"), file_items(app, id))
-			.lead(Icon::Database),
+		MenuItem::submenu(tr!("sqlite.database.database"), file_items(app, id)).lead(Icon::Database),
 		MenuItem::separator(),
 	]);
 	items

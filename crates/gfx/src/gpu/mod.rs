@@ -1230,41 +1230,41 @@ impl<B: Backend> Slot<B> {
 #[derive(Debug)]
 pub struct Pass<'a, B: Backend = Native> {
 	/// `None`: nothing is recorded (a void attachment or recorder).
-	raw:     Option<&'a mut B::Commands>,
+	raw:          Option<&'a mut B::Commands>,
 	/// Where calls that break the contract are raised.
-	faults:  &'a Faults,
+	faults:       &'a Faults,
 	/// Texels the pass touches.
-	area:    [u32; 4],
-	format:  Format,
-	samples: u32,
-	depth:   bool,
+	area:         [u32; 4],
+	format:       Format,
+	samples:      u32,
+	depth:        bool,
 	/// [`Layout::id`] of the pipeline set last (0: none yet).
-	layout:  u32,
+	layout:       u32,
 	/// A pipeline was set, live or void.
-	piped:   bool,
+	piped:        bool,
 	/// The pipeline set last is live.
-	live:    bool,
+	live:         bool,
 	/// The scissor is empty: draws show nothing.
-	clipped: bool,
+	clipped:      bool,
 	/// Bits of the valid viewport the backend already has.
-	viewport: [u32; 4],
+	viewport:     [u32; 4],
 	/// The scissor set on the backend; empty scissors only set `clipped`.
-	scissor: [u32; 4],
+	scissor:      [u32; 4],
 	/// [`Pipeline::shapes`] of the pipeline set last.
-	shapes:  [u32; MAX_GROUPS],
+	shapes:       [u32; MAX_GROUPS],
 	/// What is bound at each group index.
-	groups:  [Slot<B>; MAX_GROUPS],
+	groups:       [Slot<B>; MAX_GROUPS],
 	/// Every group the current layout reads is valid and sent to the backend.
 	groups_ready: bool,
 	/// Vertex buffer slots the pipeline reads.
-	slots:   u8,
+	slots:        u8,
 	/// Slots a live buffer feeds.
-	fed:     u8,
+	fed:          u8,
 	/// How many 32-bit indices the live index buffer holds from where it
 	/// was set (0: none is set).
-	indices: u32,
+	indices:      u32,
 	/// A pipeline the GPU refused was set: reported once per pass.
-	refused: bool,
+	refused:      bool,
 }
 
 impl<B: Backend> Pass<'_, B> {
@@ -1289,7 +1289,11 @@ impl<B: Backend> Pass<'_, B> {
 	/// Limits draws to the part of `rect` (`[x, y, width, height]`) inside
 	/// the pass's area; draws show nothing while there is none.
 	pub fn scissor(&mut self, rect: [u32; 4]) {
-		let rect = if rect == self.scissor { rect } else { clip(rect, self.area) };
+		let rect = if rect == self.scissor {
+			rect
+		} else {
+			clip(rect, self.area)
+		};
 		self.clipped = rect[2] == 0 || rect[3] == 0;
 		if !self.clipped
 			&& self.scissor != rect

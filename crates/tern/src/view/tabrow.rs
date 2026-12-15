@@ -158,8 +158,16 @@ pub(super) fn mount(doc: &mut Document, parent: NodeId, tab: u64, list: List) ->
 pub(super) enum Content<'a> {
 	/// `headed`: its panes' headers name them ([`tabbar::TabRow::headed`]),
 	/// so the title shows only to the screen reader.
-	Bar { faces: &'a [Card], sub: &'a str, post: bool, peer: u32, headed: bool },
-	Vertical { hits: &'a [usize] },
+	Bar {
+		faces:  &'a [Card],
+		sub:    &'a str,
+		post:   bool,
+		peer:   u32,
+		headed: bool,
+	},
+	Vertical {
+		hits: &'a [usize],
+	},
 }
 
 pub(super) struct Row<'a> {

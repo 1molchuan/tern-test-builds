@@ -250,7 +250,8 @@ fn light_dismiss(ui: &mut Document, root: NodeId, pop: NodeId) {
 /// A note's name: its file name without the extension.
 fn stem(path: &str) -> &str {
 	let name = path.rsplit('/').next().unwrap_or(path);
-	name.rsplit_once('.')
+	name
+		.rsplit_once('.')
 		.map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem })
 }
 

@@ -662,7 +662,8 @@ impl Themes {
 
 	/// The looks of appearance `dark`, with their indices, in catalog order.
 	pub fn looks(&self, dark: bool) -> impl Iterator<Item = (usize, &Theme)> {
-		self.list
+		self
+			.list
 			.iter()
 			.enumerate()
 			.filter(move |(_, t)| t.dark == dark)
@@ -1639,7 +1640,8 @@ fn relit(c: Rgb8, dl: f64) -> Rgb8 {
 /// surfaces lift toward the viewer about 3 L* a step (a popover reads as
 /// floating from +8); light ones darken, so a card stays apart from a pure
 /// white pane and still sits above the page.
-const LADDER: [[f64; 6]; 2] = [[-2.5, -2.0, 0.0, 3.5, 6.5, 9.5], [-4.5, -3.5, 0.0, -1.8, -3.6, -2.0]];
+const LADDER: [[f64; 6]; 2] =
+	[[-2.5, -2.0, 0.0, 3.5, 6.5, 9.5], [-4.5, -3.5, 0.0, -1.8, -3.6, -2.0]];
 
 /// CIE L* of `c` (0–100).
 fn lightness(c: Rgb8) -> f64 {
@@ -1661,7 +1663,11 @@ fn stepped_lstar(c: Rgb8, dl: f64) -> Rgb8 {
 		}
 	}
 	let (below, above) = (lch(lo, ch, h), lch(hi, ch, h));
-	if target - lightness(below) <= lightness(above) - target { below } else { above }
+	if target - lightness(below) <= lightness(above) - target {
+		below
+	} else {
+		above
+	}
 }
 
 /// A theme's [`Variant`] (and whether it is dark): its `terminal` section,
@@ -2183,14 +2189,23 @@ mod tests {
 		// One look per theme and appearance, a theme's looks side by side,
 		// and no name says its appearance.
 		let ids = themes.ids();
-		assert_eq!(ids.len(), themes.iter().map(|t| t.id.as_str()).collect::<std::collections::BTreeSet<_>>().len());
+		assert_eq!(
+			ids.len(),
+			themes
+				.iter()
+				.map(|t| t.id.as_str())
+				.collect::<std::collections::BTreeSet<_>>()
+				.len()
+		);
 		for t in &themes {
 			assert_eq!(themes.looks(t.dark).filter(|(_, o)| o.id == t.id).count(), 1, "{}", t.name);
 			let first = t.title.split(' ').next();
 			assert!(!matches!(first, Some("Dark" | "Light")), "{}: {}", t.name, t.title);
 		}
 		// Ids are their own ids; only a whole `dark-`/`light-` word goes.
-		for (name, id) in [("nord", "nord"), ("Dark-Foo", "Foo"), ("dark-", "dark-"), ("darkroom", "darkroom")] {
+		for (name, id) in
+			[("nord", "nord"), ("Dark-Foo", "Foo"), ("dark-", "dark-"), ("darkroom", "darkroom")]
+		{
 			assert_eq!(id_of(name), id);
 		}
 	}
@@ -2332,7 +2347,10 @@ mod tests {
 		// A pin names a theme: each appearance wears that theme's own look.
 		assert_eq!(name(themes.chosen(true, Some("github"))).as_deref(), Some("dark-github"));
 		assert_eq!(name(themes.chosen(false, Some("dark-github"))).as_deref(), Some("light-github"));
-		assert_eq!(name(themes.chosen(false, Some("Tokyo Night"))).as_deref(), Some("light-tokyo-night"));
+		assert_eq!(
+			name(themes.chosen(false, Some("Tokyo Night"))).as_deref(),
+			Some("light-tokyo-night")
+		);
 		// A theme without a look for the appearance falls through, as does
 		// one that no longer exists.
 		assert_eq!(name(themes.chosen(false, Some("titanium"))).as_deref(), Some("light-arctic"));
@@ -2504,9 +2522,12 @@ mod tests {
 			let [well, page, pane, card, raised, pop] = v.chrome.bg.map(lightness);
 			let name = &t.name;
 			if t.dark {
-				// Sunken surfaces may meet at black; lifted ones climb ~3 L* a step.
+				// Sunken surfaces may meet at black; lifted ones climb ~3 L* a
+				// step.
 				assert!(well <= page && page <= pane, "{name}: well {well:.1} page {page:.1}");
-				for (step, low, high) in [("card", pane, card), ("raised", card, raised), ("popover", raised, pop)] {
+				for (step, low, high) in
+					[("card", pane, card), ("raised", card, raised), ("popover", raised, pop)]
+				{
 					let lift = high - low;
 					assert!((2.5..=4.5).contains(&lift), "{name}: {step} lifts {lift:.2} L*");
 				}

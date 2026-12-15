@@ -1160,16 +1160,15 @@ fn column_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
 	use crate::view::menus::{RowButton, icon_row};
 
 	let n = super::super::get::<EditTable>(app, id).map_or(0, |d| d.model.table.fields.len());
-	let mut items = vec![MenuItem::new(tr!("sqlite.phone_row.edit")).on_click(
-		move |doc: &mut Document| {
+	let mut items =
+		vec![MenuItem::new(tr!("sqlite.phone_row.edit")).on_click(move |doc: &mut Document| {
 			crate::view::defer(doc, move |app| {
 				ph(app, id, |d| {
 					d.ph.col = Some(i);
 					d.selected = Some(i);
 				});
 			});
-		},
-	)];
+		})];
 	let step = |icon: Icon, title: std::borrow::Cow<'static, str>, to: Move| RowButton {
 		icon,
 		title: title.into_owned(),

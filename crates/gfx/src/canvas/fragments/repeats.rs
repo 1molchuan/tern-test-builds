@@ -8,25 +8,25 @@ use super::*;
 #[derive(Debug, Default)]
 pub(in crate::canvas) struct RepeatPlan {
 	/// Only the last render graph is retained, whether window or side render.
-	stamp:     u64,
-	dirty:     bool,
-	published: usize,
+	stamp:       u64,
+	dirty:       bool,
+	published:   usize,
 	/// A rebuilt root with the same direct placements and references can
 	/// keep every pane's choice without visiting the rest of the graph.
-	root_refs: Vec<Weak<Fragment>>,
-	root_ink:  Vec<FragmentId>,
-	reachable: HashSet<FragmentId>,
-	shared:    HashSet<FragmentId>,
+	root_refs:   Vec<Weak<Fragment>>,
+	root_ink:    Vec<FragmentId>,
+	reachable:   HashSet<FragmentId>,
+	shared:      HashSet<FragmentId>,
 	/// Counting scratch kept from one discovery to the next.
-	seen_ink:  HashSet<FragmentId>,
+	seen_ink:    HashSet<FragmentId>,
 	next_shared: HashSet<FragmentId>,
-	root:      Option<Arc<Scene>>,
-	panes:     HashMap<FragmentId, Arc<Fragment>>,
+	root:        Option<Arc<Scene>>,
+	panes:       HashMap<FragmentId, Arc<Fragment>>,
 	/// Raw discovery is also the scheduler's discovery. Lowering may only
 	/// add references to shared, immutable leaf drawings.
-	latest:    HashMap<FragmentId, Arc<Fragment>>,
-	repeated:  HashMap<FragmentId, bool>,
-	prepared:  bool,
+	latest:      HashMap<FragmentId, Arc<Fragment>>,
+	repeated:    HashMap<FragmentId, bool>,
+	prepared:    bool,
 }
 
 impl RepeatPlan {
@@ -136,7 +136,8 @@ impl RepeatPlan {
 		// are shared. In that case no unchanged recording needs an ink scan.
 		let changed = |s: &Scene| {
 			shared_changed
-				&& s.repeat_ids()
+				&& s
+					.repeat_ids()
 					.any(|id| self.shared.contains(&id) != shared.contains(&id))
 		};
 		if !same_root || changed(scene) {

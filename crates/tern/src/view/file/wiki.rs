@@ -55,7 +55,8 @@ struct Walk {
 
 /// Whether `path` names a Markdown file.
 fn is_markdown(path: &Path) -> bool {
-	path.extension()
+	path
+		.extension()
 		.and_then(|e| e.to_str())
 		.is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
@@ -103,15 +104,8 @@ pub(super) fn notes(app: &mut Tern, id: u64) {
 		.session
 		.source_of(id)
 		.walk(&root, false, app.service_wake(Capability::Files));
-	app.files.wiki.walk = Some(Walk {
-		host,
-		root,
-		listing,
-		found: Vec::new(),
-		done: false,
-		started: now,
-		block: id,
-	});
+	app.files.wiki.walk =
+		Some(Walk { host, root, listing, found: Vec::new(), done: false, started: now, block: id });
 }
 
 /// Takes what the walk found since; the block that asked gets the notes.
@@ -142,7 +136,11 @@ fn answer(app: &mut Tern, id: u64) {
 	let (Some((_, dir)), Some(walk)) = (base(app, id), app.files.wiki.walk.as_ref()) else {
 		return;
 	};
-	let own = app.session.pane(id).and_then(Pane::file).map(|b| &b.file.path);
+	let own = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| &b.file.path);
 	let mut notes: Vec<String> = walk
 		.found
 		.iter()

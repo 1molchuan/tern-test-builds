@@ -2245,11 +2245,11 @@ mod tests {
 
 	#[test]
 	fn brew_search_keeps_a_taps_warning_out_of_the_names() {
-		let output = "Warning: Calling the `verified` parameter in the `url` stanza is deprecated!\n\
-		              Please report this issue to the stablyai/homebrew-orca tap, or even better:\n  \
-		              /opt/homebrew/Library/Taps/stablyai/homebrew-orca/Casks/orca@rc.rb:8\n\
-		              ==> Casks\n\
-		              stablyai/orca/orca                         stablyai/orca/orca@rc\n";
+		let output = "Warning: Calling the `verified` parameter in the `url` stanza is \
+		              deprecated!\nPlease report this issue to the stablyai/homebrew-orca tap, or \
+		              even better:\n  \
+		              /opt/homebrew/Library/Taps/stablyai/homebrew-orca/Casks/orca@rc.rb:8\n==> \
+		              Casks\nstablyai/orca/orca                         stablyai/orca/orca@rc\n";
 		let v = run("brew search stablyai/orca", output);
 		let sections = find(&v, "section");
 		assert_eq!(sections.len(), 1);

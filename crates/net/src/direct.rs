@@ -993,10 +993,7 @@ impl Book {
 			self.rounds = 0;
 		}
 		let direct = self.selected.is_some() && !self.relayed_selected();
-		if self.side == Side::Acceptor
-			|| direct
-			|| self.remotes.is_empty()
-			|| self.locals.is_empty()
+		if self.side == Side::Acceptor || direct || self.remotes.is_empty() || self.locals.is_empty()
 		{
 			self.round_at = None;
 			return false;
@@ -1334,7 +1331,8 @@ mod tests {
 	fn book(side: Side, now: Instant) -> Book {
 		let at = SocketAddr::from(([192, 168, 1, 7], 8376));
 		let track = |relayed| Track { remote: at, relayed, rx: 0, heard: now, samples: 0 };
-		let active = ActivePath { kind: PathKind::Relayed, addr: None, rtt: None, id: PathId::ZERO };
+		let active =
+			ActivePath { kind: PathKind::Relayed, addr: None, rtt: None, id: PathId::ZERO };
 		Book {
 			side,
 			direct: Direct::new(Candidates::None, at, None, None, None),

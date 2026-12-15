@@ -477,7 +477,8 @@ impl Checkouts {
 					read_head(repo, &mut entry.worktree);
 				}
 				if *count {
-					let there = Repo { root: entry.worktree.path.clone(), config: repo.config.clone() };
+					let there =
+						Repo { root: entry.worktree.path.clone(), config: repo.config.clone() };
 					entry.worktree.changes = changes(&there, &cli.changed(&entry.worktree.name));
 					entry.counted = Some(entry.touched.clone());
 				}
@@ -627,7 +628,9 @@ impl Counter {
 					{
 						counts.asked.remove(&count.name);
 					}
-					counts.done.insert(count.name, (count.touched, count.changes));
+					counts
+						.done
+						.insert(count.name, (count.touched, count.changes));
 				}
 			}
 			if differ {

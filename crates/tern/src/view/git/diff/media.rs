@@ -983,7 +983,8 @@ pub fn menu(app: &mut Tern, media_root: NodeId, x: f32, y: f32, pixel: bool) {
 	}
 	let fitted = MediaHandle::from_root(media_root)
 		.with(&mut app.ui, |doc, view| {
-			view.image()
+			view
+				.image()
 				.and_then(|img| img.with(doc, |_, v| v.fitted()))
 		})
 		.flatten()

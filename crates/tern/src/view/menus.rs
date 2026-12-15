@@ -1218,10 +1218,8 @@ fn tab_moves(app: &Tern, id: u64, inactive: bool) -> Option<MenuItem> {
 		if !moves.is_empty() {
 			moves.push(MenuItem::separator());
 		}
-		moves.push(on_tab(short(
-			Command::MoveTabToWindow,
-			stencil_i18n::tr!("core.menus.to_window"),
-		)));
+		moves
+			.push(on_tab(short(Command::MoveTabToWindow, stencil_i18n::tr!("core.menus.to_window"))));
 	}
 	(!moves.is_empty()).then(|| move_submenu(moves))
 }

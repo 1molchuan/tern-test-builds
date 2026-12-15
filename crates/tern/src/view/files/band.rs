@@ -152,7 +152,11 @@ pub fn sync(app: &mut Tern) {
 			let buttons = doc.children(root).to_vec();
 			for (&button, tab) in buttons.iter().zip(VIEWS) {
 				let on = tab == shown;
-				let title = if on { super::toggle_title(true) } else { view_name(tab).into_owned() };
+				let title = if on {
+					super::toggle_title(true)
+				} else {
+					view_name(tab).into_owned()
+				};
 				doc.toggle_class(button, "on", on);
 				doc.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
 				doc.set_attr(button, "title", title);

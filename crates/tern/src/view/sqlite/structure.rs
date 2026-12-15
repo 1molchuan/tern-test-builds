@@ -2579,11 +2579,7 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem> {
 				}
 			};
 			icon_row(tr!("sqlite.dialogs.export"), Icon::Download, vec![
-				button(
-					Icon::Table,
-					tr!("sqlite.structure.export_as_csv_file"),
-					dialogs::DataKind::Csv,
-				),
+				button(Icon::Table, tr!("sqlite.structure.export_as_csv_file"), dialogs::DataKind::Csv),
 				button(
 					Icon::Braces,
 					tr!("sqlite.structure.export_as_json_file"),

@@ -285,7 +285,13 @@ impl Keys {
 		let inserts = view.is_some_and(|v| v.accepts(&app.ui, EditOp::Insert("")));
 		let pastes = reads_pastes(app);
 		let mut takes = view.map_or_default(|v| {
-			v.accepted(&app.ui, commands(false).into_iter().chain(commands(true)).chain(edits))
+			v.accepted(
+				&app.ui,
+				commands(false)
+					.into_iter()
+					.chain(commands(true))
+					.chain(edits),
+			)
 		});
 		if inserts || pastes {
 			takes.push(E::Paste);
@@ -894,7 +900,8 @@ mod tests {
 			surfaces: true,
 			..stencil_term::Config::default()
 		});
-		let hello = serde_json::json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "send"]});
+		let hello =
+			serde_json::json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "send"]});
 		screen.feed(format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
 		for line in include_str!("../../goldens/fixtures/omp-chat.jsonl").lines() {
 			let mut value: Value = serde_json::from_str(line).expect("fixture JSON");

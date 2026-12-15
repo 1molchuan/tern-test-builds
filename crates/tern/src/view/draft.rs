@@ -143,18 +143,13 @@ pub fn focused(app: &Tern) -> Option<Mode> {
 /// Whether ⌃G is the draft editor's: it is open, or the focused grid's
 /// composer holds a draft to open.
 pub fn applies(app: &Tern) -> bool {
-	composer_open(app)
-		|| super::composer::focused_grid(app).is_some_and(|id| has_draft(app, id))
+	composer_open(app) || super::composer::focused_grid(app).is_some_and(|id| has_draft(app, id))
 }
 
 /// Whether [`toggle`] does anything (the palette offers it): the editor is
 /// open, or the focused pane's composer holds a draft.
 pub fn available(app: &Tern) -> bool {
-	composer_open(app)
-		|| app
-			.session
-			.focus_id()
-			.is_some_and(|id| has_draft(app, id))
+	composer_open(app) || app.session.focus_id().is_some_and(|id| has_draft(app, id))
 }
 
 fn composer_open(app: &Tern) -> bool {

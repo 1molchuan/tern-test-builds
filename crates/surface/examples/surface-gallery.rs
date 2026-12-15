@@ -42,8 +42,8 @@ const PAGE_CSS: &str = "
 body{margin:0;background:var(--bg-2);display:flex;align-items:flex-start}
 .gal{flex:1;min-width:0}
 .gal{position:relative;margin:16px;padding:14px \
-                        18px;border-radius:var(--r-panel);background:var(--bg-3);box-shadow:0 0 \
-                        0 1px var(--l1)}
+                        18px;border-radius:var(--r-panel);background:var(--bg-3);box-shadow:0 0 0 \
+                        1px var(--l1)}
 .gal-dock{margin-top:10px;padding-top:8px;box-shadow:inset 0 1px 0 var(--l1)}
 .gal-layer{position:absolute;inset:0;pointer-events:none}
 ";

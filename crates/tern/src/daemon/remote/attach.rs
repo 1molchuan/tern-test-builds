@@ -111,7 +111,12 @@ impl Window {
 	/// and its panes' distinct labels (tab-separated).
 	fn line(&self) -> String {
 		let mut labels: Vec<&str> = Vec::new();
-		for label in self.panes.iter().map(String::as_str).filter(|l| !l.is_empty()) {
+		for label in self
+			.panes
+			.iter()
+			.map(String::as_str)
+			.filter(|l| !l.is_empty())
+		{
 			if !labels.contains(&label) {
 				labels.push(label);
 			}
@@ -172,7 +177,10 @@ fn window_key(window: &str) -> String {
 /// The host `host` names: a saved host by the name the user gave it, else
 /// the address it reads as.
 fn resolve(host: &str) -> Result<HostSpec, String> {
-	if let Some(saved) = hosts().into_iter().find(|h| h.name.as_deref() == Some(host)) {
+	if let Some(saved) = hosts()
+		.into_iter()
+		.find(|h| h.name.as_deref() == Some(host))
+	{
 		return Ok(saved.spec);
 	}
 	host.parse::<HostSpec>().map_err(|error| error.to_string())
@@ -184,9 +192,9 @@ fn look(spec: &HostSpec) -> Result<Vec<Window>, String> {
 	let (client, _) = connect_with(spec, &options).map_err(|error| error.to_string())?;
 	let name = spec.to_string();
 	let summary = match client.attend() {
-		Some(feed) => feed.recv_timeout(ANSWER).ok_or_else(|| {
-			tr!("daemon.remote_attach.no_answer", host = name.as_str())
-		}),
+		Some(feed) => feed
+			.recv_timeout(ANSWER)
+			.ok_or_else(|| tr!("daemon.remote_attach.no_answer", host = name.as_str())),
 		None => Err(tr!("daemon.remote_attach.too_old", host = name.as_str())),
 	};
 	client.detach();
@@ -271,7 +279,6 @@ fn no_such_window(host: &str, window: &str, windows: &[Window]) -> String {
 		window = if window.is_empty() { "1" } else { window },
 		windows = named.join(", ").as_str(),
 	)
-	
 }
 
 /// The window to attach to when none was named: the only one running
@@ -290,8 +297,7 @@ fn pick<'a>(host: &str, windows: &'a [Window]) -> Result<&'a Window, String> {
 				return Err(tr!("daemon.remote_attach.name_one", host = host));
 			}
 			let numbers: Vec<&str> = several.iter().map(|w| w.number()).collect();
-			let question =
-				tr!("daemon.remote_attach.which", windows = numbers.join(", ").as_str());
+			let question = tr!("daemon.remote_attach.which", windows = numbers.join(", ").as_str());
 			// A closed terminal reads as no answer.
 			let mut answer = String::new();
 			if write!(io::stderr().lock(), "{question} ").is_err()
@@ -389,8 +395,10 @@ mod tests {
 			..Summary::default()
 		};
 		let windows = windows_of(&summary);
-		let listed: Vec<(&str, bool, usize)> =
-			windows.iter().map(|w| (w.number(), w.open, w.panes.len())).collect();
+		let listed: Vec<(&str, bool, usize)> = windows
+			.iter()
+			.map(|w| (w.number(), w.open, w.panes.len()))
+			.collect();
 		assert_eq!(listed, [("1", true, 1), ("2", true, 2), ("10", false, 1)]);
 		assert_eq!(windows[1].line().split('\t').nth(3), Some("nvim"), "labels once each");
 	}
@@ -404,10 +412,11 @@ mod tests {
 
 	#[test]
 	fn with_one_window_running_panes_attach_needs_no_question() {
-		let windows = [
-			Window { key: String::new(), open: true, panes: Vec::new() },
-			Window { key: String::from("3"), open: false, panes: vec![String::from("omp")] },
-		];
+		let windows = [Window { key: String::new(), open: true, panes: Vec::new() }, Window {
+			key:   String::from("3"),
+			open:  false,
+			panes: vec![String::from("omp")],
+		}];
 		assert_eq!(pick("box", &windows).map(|w| w.key.as_str()), Ok("3"));
 		let idle = [Window { key: String::new(), open: true, panes: Vec::new() }];
 		assert!(pick("box", &idle).is_err(), "nothing running to attach to");

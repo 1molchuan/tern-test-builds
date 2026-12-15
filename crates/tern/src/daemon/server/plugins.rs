@@ -393,7 +393,11 @@ impl Daemon {
 	)]
 	pub(super) fn reopen_hooked(&self) -> bool {
 		#[cfg(hosts)]
-		let hooked = self.hubs.plugins.as_ref().is_some_and(|plugins| plugins.filters_reopen());
+		let hooked = self
+			.hubs
+			.plugins
+			.as_ref()
+			.is_some_and(|plugins| plugins.filters_reopen());
 		#[cfg(not(hosts))]
 		let hooked = false;
 		hooked

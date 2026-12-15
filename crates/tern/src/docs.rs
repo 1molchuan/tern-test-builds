@@ -281,10 +281,8 @@ fn pane(words: &[String]) -> ExitCode {
 		},
 	};
 	let opened = crate::manual::root().and_then(|root| {
-		let path = page.map_or_else(
-			|| crate::manual::contents(&root),
-			|page| crate::manual::file(&root, page),
-		);
+		let path = page
+			.map_or_else(|| crate::manual::contents(&root), |page| crate::manual::file(&root, page));
 		let target = Target { path: path.to_string_lossy().into_owned(), line, col: None };
 		open::open(&[target], Place::Default, false, None)
 	});

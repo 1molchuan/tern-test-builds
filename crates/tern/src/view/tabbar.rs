@@ -540,8 +540,8 @@ const NUMBERS_MS: f64 = 500.0;
 enum Numbers {
 	#[default]
 	Hidden,
-	/// ⌥ or ⌘ is down alone: they show when the timer fires, [`NUMBERS_MS`] after
-	/// it went down.
+	/// ⌥ or ⌘ is down alone: they show when the timer fires, [`NUMBERS_MS`]
+	/// after it went down.
 	Held(TimerId),
 	Shown,
 }
@@ -2727,8 +2727,14 @@ mod tests {
 		let c = app.ui.rect(node).raw().center();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let button = PointerButton::Secondary;
-		app.ui
-			.handle_input(InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods });
+		app.ui.handle_input(InputEvent::PointerDown {
+			x: c.x,
+			y: c.y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
 		app.drain_deferred();
 		app.ui
 			.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });

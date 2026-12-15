@@ -99,8 +99,8 @@ use android_activity::{
 	input::{InputEvent, Keycode, MetaState, MotionAction},
 	ndk::native_window::NativeWindow,
 };
-use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 pub use host::{Host, Proxy};
+use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 
 use crate::{
 	App, AppPhase, DSize, DVec2, DialogResult, Event, Vec2, WindowOptions, conventions::Press,

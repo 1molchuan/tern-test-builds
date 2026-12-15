@@ -1853,9 +1853,7 @@ fn update_hover(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
 	let input = &doc.input;
 	let geometry_dirty = !input.moved.is_empty();
 	let cursor_dirty = input.cursor_dirty;
-	if input.press.is_some()
-		|| input.window_blurred
-		|| (!geometry_dirty && !cursor_dirty && !lapsed)
+	if input.press.is_some() || input.window_blurred || (!geometry_dirty && !cursor_dirty && !lapsed)
 	{
 		return false;
 	}

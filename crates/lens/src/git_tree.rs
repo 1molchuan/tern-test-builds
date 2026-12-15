@@ -1731,7 +1731,9 @@ mod tests {
 	/// words of different rows line up.
 	#[test]
 	fn untracked_paths_with_spaces_stay_whole() {
-		let out = "On branch main\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\tart/active and inactive game graphic buttons.png\n\tart/my notes.txt\n\tart/my plans.txt\n";
+		let out = "On branch main\nUntracked files:\n  (use \"git add <file>...\" to include in \
+		           what will be committed)\n\tart/active and inactive game graphic \
+		           buttons.png\n\tart/my notes.txt\n\tart/my plans.txt\n";
 		let v = view(lens("git status"), out, 0).unwrap();
 		assert_eq!(labels(section_of(&v, "untracked")), [
 			"art/active and inactive game graphic buttons.png",

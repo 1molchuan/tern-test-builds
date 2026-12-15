@@ -30,9 +30,9 @@
 //!   reach omp as a hardware keyboard's do, and History stays with the
 //!   terminal. ctrl's layer there names what omp does with each chord (`^C
 //!   clear`, `^D exit`, `^R search`, `^J new line`, `^A start`, `^E end`):
-//!   Return sends the message, so `^J` on `↓`, in `^Z suspend`'s place, is
-//!   how a phone breaks a line; the shell's `^L clear` leaves, so `←` keeps
-//!   its face and goes with Control ([`CHAT_CHORDS`]).
+//!   Return sends the message, so `^J` on `↓`, in `^Z suspend`'s place, is how
+//!   a phone breaks a line; the shell's `^L clear` leaves, so `←` keeps its
+//!   face and goes with Control ([`CHAT_CHORDS`]).
 //!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row

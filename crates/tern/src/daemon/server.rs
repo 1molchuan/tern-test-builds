@@ -147,11 +147,11 @@ mod paste;
 mod persist;
 mod plugins;
 mod prompt;
-mod reopen;
 #[cfg(hosts)]
 mod push;
 mod put;
 mod recordings;
+mod reopen;
 mod replay;
 mod restart;
 mod sessions;

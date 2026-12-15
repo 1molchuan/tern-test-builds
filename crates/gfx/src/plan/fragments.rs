@@ -33,7 +33,7 @@ pub(super) struct Walked {
 	/// Reports in the original walk's order; no command lookup on a hit.
 	pub(super) refs: SmallVec<[VisibleFragment; 4]>,
 	/// A registered custom filter can compute bounds through app callbacks.
-	uncacheable: bool,
+	uncacheable:     bool,
 }
 
 /// Bits of a walk's `bounds`, `base`, `device` and `max`.
@@ -191,7 +191,10 @@ pub(super) fn walk_refs(
 				if layer.slot.is_some() {
 					walked.slots.push((at, layer_values(values)));
 				}
-				walked.uncacheable |= layer.filters.iter().any(|f| matches!(f, Filter::Custom { .. }));
+				walked.uncacheable |= layer
+					.filters
+					.iter()
+					.any(|f| matches!(f, Filter::Custom { .. }));
 				let mut report = |(fragment, placement): (&Arc<Fragment>, Rect), scale: f32| {
 					let k = (placement.w / fragment.size.w).max(placement.h / fragment.size.h);
 					if !k.is_finite() || k <= 0.0 {
@@ -199,9 +202,9 @@ pub(super) fn walk_refs(
 					}
 					// Nonlocal primitives may sample any of the image's texels.
 					let seen = VisibleFragment {
-						id: fragment.id,
-						size: fragment.size,
-						scale: scale * k,
+						id:      fragment.id,
+						size:    fragment.size,
+						scale:   scale * k,
 						visible: Rect::from_origin_size(Vec2::ZERO, fragment.size),
 					};
 					walked.refs.push(seen);
@@ -290,9 +293,9 @@ pub(super) fn walk_refs(
 				let k = (rect.w / w).abs().max((rect.h / h).abs());
 				if k.is_finite() && k > 0.0 && fragment_shows(rect, visible) {
 					let seen = VisibleFragment {
-						id: fragment.id,
-						size: fragment.size,
-						scale: level.scale * k,
+						id:      fragment.id,
+						size:    fragment.size,
+						scale:   level.scale * k,
 						visible: local_visible(rect, fragment.size, visible),
 					};
 					walked.refs.push(seen);

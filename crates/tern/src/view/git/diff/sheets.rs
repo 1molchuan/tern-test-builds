@@ -87,7 +87,11 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 	// A picture changed on both sides: Side by side turns the before/after
 	// slider off instead.
 	let pictures = super::media::compares(app, id);
-	let split = if pictures { settings.diff_image_split } else { split };
+	let split = if pictures {
+		settings.diff_image_split
+	} else {
+		split
+	};
 	let spec = Spec::new(tr!("git.diff_sheets.view"))
 		.skins(super::super::PHONE_SKINS)
 		.sub(fmt::split_path(&path).1.to_owned())

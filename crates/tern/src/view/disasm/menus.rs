@@ -1383,24 +1383,20 @@ pub fn hex_byte(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, hex_sel: &str,
 			}),
 	];
 	if has_hex {
-		items.push(
-			MenuItem::new("Copy hex bytes")
-				.lead(Icon::Binary)
-				.on_click(move |doc: &mut Document| {
-					let hex_owned = hex_owned.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &hex_owned, "hex bytes"));
-				}),
-		);
+		items.push(MenuItem::new("Copy hex bytes").lead(Icon::Binary).on_click(
+			move |doc: &mut Document| {
+				let hex_owned = hex_owned.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &hex_owned, "hex bytes"));
+			},
+		));
 	}
 	if has_ascii {
-		items.push(
-			MenuItem::new("Copy ASCII")
-				.lead(Icon::TextQuote)
-				.on_click(move |doc: &mut Document| {
-					let ascii_owned = ascii_owned.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &ascii_owned, "ASCII"));
-				}),
-		);
+		items.push(MenuItem::new("Copy ASCII").lead(Icon::TextQuote).on_click(
+			move |doc: &mut Document| {
+				let ascii_owned = ascii_owned.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &ascii_owned, "ASCII"));
+			},
+		));
 	}
 	items.extend([
 		MenuItem::separator(),
@@ -1671,14 +1667,12 @@ pub fn name_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String) 
 		MenuItem::separator(),
 	];
 	if !name_for_copy.is_empty() {
-		items.push(
-			MenuItem::new("Copy name")
-				.lead(Icon::Copy)
-				.on_click(move |doc: &mut Document| {
-					let name_for_copy = name_for_copy.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "name"));
-				}),
-		);
+		items.push(MenuItem::new("Copy name").lead(Icon::Copy).on_click(
+			move |doc: &mut Document| {
+				let name_for_copy = name_for_copy.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "name"));
+			},
+		));
 	}
 	items.push(
 		MenuItem::new(format!("Copy address ({ea_str})"))
@@ -1755,14 +1749,12 @@ pub fn problem_row(
 			}),
 	];
 	if !detail.is_empty() {
-		items.push(
-			MenuItem::new("Copy description")
-				.lead(Icon::Copy)
-				.on_click(move |doc: &mut Document| {
-					let detail = detail.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &detail, "problem"));
-				}),
-		);
+		items.push(MenuItem::new("Copy description").lead(Icon::Copy).on_click(
+			move |doc: &mut Document| {
+				let detail = detail.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &detail, "problem"));
+			},
+		));
 	}
 	items.extend([
 		MenuItem::separator(),
@@ -1826,14 +1818,12 @@ pub fn segment_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Strin
 		MenuItem::separator(),
 	];
 	if !name_for_copy.is_empty() {
-		items.push(
-			MenuItem::new("Copy name")
-				.lead(Icon::Copy)
-				.on_click(move |doc: &mut Document| {
-					let name_for_copy = name_for_copy.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "segment name"));
-				}),
-		);
+		items.push(MenuItem::new("Copy name").lead(Icon::Copy).on_click(
+			move |doc: &mut Document| {
+				let name_for_copy = name_for_copy.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "segment name"));
+			},
+		));
 	}
 	items.push(
 		MenuItem::new(format!("Copy start address ({ea_str})"))
@@ -1969,14 +1959,12 @@ pub fn string_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, text: String
 		MenuItem::separator(),
 	];
 	if !text.is_empty() {
-		items.push(
-			MenuItem::new("Copy text")
-				.lead(Icon::Copy)
-				.on_click(move |doc: &mut Document| {
-					let text = text.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &text, "string"));
-				}),
-		);
+		items.push(MenuItem::new("Copy text").lead(Icon::Copy).on_click(
+			move |doc: &mut Document| {
+				let text = text.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &text, "string"));
+			},
+		));
 	}
 	items.push(
 		MenuItem::new(format!("Copy address ({ea_str})"))
@@ -2019,16 +2007,17 @@ pub fn type_row(app: &mut Tern, id: u64, x: f32, y: f32, name: String, c_decl: O
 
 	// New local type… is the Types tab's +, Load C header file… the File
 	// menu's: neither is this type's. Applying needs a cursor address.
-	let mut items = vec![
-		MenuItem::new("Inspect layout")
-			.lead(Icon::Eye)
-			.on_click(move |doc: &mut Document| {
-				let name_inspect = name_inspect.clone();
-				crate::view::defer(doc, move |app| {
-					super::request_type_detail(app, id, name_inspect.clone());
-				});
-			}),
-	];
+	let mut items =
+		vec![
+			MenuItem::new("Inspect layout")
+				.lead(Icon::Eye)
+				.on_click(move |doc: &mut Document| {
+					let name_inspect = name_inspect.clone();
+					crate::view::defer(doc, move |app| {
+						super::request_type_detail(app, id, name_inspect.clone());
+					});
+				}),
+		];
 	if cursor_ea != 0 {
 		items.extend([
 			MenuItem::new(format!("Apply type at {cursor_str}"))
@@ -2092,17 +2081,14 @@ pub fn type_row(app: &mut Tern, id: u64, x: f32, y: f32, name: String, c_decl: O
 	}
 
 	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new("Delete")
-			.lead(Icon::Trash)
-			.danger()
-			.on_click(move |doc: &mut Document| {
-				let name_delete = name_delete.clone();
-				crate::view::defer(doc, move |app| {
-					super::send_op(app, id, DisasmOp::DeleteType { name: name_delete.clone() });
-				});
-			}),
-	);
+	items.push(MenuItem::new("Delete").lead(Icon::Trash).danger().on_click(
+		move |doc: &mut Document| {
+			let name_delete = name_delete.clone();
+			crate::view::defer(doc, move |app| {
+				super::send_op(app, id, DisasmOp::DeleteType { name: name_delete.clone() });
+			});
+		},
+	));
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -2180,14 +2166,12 @@ pub fn symbol_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String
 		MenuItem::separator(),
 	];
 	if !name_for_copy.is_empty() {
-		items.push(
-			MenuItem::new("Copy name")
-				.lead(Icon::Copy)
-				.on_click(move |doc: &mut Document| {
-					let name_for_copy = name_for_copy.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "symbol name"));
-				}),
-		);
+		items.push(MenuItem::new("Copy name").lead(Icon::Copy).on_click(
+			move |doc: &mut Document| {
+				let name_for_copy = name_for_copy.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "symbol name"));
+			},
+		));
 	}
 	items.push(
 		MenuItem::new(format!("Copy address ({ea_str})"))
@@ -2253,25 +2237,20 @@ pub fn bookmark_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, note: Stri
 	];
 
 	if !note.trim().is_empty() {
-		items.push(
-			MenuItem::new("Copy note")
-				.lead(Icon::Copy)
-				.on_click(move |doc: &mut Document| {
-					let note = note.clone();
-					crate::view::defer(doc, move |app| copy_text(app, &note, "bookmark note"));
-				}),
-		);
+		items.push(MenuItem::new("Copy note").lead(Icon::Copy).on_click(
+			move |doc: &mut Document| {
+				let note = note.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &note, "bookmark note"));
+			},
+		));
 	}
 
 	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new("Remove")
-			.lead(Icon::Trash)
-			.danger()
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_bookmark(app, id, ea))
-			}),
-	);
+	items.push(MenuItem::new("Remove").lead(Icon::Trash).danger().on_click(
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| super::toggle_bookmark(app, id, ea))
+		},
+	));
 
 	view_menus::open_at(app, x, y, items);
 }

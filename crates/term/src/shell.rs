@@ -165,7 +165,8 @@ const WSL_START: &str = concat!(
 	"case $s in /*) ;; *) s=${SHELL:-/bin/sh} ;; esac; ",
 	"[ -x $s ] || s=/bin/sh; ",
 	"n=${s##*/}; ",
-	"case $n in bash|zsh|fish) ;; *) [ -L ${s%/*}/shell ] && t=$(readlink -f ${s%/*}/shell) && n=${t##*/} ;; esac; ",
+	"case $n in bash|zsh|fish) ;; *) [ -L ${s%/*}/shell ] && t=$(readlink -f ${s%/*}/shell) && \
+	 n=${t##*/} ;; esac; ",
 	"case $n in ",
 	"bash) if [ -r $d/bash/kitty.bash ]; then export ENV=$d/bash/kitty.bash; ",
 	"case ${HISTFILE+x} in x) ;; ",

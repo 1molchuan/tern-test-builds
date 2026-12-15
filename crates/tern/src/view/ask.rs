@@ -829,7 +829,13 @@ fn drawn(
 	// `&` marks a Windows access key.
 	let mut labels: Vec<String> = buttons
 		.into_iter()
-		.map(|b| if b.contains('&') { b.replace('&', "") } else { b })
+		.map(|b| {
+			if b.contains('&') {
+				b.replace('&', "")
+			} else {
+				b
+			}
+		})
 		.collect();
 	if labels.is_empty() {
 		labels.push(tr!("stage.ask.ok").into_owned());
@@ -878,7 +884,10 @@ fn drawn(
 			</div>
 		);
 		if let Some((label, on)) = checkbox {
-			let check = Checkbox::<()>::default().label(label).checked(on).render(ui, root);
+			let check = Checkbox::<()>::default()
+				.label(label)
+				.checked(on)
+				.render(ui, root);
 			ui.on_action::<CheckAction>(check.root, move |_, act| {
 				let CheckAction::Changed(on) = *act;
 				toggled.checked.set(on);

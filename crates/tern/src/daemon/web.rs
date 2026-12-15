@@ -17,8 +17,8 @@
 //!   [`SHELL_RETRY`] after the last attempt tries again. A development build
 //!   serves `tern-web/` beside the directory holding this executable —
 //!   `target/tern-web/`, where `just tern-web` builds it, for a `tern` built in
-//!   the workspace. `--assets DIR`
-//!   serves `DIR` in either. Nothing there is secret.
+//!   the workspace. `--assets DIR` serves `DIR` in either. Nothing there is
+//!   secret.
 //! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol verbatim
 //!   to the user's daemon (started when none runs, as a window does): each
 //!   binary message is exactly one frame, length prefix included, as on the
@@ -466,8 +466,8 @@ impl ShellSource {
 			},
 			Err(why) => {
 				let message = format!(
-					"No web client here: Tern {}'s web client on {} was refused: {why}. Pass \
-					 --assets DIR to serve one.",
+					"No web client here: Tern {}'s web client on {} was refused: {why}. Pass --assets \
+					 DIR to serve one.",
 					self.version, self.base
 				);
 				tracing::warn!(error = %why, "built-in web client unavailable");
@@ -1473,7 +1473,11 @@ mod tests {
 		let head = read_head(&mut request.as_slice()).await.expect("a head");
 		let response = serve_shell(&shell, &head);
 		assert!(response.head.starts_with("HTTP/1.1 200"));
-		assert!(response.head.contains(&format!("Content-Length: {}\r\n", glue.len())));
+		assert!(
+			response
+				.head
+				.contains(&format!("Content-Length: {}\r\n", glue.len()))
+		);
 
 		let mut tampered = glue.to_vec();
 		tampered[0] ^= 1;
@@ -1494,7 +1498,11 @@ mod tests {
 		let (base, routes) = build_service(HashMap::new());
 		let mut source = ShellSource::new(base, "1.2.3", Duration::from_secs(3600));
 		let why = source.get().err().expect("no manifest yet");
-		assert!(std::str::from_utf8(&why).expect("utf-8").contains("no signed manifest"));
+		assert!(
+			std::str::from_utf8(&why)
+				.expect("utf-8")
+				.contains("no signed manifest")
+		);
 		routes.lock().extend(web_release(b"glue", b"wasm"));
 		assert_eq!(source.get().err(), Some(why), "within the backoff the failure answers");
 		source.retry = Duration::ZERO;

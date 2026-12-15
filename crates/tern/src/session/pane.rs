@@ -824,7 +824,9 @@ impl Pane {
 	/// Whether the pane shows an omp chat: its program's live surface speaks
 	/// omp's dialect ([`stencil_term::Surface::speaks_omp`]).
 	pub fn shows_omp(&self) -> bool {
-		self.live_surface().is_some_and(stencil_term::Surface::speaks_omp)
+		self
+			.live_surface()
+			.is_some_and(stencil_term::Surface::speaks_omp)
 	}
 
 	/// Whether the pane shows a chat (omp's, an ACP agent's): its program's
@@ -836,7 +838,10 @@ impl Pane {
 
 	/// Its program's live surface ([`stencil_term::Surfaces::live`]).
 	fn live_surface(&self) -> Option<&stencil_term::Surface> {
-		self.term.as_ref().and_then(|t| t.screen().surfaces().live())
+		self
+			.term
+			.as_ref()
+			.and_then(|t| t.screen().surfaces().live())
 	}
 
 	/// What to call the pane: the program's [`title`](Self::title), else the
@@ -950,12 +955,8 @@ impl Pane {
 		if !matches!(self.body, Body::Program) {
 			return None;
 		}
-		Some(
-			self
-				.front_word()
-				.unwrap_or_else(|| word_base(self.shell())),
-		)
-		.filter(|word| !word.is_empty())
+		Some(self.front_word().unwrap_or_else(|| word_base(self.shell())))
+			.filter(|word| !word.is_empty())
 	}
 
 	/// The running command's name, else the block's command's.

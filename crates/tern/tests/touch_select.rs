@@ -14,7 +14,12 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 
 /// How many nodes match `selector`.
 fn count(session: &mut Session<Tern>, selector: &str) -> usize {
-	session.app().ui.query_all(selector).expect("selector").len()
+	session
+		.app()
+		.ui
+		.query_all(selector)
+		.expect("selector")
+		.len()
 }
 
 #[test]

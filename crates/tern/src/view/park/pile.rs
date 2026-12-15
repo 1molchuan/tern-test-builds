@@ -747,7 +747,11 @@ fn caret(app: &Tern) -> Option<gfx::Rect> {
 	let Tern { ui, session, stage, .. } = app;
 	let id = session.focus_id()?;
 	let term = session.pane(id)?.term.as_ref()?;
-	if let Some(el) = stage.surfaces(id).and_then(|v| v.live(term)).and_then(|v| v.caret(ui)) {
+	if let Some(el) = stage
+		.surfaces(id)
+		.and_then(|v| v.live(term))
+		.and_then(|v| v.caret(ui))
+	{
 		return Some(ui.rect_now(el).raw());
 	}
 	let (row, col) = term.screen().cursor()?;

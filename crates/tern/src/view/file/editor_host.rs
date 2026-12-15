@@ -122,7 +122,10 @@ fn full_screen(app: &mut Tern, id: u64) {
 	let name = if id == crate::view::quicklook::BLOCK {
 		crate::view::quicklook::file(app).map(|f| f.name().to_owned())
 	} else {
-		app.session.pane(id).and_then(Pane::file).map(|b| b.file.name().to_owned())
+		app.session
+			.pane(id)
+			.and_then(Pane::file)
+			.map(|b| b.file.name().to_owned())
 	};
 	video.with(&mut app.ui, |_, v| v.pause());
 	crate::view::lightbox::open_video(app, from, name.unwrap_or_default(), video);

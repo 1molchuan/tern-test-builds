@@ -26,8 +26,8 @@
 //!   connection there whose first request carries no cookie is refused, so
 //!   another program or user on this machine cannot reach the host's
 //!   `localhost` through it. The gate is never the port's own address: a web
-//!   view sends a page's next load on a connection the port let through
-//!   before, which goes to the host as it is.
+//!   view sends a page's next load on a connection the port let through before,
+//!   which goes to the host as it is.
 //!
 //! As the app comes back to the front, every one of these servers listens on
 //! its port again ([`Origin::relisten`]): iOS reclaims a suspended app's
@@ -270,7 +270,9 @@ impl Origin {
 	/// a suspended app's listening sockets (Apple's TN2277), and a reclaimed
 	/// one takes no more connections, nor says so.
 	pub(super) fn relisten(&self) {
-		self.relisten.send_modify(|asks| *asks = asks.wrapping_add(1));
+		self
+			.relisten
+			.send_modify(|asks| *asks = asks.wrapping_add(1));
 	}
 
 	/// Whether `host:port` is one of its loopback servers.

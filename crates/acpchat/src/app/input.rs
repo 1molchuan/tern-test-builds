@@ -159,7 +159,8 @@ impl App {
 					match step {
 						PasteStep::Write(bytes) => ui.raw(&bytes),
 						PasteStep::Image(image) => self.draft.composer.attach(image),
-						// A question's text field on top takes it, as it takes typing.
+						// A question's text field on top takes it, as it takes
+						// typing.
 						PasteStep::Text(text) if self.overlays.paste(&text) => {},
 						PasteStep::Text(text) => {
 							let at = self.draft.composer.cursor;

@@ -564,7 +564,12 @@ impl Form {
 		};
 		let bytes = file.metadata()?.len();
 		if bytes > max {
-			tracing::warn!(part = name, bytes, max, "report part over the build service's cap; left out");
+			tracing::warn!(
+				part = name,
+				bytes,
+				max,
+				"report part over the build service's cap; left out"
+			);
 			return Ok(false);
 		}
 		let file_name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -662,7 +667,8 @@ mod tests {
 		assert!(json.len() <= MAX_FIELDS, "{} bytes", json.len());
 		let fields: serde_json::Value = serde_json::from_slice(&json).unwrap();
 		let kept = fields["log"].as_str().unwrap();
-		// JSON escapes every newline, so the kept log sits a little under the cap.
+		// JSON escapes every newline, so the kept log sits a little under the
+		// cap.
 		assert!(kept.len() > MAX_FIELDS * 9 / 10, "as much as fits: {}", kept.len());
 		assert!(log.ends_with(kept), "the newest lines");
 		assert!(kept.starts_with(&line), "from a line's start");

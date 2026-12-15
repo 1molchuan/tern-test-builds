@@ -562,8 +562,7 @@ pub fn executables() -> Vec<std::path::PathBuf> {
 		.filter(|&pid| pid > 0)
 		.filter_map(|pid| {
 			// SAFETY: `buf` is valid for writes of its length, which is passed.
-			let len =
-				unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+			let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
 			let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
 			Some(std::path::PathBuf::from(String::from_utf8_lossy(&buf[..len]).into_owned()))
 		})

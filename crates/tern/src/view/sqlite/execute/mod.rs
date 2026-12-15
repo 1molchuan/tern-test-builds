@@ -990,17 +990,12 @@ fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext)
 	let groups = [
 		vec![
 			edit.then(|| chord_item(&tr!("sqlite.execute.undo"), &["⌘", "Z"], CodeChord::Undo)),
-			edit.then(|| {
-				chord_item(&tr!("sqlite.execute.redo"), &["⇧", "⌘", "Z"], CodeChord::Redo)
-			}),
+			edit.then(|| chord_item(&tr!("sqlite.execute.redo"), &["⇧", "⌘", "Z"], CodeChord::Redo)),
 		],
 		vec![
-			cut.then(|| {
-				item(&tr!("sqlite.execute.cut"), &["⌘", "X"], stencil_ui::EditCommand::Cut)
-			}),
-			selection.then(|| {
-				item(&tr!("sqlite.execute.copy"), &["⌘", "C"], stencil_ui::EditCommand::Copy)
-			}),
+			cut.then(|| item(&tr!("sqlite.execute.cut"), &["⌘", "X"], stencil_ui::EditCommand::Cut)),
+			selection
+				.then(|| item(&tr!("sqlite.execute.copy"), &["⌘", "C"], stencil_ui::EditCommand::Copy)),
 			edit.then(|| {
 				stencil_kit::MenuItem::new(tr!("sqlite.execute.paste"))
 					.sub(crate::view::menus::glyphs("⌘V"))

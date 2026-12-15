@@ -115,24 +115,24 @@ const PLUGIN_PREFIX: &str = "plugin:";
 #[derive(Debug, Default)]
 pub struct Notices {
 	/// Inbox entries numbered below it were considered already.
-	next:   u64,
+	next:    u64,
 	/// A click on a notification asked for this window to come to the front:
 	/// a desktop window shows itself on its next turn ([`take_raise`]).
-	raise:  bool,
+	raise:   bool,
 	/// The last notification posted per pane (its alert and body), while
 	/// the pane has an inbox entry: a repeat of it does not post again.
-	posted: HashMap<u64, (Alert, String)>,
+	posted:  HashMap<u64, (Alert, String)>,
 	/// The app's last phase; `None` until the system tells one (never on a
 	/// desktop, where window focus says whether Tern is active).
-	phase:  Option<AppPhase>,
+	phase:   Option<AppPhase>,
 	/// Panes with a notification posted since the app last was active (kept
 	/// only where phases are told), to remove once their pane is in sight;
 	/// a phone answers an approval from a notification's button only for
 	/// these ([`own`]).
-	shown:  Vec<u64>,
+	shown:   Vec<u64>,
 	/// Permission to notify was asked for ahead ([`asks_ahead`]).
 	#[cfg(not(hosts))]
-	asked:  bool,
+	asked:   bool,
 	/// The plugins' notifications posted from this window and not yet
 	/// clicked or taken back: their id and the block a click brings
 	/// forward.
@@ -189,7 +189,9 @@ pub fn remove_for_plugin(app: &mut Tern, plugin: &str, id: &str) {
 /// `notification_action`. False for another notification.
 #[cfg(native)]
 pub fn plugin_clicked(app: &mut Tern, id: &str) -> bool {
-	let Some((plugin, own)) = id.strip_prefix(PLUGIN_PREFIX).and_then(|rest| rest.split_once(':'))
+	let Some((plugin, own)) = id
+		.strip_prefix(PLUGIN_PREFIX)
+		.and_then(|rest| rest.split_once(':'))
 	else {
 		return false;
 	};

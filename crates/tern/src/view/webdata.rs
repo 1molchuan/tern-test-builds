@@ -296,7 +296,10 @@ mod tests {
 		app.session.settings.browser_agent_data = Some(BrowserData::Shared);
 		assert!(!offered(&app), "agents' pages keep their data elsewhere");
 		app.session.settings.browser_agent_data = None;
-		app.session.settings.browser_profiles.push(String::from(AGENT));
+		app.session
+			.settings
+			.browser_profiles
+			.push(String::from(AGENT));
 		assert!(!offered(&app), "the user's own profile named so stands for it");
 	}
 }

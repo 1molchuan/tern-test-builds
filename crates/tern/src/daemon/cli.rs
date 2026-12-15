@@ -799,7 +799,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			} else {
 				let lines: Vec<String> = installed
 					.iter()
-					.map(|e| format!("{}\t{} {}", e.id, e.name, e.version).trim_end().to_owned())
+					.map(|e| {
+						format!("{}\t{} {}", e.id, e.name, e.version)
+							.trim_end()
+							.to_owned()
+					})
 					.collect();
 				out(&lines.join("\n"));
 			}

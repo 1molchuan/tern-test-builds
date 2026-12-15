@@ -62,7 +62,11 @@ pub(in crate::daemon) fn high_integrity() -> bool {
 
 /// Reads token information `class` of this process into `out` (`len`
 /// bytes); `None`, logged, when it cannot.
-fn token_info(class: TOKEN_INFORMATION_CLASS, out: *mut core::ffi::c_void, len: usize) -> Option<()> {
+fn token_info(
+	class: TOKEN_INFORMATION_CLASS,
+	out: *mut core::ffi::c_void,
+	len: usize,
+) -> Option<()> {
 	let mut token: HANDLE = ptr::null_mut();
 	// SAFETY: the pseudo handle for this process needs no closing, and an
 	// out-parameter.
@@ -75,8 +79,9 @@ fn token_info(class: TOKEN_INFORMATION_CLASS, out: *mut core::ffi::c_void, len: 
 	let mut written = 0u32;
 	// SAFETY: `out` holds `len` bytes for the class the caller asks for,
 	// `written` an out-parameter.
-	let ok =
-		unsafe { GetTokenInformation(token.as_raw_handle(), class, out, len as u32, &raw mut written) };
+	let ok = unsafe {
+		GetTokenInformation(token.as_raw_handle(), class, out, len as u32, &raw mut written)
+	};
 	if ok == 0 {
 		tracing::warn!(error = %io::Error::last_os_error(), class, "cannot read this process's token");
 		return None;

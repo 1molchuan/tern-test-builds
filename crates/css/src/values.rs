@@ -1836,6 +1836,8 @@ pub fn length<'i>(input: &mut Parser<'i>, unitless: bool) -> ResultAt<'i, Length
 	length_with_dpi(input, unitless, 96.0)
 }
 
+/// Parses a `<length-percentage>` resolving physical units at `dpi` dots per
+/// inch.
 pub fn length_with_dpi<'i>(
 	input: &mut Parser<'i>,
 	unitless: bool,
@@ -2647,6 +2649,7 @@ pub fn shape_position<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Posi
 	parse_position(input, false, dpi, true)
 }
 
+/// Parses a `<position>` resolving physical units at `dpi` dots per inch.
 pub fn position_with_units<'i>(
 	input: &mut Parser<'i>,
 	unitless: bool,
@@ -3409,6 +3412,8 @@ pub fn filters_with_units<'i>(
 	Ok(list)
 }
 
+/// Parses a `<length>` that rejects percentages; `nonnegative` clamps signed
+/// values per grammar.
 pub fn length_no_percentage<'i>(
 	input: &mut Parser<'i>,
 	unitless: bool,

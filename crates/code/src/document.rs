@@ -371,7 +371,9 @@ impl Document {
 	/// and the syntax tree switch to the language its interpreter line names.
 	pub fn detect_interpreter(&mut self) {
 		let end = self.text.floor_char(self.text.len().min(INTERPRETER_HEAD));
-		let changed = self.meta.detect_interpreter(self.text.text(0..end).as_bytes());
+		let changed = self
+			.meta
+			.detect_interpreter(self.text.text(0..end).as_bytes());
 		if !changed {
 			return;
 		}

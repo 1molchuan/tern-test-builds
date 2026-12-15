@@ -10,12 +10,7 @@
 //! blue, …), so [`super::derive`] grows the window's chrome around the
 //! scheme as it does for omp's ports of known schemes.
 
-use std::{
-	path::PathBuf,
-	process::ExitCode,
-	sync::LazyLock,
-	time::Duration,
-};
+use std::{path::PathBuf, process::ExitCode, sync::LazyLock, time::Duration};
 
 use serde_json::{Map, Value, json};
 use stencil_color::{Rgb8, Rgba8};
@@ -30,7 +25,8 @@ const MAX_BYTES: u64 = 2 << 20;
 
 /// The eight ANSI colors' names: Alacritty's keys, and the theme's `vars`
 /// for the normal ones.
-const ANSI_NAMES: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+const ANSI_NAMES: [&str; 8] =
+	["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
 /// The theme's `vars` for the bright ANSI colors.
 const BRIGHT_NAMES: [&str; 8] = [
@@ -46,8 +42,10 @@ const BRIGHT_NAMES: [&str; 8] = [
 
 /// A terminalcolors.com page's link to its Ghostty download.
 static GHOSTTY_LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
-	regex::Regex::new(r#"href="((?:https://(?:www\.)?terminalcolors\.com)?/downloads/ghostty/[^"]+)""#)
-		.expect("valid regex")
+	regex::Regex::new(
+		r#"href="((?:https://(?:www\.)?terminalcolors\.com)?/downloads/ghostty/[^"]+)""#,
+	)
+	.expect("valid regex")
 });
 
 /// A terminal color scheme: the colors a theme's `terminal` section names.
@@ -90,7 +88,7 @@ pub enum Error {
 		/// The file asked for.
 		path: String,
 		/// The read error.
-		why: String,
+		why:  String,
 	},
 	/// Neither a Ghostty nor an Alacritty color scheme.
 	Format,
@@ -107,7 +105,7 @@ pub enum Error {
 		/// The theme file.
 		path: String,
 		/// The write error.
-		why: String,
+		why:  String,
 	},
 }
 
@@ -158,9 +156,13 @@ pub fn import(source: &str, name: Option<&str>) -> Result<Imported, Error> {
 	};
 	let folder = super::folder().ok_or(Error::NoFolder)?;
 	let path = folder.join(format!("{name}.json"));
-	let write = |why: std::io::Error| Error::Write { path: path.display().to_string(), why: why.to_string() };
+	let write = |why: std::io::Error| Error::Write {
+		path: path.display().to_string(),
+		why:  why.to_string(),
+	};
 	std::fs::create_dir_all(&folder).map_err(write)?;
-	let mut body = serde_json::to_string_pretty(&theme(&name, &scheme)).expect("JSON values serialize");
+	let mut body =
+		serde_json::to_string_pretty(&theme(&name, &scheme)).expect("JSON values serialize");
 	body.push('\n');
 	std::fs::write(&path, body).map_err(write)?;
 	tracing::info!(name, path = %path.display(), "imported a color scheme");
@@ -310,7 +312,9 @@ fn fetch(url: &str) -> Result<String, Error> {
 /// [`Error::Format`] for neither, [`Error::Missing`] for a scheme that
 /// leaves out its background, text or one of the 16 ANSI colors.
 pub fn parse(text: &str) -> Result<Scheme, Error> {
-	let found = alacritty(text).or_else(|| ghostty(text)).ok_or(Error::Format)?;
+	let found = alacritty(text)
+		.or_else(|| ghostty(text))
+		.ok_or(Error::Format)?;
 	found.complete()
 }
 
@@ -341,11 +345,9 @@ impl Found {
 				.filter(|(_, c)| c.is_none())
 				.map(|(i, _)| format!("palette {i}")),
 		);
-		let (Some(background), Some(foreground), Some(ansi)) = (
-			self.background,
-			self.foreground,
-			self.ansi.iter().copied().collect::<Option<Vec<_>>>(),
-		) else {
+		let (Some(background), Some(foreground), Some(ansi)) =
+			(self.background, self.foreground, self.ansi.iter().copied().collect::<Option<Vec<_>>>())
+		else {
 			return Err(Error::Missing(missing.join(", ")));
 		};
 		let ansi: [Rgb8; 16] = ansi.try_into().expect("16 colors");
@@ -358,14 +360,12 @@ impl Found {
 fn alacritty(text: &str) -> Option<Found> {
 	let table: toml::Table = toml::from_str(text).ok()?;
 	let colors = table.get("colors")?.as_table()?;
-	let get = |section: &str, key: &str| {
-		color(colors.get(section)?.as_table()?.get(key)?.as_str()?)
-	};
+	let get = |section: &str, key: &str| color(colors.get(section)?.as_table()?.get(key)?.as_str()?);
 	let mut found = Found {
 		background: get("primary", "background"),
 		foreground: get("primary", "foreground"),
-		cursor: get("cursor", "cursor"),
-		ansi: [None; 16],
+		cursor:     get("cursor", "cursor"),
+		ansi:       [None; 16],
 	};
 	for (i, &name) in ANSI_NAMES.iter().enumerate() {
 		found.ansi[i] = get("normal", name);
@@ -485,7 +485,10 @@ pub fn main() -> ExitCode {
 		match arg.as_str() {
 			"--help" | "-h" => {
 				let usage = tr!("cli.themes_import.usage");
-				stencil_trace::outln!("{}", tr!("cli.themes_import.help", usage = Arg::display(&usage)));
+				stencil_trace::outln!(
+					"{}",
+					tr!("cli.themes_import.help", usage = Arg::display(&usage))
+				);
 				return ExitCode::SUCCESS;
 			},
 			"--name" => match args.next() {
@@ -606,7 +609,9 @@ white = "#ffffff"
 
 	#[test]
 	fn a_scheme_missing_colors_says_which() {
-		let text = GHOSTTY.replace("palette = 3=#ffcc66\n", "").replace("foreground = #cccccc\n", "");
+		let text = GHOSTTY
+			.replace("palette = 3=#ffcc66\n", "")
+			.replace("foreground = #cccccc\n", "");
 		assert_eq!(parse(&text), Err(Error::Missing(String::from("foreground, palette 3"))));
 		assert_eq!(parse("<!DOCTYPE html>\n<html></html>"), Err(Error::Format));
 	}
@@ -627,9 +632,13 @@ white = "#ffffff"
 
 	#[test]
 	fn source_urls_name_their_scheme() {
-		let gh = url::Url::parse("https://github.com/o/r/blob/main/ghostty/Tomorrow%20Night").expect("url");
+		let gh =
+			url::Url::parse("https://github.com/o/r/blob/main/ghostty/Tomorrow%20Night").expect("url");
 		let raw = download(gh).expect("raw");
-		assert_eq!(raw.as_str(), "https://raw.githubusercontent.com/o/r/main/ghostty/Tomorrow%20Night");
+		assert_eq!(
+			raw.as_str(),
+			"https://raw.githubusercontent.com/o/r/main/ghostty/Tomorrow%20Night"
+		);
 		assert_eq!(url_name(&raw), "Tomorrow Night");
 		let toml = url::Url::parse("https://example.com/schemes/nord.toml").expect("url");
 		assert_eq!(url_name(&toml), "nord");

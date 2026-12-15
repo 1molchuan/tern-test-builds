@@ -79,7 +79,10 @@ fn follow(doc: &Document, aim: Aim, hit: Option<NodeId>, pos: Vec2) -> Option<Ai
 		return None;
 	}
 	// Arrived, or back over the held element.
-	if hit.is_some_and(|h| doc.inclusive_ancestors(h).any(|n| n == aim.target || n == aim.held)) {
+	if hit.is_some_and(|h| {
+		doc.inclusive_ancestors(h)
+			.any(|n| n == aim.target || n == aim.held)
+	}) {
 		return None;
 	}
 	let rect = target_rect(doc, aim.target)?;
@@ -108,7 +111,12 @@ fn start(doc: &Document, hit: Option<NodeId>, from: Vec2, pos: Vec2) -> Option<A
 		.iter()
 		.flat_map(|&host| doc.children(host))
 		.copied()
-		.filter(|&n| doc.node(n).style.computed.is(Property::StencilAim, Keyword::Auto));
+		.filter(|&n| {
+			doc.node(n)
+				.style
+				.computed
+				.is(Property::StencilAim, Keyword::Auto)
+		});
 	let linked = doc
 		.input
 		.aim_links

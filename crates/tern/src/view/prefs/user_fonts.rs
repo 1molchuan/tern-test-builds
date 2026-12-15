@@ -69,7 +69,8 @@ fn shown(folder: &Path) -> String {
 #[cfg(target_os = "android")]
 fn pick(app: &mut Tern) {
 	let dialog = OpenDialog { multiple: true, source: PickSource::Files, ..OpenDialog::default() };
-	app.system.open_dialog_then(dialog, |app: &mut Tern, result| picked(app, &result));
+	app.system
+		.open_dialog_then(dialog, |app: &mut Tern, result| picked(app, &result));
 }
 
 /// Copies the picked fonts into the fonts folder and registers it again;
@@ -144,8 +145,16 @@ fn file_name(picked: &str, bytes: &[u8]) -> Option<String> {
 	let known = Path::new(name)
 		.extension()
 		.and_then(|ext| ext.to_str())
-		.is_some_and(|ext| EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)));
-	Some(if known { name.to_owned() } else { format!("{name}.{extension}") })
+		.is_some_and(|ext| {
+			EXTENSIONS
+				.iter()
+				.any(|known| ext.eq_ignore_ascii_case(known))
+		});
+	Some(if known {
+		name.to_owned()
+	} else {
+		format!("{name}.{extension}")
+	})
 }
 
 #[cfg(test)]

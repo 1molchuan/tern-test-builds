@@ -679,10 +679,10 @@ impl WindowPlugin {
 	) -> Result<Self, String> {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
-			owner:   vm::Owner::from(package),
+			owner: vm::Owner::from(package),
 			profile: vm::Profile::Plugin,
-			data:    package.data_dir(paths),
-			wake:    wake.clone(),
+			data: package.data_dir(paths),
+			wake: wake.clone(),
 			// Real time in a window; a headless session's virtual time, so
 			// its `wait` fires them ([`poll`] turns their deadlines into
 			// delays for `Tern::wake_for_plugins`).
@@ -1582,8 +1582,7 @@ fn start_package(
 			let children = window.host.children.entry(id.to_owned()).or_default();
 			let key = app.session.window_key();
 			let clock = app.session.plugin_time();
-			match WindowPlugin::start(package, entry, paths, key, vm_wake.clone(), clock, children)
-			{
+			match WindowPlugin::start(package, entry, paths, key, vm_wake.clone(), clock, children) {
 				Ok(plugin) => {
 					window.registry.plugins.push(plugin);
 					Status::Ready

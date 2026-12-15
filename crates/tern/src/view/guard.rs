@@ -171,7 +171,11 @@ pub fn close_tabs(app: &mut Tern, ids: &[u64]) -> Closing {
 	for target in targets {
 		closed &= perform(app, target);
 	}
-	if closed { Closing::Closed } else { Closing::Asking }
+	if closed {
+		Closing::Closed
+	} else {
+		Closing::Asking
+	}
 }
 
 /// Whether a message box asks before quitting.

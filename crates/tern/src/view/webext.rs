@@ -166,7 +166,11 @@ fn show(ui: &mut Document, group: NodeId, list: &[WebExtension]) {
 			continue;
 		};
 		any = true;
-		let title = if action.label.is_empty() { &extension.name } else { &action.label };
+		let title = if action.label.is_empty() {
+			&extension.name
+		} else {
+			&action.label
+		};
 		let id = extension.id.clone();
 		let mut face = NodeId::default();
 		let mut badge = NodeId::default();
@@ -223,7 +227,11 @@ pub(in crate::view) fn section(doc: &mut Document, prefs: kit::Prefs) {
 			Some(WebExtensionPhase::Failed(why)) => (why.clone(), true),
 			Some(WebExtensionPhase::Ready(_)) => {
 				let may = live.map_or_else(String::new, |r| r.permissions.join(", "));
-				let may = if may.is_empty() { tr!("prefs.webext.asks_for_nothing").into_owned() } else { may };
+				let may = if may.is_empty() {
+					tr!("prefs.webext.asks_for_nothing").into_owned()
+				} else {
+					may
+				};
 				(may, false)
 			},
 		};
@@ -240,10 +248,17 @@ pub(in crate::view) fn section(doc: &mut Document, prefs: kit::Prefs) {
 			</div>
 		);
 		let title = tr!("prefs.webext.remove_name", name = name.as_str());
-		kit::EditableList::action(doc, row, Icon::Trash, &title, &title, move |doc: &mut Document| {
-			let (id, name) = (id.clone(), name.clone());
-			super::defer(doc, move |app| ask_remove(app, id, &name));
-		});
+		kit::EditableList::action(
+			doc,
+			row,
+			Icon::Trash,
+			&title,
+			&title,
+			move |doc: &mut Document| {
+				let (id, name) = (id.clone(), name.clone());
+				super::defer(doc, move |app| ask_remove(app, id, &name));
+			},
+		);
 	}
 	kit::EditableList::add(doc, ctl, Icon::Plus, &tr!("prefs.webext.add"), |doc: &mut Document| {
 		super::defer(doc, choose);
@@ -258,13 +273,14 @@ fn choose(app: &mut Tern) {
 		pick: Pick::Both,
 		..OpenDialog::default()
 	};
-	app.system.open_dialog_then(dialog, |app: &mut Tern, result| {
-		if let DialogResult::Open { files, .. } = result
-			&& let Some(path) = files.into_iter().next()
-		{
-			add(app, path);
-		}
-	});
+	app.system
+		.open_dialog_then(dialog, |app: &mut Tern, result| {
+			if let DialogResult::Open { files, .. } = result
+				&& let Some(path) = files.into_iter().next()
+			{
+				add(app, path);
+			}
+		});
 }
 
 /// Copies or unzips the extension at `path` into the folder on a thread;
@@ -277,8 +293,8 @@ fn add(app: &mut Tern, path: PathBuf) {
 		return;
 	};
 	let (answer, wake) = (state.adds.0.clone(), state.wake.clone());
-	let started = stencil_thread::Builder::new("tern-webext-add", stencil_thread::Qos::User)
-		.spawn(move || {
+	let started =
+		stencil_thread::Builder::new("tern-webext-add", stencil_thread::Qos::User).spawn(move || {
 			let _ = answer.send(crate::webext::add(&path));
 			wake.wake();
 		});
@@ -322,23 +338,24 @@ fn ask_remove(app: &mut Tern, id: String, name: &str) {
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system.message_box_then(question, move |app: &mut Tern, result| {
-		if !matches!(result, DialogResult::Message { button: 0, .. }) {
-			return;
-		}
-		if let Err(error) = crate::webext::remove(&id) {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				&tr!("prefs.webext.couldn_t_remove"),
-				&error.to_string(),
-			);
-		}
-		if let Some(state) = app.ui.state::<Extensions>(app.stage.root()) {
-			state.dirty.store(true, Ordering::Release);
-			refresh(app);
-		} else if super::prefs::is_open(app) {
-			super::prefs::refresh(app);
-		}
-	});
+	app.system
+		.message_box_then(question, move |app: &mut Tern, result| {
+			if !matches!(result, DialogResult::Message { button: 0, .. }) {
+				return;
+			}
+			if let Err(error) = crate::webext::remove(&id) {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&tr!("prefs.webext.couldn_t_remove"),
+					&error.to_string(),
+				);
+			}
+			if let Some(state) = app.ui.state::<Extensions>(app.stage.root()) {
+				state.dirty.store(true, Ordering::Release);
+				refresh(app);
+			} else if super::prefs::is_open(app) {
+				super::prefs::refresh(app);
+			}
+		});
 }

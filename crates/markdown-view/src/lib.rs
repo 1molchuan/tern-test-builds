@@ -34,16 +34,16 @@
 //!   [`MarkdownView::code_icons`] their Copy is an icon (`button.code-icon`, a
 //!   check once copied) named by its word.
 //! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
-//!   paths; a `span.chip` color chip before a hex color; a commit hash (7 to
-//!   40 lowercase hex digits, digits and letters both, outside a link) a
-//!   commit chip in its place: a link rather than code,
-//!   `a.md-commit[data-commit]` (`role=link`, no `href`) with a commit icon
-//!   (`svg.ico.md-commit-ic`) before the hash, which a click (Space, Enter)
-//!   reports through [`Hooks::on_commit`] and [`MarkdownAction::Commit`].
-//!   Their text is a text node unless [`MarkdownView::on_code_span`] draws
-//!   it. With [`MarkdownView::copy_code`] a plain click on one outside a
-//!   link (`code.copyable`, not a chip) copies its text and marks it
-//!   `.copied` (its `data-copied` the word) for [`COPIED_MS`].
+//!   paths; a `span.chip` color chip before a hex color; a commit hash (7 to 40
+//!   lowercase hex digits, digits and letters both, outside a link) a commit
+//!   chip in its place: a link rather than code, `a.md-commit[data-commit]`
+//!   (`role=link`, no `href`) with a commit icon (`svg.ico.md-commit-ic`)
+//!   before the hash, which a click (Space, Enter) reports through
+//!   [`Hooks::on_commit`] and [`MarkdownAction::Commit`]. Their text is a text
+//!   node unless [`MarkdownView::on_code_span`] draws it. With
+//!   [`MarkdownView::copy_code`] a plain click on one outside a link
+//!   (`code.copyable`, not a chip) copies its text and marks it `.copied` (its
+//!   `data-copied` the word) for [`COPIED_MS`].
 //! - Swatches: `span.swatch > span.chip + text`.
 //! - Links are titled with their target, under their own `title` when they have
 //!   one: resting on a link shows where it leads.

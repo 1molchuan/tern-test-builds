@@ -1239,7 +1239,8 @@ fn a_remote_pages_localhost_loads_from_the_host_only_through_its_gate() {
 			let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, local))
 				.await
 				.expect("connects");
-			let upgrade = ask(local, "/socket", &format!("Upgrade: websocket\r\nCookie: {cookie}\r\n"));
+			let upgrade =
+				ask(local, "/socket", &format!("Upgrade: websocket\r\nCookie: {cookie}\r\n"));
 			socket.write_all(upgrade.as_bytes()).await.expect("asks");
 			// The host's server hears the request without Tern's cookie.
 			let sent = ask(local, "/socket", "Upgrade: websocket\r\n");

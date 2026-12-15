@@ -28,8 +28,15 @@ struct Active {
 enum Body {
 	/// Only a plugin may still answer; nothing shows yet.
 	Plugins,
-	Request { ticket: u64, doc: u64, version: u64 },
-	Card { root: NodeId, leave: Option<TimerId> },
+	Request {
+		ticket:  u64,
+		doc:     u64,
+		version: u64,
+	},
+	Card {
+		root:  NodeId,
+		leave: Option<TimerId>,
+	},
 }
 
 #[derive(Default)]
@@ -45,7 +52,8 @@ pub(super) struct State {
 impl State {
 	/// A request or card is up (a silent wait on plugins does not take Esc).
 	pub(super) fn has_active(&self) -> bool {
-		self.active
+		self
+			.active
 			.as_ref()
 			.is_some_and(|a| !matches!(a.body, Body::Plugins))
 	}
@@ -179,10 +187,8 @@ fn ask_plugins(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::R
 		.host(d.file.host)
 		.map_or_default(|h| h.name.clone());
 	let path = &d.file.path;
-	let (uri, language) = (
-		stencil_lsp::uri::path_to_uri(path),
-		stencil_lsp::registry::language_id_for_path(path),
-	);
+	let (uri, language) =
+		(stencil_lsp::uri::path_to_uri(path), stencil_lsp::registry::language_id_for_path(path));
 	let path = path.to_string_lossy().into_owned();
 	let state = &mut app.files.lsp.hover;
 	state.seq += 1;
@@ -245,8 +251,12 @@ pub(in crate::view::file) fn plugin_replies(app: &mut Tern) {
 
 /// The server failed the request; a plugin may still answer it.
 pub(super) fn failed(app: &mut Tern) {
-	if let Some(Active { block, anchor, seq, body: Body::Request { .. } }) =
-		app.files.lsp.hover.active.take_if(|a| matches!(a.body, Body::Request { .. }))
+	if let Some(Active { block, anchor, seq, body: Body::Request { .. } }) = app
+		.files
+		.lsp
+		.hover
+		.active
+		.take_if(|a| matches!(a.body, Body::Request { .. }))
 	{
 		wait_for_plugins(app, block, anchor, seq);
 	} else {

@@ -52,7 +52,8 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	// The content menus' last groups: the file's rows, then Close.
 	let tail = |app: &Tern, send: bool| {
 		[
-			file.as_ref()
+			file
+				.as_ref()
 				.map_or_default(|file| file_rows(app, id, file, send)),
 			vec![menus::close_item()],
 		]
@@ -418,8 +419,7 @@ pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem> {
 			vec![
 				menus::RowButton {
 					icon:  Command::NewTab.icon(),
-					title: stencil_i18n::tr!("files_carly.file_context_menu.new_tab_here")
-						.into_owned(),
+					title: stencil_i18n::tr!("files_carly.file_context_menu.new_tab_here").into_owned(),
 					on:    false,
 					run:   Rc::new(move |app: &mut Tern| {
 						app.session.new_tab_in(tab.clone());
@@ -428,8 +428,7 @@ pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem> {
 				},
 				menus::RowButton {
 					icon:  Icon::Split,
-					title: stencil_i18n::tr!("files_carly.file_context_menu.split_here")
-						.into_owned(),
+					title: stencil_i18n::tr!("files_carly.file_context_menu.split_here").into_owned(),
 					on:    false,
 					run:   Rc::new(move |app: &mut Tern| {
 						app.session
@@ -447,14 +446,13 @@ pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem> {
 		.filter(|rel| !rel.as_os_str().is_empty())
 		.map(|rel| rel.to_string_lossy().into_owned());
 	let mut places = vec![match relative {
-		Some(relative) => MenuItem::submenu(
-			stencil_i18n::tr!("files_carly.file_context_menu.copy_path"),
-			vec![
+		Some(relative) => {
+			MenuItem::submenu(stencil_i18n::tr!("files_carly.file_context_menu.copy_path"), vec![
 				copy(&stencil_i18n::tr!("files_carly.file_context_menu.absolute"), absolute),
 				copy(&stencil_i18n::tr!("files_carly.file_context_menu.relative"), relative),
-			],
-		)
-		.lead(Icon::Copy),
+			])
+			.lead(Icon::Copy)
+		},
 		None => copy(&stencil_i18n::tr!("files_carly.file_context_menu.copy_path"), absolute),
 	}];
 	if crate::session::hosts::on_this_machine(file.host) {
@@ -611,10 +609,7 @@ pub(super) const fn command_of(what: FileAction) -> Option<crate::view::commands
 /// (plugin, block): those of the Ready plugins on its host whose `files`
 /// globs match its name. None for a file on a host other than the current
 /// space's, where the block would start.
-fn openers<'a>(
-	app: &'a Tern,
-	file: &FileRef,
-) -> Vec<(&'a Entry, &'a BlockType)> {
+fn openers<'a>(app: &'a Tern, file: &FileRef) -> Vec<(&'a Entry, &'a BlockType)> {
 	if file.host != app.session.current_host() {
 		return Vec::new();
 	}

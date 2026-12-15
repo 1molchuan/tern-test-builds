@@ -606,7 +606,6 @@ mod tests {
 		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [left]);
 	}
 
-
 	/// A card pressed and dragged out of the pile lands where the pane drag
 	/// shows (here: left of the pane it is dropped on), and the press deals
 	/// nothing by itself; the pile refuses its own card.

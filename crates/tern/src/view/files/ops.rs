@@ -196,8 +196,9 @@ pub fn new_entry(app: &mut Tern, dir: bool) {
 	});
 	let row = (start..end)
 		.find(|&k| {
-			flat.get(k)
-				.is_some_and(|r| r.depth == depth && view.new_before(tree, dir, name.as_bytes(), r.node))
+			flat.get(k).is_some_and(|r| {
+				r.depth == depth && view.new_before(tree, dir, name.as_bytes(), r.node)
+			})
 		})
 		.unwrap_or(end);
 	let label = if dir {

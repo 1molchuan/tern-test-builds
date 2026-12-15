@@ -388,18 +388,20 @@ pub fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
 /// The blob `spec` (`:0:path`, `<rev>:path`) names; a gitlink (a submodule
 /// entry, whose object is a commit) reads as its [`subproject`] line.
 fn blob_bytes(repo: &Repo, spec: &str) -> Result<Vec<u8>, GitError> {
-	repo.git_bytes(&["cat-file", "blob", spec], None).or_else(|error| {
-		// A submodule's commit usually lives in its own repository, not in
-		// these objects: an entry that resolves to an object missing here
-		// is one too.
-		let gitlink = repo
-			.git(&["cat-file", "-t", spec])
-			.map_or(true, |kind| kind.trim() == "commit");
-		match gitlink.then(|| repo.git(&["rev-parse", "--verify", "--quiet", spec])) {
-			Some(Ok(oid)) if !oid.trim().is_empty() => Ok(subproject(&oid)),
-			_ => Err(error),
-		}
-	})
+	repo
+		.git_bytes(&["cat-file", "blob", spec], None)
+		.or_else(|error| {
+			// A submodule's commit usually lives in its own repository, not in
+			// these objects: an entry that resolves to an object missing here
+			// is one too.
+			let gitlink = repo
+				.git(&["cat-file", "-t", spec])
+				.map_or(true, |kind| kind.trim() == "commit");
+			match gitlink.then(|| repo.git(&["rev-parse", "--verify", "--quiet", spec])) {
+				Some(Ok(oid)) if !oid.trim().is_empty() => Ok(subproject(&oid)),
+				_ => Err(error),
+			}
+		})
 }
 
 /// A submodule at commit `oid` as `git diff` shows it.
@@ -791,9 +793,9 @@ pub mod tests {
 		std::mem::forget(checkout);
 
 		let req = DiffRequest {
-			path: String::from("sub"),
-			old_path: None,
-			scope: Scope::Unstaged,
+			path:       String::from("sub"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
 			whitespace: Whitespace::Exact,
 		};
 		let doc = whole(&parent.repo(), &req).unwrap();

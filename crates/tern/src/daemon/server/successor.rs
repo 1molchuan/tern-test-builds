@@ -656,7 +656,8 @@ fn start(exe: &Path, socket: &Path) -> io::Result<()> {
 #[cfg(target_os = "macos")]
 fn runs_installed(exe: &Path) -> bool {
 	let real = |path: &Path| std::fs::canonicalize(path).ok();
-	let Some(own) = crate::daemon::process::exe(std::process::id()).and_then(|own| real(&own)) else {
+	let Some(own) = crate::daemon::process::exe(std::process::id()).and_then(|own| real(&own))
+	else {
 		return false;
 	};
 	[exe.to_owned(), crate::daemon::client::daemon_program(exe)]

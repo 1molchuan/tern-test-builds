@@ -2107,13 +2107,21 @@ impl Session {
 	pub fn attach_host_window(&mut self, address: &str, key: String) -> Result<HostId, String> {
 		let spec = parse(address)?;
 		let address = spec.to_string();
-		if let Some(id) = self.hosts.iter().find(|h| h.address() == address).map(|h| h.id) {
+		if let Some(id) = self
+			.hosts
+			.iter()
+			.find(|h| h.address() == address)
+			.map(|h| h.id)
+		{
 			self.show_host_window(id, key);
 			return Ok(id);
 		}
-		let saved = remote::hosts().into_iter().find(|h| h.spec == spec).ok_or_else(|| {
-			stencil_i18n::tr!("cli.session_hosts.not_a_saved_host", address = address.as_str())
-		})?;
+		let saved = remote::hosts()
+			.into_iter()
+			.find(|h| h.spec == spec)
+			.ok_or_else(|| {
+				stencil_i18n::tr!("cli.session_hosts.not_a_saved_host", address = address.as_str())
+			})?;
 		// Until this machine's daemon took the window (a launch the link
 		// started), its own key may still change: the pick stays explicit
 		// and is not remembered under a key that may not be the window's.

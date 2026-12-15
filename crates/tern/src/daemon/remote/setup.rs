@@ -451,10 +451,9 @@ main </dev/null
 /// end of more than 4096 bytes, so reading to it hangs (tern-sdk#373).
 fn bootstrap(len: usize) -> String {
 	format!(
-		"$i = [Console]::OpenStandardInput(); $b = New-Object byte[] {len}; $o = 0; \
-		 while ($o -lt {len}) {{ $r = $i.Read($b, $o, {len} - $o); if ($r -le 0) {{ break }}; \
-		 $o += $r }}; & ([ScriptBlock]::Create((New-Object Text.UTF8Encoding \
-		 $false).GetString($b, 0, $o)))"
+		"$i = [Console]::OpenStandardInput(); $b = New-Object byte[] {len}; $o = 0; while ($o -lt \
+		 {len}) {{ $r = $i.Read($b, $o, {len} - $o); if ($r -le 0) {{ break }}; $o += $r }}; & \
+		 ([ScriptBlock]::Create((New-Object Text.UTF8Encoding $false).GetString($b, 0, $o)))"
 	)
 }
 

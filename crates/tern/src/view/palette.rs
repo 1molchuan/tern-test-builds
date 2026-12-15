@@ -683,7 +683,9 @@ const fn git_group_key(group: super::git::palette::Group) -> &'static str {
 /// the manual's parts and page titles and the Panes scope's session names as
 /// they are, the rest localized.
 fn shown_group(scope: Scope, action: Action, group: Cow<'static, str>) -> String {
-	if matches!(action, Action::Hit(_) | Action::Manual(..)) || matches!(scope, Scope::Panes | Scope::Running) {
+	if matches!(action, Action::Hit(_) | Action::Manual(..))
+		|| matches!(scope, Scope::Panes | Scope::Running)
+	{
 		group.into_owned()
 	} else {
 		display_group(&group).into_owned()
@@ -1460,22 +1462,27 @@ const MANUAL_HITS: usize = 50;
 #[cfg(desktop)]
 fn manual_items(query: &str) -> Vec<Item> {
 	let pages = stencil_docs::pages();
-	let row = |n: usize, line: Option<u32>, group: &'static str, icon, label: &str, sub: String| Item {
-		action: Action::Manual(n, line),
-		group: Cow::Borrowed(group),
-		icon,
-		label: label.to_owned(),
-		sub,
-		keys: Vec::new(),
-		danger: false,
-	};
+	let row =
+		|n: usize, line: Option<u32>, group: &'static str, icon, label: &str, sub: String| Item {
+			action: Action::Manual(n, line),
+			group: Cow::Borrowed(group),
+			icon,
+			label: label.to_owned(),
+			sub,
+			keys: Vec::new(),
+			danger: false,
+		};
 	if query.is_empty() {
 		return pages
 			.iter()
 			.enumerate()
 			.map(|(n, page)| {
 				// The chapters before the book's first part are the book's.
-				let part = if page.part.is_empty() { "Tern" } else { page.part };
+				let part = if page.part.is_empty() {
+					"Tern"
+				} else {
+					page.part
+				};
 				row(n, None, part, Icon::File, page.title, page.path.to_owned())
 			})
 			.collect();
@@ -3480,7 +3487,8 @@ fn palette_chord_action(ev: &Event) -> Option<super::keymap::Action> {
 				super::keymap::Action::Palette
 					| super::keymap::Action::Run(
 						Command::SwitchSession
-							| Command::FindPane | Command::ShowRunning
+							| Command::FindPane
+							| Command::ShowRunning
 							| Command::ShowCommands
 					)
 			) {
@@ -3651,11 +3659,14 @@ mod tests {
 		let idle = app.session.focus_id().expect("a pane");
 		app.session.new_space(Some("deploys".to_owned()));
 		let busy = app.session.focus_id().expect("the new session's pane");
-		app.session.pane_mut(busy).expect("the pane").commands.running =
-			Some(crate::session::Running {
-				line:    String::from("cargo publish"),
-				started: stencil_time::clock::instant(),
-			});
+		app.session
+			.pane_mut(busy)
+			.expect("the pane")
+			.commands
+			.running = Some(crate::session::Running {
+			line:    String::from("cargo publish"),
+			started: stencil_time::clock::instant(),
+		});
 		app.session.switch_space(home);
 		super::open(&mut app);
 
@@ -3666,10 +3677,18 @@ mod tests {
 				.map(|f| (f.action, f.group))
 				.collect()
 		};
-		assert!(panes(&mut app, Scope::Panes).iter().any(|(a, _)| *a == Action::Pane(idle)));
+		assert!(
+			panes(&mut app, Scope::Panes)
+				.iter()
+				.any(|(a, _)| *a == Action::Pane(idle))
+		);
 		assert_eq!(panes(&mut app, Scope::Running), [(Action::Pane(busy), "deploys".to_owned())]);
 
-		app.session.pane_mut(busy).expect("the pane").commands.running = None;
+		app.session
+			.pane_mut(busy)
+			.expect("the pane")
+			.commands
+			.running = None;
 		assert!(panes(&mut app, Scope::Running).is_empty(), "nothing runs");
 	}
 

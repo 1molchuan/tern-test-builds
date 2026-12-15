@@ -1302,7 +1302,10 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
 		title,
 		on: false,
 		run: std::rc::Rc::new(move |app: &mut Tern| {
-			if let Some(img) = MediaHandle::from_root(el).get(&app.ui).and_then(|v| v.image()) {
+			if let Some(img) = MediaHandle::from_root(el)
+				.get(&app.ui)
+				.and_then(|v| v.image())
+			{
 				img.with(&mut app.ui, |ui, view| view.zoom(ui, to, None));
 			}
 		}),

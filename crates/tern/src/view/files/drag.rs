@@ -339,10 +339,7 @@ fn reorder_at(app: &Tern, i: usize, y: f32) -> Option<Reorder> {
 	let (dir, moving, kind) = dragged_siblings(app, &s.paths)?;
 	let (tree, flat, _) = root.shown();
 	let r = flat.get(i)?;
-	if tree.parent(r.node) != dir
-		|| tree.kind(r.node).is_dir() != kind
-		|| moving.contains(&r.node)
-	{
+	if tree.parent(r.node) != dir || tree.kind(r.node).is_dir() != kind || moving.contains(&r.node) {
 		return None;
 	}
 	let el = super::items(app).and_then(|items| app.ui.item_element(items, i))?;
@@ -750,9 +747,8 @@ fn target_at(app: &Tern, node: NodeId, y: f32) -> Option<Target> {
 /// Moves the highlight to `target` (`.drop` on a row or the body, or a
 /// row's `.ins-above` / `.ins-below`), or clears it.
 fn light(app: &mut Tern, target: Option<Highlight>) {
-	let row = |app: &Tern, i: usize| {
-		super::items(app).and_then(|items| app.ui.item_element(items, i))
-	};
+	let row =
+		|app: &Tern, i: usize| super::items(app).and_then(|items| app.ui.item_element(items, i));
 	let (node, class) = match target {
 		Some(Highlight::Body) => {
 			let body = super::body(app);

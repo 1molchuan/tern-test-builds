@@ -183,7 +183,8 @@ const ROLES: &[(&str, Icon)] = &[
 /// The icon for a displayed tool name in the compact agent tray.
 pub(crate) fn for_tool_label(label: &str) -> Icon {
 	fn letters(name: &str) -> impl Iterator<Item = u8> {
-		name.bytes()
+		name
+			.bytes()
 			.filter(|b| !matches!(b, b' ' | b'-' | b'_'))
 			.map(|b| b.to_ascii_lowercase())
 	}

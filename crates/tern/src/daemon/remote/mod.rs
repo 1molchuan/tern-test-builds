@@ -326,9 +326,9 @@ mod spec;
 
 pub use service::{Service, Upgrade};
 pub use spec::{
-	DEFAULT_PORT, EndpointId, HostSpec, ParseError, SavedHost, add_host, escape_user, forget_host, hosts,
-	last_shown, move_host, picked_window, remove_host, rename_host, saved_name, set_last_shown,
-	set_picked_window,
+	DEFAULT_PORT, EndpointId, HostSpec, ParseError, SavedHost, add_host, escape_user, forget_host,
+	hosts, last_shown, move_host, picked_window, remove_host, rename_host, saved_name,
+	set_last_shown, set_picked_window,
 };
 
 // The service's policy file: stencil-net's policy and Tern's `pam` switch.

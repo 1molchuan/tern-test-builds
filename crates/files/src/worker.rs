@@ -313,7 +313,8 @@ enum JobKind {
 		/// Exclude matchers older than this are rebuilt (a `.gitignore`
 		/// changed).
 		excludes:       u64,
-		/// Whether to collect per-entry metadata (`size`, `mtime`, `btime`, `mode`).
+		/// Whether to collect per-entry metadata (`size`, `mtime`, `btime`,
+		/// `mode`).
 		metadata:       bool,
 	},
 	/// Find a directory's project.

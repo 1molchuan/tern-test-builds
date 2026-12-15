@@ -199,7 +199,11 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 				}
 			});
 		});
-		modes.push(if mode == ResetMode::Hard { entry.danger() } else { entry });
+		modes.push(if mode == ResetMode::Hard {
+			entry.danger()
+		} else {
+			entry
+		});
 	}
 	items.push(
 		MenuItem::submenu(

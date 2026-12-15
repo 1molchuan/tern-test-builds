@@ -1551,12 +1551,16 @@ fn hex_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		);
 	}
 	items.extend([
-		MenuItem::new(Chord::CopyHexAscii.label().trim_start_matches("Edit cell: "))
-			.lead(Icon::Copy)
-			.sub(caps(Chord::CopyHexAscii))
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| copy_hex_ascii(app, id))
-			}),
+		MenuItem::new(
+			Chord::CopyHexAscii
+				.label()
+				.trim_start_matches("Edit cell: "),
+		)
+		.lead(Icon::Copy)
+		.sub(caps(Chord::CopyHexAscii))
+		.on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| copy_hex_ascii(app, id))
+		}),
 		MenuItem::new(tr!("sqlite.cell.select_all"))
 			.lead(Icon::Selection)
 			.sub(crate::view::menus::glyphs("⌘A"))

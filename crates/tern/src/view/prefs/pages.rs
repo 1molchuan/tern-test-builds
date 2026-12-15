@@ -114,8 +114,10 @@ fn browser(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		},
 	);
 	// 0 is the agents' own store; the others are `new_blocks`' one later.
-	let agent_pages: Vec<(usize, &str)> =
-		std::iter::once(&*agents).chain(stores.iter().copied()).enumerate().collect();
+	let agent_pages: Vec<(usize, &str)> = std::iter::once(&*agents)
+		.chain(stores.iter().copied())
+		.enumerate()
+		.collect();
 	choice(
 		doc,
 		prefs,

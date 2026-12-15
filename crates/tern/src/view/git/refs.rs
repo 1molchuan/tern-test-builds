@@ -1671,18 +1671,20 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 					.iter()
 					.any(|x| x.name == remote && menus::remote_page(&x.url).is_some())
 			});
-			let mut items = vec![stencil_kit::MenuItem::new(tr!("git.refs.fetch"))
-				.lead(Icon::Fetch)
-				.on_click({
-					let origin = origin.clone();
-					move |doc| {
+			let mut items = vec![
+				stencil_kit::MenuItem::new(tr!("git.refs.fetch"))
+					.lead(Icon::Fetch)
+					.on_click({
 						let origin = origin.clone();
-						crate::view::defer(doc, move |app| {
-							app.session.repos.fetch(&origin.root);
-							app.render();
-						});
-					}
-				})];
+						move |doc| {
+							let origin = origin.clone();
+							crate::view::defer(doc, move |app| {
+								app.session.repos.fetch(&origin.root);
+								app.render();
+							});
+						}
+					}),
+			];
 			if web {
 				items.push(
 					stencil_kit::MenuItem::new(tr!("git.refs.open_on_the_web"))
@@ -1721,24 +1723,25 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 					}),
 				stencil_kit::MenuItem::separator(),
 				stencil_kit::MenuItem::new(tr!("git.refs.remove_ellipsis"))
-				.lead(Icon::Trash)
-				.danger()
-				.on_click(move |doc| {
-					let origin = origin.clone();
-					let remote = remote.clone();
-					crate::view::defer(doc, move |app| {
-						super::dialog::open(app, &origin, Form::Confirm {
-							title:  tr!(
-								"git.refs.remove_remote_remote",
-								remote = stencil_i18n::Arg::display(&remote)
-							),
-							body:   tr!("git.refs.its_remote_tracking_branches_are_deleted").into_owned(),
-							action: tr!("git.refs.remove").into_owned(),
-							danger: true,
-							op:     Op::RemoveRemote(remote),
+					.lead(Icon::Trash)
+					.danger()
+					.on_click(move |doc| {
+						let origin = origin.clone();
+						let remote = remote.clone();
+						crate::view::defer(doc, move |app| {
+							super::dialog::open(app, &origin, Form::Confirm {
+								title:  tr!(
+									"git.refs.remove_remote_remote",
+									remote = stencil_i18n::Arg::display(&remote)
+								),
+								body:   tr!("git.refs.its_remote_tracking_branches_are_deleted")
+									.into_owned(),
+								action: tr!("git.refs.remove").into_owned(),
+								danger: true,
+								op:     Op::RemoveRemote(remote),
+							});
 						});
-					});
-				}),
+					}),
 			]);
 			menus::open_at(app, x, y, items);
 		},

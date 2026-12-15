@@ -361,7 +361,11 @@ impl UserData for Cx<'_> {
 		});
 		methods.add_method("remove_notification", |_, cx, id: Option<String>| {
 			let plugin = notifier(&cx.caller)?;
-			notices::remove_for_plugin(&mut **borrow(&cx.app)?, plugin, id.as_deref().unwrap_or_default());
+			notices::remove_for_plugin(
+				&mut **borrow(&cx.app)?,
+				plugin,
+				id.as_deref().unwrap_or_default(),
+			);
 			Ok(())
 		});
 		methods.add_method("copy", |_, cx, text: String| {
@@ -466,7 +470,8 @@ mod tests {
 		app.session.new_tab();
 		let here = app.session.focus_id().expect("a pane");
 		let alert = |app: &Tern| app.session.pane(away).and_then(|p| p.signals.alert);
-		app.session.record(away, crate::session::Alert::Waiting, String::new());
+		app.session
+			.record(away, crate::session::Alert::Waiting, String::new());
 		let cleared: bool =
 			run(&vm, &mut app, &format!("return cx.session:clear_alert({})", super::lua_id(away)));
 		assert!(cleared);
@@ -474,7 +479,8 @@ mod tests {
 		assert!(app.session.inbox.is_empty());
 		assert_eq!(app.session.focus_id(), Some(here), "the focus stays");
 
-		app.session.record(away, crate::session::Alert::Waiting, String::new());
+		app.session
+			.record(away, crate::session::Alert::Waiting, String::new());
 		run::<()>(
 			&vm,
 			&mut app,

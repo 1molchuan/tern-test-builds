@@ -1197,9 +1197,8 @@ pub fn sync(app: &mut Tern) {
 	// The find bar floating over the focused block keeps the keys it holds,
 	// and the window takes the next key of a sequence a chord began (a page
 	// with the keyboard would type `h` of `ctrl+b>h`).
-	let overlay = overlay_open(app)
-		|| super::find::has_focus(app)
-		|| super::keys::sequence_under_way(&app.ui);
+	let overlay =
+		overlay_open(app) || super::find::has_focus(app) || super::keys::sequence_under_way(&app.ui);
 	let away = away(app);
 	let focus = app.session.focus_id();
 	let zoom = super::zoom::factor(app);

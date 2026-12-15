@@ -851,7 +851,8 @@ impl Session {
 				self.open_launch(self.space, cwd.clone(), command.clone());
 			},
 			None => {
-				// The folder is this machine's: a remote host shown takes no tab of it.
+				// The folder is this machine's: a remote host shown takes no tab of
+				// it.
 				self.switch_host(hosts::LOCAL);
 				return self.open_launch(self.space, cwd, command);
 			},
@@ -3376,8 +3377,9 @@ impl Session {
 		}
 	}
 
-	/// Names the active tab after its panes (Tidy tab title, [`Self::tidy_name`]).
-	/// Returns the name and the title it replaced; renaming undoes it.
+	/// Names the active tab after its panes (Tidy tab title,
+	/// [`Self::tidy_name`]). Returns the name and the title it replaced;
+	/// renaming undoes it.
 	pub fn tidy_tab_title(&mut self) -> Option<(String, String)> {
 		let tab = self.tab()?;
 		let before = self.tab_title(tab);

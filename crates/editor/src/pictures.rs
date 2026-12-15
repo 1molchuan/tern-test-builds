@@ -252,8 +252,14 @@ mod tests {
 
 	fn size_at(scale: f64) -> Size {
 		let mut png = Vec::new();
-		stencil_image::encode_png_at_scale(40, 20, &[Rgba8::new(255, 0, 0, 255); 800], scale, &mut png)
-			.unwrap();
+		stencil_image::encode_png_at_scale(
+			40,
+			20,
+			&[Rgba8::new(255, 0, 0, 255); 800],
+			scale,
+			&mut png,
+		)
+		.unwrap();
 		match decode(&png, "plot.png", &SvgFonts::from_system(FontSystem::new())).unwrap() {
 			Decoded::Raster(_, size) => size,
 			Decoded::Vector(_) => panic!("decoded a PNG as a vector"),

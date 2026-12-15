@@ -304,7 +304,11 @@ pub(super) fn moved(doc: &mut Document, mut hit: Option<NodeId>, mut p: PointerI
 	}
 	if !touch {
 		// Drags never aim.
-		let from = doc.input.pointer.replace(p.pos).filter(|_| doc.input.press.is_none());
+		let from = doc
+			.input
+			.pointer
+			.replace(p.pos)
+			.filter(|_| doc.input.press.is_none());
 		hit = aim::steer(doc, hit, from, p.pos);
 		ran = hover(doc, hit, &p);
 		match doc.input.drag {

@@ -1002,8 +1002,8 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// A GFM bare URL (`http://`, `https://`, `ftp://`, `www.`), or a bare
 	/// `file://` URL as omp writes local pages, at a left
 	/// boundary (start, whitespace, `*`, `_`, `~`, `(`), trimmed of trailing
-	/// punctuation and quotes, unbalanced `)` and an entity-like `&name;`. Inside link
-	/// text it ends before `]`, so the enclosing link still closes.
+	/// punctuation and quotes, unbalanced `)` and an entity-like `&name;`.
+	/// Inside link text it ends before `]`, so the enclosing link still closes.
 	fn bare_url(&mut self, pos: usize) -> Option<usize> {
 		let b = &self.s.as_bytes()[pos..];
 		let www = starts_with_ci(b, "www.");

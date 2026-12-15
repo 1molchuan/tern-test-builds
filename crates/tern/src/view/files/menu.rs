@@ -303,12 +303,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		} else {
 			stencil_i18n::tr!("files_carly.files_menu.insert_paths")
 		};
-		hand.push(row(
-			&label,
-			Icon::PathInsert,
-			"alt+enter",
-			ops::insert_paths,
-		));
+		hand.push(row(&label, Icon::PathInsert, "alt+enter", ops::insert_paths));
 	}
 	hand.push(copy_path_menu(!one));
 	if local {
@@ -554,11 +549,7 @@ fn sort_rows(s: &FileTreeSettings) -> Vec<MenuItem> {
 		key(stencil_i18n::tr!("files_carly.files_menu.sort_manual"), Icon::Grip, FilesSort::Manual),
 		MenuItem::separator(),
 		direction(stencil_i18n::tr!("files_carly.files_menu.sort_ascending"), Icon::ArrowUp, false),
-		direction(
-			stencil_i18n::tr!("files_carly.files_menu.sort_descending"),
-			Icon::ArrowDown,
-			true,
-		),
+		direction(stencil_i18n::tr!("files_carly.files_menu.sort_descending"), Icon::ArrowDown, true),
 	]
 }
 

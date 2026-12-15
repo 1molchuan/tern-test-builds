@@ -159,10 +159,10 @@ mod tests {
 
 	/// The system opening a pairing link (the camera read a code, a page
 	/// linked to it) asks first, naming the host, its address and key:
-	/// in Tern's own alert: nothing is added before the answer or after Esc. ⏎ (Pair) adds the
-	/// host it names under its name, by endpoint id (an ephemeral session
-	/// connects nowhere). A broken code adds nothing; other links are not
-	/// taken.
+	/// in Tern's own alert: nothing is added before the answer or after Esc. ⏎
+	/// (Pair) adds the host it names under its name, by endpoint id (an
+	/// ephemeral session connects nowhere). A broken code adds nothing; other
+	/// links are not taken.
 	#[test]
 	fn a_pairing_link_the_system_opens_asks_before_adding_the_host_it_names() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
@@ -182,7 +182,10 @@ mod tests {
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		let alerts = |app: &Tern| {
 			let layers = app.ui.query_all(".mdl-layer").expect("selector");
-			layers.into_iter().filter(|&l| !app.ui.is_exiting(l)).count()
+			layers
+				.into_iter()
+				.filter(|&l| !app.ui.is_exiting(l))
+				.count()
 		};
 		let press = |app: &mut Tern, key| {
 			let event = stencil_ui::InputEvent::KeyDown {
@@ -197,7 +200,11 @@ mod tests {
 		for (key, adds) in [(stencil_ui::Key::Escape, false), (stencil_ui::Key::Enter, true)] {
 			app.system_event(&SystemEvent::OpenUrl(link.to_url()));
 			app.render();
-			assert_eq!((alerts(&app), app.system.dialogs().count()), (1, 0), "one pairing alert is open");
+			assert_eq!(
+				(alerts(&app), app.system.dialogs().count()),
+				(1, 0),
+				"one pairing alert is open"
+			);
 			assert!(!paired(&app), "nothing is added before the answer");
 			press(&mut app, key);
 			app.render();

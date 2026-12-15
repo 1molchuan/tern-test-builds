@@ -89,16 +89,16 @@ impl PassPool {
 /// The reusable configuration of a native render pass. Metal snapshots it
 /// when it opens an encoder; only this recorder edits it between passes.
 struct PassSetup {
-	raw:       Obj<MTLRenderPassDescriptor>,
-	color:     Obj<MTLRenderPassColorAttachmentDescriptor>,
-	depth:     Option<Obj<MTLRenderPassDepthAttachmentDescriptor>>,
-	samples:   Option<Obj<MTLRenderPassSampleBufferAttachmentDescriptor>>,
+	raw:      Obj<MTLRenderPassDescriptor>,
+	color:    Obj<MTLRenderPassColorAttachmentDescriptor>,
+	depth:    Option<Obj<MTLRenderPassDepthAttachmentDescriptor>>,
+	samples:  Option<Obj<MTLRenderPassSampleBufferAttachmentDescriptor>>,
 	/// Addresses of the color, resolve and depth textures held by `raw`.
-	textures:  [usize; 3],
-	load:      Option<MTLLoadAction>,
-	store:     Option<MTLStoreAction>,
+	textures: [usize; 3],
+	load:     Option<MTLLoadAction>,
+	store:    Option<MTLStoreAction>,
 	/// The last clear color, compared bitwise before converting to Metal's f64.
-	clear:     Option<[u32; 4]>,
+	clear:    Option<[u32; 4]>,
 }
 
 impl PassSetup {
@@ -121,7 +121,12 @@ impl PassSetup {
 
 	/// Changes only the attachments whose textures differ. The descriptor
 	/// retains them, so their addresses cannot be reused while cached here.
-	fn textures(&mut self, color: Option<&Texture>, resolve: Option<&Texture>, depth: Option<&Texture>) {
+	fn textures(
+		&mut self,
+		color: Option<&Texture>,
+		resolve: Option<&Texture>,
+		depth: Option<&Texture>,
+	) {
 		let next = [color, resolve, depth].map(|texture| texture.map_or(0, Texture::addr));
 		if self.textures[0] != next[0] {
 			self.color.setTexture(color.map(Texture::raw));
@@ -154,7 +159,9 @@ impl PassSetup {
 				let bits = rgba.map(f32::to_bits);
 				if self.clear != Some(bits) {
 					let [red, green, blue, alpha] = rgba.map(f64::from);
-					self.color.setClearColor(MTLClearColor { red, green, blue, alpha });
+					self
+						.color
+						.setClearColor(MTLClearColor { red, green, blue, alpha });
 					self.clear = Some(bits);
 				}
 				MTLLoadAction::Clear
@@ -175,7 +182,10 @@ impl PassSetup {
 			let samples = self.samples.get_or_insert_with(|| {
 				// SAFETY: attachment 0 exists wherever counters are sampled.
 				let samples = Obj(unsafe {
-					self.raw.sampleBufferAttachments().objectAtIndexedSubscript(0)
+					self
+						.raw
+						.sampleBufferAttachments()
+						.objectAtIndexedSubscript(0)
 				});
 				// SAFETY: these two boundaries never sample.
 				unsafe {
@@ -447,8 +457,12 @@ struct State {
 }
 
 impl State {
-	const EMPTY: Self =
-		Self { pipeline: None, cull: MTLCullMode::None, arguments: Arguments::EMPTY, index: None };
+	const EMPTY: Self = Self {
+		pipeline:  None,
+		cull:      MTLCullMode::None,
+		arguments: Arguments::EMPTY,
+		index:     None,
+	};
 }
 
 /// The cached arguments of the two shader stages.
@@ -761,7 +775,9 @@ impl backend::Commands<Metal> for Commands {
 		let Some(buffer) = Self::buffer(&self.shared, &mut self.buffer) else {
 			return;
 		};
-		let setup = self.pass.get_or_insert_with(|| self.shared.pass_setups.take());
+		let setup = self
+			.pass
+			.get_or_insert_with(|| self.shared.pass_setups.take());
 		let Some(render) = setup.begin(buffer, desc) else {
 			setup.textures(None, None, None);
 			self

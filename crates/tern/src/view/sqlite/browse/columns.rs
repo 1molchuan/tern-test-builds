@@ -8,11 +8,11 @@
 //!
 //! - header click sorts by that column alone (again: flips), ⌘-click adds it to
 //!   (or flips it in) a multi-column sort; Clear Sorting.
-//! - the header menu: Select column, Copy name; Freeze columns up to here,
-//!   Hide column(s), Show all columns (while some are hidden), Show rowid
-//!   column (tables with a rowid); Edit display format…, Conditional
-//!   formats…, Unlock view editing (views: a pseudo primary key); the
-//!   Encoding submenu (this table… / all tables…).
+//! - the header menu: Select column, Copy name; Freeze columns up to here, Hide
+//!   column(s), Show all columns (while some are hidden), Show rowid column
+//!   (tables with a rowid); Edit display format…, Conditional formats…, Unlock
+//!   view editing (views: a pseudo primary key); the Encoding submenu (this
+//!   table… / all tables…).
 //! - resizing stores widths; a table first shown fits its columns.
 //! - the column tools: Clear Filters, Clear Sorting, Save table as ▾ (CSV,
 //!   JSON, view), the format toolbar toggle, Find column, and the global
@@ -554,20 +554,18 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 		);
 	}
 	// The table's text encoding, this one's or every table's.
-	items.push(
-		MenuItem::submenu(tr!("sqlite.browse_columns.encoding"), vec![
-			MenuItem::new(tr!("sqlite.menus.this_table"))
-				.sub(caps(Chord::SetEncoding))
-				.on_click(move |doc: &mut Document| {
-					crate::view::defer(doc, move |app| ask_encoding(app, id, false));
-				}),
-			MenuItem::new(tr!("sqlite.menus.all_tables"))
-				.sub(caps(Chord::SetEncodingAll))
-				.on_click(move |doc: &mut Document| {
-					crate::view::defer(doc, move |app| ask_encoding(app, id, true));
-				}),
-		]),
-	);
+	items.push(MenuItem::submenu(tr!("sqlite.browse_columns.encoding"), vec![
+		MenuItem::new(tr!("sqlite.menus.this_table"))
+			.sub(caps(Chord::SetEncoding))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| ask_encoding(app, id, false));
+			}),
+		MenuItem::new(tr!("sqlite.menus.all_tables"))
+			.sub(caps(Chord::SetEncodingAll))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| ask_encoding(app, id, true));
+			}),
+	]));
 	drop(tab);
 	menus::open_at(app, x, y, items);
 }

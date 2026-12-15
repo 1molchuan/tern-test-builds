@@ -176,10 +176,7 @@ fn forwarded_requests_drop_the_gate_cookie() {
 		b"GET / HTTP/1.1\r\nHost: 127.0.0.1:9\r\nCookie: a=1; b=2\r\n\r\n".to_vec()
 	);
 	let alone = b"GET / HTTP/1.1\r\ncookie: tern-7=s3cret\r\nAccept: */*\r\n\r\n";
-	assert_eq!(
-		uncookied(alone, "tern-7"),
-		b"GET / HTTP/1.1\r\nAccept: */*\r\n\r\n".to_vec()
-	);
+	assert_eq!(uncookied(alone, "tern-7"), b"GET / HTTP/1.1\r\nAccept: */*\r\n\r\n".to_vec());
 }
 
 /// A `localhost` address loads through the gate on the files server, never
@@ -197,13 +194,17 @@ fn localhost_addresses_open_through_the_files_server() {
 	let loaded = origin.load(page, true).expect("forwarded");
 	let local = origin.forwards.lock()[0].local;
 	let secret = origin.secret.clone();
-	assert_eq!(loaded, format!("http://127.0.0.1:{}{GATE}{secret}/{local}/app?x=1#top", origin.port));
+	assert_eq!(
+		loaded,
+		format!("http://127.0.0.1:{}{GATE}{secret}/{local}/app?x=1#top", origin.port)
+	);
 	assert_eq!(origin.load(page, true), Some(loaded.clone()), "one port per host port");
 	assert_eq!(origin.shown(&loaded).as_deref(), Some(page));
 	let there = format!("http://127.0.0.1:{local}/app?x=1#top");
 	assert_eq!(origin.shown(&there).as_deref(), Some(page));
 
-	let head = |target: &str| format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").into_bytes();
+	let head =
+		|target: &str| format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").into_bytes();
 	let answer = origin
 		.opened(&head(&format!("{GATE}{secret}/{local}//evil.example/?x=1")))
 		.expect("opened");
@@ -212,7 +213,9 @@ fn localhost_addresses_open_through_the_files_server() {
 	assert!(answer.contains(&location), "{answer}");
 	let cookie = format!("Set-Cookie: {}={secret}; Path=/;", origin.cookie());
 	assert!(answer.contains(&cookie), "{answer}");
-	let root = origin.opened(&head(&format!("{GATE}{secret}/{local}"))).expect("opened");
+	let root = origin
+		.opened(&head(&format!("{GATE}{secret}/{local}")))
+		.expect("opened");
 	assert!(root.contains(&format!("Location: http://127.0.0.1:{local}/\r\n")), "{root}");
 	let other = "0".repeat(secret.len());
 	assert_eq!(origin.opened(&head(&format!("{GATE}{other}/{local}/app"))), None);

@@ -283,11 +283,11 @@ fn unescape_user(user: &str) -> String {
 			(b'%', Some(b)) => {
 				out.push(b);
 				i += 3;
-			}
+			},
 			(b, _) => {
 				out.push(b);
 				i += 1;
-			}
+			},
 		}
 	}
 	String::from_utf8(out).unwrap_or_else(|_| user.to_owned())

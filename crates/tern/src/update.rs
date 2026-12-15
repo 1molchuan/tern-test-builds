@@ -1035,7 +1035,9 @@ pub fn replaced(exe: &Path) -> bool {
 /// iCloud Drive and Tern's other grants. Elsewhere nothing needs the path.
 #[cfg(target_os = "macos")]
 fn runs_from(path: &Path) -> bool {
-	stencil_sys::process::executables().iter().any(|exe| exe.starts_with(path))
+	stencil_sys::process::executables()
+		.iter()
+		.any(|exe| exe.starts_with(path))
 }
 
 #[cfg(not(target_os = "macos"))]

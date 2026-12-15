@@ -403,15 +403,8 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: gfx::Vec2) -> bool {
 		},
 	};
 	let aim = end.aim();
-	doc.input.handles.grab = Some(Grab {
-		pointer,
-		owner,
-		fixed,
-		offset: aim - pos,
-		finger: pos,
-		from: pos,
-		armed: false,
-	});
+	doc.input.handles.grab =
+		Some(Grab { pointer, owner, fixed, offset: aim - pos, finger: pos, from: pos, armed: false });
 	doc.input.loupe = super::Loupe::Show(aim);
 	true
 }

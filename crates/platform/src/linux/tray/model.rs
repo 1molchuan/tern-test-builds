@@ -780,7 +780,10 @@ mod tests {
 		let sides: Vec<i32> = pixmaps(&mark, Rgb8::WHITE).iter().map(|p| p.side).collect();
 		assert_eq!(sides, [16, 22, 32, 36]);
 		let large = image(128, &vec![[0, 0, 0, 255]; 128 * 128], false);
-		let sides: Vec<i32> = pixmaps(&large, Rgb8::WHITE).iter().map(|p| p.side).collect();
+		let sides: Vec<i32> = pixmaps(&large, Rgb8::WHITE)
+			.iter()
+			.map(|p| p.side)
+			.collect();
 		assert_eq!(sides, SIDES.map(|side| side as i32));
 	}
 

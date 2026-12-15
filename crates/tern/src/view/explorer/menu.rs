@@ -129,16 +129,17 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 	} else {
 		vec![path.clone()]
 	};
-	let mut places = vec![
-		MenuItem::new("Copy Path")
-			.lead(Icon::Link)
-			.on_click(move |doc: &mut Document| {
-				let cp_paths = cp_paths.clone();
-				crate::view::defer(doc, move |app| {
-					ops::copy_paths_to_clipboard(app, pane_id, cp_paths);
-				});
-			}),
-	];
+	let mut places =
+		vec![
+			MenuItem::new("Copy Path")
+				.lead(Icon::Link)
+				.on_click(move |doc: &mut Document| {
+					let cp_paths = cp_paths.clone();
+					crate::view::defer(doc, move |app| {
+						ops::copy_paths_to_clipboard(app, pane_id, cp_paths);
+					});
+				}),
+		];
 	if local && !multi {
 		let p_rev = path.clone();
 		places.push(
@@ -315,14 +316,16 @@ pub fn show_background_menu(app: &mut Tern, pane_id: u64, x: f32, y: f32) {
 		));
 	}
 	let d_cp = dir.clone();
-	places.push(MenuItem::new("Copy Path").lead(Icon::Link).on_click(
-		move |doc: &mut Document| {
-			let d_cp = d_cp.clone();
-			crate::view::defer(doc, move |app| {
-				ops::copy_paths_to_clipboard(app, pane_id, vec![d_cp]);
-			});
-		},
-	));
+	places.push(
+		MenuItem::new("Copy Path")
+			.lead(Icon::Link)
+			.on_click(move |doc: &mut Document| {
+				let d_cp = d_cp.clone();
+				crate::view::defer(doc, move |app| {
+					ops::copy_paths_to_clipboard(app, pane_id, vec![d_cp]);
+				});
+			}),
+	);
 	if local {
 		let d_rev = dir.clone();
 		places.push(

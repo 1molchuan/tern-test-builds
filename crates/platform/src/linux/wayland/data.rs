@@ -170,7 +170,9 @@ impl Data {
 	/// What this process's selection serves, while it is the selection.
 	fn served(&self) -> Option<Arc<Payload>> {
 		let own = self.own.borrow();
-		own.as_ref().filter(|_| self.own_current.get()).map(|(_, payload)| Arc::clone(payload))
+		own.as_ref()
+			.filter(|_| self.own_current.get())
+			.map(|(_, payload)| Arc::clone(payload))
 	}
 
 	/// The selection's plain text.
@@ -228,7 +230,10 @@ impl Data {
 	/// The compositor announced a new selection.
 	fn set_selection(&self, offer: Option<WlDataOffer>) {
 		let marker = owner_mime();
-		let ours = offer.as_ref().and_then(offered).is_some_and(|o| o.mimes().contains(&marker));
+		let ours = offer
+			.as_ref()
+			.and_then(offered)
+			.is_some_and(|o| o.mimes().contains(&marker));
 		self.own_current.set(ours);
 		if let Some(old) = self.selection.replace(offer) {
 			old.destroy();

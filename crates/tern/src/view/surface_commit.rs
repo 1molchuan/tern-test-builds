@@ -49,11 +49,7 @@ pub struct SurfaceCommits {
 #[cfg(desktop)]
 enum Want {
 	/// Surface `surface` of pane `pane`, under `id`, for a chip's card.
-	Card {
-		pane:    u64,
-		surface: SurfaceId,
-		id:      ReadId,
-	},
+	Card { pane: u64, surface: SurfaceId, id: ReadId },
 	/// A chip clicked, to show the commit.
 	Open,
 }
@@ -218,7 +214,13 @@ pub const fn settled(_app: &Tern) -> bool {
 
 /// Hands lookup `id`'s answer to surface `surface` of pane `pane`, when its
 /// view is still there.
-fn give(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, card: Option<CommitCard>) -> bool {
+fn give(
+	app: &mut Tern,
+	pane: u64,
+	surface: SurfaceId,
+	id: ReadId,
+	card: Option<CommitCard>,
+) -> bool {
 	app.stage
 		.surfaces_only_mut(pane)
 		.is_some_and(|views| views.commit_read(surface, id, card))

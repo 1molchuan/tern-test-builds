@@ -60,17 +60,19 @@ impl Grid {
 			let rect = ui.rect_now(node).raw();
 			// A transform carrying the whole pane leaves the field alone
 			// as long as it doesn't change the caret in the cells' own px.
-			let at = ui.to_local(self.drawn.rows_el, rect.x, rect.y).map(|v| v.round());
+			let at = ui
+				.to_local(self.drawn.rows_el, rect.x, rect.y)
+				.map(|v| v.round());
 			let docked = ui.ancestors(node).any(|a| a == self.dock.el);
 			let composer = docked.then_some(node);
 			let program_shape = style.programs && style.shape.is_some();
 			let editor = composer_editor(ui, composer.filter(|_| effects || program_shape));
-			let fx = if docked && effects && !editor.is_some_and(|e| ui.has_class(e, "hosted"))
-			{
-				ui.to_local(self.editor.fx_top, rect.x, rect.y).and_then(|p0| {
-					let p1 = ui.to_local(self.editor.fx_top, rect.right(), rect.bottom())?;
-					Some(gfx::Rect::from_origin_size(p0, (p1 - p0).into()))
-				})
+			let fx = if docked && effects && !editor.is_some_and(|e| ui.has_class(e, "hosted")) {
+				ui.to_local(self.editor.fx_top, rect.x, rect.y)
+					.and_then(|p0| {
+						let p1 = ui.to_local(self.editor.fx_top, rect.right(), rect.bottom())?;
+						Some(gfx::Rect::from_origin_size(p0, (p1 - p0).into()))
+					})
 			} else {
 				None
 			};
@@ -155,8 +157,7 @@ impl Grid {
 	/// editor `.hosted`, `stencil_surface::View::host_text`): the caret
 	/// Tern draws there hides, and so do its glide's stand-in and effects.
 	fn composer_hosted(&self, ui: &Document) -> bool {
-		composer_editor(ui, self.editor.placement.composer)
-			.is_some_and(|e| ui.has_class(e, "hosted"))
+		composer_editor(ui, self.editor.placement.composer).is_some_and(|e| ui.has_class(e, "hosted"))
 	}
 
 	/// Puts the composer caret's shape and blink classes on the dock
@@ -399,7 +400,9 @@ impl Grid {
 }
 
 fn composer_editor(ui: &Document, caret: Option<NodeId>) -> Option<NodeId> {
-	caret.filter(|&c| ui.contains(c)).and_then(|c| ui.closest(c, ".sf-editor"))
+	caret
+		.filter(|&c| ui.contains(c))
+		.and_then(|c| ui.closest(c, ".sf-editor"))
 }
 
 fn composer_vim_mode(ui: &Document, editor: Option<NodeId>) -> bool {
@@ -437,7 +440,8 @@ mod tests {
 		let after = doc.rect(grid.input()).raw();
 		assert_eq!(after.x - before.x, 40.0);
 
-		doc.style(caret).set(P::Transform, Transform::translate(24.0, 0.0));
+		doc.style(caret)
+			.set(P::Transform, Transform::translate(24.0, 0.0));
 		doc.update(2.0);
 		grid.set_caret(&mut doc, Some(caret));
 		assert_eq!(doc.rect(grid.input()).raw().x - after.x, 24.0);

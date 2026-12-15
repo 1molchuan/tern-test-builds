@@ -1018,7 +1018,8 @@ impl From<Option<u64>> for Opened {
 }
 
 impl Files {
-	/// Whether the file service has a live link to `host`'s hub, so a read there can succeed.
+	/// Whether the file service has a live link to `host`'s hub, so a read there
+	/// can succeed.
 	pub(crate) fn reaches(&self, host: HostId) -> bool {
 		self.client.reaches(host)
 	}

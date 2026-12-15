@@ -2,12 +2,11 @@
 //! press, selecting, moving, creating, renaming and deleting
 //! (files-browse-07 to -12).
 //!
-//! - **The title menu** chooses the tree and how it shows (Follow the Tab
-//!   again when a folder is pinned, Open Folder…, Hosts…, hidden and ignored
-//!   files, the sort, Refresh); **⋯** acts on the folder (New Tab Here, cd
-//!   Here over a terminal, Split Here, Pin as Root unless it is the pinned
-//!   root, Copy Path, Share…, Select); **+** makes something (New File, New
-//!   Folder, Paste).
+//! - **The title menu** chooses the tree and how it shows (Follow the Tab again
+//!   when a folder is pinned, Open Folder…, Hosts…, hidden and ignored files,
+//!   the sort, Refresh); **⋯** acts on the folder (New Tab Here, cd Here over a
+//!   terminal, Split Here, Pin as Root unless it is the pinned root, Copy Path,
+//!   Share…, Select); **+** makes something (New File, New Folder, Paste).
 //! - **The long press** lifts the row: the page dims and blurs under a preview
 //!   (a file's head with its changes marked, a folder's first entries) and the
 //!   whole menu (`div.fb-lift`), a medium impact as it lifts.

@@ -264,9 +264,13 @@ unsafe extern "C" fn on_download_started(
 	unsafe {
 		let destination: glib::Callback =
 			std::mem::transmute(on_destination as unsafe extern "C" fn(_, _, _) -> _);
-		engine
-			.glib()
-			.connect(download, c"decide-destination", destination, std::ptr::null_mut(), None);
+		engine.glib().connect(
+			download,
+			c"decide-destination",
+			destination,
+			std::ptr::null_mut(),
+			None,
+		);
 	}
 }
 

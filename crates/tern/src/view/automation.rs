@@ -1079,7 +1079,8 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	{
 		return Err(Fail::new(
 			"unsupported",
-			"web links open in the default browser here (Settings › General › Links): open the page there",
+			"web links open in the default browser here (Settings › General › Links): open the page \
+			 there",
 		));
 	}
 	let page = Page { profile, ..Page::new(url.clone()) };

@@ -803,7 +803,10 @@ impl Canvas {
 					// Only a fading group needs proof that its draws don't
 					// overlap. A custom filter can spread outside these bounds.
 					let bounds = if fades
-						&& !inner.filters.iter().any(|f| matches!(f, Filter::Custom { .. }))
+						&& !inner
+							.filters
+							.iter()
+							.any(|f| matches!(f, Filter::Custom { .. }))
 					{
 						let (_, transform) = sh.slots.values(inner);
 						let spread = inner.bounds.outset(filter_margin(&inner.filters));

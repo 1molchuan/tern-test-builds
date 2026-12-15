@@ -1599,7 +1599,11 @@ fn numbers(held: bool, press: &KeyPress, down: bool, option: bool, keyboard: Key
 	let mut m = press.mods;
 	let picks = |m: Modifiers| {
 		let option_alone = option && m.alt && !m.alt_right && !(m.secondary || m.shift || m.primary);
-		let cmd = if keyboard.is_pc() { m.primary && m.shift } else { m.primary && !m.shift };
+		let cmd = if keyboard.is_pc() {
+			m.primary && m.shift
+		} else {
+			m.primary && !m.shift
+		};
 		option_alone || (cmd && !m.alt && !m.secondary)
 	};
 	match press.key {
@@ -2477,7 +2481,8 @@ mod tests {
 		let alt = mods(false, false, true, false);
 		let chord = KeyPress::new;
 		let option = OPTION;
-		let numbers = |held, press: &KeyPress, down| numbers(held, press, down, true, Keyboard::Apple);
+		let numbers =
+			|held, press: &KeyPress, down| numbers(held, press, down, true, Keyboard::Apple);
 		// macOS and the web report ⌥'s own flag after the change, Wayland
 		// before it.
 		assert!(numbers(false, &chord(option, alt), true));
@@ -2527,11 +2532,15 @@ mod tests {
 		let pc = |held, press: &KeyPress, down| numbers(held, press, down, true, Keyboard::Linux);
 		assert!(!pc(false, &chord(cmd_key, cmd), true), "Ctrl alone");
 		assert!(pc(false, &chord(Key::Other(Code::ShiftLeft), cmd), true), "then Shift");
-		assert!(pc(false, &chord(cmd_key, mods(true, false, false, false)), true), "Shift, then Ctrl");
+		assert!(
+			pc(false, &chord(cmd_key, mods(true, false, false, false)), true),
+			"Shift, then Ctrl"
+		);
 		assert!(pc(true, &chord(Key::Char('2'), ctrl_shift), true));
 		assert!(!pc(true, &chord(Key::Other(Code::ShiftLeft), ctrl_shift), false), "Shift up");
 		// ⌥ that types characters shows none; ⌘ still does.
-		let typing = |held, press: &KeyPress, down| numbers(held, press, down, false, Keyboard::Apple);
+		let typing =
+			|held, press: &KeyPress, down| numbers(held, press, down, false, Keyboard::Apple);
 		assert!(!typing(false, &chord(OPTION, NONE), true));
 		assert!(typing(false, &chord(cmd_key, NONE), true));
 	}

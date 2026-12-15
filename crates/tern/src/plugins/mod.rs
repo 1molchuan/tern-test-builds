@@ -880,31 +880,31 @@ impl HoverSink {
 /// language servers do.
 pub struct EditorHover {
 	/// The file pane.
-	pub pane:      u64,
+	pub pane:     u64,
 	/// The file's host (its name).
-	pub host:      String,
+	pub host:     String,
 	/// The file's path, absolute on its host.
-	pub path:      String,
+	pub path:     String,
 	/// Its `file://` URI.
-	pub uri:       String,
+	pub uri:      String,
 	/// Its language server language id, when Tern knows one.
-	pub language:  Option<&'static str>,
+	pub language: Option<&'static str>,
 	/// The text version the position belongs to.
-	pub revision:  u64,
+	pub revision: u64,
 	/// The byte offset under the pointer.
-	pub byte:      usize,
+	pub byte:     usize,
 	/// The position under the pointer.
-	pub position:  (u32, u32),
+	pub position: (u32, u32),
 	/// The word's start and end.
-	pub range:     ((u32, u32), (u32, u32)),
+	pub range:    ((u32, u32), (u32, u32)),
 	/// The word.
-	pub word:      String,
+	pub word:     String,
 	/// The editor's text, unsaved changes included (`ev:read()`).
-	pub text:      std::rc::Rc<std::cell::RefCell<stencil_code::Document>>,
+	pub text:     std::rc::Rc<std::cell::RefCell<stencil_code::Document>>,
 	/// The round this hover opened in `sink`.
-	pub seq:       u64,
+	pub seq:      u64,
 	/// Where `ev:reply(markdown)` puts its answer.
-	pub sink:      HoverSink,
+	pub sink:     HoverSink,
 }
 
 /// The Files pane as a header button's handler sees it.

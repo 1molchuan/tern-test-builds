@@ -944,8 +944,7 @@ impl VideoView {
 	/// pointer on it holds it, while a pause sits under the pointer, or
 	/// until `hud_until`; asks for a frame then to take it down.
 	fn sync_hud(&mut self, doc: &mut Document) {
-		let held =
-			self.over_hud || self.scrubbing_vol || self.timeline_state.borrow().scrubbing;
+		let held = self.over_hud || self.scrubbing_vol || self.timeline_state.borrow().scrubbing;
 		let fresh = doc.now < self.hud_until;
 		let up = self.player.is_some() && (held || fresh || (self.hover && !self.shown_playing));
 		if up != self.shown_hud {

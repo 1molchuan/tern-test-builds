@@ -27,10 +27,10 @@
 //!   refused); an endpoint id is the key, so it connects straight away. Once
 //!   attached the dialog closes on the host's sessions (offering the host's
 //!   running windows when it kept none for this one:
-//!   [`super::picker::offer_host_windows`]). Hosts in
-//!   `~/.ssh/config` not added yet are listed too: one of them, or a host a
-//!   plain connect could not reach or log in to, is set up over SSH in place
-//!   (`setup`: Tern installed, its service started, the key pinned).
+//!   [`super::picker::offer_host_windows`]). Hosts in `~/.ssh/config` not added
+//!   yet are listed too: one of them, or a host a plain connect could not reach
+//!   or log in to, is set up over SSH in place (`setup`: Tern installed, its
+//!   service started, the key pinned).
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H; a remote
 //!   host's row there also has a Disconnect button, `palette::host_buttons`),
 //!   New session on host, Disconnect from host, Forget saved host (those saved

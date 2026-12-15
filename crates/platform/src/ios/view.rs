@@ -2255,7 +2255,14 @@ impl StencilView {
 		if keys::is_right_alt(usage) {
 			self.ivars().right_alt.set(down);
 		}
-		if !down && self.ivars().held_key.borrow().as_ref().is_some_and(|(held, ..)| *held == usage) {
+		if !down
+			&& self
+				.ivars()
+				.held_key
+				.borrow()
+				.as_ref()
+				.is_some_and(|(held, ..)| *held == usage)
+		{
 			self.stop_repeat();
 		}
 		if self.ivars().document.borrow().is_composing() {

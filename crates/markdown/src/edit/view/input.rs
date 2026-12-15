@@ -563,7 +563,13 @@ pub fn scroll_rect_into_view(ui: &mut Document, s: NodeId, rect: Rect, margin: f
 /// (a code block's or table's overflow) the least that brings `rect`
 /// (viewport px) `margin` px inside it, innermost first, so a caret moved
 /// past a long line's visible end stays in sight.
-pub fn scroll_rect_into_view_x(ui: &mut Document, node: NodeId, root: NodeId, rect: Rect, margin: f32) {
+pub fn scroll_rect_into_view_x(
+	ui: &mut Document,
+	node: NodeId,
+	root: NodeId,
+	rect: Rect,
+	margin: f32,
+) {
 	let boxes: Vec<NodeId> = ui
 		.ancestors(node)
 		.take_while(|&a| a != root)

@@ -995,11 +995,13 @@ fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 				.is_some_and(|t| t.results.borrow().has_rows())
 		});
 	let copy_row = |label: &str, keys: MenuChild, mode: CopyMode| {
-		MenuItem::new(label).sub(keys).on_click(move |doc: &mut Document| {
-			crate::view::defer(doc, move |app| {
-				copy(app, id, mode);
-			});
-		})
+		MenuItem::new(label)
+			.sub(keys)
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					copy(app, id, mode);
+				});
+			})
 	};
 	let mut items = Vec::new();
 	if any {

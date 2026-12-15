@@ -211,10 +211,9 @@ impl Link {
 			|| user.len() > MAX_NAME
 			|| user.starts_with('-')
 			|| user.trim() != user
-			|| user
-				.chars()
-				.any(|c| c.is_control() || (c.is_whitespace() && c != ' ') || matches!(c, '@' | ':' | '/'))
-		{
+			|| user.chars().any(|c| {
+				c.is_control() || (c.is_whitespace() && c != ' ') || matches!(c, '@' | ':' | '/')
+			}) {
 			return Err(LinkError::BadUser);
 		}
 		let secret = key.ok_or(LinkError::Missing("code"))?;
@@ -796,12 +795,16 @@ fn terminal_qr(qr: &qrcodegen::QrCode) -> String {
 	for y in span.clone().step_by(2) {
 		// Black on bright white.
 		out.push_str("\x1b[30;107m");
-		out.extend(span.clone().map(|x| match (qr.get_module(x, y), qr.get_module(x, y + 1)) {
-			(true, true) => '█',
-			(true, false) => '▀',
-			(false, true) => '▄',
-			(false, false) => ' ',
-		}));
+		out.extend(
+			span
+				.clone()
+				.map(|x| match (qr.get_module(x, y), qr.get_module(x, y + 1)) {
+					(true, true) => '█',
+					(true, false) => '▀',
+					(false, true) => '▄',
+					(false, false) => ' ',
+				}),
+		);
 		out.push_str("\x1b[0m\n");
 	}
 	out.pop();

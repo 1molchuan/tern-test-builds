@@ -444,11 +444,11 @@ pub use ios::{Host, Proxy, RowKey};
 pub use linux::{GpuDisplay, GpuSurface, Host, Proxy, Window, gpu_display};
 #[cfg(feature = "locale")]
 pub use locale::{NumberFormat, hour12, number_format, preferred_languages};
-#[cfg(target_os = "macos")]
-pub use mac::{Host, Proxy, Window};
 /// WebExtensions in `WKWebView` pages (macOS 15.4 and later).
 #[cfg(all(target_os = "macos", feature = "webview"))]
 pub use mac::webext;
+#[cfg(target_os = "macos")]
+pub use mac::{Host, Proxy, Window};
 #[cfg(feature = "tray")]
 pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};

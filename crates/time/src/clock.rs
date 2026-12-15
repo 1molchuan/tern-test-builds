@@ -61,7 +61,9 @@ fn system_zone() -> jiff::tz::TimeZone {
 	static LAST: Mutex<Option<(String, jiff::tz::TimeZone)>> = Mutex::new(None);
 	let local = NSTimeZone::localTimeZone();
 	let name = local.name().to_string();
-	let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+	let mut last = LAST
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
 	if let Some((known, tz)) = last.as_ref()
 		&& *known == name
 	{

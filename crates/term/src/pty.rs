@@ -869,7 +869,8 @@ impl Terminal {
 		if let Some(token) = &resume_token {
 			env.set(crate::resume::TOKEN_ENV, token.as_str());
 		}
-		let integrated = shell_dir().is_some_and(|dir| shell::inject(program, &mut args, &mut env, dir));
+		let integrated =
+			shell_dir().is_some_and(|dir| shell::inject(program, &mut args, &mut env, dir));
 		let (program, args) = match launcher.split_first() {
 			Some((first, rest)) => {
 				let line = rest.iter().map(|arg| (*arg).to_owned());
@@ -888,19 +889,19 @@ impl Terminal {
 			screen.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
 		}
 		Ok(Self {
-			backend:             Backend::Pty(local),
-			state:               parse::Lease::new(screen),
-			status:              None,
-			last_mouse_cell:     None,
-			held_button:         None,
-			focus:               None,
-			held_update:         None,
-			predicted_at:        None,
-			lens_at:             None,
-			untold:              false,
+			backend: Backend::Pty(local),
+			state: parse::Lease::new(screen),
+			status: None,
+			last_mouse_cell: None,
+			held_button: None,
+			focus: None,
+			held_update: None,
+			predicted_at: None,
+			lens_at: None,
+			untold: false,
 			#[cfg(unix)]
-			asking:              None,
-			held:                None,
+			asking: None,
+			held: None,
 			integrated,
 		})
 	}

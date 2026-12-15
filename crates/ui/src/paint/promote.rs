@@ -749,11 +749,7 @@ mod tests {
 		let mut p = Promotion {
 			groups: vec![
 				Group { root: outer, targets: smallvec![target], busy: false },
-				Group {
-					root:    other,
-					targets: smallvec![other_target],
-					busy:    false,
-				},
+				Group { root: other, targets: smallvec![other_target], busy: false },
 				Group { root: failed, targets: smallvec![], busy: false },
 			],
 			..Promotion::default()
@@ -790,11 +786,7 @@ mod tests {
 		super::super::invalidate(&mut doc, 1);
 
 		let mut p = Promotion {
-			groups: vec![Group {
-				root:    pane,
-				targets: smallvec![target],
-				busy:    false,
-			}],
+			groups: vec![Group { root: pane, targets: smallvec![target], busy: false }],
 			..Promotion::default()
 		};
 		p.index_groups();

@@ -797,7 +797,10 @@ mod tests {
 		assert!(!parse("ls '$x' \\$y").unwrap().expands);
 		// Quoted or escaped, a `$` is text.
 		assert_eq!(args("ls '$x' \\$y"), ("ls".to_owned(), vec!["$x".to_owned(), "$y".to_owned()]));
-		assert_eq!(args("echo cost: $"), ("echo".to_owned(), vec!["cost:".to_owned(), "$".to_owned()]));
+		assert_eq!(
+			args("echo cost: $"),
+			("echo".to_owned(), vec!["cost:".to_owned(), "$".to_owned()])
+		);
 	}
 
 	#[test]

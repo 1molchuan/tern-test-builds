@@ -434,40 +434,40 @@ pub struct Polled {
 /// Everything the windows share.
 pub struct Shared {
 	/// The display server.
-	pub server:   Server,
+	pub server:           Server,
 	/// Open windows, oldest first.
-	pub windows:  RefCell<Vec<Rc<Win>>>,
+	pub windows:          RefCell<Vec<Rc<Win>>>,
 	/// Input state.
-	pub seat:     Seat,
+	pub seat:             Seat,
 	/// Cross-thread wakes and messages.
-	pub waker:    Arc<Waker>,
+	pub waker:            Arc<Waker>,
 	/// The desktop's settings, notifications and file manager on the
 	/// session bus, served by a thread that ends once this is dropped; `None`
 	/// when it cannot start.
-	pub desktop:  Option<super::desktop::Desktop>,
+	pub desktop:          Option<super::desktop::Desktop>,
 	/// The desktop's settings.
-	pub settings: Cell<DesktopSettings>,
+	pub settings:         Cell<DesktopSettings>,
 	/// The activation token of the user's last action on a notification,
 	/// until a window activates with it: a compositor moves focus only for
 	/// a token of a recent input event, and the window's own last one went
 	/// with the focus.
 	pub activation_token: RefCell<Option<String>>,
 	/// The app's answer to the drag event being handled.
-	pub drop:     DropAnswer,
+	pub drop:             DropAnswer,
 	/// Id of the next window.
-	next_window:  Cell<u64>,
+	next_window:          Cell<u64>,
 	/// The app asked to quit.
-	pub quitting: Cell<bool>,
+	pub quitting:         Cell<bool>,
 	/// The web engine's GLib main context, driven by the loop once a web
 	/// view loaded an engine.
 	#[cfg(feature = "webview")]
-	pub glib:     Cell<Option<&'static Glib>>,
+	pub glib:             Cell<Option<&'static Glib>>,
 	/// The descriptors the loop polls: the server's connection, the waker,
 	/// then the web engine's (kept between turns).
-	fds:          RefCell<Vec<libc::pollfd>>,
+	fds:                  RefCell<Vec<libc::pollfd>>,
 	/// Windows that turned the global input monitor on, in that order.
 	#[cfg(feature = "global-input")]
-	monitoring:   RefCell<Vec<u64>>,
+	monitoring:           RefCell<Vec<u64>>,
 }
 
 impl Shared {

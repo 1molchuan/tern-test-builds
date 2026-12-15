@@ -441,11 +441,11 @@ impl Toplevel {
 		if mapped {
 			self.update_period();
 			if self.focus_on_map.take() {
-				let _ = self.x.xcb.set_input_focus(
-					InputFocus::PARENT,
-					self.window,
-					x11rb::CURRENT_TIME,
-				);
+				let _ =
+					self
+						.x
+						.xcb
+						.set_input_focus(InputFocus::PARENT, self.window, x11rb::CURRENT_TIME);
 			}
 		}
 		self.reconfigure(win);
@@ -480,13 +480,11 @@ impl Toplevel {
 		// window unless it fills the screen along an axis, as i3's tiled
 		// windows mostly do (it ignores their resize requests).
 		let resizes = allowed.unwrap_or_else(|| {
-			!has(atoms._NET_WM_STATE_MAXIMIZED_VERT)
-				&& !has(atoms._NET_WM_STATE_MAXIMIZED_HORZ)
-				&& {
-					let supported = self.x.wm_supported();
-					!supported.contains(&atoms._NET_WM_ALLOWED_ACTIONS)
-						&& supported.contains(&atoms._NET_WM_MOVERESIZE)
-				}
+			!has(atoms._NET_WM_STATE_MAXIMIZED_VERT) && !has(atoms._NET_WM_STATE_MAXIMIZED_HORZ) && {
+				let supported = self.x.wm_supported();
+				!supported.contains(&atoms._NET_WM_ALLOWED_ACTIONS)
+					&& supported.contains(&atoms._NET_WM_MOVERESIZE)
+			}
 		});
 		self.wm_resizes.set(resizes);
 		let wm = States {

@@ -373,7 +373,9 @@ pub(crate) fn resolve_server(
 	}
 	let found = found.or_else(|| {
 		specs().find_map(|spec| {
-			let (binary, node) = zed.iter().find_map(|dir| zed_server(dir, spec.binary, &path))?;
+			let (binary, node) = zed
+				.iter()
+				.find_map(|dir| zed_server(dir, spec.binary, &path))?;
 			Some((spec, binary, node))
 		})
 	});
@@ -438,9 +440,10 @@ pub(crate) fn zed_languages(var: impl Fn(&str) -> Option<std::ffi::OsString>) ->
 }
 
 /// `binary` among the servers Zed downloaded into `languages`: an npm package's
-/// `node_modules/.bin` entry, or a versioned download (`rust-analyzer-2025-06-02`,
-/// `clangd_19.1.2/bin/clangd`), newest first. Also Zed's own Node.js folder when
-/// the server is an npm package and `path` runs no `node`.
+/// `node_modules/.bin` entry, or a versioned download
+/// (`rust-analyzer-2025-06-02`, `clangd_19.1.2/bin/clangd`), newest first. Also
+/// Zed's own Node.js folder when the server is an npm package and `path` runs
+/// no `node`.
 #[cfg(native)]
 fn zed_server(
 	languages: &Path,
@@ -471,7 +474,10 @@ fn zed_server(
 	}
 	for adapter in &adapters {
 		for entry in sorted_desc(adapter) {
-			let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+			let name = entry
+				.file_name()
+				.and_then(|n| n.to_str())
+				.unwrap_or_default();
 			let versioned = name
 				.strip_prefix(binary)
 				.is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']));
@@ -595,7 +601,8 @@ mod tests {
 
 		let rust = resolve_server("rust", Path::new("/tmp"), &cfg, "".as_ref(), &zed).unwrap();
 		assert_eq!(rust.command, newest);
-		let shell = resolve_server("shellscript", Path::new("/tmp"), &cfg, "".as_ref(), &zed).unwrap();
+		let shell =
+			resolve_server("shellscript", Path::new("/tmp"), &cfg, "".as_ref(), &zed).unwrap();
 		assert_eq!(shell.command, bash);
 		assert_eq!(shell.args, ["start"]);
 		assert!(

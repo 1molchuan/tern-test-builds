@@ -630,9 +630,8 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 				.map(|f| f.handle)
 		})
 		.map_or_default(|h| h.value(&app.ui));
-	let help_item = MenuItem::new(tr!("sqlite.browse_filters.what_s_this")).on_click(
-		move |doc: &mut Document| crate::view::defer(doc, move |app| help(app, id, x, y)),
-	);
+	let help_item = MenuItem::new(tr!("sqlite.browse_filters.what_s_this"))
+		.on_click(move |doc: &mut Document| crate::view::defer(doc, move |app| help(app, id, x, y)));
 	let Some(col) = col else {
 		menus::open_at(app, x, y, vec![help_item]);
 		return;
@@ -652,16 +651,14 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 		MenuItem::separator(),
 	];
 	if !text.is_empty() {
-		items.push(
-			MenuItem::new(tr!("sqlite.browse_filters.use_for_conditional_format")).on_click(
-				move |doc: &mut Document| {
-					let t = text.clone();
-					crate::view::defer(doc, move |app| {
-						super::condformats::add_from_filter(app, id, col, &t);
-					});
-				},
-			),
-		);
+		items.push(MenuItem::new(tr!("sqlite.browse_filters.use_for_conditional_format")).on_click(
+			move |doc: &mut Document| {
+				let t = text.clone();
+				crate::view::defer(doc, move |app| {
+					super::condformats::add_from_filter(app, id, col, &t);
+				});
+			},
+		));
 	}
 	items.push(
 		MenuItem::new(tr!("sqlite.browse_filters.edit_conditional_formats"))

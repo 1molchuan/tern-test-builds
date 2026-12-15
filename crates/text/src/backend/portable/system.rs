@@ -70,7 +70,10 @@ pub fn register_font_folder(dir: &Path) -> usize {
 	if !registered.dirs.iter().any(|known| known == dir) {
 		registered.dirs.push(dir.to_owned());
 	}
-	let before = registered.index.as_ref().map_or(0, |index| index.scan.len());
+	let before = registered
+		.index
+		.as_ref()
+		.map_or(0, |index| index.scan.len());
 	let index = Index::scan(&dedupe(registered.dirs.clone()));
 	let gained = index.scan.len().saturating_sub(before);
 	registered.index = Some(Arc::new(index));

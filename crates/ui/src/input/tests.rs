@@ -6878,14 +6878,14 @@ fn wheeling_during_a_selection_drag_extends_it_to_the_text_under_the_pointer() {
 	send_real(&mut app, move_at(30.0, 30.0));
 	let before = selection_text(&app.ui).len();
 	send_real(&mut app, InputEvent::Wheel {
-		x: 30.0,
-		y: 30.0,
-		dx: 0.0,
-		dy: 200.0,
-		precise: true,
-		phase: ScrollPhase::Changed,
+		x:        30.0,
+		y:        30.0,
+		dx:       0.0,
+		dy:       200.0,
+		precise:  true,
+		phase:    ScrollPhase::Changed,
 		momentum: ScrollPhase::None,
-		mods: Modifiers::default(),
+		mods:     Modifiers::default(),
 	});
 	app.ui.update(16.0);
 	assert!(app.ui.node(p).scroll[1] > 0.0, "the wheel scrolled the box");

@@ -109,31 +109,31 @@ pub(super) struct Hardware {
 /// One submission lane: every recorder and writer on this queue shares
 /// its ordering, staging pool and completion serials.
 pub(super) struct Shared {
-	hardware:              Arc<Hardware>,
-	pub(super) queue:      Retained<ProtocolObject<dyn MTLCommandQueue>>,
+	hardware:               Arc<Hardware>,
+	pub(super) queue:       Retained<ProtocolObject<dyn MTLCommandQueue>>,
 	/// Command buffers committed and not completed. Apart from the rest,
 	/// so a completion handler lets go of the device before it says the
 	/// buffer completed: once [`Device::wait`] returns, no handler holds
 	/// the device, and dropping its last handle drops it there and then
 	/// (writing its binary archive).
-	pub(super) flight:     Arc<Flight>,
+	pub(super) flight:      Arc<Flight>,
 	/// Command buffers made and not yet completed or dropped.
-	outstanding:           AtomicUsize,
+	outstanding:            AtomicUsize,
 	/// Buffer and texture writes waiting for the next submission; priority
 	/// inheritance lets UI writers and couriers lend priority to the holder.
-	uploads:               PriorityMutex<Uploads>,
+	uploads:                PriorityMutex<Uploads>,
 	/// A taken batch must reach the queue before another submission may
 	/// take later writes. Writers can continue staging during encoding.
 	/// Priority inheritance lets the UI and couriers lend priority to the
 	/// holder while it encodes and commits a fused batch.
-	upload_order:          PriorityMutex<()>,
+	upload_order:           PriorityMutex<()>,
 	/// Window recordings' storage between frames.
-	pub(super) recordings: RecordingPool,
+	pub(super) recordings:  RecordingPool,
 	/// The pass descriptor and attachment objects for the next recorder.
 	pub(super) pass_setups: PassPool,
 	/// The largest readback staging buffer of at most [`READBACK_KEEP`]
 	/// bytes, idle: the next readback that fits copies into it.
-	readback:              Mutex<Option<Staging>>,
+	readback:               Mutex<Option<Staging>>,
 }
 
 impl std::ops::Deref for Shared {

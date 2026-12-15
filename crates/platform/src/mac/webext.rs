@@ -36,7 +36,7 @@ use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSView};
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
 	NSArray, NSDictionary, NSError, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
-	NSURL, NSUInteger, ns_string,
+	NSUInteger, NSURL, ns_string,
 };
 use objc2_web_kit::{
 	WKWebExtension, WKWebExtensionAction, WKWebExtensionContext,
@@ -201,9 +201,8 @@ fn start(mtm: MainThreadMarker) -> State {
 	// SAFETY: the default persistent configuration, on the main thread.
 	let configuration = unsafe { WKWebExtensionControllerConfiguration::defaultConfiguration(mtm) };
 	// SAFETY: the controller's designated initializer with a configuration.
-	let controller = unsafe {
-		WKWebExtensionController::initWithConfiguration(mtm.alloc(), &configuration)
-	};
+	let controller =
+		unsafe { WKWebExtensionController::initWithConfiguration(mtm.alloc(), &configuration) };
 	let delegate = Delegate::new(mtm);
 	// SAFETY: the state keeps the delegate alive as long as the controller.
 	unsafe { controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
@@ -726,7 +725,9 @@ define_class!(
 impl ExtTab {
 	/// The tab of web view `id`, `web`.
 	fn new(mtm: MainThreadMarker, id: WebViewId, web: &WKWebView) -> Retained<Self> {
-		let this = mtm.alloc::<Self>().set_ivars(TabIvars { id, web: Weak::from(web) });
+		let this = mtm
+			.alloc::<Self>()
+			.set_ivars(TabIvars { id, web: Weak::from(web) });
 		// SAFETY: NSObject's designated initializer.
 		unsafe { msg_send![super(this), init] }
 	}
@@ -750,11 +751,13 @@ define_class!(
 			&self,
 			_context: &WKWebExtensionContext,
 		) -> Retained<NSArray<ProtocolObject<dyn WKWebExtensionTab>>> {
-			let tabs: Vec<Retained<ProtocolObject<dyn WKWebExtensionTab>>> = TABS.with_borrow(|tabs| {
-				tabs.iter()
-					.map(|t| ProtocolObject::from_retained(t.tab.clone()))
-					.collect()
-			});
+			let tabs: Vec<Retained<ProtocolObject<dyn WKWebExtensionTab>>> =
+				TABS.with_borrow(|tabs| {
+					tabs
+						.iter()
+						.map(|t| ProtocolObject::from_retained(t.tab.clone()))
+						.collect()
+				});
 			NSArray::from_retained_slice(&tabs)
 		}
 

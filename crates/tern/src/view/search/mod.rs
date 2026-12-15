@@ -380,8 +380,7 @@ fn show(app: &mut Tern, query: Option<String>, folder: Option<(HostId, PathBuf)>
 			_ => (here.or_else(|| app.search.target.clone()), None),
 		},
 	};
-	let moved =
-		target.is_some() && (target != app.search.target || pinned.is_some() != was_pinned);
+	let moved = target.is_some() && (target != app.search.target || pinned.is_some() != was_pinned);
 	if moved {
 		if let Some((host, dir)) = &target {
 			app.search.place = place(*host, dir, pinned.is_some());

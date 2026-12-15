@@ -219,10 +219,15 @@ fn dir(cwd: &Path, home: Option<&Path>) -> Dir {
 	let under_home = home.and_then(|h| cwd.strip_prefix(h).ok().map(|rel| (h, rel)));
 	let (root, base, rel) = if let Some((home, rel)) = under_home {
 		(String::from("~"), home.to_path_buf(), rel.to_path_buf())
-	} else if cfg!(windows) && let Some(posix) = cwd.to_str().filter(|s| s.starts_with('/')) {
+	} else if cfg!(windows)
+		&& let Some(posix) = cwd.to_str().filter(|s| s.starts_with('/'))
+	{
 		// A remote shell's POSIX path: `Path` on Windows reads its `/` as `\`
 		// and the badge showed `/\home\user`, so it is split as POSIX.
-		let rel = posix.split('/').filter(|p| !p.is_empty()).collect::<PathBuf>();
+		let rel = posix
+			.split('/')
+			.filter(|p| !p.is_empty())
+			.collect::<PathBuf>();
 		(String::from("/"), PathBuf::from("/"), rel)
 	} else {
 		let mut root = PathBuf::new();

@@ -14,10 +14,10 @@
 //!   subtree in, collapsing removes its range, and a folder's refresh rewrites
 //!   only its own range. Chains of folders that each hold one folder show as
 //!   one row (compact folders) when [`View::compact`] is on.
-//! - A [`View`] may show each folder's entries by another key
-//!   ([`View::by`]): the rows follow it while `Tree::kids` keeps the name
-//!   order lookups need. A manual order is the front end's, set per folder
-//!   as ranks ([`Tree::set_ranks`]).
+//! - A [`View`] may show each folder's entries by another key ([`View::by`]):
+//!   the rows follow it while `Tree::kids` keeps the name order lookups need. A
+//!   manual order is the front end's, set per folder as ranks
+//!   ([`Tree::set_ranks`]).
 
 use std::{
 	borrow::Cow,

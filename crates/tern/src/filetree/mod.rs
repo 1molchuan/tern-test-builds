@@ -650,7 +650,12 @@ pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
 	// A Windows host's directory is absolute on any machine, though not to
 	// this one's `Path` (`C:\x` has no root on a Mac); `/C:/x`, as OSC 7's
 	// `file:` URL writes it, is `C:/x` to that host.
-	if let Some(windows) = pane.dir.path.to_str().and_then(crate::pathlink::windows_absolute) {
+	if let Some(windows) = pane
+		.dir
+		.path
+		.to_str()
+		.and_then(crate::pathlink::windows_absolute)
+	{
 		return Some((host, PathBuf::from(windows), false));
 	}
 	if !pane.dir.path.has_root() {
@@ -1204,7 +1209,9 @@ fn listed(
 	let held = (rows == Rows::Now).then(|| Held::of(root));
 	root.tree.merge(node, listing);
 	let order = files.store.order(&root.identity, &root.abs(dir));
-	root.tree.set_ranks(node, order.iter().map(String::as_bytes));
+	root
+		.tree
+		.set_ranks(node, order.iter().map(String::as_bytes));
 	if first && node == root.tree.root() {
 		root.first_rows = Some(root.opened_at.elapsed().as_secs_f32() * 1000.0);
 	}
@@ -1706,7 +1713,9 @@ fn keep_place(files: &mut Files, host: HostId, from: &Path, to: &Path, view: Vie
 	};
 	if root.tree.load(node) == Load::Loaded {
 		let order = files.store.order(&root.identity, dir);
-		root.tree.set_ranks(node, order.iter().map(String::as_bytes));
+		root
+			.tree
+			.set_ranks(node, order.iter().map(String::as_bytes));
 		root.flat.refresh(&root.tree, view, node);
 		root.follow_splices();
 	}
@@ -1744,13 +1753,7 @@ fn lower_first(text: &str) -> String {
 /// Moves `moving` (shown children of folder `dir`, in row order) before
 /// (`after`: after) its child `anchor` in `dir`'s manual order, which is
 /// kept for that folder; the rows move to match. Folders stay first.
-pub fn reorder(
-	session: &mut Session,
-	dir: NodeIx,
-	moving: &[NodeIx],
-	anchor: NodeIx,
-	after: bool,
-) {
+pub fn reorder(session: &mut Session, dir: NodeIx, moving: &[NodeIx], anchor: NodeIx, after: bool) {
 	let view = view_of(&session.settings.file_tree);
 	let files = &mut session.files;
 	let Some(root) = files.roots.first_mut() else {

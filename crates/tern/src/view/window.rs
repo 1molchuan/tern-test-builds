@@ -1664,7 +1664,9 @@ impl HasSystem for Tern {
 			// A plugin's notification (`cx:notify`): Tern comes forward on
 			// the block it named and the plugin hears the click.
 			#[cfg(native)]
-			SystemEvent::NotificationClicked { id, .. } if super::notices::plugin_clicked(self, id) => {
+			SystemEvent::NotificationClicked { id, .. }
+				if super::notices::plugin_clicked(self, id) =>
+			{
 				return;
 			},
 			// An agent's notification: Tern comes forward on its pane.
@@ -1720,8 +1722,7 @@ impl HasSystem for Tern {
 					return;
 				}
 				#[cfg(desktop)]
-				if super::session_link::open_url(self, url) || super::hosts::open_url(self, url)
-				{
+				if super::session_link::open_url(self, url) || super::hosts::open_url(self, url) {
 					return;
 				}
 				let focus = self.session.focus_id().unwrap_or_default();

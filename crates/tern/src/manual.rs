@@ -171,7 +171,10 @@ mod tests {
 		let text = fs::read_to_string(file(&dir, page)).expect("the page's file");
 		assert!(text.starts_with(page.text.trim_end()), "the page's own lines come first");
 		let footer = text.lines().last().expect("a closing line");
-		for neighbour in [nested - 1, nested + 1].into_iter().filter_map(|at| pages.get(at)) {
+		for neighbour in [nested - 1, nested + 1]
+			.into_iter()
+			.filter_map(|at| pages.get(at))
+		{
 			let target = format!("(../{}.md)", neighbour.path);
 			assert!(footer.contains(&target), "{target} in {footer:?}");
 			assert!(file(&dir, neighbour).is_file());

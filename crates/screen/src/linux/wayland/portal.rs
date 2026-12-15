@@ -637,7 +637,10 @@ fn route(
 				// Under the lock: a session [`Portal::abandon`]s ends nothing.
 				{
 					let current = session.lock();
-					if current.as_ref().is_none_or(|session| session.as_str() != path.as_str()) {
+					if current
+						.as_ref()
+						.is_none_or(|session| session.as_str() != path.as_str())
+					{
 						continue;
 					}
 					status.session_closed();
@@ -707,11 +710,7 @@ fn persist_options<'a>(options: &mut HashMap<&str, Variant<'a>>, restore: Option
 }
 
 /// A request's outcome from its response code.
-fn answer(
-	method: impl std::fmt::Display,
-	code: u32,
-	results: Results,
-) -> Result<Results, Failure> {
+fn answer(method: impl std::fmt::Display, code: u32, results: Results) -> Result<Results, Failure> {
 	match code {
 		0 => Ok(results),
 		1 => Err(Failure::new(FailureKind::CapturePermission, stencil_i18n::tr!("portal.declined"))),

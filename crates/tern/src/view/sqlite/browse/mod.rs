@@ -2446,11 +2446,13 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 				}),
 		);
 	}
-	items.push(MenuItem::new(Chord::AdjustRows.label()).checked(adjust).on_click(
-		move |doc: &mut Document| {
-			crate::view::defer(doc, move |app| run(app, id, Chord::AdjustRows));
-		},
-	));
+	items.push(
+		MenuItem::new(Chord::AdjustRows.label())
+			.checked(adjust)
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| run(app, id, Chord::AdjustRows));
+			}),
+	);
 	if can {
 		items.extend([
 			MenuItem::separator(),
