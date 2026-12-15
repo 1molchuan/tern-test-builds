@@ -19,22 +19,33 @@ pub(in crate::daemon) fn session_query(session: u32) -> String {
 	)
 }
 
+/// What [`Session::set_windows`] reads of each window.
+const WINDOW_FIELDS: &str = "'#{window_id}\t#{window_index}\t#{window_name}\t#{window_active}\t#\
+                             {window_flags}\t#{window_width}\t#{window_height}\t#\
+                             {window_zoomed_flag}'";
+
+/// What [`Session::set_panes`] reads of each pane.
+const PANE_FIELDS: &str = "'#{window_id}\t#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#\
+                           {pane_height}\t#{pane_active}\t#{pane_in_mode}'";
+
 /// Session `$session`'s windows.
 pub(in crate::daemon) fn windows_query(session: u32) -> String {
-	format!(
-		"list-windows -t '${session}' -F \
-		 '#{{window_id}}\t#{{window_index}}\t#{{window_name}}\t#{{window_active}}\t#\
-		 {{window_flags}}\t#{{window_width}}\t#{{window_height}}\t#{{window_zoomed_flag}}'"
-	)
+	format!("list-windows -t '${session}' -F {WINDOW_FIELDS}")
 }
 
 /// Every pane of session `$session`'s windows.
 pub(in crate::daemon) fn panes_query(session: u32) -> String {
-	format!(
-		"list-panes -s -t '${session}' -F \
-		 '#{{window_id}}\t#{{pane_id}}\t#{{pane_left}}\t#{{pane_top}}\t#{{pane_width}}\t#\
-		 {{pane_height}}\t#{{pane_active}}\t#{{pane_in_mode}}'"
-	)
+	format!("list-panes -s -t '${session}' -F {PANE_FIELDS}")
+}
+
+/// The windows of the session a control client shows.
+pub(in crate::daemon) fn own_windows_query() -> String {
+	format!("list-windows -F {WINDOW_FIELDS}")
+}
+
+/// Every pane of the session a control client shows.
+pub(in crate::daemon) fn own_panes_query() -> String {
+	format!("list-panes -s -F {PANE_FIELDS}")
 }
 
 /// The number of a tmux id with `sigil` (`$0`, `@1`, `%3`).

@@ -89,7 +89,7 @@ pub(in crate::daemon) enum Event {
 
 /// One line the parser read.
 #[derive(Debug, PartialEq, Eq)]
-enum Message {
+pub(in crate::daemon) enum Message {
 	/// A whole block: whether it answers one of the client's own commands
 	/// (flag 1), whether it succeeded, its lines.
 	Block {
@@ -115,7 +115,7 @@ enum Message {
 
 /// Splits the control client's output into lines and lines into messages.
 #[derive(Debug, Default)]
-struct Parser {
+pub(in crate::daemon) struct Parser {
 	/// The start of a line not ended yet.
 	partial: Vec<u8>,
 	/// The block being read: its flag 1, its lines so far.
@@ -124,7 +124,7 @@ struct Parser {
 
 impl Parser {
 	/// Reads `bytes`, appending each message completed to `out`.
-	fn feed(&mut self, bytes: &[u8], out: &mut Vec<Message>) {
+	pub(in crate::daemon) fn feed(&mut self, bytes: &[u8], out: &mut Vec<Message>) {
 		let mut rest = bytes;
 		while let Some(nl) = rest.iter().position(|&b| b == b'\n') {
 			let message = if self.partial.is_empty() {
@@ -206,9 +206,22 @@ fn id(text: &[u8], sigil: u8) -> Option<u32> {
 		.ok()
 }
 
+/// The commands writing `bytes` to tmux pane `pane`'s pseudoterminal as
+/// they are (`send-keys -H`, past tmux's key tables), a chunk each.
+pub(in crate::daemon) fn send_keys_lines(pane: u32, bytes: &[u8]) -> impl Iterator<Item = String> {
+	bytes.chunks(SEND_KEYS_CHUNK).map(move |chunk| {
+		let mut line = String::with_capacity(24 + chunk.len() * 3);
+		let _ = write!(line, "send-keys -H -t %{pane}");
+		for b in chunk {
+			let _ = write!(line, " {b:02x}");
+		}
+		line
+	})
+}
+
 /// `%output` data decoded: each `\ooo` (three octal digits) the byte it
 /// names, every other byte as it is (UTF-8 comes through raw).
-fn unescape(data: &[u8]) -> Vec<u8> {
+pub(in crate::daemon) fn unescape(data: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(data.len());
 	let mut i = 0;
 	while i < data.len() {
@@ -263,12 +276,7 @@ impl Writer {
 	/// Writes `bytes` to tmux pane `pane`'s pseudoterminal as they are
 	/// (`send-keys -H`, past tmux's key tables), in chunks.
 	pub(in crate::daemon) fn send_keys(&self, pane: u32, bytes: &[u8]) {
-		for chunk in bytes.chunks(SEND_KEYS_CHUNK) {
-			let mut line = String::with_capacity(24 + chunk.len() * 3);
-			let _ = write!(line, "send-keys -H -t %{pane}");
-			for b in chunk {
-				let _ = write!(line, " {b:02x}");
-			}
+		for line in send_keys_lines(pane, bytes) {
 			if !self.command(Kind::Ignored, &line) {
 				return;
 			}

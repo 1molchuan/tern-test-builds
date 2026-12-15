@@ -579,6 +579,14 @@ pub enum Update {
 		/// What it shows.
 		view: Option<wire::TmuxView>,
 	},
+	/// The session the `tmux -CC` client in pane `pane` controls changed
+	/// ([`wire::Reply::TmuxCc`]); `None`: control mode ended.
+	TmuxCc {
+		/// The pane the `tmux -CC` client runs in.
+		pane: u64,
+		/// The session.
+		view: Option<wire::TmuxCcView>,
+	},
 	/// An open for this window to run ([`Client::take_opens`]): answer it
 	/// with [`Client::answer_open`] under `call`.
 	OpenCall {

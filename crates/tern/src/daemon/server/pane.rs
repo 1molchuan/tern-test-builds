@@ -94,6 +94,10 @@ pub(super) struct Pane {
 	/// structure, state file, plugin or event names it, and only windows
 	/// at [`wire::TMUX_LEVEL`] get it.
 	pub(super) shadow:      Option<watch::Shadow>,
+	/// The tmux pane of a `tmux -CC` client's session it shows ([`cc`]):
+	/// a user's pane like any other, but for the state file, which leaves
+	/// it out (tmux keeps the pane).
+	pub(super) cc:          Option<cc::CcPane>,
 	/// Its tab's resource ceilings, whose sandbox its program runs in
 	/// ([`Spawn::limits`]).
 	pub(super) limits:      Option<TabLimits>,
@@ -262,6 +266,9 @@ impl Daemon {
 	/// prompts close. Marking the state dirty, events and syncing panes stay
 	/// with the caller.
 	pub(super) fn drop_pane(&mut self, pane: u64) -> Option<Pane> {
+		// A gateway leaves control mode with it, its windows told while it
+		// is still here.
+		self.cc_end(pane);
 		// Its recording ends with it, its windows told while it is still here.
 		self.cast_ended(pane);
 		let dropped = self.panes.remove(&pane);

@@ -45,6 +45,10 @@ const MAX_CSI_DIGITS: u8 = 16;
 /// chunks instead of being abandoned.
 pub(crate) const MAX_ESCAPE_CODE_LENGTH: usize = 262_144;
 
+/// The start of the DCS string a `tmux -CC` client stays in while in
+/// control mode (`ESC P 1000 p`, iTerm2's tmux integration).
+pub(crate) const TMUX_CONTROL: &[u8] = b"1000p";
+
 /// Maximum number of intermediate bytes retained for one ESC or CSI sequence.
 /// kitty accepts exactly one; longer runs are kept up to this length and
 /// handed to the handler, which will not recognize them.
@@ -92,6 +96,11 @@ pub(crate) trait Handler {
 	fn osc(&mut self, osc: &Osc<'_>);
 	/// A DCS string: every byte after `ESC P` up to (excluding) the terminator.
 	fn dcs(&mut self, data: &[u8]);
+	/// What a `tmux -CC` client writes in control mode, a DCS string
+	/// starting [`TMUX_CONTROL`] that lasts as long as the client: handed
+	/// over a chunk at a time as it comes (without the prefix), `end` on the
+	/// last, instead of to [`Handler::dcs`] whole.
+	fn tmux_control(&mut self, _data: &[u8], _end: bool) {}
 	/// An APC string (`ESC _` …): every byte up to the terminator (kitty
 	/// graphics: starts with `G`). Returns what it was to a direct kitty
 	/// graphics upload, for the imageless copy of [`Parser::advance_tee`].
@@ -1586,6 +1595,9 @@ impl Parser {
 	/// been consumed.
 	fn finish<H: Handler>(&mut self, handler: &mut H) {
 		match self.state {
+			State::Str(StrKind::Dcs) if self.string.starts_with(TMUX_CONTROL) => {
+				self.flush_tmux_control(handler);
+			},
 			State::Csi if self.csi.len as usize > MAX_ESCAPE_CODE_LENGTH => {
 				self.abort_csi();
 			},
@@ -1613,6 +1625,19 @@ impl Parser {
 			},
 			_ => {},
 		}
+	}
+
+	/// Hands what a `tmux -CC` client wrote so far in control mode to the
+	/// handler, keeping the prefix (and an ESC that may start the ST) to
+	/// tell the string's next chunks apart.
+	fn flush_tmux_control<H: Handler>(&mut self, handler: &mut H) {
+		let end = self.string.len() - usize::from(self.string_ends_with_esc);
+		if end <= TMUX_CONTROL.len() {
+			return;
+		}
+		self.flush_print(handler);
+		handler.tmux_control(&self.string[TMUX_CONTROL.len()..end], false);
+		self.string.drain(TMUX_CONTROL.len()..end);
 	}
 
 	/// Starts accumulating a string sequence of the given kind.
@@ -1651,7 +1676,10 @@ impl Parser {
 		self.flush_print(handler);
 		match kind {
 			StrKind::Osc => handler.osc(&Osc { data, bell, more: false }),
-			StrKind::Dcs => handler.dcs(data),
+			StrKind::Dcs => match data.strip_prefix(TMUX_CONTROL) {
+				Some(rest) => handler.tmux_control(rest, true),
+				None => handler.dcs(data),
+			},
 			StrKind::Apc => {
 				let chunk = handler.apc(data);
 				self.apc_ends.push(ApcEnd {
@@ -1771,6 +1799,10 @@ mod tests {
 			more: bool,
 		},
 		Dcs(Vec<u8>),
+		Tmux {
+			data: Vec<u8>,
+			end:  bool,
+		},
 		Apc(Vec<u8>),
 		Pm(Vec<u8>),
 		Sos(Vec<u8>),
@@ -1870,6 +1902,10 @@ mod tests {
 
 		fn dcs(&mut self, data: &[u8]) {
 			self.events.push(Event::Dcs(data.to_vec()));
+		}
+
+		fn tmux_control(&mut self, data: &[u8], end: bool) {
+			self.events.push(Event::Tmux { data: data.to_vec(), end });
 		}
 
 		fn apc(&mut self, data: &[u8]) -> Chunk {
@@ -2291,6 +2327,28 @@ mod tests {
 			bell: true,
 			more: false,
 		}]);
+	}
+
+	#[test]
+	fn tmux_control_mode_streams_each_chunk_until_st() {
+		let tmux = |data: &[u8], end| Event::Tmux { data: data.to_vec(), end };
+		assert_eq!(parse(&[b"a\x1bP1000p%begin 1", b" 2 0\n%end 1 2 0\n\x1b", b"\\b"]), vec![
+			Event::Print(String::from("a")),
+			tmux(b"%begin 1", false),
+			tmux(b" 2 0\n%end 1 2 0\n", false),
+			tmux(b"", true),
+			Event::Print(String::from("b")),
+		]);
+		assert_eq!(parse_one(b"\x1bP1000p%exit\n\x1b\\"), vec![tmux(b"%exit\n", true)]);
+		// Longer than any other string may be: it lasts as long as the client.
+		let mut long = b"\x1bP1000p".to_vec();
+		long.resize(MAX_ESCAPE_CODE_LENGTH * 2, b'x');
+		let log = parse(&[&long, b"\x1b\\"]);
+		assert_eq!(log.len(), 2);
+		assert!(matches!(&log[0], Event::Tmux { data, end: false } if data.len() == long.len() - 7));
+		assert_eq!(log[1], tmux(b"", true));
+		// Other DCS strings still arrive whole.
+		assert_eq!(parse_one(b"\x1bP1001p\x1b\\"), vec![Event::Dcs(b"1001p".to_vec())]);
 	}
 
 	#[test]

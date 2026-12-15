@@ -166,13 +166,20 @@ use super::*;
 /// capabilities ([`Request::CapCall`], [`Reply::CapAnswer`],
 /// [`NAMED_UI_LEVEL`]).
 /// 79: the file hub serves media preview PNGs ([`THUMBNAIL_LEVEL`]).
+/// 80: windows show the session a `tmux -CC` client in a pane controls as
+/// tabs and panes ([`Reply::TmuxCc`], [`TMUX_CC_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 79;
+pub const VERSION: u32 = 80;
+
+/// First level whose windows show the session a `tmux -CC` client in one
+/// of their panes controls ([`Reply::TmuxCc`]): its windows as tabs, their
+/// panes as panes.
+pub const TMUX_CC_LEVEL: u32 = 80;
 
 /// First level whose file hub answers
 /// [`crate::files::wire::Request::Thumbnail`].

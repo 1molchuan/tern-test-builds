@@ -694,6 +694,9 @@ impl From<&Reply> for pb::Reply {
 				ok:     *ok,
 				value:  value.clone(),
 			}),
+			Reply::TmuxCc { pane, view } => {
+				Kind::TmuxCc(reply::TmuxCc { pane: *pane, view: view.clone() })
+			},
 			Reply::LensView { pane, block, view } => {
 				Kind::LensView(reply::LensView { pane: *pane, block: *block, view: view.clone() })
 			},
@@ -895,6 +898,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::UiFrame(m) => Self::UiFrame { pane: m.pane, packet: m.packet },
 			Kind::BundledFrame(m) => Self::BundledFrame { view: m.view, packet: m.packet },
 			Kind::CapAnswer(m) => Self::CapAnswer { ticket: m.ticket, ok: m.ok, value: m.value },
+			Kind::TmuxCc(m) => Self::TmuxCc { pane: m.pane, view: m.view },
 			Kind::LensView(m) => Self::LensView { pane: m.pane, block: m.block, view: m.view },
 			Kind::Effects(m) => Self::Effects { effects: m.effects },
 			Kind::Widgets(m) => Self::Widgets { widgets: m.widgets },

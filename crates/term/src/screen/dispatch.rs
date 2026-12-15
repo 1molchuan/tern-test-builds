@@ -94,6 +94,10 @@ impl Handler for Screen {
 		self.dcs_dispatch(data);
 	}
 
+	fn tmux_control(&mut self, data: &[u8], end: bool) {
+		self.tmux_control_heard(data, end);
+	}
+
 	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
 	/// prompt's rows, completion requests (`cmp;`) to the host as
 	/// [`Event::Completion`](crate::Event::Completion) (their ends as

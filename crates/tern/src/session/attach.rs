@@ -2403,6 +2403,7 @@ impl Session {
 					Update::Prompt { .. } => "prompt",
 					Update::OpenCall { .. } => "open_call",
 					Update::Tmux { .. } => "tmux",
+					Update::TmuxCc { .. } => "tmux_cc",
 				},
 				"daemon message received"
 			);
@@ -2596,6 +2597,12 @@ impl Session {
 					let view = view.map(|v| super::tmux::tagged(host, v));
 					self.hear_tmux(&daemon, tag(pane), view, &config);
 				},
+				// A window showing every window's sessions (a phone) takes
+				// the tabs from the window whose session it is.
+				Update::TmuxCc { pane, view } if !daemon.shows_every() => {
+					changed |= self.hear_tmux_cc(host, tag(pane), view.as_ref());
+				},
+				Update::TmuxCc { .. } => {},
 			}
 		}
 		// After the updates: a lost host has no screens to give.

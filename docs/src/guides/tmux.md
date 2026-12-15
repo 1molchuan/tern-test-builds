@@ -2,8 +2,9 @@
 
 tmux runs in a Tern pane like any other program, and Tern understands a
 good part of what it shows. This page covers what Tern adds when plain
-`tmux` runs in a pane, the settings that go with it, and what does not
-reach Tern through tmux.
+`tmux` runs in a pane, tmux's control mode (`tmux -CC`), which shows a tmux
+session as Tern tabs and panes, the settings that go with them, and what
+does not reach Tern through tmux.
 
 ## What works
 
@@ -27,11 +28,31 @@ session, so it does not show up as a smaller client to other attachments.
 }
 ```
 
+## tmux windows as Tern tabs (`tmux -CC`)
+
+Run `tmux -CC` (or `tmux -CC attach`, also over `ssh` or `tern ssh`) in a
+pane, as with iTerm2. Instead of tmux drawing its own screen there, each
+tmux window opens as a Tern tab named after it, and each of its panes as a
+Tern pane, laid out as tmux lays them out. The session's current window
+shows.
+
+| What | How |
+| --- | --- |
+| Typing, pasting | Keys and pastes in a tmux pane's Tern pane go to that tmux pane. tmux's own prefix keys don't apply: use Tern's shortcuts. |
+| Sizes | Resizing the window or dragging a divider resizes the tmux window and panes to match. |
+| Changes in tmux | Windows and panes opened, closed, split, renamed or rearranged from tmux (another client, a script, a hook) show in Tern at once. |
+| Closing a pane | Closing a tmux pane's Tern pane kills that tmux pane. |
+| Detaching | Press Escape in the pane `tmux -CC` runs in, run `tmux detach` in any tmux pane, or close that pane: the tabs close and the session goes on in tmux. Running `tmux -CC attach` again, from any machine, brings them back. |
+
+The pane `tmux -CC` runs in stays in its tab and takes no other keys while
+the session shows.
+
 ## What does not work
 
-Tern does not unwrap tmux's DCS passthrough (`ESC P tmux; … ESC \`) and has
-no `tmux -CC` integration (tmux windows as native Tern tabs and panes).
-What a shell inside tmux writes for Tern alone therefore stops at tmux:
+Tern does not unwrap tmux's DCS passthrough (`ESC P tmux; … ESC \`). Splits
+and tabs made in Tern itself stay Tern's, even beside a tmux pane: they do
+not become tmux panes or windows. What a shell inside tmux writes for Tern
+alone stops at tmux:
 
 - **Prompt marks and the native prompt.** Shell integration's prompt and
   command marks do not reach Tern, so blocks, jumping between prompts and

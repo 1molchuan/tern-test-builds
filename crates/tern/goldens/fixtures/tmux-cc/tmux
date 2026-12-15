@@ -1,0 +1,57 @@
+#!/bin/sh
+# A stand-in for `tmux -CC` (goldens/tmux-cc.txt): control mode on a session
+# of two windows, "api" split side by side and "logs", answering the
+# commands Tern sends as tmux does (one %begin/%end block each, in order).
+# `detach-client` (Escape in its pane) ends control mode.
+stty raw -echo
+n=0
+block() {
+	n=$((n + 1))
+	printf '%%begin 1765800000 %d 1\n' "$n"
+	[ $# -gt 0 ] && printf '%b\n' "$@"
+	printf '%%end 1765800000 %d 1\n' "$n"
+}
+printf '\033P1000p%%begin 1765800000 0 0\n%%end 1765800000 0 0\n%%session-changed $0 work\n'
+while IFS= read -r line; do
+	case $line in
+	list-windows*)
+		block '@1\t0\tapi\t1\t*\t80\t24\t0' '@2\t1\tlogs\t0\t-\t80\t24\t0'
+		;;
+	list-panes*)
+		block '@1\t%1\t0\t0\t40\t24\t1\t0' '@1\t%2\t41\t0\t39\t24\t0\t0' \
+			'@2\t%3\t0\t0\t80\t24\t1\t0'
+		;;
+	capture-pane*'%1 '*)
+		block '\\033[32m~/src/api\\033[0m $ git log --oneline -4' \
+			'\\033[33m3f2a1c9\\033[0m Retry webhooks with backoff' \
+			'\\033[33m8d0e4b1\\033[0m Add rate limit headers' \
+			'\\033[33m1c77a02\\033[0m Split handlers by resource' \
+			'\\033[33m0b9e5d3\\033[0m Start the api' \
+			'\\033[32m~/src/api\\033[0m $ '
+		;;
+	capture-pane*'%2 '*)
+		block '\\033[32m~/src/api\\033[0m $ cargo test' \
+			'   Compiling api v0.4.0 (~/src/api)' \
+			'    Finished test profile in 3.21s' \
+			'running 42 tests' \
+			'test result: \\033[32mok\\033[0m. 42 passed; 0 failed' \
+			'\\033[32m~/src/api\\033[0m $ '
+		;;
+	capture-pane*'%3 '*)
+		block '\\033[32m~/src/api\\033[0m $ tail -f log/api.log' \
+			'12:04:31 \\033[36mINFO\\033[0m  GET /v1/users 200 4ms' \
+			'12:04:32 \\033[36mINFO\\033[0m  POST /v1/webhooks 202 11ms' \
+			'12:04:35 \\033[33mWARN\\033[0m  webhook retry 2/5 for evt_81' \
+			'12:04:38 \\033[36mINFO\\033[0m  GET /v1/health 200 1ms'
+		;;
+	display*'%1 '*) block '12\t5' ;;
+	display*'%2 '*) block '12\t5' ;;
+	display*'%3 '*) block '0\t5' ;;
+	detach-client*)
+		block
+		printf '%%exit\n\033\\'
+		exit 0
+		;;
+	*) block ;;
+	esac
+done

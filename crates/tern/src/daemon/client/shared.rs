@@ -833,6 +833,15 @@ impl Shared {
 				self.notify(Capability::Session);
 			},
 			Reply::Tmux { pane, view } => self.push(Update::Tmux { pane, view }),
+			Reply::TmuxCc { pane, view } => {
+				let view = (!view.is_empty())
+					.then(|| serde_json::from_str(&view))
+					.transpose()
+					.inspect_err(|error| tracing::warn!(pane, %error, "invalid tmux -CC view"));
+				if let Ok(view) = view {
+					self.push(Update::TmuxCc { pane, view });
+				}
+			},
 			Reply::PromptValues { pane, values } => {
 				let mut panes = self.panes.lock();
 				panes

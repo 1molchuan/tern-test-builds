@@ -52,13 +52,15 @@ pub(super) const fn takes_tmux(level: u32) -> bool {
 #[derive(Default)]
 pub(super) struct Watch {
 	/// Helpers by their own id.
-	helpers:     HashMap<u64, Helper>,
+	helpers:          HashMap<u64, Helper>,
 	/// Panes a tmux client runs in, by pane.
-	hosts:       HashMap<u64, Host>,
+	hosts:            HashMap<u64, Host>,
 	/// The next helper's id.
-	next_helper: u64,
+	next_helper:      u64,
 	/// Pane ids left for mirrors (a block of the daemon's own).
-	ids:         Range<u64>,
+	ids:              Range<u64>,
+	/// Panes a `tmux -CC` client runs in, in control mode, by pane.
+	pub(super) gates: HashMap<u64, super::cc::Gateway>,
 }
 
 /// A control client on one session, and what it learned.
@@ -563,8 +565,9 @@ impl Daemon {
 		self.output(id);
 	}
 
-	/// The next mirror's pane id, from a block of the daemon's own.
-	fn tmux_id(&mut self) -> u64 {
+	/// The next mirror's (or `tmux -CC` pane's) pane id, from a block of
+	/// the daemon's own.
+	pub(super) fn tmux_id(&mut self) -> u64 {
 		if self.watch.ids.is_empty() {
 			let start = self.windows.block();
 			self.watch.ids = start..start + ID_BLOCK;
@@ -628,6 +631,7 @@ impl Daemon {
 			tmux: FollowedTmux::default(),
 			password: None,
 			shadow: Some(Shadow { helper: id, tmux, probe: Some(Probe::default()), gone, writer }),
+			cc: None,
 			limits: None,
 			seq: 0,
 			sent: Replay::default(),

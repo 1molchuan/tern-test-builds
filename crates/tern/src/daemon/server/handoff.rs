@@ -362,6 +362,7 @@ impl Daemon {
 				tmux: super::FollowedTmux::default(),
 				password: None,
 				shadow: None,
+				cc: None,
 				limits: saved.limits,
 				// A new run counts afresh: its windows take every screen again.
 				seq: 0,
@@ -404,6 +405,7 @@ impl Daemon {
 			tracing::warn!(id = saved.pane, error = %error, "cannot read a handed-over scrollback");
 		}
 		self.dress(&mut screen);
+		screen.set_tmux_control(true);
 		screen
 	}
 }

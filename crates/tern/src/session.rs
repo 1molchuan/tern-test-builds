@@ -4279,6 +4279,7 @@ pub mod shell_events;
 pub mod sqlite;
 mod summon;
 pub mod tmux;
+mod tmux_cc;
 mod web;
 pub mod webdata;
 pub mod workplane;

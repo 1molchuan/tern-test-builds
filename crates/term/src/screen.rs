@@ -47,6 +47,7 @@ use std::{
 use stencil_color::Rgb8;
 
 pub use self::{
+	dcs::TmuxControl,
 	elide::MarkerClick,
 	export::{Capture, CaptureFormat},
 	history::CommandOutput,
@@ -690,6 +691,8 @@ struct HostState {
 	/// `kitten ssh`'s requests, for the terminal that owns the program's
 	/// pseudoterminal to answer ([`crate::kitten`]), oldest first.
 	kittens:        Vec<crate::kitten::Request>,
+	/// A `tmux -CC` client in control mode (`screen/dcs.rs`).
+	tmux:           dcs::TmuxState,
 }
 
 /// Kitty graphics: both buffers' images and placements and their layout
@@ -863,6 +866,7 @@ impl Screen {
 				dnd: Dnd::default(),
 				transfers: Transfers::new(),
 				kittens: Vec::new(),
+				tmux: dcs::TmuxState::default(),
 			},
 			gfx: GraphicsState {
 				main:        Graphics::new(),

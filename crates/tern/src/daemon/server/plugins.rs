@@ -325,6 +325,7 @@ impl Daemon {
 				tmux: super::FollowedTmux::default(),
 				password: None,
 				shadow: None,
+				cc: None,
 				seq: 0,
 				sent: Replay::default(),
 				attention: Attention::new(),
@@ -805,6 +806,10 @@ impl Daemon {
 	pub(super) fn input(&mut self, from: u64, pane: u64, bytes: &[u8]) {
 		#[cfg(hosts)]
 		let origin = self.origin(from);
+		if self.is_gateway(pane) {
+			self.cc_typed(pane, bytes);
+			return;
+		}
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};

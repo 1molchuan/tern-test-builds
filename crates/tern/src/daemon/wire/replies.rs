@@ -204,6 +204,16 @@ pub enum Reply {
 		/// What it shows.
 		view: Option<TmuxView>,
 	},
+	/// The tmux session the `tmux -CC` client in pane `pane` controls, for
+	/// the window to show each of its windows as a tab and each of their
+	/// panes as a pane: [`TmuxCcView`] JSON, empty once control mode ended
+	/// ([`TMUX_CC_LEVEL`]).
+	TmuxCc {
+		/// The pane the `tmux -CC` client runs in.
+		pane: u64,
+		/// The session ([`TmuxCcView`] JSON), empty once it ended.
+		view: String,
+	},
 	/// What the daemon's prompt engine computed for pane `pane`'s bar
 	/// (level 20), for windows to apply to their mirror of its screen.
 	PromptValues {

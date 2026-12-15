@@ -1644,6 +1644,13 @@ message Reply {
     uint32 rows = 5;
     bool active = 6;
   }
+  // The tmux session a `tmux -CC` client in pane `pane` controls (level 80):
+  // `view` is its windows and their panes, each a daemon pane of its own
+  // (`TmuxCcView` JSON); empty once control mode ended.
+  message TmuxCc {
+    uint64 pane = 1;
+    string view = 2;
+  }
   // What the daemon's prompt engine computed for a pane's bar (level 20):
   // `values` is a `stencil_term::Values` (JSON); windows apply it to their
   // mirror of the pane's screen. Snapshots already carry the values the
@@ -1858,6 +1865,8 @@ message Reply {
     BundledFrame bundled_frame = 65;
     // Level 78.
     CapAnswer cap_answer = 66;
+    // Level 80.
+    TmuxCc tmux_cc = 67;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

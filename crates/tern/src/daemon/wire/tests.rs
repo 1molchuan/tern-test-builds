@@ -448,6 +448,8 @@ fn every_message_round_trips_through_a_frame() {
 			settings: String::from("{}"),
 			error:    String::from("`font_size` is not a host preference"),
 		},
+		Reply::TmuxCc { pane: 4, view: String::from("{\"windows\":[]}") },
+		Reply::TmuxCc { pane: 4, view: String::new() },
 		Reply::CapAnswer { ticket: 3, ok: true, value: String::from("{\"entries\":[]}") },
 		Reply::CapAnswer {
 			ticket: 4,

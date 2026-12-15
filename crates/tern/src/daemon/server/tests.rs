@@ -3496,6 +3496,7 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		tmux: FollowedTmux::default(),
 		password: None,
 		shadow: None,
+		cc: None,
 		limits: None,
 		seq: 0,
 		sent: Replay::default(),

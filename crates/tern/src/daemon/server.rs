@@ -131,6 +131,7 @@ mod attention;
 mod bundled;
 mod carly;
 mod cast;
+mod cc;
 mod client;
 mod every;
 mod fork;
@@ -367,6 +368,16 @@ enum Note {
 		helper: u64,
 		/// What it heard, in order.
 		events: Vec<tmux::control::Event>,
+	},
+	/// A window typed into or sized a pane showing a tmux pane of a
+	/// `tmux -CC` client's session ([`Daemon::cc_asked`]).
+	TmuxCc {
+		/// The pane the client runs in.
+		gateway: u64,
+		/// The tmux pane (`%N`'s number).
+		pane:    u32,
+		/// What the window asked.
+		ask:     cc::Ask,
 	},
 }
 
@@ -1701,6 +1712,8 @@ impl Daemon {
 		pane.term.pump_tee(&mut tee);
 		let blobs = pane.term.screen_mut().take_relayed_blobs();
 		let images = pane.term.screen_mut().take_relayed_images();
+		// A `tmux -CC` client's control mode ([`cc`]).
+		let control = pane.term.screen_mut().take_tmux_control();
 		if tee.parsed == 0 && blobs.is_empty() && images.is_empty() {
 			return;
 		}
@@ -1767,6 +1780,9 @@ impl Daemon {
 		}
 		if let Some(raw) = output(raw.filter(|_| raw_wanted)) {
 			self.tell_pane_at(id, &raw, |level| level >= floor && !blobbed(level));
+		}
+		if !control.is_empty() {
+			self.cc_heard(id, control);
 		}
 		for event in events {
 			self.emit(&event);
@@ -1979,6 +1995,10 @@ impl Daemon {
 	/// tells the shell's own directory again and stops watching for it
 	/// ([`Daemon::tmux_unhost`]). True while one is in front.
 	fn follow_tmux(&mut self, id: u64) -> bool {
+		// A `tmux -CC` client's session shows as tabs, not over its pane.
+		if self.is_gateway(id) {
+			return true;
+		}
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return false;
 		};
@@ -2123,6 +2143,10 @@ impl Daemon {
 		}
 		if exits.is_empty() {
 			return;
+		}
+		// A `tmux -CC` client that ended left control mode with it.
+		for &(pane, _) in &exits {
+			self.cc_end(pane);
 		}
 		self.check_resumes();
 		self.saves.dirty = true;
@@ -2279,6 +2303,7 @@ impl Daemon {
 			Note::Plugins => self.plugins_ready(),
 			Note::Tmux { pane, client, answer } => self.tmux_answered(pane, &client, answer),
 			Note::TmuxControl { helper, events } => self.tmux_control(helper, events),
+			Note::TmuxCc { gateway, pane, ask } => self.cc_asked(gateway, pane, ask),
 			Note::Prompt => self.prompt_values(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			Note::TrayIcon(on) => self.tray.want(on),
@@ -2403,6 +2428,7 @@ impl Daemon {
 			// A mirror ends with its tmux pane.
 			Request::Kill { pane } if self.is_shadow(pane) => {},
 			Request::Kill { pane } => {
+				self.cc_closed(pane);
 				if self.drop_pane(pane).is_some() {
 					self.saves.dirty = true;
 					self.emit(&Event::PaneClosed { pane, by: from });
@@ -2672,6 +2698,10 @@ impl Daemon {
 				};
 				self.send(from, &reply);
 			},
+			// A `tmux -CC` client reads commands there, not keys
+			// ([`Daemon::cc_typed`]).
+			Request::Key { pane, .. } | Request::Mouse { pane, .. } | Request::Paste { pane, .. }
+				if self.is_gateway(pane) => {},
 			Request::Key { pane, key, mods } => {
 				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
 					let _ = p.term.press(key, mods);
@@ -3004,11 +3034,14 @@ impl Daemon {
 		// Mirrors of tmux panes and tmux views go only to windows that know
 		// them (and no script).
 		let tmux = watch::takes_tmux(version);
-		let tmux_views = if tmux {
+		let mut tmux_views = if tmux {
 			self.tmux_views_of(&key)
 		} else {
 			Vec::new()
 		};
+		if version >= wire::TMUX_CC_LEVEL {
+			tmux_views.extend(self.cc_views_of(&key));
+		}
 		let clock = self.clock();
 		let Some(client) = self.clients.get_mut(&id) else {
 			return;
@@ -3651,6 +3684,7 @@ impl Daemon {
 			"pane process spawned"
 		);
 		self.dress(term.screen_mut());
+		term.screen_mut().set_tmux_control(true);
 		self.panes.insert(spawn.pane, Pane {
 			term,
 			open: true,
@@ -3676,6 +3710,7 @@ impl Daemon {
 			tmux: FollowedTmux::default(),
 			password: None,
 			shadow: None,
+			cc: None,
 			limits: spawn.limits,
 			seq: 0,
 			sent: Replay::default(),

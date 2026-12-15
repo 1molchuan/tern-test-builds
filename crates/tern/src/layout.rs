@@ -8,6 +8,7 @@
 
 mod pip;
 pub mod sheet;
+pub mod tmux;
 
 pub use pip::{
 	Corner, FOCUS_GROWTH, Home, MIN_SIZE, Pip, Removed, Side, dock, on_leaf_removed, owned, rebind,

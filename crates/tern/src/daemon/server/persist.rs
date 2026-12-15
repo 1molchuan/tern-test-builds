@@ -98,13 +98,15 @@ impl Daemon {
 		let live_ids: Vec<u64> = self
 			.panes
 			.iter()
-			.filter(|(_, p)| p.shadow.is_none())
+			.filter(|(_, p)| p.shadow.is_none() && p.cc.is_none())
 			.map(|(&pane, _)| pane)
 			.collect();
 		let dirty_panes: Vec<_> = self
 			.panes
 			.iter_mut()
-			.filter(|(_, p)| p.shadow.is_none() && ((pane_due && p.state_dirty) || !p.persisted))
+			.filter(|(_, p)| {
+				p.shadow.is_none() && p.cc.is_none() && ((pane_due && p.state_dirty) || !p.persisted)
+			})
 			.map(|(&pane, p)| {
 				p.state_dirty = false;
 				p.persisted = true;
@@ -191,11 +193,12 @@ impl Daemon {
 	/// `history_cap` bytes (`usize::MAX`: whole), structure or not.
 	pub(super) fn snapshot(&self, history_cap: usize) -> State {
 		let _span = tracing::debug_span!("daemon_snapshot", count = self.panes.len()).entered();
-		// Mirrors of tmux panes are made again from tmux's output.
+		// Mirrors of tmux panes, and `tmux -CC` clients' panes, are made
+		// again from tmux's output.
 		let panes = self
 			.panes
 			.iter()
-			.filter(|(_, p)| p.shadow.is_none())
+			.filter(|(_, p)| p.shadow.is_none() && p.cc.is_none())
 			.map(|(&pane, p)| Self::snapshot_pane(pane, p, history_cap))
 			.collect();
 		State {

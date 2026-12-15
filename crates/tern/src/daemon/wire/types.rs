@@ -474,6 +474,49 @@ pub struct TmuxView {
 	pub mirrors:     Vec<u64>,
 }
 
+/// The tmux session a `tmux -CC` client in a pane controls
+/// ([`Reply::TmuxCc`]): each window a tab, each of its panes a daemon pane
+/// of its own fed what the tmux pane writes, whose keys go to the tmux pane.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TmuxCcView {
+	/// Its windows, in index order.
+	pub windows: Vec<TmuxCcWindow>,
+}
+
+/// A window of a session a `tmux -CC` client controls: a tab.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TmuxCcWindow {
+	/// Its `@` number.
+	pub id:     u32,
+	/// Its name.
+	pub name:   String,
+	/// It is the session's current window.
+	pub active: bool,
+	/// One pane is zoomed to the whole window: the others' places are not
+	/// where they will be.
+	pub zoomed: bool,
+	/// Its panes, each where it sits in the window.
+	pub panes:  Vec<TmuxCcPane>,
+}
+
+/// A pane of a window a `tmux -CC` client controls, shown by daemon pane
+/// [`Self::pane`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TmuxCcPane {
+	/// The daemon pane showing it.
+	pub pane:   u64,
+	/// Its first column in the window.
+	pub left:   u16,
+	/// Its first row in the window.
+	pub top:    u16,
+	/// Its width in cells.
+	pub cols:   u16,
+	/// Its height in cells.
+	pub rows:   u16,
+	/// It is its window's active pane.
+	pub active: bool,
+}
+
 /// A tmux window as a status line lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TmuxWindow {

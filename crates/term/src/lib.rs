@@ -93,7 +93,7 @@ pub use self::{
 	screen::{
 		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,
 		ExtraCursorColor, HistoryParts, MAX_MARK_GROUP, Marker, MarkerClick, Run, Screen,
-		SearchSnapshot, SelectionMode, Shown, join_history, split_history,
+		SearchSnapshot, SelectionMode, Shown, TmuxControl, join_history, split_history,
 	},
 	surface::{
 		Blob, Document, Kind, NamedMedia, Node, ProgramFeatures, ProgramSheet, RelayedBlob, Reveal,
