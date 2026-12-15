@@ -394,10 +394,12 @@ fn run_worker(
 		latest_frame: Some(first_frame),
 	}));
 
+	// Wake before `open` can return, so a caller sees frame 0's wake as
+	// soon as it holds the player.
+	notify_wake(wake.as_ref());
 	if init_tx.send(Ok(Arc::clone(&shared))).is_err() {
 		return;
 	}
-	notify_wake(wake.as_ref());
 
 	let mut playing = false;
 	let mut volume = 1.0f32;
