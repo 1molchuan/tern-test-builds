@@ -2024,12 +2024,21 @@ pub fn replace(m: &Mounted, typo: &Misspelling, with: &str) -> Option<Value> {
 /// `None` before its first draw, and while native editing steps aside from
 /// it: a modal or `readonly` field, a `secret`, typing kept for its program.
 pub fn content(ui: &Document, m: &Mounted) -> Option<(String, usize)> {
+	editable(ui, m).map(|(text, cursor)| (text.to_owned(), cursor))
+}
+
+/// Whether editor `m` has [`content`] now, without copying its text.
+pub fn has_content(ui: &Document, m: &Mounted) -> bool {
+	editable(ui, m).is_some()
+}
+
+/// [`content`], borrowed from editor `m`.
+fn editable<'m>(ui: &Document, m: &'m Mounted) -> Option<(&'m str, usize)> {
 	let ed = m.get::<Ed>()?;
 	if ed.modal || ed.secret.is_some() || !ed.ahead.kept.is_empty() {
 		return None;
 	}
 	ed.state(ui.now)
-		.map(|(text, cursor)| (text.to_owned(), cursor))
 }
 
 /// The `edit` event putting `with` in editor `m` (node `id`) in place of all

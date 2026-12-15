@@ -23,16 +23,23 @@ impl View {
 	/// the program.
 	pub fn accepts(&self, ui: &stencil_ui::Document, op: EditOp<'_>) -> bool {
 		let st = self.st.borrow();
-		if open_picker(ui, &st).is_some_and(|(_, m)| picker_takes(m, op)) {
-			return true;
-		}
-		let Some(m) = focused_editor(&st) else {
-			return false;
-		};
-		kinds::editor::keeps(m, op)
-			|| (!kinds::editor::holds(m)
-				&& edits_natively(ui, &st, op)
-				&& kinds::editor::accepts(ui, m, op))
+		Accepting::new(ui, &st).accepts(op)
+	}
+
+	/// The commands of `commands` the focused editor takes now
+	/// ([`View::accepts`]), finding the open picker and the focused editor
+	/// once for all of them.
+	pub fn accepted(
+		&self,
+		ui: &stencil_ui::Document,
+		commands: impl IntoIterator<Item = EditCommand>,
+	) -> Vec<EditCommand> {
+		let st = self.st.borrow();
+		let accepting = Accepting::new(ui, &st);
+		commands
+			.into_iter()
+			.filter(|&c| accepting.accepts(EditOp::Command(c)))
+			.collect()
 	}
 
 	/// Whether plain `PageUp` and `PageDown` page the pane instead of reaching
@@ -382,6 +389,14 @@ impl View {
 			unfolded(editor, &mut attachments);
 		}
 		Some(Draft { node: node.to_owned(), text, cursor, attachments })
+	}
+
+	/// Whether [`View::draft`] has a draft now, without copying its text or
+	/// reading its attachments.
+	pub fn has_draft(&self, ui: &stencil_ui::Document) -> bool {
+		let st = self.st.borrow();
+		st.host.features.edit
+			&& composer_editor(ui, &st).is_some_and(|(_, m)| kinds::editor::has_content(ui, m))
 	}
 
 	/// What `copied` (an [`Edited::copy`]) puts on the clipboard
@@ -739,6 +754,36 @@ fn picker_edit(
 	};
 	kinds::picker::select_all(ui, m, false);
 	edited
+}
+
+/// What [`View::accepts`] reads whatever the op: the open modal picker and
+/// the focused editor.
+struct Accepting<'a> {
+	ui:     &'a stencil_ui::Document,
+	st:     &'a State,
+	picker: Option<&'a Mounted>,
+	editor: Option<&'a Mounted>,
+}
+
+impl<'a> Accepting<'a> {
+	fn new(ui: &'a stencil_ui::Document, st: &'a State) -> Self {
+		let picker = open_picker(ui, st).map(|(_, m)| m);
+		Self { ui, st, picker, editor: focused_editor(st) }
+	}
+
+	/// [`View::accepts`].
+	fn accepts(&self, op: EditOp<'_>) -> bool {
+		if self.picker.is_some_and(|m| picker_takes(m, op)) {
+			return true;
+		}
+		let Some(m) = self.editor else {
+			return false;
+		};
+		kinds::editor::keeps(m, op)
+			|| (!kinds::editor::holds(m)
+				&& edits_natively(self.ui, self.st, op)
+				&& kinds::editor::accepts(self.ui, m, op))
+	}
 }
 
 /// Whether native editing may take `op` from the program, whichever editor

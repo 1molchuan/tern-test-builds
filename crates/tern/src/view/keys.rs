@@ -661,7 +661,8 @@ fn applies_at(app: &Tern, here: &Here, action: &Action) -> bool {
 			editor.is_some_and(|m| m.is_code() || m == Mode::Hex) || sql_editor || cell_editor
 		},
 		Action::Markdown(_) => editor == Some(Mode::Rendered),
-		Action::Sqlite(chord) => super::sqlite::applies(app, *chord),
+		// Its chords need a focused SQLite block, which `sqlite` already read.
+		Action::Sqlite(chord) => sqlite && super::sqlite::applies(app, *chord),
 		Action::Notebook(chord) => super::notebook::applies(app, *chord),
 		Action::Board(chord) => super::board::applies(app, *chord),
 		Action::Canvas(chord) => super::canvas::applies(app, *chord),
@@ -839,7 +840,9 @@ fn applies_at(app: &Tern, here: &Here, action: &Action) -> bool {
 				&& !disasm
 				&& !screen
 		},
-		Action::Git(key) => git::applies(app, *key),
+		// Git keys need focus in a git block or the Changes or Refs tab, which
+		// `git` ([`in_git`]) already read.
+		Action::Git(key) => git && git::applies(app, *key),
 		// In the browser block itself, not the Files pane beside it; its
 		// tab keys only once it has tabs.
 		Action::Browser(key) => {
@@ -1066,17 +1069,21 @@ pub(super) fn refresh(app: &mut Tern) {
 pub(super) fn publish(app: &mut Tern) {
 	let keymap = keymap::current();
 	let here = Here::new(app);
-	let applies = keymap
-		.binds()
-		.iter()
-		.flat_map(|(_, actions)| actions)
-		.filter(|action| applies_at(app, &here, action))
-		.map(address)
-		.collect();
+	// Sized as last time: the set grows without rehashing as it fills.
+	let before = KeyContext::current(&app.ui).map_or(0, |ctx| ctx.applies.len());
+	let mut applies = stencil_hash::HashSet::with_capacity_and_hasher(before, Default::default());
+	applies.extend(
+		keymap
+			.binds()
+			.iter()
+			.flat_map(|(_, actions)| actions)
+			.filter(|action| applies_at(app, &here, action))
+			.map(address),
+	);
 	let escape = KeyPress::new(Key::Escape, Modifiers::default());
 	let ctrl_c = KeyPress::new(Key::Char('c'), Modifiers { primary: true, ..Modifiers::default() });
 	let ids: Vec<u64> = app.stage.grid_handles().map(|(id, ..)| id).collect();
-	let mut panes = stencil_hash::HashMap::default();
+	let mut panes = stencil_hash::HashMap::with_capacity_and_hasher(ids.len(), Default::default());
 	for id in ids {
 		let pages = app
 			.session

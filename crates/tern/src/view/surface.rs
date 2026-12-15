@@ -1563,10 +1563,15 @@ impl Views {
 	/// surface ([`View::pages_pane`]).
 	pub fn pages(&self, ui: &Document, term: &Terminal) -> bool {
 		let surfaces = term.screen().surfaces();
-		surfaces
-			.live()
-			.zip(self.live(term))
-			.is_some_and(|(surface, view)| view.pages_pane(ui, surfaces, surface))
+		let Some(surface) = surfaces.live() else {
+			return false;
+		};
+		let live = surface.key();
+		self
+			.mounted
+			.iter()
+			.find(|m| m.key == live)
+			.is_some_and(|m| m.view.pages_pane(ui, surfaces, surface))
 	}
 
 	/// The live view's focused editor as the host's text system reads it

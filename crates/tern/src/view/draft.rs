@@ -144,7 +144,7 @@ pub fn focused(app: &Tern) -> Option<Mode> {
 /// composer holds a draft to open.
 pub fn applies(app: &Tern) -> bool {
 	composer_open(app)
-		|| super::composer::focused_grid(app).is_some_and(|id| draft(app, id).is_some())
+		|| super::composer::focused_grid(app).is_some_and(|id| has_draft(app, id))
 }
 
 /// Whether [`toggle`] does anything (the palette offers it): the editor is
@@ -154,7 +154,7 @@ pub fn available(app: &Tern) -> bool {
 		|| app
 			.session
 			.focus_id()
-			.is_some_and(|id| draft(app, id).is_some())
+			.is_some_and(|id| has_draft(app, id))
 }
 
 fn composer_open(app: &Tern) -> bool {
@@ -200,6 +200,15 @@ pub fn toggle(app: &mut Tern) {
 	} else if let Some(id) = app.session.focus_id() {
 		open(app, id);
 	}
+}
+
+/// Whether pane `pane`'s composer holds a [`draft`], without copying it.
+fn has_draft(app: &Tern, pane: u64) -> bool {
+	app.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| app.stage.surfaces(pane)?.live(term))
+		.is_some_and(|view| view.has_draft(&app.ui))
 }
 
 /// Pane `pane`'s composer draft, when its live surface has one to edit.

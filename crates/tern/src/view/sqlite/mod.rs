@@ -3788,10 +3788,12 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 /// run ([`ready`]), except ⌘Z while a text field or editor has focus,
 /// which keeps it for its own undo.
 pub fn applies(app: &Tern, chord: SqliteChord) -> bool {
-	let typing = app.ui.focused().is_some_and(|n| {
-		app.ui.closest(n, "input,textarea").is_some() || app.ui.edit_context(n).is_some()
-	});
-	ready(app, chord) && !(chord == SqliteChord::Undo && typing)
+	let typing = || {
+		app.ui.focused().is_some_and(|n| {
+			app.ui.closest(n, "input,textarea").is_some() || app.ui.edit_context(n).is_some()
+		})
+	};
+	ready(app, chord) && !(chord == SqliteChord::Undo && typing())
 }
 
 /// Whether `chord` can run now in the focused block (the palette lists

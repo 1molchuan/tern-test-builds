@@ -574,14 +574,19 @@ impl Pane {
 		let Some(term) = self.term.as_ref() else {
 			return false;
 		};
-		self
+		let Some(line) = self
 			.commands
 			.running
 			.as_ref()
 			.map(|r| r.line.as_str())
 			.or(self.agent.command.as_deref())
-			.is_some_and(program::Program::launches_chat)
-			&& term.with_screen_summary(|summary| !summary.live && !summary.drew)
+		else {
+			return false;
+		};
+		// The summary before lexing the line: it rules out every chat that
+		// shows its surface or draws already.
+		term.with_screen_summary(|summary| !summary.live && !summary.drew)
+			&& program::Program::launches_chat(line)
 	}
 
 	/// Whether its live surface is a chat session

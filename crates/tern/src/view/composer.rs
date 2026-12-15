@@ -269,6 +269,7 @@ impl Keys {
 		if focused_grid(app).is_none() {
 			return Self { keyboard, takes: Vec::new(), pastes: false, inserts: false };
 		}
+		// Paste follows typing ([`applies`]), below.
 		let edits = [
 			E::DeleteBackward,
 			E::DeleteForward,
@@ -278,16 +279,18 @@ impl Keys {
 			E::SelectAll,
 			E::Copy,
 			E::Cut,
-			E::Paste,
 			E::Undo,
 		];
-		let takes = commands(false)
-			.into_iter()
-			.chain(commands(true))
-			.chain(edits)
-			.filter(|&c| applies(app, c))
-			.collect();
-		Self { keyboard, takes, pastes: reads_pastes(app), inserts: accepts(app, EditOp::Insert("")) }
+		let view = focused_view(app);
+		let inserts = view.is_some_and(|v| v.accepts(&app.ui, EditOp::Insert("")));
+		let pastes = reads_pastes(app);
+		let mut takes = view.map_or_default(|v| {
+			v.accepted(&app.ui, commands(false).into_iter().chain(commands(true)).chain(edits))
+		});
+		if inserts || pastes {
+			takes.push(E::Paste);
+		}
+		Self { keyboard, takes, pastes, inserts }
 	}
 
 	/// Whether the focused composer takes `press` from the program, as it
@@ -330,16 +333,15 @@ fn reads_pastes(app: &Tern) -> bool {
 
 /// Whether native editing applies `op` to the focused pane's composer.
 pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
-	let Some(id) = focused_grid(app) else {
-		return false;
-	};
-	let Some(term) = app.session.pane(id).and_then(|p| p.term.as_ref()) else {
-		return false;
-	};
-	app.stage
-		.surfaces(id)
-		.and_then(|v| v.live(term))
-		.is_some_and(|v| v.accepts(&app.ui, op))
+	focused_view(app).is_some_and(|v| v.accepts(&app.ui, op))
+}
+
+/// The focused grid's live surface view, where its composer is
+/// ([`focused_grid`]).
+fn focused_view(app: &Tern) -> Option<&stencil_surface::View> {
+	let id = focused_grid(app)?;
+	let term = app.session.pane(id)?.term.as_ref()?;
+	app.stage.surfaces(id)?.live(term)
 }
 
 /// Runs `press` in the focused composer; false when it is not the
@@ -553,7 +555,12 @@ pub(super) fn hold(app: &mut Tern, id: u64) -> Hold {
 	if pane.starting_chat() {
 		return Hold::All;
 	}
-	pane.agent.launching &= unsendable(pane);
+	// Only a launching agent asks its composer: `unsendable` reads the
+	// surface document, which no other pane need pay for every publish.
+	if !pane.agent.launching {
+		return Hold::Nothing;
+	}
+	pane.agent.launching = unsendable(pane);
 	if pane.agent.launching {
 		Hold::Return
 	} else {
@@ -879,5 +886,58 @@ mod tests {
 			assert_eq!(on(Key::Up, false, true, true), None);
 			assert_eq!(on(Key::Right, false, false, true), None);
 		}
+	}
+
+	/// An omp chat showing its composer, its focused editor `sendable` or not.
+	fn omp_chat(sendable: bool) -> stencil_term::Terminal {
+		let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
+			surfaces: true,
+			..stencil_term::Config::default()
+		});
+		let hello = serde_json::json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "send"]});
+		screen.feed(format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
+		for line in include_str!("../../goldens/fixtures/omp-chat.jsonl").lines() {
+			let mut value: Value = serde_json::from_str(line).expect("fixture JSON");
+			if value["verb"] == "f" && value["body"]["s"] == 1 {
+				value["body"]["ops"]
+					.as_array_mut()
+					.expect("ops")
+					.push(serde_json::json!(["set", "k.line/input", {"sendable": sendable}]));
+			}
+			let verb = value["verb"].as_str().expect("verb");
+			if value["dir"] == "out" && matches!(verb, "o" | "f") {
+				screen.feed(format!("\x1b_tsp;{verb};{}\x1b\\", value["body"]).as_bytes());
+			}
+		}
+		let inbox = stencil_term::Inbox::new();
+		stencil_term::Terminal::remote(screen, crate::session::tests::Played, &inbox)
+	}
+
+	#[test]
+	fn a_launching_agent_holds_returns_until_its_composer_takes_them_and_then_never_again() {
+		use std::path::PathBuf;
+
+		use crate::{session::Session, settings::Settings};
+
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		let set = |app: &mut Tern, sendable| {
+			app.session.pane_mut(id).expect("agent").term = Some(omp_chat(sendable));
+		};
+		let launching = |app: &Tern| app.session.pane(id).expect("agent").agent.launching;
+
+		set(&mut app, false);
+		assert_eq!(hold(&mut app, id), Hold::Nothing, "nothing was typed while it started");
+		app.session.pane_mut(id).expect("agent").agent.launching = true;
+		assert_eq!(hold(&mut app, id), Hold::Return, "its composer takes no prompt yet");
+		assert_eq!(hold(&mut app, id), Hold::Return, "and still does not");
+		assert!(launching(&app));
+		set(&mut app, true);
+		assert_eq!(hold(&mut app, id), Hold::Nothing, "its composer takes prompts now");
+		assert!(!launching(&app), "the launch is over");
+		set(&mut app, false);
+		assert_eq!(hold(&mut app, id), Hold::Nothing, "a launched agent's Returns go as typed");
 	}
 }
