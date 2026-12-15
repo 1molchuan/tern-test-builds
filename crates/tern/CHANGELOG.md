@@ -60,6 +60,7 @@ versions (`src/changelog.rs`).
 - A swipe deck's dots wrap onto more lines under the cards instead of running past the edges of the question when there are many cards
 - Long agent chats no longer lose their newest messages past the memory budget while older tool cards are still running
 - Numbered lists in agent questions keep items 10 and up on one line
+- In the Spine chat style, the context bar ends at the composer's right edge instead of running to the window's edge
 
 #### iOS & Android
 

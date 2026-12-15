@@ -1223,11 +1223,11 @@
 		height: 26px;
 		min-height: 26px;
 	}
-	/* context: the dock's top hairline fills with usage, from the composer column's edge
-	   to just short of the pane's right one, where the window's size reads */
+	/* context: the dock's top hairline fills with usage across the composer column,
+	   the window's size reading at its right end */
 	:scope .sf-meter[data-role='omp.composer.context'] {
 		left: calc(var(--sp-side) - 8px);
-		right: 16px;
+		right: calc(var(--sp-side) - 8px);
 	}
 	:scope.sf-folded
 		.sf-meter[data-role='omp.composer.context']:not(:hover)
