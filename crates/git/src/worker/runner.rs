@@ -157,7 +157,7 @@ impl Worker {
 		let mut runner = Runner {
 			repo,
 			queue: Arc::clone(&queue),
-			cache_dir,
+			cache: cache_dir.map(cache::Writer::new),
 			limit: limit.max(1),
 			refs_sig: None,
 			// A count that lands different reads the repository again.
@@ -279,7 +279,7 @@ struct Runner {
 	/// The job queue (a newer diff cancels a streaming one).
 	queue:     Arc<Queue>,
 	/// Where snapshots are cached, if anywhere.
-	cache_dir: Option<PathBuf>,
+	cache:     Option<cache::Writer>,
 	/// Commits per snapshot.
 	limit:     usize,
 	/// The refs digest of the last real snapshot.
@@ -305,9 +305,9 @@ impl Runner {
 		let event = match job {
 			Job::Open => {
 				let cached = self
-					.cache_dir
-					.as_deref()
-					.and_then(|dir| cache::load(dir, &repo.root));
+					.cache
+					.as_ref()
+					.and_then(|cache| cache::load(cache.dir(), &repo.root));
 				if let Some(cached) = cached {
 					self.emit(ticket, Event::Snapshot(Box::new(cached)));
 				}
@@ -377,7 +377,9 @@ impl Runner {
 		self.emit(ticket, event);
 	}
 
-	/// Reads and queues a full snapshot, then caches it.
+	/// Reads, caches and queues a full snapshot. The cache gets a bounded
+	/// copy, written off this thread, so the next job never waits on the
+	/// write.
 	fn snapshot(&mut self, ticket: u64) {
 		let snapshot = match read::snapshot_in(&self.repo, self.limit, &mut self.checkouts) {
 			Ok(snapshot) => snapshot,
@@ -387,15 +389,10 @@ impl Runner {
 			},
 		};
 		self.refs_sig = Some(snapshot.refs_sig);
-		let Some(dir) = self.cache_dir.clone() else {
-			return self.emit(ticket, Event::Snapshot(Box::new(snapshot)));
-		};
-		self.emit(ticket, Event::Snapshot(Box::new(snapshot.clone())));
-		// Best effort: a failed cache write only costs the next launch its
-		// instant paint.
-		if let Err(error) = cache::store(&dir, &snapshot) {
-			tracing::warn!(dir = %dir.display(), error = %error, "cannot write the snapshot cache");
+		if let Some(cache) = &self.cache {
+			cache.store(&snapshot);
 		}
+		self.emit(ticket, Event::Snapshot(Box::new(snapshot)));
 	}
 
 	/// Status alone when neither a ref nor an ovnfs checkout moved since the
@@ -559,14 +556,17 @@ mod tests {
 			stencil_thread::Wake::Noop,
 		);
 		let open = first.submit(Job::Open);
-		// The cache is written after the snapshot event; a later background
-		// job's event proves the store finished (a read would run first).
-		let after = first.submit(Job::RepoPrefs);
-		let events = drain_until(&first, |events| events.iter().any(|(t, _)| *t == after));
+		let events = drain_until(&first, |events| !events.is_empty());
 		assert!(
 			matches!(events.first(), Some((t, Event::Snapshot(s))) if *t == open && !s.provisional)
 		);
 		drop(first);
+		// The cache is written off the git thread: wait for the file.
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while cache::load(&cache_dir, &t.repo.root).is_none() {
+			assert!(Instant::now() < deadline, "the cache was never written");
+			std::thread::sleep(Duration::from_millis(5));
+		}
 
 		let second =
 			Worker::spawn(t.repo.clone(), Some(cache_dir), DEFAULT_LIMIT, stencil_thread::Wake::Noop);
