@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_media::{Look, Svg, Tint, TintPaints};
+use stencil_media::{Look, Svg};
 use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted, Tag, gfx};
 
 const CSS: &str = r#"
@@ -755,16 +755,15 @@ fn image_updates_clip_to_the_image() {
 	assert!(!doc.needs_paint(), "the image is gone");
 }
 
-/// Draws its SVG tinted black over its content box, as icons do.
+/// Draws its SVG over its content box, as icons do.
 struct DrawingPaint(Svg);
 
 impl Painted for DrawingPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let tint = gfx::Paint::Solid(Rgba::BLACK);
-		self.0.drawing().draw(cx.scene, cx.content.raw(), &Look {
-			tint: Some(Tint { paints: TintPaints::All(&tint), strokes_only: false }),
-			..Look::default()
-		});
+		self
+			.0
+			.drawing()
+			.draw(cx.scene, cx.content.raw(), &Look::default());
 	}
 }
 

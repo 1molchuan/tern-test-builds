@@ -20,60 +20,20 @@ pub mod emit;
 #[cfg(test)]
 mod tests;
 
-/// Replacement paints assigned to all shapes or indexed in reveal order.
-#[derive(Clone, Copy, Debug)]
-pub enum TintPaints<'a> {
-	/// Applies the same path-local paint to every shape.
-	All(&'a Paint),
-	/// Uses each shape's path-local paint, leaving entries beyond the slice
-	/// untinted.
-	PerShape(&'a [Paint]),
-}
-
-/// A host's replacement paints and which parts of each shape take them.
-#[derive(Clone, Copy, Debug)]
-pub struct Tint<'a> {
-	/// The replacement paints to use while keeping each brush's authored
-	/// opacity.
-	pub paints:       TintPaints<'a>,
-	/// Replaces only strokes, leaving fills in their own paint.
-	pub strokes_only: bool,
-}
-
 /// The colors and stroke widths a retained drawing takes from its host.
 #[derive(Clone, Copy, Debug)]
-pub struct Look<'a> {
+pub struct Look {
 	/// The value of `currentColor` where the document does not supply its own
 	/// `color`.
 	pub current:      Rgba,
-	/// Optional replacement for ordinary path paint, retaining its authored
-	/// opacity.
-	pub tint:         Option<Tint<'a>>,
 	/// Replaces vector stroke widths in local units; images keep their authored
 	/// widths.
 	pub stroke_width: Option<f32>,
 }
 
-impl Default for Look<'_> {
+impl Default for Look {
 	fn default() -> Self {
-		Self { current: Rgba::BLACK, tint: None, stroke_width: None }
-	}
-}
-
-impl<'a> Look<'a> {
-	const fn untinted(self) -> Self {
-		Self { tint: None, ..self }
-	}
-
-	fn tint_for(&self, shape: u32, stroke: bool) -> Option<&'a Paint> {
-		let tint = self.tint?;
-		if tint.strokes_only && !stroke {
-			return None;
-		}
-		match tint.paints {
-			TintPaints::All(paint) => Some(paint),
-			TintPaints::PerShape(paints) => paints.get(shape as usize),
-		}
+		Self { current: Rgba::BLACK, stroke_width: None }
 	}
 }
 
@@ -86,8 +46,8 @@ impl<'a> Look<'a> {
 pub struct Svg {
 	size:    Size,
 	root:    Group,
-	/// Object bounds in shape order ([`Self::shape_boxes`]).
-	boxes:   Box<[Rect]>,
+	/// How many shapes it reveals ([`Self::shapes`]).
+	shapes:  usize,
 	/// `root` as one list, drawn in its place while every shape is whole.
 	flat:    Option<Flat>,
 	/// An unisolated blend needs the SVG's backdrop, not the enclosing scene's.
@@ -104,11 +64,9 @@ impl Svg {
 			transform: Affine2::IDENTITY,
 		};
 		let root = Group::new_visible(&tree.root, false, Some(viewport), &mut shapes);
-		let mut boxes = vec![Rect::ZERO; shapes as usize].into_boxed_slice();
-		root.collect_boxes(&mut boxes);
 		let flat = Flat::new(&root, size);
 		let isolate = root.blends_with_parent();
-		Self { size, root, boxes, flat, isolate }
+		Self { size, root, shapes: shapes as usize, flat, isolate }
 	}
 
 	/// The intrinsic SVG canvas size in user units.
@@ -119,30 +77,23 @@ impl Svg {
 	/// How many shapes [`Self::draw_revealed`] draws one after another: its
 	/// paths, texts, images and filtered groups, in paint order.
 	pub const fn shapes(&self) -> usize {
-		self.boxes.len()
-	}
-
-	/// Returns object bounding boxes in reveal order: path-local, or group-local
-	/// for one-shape groups, with degenerate sides preserved.
-	pub fn shape_boxes(&self) -> &[Rect] {
-		&self.boxes
+		self.shapes
 	}
 
 	/// Stretches the intrinsic canvas into `rect`, without parsing or
 	/// rasterizing ordinary geometry, resolving host colors and stroke widths
-	/// from `look`; a tint does not replace colors inside filters or
-	/// raster images.
-	pub fn draw(&self, scene: &mut Scene, rect: Rect, look: &Look<'_>) {
+	/// from `look`.
+	pub fn draw(&self, scene: &mut Scene, rect: Rect, look: &Look) {
 		self.paint(scene, rect, look, SvgReveal::ALL);
 	}
 
 	/// Draws with the host's `look` up to `reveal`, for a figure streamed shape
 	/// by shape.
-	pub fn draw_revealed(&self, scene: &mut Scene, rect: Rect, look: &Look<'_>, reveal: SvgReveal) {
+	pub fn draw_revealed(&self, scene: &mut Scene, rect: Rect, look: &Look, reveal: SvgReveal) {
 		self.paint(scene, rect, look, reveal);
 	}
 
-	fn paint(&self, scene: &mut Scene, rect: Rect, look: &Look<'_>, reveal: SvgReveal) {
+	fn paint(&self, scene: &mut Scene, rect: Rect, look: &Look, reveal: SvgReveal) {
 		if rect.is_empty() {
 			return;
 		}
@@ -157,7 +108,7 @@ impl Svg {
 			Some(flat) if reveal.drawn > self.shapes() && look.stroke_width.is_none() => {
 				flat.draw(scene, &self.root, transform, look);
 			},
-			_ => self.root.draw(scene, transform, look, rect, reveal, None),
+			_ => self.root.draw(scene, transform, look, rect, reveal),
 		}
 		if self.isolate {
 			scene.pop_layer();
@@ -282,10 +233,9 @@ impl FilterArt {
 					&look,
 					visible,
 					SvgReveal::ALL,
-					None,
 				),
 				FilterArtSource::Vector(group, size) => {
-					group.draw(scene, map * view.fit(*size), &look, visible, SvgReveal::ALL, None);
+					group.draw(scene, map * view.fit(*size), &look, visible, SvgReveal::ALL);
 				},
 				FilterArtSource::Raster(raster, size) => raster.draw(scene, map * view.fit(*size)),
 			}
@@ -298,12 +248,10 @@ impl FilterArt {
 /// How a group that is one shape draws part of the way.
 #[derive(Clone, Copy, Debug)]
 enum Whole {
-	/// Wiped in along its local x axis (text, along its baseline), with its
-	/// local object bounds.
-	Wipe(Rect),
-	/// Faded in (an embedded SVG document or a filtered subtree), with its local
-	/// object bounds.
-	Fade(Rect),
+	/// Wiped in along its local x axis (text, along its baseline).
+	Wipe,
+	/// Faded in (an embedded SVG document or a filtered subtree).
+	Fade,
 }
 
 #[derive(Debug)]
@@ -316,15 +264,14 @@ enum Op {
 
 #[derive(Debug)]
 struct DrawPath {
-	path:          Path,
-	bounds:        Rect,
-	object_bounds: Rect,
+	path:         Path,
+	bounds:       Rect,
 	/// Its shape ([`SvgReveal`]).
-	shape:         u32,
-	fill:          Option<(Brush, FillRule)>,
-	stroke:        Option<(Brush, Stroke)>,
-	stroke_first:  bool,
-	edges:         Edges,
+	shape:        u32,
+	fill:         Option<(Brush, FillRule)>,
+	stroke:       Option<(Brush, Stroke)>,
+	stroke_first: bool,
+	edges:        Edges,
 }
 
 #[derive(Debug)]
@@ -464,12 +411,7 @@ impl Group {
 						)));
 					},
 					Node::Text(t) => {
-						let text = Self::one(
-							&t.flattened,
-							clip_only,
-							Whole::Wipe(t.flattened.bounding_box),
-							child_shapes,
-						);
+						let text = Self::one(&t.flattened, clip_only, Whole::Wipe, child_shapes);
 						children.push(Op::Group(text));
 					},
 					Node::Path(p) if p.visible => {
@@ -512,7 +454,7 @@ impl Group {
 		});
 		let whole = (filtered && shown).then(|| {
 			next_shape(shapes);
-			Whole::Fade(group.bounding_box)
+			Whole::Fade
 		});
 		let mut converted = Self {
 			transform: group.transform,
@@ -616,7 +558,7 @@ impl Group {
 			clip: Some(Box::new(Clip::Viewport(rect_path(bounds)))),
 			mask: None,
 			shapes: shape..shape + 1,
-			whole: Some(Whole::Fade(bounds)),
+			whole: Some(Whole::Fade),
 		}
 	}
 
@@ -640,24 +582,6 @@ impl Group {
 				Op::Group(group) => group.blends_with_parent(),
 				_ => false,
 			})
-	}
-
-	/// Records public shapes, not the private paths of a one-shape group, clip,
-	/// mask, or tile.
-	fn collect_boxes(&self, boxes: &mut [Rect]) {
-		if let Some(whole) = self.whole {
-			boxes[self.shapes.start as usize] = match whole {
-				Whole::Wipe(bounds) | Whole::Fade(bounds) => bounds,
-			};
-			return;
-		}
-		for op in &self.children {
-			match op {
-				Op::Group(group) => group.collect_boxes(boxes),
-				Op::Path(path) => boxes[path.shape as usize] = path.object_bounds,
-				Op::Raster(source, shape) => boxes[*shape as usize] = source.bounds(),
-			}
-		}
 	}
 
 	/// Child strokes that grow beyond the authored bounds at this width.
@@ -688,10 +612,9 @@ impl Group {
 		&self,
 		scene: &mut Scene,
 		parent: Affine2,
-		look: &Look<'_>,
+		look: &Look,
 		viewport: Rect,
 		reveal: SvgReveal,
-		shape: Option<u32>,
 	) {
 		if self.shapes.is_empty() || reveal.part(self.shapes.start) == 0.0 {
 			return;
@@ -718,9 +641,8 @@ impl Group {
 		} else {
 			reveal
 		};
-		let shape = shape.or_else(|| self.whole.map(|_| self.shapes.start));
 		let opacity = match partway {
-			Some((Whole::Fade(_), part)) => self.opacity * part,
+			Some((Whole::Fade, part)) => self.opacity * part,
 			_ => self.opacity,
 		};
 		// SVG clips and masks apply to the filtered result, before the
@@ -751,13 +673,13 @@ impl Group {
 				layer.blend = self.blend;
 			}
 			scene.push_layer(layer);
-			(to_layer, input, look.untinted())
+			(to_layer, input, *look)
 		} else if matches!(self.clip.as_deref(), Some(Clip::Viewport(_))) {
 			(transform, bounds, Look { stroke_width: None, ..*look })
 		} else {
 			(transform, bounds, *look)
 		};
-		let wiped = if let Some((Whole::Wipe(_), part)) = partway
+		let wiped = if let Some((Whole::Wipe, part)) = partway
 			&& let Some(clip) = wipe(local, part, true, true)
 		{
 			scene.push_path_clip(&clip, FillRule::NonZero, to_layer);
@@ -767,15 +689,8 @@ impl Group {
 		};
 		for op in &self.children {
 			match op {
-				Op::Group(g) => g.draw(scene, to_layer, &look, child_bounds, reveal, shape),
-				Op::Path(p) => p.draw(
-					scene,
-					to_layer,
-					&look,
-					child_bounds,
-					reveal.part(p.shape),
-					shape.unwrap_or(p.shape),
-				),
+				Op::Group(g) => g.draw(scene, to_layer, &look, child_bounds, reveal),
+				Op::Path(p) => p.draw(scene, to_layer, &look, child_bounds, reveal.part(p.shape)),
 				Op::Raster(source, shape) => {
 					let part = reveal.part(*shape);
 					if part >= 1.0 {
@@ -866,7 +781,6 @@ impl DrawPath {
 		Self {
 			path: path.data.clone(),
 			bounds: path.stroke_bounding_box,
-			object_bounds: path.bounding_box,
 			shape,
 			fill,
 			stroke,
@@ -884,15 +798,7 @@ impl DrawPath {
 	}
 
 	/// Draws it `part` (0–1) of the way ([`SvgReveal`]).
-	fn draw(
-		&self,
-		scene: &mut Scene,
-		transform: Affine2,
-		look: &Look<'_>,
-		viewport: Rect,
-		part: f32,
-		shape: u32,
-	) {
+	fn draw(&self, scene: &mut Scene, transform: Affine2, look: &Look, viewport: Rect, part: f32) {
 		if part <= 0.0 {
 			return;
 		}
@@ -919,7 +825,7 @@ impl DrawPath {
 			};
 			let draw = |scene: &mut Scene| {
 				let ink = Ink { path: &self.path, rule: *rule, stroke: None, edges: self.edges };
-				brush.draw(scene, ink, self.bounds, transform, look, viewport, shape);
+				brush.draw(scene, ink, self.bounds, transform, look, viewport);
 			};
 			if whole {
 				draw(scene);
@@ -958,7 +864,7 @@ impl DrawPath {
 				&traced
 			};
 			let ink = Ink { path, rule: FillRule::NonZero, stroke: Some(prepared), edges: self.edges };
-			brush.draw(scene, ink, bounds, transform, look, viewport, shape);
+			brush.draw(scene, ink, bounds, transform, look, viewport);
 		};
 		if self.stroke_first {
 			stroke(scene);
@@ -991,8 +897,8 @@ impl Brush {
 		Self { paint, opacity }
 	}
 
-	/// Multiplies its opacity by `opacity`, in its own paint and for a tint
-	/// alike ([`Group::fold_opacity`]).
+	/// Multiplies its opacity by `opacity`, folded into its paint where that
+	/// carries alpha ([`Group::fold_opacity`]).
 	fn fade(&mut self, opacity: f32) {
 		self.opacity *= opacity;
 		if let BrushPaint::Paint(paint) = &mut self.paint
@@ -1002,22 +908,16 @@ impl Brush {
 		}
 	}
 
-	#[expect(clippy::too_many_arguments, reason = "one SVG paint's full drawing context")]
 	fn draw(
 		&self,
 		scene: &mut Scene,
 		ink: Ink<'_>,
 		bounds: Rect,
 		transform: Affine2,
-		look: &Look<'_>,
+		look: &Look,
 		viewport: Rect,
-		shape: u32,
 	) {
 		let draw = |scene: &mut Scene, paint: &Paint| ink.draw(scene, transform, paint);
-		if let Some(tint) = look.tint_for(shape, ink.stroke.is_some()) {
-			ink.tinted(scene, bounds, transform, self.opacity, tint);
-			return;
-		}
 		match &self.paint {
 			BrushPaint::Paint(paint) => draw(scene, paint),
 			BrushPaint::Current => draw(scene, &Paint::Solid(look.current.fade(self.opacity))),
@@ -1052,7 +952,7 @@ impl Brush {
 						tile_clip: Some(tile_clip),
 					},
 					|scene, tile, _| {
-						root.draw(scene, tile, &look.untinted(), target, SvgReveal::ALL, None);
+						root.draw(scene, tile, look, target, SvgReveal::ALL);
 					},
 					draw,
 				);
@@ -1073,32 +973,6 @@ struct Ink<'a> {
 impl Ink<'_> {
 	fn draw(self, scene: &mut Scene, transform: Affine2, paint: &Paint) {
 		emit::draw_outlined(scene, self.path, self.rule, self.stroke, transform, paint, self.edges);
-	}
-
-	/// Draws with the replacement paint at the brush's opacity, using a layer
-	/// only when the replacement paint itself cannot carry alpha.
-	fn tinted(
-		self,
-		scene: &mut Scene,
-		bounds: Rect,
-		transform: Affine2,
-		opacity: f32,
-		tint: &Paint,
-	) {
-		if matches!(tint, Paint::Solid(color) if color.a() <= 0.0) {
-			return;
-		}
-		if opacity == 1.0 {
-			self.draw(scene, transform, tint);
-		} else if let Some(tint) = faded(tint, opacity) {
-			self.draw(scene, transform, &tint);
-		} else {
-			let mut layer = Layer::new(bounds.transform(&transform));
-			layer.opacity = opacity;
-			scene.push_layer(layer);
-			self.draw(scene, transform, tint);
-			scene.pop_layer();
-		}
 	}
 }
 
@@ -1182,18 +1056,12 @@ struct FlatPath {
 	path:      Path,
 	/// The path's space to canvas space.
 	transform: Affine2,
-	/// The path's bounds in its own space.
-	bounds:    Rect,
 	/// The interned stroke; `None` fills by `rule`.
 	stroke:    Option<PreparedStroke>,
 	rule:      FillRule,
 	edges:     Edges,
-	/// The brush's opacity, which a tint draws at.
-	opacity:   f32,
-	/// The brush's own paint, drawn untinted.
+	/// The brush's paint, its opacity folded in.
 	paint:     u32,
-	/// The public shape whose tint applies to this path.
-	shape:     u32,
 }
 
 impl Flat {
@@ -1206,7 +1074,7 @@ impl Flat {
 	/// still needs the tree.
 	fn new(root: &Group, size: Size) -> Option<Self> {
 		let mut flat = Self { ops: Vec::new(), paints: Vec::new() };
-		flat.group(root, Affine2::IDENTITY, Rect::from_origin_size(Vec2::ZERO, size), None, None)?;
+		flat.group(root, Affine2::IDENTITY, Rect::from_origin_size(Vec2::ZERO, size), None)?;
 		flat.ops.shrink_to_fit();
 		flat.paints.shrink_to_fit();
 		Some(flat)
@@ -1219,7 +1087,6 @@ impl Flat {
 		group: &Group,
 		parent: Affine2,
 		viewport: Rect,
-		shape: Option<u32>,
 		address: Option<&GroupAddress<'_>>,
 	) -> Option<()> {
 		let transform = parent * group.transform;
@@ -1242,19 +1109,12 @@ impl Flat {
 				.ops
 				.push(FlatOp::PushLayer { bounds, opacity: group.opacity, blend: group.blend });
 		}
-		let shape = shape.or_else(|| group.whole.map(|_| group.shapes.start));
 		for (child, op) in group.children.iter().enumerate() {
 			match op {
 				Op::Group(g) => {
-					self.group(
-						g,
-						transform,
-						bounds,
-						shape,
-						Some(&GroupAddress { parent: address, child }),
-					)?;
+					self.group(g, transform, bounds, Some(&GroupAddress { parent: address, child }))?;
 				},
-				Op::Path(p) => self.path(p, transform, bounds, shape.unwrap_or(p.shape))?,
+				Op::Path(p) => self.path(p, transform, bounds)?,
 				Op::Raster(source, _) => {
 					self.ops.push(FlatOp::Raster(source.clone(), transform));
 				},
@@ -1268,13 +1128,7 @@ impl Flat {
 
 	/// Appends `path`'s fill and stroke in its paint order, unless it lies
 	/// outside `viewport`; `transform` takes its space to canvas space.
-	fn path(
-		&mut self,
-		path: &DrawPath,
-		transform: Affine2,
-		viewport: Rect,
-		shape: u32,
-	) -> Option<()> {
+	fn path(&mut self, path: &DrawPath, transform: Affine2, viewport: Rect) -> Option<()> {
 		if !path.bounds.transform(&transform).intersects(&viewport) {
 			return Some(());
 		}
@@ -1296,13 +1150,10 @@ impl Flat {
 			self.ops.push(FlatOp::Path(FlatPath {
 				path: path.path.clone(),
 				transform,
-				bounds: path.bounds,
 				stroke,
 				rule,
 				edges: path.edges,
-				opacity: brush.opacity,
 				paint,
-				shape,
 			}));
 		}
 		Some(())
@@ -1322,7 +1173,7 @@ impl Flat {
 
 	/// Draws the list, `canvas` taking the drawing's canvas space to the
 	/// scene's.
-	fn draw(&self, scene: &mut Scene, root: &Group, canvas: Affine2, look: &Look<'_>) {
+	fn draw(&self, scene: &mut Scene, root: &Group, canvas: Affine2, look: &Look) {
 		for op in &self.ops {
 			match op {
 				FlatOp::PushLayer { bounds, opacity, blend } => {
@@ -1340,11 +1191,7 @@ impl Flat {
 						stroke: p.stroke.as_ref(),
 						edges:  p.edges,
 					};
-					if let Some(tint) = look.tint_for(p.shape, ink.stroke.is_some()) {
-						ink.tinted(scene, p.bounds, transform, p.opacity, tint);
-					} else {
-						ink.draw(scene, transform, &self.paints[p.paint as usize]);
-					}
+					ink.draw(scene, transform, &self.paints[p.paint as usize]);
 				},
 				FlatOp::Raster(source, local) => source.draw(scene, canvas * *local),
 				FlatOp::Filtered { path, parent, viewport } => {
@@ -1361,7 +1208,6 @@ impl Flat {
 						look,
 						viewport.transform(&canvas),
 						SvgReveal::ALL,
-						None,
 					);
 				},
 			}
@@ -1434,7 +1280,7 @@ impl Clip {
 	fn apply(&self, scene: &mut Scene, transform: Affine2, bounds: Rect) {
 		emit::with_mask(scene, bounds, false, |scene| match self {
 			Self::Shapes { transform: local, root, parent } => {
-				root.draw(scene, transform * *local, &Look::default(), bounds, SvgReveal::ALL, None);
+				root.draw(scene, transform * *local, &Look::default(), bounds, SvgReveal::ALL);
 				if let Some(parent) = parent {
 					parent.apply(scene, transform, bounds);
 				}
@@ -1456,12 +1302,12 @@ impl SvgMask {
 		}
 	}
 
-	fn apply(&self, scene: &mut Scene, transform: Affine2, bounds: Rect, look: &Look<'_>) {
+	fn apply(&self, scene: &mut Scene, transform: Affine2, bounds: Rect, look: &Look) {
 		emit::with_mask(scene, bounds, self.luminance, |scene| {
 			emit::with_region(scene, Some(&self.clip), transform, |scene| {
 				self
 					.root
-					.draw(scene, transform, &look.untinted(), bounds, SvgReveal::ALL, None);
+					.draw(scene, transform, look, bounds, SvgReveal::ALL);
 			});
 			if let Some(parent) = &self.parent {
 				parent.apply(scene, transform, bounds, look);

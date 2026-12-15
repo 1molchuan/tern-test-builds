@@ -24,7 +24,7 @@ pub use stencil_svg::probe;
 pub use stencil_svg::source_bytes;
 use stencil_svg::{Codec, Pixels, Tree};
 /// Retained GPU drawing and its appearance and reveal controls.
-pub use stencil_svg_gfx::{Look, Svg as Drawing, SvgReveal, Tint, TintPaints};
+pub use stencil_svg_gfx::{Look, Svg as Drawing, SvgReveal};
 
 /// Adapts the app's image decoders to the SVG tree's resource interface.
 #[derive(Debug)]

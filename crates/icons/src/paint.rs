@@ -2,7 +2,6 @@
 //! retains the icon's geometry at every scale, tinted with the computed
 //! `stroke` (stroke icons) or `color` (fill icons); color icons keep their
 //! own paint, mixed ones with their `currentColor` parts in `color`.
-//! `url(#ag)` uses the page's accent gradient.
 
 use std::{
 	cell::RefCell,
@@ -11,10 +10,8 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_cache::Lru;
-use stencil_color::Rgba;
 use stencil_hash::HashMap;
-use stencil_media::{Look, Options, Svg, Tint, TintPaints};
-use stencil_svg::eval::{positive_size, rect_transform};
+use stencil_media::{Look, Options, Svg};
 use stencil_ui::{
 	ComputedStyle, Document, Handle, NodeId, PaintCx, Painted, Tag,
 	css::{Property, Value},
@@ -22,14 +19,6 @@ use stencil_ui::{
 };
 
 use crate::{AnyIcon, IconSet, IconStyle};
-
-/// The page's `#ag` gradient goes from top-left to bottom-right.
-static AG_STOPS: LazyLock<Arc<[gfx::Stop]>> = LazyLock::new(|| {
-	Arc::from([gfx::Stop { offset: 0.0, color: Rgba::from_u32(0x44cfff) }, gfx::Stop {
-		offset: 1.0,
-		color:  Rgba::from_u32(0x3b6cff),
-	}])
-});
 
 /// A stroke icon's base paint and the kit's `.ico` width.
 const STROKE_STYLE: &str = "svg { stroke: currentColor; stroke-width: 1.45px }";
@@ -94,7 +83,6 @@ struct Variant {
 	icon:    AnyIcon,
 	current: [u32; 4],
 	stroke:  Option<u32>,
-	accent:  bool,
 	scale:   u32,
 	fit:     [u32; 4],
 }
@@ -184,18 +172,11 @@ impl IconPainted {
 		self.parsed.get_or_init(|| parsed(self.icon)).as_ref()
 	}
 
-	fn look(&self, style: &ComputedStyle) -> Look<'_> {
+	fn look(&self, style: &ComputedStyle) -> Look {
 		match self.icon.style() {
-			IconStyle::Stroke => {
-				let stroke_width = Some(stroke_width(style));
-				if let Value::Url(url) = style.get(Property::Stroke)
-					&& url.trim_start_matches('#') == "ag"
-					&& let Some(parsed) = self.parsed()
-				{
-					// The paint server replaces the stroke, not any authored fill.
-					return Look { current: Rgba::BLACK, tint: Some(parsed.accent()), stroke_width };
-				}
-				Look { current: style.color(Property::Stroke), stroke_width, tint: None }
+			IconStyle::Stroke => Look {
+				current:      style.color(Property::Stroke),
+				stroke_width: Some(stroke_width(style)),
 			},
 			IconStyle::Fill | IconStyle::Mixed => {
 				Look { current: style.color(Property::Color), ..Look::default() }
@@ -205,10 +186,8 @@ impl IconPainted {
 	}
 
 	/// Maps the shared drawing onto `rect` without changing the parsed document.
-	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, look: &Look<'_>, grid: Option<Grid>) {
-		if look.tint.is_none()
-			&& look.current.a() <= 0.0
-			&& matches!(self.icon.style(), IconStyle::Stroke | IconStyle::Fill)
+	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, look: &Look, grid: Option<Grid>) {
+		if look.current.a() <= 0.0 && matches!(self.icon.style(), IconStyle::Stroke | IconStyle::Fill)
 		{
 			return;
 		}
@@ -232,24 +211,17 @@ impl IconPainted {
 				icon:    self.icon,
 				current: look.current.0.map(f32::to_bits),
 				stroke:  look.stroke_width.map(f32::to_bits),
-				accent:  look.tint.is_some(),
 				scale:   grid.scale.to_bits(),
 				fit:     local.to_array().map(f32::to_bits),
 			};
 			RECORDINGS.with_borrow_mut(|cache| {
 				cache.place(scene, canvas.origin(), key, || {
-					let parsed = Arc::clone(parsed);
-					let (current, stroke_width) = (look.current, look.stroke_width);
+					let (parsed, look) = (Arc::clone(parsed), *look);
 					gfx::RepeatDrawing::new(canvas.size(), move |scene, at| {
-						let tint = key.accent.then(|| parsed.accent());
 						parsed
 							.svg
 							.drawing()
-							.draw(scene, local.translate(at.x, at.y), &Look {
-								current,
-								tint,
-								stroke_width,
-							});
+							.draw(scene, local.translate(at.x, at.y), &look);
 					})
 				});
 			});
@@ -298,52 +270,11 @@ fn stroke_width(style: &ComputedStyle) -> f32 {
 	width.max(0.0)
 }
 
-/// One icon's shared document and lazily prepared object-bounding-box accent.
+/// One icon's shared document.
 pub struct ParsedIcon {
 	/// The parsed document shared by painting and
 	/// [`AnyIcon::svg`](crate::AnyIcon::svg).
 	pub(super) svg: Svg,
-	accent:         OnceLock<Vec<gfx::Paint>>,
-}
-
-impl ParsedIcon {
-	fn accent(&self) -> Tint<'_> {
-		let paints = self.accent.get_or_init(|| {
-			self
-				.svg
-				.drawing()
-				.shape_boxes()
-				.iter()
-				.map(|&bounds| {
-					if positive_size(bounds.size()) {
-						return accent_gradient(rect_transform(bounds));
-					}
-					let side = bounds.w.max(bounds.h);
-					if side == 0.0 {
-						return gfx::Paint::Solid(AG_STOPS[0].color);
-					}
-					// Give axis-aligned strokes a square paint box in their own
-					// coordinates so the selection accent doesn't erase them.
-					let x = bounds.x - (side - bounds.w) / 2.0;
-					let y = bounds.y - (side - bounds.h) / 2.0;
-					accent_gradient(rect_transform(gfx::Rect::new(x, y, side, side)))
-				})
-				.collect()
-		});
-		Tint { paints: TintPaints::PerShape(paints), strokes_only: true }
-	}
-}
-
-fn accent_gradient(transform: stencil_math::Affine2) -> gfx::Paint {
-	gfx::Paint::Gradient(
-		gfx::Gradient::new(
-			gfx::GradientGeometry::Linear { start: gfx::Vec2::ZERO, end: gfx::Vec2::ONE },
-			Arc::clone(&AG_STOPS),
-		)
-		.with_transform(transform)
-		.with_interpolation(gfx::AlphaInterpolation::Straight, gfx::GradientColorSpace::Srgb)
-		.with_later_hard_stops(),
-	)
 }
 
 /// One entry per icon across all sets and threads; `None` caches a parse
@@ -366,15 +297,14 @@ pub fn parsed(icon: AnyIcon) -> Option<Arc<ParsedIcon>> {
 				_ => Svg::parse(source, None),
 			}
 			.ok()?;
-			Some(Arc::new(ParsedIcon { svg, accent: OnceLock::new() }))
+			Some(Arc::new(ParsedIcon { svg }))
 		})
 		.clone()
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_color::{Rgb8, Rgba8};
-	use stencil_math::Affine2;
+	use stencil_color::{Rgb8, Rgba, Rgba8};
 	use stencil_svg::{Color, Node, Paint};
 	use stencil_ui::{
 		ComputedStyle, Document, NodeId, Tag,
@@ -382,7 +312,7 @@ mod tests {
 		ui,
 	};
 
-	use super::{IconHandle, IconPainted, Look, Rgba, accent_gradient, gfx, parsed};
+	use super::{IconHandle, IconPainted, Look, gfx};
 	use crate::{AnyIcon, Icon, IconData, IconStyle};
 
 	#[test]
@@ -402,10 +332,7 @@ mod tests {
 	}
 
 	#[test]
-	fn every_icon_parses_plain_and_with_the_gradient() {
-		let mut style = ComputedStyle::initial();
-		style.set(Property::Stroke, Value::Url("#ag".into()));
-		style.set(Property::StrokeWidth, Value::Number(1.45));
+	fn every_icon_parses_and_draws() {
 		for &icon in Icon::ALL {
 			let painted = IconPainted::new(icon.any());
 			let parsed = painted
@@ -421,7 +348,6 @@ mod tests {
 					&Look { stroke_width: Some(2.0), ..Look::default() },
 					None,
 				);
-				painted.draw(&mut scene, rect, &painted.look(&style), None);
 			}
 		}
 	}
@@ -468,7 +394,6 @@ mod tests {
 		let look = painted.look(&style);
 		assert_eq!(look.current, current);
 		assert_eq!(look.stroke_width, Some(3.0));
-		assert!(look.tint.is_none());
 		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		painted.draw(&mut scene, rect, &look, None);
 		let stroke_style = gfx::StrokeStyle { width: 3.0, ..stroke.style.clone() };
@@ -478,61 +403,6 @@ mod tests {
 				stroke, paint: gfx::Paint::Solid(color), ..
 			} if stroke.key() == thick.key() && *color == current)
 		})));
-
-		style.set(Property::Stroke, Value::Url("#ag".into()));
-		let look = painted.look(&style);
-		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
-		painted.draw(&mut scene, rect, &look, None);
-		assert!((0..scene.command_count()).any(|i| scene.inspect_command(i, |cmd| {
-			let gfx::RecordedCommand::StrokePath {
-				stroke, paint: gfx::Paint::Gradient(gradient), ..
-			} = cmd
-			else {
-				return false;
-			};
-			assert_eq!(gradient.stops(), [
-				gfx::Stop { offset: 0.0, color: Rgba::from_u32(0x44cfff) },
-				gfx::Stop { offset: 1.0, color: Rgba::from_u32(0x3b6cff) },
-			]);
-			stroke.key() == thick.key()
-		})));
-	}
-
-	#[test]
-	fn the_accent_uses_the_strokes_object_box_and_leaves_the_fill_alone() {
-		let mut style = ComputedStyle::initial();
-		style.set(Property::Stroke, Value::Url("#ag".into()));
-		style.set(Property::StrokeWidth, Value::Number(3.0));
-		let rect = gfx::Rect::new(0.0, 0.0, 16.0, 16.0);
-		for (icon, transform, filled) in [
-			(Icon::Split, Some([12.0, 0.0, 0.0, 12.0, 2.0, 2.0]), false),
-			(Icon::FillSolid, Some([10.5, 0.0, 0.0, 10.5, 2.75, 2.75]), true),
-			(Icon::Sliders, None, false),
-		] {
-			let expected = transform.map(|m| accent_gradient(Affine2::from_cols_array(&m)));
-			let painted = IconPainted::new(icon.any());
-			let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
-			painted.draw(&mut scene, rect, &painted.look(&style), None);
-			let (mut saw_gradient, mut saw_fill) = (false, false);
-			for i in 0..scene.command_count() {
-				scene.inspect_command(i, |cmd| match cmd {
-					gfx::RecordedCommand::FillPath { paint, .. } => {
-						assert_eq!(paint, &gfx::Paint::Solid(Rgba::BLACK));
-						saw_fill = true;
-					},
-					gfx::RecordedCommand::StrokePath { paint, .. } => {
-						assert!(matches!(paint, gfx::Paint::Gradient(_)), "{icon:?}: {paint:?}");
-						if let Some(expected) = &expected {
-							assert_eq!(paint, expected, "{icon:?}");
-						}
-						saw_gradient = true;
-					},
-					_ => {},
-				});
-			}
-			assert!(saw_gradient, "{icon:?}");
-			assert_eq!(saw_fill, filled, "{icon:?}");
-		}
 	}
 
 	/// A mixed mark: a square in `currentColor` beside one in brand red.
@@ -628,11 +498,8 @@ mod tests {
 		for count in [1, 32] {
 			let [inline, candidates] = [None, Some(grid)].map(|grid| {
 				let sheet = file_sheet(count, |chunk, i, rect| {
-					let look = Look {
-						current: Rgba::from_u32(0x114400 + i),
-						stroke_width: Some(1.45),
-						..Look::default()
-					};
+					let look =
+						Look { current: Rgba::from_u32(0x114400 + i), stroke_width: Some(1.45) };
 					IconPainted::new(Icon::File.any()).draw(chunk, rect, &look, grid);
 				});
 				let mut renderer = gfx::Renderer::new(&gpu);
@@ -653,7 +520,7 @@ mod tests {
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
-	fn explicit_file_fragment(look: &Look<'_>) -> std::sync::Arc<gfx::Fragment> {
+	fn explicit_file_fragment(look: &Look) -> std::sync::Arc<gfx::Fragment> {
 		let tile = gfx::Rect::new(0.0, 0.0, 16.0, 16.0);
 		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		IconPainted::new(Icon::File.any()).draw(&mut scene, tile, look, None);
@@ -671,8 +538,7 @@ mod tests {
 	fn cold_and_warm_file_sheet_sample_every_placement() {
 		let gpu = gfx::Gpu::new().expect("graphics device");
 		let grid = super::Grid { scale: 1.0, offset: gfx::Vec2::ZERO };
-		let look =
-			Look { current: Rgba::from_u32(0x571bc1), stroke_width: Some(1.45), ..Look::default() };
+		let look = Look { current: Rgba::from_u32(0x571bc1), stroke_width: Some(1.45) };
 		let fragment = explicit_file_fragment(&look);
 		let frame = |renderer: &mut gfx::Renderer, sheet: &gfx::Scene, width: u32| {
 			renderer.render_offscreen(&gpu, sheet, &mut NoGlyphs, width, 480, 1.0, Rgba::WHITE);
@@ -738,11 +604,7 @@ mod tests {
 	fn cold_file_repeat_survives_128_intervening_looks() {
 		let gpu = gfx::Gpu::new().expect("graphics device");
 		let grid = super::Grid { scale: 1.0, offset: gfx::Vec2::ZERO };
-		let look = |i| Look {
-			current: Rgba::from_u32(0x714400 + i),
-			stroke_width: Some(1.45),
-			..Look::default()
-		};
+		let look = |i| Look { current: Rgba::from_u32(0x714400 + i), stroke_width: Some(1.45) };
 		let fragment = explicit_file_fragment(&look(0));
 		// The paint cache can evict the first look, but a live paint chunk
 		// still owns its placement. Its next occurrence has to meet it.
@@ -798,7 +660,7 @@ mod tests {
 						let painters = [(); 3].map(|()| IconPainted::new(icon));
 						let mut style = ComputedStyle::initial();
 						style.set(Property::Color, Value::Color(Rgba::new(0.2, 0.3, 0.8, 0.8)));
-						style.set(Property::Stroke, Value::Url("#ag".into()));
+						style.set(Property::Stroke, Value::Color(Rgba::new(0.1, 0.5, 0.9, 1.0)));
 						style.set(Property::StrokeWidth, Value::Number(2.375));
 						for (x, painter) in [1.125, 19.125, 37.125].into_iter().zip(&painters) {
 							let rect = gfx::Rect::new(x, 1.375 + i as f32 * 17.0, 17.75, 15.25);
@@ -843,7 +705,7 @@ mod tests {
 	}
 
 	/// What `painted` draws into `rect` as `look`, as the scene's debug text.
-	fn drawn(painted: &IconPainted, rect: gfx::Rect, look: &Look<'_>) -> String {
+	fn drawn(painted: &IconPainted, rect: gfx::Rect, look: &Look) -> String {
 		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		painted.draw(&mut scene, rect, look, None);
 		format!("{scene:?}")
@@ -851,7 +713,7 @@ mod tests {
 
 	/// Paints `looks` one after another with one painter: each draws what a
 	/// painter new to it draws, and not what the look before it drew.
-	fn repaints(icon: AnyIcon, looks: &[(gfx::Rect, Look<'_>)]) {
+	fn repaints(icon: AnyIcon, looks: &[(gfx::Rect, Look)]) {
 		let reused = IconPainted::new(icon);
 		let mut before = String::new();
 		for (rect, look) in looks {
@@ -867,20 +729,16 @@ mod tests {
 		let small = gfx::Rect::new(4.0, 6.0, 16.0, 16.0);
 		let large = gfx::Rect::new(4.0, 6.0, 24.0, 20.0);
 		let icon = Icon::Check.any();
-		let parsed = parsed(icon).expect("check parses");
-		let accent = parsed.accent();
-		let stroke = |width: f32, red: f32, tint| Look {
+		let stroke = |width: f32, red: f32| Look {
 			stroke_width: Some(width),
-			current: Rgba::new(red, 0.5, 0.5, 1.0),
-			tint,
+			current:      Rgba::new(red, 0.5, 0.5, 1.0),
 		};
 		repaints(icon, &[
-			(small, stroke(1.45, 0.0, None)),
-			(small, stroke(3.0, 0.0, None)),
-			(small, stroke(3.0, 1.0, None)),
-			(large, stroke(3.0, 1.0, None)),
-			(large, stroke(3.0, 1.0, Some(accent))),
-			(small, stroke(1.45, 0.0, None)),
+			(small, stroke(1.45, 0.0)),
+			(small, stroke(3.0, 0.0)),
+			(small, stroke(3.0, 1.0)),
+			(large, stroke(3.0, 1.0)),
+			(small, stroke(1.45, 0.0)),
 		]);
 		let mixed = |current: Rgba8| Look { current: current.into(), ..Look::default() };
 		repaints(AnyIcon(&NESTED), &[
