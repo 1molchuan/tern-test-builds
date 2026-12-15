@@ -274,8 +274,8 @@ pub fn settings(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   snake case; a payload's value needs one);
 /// - `label = "…"`: the i18n key of what the palette and the Keyboard page call
 ///   it (`tr!`; its English from the crate's `i18n::t_for`), `label = expr`: a
-///   label made at run time, or `text = "…"`: that name as it is,
-///   untranslated; every action or none;
+///   label made at run time, or `text = "…"`: that name as it is, untranslated;
+///   every action or none;
 /// - `keys = ["…", …]`: its default keys, the first the one menus show;
 /// - `of = …`: the payload, one `#[key]` per value (`MoveLines(bool)` takes
 ///   `#[key(of = false, …)]` and `#[key(of = true, …)]`).
