@@ -4358,6 +4358,41 @@ fn a_children_preview_keeps_a_collapsed_tools_body_whole() {
 }
 
 #[test]
+fn a_wait_with_jobs_only_labels_the_row_with_model_intent() {
+	let mut wait = json!({"id": "wait", "k": "tool", "p": {
+		"name": "wait", "role": "omp.tool.wait", "title": "waiting on 1 job", "status": "done",
+		"collapsible": true, "collapsed": true, "preview": "children"
+	}, "c": [{"id": "job", "k": "text", "p": {"text": "Whole stencil-surface suite"}}]});
+	let mut interrupted = json!({"id": "interrupted", "k": "tool", "p": {
+		"name": "wait", "role": "omp.tool.wait", "title": "Wait interrupted by message", "status": "done"
+	}});
+	let mut pane = Pane::new();
+	pane.main(&[wait.clone(), interrupted.clone()]);
+	pane.sync();
+	let title = |pane: &Pane, id| {
+		let head = pane.child(pane.el(id).expect("wait shown"), "sf-tool-head");
+		pane.child_text(pane.child(head, "sf-tool-line"), "sf-tool-title")
+	};
+	assert_eq!(title(&pane, "wait"), "");
+	assert!(pane.shown(pane.el("job").expect("job shown without a caption")));
+	assert_eq!(title(&pane, "interrupted"), "Wait interrupted by message");
+
+	pane.frame(json!([["set", "wait", {"intent": "Wait for the suite"}]]));
+	pane.sync();
+	assert_eq!(title(&pane, "wait"), "Wait for the suite");
+
+	let mut pane = Pane::new();
+	pane.work = true;
+	wait["p"]["title"] = json!("waiting on 2 jobs");
+	interrupted["p"]["intent"] = json!("Check for messages");
+	pane.main(&[wait, interrupted, answer("reply")]);
+	assert_eq!(work_lines(&pane), ["", "Check for messages"]);
+	pane.frame(json!([["set", "wait", {"intent": "Wait for the suites"}]]));
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Wait for the suites", "Check for messages"]);
+}
+
+#[test]
 fn previews_give_way_inside_an_open_tool_and_clamp_again_when_it_folds() {
 	let mut pane = Pane::new();
 	pane.main(&[run_tool(true)]);

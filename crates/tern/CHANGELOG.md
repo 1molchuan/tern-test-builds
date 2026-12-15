@@ -102,7 +102,7 @@ versions (`src/changelog.rs`).
 - The omp composer's mode chips (bash, python, `?`, a /btw note, a tangent) sit on its top edge instead of over your draft's first line, and the `skips ask` chip is gone since Send already reads Skip & send
 - A stalled omp request's status line leads with a packet-burst icon in place of its spinner and arrow, turning amber and flashing once the stream needs attention
 - The agent tray's dots follow omp's status words instead of leading the line, so its spinner always comes first
-- omp's Wait rows ("waiting on N jobs") show a stopwatch instead of the generic plug
+- omp's Wait rows show a stopwatch and any note from the model instead of repeating how many jobs are listed below
 - The `@` menu's Integrations show a link instead of a plug, and its Computer use and Browser use rows take the Integrations color
 - Diff fences that only add or only remove lines show inline instead of side by side with one half blank; the header still switches them
 - Headings in your messages and a subagent's Shared context are quieter, a step above their text instead of page-title size

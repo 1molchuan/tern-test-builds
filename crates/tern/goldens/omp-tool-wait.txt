@@ -1,0 +1,14 @@
+# Wait results: the jobs sit under the stopwatch without a generated caption; the model's intent, when present, sits beside the stopwatch.
+size 1440 900
+ready
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-wait.jsonl" until 1
+wait 300
+shot omp-tool-wait-single
+surface-play "goldens/fixtures/omp-tool-wait.jsonl" from 1 until 2
+wait 300
+shot omp-tool-wait-intent
+size 1280 800
+wait 300
+shot omp-tool-wait-narrow

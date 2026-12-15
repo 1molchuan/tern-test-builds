@@ -1165,19 +1165,21 @@ impl SpotFigure {
 #[derive(PartialEq)]
 struct Call {
 	/// The tool's icon.
-	icon:   Option<Icon>,
+	icon:        Option<Icon>,
 	/// The verb ("Bash"), else the tool's name.
-	title:  String,
+	title:       String,
+	/// Whether the body already shows the facts the verb would repeat.
+	intent_only: bool,
 	/// The model's intent line, when it gave one.
-	intent: Option<String>,
+	intent:      Option<String>,
 	/// The command or target, on one line.
-	cmd:    String,
+	cmd:         String,
 	/// Its `status` (the line's `data-state`).
-	status: String,
+	status:      String,
 	/// What it did to the machine, when the program says.
-	access: Option<Access>,
+	access:      Option<Access>,
 	/// The lines it and the tools in it changed.
-	stat:   Stat,
+	stat:        Stat,
 }
 
 /// An event step's block as its line reads it: a finished background
@@ -2038,15 +2040,26 @@ fn draw(ui: &mut UiDocument, el: NodeId, line: &mut LineBody, step: &Step) {
 	};
 	let text = match &step.act {
 		Act::Call(c) => {
-			let text = c.intent.as_deref().unwrap_or(&c.title);
+			let text = c
+				.intent
+				.as_deref()
+				.unwrap_or(if c.intent_only { "" } else { &c.title });
 			ui.set_text(line.cmd, &c.cmd);
 			ui.toggle_class(el, "bare", c.intent.is_none());
 			ui.toggle_class(line.text, "sf-fx-shimmer", matches!(&*c.status, "running" | "pending"));
 			ui.set_attr(el, "data-state", c.status.clone());
 			ui.remove_attr(el, "data-kind");
 			let stat = c.stat.draw(ui, line.stat);
-			let label =
-				joined([text.to_owned(), stat, c.cmd.clone(), c.access.map_or_default(Access::words)]);
+			let label = joined([
+				if text.is_empty() {
+					c.title.clone()
+				} else {
+					text.to_owned()
+				},
+				stat,
+				c.cmd.clone(),
+				c.access.map_or_default(Access::words),
+			]);
 			ui.set_attr(el, "aria-label", label);
 			text.to_owned()
 		},
@@ -3352,11 +3365,17 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 		Some(cmd) => cmd.to_owned(),
 		None => text::plain(&p.text("target")),
 	};
+	let intent_only = kinds::tool::wait_with_details(p);
 	let call = Call {
 		icon: icons::for_role(&format!("omp.tool.{name}")),
-		title: title
-			.filter(|t| !t.is_empty())
-			.map_or_else(|| tr!("fold.tool").into_owned(), str::to_owned),
+		title: if intent_only {
+			capitalized(name)
+		} else {
+			title
+				.filter(|t| !t.is_empty())
+				.map_or_else(|| tr!("fold.tool").into_owned(), str::to_owned)
+		},
+		intent_only,
 		intent,
 		cmd: one_line(&cmd),
 		status: p.str("status").unwrap_or_default().to_owned(),

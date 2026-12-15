@@ -63,6 +63,12 @@ enum Preview {
 	Children,
 }
 
+/// A wait with a result preview already shows its jobs, agents, or output in
+/// its body.
+pub(crate) fn wait_with_details(p: Props<'_>) -> bool {
+	p.str("name") == Some("wait") && p.str("preview") == Some("children")
+}
+
 /// A drawn tool.
 #[derive(Default)]
 struct Tool {
@@ -537,7 +543,13 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 		.str("confirm")
 		.filter(|c| CONFIRMS.contains(c))
 		.unwrap_or("card");
-	let title = p.text("title");
+	let intent = p.str("intent").map(str::trim).filter(|s| !s.is_empty());
+	let wait_details = wait_with_details(p);
+	let title = if wait_details {
+		intent.into_iter().map(Span::plain).collect()
+	} else {
+		p.text("title")
+	};
 	let target = p.text("target");
 	let href = match p.get("target") {
 		Some(Value::String(raw)) if tk == "path" => {
@@ -550,9 +562,13 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	// note, exit and approval by their own text): a run kept keeps its
 	// element and its content, so a props pass that leaves the line alone
 	// redraws nothing (`Run::Preview`'s element is filled by `render`).
-	let title_tok = p.get("title").map(ToString::to_string).unwrap_or_default();
+	let title_tok = if wait_details {
+		intent.unwrap_or_default().to_owned()
+	} else {
+		p.get("title").map(ToString::to_string).unwrap_or_default()
+	};
 	let mut runs: Vec<((Run, usize, String), Option<Value>)> =
-		vec![((Run::Title, 0, title_tok), None)];
+		vec![((Run::Title, usize::from(wait_details), title_tok), None)];
 	if is_irc {
 		runs.push(((Run::Preview, 0, String::new()), None));
 	}
@@ -760,14 +776,19 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let ui = &mut *cx.ui;
 	ui.toggle_class(acts, "sf-hidden", !any);
 	// Accessibility and the intent tooltip.
-	let label = [text::plain(&title), text::plain(&target), status_word(status).to_owned()]
+	let verb = if wait_details && title.is_empty() {
+		name.to_owned()
+	} else {
+		text::plain(&title)
+	};
+	let label = [verb, text::plain(&target), status_word(status).to_owned()]
 		.into_iter()
 		.filter(|t| !t.is_empty())
 		.collect::<Vec<_>>()
 		.join(", ");
 	ui.set_attr(head, "aria-label", label);
-	match p.str("intent") {
-		Some(intent) if !intent.is_empty() => ui.set_attr(head, "title", intent.to_owned()),
+	match intent {
+		Some(intent) => ui.set_attr(head, "title", intent.to_owned()),
 		_ => ui.remove_attr(head, "title"),
 	}
 	if let Some((target_el, target)) = path_link {

@@ -437,6 +437,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		text-box: trim-both cap alphabetic;
 	}
 	.sf-work-row > .sf-work-cmd,
 	.sf-work-row > .sf-work-time {
