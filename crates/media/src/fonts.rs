@@ -247,6 +247,7 @@ fn text_style(
 		oblique: (font.style == FontStyle::Oblique).then(|| font.oblique_angle.unwrap_or(14.0)),
 		variations: font.variations.clone(),
 		disable_optical_sizing: font.disable_optical_sizing,
+		ligatures: font.ligatures,
 		tabular_nums: font.tabular_nums,
 		kerning: match font.kerning {
 			stencil_svg::FontKerning::Auto => stencil_text::Kerning::Auto,

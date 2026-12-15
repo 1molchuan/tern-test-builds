@@ -252,6 +252,7 @@ const GROUPS: &[&[Property]] = {
 		],
 		&[
 			P::FontVariantCaps,
+			P::FontVariantLigatures,
 			P::FontVariantNumeric,
 			P::FontVariantEmoji,
 			P::FontKerning,

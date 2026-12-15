@@ -546,6 +546,8 @@ backdrop; `isolation: isolate` keeps descendant blends within the group.
 
 ### Text and fonts
 
+Nonzero `letter-spacing` suppresses optional ligatures unless their group is explicitly enabled, for example with `font-variant-ligatures: common-ligatures contextual`. `none` leaves script-required ligatures intact.
+
 | Property | Values | Initial | Inherited | Animates |
 | --- | --- | --- | --- | --- |
 | `font-family` | family names (quoted or bare) and generics: `serif` `sans-serif` `monospace` `cursive` `fantasy` `system-ui` (`-apple-system`, `BlinkMacSystemFont`) `ui-monospace` `ui-sans-serif` `ui-serif` `ui-rounded` | `sans-serif` | yes | no |
@@ -556,6 +558,7 @@ backdrop; `isolation: isolate` keeps descendant blends within the group.
 | `font-variation-settings` | `normal` \| (`"<axis>" <number>`)#; each axis tag is four printable ASCII characters | `normal` | yes | no |
 | `font-optical-sizing` | `auto` `none` | `auto` | yes | no |
 | `font-variant-caps` | `normal` `small-caps` | `normal` | yes | no |
+| `font-variant-ligatures` | `normal` \| `none` \| at most one from each pair: `common-ligatures` / `no-common-ligatures`, `discretionary-ligatures` / `no-discretionary-ligatures`, `historical-ligatures` / `no-historical-ligatures`, `contextual` / `no-contextual` | `normal` | yes | no |
 | `line-height` | `normal` \| `<number>` \| `<length-percentage>` | `normal` | yes | yes |
 | `letter-spacing` | `normal` \| `<length-percentage>` | `normal` | yes | yes |
 | `word-spacing` | `normal` \| `<length-percentage>` | `normal` | yes | yes |
@@ -734,8 +737,8 @@ Longhands you leave out reset to their initial value.
 | `outline` | `outline-width`, `-style`, `-color` | `width ‖ style ‖ color` |
 | `background` | color, image, position, size, repeat, origin, clip | layers#, `position [/ size]`; only the last layer may hold a color; `background-attachment` keywords are accepted and dropped |
 | `mask` | image, position, size, repeat, origin, clip, composite, mode | layers# |
-| `font` | style, caps, weight, stretch, size, line-height, family; resets numeric and emoji variants, variation settings and optical sizing | `[style ‖ small-caps ‖ weight ‖ stretch-keyword] size[/line-height] family` (no system font keywords) |
-| `font-variant` | caps; resets numeric and emoji variants | `normal` \| `small-caps` |
+| `font` | style, caps, weight, stretch, size, line-height, family; resets ligature, numeric and emoji variants, variation settings and optical sizing | `[style ‖ small-caps ‖ weight ‖ stretch-keyword] size[/line-height] family` (no system font keywords) |
+| `font-variant` | ligature, caps, numeric and emoji variants | `normal` \| `none` \| an unordered combination of supported variant keywords |
 | `flex` | grow, shrink, basis | `none` (0 0 auto), `auto` (1 1 auto), `<grow> [<shrink>] ‖ <basis>` (omitted grow/shrink 1, basis 0%) |
 | `flex-flow` | direction, wrap | `direction ‖ wrap` |
 | `gap` | `row-gap`, `column-gap` | `row [column]` |

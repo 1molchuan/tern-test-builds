@@ -165,6 +165,7 @@ pub fn presentation_property(name: &str) -> Option<Property> {
 			"text-decoration-style" => P::TextDecorationStyle,
 			_ => return None,
 		},
+		22 if name == "font-variant-ligatures" => P::FontVariantLigatures,
 		23 if name == "font-variation-settings" => P::FontVariationSettings,
 		27 if name == "color-interpolation-filters" => P::ColorInterpolationFilters,
 		_ => return None,
@@ -684,6 +685,7 @@ mod tests {
 		for (name, property, text, expected) in [
 			("font-variant-caps", P::FontVariantCaps, "Small-Caps", Value::Keyword(K::SmallCaps)),
 			("font-variant-emoji", P::FontVariantEmoji, "Emoji", Value::Keyword(K::Emoji)),
+			("font-variant-ligatures", P::FontVariantLigatures, "None", Value::Keyword(K::None)),
 			(
 				"font-variant-numeric",
 				P::FontVariantNumeric,
@@ -697,6 +699,16 @@ mod tests {
 			assert_eq!(parse_value(css, text).unwrap(), expected);
 			assert_eq!(parse_presentation(svg, text), Some(expected));
 		}
+
+		let property = P::FontVariantLigatures;
+		let value = parse_presentation(property, "Contextual no-common-ligatures").unwrap();
+		assert!(
+			value
+				.ligatures()
+				.features()
+				.eq([(*b"liga", 0), (*b"clig", 0), (*b"calt", 1)])
+		);
+		assert!(parse_presentation(property, "contextual no-contextual").is_none());
 	}
 
 	#[test]

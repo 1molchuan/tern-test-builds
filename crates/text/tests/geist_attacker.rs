@@ -4,6 +4,7 @@ use harfrust::{
 	Direction, Feature, ShapeOptions, ShaperData, ShaperInstance, Tag, UnicodeBuffer, Variation,
 };
 use skrifa::{MetadataProvider, raw::TableProvider};
+use stencil_css::{Property, parse_value, values::Ligatures};
 use stencil_text::{Family, FontSystem, InlineItem, ParagraphStyle, TextStyle, layout};
 
 const BYTES: &[u8] = include_bytes!("fixtures/GeistVariable.ttf");
@@ -25,6 +26,56 @@ fn assert_t_clusters(case: &str, glyphs: &[Positioned], expected: &[(u16, u32)])
 		.map(|&(glyph, cluster, _)| (glyph, cluster))
 		.collect();
 	assert_eq!(actual, expected, "{case}: {glyphs:?}");
+}
+
+#[test]
+fn common_ligatures_respect_tracking_and_preserve_carets() {
+	let mut fonts = FontSystem::new();
+	fonts
+		.add_face_data(FAMILY, BYTES, (100.0, 900.0), false)
+		.unwrap();
+	let common = parse_value(Property::FontVariantLigatures, "common-ligatures")
+		.unwrap()
+		.ligatures();
+	let word = WHOLE[0];
+	let [normal, _, _, tracked] = [
+		("normal", Ligatures::default(), 0.0, JOINED),
+		("normal tracked", Ligatures::default(), SPACING, SEPARATE),
+		("none", Ligatures::NONE, 0.0, SEPARATE),
+		("explicit common tracked", common, SPACING, JOINED),
+	]
+	.map(|(case, ligatures, letter_spacing, expected)| {
+		let style = TextStyle {
+			size: SIZE,
+			ligatures,
+			letter_spacing,
+			..TextStyle::with_families(vec![Family::Named(FAMILY.into())])
+		};
+		let items = [InlineItem::Text { text: word.into(), style: style.clone(), span: 0 }];
+		let paragraph = layout(&mut fonts, &items, None, &ParagraphStyle::default());
+		let glyphs: Vec<_> = paragraph.lines[0]
+			.runs
+			.iter()
+			.flat_map(|run| run.glyphs.iter().map(|g| (g.glyph, g.cluster, g.advance)))
+			.collect();
+		assert_t_clusters(case, &glyphs, expected);
+
+		let mut glyphs = Vec::new();
+		fonts.shape_vector_line(word, &[(0..word.len(), style)], false, false, |_, _, _, g| {
+			glyphs.push((g.glyph, g.cluster, g.advance))
+		});
+		assert_t_clusters(case, &glyphs, expected);
+		paragraph
+	});
+
+	let width_delta = tracked.lines[0].width - normal.lines[0].width;
+	assert!((width_delta - word.len() as f32 * SPACING).abs() < 1e-3);
+	for byte in 0..=word.len() {
+		let delta = tracked.caret(0, byte).0 - normal.caret(0, byte).0;
+		assert!((delta - byte as f32 * SPACING).abs() < 1e-3, "caret at byte {byte}");
+	}
+	let inside = tracked.caret(0, 2).0;
+	assert!(tracked.caret(0, 1).0 < inside && inside < tracked.caret(0, 3).0);
 }
 
 #[test]

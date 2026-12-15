@@ -161,6 +161,7 @@ versions (`src/changelog.rs`).
 - SVGs show as thumbnails, web pages go live on click, and attached images fit narrow panes
 - Pasting a screenshot attaches it even when the clipboard also has text, and keys unbound in keybinds (`"ctrl+v": []`) reach omp
 - Selections can span chat text and command output, and Shift+click selects in the composer
+- Ligatures like `->` render consistently in chat drafts, queued messages, and the transcript
 - Copy and paste in an agent question's Other field act on the question instead of the composer
 - ACP chats show one thinking-level picker, and `/config` shows whole values
 - Clear screen and scrollback no longer starts omp's voice call

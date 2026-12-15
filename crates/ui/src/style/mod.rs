@@ -4900,6 +4900,7 @@ pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 	text::TextStyle {
 		letter_spacing: style.px_opt(Property::LetterSpacing, 0.0).unwrap_or(0.0),
 		word_spacing: style.px_opt(Property::WordSpacing, 0.0).unwrap_or(0.0),
+		ligatures: style.get(Property::FontVariantLigatures).ligatures(),
 		tabular_nums: style.get(Property::FontVariantNumeric).tabular_nums(),
 		kerning: match style.keyword(Property::FontKerning) {
 			Some(Keyword::Normal) => text::Kerning::Normal,

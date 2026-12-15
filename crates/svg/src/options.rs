@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use stencil_color::{Rgb8, Rgba8};
+use stencil_css::values::Ligatures;
 use stencil_math::Size;
 
 use crate::{
@@ -85,6 +86,8 @@ pub struct Font {
 	pub style:                  FontStyle,
 	/// Authored oblique angle in degrees (bare `oblique` uses 14 degrees).
 	pub oblique_angle:          Option<f32>,
+	/// Optional ligature and contextual alternate settings for this run.
+	pub ligatures:              Ligatures,
 	/// Use tabular rather than proportional figures.
 	pub tabular_nums:           bool,
 	/// Pair kerning for this run.

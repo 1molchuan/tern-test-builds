@@ -41,7 +41,8 @@ mod timing;
 mod transform;
 mod uncomment;
 mod urls;
-mod values;
+/// Typed property values and their component parsers.
+pub mod values;
 
 /// The CSS tokenizer-parser a [`Syntax::Native`] grammar reads.
 pub use cssparser::Parser;
@@ -80,7 +81,7 @@ pub use crate::{
 		AutoRepeat, BasicClipGeometry, BgRepeat, BgSize, CH_EM, Calc, ClipBox, ClipPath, ClipShape,
 		ColorStop, ConicGradient, ContentItem, CssWide, FilterFn, FitMode, FitTarget, FontFamily,
 		FontLengthMetrics, GenericFamily, Glass, GradientInterpolation, GridLine, Image, InsetRect,
-		Length, LengthContext, LinearDirection, LinearGradient, PaintFallback, Position,
+		Length, LengthContext, Ligatures, LinearDirection, LinearGradient, PaintFallback, Position,
 		RadialGradient, RadialShape, RadialSize, RepeatStyle, ScrollAxis, Scroller, Shadow,
 		ShapeRadius, TextFit, Timeline, TrackList, TrackSize, TransitionTarget, Unit, Value,
 	},

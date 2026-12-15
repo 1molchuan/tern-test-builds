@@ -893,8 +893,10 @@ impl Property {
 			if let (Self::TextBox, &[trim, edge]) = (self, values) {
 				return write_text_box(trim, edge, f);
 			}
-			if let (Self::FontVariant, &[caps, numeric, emoji]) = (self, values) {
-				return write_font_variant(caps, numeric, emoji, f);
+			if self == Self::FontVariant
+				&& let &[ligatures, caps, numeric, emoji] = values
+			{
+				return write_font_variant([ligatures, caps, numeric, emoji], f);
 			}
 			if let (Self::Marker, &[start, mid, end]) = (self, values) {
 				return if start == mid && mid == end {
@@ -956,33 +958,40 @@ impl Property {
 	}
 }
 
-/// `font-variant` omits initial operands and can only reset
-/// `font-variant-emoji`.
-fn write_font_variant(
-	caps: &Value,
-	numeric: &Value,
-	emoji: &Value,
-	f: &mut Formatter<'_>,
-) -> fmt::Result {
+/// `font-variant` omits initial operands. The `none` keyword cannot be
+/// combined with another operand.
+fn write_font_variant(values: [&Value; 4], f: &mut Formatter<'_>) -> fmt::Result {
 	let normal = &Value::Keyword(Keyword::Normal);
-	if let Value::Wide(wide) = caps {
-		return if caps == numeric && caps == emoji {
+	let [ligatures, other @ ..] = values;
+	if let Value::Wide(wide) = ligatures {
+		return if other.iter().all(|&value| value == ligatures) {
 			write!(f, "{wide}")
 		} else {
 			Ok(())
 		};
 	}
-	if emoji != normal || matches!(numeric, Value::Wide(_)) {
+	if other.iter().any(|value| matches!(value, Value::Wide(_))) {
 		return Ok(());
 	}
-	let caps_css = caps.css(Property::FontVariantCaps);
-	let numeric_css = numeric.css(Property::FontVariantNumeric);
-	match (caps == normal, numeric == normal) {
-		(true, true) => f.write_str("normal"),
-		(true, false) => write!(f, "{numeric_css}"),
-		(false, true) => write!(f, "{caps_css}"),
-		(false, false) => write!(f, "{caps_css} {numeric_css}"),
+	if *ligatures == Value::Keyword(Keyword::None) {
+		return if other.iter().all(|&value| value == normal) {
+			f.write_str("none")
+		} else {
+			Ok(())
+		};
 	}
+	let mut first = true;
+	for (value, &property) in values.into_iter().zip(Property::FontVariant.longhands()) {
+		if value == normal {
+			continue;
+		}
+		if !first {
+			f.write_str(" ")?;
+		}
+		write!(f, "{}", value.css(property))?;
+		first = false;
+	}
+	if first { f.write_str("normal") } else { Ok(()) }
 }
 
 /// The `text-box` shorthand from its trim and edge, shortest first as
@@ -1179,6 +1188,17 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::GridPlacement(start, GridLine::Auto) => write!(f, "{start}"),
 		Value::GridPlacement(start, end) => write!(f, "{start} / {end}"),
 		Value::FontFamilies(list) => write!(f, "{}", Sep(list, ", ")),
+		Value::FontLigatures(ligatures) => {
+			let mut keywords = ligatures.keywords();
+			let Some(first) = keywords.next() else {
+				return f.write_str("normal");
+			};
+			write!(f, "{first}")?;
+			for keyword in keywords {
+				write!(f, " {keyword}")?;
+			}
+			Ok(())
+		},
 		Value::FontOblique(angle) => write!(f, "oblique {}", Deg(*angle)),
 		Value::FontVariations(list) => {
 			for (i, (tag, value)) in list.iter().enumerate() {
@@ -1931,31 +1951,122 @@ mod tests {
 	}
 
 	#[test]
+	fn font_variant_ligatures_round_trips_and_controls_only_selected_features() {
+		let property = Property::FontVariantLigatures;
+		all(property, &[
+			"normal",
+			"none",
+			"no-common-ligatures no-discretionary-ligatures no-historical-ligatures no-contextual",
+		]);
+		let source = "No-Contextual historical-ligatures no-discretionary-ligatures common-ligatures";
+		assert_eq!(
+			round_trip(property, source),
+			"common-ligatures no-discretionary-ligatures historical-ligatures no-contextual"
+		);
+		let mixed = parse_value(property, source).unwrap().ligatures();
+		assert_eq!(crate::Ligatures::from_bits(mixed.bits()), mixed);
+		assert!(mixed.features().eq([
+			(*b"liga", 1),
+			(*b"clig", 1),
+			(*b"dlig", 0),
+			(*b"hlig", 1),
+			(*b"calt", 0),
+		]));
+
+		let normal = parse_value(property, "normal").unwrap().ligatures();
+		let none = parse_value(property, "none").unwrap().ligatures();
+		let common = parse_value(property, "common-ligatures")
+			.unwrap()
+			.ligatures();
+		assert!(normal.features().next().is_none());
+		assert!(none.features().eq([
+			(*b"liga", 0),
+			(*b"clig", 0),
+			(*b"dlig", 0),
+			(*b"hlig", 0),
+			(*b"calt", 0),
+		]));
+		assert!(common.with_defaults(none).features().eq([
+			(*b"liga", 1),
+			(*b"clig", 1),
+			(*b"dlig", 0),
+			(*b"hlig", 0),
+			(*b"calt", 0),
+		]));
+	}
+
+	#[test]
+	fn font_variant_ligatures_rejects_repeated_or_mixed_exclusive_operands() {
+		for property in [Property::FontVariantLigatures, Property::FontVariant] {
+			for source in [
+				"common-ligatures COMMON-LIGATURES",
+				"common-ligatures no-common-ligatures",
+				"no-discretionary-ligatures discretionary-ligatures",
+				"historical-ligatures no-historical-ligatures",
+				"no-contextual contextual",
+				"normal contextual",
+				"common-ligatures none",
+			] {
+				assert!(crate::parse_expanded(property, source).is_err(), "{property:?}: {source}");
+			}
+		}
+		assert!(crate::parse_expanded(Property::FontVariant, "none small-caps").is_err());
+	}
+
+	#[test]
 	fn font_variant_shorthand_omits_reset_operands() {
 		let property = Property::FontVariant;
 		for (source, expected) in [
 			("normal", "normal"),
+			("none", "none"),
 			("small-caps", "small-caps"),
 			("tabular-nums slashed-zero", "tabular-nums slashed-zero"),
 			("tabular-nums small-caps slashed-zero", "small-caps tabular-nums slashed-zero"),
+			(
+				"tabular-nums emoji no-contextual small-caps common-ligatures",
+				"common-ligatures no-contextual small-caps tabular-nums emoji",
+			),
+			(
+				"small-caps no-common-ligatures no-discretionary-ligatures no-historical-ligatures \
+				 no-contextual",
+				"no-common-ligatures no-discretionary-ligatures no-historical-ligatures no-contextual \
+				 small-caps",
+			),
 			("inherit", "inherit"),
 		] {
 			let expanded = crate::parse_expanded(property, source).unwrap();
-			let [(_, caps), (_, numeric), (_, emoji)] = expanded.as_slice() else {
-				panic!("expected the three font-variant longhands");
+			let [(_, ligatures), (_, caps), (_, numeric), (_, emoji)] = expanded.as_slice() else {
+				panic!("expected the four font-variant longhands");
 			};
-			let css = property.shorthand_css(&[caps, numeric, emoji]).to_string();
+			let css = property
+				.shorthand_css(&[ligatures, caps, numeric, emoji])
+				.to_string();
 			assert_eq!(css, expected, "{source}");
 			assert_eq!(crate::parse_expanded(property, &css).unwrap(), expanded);
+			if source == "none" {
+				assert_eq!(ligatures.ligatures(), crate::Ligatures::NONE);
+			}
 		}
+		let none = Value::Keyword(Keyword::None);
+		let caps = Value::Keyword(Keyword::SmallCaps);
 		let normal = Value::Keyword(Keyword::Normal);
-		let emoji = parse_value(Property::FontVariantEmoji, "emoji").unwrap();
 		assert_eq!(
 			property
-				.shorthand_css(&[&normal, &normal, &emoji])
+				.shorthand_css(&[&none, &caps, &normal, &normal])
 				.to_string(),
 			""
 		);
+	}
+
+	#[test]
+	fn font_shorthand_resets_ligatures() {
+		let declarations = parse_inline("font-variant-ligatures: none; font: 16px serif", None);
+		let ligatures = declarations
+			.iter()
+			.rev()
+			.find(|declaration| declaration.property == Property::FontVariantLigatures)
+			.unwrap();
+		assert!(matches!(&ligatures.value, DeclValue::Value(Value::Keyword(Keyword::Normal))));
 	}
 
 	#[test]

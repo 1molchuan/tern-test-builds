@@ -28,7 +28,8 @@ pub struct TypesetSpan<'a> {
 	pub font:           &'a Font,
 	/// Font size in user units.
 	pub size:           f32,
-	/// Extra advance after each cluster; nonzero disables optional ligatures.
+	/// Extra advance after each cluster; suppresses unspecified optional
+	/// ligatures.
 	pub letter_spacing: f32,
 	/// Extra advance after a word separator.
 	pub word_spacing:   f32,

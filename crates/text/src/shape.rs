@@ -10,6 +10,7 @@ use harfrust::{
 	Direction, Feature, ShapeOptions, ShapePlan, Tag, UnicodeBuffer, font::FontFuncs, script,
 };
 use smallvec::SmallVec;
+use stencil_css::values::Ligatures;
 use stencil_hash::HashMap;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_vo::{Orientation, char_orientation};
@@ -19,31 +20,64 @@ use crate::{
 	fonts::{FontSystem, Kerning, TextStyle},
 };
 
-/// Shaping flag: enable `tnum` (`font-variant-numeric: tabular-nums`).
-pub const TABULAR_NUMS: u8 = 1;
-/// Shaping flag: disable optional ligatures (non-zero letter-spacing, like
-/// Blink).
-pub const NO_LIGATURES: u8 = 2;
-/// Shaping flag: shape right to left (an odd bidi level's run); glyphs come
-/// out in visual order, their clusters descending.
-pub const RIGHT_TO_LEFT: u8 = 4;
-/// Shaping flag: enable `smcp` (`font-variant-caps: small-caps`).
-pub const SMALL_CAPS: u8 = 8;
-/// Shaping flag: use the font's vertical advances, origins and substitutions.
-pub const TOP_TO_BOTTOM: u8 = 16;
+/// Enable `tnum` (`font-variant-numeric: tabular-nums`).
+const TABULAR_NUMS: u8 = 1;
+/// Shape right to left; glyphs come out in visual order with clusters
+/// descending.
+const RIGHT_TO_LEFT: u8 = 2;
+/// Enable `smcp` (`font-variant-caps: small-caps`).
+const SMALL_CAPS: u8 = 4;
+/// Use the font's vertical advances, origins and substitutions.
+const TOP_TO_BOTTOM: u8 = 8;
 /// Read advances and positioning from font tables rather than a platform
 /// scaler.
-const FONT_UNITS: u8 = 32;
-/// Shaping flag: turn off optional pair kerning (`font-kerning: none`).
-const NO_KERNING: u8 = 64;
-/// Shaping flag: explicitly enable vertical pair kerning (`vkrn`).
-const VERTICAL_KERNING: u8 = 128;
+const FONT_UNITS: u8 = 16;
+/// Turn off optional pair kerning (`font-kerning: none`).
+const NO_KERNING: u8 = 32;
+/// Explicitly enable vertical pair kerning (`vkrn`).
+const VERTICAL_KERNING: u8 = 64;
 
-pub const fn kerning_flags(kerning: Kerning, upright: bool) -> u8 {
-	match (kerning, upright) {
-		(Kerning::None, _) => NO_KERNING,
-		(Kerning::Normal, true) => VERTICAL_KERNING,
-		_ => 0,
+/// Resolved OpenType settings and shaper mode, shared by both cache keys.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Shaping {
+	flags:     u8,
+	ligatures: Ligatures,
+}
+
+impl Shaping {
+	pub(crate) fn new(style: &TextStyle) -> Self {
+		let mut flags = 0;
+		if style.tabular_nums {
+			flags |= TABULAR_NUMS;
+		}
+		if style.small_caps {
+			flags |= SMALL_CAPS;
+		}
+		// Nonzero letter-spacing suppresses optional ligatures unless the
+		// author explicitly enables the group. Required shaping is untouched.
+		let ligatures = if style.letter_spacing == 0.0 {
+			style.ligatures
+		} else {
+			style.ligatures.with_defaults(Ligatures::NONE)
+		};
+		Self { flags, ligatures }
+	}
+
+	pub(crate) fn for_run(mut self, kerning: Kerning, upright: bool, rtl: bool) -> Self {
+		self.flags |= match (kerning, upright) {
+			(Kerning::None, _) => NO_KERNING,
+			(Kerning::Normal, true) => VERTICAL_KERNING,
+			_ => 0,
+		};
+		if rtl {
+			self.flags |= RIGHT_TO_LEFT;
+		}
+		self
+	}
+
+	fn upright(mut self) -> Self {
+		self.flags = (self.flags & !RIGHT_TO_LEFT) | TOP_TO_BOTTOM | FONT_UNITS;
+		self
 	}
 }
 
@@ -73,8 +107,8 @@ struct Entry {
 	font:   u32,
 	/// Size bits.
 	size:   u32,
-	/// Feature flags.
-	flags:  u8,
+	/// OpenType settings and shaper mode.
+	mode:   Shaping,
 	/// Result.
 	glyphs: Box<[ShapedGlyph]>,
 }
@@ -93,8 +127,8 @@ pub struct ShapeCache {
 	buffer:   Option<UnicodeBuffer>,
 	/// Backend advances by (instance, size bits).
 	advances: HashMap<(u32, u32), Advances>,
-	/// Shape plans by (instance, script, flags).
-	plans:    HashMap<(u32, Option<harfrust::Script>, u8), ShapePlan>,
+	/// Shape plans by (instance, script, shaping mode).
+	plans:    HashMap<(u32, Option<harfrust::Script>, Shaping), ShapePlan>,
 }
 
 impl ShapeCache {
@@ -113,11 +147,11 @@ impl ShapeCache {
 impl FontSystem {
 	/// Appends the glyphs of `text` shaped with instance `font` at `size` CSS
 	/// px; clusters are byte offsets into `text`.
-	pub fn shape(
+	pub(crate) fn shape(
 		&mut self,
 		font: u32,
 		size: f32,
-		flags: u8,
+		mode: Shaping,
 		text: &str,
 		out: &mut Vec<ShapedGlyph>,
 	) {
@@ -126,7 +160,7 @@ impl FontSystem {
 			// reads size 0 as "keep the font's own size" (12pt), so shape at
 			// 1px for the glyphs and clusters, and take every advance away.
 			let start = out.len();
-			self.shape(font, 1.0, flags, text, out);
+			self.shape(font, 1.0, mode, text, out);
 			for glyph in &mut out[start..] {
 				glyph.advance = 0.0;
 				glyph.x_offset = 0.0;
@@ -139,11 +173,11 @@ impl FontSystem {
 			text.hash(&mut hasher);
 			font.hash(&mut hasher);
 			size.to_bits().hash(&mut hasher);
-			flags.hash(&mut hasher);
+			mode.hash(&mut hasher);
 			hasher.finish()
 		};
 		let matches = |e: &Entry| {
-			e.font == font && e.size == size.to_bits() && e.flags == flags && &*e.text == text
+			e.font == font && e.size == size.to_bits() && e.mode == mode && &*e.text == text
 		};
 		if let Some(entry) = self
 			.shaping
@@ -166,12 +200,12 @@ impl FontSystem {
 			return;
 		}
 		let start = out.len();
-		self.shape_uncached(font, size, flags, text, out);
+		self.shape_with_context(font, size, mode, text, ("", ""), out);
 		self.shaping.insert(hash, Entry {
 			text: text.into(),
 			font,
 			size: size.to_bits(),
-			flags,
+			mode,
 			glyphs: out[start..].into(),
 		});
 	}
@@ -226,32 +260,23 @@ impl FontSystem {
 						units.push((at..end, font, upright));
 					}
 				}
+				let shaping = Shaping::new(style);
 				let mut shape_unit = |(range, font, upright): &(Range<usize>, u32, bool)| {
-					let flags = FONT_UNITS
-						| (if *upright {
-							TOP_TO_BOTTOM
-						} else if rtl {
-							RIGHT_TO_LEFT
-						} else {
-							0
-						})
-						| if style.letter_spacing == 0.0 {
-							0
-						} else {
-							NO_LIGATURES
-						}
-						| (if style.small_caps { SMALL_CAPS } else { 0 })
-						| (if style.tabular_nums { TABULAR_NUMS } else { 0 })
-						| kerning_flags(style.kerning, *upright);
+					let mut mode = shaping.for_run(style.kerning, *upright, rtl);
+					if *upright {
+						mode = mode.upright();
+					} else {
+						mode.flags |= FONT_UNITS;
+					}
 					shaped.clear();
 					let context = (&text[visual.start..range.start], &text[range.end..visual.end]);
 					if context.0.is_empty() && context.1.is_empty() {
-						self.shape(*font, style.size, flags, &text[range.clone()], &mut shaped);
+						self.shape(*font, style.size, mode, &text[range.clone()], &mut shaped);
 					} else {
 						self.shape_with_context(
 							*font,
 							style.size,
-							flags,
+							mode,
 							&text[range.clone()],
 							context,
 							&mut shaped,
@@ -322,13 +347,13 @@ impl FontSystem {
 		&mut self,
 		font: u32,
 		size: f32,
-		flags: u8,
+		mode: Shaping,
 		text: &str,
 		out: &mut Vec<ShapedGlyph>,
 	) {
 		let start = out.len();
-		self.shape(font, size, (flags & !RIGHT_TO_LEFT) | TOP_TO_BOTTOM | FONT_UNITS, text, out);
-		if flags & RIGHT_TO_LEFT != 0 {
+		self.shape(font, size, mode.upright(), text, out);
+		if mode.flags & RIGHT_TO_LEFT != 0 {
 			out[start..].reverse();
 			for cluster in out[start..].chunk_by_mut(|a, b| a.cluster == b.cluster) {
 				cluster.reverse();
@@ -336,29 +361,18 @@ impl FontSystem {
 		}
 	}
 
-	/// Runs harfrust for [`FontSystem::shape`].
-	fn shape_uncached(
-		&mut self,
-		font: u32,
-		size: f32,
-		flags: u8,
-		text: &str,
-		out: &mut Vec<ShapedGlyph>,
-	) {
-		self.shape_with_context(font, size, flags, text, ("", ""), out);
-	}
-
 	fn shape_with_context(
 		&mut self,
 		font: u32,
 		size: f32,
-		flags: u8,
+		mode: Shaping,
 		text: &str,
 		context: (&str, &str),
 		out: &mut Vec<ShapedGlyph>,
 	) {
 		let _span = tracing::trace_span!("shape", id = font, bytes = text.len()).entered();
 		let key = (font, size.to_bits());
+		let Shaping { flags, ligatures } = mode;
 		let vertical = flags & TOP_TO_BOTTOM != 0;
 		let mut advances = if flags & FONT_UNITS != 0 {
 			None
@@ -403,6 +417,8 @@ impl FontSystem {
 		buffer.set_direction(direction);
 		buffer.guess_segment_properties();
 		let script = Some(buffer.script()).filter(|&s| s != script::UNKNOWN);
+		// Two variant flags, five optional ligature tags and at most one
+		// kerning setting fit inline.
 		let mut features: SmallVec<[Feature; 8]> = SmallVec::new();
 		if flags & TABULAR_NUMS != 0 {
 			features.push(Feature::new(Tag::new(b"tnum"), 1, ..));
@@ -410,10 +426,12 @@ impl FontSystem {
 		if flags & SMALL_CAPS != 0 {
 			features.push(Feature::new(Tag::new(b"smcp"), 1, ..));
 		}
-		if flags & NO_LIGATURES != 0 {
-			for tag in [b"liga", b"clig", b"dlig", b"hlig", b"calt"] {
-				features.push(Feature::new(Tag::new(tag), 0, ..));
-			}
+		if ligatures.bits() != 0 {
+			features.extend(
+				ligatures
+					.features()
+					.map(|(tag, value)| Feature::new(Tag::new(&tag), value, ..)),
+			);
 		}
 		if flags & NO_KERNING != 0 {
 			// Required script shaping (such as Arabic joining and mark placement)
@@ -426,7 +444,7 @@ impl FontSystem {
 		let plan = self
 			.shaping
 			.plans
-			.entry((font, script, flags))
+			.entry((font, script, mode))
 			.or_insert_with(|| ShapePlan::new(&shaper, direction, script, None, &features));
 		// Blink shapes at 16.16 fixed-point scale with backend advances.
 		// For vertical text HarfRust reads the font's vmtx and vertical origin.

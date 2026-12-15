@@ -3767,6 +3767,42 @@ mod tests {
 	}
 
 	#[test]
+	fn inherited_ligatures_reshape_tracked_text_and_font_resets_them() {
+		const GEIST: &[u8] = include_bytes!("../../../theme-geist/fonts/GeistVariable.ttf");
+
+		let mut d = doc(
+			".sample{font:16px 'Ligature fixture';letter-spacing:.1px} \
+			 .sample.on{font-variant:common-ligatures} .reset{font:16px 'Ligature fixture'}",
+		);
+		d.fonts
+			.add_face_data("Ligature fixture", GEIST, (100.0, 900.0), false)
+			.unwrap();
+		let body = d.body();
+		let sample = el(&mut d, body, Tag::Div, "sample");
+		let child = d.create(Tag::Span);
+		d.append(sample, child);
+		let text = d.append_text(child, "->");
+		let glyph_count = |d: &Document| {
+			let (_, layout) = super::super::inline_layout(d, text).unwrap();
+			layout.paragraph.lines[0]
+				.runs
+				.iter()
+				.map(|run| run.glyphs.len())
+				.sum::<usize>()
+		};
+		d.flush();
+		assert_eq!(glyph_count(&d), 2, "normal suppresses tracked ligatures");
+
+		d.add_class(sample, "on");
+		d.flush();
+		assert_eq!(glyph_count(&d), 1, "an inherited explicit setting overrides tracking");
+
+		d.add_class(child, "reset");
+		d.flush();
+		assert_eq!(glyph_count(&d), 2, "font resets the inherited ligature setting");
+	}
+
+	#[test]
 	fn a_tabular_clock_tick_replaces_glyphs_without_layout() {
 		let mut d = doc(concat!(
 			".dock{display:flex}.clock{flex:none;white-space:nowrap;",

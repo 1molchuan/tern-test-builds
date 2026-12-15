@@ -14,7 +14,7 @@ use crate::{
 	keywords::Keyword as K,
 	registry::Syntax,
 	values::{
-		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length,
+		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length, Ligatures,
 		PaintFallback, Position, RepeatStyle, ScrollAxis, Scroller, Timeline, TrackList, TrackSize,
 		TransitionTarget, Value,
 	},
@@ -749,6 +749,7 @@ properties! {
 		X => "x", "0", false, true, Paint;
 		Y => "y", "0", false, true, Paint;
 		FontKerning => "font-kerning", "auto", true, false, Layout;
+		FontVariantLigatures => "font-variant-ligatures", "normal", true, false, Layout;
 	}
 	shorthands {
 		Margin => "margin", [MarginTop, MarginRight, MarginBottom, MarginLeft];
@@ -773,8 +774,8 @@ properties! {
 			BackgroundClip,
 		];
 		Mask => "mask", [MaskImage, MaskPosition, MaskSize, MaskRepeat, MaskOrigin, MaskClip, MaskComposite, MaskMode];
-		Font => "font", [FontStyle, FontVariantCaps, FontVariantNumeric, FontVariantEmoji, FontWeight, FontStretch, FontVariationSettings, FontOpticalSizing, FontKerning, FontSize, LineHeight, FontFamily];
-		FontVariant => "font-variant", [FontVariantCaps, FontVariantNumeric, FontVariantEmoji];
+		Font => "font", [FontStyle, FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEmoji, FontWeight, FontStretch, FontVariationSettings, FontOpticalSizing, FontKerning, FontSize, LineHeight, FontFamily];
+		FontVariant => "font-variant", [FontVariantLigatures, FontVariantCaps, FontVariantNumeric, FontVariantEmoji];
 		Flex => "flex", [FlexGrow, FlexShrink, FlexBasis];
 		FlexFlow => "flex-flow", [FlexDirection, FlexWrap];
 		Gap => "gap", [RowGap, ColumnGap];
@@ -2028,6 +2029,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::FontStyle => font_style(input),
 		P::FontStretch => font_stretch(input),
 		P::FontVariantCaps => kw(input, &[K::Normal, K::SmallCaps]),
+		P::FontVariantLigatures => font_variant_ligatures(input),
 		P::FontVariationSettings => font_variation_settings(input),
 		P::FontOpticalSizing => kw(input, &[K::Auto, K::None]),
 		P::FontKerning => kw(input, &[K::Auto, K::Normal, K::None]),
@@ -2625,43 +2627,89 @@ fn layers<'i>(input: &mut Parser<'i>, mask: bool) -> ResultAt<'i, Expanded> {
 	})
 }
 
-/// Expands the supported caps and numeric variants of `font-variant`.
+/// Adds an explicit ligature operand. A group can only occur once.
+fn ligature_operand<'i>(ligatures: &mut Ligatures, name: &str) -> ResultAt<'i, bool> {
+	let Some((keyword, selection)) = Ligatures::matching_keyword(name) else {
+		return Ok(false);
+	};
+	let combined = ligatures.with_defaults(selection);
+	if combined == *ligatures {
+		return reject!("error.duplicate", detail = keyword.name());
+	}
+	*ligatures = combined;
+	Ok(true)
+}
+
+/// Parses `font-variant-ligatures`.
+fn font_variant_ligatures<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	if let Ok(value) = input.try_parse(|i| kw(i, &[K::Normal, K::None])) {
+		return Ok(value);
+	}
+	let mut ligatures = Ligatures::default();
+	if input.is_exhausted() {
+		return reject!("error.expected_a_keyword");
+	}
+	while !input.is_exhausted() {
+		let name = input.expect_ident()?;
+		if !ligature_operand(&mut ligatures, name)? {
+			return reject!("error.unexpected_keyword", name = Text::Lowercase(name.clone()));
+		}
+	}
+	Ok(Value::FontLigatures(ligatures))
+}
+
+/// Expands the supported ligature, caps, numeric and emoji variants.
 fn font_variant<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let mut caps = K::Normal;
+	let mut emoji = K::Normal;
 	let mut numeric = Vec::new();
-	if input
-		.try_parse(|i| values::keyword(i, &[K::Normal]))
-		.is_err()
-	{
-		loop {
-			if caps == K::Normal
-				&& input
-					.try_parse(|i| values::keyword(i, &[K::SmallCaps]))
-					.is_ok()
-			{
+	let ligatures = if let Ok(value) = input.try_parse(|i| kw(i, &[K::Normal, K::None])) {
+		value
+	} else {
+		let mut ligatures = Ligatures::default();
+		if input.is_exhausted() {
+			return reject!("error.expected_a_keyword");
+		}
+		while !input.is_exhausted() {
+			let name = input.expect_ident()?;
+			if ligature_operand(&mut ligatures, name)? {
+				continue;
+			}
+			if name.eq_ignore_ascii_case(K::SmallCaps.name()) {
+				if caps != K::Normal {
+					return reject!("error.duplicate", detail = K::SmallCaps.name());
+				}
 				caps = K::SmallCaps;
-			} else if let Ok(k) = input.try_parse(|i| values::keyword(i, NUMERIC)) {
+			} else if let Some(k) = values::matching_keyword(name, NUMERIC) {
 				if numeric.contains(&k) {
 					return reject!("error.duplicate", detail = k.name());
 				}
 				numeric.push(k);
+			} else if let Some(k) = values::matching_keyword(name, &[K::Text, K::Emoji, K::Unicode]) {
+				if emoji != K::Normal {
+					return reject!("error.duplicate", detail = k.name());
+				}
+				emoji = k;
 			} else {
-				break;
+				return reject!("error.unexpected_keyword", name = Text::Lowercase(name.clone()));
 			}
 		}
-		if caps == K::Normal && numeric.is_empty() {
-			return reject!("error.expected_a_keyword");
+		if ligatures == Ligatures::default() {
+			Value::Keyword(K::Normal)
+		} else {
+			Value::FontLigatures(ligatures)
 		}
-	}
+	};
 	let numeric = if numeric.is_empty() {
 		Value::Keyword(K::Normal)
 	} else {
 		Value::Keywords(numeric.into())
 	};
 	Ok(vec![
+		(Property::FontVariantLigatures, ligatures),
 		(Property::FontVariantCaps, Value::Keyword(caps)),
 		(Property::FontVariantNumeric, numeric),
-		(Property::FontVariantEmoji, Value::Keyword(K::Normal)),
+		(Property::FontVariantEmoji, Value::Keyword(emoji)),
 	])
 }
 
@@ -2715,6 +2763,7 @@ fn font<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let families = values::font_families(input).map(|list| Value::FontFamilies(list.into()))?;
 	Ok(vec![
 		(Property::FontStyle, style.unwrap_or(Value::Keyword(K::Normal))),
+		(Property::FontVariantLigatures, Value::Keyword(K::Normal)),
 		(Property::FontVariantCaps, caps.unwrap_or(Value::Keyword(K::Normal))),
 		(Property::FontVariantNumeric, Value::Keyword(K::Normal)),
 		(Property::FontVariantEmoji, Value::Keyword(K::Normal)),

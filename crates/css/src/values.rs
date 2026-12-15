@@ -1237,6 +1237,100 @@ pub enum FontFamily {
 	Generic(GenericFamily),
 }
 
+/// Optional OpenType feature groups controlled by `font-variant-ligatures`.
+///
+/// Each group can be enabled, disabled, or left to the shaping engine. The
+/// default (`normal`) leaves every group unspecified.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Ligatures(u8);
+
+struct LigatureGroup {
+	on:   Keyword,
+	off:  Keyword,
+	tags: &'static [[u8; 4]],
+}
+
+static LIGATURE_GROUPS: [LigatureGroup; 4] = [
+	LigatureGroup {
+		on:   Keyword::CommonLigatures,
+		off:  Keyword::NoCommonLigatures,
+		tags: &[*b"liga", *b"clig"],
+	},
+	LigatureGroup {
+		on:   Keyword::DiscretionaryLigatures,
+		off:  Keyword::NoDiscretionaryLigatures,
+		tags: &[*b"dlig"],
+	},
+	LigatureGroup {
+		on:   Keyword::HistoricalLigatures,
+		off:  Keyword::NoHistoricalLigatures,
+		tags: &[*b"hlig"],
+	},
+	LigatureGroup { on: Keyword::Contextual, off: Keyword::NoContextual, tags: &[*b"calt"] },
+];
+
+impl Ligatures {
+	/// `none`: all optional ligatures and contextual alternates disabled.
+	pub const NONE: Self = Self(0xf0);
+
+	/// The low nibble enables groups; the high nibble disables them. Within
+	/// each nibble the order is common, discretionary, historical, contextual.
+	#[must_use]
+	pub const fn bits(self) -> u8 {
+		self.0
+	}
+
+	/// Reconstructs a selection from [`Self::bits`]. If both bits for a group
+	/// are set, disabling it takes precedence.
+	#[must_use]
+	pub const fn from_bits(bits: u8) -> Self {
+		Self(bits & !(bits >> 4))
+	}
+
+	/// Fills only unspecified groups from `defaults`.
+	#[must_use]
+	pub const fn with_defaults(self, defaults: Self) -> Self {
+		let groups = (self.0 | (self.0 >> 4)) & 0x0f;
+		Self(self.0 | (defaults.0 & !(groups | (groups << 4))))
+	}
+
+	/// Emits the OpenType tags controlled by explicit selections. Required
+	/// ligatures (`rlig`) are never affected.
+	pub fn features(self) -> impl Iterator<Item = ([u8; 4], u32)> {
+		self
+			.selections()
+			.flat_map(|(group, enabled)| group.tags.iter().map(move |&tag| (tag, u32::from(enabled))))
+	}
+
+	fn selections(self) -> impl Iterator<Item = (&'static LigatureGroup, bool)> {
+		LIGATURE_GROUPS
+			.iter()
+			.enumerate()
+			.filter_map(move |(i, group)| {
+				let enabled = self.0 & (1 << i) != 0;
+				(enabled || self.0 & (0x10 << i) != 0).then_some((group, enabled))
+			})
+	}
+
+	pub(crate) fn keywords(self) -> impl Iterator<Item = Keyword> {
+		self
+			.selections()
+			.map(|(group, enabled)| if enabled { group.on } else { group.off })
+	}
+
+	pub(crate) fn matching_keyword(name: &str) -> Option<(Keyword, Self)> {
+		LIGATURE_GROUPS.iter().enumerate().find_map(|(i, group)| {
+			if name.eq_ignore_ascii_case(group.on.name()) {
+				Some((group.on, Self(1 << i)))
+			} else if name.eq_ignore_ascii_case(group.off.name()) {
+				Some((group.off, Self(0x10 << i)))
+			} else {
+				None
+			}
+		})
+	}
+}
+
 /// One `content` item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContentItem {
@@ -1468,6 +1562,8 @@ pub enum Value {
 	GridPlacement(GridLine, GridLine),
 	/// `font-family` list.
 	FontFamilies(Rc<[FontFamily]>),
+	/// Explicit group keywords in `font-variant-ligatures`.
+	FontLigatures(Ligatures),
 	/// OpenType `font-variation-settings` design coordinates, in cascade order.
 	FontVariations(Arc<[([u8; 4], f32)]>),
 	/// An authored `font-style: oblique` angle, in degrees.
@@ -1517,6 +1613,16 @@ impl Value {
 			Self::Keyword(Keyword::ExtraExpanded) => 150.0,
 			Self::Keyword(Keyword::UltraExpanded) => 200.0,
 			_ => 100.0,
+		}
+	}
+
+	/// The optional OpenType feature groups requested by a ligature variant.
+	#[must_use]
+	pub const fn ligatures(&self) -> Ligatures {
+		match self {
+			Self::FontLigatures(value) => *value,
+			Self::Keyword(Keyword::None) => Ligatures::NONE,
+			_ => Ligatures::from_bits(0),
 		}
 	}
 

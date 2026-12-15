@@ -377,6 +377,7 @@ const PROPERTIES: &[P] = &[
 	P::LetterSpacing,
 	P::WordSpacing,
 	P::FontVariantCaps,
+	P::FontVariantLigatures,
 	P::FontVariantNumeric,
 	P::FontVariantEmoji,
 	P::FontKerning,

@@ -23,10 +23,7 @@ use crate::{
 	breaks::{self, Break},
 	fonts::{FontMetrics, FontSystem, LineHeight, Resolved, TextStyle},
 	raster::{GlyphKey, GlyphMask, TextSnap},
-	shape::{
-		NO_LIGATURES, RIGHT_TO_LEFT, SMALL_CAPS, ShapedGlyph, TABULAR_NUMS, kerning_flags,
-		upright_cluster,
-	},
+	shape::{ShapedGlyph, Shaping, upright_cluster},
 };
 
 /// Tolerance for "fits in the available width" comparisons, in CSS px.
@@ -1158,11 +1155,11 @@ impl Prepared {
 					if text[ranges[index].clone()].contains('\t') {
 						let mut shaped = Vec::new();
 						let upright = axes.orientation.upright(para.writing_mode, " ", "");
-						let flags = shape_flags(style) | kerning_flags(style.kerning, upright);
+						let mode = Shaping::new(style).for_run(style.kerning, upright, false);
 						if upright {
-							fonts.shape_upright(primary, style.size, flags, " ", &mut shaped);
+							fonts.shape_upright(primary, style.size, mode, " ", &mut shaped);
 						} else {
-							fonts.shape(primary, style.size, flags, " ", &mut shaped);
+							fonts.shape(primary, style.size, mode, " ", &mut shaped);
 						}
 						info.space = shaped.iter().map(|g| g.advance).sum::<f32>()
 							+ style.letter_spacing
@@ -1445,7 +1442,7 @@ impl Prepared {
 				};
 				cluster_fonts.push(font);
 			}
-			let flags = shape_flags(style);
+			let shaping = Shaping::new(style);
 			let mut k = range.start;
 			while k < range.end {
 				if matches!(self.clusters[k].kind, Kind::Newline | Kind::Tab) {
@@ -1464,9 +1461,8 @@ impl Prepared {
 				{
 					end += 1;
 				}
-				let flags = flags
-					| kerning_flags(style.kerning, upright)
-					| if level % 2 == 1 { RIGHT_TO_LEFT } else { 0 };
+				let rtl = level % 2 == 1;
+				let shaping = shaping.for_run(style.kerning, upright, rtl);
 				let metrics = (style.line_height == LineHeight::Normal
 					|| mode.is_vertical()
 					|| info.axes.baseline != DominantBaseline::Auto)
@@ -1487,9 +1483,9 @@ impl Prepared {
 				shaped.clear();
 				let source = &text[base as usize..run_end as usize];
 				if upright {
-					fonts.shape_upright(font, style.size, flags, source, &mut shaped);
+					fonts.shape_upright(font, style.size, shaping, source, &mut shaped);
 				} else {
-					fonts.shape(font, style.size, flags, source, &mut shaped);
+					fonts.shape(font, style.size, shaping, source, &mut shaped);
 				}
 				if mode.is_vertical() {
 					for glyph in &mut shaped {
@@ -1497,10 +1493,10 @@ impl Prepared {
 					}
 				}
 				self.glyphs.reserve(shaped.len());
-				if flags & RIGHT_TO_LEFT == 0 {
-					self.distribute(&shaped, k..end, base, run_end);
-				} else {
+				if rtl {
 					self.distribute_rtl(&shaped, k..end, base, run_end);
+				} else {
+					self.distribute(&shaped, k..end, base, run_end);
 				}
 				// Paint and hit testing still address each item's own span and
 				// bytes.
@@ -2387,11 +2383,11 @@ impl Prepared {
 		let found = fonts.face_for_cluster(&chain, "\u{2026}", style, false);
 		let font = fonts.instance(found, style);
 		let mut glyphs = Vec::new();
-		let flags = shape_flags(style) | kerning_flags(style.kerning, upright);
+		let mode = Shaping::new(style).for_run(style.kerning, upright, false);
 		if upright {
-			fonts.shape_upright(font, style.size, flags, ELLIPSIS, &mut glyphs);
+			fonts.shape_upright(font, style.size, mode, ELLIPSIS, &mut glyphs);
 		} else {
-			fonts.shape(font, style.size, flags, ELLIPSIS, &mut glyphs);
+			fonts.shape(font, style.size, mode, ELLIPSIS, &mut glyphs);
 		}
 		let width = glyphs.iter().map(|g| g.advance).sum();
 		(font, glyphs, width)
@@ -3230,21 +3226,6 @@ const fn word_separator(c: char) -> bool {
 		c,
 		'\u{20}' | '\u{A0}' | '\u{1361}' | '\u{10100}' | '\u{10101}' | '\u{1039F}' | '\u{1091F}'
 	)
-}
-
-/// Shaping feature flags for `style`.
-pub fn shape_flags(style: &TextStyle) -> u8 {
-	let mut flags = 0;
-	if style.tabular_nums {
-		flags |= TABULAR_NUMS;
-	}
-	if style.small_caps {
-		flags |= SMALL_CAPS;
-	}
-	if style.letter_spacing != 0.0 {
-		flags |= NO_LIGATURES;
-	}
-	flags
 }
 
 impl FontSystem {

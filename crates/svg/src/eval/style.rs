@@ -913,6 +913,7 @@ pub fn font(style: &impl Style) -> Font {
 		families,
 		style: face,
 		oblique_angle,
+		ligatures: style.get(P::FontVariantLigatures).ligatures(),
 		tabular_nums: style.get(P::FontVariantNumeric).tabular_nums(),
 		kerning: match keyword(style, P::FontKerning) {
 			Some(K::Normal) => FontKerning::Normal,

@@ -353,6 +353,15 @@ keywords! {
 	Pixel => "pixel",
 	// -stencil-ellipsis-at (with `end`, `middle`)
 	Path => "path",
+	// font-variant-ligatures (with `normal`, `none`)
+	CommonLigatures => "common-ligatures",
+	NoCommonLigatures => "no-common-ligatures",
+	DiscretionaryLigatures => "discretionary-ligatures",
+	NoDiscretionaryLigatures => "no-discretionary-ligatures",
+	HistoricalLigatures => "historical-ligatures",
+	NoHistoricalLigatures => "no-historical-ligatures",
+	Contextual => "contextual",
+	NoContextual => "no-contextual",
 	// font-variant-emoji (with `normal`, `text`)
 	Emoji => "emoji",
 	Unicode => "unicode",

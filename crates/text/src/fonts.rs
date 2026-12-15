@@ -25,7 +25,7 @@ use skrifa::{
 	string::StringId,
 };
 use smallvec::SmallVec;
-use stencil_css::FontLengthMetrics;
+use stencil_css::{FontLengthMetrics, values::Ligatures};
 use stencil_hash::HashMap;
 #[cfg(portable)]
 use stencil_hash::HashSet;
@@ -34,7 +34,7 @@ use stencil_math::Rect;
 use crate::{
 	backend::{self, FaceHandle, SizedHandle},
 	registrations::{FontRegistrations, Registration},
-	shape::ShapeCache,
+	shape::{ShapeCache, Shaping},
 };
 
 /// Index of a loaded face in [`FontSystem::faces`].
@@ -178,6 +178,8 @@ pub struct TextStyle {
 	pub word_spacing:           f32,
 	/// `font-variant-numeric: tabular-nums`.
 	pub tabular_nums:           bool,
+	/// Optional OpenType substitutions controlled by `font-variant-ligatures`.
+	pub ligatures:              Ligatures,
 	/// Pair kerning for this run.
 	pub kerning:                Kerning,
 	/// `font-variant-caps: small-caps`.
@@ -251,6 +253,7 @@ impl TextStyle {
 			letter_spacing: 0.0,
 			word_spacing: 0.0,
 			tabular_nums: false,
+			ligatures: Ligatures::from_bits(0),
 			kerning: Kerning::Auto,
 			small_caps: false,
 			line_height: LineHeight::Normal,
@@ -1543,7 +1546,7 @@ impl FontSystem {
 		let matched = self.face_for_cluster(&chain, "0", style, false);
 		let instance = self.instance(matched, style);
 		let mut glyphs = Vec::new();
-		self.shape(instance, style.size, crate::layout::shape_flags(style), "0", &mut glyphs);
+		self.shape(instance, style.size, Shaping::new(style), "0", &mut glyphs);
 		glyphs.iter().map(|glyph| glyph.advance).sum()
 	}
 

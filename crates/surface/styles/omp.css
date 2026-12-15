@@ -2,6 +2,13 @@
    chrome read in Tern. Everything here refines the generic kinds through
    [data-role]; unknown roles fall back to the kinds' own look. */
 
+/* Keep tracked drafts and plain-text previews shaped alike. */
+@scope (.sf-chat-reader, .sf-chat-spine, .sf-chat-console) {
+	:scope :is(.sf-ed-text, .sf-text) {
+		font-variant-ligatures: common-ligatures contextual;
+	}
+}
+
 /* tool cards: the role icon carries the tool; outputs sit on a faint well */
 @scope (.sf-region) {
 	.sf-card[data-role^='omp.tool'] > .sf-card-head .sf-head {

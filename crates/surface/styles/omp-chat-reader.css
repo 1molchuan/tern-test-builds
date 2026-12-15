@@ -88,6 +88,7 @@
 	:scope .sf-card[data-role='omp.user'] .sf-md .md {
 		font: 14px/1.5 var(--sans);
 		letter-spacing: -0.003em;
+		font-variant-ligatures: common-ligatures contextual;
 	}
 	:scope .sf-card[data-role='omp.user'] .sf-md .md p {
 		margin: 0 0 8px;
@@ -111,6 +112,7 @@
 		gap: 10px;
 		font: 14px/20px var(--sans);
 		letter-spacing: -0.006em;
+		font-variant-ligatures: common-ligatures contextual;
 	}
 	:scope [data-role^='omp.assistant'] > .sf-md .md {
 		font: inherit;
@@ -227,6 +229,7 @@
 		margin: 14px 0 8px;
 		font: 600 14px/1.5 var(--sans);
 		letter-spacing: -0.01em;
+		font-variant-ligatures: inherit;
 	}
 	:scope.sf-h-annotated [data-role^='omp.assistant'] > .sf-md .md :is(h1, h2, h3, h4)::before {
 		font: 400 13px/1 var(--tv-font, var(--mono));

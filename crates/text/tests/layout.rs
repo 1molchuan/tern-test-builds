@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use stencil_color::Rgb8;
+use stencil_css::{Property, parse_value, values::Ligatures};
 use stencil_math::{Affine2, Vec2};
 use stencil_path::{PathBuilder, Seg};
 use stencil_text::{
@@ -1137,23 +1138,32 @@ fn a_span_boundary_in_a_kerned_word_preserves_wrap_and_caret_positions() {
 }
 
 #[test]
-fn letter_spacing_disables_contextual_ligatures() {
+fn tracking_suppresses_contextual_ligatures_unless_explicit() {
 	let mut fonts = fonts();
 	let para = ParagraphStyle::default();
-	let glyphs = |fonts: &mut FontSystem, s: &str, spacing: f32| -> Vec<u16> {
-		let style = TextStyle { letter_spacing: spacing, ..mono(13.0) };
-		let p = layout(fonts, &text(s, &style), None, &para);
+	let normal = Ligatures::default();
+	let contextual = parse_value(Property::FontVariantLigatures, "contextual")
+		.unwrap()
+		.ligatures();
+	let common = parse_value(Property::FontVariantLigatures, "common-ligatures")
+		.unwrap()
+		.ligatures();
+	let mut glyphs = |s: &str, letter_spacing, ligatures| -> Vec<u16> {
+		let style = TextStyle { letter_spacing, ligatures, ..mono(13.0) };
+		let p = layout(&mut fonts, &text(s, &style), None, &para);
 		p.lines[0]
 			.runs
 			.iter()
 			.flat_map(|r| r.glyphs.iter().map(|g| g.glyph))
 			.collect()
 	};
-	let equals = glyphs(&mut fonts, "=", 0.0)[0];
-	// Ioskeley Mono draws `===` as a contextual (`calt`) ligature...
-	assert_ne!(glyphs(&mut fonts, "===", 0.0), [equals; 3]);
-	// ...which Blink turns off with any non-zero letter-spacing (`.md` -.005em).
-	assert_eq!(glyphs(&mut fonts, "===", -0.065), [equals; 3]);
+	let unjoined = [glyphs("=", 0.0, normal)[0]; 3];
+	let joined = glyphs("===", 0.0, normal);
+	// Ioskeley Mono draws `===` as a contextual (`calt`) ligature.
+	assert_ne!(joined, unjoined);
+	assert_eq!(glyphs("===", -0.065, normal), unjoined);
+	assert_eq!(glyphs("===", -0.065, common), unjoined);
+	assert_eq!(glyphs("===", -0.065, contextual), joined);
 }
 
 #[test]

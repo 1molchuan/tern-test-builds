@@ -255,6 +255,7 @@
 	:scope.sf-main > .sf-card[data-role^='omp.user'] .sf-md .md {
 		font: 14px/1.55 var(--sans);
 		letter-spacing: -0.003em;
+		font-variant-ligatures: common-ligatures contextual;
 	}
 
 	/* ---------- assistant: thinking dots, then the answer under omp's disc */
@@ -405,6 +406,7 @@
 		max-width: var(--sp-measure);
 		font: 14px/20px var(--sans);
 		letter-spacing: -0.003em;
+		font-variant-ligatures: common-ligatures contextual;
 	}
 	:scope.sf-main .sf-md .md :is(p, ul, ol) {
 		margin: 0 0 10px;
@@ -683,6 +685,7 @@
 	}
 	:scope.sf-main .sf-tool-body .sf-md .md {
 		font: 13px/1.55 var(--sans);
+		font-variant-ligatures: common-ligatures contextual;
 		color: var(--t2);
 	}
 	:scope.sf-main .sf-tool-body .sf-md .md :not(pre) > code {

@@ -26,6 +26,7 @@ test_gpu::batch!(shared_device_regressions:
 	svg_text_draws_the_document_emoji_palette,
 	transformed_svg_text_path_keeps_color_glyphs,
 	svg_inherited_font_kerning_changes_glyph_placement_pixels,
+	svg_ligature_changes_reshape_live_and_static_text,
 	svg_text_decoration_obeys_span_paint_order_without_changing_layers,
 	thread_gradient_dash_and_glow,
 	live_filter_binds_the_same_image_slot_for_each_reference,
@@ -360,6 +361,27 @@ fn svg_inherited_font_kerning_changes_glyph_placement_pixels() {
 		};
 		assert!(rightmost_black(128..256) > rightmost_black(0..128), "{kind}: none must widen AVA");
 	}
+}
+
+#[cfg_attr(not(target_os = "macos"), test)]
+fn svg_ligature_changes_reshape_live_and_static_text() {
+	let Some(gpu) = gpu() else { return };
+	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"
+		font-family="Geist" font-size="56" letter-spacing="1"
+		font-variant-ligatures="none" text-rendering="geometricPrecision">
+		<text x="8" y="62">-&gt;</text>
+	</svg>"#;
+	let (w, h) = size(source);
+	let (mut doc, root) = document(source);
+	let separate = ours(&gpu, &mut doc, w, h, 0.0);
+
+	doc.set_attr(root, "font-variant-ligatures", "common-ligatures");
+	let joined = ours(&gpu, &mut doc, w, h, 16.0);
+	assert_ne!(joined.pixels, separate.pixels, "changing ligatures must reshape cached text");
+
+	let source = source.replace("=\"none\"", "=\"common-ligatures\"");
+	let still = reference(&gpu, &mut doc, &source, w, h);
+	assert!(diff(&joined.pixels, &still).1 < 2.0, "static SVG must shape the ligature too");
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]

@@ -42,6 +42,7 @@
 		gap: var(--cn-gap);
 		padding-bottom: var(--sf-lh, 17px);
 		padding-left: var(--cn-gut);
+		font-variant-ligatures: common-ligatures contextual;
 		font-variant-numeric: tabular-nums;
 	}
 	:scope.sf-main > * {
