@@ -4,9 +4,11 @@
 //! height a parent gives it) instead of cutting them, with kit's thin overlay
 //! scrollbar ([`stencil_kit::scrollbar`] geometry).
 //!
-//! - `variant: "bar"` (default): the thumb shows while the view scrolls (and
-//!   when the pointer comes in), then fades; its 12px band takes a press and
-//!   drags like a native scrollbar. `bar: "always"` keeps it showing.
+//! - `variant: "bar"` (default): the thumb shows while the user scrolls the
+//!   view (not for the program's `scroll` op), when the pointer comes in
+//!   and once when it first has something to scroll, then fades; its 12px
+//!   band takes a press and drags like a native scrollbar. `bar: "always"`
+//!   keeps it showing.
 //! - `variant: "fade"`: the edges where content continues fade out, and a "N
 //!   more ↓" chip counts the children wholly below the fold; a click on it
 //!   scrolls a page down.
@@ -85,6 +87,9 @@ struct Scroll {
 	/// Which of the two flash animations ran last (restarting it takes the
 	/// other name).
 	flash:   bool,
+	/// The program's `scroll` op moved the view: its Scroll event, still to
+	/// come, shows no thumb (only the user's scrolling does).
+	quiet:   bool,
 	/// Where in the thumb the pointer holds it while dragging (window px
 	/// from the thumb's top).
 	grab:    Option<f32>,
@@ -268,6 +273,7 @@ fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 		pinned: None,
 		shown: Shown::default(),
 		flash: false,
+		quiet: false,
 		grab: None,
 	}));
 	m.fit = Some(FitWhen { resize: true, box_size: true, ..FitWhen::default() });
@@ -301,7 +307,7 @@ fn hook(
 			// Content changed above and the offset followed it: what shows
 			// did not move, so it is not the user's scroll.
 			s.pin.top = ui.node(view).scroll[1];
-		} else {
+		} else if !std::mem::take(&mut s.quiet) {
 			flash(ui, s);
 		}
 		refresh(ui, m, zoom);
@@ -420,6 +426,14 @@ fn flash(ui: &mut Document, s: &mut Scroll) {
 	ui.remove_class(s.bar, off);
 	ui.add_class(s.bar, on);
 	s.flash = !s.flash;
+}
+
+/// Notes that the program's `scroll` op moved `m`'s view (when `m` is a
+/// `scroll` node), so the Scroll event it queued leaves the thumb hidden.
+pub(crate) fn program_scrolled(m: &mut Mounted) {
+	if let Some(s) = scroll_of(m) {
+		s.quiet = true;
+	}
 }
 
 /// The `scroll` state of `m`.

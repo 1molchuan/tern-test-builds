@@ -105,6 +105,10 @@ versions (`src/changelog.rs`).
 - Browser blocks keep you logged in after Tern restarts: each profile saves its cookies to disk
 - Download links in browser blocks save to your Downloads folder, numbering the name when the file exists, including files the page can't show and downloads in pages an agent drives
 
+#### Plugins
+
+- A `scroll` node's thumb no longer flashes when the plugin scrolls it with the `scroll` op
+
 ## 0.9.56
 
 ### Fixed

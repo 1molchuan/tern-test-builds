@@ -225,6 +225,13 @@ pub(super) fn scroll(cx: &mut Cx<'_>) {
 	if scroller == cx.st.regions[0] {
 		cx.st.scrolling.pin = None;
 	}
+	// A `scroll` node's view that moves shows no thumb for it: it flashes
+	// for the user's scrolling only.
+	if to.clamp(0.0, cx.ui.max_scroll(scroller)[1]) != top
+		&& let Some(m) = cx.st.nodes.values_mut().find(|m| m.slot == Some(scroller))
+	{
+		crate::kinds::scroll::program_scrolled(m);
+	}
 	cx.ui.scroll_to(scroller, left, to, ScrollBehavior::Instant);
 }
 
