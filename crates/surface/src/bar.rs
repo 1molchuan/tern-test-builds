@@ -35,16 +35,15 @@
 //! what its items say changed (its node's subtree, a deco's text:
 //! [`Bar::check`]).
 //!
-//! A change in what the items say keeps the last fit while it still holds
-//! ([`holds`]): the row still shows whole, has the same items, the facts
-//! measure as they did (the narrowest still fits their room and, beside a
-//! folder, all of them still take what they took; they drop among
-//! themselves in place, [`kinds::chrome`]), and the items that keep their
-//! natural width (all but the folder and the facts) have not given up the
-//! room the last item cut needs to come back ([`Held::headroom`]).
-//! Measuring lays every item out at its natural width, a layout a frame can
-//! end on and paint; a working session's tok/s, cost and checkout counts
-//! change many times a turn, omp's clock every second.
+//! A change in what the items say or in the bar's width keeps the last fit
+//! while it still holds ([`holds`]): the row still shows whole, has the same
+//! items, no shown folder needs its directories re-capped, the facts measure
+//! as they did (the narrowest still fits their room and, beside a folder, all
+//! of them still take what they took; they drop among themselves in place,
+//! [`kinds::chrome`]), and neither narrower items nor a wider bar have freed
+//! the room the last item cut needs to come back ([`Held::headroom`]).
+//! Avoiding unnecessary `.sf-measure` trials keeps rapid resizes and ticking
+//! facts (tok/s, cost, checkout counts, omp's clock) from thrashing layout.
 //!
 //! The folded composer's caption (the view's `.sf-caption` deco, laid over
 //! the bar) then gets the room up to the usage ([`end_caption`]), so a long
@@ -172,8 +171,9 @@ struct FactWidths {
 
 enum Trial {
 	/// The remaining steps after an earlier cut (or all items at natural
-	/// width), and the room the last item cut took (px).
-	Cut { from: usize, merged: bool, last: Option<f32> },
+	/// width), the room the last item cut took (px), and any merged model chip
+	/// with its pre-merge width so `last` reflects net width saved.
+	Cut { from: usize, merged: bool, last: Option<f32>, model: Option<(NodeId, f32)> },
 	/// Compare the full path with the space its last directory occupied.
 	Place { leaf: f32 },
 	/// Use the ordinary flex layout to end the caption and fit the facts,
@@ -211,7 +211,17 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 		}
 		return true;
 	};
-	let width = cx.ui.box_size(el).w;
+	let bar_l = cx.ui.node(el).layout();
+	let width = if bar_l.has_box {
+		(bar_l.width
+			- bar_l.border.left
+			- bar_l.border.right
+			- bar_l.padding.left
+			- bar_l.padding.right)
+			.max(0.0)
+	} else {
+		0.0
+	};
 	let key = (el, width, doc.subtree_epoch(bar));
 	let measuring = cx.ui.has_class(el, "sf-measure");
 	let state = &mut cx.st.composer.bar;
@@ -219,16 +229,24 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 		state.trial = None;
 		state.fitted = None;
 		state.held = None;
+		if measuring {
+			cx.ui.remove_class(el, "sf-measure");
+			return true;
+		}
 		return false;
 	}
-	// Only what the items say changed, in a row this element fitted at this
-	// width and no longer measures: the last fit may still hold.
-	let mut check = false;
+	// Only what the items say or the bar's width changed, in a row this
+	// element fitted and no longer measures: the last fit may still hold.
+	let mut check = None;
 	let trial = if state.due != Due::None || state.fitted != Some(key) {
-		check = state.due != Due::Full
+		if state.due != Due::Full
 			&& state.trial.is_none()
 			&& !measuring
-			&& state.fitted.is_some_and(|(e, w, _)| e == el && w == width);
+			&& let Some((e, was_width, _)) = state.fitted
+			&& e == el
+		{
+			check = Some(width - was_width);
+		}
 		state.due = Due::None;
 		state.fitted = Some(key);
 		state.trial = None;
@@ -264,11 +282,17 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 	let cut = Atom::new("sf-cut");
 	if let Some(trial) = trial {
 		match trial {
-			Trial::Cut { from, merged, last } => {
+			Trial::Cut { from, merged, last, model: prior_model } => {
 				let model = drawn("model");
 				let effort = child(doc, bar, "effort");
 				let give = extras.map_or(0.0, |x| give(cx, x, steps[FACTS]));
 				let pair = model.zip(effort);
+				let last = match (last, prior_model) {
+					(Some(save), Some((m, was))) if cx.ui.contains(m) => {
+						Some((save - (cx.ui.box_size(m).w - was).max(0.0)).max(0.0))
+					},
+					_ => last,
+				};
 				cut_items(cx, el, steps, Cutting { from, merged, last, pair, give });
 			},
 			Trial::Place { leaf } => {
@@ -311,8 +335,16 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 		cx.st.composer.bar.held = Some(Held { widths, facts, sizes, headroom: f32::INFINITY });
 		return cx.ui.generation() != before;
 	}
-	if check && holds(cx, el, place, flexible, extras) {
+	if let Some(width_delta) = check
+		&& holds(cx, el, place, flexible, extras, width_delta)
+	{
 		end_caption(cx, bar, el, steps[USAGE]);
+		if width_delta != 0.0
+			&& let Some(extras) = extras
+			&& flexible[1].is_some_and(|x| cx.ui.node(x).layout().has_box)
+		{
+			cx.st.refit.push(extras.id().to_owned());
+		}
 		return cx.ui.generation() != before;
 	}
 	cx.st.composer.bar.held = None;
@@ -349,23 +381,26 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 		});
 	}
 	cx.ui.add_class(el, "sf-measure");
-	cx.st.composer.bar.trial = Some(Trial::Cut { from: 0, merged: false, last: None });
+	cx.st.composer.bar.trial =
+		Some(Trial::Cut { from: 0, merged: false, last: None, model: None });
 	cx.ui.generation() != before
 }
 
-/// Whether the last fit of bar `el` still holds after what its items say
-/// changed (see the module docs): its row still shows whole, with the same
-/// items keeping their natural width, facts strip `extras` measuring as it
-/// did, and short of room for the last item cut. A folder squeezed to fit
-/// (`place` capped, or its last directory alone) also wants none of that
-/// room back. Holding, the row is kept as the items' new widths left it,
-/// and the facts drop among themselves to their room.
+/// Whether the last fit of bar `el` still holds after what its items say or
+/// its width changed by `width_delta` (see the module docs): its row still
+/// shows whole, with the same items keeping their natural width, no shown
+/// folder needing its directories re-capped, facts strip `extras` still able
+/// to fit its narrowest fact, and short of room for the last item cut. A
+/// folder squeezed to fit (`place` capped, or its last directory alone) also
+/// wants none of that room back. Holding, the row is kept as the items' new
+/// widths left it, and the facts drop among themselves to their room.
 fn holds(
 	cx: &mut Cx<'_>,
 	el: NodeId,
 	place: Option<NodeId>,
 	flexible: [Option<NodeId>; 2],
 	extras: Option<&Node>,
+	width_delta: f32,
 ) -> bool {
 	let facts = extras.map(|n| cx.doc().subtree_epoch(n));
 	let ui = &*cx.ui;
@@ -373,6 +408,14 @@ fn holds(
 		return false;
 	};
 	if overflow(ui, el) > SLACK {
+		return false;
+	}
+	// A shown folder caps its leading directories against the bar's exact
+	// spare room, and non-status extras manage their own width.
+	if width_delta != 0.0
+		&& (place.is_some_and(|p| ui.node(p).layout().has_box)
+			|| extras.is_some_and(|n| n.kind() != Kind::Status))
+	{
 		return false;
 	}
 	let widths = rigid(ui, el, flexible);
@@ -393,9 +436,22 @@ fn holds(
 	{
 		return false;
 	}
+	// A wider bar frees room just as narrower rigid items do.
 	let mut grew = widths.iter().map(|&(_, w)| w).sum::<f32>()
-		- held.widths.iter().map(|&(_, w)| w).sum::<f32>();
+		- held.widths.iter().map(|&(_, w)| w).sum::<f32>()
+		- width_delta;
+	let facts_room = flexible[1]
+		.map(|x| ui.node(x).layout())
+		.filter(|l| l.has_box)
+		.map(|l| l.width - l.border.left - l.border.right - l.padding.left - l.padding.right);
 	let sizes = if held.facts == facts {
+		if let Some(room) = facts_room {
+			match held.sizes {
+				Some(FactWidths { narrowest: Some(is), .. }) if is > room + SLACK => return false,
+				None if width_delta != 0.0 => return false,
+				_ => {},
+			}
+		}
 		held.sizes
 	} else {
 		let (Some(then), Some(now)) = (held.sizes, extras.and_then(|x| fact_widths(cx, x))) else {
@@ -405,10 +461,7 @@ fn holds(
 			// The narrowest fact is what the items before the facts make
 			// room for: it moves their room as their own widths do.
 			(Some(was), Some(is)) => {
-				let room = flexible[1].map_or(0.0, |x| {
-					let l = ui.node(x).layout();
-					l.width - l.border.left - l.border.right - l.padding.left - l.padding.right
-				});
+				let room = facts_room.unwrap_or(0.0);
 				if is > room + SLACK {
 					return false;
 				}
@@ -500,15 +553,21 @@ fn cut_items(cx: &mut Cx<'_>, el: NodeId, steps: [Option<NodeId>; STEPS.len()], 
 			0.0
 		};
 		cx.ui.add_class(item, "sf-cut");
+		let mut model_before = None;
 		if step == MERGE
 			&& let Some((model, effort)) = pair
 		{
+			let was = cx.ui.box_size(model).w;
 			merged = merge(cx, model, effort);
+			if merged {
+				model_before = Some((model, was));
+			}
 		}
 		over -= save;
 		last = Some(save);
-		if remaining.peek().is_some() && (step == MERGE || over <= SLACK) {
-			cx.st.composer.bar.trial = Some(Trial::Cut { from: step + 1, merged, last });
+		if remaining.peek().is_some() && (step == MERGE || (over <= SLACK && over > -VERIFY_MARGIN)) {
+			cx.st.composer.bar.trial =
+				Some(Trial::Cut { from: step + 1, merged, last, model: model_before });
 			return;
 		}
 	}
@@ -690,6 +749,11 @@ fn fact_widths(cx: &Cx<'_>, extras: &Node) -> Option<FactWidths> {
 /// fractional.
 const SLACK: f32 = 0.5;
 
+/// Spare room (px) below which cutting a non-merged item re-measures the row
+/// before finishing, in case fractional rounding or margins keep it over
+/// [`SLACK`].
+const VERIFY_MARGIN: f32 = 2.0;
+
 /// How far bar `el`'s items in flow reach past its content box's right edge
 /// (px, 0 or less when they fit; exact while they overflow, as no free space
 /// is left to spread).
@@ -800,5 +864,270 @@ mod tests {
 		ui.remove_class(fact, "sf-drop");
 		ui.update(ui.now);
 		assert!(fits_whole(&ui, bar));
+	}
+
+	struct BarHarness {
+		ui:     UiDocument,
+		view:   crate::View,
+		screen: stencil_term::Screen,
+		seq:    u64,
+		place:  bool,
+	}
+
+	impl BarHarness {
+		fn new() -> Self {
+			<stencil_effects::Effects as stencil_ui::Plugin>::register();
+			let mut ui = UiDocument::new();
+			<stencil_effects::Effects as stencil_ui::Plugin>::install(&mut ui);
+			stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
+			stencil_kit::add_sheets(&mut ui, crate::SHEETS);
+			ui.set_viewport(900.0, 600.0, 1.0);
+			ui.set_lazy(false);
+			let body = ui.body();
+			let mut host = || {
+				let el = ui.create(Tag::Div);
+				ui.append(body, el);
+				el
+			};
+			let [main, dock, layer] = [host(), host(), host()];
+			let view = crate::View::mount(&mut ui, crate::view::Hosts { main, dock, layer });
+			let mut screen = stencil_term::Screen::with_config(100, 30, stencil_term::Config {
+				surfaces: true,
+				..stencil_term::Config::default()
+			});
+			screen.feed(
+				b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\"]}\x1b\\",
+			);
+			screen
+				.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\",\"role\":\"omp.session\"}\x1b\\");
+			Self { ui, view, screen, seq: 0, place: true }
+		}
+
+		fn frame(&mut self, ops: serde_json::Value) {
+			self.seq += 1;
+			let frame = serde_json::json!({"sf": "s1", "s": self.seq, "ops": ops});
+			self
+				.screen
+				.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		}
+
+		fn sync(&mut self) {
+			let env = crate::view::Env {
+				surfaces:          self.screen.surfaces(),
+				dark:              false,
+				reduce_motion:     false,
+				font:              crate::view::DESIGN_FONT,
+				ui_font:           crate::view::DESIGN_FONT,
+				cell:              stencil_math::Size::new(8.0, 17.0),
+				advance:           8.0,
+				now:               self.ui.now,
+				visible:           true,
+				sized_headings:    false,
+				theme_markdown:    false,
+				split_diffs:       false,
+				tab_width:         crate::view::TAB_WIDTH,
+				fold_work:         false,
+				expand_thoughts:   false,
+				thought_lines:     1,
+				wrap_code:         false,
+				chat:              crate::view::Chat::default(),
+				focused:           true,
+				fold_unfocused:    false,
+				window_focused:    true,
+				phone:             false,
+				compact:           false,
+				caption:           crate::view::Caption {
+					title: "Ack path refactor",
+					..crate::view::Caption::default()
+				},
+				place:             if self.place {
+					crate::view::Place {
+						label: "work/tern",
+						path: "/work/tern",
+						..crate::view::Place::default()
+					}
+				} else {
+					crate::view::Place::default()
+				},
+				dir:               if self.place { "/work/tern" } else { "" },
+				tags:              crate::view::Tags::default(),
+				chat_width:        crate::view::ChatWidth::default(),
+				intro:             crate::view::Intro::default(),
+				settings_window:   false,
+				native_editing:    true,
+				markdown_composer: false,
+				plain_links:       false,
+				run_code:          false,
+				native_output:     true,
+				images:            None,
+				images_version:    0,
+				attach:            false,
+				draft_editor:      false,
+				web:               None,
+			};
+			let surface = env.surfaces.live().expect("surface");
+			self.ui.begin_layout_batch();
+			self.view.sync(&mut self.ui, surface, &env);
+			assert!(self.view.crash_why().is_none(), "{:?}", self.view.crash_why());
+			self.ui.update(self.ui.now);
+			let view = &mut self.view;
+			stencil_ui::finish_layout_with(
+				&mut self.ui,
+				|ui| ui,
+				|ui| {
+					view.fit(ui, surface, &env);
+				},
+			);
+			assert!(self.view.crash_why().is_none(), "{:?}", self.view.crash_why());
+		}
+
+		fn el(&self, id: &str) -> NodeId {
+			self
+				.ui
+				.nodes
+				.iter()
+				.find_map(|(nid, node)| {
+					(self.ui.is_attached(nid)
+						&& node
+							.attr(Atom::new("data-id"))
+							.and_then(|v| v.text())
+							.is_some_and(|v| v == id))
+					.then_some(nid)
+				})
+				.expect("node mounted")
+		}
+
+		fn mount_full_bar(&mut self) {
+			self.frame(serde_json::json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+					{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+						{"id": "ed", "k": "editor", "p": {"text": ""}},
+					]},
+					{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+						{"id": "model", "k": "row", "p": {"role": "omp.composer.model"}, "c": [
+							{"id": "model.i", "k": "icon", "p": {"name": "model"}},
+							{"id": "model.t", "k": "text", "p": {"wrap": "none", "spans": [{"t": "Opus 5.5"}]}},
+						]},
+						{"id": "effort", "k": "row", "p": {"role": "omp.composer.effort", "align": "center", "title": "Thinking effort: high"}, "c": [
+							{"id": "effort.m", "k": "effort", "p": {"level": "high"}},
+							{"id": "effort.t", "k": "text", "p": {"wrap": "none", "text": "high"}},
+						]},
+						{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras", "transparent": true, "grow": 1}, "c": [
+							{"id": "f1", "k": "seg", "p": {"priority": 5, "spans": [{"t": "2/3 · 3 ahead"}]}},
+							{"id": "f2", "k": "seg", "p": {"priority": 4, "spans": [{"t": "main"}]}},
+							{"id": "f3", "k": "seg", "p": {"priority": 3, "spans": [{"t": "87% cached"}]}},
+							{"id": "f4", "k": "seg", "p": {"priority": 2, "spans": [{"t": "lint ✓"}]}},
+						]},
+						{"id": "usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$0.13", "wrap": "none"}},
+						{"id": "send", "k": "kbd", "p": {"role": "omp.composer.send", "keys": ["enter"]}},
+					]},
+				]},
+			]}]]));
+			self.sync();
+		}
+	}
+
+	/// Resizing across folder cut, effort merge and usage cut must settle in a
+	/// single frame: neither `.sf-measure` nor undropped overflowing facts may
+	/// leak into the painted frame.
+	#[test]
+	fn resizing_across_merge_and_usage_settles_in_one_frame() {
+		let mut h = BarHarness::new();
+		h.mount_full_bar();
+		let bar = h.el("bar");
+		let extras = h.el("extras");
+		for width in [600.0, 480.0, 380.0, 320.0, 260.0, 220.0, 300.0, 420.0, 600.0] {
+			h.ui.set_viewport(width, 600.0, 1.0);
+			h.sync();
+			assert!(
+				!h.ui.has_class(bar, "sf-measure"),
+				"{width}px: .sf-measure leaked past one frame"
+			);
+			if !h.ui.has_class(extras, "sf-cut") {
+				let bar_r = h.ui.rect_now(bar).raw();
+				let st_l = h.ui.query_all(".sf-st-l").expect("status left")[0];
+				let st_r = h.ui.rect_now(st_l).raw();
+				assert!(
+					st_r.x >= bar_r.x - SLACK && st_r.w <= h.ui.box_size(extras).w + SLACK,
+					"{width}px: facts stayed undropped/overflowed ({st_r:?} inside bar {bar_r:?})"
+				);
+			}
+		}
+	}
+
+	/// Resizing within a cut tier (headroom remaining, narrowest fact fitting)
+	/// keeps the bar's fit without re-entering `.sf-measure`, then re-measures
+	/// cleanly once a threshold is crossed.
+	#[test]
+	fn resizing_within_a_cut_tier_keeps_the_fit_without_remeasuring() {
+		use std::{cell::Cell, rc::Rc};
+
+		let mut h = BarHarness::new();
+		h.mount_full_bar();
+		let bar = h.el("bar");
+		let effort = h.el("effort");
+		let usage = h.el("usage");
+		let extras = h.el("extras");
+		// Find a width where place is cut and effort is merged, while usage and
+		// facts stay shown with spare room above the narrowest fact.
+		let start = (220_u16..=700)
+			.rev()
+			.step_by(5)
+			.map(f32::from)
+			.find(|&w| {
+				h.ui.set_viewport(w, 600.0, 1.0);
+				h.sync();
+				h.ui.has_class(effort, "sf-cut")
+					&& !h.ui.has_class(usage, "sf-cut")
+					&& !h.ui.has_class(extras, "sf-cut")
+					&& h.ui.box_size(extras).w > 55.0
+			})
+			.expect("a width with merged effort and room for facts");
+
+		fn watch(ui: &mut UiDocument, el: NodeId, measured: Rc<Cell<u32>>) {
+			ui.after_layout(el, move |ui| {
+				if ui.has_class(el, "sf-measure") {
+					measured.set(measured.get() + 1);
+				}
+				watch(ui, el, measured);
+			});
+		}
+		let measured = Rc::new(Cell::new(0));
+		watch(&mut h.ui, bar, Rc::clone(&measured));
+
+		for delta in [-4.0, -8.0, -4.0, 0.0] {
+			h.ui.set_viewport(start + delta, 600.0, 1.0);
+			h.sync();
+			assert_eq!(
+				measured.get(),
+				0,
+				"{}px: resizing within the cut tier did not re-measure",
+				start + delta
+			);
+			assert!(h.ui.has_class(effort, "sf-cut"));
+			assert!(!h.ui.has_class(usage, "sf-cut"));
+		}
+
+		// Shrinking well past the narrowest fact cuts usage in one frame.
+		h.ui.set_viewport((start - 100.0).max(160.0), 600.0, 1.0);
+		h.sync();
+		assert!(
+			!h.ui.has_class(bar, "sf-measure"),
+			"crossing a threshold still settles in one frame"
+		);
+		assert!(h.ui.has_class(usage, "sf-cut"), "usage gave way once facts ran out of room");
+	}
+
+	/// Hiding a bar while `.sf-measure` is on it removes the measuring class
+	/// rather than leaving it stranded when the bar later shows again.
+	#[test]
+	fn hiding_a_bar_mid_measure_clears_sf_measure() {
+		let mut h = BarHarness::new();
+		h.mount_full_bar();
+		let bar = h.el("bar");
+		h.ui.add_class(bar, "sf-measure");
+		h.ui.style(bar).set(Property::Display, Keyword::None);
+		h.sync();
+		assert!(!h.ui.has_class(bar, "sf-measure"), "hidden bar cleared .sf-measure");
 	}
 }

@@ -2422,15 +2422,16 @@ impl Plan {
 				continue;
 			}
 			let sig = Sig::new(doc, root, n, look, &self.blends);
-			let mut r = self
-				.recs
-				.get(root)
-				.copied()
-				.unwrap_or_else(|| Rec::new(sig));
+			let prev = self.recs.get(root).copied();
+			let mut r = prev.unwrap_or_else(|| Rec::new(sig));
 			r.sig = sig;
 			let outer = self.place(doc, root, &look, parent, clip, &mut r.slots);
 			self.recs.insert(root, r);
-			let reuse = owner.is_none() && reuse && self.old_presented.contains(&root);
+			let reuse = owner.is_none()
+				&& reuse
+				&& self.old_presented.contains(&root)
+				&& prev.is_some_and(|rec| rec.sig.effects == sig.effects)
+				&& self.mark_of(root) != Some(true);
 			self.context(doc, root, outer, reuse);
 			if owner.is_none() {
 				self.presented.push(root);
@@ -3062,6 +3063,54 @@ mod tests {
 		step(&mut doc);
 		row(&mut doc);
 		step(&mut doc);
+	}
+
+	/// Changing a viewport top layer's own clip (`overflow: hidden`) marks
+	/// the layer for a fresh subtree walk: unmarked children inside it must
+	/// adopt the new clip rather than copy stale items from `old_items`.
+	#[test]
+	fn a_top_layer_whose_own_clip_changes_walks_its_children_afresh() {
+		use crate::top_layer::{InputTrap, LayerTier};
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.layer{position:absolute;left:10px;top:10px;width:120px;height:90px;background:#fff}
+			.clip{overflow:hidden}
+			.ctx{position:relative;z-index:1;width:40px;height:10px;opacity:.9}
+			.row{height:10px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let layer = doc.create(Tag::Div);
+		doc.add_class(layer, "layer");
+		doc.append(body, layer);
+		for _ in 0..3 {
+			let ctx = doc.create(Tag::Div);
+			doc.add_class(ctx, "ctx");
+			doc.append(layer, ctx);
+		}
+		doc.show_top_layer(layer, LayerTier::Modal, InputTrap::Modal);
+		let mut t = 0.0;
+		let mut step = |doc: &mut Document| {
+			t += 16.0;
+			doc.update(t);
+			cached(doc)
+		};
+		step(&mut doc);
+		// Turning overflow clipping on and off changes `child_clip` without
+		// changing `rec.by_node == geo`; unmarked children must re-walk.
+		doc.add_class(layer, "clip");
+		step(&mut doc);
+		doc.remove_class(layer, "clip");
+		step(&mut doc);
+		// An unrelated change outside still copies the settled top layer.
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "row");
+		doc.append(body, row);
+		let (_, [walked, copied]) = step(&mut doc);
+		assert!(walked < 4, "unchanged top layer still copies ({walked} walked)");
+		assert!(copied >= 1, "the top layer is copied");
 	}
 
 	/// Compares the actual property trees used by rendering and hit testing

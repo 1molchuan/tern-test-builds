@@ -25,6 +25,10 @@ pub struct Preferences {
 	pub differentiate_without_color: bool,
 }
 
+/// Post-layout fit rounds per frame at most while staged measurements,
+/// virtual row windows and host fits converge ([`finish_layout_with`]).
+const FINISH_ROUNDS: u32 = 8;
+
 /// Finishes a host's open layout batch and refits committed measurements.
 ///
 /// Each round lays out pending writes, tells size observers whose node's border
@@ -32,8 +36,8 @@ pub struct Preferences {
 /// registered before it ([`Document::after_layout`]) and delivers the actions
 /// they emitted, then runs `fit`, then commits the batch; it ends once
 /// layout, virtual row demand and observed sizes have settled. An oscillating
-/// fit yields after four rounds and requests another frame. Returns whether any
-/// size observer ran.
+/// fit yields after eight rounds and requests another frame. Returns whether
+/// any size observer ran.
 ///
 /// # Panics
 /// Panics when the host has not called [`Document::begin_layout_batch`].
@@ -43,7 +47,7 @@ pub fn finish_layout_with<H>(
 	mut fit: impl FnMut(&mut H),
 ) -> bool {
 	let mut observed = false;
-	for round in 0..4 {
+	for round in 0..FINISH_ROUNDS {
 		// The first round includes writes from the frame's callbacks. Even
 		// without size observers, effects and fit read that layout.
 		let d = doc(host);
@@ -66,7 +70,7 @@ pub fn finish_layout_with<H>(
 		if !d.end_layout_batch() && !refit && d.visibility.demand == demand && !d.sizes_moved() {
 			break;
 		}
-		if round == 3 {
+		if round + 1 == FINISH_ROUNDS {
 			let d = doc(host);
 			let now = d.now;
 			d.wake_at(now);
