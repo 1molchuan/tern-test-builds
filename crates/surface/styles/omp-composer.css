@@ -65,7 +65,7 @@
 		transition: box-shadow 0.3s var(--ease);
 	}
 
-	/* context: a 1px line along the bar's top edge, the whole window wide, that
+	/* context: a 1px line along the bar's top edge, on its first row, that
 	   fills with usage (the share past the speculation point in its part's
 	   accent, all of it in error past omp's `bad` threshold). omp's boundary
 	   icons stand just above the line, clear of it: the line lies on the bar's
@@ -74,13 +74,17 @@
 	   (--t3, never fainter: they are 10px);
 	   hovering the box over it thickens the line, lifts the icons over ticks and
 	   brings the share and window to full ink. The box (what hovers and clicks)
-	   ends 2px under the line, so a click on the composer's text never opens
-	   the context panel. */
+	   ends 1.5px under the line, so a click on the composer's text never opens
+	   the context panel. `--ctx-bud-x` is where a mode chip's bud starts, from
+	   the line's start (each skin's own, as it places the two). */
 	.sf-meter[data-role='omp.composer.context'] {
+		--ctx-rail: color-mix(in srgb, var(--t1) 9%, transparent);
+		--ctx-fill: color-mix(in srgb, var(--t1) 42%, transparent);
+		--ctx-bud-x: calc(var(--bud-at, 16px) - 16px);
 		position: absolute;
 		left: 16px;
 		right: 16px;
-		top: -13px;
+		top: -11.5px;
 		z-index: 3;
 		display: block;
 		height: 14px;
@@ -106,14 +110,17 @@
 		background: none;
 	}
 	[data-role='omp.composer.context'] .sf-mt-rail {
-		background: color-mix(in srgb, var(--t1) 9%, transparent);
+		background: var(--ctx-rail);
 	}
 	[data-role='omp.composer.context'] :is(.sf-mt-fill, .sf-mt-part) {
 		border-radius: 1px;
-		background-color: color-mix(in srgb, var(--t1) 42%, transparent);
+		background-color: var(--ctx-fill);
 	}
-	[data-role='omp.composer.context'][data-level='bad'] :is(.sf-mt-fill, .sf-mt-part) {
-		background-color: var(--bad) !important;
+	[data-role='omp.composer.context'][data-level='bad'] {
+		--ctx-fill: var(--bad);
+		:is(.sf-mt-fill, .sf-mt-part) {
+			background-color: var(--ctx-fill) !important;
+		}
 	}
 	.sf-meter[data-role='omp.composer.context'] .sf-mt-mark {
 		top: -2px;
@@ -173,8 +180,8 @@
 		top: 11px;
 		height: 2px;
 	}
-	[data-role='omp.composer.context']:hover .sf-mt-rail {
-		background: color-mix(in srgb, var(--t1) 13%, transparent);
+	[data-role='omp.composer.context']:hover {
+		--ctx-rail: color-mix(in srgb, var(--t1) 13%, transparent);
 	}
 	[data-role='omp.composer.context']:hover :is(.sf-mt-fill, .sf-mt-part) {
 		border-radius: 2px;
@@ -314,17 +321,25 @@
 	/* everywhere else the chip is a bud on the composer's top-left rim: a tab rising from its top
 	   edge, joined to it by concave fillets, in the composer's face. It stands outside the
 	   composer's box (the line is not its containing block, so the line's clip leaves it), its base
-	   on the top edge, so the draft starts at the text's edge and the two faces never overlap. The
-	   chip's union (`--bud-shape`: the tab and a plate under its base, cut at the edge by its
-	   clip) shapes its face and the edge hairline just outside it (::before), over the composer's
-	   own edge there; the composer's rim runs round both as one union (its ::after, the bud's
-	   width from kinds/editor.rs `fit_bud`), so no line crosses the base. The bud's box starts
-	   where the composer's corner ends (`--bud-at`, its radius: rounder hosts set theirs), so the
-	   fillets rest on the flat of the top edge */
+	   on the top edge, so the draft starts at the text's edge and the two faces never overlap.
+	   Every layer that draws it is one union, `shape-union(var(--bud-f), var(--bud-plate),
+	   var(--bud-tab))`, in its own box: the tab (`--bud-tab`) and what it rises from
+	   (`--bud-plate`): the chip's face and the edge hairline just outside it (::before) over a
+	   plate under its base, cut at the edge by its clip; the composer's rim running round
+	   composer and bud (its ::after, the bud's width from kinds/editor.rs `fit_bud`), so no line
+	   crosses the base; the context line wrapping round it. The bud's box starts where the
+	   composer's corner ends (`--bud-at`, its radius: rounder hosts set theirs), so the fillets
+	   rest on the flat of the top edge. A bud rises out of the edge as its tab grows from
+	   `--bud-tab-flat` (the tab sunk under the edge, a blend's depth below it so the union rests
+	   flat) in every layer at once, and sinks back into it as it goes (`--sf-exit`: view.rs
+	   `Ghost`) */
 	:scope:not(.sf-compact) {
 		--bud-h: 22px;
 		--bud-f: 6px;
 		--bud-at: 16px;
+		--bud-r: 7px;
+		--bud-in: 340ms var(--out);
+		--bud-out: 180ms var(--ease);
 	}
 	:scope:not(.sf-compact) .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.line'] {
 		overflow: visible;
@@ -337,21 +352,29 @@
 		) {
 		margin-top: var(--bud-h);
 	}
+	/* the tab where the bud's containing block (the composer's box, Console's prompt box) draws
+	   it, in that box raised by the bud's height */
+	:scope:not(.sf-compact)
+		.sf-col[data-role^='omp.editor']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
+		) {
+		--bud-tab: round-rect(
+			calc(var(--bud-at) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
+				calc(var(--bud-h) + 2 * var(--bud-f)) / var(--bud-r)
+		);
+		--bud-tab-flat: round-rect(
+			calc(var(--bud-at) + var(--bud-f)) calc(var(--bud-h) + 2 * var(--bud-f))
+				calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f)) calc(2 * var(--bud-f)) / var(--bud-r)
+		);
+	}
 	:scope:not(.sf-compact, .sf-folded, .sf-chat-spine, .sf-chat-console)
 		.sf-col[data-role^='omp.editor']:has(
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
 		) {
 		/* a continuous corner of radius r is a superellipse of exponent 3.26 and radius 1.5287r
 		   (gfx `Radii::continuous`) */
-		--bud-union: shape-union(
-			var(--bud-f),
-			round-rect(
-				0 var(--bud-h) 100% calc(100% - var(--bud-h)) / calc(1.528665 * var(--bud-at)) / 3.258
-			),
-			round-rect(
-				calc(var(--bud-at) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
-					calc(var(--bud-h) + 2 * var(--bud-f)) / 7px
-			)
+		--bud-plate: round-rect(
+			0 var(--bud-h) 100% calc(100% - var(--bud-h)) / calc(1.528665 * var(--bud-at)) / 3.258
 		);
 		-stencil-rim: none;
 		&::after {
@@ -361,9 +384,16 @@
 			inset: calc(-1 * var(--bud-h)) 0 0;
 			z-index: 3;
 			pointer-events: none;
-			-stencil-shape: var(--bud-union);
+			-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab));
 			-stencil-shape-stroke: 0.5px;
 			background: var(--rim);
+			animation: omp-bud-rise var(--bud-in) backwards;
+		}
+		&:has(> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'].sf-ghost) {
+			&::before,
+			&::after {
+				animation: omp-bud-sink var(--bud-out) both;
+			}
 		}
 		/* talking to a /btw note: the accent ring and its glow run round the bud too, in place of
 		   the rim, the specular and the bud's edge */
@@ -374,8 +404,9 @@
 				inset: calc(-1 * var(--bud-h)) 0 0;
 				border-radius: 0;
 				background: rgb(from var(--accent) r g b/12%);
-				-stencil-shape: var(--bud-union);
+				-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab));
 				-stencil-shape-stroke: 4px outside;
+				animation: omp-bud-rise var(--bud-in) backwards;
 			}
 			&::after {
 				-stencil-shape-stroke: 1px outside;
@@ -386,27 +417,109 @@
 			}
 		}
 	}
-	/* the context line starts where the bud's fillet meets the top edge; a phone's runs along the
-	   bottom edge, clear of it */
+	/* the context line keeps its place under a bud and runs round it: the straight track leaves
+	   the bud's base (its clip's slot) and ::after carries the line along the bud's contour, a 1px
+	   band inside it, in the track's inks, the fill as far along x as the share reaches. A share
+	   whose end lies under the bud reads past it. A phone's line runs along the bottom edge, and a
+	   line riding the agent tray (omp-tray.css) along the tray's, both clear of the bud; a folded
+	   composer shows no bud */
 	html:not(.tn-phone)
-		:scope:not(.sf-compact)
+		:scope:not(.sf-compact, .sf-tray-ctx, .sf-folded)
 		.sf-col[data-role^='omp.editor']:has(
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
 		)
 		> .sf-meter[data-role='omp.composer.context'] {
-		left: calc(var(--bud-at) + var(--sf-bud-w, 0px) + 2px);
+		--ctx-bud-end: calc(var(--ctx-bud-x) + var(--sf-bud-w, 0px));
+		--bud-tab: round-rect(
+			calc(var(--ctx-bud-x) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
+				calc(var(--bud-h) + 2 * var(--bud-f)) / var(--bud-r)
+		);
+		--bud-tab-flat: round-rect(
+			calc(var(--ctx-bud-x) + var(--bud-f)) calc(var(--bud-h) + 2 * var(--bud-f))
+				calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f)) calc(2 * var(--bud-f)) / var(--bud-r)
+		);
+		--bud-plate: round-rect(-40px var(--bud-h) calc(100% + 80px) 8px / 0px);
+		> .sf-mt-track {
+			/* evenodd: the track, less a slot through it under the bud */
+			clip-path: polygon(
+				evenodd,
+				-40px -40px,
+				calc(100% + 40px) -40px,
+				calc(100% + 40px) calc(100% + 40px),
+				-40px calc(100% + 40px),
+				-40px -40px,
+				var(--ctx-bud-x) -50px,
+				var(--ctx-bud-end) -50px,
+				var(--ctx-bud-end) calc(100% + 50px),
+				var(--ctx-bud-x) calc(100% + 50px),
+				var(--ctx-bud-x) -50px
+			);
+		}
+		&:hover > .sf-mt-track {
+			top: 11.5px;
+		}
+		> .sf-mt-lbl {
+			left: max(calc(var(--sf-meter, 0) * 100%), calc(var(--ctx-bud-end) + 16px));
+		}
+		&::after {
+			content: '';
+			position: absolute;
+			top: calc(11.5px - var(--bud-h));
+			right: 0;
+			left: 0;
+			height: calc(var(--bud-h) + 2px);
+			pointer-events: none;
+			-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab));
+			-stencil-shape-stroke: 1px;
+			clip-path: inset(-3px calc(100% - var(--ctx-bud-end)) 0 var(--ctx-bud-x));
+			background: linear-gradient(
+				to right,
+				var(--ctx-fill) calc(var(--sf-meter, 0) * 100%),
+				transparent 0
+			);
+			transition: -stencil-shape-stroke 0.18s var(--ease);
+			animation: omp-bud-rise var(--bud-in) backwards;
+		}
+		&:has(> .sf-mt-track.gapped)::after {
+			background:
+				linear-gradient(
+					to right,
+					var(--ctx-fill) calc(var(--sf-meter, 0) * 100%),
+					transparent 0
+				),
+				var(--ctx-rail);
+		}
+		&:hover::after {
+			-stencil-shape-stroke: 2px;
+		}
+		&.unknown::after {
+			content: none;
+		}
+	}
+	html:not(.tn-phone)
+		:scope:not(.sf-compact, .sf-tray-ctx, .sf-folded)
+		.sf-col[data-role^='omp.editor']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'].sf-ghost
+		)
+		> .sf-meter[data-role='omp.composer.context']::after {
+		animation: omp-bud-sink var(--bud-out) both;
 	}
 	:scope:not(.sf-compact)
 		.sf-col[data-role^='omp.editor']
 		> [data-role='omp.composer.line']
 		> [data-role='omp.composer.mode'] {
-		--bud-shape: shape-union(
-			var(--bud-f),
-			round-rect(
-				var(--bud-f) 0 calc(100% - 2 * var(--bud-f)) calc(100% + 2 * var(--bud-f)) / 7px
-			),
-			round-rect(0 100% 100% var(--bud-h) / 0px)
+		/* the tab and the plate in the bud's own box, heights from --bud-h so a pseudo-element
+		   reaching under the edge (Spine's hairline) draws the same contour */
+		--bud-tab: round-rect(
+			var(--bud-f) 0 calc(100% - 2 * var(--bud-f)) calc(var(--bud-h) + 2 * var(--bud-f)) /
+				var(--bud-r)
 		);
+		--bud-tab-flat: round-rect(
+			var(--bud-f) calc(var(--bud-h) + 2 * var(--bud-f)) calc(100% - 2 * var(--bud-f))
+				calc(2 * var(--bud-f)) / var(--bud-r)
+		);
+		--bud-plate: round-rect(0 var(--bud-h) 100% var(--bud-h) / 0px);
+		--sf-exit: 180ms;
 		position: absolute;
 		left: var(--bud-at);
 		bottom: 100%;
@@ -417,16 +530,34 @@
 		padding: 0 calc(var(--bud-f) + 8px);
 		background: var(--composer-face);
 		backdrop-filter: var(--composer-filter);
-		-stencil-shape: var(--bud-shape);
+		-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab));
 		clip-path: inset(-2px -2px 0 -2px);
+		animation: omp-bud-rise var(--bud-in) backwards;
+		* {
+			--sf-exit: 0s;
+		}
+		> * {
+			animation: omp-bud-face-in var(--bud-in) backwards;
+		}
 		&::before {
 			content: '';
 			position: absolute;
 			inset: 0;
 			pointer-events: none;
-			-stencil-shape: var(--bud-shape);
+			-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab));
 			-stencil-shape-stroke: 0.5px outside;
 			background: var(--pop-edge);
+			animation: omp-bud-rise var(--bud-in) backwards;
+		}
+		&.sf-ghost {
+			pointer-events: none;
+			&,
+			&::before {
+				animation: omp-bud-sink var(--bud-out) both;
+			}
+			> * {
+				animation: omp-bud-face-out var(--bud-out) both;
+			}
 		}
 		&.sf-act:hover {
 			background:
@@ -666,6 +797,30 @@
 	}
 	to {
 		background-position: 220% 0;
+	}
+}
+/* a bud rising out of the composer's edge and sinking back into it: every layer's tab grows from
+   (or flattens to) the tab sunk under the edge, the chip's face following it up */
+@keyframes omp-bud-rise {
+	from {
+		-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab-flat));
+	}
+}
+@keyframes omp-bud-sink {
+	to {
+		-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab-flat));
+	}
+}
+@keyframes omp-bud-face-in {
+	from {
+		opacity: 0;
+		translate: 0 8px;
+	}
+}
+@keyframes omp-bud-face-out {
+	to {
+		opacity: 0;
+		translate: 0 6px;
 	}
 }
 

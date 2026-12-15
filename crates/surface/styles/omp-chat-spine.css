@@ -1246,14 +1246,16 @@
 	/* context: the dock's top hairline fills with usage across the composer column, the track
 	   lying on it, the window's size reading at its right end */
 	:scope .sf-meter[data-role='omp.composer.context'] {
+		--ctx-bud-x: calc(var(--sp-side) + var(--bud-at) - var(--sp-reach));
 		top: -11.5px;
 		left: var(--sp-reach);
 		right: var(--sp-reach);
 	}
 	/* a mode chip buds from the paper's top edge over the draft's start (omp-composer.css), in the
-	   paper's fill with the hairline's ink round it; the hairline breaks under its base (the bud's
-	   width from kinds/editor.rs `fit_bud`), the paper keeps the bud's room over it and the context
-	   line starts past it */
+	   paper's fill with the hairline's ink round it: the hairline breaks under its base (the bud's
+	   width from kinds/editor.rs `fit_bud`) where the bud's own, a 1px band inside its contour,
+	   takes over, reaching the band under the edge (its clip and its ::before 1px past its base).
+	   The paper keeps the bud's room over it */
 	:scope:not(.sf-folded).sf-dock
 		> .sf-col:not([data-role]):has(
 			> .sf-col[data-role^='omp.editor']
@@ -1280,13 +1282,12 @@
 				left: calc(var(--sp-side) + var(--bud-at));
 				background: var(--sp-paper);
 				backdrop-filter: none;
+				clip-path: inset(-2px -2px -1px -2px);
 				&::before {
+					inset: 0 0 -1px;
 					-stencil-shape-stroke: 1px;
 					background: var(--sp-line);
 				}
-			}
-			> .sf-meter[data-role='omp.composer.context'] {
-				left: calc(var(--sp-side) + var(--bud-at) + var(--sf-bud-w, 0px) + 2px);
 			}
 		}
 	}

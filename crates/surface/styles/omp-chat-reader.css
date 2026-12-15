@@ -1492,6 +1492,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	:scope .sf-meter[data-role='omp.composer.context'] {
+		--ctx-bud-x: calc(var(--bud-at) - 28px);
 		left: 28px;
 		right: 28px;
 	}

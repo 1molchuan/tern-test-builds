@@ -16,8 +16,15 @@
 --bud-at        <length>
 --bud-f         <length>
 --bud-h         <length>
+--bud-in        *
+--bud-out       *
+--bud-plate     *
+--bud-r         <length>
+--bud-tab       *
+--bud-tab-flat  *
 --cc            <color>
 --cn-pane       <color>
+--ctx-bud-x     <length>
 --depth         <integer> inline
 --fleet-c       <color>
 --fleet-ink     <color>

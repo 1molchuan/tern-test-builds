@@ -1576,13 +1576,15 @@
 	   the pane. It stands in the column's flow, taking no room (its margins), so attachments over the box
 	   (ordered first) sit above it and never part it from the box */
 	:scope .sf-col[data-role^='omp.editor'] > .sf-meter[data-role='omp.composer.context'] {
+		/* the box starts 6px before the line, where a bud starts (its --bud-at) */
+		--ctx-bud-x: calc(var(--bud-at) - 6px);
 		position: relative;
 		top: auto;
 		right: auto;
 		flex: none;
 		left: calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut) - 6px);
 		width: calc(min(100%, 1040px) - var(--cn-gut));
-		margin: -13px 0 -1px;
+		margin: -11.5px 0 -2.5px;
 	}
 	/* viewing a subagent: a mono line over the box, on its measure, the agent in
 	   warning ink as omp's terminal names it and `esc main` as bare keys */
@@ -1661,24 +1663,18 @@
 	/* a mode chip buds from the box's top-left rim (omp-composer.css) in the box's own fill and the
 	   terminal's face. The box's ring runs round box and bud as one contour: a stroke of their union
 	   (::before; the bud's width from kinds/editor.rs `fit_bud`), the btw glow a band outside it
-	   (::after), so no line crosses the bud's base. The context line starts past the bud and keeps
-	   the bud's room over the box, so attachments over it stay clear */
+	   (::after), so no line crosses the bud's base. The context line lies on the ring and runs round
+	   the bud with it, and keeps the bud's room over the box, so attachments over it stay clear */
 	:scope:not(.sf-compact)
 		.sf-col[data-role^='omp.editor']:has(
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
 		) {
 		--bud-at: 6px;
+		--bud-r: 4px;
 		--cn-ring: var(--l3);
 		margin-top: 0;
 		> [data-role='omp.composer.line'] {
-			--bud-union: shape-union(
-				var(--bud-f),
-				round-rect(0 var(--bud-h) 100% calc(100% - var(--bud-h)) / 6px),
-				round-rect(
-					calc(var(--bud-at) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
-						calc(var(--bud-h) + 6px) / 4px
-				)
-			);
+			--bud-plate: round-rect(0 var(--bud-h) 100% calc(100% - var(--bud-h)) / 6px);
 			position: relative;
 			box-shadow: none;
 		}
@@ -1688,18 +1684,21 @@
 			position: absolute;
 			inset: calc(-1 * var(--bud-h)) 0 0;
 			pointer-events: none;
-			-stencil-shape: var(--bud-union);
+			-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab));
+			animation: omp-bud-rise var(--bud-in) backwards;
+		}
+		&:has(> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'].sf-ghost)
+			> [data-role='omp.composer.line'] {
+			&::before,
+			&::after {
+				animation: omp-bud-sink var(--bud-out) both;
+			}
 		}
 		> [data-role='omp.composer.line']::before {
 			-stencil-shape-stroke: 1px;
 			background: var(--cn-ring);
 		}
 		> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
-			--bud-shape: shape-union(
-				var(--bud-f),
-				round-rect(var(--bud-f) 0 calc(100% - 2 * var(--bud-f)) calc(100% + 8px) / 4px),
-				round-rect(0 100% 100% var(--bud-h) / 0px)
-			);
 			padding: 0 calc(var(--bud-f) + var(--sf-cw));
 			font: inherit;
 			background: var(--cn-box);
@@ -1717,18 +1716,15 @@
 				var(--cn-box);
 		}
 	}
-	/* (as omp-composer.css's line past the bud, which it overrides) the box starts 12px before the
-	   measure's gutter, the line ends 6px inside it */
+	/* the line keeps its place under a bud (omp-composer.css wraps it round the bud), the bud's
+	   room over the box in its margin */
 	html:not(.tn-phone)
 		:scope:not(.sf-compact)
 		.sf-col[data-role^='omp.editor']:has(
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
 		)
 		> .sf-meter[data-role='omp.composer.context'] {
-		--cn-bud: calc(var(--bud-at) + var(--sf-bud-w, 0px) + 2px);
-		left: calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut) - 12px + var(--cn-bud));
-		width: calc(min(100%, 1040px) - var(--cn-gut) + 6px - var(--cn-bud));
-		margin-top: calc(var(--bud-h) - 13px);
+		margin-top: calc(var(--bud-h) - 11.5px);
 	}
 	:scope:not(.sf-compact)
 		.sf-col[data-role='omp.editor.btw']:has(
