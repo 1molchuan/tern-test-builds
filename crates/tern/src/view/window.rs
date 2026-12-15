@@ -1589,6 +1589,9 @@ impl Doc for Tern {
 		super::needs::place(self);
 		super::pip::fit(self);
 		tabbar::follow(self);
+		// The lead's width is current: the Files views see whether the band
+		// over the pane has room for them.
+		super::files::band::fit(self);
 		// The cards over the tabs and the widgets, beside what they tell
 		// about as it ends up laid out (the strip followed its scroll).
 		super::tabcard::fit(self);

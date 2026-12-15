@@ -1139,7 +1139,8 @@ pub struct FileTreeSettings {
 	/// selects it, and a double click or Space glimpses it.
 	pub preview_click:  bool,
 	/// In a git checkout the views (Files, Changes, Branches & tags) show as
-	/// one-click tabs under the header; off, they drop out of its title.
+	/// one-click tabs in the title bar over the pane where it has room
+	/// (`view::files::band`); off, they drop out of the header's title.
 	pub view_tabs:      bool,
 }
 

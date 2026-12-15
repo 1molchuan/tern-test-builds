@@ -367,6 +367,10 @@
 		margin-left: 2px;
 	}
 }
+/* the Files pane's Changes tab while the title bar over the pane names the view (view/files/band.rs): no ± */
+.ft.tabs :scope .ki-eyebrow > .ico {
+	display: none;
+}
 
 /* ---------- body */
 .ki .ki-scroll {

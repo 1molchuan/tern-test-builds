@@ -1,0 +1,33 @@
+# The Files pane's opener and views in the title bar over it (tiles, horizontal tabs), beside the traffic lights and
+# the account: the views right-aligned over the shown pane (files-band); a click on Changes shows it
+# (files-band-changes), another on it hides the pane, leaving the opener after the account in place of the pane
+# tools' Files toggle (files-band-closed). With a second session its button leaves no room over the pane: the views
+# leave the title bar and drop down from the header's title again, the folder glyph back (files-band-fallback); a
+# wider pane makes room and they come back beside the session button (files-band-wide).
+ready
+decorations lights
+account signed-in "ada"
+git open fixture
+git wait
+palette "Focus File Tree"
+key Enter
+wait 600
+shot files-band
+click ".tb-fv .fv-b:nth-child(2)"
+git wait
+wait 600
+shot files-band-changes
+click ".tb-fv .fv-b:nth-child(2)"
+move 640 500
+wait 800
+shot files-band-closed
+session new "api"
+session switch "Default"
+files show
+move 640 500
+wait 800
+shot files-band-fallback
+files width 360
+move 640 500
+wait 800
+shot files-band-wide

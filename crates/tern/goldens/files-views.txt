@@ -1,6 +1,10 @@
 # The Files pane's views dropped from its title: a click on the folder's name in a git checkout and
-# Files, Changes and Branches & tags hang from it as one body, Files marked; then Changes chosen.
+# Files, Changes and Branches & tags hang from it as one body, Files marked; then Changes chosen. The traffic lights
+# and a second session's button leave the title bar over the pane no room for the views (files-band).
 ready
+decorations lights
+session new "api"
+session switch "Default"
 files fixture git
 ready
 files expand src src/view

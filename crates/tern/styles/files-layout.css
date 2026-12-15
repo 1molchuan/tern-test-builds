@@ -7,9 +7,21 @@
 	}
 }
 /* The lead keeps its place; the session hairline ends the space its buttons
-   don't take. Its margin takes back the gap after it. */
+   don't take. Its margin takes back the gap after it.
+   The Files pane's opener and views (.tb-fv, view/files/band.rs) end --fv-end
+   before that hairline, at the pane's edge, in line with the pane header's
+   tools: right-aligned in the free band over the shown pane, gliding with
+   it; after the lead's buttons while
+   the pane hides (--ft-free 0), in room the lead keeps for the opener (a
+   26px segment on its 2px track) --fv-to after them, the session button
+   giving up the room it keeps before the hairline. Without room beside the
+   shown pane (.fv-out) they go, and so does the opener's room. .tb-fv-at
+   marks where they end, for band.rs to measure the room. */
 :root.lay-tiles.tabs-h #tabbar .tb-lead {
 	--st-to-tab: calc((var(--st-off) + var(--tb-gap) + 1px) / 2);
+	--fv-to: 4px;
+	--fv-end: 10px;
+	--fv-at: calc(var(--st-to-tab) - 1px + var(--fv-end));
 	--ft-free: max(
 		0px,
 		calc(
@@ -25,6 +37,26 @@
 	margin-right: calc(var(--ft-free) - var(--tb-gap));
 	&:has(> :not([hidden])) {
 		padding-right: var(--tb-gap);
+	}
+	&:not(.fv-out) {
+		padding-right: calc(var(--fv-to) + 30px + var(--fv-at));
+		.tn-session-tab {
+			margin-right: 0;
+		}
+	}
+	.tb-fv,
+	.tb-fv-at {
+		display: flex;
+		position: absolute;
+		right: calc(var(--fv-at) - var(--ft-free));
+	}
+	.tb-fv {
+		top: calc(50% - 11px);
+	}
+	.tb-fv-at {
+		top: 0;
+		width: 0;
+		height: 0;
 	}
 	.tn-session-tab::after {
 		display: none;
@@ -43,7 +75,16 @@
 		&::after {
 			transition: right 0.5s spring(0.32884s, 0);
 		}
+		.tb-fv {
+			transition:
+				right 0.5s spring(0.32884s, 0),
+				opacity 0.15s var(--ease);
+		}
 	}
+}
+/* there the opener stands in for the pane tools' Files toggle */
+:root.lay-tiles.tabs-h #tabbar .tb-tools .tn-files-t {
+	display: none;
 }
 
 /* A local file over a remote pane shows why it cannot land. */

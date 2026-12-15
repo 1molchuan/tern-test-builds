@@ -58545,7 +58545,7 @@ zh-Hans = "视图标签页"
 zh-Hant = "檢視分頁"
 
 [prefs.pages.view_tabs_hint]
-en = "In a git checkout, Files, Changes and Branches & Tags show as one-click tabs under the header. Off, they open from the folder name."
+en = "In a git checkout, Files, Changes and Branches & Tags show as one-click tabs in the title bar above the pane. Off, they open from the folder name."
 ar = "في نسخة Git، تظهر الملفات والتغييرات والفروع والوسوم كعلامات بنقرة واحدة أسفل الترويسة. عند الإيقاف، تُفتح من اسم المجلد."
 bg = "В git хранилище Файлове, Промени и Клонове и тагове се показват като раздели с едно щракване под заглавката. Когато е изключено, се отварят от името на папката."
 bn = "Git চেকআউটে ফাইল, পরিবর্তন এবং ব্রাঞ্চ ও ট্যাগ হেডারের নিচে এক-ক্লিকের ট্যাব হিসেবে দেখায়। বন্ধ থাকলে ফোল্ডারের নাম থেকে খোলে।"

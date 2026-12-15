@@ -6,8 +6,9 @@
 //! as one body with it (`.ft-views.open`, files.css), the view shown
 //! marked. A choice shows that view and folds the column, as do Esc,
 //! another click on the title and input elsewhere. ↑ ↓ Home End move
-//! through the views (kit roving focus). Outside a checkout the title is a
-//! label (`disabled`).
+//! through the views (kit roving focus). Outside a checkout, or while the
+//! title bar over the pane shows the views ([`super::band`]), the title is
+//! a label (`disabled`).
 
 use stencil_ui::{
 	Document, Event, EventKind, Key, NodeId,

@@ -993,6 +993,8 @@ impl Tern {
 		draft::mount(&mut app);
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
+		// After the session button, at the end of the tab bar's lead.
+		files::band::mount(&mut app);
 		prefs::mount(&mut app);
 		carly::mount(&mut app);
 		link::mount(&mut app);

@@ -10,9 +10,11 @@
 //!
 //! Tabs: **Files** (the tree), **Changes** (the working tree's staging
 //! lists and commit composer, [`crate::view::git::changes`]) and **Refs**
-//! (the ref digest, [`crate::view::git::refs`]). They drop down from the
-//! header's title ([`switch`]) only while the pane follows a git
-//! checkout ([`crate::view::git::focused_root`]);
+//! (the ref digest, [`crate::view::git::refs`]). They show only while the
+//! pane follows a git checkout ([`crate::view::git::focused_root`]): as
+//! one-click tabs in the title bar over the pane where it has room
+//! ([`band`], which also opens and hides the pane), else dropping down from
+//! the header's title ([`switch`]);
 //! the chosen tab is kept ([`filetree::FilesTab`]). A git tab's body lies
 //! over the tree, which stays laid out (hidden, not removed), so coming
 //! back finds its rows and scroll as they were; the tree's keys apply on
@@ -21,7 +23,8 @@
 //! DOM:
 //!
 //! ```text
-//! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows)
+//! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows; .band / .tabs: the title bar
+//!                            shows the pane's opener / its views, [`band`])
 //!   header.ft-head
 //!     button.ft-title  glyph · root name · host chip · chevron (the views' door, [`switch`])
 //!     div.ft-tools     pin · plugins · more (new file, collapse all, …) · hide
@@ -50,6 +53,7 @@
 //! On the phone the pane never shows: Files is a page over the focused
 //! pane, one folder at a time ([`phone`]).
 
+pub mod band;
 pub mod drag;
 pub mod flyout;
 pub mod input;
@@ -166,8 +170,10 @@ struct HeadProps {
 	tab:        FilesTab,
 	/// Whether the pane follows a git checkout.
 	in_repo:    bool,
-	/// The views show as a row of one-click tabs under the header instead
-	/// of dropping out of the title (`file_tree.view_tabs`, in a checkout).
+	/// The title bar over the pane shows its opener ([`band::holds`]).
+	band:       bool,
+	/// …and its views as one-click tabs, which no longer drop out of the
+	/// title ([`band::holds_views`]).
 	view_tabs:  bool,
 }
 
@@ -277,6 +283,8 @@ impl RetainedComponent for FilesPane {
 		ui!(patch doc, root =>
 			<nav class="ft"
 				class:offline={head.offline}
+				class:band={head.band}
+				class:tabs={head.view_tabs}
 				class:t-changes={head.tab == FilesTab::Changes}
 				class:t-refs={head.tab == FilesTab::Refs}
 				aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}>
@@ -348,26 +356,6 @@ impl RetainedComponent for FilesPane {
 						</button>
 					</div>
 				</header>
-				if head.view_tabs {
-					<div class="ft-seg" role="tablist"
-						aria-label={stencil_i18n::tr!("files_carly.files_mod.files_pane")}>
-						<button class="ft-sv" class:on={head.tab == FilesTab::Files}
-							role="tab" aria-selected={if head.tab == FilesTab::Files { "true" } else { "false" }}
-							title={stencil_i18n::tr!("files_carly.files_mod.files")}
-							aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}
-							on:click={TreeAction::ChooseTab(FilesTab::Files)}><i:files/></button>
-						<button class="ft-sv" class:on={head.tab == FilesTab::Changes}
-							role="tab" aria-selected={if head.tab == FilesTab::Changes { "true" } else { "false" }}
-							title={stencil_i18n::tr!("files_carly.files_mod.changes")}
-							aria-label={stencil_i18n::tr!("files_carly.files_mod.changes")}
-							on:click={TreeAction::ChooseTab(FilesTab::Changes)}><i:diff/></button>
-						<button class="ft-sv" class:on={head.tab == FilesTab::Refs}
-							role="tab" aria-selected={if head.tab == FilesTab::Refs { "true" } else { "false" }}
-							title={stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")}
-							aria-label={stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")}
-							on:click={TreeAction::ChooseTab(FilesTab::Refs)}><i:branch/></button>
-					</div>
-				}
 				<div class="ft-filter" hidden={!props.filter_on}>
 					<i:funnel/>
 					<input ref={&mut input} type="text"
@@ -474,6 +462,8 @@ pub struct TreeView {
 	/// setting: the quick terminal's, hidden as it opens whatever the other
 	/// windows show ([`super::quick::mount`]).
 	pub own:      Option<bool>,
+	/// The pane's opener and views in the title bar over it.
+	pub band:     band::Band,
 	/// The slide in or out under way.
 	slide:        Option<Slide>,
 	/// The pane left with a tab sliding out on the carousel and is out of
@@ -661,7 +651,7 @@ pub fn show_tab(app: &mut Tern, tab: FilesTab) {
 /// Brings the views' column and the bodies to the tab shown.
 fn sync_tabs(app: &mut Tern) {
 	let repo = in_repo(app);
-	let menu = repo && !app.session.settings.file_tree.view_tabs;
+	let menu = repo && !band::holds_views(app);
 	let shown = (tab(app), repo, menu);
 	let Some((_, tabs, _)) = switch_nodes(app) else {
 		return;
@@ -946,6 +936,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	let open = is_open(app);
 	sync_toggles(app, open);
+	band::sync(app);
 	filetree::set_shown(&mut app.session, open);
 	if !mounted(app) {
 		if !open {
@@ -1391,7 +1382,8 @@ fn grip_up(app: &mut Tern, current: NodeId) {
 /// The header (root name, host chip, pin) and footer props.
 fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 	let files = &app.session.files;
-	let view_tabs = in_repo && app.session.settings.file_tree.view_tabs;
+	let band = band::holds(app);
+	let view_tabs = band::holds_views(app);
 	let plugins = app.plugins.files_buttons().to_vec();
 	let tab = tab(app);
 	let Some(root) = files.root() else {
@@ -1406,6 +1398,7 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 			plugins,
 			tab,
 			in_repo,
+			band,
 			view_tabs,
 			..HeadProps::default()
 		};
@@ -1438,6 +1431,7 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 		plugins,
 		tab,
 		in_repo,
+		band,
 		view_tabs,
 	}
 }
