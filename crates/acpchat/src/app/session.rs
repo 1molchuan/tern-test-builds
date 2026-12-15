@@ -443,6 +443,10 @@ impl App {
 			self.move_to(ui, place);
 		}
 		self.session.moving = None;
+		// ACP asks clients that support config options to ignore the legacy
+		// modes when an agent sends both (pi-acp sends its thinking level as
+		// each), else the dock shows the same setting twice.
+		let modes = modes.filter(|_| config.as_ref().is_none_or(Vec::is_empty));
 		if let Some(modes) = &modes {
 			self.transcript.session.mode = Some(modes.current_mode_id.0.to_string());
 		}
