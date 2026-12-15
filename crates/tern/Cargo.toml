@@ -207,9 +207,13 @@ libmimalloc-sys.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 tempfile.workspace = true
 
-# The session daemon's named pipe, its DACL and user checks on Windows.
+# The session daemon's named pipe, its DACL and user checks on Windows;
+# `remote doctor --host`'s UDP table.
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = [
+	"Win32_NetworkManagement_IpHelper",
+	"Win32_Networking_WinSock",
+] }
 
 # The web client: the daemon's WebSocket and the page's timers.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

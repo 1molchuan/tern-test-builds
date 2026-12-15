@@ -1627,7 +1627,58 @@ mod host {
 		}
 	}
 
+	/// Whether UDP `port` is taken: some socket holds it in the system's UDP
+	/// tables. A test bind can't tell on Windows: it succeeds beside the
+	/// service's `[::]` socket (a dual-stack bind is shared, and `std` binds
+	/// `[::]` v6-only there), so the check failed while the service listened.
+	#[cfg(windows)]
+	fn port_taken(port: u16) -> bool {
+		use windows_sys::Win32::{
+			NetworkManagement::IpHelper::{GetExtendedUdpTable, UDP_TABLE_BASIC},
+			Networking::WinSock::{AF_INET, AF_INET6},
+		};
+		// `MIB_UDPTABLE` / `MIB_UDP6TABLE`: a `u32` count, then rows whose
+		// last `u32` is the port in network order (in its low 16 bits).
+		[(u32::from(AF_INET), 8usize), (u32::from(AF_INET6), 24usize)]
+			.into_iter()
+			.any(|(family, row)| {
+				let mut size = 0u32;
+				let mut buffer: Vec<u32> = Vec::new();
+				// The table can grow between the size query and the read.
+				for _ in 0..4 {
+					// SAFETY: `buffer` holds `size` bytes (a null table
+					// with size 0 asks for the size).
+					let status = unsafe {
+						GetExtendedUdpTable(
+							buffer.as_mut_ptr().cast(),
+							&raw mut size,
+							0,
+							family,
+							UDP_TABLE_BASIC,
+							0,
+						)
+					};
+					if status == 0 {
+						break;
+					}
+					if status != windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER {
+						return false;
+					}
+					buffer = vec![0; (size as usize).div_ceil(4)];
+				}
+				let Some((&count, rows)) = buffer.split_first() else {
+					return false;
+				};
+				let words = row / 4;
+				rows
+					.chunks_exact(words)
+					.take(count as usize)
+					.any(|r| u16::from_be(r[words - 1] as u16) == port)
+			})
+	}
+
 	/// Whether UDP `port` is taken: binding it fails.
+	#[cfg(unix)]
 	fn port_taken(port: u16) -> bool {
 		[std::net::SocketAddr::from(([0u16; 8], port)), std::net::SocketAddr::from(([0u8; 4], port))]
 			.into_iter()

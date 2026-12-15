@@ -179,6 +179,7 @@ versions (`src/changelog.rs`).
 - Local HTML files open as pages in browser blocks instead of downloading
 - Questions such as Restart the session daemon to finish updating? flash Tern in the taskbar when they open behind other windows
 - A Windows window connected to a Linux or macOS host shows that host's folders with `/` and one home folder in the folder picker, titles and pane folders
+- `tern remote doctor --host` no longer reports nothing listens on UDP 8376 while `tern remote serve` listens there
 
 #### Linux
 
