@@ -196,6 +196,9 @@ __tern_cmp_candidates() {
 		fi
 		local path
 		for w in "${reply[@]}"; do
+			# Cobra's completions (docker, kubectl, gh) pad a description after
+			# the word when there are several: `images  (List images)`.
+			[[ -n $func && $w =~ ^([^[:blank:]]+)[[:blank:]]{2,}\(.*\)$ ]] && w=${BASH_REMATCH[1]}
 			# Completion functions add the suffix they want to the word.
 			while [[ $w == *[[:blank:]] ]]; do w=${w%?}; done
 			[[ -n $w ]] || continue

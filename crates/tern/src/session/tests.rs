@@ -48,6 +48,8 @@ fn a_starting_omp_holds_typing_until_it_shows_a_surface_or_draws_in_the_cells() 
 	assert!(!omp.starting_chat(), "its terminal interface draws in the cells");
 	omp.term = output("\x1b[?2026h$ \x1b[?2026l\x1b]133;C\x07");
 	assert!(omp.starting_chat(), "a frame the shell drew before the command started");
+	omp.term = output("\x1b]133;C\x07Welcome to Hermes\r\n> ");
+	assert!(!omp.starting_chat(), "a program that prints before any hello is no surface's");
 }
 
 #[test]

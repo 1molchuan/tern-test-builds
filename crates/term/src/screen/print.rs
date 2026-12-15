@@ -31,6 +31,9 @@ impl Screen {
 	/// [`crate::parser::Handler::print_ascii`] receive), and is all printable
 	/// ASCII when `ascii` says so.
 	pub(super) fn print_text(&mut self, text: &str, ascii: bool) {
+		// A command printing before any `hello` draws in the cells: Tern
+		// stops holding typing for it (`hermes` without its Tern frontend).
+		self.shell.command_drew |= !self.shell.command_hello;
 		let bytes = text.as_bytes();
 		self.writing_row(self.cursor.row);
 		if ascii

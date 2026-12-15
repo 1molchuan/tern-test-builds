@@ -1073,7 +1073,7 @@ fn absolute(origin: &Origin, path: Option<&str>) -> PathBuf {
 /// here are GUI programs, often behind a `.cmd` shim (`code`) whose
 /// `cmd.exe` would otherwise flash a console window.
 #[cfg(desktop)]
-fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
+pub(crate) fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	let mut parts = line.split_whitespace();
 	let Some(program) = parts.next() else {
 		app.session.repos.notes.push(

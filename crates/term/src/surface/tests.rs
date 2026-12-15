@@ -628,6 +628,23 @@ trait Pipe: Sized {
 
 impl<T> Pipe for T {}
 
+/// Tern holds typing for a starting agent until it draws: one that prints
+/// before asking for a surface (`hermes` without its Tern frontend) draws in
+/// the cells, one that asks first (omp) is still awaited.
+#[test]
+fn printing_before_a_hello_draws_in_the_cells() {
+	let mut plain = screen(80, 24, 100, 1 << 20);
+	plain.feed(b"\x1b]133;C\x07banner");
+	assert!(plain.command_drew());
+	let mut tsp = screen(80, 24, 100, 1 << 20);
+	tsp.feed(b"\x1b]133;C\x07");
+	tsp.feed(&msg("q", &json!({"q": "hello", "v": [1], "app": "omp"})));
+	tsp.feed(b"startup paint");
+	assert!(!tsp.command_drew());
+	tsp.feed(b"\x1b]133;D\x07\x1b]133;C\x07plain");
+	assert!(tsp.command_drew(), "the next command starts over");
+}
+
 #[test]
 fn send_requires_capability_and_a_live_editable_ready_target() {
 	let mut s = screen(80, 24, 100, 1 << 20);

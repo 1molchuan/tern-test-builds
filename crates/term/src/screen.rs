@@ -638,8 +638,11 @@ struct ShellState {
 	command_row:      Option<u64>,
 	/// The running command (since its `OSC 133;C`; the pane's program without
 	/// shell integration) began a synchronized update: it draws its frames in
-	/// the cells.
+	/// the cells, or printed text before asking for a surface (a TSP `hello`).
 	command_drew:     bool,
+	/// The running command asked for a surface (a TSP `hello`) before it
+	/// printed: its first paint does not mark it as drawing in the cells.
+	command_hello:    bool,
 	/// Folded and over-budget command output (see `screen/elide.rs`).
 	elided:           elide::Elided,
 	/// Prompt bars in `history`: (absolute line, bar), oldest first (see
@@ -836,6 +839,7 @@ impl Screen {
 				command_input:    None,
 				command_row:      None,
 				command_drew:     false,
+				command_hello:    false,
 				elided:           elide::Elided::default(),
 				bar_index:        bar::BarIndex::default(),
 				bars:             bar::Bars::default(),

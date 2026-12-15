@@ -126,7 +126,7 @@ if ($env:TERN_PATH_PREPEND) {
 }
 # Read once: what this session starts must not inherit them.
 Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT, Env:TERN_PROMPT_COLUMNS, Env:TERN_PROMPT_ENV,
-	Env:TERN_PROMPT_FILE, Env:TERN_PATH_PREPEND, Env:TERN_RESUME_FILE -ErrorAction SilentlyContinue
+	Env:TERN_PROMPT_FILE, Env:TERN_PATH_PREPEND, Env:TERN_RESUME_FILE -ErrorAction Ignore
 
 # An OSC sequence with its BEL terminator.
 function global:__ksi_osc([string] $body) {
@@ -232,7 +232,7 @@ $global:__ksi.self = $function:prompt
 
 # PSReadLine reads each command line through this function: the line is
 # reported as it is accepted, before PowerShell runs it.
-if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction SilentlyContinue) {
+if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Ignore) {
 	$global:__ksi.readline = $function:PSConsoleHostReadLine
 	function global:PSConsoleHostReadLine {
 		Set-StrictMode -Off
@@ -260,7 +260,7 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 				if ($global:__ksi.cursor) { $out += "$([char]27)[2 q" }
 				[Console]::Write($out)
 			} catch {}
-			if ($env:TERN_ACP -and (Get-Command __ksi_acp_resolve -CommandType Function -ErrorAction SilentlyContinue)) {
+			if ($env:TERN_ACP -and (Get-Command __ksi_acp_resolve -CommandType Function -ErrorAction Ignore)) {
 				$acp = $null
 				try { $acp = __ksi_acp_resolve $line } catch {}
 				if ($acp) {
@@ -348,7 +348,7 @@ function global:__ksi_ask([string] $line) {
 	$readline::Replace(0, $line.Length, $taken)
 }
 
-if ($env:TERN_EXE -and (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue)) {
+if ($env:TERN_EXE -and (Get-Command Set-PSReadLineKeyHandler -ErrorAction Ignore)) {
 	# Not `-Chord Enter`: PSReadLine 2.0, the one Windows PowerShell ships,
 	# lacks it and prints the binding error over every new pane.
 	$global:__ksi.accept = (Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Enter' | Select-Object -First 1).Function
@@ -382,7 +382,7 @@ if ($global:__ksi.native -and $global:__ksi.marks -and $global:__ksi.script -and
 
 # ssh through ssh.sh where there is a sh, else (Windows) with TERM replaced by
 # one hosts know when TERM's entry is the terminal's own.
-if ($global:__ksi.ssh -and -not (Get-Command ssh -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
+if ($global:__ksi.ssh -and -not (Get-Command ssh -CommandType Function, Alias -ErrorAction Ignore)) {
 	function global:ssh {
 		Set-StrictMode -Off
 		$script = $global:__ksi.sshScript
@@ -415,9 +415,9 @@ if ($global:__ksi.ssh -and -not (Get-Command ssh -CommandType Function, Alias -E
 # name.
 if ($env:TERN_ACP) {
 	foreach ($cli in 'claude', 'codex', 'copilot', 'agy') {
-		if (Get-Command $cli -CommandType Function, Alias -ErrorAction SilentlyContinue) { continue }
+		if (Get-Command $cli -CommandType Function, Alias -ErrorAction Ignore) { continue }
 		Set-Item "function:global:$cli" ([scriptblock]::Create(@"
-if (`$env:TERN_ACP -and (Get-Command `$env:TERN_ACP -CommandType Application -ErrorAction SilentlyContinue)) {
+if (`$env:TERN_ACP -and (Get-Command `$env:TERN_ACP -CommandType Application -ErrorAction Ignore)) {
 	& `$env:TERN_ACP acp '--typed=$cli' @args
 } else {
 	& (Get-Command '$cli' -CommandType Application -ErrorAction Stop)[0] @args
@@ -490,7 +490,7 @@ if ($global:__ksi.resumeFile) {
 		} catch {
 			$resumeArgs = @()
 		}
-		Remove-Item -LiteralPath $resumeFile -Force -ErrorAction SilentlyContinue
+		Remove-Item -LiteralPath $resumeFile -Force -ErrorAction Ignore
 		if ($resumeArgs.Length -gt 0) {
 			$resumeProg = $resumeArgs[0]
 			$resumeRest = if ($resumeArgs.Length -gt 1) {
@@ -498,7 +498,7 @@ if ($global:__ksi.resumeFile) {
 			} else {
 				@()
 			}
-			$resumeCmd = Get-Command -Name $resumeProg -CommandType Application -ErrorAction SilentlyContinue |
+			$resumeCmd = Get-Command -Name $resumeProg -CommandType Application -ErrorAction Ignore |
 				Select-Object -First 1
 			if ($resumeCmd) {
 				$line = ($resumeArgs -join ' ')

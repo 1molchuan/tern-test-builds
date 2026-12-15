@@ -122,6 +122,15 @@ fn dir_outside_home_starts_at_the_root() {
 	assert_eq!(dir.sep, "/");
 }
 
+#[cfg(windows)]
+#[test]
+fn a_remote_posix_dir_keeps_its_slashes_on_windows() {
+	let dir = super::dir(Path::new("/home/user/src"), Some(Path::new(r"C:\Users\me")));
+	assert_eq!(dir.root, "/");
+	assert_eq!(dir.parts, ["home", "user", "src"]);
+	assert_eq!(dir.sep, "/");
+}
+
 #[test]
 fn long_dirs_get_unique_prefixes() {
 	let (_tmp, home) = home();

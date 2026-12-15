@@ -408,13 +408,16 @@ impl Screen {
 	}
 
 	/// Whether the shell waits for a command: the cursor is on a line the
-	/// shell marked as its prompt (`OSC 133;A`, shell integration).
+	/// shell marked as its prompt (`OSC 133;A`, shell integration), or after
+	/// a prompt `OSC 133;B` completed: a prompt of several lines (starship's
+	/// in PowerShell) marks only its first.
 	#[must_use]
 	pub fn at_shell_prompt(&self) -> bool {
-		self
-			.grid
-			.get(self.cursor.row)
-			.is_some_and(|line| matches!(line.prompt, Prompt::Start | Prompt::Secondary))
+		self.shell.prompt_input.is_some()
+			|| self
+				.grid
+				.get(self.cursor.row)
+				.is_some_and(|line| matches!(line.prompt, Prompt::Start | Prompt::Secondary))
 	}
 
 	/// OSC 22: the mouse pointer shape. `payload` is what follows `22;`
@@ -570,6 +573,7 @@ impl Screen {
 				tracing::debug!("shell command started");
 				self.shell.command_running = true;
 				self.shell.command_drew = false;
+				self.shell.command_hello = false;
 				self.shell.command_input = Some(ShellInput {
 					key_depth:    self.vt.key_flags[0].depth(),
 					paste_events: self.modes.paste_events,
@@ -1230,6 +1234,19 @@ mod tests {
 		screen.feed(b"out\r\n\x1b]133;A\x07$ \x1b]133;B\x07ls");
 		let copy = Screen::restore(&screen.save(), crate::Config::default()).expect("restores");
 		assert_eq!(copy.input_start(), Some((1, 2)));
+	}
+
+	/// `tern wait --until prompt` with starship's two-line prompt in
+	/// PowerShell, which marks only the prompt's first row.
+	#[test]
+	fn a_completed_prompt_of_two_lines_waits_for_a_command() {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"\x1b]133;A\x07~/src\r\n");
+		assert!(!screen.at_shell_prompt(), "the prompt is still being printed");
+		screen.feed(b"> \x1b]133;B\x07");
+		assert!(screen.at_shell_prompt());
+		screen.feed(b"ls\r\n\x1b]133;C\x07");
+		assert!(!screen.at_shell_prompt());
 	}
 
 	#[test]

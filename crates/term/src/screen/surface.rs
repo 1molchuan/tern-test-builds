@@ -601,6 +601,7 @@ impl Screen {
 				if !speaks {
 					return;
 				}
+				self.shell.command_hello = true;
 				// The `q` woke the program, so it is live.
 				self.tsp.surfaces.program = Program::Live(Hello {
 					app:      body.get("app").and_then(Value::as_str).map(str::to_owned),

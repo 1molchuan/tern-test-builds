@@ -15,8 +15,17 @@ use stencil_term::{PromptConfig, ShellState};
 use super::{Daemon, Note, Reply};
 
 /// The directory of the control files of the daemon on `socket`: beside
-/// the socket, in its private directory.
+/// the socket, in its private directory. A Windows named pipe
+/// (`\\.\pipe\tern-<user>`) has no directory beside it, where creating one
+/// fails with os error 1314: the user's temporary directory holds it.
 pub(super) fn control_dir(socket: &std::path::Path) -> PathBuf {
+	#[cfg(windows)]
+	if let Some(name) = socket
+		.to_str()
+		.and_then(|s| s.strip_prefix(r"\\.\pipe\"))
+	{
+		return std::env::temp_dir().join(format!("{name}.prompt"));
+	}
 	let socket = std::path::absolute(socket).unwrap_or_else(|_| socket.to_path_buf());
 	socket.with_extension("prompt")
 }

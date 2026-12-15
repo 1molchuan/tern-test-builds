@@ -160,6 +160,8 @@ versions (`src/changelog.rs`).
 - Ctrl+A, Ctrl+Z and the other editing keys act on a focused text field instead of running a keybind you put on them
 - Space closes the shell completion list and types the space, so you can go on after a path
 - `tern wait --until prompt` returns for prompts that span two lines, such as starship's
+- Bash completion inserts `images`, not `images  (List images)`, for docker, kubectl and gh
+- Open scrollback in editor and Open whole output use your External editor when one is set
 
 #### omp & agent chats
 
@@ -185,6 +187,7 @@ versions (`src/changelog.rs`).
 - Ordered omp settings, such as compaction methods, can be reordered by dragging again
 - With Fold thinking off, thoughts show in full instead of being cut to Thought lines
 - omp's `/fork`, and chats restored after a restart, start omp in shells without Tern's integration (`sh`, `dash`) instead of leaving a bare prompt
+- Agent CLIs without a native surface, such as `hermes`, get your keys at once instead of Tern holding them
 
 #### iOS & Android
 
@@ -231,6 +234,8 @@ versions (`src/changelog.rs`).
 - Git blocks and Changes open local repositories when the PC's DNS name is longer than its 15-character computer name
 - Restoring a pane in fish no longer prints switch: Expected at most one argument before the program starts
 - WSL shells started through a wrapper, such as NixOS-WSL's, get Tern's shell integration
+- PowerShell panes no longer start with Tern's own errors in `$Error`
+- PowerShell panes follow a changed prompt style again instead of logging os error 1314
 
 #### Linux
 
@@ -270,6 +275,7 @@ versions (`src/changelog.rs`).
 - Servers that a remote host's browser blocks load no longer receive Tern's own access cookie
 - A long host name in the Add Host dialog's SSH config list ends in an ellipsis instead of running past the dialog
 - The Files pane lists a remote Windows host's folders for a focused terminal or agent from macOS, Linux, Android and the web
+- A remote Linux pane's folder shows `/home/user` instead of `/\home\user` on Windows
 
 #### Tabs
 

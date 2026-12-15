@@ -4068,7 +4068,7 @@ fn fold_output(app: &mut Tern) {
 
 /// Writes command output a pane's scrollback keeps only in part (the
 /// whole of it, [`stencil_termview::TermAction::Output`]) to a
-/// temporary file and opens it in the default editor, as
+/// temporary file and opens it in the external editor, as
 /// [`open_scrollback`] does the scrollback.
 #[cfg(native)]
 pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
@@ -4078,6 +4078,11 @@ pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
 		jiff::Timestamp::now().as_millisecond()
 	));
 	match std::fs::write(&path, text) {
+		#[cfg(desktop)]
+		Ok(()) if !app.session.settings.git.external_editor.trim().is_empty() => {
+			let line = app.session.settings.git.external_editor.clone();
+			super::git::menus::spawn_line(app, &line, &path, &stencil_i18n::tr!("git.menus.editor"));
+		},
 		Ok(()) => app.system.open_path(path),
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
@@ -4100,7 +4105,7 @@ pub(crate) fn open_output(app: &mut Tern, _pane: u64, _text: String) {
 }
 
 /// Writes the focused pane's scrollback to a temporary file and opens it in
-/// the default editor.
+/// the external editor (Settings › Files), else the default application.
 #[cfg(native)]
 fn open_scrollback(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
@@ -4112,6 +4117,11 @@ fn open_scrollback(app: &mut Tern) {
 	let path =
 		std::env::temp_dir().join(format!("tern-scrollback-{}-{}.txt", std::process::id(), pane.id));
 	match std::fs::write(&path, text) {
+		#[cfg(desktop)]
+		Ok(()) if !app.session.settings.git.external_editor.trim().is_empty() => {
+			let line = app.session.settings.git.external_editor.clone();
+			super::git::menus::spawn_line(app, &line, &path, &stencil_i18n::tr!("git.menus.editor"));
+		},
 		Ok(()) => app.system.open_path(path),
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
