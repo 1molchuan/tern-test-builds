@@ -41,7 +41,7 @@ pub fn open_url(app: &mut Tern, url: &str) -> bool {
 
 /// Asks whether to pair with `link`'s host (`url`) as the window's shell
 /// does: the phone shell in the scanner's confirm card
-/// ([`super::scan::confirm`]), elsewhere a message box
+/// ([`super::scan::confirm`]), elsewhere an alert over the panel
 /// ([`super::ask::pair`]). A phone client first takes the shell its
 /// current width calls for, which no render may have applied yet.
 fn ask(app: &mut Tern, link: Link, url: &str) {
@@ -50,15 +50,6 @@ fn ask(app: &mut Tern, link: Link, url: &str) {
 	}
 	if super::phone::on(app) {
 		super::scan::confirm(app, url.to_owned());
-	} else if cfg!(target_os = "android") {
-		// Android answers every message box with Cancel unseen, so nothing
-		// wider than the phone shell can ask there.
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			&tr!("stage.pair.couldn_t_ask_before_pairing"),
-			&tr!("stage.pair.tern_asks_in_its_phone_layout_here"),
-		);
 	} else {
 		super::ask::pair(app, link);
 	}

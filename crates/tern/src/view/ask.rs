@@ -2,7 +2,9 @@
 //!
 //! Closing what [`super::guard`] asks about is confirmed in a dialog Tern
 //! draws instead ([`close`]): it names programs by their labels, whose Nerd
-//! Font icons the system's message box font lacks.
+//! Font icons the system's message box font lacks. So is pairing with a host
+//! ([`pair`]): Android has no message box, and a tablet's wide layout asks
+//! there too.
 //!
 //! A clipboard write under [`Settings::clipboard_write`] Ask, an OSC 8
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
@@ -12,9 +14,8 @@
 //! releasing a cloud machine or stopping a send to cloud ([`super::cloud`]),
 //! a discovery's sign-ins and machine ([`discover_sign_ins`],
 //! [`discard_discovery`]), erasing browser blocks' website data
-//! ([`clear_web_data`], [`delete_profile`]), and what a `tern://` link from
-//! outside Tern asks for: resuming an omp session ([`resume_session`]) and
-//! pairing with a host ([`pair`]).
+//! ([`clear_web_data`], [`delete_profile`]), and resuming an omp session a
+//! `tern://` link from outside Tern asks for ([`resume_session`]).
 //! Each message box's answer runs `answer` with what it asked.
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
@@ -74,6 +75,9 @@ pub struct Asks {
 	copying: Vec<u64>,
 	/// The close question on screen ([`close`]).
 	closing: Option<DialogHandle>,
+	/// The pairing question on screen ([`pair`]).
+	#[cfg(native)]
+	pairing: Option<DialogHandle>,
 }
 
 /// What a message box asks.
@@ -179,10 +183,6 @@ enum Ask {
 		/// The session file.
 		file: String,
 	},
-	/// A `tern://pair` link pairs with the host it names: button 0 pins its
-	/// key, saves the host and connects.
-	#[cfg(native)]
-	Pair(crate::daemon::remote::pair::Link),
 }
 
 /// Asks about the clipboard writes programs made under Ask
@@ -685,8 +685,9 @@ pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
 	ask(app, question, Ask::Resume { host, file });
 }
 
-/// Asks whether to pair with the host pairing link `link` names: Pair or
-/// Cancel, Cancel the default.
+/// Asks whether to pair with the host pairing link `link` names, in an
+/// alert over the panel: Pair (⏎) or Cancel (Esc). A question still open
+/// gives way to this one.
 ///
 /// The link reached Tern from outside it (the system opened it, the desktop
 /// scanner read it); the question shows its name, address and host key.
@@ -708,22 +709,39 @@ pub fn pair(app: &mut Tern, link: crate::daemon::remote::pair::Link) {
 		"stage.ask.host_key",
 		link_fingerprint = stencil_i18n::Arg::display(&link.fingerprint),
 	));
-	let question = MessageBox {
-		kind:     MessageKind::Warning,
-		title:    Some(tr!("stage.ask.pair_with_computer").into_owned()),
-		message:  tr!("stage.ask.pair_with", name = AsRef::<str>::as_ref(&name)),
-		detail:   Some(tr!(
-			"stage.ask.pairing_detail",
-			facts = facts.join("\n"),
-			name = &name,
-			user = paste::replace_controls(&link.user)
-		)),
-		buttons:  vec![tr!("stage.ask.pair").into_owned(), tr!("stage.ask.cancel").into_owned()],
-		default:  1,
-		cancel:   Some(1),
-		checkbox: None,
-	};
-	ask(app, question, Ask::Pair(link));
+	let detail = tr!(
+		"stage.ask.pairing_detail",
+		facts = facts.join("\n"),
+		name = &name,
+		user = paste::replace_controls(&link.user)
+	);
+	if let Some(open) = app.asks.pairing.take() {
+		open.close(&mut app.ui);
+	}
+	let panel = app.regions.panel;
+	let handle = Dialog::new(tr!("stage.ask.pair_with", name = AsRef::<str>::as_ref(&name)))
+		.alert()
+		.icon(Icon::Smartphone)
+		.primary(tr!("stage.ask.pair"), move |doc| {
+			let link = link.clone();
+			crate::view::defer(doc, move |app| {
+				if let Some(open) = app.asks.pairing.take() {
+					open.close(&mut app.ui);
+				}
+				super::pair::pair(app, &link);
+				app.render();
+			});
+		})
+		.on_close(|doc| crate::view::defer(doc, |app| app.asks.pairing = None))
+		.body(move |ui, body| {
+			ui!(retain ui, body =>
+				<div class="tn-ask">
+					<p class="fm-help tn-ask-detail">{detail}</p>
+				</div>
+			);
+		})
+		.open(&mut app.ui, panel);
+	app.asks.pairing = Some(handle);
 }
 
 /// Shows `question`, whose answer runs [`answer`] with `ask`.
@@ -747,10 +765,6 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			#[cfg(desktop)]
 			Ask::Resume { .. } => {
 				Some((&tr!("stage.ask.resume_prompt_missing"), &tr!("stage.ask.link_prompt_install")))
-			},
-			#[cfg(native)]
-			Ask::Pair(_) => {
-				Some((&tr!("stage.ask.pair_prompt_missing"), &tr!("stage.ask.link_prompt_install")))
 			},
 			_ => None,
 		};
@@ -806,8 +820,6 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		Ask::Resume { host, file } if button == 0 => {
 			super::session_link::resume_confirmed(app, host, &file);
 		},
-		#[cfg(native)]
-		Ask::Pair(link) if button == 0 => super::pair::pair(app, &link),
 		#[cfg(desktop)]
 		Ask::DiscardDiscovery { sandbox } => {
 			if button == 0 {

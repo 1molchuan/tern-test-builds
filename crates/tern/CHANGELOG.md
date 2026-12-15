@@ -79,6 +79,7 @@ versions (`src/changelog.rs`).
 - Opening a `localhost` page again on iPhone no longer sends Tern's own gate address to the page's server
 - A long press in a chat's composer on Android shows Cut, Copy, Paste and Select All again and keeps the word it selected
 - Phones on slow connections such as mobile data reconnect to their computer again instead of timing out on every try since 0.9.50
+- Android tablets and other wide screens can pair with a computer by scanning its code again, instead of failing with “Couldn't ask before pairing”
 
 #### macOS
 

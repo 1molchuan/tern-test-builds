@@ -1402,6 +1402,11 @@ html.tn-touch .tn-an {
 	.fm-help {
 		font-size: 12px;
 	}
+	/* pairing's facts (address, network, host key) on their own lines; the key has no spaces */
+	.tn-ask-detail {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	}
 }
 
