@@ -139,6 +139,7 @@ mod fork;
 #[cfg(unix)]
 mod handoff;
 mod host_settings;
+mod live;
 mod notebooks;
 mod pane;
 #[cfg_attr(not(hosts), allow(dead_code, reason = "hosted sessions park only where they run"))]
@@ -502,6 +503,9 @@ struct Daemon {
 	/// What the clients following the panes' attention were told
 	/// ([`Daemon::attention_due`]).
 	feed:       Feed,
+	/// The panes' remote live audio: their typists, endpoints and calls
+	/// ([`live`]).
+	live:       live::Lives,
 	/// The grants phones gave this host and what they were pushed
 	/// ([`Daemon::push_due`]).
 	#[cfg(hosts)]
@@ -1145,6 +1149,7 @@ impl Daemon {
 			watch: watch::Watch::default(),
 			epoch: epoch(),
 			feed: Feed::default(),
+			live: live::Lives::default(),
 			#[cfg(hosts)]
 			push,
 		}
@@ -1787,6 +1792,9 @@ impl Daemon {
 		if let Some(raw) = output(raw.filter(|_| raw_wanted)) {
 			self.tell_pane_at(id, &raw, |level| level >= floor && !blobbed(level));
 		}
+		if !shadow {
+			self.live_output(id);
+		}
 		if !control.is_empty() {
 			self.cc_heard(id, control);
 		}
@@ -2264,6 +2272,7 @@ impl Daemon {
 				if self.windows.focused == Some(id) {
 					self.windows.focused = None;
 				}
+				self.live_left(id);
 				self.sizes_left(id);
 				for (to, reply) in self.hubs.relay.left(id) {
 					self.send(to, &reply);
@@ -2385,6 +2394,13 @@ impl Daemon {
 		};
 		if let Some(p) = typed.and_then(|pane| self.panes.get_mut(&pane)) {
 			p.attention.answered();
+		}
+		// Its user, not its view (TSP events, reports), is the pane's last
+		// typist, whose viewer hosts the program's live audio by default.
+		match &request {
+			Request::Input { pane, bytes } if live::typed(bytes) => self.live_typed(from, *pane),
+			Request::Key { pane, .. } | Request::Paste { pane, .. } => self.live_typed(from, *pane),
+			_ => {},
 		}
 		// A phone that speaks may have handed the gateway the token its
 		// live surface's state waits for.
@@ -2612,7 +2628,13 @@ impl Daemon {
 					client.view.said = true;
 				}
 				self.tell_sight();
+				self.live_shown();
 			},
+			Request::LiveAudio => self.live_offered(from),
+			Request::LiveReply { pane, call, op, sdp, error } => {
+				self.live_answered(from, pane, &call, op, sdp, error);
+			},
+			Request::LiveEvent { pane, call, event } => self.live_heard(from, pane, &call, event),
 			Request::Checkout { pane, shown } => {
 				if !self.panes.contains_key(&pane) {
 					return;
@@ -3004,6 +3026,8 @@ impl Daemon {
 	fn dress(&self, screen: &mut stencil_term::Screen) {
 		screen.set_surface_env(self.screen_env());
 		screen.set_surface_blind(self.blind());
+		// Its program's live audio goes to a viewer ([`live`]).
+		screen.set_live_audio(true);
 	}
 
 	/// Gives every pane's screen [`Self::screen_env`] and [`Self::blind`],
@@ -3805,6 +3829,9 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::PaneSave { .. } => "pane_save",
 		Request::PaneCredit { .. } => "pane_credit",
 		Request::Record { .. } => "record",
+		Request::LiveAudio => "live_audio",
+		Request::LiveReply { .. } => "live_reply",
+		Request::LiveEvent { .. } => "live_event",
 		Request::Key { .. } => "key",
 		Request::Mouse { .. } => "mouse",
 		Request::Paste { .. } => "paste",

@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Remote live voice**: omp's `/live` on another machine can talk through the microphone and speaker of the Tern you view it from, picked in Settings › Agents › Live voice
 - Click a pasted-text chip or its inline label in omp's composer to edit its text in the draft editor
 
 ### Fixed

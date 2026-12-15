@@ -134,6 +134,9 @@ pub(super) struct Offers {
 	/// A local window that starts Tern again when a restart asks
 	/// ([`Request::Relaunches`]).
 	pub(super) relaunches: bool,
+	/// A client on another machine that hosts the live audio of the panes
+	/// it shows ([`Request::LiveAudio`], [`wire::LIVE_AUDIO_LEVEL`]).
+	pub(super) live_audio: bool,
 }
 
 /// What a window sees of the panes: one entry per pane it sized, synced or

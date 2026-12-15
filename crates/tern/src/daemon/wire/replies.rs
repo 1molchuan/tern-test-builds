@@ -588,4 +588,16 @@ pub enum Reply {
 		/// Why there is no clip.
 		error: Option<String>,
 	},
+	/// Pane `pane`'s program asks this viewer, which hosts its call `call`,
+	/// to act on the call's media ([`LIVE_AUDIO_LEVEL`]; only to a client
+	/// that said [`Request::LiveAudio`]): answer with
+	/// [`Request::LiveReply`].
+	LiveCall {
+		/// The pane.
+		pane: u64,
+		/// The program's token for the call.
+		call: String,
+		/// What it asks.
+		ask:  LiveAsk,
+	},
 }

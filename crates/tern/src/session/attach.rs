@@ -1223,6 +1223,12 @@ impl Session {
 		#[cfg(native)]
 		client.set_plugin_locale(&self.plugin.locale);
 		super::web::offer_browsers(host, &client, welcome.version);
+		// A desktop window hosts the live audio of another machine's panes
+		// ([`crate::live_audio`]); its own machine's share its devices.
+		#[cfg(desktop)]
+		if host != LOCAL && welcome.version >= crate::daemon::wire::LIVE_AUDIO_LEVEL {
+			client.offer_live_audio();
+		}
 		// Only a view that consumes opens takes them away from the daemon's
 		// structure-edit path; a session alone cannot answer relayed calls.
 		#[cfg(native)]
@@ -2386,6 +2392,7 @@ impl Session {
 					Update::Link(_) => "link",
 					Update::Lost => "lost",
 					Update::BrowserCall { .. } => "browser_call",
+					Update::LiveCall { .. } => "live_call",
 					Update::ControlCall { .. } => "control_call",
 					Update::Relaunch => "relaunch",
 					Update::RestartFailed(_) => "restart_failed",
@@ -2505,6 +2512,10 @@ impl Session {
 					}
 				},
 				Update::Link(link) => {
+					// A new connection's daemon knows none of the calls the
+					// last one's hosted.
+					#[cfg(desktop)]
+					self.live.reconnected(host, Some(daemon.conn_id()));
 					if self.link_changed(host, link) {
 						// The connection reached may be a daemon that started or
 						// took over meanwhile, back on its host's settings: it
@@ -2517,7 +2528,21 @@ impl Session {
 						self.relist(host);
 					}
 				},
-				Update::Lost => self.lose_host(host),
+				Update::Lost => {
+					#[cfg(desktop)]
+					self.live.reconnected(host, None);
+					self.lose_host(host);
+				},
+				#[cfg(desktop)]
+				Update::LiveCall { pane, call, ask, conn } => {
+					let devices = crate::live_audio::Devices::of(&self.settings);
+					self
+						.live
+						.call(host, &daemon, (pane, call, conn), ask, &devices);
+				},
+				// Never offered ([`crate::live_audio`] is desktop only).
+				#[cfg(not(desktop))]
+				Update::LiveCall { .. } => {},
 				Update::BrowserCall { call, json, conn } => {
 					self.queue_browser_call(host, &daemon, (call, conn), json);
 				},

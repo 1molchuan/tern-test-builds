@@ -170,13 +170,24 @@ use super::*;
 /// tabs and panes ([`Reply::TmuxCc`], [`TMUX_CC_LEVEL`]).
 /// 81: a block reopened with its closed tab starts as a restart would bring
 /// it back ([`Spawn::reopens`]).
+/// 82: a client on another machine hosts the live audio of the panes it
+/// shows for their programs ([`Request::LiveAudio`], [`Reply::LiveCall`],
+/// [`Request::LiveReply`], [`Request::LiveEvent`], [`LIVE_AUDIO_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 81;
+pub const VERSION: u32 = 82;
+
+/// First level whose clients on another machine host a pane program's
+/// live audio (TSP feature `live-audio`).
+///
+/// A desktop Tern says so after its hello ([`Request::LiveAudio`]), and
+/// the daemon then lists it among the pane's `audio-endpoints` and routes
+/// the program's `live-*` queries to it ([`Reply::LiveCall`]).
+pub const LIVE_AUDIO_LEVEL: u32 = 82;
 
 /// First level whose windows show the session a `tmux -CC` client in one
 /// of their panes controls ([`Reply::TmuxCc`]): its windows as tabs, their

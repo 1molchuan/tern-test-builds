@@ -580,6 +580,14 @@ pub struct Settings {
 	pub code_font:               String,
 	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:           String = String::from(DEFAULT_AGENT),
+	/// The microphone this window hosts an omp's `/live` voice with, for an
+	/// omp on another machine (Settings › Agents › Live voice ›
+	/// Microphone): a device id (`crate::live_audio`); empty uses the
+	/// system default.
+	pub live_input:              String,
+	/// The speaker of that voice (Settings › Agents › Live voice ›
+	/// Speaker); empty uses the system default.
+	pub live_output:             String,
 	/// omp's folder as typed (Settings › Advanced › omp folder): where
 	/// Tern reads omp's `config.yml` theme choice and `themes/` (`~` is the
 	/// home directory); empty uses the one omp's environment selects

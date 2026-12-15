@@ -7,8 +7,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::{
-	Config, ProgramFeatures, Screen, ScrollBy, StandIn, SurfaceBlind, SurfaceEnv, SurfaceId,
-	SurfaceState, surface::Document,
+	Config, LiveQuery, ProgramFeatures, Screen, ScrollBy, StandIn, SurfaceBlind, SurfaceEnv,
+	SurfaceId, SurfaceState, surface::Document,
 };
 
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
@@ -768,7 +768,8 @@ fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_sn
 	assert_eq!(s.surfaces().features(), ProgramFeatures::default());
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	assert_eq!(s.surfaces().app(), Some("omp"));
-	let both = ProgramFeatures { edit: true, undo: true, send: true };
+	let both =
+		ProgramFeatures { edit: true, undo: true, send: true, live_audio: false };
 	assert_eq!(s.surfaces().features(), both, "unknown features are ignored");
 	// A window attaching later restores the name and features without
 	// answering them.
@@ -783,6 +784,69 @@ fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_sn
 	s.feed(&msg("o", &json!({"id": "s2"})));
 	assert_eq!(s.surfaces().app(), None, "a program that never said hello is nameless");
 	assert_eq!(s.surfaces().features(), ProgramFeatures::default(), "nor does it apply edits");
+}
+
+#[test]
+fn live_audio_is_offered_to_programs_asking_where_the_host_routes_it_and_its_queries_go_there() {
+	let hello = |features: &[&str]| msg("q", &json!({"q": "hello", "v": [1], "features": features}));
+	let lists = |s: &mut Screen| {
+		let replies = messages(&s.take_replies());
+		let [(verb, reply)] = replies.as_slice() else {
+			panic!("one reply: {replies:?}");
+		};
+		assert_eq!(verb, "r");
+		reply["features"]
+			.as_array()
+			.expect("features")
+			.iter()
+			.any(|f| f == "live-audio")
+	};
+	let offer = msg("q", &json!({"q": "live-offer", "call": "c1", "endpoint": "7"}));
+	// A mirror (no host routing) neither lists it nor queues its queries.
+	let mut mirror = screen(80, 24, 100, 1 << 20);
+	mirror.feed(&hello(&["live-audio"]));
+	assert!(!lists(&mut mirror));
+	mirror.feed(&offer);
+	assert!(mirror.take_live_queries().is_empty());
+	assert!(mirror.take_replies().is_empty(), "nothing answers it");
+	// Where the host routes it, a program that does not ask gets nothing.
+	let mut s = screen(80, 24, 100, 1 << 20);
+	s.set_live_audio(true);
+	s.feed(&hello(&["edit"]));
+	assert!(!lists(&mut s));
+	assert!(s.take_live_queries().is_empty());
+	s.feed(&offer);
+	assert!(s.take_live_queries().is_empty());
+	// One that asks gets it, and the host hears of the hello and each
+	// query, which it answers later.
+	s.feed(&hello(&["live-audio"]));
+	assert!(lists(&mut s));
+	s.feed(&offer);
+	s.feed(&msg("q", &json!({"q": "live-mute", "call": "c1", "muted": true})));
+	s.feed(&msg("q", &json!({"q": "live-close", "call": "c1"})));
+	assert_eq!(s.take_live_queries(), [
+		LiveQuery::Hello,
+		LiveQuery::Offer { call: String::from("c1"), endpoint: String::from("7") },
+		LiveQuery::Mute { call: String::from("c1"), muted: true },
+		LiveQuery::Close { call: String::from("c1") },
+	]);
+	assert!(s.take_replies().is_empty(), "no answer before the host's");
+	// A query without its call is an error, not a query.
+	s.feed(&msg("q", &json!({"q": "live-answer", "sdp": "v=0"})));
+	assert!(s.take_live_queries().is_empty());
+	assert_eq!(messages(&s.take_replies())[0].1["ev"], "error");
+	s.live_reply(&json!({"r": "live-close", "call": "c1"}));
+	s.live_event(&json!({"ev": "live-ended", "call": "c1"}));
+	let told = messages(&s.take_replies());
+	assert_eq!(
+		(told[0].1["r"].as_str(), told[1].1["ev"].as_str()),
+		(Some("live-close"), Some("live-ended"))
+	);
+	// Gone, the program hears nothing more: its shell would read it.
+	s.feed(b"\x1b]133;A\x07$ ");
+	s.take_replies();
+	s.live_event(&json!({"ev": "live-ended", "call": "c1"}));
+	assert!(s.take_replies().is_empty());
 }
 
 #[test]

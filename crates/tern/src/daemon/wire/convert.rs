@@ -170,6 +170,26 @@ pub(super) fn client_kind_of(v: i32) -> Result<ClientKind, DecodeError> {
 	})
 }
 
+/// `op` on the wire.
+pub(super) const fn live_op_code(op: LiveOp) -> i32 {
+	match op {
+		LiveOp::Offer => pb::LiveOp::Offer as i32,
+		LiveOp::Answer => pb::LiveOp::Answer as i32,
+		LiveOp::Mute => pb::LiveOp::Mute as i32,
+		LiveOp::Close => pb::LiveOp::Close as i32,
+	}
+}
+
+/// The live audio query of wire value `v`.
+pub(super) fn live_op_of(v: i32) -> Result<LiveOp, DecodeError> {
+	Ok(match enum_of(v, pb::LiveOp::Unspecified)? {
+		pb::LiveOp::Offer => LiveOp::Offer,
+		pb::LiveOp::Answer => LiveOp::Answer,
+		pb::LiveOp::Mute => LiveOp::Mute,
+		pb::LiveOp::Close | pb::LiveOp::Unspecified => LiveOp::Close,
+	})
+}
+
 impl From<&Show> for pb::Show {
 	fn from(show: &Show) -> Self {
 		use pb::show::What;

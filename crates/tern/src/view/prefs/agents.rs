@@ -54,6 +54,8 @@ fn host_agents(model: &mut TernPrefsModel) -> &mut AgentSettings {
 pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	default(doc, prefs, model);
 	chat(doc, prefs, model);
+	#[cfg(desktop)]
+	live_voice(doc, prefs, model);
 	notifications(doc, prefs, model);
 	#[cfg(desktop)]
 	acp_chats(doc, prefs, model);
@@ -235,6 +237,58 @@ fn default(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		],
 		|s| s.agent_placement,
 		|s, v| s.agent_placement = v,
+	);
+}
+
+/// Live voice: the microphone and speaker this window hosts an omp's
+/// `/live` voice with, for an omp on another machine
+/// ([`crate::live_audio`]): this machine's devices, saved by id, the system
+/// default first. A saved device not plugged in stays listed by its id.
+#[cfg(desktop)]
+fn live_voice(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.live_voice"));
+	let options = |devices: omp_voice::VoiceResult<Vec<omp_voice::device::AudioDevice>>,
+	               saved: &str| {
+		let default = stencil_i18n::tr!("prefs.agents.live_system_default").into_owned();
+		let mut options = vec![(String::new(), default)];
+		match devices {
+			Ok(devices) => options.extend(devices.into_iter().map(|d| (d.id, d.name))),
+			Err(error) => tracing::debug!(%error, "audio devices unlisted"),
+		}
+		if !options.iter().any(|(id, _)| id == saved) {
+			options.push((saved.to_owned(), saved.to_owned()));
+		}
+		options
+	};
+	let inputs = options(omp_voice::device::list_inputs(), &model.settings.live_input);
+	let outputs = options(omp_voice::device::list_outputs(), &model.settings.live_output);
+	fn named(options: &[(String, String)]) -> Vec<(String, &str)> {
+		options
+			.iter()
+			.map(|(id, name)| (id.clone(), name.as_str()))
+			.collect()
+	}
+	super::databases::select(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.live_microphone"),
+		&stencil_i18n::tr!("prefs.agents.live_microphone_detail"),
+		&named(&inputs),
+		|s| s.live_input.clone(),
+		|s, v| s.live_input = v,
+	);
+	super::databases::select(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.live_speaker"),
+		&stencil_i18n::tr!("prefs.agents.live_speaker_detail"),
+		&named(&outputs),
+		|s| s.live_output.clone(),
+		|s, v| s.live_output = v,
 	);
 }
 

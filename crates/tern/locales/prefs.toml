@@ -59263,3 +59263,21 @@ ur = "جب آپ Tern استعمال کرتے ہیں تو وقتاً فوقتاً
 vi = "Trong khi bạn dùng Tern, thỉnh thoảng phân tích hiệu năng của nó trong vài giây và lưu bản tóm tắt vào thư mục nhật ký. `tern perf` báo cáo thời gian được dùng ở đâu. Không có gì được gửi đi."
 zh-Hans = "使用 Tern 时，会不时对其进行几秒钟的性能分析，并将摘要保存在日志文件夹中。`tern perf` 会报告时间花在了哪里。不会发送任何数据。"
 zh-Hant = "使用 Tern 時，不定時進行數秒的效能分析，並將摘要保存在記錄資料夾中。`tern perf` 會報告時間花在哪裡。不會傳送任何資料。"
+
+[prefs.agents.live_voice]
+en = "Live voice"
+
+[prefs.agents.live_microphone]
+en = "Microphone"
+
+[prefs.agents.live_microphone_detail]
+en = "What omp's /live listens through when this window hosts the voice of an omp on another machine."
+
+[prefs.agents.live_speaker]
+en = "Speaker"
+
+[prefs.agents.live_speaker_detail]
+en = "Where that voice plays."
+
+[prefs.agents.live_system_default]
+en = "System default"

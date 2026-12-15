@@ -1050,6 +1050,10 @@ impl Shared {
 				let conn = self.meta.conn.load(Ordering::Relaxed);
 				self.push(Update::ControlCall { call, line, conn });
 			},
+			Reply::LiveCall { pane, call, ask } => {
+				let conn = self.meta.conn.load(Ordering::Relaxed);
+				self.push(Update::LiveCall { pane, call, ask, conn });
+			},
 			Reply::Relaunch => self.push(Update::Relaunch),
 			Reply::RestartFailed { error } => self.push(Update::RestartFailed(error)),
 			// A tray reading its summaries hears through their feed ending,

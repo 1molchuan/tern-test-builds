@@ -44,6 +44,16 @@ enum ClientKind {
   CLIENT_KIND_TRAY = 4;
 }
 
+// A pane program's live audio query (TSP `live-offer`, `live-answer`,
+// `live-mute`, `live-close`; level 82).
+enum LiveOp {
+  LIVE_OP_UNSPECIFIED = 0;
+  LIVE_OP_OFFER = 1;
+  LIVE_OP_ANSWER = 2;
+  LIVE_OP_MUTE = 3;
+  LIVE_OP_CLOSE = 4;
+}
+
 // What a tray asks a window on the daemon's machine to show
 // (`Request.Show`, `Reply.Show`; level 49).
 message Show {
@@ -883,6 +893,42 @@ message Request {
     RecordAction action = 2;
     string title = 3;
   }
+  // This client hosts the live audio of the panes it shows for their
+  // programs (level 82, right after its hello): a desktop Tern on another
+  // machine. Only a remote client's counts.
+  message LiveAudio {}
+  // The hosting viewer's answer to `Reply.LiveCall` `op` of pane `pane`'s
+  // call `call` (level 82), written to the program as the query's `r`.
+  message LiveReply {
+    uint64 pane = 1;
+    // The program's token for the call.
+    string call = 2;
+    LiveOp op = 3;
+    // The SDP offer (`LIVE_OP_OFFER` only).
+    optional string sdp = 4;
+    // Why it failed.
+    optional string error = 5;
+  }
+  // What the hosting viewer of pane `pane`'s call `call` tells its program
+  // (level 82); dropped from any other client.
+  message LiveEvent {
+    // The microphone's and speaker's RMS levels in [0, 1], at most 20 a
+    // second.
+    message Levels {
+      float input = 1;
+      float output = 2;
+    }
+    // The call's media ended on its own (its peer failed).
+    message Ended {
+      optional string error = 1;
+    }
+    uint64 pane = 1;
+    string call = 2;
+    oneof event {
+      Levels levels = 3;
+      Ended ended = 4;
+    }
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -1000,6 +1046,10 @@ message Request {
     // Level 78.
     CapCall cap_call = 82;
     ViewerSettings viewer_settings = 83;
+    // Level 82.
+    LiveAudio live_audio = 84;
+    LiveReply live_reply = 85;
+    LiveEvent live_event = 86;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1448,6 +1498,19 @@ message Reply {
     // The answer (JSON, `{"ok": …}` or `{"error": {"kind", "message"}}`).
     string json = 2;
   }
+  // Pane `pane`'s program asks this viewer, which hosts its call `call`, to
+  // act on the call's media (level 82; only to a client that said
+  // `Request.LiveAudio`): answer with `Request.LiveReply`.
+  message LiveCall {
+    uint64 pane = 1;
+    // The program's token for the call.
+    string call = 2;
+    LiveOp op = 3;
+    // The SDP answer (`LIVE_OP_ANSWER`).
+    string sdp = 4;
+    // Muted (`LIVE_OP_MUTE`).
+    bool muted = 5;
+  }
   // A browser automation op for this window to run and answer with
   // `Request.BrowserAnswer` carrying `call`.
   message BrowserCall {
@@ -1872,6 +1935,8 @@ message Reply {
     CapAnswer cap_answer = 66;
     // Level 80.
     TmuxCc tmux_cc = 67;
+    // Level 82.
+    LiveCall live_call = 68;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

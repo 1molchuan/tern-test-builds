@@ -1042,8 +1042,8 @@ fn font(v: i64) -> u8 {
 }
 
 /// A choice of a few long options: a button showing the current one that
-/// opens a menu of them.
-fn select<T: Copy + PartialEq + 'static>(
+/// opens a menu of them (the Agents page's devices too).
+pub(super) fn select<T: Clone + PartialEq + 'static>(
 	doc: &mut Document,
 	prefs: kit::Prefs,
 	model: &TernPrefsModel,
@@ -1062,7 +1062,7 @@ fn select<T: Copy + PartialEq + 'static>(
 		.to_owned();
 	let options: Rc<[(T, String)]> = options
 		.iter()
-		.map(|&(v, name)| (v, name.to_owned()))
+		.map(|(v, name)| (v.clone(), (*name).to_owned()))
 		.collect();
 	let ctl = row(doc, prefs, sec, label, hint);
 	let mut value = NodeId::default();
@@ -1079,7 +1079,7 @@ fn select<T: Copy + PartialEq + 'static>(
 		let items = options
 			.iter()
 			.map(|(v, name)| {
-				let (v, name) = (*v, name.clone());
+				let (v, name) = (v.clone(), name.clone());
 				let item = MenuItem::new(name.clone());
 				let item = if v == current {
 					item.lead(Icon::Check)
@@ -1087,7 +1087,7 @@ fn select<T: Copy + PartialEq + 'static>(
 					item
 				};
 				item.on_click(move |doc: &mut Document| {
-					super::with_model(doc, prefs, |m| set(&mut m.settings, v));
+					super::with_model(doc, prefs, |m| set(&mut m.settings, v.clone()));
 					doc.set_text(value, &name);
 					kit::save_with::<TernPrefsModel>(doc, prefs, At::Client);
 				})

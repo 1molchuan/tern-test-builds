@@ -381,6 +381,43 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Record { pane: 4, action: RecordAction::Resume },
 		Request::Record { pane: 4, action: RecordAction::Stop },
 		Request::Record { pane: 4, action: RecordAction::Discard },
+		Request::LiveAudio,
+		Request::LiveReply {
+			pane:  4,
+			call:  String::from("call-ü"),
+			op:    LiveOp::Offer,
+			sdp:   Some(String::from("v=0\r\n")),
+			error: None,
+		},
+		Request::LiveReply {
+			pane:  4,
+			call:  String::from("c"),
+			op:    LiveOp::Mute,
+			sdp:   None,
+			error: Some(String::from("no microphone")),
+		},
+		Request::LiveReply {
+			pane:  4,
+			call:  String::new(),
+			op:    LiveOp::Close,
+			sdp:   None,
+			error: None,
+		},
+		Request::LiveEvent {
+			pane:  4,
+			call:  String::from("c"),
+			event: LiveEvent::Levels { input: 0.25, output: 1.0 },
+		},
+		Request::LiveEvent {
+			pane:  4,
+			call:  String::from("c"),
+			event: LiveEvent::Ended { error: Some(String::from("ICE failed")) },
+		},
+		Request::LiveEvent {
+			pane:  4,
+			call:  String::from("c"),
+			event: LiveEvent::Ended { error: None },
+		},
 	];
 	for message in requests {
 		let mut stream = Vec::new();
@@ -487,6 +524,15 @@ fn every_message_round_trips_through_a_frame() {
 		},
 		Reply::Recorded { pane: 4, cast: Bytes::from_static(b"\x1f\x8b"), error: None },
 		Reply::Recorded { pane: 4, cast: Bytes::new(), error: Some(String::from("no such pane")) },
+		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Offer },
+		Reply::LiveCall {
+			pane: 4,
+			call: String::from("c"),
+			ask:  LiveAsk::Answer { sdp: String::from("v=0\r\n") },
+		},
+		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Mute { muted: true } },
+		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Mute { muted: false } },
+		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Close },
 		Reply::SharedHosts(Vec::new()),
 		Reply::SharedHosts(vec![
 			SharedHost { address: String::from("me@devbox:8376"), name: None },

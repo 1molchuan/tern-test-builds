@@ -164,6 +164,28 @@ impl Identity {
 		Self { hops }
 	}
 
+	/// A short name for the person behind the chain, for a list a program
+	/// shows (`audio-endpoints`): its origin hop's `user@host` when that is
+	/// a machine's own user (a client started in a Tern pane brings its
+	/// local hop), else the principal that hop verified: a Tailscale login,
+	/// or an SSH key's comment (its fingerprint when it has none).
+	pub fn label(&self) -> String {
+		let Some(hop) = self.hops.first() else {
+			return String::new();
+		};
+		match hop.method {
+			Method::Local => format!("{}@{}", hop.user, hop.host),
+			Method::Tailscale => hop.principal.clone(),
+			Method::SshKey => hop
+				.principal
+				.split_once(' ')
+				.map(|(_, comment)| comment.trim())
+				.filter(|comment| !comment.is_empty())
+				.unwrap_or(&hop.principal)
+				.to_owned(),
+		}
+	}
+
 	/// The chain as the pane environment carries it ([`IDENTITY_ENV`]).
 	pub fn to_env(&self) -> String {
 		serde_json::to_string(self).unwrap_or_default()

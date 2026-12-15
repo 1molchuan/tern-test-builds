@@ -164,6 +164,86 @@ pub enum Handover {
 	Successor,
 }
 
+/// What the daemon asks the viewer hosting a live audio call's media
+/// ([`Reply::LiveCall`]): a pane program's `live-*` query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveAsk {
+	/// Start the call's peer, microphone and speaker; answer with its SDP
+	/// offer.
+	Offer,
+	/// Apply the remote SDP answer.
+	Answer {
+		/// The SDP answer.
+		sdp: String,
+	},
+	/// Stop or resume sending the microphone.
+	Mute {
+		/// Muted.
+		muted: bool,
+	},
+	/// End the call's media.
+	Close,
+}
+
+impl LiveAsk {
+	/// Which query it is, as its answer names it.
+	#[must_use]
+	pub const fn op(&self) -> LiveOp {
+		match self {
+			Self::Offer => LiveOp::Offer,
+			Self::Answer { .. } => LiveOp::Answer,
+			Self::Mute { .. } => LiveOp::Mute,
+			Self::Close => LiveOp::Close,
+		}
+	}
+}
+
+/// Which live audio query a [`Request::LiveReply`] answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveOp {
+	/// `live-offer`.
+	Offer,
+	/// `live-answer`.
+	Answer,
+	/// `live-mute`.
+	Mute,
+	/// `live-close`.
+	Close,
+}
+
+impl LiveOp {
+	/// The query's TSP name, which its `r` repeats.
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Offer => "live-offer",
+			Self::Answer => "live-answer",
+			Self::Mute => "live-mute",
+			Self::Close => "live-close",
+		}
+	}
+}
+
+/// What the viewer hosting a live audio call tells the pane's program
+/// ([`Request::LiveEvent`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiveEvent {
+	/// The microphone's and speaker's RMS levels in `[0, 1]` (TSP
+	/// `live-levels`), at most 20 a second.
+	Levels {
+		/// The microphone's.
+		input:  f32,
+		/// The speaker's.
+		output: f32,
+	},
+	/// The call's media ended on its own: its peer failed (TSP
+	/// `live-ended`).
+	Ended {
+		/// Why.
+		error: Option<String>,
+	},
+}
+
 /// What a [`Request::Record`] does to a pane's recording.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordAction {

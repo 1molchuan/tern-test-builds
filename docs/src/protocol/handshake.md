@@ -36,6 +36,7 @@ Program features:
 | `edit` | You apply `edit` events, so Tern may keep a native selection in your editors ([Native editing](input.md#native-editing)). |
 | `undo` | You apply `undo` events, so Tern may take the undo key in them. |
 | `send` | You submit text supplied in a `send` event through a composer's normal submission path. This is a capability, not readiness: the target field must also report `sendable:true`. |
+| `live-audio` | You can have a Tern on another machine host your voice call's microphone, speaker and WebRTC peer ([Live Audio](live-audio.md)). |
 
 A snapshot replays the hello first, so the `app` name and features survive a
 window restart.
@@ -102,6 +103,7 @@ Terminal features:
 | `annotate` | The `annotate` action on an `image` opens Tern's annotator over the picture and sends the drawn-on picture back as a `change` ([Pointer actions](input.md#pointer-actions)). Without the feature, keep `image` clicks on Tern's own `zoom`: an older Tern takes `annotate` for an action of yours. |
 | `window` | A `picker` takes `window = {at, size}`: `order` is a slice of a longer list that Tern lays out whole, asking for the rest with `range` events as it scrolls into sight ([Picker](../elements/lists.md#picker)). Without the feature, send the whole list in `order`. |
 | `tray` | A `col` with `role:"omp.tray"` in the `dock` is a row of live cards over the composer that Tern lays out, scrolls, selects and moves through by keyboard itself, telling you what the user asked for with `tray.*` actions ([Tray](surfaces.md#tray)). Without the feature, describe your running work another way. Tern leaves it out while its Agents tray setting is off, or while a Tern too old to draw the tray shows your session (a phone not yet updated), and a `features` event tells you when that changes. |
+| `live-audio` | Listed only when your `hello` listed it: Tern routes the `live-*` queries to a Tern on another machine that hosts the call's media, and tells you which can (`audio-endpoints`; [Live Audio](live-audio.md)). |
 | `jobs` | A `col` with `role:"omp.hud.jobs"` in the `dock`, right under the activity line, is the tree of a program's running background jobs: `omp.hud.job` rows (an empty `omp.hud.job.hook` Tern draws the branch in, an empty `omp.hud.job.dot` or `omp.hud.job.dot.queued` it draws the state in, then `omp.hud.job.name`, `omp.hud.job.tail` and an `elapsed` `omp.hud.job.time`) and an `omp.hud.job.more` count. Without the feature, send none: a Tern without it draws them as plain rows. Tern leaves it out while a Tern too old to draw them shows the pane. |
 
 ## Other queries
@@ -120,6 +122,9 @@ order you asked: in memory, or in its blob cache on disk, which it then
 loads. Asking counts as a use: when Tern
 evicts unreferenced blobs, least recently used first, the ones you just
 asked about go last.
+
+With the `live-audio` feature, the `live-offer`, `live-answer`, `live-mute`
+and `live-close` queries drive a call's media ([Live Audio](live-audio.md)).
 
 Tern answers no other query: an unknown `q` gets no reply. A `q` (or any
 message) whose body isn't valid JSON gets an `error` event, like

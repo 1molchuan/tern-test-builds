@@ -98,9 +98,9 @@ pub use self::{
 		SearchSnapshot, SelectionMode, Shown, TmuxControl, join_history, split_history,
 	},
 	surface::{
-		Blob, Document, Kind, NamedMedia, Node, ProgramFeatures, ProgramSheet, RelayedBlob, Reveal,
-		RevealAt, ScrollBy, ScrollRequest, StandIn, Surface, SurfaceBlind, SurfaceEnv, SurfaceFont,
-		SurfaceId, SurfaceMode, SurfaceState, Surfaces, TermProgram,
+		Blob, Document, Kind, LiveQuery, NamedMedia, Node, ProgramFeatures, ProgramSheet,
+		RelayedBlob, Reveal, RevealAt, ScrollBy, ScrollRequest, StandIn, Surface, SurfaceBlind,
+		SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode, SurfaceState, Surfaces, TermProgram,
 		blob_cache::prune as prune_blob_cache, wire::tsp_chunks,
 	},
 	terminfo::QueryInfo,

@@ -76,6 +76,7 @@
   - [Input and Events](protocol/input.md)
   - [Stylesheets and Icons](protocol/theme.md)
   - [Flow Control, Persistence and Security](protocol/operations.md)
+  - [Live Audio](protocol/live-audio.md)
   - [SDKs](protocol/sdks.md)
 
 # Examples

@@ -501,6 +501,20 @@ pub enum Update {
 	/// The restart a [`Update::Relaunch`] announced failed, with why
 	/// ([`wire::Reply::RestartFailed`]): the window stays.
 	RestartFailed(String),
+	/// Pane `pane`'s program asks this window, which hosts its live audio
+	/// call `call` ([`Client::offer_live_audio`]), to act on the call's
+	/// media ([`wire::Reply::LiveCall`]): answer with
+	/// [`Client::answer_live`] while [`Client::conn_id`] is still `conn`.
+	LiveCall {
+		/// The pane.
+		pane: u64,
+		/// The program's token for the call.
+		call: String,
+		/// What it asks.
+		ask:  wire::LiveAsk,
+		/// The connection it came over ([`Client::conn_id`]).
+		conn: u64,
+	},
 	/// The daemon stops for its user ([`wire::Reply::Quit`]): the window
 	/// quits, every window of its process, keeping its sessions, and
 	/// starts neither Tern nor a daemon again.
@@ -1781,6 +1795,34 @@ impl Client {
 	/// [`Update::Relaunch`].
 	pub fn offer_relaunch(&self) {
 		self.shared.send(&Request::Relaunches);
+	}
+
+	/// Tells the daemon this window hosts the live audio of the panes it
+	/// shows ([`Request::LiveAudio`]): a desktop Tern on another machine
+	/// then gets [`Update::LiveCall`]s.
+	pub fn offer_live_audio(&self) {
+		self.shared.send(&Request::LiveAudio);
+	}
+
+	/// Answers query `op` of pane `pane`'s live audio call `call`
+	/// ([`Update::LiveCall`]): with the SDP offer, or why it failed.
+	pub fn answer_live(
+		&self,
+		pane: u64,
+		call: String,
+		op: wire::LiveOp,
+		sdp: Option<String>,
+		error: Option<String>,
+	) {
+		self
+			.shared
+			.send(&Request::LiveReply { pane, call, op, sdp, error });
+	}
+
+	/// Tells pane `pane`'s program what its live audio call `call` does
+	/// ([`Request::LiveEvent`]).
+	pub fn tell_live(&self, pane: u64, call: String, event: wire::LiveEvent) {
+		self.shared.send(&Request::LiveEvent { pane, call, event });
 	}
 
 	/// Restarts Tern on this machine as it is installed now

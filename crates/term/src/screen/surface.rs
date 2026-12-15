@@ -37,9 +37,9 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Document, Hello, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, Program, ProgramFeatures,
-		ProgramSheet, RelayedBlob, Surface, SurfaceBlind, SurfaceEnv, SurfaceFont, SurfaceId,
-		SurfaceMode, SurfaceState, Surfaces, blob_cache, decor_blobs,
+		Buffer, Document, Hello, Kind, LiveQuery, MAX_BLOB, MAX_SHEETS, NamedMedia, Program,
+		ProgramFeatures, ProgramSheet, RelayedBlob, Surface, SurfaceBlind, SurfaceEnv, SurfaceFont,
+		SurfaceId, SurfaceMode, SurfaceState, Surfaces, blob_cache, decor_blobs,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -242,13 +242,15 @@ impl Screen {
 
 	/// The features the `hello` reply lists now: every one this terminal
 	/// has, but `tray` while [`SurfaceEnv::no_tray`] and what the views
-	/// cannot draw ([`Self::set_surface_blind`]). A host sends them in a
-	/// `features` event when that changes.
+	/// cannot draw ([`Self::set_surface_blind`]), plus `live-audio` for a
+	/// program that asked for it while the host routes it
+	/// ([`Self::set_live_audio`]). A host sends them in a `features` event
+	/// when that changes.
 	#[must_use]
 	pub fn surface_features(&self) -> Vec<&'static str> {
 		let no_tray = self.tsp.surfaces.env.no_tray;
 		let blind = self.tsp.blind;
-		FEATURES
+		let mut features: Vec<&'static str> = FEATURES
 			.into_iter()
 			.filter(|&feature| match feature {
 				"tray" => !no_tray,
@@ -256,7 +258,69 @@ impl Screen {
 				"inline" => !blind.inline,
 				_ => true,
 			})
-			.collect()
+			.collect();
+		if self.live_audio() {
+			features.push("live-audio");
+		}
+		features
+	}
+
+	/// Routes the program's live audio (feature `live-audio`): the `hello`
+	/// reply lists it for a program that asks for it, and its `live-*`
+	/// queries wait in [`Self::take_live_queries`] for the host, which
+	/// answers them ([`Self::live_reply`]) and tells the program what its
+	/// viewers do ([`Self::live_event`]). Off until set: a mirror never
+	/// routes, so only the screen its pseudoterminal feeds does.
+	pub const fn set_live_audio(&mut self, on: bool) {
+		self.tsp.live_audio = on;
+	}
+
+	/// Whether the program in front speaks live audio here: the host
+	/// routes it ([`Self::set_live_audio`]), the program's `hello` listed
+	/// `live-audio` and answers reach it.
+	#[must_use]
+	pub const fn live_audio(&self) -> bool {
+		self.tsp.live_audio
+			&& self.tsp.surfaces.program.answers()
+			&& match self.tsp.surfaces.program.hello() {
+				Some(hello) => hello.features.live_audio,
+				None => false,
+			}
+	}
+
+	/// Queues `query` for the host; a host that never takes them keeps
+	/// only the first few.
+	fn live_query(&mut self, query: LiveQuery) {
+		/// More than a few queries waiting at once is already unusual.
+		const MAX_PENDING: usize = 64;
+		if self.tsp.live.len() < MAX_PENDING {
+			self.tsp.live.push(query);
+		}
+	}
+
+	/// Takes the program's live audio queries since the last call, oldest
+	/// first ([`LiveQuery`]).
+	pub fn take_live_queries(&mut self) -> Vec<LiveQuery> {
+		std::mem::take(&mut self.tsp.live)
+	}
+
+	/// Queues the answer `r` to a live audio query (`{"r":"live-offer",…}`)
+	/// while the program speaks live audio ([`Self::live_audio`]): a gone
+	/// program's shell would take it as typed text.
+	pub fn live_reply(&mut self, reply: &Value) {
+		if self.live_audio() {
+			self.surface_reply("r", reply);
+		}
+	}
+
+	/// Queues a live audio event (`audio-endpoints`, `live-levels`,
+	/// `live-ended`) while the program speaks live audio
+	/// ([`Self::live_audio`]), whether or not a surface of its listens:
+	/// with the answers, as the host, not a view, says it.
+	pub fn live_event(&mut self, event: &Value) {
+		if self.live_audio() {
+			self.surface_reply("e", event);
+		}
 	}
 
 	/// What the views showing this screen cannot draw
@@ -633,6 +697,7 @@ impl Screen {
 					|p| (p.name.clone(), p.version.clone()),
 				);
 				let kinds: Vec<&str> = Kind::ALL.iter().map(|k| k.as_str()).collect();
+				let live = self.live_audio();
 				let reply = json!({
 					"r": "hello",
 					"v": VERSION,
@@ -649,6 +714,41 @@ impl Screen {
 					"hour12": self.tsp.surfaces.env.hour12,
 				});
 				self.surface_reply("r", &reply);
+				// A snapshot's replayed `hello` asks nothing of the host.
+				if live && !self.tsp.surfaces_restoring {
+					self.live_query(LiveQuery::Hello);
+				}
+			},
+			Some(q @ ("live-offer" | "live-answer" | "live-mute" | "live-close")) => {
+				if !self.live_audio() || self.tsp.surfaces_restoring {
+					return;
+				}
+				let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_owned);
+				let Some(call) = text("call").filter(|call| !call.is_empty()) else {
+					self.surface_error(None, None, format!("{q} without call"));
+					return;
+				};
+				let query = match q {
+					"live-offer" => {
+						LiveQuery::Offer { call, endpoint: text("endpoint").unwrap_or_default() }
+					},
+					"live-answer" => {
+						let Some(sdp) = text("sdp") else {
+							self.surface_error(None, None, format!("{q} without sdp"));
+							return;
+						};
+						LiveQuery::Answer { call, sdp }
+					},
+					"live-mute" => {
+						let Some(muted) = body.get("muted").and_then(Value::as_bool) else {
+							self.surface_error(None, None, format!("{q} without muted"));
+							return;
+						};
+						LiveQuery::Mute { call, muted }
+					},
+					_ => LiveQuery::Close { call },
+				};
+				self.live_query(query);
 			},
 			Some("blobs") => {
 				let ids: Vec<String> =

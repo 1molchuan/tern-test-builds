@@ -271,6 +271,8 @@ impl Daemon {
 		self.cc_end(pane);
 		// Its recording ends with it, its windows told while it is still here.
 		self.cast_ended(pane);
+		// Its calls' media stops.
+		self.live_dropped(pane);
 		let dropped = self.panes.remove(&pane);
 		if let Some(path) = dropped.as_ref().and_then(|p| p.resume_file.as_deref()) {
 			let _ = std::fs::remove_file(path);

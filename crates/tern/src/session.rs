@@ -204,6 +204,10 @@ pub struct Session {
 	/// The window key this window attaches to its hosts' daemons as
 	/// (empty: the first window; [`Self::set_window_key`]).
 	window_key:            String,
+	/// The live audio calls this window hosts for programs on other
+	/// machines ([`crate::live_audio`]).
+	#[cfg(desktop)]
+	live:                  crate::live_audio::LiveAudio,
 	/// The machines the spaces run on, this one first ([`hosts`]): each
 	/// with its daemon client and id block.
 	hosts:                 Vec<hosts::Host>,
@@ -726,6 +730,8 @@ impl Session {
 			#[cfg(unix)]
 			private_home: home,
 			window_key: String::new(),
+			#[cfg(desktop)]
+			live: crate::live_audio::LiveAudio::default(),
 			hosts: vec![hosts::Host::local(2, lenses)],
 			wakes: Wakes {
 				wake: Wake::Noop,

@@ -171,6 +171,8 @@ stencil-thread = { workspace = true, features = ["ureq"] }
 
 # Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
+# The live audio a viewer hosts for an omp on another machine (`live_audio`).
+omp-voice.workspace = true
 # The serving side of the transport: host key files, policies, publishing.
 stencil-net = { workspace = true, features = ["server"] }
 toml.workspace = true

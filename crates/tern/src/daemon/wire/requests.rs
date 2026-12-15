@@ -718,4 +718,34 @@ pub enum Request {
 		/// What to do.
 		action: RecordAction,
 	},
+	/// This client hosts the live audio of the panes it shows for their
+	/// programs (right after its hello; [`LIVE_AUDIO_LEVEL`]): a desktop
+	/// Tern on another machine. Only a [`ClientKind::Remote`] one's counts.
+	LiveAudio,
+	/// The hosting viewer's answer to [`Reply::LiveCall`] `op` of pane
+	/// `pane`'s call `call` ([`LIVE_AUDIO_LEVEL`]), which the daemon writes
+	/// to the program as the query's `r`.
+	LiveReply {
+		/// The pane.
+		pane:  u64,
+		/// The program's token for the call.
+		call:  String,
+		/// The query answered.
+		op:    LiveOp,
+		/// The SDP offer ([`LiveOp::Offer`] only).
+		sdp:   Option<String>,
+		/// Why it failed.
+		error: Option<String>,
+	},
+	/// What the hosting viewer of pane `pane`'s call `call` tells its
+	/// program ([`LIVE_AUDIO_LEVEL`]); the daemon drops it from any other
+	/// client.
+	LiveEvent {
+		/// The pane.
+		pane:  u64,
+		/// The program's token for the call.
+		call:  String,
+		/// What happened.
+		event: LiveEvent,
+	},
 }

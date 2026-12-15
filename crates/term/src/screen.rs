@@ -750,6 +750,11 @@ struct SurfaceState {
 	/// Blob ids `image` nodes named that neither the store nor the blob
 	/// cache holds, until [`Screen::take_missing_blobs`].
 	missing_blobs:      Vec<String>,
+	/// The host routes live audio ([`Screen::set_live_audio`]).
+	live_audio:         bool,
+	/// The program's live audio queries, for the host to route, until
+	/// [`Screen::take_live_queries`].
+	live:               Vec<crate::surface::LiveQuery>,
 }
 
 impl std::fmt::Debug for Screen {
@@ -888,6 +893,8 @@ impl Screen {
 				blind: crate::surface::SurfaceBlind::default(),
 				relayed_blobs: Vec::new(),
 				missing_blobs: Vec::new(),
+				live_audio: false,
+				live: Vec::new(),
 			},
 			version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
 			used_rows: AtomicU16::new(0),

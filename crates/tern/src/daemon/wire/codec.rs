@@ -285,6 +285,25 @@ impl From<&Request> for pb::Request {
 				};
 				Kind::Record(request::Record { pane: *pane, action: action as i32, title })
 			},
+			Request::LiveAudio => Kind::LiveAudio(request::LiveAudio {}),
+			Request::LiveReply { pane, call, op, sdp, error } => Kind::LiveReply(request::LiveReply {
+				pane:  *pane,
+				call:  call.clone(),
+				op:    live_op_code(*op),
+				sdp:   sdp.clone(),
+				error: error.clone(),
+			}),
+			Request::LiveEvent { pane, call, event } => {
+				use request::live_event::{Ended, Event, Levels};
+				Kind::LiveEvent(request::LiveEvent {
+					pane:  *pane,
+					call:  call.clone(),
+					event: Some(match event {
+						&LiveEvent::Levels { input, output } => Event::Levels(Levels { input, output }),
+						LiveEvent::Ended { error } => Event::Ended(Ended { error: error.clone() }),
+					}),
+				})
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -517,6 +536,25 @@ impl TryFrom<pb::Request> for Request {
 						RecordAction::Discard
 					},
 				},
+			},
+			Kind::LiveAudio(_) => Self::LiveAudio,
+			Kind::LiveReply(m) => Self::LiveReply {
+				pane:  m.pane,
+				call:  m.call,
+				op:    live_op_of(m.op)?,
+				sdp:   m.sdp,
+				error: m.error,
+			},
+			Kind::LiveEvent(m) => {
+				use request::live_event::Event;
+				Self::LiveEvent {
+					pane:  m.pane,
+					call:  m.call,
+					event: match m.event.ok_or(DecodeError::Unknown)? {
+						Event::Levels(l) => LiveEvent::Levels { input: l.input, output: l.output },
+						Event::Ended(e) => LiveEvent::Ended { error: e.error },
+					},
+				}
 			},
 		})
 	}
@@ -813,6 +851,20 @@ impl From<&Reply> for pb::Reply {
 				cast:  cast.clone(),
 				error: error.clone(),
 			}),
+			Reply::LiveCall { pane, call, ask } => {
+				let (sdp, muted) = match ask {
+					LiveAsk::Answer { sdp } => (sdp.clone(), false),
+					&LiveAsk::Mute { muted } => (String::new(), muted),
+					LiveAsk::Offer | LiveAsk::Close => (String::new(), false),
+				};
+				Kind::LiveCall(reply::LiveCall {
+					pane: *pane,
+					call: call.clone(),
+					op: live_op_code(ask.op()),
+					sdp,
+					muted,
+				})
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -993,6 +1045,16 @@ impl TryFrom<pb::Reply> for Reply {
 				}
 			},
 			Kind::Recorded(m) => Self::Recorded { pane: m.pane, cast: m.cast, error: m.error },
+			Kind::LiveCall(m) => Self::LiveCall {
+				pane: m.pane,
+				call: m.call,
+				ask:  match live_op_of(m.op)? {
+					LiveOp::Offer => LiveAsk::Offer,
+					LiveOp::Answer => LiveAsk::Answer { sdp: m.sdp },
+					LiveOp::Mute => LiveAsk::Mute { muted: m.muted },
+					LiveOp::Close => LiveAsk::Close,
+				},
+			},
 		})
 	}
 }

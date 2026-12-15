@@ -516,14 +516,18 @@ pub struct ProgramFeatures {
 	/// `docs/src/protocol/input.md`). A host keeps a native
 	/// selection in its editors only then, since keys that act on it reach
 	/// the program as nothing but that event.
-	pub edit: bool,
+	pub edit:       bool,
 	/// `undo`: it applies `undo` events. A host takes the undo key
 	/// from it in its editors only then.
-	pub undo: bool,
+	pub undo:       bool,
 	/// `send`: it atomically submits supplied text through the addressed
 	/// editable composer's ordinary submission path when that node reports
 	/// `sendable:true`.
-	pub send: bool,
+	pub send:       bool,
+	/// `live-audio`: it routes its live voice media through a viewer
+	/// (`docs/src/protocol/live-audio.md`): the `live-*` queries and the
+	/// `audio-endpoints`, `live-levels` and `live-ended` events.
+	pub live_audio: bool,
 }
 
 impl ProgramFeatures {
@@ -536,6 +540,7 @@ impl ProgramFeatures {
 				"edit" => features.edit = true,
 				"undo" => features.undo = true,
 				"send" => features.send = true,
+				"live-audio" => features.live_audio = true,
 				_ => {},
 			}
 		}
@@ -544,11 +549,55 @@ impl ProgramFeatures {
 
 	/// The names a `hello` lists for them.
 	pub(crate) fn names(self) -> Vec<&'static str> {
-		[("edit", self.edit), ("undo", self.undo), ("send", self.send)]
-			.into_iter()
-			.filter_map(|(name, on)| on.then_some(name))
-			.collect()
+		[
+			("edit", self.edit),
+			("undo", self.undo),
+			("send", self.send),
+			("live-audio", self.live_audio),
+		]
+		.into_iter()
+		.filter_map(|(name, on)| on.then_some(name))
+		.collect()
 	}
+}
+
+/// A program's live audio query (feature `live-audio`).
+///
+/// The host routes it to the viewer hosting the call's media and answers
+/// it with an `r` ([`crate::Screen::live_reply`]). [`LiveQuery::Hello`] is
+/// the program's `hello` asking for the feature, after which the host
+/// tells it the viewers that can host its audio (`audio-endpoints`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveQuery {
+	/// Its `hello` listed `live-audio` and the reply did too.
+	Hello,
+	/// `live-offer`: start call `call`'s media on viewer `endpoint` and
+	/// answer with its SDP offer.
+	Offer {
+		/// The program's token for the media connection.
+		call:     String,
+		/// The `id` of an `audio-endpoints` entry.
+		endpoint: String,
+	},
+	/// `live-answer`: apply the remote SDP answer to call `call`.
+	Answer {
+		/// The call.
+		call: String,
+		/// The SDP answer.
+		sdp:  String,
+	},
+	/// `live-mute`: stop or resume sending the microphone of call `call`.
+	Mute {
+		/// The call.
+		call:  String,
+		/// Muted.
+		muted: bool,
+	},
+	/// `live-close`: end call `call`'s media.
+	Close {
+		/// The call.
+		call: String,
+	},
 }
 
 /// What a program's `hello` said about itself: kept while the program is
