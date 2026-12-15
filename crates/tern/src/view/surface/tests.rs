@@ -1,5 +1,53 @@
 use super::*;
 
+#[cfg(desktop)]
+#[test]
+fn page_routes_follow_forwarding_and_reused_host_slots() {
+	use crate::{
+		daemon::{
+			client::{self, Welcome},
+			identity::Identity,
+			wire,
+		},
+		session::Session,
+		settings::{RemoteLocalhost, Settings},
+	};
+
+	let mut session = Session::new(Settings::default(), std::env::temp_dir(), true);
+	let attach = |session: &mut Session, address: &str| {
+		let (client, _) = client::recording(wire::VERSION, None);
+		let welcome = Welcome {
+			ids:      1 << 20,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  wire::VERSION,
+			plugins:  None,
+			window:   None,
+		};
+		let id = session.attach_client(address, client.clone(), welcome).expect("a host");
+		(id, client)
+	};
+	let mut cache = Rc::default();
+	let (slot, first) = attach(&mut session, "box");
+	session.settings.remote_localhost = RemoteLocalhost::Host;
+	let routes = Routes::snapshot(&mut cache, &session);
+	assert!(Rc::ptr_eq(&routes, &Routes::snapshot(&mut cache, &session)));
+	session.settings.remote_localhost = RemoteLocalhost::ThisMachine;
+	let local = Routes::snapshot(&mut cache, &session);
+	assert_eq!(local.localhost, RemoteLocalhost::ThisMachine);
+	assert!(local.hosts[&slot].client.same(&first));
+
+	// The same slot and incarnation can name a different link entirely.
+	session.detach_host(slot);
+	let (reused, second) = attach(&mut session, "other");
+	assert_eq!(reused, slot);
+	assert!(Routes::snapshot(&mut cache, &session).hosts[&slot].client.same(&second));
+	session.detach_host(slot);
+	assert!(Routes::snapshot(&mut cache, &session).hosts.is_empty());
+}
+
 const RECORDING: &str = r##"{"t":1,"dir":"out","verb":"o","body":{"id":"s:1","mode":"inline"}}
 {"t":1,"dir":"out","verb":"t","body":{"sf":"s:1","dark":{"accent":"#8abeb7"}}}
 {"t":2,"dir":"in","verb":"e","body":{"ev":"ack","sf":"s:1","s":1}}

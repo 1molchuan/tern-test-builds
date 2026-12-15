@@ -277,10 +277,7 @@ impl Runs {
 				continue;
 			};
 			let timer = clock_of(since);
-			let text = timer.text(now);
-			if ui.text_content(shown.time) != text {
-				ui.set_text(shown.time, &text);
-			}
+			ui.set_frame_text(shown.time, &timer.text(now));
 			if let Some(due) = timer.due(now) {
 				next = Some(next.map_or(due, |n| n.min(due)));
 			}
@@ -414,9 +411,7 @@ impl Run {
 			ui.set_text(el, &state);
 		}
 		ui.set_attr(el, "data-tone", tone);
-		if ui.text_content(clock_el) != time {
-			ui.set_text(clock_el, &time);
-		}
+		ui.set_frame_text(clock_el, &time);
 		let running = match self.phase {
 			Phase::Running { stopping, .. } => Some(stopping),
 			_ => None,

@@ -221,9 +221,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 				_ => Rate::at(value, now),
 			};
 			let text = clock::rate_text(rate.value(now), &unit);
-			if cx.ui.text_content(m.el) != text {
-				cx.ui.set_text(m.el, &text);
-			}
+			cx.ui.set_frame_text(m.el, &text);
 			cx.st
 				.clocks
 				.rates

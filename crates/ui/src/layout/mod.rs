@@ -493,9 +493,9 @@ impl Document {
 	}
 
 	/// Whether a glyph capture can use the last published paragraphs for
-	/// `target` without a layout pass. The caller has resolved styles on the
-	/// path to `target`; styles below it and the other spans sharing its
-	/// lines may still be pending. Unrelated geometry changes can move the
+	/// `target` without a layout pass. The caller may use the last published
+	/// styles on the path to `target` for the old presentation; the other
+	/// spans sharing its lines must be current. Unrelated changes can move the
 	/// destination next frame, but do not change the old presentation origin.
 	pub fn has_retained_glyph_layout(&self, target: NodeId) -> bool {
 		if self.layout.viewport != self.viewport

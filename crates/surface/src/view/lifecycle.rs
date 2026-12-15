@@ -387,29 +387,38 @@ impl View {
 			}
 		}
 		st.composer.fresh = fresh;
-		for &el in &st.regions {
-			ui.toggle_class(el, "sf-still", env.reduce_motion);
-			ui.toggle_class(el, "sf-paused", !env.visible);
-			ui.toggle_class(el, "sf-unfocused", !env.focused);
-			ui.toggle_class(el, "sf-folded", folded);
-			ui.toggle_class(el, "sf-blurred", !env.window_focused);
-			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
-			ui.toggle_class(el, "sf-md-theme", env.theme_markdown);
-			ui.toggle_class(el, "sf-thoughts-open", expand_thoughts);
-			ui.toggle_class(el, "sf-wrap-code", env.wrap_code);
-			ui.toggle_class(el, "sf-fresh", st.composer.fresh);
-			ui.toggle_class(el, "sf-compact", env.compact);
-			for chat in Chat::ALL {
-				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
-			}
-			let sized = chat_skin && env.chat.sized();
-			for width in ChatWidth::ALL {
-				if let Some(class) = width.class() {
-					ui.toggle_class(el, class, sized && width == env.chat_width);
+		// A new document revision needn't change any region class. Diff
+		// these once per view, before interning tokens or visiting the DOM.
+		let classes = [
+			env.reduce_motion.then_some("sf-still"),
+			(!env.visible).then_some("sf-paused"),
+			(!env.focused).then_some("sf-unfocused"),
+			folded.then_some("sf-folded"),
+			(!env.window_focused).then_some("sf-blurred"),
+			(!env.sized_headings).then_some("sf-h-annotated"),
+			env.theme_markdown.then_some("sf-md-theme"),
+			expand_thoughts.then_some("sf-thoughts-open"),
+			env.wrap_code.then_some("sf-wrap-code"),
+			fresh.then_some("sf-fresh"),
+			env.compact.then_some("sf-compact"),
+			st.look.skin.map(Chat::class),
+			st.look.skin.filter(|chat| chat.sized()).and(env.chat_width.class()),
+			chat_skin.then_some(env.intro.class()),
+		];
+		if st.sync.classes != classes {
+			for (old, new) in st.sync.classes.iter_mut().zip(classes) {
+				if *old == new {
+					continue;
 				}
-			}
-			for intro in Intro::ALL {
-				ui.toggle_class(el, intro.class(), chat_skin && intro == env.intro);
+				for &el in &st.regions {
+					if let Some(class) = *old {
+						ui.remove_class(el, class);
+					}
+					if let Some(class) = new {
+						ui.add_class(el, class);
+					}
+				}
+				*old = new;
 			}
 		}
 		// The version the last sync drew, when the program drew since.
@@ -546,7 +555,7 @@ impl View {
 					*rate = crate::clock::Rate::at(rate.to, now);
 					let text = crate::clock::rate_text(rate.to, unit);
 					if cx.ui.text_content(*el) != text {
-						cx.ui.set_text(*el, &text);
+						cx.ui.set_frame_text(*el, &text);
 						changed = true;
 					}
 					*settled = true;
@@ -867,9 +876,7 @@ impl View {
 			if !moving && *settled {
 				continue;
 			}
-			// The rate owns a plain text label; set_text checks it in place
-			// before invoking text effects or invalidating layout.
-			ui.set_text(*el, &crate::clock::rate_text(rate.value(now), unit));
+			ui.set_frame_text(*el, &crate::clock::rate_text(rate.value(now), unit));
 			*settled = !moving;
 			if moving {
 				due(now);

@@ -1807,6 +1807,8 @@ pub(crate) struct Look {
 /// on the regions, its stylesheets and the document versions.
 #[derive(Default)]
 struct Synced {
+	/// The flags, chat skin, width and intro classes on all three regions.
+	classes:        [Option<&'static str>; 14],
 	/// The `o` role the regions carry as `data-surface`.
 	role:           Option<String>,
 	/// The program's `hello` name (`omp`, `hermes`) the regions carry as

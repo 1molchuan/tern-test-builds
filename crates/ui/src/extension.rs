@@ -267,6 +267,12 @@ pub trait ElementExtension: Any {
 	fn replace_text(&self) -> Option<ReplaceText> {
 		None
 	}
+
+	/// As [`Self::replace_text`], for [`Document::set_frame_text`]. May
+	/// choose the effect at flush instead of resolving pending styles now.
+	fn replace_frame_text(&self) -> Option<ReplaceText> {
+		self.replace_text()
+	}
 }
 
 /// Replaces text for [`Document::set_text`].
@@ -821,9 +827,15 @@ pub(crate) fn text_changed(doc: &mut Document, node: NodeId) {
 /// Lets the extensions whose longhands the document's styles declare
 /// replace `node`'s text ([`ElementExtension::replace_text`]), in id order:
 /// whether one did. One bitset test in documents declaring none.
-pub(crate) fn replace_text(doc: &mut Document, node: NodeId, text: &str) -> bool {
+pub(crate) fn replace_text(doc: &mut Document, node: NodeId, text: &str, frame: bool) -> bool {
 	bits(doc.styles.declared_extensions()).any(|i| {
-		let Some(replace) = doc.extensions.slots.get(i).and_then(|e| e.replace_text()) else {
+		let Some(replace) = doc.extensions.slots.get(i).and_then(|e| {
+			if frame {
+				e.replace_frame_text()
+			} else {
+				e.replace_text()
+			}
+		}) else {
 			return false;
 		};
 		replace(doc, ExtensionId(i as u8), node, text)

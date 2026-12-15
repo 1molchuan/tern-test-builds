@@ -13987,6 +13987,26 @@ fn a_fitter_observes_descendant_layout_becoming_available_while_offscreen() {
 }
 
 #[test]
+fn fitting_a_new_revision_switches_region_classes_on_all_three_hosts() {
+	let mut pane = Pane::new();
+	pane.chat = Chat::Reader;
+	pane.main(&[json!({"id": "t", "k": "text", "p": {"text": "first"}})]);
+	pane.sync();
+	for (chat, focused, text) in [(Chat::Console, false, "second"), (Chat::Reader, true, "third")] {
+		pane.chat = chat;
+		pane.focused = focused;
+		pane.frame(json!([["set", "t", {"text": text}]]));
+		pane.fit();
+		for selector in [".sf-main", ".sf-dock", ".sf-layer"] {
+			let region = all(&pane, selector)[0];
+			assert_eq!(pane.app.ui.has_class(region, "sf-unfocused"), !focused);
+			assert_eq!(pane.app.ui.has_class(region, "sf-chat-console"), chat == Chat::Console);
+			assert_eq!(pane.app.ui.has_class(region, "sf-chat-reader"), chat == Chat::Reader);
+		}
+	}
+}
+
+#[test]
 fn a_fit_with_nothing_changed_does_no_work() {
 	// Fits of every trigger: a clamped code block (its box, width and rows
 	// window), an output preview (its visible part) and the composer's bar.

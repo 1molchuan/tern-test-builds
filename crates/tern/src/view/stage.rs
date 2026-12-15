@@ -855,6 +855,9 @@ pub struct Stage {
 	/// be frozen). Only stages drawn inside this tick can satisfy its sync.
 	ticks:              u64,
 	in_tick:            bool,
+	/// Shared by the visible, warm and thumbnail surface passes.
+	#[cfg(native)]
+	pub(super) routes:  std::rc::Rc<super::surface::Routes>,
 	/// Index of [`Self::panes`] by pane id.
 	pane_index:         HashMap<u64, usize>,
 	/// A divider drag in progress.
@@ -2443,7 +2446,7 @@ fn sync(app: &mut Tern) {
 	let pacing = *FOCUS_PACE;
 	let dim = app.session.settings.unfocused_dim;
 	let shown = super::surface::Cx::of(app, true);
-	let hidden = warm.is_some().then(|| super::surface::Cx::of(app, false));
+	let hidden = warm.is_some().then(|| shown.hidden());
 	let mut unfloated = Vec::new();
 	// Panes that have waited on you long enough to wear the attention ring
 	// while they show unfocused (the needs-you ladder, `inbox::RING_MS`).
@@ -4487,8 +4490,7 @@ pub fn fit(app: &mut Tern) {
 	}
 	super::surface::answer(app, asks);
 	if app.stage.warming.is_some() {
-		let hidden = super::surface::Cx::of(app, false);
-		fit_warm(app, &hidden);
+		fit_warm(app, &shown.hidden());
 	}
 	if resized {
 		super::tabbar::sync(app);

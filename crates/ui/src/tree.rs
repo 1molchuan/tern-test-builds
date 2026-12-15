@@ -2142,12 +2142,23 @@ impl Document {
 	/// Replaces the content of `id` with `text` (DOM `textContent = …`). On a
 	/// text node, sets its text.
 	pub fn set_text(&mut self, id: NodeId, text: &str) {
+		self.replace_text(id, text, false);
+	}
+
+	/// Like [`Self::set_text`] for live labels whose text effects can wait
+	/// for the next cascade. The DOM changes at once; extensions need not
+	/// resolve pending styles between writes.
+	pub fn set_frame_text(&mut self, id: NodeId, text: &str) {
+		self.replace_text(id, text, true);
+	}
+
+	fn replace_text(&mut self, id: NodeId, text: &str, frame: bool) {
 		// Writing the text it holds (a label set every sync) changes nothing,
 		// and asks no extension to replace it.
 		if self.holds_text(id, text) {
 			return;
 		}
-		if !crate::extension::replace_text(self, id, text) {
+		if !crate::extension::replace_text(self, id, text, frame) {
 			self.commit_text(id, text);
 		}
 	}

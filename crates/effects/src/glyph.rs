@@ -1163,7 +1163,11 @@ impl ElementExtension for Glyphs {
 	}
 
 	fn replace_text(&self) -> Option<stencil_ui::ReplaceText> {
-		Some(css_set_text)
+		Some(css_set_text::<false>)
+	}
+
+	fn replace_frame_text(&self) -> Option<stencil_ui::ReplaceText> {
+		Some(css_set_text::<true>)
 	}
 }
 
@@ -1308,11 +1312,24 @@ struct PendingCss {
 	controlled: bool,
 }
 
+impl PendingCss {
+	fn of(doc: &Document, node: NodeId) -> Option<Self> {
+		let owner = css_owner(doc, node)?;
+		let mode = text_effect(&doc.node(owner).style().computed);
+		if !matches!(mode, TextEffect::Morph | TextEffect::Numeric) {
+			return None;
+		}
+		let controlled = css_controlled(doc, owner, css_progress(doc, owner));
+		Some(Self { owner, mode, controlled })
+	}
+}
+
 /// What drives a queued replacement.
 #[derive(Clone, Copy)]
 enum MorphDrive {
 	Programmatic(GlyphTransition),
-	Css(PendingCss),
+	/// `None` for a frame label whose owner is chosen after the cascade.
+	Css(Option<PendingCss>),
 }
 
 /// Compare a roll's final value to what was actually displayed, not a
@@ -1363,6 +1380,16 @@ impl PendingMorph {
 				options.blur,
 			),
 			MorphDrive::Css(pending) => {
+				let pending = match pending {
+					Some(css) => css,
+					None => {
+						let css = PendingCss::of(doc, target)?;
+						if css.mode != TextEffect::Numeric {
+							self.numeric = None;
+						}
+						css
+					},
+				};
 				if !doc.contains(pending.owner) {
 					return None;
 				}
@@ -1749,8 +1776,8 @@ impl DocumentGlyphEffects for Document {
 			glyphs.morphs.get(&node).is_some_and(|morph| {
 				!self.reduced_motion
 					&& match morph.drive {
-						MorphDrive::Programmatic(_) => true,
-						MorphDrive::Css(css) => {
+						MorphDrive::Programmatic(_) | MorphDrive::Css(None) => true,
+						MorphDrive::Css(Some(css)) => {
 							!css.controlled
 								|| (css_progress(self, css.owner) < 1.0
 									&& self.anim().running().contains(&css.owner))
@@ -1863,9 +1890,10 @@ fn change_glyph_text(
 		MorphDrive::Programmatic(options) => {
 			millis(options.duration_ms) == 0.0 && millis(options.stagger_ms) == 0.0
 		},
-		MorphDrive::Css(css) => {
+		MorphDrive::Css(Some(css)) => {
 			!css.controlled && css_duration(&doc.node(css.owner).style().computed) <= 0.0
 		},
+		MorphDrive::Css(None) => false,
 	};
 	// A node the last layout did not render shows nothing to move from.
 	if doc.reduced_motion || instant || state(doc).is_none() || !doc.rendered(node) {
@@ -1889,7 +1917,7 @@ fn change_glyph_text(
 	}
 	if doc.needs_flush() {
 		if matches!(drive, MorphDrive::Programmatic(_)) {
-			// The CSS setter already resolved the effect owner's path.
+			// CSS either resolved the owner or will choose it at flush.
 			doc.resolve_pending_styles(node);
 		}
 		if !doc.has_retained_glyph_layout(node) {
@@ -2173,7 +2201,12 @@ fn numeric_offset(snapshot: &GlyphSnapshot, offset: f32, direction: f32) -> f32 
 /// owners ([`ElementExtension::replace_text`]). Only existing or candidate
 /// owners resolve pending styles, leaving plain-text row fills batched even
 /// when another part of the document uses CSS text effects.
-fn css_set_text(doc: &mut Document, id: ExtensionId, node: NodeId, value: &str) -> bool {
+fn css_set_text<const FRAME: bool>(
+	doc: &mut Document,
+	id: ExtensionId,
+	node: NodeId,
+	value: &str,
+) -> bool {
 	if !doc.contains(node) {
 		return false;
 	}
@@ -2202,40 +2235,41 @@ fn css_set_text(doc: &mut Document, id: ExtensionId, node: NodeId, value: &str) 
 	// path that may hold an owner: the index reads live DOM features
 	// (pending class changes included), and an existing owner resolves too,
 	// its declaration may have gone.
-	if doc.styles_pending(node) {
+	let pending = doc.styles_pending(node);
+	if pending {
 		let effect = properties().effect;
 		if !doc.inclusive_ancestors(node).any(|ancestor| {
 			glyphs.css_nodes.contains(&ancestor) || doc.may_declare_style(ancestor, effect)
 		}) {
 			return false;
 		}
-		#[cfg(test)]
-		glyphs
-			.forced_resolutions
-			.set(glyphs.forced_resolutions.get() + 1);
-		doc.resolve_pending_styles(node);
+		if !FRAME {
+			#[cfg(test)]
+			glyphs
+				.forced_resolutions
+				.set(glyphs.forced_resolutions.get() + 1);
+			doc.resolve_pending_styles(node);
+		}
 	}
-	let Some(owner) = css_owner(doc, node) else {
-		return false;
+	// A batch of counters may all change their effect class in this tick.
+	// Keep the old glyphs now, but let the normal cascade decide whether
+	// to animate them. A selector-index hit alone doesn't imply a match.
+	let css = if FRAME && pending {
+		None
+	} else {
+		let Some(css) = PendingCss::of(doc, node) else {
+			return false;
+		};
+		Some(css)
 	};
-	let mode = text_effect(&doc.node(owner).style().computed);
-	if !matches!(mode, TextEffect::Morph | TextEffect::Numeric) {
-		return false;
-	}
 	let previous = doc.text_content(node);
 	if previous == value {
 		return true;
 	}
-	let numeric = (mode == TextEffect::Numeric)
+	let numeric = css
+		.is_none_or(|css| css.mode == TextEffect::Numeric)
 		.then(|| Roll::Css(previous.trim().parse().ok(), value.trim().parse().ok()));
-	let controlled = css_controlled(doc, owner, css_progress(doc, owner));
-	change_glyph_text(
-		doc,
-		node,
-		value,
-		numeric,
-		MorphDrive::Css(PendingCss { owner, mode, controlled }),
-	);
+	change_glyph_text(doc, node, value, numeric, MorphDrive::Css(css));
 	true
 }
 
@@ -2678,6 +2712,36 @@ mod tests {
 		});
 		doc.set_text(node, "20");
 		assert!(doc.glyph_effects_active(node), "the reloaded rule intercepts before a flush");
+	}
+
+	#[test]
+	fn frame_labels_use_the_final_effect_without_resolving_intermediate_classes() {
+		let (mut doc, parent) = label("");
+		assert!(
+			doc.add_sheet(
+				"frame-label.css",
+				".rolling div { -stencil-text-effect: numeric }
+				 .moving div { -stencil-text-effect: morph; -stencil-text-duration: 1s }"
+			)
+			.is_empty()
+		);
+		let node = doc.create(Tag::Div);
+		doc.append(parent, node);
+		doc.set_text(node, "aab");
+		doc.update(doc.now);
+		doc.add_class(parent, "rolling");
+		doc.set_frame_text(node, "aa");
+		doc.remove_class(parent, "rolling");
+		doc.add_class(parent, "moving");
+		doc.set_frame_text(node, "a");
+		assert_eq!(glyphs(&doc).forced_resolutions.get(), 0);
+		doc.update(doc.now);
+		let entry = &glyphs(&doc).entries[&node];
+		let MotionKind::Morph { old, matched, .. } = &entry.motion.as_ref().unwrap().kind else {
+			panic!("the final style selects morph");
+		};
+		assert_eq!(old.clusters[2].text, "b", "the original presentation is retained");
+		assert_eq!(matched, &[Some(0)], "morph pairs from the left, unlike numeric");
 	}
 
 	#[test]

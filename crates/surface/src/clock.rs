@@ -254,8 +254,11 @@ impl Timers {
 					None => ui.text_content(*el) == text,
 				};
 				if !same {
-					crate::kinds::motion::elapsed_paint(ui, *el, timer, now);
-					ui.set_text(*el, &text);
+					// Only a change of period can cross the tenths cutoff.
+					if seen.is_none_or(|s| s.step.0 != step.0) {
+						crate::kinds::motion::elapsed_paint(ui, *el, timer, now);
+					}
+					ui.set_frame_text(*el, &text);
 				}
 				self.shown.insert(*el, Shown { step, text });
 			}
@@ -428,6 +431,47 @@ mod tests {
 		assert_eq!(timers.formatted, 12);
 		timers.tick(&mut ui, 1000.0);
 		assert_eq!(timers.formatted, 13, "the stopped timer is not formatted again");
+	}
+
+	#[test]
+	fn timers_crossing_the_tenths_cutoff_share_the_frame_cascade() {
+		use stencil_effects::glyph::DocumentGlyphEffects;
+		use stencil_ui::{Tag, css::Property};
+
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = Document::new();
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut ui.fonts)
+			.expect("the Geist faces parse");
+		ui.set_viewport(800.0, 800.0, 1.0);
+		assert!(
+			ui.add_sheet(
+				"clocks.css",
+				"div { -stencil-text-effect: numeric; -stencil-text-duration: 320ms }
+				 div.sf-fast { -stencil-text-effect: none; opacity: .5 }"
+			)
+			.is_empty()
+		);
+		let mut timers = Timers::default();
+		for id in 0..16 {
+			let el = ui.create(Tag::Div);
+			ui.append(ui.body(), el);
+			let age = if id % 2 == 0 { 59_900.0 } else { -60_000.0 };
+			timers.insert(id.to_string(), (el, Timer::new(0.0, age, None, Format::Short)));
+		}
+		timers.tick(&mut ui, 0.0);
+		ui.update(0.0);
+		timers.tick(&mut ui, 100.0);
+		for (el, timer) in timers.values() {
+			assert_eq!(ui.text_content(*el), timer.text(100.0));
+			let opacity = ui.node(*el).style().computed.number(Property::Opacity);
+			assert_eq!(opacity, Some(if timer.countdown { 1.0 } else { 0.5 }), "not yet cascaded");
+		}
+		ui.update(100.0);
+		for (el, timer) in timers.values() {
+			assert_eq!(ui.has_class(*el, "sf-fast"), timer.countdown);
+			assert_eq!(ui.glyph_effects_active(*el), !timer.countdown, "only whole seconds roll");
+		}
 	}
 
 	#[test]

@@ -73,6 +73,8 @@
 //! document clock ([`Plays`], [`pump`]), whichever pane has focus by then,
 //! so a recorded turn streams in while the script moves elsewhere.
 
+#[cfg(native)]
+use std::rc::Rc;
 use std::{collections::VecDeque, fmt, path::PathBuf, str::FromStr, sync::Arc};
 
 use serde_json::{Value, json};
@@ -289,7 +291,8 @@ pub struct Cx {
 	/// The routes of the attached remote hosts' pages: a chat's `web`
 	/// pages load their host's files and `localhost`
 	/// ([`stencil_surface::Env::web`], [`super::file::served`]).
-	pub routes: Vec<(crate::session::hosts::HostId, stencil_webview::WebAddresses)>,
+	#[cfg(native)]
+	routes:     Rc<Routes>,
 }
 
 impl Look {
@@ -338,28 +341,34 @@ impl Look {
 
 impl Cx {
 	/// The window's context for pane views.
-	pub fn of(app: &Tern, visible: bool) -> Self {
+	pub fn of(app: &mut Tern, visible: bool) -> Self {
 		Self {
 			stage_tick: app.stage.surface_tick().filter(|_| visible),
 			session:    app.session.version,
 			look:       Look::of(app, visible),
 			images:     app.notebooks.images.clone(),
-			routes:     routes(&app.session),
+			#[cfg(native)]
+			routes:     Routes::snapshot(&mut app.stage.routes, &app.session),
 		}
 	}
 
 	/// This context as a hidden pass (`visible: false`, no stage tick).
-	fn hidden(&self) -> Self {
+	pub(super) fn hidden(&self) -> Self {
 		Self { stage_tick: None, look: Look { visible: false, ..self.look }, ..self.clone() }
 	}
 
+	#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "only native has host routes"))]
 	fn route(&self, pane: u64) -> Option<&stencil_webview::WebAddresses> {
-		let host = crate::session::hosts::host_of(pane);
-		self
-			.routes
-			.iter()
-			.find(|(id, _)| *id == host)
-			.map(|(_, route)| route)
+		#[cfg(native)]
+		{
+			let host = crate::session::hosts::host_of(pane);
+			self.routes.hosts.get(&host)?.addresses.as_ref()
+		}
+		#[cfg(not(native))]
+		{
+			let _ = pane;
+			None
+		}
 	}
 
 	/// Session mutations version pane metadata (directory, caption, git
@@ -369,23 +378,58 @@ impl Cx {
 	}
 }
 
-/// The routes of the attached remote hosts' pages ([`Cx::routes`]).
-#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native asks the hosts' links"))]
-fn routes(
-	session: &crate::session::Session,
-) -> Vec<(crate::session::hosts::HostId, stencil_webview::WebAddresses)> {
-	#[cfg(native)]
-	{
-		session
-			.hosts()
-			.iter()
-			.filter_map(|host| Some((host.id, super::file::served::host_addresses(session, host.id)?)))
-			.collect()
-	}
-	#[cfg(not(native))]
-	{
-		let _ = session;
-		Vec::new()
+/// A login fixes the host's forwarding policy. Attach, reconnect (even to
+/// the same daemon) and loss change the link incarnation. A slot can also
+/// be reused between frames, so check the client itself as well.
+#[cfg(native)]
+struct Route {
+	client:      crate::daemon::client::Client,
+	incarnation: u64,
+	addresses:   Option<stencil_webview::WebAddresses>,
+}
+
+/// The window's remote page routes. Reading a route from the client locks
+/// its session and clones the service description; never do it per tick.
+#[cfg(native)]
+#[derive(Default)]
+pub(super) struct Routes {
+	localhost: crate::settings::RemoteLocalhost,
+	hosts:     stencil_hash::HashMap<crate::session::hosts::HostId, Route>,
+}
+
+#[cfg(native)]
+impl Routes {
+	fn snapshot(cache: &mut Rc<Self>, session: &crate::session::Session) -> Rc<Self> {
+		let localhost = session.settings.remote_localhost;
+		let attached = session.hosts().iter().filter_map(|host| {
+			if host.is_local() {
+				return None;
+			}
+			Some((host.id, host.link.incarnation, host.link.client()?))
+		});
+		let mut count = 0;
+		let current = cache.localhost == localhost
+			&& attached.clone().all(|(id, incarnation, client)| {
+				count += 1;
+				cache.hosts.get(&id).is_some_and(|route| {
+					route.incarnation == incarnation && route.client.same(client)
+				})
+			})
+			&& count == cache.hosts.len();
+		if !current {
+			let hosts = attached
+				.map(|(id, incarnation, client)| {
+					let route = Route {
+						client: client.clone(),
+						incarnation,
+						addresses: client.page_addresses(localhost),
+					};
+					(id, route)
+				})
+				.collect();
+			*cache = Rc::new(Self { localhost, hosts });
+		}
+		Rc::clone(cache)
 	}
 }
 
