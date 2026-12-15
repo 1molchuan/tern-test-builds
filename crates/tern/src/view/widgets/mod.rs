@@ -857,33 +857,34 @@ fn bar_press(app: &mut Tern, x: f32, y: f32) {
 	}
 	let hit = app.ui.hit_test(x, y).and_then(|n| app.ui.closest(n, ".wg"));
 	let key = hit.filter(|&node| index_of(app, node).is_some());
-	let mut items = key.map_or_default(|key| widget_items(app, key));
-	if !items.is_empty() {
-		items.push(MenuItem::separator());
-	}
-	items.push(
+	let mut bar = vec![
 		MenuItem::new(tr!("widgets.mod.edit_widgets"))
 			.lead(stencil_tern_icons::Icon::Sliders)
 			.on_click(|doc| crate::view::defer(doc, edit)),
-	);
+	];
 	if hidden(app).is_some() {
 		let command = super::commands::Command::WidgetBar;
-		items.push(
+		bar.push(
 			MenuItem::new(tr!("widgets.mod.hide_widget_bar"))
 				.lead(command.icon())
 				.sub(menus::keycaps(command))
 				.on_click(move |doc| crate::view::defer(doc, move |app| command.run(app))),
 		);
 	}
+	let items = match key {
+		Some(key) => widget_items(app, key, bar),
+		None => bar,
+	};
 	menus::open_at(app, x, y, items);
 }
 
 /// Widget `key`'s menu items: its name, its styles (when it offers more
-/// than one, each previewed on the widget while it has the highlight), and
-/// Remove.
-fn widget_items(app: &Tern, key: NodeId) -> Vec<MenuItem> {
+/// than one, each previewed on the widget while it has the highlight), the
+/// `bar`'s own rows (the bar's menu: Edit widgets, Hide widget bar), and
+/// Remove last.
+fn widget_items(app: &Tern, key: NodeId, bar: Vec<MenuItem>) -> Vec<MenuItem> {
 	let Some(at) = index_of(app, key) else {
-		return Vec::new();
+		return bar;
 	};
 	let placed = &app.session.settings.widgets[at];
 	let offered = styles(app, placed);
@@ -903,6 +904,10 @@ fn widget_items(app: &Tern, key: NodeId) -> Vec<MenuItem> {
 				.on_click(move |doc| crate::view::defer(doc, move |app| restyle(app, key, style))),
 			);
 		}
+		items.push(MenuItem::separator());
+	}
+	if !bar.is_empty() {
+		items.extend(bar);
 		items.push(MenuItem::separator());
 	}
 	items.push(

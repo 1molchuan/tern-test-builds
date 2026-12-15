@@ -600,6 +600,7 @@ fn row_menu(app: &mut Tern, line: String, x: f32, y: f32) {
 		MenuItem::separator(),
 		MenuItem::new(tr!("stage.term_history.delete"))
 			.lead(Icon::Trash)
+			.danger()
 			.on_click(move |doc| {
 				let del = del.clone();
 				super::defer(doc, move |app| forget(app, &del));

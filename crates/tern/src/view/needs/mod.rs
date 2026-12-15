@@ -1678,9 +1678,9 @@ fn go_to(app: &mut Tern, shelf: Shelf, pane: u64) {
 }
 
 /// Opens card `front`'s Options at viewport `at`, else under its Options
-/// button: the ask's own answers with their keys, then Peek, Go to tab,
-/// Snooze 10 min, Mute this tab, and Allow all N for folded identical
-/// approvals.
+/// button: the ask's own answers with their keys (and Allow all N for folded
+/// identical approvals), then Peek and Go to tab, then Snooze 10 min and
+/// Mute this tab.
 fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 	let Some(item) = app.needs.model.item(front) else {
 		return;
@@ -1699,6 +1699,14 @@ fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 		it
 	};
 	let mut items: Vec<MenuItem> = card::answers(item).into_iter().map(item_of).collect();
+	let answerable = item.prompt.as_ref().is_some_and(|p| p.answerable());
+	if group == Group::Approvals && panes > 1 && answerable {
+		items.push(item_of(Choice {
+			label: tr!("stage.needs.allow_all", count = panes),
+			keys:  String::new(),
+			act:   Act::AllowAll,
+		}));
+	}
 	if !items.is_empty() {
 		items.push(MenuItem::separator());
 	}
@@ -1710,6 +1718,7 @@ fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 		keys:  String::new(),
 		act:   Act::GoTo,
 	}));
+	items.push(MenuItem::separator());
 	if group != Group::Failed {
 		items.push(item_of(Choice {
 			label: tr!("stage.needs.snooze").into_owned(),
@@ -1722,14 +1731,6 @@ fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 		keys:  String::new(),
 		act:   Act::Mute,
 	}));
-	let answerable = item.prompt.as_ref().is_some_and(|p| p.answerable());
-	if group == Group::Approvals && panes > 1 && answerable {
-		items.push(item_of(Choice {
-			label: tr!("stage.needs.allow_all", count = panes),
-			keys:  String::new(),
-			act:   Act::AllowAll,
-		}));
-	}
 	let opt = surface(app, shelf)
 		.cards
 		.get(&front)

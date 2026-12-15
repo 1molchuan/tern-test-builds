@@ -494,7 +494,7 @@ fn add(app: &mut Tern, tile: NodeId) {
 /// Opens widget `key`'s menu under it: its styles, Remove.
 pub fn open_menu(app: &mut Tern, key: NodeId) {
 	let root = key;
-	let items = widget_items(app, key);
+	let items = widget_items(app, key, Vec::new());
 	if !items.is_empty() {
 		menus::toggle_below(app, root, items);
 	}

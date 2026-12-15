@@ -11,8 +11,8 @@
 //! - **A pill under the top bar** (`.lk-pill`) names the host and the try, and
 //!   offers Retry, which goes busy in place.
 //! - **Typing is held and counted** ([`crate::session::Session::held_keys`]): a
-//!   chip over the key row says how many keys wait for the host; a press offers
-//!   Send when back (what happens anyway) or Drop.
+//!   chip over the key row says how many keys wait for the host; they go once
+//!   it is back, and a press on the chip offers to Drop them.
 //!
 //! Once the host failed, or [`FAIL_MS`] passed without it, a **failure
 //! banner** borrows the top bar in the pill's place and stays (an error
@@ -371,16 +371,14 @@ fn open_host(app: &mut Tern, host: HostId) {
 	super::prefs::open_host(app, host);
 }
 
-/// A press on the held keys' chip: Send when back or Drop.
+/// A press on the held keys' chip: Drop them (they go when the link is back
+/// unless dropped).
 fn keys_menu(app: &mut Tern, anchor: NodeId) {
 	let Some((_, pane)) = lost(app) else { return };
 	touch::haptic(app, Haptic::Selection);
 	let r = app.ui.rect(anchor).raw();
 	let drop = tr!("stage.link.drop_held_keys", count = held(app, pane));
 	let items = vec![
-		stencil_kit::MenuItem::new(tr!("stage.link.send_when_back"))
-			.lead(Icon::Send)
-			.on_click(|_| {}),
 		stencil_kit::MenuItem::new(drop)
 			.lead(Icon::Trash)
 			.danger()

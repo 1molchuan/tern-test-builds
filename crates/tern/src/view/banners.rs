@@ -563,7 +563,7 @@ fn phone_cancel(app: &mut Tern, slot: NodeId) {
 	}
 }
 
-/// A long press on card `slot`: Open, Dismiss, Mute this tab.
+/// A long press on card `slot`: Open pane, Mute this tab, Dismiss.
 fn card_menu(app: &mut Tern, slot: NodeId, x: f32, y: f32) {
 	let Some(pane) = banner(app, slot).map(|b| b.data.pane) else {
 		return;
@@ -576,14 +576,14 @@ fn card_menu(app: &mut Tern, slot: NodeId, x: f32, y: f32) {
 			.on_click(move |doc| {
 				doc.emit(stack, Action::Open(pane));
 			}),
-		MenuItem::new(tr!("phone.banners.dismiss"))
-			.lead(Icon::X)
-			.on_click(move |doc| banners::dismiss::<Note>(doc, stack, slot)),
 		MenuItem::new(tr!("phone.banners.mute_this_tab"))
 			.lead(Icon::Bell)
 			.on_click(move |doc| {
 				doc.emit(stack, Action::Mute(pane));
 			}),
+		MenuItem::new(tr!("phone.banners.dismiss"))
+			.lead(Icon::X)
+			.on_click(move |doc| banners::dismiss::<Note>(doc, stack, slot)),
 	];
 	super::menus::open_at(app, x, y, items);
 }

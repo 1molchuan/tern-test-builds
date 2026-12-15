@@ -665,24 +665,32 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 				.on_click(move |doc| copy_color(doc, view_root)),
 		);
 	}
-	let zoom = |to: Zoom| {
-		move |doc: &mut Document| {
-			view.with(doc, |doc, v| v.zoom(doc, to, None));
-			super::defer(doc, Tern::render);
-		}
+	let zoom = |icon: stencil_tern_icons::Icon, title: String, to: Zoom| super::menus::RowButton {
+		icon,
+		title,
+		on: false,
+		run: Rc::new(move |app: &mut Tern| {
+			view.with(&mut app.ui, |doc, v| v.zoom(doc, to, None));
+			app.render();
+		}),
 	};
 	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new(tr!("stage.lightbox.fit"))
-			.lead(stencil_tern_icons::Icon::Fit)
-			.sub(crate::view::menus::glyphs("⌘0"))
-			.on_click(zoom(Zoom::Fit)),
-	);
-	items.push(
-		MenuItem::new(tr!("stage.lightbox.actual_size"))
-			.lead(stencil_tern_icons::Icon::ZoomIn)
-			.on_click(zoom(Zoom::Hundred)),
-	);
+	items.push(super::menus::icon_row(
+		tr!("stage.lightbox.zoom"),
+		stencil_tern_icons::Icon::ZoomIn,
+		vec![
+			zoom(
+				stencil_tern_icons::Icon::Fit,
+				format!("{}  {}", tr!("stage.lightbox.fit"), super::keymap::chord_label("cmd+0")),
+				Zoom::Fit,
+			),
+			zoom(
+				stencil_tern_icons::Icon::ZoomIn,
+				tr!("stage.lightbox.actual_size").into_owned(),
+				Zoom::Hundred,
+			),
+		],
+	));
 	let href = app
 		.lightbox
 		.open

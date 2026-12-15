@@ -1297,25 +1297,25 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
 				.on_click(move |doc| media::copy_color(doc, el)),
 		);
 	}
-	let zoom = move |to: Zoom| {
-		move |doc: &mut Document| {
-			if let Some(img) = MediaHandle::from_root(el).get(doc).and_then(|v| v.image()) {
-				img.with(doc, |ui, view| view.zoom(ui, to, None));
+	let zoom = move |icon: Icon, title: String, to: Zoom| menus::RowButton {
+		icon,
+		title,
+		on: false,
+		run: std::rc::Rc::new(move |app: &mut Tern| {
+			if let Some(img) = MediaHandle::from_root(el).get(&app.ui).and_then(|v| v.image()) {
+				img.with(&mut app.ui, |ui, view| view.zoom(ui, to, None));
 			}
-		}
+		}),
 	};
 	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new(tr!("stage.surface_media.fit"))
-			.lead(Icon::Fit)
-			.sub(crate::view::menus::glyphs("⌘0"))
-			.on_click(zoom(Zoom::Fit)),
-	);
-	items.push(
-		MenuItem::new(tr!("stage.surface_media.actual_size"))
-			.lead(Icon::ZoomIn)
-			.on_click(zoom(Zoom::Hundred)),
-	);
+	items.push(menus::icon_row(tr!("stage.surface_media.zoom"), Icon::ZoomIn, vec![
+		zoom(
+			Icon::Fit,
+			format!("{}  {}", tr!("stage.surface_media.fit"), super::keymap::chord_label("cmd+0")),
+			Zoom::Fit,
+		),
+		zoom(Icon::ZoomIn, tr!("stage.surface_media.actual_size").into_owned(), Zoom::Hundred),
+	]));
 	menus::open_at(app, x, y, items);
 }
 

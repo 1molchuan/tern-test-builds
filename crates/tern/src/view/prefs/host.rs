@@ -280,14 +280,15 @@ fn host_row(doc: &mut Document, prefs: kit::Prefs, rows: NodeId, item: &Item) {
 	}
 }
 
-/// A remote host's long-press menu: Disconnect… and Forget… (the host
-/// page's twins).
+/// A remote host's long-press menu: Trust new key (when its key changed),
+/// Move up / down on one row (where it can go), then Disconnect… and
+/// Forget… (the host page's twins).
 fn host_menu(doc: &mut Document, prefs: kit::Prefs, id: HostId, x: f32, y: f32) {
-	let Some((name, changed, can_up, can_down)) = super::with_model(doc, prefs, |m| {
+	let Some((changed, can_up, can_down)) = super::with_model(doc, prefs, |m| {
 		m.hosts
 			.iter()
 			.find(|h| h.id == id)
-			.map(|h| (h.name.clone(), h.changed.is_some(), h.can_move_up, h.can_move_down))
+			.map(|h| (h.changed.is_some(), h.can_move_up, h.can_move_down))
 	}) else {
 		return;
 	};
@@ -300,33 +301,39 @@ fn host_menu(doc: &mut Document, prefs: kit::Prefs, id: HostId, x: f32, y: f32) 
 					crate::view::defer(doc, move |app| confirm_retrust(app, id));
 				}),
 		);
+		items.push(MenuItem::separator());
+	}
+	let step = |up: bool| menus::RowButton {
+		icon:  if up { Icon::ArrowUp } else { Icon::ArrowDown },
+		title: if up {
+			stencil_i18n::tr!("prefs.host.move_up").into_owned()
+		} else {
+			stencil_i18n::tr!("prefs.host.move_down").into_owned()
+		},
+		on:    false,
+		run:   Rc::new(move |app: &mut Tern| move_host(app, id, up)),
+	};
+	let steps: Vec<_> = [(true, can_up), (false, can_down)]
+		.into_iter()
+		.filter(|&(_, can)| can)
+		.map(|(up, _)| step(up))
+		.collect();
+	if !steps.is_empty() {
+		items.push(menus::icon_row(stencil_i18n::tr!("core.menus.move"), Icon::Grip, steps));
+		items.push(MenuItem::separator());
 	}
 	items.extend([
-		MenuItem::new(stencil_i18n::tr!("prefs.host.move_up"))
-			.lead(Icon::ArrowUp)
-			.disabled(!can_up)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| move_host(app, id, true));
-			}),
-		MenuItem::new(stencil_i18n::tr!("prefs.host.move_down"))
-			.lead(Icon::ArrowDown)
-			.disabled(!can_down)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| move_host(app, id, false));
-			}),
 		MenuItem::new(stencil_i18n::tr!("prefs.host.disconnect_2"))
 			.lead(Icon::Plug)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| confirm_disconnect(app, id));
 			}),
-		MenuItem::new(stencil_i18n::tr!(
-			"prefs.host.forget_name_ellipsis",
-			name = stencil_i18n::Arg::display(&(name))
-		))
-		.lead(Icon::Trash)
-		.on_click(move |doc: &mut Document| {
-			crate::view::defer(doc, move |app| confirm_forget(app, id));
-		}),
+		MenuItem::new(stencil_i18n::tr!("prefs.host.forget_ellipsis"))
+			.lead(Icon::Trash)
+			.danger()
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| confirm_forget(app, id));
+			}),
 	]);
 	crate::view::defer(doc, move |app| {
 		touch::haptic(app, Haptic::Medium);
@@ -379,17 +386,15 @@ fn saved(doc: &mut Document, _prefs: kit::Prefs, model: &TernPrefsModel, rows: N
 			let (x, y) = (ev.x, ev.y);
 			let (spec, name) = (spec.clone(), label.clone());
 			let items = vec![
-				MenuItem::new(stencil_i18n::tr!(
-					"prefs.host.forget_name_ellipsis",
-					name = stencil_i18n::Arg::display(&(name))
-				))
-				.lead(Icon::Trash)
-				.on_click(move |doc: &mut Document| {
-					let (spec, name) = (spec.clone(), name.clone());
-					crate::view::defer(doc, move |app| {
-						confirm_forget_saved(app, spec, name);
-					});
-				}),
+				MenuItem::new(stencil_i18n::tr!("prefs.host.forget_ellipsis"))
+					.lead(Icon::Trash)
+					.danger()
+					.on_click(move |doc: &mut Document| {
+						let (spec, name) = (spec.clone(), name.clone());
+						crate::view::defer(doc, move |app| {
+							confirm_forget_saved(app, spec, name);
+						});
+					}),
 			];
 			crate::view::defer(doc, move |app| {
 				touch::haptic(app, Haptic::Medium);

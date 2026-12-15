@@ -1,7 +1,7 @@
 # Options on a needs-you card (design frame 4). Two panes ask the same git
 # push approval: one card, ×2, at the front of Approvals. Its menu offers the
-# ask's own answers first (Allow once with its key, Deny), then Peek, Go to
-# tab, Snooze 10 min, Mute this tab and Allow all 2. Esc closes it; then the
+# ask's own answers first (Allow once with its key, Deny, Allow all 2), then
+# Peek and Go to tab, then Snooze 10 min and Mute this tab. Esc closes it; then the
 # keys open it again (needs focus, O) on the selected card.
 ready
 rename "OMP"

@@ -663,7 +663,8 @@ fn forget(app: &mut Tern, id: HostId) {
 }
 
 /// Host `id`'s long-press menu: Open, Windows… (which of its windows the
-/// phone shows), Update, Move up / down, Disconnect, Forget.
+/// phone shows), Update, Move up / down (where it can go), Disconnect,
+/// Forget.
 fn menu(app: &mut Tern, id: HostId) {
 	let Some(host) = app.session.host(id) else {
 		return;
@@ -736,26 +737,28 @@ fn menu(app: &mut Tern, id: HostId) {
 				let (up, down) =
 					(app.session.can_move_host(id, true), app.session.can_move_host(id, false));
 				let ui = &mut app.ui;
-				Row::new(tr!("phone.hosts.move_up"))
-					.icon(Icon::ArrowUp)
-					.disabled(!up)
-					.key("move-up")
-					.on_click(move |doc| {
-						crate::view::defer(doc, move |app| {
-							super::prefs::host::move_host(app, id, true);
+				if up {
+					Row::new(tr!("phone.hosts.move_up"))
+						.icon(Icon::ArrowUp)
+						.key("move-up")
+						.on_click(move |doc| {
+							crate::view::defer(doc, move |app| {
+								super::prefs::host::move_host(app, id, true);
+							})
 						})
-					})
-					.mount(ui, group);
-				Row::new(tr!("phone.hosts.move_down"))
-					.icon(Icon::ArrowDown)
-					.disabled(!down)
-					.key("move-down")
-					.on_click(move |doc| {
-						crate::view::defer(doc, move |app| {
-							super::prefs::host::move_host(app, id, false);
+						.mount(ui, group);
+				}
+				if down {
+					Row::new(tr!("phone.hosts.move_down"))
+						.icon(Icon::ArrowDown)
+						.key("move-down")
+						.on_click(move |doc| {
+							crate::view::defer(doc, move |app| {
+								super::prefs::host::move_host(app, id, false);
+							})
 						})
-					})
-					.mount(ui, group);
+						.mount(ui, group);
+				}
 				let address = app
 					.session
 					.host(id)

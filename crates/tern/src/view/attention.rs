@@ -833,7 +833,8 @@ fn settle(app: &mut Tern, seq: u64, at: f32) {
 	}
 }
 
-/// A long press on a row: Open · Dismiss · Mute tab · Copy detail.
+/// A long press on a row: Open pane · Copy detail (when it has one), then
+/// Mute tab · Dismiss.
 fn row_menu(app: &mut Tern, seq: u64, x: f32, y: f32) {
 	let Some(e) = app
 		.session
@@ -848,24 +849,28 @@ fn row_menu(app: &mut Tern, seq: u64, x: f32, y: f32) {
 	touch::haptic(app, Haptic::Medium);
 	let pane = e.pane;
 	let detail = e.detail;
-	let items = vec![
+	let mut items = vec![
 		MenuItem::new(tr!("phone.attention.open_pane"))
 			.lead(Icon::Open)
 			.on_click(move |doc| crate::view::defer(doc, move |app| open_pane(app, pane))),
-		MenuItem::new(tr!("phone.attention.dismiss"))
-			.lead(Icon::X)
-			.on_click(move |doc| crate::view::defer(doc, move |app| dismiss(app, seq))),
+	];
+	if !detail.is_empty() {
+		items.push(MenuItem::new(tr!("phone.attention.copy_detail")).lead(Icon::Copy).on_click(
+			move |doc| {
+				let detail = detail.clone();
+				crate::view::defer(doc, move |app| copy(app, detail));
+			},
+		));
+	}
+	items.extend([
+		MenuItem::separator(),
 		MenuItem::new(tr!("phone.attention.mute_tab"))
 			.lead(Icon::Bell)
 			.on_click(move |doc| crate::view::defer(doc, move |app| mute(app, pane))),
-		MenuItem::separator(),
-		MenuItem::new(tr!("phone.attention.copy_detail"))
-			.lead(Icon::Copy)
-			.on_click(move |doc| {
-				let detail = detail.clone();
-				crate::view::defer(doc, move |app| copy(app, detail));
-			}),
-	];
+		MenuItem::new(tr!("phone.attention.dismiss"))
+			.lead(Icon::X)
+			.on_click(move |doc| crate::view::defer(doc, move |app| dismiss(app, seq))),
+	]);
 	menus::open_at(app, x, y, items);
 }
 
