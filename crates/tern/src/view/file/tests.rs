@@ -907,6 +907,40 @@ fn project_search_lists_matching_lines_and_opens_the_file_at_one() {
 	assert_eq!(opened.goto, Some((1, 5)));
 }
 
+/// Typing on in the palette's Search scope keeps the last rows listed
+/// while the new search runs, then lists its own.
+#[test]
+fn palette_search_keeps_the_last_rows_until_the_next_search_ends() {
+	use super::super::palette::{self, Scope};
+
+	fn labels(app: &mut Tern) -> Vec<String> {
+		palette::find(app, Scope::Search, "")
+			.into_iter()
+			.map(|row| row.label)
+			.collect()
+	}
+	fn listed(app: &mut Tern, want: &[&str]) {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while labels(app) != want {
+			assert!(Instant::now() < deadline, "gave up waiting for {want:?}");
+			poll(app);
+			thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	file_in(dir.path(), "engine.rs", "QuantumCore\nQuantumCell\n");
+	palette::open_scope(&mut app, Scope::Search);
+	palette::set_query(&mut app, "Quantum");
+	listed(&mut app, &["QuantumCore", "QuantumCell"]);
+
+	palette::set_query(&mut app, "QuantumCo");
+	assert_eq!(labels(&mut app), ["QuantumCore", "QuantumCell"], "the last rows stay listed");
+	listed(&mut app, &["QuantumCore"]);
+}
+
 /// The project search's Tab moves between the fields that show, wrapping
 /// past the hidden filters, and each field's edits reach what it asks,
 /// after the redraws its edits caused too.
@@ -990,6 +1024,33 @@ fn project_search_streams_matches_and_enter_opens_the_first() {
 		.find(|b| b.file.name() == "engine.rs")
 		.expect("engine.rs opened");
 	assert_eq!(opened.goto, Some((0, 11)), "at the first match");
+}
+
+/// Typing on in the project search keeps the last matches listed while
+/// the new search runs, then lists its own, none included.
+#[test]
+fn project_search_keeps_the_last_matches_until_the_next_search_ends() {
+	use super::super::search as search_view;
+
+	let matches = |app: &Tern| search_view::state(app).expect("open")["matches"].as_u64();
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	file_in(dir.path(), "engine.rs", "QuantumCore\nQuantumCell\n");
+	search_view::open(&mut app, Some(String::from("Quantum")));
+	until(&mut app, "the first search", search_view::settled);
+	assert_eq!(matches(&app), Some(2));
+
+	search_view::open(&mut app, Some(String::from("QuantumCo")));
+	assert!(!search_view::settled(&app));
+	assert_eq!(matches(&app), Some(2), "the last matches stay listed");
+	until(&mut app, "the second search", search_view::settled);
+	assert_eq!(matches(&app), Some(1));
+
+	search_view::open(&mut app, Some(String::from("QuantumX")));
+	assert_eq!(matches(&app), Some(1), "the last matches stay listed");
+	until(&mut app, "a search matching nothing", search_view::settled);
+	assert_eq!(matches(&app), Some(0));
 }
 
 /// The palette's Workspace Symbols scope indexes symbols and opens the

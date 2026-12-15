@@ -383,6 +383,11 @@ pub struct Palette {
 	entries:           Vec<crate::browse::Entry>,
 	/// The Search scope's search.
 	search:            Search,
+	/// A search started while `search` shows an earlier one's outcome: it
+	/// keeps that outcome listed until it ends, its rows are all listed
+	/// ([`SEARCH_ROWS`]) or [`super::search::HOLD_MS`] pass, so typing
+	/// never blanks the list.
+	search_next:       Option<Search>,
 	/// The Workspace Symbols scope's background query.
 	ws_symbols:        WorkspaceSymbolsState,
 	/// The marked characters of each listed search row's label (set while
@@ -464,6 +469,28 @@ struct Search {
 	capped: bool,
 	/// Why it failed.
 	error:  Option<String>,
+}
+
+impl Search {
+	/// Takes a streamed batch: the project's folder `root`, more files, and
+	/// whether it ended (`capped`: at a bound).
+	fn take(
+		&mut self,
+		root: &str,
+		files: Vec<stencil_files::search::File>,
+		done: bool,
+		capped: bool,
+	) {
+		if self.root.is_none() {
+			self.root = Some(root.to_owned());
+		}
+		self.lines += files.iter().map(|f| f.lines.len()).sum::<usize>();
+		self.files.extend(files);
+		if done {
+			self.ticket = None;
+			self.capped = capped;
+		}
+	}
 }
 
 /// The Workspace Symbols scope's live query state.
@@ -2748,28 +2775,79 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 
 /// Searches the focused pane's project (on its host) for the query, ending
 /// the search before: nothing new while that search runs or after it ran,
-/// and an empty query only ends it.
+/// and an empty query only ends it. What the last search found (or that it
+/// found nothing) stays listed while the new one is held
+/// ([`Palette::search_next`]).
 fn start_search(app: &mut Tern) {
 	let query = query(app);
 	let asked = super::search::target(app).map(|(host, dir)| (host, dir, query));
-	if asked.is_some() && app.palette.search.asked == asked {
+	let p = &app.palette;
+	if asked.is_some() && p.search_next.as_ref().unwrap_or(&p.search).asked == asked {
 		return;
 	}
-	stop_search(app);
-	if let Some((host, dir, query)) = asked.filter(|(.., query)| !query.is_empty()) {
-		let ticket = super::file::search(app, host, &dir, &query);
-		app.palette.search =
-			Search { ticket: Some(ticket), asked: Some((host, dir, query)), ..Search::default() };
+	let Some((host, dir, query)) = asked.filter(|(.., query)| !query.is_empty()) else {
+		stop_search(app);
+		search_status(app);
+		return;
+	};
+	// Whether the list shows an outcome: rows, or that the search ended
+	// with none (ending it below makes a running one look ended).
+	let s = &app.palette.search;
+	let shows = s.asked.is_some() && (s.ticket.is_none() || s.lines > 0);
+	end_searches(app);
+	let ticket = super::file::search(app, host, &dir, &query);
+	let next = Search { ticket: Some(ticket), asked: Some((host, dir, query)), ..Search::default() };
+	if shows {
+		app.palette.search_next = Some(next);
+		let root = app.palette.controller().root;
+		app.ui.debounce(root, super::search::HOLD_MS, move |doc| {
+			crate::view::defer(doc, move |app| {
+				if promote_search(app, ticket) {
+					show_search(app);
+				}
+			});
+		});
+	} else {
+		app.palette.search_next = None;
+		app.palette.search = next;
 	}
 	search_status(app);
 }
 
-/// Ends the Search scope's search and forgets what it found.
+/// Ends the Search scope's searches and forgets what they found.
 fn stop_search(app: &mut Tern) {
-	if let Some(ticket) = app.palette.search.ticket {
+	end_searches(app);
+	app.palette.search = Search::default();
+	app.palette.search_next = None;
+}
+
+/// Ends the Search scope's searches under way, listed and held; what they
+/// found stays.
+fn end_searches(app: &mut Tern) {
+	let p = &mut app.palette;
+	let tickets = [p.search.ticket.take(), p.search_next.as_mut().and_then(|n| n.ticket.take())];
+	for ticket in tickets.into_iter().flatten() {
 		super::file::end_search(app, ticket);
 	}
-	app.palette.search = Search::default();
+}
+
+/// Lists the held search `ticket` in place of what the last one found;
+/// whether it was the one held.
+fn promote_search(app: &mut Tern, ticket: u64) -> bool {
+	let p = &mut app.palette;
+	let Some(next) = p.search_next.take_if(|n| n.ticket == Some(ticket)) else {
+		return false;
+	};
+	p.search = next;
+	true
+}
+
+/// Shows the Search scope's state and re-lists its rows.
+fn show_search(app: &mut Tern) {
+	search_status(app);
+	if is_open(app) && app.palette.scope == Scope::Search {
+		refresh(app);
+	}
 }
 
 /// Shows the Search scope's state: the footer counts what was found so
@@ -2875,7 +2953,8 @@ fn search_items(app: &Tern) -> Vec<Item> {
 
 /// Takes what the Search scope's search `ticket` found
 /// ([`super::file::search`]): the project's folder `root` and more files;
-/// re-lists while the rows listed grow and once it ends.
+/// re-lists while the rows listed grow and once it ends. A held search
+/// shows once it ends or has every row it lists.
 pub(super) fn found(
 	app: &mut Tern,
 	ticket: u64,
@@ -2884,20 +2963,26 @@ pub(super) fn found(
 	done: bool,
 	capped: bool,
 ) {
+	if let Some(mut next) = app
+		.palette
+		.search_next
+		.take_if(|n| n.ticket == Some(ticket))
+	{
+		next.take(root, files, done, capped);
+		if next.ticket.is_none() || next.lines >= SEARCH_ROWS {
+			app.palette.search = next;
+			show_search(app);
+		} else {
+			app.palette.search_next = Some(next);
+		}
+		return;
+	}
 	let s = &mut app.palette.search;
 	if s.ticket != Some(ticket) {
 		return;
 	}
 	let listed = s.lines.min(SEARCH_ROWS);
-	if s.root.is_none() {
-		s.root = Some(root.to_owned());
-	}
-	s.lines += files.iter().map(|f| f.lines.len()).sum::<usize>();
-	s.files.extend(files);
-	if done {
-		s.ticket = None;
-		s.capped = capped;
-	}
+	s.take(root, files, done, capped);
 	let grew = s.lines.min(SEARCH_ROWS) > listed;
 	search_status(app);
 	if is_open(app) && app.palette.scope == Scope::Search && (grew || done) {
@@ -2905,23 +2990,21 @@ pub(super) fn found(
 	}
 }
 
-/// Whether request `ticket` is the Search scope's search, which failed with
-/// `error` (the empty list says why).
+/// Whether request `ticket` is the Search scope's search (held or not),
+/// which failed with `error` (the empty list says why).
 pub(super) fn search_failed(
 	app: &mut Tern,
 	ticket: u64,
 	error: &crate::files::wire::Error,
 ) -> bool {
+	promote_search(app, ticket);
 	let s = &mut app.palette.search;
 	if s.ticket != Some(ticket) {
 		return false;
 	}
 	s.ticket = None;
 	s.error = Some(error.to_string());
-	search_status(app);
-	if is_open(app) && app.palette.scope == Scope::Search {
-		refresh(app);
-	}
+	show_search(app);
 	true
 }
 

@@ -1,10 +1,12 @@
 //! The project search's result set: the files a search streams in, the
 //! rows they list (a file, then its matching lines) and the selection over
-//! them.
+//! them, and the background highlighting of the lines that show.
 
-use std::{borrow::Cow, path::PathBuf};
+use std::{borrow::Cow, cell::OnceCell, ops::Range, path::PathBuf, sync::Arc};
 
 use stencil_files::search::{File, Line, SearchOptions, preview_line_replacements};
+use stencil_highlight::{Grammar, Job, Token};
+use stencil_thread::Wake;
 
 use super::Fields;
 
@@ -18,6 +20,40 @@ pub(super) struct Group {
 	pub matches:   usize,
 	/// Its matching lines, in order.
 	pub lines:     Vec<Line>,
+	/// Its lines' highlighting, started once one of them shows.
+	light:         OnceCell<Light>,
+}
+
+/// A file's matching lines highlighting in the background, each from
+/// scratch: lines apart in a file share no parser state.
+struct Light {
+	job:     Job,
+	/// The number of each line the job highlights, ascending; dismissing a
+	/// line leaves the job's lines as they were.
+	numbers: Box<[u32]>,
+	/// How many times highlighting landed, so the rows it colors redraw.
+	landed:  u32,
+}
+
+impl Light {
+	fn start(group: &Group, wake: Wake) -> Self {
+		let job = Job::start(Grammar::Path(group.path.clone()), wake);
+		for line in &group.lines {
+			job.push(0, Arc::from([line.text.clone()]));
+			job.reset(0);
+		}
+		Self { job, numbers: group.lines.iter().map(|l| l.number).collect(), landed: 0 }
+	}
+
+	/// Line `number`'s tokens: none until they land, or without a grammar.
+	fn tokens(&self, number: u32) -> &[(Token, Range<usize>)] {
+		self
+			.numbers
+			.binary_search(&number)
+			.ok()
+			.and_then(|at| self.job.spans(0, at))
+			.map_or_default(Vec::as_slice)
+	}
 }
 
 /// A row of the list. Rows, keys and the selection all index the same
@@ -33,7 +69,8 @@ pub(super) enum At {
 /// A row's content, borrowed while the list binds it.
 pub(super) enum Row<'a> {
 	File(&'a Group),
-	Hit(&'a Line),
+	/// A matching line and its syntax tokens so far.
+	Hit(&'a Line, &'a [(Token, Range<usize>)]),
 }
 
 /// The stream of the search under way, or of the last one.
@@ -68,6 +105,25 @@ impl Results {
 		self.ticket.filter(|_| !self.done)
 	}
 
+	/// Takes a streamed batch: the hub's name for the folder searched, more
+	/// files, and whether the search ended (`capped`: at a bound).
+	pub fn stream(&mut self, root: &str, files: &mut Vec<File>, done: bool, capped: bool) {
+		self.root.get_or_insert_with(|| PathBuf::from(root));
+		for file in files.drain(..) {
+			self.push(file);
+		}
+		if done {
+			self.done = true;
+			self.capped = capped;
+		}
+	}
+
+	/// Ends the stream, which takes no more files: its ticket, to end at
+	/// the hub, while it streamed.
+	pub fn cut(&mut self) -> Option<u64> {
+		self.ticket.take_if(|_| !self.done)
+	}
+
 	/// Adds a streamed file; the first matching line takes the selection
 	/// while nothing holds it, so ⏎ opens the top match.
 	pub fn push(&mut self, file: File) {
@@ -78,9 +134,13 @@ impl Results {
 			.sum::<usize>();
 		self.matches += matches;
 		let i = self.files.len();
-		self
-			.files
-			.push(Group { path: file.path, collapsed: false, matches, lines: file.lines });
+		self.files.push(Group {
+			path: file.path,
+			collapsed: false,
+			matches,
+			lines: file.lines,
+			light: OnceCell::new(),
+		});
 		let first = self.index.len();
 		self.index_file(i);
 		if self.selected.is_none() {
@@ -149,17 +209,39 @@ impl Results {
 		(0..self.index.len()).find(|&i| self.key(i) == key)
 	}
 
-	/// Row `index`'s content.
-	pub fn row(&self, index: usize) -> Row<'_> {
+	/// Row `index`'s content. A file's first hit to show starts highlighting
+	/// its lines in the background, `wake` waking the window as they land
+	/// ([`Self::sync`]); until then its hits are plain.
+	pub fn row(&self, index: usize, wake: &Wake) -> Row<'_> {
 		match self.index[index] {
 			At::File(file) => Row::File(&self.files[file]),
-			At::Hit { file, line } => Row::Hit(&self.files[file].lines[line]),
+			At::Hit { file, line } => {
+				let group = &self.files[file];
+				let hit = &group.lines[line];
+				let light = group
+					.light
+					.get_or_init(|| Light::start(group, wake.clone()));
+				Row::Hit(hit, light.tokens(hit.number))
+			},
 		}
 	}
 
+	/// Pulls the highlighting that landed since the last call; whether any
+	/// did.
+	pub fn sync(&mut self) -> bool {
+		let mut landed = false;
+		for light in self.files.iter_mut().filter_map(|g| g.light.get_mut()) {
+			if light.job.sync() {
+				light.landed += 1;
+				landed = true;
+			}
+		}
+		landed
+	}
+
 	/// Every row's key and a hash of what it shows: a search's lines never
-	/// change, so a hit redraws only for the selection or a replacement
-	/// preview.
+	/// change, so a hit redraws only for the selection, a replacement
+	/// preview or its file's highlighting landing.
 	pub fn items<'a>(&'a self, fields: &Fields) -> impl Iterator<Item = (u64, u64)> + 'a {
 		let replace = fields.replace_open;
 		let preview = replace.then(|| {
@@ -179,7 +261,10 @@ impl Results {
 					let group = &self.files[file];
 					stencil_hash::hash((group.collapsed, group.matches, replace, selected))
 				},
-				At::Hit { .. } => stencil_hash::hash((hit, selected)),
+				At::Hit { file, .. } => {
+					let landed = self.files[file].light.get().map(|l| l.landed);
+					stencil_hash::hash((hit, selected, landed))
+				},
 			};
 			(self.key(i), content)
 		})
@@ -226,9 +311,10 @@ impl Results {
 
 /// A hit's text in runs, each with its class: matches marked, or while
 /// Replace shows, each match struck through and followed by what replaces
-/// it.
+/// it; the text between them in its `tokens`' `.tk-*` classes.
 pub(super) fn snippet<'a>(
 	line: &'a Line,
+	tokens: &[(Token, Range<usize>)],
 	fields: &Fields,
 	preview: Option<&SearchOptions>,
 ) -> Vec<(&'static str, Cow<'a, str>)> {
@@ -245,7 +331,7 @@ pub(super) fn snippet<'a>(
 	if previews.is_empty() {
 		for range in &line.ranges {
 			let (s, e) = span(range);
-			plain(&mut runs, text, cursor, s);
+			plain(&mut runs, text, cursor, s, tokens);
 			if e > s {
 				runs.push(("ps-mark", Cow::Borrowed(&text[s..e])));
 			}
@@ -254,7 +340,7 @@ pub(super) fn snippet<'a>(
 	} else {
 		for (range, expanded) in previews {
 			let (s, e) = span(&range);
-			plain(&mut runs, text, cursor, s);
+			plain(&mut runs, text, cursor, s, tokens);
 			runs.push(("ps-del", Cow::Borrowed(&text[s..e])));
 			if !expanded.is_empty() {
 				runs.push(("ps-ins", Cow::Owned(expanded)));
@@ -262,14 +348,30 @@ pub(super) fn snippet<'a>(
 			cursor = e;
 		}
 	}
-	plain(&mut runs, text, cursor, text.len());
+	plain(&mut runs, text, cursor, text.len(), tokens);
 	runs
 }
 
-/// The unmarked run of `text` from `from` to `to`, if any.
-fn plain<'a>(runs: &mut Vec<(&'static str, Cow<'a, str>)>, text: &'a str, from: usize, to: usize) {
-	if to > from {
-		runs.push(("", Cow::Borrowed(&text[from..to])));
+/// The unmarked runs of `text` from `from` to `to`: each token's stretch
+/// in its class, the rest plain.
+fn plain<'a>(
+	runs: &mut Vec<(&'static str, Cow<'a, str>)>,
+	text: &'a str,
+	from: usize,
+	to: usize,
+	tokens: &[(Token, Range<usize>)],
+) {
+	let mut at = from;
+	for (token, range) in tokens.iter().filter(|(_, r)| r.end > from && r.start < to) {
+		let (s, e) = (range.start.max(from), range.end.min(to));
+		if s > at {
+			runs.push(("", Cow::Borrowed(&text[at..s])));
+		}
+		runs.push((token.class(), Cow::Borrowed(&text[s..e])));
+		at = e;
+	}
+	if to > at {
+		runs.push(("", Cow::Borrowed(&text[at..to])));
 	}
 }
 
@@ -325,6 +427,26 @@ mod tests {
 		});
 		assert_eq!(results.index.len(), 1);
 		assert_eq!(results.selected, Some(0));
+	}
+
+	/// A match keeps its mark over a token running through it, and the
+	/// token's stretches either side take the token's class.
+	#[test]
+	fn tokens_color_the_text_around_the_matches() {
+		let mut line = file("a.rs", &[1]).lines.remove(0);
+		line.text = String::from("let s = \"needle\";");
+		line.ranges[0] = 9..15;
+		let tokens = [(Token::Keyword, 0..3), (Token::String, 8..16)];
+		let runs = snippet(&line, &tokens, &Fields::default(), None);
+		let runs: Vec<_> = runs.iter().map(|(class, text)| (*class, &**text)).collect();
+		assert_eq!(runs, [
+			("tk-keyword", "let"),
+			("", " s = "),
+			("tk-string", "\""),
+			("ps-mark", "needle"),
+			("tk-string", "\""),
+			("", ";"),
+		]);
 	}
 
 	/// ↑ and ↓ stop at the ends instead of wrapping.

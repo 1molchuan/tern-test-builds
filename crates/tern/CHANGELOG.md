@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Project search results show their lines in syntax colors, colored in the background as they scroll into view
+
 #### omp & agent chats
 
 - The text caret in chat composers and fields is as tall as the text instead of the whole line; block and underline carets still fill the line
@@ -22,6 +24,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
 - Tern no longer freezes in repositories with tens of thousands of branches or tags: Branches & tags, the commit inspector, graph rows and the palette show the first ones with a "+N more" entry
 - Git views and diffs open at once instead of waiting seconds for ovnfs checkouts' change counts or a repository refresh; a checkout's count fills in once ready
 - Git views refresh less often while refreshing is slow, and per-file line counts no longer vanish when more than about 30,000 files changed

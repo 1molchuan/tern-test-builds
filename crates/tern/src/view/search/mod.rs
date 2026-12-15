@@ -6,10 +6,11 @@
 //! carrying its query here; ⇧⌘F opens the bar directly and ⇧⌘H with its
 //! Replace bar. It searches the project of the pane focused when it opened
 //! (its repository's root, else its folder) on that pane's host, as the
-//! query is typed, through the host's file hub. ↑↓ move through the rows,
-//! ⏎ opens the selected match (⌘⏎ beside) and puts the bar away, as Esc
-//! and a press outside it do; the query and its matches stay for the next
-//! time.
+//! query is typed, through the host's file hub; the matches listed stay
+//! until the next keystroke's search has its own to show. ↑↓ move through
+//! the rows, ⏎ opens the selected match (⌘⏎ beside) and puts the bar away,
+//! as Esc and a press outside it do; the query and its matches stay for
+//! the next time.
 //!
 //! Aa, ab and .* match case, whole words and regular expressions. The
 //! replace glyph adds the Replace bar: every row then replaces its matches
@@ -50,6 +51,12 @@ const SHEET: stencil_ui::Sheet =
 /// Row heights (px), as `search.css` draws them.
 const FILE_ROW: f32 = 32.0;
 const HIT_ROW: f32 = 26.0;
+/// The list's tallest (px), as `search.css` caps it.
+const LIST_MAX: f32 = 560.0;
+/// How long (ms) a new search keeps the last one's matches listed before
+/// it shows what it found so far ([`Search::next`]; the palette's Search
+/// scope holds its rows as long).
+pub(super) const HOLD_MS: f64 = 250.0;
 
 /// What the bar asks: the query, the replacement and the options.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -161,10 +168,21 @@ pub struct Search {
 	place:     String,
 	/// The search's stream, shared with the list's rows.
 	results:   Rc<RefCell<Results>>,
+	/// A search started while `results` shows an earlier one's outcome: it
+	/// streams in here, keeping that outcome listed until it ends, fills
+	/// the list or [`HOLD_MS`] pass, so typing never blanks the list.
+	next:      Option<Results>,
 	/// The replace request under way.
 	replacing: Option<u64>,
 	/// What held the keyboard as the bar opened.
 	restore:   Option<NodeId>,
+}
+
+impl Search {
+	/// The held search's ticket while it streams.
+	fn held(&self) -> Option<u64> {
+		self.next.as_ref().and_then(Results::pending)
+	}
 }
 
 /// What a row's press or button asks.
@@ -242,6 +260,13 @@ pub fn mount(app: &mut Tern) {
 		crate::view::defer(doc, move |app| run(app, act));
 		true
 	});
+	let results = Rc::clone(&app.search.results);
+	ui.after_work_for(root, move |doc| {
+		if results.borrow_mut().sync() {
+			crate::view::defer(doc, relist);
+		}
+		false
+	});
 	render_into(app, root, column);
 }
 
@@ -310,7 +335,7 @@ fn show(app: &mut Tern, query: Option<String>) {
 		}
 		changed
 	});
-	let cut_short = {
+	let cut_short = app.search.next.is_some() || {
 		let results = app.search.results.borrow();
 		!results.done && results.ticket.is_none() && !app.search.fields.query.is_empty()
 	};
@@ -330,18 +355,8 @@ pub fn close(app: &mut Tern) {
 	let Some(Nodes { root, .. }) = app.search.nodes else {
 		return;
 	};
-	let pending = {
-		let mut results = app.search.results.borrow_mut();
-		results.confirming = false;
-		let pending = results.pending();
-		if pending.is_some() {
-			results.ticket = None;
-		}
-		pending
-	};
-	if let Some(ticket) = pending {
-		file::end_search(app, ticket);
-	}
+	app.search.results.borrow_mut().confirming = false;
+	end(app);
 	let inside = has_focus(app);
 	app.ui.retire_top_layer(root);
 	stencil_kit::motion::leave(&mut app.ui, root, move |doc| {
@@ -374,7 +389,7 @@ pub fn has_focus(app: &Tern) -> bool {
 
 /// No search streams: the last one ended or none runs (scenario waits).
 pub fn settled(app: &Tern) -> bool {
-	app.search.results.borrow().pending().is_none()
+	app.search.results.borrow().pending().is_none() && app.search.held().is_none()
 }
 
 /// The open overlay's query, folder and matches (automation state).
@@ -477,12 +492,10 @@ fn option(app: &mut Tern, f: impl FnOnce(&mut Fields)) {
 }
 
 /// Starts the search the fields ask for, ending the one before; an empty
-/// query only ends it.
+/// query only ends it. The last search's matches (or its "no matches")
+/// stay listed while the new one is held ([`Search::next`]).
 fn search(app: &mut Tern) {
-	let old = app.search.results.borrow().pending();
-	if let Some(ticket) = old {
-		file::end_search(app, ticket);
-	}
+	end(app);
 	let fields = Rc::clone(&app.search.fields);
 	let ticket = match app.search.target.clone() {
 		Some((host, dir)) if !fields.query.is_empty() => {
@@ -490,12 +503,71 @@ fn search(app: &mut Tern) {
 		},
 		_ => None,
 	};
-	*app.search.results.borrow_mut() = Results { ticket, ..Results::default() };
+	let next = Results { ticket, ..Results::default() };
+	let shows = {
+		let results = app.search.results.borrow();
+		results.done || !results.files.is_empty()
+	};
+	match (ticket, app.search.nodes) {
+		(Some(ticket), Some(nodes)) if shows => {
+			app.search.next = Some(next);
+			app.ui.debounce(nodes.root, HOLD_MS, move |doc| {
+				crate::view::defer(doc, move |app| {
+					if app.search.held() == Some(ticket) {
+						promote(app);
+						render(app);
+					}
+				});
+			});
+		},
+		_ => {
+			app.search.next = None;
+			*app.search.results.borrow_mut() = next;
+		},
+	}
 	render(app);
 }
 
+/// Ends the searches under way, the listed one's and the held one's; what
+/// they found stays.
+fn end(app: &mut Tern) {
+	let listed = app.search.results.borrow_mut().cut();
+	let held = app.search.next.as_mut().and_then(Results::cut);
+	for ticket in [listed, held].into_iter().flatten() {
+		file::end_search(app, ticket);
+	}
+}
+
+/// Lists the held search in place of the outcome it kept listed, from the
+/// top.
+fn promote(app: &mut Tern) {
+	let Some(next) = app.search.next.take() else {
+		return;
+	};
+	*app.search.results.borrow_mut() = next;
+	if let Some(nodes) = app.search.nodes {
+		let list = nodes.list;
+		app.ui
+			.after_layout(list, move |doc| doc.reveal_item(list, 0, ScrollBlock::Start));
+	}
+}
+
+/// Row `at`'s height (px).
+const fn row_height(at: At) -> f32 {
+	match at {
+		At::File(_) => FILE_ROW,
+		At::Hit { .. } => HIT_ROW,
+	}
+}
+
+/// Whether `results`' rows fill the list, so listing them shows no growth.
+fn fills(results: &Results) -> bool {
+	results.index.iter().map(|&at| row_height(at)).sum::<f32>() >= LIST_MAX
+}
+
 /// Takes a streamed batch of search `ticket`'s files when the bar's search
-/// is that one (the palette's Search scope takes the others).
+/// is that one (the palette's Search scope takes the others); a held
+/// search shows once it ends or fills the list.
 pub(super) fn found(
 	app: &mut Tern,
 	ticket: u64,
@@ -504,19 +576,23 @@ pub(super) fn found(
 	done: bool,
 	capped: bool,
 ) -> bool {
+	if let Some(next) = app
+		.search
+		.next
+		.as_mut()
+		.filter(|next| next.pending() == Some(ticket))
 	{
+		next.stream(root, files, done, capped);
+		if !next.done && !fills(next) {
+			return true;
+		}
+		promote(app);
+	} else {
 		let mut results = app.search.results.borrow_mut();
 		if results.pending() != Some(ticket) {
 			return false;
 		}
-		results.root.get_or_insert_with(|| PathBuf::from(root));
-		for file in files.drain(..) {
-			results.push(file);
-		}
-		if done {
-			results.done = true;
-			results.capped = capped;
-		}
+		results.stream(root, files, done, capped);
 	}
 	render(app);
 	true
@@ -571,9 +647,12 @@ pub(super) fn replaced(
 	true
 }
 
-/// Takes the failure of request `ticket` when it is the bar's search or
-/// replace: the status line shows why.
+/// Takes the failure of request `ticket` when it is the bar's search (held
+/// or not) or replace: the status line shows why.
 pub(super) fn failed(app: &mut Tern, ticket: u64, error: &crate::files::wire::Error) -> bool {
+	if app.search.held() == Some(ticket) {
+		promote(app);
+	}
 	let replace = app.search.replacing == Some(ticket);
 	{
 		let mut results = app.search.results.borrow_mut();
@@ -671,8 +750,12 @@ fn open_hit(app: &mut Tern, file: usize, line: usize, beside: bool) {
 	file::open_from(app, open, crate::plugins::Origin::Palette);
 }
 
-/// Replaces the matches of file `file`, or of its hit `line` alone.
+/// Replaces the matches of file `file`, or of its hit `line` alone; nothing
+/// while the rows are an earlier query's.
 fn replace(app: &mut Tern, file: usize, line: Option<usize>) {
+	if app.search.next.is_some() {
+		return;
+	}
 	let target = {
 		let results = app.search.results.borrow();
 		results.files.get(file).map(|group| ReplaceTarget {
@@ -694,11 +777,12 @@ fn replace(app: &mut Tern, file: usize, line: Option<usize>) {
 }
 
 /// Asks before Replace All, Cancel taking the keyboard so a reflex ⏎
-/// never replaces.
+/// never replaces; nothing while the matches still stream in or are an
+/// earlier query's.
 fn ask_replace_all(app: &mut Tern) {
 	{
 		let mut results = app.search.results.borrow_mut();
-		if results.files.is_empty() || results.pending().is_some() {
+		if results.files.is_empty() || results.pending().is_some() || app.search.next.is_some() {
 			return;
 		}
 		results.confirming = true;
@@ -905,6 +989,8 @@ fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
 	let asked = !fields.query.is_empty();
 	let listed = !results.files.is_empty();
 	let pending = results.pending().is_some();
+	// A held search pulses the dot before the tally it keeps listed.
+	let live = pending || (search.held().is_some() && results.error.is_none());
 	let status = results.status();
 	let question = results.question();
 	let empty = format!(
@@ -982,7 +1068,7 @@ fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
 				</div>
 				<div class="ps-foot" class:off={!listed && !pending && results.error.is_none()}
 					class:flush={!listed}>
-					<span class="ps-status" class:live={pending} class:err={results.error.is_some()}>
+					<span class="ps-status" class:live={live} class:err={results.error.is_some()}>
 						{status.as_str()}
 					</span>
 					<span class="ps-hint" class:off={!listed}>{hint.as_str()}</span>
@@ -1013,22 +1099,27 @@ fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
 	search.nodes = Some(Nodes { root, column, inputs, cancel, list });
 }
 
+/// Redraws the list's rows alone, for highlighting that landed.
+fn relist(app: &mut Tern) {
+	if let Some(nodes) = app.search.nodes {
+		show_rows(&mut app.ui, nodes.list, &app.search.results, &app.search.fields);
+	}
+}
+
 /// Binds the list's rows to the result set, pulled as they scroll in.
 fn show_rows(ui: &mut Document, list: NodeId, results: &Rc<RefCell<Results>>, fields: &Rc<Fields>) {
 	let rows = results.borrow();
 	let data = Rc::clone(results);
 	let fields = Rc::clone(fields);
+	let wake = ui.work_wake();
 	let selected = rows.selected;
 	let replacing = fields.replace_open;
 	let preview = (replacing && !rows.index.is_empty()).then(|| fields.options());
 	ui!(patch ui, list =>
 		<VirtualList selection={ItemSelection::Widget}
 			rows={rows.items(&fields)}
-			estimate={|index, _| match rows.index[index] {
-				At::File(_) => FILE_ROW,
-				At::Hit { .. } => HIT_ROW,
-			}}>
-			|index, key| match data.borrow().row(index) {
+			estimate={|index, _| row_height(rows.index[index])}>
+			|index, key| match data.borrow().row(index, &wake) {
 				Row::File(group) => <div class="ps-file" class:on={selected == Some(index)}
 					class:folded={group.collapsed} role="treeitem"
 					aria-expanded={if group.collapsed { "false" } else { "true" }}
@@ -1049,11 +1140,11 @@ fn show_rows(ui: &mut Document, list: NodeId, results: &Rc<RefCell<Results>>, fi
 					</span>
 					<span class="ps-fold" aria-hidden="true"><i:chev/></span>
 				</div>,
-				Row::Hit(line) => <div class="ps-hit" class:on={selected == Some(index)} role="treeitem"
+				Row::Hit(line, tokens) => <div class="ps-hit" class:on={selected == Some(index)} role="treeitem"
 					aria-selected={if selected == Some(index) { "true" } else { "false" }}
 					on:click={move |doc, ev| clicked(doc, ev, key)}>
 					<span class="ps-code">
-						for (run, (class, text)) in snippet(line, &fields, preview.as_ref())
+						for (run, (class, text)) in snippet(line, tokens, &fields, preview.as_ref())
 							.into_iter()
 							.enumerate(), key = run {
 							<span class={class}>{text}</span>
