@@ -1,0 +1,11 @@
+# Bash run box with every argument colored by its shape: the command names, flags, the number, the path and the quoted string each in their syntax color, the && chain in the operator color; dark, then light.
+ready
+# Fold work off (it is on by default): each tool call on its own.
+palette "Fold work"
+key Enter
+appearance dark
+surface-play "goldens/fixtures/omp-tool-bash-highlight.jsonl" until 5
+shot omp-tool-bash-highlight-dark
+appearance light
+wait 300
+shot omp-tool-bash-highlight-light
