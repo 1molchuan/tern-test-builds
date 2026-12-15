@@ -2263,6 +2263,10 @@ fn css_set_text<const FRAME: bool>(
 	};
 	let previous = doc.text_content(node);
 	if previous == value {
+		// Equal text inside other markup still has to become plain text.
+		if !matches!(doc.children(node), [only] if doc.node(*only).is_text()) {
+			doc.commit_text(node, value);
+		}
 		return true;
 	}
 	let numeric = css
@@ -2741,6 +2745,32 @@ mod tests {
 		};
 		assert_eq!(old.clusters[2].text, "b", "the original presentation is retained");
 		assert_eq!(matched, &[Some(0)], "morph pairs from the left, unlike numeric");
+	}
+
+	#[test]
+	fn frame_text_equal_to_nested_markup_replaces_it() {
+		let (mut doc, node) = label("11");
+		assert!(
+			doc.add_sheet("roll.css", ".roll { -stencil-text-effect: numeric }")
+				.is_empty()
+		);
+		doc.add_class(node, "roll");
+		doc.update(doc.now);
+		doc.set_text(node, "10");
+		doc.update(doc.now);
+		assert!(glyphs(&doc).css_nodes.contains(&node), "a CSS owner");
+		let old = doc.children(node)[0];
+		doc.remove(old);
+		let span = doc.create(Tag::Span);
+		doc.set_text(span, "12");
+		doc.append(node, span);
+		doc.update(doc.now);
+		doc.remove_class(node, "roll");
+		doc.set_frame_text(node, "12");
+		assert!(
+			matches!(doc.children(node), [only] if doc.node(*only).is_text()),
+			"the nested span is replaced by plain text"
+		);
 	}
 
 	#[test]

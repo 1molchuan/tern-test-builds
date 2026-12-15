@@ -2447,6 +2447,19 @@ impl Client {
 		self.shared.session.lock().service.clone()
 	}
 
+	/// Whether the remote host's service forwards connections for this
+	/// login (its [`Service::forward`](crate::daemon::remote::Service));
+	/// `false` for a daemon on this machine. Cheap enough to ask per frame.
+	pub fn forwards(&self) -> bool {
+		self
+			.shared
+			.session
+			.lock()
+			.service
+			.as_ref()
+			.is_some_and(|service| service.forward)
+	}
+
 	/// The proxy on this machine through which pages load from this
 	/// client's remote host (started the first time; it lives as long as
 	/// the link, through reconnects), from now on connecting loopback names
@@ -2459,7 +2472,7 @@ impl Client {
 		&self,
 		localhost: RemoteLocalhost,
 	) -> Option<crate::daemon::remote::PageProxy> {
-		if !self.service().is_some_and(|service| service.forward) {
+		if !self.forwards() {
 			return None;
 		}
 		self.shared.transport.page_proxy(localhost)
@@ -2475,8 +2488,7 @@ impl Client {
 		&self,
 		localhost: RemoteLocalhost,
 	) -> Option<stencil_webview::WebAddresses> {
-		let forward = localhost == RemoteLocalhost::Host
-			&& self.service().is_some_and(|service| service.forward);
+		let forward = localhost == RemoteLocalhost::Host && self.forwards();
 		let shared = Arc::downgrade(&self.shared);
 		self.shared.transport.page_addresses(forward, &move || {
 			let shared = shared.clone();

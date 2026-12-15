@@ -385,11 +385,14 @@ impl Cx {
 struct Route {
 	client:      crate::daemon::client::Client,
 	incarnation: u64,
+	forward:     bool,
 	addresses:   Option<stencil_webview::WebAddresses>,
 }
 
-/// The window's remote page routes. Reading a route from the client locks
-/// its session and clones the service description; never do it per tick.
+/// The window's remote page routes, rebuilt only when a host's link, its
+/// forwarding or the localhost setting changes: building a route
+/// ([`Client::page_addresses`](crate::daemon::client::Client::page_addresses))
+/// is too costly per tick.
 #[cfg(native)]
 #[derive(Default)]
 pub(super) struct Routes {
@@ -405,24 +408,30 @@ impl Routes {
 			if host.is_local() {
 				return None;
 			}
-			Some((host.id, host.link.incarnation, host.link.client()?))
+			let client = host.link.client()?;
+			// A reconnect services the new login before its welcome moves the
+			// incarnation, so the forwarding policy is checked on its own.
+			let forward = localhost == crate::settings::RemoteLocalhost::Host && client.forwards();
+			Some((host.id, host.link.incarnation, client, forward))
 		});
 		let mut count = 0;
 		let current = cache.localhost == localhost
-			&& attached.clone().all(|(id, incarnation, client)| {
+			&& attached.clone().all(|(id, incarnation, client, forward)| {
 				count += 1;
-				cache
-					.hosts
-					.get(&id)
-					.is_some_and(|route| route.incarnation == incarnation && route.client.same(client))
+				cache.hosts.get(&id).is_some_and(|route| {
+					route.incarnation == incarnation
+						&& route.forward == forward
+						&& route.client.same(client)
+				})
 			})
 			&& count == cache.hosts.len();
 		if !current {
 			let hosts = attached
-				.map(|(id, incarnation, client)| {
+				.map(|(id, incarnation, client, forward)| {
 					let route = Route {
 						client: client.clone(),
 						incarnation,
+						forward,
 						addresses: client.page_addresses(localhost),
 					};
 					(id, route)

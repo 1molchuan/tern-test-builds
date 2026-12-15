@@ -253,11 +253,12 @@ impl Timers {
 					Some(s) => s.text == text,
 					None => ui.text_content(*el) == text,
 				};
+				// Only a change of period can cross the tenths cutoff. A first
+				// sight paints even when the text was written beforehand.
+				if seen.is_none_or(|s| s.step.0 != step.0) {
+					crate::kinds::motion::elapsed_paint(ui, *el, timer, now);
+				}
 				if !same {
-					// Only a change of period can cross the tenths cutoff.
-					if seen.is_none_or(|s| s.step.0 != step.0) {
-						crate::kinds::motion::elapsed_paint(ui, *el, timer, now);
-					}
 					ui.set_frame_text(*el, &text);
 				}
 				self.shown.insert(*el, Shown { step, text });
@@ -431,6 +432,23 @@ mod tests {
 		assert_eq!(timers.formatted, 12);
 		timers.tick(&mut ui, 1000.0);
 		assert_eq!(timers.formatted, 13, "the stopped timer is not formatted again");
+	}
+
+	#[test]
+	fn a_timer_whose_text_was_written_before_registration_still_paints_fast() {
+		let mut ui = Document::new();
+		let el = ui.create(stencil_ui::Tag::Span);
+		let body = ui.body();
+		ui.append(body, el);
+		let timer = Timer::new(0.0, 0.0, None, Format::Short);
+		ui.set_text(el, &timer.text(0.0));
+		let mut timers = Timers::default();
+		timers.insert("t".into(), (el, timer));
+		timers.tick(&mut ui, 0.0);
+		assert!(ui.has_class(el, "sf-fast"));
+		timers.tick(&mut ui, 150.0);
+		assert_eq!(ui.text_content(el), "0.1s");
+		assert!(ui.has_class(el, "sf-fast"));
 	}
 
 	#[test]
