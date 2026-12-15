@@ -4,11 +4,12 @@
 
 @scope (html.tn-phone) {
 	html.tn-phone {
-		/* a long press opens the hold menu, not a word selection: its Select text…
-		   shows the turn's text to select (the kinds' own `user-select: text`, a
-		   markdown text's or a code block's, gives way here) */
-		.sf-main,
-		.sf-main :where(*) {
+		/* a long press on a chat's transcript (a chat-styled `main`, view.rs `Chat::class`) opens
+		   the hold menu, not a word selection: its Select text… shows the turn's text to select (the
+		   kinds' own `user-select: text`, a markdown text's or a code block's, gives way here). Other
+		   programs' views (plugin blocks, lenses) select as in the wider layout. */
+		.sf-main:where(.sf-chat-reader, .sf-chat-spine, .sf-chat-console),
+		.sf-main:where(.sf-chat-reader, .sf-chat-spine, .sf-chat-console) :where(*) {
 			user-select: none;
 			-webkit-user-select: none;
 		}

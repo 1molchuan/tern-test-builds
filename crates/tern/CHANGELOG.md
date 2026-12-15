@@ -74,6 +74,7 @@ versions (`src/changelog.rs`).
 - In a chat on iPhone and Android, ctrl on the key row offers ^J for a new line, since Return sends the message
 - On Android tablets, unfolded foldables and monitors in desktop mode or DeX, Tern uses desktop sizes for text, rows, menus and spacing, and shows shortcuts and scrollbars
 - On a foldable Android phone opened up, such as the Galaxy Z Fold or Pixel Fold, Tern uses the phone layout: one pane at a time, with tabs in the drawer
+- Text in plugin blocks and command output selects with a long press on an upright iPhone too, with Copy, as it already did sideways
 
 #### Linux
 
