@@ -14,7 +14,8 @@
 //! `Chrome::Client` and `Chrome::None` windows ask it for none through
 //! `_MOTIF_WM_HINTS`, move through `_NET_WM_MOVERESIZE` from the app's
 //! `app-region: drag` areas and resize from a band inside their edges
-//! where the window manager's `_NET_WM_ALLOWED_ACTIONS` lets them.
+//! where the window manager's `_NET_WM_ALLOWED_ACTIONS` lets them (or,
+//! without allowed actions, where it supports `_NET_WM_MOVERESIZE`).
 //! Windows with a material get a 32-bit visual where a compositing manager
 //! runs (else they are opaque), and `KWin` blurs behind them
 //! (`_KDE_NET_WM_BLUR_BEHIND_REGION`). Input is `XInput` 2: pointers with
@@ -102,6 +103,7 @@ x11rb::atom_manager! {
 		_NET_WM_DESKTOP,
 		_NET_WM_WINDOW_TYPE,
 		_NET_WM_WINDOW_TYPE_NORMAL,
+		_NET_SUPPORTED,
 		_NET_WM_MOVERESIZE,
 		_NET_WM_ALLOWED_ACTIONS,
 		_NET_WM_ACTION_RESIZE,
@@ -376,6 +378,18 @@ impl Conn {
 			EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
 			event,
 		);
+	}
+
+	/// The hints the window manager supports (the root's `_NET_SUPPORTED`;
+	/// empty without one).
+	pub fn wm_supported(&self) -> Vec<u32> {
+		self
+			.xcb
+			.get_property(false, self.root, self.atoms._NET_SUPPORTED, AtomEnum::ATOM, 0, 1024)
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.and_then(|reply| reply.value32().map(Iterator::collect))
+			.unwrap_or_default()
 	}
 
 	/// Sends what was queued; exits on a broken connection.

@@ -112,8 +112,10 @@ pub struct Toplevel {
 	iconic:       Cell<bool>,
 	/// The window manager's `_NET_WM_STATE`, as states.
 	wm_states:    Cell<States>,
-	/// The window manager lists `_NET_WM_ACTION_RESIZE` in the window's
-	/// `_NET_WM_ALLOWED_ACTIONS`: it resizes the window from its edges.
+	/// The window manager resizes the window from its edges: it lists
+	/// `_NET_WM_ACTION_RESIZE` in the window's `_NET_WM_ALLOWED_ACTIONS`,
+	/// or has none and supports `_NET_WM_MOVERESIZE`
+	/// ([`Self::state_changed`]).
 	wm_resizes:   Cell<bool>,
 	/// Has keyboard focus.
 	active:       Cell<bool>,
@@ -440,6 +442,16 @@ impl Toplevel {
 	/// `_NET_WM_STATE`, `WM_STATE` or `_NET_WM_ALLOWED_ACTIONS` changed.
 	pub fn state_changed(&self, win: &Win) {
 		let atoms = &self.x.atoms;
+		let net: Vec<u32> = self
+			.x
+			.xcb
+			.get_property(false, self.window, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 64)
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.and_then(|reply| reply.value32().map(Iterator::collect))
+			.unwrap_or_default();
+		let has = |atom: u32| net.contains(&atom);
+		// `None`: the window manager publishes no allowed actions for it.
 		let allowed = self
 			.x
 			.xcb
@@ -450,18 +462,21 @@ impl Toplevel {
 				reply
 					.value32()
 					.map(|mut v| v.any(|a| a == atoms._NET_WM_ACTION_RESIZE))
-			})
-			.unwrap_or(false);
-		self.wm_resizes.set(allowed);
-		let net: Vec<u32> = self
-			.x
-			.xcb
-			.get_property(false, self.window, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 64)
-			.ok()
-			.and_then(|cookie| cookie.reply().ok())
-			.and_then(|reply| reply.value32().map(Iterator::collect))
-			.unwrap_or_default();
-		let has = |atom: u32| net.contains(&atom);
+			});
+		// A window manager that has no allowed actions but moves and resizes
+		// through `_NET_WM_MOVERESIZE` (Weston's, so WSLg's) resizes the
+		// window unless it fills the screen along an axis, as i3's tiled
+		// windows mostly do (it ignores their resize requests).
+		let resizes = allowed.unwrap_or_else(|| {
+			!has(atoms._NET_WM_STATE_MAXIMIZED_VERT)
+				&& !has(atoms._NET_WM_STATE_MAXIMIZED_HORZ)
+				&& {
+					let supported = self.x.wm_supported();
+					!supported.contains(&atoms._NET_WM_ALLOWED_ACTIONS)
+						&& supported.contains(&atoms._NET_WM_MOVERESIZE)
+				}
+		});
+		self.wm_resizes.set(resizes);
 		let wm = States {
 			maximized: has(atoms._NET_WM_STATE_MAXIMIZED_VERT)
 				&& has(atoms._NET_WM_STATE_MAXIMIZED_HORZ),
@@ -964,11 +979,11 @@ impl Toplevel {
 	}
 
 	/// The resize edge at `pos`: a band inside the edges (the window manager
-	/// draws no frame to resize from), while the window manager says it
-	/// resizes the window. Tiling window managers (i3, dwm, bspwm) publish
-	/// no allowed actions and ignore a tiled window's resize request: there
-	/// the band would only take the edges from the app (a scrollbar at the
-	/// screen's edge), as maximized windows' allowed actions leave it out.
+	/// draws no frame to resize from), while the window manager resizes the
+	/// window ([`Self::state_changed`]). Tiling window managers (i3, dwm,
+	/// bspwm) ignore a tiled window's resize request: there the band would
+	/// only take the edges from the app (a scrollbar at the screen's edge),
+	/// as maximized windows' allowed actions leave it out.
 	pub fn edge_at(&self, win: &Win, pos: DVec2, _on_frame: bool) -> Option<Edge> {
 		if !self.wm_resizes.get() {
 			return None;

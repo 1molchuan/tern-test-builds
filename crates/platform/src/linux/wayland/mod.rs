@@ -292,8 +292,10 @@ impl Conn {
 				.bind(&qh, 4..=6, ())
 				.map_err(|err| required("wl_compositor", err))?,
 			subcompositor: list.bind(&qh, 1..=1, ()).ok(),
+			// Version 1 (WSLg's) lacks only the tiled states, which then
+			// never arrive: tiled windows there count as floating.
 			wm_base: list
-				.bind(&qh, 2..=6, ())
+				.bind(&qh, 1..=6, ())
 				.map_err(|err| required("xdg_wm_base", err))?,
 			shm: list.bind(&qh, 1..=1, ()).ok(),
 			seat: list.bind(&qh, 5..=9, ()).ok(),
