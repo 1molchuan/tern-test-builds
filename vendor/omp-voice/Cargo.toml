@@ -17,6 +17,8 @@ flume = "0.12"
 opus = "0.4.0"
 parking_lot = "0.12.5"
 rtc = { version = "0.21.1", default-features = false }
+# WebRTC audio processing (echo cancellation, noise suppression, auto gain).
+sonora = "0.3.0"
 tokio = { version = "1", features = ["full"] }
 webrtc = "0.21.1"
 

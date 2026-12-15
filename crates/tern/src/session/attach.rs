@@ -2535,10 +2535,10 @@ impl Session {
 				},
 				#[cfg(desktop)]
 				Update::LiveCall { pane, call, ask, conn } => {
-					let devices = crate::live_audio::Devices::of(&self.settings);
+					let media = crate::live_audio::Media::of(&self.settings);
 					self
 						.live
-						.call(host, &daemon, (pane, call, conn), ask, &devices);
+						.call(host, &daemon, (pane, call, conn), ask, &media);
 				},
 				// Never offered ([`crate::live_audio`] is desktop only).
 				#[cfg(not(desktop))]

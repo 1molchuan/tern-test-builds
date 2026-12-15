@@ -8,17 +8,18 @@
 //! The pane's daemon routes the program's `live-*` queries to this window
 //! as [`Update::LiveCall`](crate::daemon::client::Update::LiveCall)s, and
 //! only then does a call start: a `live-offer` starts omp-voice's
-//! [`LivePeerCore`] and the microphone ([`CaptureStream`], 16 kHz, into
-//! [`LivePeerCore::push_audio`]) on the devices Settings › Agents › Live
-//! voice names ([`Devices`]) and answers with the peer's SDP offer;
-//! `live-answer` applies the remote answer, `live-mute` mutes, `live-close`
-//! stops the microphone and closes the peer. While a call runs its
-//! microphone's and speaker's levels go to the program 20 times a second at
-//! most; a peer that fails ends its call and tells the program why.
+//! [`LivePeerCore`], which opens the microphone and speaker Settings ›
+//! Agents › Live voice names and cleans the microphone with the processing
+//! it turns on (echo cancellation, noise suppression, auto gain: [`Media`]),
+//! and answers with the peer's SDP offer; `live-answer` applies the remote
+//! answer, `live-mute` mutes, `live-close` closes the peer. While a call
+//! runs its microphone's and speaker's levels go to the program 20 times a
+//! second at most; a peer that fails ends its call and tells the program
+//! why.
 //!
 //! The peers run on the interactive I/O runtime ([`stencil_io::io`]), their
-//! callbacks on its thread and the microphone's audio thread; the calls
-//! live in a map they share with the UI thread.
+//! callbacks on its thread; the calls live in a map they share with the UI
+//! thread.
 
 use std::{
 	collections::HashMap,
@@ -29,10 +30,7 @@ use std::{
 	time::Duration,
 };
 
-use omp_voice::{
-	audio::{CaptureOptions, CaptureStream},
-	live::{LiveCallbacks, LiveOptions, LivePeerCore},
-};
+use omp_voice::live::{AudioProcessing, LiveCallbacks, LiveOptions, LivePeerCore};
 use parking_lot::Mutex;
 use stencil_thread::Qos;
 
@@ -45,9 +43,6 @@ use crate::{
 	settings::Settings,
 };
 
-/// The microphone's sample rate, what [`LivePeerCore::push_audio`] takes.
-const SAMPLE_RATE: u32 = 16_000;
-
 /// How often the levels go to the program at most.
 const LEVELS_EVERY: Duration = Duration::from_millis(50);
 
@@ -57,21 +52,42 @@ const OFFERED: &str = "the call is already offered";
 /// Why a query of a call this window does not host failed.
 const NO_CALL: &str = "no such call";
 
-/// The devices a call opens; `None` is the system default.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Devices {
+/// The devices a call opens (`None`: the system default) and how its
+/// microphone is cleaned (Settings › Agents › Live voice).
+#[derive(Clone, Debug)]
+pub struct Media {
 	/// The microphone's id ([`omp_voice::device::list_inputs`]).
-	pub input:  Option<String>,
+	pub input:      Option<String>,
 	/// The speaker's id ([`omp_voice::device::list_outputs`]).
-	pub output: Option<String>,
+	pub output:     Option<String>,
+	/// Echo cancellation, noise suppression and auto gain.
+	pub processing: AudioProcessing,
 }
 
-impl Devices {
-	/// The ones `settings` names (Settings › Agents › Live voice).
+impl Media {
+	/// What `settings` says.
 	#[must_use]
 	pub fn of(settings: &Settings) -> Self {
 		let id = |id: &str| (!id.is_empty()).then(|| id.to_owned());
-		Self { input: id(&settings.live_input), output: id(&settings.live_output) }
+		Self {
+			input:      id(&settings.live_input),
+			output:     id(&settings.live_output),
+			processing: AudioProcessing {
+				echo_cancellation: settings.live_echo_cancellation,
+				noise_suppression: settings.live_noise_suppression,
+				auto_gain:         settings.live_auto_gain,
+			},
+		}
+	}
+
+	/// The peer's options.
+	fn options(&self) -> LiveOptions {
+		LiveOptions {
+			audio_dump_dir: None,
+			input_device:   self.input.clone(),
+			output_device:  self.output.clone(),
+			processing:     self.processing,
+		}
 	}
 }
 
@@ -91,18 +107,16 @@ pub struct LiveAudio {
 
 /// One hosted call's media.
 struct Hosted {
-	/// The WebRTC peer: the speaker's stream is its own.
-	peer:    Arc<LivePeerCore>,
-	/// The microphone, until the call stops.
-	capture: Mutex<Option<CaptureStream>>,
+	/// The WebRTC peer: the microphone and speaker are its own.
+	peer:   Arc<LivePeerCore>,
 	/// The levels the program hears next.
-	levels:  Arc<Levels>,
+	levels: Arc<Levels>,
 }
 
 /// A call's levels between two reports: `f32` bits.
 #[derive(Default)]
 struct Levels {
-	/// The microphone's loudest RMS since the last report.
+	/// The microphone's latest RMS (after its processing).
 	input:   AtomicU32,
 	/// The speaker's latest RMS.
 	output:  AtomicU32,
@@ -111,28 +125,30 @@ struct Levels {
 }
 
 impl Levels {
-	/// Takes in the RMS of a microphone chunk, keeping the loudest.
-	fn heard(&self, samples: &[f32]) {
-		#[expect(clippy::cast_precision_loss, reason = "a chunk is a few hundred samples")]
-		let mean = samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32;
-		let rms = mean.sqrt().clamp(0.0, 1.0);
-		// Non-negative floats order as their bits do.
-		self.input.fetch_max(rms.to_bits(), Ordering::Relaxed);
+	/// The peer's latest report.
+	#[expect(clippy::cast_possible_truncation, reason = "levels in [0, 1]")]
+	fn heard(&self, input: f64, output: f64) {
+		self
+			.input
+			.store((input as f32).to_bits(), Ordering::Relaxed);
+		self
+			.output
+			.store((output as f32).to_bits(), Ordering::Relaxed);
 	}
 
-	/// The levels to report now; the microphone's starts over.
+	/// The levels to report now.
 	fn take(&self) -> (f32, f32) {
-		let input = f32::from_bits(self.input.swap(0, Ordering::Relaxed));
+		let input = f32::from_bits(self.input.load(Ordering::Relaxed));
 		let output = f32::from_bits(self.output.load(Ordering::Relaxed));
 		(input, output)
 	}
 }
 
 impl Hosted {
-	/// Stops the microphone and the level reports, and closes the peer.
+	/// Stops the level reports and closes the peer, its microphone and
+	/// speaker.
 	fn stop(&self) {
 		self.levels.stopped.store(true, Ordering::Relaxed);
-		drop(self.capture.lock().take());
 		let peer = Arc::clone(&self.peer);
 		stencil_io::io(Qos::Interactive).spawn(async move { peer.close().await });
 	}
@@ -150,14 +166,14 @@ impl LiveAudio {
 		client: &Client,
 		(pane, call, conn): (u64, String, u64),
 		ask: LiveAsk,
-		devices: &Devices,
+		media: &Media,
 	) {
 		if client.conn_id() != conn {
 			return;
 		}
 		let key = (host, conn, pane, call);
 		match ask {
-			LiveAsk::Offer => self.offer(key, client, devices),
+			LiveAsk::Offer => self.offer(key, client, media),
 			LiveAsk::Answer { sdp } => {
 				let Some(hosted) = self.calls.lock().get(&key).cloned() else {
 					answer(client, key, LiveOp::Answer, Err(NO_CALL.to_owned()));
@@ -170,10 +186,13 @@ impl LiveAudio {
 				});
 			},
 			LiveAsk::Mute { muted } => {
-				let muting = self.calls.lock().get(&key).map_or_else(
-					|| Err(NO_CALL.to_owned()),
-					|hosted| hosted.peer.set_muted(muted).map(|()| None),
-				);
+				let muting = match self.calls.lock().get(&key) {
+					Some(hosted) => {
+						hosted.peer.set_muted(muted);
+						Ok(None)
+					},
+					None => Err(NO_CALL.to_owned()),
+				};
 				answer(client, key, LiveOp::Mute, muting);
 			},
 			LiveAsk::Close => {
@@ -182,7 +201,6 @@ impl LiveAudio {
 				match hosted {
 					Some(hosted) => {
 						hosted.levels.stopped.store(true, Ordering::Relaxed);
-						drop(hosted.capture.lock().take());
 						stencil_io::io(Qos::Interactive).spawn(async move {
 							hosted.peer.close().await;
 							answer(&client, key, LiveOp::Close, Ok(None));
@@ -194,9 +212,9 @@ impl LiveAudio {
 		}
 	}
 
-	/// Starts call `key`'s peer and microphone and answers with its SDP
-	/// offer.
-	fn offer(&self, key: Key, client: &Client, devices: &Devices) {
+	/// Starts call `key`'s peer, which opens the microphone and speaker,
+	/// and answers with its SDP offer.
+	fn offer(&self, key: Key, client: &Client, media: &Media) {
 		if self.calls.lock().contains_key(&key) {
 			answer(client, key, LiveOp::Offer, Err(OFFERED.to_owned()));
 			return;
@@ -204,30 +222,14 @@ impl LiveAudio {
 		let levels = Arc::new(Levels::default());
 		let peer = Arc::new(LivePeerCore::new(
 			callbacks(Arc::downgrade(&self.calls), key.clone(), client, &levels),
-			LiveOptions { audio_dump_dir: None, output_device: devices.output.clone() },
+			media.options(),
 		));
-		let capture = {
-			let (peer, levels) = (Arc::clone(&peer), Arc::clone(&levels));
-			let options = CaptureOptions { device: devices.input.clone() };
-			CaptureStream::start(SAMPLE_RATE, options, move |samples| {
-				// Dropped until the peer runs, and while it is muted.
-				let _ = peer.push_audio(samples);
-				levels.heard(samples);
-			})
-		};
-		let capture = match capture {
-			Ok(capture) => capture,
-			Err(error) => {
-				answer(client, key, LiveOp::Offer, Err(error));
-				return;
-			},
-		};
-		let hosted = Arc::new(Hosted { peer, capture: Mutex::new(Some(capture)), levels });
+		let hosted = Arc::new(Hosted { peer, levels });
 		self.calls.lock().insert(key.clone(), Arc::clone(&hosted));
 		let calls = Arc::downgrade(&self.calls);
 		let client = client.clone();
 		stencil_io::io(Qos::Interactive).spawn(async move {
-			let offered = hosted.peer.create_offer().await;
+			let offered = Box::pin(hosted.peer.create_offer()).await;
 			if offered.is_err() {
 				forget(&calls, &key);
 				hosted.stop();
@@ -255,26 +257,20 @@ impl LiveAudio {
 	}
 }
 
-/// Call `key`'s peer callbacks: the speaker's level goes to `levels`; a
-/// failure ends the call and tells the program why. Its data channel's
-/// events are the program's to read elsewhere.
+/// Call `key`'s peer callbacks: the microphone's and speaker's levels go
+/// to `levels`; a failure ends the call and tells the program why. Its data
+/// channel's events are the program's to read elsewhere.
 fn callbacks(
 	calls: Weak<Shared>,
 	key: Key,
 	client: &Client,
 	levels: &Arc<Levels>,
 ) -> LiveCallbacks {
-	let output = Arc::clone(levels);
+	let heard = Arc::clone(levels);
 	let client = client.clone();
-	#[expect(clippy::cast_possible_truncation, reason = "a level in [0, 1]")]
-	let level = move |level: f64| {
-		output
-			.output
-			.store((level as f32).to_bits(), Ordering::Relaxed);
-	};
 	LiveCallbacks {
 		event:   Box::new(|_| {}),
-		level:   Box::new(level),
+		levels:  Box::new(move |input, output| heard.heard(input, output)),
 		failure: Box::new(move |error| {
 			if let Some(hosted) = forget(&calls, &key) {
 				hosted.stop();

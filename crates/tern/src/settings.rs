@@ -588,6 +588,15 @@ pub struct Settings {
 	/// The speaker of that voice (Settings › Agents › Live voice ›
 	/// Speaker); empty uses the system default.
 	pub live_output:             String,
+	/// That microphone takes out what the speaker plays (Settings › Agents
+	/// › Live voice › Echo cancellation).
+	pub live_echo_cancellation:  bool = true,
+	/// That microphone takes out steady background noise (Settings ›
+	/// Agents › Live voice › Noise suppression).
+	pub live_noise_suppression:  bool = true,
+	/// That microphone's volume is evened out (Settings › Agents › Live
+	/// voice › Auto gain).
+	pub live_auto_gain:          bool = true,
 	/// omp's folder as typed (Settings › Advanced › omp folder): where
 	/// Tern reads omp's `config.yml` theme choice and `themes/` (`~` is the
 	/// home directory); empty uses the one omp's environment selects

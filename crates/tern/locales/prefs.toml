@@ -59281,3 +59281,21 @@ en = "Where that voice plays."
 
 [prefs.agents.live_system_default]
 en = "System default"
+
+[prefs.agents.live_echo_cancellation]
+en = "Echo cancellation"
+
+[prefs.agents.live_echo_cancellation_detail]
+en = "Keeps omp from hearing its own voice from your speakers, so you can talk over it without headphones."
+
+[prefs.agents.live_noise_suppression]
+en = "Noise suppression"
+
+[prefs.agents.live_noise_suppression_detail]
+en = "Takes steady background noise out of your microphone."
+
+[prefs.agents.live_auto_gain]
+en = "Auto gain"
+
+[prefs.agents.live_auto_gain_detail]
+en = "Evens out how loud your microphone sounds."
