@@ -792,8 +792,19 @@ pub(super) fn select_resume<'a>(
 
 /// Plans how to resume `pane`'s selected OSC 7577 record for `current_user`,
 /// or `None` when the pane has no eligible OSC 7577 record.
-pub(super) fn plan_resume(pane: &PaneState, current_user: &str) -> Option<ResumePlan> {
+/// With a plugin's `reopen` hook (`reopen_hooked`), a record of the pane's
+/// own agent chat (it reported an omp session file or a `tern acp` session)
+/// is left to the chat's reopening, which runs the hook (wrappers such as
+/// `sandbox -k omp`).
+pub(super) fn plan_resume(
+	pane: &PaneState,
+	current_user: &str,
+	reopen_hooked: bool,
+) -> Option<ResumePlan> {
 	let record = select_resume(pane, current_user)?;
+	if reopen_hooked && runs_chat(pane, &record.argv) {
+		return None;
+	}
 	// Working directory priority: explicit `cwd` key (must exist or do not
 	// resume!), else OS process cwd at acceptance (if it still exists), else
 	// the pane's start directory (never untrusted OSC 7).
@@ -844,6 +855,20 @@ pub(super) fn plan_resume(pane: &PaneState, current_user: &str) -> Option<Resume
 			cwd,
 		})
 	}
+}
+
+/// Whether `argv` runs `pane`'s reported chat: omp (directly or as a
+/// script's interpreter argument) for an omp session, `tern acp` for an
+/// ACP one.
+fn runs_chat(pane: &PaneState, argv: &[String]) -> bool {
+	let stem = |arg: &String| Path::new(arg).file_stem().and_then(|s| s.to_str()).map(str::to_owned);
+	if pane.omp_session_file.is_some() && argv.iter().take(2).any(|a| stem(a).as_deref() == Some("omp"))
+	{
+		return true;
+	}
+	pane.acp_session.is_some()
+		&& argv.first().and_then(stem).as_deref() == Some("tern")
+		&& argv.get(1).is_some_and(|a| a == "acp")
 }
 
 /// Whether `program` (empty: host default shell) is a shell whose integration
@@ -2043,12 +2068,12 @@ mod tests {
 		let mut missing_cwd = rec(40, &["lazygit"], "uid:501");
 		missing_cwd.cwd = Some(dir.path().join("gone").to_string_lossy().into_owned());
 		p.resume = vec![missing_cwd];
-		assert_eq!(plan_resume(&p, "uid:501"), Some(ResumePlan::Blocked));
+		assert_eq!(plan_resume(&p, "uid:501", false), Some(ResumePlan::Blocked));
 
 		// Existing explicit cwd plans ShellFile for integrated login shells.
 		p.resume[0].cwd = Some(dir.path().to_string_lossy().into_owned());
 		assert_eq!(
-			plan_resume(&p, "uid:501"),
+			plan_resume(&p, "uid:501", false),
 			Some(ResumePlan::ShellFile {
 				argv: vec![String::from("lazygit")],
 				cwd:  dir.path().to_string_lossy().into_owned(),
@@ -2058,13 +2083,27 @@ mod tests {
 		// First-process record plans Direct execution.
 		p.resume[0].first_process = true;
 		assert_eq!(
-			plan_resume(&p, "uid:501"),
+			plan_resume(&p, "uid:501", false),
 			Some(ResumePlan::Direct {
 				program: String::from("lazygit"),
 				args:    Vec::new(),
 				cwd:     dir.path().to_string_lossy().into_owned(),
 			})
 		);
+
+		// With a `reopen` hook, the pane's own chat reopens as a chat (the
+		// hook runs), not from the record; without one, or for another
+		// program's record, the record resumes.
+		p.omp_session_file = Some(String::from("/tmp/s.jsonl"));
+		p.resume = vec![rec(50, &["/usr/local/bin/omp", "--resume", "x"], "uid:501")];
+		assert_eq!(plan_resume(&p, "uid:501", true), None);
+		assert!(plan_resume(&p, "uid:501", false).is_some());
+		p.resume = vec![rec(51, &["lazygit"], "uid:501")];
+		assert!(plan_resume(&p, "uid:501", true).is_some());
+		p.omp_session_file = None;
+		p.acp_session = Some(String::from("claude:abc"));
+		p.resume = vec![rec(52, &["tern", "acp", "claude"], "uid:501")];
+		assert_eq!(plan_resume(&p, "uid:501", true), None);
 	}
 
 	#[cfg(unix)]

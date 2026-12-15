@@ -299,7 +299,7 @@ impl Daemon {
 		let resume_plan = (!stencil_sys::user::is_elevated())
 			.then(stencil_sys::user::current_id)
 			.flatten()
-			.and_then(|user| state::plan_resume(&pane, &user));
+			.and_then(|user| state::plan_resume(&pane, &user, self.reopen_hooked()));
 		let mut resume_file = None;
 		let (program, args, cwd, relaunched, typed) = match resume_plan {
 			Some(

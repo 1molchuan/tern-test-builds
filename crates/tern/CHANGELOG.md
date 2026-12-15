@@ -196,6 +196,7 @@ versions (`src/changelog.rs`).
 
 - A `scroll` node's thumb no longer flashes when the plugin scrolls it with the `scroll` op
 - `cx.agents:ask` sent while an agent is mid-turn no longer leaves it stuck working and refusing every later ask
+- A plugin's `reopen` hook runs again for agent chats restored after the session daemon restarts, so chats started in a wrapper come back inside it
 
 #### Remote
 

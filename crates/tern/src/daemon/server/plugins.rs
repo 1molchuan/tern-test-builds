@@ -381,6 +381,23 @@ impl Daemon {
 		let _ = (program, args, cwd, env);
 	}
 
+	/// Whether a plugin has a `reopen` filter ([`Self::filter_reopen`]).
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
+	pub(super) fn reopen_hooked(&self) -> bool {
+		#[cfg(hosts)]
+		let hooked = self.hubs.plugins.as_ref().is_some_and(|plugins| plugins.filters_reopen());
+		#[cfg(not(hosts))]
+		let hooked = false;
+		hooked
+	}
+
 	/// What the plugins' `reopen` filters open `opening` with in place of
 	/// its command: the chat pane `pane` ran in `shell` (empty: this
 	/// machine's), opening in `cwd`, its shell running command line `line`.

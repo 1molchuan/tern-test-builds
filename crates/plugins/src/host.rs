@@ -1467,6 +1467,11 @@ impl Runtime {
 		self.filter(Filter::Reopen, reopening, |reopening, reply| In::Reopen { reopening, reply });
 	}
 
+	/// Whether any plugin has a `reopen` filter.
+	pub fn filters_reopen(&self) -> bool {
+		self.workers.iter().any(|w| w.filters.has(Filter::Reopen))
+	}
+
 	/// Hands `value` to each plugin's `filter`, in id order, through the
 	/// `request` it makes, each seeing the result before it; an answer
 	/// later than [`FILTER_WAIT`] is left out.
