@@ -1,0 +1,5 @@
+# omp settings › Appearance › Composer: Composer Bar as an ordered multiselect (grip, position numbers, switches), focused, set to Mode, Time spent, Branch, Tokens with every other item off.
+ready
+surface-play "goldens/fixtures/omp-prefs-composer-bar.jsonl" until s:2#1
+wait 500
+shot omp-prefs-composer-bar

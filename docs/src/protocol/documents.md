@@ -47,6 +47,11 @@ node placed directly inside the `"model"` part is the model chip's own effort
 glyph. A caret completion overlay uses the existing
 `anchor: {"caret": editorId}` property.
 
+Tern adds chips of its own to the bar: the working directory (`"place"`),
+the checkout (`"git"`) and its pull request (`"pull"`). The bar's
+`hostChips`, an array of those names, keeps only the ones it lists, so
+`hostChips: []` shows none of them. Without it, every chip shows.
+
 When the composer writes to a subagent, its dock names the way back. An
 `"exit"` part with a click action is the way back to the main session and
 provides the mouse Back action; each `"crumb"` part with a click action is a

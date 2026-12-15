@@ -6953,6 +6953,45 @@ fn the_composer_bar_shows_the_checkout_and_reviews_it() {
 	pane.sync();
 	assert!(chip(&pane).is_none(), "gone with the checkout");
 }
+/// A bar naming its host chips (`hostChips`, omp's Composer Bar setting)
+/// keeps only those: the folder, the checkout and the pull request each go
+/// when it leaves them out, and come back when it lists them again.
+#[test]
+fn the_composer_bar_shows_only_the_host_chips_it_takes() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar", "hostChips": ["git"]}, "c": [
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras"}},
+			]},
+		]},
+	]}]]));
+	pane.place = ("stencil".into(), "/work/stencil".into());
+	pane.tags = (String::new(), Some((4821, "https://github.com/o/r/pull/4821".into())));
+	pane.git = Some(Checkout { branch: Some("main".into()), ..Checkout::default() });
+	pane.sync();
+	let shown = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let bar = pane.el("bar").expect("bar drawn");
+		let has = |class: &str| {
+			ui.children(bar).iter().any(|&c| {
+				ui.has_class(c, class) || ui.children(c).iter().any(|&k| ui.has_class(k, class))
+			})
+		};
+		[has("sf-place"), has("sf-git"), has("sf-pull")]
+	};
+	assert_eq!(shown(&pane), [false, true, false], "only the branch");
+	pane.frame(json!([["set", "bar", {"hostChips": []}]]));
+	pane.sync();
+	assert_eq!(shown(&pane), [false, false, false], "none");
+	pane.frame(json!([["set", "bar", {"hostChips": null}]]));
+	pane.sync();
+	assert_eq!(shown(&pane), [true, true, true], "a bar naming none takes them all");
+}
+
 
 #[test]
 fn a_narrow_composer_bar_drops_whole_items_in_order() {

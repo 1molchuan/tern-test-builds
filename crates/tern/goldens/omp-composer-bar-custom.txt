@@ -1,0 +1,5 @@
+# omp's Composer Bar setting (composer.bar) customized: the idle dock of omp-composer-idle, its bar taking none of Tern's chips (hostChips: [], so no folder chip), a goal with its budget and the session's tokens as its facts in the set order, and no cost.
+ready
+surface-play "goldens/fixtures/omp-composer-bar-custom.jsonl" until 1
+wait 700
+shot omp-composer-bar-custom

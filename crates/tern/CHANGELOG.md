@@ -42,6 +42,7 @@ versions (`src/changelog.rs`).
 - Click inline code in a chat to copy it; a drag still selects, and ⌘-click and file links work as before
 - `/btw` notes have Follow up and Steer with this: follow up in the same note, or send the whole side conversation to the main chat
 - omp's Console can be minimized while its program keeps running: a bar above the composer shows it again or force-kills it, and Esc still force-kills
+- Hide or reorder what omp's composer bar shows, such as the cost, branch, folder or goal, in omp's Settings › Appearance › Composer Bar
 
 #### Plugins
 

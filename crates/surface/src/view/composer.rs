@@ -952,10 +952,12 @@ pub(super) fn fit_slot(cx: &mut Cx<'_>) {
 /// `/` after them (`span.sf-place-sep`) and its last directory
 /// (`span.sf-place-leaf`), the whole path in its tooltip; a click asks the
 /// host to move the session elsewhere ([`Output::MoveSession`]). Nowhere
-/// without a bar or a place. True when the DOM changed.
+/// without a bar or a place, or while the bar leaves it out
+/// ([`takes_chip`]). True when the DOM changed.
 pub(super) fn sync_place(cx: &mut Cx<'_>) -> bool {
 	let place = cx.env.place;
-	let col = composer_node(cx.st, cx.doc()).filter(|_| !place.label.is_empty());
+	let col = composer_node(cx.st, cx.doc())
+		.filter(|_| !place.label.is_empty() && takes_chip(cx, "place"));
 	let host = col.and_then(|_| bar_el(cx));
 	let extras = col
 		.and_then(|col| find(cx.doc(), col, |n| part::composer(n) == Some("extras")))
@@ -1067,10 +1069,17 @@ fn draw_place(ui: &mut stencil_ui::Document, el: NodeId, place: Place<'_>) {
 /// `span.sf-git` with the checkout (branch, counts, upstream distance), which
 /// reviews its changes, and `span.sf-pull` (a link) with the branch's pull
 /// request (`#123`, its title in the tooltip), which opens it
-/// ([`Output::Open`]). Nowhere without a bar or a tag. True when the DOM
-/// changed.
+/// ([`Output::Open`]). The checkout and the pull request only while the bar
+/// takes them ([`takes_chip`]). Nowhere without a bar or a tag. True when
+/// the DOM changed.
 pub(super) fn sync_tags(cx: &mut Cx<'_>) -> bool {
-	let tags = cx.env.tags;
+	let mut tags = cx.env.tags;
+	if !takes_chip(cx, "git") {
+		tags.git = None;
+	}
+	if !takes_chip(cx, "pull") {
+		tags.pull = None;
+	}
 	let shown = !tags.profile.is_empty() || tags.pull.is_some() || tags.git.is_some();
 	let col = composer_node(cx.st, cx.doc()).filter(|_| shown);
 	let host = col.and_then(|_| bar_el(cx));
@@ -1377,6 +1386,20 @@ fn draw_notes(
 	let text: Vec<&str> = notes.iter().map(|(_, _, t)| t.as_str()).collect();
 	ui.set_attr(el, "title", text.join("\n"));
 	ui.set_attr(el, "aria-label", tr!("view_composer.notices", count = notes.len()));
+}
+
+/// Whether the dock composer's bar shows the host's chip `chip` (`place`,
+/// `git`, `pull`): one its `hostChips` names, or every one while it names
+/// none (a program from before them).
+fn takes_chip(cx: &Cx<'_>, chip: &str) -> bool {
+	composer_bar(cx.st, cx.doc()).is_none_or(|bar| {
+		let props = Props(bar.props());
+		props.get("hostChips").is_none()
+			|| props
+				.arr("hostChips")
+				.iter()
+				.any(|v| v.as_str() == Some(chip))
+	})
 }
 
 /// Fills tags chip `el` with `tags` ([`sync_tags`]).
