@@ -164,6 +164,10 @@ pub fn mount(app: &mut Tern) {
 /// One pinch step: the font follows the pinch's total scale, the
 /// interface's by as much.
 fn magnify(app: &mut Tern, phase: ScrollPhase, ev_scale: f32) {
+	if !app.session.settings.pinch_zoom {
+		app.zoom.pinch = None;
+		return;
+	}
 	let (font, scale) = match phase {
 		ScrollPhase::Began => (app.session.settings.font_size, ev_scale),
 		ScrollPhase::Changed => match app.zoom.pinch {

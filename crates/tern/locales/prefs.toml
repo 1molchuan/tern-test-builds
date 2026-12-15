@@ -5910,6 +5910,28 @@ vi = "Không bao giờ"
 zh-Hans = "从不"
 zh-Hant = "從不"
 
+[prefs.pages.pinch_zoom]
+en = "Pinch to zoom text"
+de = "Text mit zwei Fingern zoomen"
+es = "Pellizcar para ampliar el texto"
+fr = "Pincer pour zoomer le texte"
+ja = "ピンチで文字を拡大縮小"
+ko = "핀치로 텍스트 확대/축소"
+pl = "Powiększanie tekstu gestem szczypania"
+zh-Hans = "双指缩放文字"
+zh-Hant = "雙指縮放文字"
+
+[prefs.pages.pinch_zoom_hint]
+en = "Pinch to change the text size. Off, Tern ignores pinches outside web pages and viewers; ⌘+, ⌘− and ⌘0 still work."
+de = "Mit zwei Fingern die Textgröße ändern. Ist die Option aus, ignoriert Tern das Zoomen außerhalb von Webseiten und Viewern; ⌘+, ⌘− und ⌘0 funktionieren weiter."
+es = "Pellizca para cambiar el tamaño del texto. Desactivado, Tern ignora los pellizcos fuera de páginas web y visores; ⌘+, ⌘− y ⌘0 siguen funcionando."
+fr = "Pincez pour changer la taille du texte. Désactivé, Tern ignore les pincements hors des pages web et des visionneuses ; ⌘+, ⌘− et ⌘0 fonctionnent toujours."
+ja = "ピンチで文字サイズを変更します。オフにすると、Web ページやビューア以外でのピンチを無視します。⌘+、⌘−、⌘0 は引き続き使えます。"
+ko = "핀치로 텍스트 크기를 바꿉니다. 끄면 웹 페이지와 뷰어 밖의 핀치를 무시하며, ⌘+, ⌘−, ⌘0은 계속 작동합니다."
+pl = "Zmieniaj rozmiar tekstu gestem szczypania. Po wyłączeniu Tern ignoruje ten gest poza stronami i przeglądarkami; ⌘+, ⌘− i ⌘0 nadal działają."
+zh-Hans = "双指捏合可更改文字大小。关闭后，Tern 会忽略网页和查看器之外的捏合；⌘+、⌘− 和 ⌘0 仍可使用。"
+zh-Hant = "雙指捏合可變更文字大小。關閉後，Tern 會忽略網頁和檢視器以外的捏合；⌘+、⌘− 和 ⌘0 仍可使用。"
+
 [prefs.pages.three_finger_swipes]
 en = "Three-finger swipes"
 ar = "السحب بثلاثة أصابع"

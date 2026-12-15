@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 - Focus File Tree (⌃⇧E, Ctrl+Alt+Shift+E elsewhere) opens the Files pane on its tree
 - Settings › General › Browser › Website data can be a profile you made, for new blocks and separately for agents' pages, which now appear as Agents in the profile chip
 - Settings › General › Browser › Close after opening in default browser makes Open in default browser also close the block
+- Settings › Pinch to zoom text turns off pinch zoom of the text size; ⌘+, ⌘− and ⌘0 keep working, and web pages keep their own pinch
 
 #### iOS & Android
 
