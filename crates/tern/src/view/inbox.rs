@@ -1,10 +1,9 @@
 //! The Notification Center: what panes did out of sight and what works now.
 //!
 //! ⇧⌘I, the bell badge and the palette ("Show needs-attention inbox") open a
-//! full-height column of platters at the window's right edge, over the stage
-//! (it never pushes it; the column itself paints nothing), listing what panes
-//! did out of sight ([`crate::inbox`]) and what works now, across every tab
-//! and session.
+//! full-height blurred sheet of platters at the window's right edge, over the
+//! stage (it never pushes it), listing what panes did out of sight
+//! ([`crate::inbox`]) and what works now, across every tab and session.
 //!
 //! The badge sits at the end of the `#tabbar` tools ([`badge`]); it
 //! carries the count in
@@ -16,9 +15,9 @@
 //!
 //! The column has three sections, top to bottom, each shown only while it
 //! has something:
-//! - **Needs you** ("stays until answered"): every live needs-you item, put off
-//!   and snoozed ones included, as the stage's stacks show them: the needs-you
-//!   surface mounts them into [`needs_host`] ([`super::needs`]).
+//! - **Needs you**: every live needs-you item, put off and snoozed ones
+//!   included, as the stage's stacks show them: the needs-you surface mounts
+//!   them into [`needs_host`] ([`super::needs`]).
 //! - **Working**, like Live Activities: one compact row per pane whose program
 //!   works (it says so, or reports progress, or works on Carly's prompt): its
 //!   app icon, tab, what it says it is doing (if anything) and a progress bar
@@ -967,7 +966,6 @@ fn mount(app: &mut Tern, root: NodeId) {
 		<div class="tn-ib-sec needs" role="group" aria-label={tr!("phone.inbox.needs_you")} hidden>
 			<div class="tn-ib-sh">
 				<span class="tn-ib-st">{tr!("phone.inbox.needs_you")}</span>
-				<span class="tn-ib-sn">{tr!("phone.inbox.stays_until_answered")}</span>
 			</div>
 			<div class="tn-ib-needs"/>
 		</div>

@@ -1,10 +1,9 @@
 /* The needs-attention inbox: the bell badge with its count pip in the tab
-   bar and the Notification Center it opens (view/inbox.rs), a column of
-   platters at the window's right edge over the stage, as macOS draws its
-   own. The column paints nothing: section titles stand on the stage as
-   text, and every row, pill and round button is its own platter (the
-   --plat-* tokens, needs.css). Both follow the font size: the badge with
-   the frame (layouts.css), the column by its own zoom.
+   bar and the Notification Center it opens (view/inbox.rs), a blurred sheet
+   of platters at the window's right edge over the stage: section titles
+   stand on the sheet as text, and every row, pill and round button is its
+   own platter (the --plat-* tokens, needs.css). Both follow the font
+   size: the badge with the frame (layouts.css), the column by its own zoom.
 
    Rows are keyed elements whose state is classes (.folded, .open, .e1/.e2/
    .far edges, [aria-selected], .kb on the list while the keys move the
@@ -100,32 +99,35 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 }
 }
 
-/* ---------- column: from under the bar to the window's foot along its right
-   edge, a platter wide with room at its left for the platters' shadows and
-   the 12px the stage's stacks keep at its right. It paints nothing and only
-   what it shows takes the pointer: a press beside a row lands on the stage,
-   which closes it. It slides in from the window's edge on the stacks'
-   spring and back out in about half that (kit motion::leave: .closing for
-   --leave); it never fades, its platters being backdrop. */
+/* ---------- column: one blurred sheet from under the bar to the window's
+   foot along its right edge, 8px in from both, a platter wide with 12px
+   around its platters, as older macOS and Windows draw their notification
+   centers, so its titles read over a busy terminal. A plain blur under a
+   light tint, no glass lens or rim light: what lies behind shows through
+   as color, its detail blurred away; no edge line either, only a soft
+   drop lifting it off the stage. It takes the pointer whole; a press
+   beside it, on the stage, closes it. It slides in from past the window's
+   edge on the stacks' spring and back out in about half that (kit
+   motion::leave: .closing for --leave); it never fades, its blur being its
+   platters' backdrop. */
 @scope (.tn-ib) {
 :scope {
 	container-type: inline-size;
 	container-name: inbox;
 	position: fixed;
-	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1));
-	right: 0;
-	bottom: 0;
-	width: calc(var(--plat-w) + 48px);
-	max-width: calc(100vw / var(--tn-zoom, 1));
+	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 8px);
+	right: 8px;
+	bottom: 8px;
+	width: calc(var(--plat-w) + 24px);
+	max-width: calc(100vw / var(--tn-zoom, 1) - 16px);
 	display: flex;
 	flex-direction: column;
-	overflow: visible;
-	background: none;
-	backdrop-filter: none;
-	box-shadow: none;
+	overflow: hidden;
+	border-radius: 22px;
+	background-color: rgb(from var(--pop-face) r g b/30%);
+	backdrop-filter: blur(20px);
+	box-shadow: 0 8px 24px -8px light-dark(rgb(0 0 0/10%), rgb(0 0 0/50%));
 	-stencil-rim: none;
-	-stencil-backdrop-sense: none;
-	pointer-events: none;
 	zoom: var(--tn-zoom, 1);
 	&:not(.closing) {
 		animation: tnIbOpen 560ms spring(420ms, 0.12) backwards;
@@ -134,32 +136,21 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 		animation: tnIbClose var(--leave) var(--ease) both;
 	}
 }
+/* past the edge by the sheet's shadow, so none of it shows at either end */
 @keyframes tnIbOpen {
 	from {
-		translate: 100% 0;
+		translate: calc(100% + 40px) 0;
 	}
 }
 @keyframes tnIbClose {
 	to {
-		translate: 100% 0;
+		translate: calc(100% + 40px) 0;
 	}
 }
-/* the dock layout stands the column on the dock as one ink body, rising out
-   of the bell (inbox.rs place, dock.css): a card there, it takes the pointer
-   whole and keeps its own margins */
+/* the dock layout stands the sheet on the dock as one ink body, rising out
+   of the bell (inbox.rs place, dock.css), its sections rising with it */
 html.lay-dock .tn-ib {
 	--ib-lag: 0 6px;
-	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 8px);
-	right: 8px;
-	width: calc(var(--plat-w) + 24px);
-	max-width: calc(100vw / var(--tn-zoom, 1) - 16px);
-	pointer-events: auto;
-	.tn-ib-list {
-		padding: 10px 12px 12px;
-	}
-	.tn-ib-ft {
-		padding: 0;
-	}
 }
 
 .tn-ib-list {
@@ -168,7 +159,7 @@ html.lay-dock .tn-ib {
 	min-height: 0;
 	overflow: auto;
 	scrollbar-width: none;
-	padding: 10px 12px 12px 36px;
+	padding: 10px 12px 12px;
 	outline: none;
 	/* the selected row is the focus indicator */
 	&:focus,
@@ -178,12 +169,11 @@ html.lay-dock .tn-ib {
 	}
 }
 
-/* ---------- sections: a title row standing on the stage (its note or its
+/* ---------- sections: a title row standing on the sheet (its note or its
    round button right), then the rows. Each sets off 30ms after the one
    above it as the column comes in, on the same spring. */
 .tn-ib-sec,
 .tn-ib-none {
-	pointer-events: auto;
 	animation: tnIbSec 560ms spring(420ms, 0.12) backwards;
 	animation-delay: calc(var(--i, 0) * 30ms);
 	&[hidden] {
@@ -221,7 +211,6 @@ html.lay-dock .tn-ib {
 		font-weight: 600;
 		letter-spacing: -0.01em;
 		color: var(--plat-ink);
-		text-shadow: var(--plat-halo);
 		text-box: trim-both cap alphabetic;
 	}
 	.tn-ib-sn {
@@ -229,7 +218,6 @@ html.lay-dock .tn-ib {
 		margin-left: auto;
 		font-size: 11px;
 		color: var(--plat-ink);
-		text-shadow: var(--plat-halo);
 		text-box: trim-both cap alphabetic;
 	}
 	/* Show less, after the note while the working rows show unfolded
@@ -242,7 +230,7 @@ html.lay-dock .tn-ib {
 		}
 	}
 }
-/* the pills and round buttons standing on the stage, each its own small
+/* the pills and round buttons standing on the sheet, each its own small
    platter: Show less, clear the history, clear a group, Notification
    settings, close. A press tints at once and dips; both let go slowly. */
 .tn-ib-clr,
@@ -259,7 +247,6 @@ html.lay-dock .tn-ib {
 	color: var(--plat-ink);
 	font-size: 12px;
 	font-weight: 500;
-	pointer-events: auto;
 	transition:
 		background-color 0.15s var(--ease),
 		scale 0.3s var(--out);
@@ -867,14 +854,12 @@ html.lay-dock .tn-ib {
 	font-size: 15px;
 	font-weight: 600;
 	color: var(--plat-ink);
-	text-shadow: var(--plat-halo);
 	text-box: trim-both cap alphabetic;
 }
 .tn-ib-gs {
 	flex: none;
 	font-size: 12px;
 	color: var(--plat-ink);
-	text-shadow: var(--plat-halo);
 	text-box: trim-both cap alphabetic;
 	&:empty {
 		display: none;
@@ -927,14 +912,11 @@ html.lay-dock .tn-ib {
 	justify-content: center;
 	gap: 8px;
 	height: 44px;
-	padding: 0 12px 0 36px;
+	padding: 0 12px;
 }
 @container inbox (width < 360px) {
 	.tn-ib-list {
-		padding: 8px 10px 10px 16px;
-	}
-	.tn-ib-ft {
-		padding: 0 10px 0 16px;
+		padding: 8px 10px 10px;
 	}
 	.tn-ib-wr {
 		padding: 10px 12px;

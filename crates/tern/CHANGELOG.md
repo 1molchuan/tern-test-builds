@@ -149,6 +149,7 @@ versions (`src/changelog.rs`).
 - A tab's hover card shows each pane's full name, an omp session's title included, wrapping long names instead of cutting them short
 - Holding ⌘ (Ctrl+Shift on Windows and Linux) shows the tab numbers too, as holding ⌥ does
 - The notification center opens on the first finished or waiting item instead of a pane still working
+- The notification center sits on one blurred panel, so its headings stay readable over busy output, and Needs you drops its "stays until answered" note
 - A tab's right-click menu is shorter: its moves sit under Move, Tidy tab title waits under Rename tab…'s field, and a second click on the tab's color removes it
 
 #### Remote

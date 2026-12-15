@@ -75,6 +75,10 @@
 		max-width: calc(100vw / var(--tn-zoom, 1) - 24px);
 		zoom: var(--tn-zoom, 1);
 		pointer-events: none;
+		/* a group's name stands on the stage itself; in the Center, on its sheet */
+		.tn-nd-hn {
+			text-shadow: var(--plat-halo);
+		}
 	}
 	&.center {
 		position: relative;
@@ -201,7 +205,6 @@
 		color: var(--plat-ink);
 		font-size: 15px;
 		font-weight: 600;
-		text-shadow: var(--plat-halo);
 		text-box: trim-both cap alphabetic;
 		/* cut at the sides only: the trimmed box ends at the baseline, the
 		   descenders hang under it */
