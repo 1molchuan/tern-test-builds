@@ -869,6 +869,9 @@
 			calc(var(--sp-pad) + var(--tv-px, 0px)),
 			calc(50% - (var(--sp-col) - 80px) / 2)
 		);
+		/* how far in the paper's top hairline (the context line's track) starts and ends: 8px out past
+		   the draft and the bar, so it stops with the composer as on Reader's and Console's boxes */
+		--sp-reach: calc(var(--sp-side) - 8px);
 		/* the paper's fill and top hairline, taken in the dock's inks: a bare editor's folded glass
 		   (omp-composer.css) redefines --l2 on itself */
 		--sp-paper: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.018));
@@ -885,8 +888,15 @@
 		--sp-paper-top: 12px;
 		position: relative;
 		padding: var(--sp-paper-top) var(--sp-side) 10px;
-		background: var(--sp-paper);
-		box-shadow: inset 0 1px 0 var(--sp-line);
+		background:
+			linear-gradient(
+					to right,
+					transparent var(--sp-reach),
+					var(--sp-line) 0 calc(100% - var(--sp-reach)),
+					transparent 0
+				)
+				top / 100% 1px no-repeat,
+			var(--sp-paper);
 	}
 	:scope.sf-dock > .sf-col:not([data-role]) {
 		gap: 4px;
@@ -896,13 +906,10 @@
 		--sp-paper-top: 5px;
 		padding-bottom: 5px;
 	}
-	/* talking to a /btw note: the strip's top edge turns the accent and glows up into the transcript */
+	/* talking to a /btw note: the strip takes the accent's tint, its top hairline the accent */
 	:scope.sf-dock > .sf-col:not([data-role]):has(> [data-role='omp.editor.btw']) {
 		--sp-paper: light-dark(rgb(from var(--accent) r g b/4%), rgb(from var(--accent) r g b/5%));
 		--sp-line: rgb(from var(--accent) r g b/70%);
-		box-shadow:
-			inset 0 1px 0 var(--sp-line),
-			0 1px 2px rgb(0 0 0 / 14%);
 	}
 	/* the input: paper, no glass, no ring */
 	:scope .sf-col[data-role^='omp.editor'] {
@@ -1236,11 +1243,12 @@
 		height: 26px;
 		min-height: 26px;
 	}
-	/* context: the dock's top hairline fills with usage across the composer column,
-	   the window's size reading at its right end */
+	/* context: the dock's top hairline fills with usage across the composer column, the track
+	   lying on it, the window's size reading at its right end */
 	:scope .sf-meter[data-role='omp.composer.context'] {
-		left: calc(var(--sp-side) - 8px);
-		right: calc(var(--sp-side) - 8px);
+		top: -11.5px;
+		left: var(--sp-reach);
+		right: var(--sp-reach);
 	}
 	/* a mode chip buds from the paper's top edge over the draft's start (omp-composer.css), in the
 	   paper's fill with the hairline's ink round it; the hairline breaks under its base (the bud's
@@ -1258,13 +1266,14 @@
 		background:
 			linear-gradient(
 					to right,
-					var(--sp-line) var(--sp-bud-x),
-					transparent var(--sp-bud-x) calc(var(--sp-bud-x) + var(--sf-bud-w, 0px)),
-					var(--sp-line) 0
+					transparent var(--sp-reach),
+					var(--sp-line) 0 var(--sp-bud-x),
+					transparent 0 calc(var(--sp-bud-x) + var(--sf-bud-w, 0px)),
+					var(--sp-line) 0 calc(100% - var(--sp-reach)),
+					transparent 0
 				)
 				top / 100% 1px no-repeat,
 			var(--sp-paper);
-		box-shadow: none;
 		> .sf-col[data-role^='omp.editor'] {
 			margin-top: calc(0px - var(--sp-context-room, 0px));
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
