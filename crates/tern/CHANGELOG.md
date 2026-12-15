@@ -13,9 +13,11 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.58
+
 ### Changed
 
-- The tab card's icons are twice as large and drawn as in the tab bar, in their state's color, instead of tiny symbols on white tiles
+- Tab cards use larger icons that match the tab bar and show each tab’s state
 
 #### omp & agent chats
 
@@ -23,12 +25,12 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- A working tab's title shimmer was barely visible in light themes, and the open tab's dimmed too far
-- Reduced stalls while redrawing windows with many styled panes and controls
+- Tern could freeze while restarting its background session or reconnecting windows after an update
+- Agent chat updates could stall Tern for several seconds, especially with multiple panes or remote hosts open
+- Windows with many panes and controls could stall while redrawing
+- Tern could crash if a canvas pane changed layout while you were editing text
 - Slow startup no longer counts as a freeze before the first window is ready for input
-- Tern could crash while editing a canvas text as its pane redrew, such as when switching to the phone layout
-- Tern could freeze for seconds while agent chats updated, especially with several panes or remote hosts open
-- Tern could freeze while restarting its background session or reconnecting its windows after an update
+- The title shimmer on working tabs was hard to see in light themes, especially on the active tab
 
 #### macOS
 
@@ -36,8 +38,8 @@ versions (`src/changelog.rs`).
 
 #### Windows
 
+- Tern could freeze after an update when opening the first window or showing an effect for the first time
 - Typing in the font picker could freeze Tern for several seconds
-- Tern could freeze while drawing its first window, or an effect for the first time, after an update
 
 ## 0.9.57
 
