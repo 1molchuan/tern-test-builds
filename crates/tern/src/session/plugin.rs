@@ -891,6 +891,17 @@ impl Session {
 			.collect()
 	}
 
+	/// What this window's plugin halves read the time from: the host halves'
+	/// clock, virtual in a headless session; real time without one.
+	#[cfg(native)]
+	#[must_use]
+	pub fn plugin_time(&self) -> stencil_plugins::clock::Clock {
+		#[cfg(desktop)]
+		return self.plugin.clock.clone();
+		#[cfg(not(desktop))]
+		stencil_plugins::clock::Clock::default()
+	}
+
 	/// Moves the clock this machine's plugins here read to app time `now_ms`
 	/// when it is a headless session's virtual time: the timers due by then
 	/// run on the plugins' workers ([`Self::plugin_clock_work`] holds until

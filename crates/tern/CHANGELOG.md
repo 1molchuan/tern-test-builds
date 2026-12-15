@@ -228,6 +228,8 @@ versions (`src/changelog.rs`).
 - A plugin's `reopen` hook runs again for agent chats restored after the session daemon restarts, so chats started in a wrapper come back inside it
 - The plugin type definitions no longer promise that `mono` spans and columns draw in the mono face; they get tabular figures in the surface's face
 - `tern plugin reload ID` no longer keeps reporting a linked plugin's folder as missing after it is back
+- `cx:action` and `cx.actions:run` run plugin commands from inside plugin handlers and timers
+- In headless `tern serve`, window plugins' `tern.timer` runs on app time, so `ctl wait` fires it
 
 #### Remote
 

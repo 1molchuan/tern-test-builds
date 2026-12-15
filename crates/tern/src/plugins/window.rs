@@ -195,6 +195,12 @@ struct AgentWatch {
 struct Host {
 	/// User questions queued while a plugin handler has the runtime out.
 	carly_asks: Vec<String>,
+	/// This is the stand-in a plugin handler leaves while it has the
+	/// runtime out ([`with`]).
+	out:        bool,
+	/// Plugin actions (`cx:action("plugin.…")`) a handler ran while it had
+	/// the runtime out; they run once it is back.
+	actions:    Vec<String>,
 	/// Watches the plugins directory (none for ephemeral sessions).
 	watcher:    Option<Watcher>,
 	/// The window's wake, once it exists: timers, processes and the
@@ -657,6 +663,7 @@ impl WindowPlugin {
 		paths: &Paths,
 		key: &str,
 		wake: stencil_thread::Wake,
+		clock: Clock,
 		children: &Children,
 	) -> Result<Self, String> {
 		let vm = Vm::new(Setup {
@@ -665,9 +672,10 @@ impl WindowPlugin {
 			profile: vm::Profile::Plugin,
 			data:    package.data_dir(paths),
 			wake:    wake.clone(),
-			// Window halves keep real time: `Tern::wake_for_plugins` wakes
-			// the window for their timers on it.
-			clock:   Clock::default(),
+			// Real time in a window; a headless session's virtual time, so
+			// its `wait` fires them ([`poll`] turns their deadlines into
+			// delays for `Tern::wake_for_plugins`).
+			clock,
 		})?;
 		vm.join(children);
 		vm.lua()
@@ -1321,6 +1329,7 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 /// toasts.
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R) -> R {
 	let window = std::mem::take(&mut app.plugins);
+	app.plugins.host.out = true;
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);
@@ -1328,6 +1337,9 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 	settle(app);
 	for text in inner.host.carly_asks {
 		crate::view::carly::ask(app, &text);
+	}
+	for name in inner.host.actions {
+		run_action(app, &name);
 	}
 	if render && app.plugins.registry.live && app.plugins.registry.reload_asked {
 		reload(app);
@@ -1548,7 +1560,9 @@ fn start_package(
 		Some(entry) => {
 			let children = window.host.children.entry(id.to_owned()).or_default();
 			let key = app.session.window_key();
-			match WindowPlugin::start(package, entry, paths, key, vm_wake.clone(), children) {
+			let clock = app.session.plugin_time();
+			match WindowPlugin::start(package, entry, paths, key, vm_wake.clone(), clock, children)
+			{
 				Ok(plugin) => {
 					window.registry.plugins.push(plugin);
 					Status::Ready
@@ -1655,8 +1669,16 @@ pub fn ask_carly(app: &mut Tern, text: String) {
 
 /// Runs plugin action `name`: `plugin.<plugin>.<id>` (a `tern.command`)
 /// or `plugin.<plugin>.bind.<n>` (a function bind). False when no loaded
-/// plugin has it.
+/// plugin has it. Called from a plugin handler (the runtime is out), it
+/// queues the action until the handler returns and answers true.
 pub fn run_action(app: &mut Tern, name: &str) -> bool {
+	if app.plugins.host.out {
+		if name.starts_with("plugin.") {
+			app.plugins.host.actions.push(name.to_owned());
+			return true;
+		}
+		return false;
+	}
 	let Some((plugin, what)) = name
 		.strip_prefix("plugin.")
 		.and_then(|rest| rest.split_once('.'))
@@ -2118,12 +2140,25 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		app.session.out.toast_all(failures);
 		app.render();
 	}
+	// Timers are due on the VMs' clock (virtual in a headless session); the
+	// wake is on real time, as many milliseconds away.
+	let real = Instant::now();
 	let deadline = app
 		.plugins
 		.registry
 		.plugins
 		.iter()
-		.flat_map(|p| p.vm.next_deadline().into_iter().chain(p.vm.pause_end()))
+		.flat_map(|p| {
+			let timer = p.vm.next_deadline().map(|at| {
+				let clock = p.vm.clock();
+				if clock.is_manual() {
+					real + at.saturating_duration_since(clock.now())
+				} else {
+					at
+				}
+			});
+			timer.into_iter().chain(p.vm.pause_end())
+		})
 		.chain(app.plugins.agents.due)
 		.min();
 	#[cfg(hosts)]
@@ -2158,6 +2193,7 @@ pub fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) 
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
+		Clock::default(),
 		&Children::default(),
 	)
 	.expect("the entry loads");

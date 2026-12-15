@@ -51,6 +51,7 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
+		Clock::default(),
 		&Children::default(),
 	)
 	.expect("the entry loads");
@@ -178,6 +179,7 @@ fn the_tab_title_formatter_titles_the_vertical_sidebar() {
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
+		Clock::default(),
 		&Children::default(),
 	)
 	.expect("the entry loads");
@@ -232,6 +234,7 @@ fn program_icons_reach_the_session_first_plugin_first() {
 			&paths,
 			"test",
 			stencil_thread::Wake::Noop,
+			Clock::default(),
 			&Children::default(),
 		)
 		.expect("the entry loads")
@@ -314,6 +317,7 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
+		Clock::default(),
 		&Children::default(),
 	)
 	.expect("the entry loads");
@@ -365,4 +369,29 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 	let other = json!({"ev": "change", "id": "main.regions.0", "value": [1.0]});
 	crate::plugins::canvas_event(&mut app, pane, other);
 	assert_eq!(shown(&app).len(), before + 1);
+}
+
+/// A plugin handler runs plugin actions, its own included (#548): they run
+/// once the handler hands the runtime back, in the order it asked for them.
+#[test]
+fn a_plugin_handler_runs_plugin_actions() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	let entry = r#"
+		local tern = require("tern")
+		local ran = ""
+		tern.chrome.window_title(function() return ran end)
+		tern.command({id = "own", title = "Own", run = function() ran ..= "own;" end})
+		tern.command({id = "again", title = "Again", run = function() ran ..= "again;" end})
+		tern.command({id = "call", title = "Call", run = function(cx)
+			cx:action("plugin.probe.own")
+			cx.actions:run("plugin.probe.again")
+			ran ..= "call;"
+			tern.chrome.refresh()
+		end})
+	"#;
+	load_entry(&mut app, dir.path(), "probe", entry);
+	assert!(run_action(&mut app, "plugin.probe.call"));
+	let win = WinInput::of(&app.session);
+	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("call;own;again;"));
 }
