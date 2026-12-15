@@ -1321,7 +1321,11 @@ select individual shapes in it. Unlike a `<style>` in SVG authored directly in t
 does not enter the surrounding document's cascade. Colors written as `var(--fg)`, `var(--muted)`, `var(--surface)`,
 `var(--border)`, `var(--accent)`, `var(--success)`, `var(--warning)`, `var(--error)` or `var(--c1)` … `var(--c6)`, in
 attributes or the SVG's own CSS, take the pane's theme colors as SVG figures in `md` do, and follow a theme change.
-In a live mount they are custom properties on `.sf-img-svg`, which your sheet can set too. SVG scripts and event
+In a live mount they are custom properties on `.sf-img-svg`, which your sheet can set too. Everywhere else they come
+from `--fig-fg`, `--fig-muted`, `--fig-surface`, `--fig-border`, `--fig-accent`, `--fig-success`, `--fig-warning`,
+`--fig-error` and `--fig-c1` … `--fig-c6`, which a theme or sheet sets on `.sf-md` (Markdown figures and SVG fences)
+or `.sf-image`. The six series colors are the theme's keyword color and five turns of its hue, so they stay apart in
+every theme. SVG scripts and event
 handlers do not run, and the drawing cannot fetch files or network resources. Give the root a `viewBox` or both
 `width` and `height` so Tern can size it.
 

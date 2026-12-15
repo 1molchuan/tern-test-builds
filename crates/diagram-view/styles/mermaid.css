@@ -12,12 +12,15 @@
 	--fig-success: var(--ok);
 	--fig-warning: var(--warn);
 	--fig-error: var(--bad);
+	/* series: the theme's keyword color, then five turns of its hue a sixth of the wheel apart
+	   (triad first), at its lightness and at least some chroma, so six series stay six colors
+	   in every theme (syntax colors repeat in many: titanium's keyword and type are one blue) */
 	--fig-c1: var(--tk-keyword);
-	--fig-c2: var(--tk-string);
-	--fig-c3: var(--tk-function);
-	--fig-c4: var(--tk-type);
-	--fig-c5: var(--tk-number);
-	--fig-c6: var(--tk-variable);
+	--fig-c2: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 120));
+	--fig-c3: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 240));
+	--fig-c4: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 60));
+	--fig-c5: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 180));
+	--fig-c6: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 300));
 }
 .mmd-fallback {
 	margin: 0;

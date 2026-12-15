@@ -368,12 +368,15 @@
 		gap: 10px;
 		min-width: 0;
 		--chart-c: var(--accent);
-		/* the colors further series take (line, area, donut) when they name no token */
-		--chart-2: var(--live);
-		--chart-3: var(--warn);
-		--chart-4: var(--ok);
-		--chart-5: var(--sf-info);
-		--chart-6: var(--bad);
+		/* the colors further series take (line, area, donut) when they name no token: turns of
+		   the first series' hue a sixth of the wheel apart (triad first), so they never repeat
+		   it or each other whatever the theme's status colors are (titanium's live and warn are
+		   both orange) */
+		--chart-2: oklch(from var(--chart-c) l max(c, 0.11) calc(h + 120));
+		--chart-3: oklch(from var(--chart-c) l max(c, 0.11) calc(h + 240));
+		--chart-4: oklch(from var(--chart-c) l max(c, 0.11) calc(h + 60));
+		--chart-5: oklch(from var(--chart-c) l max(c, 0.11) calc(h + 180));
+		--chart-6: oklch(from var(--chart-c) l max(c, 0.11) calc(h + 300));
 		/* past six: hues turned from the theme's own colors, so each stays apart in both themes */
 		--chart-7: oklch(from var(--warn) l c calc(h - 35));
 		--chart-8: oklch(from var(--live) l c calc(h + 45));
