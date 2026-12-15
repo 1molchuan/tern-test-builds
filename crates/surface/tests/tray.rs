@@ -1628,6 +1628,38 @@ fn fleet(cards: Vec<Value>) -> Pane {
 	p
 }
 
+#[test]
+fn an_agents_result_replaces_its_tool_preview_on_one_line() {
+	let mut agent = card("review", "running");
+	agent["c"].as_array_mut().unwrap().push(json!({
+		"id": "doing", "k": "row", "p": {"role": "omp.tray.doing", "align": "center"},
+		"c": [{"id": "call", "k": "text", "p": {
+			"role": "omp.tray.call", "spans": [{"t": "Thinking"}],
+			"wrap": "none", "truncate": "end", "grow": 1, "shrink": 1
+		}}]
+	}));
+	let mut p = fleet(vec![agent]);
+	view(&mut p, "review", &[]);
+	for (status, spans, expected) in [
+		("running", json!([{"t":"Read","s":"strong"}, {"t":" settings.rs"}]), "settings.rs"),
+		("done", json!([{"t":"34 tests passed."}]), "34 tests passed."),
+		("running", json!([{"t":"Read","s":"strong"}, {"t":" tray.rs"}]), "tray.rs"),
+		("done", json!([{"t":"34 tests passed."}]), "34 tests passed."),
+	] {
+		p.frame(json!([["set", "review", {"status": status}], ["set", "call", {"spans": spans}]]));
+		p.sync();
+		let call = p.el("call").unwrap();
+		let row = p.el("doing").unwrap();
+		assert_eq!(p.app.ui.text_content(call), expected);
+		let call = p.app.ui.rect(call).raw();
+		let row = p.app.ui.rect(row).raw();
+		assert!(
+			call.h > 0.0 && call.y >= row.y && call.bottom() <= row.bottom(),
+			"{call:?} in {row:?}"
+		);
+	}
+}
+
 /// The shape (`data-g`) and word of the cards' heads, in card order.
 fn grammar(p: &Pane) -> Vec<(String, String)> {
 	let ui = &p.app.ui;

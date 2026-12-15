@@ -234,7 +234,7 @@ versions (`src/changelog.rs`).
 - `ls` with an argument the shell expands no longer opens files at the wrong path
 - In nushell, atuin's Ctrl+R no longer shows up as a command
 - `brew search` shows a tap's warning as text instead of listing its words as formulae
-- The tool line on an agent card in the tray no longer has its top cut off
+- Agent cards in the tray show the full height of the tool line and the result that replaces it when the agent finishes
 
 #### omp & agent chats
 

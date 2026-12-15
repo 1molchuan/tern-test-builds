@@ -264,44 +264,27 @@ pub(crate) fn owns_call(ui: &UiDocument, node: &Node, el: NodeId) -> bool {
 /// Draws a tool call, or lets the text renderer show activity without a tool.
 pub(crate) fn render_call(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
+	let p = Props(node.props());
+	let preview = call_preview(p);
 	let was_icon = cx.ui.has_class(el, CALL_ICON);
-	if call_preview(cx.ui, el, Props(node.props())) {
+	if was_icon != preview.is_some() {
+		// Text runs and tool slots use different reconciliation keys. Each
+		// leaves the other's children alone, so retire them on handoff.
 		if !was_icon {
 			text::unhost(&mut cx.st.chrome.hover, m);
-			cx.ui.add_class(el, CALL_ICON);
 		}
-		// The detail ellipsizes in CSS, independently of the glyph.
-		m.fit = None;
-	} else {
-		if was_icon {
-			cx.ui.remove_class(el, CALL_ICON);
+		while let Some(&child) = cx.ui.children(el).last() {
+			cx.ui.remove(child);
 		}
+		cx.ui.toggle_class(el, CALL_ICON, preview.is_some());
+	}
+	let Some((label, subject)) = preview else {
 		text::render(cx, node, m, Pass { first: pass.first || was_icon });
-	}
-}
-
-fn call_preview(ui: &mut UiDocument, el: NodeId, p: Props<'_>) -> bool {
-	if p.str("role") != Some(CALL) {
-		return false;
-	}
-	let [tool, rest @ ..] = p.arr("spans") else {
-		return false;
+		return;
 	};
-	if tool.get("s").and_then(Value::as_str) != Some("strong") {
-		return false;
-	}
-	let Some(label) = tool.get("t").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-		return false;
-	};
-	// omp sends the tool as a strong run, then an optional plain subject with a separator space.
-	let subject = match rest {
-		[] => "",
-		[span] => match span.get("t").and_then(Value::as_str).and_then(|s| s.strip_prefix(' ')) {
-			Some(text) => text,
-			None => return false,
-		},
-		_ => return false,
-	};
+	// The detail ellipsizes in CSS, independently of the glyph.
+	m.fit = None;
+	let ui = &mut *cx.ui;
 	let icon = crate::icons::for_tool_label(label);
 	let slots = [Some(icon), None];
 	for (child, slot) in keyed_rows(ui, el, slots.map(|slot| (slot, slot)), |doc, &slot| {
@@ -325,7 +308,26 @@ fn call_preview(ui: &mut UiDocument, el: NodeId, p: Props<'_>) -> bool {
 		};
 		ui.set_attr(el, "title", title);
 	}
-	true
+}
+
+/// omp sends the tool as a strong run, then an optional space-prefixed subject.
+fn call_preview(p: Props<'_>) -> Option<(&str, &str)> {
+	if p.str("role") != Some(CALL) {
+		return None;
+	}
+	let [tool, rest @ ..] = p.arr("spans") else {
+		return None;
+	};
+	if tool.get("s")?.as_str()? != "strong" {
+		return None;
+	}
+	let label = tool.get("t")?.as_str().filter(|s| !s.is_empty())?;
+	let subject = match rest {
+		[] => "",
+		[span] => span.get("t")?.as_str()?.strip_prefix(' ')?,
+		_ => return None,
+	};
+	Some((label, subject))
 }
 
 /// Under this card width (CSS px) a card's clock shows one unit (`2h`, not
