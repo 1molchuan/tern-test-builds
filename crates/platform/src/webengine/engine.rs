@@ -375,6 +375,30 @@ pub fn settle_sandbox() {
 	});
 }
 
+/// Makes WebKit's GStreamer player skip its GL video sink, whose frames show
+/// solid green on NVIDIA's driver (tern-sdk#242); the plain sink plays
+/// them right.
+#[cfg(target_os = "linux")]
+const NO_GL_SINK: &str = "WEBKIT_GST_DISABLE_GL_SINK";
+
+/// Sets [`NO_GL_SINK`] under NVIDIA's proprietary driver, once, before an
+/// engine starts its web processes (they inherit it). A value the user set
+/// stays.
+#[cfg(target_os = "linux")]
+fn settle_video_sink() {
+	static SETTLED: std::sync::Once = std::sync::Once::new();
+	SETTLED.call_once(|| {
+		if std::env::var_os(NO_GL_SINK).is_none()
+			&& std::path::Path::new("/proc/driver/nvidia/version").exists()
+		{
+			// SAFETY: once, on the main thread (which loads the engine),
+			// before any engine starts; the app's threads read the
+			// environment through `std::env`, which this write locks out.
+			unsafe { std::env::set_var(NO_GL_SINK, "1") };
+		}
+	});
+}
+
 /// Whether web processes run in WebKit's bubblewrap sandbox: [`NO_SANDBOX`]
 /// is unset (or `0`), as [`settle_sandbox`] leaves it where `bwrap` runs.
 #[cfg(target_os = "linux")]
@@ -463,6 +487,7 @@ impl Engine {
 	/// WebKitGTK when no ABKit engine stayed loaded.
 	#[cfg(target_os = "linux")]
 	fn load(caps: Caps) -> Result<Self, String> {
+		settle_video_sink();
 		let choice = std::env::var("STENCIL_WEBKIT").unwrap_or_default();
 		let wpe = || wpe::Engine::load(caps).map(Self::Wpe);
 		let gtk = || {

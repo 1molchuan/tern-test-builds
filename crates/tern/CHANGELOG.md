@@ -185,6 +185,7 @@ versions (`src/changelog.rs`).
 - Questions such as deleting a browser profile show in Tern's own dialog when neither zenity nor kdialog is installed, instead of doing nothing
 - Clicks in browser blocks land where you click when the interface font size isn't the default
 - Focusing a browser block no longer closes Tern on X11 when pages run on WebKitGTK
+- Videos in browser blocks no longer play solid green on NVIDIA's driver
 
 #### Plugins
 
