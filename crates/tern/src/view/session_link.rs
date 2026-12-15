@@ -116,6 +116,9 @@ fn is_link(url: &str) -> bool {
 pub struct Lookups {
 	/// Each worker's answer, with the link it looked up.
 	asks: Vec<Receiver<(Link, Found)>>,
+	/// This machine's links that came while its daemon could still replace
+	/// the launch's tabs ([`open_held`]).
+	held: Vec<Link>,
 }
 
 pub(in crate::view) fn install(app: &mut Tern) {
@@ -233,6 +236,12 @@ pub fn open_url(app: &mut Tern, url: &str) -> bool {
 /// daemon for it when this window holds none, else resumes it.
 fn open(app: &mut Tern, link: Link) {
 	let host = match &link.host {
+		// A launch's link comes before the window attached: neither the
+		// daemon nor the tabs it keeps were asked yet.
+		None if app.session.opening_daemon() => {
+			app.desktop.session_links.held.push(link);
+			return;
+		},
 		None => LOCAL,
 		Some(name) => {
 			if let Some(host) = app.session.hosts().iter().find(|h| h.name == *name) {
@@ -258,6 +267,17 @@ fn open(app: &mut Tern, link: Link) {
 		return;
 	}
 	resume(app, host, link.session.as_deref());
+}
+
+/// Follows the links [`open`] held back, once this machine's daemon
+/// settled.
+pub(in crate::view) fn open_held(app: &mut Tern) {
+	if app.desktop.session_links.held.is_empty() || !app.session.local_settled() {
+		return;
+	}
+	for link in std::mem::take(&mut app.desktop.session_links.held) {
+		open(app, link);
+	}
 }
 
 /// The pane of this window on host `host` whose running omp has `link`'s

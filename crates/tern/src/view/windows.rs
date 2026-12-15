@@ -244,11 +244,21 @@ enum Open {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 impl Drop for Window {
 	fn drop(&mut self) {
-		if let Some(opening) = self.opening.take() {
-			let _ = REGISTRY.try_with(|registry| {
-				registry.borrow_mut().release(&opening.key, &opening.action);
-			});
+		let opening = self.opening.take();
+		// The Quick Terminal it was yet to open: no window opens it now.
+		let quick = std::mem::take(&mut self.quick);
+		if opening.is_none() && !quick {
+			return;
 		}
+		let _ = REGISTRY.try_with(|registry| {
+			let mut r = registry.borrow_mut();
+			if let Some(opening) = &opening {
+				r.release(&opening.key, &opening.action);
+			}
+			if quick {
+				r.quick_abandoned();
+			}
+		});
 	}
 }
 
@@ -345,9 +355,16 @@ impl Registry {
 	fn release(&mut self, key: &str, action: &Open) {
 		self.keys.remove(key);
 		if matches!(action, Open::Quick) {
-			self.quick.window = QuickWindow::Closed;
-			self.quick.asked = false;
+			self.quick_abandoned();
 		}
+	}
+
+	/// The Quick Terminal's window will not open: its next hotkey press
+	/// opens it again.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	const fn quick_abandoned(&mut self) {
+		self.quick.window = QuickWindow::Closed;
+		self.quick.asked = false;
 	}
 
 	/// Window `slot` is gone: it leaves the open windows, and its key is
@@ -968,6 +985,8 @@ pub fn close_ends_sessions(app: &Tern) -> bool {
 ///
 /// [`Session::close_window`]: crate::session::Session::close_window
 pub fn close(app: &mut Tern) {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	take_back(app);
 	let ends = close_ends_sessions(app);
 	let last = alone(app);
 	super::window::quit(app, last);
@@ -1003,8 +1022,36 @@ pub fn close(app: &mut Tern) {
 /// [`Session::leave_daemon`]: crate::session::Session::leave_daemon
 #[cfg(desktop)]
 pub(super) fn leave_daemon(app: &mut Tern) {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	take_back(app);
 	if !super::update::relaunches(app) {
 		app.session.leave_daemon();
+	}
+}
+
+/// Panes moving to a new window still to open come back to window `app` as
+/// it closes or quits: the daemon moves them only once that window
+/// publishes, so they would end with this window's sessions or run on out
+/// of every window. The window they were for no longer opens.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn take_back(app: &mut Tern) {
+	let mut carried = Vec::new();
+	if matches!(
+		&app.windows.opening,
+		Some(Opening { action: Open::New { carried, .. }, .. }) if !carried.is_empty()
+	) && let Some(Opening { key, action, .. }) = app.windows.opening.take()
+	{
+		REGISTRY.with_borrow_mut(|r| r.release(&key, &action));
+		if let Open::New { carried: moving, .. } = action {
+			carried = moving;
+		}
+	}
+	if !app.windows.carried.is_empty() {
+		app.windows.new = false;
+		carried.append(&mut app.windows.carried);
+	}
+	for handoff in carried {
+		app.session.adopt_pane(handoff);
 	}
 }
 
@@ -1455,6 +1502,25 @@ mod tests {
 		assert!(follow(&mut opening.0, &mut process, &mut opening.1), "its own change decides");
 		assert!(!follow(&mut first.0, &mut process, &mut first.1));
 		assert_eq!(first.1, QuickStyle::Summon, "the other window follows");
+	}
+
+	/// A window that closes with the quick terminal still to open (another
+	/// handshake went first) leaves the hotkey working: its next press asks
+	/// again instead of waiting on a window that never opens.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn a_quick_terminal_queued_by_a_closed_window_opens_on_the_next_press() {
+		REGISTRY.with_borrow_mut(|r| {
+			r.quick.window = QuickWindow::Opening;
+			r.quick.asked = true;
+		});
+		let mut window = Window::default();
+		window.quick = true;
+		drop(window);
+		REGISTRY.with_borrow(|r| {
+			assert_eq!(r.quick.window, QuickWindow::Closed);
+			assert!(!r.quick.asked);
+		});
 	}
 
 	#[test]

@@ -75,11 +75,9 @@ use crate::daemon::client::Programs;
 /// [`Session::stale_daemon`](crate::session::Session::stale_daemon) names;
 /// after Restart to Update, replaces it at once.
 pub fn ask(app: &mut Tern) {
-	if app.session.local_settled() {
-		for open in std::mem::take(&mut app.daemon_ux.files) {
-			super::file::open(app, open);
-		}
-	}
+	super::file::open_held(app);
+	#[cfg(desktop)]
+	super::session_link::open_held(app);
 	if let Some(why) = app.session.take_kept()
 		&& restartable(app)
 	{
@@ -263,6 +261,22 @@ pub struct Probe {
 	incarnation: u64,
 	intent:      Intent,
 	rx:          flume::Receiver<(bool, bool)>,
+	/// The local panes' [`activity`] as the worker began.
+	activity:    Vec<(u64, u64, bool)>,
+}
+
+/// What this window knows of its local panes' programs: each pane, its
+/// shell's latest command start and whether it works. The worker asks the
+/// daemon about one pane after another, so its answer that a restart loses
+/// nothing holds only while this stays as it was when it began.
+fn activity(session: &crate::session::Session) -> Vec<(u64, u64, bool)> {
+	use crate::session::hosts;
+	session
+		.panes
+		.iter()
+		.filter(|pane| hosts::host_of(pane.id) == hosts::LOCAL)
+		.map(|pane| (pane.id, pane.commands.generation, pane.busy() || pane.agent.pending))
+		.collect()
 }
 
 fn probe(app: &mut Tern, intent: Intent) {
@@ -283,6 +297,7 @@ fn probe(app: &mut Tern, intent: Intent) {
 		Intent::Renew => (true, true),
 	};
 	let idle = idle && !super::windows::restoring(app);
+	let activity = activity(&app.session);
 	let started = stencil_thread::Builder::new("tern-daemon-probe", stencil_thread::Qos::User)
 		.spawn(move || {
 			if tx.send(inspect(idle, end)).is_ok() {
@@ -290,7 +305,7 @@ fn probe(app: &mut Tern, intent: Intent) {
 			}
 		});
 	match started {
-		Ok(_) => app.daemon_ux.probe = Some(Probe { incarnation, intent, rx }),
+		Ok(_) => app.daemon_ux.probe = Some(Probe { incarnation, intent, rx, activity }),
 		Err(error) => {
 			tracing::warn!(%error, "cannot inspect the session daemon");
 			// Unknown means ask, never an unattended stop.
@@ -315,6 +330,8 @@ fn poll_probe(app: &mut Tern) {
 	let Ok((keeps, idle)) = probe.rx.try_recv() else {
 		return;
 	};
+	// A pane that changed since is unknown, and unknown means ask.
+	let idle = idle && probe.activity == activity(&app.session);
 	let intent = probe.intent;
 	app.daemon_ux.probe = None;
 	if restartable(app) {
@@ -646,5 +663,27 @@ mod tests {
 		assert!(!asked.get(), "keeping them needs no question to the daemon");
 		assert_eq!(untold(false, loses(true)), Some(Programs::MayEnd));
 		assert_eq!(untold(false, loses(false)), None, "its user is asked first");
+	}
+
+	/// The worker's answer that a restart loses nothing goes stale once a
+	/// local pane starts a command, starts working or appears meanwhile.
+	#[test]
+	fn a_pane_that_changed_during_the_inspection_makes_its_answer_unknown() {
+		let mut session = crate::session::Session::new(
+			crate::settings::Settings::default(),
+			std::env::temp_dir(),
+			true,
+		);
+		let id = session.focus_id().expect("a pane");
+		let began = activity(&session);
+		assert_eq!(activity(&session), began, "nothing happened meanwhile");
+		session.pane_mut(id).expect("pane").commands.generation += 1;
+		assert_ne!(activity(&session), began, "a command started in an inspected shell");
+		let began = activity(&session);
+		session.pane_mut(id).expect("pane").agent.pending = true;
+		assert_ne!(activity(&session), began, "an agent took a prompt");
+		let began = activity(&session);
+		session.new_tab();
+		assert_ne!(activity(&session), began, "a pane the worker never saw");
 	}
 }

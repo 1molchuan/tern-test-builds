@@ -271,6 +271,8 @@ pub use notes::{new_note, note_undo_pending, reopen_last_note, seeded_note};
 pub(in crate::view) use opening::open_link;
 pub(super) use opening::open_source;
 use opening::*;
+#[cfg(native)]
+pub use opening::{Held, open_held};
 pub use opening::{associations, goto, moved, open, open_files, open_from, removed};
 use paste::*;
 pub use paste::{paste_markdown_image, pasted_markdown};

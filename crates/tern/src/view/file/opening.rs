@@ -81,12 +81,29 @@ pub(super) const fn how_name(how: Where) -> &'static str {
 /// when its host is not attached, or it is a directory, which the file
 /// tree shows instead).
 pub fn open(app: &mut Tern, open: Open) -> Option<u64> {
-	#[cfg(native)]
-	if open.file.host == crate::session::hosts::LOCAL && app.session.opening_daemon() {
-		app.daemon_ux.files.push(open);
-		return None;
-	}
 	open_with_policy(app, open, false)
+}
+
+/// An open of this machine's file asked for while its daemon could still
+/// replace the launch's tabs ([`open_held`]).
+#[cfg(native)]
+pub struct Held {
+	open:  Open,
+	/// An HTML file opens as a page ([`open_resolved`]).
+	pages: bool,
+}
+
+/// Opens what [`open_resolved`] held back, once this machine's daemon
+/// settled: among the tabs it kept, not in the launch's fresh one its
+/// welcome replaced.
+#[cfg(native)]
+pub fn open_held(app: &mut Tern) {
+	if app.daemon_ux.files.is_empty() || !app.session.local_settled() {
+		return;
+	}
+	for Held { open, pages } in std::mem::take(&mut app.daemon_ux.files) {
+		open_resolved(app, open, pages);
+	}
 }
 
 fn open_with_policy(app: &mut Tern, mut open: Open, pages: bool) -> Option<u64> {
@@ -95,6 +112,13 @@ fn open_with_policy(app: &mut Tern, mut open: Open, pages: bool) -> Option<u64> 
 }
 
 fn open_resolved(app: &mut Tern, mut open: Open, pages: bool) -> Option<u64> {
+	// Every way of opening ends here: the system's (`--open-file`, Finder)
+	// come before the first frame.
+	#[cfg(native)]
+	if open.file.host == crate::session::hosts::LOCAL && app.session.opening_daemon() {
+		app.daemon_ux.files.push(Held { open, pages });
+		return None;
+	}
 	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	// On the phone a file opens as a page over where it was asked for.
 	open.how = phone::how(app, open.how);

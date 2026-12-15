@@ -378,25 +378,46 @@ pub(super) struct Redial {
 	awaited: bool,
 }
 
+#[cfg(native)]
+impl Redial {
+	/// The window closed for good: the daemon this reaches, or reached
+	/// already, ends its sessions.
+	fn close(self) {
+		*self.closed.lock() = true;
+		if let Ok((client, _)) = self.rx.try_recv() {
+			client.close_window();
+			client.detach();
+		}
+	}
+}
+
 /// One local handshake, including any launch or restart leading up to it.
 /// The worker and window only hold the lock to exchange ownership. In
 /// particular, closing a window never waits for the handshake.
 #[cfg(native)]
 pub struct Dial<T = (), E = ConnectError> {
-	state: Arc<Mutex<Delivery<DialResult<T, E>>>>,
+	state:   Arc<Mutex<Delivery<DialResult<T, E>>>>,
+	/// Ends the window's sessions at whichever daemon answers next, should
+	/// the dial fail after the window closed for good ([`Dial::leave`]).
+	closing: Option<Closing>,
 }
 
 #[cfg(native)]
 type DialResult<T, E> = Result<(Client, Welcome, T), E>;
 
 #[cfg(native)]
+type Closing = Box<dyn FnOnce() + Send>;
+
+#[cfg(native)]
 enum Delivery<R> {
 	Waiting,
 	Ready(R),
 	/// The window left before delivery. Only a *permanent* close of a
-	/// window whose sessions were already visible forgets those sessions.
+	/// window whose sessions were already visible forgets those sessions:
+	/// the daemon that answered, else `closing`'s.
 	Left {
-		close: bool,
+		close:   bool,
+		closing: Option<Closing>,
 	},
 }
 
@@ -412,9 +433,10 @@ impl<T: Send + 'static, E: Send + 'static> Dial<T, E> {
 			move || {
 				let result = dial();
 				let mut slot = window.lock();
-				if let Delivery::Left { close } = *slot {
+				if let Delivery::Left { close, closing } = &mut *slot {
+					let (close, closing) = (*close, closing.take());
 					drop(slot);
-					discard(result, close);
+					discard(result, close, closing);
 				} else {
 					*slot = Delivery::Ready(result);
 					drop(slot);
@@ -422,7 +444,7 @@ impl<T: Send + 'static, E: Send + 'static> Dial<T, E> {
 				}
 			},
 		)?;
-		Ok(Self { state })
+		Ok(Self { state, closing: None })
 	}
 
 	pub(crate) fn take(&self) -> Option<DialResult<T, E>> {
@@ -472,13 +494,16 @@ impl Dial {
 
 #[cfg(native)]
 impl<T, E> Dial<T, E> {
-	fn leave(&self, close: bool) {
+	fn leave(&mut self, close: bool) {
+		let closing = self.closing.take().filter(|_| close);
 		let mut slot = self.state.lock();
-		if !matches!(*slot, Delivery::Left { .. })
-			&& let Delivery::Ready(result) = std::mem::replace(&mut *slot, Delivery::Left { close })
-		{
-			drop(slot);
-			discard(result, close);
+		match std::mem::replace(&mut *slot, Delivery::Left { close, closing: None }) {
+			Delivery::Waiting => *slot = Delivery::Left { close, closing },
+			Delivery::Ready(result) => {
+				drop(slot);
+				discard(result, close, closing);
+			},
+			left @ Delivery::Left { .. } => *slot = left,
 		}
 	}
 }
@@ -491,14 +516,23 @@ impl<T, E> Drop for Dial<T, E> {
 }
 
 /// The socket reader owns a clone, so dropping the client alone would
-/// leave the abandoned window listed at the daemon.
+/// leave the abandoned window listed at the daemon. A failed restart may
+/// leave the window's sessions with a daemon no link reaches now: once
+/// one answers, `closing` ends them there.
 #[cfg(native)]
-fn discard<T, E>(result: Result<(Client, Welcome, T), E>, close: bool) {
-	if let Ok((client, ..)) = result {
-		if close {
-			client.close_window();
-		}
-		client.detach();
+fn discard<T, E>(result: Result<(Client, Welcome, T), E>, close: bool, closing: Option<Closing>) {
+	match result {
+		Ok((client, ..)) => {
+			if close {
+				client.close_window();
+			}
+			client.detach();
+		},
+		Err(_) => {
+			if let Some(closing) = closing {
+				closing();
+			}
+		},
 	}
 }
 
@@ -1203,22 +1237,32 @@ impl Session {
 			return;
 		};
 		let (window, version) = (self.window_key.clone(), self.daemon.version);
-		self.restart_with(move || {
-			let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
-			client.restart_local(&window, version, programs)
-		});
+		let key = window.clone();
+		self.restart_with(
+			move || {
+				let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
+				client.restart_local(&window, version, programs)
+			},
+			move || redial(Wake::Noop, key),
+		);
 	}
 
+	/// `closing` redials for a window closed for good meanwhile, should the
+	/// restart fail: the lost link's redial is the restart's to start.
 	#[cfg(native)]
 	fn restart_with(
 		&mut self,
 		restart: impl FnOnce() -> Result<(Client, Welcome, Restart), RestartError> + Send + 'static,
+		closing: impl FnOnce() -> Redial + Send + 'static,
 	) {
 		if !self.daemon_restartable() {
 			return;
 		}
 		match Dial::start(self.waker(), restart) {
-			Ok(worker) => self.attached.restart = Some(worker),
+			Ok(mut worker) => {
+				worker.closing = Some(Box::new(move || closing().close()));
+				self.attached.restart = Some(worker);
+			},
 			Err(error) => self.finish_restart(Err(RestartError::Failed(error.to_string()))),
 		}
 		self.touch();
@@ -1249,8 +1293,12 @@ impl Session {
 	fn finish_restart(&mut self, result: Result<(Client, Welcome, Restart), RestartError>) {
 		match result {
 			Ok((client, welcome, restart)) => {
+				// What the window did since its daemon last kept its
+				// structure (a tab opened once the old link went) goes over
+				// the successor's.
+				let edits = self.edits(LOCAL);
 				self.drop_terminals(LOCAL, "The session daemon restarted");
-				self.join_host(LOCAL, client, welcome, true);
+				self.join_host(LOCAL, client, welcome, true, edits);
 				let sub = match restart {
 					Restart::HandedOver => "every program kept running",
 					Restart::Restored => {
@@ -1333,13 +1381,21 @@ impl Session {
 	/// identity it reported, and its saved structure (else a fresh default
 	/// session there).
 	pub(super) fn attach_host(&mut self, host: HostId, client: Client, welcome: Welcome) {
-		self.join_host(host, client, welcome, false);
+		self.join_host(host, client, welcome, false, None);
 	}
 
 	/// [`Session::attach_host`]; `rejoin`: this machine's daemon came back
 	/// after it went away (keep what the window shows, as for another
-	/// window's change).
-	fn join_host(&mut self, host: HostId, client: Client, welcome: Welcome, rejoin: bool) {
+	/// window's change). `edits` ([`Session::edits`]) are made again over
+	/// the structure it kept and published.
+	fn join_host(
+		&mut self,
+		host: HostId,
+		client: Client,
+		welcome: Welcome,
+		rejoin: bool,
+		edits: Option<(Structure, Structure)>,
+	) {
 		self.wakes.connect(&client);
 		// Panes its scripts start from now on get this window's colors and
 		// settings, and every pane its scrollback cap. A browser tab is a
@@ -1469,6 +1525,11 @@ impl Session {
 			self.daemon.restore_shown(structure.shown.take());
 		}
 		let saved = saved.filter(|s| !s.spaces.is_empty());
+		let rebased = edits.is_some() && saved.is_some();
+		let saved = match (saved, edits) {
+			(Some(theirs), Some((kept, mine))) => Some(layout_sync::rebase(&kept, &mine, theirs)),
+			(saved, _) => saved,
+		};
 		#[cfg(native)]
 		if host != LOCAL
 			&& let Some(h) = self.host_mut(host)
@@ -1491,7 +1552,13 @@ impl Session {
 				);
 			}
 			self.adopt(host, structure, mode);
-			let own = serde_json::to_string(&self.structure(host)).unwrap_or_default();
+			// Edits made again are no way of showing the welcome's: the
+			// next publish sends them.
+			let own = if rebased {
+				String::new()
+			} else {
+				serde_json::to_string(&self.structure(host)).unwrap_or_default()
+			};
 			if let Some(h) = self.host_mut(host) {
 				h.ids.welcomed(welcome.layout.unwrap_or_default(), own);
 			}
@@ -1659,7 +1726,7 @@ impl Session {
 		#[cfg(native)]
 		{
 			self.attached.connecting = None;
-			if let Some(restart) = self.attached.restart.take() {
+			if let Some(mut restart) = self.attached.restart.take() {
 				restart.leave(true);
 			}
 		}
@@ -1670,13 +1737,8 @@ impl Session {
 			// A window still waiting for its daemon showed none of the
 			// sessions there: they stay.
 			if !redial.awaited {
-				*redial.closed.lock() = true;
-			}
-			// Reached before the close: the window says it itself.
-			if let Ok((client, _)) = redial.rx.try_recv() {
-				if !redial.awaited {
-					client.close_window();
-				}
+				redial.close();
+			} else if let Ok((client, _)) = redial.rx.try_recv() {
 				client.detach();
 			}
 		}
@@ -1901,6 +1963,13 @@ impl Session {
 		if !h.link.client().is_some_and(Client::swaps_layouts) {
 			return None;
 		}
+		self.edits(host)
+	}
+
+	/// The structure host `host`'s daemon last kept for this window and
+	/// this window's now, unless the daemon holds the window's already.
+	fn edits(&self, host: HostId) -> Option<(Structure, Structure)> {
+		let h = self.host(host)?;
 		let mine = self.structure(host);
 		if !h.ids.sync.waiting() {
 			let json = serde_json::to_string(&mine).ok()?;
@@ -2896,7 +2965,7 @@ impl Session {
 			return false;
 		};
 		self.attached.redial = None;
-		self.join_host(LOCAL, client, welcome, true);
+		self.join_host(LOCAL, client, welcome, true, None);
 		self.out.toasts.push(Toast {
 			level: ToastLevel::Success,
 			text:  stencil_i18n::tr!("cli.session_attach.reconnected").into_owned(),
