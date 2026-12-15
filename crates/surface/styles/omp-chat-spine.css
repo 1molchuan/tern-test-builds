@@ -865,31 +865,43 @@
 	   there (Chat::underlap) */
 	:scope.sf-dock {
 		--sp-pad: max(16px, min(40px, 4%));
-		--sp-side: max(calc(var(--sp-pad) + var(--tv-px, 0px)), calc(50% - (var(--sp-col) - 80px) / 2));
+		--sp-side: max(
+			calc(var(--sp-pad) + var(--tv-px, 0px)),
+			calc(50% - (var(--sp-col) - 80px) / 2)
+		);
+		/* the paper's fill and top hairline, taken in the dock's inks: a bare editor's folded glass
+		   (omp-composer.css) redefines --l2 on itself */
+		--sp-paper: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.018));
+		--sp-line: var(--l2);
 		gap: 0;
 		margin: 0 calc(0px - var(--tv-px, 0px)) calc(0px - var(--tv-py, 0px));
 		padding: 20px 0 0;
 		font-family: var(--sans);
 		letter-spacing: -0.003em;
 	}
-	:scope.sf-dock > .sf-col:not([data-role]) {
+	/* the paper: the composer's column (omp's holds a question over the editor on the same paper),
+	   or the editor itself where a program docks it bare (Hermes) */
+	:scope.sf-dock > :is(.sf-col:not([data-role]), .sf-col[data-role^='omp.editor']) {
 		--sp-paper-top: 12px;
 		position: relative;
-		gap: 4px;
 		padding: var(--sp-paper-top) var(--sp-side) 10px;
-		background: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.018));
-		box-shadow: inset 0 1px 0 var(--l2);
+		background: var(--sp-paper);
+		box-shadow: inset 0 1px 0 var(--sp-line);
+	}
+	:scope.sf-dock > .sf-col:not([data-role]) {
+		gap: 4px;
 		transition: padding 0.32s var(--ease);
 	}
-	:scope.sf-folded.sf-dock > .sf-col:not([data-role]) {
+	:scope.sf-folded.sf-dock > :is(.sf-col:not([data-role]), .sf-col[data-role^='omp.editor']) {
 		--sp-paper-top: 5px;
 		padding-bottom: 5px;
 	}
 	/* talking to a /btw note: the strip's top edge turns the accent and glows up into the transcript */
 	:scope.sf-dock > .sf-col:not([data-role]):has(> [data-role='omp.editor.btw']) {
-		background: light-dark(rgb(from var(--accent) r g b/4%), rgb(from var(--accent) r g b/5%));
+		--sp-paper: light-dark(rgb(from var(--accent) r g b/4%), rgb(from var(--accent) r g b/5%));
+		--sp-line: rgb(from var(--accent) r g b/70%);
 		box-shadow:
-			inset 0 1px 0 rgb(from var(--accent) r g b/70%),
+			inset 0 1px 0 var(--sp-line),
 			0 1px 2px rgb(0 0 0 / 14%);
 	}
 	/* the input: paper, no glass, no ring */
@@ -1202,12 +1214,15 @@
 			gap 0.32s var(--ease),
 			padding 0.32s var(--ease),
 			margin 0.32s var(--ease);
-		/* Include the meter in the editor's paint bounds without moving the draft. */
-		&:has(> .sf-meter[data-role='omp.composer.context']) {
-			--sp-context-room: calc(var(--sp-paper-top, 0px) + 16px);
-			margin-top: calc(0px - var(--sp-context-room));
-			padding-top: var(--sp-context-room);
-		}
+	}
+	/* Include the meter in the editor's paint bounds without moving the draft (a bare editor is the
+	   paper, the meter already its own). */
+	:scope.sf-dock
+		> .sf-col:not([data-role])
+		> .sf-col[data-role^='omp.editor']:has(> .sf-meter[data-role='omp.composer.context']) {
+		--sp-context-room: calc(var(--sp-paper-top, 0px) + 16px);
+		margin-top: calc(0px - var(--sp-context-room));
+		padding-top: var(--sp-context-room);
 	}
 	:scope.sf-folded .sf-col[data-role^='omp.editor'] {
 		min-height: 26px;
@@ -1238,8 +1253,6 @@
 				> [data-role='omp.composer.mode']
 		) {
 		--bud-at: 0px;
-		--sp-line: var(--l2);
-		--sp-paper: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.018));
 		--sp-bud-x: calc(var(--sp-side) + var(--bud-at));
 		margin-top: var(--bud-h);
 		background:
@@ -1252,10 +1265,6 @@
 				top / 100% 1px no-repeat,
 			var(--sp-paper);
 		box-shadow: none;
-		&:has(> [data-role='omp.editor.btw']) {
-			--sp-line: rgb(from var(--accent) r g b/70%);
-			--sp-paper: light-dark(rgb(from var(--accent) r g b/4%), rgb(from var(--accent) r g b/5%));
-		}
 		> .sf-col[data-role^='omp.editor'] {
 			margin-top: calc(0px - var(--sp-context-room, 0px));
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {

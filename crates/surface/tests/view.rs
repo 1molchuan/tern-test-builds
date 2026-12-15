@@ -6734,6 +6734,35 @@ fn a_program_folds_its_composer_while_its_keys_are_elsewhere() {
 }
 
 #[test]
+fn spine_lays_a_bare_docked_composer_on_the_paper_omps_column_gets() {
+	// omp docks its editor in a column (a question stands over it on the same
+	// paper); Hermes docks it bare. Both draw the draft and the bar inset on
+	// the paper, never on the pane's edge.
+	let editor = json!({"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+		{"id": "n.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+			{"id": "n.ed", "k": "editor", "p": {"text": "draft", "cursor": 5, "maxLines": 8}},
+		]},
+		{"id": "n.bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+			{"id": "n.usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$0.13"}},
+		]},
+	]});
+	let place = |docked: Value| {
+		let mut pane = Pane::new();
+		pane.chat = Chat::Spine;
+		pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [docked]}]]));
+		pane.sync();
+		["n.ed", "n.usage"].map(|id| {
+			let r = pane.app.ui.rect(pane.el(id).expect("drawn")).raw();
+			(r.x, r.y, r.w)
+		})
+	};
+	let wrapped = place(json!({"id": "col", "k": "col", "c": [editor.clone()]}));
+	let [(x, ..), _] = wrapped;
+	assert!(x >= 16.0, "the draft sits inset on the paper ({x}px in)");
+	assert_eq!(place(editor), wrapped, "a bare editor is its own paper");
+}
+
+#[test]
 fn a_completion_waits_out_its_pane_or_window_unfocus() {
 	let mut pane = Pane::new();
 	pane.frame(json!([
