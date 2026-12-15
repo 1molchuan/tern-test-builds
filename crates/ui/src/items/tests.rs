@@ -1325,6 +1325,46 @@ fn a_restamped_copied_item_loses_its_stored_text() {
 	assert!(!d.missing_item_texts(c).contains(&100));
 }
 
+/// Items synced away between viewport checks (a view taking a shorter
+/// layout) leave the selection's covered range past the end; the texts asked
+/// for are still only of items that exist.
+#[test]
+fn missing_copied_texts_stay_within_items_synced_shorter() {
+	let (mut d, _s, c) = scroller(".r{height:40px}");
+	d.sync_items(c, ItemSelection::Stored, (0..200).map(|k| (k, 1)), |_, _| 40.0);
+	d.flush();
+	let wanted = d.wanted_items(c);
+	let mut elements = Vec::new();
+	for i in wanted.clone() {
+		let el = d.create(Tag::Div);
+		d.add_class(el, "r");
+		d.append_text(el, &format!("row {i}"));
+		d.insert_before(c, el, None);
+		elements.push(el);
+	}
+	let end_el = d.create(Tag::Div);
+	d.add_class(end_el, "r");
+	d.append_text(end_el, "row 150");
+	d.insert_before(c, end_el, None);
+	d.set_mounted_items_held(c, wanted.start, &elements, &[(150, end_el)]);
+	d.flush();
+	let start_text = d.children(d.item_element(c, 0).expect("item 0"))[0];
+	let end_text = d.children(end_el)[0];
+	let len = d.text_content(end_text).len();
+	let selection = Some(Selection {
+		anchor: TextPos::new(&d, start_text, 0),
+		focus:  TextPos::new(&d, end_text, len),
+	});
+	set_selection(&mut d, selection);
+	d.flush();
+	assert!(d.missing_item_texts(c).contains(&140));
+
+	d.sync_items(c, ItemSelection::Stored, (0..120).map(|k| (k, 1)), |_, _| 40.0);
+	let missing = d.missing_item_texts(c);
+	assert!(missing.contains(&119), "{missing:?}");
+	assert!(missing.iter().all(|&i| i < 120), "{missing:?}");
+}
+
 /// A stored text marked `spaced` copies with a blank line around it, as an
 /// element copying its source does; an unspaced one joins with a line break.
 #[test]

@@ -737,14 +737,14 @@ impl Virtual {
 	}
 
 	/// Indices in `covered` that are neither in the mounted window nor held
-	/// and lack a current stored text (ascending).
+	/// and lack a current stored text (ascending). `covered` dates from the
+	/// last checked viewport, so items synced since may have left some of it
+	/// past the end: only items that exist count.
 	fn missing_texts(&self) -> Vec<usize> {
 		if !self.copied() {
 			return Vec::new();
 		}
-		self
-			.covered
-			.clone()
+		(self.covered.start..self.covered.end.min(self.model.len()))
 			.filter(|&i| !self.window.contains(&i) && !self.held.iter().any(|&(h, _)| h == i))
 			.filter(|&i| !self.has_text(i))
 			.collect()

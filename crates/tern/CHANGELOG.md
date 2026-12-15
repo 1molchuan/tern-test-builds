@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 - Git views update from file changes instead of re-reading the repository every few seconds, and the Files pane, pane headers and git views share one status read per change
 - On Linux, the Files pane's git marks update when a file is written in place, not only when an editor saves it by replacing the file
 - Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
+- Panes showing diffs, code, tables or block output no longer crash with "index out of bounds" when their rows change while a text selection spans them
 
 ## 0.9.56
 
