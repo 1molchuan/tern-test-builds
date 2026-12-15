@@ -496,6 +496,39 @@ button.ed-chip.git {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+/* a video (desktop; the phone keeps its pill): the picture takes the whole view and the toolbar
+   is a glass sheet over its top edge, the player's media-HUD material (av.css) with its inks
+   white, down while the video is paused or shows its controls (`hud`) or the pointer or focus is
+   in the bar, up while it plays */
+:scope.ed[data-mode='video']:not(.touch) > .ed-bar {
+	position: absolute;
+	z-index: 5;
+	top: 0;
+	left: 0;
+	right: 0;
+	color-scheme: dark;
+	--t1: #fff;
+	--t2: rgb(255 255 255 / 80%);
+	--t3: rgb(255 255 255 / 62%);
+	--t4: rgb(255 255 255 / 40%);
+	--l1: rgb(255 255 255 / 10%);
+	--l2: rgb(255 255 255 / 14%);
+	--l3: rgb(255 255 255 / 20%);
+	--ctl-bg: rgb(255 255 255 / 10%);
+	--ctl-bg-hover: rgb(255 255 255 / 16%);
+	--ctl-bg-press: rgb(255 255 255 / 22%);
+	--fld-bg: rgb(255 255 255 / 10%);
+	color: var(--t2);
+	background: rgb(0 0 0 / 35%);
+	backdrop-filter: glass(clear);
+	box-shadow: var(--pop-shadow);
+	transition: transform 0.22s var(--out);
+}
+:scope.ed[data-mode='video']:not(.touch):has(> .ed-body > .ed-video.playing:not(.hud))
+	> .ed-bar:not(:hover, :focus-within) {
+	transform: translateY(-100%);
+	transition: transform 0.14s var(--ease);
+}
 
 /* ---------- body and cards */
 .ed-body {
