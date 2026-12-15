@@ -25,17 +25,20 @@
 //! (`button.sf-item-fill`, iOS's search suggestions' ↖), whose tap sends
 //! `select`: the command goes into the prompt to take arguments.
 //!
-//! An `item` renders on its own too (one row outside a list). A `tabs`
-//! strip sends `select` with the tab id.
+//! An `item` renders on its own too (one row outside a list). Its children
+//! take its label's place: an `input` or `editor` child edits the row in
+//! place (omp's Other answer typed in its own row). A virtual list draws no
+//! children. A `tabs` strip sends `select` with the tab id.
 //!
 //! DOM:
 //! - `list`: `div.sf-list(role=listbox) > div.sf-list-scroll(.max: own
 //!   scroller) > div.sf-list-slot (item elements; virtual: the wanted
 //!   div.sf-item rows)] + div.sf-list-empty`.
 //! - `item`: `div.sf-item(role=option in a list, .sel, .off) > span.sf-item-ic
-//!   (icon, tinted by `tone`) + span.sf-item-label (`mark.sf-mark` hits) +
-//!   span.sf-item-detail (dim, truncating; on an editable ask option it
-//!   contains `button.sf-item-note`, the note or an Add note cue) +
+//!   (icon, tinted by `tone`) + span.sf-item-label (`mark.sf-mark` hits; hidden
+//!   while the item has children) + span.sf-item-field (its children, built
+//!   with the first) + span.sf-item-detail (dim, truncating; on an editable ask
+//!   option it contains `button.sf-item-note`, the note or an Add note cue) +
 //!   span.sf-item-value (right) + span.sf-item-hint.kbds (keycaps) +
 //!   button.sf-item-fill (a phone strip's rows)`.
 //! - `tabs`: the kit's retained tablist (`.kit-tabs`/`.kit-tab`, its roving
@@ -306,6 +309,8 @@ struct ItemView {
 	hint:   NodeId,
 	/// Present only on a choice with an advertised note action.
 	note:   Option<NodeId>,
+	/// The item's children, in the label's place; built with the first.
+	field:  Option<NodeId>,
 }
 
 impl ItemView {
@@ -328,7 +333,18 @@ impl ItemView {
 		for hidden in [ic, value, hint] {
 			ui.add_class(hidden, "sf-hidden");
 		}
-		Self { el, ic, label, detail, value, hint, note: None }
+		Self { el, ic, label, detail, value, hint, note: None, field: None }
+	}
+
+	/// The holder of the item's children, after the label it stands in for.
+	fn field(&mut self, ui: &mut UiDoc) -> NodeId {
+		let (row, detail) = (self.el, self.detail);
+		*self.field.get_or_insert_with(|| {
+			let field = ui.create(Tag::Span);
+			ui.add_class(field, "sf-item-field");
+			ui.insert_before(row, field, Some(detail));
+			field
+		})
 	}
 
 	/// An editable note is the row's detail, not a second copy of it.
@@ -534,6 +550,8 @@ fn render_item(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let view = is.view.get_or_insert_with(|| ItemView::build(ui, el));
 	let old = is.data.as_ref().map(|d| (d, is.filter.as_str()));
 	view.draw(ui, cx.rc, &data, old, filter);
+	let label = view.label;
+	let field = (!node.children().is_empty() || view.field.is_some()).then(|| view.field(ui));
 	set_attr_opt(ui, el, "role", list.map(|_| "option"));
 	if fresh && list.is_some() {
 		ui.set_attr(el, "aria-selected", "false");
@@ -558,6 +576,12 @@ fn render_item(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				item_event(st, e, &id, ev);
 			});
 		}
+	}
+	if let Some(field) = field {
+		m.kids = cx.place_children(field, node.children());
+		let editing = !m.kids.is_empty();
+		cx.ui.toggle_class(label, "sf-hidden", editing);
+		cx.ui.toggle_class(field, "sf-hidden", !editing);
 	}
 	if fill {
 		fill_button(cx, el, node.id().to_owned());

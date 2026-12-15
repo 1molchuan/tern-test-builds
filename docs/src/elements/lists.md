@@ -194,7 +194,10 @@ Text never wraps; label, detail and value truncate with an ellipsis.
 | `disabled` | `boolean` | `false` | Dims the row (`.off`, `aria-disabled="true"`), takes no pointer events and sends no `select` or `activate` |
 | `tone` | tone name | none | Sets `data-tone`; tints the icon. One of `neutral`, `accent`, `info`, `success`, `warning`, `error`, `pending`, `muted`, `user`; other names are ignored |
 
-**Children:** none (ignored).
+**Children:** drawn in the label's place (`.sf-item-field`), the label hidden
+while there are any. An `input` or `editor` child edits the row in place, in
+the row's type and without a well: a rename, or an answer typed into its own
+row. A virtual list draws no children.
 
 **Events:**
 
@@ -243,6 +246,7 @@ Keys (arrows, Enter) are not handled by the list: they reach your block's
 | Toned | `.sf-item[data-tone='warning']` |
 | Icon | `.sf-item-ic` (inner, may change) |
 | Label | `.sf-item-label` (inner, may change) |
+| Children | `.sf-item-field` (inner, may change) |
 | Detail | `.sf-item-detail` (inner, may change) |
 | Value | `.sf-item-value` (inner, may change) |
 | Key hint | `.sf-item-hint`, `.sf-item-hint .kbd` (inner, may change) |

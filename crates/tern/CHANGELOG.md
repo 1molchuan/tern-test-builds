@@ -127,6 +127,7 @@ versions (`src/changelog.rs`).
 - After you switch an agent's model, the agent tray names the new model right away, with "(was …)" until it answers
 - Copy link to session is now Copy link to chat, so it no longer reads as one of Tern's sessions, and lives in the chat's right-click menu
 - Ask forms strike through checked boxes; click Add note beneath any option to write in place, then press Enter or click away to save without selecting it
+- An ask form's Other answer is typed right in its row instead of in a field under the options that showed it a second time
 - Screenshots and other pictures from an omp work run form a mosaic under its head: the first one large, the rest tiled beside and below it, instead of one row of small thumbnails
 - Queued messages in omp and agent chats drop the "2 queued" count, and Edit shows once, on the first message
 

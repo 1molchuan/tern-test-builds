@@ -9224,6 +9224,45 @@ fn clicks_resolve_actions_against_the_document() {
 }
 
 #[test]
+fn an_items_field_edits_the_row_in_its_labels_place() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "options", "k": "list", "p": {"role": "omp.ask.options", "selected": "other"},
+		"c": [
+			{"id": "pick", "k": "item", "p": {"label": "Postgres"}},
+			{"id": "other", "k": "item", "p": {"label": "Other: duckdb", "tone": "accent"}}
+		]}),
+	]);
+	let row = pane.el("other").expect("Other row");
+	let [label] = all(&pane, "[data-id='other'] .sf-item-label")[..] else {
+		panic!("Other's label")
+	};
+	let drawn = pane.app.ui.rect(label).raw();
+	assert!(all(&pane, ".sf-item-field").is_empty(), "rows without children build no field");
+
+	pane.frame(json!([["add", "answer", "other", null,
+		{"id": "answer", "k": "editor", "p": {"prompt": "Other: ", "text": "duckdb", "cursor": 6}}],
+		["focus", "answer"]]));
+	pane.sync();
+	let editor = pane.el("answer").expect("the answer's editor");
+	let [field] = all(&pane, "[data-id='other'] > .sf-item-field")[..] else {
+		panic!("the field inside its own row")
+	};
+	assert_eq!(pane.app.ui.parent(editor), Some(field));
+	assert!(pane.app.ui.has_class(label, "sf-hidden"), "the text shows once, in the field");
+	assert!(pane.app.ui.has_class(row, "sel"), "the row stays the list's selection");
+	let typed = pane.app.ui.rect(editor).raw();
+	assert!((typed.x - drawn.x).abs() < 1.0, "the field starts where the label did");
+	assert!((typed.h - drawn.h).abs() < 1.0, "one line, no well around it");
+
+	pane.frame(json!([["del", "answer"]]));
+	pane.sync();
+	assert!(!pane.app.ui.has_class(label, "sf-hidden"), "the label is back");
+	assert!(pane.app.ui.has_class(field, "sf-hidden"));
+	assert_eq!(pane.app.ui.text_content(label), "Other: duckdb");
+}
+
+#[test]
 fn inline_ask_note_edits_the_option_without_choosing_it() {
 	let id = "form/questions/3/options/2";
 	for virtual_list in [false, true] {

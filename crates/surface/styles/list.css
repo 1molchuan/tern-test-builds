@@ -143,6 +143,21 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* children in the label's place (kinds/list.rs): a field there edits the row in place, in the
+	   row's type and without a well (`.sf` outranks input.css's focused ring) */
+	.sf-item-field {
+		flex: 1 1 0;
+		min-width: 0;
+		> :is(.sf-editor, .sf-input).sf {
+			height: auto;
+			min-height: 0;
+			padding: 0;
+			border-radius: 0;
+			background: none;
+			box-shadow: none;
+			font: inherit;
+		}
+	}
 	.sf-item-detail {
 		flex: 1 1 0;
 		min-width: 0;

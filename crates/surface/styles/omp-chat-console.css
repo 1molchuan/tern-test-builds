@@ -4130,7 +4130,7 @@
 		top: 3px;
 		margin-top: 0;
 	}
-	:scope .sf-list[data-role='omp.ask.options'] .sf-item-label {
+	:scope .sf-list[data-role='omp.ask.options'] :is(.sf-item-label, .sf-item-field) {
 		font-weight: 500;
 		line-height: var(--sf-lh);
 		color: var(--t1);

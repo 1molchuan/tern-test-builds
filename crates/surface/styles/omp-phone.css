@@ -437,7 +437,7 @@
 						background-color: var(--l1);
 					}
 				}
-				.sf-item-label {
+				:is(.sf-item-label, .sf-item-field) {
 					font: 500 16px/1.35 var(--sans);
 					white-space: normal;
 				}

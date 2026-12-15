@@ -2740,6 +2740,23 @@
 		.sf-ed-prompt {
 			display: none;
 		}
+		/* an answer typed in its option's place (Other): the option's text after its prompt, no well */
+		.sf-item-field {
+			> :is(.sf-input, .sf-editor).sf {
+				height: auto;
+				min-height: 0;
+				padding: 0;
+				border-radius: 0;
+				background: none;
+				box-shadow: none;
+			}
+			.sf-ed-scroll {
+				font: inherit;
+			}
+			.sf-ed-prompt {
+				display: inline;
+			}
+		}
 	}
 	/* list.css's `.sf-list .sf-item.sel:hover` is nearer the row; carry `.sf-list`'s own `.sf` */
 	.sf.sf-list[data-role='omp.ask.options'] {
@@ -2824,6 +2841,9 @@
 		}
 		.sf-item-label {
 			flex: 0 1 auto;
+		}
+		/* an answer typed in an option's place takes its label's type */
+		:is(.sf-item-label, .sf-item-field) {
 			font: 500 14px/20px var(--sans);
 			letter-spacing: -0.006em;
 			color: var(--t1);

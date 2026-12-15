@@ -92,7 +92,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `carousel` | [Data](data.md#carousel) | `node` | the slides, one shown at a time | Slides on a track that slides sideways: a peek and counter, arrows and dots, or a filmstrip |
 | `attachment` | [Data](data.md#attachment) | `node` | none | A file chip, thumbnail tile or composer pill with upload progress, error and actions |
 | `list` | [Lists, Menus and Navigation](lists.md#list) | `list` | its `item`s | A selectable list |
-| `item` | [Lists, Menus and Navigation](lists.md#item) | `list` | none | One list row |
+| `item` | [Lists, Menus and Navigation](lists.md#item) | `list` | in the label's place | One list row |
 | `tabs` | [Lists, Menus and Navigation](lists.md#tabs) | `node` | none | A tab strip, underlined or segmented |
 | `picker` | [Lists, Menus and Navigation](lists.md#picker) | `node` | the preview | A searchable picker sheet |
 | `menu` | [Lists, Menus and Navigation](lists.md#menu) | `node` | none | A button that opens a dropdown of commands: icons, keys, checks, radio groups, submenus, rich two-line rows |

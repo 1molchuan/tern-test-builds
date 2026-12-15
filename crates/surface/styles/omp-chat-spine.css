@@ -1856,7 +1856,7 @@
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item[data-tone] .sf-item-ic {
 		color: var(--accent-ink);
 	}
-	:scope .sf-list[data-role='omp.ask.options'] .sf-item-label {
+	:scope .sf-list[data-role='omp.ask.options'] :is(.sf-item-label, .sf-item-field) {
 		font: 550 13px/18px var(--sans);
 		letter-spacing: -0.006em;
 	}

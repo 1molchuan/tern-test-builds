@@ -128,6 +128,9 @@ pub fn children(node: &Node) -> Children {
 		// Cards and sections put their `head` child in the header row (a
 		// card its `end` child too).
 		Kind::Card | Kind::Section | Kind::List | Kind::Status => Children::Own,
+		// An item puts its children (a field editing it in place) in its
+		// label's place.
+		Kind::Item => Children::Own,
 		// A rule puts its `end` child (a Restore button) after its label.
 		Kind::Rule => Children::Own,
 		// Overlays put their `end` child in the head and `foot` in the footer.
