@@ -164,6 +164,9 @@ struct HeadProps {
 	tab:        FilesTab,
 	/// Whether the pane follows a git checkout.
 	in_repo:    bool,
+	/// The views show as a row of one-click tabs under the header instead
+	/// of dropping out of the title (`file_tree.view_tabs`, in a checkout).
+	view_tabs:  bool,
 }
 
 /// The state card shown over the body.
@@ -345,6 +348,26 @@ impl RetainedComponent for FilesPane {
 						</button>
 					</div>
 				</header>
+				if head.view_tabs {
+					<div class="ft-seg" role="tablist"
+						aria-label={stencil_i18n::tr!("files_carly.files_mod.files_pane")}>
+						<button class="ft-sv" class:on={head.tab == FilesTab::Files}
+							role="tab" aria-selected={if head.tab == FilesTab::Files { "true" } else { "false" }}
+							title={stencil_i18n::tr!("files_carly.files_mod.files")}
+							aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}
+							on:click={TreeAction::ChooseTab(FilesTab::Files)}><i:files/></button>
+						<button class="ft-sv" class:on={head.tab == FilesTab::Changes}
+							role="tab" aria-selected={if head.tab == FilesTab::Changes { "true" } else { "false" }}
+							title={stencil_i18n::tr!("files_carly.files_mod.changes")}
+							aria-label={stencil_i18n::tr!("files_carly.files_mod.changes")}
+							on:click={TreeAction::ChooseTab(FilesTab::Changes)}><i:diff/></button>
+						<button class="ft-sv" class:on={head.tab == FilesTab::Refs}
+							role="tab" aria-selected={if head.tab == FilesTab::Refs { "true" } else { "false" }}
+							title={stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")}
+							aria-label={stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")}
+							on:click={TreeAction::ChooseTab(FilesTab::Refs)}><i:branch/></button>
+					</div>
+				}
 				<div class="ft-filter" hidden={!props.filter_on}>
 					<i:funnel/>
 					<input ref={&mut input} type="text"
@@ -638,7 +661,8 @@ pub fn show_tab(app: &mut Tern, tab: FilesTab) {
 /// Brings the views' column and the bodies to the tab shown.
 fn sync_tabs(app: &mut Tern) {
 	let repo = in_repo(app);
-	let shown = (tab(app), repo);
+	let menu = repo && !app.session.settings.file_tree.view_tabs;
+	let shown = (tab(app), repo, menu);
 	let Some((_, tabs, _)) = switch_nodes(app) else {
 		return;
 	};
@@ -648,7 +672,7 @@ fn sync_tabs(app: &mut Tern) {
 	}) {
 		return;
 	}
-	switch::offer(app, repo);
+	switch::offer(app, menu);
 	// Focus stays in the pane, on the tab now shown (on the views while
 	// their arrows move through them).
 	let on_views = app
@@ -1367,6 +1391,7 @@ fn grip_up(app: &mut Tern, current: NodeId) {
 /// The header (root name, host chip, pin) and footer props.
 fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 	let files = &app.session.files;
+	let view_tabs = in_repo && app.session.settings.file_tree.view_tabs;
 	let plugins = app.plugins.files_buttons().to_vec();
 	let tab = tab(app);
 	let Some(root) = files.root() else {
@@ -1381,6 +1406,7 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 			plugins,
 			tab,
 			in_repo,
+			view_tabs,
 			..HeadProps::default()
 		};
 	};
@@ -1412,6 +1438,7 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 		plugins,
 		tab,
 		in_repo,
+		view_tabs,
 	}
 }
 

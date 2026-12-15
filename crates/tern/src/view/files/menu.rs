@@ -450,6 +450,10 @@ fn general(app: &Tern) -> Vec<MenuItem> {
 			toggle(app, |s| s.reveal = !s.reveal);
 		})
 		.checked(s.reveal),
+		row(&stencil_i18n::tr!("files_carly.files_menu.view_tabs"), Icon::Layers, "", |app| {
+			toggle(app, |s| s.view_tabs = !s.view_tabs);
+		})
+		.checked(s.view_tabs),
 	];
 	if local(app) {
 		items.extend([

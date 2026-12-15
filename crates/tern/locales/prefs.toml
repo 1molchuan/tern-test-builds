@@ -54352,3 +54352,9 @@ en = "Cleared all shortcuts"
 
 [prefs.keyboard.cleared_all_shortcuts_detail]
 en = "Bind what you need below"
+
+[prefs.pages.view_tabs]
+en = "View tabs"
+
+[prefs.pages.view_tabs_hint]
+en = "In a git checkout, Files, Changes and Branches & Tags show as one-click tabs under the header. Off, they open from the folder name."

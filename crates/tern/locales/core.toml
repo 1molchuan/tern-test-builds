@@ -38738,3 +38738,6 @@ en = "Focus Branches & Tags"
 
 [core.commands.copy_relative_path]
 en = "Copy relative path"
+
+[core.commands.focus_file_tree]
+en = "Focus File Tree"

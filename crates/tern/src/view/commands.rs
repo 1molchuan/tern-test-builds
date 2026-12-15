@@ -1450,6 +1450,13 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.focus_files"),
 		icon: Icon::Files,
 	}],
+	/// Show Files on its file tree tab and focus it.
+	FocusFileTree => [{
+		id: "focus_file_tree",
+		label: "Focus File Tree",
+		localized: stencil_i18n::tr!("core.commands.focus_file_tree"),
+		icon: Icon::Files,
+	}],
 	/// Show Files on its Changes tab and focus it.
 	FocusChanges => [{
 		id: "focus_changes",
@@ -3450,6 +3457,11 @@ impl Command {
 			Self::FocusFiles => {
 				palette::close(app);
 				super::files::focus(app);
+				return;
+			},
+			Self::FocusFileTree => {
+				palette::close(app);
+				super::files::focus_on(app, crate::filetree::FilesTab::Files);
 				return;
 			},
 			Self::FocusChanges => {

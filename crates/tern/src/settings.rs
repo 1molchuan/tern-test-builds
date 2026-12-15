@@ -1067,6 +1067,9 @@ pub struct FileTreeSettings {
 	/// A single click glimpses a file (`session::glimpse`); off, it only
 	/// selects it, and a double click or Space glimpses it.
 	pub preview_click:  bool,
+	/// In a git checkout the views (Files, Changes, Branches & tags) show as
+	/// one-click tabs under the header; off, they drop out of its title.
+	pub view_tabs:      bool,
 }
 
 impl Default for FileTreeSettings {
@@ -1080,6 +1083,7 @@ impl Default for FileTreeSettings {
 			compact:        true,
 			reveal:         true,
 			preview_click:  true,
+			view_tabs:      true,
 		}
 	}
 }

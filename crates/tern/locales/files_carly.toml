@@ -37259,3 +37259,6 @@ ur = "{count, plural, one {اور # مزید} other {اور # مزید}}"
 vi = "{count, plural, other {và # mục nữa}}"
 zh-Hans = "{count, plural, other {以及另外 # 个}}"
 zh-Hant = "{count, plural, other {以及另外 # 個}}"
+
+[files_carly.files_menu.view_tabs]
+en = "View Tabs"

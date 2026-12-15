@@ -907,6 +907,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("ctrl+cmd+e", Action::Run(Command::Files)),
 	("apple:shift+cmd+e", Action::Run(Command::FocusFiles)),
 	("pc:ctrl+digit_0", Action::Run(Command::FocusFiles)),
+	("apple:ctrl+shift+e", Action::Run(Command::FocusFileTree)),
+	("pc:ctrl+alt+shift+e", Action::Run(Command::FocusFileTree)),
 	// VS Code's Source Control key.
 	("apple:ctrl+shift+g", Action::Run(Command::FocusChanges)),
 	("pc:ctrl+alt+shift+g", Action::Run(Command::FocusChanges)),

@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Copy relative path for files (⌥⌘C on macOS, Ctrl+Alt+Shift+R elsewhere), also in a file block's right-click menu
 - Focus Changes and Focus Branches & Tags open the Files pane on that tab (⌃⇧G and ⌃⇧B on macOS, Ctrl+Alt+Shift+G and B elsewhere)
 - Find in Folder: right-click a folder in the Files pane, or run Search in current folder…, to search and replace in that folder alone
+- Focus File Tree (⌃⇧E, Ctrl+Alt+Shift+E elsewhere) opens the Files pane on its tree
 
 #### iOS & Android
 
@@ -39,6 +40,7 @@ versions (`src/changelog.rs`).
 - The commit summary stays on one line: a long one ends in an ellipsis and scrolls sideways under the caret while you type, instead of wrapping
 - A board card's details show its whole title and all of its notes, growing with the text, instead of cutting them off in a small box
 - Report issue or feature request… has an Include Tern's recent log checkbox, so you can send a report without your log
+- In a git checkout, Files, Changes and Branches & Tags are one-click tabs under the Files header again; Settings › Files › View tabs turns the title dropdown back on
 
 #### omp & agent chats
 

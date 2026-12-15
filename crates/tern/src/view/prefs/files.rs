@@ -170,6 +170,16 @@ fn opening(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		prefs,
 		model,
 		sec,
+		&stencil_i18n::tr!("prefs.pages.view_tabs"),
+		&stencil_i18n::tr!("prefs.pages.view_tabs_hint"),
+		|s| s.file_tree.view_tabs,
+		|s, v| s.file_tree.view_tabs = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
 		&stencil_i18n::tr!("prefs.pages.reveal_the_active_file"),
 		&stencil_i18n::tr!("prefs.pages.files_follows_the_editor_block_you_work"),
 		|s| s.file_tree.reveal,

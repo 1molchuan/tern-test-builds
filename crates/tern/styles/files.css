@@ -51,6 +51,55 @@
 .ft-foot {
 	zoom: var(--tn-zoom, 1);
 }
+/* the views as one-click tabs (file_tree.view_tabs, view/files/mod.rs): under the header, an outlined segmented group of
+   three glyphs sharing the pane's width, the shown view on the flat --l1 plate; the title then drops nothing */
+.ft-seg {
+	zoom: var(--tn-zoom, 1);
+	flex: none;
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: 1fr;
+	height: var(--ctl-h-sm);
+	margin: 0 8px 6px;
+	border-radius: var(--ctl-r-sm);
+	overflow: hidden;
+	box-shadow: inset 0 0 0 1px var(--l2);
+	.ft-sv {
+		display: grid;
+		place-items: center;
+		border: none;
+		background-color: transparent;
+		color: var(--t3);
+		transition:
+			color 0.15s var(--ease),
+			background-color 0.15s var(--ease);
+		& + .ft-sv {
+			box-shadow: inset 1px 0 0 var(--l2);
+		}
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&:hover {
+			color: var(--t2);
+			transition:
+				color 0s,
+				background-color 0s;
+		}
+		&:active {
+			background-color: var(--l1);
+			transition: none;
+		}
+		&:focus-visible {
+			outline: none;
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+		}
+		&.on {
+			color: var(--t1);
+			background-color: var(--l1);
+		}
+	}
+}
 .ft {
 	html.tn-themed & {
 		background: rgb(from var(--ink) r g b/2.5%);
