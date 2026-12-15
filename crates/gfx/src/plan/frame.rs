@@ -30,7 +30,6 @@ impl Canvas {
 		#[cfg(feature = "custom-gpu")]
 		self.bufs.node_passes.clear();
 		self.caches.path_tiles.begin();
-		self.layer_planning.begin(sh.frame);
 		self.bufs.prim_count = 0;
 		let runs = &mut self.bufs.runs;
 		runs.cursor = 0;
@@ -667,9 +666,9 @@ impl Canvas {
 						return;
 					}
 				},
-				Cmd::PushLayer(index) => {
-					let layer = sh.slots.resolve(scene.data.layer(*index));
-					self.plan_layer(cx, sh, cursor, surf, (scene.stamp(), *index), &layer, top);
+				Cmd::PushLayer(layer) => {
+					let layer = sh.slots.resolve(scene.data.layer(*layer));
+					self.plan_layer(cx, sh, cursor, surf, &layer, top);
 				},
 				Cmd::PushClip(rect, radii) => self.push_clip(surf, moved(rect), *radii),
 				Cmd::PopClip => {

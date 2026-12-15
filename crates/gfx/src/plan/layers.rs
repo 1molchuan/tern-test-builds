@@ -19,7 +19,6 @@ impl Canvas {
 		sh: &mut Access<'_>,
 		cursor: &mut usize,
 		parent: &mut Surf,
-		owner: (u64, u32),
 		layer: &Layer,
 		top: bool,
 	) {
@@ -38,9 +37,9 @@ impl Canvas {
 			self.replay.forget();
 		}
 		let max = sh.max_dim as f32;
-		let LayerPlacement { backdrop, raster } =
-			self.layer_planning.placement(at, owner, layer, &to_parent, parent, cx.scale, max);
-		let Some(LayerRaster { geom, matrix: m, need_src, unfiltered }) = raster else {
+		let visible = parent.visible();
+		let backdrop = layer.backdrop_coverage();
+		let Some(geom) = layer_geom(layer, &to_parent, &visible, parent.scale, cx.scale, max) else {
 			*cursor = self.damage.hashes.end[at];
 			// A foreground graph can produce no visible ink while the
 			// separate backdrop still paints (or senses) its own shape.
@@ -63,7 +62,9 @@ impl Canvas {
 			}
 			return;
 		};
-		let LayerGeom { opacity, clears_transparent, margin, filter_target, scale, need, .. } = geom;
+		let LayerGeom {
+			opacity, clears_transparent, margin, filter_target, scale, offset, need, ..
+		} = geom;
 		let glyph_scale = layer
 			.raster_scale
 			.filter(|s| s.is_finite() && *s > 0.0)
@@ -72,7 +73,18 @@ impl Canvas {
 		// the parent can see.
 		let Vec2 { x: fx, y: fy } = geom.phase();
 		let origin_of = |r: [i64; 4]| geom.origin_of(r);
+		// A producer-chosen raster translation already puts the texels on the
+		// right grid; otherwise nudge 1:1 axis-aligned layers onto it.
+		let m = if offset.is_some() {
+			to_parent
+		} else {
+			snap_transform(&to_parent, origin_of(need), scale, parent)
+		};
 		let fold = (scale, opacity);
+		let unfiltered = layer.filters.iter().all(|f| identity_filter(f, scale));
+		let origin = origin_of(need);
+		let need_src =
+			Rect::from_origin_size(origin, Size::new(need[2] as f32, need[3] as f32) / scale);
 		// As with no filter, a folded group's colors blend into the parent
 		// without rounding through an intermediate RGBA8 raster.
 		let foldable_filters = layer.filters.is_empty()
