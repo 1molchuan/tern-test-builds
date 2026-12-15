@@ -199,6 +199,7 @@ pub mod stage;
 pub mod standing;
 pub mod summon;
 pub mod surface;
+pub mod surface_commit;
 pub mod surface_media;
 pub mod surface_read;
 pub mod tabbar;
@@ -568,6 +569,8 @@ pub struct Tern {
 	pub surface_media:        surface_media::SurfaceMedia,
 	/// The file reads surface views asked for.
 	pub surface_reads:        surface_read::SurfaceReads,
+	/// Commit lookups surface views asked for ([`surface_commit`]).
+	pub surface_commits:      surface_commit::SurfaceCommits,
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
 	#[cfg(native)]
 	pub plays:                surface::Plays,
@@ -914,6 +917,7 @@ impl Tern {
 			annotator: annotate::Annotator::default(),
 			surface_media: surface_media::SurfaceMedia::default(),
 			surface_reads: surface_read::SurfaceReads::default(),
+			surface_commits: surface_commit::SurfaceCommits::default(),
 			#[cfg(native)]
 			plays: surface::Plays::default(),
 			#[cfg(native)]

@@ -529,6 +529,26 @@ pub enum Ask {
 		/// The path, as a link names it.
 		path: String,
 	},
+	/// Look up commit `hash` for lookup `id` of surface `key` of pane `pane`
+	/// ([`super::surface_commit::read`]).
+	ReadCommit {
+		/// The pane.
+		pane: u64,
+		/// The surface.
+		key:  SurfaceId,
+		/// The lookup.
+		id:   stencil_surface::ReadId,
+		/// The hash, as a commit chip names it.
+		hash: String,
+	},
+	/// Show commit `hash` of pane `pane`'s repository in its git view (a
+	/// commit chip clicked, [`super::surface_commit::open`]).
+	OpenCommit {
+		/// The pane.
+		pane: u64,
+		/// The hash, as a commit chip names it.
+		hash: String,
+	},
 	/// Show this file in the phone's Files page, from pane `pane`.
 	ShowInFiles {
 		/// The pane.
@@ -1254,6 +1274,7 @@ impl Views {
 						asks.push(Ask::Copy(text));
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
+					Output::OpenCommit { hash } => asks.push(Ask::OpenCommit { pane, hash }),
 					Output::ReviewChanges => asks.push(Ask::ReviewChanges { pane }),
 					Output::MoveSession => asks.push(Ask::MoveSession { pane }),
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
@@ -1267,6 +1288,9 @@ impl Views {
 					},
 					Output::StatFile { id, path } => {
 						asks.push(Ask::StatFile { pane, key: m.key, id, path });
+					},
+					Output::ReadCommit { id, hash } => {
+						asks.push(Ask::ReadCommit { pane, key: m.key, id, hash });
 					},
 					Output::Diagram(source) => asks.push(Ask::Diagram(source)),
 					Output::Figure { svg, source } => asks.push(Ask::Figure { svg, source }),
@@ -1822,6 +1846,21 @@ impl Views {
 			return false;
 		};
 		m.view.file_stat(id, kind);
+		true
+	}
+
+	/// Hands surface `key`'s view what commit lookup `id` found
+	/// ([`View::commit_read`]); false when the surface has no view.
+	pub fn commit_read(
+		&mut self,
+		key: SurfaceId,
+		id: stencil_surface::ReadId,
+		card: Option<stencil_surface::CommitCard>,
+	) -> bool {
+		let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
+			return false;
+		};
+		m.view.commit_read(id, card);
 		true
 	}
 
@@ -2781,6 +2820,10 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::StatFile { pane, key, id, path } => {
 				super::surface_read::stat(app, pane, key, id, &path);
 			},
+			Ask::ReadCommit { pane, key, id, hash } => {
+				super::surface_commit::read(app, pane, key, id, hash);
+			},
+			Ask::OpenCommit { pane, hash } => super::surface_commit::open(app, pane, hash),
 			Ask::ShowInFiles { pane, path } => {
 				let path = path.strip_prefix("file://").unwrap_or(&path);
 				super::files::phone::open_at(

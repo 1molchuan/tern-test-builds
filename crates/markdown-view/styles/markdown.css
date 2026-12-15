@@ -531,14 +531,15 @@
 	.md-node-body {
 		padding-left: 38px;
 	}
-	/* file location chips (`src/foo.ts:42`): a code pill with a file glyph, opening the file */
-	code.md-loc {
+	/* file location chips (`src/foo.ts:42`): a code pill with a file glyph, opening the file; commit
+	   chips (`f474651040`) the same with a commit glyph, opening the commit */
+	code:is(.md-loc, .md-commit) {
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
 		cursor: pointer;
 	}
-	.md-loc-ic {
+	:is(.md-loc-ic, .md-commit-ic) {
 		width: 12px;
 		height: 12px;
 		flex: none;

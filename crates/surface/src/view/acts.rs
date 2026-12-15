@@ -598,19 +598,30 @@ impl State {
 		true
 	}
 
-	/// The link click `ev` opens; `None` for other clicks. The regions open
-	/// it, so handlers inside (click actions, list items) leave such clicks
+	/// What the link click `ev` asks of the host ([`Output::Open`],
+	/// [`Output::OpenCommit`]); `None` for other clicks. The regions ask it,
+	/// so handlers inside (click actions, list items) leave such clicks
 	/// alone.
 	///
+	/// A click on a commit chip (`code.md-commit`) opens its commit unless
+	/// ⇧ is held or the click ended a text selection.
 	/// ⌘-click opens any link ([`stencil_termview::link_at`]: a node's
 	/// `href` included). Under [`Env::plain_links`] a plain click opens an
 	/// inline one (a markdown `a[href]` or `.ilink`, an `href` span, a file
 	/// path in markdown) unless ⇧ is held or the click ended a text
 	/// selection; a node's `href` (a tool card's) keeps to ⌘, since a plain
 	/// click there folds or runs its action.
-	pub fn link_click(&self, ui: &stencil_ui::Document, ev: &Event) -> Option<String> {
+	pub fn link_click(&self, ui: &stencil_ui::Document, ev: &Event) -> Option<Output> {
+		if !ev.mods.shift
+			&& !click_selected(ui)
+			&& let Some(chip) = ui.closest(ev.target, "code.md-commit")
+		{
+			let hash = ui.attr(chip, "data-commit")?.text()?.into_owned();
+			return Some(Output::OpenCommit { hash });
+		}
+		let open = |target| Output::Open { target, mods: ev.mods };
 		if ev.mods.primary {
-			return stencil_termview::link_at(ui, ev.target);
+			return stencil_termview::link_at(ui, ev.target).map(open);
 		}
 		// A citation (its chip, pill or cited run, a sources row) or a file
 		// location chip opens on a plain click everywhere.
@@ -620,13 +631,13 @@ impl State {
 				.closest(ev.target, ".sf-cite,.sf-cite-list .src,code.md-loc")
 				.is_some()
 		{
-			return stencil_termview::link_at(ui, ev.target);
+			return stencil_termview::link_at(ui, ev.target).map(open);
 		}
 		if !self.host.plain_links || ev.mods.shift || click_selected(ui) {
 			return None;
 		}
 		let inline = ui.closest(ev.target, "a[href],.ilink,.sf-link")?;
-		stencil_termview::link_at(ui, inline)
+		stencil_termview::link_at(ui, inline).map(open)
 	}
 
 	/// Whether a click with `mods` opens a link where one is (a mini

@@ -21,6 +21,16 @@
 //! `div.sf-hovercard.sf-peek > div.sf-peek-head + div.sf-peek-code >
 //! div.sf-peek-ln[.on] > span.no + span.tx`, highlighted for the file's
 //! language once the host read them.
+//! A commit chip in Markdown (`code.md-commit`) hosts a card naming its
+//! commit: `div.sf-hovercard.sf-commit > div.sf-commit-head(svg.ico +
+//! span.sha + span.meta "author · 2 hours ago") + div.sf-commit-subject +
+//! div.sf-commit-stat(span "3 files" + span.add "+42" + span.del "−17")`.
+//! The first time it would open the view asks the host what the commit is
+//! ([`Output::ReadCommit`], answered by
+//! [`View::commit_read`](crate::View::commit_read)) and keeps the answer
+//! ([`KEEP`] of them); the card opens once the answer is in, in place while
+//! the pointer still rests there, and never for a hash the host does not
+//! know.
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element
 //! ([`InputState::hovered`]) and times it like a tooltip, a little quicker:
@@ -59,6 +69,7 @@ use std::{borrow::Cow, rc::Rc};
 use stencil_filetype::FileType;
 use stencil_hash::HashMap;
 use stencil_highlight::Grammar;
+use stencil_i18n::tr;
 use stencil_markdown_view::{Hooks, Images, OnImage};
 use stencil_math::Size;
 use stencil_term::Kind;
@@ -71,6 +82,7 @@ use stencil_ui::{
 };
 
 use crate::{
+	CommitCard, Output, ReadId,
 	files::Head,
 	kinds::{
 		chips,
@@ -87,6 +99,8 @@ pub const WARM_MS: f64 = 200.0;
 /// How long (ms) an open card waits for the pointer to come back to its
 /// host or onto it (on its way there, the host stays hovered).
 pub const GRACE_MS: f64 = 150.0;
+/// Commits a view keeps the host's answers about.
+const KEEP: usize = 16;
 
 /// What a host element shows the card of.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +125,16 @@ enum Source {
 		/// The line linked to.
 		line: Option<u32>,
 	},
+	/// The commit a commit chip names: its hash as written.
+	Commit(String),
+}
+
+/// What the host told of a commit ([`Output::ReadCommit`]).
+enum Commit {
+	/// The host looks it up.
+	Reading(ReadId),
+	/// What it found; `None`: no such commit there.
+	Known(Option<Rc<CommitCard>>),
 }
 
 /// A drawn card.
@@ -150,6 +174,11 @@ pub struct Hover {
 	/// The host resolves images ([`crate::Env::images`]): links to pictures
 	/// host cards.
 	pictures:   bool,
+	/// The commits asked about, by hash, the newest last.
+	commits:    Vec<(String, Commit)>,
+	/// The host element whose card waits for the host's answer about its
+	/// commit: it shows once that lands.
+	pending:    Option<NodeId>,
 }
 
 impl Hover {
@@ -218,6 +247,53 @@ impl Hover {
 		self.card.as_ref().is_some_and(|c| c.host_el == el)
 	}
 
+	/// Takes the host's answer `card` to commit read `id`
+	/// ([`crate::View::commit_read`]); one nobody waits for any more goes.
+	pub(crate) fn commit_read(&mut self, id: ReadId, card: Option<CommitCard>) {
+		if let Some((_, commit)) = self
+			.commits
+			.iter_mut()
+			.find(|(_, c)| matches!(c, Commit::Reading(r) if *r == id))
+		{
+			*commit = Commit::Known(card.map(Rc::new));
+		}
+	}
+
+	/// What the host told of commit `hash`, asked of it the first time
+	/// (into `out`); `None` while it looks.
+	fn commit(&mut self, hash: &str, out: &mut Vec<Output>) -> Option<Option<Rc<CommitCard>>> {
+		let at = self.commits.iter().position(|(h, _)| h == hash);
+		let commit = match at {
+			Some(at) => self.commits.remove(at).1,
+			None => {
+				let id = ReadId::next();
+				out.push(Output::ReadCommit { id, hash: hash.to_owned() });
+				Commit::Reading(id)
+			},
+		};
+		let known = match &commit {
+			Commit::Reading(_) => None,
+			Commit::Known(card) => Some(card.clone()),
+		};
+		self.commits.push((hash.to_owned(), commit));
+		if self.commits.len() > KEEP {
+			self.commits.remove(0);
+		}
+		known
+	}
+
+	/// Whether commit chip `el` names a commit the host said it does not
+	/// know: it hosts no card.
+	fn unknown_commit(&self, ui: &Document, el: NodeId) -> bool {
+		let Some(hash) = ui.attr(el, "data-commit").and_then(|v| v.text()) else {
+			return true;
+		};
+		self
+			.commits
+			.iter()
+			.any(|(h, c)| *h == hash && matches!(c, Commit::Known(None)))
+	}
+
 	/// The host whose card the pointer is over: the nearest host (or link to
 	/// a picture or a file) at or above the hovered element, up to its
 	/// region, or the drawn card's when it is over that. Only a hover within
@@ -234,7 +310,8 @@ impl Hover {
 				Some(card) if card.el == a => return Some(card.host_el),
 				_ if self.hosts.contains_key(&a)
 					|| (self.pictures && picture_link(ui, a).is_some())
-					|| ui.has_class(a, "sf-file") =>
+					|| ui.has_class(a, "sf-file")
+					|| (ui.has_class(a, "md-commit") && !self.unknown_commit(ui, a)) =>
 				{
 					return Some(a);
 				},
@@ -318,6 +395,29 @@ fn fill_code(ui: &mut Document, code: NodeId, path: &str, line: Option<u32>, tex
 	stencil_highlight::fill(ui, Grammar::Path(path), fill);
 }
 
+/// Draws into card `el` commit `c` (see the module docs), its age against
+/// Unix time `now`.
+fn commit_card(ui: &mut Document, card: NodeId, c: &CommitCard, now: i64) {
+	ui.add_class(card, "sf-commit");
+	let head = el(ui, card, Tag::Div, "sf-commit-head");
+	chips::append_icon(ui, head, stencil_tern_icons::Icon::Commit);
+	let sha = el(ui, head, Tag::Span, "sha");
+	ui.append_text(sha, c.id.get(..10).unwrap_or(&c.id));
+	let meta = el(ui, head, Tag::Span, "meta");
+	let age = stencil_time::ago(now, c.time, stencil_time::Format::PROSE);
+	ui.append_text(meta, &format!("{} · {age}", c.author));
+	let subject = el(ui, card, Tag::Div, "sf-commit-subject");
+	ui.append_text(subject, &c.subject);
+	let stat = el(ui, card, Tag::Div, "sf-commit-stat");
+	let files = ui.create(Tag::Span);
+	ui.append(stat, files);
+	ui.append_text(files, &tr!("hovercard.commit_files", count = c.files));
+	let add = el(ui, stat, Tag::Span, "add");
+	ui.append_text(add, &format!("+{}", c.adds));
+	let del = el(ui, stat, Tag::Span, "del");
+	ui.append_text(del, &format!("−{}", c.dels));
+}
+
 /// Markdown hooks resolving images through the host's `images` alone.
 fn hooks(images: Option<&OnImage>) -> Hooks {
 	Hooks { on_image: images.cloned(), ..Hooks::default() }
@@ -382,7 +482,9 @@ pub(crate) fn tick(ui: &Document, st: &mut State, now: f64) -> Option<f64> {
 		grace: GRACE_MS,
 	};
 	h.watch.follow(over, now, timing, true, false);
-	let drawn = h.card.as_ref().map(|c| c.host_el);
+	// A card waiting for its commit draws once the answer lands
+	// ([`Hover::commit_read`] marks the view dirty).
+	let drawn = h.card.as_ref().map(|c| c.host_el).or(h.pending);
 	if drawn != h.watch.shown().copied() {
 		st.dirty = true;
 		return Some(now);
@@ -403,6 +505,10 @@ pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 			if !ui.contains(el) {
 				return None;
 			}
+			if ui.has_class(el, "md-commit") {
+				let hash = ui.attr(el, "data-commit")?.text()?.into_owned();
+				return Some((el, Host { id: String::new(), source: Source::Commit(hash) }, None));
+			}
 			let href = crate::files::href(ui, el)?;
 			let source = if cx.env.images.is_some() && names_picture(&href) {
 				Source::Picture(href.into_owned())
@@ -415,7 +521,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 			Host { id: String::new(), source }
 		};
 		let root = match &host.source {
-			Source::Picture(_) | Source::File { .. } => None,
+			Source::Picture(_) | Source::File { .. } | Source::Commit(_) => None,
 			Source::Work | Source::Cite(_) => {
 				doc.get(&host.id)?;
 				None
@@ -425,6 +531,27 @@ pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 		};
 		Some((el, host, root))
 	});
+	// A commit chip's card waits for what the host finds of its commit, and
+	// opens for none when the host knows no such commit.
+	cx.st.chrome.hover.pending = None;
+	let mut commit = None;
+	let want = match want {
+		Some((el, Host { source: Source::Commit(hash), .. }, _)) => {
+			let st = &mut *cx.st;
+			match st.chrome.hover.commit(&hash, &mut st.out) {
+				Some(Some(card)) => {
+					commit = Some(card);
+					Some((el, Host { id: String::new(), source: Source::Commit(hash) }, None))
+				},
+				Some(None) => None,
+				None => {
+					st.chrome.hover.pending = Some(el);
+					None
+				},
+			}
+		},
+		want => want,
+	};
 	let mut changed = false;
 	let stale = cx.st.chrome.hover.card.as_ref().is_some_and(|card| {
 		want
@@ -438,7 +565,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 	let Some((host_el, host, root)) = want else {
 		// The host lost its card or went: nothing shows until the pointer
 		// comes back.
-		if cx.st.chrome.hover.watch.shown().is_some() {
+		if cx.st.chrome.hover.pending.is_none() && cx.st.chrome.hover.watch.shown().is_some() {
 			cx.st.chrome.hover.watch.clear();
 		}
 		return changed;
@@ -467,6 +594,11 @@ pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 				images = picture(ui, el, host_el, src, cx.env.images.as_ref());
 			},
 			Source::File { path, line } => code = Some(file_card(ui, el, path, *line)),
+			Source::Commit(_) => {
+				if let Some(c) = &commit {
+					commit_card(ui, el, c, stencil_time::clock::now().as_second());
+				}
+			},
 			Source::Node | Source::Part(_) => {},
 		}
 		cx.st.chrome.hover.card = Some(Card {

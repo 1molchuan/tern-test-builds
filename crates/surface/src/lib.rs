@@ -135,9 +135,9 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Attachment, AttachmentKind, Caption, CaptionState, Chat, ChatWidth, Checkout, CopiedTable,
-		Draft, Env, FileKind, Hosts, Intro, MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags,
-		View, Zoomed,
+		Attachment, AttachmentKind, Caption, CaptionState, Chat, ChatWidth, Checkout, CommitCard,
+		CopiedTable, Draft, Env, FileKind, Hosts, Intro, MarkdownAt, MenuItem, Output, Place, Pull,
+		ReadId, Tags, View, Zoomed,
 	},
 };
 

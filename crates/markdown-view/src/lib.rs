@@ -34,11 +34,15 @@
 //!   [`MarkdownView::code_icons`] their Copy is an icon (`button.code-icon`, a
 //!   check once copied) named by its word.
 //! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
-//!   paths; a `span.chip` color chip before a hex color. Their text is a text
-//!   node unless [`MarkdownView::on_code_span`] draws it. With
-//!   [`MarkdownView::copy_code`] a plain click on one outside a link
-//!   (`code.copyable`) copies its text and marks it `.copied` (its
-//!   `data-copied` the word) for [`COPIED_MS`].
+//!   paths; a `span.chip` color chip before a hex color; a commit hash (7 to
+//!   40 lowercase hex digits, digits and letters both, outside a link) a
+//!   commit chip: `code.md-commit[data-commit]` (`role=link`) with a commit
+//!   icon (`svg.ico.md-commit-ic`) before it, which a click (Space, Enter)
+//!   reports through [`Hooks::on_commit`] and [`MarkdownAction::Commit`].
+//!   Their text is a text node unless [`MarkdownView::on_code_span`] draws
+//!   it. With [`MarkdownView::copy_code`] a plain click on one outside a
+//!   link (`code.copyable`, not a chip) copies its text and marks it
+//!   `.copied` (its `data-copied` the word) for [`COPIED_MS`].
 //! - Swatches: `span.swatch > span.chip + text`.
 //! - Links are titled with their target, under their own `title` when they have
 //!   one: resting on a link shows where it leads.
@@ -360,6 +364,8 @@ pub enum MarkdownAction {
 	/// path (against [`Hooks::cwd`]) and its line as `#L42` (`#L42C7`,
 	/// `#L42-L50`).
 	Goto(String),
+	/// A commit chip (`` `f474651040` ``) clicked: the hash as written.
+	Commit(String),
 }
 
 /// What the reader chose in a view's tab groups and folds, by their
@@ -592,6 +598,8 @@ pub struct Hooks {
 	pub cwd:           Option<Rc<str>>,
 	/// A file location chip clicked ([`MarkdownAction::Goto`]'s target).
 	pub on_goto:       Option<OnGoto>,
+	/// A commit chip clicked ([`MarkdownAction::Commit`]'s hash).
+	pub on_commit:     Option<OnCommit>,
 	/// Let each diff file switch layouts in place
 	/// ([`MarkdownView::diff_layout_toggle`]).
 	pub diff_tools:    bool,
@@ -599,6 +607,9 @@ pub struct Hooks {
 
 /// File location callback: a chip clicked, with its target.
 pub type OnGoto = Rc<dyn Fn(&mut Document, &str)>;
+
+/// Commit callback: a commit chip clicked, with its hash.
+pub type OnCommit = Rc<dyn Fn(&mut Document, &str)>;
 
 fn opt_rc_eq<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
 	match (a, b) {
@@ -625,6 +636,7 @@ fn hooks_eq(a: &Hooks, b: &Hooks) -> bool {
 		&& a.copy_code == b.copy_code
 		&& a.cwd == b.cwd
 		&& opt_rc_eq(&a.on_goto, &b.on_goto)
+		&& opt_rc_eq(&a.on_commit, &b.on_commit)
 		&& a.diff_tools == b.diff_tools
 }
 
@@ -1321,6 +1333,13 @@ impl MarkdownView {
 	#[must_use]
 	pub fn on_goto(mut self, f: impl Fn(&mut Document, &str) + 'static) -> Self {
 		self.hooks.on_goto = Some(Rc::new(f));
+		self
+	}
+
+	/// Tells `f` the hash of a commit chip clicked ([`Hooks::on_commit`]).
+	#[must_use]
+	pub fn on_commit(mut self, f: impl Fn(&mut Document, &str) + 'static) -> Self {
+		self.hooks.on_commit = Some(Rc::new(f));
 		self
 	}
 
@@ -2506,6 +2525,26 @@ impl<'b> Builder<'b> {
 				f(doc, &target);
 			}
 			doc.emit(chip, MarkdownAction::Goto(target.clone()));
+		});
+	}
+
+	/// Makes code span `chip` naming commit `hash` a commit chip:
+	/// `.md-commit`, a commit icon first, `data-commit` the hash; a click
+	/// (Space, Enter) tells [`Hooks::on_commit`] and emits
+	/// [`MarkdownAction::Commit`].
+	fn commit_chip(&mut self, chip: NodeId, hash: &str) {
+		self.doc.add_class(chip, "md-commit");
+		self.doc.set_attr(chip, "data-commit", hash.to_owned());
+		self.doc.set_attr(chip, "role", "link");
+		self.doc.set_attr(chip, "tabindex", "0");
+		self.icon(chip, Icon::Commit, &["md-commit-ic"]);
+		let on_commit = self.hooks.on_commit.clone();
+		let hash = hash.to_owned();
+		self.on_press(chip, move |doc| {
+			if let Some(f) = &on_commit {
+				f(doc, &hash);
+			}
+			doc.emit(chip, MarkdownAction::Commit(hash.clone()));
 		});
 	}
 
@@ -3931,6 +3970,11 @@ impl<'b> Builder<'b> {
 				},
 				Inline::Code { text, path, swatch } => {
 					let reference = *path && !self.inline_only;
+					let commit = !*path
+						&& swatch.is_none()
+						&& !self.inline_only
+						&& is_commit_hash(text)
+						&& self.doc.closest(parent, "a,.ilink").is_none();
 					let code = self.el(parent, Tag::Code, if reference { &["ref"] } else { &[] });
 					if reference {
 						match stencil_markdown::location(text) {
@@ -3939,6 +3983,9 @@ impl<'b> Builder<'b> {
 								.doc
 								.set_attr(code, "data-go", text.clone().into_owned()),
 						}
+					}
+					if commit {
+						self.commit_chip(code, text);
 					}
 					if let Some(color) = swatch {
 						self.chip(code, *color);
@@ -3955,7 +4002,7 @@ impl<'b> Builder<'b> {
 						},
 					}
 					self.origin_since(code, before, text);
-					if self.hooks.copy_code && !reference && self.sink.is_none() {
+					if self.hooks.copy_code && !reference && !commit && self.sink.is_none() {
 						self.copyable(code, text.clone().into_owned());
 					}
 				},
@@ -4266,6 +4313,16 @@ const fn align_class(align: Align) -> &'static str {
 		Align::Center => "md-center",
 		Align::Right => "md-right",
 	}
+}
+
+/// Whether code span text `text` reads as a commit hash: 7 to 40 lowercase
+/// hex digits, at least one a digit and one a letter (`f474651040`; not
+/// `deadbeef` or `1234567`, which read as words and numbers).
+fn is_commit_hash(text: &str) -> bool {
+	(7..=40).contains(&text.len())
+		&& text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+		&& text.bytes().any(|b| b.is_ascii_digit())
+		&& text.bytes().any(|b| b.is_ascii_lowercase())
 }
 
 /// A link's tooltip: its target, under its own `title` when it has one (the

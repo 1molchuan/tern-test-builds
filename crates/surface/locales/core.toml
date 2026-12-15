@@ -3103,6 +3103,9 @@ vi = "Lượt {turn} / {total}"
 zh-Hans = "第 {turn} 轮，共 {total} 轮"
 zh-Hant = "第 {turn} 輪，共 {total} 輪"
 
+[hovercard.commit_files]
+en = "{count, plural, one {{count} file} other {{count} files}}"
+
 [page.copied]
 en = "Copied"
 ar = "تم النسخ"

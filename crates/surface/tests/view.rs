@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use stencil_markdown_view::{Answer, OnImage, Picture};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Attachment, AttachmentKind, Chat, ChatWidth, Checkout, EditOp, EditSent, Edited, Env, Intro,
-	OMP_RICHTEXT_FLAVOR, Output, Place, Ran, RunId, Shell, Tags,
+	Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CommitCard, EditOp, EditSent, Edited,
+	Env, Intro, OMP_RICHTEXT_FLAVOR, Output, Place, Ran, RunId, Shell, Tags,
 	kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
@@ -14356,6 +14356,104 @@ fn a_link_to_a_file_previews_its_lines_around_the_linked_one() {
 			.any(|out| matches!(out, Output::ReadFile { .. })),
 		"read once"
 	);
+}
+
+/// The commit lookups the view asked of the host: each request and hash.
+fn commit_reads(pane: &mut Pane) -> Vec<(stencil_surface::ReadId, String)> {
+	pane
+		.view
+		.take()
+		.into_iter()
+		.filter_map(|out| match out {
+			Output::ReadCommit { id, hash } => Some((id, hash)),
+			_ => None,
+		})
+		.collect()
+}
+
+#[test]
+fn a_commit_chip_shows_its_commit_once_the_host_found_it() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "far", "k": "text", "p": {"text": "elsewhere"}}),
+		json!({"id": "a", "k": "md", "p": {"text": "Fixed in `f474651040`, not in `cce6fa1490`."}}),
+	]);
+	let chips = all(&pane, "code.md-commit");
+	assert_eq!(chips.len(), 2);
+	point_at_el(&mut pane, chips[0]);
+	wait(&mut pane, 400.0);
+	let reads = commit_reads(&mut pane);
+	let [(id, ref hash)] = reads[..] else {
+		panic!("one lookup: {reads:?}")
+	};
+	assert_eq!(hash, "f474651040");
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "no card while the host looks");
+
+	let full = format!("f474651040{}", "0".repeat(30));
+	let now = stencil_time::clock::now().as_second();
+	pane.view.commit_read(id, Some(CommitCard {
+		id:      full,
+		author:  String::from("Ada"),
+		time:    now - 2 * 3_600,
+		subject: String::from("Fix the parser's lookahead"),
+		files:   3,
+		adds:    42,
+		dels:    17,
+	}));
+	pane.sync();
+	let cards = with_class(&pane, "sf-hovercard");
+	assert_eq!(cards.len(), 1, "it opens in place once found");
+	assert!(pane.app.ui.has_class(cards[0], "sf-commit"));
+	assert_eq!(only_text(&pane, ".sf-commit-head > .sha"), "f474651040");
+	assert_eq!(only_text(&pane, ".sf-commit-head > .meta"), "Ada · 2 hours ago");
+	assert_eq!(only_text(&pane, ".sf-commit-subject"), "Fix the parser's lookahead");
+	let stat: Vec<String> = all(&pane, ".sf-commit-stat > span")
+		.into_iter()
+		.map(|s| pane.app.ui.text_content(s))
+		.collect();
+	assert_eq!(stat, ["3 files", "+42", "−17"]);
+	assert_eq!(all(&pane, ".sf-commit-stat > .add").len(), 1);
+	assert_eq!(all(&pane, ".sf-commit-stat > .del").len(), 1);
+
+	// A hash the host does not know shows nothing, and is not asked again.
+	point_at_el(&mut pane, chips[1]);
+	wait(&mut pane, 400.0);
+	let reads = commit_reads(&mut pane);
+	let [(id, ref hash)] = reads[..] else {
+		panic!("one lookup: {reads:?}")
+	};
+	assert_eq!(hash, "cce6fa1490");
+	pane.view.commit_read(id, None);
+	pane.sync();
+	wait(&mut pane, 400.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "no card for an unknown commit");
+	point_at(&mut pane, "far");
+	wait(&mut pane, 400.0);
+	point_at_el(&mut pane, chips[1]);
+	wait(&mut pane, 400.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty());
+	assert!(commit_reads(&mut pane).is_empty(), "asked once");
+
+	// Back on the known one: its card opens from what the host said.
+	point_at_el(&mut pane, chips[0]);
+	wait(&mut pane, 400.0);
+	assert_eq!(with_class(&pane, "sf-commit").len(), 1);
+	assert!(commit_reads(&mut pane).is_empty(), "asked once");
+}
+
+#[test]
+fn clicking_a_commit_chip_opens_its_commit() {
+	let (mut pane, _) = markdown_pane("Fixed in `f474651040`.");
+	let chip = all(&pane, ".md code.md-commit")[0];
+	pane.view.take();
+	pane.click(chip);
+	let out = pane.view.take();
+	assert!(
+		out.iter()
+			.any(|o| matches!(o, Output::OpenCommit { hash } if hash == "f474651040")),
+		"{out:?}"
+	);
+	assert!(!out.iter().any(|o| matches!(o, Output::Copy { .. })), "a click opens, not copies");
 }
 
 #[test]

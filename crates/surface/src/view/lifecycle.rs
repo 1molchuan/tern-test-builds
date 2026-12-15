@@ -99,8 +99,8 @@ impl View {
 				let Ok(mut st) = rc.try_borrow_mut() else {
 					return;
 				};
-				if let Some(target) = st.link_click(doc, ev) {
-					st.out.push(Output::Open { target, mods: ev.mods });
+				if let Some(open) = st.link_click(doc, ev) {
+					st.out.push(open);
 					ev.stop();
 				}
 			});
@@ -883,6 +883,16 @@ impl View {
 	pub fn file_stat(&mut self, id: ReadId, kind: FileKind) {
 		let mut st = self.st.borrow_mut();
 		st.resources.files.answer(id, kind);
+		st.dirty = true;
+	}
+
+	/// Hands the view what the host found of the commit read `id` asked
+	/// about ([`Output::ReadCommit`]); `None`: no such commit there (no
+	/// repository, an unknown hash, another machine). The next sync opens
+	/// the commit chip's card waiting for it ([`crate::hovercard`]).
+	pub fn commit_read(&mut self, id: ReadId, card: Option<CommitCard>) {
+		let mut st = self.st.borrow_mut();
+		st.chrome.hover.commit_read(id, card);
 		st.dirty = true;
 	}
 

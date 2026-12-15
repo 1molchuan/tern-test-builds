@@ -39,6 +39,7 @@ stencil-tern-icons.workspace = true
 stencil-tex.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
+stencil-time.workspace = true
 stencil-ui.workspace = true
 stencil-webview.workspace = true
 tiny-skia.workspace = true

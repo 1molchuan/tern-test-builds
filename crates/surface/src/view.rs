@@ -832,6 +832,14 @@ pub enum Output {
 		/// The modifiers held (none for a menu's `open`).
 		mods:   Modifiers,
 	},
+	/// Show this commit in the host's git view (a click on an `md` commit
+	/// chip, `` `f474651040` ``): a hash as written, possibly abbreviated,
+	/// of the repository at the program's working directory. Nothing
+	/// happens when there is none or it holds no such commit.
+	OpenCommit {
+		/// The hash.
+		hash: String,
+	},
 	/// Review the checkout's changes ([`Tags::git`]'s chip).
 	ReviewChanges,
 	/// Move the program's session to another directory ([`Env::place`]'s
@@ -1040,10 +1048,39 @@ pub enum Output {
 		/// The path.
 		path: String,
 	},
+	/// Look up commit `hash` (as [`Output::OpenCommit`] names commits) and
+	/// hand what it is back under `id` ([`View::commit_read`]): the hover
+	/// card of a commit chip shows it ([`crate::hovercard`]).
+	ReadCommit {
+		/// The request.
+		id:   ReadId,
+		/// The hash.
+		hash: String,
+	},
 }
 
-/// A file request asked of the host ([`Output::ReadFile`],
-/// [`Output::StatFile`]). Unique in the process, so readers in several
+/// What a commit chip's hover card shows of its commit, as the host found
+/// it ([`Output::ReadCommit`], [`View::commit_read`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitCard {
+	/// The full id.
+	pub id:      String,
+	/// The author's name.
+	pub author:  String,
+	/// When it was authored, in Unix seconds.
+	pub time:    i64,
+	/// The first line of its message.
+	pub subject: String,
+	/// How many files it changed.
+	pub files:   u32,
+	/// Lines it added.
+	pub adds:    u32,
+	/// Lines it removed.
+	pub dels:    u32,
+}
+
+/// A request asked of the host ([`Output::ReadFile`], [`Output::StatFile`],
+/// [`Output::ReadCommit`]). Unique in the process, so readers in several
 /// views never take each other's answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ReadId(u64);

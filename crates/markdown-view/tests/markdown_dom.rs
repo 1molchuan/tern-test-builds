@@ -25,9 +25,9 @@ use std::{
 };
 
 use serde_json::Value;
-use stencil_markdown_view::{MarkdownHandle, MarkdownView};
+use stencil_markdown_view::{MarkdownAction, MarkdownHandle, MarkdownView};
 use stencil_ui::{
-	Document, InlineStyle, InputEvent, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
+	Document, InlineStyle, InputEvent, Key, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
 	ScrollBlock, css, input::selection_text,
 };
 
@@ -631,6 +631,64 @@ fn extensions_render_their_documented_markup() {
 		panic!("pre")
 	};
 	assert_eq!(doc.text_content(pre), "fn main() {}");
+}
+
+/// A code span naming a commit is a chip that opens it, its icon before its
+/// hash; numbers, words, capitals, short or overlong runs and link labels
+/// stay plain code.
+#[test]
+fn commit_hashes_in_code_spans_are_chips_that_open_the_commit() {
+	let long = "a1".repeat(20) + "b";
+	let src = format!(
+		"Fixed in `f474651040`; not `deadbeef`, `1234567`, `abc12`, `F474651040`, `{long}`, \
+		 `#c0ffee1` or [`cce6fa1490`](https://example.com)."
+	);
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
+	let opened = Rc::new(RefCell::new(Vec::new()));
+	let handle = MarkdownView::default()
+		.source(src.as_str())
+		.copy_code(true)
+		.on_commit({
+			let opened = Rc::clone(&opened);
+			move |_, hash: &str| opened.borrow_mut().push(hash.to_owned())
+		})
+		.mount(&mut doc, body);
+	doc.update(0.0);
+	let chips = with_class(&doc, handle.root, "md-commit");
+	let [chip] = chips[..] else {
+		panic!("one commit chip: {chips:?}")
+	};
+	assert_eq!(attr(&doc, chip, "data-commit").as_deref(), Some("f474651040"));
+	assert_eq!(attr(&doc, chip, "role").as_deref(), Some("link"));
+	assert_eq!(attr(&doc, chip, "tabindex").as_deref(), Some("0"));
+	assert_eq!(doc.text_content(chip), "f474651040");
+	let [("svg", icon)] = elements(&doc, chip)[..] else {
+		panic!("its icon first")
+	};
+	assert!(doc.has_class(icon, "ico") && doc.has_class(icon, "md-commit-ic"));
+	assert!(!doc.has_class(chip, "copyable"), "a click opens it rather than copying");
+	assert_eq!(with_class(&doc, handle.root, "copyable").len(), 7, "the rest stay code");
+
+	doc.set_state(body, Vec::<MarkdownAction>::new());
+	doc.receive_action::<MarkdownAction>(body, |doc, node, action| {
+		doc.state_mut::<Vec<MarkdownAction>>(node)
+			.unwrap()
+			.push(action.clone());
+		true
+	});
+	click(&mut doc, chip);
+	doc.focus(chip);
+	doc.handle_input(InputEvent::KeyDown {
+		key:      Key::Enter,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	let commit = || MarkdownAction::Commit(String::from("f474651040"));
+	assert_eq!(doc.state::<Vec<MarkdownAction>>(body).unwrap().as_slice(), [commit(), commit()]);
+	assert_eq!(*opened.borrow(), ["f474651040", "f474651040"]);
 }
 
 #[test]

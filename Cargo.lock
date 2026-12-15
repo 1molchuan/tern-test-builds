@@ -8439,6 +8439,7 @@ dependencies = [
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-thread",
+ "stencil-time",
  "stencil-ui",
  "stencil-ui-loaders",
  "stencil-webview",

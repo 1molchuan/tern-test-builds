@@ -1173,6 +1173,57 @@
 			padding: 8px 4px 6px;
 			pointer-events: none;
 		}
+		/* a commit chip's commit (hovercard.rs): its hash, author and age over its subject and
+		   diffstat; the pointer passes through, as over a file */
+		&.sf-commit {
+			width: auto;
+			max-width: min(420px, calc(100% - 16px));
+			gap: 4px;
+			pointer-events: none;
+		}
+	}
+	.sf-commit-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		color: var(--t3);
+		> .ico {
+			flex: none;
+			width: 13px;
+			height: 13px;
+		}
+		> .sha {
+			flex: none;
+			font:
+				12px/16px var(--tv-font, var(--mono)),
+				'Ioskeley Mono Term',
+				monospace;
+			color: var(--t1);
+		}
+		> .meta {
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+	}
+	.sf-commit-subject {
+		color: var(--t1);
+		font-weight: 550;
+		overflow-wrap: anywhere;
+	}
+	.sf-commit-stat {
+		display: flex;
+		gap: 8px;
+		color: var(--t3);
+		font-variant-numeric: tabular-nums;
+		> .add {
+			color: var(--ok);
+		}
+		> .del {
+			color: var(--bad);
+		}
 	}
 	.sf-peek-head {
 		display: flex;
