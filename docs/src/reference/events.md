@@ -436,9 +436,12 @@ A session of this window went away: closed in this window (Close session,
 whose program exited with status 0, or closed by another window on the
 same sessions or by `tern kill session`. It fires after the `tab_closed`
 and `pane_closed` of what it held, when this window closed it. Closing a
-session's last tab leaves the session there, empty, and fires nothing; so
-does closing a window's only session, and a host disconnecting doesn't end
-its sessions either.
+session's last tab ends the session too, and fires this, while Close empty
+sessions (Settings › Sessions › Closing, `close_empty_sessions`, on by
+default) is on and the session is neither locked nor holding parked
+panes; with it off the session stays there, empty, and nothing fires.
+Closing a window's only session leaves it open and empty and fires
+nothing, and a host disconnecting doesn't end its sessions either.
 
 When the session ended was the one the window showed, the window shows the
 session it showed before it (the most recent one still there), else the
