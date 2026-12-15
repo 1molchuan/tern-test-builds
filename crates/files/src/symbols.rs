@@ -797,7 +797,7 @@ fn extract_go(text: &str) -> Vec<DocumentSymbol> {
 							name:      name.to_owned(),
 							container: (!recv_type.is_empty()).then(|| recv_type.to_owned()),
 							line:      idx as u32,
-							column:    find_col(line, 5 + close + 1, name),
+							column:    find_col(line, line.len() - after.len(), name),
 						});
 					}
 				}
@@ -929,8 +929,8 @@ fn extract_c_fn(line: &str, line_num: u32, container: Option<String>) -> Option<
 		return None;
 	}
 	let name_start = before
-		.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
-		.map_or(0, |i| i + 1);
+		.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == ':')
+		.len();
 	let raw_name = &before[name_start..];
 	// Must have a return type (or class qualifier) before the name.
 	if name_start == 0 && !raw_name.contains("::") {
@@ -1653,6 +1653,22 @@ pub(crate) async fn start_server() {}
 				&& s.name == "regex"
 				&& s.container.as_deref() == Some("dependencies")
 		}));
+	}
+
+	#[test]
+	fn names_after_multibyte_characters_keep_their_char_columns() {
+		// A byte order mark (common in files saved on Windows) or `·` right
+		// before a name used to split the character in two and panic.
+		let cpp = "\u{feff}TEST(Parser, Empty) {\n}\nint·main() {\n}\n";
+		let got: Vec<_> = extract_document_symbols("parser_test.cpp", cpp)
+			.into_iter()
+			.map(|s| (s.name, s.line, s.column))
+			.collect();
+		assert_eq!(got, [("TEST".to_owned(), 0, 1), ("main".to_owned(), 2, 4)]);
+
+		let go = "func  (c *Café) Listen() {}\n";
+		let go_syms = extract_document_symbols("main.go", go);
+		assert!(go_syms.iter().any(|s| s.name == "Listen" && s.column == 16));
 	}
 
 	#[cfg(native)]

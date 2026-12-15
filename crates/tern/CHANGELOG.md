@@ -135,6 +135,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
+- Going to a symbol in the workspace no longer crashes Tern on C and C++ files with a byte order mark or other non-ASCII character right before a name
 - The commit summary and description show in the interface font again instead of monospace
 - Tern no longer freezes in repositories with tens of thousands of branches or tags: Branches & tags, the commit inspector, graph rows and the palette show the first ones with a "+N more" entry
 - Tern no longer crashes during startup on some Linux ARM64 systems
