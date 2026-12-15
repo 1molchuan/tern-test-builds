@@ -49,6 +49,7 @@ wasm-bindgen-futures.workspace = true
 web-sys.workspace = true
 
 [dev-dependencies]
+flume.workspace = true
 # The `effects` example only (never the src unit tests): its kit theme, the
 # chrome, devtools and spelling it registers, and the harness its world and
 # shots run on.

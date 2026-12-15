@@ -5,7 +5,12 @@
 //! present to that window: where it cannot, the device of the other graphics
 //! API (Vulkan or OpenGL) opens on the worker instead.
 
-use std::{rc::Rc, sync::Arc, thread::JoinHandle};
+use std::{
+	panic::{self, AssertUnwindSafe},
+	rc::Rc,
+	sync::Arc,
+	thread,
+};
 
 use parking_lot::Mutex;
 use serde_json::Value as Json;
@@ -37,55 +42,102 @@ impl<D: crate::Doc> DocWindow<D> {
 
 /// The GPU device opening on a thread of its own ([`open_gpu`]).
 pub struct GpuOpening {
-	/// The thread: the device, or its error as text.
-	thread:  JoinHandle<Result<Gpu, String>>,
+	completion: Completion<Gpu, Proxy>,
 	/// The app's GPU settings if the first API cannot present to the window.
 	#[cfg(target_os = "linux")]
-	options: fn() -> GpuOptions,
-	/// Who the thread wakes as it ends.
-	waker:   Arc<Mutex<Waker>>,
+	options:    fn() -> GpuOptions,
 }
 
-/// Who [`GpuOpening`]'s thread wakes as it ends.
-enum Waker {
-	/// Nobody yet.
-	Nobody,
-	/// The window the platform attached before the device was ready.
-	Window(Proxy),
-	/// The thread ended or is ending: joining it no longer waits for the
-	/// device.
-	Ended,
+type OpeningResult<T> = thread::Result<Result<T, String>>;
+
+/// One result shared by the detached worker and the window. Registration
+/// and publication use the same lock so a result cannot miss its wake.
+struct Completion<T, W>(Arc<Mutex<OpeningState<T, W>>>);
+
+enum OpeningState<T, W> {
+	Waiting(Option<W>),
+	/// `None` if the worker exited without running the opening work.
+	Ready(Option<OpeningResult<T>>),
 }
 
-/// Marks [`GpuOpening`]'s thread ended and wakes the window waiting for it,
-/// as the thread returns or unwinds.
-struct EndsOpening(Arc<Mutex<Waker>>);
-
-impl Drop for EndsOpening {
-	fn drop(&mut self) {
-		let waker = std::mem::replace(&mut *self.0.lock(), Waker::Ended);
-		if let Waker::Window(proxy) = waker {
-			proxy.wake();
-		}
+impl<T, W> Completion<T, W> {
+	fn pair(wake: fn(&W)) -> (Self, PublishesOpening<T, W>) {
+		let state = Arc::new(Mutex::new(OpeningState::Waiting(None)));
+		let publisher = PublishesOpening { state: Arc::clone(&state), result: None, wake };
+		(Self(state), publisher)
 	}
-}
 
-impl GpuOpening {
-	/// Wakes the window `proxy` wakes once the device is ready; `false`
-	/// when it already is.
-	fn wake_when_ready(&self, proxy: Proxy) -> bool {
-		let mut waker = self.waker.lock();
-		if matches!(*waker, Waker::Ended) {
+	fn spawn(
+		wake: fn(&W),
+		work: impl FnOnce() -> Result<T, String> + Send + 'static,
+	) -> std::io::Result<Self>
+	where
+		T: Send + 'static,
+		W: Send + 'static,
+	{
+		// Capture the publisher before the worker starts, so dropping it
+		// also reports an exit before `work` runs.
+		let (completion, publisher) = Self::pair(wake);
+		drop(Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || publisher.run(work))?);
+		Ok(completion)
+	}
+
+	/// Registers `wake` for a pending result; `false` if it is already in.
+	fn wake_when_ready(&self, wake: W) -> bool {
+		let mut state = self.0.lock();
+		let OpeningState::Waiting(waker) = &mut *state else {
 			return false;
-		}
-		*waker = Waker::Window(proxy);
+		};
+		*waker = Some(wake);
 		true
 	}
 
-	/// Whether the device is ready: joining the thread no longer waits for
-	/// it.
 	fn ready(&self) -> bool {
-		matches!(*self.waker.lock(), Waker::Ended)
+		matches!(*self.0.lock(), OpeningState::Ready(_))
+	}
+
+	fn take(self) -> Result<T, String> {
+		let result = match &mut *self.0.lock() {
+			OpeningState::Ready(result) => result.take(),
+			OpeningState::Waiting(_) => unreachable!("GPU result taken before publication"),
+		};
+		match result {
+			Some(Ok(result)) => result,
+			Some(Err(payload)) => panic::resume_unwind(payload),
+			None => Err("GPU opening worker exited without a result".into()),
+		}
+	}
+
+	fn cancel_wake(&self) {
+		let waker = match &mut *self.0.lock() {
+			OpeningState::Waiting(waker) => waker.take(),
+			OpeningState::Ready(_) => None,
+		};
+		drop(waker);
+	}
+}
+
+/// Publishes the result before waking the window, whether the worker
+/// returns, panics during opening, or drops the work before running it.
+struct PublishesOpening<T, W> {
+	state:  Arc<Mutex<OpeningState<T, W>>>,
+	result: Option<OpeningResult<T>>,
+	wake:   fn(&W),
+}
+
+impl<T, W> PublishesOpening<T, W> {
+	fn run(mut self, work: impl FnOnce() -> Result<T, String>) {
+		self.result = Some(panic::catch_unwind(AssertUnwindSafe(work)));
+	}
+}
+
+impl<T, W> Drop for PublishesOpening<T, W> {
+	fn drop(&mut self) {
+		let previous =
+			std::mem::replace(&mut *self.state.lock(), OpeningState::Ready(self.result.take()));
+		if let OpeningState::Waiting(Some(waker)) = previous {
+			(self.wake)(&waker);
+		}
 	}
 }
 
@@ -105,10 +157,7 @@ fn open_selected_gpu(
 	app: fn() -> GpuOptions,
 	select: impl FnOnce(GpuOptions) -> GpuOptions + Send + 'static,
 ) -> std::io::Result<GpuOpening> {
-	let waker = Arc::new(Mutex::new(Waker::Nobody));
-	let ends = EndsOpening(Arc::clone(&waker));
-	let thread = Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || {
-		let _ends = ends;
+	let completion = Completion::spawn(Proxy::wake, move || {
 		let _span = tracing::debug_span!("gpu_open").entered();
 		let options = crate::gpu_options(app()).map_err(|err| err.to_string());
 		let gpu = options.and_then(|options| open(select(options)).map_err(|err| err.to_string()));
@@ -121,8 +170,7 @@ fn open_selected_gpu(
 		gpu
 	})?;
 	Ok(GpuOpening {
-		thread,
-		waker,
+		completion,
 		#[cfg(target_os = "linux")]
 		options: app,
 	})
@@ -193,7 +241,7 @@ fn run_window<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'stat
 	// synchronous key equivalent and text input queries. Don't make its view
 	// key until the real client is attached.
 	#[cfg(target_os = "macos")]
-	let show_when_ready = options.visible && !gpu.ready();
+	let show_when_ready = options.visible && !gpu.completion.ready();
 	#[cfg(target_os = "macos")]
 	let platform = WindowOptions { visible: options.visible && !show_when_ready, ..options.clone() };
 	#[cfg(not(target_os = "macos"))]
@@ -211,21 +259,18 @@ fn run_window<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'stat
 	})
 }
 
-/// Takes the device result after the opening worker signaled completion.
+/// Takes the published device result without waiting for the worker to exit.
 fn opened(opening: GpuOpening) -> Result<Gpu, String> {
-	let joined = tracing::debug_span!("gpu_join").entered();
-	let gpu = match opening.thread.join() {
-		Ok(result) => result,
-		Err(panic) => std::panic::resume_unwind(panic),
-	};
-	drop(joined);
+	let receiving = tracing::debug_span!("gpu_receive").entered();
+	let gpu = opening.completion.take();
+	drop(receiving);
 	crate::perf::launch_mark("gpu_joined");
 	gpu
 }
 
 /// The main window before and after it opens: until then the booted app,
-/// its GPU device (still opening on its worker thread, joined as the window
-/// opens), the window's options and the launch's open requests; from then on
+/// its GPU device (opening on its worker thread), the window's options and
+/// the launch's open requests; from then on
 /// the [`DocWindow`] every callback goes to (the platform drops events and
 /// resizes before attaching, and a window waiting for its device keeps the
 /// events until the device is ready).
@@ -252,10 +297,7 @@ struct Launch<D: Doc, F> {
 impl<D: Doc, F> Drop for Launch<D, F> {
 	fn drop(&mut self) {
 		if let Some((_, gpu, _)) = &self.pending {
-			let mut wake = gpu.waker.lock();
-			if matches!(*wake, Waker::Window(_)) {
-				*wake = Waker::Nobody;
-			}
+			gpu.completion.cancel_wake();
 		}
 	}
 }
@@ -296,7 +338,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 							..options
 						}) {
 							Ok(other) => {
-								let waits = other.wake_when_ready(host.proxy());
+								let waits = other.completion.wake_when_ready(host.proxy());
 								self.first_device = Some(first);
 								self.pending = Some((build, other, options));
 								if !waits {
@@ -352,7 +394,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static> stenc
 		if self
 			.pending
 			.as_ref()
-			.is_some_and(|(_, gpu, ..)| gpu.wake_when_ready(host.proxy()))
+			.is_some_and(|(_, gpu, ..)| gpu.completion.wake_when_ready(host.proxy()))
 		{
 			tracing::info!(app = self.name, "window waiting for the gpu device");
 			return;
@@ -389,7 +431,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static> stenc
 		if !self
 			.pending
 			.as_ref()
-			.is_some_and(|(_, gpu, ..)| gpu.ready())
+			.is_some_and(|(_, gpu, ..)| gpu.completion.ready())
 		{
 			return;
 		}
@@ -424,5 +466,104 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static> stenc
 		if let Some(window) = &mut self.window {
 			window.surface_created(host);
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::Duration;
+
+	use super::*;
+
+	const WAIT: Duration = Duration::from_secs(5);
+
+	fn signal(wake: &flume::Sender<()>) {
+		let _ = wake.send(());
+	}
+
+	#[test]
+	fn gpu_opening_delivers_result_before_worker_exit() {
+		struct HeldWake {
+			woken:   flume::Sender<()>,
+			release: flume::Receiver<()>,
+		}
+
+		impl HeldWake {
+			fn wake(&self) {
+				if self.woken.send(()).is_ok() {
+					let _ = self.release.recv_timeout(WAIT);
+				}
+			}
+		}
+
+		let (start, started) = flume::bounded::<()>(1);
+		let (wake, woken) = flume::bounded(1);
+		let (release, released) = flume::bounded(1);
+		let completion = Completion::spawn(HeldWake::wake, move || {
+			started.recv().unwrap();
+			Ok(42)
+		})
+		.unwrap();
+		assert!(!completion.ready());
+		assert!(completion.wake_when_ready(HeldWake { woken: wake, release: released }));
+		start.send(()).unwrap();
+
+		woken.recv_timeout(WAIT).unwrap();
+		assert!(completion.ready());
+		assert_eq!(completion.take(), Ok(42));
+		// A join would wait until the worker timed out and dropped `released`.
+		release.send(()).unwrap();
+	}
+
+	#[test]
+	fn gpu_opening_error_published_before_attach_needs_no_wake() {
+		let (completion, publisher) = Completion::<(), _>::pair(signal);
+		publisher.run(|| Err("adapter unavailable".into()));
+
+		let (wake, woken) = flume::bounded(1);
+		assert!(completion.ready());
+		assert!(!completion.wake_when_ready(wake));
+		assert_eq!(woken.try_recv(), Err(flume::TryRecvError::Disconnected));
+		assert_eq!(completion.take(), Err("adapter unavailable".into()));
+	}
+
+	#[test]
+	fn gpu_opening_panic_wakes_and_retains_its_payload() {
+		let (start, started) = flume::bounded::<()>(1);
+		let (wake, woken) = flume::bounded(1);
+		let completion = Completion::<(), _>::spawn(signal, move || {
+			started.recv().unwrap();
+			panic::panic_any(17_u32);
+		})
+		.unwrap();
+		assert!(completion.wake_when_ready(wake));
+		start.send(()).unwrap();
+
+		woken.recv_timeout(WAIT).unwrap();
+		let payload = panic::catch_unwind(AssertUnwindSafe(|| completion.take())).unwrap_err();
+		assert_eq!(payload.downcast_ref::<u32>(), Some(&17));
+	}
+
+	#[test]
+	fn gpu_opening_early_worker_exit_wakes_with_an_error() {
+		let (completion, publisher) = Completion::<(), _>::pair(signal);
+		let (wake, woken) = flume::bounded(1);
+		assert!(completion.wake_when_ready(wake));
+
+		drop(publisher);
+		woken.recv_timeout(WAIT).unwrap();
+		assert_eq!(completion.take(), Err("GPU opening worker exited without a result".into()));
+	}
+
+	#[test]
+	fn gpu_opening_shutdown_disarms_the_window_wake() {
+		let (completion, publisher) = Completion::pair(signal);
+		let (wake, woken) = flume::bounded(1);
+		assert!(completion.wake_when_ready(wake));
+
+		completion.cancel_wake();
+		drop(completion);
+		publisher.run(|| Ok(()));
+		assert_eq!(woken.try_recv(), Err(flume::TryRecvError::Disconnected));
 	}
 }
