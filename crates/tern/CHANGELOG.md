@@ -80,6 +80,7 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Web pages on the system's WPE WebKit or WebKitGTK run in WebKit's bubblewrap sandbox wherever bubblewrap works
+- With ABKit, web pages run in WebKit's bubblewrap sandbox wherever bubblewrap works, once ABKit updates
 
 #### Tabs
 
