@@ -18,6 +18,38 @@ use stencil_ui::{
 	svg_mount,
 };
 use stencil_xml as xml;
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+test_gpu::batch!(shared_device_regressions:
+	static_and_live_svg_pixels_match,
+	svg_text_draws_the_document_emoji_palette,
+	transformed_svg_text_path_keeps_color_glyphs,
+	svg_inherited_font_kerning_changes_glyph_placement_pixels,
+	svg_text_decoration_obeys_span_paint_order_without_changing_layers,
+	thread_gradient_dash_and_glow,
+	live_filter_binds_the_same_image_slot_for_each_reference,
+	circles_with_fill_opacity,
+	rails_with_stroke_opacity,
+	affine_strokes_and_miters_keep_their_full_layer_extents,
+	group_transform,
+	mask_reveals_filled_outline,
+	text_fill,
+	group_clip_inset,
+	filled_path_stroke_coincides_with_fill,
+	opacity_transition_advances_with_time,
+	dashoffset_keyframes_advance_with_time,
+	live_svg_switch_fits_a_cached_image_and_hits_its_ink,
+	live_svg_embedded_png_draws_without_a_url_loader,
+	glow_blur_scales_with_ctm_under_group_opacity,
+	a_fractional_svg_keeps_its_size_as_it_moves,
+	basic_svg_shapes_follow_live_style_and_hit_geometry,
+	radial_gradient_inherits_stops_and_keeps_affine_focus,
+	clip_rules_nested_clips_and_alpha_masks,
+	svg_use_retargets_hits_and_viewports_clip_unless_visible,
+	patterns_tile_inside_fill_and_stroke_and_markers_take_context_paint,
+	svg_tspan_positions_baselines_and_glyph_strokes,
+);
 
 /// Device px per CSS px.
 const SCALE: f32 = 2.0;
@@ -193,7 +225,7 @@ fn check(
 }
 
 fn gpu() -> Option<gfx::Gpu> {
-	let gpu = gfx::Gpu::new().ok();
+	let gpu = test_gpu::device().ok();
 	if gpu.is_none() {
 		eprintln!("no GPU; skipping");
 	}
@@ -216,7 +248,7 @@ fn static_svg(gpu: &gfx::Gpu, doc: &mut Document, svg: &Svg, w: u32, h: u32) -> 
 	)
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn static_and_live_svg_pixels_match() {
 	let Some(gpu) = gpu() else { return };
 	let (w, h) = size(PARITY_SVG);
@@ -240,7 +272,7 @@ fn static_and_live_svg_pixels_match() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_text_draws_the_document_emoji_palette() {
 	let markup = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
 		<text x="4" y="46" font-family="sans-serif" font-size="40">😀</text></svg>"#;
@@ -273,7 +305,7 @@ fn svg_text_draws_the_document_emoji_palette() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn transformed_svg_text_path_keeps_color_glyphs() {
 	let Some(gpu) = gpu() else { return };
 	let (w, h) = size(TEXT_ORACLE_SVG);
@@ -298,7 +330,7 @@ fn transformed_svg_text_path_keeps_color_glyphs() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_inherited_font_kerning_changes_glyph_placement_pixels() {
 	let Some(gpu) = gpu() else { return };
 	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="150" height="128"
@@ -330,7 +362,7 @@ fn svg_inherited_font_kerning_changes_glyph_placement_pixels() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_text_decoration_obeys_span_paint_order_without_changing_layers() {
 	let Some(gpu) = gpu() else { return };
 	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="126"
@@ -480,7 +512,7 @@ const THREAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
 </g>
 </svg>"#;
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn thread_gradient_dash_and_glow() {
 	let Some(gpu) = gpu() else { return };
 	let refsvg = THREAD
@@ -492,7 +524,7 @@ fn thread_gradient_dash_and_glow() {
 	check(&gpu, "thread", THREAD, &refsvg, 0.0, 0.3, 8.0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn live_filter_binds_the_same_image_slot_for_each_reference() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="38" height="16">
@@ -514,7 +546,7 @@ fn live_filter_binds_the_same_image_slot_for_each_reference() {
 	assert_eq!(sample(&image, 28, 8), Rgba8::new(224, 32, 48, 255));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn circles_with_fill_opacity() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80">
@@ -528,7 +560,7 @@ fn circles_with_fill_opacity() {
 	check(&gpu, "circles", svg, svg, 0.0, 0.2, 3.0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn rails_with_stroke_opacity() {
 	let Some(gpu) = gpu() else { return };
 	let mut lines = String::new();
@@ -550,7 +582,7 @@ fn rails_with_stroke_opacity() {
 	check(&gpu, "rails", &svg, &svg, 0.0, 0.2, 4.0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn affine_strokes_and_miters_keep_their_full_layer_extents() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100">
@@ -560,7 +592,7 @@ fn affine_strokes_and_miters_keep_their_full_layer_extents() {
 	check(&gpu, "affine-stroke-extents", svg, svg, 0.0, 0.5, 3.0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn group_transform() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="140" viewBox="0 0 200 140">
@@ -577,7 +609,7 @@ fn group_transform() {
 	check(&gpu, "group", svg, svg, 0.0, 0.3, 3.0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn mask_reveals_filled_outline() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="220" height="120" viewBox="0 0 220 120">
@@ -595,7 +627,7 @@ fn mask_reveals_filled_outline() {
 /// snaps stems and baselines to whole pixels and mask gamma darkens edges, so
 /// the edges differ more there; a misplaced run, anchor or fill still costs
 /// tens per inked pixel.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn text_fill() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="220" height="80" viewBox="0 0 220 80">
@@ -613,7 +645,7 @@ fn text_fill() {
 
 /// `clip-path: inset()` on a group clips against its fill box (the page's
 /// ink-note reveal).
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn group_clip_inset() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" viewBox="0 0 100 40">
@@ -628,7 +660,7 @@ fn group_clip_inset() {
 /// A path both filled and stroked (the plot's bars): the stroke outlines
 /// the fill where it is, though the fill rasterizes the outline in device
 /// space first.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn filled_path_stroke_coincides_with_fill() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60" viewBox="0 0 200 120">
@@ -648,7 +680,7 @@ fn filled_path_stroke_coincides_with_fill() {
 
 /// `.threads .end{transition:opacity .4s}`: the dot fades with document
 /// time.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn opacity_transition_advances_with_time() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
@@ -676,7 +708,7 @@ fn opacity_transition_advances_with_time() {
 
 /// `.threads .pulse{animation:flow 1.6s linear infinite}` moves the dash with
 /// document time; compared against the CPU renderer at the equivalent offset.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn dashoffset_keyframes_advance_with_time() {
 	let Some(gpu) = gpu() else { return };
 	let animated = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60">
@@ -858,7 +890,7 @@ fn inline_svg_styles_follow_text_and_document_order() {
 	assert_eq!(opacity(&mut ui), Some(1.0));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn live_svg_switch_fits_a_cached_image_and_hits_its_ink() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r#"<svg width="48" height="32">
@@ -877,7 +909,7 @@ fn live_svg_switch_fits_a_cached_image_and_hits_its_ink() {
 	assert_eq!(doc.hit_test(24.0, 3.0), Some(root));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn live_svg_embedded_png_draws_without_a_url_loader() {
 	let Some(gpu) = gpu() else { return };
 	let mut png = Vec::new();
@@ -928,7 +960,7 @@ fn ui_macro_builds_svg_elements() {
 /// `filter: blur()` on a shape inside a translucent group scales with the
 /// whole CTM: the viewBox (0.5x here) and CSS transforms above the `svg`
 /// (2x), like the page's `.threads .glow` inside the camera-transformed world.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glow_blur_scales_with_ctm_under_group_opacity() {
 	let Some(gpu) = gpu() else { return };
 	let inner = r##"<g opacity="0.6"><path d="M20,100 C80,110 120,20 180,20" fill="none" stroke="rgba(61,111,255,.5)" stroke-width="10" style="filter:blur(6px)"/><path d="M20,100 C80,110 120,20 180,20" fill="none" stroke="#3d6fff" stroke-width="2.5"/></g>"##;
@@ -1010,7 +1042,7 @@ fn client_rects_are_transformed_object_bounding_boxes() {
 /// taller or shorter by where it sits; a `viewBox` stretched over that box
 /// scaled the drawing up and down as it moved (a formula in a transcript
 /// shrinking and growing as it scrolled).
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn a_fractional_svg_keeps_its_size_as_it_moves() {
 	let Some(gpu) = gpu() else {
 		return;
@@ -1050,7 +1082,7 @@ fn sample(image: &gfx::Image, x: u32, y: u32) -> Rgba8 {
 	image.pixel(x * 2, y * 2)
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn basic_svg_shapes_follow_live_style_and_hit_geometry() {
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="45">
 <style>.even{fill-rule:evenodd}</style>
@@ -1081,7 +1113,7 @@ fn basic_svg_shapes_follow_live_style_and_hit_geometry() {
 	assert_eq!(sample(&image, 12, 35), Rgba8([255, 0, 0, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn radial_gradient_inherits_stops_and_keeps_affine_focus() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="110" height="62">
@@ -1105,7 +1137,7 @@ fn radial_gradient_inherits_stops_and_keeps_affine_focus() {
 	assert_eq!(sample(&image, 99, 7), Rgba8([0, 128, 0, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn clip_rules_nested_clips_and_alpha_masks() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40">
@@ -1130,7 +1162,7 @@ fn clip_rules_nested_clips_and_alpha_masks() {
 	assert_eq!(sample(&image, 80, 20), Rgba8([255, 255, 255, 255]), "outside the alpha mask");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_use_retargets_hits_and_viewports_clip_unless_visible() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="110" height="40">
@@ -1157,7 +1189,7 @@ fn svg_use_retargets_hits_and_viewports_clip_unless_visible() {
 	assert_eq!(doc.hit_test(41.0, 30.0), Some(root));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn patterns_tile_inside_fill_and_stroke_and_markers_take_context_paint() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="55">
@@ -1190,7 +1222,7 @@ fn patterns_tile_inside_fill_and_stroke_and_markers_take_context_paint() {
 	assert_eq!(sample(&image, 57, 42), Rgba8([0, 128, 0, 255]), "end marker points forward");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_tspan_positions_baselines_and_glyph_strokes() {
 	let Some(gpu) = gpu() else { return };
 	// A 2px stroke nearly covers Geist's 24px H stems in the default

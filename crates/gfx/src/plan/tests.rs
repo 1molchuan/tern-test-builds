@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
 	DeferredRaster, FilterColorSpace, FilterComposite, FilterGraph, FilterInput, FilterNode,
-	FilterOp, GlyphSource, Gpu, Renderer, deferred_id,
+	FilterOp, GlyphSource, Gpu, Renderer, deferred_id, test_gpu,
 };
 
 struct NoGlyphs;
@@ -71,9 +71,9 @@ fn graph_reuses_targets_after_their_last_reader_but_retains_its_output() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn graph_morphology_uses_scaled_and_rotated_primitive_axes() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let region = Rect::new(0.0, 0.0, 22.0, 22.0);
 	let render = |renderer: &mut Renderer, transform, radius, operator, shape| {
@@ -119,9 +119,9 @@ fn graph_morphology_uses_scaled_and_rotated_primitive_axes() {
 	assert_eq!(rotated.pixel(14, 6).0, [0; 4]);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn graph_blur_wider_than_its_taps_matches_the_gaussian() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	// Large enough that the oblique blur's intermediate stays in the plane,
 	// and not a multiple of the downsampling.
@@ -217,9 +217,9 @@ fn graph_blur_passes_stay_within_their_taps() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn graph_backdrop_reads_source_alpha_outside_its_visible_shape() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let region = Rect::new(0.0, 0.0, 16.0, 8.0);
 	let shape = Rect::new(8.0, 0.0, 8.0, 8.0);
 	let mut layer = Layer::new(shape);
@@ -261,9 +261,9 @@ fn graph_backdrop_reads_source_alpha_outside_its_visible_shape() {
 	assert_eq!(pixel(14), [0, 0, 0, 0]);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn nested_graph_content_tracks_in_place_image_updates() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let image = renderer.upload_image(&gpu, &crate::ImageData {
 		width:  1,
@@ -446,10 +446,10 @@ fn oversize_images_upload_intrinsic_tiles_once_and_retire_with_source() {
 	assert!(renderer.sh.images.is_empty(), "dead retained sources release GPU images");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn oversize_image_tiles_draw_like_one_texture() {
 	const SIDE: u32 = 128;
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let render = |renderer: &mut Renderer, source: &Arc<dyn DeferredRaster>, transform| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.deferred(source, transform);
@@ -1033,3 +1033,11 @@ fn composite_clip_link_is_exact_above_24_bits() {
 	let clips = [level(Rect::ZERO, 0.0, row)];
 	assert_eq!(row_bits(clip_index(&clips, 1)).to_bits(), row);
 }
+
+test_gpu::batch!(shared_device_regressions:
+	graph_morphology_uses_scaled_and_rotated_primitive_axes,
+	graph_blur_wider_than_its_taps_matches_the_gaussian,
+	graph_backdrop_reads_source_alpha_outside_its_visible_shape,
+	nested_graph_content_tracks_in_place_image_updates,
+	oversize_image_tiles_draw_like_one_texture,
+);

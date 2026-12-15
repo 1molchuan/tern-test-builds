@@ -1,8 +1,6 @@
 //! Headless renders checked pixel by pixel.
 
 use std::sync::Arc;
-#[cfg(target_os = "macos")]
-use std::{cell::RefCell, panic::catch_unwind};
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
@@ -12,6 +10,8 @@ use stencil_gfx::{
 	Scene, Shadow, Stop, StrokeStyle,
 };
 use stencil_math::{Mat4, Vec2, Vec3};
+
+use super::test_gpu;
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
 /// baseline.
@@ -133,7 +133,7 @@ fn background_capture_transfers_premultiplied_pixels_but_not_across_devices() {
 	assert!(foreign.adopt_image(&gpu, foreign_renderer).is_none());
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	struct Mixed;
 	impl GlyphSource for Mixed {
@@ -153,7 +153,7 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 			})
 		}
 	}
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.glyphs(
 		&[GlyphInstance { key: GlyphKey(0), x: 1.0, y: 2.0 }, GlyphInstance {
@@ -173,60 +173,63 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	assert_eq!(image.pixel(2, 1), Rgba8([0; 4]));
 }
 
-#[cfg(target_os = "macos")]
-thread_local! {
-	static BATCH_DEVICE: RefCell<Option<Gpu>> = const { RefCell::new(None) };
-}
-
 fn render(scene: &Scene, w: u32, h: u32, clear: Rgba) -> Image {
-	let draw =
-		|gpu: &Gpu| Renderer::new(gpu).render_to_image(gpu, scene, &mut Blocks, w, h, 1.0, clear);
-	#[cfg(target_os = "macos")]
-	if let Some(image) = BATCH_DEVICE.with_borrow(|gpu| gpu.as_ref().map(&draw)) {
-		return image;
-	}
-	draw(&Gpu::new().expect("GPU device"))
+	let gpu = test_gpu::device().expect("GPU device");
+	Renderer::new(&gpu).render_to_image(&gpu, scene, &mut Blocks, w, h, 1.0, clear)
 }
 
-/// One submission lane on macOS: share the device and pipelines, but
-/// create a fresh renderer and scene for every independent pixel case.
-#[cfg(target_os = "macos")]
-#[test]
-fn shared_device_pixel_regressions() {
-	macro_rules! cases {
-		($($case:ident),* $(,)?) => {{
-			let cases: &[(&str, fn())] = &[$((stringify!($case), $case)),*];
-			cases
-		}};
-	}
-
-	let cases = cases![
-		vector_layer_density_keeps_glyph_source_metrics,
-		small_path_keeps_its_hole_with_crisp_and_smooth_edges,
-		retained_path_preserves_fractional_clip_coverage,
-		long_edges_keep_winding_when_zoomed_far_beyond_the_viewport,
-		opaque_rect_covers_exactly_its_pixels,
-		outer_shadow_darkens_outside_but_not_inside_the_box,
-		inset_hairline_shadow_draws_one_pixel_inside,
-		neutral_filters_keep_group_coverage_under_a_fractional_clip,
-		half_opacity_layer_halves_alpha,
-		glyphs_land_at_pen_origin_minus_bearing,
-		translucent_backdrop_replaces_the_unfiltered_content_under_it,
-		scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render,
-		perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_render,
-		minified_layer_is_box_filtered_not_aliased,
-		axis_aligned_layers_snap_to_device_pixels,
-		raster_offset_aligns_texels_with_the_screen_pixel_grid,
-		blank_layers_can_still_erase_or_generate_pixels,
-	];
-	BATCH_DEVICE.set(Some(Gpu::new().expect("GPU device")));
-	let failed: Vec<_> = cases
-		.iter()
-		.filter_map(|&(name, test)| catch_unwind(test).is_err().then_some(name))
-		.collect();
-	BATCH_DEVICE.set(None);
-	assert!(failed.is_empty(), "offscreen pixel cases failed: {failed:?}");
-}
+test_gpu::batch!(shared_device_pixel_regressions:
+	mixed_atlas_text_preserves_color_glyphs_and_paint_opacity,
+	vector_layer_density_keeps_glyph_source_metrics,
+	small_path_keeps_its_hole_with_crisp_and_smooth_edges,
+	retained_path_preserves_fractional_clip_coverage,
+	ordinary_draws_and_composites_keep_ancestor_path_clips,
+	layer_clips_blur_output_without_clipping_its_input,
+	cached_glyphs_and_fills_follow_changing_rounded_clips,
+	pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes,
+	long_edges_keep_winding_when_zoomed_far_beyond_the_viewport,
+	retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom,
+	zoomed_layer_rasterizes_retained_curve_at_final_scale,
+	reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke,
+	opaque_rect_covers_exactly_its_pixels,
+	outer_shadow_darkens_outside_but_not_inside_the_box,
+	outline_strips_match_full_quads_at_edges_and_seams,
+	inset_hairline_shadow_draws_one_pixel_inside,
+	neutral_filters_keep_group_coverage_under_a_fractional_clip,
+	half_opacity_layer_halves_alpha,
+	glyphs_land_at_pen_origin_minus_bearing,
+	glyph_runs_keep_clips_and_damage_when_visible_glyphs_change,
+	cached_layer_after_filter_chains_keeps_every_pass_target,
+	backdrop_filter_sees_through_transform_only_layers,
+	translucent_backdrop_replaces_the_unfiltered_content_under_it,
+	atlas_eviction_never_shows_stale_glyphs,
+	glyphs_without_room_draw_from_the_next_frame,
+	zoom_animations_never_leave_text_missing,
+	scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render,
+	perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_render,
+	minified_layer_is_box_filtered_not_aliased,
+	axis_aligned_layers_snap_to_device_pixels,
+	raster_offset_aligns_texels_with_the_screen_pixel_grid,
+	backdrop_over_a_changed_clear_color_matches_a_fresh_render,
+	changing_layer_shadows_after_texture_reuse_matches_fresh_renders,
+	partial_redraw_of_moving_content_matches_full_renders,
+	content_far_down_a_layer_draws_like_content_at_its_top,
+	msaa_smooths_hard_edges_with_its_samples,
+	msaa_with_anti_aliasing_matches_single_sample_edges,
+	css_blend_modes_composite_against_all_backdrop_alphas,
+	a_nested_backdrop_filter_sees_the_blended_surface,
+	msaa_partial_redraws_and_backdrops_match_full_msaa_renders,
+	blank_layers_can_still_erase_or_generate_pixels,
+	nearest_sampling_magnifies_texels_into_exact_blocks,
+	mildly_minified_images_sample_the_original_level,
+	minified_images_keep_isolated_mips_and_flat_images_stay_editable,
+	aligned_quads_match_analytic_coverage_at_fractional_device_scale,
+	updating_an_image_region_redraws_exactly_its_texels,
+	an_updated_image_inside_a_cached_layer_matches_a_fresh_render,
+	a_removed_image_inside_a_cached_layer_matches_a_fresh_render,
+	image_updates_clip_to_the_image_and_the_rows_given,
+	partial_redraw_keeps_transformed_composites_that_reach_into_the_damage,
+);
 
 const RED: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
 
@@ -292,9 +295,9 @@ fn retained_path_preserves_fractional_clip_coverage() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	let mut builder = PathBuilder::new();
 	builder.push_circle(16.0, 16.0, 12.0);
@@ -335,11 +338,11 @@ fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
 	assert_eq!(image.pixel(1, 30), Rgba8([0, 255, 0, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn layer_clips_blur_output_without_clipping_its_input() {
 	use stencil_gfx::LayerOutputClip;
 
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	let extent = Rect::new(0.0, 0.0, 64.0, 48.0);
 	let right = Rect::new(32.0, 0.0, 32.0, 48.0);
@@ -362,9 +365,9 @@ fn layer_clips_blur_output_without_clipping_its_input() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	// Insert and remove an earlier instance, then change only its clip
 	// allocation. A reused run must use this plan's prim range and clip
@@ -418,9 +421,9 @@ fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes() {
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_clip(Rect::new(0.0, 0.0, 16.0, 12.0), Radii::ZERO);
@@ -464,9 +467,9 @@ fn long_edges_keep_winding_when_zoomed_far_beyond_the_viewport() {
 	assert_eq!(image.pixel(4, 28), Rgba8([255, 255, 255, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let mut builder = PathBuilder::new();
 	builder.push_circle(32.0, 32.0, 28.0);
@@ -510,9 +513,9 @@ fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn zoomed_layer_rasterizes_retained_curve_at_final_scale() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let mut b = PathBuilder::new();
 	b.push_circle(4.0, 4.0, 3.0);
@@ -534,9 +537,9 @@ fn zoomed_layer_rasterizes_retained_curve_at_final_scale() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let path = PathBuilder::from_rect(Rect::new(10.0, 10.0, 20.0, 20.0)).unwrap();
 	let transform = stencil_math::Affine2::from_scale_angle_translation(
@@ -609,7 +612,7 @@ fn outer_shadow_darkens_outside_but_not_inside_the_box() {
 	assert!(far > edge && far > 245, "shadow fades with distance, got {far}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn outline_strips_match_full_quads_at_edges_and_seams() {
 	use stencil_gfx::LineStyle;
 
@@ -660,7 +663,7 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 		s.pop_clip();
 		s
 	};
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let (outline, reference) = (scene(false), scene(true));
 	let mut renderer = renderer_with(&gpu, true, 4);
 	let mut render = |s| renderer.render_to_image(&gpu, s, &mut Blocks, w, h, scale, Rgba::WHITE);
@@ -729,9 +732,9 @@ fn glyphs_land_at_pen_origin_minus_bearing() {
 	assert_eq!(img.pixel(6, 10), Rgba8([255, 255, 255, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glyph_runs_keep_clips_and_damage_when_visible_glyphs_change() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let scene = |x: f32| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -806,9 +809,9 @@ fn layered_scene() -> Scene {
 	scene
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn cached_layer_after_filter_chains_keeps_every_pass_target() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let scene = layered_scene();
 	// The second frame hits the layer cache.
@@ -855,7 +858,7 @@ fn see_through_scene(depth: usize) -> Scene {
 	scene
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn backdrop_filter_sees_through_transform_only_layers() {
 	for depth in 0..3 {
 		let img = render(&see_through_scene(depth), 200, 200, Rgba::WHITE);
@@ -922,9 +925,9 @@ impl GlyphSource for Patterns {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn atlas_eviction_never_shows_stale_glyphs() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	// Two 16² pages hold four 6x6 glyphs each (1 texel gutters).
 	let geometry = AtlasGeometry { page: 16, mono_pages: 2, color_pages: 1 };
 	let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
@@ -975,9 +978,9 @@ fn assert_row_at(img: &Image, keys: &[u64], top: u32, what: &str) {
 /// scattered over every page so that none can be evicted, draws from the
 /// next frame on: at the root (in the middle of its run, where the run's
 /// bounds do not change when it appears) and in a cached layer raster.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glyphs_without_room_draw_from_the_next_frame() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	// Three 16² pages of four 6x6 glyphs each (1 texel gutters).
 	let geometry = AtlasGeometry { page: 16, mono_pages: 3, color_pages: 1 };
 	for layered in [false, true] {
@@ -1026,9 +1029,9 @@ fn glyphs_without_room_draw_from_the_next_frame() {
 /// (new glyph keys, in a composited layer like the block's), while the rest
 /// of the window's text keeps gaining glyphs (output arriving). Once the zoom
 /// settles, its cached raster and the other text draw every glyph.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn zoom_animations_never_leave_text_missing() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	// Twelve 6x6 glyph slots: enough for any one frame's glyphs, packed.
 	let geometry = AtlasGeometry { page: 16, mono_pages: 3, color_pages: 1 };
 	let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
@@ -1291,9 +1294,9 @@ fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn backdrop_over_a_changed_clear_color_matches_a_fresh_render() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	// The pane blurs the bare clear color, a block aside; the scene stays the
 	// same while the clear color keeps its red and alpha but turns blue.
@@ -1312,9 +1315,9 @@ fn backdrop_over_a_changed_clear_color_matches_a_fresh_render() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	// Each equal-width pair changes the shadow direction without changing
 	// its margin or any child primitive. The old raster must not survive
@@ -1353,9 +1356,9 @@ fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn partial_redraw_of_moving_content_matches_full_renders() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	for x in [66.0, 89.5, 113.0] {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -1616,9 +1619,9 @@ fn far_scene(far: f32) -> Scene {
 	scene
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn content_far_down_a_layer_draws_like_content_at_its_top() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let frame = |far: f32| {
 		let mut renderer = Renderer::new(&gpu);
 		let scene = far_scene(far);
@@ -1655,9 +1658,9 @@ fn partial_greens(img: &Image) -> Vec<u8> {
 		.collect()
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn msaa_smooths_hard_edges_with_its_samples() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let hard = renderer_with(&gpu, false, 1).render_to_image(
 		&gpu,
 		&disc(),
@@ -1682,9 +1685,9 @@ fn msaa_smooths_hard_edges_with_its_samples() {
 	assert_eq!(img.pixel(2, 2), Rgba8([255, 255, 255, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn msaa_with_anti_aliasing_matches_single_sample_edges() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let one = renderer_with(&gpu, true, 1).render_to_image(
 		&gpu,
 		&disc(),
@@ -1707,7 +1710,7 @@ fn msaa_with_anti_aliasing_matches_single_sample_edges() {
 	assert!(worst <= 24, "per-sample ramps keep a one-pixel edge: max difference {worst}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn css_blend_modes_composite_against_all_backdrop_alphas() {
 	use BlendMode as B;
 	// Straight RGB values of B(Cb, Cs) for rgb(25%,50%,75%) behind
@@ -1780,7 +1783,7 @@ fn css_blend_modes_composite_against_all_backdrop_alphas() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn a_nested_backdrop_filter_sees_the_blended_surface() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(0.0, 0.0, 40.0, 20.0);
@@ -1806,7 +1809,7 @@ fn a_nested_backdrop_filter_sees_the_blended_surface() {
 	scene.push_layer(glass);
 	scene.pop_layer();
 	scene.pop_layer();
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	for samples in [1, 4] {
 		let image = renderer_with(&gpu, true, samples).render_to_image(
 			&gpu,
@@ -1862,9 +1865,9 @@ fn a_retained_fragment_updates_the_backdrop_under_a_blend() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn msaa_partial_redraws_and_backdrops_match_full_msaa_renders() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = renderer_with(&gpu, true, 4);
 	for step in [0, 1, 4] {
 		let x = 10.0 + step as f32 * 23.5;
@@ -2095,9 +2098,9 @@ fn magnified(image: ImageId, sampling: Sampling) -> Scene {
 	scene
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn nearest_sampling_magnifies_texels_into_exact_blocks() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let image = quad_image(&gpu, &mut renderer);
 	let img = renderer.render_to_image(
@@ -2156,9 +2159,9 @@ fn striped(side: u32, white: fn(u32) -> bool) -> ImageData {
 	ImageData { width: side, height: side, format: ImageFormat::Rgba8Premul, bytes }
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn mildly_minified_images_sample_the_original_level() {
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	// One-texel stripes are flat gray in the half-size level. Below 2x
 	// minification they still show.
@@ -2171,9 +2174,9 @@ fn mildly_minified_images_sample_the_original_level() {
 	assert!(contrast > 100, "{row:?}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn minified_images_keep_isolated_mips_and_flat_images_stay_editable() {
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	let data = striped(12, |x| x % 4 == 0);
 	let image = renderer.upload_mipmapped_image(&gpu, &data);
@@ -2214,9 +2217,9 @@ fn minified_images_keep_isolated_mips_and_flat_images_stay_editable() {
 	assert_eq!(after.pixel(6, 1), Rgba8([255; 4]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn aligned_quads_match_analytic_coverage_at_fractional_device_scale() {
-	let gpu = Gpu::new().expect("GPU device");
+	let gpu = test_gpu::device().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	let id = quad_image(&gpu, &mut renderer);
 	let rect = Rect::new(-4.0, 8.0, 40.0, 32.0);
@@ -2324,9 +2327,9 @@ fn assert_shows(img: &Image, model: &[[u8; 4]], what: &str) {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn updating_an_image_region_redraws_exactly_its_texels() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
 	let image = upload(&gpu, &mut renderer, &model);
@@ -2340,9 +2343,9 @@ fn updating_an_image_region_redraws_exactly_its_texels() {
 	assert_shows(&render_image(&gpu, &mut renderer, &scene), &model, "updated");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn an_updated_image_inside_a_cached_layer_matches_a_fresh_render() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
 	let image = upload(&gpu, &mut renderer, &model);
@@ -2360,9 +2363,9 @@ fn an_updated_image_inside_a_cached_layer_matches_a_fresh_render() {
 	assert_eq!(after, render_image(&gpu, &mut fresh, &one_to_one(image, true)));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn a_removed_image_inside_a_cached_layer_matches_a_fresh_render() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let model = vec![RED8; (IMG[0] * IMG[1]) as usize];
 	let image = upload(&gpu, &mut renderer, &model);
@@ -2377,9 +2380,9 @@ fn a_removed_image_inside_a_cached_layer_matches_a_fresh_render() {
 	assert_eq!(after, render_image(&gpu, &mut fresh, &scene));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn image_updates_clip_to_the_image_and_the_rows_given() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
 	let image = upload(&gpu, &mut renderer, &model);
@@ -2403,9 +2406,9 @@ fn image_updates_clip_to_the_image_and_the_rows_given() {
 	assert_shows(&render_image(&gpu, &mut renderer, &scene), &model, "clipped");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn partial_redraw_keeps_transformed_composites_that_reach_into_the_damage() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	for (step, blue) in [0.0, 1.0].into_iter().enumerate() {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);

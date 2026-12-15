@@ -10,6 +10,8 @@ use stencil_gfx::{
 };
 use stencil_math::{Mat4, Size, Vec2, Vec3};
 
+use super::test_gpu;
+
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
 /// baseline.
 struct Blocks;
@@ -115,9 +117,9 @@ fn max_diff(a: &Image, b: &Image) -> u8 {
 	worst
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn fragment_at_an_integral_rect_matches_its_content_inlined() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let rect = Rect::from_origin_size(Vec2::new(30.0, 20.0), CARD);
 	let frag = card_fragment(FragmentId::next(), 1, RED, true);
 	let referenced = window(|s| s.fragment(rect, &frag));
@@ -132,9 +134,9 @@ fn fragment_at_an_integral_rect_matches_its_content_inlined() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn downscaled_fragment_matches_its_content_inlined_in_a_scaled_layer() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	// A half-size thumbnail of the card.
 	// Without glyphs: their bitmaps keep their logical size per producer
 	// density, which this comparison is not about.
@@ -157,9 +159,9 @@ fn downscaled_fragment_matches_its_content_inlined_in_a_scaled_layer() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn nested_fragments_match_their_content_inlined() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	// The card sits inside a panel fragment at (10, 6); the panel at (24, 18).
 	let panel_size = Size::new(160.0, 110.0);
 	let inner = Rect::from_origin_size(Vec2::new(10.0, 6.0), CARD);
@@ -234,3 +236,9 @@ fn side_render_of_another_size_keeps_the_window_frame_partial() {
 	assert!(!timings.full_redraw, "a side render must not force a full window redraw");
 	assert_eq!(timings.side_renders, 1, "the side render is counted against the next frame");
 }
+
+test_gpu::batch!(shared_device_regressions:
+	fragment_at_an_integral_rect_matches_its_content_inlined,
+	downscaled_fragment_matches_its_content_inlined_in_a_scaled_layer,
+	nested_fragments_match_their_content_inlined,
+);

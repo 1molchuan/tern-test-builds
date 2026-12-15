@@ -1,7 +1,7 @@
 use stencil_math::{Mat4, Size, Vec2, Vec3};
 
 use super::*;
-use crate::{GlyphImage, GlyphKey, GlyphSource, Layer, Paint, Radii, Renderer};
+use crate::{GlyphImage, GlyphKey, GlyphSource, Layer, Paint, Radii, Renderer, test_gpu};
 
 struct NoGlyphs;
 
@@ -62,7 +62,7 @@ fn repeat_ink_changes_what_an_immutable_pane_actually_composites() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn graph_tiles_a_disjoint_input_and_keeps_source_alpha_available() {
 	use stencil_math::Affine2;
 
@@ -103,7 +103,7 @@ fn graph_tiles_a_disjoint_input_and_keeps_source_alpha_available() {
 	fill(&mut scene, Rect::new(4.0, 0.0, 2.0, 8.0), Rgba::WHITE);
 	scene.pop_layer();
 
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let image =
 		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut NoGlyphs, 24, 8, 1.0, Rgba::BLACK);
 	let row = &image.pixels[3 * 24..4 * 24];
@@ -114,7 +114,7 @@ fn graph_tiles_a_disjoint_input_and_keeps_source_alpha_available() {
 	assert_eq!(row[16].0, [0, 0, 0, 255]);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn rotated_backdrop_graph_flood_respects_its_local_subregion() {
 	use std::f32::consts::FRAC_PI_4;
 
@@ -142,7 +142,7 @@ fn rotated_backdrop_graph_flood_respects_its_local_subregion() {
 	fill(&mut scene, shape, Rgba::TRANSPARENT);
 	scene.pop_layer();
 
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let image = Renderer::new(&gpu).render_to_image(
 		&gpu,
 		&scene,
@@ -158,7 +158,7 @@ fn rotated_backdrop_graph_flood_respects_its_local_subregion() {
 	assert_eq!(image.pixels[57 * 96 + 57].0, [0, 0, 0, 0]);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn graph_reads_new_retained_fragment_pixels_in_the_same_recording() {
 	use stencil_math::Affine2;
 
@@ -188,7 +188,7 @@ fn graph_reads_new_retained_fragment_pixels_in_the_same_recording() {
 	scene.push_layer(layer);
 	scene.pop_layer();
 
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let pixel = |renderer: &mut Renderer| {
 		renderer
@@ -261,9 +261,9 @@ fn partial_redraws_issue_only_the_draws_their_damage_reaches() {
 /// Sixteen 128 px tiles with a square each: half of them changing is
 /// redrawn alone, three quarters redraw the frame whole, the squares
 /// that did not change included.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn damage_of_most_of_a_frame_redraws_all_of_it() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tiles = |hot: usize| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -353,9 +353,9 @@ fn side_renders_leave_the_root_canvas_alone() {
 	assert_eq!((t.side_renders, t.side_created), (1, 0), "a repeated size reuses its target");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn fragments_draw_like_their_inline_layer() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let rect = Rect::new(10.0, 12.0, 40.0, 30.0);
 	let backdrop = |scene: &mut Scene| {
 		fill(scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.3, 0.3, 0.3, 1.0));
@@ -615,9 +615,9 @@ fn window_schedule_checks_only_the_published_leaf_and_matches_a_full_walk() {
 /// while the leaf redrew there (a newer version published through the
 /// kept recording, as the UI publishes a barrier's): the side render
 /// plans that canvas again, though nothing it draws plans in it.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn side_renders_draw_what_window_frames_changed_under_them() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let id = FragmentId::next();
 	let outer = recording(Size::new(48.0, 36.0), |s| {
 		s.fragment(Rect::new(4.0, 2.0, 40.0, 30.0), &fragment(1, id));
@@ -899,9 +899,9 @@ fn fragments_drawn_by_the_copy_match_the_root_canvas_compositing_them() {
 /// blank: the copy clears the drawable to the window's color instead of
 /// copying that canvas, and shows what the root canvas compositing the
 /// fragments shows.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn a_blank_root_canvas_shows_as_the_windows_color_under_its_pieces() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let leaf = recording(Size::new(40.0, 30.0), content);
 	let scene_of = |sealed: bool| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -1190,9 +1190,9 @@ fn band_blur() -> crate::FilterKind {
 /// A fragment layer blurring a band at its bottom (a scroll edge) filters
 /// the band straight from the fragment's canvas: no pass copies the
 /// band out first, and it draws like the same blur over inline content.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn edge_bands_blur_straight_from_the_canvas() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let rect = Rect::new(10.0, 12.0, 40.0, 30.0);
 	let mut renderer = Renderer::new(&gpu);
 	let kind = band_blur();
@@ -2281,3 +2281,14 @@ fn shadow_index_preserves_reuse_priority_and_eviction() {
 	);
 	assert_eq!(canvas.shadow_for(1 + POOL_FRAMES, &gpu.device, Tex::Pool(p1), 4), 0);
 }
+
+test_gpu::batch!(shared_device_regressions:
+	graph_tiles_a_disjoint_input_and_keeps_source_alpha_available,
+	rotated_backdrop_graph_flood_respects_its_local_subregion,
+	graph_reads_new_retained_fragment_pixels_in_the_same_recording,
+	damage_of_most_of_a_frame_redraws_all_of_it,
+	fragments_draw_like_their_inline_layer,
+	side_renders_draw_what_window_frames_changed_under_them,
+	a_blank_root_canvas_shows_as_the_windows_color_under_its_pieces,
+	edge_bands_blur_straight_from_the_canvas,
+);

@@ -711,13 +711,14 @@ fn paste_pictures(core: &mut Core, pictures: Vec<Picture>, at: DVec2) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 	use stencil_text::FontSystem;
 
 	use super::*;
 	use crate::{
 		editor::{Command, Editor},
 		model::{FORMAT, Form, Geo, Label, Look, Stroke},
+		test_gpu,
 	};
 
 	/// SVG fonts of a registry without registered faces.
@@ -982,15 +983,15 @@ mod tests {
 	}
 
 	/// Draws on the GPU.
-	#[test]
-	fn svg_markup_draws_at_twice_its_size() {
+	#[cfg_attr(not(target_os = "macos"), test)]
+	pub(crate) fn svg_markup_draws_at_twice_its_size() {
 		let svg = r#"<?xml version="1.0"?>
 			<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect width="30" height="10"/></svg>"#;
 		let Some(Decoded::Svg(svg)) = Decoded::read(svg.as_bytes().to_vec(), &fonts()) else {
 			panic!("an SVG to draw")
 		};
 		assert_eq!((svg.pixels, svg.size), ([60, 20], DVec2::new(30.0, 10.0)));
-		let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
+		let gpu = test_gpu::device().expect("GPU");
 		let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
 		let request = stencil_ui::picture::Picture::new(svg.svg, svg.pixels);
 		let pixels =

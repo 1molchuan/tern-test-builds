@@ -5,6 +5,8 @@
 use stencil_color::Rgba;
 use stencil_gfx::*;
 
+use super::test_gpu;
+
 struct NoGlyphs;
 impl GlyphSource for NoGlyphs {
 	fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
@@ -33,7 +35,7 @@ fn scene(backdrop: impl FnOnce(&mut Scene), glass: Glass, rects: &[Rect]) -> Sce
 }
 
 fn draw(scene: &Scene, width: u32, height: u32) -> Image {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	renderer.render_to_image(&gpu, scene, &mut NoGlyphs, width, height, 1.0, Rgba::TRANSPARENT)
 }
@@ -51,7 +53,7 @@ fn near(actual: u8, expected: f32) {
 /// Regular glass tones a flat backdrop as iOS's measured in-app glass does:
 /// light 132.5 + 0.502 x, dark 31.72 + 254.40 x - 101.01 x² (x = input / 255)
 /// up to small dark glass's cap of .6 (153).
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn regular_glass_tones_flat_backdrops_as_measured() {
 	let rect = Rect::new(40.0, 30.0, 80.0, 48.0);
 	for (dark, black, white) in [(false, 132.5, 255.0), (true, 31.72, 153.0)] {
@@ -66,7 +68,7 @@ fn regular_glass_tones_flat_backdrops_as_measured() {
 
 /// Glass regions far apart share one atlas and its blur, each toned from
 /// its own backdrop through its own shape.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn batched_glass_keeps_each_region() {
 	let halves = |scene: &mut Scene| {
 		scene.fill(Rect::new(0.0, 0.0, 200.0, 120.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
@@ -82,7 +84,7 @@ fn batched_glass_keeps_each_region() {
 /// Along the edge the glass shows the backdrop from further in: a stripe
 /// 0.55 of the band inside a capsule's end shows at the rim, where without
 /// the lens the black under the rim would.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn lens_shows_the_backdrop_from_further_in() {
 	// Height 40: corner radius 20, band 12, the stripe at depth 6.6.
 	let rect = Rect::new(40.0, 40.0, 120.0, 40.0);
@@ -97,10 +99,17 @@ fn lens_shows_the_backdrop_from_further_in() {
 }
 
 /// Unformed glass leaves the backdrop as it is.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn unformed_glass_changes_nothing() {
 	let glass = Glass { amount: 0.0, ..Glass::new(0.5, false) };
 	let image =
 		draw(&scene(flat(Rgba::BLACK), glass, &[Rect::new(40.0, 30.0, 80.0, 48.0)]), 160, 110);
 	assert_eq!(image.pixel(80, 54).0, [0, 0, 0, 255]);
 }
+
+test_gpu::batch!(shared_device_regressions:
+	regular_glass_tones_flat_backdrops_as_measured,
+	batched_glass_keeps_each_region,
+	lens_shows_the_backdrop_from_further_in,
+	unformed_glass_changes_nothing,
+);

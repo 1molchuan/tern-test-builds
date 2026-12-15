@@ -12,6 +12,14 @@ use stencil_ui::{
 	gfx,
 };
 
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+test_gpu::batch!(shared_device_regressions:
+	css_reveal_scene_preserves_pixels_without_relayout,
+	retained_text_paint_follows_its_current_glyph_effect_owner,
+);
+
 fn value(property: Property, css: &str) -> Value {
 	parse_value(property, css)
 		.unwrap_or_else(|error| panic!("{}: {css}: {error:?}", property.name()))
@@ -185,9 +193,9 @@ fn ordered_list_markers_number_items_under_a_numeric_text_effect() {
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("3. "));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn css_reveal_scene_preserves_pixels_without_relayout() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -237,9 +245,9 @@ fn css_reveal_scene_preserves_pixels_without_relayout() {
 	assert_eq!(cleared.pixels, plain.pixels, "class removal restores ordinary glyph paint");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn retained_text_paint_follows_its_current_glyph_effect_owner() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);

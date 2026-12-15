@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, Fragment, FragmentId, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu,
-	Image, Layer, Paint, Rect, Renderer, Scene,
+	AtlasGeometry, Fragment, FragmentId, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Image,
+	Layer, Paint, Rect, Renderer, Scene,
 };
 use stencil_math::{Mat4, Size, Vec3};
+
+use super::test_gpu;
 
 struct Glyphs;
 
@@ -56,9 +58,9 @@ impl GlyphSource for Glyphs {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn cached_and_redrawn_glyphs_survive_font_and_atlas_churn() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	// More pages than live glyphs per sheet keeps page pinning from exhausting
 	// this frame's budget; successive font sizes still evict pages many times.
 	// A layer cache hit must remain independent of the overwritten atlas slots.
@@ -96,9 +98,9 @@ fn cached_and_redrawn_glyphs_survive_font_and_atlas_churn() {
 /// A run identical to last frame's reuses last frame's atlas slots only
 /// while they still hold its glyphs (a run planned before it may evict the
 /// page they were on), and keeps them from eviction by runs planned after.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn reused_glyph_runs_follow_their_evicted_glyphs() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	// Two small pages per sheet: each frame's new font fills them, so the
 	// page the unchanged run used last frame keeps being evicted under it.
 	let geometry = AtlasGeometry { page: 24, mono_pages: 2, color_pages: 2 };
@@ -159,9 +161,9 @@ impl GlyphSource for Batched {
 
 /// A single batch rasterizes a fragment's glyphs and the root's together,
 /// without changing the rendered pixels relative to per-glyph rasterization.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn one_glyph_batch_spans_fragments_and_root_without_changing_pixels() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let row = |scene: &mut Scene, glyphs: std::ops::Range<u32>, y: f32| {
 		let glyphs: Vec<_> = glyphs
 			.map(|glyph| key(0, glyph))
@@ -226,3 +228,9 @@ fn assert_row(image: &Image, frame: u32, row: u32, face: u32, dx: u32) {
 		}
 	}
 }
+
+test_gpu::batch!(shared_device_regressions:
+	cached_and_redrawn_glyphs_survive_font_and_atlas_churn,
+	reused_glyph_runs_follow_their_evicted_glyphs,
+	one_glyph_batch_spans_fragments_and_root_without_changing_pixels,
+);

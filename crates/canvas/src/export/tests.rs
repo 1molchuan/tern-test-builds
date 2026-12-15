@@ -8,6 +8,8 @@ use stencil_path::PathBuilder;
 use stencil_text::FontSystem;
 
 use super::*;
+#[cfg(target_os = "macos")]
+use crate::editor::svg_markup_draws_at_twice_its_size;
 use crate::{
 	geom,
 	model::{
@@ -15,13 +17,20 @@ use crate::{
 		Ink, InkPoint, Kind, Label, Line, Look, Meta, Pen, Polygon, Pressure, Route, Shape, Snapshot,
 		Stroke, Swatch, Terminal, Text, TextStyle, ZIndex, stx,
 	},
-	text,
+	test_gpu, text,
 	theme::Theme,
 };
 
+test_gpu::batch!(shared_device_regressions:
+	text_exports_as_glyph_outlines_any_viewer_draws,
+	png_decodes_at_twice_the_view_size,
+	png_draws_chinese_text,
+	svg_markup_draws_at_twice_its_size,
+);
+
 /// `picture` drawn on the GPU as the screen draws it.
 fn draw(picture: &stencil_ui::picture::Picture) -> stencil_image::PremulBitmap {
-	let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
+	let gpu = test_gpu::device().expect("GPU");
 	let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
 	stencil_ui::picture::render(&gpu, &mut renderer, &mut FontSystem::new(), picture).expect("drawn")
 }
@@ -400,7 +409,7 @@ fn glyph_paths(svg: &str) -> Vec<&str> {
 }
 
 /// Draws on the GPU.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn text_exports_as_glyph_outlines_any_viewer_draws() {
 	for look in [Look::Clean, Look::Mono, Look::Sketch] {
 		let mut b = Builder::new();
@@ -564,7 +573,7 @@ fn deeply_nested_groups_export_on_a_small_stack() {
 }
 
 /// Draws on the GPU.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn png_decodes_at_twice_the_view_size() {
 	let (b, _) = every_kind();
 	let doc = b.doc(Look::Clean);
@@ -584,7 +593,7 @@ fn png_decodes_at_twice_the_view_size() {
 
 /// Chinese text draws using an installed CJK face, including platform
 /// fallback. Draws on the GPU.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn png_draws_chinese_text() {
 	let style = stencil_text::TextStyle {
 		families: vec![stencil_text::Family::Named(text::family(Look::Clean).to_owned())],

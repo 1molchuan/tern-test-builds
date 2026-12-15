@@ -6,6 +6,8 @@ use std::sync::Arc;
 use stencil_color::Rgba;
 use stencil_gfx::*;
 
+use super::test_gpu;
+
 struct Blocks;
 impl GlyphSource for Blocks {
 	fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
@@ -39,9 +41,9 @@ fn near(actual: u8, expected: u8) {
 	assert!(actual.abs_diff(expected) <= 3, "{actual} != {expected}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn smooth_shape_neck_and_shapes_within_the_cap_reach_gpu() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let shapes: Arc<[Shape]> = (0..10)
 		.map(|i| shape(Rect::new(4.0 + i as f32 * 9.0, 16.0, 7.0, 24.0)))
@@ -58,9 +60,9 @@ fn smooth_shape_neck_and_shapes_within_the_cap_reach_gpu() {
 	assert!(hard.pixel(88, 28).0[3] > 240, "tenth shape is not truncated");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn shapes_past_the_cap_neither_draw_nor_bound() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let square = |x: f32, y: f32| Shape {
 		rect:     Rect::new(x, y, 4.0, 4.0),
@@ -86,9 +88,9 @@ fn shapes_past_the_cap_neither_draw_nor_bound() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn hundreds_of_stops_with_hard_edges_keep_every_band() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	// 100 solid bands of 0.8 px between x = 8 and 88: 200 stops, each band
 	// boundary a pair at one offset.
@@ -141,9 +143,9 @@ fn hundreds_of_stops_with_hard_edges_keep_every_band() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn dense_mesh_interpolates_every_small_triangle() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let (cols, rows) = (64u32, 48u32);
 	let color = |x: f32, y: f32| Rgba::new(x / 64.0, y / 48.0, 0.5, 1.0);
@@ -183,9 +185,9 @@ fn dense_mesh_interpolates_every_small_triangle() {
 	assert_eq!(image.pixel(70, 20).0[3], 0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn squircle_corner_differs_from_circle_without_changing_center() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let make = |exponent| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -209,9 +211,9 @@ fn squircle_corner_differs_from_circle_without_changing_center() {
 	assert_eq!(circular.pixel(28, 28), squircle.pixel(28, 28));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn matrix_bias_uses_straight_rgba_and_preserves_step_clamping() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let rows =
 		[[0.0, 0.0, 0.0, 0.0, 0.8], [0.0, 0.0, 0.0, 0.0, 0.2], [0.0; 5], [0.0, 0.0, 0.0, 0.5, 0.0]];
@@ -244,9 +246,9 @@ fn matrix_bias_uses_straight_rgba_and_preserves_step_clamping() {
 	near(draw(&gpu, &mut renderer, &scene).pixel(16, 16).0[0], 128);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn matrix_alpha_bias_generates_and_invalidates_empty_layer_pixels() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	for alpha in [0.5, 1.0, 0.0] {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -262,9 +264,9 @@ fn matrix_alpha_bias_generates_and_invalidates_empty_layer_pixels() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn mesh_paints_interpolate_vertex_colors() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
@@ -286,9 +288,9 @@ fn mesh_paints_interpolate_vertex_colors() {
 	assert_eq!(image.pixel(35, 35).0[3], 0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn mesh_tiles_repeat_in_rectangles_and_glyph_ink() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tile = Some(Tile {
 		origin:  Vec2::new(4.0, 0.0),
@@ -326,9 +328,9 @@ fn mesh_tiles_repeat_in_rectangles_and_glyph_ink() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tile = Tile {
 		origin:  Vec2::new(4.0, 4.0),
@@ -354,9 +356,9 @@ fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn transformed_tiles_interpolate_in_the_authored_color_and_alpha_space() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let gradient =
 		Gradient::new(GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(9.0, 0.0) }, [
@@ -396,9 +398,9 @@ fn transformed_tiles_interpolate_in_the_authored_color_and_alpha_space() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn gradient_spread_resolves_unit_and_stop_intervals_separately() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let gradient =
 		Gradient::new(GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0) }, [
@@ -429,9 +431,9 @@ fn gradient_spread_resolves_unit_and_stop_intervals_separately() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glyph_effects_move_ink_and_blur_without_affecting_missing_entries() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let make = |blur| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -460,9 +462,9 @@ fn glyph_effects_move_ink_and_blur_without_affecting_missing_entries() {
 	assert_eq!(blurred.pixel(41, 13).0[3], 255);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn destination_in_masks_empty_pixels_and_preserves_parent_clip() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
 	let ink = Rect::new(16.0, 16.0, 16.0, 16.0);
@@ -495,9 +497,9 @@ fn destination_in_masks_empty_pixels_and_preserves_parent_clip() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn luminance_mask_preserves_translucent_coverage_and_group_opacity() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -521,9 +523,9 @@ fn luminance_mask_preserves_translucent_coverage_and_group_opacity() {
 	assert_eq!(image.pixel(40, 24).0[3], 0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn scene_image_lease_survives_external_drop_then_retires() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let id = renderer.upload_image(&gpu, &ImageData {
 		width:  1,
@@ -541,3 +543,22 @@ fn scene_image_lease_survives_external_drop_then_retires() {
 	scene.image(Rect::new(0.0, 0.0, 16.0, 16.0), Radii::ZERO, id, 1.0, Sampling::Linear);
 	assert_eq!(draw(&gpu, &mut renderer, &scene).pixel(8, 8).0[3], 0);
 }
+
+test_gpu::batch!(shared_device_regressions:
+	smooth_shape_neck_and_shapes_within_the_cap_reach_gpu,
+	shapes_past_the_cap_neither_draw_nor_bound,
+	hundreds_of_stops_with_hard_edges_keep_every_band,
+	dense_mesh_interpolates_every_small_triangle,
+	squircle_corner_differs_from_circle_without_changing_center,
+	matrix_bias_uses_straight_rgba_and_preserves_step_clamping,
+	matrix_alpha_bias_generates_and_invalidates_empty_layer_pixels,
+	mesh_paints_interpolate_vertex_colors,
+	mesh_tiles_repeat_in_rectangles_and_glyph_ink,
+	single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps,
+	transformed_tiles_interpolate_in_the_authored_color_and_alpha_space,
+	gradient_spread_resolves_unit_and_stop_intervals_separately,
+	glyph_effects_move_ink_and_blur_without_affecting_missing_entries,
+	destination_in_masks_empty_pixels_and_preserves_parent_clip,
+	luminance_mask_preserves_translucent_coverage_and_group_opacity,
+	scene_image_lease_survives_external_drop_then_retires,
+);

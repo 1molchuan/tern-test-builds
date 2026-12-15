@@ -42,6 +42,8 @@ mod transform;
 use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use self::clipboard::tests::svg_markup_draws_at_twice_its_size;
 pub use self::{
 	clipboard::{Decoded, Picture, SvgPicture},
 	core::Core,

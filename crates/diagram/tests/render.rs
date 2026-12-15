@@ -19,10 +19,14 @@ use stencil_svg::{
 	TypesetSpan, Typesetter,
 };
 use stencil_ui::{
+	gfx,
 	gfx::{Gpu, Renderer},
 	picture::{Picture, PremulBitmap, render as draw_picture},
 	text::FontSystem,
 };
+
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
 
 /// The kit's themes, named.
 const THEMES: [(&str, Theme); 2] = [("light", Theme::LIGHT), ("dark", Theme::DARK)];
@@ -51,7 +55,7 @@ fn fonts_dir() -> &'static Path {
 	Path::new("../text/tests/fixtures")
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn every_fixture_renders_and_draws_in_both_themes() {
 	let fixtures = fixtures();
 	assert!(!fixtures.is_empty(), "no fixtures found");
@@ -100,7 +104,7 @@ fn every_fixture_renders_and_draws_in_both_themes() {
 	assert!(failures.is_empty(), "diagram failures:\n{}", failures.join("\n"));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn pictures_on_a_background_are_opaque_in_the_theme_background() {
 	let fonts = Fonts::load(fonts_dir());
 	for (name, theme) in &THEMES {
@@ -116,7 +120,7 @@ fn pictures_on_a_background_are_opaque_in_the_theme_background() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn standalone_svgs_draw_their_labels_without_fonts() {
 	let fonts = Fonts::load(fonts_dir());
 	let diagram = render("graph LR\n  Alpha --> Beta", &Theme::DARK, &fonts).expect("renders");
@@ -214,7 +218,7 @@ fn node_boxes_fit_proportional_labels() {
 /// Chinese labels draw in the fallback face instead of Geist's `.notdef`
 /// or nothing, and node boxes fit that face's advances. The test needs an
 /// installed CJK font.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	let style = stencil_text::TextStyle::default();
 	if stencil_text::FontSystem::new()
@@ -366,7 +370,7 @@ impl RecordingTypesetter {
 /// Mermaid reads participant ids such as `Box` or `End User` (`end`) as
 /// keywords outside their declaration and rejects the diagram; it draws as if
 /// they had keyword-free ids, under their own names and in their order.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
 	let fonts = Fonts::load(fonts_dir());
 	let keywords = pixels(
@@ -414,7 +418,7 @@ struct Painter {
 
 impl Painter {
 	fn new() -> Self {
-		let gpu = Gpu::new().expect("GPU");
+		let gpu = test_gpu::device().expect("GPU");
 		let renderer = Renderer::new(&gpu);
 		Self { gpu, renderer, fonts: FontSystem::new() }
 	}
@@ -428,7 +432,7 @@ impl Painter {
 /// Mermaid ends a sequence statement at `;` and at a line break, so it
 /// rejects message text holding one; the text draws whole, while a `;`
 /// before another message still separates the two.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn sequence_text_with_semicolons_and_wrapped_lines_draws_whole() {
 	let fonts = Fonts::load(fonts_dir());
 	let lenient = pixels(
@@ -455,7 +459,7 @@ fn sequence_text_with_semicolons_and_wrapped_lines_draws_whole() {
 /// Mermaid rejects flowchart labels holding reserved characters unquoted,
 /// inline edge labels holding their link's stroke, and links to subgraph ids
 /// with spaces; they draw as their quoted and joined forms.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn flowchart_labels_with_reserved_characters_draw_quoted() {
 	let fonts = Fonts::load(fonts_dir());
 	let lenient = pixels(
@@ -478,3 +482,13 @@ fn flowchart_labels_with_reserved_characters_draw_quoted() {
 	);
 	assert!(lenient == quoted, "flowchart labels draw differently from their quoted form");
 }
+
+test_gpu::batch!(shared_device_regressions:
+	every_fixture_renders_and_draws_in_both_themes,
+	pictures_on_a_background_are_opaque_in_the_theme_background,
+	standalone_svgs_draw_their_labels_without_fonts,
+	cjk_labels_draw_and_measure_in_the_fallback_face,
+	sequence_participants_named_like_keywords_draw_as_if_renamed,
+	sequence_text_with_semicolons_and_wrapped_lines_draws_whole,
+	flowchart_labels_with_reserved_characters_draw_quoted
+);

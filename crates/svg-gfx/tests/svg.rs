@@ -3,6 +3,7 @@
 use std::{io::Cursor, sync::Arc};
 
 use stencil_color::{PremulRgba8, Rgba, Rgba8};
+use stencil_gfx as gfx;
 use stencil_gfx::{
 	GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Paint, Radii, Rect, Renderer, Scene,
 };
@@ -104,6 +105,9 @@ const NOISE: &[(&str, &str, &[Capture])] = &[
 /// A Chrome capture of a [`NOISE`] case: its device scale and PNG.
 type Capture = (u32, &'static [u8]);
 
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
 fn render_svg(source: &str) -> Image {
 	render_with_look(source, &Look::default())
 }
@@ -111,7 +115,7 @@ fn render_svg(source: &str) -> Image {
 fn render_with_look(source: &str, look: &Look<'_>) -> Image {
 	let tree = Arc::new(Tree::from_str(source, &Options::default()).unwrap());
 	let svg = Svg::new(tree);
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	render_look(&gpu, &mut Renderer::new(&gpu), &svg, look)
 }
 
@@ -130,7 +134,7 @@ fn render_look(gpu: &Gpu, renderer: &mut Renderer, svg: &Svg, look: &Look<'_>) -
 	)
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn transparent_mask_erases_fractional_source_edges() {
 	let image = render_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><defs><mask id="m"><rect width="50" height="50" fill="black"/></mask></defs><rect x="10.5" y="10.5" width="20" height="20" fill="red" mask="url(#m)"/></svg>"#,
@@ -141,7 +145,7 @@ fn transparent_mask_erases_fractional_source_edges() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn radial_gradient_degeneracy_is_scale_invariant() {
 	let image = render_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="0" cy="0" r=".0001" gradientTransform="translate(50 50) scale(500000)"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"#,
@@ -154,7 +158,7 @@ fn radial_gradient_degeneracy_is_scale_invariant() {
 	assert!(image.pixel(97, 50).0[2] > 230);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn equal_radial_circles_keep_padded_endpoint_colors() {
 	let image = render_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g" cx=".5" cy=".5" r=".25" fr=".25"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"#,
@@ -163,9 +167,9 @@ fn equal_radial_circles_keep_padded_endpoint_colors() {
 	assert_eq!(image.pixel(95, 50), Rgba8::new(0, 0, 255, 255));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn noise_matches_chrome() {
-	let gpu = Gpu::new().expect("GPU");
+	let gpu = test_gpu::device().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	for &(name, source, captures) in NOISE {
 		let svg = Svg::new(Arc::new(Tree::from_str(source, &Options::default()).unwrap()));
@@ -190,7 +194,7 @@ fn noise_matches_chrome() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_noise_in_patterns_restarts_at_each_tile() {
 	let image = render_svg(
 		r#"<svg width="24" height="8">
@@ -211,7 +215,7 @@ fn svg_noise_in_patterns_restarts_at_each_tile() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn luminance_to_alpha_uses_straight_rgb_but_masks_keep_opacity() {
 	let image = render_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">
@@ -287,7 +291,7 @@ fn chrome_delta(ours: &Image, png: &[u8]) -> (f64, u8) {
 /// Draws each case once and renders the retained scene at 1× and 2× against
 /// its Chrome captures.
 fn check_filters(cases: &[FilterCase], options: &Options) {
-	let gpu = Gpu::new().expect("GPU");
+	let gpu = test_gpu::device().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	for case in cases {
 		let svg = Svg::new(Arc::new(Tree::from_str(case.svg, options).unwrap()));
@@ -351,7 +355,7 @@ const FILTER_GRAPHS: &[FilterCase] = &[
 	filter_case!("graph-retained-nested-filtered-content", 4, 0.08),
 ];
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_filter_graphs_match_chrome() {
 	let mut options = Options::default();
 	options.image_href_resolver.resolve_string = Box::new(|href, _| {
@@ -366,7 +370,7 @@ fn svg_filter_graphs_match_chrome() {
 	});
 	check_filters(FILTER_GRAPHS, &options);
 }
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn invalid_filter_reference_disables_the_whole_list() {
 	let image = render_svg(
 		r##"<svg width="20" height="12">
@@ -389,7 +393,7 @@ fn invalid_filter_reference_disables_the_whole_list() {
 	assert!(image.pixel(17, 6).a().abs_diff(64) <= 1, "a valid list still runs in order");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn parent_filter_reads_retained_child_input_outside_the_viewport() {
 	let image = render_svg(
 		r#"<svg width="40" height="40">
@@ -407,7 +411,7 @@ fn parent_filter_reads_retained_child_input_outside_the_viewport() {
 	assert_eq!(image.pixel(11, 16).a(), 0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn a_large_filter_region_keeps_a_small_visible_output_at_device_scale() {
 	let image = render_svg(
 		r#"<svg width="28" height="22">
@@ -422,9 +426,9 @@ fn a_large_filter_region_keeps_a_small_visible_output_at_device_scale() {
 	assert_eq!(image.pixel(12, 12).a(), 0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn retained_graph_bindings_resolve_each_recordings_current_color() {
-	let gpu = Gpu::new().expect("GPU");
+	let gpu = test_gpu::device().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	let source = r#"<svg width="24" height="18">
 		<filter id="f"><feFlood flood-color="currentColor"/><feComposite in2="SourceAlpha" operator="in"/></filter>
@@ -447,7 +451,7 @@ fn retained_graph_bindings_resolve_each_recordings_current_color() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_filters_crop_the_output_and_blends_use_sibling_pixels() {
 	let image = render_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50">
@@ -477,9 +481,9 @@ fn svg_filters_crop_the_output_and_blends_use_sibling_pixels() {
 	assert!(image.pixel(30, 18).a() > 0, "blur reaches the crop from the source");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn svg_blends_do_not_read_the_scene_backdrop() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let rect = Rect::new(0.0, 0.0, 24.0, 24.0);
 	let background = Paint::Solid(Rgba::new(1.0, 0.0, 1.0, 1.0));
@@ -545,9 +549,9 @@ fn svg_blends_do_not_read_the_scene_backdrop() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn retained_svg_replays_at_new_resolution_without_rebuilding() {
-	let gpu = Gpu::new().expect("GPU");
+	let gpu = test_gpu::device().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(0.0, 0.0, 160.0, 96.0);
 	for &(name, source) in CASES {
@@ -607,11 +611,11 @@ const SPATIAL_FILTERS: &[FilterCase] = &[
 	filter_case!("spatial-spot-specular", 87, 5.26),
 ];
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn spatial_filters_match_chrome_at_their_edges_and_interior() {
 	check_filters(SPATIAL_FILTERS, &Options::default());
 }
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn current_color_uses_the_host_color_and_preserves_fill_opacity() {
 	let image = render_with_look(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><rect width="20" height="12" fill="currentColor" fill-opacity="0.5"/></svg>"#,
@@ -622,11 +626,11 @@ fn current_color_uses_the_host_color_and_preserves_fill_opacity() {
 	assert!(a.abs_diff(128) <= 1);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn stroke_width_override_expands_coverage_in_an_isolated_group() {
 	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="16"><g opacity=".8"><rect x="5" y="7" width="10" height="2" fill="red" stroke="black" stroke-width="1"/></g></svg>"#;
 	let svg = Svg::new(Arc::new(Tree::from_str(source, &Options::default()).unwrap()));
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let authored = render_look(&gpu, &mut renderer, &svg, &Look::default());
 	let look = Look { stroke_width: Some(8.0), ..Look::default() };
@@ -637,7 +641,7 @@ fn stroke_width_override_expands_coverage_in_an_isolated_group() {
 	assert_eq!(render_look(&gpu, &mut renderer, &svg, &Look::default()), authored);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn static_svg_oracle_matches_chrome() {
 	// `tools/oracle/native/references/chrome/parity.png` is the 96×48 fixture
 	// at 2× (compare.py's ORACLE_DPR). The budget is compare.py's `parity`
@@ -645,7 +649,7 @@ fn static_svg_oracle_matches_chrome() {
 	let tree = Tree::from_str(PARITY_SVG, &Options::default()).unwrap();
 	let svg = Svg::new(Arc::new(tree));
 	let size = svg.size();
-	let gpu = Gpu::new().expect("GPU");
+	let gpu = test_gpu::device().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), &Look::default());
@@ -665,7 +669,7 @@ fn static_svg_oracle_matches_chrome() {
 	assert!(max <= 1, "parity: mean |Δ| {mean}, max {max}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn default_look_matches_untinted_svg_pixels() {
 	let image = render_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><path fill="red" d="M0 0H10V12H0Z"/><path fill="blue" d="M10 0H20V12H10Z"/></svg>"#,
@@ -675,3 +679,25 @@ fn default_look_matches_untinted_svg_pixels() {
 		assert_eq!(*pixel, if i % 20 < 10 { red } else { blue }, "pixel {i}");
 	}
 }
+
+test_gpu::batch!(shared_device_regressions:
+	transparent_mask_erases_fractional_source_edges,
+	radial_gradient_degeneracy_is_scale_invariant,
+	equal_radial_circles_keep_padded_endpoint_colors,
+	noise_matches_chrome,
+	svg_noise_in_patterns_restarts_at_each_tile,
+	luminance_to_alpha_uses_straight_rgb_but_masks_keep_opacity,
+	svg_filter_graphs_match_chrome,
+	invalid_filter_reference_disables_the_whole_list,
+	parent_filter_reads_retained_child_input_outside_the_viewport,
+	a_large_filter_region_keeps_a_small_visible_output_at_device_scale,
+	retained_graph_bindings_resolve_each_recordings_current_color,
+	svg_filters_crop_the_output_and_blends_use_sibling_pixels,
+	svg_blends_do_not_read_the_scene_backdrop,
+	retained_svg_replays_at_new_resolution_without_rebuilding,
+	spatial_filters_match_chrome_at_their_edges_and_interior,
+	current_color_uses_the_host_color_and_preserves_fill_opacity,
+	stroke_width_override_expands_coverage_in_an_isolated_group,
+	static_svg_oracle_matches_chrome,
+	default_look_matches_untinted_svg_pixels
+);

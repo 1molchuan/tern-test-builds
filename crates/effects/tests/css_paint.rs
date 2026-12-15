@@ -5,6 +5,22 @@
 use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{Document, NodeId, Tag, gfx};
 
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+test_gpu::batch!(shared_device_regressions:
+	shape_stroke_paints_the_band_inside_the_union_contour_and_its_neck,
+	hard_union_rounds_a_crossing_but_keeps_equal_shapes_and_gaps_exact,
+	outside_shape_stroke_hugs_the_union_past_the_border_box,
+	css_bridge_follows_and_releases_a_partner_in_another_fragment,
+	css_bridge_follows_scaled_partner_and_drops_at_zero_opacity,
+	css_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels,
+	shape_union_shapes_backdrop_glass,
+	procedural_background_space_round_and_text_no_repeat_keep_css_clipping,
+	variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal,
+	island_moves_the_panel_its_contents_and_its_neck_between_tools,
+);
+
 fn document(css: &str, width: f32, height: f32) -> Document {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
@@ -43,9 +59,9 @@ fn changed(a: &gfx::Image, b: &gfx::Image) -> usize {
 		.count()
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn shape_stroke_paints_the_band_inside_the_union_contour_and_its_neck() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -88,9 +104,9 @@ fn shape_stroke_paints_the_band_inside_the_union_contour_and_its_neck() {
 	assert!(none.pixels.iter().all(|p| p.0[0] == 255));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn hard_union_rounds_a_crossing_but_keeps_equal_shapes_and_gaps_exact() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -147,9 +163,9 @@ fn hard_union_rounds_a_crossing_but_keeps_equal_shapes_and_gaps_exact() {
 	assert!(red(&gap, 29, 20) < 64 && red(&gap, 31, 20) < 64);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn outside_shape_stroke_hugs_the_union_past_the_border_box() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -196,9 +212,9 @@ fn outside_shape_stroke_hugs_the_union_past_the_border_box() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn css_bridge_follows_and_releases_a_partner_in_another_fragment() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -235,9 +251,9 @@ fn css_bridge_follows_and_releases_a_partner_in_another_fragment() {
 	assert_eq!(frame(&mut doc, &gpu, &mut renderer, 140, 100).pixel(55, 55), white);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn css_bridge_follows_scaled_partner_and_drops_at_zero_opacity() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -271,9 +287,9 @@ fn css_bridge_follows_scaled_partner_and_drops_at_zero_opacity() {
 	assert_eq!(hidden.pixel(70, 58), white, "zero-opacity partner drops the bridge");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn css_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -317,9 +333,9 @@ fn css_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels() {
 	assert_eq!(gone.pixel(60, 50), Rgba8([255, 255, 255, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn shape_union_shapes_backdrop_glass() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -346,9 +362,9 @@ fn shape_union_shapes_backdrop_glass() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn procedural_background_space_round_and_text_no_repeat_keep_css_clipping() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -400,9 +416,9 @@ fn procedural_background_space_round_and_text_no_repeat_keep_css_clipping() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal() {
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -451,9 +467,9 @@ fn variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal()
 /// A new tool takes the old tool's presented rectangle. The intervening
 /// frames contain one moving hit target and an independently traveling neck,
 /// not a closing panel at one end plus an opening panel at the other.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn island_moves_the_panel_its_contents_and_its_neck_between_tools() {
-	let Ok(gpu) = gfx::Gpu::new() else { return };
+	let Ok(gpu) = test_gpu::device() else { return };
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut doc = document(
 		r"

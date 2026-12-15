@@ -3,8 +3,10 @@
 //! come from a binary search, without changing what is drawn.
 
 use stencil_color::Rgba;
-use stencil_gfx::{Dash, GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Paint, Renderer, Scene};
+use stencil_gfx::{Dash, GlyphImage, GlyphKey, GlyphSource, Image, Paint, Renderer, Scene};
 use stencil_math::Vec2;
+
+use super::test_gpu;
 
 struct NoGlyphs;
 
@@ -18,7 +20,7 @@ const RED: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
 
 /// Renders `scene` over white at device scale 1.
 fn render(scene: &Scene, w: u32, h: u32) -> Image {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	renderer.render_to_image(&gpu, scene, &mut NoGlyphs, w, h, 1.0, Rgba::WHITE)
 }
@@ -73,7 +75,7 @@ fn to_end(dashes: &[[f32; 2]], s: f32) -> f32 {
 		.fold(f32::INFINITY, f32::min)
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn dashed_stroke_places_every_gap_exactly() {
 	let pattern = [3.0, 2.0, 5.0, 4.0, 1.5];
 	let offset = 2.25;
@@ -102,7 +104,7 @@ fn dashed_stroke_places_every_gap_exactly() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn dense_polyline_with_a_long_pattern_keeps_its_dashes() {
 	// 4000 collinear segments of 1/4 px: hundreds through every 48 px tile.
 	let points: Vec<Vec2> = (0..=4000)
@@ -148,7 +150,7 @@ fn dense_polyline_with_a_long_pattern_keeps_its_dashes() {
 	assert!(probes > 300, "{probes} probes");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn fan_through_one_point_matches_a_reference_rasterizer() {
 	// 200 wedges meeting at (64, 64): 400 edges cross the center bin.
 	let mut builder = tiny_skia::PathBuilder::new();
@@ -212,3 +214,9 @@ fn fan_through_one_point_matches_a_reference_rasterizer() {
 	}
 	assert_eq!(coverage(&image, 64, 2), 0.0, "outside the fan");
 }
+
+test_gpu::batch!(shared_device_regressions:
+	dashed_stroke_places_every_gap_exactly,
+	dense_polyline_with_a_long_pattern_keeps_its_dashes,
+	fan_through_one_point_matches_a_reference_rasterizer,
+);

@@ -1367,7 +1367,11 @@ fn done(app: &mut Tern) {
 	let Some(target) = app.ui.context::<Target>(root).cloned() else {
 		return;
 	};
-	if app.ui.context::<Toolbar>(root).is_some_and(|bar| bar.saving) {
+	if app
+		.ui
+		.context::<Toolbar>(root)
+		.is_some_and(|bar| bar.saving)
+	{
 		return;
 	}
 	disarm(app);
@@ -1552,9 +1556,21 @@ pub fn state(app: &Tern) -> Value {
 }
 
 #[cfg(test)]
+use stencil_ui::gfx;
+#[cfg(test)]
+#[path = "../../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::{session::Session, settings::Settings, view::canvas};
+
+	test_gpu::batch!(shared_device_regressions:
+		the_result_is_the_picture_with_what_was_drawn_over_it,
+		a_large_picture_comes_back_at_its_own_pixels,
+		redact_pixelates_the_pixels_under_the_box,
+	);
 
 	/// The picture's colors: blue, with a white stripe down columns 12–15.
 	const BLUE: Rgba8 = Rgba8([20, 60, 200, 255]);
@@ -1603,8 +1619,8 @@ mod tests {
 	/// The result, drawn on the GPU and decoded.
 	fn result(app: &mut Tern) -> Bitmap {
 		let picture = picture(app).expect("it renders");
-		let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
-		let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+		let gpu = test_gpu::device().expect("GPU");
+		let mut renderer = gfx::Renderer::new(&gpu);
 		let pixels = stencil_ui::picture::render(&gpu, &mut renderer, &mut app.ui.fonts, &picture);
 		let value = change(picture.size, pixels).expect("it encodes");
 		let bytes = STANDARD
@@ -1655,7 +1671,7 @@ mod tests {
 
 	/// Drawing keeps the result at the picture's size, the picture under it
 	/// kept; what reaches past the edge is cut off.
-	#[test]
+	#[cfg_attr(not(target_os = "macos"), test)]
 	fn the_result_is_the_picture_with_what_was_drawn_over_it() {
 		let mut app = annotating(&png(40, 30));
 		rect(&mut app, DRect::new(20.0, 10.0, 30.0, 10.0));
@@ -1668,7 +1684,7 @@ mod tests {
 
 	/// A long picture lies at a fraction of its size on the page; the result
 	/// still has every pixel.
-	#[test]
+	#[cfg_attr(not(target_os = "macos"), test)]
 	fn a_large_picture_comes_back_at_its_own_pixels() {
 		assert_eq!(scale_for((1600, 900)), 1.0);
 		assert_eq!(scale_for((3456, 2234)), 4.0);
@@ -1681,7 +1697,7 @@ mod tests {
 
 	/// Redact pixelates only the box, in blocks, for real: the stripe under
 	/// it is gone from the result, the rest kept; undo brings it back.
-	#[test]
+	#[cfg_attr(not(target_os = "macos"), test)]
 	fn redact_pixelates_the_pixels_under_the_box() {
 		let mut app = annotating(&png(40, 30));
 		redact(&mut app, DRect::new(8.0, 4.0, 16.0, 16.0));

@@ -4,7 +4,20 @@
 use stencil_color::{Rgba, Rgba8};
 use stencil_effects::{gpu, intro};
 use stencil_math::{Mat4, Size, Vec2, Vec3};
-use stencil_ui::gfx::*;
+use stencil_ui::gfx::{self, *};
+
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+test_gpu::batch!(shared_device_regressions:
+	glyph_burst_blends_the_mark_across_a_partial_cell,
+	transformed_shared_shape_clips_content_and_backdrop,
+	variable_blur_samples_mask_and_invalidates_on_mask_update,
+	variable_blur_uses_rgba_alpha_not_luminance,
+	layer_glass_and_ripple_prefront_preserve_partial_alpha,
+	nonzero_ripple_moves_pixels_and_damages_cached_layers,
+	snapshot_warp_reaches_external_target_and_dissolve_endpoints,
+);
 
 struct NoGlyphs;
 impl GlyphSource for NoGlyphs {
@@ -32,9 +45,9 @@ fn near(actual: u8, expected: u8) {
 	assert!(actual.abs_diff(expected) <= 3, "{actual} != {expected}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glyph_burst_blends_the_mark_across_a_partial_cell() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	// Halfway through landing, the right end of the bar traverses the
 	// same 9×18 cell. A center-point test would show only two states.
@@ -68,9 +81,9 @@ fn glyph_burst_blends_the_mark_across_a_partial_cell() {
 	assert!(left < middle && middle < right, "{left} {middle} {right}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn transformed_shared_shape_clips_content_and_backdrop() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(0.0, 0.0, 24.0, 24.0);
 	let set = ShapeSet::new(vec![shape(bounds)], 0.0);
@@ -94,9 +107,9 @@ fn transformed_shared_shape_clips_content_and_backdrop() {
 	assert_eq!(image.pixel(48, 28), Rgba8([255; 4]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn variable_blur_samples_mask_and_invalidates_on_mask_update() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let mask = renderer.upload_image(&gpu, &ImageData {
 		width:  2,
@@ -121,9 +134,9 @@ fn variable_blur_samples_mask_and_invalidates_on_mask_update() {
 	assert_eq!(after.pixel(50, 22).0[3], 255);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn variable_blur_uses_rgba_alpha_not_luminance() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let rgba = renderer.upload_image(&gpu, &ImageData {
 		width:  1,
@@ -152,9 +165,9 @@ fn variable_blur_uses_rgba_alpha_not_luminance() {
 	assert!(coverage_mask.pixel(18, 24).0[3] > 0);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn layer_glass_and_ripple_prefront_preserve_partial_alpha() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let color = Rgba::new(0.8, 0.2, 0.1, 0.5);
 	// Glass applies only to a backdrop: among a layer's filters it is inert.
@@ -177,9 +190,9 @@ fn layer_glass_and_ripple_prefront_preserve_partial_alpha() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn nonzero_ripple_moves_pixels_and_damages_cached_layers() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
 	let make = |filter: Option<Filter>| {
@@ -213,9 +226,9 @@ fn nonzero_ripple_moves_pixels_and_damages_cached_layers() {
 	assert_eq!(actual, draw(&gpu, &mut renderer, &scene), "stable frame can reuse raster");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn snapshot_warp_reaches_external_target_and_dissolve_endpoints() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let target = Rect::new(72.0, 28.0, 8.0, 8.0);
 	let initial =

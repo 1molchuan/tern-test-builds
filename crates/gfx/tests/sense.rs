@@ -10,6 +10,8 @@ use stencil_gfx::{
 	Sense, SenseSink, Sensed,
 };
 
+use super::test_gpu;
+
 /// A sink collecting what it hears.
 fn sink() -> (SenseSink, Arc<Mutex<Vec<Sensed>>>) {
 	let got = Arc::new(Mutex::new(Vec::new()));
@@ -138,9 +140,9 @@ fn only_presented_backdrops_are_sampled_and_a_deferred_final_sample_can_be_reiss
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn a_flat_backdrop_is_calm_and_tells_its_color() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let orange = Rgba::new(1.0, 0.5, 0.0, 1.0);
 	let s = stats(&sense(
@@ -155,9 +157,9 @@ fn a_flat_backdrop_is_calm_and_tells_its_color() {
 	assert!(s.spread < 0.01, "{s:?}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn stripes_are_busy_and_halfway_bright() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let stripes = |scene: &mut Scene| {
 		scene.fill(Rect::new(0.0, 0.0, 64.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
@@ -226,9 +228,9 @@ fn assert_light(heard: &[Sensed], case: &str) {
 /// inside a backdrop root that holds them over transparency (an isolating
 /// layer, a retained fragment): the window behind fills what the root
 /// leaves transparent, not the glyphs alone.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glyphs_on_a_white_window_read_light_through_a_backdrop_root() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let window = Rect::new(0.0, 0.0, 64.0, 64.0);
 	assert_light(
 		&sense_in(&gpu, Rgba::WHITE, &|scene, chip| {
@@ -269,9 +271,9 @@ fn glyphs_on_a_white_window_read_light_through_a_backdrop_root() {
 /// A window drawing its own rounded corners clears the frame transparent
 /// and fills its viewport white itself: a retained fragment's glyphs still
 /// read light over that fill, not over the transparent clear.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glyphs_in_a_fragment_read_light_on_a_window_filling_its_own_ground() {
-	let gpu = Gpu::new().unwrap();
+	let gpu = test_gpu::device().unwrap();
 	let window = Rect::new(0.0, 0.0, 64.0, 64.0);
 	assert_light(
 		&sense_in(&gpu, Rgba::TRANSPARENT, &|scene, chip| {
@@ -334,3 +336,10 @@ fn probe_glass_tone() {
 		}
 	}
 }
+
+test_gpu::batch!(shared_device_regressions:
+	a_flat_backdrop_is_calm_and_tells_its_color,
+	stripes_are_busy_and_halfway_bright,
+	glyphs_on_a_white_window_read_light_through_a_backdrop_root,
+	glyphs_in_a_fragment_read_light_on_a_window_filling_its_own_ground,
+);

@@ -14,7 +14,8 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 # runner) reports "GPU Hang" on command buffers of processes that submit
 # while another does, then ignores that process's later submissions, so
 # readbacks come back blank in whichever test was unlucky; one at a time,
-# none hang. Applies to every profile.
+# none hang. A shared-device batch occupies one slot for all its cases.
+# Applies to every profile.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "macos")'
 filter = '''
@@ -23,12 +24,12 @@ filter = '''
     | (package(stencil-svg-gfx) & binary(=svg))
     | (package(stencil-ui) & (test(/^picture::/) | test(/^svg::/)))
     | (package(stencil-media) & test(=tests::parse_draws_text_and_an_embedded_png))
-    | (package(stencil-surface) & test(/^kinds::media::tests::(external_svg_image_uses_the_retained_renderer|inline_svg_style_is_resolved_and_mounted_as_a_painted_image)$/))
+    | (package(stencil-surface) & test(=kinds::media::tests::shared_device_regressions))
     | (package(stencil-window) & test(/^cursors::/))
     | (package(stencil-diagram) & binary(=render))
     | (package(stencil-diagram-view) & test(/^figure::tests::/))
     | (package(stencil-editor) & test(/^media::image::tests::an_svg_/))
-    | (package(stencil-canvas) & test(/^(export::tests::(text_exports_as_glyph_outlines_any_viewer_draws|png_)|editor::clipboard::tests::svg_markup_draws)/))
+    | (package(stencil-canvas) & test(/^export::tests::(shared_device_regressions|png_of_a_huge_document_is_clamped)$/))
     | (package(stencil-text) & test(/opentype_svg_glyphs_draw_in_color_on_the_gpu/))
     | (package(stencil-tern) & test(/^view::(carly::canvas::tests::a_shot_maps|annotate::tests::)/))
 '''

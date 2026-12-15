@@ -2,6 +2,11 @@
 //! of the crate and its dependencies instead of one per test file. nextest
 //! still runs each test in a process of its own.
 
+use stencil_gfx as gfx;
+
+#[path = "support/device.rs"]
+mod test_gpu;
+
 mod cpu;
 mod crowded;
 mod custom;

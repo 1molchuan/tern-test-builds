@@ -425,21 +425,32 @@ mod web {
 }
 
 #[cfg(all(test, native))]
+use crate::gfx;
+#[cfg(all(test, native))]
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+#[cfg(all(test, native))]
 mod tests {
 	use std::{cell::RefCell, rc::Rc};
 
 	use stencil_color::{PremulRgba8, Rgb8, Rgba8};
 	use stencil_media::Svg;
 
-	use super::{Picture, PixelRect, PremulBitmap, render, render_tiled};
+	use super::{Picture, PixelRect, PremulBitmap, render, render_tiled, test_gpu};
 	use crate::{Document, gfx, text::FontSystem};
+
+	test_gpu::batch!(shared_device_regressions:
+		a_region_arrives_after_the_next_paint_over_its_background,
+		tiles_meet_without_seams,
+	);
 
 	/// Red on the left half; `currentColor` on the lower right quarter.
 	const HALVES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="6"><rect width="6" height="6" fill="#ff0000"/><rect x="6" y="3" width="6" height="3" fill="currentColor"/></svg>"##;
 
-	#[test]
+	#[cfg_attr(not(target_os = "macos"), test)]
 	fn a_region_arrives_after_the_next_paint_over_its_background() {
-		let Ok(gpu) = gfx::Gpu::new() else {
+		let Ok(gpu) = test_gpu::device() else {
 			return;
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);
@@ -484,9 +495,9 @@ mod tests {
 	/// A circle and a diagonal gradient: antialiased edges cross every seam.
 	const CURVES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="23" height="17"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#0af"/><stop offset="1" stop-color="#f50" stop-opacity=".4"/></linearGradient></defs><rect width="23" height="17" fill="url(#g)"/><circle cx="11.3" cy="8.7" r="7.1" fill="#123" fill-opacity=".7"/></svg>"##;
 
-	#[test]
+	#[cfg_attr(not(target_os = "macos"), test)]
 	fn tiles_meet_without_seams() {
-		let Ok(gpu) = gfx::Gpu::new() else {
+		let Ok(gpu) = test_gpu::device() else {
 			return;
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);

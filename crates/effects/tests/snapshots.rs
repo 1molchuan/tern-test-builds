@@ -16,6 +16,15 @@ use stencil_ui::{
 	snapshot::{Snapshot, SnapshotStatus},
 };
 
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+test_gpu::batch!(shared_device_regressions:
+	playback_follows_the_document_clock,
+	css_capture_sequences_mutation_and_does_not_double_the_capture_frame,
+	css_mirror_reuses_source_and_applies_host_effects_once,
+);
+
 fn round_trips(property: Property, values: &[&str]) {
 	for css in values {
 		let value = parse_value(property, css).unwrap_or_else(|error| panic!("{css}: {error:?}"));
@@ -65,10 +74,10 @@ fn released_snapshots_do_not_play() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn playback_follows_the_document_clock() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -128,10 +137,10 @@ fn playback_follows_the_document_clock() {
 	assert_eq!(released.status(), PlaybackStatus::Cancelled, "releasing cancels its plays");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn css_capture_sequences_mutation_and_does_not_double_the_capture_frame() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -185,10 +194,10 @@ fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> g
 	renderer.render_to_image(gpu, scene, glyphs, 200, 100, 1.0, Rgba::TRANSPARENT)
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn css_mirror_reuses_source_and_applies_host_effects_once() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	let Ok(gpu) = gfx::Gpu::new() else {
+	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);

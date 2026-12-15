@@ -38,8 +38,14 @@ pub mod overlay;
 pub mod recognize;
 pub mod render;
 #[cfg(test)]
+#[path = "../../gfx/tests/support/device.rs"]
+mod test_gpu;
+#[cfg(test)]
 mod testing;
 pub mod text;
 pub mod theme;
 pub mod tldraw;
 pub mod view;
+
+#[cfg(test)]
+use stencil_ui::gfx;

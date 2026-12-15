@@ -7,6 +7,8 @@ use stencil_gfx::{
 	PaintDesc, Radii, Rect, Renderer, Scene, Vec2, filter_margin,
 };
 
+use super::test_gpu;
+
 struct NoGlyphs;
 
 impl GlyphSource for NoGlyphs {
@@ -72,9 +74,9 @@ fn close(a: Rgba8, b: Rgba8) -> bool {
 	a.0.iter().zip(b.0).all(|(x, y)| x.abs_diff(y) <= 1)
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn an_inverting_filter_matches_the_cpu_reference() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let kind = invert(&mut renderer, &gpu, "test invert", 1);
 	let plain = render(&mut renderer, &gpu, &scene(None));
@@ -99,9 +101,9 @@ fn an_inverting_filter_matches_the_cpu_reference() {
 	assert!(covered > 0, "the scene drew nothing");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn custom_paint_stops_keep_their_premultiplied_color() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let kind = renderer.register_paint(&gpu, PaintDesc {
 		label:  "test premultiplied paint stops",
@@ -131,9 +133,9 @@ fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	assert!(close(pixel, Rgba8([85, 0, 170, 191])), "{pixel:?}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn passes_run_in_turn_and_the_margin_comes_from_the_params() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = test_gpu::device().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let twice = invert(&mut renderer, &gpu, "test invert twice", 2);
 	assert_eq!(twice.passes(), 2);
@@ -152,3 +154,9 @@ fn passes_run_in_turn_and_the_margin_comes_from_the_params() {
 		assert!(close(got, want), "inverted twice at {x},{y}: {got:?}, want {want:?}");
 	}
 }
+
+test_gpu::batch!(shared_device_regressions:
+	an_inverting_filter_matches_the_cpu_reference,
+	custom_paint_stops_keep_their_premultiplied_color,
+	passes_run_in_turn_and_the_margin_comes_from_the_params,
+);

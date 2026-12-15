@@ -1247,6 +1247,10 @@ pub fn unmount(ui: &mut Document, st: &mut State, m: &Mounted) {
 }
 
 #[cfg(test)]
+#[path = "../../../gfx/tests/support/device.rs"]
+mod test_gpu;
+
+#[cfg(test)]
 mod tests {
 	use stencil_ui::{
 		SvgElement,
@@ -1256,9 +1260,14 @@ mod tests {
 
 	use super::*;
 
+	test_gpu::batch!(shared_device_regressions:
+		external_svg_image_uses_the_retained_renderer,
+		inline_svg_style_is_resolved_and_mounted_as_a_painted_image,
+	);
+
 	/// `svg` at 1× through the export path, straight alpha.
 	fn render(svg: &MediaSvg) -> stencil_image::Bitmap {
-		let gpu = gfx::Gpu::new().expect("GPU");
+		let gpu = test_gpu::device().expect("GPU");
 		let picture = Picture::at_scale(svg.clone(), 1.0).unwrap();
 		picture::render(&gpu, &mut gfx::Renderer::new(&gpu), &mut FontSystem::new(), &picture)
 			.unwrap()
@@ -1558,7 +1567,7 @@ mod tests {
 		ui.painted::<SvgPicture>(node)?.svg.clone()
 	}
 
-	#[test]
+	#[cfg_attr(not(target_os = "macos"), test)]
 	fn external_svg_image_uses_the_retained_renderer() {
 		let mut ui = Document::new();
 		let body = ui.body();
@@ -1571,7 +1580,7 @@ mod tests {
 		assert_eq!(bitmap.pixel(4, 2).0, [0, 0, 255, 255]);
 	}
 
-	#[test]
+	#[cfg_attr(not(target_os = "macos"), test)]
 	fn inline_svg_style_is_resolved_and_mounted_as_a_painted_image() {
 		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32" style="fill:#ff0000"/></svg>"#;
 		let mut ui = Document::new();

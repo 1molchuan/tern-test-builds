@@ -547,7 +547,9 @@ async fn pick(
 			GpuChoice::Auto { .. } => {
 				let hybrid = hybrid(&infos, drives_display());
 				if hybrid {
-					tracing::info!("hybrid graphics: drawing on the integrated gpu that drives the display");
+					tracing::info!(
+						"hybrid graphics: drawing on the integrated gpu that drives the display"
+					);
 				}
 				hybrid
 			},
@@ -592,9 +594,9 @@ fn hybrid(adapters: &[gpu::AdapterInfo], drives: impl Fn(&gpu::AdapterInfo) -> b
 	adapters
 		.iter()
 		.any(|info| info.kind == gpu::AdapterKind::Discrete && hardware(info))
-		&& adapters.iter().any(|info| {
-			info.kind == gpu::AdapterKind::Integrated && hardware(info) && drives(info)
-		})
+		&& adapters
+			.iter()
+			.any(|info| info.kind == gpu::AdapterKind::Integrated && hardware(info) && drives(info))
 }
 
 /// Whether an adapter drives a display, as [`hybrid`] asks: on Windows a
@@ -1241,6 +1243,11 @@ fn instance() -> gpu::InstanceDesc {
 }
 
 #[cfg(test)]
+use crate as gfx;
+#[cfg(test)]
+#[path = "../tests/support/device.rs"]
+mod test_gpu;
+#[cfg(test)]
 mod tests {
 	use super::{
 		Apis, INTEL, Policy, Reason,
@@ -1290,7 +1297,8 @@ mod tests {
 		];
 		let integrated_drives = |info: &AdapterInfo| info.kind == Integrated;
 		assert!(hybrid(&laptop, integrated_drives));
-		// Automatic then ranks it as Integrated GPU does: the integrated GPU first.
+		// Automatic then ranks it as Integrated GPU does: the integrated GPU
+		// first.
 		let low_power = Policy { low_power: true, linux: false, ..LINUX };
 		assert_eq!(rank(&laptop, low_power)[0], (1, Reason::Hardware));
 		// A desktop whose monitors hang off the discrete GPU keeps it.
