@@ -170,7 +170,7 @@ html.lay-studio {
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 		transition:
 			background-color 0s,
 			color 0s,
@@ -190,12 +190,12 @@ html.lay-rail.tabs-h #tabbar :is(.tn-session-tab, .tn-host-tab, .tb-row):active 
 		color: var(--t1);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	/* Files while its tree shows, Find while its bar is open (tabbar.rs sync_find) */
 	&[aria-pressed='true'] {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 	}
 	.ico {
 		width: 15px;
@@ -233,7 +233,7 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 		z-index: -1;
 		border-radius: inherit;
 		pointer-events: none;
-		background: var(--l1);
+		background: var(--fill-2);
 		opacity: 0;
 		transform: translateX(calc(var(--hp-to, var(--hp-x, 0px)) - var(--hp-x, 0px)));
 		transition: opacity var(--hp-out, 0.15s) var(--ease);
@@ -252,7 +252,7 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 				transform 0.3s spring(300ms, 0.15);
 		}
 		&:active::before {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 }
@@ -361,7 +361,7 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
    folds back in half the time, its icons together; an icon's tint never
    waits on the stagger */
 #tabbar {
-	--tb-strip-bg: var(--chip-bg);
+	--tb-strip-bg: var(--fill-2);
 	--tb-strip-edge: var(--l2);
 	.tb-add {
 		&.open {
@@ -434,7 +434,7 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 			&:hover,
 			&:focus-visible {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 				transition:
 					transform 0.3s var(--out),
 					opacity 0.22s var(--ease),
@@ -442,7 +442,7 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 					background-color 0s;
 			}
 			&:active {
-				background: var(--l3);
+				background: var(--fill-4);
 				transform: scale(0.97);
 				transition:
 					transform 0.1s var(--out),
@@ -511,7 +511,7 @@ html.lay-rail #tabbar .tb-set {
 }
 html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
+	background: var(--accent-tint);
 }
 /* .tb-cmd: the dock's command field (dock.css); the other layouts open the
    palette from the tools */
@@ -579,7 +579,7 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	}
 	color: var(--tt-ink);
 	&:active:not(.on) {
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 	}
 	&.on {
 		color: var(--tt-ink-on);
@@ -664,11 +664,10 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 .tb-tabs {
 	position: relative;
 	z-index: 0;
-	/* the open tab's fill: its own and the one gliding to it, alike. Light:
-	   a lifted card (the page most of the way to white, a hairline and a
-	   contact shadow on the tab itself, below), far from the pointer's ink
-	   tint; dark: a lighter step of the ink */
-	--tt-on: light-dark(color-mix(in oklab, var(--tn-page, var(--page)), white 80%), var(--l2));
+	/* the open tab's fill: its own and the one gliding to it, alike: the lifted card of a
+	   selected sidebar row (white in the light, with a hairline and a contact shadow on the tab
+	   itself, below, far from the pointer's ink tint; a lighter step of the ink in the dark) */
+	--tt-on: var(--sel-bg);
 	/* a tab's label ink at rest and open (the gliding fill mixes the two frame by frame on the
 	   tabs it covers: tabbar.rs); layouts set their own */
 	--tt-ink: var(--t3);
@@ -766,7 +765,7 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
 #tabbar .tb-tabs:is(.dragging, .landing) .tt.lifted {
 	z-index: 2;
 	color: var(--t1);
-	background: var(--pop-face);
+	background: var(--bg-6);
 	box-shadow: var(--pop-shadow);
 	&::before,
 	&::after {
@@ -993,7 +992,7 @@ html.lay-rail {
 		background: linear-gradient(
 			90deg,
 			transparent 3px,
-			rgb(from var(--accent) r g b/45%) 3px 4px,
+			var(--accent-ring) 3px 4px,
 			transparent 4px
 		);
 	}

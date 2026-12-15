@@ -181,7 +181,7 @@
 	height: 4px;
 	overflow: hidden;
 	border-radius: 999px;
-	background: var(--l2);
+	background: var(--fill-3);
 }
 .wgc-fill {
 	position: absolute;
@@ -242,14 +242,14 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	&.danger:hover {
-		color: var(--bad);
-		background: rgb(from var(--bad) r g b / 10%);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
 	}
 }
 /* a foot ending in buttons gives the last one's own padding to the card's
@@ -275,10 +275,10 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 }
 

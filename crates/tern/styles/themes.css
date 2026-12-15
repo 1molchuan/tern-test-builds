@@ -17,41 +17,44 @@
 	:scope {
 		--tn-card-r: max(10px, calc(var(--win-r, 16px) - var(--tn-inset, 0px)));
 	}
+	/* a glass window before its theme lands: the pane is the profile's black at .6 */
+	:scope.glass {
+		--bg-3: light-dark(rgb(251 251 250/80%), rgb(0 0 0/60%));
+	}
 
 /* ---------- tokens from the channels */
 	:scope.tn-themed {
-	--row-cur: var(--tn-selection-face, var(--l2));
-	--row-press: color-mix(in oklab, var(--row-cur), var(--ink) 8%);
-
-	--page: var(--tn-page);
-	--panel: var(--tv-bg);
-	--l1: rgb(from var(--ink) r g b/6%);
-	--l2: rgb(from var(--ink) r g b/9%);
-	--l3: rgb(from var(--ink) r g b/14%);
-	--l4: rgb(from var(--ink) r g b/22%);
-	--ink2: rgb(from var(--ink) r g b/66%);
-	--ink3: rgb(from var(--ink) r g b/44%);
-	--ink4: rgb(from var(--ink) r g b/14%);
-	--chip-bg: rgb(from var(--ink) r g b/5.5%);
-	--well-line: rgb(from var(--ink) r g b/6.5%);
-	--topbar-bg: light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%));
-	/* floating glass (kit's `glass()` material, theme.css) leans toward the theme's popover color
-	   instead of a neutral one: in the light the popover face itself, in the dark that hue near
-	   black (a mid gray turns the glass to fog over a dark terminal), so a theme's glass is its
-	   own without the accent, which stays for selection and focus. The tint's 70% alpha scales
-	   the blend toward it, letting more of the backdrop's color through than the material's own
-	   tint would. `--glass-frost` is Settings › Appearance › Glass frost (view/picker.rs sets it
-	   on <html>), regular by default. `--pop-face` is the opaque popover color (Increase
-	   Contrast's fill); in the light it carries 3% of the ink. The composer's face lets 40% of
-	   the transcript through */
-	--pop-face: light-dark(color-mix(in oklab, var(--tn-pop), var(--ink) 3%), var(--tn-pop));
-	--composer-face: rgb(from var(--pop-face) r g b/60%);
-	--glass-tint: light-dark(rgb(from var(--tn-pop) r g b/70%), oklch(from var(--tn-pop) 0.2 c h/70%));
+	/* the surface ladder (src/themes.rs `LADDER`): the variant sets `--bg-1`, `--bg-4`…`--bg-6`
+	   outright; the page and the pane come from channels so a glass window can thin them (below)
+	   without a property reading itself */
+	--bg-2: var(--tn-bg-2);
+	--bg-3: var(--tv-bg);
+	--fill-1: rgb(from var(--t1) r g b/3%);
+	--fill-2: rgb(from var(--t1) r g b/6%);
+	--fill-3: rgb(from var(--t1) r g b/10%);
+	--fill-4: rgb(from var(--t1) r g b/15%);
+	--row-cur: var(--tn-selection-face, var(--fill-3));
+	--row-press: color-mix(in oklab, var(--row-cur), var(--t1) 8%);
+	--l1: rgb(from var(--t1) r g b/6%);
+	--l2: rgb(from var(--t1) r g b/9%);
+	--l3: rgb(from var(--t1) r g b/14%);
+	--l4: rgb(from var(--t1) r g b/22%);
+	--topbar-bg: light-dark(rgb(from var(--tn-bg-2) r g b/72%), rgb(from var(--tn-bg-2) r g b/56%));
+	/* floating glass (kit's `glass()` material, theme.css) leans toward the theme's popover face
+	   instead of a neutral one: in the light the face itself, in the dark that hue near black (a
+	   mid gray turns the glass to fog over a dark terminal), so a theme's glass is its own
+	   without the accent, which stays for selection and focus. The tint's 70% alpha scales the
+	   blend toward it, letting more of the backdrop's color through than the material's own tint
+	   would. `--glass-frost` is Settings › Appearance › Glass frost (view/picker.rs sets it on
+	   <html>), regular by default. `--bg-6` is the opaque popover face (Increase Contrast's
+	   fill). The composer's face lets 40% of the transcript through */
+	--composer-face: rgb(from var(--bg-6) r g b/60%);
+	--glass-tint: light-dark(rgb(from var(--bg-6) r g b/70%), oklch(from var(--bg-6) 0.2 c h/70%));
 	--glass-frost: 0.5;
 	--pop-filter: glass(var(--glass-frost), var(--glass-tint));
 	--modal-filter: glass(var(--glass-frost), var(--glass-tint));
 	/* the light dim is ink, not page: page over a page-colored window dimmed nothing */
-	--modal-dim: light-dark(rgb(from var(--ink) r g b/8%), rgb(0 0 0/30%));
+	--modal-dim: light-dark(rgb(from var(--t1) r g b/8%), rgb(0 0 0/30%));
 	--modal-dim-filter: none;
 	/* the edge of what floats is light inside, dark outside: glass lights its rim itself, solid
 	   raised surfaces take `-stencil-rim: var(--rim)` (white, strongest at the top, faint down the
@@ -160,7 +163,6 @@
 	--data-tint-7: rgb(from var(--data-7) r g b/16%);
 	--data-tint-8: rgb(from var(--data-8) r g b/16%);
 	--data-tint-9: rgb(from var(--data-9) r g b/16%);
-	--sf-neutral: var(--ink);
 	/* the grid's flat selection: in the light the gradient path's tint (termview), the selection's
 	   hue at L .83 with its chroma held to .045–.11, so a grayish theme still shows a colored one */
 	--tv-sel: light-dark(
@@ -171,9 +173,9 @@
      as much as the opacity setting says (view/picker.rs sets the alphas for
      the appearance) */
 	&.glass {
-		--page: rgb(from var(--tn-page) r g b/var(--tn-page-a));
+		--bg-2: rgb(from var(--tn-bg-2) r g b/var(--tn-page-a));
 		--topbar-bg: transparent;
-		--panel: rgb(from var(--tv-bg) r g b/var(--tn-panel-a));
+		--bg-3: rgb(from var(--tv-bg) r g b/var(--tn-panel-a));
 	}
 	/* the kit's blue ambient glow is its own brand, not the theme's */
 	#ambient {
@@ -202,14 +204,47 @@
 	--tk-constant: var(--tk-number);
 }
 
-/* rows on glass (menus, completions, the palette, pickers, overlay cards): the theme's selection
-   face is opaque and picked against the panel, and glass shows whatever lies under it, where
-   that face can match the glass and vanish; ink over the glass marks the row on any
-   backdrop, a step more in the dark, where the same step reads fainter. `:where` leaves a
-   layout's own plate (the dock's) ahead of it */
-	:where(:scope.tn-themed) :is(.pop, .cmpl, .cmdk, .pk-sheet, .sf-ov-card) {
-	--row-cur: light-dark(var(--l2), var(--l3));
-	--row-press: light-dark(var(--l3), var(--l4));
+/* what floats on glass (menus, completions, the palette, pickers, overlay cards, the omp
+   settings window, quick looks, dialogs): the opaque ladder would stand out of the material
+   (a card a step over the pane is a slab on a sheet), so its fields, cards and selection turn
+   to ink over the glass and sit a step off it over any backdrop. The theme's selection face is
+   opaque and picked against the pane, where it can match the glass and vanish; ink marks the
+   row, a step more in the dark, where the same step reads fainter. The kit's own floats are
+   in theme-geist's theme.css; `:where` leaves a layout's own plate (the dock's) ahead of it */
+	:where(:scope.tn-themed) :where(.pk-sheet, .sf-ov-card, .sf-prefs.sf-window, .tn-ql, .dialog) {
+	--bg-1: light-dark(rgb(0 0 0/4%), rgb(0 0 0/22%));
+	--bg-4: var(--fill-1);
+	--bg-5: var(--fill-2);
+	--row-cur: light-dark(var(--fill-3), var(--fill-4));
+	--row-press: var(--fill-4);
+}
+
+/* the glows' light (stage.css): an agent's edge runs from the accent to --live and back the
+   short way round the hue circle (purple and pink from a blue or teal accent, never through
+   green); a finished turn's ring closes behind a head brighter than --ok; a recorded pane's
+   red runs into a deeper (light) or brighter (dark) red and back */
+	:scope.tn-themed {
+	.tn-glow {
+		--tn-glow-stops:
+			var(--accent) 0%, color-mix(in oklch increasing hue, var(--accent) 60%, var(--live)) 16%,
+			color-mix(in oklch increasing hue, var(--accent) 25%, var(--live)) 32%, var(--live) 44%,
+			color-mix(in oklch increasing hue, var(--accent), var(--live)) 62%,
+			var(--accent-ring) 82%, var(--accent) 100%;
+	}
+	.tn-pane.finished .tn-glow {
+		--tn-done-tail: var(--ok-ring);
+		--tn-done-head: color-mix(in oklab, var(--ok), white 35%);
+	}
+	.tn-pane.recording .tn-glow {
+		--tn-rec-hi: light-dark(
+			color-mix(in oklab, var(--bad), black 18%),
+			color-mix(in oklab, var(--bad), white 30%)
+		);
+		--tn-glow-stops:
+			var(--bad) 0%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 20%,
+			var(--tn-rec-hi) 42%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 64%,
+			var(--bad-ring) 84%, var(--bad) 100%;
+	}
 }
 
 /* The brand gradient marks the brand things alone (the marks, the assistant's spine, the git
@@ -254,11 +289,11 @@
 	@media (prefers-contrast: more) {
 		:scope.tn-themed,
 		:scope.tn-themed.inactive {
-		--modal-fill: var(--tn-pop);
-		--pop-fill: var(--tn-pop);
+		--modal-fill: var(--bg-6);
+		--pop-fill: var(--bg-6);
 		--modal-filter: none;
 		--pop-filter: none;
-		--composer-face: var(--tn-pop);
+		--composer-face: var(--bg-6);
 		--composer-filter: none;
 		/* what floats takes the opaque fill and no glass (the tokens above) and an outline */
 		&.lay-float #tabbar .tb-in,
@@ -279,7 +314,7 @@
 		.tn-pip-tab,
 		.tn-pip-chip,
 		#carly.tn-carly .cy-pill {
-			background: var(--tn-pop);
+			background: var(--bg-6);
 			backdrop-filter: none;
 			box-shadow: 0 0 0 1px var(--l4);
 		}
@@ -354,7 +389,7 @@
 	}
 	&.on {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.ico {
 		width: 13px;
@@ -415,6 +450,6 @@
 	.tn-thm-row[aria-selected='true'] .tn-sw {
 		box-shadow:
 			inset 0 0 0 1px var(--l3),
-			0 0 0 2px rgb(from var(--accent) r g b/22%);
+			0 0 0 2px var(--accent-border);
 	}
 }

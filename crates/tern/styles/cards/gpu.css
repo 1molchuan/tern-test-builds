@@ -73,7 +73,7 @@
 	}
 
 	.wgc-gpu-cpu .wgc-v {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 
 	.wgc-gpu-shr {
@@ -100,7 +100,7 @@
 		height: 3px;
 		overflow: hidden;
 		border-radius: 999px;
-		background: var(--l1);
+		background: var(--fill-2);
 		.wgc-fill {
 			min-width: 2px;
 			background: var(--t3);

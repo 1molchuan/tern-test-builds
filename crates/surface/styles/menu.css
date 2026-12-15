@@ -20,10 +20,10 @@
 		/* open: the trigger stays pressed while its menu shows */
 		&.open > .sf-menu-trigger {
 			color: var(--t1);
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&.open > .sf-menu-trigger[data-variant='quiet'] {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&.open > .sf-menu-trigger[data-variant='primary'] {
 			background: var(--accent-fill);
@@ -138,22 +138,22 @@
 			&:hover,
 			&.active,
 			&.open {
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			&.open > .sf-menu-subpop {
 				display: flex;
 			}
 			&.danger {
-				color: var(--bad);
+				color: var(--bad-ink);
 				.sf-menu-lead {
-					color: var(--bad);
+					color: var(--bad-ink);
 				}
 				&:hover,
 				&.active {
-					background: rgb(from var(--bad) r g b / 10%);
+					background: var(--bad-tint);
 				}
 			}
 			&.dis {
@@ -187,7 +187,7 @@
 		.sf-menu-check {
 			display: grid;
 			place-items: center;
-			color: var(--accent);
+			color: var(--accent-ink);
 			opacity: 0;
 			transform: scale(0.6);
 			transition:
@@ -272,14 +272,14 @@
 			font-variant-numeric: tabular-nums;
 			letter-spacing: 0.04em;
 			color: var(--t3);
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow:
 				inset 0 0 0 1px var(--l2),
 				inset 0 -1px 0 var(--l1);
 		}
 		.sf-menu-item:not(.dis):is(:hover, .active) > .sf-menu-keys {
 			color: var(--t2);
-			background: light-dark(var(--card), var(--l2));
+			background: var(--bg-4);
 		}
 		.sf-menu-more {
 			flex: none;
@@ -309,7 +309,7 @@
 				width: 32px;
 				height: 32px;
 				border-radius: var(--ctl-r);
-				background: var(--well, var(--l1));
+				background: var(--bg-1, var(--fill-2));
 				box-shadow: inset 0 0 0 1px var(--l1);
 				color: var(--t2);
 				.ico {
@@ -322,12 +322,12 @@
 			}
 			&:hover .sf-menu-lead,
 			&.active .sf-menu-lead {
-				background: var(--l2);
+				background: var(--fill-3);
 				color: var(--t1);
 			}
 			&.danger .sf-menu-lead {
-				background: rgb(from var(--bad) r g b / 10%);
-				color: var(--bad);
+				background: var(--bad-tint);
+				color: var(--bad-ink);
 			}
 		}
 

@@ -17,7 +17,7 @@ None of these kinds has a dedicated builder; use
 ## `status`
 
 A strip 24 px tall in the kit status bar look: `--t3` text at 11.5 px, a
-`--l1` hairline on top and the page fill (`var(--sf-status-bg, var(--page))`)
+`--l1` hairline on top and the page fill (`--bg-2`)
 unless `transparent`. It owns its children: every child goes into the left
 group, except a `seg` with `side = "right"`, which goes into the right group
 (pushed to the right edge). Children keep their order within a group.
@@ -67,8 +67,7 @@ group, everything else in the left group.
 | Right group | `.sf-st-r` (inner, may change) |
 | Group holding a truncating segment (only such a group gives up width; the other keeps its segments whole) | `.sf-st-l.shrinks`, `.sf-st-r.shrinks` (inner, may change) |
 
-Set `--sf-status-bg` on the strip or an ancestor to change its fill without
-overriding `background`.
+Set `background` on the strip to change its fill.
 
 ## `seg`
 

@@ -39,7 +39,7 @@
 		/* the pane's own surface (never darker than it), with iOS's
 		   scroll-edge effect: a soft band under the bar fades in as content
 		   scrolls under it (the scroller names --ph-edge below) */
-		background: var(--panel);
+		background: var(--bg-3);
 		&::after {
 			content: '';
 			position: absolute;
@@ -67,7 +67,7 @@
 		margin-right: 0;
 		border-radius: 999px;
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: transform 0.3s var(--out);
 		.ico {
 			width: 18px;
@@ -131,7 +131,7 @@
 			height: 100%;
 		}
 		&:active {
-			background: var(--l1);
+			background: var(--fill-2);
 			transform: scale(0.97);
 			transition: none;
 		}
@@ -163,7 +163,7 @@
 		border-radius: 999px;
 		font: 500 15px/20px var(--sans);
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		opacity: 0;
 		pointer-events: none;
 		transition:
@@ -176,7 +176,7 @@
 		}
 		&.ready {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b / 14%);
+			background: var(--accent-tint);
 		}
 	}
 	.ph-pop-l {
@@ -312,7 +312,7 @@
 			height: 19px;
 		}
 		&:active {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	.ph-tools .tn-ib-pip {
@@ -331,7 +331,7 @@
 		z-index: 10;
 		inset: 0;
 		overflow: hidden;
-		background: var(--panel);
+		background: var(--bg-3);
 		transform-origin: 0 50%;
 		transition:
 			transform 0.42s var(--out),
@@ -342,7 +342,7 @@
 		position: absolute;
 		z-index: 35;
 		inset: 0;
-		background: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));
+		background: var(--modal-dim);
 		opacity: 0;
 		pointer-events: none;
 		touch-action: none;
@@ -375,7 +375,7 @@
 		width: var(--ph-dw);
 		flex-direction: column;
 		overflow: hidden;
-		background: var(--page);
+		background: var(--bg-2);
 		/* its rows' words: Callout (16/21), a step under the body's 17, as
 		   a list this narrow sets them so a tab's title has the room */
 		--dw-text: 16px;
@@ -539,7 +539,7 @@
 			background: var(--warn-mark, var(--warn));
 		}
 		&[data-tone='bad'] {
-			color: var(--bad);
+			color: var(--bad-ink);
 			&::before {
 				background: var(--bad);
 			}
@@ -574,7 +574,7 @@
 	}
 	.dw-look.on {
 		color: var(--accent-ink);
-		background-color: rgb(from var(--accent) r g b / 14%);
+		background-color: var(--accent-tint);
 	}
 	/* the field the search turns the line into */
 	.dw-q {
@@ -586,8 +586,8 @@
 		height: 44px;
 		padding: 0 4px 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		animation: phNavIn 0.4s spring(500ms, 0) backwards;
 		> .ico {
 			flex: none;
@@ -739,13 +739,13 @@
 		min-height: 56px;
 		padding: 6px 14px 6px var(--dw-lead);
 		text-align: left;
-		background-color: var(--page);
+		background-color: var(--bg-2);
 		.tn-dk {
 			--dk: var(--dw-dk);
 		}
 		&:focus-visible {
 			outline: none;
-			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
+			box-shadow: inset 0 0 0 2px var(--accent-ring);
 		}
 		/* a tab that needs you sits on the plain row: its tone is its icon's and chip's */
 		/* the card under the row's content, over its opaque ground */
@@ -822,7 +822,7 @@
 		text-box: trim-both cap alphabetic;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
-		color: var(--live);
+		color: var(--live-ink);
 	}
 	/* a status's color (--tc): on its chip, and on the row or card of a tab
 	   leading the list */
@@ -859,13 +859,13 @@
 		padding: 0 14px 0 calc(var(--dw-lead) + var(--dw-dk) + var(--dw-gap) + 6px);
 		text-align: left;
 		/* opaque: its swipe's actions lie under it */
-		background-color: var(--page);
+		background-color: var(--bg-2);
 		&::before,
 		&::after {
 			content: '';
 			position: absolute;
 			left: var(--dw-guide);
-			background: var(--l3);
+			background: var(--fill-4);
 		}
 		&::before {
 			top: 0;
@@ -877,7 +877,7 @@
 		}
 		/* under a tab leading the list, tinted with it */
 		&.need {
-			background-color: color-mix(in srgb, var(--page), var(--tc) 10%);
+			background-color: color-mix(in srgb, var(--bg-2), var(--tc) 10%);
 		}
 		/* the branch, across to the tab's words */
 		&::after {
@@ -923,7 +923,7 @@
 		overflow: hidden;
 		border-radius: 16px;
 		text-align: left;
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		/* the ring, over the picture: the card's own inset shadow would lie
 		   under it */
 		&::after {
@@ -941,7 +941,7 @@
 			}
 		}
 		&.on {
-			box-shadow: 0 0 0 3px rgb(from var(--accent) r g b / 18%);
+			box-shadow: 0 0 0 3px var(--accent-border);
 			&::after {
 				box-shadow: inset 0 0 0 2px var(--accent);
 			}
@@ -952,7 +952,7 @@
 		display: grid;
 		place-items: center;
 		height: 96px;
-		background: var(--panel);
+		background: var(--bg-3);
 		box-shadow: inset 0 -1px 0 var(--l1);
 		&:not(.blank) .dw-big {
 			display: none;
@@ -965,7 +965,7 @@
 			padding: 0 7px;
 			font-size: 11px;
 			/* its tint on the drawer's face, over the picture */
-			background: color-mix(in oklab, var(--tc) 10%, var(--panel));
+			background: color-mix(in oklab, var(--tc) 10%, var(--bg-3));
 		}
 	}
 	.dw-big .tn-dk {
@@ -1041,7 +1041,7 @@
 		}
 		&:focus-visible {
 			outline: none;
-			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
+			box-shadow: inset 0 0 0 2px var(--accent-ring);
 		}
 	}
 	.dw-files {
@@ -1081,7 +1081,7 @@
 		margin: 2px 12px 8px;
 		padding: 2px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.dw-scope {
 		flex: 1;
@@ -1092,7 +1092,7 @@
 		color: var(--t2);
 		&.on {
 			color: var(--t1);
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 		}
 	}
 	.dw-rg {
@@ -1126,7 +1126,7 @@
 		height: 32px;
 		border-radius: 9px;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		.ico {
 			width: 16px;
 			height: 16px;
@@ -1168,7 +1168,7 @@
 		color: #fff;
 		background: var(--t4);
 		&[data-tone='park'] {
-			background: light-dark(#6b7280, #3f4652);
+			background: light-dark(var(--t3), var(--bg-6));
 		}
 		&[data-tone='close'] {
 			background: var(--bad-fill);
@@ -1200,7 +1200,7 @@
 	display: grid;
 	place-items: center;
 	padding: 24px;
-	background: var(--page);
+	background: var(--bg-2);
 	&[hidden] {
 		display: none;
 	}
@@ -1273,7 +1273,7 @@
 			position: absolute;
 			inset: -10px;
 			border-radius: 28px;
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			pointer-events: none;
 			animation: phRing 2.8s var(--ease) infinite;
 		}
@@ -1327,7 +1327,7 @@
 		font-size: 15px;
 		line-height: 21px;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		li {
 			display: flex;
 			align-items: flex-start;
@@ -1353,7 +1353,7 @@
 		font: 550 13px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 	}
 	.hl-add {
 		gap: 8px;
@@ -1429,13 +1429,13 @@
 				inset: -14px;
 				border-radius: 32px;
 				box-shadow: none;
-				background: rgb(from var(--accent) r g b / 8%);
+				background: var(--accent-tint);
 				animation: none;
 			}
 			&::after {
 				inset: -28px;
 				border-radius: 44px;
-				background: rgb(from var(--accent) r g b / 5%);
+				background: var(--accent-tint);
 			}
 			.hl-mark {
 				position: relative;
@@ -1505,7 +1505,7 @@
 		display: flex;
 		flex-direction: column;
 		padding-top: var(--tn-top, 0px);
-		background: var(--page);
+		background: var(--bg-2);
 		outline: none;
 		&[hidden] {
 			display: none;
@@ -1557,7 +1557,7 @@
 		margin: 0 12px;
 		overflow: hidden;
 		border-radius: 18px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		> .ps-row + .ps-row::before,
 		> .ph-sw + .ph-sw::before {
@@ -1587,7 +1587,7 @@
 		min-height: 84px;
 		padding: 10px 14px 10px 16px;
 		text-align: left;
-		background-color: color-mix(in srgb, var(--page), var(--t1) 4%);
+		background-color: color-mix(in srgb, var(--bg-2), var(--t1) 4%);
 	}
 	.hp-av {
 		flex: none;
@@ -1629,7 +1629,7 @@
 		border-radius: 999px;
 		font: 500 12px/20px var(--sans);
 		color: var(--accent-ink);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		&[hidden] {
 			display: none;
 		}
@@ -1747,7 +1747,7 @@
 		height: 7px;
 		border-radius: 999px;
 		background: var(--live);
-		box-shadow: 0 0 0 3px rgb(from var(--live) r g b / 22%);
+		box-shadow: 0 0 0 3px var(--live-border);
 		&[hidden] {
 			display: none;
 		}
@@ -1759,11 +1759,11 @@
 		flex: 1;
 		min-height: 0;
 		overflow: hidden;
-		background: var(--tv-bg);
+		background: var(--bg-3);
 		&.blank {
 			display: grid;
 			place-items: center;
-			background: var(--panel);
+			background: var(--bg-3);
 			.pwt-pic {
 				display: none;
 			}
@@ -1817,8 +1817,8 @@
 		padding: 0 12px;
 		border-radius: var(--ctl-r-touch);
 		color: var(--t1);
-		background-color: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background-color: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		> .ico {
 			flex: none;
 			width: 16px;
@@ -1848,7 +1848,7 @@
 		height: 32px;
 		border-radius: var(--ctl-r-touch);
 		color: var(--t1);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		> .ico {
 			width: 18px;
 			height: 18px;
@@ -1950,11 +1950,11 @@
 		font-size: 14px;
 		font-weight: 550;
 		color: var(--accent-ink);
-		background-color: rgb(from var(--accent) r g b / 14%);
+		background-color: var(--accent-tint);
 		-stencil-vibrancy: none;
 		&.pw-in {
 			color: var(--t1);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 		}
 	}
 	.pw-parked {

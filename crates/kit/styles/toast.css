@@ -95,7 +95,7 @@
 	padding: 0 10px;
 	border: 0;
 	border-radius: var(--ctl-r);
-	background: rgb(from var(--accent) r g b/14%);
+	background: var(--accent-tint);
 	color: var(--accent-ink);
 	font: inherit;
 	font-size: var(--fs-meta);
@@ -104,18 +104,18 @@
 }
 :host .toast-act:hover,
 :host::part(action):hover {
-	background: rgb(from var(--accent) r g b/18%);
+	background: var(--accent-tint-strong);
 	transition: background 0s;
 }
 :host .toast-act:active,
 :host::part(action):active {
-	background: rgb(from var(--accent) r g b/24%);
+	background: var(--accent-tint-strong);
 }
 /* one accent line, no halo */
 :host .toast-act:focus-visible,
 :host::part(action):focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+	box-shadow: inset 0 0 0 1px var(--accent-ring);
 }
 :host .toast-act kbd {
 	font: inherit;
@@ -134,16 +134,17 @@
 	background: var(--accent-fill);
 }
 :host .toast-act.primary:hover {
-	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+	background: var(--accent-fill-hover);
 }
 :host .toast-act.primary:active {
-	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+	background: var(--accent-fill-press);
 }
 :host .toast-act.primary:focus-visible {
 	box-shadow: inset 0 0 0 1px rgb(255 255 255/60%);
 }
 :host .toast-act.primary kbd {
-	color: rgb(255 255 255/70%);
+	color: #fff;
+	opacity: 0.7;
 }
 /* a phone-narrow window: the title over the detail, both wrapping, the detail
    in the body face (in one row a long detail squeezed the title into a column

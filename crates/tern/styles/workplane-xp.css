@@ -40,7 +40,7 @@
 		backdrop-filter: var(--modal-filter);
 	}
 	&.settled {
-		background: var(--card);
+		background: var(--bg-4);
 		backdrop-filter: none;
 		-stencil-rim: var(--rim);
 	}
@@ -50,7 +50,7 @@
 }
 @media (prefers-contrast: more) {
 	.wp-xp-shell {
-		background: var(--card);
+		background: var(--bg-4);
 		backdrop-filter: none;
 	}
 }
@@ -90,7 +90,7 @@
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
-		background: var(--ink4);
+		background: var(--fill-4);
 		flex: none;
 		transition: background 0.4s;
 	}
@@ -116,11 +116,11 @@
 }
 @keyframes wp-xp-beat {
 	0% {
-		box-shadow: 0 0 0 0 rgb(from var(--accent) r g b/45%);
+		box-shadow: 0 0 0 0 var(--accent-ring);
 	}
 	70%,
 	100% {
-		box-shadow: 0 0 0 7px rgb(from var(--accent) r g b/0%);
+		box-shadow: 0 0 0 7px transparent;
 	}
 }
 .wp-xp-x {
@@ -136,7 +136,7 @@
 		color 0.15s,
 		transform 0.1s;
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	&:active {

@@ -46,7 +46,7 @@
 				background-color 0s;
 		}
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition: none;
 		}
 		/* the chosen segment sits on the plate: nothing to press */
@@ -103,7 +103,7 @@
 		z-index: 0;
 		/* inside the outline */
 		clip-path: inset(1px 0);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background-color 0.3s var(--out),
 			backdrop-filter 0.3s var(--out);
@@ -118,7 +118,7 @@
 	}
 	/* a group still without its plate (a host that never called slide_thumb): the chosen segment wears the fill */
 	&:not(:has(> .mthumb)) button.on {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 }
 /* stretched across a row (a stacked settings row, a dialog's tabs): the spare width shared out, labels never crowded */
@@ -148,7 +148,7 @@
 	border-radius: var(--ctl-r-sm);
 	font: 500 var(--fs-cap)/1 var(--sans);
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 }
 /* a chord PCs name in words keeps its keys apart inside the cap, a hairline between them (`Ctrl | ⇧ | T`); the
    Windows key is its logo at the text's size */
@@ -219,7 +219,7 @@
 		transition: none;
 	}
 }
-/* a text button is a small flat chip: an ink-alpha fill (--ctl-bg), never a rim, a shadow or a capsule, tinted by its
+/* a text button is a small flat chip: an ink-alpha fill (--fill-2), never a rim, a shadow or a capsule, tinted by its
    role (.tint constructive, .bad destructive, .on pressed); the one primary action (.accent) is solid. Tiers: .sm 24px
    (r4), regular 28px (r6), .lg 32px (the hero action). --btn-shadow stays empty so the focus ring stacks alone */
 .btn {
@@ -232,15 +232,15 @@
 	font-size: var(--fs-chrome);
 	font-weight: 500;
 	color: var(--t1);
-	background: var(--ctl-bg);
+	background: var(--fill-2);
 	--btn-shadow: 0 0 0 0 transparent;
 	box-shadow: var(--btn-shadow);
 	white-space: nowrap;
 	&:hover {
-		background: var(--ctl-bg-hover);
+		background: var(--fill-3);
 	}
 	&:active {
-		background: var(--ctl-bg-press);
+		background: var(--fill-4);
 	}
 	&:focus-visible {
 		box-shadow:
@@ -269,33 +269,33 @@
 		--btn-shadow: 0 0 0 0 transparent;
 		color: var(--t2);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	/* role tints: constructive (.tint) and pressed (.on) in the accent, destructive (.bad) in the danger's ink */
 	&.tint,
 	&.on {
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 		color: var(--accent-ink);
 		&:hover {
-			background: rgb(from var(--accent) r g b/18%);
+			background: var(--accent-tint-strong);
 		}
 		&:active {
-			background: rgb(from var(--accent) r g b/24%);
+			background: var(--accent-tint-strong);
 		}
 	}
 	&.bad {
-		background: rgb(from var(--bad) r g b/12%);
+		background: var(--bad-tint);
 		color: var(--bad-ink);
 		&:hover {
-			background: rgb(from var(--bad) r g b/16%);
+			background: var(--bad-tint-strong);
 		}
 		&:active {
-			background: rgb(from var(--bad) r g b/22%);
+			background: var(--bad-tint-strong);
 		}
 	}
 	/* the one primary action: solid, white ink; it darkens (light) or lightens (dark) a step under the pointer */
@@ -303,18 +303,18 @@
 		color: #fff;
 		background: var(--accent-fill);
 		&:hover {
-			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+			background: var(--accent-fill-hover);
 		}
 		&:active {
-			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+			background: var(--accent-fill-press);
 		}
 		&.bad {
 			background: var(--bad-fill);
 			&:hover {
-				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 12%);
+				background: var(--bad-fill-hover);
 			}
 			&:active {
-				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 20%);
+				background: var(--bad-fill-press);
 			}
 		}
 	}
@@ -348,11 +348,11 @@
 	border-radius: 6px;
 	color: var(--t2);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 }
 /* popovers (.pop: Menu, Select, ColorPicker) and menu rows (.mi, .mi-row, .sep) */
@@ -375,8 +375,8 @@
 	animation:
 		glassIn 0.22s var(--out),
 		popMove 0.22s var(--out);
-	/* grows from its anchor: the popover layer sets --pop-origin to the side and alignment it opened from */
-	transform-origin: var(--pop-origin, 0 0);
+	/* grows from its top-left corner */
+	transform-origin: 0 0;
 }
 /* the plain card arrival other sheets still name (omp prefs) */
 @keyframes popIn {
@@ -427,7 +427,7 @@ body > .pop.closing {
 		color: var(--t1);
 		white-space: nowrap;
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		/* one leading slot: a check, an icon or an avatar all center in 20px, so labels share one column */
 		> .mi-ck,
@@ -631,7 +631,7 @@ body > .pop.closing {
 }
 .nav-head .act {
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -689,7 +689,7 @@ body > .pop.closing {
 		text-overflow: ellipsis;
 	}
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -701,7 +701,7 @@ body > .pop.closing {
 		}
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transition: none;
 	}
 	&.on {
@@ -712,7 +712,7 @@ body > .pop.closing {
 		&:focus-visible {
 			box-shadow:
 				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+				0 0 0 4px var(--accent-border);
 		}
 	}
 	.meta {
@@ -739,8 +739,8 @@ body > .pop.closing {
 	align-items: center;
 	font: 500 11px/1 var(--sans);
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/18%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 .sdot {
 	width: 7px;
@@ -802,11 +802,7 @@ body > .pop.closing {
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
-	background: linear-gradient(
-		90deg,
-		rgb(from var(--accent) r g b/16%),
-		rgb(from var(--accent) r g b/0%)
-	);
+	background: linear-gradient(90deg, var(--accent-tint-strong), var(--accent-tint));
 	animation: rowGlow 0.9s 0.15s var(--ease) both;
 	pointer-events: none;
 }
@@ -824,7 +820,7 @@ body > .pop.closing {
 @keyframes bump {
 	30% {
 		transform: scale(1.25);
-		color: var(--accent);
+		color: var(--accent-ink);
 	}
 }
 
@@ -833,9 +829,9 @@ body > .pop.closing {
    or transitions any of them there */
 :root {
 	-stencil-rail-thumb: var(--l2);
-	-stencil-rail-add: rgb(from var(--ok) r g b / 80%);
-	-stencil-rail-del: rgb(from var(--bad) r g b / 80%);
-	-stencil-rail-mod: rgb(from var(--warn) r g b / 80%);
+	-stencil-rail-add: var(--ok);
+	-stencil-rail-del: var(--bad);
+	-stencil-rail-mod: var(--warn);
 	-stencil-rail-find: light-dark(#eab308, #facc15);
 	-stencil-rail-occur: light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 32%));
 	-stencil-rail-mark: var(--t4);

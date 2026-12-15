@@ -18,7 +18,7 @@
 	flex-direction: column;
 	overflow: hidden;
 	cursor: pointer;
-	background: var(--card);
+	background: var(--bg-4);
 	box-shadow: var(--sheet-in), var(--sheet-drop);
 	font-family: var(--sans);
 	&::before {
@@ -78,7 +78,7 @@
 		z-index: 5;
 		opacity: 0;
 		transition: opacity 0.6s;
-		background: linear-gradient(90deg, transparent, rgb(from var(--live) r g b/50%), transparent)
+		background: linear-gradient(90deg, transparent, var(--live-ring), transparent)
 			no-repeat;
 		background-size: 36% 100%;
 		&.t {
@@ -123,12 +123,12 @@
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
-		background: var(--ink4);
+		background: var(--fill-4);
 		flex: none;
 		transition: background 0.4s;
 	}
 	.kind {
-		color: var(--ink2);
+		color: var(--t2);
 		font-weight: 500;
 		flex: none;
 	}
@@ -158,11 +158,11 @@
 }
 @keyframes wp-ring-beat {
 	0% {
-		box-shadow: 0 0 0 0 rgb(from var(--accent) r g b/45%);
+		box-shadow: 0 0 0 0 var(--accent-ring);
 	}
 	70%,
 	100% {
-		box-shadow: 0 0 0 7px rgb(from var(--accent) r g b/0%);
+		box-shadow: 0 0 0 7px transparent;
 	}
 }
 
@@ -192,7 +192,7 @@
 		display: none;
 	}
 	.tool {
-		color: var(--accent-ink, var(--accent));
+		color: var(--accent-ink);
 		font-family: var(--mono);
 		font-size: 12px;
 	}
@@ -223,7 +223,7 @@
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
-		background: var(--ink4);
+		background: var(--fill-4);
 		flex: none;
 	}
 	&.run .mark {
@@ -275,12 +275,12 @@
 		width: 9px;
 		height: 9px;
 		border-radius: 50%;
-		border: 1.3px solid var(--ink4);
+		border: 1.3px solid var(--l4);
 		flex: none;
 	}
 }
 	:scope.live .wp-foot .spin {
-		border-color: rgb(from var(--accent) r g b/20%);
+		border-color: var(--accent-border);
 		border-top-color: var(--accent);
 		animation: wp-ring-spin 0.9s linear infinite;
 	}
@@ -321,7 +321,7 @@
 .wp-link {
 	.glow {
 		fill: none;
-		stroke: rgb(from var(--accent) r g b/22%);
+		stroke: var(--accent-border);
 		stroke-width: 5;
 		filter: blur(3px);
 	}
@@ -356,7 +356,7 @@
 		transition: opacity 0.4s;
 	}
 	.halo {
-		fill: rgb(from var(--accent) r g b/16%);
+		fill: var(--accent-tint-strong);
 		transition: opacity 0.4s;
 	}
 	}
@@ -381,7 +381,7 @@
 	gap: 8px;
 	padding: 0 14px;
 	border-radius: 10px;
-	background: var(--card);
+	background: var(--bg-4);
 	box-shadow: var(--lift-shadow);
 	font: 13px var(--sans);
 	color: var(--t1);

@@ -8,7 +8,7 @@ use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted, Tag, gfx};
 
 const CSS: &str = r#"
 :root{
-  --page:#efefec; --card:#ffffff; --l1:rgba(24,26,44,.06); --l2:rgba(24,26,44,.09); --l3:rgba(24,26,44,.14);
+  --bg-2:#efefec; --bg-4:#ffffff; --l1:rgba(24,26,44,.06); --l2:rgba(24,26,44,.09); --l3:rgba(24,26,44,.14);
   --t1:#1b1c20; --t2:#55575f; --a1:#44cfff; --a2:#3b6cff;
   --accent-rgb:61,111,255; --accent-ink:#2448c4;
   --sans:"Geist",-apple-system,system-ui,sans-serif;
@@ -16,10 +16,10 @@ const CSS: &str = r#"
   --tile-a:rgba(255,255,255,.86); --tile-b:rgba(250,251,254,.72); --glass-hi:#fff;
 }
 *,*::before,*::after{box-sizing:border-box}
-body{margin:0;font:400 14px/1.5 var(--sans);color:var(--t1);background:var(--page)}
+body{margin:0;font:400 14px/1.5 var(--sans);color:var(--t1);background:var(--bg-2)}
 .row{display:flex;gap:12px;align-items:center;padding:40px}
 .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/1 var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2),inset 0 -1px 0 var(--l1)}
-.btn{height:32px;padding:0 12px;border-radius:8px;display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;color:var(--t1);background:var(--card);box-shadow:inset 0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.05);white-space:nowrap}
+.btn{height:32px;padding:0 12px;border-radius:8px;display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;color:var(--t1);background:var(--bg-4);box-shadow:inset 0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.05);white-space:nowrap}
 .btn.accent{color:#fff;background:linear-gradient(135deg,var(--a1),var(--a2));box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 18px -6px rgba(59,108,255,.55)}
 .badge{height:18px;padding:0 6px;border-radius:999px;display:inline-flex;align-items:center;font:500 11px/1 var(--sans);color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.18)}
 .tile{position:relative;width:200px;height:168px;z-index:180;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;

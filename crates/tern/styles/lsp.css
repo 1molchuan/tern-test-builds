@@ -19,7 +19,7 @@
 	color: var(--t1);
 	font: 400 12.5px/1.35 var(--sans);
 	@media (prefers-contrast: more) {
-		background: var(--pop-face);
+		background: var(--bg-6);
 		backdrop-filter: none;
 	}
 }
@@ -91,7 +91,7 @@
 		}
 		.code {
 			border-radius: 6px;
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: none;
 			.code-head {
 				display: none;
@@ -127,7 +127,7 @@
 
 .lsp-sig-active {
 	font-weight: 600;
-	color: var(--accent);
+	color: var(--accent-ink);
 }
 
 /* Inline rename input */
@@ -148,7 +148,7 @@
 	padding: 5px 8px;
 	border-radius: 6px;
 	border: 1px solid var(--l2);
-	background: var(--l1);
+	background: var(--fill-2);
 	color: var(--t1);
 	font: 400 12.5px/1.3 var(--mono);
 	outline: none;
@@ -194,10 +194,10 @@
 	cursor: pointer;
 	text-align: left;
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	&.sel {
-		background: var(--row-cur, var(--l2));
+		background: var(--row-cur, var(--fill-3));
 	}
 }
 

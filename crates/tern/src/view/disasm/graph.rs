@@ -320,7 +320,7 @@ impl Palette {
 	fn sync(&mut self, style: &stencil_ui::ComputedStyle) -> ResolvedPalette {
 		self.graph_bg.sync(style, "--da-graph-bg");
 		self.graph_grid.sync(style, "--da-graph-grid");
-		self.card.sync(style, "--card");
+		self.card.sync(style, "--bg-4");
 		self.block_head.sync(style, "--da-block-head");
 		self.l1.sync(style, "--l1");
 		self.l2.sync(style, "--l2");

@@ -61,13 +61,13 @@
 	}
 	.sf-ansi-more:hover,
 	.sf-code-more:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition-duration: 0s;
 	}
 	.sf-ansi-more:focus-visible,
 	.sf-code-more:focus-visible {
-		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
+		box-shadow: 0 0 0 2px var(--accent-ring);
 	}
 	.sf-ansi-more .ico,
 	.sf-code-more .ico {
@@ -104,7 +104,7 @@
 		font: 500 10px/16px var(--sans);
 		letter-spacing: 0.02em;
 		color: var(--t4);
-		background: light-dark(var(--l1), rgba(255, 255, 255, 0.05));
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		pointer-events: auto;
 		user-select: none;
@@ -280,14 +280,14 @@
 		cursor: pointer;
 	}
 	.sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis):hover {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis):active {
 		background-color: var(--row-press);
 	}
 	.sf-tbl-body > .sf-tbl-row.sel,
 	.sf-table.selectable .sf-tbl-body > .sf-tbl-row.sel:hover {
-		background-color: var(--sf-sel, var(--row-cur));
+		background-color: var(--row-cur);
 	}
 	.sf-tbl-row.dis {
 		color: var(--t4);
@@ -451,7 +451,7 @@
 	}
 	.sf-tbl-h.sorted .sf-tbl-sort,
 	.sf-tbl-h.sorted:hover .sf-tbl-sort {
-		color: var(--accent);
+		color: var(--accent-ink);
 		opacity: 1;
 	}
 	.sf-tbl-h.asc .sf-tbl-sort .ico {
@@ -463,21 +463,15 @@
 		padding: 0 6px;
 	}
 	.sf-table[data-variant='bar'] .sf-tbl-h.sortable:hover .sf-tbl-hw {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.sf-table[data-variant='bar'] .sf-tbl-h.sorted .sf-tbl-hw,
 	.sf-table[data-variant='bar'] .sf-tbl-h.sorted:hover .sf-tbl-hw {
 		color: var(--accent-ink, var(--accent));
-		background-color: light-dark(
-			rgb(from var(--accent) r g b/10%),
-			rgb(from var(--accent) r g b/18%)
-		);
+		background-color: var(--accent-tint);
 	}
 	.sf-table[data-variant='bar'] .sf-tbl-c.sorted {
-		background-color: light-dark(
-			rgb(from var(--accent) r g b/3.5%),
-			rgb(from var(--accent) r g b/5%)
-		);
+		background-color: var(--accent-tint);
 	}
 
 	/* ---------- table picking (`multi`): rows are controls that tint on hover and press, picked rows wear the neutral
@@ -492,16 +486,16 @@
 		cursor: pointer;
 	}
 	.sf-table.multi .sf-tbl-body > .sf-tbl-row:not(.dis):hover {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		transition: none;
 	}
 	.sf-table.multi .sf-tbl-body > .sf-tbl-row:not(.dis):active {
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 		transition: none;
 	}
 	.sf-tbl-body > .sf-tbl-row.picked,
 	.sf-table.multi .sf-tbl-body > .sf-tbl-row.picked:not(.dis):hover {
-		background-color: var(--sf-sel, var(--row-cur));
+		background-color: var(--row-cur);
 	}
 	.sf-table.multi .sf-tbl-body > .sf-tbl-row.picked:not(.dis):active {
 		background-color: var(--row-press);
@@ -629,7 +623,7 @@
 		white-space: nowrap;
 	}
 	.sf-tree-row:hover {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.sf-tree-tw {
 		flex: none;
@@ -645,10 +639,10 @@
 	}
 	.sf-tree-tw:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.sf-tree-tw:focus-visible {
-		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
+		box-shadow: 0 0 0 2px var(--accent-ring);
 	}
 	.sf-tree-tw .ico {
 		width: 10px;

@@ -92,7 +92,7 @@
 		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		&[disabled] {
 			opacity: 0.35;
@@ -126,11 +126,11 @@
 		margin: 8px 14px 2px;
 		padding: 0 12px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background-color: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		color: var(--t3);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		input {
 			flex: 1;
@@ -167,7 +167,7 @@
 	.sqp-group {
 		margin: 0 14px;
 		border-radius: 14px;
-		background-color: var(--raise, var(--l1));
+		background-color: var(--bg-5);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		overflow: hidden;
 	}
@@ -186,7 +186,7 @@
 		gap: 12px;
 		min-height: 56px;
 		padding: 8px 14px;
-		background-color: var(--raise, var(--card));
+		background-color: var(--bg-5);
 		touch-action: pan-y;
 		&.settle {
 			transition: transform 0.4s var(--out);
@@ -199,8 +199,8 @@
 		display: grid;
 		place-items: center;
 		border-radius: 8px;
-		color: var(--accent);
-		background-color: rgb(from var(--accent) r g b/10%);
+		color: var(--accent-ink);
+		background-color: var(--accent-tint);
 		.ico {
 			width: 16px;
 			height: 16px;
@@ -208,7 +208,7 @@
 	}
 	.sqp-obj.sys .sqp-tile {
 		color: var(--t3);
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.sqp-txt {
 		flex: 1;
@@ -262,10 +262,10 @@
 		font: 550 13px/1 var(--sans);
 		color: #fff;
 		&.exp {
-			background-color: #4a505e;
+			background-color: light-dark(var(--t3), var(--t4));
 		}
 		&.drop {
-			background-color: var(--bad);
+			background-color: var(--bad-fill);
 		}
 		.ico {
 			width: 18px;
@@ -303,10 +303,10 @@
 		border-radius: var(--ctl-r-touch);
 		font: 500 14px/1 var(--sans);
 		color: var(--t1);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		white-space: nowrap;
 		&:active {
-			background-color: var(--ctl-bg-press);
+			background-color: var(--fill-4);
 		}
 		.ico {
 			width: 16px;
@@ -320,7 +320,7 @@
 		&.on {
 			padding: 0 0 0 12px;
 			color: var(--accent-ink);
-			background-color: rgb(from var(--accent) r g b/14%);
+			background-color: var(--accent-tint);
 		}
 	}
 	.sqp-chip-b {
@@ -340,7 +340,6 @@
 		}
 	}
 	.sq-browse .gr {
-		--gr-bg: var(--panel, var(--card));
 		font-size: 15px;
 		.gr-c {
 			padding: 0 12px;
@@ -369,7 +368,7 @@
 			right: -24px;
 			width: 24px;
 			pointer-events: none;
-			background: linear-gradient(90deg, var(--gr-bg), transparent);
+			background: linear-gradient(90deg, var(--bg-3), transparent);
 		}
 	}
 	.sqp-idx {
@@ -386,7 +385,7 @@
 		font: 500 12px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t1);
-		background-color: rgb(40 44 54/92%);
+		background-color: var(--bg-6);
 		box-shadow:
 			0 0 0 1px var(--l2),
 			0 6px 18px -6px rgb(0 0 0/50%);
@@ -402,7 +401,7 @@
 		inset: 0;
 		z-index: 20;
 		flex-direction: column;
-		background-color: var(--panel, var(--card));
+		background-color: var(--bg-3);
 		&.on {
 			display: flex;
 		}
@@ -421,7 +420,7 @@
 			border-bottom: 0;
 		}
 		&.warn {
-			background-color: rgb(from var(--warn) r g b/12%);
+			background-color: var(--warn-tint);
 		}
 	}
 	.sqp-flbl {
@@ -438,10 +437,10 @@
 			height: 14px;
 		}
 		&.pk {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&.fk {
-			color: var(--accent);
+			color: var(--accent-ink);
 		}
 	}
 	.sqp-pk {
@@ -475,7 +474,7 @@
 			color: var(--t4);
 		}
 		.warn & {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 	.sqp-fk {
@@ -483,7 +482,7 @@
 		align-items: center;
 		gap: 2px;
 		height: 44px;
-		color: var(--accent);
+		color: var(--accent-ink);
 		font: 400 15px/1 var(--sans);
 		.ico {
 			width: 14px;
@@ -494,7 +493,7 @@
 		display: none;
 		margin: 12px 20px;
 		font: 400 13px/18px var(--sans);
-		color: var(--bad);
+		color: var(--bad-ink);
 		&.on {
 			display: block;
 		}
@@ -532,11 +531,11 @@
 		.sq-ce-body {
 			min-height: 140px;
 			border-radius: var(--ctl-r-touch);
-			background-color: var(--fld-bg);
-			box-shadow: inset 0 0 0 1px var(--fld-line);
+			background-color: var(--bg-1);
+			box-shadow: inset 0 0 0 1px var(--l1);
 			overflow: hidden;
 			&:focus-within {
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+				box-shadow: inset 0 0 0 1px var(--accent-ring);
 			}
 		}
 		.sq-ce-foot {
@@ -583,7 +582,7 @@
 		background-color: var(--accent-fill);
 		-stencil-vibrancy: none;
 		&:active {
-			background-color: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+			background-color: var(--accent-fill-press);
 		}
 	}
 
@@ -595,7 +594,7 @@
 		margin: 0 16px 6px;
 		padding: 2px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.sqp-cchip {
 		height: 32px;
@@ -606,7 +605,7 @@
 		background-color: transparent;
 		&.on {
 			color: var(--t1);
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 		}
 	}
 	.seg.mode-seg.sqp-ops {
@@ -639,11 +638,11 @@
 		border-radius: var(--ctl-r-touch);
 		font: 400 17px/1 var(--sans);
 		color: var(--t1);
-		background-color: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background-color: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		outline: none;
 		&:focus {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 	}

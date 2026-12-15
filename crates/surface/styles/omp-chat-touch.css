@@ -99,7 +99,7 @@
 			content: 'unfolded';
 			flex: none;
 			font: 500 11px/1 var(--sans);
-			color: var(--accent-ink, var(--accent));
+			color: var(--accent-ink, var(--accent-ink));
 		}
 
 		/* error recovery: flat 32px chips on 44px targets (Retry, Copy error, Switch model) */
@@ -114,11 +114,11 @@
 			margin: 6px 0;
 			padding: 0 12px;
 			border-radius: var(--ctl-r-touch);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			box-shadow: none;
 			font-size: 14px;
 			&:active {
-				background-color: var(--ctl-bg-press);
+				background-color: var(--fill-4);
 			}
 			.sf-kbd {
 				display: none;
@@ -187,7 +187,7 @@
 			border-radius: 20px;
 			font: 400 15px/22px var(--sans);
 			color: var(--t1);
-			background: var(--card);
+			background: var(--bg-4);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
 				0 18px 50px -12px rgb(0 0 0 / 45%);
@@ -205,13 +205,13 @@
 			.sf-hold-b.code {
 				padding: 8px 10px;
 				border-radius: 10px;
-				background: var(--code-bg, var(--l1));
+				background: var(--bg-4, var(--fill-2));
 				font: 400 13px/19px var(--mono);
 			}
 			&.user {
 				align-self: flex-end;
 				max-width: 88%;
-				background: var(--sf-user-bg, var(--l2));
+				background: var(--fill-3);
 			}
 			&.mono {
 				font: 400 13px/19px var(--mono);
@@ -293,7 +293,7 @@
 			display: flex;
 			flex-direction: column;
 			pointer-events: auto;
-			background: var(--panel, var(--page));
+			background: var(--bg-3, var(--bg-2));
 			animation: sfPageIn 0.5s var(--out);
 		}
 		.sf-page-head {
@@ -324,10 +324,10 @@
 			color: var(--t3);
 			font-variant-numeric: tabular-nums;
 			.add {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 			.del {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 		.sf-page-wrap {
@@ -338,10 +338,10 @@
 			border-radius: var(--ctl-r-touch);
 			font: 500 14px/1 var(--sans);
 			color: var(--t2);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			&.on {
-				color: var(--accent-ink, var(--accent));
-				background-color: rgb(from var(--accent) r g b / 14%);
+				color: var(--accent-ink, var(--accent-ink));
+				background-color: var(--accent-tint);
 			}
 		}
 		.sf-page-body {
@@ -358,13 +358,13 @@
 			min-height: 20px;
 			white-space: pre;
 			&.add {
-				background: rgb(from var(--ok) r g b / 12%);
+				background: var(--ok-tint);
 			}
 			&.del {
-				background: rgb(from var(--bad) r g b / 12%);
+				background: var(--bad-tint);
 			}
 			&.hit .sf-pl-t {
-				background: rgb(from var(--accent) r g b / 22%);
+				background: var(--accent-tint-strong);
 			}
 		}
 		.sf-pl-g {
@@ -401,7 +401,7 @@
 			padding: 0 12px;
 			border: 0;
 			border-radius: 10px;
-			background: var(--l1);
+			background: var(--fill-2);
 			font: 400 12px/1 var(--sans);
 			color: var(--t3);
 			text-align: left;
@@ -415,7 +415,7 @@
 			.sf-pl-x {
 				flex: none;
 				font: 500 13px/1 var(--sans);
-				color: var(--accent-ink, var(--accent));
+				color: var(--accent-ink, var(--accent-ink));
 			}
 			&.off .sf-pl-x {
 				color: var(--t3);
@@ -426,7 +426,7 @@
 			animation: sfPageMore 0.4s var(--out);
 		}
 		.sf-pl.cur .sf-pl-t {
-			background: rgb(from var(--accent) r g b / 45%);
+			background: var(--accent-ring);
 		}
 		.sf-page-bar.sf-off {
 			display: none;
@@ -457,8 +457,8 @@
 			padding: 0 12px;
 			border: 0;
 			border-radius: var(--ctl-r-touch);
-			background: var(--fld-bg);
-			box-shadow: inset 0 0 0 1px var(--fld-line);
+			background: var(--bg-1);
+			box-shadow: inset 0 0 0 1px var(--l1);
 			/* 16px: iOS never zooms into the field */
 			font: 400 16px/1 var(--sans);
 			color: var(--t1);
@@ -495,7 +495,7 @@
 		.sf-page-done {
 			padding: 0 12px;
 			font: 600 15px/1 var(--sans);
-			color: var(--accent-ink, var(--accent));
+			color: var(--accent-ink, var(--accent-ink));
 			-stencil-vibrancy: none;
 		}
 		.sf-page-bar {
@@ -524,7 +524,7 @@
 			border-radius: var(--ctl-r-touch);
 			font: 500 14px/1 var(--sans);
 			color: var(--t1);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			.ico {
 				width: 15px;
 				height: 15px;

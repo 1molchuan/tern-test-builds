@@ -35,7 +35,7 @@
 		width: 40px;
 		height: 40px;
 		border-radius: 10px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		color: var(--t1);
 		.ico {
@@ -87,7 +87,7 @@
 			color: var(--t3);
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	.ed-df-desc {
@@ -128,7 +128,7 @@
 		height: 20px;
 		padding: 0 8px;
 		border-radius: 5px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		font: 500 11px/1 var(--sans);
 		color: var(--t2);
 		white-space: nowrap;
@@ -141,7 +141,7 @@
 			color: var(--t3);
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -152,7 +152,7 @@
 		height: 22px;
 		padding: 0 6px;
 		border-radius: 5px;
-		background: var(--card);
+		background: var(--bg-4);
 		box-shadow: 0 0 0 1.5px var(--accent);
 		font: inherit;
 		color: var(--t1);
@@ -201,7 +201,7 @@
 		gap: 8px;
 		padding: 12px 14px;
 		border-radius: 8px;
-		background: rgb(from var(--warn) r g b/10%);
+		background: var(--warn-tint);
 		color: var(--warn-ink);
 		.ico {
 			width: 14px;
@@ -247,7 +247,7 @@
 			height: 14px;
 		}
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&:hover,
 		&.sel {
@@ -264,12 +264,12 @@
 		padding: 0 10px 0 8px;
 		border-radius: var(--row-r);
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&.running {
-			background: rgb(from var(--ok) r g b/9%);
+			background: var(--ok-tint);
 			.ed-df-run {
-				background: rgb(from var(--ok) r g b/18%);
+				background: var(--ok-tint-strong);
 				color: var(--ok-ink);
 			}
 		}
@@ -288,7 +288,7 @@
 			height: 10px;
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -334,7 +334,7 @@
 		padding: 4px 8px 4px 12px;
 		border-radius: var(--row-r);
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 	}
 	.ed-df-fname {
@@ -363,14 +363,14 @@
 		height: 19px;
 		padding: 0 6px;
 		border-radius: 5px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		color: var(--t2);
 		&.feature {
-			background: rgb(from var(--accent) r g b/12%);
+			background: var(--accent-tint);
 			color: var(--accent-ink);
 		}
 		&.dep {
-			background: rgb(from var(--ok) r g b/13%);
+			background: var(--ok-tint);
 			color: var(--ok-ink);
 		}
 		&:hover {
@@ -423,7 +423,7 @@
 			color: var(--t3);
 		}
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 	}
 	.ed-df-mkey {
@@ -480,7 +480,7 @@
 			opacity: 0;
 		}
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 			> .ico:last-child {
 				opacity: 1;
 			}
@@ -558,7 +558,7 @@
 			color: var(--t1);
 		}
 		&.on {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -596,7 +596,7 @@
 		font: 600 11px/1 var(--sans);
 		color: #fff;
 		&:hover {
-			background: color-mix(in oklab, var(--accent-fill), black 12%);
+			background: var(--accent-fill-hover);
 		}
 	}
 	.ed-df-table {
@@ -624,7 +624,7 @@
 	.ed-df-thead {
 		height: 24px;
 		border-radius: 8px 8px 0 0;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 -1px 0 var(--l2);
 		font: 500 11px/1 var(--sans);
 		color: var(--t3);
@@ -641,7 +641,7 @@
 			opacity: 0;
 		}
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&:hover,
 		&.sel {
@@ -652,7 +652,7 @@
 		/* The selected feature turns it on: a quiet plate, its name in the
 		   feature's ink at the end. */
 		&.hl {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 	}
 	.ed-df-c {
@@ -745,7 +745,7 @@
 		margin-left: 8px;
 		padding: 2px 6px;
 		border-radius: 5px;
-		background: rgb(from var(--warn) r g b/14%);
+		background: var(--warn-tint);
 		font: 500 11px/1.2 var(--sans);
 		color: var(--warn-ink);
 	}
@@ -757,7 +757,7 @@
 	.ed-df-fchip {
 		padding: 1px 6px;
 		border-radius: 5px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	.ed-df-note {
@@ -773,7 +773,7 @@
 		height: 20px;
 		padding: 0 8px;
 		border-radius: 5px;
-		background: rgb(from var(--warn) r g b/13%);
+		background: var(--warn-tint);
 		font: 500 11px/1 var(--sans);
 		color: var(--warn-ink);
 		white-space: nowrap;
@@ -792,11 +792,11 @@
 			height: 13px;
 		}
 		&.up {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -821,7 +821,7 @@
 			color: var(--t3);
 		}
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&.open {
 			overflow: visible;
@@ -865,7 +865,7 @@
 			text-overflow: ellipsis;
 		}
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&.on {
 			background: var(--row-cur);
@@ -908,7 +908,7 @@
 		border-radius: 4px;
 		color: var(--t3);
 		&.on {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -924,7 +924,7 @@
 		padding: 0 8px;
 		border-radius: var(--row-r);
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&:active {
 			background: var(--row-press, var(--row-cur));
@@ -941,11 +941,11 @@
 	.ed-df-tag {
 		padding: 1px 5px;
 		border-radius: 4px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		font: 500 11px/1.3 var(--sans);
 		color: var(--t2);
 		&.latest {
-			background: rgb(from var(--accent) r g b/16%);
+			background: var(--accent-tint-strong);
 			color: var(--accent-ink);
 		}
 	}
@@ -1009,7 +1009,7 @@
 			background: var(--row-press, var(--row-cur));
 		}
 		&.sel {
-			background: var(--row-cur-idle);
+			background: var(--fill-3);
 		}
 	}
 	&:focus-within .sel {
@@ -1087,7 +1087,7 @@
 		height: 30px;
 		padding: 0 10px;
 		border-radius: 8px;
-		background: var(--fld-bg);
+		background: var(--bg-1);
 		color: var(--t3);
 		.ico {
 			flex: none;
@@ -1136,7 +1136,7 @@
 			color: var(--t3);
 		}
 		&.on {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 		&:hover {
@@ -1185,13 +1185,13 @@
 		padding: 0 12px 0 8px;
 		border-radius: var(--row-r);
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&:active {
 			background: var(--row-press, var(--row-cur));
 		}
 		&.sel {
-			background: var(--row-cur-idle);
+			background: var(--fill-3);
 		}
 		&.added .ed-dl-vers {
 			color: var(--ok-ink);
@@ -1306,23 +1306,23 @@
 	.ed-dl-chip {
 		padding: 2px 6px;
 		border-radius: 5px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		font: 500 11px/1.3 var(--sans);
 		color: var(--t2);
 		&.step {
-			background: rgb(from var(--accent) r g b/12%);
+			background: var(--accent-tint);
 			color: var(--accent-ink);
 		}
 		&.step.major {
-			background: rgb(from var(--warn) r g b/14%);
+			background: var(--warn-tint);
 			color: var(--warn-ink);
 		}
 		&.added {
-			background: rgb(from var(--ok) r g b/13%);
+			background: var(--ok-tint);
 			color: var(--ok-ink);
 		}
 		&.removed {
-			background: rgb(from var(--bad) r g b/12%);
+			background: var(--bad-tint);
 			color: var(--bad-ink);
 		}
 	}
@@ -1345,7 +1345,7 @@
 			height: 11px;
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	.ed-dl-desc {
@@ -1385,14 +1385,14 @@
 		height: 22px;
 		padding: 0 10px;
 		border-radius: 6px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		color: var(--t1);
 		&.member {
-			background: var(--l2);
+			background: var(--fill-3);
 			font-weight: 600;
 		}
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&:focus {
 			outline: none;

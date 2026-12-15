@@ -6,7 +6,7 @@ body {
 	margin: 0;
 }
 body {
-	background: var(--page);
+	background: var(--bg-2);
 	color: var(--t1);
 	font: 13px/16px var(--sans);
 	letter-spacing: -0.003em;
@@ -39,7 +39,7 @@ body {
 		padding: 16px;
 		display: flex;
 		gap: 16px;
-		background: var(--panel);
+		background: var(--bg-3);
 		border-radius: var(--r-panel);
 		box-shadow:
 			0 0 0 1px var(--l2),
@@ -95,14 +95,14 @@ body {
 		box-shadow: none;
 		transition: background-color 0.15s var(--ease);
 		&:hover {
-			background: var(--row-hover, var(--l1));
+			background: var(--fill-2, var(--fill-2));
 			box-shadow: none;
 		}
 		&:active {
 			transform: none;
 		}
 		&.on {
-			background: var(--row-cur, rgb(from var(--accent) r g b/12%));
+			background: var(--row-cur, var(--accent-tint));
 			box-shadow: none;
 		}
 	}
@@ -111,7 +111,7 @@ body {
 		width: 44px;
 		height: 44px;
 		border-radius: 6px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.ed-pre-t {
 		min-width: 0;
@@ -150,8 +150,8 @@ body {
 		gap: 6px;
 		padding: 10px;
 		border-radius: var(--r-card);
-		background: var(--well);
-		box-shadow: inset 0 0 0 1px var(--well-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.ed-name-t {
 		font-size: 12px;
@@ -220,7 +220,7 @@ body {
 		max-height: 390px;
 		overflow: auto;
 		border-radius: 6px;
-		background: rgb(from var(--t1) r g b/4%);
+		background: var(--fill-1);
 	}
 	.ed-grid {
 		cursor: crosshair;
@@ -244,7 +244,7 @@ body {
 		&.on {
 			box-shadow:
 				inset 0 0 0 1px rgb(128 128 128/50%),
-				0 0 0 2px var(--panel),
+				0 0 0 2px var(--bg-3),
 				0 0 0 3.5px var(--accent);
 		}
 	}

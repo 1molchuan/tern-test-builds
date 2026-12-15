@@ -24,8 +24,8 @@
 	.sf-editor,
 	.sf-input {
 		border-radius: var(--ctl-r);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.sf-editor {
 		padding: 6px 10px;
@@ -36,7 +36,7 @@
 		padding: 0 8px;
 	}
 	:is(.sf-editor, .sf-input).focused {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		transition:
 			box-shadow 0s,
 			background 0.15s var(--ease);
@@ -63,7 +63,7 @@
 		position: absolute;
 		display: none;
 		border-radius: 999px;
-		background: rgb(from var(--t1) r g b / 16%);
+		background: var(--fill-4);
 		pointer-events: none;
 		&.on {
 			display: block;
@@ -146,7 +146,7 @@
 	}
 	.sf-ed-sel {
 		border-radius: 2px;
-		background: light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/34%));
+		background: var(--accent-tint-strong);
 	}
 	/* the caret: a 2px beam over the text, never a box in its lines (one would be a place for a line to break),
 	   that kinds/editor.rs centers on its line; as tall as the font's text (`normal` makes 1lh its ascent and
@@ -230,7 +230,7 @@
 		letter-spacing: -0.003em;
 		white-space: nowrap;
 		color: var(--t3);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.sf-ed-mode.on {
@@ -241,8 +241,8 @@
 	}
 	.sf-ed-mode[data-mode='insert'] {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 	}
 
 	/* ---------- input addons (kinds/editor.rs Addons): `variant: "field"` is kit's framed field
@@ -253,12 +253,12 @@
 	.sf-input[data-variant='field'],
 	.sf-editor[data-variant='field'] {
 		border-radius: var(--ctl-r);
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		/* the app's quiet field focus: a hairline of accent, no glow */
 		&.focused {
-			background: var(--well);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			background: var(--bg-1);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 	.sf-input[data-variant='field'] {
@@ -322,8 +322,8 @@
 			padding: 0;
 			border: none;
 			border-radius: 50%;
-			color: var(--card);
-			background: rgb(from var(--t1) r g b/28%);
+			color: var(--bg-4);
+			background: var(--t4);
 			cursor: default;
 			transition:
 				background-color 0.15s var(--ease),
@@ -334,7 +334,7 @@
 				stroke-width: 2.2;
 			}
 			&:hover {
-				background: rgb(from var(--t1) r g b/46%);
+				background: var(--t3);
 				transition:
 					background-color 0s,
 					transform 0.3s var(--out);
@@ -365,7 +365,7 @@
 			font: 12px var(--sans);
 			white-space: nowrap;
 			color: var(--t3);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		.sf-in-pre {
 			margin-left: -8px;
@@ -410,11 +410,11 @@
 			}
 			&:hover {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 				transition-duration: 0s;
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			&.on {
 				color: var(--t1);
@@ -457,11 +457,11 @@
 					color 0.15s var(--ease);
 				&:hover {
 					color: var(--t1);
-					background: var(--l1);
+					background: var(--fill-2);
 					transition-duration: 0s;
 				}
 				&:active {
-					background: var(--l2);
+					background: var(--fill-3);
 				}
 			}
 			.ico {
@@ -551,7 +551,7 @@
 		font-size: 0.9em;
 		color: var(--omp-mdCode, var(--t1));
 		border-radius: 3px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.sf-editor.markdown .md-pre {
 		color: var(--omp-mdCodeBlock, var(--t2));
@@ -564,11 +564,7 @@
 	.sf-editor.markdown .md-link {
 		color: var(--omp-mdLink, var(--accent-ink));
 		text-decoration: underline;
-		text-decoration-color: color-mix(
-			in srgb,
-			var(--omp-mdLink, var(--accent-ink)) 38%,
-			transparent
-		);
+		text-decoration-color: var(--accent-ring);
 	}
 	.sf-editor.markdown :is(.md-h1, .md-h2, .md-h3, .md-h4) {
 		font-weight: 650;
@@ -638,7 +634,7 @@
 		}
 	}
 	.sf-editor.markdown .md-math-err {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 
 	/* omp's yield-queue prefix (`->`, `=>`) once omp recognizes it: the queued pill's corner-down-right
@@ -649,14 +645,14 @@
 		background-position: center;
 		background-repeat: no-repeat;
 		background-size: 15px 15px;
-		background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M15 10l5 5-5 5'/><path d='M4 4v7a4 4 0 0 0 4 4h12'/></svg>");
+		background-image: light-dark(
+			url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236a6c74' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M15 10l5 5-5 5'/><path d='M4 4v7a4 4 0 0 0 4 4h12'/></svg>"),
+			url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M15 10l5 5-5 5'/><path d='M4 4v7a4 4 0 0 0 4 4h12'/></svg>")
+		);
 		color: transparent;
 		& * {
 			color: transparent;
 		}
-	}
-	[data-theme='light'] .sf-ed-text .sf-ed-queue {
-		background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236a6c74' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M15 10l5 5-5 5'/><path d='M4 4v7a4 4 0 0 0 4 4h12'/></svg>");
 	}
 
 	/* ---------- status strip (kit status bar look) */
@@ -671,7 +667,7 @@
 		white-space: nowrap;
 		font-size: 12px;
 		color: var(--t3);
-		background: var(--sf-status-bg, var(--page));
+		background: var(--bg-2);
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
 	.sf-status.transparent {
@@ -712,12 +708,12 @@
 			color 0.15s var(--ease);
 	}
 	.sf-seg.sf-act:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition-duration: 0s;
 	}
 	.sf-seg.sf-act:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	/* a dropped segment stays measured at its natural width, out of flow and
 	   unseen (the row above holds it): the strip's fit and the composer bar's
@@ -1009,7 +1005,7 @@
 			height: 5px;
 			margin-left: -18px;
 			border-radius: 999px;
-			background: var(--l4);
+			background: var(--fill-4);
 			pointer-events: none;
 			z-index: 21;
 		}
@@ -1223,10 +1219,10 @@
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 		> .add {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		> .del {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	.sf-peek-head {
@@ -1273,7 +1269,7 @@
 			padding: 0 6px;
 			border-radius: 4px;
 			&.on {
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			> .no {
 				flex: none;

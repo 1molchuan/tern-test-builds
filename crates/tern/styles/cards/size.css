@@ -35,23 +35,23 @@
 		position: relative;
 		flex: none;
 		border-radius: 6px;
-		background: rgb(from var(--t1) r g b / 3%);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.wgc-size-tile {
 		position: absolute;
 		overflow: hidden;
 		border-radius: 4px;
-		background-color: rgb(from var(--t1) r g b / 4%);
+		background-color: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		&.focus {
-			background-color: rgb(from var(--accent) r g b / 9%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 55%);
+			background-color: var(--accent-tint);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		&.ruled {
 			background-image:
-				linear-gradient(to right, rgb(from var(--accent) r g b / 14%) 1px, transparent 1px),
-				linear-gradient(to bottom, rgb(from var(--accent) r g b / 14%) 1px, transparent 1px);
+				linear-gradient(to right, var(--accent-tint) 1px, transparent 1px),
+				linear-gradient(to bottom, var(--accent-tint) 1px, transparent 1px);
 			background-position: 0 0;
 		}
 	}
@@ -60,7 +60,7 @@
 		left: 0;
 		top: 0;
 		box-sizing: border-box;
-		border: 1px dashed rgb(from var(--accent-ink) r g b / 70%);
+		border: 1px dashed var(--accent-ring);
 		border-radius: 4px 0 3px 0;
 		&.short {
 			border-color: var(--warn);
@@ -87,7 +87,7 @@
 			gap: 7px;
 		}
 		&.short .wgc-v {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&.short .wgc-size-swatch {
 			border-color: var(--warn);
@@ -98,7 +98,7 @@
 		box-sizing: border-box;
 		width: 12px;
 		height: 8px;
-		border: 1px dashed rgb(from var(--accent-ink) r g b / 70%);
+		border: 1px dashed var(--accent-ring);
 		border-radius: 2px;
 	}
 

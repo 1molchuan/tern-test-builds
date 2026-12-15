@@ -118,7 +118,7 @@
 		margin: 0 -4px 0 -2px;
 		color: var(--t4);
 		.wgc-ic-done {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&:not(.done) .wgc-ic-done,
 		&.done .wgc-ic-copy {

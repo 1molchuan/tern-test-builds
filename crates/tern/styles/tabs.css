@@ -96,7 +96,7 @@ html.tabs-h .tn-vt-ghosts {
 		}
 		/* hits are tinted, never heavier, so matched text keeps its width */
 		.lbl mark {
-			background: rgb(from var(--accent) r g b/16%);
+			background: var(--accent-tint-strong);
 			color: var(--accent-ink);
 			font-weight: inherit;
 			border-radius: 3px;
@@ -121,7 +121,7 @@ html.tabs-h .tn-vt-ghosts {
 #sidebar .tn-vt:is(.dragging, .landing) .nav-row.lifted {
 	z-index: 2;
 	color: var(--t1);
-	background: var(--pop-face);
+	background: var(--bg-6);
 	box-shadow: var(--pop-shadow);
 }
 /* dragging a session by its name (tabdrag.rs): the held group, its tabs
@@ -140,7 +140,7 @@ html.tabs-h .tn-vt-ghosts {
 	position: relative;
 	z-index: 2;
 	border-radius: 8px;
-	background: var(--pop-face);
+	background: var(--bg-6);
 	box-shadow: var(--pop-shadow);
 }
 /* the landing card fades back into a row (or group) over its motion's
@@ -165,7 +165,7 @@ html.tabs-h .tn-vt-ghosts {
 	margin: 2px 4px 4px;
 	padding: 0 10px;
 	border-radius: 8px;
-	background: var(--l1);
+	background: var(--fill-2);
 	color: var(--t3);
 	.fld.search {
 		flex: 1;
@@ -221,7 +221,7 @@ html.tabs-h .tn-vt-ghosts {
 		background: linear-gradient(
 			90deg,
 			transparent 3px,
-			rgb(from var(--accent) r g b/45%) 3px 4px,
+			var(--accent-ring) 3px 4px,
 			transparent 4px
 		);
 	}
@@ -259,8 +259,8 @@ html.tabs-v.tabs-auto:not(.tn-vt-out) .tn-vt-grip {
 		bottom: 6px;
 		/* concentric with the card it lies in (--tn-card-r, themes.css) */
 		border-radius: max(4px, calc(var(--tn-card-r) - 6px));
-		background: rgb(from var(--accent) r g b/16%);
-		box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%);
+		background: var(--accent-tint-strong);
+		box-shadow: inset 0 0 0 1.5px var(--accent-ring);
 		animation: dropIn 0.22s var(--out);
 	}
 	&.swap::before {
@@ -346,6 +346,11 @@ html.csd {
 }
 :where(.tl-ctl) .tl {
 	--tl: #ff5f57;
+	/* macOS's glyph ink on the lights, the gray it takes in a background window and the shade a
+	   press darkens a light by */
+	--tl-ink: rgb(0 0 0/55%);
+	--tl-ink-blur: light-dark(rgb(0 0 0/40%), rgb(255 255 255/45%));
+	--tl-shade: #000;
 	position: relative;
 	display: grid;
 	place-items: center;
@@ -356,7 +361,7 @@ html.csd {
 	border-radius: 50%;
 	background: var(--tl);
 	box-shadow: inset 0 0 0 0.5px rgb(0 0 0/14%);
-	color: rgb(0 0 0/55%);
+	color: var(--tl-ink);
 	.ico {
 		width: 10px;
 		height: 10px;
@@ -370,7 +375,7 @@ html.csd {
 		--tl: #28c840;
 	}
 	&:active {
-		background: color-mix(in oklab, var(--tl), black 18%);
+		background: color-mix(in oklab, var(--tl), var(--tl-shade) 18%);
 	}
 	/* unsaved changes: macOS's dot in the close button */
 	&.edited::after {
@@ -382,14 +387,14 @@ html.csd {
 	}
 }
 .tl-ctl.blur .tl {
-	background: light-dark(rgb(0 0 0/12%), rgb(255 255 255/16%));
+	background: var(--fill-4);
 	box-shadow: none;
-	color: light-dark(rgb(0 0 0/40%), rgb(255 255 255/45%));
+	color: var(--tl-ink-blur);
 }
 .tl-ctl:hover .tl {
 	background: var(--tl);
 	box-shadow: inset 0 0 0 0.5px rgb(0 0 0/14%);
-	color: rgb(0 0 0/55%);
+	color: var(--tl-ink);
 	.ico {
 		opacity: 1;
 	}
@@ -397,7 +402,7 @@ html.csd {
 		display: none;
 	}
 	&:active {
-		background: color-mix(in oklab, var(--tl), black 18%);
+		background: color-mix(in oklab, var(--tl), var(--tl-shade) 18%);
 	}
 }
 
@@ -426,29 +431,30 @@ html.csd {
    tiles, studio) the fill takes the color, as does the fill gliding between
    tabs (layouts.css .tb-fill), without the ring. Rail's active tab is joined
    to the terminal, so it keeps its fill. */
+/* the colors are the theme's data hues (themes.css: its ANSI colors and hues between them) */
 [data-tc='red'] {
-	--tc: light-dark(#ff3b30, #ff453a);
+	--tc: var(--data-5);
 }
 [data-tc='orange'] {
-	--tc: light-dark(#ff9500, #ff9f0a);
+	--tc: var(--data-2);
 }
 [data-tc='yellow'] {
-	--tc: light-dark(#e6ac00, #ffd60a);
+	--tc: var(--data-6);
 }
 [data-tc='green'] {
-	--tc: light-dark(#28b450, #30d158);
+	--tc: var(--data-1);
 }
 [data-tc='teal'] {
-	--tc: light-dark(#1ea0be, #40c8e0);
+	--tc: var(--data-4);
 }
 [data-tc='blue'] {
-	--tc: light-dark(#007aff, #0a84ff);
+	--tc: var(--data-0);
 }
 [data-tc='purple'] {
-	--tc: light-dark(#af52de, #bf5af2);
+	--tc: var(--data-7);
 }
 [data-tc='pink'] {
-	--tc: light-dark(#ff2d55, #ff375f);
+	--tc: var(--data-3);
 }
 .tn-tc {
 	display: none;
@@ -559,7 +565,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 			transform 0.3s var(--out);
 	}
 	:is(.tt, .nav-row) &:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 		transition:
 			opacity 0s,
@@ -568,7 +574,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 			transform 0.3s var(--out);
 	}
 	:is(.tt, .nav-row) &:active {
-		background: var(--l3);
+		background: var(--fill-4);
 		transform: scale(0.97);
 		transition:
 			opacity 0s,
@@ -669,12 +675,12 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 		margin: auto;
 		width: 10px;
 		height: 10px;
-		color: rgba(0, 0, 0, 0.6);
+		color: #000;
 		opacity: 0;
 		transition: opacity 0.12s var(--ease);
 	}
 	&.on:hover > .ico {
-		opacity: 1;
+		opacity: 0.6;
 	}
 	&:hover {
 		transform: scale(1.15);
@@ -689,7 +695,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 }
 
@@ -719,7 +725,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 		box-shadow 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background 0s,
 			box-shadow 0s,
@@ -734,13 +740,13 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 		box-shadow: inset 0 0 0 1px var(--accent);
 	}
 	&.rec {
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 		box-shadow: inset 0 0 0 1px var(--accent);
 		.tn-sz-g span {
 			background: var(--accent);
 		}
 		&:hover {
-			background: rgb(from var(--accent) r g b/15%);
+			background: var(--accent-tint-strong);
 		}
 	}
 	&[disabled] {
@@ -775,20 +781,20 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 			width: 1.5px;
 			height: 1.5px;
 			border-radius: 999px;
-			background: var(--pop-face);
+			background: var(--bg-6);
 		}
 	}
 }
 .tn-sz[data-size='small'] .tn-sz-g span:nth-child(n + 2),
 .tn-sz[data-size='default'] .tn-sz-g span:nth-child(n + 3) {
-	background: var(--l2);
+	background: var(--fill-3);
 	&::after {
 		content: none;
 	}
 }
 .tn-sz.rec[data-size='small'] .tn-sz-g span:nth-child(n + 2),
 .tn-sz.rec[data-size='default'] .tn-sz-g span:nth-child(n + 3) {
-	background: rgb(from var(--accent) r g b/22%);
+	background: var(--accent-tint-strong);
 }
 .tn-sz-c {
 	font: 12px/1.2 var(--sans);
@@ -808,8 +814,8 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 .tn-session-tab.drop,
 #tabbar .tb-add.drop,
 .tn-vt .nav-group::part(head):is(.drop) {
-	background: rgb(from var(--accent) r g b/12%);
-	box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1.5px var(--accent-ring);
 }
 
 /* tabs picked together with Shift- and ⌘-clicks (tabbar.rs `pick`), which
@@ -829,7 +835,7 @@ html #tabbar .tb-tabs .tt:focus-visible,
 .tn-vt .nav-row:focus-visible {
 	box-shadow:
 		inset 0 0 0 1px var(--accent),
-		inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+		inset 0 0 0 3px var(--accent-border);
 	transition: none;
 }
 }

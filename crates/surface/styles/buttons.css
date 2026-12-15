@@ -42,7 +42,7 @@
 
 		/* ---------- joined and split: one flat chip, hairline dividers, outer corners only */
 		&:is([data-variant='joined'], [data-variant='split']) {
-			background: var(--ctl-bg);
+			background: var(--fill-2);
 
 			& > .sf-button {
 				border-radius: 0;
@@ -63,24 +63,24 @@
 				box-shadow: inset 1px 0 0 var(--l2);
 			}
 			& > .sf-button:hover {
-				background: var(--ctl-bg-hover);
+				background: var(--fill-3);
 			}
 			& > .sf-button:active {
-				background: var(--ctl-bg-press);
+				background: var(--fill-4);
 			}
 			& > .sf-button.on {
 				color: var(--accent-ink);
-				background: rgb(from var(--accent) r g b / 14%);
+				background: var(--accent-tint);
 			}
 			& > .sf-button.on:hover {
-				background: rgb(from var(--accent) r g b / 18%);
+				background: var(--accent-tint-strong);
 			}
 			& > .sf-button[data-variant='danger'] {
 				color: var(--bad-ink);
-				background: rgb(from var(--bad) r g b / 12%);
+				background: var(--bad-tint);
 			}
 			& > .sf-button[data-variant='danger']:hover {
-				background: rgb(from var(--bad) r g b / 16%);
+				background: var(--bad-tint-strong);
 			}
 			& > .sf-button[data-variant='quiet'] {
 				color: var(--t3);
@@ -90,7 +90,7 @@
 				background: var(--accent-fill);
 			}
 			& > .sf-button[data-variant='primary']:hover {
-				background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+				background: var(--accent-fill-hover);
 			}
 			& > .sf-button[data-variant='primary'] + .sf-button,
 			& > .sf-button + .sf-button[data-variant='primary'] {
@@ -104,7 +104,8 @@
 			/* a disabled part of a primary pair keeps the fill (the pair stays whole); its ink dims */
 			& > .sf-button.disabled[data-variant='primary'] {
 				opacity: 1;
-				color: rgb(255 255 255 / 45%);
+				color-scheme: dark;
+				color: var(--glass-t4);
 				background: var(--accent-fill);
 			}
 		}
@@ -161,11 +162,11 @@
 				box-shadow: inset 1px 0 0 var(--l2);
 				&:hover {
 					color: var(--t1);
-					background: var(--ctl-bg-hover);
+					background: var(--fill-3);
 				}
 				&:active {
 					transform: none;
-					background: var(--ctl-bg-press);
+					background: var(--fill-4);
 				}
 				&.disabled,
 				&.disabled:hover {
@@ -179,7 +180,7 @@
 			}
 			& > .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger {
 				color: var(--t1);
-				background: var(--ctl-bg-hover);
+				background: var(--fill-3);
 			}
 			/* a primary pair: the trigger carries the same solid fill as a primary last `button` */
 			& > .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
@@ -187,18 +188,19 @@
 				background: var(--accent-fill);
 				box-shadow: inset 1px 0 0 rgb(255 255 255 / 28%);
 				&:hover {
-					background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+					background: var(--accent-fill-hover);
 				}
 				&.disabled,
 				&.disabled:hover {
 					opacity: 1;
-					color: rgb(255 255 255 / 45%);
+					color-scheme: dark;
+					color: var(--glass-t4);
 					background: var(--accent-fill);
 				}
 			}
 			& > .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
 				color: #fff;
-				background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+				background: var(--accent-fill-press);
 			}
 		}
 
@@ -207,7 +209,7 @@
 			gap: 4px;
 			padding: 3px;
 			border-radius: 10px;
-			background: rgb(from var(--t1) r g b / 5%);
+			background: var(--fill-2);
 			box-shadow: inset 0 0 0 1px rgb(from var(--t1) r g b / 4%);
 
 			& > .sf-button {
@@ -224,20 +226,20 @@
 			}
 			& > .sf-button:hover {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			& > .sf-button:active {
-				background: var(--l3);
+				background: var(--fill-4);
 			}
 			& > .sf-button.on {
-				color: var(--accent);
-				background: rgb(from var(--accent) r g b / 14%);
+				color: var(--accent-ink);
+				background: var(--accent-tint);
 			}
 			& > .sf-button[data-variant='danger'] {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 			& > .sf-button[data-variant='danger']:hover {
-				background: rgb(from var(--bad) r g b / 12%);
+				background: var(--bad-tint);
 			}
 			& > .sf-button[data-variant='primary'] {
 				color: #fff;

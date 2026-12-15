@@ -17,6 +17,21 @@
    thing scales with the font (`--tn-zoom`); its top clears the layout's bar
    (`--tn-bar`, window px). */
 
+/* Carly's brand palette: the glow inside her pill, the block's gradient, the blue of the
+   actions that start her (report.css) and the block's bubbles */
+:root {
+	--carly-pink: #ff4f9a;
+	--carly-violet: #7b5cff;
+	--carly-blue: #4f8cff;
+	/* Messages' blue (systemBlue): the block's own bubbles and send (carly-block.css) */
+	--carly-bubble: light-dark(#007aff, #0a84ff);
+	--carly-bubble-hover: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 14%);
+	--carly-bubble-press: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 24%);
+	--carly-bubble-sel: rgb(255 255 255/32%);
+	--carly-glass-shadow: rgb(0 0 0/5.4%);
+	--carly-block-gradient: linear-gradient(120deg, #ff4f9a, #8b5cf6 55%, #3b82f6);
+}
+
 @layer defaults {
 	@scope (#carly.tn-carly) {
 		:scope {
@@ -90,13 +105,13 @@
 		[data-theme='dark'] & {
 			/* controls-lint: allow Carly orb pill: floating glass bar */
 			box-shadow:
-				0 1px 1px var(--black-alpha-4),
-				0 6px 16px var(--black-alpha-25),
+				0 1px 1px rgb(0 0 0/40%),
+				0 6px 16px rgb(0 0 0/25%),
 				0 24px 56px -18px rgb(0 0 0/60%);
 		}
 
 		@media (prefers-contrast: more) {
-			background: var(--pop-face);
+			background: var(--bg-6);
 			backdrop-filter: none;
 		}
 
@@ -119,9 +134,9 @@
 		z-index: -1;
 		pointer-events: none;
 		background:
-			radial-gradient(34% 150% at 82% 70%, rgba(236, 72, 153, 0.55), transparent 70%),
-			radial-gradient(30% 130% at 62% 130%, rgba(139, 92, 246, 0.42), transparent 70%),
-			radial-gradient(26% 120% at 24% -30%, rgba(56, 132, 255, 0.28), transparent 70%);
+			radial-gradient(34% 150% at 82% 70%, rgb(from var(--carly-pink) r g b/55%), transparent 70%),
+			radial-gradient(30% 130% at 62% 130%, rgb(from var(--carly-violet) r g b/42%), transparent 70%),
+			radial-gradient(26% 120% at 24% -30%, rgb(from var(--carly-blue) r g b/28%), transparent 70%);
 		/* none at rest (neutral glass); it rises, drifting, only while she works */
 		opacity: 0;
 		animation: cyDrift 8s ease-in-out infinite alternate paused;
@@ -161,10 +176,10 @@
 		cursor: default;
 		background: radial-gradient(
 			circle,
-			light-dark(rgba(255, 255, 255, 0.55), var(--white-alpha-06)) 0,
+			light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.06)) 0,
 			transparent 72%
 		);
-		box-shadow: inset 0 0 0 1.25px light-dark(rgba(24, 26, 44, 0.16), var(--white-alpha-22));
+		box-shadow: inset 0 0 0 1.25px light-dark(rgba(24, 26, 44, 0.16), rgba(255, 255, 255, 0.22));
 		transition: transform 0.3s var(--out);
 
 		.cy-blob {
@@ -177,12 +192,12 @@
 			animation: cyOrbit 7s linear infinite paused;
 
 			&.a {
-				border-color: rgba(255, 74, 140, 0.95);
+				border-color: rgb(from var(--carly-pink) r g b/95%);
 			}
 
 			&.b {
 				transform: rotate(30deg) scaleY(0.38);
-				border-color: rgba(64, 150, 255, 0.95);
+				border-color: rgb(from var(--carly-blue) r g b/95%);
 				animation-duration: 9s;
 				animation-delay: -3s;
 				animation-direction: reverse;
@@ -190,7 +205,7 @@
 
 			&.c {
 				transform: rotate(90deg) scaleY(0.38);
-				border-color: rgba(168, 98, 255, 0.9);
+				border-color: rgb(from var(--carly-violet) r g b/90%);
 				animation-duration: 12s;
 				animation-delay: -7s;
 			}
@@ -205,7 +220,7 @@
 		&:focus-visible {
 			box-shadow:
 				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+				0 0 0 4px var(--accent-border);
 		}
 	}
 
@@ -294,7 +309,7 @@
 		}
 
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 			transition:
 				background 0s,
@@ -304,7 +319,7 @@
 		}
 
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 			transform: scale(0.97);
 			transition:
 				background 0s,
@@ -317,14 +332,14 @@
 		   breathing while omp opens the microphone or transcribes */
 		&[data-dictation] {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 			animation: cyPulse 1.2s var(--ease) infinite;
 		}
 
 		&[data-dictation='recording'] {
-			color: var(--bad);
-			background: rgb(from var(--bad) r g b/12%);
-			box-shadow: 0 0 0 4px rgb(from var(--bad) r g b/10%);
+			color: var(--bad-ink);
+			background: var(--bad-tint);
+			box-shadow: 0 0 0 4px var(--bad-border);
 			animation: none;
 		}
 
@@ -359,7 +374,7 @@
 			width: 16px;
 			height: 16px;
 			border-radius: 50%;
-			color: var(--tv-bg);
+			color: var(--bg-3);
 			background: var(--t1);
 			transition:
 				background 0.15s var(--ease),
@@ -433,7 +448,7 @@
 			backdrop-filter 0.15s var(--ease),
 			color 0.15s var(--ease);
 		@media (prefers-contrast: more) {
-			background: var(--pop-face);
+			background: var(--bg-6);
 		}
 
 		.ico {
@@ -479,7 +494,7 @@
 	.cy-close:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 
 	/* The card: her last answer under the pill, on the glass the popovers
@@ -493,7 +508,7 @@
 		box-shadow: var(--pop-shadow);
 		animation: cyCard 0.34s var(--out);
 		@media (prefers-contrast: more) {
-			background: var(--pop-face);
+			background: var(--bg-6);
 			backdrop-filter: none;
 		}
 
@@ -586,7 +601,7 @@
 
 			a[href]:hover,
 			.ilink:hover {
-				background: rgb(from var(--accent) r g b/10%);
+				background: var(--accent-tint);
 			}
 
 			> :last-child {
@@ -612,11 +627,11 @@
 		margin-top: 8px;
 		padding: 7px 9px;
 		border-radius: 8px;
-		background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
+		background: var(--bad-tint);
 		box-shadow: inset 0 0 0 1px
-			light-dark(rgb(from var(--bad) r g b/20%), rgb(from var(--bad) r g b/24%));
+			var(--bad-border);
 		font: 11.5px/1.45 var(--sans);
-		color: var(--bad);
+		color: var(--bad-ink);
 		overflow-wrap: anywhere;
 		user-select: text;
 
@@ -638,7 +653,7 @@
 		gap: 10px;
 		padding: 9px 12px 9px 18px;
 		border-bottom: 1px solid var(--l1);
-		background: light-dark(var(--white-alpha-3), var(--white-alpha-04));
+		background: var(--fill-1);
 		font: 12.5px/1.4 var(--sans);
 		color: var(--t2);
 
@@ -685,7 +700,7 @@
 	&[data-phase='speaking'] .cy-sphere {
 		box-shadow:
 			inset 0 -8px 14px -8px rgb(from var(--carly-violet) r g b/55%),
-			inset 0 0 0 1px light-dark(var(--white-alpha-35), var(--white-alpha-16));
+			inset 0 0 0 1px light-dark(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.16));
 	}
 
 	&[data-phase='thinking'] .cy-pill::after,
@@ -760,7 +775,7 @@
 				light-dark(rgb(0 0 0/18%), rgb(0 0 0/30%)) 42%,
 				rgba(0, 0, 0, 0) 50%
 			);
-		box-shadow: inset 0 0 0 1px light-dark(var(--white-alpha-35), var(--white-alpha-16));
+		box-shadow: inset 0 0 0 1px light-dark(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.16));
 		transition:
 			opacity 0.12s var(--ease),
 			transform 0.2s var(--ease),
@@ -800,7 +815,7 @@
 				),
 				radial-gradient(
 					58% 16% at 50% 95%,
-					light-dark(rgba(255, 255, 255, 0.5), var(--white-alpha-2)),
+					light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.2)),
 					rgba(255, 255, 255, 0) 72%
 				);
 		}
@@ -809,7 +824,7 @@
 		&:focus-visible {
 			box-shadow:
 				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+				0 0 0 4px var(--accent-border);
 		}
 	}
 
@@ -834,12 +849,12 @@
 			radial-gradient(
 				38% 50% at 28% 50%,
 				rgb(from var(--carly-pink) r g b/75%),
-				rgba(255, 79, 154, 0) 100%
+				rgb(from var(--carly-pink) r g b/0%) 100%
 			),
 			radial-gradient(
 				38% 50% at 72% 50%,
 				rgb(from var(--carly-blue) r g b/80%),
-				rgba(79, 140, 255, 0) 100%
+				rgb(from var(--carly-blue) r g b/0%) 100%
 			);
 		mix-blend-mode: plus-lighter;
 		transform: scaleY(var(--cy-glow-scale));
@@ -950,7 +965,7 @@
 		}
 
 		&[data-phase='error'] .cy-sphere {
-			box-shadow: inset 0 0 0 1.5px rgb(from var(--bad) r g b/80%);
+			box-shadow: inset 0 0 0 1.5px var(--bad-ring);
 		}
 	}
 }
@@ -1022,7 +1037,7 @@
 	}
 
 	&.run .ic {
-		color: var(--live);
+		color: var(--live-ink);
 
 		.ico {
 			animation: cyPulse 1.2s var(--ease) infinite;
@@ -1032,7 +1047,7 @@
 	&.bad {
 		.ic,
 		.lbl {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 }
@@ -1058,7 +1073,7 @@
 		font-variant-numeric: tabular-nums;
 
 		&.failed {
-			color: var(--bad);
+			color: var(--bad-ink);
 
 			&::before {
 				content: '·';
@@ -1093,7 +1108,7 @@
 
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			color 0s,
 			background 0s;
@@ -1108,7 +1123,7 @@
 
 	/* the press lands a step deeper on its frame */
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transition:
 			color 0s,
 			background 0s;
@@ -1117,7 +1132,7 @@
 	&:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 
 	&[aria-expanded='true'] .chev {

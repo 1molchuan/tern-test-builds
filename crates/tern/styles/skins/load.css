@@ -42,7 +42,7 @@
 		height: 11px;
 		overflow: hidden;
 		border-radius: 1px;
-		background: var(--l2);
+		background: var(--fill-3);
 		&[data-level='warn'] > .wg-load-bf {
 			background: var(--warn-mark, var(--warn));
 		}
@@ -79,7 +79,7 @@
 		height: 4px;
 		overflow: hidden;
 		border-radius: 1px;
-		background: var(--l2);
+		background: var(--fill-3);
 		&.void {
 			visibility: hidden;
 		}

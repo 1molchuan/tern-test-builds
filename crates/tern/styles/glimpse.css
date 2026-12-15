@@ -45,13 +45,13 @@
 /* The glimpse and a summoned pane (view/summon.rs) stand over the tab alone, as a modal over the dim */
 	:scope .tn-pane:is(.glimpse, .summoned) {
 	border-radius: var(--pip-r);
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	/* a modal over the dim: the modals' shadow ladder in both themes; solid for reading, its text on the terminal's
 	   surface, which in a glass window lies over the popovers' opaque face */
 	box-shadow: var(--modal-shadow);
 	animation: tnGlIn 0.22s var(--out) both;
 	html.glass & {
-		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-face);
+		background: linear-gradient(var(--bg-3), var(--bg-3)), var(--bg-6);
 	}
 	.tn-hb {
 		opacity: 1;
@@ -109,7 +109,7 @@
 		cursor: grab;
 		transition: background 0.15s var(--ease);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition: background 0s;
 		}
 		&:active {
@@ -176,7 +176,7 @@
 	padding: 5px 12px 0;
 	border: none;
 	border-radius: var(--pip-r);
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	box-shadow: var(--modal-shadow);
 	transform-origin: 50% 0;
 	font: inherit;
@@ -191,11 +191,11 @@
 		scale 0.32s var(--out),
 		background 0.15s var(--ease);
 	html.glass & {
-		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-face);
+		background: linear-gradient(var(--bg-3), var(--bg-3)), var(--bg-6);
 	}
 	&:hover {
 		color: var(--t1);
-		background: color-mix(in srgb, var(--tv-bg), var(--ink) 4%);
+		background: color-mix(in srgb, var(--bg-3), var(--t1) 4%);
 	}
 	&[data-k='1'] {
 		translate: 0 -24px;

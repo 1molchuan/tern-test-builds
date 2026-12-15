@@ -6,3 +6,5 @@
 
 --gr-extra-h <length> inline
 --gr-head-h  <length> inline
+--sld-h      <length> inline
+--sld-w      <length> inline

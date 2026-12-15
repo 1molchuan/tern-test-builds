@@ -22,7 +22,7 @@
 		gap: 8px;
 		padding: 10px;
 		border-radius: var(--r-card);
-		background: rgb(from var(--t1) r g b/3%);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.tn-perm-app {
@@ -36,7 +36,7 @@
 		font-weight: 500;
 		letter-spacing: -0.003em;
 		color: var(--t1);
-		background: var(--card);
+		background: var(--bg-4);
 		box-shadow: var(--card-shadow);
 		cursor: grab;
 		transition:

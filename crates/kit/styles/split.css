@@ -65,7 +65,7 @@
 	&:active,
 	&.dragging,
 	&:focus-visible {
-		background: rgb(from var(--accent) r g b/45%);
+		background: var(--accent-ring);
 		box-shadow: none;
 		transition: background-color 0s;
 	}

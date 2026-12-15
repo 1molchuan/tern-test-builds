@@ -84,8 +84,8 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	background: rgb(from var(--warn) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/28%);
+	background: var(--warn-tint);
+	box-shadow: inset 0 0 0 1px var(--warn-border);
 	animation: edImgIn 0.22s var(--out);
 	&.on {
 		display: flex;
@@ -155,7 +155,7 @@
 }
 .ed-loop.on {
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
+	background: var(--accent-tint);
 }
 
 /* ---------- toolbar controls */
@@ -197,7 +197,7 @@
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background 0s,
@@ -216,7 +216,7 @@
 }
 .ed-info-btn.on {
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
+	background: var(--accent-tint);
 }
 .pop .ed-mck {
 	display: inline-block;
@@ -443,7 +443,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	&.on {
 		color: var(--accent-ink);
@@ -451,7 +451,7 @@
 	&:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b/18%);
+			0 0 0 3px var(--accent-border);
 	}
 }
 .ed-mdl-nav:empty {
@@ -472,7 +472,7 @@
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	/* under the page while it loads (the web view draws over it once it paints) */
 	.ed-ext.loading & {
 		background: linear-gradient(90deg, var(--l1) 0, var(--l2) 40%, var(--l1) 80%);

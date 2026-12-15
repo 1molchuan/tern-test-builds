@@ -7,7 +7,7 @@
 @scope (html.tn-phone) {
 	:scope {
 	.tn-prof {
-		--fl-sel: light-dark(#111113, #fff);
+		--fl-sel: var(--t1);
 		font-size: var(--tp-text, 15px);
 		.fl-ph {
 			flex: none;
@@ -47,7 +47,7 @@
 			height: 32px;
 			padding: 0 12px;
 			border-radius: var(--ctl-r-touch);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			font: 500 14px/18px var(--sans);
 			color: var(--t1);
 		}
@@ -87,7 +87,7 @@
 			max-width: 46%;
 			padding: 0 14px;
 			border-radius: var(--ctl-r-touch);
-			background-color: rgb(from var(--accent) r g b/14%);
+			background-color: var(--accent-tint);
 			font: 400 var(--tp-text, 15px) / 20px var(--sans);
 			color: var(--accent-ink);
 		}
@@ -122,7 +122,7 @@
 		.fl-ph-read {
 			padding: 12px 14px;
 			border-radius: 18px;
-			background-color: rgb(from var(--t1) r g b/4%);
+			background-color: var(--fill-1);
 			box-shadow: inset 0 0 0 1px var(--l1);
 			animation: flRead 0.16s var(--out) both;
 		}
@@ -161,7 +161,7 @@
 			gap: 6px;
 			height: 44px;
 			border-radius: var(--ctl-r-touch);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			font: 500 var(--tp-text, 15px) / 20px var(--sans);
 			color: var(--t1);
 			.ico {

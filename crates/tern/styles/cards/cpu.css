@@ -87,7 +87,7 @@
 		min-width: 0;
 		overflow: hidden;
 		border-radius: 2px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.wgc-cpu-cf {
 		position: absolute;
@@ -95,7 +95,7 @@
 		right: 0;
 		bottom: 0;
 		border-radius: 2px;
-		background: rgb(from var(--t3) r g b / 65%);
+		background: var(--t4);
 		transition: height 0.4s var(--out);
 		&[data-level] {
 			background: var(--wgc-fill);

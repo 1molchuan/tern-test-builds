@@ -67,7 +67,7 @@
 		padding: 10px 12px 8px;
 		border-radius: var(--ph-sheet-top-r);
 		font: 400 var(--tp-text) / 1.3 var(--sans);
-		background: var(--pop-face);
+		background: var(--bg-6);
 		backdrop-filter: none;
 		-stencil-backdrop-sense: none;
 		box-shadow: var(--ph-sheet-shadow);
@@ -93,7 +93,7 @@
 		}
 		/* an invalid pattern: the query's line in the danger tone */
 		.find-search:has(> .find-in.bad) {
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--bad-ring);
 		}
 		.find-in {
 			height: 100%;
@@ -140,10 +140,10 @@
 			-stencil-vibrancy: none;
 		}
 		.find-toggle:active > .find-sym {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		.find-toggle.on > .find-sym {
-			background-color: rgb(from var(--accent) r g b/16%);
+			background-color: var(--accent-tint-strong);
 			color: var(--accent-ink);
 		}
 		.find-count {
@@ -171,7 +171,7 @@
 				color: var(--t2);
 			}
 			&:active {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 			}
 		}
 		.find-button {
@@ -232,7 +232,7 @@
 		gap: 3px;
 		height: 52px;
 		padding: 0 4px;
-		background: var(--pop-face);
+		background: var(--bg-6);
 		box-shadow: 0 -1px 0 var(--l2);
 	}
 	/* a key: a flat chip 32px tall, its target the strip's height (the
@@ -247,12 +247,12 @@
 		border: solid transparent;
 		border-width: 6px 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		background-clip: padding-box;
 		color: var(--t1);
 		font: 500 16px/1 var(--sans);
 		&:active {
-			background-color: var(--ctl-bg-press);
+			background-color: var(--fill-4);
 		}
 		.ico {
 			width: 17px;
@@ -285,7 +285,7 @@
 		padding: 0 4px 0 14px;
 		border-radius: 14px;
 		cursor: default;
-		background: var(--pop-face);
+		background: var(--bg-6);
 		box-shadow:
 			0 0 0 1px rgb(from var(--hb-tone) r g b/38%),
 			var(--pop-shadow);
@@ -313,25 +313,25 @@
 		padding: 0 12px;
 		border: 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		color: var(--t1);
 		font: 500 14px/1 var(--sans);
 		white-space: nowrap;
 		&:active {
-			background-color: var(--ctl-bg-press);
+			background-color: var(--fill-4);
 		}
 		&.stage {
 			color: var(--accent-ink);
-			background-color: rgb(from var(--accent) r g b/14%);
+			background-color: var(--accent-tint);
 			&:active {
-				background-color: rgb(from var(--accent) r g b/24%);
+				background-color: var(--accent-tint-strong);
 			}
 		}
 		&.revert {
 			color: var(--bad-ink);
-			background-color: rgb(from var(--bad) r g b/12%);
+			background-color: var(--bad-tint);
 			&:active {
-				background-color: rgb(from var(--bad) r g b/22%);
+				background-color: var(--bad-tint-strong);
 			}
 		}
 	}
@@ -342,7 +342,7 @@
 		.ed-chip.git {
 			gap: 6px;
 			color: var(--warn-ink);
-			background-color: rgb(from var(--warn) r g b/12%);
+			background-color: var(--warn-tint);
 		}
 		.ed-chip-dot {
 			font-size: 9px;
@@ -362,7 +362,7 @@
 			background-color: transparent;
 			color: var(--t2);
 			&:active {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 			}
 			.ico {
 				width: 16px;

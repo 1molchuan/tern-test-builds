@@ -44,7 +44,7 @@
 		background 0.15s var(--ease),
 		color 0.15s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 		transition:
 			background 0s,
@@ -52,7 +52,7 @@
 	}
 	/* the chosen tab: a flat plate, no lift */
 	&.on {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition: none;
 	}
@@ -110,7 +110,7 @@
 		opacity: 1;
 	}
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 	}
 }
@@ -119,7 +119,7 @@
 	height: 7px;
 	border-radius: 50%;
 	background: var(--live);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 18%, transparent);
+	box-shadow: 0 0 0 3px var(--live-border);
 	animation: sqxPulse 1.2s var(--ease) infinite;
 }
 @keyframes sqxPulse {
@@ -133,12 +133,12 @@
 	padding: 0 5px;
 	border: 0;
 	border-radius: 5px;
-	background: var(--well);
+	background: var(--bg-1);
 	color: var(--t1);
 	font: inherit;
 	box-shadow:
 		0 0 0 1px var(--accent),
-		0 0 0 3px rgb(from var(--accent) r g b/18%);
+		0 0 0 3px var(--accent-border);
 	outline: none;
 }
 .sq-x-add {
@@ -173,9 +173,9 @@
 	}
 }
 .sq-execute.running .sq-x-stop {
-	color: var(--bad);
+	color: var(--bad-ink);
 	&:hover {
-		background: color-mix(in srgb, var(--bad) 10%, transparent);
+		background: var(--bad-tint);
 	}
 }
 	.narrow .sq-x-run .lbl,
@@ -276,7 +276,6 @@
 	flex: 1;
 	min-height: 0;
 	display: none;
-	--gr-bg: var(--card);
 	> .gr {
 		position: absolute;
 		inset: 0;
@@ -329,7 +328,7 @@
 	}
 }
 .sq-x-msg.error {
-	background: rgb(from var(--bad) r g b/8%);
+	background: var(--bad-tint);
 	.sq-x-msg-t {
 		color: var(--t1);
 		box-shadow: inset 2px 0 0 var(--bad);

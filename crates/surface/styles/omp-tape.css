@@ -25,19 +25,16 @@
 
 	.sf-tape {
 		--tape-lbl: 176px;
-		--tape-face: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 2.5%));
 		/* the overview's outside of the window */
 		--tape-dim: light-dark(rgb(255 255 255 / 62%), rgb(0 0 0 / 46%));
 		/* the kinds of work: the theme's data palette at one lightness and chroma, so no kind reads as
 		   primary; Tern derives it from the theme's ANSI hues (cyan, yellow, blue shifted to violet,
-		   magenta), red and green staying the status colors they are. Then the ink on their fills */
+		   magenta), red and green staying the status colors they are; the rest in the faint ink */
 		--tc-explore: var(--data-4);
 		--tc-edit: var(--data-6);
 		--tc-run: var(--data-7);
 		--tc-agent: var(--data-3);
-		--tc-other: light-dark(#a3a5ad, #5e5e66);
-		--tc-think: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 11%));
-		--tc-ink: light-dark(#fff, rgb(9 10 13 / 88%));
+		--tc-other: var(--t4);
 		flex: 1 1 auto;
 		align-self: stretch;
 		display: flex;
@@ -62,7 +59,7 @@
 			height: 16px;
 			padding: 0 4px;
 			border-radius: 4px;
-			background: var(--ctl-bg);
+			background: var(--fill-2);
 			box-shadow: inset 0 0 0 0.5px var(--l2);
 			color: var(--t3);
 			font: 500 11px/1 var(--sans);
@@ -85,7 +82,7 @@
 				--tc: var(--tc-agent);
 			}
 			&[data-cat='think'] {
-				--tc: var(--tc-think);
+				--tc: var(--fill-3);
 			}
 		}
 		.sf-tape-sw {
@@ -105,14 +102,14 @@
 			height: 24px;
 			padding: 0 8px;
 			border-radius: 6px;
-			background: var(--ctl-bg);
+			background: var(--fill-2);
 			color: var(--t2);
 			font: 500 12px/16px var(--sans);
 			transition:
 				background 0.15s var(--ease),
 				color 0.15s var(--ease);
 			&:hover {
-				background: var(--ctl-bg-hover);
+				background: var(--fill-3);
 				color: var(--t1);
 				transition: none;
 			}
@@ -158,8 +155,8 @@
 		height: 18px;
 		padding: 0 7px;
 		border-radius: 999px;
-		background: rgb(from var(--accent) r g b / 14%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 26%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		color: var(--accent-ink);
 		font: 600 11px/1 var(--sans);
 		letter-spacing: 0.02em;
@@ -214,7 +211,7 @@
 		font: 500 12px/16px var(--sans);
 	}
 	.sf-tape.follow .sf-tape-follow {
-		background: rgb(from var(--accent) r g b / 14%);
+		background: var(--accent-tint);
 		color: var(--accent-ink);
 	}
 
@@ -249,7 +246,7 @@
 	.sf-tape-over {
 		height: 46px;
 		border-radius: 6px;
-		background: var(--tape-face);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		overflow: hidden;
 		cursor: crosshair;
@@ -308,7 +305,7 @@
 		}
 		&.now {
 			transform: translateX(-100%);
-			color: var(--accent);
+			color: var(--accent-ink);
 			font-weight: 600;
 		}
 	}
@@ -386,7 +383,7 @@
 		bottom: 0;
 		width: 1px;
 		margin-left: -1px;
-		background: rgb(from var(--accent) r g b / 45%);
+		background: var(--accent-ring);
 	}
 	.sf-tape-cur {
 		position: absolute;
@@ -410,11 +407,11 @@
 		box-shadow: 0 1px 0 var(--l1);
 		transition: background 0.15s var(--ease);
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 			transition: none;
 		}
 		&[aria-selected='true'] {
-			background: var(--row-cur-idle);
+			background: var(--fill-3);
 		}
 	}
 	.sf-tape-grid:focus-within .sf-tape-lane[aria-selected='true'],
@@ -481,7 +478,7 @@
 		border-radius: 4px;
 		background: var(--tc-other);
 		box-shadow: inset -1px 0 0 rgb(0 0 0 / 24%);
-		color: var(--tc-ink);
+		color: light-dark(#fff, #000);
 		font: 560 11px/14px var(--sans);
 		white-space: nowrap;
 		overflow: hidden;
@@ -498,11 +495,11 @@
 			background: var(--tc-agent);
 		}
 		&[data-state='err'] {
-			background: var(--bad);
+			background: light-dark(var(--bad-fill), var(--bad));
 		}
 		> .sf-tape-glyph {
 			flex: none;
-			--fg-c: var(--tc-ink);
+			--fg-c: currentColor;
 			scale: 0.9;
 		}
 		/* done is the rule: only failures and running spans carry their shape */
@@ -529,7 +526,7 @@
 				right: 0;
 				width: 2px;
 				border-radius: 1px;
-				background: var(--tc-ink);
+				background: currentColor;
 				animation: sf-tape-breathe 2.4s var(--ease) infinite;
 			}
 		}
@@ -560,7 +557,7 @@
 			height: 3px;
 			min-width: 1px;
 			border-radius: 1.5px;
-			background: var(--tc-ink);
+			background: currentColor;
 			opacity: 0.55;
 			&.alt {
 				opacity: 0.3;
@@ -579,7 +576,7 @@
 			z-index: 1;
 			overflow: visible;
 			box-shadow:
-				0 0 0 1.5px var(--card),
+				0 0 0 1.5px var(--bg-4),
 				0 0 0 3px var(--accent);
 		}
 	}
@@ -635,7 +632,7 @@
 		font: 400 12px/16px var(--sans);
 		cursor: default;
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&.at {
 			background: var(--row-cur);
@@ -691,7 +688,7 @@
 		color: var(--t3);
 		cursor: default;
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&.at {
 			background: var(--row-cur);
@@ -727,7 +724,7 @@
 		width: 64px;
 		height: 4px;
 		border-radius: 2px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.sf-tape-cmd-b {
 		position: absolute;
@@ -762,7 +759,7 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		background: var(--tape-face);
+		background: var(--fill-1);
 		box-shadow: -1px 0 0 var(--l1);
 	}
 	/* what it shows: too tall for its room it scrolls, nothing in it squeezed */
@@ -806,7 +803,7 @@
 		color: var(--fleet-ink);
 	}
 	.sf-tape-cat {
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		color: var(--t2);
 	}
@@ -832,16 +829,16 @@
 		width: 100%;
 		padding: 8px 12px;
 		border-radius: 10px;
-		background: var(--card);
+		background: var(--bg-4);
 		box-shadow: var(--card-shadow);
 		text-align: left;
 		transition: background 0.15s var(--ease);
 		&:hover {
-			background: var(--ctl-bg-hover);
+			background: var(--fill-3);
 			transition: none;
 		}
 		&:active {
-			background: var(--ctl-bg-press, var(--ctl-bg-hover));
+			background: var(--fill-4, var(--fill-3));
 		}
 		.ico {
 			width: 14px;
@@ -924,18 +921,18 @@
 			padding: 0 12px;
 			border-radius: 6px;
 			white-space: nowrap;
-			background: var(--ctl-bg);
+			background: var(--fill-2);
 			color: var(--t1);
 			font: 500 13px/16px var(--sans);
 			transition:
 				background 0.15s var(--ease),
 				transform 0.3s var(--out);
 			&:hover {
-				background: var(--ctl-bg-hover);
+				background: var(--fill-3);
 				transition: transform 0.3s var(--out);
 			}
 			&:active {
-				background: var(--ctl-bg-press, var(--ctl-bg-hover));
+				background: var(--fill-4, var(--fill-3));
 				transform: scale(0.97);
 				transition: none;
 			}
@@ -945,10 +942,10 @@
 			box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%));
 			color: #fff;
 			&:hover {
-				background: color-mix(in oklab, var(--accent-fill), white 8%);
+				background: var(--accent-fill-hover);
 			}
 			&:active {
-				background: color-mix(in oklab, var(--accent-fill), black 10%);
+				background: var(--accent-fill-press);
 			}
 			.kbd {
 				min-width: 0;
@@ -956,7 +953,8 @@
 				padding: 0;
 				background: none;
 				box-shadow: none;
-				color: rgb(255 255 255 / 72%);
+				color: #fff;
+				opacity: 0.72;
 				font: 500 12px/1 var(--sans);
 			}
 		}
@@ -969,7 +967,7 @@
 		align-items: center;
 		gap: 10px;
 		padding: 9px 22px 10px;
-		background: var(--tape-face);
+		background: var(--fill-1);
 		box-shadow: 0 -1px 0 var(--l1);
 		color: var(--t2);
 		font: 400 12px/16px var(--sans);

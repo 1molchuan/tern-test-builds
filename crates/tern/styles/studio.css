@@ -184,13 +184,13 @@
 		}
 		&:hover {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	.tt.on,
 	.tb-fill {
 		color: var(--tt-ink-on);
-		background: var(--l2);
+		background: var(--fill-3);
 		box-shadow:
 			inset 0 0 0 1px var(--l1),
 			inset 0 1px 0 var(--glass-hi);
@@ -213,7 +213,7 @@
 	   tint lands at once and eases out, as every tab's (layouts.css) */
 	.tt {
 		&:active:not(.on) {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&.leaving::before {
 			display: none;
@@ -295,7 +295,7 @@
 		top: calc(var(--tn-bar) - var(--tn-card-in));
 	}
 	.tn-pane::before {
-		background: var(--panel);
+		background: var(--bg-3);
 	}
 	.tn-stage .tn-pane.headed .tn-head {
 		background: none;
@@ -391,14 +391,14 @@
 			transform 0.3s var(--out);
 		&:hover {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 			transition:
 				background-color 0s,
 				color 0s,
 				transform 0.3s var(--out);
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 			transform: scale(0.97);
 			transition:
 				background-color 0s,
@@ -413,8 +413,8 @@
 	.tn-vt-q {
 		padding: 0 10px;
 		border-radius: var(--ctl-r);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 }
 /* under them the inbox bell (inbox.rs foot_badge): the column's head row,
@@ -517,7 +517,7 @@
 	.pk-row:not(.grp):hover,
 	.sf-ov-card .sf-list .sf-item:hover,
 	.tn-cmdk .ck-item:not([aria-selected='true']):hover {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		transition-duration: 0s;
 	}
 	.pk-row.sel:not(.grp):hover {
@@ -548,8 +548,8 @@
 		margin-left: 4px;
 		padding: 0 12px;
 		border-radius: var(--ctl-r);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		font-size: 14px;
 	}
 	.sf-picker.no-title .pk-search {

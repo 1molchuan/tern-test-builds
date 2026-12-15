@@ -1,9 +1,9 @@
 /* gallery: the app-side shell the sidebar-shape windows borrow — the panel (an app's shell.css), a git sidebar's filter and hairline branch foot, a stand-in diff stage */
-#panel{position:fixed;top:var(--top);left:var(--side);right:8px;bottom:8px;z-index:10;display:flex;border-radius:var(--r-panel);background:var(--panel);overflow:hidden;
+#panel{position:fixed;top:var(--top);left:var(--side);right:8px;bottom:8px;z-index:10;display:flex;border-radius:var(--r-panel);background:var(--bg-3);overflow:hidden;
   box-shadow:0 1px 2px rgba(0,0,0,.04),0 30px 80px -40px rgba(24,30,70,.28);transition:left .5s var(--out)}
 [data-theme=dark] #panel{box-shadow:0 40px 120px -40px rgba(0,0,0,.9)}
 html.side-collapsed #panel{left:8px}
-.side-filter{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);color:var(--t3);flex:none}
+.side-filter{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;background:var(--bg-1);box-shadow:inset 0 0 0 1px var(--l2);color:var(--t3);flex:none}
 .side-filter .ico{width:14px;height:14px;flex:none}
 .side-filter input{all:unset;flex:1;min-width:0;font-size:13px;color:var(--t1);cursor:text}
 .side-filter input::placeholder{color:var(--t4)}

@@ -120,7 +120,7 @@
 		width: 46px;
 		height: 4px;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.wg-usage-pf {
 		position: absolute;

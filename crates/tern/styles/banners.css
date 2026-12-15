@@ -89,7 +89,7 @@
 		transition: background-image 0s;
 	}
 	@media (prefers-contrast: more) {
-		background-color: var(--pop-face);
+		background-color: var(--bg-6);
 		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--t2),
@@ -303,7 +303,7 @@
 		backdrop-filter 0.15s var(--ease),
 		color 0.15s var(--ease);
 	@media (prefers-contrast: more) {
-		background: var(--pop-face);
+		background: var(--bg-6);
 	}
 	.ico {
 		width: 10px;
@@ -350,7 +350,7 @@
 .tn-renew-ic {
 	display: grid;
 	place-items: center;
-	color: var(--warn);
+	color: var(--warn-ink);
 	.ico {
 		width: 20px;
 		height: 20px;

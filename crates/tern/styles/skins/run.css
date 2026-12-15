@@ -43,7 +43,7 @@
 		}
 		&.live {
 			.wg-run-disc {
-				fill: rgb(from var(--live) r g b / 18%);
+				fill: var(--live-tint-strong);
 			}
 			/* it pulses as the command starts, then holds: a command left running draws nothing */
 			.wg-run-dot {
@@ -53,21 +53,21 @@
 			}
 		}
 		&.ok {
-			color: var(--ok);
+			color: var(--ok-ink);
 			.wg-run-disc {
-				fill: rgb(from var(--ok) r g b / 16%);
+				fill: var(--ok-tint-strong);
 			}
 		}
 		&.warn {
-			color: var(--warn);
+			color: var(--warn-ink);
 			.wg-run-disc {
-				fill: rgb(from var(--warn) r g b / 18%);
+				fill: var(--warn-tint-strong);
 			}
 		}
 		&.bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 			.wg-run-disc {
-				fill: rgb(from var(--bad) r g b / 16%);
+				fill: var(--bad-tint-strong);
 			}
 		}
 	}
@@ -101,11 +101,11 @@
 		border-radius: 4px;
 		font-size: 10.5px;
 		line-height: 14px;
-		color: var(--bad);
-		background: rgb(from var(--bad) r g b / 12%);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
 		&.warn {
-			color: var(--warn);
-			background: rgb(from var(--warn) r g b / 14%);
+			color: var(--warn-ink);
+			background: var(--warn-tint);
 		}
 	}
 
@@ -121,7 +121,7 @@
 		height: 3px;
 		overflow: hidden;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.wg-run-pfill {
 		position: absolute;

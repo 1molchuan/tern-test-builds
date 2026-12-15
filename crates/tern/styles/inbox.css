@@ -38,7 +38,7 @@
 	&.on,
 	#tabbar &.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 	}
 	/* it swings from its top as a banner lands in it (inbox.rs land) */
 	> .ico {
@@ -124,7 +124,7 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	flex-direction: column;
 	overflow: hidden;
 	border-radius: 22px;
-	background-color: rgb(from var(--pop-face) r g b/30%);
+	background-color: rgb(from var(--bg-6) r g b/30%);
 	backdrop-filter: blur(20px);
 	box-shadow: 0 8px 24px -8px light-dark(rgb(0 0 0/10%), rgb(0 0 0/50%));
 	-stencil-rim: none;
@@ -218,14 +218,14 @@ html.lay-dock .tn-ib {
 		font-size: 15px;
 		font-weight: 600;
 		letter-spacing: -0.01em;
-		color: var(--plat-ink);
+		color: var(--t1);
 		text-box: trim-both cap alphabetic;
 	}
 	.tn-ib-sn {
 		flex: none;
 		margin-left: auto;
 		font-size: 11px;
-		color: var(--plat-ink);
+		color: var(--t1);
 		text-box: trim-both cap alphabetic;
 	}
 	/* Show less, after the note while the working rows show unfolded
@@ -252,20 +252,20 @@ html.lay-dock .tn-ib {
 	background-color: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--plat-shadow-pill);
-	color: var(--plat-ink);
+	color: var(--t1);
 	font-size: 12px;
 	font-weight: 500;
 	transition:
 		background-color 0.15s var(--ease),
 		scale 0.3s var(--out);
 	&:hover {
-		background-color: var(--plat-fill);
+		background-color: var(--fill-2);
 		transition:
 			background-color 0s,
 			scale 0.3s var(--out);
 	}
 	&:active {
-		background-color: var(--plat-fill-2);
+		background-color: var(--fill-3);
 		scale: 0.97;
 		transition: scale 0.1s var(--out);
 	}
@@ -276,7 +276,7 @@ html.lay-dock .tn-ib {
 	width: 24px;
 	display: grid;
 	place-items: center;
-	color: var(--plat-ink-2);
+	color: var(--t2);
 	.ico {
 		width: 12px;
 		height: 12px;
@@ -324,7 +324,7 @@ html.lay-dock .tn-ib {
 	background-color: var(--pop-fill);
 	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--plat-shadow);
-	color: var(--plat-ink);
+	color: var(--t1);
 	/* it stands, leans and travels on its bottom edge, as a card does */
 	transform-origin: 50% 100%;
 	/* its depth cross-fades; a press tints at once (a row is wider than
@@ -333,13 +333,13 @@ html.lay-dock .tn-ib {
 		opacity 220ms var(--ease),
 		background-image 0.3s var(--out);
 	&:active {
-		background-image: linear-gradient(var(--plat-fill), var(--plat-fill));
+		background-image: linear-gradient(var(--fill-2), var(--fill-2));
 		transition:
 			opacity 220ms var(--ease),
 			background-image 0s;
 	}
 	@media (prefers-contrast: more) {
-		background-color: var(--pop-face);
+		background-color: var(--bg-6);
 		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--t2),
@@ -382,7 +382,7 @@ html.lay-dock .tn-ib {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-weight: 600;
-	color: var(--plat-ink);
+	color: var(--t1);
 }
 .tn-ib-wl:has(> .tn-ib-ws) > .tn-ib-wn {
 	flex: none;
@@ -395,13 +395,13 @@ html.lay-dock .tn-ib {
 	overflow-y: visible;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	color: var(--plat-ink-2);
+	color: var(--t2);
 }
 .tn-ib-wp {
 	flex: none;
 	margin-left: auto;
 	font-size: 11px;
-	color: var(--plat-ink-2);
+	color: var(--t2);
 	font-variant-numeric: tabular-nums;
 	&:empty {
 		display: none;
@@ -412,7 +412,7 @@ html.lay-dock .tn-ib {
 	height: 4px;
 	border-radius: 2px;
 	overflow: hidden;
-	background: var(--plat-fill);
+	background: var(--fill-2);
 }
 /* the fill spans the track and shows up to --v (0 to 1, inbox.rs) through a
    clip, so a new value eases in on a smooth spring without laying the row
@@ -431,9 +431,9 @@ html.lay-dock .tn-ib {
 		background-color: transparent;
 		background-image: linear-gradient(
 			90deg,
-			rgb(from var(--accent) r g b/0%),
+			transparent,
 			var(--accent) 50%,
-			rgb(from var(--accent) r g b/0%)
+			transparent
 		);
 		background-repeat: no-repeat;
 		background-size: 42% 100%;
@@ -489,7 +489,7 @@ html.lay-dock .tn-ib {
 	background-color: var(--pop-fill);
 	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--plat-shadow);
-	color: var(--plat-ink);
+	color: var(--t1);
 	/* it stands, leans and travels on its bottom edge: the edge a folded
 	   stack shows of it (inbox.rs glide) */
 	transform-origin: 50% 100%;
@@ -499,13 +499,13 @@ html.lay-dock .tn-ib {
 		background-image 0.3s var(--out);
 	/* a press tints at once: a card is wider than anything that dips */
 	&:active {
-		background-image: linear-gradient(var(--plat-fill), var(--plat-fill));
+		background-image: linear-gradient(var(--fill-2), var(--fill-2));
 		transition:
 			opacity 220ms var(--ease),
 			background-image 0s;
 	}
 	@media (prefers-contrast: more) {
-		background-color: var(--pop-face);
+		background-color: var(--bg-6);
 		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--t2),
@@ -516,7 +516,7 @@ html.lay-dock .tn-ib {
    feedback): the needs-you cards' shade (needs.css), shading at once and
    letting go slowly */
 .tn-ib-list.kb :is(.tn-ib-card, .tn-ib-wr)[aria-selected='true'] {
-	background-image: linear-gradient(var(--plat-hl), var(--plat-hl));
+	background-image: linear-gradient(var(--fill-2), var(--fill-2));
 	transition:
 		opacity 220ms var(--ease),
 		background-image 0s;
@@ -572,7 +572,7 @@ html.lay-dock .tn-ib {
 	text-align: center;
 	font: 700 10px var(--sans);
 	font-variant-numeric: tabular-nums;
-	color: var(--pop-face);
+	color: var(--bg-6);
 	background: var(--t2);
 	&[hidden] {
 		display: none;
@@ -604,7 +604,7 @@ html.lay-dock .tn-ib {
 	font-size: 13px;
 	font-weight: 600;
 	letter-spacing: -0.01em;
-	color: var(--plat-ink);
+	color: var(--t1);
 }
 .tn-ib-s {
 	flex: none;
@@ -614,7 +614,7 @@ html.lay-dock .tn-ib {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: 12px;
-	color: var(--plat-ink-2);
+	color: var(--t2);
 	&:empty {
 		display: none;
 	}
@@ -626,7 +626,7 @@ html.lay-dock .tn-ib {
 	align-items: center;
 	gap: 6px;
 	font: 11px var(--sans);
-	color: var(--plat-ink-2);
+	color: var(--t2);
 	font-variant-numeric: tabular-nums;
 }
 .tn-ib-pk {
@@ -635,8 +635,8 @@ html.lay-dock .tn-ib {
 	gap: 3px;
 	padding: 1px 6px 1px 4px;
 	border-radius: 4px;
-	background: var(--plat-fill);
-	color: var(--plat-ink-2);
+	background: var(--fill-2);
+	color: var(--t2);
 	font: 500 10px var(--sans);
 	.ico {
 		width: 10px;
@@ -651,7 +651,7 @@ html.lay-dock .tn-ib {
 	overflow-wrap: anywhere;
 	font-size: 13px;
 	line-height: 17px;
-	color: var(--plat-ink-2);
+	color: var(--t2);
 	/* a machine line in parts (inbox.rs machine_line) keeps to one line:
 	   its longest part (the command, a path) gives way, the facts beside
 	   it (`exit 1`, `1m 24s`) stay whole; cut at the sides only */
@@ -687,7 +687,7 @@ html.lay-dock .tn-ib {
 	background-color: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--plat-shadow-pill);
-	color: var(--plat-ink-2);
+	color: var(--t2);
 	opacity: 0;
 	scale: 0.9;
 	pointer-events: none;
@@ -712,8 +712,8 @@ html.lay-dock .tn-ib {
 			color 0.15s var(--ease);
 	}
 	.tn-ib-card &:hover {
-		color: var(--plat-ink);
-		background-color: var(--plat-fill);
+		color: var(--t1);
+		background-color: var(--fill-2);
 		transition:
 			opacity 0.14s var(--out),
 			scale 0.3s var(--out),
@@ -721,7 +721,7 @@ html.lay-dock .tn-ib {
 			color 0s;
 	}
 	.tn-ib-card &:active {
-		background-color: var(--plat-fill-2);
+		background-color: var(--fill-3);
 		scale: 0.97;
 		transition: scale 0.1s var(--out);
 	}
@@ -747,13 +747,13 @@ html.lay-dock .tn-ib {
 	line-height: 1;
 	font-size: 12px;
 	font-weight: 500;
-	color: var(--plat-ink);
-	background-color: var(--plat-fill);
+	color: var(--t1);
+	background-color: var(--fill-2);
 	transition:
 		background-color 0.15s var(--ease),
 		scale 0.3s var(--out);
 	&:hover {
-		background-color: var(--plat-fill-2);
+		background-color: var(--fill-3);
 		transition:
 			background-color 0s,
 			scale 0.3s var(--out);
@@ -861,13 +861,13 @@ html.lay-dock .tn-ib {
 	white-space: nowrap;
 	font-size: 15px;
 	font-weight: 600;
-	color: var(--plat-ink);
+	color: var(--t1);
 	text-box: trim-both cap alphabetic;
 }
 .tn-ib-gs {
 	flex: none;
 	font-size: 12px;
-	color: var(--plat-ink);
+	color: var(--t1);
 	text-box: trim-both cap alphabetic;
 	&:empty {
 		display: none;
@@ -896,18 +896,18 @@ html.lay-dock .tn-ib {
 	display: grid;
 	place-items: center;
 	color: var(--ok);
-	background: var(--plat-fill);
+	background: var(--fill-2);
 }
 .tn-ib-empty::part(title) {
 	font-size: 14px;
 	font-weight: 500;
-	color: var(--plat-ink);
+	color: var(--t1);
 }
 .tn-ib-empty::part(body) {
 	max-width: 280px;
 	font-size: 13px;
 	line-height: 1.45;
-	color: var(--plat-ink-2);
+	color: var(--t2);
 	text-wrap: balance;
 }
 
@@ -920,7 +920,7 @@ html.lay-dock .tn-ib {
 	backdrop-filter: glass(frosted, var(--glass-tint));
 	box-shadow: var(--plat-shadow);
 	@media (prefers-contrast: more) {
-		background-color: var(--pop-face);
+		background-color: var(--bg-6);
 		backdrop-filter: none;
 	}
 }
@@ -935,11 +935,11 @@ html.lay-dock .tn-ib {
 	transition: background-color 150ms var(--ease);
 	&:hover,
 	.tn-ib-list.kb &[aria-selected='true'] {
-		background-color: var(--plat-hl);
+		background-color: var(--fill-2);
 		transition: none;
 	}
 	&:active {
-		background-color: var(--plat-fill-2);
+		background-color: var(--fill-3);
 	}
 	/* Connect the clock centers, leaving a gap for each glyph. */
 	&:not(:first-child)::before,
@@ -948,7 +948,7 @@ html.lay-dock .tn-ib {
 		position: absolute;
 		left: 19.5px;
 		width: 1px;
-		background-color: var(--plat-fill-2);
+		background-color: var(--fill-3);
 		pointer-events: none;
 	}
 	&::before {
@@ -964,7 +964,7 @@ html.lay-dock .tn-ib {
 	}
 	.tn-ib-plan-note,
 	.tn-ib-plan-time {
-		color: var(--plat-ink-2);
+		color: var(--t2);
 		font-size: 12px;
 		line-height: 16px;
 		overflow-x: clip;
@@ -981,7 +981,7 @@ html.lay-dock .tn-ib {
 		flex: none;
 		display: grid;
 		place-items: center;
-		color: var(--plat-ink-2);
+		color: var(--t2);
 	}
 	.tn-ib-tick {
 		width: 20px;
@@ -995,7 +995,7 @@ html.lay-dock .tn-ib {
 		color: var(--accent-ink);
 	}
 	&.running .tn-ib-tick {
-		color: var(--live);
+		color: var(--live-ink);
 	}
 	&.failed .tn-ib-tick {
 		color: var(--bad);

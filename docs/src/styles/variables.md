@@ -17,13 +17,13 @@ Three layers set the variables. Each layer overrides the one before it:
    `--tk-*` syntax colors. `termview.css` adds the terminal's `--tv-*` and `--ansi*` colors. `surface.css`
    adds the surface tones and span colors (`--sf-*`).
 2. **The theme Tern applies.** For the chosen theme variant, Tern writes these properties inline on the
-   root element: `--ink`, `--t1`…`--t4`,
+   root element: `--t1`…`--t4`, `--bg-1`, `--bg-4`, `--bg-5`, `--bg-6`,
    `--accent`, `--accent-ink`, `--accent-fill`, `--a1`, `--a2`, `--grad-ink`, `--ok`, `--ok-fill`, `--bad`,
-   `--bad-fill`, `--warn`, `--live`, `--live-fill`, `--card`, `--raise`, `--code-bg`, `--tbl-head`, `--tv-bg`,
+   `--bad-fill`, `--warn`, `--warn-fill`, `--warn-mark`, `--live`, `--live-fill`, `--tv-bg`,
    `--tv-fg`, `--tv-cur`, `--tv-cur-ink`, `--tv-sel-a`, `--tv-sel-b`, `--ansi0`…`--ansi15`, the theme's
    `--omp-<token>` colors, plus internal `--tn-*` channels. `html.tn-themed` (`themes.css`) then derives
-   `--page`, `--panel`, `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-face`,
-   `--glass-tint`, `--pop-filter`, `--modal-filter`, `--topbar-bg`, `--sf-neutral` and `--tv-sel` from
+   `--bg-2`, `--bg-3`, `--fill-1`…`--fill-4`, `--l1`…`--l4`, the hue roles (`--accent-tint` and the rest),
+   `--glass-tint`, `--pop-filter`, `--modal-filter`, `--topbar-bg` and `--tv-sel` from
    those values. A user's
    [CSS theme](../guides/themes.md#css-themes) lays its rules over all of this, every declaration
    `!important`, after every sheet a plugin adds too.
@@ -43,7 +43,7 @@ rule for tokens. When you need your own two-sided color, write it the same way:
 
 ```css
 .sf-card[data-role='plugin.deploy.summary'] {
-	background: light-dark(rgb(from var(--accent) r g b/6%), rgb(from var(--accent) r g b/12%));
+	background: light-dark(var(--bg-4), var(--bg-5));
 }
 ```
 
@@ -61,7 +61,7 @@ when it reads the tokens.
 ## Reading a variable with a fallback
 
 `var(--name, fallback)` uses the fallback when `--name` is not defined at that element. Use a fallback for
-every variable that only exists in some contexts: the grid metrics outside a region, the context fills,
+every variable that only exists in some contexts: the grid metrics outside a region
 and anything this page marks as internal.
 
 ```css
@@ -69,21 +69,17 @@ and anything this page marks as internal.
 .sf-text[data-role='plugin.logs.line'] {
 	font-size: var(--sf-fs, 12px);
 }
-
-/* a card tint if one is set, else the card background */
-.sf-card[data-role='plugin.ci.state'] {
-	background: var(--sf-tint-success, var(--sf-card-bg));
-}
 ```
 
 Fallbacks nest. Tern's own rules do this, for example a region's text color is
 `var(--tv-fg, var(--t1))`.
 
-To get a translucent version of a token, use a relative color. Don't use a second variable:
+For a translucent version of a hue, use its role token (see [Hue roles](#hue-roles)), not a relative
+color of your own; for a neutral wash use `--fill-1`…`--fill-4`:
 
 ```css
 .sf-row[data-role='plugin.ci.failed'] {
-	background: rgb(from var(--bad) r g b/10%);
+	background: var(--bad-tint);
 	box-shadow: inset 2px 0 0 var(--bad);
 }
 ```
@@ -113,72 +109,95 @@ Defined on `:root` in `theme.css`. These are the tokens you will use most.
 | `--t2` | Secondary text. | `#55575f` / `#a1a1a1` | set | stable |
 | `--t3` | Meta text: labels, hints. | `#6a6c74` / `#8a8a92` | set | stable |
 | `--t4` | Faint text: disabled, placeholders. | `#b3b5bb` / `#55555c` | set | stable |
-| `--ink` | The theme's ink color (same as `--t1` by default). | `#1b1c20` / `#ededed` | set | stable |
-| `--ink2` | Ink at 66% (70% in the kit's dark default). | translucent ink | derived from `--ink` | stable |
-| `--ink3` | Ink at 44% (42% dark). | translucent ink | derived | stable |
-| `--ink4` | Ink at 14%. | translucent ink | derived | stable |
-| `--l1` | Hairline, faintest fill (hover rows, chips). | ink at 6% / white at 7% | derived (`--ink` at 6%) | stable |
+| `--l1` | Faintest hairline: dividers, card rings. | ink at 6% / white at 7% | derived (`--t1` at 6%) | stable |
 | `--l2` | Hairline, borders. | 9% / 10% | derived (9%) | stable |
 | `--l3` | Strong border. | 14% / 15% | derived (14%) | stable |
 | `--l4` | Strongest line. | 22% / 24% | derived (22%) | stable |
+| `--glass-t1`…`--glass-t4`, `--glass-l1`, `--glass-l2` | Text and hairlines on small glass (bars, pills): they flip with the backdrop behind the glass. | — | not set | stable |
+
+Lines (`--l1`…`--l4`) are only for hairlines, rules, dividers and rings. A background is a surface
+(`--bg-*`) or a fill (`--fill-*`); a line token as a background is right only on an element that draws a
+line 1–2 px thick.
 
 `prefers-contrast: more` overrides `--t1`…`--t4` and `--l1`…`--l3`.
 
 ## Kit tokens: accent and status
 
+Each semantic hue H (`accent`, `ok`, `warn`, `bad`, `live`) comes as a base color and a set of
+role tokens. Pick the role by what you paint, never by mixing the base yourself:
+
 | Variable | What it is | Light / dark default | Theme | Stability |
 | --- | --- | --- | --- | --- |
-| `--accent` | Accent color for rings, tints, links, selection marks. | `#3d6fff` / `#5a8cff` | set | stable |
-| `--accent-ink` | Accent used as text color (readable on surfaces). | `#2448c4` / `#9dbcff` | set | stable |
-| `--accent-fill` | Accent painted under white text or glyphs (filled badges, checks). At least 4.5:1 against `#fff` in both appearances. | `#2f63f0` / `#2a5fe0` | set | stable |
-| `--a1`, `--a2` | The two stops of the brand gradient. | `#44cfff`, `#3b6cff` | set | stable |
-| `--grad` | `linear-gradient(135deg, var(--a1), var(--a2))`. | — | follows `--a1`/`--a2` | stable |
-| `--grad-ink` | Text color that reads on `--grad`. | `#05070b` | set | stable |
+| `--accent` | Accent color. | `#3d6fff` / `#5a8cff` | set | stable |
 | `--ok` | Success. | `#2fae74` / `#3ecf8e` | set | stable |
 | `--warn` | Warning. | `#d98a0b` / `#f5a524` | set | stable |
 | `--bad` | Error, destructive. | `#e5484d` / `#ff6166` | set | stable |
 | `--live` | Running, pending, live activity (purple). | `#a86af4` | set | stable |
-| `--ok-fill` | `--ok` darkened to carry white text. | `#167a4d` / `#137348` | set (contrast-corrected) | stable |
-| `--bad-fill` | `--bad` for white text. | `#bf3038` / `#b52c35` | set | stable |
-| `--live-fill` | `--live` for white text. | `#7540bd` / `#6d37b5` | set | stable |
+| `--a1`, `--a2` | The two stops of the brand gradient. | `#44cfff`, `#3b6cff` | set | stable |
+| `--grad` | `linear-gradient(135deg, var(--a1), var(--a2))`. | — | follows `--a1`/`--a2` | stable |
+| `--grad-ink` | Text color that reads on `--grad`. | `#05070b` | set | stable |
 | `--ink-pen` | Orange pen color (Tern uses it for the user's own messages). | `#e8552d` / `#ff7040` | not set by themes | stable |
 | `--ink-pen-fill` | `--ink-pen` for white text. | `#b43f1e` / `#a9391b` | not set | stable |
 
-Use the plain colors for text, icons, rings and tints (`rgb(from var(--ok) r g b/12%)`). Use the
-`*-fill` colors only for backgrounds that carry white text.
+### Hue roles
+
+| Role | Use it for | Value |
+| --- | --- | --- |
+| `--H` | Dots, bars, icons, strokes, focus edges. Never text on a surface, never under white text. | the base color |
+| `--H-ink` | Colored text and glyphs on a surface. | readable on `--bg-*` |
+| `--H-fill` | A solid ground under `#fff` text or glyphs (filled badges, primary buttons, checks). | at least 4.5:1 against `#fff` |
+| `--H-fill-hover`, `--H-fill-press` | That ground hovered and pressed (`accent`, `ok`, `warn`, `bad`). | `--H-fill` shaded |
+| `--H-tint` | A wash: a tinted card, row or chip. | 10% / 12% |
+| `--H-tint-strong` | A stronger wash: a selection, a mark, an active chip. | 16% / 20% |
+| `--H-border` | A tinted hairline or ring. | 22% |
+| `--H-ring` | A focus ring, an active border, a drop target, a strong tinted mark. | 55% |
+
+```css
+.sf-card[data-role='plugin.deploy.failed'] {
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
+	color: var(--bad-ink);
+}
+```
 
 ## Kit tokens: surfaces and materials
 
 | Variable | What it is | Light / dark default | Theme | Stability |
 | --- | --- | --- | --- | --- |
-| `--page` | Window background behind panels. | `#efefec` / `#08080a` | derived from the theme's page color; translucent in glass windows | stable |
-| `--panel` | Panel background. Under a theme, the terminal background. | `#fbfbfa` / `#0f0f12` | `var(--tv-bg)` (translucent in glass windows) | stable |
-| `--card` | Card background. | `#ffffff` / `#161619` | set | stable |
-| `--raise` | Raised control background. | `#f4f4f2` / `#1d1d21` | set | stable |
-| `--code-bg` | Code block background. | `#f8f8f6` / `#0c0c0d` | set | stable |
-| `--tbl-head` | Table header background. | `#fafaf9` / `#111113` | set (same as `--code-bg`) | stable |
-| `--chip-bg` | Chip and inline-code fill. | ink 5.5% / white 7% | derived | stable |
+| `--bg-1` | Sunken field: text and search inputs, wells. | `#ededeb` / `#070709` | set | stable |
+| `--bg-2` | Page: window chrome, sidebar ground, tab strips. | `#efefec` / `#09090b` | derived from the theme's page color; translucent in glass windows | stable |
+| `--bg-3` | The pane content sits on. Under a theme, the terminal background. | `#fbfbfa` / `#0f0f12` | `var(--tv-bg)` (translucent in glass windows) | stable |
+| `--bg-4` | Card on the pane: a settings group, a code block, a table header, a tool card. | `#f6f6f5` / `#17171a` | set | stable |
+| `--bg-5` | Raised or hovered card, secondary raised surface. | `#f0f0ef` / `#1d1d20` | set | stable |
+| `--bg-6` | Opaque floating face: popovers and modals under Increase Contrast, solid sheets. | `#f5f5f4` / `#232326` | set | stable |
+| `--fill-1` | Faint wash (3%): a container on glass, a zebra stripe. | ink 3% / white 3% | derived | stable |
+| `--fill-2` | Flat control or hovered row at rest (6%), inline chip, badge ground. | 6% | derived | stable |
+| `--fill-3` | Hovered control, idle selection, active chip (10%). | 10% | derived | stable |
+| `--fill-4` | Pressed control or row (15%). | 15% | derived | stable |
+| `--row-cur`, `--row-press` | The current row of a list and that row pressed. | `--fill-3` / `--fill-4` | derived | stable |
+| `--sel-bg`, `--sel-shadow` | A selected item's plate and its shadow (segmented controls, pickers). | — | derived | stable |
+| `--row-focus` | Keyboard-focus ring of a row (box-shadow). | accent 50% | derived | stable |
 | `--pop-filter` | Backdrop filter of everything that floats (menus, popovers, tooltips, toasts, bars, pills): liquid glass. | `glass()` | `glass(regular, var(--glass-tint))` | stable |
 | `--pop-fill` | Background of those floats; glass needs no paint under it. | `transparent` | not set; the theme's popover color under Increase Contrast | stable |
-| `--pop-face` | Opaque popover color: the fill under Increase Contrast and inside solid floats. | `#f5f5f6` / `#232327` | derived from the theme's popover color | stable |
 | `--modal-filter` | Backdrop filter of modal cards (palette, pickers, dialogs, sheets). | `glass()` | `glass(regular, var(--glass-tint))` | stable |
 | `--modal-fill` | Background of modal cards. | `transparent` | not set; the theme's popover color under Increase Contrast | stable |
 | `--glass-tint` | Color the glass face blends toward. | — | derived from the theme's popover color | internal |
-| `--well` | Recessed well fill. | white 62% / white 3.5% | not set | stable |
-| `--well-line` | A well's hairline. | ink 6.5% / white 7.5% | derived | stable |
 | `--glass-hi` | Inset top highlight of solid raised controls (never on glass, which lights its own edge). | `#fff` / white 5% | not set | stable |
 | `--fog` | Opaque soft fill. | `#f3f4f7` / `#0f0f12` | not set | stable |
 | `--dim` | Scrim behind modal sheets. | `rgba(244,244,241,.5)` / `rgba(0,0,0,.55)` | not set | stable |
 | `--rail` | Rail and guide color. | `rgb(96,120,178)` / `rgb(110,150,255)` | not set | stable |
 | `--grid-dot` | Dot-grid color. | ink 10% / white 6.5% | not set | stable |
 | `--topbar-bg` | App top bar material. | translucent page | derived | internal |
-| `--sheet-a`, `--sheet-b` | The two stops of a sheet's background. | translucent white / `var(--card)` | not set | internal |
+| `--sheet-a`, `--sheet-b` | The two stops of a sheet's background. | translucent white / `var(--bg-4)` | not set | internal |
 | `--sheet-rim` | Sheet border gradient. | white gradient / 9% white hairline | dark override | internal |
 | `--sheet-in` | Sheet inner highlight (box-shadow). | — | dark override | internal |
 | `--sheet-drop` | Sheet drop shadow (box-shadow). | — | dark override | internal |
-| `--xp-bg` | Expanded view backdrop. | — | not set | internal |
 | `--tile-a`, `--tile-b` | Gallery tile background stops. | — | not set | internal |
 | `--cv-base`, `--cv-glow` | Canvas base color and its ambient glow (`none` in dark). | — | not set | internal |
+
+Inside glass and floating containers (popovers, menus, the palette, sheets, dialogs) the theme rebinds
+`--bg-1`, `--bg-4`, `--bg-5`, `--row-cur` and `--row-press` to washes, so a card written `var(--bg-4)`
+is right on an opaque pane and on a frosted sheet alike. Don't special-case glass.
 
 ## Kit tokens: shape, type, motion, layout
 
@@ -325,8 +344,8 @@ Defined on `:root` in `surface.css`.
 | --- | --- | --- | --- |
 | `--sf-block-gap` | Gap between blocks in `main` (`.sf-main` is a flex column with this gap). | `16px` | stable |
 | `--sf-inner-gap` | Gap between parts inside one block (a card's body rows). | `8px` | stable |
-| `--sf-card-bg` | Card background (`.sf-card`). | white 55% / white 2.8% | stable |
-| `--sf-shade` | Faint shaded fill (code gutters, card heads). | `--t1` at 2.8% / 3% | stable |
+| `--sf-card-bg` | Card background (`.sf-card`). | `--bg-4` | stable |
+| `--sf-shade` | Faint shaded fill (code gutters, card heads). | `--fill-1` | stable |
 
 Tern controls spacing between nodes. Programs never send it. To change the rhythm in your block, override
 these values on your region:
@@ -343,18 +362,12 @@ Under the Console chat style, `main` spaces its blocks with `--cn-gap` (set on t
 
 ## Tone colors
 
-Defined on `:root` in `surface.css`.
+Defined on `:root` in `surface.css`. The other tones use the kit's colors directly (see the table below).
 
 | Variable | Tone | Default | Stability |
 | --- | --- | --- | --- |
-| `--sf-ok` | success | `var(--ok)` | stable |
-| `--sf-warn` | warning | `var(--warn)` | stable |
-| `--sf-bad` | error | `var(--bad)` | stable |
-| `--sf-info` | info | `#0e89a8` / `#35c7e6` | stable |
-| `--sf-muted` | muted | `#64666e` / `#939393` | stable |
-| `--sf-neutral` | neutral | `#181a2c` / `#fff`; `var(--ink)` under a Tern theme | stable |
+| `--sf-info` | info | `--data-4` | stable |
 | `--sf-user` | user | `var(--ink-pen)` | stable |
-| `--sf-accent` | accent | not defined (falls back to `--accent`) | context |
 
 ### How tones resolve
 
@@ -363,17 +376,17 @@ Every node with a `tone` prop gets `data-tone="<tone>"`. In `surface.css`, each 
 
 | `[data-tone]` | `--tc` |
 | --- | --- |
-| `neutral` | `var(--sf-neutral)` |
-| `accent` | `var(--sf-accent, var(--accent))` |
+| `neutral` | `var(--t1)` |
+| `accent` | `var(--accent)` |
 | `info` | `var(--sf-info)` |
-| `success` | `var(--sf-ok)` |
-| `warning` | `var(--sf-warn)` |
-| `error` | `var(--sf-bad)` |
+| `success` | `var(--ok)` |
+| `warning` | `var(--warn)` |
+| `error` | `var(--bad)` |
 | `pending` | `var(--live)` |
-| `muted` | `var(--sf-muted)` |
+| `muted` | `var(--t3)` |
 | `user` | `var(--sf-user)` |
 
-Every region starts with `--tc: var(--sf-neutral)`. Tone-aware kinds paint with `--tc` and with relative
+Every region starts with `--tc: var(--t1)`. Tone-aware kinds paint with `--tc` and with relative
 colors made from it. For example, a badge uses `color: var(--tc)`, `background: rgb(from var(--tc) r g b/10%)`
 and `box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/22%)`. Your sheet can do the same, so a rule
 follows whatever tone the node carries:
@@ -385,11 +398,12 @@ follows whatever tone the node carries:
 }
 ```
 
-To restyle one tone in your block, override its source variable, not `--tc`:
+To restyle one tone in your block, set `--tc` on the toned elements with a selector at least as specific as
+the tone rule:
 
 ```css
-[data-surface='plugin.ci.main'] {
-	--sf-warn: var(--ansi3);
+[data-surface='plugin.ci.main'] [data-tone='warning'] {
+	--tc: var(--ansi3);
 }
 ```
 
@@ -421,9 +435,9 @@ theme has none:
 | `--sf-c-code` | `.sf-t-code` | `--omp-mdCode`, else `currentColor` | stable |
 
 The other span tokens don't use a color variable. `strong` uses `color: var(--t1)` with weight 600. `em`,
-`mono`, `icon` and `hide` only set style, tabular numerals, face or visibility. `mark` uses `--sf-mark-bg`
-with a fallback of `rgb(from var(--accent) r g b/16%)`. `typo` draws spelling dots in
-`--spelling-error-color` (fallback `#ff3b30`). `code` and `key` add `--chip-bg`/`--l1` fills.
+`mono`, `icon` and `hide` only set style, tabular numerals, face or visibility. `mark` fills with
+`--accent-tint-strong`. `typo` draws spelling dots in `--bad`. `code` and `key` add `--fill-2`/`--l1`
+fills.
 
 <figure class="tn-figure">
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/styles-variables-surface.light.png" srcset="../figures/styles-variables-surface.light.png 2x" alt="Swatches of --tc for the nine tones and of the fourteen --sf-c span token colors">
@@ -465,31 +479,26 @@ the `--tk-*` colors, and markdown reads `mdHeading`, `mdLink`, `mdCode`, `mdQuot
 }
 ```
 
-## Context fills
+## Card, selection and mark fills
 
-These variables are not defined by default. Tern's rules for card tints, selection, marks and the
-status bar read them with fallbacks, so you can define them yourself on your region.
+Tern paints these with kit tokens; restyle them with a rule on your region:
 
-| Variable | What it is | Stability |
-| --- | --- | --- |
-| `--sf-tint-success` | Card fill for `success`, fallback `--sf-card-bg`. | context |
-| `--sf-tint-error` | Card fill for `error`. | context |
-| `--sf-tint-pending` | Card fill for `pending`. | context |
-| `--sf-tint-user` | Card fill for `user`. | context |
-| `--sf-tint-custom` | Card fill for custom-message cards. | context |
-| `--sf-tint-neutral` | Fill for other cards. | context |
-| `--sf-tint-info` | Card fill for `info`. | context |
-| `--sf-sel` | The selected list item's fill (fallback: accent at 10% / 16%). | context |
-| `--sf-mark-bg` | The `mark` span's fill. | context |
-| `--sf-status-bg` | The status bar background (fallback `var(--page)`). | context |
+| What | Token |
+| --- | --- |
+| A `success`, `error`, `pending` card | `--ok-tint`, `--bad-tint`, `--live-tint` |
+| A `user` or `info` card | `--accent-tint` |
+| Other cards | `--bg-4` |
+| The selected list item | `--row-cur` |
+| The `mark` span | `--accent-tint-strong` |
+| The status bar | `--bg-2` |
 
 For example:
 
 ```css
 /* give a plugin's selected list rows and highlights a green wash */
-[data-surface='plugin.todo.main'] {
-	--sf-sel: rgb(from var(--ok) r g b/14%);
-	--sf-mark-bg: rgb(from var(--ok) r g b/20%);
+[data-surface='plugin.todo.main'] .sf-list .sel,
+[data-surface='plugin.todo.main'] .sf-t-mark {
+	background: var(--ok-tint-strong);
 }
 ```
 
@@ -515,7 +524,6 @@ so you can read them in a rule for that kind. All are **internal**.
 | `--v`, `--x`, `--at` | `chart` bars and heatmap cells | A bar's height (0–1), a bar's or column's index, a month label's column. |
 | `--pf-room` | `prefs` menus | Room for an open menu, in px. |
 | `--sf-spindle` | spinners | `still` holds the spinner's resting frame. `.sf-still`, `.sf-paused`, `.sf-covered` and reduced motion set it. |
-| `--spelling-error-color` | `.sf-t-typo` (read) | Color of the misspelling dots (fallback `#ff3b30`). |
 
 ## Examples
 

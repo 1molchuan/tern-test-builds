@@ -39,7 +39,7 @@
 		place-items: center;
 		font-size: calc(var(--dk) * 0.46);
 		line-height: 1;
-		color: #2b2e35;
+		color: #000;
 		/* an icon chosen for the program (a plugin's or the program_icons
 		   setting's) that is no app tile */
 		> svg {
@@ -279,7 +279,7 @@
 		height: 7px;
 		border-radius: 50%;
 		background: var(--st);
-		box-shadow: 0 0 0 1.5px var(--tn-page, var(--page));
+		box-shadow: 0 0 0 1.5px var(--tn-bg-2, var(--bg-2));
 	}
 	&[data-st='waiting']::after {
 		right: -1.5px;
@@ -288,7 +288,7 @@
 		height: 4px;
 		border-radius: 0.5px;
 		transform: rotate(45deg);
-		box-shadow: 0 0 0 1px var(--tn-page, var(--page));
+		box-shadow: 0 0 0 1px var(--tn-bg-2, var(--bg-2));
 	}
 	&[data-st='failed']::after {
 		right: -1.5px;
@@ -303,7 +303,7 @@
 		border-width: 0 2px 3.5px;
 	}
 	&[data-st='bell']::after {
-		background: var(--tn-page, var(--page));
+		background: var(--tn-bg-2, var(--bg-2));
 		box-shadow: inset 0 0 0 1.5px var(--st);
 	}
 		&[data-st='working']::after {

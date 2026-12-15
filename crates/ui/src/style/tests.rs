@@ -210,8 +210,8 @@ fn layers_rank_in_declaration_order_below_unlayered_rules() {
 #[test]
 fn text_fields_get_spelling_error_and_custom_highlight_styles() {
 	let mut doc = doc_with(
-		".f{color:rgb(1,0,0);--ink:rgb(0,0,7)}
-		 .f::highlight(tag){color:var(--ink)}
+		".f{color:rgb(1,0,0);--paint:rgb(0,0,7)}
+		 .f::highlight(tag){color:var(--paint)}
 		 .f::highlight(chip){background-color:rgb(0,5,0)}
 		 .red::spelling-error{text-decoration-color:rgb(0,0,3)}
 		 div::highlight(tag){color:red}",
@@ -822,9 +822,9 @@ fn var_substitution_and_dark_theme() {
 #[test]
 fn light_dark_follows_the_inherited_color_scheme() {
 	let mut doc = doc_with(
-		":root{color-scheme:light;--ink:light-dark(#1b1c20,#ededed)}
+		":root{color-scheme:light;--paint:light-dark(#1b1c20,#ededed)}
 		 [data-theme=dark]{color-scheme:dark}
-		 .x{color:var(--ink);background-color:rgb(from light-dark(#3d6fff,#5a8cff) r g b / 22%)}
+		 .x{color:var(--paint);background-color:rgb(from light-dark(#3d6fff,#5a8cff) r g b / 22%)}
 		 .y{color-scheme:dark;border-top:1px solid light-dark(red,blue)}
 		 .z{color:light-dark(red)}",
 	);
@@ -1588,7 +1588,7 @@ fn page_stylesheet_styles_nav_row() {
 		&Value::Radius(Length::Px(8.0), Length::Px(8.0))
 	);
 	assert_eq!(rgba(s.color(Property::Color)), [0x1b, 0x1c, 0x20, 100], "--t1 when on");
-	assert_eq!(rgba(s.color(Property::BackgroundColor)), [255, 255, 255, 100], "--card");
+	assert_eq!(rgba(s.color(Property::BackgroundColor)), [255, 255, 255, 100], "card");
 	assert_eq!(px(&s, Property::FontSize), 14.0);
 	assert!((px(&s, Property::LetterSpacing) + 0.042).abs() < 1e-5);
 	assert_eq!(px(&s, Property::PaddingLeft), 10.0);
@@ -2877,10 +2877,10 @@ fn an_independent_inherited_change_reaches_children_without_a_cascade() {
 #[test]
 fn a_scheme_flip_cascades_only_the_elements_that_pick_light_dark() {
 	let mut doc = doc_with(
-		":root{color-scheme:light;--ink:light-dark(#010101,#fefefe);--gap:3px;color:var(--ink)}
+		":root{color-scheme:light;--paint:light-dark(#010101,#fefefe);--gap:3px;color:var(--paint)}
 		 [data-theme=dark]{color-scheme:dark}
 		 .card{padding:var(--gap);background:light-dark(#0a0a0a,#f0f0f0)}
-		 .tok{border-top:1px solid var(--ink)}
+		 .tok{border-top:1px solid var(--paint)}
 		 .cur{color:currentcolor}",
 	);
 	let body = doc.body();

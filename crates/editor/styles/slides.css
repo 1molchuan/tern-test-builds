@@ -14,7 +14,7 @@
 	min-height: 0;
 	overflow: hidden;
 	outline: none;
-	background: light-dark(rgba(0, 0, 0, 0.035), rgba(0, 0, 0, 0.22));
+	background: var(--bg-1);
 	&:focus-visible {
 		outline: none;
 		box-shadow: none;
@@ -38,7 +38,7 @@
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	box-shadow: inset -1px 0 0 var(--l1);
 	&.ed-off {
 		display: none;
@@ -86,7 +86,7 @@
 		background 0.15s var(--ease),
 		color 0.15s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background 0s,
@@ -101,7 +101,7 @@
 		color: var(--t1);
 		box-shadow:
 			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+			inset 0 0 0 3px var(--accent-border);
 	}
 }
 .ed-slides-thumb-num {
@@ -190,7 +190,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		background: var(--tv-bg);
+		background: var(--bg-3);
 		color: var(--t2);
 		box-shadow: none;
 	}
@@ -242,10 +242,10 @@
 	box-sizing: border-box;
 	overflow: hidden;
 	&.loading {
-		background: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
+		background: var(--fill-2);
 	}
 	&.missing {
-		background: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.08));
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16));
 	}
 }
@@ -274,7 +274,7 @@
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	box-shadow: inset 0 1px 0 var(--l1);
 	&.ed-off {
 		display: none;
@@ -335,7 +335,7 @@
 	color: var(--t3);
 	&.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/12%);
+		background: var(--accent-tint);
 	}
 	&[disabled] {
 		opacity: 0.35;

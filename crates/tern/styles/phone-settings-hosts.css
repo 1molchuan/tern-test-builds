@@ -15,7 +15,7 @@
 		min-height: var(--tp-row-lg, 56px);
 		text-align: left;
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		> .ico {
 			flex: none;
@@ -79,7 +79,7 @@
 		color: var(--accent-ink);
 	}
 	.tn-hr-verify {
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 	}
 	.tn-hr.off .tn-hdot {
 		background: var(--t4);
@@ -105,7 +105,7 @@
 		gap: 10px;
 		margin-top: auto;
 		padding: 28px 0 max(12px, calc(var(--tn-home) * 0.5));
-		background: linear-gradient(to bottom, transparent, var(--ps-face) 30%);
+		background: linear-gradient(to bottom, transparent, var(--fill-1) 30%);
 		> .ps-primary {
 			display: flex;
 			align-items: center;
@@ -133,11 +133,11 @@
 		gap: 8px;
 		height: 50px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		font: 500 16px/20px var(--sans);
 		color: var(--t1);
 		&:active {
-			background: var(--ctl-bg-press);
+			background: var(--fill-4);
 		}
 		&[hidden] {
 			display: none;
@@ -188,7 +188,7 @@
 	.tn-hp-copy {
 		gap: 12px;
 		min-height: var(--tp-row, 44px);
-		color: var(--accent);
+		color: var(--accent-ink);
 		font: var(--tp-text, 15px) / 20px var(--sans);
 		.ico {
 			width: 18px;
@@ -211,7 +211,7 @@
 		width: 36px;
 		height: 36px;
 		border-radius: 50%;
-		background: var(--l2);
+		background: var(--fill-3);
 		font: 600 15px/1 var(--sans);
 		color: var(--t1);
 	}
@@ -240,13 +240,13 @@
 			padding: 0 14px;
 			min-height: 52px;
 			border-radius: 14px;
-			background: var(--ps-face);
+			background: var(--fill-1);
 			box-shadow: inset 0 0 0 1px var(--l1);
 			transition: box-shadow 0.15s;
 			&:focus-within {
 				box-shadow:
 					inset 0 0 0 1.5px var(--accent),
-					0 0 0 4px rgb(from var(--accent) r g b/15%);
+					0 0 0 4px var(--accent-border);
 			}
 			> .ico {
 				flex: none;
@@ -301,7 +301,7 @@
 			flex-direction: column;
 			overflow: hidden;
 			border-radius: 14px;
-			background: var(--ps-face);
+			background: var(--fill-1);
 			box-shadow: inset 0 0 0 1px var(--l1);
 		}
 		.tn-hd-peer {
@@ -337,7 +337,7 @@
 				color: var(--t3);
 			}
 			&:active {
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			&[aria-selected='true'] {
 				background: var(--row-cur);
@@ -352,7 +352,7 @@
 			margin-top: 16px;
 			padding: 14px;
 			border-radius: 16px;
-			background: var(--ps-face);
+			background: var(--fill-1);
 			box-shadow: inset 0 0 0 1px var(--l1);
 		}
 		.tn-hs-fp-h {
@@ -372,7 +372,7 @@
 			min-height: 32px;
 			padding: 0 14px;
 			border-radius: var(--ctl-r-touch);
-			background: var(--ctl-bg);
+			background: var(--fill-2);
 			font: 500 15px/20px var(--sans);
 			color: var(--t1);
 			.ico {
@@ -389,7 +389,7 @@
 			position: relative;
 			padding: 10px 0 8px;
 			border-radius: 10px;
-			background: var(--l1);
+			background: var(--fill-2);
 			font: 20px/24px var(--sans);
 			color: var(--t1);
 			text-align: center;
@@ -410,10 +410,10 @@
 			margin-top: 16px;
 			padding: 12px 14px;
 			border-radius: 14px;
-			background: rgb(from var(--bad) r g b/10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/30%);
+			background: var(--bad-tint);
+			box-shadow: inset 0 0 0 1px var(--bad-border);
 			font: var(--tp-meta, 13px) / 19px var(--sans);
-			color: var(--bad);
+			color: var(--bad-ink);
 			white-space: pre-wrap;
 			&[hidden] {
 				display: none;

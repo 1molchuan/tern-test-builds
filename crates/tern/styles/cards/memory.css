@@ -26,17 +26,17 @@
 		border-radius: 999px;
 		font-size: 11.5px;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		--wgc-memory-dot: var(--ok);
 		&[data-p='elevated'] {
 			--wgc-memory-dot: var(--warn);
 			color: var(--t1);
-			background: rgb(from var(--warn) r g b / 14%);
+			background: var(--warn-tint);
 		}
 		&[data-p='critical'] {
 			--wgc-memory-dot: var(--bad);
 			color: var(--t1);
-			background: rgb(from var(--bad) r g b / 14%);
+			background: var(--bad-tint);
 		}
 	}
 	.wgc-memory-dot {
@@ -74,7 +74,7 @@
 		height: 8px;
 		overflow: hidden;
 		border-radius: 3px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 0.5px var(--l2);
 	}
 	.wgc-memory-seg {
@@ -100,7 +100,7 @@
 		background: rgb(from var(--wgc-memory-ink) r g b / 15%);
 	}
 	[data-part='free'] {
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 0.5px var(--l3);
 	}
 
@@ -177,7 +177,7 @@
 		height: 4px;
 		overflow: hidden;
 		border-radius: 999px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.wgc-memory-fill {
 		position: absolute;

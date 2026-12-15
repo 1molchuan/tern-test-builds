@@ -52,7 +52,7 @@
 					max-height: none;
 					padding-bottom: var(--tn-home);
 					border-radius: var(--ph-sheet-top-r);
-					background: var(--pop-face);
+					background: var(--bg-6);
 					backdrop-filter: none;
 				}
 			}
@@ -158,7 +158,7 @@
 				width: 36px;
 				height: 36px;
 				border-radius: 10px;
-				background: var(--l1);
+				background: var(--fill-2);
 				color: var(--t2);
 			}
 			.sf-item-label {
@@ -172,7 +172,7 @@
 				.sf-t-mark,
 				mark {
 					background: none;
-					color: var(--accent);
+					color: var(--accent-ink);
 				}
 			}
 			.sf-item-detail {
@@ -273,7 +273,7 @@
 				padding: 0 12px 0 8px;
 				border: 0;
 				border-radius: var(--ctl-r-touch);
-				background-color: var(--ctl-bg);
+				background-color: var(--fill-2);
 				font: 14px/1 var(--sans);
 				color: var(--t1);
 				animation: ph-fade 0.2s linear;
@@ -292,7 +292,7 @@
 				gap: 8px;
 				padding: 12px 14px 14px;
 				border-radius: 22px;
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				animation: ph-bud 0.3s var(--ph-spring);
 				.ph-peek-h {
 					display: flex;
@@ -393,7 +393,7 @@
 					width: 36px;
 					height: 5px;
 					border-radius: 999px;
-					background: var(--l4);
+					background: var(--fill-4);
 				}
 			}
 			/* the question keeps the whole width (its md lays its lines out at its own width); Later
@@ -434,7 +434,7 @@
 					/* Focus is neutral; the radio/check marker alone indicates an answer. */
 					&.sel,
 					&.sel:hover {
-						background-color: var(--l1);
+						background-color: var(--fill-2);
 					}
 				}
 				:is(.sf-item-label, .sf-item-field) {
@@ -467,7 +467,7 @@
 				padding: 0 14px;
 				border: 0;
 				border-radius: var(--ctl-r-touch);
-				background-color: var(--ctl-bg);
+				background-color: var(--fill-2);
 				box-shadow: none;
 				font: 500 14px/1 var(--sans);
 			}
@@ -509,7 +509,7 @@
 				padding: 0 14px;
 				border: 0;
 				border-radius: var(--ctl-r-touch);
-				background-color: var(--ctl-bg);
+				background-color: var(--fill-2);
 				box-shadow: none;
 				font: 500 14px/1 var(--sans);
 			}
@@ -578,7 +578,7 @@
 				width: 32px;
 				height: 32px;
 				border-radius: 50%;
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			.ico {
 				position: relative;
@@ -604,11 +604,11 @@
 				position: absolute;
 				inset: 6px;
 				border-radius: 50%;
-				background: var(--l1);
+				background: var(--fill-2);
 				transition: background-color 0.15s var(--ease);
 			}
 			&:active::before {
-				background: var(--l3);
+				background: var(--fill-4);
 				transition-duration: 0s;
 			}
 			.ico {
@@ -755,7 +755,7 @@
 		   page's ground (the transcript slides under the dock, not under its text) */
 		.sf-region.sf-dock > .sf-col > .sf-status {
 			height: 44px;
-			background: var(--tv-bg, var(--page));
+			background: var(--tv-bg, var(--bg-2));
 			.sf-st-row,
 			:is(.sf-st-l, .sf-st-r) {
 				align-self: stretch;
@@ -786,7 +786,7 @@
 		}
 		/* an answer's link keeps its underline: a finger has no hover to show it */
 		.sf-region.sf-main.sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a {
-			text-decoration-color: rgb(from var(--accent) r g b/30%);
+			text-decoration-color: var(--accent-border);
 		}
 	}
 }

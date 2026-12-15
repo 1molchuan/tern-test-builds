@@ -49,7 +49,7 @@
 		display: inline-grid;
 		place-items: center;
 		&.done {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 	}
 
@@ -175,7 +175,7 @@
 			background: var(--warn-mark, var(--warn));
 		}
 		&.new {
-			background: var(--l4);
+			background: var(--fill-4);
 		}
 	}
 	.wgc-git-legend {
@@ -191,19 +191,19 @@
 		line-height: 22px;
 		white-space: nowrap;
 		&.bad .wgc-git-n {
-			color: var(--bad);
+			color: var(--bad-ink);
 			&::before {
 				content: '!';
 			}
 		}
 		&.stg .wgc-git-n {
-			color: var(--ok);
+			color: var(--ok-ink);
 			&::before {
 				content: '+';
 			}
 		}
 		&.mod .wgc-git-n {
-			color: var(--warn);
+			color: var(--warn-ink);
 			&::before {
 				content: '●';
 			}
@@ -316,7 +316,7 @@
 		width: 92%;
 		height: 8px;
 		border-radius: 4px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.wgc-git-none {
 		min-height: 22px;

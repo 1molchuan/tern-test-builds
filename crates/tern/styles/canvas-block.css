@@ -31,7 +31,7 @@
 		align-items: center;
 		justify-content: center;
 		padding: 24px;
-		background: var(--panel);
+		background: var(--bg-3);
 	}
 	.cb-card {
 		display: flex;
@@ -49,7 +49,7 @@
 		margin-bottom: 6px;
 		border-radius: 50%;
 		color: var(--bad);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: 0 0 0 6px color-mix(in srgb, var(--t1) 3%, transparent);
 		.ico {
 			width: 20px;
@@ -70,7 +70,7 @@
 		overflow-wrap: anywhere;
 		font: 12px var(--sans);
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		user-select: text;
 	}
 }

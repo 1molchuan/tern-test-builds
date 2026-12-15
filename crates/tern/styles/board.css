@@ -17,25 +17,13 @@
 @layer defaults {
 	@scope (.tn-board) {
 		:scope {
-			--bd-lane: light-dark(
-				color-mix(in srgb, var(--t1) 3.5%, transparent),
-				color-mix(in srgb, var(--t1) 2.5%, transparent)
-			);
-			--bd-card: light-dark(var(--tv-bg), color-mix(in srgb, var(--t1) 6%, transparent));
 			--bd-ring: light-dark(var(--l2), var(--l1));
 			--bd-shadow: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.28));
 			/* under the pointer a card lifts: a lighter face in the dark (lightness is elevation there), a
 			   longer shadow in both; pressed it sits back down a tint darker than it rests */
-			--bd-card-hover: light-dark(var(--tv-bg), color-mix(in srgb, var(--t1) 9%, transparent));
-			--bd-card-press: light-dark(
-				color-mix(in srgb, var(--tv-bg), var(--t1) 3%),
-				color-mix(in srgb, var(--t1) 11%, transparent)
-			);
 			--bd-shadow-hover:
 				0 1px 2px light-dark(rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0.3)),
 				0 8px 16px -10px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.55));
-			/* the house selection ring (peek.css) */
-			--bd-sel: 0 0 0 1px var(--accent), 0 0 0 4px rgb(from var(--accent) r g b/18%);
 			--bd-w: 272px;
 			--bd-bar-h: 34px;
 		}
@@ -57,7 +45,7 @@
 
 @scope (.tn-board) {
 :scope {
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	container-type: inline-size;
 	container-name: board;
 	position: relative;
@@ -133,8 +121,8 @@
 	font-size: 11px;
 	font-weight: 500;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-border);
 	&.on {
 		display: inline-flex;
 	}
@@ -161,8 +149,8 @@
 	padding: 0 3px 0 8px;
 	border-radius: var(--ctl-r);
 	color: var(--t3);
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	transition:
 		width 0.2s var(--out),
 		box-shadow 0.15s var(--ease);
@@ -185,11 +173,11 @@
 	}
 	.tn-board.filtering & {
 		width: 190px;
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	/* typing: the well's line turns accent, no halo */
 	&.fld:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		transition:
 			width 0.2s var(--out),
 			box-shadow 0s;
@@ -207,11 +195,11 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	&.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 	}
 }
 .bd-modes {
@@ -276,7 +264,7 @@
 	width: var(--bd-w);
 	max-height: 100%;
 	border-radius: var(--r-card);
-	background: var(--bd-lane);
+	background: var(--fill-1);
 	animation: bdIn 0.3s var(--out) both;
 }
 .bd-lh {
@@ -311,7 +299,7 @@
 .bd-ldone {
 	display: none;
 	flex: none;
-	color: var(--ok);
+	color: var(--ok-ink);
 	.ico {
 		width: 12px;
 		height: 12px;
@@ -352,7 +340,7 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.bd-lane:hover &,
 	.bd-lane.cur & {
@@ -395,14 +383,14 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background 0s,
 			color 0s;
 	}
 	/* a row as wide as its lane: the press is a tint, never a scale */
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transition: none;
 	}
 }
@@ -434,7 +422,7 @@
 			border-color 0s;
 	}
 	&:active {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: none;
 	}
 }
@@ -454,7 +442,7 @@
 	gap: 8px;
 	padding: 8px 10px 8px 8px;
 	border-radius: 6px;
-	background: var(--bd-card);
+	background: var(--bg-4);
 	box-shadow:
 		0 0 0 1px var(--bd-ring),
 		var(--bd-shadow);
@@ -468,7 +456,7 @@
 		opacity 0.15s var(--ease);
 	/* the lift is there with the pointer and eases off behind it; a card never scales */
 	&:hover {
-		background: var(--bd-card-hover);
+		background: var(--bg-5);
 		box-shadow:
 			0 0 0 1px var(--l3),
 			var(--bd-shadow-hover);
@@ -479,7 +467,7 @@
 	}
 	/* the press lands on its frame (not for the done circle's own press) */
 	&:active:not(:has(.bd-ck:active)) {
-		background: var(--bd-card-press);
+		background: var(--fill-4);
 		transition: none;
 	}
 	&.cur {
@@ -487,12 +475,16 @@
 			0 0 0 1px var(--l4),
 			var(--bd-shadow);
 		.tn-pane.on .bd-lanes:focus & {
-			box-shadow: var(--bd-sel);
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px var(--accent-tint-strong);
 		}
 	}
 	&.editing,
 	&.draft {
-		box-shadow: var(--bd-sel);
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px var(--accent-tint-strong);
 	}
 }
 .bd-cm {
@@ -513,7 +505,7 @@
 		padding: 0 4px;
 		border-radius: 4px;
 		font: 12px var(--mono);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 	}
 }
 .bd-link {
@@ -614,7 +606,7 @@
 	white-space: nowrap;
 	font: 500 11px/1 var(--sans);
 	color: var(--t2);
-	background: var(--chip-bg);
+	background: var(--fill-2);
 	.ico {
 		width: 11px;
 		height: 11px;
@@ -628,20 +620,20 @@
 }
 .bd-due {
 	&.late {
-		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 12%, transparent);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
 	}
 	&.today {
-		color: var(--warn);
-		background: color-mix(in srgb, var(--warn) 14%, transparent);
+		color: var(--warn-ink);
+		background: var(--warn-tint);
 	}
 	&.soon {
 		color: var(--t1);
 	}
 }
 .bd-subs.all {
-	color: var(--ok);
-	background: color-mix(in srgb, var(--ok) 12%, transparent);
+	color: var(--ok-ink);
+	background: var(--ok-tint);
 }
 .bd-notes {
 	padding: 0 3px;
@@ -651,7 +643,7 @@
 /* tags are neutral chips: hashed hues made a rainbow that meant nothing */
 .bd-tag {
 	color: var(--t2);
-	background: var(--chip-bg);
+	background: var(--fill-2);
 }
 
 /* ---------- the list: sections of rows in one column */
@@ -715,14 +707,14 @@
 		box-shadow: none;
 		font-size: 13.5px;
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: none;
 		}
 		&:active:not(:has(.bd-ck:active)) {
 			background: var(--row-press);
 		}
 		&.cur {
-			background: var(--row-cur-idle);
+			background: var(--fill-3);
 			box-shadow: none;
 		}
 	}
@@ -734,8 +726,8 @@
 .tn-board.list {
 	.bd-card.editing,
 	.bd-card.draft {
-		background: rgb(from var(--accent) r g b/7%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	.bd-ck {
 		margin-top: 0;
@@ -791,7 +783,9 @@
 	}
 }
 .bd-lane.draft {
-	box-shadow: var(--bd-sel);
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px var(--accent-tint-strong);
 	.tn-board.list & {
 		box-shadow: none;
 	}
@@ -823,14 +817,14 @@
 	margin-bottom: 6px;
 	border-radius: 50%;
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: 0 0 0 6px color-mix(in srgb, var(--t1) 3%, transparent);
 	.ico {
 		width: 20px;
 		height: 20px;
 	}
 	&.bad {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 .bd-empty-t {
@@ -856,7 +850,7 @@
 	flex-direction: column;
 	width: 320px;
 	min-height: 0;
-	background: color-mix(in srgb, var(--t1) 2.5%, transparent);
+	background: var(--fill-1);
 	box-shadow: inset 1px 0 0 var(--l1);
 	animation: bdSheet 0.26s var(--out) both;
 	.tn-board.sheeted & {
@@ -946,18 +940,18 @@
 	border-radius: 6px;
 	transition: background 0.15s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: none;
 	}
 	&.dragging {
 		z-index: 2;
 		translate: 0 var(--drag-y, 0);
-		background: light-dark(var(--tv-bg), color-mix(in srgb, var(--tv-bg), var(--t1) 14%));
+		background: light-dark(var(--bg-3), color-mix(in srgb, var(--bg-3), var(--t1) 14%));
 		box-shadow: var(--pop-shadow);
 		cursor: grabbing;
 	}
 	&.drop-before {
-		box-shadow: inset 0 2px 0 rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 2px 0 var(--accent-ring);
 	}
 	.bd-sub-x {
 		flex: none;
@@ -971,7 +965,7 @@
 			height: 11px;
 		}
 		&:hover {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	&:hover .bd-sub-x,
@@ -980,7 +974,7 @@
 	}
 }
 .bd-sh-subs.drop-end {
-	box-shadow: inset 0 -2px 0 rgb(from var(--accent) r g b/60%);
+	box-shadow: inset 0 -2px 0 var(--accent-ring);
 }
 .bd-sub-ck {
 	flex: 1;
@@ -997,7 +991,7 @@
 	color: var(--t1);
 	text-align: left;
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.bd-ck {
 		width: 14px;
@@ -1041,12 +1035,12 @@
 		background 0.15s var(--ease),
 		box-shadow 0.15s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	/* a field: the accent hairline, no glow */
 	&:focus {
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		background: var(--fill-2);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		transition: box-shadow 0s;
 	}
 }
@@ -1061,18 +1055,18 @@
 	cursor: grabbing;
 	/* in the air it is opaque paper in both themes (the dark card's face is a tint, which would
 	   show the slot through it) under the one shadow of what floats */
-	background: light-dark(var(--tv-bg), color-mix(in srgb, var(--tv-bg), var(--t1) 14%));
+	background: light-dark(var(--bg-3), color-mix(in srgb, var(--bg-3), var(--t1) 14%));
 	box-shadow: var(--pop-shadow);
 	transition: none;
 	.tn-board.list & {
-		background: light-dark(var(--tv-bg), color-mix(in srgb, var(--tv-bg), var(--t1) 14%));
+		background: light-dark(var(--bg-3), color-mix(in srgb, var(--bg-3), var(--t1) 14%));
 		box-shadow: var(--pop-shadow);
 	}
 }
 /* where it would land: a slot opens before the card it would precede, or at the lane's end */
 .bd-cards {
 	&.drop-over {
-		background: rgb(from var(--accent) r g b/4%);
+		background: var(--accent-tint);
 	}
 	> .drop-before {
 		margin-top: 34px;
@@ -1090,7 +1084,7 @@
 	translate: var(--drag-x, 0) var(--drag-y, 0);
 	pointer-events: none;
 	cursor: grabbing;
-	background: light-dark(var(--tv-bg), color-mix(in srgb, var(--tv-bg), var(--t1) 14%));
+	background: light-dark(var(--bg-3), color-mix(in srgb, var(--bg-3), var(--t1) 14%));
 	box-shadow: var(--pop-shadow);
 	transition: none;
 }
@@ -1123,7 +1117,7 @@
 	align-items: center;
 	justify-content: center;
 	padding: 24px;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	.tn-board.noted & {
 		display: flex;
 	}
@@ -1143,7 +1137,7 @@
 	overflow-wrap: anywhere;
 	font: 12px var(--sans);
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	user-select: text;
 }
 .bd-skel {
@@ -1161,19 +1155,19 @@
 	width: var(--bd-w);
 	padding: 12px 8px 10px;
 	border-radius: var(--r-card);
-	background: var(--bd-lane);
+	background: var(--fill-1);
 }
 .bd-skel-h {
 	width: 40%;
 	height: 10px;
 	margin: 0 4px 6px;
 	border-radius: 5px;
-	background: var(--l2);
+	background: var(--fill-3);
 }
 .bd-skel-card {
 	height: 44px;
 	border-radius: 6px;
-	background: var(--l1);
+	background: var(--fill-2);
 	animation: bdShimmer 1.6s var(--ease) infinite;
 }
 @keyframes bdShimmer {
@@ -1198,7 +1192,7 @@
 	}
 	/* Board / List: the segment on the flat plate (no layout-placed thumb) */
 	.bd-modes .mode-seg .seg-btn.on {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	/* tags in the details: a chip with its ×, a field for the next */
 	.bd-chip-x {
@@ -1218,7 +1212,7 @@
 		}
 		&:hover {
 			opacity: 1;
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	.bd-sh-tag,
@@ -1233,7 +1227,7 @@
 		color: var(--t1);
 		background: none;
 		&:focus {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	.bd-sh-tag {
@@ -1316,13 +1310,13 @@
 			font-variant-numeric: tabular-nums;
 		}
 		&.here {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		.bd-chip {
 			border: 0;
 			&:hover {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 		}
 	}
@@ -1337,7 +1331,7 @@
 			margin: 8px 12px 4px;
 			padding: 2px;
 			border-radius: var(--ctl-r-touch, 9px);
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			overflow-x: auto;
 			scrollbar-width: none;
 			&.solo {
@@ -1363,7 +1357,7 @@
 			}
 			&.on {
 				color: var(--t1);
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 			}
 		}
 		.bd-lanes {
@@ -1435,15 +1429,15 @@
 				color: var(--accent-ink);
 			}
 			&.bad {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 			&.primary {
 				color: light-dark(var(--t1), #000);
-				background: light-dark(#fff, #fff);
+				background: light-dark(var(--bg-3), var(--t1));
 				box-shadow: 0 1px 2px rgb(0 0 0/12%);
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 		}
 		/* the card page: pushed over the board on a spring, leaving the same way */
@@ -1453,7 +1447,7 @@
 			inset: 0;
 			z-index: 5;
 			width: auto;
-			background: var(--panel);
+			background: var(--bg-3);
 			box-shadow: none;
 			animation: bdPagePush 0.5s spring(500ms, 0) both;
 			.bd-sh-head {
@@ -1581,7 +1575,7 @@
 		touch-action: pan-y;
 		translate: var(--swipe-x, 0px) 0;
 		&.swipe-armed {
-			background: rgb(from var(--bad) r g b/14%);
+			background: var(--bad-tint);
 		}
 	}
 }
@@ -1612,9 +1606,9 @@
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
 	color: var(--t1);
-	background: var(--l1);
+	background: var(--fill-2);
 	&:focus {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 }
 }

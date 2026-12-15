@@ -3,10 +3,10 @@
    fill, outlines and accent; SVG figures all but the paper, plus status and categorical colors.
    Hosts restyle them where their drawings sit */
 :root {
-	--fig-paper: var(--card);
+	--fig-paper: var(--bg-4);
 	--fig-fg: var(--t1);
 	--fig-muted: var(--t3);
-	--fig-surface: var(--raise);
+	--fig-surface: var(--bg-5);
 	--fig-border: var(--l3);
 	--fig-accent: var(--accent);
 	--fig-success: var(--ok);
@@ -31,7 +31,7 @@
 	overflow: auto;
 	text-align: left;
 	width: 100%;
-	background: var(--code-bg);
+	background: var(--bg-4);
 	border-radius: 8px;
 }
 .mmd-wait {
@@ -40,7 +40,7 @@
 	border-radius: 8px;
 	background:
 		linear-gradient(100deg, transparent 30%, var(--l1) 50%, transparent 70%) no-repeat,
-		var(--l1);
+		var(--fill-2);
 	background-size:
 		250% 100%,
 		auto;

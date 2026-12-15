@@ -52,7 +52,7 @@
 		color: var(--t1);
 		background-color: transparent;
 		&.done {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 	}
 	.ta-primary {
@@ -62,7 +62,7 @@
 		font-weight: 600;
 		-stencil-vibrancy: none;
 		&:active {
-			background-color: color-mix(in srgb, var(--accent-fill) 88%, light-dark(black, white));
+			background-color: var(--accent-fill-press);
 		}
 	}
 
@@ -102,10 +102,10 @@
 		/* a destructive chip floating over the output: glass tinted bad, the one action here */
 		background-color: var(--pop-fill);
 		/* controls-lint: allow floats over output */
-		backdrop-filter: glass(regular, rgb(from var(--bad) r g b / 35%));
+		backdrop-filter: glass(regular, var(--bad-ring));
 		box-shadow: var(--pop-shadow);
 		-stencil-vibrancy: none;
-		--tp-tint: rgb(from var(--bad) r g b / 18%);
+		--tp-tint: var(--bad-tint-strong);
 		&.tp-press.tp-btn:active {
 			transform: scale(0.95);
 		}
@@ -169,19 +169,19 @@
 			color: var(--t2);
 		}
 		&.bad {
-			--tp-tint: rgb(from var(--bad) r g b / 16%);
+			--tp-tint: var(--bad-tint-strong);
 			.ta-sig-l,
 			.ico {
 				color: var(--bad);
 			}
 			.ta-sig-k {
-				color: rgb(from var(--bad) r g b / 70%);
+				color: var(--bad-ink);
 			}
 		}
 	}
 	.ta-sig-sep {
 		height: 8px;
-		background: rgba(0, 0, 0, 0.18);
+		background: var(--bg-1);
 		box-shadow:
 			inset 0 1px 0 var(--l2),
 			inset 0 -1px 0 var(--l2);
@@ -258,9 +258,9 @@
 		letter-spacing: -0.015em;
 	}
 	.ta-cf-act {
-		color: var(--bad);
+		color: var(--bad-ink);
 		background-color: transparent;
-		--tp-tint: rgb(from var(--bad) r g b / 16%);
+		--tp-tint: var(--bad-tint-strong);
 	}
 	.ta-cf-cancel {
 		font-weight: 600;
@@ -302,7 +302,7 @@
 			flex: 0 0 40px;
 		}
 		&.bad {
-			color: rgb(from var(--bad) r g b / 80%);
+			color: var(--bad-ink);
 		}
 		&.low {
 			bottom: calc(var(--tn-home) + 128px);
@@ -356,7 +356,7 @@
 		border-radius: 999px;
 		font: 400 13px/1 var(--sans);
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		/* controls-lint: allow exit status data chip */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		.ico {
@@ -364,10 +364,10 @@
 			height: 14px;
 		}
 		&.bad {
-			color: var(--bad);
-			background: rgb(from var(--bad) r g b / 12%);
+			color: var(--bad-ink);
+			background: var(--bad-tint);
 			/* controls-lint: allow exit status data chip */
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 30%);
+			box-shadow: inset 0 0 0 1px var(--bad-border);
 		}
 	}
 	.ta-exit-time {
@@ -385,7 +385,7 @@
 			margin: 0;
 		}
 		.ta-q {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 		}
 	}
 	}

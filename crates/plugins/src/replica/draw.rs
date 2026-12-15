@@ -686,7 +686,7 @@ mod tests {
 		Draw::Rect {
 			rect:   r,
 			radius: 0,
-			fill:   Some(Ink::parse("--card").unwrap()),
+			fill:   Some(Ink::parse("--bg-4").unwrap()),
 			stroke: None,
 			hit:    hit.into(),
 		}

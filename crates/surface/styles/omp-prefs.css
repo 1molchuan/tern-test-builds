@@ -10,7 +10,7 @@
 		min-height: 0;
 		position: relative;
 		overflow: hidden;
-		background: var(--panel);
+		background: var(--bg-3);
 		color: var(--t1);
 		font-family: var(--sans);
 		user-select: none;
@@ -35,7 +35,7 @@
 	}
 	/* in the layer as a window (Env::settings_window): the element is the dim backdrop over the whole pane (a click on it
 	   closes), the page a card centered on it, sized and made as Tern's own Settings (tern prefs.css: 980 by 720, 24px clear
-	   of the edges, the modal glass). Not --panel: a glass window makes that see-through, and the pane would read through
+	   of the edges, the modal glass). Not --bg-3: a glass window makes that see-through, and the pane would read through
 	   the card unblurred */
 	.sf-layer .sf-prefs.sf-window {
 		inset: 0;
@@ -158,7 +158,7 @@
 		&:focus-within,
 		&:has(.pf-caret),
 		&:has(.sf-input.focused) {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			transition: box-shadow 0s;
 		}
 	}
@@ -186,7 +186,7 @@
 	}
 	/* the app's quiet field focus (Tern's settings sheet): a hairline of accent, no glow */
 	.sf-prefs .pf-in.editing {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	.sf-prefs .pf-caret {
 		flex: none;
@@ -211,7 +211,7 @@
 		margin-top: 10px;
 		padding: 10px 14px;
 		border-radius: 10px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.sf-prefs .pf-preview:empty {
@@ -225,7 +225,7 @@
 	   overlay sheets (omp-panels.css) and the ⌘K palette — the editor's own head over a hairline, a
 	   Geist body, the action row (or key legend) that ends it as a full-bleed footer under a hairline.
 	   It hangs from the top like the picker sheets do, not centered in the pane. A chat style retunes
-	   the corner (--ov-r), fill (--ov-face) and footer blur (--ov-frost) and the insets (--ov-x
+	   the corner (--ov-r), footer blur (--ov-frost) and the insets (--ov-x
 	   sides, --ov-y top, --ov-end bottom); the content keeps the rules. */
 	.sf-prefs .pf-editor {
 		display: none;
@@ -246,7 +246,6 @@
 		--ov-x: 18px;
 		--ov-y: 16px;
 		--ov-end: 16px;
-		--ov-face: transparent;
 		--ov-frost: blur(24px);
 		gap: 12px;
 		width: min(620px, 100%);
@@ -303,7 +302,7 @@
 			border-radius: 8px;
 		}
 		.sf-list .sf-item.sel {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		.sf-list .sf-item.sel::after {
 			display: block;
@@ -324,7 +323,7 @@
 			padding: 10px var(--ov-x);
 			border-radius: 0 0 var(--ov-r) var(--ov-r);
 			/* a scroll edge over the sheet's own glass, never a second glass */
-			background: var(--ov-face);
+			background: transparent;
 			backdrop-filter: var(--ov-frost);
 			box-shadow: inset 0 1px 0 var(--l1);
 		}

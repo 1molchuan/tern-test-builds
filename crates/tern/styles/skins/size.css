@@ -45,7 +45,7 @@
 		font-variant-numeric: tabular-nums;
 		transition: color 0.2s var(--ease);
 		&.short {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 	.wg-size-x {

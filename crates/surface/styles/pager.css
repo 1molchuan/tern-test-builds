@@ -22,7 +22,7 @@
 		/* the spinner: an accent ring and dot, whatever ink is around it */
 		--tc: var(--accent);
 		.sf-orbit {
-			color: var(--accent);
+			color: var(--accent-ink);
 		}
 
 		/* ---------- the ‹ › steps (range and pages) */
@@ -48,7 +48,7 @@
 			}
 			&:hover {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 				transition-duration: 0s, 0s, 0.3s;
 			}
 			&:active {
@@ -103,7 +103,7 @@
 			height: 28px;
 			padding: 1px;
 			border-radius: var(--ctl-r);
-			background: var(--chip-bg, var(--l1));
+			background: var(--fill-2, var(--fill-2));
 			box-shadow: inset 0 0 0 1px var(--l2);
 			.sf-pager-step {
 				width: 31px;
@@ -113,7 +113,7 @@
 					border-radius: 3px 7px 7px 3px;
 				}
 				&:hover {
-					background: var(--l2);
+					background: var(--fill-3);
 				}
 				&.off:hover {
 					background: transparent;
@@ -182,7 +182,7 @@
 				transform 0.3s var(--out);
 			&:hover {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 				transition-duration: 0s, 0s, 0s, 0.3s;
 			}
 			&:active {
@@ -192,8 +192,8 @@
 			&.on {
 				font-weight: 600;
 				color: var(--accent-ink);
-				background: rgb(from var(--accent) r g b/13%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/24%);
+				background: var(--accent-tint);
+				box-shadow: inset 0 0 0 1px var(--accent-border);
 			}
 			&.on:active {
 				transform: none;
@@ -247,7 +247,7 @@
 				color 0.15s var(--ease),
 				transform 0.3s var(--out);
 			&:hover {
-				background: rgb(from var(--accent) r g b/10%);
+				background: var(--accent-tint);
 				transition-duration: 0s, 0s, 0.3s;
 			}
 			&:active {

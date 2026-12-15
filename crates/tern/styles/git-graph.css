@@ -84,8 +84,8 @@
 	margin: 8px 10px 4px;
 	padding: 0 10px;
 	border-radius: var(--ctl-r);
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	font: 13px var(--sans);
 	color: var(--t3);
 	&:hover {
@@ -108,8 +108,8 @@
 	margin: 8px 10px 4px;
 	padding: 0 4px 0 10px;
 	border-radius: var(--ctl-r);
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	transition: box-shadow 0.15s var(--ease);
 	/* opened from the keyboard (/ or ⌘F): in place, no arrival */
 	.kg.searching & {
@@ -119,7 +119,7 @@
 .kg-search {
 	/* focused the moment it opens: an accent hairline, no glow */
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		transition: box-shadow 0s;
 	}
 	> .ico {
@@ -238,7 +238,7 @@
 		right: 3px;
 		width: 2px;
 		border-radius: 1px;
-		background: rgb(from var(--accent) r g b/80%);
+		background: var(--accent);
 		opacity: 0;
 		transition: opacity 0.15s var(--ease);
 	}
@@ -294,7 +294,7 @@
 		box-shadow: none;
 	}
 	&:focus-visible {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	/* the neutral selection plate steps up to --row-cur while the graph holds focus; the keyboard's ring is the
 	   plate's own edge (the house recipe, as the Files tree) */
@@ -302,7 +302,7 @@
 		background: var(--row-cur);
 	}
 	&:focus-visible .kg-row.sel.anchor::before {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 }
 .kg-rows {
@@ -326,16 +326,16 @@
 		background: transparent;
 	}
 	&:hover::before {
-		background: var(--row-hover);
+		background: var(--fill-2);
 	}
 	&:active::before {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	&.hit::before {
 		background: rgb(from var(--tg) r g b/8%);
 	}
 	&.sel::before {
-		background: var(--row-cur-idle);
+		background: var(--fill-3);
 	}
 	/* a contiguous range is one plate (graph.rs sel-up / sel-down) */
 	&.sel-up::before {
@@ -582,11 +582,11 @@
 	}
 	&.rm {
 		color: var(--t2);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		/* controls-lint: allow ref data chip in the graph */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			box-shadow: inset 0 0 0 1px var(--l3);
 		}
 		> .ico {
@@ -607,12 +607,12 @@
 		}
 	}
 	&.wt {
-		color: var(--live);
-		background: rgb(from var(--live) r g b/10%);
+		color: var(--live-ink);
+		background: var(--live-tint);
 		/* controls-lint: allow ref data chip in the graph */
-		box-shadow: inset 0 0 0 1px rgb(from var(--live) r g b/30%);
+		box-shadow: inset 0 0 0 1px var(--live-border);
 		&:hover {
-			background: rgb(from var(--live) r g b/17%);
+			background: var(--live-tint-strong);
 		}
 		> .ico {
 			color: var(--live);
@@ -630,12 +630,12 @@
 		padding: 0 6px;
 		font: 500 11px/1 var(--sans);
 		color: var(--t2);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		/* controls-lint: allow ref data chip in the graph */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		&:hover {
 			color: var(--t1);
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 }
@@ -657,15 +657,15 @@
 	place-items: center;
 	border-radius: 4px;
 	color: var(--t2);
-	background: var(--chip-bg);
+	background: var(--fill-2);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	.ico {
 		width: 10px;
 		height: 10px;
 	}
 	&.wt {
-		color: var(--live);
-		background: rgb(from var(--live) r g b/10%);
+		color: var(--live-ink);
+		background: var(--live-tint);
 	}
 }
 .kg-counts {
@@ -686,19 +686,19 @@
 .cnt {
 	&.st {
 		color: var(--ok-ink);
-		background: light-dark(rgb(from var(--ok) r g b/10%), rgb(from var(--ok) r g b/12%));
+		background: var(--ok-tint);
 	}
 	&.un {
 		color: var(--warn-ink);
-		background: light-dark(rgb(from var(--warn) r g b/10%), rgb(from var(--warn) r g b/12%));
+		background: var(--warn-tint);
 	}
 	&.cf {
 		color: var(--bad-ink);
-		background: light-dark(rgb(from var(--bad) r g b/10%), rgb(from var(--bad) r g b/12%));
+		background: var(--bad-tint);
 	}
 	&.wt {
-		color: var(--live);
-		background: rgb(from var(--live) r g b/10%);
+		color: var(--live-ink);
+		background: var(--live-tint);
 	}
 }
 
@@ -725,7 +725,7 @@
 	width: 5px;
 	height: 5px;
 	border-radius: 50%;
-	background: var(--l4);
+	background: var(--fill-4);
 }
 .kg-spin {
 	width: 12px;
@@ -770,11 +770,11 @@
 	place-items: center;
 	border-radius: 50%;
 	color: var(--t2);
-	background: light-dark(var(--card), var(--raise));
+	background: var(--bg-4);
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
-		0 0 0 8px rgb(from var(--accent) r g b/5%),
-		0 0 0 16px rgb(from var(--accent) r g b/2.5%);
+		0 0 0 8px var(--accent-border),
+		0 0 0 16px var(--accent-border);
 	.ico {
 		width: 19px;
 		height: 19px;
@@ -823,7 +823,7 @@
 			top: 0;
 			bottom: 0;
 			width: var(--kg-line);
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	.sk-dot {
@@ -832,7 +832,7 @@
 		width: 10px;
 		height: 10px;
 		border-radius: 50%;
-		background: var(--l3);
+		background: var(--fill-4);
 	}
 	.sk-msg {
 		flex: 0 1 var(--kg-msg);
@@ -843,7 +843,7 @@
 		display: block;
 		height: 9px;
 		border-radius: 5px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sk-end {
 		flex: none;
@@ -866,10 +866,10 @@
 	/* neutral faces (avatar.rs mounts no per-person hue): color in the graph means lanes alone */
 	color: var(--t1);
 	/* a control-tier face with a hairline, so a disc reads as an object on the dark sheet too */
-	background: light-dark(var(--l2), var(--ctl-bg));
+	background: light-dark(var(--fill-3), var(--fill-2));
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
-		0 0 0 1.5px var(--card);
+		0 0 0 1.5px var(--bg-4);
 	overflow: hidden;
 	&.has-img {
 		color: transparent;
@@ -905,7 +905,7 @@
 	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow:
-		0 0 0 1px rgb(from var(--accent) r g b/35%),
+		0 0 0 1px var(--accent-ring),
 		var(--pop-shadow);
 	animation: popIn 0.18s var(--out);
 }
@@ -929,8 +929,8 @@
 }
 @scope (.gb, .ks) {
 .drop-target {
-	box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%) !important;
-	background: rgb(from var(--accent) r g b/10%) !important;
+	box-shadow: inset 0 0 0 1.5px var(--accent-ring) !important;
+	background: var(--accent-tint) !important;
 }
 }
 
@@ -1027,8 +1027,8 @@
 	font: 500 11px/1 var(--sans);
 	white-space: nowrap;
 	color: var(--t1);
-	background: rgb(from var(--accent) r g b/8%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-border);
 	.nm {
 		min-width: 0;
 		overflow: hidden;
@@ -1043,7 +1043,7 @@
 	}
 	&.rm {
 		color: var(--t2);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		> .ico {
 			color: var(--t3);
@@ -1058,9 +1058,9 @@
 		}
 	}
 	&.wt {
-		color: var(--live);
-		background: rgb(from var(--live) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--live) r g b/30%);
+		color: var(--live-ink);
+		background: var(--live-tint);
+		box-shadow: inset 0 0 0 1px var(--live-border);
 		> .ico {
 			color: var(--live);
 		}
@@ -1147,7 +1147,7 @@
 .gb-swipe.ready {
 	color: var(--accent-ink);
 	box-shadow:
-		0 0 0 1px rgb(from var(--accent) r g b/40%),
+		0 0 0 1px var(--accent-ring),
 		var(--pop-shadow);
 }
 .gb.gb-swiping {
@@ -1165,7 +1165,7 @@ html.glass .gb {
 		visibility: visible;
 	}
 	&.gb-swiping .kd {
-		background: var(--panel);
+		background: var(--bg-3);
 	}
 }
 .gb {
@@ -1234,7 +1234,7 @@ html.glass .gb {
 			color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 			transition:
 				background-color 0s,
@@ -1296,7 +1296,7 @@ html.glass .gb {
 		height: 13px;
 	}
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	&[disabled] {
@@ -1330,7 +1330,7 @@ html.glass .gb {
 		}
 	}
 	&.busy {
-		color: var(--accent);
+		color: var(--accent-ink);
 		.ico {
 			animation: gbBusySpin 1.1s linear infinite;
 		}
@@ -1357,7 +1357,7 @@ html.glass .gb {
 		inset: 0;
 		z-index: -1;
 		border-radius: inherit;
-		background: var(--l1);
+		background: var(--fill-2);
 		opacity: 0;
 		pointer-events: none;
 		transition:

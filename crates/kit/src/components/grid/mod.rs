@@ -80,9 +80,8 @@
 //! (never an accent tint) with the current cell's ring, gray when the grid
 //! is not focused.
 //!
-//! **Styling** (`styles/grid.css`, classes `gr-*`): `--gr-bg` (opaque:
-//! the sticky parts cover the scrolled cells; default `--card`) and
-//! `--gr-head` (default `--tbl-head`) theme it.
+//! **Styling** (`styles/grid.css`, classes `gr-*`): the body is `--bg-3`
+//! (opaque: the sticky parts cover the scrolled cells), the header `--bg-4`.
 
 mod geom;
 mod input;

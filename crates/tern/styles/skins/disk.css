@@ -102,7 +102,7 @@
 		width: 1.5px;
 		height: 4px;
 		border-radius: 0 1px 1px 0;
-		background: rgb(from var(--t3) r g b / 60%);
+		background: var(--t4);
 	}
 
 	/* ---------- platter: the used wedge round the spindle */

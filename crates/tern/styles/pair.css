@@ -82,7 +82,7 @@
 		display: grid;
 		place-items: center;
 		color: #fff;
-		background: var(--ok-fill, var(--ok));
+		background: var(--ok-fill);
 		animation: tnPqPop 0.45s var(--out);
 		.ico {
 			width: 22px;
@@ -120,7 +120,7 @@
 		color: var(--t3);
 		white-space: nowrap;
 		&.gone {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 	.tn-pq-note {

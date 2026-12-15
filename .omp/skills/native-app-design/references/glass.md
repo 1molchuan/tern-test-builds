@@ -23,8 +23,8 @@ Glass belongs **only to the floating functional and navigation layer** above con
 | Partial-detent sheets (e.g. phone medium detent) | Yes | `--modal-filter`, ramping to solid as it rises to full height |
 | Media HUDs (lightbox, image/video/camera overlays, Carly live orb) | Yes | `glass(clear)` with bold bright glyphs (pair with a dim over bright media) |
 | Small text-heavy floating cards (notification cards, inbox cards) | Yes | `glass(frosted, var(--glass-tint))` |
-| **Content layer** (lists, tables, document bodies, cards/tiles in a scroll or canvas, inline chips, transcript items) | **Never** | Solid (`--panel`, `--card`, `--raise`, `--chip-bg`) |
-| **Full-height reading sheets** (phone large detent, settled expanded pane) | **Never** | Solid (`--pop-face` / `--panel`) |
+| **Content layer** (lists, tables, document bodies, cards/tiles in a scroll or canvas, inline chips, transcript items) | **Never** | Solid (`--bg-3`, `--bg-4`, `--bg-5`, `--fill-2`) |
+| **Full-height reading sheets** (phone large detent, settled expanded pane) | **Never** | Solid (`--bg-6` / `--bg-3`) |
 | **Glass on glass** (sticky headers/footers pinned inside a glass sheet) | **Never** | Plain `blur()` scroll-edge band (`--ov-frost`) or `mask-image` fade |
 | **Non-interactive status badges** painted over content | **Never** | Solid chip or quiet fill (glass reads as interactive) |
 | **Solid layout skins** (Tern dock layout) | **Never** | Solid `--dock-ink` (`--pop-filter: none`, `--modal-filter: none`) |
@@ -38,7 +38,7 @@ Tokens are defined in `crates/theme-geist/styles/theme.css`, themed in `crates/t
 - **Modals and sheets (`--modal-fill` / `--modal-filter`):** same material for palettes, pickers, dialogs, prefs sheets, and phone sheets, paired with `--modal-shadow` / `--modal-shadow-busy` over `--modal-dim`.
 - **`glass(clear)`:** only when **all three** hold: (1) over media-rich content (photos, video, camera, live glow), (2) the backdrop tolerates a dim if bright, and (3) foreground glyphs are bold and bright. Also used transiently on held slider/switch/segmented thumbs.
 - **`glass(frosted)`:** for small surfaces carrying dense text where size alone (`<160px`) would not frost them enough (notification/banner/inbox cards), and for inactive-window recession.
-- **Tints:** glass has no brand color by default — Tern's `--glass-tint` is the neutral theme hue, never the accent. The one exception is a single primary action on glass: `glass(regular, rgb(from var(--accent) r g b / 60%))`.
+- **Tints:** glass has no brand color by default — Tern's `--glass-tint` is the neutral theme hue, never the accent. The one exception is a single primary action on glass: `glass(regular, var(--accent-ring))`.
 - **Glass inks:** `--glass-t1`..`--glass-t4` and `--glass-l1`/`--glass-l2` for ink and hairlines on small flipping glass.
 - **When solid beats glass:** any reading surface, content card, list row, full-height sheet, or layout skin that deliberately opts out (dock).
 
@@ -46,10 +46,10 @@ Tokens are defined in `crates/theme-geist/styles/theme.css`, themed in `crates/t
 
 Glass is a state, not a static skin:
 
-1. **Glass → solid as a surface rises or settles for reading.** Phone sheets start as modal glass at the partial detent and ramp to opaque `--pop-face` via `--ps-rise` as they rise to full height. Omp phone sheets and pickers are glass at the medium detent and solid at large. The workplane expand droplet grows as `glass(clear)` → modal glass → solid card once settled. A lifted glimpse turns glass while dragged so panes underneath show through, then settles back to solid on drop.
+1. **Glass → solid as a surface rises or settles for reading.** Phone sheets start as modal glass at the partial detent and ramp to opaque `--bg-6` via `--ps-rise` as they rise to full height. Omp phone sheets and pickers are glass at the medium detent and solid at large. The workplane expand droplet grows as `glass(clear)` → modal glass → solid card once settled. A lifted glimpse turns glass while dragged so panes underneath show through, then settles back to solid on drop.
 2. **Held controls lift into `glass(clear)`.** Switches, sliders, and segmented thumbs stay solid at rest in the content layer and lift into `glass(clear)` only while pressed/dragged, returning to solid on release.
 3. **Unfocused window frosts.** On `html.inactive`, Tern switches `--pop-filter` and `--modal-filter` to `glass(frosted, var(--glass-tint))` so floating chrome visually recedes.
-4. **Increase Contrast goes solid.** Under `@media (prefers-contrast: more)`, floats take opaque `--pop-face` / `--tn-pop`, `backdrop-filter: none`, and a contrasting `1px` border/outline (the kernel also forces frosted if a raw `glass()` remains).
+4. **Increase Contrast goes solid.** Under `@media (prefers-contrast: more)`, floats take opaque `--bg-6` / `--bg-6`, `backdrop-filter: none`, and a contrasting `1px` border/outline (the kernel also forces frosted if a raw `glass()` remains).
 5. **Small glass flips with its backdrop; large glass never flips.** Small pills, bars, and tooltips set `-stencil-backdrop-sense: auto` so `:-stencil-backdrop-dark` flips `color-scheme` and `--glass-t1..4` ink. Menus, sidebars, palettes, and sheets keep the app's `color-scheme`.
 6. **Form with `formed%`, don't fade opacity.** Entrance keyframes ramp `backdrop-filter` from `glass(regular 0%)` (or `none`) to `var(--pop-filter)` / `var(--modal-filter)` while content fades on its own clock; exits unform the glass as the surface leaves.
 7. **Scroll-edge bands inside glass sheets stay plain blur.** Sticky headers or footers pinned inside a glass sheet use plain `blur()` (`--ov-frost`) or a `mask-image` fade — never a nested `glass()`.
@@ -98,7 +98,7 @@ Glass is a state, not a static skin:
 ```css
 /* BANNED: hand-rolled blur/saturate stacks, -webkit-backdrop-filter, fake rims/faces */
 .bad-glass {
-  background: rgb(from var(--pop-face) r g b / 92%); /* BANNED: opaque face kills glass() */
+  background: rgb(from var(--bg-6) r g b / 92%); /* BANNED: opaque face kills glass() */
   -webkit-backdrop-filter: blur(24px);               /* BANNED: no -webkit- prefix in native CSS */
   backdrop-filter: blur(24px) saturate(180%);        /* BANNED: use var(--pop-filter) / glass() */
   -stencil-rim: var(--rim);                          /* BANNED on glass: kernel draws its own light */

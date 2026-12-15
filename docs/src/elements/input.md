@@ -558,14 +558,14 @@ to its ring (a Send) and a secret's eye. Reach for them instead of building a
 every font size and act without taking the keys from your program.
 
 Addons draw in Tern's **field** look, kit's framed text field: a 30 px well
-(`--well`) in a hairline ring with 8 px corners that firms into the accent
+(`--bg-1`) in a hairline ring with 8 px corners that firms into the accent
 ring while the field has the focus. Any addon implies it; `variant` picks the
 look yourself:
 
 | `variant` | Look |
 | --- | --- |
 | `"well"` (default without addons) | The tinted one-line well above: `--l1`, one line plus 8 px, no ring until focused |
-| `"field"` (default with an addon) | Kit's framed field: 30 px, `--well`, hairline ring, the accent ring and a 3 px halo while focused |
+| `"field"` (default with an addon) | Kit's framed field: 30 px, `--bg-1`, hairline ring, the accent ring and a 3 px halo while focused |
 
 A field without addons and without `variant` keeps the well.
 
@@ -818,8 +818,8 @@ stretches (`align-self: flex-start`).
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `cells` | Separate 34×40 tiles on `--card` with an `--l2` hairline ring (`--l3` once filled), 18px tabular digits, a dash between groups; the active cell gets a 1.5px accent ring and a 3px accent halo | The default: sign-in codes, PINs |
-| `joined` | Each group one field (`--card`, `--l3` ring) split by `--l2` hairlines into 38×38 cells; the active cell is tinted with the accent | Dense forms and sheets, where six tiles read too loud |
+| `cells` | Separate 34×40 tiles on `--bg-4` with an `--l2` hairline ring (`--l3` once filled), 18px tabular digits, a dash between groups; the active cell gets a 1.5px accent ring and a 3px accent halo | The default: sign-in codes, PINs |
+| `joined` | Each group one field (`--bg-4`, `--l3` ring) split by `--l2` hairlines into 38×38 cells; the active cell is tinted with the accent | Dense forms and sheets, where six tiles read too loud |
 | `underline` | No boxes: digits over 2px rules (`--l3`, `--t4` filled, accent active), the hint below | Quiet flows, onboarding, a code on its own page |
 
 A typed character rises into its cell over .18 s; hover strengthens a cell's
@@ -1041,8 +1041,8 @@ The common props work too: `title`, `aria` (the combobox's name), `key`,
 
 | `variant` | Trigger | Menu | Use |
 | --- | --- | --- | --- |
-| `field` | Kit's `.sel-btn`: `--card` (dark `--raise`) with an `--l2` hairline ring; hover rings `--l3`; open, a 55% accent ring and a 3px accent halo | Glass `.pop.sel-menu`: an accent check before the current option, muted details | Forms, settings, dialogs |
-| `quiet` | No fill, no ring, the value at weight 500 after a `--t3` label; hover `--l1`, open and pressed `--l2` | The current option in `--t1` at weight 550 on the neutral idle plate (`--row-cur-idle`), no check column | Panel heads, bars, toolbars |
+| `field` | Kit's `.sel-btn`: `--bg-4` (dark `--bg-5`) with an `--l2` hairline ring; hover rings `--l3`; open, a 55% accent ring and a 3px accent halo | Glass `.pop.sel-menu`: an accent check before the current option, muted details | Forms, settings, dialogs |
+| `quiet` | No fill, no ring, the value at weight 500 after a `--t3` label; hover `--l1`, open and pressed `--l2` | The current option in `--t1` at weight 550 on the neutral idle plate (`--fill-3`), no check column | Panel heads, bars, toolbars |
 | either, `search = true` | Open: `field` turns into the search line inside its accent ring; `quiet` keeps its pill | `quiet`: the search line heads the menu on an `--l1` pill | More than a dozen options, or options from a search |
 
 The menu pops in with kit's `popIn` (.22s); a press scales the trigger to
@@ -1527,7 +1527,7 @@ what the label and value leave (at least 96px).
 | `variant` | Look | Use |
 | --- | --- | --- |
 | `default` | One row: the label in `--t2`, a 4px `--l2` track filled in `--t3` to a 14px white thumb, the value right in `12px` tabular `--t2` (`--t3` at the minimum). Hover deepens the fill to `--t2` | Settings, a column of related values, anything beside other controls |
-| `accent` | The label (`--t1`) and value over the track; the fill is `--accent`, the 16px thumb a `--card` disc in a 2.5px accent ring; ticks in `--l4` under the track and the end values in `11.5px` tabular `--t3` under them; hovering or dragging raises an inverted bubble with the value over the thumb | The one value a view or step is about: a model's temperature, a budget, a window |
+| `accent` | The label (`--t1`) and value over the track; the fill is `--accent`, the 16px thumb a `--bg-4` disc in a 2.5px accent ring; ticks in `--l4` under the track and the end values in `11.5px` tabular `--t3` under them; hovering or dragging raises an inverted bubble with the value over the thumb | The one value a view or step is about: a model's temperature, a budget, a window |
 
 A held thumb swells a little (to 114%, 112% in `accent`) and follows the
 pointer one to one; a click glides the thumb and fill there over .14 s. The
@@ -1807,7 +1807,7 @@ sheet), `actions` and the flex props.
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `default` | `--t2` text on `--chip-bg` with an `--l2` hairline ring; hover lifts to `--t1` on `--l2` | Most actions |
+| `default` | `--t2` text on `--fill-2` with an `--l2` hairline ring; hover lifts to `--t1` on `--l2` | Most actions |
 | `primary` | `--grad-ink` text on the brand gradient (`--grad`) with a soft accent glow | The one action the view exists for |
 | `quiet` | No fill, no ring, `--t2` text; hover tints `--l1` | Secondary actions in bars and heads, Cancel |
 | `danger` | `--bad` text on a 9% `--bad` tint, no ring; hover deepens the tint to 15% | The destructive action itself |
@@ -2151,7 +2151,7 @@ is open (a `select`, a `date`), the ring firms to the full tone and gains a
 **Children:** the control(s), laid out in a wrapping row 8px apart:
 `input` and `editor` grow to fill it (`flex: 1 1 140px`; fixed 180px in
 `row`), everything else keeps its own width. A one-line `input` inside a
-field takes the form-field face (28px, 8px corners, a `--card` face with an
+field takes the form-field face (28px, 8px corners, a `--bg-4` face with an
 `--l2` hairline ring) instead of its tinted well. A `row` of children works
 too.
 

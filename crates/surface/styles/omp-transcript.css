@@ -66,7 +66,7 @@
 		height: 44px;
 		min-height: 0;
 		border-radius: 22px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		> .tn-smedia-bar {
 			display: none;
@@ -233,7 +233,7 @@
 	.sf-work-shots > .sf-work-shot {
 		overflow: hidden;
 		border-radius: 8px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: 0 0 0 1px var(--l2);
 		cursor: zoom-in;
 		&:first-child,
@@ -309,10 +309,10 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.sf-work-stat.add {
-		color: var(--omp-toolDiffAdded, var(--ok));
+		color: var(--omp-toolDiffAdded, var(--ok-ink));
 	}
 	.sf-work-stat.del {
-		color: var(--omp-toolDiffRemoved, var(--bad));
+		color: var(--omp-toolDiffRemoved, var(--bad-ink));
 	}
 	.sf-work-counter {
 		display: flex;
@@ -323,7 +323,7 @@
 		border-radius: 5px;
 		&:hover,
 		&.sf-hc-open {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	.sf-hovercard.sf-work-preview {
@@ -458,7 +458,7 @@
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
-		box-shadow: 0 0 0 1.5px var(--tv-bg, var(--panel));
+		box-shadow: 0 0 0 1.5px var(--tv-bg, var(--bg-3));
 		background: var(--omp-warning, var(--warn));
 	}
 	.sf-work-row > .sf-work-ic[data-access='execute']::after {
@@ -472,7 +472,7 @@
 		color: var(--sf-c-error);
 	}
 	.sf-work-line[data-kind='receipt'][data-state='done'] > .sf-work-row > .sf-work-ic {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	.sf-work-row > .sf-work-text {
 		flex: 0 1 auto;
@@ -574,7 +574,7 @@
 		-stencil-text-duration: 180ms;
 	}
 	.sf-work-row > .sf-work-spot.sf-act:hover {
-		background: rgb(from var(--t3) r g b/12%);
+		background: var(--fill-3);
 		transition-duration: 0s;
 	}
 	.sf-work-row > .sf-work-spot.sf-act[data-tone='accent']:hover {
@@ -786,7 +786,7 @@
 			box-shadow 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			color: var(--t1);
 			transition:
 				background-color 0s,
@@ -794,7 +794,7 @@
 				transform 0.3s var(--out);
 		}
 		&:active {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			transform: scale(0.97);
 			transition: transform 0.1s var(--out);
 		}
@@ -803,7 +803,7 @@
 			color: var(--t1);
 			box-shadow:
 				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/18%);
+				0 0 0 3px var(--accent-border);
 		}
 		& .ico {
 			width: 14px;
@@ -814,14 +814,8 @@
 	/* ---------- user message: a head-less frame, the fill says "you" */
 	.sf-card[data-role='omp.user'] {
 		border-radius: 12px;
-		background: var(
-			--sf-tint-user,
-			light-dark(rgb(from var(--sf-user) r g b/5%), rgb(from var(--sf-user) r g b/6%))
-		);
-		box-shadow: none;
-	}
-	[data-theme='light'] .sf-card[data-role='omp.user'] {
-		box-shadow: inset 0 0 0 1px var(--l1);
+		background: light-dark(rgb(from var(--sf-user) r g b/5%), rgb(from var(--sf-user) r g b/6%));
+		box-shadow: inset 0 0 0 1px light-dark(var(--l1), transparent);
 	}
 	.sf-card[data-role='omp.user'] > .sf-card-body {
 		gap: var(--sf-inner-gap);
@@ -895,7 +889,7 @@
 		height: 132px;
 		padding: 6px 6px 26px;
 		border-radius: 10px;
-		background: var(--code-bg);
+		background: var(--bg-4);
 		box-shadow: inset 0 0 0 1px var(--rd-line, var(--l1));
 		transition: box-shadow 0.15s var(--ease);
 		> .sf-img-frame {
@@ -1221,7 +1215,7 @@
 		top: var(--sf-step-mid);
 		width: 1px;
 		height: 100%;
-		background: rgb(from var(--t3) r g b/45%);
+		background: var(--l4);
 		transition: height 0.32s var(--out);
 	}
 	.sf-rail > .sf-step:last-child::before {
@@ -1531,7 +1525,7 @@
 			color: var(--t1);
 			box-shadow:
 				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/18%);
+				0 0 0 3px var(--accent-border);
 		}
 	}
 	.sf-section[data-chat-part='thought']:hover > .sf-thought-copy,
@@ -1546,7 +1540,7 @@
 	}
 	/* the plate under the pointer; a press darkens it and dips the button */
 	.sf-section[data-chat-part='thought']:hover > .sf-thought-copy:hover {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -1554,7 +1548,7 @@
 			transform 0.3s var(--out);
 	}
 	.sf-section[data-chat-part='thought']:hover > .sf-thought-copy:active {
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
 	}
@@ -1642,11 +1636,11 @@
 	}
 	[data-role='omp.error.action']:first-child {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	[data-role='omp.error.action']:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -1654,7 +1648,7 @@
 			transform 0.3s var(--out);
 	}
 	[data-role='omp.error.action']:active {
-		background: var(--l3);
+		background: var(--fill-4);
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
 	}
@@ -1692,7 +1686,7 @@
 		color: var(--t4);
 	}
 	.sf-section[data-role='omp.notice.ttsr'] .sf-icon {
-		color: var(--sf-warn);
+		color: var(--warn);
 	}
 	.sf-section[data-role^='omp.notice.'] > .sf-section-body {
 		margin-left: 6px;
@@ -1701,7 +1695,7 @@
 		font-size: 12px;
 	}
 	[data-role='omp.marker.served-model'] .sf-icon {
-		color: var(--sf-warn);
+		color: var(--warn);
 	}
 
 	/* ---------- notice rows (omp.notice.<tone>): warnings, errors, background
@@ -1790,7 +1784,7 @@
 			white-space: nowrap;
 			text-box: trim-both cap alphabetic;
 			align-content: center;
-			background: var(--chip-bg);
+			background: var(--fill-2);
 			box-shadow: inset 0 0 0 1px var(--l2);
 			transition:
 				box-shadow 0.15s var(--ease),
@@ -1831,7 +1825,7 @@
 
 	/* ---------- custom, hook and skill messages: one frame in customMessageBg */
 	.sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) {
-		background: var(--sf-tint-custom, var(--sf-card-bg));
+		background: var(--sf-card-bg);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) > .sf-card-head .sf-head {
@@ -1847,9 +1841,6 @@
 		/* neutral card; the severity is the head's filled symbol */
 		background: var(--sf-card-bg);
 		box-shadow: inset 0 0 0 1px var(--l2);
-	}
-	.sf-card[data-role='omp.advisor'][data-tone='neutral'] {
-		background: var(--sf-tint-neutral, var(--sf-card-bg));
 	}
 	.sf-row[data-role='omp.advisor.head'] {
 		gap: 8px;
@@ -1885,19 +1876,19 @@
 		gap: 8px;
 		padding: 12px 16px 14px;
 		border-radius: 12px;
-		background: rgb(from var(--accent) r g b/5%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/16%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		transition: box-shadow 0.15s var(--ease);
 		animation: omp-arrive 0.28s var(--out) backwards;
 	}
 	.sf-col[data-role='omp.btw.note']:has(> .sf-row[data-role='omp.btw.note.head']:hover) {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		transition-duration: 0s;
 	}
 	.sf-col[data-role='omp.btw.note.active'] {
 		box-shadow:
 			inset 0 0 0 1.5px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/10%);
+			0 0 0 4px var(--accent-border);
 	}
 	/* the head sticks under the pane's top while the rest of a note taller than the pane scrolls, so
 	   × and copy stay in reach from the latest follow-up. It reaches to the card's ring (in by 14px,
@@ -1930,7 +1921,7 @@
 		}
 	}
 	.sf-md[data-role='omp.btw.followup'] .md {
-		color: var(--accent);
+		color: var(--accent-ink);
 	}
 	/* an answer: the md without a role, alone or around an `<inject>` block */
 	.sf-col[data-role='omp.btw.note.turn'] {
@@ -1959,7 +1950,7 @@
 	}
 	.sf-col[data-role='omp.btw.note.turn'] + .sf-col[data-role='omp.btw.note.turn'] {
 		padding-top: 10px;
-		box-shadow: inset 0 1px 0 rgb(from var(--accent) r g b/18%);
+		box-shadow: inset 0 1px 0 var(--accent-border);
 	}
 	.sf-text:is([data-role='omp.btw.note.status'], [data-role='omp.btw.pending']) {
 		font: 12px/1.4 var(--sans);
@@ -2003,7 +1994,7 @@
 	}
 	.sf-icon[data-role='omp.btw.note.tool']:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition-duration: 0s;
 	}
 	/* folded: the tag and the question on one line; the pointer brings it to full ink */
@@ -2036,7 +2027,7 @@
 	}
 	.sf-row[data-role='omp.btw.note.folded']:hover {
 		color: var(--t1);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		transition-duration: 0s;
 	}
 
@@ -2056,23 +2047,23 @@
 		gap: 6px;
 		padding: 10px 16px 12px;
 		border-radius: 12px;
-		background: rgb(from var(--accent) r g b/5%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/16%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		transition: box-shadow 0.15s var(--ease);
 		animation: omp-arrive 0.28s var(--out) backwards;
 	}
 	.sf-col[data-role='omp.tan.note'][data-status='failed'] {
-		background: rgb(from var(--bad) r g b/5%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 	.sf-col[data-role='omp.tan.note']:has(> .sf-row.sf-act[data-role='omp.tan.note.head']:hover) {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		transition-duration: 0s;
 	}
 	.sf-col[data-role='omp.tan.note.active'] {
 		box-shadow:
 			inset 0 0 0 1.5px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/10%);
+			0 0 0 4px var(--accent-border);
 	}
 	.sf-row[data-role='omp.tan.note.head'] {
 		align-self: stretch;
@@ -2134,7 +2125,7 @@
 	}
 	.sf-icon[data-role='omp.tan.note.tool']:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition-duration: 0s;
 	}
 	/* the live line: a pulse, the tool in mono, its intent or arguments, its clock */
@@ -2244,7 +2235,7 @@
 	}
 	.sf-row[data-role='omp.tan.note.folded']:hover {
 		color: var(--t1);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		transition-duration: 0s;
 	}
 
@@ -2261,8 +2252,8 @@
 		gap: 14px;
 		padding: 12px var(--ask-x) 0;
 		border-radius: 12px;
-		background: rgb(from var(--accent) r g b/5%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/16%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		animation: omp-arrive 0.28s var(--out) backwards;
 		> :is([data-role='omp.ask.card.body'], [data-role='omp.ask.skip']):last-child {
 			margin-bottom: 12px;
@@ -2298,7 +2289,7 @@
 		margin: 4px -8px;
 		padding: 14px 18px;
 		border-radius: 10px;
-		background: light-dark(var(--pop-face), var(--raise));
+		background: var(--bg-5);
 		box-shadow:
 			0 0 0 1px var(--l1),
 			0 1px 2px rgb(0 0 0 / 6%);
@@ -2332,7 +2323,7 @@
 		}
 	}
 	.sf-col[data-role='omp.ask.fold']:hover {
-		background-color: rgb(from var(--accent) r g b/6%);
+		background-color: var(--accent-tint);
 		transition-duration: 0s;
 	}
 	/* a fieldset of several fields, folded field by field */
@@ -2367,7 +2358,7 @@
 		height: 30px;
 		padding: 5px 10px;
 		border-radius: 8px;
-		background: var(--l1);
+		background: var(--fill-2);
 		font: 13px/20px var(--sans);
 	}
 	/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate */
@@ -2376,7 +2367,7 @@
 		gap: 0;
 		padding: 2px;
 		border-radius: var(--ctl-r);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.sf-row[data-role='omp.ask.pills']
 		> .sf-button:is([data-role='omp.ask.pill'], [data-role='omp.ask.pill.more']) {
@@ -2395,7 +2386,7 @@
 	}
 	.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill'].on {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill.more'] {
 		color: var(--t3);
@@ -2411,7 +2402,7 @@
 	}
 	.sf-col[data-role='omp.ask.fold'] > .sf-text[data-role='omp.ask.error'] {
 		font: 13px/17px var(--sans);
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	.sf-text[data-role='omp.ask.skip'] {
 		font: 500 13px/18px var(--sans);
@@ -2421,7 +2412,7 @@
 		gap: 8px;
 		margin: 0 calc(0px - var(--ask-x));
 		padding: 10px var(--ask-x) 12px;
-		box-shadow: inset 0 1px 0 rgb(from var(--accent) r g b/14%);
+		box-shadow: inset 0 1px 0 var(--accent-border);
 		[data-role='omp.ask.summary'] {
 			flex: 1 1 0;
 			min-width: 0;
@@ -2439,7 +2430,6 @@
 	   gone card of their tone. Round buttons and a dot per card sit under the stack; once every
 	   card is decided the stack holds the done panel (`omp.swipe.done`). */
 	:is(.sf-col[data-role='omp.swipe.deck'], .sf-row[data-role='omp.swipe.buttons']) {
-		--swipe-face: light-dark(#fff, color-mix(in srgb, var(--raise), #fff 3%));
 		--swipe-r: 18px;
 		--swipe-words-w: 300px;
 		--swipe-diagram-w: 680px;
@@ -2520,7 +2510,7 @@
 		position: relative;
 		overflow: hidden;
 		border-radius: var(--swipe-r);
-		background: var(--swipe-face);
+		background: var(--bg-4);
 		box-shadow: var(--swipe-shadow);
 		transform-origin: 50% 100%;
 		user-select: none;
@@ -2556,12 +2546,12 @@
 		}
 		&[data-swipe='right'] {
 			box-shadow:
-				0 0 0 2px var(--sf-ok),
+				0 0 0 2px var(--ok),
 				var(--swipe-shadow);
 		}
 		&[data-swipe='left'] {
 			box-shadow:
-				0 0 0 2px var(--sf-bad),
+				0 0 0 2px var(--bad),
 				var(--swipe-shadow);
 		}
 		&[data-swipe='up'] {
@@ -2629,13 +2619,12 @@
    quiet ground where their shape and the card's differ */
 @scope (.sf-region) {
 	.sf-col[data-role='omp.swipe.media'] {
-		--swipe-ground: light-dark(#f2f4f8, #16171b);
 		flex: 1 1 0;
 		min-height: 0;
 		overflow: hidden;
 		align-items: stretch;
 		justify-content: center;
-		background: var(--swipe-ground);
+		background: var(--bg-2);
 		> .sf-image {
 			flex: 1 1 0;
 			min-height: 0;
@@ -2677,7 +2666,7 @@
 			flex: 1 0 auto;
 		}
 		> .sf-md {
-			--fig-paper: var(--swipe-ground);
+			--fig-paper: var(--bg-2);
 			display: flex;
 			flex-direction: column;
 			flex: 1 0 auto;
@@ -2713,7 +2702,7 @@
 				padding: 0 2px;
 				border: 0;
 				border-radius: 8px;
-				background: var(--swipe-face);
+				background: var(--bg-4);
 				box-shadow: 0 0 0 1px var(--l1);
 				opacity: 0;
 				transition: opacity 0.15s var(--ease);
@@ -2771,10 +2760,10 @@
 		background:
 			radial-gradient(
 				120% 80% at 0% 0%,
-				rgb(from var(--accent) r g b / light-dark(9%, 14%)),
+				var(--accent-tint),
 				transparent 70%
 			),
-			var(--swipe-face);
+			var(--bg-4);
 		> .sf-col[data-role='omp.swipe.copy'] {
 			flex: 1 1 auto;
 			justify-content: center;
@@ -2806,7 +2795,7 @@
 		padding: 3px 10px 2px;
 		border: 3px solid var(--tc);
 		border-radius: 9px;
-		background: light-dark(rgb(255 255 255 / 78%), rgb(0 0 0 / 45%));
+		background: light-dark(color-mix(in srgb, var(--bg-3) 78%, transparent), rgb(0 0 0 / 45%));
 		color: var(--tc);
 		font: 800 28px/1.1 var(--sans);
 		letter-spacing: 0.08em;
@@ -2869,13 +2858,13 @@
 		background:
 			radial-gradient(
 				90% 70% at 50% 0%,
-				rgb(from var(--accent) r g b / light-dark(16%, 22%)),
+				var(--accent-tint-strong),
 				transparent 72%
 			),
-			var(--swipe-face);
+			var(--bg-4);
 		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b / 30%),
-			0 14px 32px -12px rgb(from var(--accent) r g b / 40%);
+			0 0 0 1px var(--accent-border),
+			0 14px 32px -12px var(--accent-ring);
 		animation: omp-swipe-done 0.5s var(--out) backwards;
 		&::before {
 			content: '✓';
@@ -2885,12 +2874,8 @@
 			height: 52px;
 			margin-bottom: 6px;
 			border-radius: 50%;
-			background: linear-gradient(
-				140deg,
-				color-mix(in oklab, var(--accent-fill, var(--accent)), #fff 22%),
-				var(--accent-fill, var(--accent))
-			);
-			box-shadow: 0 6px 16px -4px rgb(from var(--accent) r g b / 55%);
+			background: linear-gradient(140deg, var(--accent-fill-hover), var(--accent-fill));
+			box-shadow: 0 6px 16px -4px var(--accent-ring);
 			color: #fff;
 			font: 700 26px/1 var(--sans);
 		}
@@ -2962,7 +2947,7 @@
 			/* controls-lint: allow desktop icon-only circle (swipe ✓/✗) */
 			border-radius: 50%;
 			color: var(--tc, var(--t2));
-			background: var(--swipe-face, light-dark(#fff, var(--raise)));
+			background: var(--bg-4);
 			/* controls-lint: allow desktop icon-only circle (swipe ✓/✗) */
 			box-shadow:
 				inset 0 0 0 1.5px rgb(from var(--tc, var(--t3)) r g b / 30%),
@@ -2971,7 +2956,7 @@
 			font: 600 25px/1 var(--sans);
 			&:hover {
 				color: var(--tc, var(--t1));
-				background: color-mix(in srgb, var(--swipe-face, var(--raise)), var(--tc, var(--t3)) 9%);
+				background: color-mix(in srgb, var(--bg-4), var(--tc, var(--t3)) 9%);
 				/* controls-lint: allow desktop icon-only circle (swipe ✓/✗) */
 				box-shadow:
 					inset 0 0 0 1.5px rgb(from var(--tc, var(--t3)) r g b / 55%),
@@ -3207,7 +3192,7 @@
 		width: 14px;
 		height: 14px;
 		margin-top: 2px;
-		color: var(--sf-warn);
+		color: var(--warn);
 	}
 	[data-role='omp.welcome.tip-text'] {
 		flex: 0 1 auto;
@@ -3219,7 +3204,7 @@
 		padding: 0 7px;
 		border-radius: 999px;
 		font: 600 11px/18px var(--sans);
-		background: rgb(from var(--accent) r g b/12%);
+		background: var(--accent-tint);
 	}
 }
 @keyframes omp-welcome-rise {
@@ -3289,13 +3274,13 @@
 /* omp's three colors sweep through the stops, then each settles in the ink */
 @keyframes omp-welcome-s0 {
 	0% {
-		stop-color: light-dark(#0f9fb5, #5ad8e6);
+		stop-color: var(--data-4);
 	}
 	35% {
-		stop-color: light-dark(#7a3fe6, #9b4dff);
+		stop-color: var(--data-7);
 	}
 	65% {
-		stop-color: light-dark(#d6259f, #ed4abf);
+		stop-color: var(--data-3);
 	}
 	100% {
 		stop-color: var(--t1);
@@ -3304,13 +3289,13 @@
 
 @keyframes omp-welcome-s1 {
 	0% {
-		stop-color: light-dark(#d6259f, #ed4abf);
+		stop-color: var(--data-3);
 	}
 	35% {
-		stop-color: light-dark(#0f9fb5, #5ad8e6);
+		stop-color: var(--data-4);
 	}
 	65% {
-		stop-color: light-dark(#7a3fe6, #9b4dff);
+		stop-color: var(--data-7);
 	}
 	100% {
 		stop-color: var(--t1);
@@ -3319,13 +3304,13 @@
 
 @keyframes omp-welcome-s2 {
 	0% {
-		stop-color: light-dark(#7a3fe6, #9b4dff);
+		stop-color: var(--data-7);
 	}
 	35% {
-		stop-color: light-dark(#d6259f, #ed4abf);
+		stop-color: var(--data-3);
 	}
 	65% {
-		stop-color: light-dark(#0f9fb5, #5ad8e6);
+		stop-color: var(--data-4);
 	}
 	100% {
 		stop-color: var(--t1);
@@ -3367,8 +3352,8 @@
 	   (far enough that a run of picks joins across the block gap) */
 	[data-mark='pick'] {
 		border-radius: var(--row-r);
-		background: var(--row-cur-idle);
-		box-shadow: 0 0 0 calc(var(--sf-block-gap) / 2 + 1px) var(--row-cur-idle);
+		background: var(--fill-3);
+		box-shadow: 0 0 0 calc(var(--sf-block-gap) / 2 + 1px) var(--fill-3);
 	}
 	/* on the rewind page the picked item is a dashed outline instead: an outline takes no room, so stepping
 	   moves nothing; a prompt's rings its bubble */
@@ -3376,7 +3361,7 @@
 		background: none;
 		box-shadow: none;
 		border-radius: var(--row-r);
-		outline: 1.5px dashed rgb(from var(--accent) r g b / 80%);
+		outline: 1.5px dashed var(--accent-ring);
 		outline-offset: 3px;
 	}
 }
@@ -3385,7 +3370,7 @@
 	:scope.sf-region[data-surface='omp.rewind'] .sf-card[data-role='omp.user'][data-mark='pick'] {
 		outline: none;
 		> .sf-card-body {
-			outline: 1.5px dashed rgb(from var(--accent) r g b / 80%);
+			outline: 1.5px dashed var(--accent-ring);
 			outline-offset: 3px;
 		}
 	}
@@ -3413,7 +3398,6 @@
 	   and badge stay inside the element's box (its right padding): a one-line text whose box something
 	   overflows reads as text too long for it and is cut to "…" (kinds/text.rs `fit`). */
 	.sf-main[data-surface='omp.rewind'] > [data-role='omp.rewind.fork'] {
-		--rw-fork: light-dark(#4f7fd1, #6e9bd8);
 		position: relative;
 		height: 0;
 		margin-top: 0;
@@ -3423,7 +3407,7 @@
 		text-align: right;
 		transform: translate(66px, 5px);
 		font: 15px/30px var(--sans);
-		color: var(--rw-fork);
+		color: var(--accent-ink);
 		cursor: pointer;
 		/* the glyph alone on the line, centered in the ring: the count is the badge's (rewind.rs:
 		   `data-count`) */
@@ -3445,11 +3429,11 @@
 			width: 30px;
 			height: 30px;
 			border-radius: 50%;
-			box-shadow: inset 0 0 0 1.5px rgb(from var(--rw-fork) r g b / 75%);
+			box-shadow: inset 0 0 0 1.5px var(--accent-ring);
 			transition: background-color 0.15s var(--ease);
 		}
 		&:hover::before {
-			background: rgb(from var(--rw-fork) r g b / 14%);
+			background: var(--accent-tint);
 		}
 		/* the count on a badge over the ring's lower right, cut out of it by a ring of the page */
 		&::after {
@@ -3461,9 +3445,9 @@
 			height: 16px;
 			padding: 0 4px;
 			border-radius: 8px;
-			background: var(--rw-fork);
-			box-shadow: 0 0 0 2px var(--tv-bg, var(--panel));
-			color: var(--tv-bg, var(--panel));
+			background: var(--accent);
+			box-shadow: 0 0 0 2px var(--bg-3);
+			color: var(--bg-3);
 			font: 700 9.5px/16px var(--sans);
 			font-variant-numeric: tabular-nums;
 			text-align: center;
@@ -3484,7 +3468,7 @@
 		gap: var(--sf-block-gap);
 		padding: 12px 14px 14px 18px;
 		border-radius: 14px;
-		background: var(--tv-bg, var(--panel));
+		background: var(--tv-bg, var(--bg-3));
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
 			0 1px 2px rgb(0 0 0 / 0.08),
@@ -3508,7 +3492,7 @@
 		gap: 6px 14px;
 		padding: 9px 14px;
 		border-radius: 12px;
-		background: var(--pop-face);
+		background: var(--bg-6);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		font: 12px/1.4 var(--sans);
 	}

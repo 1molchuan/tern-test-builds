@@ -34,8 +34,8 @@
 		"Segoe UI",
 		Roboto,
 		sans-serif;
-	color: rgba(0, 0, 0, 0.85);
-	background: rgba(246, 246, 246, 0.8);
+	color: CanvasText;
+	background: color-mix(in srgb, Canvas 80%, transparent);
 	-webkit-backdrop-filter: blur(24px) saturate(1.8);
 	backdrop-filter: blur(24px) saturate(1.8);
 	box-shadow:
@@ -62,7 +62,7 @@
 	white-space: nowrap;
 }
 .stencil-menu-row[data-active] {
-	background: #0a64d9;
+	background: SelectedItem;
 	color: #fff;
 }
 @supports (color: AccentColor) {
@@ -131,7 +131,7 @@
 .stencil-menu-separator {
 	height: 1px;
 	margin: 5px 10px;
-	background: rgba(0, 0, 0, 0.1);
+	background: color-mix(in srgb, CanvasText 10%, transparent);
 }
 .stencil-menu-header {
 	padding: 5px 10px 2px 22px;
@@ -143,15 +143,13 @@
 }
 @media (prefers-color-scheme: dark) {
 	.stencil-menu {
-		color: rgba(255, 255, 255, 0.88);
-		background: rgba(38, 38, 40, 0.78);
 		box-shadow:
 			0 0 0 0.5px rgba(0, 0, 0, 0.7),
 			inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
 			0 10px 30px rgba(0, 0, 0, 0.45);
 	}
 	.stencil-menu-separator {
-		background: rgba(255, 255, 255, 0.12);
+		background: color-mix(in srgb, CanvasText 10%, transparent);
 	}
 }
 @media (prefers-reduced-motion: reduce) {

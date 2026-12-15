@@ -86,7 +86,7 @@
 			background: currentColor;
 		}
 		&.away {
-			color: var(--accent-ink, var(--accent));
+			color: var(--accent-ink, var(--accent-ink));
 			pointer-events: auto;
 		}
 	}
@@ -135,22 +135,22 @@
 			color: var(--t4);
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&.today {
 			font-weight: 550;
 			color: white;
 			background: var(--accent-fill);
 			&:hover {
-				background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+				background: var(--accent-fill-hover);
 			}
 		}
 		&.today.out {
-			color: var(--accent-ink, var(--accent));
-			background: rgb(from var(--accent) r g b / 12%);
+			color: var(--accent-ink, var(--accent-ink));
+			background: var(--accent-tint);
 		}
 	}
 
@@ -175,13 +175,13 @@
 			text-overflow: ellipsis;
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			.wgc-clock-cp {
 				opacity: 1;
 			}
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	.wgc-clock-cp {
@@ -209,7 +209,7 @@
 		place-items: center;
 		width: 12px;
 		height: 12px;
-		color: var(--ok);
+		color: var(--ok-ink);
 		svg {
 			width: 12px;
 			height: 12px;

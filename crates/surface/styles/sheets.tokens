@@ -23,7 +23,6 @@
 --bud-tab       *
 --bud-tab-flat  *
 --cc            <color>
---cn-pane       <color>
 --ctx-bud-x     <length>
 --depth         <integer> inline
 --fleet-c       <color>
@@ -41,7 +40,6 @@
 --px            <number>  inline
 --r             <number>  inline
 --sc            <color>   inline
---sf-bad        <color>
 --sf-block-gap  <length>
 --sf-bud-w      <length>  inline
 --sf-c-accent   <color>
@@ -69,15 +67,13 @@
 --sf-lh         <length>
 --sf-lift       <shadow>
 --sf-meter      <number>  inline
---sf-muted      <color>
---sf-ok         <color>
 --sf-popup-rows <number>  inline
 --sf-room       <length>  inline
 --sf-shade      <color>
 --sf-tab        <number>  inline
 --sf-tray-ring  <color>
 --sf-user       <color>
---sf-warn       <color>
+--sh-band       <length>
 --tc            <color>
 --v             <number>  inline
 --w             <number>  inline

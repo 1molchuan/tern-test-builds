@@ -27,14 +27,14 @@
 	}
 	/* the edge answers the pointer at once and eases back */
 	.sf-block:hover::before {
-		background: var(--l3);
+		background: var(--fill-4);
 		transition: background 0s;
 	}
 	.sf-block[data-state='running']::before {
-		background: rgb(from var(--live) r g b/40%);
+		background: var(--live-ring);
 	}
 	.sf-block.failed::before {
-		background: rgb(from var(--sf-bad) r g b/50%);
+		background: var(--bad-ring);
 	}
 	.sf-block-body {
 		display: flex;
@@ -107,7 +107,7 @@
 					box-shadow 0.15s var(--ease);
 			}
 			&:active:not(.sel) {
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 				transition: background-color 0s;
 			}
 		}
@@ -200,13 +200,13 @@
 	   itself is carried by the head's leading icon and word. One tone carrier
 	   per block: a failed block's rail stays quiet when its cards are toned */
 	.sf-block-body .sf-card[data-tone]:not([data-tone='neutral'], [data-role='lens.build.issue'], .selected) {
-		background: color-mix(in srgb, var(--tc) 6%, var(--card));
+		background: color-mix(in srgb, var(--tc) 6%, var(--bg-4));
 		box-shadow:
 			0 0 0 1px var(--l1),
 			0 1px 2px light-dark(rgb(0 0 0/5%), rgb(0 0 0/28%));
 	}
 	.sf-block.failed:has(.sf-card[data-tone='error'])::before {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	/* the snippet inside a toned card sits flat: no box ring of its own */
 	.sf-block-body .sf-card[data-tone] .sf-code {
@@ -215,7 +215,7 @@
 	/* an error code (E0308) is a fact, not a success */
 	.sf-block-body .sf-card .sf-t-code {
 		color: var(--t2);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 	}
 	/* structural heads are chrome: the UI face at 550, whatever the region's */
 	.sf-block-body :is(.sf-section-head, .sf-card-head) .sf-head {
@@ -371,7 +371,7 @@
 		height: 16px;
 		padding: 1px;
 		border-radius: 6px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	/* both answer on the press: in at once, out over .15s, the release over .3s */
 	.sf-block-opt {
@@ -396,7 +396,7 @@
 	}
 	.sf-block-opt.on {
 		color: var(--t1);
-		background: var(--card);
+		background: var(--bg-4);
 		box-shadow: 0 0 0 1px var(--l2);
 	}
 	.sf-block-copy {
@@ -413,7 +413,7 @@
 			transform 0.3s var(--out);
 	}
 	.sf-block-copy:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background 0s,
@@ -435,10 +435,10 @@
 			transform 0.1s var(--out);
 	}
 	.sf-block-opt:not(.on):active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sf-block-copy:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sf-block-opt:focus-visible,
 	.sf-block-copy:focus-visible {
@@ -499,7 +499,7 @@
 				box-shadow: none;
 				&::before {
 					content: '⊗';
-					color: var(--bad);
+					color: var(--bad-ink);
 				}
 			}
 		}
@@ -527,7 +527,7 @@
 			.sf-block-opt, .sf-block-copy {
 				height: 20px;
 				&:hover {
-					background: var(--l1);
+					background: var(--fill-2);
 				}
 			}
 			.sf-block-copy {
@@ -590,7 +590,7 @@
 			}
 			> .sf-code {
 				border-radius: 6px;
-				background: var(--l1);
+				background: var(--fill-2);
 				.sf-ln.mk {
 					background: none;
 					box-shadow: none;

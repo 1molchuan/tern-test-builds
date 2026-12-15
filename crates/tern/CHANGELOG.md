@@ -83,6 +83,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **One surface ladder in every theme**: pages, panes, cards, raised cards and popovers step evenly off each theme's background, so cards stay apart on white light themes and in dark themes such as Nord, Dracula and Celestial, and settings groups sit a step off frosted sheets instead of standing out of them
 - Panes you aren't typing in or pointing at redraw their output and long-running animations at up to 30 fps, leaving the pane you're using smoother; new animations still play at full speed for their first seconds (`TERN_FOCUS_PACE=0` turns this off)
 - **Themes go by their names**: a theme's dark and light versions are one theme (Nord, Tokyo Night, GitHub) instead of `dark-nord` and `light-nord`, and your picks carry over
 - Change theme… and Settings › Appearance › Theme list one appearance's themes at a time; their Dark | Light switch (⇥ in the picker) picks the other appearance's theme, so a dark theme is never kept for light
@@ -406,6 +407,10 @@ versions (`src/changelog.rs`).
 - With a browser page focused, ⌘F's find field takes what you type instead of the page's own shortcuts
 - Key sequences such as ctrl+b>h work while a browser page has focus
 - ⌥ shortcuts such as ⌥X and ⌥N work while a browser block's page has focus on macOS
+
+### Breaking Changes
+
+- Plugin and theme CSS: surfaces are now `--bg-1` (fields) to `--bg-6` (opaque popovers) and washes `--fill-1` to `--fill-4`; the old page, panel, card, raise, well, code, chip, control and ink variables are gone, and each status color gains `-tint`, `-tint-strong`, `-border` and `-ring` variants
 
 ## 0.9.56
 

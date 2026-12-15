@@ -13,7 +13,7 @@
 	flex-direction: column;
 	min-width: 0;
 	min-height: 0;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	color: var(--tv-fg);
 }
 
@@ -128,7 +128,7 @@
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background 0s,
@@ -140,7 +140,7 @@
 		transition: transform 0.1s var(--out);
 	}
 	&.open {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 	}
 	&:focus-visible {
@@ -148,7 +148,7 @@
 		color: var(--t1);
 		box-shadow:
 			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+			inset 0 0 0 3px var(--accent-border);
 	}
 }
 .ed-loc-name {
@@ -227,9 +227,9 @@
 	border-radius: var(--ctl-r);
 	font: 12px var(--sans);
 	color: var(--t1);
-	background: var(--fld-bg);
+	background: var(--bg-1);
 	/* it shows focused: a hairline of accent, no glow */
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+	box-shadow: inset 0 0 0 1px var(--accent-ring);
 }
 .ed-bar {
 	&.loc-edit {
@@ -375,7 +375,7 @@
 	font: 500 11px/1 var(--sans);
 	white-space: nowrap;
 	color: var(--t3);
-	background: var(--ctl-bg);
+	background: var(--fill-2);
 	.ico {
 		width: 11px;
 		height: 11px;
@@ -392,11 +392,11 @@
 .ed-chip {
 	&.warn {
 		color: var(--warn-ink);
-		background: rgb(from var(--warn) r g b/10%);
+		background: var(--warn-tint);
 	}
 	&.accent {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 	}
 	&.updated {
 		animation: tnRise 0.25s var(--out);
@@ -410,7 +410,7 @@ button.ed-chip {
 	cursor: default;
 	transition: background 0.15s var(--ease);
 	&:hover {
-		background: rgb(from var(--warn) r g b/16%);
+		background: var(--warn-tint-strong);
 		transition: background 0s;
 	}
 }
@@ -436,7 +436,7 @@ button.ed-chip {
 		justify-content: center;
 		font-variant-numeric: tabular-nums;
 		color: var(--warn-ink);
-		background: rgb(from var(--warn) r g b/12%);
+		background: var(--warn-tint);
 	}
 }
 button.ed-chip.git {
@@ -444,7 +444,7 @@ button.ed-chip.git {
 		background 0.15s var(--ease),
 		color 0.15s var(--ease);
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 		transition:
 			background 0s,
@@ -464,13 +464,13 @@ button.ed-chip.git {
 	padding: 0 8px 0 12px;
 	font-size: 13px;
 	color: var(--t1);
-	background: rgb(from var(--warn) r g b/8%);
-	box-shadow: inset 0 -1px 0 rgb(from var(--warn) r g b/20%);
+	background: var(--warn-tint);
+	box-shadow: inset 0 -1px 0 var(--warn-border);
 	animation: edBar 0.28s var(--out);
 	&.deleted {
-		background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/8%));
+		background: var(--bad-tint);
 		box-shadow: inset 0 -1px 0
-			light-dark(rgb(from var(--bad) r g b/18%), rgb(from var(--bad) r g b/20%));
+			var(--bad-border);
 	}
 }
 .ed-bar-ic {
@@ -497,8 +497,7 @@ button.ed-chip.git {
 	white-space: nowrap;
 }
 /* a video (desktop; the phone keeps its pill): the picture takes the whole view and the toolbar
-   is a glass sheet over its top edge, the player's media-HUD material (av.css) with its inks
-   white, down while the video is paused or shows its controls (`hud`) or the pointer or focus is
+   is a glass sheet over its top edge, the player's media-HUD material (av.css) with its glass inks, down while the video is paused or shows its controls (`hud`) or the pointer or focus is
    in the bar, up while it plays */
 :scope.ed[data-mode='video']:not(.touch) > .ed-bar {
 	position: absolute;
@@ -507,17 +506,17 @@ button.ed-chip.git {
 	left: 0;
 	right: 0;
 	color-scheme: dark;
-	--t1: #fff;
-	--t2: rgb(255 255 255 / 80%);
-	--t3: rgb(255 255 255 / 62%);
-	--t4: rgb(255 255 255 / 40%);
-	--l1: rgb(255 255 255 / 10%);
-	--l2: rgb(255 255 255 / 14%);
-	--l3: rgb(255 255 255 / 20%);
-	--ctl-bg: rgb(255 255 255 / 10%);
-	--ctl-bg-hover: rgb(255 255 255 / 16%);
-	--ctl-bg-press: rgb(255 255 255 / 22%);
-	--fld-bg: rgb(255 255 255 / 10%);
+	--t1: var(--glass-t1);
+	--t2: var(--glass-t2);
+	--t3: var(--glass-t3);
+	--t4: var(--glass-t4);
+	--l1: var(--glass-l1);
+	--l2: var(--glass-l2);
+	--l3: var(--glass-l2);
+	--fill-2: var(--glass-l1);
+	--fill-3: var(--glass-l2);
+	--fill-4: var(--glass-l2);
+	--bg-1: var(--glass-l1);
 	color: var(--t2);
 	background: rgb(0 0 0 / 35%);
 	backdrop-filter: glass(clear);
@@ -556,7 +555,7 @@ button.ed-chip.git {
 		justify-content: flex-start;
 		flex-direction: column;
 		gap: 0;
-		padding: 10px 0 0 calc(var(--ed-gutter, 55px) + 8px);
+		padding: 10px 0 0 63px;
 		opacity: 0;
 		transition: opacity 0.2s var(--ease);
 		&.skeleton-on {
@@ -565,7 +564,7 @@ button.ed-chip.git {
 	}
 }
 .ed-skel {
-	height: var(--ed-row, 18px);
+	height: 18px;
 	width: 100%;
 	display: flex;
 	align-items: center;
@@ -594,7 +593,7 @@ button.ed-chip.git {
 	max-width: min(480px, 100%);
 	border-radius: var(--r-card);
 	/* a card in the view, not a float (content, so no glass): solid, the popover color */
-	background: var(--pop-face);
+	background: var(--bg-6);
 	box-shadow: var(--pop-shadow);
 	animation: tnRise 0.32s var(--out);
 }
@@ -614,12 +613,12 @@ button.ed-chip.git {
 	display: grid;
 	place-items: center;
 	color: var(--bad-ink);
-	background: rgb(from var(--bad) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/20%);
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
 }
 .ed-meta-ic {
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .ed-err-ic .ico,
@@ -699,7 +698,7 @@ button.ed-chip.git {
 	margin: 8px 0 0;
 	padding: 8px 10px;
 	border-radius: 6px;
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	font: 11px/1.45 var(--mono);
 	color: var(--t1);
@@ -773,7 +772,7 @@ button.ed-chip.git {
 	margin: 0 0 20px;
 	padding: 12px 14px;
 	border-radius: 8px;
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .ed-docx-toc-h,
@@ -801,7 +800,7 @@ button.ed-chip.git {
 		background 0.15s var(--ease),
 		color 0.15s var(--ease);
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 		transition:
 			background 0s,
@@ -825,7 +824,7 @@ button.ed-chip.git {
 	margin: 0 0 20px;
 	padding: 12px 14px;
 	border-radius: 8px;
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .ed-docx-att-list {
@@ -840,13 +839,13 @@ button.ed-chip.git {
 	height: 28px;
 	padding: 0 10px;
 	border-radius: var(--ctl-r-sm);
-	background: var(--ctl-bg);
+	background: var(--fill-2);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	font: 12px/1 var(--sans);
 	color: var(--t1);
 	transition: background 0.15s var(--ease);
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		transition: background 0s;
 	}
 	.ed-docx-att-ic {
@@ -862,9 +861,9 @@ button.ed-chip.git {
 }
 /* ---------- save failed */
 .ed-conflict.failed {
-	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/8%));
+	background: var(--bad-tint);
 	box-shadow: inset 0 -1px 0
-		light-dark(rgb(from var(--bad) r g b/18%), rgb(from var(--bad) r g b/20%));
+		var(--bad-border);
 	.ed-bar-ic {
 		color: var(--bad-ink);
 	}
@@ -910,10 +909,10 @@ button.ed-chip.git {
 		vertical-align: 0;
 	}
 	&.disk::before {
-		background: rgb(from var(--bad) r g b/55%);
+		background: var(--bad-ring);
 	}
 	&.mine::before {
-		background: rgb(from var(--ok) r g b/55%);
+		background: var(--ok-ring);
 	}
 }
 .ed-cmp-count {
@@ -938,7 +937,7 @@ button.ed-chip.git {
 	gap: 6px;
 	height: 32px;
 	padding: 0 6px 0 10px;
-	background: var(--l1);
+	background: var(--fill-2);
 	font-size: 12px;
 	color: var(--t2);
 	.btn.sm {
@@ -963,8 +962,8 @@ button.ed-chip.git {
 .ed-cmp-row {
 	/* the git diff's tints (git-diff.css .gb-surface): OKLab mixes of the status hues over the
 	   block's surface with its own cast taken out, quiet in both themes */
-	--cmp-add: oklch(from var(--ok) l max(c, 0.14) h);
-	--cmp-del: oklch(from var(--bad) l max(c, 0.15) h);
+	--cmp-add: var(--ok);
+	--cmp-del: var(--bad);
 	--cmp-base: light-dark(var(--tv-bg), oklch(from var(--tv-bg) l calc(c * 0.3) h));
 	display: flex;
 	white-space: pre;
@@ -1034,7 +1033,7 @@ button.ed-chip.git {
 @keyframes edFlash {
 	30% {
 		color: var(--warn-ink);
-		background: rgb(from var(--warn) r g b/16%);
+		background: var(--warn-tint-strong);
 		transform: scale(1.12);
 	}
 }

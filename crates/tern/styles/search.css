@@ -133,7 +133,7 @@
 		height: 28px;
 		padding: 0 4px 0 8px;
 		border-radius: var(--ctl-r, 6px);
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 		font: 500 13px/16px var(--sans);
 		-stencil-vibrancy: secondary;
@@ -169,11 +169,11 @@
 			height: 12px;
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 		&:active {
-			background: var(--l3);
+			background: var(--fill-4);
 		}
 	}
 
@@ -203,21 +203,21 @@
 			height: 16px;
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 			-stencil-vibrancy: primary;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&.on {
-			background: rgb(from var(--accent) r g b/16%);
+			background: var(--accent-tint-strong);
 			color: var(--accent-ink);
 			-stencil-vibrancy: none;
 		}
 		/* the funnel while its bar shows with no filter set */
 		&.open:not(.on) {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 		&.word {
@@ -248,21 +248,21 @@
 		padding: 0 12px;
 		border: 0;
 		border-radius: var(--ctl-r, 6px);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		color: var(--t1);
 		font: 500 13px/1 var(--sans);
 		&:hover {
-			background: var(--ctl-bg-hover);
+			background: var(--fill-3);
 		}
 		&:active {
-			background: var(--ctl-bg-press);
+			background: var(--fill-4);
 		}
 		&.bad {
-			background: rgb(from var(--bad) r g b/12%);
+			background: var(--bad-tint);
 			color: var(--bad-ink);
 			-stencil-vibrancy: none;
 			&:hover {
-				background: rgb(from var(--bad) r g b/18%);
+				background: var(--bad-tint-strong);
 			}
 		}
 		&.off {
@@ -301,7 +301,7 @@
 		align-items: center;
 		border-radius: 10px;
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&.on {
 			background: var(--row-cur);
@@ -398,18 +398,18 @@
 	   red and what replaces it follows in green */
 	.ps-mark {
 		border-radius: 3px;
-		background: rgb(from var(--accent) r g b/22%);
+		background: var(--accent-tint-strong);
 		color: var(--t1);
 	}
 	.ps-del {
 		border-radius: 3px;
-		background: rgb(from var(--bad) r g b/14%);
+		background: var(--bad-tint);
 		color: var(--bad-ink);
 		text-decoration: line-through;
 	}
 	.ps-ins {
 		border-radius: 3px;
-		background: rgb(from var(--ok) r g b/16%);
+		background: var(--ok-tint-strong);
 		color: var(--ok-ink);
 	}
 	.ps-acts {
@@ -433,7 +433,7 @@
 			height: 13px;
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}

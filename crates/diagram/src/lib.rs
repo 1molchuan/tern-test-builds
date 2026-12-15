@@ -98,7 +98,7 @@ impl Theme {
 		border:  Rgba8([255, 255, 255, 38]),
 		accent:  Rgba8([0x5a, 0x8c, 0xff, 0xff]),
 	};
-	/// The kit's light theme (`--card`, `--t1`, `--t3`, `--raise`, `--l3`,
+	/// The kit's light theme (`--bg-4`, `--t1`, `--t3`, `--bg-5`, `--l3`,
 	/// `--accent`).
 	pub const LIGHT: Self = Self {
 		paper:   Rgb8([0xff, 0xff, 0xff]),

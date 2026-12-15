@@ -62,8 +62,8 @@
 			color: var(--t4);
 		}
 		&.sel {
-			background-color: rgb(from var(--accent) r g b/10%);
-			color: var(--accent);
+			background-color: var(--accent-tint);
+			color: var(--accent-ink);
 		}
 		&.on {
 			background-color: var(--accent-fill);
@@ -85,8 +85,8 @@
 			color: var(--t4);
 		}
 		&.sel {
-			background-color: rgb(from var(--accent) r g b/10%);
-			color: var(--accent);
+			background-color: var(--accent-tint);
+			color: var(--accent-ink);
 		}
 	}
 	/* `› 0x10–0x47 · 7 rows of 00`: a flat chip across the row */
@@ -101,11 +101,11 @@
 		padding: 0 10px;
 		border: 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		font: 400 13px/1 var(--sans);
 		color: var(--t3);
 		&:active {
-			background-color: var(--ctl-bg-press);
+			background-color: var(--fill-4);
 		}
 		> span {
 			white-space: pre;

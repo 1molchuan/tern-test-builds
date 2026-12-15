@@ -80,7 +80,7 @@
 		.tn-head {
 			--tn-focus-radius: calc(var(--tn-card-r) / var(--tn-zoom, 1));
 			overflow: hidden;
-			background-color: var(--panel);
+			background-color: var(--bg-3);
 		}
 		&.edge-t.edge-l .tn-head {
 			border-top-left-radius: var(--tn-focus-radius);
@@ -131,7 +131,7 @@
 		}
 		&:hover::before,
 		&.dragging::before {
-			background: rgb(from var(--accent) r g b/55%);
+			background: var(--accent-ring);
 		}
 	}
 }
@@ -162,7 +162,7 @@
 		--tv-corner-br: var(--tn-card-r);
 		overflow: hidden;
 		border-radius: var(--tn-card-r);
-		background: var(--panel);
+		background: var(--bg-3);
 	}
 	}
 }
@@ -176,9 +176,9 @@
 			background: transparent;
 		}
 		.tn-stage .tn-pane:not(.pip, .glimpse) {
-			--panel: rgb(from var(--tv-bg) r g b/var(--tn-pane-a, 1));
+			--bg-3: rgb(from var(--tv-bg) r g b/var(--tn-pane-a, 1));
 			.tn-body {
-				background: var(--panel);
+				background: var(--bg-3);
 			}
 		}
 	}

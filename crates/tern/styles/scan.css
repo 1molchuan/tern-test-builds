@@ -30,7 +30,7 @@
 	box-shadow: var(--modal-shadow);
 	animation: phSheetUp 0.32s var(--out);
 	@media (prefers-contrast: more) {
-		background: var(--pop-face);
+		background: var(--bg-6);
 		backdrop-filter: none;
 	}
 	zoom: 1;
@@ -38,7 +38,8 @@
 		position: relative;
 		width: var(--sc-side);
 		height: var(--sc-side);
-		background: #0c0c0e;
+		color-scheme: dark;
+		background: var(--bg-1);
 	}
 	.tn-sc-feed {
 		position: absolute;
@@ -55,7 +56,7 @@
 		position: absolute;
 		inset: 18%;
 		border-radius: 22px;
-		border: 3px solid rgba(255, 255, 255, 0.9);
+		border: 3px solid var(--glass-t1);
 		mask:
 			linear-gradient(#000 0 0) top / 44% 3px no-repeat exclude,
 			linear-gradient(#000 0 0) bottom / 44% 3px no-repeat exclude,
@@ -74,7 +75,7 @@
 		font-size: 15px;
 		line-height: 21px;
 		font-weight: 500;
-		color: rgba(255, 255, 255, 0.86);
+		color: var(--glass-t1);
 		&[hidden] {
 			display: none;
 		}
@@ -109,9 +110,9 @@
 		background: rgb(0 0 0/35%);
 		backdrop-filter: glass(clear);
 		/* white does not read on a dark theme's --warn: the hint keeps its
-		   hue with the lightness capped, as a -fill token is */
+		   hue with the lightness capped, as --warn-fill is */
 		&.other {
-			background: oklch(from var(--warn) min(l, 0.52) c h/85%);
+			background: var(--warn-fill);
 		}
 	}
 	.tn-sc-body {

@@ -2,7 +2,7 @@
 //! 24px rows indented 14px per level, 1px indent guides per ancestor level,
 //! disclosure chevrons that rotate while children fold in and out, section
 //! nodes, dimmed empty sections, meta on the right, and the neutral
-//! selection plate (`--row-cur` while the tree has focus, `--row-cur-idle`
+//! selection plate (`--row-cur` while the tree has focus, `--fill-3`
 //! otherwise; no accent tint, no leading bar). [`TreePane`] docks one flush
 //! inside `#panel` (with `html.side-docked` dropping the page sidebar).
 //!

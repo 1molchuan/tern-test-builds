@@ -24,7 +24,7 @@
 	   glyph too (--fg-c) */
 	.sf-col.sf-tray [data-status='running'][data-waiting],
 	.sf-deco.sf-tray-dots [data-status='running'][data-waiting] {
-		--fleet-c: rgb(from var(--accent) r g b / 45%);
+		--fleet-c: var(--accent-ring);
 		--fg-c: var(--fleet-c);
 	}
 
@@ -106,7 +106,7 @@
 		/* fully frosted, so what scrolls under the cards blurs away, but only a fifth of the tint:
 		   over the usual plain pane the face stays the pane's color and the glass reads see-through,
 		   where the popover glass lifted it to an opaque-looking gray */
-		backdrop-filter: glass(frosted, rgb(from var(--glass-tint, var(--pop-face)) r g b / 20%));
+		backdrop-filter: glass(frosted, rgb(from var(--glass-tint, var(--bg-6)) r g b / 20%));
 		/* no ring: glass lights its own edge, and a hairline over it read as a painted card */
 		box-shadow: var(--pop-shadow);
 		font: 13px/16px var(--sans);
@@ -138,7 +138,7 @@
 			flex: none;
 			height: 0;
 			overflow: hidden;
-			background-color: rgb(from var(--accent) r g b / 6%);
+			background-color: var(--accent-tint);
 			box-shadow: inset 0 1px 0 var(--l1);
 			transition: height 0.22s var(--out);
 		}
@@ -215,16 +215,16 @@
 				box-shadow: none;
 				&:hover {
 					color: var(--t1);
-					background: var(--l2);
+					background: var(--fill-3);
 				}
 				&:active {
-					background: var(--l3);
+					background: var(--fill-4);
 				}
 				&[data-tone='accent'] {
 					color: var(--accent-ink);
 				}
 				&[data-tone='error'] {
-					color: var(--bad);
+					color: var(--bad-ink);
 				}
 				&.only-ic {
 					width: 22px;
@@ -277,18 +277,18 @@
 				width: 11px;
 				text-align: center;
 				font-family: var(--sans);
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 			&[data-state='err']::before {
 				content: '✕';
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 			&[data-state='run'] {
 				color: var(--t1);
 				&::before {
 					content: '●';
 					font-size: 10px;
-					color: var(--accent);
+					color: var(--accent-ink);
 					animation: sf-tray-breathe 2.4s ease-in-out infinite;
 				}
 			}
@@ -303,7 +303,7 @@
 				text-overflow: ellipsis;
 			}
 			&[data-state='err'] [data-role='omp.tray.ev.text'] {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 			[data-role='omp.tray.time'] {
 				flex: none;
@@ -394,15 +394,15 @@
 			}
 			/* viewing an agent: the way back, a button on a face of its own */
 			&.live {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				color: var(--t1);
 				cursor: pointer;
 				&:hover {
-					background-color: var(--l2);
+					background-color: var(--fill-3);
 					transition: none;
 				}
 				&:active {
-					background-color: var(--l3);
+					background-color: var(--fill-4);
 				}
 			}
 			/* the keyboard's, as a selected card */
@@ -411,7 +411,7 @@
 			}
 		}
 		.sf-tray-cards:has(> .sf-tray-strip:focus) > .sf-tray-main.sel {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		&.more-l .sf-tray-strip {
 			mask-image: linear-gradient(90deg, transparent, black 36px);
@@ -456,11 +456,11 @@
 				background: var(--l1);
 			}
 			&:hover {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				transition: none;
 			}
 			&:active {
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 			}
 			/* the selection is its tint alone: the box's top edge is the context line's */
 			&[aria-selected='true'] {
@@ -474,10 +474,10 @@
 		/* the agent the user views (tray.rs `mark`): the viewing header's amber for its face and a
 		   hairline ring, an eye after its dot; selected too, the neutral plate mixes under the amber */
 		.sf-tray-card.viewed {
-			background-color: rgb(from var(--sf-warn) r g b / 7%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 34%);
+			background-color: var(--warn-tint);
+			box-shadow: inset 0 0 0 1px var(--warn-border);
 			&:hover {
-				background-color: rgb(from var(--sf-warn) r g b / 11%);
+				background-color: var(--warn-tint-strong);
 			}
 			&::before,
 			& + .sf-tray-card::before {
@@ -491,7 +491,7 @@
 			width: 12px;
 			height: 12px;
 			margin-right: -2px;
-			color: var(--warn);
+			color: var(--warn-ink);
 			.ico {
 				width: 12px;
 				height: 12px;
@@ -521,11 +521,11 @@
 		}
 		/* the keyboard's ring, only while the row has the keyboard */
 		.sf-tray-strip:focus .sf-tray-card[aria-selected='true'] {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			&.viewed {
 				box-shadow:
-					inset 0 0 0 1px rgb(from var(--accent) r g b / 50%),
-					inset 0 0 0 2px rgb(from var(--sf-warn) r g b / 34%);
+					inset 0 0 0 1px var(--accent-ring),
+					inset 0 0 0 2px var(--warn-border);
 			}
 		}
 
@@ -614,7 +614,7 @@
 			font: 500 10px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b / 14%);
+			background: var(--accent-tint);
 		}
 		[data-role='omp.tray.time'],
 		[data-role='omp.tray.id'] {
@@ -673,7 +673,7 @@
 				color: var(--t3);
 			}
 			&[data-tone='error'] {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 		.sf-tray-call-preview {
@@ -745,7 +745,7 @@
 				border-radius: 4px;
 				font: 500 11px/16px var(--sans);
 				color: var(--t2);
-				background: var(--l1);
+				background: var(--fill-2);
 				box-shadow: none;
 				transition: background-color 0.15s var(--ease);
 				.sf-btn-label {
@@ -756,11 +756,11 @@
 					display: none;
 				}
 				&:hover {
-					background: var(--l2);
+					background: var(--fill-3);
 					transition: none;
 				}
 				&:active {
-					background: var(--l3);
+					background: var(--fill-4);
 				}
 				/* the first, the card's own answer, in its state's tint */
 				&:first-child {
@@ -775,7 +775,7 @@
 		}
 		[data-status='running'] > .sf-row[data-role='omp.tray.acts'] > .sf-button:first-child {
 			color: var(--t2);
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: none;
 		}
 		/* Kill… pressed once: the second press, over the card's last line (tray.rs `arm_kill`) */
@@ -794,14 +794,14 @@
 			color: var(--bad-ink);
 			/* the bad tint over an opaque face, so the row under it does not show through */
 			background:
-				linear-gradient(rgb(from var(--bad) r g b / 12%), rgb(from var(--bad) r g b / 12%)),
-				var(--pop-face);
+				linear-gradient(var(--bad-tint), var(--bad-tint)),
+				var(--bg-6);
 			cursor: pointer;
 			animation: sf-tray-fade 0.14s var(--out);
 			&:hover {
 				background:
-					linear-gradient(rgb(from var(--bad) r g b / 16%), rgb(from var(--bad) r g b / 16%)),
-					var(--pop-face);
+					linear-gradient(var(--bad-tint-strong), var(--bad-tint-strong)),
+					var(--bg-6);
 			}
 		}
 
@@ -873,7 +873,7 @@
 			font: 11px/16px var(--tv-font, var(--mono));
 			color: var(--t3);
 			&[data-tone='error'] {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 
@@ -890,7 +890,7 @@
 			border: 0;
 			border-radius: 50%;
 			color: var(--t2);
-			background: var(--pop-face);
+			background: var(--bg-6);
 			box-shadow: var(--pop-shadow);
 			opacity: 0;
 			pointer-events: none;
@@ -975,11 +975,11 @@
 				color 0.15s var(--ease);
 			&:hover {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 				transition: none;
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 		}
 		.sf-tray-segs {
@@ -1002,7 +1002,7 @@
 					opacity 0.15s var(--ease),
 					height 0.12s var(--ease);
 				&[data-status='queued'] {
-					background: var(--l4);
+					background: var(--fill-4);
 				}
 				&.out {
 					opacity: 0.45;
@@ -1080,7 +1080,7 @@
 			border-radius: 7px;
 			font-size: 12px;
 			white-space: nowrap;
-			background: var(--pop-face);
+			background: var(--bg-6);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
 				0 4px 12px -4px rgb(0 0 0 / 18%);
@@ -1179,7 +1179,7 @@
 				display: none;
 			}
 			&:hover {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 			}
 			> .sf-row[data-role='omp.tray.head'] {
 				display: contents;
@@ -1241,13 +1241,14 @@
 			}
 		}
 		.sf-tray-card.viewed {
-			background-color: rgb(from var(--sf-warn) r g b / 7%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 26%);
+			background-color: var(--warn-tint);
+			box-shadow: inset 0 0 0 1px var(--warn-border);
 		}
 		.sf-tray-strip:focus .sf-tray-card[aria-selected='true'] {
 			background-color: var(--row-cur);
 			&.viewed {
-				background-color: color-mix(in oklab, rgb(from var(--sf-warn) r g b / 7%), var(--row-cur));
+				background-image: linear-gradient(var(--warn-tint), var(--warn-tint));
+				background-color: var(--row-cur);
 			}
 		}
 		.sf-tray-chev,
@@ -1356,11 +1357,11 @@
 			font: 500 10px/14px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: inset 0 0 0 1px var(--l2);
 			&:hover {
 				color: var(--t2);
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			&.sf-hidden {
 				display: none;
@@ -1442,14 +1443,14 @@
 			white-space: nowrap;
 			transition: background-color 0.15s var(--ease);
 			&:hover {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				transition: none;
 			}
 			&:active {
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 			}
 			&.cur {
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 			}
 			[data-role='omp.tray.name'] {
 				flex: 0 1 auto;

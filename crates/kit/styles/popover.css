@@ -36,5 +36,5 @@
 		[role='menuitemcheckbox']
 	):where(:focus-visible) {
 	box-shadow: none;
-	background-color: var(--l1);
+	background-color: var(--fill-2);
 }

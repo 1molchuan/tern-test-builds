@@ -191,7 +191,7 @@
 	/* the tab overview, Safari's: tiles two by two over the page's ground, + · the tab count · Done on glass at the
 	   foot */
 	.tn-pane .kit-web-grid {
-		background: var(--page);
+		background: var(--bg-2);
 		.kit-web-tiles {
 			grid-template-columns: 1fr 1fr;
 			gap: 22px 16px;
@@ -258,7 +258,7 @@
 		margin: 4px 16px 0;
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--fld-bg);
+		background-color: var(--bg-1);
 		&::part(input) {
 			height: 44px;
 			font: 400 var(--tp-text) / 1 var(--sans);

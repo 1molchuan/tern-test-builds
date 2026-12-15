@@ -125,10 +125,10 @@
 	.cv-tools.cv-lifted {
 		position: fixed;
 		z-index: 90;
-		bottom: calc(var(--ps-mid) + var(--ps-in, 8px) + 12px);
+		bottom: calc(var(--ps-mid) + 8px + 12px);
 		display: flex;
 		align-items: center;
-		background: light-dark(var(--pop-face), var(--raise));
+		background: var(--bg-5);
 		backdrop-filter: none;
 		-stencil-backdrop-sense: none;
 		box-shadow: var(--ph-bar-shadow);
@@ -140,7 +140,7 @@
 			justify-content: center;
 			color: var(--t2);
 			&.on {
-				background-color: rgb(from var(--accent) r g b / 12%);
+				background-color: var(--accent-tint);
 				color: var(--accent-ink);
 			}
 		}
@@ -184,7 +184,7 @@
 				border-left: 1px solid var(--l2);
 			}
 			&.on {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				color: var(--t1);
 			}
 		}
@@ -256,7 +256,7 @@
 				border-left: 1px solid var(--l2);
 			}
 			&.on {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				color: var(--t1);
 			}
 		}

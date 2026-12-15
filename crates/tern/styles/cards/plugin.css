@@ -20,20 +20,20 @@
 		color: var(--t2);
 	}
 	&[data-tone='accent'] .wgc-plugin-v {
-		color: var(--accent);
+		color: var(--accent-ink);
 	}
 	&[data-tone='muted'] .wgc-plugin-v {
 		color: var(--t4);
 	}
 	&[data-tone='ok'] .wgc-plugin-v {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	&[data-tone='warn'] .wgc-plugin-v {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 	&[data-tone='error'] .wgc-plugin-v,
 	&[data-tone='bad'] .wgc-plugin-v {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 

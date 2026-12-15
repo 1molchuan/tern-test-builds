@@ -25,22 +25,22 @@
 			stroke-width: 2.2;
 		}
 		&[data-tone='ok'] {
-			color: var(--ok);
-			background: rgb(from var(--ok) r g b / 14%);
+			color: var(--ok-ink);
+			background: var(--ok-tint);
 		}
 		&[data-tone='warn'] {
-			color: var(--warn);
-			background: rgb(from var(--warn) r g b / 15%);
+			color: var(--warn-ink);
+			background: var(--warn-tint-strong);
 		}
 		&[data-tone='bad'] {
-			color: var(--bad);
-			background: rgb(from var(--bad) r g b / 14%);
+			color: var(--bad-ink);
+			background: var(--bad-tint);
 		}
 		&[data-tone='live'] {
-			background: rgb(from var(--live) r g b / 13%);
+			background: var(--live-tint);
 		}
 		&[data-tone='rest'] {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	&[data-state='running'] .wgc-meta {
@@ -56,7 +56,7 @@
 		border-radius: 8px;
 		font: 12px/17px var(--mono);
 		color: var(--t1);
-		background: light-dark(rgb(from var(--t1) r g b / 4.5%), rgb(from var(--t1) r g b / 6%));
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.wgc-run-ps {
@@ -64,7 +64,7 @@
 		color: var(--t4);
 	}
 	&[data-state='running'] .wgc-run-ps {
-		color: var(--live);
+		color: var(--live-ink);
 	}
 	.wgc-run-line {
 		flex: 1;
@@ -105,13 +105,13 @@
 		text-overflow: ellipsis;
 		color: var(--t1);
 		&[data-tone='ok'] {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&[data-tone='warn'] {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&[data-tone='bad'] {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 
@@ -147,7 +147,7 @@
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		&.jumps:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&:hover {
 			.wgc-run-took,
@@ -159,18 +159,18 @@
 			}
 		}
 		&[data-tone='ok'] .wgc-run-mark {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&[data-tone='warn'] {
 			.wgc-run-mark,
 			.wgc-run-code {
-				color: var(--warn);
+				color: var(--warn-ink);
 			}
 		}
 		&[data-tone='bad'] {
 			.wgc-run-mark,
 			.wgc-run-code {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 	}

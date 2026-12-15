@@ -21,7 +21,7 @@
 	letter-spacing: -0.003em;
 	white-space: nowrap;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/14%);
+	background: var(--accent-tint);
 	-webkit-app-region: no-drag;
 	transition:
 		background 0.15s var(--ease),
@@ -38,13 +38,13 @@
 		text-overflow: ellipsis;
 	}
 	&:hover {
-		background: rgb(from var(--accent) r g b/20%);
+		background: var(--accent-tint-strong);
 		transition:
 			background 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background: rgb(from var(--accent) r g b/26%);
+		background: var(--accent-tint-strong);
 		transition:
 			background 0s,
 			transform 0.1s var(--out);
@@ -53,7 +53,7 @@
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	html.tn-cloud & {
 		display: inline-flex;
@@ -69,9 +69,9 @@
 		pointer-events: none;
 		opacity: 0.45;
 		background-image: color-field(
-			anchor(rgb(from var(--live) r g b/26%), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 1),
-			anchor(rgb(from var(--accent) r g b/36%), 55% 50%, 64px, 16% 25%, 0.7 1, 2 0),
-			anchor(rgb(from var(--live) r g b/20%), 100% 50%, 64px, 10% 20%, 1.1 0.6, 1 3)
+			anchor(var(--live-tint-strong), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 1),
+			anchor(var(--accent-ring), 55% 50%, 64px, 16% 25%, 0.7 1, 2 0),
+			anchor(var(--live-tint-strong), 100% 50%, 64px, 10% 20%, 1.1 0.6, 1 3)
 		);
 		-stencil-time: 1.6s;
 		html.tn-cloud & {
@@ -162,8 +162,8 @@
 	}
 	&.min:not(.drag) .sld-track:not(:focus-visible) .sld-thumb {
 		background: light-dark(
-			color-mix(in oklab, var(--tn-pop), var(--ink) 20%),
-			color-mix(in oklab, var(--tn-pop), var(--ink) 42%)
+			color-mix(in oklab, var(--bg-6), var(--t1) 20%),
+			color-mix(in oklab, var(--bg-6), var(--t1) 42%)
 		);
 		box-shadow: 0 0 0 0.5px var(--l3);
 	}
@@ -183,22 +183,22 @@
 			box-shadow 0.12s var(--ease);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	&:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&.rec {
 		box-shadow: 0 0 0 1px var(--accent);
 		&:active {
-			background: rgb(from var(--accent) r g b/20%);
+			background: var(--accent-tint-strong);
 		}
 		&:focus-visible {
 			box-shadow:
 				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/30%);
+				0 0 0 4px var(--accent-border);
 		}
 	}
 	&[disabled] {
@@ -208,7 +208,7 @@
 			background: none;
 		}
 		&.rec {
-			box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/45%);
+			box-shadow: 0 0 0 1px var(--accent-ring);
 		}
 	}
 	}

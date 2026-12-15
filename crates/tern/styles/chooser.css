@@ -7,7 +7,7 @@
 @layer defaults;
 
 :host {
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -49,11 +49,11 @@
 		padding: 0 12px;
 		border-radius: var(--ctl-r);
 		color: var(--t3);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		transition: box-shadow 0.15s var(--ease);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		.ch-q {
 			flex: 1;
@@ -100,7 +100,7 @@
 		}
 		&:hover {
 			color: var(--t1);
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		/* the house plate; a ring means focus, and the filter holds it */
 		&.on {

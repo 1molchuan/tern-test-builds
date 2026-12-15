@@ -21,15 +21,12 @@
 			margin: 8px 12px 4px;
 			padding: 12px 12px 12px 14px;
 			border-radius: 16px;
-			background-color: light-dark(
-				rgb(from var(--warn) r g b/9%),
-				rgb(from var(--warn) r g b/10%)
-			);
-			box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/30%);
+			background-color: var(--warn-tint);
+			box-shadow: inset 0 0 0 1px var(--warn-border);
 			animation: edDiskCard 0.3s var(--out);
 			&.deleted {
-				background-color: rgb(from var(--bad) r g b/9%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/30%);
+				background-color: var(--bad-tint);
+				box-shadow: inset 0 0 0 1px var(--bad-border);
 				.ed-dc-ic {
 					color: var(--bad-ink);
 				}
@@ -69,7 +66,7 @@
 			border-radius: var(--ctl-r-touch);
 			font: 500 15px/1 var(--sans);
 			color: var(--t1);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			white-space: nowrap;
 			&.primary {
 				font-weight: 550;
@@ -101,7 +98,7 @@
 			margin: 0 0 12px;
 			border-radius: 14px;
 			overflow: hidden;
-			background-color: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.025));
+			background-color: var(--fill-1);
 			/* controls-lint: allow compare card, not a control */
 			box-shadow: inset 0 0 0 1px var(--l2);
 			.ed-cmp-side {
@@ -164,15 +161,15 @@
 				border-radius: var(--ctl-r-touch);
 				font: 500 15px/1 var(--sans);
 				color: var(--t1);
-				background-color: var(--ctl-bg);
+				background-color: var(--fill-2);
 			}
 			.ed-cmp-keep {
 				color: var(--ok-ink);
-				background-color: rgb(from var(--ok) r g b/12%);
+				background-color: var(--ok-tint);
 			}
 		}
 		.ed-cmp-done {
-			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/30%);
+			box-shadow: inset 0 0 0 1px var(--ok-border);
 		}
 		.ed-cmp-dh {
 			display: flex;
@@ -257,7 +254,7 @@
 			z-index: 5;
 			overflow: auto;
 			padding: 8px 0 calc(var(--ed-pill-clear) + 16px);
-			background: var(--tv-bg, var(--bg));
+			background: var(--bg-3);
 			font: 13px/1.6 var(--code-font, var(--tv-font, var(--mono)));
 			color: var(--t1);
 			user-select: text;
@@ -296,7 +293,7 @@
 		.ed-mg-res {
 			margin: 2px 0;
 			padding-bottom: 2px;
-			background-color: rgb(from var(--ok) r g b/9%);
+			background-color: var(--ok-tint);
 			box-shadow: inset 2px 0 0 var(--ok);
 		}
 		.ed-mg-res-t {
@@ -310,16 +307,16 @@
 			border-radius: 14px;
 			overflow: hidden;
 			font-family: var(--sans);
-			background-color: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
-			box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/45%);
+			background-color: var(--fill-1);
+			box-shadow: inset 0 0 0 1px var(--warn-ring);
 			user-select: none;
 		}
 		.ed-mg-head {
 			padding: 10px 14px;
 			font: 13px/18px var(--sans);
 			color: var(--warn-ink);
-			background-color: rgb(from var(--warn) r g b/10%);
-			box-shadow: inset 0 -1px 0 rgb(from var(--warn) r g b/25%);
+			background-color: var(--warn-tint);
+			box-shadow: inset 0 -1px 0 var(--warn-border);
 			overflow-wrap: anywhere;
 		}
 		.ed-mg-label {
@@ -339,16 +336,16 @@
 				color: var(--accent-ink);
 			}
 			.ed-mg-code {
-				background-color: rgb(from var(--accent) r g b/10%);
+				background-color: var(--accent-tint);
 				box-shadow: inset 2px 0 0 var(--accent);
 			}
 		}
 		.ed-mg-side.theirs {
 			.ed-mg-label {
-				color: var(--live);
+				color: var(--live-ink);
 			}
 			.ed-mg-code {
-				background-color: rgb(from var(--live) r g b/10%);
+				background-color: var(--live-tint);
 				box-shadow: inset 2px 0 0 var(--live);
 			}
 		}
@@ -371,16 +368,16 @@
 				border-radius: var(--ctl-r-touch);
 				font: 500 14px/1 var(--sans);
 				color: var(--t1);
-				background-color: var(--ctl-bg);
+				background-color: var(--fill-2);
 				white-space: nowrap;
 			}
 			.ed-mg-ours {
 				color: var(--accent-ink);
-				background-color: rgb(from var(--accent) r g b/12%);
+				background-color: var(--accent-tint);
 			}
 			.ed-mg-theirs {
-				color: var(--live);
-				background-color: rgb(from var(--live) r g b/12%);
+				color: var(--live-ink);
+				background-color: var(--live-tint);
 			}
 		}
 
@@ -415,7 +412,7 @@
 			border-radius: var(--ctl-r-touch);
 			color: var(--t2);
 			&:active {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 			}
 			&.prev .ico {
 				transform: scaleX(-1);
@@ -439,7 +436,7 @@
 			border-radius: var(--ctl-r-touch);
 			font: 550 15px/1 var(--sans);
 			color: var(--t3);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			white-space: nowrap;
 			.ico {
 				width: 15px;
@@ -447,7 +444,7 @@
 			}
 			&.on {
 				color: var(--ok-ink);
-				background-color: rgb(from var(--ok) r g b/16%);
+				background-color: var(--ok-tint-strong);
 				animation: edMgPulse 0.6s var(--out);
 			}
 		}

@@ -41,10 +41,11 @@
 		border-radius: inherit;
 		pointer-events: none;
 		z-index: -1;
-		background: radial-gradient(120% 90% at 22% -30%, var(--composer-specular), transparent 55%);
+		background: light-dark(
+			radial-gradient(120% 90% at 22% -30%, var(--composer-specular), transparent 55%),
+			none
+		);
 	}
-	[data-theme='dark'] .sf-col[data-role='omp.editor']::before,
-	[data-theme='dark'] .sf-col[data-role^='omp.editor.']::before,
 	.sf-folded .sf-col[data-role^='omp.editor']::before {
 		background: none;
 	}
@@ -53,8 +54,8 @@
 	/* talking to a /btw note: the bar rings in the accent so where Enter sends is plain; shadow stays neutral */
 	.sf-col[data-role='omp.editor.btw'] {
 		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b/65%),
-			0 0 0 4px rgb(from var(--accent) r g b/12%),
+			0 0 0 1px var(--accent-ring),
+			0 0 0 4px var(--accent-border),
 			var(--composer-shadow);
 	}
 	/* a running turn (the bar's `tone:"pending"`): the bar keeps its idle ring;
@@ -128,7 +129,7 @@
 		width: 1px;
 		margin-left: 0;
 		border-radius: 0;
-		background: color-mix(in srgb, var(--t1) 30%, transparent);
+		background: var(--t4);
 		box-shadow: none;
 		color: var(--t3);
 		transition: background-color 0.18s var(--ease);
@@ -166,7 +167,7 @@
 		text-align: center;
 	}
 	[data-role='omp.composer.context'][data-level='bad'] .sf-mt-lbl {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	[data-role='omp.composer.context'] .sf-mt-total {
 		right: 0;
@@ -189,7 +190,7 @@
 	[data-role='omp.composer.context']:hover .sf-mt-mark {
 		top: -3px;
 		bottom: -3px;
-		background: color-mix(in srgb, var(--t1) 40%, transparent);
+		background: var(--t3);
 	}
 	[data-role='omp.composer.context']:hover .sf-mt-mark[data-tone] {
 		background: var(--tc);
@@ -203,7 +204,7 @@
 		transition-duration: 0s;
 	}
 	[data-role='omp.composer.context'][data-level='bad']:hover .sf-mt-lbl {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	/* what the compaction queued for the next send cuts (omp's `hatch` part past its mark): the
 	   line runs dashed there, in the fill's ink */
@@ -251,12 +252,8 @@
 		left: 0;
 		width: 24%;
 		z-index: 2;
-		background: linear-gradient(
-			90deg,
-			transparent,
-			color-mix(in srgb, var(--t1) 85%, transparent) 70%,
-			transparent
-		);
+		background: linear-gradient(90deg, transparent, var(--t1) 70%, transparent);
+		opacity: 0.85;
 		animation: omp-comet 2.2s var(--ease) infinite;
 	}
 }
@@ -275,7 +272,7 @@
    draft. Session mode in the bar stays plain text. */
 @scope (.sf-region) {
 	:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'] {
-		--mode-color: var(--omp-bashMode, var(--sf-warn));
+		--mode-color: var(--omp-bashMode, var(--warn-ink));
 		flex: none;
 		gap: 4px;
 		font: 600 12px/1 var(--sans);
@@ -291,10 +288,10 @@
 		--mode-color: var(--omp-pythonMode, var(--sf-info));
 	}
 	.sf-col[data-role='omp.editor.btw-ask'] [data-role='omp.composer.mode'] {
-		--mode-color: var(--omp-btwMode, var(--accent));
+		--mode-color: var(--omp-btwMode, var(--accent-ink));
 	}
 	.sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {
-		--mode-color: var(--accent);
+		--mode-color: var(--accent-ink);
 	}
 	[data-role='omp.composer.mode'] .sf-icon,
 	[data-role='omp.composer.mode'] .sf-icon .ico {
@@ -404,14 +401,14 @@
 				display: block;
 				inset: calc(-1 * var(--bud-h)) 0 0;
 				border-radius: 0;
-				background: rgb(from var(--accent) r g b/12%);
+				background: var(--accent-tint);
 				-stencil-shape: shape-union(var(--bud-f), var(--bud-plate), var(--bud-tab));
 				-stencil-shape-stroke: 4px outside;
 				animation: omp-bud-rise var(--bud-in) backwards;
 			}
 			&::after {
 				-stencil-shape-stroke: 1px outside;
-				background: rgb(from var(--accent) r g b/65%);
+				background: var(--accent-ring);
 			}
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']::before {
 				content: none;
@@ -630,9 +627,9 @@
 		/* controls-lint: allow the composer's chips stay round inside the round composer */
 		border-radius: 999px;
 		font: 550 12px/20px var(--sans);
-		color: var(--warn);
-		background: rgb(from var(--sf-warn) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%);
+		color: var(--warn-ink);
+		background: var(--warn-tint);
+		box-shadow: inset 0 0 0 1px var(--warn-border);
 	}
 	.sf-row[data-role='omp.composer.exit'] {
 		flex: none;
@@ -649,7 +646,7 @@
 			transform 0.3s var(--out);
 	}
 	.sf-row[data-role='omp.composer.exit']:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -733,10 +730,10 @@
 		color: var(--t2) !important;
 	}
 	[data-role='omp.composer.fact'] > .sf-seg-t > .sf-t-warning:not(:first-child) {
-		color: var(--warn) !important;
+		color: var(--warn-ink) !important;
 	}
 	[data-role='omp.composer.fact'] > .sf-seg-t > .sf-t-success:not(:first-child) {
-		color: var(--ok) !important;
+		color: var(--ok-ink) !important;
 	}
 	[data-role='omp.composer.fact'] > .sf-seg-t > .sf-t-muted:not(:first-child) {
 		color: var(--t3) !important;
@@ -755,13 +752,13 @@
 	}
 	.sf-col[data-role^='omp.editor'] .sf-ed-mode[data-mode='normal'] {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/24%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 	}
 	.sf-col[data-role^='omp.editor'] .sf-ed-mode[data-mode='visual'] {
-		color: var(--warn);
-		background: rgb(from var(--sf-warn) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/24%);
+		color: var(--warn-ink);
+		background: var(--warn-tint);
+		box-shadow: inset 0 0 0 1px var(--warn-border);
 	}
 	.sf-col[data-role^='omp.editor'] .sf-editor[data-mode='normal'] .sf-caret,
 	.sf-col[data-role^='omp.editor'] .sf-editor[data-mode='visual'] .sf-caret {
@@ -787,11 +784,11 @@
 		background-size: 220% 100%;
 		background-image: linear-gradient(
 			90deg,
-			light-dark(#d6259f, #ed4abf),
-			light-dark(#7a3fe6, #9b4dff),
-			light-dark(#0f9fb5, #5ad8e6),
-			light-dark(var(--warn), #ffb347),
-			light-dark(#d6259f, #ed4abf)
+			var(--data-3),
+			var(--data-7),
+			var(--data-4),
+			var(--warn),
+			var(--data-3)
 		);
 		animation: omp-rainbow 2.6s linear infinite;
 	}
@@ -883,7 +880,7 @@
 		height: 24px;
 		padding: 0 8px;
 		border-radius: 8px;
-		background: var(--l1);
+		background: var(--fill-2);
 		font: 500 12px/1 var(--sans);
 		letter-spacing: -0.003em;
 		color: var(--t2);
@@ -891,7 +888,7 @@
 	}
 	.sf-row[data-role='omp.composer.model']:hover,
 	.sf-row[data-role='omp.composer.effort']:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 	}
 	.sf-row[data-role='omp.composer.model']:active,
@@ -996,12 +993,12 @@
 		color: var(--t4);
 	}
 	.sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition-duration: 0s;
 	}
 	.sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	/* place: the folder the session works in (the host's `.sf-place`, the view's
 	   deco before the facts), drawn as a fact; a click moves the session elsewhere.
@@ -1023,12 +1020,12 @@
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 			transition-duration: 0s;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	/* the icon keeps a fact's gap; the directories and the last one read as one path */
@@ -1081,11 +1078,11 @@
 		}
 		&:hover {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 			transition-duration: 0s;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&.on {
 			color: var(--t1);
@@ -1135,11 +1132,11 @@
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition-duration: 0s;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		> .sf-git-br {
 			max-width: 20ch;
@@ -1156,13 +1153,13 @@
 				display: none;
 			}
 			&.mod {
-				color: var(--warn);
+				color: var(--warn-ink);
 				&::before {
 					content: '●';
 				}
 			}
 			&.stg {
-				color: var(--ok);
+				color: var(--ok-ink);
 				&::before {
 					content: '+';
 				}
@@ -1174,7 +1171,7 @@
 				}
 			}
 			&.bad {
-				color: var(--bad);
+				color: var(--bad-ink);
 				&::before {
 					content: '!';
 				}
@@ -1199,12 +1196,12 @@
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 			transition-duration: 0s;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	/* usage: `9% of 200K · $0.13`, the session so far */
@@ -1217,10 +1214,10 @@
 		white-space: pre;
 	}
 	[data-role='omp.composer.usage'][data-tone='warning'] {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 	[data-role='omp.composer.usage'][data-tone='error'] {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	/* Dictation (omp's composer microphone, `dictation.toggle`): the mic as a bare icon; while it
 	   records a red chip holding a filled stop square, the voice as a wave and the time recorded
@@ -1242,7 +1239,7 @@
 			color 0.15s var(--ease);
 		&:hover {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 			transition:
 				background-color 0s,
 				color 0s;
@@ -1251,10 +1248,10 @@
 			padding: 0 11px 0 9px;
 		}
 		&[data-tone='error'] {
-			color: var(--bad);
-			background: rgb(from var(--bad) r g b/10%);
+			color: var(--bad-ink);
+			background: var(--bad-tint);
 			&:hover {
-				background: rgb(from var(--bad) r g b/16%);
+				background: var(--bad-tint-strong);
 			}
 			/* the stop square, filled */
 			> .sf-icon {
@@ -1269,7 +1266,7 @@
 		}
 		&[data-tone='pending'] {
 			color: var(--t2);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		> .sf-meter {
 			flex: none;
@@ -1293,7 +1290,7 @@
 		border-radius: 8px;
 		font-size: 12px;
 		color: var(--t3);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		transition:
 			height 0.32s var(--ease),
@@ -1303,7 +1300,7 @@
 	}
 	[data-role='omp.composer.send']:hover .kbd {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 		transition:
 			height 0.32s var(--ease),
 			background-color 0s,
@@ -1326,12 +1323,12 @@
 		border-radius: 8px;
 		white-space: pre;
 		font: 550 12px/1 var(--sans);
-		color: var(--bad);
-		background: rgb(from var(--sf-bad) r g b/8%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/22%);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 	[data-role='omp.composer.stop']:hover {
-		background: rgb(from var(--sf-bad) r g b/14%);
+		background: var(--bad-tint-strong);
 	}
 	[data-role='omp.composer.stop']:active {
 		scale: 0.95;
@@ -1347,12 +1344,12 @@
 		border-radius: 8px;
 		white-space: pre;
 		font: 550 12px/1 var(--sans);
-		color: var(--warn);
-		background: rgb(from var(--sf-warn) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/26%);
+		color: var(--warn-ink);
+		background: var(--warn-tint);
+		box-shadow: inset 0 0 0 1px var(--warn-border);
 	}
 	[data-role='omp.composer.skip']:hover {
-		background: rgb(from var(--sf-warn) r g b/16%);
+		background: var(--warn-tint-strong);
 	}
 	[data-role='omp.composer.skip']:active {
 		scale: 0.95;
@@ -1376,7 +1373,7 @@
 		max-width: 220px;
 		padding: 4px 12px 4px 4px;
 		border-radius: 10px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-progress {
@@ -1414,7 +1411,7 @@
 		height: 36px;
 		overflow: hidden;
 		border-radius: 7px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.sf-card[data-role='omp.composer.chip'] > .sf-card-body > :nth-child(2) {
 		grid-column: 2;
@@ -1447,24 +1444,24 @@
 		width: 48px;
 		height: 36px;
 		padding: 5px 6px;
-		background: color-mix(in srgb, var(--chip, var(--accent)) 14%, var(--l1));
+		background: color-mix(in srgb, var(--chip, var(--tc)) 14%, var(--fill-2));
 	}
 	.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-meter:first-child .sf-mt-wave {
 		flex: 1 1 auto;
 		width: 100%;
 		min-width: 0;
 		height: 100%;
-		color: var(--chip, var(--accent));
+		color: var(--chip, var(--accent-ink));
 	}
 	.sf-hovercard .sf-meter[data-style='wave'] {
 		width: 240px;
 		max-width: 100%;
 		padding: 4px 6px;
 		border-radius: 7px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.sf-hovercard .sf-meter[data-style='wave'] .sf-mt-wave {
-		color: var(--accent);
+		color: var(--accent-ink);
 	}
 
 	/* ---------- folded (.sf-folded: the pane isn't the one being typed in and
@@ -1580,14 +1577,14 @@
 		padding: 0;
 		border: 0;
 		border-radius: 8px;
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 		.ico {
 			width: 14px;
 			height: 14px;
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 		&:active {
@@ -1646,7 +1643,7 @@
 		border: 0;
 		border-radius: 8px;
 		/* over the text it covers: a veil and the composer's blur, never glass */
-		background: light-dark(rgb(255 255 255 / 60%), rgb(30 32 38 / 60%));
+		background: var(--composer-face);
 		backdrop-filter: var(--composer-filter);
 		box-shadow: 0 0 0 0.5px var(--pop-edge);
 		color: var(--t2);
@@ -1903,12 +1900,12 @@
 		color: var(--t3);
 	}
 	[data-role='omp.hud.activity'] .sf-ck-pill:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 		color: var(--t1);
 	}
 	[data-role='omp.hud.activity'] .sf-ck-pill:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	[data-role='omp.hud.activity'] .sf-ck-pill .n {
 		color: var(--t4);
@@ -2119,7 +2116,7 @@
 		gap: 8px;
 		padding: 0 5px 0 10px;
 		border-radius: var(--ctl-r);
-		background: var(--l1);
+		background: var(--fill-2);
 		font: 13px/1 var(--sans);
 		color: var(--t2);
 		animation: omp-rise 0.22s var(--out) both;
@@ -2150,7 +2147,7 @@
 			transform 0.3s var(--out);
 	}
 	[data-role='omp.queue.edit']:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -2158,7 +2155,7 @@
 			transform 0.3s var(--out);
 	}
 	[data-role='omp.queue.edit']:active {
-		background: var(--l3);
+		background: var(--fill-4);
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
 	}
@@ -2201,7 +2198,7 @@
 			color 0.15s var(--ease);
 	}
 	.sf-row[data-role='omp.hud.seg']:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	.sf-row[data-role='omp.hud.seg'] + .sf-row[data-role='omp.hud.seg']::before {
@@ -2225,7 +2222,7 @@
 		font-weight: 550;
 	}
 	.sf-row[data-role='omp.hud.seg'].sf-hc-open {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	/* the todo's popover opens over the pills row when one sits right over the
@@ -2265,7 +2262,7 @@
 		border-radius: 999px;
 		font-weight: 600;
 		box-shadow: inset 0 0 0 2em currentColor;
-		background: linear-gradient(var(--tv-bg), var(--tv-bg));
+		background: linear-gradient(var(--bg-3), var(--bg-3));
 		-webkit-background-clip: text;
 		background-clip: text;
 	}
@@ -2313,7 +2310,7 @@
 	/* the row under the pointer is the one the file preview shows: a plate as clear as the
 	   key's, ringed so the two stay apart, not the overlays' faint hover tint */
 	.sf-overlay[data-role='omp.autocomplete'] .sf-list .sf-item:hover:not(.sel) {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--pop-edge);
 	}
 	.sf-overlay[data-role='omp.autocomplete'] .sf-item-ic {
@@ -2392,7 +2389,7 @@
 		min-width: 40px;
 		height: 4px;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sf-meter[data-size='md'] .sf-mt-track {
 		height: 6px;
@@ -2438,7 +2435,7 @@
 	.sf-mt-blocks i.hatch {
 		background-image: repeating-linear-gradient(
 			135deg,
-			var(--white-alpha-45) 0 1.5px,
+			rgb(255 255 255 / 45%) 0 1.5px,
 			transparent 1.5px 4px
 		);
 	}
@@ -2450,7 +2447,7 @@
 		margin-left: -1px;
 		border-radius: 1px;
 		background: var(--t2);
-		box-shadow: 0 0 0 1px var(--panel);
+		box-shadow: 0 0 0 1px var(--bg-3);
 	}
 	.sf-mt-mark[data-tone] {
 		background: var(--tc);
@@ -2466,7 +2463,7 @@
 		bottom: 0;
 		left: 0;
 		border-radius: inherit;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sf-mt-mark.icon {
 		width: 1px;
@@ -2549,7 +2546,7 @@
 		width: var(--mt-block);
 		height: var(--mt-block);
 		border-radius: 2px;
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 		transition: background-color 0.3s var(--ease);
 	}
 	.sf-mt-blocks i.on {
@@ -2565,7 +2562,7 @@
 		width: 3px;
 		height: 10px;
 		border-radius: 1.5px;
-		background-color: var(--l3);
+		background-color: var(--fill-4);
 	}
 	.sf-meter[data-steps] .sf-mt-blocks i.on {
 		background-color: var(--mt);

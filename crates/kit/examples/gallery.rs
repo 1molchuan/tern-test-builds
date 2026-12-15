@@ -66,7 +66,7 @@ const SCALE: f32 = 2.0;
 /// below borrow.
 const TILE_PREVIEW_CSS: &str = "
 .tl-prev{flex:1;min-height:0;margin:0 7px \
-                                7px;border-radius:7px;background:var(--card);box-shadow:inset 0 0 \
+                                7px;border-radius:7px;background:var(--bg-4);box-shadow:inset 0 0 \
                                 0 1px var(--l1);overflow:hidden;position:relative}
 [data-theme=dark] .tl-prev{background:#0b0b0c}
 .tl-prev .mmd{position:absolute;inset:6px;display:grid;place-items:center}
@@ -275,7 +275,7 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	// meet the box, state diagrams slice from the top.
 	let mut markdown = NodeId::default();
 	ui!(retain &mut doc, doc.body() =>
-		<div style="background:var(--xp-bg);min-height:100vh;padding:1px 0 40px">
+		<div style="background:var(--bg-6);min-height:100vh;padding:1px 0 40px">
 			<article class="doc" style="padding-bottom:24px">
 				<h1 class="doc-title">"Auth architecture"</h1>
 				<MarkdownView ref={&mut markdown} source={doc_src} skip-title/>
@@ -329,7 +329,7 @@ fn markdown_document() -> Document {
 fn features(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	let mut doc = markdown_document();
 	let surface = ui!(retain &mut doc, doc.body() =>
-		<div style="background:var(--xp-bg);min-height:100vh;padding:1px 0 16px">
+		<div style="background:var(--bg-6);min-height:100vh;padding:1px 0 16px">
 			<article class="doc" style="padding-bottom:0">
 				<h1 class="doc-title">"Markdown features"</h1>
 				<MarkdownView source={FEATURES_MD}/>
@@ -546,11 +546,10 @@ const CONTROLS_SIZE: (u32, u32) = (1120, 760);
 /// dialog is scoped to.
 const CONTROLS_CSS: &str = "
 .gx-page{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:flex-start;gap:18px;\
-                            padding:26px;background:var(--panel)}
+                            padding:26px;background:var(--bg-3)}
 .gx-card{width:338px;display:flex;flex-direction:column;gap:12px;padding:16px 18px \
-                            18px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px \
+                            18px;border-radius:12px;background:var(--bg-4);box-shadow:0 0 0 1px \
                             var(--l2),0 1px 2px rgba(0,0,0,.03)}
-[data-theme=dark] .gx-card{background:var(--raise)}
 .gx-card.tall{height:334px}
 .gx-t{margin:0;font-size:12.5px;font-weight:500;color:var(--t3)}
 .gx-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}
@@ -558,11 +557,11 @@ const CONTROLS_CSS: &str = "
 .gx-col>.fld{align-self:stretch}
 .gx-split{height:196px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--l2)}
 .gx-fill{flex:1;display:grid;place-items:center;font:12px var(--mono);color:var(--t3)}
-.gx-win{position:absolute;inset:0;display:flex;padding:8px;background:var(--page)}
-.gx-win>.sv{border-radius:16px;overflow:hidden;background:var(--panel);box-shadow:0 0 0 1px \
+.gx-win{position:absolute;inset:0;display:flex;padding:8px;background:var(--bg-2)}
+.gx-win>.sv{border-radius:16px;overflow:hidden;background:var(--bg-3);box-shadow:0 0 0 1px \
                             var(--l1),0 30px 80px -40px rgba(24,30,70,.28)}
 .gx-lines{display:flex;flex-direction:column;gap:12px;padding:22px 26px}
-.gx-line{height:12px;border-radius:6px;background:var(--l1)}
+.gx-line{height:12px;border-radius:6px;background:var(--fill-2)}
 .gx-side{padding:18px;font-size:13px;color:var(--t3)}
 ";
 

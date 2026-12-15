@@ -69,7 +69,7 @@
 	&.ready .tsw-chip {
 		color: var(--t1);
 		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b/45%),
+			0 0 0 1px var(--accent-ring),
 			var(--pop-shadow);
 	}
 	.tsw-b,

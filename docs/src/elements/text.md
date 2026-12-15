@@ -27,7 +27,7 @@ Stable hooks for your sheet: `.sf-<kind>`, `[data-id]`, `[data-role]`, `[data-to
 `[data-href]`, the `.sf-t-<token>` span classes, `.sf-link`, `.sf-fx-*`, `.tk-*`, and the region's
 `[data-surface]`. Every other class below is Tern's inner structure: it is listed so you can style it, but it
 is inner and may change between versions. See [Styling views](../styles/index.md) for scoping and the cascade,
-[CSS variables](../styles/variables.md) for `--sf-c-*`, `--t1`…`--t4`, `--code-bg` and friends, and
+[CSS variables](../styles/variables.md) for `--sf-c-*`, `--t1`…`--t4`, `--bg-4` and friends, and
 [Supported CSS](../styles/css.md) for what a sheet may use.
 
 ## Text kinds and text ops
@@ -137,7 +137,7 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `info` | `--sf-c-info` |
 | `pending` | The `pending` tone's color (`--live`), for a word that waits on someone, beside a pending dot or badge |
 | `title` | A page's title in its head row: `550 15px/1.3` sans (Geist), tracked in by `-0.014em`, in `--t1` |
-| `code` | An inline code chip: `--sf-c-code` on `--chip-bg`, a hairline ring, rounded |
+| `code` | An inline code chip: `--sf-c-code` on `--fill-2`, a hairline ring, rounded |
 | `mono` | An identifier (an id, hash, version, size, time): tabular figures (`font-variant-numeric: tabular-nums`) in the text's face |
 | `path` | A file path: `--sf-c-path`. A span with a `/` splits into `span.dir` (the directory, through the last `/`, in `--sf-c-muted`) and the file name. `truncate = "middle"` shortens it by directories |
 | `key` | A keycap: padded, on `--l1`, in `--sf-c-key`. A key id with no spaces (`ctrl+r`, `shift+enter`, `f5`) draws as its platform keycap (`⌃R`) with the id as the tooltip |
@@ -145,8 +145,8 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `num` | A number in code: tabular figures in `--sf-c-num`, the code-number color. For numbers in `kv` values and text use `mono` |
 | `ins` | Inserted text: `--sf-c-ins` |
 | `del` | Deleted text: `--sf-c-del`, struck through |
-| `mark` | A highlight (a search match, a selected row): a tinted background, `--sf-mark-bg` when set |
-| `typo` | A misspelled word: a dotted underline in `--spelling-error-color`, as Tern's text fields mark one |
+| `mark` | A highlight (a search match, a selected row): a tinted background, `--accent-tint-strong` |
+| `typo` | A misspelled word: a dotted underline in `--bad`, as Tern's text fields mark one |
 | `icon` | A Nerd Font glyph at icon metrics (1.2em wide, the Nerd-patched mono face, `aria-hidden`). When the next non-empty span does not start with whitespace, it also gets `.gap-after` (a small right margin); when the text before it does not end with whitespace, `.gap-before` (a small left margin) |
 | `hide` | Not drawn (`display: none`), still in the text |
 
@@ -350,7 +350,7 @@ An unstyled span with no `href` and no effect is a bare text node, not a `span`.
 | The sources list | `.sf-cite-list`, `.src[data-href]`, `.n`, `.url`, `.ttl` (inner, may change) |
 
 Variables: `--sf-c-<token>` for each colored token (`muted`, `dim`, `accent`, `success`, `warning`, `error`,
-`info`, `code`, `path`, `key`, `link`, `num`, `ins`, `del`), `--sf-mark-bg`, `--spelling-error-color`,
+`info`, `code`, `path`, `key`, `link`, `num`, `ins`, `del`), `--accent-tint-strong` (`mark`), `--bad` (`typo`),
 `--sh-lo`/`--sh-mid`/`--sh-hi`. See [CSS variables](../styles/variables.md).
 
 ```lua
@@ -442,7 +442,7 @@ agent chat's transcript takes the hold there for its own menu.
 | Columns | `:::columns` around `:::column Title` blocks, or `:::column` blocks one after another | `div.md-columns > div.md-column` (a titled one headed by `div.md-column-title`), side by side at equal widths, stacked when the column is too narrow |
 | Inline tags | `[INFERENCE]` (any case), not as a link's text, when a reference definition names it, or in code | `span.sev.md-pill.warning > i + text`: a pill reading "inference" in the warning tone |
 | Math | `$…$`, `\(…\)` inline; `$$…$$`, `\[…\]`, a `\begin{env}…\end{env}` block display | `span.math` (`.display`) or `div.math-display` around a typeset `svg` in `currentColor`; a formula that fails shows `code.math-err` titled with the error. The wrapper holds the TeX in `data-tex`, and a text selection copies it as `$tex$` / `$$tex$$`. Words side by side between dollars with no backslash (`only with $$ ig, and on $$ close`) stay text, since math would run them together. An `md` right under a thought (a section with `chatPart = "thought"`, or omp's `omp.thinking…` role; see [Chat capabilities](../protocol/documents.md#chat-capabilities)) reads `$` and `$$` strictly, as a model thinking aloud writes shell beside its TeX: a dollar span typesets only standing apart from words (no letter or digit before its opener, no space inside its delimiters unless a `$$` span fills its line, no letter, digit, `{` or `(` after its closer), so `R=$HOME`, `${A}${B}` and `$(cmd)` stay text while `$x$` and `($\sum_i x_i$)` typeset |
-| Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--code-bg`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |
+| Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--bg-4`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |
 | Mermaid | ```` ```mermaid ```` | `figure.mfig[data-m] > div.mfig-head (icon, "mermaid · <kind>", Source, Copy, Open) + div.mfig-body` with the diagram at natural size; wide diagrams scroll sideways |
 | Math fences | ```` ```math ````; ```` ```latex ```` or ```` ```tex ```` holding only math (rows split by `\\`, `align` and the other environments) | `div.math-display`, as `$$…$$` draws; a LaTeX fence of anything else (a document, `\section`, prose) stays a code block |
 | TikZ | ```` ```tikz ````, or a LaTeX fence holding a `tikzpicture` (its preamble ignored) | `figure.mfig.sfig > div.mfig-head (icon, "tikz", Source, Copy) + div.mfig-body` with the picture drawn natively: paths, nodes, arrows, styles, `\foreach`, calc; labels typeset as TeX, black in the text color. A picture that does not draw (pgfplots, tikz-cd) stays a code block |
@@ -538,7 +538,7 @@ running command ends then too).
 | Inline code, swatches, pills | `code`, `.chip`, `.swatch`, `.md-pill` |
 
 All the inner selectors are kit's Markdown DOM (inner, may change). Blocks sit `0.5 × --sf-lh` apart (`gap` on
-`.sf-md`). Variables: `--code-bg`, `--chip-bg`, `--t1`…`--t4`, `--accent`, `--warn`, the
+`.sf-md`). Variables: `--bg-4`, `--fill-2`, `--t1`…`--t4`, `--accent`, `--warn`, the
 `--tk-*` colors.
 
 ````lua
@@ -832,7 +832,7 @@ everything at once.
 
 Variables: `--sf-gw` (gutter width, set inline from the digit count), `--sf-clamp` (the clamped lines' height, set
 inline on `.sf-code-body`), `--tc` (the tone color, from `data-tone`),
-`--code-bg` (the block background), `--l1` (ring and header rule), `--t3`/`--t4`, `--sf-lh`, `--sf-tab`
+`--bg-4` (the block background), `--l1` (ring and header rule), `--t3`/`--t4`, `--sf-lh`, `--sf-tab`
 (columns per tab stop), `--tk-*`.
 
 ```lua
@@ -1156,7 +1156,7 @@ columns, N being Tern's "Tab width in replies" setting (3 by default).
 | Indent guides | `.sf-dt.ind`, unwrapped `.sf-dx.ind` (inner) |
 | Tokens | `.tk-*` |
 
-Variables: `--sf-gw`, `--sf-dx` (unwrapped: the sideways offset), `--ok` (added), `--bad` (removed), `--code-bg`, `--l1`, `--l2` (indent guides), `--t4`,
+Variables: `--sf-gw`, `--sf-dx` (unwrapped: the sideways offset), `--ok` (added), `--bad` (removed), `--bg-4`, `--l1`, `--l2` (indent guides), `--t4`,
 `--sf-cw`, `--sf-tab`, `--sf-shade` (the blank side), `--ind`/`--ind-unit` (set inline on `.sf-dt.ind`),
 `--tk-*`.
 

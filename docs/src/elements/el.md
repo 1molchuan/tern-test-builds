@@ -408,7 +408,7 @@ none at all), and your sheets load after Tern's, so any rule of yours wins.
 
 - `label`: `inline-flex`, items centered, `gap: 6px`; the pointing hand
   unless its first control is disabled.
-- Checkbox: a 15×15px square, radius 4px, `--card`-colored (a faint white
+- Checkbox: a 15×15px square, radius 4px, `--bg-4`-colored (a faint white
   wash in dark) with a 1px `--l4` inset ring that turns `--t4` on hover.
   Checked: `--accent-fill` background with a white check, which scales in.
 - Radio: the same, round, with a white dot when checked.
@@ -416,7 +416,7 @@ none at all), and your sheets load after Tern's, so any rule of yours wins.
   drawn. Enabled controls show the pointing hand, disabled ones the arrow.
 - No focus ring: controls never take focus.
 - `button`: the [`button` kind](input.md#button)'s `md` look (28px, `500
-  12.5px` sans, `--t2` on `--chip-bg` with an `--l2` ring, 8px corners). Class
+  12.5px` sans, `--t2` on `--fill-2` with an `--l2` ring, 8px corners). Class
   `primary` draws the gradient variant, `quiet` the bare one, `danger` the
   red tint, `sm` the 22px size. With a `click` or `dblclick` action it shows
   the pointing hand.
@@ -578,7 +578,7 @@ A disabled checkbox is left out of `values`, so
 	max-width: calc(48 * var(--sf-cw, 8px));
 	padding: 10px 12px;
 	border-radius: 8px;
-	background: var(--card);
+	background: var(--bg-4);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 
@@ -693,7 +693,7 @@ control in its own `ui.el("form", …)` if another `view` group exists.
 }
 
 [data-surface='plugin.files.browse'] .seg :checked + span {
-	background: var(--card);
+	background: var(--bg-4);
 	color: var(--t1);
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }

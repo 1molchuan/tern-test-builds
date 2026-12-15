@@ -187,7 +187,7 @@
 			/* the divider stops inside the frame's ring */
 			> .sf-split-handle {
 				margin: 1px 0;
-				background: var(--l2);
+				background: var(--fill-3);
 				> .sf-split-grip {
 					width: 4px;
 					height: 28px;
@@ -200,7 +200,7 @@
 				/* hover only offers the grip, in ink; the accent is the hold's alone, so the divider is the
 				   rest hairline again the moment the drag lets go, even with the pointer still on it */
 				&:hover {
-					background: var(--l3);
+					background: var(--fill-4);
 				}
 				&:hover,
 				&.held,
@@ -260,7 +260,7 @@
 				transition: background 0.15s var(--ease);
 			}
 			&:hover > .sf-split-grip {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			&:hover .sf-split-dot {
 				background: var(--t2);
@@ -271,7 +271,7 @@
 			}
 			&.held > .sf-split-grip,
 			&.active > .sf-split-grip {
-				background: rgb(from var(--accent) r g b / 14%);
+				background: var(--accent-tint);
 			}
 		}
 		&[data-variant='gutter'][data-dir='col'] > .sf-split-box > .sf-split-handle > .sf-split-grip {

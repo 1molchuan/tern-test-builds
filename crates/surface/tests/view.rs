@@ -1278,7 +1278,7 @@ fn zoomed_svg_images_keep_the_colors_they_show_in() {
 	});
 	let el = pane.el("themed").expect("themed image");
 	for (var, color) in
-		[("--fig-surface", "#102030"), ("--fig-fg", "#405060"), ("--page", "#708090")]
+		[("--fig-surface", "#102030"), ("--fig-fg", "#405060"), ("--bg-2", "#708090")]
 	{
 		pane.app.ui.style(el).var(var, color);
 	}

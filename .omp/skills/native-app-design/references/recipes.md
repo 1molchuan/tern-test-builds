@@ -1,6 +1,6 @@
 # Recipes — copy-ready CSS in the house style
 
-Use these house recipes with the shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Native effect grammar and copy-ready gallery declarations live in `engine-fx.md` and `crates/window/examples/effects/effects.css`. Prefer CSS extensions over custom painters. Use tokens; a literal product color carries both themes as `light-dark(light, dark)`, a tint is relative to its token (`rgb(from var(--accent) r g b/10%)`).
+Use these house recipes with the shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Native effect grammar and copy-ready gallery declarations live in `engine-fx.md` and `crates/window/examples/effects/effects.css`. Prefer CSS extensions over custom painters. Use tokens; a literal product color carries both themes as `light-dark(light, dark)`, a semantic hue is worn through its role tokens (`--accent-tint`, `--accent-border`, `--accent-ring`, `--accent-fill`, `--accent-ink`), never an ad-hoc alpha.
 
 Treat these as Stencil recipes, not recovered Apple constants. In particular, the `glass()` kernel (tuned against device-measured iOS rest lenses and tone curves), chromatic fringes and press timings approximate a look; native Liquid Glass uses a distinct `glassBackground` pipeline whose private input values are not CSS-equivalent lengths. Read appearance §5 and touches §2/§6 for versioned evidence and limits.
 
@@ -66,28 +66,28 @@ Hero glass is the same `glass()` material; what makes it a hero is shape and cho
 Every glass surface needs a contrast variant. Kit routes Increase Contrast and supplies shared fallbacks; add product-specific treatment when overriding its materials. The apps do not honor Reduce Transparency: write no opaque variants. Fallback pattern:
 ```css
 @media (prefers-contrast: more) {
-  .glass { background: var(--pop-face); backdrop-filter: none; border: 1px solid var(--t2); }
+  .glass { background: var(--bg-6); backdrop-filter: none; border: 1px solid var(--t2); }
 }
 ```
 
 ## Contrast and cursors
 
-- Use `--t3` for metadata; `--ink3` is decorative only.
+- Use `--t3` for metadata; `--t3` is decorative only.
 - White text/glyphs go on `--accent-fill`, `--ok-fill`, `--bad-fill`, `--live-fill` or `--ink-pen-fill`. Keep plain status tokens for text/tints.
 - Use `color:var(--grad-ink)` on `background:var(--grad)`. Kit's gradient ink is dark `#05070b`; Tern derives it per theme and uses a neutral `--tn-grad-face` with a gradient rim when no single ink is safe across the gradient. Preserve the terminal palette.
 - Use the arrow for buttons, app navigation and file-open items, including anchor-shaped app actions; use the pointer for true URL links. Retain resize/text cursors where they describe the interaction.
 
 ## Panel
 ```css
-#panel{position:fixed;top:var(--top);left:var(--side);right:8px;bottom:8px;border-radius:var(--r-panel);background:var(--panel);overflow:hidden;
+#panel{position:fixed;top:var(--top);left:var(--side);right:8px;bottom:8px;border-radius:var(--r-panel);background:var(--bg-3);overflow:hidden;
   box-shadow:0 1px 2px rgb(0 0 0/4%),0 30px 80px -24px light-dark(rgb(0 0 0/16%),rgb(0 0 0/90%));-stencil-rim:var(--rim);transition:left .5s var(--out)}
 ```
 
 ## Nav row (and its active card)
 ```css
 .nav-row{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:8px;color:var(--t2);font-size:14px;white-space:nowrap;transition:background-color .15s var(--ease),color .15s var(--ease),transform .3s var(--out)}
-.nav-row:hover{background:var(--l1);color:var(--t1);transition:background-color 0s,color 0s,transform .3s var(--out)}   /* lands with the pointer, eases out behind it */
-.nav-row:active{background:var(--l2)}                                                                                  /* a row tints on press, never dips */
+.nav-row:hover{background:var(--fill-2);color:var(--t1);transition:background-color 0s,color 0s,transform .3s var(--out)}   /* lands with the pointer, eases out behind it */
+.nav-row:active{background:var(--fill-3)}                                                                                  /* a row tints on press, never dips */
 .nav-row.on{background:var(--sel-bg);color:var(--t1);box-shadow:var(--sel-shadow)}   /* lifted card in both themes, never an accent-tinted row */
 .nav-row .meta{margin-left:auto;font-size:var(--fs-meta);font-variant-numeric:tabular-nums;color:var(--t4)}
 ```
@@ -96,11 +96,11 @@ Every glass surface needs a contrast variant. Kit routes Increase Contrast and s
 One inset rounded neutral plate everywhere. Never an accent tint, never a leading bar (`inset 2px 0 0 var(--accent)`, an accent `::before` strip, an accent `border-left`), never an accent ring except the keyboard's `--row-focus`. Full-bleed rows (tables, grids, diff lines) keep their geometry and take the neutral fill.
 ```css
 .row{height:var(--menu-row);margin:0 var(--menu-pad);border-radius:var(--row-r);
-  &:hover{background:var(--row-hover)} &:active{background:var(--row-press)}
-  &.cur{background:var(--row-cur-idle)} :focus-within>&.cur{background:var(--row-cur)}   /* neutral: a step brighter while the list has focus */
+  &:hover{background:var(--fill-2)} &:active{background:var(--row-press)}
+  &.cur{background:var(--fill-3)} :focus-within>&.cur{background:var(--row-cur)}   /* neutral: a step brighter while the list has focus */
   &.cur:focus-visible,&.kb{box-shadow:var(--row-focus)}}                               /* inset 0 0 0 1px accent 50% */
 ```
-Menu separators are 11px; shortcuts are `Kbds::plain()` (`.kbds.plain`, one `--t3` glyph string). A content row that is chosen (a model, a theme, a branch) adds a check glyph, never an accent fill and never an accent bar: no content row carries the accent for being selected. Status tones go on the row's icon/dot/chip, not as a row tint or bar. `--row-cur`/`--row-cur-idle`/`--row-press` are neutral gray steps in every theme (theme-geist `theme.css`, Tern `themes.css`).
+Menu separators are 11px; shortcuts are `Kbds::plain()` (`.kbds.plain`, one `--t3` glyph string). A content row that is chosen (a model, a theme, a branch) adds a check glyph, never an accent fill and never an accent bar: no content row carries the accent for being selected. Status tones go on the row's icon/dot/chip, not as a row tint or bar. `--row-cur`/`--fill-3`/`--row-press` are neutral gray steps in every theme (theme-geist `theme.css`, Tern `themes.css`).
 
 ## Machine strings that truncate
 ```css
@@ -135,11 +135,11 @@ Set the timeline longhands after any `animation` shorthand (it doesn't reset the
 ## Buttons (flat chips, tinted by role; one solid primary)
 No capsules, rings, drop shadows, gradients or inner highlights on any text control. Kit: `.btn`, `.btn.tint`/`.on`, `.btn.bad`, `.btn.accent`, `.btn.accent.bad`, `.btn.quiet`.
 ```css
-.btn{height:var(--ctl-h);padding:0 12px;border-radius:var(--ctl-r);color:var(--t1);background:var(--ctl-bg);box-shadow:none;
-  &:hover{background:var(--ctl-bg-hover)} &:active{background:var(--ctl-bg-press)}
+.btn{height:var(--ctl-h);padding:0 12px;border-radius:var(--ctl-r);color:var(--t1);background:var(--fill-2);box-shadow:none;
+  &:hover{background:var(--fill-3)} &:active{background:var(--fill-4)}
   &.sm{height:var(--ctl-h-sm);border-radius:var(--ctl-r-sm)}
-  &.tint,&.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/14%)}            /* constructive: Stage, Apply, Add */
-  &.bad{color:var(--bad-ink);background:rgb(from var(--bad) r g b/12%)}                       /* destructive: Discard, Delete, Kill */
+  &.tint,&.on{color:var(--accent-ink);background:var(--accent-tint)}            /* constructive: Stage, Apply, Add */
+  &.bad{color:var(--bad-ink);background:var(--bad-tint)}                       /* destructive: Discard, Delete, Kill */
   &.accent{color:#fff;background:var(--accent-fill);
     &:hover{background:color-mix(in oklab,var(--accent-fill),light-dark(black,white) 12%)}}  /* one per view */
   &.accent.bad{background:var(--bad-fill)}}
@@ -153,29 +153,29 @@ Kit `.seg.mode-seg` / `.pf-seg` already are this: app segmented controls inherit
 .seg.sm{border-radius:var(--ctl-r-sm)} html.tn-phone .seg{border-radius:var(--ctl-r-touch)}
 .seg button{flex:1;padding:0 12px;color:var(--t3);background:none;border-radius:0;
   &+button{box-shadow:inset 1px 0 0 var(--l2)} &:hover{color:var(--t2)}
-  &.on{color:var(--t1);background:var(--l1)}}                                                  /* flat plate: no radius inside, no shadow */
+  &.on{color:var(--t1);background:var(--fill-2)}}                                                  /* flat plate: no radius inside, no shadow */
 ```
 
 ## Chip track (chips used as controls: filter, scope, page rows)
 ```css
-.track{display:flex;gap:2px;padding:2px;border-radius:6px;background:var(--l1)}
+.track{display:flex;gap:2px;padding:2px;border-radius:6px;background:var(--fill-2)}
 .track>button{flex:1;padding:0 10px;border-radius:4px;color:var(--t2);background:none;
-  &.on{color:var(--t1);background:var(--l2)}}
+  &.on{color:var(--t1);background:var(--fill-3)}}
 html.tn-phone .track{border-radius:8px} html.tn-phone .track>button{border-radius:6px}
 ```
 
 ## Field (a well)
 Kit `.fld`, for standalone fields (forms, the phone file search). The search heading a palette, picker or list is a flat line instead: glyph, bare input, a hairline under the head.
 ```css
-.fld{border-radius:var(--ctl-r);background:var(--fld-bg);box-shadow:inset 0 0 0 1px var(--fld-line);
+.fld{border-radius:var(--ctl-r);background:var(--bg-1);box-shadow:inset 0 0 0 1px var(--l1);
   &.sm{border-radius:var(--ctl-r-sm)}
-  &:focus-within{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/60%)}}               /* no halo */
+  &:focus-within{box-shadow:inset 0 0 0 1px var(--accent-ring)}}               /* no halo */
 html.tn-phone .fld{border-radius:var(--ctl-r-touch)}
 ```
 
 ## Keycap (flat)
 ```css
-.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:4px;font:500 var(--fs-cap)/1 var(--sans);color:var(--t2);background:var(--l1);box-shadow:none}
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:4px;font:500 var(--fs-cap)/1 var(--sans);color:var(--t2);background:var(--fill-2);box-shadow:none}
 ```
 Inside buttons the keys are no caps (a box in a box): bare glyphs set tight in the button's own ink, `.btn .kbds{gap:1px;margin-left:4px} .btn .kbd{min-width:0;height:auto;padding:0;background:none;box-shadow:none;font:500 12px/1 var(--sans);color:inherit;opacity:.7}`; the tooltip still draws them as caps (16px). Menus and dense rows take no caps at all: `Kbds::plain()` renders one `--t3` glyph string (`⇧⌘C`). Surface buttons (`.sf-button`) do the same.
 
@@ -183,7 +183,7 @@ Inside buttons the keys are no caps (a box in a box): bare glyphs set tight in t
 ```css
 .seg{position:relative}
 .seg button{position:relative;z-index:1}
-.seg .mthumb{position:absolute;top:0;bottom:0;left:0;border-radius:0;background:var(--l1);box-shadow:none;transition:transform 500ms spring(500ms,.15)}   /* the flat plate slides; never raised */
+.seg .mthumb{position:absolute;top:0;bottom:0;left:0;border-radius:0;background:var(--fill-2);box-shadow:none;transition:transform 500ms spring(500ms,.15)}   /* the flat plate slides; never raised */
 ```
 
 Hand-built `.pf-seg` groups get the same `.mode-seg` plate from `stencil_kit::slide_thumb(ui, seg)`.
@@ -192,14 +192,14 @@ Hand-built `.pf-seg` groups get the same `.mode-seg` plate from `stencil_kit::sl
 ```css
 .dl{display:flex;white-space:pre;font:12px/20px var(--mono)}
 .dl .gut{width:44px;flex:none;text-align:right;padding-right:12px;color:var(--t4);font-size:11px;user-select:none}
-.dl.add{background:rgb(from var(--ok) r g b/7%)} .dl.add .gut{box-shadow:inset 2px 0 0 rgb(from var(--ok) r g b/60%)}
-.dl.del{background:rgb(from var(--bad) r g b/8%)} .dl.del .gut{box-shadow:inset 2px 0 0 rgb(from var(--bad) r g b/60%)}
+.dl.add{background:var(--ok-tint)} .dl.add .gut{box-shadow:inset 2px 0 0 var(--ok-ring)}
+.dl.del{background:var(--bad-tint)} .dl.del .gut{box-shadow:inset 2px 0 0 var(--bad-ring)}
 ```
 Empty side of a split pair: diagonal hatch `repeating-linear-gradient(135deg,var(--l1) 0 1px,transparent 1px 7px)`.
 
 ## Floating action bar (bottom of a surface)
 ```css
-.foot{position:absolute;left:0;right:0;bottom:0;padding:26px 16px 14px;background:linear-gradient(180deg,transparent,var(--xp-bg) 42%);z-index:3}
+.foot{position:absolute;left:0;right:0;bottom:0;padding:26px 16px 14px;background:linear-gradient(180deg,transparent,var(--bg-6) 42%);z-index:3}
 .bar{display:flex;align-items:center;gap:8px;height:46px;padding:0 7px 0 14px;border-radius:14px;background:var(--pop-fill);
   backdrop-filter:var(--pop-filter);box-shadow:var(--pop-shadow);animation:barIn .5s var(--out)}
 @keyframes barIn{from{backdrop-filter:glass(regular 0%);transform:translateY(12px)}}   /* materialize, don't fade glass */
@@ -229,10 +229,10 @@ Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, 
 Exits are kit's: transients close through `motion::leave` with `--leave-pop` 120ms / `--leave-modal` 140ms / `--leave-sheet` 180ms and the shared `:root .closing` (opacity → 0, `blur(2px)`, material ramping down). Symbol/label swaps use `motion::replace` (old out 90ms, new in snappy, never both); moving panes `motion::glide`; meters and fills a clip-path reveal on a spring, never `width`. Arrivals on selectors more specific than `.closing` need `:not(.closing)`. Reduce Motion is engine-level (travel dropped, fades capped at 150ms); no per-sheet overrides.
 
 ## Resize grip (sheets, drawers)
-A 7px invisible hit strip on the edge; on hover/drag a 1px `rgb(from var(--accent) r g b/45%)` line; `set_pointer_capture` on press; persist the size on release; double-click resets.
+A 7px invisible hit strip on the edge; on hover/drag a 1px `var(--accent-ring)` line; `set_pointer_capture` on press; persist the size on release; double-click resets.
 ```css
 .grip{position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize}
-.grip:hover,.grip.dragging{background:linear-gradient(90deg,transparent 3px,rgb(from var(--accent) r g b/45%) 3px 4px,transparent 4px)}
+.grip:hover,.grip.dragging{background:linear-gradient(90deg,transparent 3px,var(--accent-ring) 3px 4px,transparent 4px)}
 ```
 
 ## Sidebar shapes
@@ -259,11 +259,11 @@ let pane = Component::mount(TreePane::default().placeholder("Filter").tree(tree)
 ```
 ```css
 .tree-row{height:24px;gap:7px;padding:0 10px 0 calc(10px + var(--d) * 14px);font-size:var(--fs-meta);color:var(--t2)}
-.tree-row.on{background:var(--row-cur-idle);border-radius:var(--row-r);color:var(--t1)}  /* the selection plate; --row-cur while the tree has focus */
+.tree-row.on{background:var(--fill-3);border-radius:var(--row-r);color:var(--t1)}  /* the selection plate; --row-cur while the tree has focus */
 .tree-kids{display:grid;grid-template-rows:1fr;transition:grid-template-rows .3s var(--out)}      /* fold */
 .tree-node.shut>.tree-kids{grid-template-rows:0fr}
 .tree-kids>div::before{content:"";position:absolute;top:0;bottom:0;left:calc(15px + var(--d) * 14px);width:1px;background:var(--l2)} /* guide at the parent's chevron */
-.tree-pane{width:232px;background:light-dark(var(--raise),#0d0d0f);box-shadow:inset -1px 0 0 var(--l2)}
+.tree-pane{width:232px;background:var(--bg-2);box-shadow:inset -1px 0 0 var(--l2)}
 ```
 Virtualized: `flatten(&items, &|i| open.contains(&i.id))`, pool `div`s absolutely positioned at `i * TREE_ROW`, `row.sync(ui, node)` paints content, `--d`, `.shut` and the guides as per-row background lines.
 
@@ -271,9 +271,9 @@ Virtualized: `flatten(&items, &|i| open.contains(&i.id))`, pool `div`s absolutel
 Root class only; the sidebar's markup stays the list's (`.side-filter`, `NavGroup`/`NavRow`, `.side-foot`).
 ```css
 html.side-float{--side:252px}  html.side-float.side-collapsed{--side:0px}
-html.side-float #sidebar{left:8px;bottom:8px;width:236px;padding:8px 8px 12px;gap:6px;border-radius:var(--r-panel);background:var(--panel);
+html.side-float #sidebar{left:8px;bottom:8px;width:236px;padding:8px 8px 12px;gap:6px;border-radius:var(--r-panel);background:var(--bg-3);
   box-shadow:0 1px 2px rgb(0 0 0/4%),0 30px 80px -24px light-dark(rgb(0 0 0/16%),rgb(0 0 0/90%));-stencil-rim:var(--rim)}
-html.side-float #sidebar .nav-row.on{background:var(--l2);box-shadow:none}             /* gray selection */
+html.side-float #sidebar .nav-row.on{background:var(--fill-3);box-shadow:none}             /* gray selection */
 html.side-float .nav-head .chev{order:-1;margin-left:-2px;opacity:1;color:var(--t4)}     /* carets first, always */
 ```
 Empty kinds fold into one row (any sidebar): `<button class="nav-fold" title="Remotes, stashes, …"><i:chev/><span class="lbl">Remotes, stashes, worktrees…</span><span class="n">0</span></button>` — 26px, 12px `--t4`, caret turned −90°, tabular count right.

@@ -21,7 +21,7 @@
 	letter-spacing: -0.003em;
 	white-space: nowrap;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/14%);
+	background: var(--accent-tint);
 	-webkit-app-region: no-drag;
 	transition:
 		background 0.15s var(--ease),
@@ -35,20 +35,20 @@
 		position: relative;
 	}
 	&:hover {
-		background: rgb(from var(--accent) r g b/18%);
+		background: var(--accent-tint-strong);
 		transition:
 			background 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background: rgb(from var(--accent) r g b/24%);
+		background: var(--accent-tint-strong);
 		transition: transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	html.tn-update & {
 		display: inline-flex;
@@ -63,9 +63,9 @@
 		pointer-events: none;
 		opacity: 0;
 		background-image: color-field(
-			anchor(rgb(from var(--accent) r g b/36%), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 0),
-			anchor(rgb(from var(--live) r g b/22%), 58% 50%, 64px, 16% 25%, 0.7 1, 1.5 2),
-			anchor(rgb(from var(--accent) r g b/28%), 100% 50%, 64px, 10% 20%, 1.1 0.6, 3 1)
+			anchor(var(--accent-ring), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 0),
+			anchor(var(--live-tint-strong), 58% 50%, 64px, 16% 25%, 0.7 1, 1.5 2),
+			anchor(var(--accent-tint-strong), 100% 50%, 64px, 10% 20%, 1.1 0.6, 3 1)
 		);
 		-stencil-time: 1.6s;
 	}

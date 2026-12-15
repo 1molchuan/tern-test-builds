@@ -15,8 +15,8 @@
      every use falls back to the host's own colors when it is unset;
    - --sf-c-<token>: span token colors (both themes), through the omp tokens
      nearest each;
-   - --sf-ok / --sf-warn / --sf-bad / --sf-info / --sf-muted / --sf-neutral /
-     --sf-user: the tone colors (kit's where kit has them);
+   - --sf-info / --sf-user: the two tone colors the theme has no hue for
+     (the rest are the theme's: --t1, --t3, --accent, --ok, --warn, --bad, --live);
    - --sf-heat-lo / --sf-heat-hi: the ends of a code mark's `heat` ramp;
    - --sf-lift: the soft shadow lifting a picture a reply shows (an image, a
      drawing) off the page, under its hairline ring;
@@ -31,15 +31,10 @@
 
 @layer defaults {
 	:root {
-		--sf-ok: var(--ok);
-		--sf-warn: var(--warn);
-		--sf-bad: var(--bad);
-		--sf-info: light-dark(#0e89a8, #35c7e6);
-		--sf-muted: light-dark(#64666e, #939393);
-		--sf-neutral: light-dark(#181a2c, #fff);
+		--sf-info: var(--data-4);
 		--sf-user: var(--ink-pen);
-		--sf-heat-lo: light-dark(#e09a00, #f0b429);
-		--sf-heat-hi: light-dark(#e5341d, #ff5533);
+		--sf-heat-lo: var(--warn);
+		--sf-heat-hi: var(--bad);
 		--sf-lift: 0 1px 2px rgb(0 0 0 / 8%), 0 10px 28px -8px rgb(0 0 0 / 28%);
 		--sf-c-muted: var(--omp-muted, var(--t3));
 		--sf-c-dim: var(--omp-dim, var(--t4));
@@ -49,17 +44,14 @@
 		--sf-c-error: var(--omp-error, var(--bad));
 		--sf-c-info: var(--omp-syntaxType, var(--sf-info));
 		--sf-c-link: var(--omp-mdLink, var(--omp-accent, var(--accent)));
-		--sf-c-num: var(--omp-syntaxNumber, light-dark(#b25e00, #f5b54a));
+		--sf-c-num: var(--omp-syntaxNumber, var(--tk-number));
 		--sf-c-path: var(--omp-statusLinePath, var(--omp-mdLinkUrl, var(--t1)));
 		--sf-c-key: var(--t2);
 		--sf-c-ins: var(--omp-toolDiffAdded, var(--omp-success, var(--ok)));
 		--sf-c-del: var(--omp-toolDiffRemoved, var(--omp-error, var(--t3)));
 		--sf-c-code: var(--omp-mdCode, currentColor);
-		--sf-card-bg: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.028));
-		--sf-shade: light-dark(
-			color-mix(in srgb, var(--t1) 2.8%, transparent),
-			color-mix(in srgb, var(--t1) 3%, transparent)
-		);
+		--sf-card-bg: var(--bg-4);
+		--sf-shade: var(--fill-1);
 		--sf-block-gap: 16px;
 		--sf-inner-gap: 8px;
 	}
@@ -97,7 +89,7 @@
 	}
 	/* ---------- regions */
 	.sf-region {
-		--tc: var(--sf-neutral);
+		--tc: var(--t1);
 		position: relative;
 		min-width: 0;
 		color: var(--omp-text, var(--tv-fg, var(--t1)));
@@ -297,34 +289,34 @@
 	.sf-find-mark {
 		position: absolute;
 		border-radius: 3px;
-		background: rgba(245, 177, 61, 0.35);
-		box-shadow: 0 0 0 1px rgba(245, 177, 61, 0.9);
+		background: var(--warn-ring);
+		box-shadow: 0 0 0 1px var(--warn);
 	}
 
 	/* ---------- tones */
 	[data-tone='neutral'] {
-		--tc: var(--sf-neutral);
+		--tc: var(--t1);
 	}
 	[data-tone='accent'] {
-		--tc: var(--sf-accent, var(--accent));
+		--tc: var(--accent);
 	}
 	[data-tone='info'] {
 		--tc: var(--sf-info);
 	}
 	[data-tone='success'] {
-		--tc: var(--sf-ok);
+		--tc: var(--ok);
 	}
 	[data-tone='warning'] {
-		--tc: var(--sf-warn);
+		--tc: var(--warn);
 	}
 	[data-tone='error'] {
-		--tc: var(--sf-bad);
+		--tc: var(--bad);
 	}
 	[data-tone='pending'] {
 		--tc: var(--live);
 	}
 	[data-tone='muted'] {
-		--tc: var(--sf-muted);
+		--tc: var(--t3);
 	}
 	[data-tone='user'] {
 		--tc: var(--sf-user);
@@ -364,7 +356,7 @@
 	}
 	/* the `pending` tone's color (waiting on someone), for words beside a pending dot or badge */
 	.sf-t-pending {
-		color: var(--live);
+		color: var(--live-ink);
 	}
 	/* a page's title in its head row: Geist 15px at a step up in weight, tracked in as titles are */
 	.sf-t-title {
@@ -376,7 +368,7 @@
 		color: var(--sf-c-code);
 		padding: 0 0.3em;
 		border-radius: 4px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.sf-t-mono,
@@ -401,7 +393,7 @@
 		padding: 0 0.35em;
 		border-radius: 4px;
 		color: var(--sf-c-key);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
 			inset 0 -1px 0 var(--l1);
@@ -415,7 +407,7 @@
 	}
 	.sf-link:hover {
 		text-decoration: underline;
-		text-decoration-color: rgb(from var(--accent) r g b/45%);
+		text-decoration-color: var(--accent-ring);
 	}
 	.sf-t-del {
 		color: var(--sf-c-del);
@@ -425,15 +417,15 @@
 	.sf-t-mark,
 	mark.sf-mark {
 		color: inherit;
-		background: var(--sf-mark-bg, rgb(from var(--accent) r g b/16%));
+		background: var(--accent-tint-strong);
 		border-radius: 3px;
-		box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/10%);
+		box-shadow: 0 0 0 1px var(--accent-border);
 	}
-	/* a misspelled word: dots like the text fields' spelling marks (2px every 3px, in `--spelling-error-color`) along its foot */
+	/* a misspelled word: dots like the text fields' spelling marks (2px every 3px, in `--bad`) along its foot */
 	.sf-t-typo {
 		background: radial-gradient(
 				circle,
-				var(--spelling-error-color, #ff3b30) 0 0.9px,
+				var(--bad) 0 0.9px,
 				transparent 1.1px
 			)
 			left bottom/3px 2px repeat-x;
@@ -718,13 +710,13 @@
 			min-height: 36px;
 			padding: 4px 6px 4px 12px;
 			border-radius: var(--ctl-r);
-			background: var(--card);
+			background: var(--bg-4);
 			box-shadow:
 				inset 0 0 0 1px var(--l2),
 				0 1px 2px rgba(0, 0, 0, 0.03);
 			color: var(--t1);
 			.sf-rule-ic {
-				color: var(--accent);
+				color: var(--accent-ink);
 			}
 		}
 		&.v-note.framed[data-tone] .sf-rule-ic {
@@ -759,8 +751,8 @@
 			border-radius: 13px;
 			/* controls-lint: allow divider label, not a control */
 			background: light-dark(
-				color-mix(in srgb, var(--pc) 7%, var(--card)),
-				color-mix(in srgb, var(--pc) 14%, var(--card))
+				color-mix(in srgb, var(--pc) 7%, var(--bg-4)),
+				color-mix(in srgb, var(--pc) 14%, var(--bg-4))
 			);
 			box-shadow: inset 0 0 0 1px rgb(from var(--pc) r g b/38%);
 			color: var(--pc);
@@ -791,35 +783,12 @@
 		border-radius: var(--r-card);
 		background: var(--sf-card-bg);
 		box-shadow:
-			inset 0 0 0 1px rgb(from var(--tc) r g b/16%),
+			inset 0 0 0 1px light-dark(rgb(from var(--tc) r g b/16%), rgb(from var(--tc) r g b/20%)),
 			0 1px 2px rgba(0, 0, 0, 0.03);
 		transition: box-shadow 0.2s var(--ease);
 	}
-	[data-theme='dark'] .sf-card {
-		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/20%);
-	}
-	/* a context's --sf-tint-<tone> (styles/variables.md, context fills) tints its cards */
-	.sf-card[data-tone='success'] {
-		background: var(--sf-tint-success, var(--sf-card-bg));
-	}
-	.sf-card[data-tone='error'] {
-		background: var(--sf-tint-error, var(--sf-card-bg));
-	}
-	.sf-card[data-tone='pending'] {
-		background: var(--sf-tint-pending, var(--sf-card-bg));
-	}
-	.sf-card[data-tone='user'] {
-		background: var(--sf-tint-user, var(--sf-card-bg));
-	}
-	.sf-card[data-tone='info'] {
-		background: var(--sf-tint-info, var(--sf-card-bg));
-	}
-	.sf-card[data-tone='neutral'],
 	.sf-card:not([data-tone]) {
-		background: var(--sf-tint-neutral, var(--sf-card-bg));
-	}
-	.sf-card:not([data-tone]) {
-		--tc: var(--sf-neutral);
+		--tc: var(--t1);
 	}
 	.sf-card[data-tone='neutral'] {
 		box-shadow: inset 0 0 0 1px var(--l2);
@@ -827,7 +796,7 @@
 	.sf-card.selected {
 		box-shadow:
 			inset 0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b/16%);
+			0 0 0 3px var(--accent-border);
 	}
 	.sf-card-head {
 		display: flex;
@@ -865,7 +834,7 @@
 		border-radius: var(--r-card);
 	}
 	.sf-card.collapsible > .sf-card-head:hover {
-		background: var(--sf-shade);
+		background: var(--fill-1);
 	}
 	.sf-card-ic {
 		flex: none;
@@ -960,12 +929,12 @@
 		display: inline-flex;
 	}
 	.sf-more:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition-duration: 0s;
 	}
 	.sf-more:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sf-more .ico {
 		width: 12px;
@@ -1012,27 +981,33 @@
 		letter-spacing: -0.003em;
 		color: var(--cc);
 		/* controls-lint: allow status chip */
-		background: rgb(from var(--cc) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--cc) r g b/22%);
+		background: var(--fill-2);
+		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	.sf-chip .ico {
 		width: 11px;
 		height: 11px;
 	}
-	.sf-chip.st-pending {
-		--cc: var(--sf-muted);
+	.sf-chip:is(.st-pending, .st-cancelled) {
+		--cc: var(--t3);
 	}
 	.sf-chip.st-running {
-		--cc: var(--live);
+		--cc: var(--live-ink);
+		/* controls-lint: allow status chip */
+		background: var(--live-tint);
+		box-shadow: inset 0 0 0 1px var(--live-border);
 	}
 	.sf-chip.st-done {
-		--cc: var(--sf-ok);
+		--cc: var(--ok-ink);
+		/* controls-lint: allow status chip */
+		background: var(--ok-tint);
+		box-shadow: inset 0 0 0 1px var(--ok-border);
 	}
 	.sf-chip.st-error {
-		--cc: var(--sf-bad);
-	}
-	.sf-chip.st-cancelled {
-		--cc: var(--sf-muted);
+		--cc: var(--bad-ink);
+		/* controls-lint: allow status chip */
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 	.sf-chip .dot {
 		width: 6px;
@@ -1061,7 +1036,7 @@
 		padding: 0 4px;
 	}
 	.sf-section.collapsible > .sf-section-head:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	.sf-section-body {
@@ -1104,7 +1079,7 @@
 	.sf-badge:not([data-tone]),
 	.sf-badge[data-tone='neutral'] {
 		color: var(--t2);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.sf-kbd {
@@ -1235,7 +1210,7 @@
 		animation: sf-turn 0.9s linear infinite;
 	}
 	.sf-spinner:not([data-tone]) .sf-orbit {
-		box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/22%);
+		box-shadow: inset 0 0 0 1.5px var(--accent-border);
 	}
 	.sf-orbit > i {
 		position: absolute;
@@ -1277,7 +1252,7 @@
 		height: 4px;
 		border-radius: 999px;
 		overflow: hidden;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sf-progress .fill {
 		position: absolute;
@@ -1325,8 +1300,6 @@
 		flex: none;
 		width: 14px;
 		height: 14px;
-		--fire: color-mix(in srgb, var(--omp-thinkingMax, var(--bad)) 45%, #ff5a1f);
-		--fire-hi: #ffc24a;
 	}
 	.sf-eff {
 		width: 100%;
@@ -1334,10 +1307,10 @@
 		overflow: visible;
 	}
 	.sf-eff .lo {
-		stop-color: var(--fire);
+		stop-color: var(--omp-thinkingMax, var(--bad));
 	}
 	.sf-eff .hi {
-		stop-color: var(--fire-hi);
+		stop-color: var(--warn);
 	}
 	.sf-eff .track,
 	.sf-eff .arc,
@@ -1577,6 +1550,6 @@
 		color: var(--omp-mdCode, var(--t1));
 	}
 	.sf-region .md hr {
-		background: var(--omp-mdHr, var(--l2));
+		background: var(--omp-mdHr, var(--fill-3));
 	}
 }

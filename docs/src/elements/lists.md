@@ -125,8 +125,7 @@ the list (see [`item`](#item)).
 
 `.sf-hidden` hides parts that have nothing to show (the empty line while
 there are items, the scroller while there are none). The selection tint is
-`var(--sf-sel)` when you set it, else the accent at 10% (light) or 16%
-(dark); the bar is `inset 2px 0 0 var(--accent)`. Hover uses `--l1`. Inside an
+`--row-cur`, the accent at 10% (light) or 16% (dark); the bar is `inset 2px 0 0 var(--accent)`. Hover uses `--l1`. Inside an
 `overlay` card (`.sf-ov-card`) the selection is a neutral `--l2` fill with a
 `--grad` edge instead. Rows use `--sf-lh` for their height. See
 [Variables](../styles/variables.md).
@@ -767,7 +766,7 @@ the tints fade in 150 ms at most.
 The segmented strip is 28px tall with 2px padding and 9px corners, on
 `--l1` with an `--l1` hairline ring. Each tab is 24px tall, `padding: 0 10px`,
 7px corners, `500 12.5px` sans in `--t3`; the active one is `--t1` on
-`--card` (`--raise` in dark) with a soft shadow and an `--l1` ring. Every
+`--bg-4` (`--bg-5` in dark) with a soft shadow and an `--l1` ring. Every
 tab shows the pointing hand.
 
 ```lua
@@ -963,9 +962,9 @@ Enter by sending `open = <item id>`, move `active` through its sub-items with
 
 Items use `--sans` at `500 13px`, inactive in `--t3`, hover and active in
 `--t1`. Pills: 26px tall in a 3px-padded well on `--l1` with 11px corners;
-the active pill on `--card` (`--raise` in dark) with a soft shadow. Links:
+the active pill on `--bg-4` (`--bg-5` in dark) with a soft shadow. Links:
 36px tall over an `--l2` hairline; the 2px `--accent` underline slides in
-0.28s. Counts are tabular 10.5px pills on `--chip-bg`, accent-tinted when
+0.28s. Counts are tabular 10.5px pills on `--fill-2`, accent-tinted when
 active. The panel is a `--pop-filter` glass card with `--r-card` corners, entries
 236px wide in two columns with 32px icon tiles that turn accent on hover.
 A hidden pane (`.sf-paused`) plays none of its motion.

@@ -23,7 +23,7 @@
 		padding: 0 8px 0 6px;
 		border: 0;
 		border-radius: 6px;
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 		font: 500 12px/16px var(--sans);
 		.ico {
@@ -31,17 +31,17 @@
 			height: 13px;
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 		&.on {
-			background: rgb(from var(--bad) r g b/12%);
-			color: var(--bad);
+			background: var(--bad-tint);
+			color: var(--bad-ink);
 		}
 	}
 	.perf-rec.on {
-		background: rgb(from var(--bad) r g b/12%);
-		color: var(--bad);
+		background: var(--bad-tint);
+		color: var(--bad-ink);
 	}
 	.perf-saved {
 		display: inline-flex;
@@ -68,7 +68,7 @@
 	.perf-error {
 		margin-left: 8px;
 		overflow: hidden;
-		color: var(--bad);
+		color: var(--bad-ink);
 		font-size: 12px;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -79,7 +79,7 @@
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		&.on {
-			color: var(--bad);
+			color: var(--bad-ink);
 			&::before {
 				content: '';
 				display: inline-block;
@@ -125,7 +125,7 @@
 			font-variant-numeric: tabular-nums;
 			letter-spacing: -0.02em;
 			&.bad {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 	}
@@ -182,7 +182,7 @@
 		height: 132px;
 		padding-right: 44px;
 		border-radius: 8px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.perf-chart {
@@ -215,7 +215,7 @@
 		gap: 4px;
 		padding: 7px 9px 6px;
 		border-radius: 8px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		&[data-m='fps'] {
 			--perf-line: var(--perf-paint);
@@ -291,7 +291,7 @@
 		font: 400 12px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		&:nth-child(even) {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&.head {
 			color: var(--t3);
@@ -313,7 +313,7 @@
 		color: var(--t1);
 		text-align: right;
 		&.bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	.perf-side {
@@ -341,7 +341,7 @@
 		height: 20px;
 		padding: 0 7px;
 		border-radius: 6px;
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 		font-size: 11px;
 		line-height: 20px;
@@ -370,14 +370,14 @@
 		font-variant-numeric: tabular-nums;
 		text-align: left;
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 	}
 	.perf-wb {
 		height: 6px;
 		border-radius: 3px;
-		background: rgb(from var(--bad) r g b/55%);
+		background: var(--bad-ring);
 	}
 	.perf-wv {
 		text-align: right;
@@ -398,7 +398,7 @@
 		overflow-y: auto;
 		scrollbar-width: thin;
 		&:focus-visible {
-			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/40%);
+			box-shadow: inset 0 0 0 2px var(--accent-ring);
 		}
 	}
 	.perf-row {
@@ -418,7 +418,7 @@
 		white-space: nowrap;
 		&.head {
 			flex: none;
-			background: var(--raise);
+			background: var(--bg-5);
 			color: var(--t3);
 			font: 500 11px/20px var(--sans);
 			box-shadow: inset 0 -1px 0 var(--l1);
@@ -427,7 +427,7 @@
 			background: var(--dt-hover);
 		}
 		&.over .perf-c:nth-child(3) {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&.on {
 			background: var(--dt-sel-bg);
@@ -483,7 +483,7 @@
 		color: #fff;
 		font: 500 12px/16px var(--sans);
 		&:hover {
-			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+			background: var(--accent-fill-hover);
 		}
 	}
 	.mem-body {
@@ -510,7 +510,7 @@
 		gap: 2px;
 		padding: 6px 9px;
 		border-radius: 8px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.mem-cl {
@@ -529,7 +529,7 @@
 		font: 550 13px/18px var(--sans);
 		font-variant-numeric: tabular-nums;
 		&.warn {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 	.mem-d {
@@ -537,10 +537,10 @@
 		font: 400 11px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		&.up {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&.down {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 	}
 	.mem-cols {
@@ -633,7 +633,7 @@
 					text-align: left;
 				}
 				&:hover {
-					background: var(--l1);
+					background: var(--fill-2);
 					color: var(--t1);
 				}
 				&.on {
@@ -661,10 +661,10 @@
 				text-align: right;
 			}
 			&.up {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 			&.down {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 		}
 	}
@@ -677,7 +677,7 @@
 		border-radius: 3px;
 		background: linear-gradient(
 			90deg,
-			rgb(from var(--accent) r g b/45%) var(--w, 0%),
+			var(--accent-ring) var(--w, 0%),
 			var(--l1) var(--w, 0%)
 		);
 	}
@@ -722,8 +722,8 @@
 /* Layers: tree | minimap and details */
 @scope (.dt-layers) {
 :scope {
-	--lyr-vp: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.04));
-	--lyr-line: light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.32));
+	--lyr-vp: var(--fill-1);
+	--lyr-line: var(--t3);
 	--lyr-sel: var(--accent);
 	display: flex;
 	flex: 1 1 0;
@@ -746,7 +746,7 @@
 		overflow-y: auto;
 		scrollbar-width: thin;
 		&:focus-visible {
-			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/40%);
+			box-shadow: inset 0 0 0 2px var(--accent-ring);
 		}
 	}
 	.lyr-row {
@@ -800,7 +800,7 @@
 		flex: none;
 		height: 168px;
 		border-radius: 8px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		padding: 8px;
 	}
@@ -864,11 +864,11 @@
 		padding: 0 8px;
 		border: 0;
 		border-radius: 6px;
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 		font: 500 11px/16px var(--sans);
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}

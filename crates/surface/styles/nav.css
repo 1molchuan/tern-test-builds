@@ -70,15 +70,15 @@
 			height: 17px;
 			padding: 0 5px;
 			border-radius: 999px;
-			background: var(--chip-bg);
+			background: var(--fill-2);
 			color: var(--t2);
 			font: 500 11px/17px var(--sans);
 			font-variant-numeric: tabular-nums;
 			text-align: center;
 		}
 		.sf-nav-item.on .sf-nav-count {
-			background: rgb(from var(--accent) r g b / 14%);
-			color: var(--accent);
+			background: var(--accent-tint);
+			color: var(--accent-ink);
 		}
 		.sf-nav-chev {
 			display: flex;
@@ -132,13 +132,13 @@
 			cursor: default;
 			/* a menu's rows: the highlight lands and leaves with the pointer */
 			&:hover {
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			&.on {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 		}
 		.sf-nav-title {
@@ -190,7 +190,7 @@
 				width: 32px;
 				height: 32px;
 				border-radius: var(--ctl-r);
-				background: light-dark(var(--card), var(--raise));
+				background: var(--bg-4);
 				box-shadow:
 					0 0 0 1px var(--l2),
 					0 1px 2px rgba(0, 0, 0, 0.06);
@@ -205,9 +205,9 @@
 			}
 			.sf-nav-entry:hover .sf-nav-tile,
 			.sf-nav-entry.on .sf-nav-tile {
-				color: var(--accent);
+				color: var(--accent-ink);
 				box-shadow:
-					0 0 0 1px rgb(from var(--accent) r g b / 28%),
+					0 0 0 1px var(--accent-border),
 					0 1px 2px rgba(0, 0, 0, 0.06);
 			}
 			.sf-nav-text {
@@ -232,7 +232,7 @@
 			gap: 0;
 			padding: 2px;
 			border-radius: var(--ctl-r);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		.sf-nav-item {
 			height: 26px;
@@ -244,7 +244,7 @@
 			}
 			&.on {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			&.open:not(.on) {
 				color: var(--t1);

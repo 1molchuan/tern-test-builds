@@ -99,8 +99,8 @@ fn declarations_with_light_dark_defer_to_the_cascade() {
 		Rgba::new(17.0 / 255.0, 17.0 / 255.0, 17.0 / 255.0, 1.0)
 	);
 	// Through a custom property: the branch is picked where the var is used.
-	let vars = |name: &str| (name == "--ink").then(|| "light-dark(#111, #eee)".to_owned());
-	let via_var = resolve_unresolved(Property::Color, "var(--ink)", &vars, Scheme::Dark).unwrap();
+	let vars = |name: &str| (name == "--paint").then(|| "light-dark(#111, #eee)".to_owned());
+	let via_var = resolve_unresolved(Property::Color, "var(--paint)", &vars, Scheme::Dark).unwrap();
 	assert_eq!(via_var, [(
 		Property::Color,
 		Value::Color(Rgba::new(238.0 / 255.0, 238.0 / 255.0, 238.0 / 255.0, 1.0))

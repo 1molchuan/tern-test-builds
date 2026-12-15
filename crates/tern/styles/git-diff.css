@@ -30,7 +30,7 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		background: var(--panel);
+		background: var(--bg-3);
 	}
 	.kd-w {
 		display: contents;
@@ -95,7 +95,7 @@
 		place-items: center;
 		flex: none;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		.ico {
 			width: 13px;
 			height: 13px;
@@ -143,7 +143,7 @@
 		font-variant-numeric: tabular-nums;
 		padding: 3px 6px;
 		border-radius: 5px;
-		background: var(--l1);
+		background: var(--fill-2);
 		flex: none;
 		&.none {
 			display: none;
@@ -208,12 +208,12 @@
 				color: var(--t2);
 			}
 			&:active {
-				background: var(--l1);
+				background: var(--fill-2);
 				transform: none;
 			}
 			&.on {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 				background-clip: content-box;
 			}
 		}
@@ -233,7 +233,7 @@
 		}
 		.icon-btn:is(.kd-lay-u, .kd-lay-s):focus-visible {
 			z-index: 1;
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		/* its groups (layout, changes, find) part by air, as the block's toolbar does */
 		.kd-sep {
@@ -430,7 +430,7 @@
 		display: none;
 	}
 	.kd-scroll:focus-visible {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	.kd-view {
 		&.st {
@@ -522,20 +522,14 @@
 }
 
 .gb-surface {
-	/* tints mix in OKLCH from the status hues at a fixed chroma (a muted theme token still reads as
-	   green / red, not gray); the word marks sit one tier above the row */
-	--kd-add: oklch(from var(--ok) l max(c, 0.14) h);
-	--kd-del: oklch(from var(--bad) l max(c, 0.15) h);
-	/* mixed in OKLab (no hue arc) over the surface with most of its own tint taken out, so a
-	   blue-cast dark terminal theme can't pull adds to teal or deletes to purple */
-	--kd-base: light-dark(var(--tv-bg), oklch(from var(--tv-bg) l calc(c * 0.3) h));
+	/* the rows wear the status tints; the gutter and the word marks lay a tier over the row's */
 	.kd-r.add,
 	.kd-h.add {
-		background: color-mix(in oklab, var(--kd-add) light-dark(14%, 16%), var(--kd-base));
+		background: var(--ok-tint);
 	}
 	.kd-r.add .kd-g,
 	.kd-h.add .kd-g {
-		background: color-mix(in oklab, var(--kd-add) light-dark(18%, 20%), var(--kd-base));
+		background: var(--ok-tint);
 		color: var(--ok-ink);
 	}
 	.kd-r.add .kd-pm,
@@ -544,11 +538,11 @@
 	}
 	.kd-r.del,
 	.kd-h.del {
-		background: color-mix(in oklab, var(--kd-del) light-dark(12%, 15%), var(--kd-base));
+		background: var(--bad-tint);
 	}
 	.kd-r.del .kd-g,
 	.kd-h.del .kd-g {
-		background: color-mix(in oklab, var(--kd-del) light-dark(16%, 19%), var(--kd-base));
+		background: var(--bad-tint);
 		color: var(--bad-ink);
 	}
 	.kd-r.del .kd-pm,
@@ -557,12 +551,12 @@
 	}
 	.kd-r.add .mk,
 	.kd-h.add .mk {
-		background: color-mix(in oklab, var(--kd-add) light-dark(30%, 26%), var(--kd-base));
+		background: var(--ok-tint-strong);
 		border-radius: 3px;
 	}
 	.kd-r.del .mk,
 	.kd-h.del .mk {
-		background: color-mix(in oklab, var(--kd-del) light-dark(27%, 26%), var(--kd-base));
+		background: var(--bad-tint-strong);
 		border-radius: 3px;
 	}
 }
@@ -600,7 +594,7 @@
 		padding: 0 calc(10px * var(--tn-zoom, 1)) 0 calc(12px * var(--tn-zoom, 1));
 		font-size: calc(var(--kd-fs, 13px) - 1px);
 		color: var(--t3);
-		background: rgb(from var(--accent) r g b/4.5%);
+		background: var(--accent-tint);
 		box-shadow:
 			inset 0 1px 0 var(--l1),
 			inset 0 -1px 0 var(--l1);
@@ -613,7 +607,7 @@
 			display: block;
 		}
 		.kd-hh {
-			color: rgb(from var(--accent) r g b/85%);
+			color: var(--accent-ink);
 		}
 		.kd-hx {
 			flex: 0 1 auto;
@@ -642,12 +636,12 @@
 		font: 500 11px/1 var(--sans);
 		font-size: calc(11px * var(--tn-zoom, 1));
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 		transition:
 			background-color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: rgb(from var(--accent) r g b/20%);
+			background: var(--accent-tint-strong);
 			transition:
 				background-color 0s,
 				transform 0.3s var(--out);
@@ -657,13 +651,13 @@
 			transition: transform 0.1s var(--out);
 		}
 		&:focus-visible {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		&.un {
 			color: var(--t1);
-			background: var(--ctl-bg);
+			background: var(--fill-2);
 			&:hover {
-				background: var(--ctl-bg-hover);
+				background: var(--fill-3);
 			}
 		}
 	}
@@ -676,10 +670,10 @@
 		align-items: center;
 		font-size: calc(var(--kd-fs, 13px) - 1px);
 		color: var(--t3);
-		background: light-dark(rgb(from var(--t1) r g b/3%), rgb(from var(--t1) r g b/4%));
+		background: var(--fill-1);
 		transition: background-color 0.15s var(--ease);
 		&:hover {
-			background: light-dark(rgb(from var(--t1) r g b/5%), rgb(from var(--t1) r g b/6%));
+			background: var(--fill-2);
 			transition: background-color 0s;
 		}
 		.kd-gx {
@@ -720,7 +714,7 @@
 		}
 		&:hover {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/12%);
+			background: var(--accent-tint);
 			transition:
 				background-color 0s,
 				color 0s,
@@ -732,7 +726,7 @@
 		}
 		&:focus-visible {
 			color: var(--accent-ink);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 }
@@ -755,7 +749,7 @@
 			}
 		}
 		&.chg {
-			background: rgb(from var(--ok) r g b/4.5%);
+			background: var(--ok-tint);
 		}
 	}
 }
@@ -765,7 +759,7 @@
 	.kd.wip .kd-r.pickable {
 		.kd-g:hover {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/12%);
+			background: var(--accent-tint);
 		}
 	}
 	.kd-r.pk {
@@ -805,14 +799,14 @@
 /* find hits */
 .gb-surface {
 	.kd-t .fh {
-		background: var(--diff-find);
+		background: var(--warn-tint-strong);
 		border-radius: 2px;
-		box-shadow: 0 0 0 1px var(--diff-find-ring);
+		box-shadow: 0 0 0 1px var(--warn-border);
 	}
 	.kd-r.cur .kd-t .fh {
-		background: var(--diff-find-current);
-		color: var(--diff-find-ink);
-		box-shadow: 0 0 0 1px var(--diff-find-current-ring);
+		background: var(--warn);
+		color: #000;
+		box-shadow: 0 0 0 1px var(--warn-ring);
 	}
 }
 
@@ -827,16 +821,16 @@
 	padding: 24px 22px 20px;
 	border-radius: 14px;
 	text-align: center;
-	background: light-dark(var(--card), var(--raise));
+	background: var(--bg-4);
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
-		0 1px 2px var(--black-alpha-04),
-		0 16px 40px -12px var(--diff-card-shadow);
+		0 1px 2px rgb(0 0 0/4%),
+		0 16px 40px -12px rgb(0 0 0/27%);
 	animation: kdCard 0.4s var(--out);
 	[data-theme='dark'] & {
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--white-alpha-05);
+			inset 0 1px 0 rgb(255 255 255/5%);
 	}
 }
 @keyframes kdCard {
@@ -854,7 +848,7 @@
 		place-items: center;
 		margin-bottom: 5px;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: 0 0 0 6px var(--l1);
 		.ico {
 			width: 17px;
@@ -877,8 +871,8 @@
 		}
 		&.err .kd-card-ic {
 			color: var(--bad-ink);
-			background: rgb(from var(--bad) r g b/10%);
-			box-shadow: 0 0 0 6px rgb(from var(--bad) r g b/5%);
+			background: var(--bad-tint);
+			box-shadow: 0 0 0 6px var(--bad-border);
 		}
 	}
 	.kd-card-m {
@@ -892,7 +886,7 @@
 		color: var(--t2);
 		padding: 8px 10px;
 		border-radius: 8px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		user-select: text;
 	}
@@ -916,13 +910,13 @@
 			width: 28px;
 			height: 8px;
 			border-radius: 4px;
-			background: var(--l1);
+			background: var(--fill-2);
 			flex: none;
 		}
 		.b {
 			height: 8px;
 			border-radius: 4px;
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 }
@@ -945,7 +939,7 @@
 		flex: none;
 		margin: 4px 3px 4px 2px;
 		border-radius: 4px;
-		background: light-dark(var(--l1), var(--white-alpha-03));
+		background: light-dark(var(--fill-2), var(--fill-1));
 		-stencil-rail-thumb: light-dark(rgb(24 26 44 / 6%), rgb(255 255 255 / 6%));
 		-stencil-rail-edge: light-dark(rgb(24 26 44 / 16%), rgb(255 255 255 / 16%));
 		transition:
@@ -976,7 +970,7 @@
 		flex-direction: column;
 		min-height: 0;
 		box-shadow: inset -1px 0 0 var(--l1);
-		background: var(--diff-rail-bg);
+		background: var(--bg-2);
 	}
 	.kd-body.hist .kd-hist {
 		display: flex;
@@ -1039,7 +1033,7 @@
 			background-color 0.15s var(--ease),
 			background-image 0.3s var(--out);
 		&:hover {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition:
 				background-color 0s,
 				background-image 0.3s var(--out);
@@ -1111,7 +1105,7 @@
 				width: 16px;
 				height: 16px;
 				border-radius: 50%;
-				background: var(--l2);
+				background: var(--fill-3);
 				flex: none;
 			}
 			.l {
@@ -1123,11 +1117,11 @@
 			.l span {
 				height: 8px;
 				border-radius: 4px;
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			.l span:last-child {
 				width: 40%;
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 		}
 	}
@@ -1229,7 +1223,7 @@
 			transform 0.3s var(--out);
 		&:hover {
 			color: var(--t1);
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition:
 				background-color 0s,
 				color 0s,
@@ -1241,9 +1235,9 @@
 		}
 		&.on {
 			color: var(--accent-ink);
-			background-color: rgb(from var(--accent) r g b/16%);
+			background-color: var(--accent-tint-strong);
 			&:hover {
-				background-color: rgb(from var(--accent) r g b/22%);
+				background-color: var(--accent-tint-strong);
 			}
 		}
 		/* "+": whitespace also ignores formatting */
@@ -1264,9 +1258,9 @@
 	/* Hunk discard button, wrapped continuation rows */
 	.kd-hb.bad {
 		color: var(--bad-ink);
-		background: rgb(from var(--bad) r g b/7%);
+		background: var(--bad-tint);
 		&:hover {
-			background: rgb(from var(--bad) r g b/13%);
+			background: var(--bad-tint);
 		}
 	}
 	.kd-r.wc .kd-g,
@@ -1296,17 +1290,17 @@
 		min-width: 0;
 		min-height: 0;
 		border-radius: 10px;
-		background: light-dark(var(--card), var(--raise));
+		background: var(--bg-4);
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
-			0 1px 2px var(--black-alpha-04);
+			0 1px 2px rgb(0 0 0/4%);
 	}
 }
 [data-theme='dark'] .gb-surface .kd-mcol,
 [data-theme='dark'] .gb-surface .kd-media.swipe {
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--white-alpha-05);
+		inset 0 1px 0 rgb(255 255 255/5%);
 }
 .gb-surface {
 	.kd-mlab {
@@ -1368,7 +1362,7 @@
 			position: relative;
 			align-items: stretch;
 			overflow: hidden;
-			background: var(--well);
+			background: var(--bg-1);
 			box-shadow: inset 0 0 0 1px var(--l1);
 			.ed-img-stage:focus-visible {
 				border-radius: 8px;
@@ -1389,10 +1383,10 @@
 		grid-template-rows: auto minmax(0, 1fr) auto;
 		gap: 0;
 		border-radius: 10px;
-		background: light-dark(var(--card), var(--raise));
+		background: var(--bg-4);
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
-			0 1px 2px var(--black-alpha-04);
+			0 1px 2px rgb(0 0 0/4%);
 		> .kd-mcol {
 			display: contents;
 		}
@@ -1453,7 +1447,8 @@
 			bottom: 0;
 			left: 11px;
 			width: 2px;
-			background: rgb(255 255 255 / 90%);
+			color-scheme: dark;
+			background: var(--glass-t1);
 			box-shadow:
 				0 0 0 0.5px rgb(0 0 0 / 20%),
 				0 0 6px rgb(0 0 0 / 30%);
@@ -1491,7 +1486,7 @@
 		&:focus-visible .kd-swipe-k {
 			box-shadow:
 				var(--pop-shadow),
-				0 0 0 2px rgb(from var(--accent) r g b/60%);
+				0 0 0 2px var(--accent-ring);
 		}
 	}
 	.kd-mcard {
@@ -1514,13 +1509,13 @@
 		}
 		&.warn .kd-card-ic {
 			color: var(--warn-ink);
-			background: rgb(from var(--warn) r g b/10%);
-			box-shadow: 0 0 0 6px rgb(from var(--warn) r g b/5%);
+			background: var(--warn-tint);
+			box-shadow: 0 0 0 6px var(--warn-border);
 		}
 		&.lfs .kd-card-ic {
-			color: var(--accent);
-			background: rgb(from var(--accent) r g b/10%);
-			box-shadow: 0 0 0 6px rgb(from var(--accent) r g b/5%);
+			color: var(--accent-ink);
+			background: var(--accent-tint);
+			box-shadow: 0 0 0 6px var(--accent-border);
 		}
 		.btn {
 			margin-top: 6px;
@@ -1569,7 +1564,7 @@
 		justify-content: center;
 		border-radius: calc(5px * var(--tn-zoom, 1));
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 		user-select: none;
 		.ico {
 			width: calc(11px * var(--tn-zoom, 1));
@@ -1594,10 +1589,7 @@
 	.kd-r.cm {
 		&,
 		.kd-h {
-			background: light-dark(
-				rgb(from var(--accent) r g b/10%),
-				rgb(from var(--accent) r g b/13%)
-			);
+			background: var(--accent-tint);
 		}
 		&::before {
 			content: '';
@@ -1627,7 +1619,7 @@
 			align-items: center;
 			margin-right: calc(14px * var(--tn-zoom, 1));
 			padding: 0 calc(12px * var(--tn-zoom, 1));
-			background: light-dark(var(--card), var(--raise));
+			background: var(--bg-4);
 			/* one card over its rows: each draws its sides of the hairline */
 			box-shadow:
 				inset 1px 0 0 var(--l2),
@@ -1691,7 +1683,7 @@
 		border-radius: calc(4px * var(--tn-zoom, 1));
 		font-size: calc(11px * var(--tn-zoom, 1));
 		color: var(--warn-ink);
-		background: rgb(from var(--warn) r g b/12%);
+		background: var(--warn-tint);
 	}
 	.kd-nb {
 		--kd-nb-size: calc(var(--kd-rh, 20px) - 4px * var(--tn-zoom, 1));

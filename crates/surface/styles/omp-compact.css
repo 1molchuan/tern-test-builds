@@ -320,7 +320,7 @@
 			padding: 0;
 			justify-content: center;
 			border-radius: 50%;
-			background: var(--l1);
+			background: var(--fill-2);
 			transition:
 				background-color 0.15s var(--ease),
 				scale 0.15s var(--ease);
@@ -335,7 +335,7 @@
 				height: 16px;
 			}
 			&:hover {
-				background: var(--l2);
+				background: var(--fill-3);
 				transition-duration: 0s;
 			}
 			&:active {
@@ -423,9 +423,9 @@
 			.sf-meter[data-role='omp.composer.context']::after {
 			background: conic-gradient(
 				transparent 0 62%,
-				light-dark(#d6259f, #ed4abf) 80%,
-				light-dark(#7a3fe6, #9b4dff) 92%,
-				light-dark(#0f9fb5, #5ad8e6)
+				var(--data-3) 80%,
+				var(--data-7) 92%,
+				var(--data-4)
 			);
 			animation: cp-orbit 1.1s linear infinite;
 		}

@@ -142,13 +142,13 @@
 			overflow: hidden;
 			text-overflow: ellipsis;
 			&:active {
-				background-color: color-mix(in srgb, var(--accent-fill) 88%, light-dark(black, white));
+				background-color: var(--accent-fill-press);
 			}
 			/* Cancel job: the destructive primary */
 			&.danger {
 				background-color: var(--bad-fill);
 				&:active {
-					background-color: color-mix(in srgb, var(--bad-fill) 88%, light-dark(black, white));
+					background-color: var(--bad-fill-press);
 				}
 			}
 		}
@@ -164,7 +164,7 @@
 			background: none;
 			color: var(--t2);
 			&:active {
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			.ico {
 				width: 20px;
@@ -197,7 +197,7 @@
 			width: min(320px, calc(100% - 24px));
 			padding: 6px 0;
 			border-radius: 22px;
-			background: light-dark(#fff, #2a2d35);
+			background: var(--bg-6);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
 				0 24px 60px -12px rgba(0, 0, 0, 0.6);
@@ -259,7 +259,7 @@
 			margin: 2px 16px 12px;
 			padding: 2px;
 			border-radius: var(--ctl-r-touch);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			overflow-x: auto;
 			scrollbar-width: none;
 			-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
@@ -279,14 +279,14 @@
 			color: var(--t2);
 			white-space: nowrap;
 			&.on {
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 				color: var(--t1);
 			}
 		}
 		.pp-chip-n {
 			font: 12px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
-			color: var(--ink-pen, var(--warn));
+			color: var(--ink-pen, var(--warn-ink));
 		}
 		/* the plan scrolls as one column in the body; a long press opens its menu, not a selection */
 		.sf-ov-body {
@@ -370,7 +370,7 @@
 			.sf-menu-pop {
 			padding: 6px;
 			border-radius: 22px;
-			background: light-dark(#fff, #2a2d35);
+			background: var(--bg-6);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),
 				0 24px 60px -12px rgba(0, 0, 0, 0.6);
@@ -429,7 +429,7 @@
 			background: rgb(from var(--ink-pen, var(--warn)) r g b / 12%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--ink-pen, var(--warn)) r g b / 22%);
 			> .sf-text:first-child:not(:last-child) {
-				color: var(--ink-pen, var(--warn));
+				color: var(--ink-pen, var(--warn-ink));
 			}
 		}
 		/* a note being written: omp's field under the plan, its keycap hints gone */
@@ -465,7 +465,7 @@
 			height: var(--pp-pull, 0px);
 		}
 		.sf-ov-card.pp-armed .pp-pull {
-			color: var(--accent);
+			color: var(--accent-ink);
 		}
 		/* at its top the body takes no vertical pans: a finger's pull reaches pull_to_refresh */
 		.sf-ov-body.pp-top {
@@ -499,7 +499,7 @@
 						box-shadow: inset 1px 0 0 var(--l2);
 					}
 					&.on {
-						background: var(--l1);
+						background: var(--fill-2);
 						-stencil-rim: none;
 						color: var(--t1);
 					}
@@ -525,7 +525,7 @@
 			gap: 4px;
 			padding: 14px 16px 16px;
 			border-radius: 22px;
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: none;
 			&:first-child {
 				box-shadow: none;
@@ -594,7 +594,7 @@
 			&[title*='banked'] {
 				padding: 0 10px;
 				border-radius: 999px;
-				background: rgb(from var(--ok) r g b / 14%);
+				background: var(--ok-tint);
 			}
 		}
 		.sf-col[data-role='omp.usage.windows'] {
@@ -686,7 +686,7 @@
 				font: 500 15px/20px var(--sans);
 				letter-spacing: 0;
 				text-align: center;
-				color: var(--ok);
+				color: var(--ok-ink);
 				animation: ph-fade 0.2s linear;
 			}
 		}
@@ -695,13 +695,13 @@
 			padding: 0 12px 0 16px;
 			gap: 10px;
 			border-radius: var(--ctl-r-touch);
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: none;
 			> [data-role='omp.btn'] {
 				height: 32px;
 				padding: 0 12px;
 				border-radius: var(--ctl-r-touch);
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 				box-shadow: none;
 				font: 500 14px/1 var(--sans);
 				color: var(--t1);
@@ -761,7 +761,7 @@
 			padding: 0 12px;
 			border: 0;
 			border-radius: var(--ctl-r-touch);
-			background-color: var(--ctl-bg);
+			background-color: var(--fill-2);
 			font: 500 14px/1 var(--sans);
 			color: var(--t1);
 		}

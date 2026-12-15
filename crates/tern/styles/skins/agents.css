@@ -46,7 +46,7 @@
 		background: var(--ag);
 		transition: background-color 0.2s var(--ease);
 		&[data-group='waiting'] {
-			box-shadow: 0 0 0 2px rgb(from var(--bad) r g b / 22%);
+			box-shadow: 0 0 0 2px var(--bad-border);
 			margin: 0 1px;
 		}
 		&[data-group='working'] {
@@ -130,7 +130,7 @@
 		background: rgb(from var(--ag) r g b / 13%);
 		&[data-group='idle'] {
 			color: var(--t3);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 	.wg-agents-ci {

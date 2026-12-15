@@ -29,8 +29,8 @@
 			margin-left: 3px;
 			padding: 0 4px;
 			border-radius: 5px;
-			background: rgb(from var(--accent) r g b / 14%);
-			color: var(--accent);
+			background: var(--accent-tint);
+			color: var(--accent-ink);
 			font: 600 11px/16px var(--sans);
 			font-variant-numeric: tabular-nums;
 			text-align: center;
@@ -41,7 +41,7 @@
 				color 0.14s var(--ease);
 			&:hover,
 			&.sf-hc-open {
-				background: rgb(from var(--accent) r g b / 26%);
+				background: var(--accent-tint-strong);
 			}
 		}
 		.n + .n {
@@ -55,7 +55,7 @@
 			margin: 0 1px 0 4px;
 			padding: 0 7px 0 6px;
 			border-radius: 9px;
-			background: var(--chip-bg);
+			background: var(--fill-2);
 			box-shadow: inset 0 0 0 1px var(--l1);
 			color: var(--t2);
 			font: 500 11px/18px var(--sans);
@@ -67,7 +67,7 @@
 				color 0.14s var(--ease);
 			&:hover,
 			&.sf-hc-open {
-				background: rgb(from var(--t1) r g b / 10%);
+				background: var(--fill-3);
 				color: var(--t1);
 			}
 			.dot {
@@ -127,7 +127,7 @@
 			font-variant-numeric: tabular-nums;
 			vertical-align: 6px;
 			&:hover {
-				background: rgb(from var(--accent) r g b / 14%);
+				background: var(--accent-tint);
 			}
 		}
 		.n + .n {
@@ -167,19 +167,19 @@
 			height: 8px;
 			border-radius: 4px;
 			background: var(--accent);
-			box-shadow: 0 0 0 3px rgb(from var(--accent) r g b / 16%);
+			box-shadow: 0 0 0 3px var(--accent-border);
 		}
 		.dot[data-c='1'] {
 			background: var(--ok);
-			box-shadow: 0 0 0 3px rgb(from var(--ok) r g b / 16%);
+			box-shadow: 0 0 0 3px var(--ok-border);
 		}
 		.dot[data-c='2'] {
 			background: var(--warn-mark, var(--warn));
-			box-shadow: 0 0 0 3px rgb(from var(--warn) r g b / 16%);
+			box-shadow: 0 0 0 3px var(--warn-border);
 		}
 		.dot[data-c='3'] {
 			background: var(--live);
-			box-shadow: 0 0 0 3px rgb(from var(--live) r g b / 16%);
+			box-shadow: 0 0 0 3px var(--live-border);
 		}
 		.ttl {
 			flex: 1;
@@ -229,20 +229,20 @@
 			cursor: pointer;
 			transition: background 0.15s var(--ease);
 			&:hover {
-				background: rgb(from var(--t1) r g b / 6%);
+				background: var(--fill-2);
 				transition-duration: 0s;
 				.url {
 					color: var(--t1);
 				}
 			}
 			&:active {
-				background: rgb(from var(--t1) r g b / 10%);
+				background: var(--fill-3);
 			}
 		}
 		.n {
 			flex: none;
 			min-width: 14px;
-			color: var(--accent);
+			color: var(--accent-ink);
 			font: 600 12px/22px var(--sans);
 			font-variant-numeric: tabular-nums;
 		}
@@ -284,6 +284,6 @@
 		font: 500 11px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 }

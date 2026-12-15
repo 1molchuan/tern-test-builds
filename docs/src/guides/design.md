@@ -1022,9 +1022,10 @@ prop:
 
 - scope every rule to your surface (`[data-surface='plugin.<plugin>.<block>']`)
   or your own `role`;
-- color with tokens (`--t1`…`--t4`, `--l1`…`--l4`, `--accent`, `--ok`, `--warn`,
-  `--bad`, `--tc`), tints as `rgb(from var(--accent) r g b / 10%)`, never a
-  hex value or `#fff`;
+- color with tokens: surfaces `--bg-1`…`--bg-6`, washes `--fill-1`…`--fill-4`,
+  text `--t1`…`--t4`, lines `--l1`…`--l4`, hues through their roles
+  (`--accent-ink`, `--ok-tint`, `--bad-fill`, …) and `--tc`, never a hex value
+  or `#fff`;
 - hairlines are `box-shadow: inset 0 0 0 1px var(--l2)`, not borders;
 - don't restyle Tern's kinds, set `cursor`, or style `button` and `table`
   elements from scratch: their defaults already match.

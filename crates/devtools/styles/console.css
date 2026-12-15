@@ -7,7 +7,7 @@
 		flex: 1 1 0;
 		flex-direction: column;
 		min-height: 0;
-		background: var(--panel);
+		background: var(--bg-3);
 	}
 
 	/* filter bar */
@@ -31,7 +31,7 @@
 		height: 20px;
 		padding: 0 6px;
 		border-radius: 5px;
-		background: var(--well);
+		background: var(--bg-1);
 		color: var(--t3);
 		.ico {
 			flex: none;
@@ -69,7 +69,7 @@
 			color: var(--t3);
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 	}
@@ -122,19 +122,19 @@
 			color: var(--t3);
 		}
 		&.lv-warn {
-			--dc-ink: light-dark(#7a5300, #f5c56a);
-			background: rgb(from var(--warn) r g b/9%);
+			--dc-ink: var(--warn-ink);
+			background: var(--warn-tint);
 			box-shadow:
-				inset 0 -1px 0 rgb(from var(--warn) r g b/22%),
-				inset 0 1px 0 rgb(from var(--warn) r g b/22%);
+				inset 0 -1px 0 var(--warn-border),
+				inset 0 1px 0 var(--warn-border);
 			color: var(--dc-ink);
 		}
 		&.lv-error {
-			--dc-ink: light-dark(#c1272d, #ff8a8f);
-			background: rgb(from var(--bad) r g b/7%);
+			--dc-ink: var(--bad-ink);
+			background: var(--bad-tint);
 			box-shadow:
-				inset 0 -1px 0 rgb(from var(--bad) r g b/20%),
-				inset 0 1px 0 rgb(from var(--bad) r g b/20%);
+				inset 0 -1px 0 var(--bad-border),
+				inset 0 1px 0 var(--bad-border);
 			color: var(--dc-ink);
 		}
 	}
@@ -150,10 +150,10 @@
 		}
 	}
 	.lv-warn .dc-gut {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 	.lv-error .dc-gut {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	.dc-in .dc-gut {
 		color: var(--accent-ink);
@@ -171,7 +171,7 @@
 		height: 15px;
 		padding: 0 5px;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t2);
 		font: 500 11px/15px var(--sans);
 		font-variant-numeric: tabular-nums;
@@ -181,11 +181,11 @@
 		display: inline-block;
 	}
 	.lv-warn .dc-count {
-		background: rgb(from var(--warn) r g b/28%);
+		background: var(--warn-tint-strong);
 		color: var(--dc-ink);
 	}
 	.lv-error .dc-count {
-		background: rgb(from var(--bad) r g b/22%);
+		background: var(--bad-tint-strong);
 		color: var(--dc-ink);
 	}
 	.dc-time {
@@ -270,7 +270,7 @@
 		text-align: left;
 		cursor: pointer;
 		&:hover {
-			background: rgb(from var(--accent) r g b/10%);
+			background: var(--accent-tint);
 		}
 	}
 	.dc-tree {
@@ -319,7 +319,7 @@
 		flex: none;
 		align-items: flex-start;
 		box-shadow: inset 0 1px 0 var(--l1);
-		background: var(--panel);
+		background: var(--bg-3);
 	}
 	.dc-prompt .dc-area {
 		flex: 1 1 0;
@@ -396,13 +396,13 @@
 			display: inline-flex;
 		}
 		&.warn {
-			color: light-dark(#8a5d00, #f5c56a);
+			color: var(--warn-ink);
 		}
 		&.error {
-			color: light-dark(#c1272d, #ff8a8f);
+			color: var(--bad-ink);
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 	}
 }

@@ -19,72 +19,69 @@
 :root {
 	--ed-fg: var(--tv-fg, var(--t1));
 	--ed-dim: var(--t4);
-	--ed-num: color-mix(in srgb, var(--ed-fg) 30%, var(--tv-bg, var(--card)));
-	--ed-num-cur: color-mix(in srgb, var(--ed-fg) 66%, var(--tv-bg, var(--card)));
+	--ed-num: color-mix(in srgb, var(--ed-fg) 30%, var(--tv-bg, var(--bg-4)));
+	--ed-num-cur: color-mix(in srgb, var(--ed-fg) 66%, var(--tv-bg, var(--bg-4)));
 	--ed-bad: var(--bad);
 	--ed-line: var(--l1);
-	--ed-sel: var(--tv-sel, rgb(from var(--accent) r g b/20%));
+	--ed-sel: var(--tv-sel, var(--accent-tint-strong));
 	--ed-bracket: var(--l3);
 	--ed-guide: var(--l1);
 	--ed-flash: var(--l2);
-	--ed-mark: var(--tv-m1, rgba(245, 177, 61, 0.42));
-	--ed-hit: var(--tv-m2, rgb(from var(--accent) r g b/26%));
+	--ed-mark: var(--tv-m1, var(--warn-ring));
+	--ed-hit: var(--tv-m2, var(--accent-tint-strong));
 	--ed-caret: var(--accent);
-	--ed-copied: light-dark(rgb(from var(--accent) r g b/22%), rgb(from var(--accent) r g b/30%));
+	--ed-copied: var(--accent-tint-strong);
 	--ed-occur: light-dark(rgb(from var(--ed-fg) r g b/10%), rgb(from var(--ed-fg) r g b/14%));
 	--ed-git-add: var(--ok);
 	--ed-git-mod: var(--warn);
 	--ed-git-del: var(--bad);
-	/* Inline diff: the git block's diff surface mixes (.kd-r.add/.del rows ~7.5%,
-  .mk word marks ~25%) of the same --ok/--warn/--bad tokens */
-	--ed-git-add-bg: color-mix(in srgb, var(--ed-git-add) 8%, transparent);
-	--ed-git-mod-bg: color-mix(in srgb, var(--ed-git-mod) 8%, transparent);
-	--ed-git-del-bg: color-mix(in srgb, var(--ed-git-del) 7%, transparent);
-	--ed-git-mod-word: color-mix(in srgb, var(--ed-git-mod) 26%, transparent);
-	--ed-git-del-word: color-mix(in srgb, var(--ed-git-del) 22%, transparent);
+	/* Inline diff: the git block's diff surface washes (.kd-r.add/.del rows,
+  .mk word marks) in the same --ok/--warn/--bad tint roles */
+	--ed-git-add-bg: var(--ok-tint);
+	--ed-git-mod-bg: var(--warn-tint);
+	--ed-git-del-bg: var(--bad-tint);
+	--ed-git-mod-word: var(--warn-tint-strong);
+	--ed-git-del-word: var(--bad-tint-strong);
 	/* Inline AI: the gutter band over the range the assistant rewrites, faint
   where its answer hasn't reached yet */
 	--ed-ai-lane: var(--accent);
-	--ed-ai-lane-wait: rgb(from var(--accent) r g b/30%);
+	--ed-ai-lane-wait: var(--accent-tint-strong);
 	--ed-ghost: var(--t3);
 	--ed-diag-error: var(--bad);
 	--ed-diag-warn: var(--warn);
 	--ed-diag-info: var(--accent);
 	--ed-diag-hint: var(--t3);
-	--ed-inlay-fg: color-mix(in srgb, var(--ed-fg) 52%, var(--tv-bg, var(--card)));
+	--ed-inlay-fg: color-mix(in srgb, var(--ed-fg) 52%, var(--tv-bg, var(--bg-4)));
 	--ed-inlay-bg: light-dark(rgb(from var(--ed-fg) r g b/6%), rgb(from var(--ed-fg) r g b/8%));
 	--ed-link: var(--accent);
 	--ed-drop: var(--ed-fg);
 	/* Fold chevrons and the placeholder chip's dots sit between the numbers'
   and the current number's ink; the chip is a quiet ink-alpha fill. */
-	--ed-fold: color-mix(in srgb, var(--ed-fg) 48%, var(--tv-bg, var(--card)));
+	--ed-fold: color-mix(in srgb, var(--ed-fg) 48%, var(--tv-bg, var(--bg-4)));
 	--ed-fold-bg: var(--l2);
 	/* Atom pills (a draft's attachment labels): a tinted wash per kind under
   the text's own ink, a touch stronger in dark. */
-	--ed-atom-image: light-dark(
-		rgb(from var(--accent) r g b/24%),
-		rgb(from var(--accent) r g b/28%)
-	);
-	--ed-atom-video: light-dark(rgb(from var(--warn) r g b/24%), rgb(from var(--warn) r g b/26%));
-	--ed-atom-text: light-dark(rgb(from var(--ok) r g b/24%), rgb(from var(--ok) r g b/24%));
-	--ed-atom-audio: light-dark(rgba(219, 97, 162, 0.24), rgba(255, 141, 188, 0.26));
+	--ed-atom-image: var(--accent-tint-strong);
+	--ed-atom-video: var(--warn-tint-strong);
+	--ed-atom-text: var(--ok-tint-strong);
+	--ed-atom-audio: var(--live-tint-strong);
 	/* Sticky Scroll pinned scope headers and gutter runnable play buttons. */
-	--ed-sticky-bg: var(--tv-bg, var(--card));
+	--ed-sticky-bg: var(--tv-bg, var(--bg-4));
 	--ed-sticky-hover: var(--l1);
 	--ed-sticky-line: var(--l2);
 	--ed-run: var(--ok);
-	--ed-run-hover: color-mix(in srgb, var(--ok) 18%, transparent);
+	--ed-run-hover: var(--ok-tint-strong);
 	/* Snippet tabstop pills: accent for active tabstop, quiet ink for remaining stops. */
 	--ed-snippet-active: var(--accent);
 	--ed-snippet-stop: var(--ed-fg);
 	/* Column rulers, git blame annotations/lane, and code minimap slider. */
 	--ed-ruler: light-dark(rgb(from var(--ed-fg) r g b/9%), rgb(from var(--ed-fg) r g b/10%));
-	--ed-blame: color-mix(in srgb, var(--ed-fg) 36%, var(--tv-bg, var(--card)));
-	--ed-blame-gutter: color-mix(in srgb, var(--ed-fg) 56%, var(--tv-bg, var(--card)));
+	--ed-blame: color-mix(in srgb, var(--ed-fg) 36%, var(--tv-bg, var(--bg-4)));
+	--ed-blame-gutter: color-mix(in srgb, var(--ed-fg) 56%, var(--tv-bg, var(--bg-4)));
 	--ed-blame-new: var(--accent);
-	--ed-blame-old: color-mix(in srgb, var(--ed-fg) 22%, var(--tv-bg, var(--card)));
+	--ed-blame-old: color-mix(in srgb, var(--ed-fg) 22%, var(--tv-bg, var(--bg-4)));
 	--ed-blame-local: var(--ok);
-	--ed-minimap-slider: light-dark(rgb(24 26 44 / 12%), rgb(255 255 255 / 14%));
+	--ed-minimap-slider: var(--fill-3);
 }
 
 /* ---------- the view */
@@ -167,10 +164,7 @@
 .ed-sbar {
 	-stencil-rail-thumb: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.3));
 	-stencil-rail-find: rgba(245, 177, 61, 0.9);
-	-stencil-rail-occur: light-dark(
-		rgb(from var(--accent) r g b/70%),
-		rgb(from var(--accent) r g b/80%)
-	);
+	-stencil-rail-occur: var(--accent);
 	-stencil-rail-error: var(--bad);
 	-stencil-rail-warn: var(--warn);
 	position: absolute;
@@ -232,7 +226,7 @@
 		&:hover,
 		&.drag {
 			width: var(--ed-rail-w);
-			background: var(--l1);
+			background: var(--fill-2);
 			-stencil-rail-thumb: light-dark(rgb(24 26 44 / 14%), rgb(255 255 255 / 14%));
 			transition: none;
 		}
@@ -363,15 +357,15 @@
 	border: 0;
 	border-radius: var(--ctl-r);
 	outline: none;
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	color: var(--t1);
 	font: 400 12.5px/26px var(--mono);
 	&:focus {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	&.bad {
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--bad-ring);
 	}
 }
 .find-count {
@@ -408,7 +402,7 @@
 .find-toggle:hover,
 .find-button:hover,
 .find-replace-button:hover {
-	background: var(--l1);
+	background: var(--fill-2);
 	color: var(--t1);
 	-stencil-vibrancy: primary;
 }
@@ -434,7 +428,7 @@
 }
 .find-toggle {
 	&.on {
-		background: rgb(from var(--accent) r g b/16%);
+		background: var(--accent-tint-strong);
 		color: var(--accent-ink);
 		-stencil-vibrancy: none;
 	}
@@ -482,7 +476,7 @@
 	max-height: 240px;
 	overflow: auto;
 	padding: 4px 0;
-	background: rgb(from var(--bad) r g b/8%);
+	background: var(--bad-tint);
 	font-family: var(--code-font, var(--tv-font, var(--mono)));
 	-stencil-font-thicken: var(--tv-thicken, none);
 	white-space: pre;
@@ -551,7 +545,7 @@
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background 0s,
@@ -663,7 +657,7 @@
 		flex: none;
 		width: 14px;
 		height: 14px;
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	&.error .ed-ai-err {
 		display: block;
@@ -721,7 +715,7 @@
 		cursor: default;
 		transition: transform 0.3s var(--out);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 		&:active {
@@ -729,11 +723,11 @@
 			transition: transform 0.1s var(--out);
 		}
 		&.stop {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&.restart,
 		&.accept {
-			color: var(--accent);
+			color: var(--accent-ink);
 		}
 	}
 	.ed-ai-go {
@@ -745,7 +739,7 @@
 		padding: 0 6px 0 8px;
 		border: 0;
 		border-radius: 5px;
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		font: 500 12px/1 var(--sans);
 		cursor: default;
@@ -754,7 +748,7 @@
 			color: var(--t3);
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&:active {
 			transform: scale(0.97);
@@ -790,7 +784,7 @@
 		padding-top: 5px;
 		overflow: hidden;
 		border-top: 1px solid var(--l1);
-		color: var(--bad);
+		color: var(--bad-ink);
 		font: 400 12px/1.35 var(--sans);
 		white-space: nowrap;
 		text-overflow: ellipsis;
@@ -825,11 +819,11 @@
 		display: flex;
 	}
 	&.err {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 .ed-vim-prompt {
-	color: var(--accent);
+	color: var(--accent-ink);
 	font-weight: 600;
 }
 .ed-vim-text {
@@ -915,12 +909,12 @@
 	flex: none;
 	padding: 1px 6px;
 	border-radius: 5px;
-	background: var(--l1);
+	background: var(--fill-2);
 	color: var(--t2);
 	font: 500 11px/1.4 var(--mono);
 	&.uncommitted {
-		background: color-mix(in srgb, var(--ok) 18%, transparent);
-		color: var(--ok);
+		background: var(--ok-tint-strong);
+		color: var(--ok-ink);
 	}
 }
 .ed-blame-time {

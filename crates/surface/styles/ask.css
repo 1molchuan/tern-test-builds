@@ -48,17 +48,26 @@
 	background:
 		radial-gradient(
 			64px 40px at 14px 78%,
-			light-dark(rgb(192 132 252 / 40%), rgb(192 132 252 / 55%)),
+			light-dark(
+				color-mix(in srgb, var(--data-7) 40%, transparent),
+				color-mix(in srgb, var(--data-7) 55%, transparent)
+			),
 			transparent 70%
 		),
 		radial-gradient(
 			52px 34px at 30px 8%,
-			light-dark(rgb(56 189 248 / 35%), rgb(56 189 248 / 50%)),
+			light-dark(
+				color-mix(in srgb, var(--data-4) 35%, transparent),
+				color-mix(in srgb, var(--data-4) 50%, transparent)
+			),
 			transparent 70%
 		),
 		radial-gradient(
 			60px 38px at 0 45%,
-			light-dark(rgb(244 114 182 / 30%), rgb(244 114 182 / 45%)),
+			light-dark(
+				color-mix(in srgb, var(--data-3) 30%, transparent),
+				color-mix(in srgb, var(--data-3) 45%, transparent)
+			),
 			transparent 70%
 		);
 	animation: ask-glow 2.6s ease-in-out infinite alternate;

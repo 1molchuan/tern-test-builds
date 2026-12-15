@@ -50,7 +50,7 @@
 	font-variant-numeric: tabular-nums;
 	text-box: trim-both cap alphabetic;
 	white-space: nowrap;
-	color: var(--panel);
+	color: var(--bg-3);
 	background: var(--t1);
 	pointer-events: none;
 	&[hidden] {

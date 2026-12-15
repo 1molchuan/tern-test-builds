@@ -1987,9 +1987,9 @@ mod tests {
 		let doc = Document::parse(
 			r##"
 			<svg color="#123456" fill="currentColor"
-				style="--ink: #789; --inherited-ink: var(--ink); --a: var(--b); --b: var(--a); opacity: .4;">
+				style="--paint: #789; --inherited-ink: var(--paint); --a: var(--b); --b: var(--a); opacity: .4;">
 				<style>.child {color: var(--inherited-ink); stroke: url(#missing) currentColor; }</style>
-				<g id="child" class="child" style="--ink: magenta; stop-color: var(--a, currentColor);"/>
+				<g id="child" class="child" style="--paint: magenta; stop-color: var(--a, currentColor);"/>
 				<g id="invalid" style="fill: var(--missing);" fill="red" />
 			</svg>
 		"##,

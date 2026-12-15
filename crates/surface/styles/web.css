@@ -25,7 +25,7 @@
 			width: 100%;
 			max-width: 100%;
 			border-radius: 8px;
-			background: var(--sf-shade);
+			background: var(--fill-1);
 			box-shadow: 0 0 0 1px var(--l1);
 			cursor: pointer;
 			transition: box-shadow 0.15s var(--ease);
@@ -126,7 +126,7 @@
 			color: var(--t4);
 		}
 		&.failed .sf-web-card-n {
-			color: var(--bad);
+			color: var(--bad-ink);
 			white-space: normal;
 		}
 
@@ -177,7 +177,7 @@
 		}
 		& .sf-web-err {
 			flex: 0 1 auto;
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		/* the card in the frame already says why: the caption doesn't say it again */
 		&.failed:not(.still) .sf-web-cap .sf-web-err {

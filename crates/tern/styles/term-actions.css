@@ -33,7 +33,7 @@
 		gap: 6px;
 		height: var(--tp-ctl, 44px);
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		font: 400 14px/18px var(--sans);
 		color: var(--t2);
 		.ta-glyph {
@@ -55,11 +55,11 @@
 		height: var(--tp-ctl, 44px);
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		color: var(--t3);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		> .ico {
 			flex: none;
@@ -86,7 +86,7 @@
 		gap: 2px;
 		padding: 2px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.ta-hseg {
 		min-width: 0;
@@ -102,7 +102,7 @@
 			background-color 0.3s var(--out),
 			color 0.3s var(--ease);
 		&[aria-selected='true'] {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -141,7 +141,7 @@
 		}
 	}
 	.ta-hins {
-		background-color: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14));
+		background-color: var(--fill-3);
 		color: var(--t1);
 	}
 	.ta-hrun {
@@ -156,7 +156,7 @@
 		width: 100%;
 		min-height: var(--tp-row-lg, 56px);
 		padding: 0 16px;
-		background-color: var(--panel);
+		background-color: var(--bg-3);
 		text-align: left;
 		touch-action: pan-y;
 		transition:
@@ -166,7 +166,7 @@
 			transition: background-image 0.3s var(--out);
 		}
 		&.ta-commit {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		/* the hairline between rows */
 		&::after {
@@ -200,15 +200,15 @@
 			height: 14px;
 		}
 		&.ok {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&.bad {
 			height: 22px;
 			padding: 0 8px;
 			border-radius: 999px;
-			background: rgb(from var(--bad) r g b / 10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 22%);
-			color: var(--bad);
+			background: var(--bad-tint);
+			box-shadow: inset 0 0 0 1px var(--bad-border);
+			color: var(--bad-ink);
 		}
 	}
 	.ta-hage {

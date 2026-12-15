@@ -2,7 +2,7 @@
    toolbar (back, forward, reload, a new tab, the address field, the profile button, open in the default browser) over
    the page area, where the window's web view sits; the card under it shows the page's title and address (all a headless
    shot has), and a loading bar runs along the toolbar's foot. Chrome's ladder of surfaces: the strip a step darker than
-   the view's ground (--kit-web-bg), the toolbar and the tab shown (one body with it) a step lighter, the address field
+   the view's ground (--bg-3), the toolbar and the tab shown (one body with it) a step lighter, the address field
    inside the toolbar darker again. They are opaque mixes, not ink alphas, so the shown tab's fillets and the toolbar
    meet without a seam */
 @scope (.kit-web) {
@@ -13,33 +13,20 @@
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-	--kit-web-bg: var(--panel);
 	--kit-web-strip-h: 38px;
 	--kit-web-bar-h: 40px;
-	--kit-web-strip-bg: light-dark(
-		color-mix(in oklab, var(--kit-web-bg), black 7%),
-		color-mix(in oklab, var(--kit-web-bg), black 32%)
-	);
-	--kit-web-bar-bg: light-dark(
-		color-mix(in oklab, var(--kit-web-bg), white 80%),
-		color-mix(in oklab, var(--kit-web-bg), white 8%)
-	);
-	--kit-web-fld-bg: light-dark(
-		color-mix(in oklab, var(--kit-web-bg), black 5.5%),
-		color-mix(in oklab, var(--kit-web-bg), black 34%)
-	);
-	background: var(--kit-web-bg);
+	background: var(--bg-3);
 }
-/* the tab strip (two tabs or more): Chrome's tabs, each an icon (a spinner while its page loads), its title fading out
-   and ×, hairlines between the ones at rest; a hovered tab lights an inset plate, the shown one is the toolbar's color
-   and runs into it through concave fillets at its feet; + after the last */
+/* the tab strip (two tabs or more): Chrome's tabs on the page (`--bg-2`), each an icon (a spinner while its page
+   loads), its title fading out and ×, hairlines between the ones at rest; a hovered tab lights an inset plate, the
+   shown one is the toolbar's card (`--bg-4`) and runs into it through concave fillets at its feet; + after the last */
 .kit-web-tabs {
 	flex: none;
 	display: flex;
 	align-items: flex-end;
 	height: var(--kit-web-strip-h);
 	padding: 0 10px;
-	background: var(--kit-web-strip-bg);
+	background: var(--bg-2);
 	&[hidden] {
 		display: none;
 	}
@@ -90,13 +77,13 @@
 	&:hover {
 		color: var(--t1);
 		&::before {
-			background: light-dark(rgb(255 255 255/60%), rgb(255 255 255/6%));
+			background: var(--fill-2);
 		}
 	}
 	&.on {
 		z-index: 1;
 		color: var(--t1);
-		background: var(--kit-web-bar-bg);
+		background: var(--bg-4);
 		/* the feet: concave fillets carrying the tab into the toolbar */
 		&::before,
 		&::after {
@@ -109,14 +96,14 @@
 		}
 		&::before {
 			left: -9px;
-			background: radial-gradient(circle at 0 0, transparent 8.5px, var(--kit-web-bar-bg) 9px);
+			background: radial-gradient(circle at 0 0, transparent 8.5px, var(--bg-4) 9px);
 		}
 		&::after {
 			right: -9px;
 			background: radial-gradient(
 				circle at 100% 0,
 				transparent 8.5px,
-				var(--kit-web-bar-bg) 9px
+				var(--bg-4) 9px
 			);
 		}
 	}
@@ -197,7 +184,7 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 }
 .kit-web-new {
@@ -218,7 +205,7 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 }
 .kit-web-bar {
@@ -228,7 +215,7 @@
 	gap: 6px;
 	height: var(--kit-web-bar-h);
 	padding: 0 8px;
-	background: var(--kit-web-bar-bg);
+	background: var(--bg-4);
 	box-shadow: inset 0 -1px 0 var(--l1);
 	/* Chrome's round buttons and icons */
 	.kit-web-btn {
@@ -258,7 +245,7 @@
 	z-index: 3;
 	display: flex;
 	flex-direction: column;
-	background: var(--kit-web-strip-bg);
+	background: var(--bg-2);
 	&[hidden] {
 		display: none;
 	}
@@ -296,7 +283,7 @@
 	gap: 8px;
 	border-radius: 20px;
 	overflow: hidden;
-	background: var(--kit-web-bar-bg);
+	background: var(--bg-4);
 	box-shadow:
 		0 0 0 1px var(--l1),
 		0 8px 22px rgb(0 0 0/18%);
@@ -312,7 +299,7 @@
 	height: 44px;
 	border-radius: 12px;
 	color: var(--t3);
-	background: var(--l2);
+	background: var(--fill-3);
 	.ico {
 		width: 22px;
 		height: 22px;
@@ -378,7 +365,7 @@
 	height: 44px;
 	border-radius: 50%;
 	color: var(--t1);
-	background: var(--l2);
+	background: var(--fill-3);
 	.ico {
 		width: 20px;
 		height: 20px;
@@ -420,7 +407,7 @@
 	padding: 3px 6px 3px 10px;
 	font-size: 12px;
 	color: var(--t1);
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: inset 0 -1px 0 var(--l1);
 	&[hidden] {
 		display: none;
@@ -450,13 +437,13 @@
 		border-radius: 7px;
 		font-size: 12px;
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 		&:hover {
-			background: var(--l3);
+			background: var(--fill-4);
 		}
 		&:focus-visible {
 			outline: none;
-			box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/35%);
+			box-shadow: 0 0 0 2px var(--accent-ring);
 		}
 	}
 }
@@ -477,14 +464,14 @@
 		display: none;
 	}
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	&:active {
 		transform: scale(0.94);
 	}
 	&:focus-visible {
 		outline: none;
-		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/35%);
+		box-shadow: 0 0 0 2px var(--accent-ring);
 	}
 	.kit-web-chip-face {
 		display: grid;
@@ -502,11 +489,11 @@
 	}
 	&.guest .kit-web-chip-face {
 		color: var(--t2);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	&.private .kit-web-chip-face {
 		color: var(--t1);
-		background: var(--l3);
+		background: var(--fill-4);
 	}
 }
 /* where the page loads from (a remote host it loads through): a quiet label beside the address field, the profile
@@ -522,7 +509,7 @@
 	border-radius: 13px;
 	font-size: 12px;
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	&[hidden] {
 		display: none;
 	}
@@ -590,14 +577,14 @@
 	padding: 0 14px;
 	border: 0;
 	border-radius: 15px;
-	background: var(--kit-web-fld-bg);
+	background: var(--bg-1);
 	box-shadow: none;
 	&:hover {
 		box-shadow: none;
-		background: color-mix(in oklab, var(--kit-web-fld-bg), light-dark(black, white) 4%);
+		background: var(--bg-2);
 	}
 	&:focus-within {
-		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
+		box-shadow: 0 0 0 2px var(--accent-ring);
 	}
 }
 .kit-web-url.fld-in {
@@ -628,7 +615,7 @@
 	display: grid;
 	place-items: center;
 	overflow: hidden;
-	background: var(--l1);
+	background: var(--fill-2);
 	&[hidden] {
 		display: none;
 	}
@@ -654,7 +641,7 @@
 	height: 40px;
 	border-radius: 12px;
 	color: var(--t3);
-	background: var(--l2);
+	background: var(--fill-3);
 	.ico {
 		width: 20px;
 		height: 20px;

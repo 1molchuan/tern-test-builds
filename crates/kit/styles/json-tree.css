@@ -13,7 +13,7 @@
 		white-space: nowrap;
 		cursor: default;
 		&:hover {
-			background: var(--dt-hover, var(--l1));
+			background: var(--dt-hover, var(--fill-2));
 			.dt-json-act {
 				opacity: 1;
 			}
@@ -73,12 +73,12 @@
 		padding: 0 4px;
 		border: 0;
 		border-radius: 4px;
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t3);
 		font: 500 11px/16px var(--sans);
 		opacity: 0;
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}

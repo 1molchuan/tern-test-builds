@@ -34,7 +34,7 @@
 		background-color 0.15s var(--ease),
 		background-image 0.3s var(--out);
 	&:hover {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		transition:
 			background-color 0s,
 			background-image 0.3s var(--out);
@@ -66,7 +66,7 @@
 	display: grid;
 	place-items: center;
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	font: 600 10px/1 var(--sans);
 	.ico {
 		width: 13px;
@@ -156,7 +156,7 @@
 	height: 13px;
 	border-radius: 50%;
 	flex: none;
-	box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/22%);
+	box-shadow: inset 0 0 0 1.5px var(--accent-border);
 	border-top: 1.5px solid var(--accent);
 	animation: gpSpin 0.9s linear infinite;
 }

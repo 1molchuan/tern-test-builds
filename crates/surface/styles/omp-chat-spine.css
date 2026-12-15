@@ -36,7 +36,6 @@
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope.sf-main {
-		--sp-node: var(--tv-bg, var(--panel));
 		--sp-pad: max(16px, min(40px, 4%));
 		--sp-pad-y: 28px;
 		--sp-gap: 18px;
@@ -110,7 +109,7 @@
 		top: var(--sp-dot-y);
 		width: var(--sp-dot);
 		height: var(--sp-dot);
-		background: radial-gradient(circle, var(--t4) 0 2px, var(--sp-node) 2.5px);
+		background: radial-gradient(circle, var(--t4) 0 2px, var(--bg-3) 2.5px);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 
@@ -133,7 +132,7 @@
 		height: var(--sp-dot);
 		border-radius: 50%;
 		pointer-events: none;
-		background: radial-gradient(circle, var(--t4) 0 2px, var(--sp-node) 2.5px);
+		background: radial-gradient(circle, var(--t4) 0 2px, var(--bg-3) 2.5px);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 
@@ -159,10 +158,10 @@
 		height: 20px;
 		border-radius: 50%;
 		color: var(--t4);
-		background: var(--sp-node);
+		background: var(--bg-3);
 	}
 	:scope .sf-work-line[data-state='error'] > .sf-work-row > .sf-work-ic {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	/* a thought shown whole in a run: its words on the column, its node (a streaming one's brain)
 	   on the rail where the lines' icons sit */
@@ -207,7 +206,7 @@
 		height: 20px;
 		border-radius: 50%;
 		color: var(--t4);
-		background: var(--sp-node);
+		background: var(--bg-3);
 	}
 	:scope.sf-main > .sf-work[data-role^='omp.assistant'] > .sf-section::before,
 	:scope.sf-main > [data-role^='omp.assistant'] > .sf-section.sf-work::before {
@@ -223,7 +222,7 @@
 		width: 20px;
 		height: 20px;
 		border-radius: 50%;
-		background: var(--sp-node);
+		background: var(--bg-3);
 	}
 
 	/* ---------- user: a gradient disc, "You", the message as plain prose */
@@ -240,7 +239,7 @@
 		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 	}
 	:scope.sf-main > .sf-card[data-role='omp.user.synthetic']::before {
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	:scope.sf-main > .sf-card[data-role^='omp.user'] > .sf-card-body {
@@ -280,7 +279,7 @@
 		text-align: center;
 		color: #fff;
 		background: var(--accent-fill);
-		box-shadow: 0 0 0 4px rgb(from var(--accent) r g b/14%);
+		box-shadow: 0 0 0 4px var(--accent-border);
 		pointer-events: none;
 	}
 	:scope.sf-main > [data-role^='omp.assistant'] > .sf-md::after {
@@ -329,7 +328,7 @@
 	}
 	:scope.sf-main > [data-role='omp.assistant.rewound'] > .sf-md::before {
 		color: var(--t3);
-		background: var(--l2);
+		background: var(--fill-3);
 		box-shadow: none;
 	}
 	:scope.sf-main > [data-role='omp.assistant.rewound'] > .sf-md::after {
@@ -380,7 +379,7 @@
 		left: var(--sp-dot-x);
 		top: var(--sp-dot-y);
 		margin: 0;
-		background: var(--sp-node);
+		background: var(--bg-3);
 	}
 	/* the thought keeps its own face against the answer's `.sf-main .sf-md .md` prose */
 	:scope .sf-section[data-role^='omp.thinking'] > .sf-section-body .md {
@@ -392,9 +391,9 @@
 		background: radial-gradient(
 			circle,
 			var(--omp-thinkingMedium, var(--accent)) 0 2.5px,
-			var(--sp-node) 3px
+			var(--bg-3) 3px
 		);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		animation: sf-pulse 1.6s var(--ease) infinite;
 	}
 
@@ -457,7 +456,7 @@
 			monospace;
 		padding: 1px 5px;
 		border-radius: 5px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 	}
 	/* code keeps step with the larger headings, as in Reader; h3/h4 are body size and keep 13px */
 	:scope.sf-main .sf-md .md :is(h1, h2) code {
@@ -508,7 +507,7 @@
 	:scope.sf-main .sf-md .md .code {
 		margin: 4px 0;
 		border-radius: 10px;
-		background: var(--code-bg);
+		background: var(--bg-4);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	:scope.sf-main .sf-md .md .code-out {
@@ -570,7 +569,7 @@
 		height: var(--sp-disc);
 		border-radius: 50%;
 		color: var(--t3);
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		transition:
 			color 0.18s var(--ease),
@@ -582,14 +581,14 @@
 	}
 	:scope.sf-main > .sf-tool.st-running > .sf-tool-head > .sf-tool-ic,
 	:scope.sf-main > .sf-tool.st-pending > .sf-tool-head > .sf-tool-ic {
-		color: var(--live);
+		color: var(--live-ink);
 		box-shadow:
-			inset 0 0 0 1px rgb(from var(--live) r g b/45%),
-			0 0 0 3px rgb(from var(--live) r g b/10%);
+			inset 0 0 0 1px var(--live-ring),
+			0 0 0 3px var(--live-border);
 	}
 	:scope.sf-main > .sf-tool.st-error > .sf-tool-head > .sf-tool-ic {
-		color: var(--bad);
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/45%);
+		color: var(--bad-ink);
+		box-shadow: inset 0 0 0 1px var(--bad-ring);
 	}
 	:scope.sf-main > .sf-tool.st-cancelled > .sf-tool-head > .sf-tool-ic {
 		color: var(--t4);
@@ -761,15 +760,9 @@
 		background-repeat: no-repeat;
 		background-position: center;
 		background-size: 12px 12px;
-		background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='rgba(255,255,255,.36)' stroke-width='1.45' stroke-linecap='round' stroke-linejoin='round'><path d='M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6'/></svg>");
+		/* a mid gray whose alpha lands on the meta ink over either pane */
+		background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='rgba(134,135,140,.72)' stroke-width='1.45' stroke-linecap='round' stroke-linejoin='round'><path d='M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6'/></svg>");
 	}
-}
-
-[data-theme='light']
-	.sf-chat-spine
-	.sf-tool-body
-	[data-role='omp.tool.file'][data-href^='http']::before {
-	background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='rgba(24,26,44,.38)' stroke-width='1.45' stroke-linecap='round' stroke-linejoin='round'><path d='M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6'/></svg>");
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
@@ -831,13 +824,13 @@
 		left: var(--sp-dot-x);
 		top: var(--sp-dot-y);
 		margin: 0;
-		background: var(--sp-node);
+		background: var(--bg-3);
 	}
 	/* the error keeps its frame; its node turns bad */
 	:scope.sf-main > .sf-card[data-role='omp.error']::before,
 	:scope.sf-main > [data-role^='omp.assistant'] > .sf-card[data-role='omp.error']::before {
-		background: radial-gradient(circle, var(--sf-bad) 0 2.5px, var(--sp-node) 3px);
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/50%);
+		background: radial-gradient(circle, var(--bad) 0 2.5px, var(--bg-3) 3px);
+		box-shadow: inset 0 0 0 1px var(--bad-ring);
 	}
 	:scope .sf-card[data-role='omp.error'] > .sf-card-head .sf-head {
 		font-family: var(--sans);
@@ -865,10 +858,8 @@
 		/* how far in the paper's top hairline (the context line's track) starts and ends: 8px out past
 		   the draft and the bar, so it stops with the composer as on Reader's and Console's boxes */
 		--sp-reach: calc(var(--sp-side) - 8px);
-		/* the paper's fill and top hairline, taken in the dock's inks: a bare editor's folded glass
-		   (omp-composer.css) redefines --l2 on itself */
-		--sp-paper: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.018));
-		--sp-line: var(--l2);
+		/* the paper's fill: the pane's own paper in light, a faint wash over the dark pane */
+		--sp-paper: light-dark(var(--bg-3), var(--fill-1));
 		gap: 0;
 		margin: 0 calc(0px - var(--tv-px, 0px)) calc(0px - var(--tv-py, 0px));
 		padding: 20px 0 0;
@@ -885,7 +876,7 @@
 			linear-gradient(
 					to right,
 					transparent var(--sp-reach),
-					var(--sp-line) 0 calc(100% - var(--sp-reach)),
+					var(--l2) 0 calc(100% - var(--sp-reach)),
 					transparent 0
 				)
 				top / 100% 1px no-repeat,
@@ -901,8 +892,16 @@
 	}
 	/* talking to a /btw note: the strip takes the accent's tint, its top hairline the accent */
 	:scope.sf-dock > .sf-col:not([data-role]):has(> [data-role='omp.editor.btw']) {
-		--sp-paper: light-dark(rgb(from var(--accent) r g b/4%), rgb(from var(--accent) r g b/5%));
-		--sp-line: rgb(from var(--accent) r g b/70%);
+		--sp-paper: var(--accent-tint);
+		background:
+			linear-gradient(
+					to right,
+					transparent var(--sp-reach),
+					var(--accent-ring) 0 calc(100% - var(--sp-reach)),
+					transparent 0
+				)
+				top / 100% 1px no-repeat,
+			var(--sp-paper);
 	}
 	/* the input: paper, no glass, no ring */
 	:scope .sf-col[data-role^='omp.editor'] {
@@ -970,12 +969,12 @@
 			color 0.15s var(--ease);
 	}
 	:scope [data-role='omp.composer.thinking']:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition-duration: 0s;
 	}
 	:scope [data-role='omp.composer.thinking']:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	:scope [data-role='omp.composer.send'] .kbd {
 		height: 26px;
@@ -983,12 +982,12 @@
 		border-radius: 8px;
 		font-size: 12px;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	:scope [data-role='omp.composer.send']:hover .kbd {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	:scope [data-role='omp.composer.stop'] {
 		gap: 6px;
@@ -997,7 +996,7 @@
 		border-radius: 8px;
 		font: 500 12px/1 var(--sans);
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	:scope [data-role='omp.composer.stop']::before {
@@ -1015,7 +1014,7 @@
 		color: var(--t3);
 	}
 	:scope [data-role='omp.composer.stop']:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	/* rows above the paper: in the rail's column. The activity line holds the
 	   working row, a node on the rail (its spinner sits where a block's dot
@@ -1120,7 +1119,7 @@
 		background: none;
 	}
 	:scope .sf-attach:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	:scope [data-role='omp.composer.rate'] {
 		margin: 0 6px;
@@ -1137,7 +1136,7 @@
 		background: none;
 	}
 	:scope .sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	:scope .sf-row[data-role='omp.composer.model'] {
@@ -1261,9 +1260,9 @@
 			linear-gradient(
 					to right,
 					transparent var(--sp-reach),
-					var(--sp-line) 0 var(--sp-bud-x),
+					var(--l2) 0 var(--sp-bud-x),
 					transparent 0 calc(var(--sp-bud-x) + var(--sf-bud-w, 0px)),
-					var(--sp-line) 0 calc(100% - var(--sp-reach)),
+					var(--l2) 0 calc(100% - var(--sp-reach)),
 					transparent 0
 				)
 				top / 100% 1px no-repeat,
@@ -1278,8 +1277,26 @@
 				&::before {
 					inset: 0 0 -1px;
 					-stencil-shape-stroke: 1px;
-					background: var(--sp-line);
+					background: var(--l2);
 				}
+			}
+		}
+		&:has(> [data-role='omp.editor.btw']) {
+			background:
+				linear-gradient(
+						to right,
+						transparent var(--sp-reach),
+						var(--accent-ring) 0 var(--sp-bud-x),
+						transparent 0 calc(var(--sp-bud-x) + var(--sf-bud-w, 0px)),
+						var(--accent-ring) 0 calc(100% - var(--sp-reach)),
+						transparent 0
+					)
+					top / 100% 1px no-repeat,
+				var(--sp-paper);
+			> .sf-col[data-role^='omp.editor']
+				> [data-role='omp.composer.line']
+				> [data-role='omp.composer.mode']::before {
+				background: var(--accent-ring);
 			}
 		}
 	}
@@ -1321,13 +1338,13 @@
 		box-shadow: none;
 	}
 	:scope .sf-status[data-role='omp.status'] .sf-seg:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 		color: var(--t1);
 		transition-duration: 0s;
 	}
 	:scope .sf-status[data-role='omp.status'] .sf-seg.sf-act:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	:scope .sf-status[data-role='omp.status'] .sf-seg-ic {
 		width: 13px;
@@ -1400,7 +1417,7 @@
 		height: 4px;
 		border-radius: 2px;
 		overflow: hidden;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	:scope .sf-seg[data-role='omp.status.context_pct'] .sf-meter > * {
 		display: none;
@@ -1460,10 +1477,10 @@
 		height: var(--sp-disc);
 		margin: 0;
 		border-radius: 50%;
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
-			0 0 0 4px rgb(from var(--accent) r g b/10%);
+			0 0 0 4px var(--accent-border);
 	}
 	:scope .sf-image[data-role='omp.welcome.logo'] .sf-img-svg {
 		width: 16px !important;
@@ -1561,7 +1578,7 @@
 	}
 	:scope .sf-tab:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	:scope .sf-tab.on,
 	:scope .sf-tab.on:hover {
@@ -1576,22 +1593,12 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-item.sel,
-	:scope .sf-list .sf-item.sel:hover {
+	:scope.sf-region .sf-item.sel,
+	:scope.sf-region .sf-list .sf-item.sel:hover {
 		color: var(--t1);
 		background-color: var(--row-cur);
 		box-shadow: none;
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-item.sel,
-[data-theme='dark'] .sf-chat-spine .sf-list .sf-item.sel:hover {
-	color: var(--t1);
-	background-color: var(--row-cur);
-	box-shadow: none;
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .sf-item.sel:not([data-tone]) .sf-item-ic {
 		color: var(--t1);
 	}
@@ -1601,19 +1608,12 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-item.sel mark.sf-mark {
+	:scope.sf-region .sf-item.sel mark.sf-mark {
 		background: none;
 		color: var(--t1);
 		font-weight: 600;
 		box-shadow: none;
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-item.sel mark.sf-mark {
-	background: none;
-	color: var(--t1);
-	font-weight: 600;
-	box-shadow: none;
 }
 
 /* panel buttons: the panels' flat chips (omp-panels.css omp.btn) at the spine's 26px */
@@ -1635,8 +1635,6 @@
 	/* ---------- overlays: flat paper panels over the pane, hairline edges, no glass */
 	:scope.sf-layer {
 		--sp-pad: max(16px, min(40px, 4%));
-		--sp-panel: var(--tv-bg, var(--panel));
-		--sp-node: var(--sp-panel);
 	}
 	:scope .sf-ov-dim {
 		backdrop-filter: none;
@@ -1644,26 +1642,14 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-ov-card {
+	:scope.sf-region .sf-ov-card {
 		border-radius: 10px;
-		background: var(--sp-panel);
+		background: var(--bg-3);
 		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--l2),
 			0 4px 16px -5px rgba(0, 0, 0, 0.3);
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-ov-card {
-	border-radius: 10px;
-	background: var(--sp-panel);
-	backdrop-filter: none;
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 4px 16px -5px rgba(0, 0, 0, 0.3);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .sf-ov-card::after {
 		content: none;
 		display: none;
@@ -1678,8 +1664,20 @@
 	:scope .sf-overlay[data-role^='omp.overlay.'] {
 		--ov-r: 10px;
 		--ov-y: 14px;
-		--ov-face: var(--sp-panel);
 		--ov-frost: none;
+	}
+	/* the pinned footer keeps the panel's paper over what scrolls under it */
+	:scope
+		.sf-overlay[data-role^='omp.overlay.']
+		.sf-ov-body
+		> .sf-col
+		> .sf-row[data-role='omp.actions']:last-child,
+	:scope
+		.sf-overlay[data-role='omp.overlay.hotkeys']
+		.sf-ov-body
+		> .sf-col
+		> .sf-row[data-role='omp.actions'] {
+		background: var(--bg-3);
 	}
 	:scope .sf-overlay[data-role^='omp.overlay.'] .sf-ov-head {
 		min-height: 44px;
@@ -1746,7 +1744,7 @@
 		margin: 0 var(--sp-side) 8px;
 		border-radius: 8px;
 		background: none;
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/30%);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 	/* kv, sections and tables inside panels: sans keys t3, mono facts right-aligned */
 	:scope.sf-layer .sf-kv {
@@ -1786,8 +1784,6 @@
 	:scope.sf-dock .sf-col[data-role='omp.editor.ask'] {
 		--ask-t: 0px;
 		--ask-x: 0px;
-		/* the rail's node fill, which only the transcript and the sheets define */
-		--sp-node: var(--tv-bg, var(--panel));
 		gap: 10px;
 		padding: 0;
 	}
@@ -1821,14 +1817,14 @@
 		left: 10px;
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item::before {
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	:scope
 		.sf-list[data-role='omp.ask.options']
 		.sf-item:is([data-tone='accent'], [data-tone='success'])::before {
-		background: radial-gradient(circle, var(--accent) 0 3px, var(--sp-node) 3.5px);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		background: radial-gradient(circle, var(--accent) 0 3px, var(--bg-3) 3.5px);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	:scope
 		.sf-list[data-role='omp.ask.options']
@@ -1841,7 +1837,7 @@
 			[data-tone='accent'],
 			[data-tone='success']
 		)::before {
-		background: var(--sp-node);
+		background: var(--bg-3);
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item[data-tone] .sf-item-ic {
 		color: var(--accent-ink);
@@ -1899,37 +1895,25 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .pk-sheet {
+	:scope.sf-region .pk-sheet {
 		border-radius: 10px;
-		background: var(--sp-panel);
+		background: var(--bg-3);
 		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--l2),
 			0 6px 20px -6px rgba(0, 0, 0, 0.32);
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .pk-sheet {
-	border-radius: 10px;
-	background: var(--sp-panel);
-	backdrop-filter: none;
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 6px 20px -6px rgba(0, 0, 0, 0.32);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .pk-sheet::after {
 		content: none;
 		display: none;
 	}
 	/* the scope bar on the panel's paper, its rim the sheet's hairline */
 	:scope .pk-sb-body {
-		background: var(--sp-panel);
+		background: var(--bg-3);
 		backdrop-filter: none;
 	}
 	:scope .pk-sb-rim {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	:scope .sf-picker.sz-md .pk-sheet {
 		border-radius: 10px;
@@ -1980,22 +1964,12 @@
 
 /* scopes: a plain column beside a hairline, 28px rows */
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .pk-scopes {
+	:scope.sf-region .pk-scopes {
 		gap: 0;
 		padding: 8px;
 		background: none;
 		box-shadow: inset -1px 0 0 var(--l2);
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .pk-scopes {
-	gap: 0;
-	padding: 8px;
-	background: none;
-	box-shadow: inset -1px 0 0 var(--l2);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .pk-scope.nav-row {
 		height: 28px;
 		gap: 9px;
@@ -2005,7 +1979,7 @@
 		color: var(--t2);
 	}
 	:scope .pk-scope.nav-row:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	:scope .pk-scope .ico {
@@ -2017,7 +1991,7 @@
 		color: var(--t4);
 	}
 	:scope .pk-sheet.f-scopes .pk-scope.on {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	:scope .pk-sgh {
 		height: 26px;
@@ -2027,7 +2001,7 @@
 	}
 	:scope .pk-ssep {
 		margin: 6px 8px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	/* provider marks are round, like the rail's nodes */
 	:scope .pk-mark {
@@ -2061,26 +2035,17 @@
 	}
 	:scope .pk-tab:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .pk-tabs.chips .pk-tab.on,
-	:scope .pk-tabs.seg .pk-tab.on {
+	:scope.sf-region .pk-tabs.seg .pk-tab.on {
 		color: var(--t1);
 		background: none;
 		box-shadow: none;
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .pk-tabs.seg .pk-tab.on {
-	color: var(--t1);
-	background: none;
-	box-shadow: none;
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .pk-tab.on::after {
 		content: '';
 		position: absolute;
@@ -2095,7 +2060,7 @@
 		opacity: 1;
 	}
 	:scope .pk-sheet.f-tabs .pk-tab.on {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	:scope .pk-colhead {
 		padding: 0 16px 7px 20px;
@@ -2116,7 +2081,7 @@
 		border-radius: var(--ctl-r);
 	}
 	:scope .pk-row:not(.grp):hover {
-		background: color-mix(in srgb, var(--l1) 50%, transparent);
+		background: color-mix(in srgb, var(--fill-2) 50%, transparent);
 	}
 	:scope .pk-row.sel .pk-label {
 		color: var(--t1);
@@ -2132,7 +2097,7 @@
 	:scope .pk-sticky,
 	:scope .sf-picker.sz-screen .pk-sticky {
 		padding: 0 16px 7px 20px;
-		background: var(--sp-panel);
+		background: var(--bg-3);
 		backdrop-filter: none;
 		box-shadow: 0 1px 0 var(--l2);
 	}
@@ -2140,7 +2105,7 @@
 		box-shadow: 0 -1px 0 var(--l2);
 	}
 	:scope .pk-lead .pk-dot.corner {
-		box-shadow: 0 0 0 2px var(--sp-panel);
+		box-shadow: 0 0 0 2px var(--bg-3);
 	}
 	:scope .pk-label {
 		font-size: 13px;
@@ -2198,8 +2163,8 @@
 	/* confirm, states, error */
 	:scope .pk-confirm {
 		border-radius: var(--ctl-r);
-		background: rgb(from var(--sf-bad) r g b/6%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/30%);
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 	:scope .pk-empty .t {
 		font-size: 13px;
@@ -2216,20 +2181,11 @@
 
 /* preview: flat beside a hairline; facts as a key | mono value table */
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .pk-pv {
+	:scope.sf-region .pk-pv {
 		padding: 18px 20px 20px;
 		background: none;
 		box-shadow: inset 1px 0 0 var(--l2);
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .pk-pv {
-	padding: 18px 20px 20px;
-	background: none;
-	box-shadow: inset 1px 0 0 var(--l2);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .sf-picker.pv-below .pk-pv,
 	:scope .sf-picker.pv-below-auto .pk-pv {
 		box-shadow: inset 0 1px 0 var(--l2);
@@ -2237,7 +2193,7 @@
 	:scope .pk-sheet.f-preview .pk-pv {
 		box-shadow:
 			inset 1px 0 0 var(--l2),
-			inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			inset 0 0 0 1px var(--accent-ring);
 	}
 	:scope .pk-pv-slot {
 		gap: 12px;
@@ -2285,7 +2241,7 @@
 		border-radius: var(--ctl-r);
 	}
 	:scope .pk-pv-slot [data-role='omp.picker.block.focused'] {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	:scope .pk-pv-slot [data-role='omp.picker.block.focused']::before {
 		content: none;
@@ -2300,7 +2256,7 @@
 		font: 500 12px var(--sans);
 	}
 	:scope .pk-sheet.f-strip .pk-schip.sel {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/70%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	/* footer: the pickers' flat chips at the spine's 26px, the primary solid */
 	:scope .pk-bar,
@@ -2350,7 +2306,7 @@
 		box-sizing: border-box;
 		width: 14px;
 		height: 14px;
-		border: 4px solid var(--sp-node);
+		border: 4px solid var(--bg-3);
 		background-clip: padding-box;
 		box-shadow: 0 0 0 1px var(--l3);
 	}
@@ -2369,25 +2325,25 @@
 		width: 22px;
 	}
 	:scope .pk-lead.pk-tl::before {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	:scope .pk-node.n-user {
 		width: 16px;
 		height: 16px;
 		background: var(--accent-fill);
-		box-shadow: 0 0 0 3px var(--sp-node);
+		box-shadow: 0 0 0 3px var(--bg-3);
 	}
 	:scope .pk-node.n-assistant {
 		width: 14px;
 		height: 14px;
-		background: radial-gradient(circle, var(--t4) 0 2px, var(--sp-node) 2.5px);
+		background: radial-gradient(circle, var(--t4) 0 2px, var(--bg-3) 2.5px);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	:scope .pk-node.n-tool {
 		width: 18px;
 		height: 18px;
 		color: var(--t3);
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	:scope .pk-node.n-tool .ico {
@@ -2398,7 +2354,7 @@
 		width: 6px;
 		height: 6px;
 		background: var(--t4);
-		box-shadow: 0 0 0 3px var(--sp-node);
+		box-shadow: 0 0 0 3px var(--bg-3);
 	}
 	:scope .sf-picker.lay-timeline .pk-row[data-node='user'] .pk-label {
 		font: 550 13px/1.3 var(--sans);
@@ -2438,10 +2394,10 @@
 		height: 12px;
 		padding: 2px;
 		border-radius: 50%;
-		background: var(--sp-node);
+		background: var(--bg-3);
 	}
 	:scope .sf-picker.lay-tree .pk-lead > .pk-dot {
-		box-shadow: 0 0 0 3px var(--sp-node);
+		box-shadow: 0 0 0 3px var(--bg-3);
 	}
 	:scope .sf-picker.lay-tree .pk-lead.none::after {
 		content: '';
@@ -2450,16 +2406,16 @@
 		width: 5px;
 		height: 5px;
 		border-radius: 50%;
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow:
 			inset 0 0 0 1px var(--t4),
-			0 0 0 2px var(--sp-node);
+			0 0 0 2px var(--bg-3);
 	}
 	:scope .sf-picker.lay-tree .pk-g:not(.on)::before {
 		content: none;
 	}
 	:scope .pk-g.on::before {
-		background: var(--l4);
+		background: var(--fill-4);
 	}
 	:scope .sf-picker.lay-tree .pk-label {
 		font-size: 13px;
@@ -2483,7 +2439,7 @@
 		width: 22px;
 		height: 22px;
 		border-radius: 50%;
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	:scope .sf-picker.sz-lg.lay-rows.pv-none .pk-lead .ico {
@@ -2537,22 +2493,11 @@
 
 /* context and jobs frames in the transcript: frameless rows on the rail, like tools */
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope.sf-main > .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']) {
+	:scope.sf-region.sf-main > .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']) {
 		border-radius: 0;
 		background: none;
 		box-shadow: none;
 	}
-}
-
-[data-theme='dark']
-	.sf-chat-spine.sf-main
-	> .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']) {
-	border-radius: 0;
-	background: none;
-	box-shadow: none;
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope.sf-main > .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']) > .sf-card-head {
 		min-height: 28px;
 		padding: 0;
@@ -2637,12 +2582,12 @@
 			background: none;
 			&:hover {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 		}
 		&.open > .sf-menu-trigger {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		.sf-menu-caret {
 			color: var(--t4);
@@ -2680,13 +2625,13 @@
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
-		background: var(--sp-node);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	:scope .sf-list[data-role='omp.plan.toc'] .sf-item.sel::after,
 	:scope .sf-ov-card .sf-list[data-role='omp.plan.toc'] .sf-item.sel::after {
 		background: var(--t1);
-		box-shadow: 0 0 0 3px var(--sp-node);
+		box-shadow: 0 0 0 3px var(--bg-3);
 	}
 	:scope .sf-list[data-role='omp.plan.toc'] .sf-item[data-role='omp.plan.toc.depth1'] {
 		padding-left: 38px;
@@ -2736,7 +2681,7 @@
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	:scope .sf-list[data-role='omp.plan.options'] .sf-item:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	:scope .sf-list[data-role='omp.plan.options'] .sf-item:first-child {
@@ -2744,14 +2689,14 @@
 		padding: 0 10px;
 		border-radius: 8px;
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 	:scope .sf-list[data-role='omp.plan.options'] .sf-item.sel,
 	:scope .sf-list[data-role='omp.plan.options'] .sf-item:first-child.sel {
 		color: var(--t1);
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/70%);
+		background: var(--fill-2);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	:scope [data-role='omp.plan.feedback'] {
 		border-radius: var(--ctl-r);
@@ -2775,7 +2720,7 @@
 				top: 26px;
 			}
 			&:hover {
-				background: var(--l1);
+				background: var(--fill-2);
 				box-shadow: inset 0 0 0 1px var(--l3);
 			}
 		}
@@ -2835,31 +2780,21 @@
 		font: 500 12px/1 var(--sans);
 	}
 	:scope .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab.on {
+	:scope.sf-region
+		.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy'])
+		.sf-tab.on {
 		color: var(--t1);
 		background: none;
 		box-shadow: inset 0 -1px 0 var(--accent);
 	}
-}
-
-[data-theme='dark']
-	.sf-chat-spine
-	.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy'])
-	.sf-tab.on {
-	color: var(--t1);
-	background: none;
-	box-shadow: inset 0 -1px 0 var(--accent);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope :is(.sf-icon, .sf-button)[data-role='omp.app.ibtn.set'] {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	:scope :is(.sf-row, .sf-button)[data-role='omp.app.qbtn'] {
 		height: 26px;
@@ -2920,7 +2855,7 @@
 	}
 	:scope .sf-row[data-role='omp.app.git.sechead.on'] {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 	}
 	:scope .sf-list[data-role='omp.app.git.files'] .sf-item {
@@ -2954,7 +2889,7 @@
 			[data-role^='omp.app.git.body'],
 			[data-role^='omp.app.git.field']
 		) {
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	:scope .sf-row[data-role^='omp.app.git.toggle'] {
@@ -2964,13 +2899,13 @@
 	}
 	:scope .sf-row[data-role^='omp.app.git.toggle.set'] {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	:scope .sf-row[data-role^='omp.app.git.toggle.set'] .sf-icon {
 		color: var(--t1);
 	}
 	:scope .sf-row[data-role$='.on'][data-role^='omp.app.git.toggle'] {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	:scope [data-role='omp.app.git.commit-info'] {
 		box-shadow: inset 0 -1px 0 var(--l2);
@@ -3013,27 +2948,17 @@
 
 	/* ---------- prefs: a flat page, the nav beside a hairline, settings as table rows on a 920px measure */
 	:scope .sf-prefs {
-		background: var(--tv-bg, var(--panel));
+		background: var(--bg-3);
 	}
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-prefs .pf .pf-nav {
+	:scope.sf-region .sf-prefs .pf .pf-nav {
 		gap: 14px;
 		padding: 14px 10px;
 		background: none;
 		box-shadow: inset -1px 0 0 var(--l2);
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-prefs .pf .pf-nav {
-	gap: 14px;
-	padding: 14px 10px;
-	background: none;
-	box-shadow: inset -1px 0 0 var(--l2);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .sf-prefs .pf .pf-brand {
 		height: 32px;
 		padding: 0 6px;
@@ -3044,7 +2969,7 @@
 		width: 22px;
 		height: 22px;
 		border-radius: 50%;
-		box-shadow: 0 0 0 3px rgb(from var(--accent) r g b/14%);
+		box-shadow: 0 0 0 3px var(--accent-border);
 	}
 	:scope .sf-prefs .pf .pf-mark .ico {
 		width: 12px;
@@ -3068,7 +2993,7 @@
 		height: 14px;
 	}
 	:scope .sf-prefs .pf .pf-nav .nav-row:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	:scope .sf-prefs .pf .pf-nav .nav-row .meta {
@@ -3156,7 +3081,7 @@
 	:scope .sf-prefs .pf .pf-row.focus,
 	:scope .sf-prefs .pf .pf-rows > .pf-row.focus:not(:first-child) {
 		border-radius: var(--ctl-r);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	/* keyboard focus on a section: its title as it is, its rows as one focused row */
@@ -3165,7 +3090,7 @@
 	}
 	:scope .sf-prefs .pf .pf-sec.focus > .pf-rows {
 		border-radius: var(--ctl-r);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	:scope .sf-prefs .pf .pf-reset {
@@ -3194,7 +3119,7 @@
 	}
 	:scope .sf-prefs .pf .pf-chip.sel,
 	:scope .sf-prefs .pf .pf-oi.sel {
-		outline: 1px solid rgb(from var(--accent) r g b/60%);
+		outline: 1px solid var(--accent-ring);
 		outline-offset: 1px;
 	}
 	:scope .sf-prefs .pf .pf-order {
@@ -3242,14 +3167,14 @@
 		border-radius: var(--ctl-r);
 	}
 	:scope .sf-prefs .pf .pf-none-ic {
-		background: var(--sp-node, var(--tv-bg, var(--panel)));
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	/* the value menu and sub-editors are paper too */
 	:scope .sf-prefs .pf .pf-menu {
 		padding: 4px;
 		border-radius: 8px;
-		background: var(--tv-bg, var(--panel));
+		background: var(--bg-3);
 		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--l2),
@@ -3262,7 +3187,7 @@
 		font-size: 13px;
 	}
 	:scope .sf-prefs .pf .pf-menu .mi.sel {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	:scope .sf-prefs .pf .pf-check {
@@ -3270,12 +3195,28 @@
 	}
 	:scope .sf-prefs .pf .pf-editor > .sf-col {
 		--ov-r: 10px;
-		--ov-face: var(--tv-bg, var(--panel));
 		--ov-frost: none;
 		border-radius: var(--ov-r);
-		background: var(--ov-face);
+		background: var(--bg-3);
 		backdrop-filter: none;
 		box-shadow: 0 0 0 1px var(--l2);
+	}
+	:scope
+		.sf-prefs
+		.pf
+		.pf-editor
+		> .sf-col
+		> .sf-col
+		> .sf-row:is([data-role='omp.actions'], [data-role='omp.overlay.hints']):last-child,
+	:scope
+		.sf-prefs
+		.pf
+		.pf-editor
+		> .sf-col
+		> .sf-card
+		> .sf-card-body
+		> .sf-row:is([data-role='omp.actions'], [data-role='omp.overlay.hints']):last-child {
+		background: var(--bg-3);
 	}
 	/* narrow rail and the docked sheet */
 	:scope .sf-prefs .pf.rail .pf-nav {
@@ -3292,18 +3233,10 @@
 
 /* the docked sheet's surface; a settings window's card is the host's modal (omp-prefs.css) */
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	:scope .sf-prefs:not(.sf-window) .pf.sheet {
-		background: var(--tv-bg, var(--panel));
+	:scope.sf-region .sf-prefs:not(.sf-window) .pf.sheet {
+		background: var(--bg-3);
 		box-shadow: inset 1px 0 0 var(--l2);
 	}
-}
-
-[data-theme='dark'] .sf-chat-spine .sf-prefs:not(.sf-window) .pf.sheet {
-	background: var(--tv-bg, var(--panel));
-	box-shadow: inset 1px 0 0 var(--l2);
-}
-
-@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope .sf-prefs .pf.sheet:not(.wide) .pf-nav {
 		box-shadow: inset 0 -1px 0 var(--l2);
 	}

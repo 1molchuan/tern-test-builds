@@ -13,7 +13,7 @@
 	align-items: center;
 	justify-content: center;
 	overflow: auto;
-	background: rgba(0, 0, 0, 0.18);
+	background: rgba(0, 0, 0, 0.2);
 	outline: none;
 	z-index: 2147483647;
 	color-scheme: light dark;
@@ -37,8 +37,8 @@
 		"Segoe UI",
 		Roboto,
 		sans-serif;
-	color: rgba(0, 0, 0, 0.85);
-	background: rgba(246, 246, 246, 0.86);
+	color: CanvasText;
+	background: color-mix(in srgb, Canvas 86%, transparent);
 	-webkit-backdrop-filter: blur(24px) saturate(1.8);
 	backdrop-filter: blur(24px) saturate(1.8);
 	box-shadow:
@@ -79,7 +79,7 @@
 		Roboto,
 		sans-serif;
 	color: #fff;
-	background: #0a64d9;
+	background: SelectedItem;
 }
 @supports (color: AccentColor) {
 	.stencil-alert-icon[data-kind="info"] {
@@ -88,14 +88,14 @@
 	}
 }
 .stencil-alert-icon[data-kind="question"] {
-	background: #8e8e93;
+	background: GrayText;
 }
 .stencil-alert-icon[data-kind="warning"] {
-	color: rgba(0, 0, 0, 0.85);
-	background: #f5b82e;
+	color: MarkText;
+	background: Mark;
 }
 .stencil-alert-icon[data-kind="error"] {
-	background: #e5484d;
+	background: tomato;
 }
 .stencil-alert-title {
 	margin-bottom: 6px;
@@ -149,7 +149,7 @@
 	border-radius: 6px;
 	font: inherit;
 	color: inherit;
-	background: rgba(0, 0, 0, 0.07);
+	background: color-mix(in srgb, CanvasText 6%, transparent);
 	box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -157,11 +157,11 @@
 	cursor: default;
 }
 .stencil-alert-button:active {
-	background: rgba(0, 0, 0, 0.14);
+	background: color-mix(in srgb, CanvasText 14%, transparent);
 }
 .stencil-alert-button[data-default] {
 	color: #fff;
-	background: #0a64d9;
+	background: SelectedItem;
 	box-shadow: none;
 }
 @supports (color: AccentColor) {
@@ -175,7 +175,7 @@
 }
 .stencil-alert-button:focus-visible,
 .stencil-alert-check input:focus-visible {
-	outline: 2px solid #0a64d9;
+	outline: 2px solid SelectedItem;
 	outline-offset: 2px;
 }
 @supports (color: AccentColor) {
@@ -189,19 +189,17 @@
 		background: rgba(0, 0, 0, 0.4);
 	}
 	.stencil-alert {
-		color: rgba(255, 255, 255, 0.88);
-		background: rgba(38, 38, 40, 0.84);
 		box-shadow:
 			0 0 0 0.5px rgba(0, 0, 0, 0.7),
 			inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
 			0 16px 48px rgba(0, 0, 0, 0.5);
 	}
 	.stencil-alert-button {
-		background: rgba(255, 255, 255, 0.12);
+		background: color-mix(in srgb, CanvasText 10%, transparent);
 		box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
 	}
 	.stencil-alert-button:active {
-		background: rgba(255, 255, 255, 0.2);
+		background: color-mix(in srgb, CanvasText 20%, transparent);
 	}
 }
 @media (prefers-reduced-motion: reduce) {

@@ -9,7 +9,7 @@
 		flex-direction: column;
 		min-width: 0;
 		border-radius: var(--r-card);
-		background: var(--card);
+		background: var(--bg-4);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		overflow: hidden;
 
@@ -25,7 +25,7 @@
 			display: flex;
 			align-items: center;
 			height: 20px;
-			color: var(--bad);
+			color: var(--bad-ink);
 			.ico {
 				width: 16px;
 				height: 16px;
@@ -42,7 +42,7 @@
 			font-weight: 600;
 			line-height: 20px;
 			letter-spacing: -0.01em;
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		.sf-st-msg {
 			color: var(--t2);
@@ -82,11 +82,8 @@
 		/* ---- frames (A) */
 		&[data-variant='frames'] {
 			box-shadow: inset 0 0 0 1px
-				light-dark(rgb(from var(--bad) r g b / 34%), rgb(from var(--bad) r g b / 40%));
-			background: light-dark(
-				color-mix(in oklab, var(--card), var(--bad) 2%),
-				color-mix(in oklab, var(--card), var(--bad) 4%)
-			);
+				var(--bad-ring);
+			background: var(--bad-tint);
 			.sf-st-body {
 				padding: 0 6px 6px 28px;
 			}
@@ -104,7 +101,7 @@
 				background 150ms var(--ease),
 				color 150ms var(--ease);
 			&:hover {
-				background: var(--l1);
+				background: var(--fill-2);
 				transition-duration: 0s;
 			}
 			&.sel {
@@ -143,7 +140,7 @@
 			}
 		}
 		.sf-st-frame.sel .sf-st-fn {
-			color: var(--accent-ink, var(--accent));
+			color: var(--accent-ink, var(--accent-ink));
 		}
 		.sf-st-frame.lib {
 			.sf-st-fn,
@@ -169,12 +166,12 @@
 				background 150ms var(--ease),
 				color 150ms var(--ease);
 			&:hover {
-				background: var(--l1);
+				background: var(--fill-2);
 				color: var(--t1);
 				transition-duration: 0s;
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 		}
 		.sf-chev {
@@ -253,7 +250,7 @@
 				white-space: nowrap;
 			}
 			.sf-st-frame.sel .sf-st-at {
-				color: var(--accent-ink, var(--accent));
+				color: var(--accent-ink, var(--accent-ink));
 			}
 		}
 		.sf-st-code {
@@ -261,7 +258,7 @@
 			min-width: 0;
 			display: flex;
 			flex-direction: column;
-			background: var(--code-bg, var(--well));
+			background: var(--bg-4, var(--bg-1));
 			box-shadow: inset 1px 0 0 var(--l1);
 		}
 		.sf-st-nocode {
@@ -298,10 +295,10 @@
 			white-space: pre;
 			box-shadow: inset 2px 0 0 transparent;
 			&.err {
-				background: light-dark(rgb(from var(--bad) r g b / 9%), rgb(from var(--bad) r g b / 13%));
+				background: var(--bad-tint);
 				box-shadow: inset 2px 0 0 var(--bad);
 				.sf-st-gut {
-					color: var(--bad);
+					color: var(--bad-ink);
 				}
 			}
 		}
@@ -320,14 +317,14 @@
 
 		/* ---- mono (C) */
 		&[data-variant='mono'] {
-			background: var(--well);
+			background: var(--bg-1);
 			box-shadow: inset 0 0 0 1px var(--l1);
 			font-family: var(--tv-font, var(--mono));
 			.sf-st-head {
 				padding: 12px 12px 6px 14px;
 			}
 			.sf-st-msg {
-				color: var(--bad);
+				color: var(--bad-ink);
 				font-family: var(--tv-font, var(--mono));
 			}
 			.sf-st-body {

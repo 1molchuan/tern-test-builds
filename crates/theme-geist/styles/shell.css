@@ -5,8 +5,8 @@
 	z-index: 0;
 	pointer-events: none;
 	background:
-		radial-gradient(48% 40% at 72% -12%, rgba(68, 207, 255, 0.1), transparent 70%),
-		radial-gradient(34% 34% at 98% -6%, rgba(59, 108, 255, 0.09), transparent 70%);
+		radial-gradient(48% 40% at 72% -12%, rgb(from var(--a1) r g b/10%), transparent 70%),
+		radial-gradient(34% 34% at 98% -6%, rgb(from var(--a2) r g b/9%), transparent 70%);
 	[data-theme='dark'] & {
 		display: none;
 	}
@@ -22,7 +22,7 @@
 		background-color 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background-color 0s,
 			transform 0.3s var(--out);
@@ -45,6 +45,6 @@
 }
 /* a sent accent button settles to a flat chip in the ok ink */
 .btn.accent.sent {
-	background: var(--ctl-bg);
-	color: var(--ok);
+	background: var(--fill-2);
+	color: var(--ok-ink);
 }

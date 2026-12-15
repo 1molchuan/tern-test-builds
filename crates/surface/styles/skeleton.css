@@ -100,7 +100,7 @@
 			height: 8px;
 		}
 		& .sk-bar {
-			width: var(--sk-w, auto);
+			width: auto;
 			max-width: 420px;
 		}
 		& .sk-end {

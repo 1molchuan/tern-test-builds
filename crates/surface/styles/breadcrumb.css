@@ -73,7 +73,7 @@
 			&:hover,
 			&.active {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 				.bc-ic {
 					color: var(--t2);
 				}
@@ -82,7 +82,7 @@
 				transition-duration: 0s, 0s, 0.3s;
 			}
 			&:active {
-				background: var(--l3);
+				background: var(--fill-4);
 				transform: scale(0.97);
 				transition: transform 0.1s var(--out);
 			}
@@ -135,7 +135,7 @@
 			padding: 0;
 			border: none;
 			border-radius: var(--r-chip);
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t2);
 			cursor: default;
 			transition:
@@ -148,17 +148,17 @@
 			}
 			&:hover {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 				transition-duration: 0s, 0s, 0.3s;
 			}
 			&:active {
-				background: var(--l3);
+				background: var(--fill-4);
 				transform: scale(0.94);
 				transition: transform 0.1s var(--out);
 			}
 			&[aria-expanded='true'] {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 		}
 
@@ -195,10 +195,10 @@
 				&:hover,
 				&.active {
 					color: var(--t1);
-					background: var(--l1);
+					background: var(--fill-2);
 				}
 				&:active {
-					background: var(--l2);
+					background: var(--fill-3);
 				}
 				&.cur {
 					color: var(--t1);

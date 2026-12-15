@@ -84,7 +84,7 @@
 		&::before,
 		> .tn-head,
 		> .tn-body {
-			background-color: var(--tv-bg);
+			background-color: var(--bg-3);
 		}
 		html:not(.lay-tiles, .dense-islands) & {
 			box-shadow: var(--lift-shadow);
@@ -235,7 +235,7 @@ html.tn-w-git .tn-head .tn-git {
 	}
 	&.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 	}
 }
 .tn-body {
@@ -276,12 +276,12 @@ html.tn-w-git .tn-head .tn-git {
    it, and a theme whose terminal is its page keeps the surface and dims the text alone. */
 .tn-stage {
 	--tn-veil: light-dark(
-		color-mix(in srgb, var(--tv-bg), var(--ink) 16%),
+		color-mix(in srgb, var(--tv-bg), var(--t1) 16%),
 		rgb(
 			from
 				color-mix(
 					in srgb,
-					var(--tn-page) 64.706%,
+					var(--tn-bg-2) 64.706%,
 					rgb(from var(--tv-bg) calc(255 - r) calc(255 - g) calc(255 - b))
 				)
 				calc((r - 90) * 3.4) calc((g - 90) * 3.4) calc((b - 90) * 3.4)
@@ -520,11 +520,7 @@ html.tn-w-git .tn-head .tn-git {
    while the agent rests, so it comes back where it stopped; it fades in over .45s and out over .3s, and stands
    still in an inactive window. */
 .tn-glow {
-	--tn-glow-stops:
-		var(--accent) 0%, color-mix(in oklch increasing hue, var(--accent) 60%, var(--live)) 16%,
-		color-mix(in oklch increasing hue, var(--accent) 25%, var(--live)) 32%, var(--live) 44%,
-		color-mix(in oklch increasing hue, var(--accent), var(--live)) 62%,
-		rgb(from var(--accent) r g b/45%) 82%, var(--accent) 100%;
+	/* the stops (--tn-glow-stops) are the theme's: themes.css */
 	position: absolute;
 	inset: 0;
 	z-index: 6;
@@ -611,7 +607,7 @@ html.tn-w-git .tn-head .tn-git {
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+	box-shadow: inset 0 0 0 1px var(--accent-ring);
 }
 .tn-zoomring::after {
 	content: '';
@@ -646,8 +642,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
    on --out behind a bright head, then the closed ring holds and breathes out by 1.5s (stage.rs `FINISH_MS`). Its icon
    in the tab keeps an --ok pip until the pane is seen (deck.css `.tn-st`). */
 .tn-pane.finished .tn-glow {
-	--tn-done-tail: rgb(from var(--ok) r g b/55%);
-	--tn-done-head: color-mix(in oklab, var(--ok), white 35%);
+	/* --tn-done-tail and --tn-done-head are the theme's: themes.css */
 	visibility: visible;
 	animation: tnDone 1.5s linear forwards;
 	:is(.tn-glow-ring, .tn-glow-band) {
@@ -725,7 +720,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 	.tn-glow-ring {
 		background-image: none;
-		background-color: rgb(from var(--warn) r g b/80%);
+		background-color: var(--warn);
 		animation: tnAttnBreath 4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 	}
 	html.inactive & .tn-glow-ring {
@@ -754,14 +749,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
    window showing it; paused or full, the light dims and stands. Reduced motion keeps it still; more contrast drops the
    bloom as for the agent glow. The phone keeps its edge dark (attention.css) and shows the pill alone. */
 .tn-pane.recording .tn-glow {
-	--tn-rec-hi: light-dark(
-		color-mix(in oklab, var(--bad), black 18%),
-		color-mix(in oklab, var(--bad), white 30%)
-	);
-	--tn-glow-stops:
-		var(--bad) 0%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 20%,
-		var(--tn-rec-hi) 42%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 64%,
-		rgb(from var(--bad) r g b/50%) 84%, var(--bad) 100%;
+	/* its red stops are the theme's: themes.css */
 	opacity: 1;
 	visibility: visible;
 	animation: none;
@@ -824,7 +812,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		margin-right: 7px;
 		border-radius: 50%;
 		background: var(--bad);
-		box-shadow: 0 0 0 3px rgb(from var(--bad) r g b/18%);
+		box-shadow: 0 0 0 3px var(--bad-border);
 		animation: tnRecDot 1.6s var(--ease) infinite;
 	}
 	.tn-rec-time {
@@ -857,10 +845,10 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		}
 		&:hover {
 			color: var(--t1);
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&:active {
-			background: var(--l3);
+			background: var(--fill-4);
 		}
 		&:focus-visible {
 			outline: 2px solid var(--accent);
@@ -868,7 +856,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		}
 	}
 	.tn-rec-stop:hover {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	&.on .tn-rec-note {
 		display: none;
@@ -882,7 +870,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 	&.full .tn-rec-dot {
 		background: var(--warn-mark, var(--warn));
-		box-shadow: 0 0 0 3px rgb(from var(--warn) r g b/18%);
+		box-shadow: 0 0 0 3px var(--warn-border);
 	}
 	&.uploading {
 		padding-right: 11px;
@@ -891,7 +879,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		}
 		.tn-rec-dot {
 			background: var(--accent);
-			box-shadow: 0 0 0 3px rgb(from var(--accent) r g b/18%);
+			box-shadow: 0 0 0 3px var(--accent-border);
 			animation-duration: 0.9s;
 		}
 		.tn-rec-note {
@@ -987,8 +975,8 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 .tn-secure {
 	/* one hue: the lock's --warn, a light that brightens and fades along the sweep */
 	--tn-secure-stops:
-		rgb(from var(--warn) r g b/0%) 0%, rgb(from var(--warn) r g b/55%) 35%, var(--warn) 50%,
-		rgb(from var(--warn) r g b/55%) 65%, rgb(from var(--warn) r g b/0%) 100%;
+		transparent 0%, var(--warn-ring) 35%, var(--warn) 50%,
+		var(--warn-ring) 65%, transparent 100%;
 	position: absolute;
 	top: 10px;
 	right: 12px;
@@ -1230,9 +1218,9 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	border-radius: 50%;
 	display: grid;
 	place-items: center;
-	color: var(--bad);
-	background: rgb(from var(--bad) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/20%);
+	color: var(--bad-ink);
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
 	.ico {
 		width: 16px;
 		height: 16px;
@@ -1301,10 +1289,10 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 .tn-pane.sqlite .tn-body,
 .tn-pane.disasm .tn-body,
 .tn-pane.explorer .tn-body {
-	background: var(--tv-bg);
+	background: var(--bg-3);
 }
 .tn-pane.canvas .tn-body {
-	background: var(--panel);
+	background: var(--bg-3);
 }
 
 /* ---------- browser blocks: the kit toolbar and its loading bar under it
@@ -1319,7 +1307,6 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 /* a browser block is a pane like a terminal: its ground is the terminal's surface, beside terminals, and its strip,
    toolbar and address field step from it (kit browser.css) */
 .tn-pane .kit-web {
-	--kit-web-bg: var(--tv-bg);
 	/* the page area before a page paints is that surface too, not a gray well */
 	.kit-web-page {
 		background: transparent;
@@ -1379,7 +1366,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	&::before {
 		content: '';
 		position: absolute;
-		background: var(--l2);
+		background: var(--fill-3);
 		transition: background 0.15s var(--ease);
 	}
 	&.row::before {
@@ -1396,7 +1383,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 	&:hover::before,
 	&.dragging::before {
-		background: rgb(from var(--accent) r g b/55%);
+		background: var(--accent-ring);
 		transition: background 0s;
 	}
 	/* dragged, it covers the window: the divider follows the pointer a frame behind (stage.rs drag_move), and
@@ -1454,7 +1441,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		height: 12px;
 		margin-left: -17px;
 		color: var(--t1);
-		background: var(--pop-face);
+		background: var(--bg-6);
 		box-shadow: var(--lift-shadow);
 		.ico {
 			width: 14px;
@@ -1526,7 +1513,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		opacity: 1;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 }
 
@@ -1624,8 +1611,8 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 
 @scope (.ed-img-stage) {
 	html.tn-themed :scope {
-		--ed-check-a: color-mix(in srgb, var(--ink) 6%, var(--tv-bg));
-		--ed-check-b: color-mix(in srgb, var(--ink) 9%, var(--tv-bg));
+		--ed-check-a: color-mix(in srgb, var(--t1) 6%, var(--tv-bg));
+		--ed-check-b: color-mix(in srgb, var(--t1) 9%, var(--tv-bg));
 	}
 }
 
@@ -1744,7 +1731,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		border-radius: 4px;
 		font: 500 11px/1 var(--sans);
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		&.on {
 			display: block;
 		}

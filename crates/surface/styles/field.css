@@ -47,7 +47,7 @@
 		.sf-field-req {
 			margin-left: -3px;
 			font-weight: 500;
-			color: light-dark(rgb(from var(--bad) r g b/85%), var(--bad));
+			color: light-dark(var(--bad-ink), var(--bad-ink));
 		}
 
 		.sf-field-ic {

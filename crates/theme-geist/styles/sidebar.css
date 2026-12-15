@@ -36,7 +36,7 @@ html.side-collapsed #sidebar {
 .side-card {
 	border-radius: 12px;
 	padding: 12px 12px 11px;
-	background: linear-gradient(180deg, var(--well), transparent);
+	background: linear-gradient(180deg, var(--bg-1), transparent);
 	box-shadow:
 		0 0 0 1px var(--l1),
 		inset 0 1px 0 var(--glass-hi);
@@ -79,7 +79,7 @@ html.side-collapsed #sidebar {
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 		transition:
 			background-color 0s,
@@ -87,7 +87,7 @@ html.side-collapsed #sidebar {
 	}
 	/* a row: the press tints a step deeper, it never dips */
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.ico {
 		width: 12px;
@@ -116,12 +116,12 @@ html.side-collapsed #sidebar {
 	height: 28px;
 	padding: 0 5px 0 10px;
 	border-radius: var(--ctl-r);
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	color: var(--t3);
 	flex: none;
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	> .ico {
 		width: 13px;
@@ -156,7 +156,7 @@ html.side-collapsed #sidebar {
 			color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 			transition:
 				background-color 0s,

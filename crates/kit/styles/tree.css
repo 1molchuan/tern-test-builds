@@ -58,12 +58,12 @@
 		display: none;
 	}
 	&:hover {
-		background-color: var(--row-hover);
+		background-color: var(--fill-2);
 		color: var(--t1);
 		transition: background-color 0s;
 	}
 	&:active {
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 	}
 	.ico {
 		width: 14px;
@@ -111,7 +111,7 @@
 		color: var(--t1);
 		font-weight: 550;
 	}
-	/* selected: the neutral plate (--row-cur while the tree holds focus, --row-cur-idle otherwise) sits on a layer of its own (::before, under the row's content),
+	/* selected: the neutral plate (--row-cur while the tree holds focus, --fill-3 otherwise) sits on a layer of its own (::before, under the row's content),
 	   which no transition touches: they land and leave on the frame. The row's background is the hover plate's
 	   alone and stays clear under a selection (a selected row shows no plate under the pointer), so nothing is
 	   left to ease out when the selection moves on. A tree restyles its selection on this layer, never on the
@@ -126,7 +126,7 @@
 			z-index: -1;
 			pointer-events: none;
 			border-radius: inherit;
-			background-color: var(--row-cur-idle);
+			background-color: var(--fill-3);
 		}
 		.tree:focus-within &::before {
 			background-color: var(--row-cur);
@@ -199,7 +199,7 @@
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
-	background: light-dark(var(--raise), var(--panel));
+	background: light-dark(var(--bg-5), var(--bg-3));
 	box-shadow: inset -1px 0 0 var(--l2);
 	transition: margin-left 0.45s var(--out);
 }

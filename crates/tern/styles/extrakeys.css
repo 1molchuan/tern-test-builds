@@ -34,7 +34,7 @@
 		justify-content: center;
 		gap: 1px;
 		padding: 2px 3px;
-		background: var(--page);
+		background: var(--bg-2);
 		box-shadow: 0 -1px 0 var(--l2);
 		&[hidden] {
 			display: none;
@@ -82,7 +82,7 @@
 		position: relative;
 		min-width: 0;
 		border-radius: 8px;
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		color: var(--t1);
 		font: 500 15px/1 var(--sans);
 		&.tp-press {
@@ -92,7 +92,7 @@
 		}
 		&.ek-alt[aria-pressed='true'] {
 			color: var(--accent-ink);
-			background-color: rgb(from var(--accent-fill) r g b / 22%);
+			background-color: var(--accent-tint-strong);
 		}
 	}
 	.ek-l,
@@ -205,8 +205,8 @@
 			position: absolute;
 			inset: 0;
 			border-radius: inherit;
-			background: rgb(from var(--accent-fill) r g b / 26%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent-fill) r g b / 70%);
+			background: var(--accent-tint-strong);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			opacity: 0;
 			transform: scale(0.86);
 			transition:

@@ -92,14 +92,9 @@
 	body > .tbc,
 	body > .tooltip,
 	body > .toast {
+		/* the ink's color grammar: text, lines and washes of the dock's light ink; its pane and
+		   popover face the theme's background brought down to 13%, cards and fields washes over it */
 		color-scheme: dark;
-		--row-cur: var(--l3);
-
-		--ink: var(--dock-fg);
-		--ink2: rgb(from var(--dock-fg) r g b/66%);
-		--ink3: rgb(from var(--dock-fg) r g b/44%);
-		--ink4: rgb(from var(--dock-fg) r g b/14%);
-		--sf-neutral: var(--dock-fg);
 		--t1: var(--dock-fg);
 		--t2: rgb(from var(--dock-fg) r g b/72%);
 		--t3: rgb(from var(--dock-fg) r g b/56%);
@@ -108,17 +103,21 @@
 		--l2: rgb(from var(--dock-fg) r g b/11%);
 		--l3: rgb(from var(--dock-fg) r g b/16%);
 		--l4: rgb(from var(--dock-fg) r g b/24%);
-		--card: rgb(from var(--dock-fg) r g b/6%);
-		--raise: rgb(from var(--dock-fg) r g b/9%);
-		--chip-bg: rgb(from var(--dock-fg) r g b/7%);
-		--well: rgb(from var(--dock-fg) r g b/3.5%);
-		--well-line: rgb(from var(--dock-fg) r g b/6.5%);
-		--panel: oklch(from var(--tv-bg) 13% calc(c * 0.5) h);
-		--code-bg: rgb(from var(--dock-fg) r g b/4%);
-		--tbl-head: rgb(from var(--dock-fg) r g b/5%);
+		--fill-1: rgb(from var(--dock-fg) r g b/3.5%);
+		--fill-2: rgb(from var(--dock-fg) r g b/6%);
+		--fill-3: rgb(from var(--dock-fg) r g b/9%);
+		--fill-4: rgb(from var(--dock-fg) r g b/15%);
+		--bg-1: var(--fill-1);
+		--bg-2: var(--dock-ink);
+		--bg-3: oklch(from var(--tv-bg) 13% calc(c * 0.5) h);
+		--bg-4: var(--fill-2);
+		--bg-5: var(--fill-3);
+		--bg-6: oklch(from var(--tv-bg) 13% calc(c * 0.5) h);
+		--row-cur: var(--fill-4);
+		--row-press: rgb(from var(--dock-fg) r g b/20%);
+		--sel-bg: var(--fill-3);
 		--accent-ink: color-mix(in oklab, var(--accent), var(--dock-fg) 35%);
 		/* glass tinted the ink at 90%: what lies behind shows only as color */
-		--pop-face: var(--panel);
 		--pop-fill: transparent;
 		--pop-filter: glass(var(--glass-frost), rgb(from var(--dock-ink) r g b/90%));
 		--pop-shadow: var(--dock-shadow);
@@ -128,10 +127,19 @@
 		--modal-shadow: var(--dock-shadow);
 		--modal-shadow-busy: var(--dock-shadow);
 		--rim: var(--dock-rim);
-		/* a bar pinned in an ink sheet is ink: frosting it would blur the pane's light in at its corners */
-		--ov-face: var(--panel);
 		--ov-frost: none;
 		color: var(--t1);
+	}
+	/* a bar pinned in an ink sheet is ink: frosting it would blur the pane's light in at its corners */
+	:scope
+		.tn-pane
+		:is(.sf-ov-card, .sf-prefs.sf-window > .pf)
+		:is(
+			.sf-ov-foot,
+			.sf-row:is([data-role='omp.actions'], [data-role='omp.overlay.hints']):last-child
+		) {
+		background: var(--bg-3);
+		backdrop-filter: none;
 	}
 	/* One face, the ink's glass, including at rest when there is no foreground filter.
 	   Override the component paint too: skins may draw their own gradients,
@@ -148,8 +156,7 @@
 	.tn-pane.foot .sf-picker:not(.at-composer) > .pk-sheet,
 	.tn-pane.foot .sf-overlay:not(.at-caret, .at-node, .at-side, .at-top) > .sf-ov-card,
 	.tn-pane.foot .sf-prefs.sf-window > .pf {
-		--panel: var(--dock-ink);
-		--ov-face: var(--dock-ink);
+		--bg-3: var(--dock-ink);
 		background: transparent;
 		border-color: transparent;
 		backdrop-filter: glass(var(--glass-frost), rgb(from var(--dock-ink) r g b/90%));
@@ -184,7 +191,8 @@
 	body > .tooltip .kbd {
 		--l1: transparent;
 		--l2: transparent;
-		--card: transparent;
+		--fill-2: transparent;
+		--bg-4: transparent;
 		min-width: 0;
 		padding: 0 1px;
 	}
@@ -294,17 +302,17 @@
 		font-size: 13px;
 		white-space: nowrap;
 		color: var(--t3);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease);
 		&:hover {
 			color: var(--t2);
-			background: var(--l2);
+			background: var(--fill-3);
 			transition-duration: 0s;
 		}
 		&:active {
-			background: var(--l3);
+			background: var(--fill-4);
 		}
 		.ico {
 			flex: none;
@@ -362,7 +370,7 @@
 				display: none;
 			}
 			&:hover:not(.on, [aria-pressed='true']) {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 			}
 		}
 	}
@@ -617,11 +625,12 @@
 		.sf-overlay:not(.at-caret, .at-node, .at-side, .at-top) > .sf-ov-card,
 		.sf-prefs.sf-window > .pf {
 			--dock-anchor: 50%;
-			/* Chat skins may use the terminal's ink and paper directly. */
+			/* Chat skins may use the terminal's ink and paper directly, and their panes and faces
+			   are the dock's ink */
 			--tv-fg: #f5f5f5;
 			--tv-bg: var(--dock-ink);
-			--cn-pane: var(--dock-ink);
-			--sp-panel: var(--dock-ink);
+			--bg-3: var(--dock-ink);
+			--bg-6: var(--dock-ink);
 			border-radius: 22px;
 		}
 		.sf-picker:not(.at-composer) > .pk-sheet {

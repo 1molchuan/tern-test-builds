@@ -29,7 +29,7 @@
 		font-size: 11px;
 		font-weight: 500;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		--wgc-tone: var(--t2);
 		&[data-level] {
 			color: var(--wgc-tone);

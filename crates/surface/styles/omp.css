@@ -36,7 +36,7 @@
 	}
 	[data-role='omp.tool.error'],
 	[data-role='omp.tool.diagnostics'] {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	[data-role='omp.tool.notice'],
 	[data-role='omp.tool.elided'],

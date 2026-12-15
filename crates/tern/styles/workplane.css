@@ -19,7 +19,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 /* `:scope.tn-pane` restores the class the `@scope (.tn-pane.workplane)` root
    dropped, so this beats `html.lay-tiles .tn-body` (layouts.css). */
 :scope.tn-pane .tn-body {
-	background: color-mix(in srgb, var(--tv-bg), var(--ink) 3%);
+	background: color-mix(in srgb, var(--bg-3), var(--t1) 3%);
 }
 .tn-wp {
 	container-type: inline-size;
@@ -73,12 +73,12 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		transition: stroke 0.3s;
 	}
 	circle {
-		fill: var(--card);
-		stroke: rgb(from var(--accent) r g b/80%);
+		fill: var(--bg-4);
+		stroke: var(--accent-ring);
 		stroke-width: 1.2;
 	}
 	&.hot path {
-		stroke: rgb(from var(--accent) r g b/95%);
+		stroke: var(--accent-ring);
 		stroke-width: 1.2;
 		animation: tn-wp-flow 0.9s linear infinite;
 	}
@@ -125,7 +125,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 	width: 44px;
 	height: 44px;
 	border-radius: 50%;
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	box-shadow: inset 0 0 0 1px var(--accent-border);
 	position: relative;
 	&::before,
 	&::after {
@@ -133,7 +133,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		position: absolute;
 		inset: 0;
 		border-radius: 50%;
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	.tn-wp-hint.on &::before,
 	.tn-wp-hint.on &::after {
@@ -150,7 +150,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		height: 6px;
 		margin: -3px;
 		border-radius: 50%;
-		background: rgb(from var(--accent) r g b/60%);
+		background: var(--accent-ring);
 	}
 }
 @keyframes tn-wp-ring {
@@ -225,7 +225,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
    and into the foot. */
 .tn-stage .tn-pane.sheet {
 	border-radius: 22px;
-	background: var(--card);
+	background: var(--bg-4);
 	box-shadow: var(--sheet-in), var(--sheet-drop);
 	> .tn-head {
 		display: none;
@@ -291,12 +291,12 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		height: 7px;
 		flex: none;
 		border-radius: 50%;
-		background: var(--ink4);
+		background: var(--fill-4);
 		transition: background 0.4s;
 	}
 	.kind {
 		flex: none;
-		color: var(--ink2);
+		color: var(--t2);
 		font-weight: 500;
 	}
 	.title {
@@ -337,11 +337,11 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 }
 @keyframes tn-wp-beat {
 	0% {
-		box-shadow: 0 0 0 0 rgb(from var(--accent) r g b/45%);
+		box-shadow: 0 0 0 0 var(--accent-ring);
 	}
 	70%,
 	100% {
-		box-shadow: 0 0 0 7px rgb(from var(--accent) r g b/0%);
+		box-shadow: 0 0 0 7px transparent;
 	}
 }
 .wp-foot {
@@ -374,11 +374,11 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		height: 9px;
 		flex: none;
 		border-radius: 50%;
-		border: 1.3px solid var(--ink4);
+		border: 1.3px solid var(--l4);
 	}
 }
 .wp-sheet.live .wp-foot .spin {
-	border-color: rgb(from var(--accent) r g b/20%);
+	border-color: var(--accent-border);
 	border-top-color: var(--accent);
 	animation: tn-wp-spin 0.9s linear infinite;
 }
@@ -439,7 +439,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 	height: 1.5px;
 	pointer-events: none;
 	opacity: 0;
-	background: linear-gradient(90deg, transparent, rgb(from var(--live) r g b/50%), transparent)
+	background: linear-gradient(90deg, transparent, var(--live-ring), transparent)
 		no-repeat;
 	background-size: 36% 100%;
 	&.t {
@@ -474,7 +474,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
    click goes into it. */
 .tn-stage .tn-pane.tile {
 	border-radius: 24px;
-	background: var(--card);
+	background: var(--bg-4);
 	box-shadow:
 		inset 0 1px 0 var(--glass-hi),
 		var(--pop-shadow);
@@ -487,7 +487,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		box-shadow:
 			inset 0 1px 0 var(--glass-hi),
 			var(--pop-shadow),
-			0 0 0 3px rgb(from var(--accent) r g b/45%);
+			0 0 0 3px var(--accent-ring);
 	}
 }
 .wp-tile-head {
@@ -522,7 +522,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		border-radius: 999px;
 		font-size: 18px;
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 		&.on {
 			display: inline-flex;
 		}
@@ -630,7 +630,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 		}
 	}
 	&.empty .tn-wp-send {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t3);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
@@ -640,10 +640,12 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 	inset: 0;
 	border-radius: inherit;
 	pointer-events: none;
-	/* a neutral luminance field: the accent belongs to the send button */
+	/* a neutral luminance field, two glows of white: the accent belongs to the send button */
+	--wp-glow-a: light-dark(rgb(255 255 255/35%), rgb(255 255 255/2%));
+	--wp-glow-b: light-dark(rgb(255 255 255/20%), rgb(255 255 255/1%));
 	background-image: color-field(
-		anchor(light-dark(rgb(255 255 255/35%), rgb(255 255 255/2%)), 18% 50%, 65%, 8% 0%, 1 0, 0 0),
-		anchor(light-dark(rgb(255 255 255/20%), rgb(255 255 255/1%)), 90% 50%, 40%, 6% 0%, 1 0, 1 0)
+		anchor(var(--wp-glow-a), 18% 50%, 65%, 8% 0%, 1 0, 0 0),
+		anchor(var(--wp-glow-b), 90% 50%, 40%, 6% 0%, 1 0, 1 0)
 	);
 	animation: tn-wp-bar-field 650ms ease-out both;
 }
@@ -672,7 +674,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 	height: 10px;
 	border-radius: 50%;
 	flex: none;
-	background: radial-gradient(circle at 35% 30%, #fff 0, #9fc0ff 30%, var(--accent) 70%);
+	background: radial-gradient(circle at 35% 30%, #fff 0, var(--accent) 70%);
 	box-shadow: 0 0 0 0.5px rgb(0 0 0/12%);
 	.tn-wp-bar:has(.fld-area-input[aria-invalid='true']) & {
 		background: radial-gradient(circle at 35% 30%, #fff 0, var(--bad) 60%);
@@ -735,7 +737,7 @@ html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 }
 @media (prefers-contrast: more) {
 	.tn-wp-bar {
-		background: var(--pop-face);
+		background: var(--bg-6);
 		backdrop-filter: none;
 		box-shadow:
 			var(--pop-shadow),

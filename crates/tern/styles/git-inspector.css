@@ -15,11 +15,11 @@
 	display: none;
 	flex-direction: column;
 	min-height: 0;
-	/* one tier off the surface it docks to, same hue (terminal themes carry through) */
-	background: color-mix(in oklab, var(--tv-bg), light-dark(black, white) 3%);
+	/* one tier off the surface it docks to: the card step */
+	background: var(--bg-4);
 	box-shadow: inset 1px 0 0 var(--l2);
 	html.glass & {
-		background: light-dark(rgba(24, 26, 44, 0.03), rgba(255, 255, 255, 0.025));
+		background: var(--fill-1);
 	}
 	.gb.insp-open & {
 		display: flex;
@@ -64,7 +64,7 @@
 			bottom: 0;
 			left: 0;
 			width: 1px;
-			background: rgb(from var(--accent) r g b/45%);
+			background: var(--accent-ring);
 			opacity: 0;
 			pointer-events: none;
 			transition: opacity 0.15s var(--ease);
@@ -95,7 +95,7 @@
 		padding: 2px 4px;
 		border-radius: 4px;
 		color: var(--t3);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.on .gr-n {
 		color: var(--t2);
@@ -124,13 +124,13 @@
 		color: var(--t1);
 		transition: background-color 0.15s var(--ease);
 		&:hover {
-			background: var(--ctl-bg-hover);
+			background: var(--fill-3);
 			transition: background-color 0s;
 		}
 		&:focus-visible {
 			box-shadow:
 				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/18%);
+				0 0 0 3px var(--accent-border);
 		}
 	}
 	.gr-src-ic {
@@ -234,7 +234,7 @@
 		}
 		&:hover {
 			color: var(--t2);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&.on {
 			color: var(--ok-ink);
@@ -316,7 +316,7 @@
 			color: var(--t3);
 			padding: 2px 5px;
 			border-radius: 5px;
-			background: var(--chip-bg);
+			background: var(--fill-2);
 			overflow: hidden;
 			text-overflow: ellipsis;
 			min-width: 0;
@@ -335,7 +335,7 @@
 		position: relative;
 		color: var(--t3);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 		.ico {
@@ -429,7 +429,7 @@
 	width: 11px;
 	height: 11px;
 	border-radius: 50%;
-	border: 1.4px solid rgb(from var(--accent) r g b/20%);
+	border: 1.4px solid var(--accent-border);
 	border-top-color: var(--accent);
 	animation: kiSpin 0.8s linear infinite;
 	flex: none;
@@ -454,7 +454,7 @@
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -501,7 +501,7 @@
 		border-radius: 5px;
 		font: 500 11px/1 var(--sans);
 		color: var(--t2);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		max-width: 100%;
 		overflow: hidden;
 		span {
@@ -516,8 +516,8 @@
 		}
 		&.head {
 			color: var(--t1);
-			background: rgb(from var(--accent) r g b/10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+			background: var(--accent-tint);
+			box-shadow: inset 0 0 0 1px var(--accent-border);
 		}
 		&.head .ico {
 			color: var(--accent-ink);
@@ -532,8 +532,8 @@
 			color: var(--warn-ink);
 		}
 		&.worktree {
-			color: var(--live);
-			background: rgb(from var(--live) r g b/9%);
+			color: var(--live-ink);
+			background: var(--live-tint);
 		}
 		/* the `+N more` pill after the shown refs */
 		&.more {
@@ -577,8 +577,8 @@
 		color: var(--t2);
 		padding: 8px 10px;
 		border-radius: 8px;
-		background: var(--well);
-		box-shadow: inset 0 0 0 1px var(--well-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		user-select: text;
 	}
 	.ki-msg-foot {
@@ -621,14 +621,14 @@
 			width: 26px;
 			height: 3px;
 			border-radius: 2px;
-			background: var(--l3);
+			background: var(--fill-4);
 			transition:
 				background 0.15s,
 				width 0.2s var(--out);
 		}
 		&:hover i,
 		&.dragging i {
-			background: rgb(from var(--accent) r g b/60%);
+			background: var(--accent-ring);
 			width: 34px;
 			transition:
 				background 0s,
@@ -747,12 +747,12 @@
 		font: 500 11px/1 var(--sans);
 		/* ink text on the accent tint: accent-ink at 11px misses 4.5:1 on the raised sheet */
 		color: var(--t1);
-		background: rgb(from var(--accent) r g b/8%);
+		background: var(--accent-tint);
 		transition:
 			background-color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: rgb(from var(--accent) r g b/16%);
+			background: var(--accent-tint-strong);
 			transition:
 				background-color 0s,
 				transform 0.3s var(--out);
@@ -774,8 +774,8 @@
 		margin: 10px 10px 0;
 		padding: 9px 10px;
 		border-radius: 8px;
-		background: rgb(from var(--warn) r g b/7%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/26%);
+		background: var(--warn-tint);
+		box-shadow: inset 0 0 0 1px var(--warn-border);
 		.ttl {
 			display: flex;
 			align-items: center;
@@ -815,10 +815,10 @@
 		margin: 10px 10px 0;
 		padding: 0;
 		border-radius: 10px;
-		background: light-dark(var(--card), rgba(255, 255, 255, 0.035));
+		background: var(--bg-4);
 		box-shadow:
-			0 0 0 1px rgb(from var(--live) r g b/22%),
-			0 8px 24px -8px rgb(from var(--live) r g b/30%);
+			0 0 0 1px var(--live-border),
+			0 8px 24px -8px var(--live-border);
 		overflow: hidden;
 	}
 	.ki-ai-head {
@@ -829,8 +829,8 @@
 		padding: 0 5px 0 10px;
 		background: linear-gradient(
 			90deg,
-			rgb(from var(--live) r g b/10%),
-			rgb(from var(--accent) r g b/5%) 70%,
+			var(--live-tint),
+			var(--accent-tint) 70%,
 			transparent
 		);
 		.ico {
@@ -995,7 +995,7 @@
 		color: var(--t3);
 		padding: 3px 5px;
 		border-radius: 4px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.ki-ftools,
 	.ki-gtools {
@@ -1039,7 +1039,7 @@
 			color: var(--bad-ink);
 		}
 		&.typechange b {
-			color: var(--live);
+			color: var(--live-ink);
 		}
 		/* a working-tree list's count shows its kind alone: text until hovered or on */
 		&[aria-pressed] {
@@ -1052,18 +1052,18 @@
 				box-shadow 0.15s var(--ease);
 			&:hover {
 				color: var(--t2);
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				transition: none;
 			}
 			&.on {
 				color: var(--t1);
 				background-color: var(--row-cur);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+				box-shadow: inset 0 0 0 1px var(--accent-border);
 			}
 			&:focus-visible {
 				box-shadow:
 					0 0 0 1px var(--accent),
-					0 0 0 4px rgb(from var(--accent) r g b/18%);
+					0 0 0 4px var(--accent-border);
 			}
 		}
 	}
@@ -1118,15 +1118,15 @@
 				background-color 0s;
 		}
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition: none;
 		}
 		&.on {
 			color: var(--t1);
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		&:focus-visible {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 	> button:not(:first-of-type):not(:focus-visible) {
@@ -1160,7 +1160,7 @@
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -1182,7 +1182,7 @@
 	flex: none;
 	display: grid;
 	place-items: center;
-	background: light-dark(var(--card), rgba(255, 255, 255, 0.04));
+	background: var(--bg-4);
 	box-shadow: inset 0 0 0 1.25px var(--l4);
 	transition:
 		background 0.15s,
@@ -1235,7 +1235,7 @@
 			background-color 0.15s var(--ease),
 			background-image 0.3s var(--out);
 		&:hover {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition:
 				background-color 0s,
 				background-image 0.3s var(--out);
@@ -1301,7 +1301,7 @@
 		&:focus-visible .ki-row.focus {
 			box-shadow:
 				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/18%);
+				0 0 0 3px var(--accent-border);
 		}
 	}
 	.ki-st {
@@ -1313,28 +1313,28 @@
 		place-items: center;
 		font: 600 10px/1 var(--sans);
 		color: var(--t3);
-		background: var(--l1);
+		background: var(--fill-2);
 		&.modified {
 			color: var(--warn-ink);
-			background: rgb(from var(--warn) r g b/12%);
+			background: var(--warn-tint);
 		}
 		&.added,
 		&.untracked {
 			color: var(--ok-ink);
-			background: rgb(from var(--ok) r g b/12%);
+			background: var(--ok-tint);
 		}
 		&.deleted {
 			color: var(--bad-ink);
-			background: rgb(from var(--bad) r g b/11%);
+			background: var(--bad-tint);
 		}
 		&.renamed,
 		&.copied {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/11%);
+			background: var(--accent-tint);
 		}
 		&.typechange {
-			color: var(--live);
-			background: rgb(from var(--live) r g b/12%);
+			color: var(--live-ink);
+			background: var(--live-tint);
 		}
 		&.conflicted {
 			color: #fff;
@@ -1347,11 +1347,11 @@
 				width: 4px;
 				height: 4px;
 				border-radius: 50%;
-				background: var(--l4);
+				background: var(--fill-4);
 			}
 		}
 		&.untracked {
-			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/35%);
+			box-shadow: inset 0 0 0 1px var(--ok-ring);
 			background: transparent;
 		}
 	}
@@ -1468,25 +1468,25 @@
 		font-size: 11px;
 		font-weight: 500;
 		color: var(--t1);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		transition:
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: var(--ctl-bg-hover);
+			background: var(--fill-3);
 			transition:
 				background-color 0s,
 				color 0s,
 				transform 0.3s var(--out);
 		}
 		&:active {
-			background: var(--ctl-bg-press);
+			background: var(--fill-4);
 			transform: scale(0.97);
 			transition: transform 0.1s var(--out);
 		}
 		&:focus-visible {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		.ico {
 			width: 11px;
@@ -1547,7 +1547,7 @@
 			background-color 0.15s var(--ease),
 			background-image 0.3s var(--out);
 		&:hover {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition:
 				background-color 0s,
 				background-image 0.3s var(--out);
@@ -1626,12 +1626,12 @@
 			color: var(--ok-ink);
 			background: radial-gradient(
 				circle,
-				rgb(from var(--ok) r g b/12%),
-				rgb(from var(--ok) r g b/3%) 70%
+				var(--ok-tint),
+				var(--ok-tint) 70%
 			);
 			box-shadow:
-				0 0 0 1px rgb(from var(--ok) r g b/20%),
-				0 0 0 8px rgb(from var(--ok) r g b/4%);
+				0 0 0 1px var(--ok-border),
+				0 0 0 8px var(--ok-border);
 			.ico {
 				width: 19px;
 				height: 19px;
@@ -1791,13 +1791,13 @@
 			transform 0.3s var(--out);
 		&:hover {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 			transition:
 				background-color 0s,
 				transform 0.3s var(--out);
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 			transform: scale(0.97);
 			transition: transform 0.1s var(--out);
 		}
@@ -1815,7 +1815,7 @@
 			}
 			.ki-spin {
 				display: none;
-				border-color: rgb(from var(--live) r g b/20%);
+				border-color: var(--live-border);
 				border-top-color: var(--live);
 			}
 			/* running, it is the one indicator of the work: not dimmed like an idle disabled chip */
@@ -1831,9 +1831,9 @@
 		}
 		&.amend.on {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/16%);
+			background: var(--accent-tint-strong);
 			&:hover {
-				background: rgb(from var(--accent) r g b/22%);
+				background: var(--accent-tint-strong);
 			}
 		}
 	}
@@ -1895,7 +1895,7 @@
 	}
 	.ki-split .btn[disabled] {
 		color: var(--t4);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		box-shadow: none;
 		pointer-events: none;
 	}
@@ -1913,8 +1913,8 @@
 		margin: 10px 10px 0;
 		padding: 9px 8px 9px 10px;
 		border-radius: 8px;
-		background: rgb(from var(--accent) r g b/6%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		animation: kiAiIn 0.3s var(--out);
 	}
 }
@@ -1932,7 +1932,7 @@
 		width: 16px;
 		height: 16px;
 		flex: none;
-		color: var(--accent);
+		color: var(--accent-ink);
 		.ico {
 			width: 13px;
 			height: 13px;
@@ -1967,15 +1967,15 @@
 			flex: none;
 		}
 		&.ok {
-			background: rgb(from var(--ok) r g b/6%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/22%);
+			background: var(--ok-tint);
+			box-shadow: inset 0 0 0 1px var(--ok-border);
 			.ki-ai-ic {
 				color: var(--ok-ink);
 			}
 		}
 		&.err {
-			background: rgb(from var(--bad) r g b/6%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
+			background: var(--bad-tint);
+			box-shadow: inset 0 0 0 1px var(--bad-border);
 			.ki-ai-ic {
 				color: var(--bad-ink);
 			}

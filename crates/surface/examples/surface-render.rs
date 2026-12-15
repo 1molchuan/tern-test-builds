@@ -96,7 +96,7 @@ const SURFACE: &str = "s1";
 
 /// The page around the surface: a terminal pane holding the three hosts.
 const PAGE_CSS: &str = "
-body{margin:0;background:var(--panel)}
+body{margin:0;background:var(--bg-3)}
 .pane{position:relative;padding:14px 16px}
 .pane-dock.filled{margin-top:10px}
 .pane-layer{position:absolute;inset:0;pointer-events:none}

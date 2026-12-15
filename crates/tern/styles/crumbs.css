@@ -107,7 +107,7 @@
 		white-space: nowrap;
 		cursor: default;
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		.tw {
 			flex: none;

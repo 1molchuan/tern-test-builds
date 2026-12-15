@@ -174,8 +174,8 @@ its own roles on the nodes it wants to target:
 | `terraform.plan.danger` | The root, when anything is destroyed or replaced | A red rule down the left edge |
 | `terraform.<action>` | Each resource row | `--tc` set to the action's tone, used by the hover highlight |
 
-Colors come from Tern's tone variables (`--sf-ok`, `--sf-warn`, `--sf-bad`,
-`--sf-info`, `--sf-muted`), so light and dark themes both follow. The file
+Colors come from Tern's tone variables (`--ok`, `--warn`, `--bad`,
+`--sf-info`, `--t3`), so light and dark themes both follow. The file
 is listed under `styles` in the manifest and installed as the global sheet
 `plugin:local:terraform:styles`; see [Chrome and Styling](../guides/chrome.md).
 

@@ -88,7 +88,7 @@
 	.wg-git-ok {
 		display: inline-flex;
 		flex: none;
-		color: var(--ok);
+		color: var(--ok-ink);
 		svg {
 			width: 11px;
 			height: 11px;
@@ -149,9 +149,9 @@
 		height: 5px;
 		overflow: hidden;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 		&.clean {
-			background: rgb(from var(--ok) r g b / 38%);
+			background: var(--ok-ring);
 		}
 	}
 	.wg-git-seg {
@@ -169,7 +169,7 @@
 			background: var(--ok);
 		}
 		&.new {
-			background: var(--l4);
+			background: var(--fill-4);
 		}
 	}
 	.wg-git-total {

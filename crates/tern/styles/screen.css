@@ -13,7 +13,7 @@
 }
 
 :host {
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -136,12 +136,12 @@
 :host(.grab) .sc-grab,
 :host(.ctl) .sc-ctl {
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
+	background: var(--accent-tint);
 	&:hover {
-		background: rgb(from var(--accent) r g b/16%);
+		background: var(--accent-tint-strong);
 	}
 	&:active {
-		background: rgb(from var(--accent) r g b/22%);
+		background: var(--accent-tint-strong);
 	}
 }
 .sc-sp {
@@ -168,7 +168,7 @@
 	flex: 1;
 	min-height: 0;
 	overflow: hidden;
-	background: var(--l1);
+	background: var(--fill-2);
 }
 .sc-canvas {
 	position: absolute;
@@ -231,10 +231,10 @@
 		backdrop-filter: var(--pop-filter);
 		border-radius: 4px;
 		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
+			inset 0 0 0 1px var(--accent-ring),
 			var(--pop-shadow);
 		@media (prefers-contrast: more) {
-			background: var(--pop-face);
+			background: var(--bg-6);
 			backdrop-filter: none;
 		}
 	}
@@ -254,7 +254,7 @@
 		align-items: center;
 		justify-content: center;
 		padding: 24px;
-		background: var(--tv-bg);
+		background: var(--bg-3);
 	}
 }
 .sc-card {
@@ -278,8 +278,8 @@
 	margin-bottom: 4px;
 	border-radius: 50%;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/8%);
-	box-shadow: 0 0 0 6px rgb(from var(--accent) r g b/4%);
+	background: var(--accent-tint);
+	box-shadow: 0 0 0 6px var(--accent-border);
 	.ico {
 		width: 20px;
 		height: 20px;
@@ -288,9 +288,9 @@
 		animation: scPulse 1.6s var(--ease) infinite;
 	}
 	&.bad {
-		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 10%, transparent);
-		box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 5%, transparent);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
+		box-shadow: 0 0 0 6px var(--bad-border);
 	}
 }
 .sc-card-t {
@@ -311,12 +311,12 @@
 	padding: 8px 10px;
 	border-radius: 8px;
 	font: 11.5px/1.5 var(--sans);
-	color: var(--bad);
+	color: var(--bad-ink);
 	text-align: left;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	background: color-mix(in srgb, var(--bad) 7%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 18%, transparent);
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
 	user-select: text;
 }
 .sc-card-acts {
@@ -334,7 +334,7 @@
 }
 @keyframes scPulse {
 	50% {
-		box-shadow: 0 0 0 10px rgb(from var(--accent) r g b/2%);
+		box-shadow: 0 0 0 10px var(--accent-border);
 	}
 }
 
@@ -371,7 +371,7 @@
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	@media (prefers-contrast: more) {
-		background: var(--pop-face);
+		background: var(--bg-6);
 		backdrop-filter: none;
 	}
 	zoom: var(--tn-zoom, 1);

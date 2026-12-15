@@ -16,11 +16,11 @@
 			background: var(--row-cur);
 		}
 		&.open {
-			background: var(--row-cur-idle);
+			background: var(--fill-3);
 		}
 		/* the highlight lands and leaves with the pointer; a press tints a step deeper on its frame */
 		&:active {
-			background: rgb(from var(--accent) r g b/22%);
+			background: var(--accent-tint-strong);
 		}
 		&.dis {
 			color: var(--t4);
@@ -41,10 +41,10 @@
 			}
 			&:hover,
 			&.sel {
-				background: light-dark(rgb(from var(--bad) r g b/9%), rgb(from var(--bad) r g b/12%));
+				background: var(--bad-tint);
 			}
 			&:active {
-				background: light-dark(rgb(from var(--bad) r g b/14%), rgb(from var(--bad) r g b/18%));
+				background: var(--bad-tint-strong);
 			}
 		}
 	}
@@ -132,15 +132,15 @@
 	font-size: var(--fs-chrome);
 	color: var(--t1);
 	white-space: nowrap;
-	background: var(--ctl-bg);
+	background: var(--fill-2);
 	transition: background-color 0.15s var(--ease);
 	&:hover {
-		background: var(--ctl-bg-hover);
+		background: var(--fill-3);
 		transition: background-color 0s;
 	}
 	&:active,
 	&[aria-expanded='true'] {
-		background: var(--ctl-bg-press);
+		background: var(--fill-4);
 		transition: none;
 	}
 	.v {
@@ -243,7 +243,9 @@
 	display: grid;
 	place-items: center;
 	border-radius: 4px;
-	background: var(--ctl-bg);
+	/* the check and the dash are white ink on the accent fill */
+	color: #fff;
+	background: var(--fill-2);
 	box-shadow:
 		inset 0 0 0 1px var(--l4),
 		0 1px 1px rgba(0, 0, 0, 0.04);
@@ -263,7 +265,6 @@
 		width: 11px;
 		height: 11px;
 		stroke-width: 2.2;
-		color: #fff;
 		opacity: 0;
 		transform: scale(0.6);
 		transition:
@@ -272,7 +273,7 @@
 	}
 	/* a press darkens the box on the pointerdown frame (15px is too small to dip) */
 	.cbx:active & {
-		background: var(--l2);
+		background: var(--fill-3);
 		box-shadow: inset 0 0 0 1px var(--t3);
 		transition: none;
 	}
@@ -284,7 +285,7 @@
 	width: 8px;
 	height: 2px;
 	border-radius: 1px;
-	background: #fff;
+	background: currentColor;
 	opacity: 0;
 	transition: opacity 0.12s;
 }
@@ -298,7 +299,7 @@
 	}
 	&.on:active .cbx-box,
 	&.mixed:active .cbx-box {
-		background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 16%);
+		background: var(--accent-fill-hover);
 	}
 	&.on .cbx-box .ico {
 		opacity: 1;
@@ -310,7 +311,7 @@
 	&:focus-visible .cbx-box {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&.dis {
 		opacity: 0.45;
@@ -342,16 +343,16 @@
 	border-radius: var(--ctl-r);
 	color: var(--t3);
 	cursor: text;
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	transition: box-shadow 0.15s;
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	&.bad {
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--bad-ring);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/75%);
+			box-shadow: inset 0 0 0 1px var(--bad-ring);
 		}
 	}
 	&.dis {
@@ -414,7 +415,7 @@
 	margin-right: -3px;
 	border-radius: 50%;
 	color: var(--t3);
-	background: var(--l2);
+	background: var(--fill-3);
 	cursor: default;
 	transition:
 		background 0.15s var(--ease),
@@ -422,7 +423,7 @@
 		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
-		background: var(--l3);
+		background: var(--fill-4);
 		transition:
 			background 0s,
 			color 0s,
@@ -527,14 +528,14 @@
 			color 0.15s var(--ease);
 		&:hover {
 			color: var(--t1);
-			background: var(--l2);
+			background: var(--fill-3);
 			transition:
 				background-color 0s,
 				color 0s;
 		}
 		/* a held step repeats: the tint holds a step deeper under the press */
 		&:active {
-			background: var(--l3);
+			background: var(--fill-4);
 		}
 	}
 	.ico {
@@ -561,13 +562,13 @@
 		color 0.15s var(--ease);
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background-color 0s,
 			color 0s;
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.ico {
 		width: 12px;
@@ -682,7 +683,7 @@
 		color 0.15s var(--ease);
 	&:hover,
 	&:focus-visible {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		box-shadow: none;
 		transition:
@@ -690,7 +691,7 @@
 			color 0s;
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	&.on {
 		color: var(--t1);
@@ -723,14 +724,14 @@ button.cp-sw:hover {
 	&.on {
 		box-shadow:
 			inset 0 0 0 1px rgba(0, 0, 0, 0.1),
-			0 0 0 2px var(--panel),
+			0 0 0 2px var(--bg-3),
 			0 0 0 3.5px var(--accent);
 	}
 	&:focus-visible {
 		box-shadow:
 			inset 0 0 0 1px rgba(0, 0, 0, 0.1),
-			0 0 0 2px var(--panel),
-			0 0 0 3.5px rgb(from var(--accent) r g b/55%);
+			0 0 0 2px var(--bg-3),
+			0 0 0 3.5px var(--accent-ring);
 		transform: scale(1.08);
 	}
 }
@@ -738,13 +739,13 @@ button.cp-sw:hover {
 .cp-prev.none {
 	background:
 		linear-gradient(135deg, transparent 44%, var(--bad) 44%, var(--bad) 56%, transparent 56%),
-		var(--card);
+		var(--bg-4);
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
 .cp-none.on .cp-sw.none {
 	box-shadow:
 		inset 0 0 0 1px var(--l3),
-		0 0 0 2px var(--panel),
+		0 0 0 2px var(--bg-3),
 		0 0 0 3.5px var(--accent);
 }
 .cp-sec {
@@ -819,26 +820,26 @@ button.cp-sw:hover {
 	padding: 2px 6px;
 	border-radius: var(--r-chip);
 	color: var(--t2);
-	background: var(--chip-bg);
+	background: var(--fill-2);
 	.ico {
 		width: 12px;
 		height: 12px;
 	}
 	&[data-tone='accent'] {
-		color: var(--accent);
-		background: rgb(from var(--accent) r g b / 10%);
+		color: var(--accent-ink);
+		background: var(--accent-tint);
 	}
 	&[data-tone='success'] {
-		color: var(--ok);
-		background: rgb(from var(--ok) r g b / 10%);
+		color: var(--ok-ink);
+		background: var(--ok-tint);
 	}
 	&[data-tone='warning'] {
-		color: var(--warn);
-		background: rgb(from var(--warn) r g b / 10%);
+		color: var(--warn-ink);
+		background: var(--warn-tint);
 	}
 	&[data-tone='danger'] {
-		color: var(--bad);
-		background: rgb(from var(--bad) r g b / 10%);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
 	}
 }
 .kit-chip-dismiss {
@@ -866,15 +867,15 @@ button.cp-sw:hover {
 	font-variant-numeric: tabular-nums;
 	color: var(--t1);
 	white-space: nowrap;
-	background: var(--ctl-bg);
+	background: var(--fill-2);
 	transition: background-color 0.15s var(--ease);
 	&:hover {
-		background: var(--ctl-bg-hover);
+		background: var(--fill-3);
 		transition: background-color 0s;
 	}
 	/* like the select: its picker hangs from it, so a press tints and never dips */
 	&:active {
-		background: var(--ctl-bg-press);
+		background: var(--fill-4);
 		transition: none;
 	}
 	&.empty .v {
@@ -924,7 +925,7 @@ button.cp-sw:hover {
 		/* the press tints at once and never scales: a trigger spanning the pane (one of
 		   main's blocks) would pull its edge out from under the pointer and lose the click */
 		&:active {
-			background: var(--ctl-bg-press);
+			background: var(--fill-4);
 			transition-duration: 0s;
 		}
 	}
@@ -968,7 +969,7 @@ button.cp-sw:hover {
 		padding: 0 10px 0 9px;
 		cursor: text;
 		&:active {
-			background: light-dark(var(--card), var(--raise));
+			background: var(--bg-4);
 		}
 	}
 	.sf-select-find-ic {
@@ -1025,8 +1026,8 @@ button.cp-sw:hover {
 		margin-bottom: 4px;
 		padding: 0 10px 0 9px;
 		border-radius: var(--ctl-r);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 
 	/* ---------- quiet: no ring, a flat plate on hover and while open */
@@ -1042,14 +1043,14 @@ button.cp-sw:hover {
 		background: transparent;
 		transition: background-color 0.15s var(--ease);
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition: background-color 0s;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&[aria-expanded='true'] {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		.sf-select-v {
 			font-weight: 500;
@@ -1121,7 +1122,7 @@ button.cp-sw:hover {
 		cursor: default;
 		transition: background-color 0.12s var(--ease);
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		&.dis:active {
 			background: none;
@@ -1138,7 +1139,7 @@ button.cp-sw:hover {
 			color: var(--t3);
 		}
 		&.sel mark.sf-mark {
-			background: rgb(from var(--accent) r g b/24%);
+			background: var(--accent-tint-strong);
 		}
 	}
 	.sf-select-group {
@@ -1160,7 +1161,7 @@ button.cp-sw:hover {
 	&[data-variant='quiet'] .sf-select-opt.cur {
 		color: var(--t1);
 		font-weight: 550;
-		background: var(--row-cur-idle);
+		background: var(--fill-3);
 		&.sel {
 			background: var(--row-cur);
 		}
@@ -1171,7 +1172,7 @@ button.cp-sw:hover {
 		opacity: 0.5;
 		&:hover,
 		&:active {
-			background: light-dark(var(--card), var(--raise));
+			background: var(--bg-4);
 			box-shadow: inset 0 0 0 1px var(--l2);
 		}
 	}

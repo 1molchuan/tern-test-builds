@@ -1,14 +1,12 @@
-/* data grid (grid::Grid), kit-only: one scroller holding a sticky header (labels, an optional row of app slots such as filters) and the rows' engine virtual container, rows whose leading part (row numbers, frozen columns) sticks left; hairline cells, tabular numbers, neutral selection plate with a ring on the current cell (gray while the grid is not focused), skeleton bars for rows not loaded, an inline editor over the cell. --gr-bg must be opaque: the sticky parts cover the scrolled cells */
+/* data grid (grid::Grid), kit-only: one scroller holding a sticky header (labels, an optional row of app slots such as filters) and the rows' engine virtual container, rows whose leading part (row numbers, frozen columns) sticks left; hairline cells, tabular numbers, neutral selection plate with a ring on the current cell (gray while the grid is not focused), skeleton bars for rows not loaded, an inline editor over the cell. the body (--bg-3) is opaque: the sticky parts cover the scrolled cells */
 @scope (.gr) {
 .gr {
-	--gr-bg: var(--card);
-	--gr-head: var(--tbl-head);
 	position: relative;
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
 	overflow: hidden;
-	background: var(--gr-bg);
+	background: var(--bg-3);
 	font-size: 12px;
 	line-height: 1.3;
 	color: var(--t1);
@@ -31,7 +29,7 @@
 	&:focus-visible::after {
 		box-shadow:
 			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+			inset 0 0 0 3px var(--accent-border);
 	}
 }
 /* Cell ranges copy through the grid model, not the document text selection. */
@@ -61,7 +59,7 @@
 	z-index: 3;
 	/* the band and its hairline run to the trailing edge past the last column, as AppKit tables */
 	min-width: 100%;
-	background: var(--gr-head);
+	background: var(--bg-4);
 	box-shadow: inset 0 -1px 0 var(--l2);
 }
 .gr-hrow {
@@ -85,7 +83,7 @@
 	z-index: 2;
 	display: flex;
 	flex-direction: column;
-	background: var(--gr-head);
+	background: var(--bg-4);
 	box-shadow: inset 0 -1px 0 var(--l2);
 	.gr.frozen & {
 		box-shadow:
@@ -114,7 +112,7 @@
 .gr-corner {
 	transition: background 0.15s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: background 0s;
 	}
 }
@@ -141,7 +139,7 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			color 0s,
 			background 0s;
@@ -171,7 +169,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 1px;
-	color: var(--accent);
+	color: var(--accent-ink);
 	.ico {
 		width: 11px;
 		height: 11px;
@@ -197,7 +195,7 @@
 		background: linear-gradient(
 			90deg,
 			transparent 4px,
-			rgb(from var(--accent) r g b/55%) 4px 5px,
+			var(--accent-ring) 4px 5px,
 			transparent 5px
 		);
 	}
@@ -230,7 +228,7 @@
 	z-index: 1;
 	display: flex;
 	height: 100%;
-	background: var(--gr-bg);
+	background: var(--bg-3);
 	.gr.frozen & {
 		box-shadow: inset -1px 0 0 var(--l3);
 	}
@@ -244,7 +242,7 @@
 	font: 11px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
-	background: var(--gr-head);
+	background: var(--bg-4);
 	box-shadow:
 		inset -1px 0 0 var(--l2),
 		inset 0 -1px 0 var(--l1);
@@ -354,7 +352,7 @@
 	}
 	/* A background layer tints forced cell colors without covering inline text. */
 	&.on {
-		background-image: linear-gradient(var(--row-cur-idle), var(--row-cur-idle));
+		background-image: linear-gradient(var(--fill-3), var(--fill-3));
 	}
 	.gr.focused &.on {
 		background-image: linear-gradient(var(--row-cur), var(--row-cur));
@@ -366,8 +364,8 @@
 		box-shadow: inset 0 0 0 1.5px var(--accent);
 	}
 	&.drop::after {
-		background: rgb(from var(--accent) r g b/16%);
-		box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/60%);
+		background: var(--accent-tint-strong);
+		box-shadow: inset 0 0 0 2px var(--accent-ring);
 	}
 }
 
@@ -381,7 +379,7 @@
 	border-radius: 3px;
 	font: inherit;
 	color: var(--t1);
-	background: var(--card);
+	background: var(--bg-4);
 	box-shadow:
 		0 0 0 1.5px var(--accent),
 		var(--pop-shadow);

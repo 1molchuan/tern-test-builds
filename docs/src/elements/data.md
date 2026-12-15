@@ -510,7 +510,7 @@ lines up with the surrounding text. Column widths are inline `grid-template-colu
 padding with care, since sizing assumes 14px per cell. Row selectors such as `:nth-child` count only the rows
 mounted near the viewport: target `[data-key]` or `.last` instead. A selected row is the accent at 10% (16% in dark)
 with an `inset 2px 0 0 var(--accent)` bar at its leading edge (on the row, so it stays when columns hide); a hovered
-selectable row is `--l1`. Picked rows are the accent at 8% (14% in dark); `--sf-sel` overrides both tints. `bar` adds
+selectable row is `--l1`. Picked rows are the accent at 8% (14% in dark). Both read `--row-cur` under a theme that sets it. `bar` adds
 `inset 2px 0 0 var(--accent)` on a picked row. The checkbox column is a fixed 30px track before the data columns, so
 priorities hide data columns only. The selection bar sits under a `var(--l2)` hairline in `500 12px` sans, and
 arrives with a short fade.
@@ -902,7 +902,7 @@ tone ring. Without a tone (or with `neutral`) it is a gray chip. It never wraps 
 | No tone | `.sf-badge:not([data-tone])` |
 
 The badge is 18px tall, `padding: 0 7px`, `500 11px` sans, colored from `--tc` (the tone color the `[data-tone]`
-rules set; see [Variables](../styles/variables.md)). The neutral look uses `--t2`, `--chip-bg` and `--l2`.
+rules set; see [Variables](../styles/variables.md)). The neutral look uses `--t2`, `--fill-2` and `--l2`.
 
 ```lua
 local ui = tern.ui
@@ -1123,7 +1123,7 @@ and the tooltip. For several people at once, use [`avatars`](#avatars).
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `circle` | White initials on a 135° two-hue gradient; a logo or icon on a quiet `--chip-bg` well | People and providers |
+| `circle` | White initials on a 135° two-hue gradient; a logo or icon on a quiet `--fill-2` well | People and providers |
 | `square` | A squircle (radius 30% of the side) tinted with the seed's hue at 18%, initials in that hue's ink | Bots, orgs, repositories, services |
 
 **Children:** none (ignored).
@@ -1146,7 +1146,7 @@ and the tooltip. For several people at once, use [`avatars`](#avatars).
 | The node | `.sf-avatar` (`.circle` / `.square`, `.s-xs` … `.s-lg`, `.logo` for an icon on a circle, `.blank` with nothing to show) |
 | The face | `.sf-avatar .av-face` (inner, may change) |
 | The status dot | `.sf-avatar .av-dot[data-tone]` (inner) |
-| The ring color | `--av-ring` (default `--panel`): set it to the background the avatar sits on |
+| The ring color | `--av-ring` (default `--bg-3`): set it to the background the avatar sits on |
 
 Sizes come from `--av` (side), `--av-fs` (initials) and `--av-dot` on the node.
 
@@ -1222,7 +1222,7 @@ over its neighbours and shows its name. Keep `max` to 3–5.
 | One avatar | `.sf-avatars .av` (built like `.sf-avatar` on a 2px `--av-ring` pad, inner) |
 | The overflow chip | `.sf-avatars .av.more` (inner) |
 | The label | `.sf-avatars .av-label` (inner) |
-| The ring color | `--av-ring` (default `--panel`) |
+| The ring color | `--av-ring` (default `--bg-3`) |
 
 ```lua
 local items = {}

@@ -55,7 +55,7 @@
 		height: 20px;
 		padding: 0 7px;
 		border-radius: 5px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		color: var(--t2);
 		font-size: 11px;
 		white-space: nowrap;
@@ -69,7 +69,7 @@
 		height: 26px;
 		padding: 0 8px;
 		border-radius: 7px;
-		background: var(--fld-bg);
+		background: var(--bg-1);
 		color: var(--t3);
 		.ico {
 			flex: none;
@@ -77,7 +77,7 @@
 			height: 13px;
 		}
 		&:focus-within {
-			box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/35%);
+			box-shadow: 0 0 0 2px var(--accent-ring);
 		}
 	}
 	.ed-dj-filter {
@@ -157,9 +157,9 @@
 		padding: 0 10px 0 8px;
 		border-radius: var(--row-r);
 		&.running {
-			background: rgb(from var(--ok) r g b/9%);
+			background: var(--ok-tint);
 			.ed-dj-run {
-				background: rgb(from var(--ok) r g b/18%);
+				background: var(--ok-tint-strong);
 				color: var(--ok-ink);
 			}
 		}
@@ -189,7 +189,7 @@
 			height: 11px;
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -218,7 +218,7 @@
 		height: 18px;
 		padding: 0 6px;
 		border-radius: 4px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		color: var(--t2);
 		font-size: 11px;
 		white-space: nowrap;
@@ -229,10 +229,10 @@
 		color: var(--t1);
 	}
 	.ed-dj-dep {
-		color: var(--accent);
-		background: rgb(from var(--accent) r g b/8%);
+		color: var(--accent-ink);
+		background: var(--accent-tint);
 		&:hover {
-			background: rgb(from var(--accent) r g b/15%);
+			background: var(--accent-tint-strong);
 		}
 	}
 	.ed-dj-alias {
@@ -251,12 +251,12 @@
 		height: 18px;
 		padding: 0 6px;
 		border-radius: 4px;
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		color: var(--t2);
 		font: 500 11px/1 var(--sans);
 		white-space: nowrap;
 		&.warn {
-			background: rgb(from var(--warn) r g b/12%);
+			background: var(--warn-tint);
 			color: var(--warn-ink);
 		}
 	}
@@ -297,7 +297,7 @@
 		margin: 0 0 8px 28px;
 		padding: 8px 10px;
 		border-radius: 6px;
-		background: var(--code-bg);
+		background: var(--bg-4);
 		color: var(--t1);
 		overflow-x: auto;
 		scrollbar-width: thin;
@@ -395,13 +395,13 @@
 	.ed-dj-fold,
 	.ed-dj-imp {
 		&:hover {
-			background: var(--row-hover);
+			background: var(--fill-2);
 		}
 		&:active {
 			background: var(--row-press, var(--row-cur));
 		}
 		&.sel {
-			background: var(--row-cur-idle);
+			background: var(--fill-3);
 		}
 	}
 	&:focus {
@@ -485,13 +485,13 @@
 		border: 0;
 		border-radius: 6px;
 		outline: none;
-		background: var(--fld-bg);
+		background: var(--bg-1);
 		color: var(--t1);
 		&:focus {
-			box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/35%);
+			box-shadow: 0 0 0 2px var(--accent-ring);
 		}
 		&.bad {
-			box-shadow: 0 0 0 2px rgb(from var(--bad) r g b/45%);
+			box-shadow: 0 0 0 2px var(--bad-ring);
 		}
 	}
 	.ed-dj-ask-foot {

@@ -105,7 +105,7 @@
 		height: 4px;
 		margin: 4px 0 5px;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.wgc-usage-fill {
 		position: absolute;
@@ -293,7 +293,7 @@
 	.wgc-usage-skel {
 		height: 8px;
 		border-radius: 4px;
-		background: var(--l1);
+		background: var(--fill-2);
 		animation: wgcUsagePulse 1.6s var(--ease) infinite alternate;
 		&.short {
 			width: 58%;

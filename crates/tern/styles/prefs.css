@@ -78,7 +78,7 @@
 		list-style: none;
 		padding: 8px 10px;
 		margin: 8px 0 0;
-		background: var(--well);
+		background: var(--bg-1);
 		border-radius: var(--r-ctl);
 		font: 11px/1.6 var(--sans);
 		color: var(--t2);
@@ -107,7 +107,7 @@
 		}
 	}
 	.tn-ct-error {
-		color: var(--bad);
+		color: var(--bad-ink);
 		font-size: 12px;
 		user-select: text;
 	}
@@ -232,7 +232,7 @@
 	/* wide: the column of pages is the window's sidebar, a shade off the document like a settings window's, with
 	   the build and settings.json at its foot */
 	&.wide > .pf-nav {
-		background: rgb(from var(--t1) r g b/3%);
+		background: var(--fill-1);
 	}
 	.tn-pf-foot {
 		display: none;
@@ -271,7 +271,7 @@
 			}
 			&:hover {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 		}
 	}
@@ -293,7 +293,7 @@
 	.pf-search {
 		transition: box-shadow 0.15s var(--ease);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			transition: box-shadow 0s;
 		}
 	}
@@ -382,25 +382,25 @@
 	.fld-area::part(input) {
 		transition: box-shadow 0.15s var(--ease);
 		&:focus {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			transition: box-shadow 0s;
 		}
 	}
 	.fld {
 		transition: box-shadow 0.15s var(--ease);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			transition: box-shadow 0s;
 		}
 		&.bad:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/70%);
+			box-shadow: inset 0 0 0 1px var(--bad-ring);
 		}
 	}
 	/* a path field (the git block's picker) is the frame of its inner field: the frame takes the ring */
 	.pp-field {
 		transition: box-shadow 0.15s var(--ease);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			transition: box-shadow 0s;
 		}
 		> .fld,
@@ -447,7 +447,7 @@
 	}
 }
 html.tn-themed .pf.sheet {
-	background: rgb(from var(--ink) r g b/3%);
+	background: var(--fill-1);
 }
 /* the window's material: the modals' glass and shadow under every theme and layout (after the kit's sheet tints, and
    a themed sheet's above) */
@@ -535,18 +535,18 @@ html .tn-stage > .pf.sheet {
 	&.on {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&:focus-visible {
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&.on:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/30%);
+			0 0 0 4px var(--accent-border);
 	}
 }
 .tn-ps-h {
@@ -638,7 +638,7 @@ html .tn-stage > .pf.sheet {
 	}
 	.tag {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/12%);
+		background: var(--accent-tint);
 	}
 	.tn-ps-o.pre & .own,
 	.tn-ps-o.custom & .tag {
@@ -685,12 +685,12 @@ html .tn-stage > .pf.sheet {
 		display: none;
 		width: 100%;
 		font-size: 12px;
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	&.on {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 		.t {
 			color: var(--t1);
 		}
@@ -715,7 +715,7 @@ html .tn-stage > .pf.sheet {
 		overflow-x: auto;
 		overflow-y: hidden;
 		border-radius: 8px;
-		background: var(--tv-bg);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.tn-sd-sw {
@@ -734,7 +734,7 @@ html .tn-stage > .pf.sheet {
 		min-width: 0;
 		padding: 4px;
 		border-radius: 10px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.tn-sd-sh {
@@ -782,18 +782,18 @@ html .tn-stage > .pf.sheet {
 		border-radius: 7px;
 		cursor: grab;
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&:focus-visible {
 			outline: none;
 			box-shadow:
 				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/16%);
+				0 0 0 3px var(--accent-border);
 		}
 		&.lifted {
 			z-index: 2;
 			cursor: grabbing;
-			background: var(--card);
+			background: var(--bg-4);
 			box-shadow:
 				0 0 0 1px var(--l2),
 				0 6px 16px rgb(0 0 0/14%);
@@ -832,7 +832,7 @@ html .tn-stage > .pf.sheet {
 			margin-top: -10px;
 			border-radius: 5px;
 			color: var(--t2);
-			background: var(--panel);
+			background: var(--bg-3);
 			box-shadow: 0 0 0 1px var(--l2);
 			opacity: 0;
 			transition: opacity 0.12s;
@@ -842,7 +842,7 @@ html .tn-stage > .pf.sheet {
 			}
 			&:hover {
 				color: var(--t1);
-				background: color-mix(in oklab, var(--panel), light-dark(black, white) 8%);
+				background: var(--fill-3);
 			}
 		}
 		> .mv {
@@ -932,13 +932,13 @@ html .tn-stage > .pf.sheet {
 		border-radius: 7px;
 		cursor: default;
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&:focus-visible {
 			outline: none;
 			box-shadow:
 				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/16%);
+				0 0 0 3px var(--accent-border);
 		}
 		.tx {
 			display: flex;
@@ -973,7 +973,7 @@ html .tn-stage > .pf.sheet {
 			.at {
 				padding: 3px 6px;
 				border-radius: 999px;
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 		}
 	}
@@ -1038,25 +1038,25 @@ html .tn-stage > .pf.sheet {
 	}
 	&.sel {
 		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b/55%),
-			0 0 0 4px rgb(from var(--accent) r g b/12%);
+			0 0 0 1px var(--accent-ring),
+			0 0 0 4px var(--accent-border);
 	}
 	/* the kept theme: the ring a selected card wears everywhere (peek, Mission Control) */
 	&.on {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&:focus-visible {
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&.on:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/30%);
+			0 0 0 4px var(--accent-border);
 	}
 }
 .tn-pg-sw {
@@ -1133,12 +1133,12 @@ html .tn-stage > .pf.sheet {
 	font-size: 11px;
 	font-weight: 500;
 	color: var(--t3);
-	background: var(--chip-bg);
+	background: var(--fill-2);
 	&.ok {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	&.bad {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 .tn-pf-in {
@@ -1154,7 +1154,7 @@ html .tn-stage > .pf.sheet {
 	height: 32px;
 	padding: 0 4px 0 10px;
 	border-radius: 8px;
-	background: var(--well);
+	background: var(--bg-1);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	> span {
 		flex: 1;
@@ -1186,7 +1186,7 @@ html .tn-stage > .pf.sheet {
 	border-radius: 9px;
 	transition: background 0.15s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: background 0s;
 	}
 	&.off .tn-ph-who {
@@ -1316,7 +1316,7 @@ html .tn-stage > .pf.sheet {
 .pf-in.pf-db-bad:focus {
 	box-shadow:
 		inset 0 0 0 1px var(--bad),
-		0 0 0 3px rgb(from var(--bad) r g b/15%);
+		0 0 0 3px var(--bad-border);
 }
 .pf-db-color {
 	flex: 1;

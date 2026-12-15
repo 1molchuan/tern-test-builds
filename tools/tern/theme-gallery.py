@@ -310,7 +310,7 @@ def omp_preview(theme: dict) -> str:
 def audit(name: str, dark: bool, tokens: dict[str, str], authored: dict) -> tuple[list[str], int]:
 	"""The audit's lines for one theme and its count of failures."""
 	t = {k: hex_rgb(v) for k, v in tokens.items() if v.startswith("#")}
-	bg, page, pop = t["--tv-bg"], t["--tn-page"], t["--tn-pop"]
+	bg, page, pop = t["--tv-bg"], t["--tn-bg-2"], t["--bg-6"]
 	fails: list[str] = []
 
 	def need(label: str, fg, on, minimum: float, on_label: str = "background") -> None:
@@ -340,7 +340,7 @@ def audit(name: str, dark: bool, tokens: dict[str, str], authored: dict) -> tupl
 	for ink in ["--accent", "--ok", "--bad", "--warn", "--live"]:
 		need(f"{ink} {tokens[ink]}", t[ink], bg, 4.5)
 	need("cursor --tv-cur", t["--tv-cur"], bg, 3.0)
-	for label, on in [("panel", bg), ("page", page), ("popover", pop), ("card", t["--card"])]:
+	for label, on in [("panel", bg), ("page", page), ("popover", pop), ("card", t["--bg-4"])]:
 		for mark in ("--warn-mark", "--tn-cyan-mark", "--tn-yellow-mark"):
 			need(f"graphic {mark}", t[mark], on, 3.0, label)
 	for fg_role, bg_role, fg, fill in omp_pairs(authored):

@@ -19,7 +19,7 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		background: var(--tv-bg);
+		background: var(--bg-3);
 		font: 400 var(--tp-text, 15px) / 20px var(--sans);
 		letter-spacing: -0.003em;
 		color: var(--t1);
@@ -50,13 +50,13 @@
 			padding: 0 10px;
 			border-radius: var(--ctl-r-touch);
 			border: 0;
-			background-color: var(--fld-bg);
-			box-shadow: inset 0 0 0 1px var(--fld-line);
+			background-color: var(--bg-1);
+			box-shadow: inset 0 0 0 1px var(--l1);
 			outline: none;
 			font: 400 var(--tp-text, 15px) / 20px var(--sans);
 			color: var(--t1);
 			&:focus {
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+				box-shadow: inset 0 0 0 1px var(--accent-ring);
 			}
 		}
 		.tb-find-n {
@@ -96,7 +96,7 @@
 			z-index: 3;
 			display: flex;
 			height: var(--tp-row, 44px);
-			background: var(--tbl-head);
+			background: var(--bg-4);
 			box-shadow: inset 0 -1px 0 var(--l2);
 		}
 		.tb-hn {
@@ -109,7 +109,7 @@
 			align-items: center;
 			justify-content: flex-end;
 			padding: 0 12px;
-			background: var(--tbl-head);
+			background: var(--bg-4);
 			box-shadow:
 				inset -1px 0 0 var(--l2),
 				inset 0 -1px 0 var(--l2);
@@ -151,16 +151,16 @@
 		.tb-row {
 			display: flex;
 			height: var(--tp-row, 44px);
-			background-color: var(--tv-bg);
+			background-color: var(--bg-3);
 			box-shadow: inset 0 -1px 0 var(--l1);
 			&.two {
 				height: 64px;
 			}
 			&.sel {
-				background-color: rgb(from var(--accent) r g b / 12%);
+				background-color: var(--accent-tint);
 				.tb-n {
 					color: var(--accent-ink);
-					background-color: rgb(from var(--accent) r g b / 16%);
+					background-color: var(--accent-tint-strong);
 				}
 			}
 		}
@@ -174,7 +174,7 @@
 			align-items: center;
 			justify-content: flex-end;
 			padding: 0 12px;
-			background-color: var(--tv-bg);
+			background-color: var(--bg-3);
 			box-shadow:
 				inset -1px 0 0 var(--l2),
 				inset 0 -1px 0 var(--l1);
@@ -209,7 +209,7 @@
 		color: var(--t2);
 		background-color: transparent;
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transform: none;
 		}
 		.ico {
@@ -248,7 +248,7 @@
 		background-color: transparent;
 		color: var(--t2);
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		.ico {
 			width: 20px;
@@ -266,10 +266,10 @@
 		/* the text field takes the foot's 12px as its own: a taller target */
 		padding: 10px 14px 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background-color: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 	.fo-field-l {

@@ -22,7 +22,7 @@
 		user-select: none;
 		-webkit-user-select: none;
 		color: var(--t1);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		/* the tint lands with the pointer and eases out behind it; the press dips at once and lets go
 		   slowly (each written as the destination state's transition) */
 		transition:
@@ -36,14 +36,14 @@
 		align-self: flex-start;
 	}
 	.sf-button:hover {
-		background: var(--ctl-bg-hover);
+		background: var(--fill-3);
 		transition:
 			background-color 0s,
 			color 0s,
 			transform 0.3s var(--out);
 	}
 	.sf-button:active {
-		background: var(--ctl-bg-press);
+		background: var(--fill-4);
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
 	}
@@ -149,10 +149,10 @@
 		background: var(--accent-fill);
 	}
 	.sf-button[data-variant='primary']:hover {
-		background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+		background: var(--accent-fill-hover);
 	}
 	.sf-button[data-variant='primary']:active {
-		background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+		background: var(--accent-fill-press);
 	}
 	/* on a filled face the suffix keeps more of the ink, so it reads against the fill */
 	.sf-button[data-variant='primary'] > .sf-kbd .kbd {
@@ -164,29 +164,29 @@
 	}
 	.sf-button[data-variant='quiet']:hover {
 		color: var(--t1);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 	}
 	.sf-button[data-variant='quiet']:active {
-		background: var(--ctl-bg-hover);
+		background: var(--fill-3);
 	}
 	/* danger: its ink on its own tint (the kit's `.btn.bad`) */
 	.sf-button[data-variant='danger'] {
 		color: var(--bad-ink);
-		background: rgb(from var(--bad) r g b/12%);
+		background: var(--bad-tint);
 	}
 	.sf-button[data-variant='danger']:hover {
-		background: rgb(from var(--bad) r g b/16%);
+		background: var(--bad-tint-strong);
 	}
 	.sf-button[data-variant='danger']:active {
-		background: rgb(from var(--bad) r g b/22%);
+		background: var(--bad-tint-strong);
 	}
 	/* on / constructive: the accent tint (the kit's `.btn.tint`) */
 	.sf-button.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 	}
 	.sf-button.on:hover {
-		background: rgb(from var(--accent) r g b/18%);
+		background: var(--accent-tint-strong);
 	}
 	.sf-button:is(.disabled, .busy) {
 		transform: none;
@@ -197,7 +197,7 @@
 		cursor: default;
 	}
 	.sf-button.disabled:hover {
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 	}
 	.sf-button.disabled[data-variant='quiet'],
 	.sf-button.disabled[data-variant='quiet']:hover {
@@ -319,7 +319,7 @@
 		padding: 9px 12px;
 		border-bottom-left-radius: inherit;
 		border-bottom-right-radius: inherit;
-		background: var(--ov-face, transparent);
+		background: transparent;
 		backdrop-filter: var(--ov-frost, none);
 		box-shadow: inset 0 1px 0 var(--l1);
 	}

@@ -31,9 +31,8 @@
 	--tp-meta-lh: 18px;
 	--tp-cap: 12px;
 	--tp-cap-lh: 16px;
-	/* the one primary action per view: the accent fill, white ink */
+	/* the one primary action per view: the accent fill (white ink) */
 	--tp-primary-bg: var(--accent-fill);
-	--tp-primary-fg: #fff;
 	/* between neighbouring touch targets, and a row's parts */
 	--tp-gap: 12px;
 	/* the press tint */

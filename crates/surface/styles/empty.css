@@ -147,7 +147,7 @@
 			&.framed > .sf-empty-in {
 				min-height: 40px;
 				border-radius: var(--r-card);
-				background: var(--card);
+				background: var(--bg-4);
 				box-shadow: inset 0 0 0 1px var(--l2);
 			}
 		}
@@ -166,7 +166,7 @@
 				border: 1.5px dashed
 					light-dark(rgb(from var(--t3) r g b / 45%), rgb(from var(--t3) r g b / 50%));
 				border-radius: var(--r-card);
-				background: light-dark(rgb(from var(--t1) r g b / 1.5%), rgb(from var(--t1) r g b / 2.5%));
+				background: var(--fill-1);
 				transition:
 					border-color 160ms var(--ease),
 					background-color 160ms var(--ease),
@@ -178,7 +178,7 @@
 				height: 40px;
 				margin-bottom: 12px;
 				border-radius: var(--ctl-r);
-				background: var(--raise);
+				background: var(--bg-5);
 				box-shadow:
 					inset 0 0 0 1px var(--l2),
 					0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%));
@@ -208,14 +208,11 @@
 
 			&.over > .sf-empty-in {
 				border-color: var(--accent);
-				background: light-dark(
-					rgb(from var(--accent) r g b / 6%),
-					rgb(from var(--accent) r g b / 10%)
-				);
+				background: var(--accent-tint);
 				transform: scale(1.005);
 
 				& .sf-empty-ic {
-					color: var(--accent);
+					color: var(--accent-ink);
 					transform: translateY(-2px);
 				}
 			}

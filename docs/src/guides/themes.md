@@ -45,11 +45,11 @@ A CSS theme builds on another theme and lays its rules over it.
   specificity beats theirs. Only an inline `!important` beats it.
 - **What to set.** Set the variables Tern draws with on `:root`: the
   terminal's `--tv-bg`, `--tv-fg`, `--tv-cur` and `--ansi0` … `--ansi15`,
-  the interface's `--page`, `--accent`, `--ink`, `--t1` … `--t4`, `--ok`,
+  the interface's `--bg-2`, `--accent`, `--t1` … `--t4`, `--ok`,
   `--bad` and `--warn`, highlighted code's `--tk-*`, and the colors of
   omp's chats, `--omp-<token>`. [CSS Variables](../styles/variables.md)
   lists them all. The panel follows `--tv-bg`, and hairlines and chip fills
-  follow `--ink`. Any other rule restyles what it selects.
+  follow `--t1`. Any other rule restyles what it selects.
 - **Outside CSS.** The picker's swatches and the colors programs get when
   they ask the terminal (OSC 4, 10, 11 and 12) come from the theme's bare
   `:root` rules outside `@media`: `--tv-bg`, `--tv-fg`, `--tv-cur`,
@@ -228,10 +228,10 @@ theme:
 :root {
 	color-scheme: light;
 	--paper: #fbf8f1;
-	--ink: #1f2328;
+	--t1: #1f2328;
 
 	--tv-bg: var(--paper);
-	--tv-fg: var(--ink);
+	--tv-fg: var(--t1);
 	--tv-cur: #2f5f9e;
 	--tv-cur-ink: var(--paper);
 	--accent: #2f5f9e;

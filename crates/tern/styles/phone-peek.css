@@ -18,7 +18,7 @@
 		background: var(--ok);
 		&.live {
 			background: var(--live);
-			box-shadow: 0 0 0 3px rgb(from var(--live) r g b / 22%);
+			box-shadow: 0 0 0 3px var(--live-border);
 		}
 	}
 
@@ -35,7 +35,7 @@
 		margin-bottom: 10px;
 		padding: 2px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		overflow-x: auto;
 		scrollbar-width: none;
 		&[hidden] {
@@ -54,7 +54,7 @@
 		font: 500 14px/18px var(--sans);
 		color: var(--t2);
 		&.on {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -117,7 +117,7 @@
 		min-height: 0;
 		overflow: hidden;
 		border-radius: 16px;
-		background: var(--panel);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		user-select: text;
 		> .tn-pane.pe-peeked {
@@ -145,7 +145,7 @@
 		height: var(--tp-ctl);
 		padding: 0 12px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		font: 500 15px/20px var(--sans);
 		color: var(--t1);
 		white-space: nowrap;

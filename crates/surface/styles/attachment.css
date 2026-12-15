@@ -63,7 +63,7 @@
 			text-overflow: ellipsis;
 		}
 		&[data-state='error'] .att-meta {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		.att-sr {
 			position: absolute;
@@ -111,7 +111,7 @@
 				height: 15px;
 			}
 			&:hover {
-				background: var(--l1);
+				background: var(--fill-2);
 				color: var(--t1);
 				transition:
 					background-color 0s,
@@ -119,14 +119,14 @@
 					transform 0.3s var(--out);
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 				transform: scale(0.97);
 				transition: transform 0.1s var(--out);
 			}
 			&[data-act='retry'] {
-				color: var(--bad);
+				color: var(--bad-ink);
 				&:hover {
-					background: rgb(from var(--bad) r g b / 10%);
+					background: var(--bad-tint);
 				}
 			}
 		}
@@ -185,7 +185,7 @@
 			min-height: 52px;
 			padding: 8px 6px 8px var(--att-pad);
 			border-radius: var(--r-card);
-			background: var(--card);
+			background: var(--bg-4);
 			box-shadow:
 				inset 0 0 0 1px var(--l2),
 				0 1px 2px rgb(0 0 0 / 6%);
@@ -233,10 +233,10 @@
 				}
 			}
 			&[data-state='error'] {
-				background: light-dark(rgb(from var(--bad) r g b / 3%), rgb(from var(--bad) r g b / 6%));
+				background: var(--bad-tint);
 				box-shadow:
-					inset 0 0 0 1px rgb(from var(--bad) r g b / 55%),
-					0 0 0 3px rgb(from var(--bad) r g b / 10%);
+					inset 0 0 0 1px var(--bad-ring),
+					0 0 0 3px var(--bad-border);
 			}
 		}
 
@@ -263,7 +263,7 @@
 					transform 0.16s var(--ease);
 			}
 			.att-tile.sf-thumb-ready {
-				background: var(--well);
+				background: var(--bg-1);
 			}
 			.att-face {
 				display: flex;
@@ -294,7 +294,7 @@
 				width: 20px;
 				height: 20px;
 				border-radius: 999px;
-				background: var(--card);
+				background: var(--bg-4);
 				color: var(--t2);
 				box-shadow:
 					0 0 0 0.5px var(--pop-edge),
@@ -311,7 +311,7 @@
 				}
 				&:hover {
 					color: var(--t1);
-					background: var(--card);
+					background: var(--bg-4);
 				}
 			}
 			.att-retry {
@@ -319,8 +319,8 @@
 				left: 50%;
 				top: 50%;
 				margin: -13px 0 0 -13px;
-				background: var(--card);
-				box-shadow: 0 0 0 1px rgb(from var(--bad) r g b / 30%);
+				background: var(--bg-4);
+				box-shadow: 0 0 0 1px var(--bad-border);
 				opacity: 0;
 				transition: opacity 0.14s var(--ease);
 			}
@@ -350,13 +350,13 @@
 			}
 			&[data-state='error'] {
 				.att-tile {
-					background: rgb(from var(--bad) r g b / 6%);
+					background: var(--bad-tint);
 					box-shadow:
 						inset 0 0 0 1.5px var(--bad),
-						0 0 0 3px rgb(from var(--bad) r g b / 12%);
+						0 0 0 3px var(--bad-border);
 				}
 				.att-name {
-					color: var(--bad);
+					color: var(--bad-ink);
 				}
 			}
 		}
@@ -371,7 +371,7 @@
 			padding: 0 4px 0 10px;
 			overflow: hidden;
 			border-radius: 999px;
-			background: var(--chip-bg, var(--l1));
+			background: var(--fill-2, var(--fill-2));
 			box-shadow: inset 0 0 0 1px var(--l1);
 
 			.att-ic {
@@ -402,13 +402,13 @@
 				bottom: 2px;
 			}
 			&.openable:hover {
-				background: color-mix(in oklab, var(--chip-bg, var(--l1)), var(--t1) 5%);
+				background: color-mix(in oklab, var(--fill-2, var(--fill-2)), var(--t1) 5%);
 			}
 			&[data-state='error'] {
-				background: rgb(from var(--bad) r g b / 9%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 45%);
+				background: var(--bad-tint);
+				box-shadow: inset 0 0 0 1px var(--bad-ring);
 				.att-name {
-					color: var(--bad);
+					color: var(--bad-ink);
 				}
 			}
 		}

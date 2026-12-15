@@ -56,11 +56,11 @@
 		   behind the arrow keys */
 	}
 	.sf-list .sf-item:hover {
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.sf-item.sel,
 	.sf-list .sf-item.sel:hover {
-		background-color: var(--sf-sel, var(--row-cur));
+		background-color: var(--row-cur);
 	}
 	.sf-item.off {
 		color: var(--t4);
@@ -93,7 +93,7 @@
 			/* a hairline parts it from the action */
 			box-shadow: inset 1px 0 0 rgb(0 0 0/18%);
 			&:hover {
-				background: rgb(0 0 0/12%);
+				background: var(--fill-3);
 			}
 			&.sel {
 				outline: 1px solid var(--accent);
@@ -106,7 +106,7 @@
 		}
 		&.open > .sf-menu-trigger {
 			color: inherit;
-			background: rgb(0 0 0/12%);
+			background: var(--fill-3);
 		}
 		> .sf-menu-pop {
 			top: auto;
@@ -212,13 +212,13 @@
 		&:hover,
 		&:focus-visible {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&:focus-visible {
 			box-shadow: inset 0 0 0 1px var(--accent);
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	/* a phone strip's fill arrow (omp-phone.css shows it on command rows) */
@@ -226,7 +226,7 @@
 		display: none;
 	}
 	.sf-item.sel mark.sf-mark {
-		background: light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/28%));
+		background: var(--accent-tint-strong);
 	}
 	/* in overlays the selection is the palette's (kit ⌘K, pickers): the neutral
 	   plate alone, so color stays with the content */
@@ -234,7 +234,7 @@
 		position: relative;
 	}
 	.sf-ov-card .sf-list .sf-item:hover {
-		background-color: color-mix(in srgb, var(--l1) 60%, transparent);
+		background-color: color-mix(in srgb, var(--fill-2) 60%, transparent);
 	}
 	.sf-ov-card .sf-item.sel,
 	.sf-ov-card .sf-list .sf-item.sel:hover {
@@ -311,7 +311,7 @@
 	}
 	.sf-tabs.seg > .sf-tab.on {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 }
 

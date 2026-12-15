@@ -10,7 +10,7 @@
 	overflow-x: hidden;
 	scrollbar-width: thin;
 	outline: none;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	color: var(--t1);
 	&:focus-visible {
 		outline: none;
@@ -37,7 +37,7 @@
 	gap: 10px;
 	padding: 8px 12px;
 	border-radius: var(--r-card);
-	background: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.035));
+	background: var(--fill-1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .ed-font-coll-lbl {
@@ -109,10 +109,10 @@
 	font-variant-numeric: tabular-nums;
 	text-box: trim-both cap alphabetic;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b / 12%);
+	background: var(--accent-tint);
 	&.muted {
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 }
 
@@ -158,11 +158,11 @@
 		background 0.14s var(--ease),
 		color 0.14s var(--ease);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	&.on {
-		background: rgb(from var(--accent) r g b / 14%);
+		background: var(--accent-tint);
 		color: var(--accent-ink);
 	}
 }
@@ -170,7 +170,7 @@
 	display: flex;
 	flex-direction: column;
 	border-radius: var(--r-card);
-	background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+	background: var(--fill-1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	overflow: hidden;
 }
@@ -186,7 +186,7 @@
 	&:focus {
 		outline: none;
 		color: var(--t1);
-		background: var(--fld-bg);
+		background: var(--bg-1);
 	}
 }
 .ed-font-specimen-canvas {
@@ -201,7 +201,7 @@
 	padding: 0 8px;
 	border: 0;
 	border-radius: 6px;
-	background: var(--l1);
+	background: var(--fill-2);
 	font: 500 11px var(--sans);
 	text-box: trim-both cap alphabetic;
 	color: var(--t2);
@@ -209,7 +209,7 @@
 		background 0.14s var(--ease),
 		color 0.14s var(--ease);
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 	}
 }
@@ -219,7 +219,7 @@
 	gap: 6px;
 	padding: 10px 12px;
 	border-radius: var(--r-card);
-	background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+	background: var(--fill-1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .ed-font-axis {
@@ -246,7 +246,7 @@
 	flex: none;
 	padding: 1px 5px;
 	border-radius: 4px;
-	background: var(--l1);
+	background: var(--fill-2);
 	font: 10px var(--mono);
 	color: var(--t3);
 }
@@ -288,7 +288,7 @@
 	gap: 4px;
 	padding: 10px 11px;
 	border-radius: var(--r-ctl);
-	background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+	background: var(--fill-1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .ed-font-metric-l {
@@ -309,7 +309,7 @@
 	margin: 0;
 	padding: 11px 13px;
 	border-radius: var(--r-card);
-	background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+	background: var(--fill-1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	font: 12px/18px var(--sans);
 	dt {
@@ -335,7 +335,7 @@
 	padding: 0 9px;
 	border: 0;
 	border-radius: var(--r-ctl);
-	background: var(--fld-bg);
+	background: var(--bg-1);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	font: 12px var(--sans);
 	color: var(--t1);
@@ -343,7 +343,7 @@
 		outline: none;
 		box-shadow:
 			inset 0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b / 16%);
+			0 0 0 3px var(--accent-border);
 	}
 }
 .ed-font-pager {
@@ -357,7 +357,7 @@
 	padding: 0 9px;
 	border: 0;
 	border-radius: 6px;
-	background: var(--l1);
+	background: var(--fill-2);
 	font: 500 11px var(--sans);
 	text-box: trim-both cap alphabetic;
 	color: var(--t2);
@@ -365,7 +365,7 @@
 		background 0.14s var(--ease),
 		color 0.14s var(--ease);
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 	}
 	&[disabled] {
@@ -395,14 +395,14 @@
 	padding: 6px 4px 7px;
 	border: 0;
 	border-radius: var(--r-ctl);
-	background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+	background: var(--fill-1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	color: var(--t1);
 	transition:
 		background 0.14s var(--ease),
 		box-shadow 0.14s var(--ease);
 	&:hover {
-		background: light-dark(rgba(0, 0, 0, 0.045), rgba(255, 255, 255, 0.065));
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 }

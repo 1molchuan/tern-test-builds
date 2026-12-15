@@ -63,7 +63,7 @@
 		color: var(--grad-ink);
 		background: linear-gradient(135deg, var(--a1), var(--a2));
 		box-shadow:
-			inset 0 1px 0 var(--white-alpha-4),
+			inset 0 1px 0 rgba(255, 255, 255, 0.4),
 			0 10px 28px -9px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5));
 	}
 }
@@ -74,10 +74,10 @@
 		box-shadow: inset 0 0 0 1px rgb(from var(--ink-pen) r g b/24%);
 	}
 	&.bad {
-		color: var(--bad);
-		background: light-dark(rgb(from var(--bad) r g b/8%), rgb(from var(--bad) r g b/12%));
+		color: var(--bad-ink);
+		background: var(--bad-tint);
 		box-shadow: inset 0 0 0 1px
-			light-dark(rgb(from var(--bad) r g b/22%), rgb(from var(--bad) r g b/26%));
+			var(--bad-border);
 	}
 }
 .tn-signin-pill.kit-chip {
@@ -88,7 +88,7 @@
 	align-items: center;
 	font: 500 11.5px/1 var(--sans);
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 }
 
 /* ---------- words */
@@ -123,7 +123,7 @@
 	border-radius: var(--ctl-r-sm);
 	font-size: 12.5px;
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 }
 .tn-signin-err {
 	margin-top: 14px;
@@ -133,12 +133,12 @@
 	border-radius: 9px;
 	text-align: left;
 	font: 11.5px/1.5 var(--sans);
-	color: var(--bad);
+	color: var(--bad-ink);
 	user-select: text;
 	word-break: break-word;
-	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
+	background: var(--bad-tint);
 	box-shadow: inset 0 0 0 1px
-		light-dark(rgb(from var(--bad) r g b/20%), rgb(from var(--bad) r g b/24%));
+		var(--bad-border);
 }
 
 /* ---------- actions */
@@ -181,13 +181,13 @@
 		background 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: rgb(from var(--accent) r g b/8%);
+		background: var(--accent-tint);
 		transition:
 			background 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 		transform: scale(0.97);
 		transition:
 			background 0s,
@@ -197,7 +197,7 @@
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	svg {
 		width: 12px;

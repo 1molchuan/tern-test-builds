@@ -89,7 +89,7 @@
 			align-self: center;
 		}
 		&.warn {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&[hidden] {
 			display: none;
@@ -106,12 +106,12 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		user-select: text;
-		color: var(--bad);
+		color: var(--bad-ink);
 		/* the house error state (hosts.css `.tn-hd-err`), a step stronger
 		   in the dark */
-		background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
+		background: var(--bad-tint);
 		box-shadow: inset 0 0 0 1px
-			light-dark(rgb(from var(--bad) r g b/20%), rgb(from var(--bad) r g b/24%));
+			var(--bad-border);
 		&[hidden] {
 			display: none;
 		}
@@ -149,7 +149,7 @@
 		height: 120px;
 	}
 	.ce-area-frame.ce-invalid::part(input) {
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--bad-ring);
 	}
 	.ce-count {
 		flex-basis: 100%;
@@ -159,7 +159,7 @@
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		&.over {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 
@@ -234,13 +234,13 @@
 	overflow-wrap: anywhere;
 	user-select: text;
 	color: var(--t1);
-	background: var(--code-bg);
+	background: var(--bg-4);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	/* the log takes the keys as its card opens: a hairline of accent, no
 	   glow (prefs.css `.pf-search`) */
 	&:focus-visible {
 		outline: none;
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	}
 }

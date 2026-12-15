@@ -89,7 +89,7 @@ fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_diagram_view::fig
 		.node(app.ui.body())
 		.style()
 		.computed
-		.var_color("--page")
+		.var_color("--bg-2")
 		.map_or(stencil_ui::color::Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
 	let Some(picture) =
 		stencil_diagram_view::figure::picture(source, palette, app.ui.scale.max(2.0), page)

@@ -130,16 +130,16 @@
 		display: inline-flex;
 	}
 	&.ro {
-		color: var(--warn);
-		background: color-mix(in srgb, var(--warn) 10%, transparent);
+		color: var(--warn-ink);
+		background: var(--warn-tint);
 		/* controls-lint: allow status data chip */
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 24%, transparent);
+		box-shadow: inset 0 0 0 1px var(--warn-border);
 	}
 	&.mem {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 		/* controls-lint: allow status data chip */
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 	}
 	/* the data file being read whole: a fixed-width bar and percentage, in the toolbar's free space
 	   so it moves nothing as it comes and goes */
@@ -147,7 +147,7 @@
 		margin-right: 6px;
 		gap: 6px;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		/* controls-lint: allow status data chip */
 		box-shadow: inset 0 0 0 1px var(--l1);
 		font-variant-numeric: tabular-nums;
@@ -162,7 +162,7 @@
 	width: 36px;
 	height: 4px;
 	border-radius: 2px;
-	background: var(--l2);
+	background: var(--fill-3);
 	overflow: hidden;
 }
 .sq-read-fill {
@@ -253,7 +253,7 @@
 		inset: 0;
 		z-index: -1;
 		border-radius: inherit;
-		background: var(--l1);
+		background: var(--fill-2);
 		transform: translateX(0);
 		clip-path: inset(0);
 		opacity: 0;
@@ -270,7 +270,7 @@
 		background: none;
 	}
 	&:active::before {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 }
 /* .sq-hbs marks a row of tools (the view mounts it on .sq-acts, .sq-br-bar, .sq-coltools and .sq-x-acts).
@@ -382,11 +382,11 @@
 html:not(.tn-phone) .tn-sql .fld {
 	transition: box-shadow 0.15s var(--ease);
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		transition: box-shadow 0s;
 	}
 	&.bad:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/70%);
+		box-shadow: inset 0 0 0 1px var(--bad-ring);
 	}
 }
 
@@ -440,7 +440,7 @@ html:not(.tn-phone) .tn-sql .fld {
 	max-width: 70%;
 	min-height: 0;
 	flex-direction: column;
-	background: color-mix(in srgb, var(--t1) 2.5%, transparent);
+	background: var(--fill-1);
 	box-shadow: inset 1px 0 0 var(--l1);
 	.tn-sql.sheeted & {
 		display: flex;
@@ -546,7 +546,7 @@ html:not(.tn-phone) .tn-sql .fld {
 	align-items: center;
 	justify-content: center;
 	padding: 24px;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	.tn-sql.noted & {
 		display: flex;
 	}
@@ -576,8 +576,8 @@ html:not(.tn-phone) .tn-sql .fld {
 	margin-bottom: 4px;
 	border-radius: 50%;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/8%);
-	box-shadow: 0 0 0 6px rgb(from var(--accent) r g b/4%);
+	background: var(--accent-tint);
+	box-shadow: 0 0 0 6px var(--accent-border);
 }
 .sq-ring .ico {
 	width: 20px;
@@ -585,8 +585,8 @@ html:not(.tn-phone) .tn-sql .fld {
 }
 .sq-ring.bad {
 	color: var(--bad);
-	background: color-mix(in srgb, var(--bad) 10%, transparent);
-	box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 5%, transparent);
+	background: var(--bad-tint);
+	box-shadow: 0 0 0 6px var(--bad-border);
 }
 .sq-card-t {
 	font: 550 15px/1.3 var(--sans);
@@ -610,12 +610,12 @@ html:not(.tn-phone) .tn-sql .fld {
 	padding: 8px 10px;
 	border-radius: 8px;
 	font: 11.5px/1.5 var(--sans);
-	color: var(--bad);
+	color: var(--bad-ink);
 	text-align: left;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	background: color-mix(in srgb, var(--bad) 7%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 18%, transparent);
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
 	user-select: text;
 }
 .sq-card-acts {
@@ -632,7 +632,7 @@ html:not(.tn-phone) .tn-sql .fld {
 		display: block;
 		height: 8px;
 		border-radius: 4px;
-		background: var(--l2);
+		background: var(--fill-3);
 		animation: sqPulse 1.4s var(--ease) infinite;
 		&:nth-child(2) {
 			width: 80%;
@@ -765,10 +765,10 @@ html:not(.tn-phone) .tn-sql .fld {
 	cursor: default;
 	color: var(--t2);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	&.sel {
-		background: var(--row-cur-idle);
+		background: var(--fill-3);
 		.sq-st-list:focus & {
 			background: var(--row-cur);
 		}

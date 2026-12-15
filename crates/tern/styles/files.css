@@ -40,7 +40,7 @@
 	display: none;
 	flex-direction: column;
 	min-height: 0;
-	background: var(--panel);
+	background: var(--bg-3);
 	box-shadow: inset -1px 0 0 var(--l2);
 	color: var(--t2);
 	&.on {
@@ -56,10 +56,10 @@
 }
 .ft {
 	html.tn-themed & {
-		background: rgb(from var(--ink) r g b/2.5%);
+		background: var(--fill-1);
 	}
 	html.glass & {
-		background: rgb(from var(--ink) r g b/2.5%);
+		background: var(--fill-1);
 	}
 	/* islands and tiles, where every pane is a card: no card of its own. The pane lies on the window's glass beside the
 	   cards, as the tab bar does above them, from their top to their foot (--tn-card-in, their inset): no rules, space
@@ -79,10 +79,10 @@
 			margin: 2px 6px 4px;
 			padding: 0 10px;
 			border-radius: var(--row-r);
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: none;
 			&:focus-within {
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+				box-shadow: inset 0 0 0 1px var(--accent-ring);
 			}
 		}
 		.ft-row .lbl {
@@ -272,14 +272,14 @@
 	border-radius: 999px;
 	font: 11px/18px var(--sans);
 	color: var(--t2);
-	background: rgb(from var(--accent) r g b/8%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-border);
 	&.on {
 		display: inline-block;
 	}
 	&.off {
 		color: var(--t3);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 }
@@ -298,7 +298,7 @@
 	transition: background 0.15s var(--ease);
 	&[aria-haspopup] {
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition: background 0s;
 		}
 		.ft-tc {
@@ -378,13 +378,13 @@
 	/* holds the pressed fill while its menu is open, as the kit's .sel-btn does */
 	&[aria-expanded='true'] {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 }
 .ft-hb {
 	&.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 	}
 	/* a pressed pin stays shown at rest, beside Hide (in the room .pinned keeps) */
 	&.on {
@@ -437,7 +437,7 @@
    sheet) lies over the tree, which stays laid out but hidden (rows and scroll survive the switch); the tree's header
    tools and filter are the Files tab's */
 .ft .ft-title.open {
-	background: var(--pop-face);
+	background: var(--bg-6);
 	border-radius: 6px 6px 0 0;
 	-stencil-bridge: bridge(--ft-views bottom 6px 2px);
 }
@@ -452,7 +452,7 @@
 	min-width: 176px;
 	padding: 4px;
 	border-radius: 0 7px 7px 7px;
-	background: var(--pop-face);
+	background: var(--bg-6);
 	box-shadow:
 		0 12px 28px -12px rgb(0 0 0/45%),
 		0 3px 8px -4px rgb(0 0 0/25%);
@@ -502,11 +502,11 @@
 		&:focus-visible {
 			outline: none;
 			color: var(--t1);
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 		}
 		&.on {
 			color: var(--t1);
-			background-color: rgb(from var(--accent) r g b/10%);
+			background-color: var(--accent-tint);
 			.ico {
 				color: var(--accent-ink);
 			}
@@ -612,7 +612,7 @@
 	/* focus is the field's hairline in the accent, no glow: there at once, let go over .15s */
 	transition: box-shadow 0.15s var(--ease);
 	&:focus-within {
-		box-shadow: inset 0 -1px 0 rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 -1px 0 var(--accent-ring);
 		transition: box-shadow 0s;
 	}
 	&[hidden] {
@@ -709,7 +709,7 @@
 		width: 6px;
 		height: 6px;
 		border-radius: 2px;
-		background: var(--panel);
+		background: var(--bg-3);
 		box-shadow: inset 0 0 0 1.4px var(--t3);
 	}
 }
@@ -897,17 +897,17 @@
 	.ft &.on {
 		color: var(--t1);
 		&::before {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			background-image: none;
 		}
 		&:active::before {
-			background-color: var(--l3);
+			background-color: var(--fill-4);
 		}
 	}
 }
 /* selection, the one house recipe: the row's rounded plate on its own layer (::before, under its content,
    which no transition touches, so the row a key moves the selection off shows none of it on the next frame).
-   --row-cur while the tree holds focus, --row-cur-idle otherwise; never accent, no edge bar. Hover is the same plate in --row-hover; the
+   --row-cur while the tree holds focus, --fill-3 otherwise; never accent, no edge bar. Hover is the same plate in --fill-2; the
    keyboard's ring is the plate's own edge, never a second rect */
 .ft .ft-row {
 	/* the kit's padding reads its --d, which these rows leave unset (their chevron's margin indents them), so
@@ -927,14 +927,14 @@
 		background: transparent;
 	}
 	&:hover::before {
-		background: var(--row-hover);
+		background: var(--fill-2);
 	}
 	&.on::before {
-		background-color: var(--row-cur-idle);
+		background-color: var(--fill-3);
 		background-image: none;
 	}
 	&.on:active::before {
-		background-color: var(--l3);
+		background-color: var(--fill-4);
 	}
 	/* a contiguous selection is one plate: rows joined to a selected neighbour lose that edge's
 	   inset and radius (rows.rs on-up / on-down) */
@@ -949,7 +949,7 @@
 		border-bottom-right-radius: 0;
 	}
 	&:focus-visible::before {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 	}
 	/* a fold from the keyboard just shows: the chevron turns at once, as its rows arrive (mod.rs sync_rows) */
 	&:focus-visible .tw {
@@ -967,13 +967,13 @@
 		color: var(--accent);
 	}
 	&:active::before {
-		background-color: color-mix(in oklab, var(--row-cur), var(--ink) 6%);
+		background-color: color-mix(in oklab, var(--row-cur), var(--t1) 6%);
 	}
 }
 /* drop targets: the row tints and wears a ring drawn inside it, as the keyboard's (clear of the pane's edges); the
    whole tree taking the drop tints faintly inside its hairline */
 .ft-row.drop {
-	background-color: rgb(from var(--accent) r g b/14%);
+	background-color: var(--accent-tint);
 	box-shadow: none;
 	color: var(--t1);
 	&::after {
@@ -982,19 +982,19 @@
 		inset: 2px 4px;
 		border-radius: 5px;
 		pointer-events: none;
-		box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: 0 0 0 1px var(--accent-ring);
 	}
 }
 .ft-body.drop {
-	background-color: rgb(from var(--accent) r g b/5%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+	background-color: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-ring);
 }
 /* a drop between siblings (Sort by Manual): a line along the row's top or bottom edge where the dragged rows land */
 .ft-row.ins-above {
-	box-shadow: inset 0 2px 0 rgb(from var(--accent) r g b/60%);
+	box-shadow: inset 0 2px 0 var(--accent-ring);
 }
 .ft-row.ins-below {
-	box-shadow: inset 0 -2px 0 rgb(from var(--accent) r g b/60%);
+	box-shadow: inset 0 -2px 0 var(--accent-ring);
 }
 
 /* the path line (rows.rs path): the folders the scrolled rows sit in, one row tall over the body's top, outermost
@@ -1071,14 +1071,14 @@
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease);
 		&:hover {
-			background-color: var(--row-hover);
+			background-color: var(--fill-2);
 			color: var(--t1);
 			transition:
 				background-color 0s,
 				color 0s;
 		}
 		&.on {
-			background-color: var(--row-cur-idle);
+			background-color: var(--fill-3);
 			color: var(--t1);
 		}
 		.ft.focus &.on {
@@ -1140,7 +1140,7 @@
 	box-shadow: var(--pop-shadow);
 	/* the floating pane is glass already: the chip goes solid on it */
 	html.ft-over & {
-		background: var(--pop-face);
+		background: var(--bg-6);
 		backdrop-filter: none;
 	}
 	&.on {
@@ -1150,7 +1150,7 @@
 	&.miss {
 		color: var(--bad-ink);
 		box-shadow:
-			0 0 0 1px rgb(from var(--bad) r g b/35%),
+			0 0 0 1px var(--bad-ring),
 			var(--pop-shadow);
 	}
 }
@@ -1192,7 +1192,7 @@
 		width: var(--ft-ic);
 		height: var(--ft-ic);
 		border-radius: 4px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sk-l {
 		height: 9px;
@@ -1269,7 +1269,7 @@
 		background: linear-gradient(
 			90deg,
 			transparent 3px,
-			rgb(from var(--accent) r g b/45%) 3px 4px,
+			var(--accent-ring) 3px 4px,
 			transparent 4px
 		);
 	}
@@ -1296,16 +1296,16 @@
 	border-radius: 6px;
 	font-size: 13px;
 	color: var(--t1);
-	background: var(--panel);
+	background: var(--bg-3);
 	box-shadow:
 		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+		0 0 0 4px var(--accent-border);
 	outline: none;
 	/* the new entry's field starts at the row's inset and types where a label would */
 	&.phantom {
 		left: calc(var(--ft-in) + var(--d, 0) * 14px);
 		padding-left: calc(var(--ft-lbl) - var(--ft-in));
-		background-color: var(--panel);
+		background-color: var(--bg-3);
 		background-image: none;
 	}
 }
@@ -1321,10 +1321,10 @@
 	background: var(--pop-fill);
 	backdrop-filter: var(--pop-filter);
 	box-shadow:
-		0 0 0 1px rgb(from var(--bad) r g b/30%),
+		0 0 0 1px var(--bad-border),
 		var(--pop-shadow);
 	html.ft-over & {
-		background: var(--pop-face);
+		background: var(--bg-6);
 		backdrop-filter: none;
 	}
 	&[hidden] {
@@ -1349,7 +1349,7 @@ html.lay-studio {
 @scope (#tabbar) {
 .tn-files-t[aria-pressed='true'] {
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
+	background: var(--accent-tint);
 }
 /* the pane's views in the title bar over it (view/files/band.rs), where the band is (files-layout.css): a small
    segmented control of glyphs on a soft track, the view shown a lifted card, as the Changes list/tree toggle. The
@@ -1363,7 +1363,7 @@ html.lay-studio {
 	height: 22px;
 	padding: 2px;
 	border-radius: 7px;
-	background: var(--l1);
+	background: var(--fill-2);
 	transition: opacity 0.15s var(--ease);
 	&.out {
 		opacity: 0;
@@ -1391,12 +1391,12 @@ html.lay-studio {
 				background-color 0s;
 		}
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition: none;
 		}
 		&:focus-visible {
 			outline: none;
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		&.on {
 			color: var(--t1);
@@ -1431,7 +1431,7 @@ html.lay-studio .tb-files {
 	}
 	&[aria-pressed='true'] {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--accent-tint);
 	}
 }
 }
@@ -1454,7 +1454,7 @@ html.tn-phone .fb {
 	/* the page runs up under the status bar (#panel at top 0, files-layout.css):
 	   its bar stays below it, where Back can be tapped */
 	padding-top: var(--tn-top, 0px);
-	background: var(--page);
+	background: var(--bg-2);
 	color: var(--t1);
 	&[hidden] {
 		display: none;
@@ -1468,7 +1468,7 @@ html.tn-phone .fb {
 		right: 0;
 		bottom: 0;
 		height: calc(var(--tn-home) * 0.5 + 96px);
-		background: linear-gradient(rgb(from var(--page) r g b / 0%), var(--page) 70%);
+		background: linear-gradient(rgb(from var(--bg-2) r g b / 0%), var(--bg-2) 70%);
 		pointer-events: none;
 	}
 
@@ -1616,9 +1616,9 @@ html.tn-phone .fb {
 		margin-right: 8px;
 		padding: 0 8px;
 		border-radius: 11px;
-		background: rgb(from var(--live) r g b / 10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--live) r g b / 24%);
-		color: var(--live);
+		background: var(--live-tint);
+		box-shadow: inset 0 0 0 1px var(--live-border);
+		color: var(--live-ink);
 		font: 500 12px/1 var(--sans);
 		&::before {
 			content: '';
@@ -1685,7 +1685,7 @@ html.tn-phone .fb {
 		height: 32px;
 		padding: 0 10px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		color: var(--t1);
 		font: 500 14px/1 var(--sans);
 		white-space: nowrap;
@@ -1735,7 +1735,7 @@ html.tn-phone .fb {
 		margin: 6px 16px 8px;
 		padding: 2px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		overflow-x: auto;
 		&[hidden] {
 			display: none;
@@ -1753,7 +1753,7 @@ html.tn-phone .fb {
 		font: 500 13px/1 var(--sans);
 		white-space: nowrap;
 		&.on {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -1801,13 +1801,13 @@ html.tn-phone .fb {
 			background: var(--l1);
 		}
 		&:focus-visible {
-			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b / 50%);
+			box-shadow: inset 0 0 0 2px var(--accent-ring);
 		}
 		&.on {
 			background-color: var(--row-cur);
 		}
 		&.pk {
-			background-color: rgb(from var(--accent) r g b / 8%);
+			background-color: var(--accent-tint);
 		}
 		&.ig {
 			opacity: 0.42;
@@ -1839,7 +1839,7 @@ html.tn-phone .fb {
 		}
 	}
 	.fb-row.armed .fb-slide {
-		background: var(--page);
+		background: var(--bg-2);
 	}
 	.fb-ck {
 		flex: none;
@@ -1896,7 +1896,7 @@ html.tn-phone .fb {
 		}
 		mark {
 			border-radius: 3px;
-			background: rgb(from var(--accent) r g b / 22%);
+			background: var(--accent-tint-strong);
 			color: var(--accent-ink);
 		}
 	}
@@ -2062,16 +2062,16 @@ html.tn-phone .fb {
 		}
 	}
 	.sw-neu {
-		background-color: light-dark(#8a8f99, #3c414d);
+		background-color: light-dark(var(--t3), var(--t4));
 	}
 	.sw-bad {
-		background-color: light-dark(#e5484d, #d9363e);
+		background-color: var(--bad-fill);
 	}
 	.sw-acc {
 		background-color: var(--accent-fill);
 	}
 	.sw-ok {
-		background-color: light-dark(#1f9d63, #18935a);
+		background-color: var(--ok-fill);
 	}
 
 	/* sections: Changed's states, the Branches page */
@@ -2138,8 +2138,8 @@ html.tn-phone .fb {
 		}
 	}
 	.fb-tag.new .fb-tag-c {
-		background: rgb(from var(--warn) r g b / 10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b / 30%);
+		background: var(--warn-tint);
+		box-shadow: inset 0 0 0 1px var(--warn-border);
 		color: var(--warn-ink);
 	}
 
@@ -2149,7 +2149,7 @@ html.tn-phone .fb {
 		height: 40px;
 		padding: 0 10px;
 		border-radius: 10px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1.5px var(--accent);
 		color: var(--t1);
 		font: 400 16px/20px var(--sans);
@@ -2164,7 +2164,7 @@ html.tn-phone .fb {
 		left: var(--fb-tx);
 		right: 16px;
 		padding: 6px 0;
-		background: var(--page);
+		background: var(--bg-2);
 		color: var(--bad-ink);
 		font: 400 13px/16px var(--sans);
 		animation: fbFade 0.2s var(--ease);
@@ -2236,12 +2236,12 @@ html.tn-phone .fb {
 		height: 44px;
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background-color: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		color: var(--t3);
 		font: 400 16px/1 var(--sans);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		> .ico {
 			flex: none;
@@ -2282,7 +2282,7 @@ html.tn-phone .fb {
 			padding: 0 20px;
 			background-color: var(--tp-primary-bg);
 			backdrop-filter: none;
-			color: var(--tp-primary-fg);
+			color: #fff;
 			font: 600 16px/1 var(--sans);
 			&.tp-btn:active {
 				transform: scale(0.95);
@@ -2377,7 +2377,7 @@ html.tn-phone {
 			display: flex;
 			flex-direction: column;
 			overflow: hidden;
-			background: var(--panel);
+			background: var(--bg-3);
 			box-shadow:
 				0 0 0 1px var(--l2),
 				0 24px 60px rgb(0 0 0 / 60%);
@@ -2546,7 +2546,7 @@ html.tn-phone {
 		padding: 0 14px;
 		border: none;
 		border-radius: 14px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1.5px var(--accent);
 		color: var(--t1);
 		font: 400 17px/1 var(--sans);
@@ -2575,7 +2575,7 @@ html.tn-phone {
 		margin: 12px 16px 4px;
 		padding: 0 12px;
 		border-radius: 12px;
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		color: var(--t3);
 		font: 400 13px/1 var(--sans);
 		> .ico {
@@ -2620,7 +2620,7 @@ html.tn-phone {
 }
 @keyframes fbFlash {
 	from {
-		background-color: rgb(from var(--accent) r g b / 12%);
+		background-color: var(--accent-tint);
 	}
 }
 @keyframes fbLift {

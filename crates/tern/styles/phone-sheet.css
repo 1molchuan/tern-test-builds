@@ -45,7 +45,7 @@
 		/* the modal glass floating, the opaque face at Large, by how far it
 		   has risen (phone_sheet.rs `--ps-rise`: 0 at the lowest detent, 1 at
 		   Large); a drag carries it, a settle eases it there */
-		background: rgb(from var(--pop-face) r g b / var(--ps-rise, 1));
+		background: rgb(from var(--bg-6) r g b / var(--ps-rise, 1));
 		backdrop-filter: var(--modal-filter);
 		box-shadow: var(--ph-sheet-shadow);
 		outline: none;
@@ -132,7 +132,7 @@
 		/* concentric with the sheet's corner it sits in, as Done is: a
 		   capsule, as tall as Done */
 		border-radius: 999px;
-		background: var(--ps-face);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		.tn-dk {
 			--dk: 24px;
@@ -320,7 +320,7 @@
 		}
 	}
 	button.ps-row:not([disabled]):active {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: none;
 	}
 	.ps-lbl {
@@ -358,7 +358,7 @@
 		width: 51px;
 		height: 31px;
 		border-radius: 999px;
-		background: var(--l3);
+		background: var(--fill-4);
 		transition: background 0.25s var(--ease);
 		i {
 			position: absolute;
@@ -367,7 +367,7 @@
 			width: 27px;
 			height: 27px;
 			border-radius: 999px;
-			background: #fff;
+			background: light-dark(var(--bg-3), var(--t1));
 			box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 			transition: transform 0.4s spring(400ms, 0.15);
 		}
@@ -405,7 +405,7 @@
 			color: var(--t2);
 		}
 		&:not([disabled]):active {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition: none;
 		}
 		&[disabled] {
@@ -448,7 +448,7 @@
 			height: 16px;
 		}
 		&:not([disabled]):active {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition: none;
 		}
 		&[disabled] {
@@ -473,7 +473,7 @@
 		display: flex;
 		padding: 12px var(--ps-foot-pad) var(--ps-foot-pad);
 		/* the body scrolls under the foot: fade it out so text never shows through the buttons */
-		background: linear-gradient(to bottom, transparent, var(--pop-face) 12px);
+		background: linear-gradient(to bottom, transparent, var(--bg-6) 12px);
 		&[hidden] {
 			display: none;
 		}
@@ -488,7 +488,7 @@
 		text-align: center;
 		-stencil-vibrancy: none;
 		&:active {
-			background: color-mix(in srgb, var(--accent-fill), light-dark(black, white) 12%);
+			background: var(--accent-fill-hover);
 		}
 	}
 
@@ -509,8 +509,8 @@
 		margin: 12px var(--ps-card-in) 0;
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		font: 400 15px/20px var(--sans);
 		color: var(--t3);
 		text-align: left;
@@ -520,7 +520,7 @@
 			height: 17px;
 		}
 		&:active {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 	.ps-search-t {
@@ -564,7 +564,7 @@
 		/* the chosen one: a ring drawn round it */
 		&.on::before {
 			box-shadow:
-				0 0 0 2px var(--panel),
+				0 0 0 2px var(--bg-3),
 				0 0 0 4px var(--tc, var(--t2));
 		}
 		&:active::before {
@@ -609,7 +609,7 @@
 			border-radius: var(--ctl-r-touch);
 			font-size: 15px;
 			&:active {
-				background: var(--l3);
+				background: var(--fill-4);
 			}
 		}
 	}

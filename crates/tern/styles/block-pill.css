@@ -127,9 +127,9 @@
 		/* controls-lint: allow concentric with the capsule bar it sits in (user's call, #91) */
 		border-radius: 22px;
 		background-color: var(--tp-primary-bg);
-		color: var(--tp-primary-fg);
+		color: #fff;
 		&:active {
-			background-color: color-mix(in srgb, var(--tp-primary-bg), light-dark(black, white) 12%);
+			background-color: var(--accent-fill-press);
 		}
 		/* on its own fill, not the glass */
 		-stencil-vibrancy: none;
@@ -175,10 +175,10 @@
 		}
 		&.bad {
 			box-shadow:
-				0 0 0 1px rgb(from var(--bad) r g b / 55%),
+				0 0 0 1px var(--bad-ring),
 				var(--composer-shadow);
 			.bp-cap-l {
-				color: var(--bad);
+				color: var(--bad-ink);
 				-stencil-vibrancy: none;
 			}
 		}

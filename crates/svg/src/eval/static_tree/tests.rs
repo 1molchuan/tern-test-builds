@@ -904,7 +904,7 @@ fn computed_css_paint_respects_source_order_and_custom_properties() {
 	};
 	let tree = Tree::from_str(
 		r#"<svg>
-		<style>g { --ink: #00ff00 } .paint { fill: currentColor; color: var(--ink) }</style>
+		<style>g { --paint: #00ff00 } .paint { fill: currentColor; color: var(--paint) }</style>
 		<g><rect id="sheet" class="paint" fill="red" width="2" height="2"/>
 		<rect id="override" class="paint" width="2" height="2"/>
 		<rect id="inline" class="paint" style="color: red" width="2" height="2"/></g>
@@ -1924,13 +1924,13 @@ fn current_color_is_ambient_until_the_document_supplies_it() {
 #[test]
 fn environment_custom_properties_are_inherited_but_document_declarations_win() {
 	let options = Options {
-		properties: vec![("--ink".into(), "#fedcba".into()), ("--width".into(), "42px".into())],
+		properties: vec![("--paint".into(), "#fedcba".into()), ("--width".into(), "42px".into())],
 		..Options::default()
 	};
 	let tree = Tree::from_str(
 		r#"<svg style="width: var(--width); --width: 12px">
-		<rect id="env" width="10" height="10" fill="var(--ink)"/>
-		<g style="--ink: red"><rect id="local" width="10" height="10" fill="var(--ink)"/></g>
+		<rect id="env" width="10" height="10" fill="var(--paint)"/>
+		<g style="--paint: red"><rect id="local" width="10" height="10" fill="var(--paint)"/></g>
 	</svg>"#,
 		&options,
 	)

@@ -20,7 +20,7 @@
 	background: var(--t4);
 	&.live {
 		background: var(--accent);
-		box-shadow: 0 0 0 3px rgb(from var(--accent) r g b/14%);
+		box-shadow: 0 0 0 3px var(--accent-border);
 	}
 	&.busy {
 		background: transparent;
@@ -33,7 +33,7 @@
 	&.failed {
 		background: var(--bad);
 		box-shadow: 0 0 0 3px
-			light-dark(rgb(from var(--bad) r g b/14%), rgb(from var(--bad) r g b/18%));
+			var(--bad-border);
 	}
 	}
 }
@@ -76,14 +76,14 @@
 	&:hover,
 	&[aria-expanded='true'] {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background 0s,
 			color 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transform: scale(0.97);
 		transition:
 			background 0s,
@@ -94,7 +94,7 @@
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	.nm {
 		max-width: 120px;
@@ -127,13 +127,13 @@
 		transform 0.3s var(--out);
 	&:hover,
 	&[aria-expanded='true'] {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transform: scale(0.97);
 		transition:
 			background 0s,
@@ -143,7 +143,7 @@
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&[hidden] {
 		display: none;
@@ -163,11 +163,11 @@
 	font: 600 11px/1 var(--sans);
 	color: #fff;
 	background: var(--accent-fill);
-	box-shadow: 0 0 0 2px var(--panel);
+	box-shadow: 0 0 0 2px var(--bg-3);
 	&.tn-me {
 		box-shadow:
-			0 0 0 2px var(--panel),
-			0 0 0 3px rgb(from var(--accent) r g b/35%);
+			0 0 0 2px var(--bg-3),
+			0 0 0 3px var(--accent-ring);
 	}
 	/* the picture paints the whole disc: no fill under it to show at its antialiased rim */
 	&.has-img {
@@ -185,13 +185,13 @@
 		background: var(--live-fill);
 	}
 	&.c3 {
-		background: #8e6cf0;
+		background: var(--data-3);
 	}
 	&.c4 {
-		background: #e0609c;
+		background: var(--data-5);
 	}
 	&.c5 {
-		background: #3aa7b8;
+		background: var(--data-4);
 	}
 }
 .tn-peer-more {
@@ -203,8 +203,8 @@
 	place-items: center;
 	font: 600 11px/1 var(--sans);
 	color: var(--t2);
-	background: var(--l2);
-	box-shadow: 0 0 0 2px var(--panel);
+	background: var(--fill-3);
+	box-shadow: 0 0 0 2px var(--bg-3);
 }
 /* the signed-in account's name: only where the stack has a row of its own */
 .tn-peers-nm {
@@ -252,8 +252,8 @@
 	}
 	25% {
 		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
-			0 0 0 3px rgb(from var(--accent) r g b/14%);
+			inset 0 0 0 1px var(--accent-ring),
+			0 0 0 3px var(--accent-border);
 	}
 }
 @keyframes tnPcB {
@@ -263,8 +263,8 @@
 	}
 	25% {
 		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
-			0 0 0 3px rgb(from var(--accent) r g b/14%);
+			inset 0 0 0 1px var(--accent-ring),
+			0 0 0 3px var(--accent-border);
 	}
 }
 
@@ -334,7 +334,7 @@
 	place-items: center;
 	flex: none;
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	.ico {
 		width: 16px;
 		height: 16px;
@@ -410,8 +410,8 @@
 	align-items: center;
 	font: 500 11px/1 var(--sans);
 	color: var(--accent-ink);
-	background: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%));
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 .tn-hp-where {
 	font: 12px var(--sans);
@@ -465,9 +465,9 @@
 	padding: 7px 9px;
 	border-radius: 8px;
 	font: 12px/1.45 var(--sans);
-	color: var(--bad-ink, var(--bad));
+	color: var(--bad-ink, var(--bad-ink));
 	user-select: text;
-	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
+	background: var(--bad-tint);
 }
 /* the card's text starts 16 in; the action rows sit 8 in with 8 of their own, concentric with its 16 radius
    (apple-craft §13). A group of actions is cut off by the menus' separator (.pop .sep): 1px, inset to the labels,
@@ -519,11 +519,11 @@
 	&:hover,
 	&:focus-visible {
 		outline: none;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.lbl {
 		flex: 1;
@@ -553,14 +553,14 @@
 .tn-hp-act.danger {
 	&,
 	.tn-hp-act-ic {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	&:hover,
 	&:focus-visible {
-		background: light-dark(rgb(from var(--bad) r g b/9%), rgb(from var(--bad) r g b/12%));
+		background: var(--bad-tint);
 	}
 	&:active {
-		background: light-dark(rgb(from var(--bad) r g b/14%), rgb(from var(--bad) r g b/18%));
+		background: var(--bad-tint-strong);
 	}
 	}
 }
@@ -590,11 +590,11 @@
 	.fld {
 		transition: box-shadow 0.15s var(--ease);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 			transition: box-shadow 0s;
 		}
 		&.bad:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/70%);
+			box-shadow: inset 0 0 0 1px var(--bad-ring);
 		}
 	}
 }
@@ -622,10 +622,10 @@
 	flex: none;
 	/* neutral; only a warning icon carries color */
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	&.warn {
-		color: var(--warn-ink, var(--warn));
-		background: rgb(from var(--warn) r g b/12%);
+		color: var(--warn-ink, var(--warn-ink));
+		background: var(--warn-tint);
 	}
 	.ico {
 		width: 17px;
@@ -649,7 +649,7 @@
 		white-space: nowrap;
 		padding: 1px 4px;
 		border-radius: 4px;
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 }
 .tn-hd-l {
@@ -699,12 +699,12 @@
 	&:hover,
 	&:focus-visible {
 		outline: none;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 		transition: background 0s;
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transition: background 0s;
 	}
 	.ico {
@@ -766,11 +766,11 @@
 	padding: 7px 9px;
 	border-radius: 8px;
 	font: 12px/1.45 var(--sans);
-	color: var(--bad);
+	color: var(--bad-ink);
 	user-select: text;
-	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
+	background: var(--bad-tint);
 	box-shadow: inset 0 0 0 1px
-		light-dark(rgb(from var(--bad) r g b/20%), rgb(from var(--bad) r g b/24%));
+		var(--bad-border);
 	&[hidden] {
 		display: none;
 	}
@@ -780,7 +780,7 @@
 .tn-hd-print {
 	padding: 12px 14px;
 	border-radius: 10px;
-	background: var(--well);
+	background: var(--bg-1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	font: 500 13px/20px var(--mono);
 	color: var(--t1);
@@ -865,8 +865,8 @@
 			color: var(--t2);
 		}
 		.mk {
-			color: var(--ok);
-			background: rgb(from var(--ok) r g b/14%);
+			color: var(--ok-ink);
+			background: var(--ok-tint);
 			box-shadow: none;
 			.ico.ok {
 				display: block;
@@ -879,7 +879,7 @@
 			color: var(--t1);
 		}
 		.mk {
-			box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/22%);
+			box-shadow: inset 0 0 0 1.5px var(--accent-border);
 			&::after {
 				content: '';
 				position: absolute;
@@ -941,7 +941,7 @@
 	background-image: linear-gradient(
 		90deg,
 		transparent,
-		rgb(from var(--accent) r g b/14%),
+		var(--accent-tint),
 		transparent
 	);
 	background-size: 200% 100%;
@@ -980,18 +980,18 @@
 	transition: background 0.15s var(--ease);
 	&:hover,
 	&[aria-expanded='true'] {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: background 0s;
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transition: background 0s;
 	}
 	&:focus-visible {
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	.nm {
 		overflow: hidden;
@@ -1063,13 +1063,13 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background-color 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 		transform: scale(0.97);
 		transition:
 			background-color 0s,
@@ -1080,7 +1080,7 @@
 		outline: none;
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	}
 }

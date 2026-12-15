@@ -62,16 +62,16 @@
 	border-radius: 10px;
 	/* neutral: accent marks state, not decoration */
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: none;
 	.ico {
 		width: 16px;
 		height: 16px;
 	}
 	.mdl.danger & {
-		color: var(--bad);
-		background: rgb(from var(--bad) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/24%);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 }
 .mdl-titles {
@@ -133,9 +133,9 @@
 	border-radius: 9px;
 	font-size: 12px;
 	line-height: 1.5;
-	color: var(--bad);
-	background: rgb(from var(--bad) r g b/8%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
+	color: var(--bad-ink);
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
 	user-select: text;
 	-webkit-user-select: text;
 	animation: mdlErr 0.3s var(--out);
@@ -217,7 +217,7 @@
 		height: 40px;
 		border-radius: 10px;
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 		.ico {
 			width: 20px;
@@ -226,7 +226,7 @@
 	}
 	&.danger .mdl-ic {
 		color: var(--bad-ink);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 	}
 	.mdl-titles {
@@ -364,12 +364,12 @@
 		display: none;
 	}
 	.fm-row.bad & {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 .fm-row {
 	&.bad .fld {
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--bad-ring);
 	}
 	&.off {
 		opacity: 0.5;
@@ -411,7 +411,7 @@
 	margin: 0;
 	font-size: 12px;
 	line-height: 1.5;
-	color: var(--bad);
+	color: var(--bad-ink);
 	&[hidden] {
 		display: none;
 	}

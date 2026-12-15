@@ -56,7 +56,7 @@
 		background-color: transparent;
 		color: var(--t2);
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 	}
 
@@ -88,14 +88,14 @@
 	.sqq-pr-g {
 		margin: 0 12px;
 		border-radius: 14px;
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		overflow: hidden;
 	}
 	.sqq-sw {
 		width: 51px;
 		height: 31px;
 		border-radius: 16px;
-		background-color: var(--l2, rgba(255, 255, 255, 0.16));
+		background-color: var(--fill-3);
 		position: relative;
 		flex: none;
 		transition: background-color 200ms;
@@ -106,11 +106,11 @@
 			width: 27px;
 			height: 27px;
 			border-radius: 50%;
-			background: #fff;
+			background: light-dark(var(--bg-3), var(--t1));
 			transition: transform 300ms spring(300ms, 0.15);
 		}
 		&.on {
-			background-color: var(--good, #30d158);
+			background-color: var(--ok-fill);
 		}
 		&.on i {
 			transform: translateX(20px);
@@ -156,11 +156,11 @@
 		color: var(--t3);
 		font: 500 14px/1 var(--sans);
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		&.on {
 			margin: 1px 0;
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			color: var(--t1);
 		}
 		&:first-child.on {
@@ -180,7 +180,7 @@
 		gap: 2px;
 		padding: 2px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 	}
 	.sqq-chips {
 		flex-wrap: wrap;
@@ -199,7 +199,7 @@
 		align-items: center;
 		gap: 6px;
 		&.on {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -220,7 +220,7 @@
 			margin: 8px 4px 8px 12px;
 			padding: 2px;
 			border-radius: var(--ctl-r-touch);
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		.sq-x-tab {
 			height: 32px;
@@ -232,7 +232,7 @@
 			font-size: 14px;
 		}
 		.sq-x-tab.on {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			color: var(--t1);
 		}
 		.sq-x-close,
@@ -249,8 +249,8 @@
 			margin: 8px 12px;
 			padding: 10px 12px;
 			border-radius: 12px;
-			background-color: color-mix(in srgb, var(--bad) 14%, transparent);
-			color: var(--bad);
+			background-color: var(--bad-tint);
+			color: var(--bad-ink);
 		}
 		.sqq-err-t {
 			margin: 0;
@@ -374,7 +374,7 @@
 		right: 0;
 		bottom: 0;
 		z-index: 5;
-		background-color: var(--bg2, #1c1d21);
+		background-color: var(--bg-4);
 		border-top: 1px solid var(--l1);
 	}
 	.sq-execute.typing .sqq-keys {
@@ -403,15 +403,15 @@
 		padding: 0 12px;
 		border: 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		color: var(--t1);
 		font-family: var(--sans);
 		font-size: 14px;
 		&:active {
-			background-color: var(--ctl-bg-press);
+			background-color: var(--fill-4);
 		}
 		&.best {
-			background-color: rgb(from var(--accent) r g b/14%);
+			background-color: var(--accent-tint);
 			color: var(--accent-ink);
 		}
 	}
@@ -430,13 +430,13 @@
 		border: solid transparent;
 		border-width: 6px 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		background-clip: padding-box;
 		color: var(--t1);
 		font-family: var(--sans);
 		font-size: 16px;
 		&:active {
-			background-color: var(--ctl-bg-press);
+			background-color: var(--fill-4);
 		}
 	}
 	/* Run: the one primary, solid; Stop the danger's */
@@ -454,12 +454,12 @@
 		font-weight: 600;
 		-stencil-vibrancy: none;
 		&:active {
-			background-color: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+			background-color: var(--accent-fill-press);
 		}
 		&.stop {
 			background-color: var(--bad-fill);
 			&:active {
-				background-color: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 20%);
+				background-color: var(--bad-fill-press);
 			}
 		}
 	}
@@ -471,7 +471,7 @@
 		z-index: 6;
 		height: auto;
 		max-height: none;
-		background-color: var(--bg, #111214);
+		background-color: var(--bg-3);
 	}
 	.sq-log {
 		> .sqq-head {
@@ -545,7 +545,7 @@
 		width: auto;
 		max-width: none;
 		z-index: 6;
-		background-color: var(--bg, #111214);
+		background-color: var(--bg-3);
 		.sq-grip,
 		.sq-sheet-head {
 			display: none;
@@ -691,7 +691,7 @@
 		z-index: 3;
 		padding: 8px 12px;
 		border-radius: 12px;
-		background-color: var(--glass, #2a2b30);
+		background-color: var(--bg-6);
 		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 		font-size: 13px;
 		color: var(--t1);
@@ -704,7 +704,7 @@
 	/* ------------------------------------------------ Schema pages */
 	.mdl-layer.sqq-et-layer {
 		padding: 0;
-		background: var(--bg, #111214);
+		background: var(--bg-3);
 		align-items: stretch;
 		justify-content: stretch;
 	}
@@ -769,12 +769,12 @@
 		min-height: var(--tp-row-lg);
 		padding: 6px 12px 6px 16px;
 		border: 0;
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		color: var(--t1);
 		text-align: left;
 		transition: transform 300ms spring(300ms, 0.15);
 		&.bad .sqq-row-l {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	.sqq-g > .sqq-row + .sqq-row {
@@ -798,7 +798,7 @@
 		justify-content: center;
 		gap: 2px;
 		border: 0;
-		background-color: var(--bad);
+		background-color: var(--bad-fill);
 		color: #fff;
 		font-size: 14px;
 	}
@@ -848,7 +848,7 @@
 	.sqq-g.reordering .sqq-col.lifted {
 		z-index: 2;
 		transition: none;
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 		box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
 	}
 	.sqq-flags {
@@ -862,10 +862,10 @@
 		font-family: var(--sans);
 		font-size: 11px;
 		&.warn {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&.acc {
-			color: var(--accent);
+			color: var(--accent-ink);
 		}
 		&.dim {
 			color: var(--t3);
@@ -894,7 +894,7 @@
 		margin: 10px 12px;
 		padding: 0 4px 0 14px;
 		border-radius: 12px;
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		font-size: 14px;
 		color: var(--t2);
 	}
@@ -902,7 +902,7 @@
 		margin: 12px;
 		padding: 12px;
 		border-radius: 12px;
-		background-color: var(--l1);
+		background-color: var(--fill-2);
 		font-family: var(--mono);
 		font-size: 12px;
 		white-space: pre-wrap;
@@ -915,7 +915,9 @@
 		bottom: calc(var(--bp-clear) + 8px);
 		padding: 10px 12px;
 		border-radius: 12px;
-		background-color: color-mix(in srgb, var(--warn) 18%, var(--bg2, #1c1d21));
+		background:
+			linear-gradient(var(--warn-tint-strong), var(--warn-tint-strong)),
+			var(--bg-4);
 		font-size: 13px;
 		color: var(--t1);
 	}
@@ -928,13 +930,13 @@
 		padding: 0 12px;
 		border: 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background-color: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		outline: none;
 		color: var(--t1);
 		font-size: 16px;
 		&:focus {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 	.sqq-trow .sqq-tin {
@@ -1051,11 +1053,11 @@
 		padding: 0 10px;
 		border: 0;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background-color: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		outline: none;
 		&:focus {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		text-align: right;
 		font-family: var(--sans);
@@ -1086,7 +1088,7 @@
 			text-align: left;
 		}
 		.sqq-pr-ck {
-			color: var(--accent);
+			color: var(--accent-ink);
 			visibility: hidden;
 		}
 		.sqq-pr-ck.on {

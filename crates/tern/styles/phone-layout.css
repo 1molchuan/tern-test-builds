@@ -11,7 +11,6 @@
 	/* Shared between the settings, Hosts and sheet roots. */
 	--ps-card-in: 12px;
 	--ps-foot-pad: max(12px, var(--ph-bar-inset));
-	--ps-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
 	--ph-dw: min(320px, 84vw);
 	/* a chat's folded composer, a 48px pill, keeps the screen's corner
 	   radius less its own off the window's sides and foot (about 62pt on an
@@ -19,7 +18,7 @@
 	   8px where the window's foot isn't the screen's (no home indicator) */
 	--ph-island: min(38px, calc(var(--tn-home) + 8px));
 	/* the one opaque face a chat's composer and the list risen out of it share (below) */
-	--ph-rise: light-dark(var(--card), var(--raise));
+	--ph-rise: light-dark(var(--bg-4), var(--bg-5));
 	/* one floating foot bar (block pill, git, lightbox, canvas, files,
 	   Carly): concentric with the screen, the island off its sides and foot.
 	   Small glass (the pop glass, `--pop-fill` and `--pop-filter`). Each bar
@@ -37,7 +36,7 @@
 	   at the top it runs edge to edge with 12px top corners. phone_sheet.rs
 	   morphs between the two as a sheet is dragged (its FLOAT_INSET, FLOAT_R
 	   and TOP_R mirror these). Floating it wears the modal glass; risen to
-	   the top it turns opaque (`--pop-face`), as Apple's sheets do
+	   the top it turns opaque (`--bg-6`), as Apple's sheets do
 	   (phone-sheet.css). A centered title, the smooth spring; a 36x5 grabber
 	   tops it */
 	--ph-sheet-inset: 8px;
@@ -47,7 +46,7 @@
 	--ph-spring: spring(500ms, 0);
 	--ph-grab-w: 36px;
 	--ph-grab-h: 5px;
-	--ph-grab-bg: light-dark(rgb(0 0 0/18%), rgb(255 255 255/22%));
+	--ph-grab-bg: var(--t4);
 
 	#tabbar,
 	#sidebar,
@@ -99,7 +98,7 @@
 		overflow: hidden;
 		padding-bottom: var(--tn-home);
 		border-radius: 0;
-		background: var(--panel);
+		background: var(--bg-3);
 		box-shadow: none;
 	}
 	/* The phone card owns the opaque panel fill. Desktop glass still needs
@@ -332,7 +331,7 @@
 	   left edge (or leaves on a tap of Back), uncovering a chip naming where
 	   it goes; its parent arrives from the left (smooth) */
 	#panel:is(.ph-popping, .ph-settle) {
-		background: var(--panel);
+		background: var(--bg-3);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
 			-18px 0 48px -10px rgba(0, 0, 0, 0.55);
@@ -382,7 +381,7 @@
 		padding-top: var(--tn-top, 0px);
 		z-index: 85;
 		/* The full-screen stack replaces the shell, unlike the desktop glass sheet. */
-		background: var(--page);
+		background: var(--bg-2);
 		box-shadow: none;
 		&.on {
 			animation: phSheetIn 0.38s var(--out);
@@ -529,17 +528,17 @@
 			}
 			.mdl-cancel {
 				color: var(--t1);
-				background: var(--ctl-bg);
+				background: var(--fill-2);
 				&:active {
-					background: var(--ctl-bg-press);
+					background: var(--fill-4);
 				}
 			}
 			.mdl-go {
 				font-weight: 600;
 				&.bad {
-					background: rgb(from var(--bad) r g b/12%);
+					background: var(--bad-tint);
 					&:active {
-						background: rgb(from var(--bad) r g b/20%);
+						background: var(--bad-tint-strong);
 					}
 				}
 			}
@@ -592,7 +591,7 @@
 				color: var(--accent-ink);
 				font-size: var(--fs-copy);
 				&:active {
-					background: var(--l1);
+					background: var(--fill-2);
 				}
 			}
 			&:has(> .toast-sub) {
@@ -624,7 +623,7 @@
 		/* the welcome and the file browser lay the page over the card */
 		#tn-ph-win.ph-hello,
 		&.fb-on #tn-ph-win {
-			background: var(--page);
+			background: var(--bg-2);
 		}
 		#tn-ph-top {
 			padding-right: calc(4px + var(--tn-over));

@@ -27,7 +27,7 @@
 			color: var(--ok);
 		}
 		&[data-tone='warn'] {
-			color: var(--warn);
+			color: var(--warn-ink);
 			svg {
 				color: var(--warn);
 			}

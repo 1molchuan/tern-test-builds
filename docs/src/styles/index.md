@@ -252,22 +252,22 @@ follows whatever tone the node has.
 
 | Tone | `--tc` |
 | --- | --- |
-| `neutral` | `var(--sf-neutral)` |
-| `accent` | `var(--sf-accent, var(--accent))` |
+| `neutral` | `var(--t1)` |
+| `accent` | `var(--accent)` |
 | `info` | `var(--sf-info)` |
-| `success` | `var(--sf-ok)` (Tern's `--ok`) |
-| `warning` | `var(--sf-warn)` (Tern's `--warn`) |
-| `error` | `var(--sf-bad)` (Tern's `--bad`) |
+| `success` | `var(--ok)` |
+| `warning` | `var(--warn)` |
+| `error` | `var(--bad)` |
 | `pending` | `var(--live)` |
-| `muted` | `var(--sf-muted)` |
+| `muted` | `var(--t3)` |
 | `user` | `var(--sf-user)` (Tern's `--ink-pen`) |
 
 Any other `tone` value is dropped (no `data-tone`). With no tone, a node
-inherits `--tc` from its parent, and the region sets it to `--sf-neutral`;
-a `card` without a tone resets it to `--sf-neutral` instead of inheriting.
-Kinds tint with it as `rgb(from var(--tc) r g b/10%)`; a `card` also takes a
-fill `--sf-tint-<tone>` when one is set. The values of
-`--sf-ok`, `--sf-info` and the rest are on [CSS Variables](variables.md).
+inherits `--tc` from its parent, and the region sets it to `--t1`;
+a `card` without a tone resets it to `--t1` instead of inheriting.
+Kinds tint with it as `rgb(from var(--tc) r g b/10%)`; a toned `card` fills with
+the tone's `--H-tint` role. The hue roles and `--sf-info` are on
+[CSS Variables](variables.md).
 
 ## Span token classes
 
@@ -345,7 +345,7 @@ Tern sets `data-theme='light'` or `data-theme='dark'` on the document root
 for the shown theme. Two ways to follow it:
 
 - `light-dark(<light>, <dark>)` in any color value, as Tern's own sheets do
-  (`--sf-info: light-dark(#0e89a8, #35c7e6)`).
+  (`box-shadow: 0 1px 2px light-dark(rgb(0 0 0/6%), rgb(0 0 0/40%))`).
 - `[data-theme='dark'] <selector>` for anything that isn't a color.
 
 `@media (prefers-color-scheme: …)` matches the shown theme too. Better still,
@@ -575,7 +575,7 @@ and target `[data-mark='done']`, which is stable.
 	background: var(--accent);
 }
 .sf-block[data-role='lens.plugin.build.make'].failed .sf-block-body {
-	background: rgb(from var(--bad) r g b/6%);
+	background: var(--bad-tint);
 	border-radius: 6px;
 }
 ```

@@ -93,7 +93,7 @@
 		font-size: 0.9em;
 		line-height: 1.6;
 		color: var(--t3);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		vertical-align: bottom;
 		.ico {
@@ -124,7 +124,7 @@
 	}
 	.md-img {
 		&.loading .md-img-frame {
-			background: var(--well);
+			background: var(--bg-1);
 		}
 		&.loading {
 			animation: mdImgWait 1.6s ease-in-out 0.4s infinite;
@@ -145,7 +145,7 @@
 }
 @keyframes mdCodeCopied {
 	0% {
-		background: rgb(from var(--accent) r g b/32%);
+		background: var(--accent-tint-strong);
 	}
 }
 @keyframes mdCopiedIn {
@@ -180,7 +180,7 @@
 			outline: none;
 			box-shadow:
 				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+				0 0 0 4px var(--accent-border);
 		}
 	}
 	/* raw HTML: its source in the flow, markup colored (.tk-*) as a source view colors it; a
@@ -329,8 +329,8 @@
 		border-radius: 999px;
 		font-size: 0.86em;
 		&.warning {
-			color: var(--warn);
-			background: rgb(from var(--warn) r g b/12%);
+			color: var(--warn-ink);
+			background: var(--warn-tint);
 		}
 		&.warning i {
 			background: var(--warn);
@@ -382,7 +382,7 @@
 	.md-card {
 		padding: 12px 14px;
 		border-radius: 10px;
-		background: var(--card);
+		background: var(--bg-4);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		> :last-child {
 			margin-bottom: 0;
@@ -479,7 +479,7 @@
 		border-radius: 999px;
 		font-size: 0.8em;
 		color: var(--t2);
-		background: var(--chip-bg);
+		background: var(--fill-2);
 		font-variant-numeric: tabular-nums;
 	}
 	.md-stat-label {
@@ -590,7 +590,7 @@
 	.md-diff {
 		margin: 4px 0 22px;
 		border-radius: 12px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		overflow: hidden;
 		font: 12px/1.6 var(--mono);
@@ -666,17 +666,17 @@
 				color: var(--t2);
 			}
 			&:active {
-				background: var(--l1);
+				background: var(--fill-2);
 				transform: none;
 			}
 			&.on {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 				background-clip: content-box;
 			}
 			&:focus-visible {
 				z-index: 1;
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+				box-shadow: inset 0 0 0 1px var(--accent-ring);
 			}
 		}
 		.md-lay-u {
@@ -705,7 +705,7 @@
 	.md-dsep {
 		padding: 2px 12px;
 		color: var(--t3);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.md-dl {
 		display: flex;
@@ -713,10 +713,10 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		&.add {
-			background: rgb(from var(--ok) r g b/12%);
+			background: var(--ok-tint);
 		}
 		&.del {
-			background: rgb(from var(--bad) r g b/12%);
+			background: var(--bad-tint);
 		}
 		&.nil {
 			background: repeating-linear-gradient(
@@ -761,28 +761,28 @@
 	/* a changed line's number on a deeper tint, its number and sign in the status color */
 	.md-dl.add {
 		.md-dn {
-			background: rgb(from var(--ok) r g b/8%);
+			background: var(--ok-tint);
 		}
 		:is(.md-dn, .md-dm) {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 	}
 	.md-dl.del {
 		.md-dn {
-			background: rgb(from var(--bad) r g b/8%);
+			background: var(--bad-tint);
 		}
 		:is(.md-dn, .md-dm) {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	.md-dw {
 		border-radius: 3px;
 	}
 	.md-dl.add .md-dw {
-		background: rgb(from var(--ok) r g b/28%);
+		background: var(--ok-tint-strong);
 	}
 	.md-dl.del .md-dw {
-		background: rgb(from var(--bad) r g b/28%);
+		background: var(--bad-tint-strong);
 	}
 	/* a block folded into a closed <details> whose summary came blocks before it */
 	.md-shut {
@@ -816,10 +816,9 @@
 		}
 	}
 	code.math-err {
-		color: var(--bad);
-		background: light-dark(rgb(from var(--bad) r g b/8%), rgb(from var(--bad) r g b/10%));
-		box-shadow: inset 0 0 0 1px
-			light-dark(rgb(from var(--bad) r g b/18%), rgb(from var(--bad) r g b/22%));
+		color: var(--bad-ink);
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 	.math-display code.math-err {
 		display: inline-block;
@@ -862,7 +861,7 @@
 		overflow: hidden;
 	}
 	.m3d-stage {
-		--m3d-base: light-dark(#8a8f99, #c9cbd1);
+		--m3d-base: light-dark(var(--t3), var(--t2));
 		display: block;
 		width: 100%;
 		height: 320px;

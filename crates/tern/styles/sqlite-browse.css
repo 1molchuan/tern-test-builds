@@ -49,18 +49,18 @@
 		background 0.15s var(--ease);
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			color 0s,
 			background 0s;
 	}
 	&.on {
 		color: var(--t1);
-		background: var(--card);
+		background: var(--bg-4);
 		/* controls-lint: allow document tab merging into its page */
 		box-shadow:
 			0 0 0 1px var(--l2),
-			0 1px 0 var(--card);
+			0 1px 0 var(--bg-4);
 		transition: none;
 	}
 }
@@ -98,7 +98,7 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 }
 
@@ -167,7 +167,7 @@
 	flex: none;
 	padding: 6px 10px;
 	box-shadow: inset 0 -1px 0 var(--l1);
-	background: color-mix(in srgb, var(--t1) 2%, transparent);
+	background: var(--fill-1);
 	animation: sq-br-in 0.22s var(--out);
 	&[hidden] {
 		display: none;
@@ -202,23 +202,22 @@
 	display: flex;
 }
 .sq-br-grid {
-	--gr-bg: var(--card);
 	/* the selection vocabulary on the grid: a selected column's head takes the row heads' tint, the
 	   current cell the house ring drawn inside its box, the editor the same ring under the one
 	   shadow of what floats */
 	&.gr .gr-h.on {
-		background: var(--row-cur-idle);
+		background: var(--fill-3);
 	}
 	&.gr.focused .gr-c.cur::after {
 		box-shadow:
 			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+			inset 0 0 0 3px var(--accent-border);
 	}
 	.gr-ed,
 	.gr-ed:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			0 0 0 4px var(--accent-border),
 			var(--pop-shadow);
 	}
 	/* The Data Browser font (settings: browse_font, browse_font_size) on every
@@ -262,8 +261,8 @@
 	}
 	&::part(icon) {
 		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 10%, transparent);
-		box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 5%, transparent);
+		background: var(--bad-tint);
+		box-shadow: 0 0 0 6px var(--bad-border);
 	}
 }
 .sq-br-msg {
@@ -274,9 +273,9 @@
 	font-size: 12px;
 	line-height: 1.45;
 	white-space: pre-wrap;
-	color: var(--bad);
-	background: color-mix(in srgb, var(--bad) 7%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 18%, transparent);
+	color: var(--bad-ink);
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
 	user-select: text;
 }
 
@@ -307,7 +306,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	&.on {
 		color: var(--t1);

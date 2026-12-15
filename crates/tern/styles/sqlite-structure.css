@@ -38,7 +38,7 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background 0s,
 			color 0s,
@@ -54,15 +54,15 @@
 	&:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&[disabled] {
 		opacity: 0.4;
 		pointer-events: none;
 	}
 	&.danger:hover {
-		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 8%, transparent);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
 		.ico {
 			color: var(--bad);
 		}
@@ -167,7 +167,7 @@
 		box-shadow: none;
 	}
 	&.cur {
-		background: var(--row-cur-idle);
+		background: var(--fill-3);
 		.sq-st-list:focus & {
 			background: var(--row-cur);
 			box-shadow: var(--row-focus);
@@ -203,7 +203,7 @@
 	font: 500 10.5px/17px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
-	background: var(--l1);
+	background: var(--fill-2);
 	&:empty {
 		display: none;
 	}
@@ -218,8 +218,8 @@
 		animation: sqSk 1.6s var(--ease) infinite;
 	}
 	&.bad {
-		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 10%, transparent);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
 	}
 }
 @keyframes sqSk {
@@ -233,8 +233,8 @@
 
 /* text dragged in from another database */
 .sq-st-list.drop {
-	background: rgb(from var(--accent) r g b/5%);
-	box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/35%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 2px var(--accent-ring);
 	border-radius: 8px;
 }
 
@@ -248,7 +248,7 @@
 	font-size: 12.5px;
 	line-height: 1.45;
 	color: var(--t2);
-	background: var(--l1);
+	background: var(--fill-2);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	&.on,
 	.mdl & {
@@ -263,8 +263,8 @@
 	}
 	&.warn {
 		color: var(--t1);
-		background: color-mix(in srgb, var(--warn) 9%, transparent);
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 22%, transparent);
+		background: var(--warn-tint);
+		box-shadow: inset 0 0 0 1px var(--warn-border);
 		.ico {
 			color: var(--warn);
 		}
@@ -323,7 +323,7 @@
 }
 .sq-pr-list {
 	border-radius: 12px;
-	background: light-dark(var(--card), rgba(255, 255, 255, 0.025));
+	background: var(--bg-4);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 1px 2px rgba(0, 0, 0, 0.03);
@@ -438,11 +438,11 @@
 	padding: 8px 10px;
 	border-radius: 8px;
 	font: 11.5px/1.5 var(--sans);
-	color: var(--bad);
+	color: var(--bad-ink);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	background: color-mix(in srgb, var(--bad) 7%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 18%, transparent);
+	background: var(--bad-tint);
+	box-shadow: inset 0 0 0 1px var(--bad-border);
 	user-select: text;
 }
 .sq-pr-foot {

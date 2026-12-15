@@ -11,7 +11,8 @@
 		margin: 4px 12px 0;
 		overflow: hidden;
 		border-radius: 26px;
-		background: #0c0c0e;
+		color-scheme: dark;
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.tn-pp-feed {
@@ -33,7 +34,7 @@
 		height: 200px;
 		margin-left: -100px;
 		border-radius: 22px;
-		border: 4px solid rgba(255, 255, 255, 0.92);
+		border: 4px solid var(--glass-t1);
 		mask:
 			linear-gradient(#000 0 0) top / 52% 4px no-repeat exclude,
 			linear-gradient(#000 0 0) bottom / 52% 4px no-repeat exclude,
@@ -71,7 +72,7 @@
 	.tn-pp-why {
 		margin: 0;
 		font: 500 15px/21px var(--sans);
-		color: rgba(255, 255, 255, 0.86);
+		color: var(--glass-t1);
 		text-align: center;
 		text-wrap: pretty;
 	}
@@ -79,7 +80,7 @@
 		height: 32px;
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background: rgba(255, 255, 255, 0.14);
+		background: var(--fill-3);
 		font: 600 15px/20px var(--sans);
 		color: #fff;
 		&[hidden] {
@@ -111,7 +112,7 @@
 			display: none;
 		}
 		.other {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 	.tn-pp-pi {
@@ -121,7 +122,7 @@
 			height: 18px;
 		}
 		&.ok {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&[hidden] {
 			display: none;
@@ -155,7 +156,7 @@
 		width: 26px;
 		height: 26px;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 		font: 600 13px/16px var(--sans);
 		color: var(--t2);
 	}
@@ -169,7 +170,7 @@
 		gap: 10px;
 		height: 50px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		font: 600 16px/20px var(--sans);
 		color: var(--t1);
 		.ico {
@@ -208,12 +209,12 @@
 		margin: 12px 12px 0;
 		padding: 18px 0 4px;
 		border-radius: 26px;
-		background: var(--ps-face);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		animation: tnPpRise 0.42s var(--out);
 		.ps-group {
 			margin: 14px 12px 0;
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		.ps-row {
 			min-height: var(--tp-row, 44px);
@@ -240,9 +241,9 @@
 		width: 52px;
 		height: 52px;
 		border-radius: 16px;
-		background: color-mix(in srgb, var(--accent) 16%, transparent);
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
-		color: var(--accent);
+		background: var(--accent-tint-strong);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
+		color: var(--accent-ink);
 		.ico {
 			width: 24px;
 			height: 24px;
@@ -268,9 +269,9 @@
 	.tn-card .tn-pp-left,
 	.tn-pp-left {
 		font-variant-numeric: tabular-nums;
-		color: var(--ok);
+		color: var(--ok-ink);
 		&.out {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	.tn-pp-note {

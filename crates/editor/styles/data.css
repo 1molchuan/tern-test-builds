@@ -102,7 +102,7 @@
 		height: 13px;
 	}
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 		transition: none;
 	}
@@ -117,7 +117,7 @@
 	margin: 10px 12px 4px;
 	padding: 10px 14px 10px 12px;
 	border-radius: var(--r-card);
-	background: rgb(from var(--warn) r g b/12%);
+	background: var(--warn-tint);
 	&[hidden] {
 		display: none;
 	}
@@ -226,7 +226,7 @@
 		display: none;
 	}
 	&:hover {
-		background-color: var(--row-hover);
+		background-color: var(--fill-2);
 		transition: background-color 0s;
 		.ed-dt-grip,
 		.ed-dt-acts {
@@ -243,7 +243,7 @@
 			z-index: -1;
 			pointer-events: none;
 			border-radius: inherit;
-			background-color: var(--row-cur-idle);
+			background-color: var(--fill-3);
 		}
 		.ed-dt-acts {
 			opacity: 1;
@@ -426,14 +426,14 @@
 	font: 11px/16px var(--sans);
 	&:hover,
 	&:focus-visible {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 	}
 }
 
 .ed-dt-row mark {
 	border-radius: 2px;
-	background: rgb(from var(--warn) r g b/30%);
+	background: var(--warn-tint-strong);
 	color: inherit;
 }
 
@@ -443,7 +443,7 @@
 	width: 28px;
 	height: 16px;
 	border-radius: 999px;
-	background: light-dark(var(--l3), rgb(255 255 255/13%));
+	background: var(--fill-4);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	transition: background 0.25s var(--out);
 	.knob {
@@ -453,7 +453,7 @@
 		width: 12px;
 		height: 12px;
 		border-radius: 999px;
-		background: #fff;
+		background: light-dark(var(--bg-3), var(--t1));
 		box-shadow:
 			0 1px 2px rgb(0 0 0/25%),
 			0 0 0 0.5px rgb(0 0 0/6%);
@@ -474,11 +474,11 @@
 	height: 20px;
 	padding: 0 7px;
 	border-radius: var(--ctl-r-sm);
-	background: var(--l1);
+	background: var(--fill-2);
 	color: var(--t1);
 	transition: background-color 0.15s var(--ease);
 	&:hover {
-		background: var(--l2);
+		background: var(--fill-3);
 		transition: none;
 	}
 	&.add {
@@ -493,7 +493,7 @@
 			height: 11px;
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 		}
 	}
@@ -506,7 +506,7 @@
 	height: 18px;
 	padding: 0 6px;
 	border-radius: 4px;
-	background: var(--l1);
+	background: var(--fill-2);
 	font: 500 11px/16px var(--sans);
 	color: var(--t2);
 }
@@ -549,7 +549,7 @@
 		height: 22px;
 		padding: 0 8px;
 		border-radius: var(--ctl-r-sm);
-		background: rgb(from var(--bad) r g b/10%);
+		background: var(--bad-tint);
 		font: 500 12px/16px var(--sans);
 		color: var(--bad-ink);
 		cursor: default;
@@ -559,7 +559,7 @@
 			color: var(--t1);
 		}
 		&:hover {
-			background: rgb(from var(--bad) r g b/16%);
+			background: var(--bad-tint-strong);
 		}
 	}
 	.fixk {
@@ -612,7 +612,7 @@
 		box-shadow: inset 0 0 0 1.25px currentColor;
 	}
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 }
@@ -648,14 +648,14 @@
 	}
 	&.dt-gr:hover .ed-dt-v,
 	&.dt-ga:hover .ed-dt-v {
-		background-color: var(--row-hover);
+		background-color: var(--fill-2);
 	}
 	&.dt-gr:active .ed-dt-v,
 	&.dt-ga:active .ed-dt-v {
 		background-color: var(--row-press);
 	}
 	&.on .ed-dt-v {
-		background-color: var(--row-cur-idle);
+		background-color: var(--fill-3);
 	}
 	.ed-dt:focus-within &.on .ed-dt-v {
 		background-color: var(--row-cur);
@@ -698,7 +698,7 @@
 	&.dt-gh {
 		.ed-dt-v {
 			border-radius: 8px 8px 0 0;
-			background: var(--tbl-head, var(--l1));
+			background: var(--bg-4, var(--fill-2));
 			font: 12px/16px var(--sans);
 			color: var(--t3);
 			box-shadow:
@@ -807,17 +807,17 @@
 	gap: 6px;
 	padding: 0 8px 0 6px;
 	border-radius: 6px;
-	background: var(--card);
+	background: var(--bg-4);
 	box-shadow:
 		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+		0 0 0 4px var(--accent-border);
 	&[hidden] {
 		display: none;
 	}
 	&.bad {
 		box-shadow:
 			0 0 0 1px var(--bad),
-			0 0 0 4px rgb(from var(--bad) r g b/18%);
+			0 0 0 4px var(--bad-border);
 	}
 }
 .ed-dt-in {
@@ -856,7 +856,7 @@
 	margin-top: 6px;
 	padding: 2px 6px;
 	border-radius: 4px;
-	background: var(--card);
+	background: var(--bg-4);
 	font: 12px/16px var(--sans);
 	color: var(--bad-ink);
 	white-space: nowrap;
@@ -925,7 +925,7 @@
 		}
 	}
 	&:hover {
-		background: var(--row-hover);
+		background: var(--fill-2);
 	}
 	&:active {
 		background: var(--row-press);
@@ -1000,7 +1000,7 @@
 	max-width: 360px;
 	height: 10px;
 	border-radius: 4px;
-	background: var(--l1);
+	background: var(--fill-2);
 	animation: ed-dt-shimmer 1.4s ease-in-out infinite alternate;
 }
 

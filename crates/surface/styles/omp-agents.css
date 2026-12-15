@@ -136,7 +136,7 @@
 			font: 550 13px/1 var(--sans);
 			text-transform: capitalize;
 			color: var(--t1);
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			box-shadow: inset 0 0 0 1px var(--l2);
 		}
 

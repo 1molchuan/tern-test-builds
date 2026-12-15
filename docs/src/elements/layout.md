@@ -443,13 +443,13 @@ Otherwise `actions` work as on any node.
 Tone and color:
 
 - The ring is `rgb(from var(--tc) r g b / 16%)` (20% in dark), where `--tc` is the tone color set by
-  `[data-tone]`. Untoned cards use `--sf-neutral`; `tone = "neutral"` uses the plain `--l2` hairline.
-- The fill is `--sf-card-bg`, replaced for `success`, `error`, `pending`, `user`, `info` and `neutral`/untoned cards
-  by `--sf-tint-<tone>` when it is defined (see [Variables](../styles/variables.md#context-fills)).
+  `[data-tone]`. Untoned cards use `--t1`; `tone = "neutral"` uses the plain `--l2` hairline.
+- The fill is `--bg-4`; `success`, `error` and `pending` cards take `--ok-tint`, `--bad-tint` and `--live-tint`,
+  `user` and `info` cards `--accent-tint` (see [Variables](../styles/variables.md#hue-roles)).
 - The body gap is `--sf-inner-gap`; the corner radius is `--r-card`; the clamp height is `--sf-clamp`, set inline
   while clamped.
-- The status chip colors from `--cc`: `--sf-muted` (pending, cancelled), `--live` (running), `--sf-ok` (done),
-  `--sf-bad` (error).
+- The status chip colors from `--cc`: `--t3` (pending, cancelled), `--live` (running), `--ok` (done),
+  `--bad` (error).
 - A collapsible head shades with `--sf-shade` on hover.
 - Children of a clamped body get `flex-shrink: 0`: a sheet that lets them shrink breaks the "N more lines" count.
 

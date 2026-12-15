@@ -14,10 +14,6 @@
 	@scope (html.tn-phone) {
 		:host {
 			--gp-bar: var(--ph-bar-h, 56px);
-			--gp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 31, 36, 0.78));
-			--gp-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
-			--gp-prim: var(--accent-fill);
-			--gp-prim-ink: #fff;
 		}
 	}
 }
@@ -67,7 +63,7 @@
 			position: absolute;
 			inset: 0 auto 0 0;
 			width: 50%;
-			background: var(--l1);
+			background: var(--fill-2);
 			transition: transform 0.5s spring(500ms, 0.15);
 		}
 		&.refs .gp-thumb {
@@ -98,7 +94,7 @@
 			height: 20px;
 			padding: 0 6px;
 			border-radius: 999px;
-			background: var(--l2);
+			background: var(--fill-3);
 			font: 500 12px/20px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t2);
@@ -112,7 +108,7 @@
 		height: 40px;
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		font: 500 14px/20px var(--sans);
 		color: var(--t1);
 		&.gone {
@@ -148,7 +144,7 @@
 			padding: 0 12px;
 			border-radius: var(--ctl-r-touch);
 			font: 500 16px/20px var(--sans);
-			color: var(--accent-ink, var(--accent));
+			color: var(--accent-ink);
 		}
 	}
 
@@ -184,6 +180,8 @@
 		--t4: var(--glass-t4);
 		--l1: var(--glass-l1);
 		--l2: var(--glass-l2);
+		--fill-2: var(--glass-l1);
+		--fill-3: var(--glass-l2);
 		/* vibrant words and symbols on the thin button faces; the filled primary, the ahead
 		   count and a detached head keep their own colors */
 		-stencil-vibrancy: primary;
@@ -215,7 +213,7 @@
 		min-width: 44px;
 		padding: 0 13px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		font: 500 16px/20px var(--sans);
 		color: var(--t1);
 		white-space: nowrap;
@@ -231,20 +229,20 @@
 			height: 22px;
 			padding: 0 6px;
 			border-radius: 999px;
-			background: var(--l2);
+			background: var(--fill-3);
 			font: 600 13px/22px var(--sans);
 			font-variant-numeric: tabular-nums;
 			text-align: center;
 		}
 		/* the solid primary: a sync with work to do, a page's main action */
 		&:is(.primary, .gp-prim, .gp-view) {
-			background-color: var(--gp-prim);
+			background-color: var(--accent-fill);
 			box-shadow: none;
-			color: var(--gp-prim-ink);
+			color: #fff;
 			font-weight: 600;
 			transition: transform 0.3s spring(200ms, 0.3);
 			.gp-c {
-				background: light-dark(rgba(255, 255, 255, 0.2), rgba(0, 0, 0, 0.1));
+				background: var(--accent-fill-press);
 			}
 			&:active {
 				transform: scale(0.95);
@@ -271,7 +269,7 @@
 			display: none;
 			margin-left: auto;
 			font: 500 13px/20px var(--sans);
-			color: var(--accent-ink, var(--accent));
+			color: var(--accent-ink);
 			font-variant-numeric: tabular-nums;
 		}
 		&.detached .nm {
@@ -287,7 +285,7 @@
 		background-color: transparent;
 		color: var(--t2);
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 	}
 	/* the sync bar on the 314pt island: the branch pill takes what's left
@@ -308,7 +306,7 @@
 				background-color: transparent;
 				color: var(--t2);
 				&:active {
-					background-color: var(--l1);
+					background-color: var(--fill-2);
 				}
 			}
 			.lb {
@@ -375,10 +373,7 @@
 				background-color: transparent;
 			}
 			&.sel {
-				background-color: light-dark(
-					rgb(from var(--accent) r g b/8%),
-					rgb(from var(--accent) r g b/13%)
-				);
+				background-color: var(--accent-tint);
 			}
 		}
 		.kg-c {
@@ -500,7 +495,7 @@
 		/* a long press lifts the row under the finger */
 		.kg-row.gp-lift {
 			transform: scale(1.02);
-			background: var(--l1);
+			background: var(--fill-2);
 			transition: transform 0.3s spring(500ms, 0.15);
 		}
 	}
@@ -534,10 +529,7 @@
 				opacity: 0.4;
 			}
 			&.gp-pick {
-				background: light-dark(
-					rgb(from var(--accent) r g b/9%),
-					rgb(from var(--accent) r g b/15%)
-				);
+				background: var(--accent-tint);
 				&::before {
 					content: '✓';
 					box-shadow: none;
@@ -567,7 +559,7 @@
 		z-index: 2;
 		overflow-y: auto;
 		scrollbar-width: none;
-		background: var(--tv-bg);
+		background: var(--bg-3);
 		padding: 12px 16px var(--gp-foot);
 	}
 	.gb.gp.gp-refs-on .gp-refs {
@@ -583,8 +575,8 @@
 		height: 44px;
 		padding: 0 16px;
 		border-radius: var(--ctl-r-touch);
-		background: var(--fld-bg);
-		box-shadow: inset 0 0 0 1px var(--fld-line);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
 		color: var(--t3);
 		input {
 			flex: 1;
@@ -629,7 +621,7 @@
 			height: 22px;
 			padding: 0 7px;
 			border-radius: 999px;
-			background: var(--l2);
+			background: var(--fill-3);
 			font: 500 12px/22px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t2);
@@ -652,7 +644,7 @@
 		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		svg {
 			width: 16px;
@@ -661,7 +653,7 @@
 	}
 	.gp-card {
 		border-radius: 16px;
-		background: var(--gp-face);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		overflow: hidden;
 	}
@@ -704,7 +696,7 @@
 		}
 		/* the current branch: a neutral plate and its check */
 		&.cur {
-			background-color: var(--l2);
+			background-color: var(--fill-3);
 			.gp-ri {
 				color: var(--t1);
 			}
@@ -764,7 +756,7 @@
 		height: 24px;
 		padding: 0 8px;
 		border-radius: var(--ctl-r-sm);
-		background: var(--l1);
+		background: var(--fill-2);
 		font: 500 13px/24px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
@@ -774,7 +766,7 @@
 		min-width: 22px;
 		padding: 0 7px;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 		font: 500 12px/22px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
@@ -794,7 +786,7 @@
 		height: 32px;
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		font: 500 14px/20px var(--sans);
 		color: var(--t1);
 	}
@@ -807,7 +799,7 @@
 		padding: 0 10px;
 		/* controls-lint: allow data chip */
 		border-radius: 999px;
-		background: var(--l1);
+		background: var(--fill-2);
 		/* controls-lint: allow data chip */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		font: 500 14px/26px var(--sans);
@@ -874,7 +866,7 @@
 		padding: 6px 2px;
 		margin: -6px 0;
 		font: 15px/22px var(--sans);
-		color: var(--accent-ink, var(--accent));
+		color: var(--accent-ink);
 	}
 	.gp-psec {
 		margin-top: 22px;
@@ -904,7 +896,7 @@
 		/* the hairline starts past the avatar and the gap */
 		& + .gp-prow {
 			box-shadow:
-				inset calc(var(--gp-av) + 12px) 0 0 var(--tv-bg),
+				inset calc(var(--gp-av) + 12px) 0 0 var(--bg-3),
 				inset 0 1px 0 var(--l1);
 		}
 	}
@@ -1013,7 +1005,7 @@
 		animation: gpBud 0.42s spring(500ms, 0.15) 40ms both;
 	}
 	.gp-mg + .gp-mg {
-		border-top: 8px solid light-dark(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.28));
+		border-top: 8px solid var(--bg-1);
 	}
 	.gp-mi {
 		display: flex;
@@ -1066,7 +1058,7 @@
 		.gp-ui {
 			min-height: 0;
 			overflow: hidden;
-			background: light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.18));
+			background: var(--bg-1);
 		}
 		.gp-mi {
 			padding-left: 50px;
@@ -1223,18 +1215,18 @@
 			width: 22px;
 			height: 22px;
 			border-radius: 6px;
-			background: rgb(from var(--warn) r g b/14%);
+			background: var(--warn-tint);
 			color: var(--warn-ink);
 			font-size: 12px;
 			line-height: 22px;
 			text-align: center;
 		}
 		&.A .gp-st {
-			background: rgb(from var(--ok) r g b/14%);
+			background: var(--ok-tint);
 			color: var(--ok-ink);
 		}
 		&.D .gp-st {
-			background: rgb(from var(--bad) r g b/14%);
+			background: var(--bad-tint);
 			color: var(--bad-ink);
 		}
 		.add {
@@ -1294,7 +1286,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 		height: 44px;
 		border-radius: var(--ctl-r-touch);
 		&:active {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		color: var(--t2);
 		svg {
@@ -1350,7 +1342,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 		font: 500 14px/26px var(--sans);
 		color: var(--ink-pen);
 		&.st {
-			background: var(--l1);
+			background: var(--fill-2);
 			box-shadow: inset 0 0 0 1px var(--l2);
 			color: var(--t2);
 		}
@@ -1377,7 +1369,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 		margin: 8px 16px;
 		padding: 0;
 		border-radius: 16px;
-		background: var(--gp-face);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		overflow: hidden;
 	}
@@ -1409,7 +1401,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 			b {
 				margin-right: 8px;
 				font-weight: 400;
-				color: var(--accent-ink, var(--accent));
+				color: var(--accent-ink);
 			}
 		}
 		.gp-kvi {
@@ -1462,7 +1454,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 			box-shadow: none;
 		}
 		.gp-b.gp-prim {
-			background-color: var(--gp-prim);
+			background-color: var(--accent-fill);
 		}
 		.gp-b.gp-bad {
 			color: var(--bad-ink);
@@ -1481,7 +1473,7 @@ html.tn-phone {
 		padding-bottom: 96px;
 	}
 	.ps-sheet.gp-bsheet.has-foot > .ps-foot {
-		background: light-dark(rgba(246, 246, 248, 0.96), rgba(24, 26, 31, 0.96));
+		background: var(--bg-4);
 		box-shadow: 0 -1px 0 var(--l1);
 	}
 	.gp-bsheet .ps-primary {
@@ -1535,7 +1527,7 @@ html.tn-phone {
 		}
 	}
 	.gp-bscreate {
-		color: var(--accent-ink, var(--accent));
+		color: var(--accent-ink);
 		svg {
 			width: 16px;
 			height: 16px;
@@ -1578,7 +1570,7 @@ html.tn-phone {
 				box-shadow: inset 1px 0 0 var(--l2);
 			}
 			&.on {
-				background-color: var(--l1);
+				background-color: var(--fill-2);
 				color: var(--t1);
 			}
 		}
@@ -1610,8 +1602,8 @@ html.tn-phone {
 				font-size: 16px;
 			}
 			.dlg-go {
-				background: var(--gp-prim);
-				color: var(--gp-prim-ink);
+				background: var(--accent-fill);
+				color: #fff;
 			}
 		}
 	}
@@ -1633,7 +1625,7 @@ html.tn-phone {
 				box-shadow: inset 1px 0 0 var(--l2);
 			}
 			&.on {
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			font-size: 15px;
 			.ico {
@@ -1778,14 +1770,14 @@ html.tn-phone {
 		height: 32px;
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
-		background-color: var(--ctl-bg);
+		background-color: var(--fill-2);
 		font-size: 14px;
 		color: var(--t2);
 	}
 	.gp-fcard {
 		margin-top: 6px;
 		border-radius: 16px;
-		background: var(--gp-face);
+		background: var(--fill-1);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.gp-frow {
@@ -1828,10 +1820,10 @@ html.tn-phone .gp-norepo {
 		width: 84px;
 		height: 84px;
 		border-radius: 999px;
-		color: var(--accent-ink, var(--accent));
+		color: var(--accent-ink);
 		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/40%),
-			0 0 0 14px rgb(from var(--accent) r g b/8%);
+			inset 0 0 0 1px var(--accent-ring),
+			0 0 0 14px var(--accent-border);
 		svg {
 			width: 26px;
 			height: 26px;

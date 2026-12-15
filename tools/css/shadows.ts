@@ -27,9 +27,11 @@ import { Glob } from "bun";
 
 /** Tokens that carry a hue: a shadow built from one is tinted. */
 const HUES = [
-	"accent", "accent-fill", "accent-ink", "tc", "a1", "a2", "grad", "ok", "ok-fill", "ok-ink", "warn",
-	"warn-ink", "bad", "bad-fill", "bad-ink", "ink-pen", "tv-sel-a", "tv-sel-b", "tn-sel", "sf-accent",
-	"sf-ok", "sf-warn", "sf-bad", "sf-info", "sf-user", "cc", "tg", "lc", "pk-c", "rail",
+	"tc", "a1", "a2", "grad", "ink-pen", "tv-sel-a", "tv-sel-b", "tn-sel", "sf-info", "sf-user", "cc", "tg", "lc",
+	"pk-c", "rail",
+	...["accent", "ok", "warn", "bad"].flatMap((h) => [
+		h, `${h}-ink`, `${h}-fill`, `${h}-fill-hover`, `${h}-fill-press`, `${h}-tint`, `${h}-tint-strong`, `${h}-border`, `${h}-ring`,
+	]),
 ];
 const HUE_REF = new RegExp(`var\\(\\s*--(?:${HUES.join("|")}|data-(?:tint-)?\\d)\\b`);
 /** Declarations that make a rule a floating surface. */
@@ -112,7 +114,7 @@ function tinted(color: string): string | null {
 		return null;
 	}
 	if (HUE_REF.test(c)) return "built from a hue token";
-	// A token alone, or a color relative to a neutral one (--ink, --l*): left to its definition.
+	// A token alone, or a color relative to a neutral one (--t*, --l*): left to its definition.
 	if (c.includes("var(")) return null;
 	if (/^(rgba?|hsla?|#|[a-z]+$)/i.test(c) && !blackLiteral(c)) return "a color that is not black";
 	if (/^(oklch|oklab|lab|lch|color-mix|color)\(/i.test(c)) return "a color that is not black";

@@ -1044,7 +1044,7 @@ pub(crate) fn standalone_svg(
 		.node(el)
 		.style()
 		.computed
-		.var_color("--page")?
+		.var_color("--bg-2")?
 		.to_rgba8()
 		.rgb()
 		.opaque();

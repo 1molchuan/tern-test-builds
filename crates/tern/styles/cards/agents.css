@@ -117,10 +117,10 @@
 		color: inherit;
 		background: transparent;
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	.wgc-agents-ic {

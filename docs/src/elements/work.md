@@ -408,9 +408,8 @@ button, `value` the selected scope. Plus the common `actions` on the node.
 | Approval chips | `.sf-tool-askchip` (`.dot`), `.sf-tool-approved[data-tone='ok' \| 'bad']` (inner, may change) |
 
 Variables: the clamp height is set inline as `--sf-clamp` on the node while
-`.clamped`. The tints read `--sf-tint-pending` and `--sf-tint-error` when
-defined, else `--live` / `--sf-bad`; `--sf-run-a` is the running tint's
-alpha (0.04 dark, 0.05 light). The approval card's ring and tint, the strip
+`.clamped`. The running and failed tints are `--live-tint` and
+`--bad-tint`. The approval card's ring and tint, the strip
 and the chip's dot read `--warn`. Colors are Tern's semantic token colors
 (see [CSS Variables](../styles/variables.md)). The icon's shimmer, bar and head
 motion and the chip's pulse stop under reduced motion and in still views
@@ -1641,7 +1640,7 @@ switching redraws the block. The chrome stays quiet so the block reads as comman
 output:
 
 - a faint 2px left edge: brighter on hover, tinted `--live` while running and
-  `--sf-bad` after a failed exit;
+  `--bad` after a failed exit;
 - a toolbar at the top right (of what shows, on a block taller than the pane)
   that appears on hover or keyboard focus: the lens
   label (icon plus the program and, for `git`, `cargo`, `docker`, `npm`, `kubectl`,
@@ -1721,7 +1720,7 @@ output lines (selectable text, no hover, wrapping unless virtual). The body's ga
 ```css
 /* A plugin sheet: highlight a failing kubectl lens, and dim it while it runs. */
 .sf-block[data-role='lens.plugin.k8s.get'].failed .sf-table {
-	box-shadow: inset 2px 0 0 var(--sf-bad);
+	box-shadow: inset 2px 0 0 var(--bad);
 }
 .sf-block[data-role='lens.plugin.k8s.get'][data-state='running'] .sf-table {
 	opacity: 0.7;

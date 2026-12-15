@@ -268,7 +268,7 @@
 	/* the contact line: a 1px band just outside the contour, the shadow ladder's edge */
 	.pk-sb-edge {
 		-stencil-shape-stroke: 1px outside;
-		background: var(--pop-edge, var(--l3));
+		background: var(--pop-edge, var(--fill-4));
 	}
 	/* the rim layer is a hairline only where a chat style draws one (the glass lights its own rim) */
 	.pk-sb-rim {
@@ -371,11 +371,11 @@
 		color: var(--pk-ring);
 		pointer-events: auto;
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition-duration: 0s;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 	}
 	.pk-sb-n {
@@ -456,11 +456,11 @@
 			right: 5px;
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			transition-duration: 0.12s, 0s;
 		}
 		&:active {
-			background: var(--l2);
+			background: var(--fill-3);
 		}
 		/* its scope is in the pill, or the row had no room for it */
 		&.off {
@@ -545,7 +545,7 @@
 		}
 		&.hot {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 			.ico {
 				opacity: 1;
 			}
@@ -745,7 +745,7 @@
 	/* the query selected whole (⌘A, Ctrl+A): typing replaces it, ⌫ clears it */
 	.pk-search .q.sel {
 		border-radius: 3px;
-		background: rgb(from var(--accent) r g b/28%);
+		background: var(--accent-tint-strong);
 	}
 	.pk-search .ph {
 		color: var(--t3);
@@ -786,7 +786,7 @@
 			transform 0.3s var(--out);
 	}
 	.pk-esc:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		transition:
 			background-color 0s,
 			transform 0.3s var(--out);
@@ -830,7 +830,7 @@
 			height: 15px;
 		}
 		&:hover {
-			background: var(--l1);
+			background: var(--fill-2);
 			color: var(--t1);
 			transition:
 				background-color 0s,
@@ -867,7 +867,7 @@
 		padding: 0 8px 0 10px;
 		border: 0;
 		border-radius: var(--ctl-r);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		color: var(--t1);
 		font: 500 13px var(--sans);
 		max-width: 160px;
@@ -887,7 +887,7 @@
 		color: var(--t3);
 	}
 	.pk-scopebtn:hover {
-		background: var(--ctl-bg-hover);
+		background: var(--fill-3);
 		transition:
 			background-color 0s,
 			color 0s,
@@ -983,7 +983,7 @@
 		padding: 10px 8px;
 		overflow-y: auto;
 		scrollbar-width: none;
-		background: color-mix(in srgb, var(--t1) 2%, transparent);
+		background: var(--fill-1);
 		box-shadow: inset -1px 0 0 var(--l1);
 	}
 	.sf-picker.narrow .pk-scopes {
@@ -1148,7 +1148,7 @@
 		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
 	}
 	.pk-mark.none {
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 	}
 	/* a provider's logo in the mark's box: its own colors, or the ink for a monochrome one */
@@ -1208,7 +1208,7 @@
 		mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
 		padding: 2px 16px 2px 2px;
 		border-radius: var(--ctl-r);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	/* seg: the segmented recipe (kit .seg.mode-seg), an outlined group with hairline dividers */
 	.pk-tabs.seg .pk-tabs-in {
@@ -1290,7 +1290,7 @@
 		}
 	}
 	.pk-tabs.chips .pk-tab.on {
-		background: var(--l2);
+		background: var(--fill-3);
 		color: var(--t1);
 	}
 	.pk-tabs.chips .pk-tab.on .n {
@@ -1309,7 +1309,7 @@
 		}
 	}
 	.pk-tabs.seg .pk-tab.on {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	/* keyboard focus on the strip: a 1px accent line, no halo */
@@ -1493,7 +1493,7 @@
 		white-space: nowrap;
 	}
 	.pk-row:not(.grp):hover {
-		background: color-mix(in srgb, var(--l1) 60%, transparent);
+		background: color-mix(in srgb, var(--fill-2) 60%, transparent);
 	}
 	.pk-row.sel,
 	.pk-row.sel:hover {
@@ -1608,7 +1608,7 @@
 		box-shadow: 0 1px 0 var(--l1);
 	}
 	.sf-picker.sz-screen .pk-sticky {
-		background: var(--panel);
+		background: var(--bg-3);
 		backdrop-filter: none;
 	}
 	/* a list reading up from its bar (`flow: "up"`) mirrors its groups: each header sits under its
@@ -1770,7 +1770,7 @@
 		border-radius: 5px;
 		font: 500 11px/1 var(--sans);
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.pk-badge[data-tone] {
 		color: var(--tc);
@@ -1779,7 +1779,7 @@
 	.pk-badge[data-tone='neutral'],
 	.pk-badge[data-tone='muted'] {
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	/* tags give way to the label: the strip shrinks and tags that no longer fit
 	   wrap onto a hidden second line, so none is ever cut (the zero-width lead
@@ -1819,7 +1819,7 @@
 	}
 	.pk-chip.on {
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 	}
 	.pk-chip.auto {
@@ -1874,7 +1874,7 @@
 		width: 36px;
 		height: 4px;
 		border-radius: 2px;
-		background: var(--l2);
+		background: var(--fill-3);
 		overflow: hidden;
 	}
 	.pk-meter > i {
@@ -2113,7 +2113,7 @@
 		background: var(--l2);
 	}
 	.pk-g.on::before {
-		background: var(--l4);
+		background: var(--fill-4);
 	}
 	.pk-chev {
 		flex: none;
@@ -2154,8 +2154,8 @@
 		gap: 10px;
 		padding: 0 8px 0 12px;
 		border-radius: 8px;
-		background: rgb(from var(--bad) r g b/8%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/20%);
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 		color: var(--t1);
 		animation: sf-fade 0.16s var(--ease);
 	}
@@ -2269,12 +2269,12 @@
 		max-width: 520px;
 		padding: 18px 20px;
 		border-radius: 12px;
-		background: var(--well);
+		background: var(--bg-1);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		text-align: center;
 	}
 	.pk-err .ic {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	.pk-err .ic .ico {
 		width: 18px;
@@ -2299,7 +2299,7 @@
 		overflow-y: auto;
 		scrollbar-width: thin;
 		padding: 18px 20px 20px;
-		background: color-mix(in srgb, var(--t1) 2%, transparent);
+		background: var(--fill-1);
 		box-shadow: inset 1px 0 0 var(--l1);
 	}
 	.sf-picker.lay-timeline .pk-pv {
@@ -2370,7 +2370,7 @@
 	}
 	.pk-pv-slot .sf-badge:not([data-tone]),
 	.pk-pv-slot .sf-badge[data-tone='neutral'] {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	/* md sheets: the preview is one quiet summary line under the list */
 	.sf-picker.sz-md.pv-below .pk-pv {
@@ -2403,20 +2403,20 @@
 		box-shadow: none;
 	}
 	.pk-pv-slot [data-role^='omp.picker.block']:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	.pk-pv-slot [data-role='omp.picker.block.focused'] {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	/* rewind: the drop warning above the turn */
 	.pk-pv-slot [data-role='omp.rewind.drop'] {
 		font: 500 13px var(--sans);
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 	.pk-sheet.f-preview .pk-pv {
 		box-shadow:
 			inset 1px 0 0 var(--l1),
-			inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			inset 0 0 0 1px var(--accent-ring);
 	}
 	/* the aside card (`preview: "aside"`, fit.rs `Aside`): the preview in a glass card of its own beside
 	   an anchored md sheet, out of the sheet's box (its sibling, as the scope bar is), on the side with
@@ -2476,7 +2476,7 @@
 	.sf-picker.pv-aside .pk-sheet.f-preview ~ .pk-pv {
 		box-shadow:
 			var(--modal-shadow),
-			inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			inset 0 0 0 1px var(--accent-ring);
 	}
 	/* a scatter fills the card: whatever holds it and its plot take the height the heading, the labels
 	   and the legend leave (the chart's y labels follow the plot as drawn) */
@@ -2484,7 +2484,7 @@
 		flex: 1 1 auto;
 		min-height: 0;
 		/* the scatter's labels lift off its line and dots on the card's own face */
-		--chart-halo: rgb(from var(--pop-face) r g b/78%);
+		--chart-halo: rgb(from var(--bg-6) r g b/78%);
 	}
 	.sf-picker.pv-aside .pk-pv-slot .sf:has(.sf-chart[data-kind='scatter']),
 	.sf-picker.pv-aside .pk-pv-slot .sf-chart[data-kind='scatter'] {
@@ -2507,9 +2507,9 @@
 	}
 	/* the pane's hairline frames (omp-chat-console.css): the card is one more box on the pane's color */
 	.sf-chat-console .sf-picker.pv-aside .pk-pv {
-		--chart-halo: var(--cn-pane);
+		--chart-halo: var(--bg-6);
 		border-radius: 6px;
-		background: var(--cn-pane);
+		background: var(--bg-6);
 		backdrop-filter: none;
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
@@ -2554,7 +2554,7 @@
 		flex: 1;
 		height: 26px;
 		border-radius: 999px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		cursor: ew-resize;
 	}
@@ -2571,23 +2571,23 @@
 	/* the fill's colors per heat: one hue, fire-tinted at the top; a bright rim on top */
 	.pk-lv-fill {
 		overflow: hidden;
-		background: flux(0, rgb(128 128 140 / 45%), rgb(128 128 140 / 60%));
+		background: flux(0, var(--t4), var(--t3));
 		box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
 		-stencil-time: 0s;
 		.pk-level[data-heat='1'] & {
-			background: flux(0.2, #0a6fae, #168bd0);
+			background: flux(0.2, var(--data-0), var(--data-4));
 		}
 		.pk-level[data-heat='2'] & {
-			background: flux(0.4, #2f5fe6, #4a8cff);
+			background: flux(0.4, var(--accent-fill), var(--accent));
 		}
 		.pk-level[data-heat='3'] & {
-			background: flux(0.6, #5546e8, #9268f7);
+			background: flux(0.6, var(--live-fill), var(--live));
 		}
 		.pk-level[data-heat='4'] & {
-			background: flux(0.8, #8d34d4, #e8418f);
+			background: flux(0.8, var(--data-7), var(--data-3));
 		}
 		.pk-level[data-heat='5'] & {
-			background: flux(1, #f0441a, #ffc24a);
+			background: flux(1, var(--bad), var(--warn));
 		}
 		.pk-level:not([data-heat='0']) & {
 			animation: pk-lv-clock 60s linear infinite;
@@ -2632,7 +2632,9 @@
 		border-radius: 50%;
 		background: var(--t4);
 		&.lit {
-			background: rgb(255 255 255 / 55%);
+			color: #fff;
+			background: currentColor;
+			opacity: 0.55;
 		}
 		/* under the chip */
 		&.mid {
@@ -2654,7 +2656,7 @@
 		/* controls-lint: allow non-interactive value label on the level slider */
 		border-radius: 999px;
 		/* controls-lint: allow non-interactive value label on the level slider */
-		background: light-dark(rgb(22 22 28 / 64%), rgb(11 11 15 / 42%));
+		background: light-dark(rgb(0 0 0 / 64%), rgb(0 0 0 / 42%));
 		box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
 		transform: translate(-50%, -50%);
 		pointer-events: none;
@@ -2674,7 +2676,8 @@
 	.pk-lv-note {
 		margin-left: -2px;
 		font: 11.5px/1 var(--sans);
-		color: rgb(255 255 255 / 60%);
+		color: #fff;
+		opacity: 0.6;
 	}
 	/* the name (mono) and the note (sans) share a baseline whatever the fonts, each a box the chip's height with its text
 	   centered, which centers the band from ascender to baseline in the pill. The chip stays 18px snug too: shorter, an
@@ -2760,7 +2763,7 @@
 		gap: 0;
 		padding: 2px;
 		border-radius: var(--ctl-r);
-		background: var(--l1);
+		background: var(--fill-2);
 	}
 	/* the strip is a joined track: words in --t2, the chosen one on a flat --l2 plate */
 	.pk-schip {
@@ -2788,7 +2791,7 @@
 	}
 	.pk-schip.on {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	/* keyboard focus on the strip: a 1px accent line, no halo */
 	.pk-sheet.f-strip .pk-schip.sel {
@@ -2821,7 +2824,7 @@
 		padding: 0 10px;
 		border: 0;
 		border-radius: var(--ctl-r);
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 		font: 500 13px var(--sans);
 		color: var(--t1);
 		white-space: nowrap;
@@ -2833,14 +2836,14 @@
 			transform 0.3s var(--out);
 	}
 	.pk-btn:hover {
-		background: var(--ctl-bg-hover);
+		background: var(--fill-3);
 		transition:
 			background-color 0s,
 			color 0s,
 			transform 0.3s var(--out);
 	}
 	.pk-btn:active {
-		background: var(--ctl-bg-press);
+		background: var(--fill-4);
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
 	}
@@ -2856,22 +2859,22 @@
 		background: var(--accent-fill);
 	}
 	.pk-btn.primary:hover {
-		background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+		background: var(--accent-fill-hover);
 	}
 	.pk-btn.primary:active {
-		background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+		background: var(--accent-fill-press);
 	}
 	.pk-btn.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/14%);
+		background: var(--accent-tint);
 	}
 	/* danger: its ink on its own tint (kit .btn.bad) */
 	.pk-btn.danger {
 		color: var(--bad-ink);
-		background: rgb(from var(--bad) r g b/12%);
+		background: var(--bad-tint);
 	}
 	.pk-btn.danger:hover {
-		background: rgb(from var(--bad) r g b/16%);
+		background: var(--bad-tint-strong);
 	}
 	/* disabled: dim, and nothing answers the pointer (no tint, no dip). An opacity, so it holds
 	   whatever ink a chat style gives the bar's buttons */
@@ -2880,7 +2883,7 @@
 		cursor: default;
 	}
 	.pk-btn.off:hover {
-		background: var(--ctl-bg);
+		background: var(--fill-2);
 	}
 	.pk-btn.primary.off:hover {
 		background: var(--accent-fill);
@@ -2932,11 +2935,11 @@
 	/* a nested row outside a tree (a role's fallback chain): 20px in under its parent, on a 1px guide */
 	.sf-picker [data-pk][data-depth] {
 		position: relative;
-		padding-left: calc(var(--pk-row-x, 12px) + 20px * var(--pk-depth, 1));
+		padding-left: calc(12px + 20px * var(--pk-depth, 1));
 		&::before {
 			content: '';
 			position: absolute;
-			left: calc(var(--pk-row-x, 12px) + 8px);
+			left: 20px;
 			top: 0;
 			bottom: 0;
 			width: 1px;

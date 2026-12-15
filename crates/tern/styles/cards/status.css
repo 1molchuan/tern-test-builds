@@ -54,8 +54,8 @@
 		padding: 0 6px;
 		border-radius: 999px;
 		font: 500 10.5px/16px var(--sans);
-		color: var(--warn);
-		background: rgb(from var(--warn) r g b / 12%);
+		color: var(--warn-ink);
+		background: var(--warn-tint);
 	}
 	.wgc-status-note {
 		margin: 0 6px 2px;
@@ -100,7 +100,7 @@
 		&.run {
 			transition: background 0.15s var(--ease);
 			&:hover {
-				background: var(--l1);
+				background: var(--fill-2);
 				transition: none;
 				.wgc-status-label,
 				.wgc-status-chev {
@@ -108,7 +108,7 @@
 				}
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 				transition: none;
 			}
 		}

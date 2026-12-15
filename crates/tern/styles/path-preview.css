@@ -21,7 +21,7 @@
 	> span {
 		position: absolute;
 		height: 0;
-		border-bottom: 1.5px dotted rgb(from var(--accent) r g b / 75%);
+		border-bottom: 1.5px dotted var(--accent-ring);
 		transition: border-color 0.3s var(--out);
 		&.down {
 			border-bottom-style: solid;
@@ -65,7 +65,7 @@
 	width: 100%;
 	overflow: hidden;
 	border-radius: 14px;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 	/* a card lifted over the dim: the modals' shadow ladder */
 	box-shadow: var(--modal-shadow);
 }
@@ -185,7 +185,7 @@
 	/* a press tints at once and lets go over .15s (a row never scales) */
 	transition: background-color 0.15s var(--ease);
 	&:active {
-		background-color: var(--l2);
+		background-color: var(--fill-3);
 		transition: background-color 0s;
 	}
 	.tpp-item:last-child > & {
@@ -213,7 +213,7 @@
 
 .tpp-sep {
 	height: 8px;
-	background: light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%));
+	background: var(--bg-1);
 }
 }
 

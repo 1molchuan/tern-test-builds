@@ -25,7 +25,7 @@
 		height: 10px;
 		overflow: hidden;
 		border-radius: 3px;
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.wg-lines-ticks {
@@ -51,7 +51,7 @@
 		min-width: 3px;
 		box-sizing: border-box;
 		border-radius: 3px;
-		background: var(--l2);
+		background: var(--fill-3);
 		box-shadow: inset 0 0 0 1px var(--l4);
 		transition:
 			left 0.3s var(--out),
@@ -59,8 +59,8 @@
 			background 0.15s var(--ease),
 			box-shadow 0.15s var(--ease);
 		&.back {
-			background: rgb(from var(--accent) r g b / 20%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 75%);
+			background: var(--accent-tint-strong);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 
@@ -76,8 +76,8 @@
 		border-radius: 4px;
 		font-size: 10.5px;
 		font-variant-numeric: tabular-nums;
-		color: var(--accent);
-		background: rgb(from var(--accent) r g b / 12%);
+		color: var(--accent-ink);
+		background: var(--accent-tint);
 		&.on {
 			display: inline-flex;
 		}
@@ -112,7 +112,7 @@
 		}
 		&.live {
 			background: var(--live);
-			box-shadow: 0 0 0 2px rgb(from var(--live) r g b / 22%);
+			box-shadow: 0 0 0 2px var(--live-border);
 		}
 	}
 }

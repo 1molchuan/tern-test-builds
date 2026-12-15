@@ -12,10 +12,7 @@
 	.sf-message {
 		--msg-av: 0px;
 		--msg-col: 0px;
-		--msg-bubble: light-dark(
-			rgb(from var(--accent) r g b / 13%),
-			rgb(from var(--accent) r g b / 24%)
-		);
+		--msg-bubble: var(--accent-tint-strong);
 		--msg-other: light-dark(rgb(from var(--t1) r g b / 6.5%), rgb(from var(--t1) r g b / 8.5%));
 		position: relative;
 		display: grid;
@@ -133,7 +130,7 @@
 			border-radius: 999px;
 			font: 500 12px/1 var(--sans);
 			color: var(--t2);
-			background: var(--chip-bg, var(--l1));
+			background: var(--fill-2, var(--fill-2));
 			box-shadow: inset 0 0 0 1px var(--l2);
 			user-select: none;
 			-webkit-user-select: none;
@@ -145,7 +142,7 @@
 
 			&:hover {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 				box-shadow: inset 0 0 0 1px var(--l3);
 				transition:
 					background-color 0s,
@@ -158,12 +155,12 @@
 				transition: transform 0.1s var(--out);
 			}
 			&.on {
-				color: var(--accent-ink, var(--accent));
-				background: rgb(from var(--accent) r g b / 12%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+				color: var(--accent-ink, var(--accent-ink));
+				background: var(--accent-tint);
+				box-shadow: inset 0 0 0 1px var(--accent-ring);
 			}
 			&.on:hover {
-				background: rgb(from var(--accent) r g b / 18%);
+				background: var(--accent-tint-strong);
 			}
 		}
 		& .sf-msg-emoji {
@@ -226,14 +223,14 @@
 
 			&:hover {
 				color: var(--t1);
-				background: var(--l1);
+				background: var(--fill-2);
 				transition:
 					background-color 0s,
 					color 0s,
 					transform 0.3s var(--out);
 			}
 			&:active {
-				background: var(--l2);
+				background: var(--fill-3);
 				transform: scale(0.97);
 				transition: transform 0.1s var(--out);
 			}

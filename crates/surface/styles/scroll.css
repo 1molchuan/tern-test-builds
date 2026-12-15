@@ -72,7 +72,7 @@
 			width: 6px;
 			height: 0;
 			border-radius: 999px;
-			background: rgb(from var(--t1) r g b / 32%);
+			background: var(--t4);
 			opacity: 0;
 			transition:
 				opacity 300ms var(--ease),
@@ -92,7 +92,7 @@
 		&.can > .sf-scroll-bar.held .sf-scroll-thumb {
 			opacity: 1;
 			width: 8px;
-			background: rgb(from var(--t1) r g b / 46%);
+			background: var(--t3);
 		}
 
 		/* ---------- the pills below are small glass: they flip with what scrolls under them (their
@@ -200,13 +200,13 @@
 			background: var(--pop-fill);
 			backdrop-filter: none;
 			box-shadow:
-				0 0 0 1px rgb(from var(--accent) r g b / 40%),
+				0 0 0 1px var(--accent-ring),
 				0 1px 2px rgb(0 0 0 / 14%),
 				0 1px 2px rgb(0 0 0 / 8%);
 			font: 500 12px/1 var(--sans);
 			letter-spacing: -0.003em;
 			white-space: nowrap;
-			color: var(--accent);
+			color: var(--accent-ink);
 			user-select: none;
 			-webkit-user-select: none;
 			opacity: 0;
@@ -254,11 +254,11 @@
 				pointer-events: auto;
 			}
 			&:hover {
-				background: rgb(from var(--accent) r g b / 9%);
+				background: var(--accent-tint);
 			}
 			&.bare:hover {
 				color: var(--t1);
-				background: rgb(from var(--t1) r g b / 6%);
+				background: var(--fill-2);
 			}
 			&:active {
 				transform: scale(0.95);

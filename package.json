@@ -15,10 +15,11 @@
     }
   },
   "scripts": {
-    "lint": "oxlint --disable-nested-config && oxfmt --check && bun tools/css/shadows.ts && bun tools/css/exits.ts && bun tools/css/controls.ts",
+    "lint": "oxlint --disable-nested-config && oxfmt --check && bun tools/css/shadows.ts && bun tools/css/exits.ts && bun tools/css/controls.ts && bun tools/css/color-lint.ts",
     "lint:shadows": "bun tools/css/shadows.ts",
     "lint:exits": "bun tools/css/exits.ts",
     "lint:controls": "bun tools/css/controls.ts",
+    "lint:colors": "bun tools/css/color-lint.ts",
     "lint:scopes": "bun tools/css/scopes.ts",
     "typecheck": "bun run --filter '@stencil-hq/tern' typecheck",
     "format": "oxfmt",

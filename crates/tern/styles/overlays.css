@@ -173,12 +173,12 @@
 }
 .tn-pl-item.danger {
 	.ck-ic {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	&[aria-selected='true'] {
-		background: rgb(from var(--bad) r g b/8%);
+		background: var(--bad-tint);
 		.ck-label {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 }
@@ -201,12 +201,12 @@
 			height: 13px;
 		}
 		&:hover {
-			background: var(--l2);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 		&.danger:hover {
-			background: rgb(from var(--bad) r g b/10%);
-			color: var(--bad);
+			background: var(--bad-tint);
+			color: var(--bad-ink);
 		}
 	}
 }
@@ -245,7 +245,7 @@
 .ck-item[aria-selected='true'] .tn-keys .kbd,
 .tn-pl-item[aria-selected='true'] > .ck-hint .kbd {
 	color: var(--t2);
-	background: light-dark(var(--card), var(--l2));
+	background: var(--bg-4);
 }
 .tn-pl-empty {
 	display: flex;
@@ -304,11 +304,11 @@
 		color 0.15s var(--ease);
 	&:hover {
 		color: var(--t2);
-		background: var(--l1);
+		background: var(--fill-2);
 		transition: none;
 	}
 	&:active {
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	&.on {
 		color: var(--accent-ink);
@@ -349,7 +349,7 @@
 			color 0.15s var(--ease);
 		&:hover {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/9%);
+			background: var(--accent-tint);
 			transition: none;
 		}
 	}
@@ -488,7 +488,7 @@
 	font-size: 12px;
 	font-weight: 500;
 	color: var(--t2);
-	background: var(--l2);
+	background: var(--fill-3);
 	white-space: nowrap;
 }
 /* a knob: its name and value over the slider; the focused one reads
@@ -598,7 +598,7 @@
 		height: 10px;
 		border-radius: 999px;
 		overflow: hidden;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sld-fill {
 		position: absolute;
@@ -768,7 +768,7 @@
 	--lb-bar: 48px;
 	--lb-under: 32px;
 	/* the backdrop, which a pull fades (lightbox/pull.rs) */
-	--lb-dim: rgba(6, 6, 8, 0.95);
+	--lb-dim: rgb(0 0 0/95%);
 	background-color: var(--lb-dim);
 	backdrop-filter: blur(14px) saturate(120%);
 	animation: tnLbIn 0.2s var(--out);
@@ -883,7 +883,7 @@
 		background: none;
 	}
 	.ed-video-stage {
-		--ed-video-bg: rgb(0 0 0 / 0%);
+		--ed-video-bg: transparent;
 	}
 }
 .tn-lb-nav {
@@ -905,7 +905,7 @@
 		place-items: center;
 	}
 	&:hover {
-		background: rgba(255, 255, 255, 0.16);
+		background: var(--fill-4);
 	}
 	.ico {
 		width: 18px;
@@ -979,7 +979,7 @@
 	position: fixed;
 	inset: 0;
 	outline: none;
-	background: rgba(6, 6, 8, 0.72);
+	background: rgb(0 0 0/72%);
 	backdrop-filter: blur(10px) saturate(110%);
 	animation: tnLbIn 0.2s var(--out);
 }
@@ -987,7 +987,8 @@
 	position: absolute;
 	.cv {
 		--canvas-page: transparent;
-		--canvas-handle: #fff;
+		/* white knobs over the scrim, as a switch's */
+		--canvas-handle: light-dark(var(--bg-3), var(--t1));
 	}
 }
 /* the picture's edge on the scrim: a hairline and a soft drop, under the canvas (inset by its
@@ -1052,7 +1053,7 @@
 	}
 	&:hover {
 		color: var(--t1);
-		background: rgba(255, 255, 255, 0.08);
+		background: var(--fill-2);
 	}
 	&.on,
 	&.on:hover {
@@ -1075,7 +1076,7 @@
 	/* Escape armed it: the next one discards the drawing */
 	.armed,
 	.armed:hover {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 .tn-an-dot {
@@ -1094,7 +1095,7 @@
 		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 	}
 	&:hover {
-		background: rgba(255, 255, 255, 0.08);
+		background: var(--fill-2);
 	}
 	&.on i {
 		box-shadow:
@@ -1146,8 +1147,8 @@ html.tn-touch:not(.tn-desk) .tn-an {
 	box-shadow: inset 0 0 0 1.5px var(--accent);
 	background: repeating-linear-gradient(
 		45deg,
-		color-mix(in srgb, var(--accent) 22%, transparent) 0 6px,
-		color-mix(in srgb, var(--accent) 8%, transparent) 6px 12px
+		var(--accent-tint-strong) 0 6px,
+		var(--accent-tint) 6px 12px
 	);
 	&[hidden] {
 		display: none;
@@ -1171,7 +1172,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 		z-index: 40;
 	}
 	.tn-lb.phone {
-		--lb-dim: var(--page);
+		--lb-dim: var(--bg-2);
 		backdrop-filter: none;
 		.tn-lb-frame {
 			position: absolute;
@@ -1196,7 +1197,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 			width: 44px;
 			height: 44px;
 			margin-top: -22px;
-			background-color: rgba(255, 255, 255, 0.1);
+			background-color: var(--fill-3);
 			&.prev {
 				left: 8px;
 			}
@@ -1362,7 +1363,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 			height: 20px;
 		}
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 		}
 		&[aria-pressed='true'] {
 			color: var(--t1);
@@ -1380,7 +1381,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 			color: #fff;
 			background-color: var(--accent-fill);
 			&:active {
-				background-color: color-mix(in srgb, var(--accent-fill), light-dark(black, white) 12%);
+				background-color: var(--accent-fill-hover);
 			}
 		}
 	}
@@ -1426,7 +1427,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 		font: 500 14px/20px var(--sans);
 		color: var(--t2);
 		background: var(--pop-fill);
-		backdrop-filter: glass(frosted, var(--pop-face));
+		backdrop-filter: glass(frosted, var(--bg-6));
 		box-shadow: var(--pop-shadow);
 		pointer-events: none;
 		animation: tnLbHint 0.3s var(--ease) 3.5s forwards;
@@ -1597,7 +1598,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 		}
 		/* the current choice (a picture in picture's corner): the neutral plate, never accent */
 		&.on {
-			background: var(--row-cur-idle);
+			background: var(--fill-3);
 			color: var(--t1);
 		}
 	}
@@ -1710,7 +1711,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 	}
 	/* a hint of ink on the glass (or into a solid layout's fill) */
 	&.click:hover {
-		background: color-mix(in srgb, var(--pop-fill), var(--ink) 3%);
+		background: color-mix(in srgb, var(--pop-fill), var(--t1) 3%);
 	}
 	/* its action's accent ink paints on the glass */
 	.toast-act {
@@ -1748,7 +1749,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 	}
 	/* a header icon tile is neutral; only warn and danger icons carry color */
 	.mdl-ic:not(.warn, .danger, .bad) {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t2);
 	}
 	/* a command in the copy never splits across lines */
@@ -1863,7 +1864,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 	flex: 1;
 	min-height: 0;
 	display: flex;
-	background: var(--tv-bg);
+	background: var(--bg-3);
 }
 /* a Files pane row's hover card (quicklook.rs open_row, files/flyout.rs): right of the pane, its top at
    the row's, a notch pointing at the row (its top set inline at the row's middle); it holds no focus */
@@ -1922,10 +1923,10 @@ html.tn-touch:not(.tn-desk) .tn-an {
 	font: 500 11px var(--sans);
 	font-variant-numeric: tabular-nums;
 	.a {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	.d {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 .tn-ql-chip {
@@ -1935,7 +1936,7 @@ html.tn-touch:not(.tn-desk) .tn-an {
 	height: 18px;
 	padding: 0 6px;
 	border-radius: var(--r-chip);
-	background: var(--l1);
+	background: var(--fill-2);
 	font-size: 11px;
 	font-weight: 500;
 	color: var(--t3);

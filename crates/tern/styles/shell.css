@@ -15,11 +15,6 @@
 		container-name: tn-win;
 	}
 
-	/* ---------- glass (windows): the panel is the profile's black at .6 */
-	:scope.glass {
-		--panel: light-dark(rgba(251, 251, 250, 0.8), rgba(0, 0, 0, 0.6));
-	}
-
 	/* Embedded TSP panes use the entire canvas. */
 	:scope.tn-embed {
 		#tabbar,
@@ -45,7 +40,7 @@
 		position: fixed;
 		inset: 0;
 		z-index: 10;
-		background: var(--panel);
+		background: var(--bg-3);
 		/* clip, not hidden: as a scroll container, the parked pile hanging below
 		   the edge gave it room to scroll, and scrollIntoView (omp's rewind page)
 		   shifted the whole stage up */
@@ -72,7 +67,7 @@
 /* A needs-you card locates its source across the pane and both tab strips. */
 @scope (.tn-nd-locate) {
 	:scope {
-		outline: 1.5px solid rgb(from var(--accent) r g b/70%);
+		outline: 1.5px solid var(--accent-ring);
 		outline-offset: -1.5px;
 	}
 }
@@ -94,8 +89,8 @@
 		align-items: center;
 		font: 500 11px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
-		color: var(--bad);
-		background: rgb(from var(--bad) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
+		color: var(--bad-ink);
+		background: var(--bad-tint);
+		box-shadow: inset 0 0 0 1px var(--bad-border);
 	}
 }

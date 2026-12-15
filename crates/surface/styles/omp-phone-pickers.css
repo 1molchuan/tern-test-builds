@@ -58,7 +58,7 @@
 					max-height: none;
 					padding-bottom: var(--tn-home, 0px);
 					border-radius: var(--ph-sheet-top-r);
-					background: var(--pop-face);
+					background: var(--bg-6);
 					backdrop-filter: none;
 				}
 			}
@@ -180,7 +180,7 @@
 				box-shadow: none;
 				color: var(--t2);
 				&:active {
-					background: var(--l1);
+					background: var(--fill-2);
 				}
 				.ico {
 					width: 20px;
@@ -197,8 +197,8 @@
 				margin: 4px 16px 8px;
 				padding: 0 14px;
 				border-radius: var(--ctl-r-touch);
-				background: var(--fld-bg);
-				box-shadow: inset 0 0 0 1px var(--fld-line);
+				background: var(--bg-1);
+				box-shadow: inset 0 0 0 1px var(--l1);
 				font-size: 16px;
 				&.sf-hidden {
 					display: none;
@@ -232,7 +232,7 @@
 						box-shadow: inset 1px 0 0 var(--l2);
 					}
 					&.on {
-						background-color: var(--l1);
+						background-color: var(--fill-2);
 						color: var(--t1);
 					}
 				}
@@ -246,7 +246,7 @@
 					overflow-x: auto;
 					padding: 2px;
 					border-radius: var(--ctl-r-touch);
-					background: var(--ctl-bg);
+					background: var(--fill-2);
 					scrollbar-width: none;
 				}
 				&.chips .pk-segb {
@@ -257,7 +257,7 @@
 					font: 500 14px/1 var(--sans);
 					color: var(--t2);
 					&.on {
-						background-color: var(--l2);
+						background-color: var(--fill-3);
 						color: var(--t1);
 					}
 				}
@@ -286,7 +286,7 @@
 					overflow-x: auto;
 					padding: 2px;
 					border-radius: var(--ctl-r-touch);
-					background: var(--ctl-bg);
+					background: var(--fill-2);
 					box-shadow: none;
 					scrollbar-width: none;
 				}
@@ -304,7 +304,7 @@
 						font-variant-numeric: tabular-nums;
 					}
 					&.on {
-						background-color: var(--l2);
+						background-color: var(--fill-3);
 						color: var(--t1);
 					}
 				}
@@ -324,7 +324,7 @@
 				}
 				/* the chosen model: a neutral plate; its check says which */
 				&.cur {
-					background-color: var(--l2);
+					background-color: var(--fill-3);
 				}
 				&.grp {
 					padding: 0 16px 8px;
@@ -405,7 +405,7 @@
 			&.has-cur .pk-cur {
 				width: 20px;
 				height: 20px;
-				color: var(--success, #30d158);
+				color: var(--ok-ink);
 				.ico {
 					width: 18px;
 					height: 18px;
@@ -480,7 +480,7 @@
 				background: none;
 				color: var(--t2);
 				&:active {
-					background: var(--l1);
+					background: var(--fill-2);
 				}
 			}
 			.pk-strip {
@@ -495,7 +495,7 @@
 					height: 32px;
 					padding: 0 12px;
 					border-radius: var(--ctl-r-touch);
-					background-color: var(--ctl-bg);
+					background-color: var(--fill-2);
 					box-shadow: none;
 					font-size: 14px;
 				}
@@ -522,7 +522,7 @@
 				display: flex;
 				padding: 2px;
 				border-radius: var(--ctl-r-touch);
-				background: var(--ctl-bg);
+				background: var(--fill-2);
 				overflow-x: auto;
 				scrollbar-width: none;
 				touch-action: pan-x;
@@ -543,7 +543,7 @@
 					background-color 0.2s,
 					color 0.2s;
 				&.on {
-					background-color: var(--l2);
+					background-color: var(--fill-3);
 					color: var(--t1);
 				}
 			}
@@ -574,7 +574,7 @@
 			.pk-pmenu {
 				position: relative;
 				border-radius: 28px;
-				background: var(--pop-face);
+				background: var(--bg-6);
 				box-shadow:
 					0 0 0 0.5px var(--pop-edge),
 					0 24px 60px -16px rgb(0 0 0 / 70%);
@@ -667,7 +667,7 @@
 					}
 				}
 				&.danger {
-					color: var(--error, #ff453a);
+					color: var(--bad-ink);
 				}
 			}
 
@@ -763,7 +763,7 @@
 			}
 			.pg-group {
 				border-radius: 22px;
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			.pg-row {
 				position: relative;
@@ -788,11 +788,11 @@
 					z-index: 2;
 					transition: none;
 					border-radius: 16px;
-					background-color: var(--l2);
+					background-color: var(--fill-3);
 					box-shadow: 0 12px 30px -8px rgb(0 0 0 / 60%);
 				}
 				&.pg-danger {
-					color: var(--error, #ff453a);
+					color: var(--bad-ink);
 				}
 			}
 			.pg-n {
@@ -836,7 +836,7 @@
 				touch-action: none;
 			}
 			.pg-add {
-				color: var(--accent);
+				color: var(--accent-ink);
 				.pg-plus {
 					display: inline-flex;
 					width: 14px;
@@ -848,7 +848,7 @@
 				width: 51px;
 				height: 31px;
 				border-radius: 999px;
-				background: var(--l3);
+				background: var(--fill-4);
 				transition: background-color 0.2s;
 				> i {
 					position: absolute;
@@ -857,12 +857,12 @@
 					width: 27px;
 					height: 27px;
 					border-radius: 50%;
-					background: #fff;
+					background: light-dark(var(--bg-3), var(--t1));
 					box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
 					transition: transform 0.5s spring(500ms, 0.15);
 				}
 				&.on {
-					background: var(--success, #30d158);
+					background: var(--ok-fill);
 					> i {
 						transform: translateX(20px);
 					}
@@ -882,7 +882,7 @@
 				padding: 0 8px 0 18px;
 				border-radius: 999px;
 				/* over the sheet's glass: solid, never a second glass */
-				background: var(--pop-face);
+				background: var(--bg-6);
 				box-shadow:
 					0 0 0 0.5px var(--pop-edge),
 					0 16px 40px -12px rgb(0 0 0 / 70%);
@@ -900,7 +900,7 @@
 				}
 				.ic {
 					display: inline-flex;
-					color: var(--success, #30d158);
+					color: var(--ok-ink);
 				}
 				.undo {
 					height: 40px;
@@ -965,7 +965,7 @@
 			}
 			.ck {
 				display: none;
-				color: var(--accent);
+				color: var(--accent-ink);
 				.ico {
 					width: 16px;
 					height: 16px;
@@ -975,7 +975,7 @@
 				display: inline-flex;
 			}
 			&.hover {
-				background-color: var(--l2);
+				background-color: var(--fill-3);
 			}
 		}
 	}

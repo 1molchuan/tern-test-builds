@@ -96,8 +96,8 @@
 	padding: 0 10px;
 	border: 0;
 	border-radius: var(--ctl-r);
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	font-size: 13px;
 	color: var(--t1);
 	transition: box-shadow 0.15s var(--ease);
@@ -106,7 +106,7 @@
 	}
 	/* focused the moment the dialog opens: an accent hairline, no glow */
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		transition: box-shadow 0s;
 	}
 	/* multi-line: the frame keeps the padding; the kit grows the input by rows (TextArea::min_rows) */
@@ -148,7 +148,7 @@
 				background-color 0s;
 		}
 		&:active {
-			background-color: var(--l1);
+			background-color: var(--fill-2);
 			transition: none;
 		}
 		.ico {
@@ -157,10 +157,10 @@
 		}
 		&.on {
 			color: var(--t1);
-			background: var(--l1);
+			background: var(--fill-2);
 		}
 		&:focus-visible {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 	}
 	> button:not(:first-of-type):not(:focus-visible) {
@@ -178,8 +178,8 @@
 	white-space: nowrap;
 	font-size: 12px;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/7%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/18%);
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent-border);
 	.ico {
 		width: 12px;
 		height: 12px;
@@ -187,7 +187,7 @@
 	}
 	&.empty {
 		color: var(--t4);
-		background: var(--l1);
+		background: var(--fill-2);
 		box-shadow: none;
 	}
 }
@@ -228,10 +228,10 @@
 		color: #fff;
 		--btn-shadow: none;
 		&:hover {
-			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+			background: var(--accent-fill-hover);
 		}
 		&:active {
-			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+			background: var(--accent-fill-press);
 		}
 	}
 }
@@ -240,7 +240,7 @@
    only dims */
 #dlg .dlg-go.dim {
 	color: var(--t1);
-	background: var(--ctl-bg);
+	background: var(--fill-2);
 	--btn-shadow: none;
 	opacity: 0.5;
 }
@@ -260,12 +260,12 @@
 	height: var(--ctl-h);
 	padding: 0 6px 0 9px;
 	border-radius: var(--ctl-r);
-	background: var(--fld-bg);
-	box-shadow: inset 0 0 0 1px var(--fld-line);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	color: var(--t3);
 	transition: box-shadow 0.15s var(--ease);
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
 		transition: box-shadow 0s;
 	}
 	> .ico {
@@ -303,8 +303,8 @@
 	border-radius: 999px;
 	font: 500 11px/1 var(--sans);
 	color: var(--ok-ink);
-	background: rgb(from var(--ok) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/20%);
+	background: var(--ok-tint);
+	box-shadow: inset 0 0 0 1px var(--ok-border);
 	.ico {
 		width: 10px;
 		height: 10px;
@@ -321,7 +321,7 @@
 	margin-top: 6px;
 	border-radius: 8px;
 	overflow: hidden;
-	background: light-dark(var(--well), rgba(255, 255, 255, 0.025));
+	background: light-dark(var(--bg-1), var(--fill-1));
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .pp-here {
@@ -385,7 +385,7 @@
 		border-radius: 4px;
 		font: 500 10px/1 var(--sans);
 		color: var(--ok-ink);
-		background: rgb(from var(--ok) r g b/10%);
+		background: var(--ok-tint);
 	}
 }
 .pp-item {
@@ -398,7 +398,7 @@
 	font-size: 13px;
 	color: var(--t2);
 	&:hover {
-		background: var(--l1);
+		background: var(--fill-2);
 		color: var(--t1);
 	}
 	&.on {
@@ -428,7 +428,7 @@
 		border-radius: 4px;
 		font: 500 10px/1 var(--sans);
 		color: var(--ok-ink);
-		background: rgb(from var(--ok) r g b/10%);
+		background: var(--ok-tint);
 	}
 }
 .pp-empty {
@@ -487,7 +487,7 @@
 }
 :scope .dlg-in.bad,
 :scope .dlg-in.bad:focus-within {
-	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+	box-shadow: inset 0 0 0 1px var(--bad-ring);
 }
 :scope .mdl-err {
 	margin: 2px 20px 0;

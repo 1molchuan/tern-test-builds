@@ -26,7 +26,7 @@
 		flex: 1;
 		height: 4px;
 		border-radius: 999px;
-		background: var(--l2);
+		background: var(--fill-3);
 	}
 	.sld-fill {
 		position: absolute;
@@ -47,7 +47,7 @@
 		height: 14px;
 		margin-left: -7px;
 		border-radius: 999px;
-		background: light-dark(#fff, #e4e4e8);
+		background: light-dark(var(--bg-3), var(--t1));
 		box-shadow:
 			0 0 0 0.5px rgba(0, 0, 0, 0.2),
 			0 1px 3px rgba(0, 0, 0, 0.18);
@@ -62,7 +62,7 @@
 	.sld-track:focus-visible .sld-thumb {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+			0 0 0 4px var(--accent-border);
 	}
 	&.drag {
 		.sld-fill {

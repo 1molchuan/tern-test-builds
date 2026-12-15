@@ -326,7 +326,7 @@ translucent backdrop.
 .gray, .blur, .hue, .dim { background: linear-gradient(135deg, var(--a1), var(--a2)); }
 .glow { background: var(--accent); }
 .soft { box-shadow: 0 6px 16px -4px var(--shade); }
-.ring { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgb(from var(--accent) r g b / 25%); }
+.ring { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-border); }
 .inset { box-shadow: inset 0 2px 6px var(--shade); }
 .glow { filter: drop-shadow(0 0 8px var(--accent)); }
 .gray { filter: grayscale(1); }
@@ -903,7 +903,7 @@ fills holes earlier items left), in implicit tracks sized by `grid-auto-rows` / 
 	grid-template-columns: 120px repeat(2, minmax(0, 1fr));
 	gap: 6px;
 }
-.board > div { padding: 8px; border-radius: 6px; background: rgb(from var(--accent) r g b / 14%); }
+.board > div { padding: 8px; border-radius: 6px; background: var(--accent-tint-strong); }
 .board .tall { grid-row: span 2; }
 .board .wide { grid-column: 2 / span 2; }
 ```

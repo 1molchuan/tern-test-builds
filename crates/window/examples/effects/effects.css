@@ -1,5 +1,5 @@
 /* Native CSS extensions: this sheet is the effect authoring surface. */
-body { margin: 0; background: var(--page); color: var(--t1); font-family: var(--sans); font-size: 13px; }
+body { margin: 0; background: var(--bg-2); color: var(--t1); font-family: var(--sans); font-size: 13px; }
 .fx-top {
   position: fixed; left: 0; top: 0; right: 0; height: 56px; padding: 0 18px 0 88px; display: flex; align-items: center; gap: 14px; background: var(--topbar-bg); -webkit-app-region: drag;
   h1 { font-size: 16px; font-weight: 550; letter-spacing: -.02em; margin: 0; white-space: nowrap; }
@@ -9,10 +9,10 @@ body { margin: 0; background: var(--page); color: var(--t1); font-family: var(--
 .fx-grid {
   position: fixed; inset: 66px 14px 106px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 12px;
   .fx-tile {
-    min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px; gap: 7px; border-radius: var(--r-panel); background: var(--panel); box-shadow: 0 0 0 1px var(--l1);
+    min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px; gap: 7px; border-radius: var(--r-panel); background: var(--bg-3); box-shadow: 0 0 0 1px var(--l1);
     h2 { margin: 0; font-size: 14px; line-height: 18px; font-weight: 550; letter-spacing: -.014em; }
     .fx-detail { color: var(--t3); font-size: 11.5px; line-height: 15px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .fx-stage { position: relative; flex: 1; min-height: 78px; overflow: hidden; border-radius: 10px; background-color: var(--well); }
+    .fx-stage { position: relative; flex: 1; min-height: 78px; overflow: hidden; border-radius: 10px; background-color: var(--bg-1); }
     .fx-tools { display: flex; align-items: center; gap: 3px; min-height: 25px; }
     .fx-tools .btn { padding: 0 6px; font-size: 10.5px; }
     .fx-caption { font-size: 10.5px; color: var(--t3); }
@@ -77,11 +77,11 @@ body { margin: 0; background: var(--page); color: var(--t1); font-family: var(--
 .fx-number { font: 28px var(--mono); font-variant-numeric: tabular-nums; color: var(--accent-ink); -stencil-text-offset: 0px 18px; -stencil-text-blur: 2px; -stencil-text-duration: 350ms; &.numeric { -stencil-text-effect: numeric; } }
 @keyframes fx-reveal { from { -stencil-progress: 0; } to { -stencil-progress: 1; } }
 .fx-snapshot-stage {
-  background-image: repeating-linear-gradient(135deg, var(--well) 0 8px, var(--l1) 8px 9px);
+  background-image: repeating-linear-gradient(135deg, var(--bg-1) 0 8px, var(--l1) 8px 9px);
   &::before { content: "Sibling"; position: absolute; right: 8px; top: 10px; width: 62px; height: 68px; background: var(--warn); color: var(--t1); border-radius: 8px; padding: 8px; font-size: 10px; }
   &.mirror { -stencil-background-extension: mirror; }
   .fx-source {
-    position: absolute; left: 16px; top: 8px; width: 245px; height: 72px; padding: 12px; display: flex; flex-direction: column; gap: 7px; background: var(--raise); border-radius: 12px; transform: rotate(-3deg); overflow: hidden; box-shadow: 0 0 0 1px var(--l3), 0 5px 14px var(--l2);
+    position: absolute; left: 16px; top: 8px; width: 245px; height: 72px; padding: 12px; display: flex; flex-direction: column; gap: 7px; background: var(--bg-5); border-radius: 12px; transform: rotate(-3deg); overflow: hidden; box-shadow: 0 0 0 1px var(--l3), 0 5px 14px var(--l2);
     -stencil-snapshot-duration: 700ms; -stencil-snapshot-transition: fade; -stencil-snapshot-target: 50% 65% 12px 8px;
     span { z-index: 1; font-size: 12px; } .fx-source-title { font-weight: 550; }
     .fx-source-dot { position: absolute; right: -15px; bottom: -25px; width: 85px; height: 85px; border-radius: 50%; background: var(--accent); opacity: .25; }
@@ -113,8 +113,8 @@ body { margin: 0; background: var(--page); color: var(--t1); font-family: var(--
 .fx-follow, .fx-spring { position: absolute; left: 10px; top: 4px; width: 58px; height: 20px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--accent); color: white; font-size: 11px; }
 .fx-follow { -stencil-follow: follow(3 .85 -.2); -stencil-follow-target: 0px 0px; -stencil-squash: .15; &.expanded { -stencil-follow-target: 135px 0px; } &.cancelled { -stencil-follow: none; transform: none; } }
 .fx-spring { top: 28px; background: var(--t2); transform: translateX(0px); transition: transform 1200ms spring(500ms, .15); &.expanded { transform: translateX(135px); } &.cancelled { transition: none; transform: none; } }
-.fx-flip { position: absolute; left: 10px; bottom: 6px; width: 115px; height: 24px; border-radius: 10px; background: var(--chip-bg); box-shadow: inset 0 0 0 1px var(--l3); display: flex; align-items: center; justify-content: center; &.expanded { left: 135px; width: 180px; height: 30px; border-radius: 20px; } span { font-size: 11px; white-space: nowrap; } }
-.fx-footer { position: fixed; left: 14px; right: 14px; bottom: 12px; --fx-comp-w: 230px; height: 82px; padding: 10px calc(var(--fx-comp-w) + 20px) 10px 14px; display: flex; align-items: end; gap: 6px; border-radius: var(--r-panel); background: var(--panel); box-shadow: 0 0 0 1px var(--l1);
+.fx-flip { position: absolute; left: 10px; bottom: 6px; width: 115px; height: 24px; border-radius: 10px; background: var(--fill-2); box-shadow: inset 0 0 0 1px var(--l3); display: flex; align-items: center; justify-content: center; &.expanded { left: 135px; width: 180px; height: 30px; border-radius: 20px; } span { font-size: 11px; white-space: nowrap; } }
+.fx-footer { position: fixed; left: 14px; right: 14px; bottom: 12px; --fx-comp-w: 230px; height: 82px; padding: 10px calc(var(--fx-comp-w) + 20px) 10px 14px; display: flex; align-items: end; gap: 6px; border-radius: var(--r-panel); background: var(--bg-3); box-shadow: 0 0 0 1px var(--l1);
   > span { position: absolute; top: 12px; left: 14px; color: var(--t2); font: 12px var(--mono); }
   .fx-compositions { position: absolute; top: 4px; bottom: 4px; right: 12px; width: var(--fx-comp-w); display: flex; gap: 8px; }
   .fx-mini { flex: 1; min-width: 0; border-radius: 18px; }
@@ -128,7 +128,7 @@ body { margin: 0; background: var(--page); color: var(--t1); font-family: var(--
   &.cancelled { transition: none; }
 }
 @keyframes fx-materialize { from { backdrop-filter: glass(regular 0%, rgb(94 148 235 / 60%)); } to { backdrop-filter: glass(regular, rgb(94 148 235 / 60%)); } }
-.fx-caret { width: 170px; min-width: 120px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--l3); color: var(--t1); background: var(--well); font: 12px var(--sans); }
+.fx-caret { width: 170px; min-width: 120px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--l3); color: var(--t1); background: var(--bg-1); font: 12px var(--sans); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-contrast: more) { .fx-tile, .fx-footer { border: 1px solid var(--t2); } .fx-union, .fx-glass, .fx-bud { filter: drop-shadow(0px 0px 1px var(--t1)); } }
 @media (prefers-reduced-motion: reduce) {

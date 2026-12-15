@@ -12,6 +12,15 @@
 --bd-shadow        <shadow>
 --bp-clear         <length>
 --c                <color>             inline
+--carly-blue       <color>
+--carly-glass-shadow <color>
+--carly-block-gradient <image>
+--carly-bubble     <color>
+--carly-bubble-hover <color>
+--carly-bubble-press <color>
+--carly-bubble-sel <color>
+--carly-pink       <color>
+--carly-violet     <color>
 --cmp-lift         <length>            inline
 --d                <number>
 --dk               <length>
@@ -24,14 +33,13 @@
 --drag-y           <length>            inline
 --ed-pill-clear    <length>
 --ek-bar           <length>
+--ex-art-h         <length>            inline
+--ex-cols          <integer>           inline
 --fl-app           <color>
 --glass-frost      *                   inline
 --glass-tint       <color>
 --i                <integer>
 --insp             <length>            inline
---kd-add           <color>
---kd-base          <color>
---kd-del           <color>
 --kd-hrow          <length>            inline
 --kg-av-r          <length>            inline
 --kg-av-ring       <length>            inline
@@ -61,18 +69,12 @@
 --pip-pr           <length>            inline
 --pip-r            <length>
 --pip-s            <number>            inline
---plat-fill        <color>
---plat-fill-2      <color>
 --plat-halo        <shadow>
---plat-hl          <color>
---plat-ink         <color>
---plat-ink-2       <color>
 --plat-r           <length>
 --plat-shadow      <shadow>
 --plat-shadow-pill <shadow>
 --plat-w           <length>
 --ps-card-in       <length>
---ps-face          <color>
 --ps-foot-pad      <length>
 --ps-mid           <length>            inline
 --rail-w           <length>
@@ -95,6 +97,9 @@
 --tn-card-r        <length>
 --tn-cyan-mark     <color>             inline
 --tn-dim           <number>            inline
+--tn-done-head     <color>
+--tn-done-tail     <color>
+--tn-glow-stops    *
 --tn-grad-face     <image>             inline
 --tn-edge-gap      <length>            inline
 --tn-home-clear    <length>
@@ -102,12 +107,12 @@
 --tn-over          <length>
 --tn-pad-y         <length>            inline
 --tn-pane-gap      <length>            inline
---tn-page          <color>             inline
+--tn-bg-2          <color>             inline
 --tn-page-a        <number>            inline
 --tn-panel-a       <number>            inline
 --tn-pf-h          <length-percentage>
---tn-pop           <color>             inline
 --tn-rx            <length>            inline
+--tn-rec-hi        <color>
 --tn-ry            <length>            inline
 --tn-sel           <color>             inline
 --tn-veil          <color>
@@ -120,7 +125,6 @@
 --tp-hold-wide     <number>
 --tp-meta-lh       <length>
 --tp-primary-bg    <color>
---tp-primary-fg    <color>
 --tp-push          <length>            inline
 --tp-row-lg        <length>
 --tp-strip-w       <length>            inline

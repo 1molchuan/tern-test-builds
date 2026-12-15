@@ -89,19 +89,19 @@
 			color: var(--tc, var(--t2));
 			background: rgb(from var(--tc, var(--t2)) r g b / 12%);
 			&:not([data-tone]) {
-				background: var(--l1);
+				background: var(--fill-2);
 				box-shadow: inset 0 0 0 1px var(--l1);
 			}
 			&[data-tone='muted'] {
 				color: var(--t3);
-				background: var(--l1);
+				background: var(--fill-2);
 				.wg-status-dot {
 					background: var(--t4);
 				}
 			}
 			&[data-tone='error'],
 			&[data-tone='bad'] {
-				box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 30%);
+				box-shadow: inset 0 0 0 1px var(--bad-border);
 			}
 			&.run:hover {
 				background: rgb(from var(--tc, var(--t2)) r g b / 20%);
@@ -109,7 +109,7 @@
 			&.run:not([data-tone]):hover,
 			&.run[data-tone='muted']:hover {
 				color: var(--t1);
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			.wg-status-ico {
 				color: inherit;
@@ -167,14 +167,14 @@
 			background: rgb(from var(--tc, var(--t2)) r g b / 12%);
 			&:not([data-tone]),
 			&[data-tone='muted'] {
-				background: var(--l1);
+				background: var(--fill-2);
 			}
 			&.run:hover {
 				background: rgb(from var(--tc, var(--t2)) r g b / 22%);
 			}
 			&.run:not([data-tone]):hover,
 			&.run[data-tone='muted']:hover {
-				background: var(--l2);
+				background: var(--fill-3);
 			}
 			.wg-status-ico svg {
 				width: 12px;

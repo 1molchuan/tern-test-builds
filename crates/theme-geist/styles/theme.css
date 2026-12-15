@@ -1,10 +1,23 @@
 /* ============ tokens ============ */
 :root {
 	color-scheme: light;
-	--page: light-dark(#efefec, #08080a);
-	--panel: light-dark(#fbfbfa, #0f0f12);
-	--card: light-dark(#ffffff, #161619);
-	--raise: light-dark(#f4f4f2, #1d1d21);
+	/* surfaces: one opaque ladder, from the sunken field to the popover face. `--bg-3` is the
+	   pane content sits on; the page (`--bg-2`) lies under it, cards (`--bg-4`) and raised cards
+	   (`--bg-5`) on it, and `--bg-6` is the opaque face of what floats. Inside glass the ladder
+	   turns to ink over the material (below) */
+	--bg-1: light-dark(#ededeb, #070709);
+	--bg-2: light-dark(#efefec, #09090b);
+	--bg-3: light-dark(#fbfbfa, #0f0f12);
+	--bg-4: light-dark(#f6f6f5, #17171a);
+	--bg-5: light-dark(#f0f0ef, #1d1d20);
+	--bg-6: light-dark(#f5f5f4, #232326);
+	/* fills: translucent ink washes over any surface: a faint container, a control or hovered
+	   row at rest, a hovered control or idle selection, a pressed one. Never a line */
+	--fill-1: light-dark(rgb(24 26 44/3%), rgb(255 255 255/3%));
+	--fill-2: light-dark(rgb(24 26 44/6%), rgb(255 255 255/6%));
+	--fill-3: light-dark(rgb(24 26 44/10%), rgb(255 255 255/10%));
+	--fill-4: light-dark(rgb(24 26 44/15%), rgb(255 255 255/15%));
+	/* lines: hairlines, rules, dividers and rings only, never a fill */
 	--l1: light-dark(rgba(24, 26, 44, 0.06), rgba(255, 255, 255, 0.07));
 	--l2: light-dark(rgba(24, 26, 44, 0.09), rgba(255, 255, 255, 0.1));
 	--l3: light-dark(rgba(24, 26, 44, 0.14), rgba(255, 255, 255, 0.15));
@@ -13,10 +26,6 @@
 	--t2: light-dark(#55575f, #a1a1a1);
 	--t3: light-dark(#6a6c74, #8a8a92);
 	--t4: light-dark(#b3b5bb, #55555c);
-	--ink: light-dark(#1b1c20, #ededed);
-	--ink2: light-dark(rgba(27, 28, 32, 0.66), rgba(237, 237, 237, 0.7));
-	--ink3: light-dark(rgba(27, 28, 32, 0.44), rgba(237, 237, 237, 0.42));
-	--ink4: light-dark(rgba(27, 28, 32, 0.14), rgba(237, 237, 237, 0.14));
 	--a1: #44cfff;
 	--a2: #3b6cff;
 	--grad: linear-gradient(135deg, var(--a1), var(--a2));
@@ -33,62 +42,57 @@
 	--ok: light-dark(#2fae74, #3ecf8e);
 	--warn: light-dark(#d98a0b, #f5a524);
 	--bad: light-dark(#e5484d, #ff6166);
-	/* Diff gutter and search marks retain their tuned contrast in each theme. */
-	--diff-add-gutter: light-dark(rgba(31, 130, 86, 0.75), rgb(from var(--ok) r g b/60%));
-	--diff-del-gutter: light-dark(rgba(190, 50, 55, 0.7), rgb(from var(--bad) r g b/60%));
-	--diff-card-shadow: rgba(0, 0, 0, 0.27);
-	--diff-rail-bg: light-dark(var(--raise), #0d0d0f);
-	--diff-find: light-dark(rgba(250, 204, 21, 0.35), rgba(250, 204, 21, 0.25));
-	--diff-find-current: light-dark(rgba(249, 160, 20, 0.75), rgba(250, 190, 40, 0.85));
-	--diff-find-ink: light-dark(#1b1c20, #111);
-	--diff-find-ring: rgba(234, 179, 8, 0.35);
-	--diff-find-current-ring: rgba(217, 119, 6, 0.8);
-	--carly-pink: #ff4f9a;
-	--carly-violet: #7b5cff;
-	--carly-blue: #4f8cff;
-	--carly-glass-shadow: rgba(0, 0, 0, 0.054);
-	--carly-block-gradient: linear-gradient(120deg, #ff4f9a, #8b5cf6 55%, #3b82f6);
-	--console-pane: light-dark(#fcfcfa, #232327);
 	--composer-specular: rgba(255, 255, 255, 0.55);
 	/* the open composer (and the bars and cards standing in for it) is a painted face over a
 	   blur, not `glass()`: what you write in reads as a surface; folded it is glass */
-	--composer-face: light-dark(
-		rgb(from var(--pop-face) r g b/86%),
-		rgb(from var(--pop-face) r g b/88%)
-	);
+	--composer-face: light-dark(rgb(from var(--bg-6) r g b/86%), rgb(from var(--bg-6) r g b/88%));
 	--composer-filter: blur(30px) saturate(180%);
 	--composer-shadow: 0 18px 50px -14px rgba(0, 0, 0, 0.28);
 	--composer-shadow-dark: 0 24px 60px -16px rgba(0, 0, 0, 0.75);
-	--omp-panel-well: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
-	/* Fixed-alpha inks preserve tuned glass highlights and shadows. */
-	--black-alpha-4: rgba(0, 0, 0, 0.4);
-	--black-alpha-75: rgba(0, 0, 0, 0.75);
-	--white-alpha-35: rgba(255, 255, 255, 0.35);
-	--white-alpha-08: rgba(255, 255, 255, 0.08);
-	--white-alpha-18: rgba(255, 255, 255, 0.18);
-	--white-alpha-05: rgba(255, 255, 255, 0.05);
-	--white-alpha-85: rgba(255, 255, 255, 0.85);
-	--white-alpha-2: rgba(255, 255, 255, 0.2);
-	--white-alpha-06: rgba(255, 255, 255, 0.06);
-	--white-alpha-16: rgba(255, 255, 255, 0.16);
-	--white-alpha-4: rgba(255, 255, 255, 0.4);
-	--white-alpha-04: rgba(255, 255, 255, 0.04);
-	--white-alpha-22: rgba(255, 255, 255, 0.22);
-	--white-alpha-95: rgba(255, 255, 255, 0.95);
-	--white-alpha-3: rgba(255, 255, 255, 0.3);
-	--white-alpha-5: rgba(255, 255, 255, 0.5);
-	--white-alpha-03: rgba(255, 255, 255, 0.03);
-	--black-alpha-08: rgba(0, 0, 0, 0.08);
-	--white-alpha-45: rgba(255, 255, 255, 0.45);
-	--white-alpha-02: rgba(255, 255, 255, 0.02);
-	--black-alpha-03: rgba(0, 0, 0, 0.03);
-	--black-alpha-25: rgba(0, 0, 0, 0.25);
-	--black-alpha-35: rgba(0, 0, 0, 0.35);
-	--black-alpha-04: rgba(0, 0, 0, 0.04);
 	/* Filled controls carrying white ink use a separate, contrast-safe tone. */
 	--ok-fill: light-dark(#167a4d, #137348);
 	--bad-fill: light-dark(#bf3038, #b52c35);
+	--warn-fill: light-dark(#a15f00, #9c5c00);
 	--live-fill: light-dark(#7540bd, #6d37b5);
+	/* each semantic hue H (accent, ok, warn, bad, live) by role: `--H` marks (dots, bars, icons,
+	   strokes, focus edges), `--H-ink` text, `--H-fill` under white ink with its hover and
+	   press steps, `--H-tint`/`--H-tint-strong` soft and strong washes, `--H-border` the ring
+	   of a tinted chip and `--H-ring` a focus or drop-target outline */
+	--accent-fill-hover: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+	--accent-fill-press: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+	--accent-tint: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/12%));
+	--accent-tint-strong: light-dark(
+		rgb(from var(--accent) r g b/16%),
+		rgb(from var(--accent) r g b/20%)
+	);
+	--accent-border: rgb(from var(--accent) r g b/22%);
+	--accent-ring: rgb(from var(--accent) r g b/55%);
+	--ok-fill-hover: color-mix(in oklab, var(--ok-fill), light-dark(black, white) 12%);
+	--ok-fill-press: color-mix(in oklab, var(--ok-fill), light-dark(black, white) 20%);
+	--ok-tint: light-dark(rgb(from var(--ok) r g b/10%), rgb(from var(--ok) r g b/12%));
+	--ok-tint-strong: light-dark(rgb(from var(--ok) r g b/16%), rgb(from var(--ok) r g b/20%));
+	--ok-border: rgb(from var(--ok) r g b/22%);
+	--ok-ring: rgb(from var(--ok) r g b/55%);
+	--warn-fill-hover: color-mix(in oklab, var(--warn-fill), light-dark(black, white) 12%);
+	--warn-fill-press: color-mix(in oklab, var(--warn-fill), light-dark(black, white) 20%);
+	--warn-tint: light-dark(rgb(from var(--warn) r g b/10%), rgb(from var(--warn) r g b/12%));
+	--warn-tint-strong: light-dark(rgb(from var(--warn) r g b/16%), rgb(from var(--warn) r g b/20%));
+	--warn-border: rgb(from var(--warn) r g b/22%);
+	--warn-ring: rgb(from var(--warn) r g b/55%);
+	--bad-fill-hover: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 12%);
+	--bad-fill-press: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 20%);
+	--bad-tint: light-dark(rgb(from var(--bad) r g b/10%), rgb(from var(--bad) r g b/12%));
+	--bad-tint-strong: light-dark(rgb(from var(--bad) r g b/16%), rgb(from var(--bad) r g b/20%));
+	--bad-border: rgb(from var(--bad) r g b/22%);
+	--bad-ring: rgb(from var(--bad) r g b/55%);
+	--live-ink: light-dark(
+		oklch(from var(--live) min(l, 0.5) min(c, 0.2) h),
+		oklch(from var(--live) max(l, 0.74) min(c, 0.2) h)
+	);
+	--live-tint: light-dark(rgb(from var(--live) r g b/10%), rgb(from var(--live) r g b/12%));
+	--live-tint-strong: light-dark(rgb(from var(--live) r g b/16%), rgb(from var(--live) r g b/20%));
+	--live-border: rgb(from var(--live) r g b/22%);
+	--live-ring: rgb(from var(--live) r g b/55%);
 	--r-chip: 6px;
 	--r-ctl: 8px;
 	--r-card: 12px;
@@ -121,21 +125,13 @@
 	--ctl-r-sm: 4px;
 	--ctl-r: 6px;
 	--ctl-r-touch: 8px;
-	--ctl-bg: var(--l1);
-	--ctl-bg-hover: var(--l2);
-	--ctl-bg-press: var(--l3);
-	/* fields: a well a step darker than its surface, drawn by a hairline */
-	--fld-bg: light-dark(rgb(0 0 0/4%), rgb(0 0 0/22%));
-	--fld-line: var(--l1);
-	/* selection: one inset rounded neutral plate everywhere (menus, lists, completion, trees);
-	   accent never fills a row */
+	/* selection: one inset rounded neutral plate everywhere (menus, lists, completion, trees),
+	   `--fill-2` under the pointer, `--fill-3` while the list is idle; accent never fills a row */
 	--row-r: 6px;
-	--row-hover: var(--l1);
-	--row-cur: light-dark(rgb(24 26 44/12%), rgb(255 255 255/13%));
-	--row-cur-idle: var(--l2);
-	--row-press: light-dark(rgb(24 26 44/17%), rgb(255 255 255/18%));
+	--row-cur: var(--fill-3);
+	--row-press: color-mix(in oklab, var(--row-cur), var(--t1) 8%);
 	/* the selected row of a sidebar-like list: a lifted card; the ring lies inside so it reads over the dark card's own fill */
-	--sel-bg: light-dark(var(--card), rgb(255 255 255/7%));
+	--sel-bg: light-dark(#ffffff, var(--fill-3));
 	--sel-shadow:
 		inset 0 0 0 1px light-dark(var(--l1), var(--l2)),
 		0 1px 3px light-dark(rgb(0 0 0/6%), rgb(0 0 0/50%));
@@ -179,7 +175,7 @@
 	   the rim; no fill, no `-stencil-rim`, no inset highlight goes on it. Size sets the
 	   thickness: pills, bars and chips stay clear enough to see through, menus, sheets and the
 	   palette frost. Over the glass paints only `--pop-fill` (transparent): a layout with a
-	   solid material (Tern's dock) sets the fill and drops the filter. `--pop-face` is the
+	   solid material (Tern's dock) sets the fill and drops the filter. `--bg-6` is the
 	   opaque color a float would be: Increase Contrast's fill, and what a fade inside a solid
 	   float blends to. Modals take the `--modal-*` pair, the same glass at their size.
 	   Small glass (the scope bar, a folded composer, the phone's foot bars, a terminal's chips,
@@ -190,7 +186,6 @@
 	   the `--glass-t*`/`--glass-l*` inks below, so a theme whose ink is one fixed color (Tern's)
 	   flips too; the dark inks are brighter than the dark theme's, for the brightest backdrop
 	   under the dark face */
-	--pop-face: light-dark(#f5f5f6, #232327);
 	--pop-fill: transparent;
 	--pop-filter: glass();
 	--modal-fill: transparent;
@@ -231,8 +226,8 @@
 		0 0 0 0.5px var(--pop-edge), 0 1px 2px rgb(0 0 0/6%), 0 6px 16px -4px rgb(0 0 0/10%);
 	/* materials */
 	--topbar-bg: light-dark(rgba(239, 239, 236, 0.72), rgba(0, 0, 0, 0.56));
-	--sheet-a: light-dark(rgba(255, 255, 255, 0.82), var(--card));
-	--sheet-b: light-dark(rgba(252, 252, 254, 0.7), var(--card));
+	--sheet-a: light-dark(rgba(255, 255, 255, 0.82), var(--bg-4));
+	--sheet-b: light-dark(rgba(252, 252, 254, 0.7), var(--bg-4));
 	--sheet-rim: linear-gradient(
 		170deg,
 		rgba(255, 255, 255, 1),
@@ -245,9 +240,6 @@
 		0 1px 2px rgba(0, 0, 0, 0.045), 0 26px 60px -20px rgba(0, 0, 0, 0.2),
 		0 70px 120px -40px rgba(0, 0, 0, 0.13);
 	--fog: light-dark(#f3f4f7, #0f0f12);
-	--well: light-dark(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.035));
-	--well-line: light-dark(rgba(27, 28, 48, 0.065), rgba(255, 255, 255, 0.075));
-	--chip-bg: light-dark(rgba(27, 28, 48, 0.055), rgba(255, 255, 255, 0.07));
 	--glass-hi: light-dark(#fff, rgba(255, 255, 255, 0.05));
 	--rail: light-dark(rgb(96, 120, 178), rgb(110, 150, 255));
 	--cv-base: light-dark(#f7f7f5, #0f0f12);
@@ -268,17 +260,24 @@
 	/* the dim over what a modal (the palette and pickers, dialogs) covers */
 	--modal-dim: var(--dim);
 	--modal-dim-filter: blur(3px);
-	--xp-bg: light-dark(rgba(252, 252, 251, 0.9), rgba(18, 18, 21, 0.86));
 	--tile-a: light-dark(rgba(255, 255, 255, 0.86), rgba(30, 30, 34, 0.78));
 	--tile-b: light-dark(rgba(250, 251, 254, 0.72), rgba(20, 20, 23, 0.72));
-	--code-bg: light-dark(#f8f8f6, #0c0c0d);
-	--tbl-head: light-dark(#fafaf9, #111113);
 	--W: 680px;
 	--H: 500px;
 	--tw: 200px;
 	--th: 168px;
 	--CW: 1156px;
 	--CH: 860px;
+}
+/* what floats on glass: its fields, cards and selection are ink over the material, not the
+   opaque ladder, so they sit a step off the glass over any backdrop (a solid card on a sheet
+   would jump out of it). Apps add their own floating containers to the list */
+:where(.pop, .cmpl, .cmdk, .pf.sheet, .modal, .mdl) {
+	--bg-1: light-dark(rgb(0 0 0/4%), rgb(0 0 0/22%));
+	--bg-4: var(--fill-1);
+	--bg-5: var(--fill-2);
+	--row-cur: light-dark(var(--fill-3), var(--fill-4));
+	--row-press: var(--fill-4);
 }
 [data-theme='dark'] {
 	color-scheme: dark;
@@ -293,11 +292,11 @@
 }
 /* glass: windows opened over vibrancy (`WindowOptions::material`) add
    html.glass so the page tints the blurred desktop; each app sets how much
-   of it its --panel lets through */
+   of it its pane (--bg-3) lets through */
 html.glass {
-	--page: light-dark(rgba(239, 239, 236, 0.62), rgba(12, 12, 14, 0.38));
+	--bg-2: light-dark(rgb(239 239 236/62%), rgb(12 12 14/38%));
 	--topbar-bg: transparent;
-	background: var(--page);
+	background: var(--bg-2);
 	body {
 		background: transparent;
 	}
@@ -340,7 +339,7 @@ html {
 body {
 	font: 400 var(--fs-chrome) / var(--lh-chrome) var(--sans);
 	color: var(--t1);
-	background: var(--page);
+	background: var(--bg-2);
 	-webkit-font-smoothing: antialiased;
 	letter-spacing: -0.003em;
 	cursor: default;

@@ -103,7 +103,7 @@ fn pack_sheets(packs: &[&ThemePack]) -> impl Iterator<Item = &'static Sheet> {
 /// Makes the page translucent over a window's vibrancy (`html.glass`).
 ///
 /// For windows opened with `WindowOptions::material`; apps set their own
-/// `--panel` under it. Offscreen captures skip it: nothing is behind them.
+/// `--bg-3` under it. Offscreen captures skip it: nothing is behind them.
 pub fn set_glass(doc: &mut Document) {
 	let root = doc.root();
 	doc.add_class(root, "glass");
