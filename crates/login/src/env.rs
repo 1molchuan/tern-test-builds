@@ -134,9 +134,11 @@ fn app() -> App {
 /// user's XDG base directories, the desktop session (X11, Wayland, D-Bus)
 /// and the HTTP proxy (`HTTPS_PROXY`, `NO_PROXY`, … in either case, as a
 /// service or a desktop session sets them); the app's own relocations are
-/// [`App::kept`].
+/// [`App::kept`]. `XAUTHORITY` goes with `DISPLAY`: display managers keep
+/// the X server's cookie outside `~/.Xauthority` (SDDM's and GDM's under
+/// `$XDG_RUNTIME_DIR`), so X clients and `ssh -X` would find none.
 #[cfg(unix)]
-const KEPT: [&str; 27] = [
+const KEPT: [&str; 28] = [
 	"LANG",
 	"TZ",
 	"TMPDIR",
@@ -151,6 +153,7 @@ const KEPT: [&str; 27] = [
 	"XDG_CACHE_HOME",
 	"TERMINFO_DIRS",
 	"DISPLAY",
+	"XAUTHORITY",
 	"WAYLAND_DISPLAY",
 	"XDG_RUNTIME_DIR",
 	"XDG_CURRENT_DESKTOP",
@@ -1043,6 +1046,7 @@ mod tests {
 		assert!(is_kept("KDE_FULL_SESSION", &[]));
 		assert!(is_kept("LC_ALL", &[]));
 		assert!(is_kept("LANG", &[]));
+		assert!(is_kept("XAUTHORITY", &[]), "X clients need the display's cookie");
 		assert!(is_kept("TERN_HOME", &["TERN_HOME"]));
 		assert!(!is_kept("NO_COLOR", &[]));
 		assert!(!is_kept("KDEDIR", &[]));
