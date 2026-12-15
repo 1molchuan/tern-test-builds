@@ -144,10 +144,55 @@ fn program_output_reaches_the_screen_and_exit_is_reported() {
 	)
 	.unwrap();
 	assert!(wait_for_text(&mut term, "hello", Duration::from_secs(10)));
+	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.exit_status().is_some()));
+	assert_eq!(term.exit_status(), Some(0));
+}
+
+/// A program that exited before its last output was read tells its exit
+/// only once that output is on the screen, so a host that waits for the
+/// exit and then reads the screen sees what it printed. Linux keeps a
+/// hung-up pseudoterminal's unread output (macOS drops it).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_exit_is_told_after_the_output_written_before_it() {
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", "read x; printf 'last-words'"],
+		&std::env::temp_dir(),
+		40,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
+	term.stop_reading();
+	term.write(b"\n");
+	let pid = libc::id_t::try_from(term.child_pid().expect("a child")).expect("a pid");
 	let deadline = Instant::now() + Duration::from_secs(10);
-	while term.exit_status().is_none() && Instant::now() < deadline {
-		thread::sleep(Duration::from_millis(20));
+	loop {
+		// SAFETY: zero is valid for `siginfo_t`.
+		let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+		// SAFETY: `info` is writable; WNOWAIT leaves the child to the
+		// terminal to reap.
+		let probed = unsafe {
+			libc::waitid(
+				libc::P_PID,
+				pid,
+				&raw mut info,
+				libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+			)
+		};
+		assert_eq!(probed, 0, "{}", std::io::Error::last_os_error());
+		// SAFETY: `waitid` filled a child-status record or left it zero.
+		if unsafe { info.si_pid() } != 0 {
+			break;
+		}
+		assert!(Instant::now() < deadline, "the program exits");
+		thread::sleep(Duration::from_millis(5));
 	}
+	assert_eq!(term.exit_status(), None, "exited, its output unread");
+	term.resume_reading().expect("reads again");
+	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.exit_status().is_some()));
+	assert!(screen_text(&term).contains("last-words"), "{}", screen_text(&term));
 	assert_eq!(term.exit_status(), Some(0));
 }
 
@@ -233,10 +278,7 @@ fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
 	term.write(b"hi");
 	assert!(wait_for_text(&mut term, "9 50", Duration::from_secs(10)), "{}", screen_text(&term));
 	assert!(screen_text(&term).contains("hi"), "{}", screen_text(&term));
-	let deadline = Instant::now() + Duration::from_secs(10);
-	while term.exit_status().is_none() && Instant::now() < deadline {
-		thread::sleep(Duration::from_millis(20));
-	}
+	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.exit_status().is_some()));
 	assert_eq!(term.exit_status(), Some(3));
 }
 

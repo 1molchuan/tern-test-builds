@@ -143,10 +143,15 @@ impl Local {
 		}
 	}
 
-	/// The program's exit code once it exited (a signal counts as 1), reaping
-	/// it.
+	/// The program's exit code once it exited (a signal counts as 1) and the
+	/// output it wrote before was taken ([`Port::output_ahead`]), reaping it
+	/// then: its last words reach the screen before its exit is told, and
+	/// until then it waits unreaped (for the build after, across a handover).
 	pub(super) fn try_wait(&mut self) -> Option<i32> {
-		if self.status.is_none() {
+		if self.status.is_none()
+			&& self.port.exit_pending() != Some(true)
+			&& !self.port.output_ahead()
+		{
 			self.status = self.port.reap();
 		}
 		self.status

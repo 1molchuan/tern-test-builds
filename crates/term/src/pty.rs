@@ -1660,8 +1660,10 @@ impl Terminal {
 		self.state.screen_mut().scroll_display(delta);
 	}
 
-	/// The program's exit code. A mirror reports exit after the last output
-	/// preceding the exit notification has been pumped.
+	/// The program's exit code, once the output it wrote before exiting has
+	/// been pumped: a local program's once its pseudoterminal's output ended
+	/// (unless a process outliving it still holds it open), a mirror's after
+	/// the last output preceding the exit notification.
 	pub fn exit_status(&mut self) -> Option<i32> {
 		if self.status.is_none() {
 			self.status = match &mut self.backend {

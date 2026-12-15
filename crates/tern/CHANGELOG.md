@@ -148,6 +148,7 @@ versions (`src/changelog.rs`).
 - Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
 - File and note toolbars no longer flash their buttons and caret position next to the title as you type
 - Dragging a selection across a closing formula in Markdown no longer crashes Tern
+- `tern wait` on a command that exits returns once the command's last output is on its block, so a `tern capture` right after it no longer comes back empty on Linux
 - Panes showing diffs, code, tables or block output no longer crash with "index out of bounds" when their rows change while a text selection spans them
 - The Markdown editor no longer crashes when picking up changes made outside Tern
 - The × on Carly's pill, submenus, the dock's tools, block toolbars and hover cards no longer vanish or switch while the pointer is on its way to them

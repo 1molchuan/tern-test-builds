@@ -221,6 +221,32 @@ impl Port {
 		self.child.lock().take()
 	}
 
+	/// Whether output is still on its way to the consumer for good: the
+	/// reader reached the end of the output and the consumer has yet to take
+	/// what it queued, or it has not reached it though nothing holds the
+	/// pseudoterminal's other side any more (`poll` reports a hang-up), so
+	/// it is bound to. A pseudoterminal something still holds (a background
+	/// job outliving the program) need not end: nothing is ahead then.
+	///
+	/// A program closes its side before its exit shows ([`Port::exit_pending`]),
+	/// so once it does, everything it wrote is either read or still in the
+	/// pseudoterminal, which, with nothing else holding it, is hung up.
+	pub(super) fn output_ahead(&self) -> bool {
+		if self.out.closed() {
+			return self.out.pending();
+		}
+		let mut fd = reader::pollfd(self.fd());
+		loop {
+			// SAFETY: one pollfd that outlives the call; the master is open
+			// while the port is.
+			let ready = unsafe { libc::poll(&raw mut fd, 1, 0) };
+			if ready >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+			{
+				return ready > 0 && fd.revents & libc::POLLHUP != 0;
+			}
+		}
+	}
+
 	/// Whether the child still runs, or `None` if it cannot be watched.
 	/// Only the owner reaps it, so its status survives an `exec` handoff;
 	/// a program another process handed over runs while the system has it.
