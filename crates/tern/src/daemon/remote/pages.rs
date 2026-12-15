@@ -244,7 +244,13 @@ async fn serve(mut client: TcpStream, tunnels: Arc<Tunnels>, credentials: Arc<[u
 	};
 	let opened: io::Result<(Box<dyn AsyncWrite + Unpin + Send>, Box<dyn AsyncRead + Unpin + Send>)> =
 		if let Some(name) = here {
-			TcpStream::connect((name, port)).await.map(|stream| {
+			// Not `TcpStream::connect((name, port))`: tokio looks `localhost`
+			// up on a blocking thread that panics when the OS refuses it.
+			let connected = match stencil_io::lookup(name, port).await {
+				Ok(addresses) => TcpStream::connect(addresses.as_slice()).await,
+				Err(error) => Err(error),
+			};
+			connected.map(|stream| {
 				let (recv, send) = stream.into_split();
 				(Box::new(send) as Box<_>, Box::new(recv) as Box<_>)
 			})
