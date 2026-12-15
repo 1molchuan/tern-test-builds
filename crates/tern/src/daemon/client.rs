@@ -2486,7 +2486,9 @@ impl Client {
 	/// iPhone's or iPad's, which slept meanwhile, its clocks with it) make
 	/// sure its connection still answers: one the host hung up on reconnects
 	/// within seconds instead of after its idle timeout, and a reconnect's
-	/// wait between attempts ends. Nothing for a local daemon.
+	/// wait between attempts ends. The loopback servers its pages load
+	/// through listen again, as iOS may have reclaimed their sockets.
+	/// Nothing for a local daemon.
 	pub fn check_link(&self) {
 		self.shared.transport.check();
 	}

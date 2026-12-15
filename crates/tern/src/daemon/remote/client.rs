@@ -957,6 +957,7 @@ impl Transport for Remote {
 
 	fn check(&self) {
 		let _ = self.retry.send(Ask::Check);
+		self.tunnels.origins().relisten();
 	}
 
 	fn page_proxy(&self, localhost: RemoteLocalhost) -> Option<PageProxy> {

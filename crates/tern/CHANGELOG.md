@@ -52,6 +52,11 @@ versions (`src/changelog.rs`).
 - Report issue or feature request… sends reports again instead of failing with error 413
 - `tern remote serve` no longer keeps a CPU core at 100% after its connection moves between a direct path and the relay
 
+#### iOS & Android
+
+- Pages from a computer's `localhost` load again on iPhone after the phone was locked, without restarting Tern
+- Opening a `localhost` page again on iPhone no longer sends Tern's own gate address to the page's server
+
 ## 0.9.56
 
 ### Fixed

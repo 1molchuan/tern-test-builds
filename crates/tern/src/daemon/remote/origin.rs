@@ -21,10 +21,17 @@
 //!   Hosts sends `localhost` there: `Settings::remote_localhost`), byte for
 //!   byte, so WebSocket traffic and streamed responses work. Only connections
 //!   from a page the app loaded get through: the address the web view loads
-//!   first passes the link's secret ([`GATE`]), answered with a cookie holding
-//!   it and a redirect to the page; a connection whose first request carries
-//!   neither is refused, so another program or user on this machine cannot
-//!   reach the host's `localhost` through it.
+//!   first passes the link's secret ([`GATE`]) to the files server, answered
+//!   with a cookie holding it and a redirect to the page on its port; a
+//!   connection there whose first request carries no cookie is refused, so
+//!   another program or user on this machine cannot reach the host's
+//!   `localhost` through it. The gate is never the port's own address: a web
+//!   view sends a page's next load on a connection the port let through
+//!   before, which goes to the host as it is.
+//!
+//! As the app comes back to the front, every one of these servers listens on
+//! its port again ([`Origin::relisten`]): iOS reclaims a suspended app's
+//! listening sockets, after which nothing reaches their ports.
 //!
 //! The web view reports the loopback addresses; the route maps them back
 //! ([`WebRoute::shown`]), so the address bar, history and the session keep
@@ -35,7 +42,7 @@
 use std::{
 	fmt::Write as _,
 	io,
-	net::Ipv4Addr,
+	net::{Ipv4Addr, SocketAddr},
 	ops::Range,
 	sync::{Arc, OnceLock, Weak},
 	time::Duration,
@@ -45,15 +52,17 @@ use parking_lot::Mutex;
 use stencil_webview::{WebAddresses, WebRoute};
 use tokio::{
 	io::AsyncWriteExt,
-	net::{TcpListener, TcpStream},
+	net::{TcpListener, TcpSocket, TcpStream},
 	runtime::Handle,
+	sync::watch,
 };
 
 use super::{pages::Tunnels, tunnel};
 use crate::files::wire;
 
-/// The path a forwarded port's first address starts with, then the link's
-/// secret: the page's own address follows.
+/// The path on the files server a forwarded port's first address starts
+/// with, then the link's secret and the port here: the page's own address
+/// on that port follows.
 pub(super) const GATE: &str = "/.tern-gate/";
 /// How long a connection may take to send its request's head.
 const HEAD_WAIT: Duration = Duration::from_secs(30);
@@ -133,6 +142,14 @@ impl Origins {
 		self.origin.lock().clone()
 	}
 
+	/// The app came back to the front: the loopback servers listen again
+	/// ([`Origin::relisten`]).
+	pub(super) fn relisten(&self) {
+		if let Some(origin) = self.started() {
+			origin.relisten();
+		}
+	}
+
 	/// The files pages asked for since the last call.
 	pub(super) fn asks(&self) -> Vec<FileAsk> {
 		self
@@ -207,6 +224,9 @@ pub(super) struct Origin {
 	taken:    flume::Receiver<FileAsk>,
 	/// Wakes the window.
 	wake:     stencil_thread::Wake,
+	/// Counts the asks to listen again, each server watching it
+	/// ([`Self::relisten`]).
+	relisten: watch::Sender<u64>,
 }
 
 impl Origin {
@@ -232,14 +252,25 @@ impl Origin {
 			asks,
 			taken,
 			wake,
+			relisten: watch::Sender::new(0),
 		});
 		let serving = Arc::clone(&origin);
 		origin.runtime.spawn(tracing::Instrument::instrument(
-			accept(listener, move |client| serve_file(client, Arc::clone(&serving))),
+			accept(listener, origin.port, origin.relisten.subscribe(), move |client| {
+				serve_file(client, Arc::clone(&serving))
+			}),
 			tracing::debug_span!("page_files"),
 		));
 		tracing::debug!(port = origin.port, "page origin listening");
 		Ok(origin)
+	}
+
+	/// Has each of its loopback servers close its listener and listen on the
+	/// same port again, so the web views' addresses stay good: iOS reclaims
+	/// a suspended app's listening sockets (Apple's TN2277), and a reclaimed
+	/// one takes no more connections, nor says so.
+	pub(super) fn relisten(&self) {
+		self.relisten.send_modify(|asks| *asks = asks.wrapping_add(1));
 	}
 
 	/// Whether `host:port` is one of its loopback servers.
@@ -265,7 +296,7 @@ impl Origin {
 			.forward(name, port)
 			.inspect_err(|error| tracing::warn!(error = %error, "cannot forward a port"))
 			.ok()?;
-		Some(format!("http://127.0.0.1:{local}{GATE}{}{rest}", self.secret))
+		Some(format!("http://127.0.0.1:{}{GATE}{}/{local}{rest}", self.port, self.secret))
 	}
 
 	/// The address the app shows for `url`, one of its loopback ones a web
@@ -275,7 +306,11 @@ impl Origin {
 		let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
 		let port: u16 = rest[..at].parse().ok()?;
 		let rest = &rest[at..];
-		if port == self.port {
+		let (port, rest) = if port != self.port {
+			(port, rest)
+		} else if let Some(opened) = gated(rest, &self.secret) {
+			opened
+		} else {
 			let rest = rest.strip_prefix('/')?;
 			let (token, tail) = rest.split_once('/').unwrap_or((rest, ""));
 			let grants = self.grants.lock();
@@ -286,13 +321,9 @@ impl Origin {
 				"file:///"
 			};
 			return Some(format!("{lead}{}{tail}", encode_path(&grant.root)));
-		}
+		};
 		let forwards = self.forwards.lock();
 		let f = forwards.iter().find(|f| f.local == port)?;
-		let rest = rest
-			.strip_prefix(GATE)
-			.and_then(|gated| gated.strip_prefix(self.secret.as_str()))
-			.unwrap_or(rest);
 		let name = if f.name.contains(':') {
 			format!("[{}]", f.name)
 		} else {
@@ -353,7 +384,7 @@ impl Origin {
 		let origin = Arc::clone(self);
 		let target = name.clone();
 		self.runtime.spawn(tracing::Instrument::instrument(
-			accept(listener, move |client| {
+			accept(listener, local, self.relisten.subscribe(), move |client| {
 				serve_forward(client, Arc::clone(&origin), target.clone(), port)
 			}),
 			tracing::debug_span!("page_forward", port),
@@ -368,6 +399,41 @@ impl Origin {
 	fn cookie(&self) -> String {
 		format!("tern-{}", self.port)
 	}
+
+	/// The files server's answer to request head `head` when it asks for
+	/// the gate address of one of its forwarded ports ([`GATE`]): the cookie
+	/// that port lets through, and on to the page there (never to another
+	/// site). `None` for any other request.
+	fn opened(&self, head: &[u8]) -> Option<String> {
+		let head = std::str::from_utf8(head).ok()?;
+		let target = head.split("\r\n").next()?.split(' ').nth(1)?;
+		let (local, rest) = gated(target, &self.secret)?;
+		if !self.forwards.lock().iter().any(|f| f.local == local) {
+			return None;
+		}
+		Some(format!(
+			"HTTP/1.1 303 See Other\r\nLocation: http://127.0.0.1:{local}/{}\r\nSet-Cookie: {}={}; \
+			 Path=/; HttpOnly; SameSite=Strict\r\nCache-Control: no-store\r\nContent-Length: \
+			 0\r\nConnection: close\r\n\r\n",
+			rest.trim_start_matches('/'),
+			self.cookie(),
+			self.secret,
+		))
+	}
+}
+
+/// The port here and the page's address on it (its path, query and
+/// fragment, as written) of gate address `target` with secret `secret`
+/// (`/.tern-gate/<secret>/<port>/x`, see [`GATE`]); `None` for any other
+/// address, or another secret.
+fn gated<'a>(target: &'a str, secret: &str) -> Option<(u16, &'a str)> {
+	let rest = target.strip_prefix(GATE)?;
+	if !token_matches(rest.get(..secret.len())?, secret) {
+		return None;
+	}
+	let rest = rest[secret.len()..].strip_prefix('/')?;
+	let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+	Some((rest[..at].parse().ok()?, &rest[at..]))
 }
 
 /// A random token: 16 bytes, hex.
@@ -639,72 +705,87 @@ fn content_type(path: &str) -> &'static str {
 	stencil_filetype::http_content_type(path.as_ref())
 }
 
-/// What a forwarded port does with a connection, by its first request.
-#[derive(Debug, PartialEq, Eq)]
-enum Gate {
-	/// It carries the secret's cookie: on to the host.
-	Pass,
-	/// It is the gate address: set the cookie, then to `location`.
-	Open(String),
-	/// Neither: refused.
-	Refuse,
-}
-
-/// What a forwarded port does with request head `head` (see [`Gate`]), the
-/// secret `secret` in cookie `cookie`.
-fn gate(head: &[u8], cookie: &str, secret: &str) -> Gate {
+/// Whether request head `head` to a forwarded port carries the secret
+/// `secret` in cookie `cookie`: only then does its connection go on to the
+/// host.
+fn carries(head: &[u8], cookie: &str, secret: &str) -> bool {
 	let Ok(head) = std::str::from_utf8(head) else {
-		return Gate::Refuse;
+		return false;
 	};
-	let mut lines = head.split("\r\n").take_while(|line| !line.is_empty());
-	let Some(target) = lines.next().and_then(|line| line.split(' ').nth(1)) else {
-		return Gate::Refuse;
-	};
-	if let Some(rest) = target.strip_prefix(GATE) {
-		let given = rest.get(..secret.len()).unwrap_or_default();
-		if !token_matches(given, secret) {
-			return Gate::Refuse;
-		}
-		let rest = &rest[secret.len()..];
-		// Never to another site (`//elsewhere`).
-		let rest = rest.trim_start_matches('/');
-		return Gate::Open(format!("/{rest}"));
-	}
-	let carried = lines
+	head
+		.split("\r\n")
+		.skip(1)
+		.take_while(|line| !line.is_empty())
 		.filter_map(|line| line.split_once(':'))
 		.filter(|(name, _)| name.trim().eq_ignore_ascii_case("cookie"))
 		.flat_map(|(_, value)| value.split(';'))
 		.filter_map(|pair| pair.trim().split_once('='))
-		.any(|(name, value)| name == cookie && token_matches(value, secret));
-	if carried { Gate::Pass } else { Gate::Refuse }
+		.any(|(name, value)| name == cookie && token_matches(value, secret))
 }
 
-/// Takes `listener`'s connections, each served on a task of its own.
-async fn accept<F, S>(listener: std::net::TcpListener, serve: S)
-where
+/// Takes `listener`'s connections (on loopback `port`), each served on a
+/// task of its own. Each ask to listen again (`relisten`, see
+/// [`Origin::relisten`]) closes the listener and listens on `port` anew; if
+/// that fails, the next ask tries again. Ends with the origin.
+async fn accept<F, S>(
+	listener: std::net::TcpListener,
+	port: u16,
+	mut relisten: watch::Receiver<u64>,
+	serve: S,
+) where
 	S: Fn(TcpStream) -> F,
 	F: Future<Output = ()> + Send + 'static,
 {
-	let listener = match TcpListener::from_std(listener) {
-		Ok(listener) => listener,
-		Err(error) => {
-			tracing::warn!(error = %error, "page origin cannot listen");
-			return;
-		},
-	};
+	let mut listener = TcpListener::from_std(listener)
+		.inspect_err(|error| tracing::warn!(port, error = %error, "page origin cannot listen"))
+		.ok();
 	loop {
-		match listener.accept().await {
-			Ok((client, _)) => {
-				let _ = client.set_nodelay(true);
-				tokio::spawn(serve(client));
+		let asked = match &listener {
+			Some(live) => tokio::select! {
+				accepted = live.accept() => {
+					match accepted {
+						Ok((client, _)) => {
+							let _ = client.set_nodelay(true);
+							tokio::spawn(serve(client));
+						},
+						Err(error) => {
+							// Out of descriptors, most likely: wait for some to free up.
+							tracing::debug!(kind = ?error.kind(), "page origin cannot accept");
+							tokio::time::sleep(Duration::from_millis(100)).await;
+						},
+					}
+					continue;
+				},
+				asked = relisten.changed() => asked,
 			},
-			Err(error) => {
-				// Out of descriptors, most likely: wait for some to free up.
-				tracing::debug!(kind = ?error.kind(), "page origin cannot accept");
-				tokio::time::sleep(Duration::from_millis(100)).await;
-			},
+			None => relisten.changed().await,
+		};
+		if asked.is_err() {
+			return;
 		}
+		// Closed first: the port is not shared.
+		drop(listener.take());
+		listener = listen(port)
+			.inspect_err(|error| {
+				tracing::warn!(port, error = %error, "page origin cannot listen again");
+			})
+			.ok();
+		tracing::debug!(port, listening = listener.is_some(), "page origin listened again");
 	}
+}
+
+/// A listener on loopback `port`, which its own connections closed on just
+/// now do not keep it from.
+///
+/// # Errors
+/// Another socket holds the port.
+fn listen(port: u16) -> io::Result<TcpListener> {
+	let socket = TcpSocket::new_v4()?;
+	// Not on Windows, where it lets a socket take a port another holds.
+	#[cfg(unix)]
+	socket.set_reuseaddr(true)?;
+	socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))?;
+	socket.listen(1024)
 }
 
 /// Serves one request to the files server: asks the window for the file
@@ -715,6 +796,10 @@ async fn serve_file(mut client: TcpStream, origin: Arc<Origin>) {
 	else {
 		return;
 	};
+	if let Some(answer) = origin.opened(&head) {
+		let _ = client.write_all(answer.as_bytes()).await;
+		return;
+	}
 	let asked = match parse(&head, |token| origin.root(token)) {
 		Ok(asked) => asked,
 		Err(status) => {
@@ -767,34 +852,20 @@ async fn serve_file(mut client: TcpStream, origin: Arc<Origin>) {
 }
 
 /// Serves one connection to forwarded port `port` of the host's `name`:
-/// let through the gate ([`gate`]), it goes to the host and carries both
-/// ways from then on.
+/// its first request carrying the secret ([`carries`]), it goes to the host
+/// and carries both ways from then on.
 async fn serve_forward(mut client: TcpStream, origin: Arc<Origin>, name: String, port: u16) {
 	let Ok(Ok((head, rest))) =
 		tokio::time::timeout(HEAD_WAIT, super::pages::read_head(&mut client)).await
 	else {
 		return;
 	};
-	match gate(&head, &origin.cookie(), &origin.secret) {
-		Gate::Pass => {},
-		Gate::Open(location) => {
-			let answer = format!(
-				"HTTP/1.1 303 See Other\r\nLocation: {location}\r\nSet-Cookie: {}={}; Path=/; \
-				 HttpOnly; SameSite=Strict\r\nCache-Control: no-store\r\nContent-Length: \
-				 0\r\nConnection: close\r\n\r\n",
-				origin.cookie(),
-				origin.secret,
-			);
-			let _ = client.write_all(answer.as_bytes()).await;
-			return;
-		},
-		Gate::Refuse => {
-			tracing::debug!(port, "forwarded connection without the secret refused");
-			let _ = client
-				.write_all(Status::Forbidden.response().as_bytes())
-				.await;
-			return;
-		},
+	if !carries(&head, &origin.cookie(), &origin.secret) {
+		tracing::debug!(port, "forwarded connection without the secret refused");
+		let _ = client
+			.write_all(Status::Forbidden.response().as_bytes())
+			.await;
+		return;
 	}
 	let Some(tunnels) = origin.tunnels.upgrade() else {
 		return;

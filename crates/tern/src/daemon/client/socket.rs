@@ -40,8 +40,9 @@ pub(in crate::daemon) trait Transport: Send + Sync {
 	/// local socket.
 	fn reconnect(&self) {}
 	/// The app came back to the front: a network link makes sure its
-	/// connection still answers, connecting afresh soon when it does not;
-	/// nothing for a local socket.
+	/// connection still answers, connecting afresh soon when it does not,
+	/// and its pages' loopback servers listen again; nothing for a local
+	/// socket.
 	fn check(&self) {}
 	/// The proxy that loads pages through a network link's host, started
 	/// the first time, connecting loopback names and addresses on the

@@ -149,30 +149,59 @@ fn responses_carry_the_files_type_length_and_range() {
 	assert!(head.contains("Content-Length: 1234\r\n"), "{head}");
 }
 
-/// A forwarded port's gate address sets the cookie and sends the page on
-/// (never to another site); a request carrying the cookie goes through, one
-/// with another secret, or none, is refused.
+/// A forwarded port lets through a connection whose first request carries
+/// the secret's cookie; one with another secret, or none, is refused, and
+/// so is the gate address there: only the files server opens it.
 #[test]
 fn forwarded_ports_let_through_only_what_carries_the_secret() {
 	let head = |line: &str, cookie: Option<&str>| {
 		let cookie = cookie.map_or_else(String::new, |c| format!("Cookie: a=1; {c}\r\n"));
 		format!("{line}\r\nHost: 127.0.0.1:9\r\n{cookie}\r\n").into_bytes()
 	};
-	let gate = |head: &[u8]| gate(head, "tern-7", "s3cret");
-	assert_eq!(
-		gate(&head("GET /.tern-gate/s3cret/app?x=1 HTTP/1.1", None)),
-		Gate::Open("/app?x=1".into())
-	);
-	assert_eq!(gate(&head("GET /.tern-gate/s3cret HTTP/1.1", None)), Gate::Open("/".into()));
-	assert_eq!(
-		gate(&head("GET /.tern-gate/s3cret//evil.example/ HTTP/1.1", None)),
-		Gate::Open("/evil.example/".into())
-	);
-	assert_eq!(gate(&head("GET /.tern-gate/guess/app HTTP/1.1", None)), Gate::Refuse);
-	assert_eq!(gate(&head("GET /api HTTP/1.1", Some("tern-7=s3cret"))), Gate::Pass);
-	assert_eq!(gate(&head("GET /api HTTP/1.1", Some("tern-7=guess1"))), Gate::Refuse);
-	assert_eq!(gate(&head("GET /api HTTP/1.1", Some("tern-8=s3cret"))), Gate::Refuse);
-	assert_eq!(gate(&head("GET /api HTTP/1.1", None)), Gate::Refuse);
+	let carries = |head: &[u8]| carries(head, "tern-7", "s3cret");
+	assert!(carries(&head("GET /api HTTP/1.1", Some("tern-7=s3cret"))));
+	assert!(!carries(&head("GET /api HTTP/1.1", Some("tern-7=guess1"))));
+	assert!(!carries(&head("GET /api HTTP/1.1", Some("tern-8=s3cret"))));
+	assert!(!carries(&head("GET /api HTTP/1.1", None)));
+	assert!(!carries(&head("GET /.tern-gate/s3cret/9/app HTTP/1.1", None)));
+}
+
+/// A `localhost` address loads through the gate on the files server, never
+/// on its forwarded port, where a web view sends a page's next load on a
+/// connection already let through to the host; the gate sets the cookie
+/// and sends the page on to its port (never to another site), and what the
+/// web view reports at either maps back to the host's address. A gate
+/// address with another secret, or of a port not forwarded, opens nothing.
+#[test]
+fn localhost_addresses_open_through_the_files_server() {
+	let rt = runtime();
+	let origin =
+		Origin::start(rt.handle().clone(), Weak::new(), stencil_thread::Wake::Noop).expect("starts");
+	let page = "http://localhost:8054/app?x=1#top";
+	let loaded = origin.load(page, true).expect("forwarded");
+	let local = origin.forwards.lock()[0].local;
+	let secret = origin.secret.clone();
+	assert_eq!(loaded, format!("http://127.0.0.1:{}{GATE}{secret}/{local}/app?x=1#top", origin.port));
+	assert_eq!(origin.load(page, true), Some(loaded.clone()), "one port per host port");
+	assert_eq!(origin.shown(&loaded).as_deref(), Some(page));
+	let there = format!("http://127.0.0.1:{local}/app?x=1#top");
+	assert_eq!(origin.shown(&there).as_deref(), Some(page));
+
+	let head = |target: &str| format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").into_bytes();
+	let answer = origin
+		.opened(&head(&format!("{GATE}{secret}/{local}//evil.example/?x=1")))
+		.expect("opened");
+	assert!(answer.starts_with("HTTP/1.1 303 See Other\r\n"), "{answer}");
+	let location = format!("Location: http://127.0.0.1:{local}/evil.example/?x=1\r\n");
+	assert!(answer.contains(&location), "{answer}");
+	let cookie = format!("Set-Cookie: {}={secret}; Path=/;", origin.cookie());
+	assert!(answer.contains(&cookie), "{answer}");
+	let root = origin.opened(&head(&format!("{GATE}{secret}/{local}"))).expect("opened");
+	assert!(root.contains(&format!("Location: http://127.0.0.1:{local}/\r\n")), "{root}");
+	let other = "0".repeat(secret.len());
+	assert_eq!(origin.opened(&head(&format!("{GATE}{other}/{local}/app"))), None);
+	assert_eq!(origin.opened(&head(&format!("{GATE}{secret}/1/app"))), None);
+	assert_eq!(origin.opened(&head("/app")), None);
 }
 
 /// Reads `stream` to its end.
