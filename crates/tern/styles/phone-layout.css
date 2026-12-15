@@ -376,11 +376,12 @@
 	body > .pf.sheet .tn-pf-foot {
 		display: none;
 	}
-	body > .pf.sheet {
+	body > .pf.sheet.stack {
 		position: fixed;
 		inset: 0;
 		padding-top: var(--tn-top, 0px);
 		z-index: 85;
+		/* The full-screen stack replaces the shell, unlike the desktop glass sheet. */
 		background: var(--page);
 		box-shadow: none;
 		&.on {

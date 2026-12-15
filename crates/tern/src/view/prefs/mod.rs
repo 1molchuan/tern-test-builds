@@ -88,6 +88,7 @@ use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 pub use remote::At;
 use serde_json::{Value, json};
+use stencil_carly::schedule::TaskId;
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsAction, PrefsModel, PrefsPolicy};
@@ -1361,17 +1362,24 @@ pub fn toggle(app: &mut Tern) {
 	}
 }
 
-/// Opens Carly's scheduled task management and reveals its section.
-pub fn open_carly_tasks(app: &mut Tern) {
+/// Opens Carly's scheduled task management and reveals its section, or
+/// `task` there with its run history shown (the Notification Center's
+/// Scheduled rows).
+pub fn open_carly_tasks(app: &mut Tern, task: Option<TaskId>) {
+	if let Some(id) = task {
+		app.prefs.model.borrow_mut().carly.expand(id);
+		kit::refresh(&mut app.ui, app.prefs.kit);
+	}
 	open(app, Some(Page::Carly));
 	kit::sync(&mut app.ui, app.prefs.kit);
-	let section = app
-		.ui
-		.query_all("#carly-scheduled")
-		.ok()
-		.and_then(|v| v.first().copied());
-	if let Some(section) = section {
-		app.ui.scroll_into_view(section, ScrollBlock::Start);
+	let node = task
+		.and_then(|id| {
+			let target = format!("#carly-scheduled [data-task=\"{}\"]", id.0);
+			app.ui.query_all(&target).ok()?.first().copied()
+		})
+		.or_else(|| app.ui.get_element_by_id("carly-scheduled"));
+	if let Some(node) = node {
+		app.ui.scroll_into_view(node, ScrollBlock::Start);
 	}
 }
 

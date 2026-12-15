@@ -33,6 +33,13 @@ pub(super) struct TaskPrefs {
 	deleting: Option<TaskId>,
 }
 
+impl TaskPrefs {
+	/// Shows task `id`'s run history ([`super::open_carly_tasks`]).
+	pub(super) fn expand(&mut self, id: TaskId) {
+		self.expanded.insert(id);
+	}
+}
+
 /// One task's unsaved fields and validation error.
 struct Editor {
 	id:     TaskId,

@@ -2988,7 +2988,7 @@ impl Command {
 				return;
 			},
 			Self::CarlyTasks => {
-				super::prefs::open_carly_tasks(app);
+				super::prefs::open_carly_tasks(app, None);
 				return;
 			},
 			Self::NewCarlyBlock => {

@@ -4410,6 +4410,18 @@ vi = "Cần bạn"
 zh-Hans = "需要你处理"
 zh-Hant = "需要你處理"
 
+[phone.inbox.carly_schedule]
+en = "Carly’s schedule"
+
+[phone.inbox.carly_running]
+en = "Carly is running this"
+
+[phone.inbox.carly_task_failed]
+en = "Failed: {error}"
+
+[phone.inbox.carly_waits_for_window]
+en = "Waiting for window {window}"
+
 [phone.inbox.working]
 en = "Working"
 ar = "يعمل"

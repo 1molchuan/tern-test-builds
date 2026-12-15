@@ -9,14 +9,14 @@
 //!   Done or a swipe down closes it.
 //!   - A row pushes its page inside the sheet: what happened as chips, the
 //!     command in a code card (Run again · Copy), the tail of its output or the
-//!     program's message, then Dismiss · Ask Carly · **Open pane** at the foot;
-//!     ⋯ holds Copy output and Mute. Back (or the edge) returns to the list.
+//!     program's message. ⋯ holds its actions; Back (or the edge) returns to
+//!     the list.
 //!   - A row swiped left shows Open and Dismiss (a full swipe dismisses),
 //!     swiped right Mute tab (a full swipe mutes); a long press offers the same
 //!     with Copy detail. Opening a pane clears its entries, and the Undo toast
 //!     says so.
-//!   - Nothing listed, the sheet says so and shows what Carly is watching (each
-//!     with Stop, Undo-able) and the scheduled tasks' last outcomes.
+//!   - Carly’s schedule follows the notifications, with a shortcut to each
+//!     task’s history. Watches still offer Stop, undoable.
 //!   - **Carly lives at its foot** ([`super::carly`] docks there): her pill
 //!     asks about the listed entries, or the pane you came from. A long press
 //!     on the bell or on `+` (or summoning her) opens the sheet with her field
@@ -47,7 +47,7 @@ use stencil_ui::{
 use super::{
 	Tern, carly,
 	deck::{self, Card, Deck},
-	inbox::{Row, look},
+	inbox::{Row, look, plan_icon},
 	menus, phone,
 	phone_sheet::{self, Detent, Spec},
 	reactive::{self, Change, Phase, Reaction},
@@ -114,7 +114,7 @@ enum AttentionAction {
 	Dismiss(u64),
 	Mute(u64),
 	Stop(stencil_carly::schedule::TaskId),
-	Tasks,
+	Task(stencil_carly::schedule::TaskId),
 }
 
 /// The phone's attention (a field of the app).
@@ -175,13 +175,11 @@ struct Swipe {
 #[derive(Clone, Debug, PartialEq)]
 struct List {
 	/// The entries by group, most urgent group first.
-	groups:  Vec<(Group, Vec<Item>)>,
-	/// What Carly watches (while nothing is listed).
-	watches: Vec<Task>,
-	/// The scheduled tasks (while nothing is listed).
-	tasks:   Vec<Task>,
+	groups: Vec<(Group, Vec<Item>)>,
+	/// Carly's schedule and active watches, below the notifications.
+	plans:  Vec<carly::tasks::Plan>,
 	/// The sessions the entries come from.
-	spaces:  usize,
+	spaces: usize,
 }
 
 /// How urgent an entry is: the list's groups, in order.
@@ -228,21 +226,6 @@ struct Item {
 	session: String,
 	/// The pane's program, its app icon.
 	face:    Option<Card>,
-}
-
-/// A Carly task the empty sheet lists.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Task {
-	/// The task.
-	id:    stencil_carly::schedule::TaskId,
-	/// Its title.
-	title: String,
-	/// What sets it off.
-	when:  String,
-	/// Its latest outcome.
-	last:  Option<String>,
-	/// It fails.
-	bad:   bool,
 }
 
 // ------------------------------------------------------------------ open
@@ -313,9 +296,9 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 			AttentionAction::Dismiss(seq) => dismiss(app, seq),
 			AttentionAction::Mute(pane) => mute(app, pane),
 			AttentionAction::Stop(id) => stop_watch(app, id),
-			AttentionAction::Tasks => {
+			AttentionAction::Task(id) => {
 				phone_sheet::close(app);
-				super::prefs::open_carly_tasks(app);
+				super::prefs::open_carly_tasks(app, Some(id));
 			},
 		});
 		true
@@ -340,17 +323,7 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 	ui.insert_before(parts.start, clear, first);
 	ui.insert_before(parts.end, chat, Some(parts.done));
 	ui.insert_before(parts.end, more, Some(parts.done));
-	let dock = ui!(retain ui, parts.foot =>
-		<div class="at-dock">
-			<div class="at-bar">
-				<button class="at-tb tp-press" type="button" on:click={|doc, _| crate::view::defer(doc, dismiss_shown)}>{tr!("phone.attention.dismiss")}</button>
-				<button class="at-qb tp-press tp-btn" type="button" on:click={|doc, _| crate::view::defer(doc, ask_shown)}>
-					<i:sparkle/>{tr!("phone.attention.ask_carly")}
-				</button>
-				<button class="ps-primary at-open" type="button" on:click={|doc, _| crate::view::defer(doc, open_shown)}>{tr!("phone.attention.open_pane")}</button>
-			</div>
-		</div>
-	);
+	let dock = ui!(retain ui, parts.foot => <div class="at-dock"/>);
 	// Carly docks at the foot; she goes back where she was once it closes.
 	let carly = carly::root(app);
 	let home = app.ui.parent(carly);
@@ -445,33 +418,9 @@ fn list(app: &Tern) -> List {
 		}
 	}
 	groups.sort_by_key(|(g, _)| *g);
-	let (watches, tasks) = if groups.is_empty() {
-		tasks(app)
-	} else {
-		(Vec::new(), Vec::new())
-	};
-	List { groups, watches, tasks, spaces: spaces.len() }
-}
-
-/// What Carly watches and the scheduled tasks (not her heartbeat), each
-/// with its latest outcome.
-fn tasks(app: &Tern) -> (Vec<Task>, Vec<Task>) {
-	let mut watches = Vec::new();
-	let mut tasks = Vec::new();
-	for r in carly::tasks::rows(app) {
-		if r.id.0 == 0 || r.paused {
-			continue;
-		}
-		let bad = r.state.as_deref().is_some_and(|s| s.starts_with("Failing"))
-			|| r.last.as_deref().is_some_and(|l| l.starts_with("failed"));
-		let task = Task { id: r.id, title: r.title, when: r.trigger, last: r.last, bad };
-		if r.watch {
-			watches.push(task);
-		} else {
-			tasks.push(task);
-		}
-	}
-	(watches, tasks)
+	let mut plans = carly::tasks::plans(app);
+	plans.retain(|p| !(p.watch && p.paused));
+	List { groups, plans, spaces: spaces.len() }
 }
 
 /// Builds the list from `want`, keeping its scroll.
@@ -496,12 +445,43 @@ fn fill(app: &mut Tern, want: &List) {
 	ui!(retain ui, page =>
 		<div class="at-list">
 			if total == 0 {
-				{|doc, parent| empty(doc, parent, want)}
+				<div class="at-empty" role="status">
+					<span class="at-empty-ic" aria-hidden="true"><i:check/></span>
+					<h3 class="at-empty-t">{tr!("phone.attention.nothing_needs_you")}</h3>
+					<p class="at-empty-s">{tr!("phone.attention.agents_waiting_on_you_failed_exits_long_commands")}</p>
+				</div>
 			}
 			for (group, items) in &want.groups, key = *group as u8 {
 				<div>
 					<h3 class="ps-section at-sec">{group.title()}<span class="at-n">{items.len()}</span></h3>
 					{|doc, parent| entry_group(doc, parent, *group, items)}
+				</div>
+			}
+			if !want.plans.is_empty() {
+				<h3 class="ps-section at-sec">{tr!("phone.inbox.carly_schedule")}</h3>
+				<div class="ps-group" role="group" aria-label={tr!("phone.inbox.carly_schedule")}>
+					for (plan, detail) in want.plans.iter().map(|p| (p, p.detail())), key = plan.id {
+						<div class="at-task">
+							<button class="at-task-link tp-press" type="button" on:click={AttentionAction::Task(plan.id)}>
+								<span class="at-task-ic" class:bad={plan.failing.is_some() && !plan.running} aria-hidden="true"><i:{plan_icon(plan)}/></span>
+								<span class="at-task-tx">
+									<span class="at-task-t">{&plan.title}</span>
+									if !detail.is_empty() {
+										<span class="at-task-s">{detail.as_ref()}</span>
+									}
+								</span>
+								if let Some(time) = &plan.next {
+									<span class="at-task-w">{time}</span>
+								}
+								<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
+							</button>
+							if plan.watch {
+								<button class="at-stop tp-press tp-btn" type="button"
+									aria-label={tr!("phone.attention.stop_watching_pane", title = &plan.title)}
+									on:click={AttentionAction::Stop(plan.id)}>{tr!("phone.attention.stop")}</button>
+							}
+						</div>
+					}
 				</div>
 			}
 		</div>
@@ -535,54 +515,6 @@ fn aside(groups: &[(Group, Vec<Item>)]) -> String {
 		}
 	}
 	out
-}
-
-/// The empty sheet: nothing needs you, then what Carly is watching and the
-/// scheduled tasks' last outcomes.
-fn empty(ui: &mut Document, list: NodeId, want: &List) -> NodeId {
-	ui!(retain ui, list =>
-		<div>
-			<div class="at-empty" role="status">
-				<span class="at-empty-ic" aria-hidden="true"><i:check/></span>
-				<h3 class="at-empty-t">{tr!("phone.attention.nothing_needs_you")}</h3>
-				<p class="at-empty-s">{tr!("phone.attention.agents_waiting_on_you_failed_exits_long_commands")}</p>
-			</div>
-			if !want.watches.is_empty() {
-				<h3 class="ps-section at-sec">{tr!("phone.attention.carly_is_watching")}<span class="at-n">{want.watches.len()}</span></h3>
-				<div class="ps-group" role="group" aria-label={tr!("phone.attention.carly_is_watching")}>
-					for w in &want.watches, key = w.id.0 {
-						<div class="at-task">
-							<span class="at-task-ic watch" aria-hidden="true"><i:eye/></span>
-							<span class="at-task-tx">
-								<span class="at-task-t">{&w.title}</span>
-								<span class="at-task-s">{&w.when}</span>
-							</span>
-							<button class="at-stop tp-press tp-btn" type="button"
-								aria-label={tr!("phone.attention.stop_watching_pane", title = &w.title)}
-								on:click={AttentionAction::Stop(w.id)}>{tr!("phone.attention.stop")}</button>
-						</div>
-					}
-				</div>
-			}
-			if !want.tasks.is_empty() {
-				<h3 class="ps-section at-sec">{tr!("phone.attention.scheduled")}<span class="at-n">{want.tasks.len()}</span></h3>
-				<div class="ps-group" role="group" aria-label={tr!("phone.attention.scheduled")}>
-					for t in &want.tasks, key = t.id.0 {
-						<button class="at-task tp-press" type="button" on:click={AttentionAction::Tasks}>
-							<span class="at-task-ic" aria-hidden="true"><i:calendar/></span>
-							<span class="at-task-tx">
-								<span class="at-task-t">{&t.title}<span class="at-task-w">{&t.when}</span></span>
-								<span class="at-task-s" class:bad={t.bad}>
-									{t.last.as_ref().map_or_else(|| t.when.clone(), |l| tr!("phone.attention.last_run", time = l))}
-								</span>
-							</span>
-							<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
-						</button>
-					}
-				</div>
-			}
-		</div>
-	)
 }
 
 fn entry_group(ui: &mut Document, parent: NodeId, group: Group, items: &[Item]) -> NodeId {
@@ -984,8 +916,7 @@ struct WatchCancel {
 
 // ------------------------------------------------------------------ pages
 
-/// Marks which page shows (`.at-entry-page`, `.at-carly-page`) and what the
-/// foot holds.
+/// Marks the page that owns the header actions and Carly's dock.
 fn mark_page(app: &mut Tern) {
 	let Some(sheet) = app.phone_ui.attention.sheet.as_ref() else {
 		return;
@@ -1159,36 +1090,6 @@ pub(super) fn run_in(app: &mut Tern, pane: u64, line: &str) {
 	stage::focus_grid(app);
 }
 
-/// The entry page's Dismiss: it goes, and the list shows again.
-fn dismiss_shown(app: &mut Tern) {
-	let Some(seq) = app
-		.phone_ui
-		.attention
-		.sheet
-		.as_ref()
-		.and_then(|s| s.entry.as_ref())
-		.map(|r| r.seq)
-	else {
-		return;
-	};
-	phone_sheet::pop(app);
-	dismiss(app, seq);
-}
-
-/// The entry page's Open pane.
-fn open_shown(app: &mut Tern) {
-	if let Some(pane) = app
-		.phone_ui
-		.attention
-		.sheet
-		.as_ref()
-		.and_then(|s| s.entry.as_ref())
-		.map(|r| r.pane)
-	{
-		open_pane(app, pane);
-	}
-}
-
 /// The entry page's Ask Carly: a question about it, prefilled and sent.
 fn ask_shown(app: &mut Tern) {
 	let Some(row) = app
@@ -1209,7 +1110,7 @@ fn ask_shown(app: &mut Tern) {
 	carly::ask_about(app, row.pane, &question);
 }
 
-/// ⋯ on an entry's page: Copy output · Mute alerts from its tab · Dismiss.
+/// Opens the actions for the notification shown on the entry page.
 fn more_menu(app: &mut Tern, more: NodeId) {
 	let Some(row) = app
 		.phone_ui
@@ -1230,7 +1131,14 @@ fn more_menu(app: &mut Tern, more: NodeId) {
 		.pane_tab(row.pane)
 		.map_or_default(|t| app.session.tab_title(t));
 	let (pane, seq) = (row.pane, row.seq);
-	let mut items = Vec::new();
+	let mut items = vec![
+		MenuItem::new(tr!("phone.attention.open_pane"))
+			.lead(Icon::Open)
+			.on_click(move |doc| super::defer(doc, move |app| open_pane(app, pane))),
+		MenuItem::new(tr!("phone.attention.ask_carly"))
+			.lead(Icon::Sparkle)
+			.on_click(|doc| super::defer(doc, ask_shown)),
+	];
 	if let Some(output) = output {
 		items.push(
 			MenuItem::new(tr!("phone.attention.copy_output"))

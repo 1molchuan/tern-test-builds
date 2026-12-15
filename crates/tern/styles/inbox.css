@@ -159,6 +159,8 @@ html.lay-dock .tn-ib {
 	min-height: 0;
 	overflow: auto;
 	scrollbar-width: none;
+	display: flex;
+	flex-direction: column;
 	padding: 10px 12px 12px;
 	outline: none;
 	/* the selected row is the focus indicator */
@@ -174,6 +176,7 @@ html.lay-dock .tn-ib {
    above it as the column comes in, on the same spring. */
 .tn-ib-sec,
 .tn-ib-none {
+	flex: none;
 	animation: tnIbSec 560ms spring(420ms, 0.12) backwards;
 	animation-delay: calc(var(--i, 0) * 30ms);
 	&[hidden] {
@@ -187,6 +190,11 @@ html.lay-dock .tn-ib {
 	}
 	&.history {
 		--i: 2;
+	}
+	&.schedule {
+		--i: 3;
+		margin-top: auto;
+		padding-bottom: 0;
 	}
 }
 .tn-ib-none {
@@ -901,6 +909,97 @@ html.lay-dock .tn-ib {
 	line-height: 1.45;
 	color: var(--plat-ink-2);
 	text-wrap: balance;
+}
+
+/* ---------- Carly's agenda: one platter with a clock rail and times in
+   reading order. Its rows share the list's keyboard selection. */
+.tn-ib-agenda {
+	padding: 6px;
+	border-radius: var(--plat-r);
+	background-color: var(--pop-fill);
+	backdrop-filter: glass(frosted, var(--glass-tint));
+	box-shadow: var(--plat-shadow);
+	@media (prefers-contrast: more) {
+		background-color: var(--pop-face);
+		backdrop-filter: none;
+	}
+}
+.tn-ib-plan {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 48px;
+	padding: 6px 10px;
+	border-radius: 12px;
+	transition: background-color 150ms var(--ease);
+	&:hover,
+	.tn-ib-list.kb &[aria-selected='true'] {
+		background-color: var(--plat-hl);
+		transition: none;
+	}
+	&:active {
+		background-color: var(--plat-fill-2);
+	}
+	/* Connect the clock centers, leaving a gap for each glyph. */
+	&:not(:first-child)::before,
+	&:not(:last-child)::after {
+		content: '';
+		position: absolute;
+		left: 19.5px;
+		width: 1px;
+		background-color: var(--plat-fill-2);
+		pointer-events: none;
+	}
+	&::before {
+		top: 0;
+		bottom: calc(50% + 10px);
+	}
+	&::after {
+		top: calc(50% + 10px);
+		bottom: 0;
+	}
+	.tn-ib-t {
+		line-height: 18px;
+	}
+	.tn-ib-plan-note,
+	.tn-ib-plan-time {
+		color: var(--plat-ink-2);
+		font-size: 12px;
+		line-height: 16px;
+		overflow-x: clip;
+		overflow-y: visible;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.tn-ib-plan-time {
+		max-width: 40%;
+		font-variant-numeric: tabular-nums;
+	}
+	.tn-ib-tick,
+	.tn-ib-plan-chev {
+		flex: none;
+		display: grid;
+		place-items: center;
+		color: var(--plat-ink-2);
+	}
+	.tn-ib-tick {
+		width: 20px;
+		height: 20px;
+	}
+	.tn-ib-plan-chev .ico {
+		width: 12px;
+		height: 12px;
+	}
+	&.next .tn-ib-tick {
+		color: var(--accent-ink);
+	}
+	&.running .tn-ib-tick {
+		color: var(--live);
+	}
+	&.failed .tn-ib-tick {
+		color: var(--bad);
+	}
 }
 
 /* ---------- footer: Notification settings and close, two pills centered

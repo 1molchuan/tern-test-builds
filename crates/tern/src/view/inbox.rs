@@ -13,7 +13,7 @@
 //! keeps a second badge at the column's foot ([`foot_badge`]) and shows that
 //! one.
 //!
-//! The column has three sections, top to bottom, each shown only while it
+//! The column has four sections, top to bottom, each shown only while it
 //! has something:
 //! - **Needs you**: every live needs-you item, put off and snoozed ones
 //!   included, as the stage's stacks show them: the needs-you surface mounts
@@ -30,6 +30,8 @@
 //!   (finishes, bells), grouped per tab as stacks, newest first. A stack shows
 //!   its newest card with up to two edges behind it and a count; a click (or
 //!   Space, →) unfolds it under a header with Show less and ×.
+//! - **Carly’s schedule**: a timeline of what Carly will run next, followed by
+//!   watched and paused tasks. Picking one opens its history in Settings.
 //!
 //! The footer opens Settings › Agents (its notifications) and closes the
 //! column. Esc, × or a press outside closes it too, giving the keyboard back.
@@ -43,7 +45,7 @@
 //! ↑↓ (j/k, ⌃P/⌃N) move the selection
 //! across rows and sections, a folded stack being one stop, Home/End; Space
 //! or → unfolds a stack, Space or ← on an unfolded stack's row folds it;
-//! Enter picks (goes to the pane, or Keep on a chatty tab); ⌫ dismisses the
+//! Enter picks a pane or task, or keeps a chatty tab; ⌫ dismisses the
 //! selected card (or a folded history stack's every card), ⌘⌫ its whole
 //! group; Esc folds an unfolded stack, then closes. Nothing is modal: the
 //! terminals keep running underneath and the column follows the log while
@@ -79,6 +81,7 @@
 
 use std::time::Duration;
 
+use stencil_carly::schedule::TaskId;
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
@@ -100,6 +103,7 @@ use stencil_window::grammar::Grammar;
 
 use super::{
 	Tern, banners,
+	carly::tasks::{self, Plan},
 	commands::Command,
 	deck::Card,
 	menus,
@@ -347,6 +351,8 @@ struct View {
 	chatty:       Vec<Chat>,
 	/// The history, newest group first.
 	groups:       Vec<Group>,
+	/// Carly's scheduled actions, soonest first.
+	plans:        Vec<Plan>,
 }
 
 impl View {
@@ -380,8 +386,8 @@ impl View {
 			}))
 	}
 
-	/// Its keyboard stops in order: the working stack folded or its rows,
-	/// chatty prompts, then each group's folded stack or its cards.
+	/// Its keyboard stops in order, from live work through history to
+	/// Carly's schedule.
 	fn stops(&self) -> Vec<Stop> {
 		let mut stops: Vec<Stop> = if self.working_folded() {
 			vec![Stop::Stack(Pile::Working)]
@@ -396,6 +402,7 @@ impl View {
 				stops.extend(g.cards.iter().map(|c| Stop::Card(c.key())));
 			}
 		}
+		stops.extend(self.plans.iter().map(|plan| Stop::Task(plan.id)));
 		stops
 	}
 }
@@ -413,6 +420,8 @@ enum Stop {
 	Stack(Pile),
 	/// A history card (alone, or in an unfolded group).
 	Card(CardKey),
+	/// A Carly task.
+	Task(TaskId),
 }
 
 /// Where the selection starts as the column opens ([`open`]).
@@ -553,12 +562,22 @@ fn option_nodes(app: &Tern) -> impl Iterator<Item = NodeId> + '_ {
 				.iter()
 				.flat_map(|&g| ui.children(child(ui, g, "tn-ib-cards")).iter().copied()),
 		)
+		.chain(ui.children(plan_list(app)).iter().copied())
+}
+
+fn plan_list(app: &Tern) -> NodeId {
+	child(&app.ui, section(app, "schedule"), "tn-ib-agenda")
 }
 
 fn stop_node(app: &Tern, stop: Stop) -> Option<NodeId> {
 	let ui = &app.ui;
 	match stop {
 		Stop::Needs => None,
+		Stop::Task(_) => ui
+			.children(plan_list(app))
+			.iter()
+			.copied()
+			.find(|&n| ui.state::<Stop>(n) == Some(&stop)),
 		Stop::Working(_) => {
 			let work = child(ui, section(app, "working"), "tn-ib-work");
 			ui.children(work)
@@ -834,13 +853,10 @@ pub fn open(app: &mut Tern, from: Select) {
 	// The first row past the panes still working: what finished or waits
 	// is what the keys are usually after.
 	if from == Select::First
-		&& let Some((at, &stop)) = app
-			.inbox
-			.stops
-			.iter()
-			.enumerate()
-			.find(|(_, s)| !matches!(s, Stop::Needs | Stop::Working(_) | Stop::Stack(Pile::Working)))
-	{
+		&& let Some((at, &stop)) =
+			app.inbox.stops.iter().enumerate().find(|(_, s)| {
+				matches!(s, Stop::Chatty(_) | Stop::Card(_) | Stop::Stack(Pile::Group(_)))
+			}) {
 		app.inbox.sel = Some(stop);
 		app.inbox.at = at;
 	}
@@ -906,7 +922,7 @@ pub fn needs_edge(app: &mut Tern, edge: Edge) {
 }
 
 /// Mounts the column's frame into the popover's `root`: the list with its
-/// three sections and the empty state, then the footer.
+/// sections and empty state, then the footer.
 fn mount(app: &mut Tern, root: NodeId) {
 	let ui = &mut app.ui;
 	ui.attach_component_sheets(root, "tn-inbox", &[SHEET, banners::SHEET, needs::SHEET]);
@@ -1003,6 +1019,14 @@ fn mount(app: &mut Tern, root: NodeId) {
 			.body(tr!("phone.inbox.bells_long_commands_failed_exits_and_agents_waiting"))
 			.skin(stencil_kit::EmptySkin { root: "tn-ib-empty", ..Default::default() }),
 	);
+	ui!(retain ui, list =>
+		<div class="tn-ib-sec schedule" role="group" aria-label={tr!("phone.inbox.carly_schedule")} hidden>
+			<div class="tn-ib-sh">
+				<span class="tn-ib-st">{tr!("phone.inbox.carly_schedule")}</span>
+			</div>
+			<div class="tn-ib-agenda"/>
+		</div>
+	);
 	ui!(retain ui, root =>
 		<div class="tn-ib-ft">
 			<button class="tn-ib-set" on:click={InboxAction::Settings}>{tr!("phone.inbox.notification_settings")}</button>
@@ -1052,7 +1076,7 @@ fn settings(app: &mut Tern) {
 fn column(app: &mut Tern) {
 	let _span = tracing::trace_span!("inbox_column").entered();
 	let swept = std::mem::take(&mut app.inbox.swept);
-	let view = view(&app.session, &app.inbox.unfolded);
+	let view = view(app);
 	let needs = app.needs.model.items().iter().any(|i| i.on(Shelf::Center));
 	let needy = section(app, "needs");
 	let work = section(app, "working");
@@ -1075,6 +1099,7 @@ fn column(app: &mut Tern) {
 	app.ui
 		.set_attr(empty, "hidden", !(quiet && !needs && view.working.is_empty()));
 	let nodes = patch_rows(app, &view, working, chats, history);
+	patch_plans(app, &view.plans);
 	if needs && needs::selected(app, Shelf::Center).is_some() && app.inbox.sel != Some(Stop::Needs) {
 		app.inbox.sel = Some(Stop::Needs);
 		app.inbox.keyed = false;
@@ -1305,13 +1330,16 @@ fn ring(app: &mut Tern, shown: bool) {
 	}
 }
 
-/// What the column shows of session `s`, `unfolded` naming the open stacks.
-fn view(s: &Session, unfolded: &HashSet<Pile>) -> View {
+/// What the column shows below Needs you.
+fn view(app: &Tern) -> View {
+	let s = &app.session;
+	let unfolded = &app.inbox.unfolded;
 	View {
 		working:      working(s),
 		working_open: unfolded.contains(&Pile::Working),
 		chatty:       chatty(s),
 		groups:       history(s, unfolded),
+		plans:        tasks::plans(app),
 	}
 }
 
@@ -1438,7 +1466,8 @@ fn before_change(
 	let old: Vec<_> = old.collect();
 	let keep: HashSet<_> = view.shape().map(|(key, _)| key).collect();
 	let mut was = Stacks::default();
-	let mut nodes = Vec::with_capacity(old.len() + 2);
+	let mut nodes = Vec::with_capacity(old.len() + 3);
+	nodes.push(section(app, "schedule"));
 	for sec in [section(app, "working"), section(app, "history")] {
 		nodes.push(child(ui, sec, "tn-ib-sh"));
 	}
@@ -1641,6 +1670,7 @@ fn depart(app: &mut Tern, leavers: Vec<Leaver>, swept: bool) {
 fn settle(app: &mut Tern, before: &Places, was: &Stacks, view: &View, nodes: &Rows) {
 	let mut steps: Vec<Travel> = Vec::new();
 	let mut bumps = Vec::new();
+	steps.push((section(app, "schedule"), false, 0, 0.0, Arrival::None));
 	{
 		let ui = &app.ui;
 		for sec in [section(app, "working"), section(app, "history")] {
@@ -1865,6 +1895,59 @@ fn patch_rows(
 	roots
 }
 
+/// Patches the agenda as one platter, with task rows keyed independently
+/// from notification entries so clearing the inbox cannot sweep them.
+fn patch_plans(app: &mut Tern, plans: &[Plan]) {
+	let section = section(app, "schedule");
+	let root = plan_list(app);
+	let ui = &mut app.ui;
+	ui.set_attr(section, "hidden", plans.is_empty());
+	let next = plans.iter().find(|p| p.next.is_some()).map(|p| p.id);
+	ui!(patch ui, root =>
+		<div>
+			for (plan, detail) in plans.iter().map(|p| (p, p.detail())), key = plan.id {
+				<div class="tn-ib-plan" class:next={Some(plan.id) == next} class:running={plan.running}
+					class:failed={plan.failing.is_some() && !plan.running}
+					role="option" id={format!("tn-ib-task-{}", plan.id.0)}
+					title={plan.last.as_ref().map(|last| tr!("phone.attention.last_run", time = last))}
+					on:pointermove={InboxAction::Hover(Stop::Task(plan.id))}
+					on:click={InboxAction::Pick(Stop::Task(plan.id))}>
+					<span class="tn-ib-tick" aria-hidden="true"><i:{plan_icon(plan)}/></span>
+					<div class="tn-ib-tx">
+						<div class="tn-ib-t">{&plan.title}</div>
+						if !detail.is_empty() {
+							<div class="tn-ib-plan-note">{detail.as_ref()}</div>
+						}
+					</div>
+					if let Some(time) = &plan.next {
+						<span class="tn-ib-plan-time">{time}</span>
+					}
+					<span class="tn-ib-plan-chev" aria-hidden="true"><i:chev-r/></span>
+				</div>
+			}
+		</div>
+	);
+	for (i, plan) in plans.iter().enumerate() {
+		let row = ui.children(root)[i];
+		ui.set_state(row, Stop::Task(plan.id));
+	}
+}
+
+/// The agenda glyph for a task's current state.
+pub(super) fn plan_icon(plan: &Plan) -> Icon {
+	if plan.running {
+		Icon::Sparkle
+	} else if plan.failing.is_some() {
+		Icon::Warn
+	} else if plan.paused {
+		Icon::Pause
+	} else if plan.watch {
+		Icon::Eye
+	} else {
+		Icon::Clock
+	}
+}
+
 /// Patches working row `i` of `view` into `root`: folded, the front row
 /// wears the stack's count and the rows behind it show as its edges.
 fn work_row(ui: &mut Document, root: NodeId, view: &View, i: usize) {
@@ -2061,7 +2144,7 @@ fn sync_stops(app: &mut Tern, view: &View) {
 				.group_of(key)
 				.filter(|g| g.folded())
 				.map(|g| Stop::Stack(Pile::Group(g.owner))),
-			Stop::Needs | Stop::Chatty(_) => None,
+			Stop::Needs | Stop::Chatty(_) | Stop::Task(_) => None,
 		}
 	});
 	let needy = app.inbox.needy;
@@ -2215,7 +2298,7 @@ fn open_stack(app: &Tern, stop: Stop) -> Option<Pile> {
 			(app.inbox.unfolded.contains(&pile) && entries(&app.session, owner).nth(1).is_some())
 				.then_some(pile)
 		},
-		Stop::Needs | Stop::Chatty(_) | Stop::Stack(_) => None,
+		Stop::Needs | Stop::Chatty(_) | Stop::Stack(_) | Stop::Task(_) => None,
 	}
 }
 
@@ -2247,6 +2330,10 @@ fn pick(app: &mut Tern, stop: Stop) {
 		Stop::Chatty(tab) => keep(app, tab),
 		Stop::Stack(pile) => fold(app, pile, true),
 		Stop::Card((pane, _)) => jump(app, pane),
+		Stop::Task(task) => {
+			close(app);
+			prefs::open_carly_tasks(app, Some(task));
+		},
 	}
 }
 
@@ -2254,7 +2341,7 @@ fn pick(app: &mut Tern, stop: Stop) {
 /// every entry; a chatty prompt is kept.
 fn dismiss(app: &mut Tern, stop: Stop) {
 	match stop {
-		Stop::Needs | Stop::Working(_) | Stop::Stack(Pile::Working) => return,
+		Stop::Needs | Stop::Working(_) | Stop::Stack(Pile::Working) | Stop::Task(_) => return,
 		Stop::Chatty(tab) => {
 			keep(app, tab);
 			return;
@@ -2361,7 +2448,11 @@ pub fn selected(app: &Tern) -> Option<u64> {
 	match app.inbox.sel.filter(|_| app.inbox.open)? {
 		Stop::Card(key) => sequence(&app.session, key),
 		Stop::Stack(Pile::Group(owner)) => entries(&app.session, owner).next().map(|e| e.seq),
-		Stop::Needs | Stop::Working(_) | Stop::Chatty(_) | Stop::Stack(Pile::Working) => None,
+		Stop::Needs
+		| Stop::Working(_)
+		| Stop::Chatty(_)
+		| Stop::Stack(Pile::Working)
+		| Stop::Task(_) => None,
 	}
 }
 
@@ -2618,6 +2709,7 @@ fn stop_state(stop: Stop) -> serde_json::Value {
 			serde_json::json!({ "stack_parked": pane })
 		},
 		Stop::Card((pane, kind)) => serde_json::json!({ "card": pane, "kind": format!("{kind:?}") }),
+		Stop::Task(id) => serde_json::json!({ "task": id.0 }),
 	}
 }
 
@@ -2656,7 +2748,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		})
 		.collect();
 	let center = app.inbox.open.then(|| {
-		let v = view(s, &app.inbox.unfolded);
+		let v = view(app);
 		serde_json::json!({
 			"needs": app.inbox.needy,
 			"working_folded": v.working_folded(),
@@ -2675,6 +2767,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"folded": g.folded(),
 				"entries": g.cards.iter().map(|c| c.seq).collect::<Vec<_>>(),
 			})).collect::<Vec<_>>(),
+			"schedule": v.plans.iter().map(|p| p.id.0).collect::<Vec<_>>(),
 			"selection": app.inbox.sel.map(stop_state),
 		})
 	});
@@ -2740,6 +2833,51 @@ mod tests {
 			);
 			assert_eq!(bell(&app), app.ui.children(bar).first().copied(), "{layout:?} {tabs:?}");
 		}
+	}
+
+	#[test]
+	fn the_agenda_follows_history_and_keeps_its_tasks_when_notifications_clear() {
+		let mut app = app(Layout::Tiles, TabOrientation::Horizontal);
+		let mut add = |title, when, paused| {
+			tasks::add(
+				&mut app,
+				serde_json::json!({"title": title, "when": when, "paused": paused, "prompt": "Check the build"}),
+				stencil_carly::schedule::By::User,
+			)
+			.unwrap()
+		};
+		let later = add("Later", "in 2h", false);
+		let next = add("Next", "in 30m", false);
+		let paused = add("Paused", "in 10m", true);
+		let pane = app.session.focus_id().unwrap();
+		app.session
+			.record(pane, Alert::Bell, String::from("Build ready"));
+		open(&mut app, Select::First);
+
+		assert_eq!(app.inbox.stops, [
+			Stop::Card((pane, Kind::Bell)),
+			Stop::Task(next),
+			Stop::Task(later),
+			Stop::Task(paused),
+		]);
+		clear_all(&mut app);
+		keydown(&mut app, Key::End, Modifiers::default());
+		keydown(&mut app, Key::Backspace, Modifiers::default());
+		assert_eq!(app.inbox.stops, [Stop::Task(next), Stop::Task(later), Stop::Task(paused)]);
+		assert_eq!(app.inbox.sel, Some(Stop::Task(paused)));
+
+		keydown(&mut app, Key::Enter, Modifiers::default());
+		assert!(!is_open(&app));
+		assert!(prefs::is_open(&app));
+		let selector = format!("#carly-scheduled [data-task=\"{}\"] .tn-ct-title", paused.0);
+		let title = app.ui.query_all(&selector).unwrap()[0];
+		assert_eq!(
+			app.ui
+				.attr(title, "aria-expanded")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some("true")
+		);
 	}
 
 	#[test]

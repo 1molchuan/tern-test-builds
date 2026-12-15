@@ -8,6 +8,7 @@
 //! holds the lease. A browser tab runs no Luau: a task with a check skips.
 
 use std::{
+	borrow::Cow,
 	cell::{Cell, RefCell, RefMut},
 	collections::HashSet,
 	fmt::Write as _,
@@ -188,9 +189,6 @@ pub struct TaskRow {
 	pub when:        String,
 	/// Whether the task is paused.
 	pub paused:      bool,
-	/// It waits for an event, a promise to tell when something finishes,
-	/// rather than for a time.
-	pub watch:       bool,
 }
 
 /// Editable task fields from Settings.
@@ -339,25 +337,12 @@ pub fn rows(app: &Tern) -> Vec<TaskRow> {
 					Some(format!("Failing: {why}"))
 				} else if task.paused {
 					Some(stencil_i18n::tr!("files_carly.carly_tasks.paused").into_owned())
-				} else if !window_here && !super::super::windows::is_open_key(&task.window) {
-					Some(format!(
-						"Waiting for window {}",
-						if task.window.is_empty() {
-							"1"
-						} else {
-							&task.window
-						}
-					))
+				} else if let Some(window) = away(app, task) {
+					Some(format!("Waiting for window {window}"))
 				} else {
 					None
 				},
-				last: store.runs(task.id).first().map(|run| {
-					if run.outcome == Outcome::Quiet && task.check.is_some() {
-						format!("quiet · checked {}×", store.quiet_count(task.id))
-					} else {
-						summary(run)
-					}
-				}),
+				last: latest(&store, task),
 				runs,
 				window_here,
 				window: task.window.clone(),
@@ -365,8 +350,116 @@ pub fn rows(app: &Tern) -> Vec<TaskRow> {
 				prompt: task.prompt.clone(),
 				when: task.when.describe(),
 				paused: task.paused,
-				watch: matches!(task.when, When::On { .. }),
 			}
+		})
+		.collect()
+}
+
+/// The window that fires `task` (`1` for the first) while that window is
+/// closed, so the task waits for it.
+fn away<'a>(app: &Tern, task: &'a Task) -> Option<&'a str> {
+	let here = task.window == app.session.window_key();
+	(!here && !super::super::windows::is_open_key(&task.window)).then_some(
+		if task.window.is_empty() {
+			"1"
+		} else {
+			&task.window
+		},
+	)
+}
+
+/// `task`'s latest run as one line (`14:02 · quiet`); a quiet check counts
+/// its quiet runs instead.
+fn latest(store: &Schedule, task: &Task) -> Option<String> {
+	store.runs(task.id).first().map(|run| {
+		if run.outcome == Outcome::Quiet && task.check.is_some() {
+			format!("quiet · checked {}×", store.quiet_count(task.id))
+		} else {
+			summary(run)
+		}
+	})
+}
+
+/// One task as the Notification Center's Scheduled section lists it
+/// ([`plans`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+	/// The task.
+	pub id:      TaskId,
+	/// Its short title.
+	pub title:   String,
+	/// Its trigger as Settings words it (`Every 15 min`).
+	trigger:     String,
+	/// Its next run in local time, when the task can run.
+	pub next:    Option<String>,
+	/// It waits for an event rather than a time.
+	pub watch:   bool,
+	/// Paused, by hand or after failing three times running.
+	pub paused:  bool,
+	/// Carly is running it now.
+	pub running: bool,
+	/// Why its latest runs failed, while they do.
+	pub failing: Option<String>,
+	/// The closed window it waits for ([`away`]).
+	away:        Option<String>,
+	/// Its latest run ([`latest`]).
+	pub last:    Option<String>,
+}
+
+impl Plan {
+	/// The state or trigger shown under the task's title in the bell.
+	pub fn detail(&self) -> Cow<'_, str> {
+		if self.running {
+			stencil_i18n::tr!("phone.inbox.carly_running")
+		} else if let Some(error) = &self.failing {
+			Cow::Owned(stencil_i18n::tr!("phone.inbox.carly_task_failed", error = error))
+		} else if self.paused {
+			stencil_i18n::tr!("files_carly.carly_tasks.paused")
+		} else if let Some(window) = &self.away {
+			Cow::Owned(stencil_i18n::tr!("phone.inbox.carly_waits_for_window", window = window))
+		} else {
+			Cow::Borrowed(&self.trigger)
+		}
+	}
+}
+
+/// Carly's tasks for the bell, her heartbeat left out. Timed runs come first
+/// in chronological order, watches and blocked tasks after, paused ones last.
+pub fn plans(app: &Tern) -> Vec<Plan> {
+	let store = store(app);
+	let mut plans: Vec<_> = store
+		.tasks()
+		.iter()
+		.filter(|task| task.id != TaskId(0))
+		.map(|task| {
+			let away = away(app, task);
+			let running = app.carly.tasks.running.contains(&task.id);
+			let next = if away.is_none() && !running {
+				store.next_run(task.id)
+			} else {
+				None
+			};
+			((task.paused, next.is_none(), next, task.id), task, away, running)
+		})
+		.collect();
+	plans.sort_unstable_by_key(|(key, ..)| *key);
+	plans
+		.into_iter()
+		.map(|((_, _, next, _), task, away, running)| Plan {
+			id: task.id,
+			title: task.title.clone(),
+			trigger: if next.is_some() && matches!(task.when, When::Once(_)) {
+				String::new()
+			} else {
+				trigger(app, task)
+			},
+			next: next.map(local_time),
+			watch: matches!(task.when, When::On { .. }),
+			paused: task.paused,
+			running,
+			failing: store.failing(task.id).map(Cow::into_owned),
+			away: away.map(str::to_owned),
+			last: latest(&store, task),
 		})
 		.collect()
 }

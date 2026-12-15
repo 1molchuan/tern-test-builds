@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Carly’s schedule**: open the bell to see upcoming actions at the bottom, and select any action to open its run history.
 - **Full-screen videos**: a video in a chat or a file view opens large over the window with its full-screen button or `f`, picking up where it was, and goes back to the same moment when you close it
 - Send crash reports also sends the frozen thread’s stack trace to Stencil if Tern freezes while rendering or handling input on desktop.
 - Background profiling (Settings › Advanced › Background profiling, off by default): Tern profiles itself for a few seconds now and then while you use it and keeps a summary in the logs folder; `tern perf` prints where the time went
@@ -273,6 +274,8 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- The notification sheet no longer duplicates actions above Carly. Open pane, Ask Carly and Dismiss are in the notification’s ⋯ menu.
+- The terminal toolbar no longer shows through the Settings header on phones.
 - Pages from a computer's `localhost` load again on iPhone after the phone was locked, without restarting Tern
 - Opening a `localhost` page again on iPhone no longer sends Tern's own gate address to the page's server
 - A long press in a chat's composer on Android shows Cut, Copy, Paste and Select All again and keeps the word it selected
