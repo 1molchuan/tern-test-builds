@@ -36,7 +36,7 @@ tern plugin link tern-sdk/plugins/examples/jsonx
 ```
 
 Open a `.json` file from the Files pane or the palette, or choose
-**Open with › JSON Explorer** in any JSON file's menu.
+**Open With › JSON Explorer** in any JSON file's menu.
 
 ## Design
 
@@ -46,7 +46,7 @@ The block needs a path, and there are three ways in:
 
 | Way in | How the path arrives |
 | --- | --- |
-| "Open with › JSON Explorer" in a file menu | Tern matches the file name against the block's `files` globs and starts the block with the absolute path as `args[1]`, its `cwd` the file's folder |
+| "Open With › JSON Explorer" in a file menu | Tern matches the file name against the block's `files` globs and starts the block with the absolute path as `args[1]`, its `cwd` the file's folder |
 | The window's route | `{block = "jsonx.explorer", args = {req.path}}` |
 | Another plugin | `cx:new_block("jsonx.explorer", { path })` |
 

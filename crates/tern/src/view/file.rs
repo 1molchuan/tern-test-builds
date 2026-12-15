@@ -237,7 +237,7 @@ pub use content::{bar_name, clock_due, disk_caught_up, focused, load, settled, t
 pub(crate) use content::{document_edit, document_pane, document_saved, document_snapshot};
 pub use context_menu::menu;
 use context_menu::*;
-pub(super) use context_menu::{open_with, openers, send_item};
+pub(super) use context_menu::{groups, open_with_menu, send_item};
 pub use disk::subtitle as disk_subtitle;
 #[cfg(native)]
 pub(super) use editor_host::mode;

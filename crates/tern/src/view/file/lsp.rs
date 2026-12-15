@@ -781,26 +781,22 @@ pub(in crate::view) fn supports(app: &Tern, block: u64, cmd: Command) -> bool {
 	}
 }
 
-/// Appends actions for the symbol under a secondary click; selecting one, not
+/// The actions for the symbol under a secondary click at (`x`, `y`) in
+/// block `block` (none without a language server); selecting one, not
 /// opening the menu, moves the caret to the clicked byte.
-pub(super) fn append_symbol_actions(
-	app: &mut Tern,
-	block: u64,
-	x: f32,
-	y: f32,
-	items: &mut Vec<MenuItem>,
-) {
+pub(super) fn symbol_actions(app: &mut Tern, block: u64, x: f32, y: f32) -> Vec<MenuItem> {
+	let mut items = Vec::new();
 	let Some(id) = app.files.doc_of_block(block).map(|d| d.id) else {
-		return;
+		return items;
 	};
 	if app.files.lsp.capabilities(id).is_none() {
-		return;
+		return items;
 	}
 	let Some(text) = app.files.doc(id).and_then(|d| d.text.as_ref()) else {
-		return;
+		return items;
 	};
 	let Some(code) = views::code_handle(app, block) else {
-		return;
+		return items;
 	};
 	let Some((at, symbol, version)) = code
 		.with_view(&mut app.ui, |ui, view| {
@@ -810,9 +806,8 @@ pub(super) fn append_symbol_actions(
 		})
 		.flatten()
 	else {
-		return;
+		return items;
 	};
-	let start = items.len();
 	for (cmd, beside) in [
 		(Command::LspGoToDefinition, false),
 		(Command::LspGoToDefinition, true),
@@ -824,9 +819,6 @@ pub(super) fn append_symbol_actions(
 	] {
 		if (!symbol && cmd != Command::LspCodeActions) || !supports(app, block, cmd) {
 			continue;
-		}
-		if items.len() == start {
-			items.push(MenuItem::separator())
 		}
 		let row = if beside {
 			MenuItem::new("Open Definition Beside").lead(cmd.icon())
@@ -866,9 +858,7 @@ pub(super) fn append_symbol_actions(
 			});
 		}));
 	}
-	if items.len() != start {
-		items.push(MenuItem::separator())
-	}
+	items
 }
 
 /// Runs an LSP command from the Command Palette or keyboard shortcut.

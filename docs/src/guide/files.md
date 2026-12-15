@@ -27,9 +27,9 @@ Settings › General › Files also sets:
 Modified, Date Created or Manual, Ascending or Descending; folders always
 come first. With Manual, drag a row onto the top or bottom edge of a
 sibling to put it there, or move the selection with ⇧⌘↑ and ⇧⌘↓
-(Ctrl+Shift+↑ and Ctrl+Shift+↓) or the row menu's **Move Up** and **Move
-Down**. Tern keeps each folder's order; new files go after the ones you
-placed.
+(Ctrl+Shift+↑ and Ctrl+Shift+↓) or the up and down buttons of the row
+menu's **Move**. Tern keeps each folder's order; new files go after the ones
+you placed.
 
 The Files pane also has Changes and Refs tabs for the repository; see
 [Git](git.md).

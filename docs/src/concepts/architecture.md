@@ -171,7 +171,7 @@ every replica shares:
 | Field | Used for |
 | --- | --- |
 | Plugins, each with id, name, version, description, icon and status | Preferences › Plugins, `tern plugin list`, problem toasts |
-| Block types (id, title, icon, `files`, `palette`) | "New *title* block" palette rows, "Open with *title*" in file menus, pane titles and icons |
+| Block types (id, title, icon, `files`, `palette`) | "New *title* block" palette rows, "Open With › *title*" in file menus, pane titles and icons |
 | Lens rules (id, `match` globs) | Lens claims on every replica |
 | Manifest `styles`, concatenated | Remote hosts' plugin styles in your window; the serving host's in the web tab |
 | Restricted UI bundle and scoped styles | Render a block from its service model |

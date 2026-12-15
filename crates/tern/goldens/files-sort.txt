@@ -1,6 +1,6 @@
 # Sort By in the Files header's ⋯ menu: Name, Date Modified, Date Created, Manual, then Ascending and
 # Descending. Manual chosen, README.md moves up two places (⇧⌘↑ twice) and stays there; its row menu
-# offers Move Up and Move Down. Last, the manual order in dark.
+# offers Move with its up and down buttons on one row. Last, the manual order in dark.
 ready
 files fixture small
 ready

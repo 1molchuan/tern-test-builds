@@ -126,7 +126,7 @@ It must be exactly `true`; `{handled = false}` is an error, not a pass.
 
 ## "Open with" menus
 
-A block type that declares `files` globs in the manifest gets an "Open with
+A block type that declares `files` globs in the manifest gets an "Open With ›
 `<title>`" item in a file block's ⋯ menu and in the Files pane's context
 menu for a matching file, without taking over every open:
 

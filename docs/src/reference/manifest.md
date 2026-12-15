@@ -305,7 +305,7 @@ the palette, "Open with" menus and route decisions see on every replica.
 | `id` | string | yes | | `^[a-z][a-z0-9-]{0,31}$`, unique among this plugin's blocks |
 | `title` | string | yes | | Palette row "New *title* block", "Open with *title*", and the pane title until the block's `title` handler returns one |
 | `icon` | string | no | The plugin's icon | An icon name as for the top-level `icon`; unknown becomes `puzzle` (not the plugin's icon) |
-| `files` | array of strings | no | `[]` | File-name globs; a matching file offers "Open with *title*" |
+| `files` | array of strings | no | `[]` | File-name globs; a matching file offers "Open With › *title*" |
 | `palette` | boolean | no | `true` | Whether the palette offers "New *title* block" |
 | `fullscreen` | boolean | no | `false` | Whether the block has its tab to itself |
 | `ui` | string | no | `"main"` in a package with UI entries | The [`[ui.<name>]`](#uiname) entry its panes mount; must name one |

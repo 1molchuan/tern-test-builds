@@ -2,11 +2,12 @@
 //! press, selecting, moving, creating, renaming and deleting
 //! (files-browse-07 to -12).
 //!
-//! - **The title menu** chooses the tree and how it shows (follow the tab or
-//!   the pinned folder, Open Folder…, Hosts…, hidden and ignored files, the
-//!   sort, Refresh); **⋯** acts on the folder (New Tab Here, cd Here, Split
-//!   Here, Pin as Root, Copy Path, Share…, Select); **+** makes something (New
-//!   File, New Folder, Paste).
+//! - **The title menu** chooses the tree and how it shows (Follow the Tab
+//!   again when a folder is pinned, Open Folder…, Hosts…, hidden and ignored
+//!   files, the sort, Refresh); **⋯** acts on the folder (New Tab Here, cd
+//!   Here over a terminal, Split Here, Pin as Root unless it is the pinned
+//!   root, Copy Path, Share…, Select); **+** makes something (New File, New
+//!   Folder, Paste).
 //! - **The long press** lifts the row: the page dims and blurs under a preview
 //!   (a file's head with its changes marked, a folder's first entries) and the
 //!   whole menu (`div.fb-lift`), a medium impact as it lifts.
@@ -108,29 +109,29 @@ pub fn title_menu(app: &mut Tern, anchor: NodeId) {
 	let s = &app.session.settings.file_tree;
 	let (hidden, ignored) = (s.hidden, s.ignored);
 	let sort = p.sort;
-	let pin = app
+	let pinned = app
 		.session
 		.tab()
-		.and_then(|t| app.session.files.pins.get(&t.id))
-		.map(|k| k.path.to_string_lossy().into_owned());
+		.is_some_and(|t| app.session.files.pins.contains_key(&t.id));
 	let local = app
 		.session
 		.files
 		.root()
 		.is_some_and(|r| hosts::on_this_machine(r.key.host));
-	let mut items = vec![
-		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.follow_the_tab"))
-			.lead(Icon::Eye)
-			.checked(pin.is_none())
-			.on_click(|doc| {
-				crate::view::defer(doc, |app| {
-					filetree::pin(&mut app.session, None);
-					app.render();
-				});
-			}),
-	];
-	if let Some(pin) = pin {
-		items.push(MenuItem::new(pin).lead(Icon::Pin).checked(true));
+	let mut items = Vec::new();
+	// A pinned tree can go back to following the tab (Pin as Root, in ⋯,
+	// pins one).
+	if pinned {
+		items.push(
+			MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.follow_the_tab"))
+				.lead(Icon::Eye)
+				.on_click(|doc| {
+					crate::view::defer(doc, |app| {
+						filetree::pin(&mut app.session, None);
+						app.render();
+					});
+				}),
+		);
 	}
 	if local {
 		items.push(
@@ -221,18 +222,24 @@ fn folder(app: &Tern) -> Option<(hosts::HostId, PathBuf)> {
 	super::abs(app, &app.tree.phone.dir)
 }
 
-/// ⋯: what to do with this folder.
+/// ⋯: what to do with this folder; cd Here only over a terminal, Pin as
+/// Root only where the folder isn't the pinned root already.
 pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 	let Some((host, dir)) = folder(app) else {
 		return;
 	};
 	let shell = terminal(app).is_some();
+	let root = app
+		.session
+		.tab()
+		.and_then(|t| app.session.files.pins.get(&t.id))
+		.is_some_and(|k| k.host == host && k.path == dir);
 	let d1 = dir.clone();
 	let d2 = dir.clone();
 	let d3 = dir.clone();
 	let d4 = dir.clone();
 	let d5 = dir.clone();
-	let items = vec![
+	let mut items = vec![
 		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.new_tab_here"))
 			.lead(Icon::Plus)
 			.on_click(move |doc| {
@@ -243,13 +250,18 @@ pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 					app.render();
 				});
 			}),
-		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.cd_here"))
-			.lead(Icon::Terminal)
-			.disabled(!shell)
-			.on_click(move |doc| {
-				let d = d2.clone();
-				crate::view::defer(doc, move |app| cd(app, &d));
-			}),
+	];
+	if shell {
+		items.push(
+			MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.cd_here"))
+				.lead(Icon::Terminal)
+				.on_click(move |doc| {
+					let d = d2.clone();
+					crate::view::defer(doc, move |app| cd(app, &d));
+				}),
+		);
+	}
+	items.push(
 		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.split_here"))
 			.lead(Icon::Split)
 			.on_click(move |doc| {
@@ -260,16 +272,22 @@ pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 					app.render();
 				});
 			}),
-		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.pin_as_root"))
-			.lead(Icon::Pin)
-			.on_click(move |doc| {
-				let d = d4.clone();
-				crate::view::defer(doc, move |app| {
-					filetree::pin(&mut app.session, Some(RootKey { host, path: d.clone() }));
-					app.tree.phone.want = Some((host, d));
-					app.render();
-				});
-			}),
+	);
+	if !root {
+		items.push(
+			MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.pin_as_root"))
+				.lead(Icon::Pin)
+				.on_click(move |doc| {
+					let d = d4.clone();
+					crate::view::defer(doc, move |app| {
+						filetree::pin(&mut app.session, Some(RootKey { host, path: d.clone() }));
+						app.tree.phone.want = Some((host, d));
+						app.render();
+					});
+				}),
+		);
+	}
+	items.extend([
 		MenuItem::separator(),
 		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"))
 			.lead(Icon::Copy)
@@ -295,7 +313,7 @@ pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.select"))
 			.lead(Icon::Check)
 			.on_click(|doc| crate::view::defer(doc, |app| select(app, None))),
-	];
+	]);
 	menus::toggle_below(app, anchor, items);
 }
 

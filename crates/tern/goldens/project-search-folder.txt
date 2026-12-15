@@ -9,7 +9,7 @@ files select data
 click ".ft-row[aria-selected=true]" right
 wait 200
 shot project-search-folder-menu
-click ".pop > :nth-child(7)"
+click ".pop > :nth-child(3)"
 type "workspace"
 wait 400
 shot project-search-folder
