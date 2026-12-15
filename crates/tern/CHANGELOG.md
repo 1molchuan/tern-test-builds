@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Pasted text in omp opens as text again in the draft editor (⌃G, Ctrl+G) when Nerd Font icons are active
+- Keys typed the moment the draft editor opens land at the caret instead of jumping to the start of the text
 
 ## 0.9.57
 

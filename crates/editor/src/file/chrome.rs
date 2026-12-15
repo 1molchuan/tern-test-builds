@@ -280,7 +280,7 @@ impl FileView {
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
 		let mut md_out = None;
 		if let Some(doc) = doc {
-			// A place waiting for the code view's first layout.
+			// A place no show has applied yet (a mode switch).
 			if self.fed.pending_anchor.is_some() && text {
 				self.show(ui, Some(doc));
 				more |= self.fed.pending_anchor.is_some();

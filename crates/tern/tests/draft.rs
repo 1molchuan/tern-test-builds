@@ -41,19 +41,26 @@ fn state(session: &mut Session<Tern>) -> Json {
 	run(session, "state").expect("state replies")
 }
 
-#[test]
-fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
+/// Boots Tern headless as `name` and plays omp's draft fixture
+/// (`omp-composer-draft-edit.jsonl`) until its composer settles.
+fn open_draft(name: &str) -> Session<Tern> {
 	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
 	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
 	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
 	session
-		.open("draft-editor", std::env::temp_dir().join("stencil-draft-editor"), viewport, false, "")
+		.open(name, std::env::temp_dir().join(format!("stencil-{name}")), viewport, false, "")
 		.expect("tern boots");
 	let path = checkout::crate_dir().join("goldens/fixtures/omp-composer-draft-edit.jsonl");
 	let play = format!("surface-play {:?} until 1", path.display().to_string());
 	for line in ["ready", &play, "wait 700"] {
 		run(&mut session, line);
 	}
+	session
+}
+
+#[test]
+fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
+	let mut session = open_draft("draft-editor");
 	assert_eq!(state(&mut session)["draft"], Value::Null, "no editor before ⌃G");
 
 	for line in [CTRL_G, "wait 300"] {
@@ -105,18 +112,26 @@ fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
 }
 
 #[test]
+fn keys_typed_as_ctrl_g_opens_the_editor_land_at_the_caret() {
+	let mut session = open_draft("draft-typeahead");
+	// No frame passes between ⌃G and the keys but the one ⌃G draws: the
+	// editor has not laid out yet, and the keys must already go where the
+	// composer's caret was.
+	for line in [CTRL_G, "type \"XY\"", "wait 300"] {
+		run(&mut session, line);
+	}
+	let draft = state(&mut session)["draft"].clone();
+	let typed = format!("{}XY{}", &DRAFT[..CARET], &DRAFT[CARET..]);
+	assert_eq!(draft["text"], typed.as_str(), "{draft}");
+	assert_eq!(draft["caret"], CARET + 2, "{draft}");
+}
+
+#[test]
 fn typing_right_after_select_all_replaces_the_whole_draft() {
-	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
-	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
-	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
-	session
-		.open("select-all", std::env::temp_dir().join("stencil-select-all"), viewport, false, "")
-		.expect("tern boots");
-	let path = checkout::crate_dir().join("goldens/fixtures/omp-composer-draft-edit.jsonl");
-	let play = format!("surface-play {:?} until 1", path.display().to_string());
+	let mut session = open_draft("select-all");
 	// No frame passes between ⌘A and the first typed key but the one ⌘A
 	// draws: that key must already see the selection.
-	for line in ["ready", &play, "wait 700", "key Meta+a", "type \"keep\""] {
+	for line in ["key Meta+a", "type \"keep\""] {
 		run(&mut session, line);
 	}
 	let state = state(&mut session);

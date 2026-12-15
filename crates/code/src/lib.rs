@@ -627,6 +627,9 @@ struct Scroll {
 	/// open): the primary caret is revealed at the first layout (true:
 	/// centered).
 	reveal_due:     Option<bool>,
+	/// A [`CodeView::place`] asked before the cell was measured (a restored
+	/// position): byte and viewport y, placed at the first layout.
+	place_due:      Option<(usize, f32)>,
 }
 
 /// Pointer interactions offered by the language server attached to a code view.
@@ -921,6 +924,7 @@ impl CodeView {
 				glide:          ScrollGlide::default(),
 				glide_at:       0,
 				reveal_due:     None,
+				place_due:      None,
 			},
 			input: Input {
 				drag:           None,

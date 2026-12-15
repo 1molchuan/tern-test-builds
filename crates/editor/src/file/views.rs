@@ -173,7 +173,6 @@ impl FileView {
 					None
 				};
 				let code = self.ensure_code(ui);
-				let mut defer_pending = None;
 				code.with_view(ui, |ui, code| {
 					if fresh && let Some(prefs) = prefs.as_ref() {
 						apply_prefs(ui, code, doc, prefs, kind);
@@ -188,27 +187,21 @@ impl FileView {
 						code.set_blame(ui, blame);
 					}
 					code.show(ui, doc);
-					match pending {
-						// A view that has not laid out yet cannot scroll: the
-						// place waits for its first tick after layout.
-						Some(pending) if !code.laid_out() => defer_pending = Some(pending),
-						Some((at, y, sel)) => {
-							if let Some(sel) = sel {
-								code.set_selections(ui, doc, stencil_textbuf::Selections::single(sel));
-								// The toolbar's facts follow the caret carried over,
-								// placed here or at the view's first tick.
-								ui.after_for(root, 0.0, move |ui| {
-									ui.emit(root, EditorAction::SelectionChanged);
-								});
-							}
-							code.place(ui, doc, at, y);
-						},
-						None => {},
+					if let Some((at, y, sel)) = pending {
+						// The caret lands now, laid out or not, so keys typed
+						// before the first layout go where it was carried to.
+						if let Some(sel) = sel {
+							code.set_selections(ui, doc, stencil_textbuf::Selections::single(sel));
+							// The toolbar's facts follow the caret carried over.
+							ui.after_for(root, 0.0, move |ui| {
+								ui.emit(root, EditorAction::SelectionChanged);
+							});
+						}
+						// A view not laid out yet scrolls there at its first
+						// tick after layout.
+						code.place(ui, doc, at, y);
 					}
 				});
-				if let Some(pending) = defer_pending {
-					self.fed.pending_anchor = Some(pending);
-				}
 				if self.kind == Kind::Vector && self.mode == Mode::Source {
 					// The drawing beside the source follows once edits rest.
 					let first = self.views.media.image().is_none();

@@ -73,21 +73,27 @@ impl CodeView {
 			// A finger's keyboard is up: the key strip shows.
 			ui.toggle_class(self.nodes.root, "typing", self.input.touch && focused);
 		}
-		if let Some(center) = self
-			.scroll
-			.reveal_due
-			.filter(|_| self.font.metrics.is_some())
-		{
+		let measured = self.font.metrics.is_some();
+		// A place asked before the first layout lands first; a reveal asked
+		// after it (a key typed meanwhile) then keeps the caret in view.
+		let place = self.scroll.place_due.filter(|_| measured);
+		if let Some((at, y)) = place {
+			self.place(ui, doc, at, y);
+		}
+		let reveal = self.scroll.reveal_due.filter(|_| measured);
+		if let Some(center) = reveal {
 			let head = self.sels.primary().head;
 			self.reveal(ui, doc, head, center);
+		} else if place.is_none() && (relayout || self.rows.stale) {
+			self.layout(ui, doc);
+		}
+		if place.is_some() || reveal.is_some() {
 			// The caret is laid out only now: the host's facts (`Ln 212,
 			// Col 9`) follow.
 			let root = self.nodes.root;
 			ui.after_for(root, 0.0, move |doc| {
 				doc.emit(root, CodeAction::SelectionChanged);
 			});
-		} else if relayout || self.rows.stale {
-			self.layout(ui, doc);
 		}
 		self.step_wheel(ui, doc, now);
 		self.step_glide(ui, doc, now);
@@ -382,7 +388,10 @@ impl CodeView {
 			return;
 		}
 		let now = ui.now;
-		if self.rows.seen != Some(doc.version) || self.scroll.reveal_due.is_some() {
+		if self.rows.seen != Some(doc.version)
+			|| self.scroll.reveal_due.is_some()
+			|| self.scroll.place_due.is_some()
+		{
 			ui.wake_at(now);
 			return;
 		}

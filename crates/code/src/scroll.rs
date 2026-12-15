@@ -262,7 +262,7 @@ impl CodeView {
 	}
 
 	/// Whether the view has laid out (its row metrics are known): only
-	/// then can [`CodeView::place`] scroll.
+	/// then can it scroll ([`CodeView::place`] waits for it).
 	pub const fn laid_out(&self) -> bool {
 		self.font.metrics.is_some()
 	}
@@ -271,12 +271,17 @@ impl CodeView {
 	/// snapped to device pixels so the toggle holds the line to ±0 px. An
 	/// `at` taken from an older text (a position saved before edits landed)
 	/// is clamped to the text and to the start of the character it is in.
+	/// Before the first layout it waits for it ([`CodeView::tick`]) and
+	/// replaces a reveal asked before it: the place is where the view opens.
 	pub fn place(&mut self, ui: &mut stencil_ui::Document, doc: &Document, at: usize, y: f32) {
 		self.catch_up(doc);
 		self.clear_wheel();
 		let Some(m) = self.font.metrics else {
+			self.scroll.place_due = Some((at, y));
+			self.scroll.reveal_due = None;
 			return;
 		};
+		self.scroll.place_due = None;
 		let (_, row, _) = self.text.map.point(&doc.text, doc.text.floor_char(at));
 		let scale = f64::from(ui.scale.max(1.0));
 		let target = (row as f64).mul_add(f64::from(m.h), -f64::from(y));
