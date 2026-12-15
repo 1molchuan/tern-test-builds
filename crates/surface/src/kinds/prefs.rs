@@ -1684,7 +1684,12 @@ fn on_drop(st: &mut State, ui: &mut UiDoc, e: &mut Event, id: &str, root: NodeId
 	};
 	ui.toggle_class(src, "drag", false);
 	st.dirty = true;
-	let target = path(ui, e.target, root)
+	// The release goes to the grip that captured the press: the item it
+	// lands on is the one under the pointer.
+	let target = ui
+		.hit_test(e.x, e.y)
+		.map(|hit| path(ui, hit, root))
+		.unwrap_or_default()
 		.into_iter()
 		.find(|&n| ui.has_class(n, "pf-oi"));
 	let (Some(target), Some(list)) = (target, ui.parent(src)) else {

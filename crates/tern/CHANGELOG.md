@@ -173,6 +173,7 @@ versions (`src/changelog.rs`).
 - Long words and paths in omp's todo popover wrap inside it instead of running past its edge
 - The context line above the omp composer keeps its full width while the agent tray shows cards in the Console style
 - Shift+click selects text in the omp composer
+- Ordered omp settings, such as compaction methods, can be reordered by dragging again
 
 #### iOS & Android
 
