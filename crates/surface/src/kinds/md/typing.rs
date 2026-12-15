@@ -120,27 +120,63 @@ impl Typing {
 		let cut = xutf::grapheme_indices_str(rest)
 			.nth(n)
 			.map_or(source.len(), |(at, _)| shown + at);
-		let shown = settle(source, cut, math);
-		if shown == source.len() {
-			self.finish(epoch, shown);
+		let settled = settle(source, cut, math).max(shown);
+		if settled == source.len() {
+			self.finish(epoch, settled);
 		} else {
-			self.shown.set(epoch, shown);
+			self.shown.set(epoch, settled);
+			// Held at a line of markers still arriving ([`marks`]): nothing
+			// more shows until the source grows, which retargets.
+			if settled < cut {
+				self.behind = false;
+			}
 		}
-		shown
+		settled
 	}
 }
 
 /// `cut` (a byte offset into `source`, on a character boundary) moved on
 /// past what a cut there draws otherwise than the text will, once that
 /// arrived: to the end of a link or image destination, of a math span
-/// (`math`: the math the source typesets) or of a table row (the delimiter
-/// row's, under the header).
+/// (`math`: the math the source typesets), of a table row (the delimiter
+/// row's, under the header) or of a line's block markers; or back to the
+/// start of a line of markers still arriving ([`marks`]).
 fn settle(source: &str, mut cut: usize, math: Math) -> usize {
 	loop {
-		match row_end(source, cut).or_else(|| inline_end(source, cut, math)) {
-			Some(end) if end > cut => cut = end,
-			_ => return cut,
+		let end = row_end(source, cut)
+			.or_else(|| inline_end(source, cut, math))
+			.filter(|&end| end > cut)
+			.unwrap_or_else(|| marks(source, cut));
+		if end <= cut {
+			return end;
 		}
+		cut = end;
+	}
+}
+
+/// Whether `c` can only mark a block at a line's start so far: a fence run,
+/// a bullet, a heading's hashes, a quote's sign, a setext underline or a
+/// rule, or the indentation before them.
+const fn mark(c: char) -> bool {
+	matches!(c, '`' | '~' | '-' | '=' | '*' | '_' | '+' | '#' | '>' | ' ' | '\t')
+}
+
+/// `cut` moved off a line that so far holds only block markers ([`mark`]),
+/// which draws otherwise than the text will: a closing fence still arriving
+/// as one more code line, a bullet under a paragraph as its setext
+/// underline, which makes it a heading. It moves on through the line's
+/// first word, or past its newline when the line is markers alone (a whole
+/// fence or rule), once that arrived; while neither has, back to the line's
+/// start. Elsewhere it stays.
+fn marks(source: &str, cut: usize) -> usize {
+	let start = source[..cut].rfind('\n').map_or(0, |at| at + 1);
+	if start == cut || !source[start..cut].chars().all(mark) {
+		return cut;
+	}
+	match source[cut..].char_indices().find(|&(_, c)| !mark(c)) {
+		Some((at, '\n')) => cut + at + 1,
+		Some((at, c)) => cut + at + c.len_utf8(),
+		None => start,
 	}
 }
 
@@ -514,6 +550,47 @@ mod tests {
 		}
 		let price = text.find("5 and").expect("price");
 		assert_eq!(settle(text, price, Math::On), price, "a price is no formula");
+	}
+
+	// Regression: a closing fence streamed as "``" then "`" drew one more
+	// code line for a step, then took it away: the transcript jumped up a
+	// line, then back down.
+	#[test]
+	fn a_line_of_block_markers_shows_once_its_word_or_end_came() {
+		let fence = "```rust\nfn main() {}\n``";
+		assert_eq!(
+			&fence[..settle(fence, fence.len(), Math::On)],
+			"```rust\nfn main() {}\n",
+			"a fence still arriving draws no code line"
+		);
+		let text = "```rust\nfn main() {}\n```\n\nSteps:\n- run it\n";
+		let closing = text.find("``\n\n").expect("closing fence");
+		assert_eq!(&text[..settle(text, closing, Math::On)], "```rust\nfn main() {}\n```\n");
+		let bullet = text.find("- run").expect("bullet") + 1;
+		assert_eq!(
+			&text[..settle(text, bullet, Math::On)],
+			"```rust\nfn main() {}\n```\n\nSteps:\n- r",
+			"a bullet comes with its first word, never alone under its paragraph"
+		);
+		// Text, or nothing of the line yet, stays.
+		let prose = "Use `code` and - dashes";
+		assert_eq!(settle(prose, 5, Math::On), 5);
+		assert_eq!(settle(prose, prose.find('-').expect("dash") + 1, Math::On), 16);
+		let start = text.find("- run").expect("bullet");
+		assert_eq!(settle(text, start, Math::On), start);
+	}
+
+	#[test]
+	fn typing_held_at_a_fence_still_arriving_waits_for_the_source() {
+		let instance = stencil_term::surface::InstanceUid::fresh();
+		let (first, next) = (EpochId::new(instance, 1), EpochId::new(instance, 2));
+		let mut typing = Typing::new(first, 0, 0.0);
+		let cut = typing.step(first, "a\n``", None, 0.0, Math::On);
+		assert_eq!(cut, 2, "the fence waits");
+		assert_eq!(typing.due(), None, "and asks for no frames meanwhile");
+		let source = "a\n```\nb";
+		let cut = typing.step(next, source, Some(4), 100.0, Math::On);
+		assert_eq!(&source[..cut], "a\n```\n", "the whole fence once its line ended");
 	}
 
 	#[test]
