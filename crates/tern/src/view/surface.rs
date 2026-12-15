@@ -2285,10 +2285,15 @@ pub fn tick(
 	views.tick(ui)
 }
 
-/// The pane went out of sight (another tab): its live surface's program
-/// hears it once (`visible:false`); the next draw reports it shown.
+/// The pane went out of sight (another tab): its views catch up on what
+/// arrives meanwhile in the frame that shows them again, settled
+/// ([`View::away`]); its live surface's program hears it once
+/// (`visible:false`); the next draw reports it shown.
 pub fn hide(views: &mut Views, term: &mut Terminal) {
 	views.request_fit();
+	for m in &mut views.mounted {
+		m.view.away();
+	}
 	let Some((cols, cell, true)) = views.told else {
 		return;
 	};

@@ -38,9 +38,9 @@ fn var_ms(ui: &stencil_ui::Document, el: NodeId, name: &str) -> Option<f64> {
 /// Whether dropped `el` leaves as a [`Ghost`]: it declares an exit
 /// (`--sf-exit`, zero under reduced motion) and is laid out in the dock or
 /// the layer (a sheet such as a phone picker) of a view in sight
-/// ([`Host::visible`]). How long it takes is the stylesheet's alone.
+/// ([`State::out_of_sight`]). How long it takes is the stylesheet's alone.
 pub(super) fn exits(ui: &stencil_ui::Document, st: &State, el: NodeId) -> bool {
-	st.host.visible
+	!st.out_of_sight()
 		&& ui.contains(el)
 		&& ui.node(el).layout().has_box
 		&& var_ms(ui, el, "--sf-exit").is_some()
@@ -139,8 +139,8 @@ fn shown(ui: &stencil_ui::Document, main: NodeId, dock: NodeId) -> Shown {
 /// Arms a [`Flip`] of `main` and the dock's rows from where they show now
 /// (the last layout, a running flip included, which this one takes over).
 /// None while `main` shows nowhere to glide from: its view is out of sight
-/// ([`Host::visible`]), or that layout gave it no box (a pane just laid out
-/// again, whose transcript would glide in from the window's top).
+/// ([`State::out_of_sight`]), or that layout gave it no box (a pane just
+/// laid out again, whose transcript would glide in from the window's top).
 pub(super) fn arm_flip(ui: &mut stencil_ui::Document, st: &mut State, ms: Option<f64>) {
 	let from = shown(ui, st.regions[0], st.regions[1]);
 	arm_flip_from(ui, st, from, ms);
@@ -149,7 +149,7 @@ pub(super) fn arm_flip(ui: &mut stencil_ui::Document, st: &mut State, ms: Option
 /// [`arm_flip`] from `from`, where they showed.
 fn arm_flip_from(ui: &mut stencil_ui::Document, st: &mut State, from: Shown, ms: Option<f64>) {
 	let main = st.regions[0];
-	if !st.host.visible || !ui.node(main).layout().has_box {
+	if st.out_of_sight() || !ui.node(main).layout().has_box {
 		return;
 	}
 	for anim in st.dock_motion.flip_anims.drain(..) {
@@ -389,11 +389,13 @@ pub fn swap_text(ui: &mut stencil_ui::Document, el: NodeId) -> bool {
 }
 
 impl State {
-	/// Whether the view is out of sight ([`Env::visible`]): a host lays it
-	/// out only for a picture of it, so it plays none of its own motion (the
-	/// dock's reveals and glides, layout transitions) and what arrived shows
-	/// as arrived.
+	/// Whether the view is out of sight ([`Env::visible`]), or catching up in
+	/// the frame that shows it again ([`crate::View::away`]): a host lays it out
+	/// only for a picture of it, or shows it for the first time since
+	/// output arrived, so it plays none of its own motion (the dock's folds,
+	/// reveals and glides, layout transitions, arrivals, typing) and what
+	/// arrived shows as arrived.
 	pub(crate) const fn out_of_sight(&self) -> bool {
-		!self.host.visible
+		!self.host.visible || self.host.back.is_some()
 	}
 }

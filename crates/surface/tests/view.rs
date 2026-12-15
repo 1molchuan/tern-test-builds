@@ -6741,12 +6741,10 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	let el = caption(&pane, "n").expect("the caption sits in the composer's bar");
 	assert_eq!(pane.app.ui.text_content(el), "Ack path refactor");
 	assert!(pane.app.ui.has_class(dock, "sf-unfocused"));
-	// The first frame measures new unfocused rows before their fold starts.
+	// New unfocused rows show folded from their first frame: nothing ever
+	// showed them open. Their open height is kept for the unfold.
 	let line = pane.el("n.line").expect("line drawn");
-	assert!(pane.app.ui.box_size(line).h > 0.0, "the line starts from its height");
-	pane.now += 400.0;
-	pane.app.ui.update(pane.now);
-	assert_eq!(pane.app.ui.box_size(line).h, 0.0, "the line folds to nothing");
+	assert_eq!(pane.app.ui.box_size(line).h, 0.0, "the line shows folded");
 	// Focus back: the element stays (CSS hides it); the name follows OSC 2.
 	pane.focused = true;
 	pane.caption = "Budget".into();
@@ -6914,6 +6912,93 @@ fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 	pane.sync();
 	assert!(!pane.app.ui.has_class(dock, "sf-folded"));
 	assert!(pane.app.ui.box_size(line).h > 0.0, "the line is back");
+}
+
+/// A dock with omp's composer: `line` over a bar holding the usage.
+fn composer_dock(line: &Value) -> Value {
+	json!(["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			line,
+			{"id": "n.bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "n.usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "9%"}},
+			]},
+		]},
+	]}])
+}
+
+// Regression: a pane shown again after its tab was out of sight rearranged
+// in sight. A folded composer row omp drew again meanwhile showed open and
+// shut over 320ms, pulling the transcript down with it, and a reply that
+// arrived meanwhile played its arrival.
+#[test]
+fn a_pane_shown_again_shows_what_arrived_meanwhile_settled() {
+	let mut pane = Pane::new();
+	let line = json!({"id": "n.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+		{"id": "n.ed", "k": "editor", "p": {"text": "draft", "cursor": 5, "maxLines": 8}},
+	]});
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "a", "k": "md", "p": {"text": "First answer."}},
+		]}],
+		composer_dock(&line),
+	]));
+	pane.focused = false;
+	pane.sync();
+	pane.pass(400.0);
+	let row = pane.el("n.line").expect("line drawn");
+	assert_eq!(pane.app.ui.box_size(row).h, 0.0, "unfocused, the line is folded");
+	pane.away(true);
+	pane.frame(json!([
+		["del", "n.line"],
+		["add", "n.line", "n", "n.bar", line],
+		["add", "b", "main", null, {"id": "b", "k": "md", "p": {"text": "Second answer."}}],
+	]));
+	pane.away(false);
+	pane.sync();
+	let row = pane.el("n.line").expect("line drawn again");
+	pane.now += 16.0;
+	pane.app.ui.update(pane.now);
+	assert_eq!(pane.app.ui.box_size(row).h, 0.0, "the line shows folded, not folding");
+	let reply = pane.el("b").expect("reply drawn");
+	assert!(
+		pane.app.ui.has_class(reply, "sf-back"),
+		"the reply that arrived out of sight shows as arrived"
+	);
+}
+
+// Regression: a composer whose pane gained or lost its tab's keys while the
+// tab was out of sight opened or folded in sight once the tab showed.
+#[test]
+fn a_composer_shows_its_new_fold_at_once_when_its_pane_returns_then_moves_in_sight() {
+	let mut pane = Pane::new();
+	let line = json!({"id": "n.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+		{"id": "n.ed", "k": "editor", "p": {"text": "draft", "cursor": 5, "maxLines": 8}},
+	]});
+	pane.frame(json!([composer_dock(&line)]));
+	pane.sync();
+	pane.pass(400.0);
+	let row = pane.el("n.line").expect("line drawn");
+	let open = pane.app.ui.box_size(row).h;
+	assert!(open > 0.0);
+	pane.away(true);
+	pane.focused = false;
+	pane.away(false);
+	pane.sync();
+	assert_eq!(pane.app.ui.box_size(row).h, 0.0, "it returns folded");
+	pane.pass(400.0);
+	pane.away(true);
+	pane.focused = true;
+	pane.away(false);
+	pane.sync();
+	assert_eq!(pane.app.ui.box_size(row).h, open, "it returns open");
+	// The catch-up was that frame's alone: in sight, the fold moves again.
+	pane.pass(16.0);
+	pane.focused = false;
+	pane.pass(16.0);
+	pane.now += 60.0;
+	pane.app.ui.update(pane.now);
+	let h = pane.app.ui.box_size(row).h;
+	assert!(h > 0.0 && h < open, "folding in sight moves ({h} of {open})");
 }
 
 #[test]

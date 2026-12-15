@@ -139,6 +139,17 @@ impl View {
 		self.st.borrow_mut().transcript.back = true;
 	}
 
+	/// The host stopped showing the view (its pane's tab went out of
+	/// sight); call on every frame it stays away. The frame whose sync
+	/// shows it again applies what arrived meanwhile as arrived
+	/// ([`State::out_of_sight`]): new blocks skip their arrival, streams
+	/// show what they hold, and the dock's folds, reveals and glides land
+	/// where they end, so the pane shows settled rather than rearranging
+	/// after it appears.
+	pub fn away(&mut self) {
+		self.st.borrow_mut().host.away = true;
+	}
+
 	/// [`View::mount`] for a copy of a view shown elsewhere (a thumbnail):
 	/// it draws the same document but shows none of its `toast`s, which the
 	/// view it copies shows.
@@ -193,6 +204,7 @@ impl View {
 		st.look.force |= st.host.phone != env.phone;
 		st.host.phone = env.phone;
 		st.host.visible = env.visible;
+		st.host.follow(env);
 		st.host.listens = surface.listens();
 		// A new font, zoom or cell redraws every node; colors are CSS
 		// variables.
@@ -578,6 +590,7 @@ impl View {
 		// or stop for a capture. New Markdown roots pick this up on mount.
 		{
 			let mut st = self.st.borrow_mut();
+			st.host.follow(env);
 			let pace = st.transcript.paced && env.visible;
 			if std::mem::replace(&mut st.transcript.fill.measure, pace) != pace {
 				for (id, m) in st.nodes.iter().filter(|(_, m)| m.kind == Kind::Md) {
@@ -792,6 +805,7 @@ impl View {
 	fn tick_now(&self, ui: &mut stencil_ui::Document, now: f64) -> Option<f64> {
 		let mut guard = self.st.borrow_mut();
 		let st = &mut *guard;
+		st.host.expire(now);
 		let mut next: Option<f64> = reap(ui, st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
 		// Before the refits: a closing the engine finished asks for one.

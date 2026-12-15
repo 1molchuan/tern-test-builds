@@ -184,6 +184,8 @@ fn composer_rows(cx: &Cx<'_>) -> Vec<NodeId> {
 }
 
 /// Measures new folded rows and remembers open heights at the frame's layout.
+/// Nothing showed such a row open (it is new, or its pane is shown again), so
+/// it closes at once.
 pub(super) fn measure_fold(cx: &mut Cx<'_>) {
 	if cx.st.composer.fold.folded {
 		for row in std::mem::take(&mut cx.st.composer.fold.due) {
@@ -192,7 +194,7 @@ pub(super) fn measure_fold(cx: &mut Cx<'_>) {
 				if h > 0.0 {
 					cx.st.composer.fold.heights.insert(row, h);
 				}
-				fold_row(cx, row, 0.0);
+				cap_row(cx, row, 0.0);
 			}
 		}
 		return;
@@ -209,15 +211,24 @@ pub(super) fn measure_fold(cx: &mut Cx<'_>) {
 	}
 }
 
-/// Moves a row from its last laid-out height to its new cap without a flush.
-fn fold_row(cx: &mut Cx<'_>, row: NodeId, height: f32) {
-	let from = cx.st.css(cx.ui.box_size(row).h);
-	let to = cx.st.css(height);
+/// Caps a row at `height` at once, ending the motion it had.
+fn cap_row(cx: &mut Cx<'_>, row: NodeId, height: f32) {
 	if let Some(anim) = cx.st.composer.fold.anims.remove(&row) {
 		cx.ui.anim_cancel(anim);
 	}
-	cx.ui.style(row).set(Property::MaxHeight, to);
-	if (from - to).abs() > 0.5 {
+	cx.ui.style(row).set(Property::MaxHeight, cx.st.css(height));
+}
+
+/// Moves a row from its last laid-out height to its new cap without a flush.
+/// A row nothing showed at that height (the view out of sight or catching up
+/// as it shows again, [`State::out_of_sight`], or the row laid out nowhere
+/// last frame) takes its cap at once.
+fn fold_row(cx: &mut Cx<'_>, row: NodeId, height: f32) {
+	let shown = !cx.st.out_of_sight() && cx.ui.node(row).layout().has_box;
+	let from = cx.st.css(cx.ui.box_size(row).h);
+	let to = cx.st.css(height);
+	cap_row(cx, row, height);
+	if shown && (from - to).abs() > 0.5 {
 		let anim = cx.ui.animate(
 			row,
 			frames([
@@ -325,6 +336,15 @@ pub(super) fn sync_fold(cx: &mut Cx<'_>) {
 				// Rows rebuilt while folded start capped too.
 				cx.ui.style(row).set(Property::MaxHeight, 0.0);
 			}
+		}
+	} else if flipped && (cx.st.out_of_sight() || rows.iter().all(|&r| !cx.ui.node(r).layout().has_box)) {
+		// Nothing showed it folded: it opens at once.
+		cx.st.composer.fold.unfold_end = None;
+		for &row in &rows {
+			if let Some(anim) = cx.st.composer.fold.anims.remove(&row) {
+				cx.ui.anim_cancel(anim);
+			}
+			cx.ui.style(row).clear(Property::MaxHeight);
 		}
 	} else if flipped {
 		for &row in &rows {

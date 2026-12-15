@@ -206,6 +206,21 @@ impl Pane {
 		ui.update(self.now);
 	}
 
+	/// Takes the whole pane out of sight as its tab going away does (nothing
+	/// of it laid out, the view told [`View::away`]), or shows it again for
+	/// the next sync, whose frame is laid out after it.
+	pub fn away(&mut self, away: bool) {
+		let ui = &mut self.app.ui;
+		let body = ui.body();
+		if away {
+			self.view.away();
+			ui.style(body).set(Property::Display, Keyword::None);
+			ui.update(self.now);
+		} else {
+			ui.style(body).clear(Property::Display);
+		}
+	}
+
 	/// Scrolls `main`'s host ([`Pane::clip`]) to `top` at once.
 	pub fn scroll_to(&mut self, top: f32) {
 		let ui = &mut self.app.ui;

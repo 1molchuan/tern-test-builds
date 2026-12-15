@@ -1667,6 +1667,13 @@ pub struct Host {
 	/// what comes to the dock or leaves it does so at once
 	/// ([`State::out_of_sight`]).
 	visible:            bool,
+	/// The host took the view out of sight ([`View::away`]) and has not
+	/// synced it in sight since.
+	away:               bool,
+	/// The frame (document ms) whose sync brought the view back into sight
+	/// after [`View::away`]: until a later frame, what arrived meanwhile
+	/// shows as arrived ([`State::out_of_sight`]).
+	back:               Option<f64>,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
 	pub(crate) listens: bool,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
@@ -1679,6 +1686,25 @@ pub struct Host {
 	/// A copy of a view shown elsewhere ([`View::mount_copy`]): it shows no
 	/// toasts, which the view it copies shows once.
 	pub(crate) copy:    bool,
+}
+
+impl Host {
+	/// Takes a sync's or fit's environment: the first one in sight after
+	/// [`View::away`] starts its frame's catch-up, a later frame ends it.
+	fn follow(&mut self, env: &Env<'_>) {
+		if env.visible && std::mem::take(&mut self.away) {
+			self.back = Some(env.now);
+		} else {
+			self.expire(env.now);
+		}
+	}
+
+	/// Ends the catch-up of a frame before `now` ([`Host::back`]).
+	fn expire(&mut self, now: f64) {
+		if self.back.is_some_and(|at| at != now) {
+			self.back = None;
+		}
+	}
 }
 
 /// The host settings the DOM was drawn with: a new one redraws what it
