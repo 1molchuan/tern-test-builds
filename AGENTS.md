@@ -30,6 +30,7 @@ For any view, stylesheet, motion, or interaction work, read `.omp/skills/native-
   - *Two markers for one fact*: pick one carrier (chip, icon, or tint); delete any marker it replaced.
   - *Decorative hue / glows*: idle chrome is ink (`--t2`, `--t3`); no `--grad` outside hero marks; shadows are black at low alpha (`bun tools/css/shadows.ts`); only `--live` presence and omp's thinking level may glow.
   - *ALL-CAPS & web defaults*: no `text-transform: uppercase`, no underlined links, no default scrollbars (`scrollbar-width: thin|none`), no browser-blue focus rings.
+  - *Explained fields*: no titled box around one text field, no accent ring or halo on it, no `↵ save · esc cancel` legend. Naming and renaming is an implicit field row (the skill's §5 Modal composition, `menus.rs` `open_rename`): the field as a menu's first row, its blank value as placeholder, offers as rows under it.
 
 ## GUI Inspection & Live CSS Reload
 
