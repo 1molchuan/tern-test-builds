@@ -142,6 +142,7 @@ versions (`src/changelog.rs`).
 - Tapping the blurred space beside an omp hold menu closes it
 - Tern on Android no longer keeps a CPU core busy while idle
 - The Add host sheet no longer shows text through its buttons, and This device stays on one line
+- On Android, a browser block's menu offers Open in browser instead of Open in Safari
 
 #### macOS
 

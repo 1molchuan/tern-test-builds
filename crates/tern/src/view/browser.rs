@@ -1034,7 +1034,13 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 			})
 			.mount(ui, share);
 		let link = url.clone();
-		Row::new(tr!("stage.browser.open_in_safari"))
+		// Android has no Safari: name the system browser the link opens in.
+		let outside = if cfg!(target_os = "android") {
+			tr!("phone.path_preview.open_in_browser")
+		} else {
+			tr!("stage.browser.open_in_safari")
+		};
+		Row::new(outside)
 			.icon(Icon::Compass)
 			.key("outside")
 			.on_click(move |doc| {
