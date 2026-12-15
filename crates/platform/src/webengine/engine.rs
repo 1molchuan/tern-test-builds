@@ -9,7 +9,8 @@
 //! (`super::drive`) asks the engine here for what differs between them.
 //!
 //! On Linux web processes run in WebKit's bubblewrap sandbox where `bwrap`
-//! runs, else without it ([`settle_sandbox`]); ABKit's builds have none.
+//! runs, else without it ([`settle_sandbox`]); ABKit tries `bwrap` itself
+//! (its builds before the sandbox have none).
 //!
 //! On macOS a page may instead be a block of an `ABHost` process
 //! ([`super::agent`], `STENCIL_WEBKIT=agent`): the same [`Page`] to its
@@ -359,8 +360,8 @@ const NO_SANDBOX: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
 
 /// Turns WebKit's bubblewrap sandbox off ([`NO_SANDBOX`]) where it cannot
 /// run ([`sandbox_runs`]), once, before the system's WPE WebKit or
-/// WebKitGTK opens (ABKit's builds have no sandbox, so it is not tried for
-/// them). A value the user set stays.
+/// WebKitGTK opens (ABKit tries `bwrap` itself, so it is not tried here
+/// for ABKit). A value the user set stays.
 #[cfg(target_os = "linux")]
 pub fn settle_sandbox() {
 	static SETTLED: std::sync::Once = std::sync::Once::new();
