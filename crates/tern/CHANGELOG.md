@@ -138,6 +138,7 @@ versions (`src/changelog.rs`).
 - Pages omp opens for you, such as an MCP server's sign-in, open in your default browser when Settings › General › Links says so
 - Copy in an agent question's right-click menu copies the answer's text instead of leaving the clipboard unchanged
 - ACP chats from agents that send both config options and modes, such as pi-acp, show one thinking-level picker instead of two
+- On phones, the thinking-level menu shows all its levels instead of being cut off behind the chat
 
 #### iOS & Android
 

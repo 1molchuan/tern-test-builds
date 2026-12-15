@@ -30,6 +30,7 @@ use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, SvgElement, Tag,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value},
+	top_layer::{InputTrap, LayerTier},
 };
 
 use crate::{
@@ -347,6 +348,10 @@ fn press(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 				s.var("--eff-x", Length::Px(r.x));
 				s.var("--eff-b", Length::Px(vh - r.y + 8.0));
 				ui.remove_class(pull.root, "sf-hidden");
+				// The composer and its dock clip their content: the menu rises
+				// over the transcript from the top layer, keeping its DOM parent
+				// so the chip's capture handlers still see its presses.
+				ui.show_top_layer(pull.root, LayerTier::Popover, InputTrap::None);
 			}
 		},
 		EventKind::PointerMove if pull.held && pull.open => {
@@ -378,6 +383,7 @@ fn press(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 			} else if (pull.open && !inside) || (inside && at(ui, pull, ev).is_none()) {
 				pull.open = false;
 				ui.add_class(pull.root, "sf-hidden");
+				ui.hide_top_layer(pull.root);
 			}
 			return;
 		},
@@ -388,6 +394,7 @@ fn press(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 		pull.open = false;
 		pull.fresh = false;
 		ui.add_class(pull.root, "sf-hidden");
+		ui.hide_top_layer(pull.root);
 		mark(ui, pull, &level);
 		Some((pull.node.clone(), level))
 	});
