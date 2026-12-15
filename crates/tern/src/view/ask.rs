@@ -367,15 +367,22 @@ pub fn quit(app: &mut Tern, host: HostId, targets: super::procs::Targets, force:
 	ask(app, question, Ask::Quit { host, targets, force });
 }
 
-/// Asks whether to close `target`, whose `running` programs (labels) would
-/// end, in an alert over the panel: Close (⏎) or Cancel (Esc). A question
-/// still open gives way to this one.
-pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
-	let what = match target {
-		guard::Target::Pane(_) => "block",
-		guard::Target::Tab(_) => "tab",
-		guard::Target::Space(_) => "session",
-		guard::Target::Window => "window",
+/// Asks whether to close `targets` (one, or the tabs picked together),
+/// whose `running` programs (labels) would end, in an alert over the
+/// panel: Close (⏎) closes them all, Cancel (Esc) none. A question still
+/// open gives way to this one.
+pub fn close(app: &mut Tern, targets: Vec<guard::Target>, running: &[String]) {
+	let Some(&target) = targets.first() else {
+		return;
+	};
+	let what = match (target, targets.len()) {
+		(guard::Target::Pane(_), 1) => String::from("block"),
+		(guard::Target::Tab(_), 1) => String::from("tab"),
+		(guard::Target::Space(_), 1) => String::from("session"),
+		(guard::Target::Window, _) => String::from("window"),
+		(guard::Target::Pane(_), n) => format!("{n} blocks"),
+		(guard::Target::Tab(_), n) => format!("{n} tabs"),
+		(guard::Target::Space(_), n) => format!("{n} sessions"),
 	};
 	let message = match running {
 		[] => None,
@@ -402,11 +409,14 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 		.icon(if ends { Icon::Warn } else { Icon::Info })
 		.danger(ends)
 		.primary(tr!("stage.ask.close_action"), move |doc| {
+			let targets = targets.clone();
 			crate::view::defer(doc, move |app| {
 				if let Some(open) = app.asks.closing.take() {
 					open.close(&mut app.ui);
 				}
-				guard::perform(app, target);
+				for target in targets {
+					guard::perform(app, target);
+				}
 				app.render();
 			});
 		})

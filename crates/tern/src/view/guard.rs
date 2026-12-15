@@ -102,7 +102,7 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 	}
 	let running = running(app, target);
 	if asks(app.session.settings.confirm_close, running.len()) {
-		super::ask::close(app, target, &running);
+		super::ask::close(app, vec![target], &running);
 		Closing::Asking
 	} else if perform(app, target) {
 		Closing::Closed
@@ -140,8 +140,38 @@ pub fn window_requested(app: &mut Tern) -> bool {
 		super::windows::close(app);
 		return false;
 	}
-	super::ask::close(app, Target::Window, &running);
+	super::ask::close(app, vec![Target::Window], &running);
 	true
+}
+
+/// Closes tabs `ids` together (the tabs picked together): a locked session
+/// refuses them all; a tab with unsaved databases or notebooks asks about
+/// those on its own, and the rest ask once for all of them, as
+/// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
+/// says, rather than each question replacing the one before.
+pub fn close_tabs(app: &mut Tern, ids: &[u64]) -> Closing {
+	let targets: Vec<Target> = ids.iter().map(|&id| Target::Tab(id)).collect();
+	if let Some(space) = targets.iter().find_map(|&t| locked(app, t)) {
+		refuse_locked(app, space);
+		return Closing::Refused;
+	}
+	let targets: Vec<Target> = targets
+		.into_iter()
+		.filter(|&t| !super::sqlite::guard_close(app, t) && !super::notebook::guard_close(app, t))
+		.collect();
+	if targets.is_empty() {
+		return Closing::Asking;
+	}
+	let running: Vec<String> = targets.iter().flat_map(|&t| running(app, t)).collect();
+	if asks(app.session.settings.confirm_close, running.len()) {
+		super::ask::close(app, targets, &running);
+		return Closing::Asking;
+	}
+	let mut closed = true;
+	for target in targets {
+		closed &= perform(app, target);
+	}
+	if closed { Closing::Closed } else { Closing::Asking }
 }
 
 /// Whether a message box asks before quitting.

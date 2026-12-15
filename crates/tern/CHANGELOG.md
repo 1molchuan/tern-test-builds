@@ -192,6 +192,7 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Float with side tabs on auto-hide hides the top bar with the column instead of leaving it over the terminal
+- Closing several selected tabs with Confirm before closing on asks once for all of them and closes them all
 
 ## 0.9.56
 

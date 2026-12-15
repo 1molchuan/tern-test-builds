@@ -787,9 +787,10 @@ fn retain_picked(s: &Session, ids: &mut Vec<u64>) {
 	}
 }
 
-/// Closes the picked tabs ([`picked`]) one by one, each as closing it alone
-/// would ([`super::guard::close`]: asking first where that asks); a locked
-/// session refuses once for all. False when no tabs are picked.
+/// Closes the picked tabs ([`picked`]) together
+/// ([`super::guard::close_tabs`]: one question for all of them where
+/// closing asks); a locked session refuses once for all. False when no
+/// tabs are picked.
 pub fn close_picked(app: &mut Tern) -> bool {
 	let ids = picked(app);
 	if ids.is_empty() {
@@ -798,11 +799,7 @@ pub fn close_picked(app: &mut Tern) -> bool {
 	app.tabbar.picked.clear();
 	// Their highlight goes even while each asks first.
 	app.render();
-	for id in ids {
-		if super::guard::close(app, super::guard::Target::Tab(id)) == super::guard::Closing::Refused {
-			break;
-		}
-	}
+	super::guard::close_tabs(app, &ids);
 	true
 }
 
