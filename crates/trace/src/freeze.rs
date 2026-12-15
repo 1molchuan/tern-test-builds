@@ -38,6 +38,8 @@ static HEARTBEAT: OnceLock<Heartbeat> = OnceLock::new();
 
 thread_local! {
 	static WATCHED: Cell<Option<&'static Heartbeat>> = const { Cell::new(None) };
+	/// Live [`Turn`] guards on this thread.
+	static DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Starts the process's watchdog from the UI thread, if crash reports are
@@ -57,33 +59,46 @@ pub fn watch() {
 		.stack_size(256 * 1024)
 		.spawn(move || monitor(heartbeat, target, ui.name().unwrap_or("main")))
 	{
-		Ok(_) => WATCHED.set(Some(heartbeat)),
+		Ok(_) => arm(heartbeat),
 		Err(error) => tracing::warn!(%error, "cannot start the freeze watchdog"),
+	}
+}
+
+/// Watches `heartbeat` from this thread. Armed inside a callback (the one
+/// that finishes setup), that callback counts as busy from now on.
+fn arm(heartbeat: &'static Heartbeat) {
+	WATCHED.set(Some(heartbeat));
+	if DEPTH.get() != 0 {
+		heartbeat.busy.store(heartbeat.now(), Ordering::Release);
 	}
 }
 
 /// Marks an active desktop UI callback. Dropping the guard restores idle.
 pub fn turn() -> Turn {
-	let heartbeat = WATCHED.get().filter(|heartbeat| {
-		if heartbeat.busy.load(Ordering::Relaxed) != 0 {
-			return false; // A nested callback must not reset the outer one's deadline.
-		}
+	let depth = DEPTH.get();
+	DEPTH.set(depth + 1);
+	// A nested callback must not reset the outer one's deadline.
+	if depth == 0
+		&& let Some(heartbeat) = WATCHED.get()
+	{
 		heartbeat.busy.store(heartbeat.now(), Ordering::Release);
-		true
-	});
-	Turn { heartbeat, _thread: PhantomData }
+	}
+	Turn { _thread: PhantomData }
 }
 
 /// A callback on the watched UI thread; only the outermost guard clears it.
 #[must_use]
 pub struct Turn {
-	heartbeat: Option<&'static Heartbeat>,
-	_thread:   PhantomData<*mut ()>,
+	_thread: PhantomData<*mut ()>,
 }
 
 impl Drop for Turn {
 	fn drop(&mut self) {
-		if let Some(heartbeat) = self.heartbeat {
+		let depth = DEPTH.get() - 1;
+		DEPTH.set(depth);
+		if depth == 0
+			&& let Some(heartbeat) = WATCHED.get()
+		{
 			heartbeat.busy.store(0, Ordering::Release);
 		}
 	}
@@ -147,6 +162,23 @@ mod tests {
 			assert!(!progress.overdue(now, 19_000));
 		}
 		assert!(progress.overdue(24_000, 19_000));
+	}
+
+	#[test]
+	fn arming_inside_a_callback_watches_it_until_the_outermost_guard_drops() {
+		static TEST: std::sync::LazyLock<Heartbeat> =
+			std::sync::LazyLock::new(|| Heartbeat { epoch: Instant::now(), busy: AtomicU64::new(0) });
+		let heartbeat: &'static Heartbeat = &TEST;
+		let busy = || heartbeat.busy.load(Ordering::Acquire);
+		let outer = turn();
+		arm(heartbeat);
+		assert_ne!(busy(), 0);
+		let armed_at = busy();
+		drop(turn());
+		assert_eq!(busy(), armed_at);
+		drop(outer);
+		assert_eq!(busy(), 0);
+		WATCHED.set(None);
 	}
 
 	#[test]
