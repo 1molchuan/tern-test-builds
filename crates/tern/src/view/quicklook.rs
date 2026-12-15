@@ -383,6 +383,16 @@ fn shown_path(file: &FileRef) -> String {
 		.unwrap_or_else(|| file.path.to_string_lossy().into_owned())
 }
 
+/// A header's path as its folder (with its trailing separator) and its
+/// name: split at the last `/` or `\`, as a Windows path (on its own
+/// machine or a host's) names its folders with either.
+fn split_name(path: &str) -> (String, String) {
+	path.rfind(['/', '\\']).map_or_else(
+		|| (String::new(), path.to_owned()),
+		|at| (path[..=at].to_owned(), path[at + 1..].to_owned()),
+	)
+}
+
 /// Cards live above the stage, outside the pane hosts that normally
 /// supply editor zoom, touch chrome and the Files phone preview skin.
 fn mount_card(
@@ -433,11 +443,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	let n = app.quicklook.seq;
 	let (icon, dir, name, at_text, kind) = match &target {
 		Target::File(file, line, col) => {
-			let path = shown_path(file);
-			let (dir, name) = path.rsplit_once('/').map_or_else(
-				|| (String::new(), path.clone()),
-				|(d, n)| (format!("{d}/"), n.to_owned()),
-			);
+			let (dir, name) = split_name(&shown_path(file));
 			let at_text = match (line, col) {
 				(Some(l), Some(c)) => format!(":{l}:{c}"),
 				(Some(l), None) => format!(":{l}"),
@@ -707,9 +713,7 @@ fn show_row(
 		.filter(|r| r.key.host == file.host)
 		.and_then(|r| file.path.strip_prefix(&r.key.path).ok())
 		.map_or_else(|| full.clone(), |rel| rel.to_string_lossy().into_owned());
-	let (dir, name) = path
-		.rsplit_once('/')
-		.map_or_else(|| (String::new(), path.clone()), |(d, n)| (format!("{d}/"), n.to_owned()));
+	let (dir, name) = split_name(&path);
 	let kind = file::shown_kind(&app.session.settings, Kind::guess(&file.path));
 	let label = tr!("stage.quicklook.peek_2", name = AsRef::<str>::as_ref(&name));
 	let rendered = app.session.settings.files.markdown_rendered;

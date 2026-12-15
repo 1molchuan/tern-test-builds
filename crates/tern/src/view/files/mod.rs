@@ -476,9 +476,10 @@ pub struct TreeView {
 	keyed:        bool,
 	/// The active file auto-reveal last revealed.
 	revealed:     Option<FileRef>,
-	/// A compact row's earlier segment the row acts on (row, folder,
-	/// segment index), set by clicking it.
-	pub segment:  Option<(usize, NodeIx, u16)>,
+	/// A compact row's earlier segment the row acts on (the row's last
+	/// folder and the segment index), set by clicking it: it applies to that
+	/// row wherever it moves, never to the row that comes to sit at its index.
+	pub segment:  Option<(NodeIx, u16)>,
 	/// The files generation last saved and when (ms).
 	saved:        (u64, f64),
 	/// The row settings and index option the rows were built for.
@@ -1057,8 +1058,9 @@ fn remember_scroll(app: &mut Tern) {
 	});
 	app.ui.set_scroll(body, 0.0, to * z);
 	app.tree.sets = rows::Sets::default();
-	// Its node indexes the old root's tree.
+	// Their nodes index the old root's tree.
 	app.tree.hover = None;
+	app.tree.segment = None;
 }
 
 /// Rebuilds the rows when a view setting changed (hidden, ignored, compact,
@@ -1664,7 +1666,9 @@ pub fn row_path(app: &Tern, i: usize) -> Option<(hosts::HostId, PathBuf, bool)> 
 	let (tree, flat, _) = root.shown();
 	let row = flat.get(i)?;
 	let node = match app.tree.segment {
-		Some((r, n, _)) if r == i && !root.filtering() && tree.is_live(n) => n,
+		Some((tail, k)) if tail == row.tail && k < row.span && !root.filtering() => {
+			(k..row.span).fold(row.tail, |at, _| tree.parent(at))
+		},
 		_ => row.tail,
 	};
 	Some((root.key.host, root.abs(&tree.rel(node)), tree.kind(node).is_dir()))

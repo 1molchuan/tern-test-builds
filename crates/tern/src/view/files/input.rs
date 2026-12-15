@@ -314,16 +314,15 @@ fn press(
 /// the row (toggles it); an earlier one becomes what the row's menu and
 /// operations act on (that folder), with the segment highlighted.
 fn segment_click(app: &mut Tern, i: usize, k: u16) {
-	let target = app.session.files.root().and_then(|root| {
-		let row = root.flat.get(i)?;
-		let mut at = row.tail;
-		for _ in k..row.span {
-			at = root.tree.parent(at);
-		}
-		(k < row.span).then_some(at)
-	});
-	if let Some(node) = target {
-		app.tree.segment = Some((i, node, k));
+	let target = app
+		.session
+		.files
+		.root()
+		.and_then(|root| root.flat.get(i))
+		.filter(|row| k < row.span)
+		.map(|row| row.tail);
+	if let Some(tail) = target {
+		app.tree.segment = Some((tail, k));
 		super::sync_rows(app);
 	} else {
 		app.tree.segment = None;

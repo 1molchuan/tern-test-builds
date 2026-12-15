@@ -63,6 +63,7 @@ versions (`src/changelog.rs`).
 - The account menu's shortcuts look like other menus', and tooltips on Windows and Linux spell shortcuts as Ctrl+Shift+J instead of running the keys together
 - Scrolling with the wheel or trackpad while dragging a selection extends it to the text that scrolls under the pointer
 - `tern serve --help`, `tern shot --help` and `tern ctl --help` show their help instead of starting
+- Hovering or clicking a file in the Files pane no longer previews or opens a different file after you clicked part of a compact folder path
 
 #### omp & agent chats
 
@@ -85,6 +86,10 @@ versions (`src/changelog.rs`).
 
 - Restart on the card saying the session daemon runs an older Tern starts your shells and agents again under the current Tern, so macOS stops refusing them Documents and other folders
 - Tabs opened while your Mac is locked or Tern is hidden show in `tern ls`, `tern inspect` and on your phone right away, not only after you unlock
+
+#### Windows
+
+- The Files pane's hover card shows a file's name apart from its folder
 
 ## 0.9.56
 
