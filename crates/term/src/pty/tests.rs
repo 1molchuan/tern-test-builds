@@ -609,7 +609,8 @@ fn a_program_inherits_no_descriptor_when_linux_close_range_is_limited() {
 	for flags_only in [true, false] {
 		// A seccomp filter applies to this thread and the processes it
 		// starts, not to other tests. It cannot be removed from the thread.
-		thread::spawn(move || {
+		stencil_thread::Builder::new("seccomp-close-range", stencil_thread::Qos::User)
+			.spawn(move || {
 			let insn = |code: u32, jt, jf, k| libc::sock_filter { code: code as u16, jt, jf, k };
 			let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
 			let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
@@ -662,9 +663,10 @@ fn a_program_inherits_no_descriptor_when_linux_close_range_is_limited() {
 				);
 			}
 			a_program_inherits_no_descriptor_but_its_terminal();
-		})
-		.join()
-		.unwrap();
+			})
+			.expect("spawn")
+			.join()
+			.unwrap();
 	}
 }
 
