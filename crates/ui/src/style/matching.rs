@@ -581,6 +581,10 @@ impl PrefixIndex {
 }
 
 impl Relaxed {
+	fn is_unfiltered(&self) -> bool {
+		self.tag.is_none() && self.classes.is_empty() && self.attrs.is_empty()
+	}
+
 	/// These requirements and `compound`'s (tested on the same element).
 	fn with(&self, compound: &CompiledCompound) -> Self {
 		let mut out = self.clone();
@@ -750,6 +754,12 @@ struct DescendantEntry {
 	/// ([`AncestorDeps::has_results`]). `None` for the other features, and
 	/// for a `:has()` in an `of S` filter, which siblings are tested with.
 	test:    Option<CompiledCompound>,
+}
+
+impl DescendantEntry {
+	fn covers_subtree(&self) -> bool {
+		self.subject.is_none() && self.test.is_none() && self.filter.is_unfiltered()
+	}
 }
 
 /// The list a descendant entry goes in ([`AncestorDeps::descendant_seen`]).
@@ -1528,19 +1538,52 @@ impl AncestorDeps {
 		})
 	}
 
+	fn has_broad_descendant(&self, key: DescendantKey) -> bool {
+		let list = match key {
+			DescendantKey::Class(class) => self.descendant_classes.get(&class),
+			DescendantKey::Attr(name) => self.descendant_attrs.get(&name),
+			DescendantKey::State(i) => Some(&self.descendant_states[i]),
+		};
+		list
+			.and_then(|list| list.first())
+			.is_some_and(DescendantEntry::covers_subtree)
+	}
+
+	/// Whether broad entries already cover the keys of a pseudo-free
+	/// boundary compound.
+	fn covers_boundary(&self, root: &CompiledCompound) -> bool {
+		root
+			.classes
+			.iter()
+			.all(|&class| self.has_broad_descendant(DescendantKey::Class(class)))
+			&& root
+				.attrs
+				.iter()
+				.all(|(name, _)| self.has_broad_descendant(DescendantKey::Attr(*name)))
+			&& (root.id.is_none() || self.has_broad_descendant(DescendantKey::Attr(Atom::ID)))
+	}
+
 	/// Interned subjects stay alive in `self.subjects`, so their addresses
 	/// identify them without scanning the feature's growing list.
 	fn add_descendant(&mut self, key: DescendantKey, filter: Relaxed, subject: Option<&Subject>) {
-		let at = subject.map_or(0, |s| Rc::as_ptr(s).cast::<()>().addr());
-		if !self.descendant_seen.insert((key, filter.clone(), at)) {
-			return;
-		}
 		let list = match key {
 			DescendantKey::Class(class) => self.descendant_classes.entry(class).or_default(),
 			DescendantKey::Attr(name) => self.descendant_attrs.entry(name).or_default(),
 			DescendantKey::State(i) => &mut self.descendant_states[i],
 		};
-		list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
+		if list.first().is_some_and(DescendantEntry::covers_subtree) {
+			return;
+		}
+		if subject.is_none() && filter.is_unfiltered() {
+			// Full subtree rematching subsumes every entry for this key.
+			list.clear();
+			list.push(DescendantEntry { filter, subject: None, test: None });
+			return;
+		}
+		let at = subject.map_or(0, |s| Rc::as_ptr(s).cast::<()>().addr());
+		if self.descendant_seen.insert((key, filter.clone(), at)) {
+			list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
+		}
 	}
 
 	/// Adds a descendant invalidation entry (once) for the `:has()` of
@@ -2055,7 +2098,7 @@ impl CompiledSelector {
 				.iter()
 				.any(|(link, c)| link.is_sibling() || c.placement().any())
 		{
-			if !root.never && !subject.never_matches() {
+			if !root.never && !deps.covers_boundary(root) && !subject.never_matches() {
 				let below = deps.intern(&subject.parts);
 				root.record_descendants(&Relaxed::default(), below.as_ref(), deps, true);
 			}

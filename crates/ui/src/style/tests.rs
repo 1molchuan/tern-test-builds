@@ -400,6 +400,40 @@ fn native_scope_hops_limits_and_specificity() {
 	);
 }
 
+#[test]
+fn saturated_descendant_keys_keep_scope_matching_and_other_keys_precise() {
+	let mut doc = doc_with(
+		".gate *, [data-mode] *, #panel * { padding-right:1px }
+		 @scope (.gate[data-mode=on]#panel) { .row { margin-left:3px } }
+		 @scope (.gate[data-extra=yes]) { .row { margin-top:5px } }",
+	);
+	let body = doc.body();
+	let root = el(&mut doc, body, Tag::Div, "");
+	let row = el(&mut doc, root, Tag::Div, "row");
+	fillers(&mut doc, root, 5);
+	assert_eq!(px(&style(&mut doc, row), Property::MarginLeft), 0.0);
+
+	doc.add_class(root, "gate");
+	doc.set_attr(root, "id", "panel");
+	doc.set_attr(root, "data-mode", "off");
+	assert_eq!(px(&style(&mut doc, row), Property::MarginLeft), 0.0);
+	doc.set_attr(root, "data-mode", "on");
+	assert_eq!(px(&style(&mut doc, row), Property::MarginLeft), 3.0);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.set_attr(root, "data-extra", "yes"));
+	assert_eq!(restyled, [root, row], "another attribute key stays precise");
+	assert_eq!(px(&style(&mut doc, row), Property::MarginTop), 5.0);
+
+	doc.set_attr(root, "id", "other");
+	assert_eq!(px(&style(&mut doc, row), Property::MarginLeft), 0.0);
+	doc.set_attr(root, "id", "panel");
+	assert_eq!(px(&style(&mut doc, row), Property::MarginLeft), 3.0);
+	doc.remove_class(root, "gate");
+	let s = style(&mut doc, row);
+	assert_eq!(px(&s, Property::MarginLeft), 0.0);
+	assert_eq!(px(&s, Property::MarginTop), 0.0);
+}
+
 /// The chat sheets' shape: `[data-theme='dark'] :scope …` reaches past the
 /// scope root to the document's theme while its subject stays in scope.
 #[test]
