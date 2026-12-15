@@ -17,7 +17,9 @@
 //!   paints into a fragment of its own (`Document::set_retention`, its ink
 //!   within its box): a frame records it alone, not the pane around it. A
 //!   thought's starburst under *Fold tool calls* is `span.sf-brain > svg`, a
-//!   breathing brain.
+//!   breathing brain. The spinner of omp's connection line (role
+//!   `omp.assistant.request.spin`) is `svg.sf-burst > path ×3`, the packet
+//!   burst: three cascading squares, back to front.
 //! - `span.sf-shimmer[.kitt] > span.sf-fx-shimmer > span.sf-t-*`: the
 //!   token-styled spans inside one sweep ([`text::effect`]), so a single band
 //!   crosses the whole label whatever its length. Where its CSS sets
@@ -45,7 +47,8 @@ use stencil_term::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, NodeId, PaintCx, Painted, Retention, Tag, color::Rgba, css::Property, gfx,
+	Document, NodeId, PaintCx, Painted, Retention, SvgElement, Tag, color::Rgba, css::Property,
+	gfx,
 };
 
 use crate::{
@@ -61,6 +64,14 @@ use crate::{
 const BRAILLE: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// Starburst frames (omp's thinking indicator).
 const STARBURST: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+/// The packet burst's squares on a 16-unit grid, back to front: 6.5 wide,
+/// 3.25 apart, top-left corner rounded and top-right cut; the two behind
+/// keep only what the next one leaves uncovered, less a 1-unit gap.
+const BURST: [&str; 3] = [
+	"M1.5 2.75A1.25 1.25 0 0 1 2.75 1.5H6L8 3.5V3.75H3.75V8H1.5Z",
+	"M4.75 6A1.25 1.25 0 0 1 6 4.75H9.25L11.25 6.75V7H7V11.25H4.75Z",
+	"M8 9.25A1.25 1.25 0 0 1 9.25 8H12.5L14.5 10V14.5H8Z",
+];
 /// The Spindle mark's view box (x, y, width, height), fit into the content
 /// box and centered. The pen (x 100, y 30–172) is the axle, the nib sits on
 /// top (26), and a turning layer stays inside it.
@@ -256,15 +267,19 @@ fn spinner(cx: &mut Cx<'_>, node: &Node, p: Props<'_>, m: &mut Mounted) {
 }
 
 /// The indicator `node` draws: its `style` (`braille` by default), except
-/// that the starburst of a chat's working row is the Spindle `mark`, and a
+/// that the starburst of a chat's working row is the Spindle `mark`, a
 /// thought's (role `omp.thinking.spin`) a breathing `brain` under *Fold tool
-/// calls* (`fold`), as the fold's thought lines read.
+/// calls* (`fold`), as the fold's thought lines read, and omp's connection
+/// line's (role `omp.assistant.request.spin`) the packet `burst`.
 fn indicator_style<'a>(doc: &SurfaceDocument, node: &Node, p: Props<'a>, fold: bool) -> &'a str {
 	let style = p.str("style").unwrap_or("braille");
+	let role = p.str("role");
 	if style == "starburst" && in_working_row(doc, node) {
 		"mark"
-	} else if fold && p.str("role") == Some("omp.thinking.spin") {
+	} else if fold && role == Some("omp.thinking.spin") {
 		"brain"
+	} else if role == Some("omp.assistant.request.spin") {
+		"burst"
 	} else {
 		style
 	}
@@ -309,6 +324,19 @@ fn indicator(ui: &mut Document, el: NodeId, style: &str) -> NodeId {
 			chips::append_icon(ui, brain, Icon::Brain);
 			ui.append(el, brain);
 			return brain;
+		},
+		"burst" => {
+			let svg = ui.create(Tag::Svg);
+			ui.add_class(svg, "sf-burst");
+			ui.set_attr(svg, "viewBox", "0 0 16 16");
+			ui.set_attr(svg, "aria-hidden", "true");
+			for d in BURST {
+				let path = ui.create(Tag::SvgElement(SvgElement::Path));
+				ui.set_attr(path, "d", d);
+				ui.append(svg, path);
+			}
+			ui.append(el, svg);
+			return svg;
 		},
 		"starburst" => STARBURST,
 		_ => BRAILLE,
