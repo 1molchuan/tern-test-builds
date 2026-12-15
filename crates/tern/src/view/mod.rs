@@ -110,6 +110,8 @@ pub mod lightbox;
 pub mod link;
 #[cfg(desktop)]
 pub mod managed;
+#[cfg(desktop)]
+mod manual;
 pub mod menus;
 pub mod monochrome;
 #[cfg(native)]

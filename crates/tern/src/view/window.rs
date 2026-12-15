@@ -72,6 +72,8 @@ const REOPEN_TAB_ITEM: &str = "file.reopen-closed-tab";
 const CARLY_ITEM: &str = "view.carly";
 /// The Help menu's Tern Help item (the documentation site).
 const HELP_ITEM: &str = "help.docs";
+/// The Help menu's Open Tern manual item (the book built in).
+const MANUAL_ITEM: &str = "help.manual";
 
 /// The window's wake, held until the first frame is up.
 pub struct Launch {
@@ -287,8 +289,8 @@ const fn has_menu_bar(app: &Tern) -> bool {
 /// existing macOS item id (`SETTINGS_ITEM`, `NEW_WINDOW_ITEM`,
 /// `NEW_NOTE_ITEM`, `REOPEN_TAB_ITEM`, `SIDEBAR_ITEM`, `WIDGET_BAR_ITEM`,
 /// `FILES_ITEM`, `REVEAL_ITEM`, `CARLY_ITEM`, `HELP_ITEM`, `SECURE_ITEM`,
-/// `UPDATE_ITEM`) plus the SQLite and notebook submenus. Items show their
-/// command's chord in the keymap.
+/// `UPDATE_ITEM`) plus `MANUAL_ITEM` and the SQLite and notebook submenus.
+/// Items show their command's chord in the keymap.
 pub fn menu_bar(app: &Tern) -> Option<Menu> {
 	has_menu_bar(app).then(|| build_menu_bar(app, cfg!(target_os = "macos")))
 }
@@ -403,6 +405,13 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 		stencil_i18n::tr!("core.window.tern_help"),
 		Command::Help,
 	));
+	if cfg!(desktop) {
+		help_menu = help_menu.item(named_cmd_item(
+			MANUAL_ITEM,
+			Command::OpenManual.label(),
+			Command::OpenManual,
+		));
+	}
 	if !mac && let Some(update) = update_item(app) {
 		help_menu = help_menu.separator().item(update);
 	}
@@ -1209,6 +1218,7 @@ impl Doc for Tern {
 			REOPEN_TAB_ITEM => Command::ReopenClosedTab.run(self),
 			CARLY_ITEM => Command::Carly.run(self),
 			HELP_ITEM => Command::Help.run(self),
+			MANUAL_ITEM => Command::OpenManual.run(self),
 			_ if id.starts_with("sqlite.") => {
 				super::sqlite::menu_action(self, id);
 			},

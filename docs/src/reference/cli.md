@@ -314,6 +314,7 @@ Every other failure exits 1 (or 124 for a timeout) with
 tern docs [--json]
 tern docs PAGE [--json]
 tern docs search WORD... [--limit N] [--json]
+tern docs --pane [PAGE | search WORD...]
 tern docs --help
 ```
 
@@ -325,6 +326,7 @@ it belongs to, with each example's included files written out.
 | `tern docs` | Every page's path and title, under its part of the book |
 | `tern docs PAGE` | The page's Markdown. `PAGE` is its path (`guide/remote`, `guide/remote.md`, `docs/src/guide/remote.md`; a folder names its `index` page) or its title (`"Remote Hosts and Phones"`), in any case |
 | `tern docs search WORD...` | The sections holding every word, best first, a line each: `PAGE:LINE  HEADING — EXCERPT`. Words match anywhere in a word and ignore case; a page that holds them only across sections comes after the sections. At most 20 hits unless `--limit N` says |
+| `tern docs --pane [PAGE \| search WORD...]` | Nothing: it opens the book's contents, the page, or the best hit's page at its line in a file block of the running Tern (starting one when none runs), beside the pane it runs in, as `tern open` does |
 
 With `--json`, the list is an array of `{"path", "title", "part"}`, a page
 is `{"path", "title", "part", "text"}` and the hits are an array of
@@ -335,7 +337,15 @@ A search that finds nothing prints `tern docs: nothing matches …` on
 standard error (`[]` with `--json`) and exits 0. An unknown page prints
 `tern docs: no page PAGE` with the nearest pages and exits 2, as does a
 usage error (an unknown flag, `search` without words, a `--limit` that is
-no count of 1 or more).
+no count of 1 or more, `--pane` with `--json`).
+
+In a pane, the book's pages render as Markdown, read-only, each closed by
+links to the page before it, the contents and the page after it; a link
+followed shows its page in the same block. The palette's **Open Tern
+manual** opens the contents the same way, and **Search Tern manual…** lists
+the pages and, as you type, the sections holding every word, each opening
+its page at its line. The pages are written once per build to Tern's cache
+folder (`manual/`).
 
 ## Related pages
 

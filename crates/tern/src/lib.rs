@@ -94,6 +94,8 @@ pub mod layout;
 pub mod limits;
 #[cfg(desktop)]
 pub mod managed;
+#[cfg(desktop)]
+pub mod manual;
 pub mod needs;
 pub mod notebook;
 #[cfg(desktop)]

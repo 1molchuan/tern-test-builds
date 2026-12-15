@@ -4,6 +4,9 @@
 //! `tern docs` lists the pages, `tern docs PAGE` prints one, and
 //! `tern docs search WORD…` finds the sections holding every word; `--json`
 //! prints each as JSON. omp reads the book this way from Tern's panes.
+//! `--pane` opens the contents, the page or the best hit's page in a file
+//! block of the running Tern instead ([`crate::manual`]), as `tern open`
+//! opens files.
 //!
 //! On a terminal ([`style::color`]) it speaks the command line's palette:
 //! parts and headings bold magenta, paths and code cyan with their fences
@@ -17,6 +20,8 @@ use serde::Serialize;
 use stencil_docs::{Hit, Page};
 use stencil_harness::style::{self, ACCENT, DIM, LINK, LITERAL, MARK, PLACEHOLDER};
 use stencil_i18n::{Arg, tr};
+
+use crate::daemon::open::{self, Place, Target};
 
 /// How many hits `tern docs search` prints unless `--limit` says.
 const LIMIT: usize = 20;
@@ -35,6 +40,8 @@ struct Args {
 	limit: usize,
 	/// `--help` or `-h`.
 	help:  bool,
+	/// `--pane`.
+	pane:  bool,
 }
 
 /// Runs `tern docs …` (the process's arguments).
@@ -51,6 +58,12 @@ pub fn main() -> ExitCode {
 		stencil_trace::outln!("{}", out.trim_end());
 		return ExitCode::SUCCESS;
 	}
+	if args.pane {
+		if args.json {
+			return usage_error(&tr!("cli.docs.pane_or_json"));
+		}
+		return pane(&args.words);
+	}
 	match args.words.split_first() {
 		None => list(args.json, color),
 		Some((verb, query)) if verb == "search" => {
@@ -65,12 +78,14 @@ pub fn main() -> ExitCode {
 
 /// The arguments after `docs`.
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
-	let mut parsed = Args { words: Vec::new(), json: false, limit: LIMIT, help: false };
+	let mut parsed =
+		Args { words: Vec::new(), json: false, limit: LIMIT, help: false, pane: false };
 	let mut args = args.into_iter();
 	while let Some(arg) = args.next() {
 		match arg.as_str() {
 			"--json" => parsed.json = true,
 			"--help" | "-h" => parsed.help = true,
+			"--pane" => parsed.pane = true,
 			"--limit" => {
 				let value = args
 					.next()
@@ -220,6 +235,11 @@ fn show(name: &str, json: bool, color: bool) -> ExitCode {
 		}
 		return ExitCode::SUCCESS;
 	}
+	no_page(name)
+}
+
+/// Says there is no page `name`, with the nearest pages; exit code 2.
+fn no_page(name: &str) -> ExitCode {
 	stencil_trace::errln!("{}", tr!("cli.docs.no_page", name = Arg::display(&name)));
 	let suggestions = suggest(name);
 	if !suggestions.is_empty() {
@@ -230,6 +250,54 @@ fn show(name: &str, json: bool, color: bool) -> ExitCode {
 	}
 	stencil_trace::errln!("{}", tr!("cli.docs.list_hint"));
 	ExitCode::from(2)
+}
+
+/// `tern docs --pane [PAGE | search WORD…]`: the contents, the page, or the
+/// best hit's page at its line, in a file block of the running Tern (else
+/// one it starts), beside the pane it runs in.
+fn pane(words: &[String]) -> ExitCode {
+	let (page, line) = match words.split_first() {
+		None => (None, None),
+		Some((verb, query)) if verb == "search" => {
+			if query.is_empty() {
+				return usage_error(&tr!("cli.docs.search_needs_words"));
+			}
+			let query = query.join(" ");
+			let Some(hit) = stencil_docs::search(&query, 1).into_iter().next() else {
+				stencil_trace::errln!(
+					"{}",
+					tr!("cli.docs.nothing_matches", query = Arg::display(&query))
+				);
+				return ExitCode::SUCCESS;
+			};
+			(Some(hit.page), u32::try_from(hit.line).ok())
+		},
+		Some(_) => {
+			let name = words.join(" ");
+			match stencil_docs::page(&name) {
+				Some(page) => (Some(page), None),
+				None => return no_page(&name),
+			}
+		},
+	};
+	let opened = crate::manual::root().and_then(|root| {
+		let path = page.map_or_else(
+			|| crate::manual::contents(&root),
+			|page| crate::manual::file(&root, page),
+		);
+		let target = Target { path: path.to_string_lossy().into_owned(), line, col: None };
+		open::open(&[target], Place::Default, false, None)
+	});
+	match opened {
+		Ok(_) => ExitCode::SUCCESS,
+		Err(error) => {
+			stencil_trace::errln!(
+				"{}",
+				tr!("cli.docs.pane_failed", error = Arg::display(&error.to_string()))
+			);
+			ExitCode::FAILURE
+		},
+	}
 }
 
 /// The pages nearest `name`, a line each: those whose path or title holds
@@ -525,6 +593,7 @@ mod tests {
 			json:  true,
 			limit: 3,
 			help:  false,
+			pane:  false,
 		});
 		assert_eq!(parsed("search x --limit=7").map(|args| args.limit), Ok(7));
 		assert!(parsed("search x --limit 0").is_err());

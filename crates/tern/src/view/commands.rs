@@ -2328,6 +2328,25 @@ define_commands! {
 		keywords: &["docs", "manual", "guide"],
 		localized_keywords: "core.command_keywords.help",
 	}],
+	/// Open Tern's manual, built in, in a file block: its contents page,
+	/// whose links lead through the book ([`super::manual`]).
+	OpenManual => [{
+		id: "open_manual",
+		label: "Open Tern manual",
+		localized: stencil_i18n::tr!("core.commands.open_manual"),
+		icon: Icon::Help,
+		keywords: &["docs", "documentation", "manual", "guide", "offline", "help"],
+		localized_keywords: "core.command_keywords.open_manual",
+	}],
+	/// Search Tern's manual in the palette ([`palette::Scope::Manual`]).
+	SearchManual => [{
+		id: "search_manual",
+		label: "Search Tern manual…",
+		localized: stencil_i18n::tr!("core.commands.search_manual"),
+		icon: Icon::Search,
+		keywords: &["docs", "documentation", "manual", "guide", "offline", "help"],
+		localized_keywords: "core.command_keywords.search_manual",
+	}],
 	/// Profile Tern while the user shows what is slow, then send the
 	/// profile to the Tern team (save it, in a development build); while
 	/// profiling, finish it ([`super::report`]).
@@ -2626,6 +2645,8 @@ impl Command {
 			Self::InlineAiEdit | Self::TriggerEditPrediction => super::file::inline_ai::available(app),
 			Self::ToggleEditPredictions => true,
 			Self::MacosPermissions => cfg!(target_os = "macos"),
+			// The book is built into desktop windows.
+			Self::OpenManual | Self::SearchManual => cfg!(desktop),
 			Self::OpenSyntaxesFolder => cfg!(native),
 			Self::BrowseFolder => file.is_some_and(|b| !b.is_note()),
 			// These act on a focused picture in picture.
@@ -3727,6 +3748,16 @@ impl Command {
 			Self::Help => {
 				palette::close(app);
 				app.system.open_url(DOCS_URL);
+				return;
+			},
+			Self::OpenManual => {
+				palette::close(app);
+				#[cfg(desktop)]
+				super::manual::open(app, None, None, super::file::Where::Default);
+				return;
+			},
+			Self::SearchManual => {
+				palette::open_scope(app, palette::Scope::Manual);
 				return;
 			},
 			Self::ReportPerformance => {

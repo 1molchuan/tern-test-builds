@@ -485,7 +485,7 @@ const COMMANDS: &[Cmd] = &[
 		..cmd("ask", "ask omp a question in this pane (what a ? line runs)")
 	},
 	Cmd {
-		flags: &[JSON],
+		flags: &[JSON, flag("--pane", "in a file block of the running Tern")],
 		args: &[Arg::Page],
 		verbs: &[Cmd {
 			flags: &[valued("--limit", "at most this many hits", Arg::Text)],

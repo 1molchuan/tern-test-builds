@@ -143,6 +143,10 @@ pub enum Scope {
 	/// The focused repository's branches to check out, then its loaded
 	/// commits.
 	Git,
+	/// Tern's manual (Search Tern manual): its pages, then the sections
+	/// holding the query's words ([`manual_items`]); the Search tab stands
+	/// for it.
+	Manual,
 }
 
 impl Scope {
@@ -165,6 +169,7 @@ impl Scope {
 		match self {
 			Self::Hosts => Self::Sessions,
 			Self::Running => Self::Panes,
+			Self::Manual => Self::Search,
 			scope => scope,
 		}
 	}
@@ -183,6 +188,7 @@ impl Scope {
 			Self::Symbols => "Symbols",
 			Self::WorkspaceSymbols => "Workspace Symbols",
 			Self::Git => "Git",
+			Self::Manual => "Manual",
 		}
 	}
 
@@ -194,7 +200,7 @@ impl Scope {
 			Self::Sessions | Self::Hosts => stencil_i18n::tr!("core.palette.sessions"),
 			Self::Panes | Self::Running => stencil_i18n::tr!("core.palette_group.panes"),
 			Self::Files => stencil_i18n::tr!("core.palette.files"),
-			Self::Search => stencil_i18n::tr!("core.palette.search"),
+			Self::Search | Self::Manual => stencil_i18n::tr!("core.palette.search"),
 			Self::Symbols => Cow::Borrowed("Symbols"),
 			Self::WorkspaceSymbols => Cow::Borrowed("Workspace"),
 			Self::Git => Cow::Borrowed("Git"),
@@ -209,7 +215,7 @@ impl Scope {
 			Self::Sessions | Self::Hosts => Icon::Layers,
 			Self::Panes | Self::Running => Icon::Columns,
 			Self::Files => Icon::File,
-			Self::Search => Icon::Search,
+			Self::Search | Self::Manual => Icon::Search,
 			Self::Symbols => Icon::Hash,
 			Self::WorkspaceSymbols => Icon::FileCode,
 			Self::Git => Icon::Branch,
@@ -230,6 +236,7 @@ impl Scope {
 			Self::Symbols => Cow::Borrowed("Go to symbol in file… (> for commands)"),
 			Self::WorkspaceSymbols => Cow::Borrowed("Go to symbol in workspace… (> for commands)"),
 			Self::Git => stencil_i18n::tr!("core.palette.find_a_branch_or_commit"),
+			Self::Manual => stencil_i18n::tr!("core.palette.search_the_manual"),
 		}
 	}
 
@@ -325,6 +332,9 @@ enum Action {
 	DocSymbol(u32, u32),
 	/// Open workspace symbol target `n` of [`Palette::targets`].
 	WorkspaceSym(usize),
+	/// Open page `n` of Tern's manual (`stencil_docs::pages`) at a line
+	/// (1-based; `None`: its top).
+	Manual(usize, Option<u32>),
 	/// Run a command.
 	Run(Command),
 	/// Run git row `n` of [`Palette::git`].
@@ -660,10 +670,11 @@ const fn git_group_key(group: super::git::palette::Group) -> &'static str {
 	}
 }
 
-/// The heading row `action` lists under in `scope`: a search hit's file path
-/// and the Panes scope's session names as they are, the rest localized.
+/// The heading row `action` lists under in `scope`: a search hit's file path,
+/// the manual's parts and page titles and the Panes scope's session names as
+/// they are, the rest localized.
 fn shown_group(scope: Scope, action: Action, group: Cow<'static, str>) -> String {
-	if matches!(action, Action::Hit(_)) || matches!(scope, Scope::Panes | Scope::Running) {
+	if matches!(action, Action::Hit(_) | Action::Manual(..)) || matches!(scope, Scope::Panes | Scope::Running) {
 		group.into_owned()
 	} else {
 		display_group(&group).into_owned()
@@ -1430,6 +1441,82 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 	out
 }
 
+/// How many of the manual's sections a query lists at most.
+#[cfg(desktop)]
+const MANUAL_HITS: usize = 50;
+
+/// The Manual scope's rows: without a query every page of Tern's manual
+/// under its part, in reading order; with one the sections holding every
+/// word of it ([`stencil_docs::search`]), best first, under their page.
+#[cfg(desktop)]
+fn manual_items(query: &str) -> Vec<Item> {
+	let pages = stencil_docs::pages();
+	let row = |n: usize, line: Option<u32>, group: &'static str, icon, label: &str, sub: String| Item {
+		action: Action::Manual(n, line),
+		group: Cow::Borrowed(group),
+		icon,
+		label: label.to_owned(),
+		sub,
+		keys: Vec::new(),
+		danger: false,
+	};
+	if query.is_empty() {
+		return pages
+			.iter()
+			.enumerate()
+			.map(|(n, page)| {
+				// The chapters before the book's first part are the book's.
+				let part = if page.part.is_empty() { "Tern" } else { page.part };
+				row(n, None, part, Icon::File, page.title, page.path.to_owned())
+			})
+			.collect();
+	}
+	stencil_docs::search(query, MANUAL_HITS)
+		.into_iter()
+		.filter_map(|hit| {
+			let n = pages.iter().position(|page| std::ptr::eq(page, hit.page))?;
+			let label = hit.heading.unwrap_or(hit.page.title);
+			Some(row(n, u32::try_from(hit.line).ok(), hit.page.title, Icon::Hash, label, hit.excerpt))
+		})
+		.collect()
+}
+
+/// Tern's manual is not built into this target.
+#[cfg(not(desktop))]
+fn manual_items(_query: &str) -> Vec<Item> {
+	Vec::new()
+}
+
+/// The chars of `label` the manual's search matches `query` on: each word
+/// of it that starts with a word of the query, ignoring case, as far as that
+/// word goes.
+fn word_marks(query: &str, label: &str) -> Vec<usize> {
+	let words: Vec<&str> = query
+		.split(|c: char| !c.is_alphanumeric())
+		.filter(|word| !word.is_empty())
+		.collect();
+	let mut marks = Vec::new();
+	let mut before: Option<char> = None;
+	for (n, (at, c)) in label.char_indices().enumerate() {
+		if c.is_alphanumeric() && before.is_none_or(|b| !b.is_alphanumeric()) {
+			let matched = words
+				.iter()
+				.filter(|word| {
+					label[at..]
+						.get(..word.len())
+						.is_some_and(|head| head.eq_ignore_ascii_case(word))
+				})
+				.map(|word| word.chars().count())
+				.max();
+			if let Some(len) = matched {
+				marks.extend(n..n + len);
+			}
+		}
+		before = Some(c);
+	}
+	marks
+}
+
 /// Every host for the Hosts scope's pick (remote ones only to disconnect,
 /// those running an older Tern to update, the saved ones not connected to
 /// forget), the current one checked; switching also offers Add remote host….
@@ -1525,6 +1612,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		Scope::WorkspaceSymbols => return workspace_symbol_items(app),
 		Scope::Commands => return command_items(app, query),
 		Scope::Git => return git_items(app, query),
+		Scope::Manual => return manual_items(query),
 		Scope::All => {},
 	}
 	let mut out = Vec::new();
@@ -2076,6 +2164,11 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			}
 			if let Action::WorkspaceSym(_) = item.action {
 				let marks = fuzzy(query, &item.label).map_or_default(|m| m.hits);
+				return Some((item, marks, (1000usize.saturating_sub(i)) as f64, i));
+			}
+			// The manual's rows keep the book's order, or its search's.
+			if let Action::Manual(..) = item.action {
+				let marks = word_marks(query, &item.label);
 				return Some((item, marks, (1000usize.saturating_sub(i)) as f64, i));
 			}
 			// Git rows were ranked by their own source (keywords, sub
@@ -2733,6 +2826,12 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				);
 				app.render();
 			}
+		},
+		Action::Manual(page, line) => {
+			#[cfg(desktop)]
+			super::manual::open(app, Some(page), line, how.unwrap_or(Where::Default));
+			#[cfg(not(desktop))]
+			let _ = (page, line);
 		},
 		Action::OpenFile(..) | Action::Hit(_) | Action::DocSymbol(..) | Action::WorkspaceSym(_) => {},
 		Action::Git(_) => {},
@@ -3440,6 +3539,33 @@ fn palette_key(doc: &mut Document, ev: &mut Event, handle: PaletteHandle) -> boo
 mod tests {
 	use super::{Action, Command, Scope, Tern};
 	use crate::{session::Session, settings::Settings};
+
+	#[cfg(desktop)]
+	#[test]
+	fn the_manual_lists_its_pages_then_the_sections_a_query_finds() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let pages = super::find(&mut app, Scope::Manual, "");
+		assert_eq!(pages.len(), stencil_docs::pages().len());
+		for (n, row) in pages.iter().enumerate() {
+			assert_eq!(row.action, Action::Manual(n, None), "{} in reading order", row.label);
+		}
+		let rows = super::find(&mut app, Scope::Manual, "remote update");
+		let best = stencil_docs::search("remote update", 1);
+		let best = best.first().expect("a hit");
+		let first = rows.first().expect("a row");
+		assert_eq!(first.group, best.page.title, "the best hit's page leads");
+		let Action::Manual(n, line) = first.action else {
+			panic!("{:?} opens no page", first.action);
+		};
+		assert!(std::ptr::eq(&stencil_docs::pages()[n], best.page));
+		assert_eq!(line, u32::try_from(best.line).ok(), "at the hit's line");
+	}
+
+	#[test]
+	fn manual_rows_mark_the_words_the_search_matched() {
+		assert_eq!(super::word_marks("rem upd", "Updating remote hosts"), [0, 1, 2, 9, 10, 11]);
+		assert!(super::word_marks("date", "Updating remote hosts").is_empty(), "inside a word");
+	}
 
 	#[test]
 	fn help_and_docs_find_the_documentation_command() {

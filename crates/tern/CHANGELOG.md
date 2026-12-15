@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 - Settings › General › Browser › Close after opening in default browser makes Open in default browser also close the block
 - Settings › Pinch to zoom text turns off pinch zoom of the text size; ⌘+, ⌘− and ⌘0 keep working, and web pages keep their own pinch
 - **Import themes**: paste a terminalcolors.com theme page, or a Ghostty or Alacritty color scheme's URL or file, into Settings › Appearance › Import theme, or run `tern themes import`
+- **Tern's manual in a pane**: `tern docs --pane`, Open Tern manual (also in the Help menu) and Search Tern manual… show the built-in manual offline, rendered, with links between pages
 
 #### iOS & Android
 

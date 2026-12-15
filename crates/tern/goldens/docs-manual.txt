@@ -1,0 +1,26 @@
+# Tern's manual in a pane (manual.rs, view/manual.rs): Open Tern manual shows the book's
+# contents rendered in a read-only file block beside the shell. Search Tern manual… lists the
+# pages in the palette under their parts, then the sections holding every typed word under
+# their page, the words marked; ↵ opens the best hit's page at its line, closed by links to
+# the pages before and after it and the contents. The page again in the dark appearance.
+size 1280 800
+ready
+appearance light
+plugins run open_manual
+file wait
+shot docs-manual-contents
+plugins run search_manual
+wait 200
+shot docs-manual-pages
+type "remote update"
+wait 200
+shot docs-manual-search
+key Enter
+file wait
+shot docs-manual-page
+file goto 999999
+file wait
+shot docs-manual-page-end
+appearance dark
+wait 200
+shot docs-manual-page-end-dark
