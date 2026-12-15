@@ -99,7 +99,7 @@ Keyboard shows the ones your keyboard and preset use.
 | **Next block**, **Previous block** | ⌘] ⌘[ (Ctrl+Shift+] Ctrl+Shift+[) |
 | **Switch session…** | ⌃⌘K (Ctrl+Shift+Space) |
 | **Find pane in all sessions…** | ⌃⌥⌘K (Ctrl+Alt+Shift+Space) |
-| **Show running tabs…** | ⌃⌥⌘R (Ctrl+Alt+Shift+W) |
+| **Show running tabs…** | ⌃⌥⌘R (Ctrl+Alt+Shift+D) |
 | **Copy link to session** (an omp chat) | ⌥⇧⌘C (Ctrl+Alt+Shift+C) |
 | **Switch host…** | ⌃⌘H (Ctrl+Shift+J) |
 | **Add remote host…** | ⌃⌘N (Ctrl+Shift+Y) |

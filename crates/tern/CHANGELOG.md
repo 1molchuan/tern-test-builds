@@ -20,9 +20,9 @@ versions (`src/changelog.rs`).
 - Settings › Appearance › Pane opacity sets how much the panes' background covers the desktop through glass, apart from the window's Opacity
 - Settings › Keyboard › Clear all shortcuts unbinds everything except the palette, Settings, Quit, the clipboard and text editing, with Undo
 - Copy relative path for files (⌥⌘C on macOS, Ctrl+Alt+Shift+R elsewhere), also in a file block's right-click menu
-- Focus Changes and Focus Branches & Tags open the Files pane on that tab (⌃⇧G and ⌃⇧B on macOS, Ctrl+Alt+Shift+G and B elsewhere)
+- Focus Changes and Focus Branches & Tags open the Files pane on that tab (⌃⇧G and ⌃⇧B on macOS, Ctrl+Alt+Shift+V and M elsewhere)
 - Find in Folder: right-click a folder in the Files pane, or run Search in current folder…, to search and replace in that folder alone
-- Focus File Tree (⌃⇧E, Ctrl+Alt+Shift+E elsewhere) opens the Files pane on its tree
+- Focus File Tree (⌃⇧E, Ctrl+Alt+Shift+I elsewhere) opens the Files pane on its tree
 - Settings › General › Browser › Website data can be a profile you made, for new blocks and separately for agents' pages, which now appear as Agents in the profile chip
 - Settings › General › Browser › Close after opening in default browser makes Open in default browser also close the block
 - Settings › Pinch to zoom text turns off pinch zoom of the text size; ⌘+, ⌘− and ⌘0 keep working, and web pages keep their own pinch
