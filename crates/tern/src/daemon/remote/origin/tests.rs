@@ -166,6 +166,22 @@ fn forwarded_ports_let_through_only_what_carries_the_secret() {
 	assert!(!carries(&head("GET /.tern-gate/s3cret/9/app HTTP/1.1", None)));
 }
 
+/// The page's server never sees the gate's cookie: it leaves the request,
+/// the page's own cookies stay, and a `Cookie` header holding only it goes.
+#[test]
+fn forwarded_requests_drop_the_gate_cookie() {
+	let mixed = b"GET / HTTP/1.1\r\nHost: 127.0.0.1:9\r\nCookie: a=1; tern-7=s3cret; b=2\r\n\r\n";
+	assert_eq!(
+		uncookied(mixed, "tern-7"),
+		b"GET / HTTP/1.1\r\nHost: 127.0.0.1:9\r\nCookie: a=1; b=2\r\n\r\n".to_vec()
+	);
+	let alone = b"GET / HTTP/1.1\r\ncookie: tern-7=s3cret\r\nAccept: */*\r\n\r\n";
+	assert_eq!(
+		uncookied(alone, "tern-7"),
+		b"GET / HTTP/1.1\r\nAccept: */*\r\n\r\n".to_vec()
+	);
+}
+
 /// A `localhost` address loads through the gate on the files server, never
 /// on its forwarded port, where a web view sends a page's next load on a
 /// connection already let through to the host; the gate sets the cookie

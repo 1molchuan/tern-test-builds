@@ -190,6 +190,7 @@ versions (`src/changelog.rs`).
 
 - Remote panes keep your prompt style after the host's Tern restarts or updates, instead of falling back to the imported prompt
 - Connect from mobile and Add host work with account names that contain spaces, as many Windows accounts do
+- Servers that a remote host's browser blocks load no longer receive Tern's own access cookie
 
 #### Tabs
 

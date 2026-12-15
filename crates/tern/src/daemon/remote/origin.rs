@@ -723,6 +723,47 @@ fn carries(head: &[u8], cookie: &str, secret: &str) -> bool {
 		.any(|(name, value)| name == cookie && token_matches(value, secret))
 }
 
+/// Request head `head` without cookie `cookie`, the gate's own: the page's
+/// server never sees the secret. A `Cookie` header left empty goes.
+fn uncookied(head: &[u8], cookie: &str) -> Vec<u8> {
+	let Ok(text) = std::str::from_utf8(head) else {
+		return head.to_vec();
+	};
+	let mut out = String::with_capacity(text.len());
+	let mut lines = text.split("\r\n");
+	if let Some(first) = lines.next() {
+		out.push_str(first);
+		out.push_str("\r\n");
+	}
+	for line in lines.by_ref() {
+		if line.is_empty() {
+			break;
+		}
+		match line.split_once(':') {
+			Some((name, value)) if name.trim().eq_ignore_ascii_case("cookie") => {
+				let kept: Vec<&str> = value
+					.split(';')
+					.map(str::trim)
+					.filter(|pair| !pair.is_empty())
+					.filter(|pair| pair.split_once('=').map_or(true, |(n, _)| n != cookie))
+					.collect();
+				if !kept.is_empty() {
+					out.push_str(name);
+					out.push_str(": ");
+					out.push_str(&kept.join("; "));
+					out.push_str("\r\n");
+				}
+			},
+			_ => {
+				out.push_str(line);
+				out.push_str("\r\n");
+			},
+		}
+	}
+	out.push_str("\r\n");
+	out.into_bytes()
+}
+
 /// Takes `listener`'s connections (on loopback `port`), each served on a
 /// task of its own. Each ask to listen again (`relisten`, see
 /// [`Origin::relisten`]) closes the listener and listens on `port` anew; if
@@ -880,6 +921,7 @@ async fn serve_forward(mut client: TcpStream, origin: Arc<Origin>, name: String,
 			return;
 		},
 	};
+	let head = uncookied(&head, &origin.cookie());
 	let opened = async {
 		AsyncWriteExt::write_all(&mut send, &head).await?;
 		AsyncWriteExt::write_all(&mut send, &rest).await
