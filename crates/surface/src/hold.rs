@@ -21,7 +21,8 @@
 //! - any other node with `actions.hold`: those entries, under its text.
 //!
 //! An entry's `detail` reads dim at its row's end (Edit & resend's "To
-//! composer"). A tap on the scrim or a row closes it (a quick fade); a row
+//! composer"). A tap anywhere outside the preview and menu, or on a row,
+//! closes it (a quick fade); a row
 //! runs its action at once. The lift plays a medium haptic; a copy or Edit &
 //! resend a light one, Retry turn a medium one, Fork from here a success,
 //! any other row a selection tick. Edit & resend also unfolds the composer
@@ -680,7 +681,7 @@ fn open(
 	let root = el(ui, layer, Tag::Div, "sf-hold");
 	ui.set_attr(root, "role", "dialog".to_owned());
 	ui.set_attr(root, "aria-label", tr!("hold.actions"));
-	let scrim = el(ui, root, Tag::Div, "sf-hold-scrim");
+	el(ui, root, Tag::Div, "sf-hold-scrim");
 	let card = el(ui, root, Tag::Div, "sf-hold-card");
 	let (preview, menu) = card_content(ui, card, head, None);
 	if let Some(class) = lift.class {
@@ -765,8 +766,16 @@ fn open(
 			ev.stop();
 		}
 	});
+	// A tap anywhere but the held preview or the menu closes it: the scrim,
+	// and the card's empty room beside the right-aligned menu and the head.
 	let rc = cx.rc.clone();
-	ui.on_event(scrim, EventKind::Click, move |ui, ev| {
+	ui.on_event(root, EventKind::Click, move |ui, ev| {
+		if ui
+			.inclusive_ancestors(ev.target)
+			.any(|p| p == preview || p == menu)
+		{
+			return;
+		}
 		let Ok(mut st) = rc.try_borrow_mut() else {
 			return;
 		};

@@ -152,6 +152,7 @@ versions (`src/changelog.rs`).
 - The Add host sheet no longer shows text through its buttons, and This device stays on one line
 - On Android, a browser block's menu offers Open in browser instead of Open in Safari
 - Context menus on iPad and unfolded phones follow the interface size like the rest of the window, instead of drawing at full phone size
+- Tapping anywhere outside a long-pressed message's menu closes it, including beside the menu
 
 #### macOS
 
