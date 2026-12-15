@@ -201,6 +201,10 @@
 	code.md-loc:has(.sf-file-ic) > .md-loc-ic {
 		display: none;
 	}
+	/* a commit chip's hash in the face code spans take here */
+	.sf-md .md a.md-commit {
+		font-family: var(--tv-font, var(--mono));
+	}
 	.sf-md .md ul,
 	.sf-md .md ol {
 		margin: 0 0 calc(0.5 * var(--sf-lh));

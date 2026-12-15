@@ -14417,7 +14417,7 @@ fn a_commit_chip_shows_its_commit_once_the_host_found_it() {
 		json!({"id": "far", "k": "text", "p": {"text": "elsewhere"}}),
 		json!({"id": "a", "k": "md", "p": {"text": "Fixed in `f474651040`, not in `cce6fa1490`."}}),
 	]);
-	let chips = all(&pane, "code.md-commit");
+	let chips = all(&pane, "a.md-commit");
 	assert_eq!(chips.len(), 2);
 	point_at_el(&mut pane, chips[0]);
 	wait(&mut pane, 400.0);
@@ -14483,7 +14483,7 @@ fn a_commit_chip_shows_its_commit_once_the_host_found_it() {
 #[test]
 fn clicking_a_commit_chip_opens_its_commit() {
 	let (mut pane, _) = markdown_pane("Fixed in `f474651040`.");
-	let chip = all(&pane, ".md code.md-commit")[0];
+	let chip = all(&pane, ".md a.md-commit")[0];
 	pane.view.take();
 	pane.click(chip);
 	let out = pane.view.take();

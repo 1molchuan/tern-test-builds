@@ -36,8 +36,9 @@
 //! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
 //!   paths; a `span.chip` color chip before a hex color; a commit hash (7 to
 //!   40 lowercase hex digits, digits and letters both, outside a link) a
-//!   commit chip: `code.md-commit[data-commit]` (`role=link`) with a commit
-//!   icon (`svg.ico.md-commit-ic`) before it, which a click (Space, Enter)
+//!   commit chip in its place: a link rather than code,
+//!   `a.md-commit[data-commit]` (`role=link`, no `href`) with a commit icon
+//!   (`svg.ico.md-commit-ic`) before the hash, which a click (Space, Enter)
 //!   reports through [`Hooks::on_commit`] and [`MarkdownAction::Commit`].
 //!   Their text is a text node unless [`MarkdownView::on_code_span`] draws
 //!   it. With [`MarkdownView::copy_code`] a plain click on one outside a
@@ -2528,8 +2529,9 @@ impl<'b> Builder<'b> {
 		});
 	}
 
-	/// Makes code span `chip` naming commit `hash` a commit chip:
-	/// `.md-commit`, a commit icon first, `data-commit` the hash; a click
+	/// Makes link `chip`, drawn for a code span naming commit `hash`, a
+	/// commit chip: `.md-commit`, a commit icon first, `data-commit` the
+	/// hash; a click
 	/// (Space, Enter) tells [`Hooks::on_commit`] and emits
 	/// [`MarkdownAction::Commit`].
 	fn commit_chip(&mut self, chip: NodeId, hash: &str) {
@@ -3975,7 +3977,12 @@ impl<'b> Builder<'b> {
 						&& !self.inline_only
 						&& is_commit_hash(text)
 						&& self.doc.closest(parent, "a,.ilink").is_none();
-					let code = self.el(parent, Tag::Code, if reference { &["ref"] } else { &[] });
+					// A commit chip is a link, drawn and colored as links are.
+					let code = match (commit, reference) {
+						(true, _) => self.el(parent, Tag::A, &[]),
+						(false, true) => self.el(parent, Tag::Code, &["ref"]),
+						(false, false) => self.el(parent, Tag::Code, &[]),
+					};
 					if reference {
 						match stencil_markdown::location(text) {
 							Some(loc) => self.loc_chip(code, &loc.href(text)),

@@ -21,7 +21,7 @@
 //! `div.sf-hovercard.sf-peek > div.sf-peek-head + div.sf-peek-code >
 //! div.sf-peek-ln[.on] > span.no + span.tx`, highlighted for the file's
 //! language once the host read them.
-//! A commit chip in Markdown (`code.md-commit`) hosts a card naming its
+//! A commit chip in Markdown (`a.md-commit`) hosts a card naming its
 //! commit: `div.sf-hovercard.sf-commit > div.sf-commit-head(svg.ico +
 //! span.sha + span.meta "author · 2 hours ago") + div.sf-commit-subject +
 //! div.sf-commit-stat(span "3 files" + span.add "+42" + span.del "−17")`.

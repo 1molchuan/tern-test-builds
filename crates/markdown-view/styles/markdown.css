@@ -532,18 +532,29 @@
 		padding-left: 38px;
 	}
 	/* file location chips (`src/foo.ts:42`): a code pill with a file glyph, opening the file; commit
-	   chips (`f474651040`) the same with a commit glyph, opening the commit */
-	code:is(.md-loc, .md-commit) {
+	   chips (`f474651040`): a link, in the links' color and underline, its hash in mono after a
+	   commit glyph in the same color, opening the commit. A flex box sits on its first
+	   baseline-aligned item's baseline, else on its first item's, and a glyph has none (its bottom
+	   edge stands in): the text aligns by baseline, so the chip sits on the line's baseline, and the
+	   glyph is centered beside it */
+	:is(code.md-loc, a.md-commit) {
 		display: inline-flex;
-		align-items: center;
+		align-items: baseline;
 		gap: 4px;
 		cursor: pointer;
 	}
 	:is(.md-loc-ic, .md-commit-ic) {
+		align-self: center;
 		width: 12px;
 		height: 12px;
 		flex: none;
+	}
+	.md-loc-ic {
 		color: var(--t3);
+	}
+	a.md-commit {
+		font-family: var(--mono);
+		font-size: 0.86em;
 	}
 	/* click-to-copy code spans (MarkdownView::copy_code): a hand over them; once copied the span
 	   flashes like a copied selection and a small glass "Copied" chip rests 6px above its trailing

@@ -603,7 +603,7 @@ impl State {
 	/// so handlers inside (click actions, list items) leave such clicks
 	/// alone.
 	///
-	/// A click on a commit chip (`code.md-commit`) opens its commit unless
+	/// A click on a commit chip (`a.md-commit`) opens its commit unless
 	/// ⇧ is held or the click ended a text selection.
 	/// ⌘-click opens any link ([`stencil_termview::link_at`]: a node's
 	/// `href` included). Under [`Env::plain_links`] a plain click opens an
@@ -614,7 +614,7 @@ impl State {
 	pub fn link_click(&self, ui: &stencil_ui::Document, ev: &Event) -> Option<Output> {
 		if !ev.mods.shift
 			&& !click_selected(ui)
-			&& let Some(chip) = ui.closest(ev.target, "code.md-commit")
+			&& let Some(chip) = ui.closest(ev.target, ".md-commit")
 		{
 			let hash = ui.attr(chip, "data-commit")?.text()?.into_owned();
 			return Some(Output::OpenCommit { hash });

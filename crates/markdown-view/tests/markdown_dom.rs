@@ -633,15 +633,15 @@ fn extensions_render_their_documented_markup() {
 	assert_eq!(doc.text_content(pre), "fn main() {}");
 }
 
-/// A code span naming a commit is a chip that opens it, its icon before its
-/// hash; numbers, words, capitals, short or overlong runs and link labels
-/// stay plain code.
+/// A code span naming a commit is a link chip that opens it, its icon before
+/// its hash, on the line's baseline as a file location chip is; numbers,
+/// words, capitals, short or overlong runs and link labels stay plain code.
 #[test]
 fn commit_hashes_in_code_spans_are_chips_that_open_the_commit() {
 	let long = "a1".repeat(20) + "b";
 	let src = format!(
-		"Fixed in `f474651040`; not `deadbeef`, `1234567`, `abc12`, `F474651040`, `{long}`, \
-		 `#c0ffee1` or [`cce6fa1490`](https://example.com)."
+		"Fixed in `f474651040` at `src/a.rs:4`; not `deadbeef`, `1234567`, `abc12`, \
+		 `F474651040`, `{long}`, `#c0ffee1` or [`cce6fa1490`](https://example.com)."
 	);
 	let mut doc = Document::new();
 	setup(&mut doc);
@@ -664,10 +664,36 @@ fn commit_hashes_in_code_spans_are_chips_that_open_the_commit() {
 	assert_eq!(attr(&doc, chip, "role").as_deref(), Some("link"));
 	assert_eq!(attr(&doc, chip, "tabindex").as_deref(), Some("0"));
 	assert_eq!(doc.text_content(chip), "f474651040");
+	assert!(doc.attr(chip, "href").is_none());
 	let [("svg", icon)] = elements(&doc, chip)[..] else {
 		panic!("its icon first")
 	};
 	assert!(doc.has_class(icon, "ico") && doc.has_class(icon, "md-commit-ic"));
+	assert!(elements(&doc, doc.parent(chip).unwrap()).contains(&("a", chip)), "a link, not code");
+
+	// Both chips' text sits on the baseline of the prose around them (a
+	// leading glyph has no baseline of its own to lend the chip).
+	let p = doc.parent(chip).unwrap();
+	let prose = doc.children(p)[0];
+	let loc = with_class(&doc, handle.root, "md-loc")[0];
+	let glyphs = doc.glyph_info(p);
+	let baseline = |node: NodeId| {
+		glyphs
+			.iter()
+			.find(|g| g.node == node)
+			.map(|g| g.position.y)
+			.expect("drawn")
+	};
+	for chip in [chip, loc] {
+		let text = *doc.children(chip).last().unwrap();
+		assert!(
+			(baseline(text) - baseline(prose)).abs() < 0.01,
+			"{} on {} beside prose on {}",
+			doc.text_content(chip),
+			baseline(text),
+			baseline(prose)
+		);
+	}
 	assert!(!doc.has_class(chip, "copyable"), "a click opens it rather than copying");
 	assert_eq!(with_class(&doc, handle.root, "copyable").len(), 7, "the rest stay code");
 

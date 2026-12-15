@@ -8,9 +8,13 @@
 //! only), then the commit's detail
 //! ([`stencil_git::read::commit_detail`]). A lookup goes back to the view
 //! that asked as a [`CommitCard`] ([`View::commit_read`]); an open shows the
-//! commit, by its full id, in the repository's git view, as a blame card's
-//! commit opens. With no repository there, an unknown hash or the pane on
-//! another machine, a lookup answers `None` and an open does nothing.
+//! commit over the tab: a git block on the repository as the tab's glimpse
+//! (`view::glimpse`: Esc or a press outside closes it) with the commit
+//! selected, its inspector showing its message, author, date and files, a
+//! file's diff beside them. A repository still being found gets the commit
+//! selected once it opens. With no repository there, an unknown hash or the
+//! pane on another machine, a lookup answers `None` and an open does
+//! nothing.
 //!
 //! [`Output::ReadCommit`]: stencil_surface::Output::ReadCommit
 //! [`Output::OpenCommit`]: stencil_surface::Output::OpenCommit
@@ -19,19 +23,26 @@
 #[cfg(desktop)]
 use std::path::{Path, PathBuf};
 
+#[cfg(desktop)]
+use stencil_git::repos::Place;
 use stencil_surface::{CommitCard, ReadId};
 use stencil_term::SurfaceId;
 
 use super::Tern;
 #[cfg(desktop)]
 use super::{services::Capability, surface_media};
+#[cfg(desktop)]
+use crate::session::file::Where;
 
 /// The lookups under way.
 #[derive(Default)]
 pub struct SurfaceCommits {
 	/// Each lookup: who asked, and where its answer comes.
 	#[cfg(desktop)]
-	asked: Vec<(Want, flume::Receiver<Option<Found>>)>,
+	asked:  Vec<(Want, flume::Receiver<Option<Found>>)>,
+	/// The commit opened last, while its repository opens: selected then.
+	#[cfg(desktop)]
+	select: Option<(Place, String)>,
 }
 
 /// Who asked about a commit.
@@ -133,9 +144,11 @@ fn look_up(dir: &Path, hash: &str) -> Option<Found> {
 	})
 }
 
-/// Hands the lookups that ended to whoever asked.
+/// Hands the lookups that ended to whoever asked, and selects the commit
+/// opened last once its repository opened.
 #[cfg(desktop)]
 pub fn poll(app: &mut Tern) {
+	let mut changed = select(app);
 	let asked = &mut app.surface_commits.asked;
 	let mut ended = Vec::new();
 	let mut at = 0;
@@ -145,11 +158,10 @@ pub fn poll(app: &mut Tern) {
 			found => ended.push((asked.swap_remove(at).0, found.ok().flatten())),
 		}
 	}
-	let mut changed = false;
 	for (want, found) in ended {
 		changed |= match want {
 			Want::Card { pane, surface, id } => give(app, pane, surface, id, found.map(|f| f.card)),
-			Want::Open => found.is_some_and(|f| show(app, f.root, &f.card.id)),
+			Want::Open => found.is_some_and(|f| show(app, f.root, f.card.id)),
 		};
 	}
 	if changed {
@@ -157,26 +169,45 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Selects commit `id` in the git view of the repository at `root`,
-/// focused, opening one beside when the tab has none; false when `root`
-/// turned out not to be a repository.
+/// Opens a git block on the repository at `root` over the tab (its
+/// glimpse), focused, with commit `id` selected; false when `root` turned
+/// out not to be a repository.
 #[cfg(desktop)]
-fn show(app: &mut Tern, root: PathBuf, id: &str) -> bool {
-	let place = stencil_git::repos::Place::local(dunce::canonicalize(&root).unwrap_or(root));
-	let Some(git) = super::git::reveal(app, &place) else {
+fn show(app: &mut Tern, root: PathBuf, id: String) -> bool {
+	let place = Place::local(dunce::canonicalize(&root).unwrap_or(root));
+	let Ok(place) = super::git::block_root(app, &place) else {
 		return false;
 	};
+	let git = app.session.new_git(place.clone(), Where::Glimpse);
 	app.session.focus(git);
-	app.session
-		.repos
-		.with(&place, |repo, _| repo.select_commit(id, false, false));
+	app.surface_commits.select = Some((place, id));
+	select(app);
 	true
 }
 
-/// Whether every lookup asked came back (`media wait` waits for it).
+/// Selects the commit opened last once its repository is open; true when
+/// it did.
+#[cfg(desktop)]
+fn select(app: &mut Tern) -> bool {
+	let open = app
+		.surface_commits
+		.select
+		.as_ref()
+		.is_some_and(|(place, _)| app.session.repos.get(place).is_some());
+	let Some((place, id)) = app.surface_commits.select.take_if(|_| open) else {
+		return false;
+	};
+	app.session
+		.repos
+		.with(&place, |repo, _| repo.select_commit(&id, false, false));
+	true
+}
+
+/// Whether every lookup asked came back and the commit opened last is
+/// selected (`media wait` waits for it).
 #[cfg(desktop)]
 pub const fn settled(app: &Tern) -> bool {
-	app.surface_commits.asked.is_empty()
+	app.surface_commits.asked.is_empty() && app.surface_commits.select.is_none()
 }
 
 /// No lookups run off desktop.

@@ -541,7 +541,7 @@ pub enum Ask {
 		/// The hash, as a commit chip names it.
 		hash: String,
 	},
-	/// Show commit `hash` of pane `pane`'s repository in its git view (a
+	/// Show commit `hash` of pane `pane`'s repository over the tab (a
 	/// commit chip clicked, [`super::surface_commit::open`]).
 	OpenCommit {
 		/// The pane.
