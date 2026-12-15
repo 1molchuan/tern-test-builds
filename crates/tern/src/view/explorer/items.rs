@@ -13,7 +13,8 @@ use std::{
 use stencil_files::model::Load;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, ItemSelection, Key, NodeId, PointerButton, RetainedComponent, ScrollBlock, Tag, ui,
+	Document, ItemSelection, Key, Modifiers, NodeId, PointerButton, RetainedComponent, ScrollBlock,
+	Tag, ui,
 };
 
 use super::{
@@ -63,26 +64,22 @@ pub(super) struct Cx<'a> {
 #[derive(Clone)]
 pub(super) enum StageAct {
 	ItemDown {
-		idx:     usize,
-		entry:   EntryItem,
-		button:  PointerButton,
-		clicks:  u32,
-		primary: bool,
-		shift:   bool,
-		alt:     bool,
-		x:       f32,
-		y:       f32,
+		idx:    usize,
+		entry:  EntryItem,
+		button: PointerButton,
+		clicks: u32,
+		mods:   Modifiers,
+		x:      f32,
+		y:      f32,
 	},
 	ColumnDown {
-		last:    Option<usize>,
-		entry:   EntryItem,
-		button:  PointerButton,
-		clicks:  u32,
-		primary: bool,
-		shift:   bool,
-		alt:     bool,
-		x:       f32,
-		y:       f32,
+		last:   Option<usize>,
+		entry:  EntryItem,
+		button: PointerButton,
+		clicks: u32,
+		mods:   Modifiers,
+		x:      f32,
+		y:      f32,
 	},
 	BackgroundMenu {
 		x: f32,
@@ -347,6 +344,8 @@ pub(super) struct ColRowData {
 #[derive(Clone)]
 pub(super) struct ColumnProps {
 	pub(super) key:       u64,
+	/// The folder the column lists.
+	pub(super) dir:       PathBuf,
 	pub(super) rows:      Rc<Vec<ColRowData>>,
 	pub(super) pin_at:    Option<usize>,
 	pub(super) reveal_at: Option<usize>,
@@ -356,6 +355,8 @@ pub(super) struct ColumnProps {
 
 #[derive(Clone)]
 pub(super) struct StageProps {
+	/// The folder the stage shows (searches under, in a recursive search).
+	pub(super) dir:              PathBuf,
 	pub(super) card:             Option<Card>,
 	pub(super) mode:             ViewMode,
 	pub(super) rec:              bool,
@@ -400,6 +401,7 @@ impl StageProps {
 impl Default for StageProps {
 	fn default() -> Self {
 		Self {
+			dir:              PathBuf::new(),
 			card:             Some(Card::Loading),
 			mode:             ViewMode::List,
 			rec:              false,
@@ -592,7 +594,7 @@ pub(super) fn build_stage_props(
 		} else if block.mode == ViewMode::Columns {
 			let chain = view.backend.column_chain();
 			let last = chain.len().saturating_sub(1);
-			for (c, (_, rel, active)) in chain.into_iter().enumerate() {
+			for (c, (dir, rel, active)) in chain.into_iter().enumerate() {
 				let col_key = stencil_hash::hash((c, &rel));
 				let (rows_vec, reveal_at) = if c == last {
 					let rows_vec: Vec<ColRowData> = view
@@ -641,6 +643,7 @@ pub(super) fn build_stage_props(
 				};
 				columns.push(ColumnProps {
 					key: col_key,
+					dir,
 					rows: Rc::new(rows_vec),
 					pin_at: None,
 					reveal_at,
@@ -710,6 +713,7 @@ pub(super) fn build_stage_props(
 	}
 
 	StageProps {
+		dir: block.dir.clone(),
 		card,
 		mode: block.mode,
 		rec,
@@ -845,9 +849,7 @@ impl RetainedComponent for TileCard {
 							entry: st.entry.clone(),
 							button: ev.button,
 							clicks: ev.clicks,
-							primary: ev.mods.primary,
-							shift: ev.mods.shift,
-							alt: ev.mods.alt,
+							mods: ev.mods,
 							x: ev.x,
 							y: ev.y,
 						});
@@ -907,9 +909,7 @@ impl RetainedComponent for StripCard {
 							entry: st.entry.clone(),
 							button: ev.button,
 							clicks: ev.clicks,
-							primary: ev.mods.primary,
-							shift: ev.mods.shift,
-							alt: ev.mods.alt,
+							mods: ev.mods,
 							x: ev.x,
 							y: ev.y,
 						});
@@ -979,9 +979,7 @@ impl RetainedComponent for ColumnPane {
 									entry: r.entry.clone(),
 									button: ev.button,
 									clicks: ev.clicks,
-									primary: ev.mods.primary,
-									shift: ev.mods.shift,
-									alt: ev.mods.alt,
+									mods: ev.mods,
 									x: ev.x,
 									y: ev.y,
 								});
@@ -1144,9 +1142,7 @@ impl RetainedComponent for StagePane {
 													entry: r.entry.clone(),
 													button: ev.button,
 													clicks: ev.clicks,
-													primary: ev.mods.primary,
-													shift: ev.mods.shift,
-													alt: ev.mods.alt,
+													mods: ev.mods,
 													x: ev.x,
 													y: ev.y,
 												});
@@ -1359,4 +1355,70 @@ pub(super) fn select_on_context(app: &mut Tern, pane_id: u64, idx: usize, path: 
 	}
 	app.session.focus(pane_id);
 	app.render();
+}
+
+/// Where a drop on the stage lands ([`drop_target`]).
+#[derive(Clone)]
+pub(super) struct DropTarget {
+	/// The folder that receives it.
+	pub(super) dir:    PathBuf,
+	/// The element that lights up meanwhile.
+	pub(super) node:   NodeId,
+	/// Whether that is a folder's item, which opens when a drag rests on it.
+	pub(super) folder: bool,
+}
+
+/// Where a drop on element `node` lands: a folder's item takes it into that
+/// folder, a Miller column into the folder it lists, and the rest of the
+/// stage into the folder it shows; `None` outside the stage.
+pub(super) fn drop_target(doc: &Document, node: NodeId) -> Option<DropTarget> {
+	let mut in_item = false;
+	for n in doc.inclusive_ancestors(node) {
+		if !in_item && let Some(entry) = item_entry(doc, n) {
+			if entry.is_dir() {
+				return Some(DropTarget { dir: entry.path.clone(), node: n, folder: true });
+			}
+			in_item = true;
+		}
+		if let Some(col) = doc.component_state::<ColumnPane>(n) {
+			return Some(DropTarget { dir: col.dir.clone(), node: n, folder: false });
+		}
+		if let Some(stage) = doc.component_state::<StagePane>(n) {
+			return Some(DropTarget { dir: stage.dir.clone(), node: n, folder: false });
+		}
+	}
+	None
+}
+
+/// The entry stage element `n` shows when it is an item: a List or Miller
+/// row, a Grid tile or a Gallery strip item.
+fn item_entry(doc: &Document, n: NodeId) -> Option<&EntryItem> {
+	if let Some(tile) = doc.component_state::<TileCard>(n) {
+		return Some(&tile.entry);
+	}
+	if let Some(item) = doc.component_state::<StripCard>(n) {
+		return Some(&item.entry);
+	}
+	let row = |list: &str| {
+		let list = doc.ancestors(n).find(|&a| doc.has_class(a, list))?;
+		Some((list, doc.item_index(list, n)?))
+	};
+	if doc.has_class(n, "ex-row") {
+		let (list, i) = row("ex-lines")?;
+		let stage = doc
+			.ancestors(list)
+			.find_map(|a| doc.component_state::<StagePane>(a))?;
+		return match &stage.data.lines.get(i)?.kind {
+			LineKind::Row(r) => Some(&r.entry),
+			LineKind::Group { .. } | LineKind::Tiles(_) => None,
+		};
+	}
+	if doc.has_class(n, "ex-col-row") {
+		let (list, i) = row("ex-col-rows")?;
+		let col = doc
+			.ancestors(list)
+			.find_map(|a| doc.component_state::<ColumnPane>(a))?;
+		return col.rows.get(i).map(|r| &r.entry);
+	}
+	None
 }

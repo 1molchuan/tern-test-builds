@@ -4,9 +4,11 @@
 //! resizable strip, Home to the pane's working directory, interactive
 //! breadcrumbs + editable path bar, live Preview & Inspector,
 //! Space full-pane Quick Look, multi-select, batch file ops & undo, recursive
-//! search, git status badges) with Tern's full `stencil-editor` preview stack.
+//! search, git status badges, drag and drop) with Tern's full
+//! `stencil-editor` preview stack.
 
 mod backend;
+mod drag;
 mod input;
 mod items;
 mod menu;
@@ -103,6 +105,8 @@ pub struct ExplorerView {
 	pub(crate) type_ahead_at: f64,
 	/// Active resize grip drag.
 	dragging_grip: Option<GripDrag>,
+	/// A drag of files over the block.
+	drop: drag::DropState,
 	/// Load state and error of the listing `visible` came from.
 	pub(super) load: Load,
 	pub(super) error: Option<String>,
@@ -177,6 +181,7 @@ fn mount(
 	let host = hosts::host_of(id);
 	let root = ui.mount_component::<views::ExplorerPane>(body, views::ExplorerProps::default());
 	ui.on(root, EventKind::KeyDown, move |doc, ev| input::on_key_doc(doc, root, id, ev));
+	drag::attach(ui, root, id);
 	views::mount_actions(ui, root, id);
 	let insp_slot = ui.component_slot::<views::ExplorerPane>(root);
 	let preview = EmbeddedPreview::mount(ui, insp_slot, id, waker);
@@ -201,6 +206,7 @@ fn mount(
 		type_ahead: String::new(),
 		type_ahead_at: 0.0,
 		dragging_grip: None,
+		drop: drag::DropState::default(),
 		load: Load::Unloaded,
 		error: None,
 		stage: items::Stage::default(),

@@ -104,6 +104,7 @@ pub fn on_key_doc(doc: &mut Document, root: NodeId, pane_id: u64, ev: &mut Event
 				| Key::Enter
 				| Key::Char(' ' | '/')
 				| Key::Backspace
+				| Key::Delete
 				| Key::F(2)
 				| Key::Escape
 		) || matches!(key, Key::Char(ch) if !ch.is_control() && !alt)
@@ -249,6 +250,7 @@ pub fn on_key(app: &mut Tern, pane_id: u64, key: Key, mods: Modifiers) {
 		},
 		Key::Char(' ') => super::toggle_quicklook(app, pane_id),
 		Key::Backspace => ops::go_up(app, pane_id),
+		Key::Delete => ops::trash_selected(app, pane_id),
 		Key::F(2) => ops::start_rename(app, pane_id, None),
 		Key::Char('/') => super::focus_filter(app, pane_id),
 		Key::Escape => {

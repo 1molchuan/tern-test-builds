@@ -757,7 +757,7 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 
 fn stage_action(app: &mut Tern, pane_id: u64, act: &StageAct) {
 	match act {
-		StageAct::ItemDown { idx, entry, button, clicks, primary, shift, alt, x, y } => {
+		StageAct::ItemDown { idx, entry, button, clicks, mods, x, y } => {
 			if *button == PointerButton::Secondary {
 				items::select_on_context(app, pane_id, *idx, &entry.path);
 				super::menu::show_entry_menu(app, pane_id, entry.clone(), *x, *y);
@@ -767,12 +767,16 @@ fn stage_action(app: &mut Tern, pane_id: u64, act: &StageAct) {
 				return;
 			}
 			if *clicks >= 2 {
-				ops::activate_entry(app, pane_id, entry, *alt);
+				ops::activate_entry(app, pane_id, entry, mods.alt);
 			} else {
-				items::select_index(app, pane_id, *idx, *primary, *shift);
+				super::drag::arm(app, pane_id, entry, *mods, *x, *y);
+				items::select_index(app, pane_id, *idx, mods.primary, mods.shift);
 			}
 		},
-		StageAct::ColumnDown { last, entry, button, clicks, primary, shift, alt, x, y } => {
+		StageAct::ColumnDown { last, entry, button, clicks, mods, x, y } => {
+			if *button == PointerButton::Primary && *clicks < 2 {
+				super::drag::arm(app, pane_id, entry, *mods, *x, *y);
+			}
 			let opens = *button == PointerButton::Primary && entry.is_dir();
 			if let Some(idx) = last
 				&& !opens
@@ -786,9 +790,9 @@ fn stage_action(app: &mut Tern, pane_id: u64, act: &StageAct) {
 					return;
 				}
 				if *clicks >= 2 {
-					ops::activate_entry(app, pane_id, entry, *alt);
+					ops::activate_entry(app, pane_id, entry, mods.alt);
 				} else {
-					items::select_index(app, pane_id, *idx, *primary, *shift);
+					items::select_index(app, pane_id, *idx, mods.primary, mods.shift);
 				}
 				return;
 			}

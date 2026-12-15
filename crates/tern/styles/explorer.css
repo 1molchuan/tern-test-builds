@@ -22,6 +22,9 @@
 	letter-spacing: -0.003em;
 	outline: none;
 	overflow: hidden;
+	/* Names, crumbs and columns are chrome: a press-and-drag on them drags
+	   files, never selects their text (the preview opts back in). */
+	user-select: none;
 }
 
 .ex-root .off,
@@ -1247,6 +1250,8 @@
 	flex-direction: column;
 	overflow: hidden;
 	background: var(--tv-bg);
+	/* Selects as the file block does, and keeps a selection inside. */
+	user-select: contain;
 }
 
 .ex-pv-body {
@@ -1432,5 +1437,27 @@
 	display: flex;
 	align-items: center;
 	gap: 5px;
+}
+
+/* ---------- drag and drop (`drag.rs`): a folder's item taking a drop tints
+   and wears a ring inside it; a column or the stage taking it into the folder
+   it shows tints faintly inside its edge */
+
+.ex-row,
+.ex-tile,
+.ex-strip-item,
+.ex-col-row {
+	&.drop {
+		background: rgb(from var(--accent) r g b/14%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+	}
+}
+
+.ex-stage,
+.ex-col {
+	&.drop {
+		background: rgb(from var(--accent) r g b/5%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+	}
 }
 }

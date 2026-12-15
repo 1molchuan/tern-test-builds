@@ -2,7 +2,8 @@
 //!
 //! **Out.** A primary press on a row arms ([`arm`]); past [`THRESHOLD`] px
 //! of travel the rows leave as a system drag carrying the selection when
-//! the pressed row is selected, else that row. A local root's drag carries
+//! the pressed row is selected, else that row. A Files block's items leave
+//! the same way ([`arm_paths`]). A local root's drag carries
 //! the absolute paths as files, `file://` URLs and shell-quoted text; a
 //! remote root's only the text. [`DragState::session`] records what is
 //! dragged until `DragEnd`, so drops inside the window know a Files drag
@@ -102,16 +103,20 @@ pub struct DragSession {
 	pub paths: Vec<PathBuf>,
 }
 
-/// An armed press on a row.
+/// Puts back the multi-selection a press collapsed, so the drag it starts
+/// shows what it carries.
+pub type Restore = Box<dyn FnOnce(&mut Tern)>;
+
+/// An armed press on a row or a Files block's item.
 struct Press {
 	/// Where it started.
 	arm:     Arm,
-	/// The root's host.
+	/// The pressed files' host.
 	host:    HostId,
 	/// What a drag would carry.
 	paths:   Vec<PathBuf>,
-	/// The multi-selection the press collapsed, its root and shown tree.
-	restore: Option<(Selection<NodeIx>, filetree::RootKey, bool)>,
+	/// Runs as the drag starts.
+	restore: Option<Restore>,
 }
 
 /// The drag's view state (on [`super::TreeView::drag`]).
@@ -136,7 +141,7 @@ pub struct DragState {
 }
 
 /// Where a drag comes from.
-enum Source {
+pub(crate) enum Source {
 	/// Rows of this window's tree.
 	Files(DragSession),
 	/// Files from another app (Finder, Mail…): paths on this machine.
@@ -346,10 +351,10 @@ fn reorder_at(app: &Tern, i: usize, y: f32) -> Option<Reorder> {
 	Some(Reorder { dir, moving, anchor: r.node, after })
 }
 
-/// Mounts drop handling on the tree and the document-level listeners of a
-/// drag out.
-pub fn attach(app: &mut Tern) {
-	let (root, body) = (app.tree.root, app.ui.body());
+/// Mounts the document-level listeners of a drag out of the tree or a Files
+/// block: the travel that starts it, the release that disarms it, its end.
+pub fn install(app: &mut Tern) {
+	let body = app.ui.body();
 	app.ui.on(body, EventKind::PointerMove, |doc, ev| {
 		let pt = Vec2::new(ev.x, ev.y);
 		crate::view::defer_tracked(doc, move |app| pointermove(app, pt));
@@ -359,6 +364,11 @@ pub fn attach(app: &mut Tern) {
 	});
 	app.ui
 		.on(body, EventKind::DragEnd, |doc, _| crate::view::defer(doc, end));
+}
+
+/// Mounts drop handling on the tree.
+pub fn attach(app: &mut Tern) {
+	let root = app.tree.root;
 	app.ui.on(root, EventKind::DragEnter, tree_over);
 	app.ui.on(root, EventKind::DragOver, tree_over);
 	app.ui.on(root, EventKind::DragLeave, |doc, _| {
@@ -386,17 +396,45 @@ pub fn arm(app: &mut Tern, row: usize, button: PointerButton, mods: Modifiers, x
 	} else {
 		filetree::paths_of(root, [row])
 	};
+	let restore = (selected && sel.len() > 1).then(|| -> Restore {
+		let (sel, key) = (sel.clone(), root.key.clone());
+		let filtering = root.filter.as_ref().is_some_and(|f| f.answered);
+		Box::new(move |app| reselect(app, sel, &key, filtering))
+	});
+	let host = root.key.host;
+	arm_paths(app, host, paths, Vec2::new(x, y), restore);
+}
+
+/// Arms a drag of `paths` on `host` from a primary press at `at` (window
+/// px); past [`THRESHOLD`] px of travel it starts, running `restore` first.
+pub fn arm_paths(
+	app: &mut Tern,
+	host: HostId,
+	paths: Vec<PathBuf>,
+	at: Vec2,
+	restore: Option<Restore>,
+) {
 	if paths.is_empty() {
 		return;
 	}
-	let restore = (selected && sel.len() > 1)
-		.then(|| (sel.clone(), root.key.clone(), root.filter.as_ref().is_some_and(|f| f.answered)));
-	app.tree.drag.press = Some(Press {
-		arm: Arm::new(Vec2::new(x, y), THRESHOLD, Axis::Both),
-		host: root.key.host,
-		paths,
-		restore,
-	});
+	app.tree.drag.press =
+		Some(Press { arm: Arm::new(at, THRESHOLD, Axis::Both), host, paths, restore });
+}
+
+/// Puts back the tree's multi-selection `sel` that a press on one of its
+/// rows collapsed, while the tree still shows root `key`, filtered or not
+/// as it was.
+fn reselect(app: &mut Tern, mut sel: Selection<NodeIx>, key: &filetree::RootKey, filtering: bool) {
+	if let Some(root) = app.session.files.root_mut()
+		&& root.key == *key
+		&& root.filter.as_ref().is_some_and(|f| f.answered) == filtering
+	{
+		let (tree, _, current) = root.shown_mut();
+		sel.retain(|key| tree.is_live(*key));
+		*current = sel;
+		app.session.files.generation += 1;
+		super::sync_rows(app);
+	}
 }
 
 /// Past the threshold, an armed press starts the system drag.
@@ -412,16 +450,8 @@ fn pointermove(app: &mut Tern, pt: Vec2) {
 	};
 	// The press selected its row alone; the drag carries (and shows) the
 	// selection it was part of.
-	if let Some((mut sel, key, filtering)) = restore
-		&& let Some(root) = app.session.files.root_mut()
-		&& root.key == key
-		&& root.filter.as_ref().is_some_and(|f| f.answered) == filtering
-	{
-		let (tree, _, current) = root.shown_mut();
-		sel.retain(|key| tree.is_live(*key));
-		*current = sel;
-		app.session.files.generation += 1;
-		super::sync_rows(app);
+	if let Some(restore) = restore {
+		restore(app);
 	}
 	let text = paths
 		.iter()
@@ -482,13 +512,15 @@ fn dropped_files(app: &Tern, files: Vec<PathBuf>) -> (HostId, Vec<PathBuf>) {
 	}
 }
 
-/// What drags `ev`: a Files drag, files from outside, or nothing this
-/// module answers.
-fn source_doc(meta: &DragMeta, ev: &Event) -> Option<Source> {
-	match &meta.session {
+/// What drags `ev`: a Files drag, files from outside, or nothing a drop of
+/// files answers.
+pub(crate) fn source(doc: &Document, ev: &Event) -> Option<Source> {
+	match doc
+		.state::<DragMeta>(doc.root())
+		.and_then(|m| m.session.as_ref())
+	{
 		Some(s) => Some(Source::Files(s.clone())),
-		None if ev.kinds.files > 0 => Some(Source::Outside),
-		None => None,
+		None => (ev.kinds.files > 0).then_some(Source::Outside),
 	}
 }
 
@@ -518,24 +550,91 @@ fn valid(items: &[PathBuf], dir: &Path, op: DropOp) -> bool {
 		&& (op != DropOp::Move || items.iter().any(|p| p.parent() != Some(dir)))
 }
 
+/// What a drop of the dragged files into folder `dir` on `host` does: the
+/// operation the drop `performed` (or ⌥ / ⌘ in `mods` ask for, Finder's
+/// volume rule for files from outside) and the files it moves or copies.
+/// `None` when the drop may not land there, and when files from outside go
+/// to a remote `host`: they upload into `dir` instead, started here.
+pub(crate) fn landing(
+	app: &mut Tern,
+	host: HostId,
+	dir: &Path,
+	files: Vec<PathBuf>,
+	performed: DropOp,
+	allowed: DragOps,
+	mods: Modifiers,
+) -> Option<(DropOp, Vec<PathBuf>)> {
+	let single = [DropOp::Copy, DropOp::Move]
+		.into_iter()
+		.filter(|&op| allowed.contains(op))
+		.count()
+		== 1;
+	let (items, op) = match &app.tree.drag.session {
+		Some(s) => {
+			if s.host != host {
+				return None;
+			}
+			let op = if single {
+				performed
+			} else {
+				forced(mods).unwrap_or(DropOp::Move)
+			};
+			(s.paths.clone(), op)
+		},
+		None => {
+			if !hosts::on_this_machine(host) {
+				#[cfg(desktop)]
+				crate::view::transfer::upload(
+					app,
+					host,
+					files,
+					dir.to_string_lossy().into_owned(),
+					None,
+				);
+				#[cfg(not(desktop))]
+				let _ = files;
+				return None;
+			}
+			let op = match forced(mods) {
+				_ if single => performed,
+				Some(op) => op,
+				None if same_volume(&files, dir) => DropOp::Move,
+				None => DropOp::Copy,
+			};
+			(files, op)
+		},
+	};
+	valid(&items, dir, op).then_some((op, items))
+}
+
+/// The file operation a drop by `op` of `items` into `into` runs.
+pub(crate) fn file_op(op: DropOp, items: Vec<PathBuf>, into: PathBuf) -> Op {
+	match op {
+		DropOp::Copy | DropOp::Link => Op::Copy { items, into },
+		DropOp::Move => Op::Move { items, into },
+	}
+}
+
 // ------------------------------------------------------------ into the tree
 
 /// A drag over the tree: answers it, highlights the target folder, springs
 /// closed folders open and scrolls near the edges.
 fn tree_over(doc: &mut Document, ev: &mut Event) {
+	let Some(src) = source(doc, ev) else {
+		return;
+	};
 	let meta = doc
 		.state::<DragMeta>(doc.root())
 		.cloned()
 		.unwrap_or_default();
-	let Some(src) = source_doc(&meta, ev) else {
-		return;
-	};
 	ev.stop();
 	let op = if reorder_doc(doc, &meta, ev.target, ev.y) {
 		ev.allowed.contains(DropOp::Move).then_some(DropOp::Move)
 	} else {
 		let dir = target_dir_doc(doc, &meta, ev.target);
-		dir.and_then(|dir| answer_doc(&meta, &src, dir, ev.allowed, ev.mods))
+		meta.root_host
+			.zip(dir)
+			.and_then(|(host, dir)| answer(&src, host, dir, ev.allowed, ev.mods))
 	};
 	ev.set_drop_operation(op);
 	let pt = Vec2::new(ev.x, ev.y);
@@ -556,16 +655,15 @@ fn tree_over_apply(app: &mut Tern, pt: Vec2, mods: Modifiers, ev_target: NodeId,
 	spring(app, target.and_then(|t| t.closed));
 }
 
-/// The operation a drop of `src` into `dir` would perform, `None` when
-/// refused.
-fn answer_doc(
-	meta: &DragMeta,
+/// The operation a drop of `src` into folder `dir` on `host` would perform,
+/// `None` when refused.
+pub(crate) fn answer(
 	src: &Source,
+	host: HostId,
 	dir: &Path,
 	allowed: DragOps,
 	mods: Modifiers,
 ) -> Option<DropOp> {
-	let host = meta.root_host?;
 	match src {
 		Source::Files(s) => {
 			if s.host != host {
@@ -810,13 +908,6 @@ fn tree_drop(
 	performed: Option<DropOp>,
 	allowed: DragOps,
 ) {
-	let src = match &app.tree.drag.session {
-		Some(s) => Source::Files(s.clone()),
-		None => Source::Outside,
-	};
-	if matches!(src, Source::Outside) && files.is_empty() {
-		return;
-	}
 	let node = app.ui.hit_test(x, y).unwrap_or(ev_target);
 	let target = target_at(app, node, y);
 	let mods = app.tree.drag.mods;
@@ -832,60 +923,14 @@ fn tree_drop(
 		app.render_files();
 		return;
 	}
-	let Some(root) = app.session.files.root() else {
+	let Some(host) = app.session.files.root().map(|r| r.key.host) else {
 		return;
 	};
-	let single = [DropOp::Copy, DropOp::Move]
-		.into_iter()
-		.filter(|&op| allowed.contains(op))
-		.count()
-		== 1;
-	let (items, op) = match src {
-		Source::Files(s) => {
-			if s.host != root.key.host {
-				return;
-			}
-			let op = if single {
-				performed
-			} else {
-				forced(mods).unwrap_or(DropOp::Move)
-			};
-			(s.paths, op)
-		},
-		Source::Outside => {
-			if !hosts::on_this_machine(root.key.host) {
-				let host = root.key.host;
-				#[cfg(desktop)]
-				crate::view::transfer::upload(
-					app,
-					host,
-					files,
-					target.dir.to_string_lossy().into_owned(),
-					None,
-				);
-				#[cfg(not(desktop))]
-				let _ = (host, files);
-				return;
-			}
-			let op = match forced(mods) {
-				_ if single => performed,
-				Some(op) => op,
-				None if same_volume(&files, &target.dir) => DropOp::Move,
-				None => DropOp::Copy,
-			};
-			(files, op)
-		},
-	};
-	if !valid(&items, &target.dir, op) {
+	let Some((op, items)) = landing(app, host, &target.dir, files, performed, allowed, mods) else {
 		return;
-	}
+	};
 	let label = label(op, &items, &target.dir);
-	let into = target.dir;
-	let op = match op {
-		DropOp::Copy | DropOp::Link => Op::Copy { items, into },
-		DropOp::Move => Op::Move { items, into },
-	};
-	finish_tree(app, drag::Finish::Commit(Some((op, label))));
+	finish_tree(app, drag::Finish::Commit(Some((file_op(op, items, target.dir), label))));
 }
 
 /// Applies a validated file drop or clears a refused target.

@@ -106,6 +106,7 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	app.ui.attach_component_sheets(bar, "tn-tabbar", &[FILES]);
 	reactive::install::<FilesPane>(&mut app.ui, owner, ());
 	app.subscribe(owner, &[Capability::FileTree], poll);
+	drag::install(app);
 }
 
 impl Reaction for FilesPane {

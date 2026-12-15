@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 - **Word completion**: in files no language server completes, three typed letters (or Ctrl+Space) suggest words already in the file, nearest first
 - Image diffs in git changes and reviews show a before/after slider: drag the divider, or use ←/→, to compare; the header's toggle switches back to side by side
 - Files pane: **Sort By** sorts each folder by Name, Date Modified, Date Created or Manual; under Manual, drag rows or press ⇧⌘↑/⇧⌘↓, and Tern remembers each folder's order
+- Files blocks take drag and drop: drag items onto a folder, the Files pane, a terminal or another app, and drop files onto a folder (resting on it opens it) or the window to move them there, ⌥ to copy; Delete moves the selection to the Trash
 - **Wikilinks**: type `[[` in a Markdown file or note to pick a note to link, ⌘-click a `[[name]]` link to open it, and create the note when it doesn't exist yet
 - **tmux control mode**: run `tmux -CC` (or `tmux -CC attach`, also over ssh) in a pane and each tmux window opens as a tab with its panes as Tern panes; typing, resizing and closing go to tmux, and Escape in the `tmux -CC` pane detaches
 - **Reduce motion**: Settings › Appearance › Reduce motion stills Tern's spinners, pulses and shimmers and settles transitions at once; System, the default, follows your system's Reduce Motion setting
@@ -134,6 +135,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Dragging across a Files block no longer selects its names, dates and kinds as text
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
 - Going to a symbol in the workspace no longer crashes Tern on C and C++ files with a byte order mark or other non-ASCII character right before a name
 - The commit summary and description show in the interface font again instead of monospace
