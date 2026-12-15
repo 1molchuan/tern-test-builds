@@ -72,7 +72,8 @@
 	/* Tern's "Heading style". Annotated (the default,
 	   .sf-h-annotated on the regions): body size, 600, omp's mdHeading color,
 	   led by a quiet `#`…`######` marker in --t4, 14px above and 6px below.
-	   Sized: 20/17/15px Geist titles. */
+	   Sized: Geist titles a step above their prose, in em so a 12px shared
+	   context's stay as quiet as a 14px bubble's. */
 	.sf-h-annotated .sf-md .md :is(h1, h2, h3, h4) {
 		margin: 14px 0 6px;
 		font-size: 1em;
@@ -105,20 +106,20 @@
 		content: '###### ';
 	}
 	.sf-region:not(.sf-h-annotated) .sf-md .md :is(h1, h2, h3) {
-		margin: 18px 0 8px;
+		margin: 14px 0 6px;
 		font-family: var(--sans);
-		letter-spacing: -0.012em;
+		letter-spacing: -0.01em;
 		line-height: 1.3;
 		color: var(--omp-mdHeading, var(--t1));
 	}
 	.sf-region:not(.sf-h-annotated) .sf-md .md h1 {
-		font-size: 20px;
+		font-size: 1.2em;
 	}
 	.sf-region:not(.sf-h-annotated) .sf-md .md h2 {
-		font-size: 17px;
+		font-size: 1.08em;
 	}
 	.sf-region:not(.sf-h-annotated) .sf-md .md h3 {
-		font-size: 15px;
+		font-size: 1em;
 	}
 	.sf-md .md strong {
 		font-weight: 600;

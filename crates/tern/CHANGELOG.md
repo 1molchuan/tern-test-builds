@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 - omp's Wait rows ("waiting on N jobs") show a stopwatch instead of the generic plug
 - The `@` menu's Integrations show a link instead of a plug, and its Computer use and Browser use rows take the Integrations color
 - Diff fences that only add or only remove lines show inline instead of side by side with one half blank; the header still switches them
+- Headings in your messages and a subagent's Shared context are quieter, a step above their text instead of page-title size
 
 #### iOS & Android
 
