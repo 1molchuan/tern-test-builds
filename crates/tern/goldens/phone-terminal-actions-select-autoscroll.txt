@@ -1,6 +1,6 @@
-# Terminal actions on the phone: a selection longer than the screen. With the keyboard's key row up
-# (a tap on the cells first: raising it on the long press's lift would resize the grid and drop the
-# selection), a number held in output that ran past the top is selected; its start handle, dragged
+# Terminal actions on the phone: a selection longer than the screen. A number held in output that
+# ran past the top is selected (the long press's lift leaves the keyboard down, so the grid keeps
+# its size and the selection); its start handle, dragged
 # up to the rows' top edge and held there, scrolls the scrollback up a few lines a step, the
 # selection following into the rows scrolled in under the loupe. Brought back down and let go, the
 # handle stands on a row that was off screen, and the edit menu (Copy, Paste, Select Line, Select
@@ -11,8 +11,6 @@ home-indicator 34
 ready
 run "seq 1 400"
 wait 300
-touch tap 1 200 500
-wait 400
 touch down 2 14 420
 wait 600
 touch up 2 14 420

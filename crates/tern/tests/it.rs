@@ -27,4 +27,5 @@ mod remote;
 mod structures;
 mod tab_faces;
 mod theme_marks;
+mod touch_select;
 mod web;

@@ -129,15 +129,23 @@ impl Reaction for SoftKeys {
 }
 
 /// Focus also changes outside a render, e.g. after queued input handlers.
+///
+/// While the focused terminal shows a touch selection the key row stays as
+/// it is ([`selecting`]): rising or going it would resize the grid, which
+/// drops the selection.
 pub(in crate::view) fn follow_focus(app: &mut Tern) {
 	let panel = app.regions.panel;
-	let typing = touch_client(app)
-		&& engaged(app)
-		&& !engaging(app)
-		&& app
-			.ui
-			.focused()
-			.is_some_and(|f| app.ui.closest(f, TYPING).is_some());
+	let typing = if selecting(app) {
+		app.ui.has_class(panel, "ph-typing")
+	} else {
+		touch_client(app)
+			&& engaged(app)
+			&& !engaging(app)
+			&& app
+				.ui
+				.focused()
+				.is_some_and(|f| app.ui.closest(f, TYPING).is_some())
+	};
 	app.ui.toggle_class(panel, "ph-typing", typing);
 	let chatting = app
 		.session
@@ -407,7 +415,8 @@ fn scrolled(doc: &mut Document) {
 /// The press ended (capture, before its click): one that doesn't type lets
 /// go of the field now, so the keyboard goes down once the tap landed on what
 /// the finger touched, and a field its click focuses keeps focus; one that
-/// engaged typing ([`engaging`]) shows it now, the composer opening. The
+/// engaged typing ([`engaging`]) shows it now, the composer opening, unless
+/// it was a long press that selected terminal text ([`selecting`]). The
 /// secondary button a long press's context menu lifts ends no press.
 fn released(doc: &mut Document, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
@@ -426,6 +435,11 @@ fn released(doc: &mut Document, ev: &mut Event) {
 		set_press(doc, st);
 		if engaged {
 			crate::view::defer(doc, |app| {
+				if selecting(app) {
+					let mut st = press_state(&app.ui);
+					st.engaged = false;
+					set_press(&mut app.ui, st);
+				}
 				follow_focus(app);
 				app.render();
 			});
@@ -433,6 +447,16 @@ fn released(doc: &mut Document, ev: &mut Event) {
 			crate::view::defer(doc, follow_focus);
 		}
 	}
+}
+
+/// Whether the focused pane's terminal holds a touch selection, which the
+/// press just lifted made: it types nothing, since the key row rising would
+/// resize the grid under the selection and drop it.
+fn selecting(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.grid(&app.ui, id))
+		.is_some_and(|grid| grid.touch_selection())
 }
 
 /// Whether a text field (the keyboard's reason to show) holds focus.

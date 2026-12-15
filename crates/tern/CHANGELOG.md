@@ -235,6 +235,7 @@ versions (`src/changelog.rs`).
 - Pages from a computer's `localhost` load again on iPhone after the phone was locked, without restarting Tern
 - Opening a `localhost` page again on iPhone no longer sends Tern's own gate address to the page's server
 - A long press in a chat's composer on Android shows Cut, Copy, Paste and Select All again and keeps the word it selected
+- Long-pressing a terminal's text on a phone keeps the selection, its handles and its menu instead of raising the keyboard and losing them
 - Phones on slow connections such as mobile data reconnect to their computer again instead of timing out on every try since 0.9.50
 - Android tablets and other wide screens can pair with a computer by scanning its code again, instead of failing with “Couldn't ask before pairing”
 - On Android, moving Tern between the phone screen and Samsung DeX or another display resizes it for that display instead of keeping the size it opened with
