@@ -1,11 +1,10 @@
 //! The daemon's state on disk, so that a daemon started after it ended can
 //! offer its sessions again ([`State`] is the format).
 //!
-//! The file is `daemon.state` in the user's state directory ([`path`];
+//! The manifest is `daemon.state` in the user's state directory ([`path`];
 //! `%LOCALAPPDATA%\Tern` on Windows, whose profile ACL keeps it the user's),
-//! `0600`: a log each save is appended to with what changed since the one
-//! before, written anew (a temporary file renamed over it) by a daemon's
-//! first save and once it holds too much no save uses ([`file`]). The loop
+//! `0600`, paired with one incremental compressed shard per pane in `panes/`
+//! beside it ([`file`]). The loop
 //! captures the state right after a window sends its structure and, while
 //! panes write output, every [`SAVE_EVERY`]; the [`Store`]'s thread caps
 //! and saves it, so the loop never waits on the disk. A daemon told to stop
@@ -861,8 +860,17 @@ pub(super) fn plan_resume(
 /// script's interpreter argument) for an omp session, `tern acp` for an
 /// ACP one.
 fn runs_chat(pane: &PaneState, argv: &[String]) -> bool {
-	let stem = |arg: &String| Path::new(arg).file_stem().and_then(|s| s.to_str()).map(str::to_owned);
-	if pane.omp_session_file.is_some() && argv.iter().take(2).any(|a| stem(a).as_deref() == Some("omp"))
+	let stem = |arg: &String| {
+		Path::new(arg)
+			.file_stem()
+			.and_then(|s| s.to_str())
+			.map(str::to_owned)
+	};
+	if pane.omp_session_file.is_some()
+		&& argv
+			.iter()
+			.take(2)
+			.any(|a| stem(a).as_deref() == Some("omp"))
 	{
 		return true;
 	}
@@ -1167,21 +1175,58 @@ struct StateMeta {
 	live_ids:   Vec<u64>,
 }
 
-/// Maintains the writer thread's cached pane snapshots across incremental
-/// [`StateUpdate`]s so coalesced deltas never drop dirty pane updates.
+/// A dirty pane's bulk screen and scrollback payloads pending a shard write.
+pub(super) struct PaneBulk {
+	pub(super) pane:    u64,
+	pub(super) cols:    u16,
+	pub(super) screen:  Bytes,
+	pub(super) history: Bytes,
+}
+
+/// Metadata-only entry held by [`Assembler`] for a live pane so idle screens
+/// and scrollbacks do not stay pinned in memory while preserving [`STATE_CAP`]
+/// accounting.
+struct PaneEntry {
+	/// Pane metadata with empty `screen` and `history`.
+	meta:        PaneState,
+	/// Byte length of the pane's screen as last seen.
+	screen_len:  usize,
+	/// Byte length of the pane's scrollback as last seen (post-trim).
+	history_len: usize,
+}
+
+/// Maintains the writer thread's live pane metadata and pending dirty pane
+/// payloads across incremental [`StateUpdate`]s so coalesced deltas never drop
+/// dirty updates and never re-touch idle panes.
 #[derive(Default)]
 struct Assembler {
-	panes: HashMap<u64, PaneState>,
+	panes: HashMap<u64, PaneEntry>,
+	dirty: HashMap<u64, PaneBulk>,
 }
 
 impl Assembler {
 	/// Creates an assembler pre-populated with `seed` pane snapshots.
 	fn with_seed(seed: Vec<PaneState>) -> Self {
-		let mut panes = HashMap::default();
+		let mut this = Self::default();
 		for pane in seed {
-			panes.insert(pane.pane, pane);
+			this.insert(pane);
 		}
-		Self { panes }
+		this
+	}
+
+	/// Splits `pane` into metadata (kept in [`Self::panes`]) and bulk bytes
+	/// (queued in [`Self::dirty`] until the next successful flush).
+	fn insert(&mut self, mut pane: PaneState) {
+		let id = pane.pane;
+		let cols = pane.cols;
+		let screen = std::mem::take(&mut pane.screen);
+		let history = std::mem::take(&mut pane.history);
+		let entry =
+			PaneEntry { screen_len: screen.len(), history_len: history.len(), meta: pane };
+		self.panes.insert(id, entry);
+		self
+			.dirty
+			.insert(id, PaneBulk { pane: id, cols, screen, history });
 	}
 
 	/// Applies `update` in arrival order and returns the latest metadata.
@@ -1189,10 +1234,11 @@ impl Assembler {
 		match update {
 			StateUpdate::Full(state) => {
 				self.panes.clear();
+				self.dirty.clear();
 				let mut live_ids = Vec::with_capacity(state.panes.len());
 				for pane in state.panes {
 					live_ids.push(pane.pane);
-					self.panes.insert(pane.pane, pane);
+					self.insert(pane);
 				}
 				StateMeta {
 					next_block: state.next_block,
@@ -1204,13 +1250,15 @@ impl Assembler {
 			},
 			StateUpdate::Delta(delta) => {
 				for pane in delta.dirty_panes {
-					self.panes.insert(pane.pane, pane);
+					self.insert(pane);
 				}
 				if delta.live_ids.is_empty() {
 					self.panes.clear();
+					self.dirty.clear();
 				} else {
 					let live: HashSet<u64> = delta.live_ids.iter().copied().collect();
 					self.panes.retain(|id, _| live.contains(id));
+					self.dirty.retain(|id, _| live.contains(id));
 				}
 				StateMeta {
 					next_block: delta.next_block,
@@ -1223,19 +1271,98 @@ impl Assembler {
 		}
 	}
 
-	/// Builds the full [`State`] in `meta.live_ids` order.
-	fn assemble(&self, meta: StateMeta) -> State {
+	/// Builds the metadata-only manifest [`State`] in `meta.live_ids` order.
+	fn manifest(&self, meta: &StateMeta) -> State {
 		let panes = meta
 			.live_ids
 			.iter()
-			.filter_map(|id| self.panes.get(id).cloned())
+			.filter_map(|id| self.panes.get(id).map(|entry| entry.meta.clone()))
 			.collect();
 		State {
 			next_block: meta.next_block,
-			layouts: meta.layouts,
+			layouts: meta.layouts.clone(),
 			theme: meta.theme,
 			surfaces: meta.surfaces,
 			panes,
+		}
+	}
+
+	/// Estimated full encoded size of `manifest` plus every live pane's bulk
+	/// bytes (matches [`State::size`]).
+	fn total_size(&self, manifest: &State) -> usize {
+		let bulk: usize = manifest
+			.panes
+			.iter()
+			.filter_map(|pane| self.panes.get(&pane.pane))
+			.map(|entry| entry.screen_len + entry.history_len)
+			.sum();
+		manifest.size() + bulk
+	}
+
+	/// Caps scrollbacks: each dirty pane at `pane_cap` bytes, then, while the
+	/// whole state exceeds `total_cap`, trims the biggest scrollback (loading an
+	/// idle pane via `load_pane` only when needed).
+	fn fit(
+		&mut self,
+		manifest: &State,
+		pane_cap: usize,
+		total_cap: usize,
+		mut load_pane: impl FnMut(u64) -> Option<(Bytes, Bytes)>,
+	) {
+		for (&id, bulk) in &mut self.dirty {
+			trim(&mut bulk.history, bulk.cols, pane_cap);
+			if let Some(entry) = self.panes.get_mut(&id) {
+				entry.history_len = bulk.history.len();
+			}
+		}
+		loop {
+			let excess = self.total_size(manifest).saturating_sub(total_cap);
+			if excess == 0 {
+				return;
+			}
+			let Some((id, cols, len)) = manifest
+				.panes
+				.iter()
+				.filter_map(|pane| {
+					let entry = self.panes.get(&pane.pane)?;
+					(entry.history_len > 0).then_some((pane.pane, entry.meta.cols, entry.history_len))
+				})
+				.max_by_key(|&(_, _, len)| len)
+			else {
+				return;
+			};
+			if !self.dirty.contains_key(&id) {
+				match load_pane(id) {
+					Some((screen, history)) if !history.is_empty() => {
+						if let Some(entry) = self.panes.get_mut(&id) {
+							entry.screen_len = screen.len();
+							entry.history_len = history.len();
+						}
+						self
+							.dirty
+							.insert(id, PaneBulk { pane: id, cols, screen, history });
+					},
+					_ => {
+						if let Some(entry) = self.panes.get_mut(&id) {
+							entry.history_len = 0;
+						}
+						continue;
+					},
+				}
+			}
+			let Some(bulk) = self.dirty.get_mut(&id) else {
+				return;
+			};
+			let before = bulk.history.len();
+			let target = len.saturating_sub(excess).max(len / 2);
+			trim(&mut bulk.history, bulk.cols, target);
+			let after = bulk.history.len();
+			if let Some(entry) = self.panes.get_mut(&id) {
+				entry.history_len = after;
+			}
+			if after >= before {
+				return;
+			}
 		}
 	}
 }
@@ -1382,13 +1509,12 @@ impl Store {
 /// When the file cannot be read, or holds no state
 /// ([`io::ErrorKind::InvalidData`]).
 pub fn read_state(path: &Path) -> io::Result<State> {
-	let bytes = Bytes::from(std::fs::read(path)?);
-	file::decode(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+	file::read(path)
 }
 
 /// The writing thread: merges incoming updates in order (coalescing any queued
-/// updates without dropping dirty pane snapshots), then caps and saves the
-/// assembled state off the daemon event loop.
+/// updates without dropping dirty pane snapshots), then caps and saves only the
+/// dirty pane shards and the manifest off the daemon event loop.
 fn write_all(path: &Path, rx: &Receiver<StateUpdate>, seed: Vec<PaneState>) {
 	let mut log = Log::new(path);
 	let mut assembler = Assembler::with_seed(seed);
@@ -1397,11 +1523,19 @@ fn write_all(path: &Path, rx: &Receiver<StateUpdate>, seed: Vec<PaneState>) {
 		while let Ok(newer) = rx.try_recv() {
 			meta = assembler.apply(newer);
 		}
-		let mut state = assembler.assemble(meta);
-		let _span = tracing::debug_span!("daemon_state_save", count = state.panes.len()).entered();
-		fit(&mut state, PANE_HISTORY_CAP, STATE_CAP);
-		match log.save(&state) {
-			Ok(bytes) => tracing::debug!(bytes, "daemon state saved"),
+		let manifest = assembler.manifest(&meta);
+		let _span = tracing::debug_span!(
+			"daemon_state_save",
+			count = manifest.panes.len(),
+			dirty = assembler.dirty.len()
+		)
+		.entered();
+		assembler.fit(&manifest, PANE_HISTORY_CAP, STATE_CAP, |id| log.read_pane(id));
+		match log.save_delta(&manifest, &assembler.dirty) {
+			Ok(bytes) => {
+				assembler.dirty.clear();
+				tracing::debug!(bytes, "daemon state saved");
+			},
 			Err(error) => {
 				tracing::error!(path = %path.display(), error = %error, "cannot save daemon state");
 			},
@@ -1430,32 +1564,6 @@ pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	file.write_all(bytes)?;
 	file.sync_data()?;
 	std::fs::rename(&tmp, path)
-}
-
-/// Caps `state`'s scrollback: each pane's at `pane_cap` bytes, then, while
-/// the whole state is over `total_cap`, the biggest loses its oldest lines.
-fn fit(state: &mut State, pane_cap: usize, total_cap: usize) {
-	for pane in &mut state.panes {
-		trim(&mut pane.history, pane.cols, pane_cap);
-	}
-	loop {
-		let excess = state.size().saturating_sub(total_cap);
-		if excess == 0 {
-			return;
-		}
-		let Some(biggest) = state
-			.panes
-			.iter_mut()
-			.filter(|p| !p.history.is_empty())
-			.max_by_key(|p| p.history.len())
-		else {
-			return;
-		};
-		// Shed the excess from it, but no more than half at a time, so the
-		// next biggest shares a large cut.
-		let len = biggest.history.len();
-		trim(&mut biggest.history, biggest.cols, len.saturating_sub(excess).max(len / 2));
-	}
 }
 
 /// Keeps the newest lines of the scrollback snapshot `history` (at width
@@ -2368,7 +2476,7 @@ mod tests {
 
 	#[test]
 	fn scrollback_past_the_caps_loses_its_oldest_lines_first() {
-		let mut state = State {
+		let state = State {
 			next_block: 1,
 			layouts:    [(String::new(), String::from("{}"))].into(),
 			theme:      stencil_term::Theme::default(),
@@ -2377,11 +2485,19 @@ mod tests {
 		};
 		let all = lines(&state.panes[0]);
 		let small = state.panes[1].history.clone();
-		// Each pane's own cap: the big scrollback keeps its newest lines.
 		let pane_cap = state.panes[0].history.len() / 2;
-		fit(&mut state, pane_cap, usize::MAX);
-		let newest = lines(&state.panes[0]);
-		assert!(state.panes[0].history.len() <= pane_cap, "within the pane cap");
+		let mut assembler = Assembler::default();
+		let meta = assembler.apply(StateUpdate::Full(state));
+		let manifest = assembler.manifest(&meta);
+		let pane_lines = |assembler: &Assembler, id: u64| {
+			let mut p = pane(id, 0);
+			p.history = assembler.dirty[&id].history.clone();
+			lines(&p)
+		};
+		// Each pane's own cap: the big scrollback keeps its newest lines.
+		assembler.fit(&manifest, pane_cap, usize::MAX, |_| None);
+		let newest = pane_lines(&assembler, 1);
+		assert!(assembler.dirty[&1].history.len() <= pane_cap, "within the pane cap");
 		assert!(
 			newest.len() < all.len() && !newest.is_empty(),
 			"{} of {} lines",
@@ -2389,18 +2505,27 @@ mod tests {
 			all.len()
 		);
 		assert!(all.ends_with(&newest), "the newest lines stay, in order");
-		assert_eq!(state.panes[1].history, small, "a small scrollback is untouched");
-		// The whole file's cap: the biggest scrollback gives first.
-		let total = state.size() - state.panes[0].history.len() / 2;
-		fit(&mut state, usize::MAX, total);
-		assert!(state.size() <= total, "within the file cap");
-		assert_eq!(state.panes[1].history, small, "the small one still untouched");
-		let left = lines(&state.panes[0]);
+		assert_eq!(assembler.dirty[&2].history, small, "a small scrollback is untouched");
+		// The whole state's cap: the biggest scrollback gives first, even when
+		// already flushed off `dirty` (loaded lazily from its shard).
+		let flushed_1 = (assembler.dirty[&1].screen.clone(), assembler.dirty[&1].history.clone());
+		let total = assembler.total_size(&manifest) - flushed_1.1.len() / 2;
+		assembler.dirty.clear();
+		let mut loaded = Vec::new();
+		assembler.fit(&manifest, usize::MAX, total, |id| {
+			loaded.push(id);
+			(id == 1).then(|| flushed_1.clone())
+		});
+		assert_eq!(loaded, [1], "only the biggest idle pane is loaded");
+		assert!(assembler.total_size(&manifest) <= total, "within the state cap");
+		assert!(!assembler.dirty.contains_key(&2), "the small idle pane stays untouched");
+		let left = pane_lines(&assembler, 1);
 		assert!(!left.is_empty() && newest.ends_with(&left), "still the newest lines");
-		// A cap not one line fits in empties the scrollback.
-		fit(&mut state, 1, usize::MAX);
-		assert!(state.panes.iter().all(|p| p.history.is_empty()));
+		// A cap not one line fits in empties every dirty scrollback.
+		assembler.fit(&manifest, 1, usize::MAX, |_| None);
+		assert!(assembler.dirty.values().all(|b| b.history.is_empty()));
 	}
+
 	#[test]
 	fn delta_coalescing_preserves_all_dirty_panes_and_prunes_removed_panes() {
 		let layout = |s: &str| BTreeMap::from([(String::new(), s.to_owned())]);
@@ -2410,7 +2535,8 @@ mod tests {
 		p2.cwd = String::from("/two");
 		let mut assembler = Assembler::with_seed(vec![p1.clone(), p2.clone()]);
 
-		// Layout-only delta keeps both prior panes untouched.
+		// Layout-only delta keeps both prior panes in the manifest and leaves
+		// seeded payloads pending until flushed.
 		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
 			next_block:  10,
 			layouts:     layout(r#"{"v":1}"#),
@@ -2419,14 +2545,16 @@ mod tests {
 			live_ids:    vec![1, 2],
 			dirty_panes: Vec::new(),
 		}));
-		let state = assembler.assemble(meta);
+		let state = assembler.manifest(&meta);
 		assert_eq!(state.layouts, layout(r#"{"v":1}"#));
 		assert_eq!(state.panes.len(), 2);
 		assert_eq!(state.panes[0].cwd, "/one");
 		assert_eq!(state.panes[1].cwd, "/two");
+		assert_eq!(assembler.dirty.len(), 2);
+		assembler.dirty.clear();
 
 		// Multi-delta coalescing: delta 1 updates pane 1, delta 2 updates pane 2.
-		// Applying both in order before assembling preserves both updates.
+		// Applying both in order before flushing preserves both updates.
 		let mut p1_next = p1;
 		p1_next.cwd = String::from("/one-updated");
 		let mut p2_next = p2;
@@ -2447,14 +2575,16 @@ mod tests {
 			live_ids:    vec![1, 2],
 			dirty_panes: vec![p2_next],
 		}));
-		let coalesced = assembler.assemble(meta);
+		let coalesced = assembler.manifest(&meta);
 		assert_eq!(coalesced.next_block, 12);
 		assert_eq!(coalesced.layouts, layout(r#"{"v":3}"#));
 		assert_eq!(coalesced.panes.len(), 2);
 		assert_eq!(coalesced.panes[0].cwd, "/one-updated");
 		assert_eq!(coalesced.panes[1].cwd, "/two-updated");
+		assert_eq!(assembler.dirty.len(), 2);
 
-		// Removing pane 1 from `live_ids` prunes it while keeping pane 2.
+		// Removing pane 1 from `live_ids` prunes it from both metadata and
+		// pending dirty payloads while keeping pane 2.
 		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
 			next_block:  13,
 			layouts:     layout(r#"{"v":4}"#),
@@ -2463,10 +2593,12 @@ mod tests {
 			live_ids:    vec![2],
 			dirty_panes: Vec::new(),
 		}));
-		let pruned = assembler.assemble(meta);
+		let pruned = assembler.manifest(&meta);
 		assert_eq!(pruned.panes.len(), 1);
 		assert_eq!(pruned.panes[0].pane, 2);
 		assert_eq!(pruned.panes[0].cwd, "/two-updated");
+		assert!(!assembler.dirty.contains_key(&1));
+		assert!(assembler.dirty.contains_key(&2));
 
 		// A full update replaces the pane map completely (e.g. closing all
 		// windows).
@@ -2477,9 +2609,10 @@ mod tests {
 			surfaces:   None,
 			panes:      Vec::new(),
 		}));
-		let cleared = assembler.assemble(meta);
+		let cleared = assembler.manifest(&meta);
 		assert!(cleared.layouts.is_empty());
 		assert!(cleared.panes.is_empty());
+		assert!(assembler.dirty.is_empty());
 	}
 
 	#[test]
