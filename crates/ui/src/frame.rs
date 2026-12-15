@@ -326,8 +326,10 @@ impl Document {
 		self.refresh_time.unwrap_or(self.now)
 	}
 
-	/// Identity shared by every layout and callback in the current host refresh.
-	pub(crate) fn refresh_stamp(&self) -> u64 {
+	/// Identity shared by every layout and callback in the current host
+	/// refresh, including every fit round of [`Self::finish_layout`]: work
+	/// paced per refresh compares it rather than counting layouts.
+	pub fn refresh_stamp(&self) -> u64 {
 		self
 			.refresh_time
 			.map_or_else(|| self.frame_count(), f64::to_bits)

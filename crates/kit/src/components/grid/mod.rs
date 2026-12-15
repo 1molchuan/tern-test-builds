@@ -800,6 +800,9 @@ pub struct Grid {
 	pending:     usize,
 	/// A large arrival is replacing still-empty row placeholders over refreshes.
 	publishing:  bool,
+	/// The refresh ([`stencil_ui::Document::refresh_stamp`]) that published the
+	/// last band.
+	published:   Option<u64>,
 	/// Selection.
 	sel:         GridSelection,
 	/// Pointer gesture.

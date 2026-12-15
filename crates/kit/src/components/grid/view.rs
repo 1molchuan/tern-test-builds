@@ -598,7 +598,7 @@ fn mark_row(ui: &mut Document, slot: &mut RowSlot, sel: &super::GridSelection, d
 	}
 }
 
-/// Publishes grid `root`'s deferred rows one band per layout. If the
+/// Publishes grid `root`'s deferred rows one band per refresh. If the
 /// source is away, hand the pending publication back to row demand.
 fn publish_later(doc: &mut Document, root: NodeId) {
 	doc.after_layout(root, move |doc| {
@@ -732,6 +732,7 @@ impl Grid {
 			needed: 0..0,
 			pending: 0,
 			publishing: false,
+			published: None,
 			sel: super::GridSelection::new(),
 			drag: None,
 			pointer: Vec2::ZERO,
@@ -849,13 +850,16 @@ impl Grid {
 		}
 	}
 
-	/// Publishes one band of deferred rows; whether none are left.
+	/// Publishes one band of deferred rows per refresh; whether none are left.
 	fn publish_page(&mut self, ui: &mut Document, model: &dyn GridModel) -> bool {
 		// Never charge both a new window and its deferred data to the same
-		// refresh.
-		if self.pending != 0 {
+		// refresh, nor two bands: a refresh runs layout effects once per fit
+		// round, and those rounds would otherwise reveal the page at once.
+		let refresh = ui.refresh_stamp();
+		if self.pending != 0 || self.published == Some(refresh) {
 			return false;
 		}
+		self.published = Some(refresh);
 		let cells = (self.colwin.len() + self.columns.frozen).max(1);
 		let budget = (BAND_CELLS / cells).max(1);
 		let mut left = self.live.iter_mut().filter(|r| r.deferred);
