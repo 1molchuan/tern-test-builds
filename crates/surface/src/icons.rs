@@ -158,6 +158,7 @@ const ROLES: &[(&str, Icon)] = &[
 	("compaction", Icon::Minimize),
 	("memory", Icon::Brain),
 	("proc", Icon::Activity),
+	("wait", Icon::Timer),
 	("lsp", Icon::Braces),
 	("irc", Icon::Message),
 	("notebook", Icon::Doc),
