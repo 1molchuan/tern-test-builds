@@ -676,6 +676,24 @@
 				color: var(--bad);
 			}
 		}
+		.sf-tray-call-preview {
+			display: flex;
+			align-items: center;
+			gap: 4px;
+			white-space: pre;
+			overflow: hidden;
+			> .ico {
+				flex: none;
+				width: 12px;
+				height: 12px;
+			}
+			> .sf-tray-call-detail {
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				text-box: trim-both cap alphabetic;
+			}
+		}
 		[data-status='queued'] [data-role='omp.tray.doing'] {
 			color: var(--t3);
 		}

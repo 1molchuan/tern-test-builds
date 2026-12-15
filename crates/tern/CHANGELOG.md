@@ -106,6 +106,7 @@ versions (`src/changelog.rs`).
 - The omp composer's mode chips (bash, python, `?`, a /btw note, a tangent) rise out of its top edge instead of sitting over your draft's first line, and the context line runs round them; the `skips ask` chip is gone since Send already reads Skip & send
 - A stalled omp request's status line leads with a packet-burst icon in place of its spinner and arrow, turning amber and flashing once the stream needs attention
 - The agent tray's dots follow omp's status words instead of leading the line, so its spinner always comes first
+- Agent cards use tool icons, such as a terminal glyph for Bash, to leave more room for the command or file name
 - Waiting on one job shows its name beside the stopwatch; open the row to see its output directly
 - A running tool's own icon shimmers instead of a spinner beside its clock
 - A wait that ran out with nothing new strikes its stopwatch through and no longer opens to omp's note; back-to-back waits read as one row counting them

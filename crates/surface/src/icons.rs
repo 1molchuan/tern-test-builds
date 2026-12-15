@@ -180,6 +180,20 @@ const ROLES: &[(&str, Icon)] = &[
 	("hook", Icon::Link),
 ];
 
+/// The icon for a displayed tool name in the compact agent tray.
+pub(crate) fn for_tool_label(label: &str) -> Icon {
+	fn letters(name: &str) -> impl Iterator<Item = u8> {
+		name.bytes()
+			.filter(|b| !matches!(b, b' ' | b'-' | b'_'))
+			.map(|b| b.to_ascii_lowercase())
+	}
+
+	ROLES
+		.iter()
+		.find(|(role, _)| letters(role).eq(letters(label)))
+		.map_or(Icon::Plug, |(_, icon)| *icon)
+}
+
 /// Command lens families (the segment after `lens.` in a block's role) and
 /// their icons.
 const LENSES: &[(&str, Icon)] = &[

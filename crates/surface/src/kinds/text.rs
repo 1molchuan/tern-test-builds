@@ -194,6 +194,20 @@ fn wrap_of(p: Props<'_>) -> Wrap {
 /// Builds or patches a text node.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
+	let el = m.el;
+	let was_call = cx.ui.has_class(el, "sf-tray-call-preview");
+	if crate::tray::call_preview(cx.ui, el, p) {
+		if !was_call {
+			unhost(&mut cx.st.chrome.hover, m);
+			cx.ui.add_class(el, "sf-tray-call-preview");
+		}
+		// The detail flexes and ellipsizes in CSS, independently of the glyph.
+		m.fit = None;
+		return;
+	}
+	if was_call {
+		cx.ui.remove_class(el, "sf-tray-call-preview");
+	}
 	let mut spans = p.spans_or_text();
 	// Tool file rows send the directory and linked name separately. Fit and
 	// decorate them as one path; the line range stays outside the link.
@@ -215,7 +229,6 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		name.s.push_str(" path");
 	}
 	let wrap = wrap_of(p);
-	let el = m.el;
 	cx.ui
 		.toggle_class(el, "nowrap", wrap == Wrap::None || p.count("lines") == Some(1));
 	cx.ui.toggle_class(el, "char", wrap == Wrap::Char);
@@ -230,7 +243,8 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let list = lists(p, look);
 	let s = m.state::<TextState>();
 	// A change of look moves the card hosts; of `sources`, the list.
-	if pass.first || s.full != spans || s.shown != spans || s.look != look || s.list != list {
+	if pass.first || was_call || s.full != spans || s.shown != spans || s.look != look || s.list != list
+	{
 		let mut hosts = std::mem::take(&mut s.hosts);
 		draw(cx, node.id(), el, &spans, look, list, &mut hosts);
 		let s = m.state::<TextState>();

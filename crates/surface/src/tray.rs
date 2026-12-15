@@ -239,7 +239,7 @@ use crate::{
 	fleet::{self, Status},
 	kinds::{chips, motion::reformat},
 	props::Props,
-	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State, place},
+	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State, keyed_rows, place},
 };
 
 /// The tray's role.
@@ -250,6 +250,56 @@ const CARD: &str = "omp.tray.card";
 const PEEK: &str = "omp.tray.peek";
 /// The status row's role.
 const HEAD: &str = "omp.hud.activity";
+
+/// Draws a compact call's leading tool label as a glyph, leaving plain activity text alone.
+pub(crate) fn call_preview(ui: &mut UiDocument, el: NodeId, p: Props<'_>) -> bool {
+	if p.str("role") != Some("omp.tray.call") {
+		return false;
+	}
+	let [tool, rest @ ..] = p.arr("spans") else {
+		return false;
+	};
+	if tool.get("s").and_then(Value::as_str) != Some("strong") {
+		return false;
+	}
+	let Some(label) = tool.get("t").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+		return false;
+	};
+	// omp sends the tool as a strong run, then an optional plain subject with a separator space.
+	let subject = match rest {
+		[] => "",
+		[span] => match span.get("t").and_then(Value::as_str).and_then(|s| s.strip_prefix(' ')) {
+			Some(text) => text,
+			None => return false,
+		},
+		_ => return false,
+	};
+	let icon = crate::icons::for_tool_label(label);
+	let slots = [Some(icon), None];
+	for (child, slot) in keyed_rows(ui, el, slots.map(|slot| (slot, slot)), |doc, &slot| {
+		if let Some(icon) = slot {
+			chips::append_icon(doc, el, icon)
+		} else {
+			let detail = doc.create(Tag::Div);
+			doc.add_class(detail, "sf-tray-call-detail");
+			detail
+		}
+	}) {
+		if slot.is_none() {
+			ui.set_text(child, subject);
+		}
+	}
+	if p.str("title").is_none() {
+		let title = if subject.is_empty() {
+			label.to_owned()
+		} else {
+			format!("{label} {subject}")
+		};
+		ui.set_attr(el, "title", title);
+	}
+	true
+}
+
 /// Under this card width (CSS px) a card's clock shows one unit (`2h`, not
 /// `2h 10m`): a 12-character name (77px in the card's face) beside a
 /// 7-cell clock and a three-digit count with its gear needs 210.
