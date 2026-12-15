@@ -496,6 +496,15 @@ impl Win {
 		if first || was.suspended != states.suspended {
 			self.frame_wanted.set(true);
 		}
+		// A hidden window (minimized, suspended) is not the one the user is
+		// in, though the compositor may leave it the keyboard: the app
+		// hears it lose focus, and get it back as it shows again.
+		if !first
+			&& was.suspended != states.suspended
+			&& self.shared.seat.keyboard_focus.get() == Some(self.id)
+		{
+			self.dispatch(Event::WindowFocus(!states.suspended));
+		}
 		// Shown again: the last frame may be gone (an unmapped X window
 		// keeps no contents, and frames do not run while hidden).
 		if was.suspended && !states.suspended {
