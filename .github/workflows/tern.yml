@@ -34,8 +34,10 @@ name: Tern
 # bakes the toolchains, SDKs, Docker images and a checkout at the workspace
 # path with every vmon leg's target/ pre-built, hence `clean: false`);
 # linux-arm64 and testflight stay on Blacksmith, which has the arm64 and
-# macOS hosts vmon lacks. The legs run on vmon-xlarge (16 vCPU): the
-# `tern` link's ThinLTO is most of a leg and uses every core.
+# macOS hosts vmon lacks. The legs run on vmon-large (8 vCPU, 16 GiB):
+# a release's ten legs together already saturate the cluster in the `tern`
+# link's ThinLTO, so 16-vCPU legs ran no faster, and at 32 GiB each the
+# ten overcommit the host's memory (one leg's VM was lost three times).
 # The binaries ship stripped; each target's debug symbols (.dSYM, .debug,
 # .pdb, the unstripped libtern.so) are a -symbols archive beside its
 # packages, kept as a run artifact and, when publishing, on build.stencil.so
@@ -284,21 +286,21 @@ jobs:
             include:
                # Cross-compiled (package-tern.sh), either arch from either:
                # on x64, the only arch vmon runs.
-               - { target: macos-arm64, os: vmon-xlarge/from=stencil-ci }
-               - { target: macos-x86_64, os: vmon-xlarge/from=stencil-ci }
-               - { target: windows-x86_64, os: vmon-xlarge/from=stencil-ci }
-               - { target: windows-arm64, os: vmon-xlarge/from=stencil-ci }
-               - { target: linux-musl-x86_64, os: vmon-xlarge/from=stencil-ci }
-               - { target: linux-musl-arm64, os: vmon-xlarge/from=stencil-ci }
+               - { target: macos-arm64, os: vmon-large/from=stencil-ci }
+               - { target: macos-x86_64, os: vmon-large/from=stencil-ci }
+               - { target: windows-x86_64, os: vmon-large/from=stencil-ci }
+               - { target: windows-arm64, os: vmon-large/from=stencil-ci }
+               - { target: linux-musl-x86_64, os: vmon-large/from=stencil-ci }
+               - { target: linux-musl-arm64, os: vmon-large/from=stencil-ci }
                # Built in an almalinux:8 container of the runner's arch: its
                # glibc 2.28 keeps the binaries running on older distros. An
                # arm64 one needs an arm64 host, which only Blacksmith has.
-               - { target: linux-x86_64, os: vmon-xlarge/from=stencil-ci }
+               - { target: linux-x86_64, os: vmon-large/from=stencil-ci }
                - { target: linux-arm64, os: blacksmith-16vcpu-ubuntu-2204-arm }
                # The NDK's Linux toolchain is x86_64 only.
-               - { target: android-arm64, os: vmon-xlarge/from=stencil-ci }
+               - { target: android-arm64, os: vmon-large/from=stencil-ci }
                # Chromebooks (and the x86_64 emulator).
-               - { target: android-x86_64, os: vmon-xlarge/from=stencil-ci }
+               - { target: android-x86_64, os: vmon-large/from=stencil-ci }
       runs-on: ${{ matrix.os }}
       steps:
          - uses: useblacksmith/checkout@v1
