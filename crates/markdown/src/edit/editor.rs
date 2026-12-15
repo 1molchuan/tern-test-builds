@@ -322,6 +322,10 @@ impl HeadLayout {
 				ui.scroll_into_view(block, ScrollBlock::Nearest);
 				rect = caret.rect(ui);
 			}
+			if let Some(r) = rect {
+				input::scroll_rect_into_view_x(ui, caret.node(), root, r, SCROLL_MARGIN);
+				rect = caret.rect(ui);
+			}
 			if let Some(r) = rect
 				&& let Some(s) = input::scroller(ui, root)
 			{

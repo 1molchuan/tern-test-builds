@@ -559,6 +559,36 @@ pub fn scroll_rect_into_view(ui: &mut Document, s: NodeId, rect: Rect, margin: f
 	}
 }
 
+/// Scrolls every sideways-scrolling container between `node` and `root`
+/// (a code block's or table's overflow) the least that brings `rect`
+/// (viewport px) `margin` px inside it, innermost first, so a caret moved
+/// past a long line's visible end stays in sight.
+pub fn scroll_rect_into_view_x(ui: &mut Document, node: NodeId, root: NodeId, rect: Rect, margin: f32) {
+	let boxes: Vec<NodeId> = ui
+		.ancestors(node)
+		.take_while(|&a| a != root)
+		.filter(|&a| ui.user_scrollable(a)[0])
+		.collect();
+	let mut rect = rect;
+	for s in boxes {
+		let view = visible_rect(ui, s);
+		let margin = margin.min(view.w / 4.0);
+		let dx = if rect.x < view.x + margin {
+			rect.x - view.x - margin
+		} else if rect.right() > view.right() - margin {
+			(rect.right() - view.right() + margin).min(rect.x - view.x - margin)
+		} else {
+			0.0
+		};
+		if dx != 0.0 {
+			let [left, top] = [ui.node(s).scroll.x, ui.node(s).scroll.y];
+			ui.scroll_to(s, left + dx, top, ScrollBehavior::Instant);
+			let moved = ui.node(s).scroll.x - left;
+			rect.x -= moved;
+		}
+	}
+}
+
 /// Scrolls `s` by `dy` px at once; returns how far it moved.
 pub fn scroll_by(ui: &mut Document, s: NodeId, dy: f32) -> f32 {
 	let (left, top) = {

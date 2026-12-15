@@ -134,6 +134,7 @@ versions (`src/changelog.rs`).
 - Settings › Files & Editor and Sessions are fully translated into Simplified and Traditional Chinese
 - Images saved with a print density, such as Matplotlib figures at 300 dpi, show at full size in Markdown files instead of a few pixels wide
 - Switching a CSV file between Table and Text in a glimpse no longer closes it
+- In notes and rendered Markdown, moving the caret past the edge of a long code line scrolls the code block to keep it in view
 
 #### omp & agent chats
 

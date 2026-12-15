@@ -86,14 +86,19 @@ pub(in crate::edit) enum Caret {
 }
 
 impl Caret {
-	pub(in crate::edit) fn rect(self, doc: &Document) -> Option<Rect> {
-		let node = match self {
+	/// The element (or text node) the caret is measured against.
+	pub(in crate::edit) const fn node(self) -> NodeId {
+		match self {
 			Self::Node(n)
 			| Self::Text(n, ..)
 			| Self::Block(n, _)
 			| Self::Edge(n, _)
 			| Self::Unit(n, ..) => n,
-		};
+		}
+	}
+
+	pub(in crate::edit) fn rect(self, doc: &Document) -> Option<Rect> {
+		let node = self.node();
 		if !doc.contains(node) || !laid_out(doc, node) {
 			return None;
 		}
