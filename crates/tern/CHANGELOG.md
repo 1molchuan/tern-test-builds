@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view
+- Side-by-side diffs (edits and diff fences) show inline when a line wouldn't fit beside its pair, instead of wrapping both halves into ragged rows; a diff still streaming in stays inline until it's complete
 
 #### omp & agent chats
 

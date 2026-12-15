@@ -2761,6 +2761,48 @@ fn a_long_diff_mounts_only_its_rows_near_view() {
 	assert!(num > 1000, "the window followed the scroll to row {num}");
 }
 
+/// With Edits on Split, a wide block draws side by side only while each
+/// half holds its longest line unwrapped; one that would wrap there draws
+/// unified, and side by side again once that line is gone.
+#[test]
+fn an_auto_diff_splits_only_while_its_lines_fit_a_half() {
+	let text = |line: &str| format!("@@ -1,2 +1,2 @@\n-{line}\n+{line};\n ctx\n");
+	let long = format!("let x = \"{}\";", "y".repeat(80));
+	let mut pane = Pane::new();
+	pane.split_diffs = true;
+	pane.app.ui.set_viewport(1400.0, 600.0, 1.0);
+	pane.main(&[json!({"id": "d", "k": "diff", "p": {"text": text("let x = 1")}})]);
+	pane.sync();
+	let split = |pane: &Pane| !all(pane, "[data-id='d'] .sf-dr").is_empty();
+	let rows = |pane: &Pane| all(pane, "[data-id='d'] .sf-dl").len();
+	assert!(split(&pane), "short lines split");
+	pane.frame(json!([["set", "d", {"text": text(&long)}]]));
+	pane.sync();
+	assert!(!split(&pane), "a line too long for a half stays unified");
+	assert_eq!(rows(&pane), 3, "a row per line");
+	pane.frame(json!([["set", "d", {"text": text("let x = 2")}]]));
+	pane.sync();
+	assert!(split(&pane), "side by side again");
+}
+
+/// A diff still streaming in stays unified whatever its lines so far, and
+/// takes side by side once it ends: a long line arriving late cannot flip it.
+#[test]
+fn a_streaming_diff_settles_its_layout_once_it_ends() {
+	let mut pane = Pane::new();
+	pane.split_diffs = true;
+	pane.app.ui.set_viewport(1400.0, 600.0, 1.0);
+	pane.main(&[json!({"id": "d", "k": "diff",
+		"p": {"text": "@@ -1,1 +1,1 @@\n-let x = 1\n+let x = 2\n", "stream": true}})]);
+	pane.sync();
+	let split = |pane: &Pane| !all(pane, "[data-id='d'] .sf-dr").is_empty();
+	assert!(!split(&pane), "unified while arriving");
+	assert_eq!(all(&pane, "[data-id='d'] .sf-dl").len(), 2, "its rows drawn");
+	pane.frame(json!([["set", "d", {"stream": false}]]));
+	pane.sync();
+	assert!(split(&pane), "side by side once complete");
+}
+
 /// A diff's text and wrapping changing in one frame: the new rows' height
 /// estimates read the new lines, never the old layout's.
 #[test]

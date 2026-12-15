@@ -899,6 +899,7 @@
 	}
 	:scope .sf-md .md .md-diff {
 		font: inherit;
+		--md-cw: var(--sf-cw);
 		border-radius: 0;
 		box-shadow: inset 1px 0 0 var(--l3);
 	}

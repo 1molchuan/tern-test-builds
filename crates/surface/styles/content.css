@@ -372,11 +372,13 @@
 	}
 	/* fences, diffs and diagram sources take the user's Tab width (Env::tab_width) */
 	.sf-md .md .code pre,
-	.sf-md .md :is(.md-diff, .mfig-src) {
+	.sf-md .md .mfig-src {
 		tab-size: var(--sf-tab);
 	}
-	/* diff fences use the same split breakpoint as `diff` nodes (kinds/diff) */
+	/* diff fences measure their rows by it (markdown.css draws them in --md-tab) and use the same
+	   split breakpoint as `diff` nodes (kinds/diff) */
 	.sf-md .md .md-diff {
+		--md-tab: var(--sf-tab);
 		--md-split-at: calc(112 * var(--sf-cw));
 	}
 	/* and are code: the terminal's thickening and cell width (a sheet setting its own size resets the
@@ -1607,10 +1609,12 @@
 		padding: 0 0 2px;
 		--sf-diff-layout: unified;
 	}
-	/* A 120-column pane less a tool frame's insets. The virtual list
+	/* Side by side from a 120-column pane less a tool frame's insets, when each half holds the widest
+	   row unwrapped (--sf-diff-cells: its number, marker and text; 26px: the gutter's and the text's
+	   padding) and the diff is complete (a `stream`ing one settles once, as it ends). The virtual list
 	   pairs old and new lines into one item only in the split layout. */
-	@container sf-diff (width > calc(112 * var(--sf-cw))) {
-		.sf-diff.auto > .sf-diff-body {
+	@container sf-diff (width > max(calc(112 * var(--sf-cw)), calc(2 * (var(--sf-diff-cells, 0) * var(--sf-cw) + 26px)))) {
+		.sf-diff.auto:not(.streaming) > .sf-diff-body {
 			--sf-diff-layout: split;
 		}
 	}

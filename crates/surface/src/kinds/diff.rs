@@ -10,11 +10,15 @@
 //! `split` (old | new columns, the missing side of an unpaired line left
 //! blank) or absent/`auto`: the user's Edits setting ([`Env::split_diffs`]:
 //! off, unified; on, the block's container query selects the layout that
-//! [`fit`] uses for virtual rows). `wrap` (absent: `true`): a long line wraps
-//! inside its row, so its tint spans the row it fills; `false` keeps every
-//! row one line tall and the lines scroll sideways together (sideways wheel
-//! or Shift+wheel, [`pan`]): one offset (`--sf-dx` on the block) shifts the
-//! text of every row and both halves while the numbers and markers stay.
+//! [`fit`] uses for virtual rows: side by side once the block is wide
+//! enough and each half holds the widest row unwrapped, `--sf-diff-cells`
+//! its cells, and no longer `stream`ing). `stream`: the diff is still
+//! arriving, so auto keeps it unified until it ends. `wrap` (absent:
+//! `true`): a long line wraps inside its row, so its tint spans the row it
+//! fills; `false` keeps every row one line tall and the lines scroll
+//! sideways together (sideways wheel or Shift+wheel, [`pan`]): one offset
+//! (`--sf-dx` on the block) shifts the text of every row and both halves
+//! while the numbers and markers stay.
 //!
 //! [`Env::split_diffs`]: crate::Env::split_diffs
 //!
@@ -513,7 +517,8 @@ struct DiffState {
 	wrap:     Option<bool>,
 	/// Unwrapped: the lines' sideways offset (CSS px, `--sf-dx`).
 	dx:       f32,
-	/// Unwrapped: the widest line, in cells.
+	/// The widest line, in cells: what a split half must hold
+	/// (`--sf-diff-cells`) and, unwrapped, where the sideways scroll stops.
 	widest:   usize,
 	/// Unwrapped: a cell's width (CSS px).
 	cell:     f32,
@@ -1270,7 +1275,7 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		ui.style(root).var("--sf-dx", Length::Px(0.0));
 		s.discard(ui);
 	}
-	if !wrap && (s.stale || changed) {
+	if s.stale || changed {
 		s.widest = s
 			.model
 			.sides
@@ -1279,6 +1284,11 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 			.map(|l| width(code::drawn(&l.text), tab))
 			.max()
 			.unwrap_or(0);
+		// Auto lays the rows side by side only where a half holds the widest
+		// one unwrapped (content.css).
+		#[expect(clippy::cast_precision_loss, reason = "a line's cells")]
+		let cells = (s.widest + code::digits(s.model.max_num()) + ROW_CELLS) as f32;
+		ui.style(root).var("--sf-diff-cells", cells);
 	}
 	s.cell = cx.st.css(cx.env.cell.w);
 	let width = ui.client_size(dom.body).w;
@@ -1336,6 +1346,9 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	};
 	ui.toggle_class(root, "auto", s.mode.is_none());
 	ui.toggle_class(root, "split", s.mode == Some(true));
+	// Auto keeps a diff still arriving unified (content.css): its lines so
+	// far cannot tell whether side by side will fit.
+	ui.toggle_class(root, "streaming", p.flag("stream"));
 	// Auto needs the body's resolved style, not the previous row layout.
 	if let Some(split) = s.mode {
 		draw(ui, s, dom, split);

@@ -709,6 +709,81 @@ fn diff_layout_toggles_only_the_file_under_its_header() {
 	assert_eq!(visible(&doc, "md-lay"), [false, false]);
 }
 
+/// A file shows side by side only while each half holds its widest line
+/// unwrapped, its tabs counted at the tab width (`--md-tab`).
+#[test]
+fn diff_files_split_only_while_their_lines_fit_a_half() {
+	let src = format!(
+		"```diff a.rs\n-a\n+b\n```\n\n```diff b.rs\n-{}\n+b\n```\n\n```diff c.rs\n-{}\n+{}y\n```",
+		"x".repeat(100),
+		"z".repeat(40),
+		"\t".repeat(10),
+	);
+	let mut doc = Document::new();
+	setup(&mut doc);
+	doc.set_viewport(1200.0, 600.0, 1.0);
+	let body = doc.body();
+	let view = MarkdownView::default()
+		.source(&src)
+		.diff_layout_toggle(true)
+		.mount(&mut doc, body);
+	doc.update(0.0);
+	let visible = |doc: &Document, class| {
+		with_class(doc, view.root, class)
+			.into_iter()
+			.map(|el| {
+				let style = &doc.node(el).style().computed;
+				style.keyword(css::Property::Display) != Some(css::Keyword::None)
+			})
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(visible(&doc, "md-diff-split"), [true, false, true]);
+	assert_eq!(visible(&doc, "md-lay"), [true, false, true], "no toggle where only unified fits");
+
+	let c = with_class(&doc, view.root, "md-diff")[2];
+	doc.set_style(c, "--md-tab: 16");
+	doc.update(0.0);
+	assert_eq!(visible(&doc, "md-diff-split"), [true, false, false], "wider tabs outgrow a half");
+}
+
+/// A fence still streaming in shows unified with no toggle, whatever its
+/// lines so far; once it closes it takes side by side where that fits.
+#[test]
+fn an_arriving_diff_fence_shows_unified_until_it_closes() {
+	let streamed = |src: &str| {
+		let mut doc = Document::new();
+		setup(&mut doc);
+		doc.set_viewport(1200.0, 600.0, 1.0);
+		let body = doc.body();
+		let root = MarkdownView::default()
+			.source(src)
+			.streaming(true)
+			.diff_layout_toggle(true)
+			.mount(&mut doc, body)
+			.root;
+		doc.update(0.0);
+		(doc, root)
+	};
+	let shown = |(doc, root): &(Document, NodeId), class| {
+		with_class(doc, *root, class).into_iter().any(|el| {
+			doc.node(el)
+				.style()
+				.computed
+				.keyword(css::Property::Display)
+				!= Some(css::Keyword::None)
+		})
+	};
+	let open = "```diff a.rs\n-a\n+b";
+	let arriving = streamed(open);
+	assert!(shown(&arriving, "md-diff-unified"));
+	assert!(!shown(&arriving, "md-diff-split"), "no side by side while arriving");
+	assert!(!shown(&arriving, "md-lay"), "no toggle while arriving");
+
+	let closed = streamed(&format!("{open}\n```"));
+	assert!(shown(&closed, "md-diff-split"), "side by side once closed");
+	assert!(!shown(&closed, "md-diff-unified"));
+}
+
 #[test]
 fn links_are_titled_with_their_target_under_their_own_title() {
 	let (doc, root) = mount("[a](https://x.dev/a) [b](https://x.dev/b \"Bee\") [c](docs/c.md)");

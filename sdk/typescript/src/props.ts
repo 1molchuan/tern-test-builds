@@ -662,6 +662,8 @@ export interface DiffProps {
    readonly path?: string;
    readonly lang?: string;
    readonly mode?: 'unified' | 'split' | 'auto' | (string & {});
+   /** The diff is still arriving: `auto` stays unified until it is complete. */
+   readonly stream?: boolean;
 }
 
 /** Props of `ansi`. */

@@ -130,7 +130,15 @@
 
 mod i18n;
 
-use std::{any::Any, borrow::Cow, cell::RefCell, fmt, ops::Range, rc::Rc, sync::Arc};
+use std::{
+	any::Any,
+	borrow::Cow,
+	cell::RefCell,
+	fmt::{self, NumBuffer},
+	ops::Range,
+	rc::Rc,
+	sync::Arc,
+};
 
 mod drawing;
 mod embed;
@@ -2682,14 +2690,19 @@ impl<'b> Builder<'b> {
 	/// `div.md-diff > div.md-diff-file` each, its head (`div.md-diff-head`:
 	/// the path, a location link to the first hunk's new line or the file),
 	/// then its rows twice, side by side (`div.md-diff-split`, a row per
-	/// pair) and unified (`div.md-diff-unified`), the diff's width showing
-	/// one. Paired changed lines mark their changed words (`span.md-dw`,
+	/// pair) and unified (`div.md-diff-unified`), the file's width showing
+	/// one: side by side only where each half holds the file's widest row
+	/// unwrapped (`--md-diff-cells`, [`diff_cells`]). A fence still
+	/// `arriving` (streaming, unclosed) draws its rows unified alone
+	/// (`.unified`, no toggle): the lines so far cannot tell whether side by
+	/// side will fit, so the layout settles once, as the fence closes.
+	/// Paired changed lines mark their changed words (`span.md-dw`,
 	/// [`stencil_diff::emphasis`]); the indentation all of a file's lines
 	/// share is dropped ([`shared_indent`]), and a file without line numbers
 	/// (no `@@` header) draws no number column (`.nonum`). With
 	/// [`Hooks::diff_tools`] the head ends in the layout toggle
 	/// ([`Self::diff_layout`]).
-	fn diff(&mut self, parent: NodeId, files: &[DiffFile]) -> NodeId {
+	fn diff(&mut self, parent: NodeId, files: &[DiffFile], arriving: bool) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["md-diff"]);
 		for file in files {
 			let section = self.el(wrap, Tag::Div, &["md-diff-file"]);
@@ -2699,6 +2712,7 @@ impl<'b> Builder<'b> {
 				.flat_map(|h| &h.lines)
 				.any(|l| l.old.is_some() || l.new.is_some());
 			self.doc.toggle_class(section, "nonum", !numbered);
+			self.doc.toggle_class(section, "unified", arriving);
 			let head = self.el(section, Tag::Div, &["md-diff-head"]);
 			let name = self.el(head, Tag::Span, &["md-diff-path"]);
 			if let Some(path) = file.path {
@@ -2709,15 +2723,21 @@ impl<'b> Builder<'b> {
 				self.loc_chip(name, &href);
 			}
 			self.text(name, file.path.unwrap_or("diff"));
-			if self.hooks.diff_tools {
+			if self.hooks.diff_tools && !arriving {
 				self.diff_layout(section, head);
 			}
 			let rows = diff_rows(file);
 			let indent = shared_indent(file);
 			let layout: Vec<layout::Row> = rows.iter().map(|r| r.row).collect();
-			let split = self.el(section, Tag::Div, &["md-diff-split"]);
-			for vis in layout::split(&layout).vis {
-				self.diff_vis(split, &rows, indent, vis);
+			if !arriving {
+				self
+					.doc
+					.style(section)
+					.var("--md-diff-cells", diff_cells(file, indent, numbered).as_str());
+				let split = self.el(section, Tag::Div, &["md-diff-split"]);
+				for vis in layout::split(&layout).vis {
+					self.diff_vis(split, &rows, indent, vis);
+				}
 			}
 			let unified = self.el(section, Tag::Div, &["md-diff-unified"]);
 			for vis in layout::unified(&layout).vis {
@@ -3111,12 +3131,12 @@ impl<'b> Builder<'b> {
 			Block::Diff { text, .. } if self.inline_only || self.sink.is_some() => {
 				self.code_block(parent, index, "diff", text)
 			},
-			Block::Diff { path, text, .. } => {
+			Block::Diff { path, text, closed } => {
 				let files = stencil_markdown::diff_files(*path, text);
 				if files.is_empty() {
 					self.code_block(parent, index, "diff", text)
 				} else {
-					let el = self.diff(parent, &files);
+					let el = self.diff(parent, &files, self.streaming && !closed);
 					self.unit(el);
 					let src = self.source_of(text);
 					self.origin(&[el], src, false);
@@ -3992,6 +4012,54 @@ fn shared_indent<'a>(file: &DiffFile<'a>) -> &'a str {
 		shared = Some(next);
 	}
 	shared.unwrap_or_default()
+}
+
+/// The cells `file`'s widest row takes in one half past the shared
+/// `indent`, its number (when `numbered`) and sign included, as a CSS
+/// expression of the tab width (`--md-tab`): the container query that
+/// sets a file side by side (`markdown.css`) compares it with the file's
+/// width without knowing the font or the tab width. It is the `max()` of
+/// `tabs * var(--md-tab) + other characters` over the lines that some tab
+/// width makes the widest (a tab counted whole).
+fn diff_cells(file: &DiffFile<'_>, indent: &str, numbered: bool) -> String {
+	let gutter = if numbered { 6 } else { 2 };
+	// The widest line of each tab count.
+	let mut widest: Vec<(usize, usize)> = Vec::new();
+	for line in file.hunks.iter().flat_map(|h| &h.lines) {
+		if line.kind == DiffLineKind::Note {
+			continue;
+		}
+		let drawn = &line.text[common_prefix(line.text, indent)..];
+		let tabs = drawn.bytes().filter(|&b| b == b'\t').count();
+		let other = drawn.chars().count() - tabs + gutter;
+		match widest.iter_mut().find(|(t, _)| *t == tabs) {
+			Some((_, w)) => *w = (*w).max(other),
+			None => widest.push((tabs, other)),
+		}
+	}
+	// Most tabs first: a line counts only when it is wider without them.
+	widest.sort_unstable_by(|a, b| b.cmp(a));
+	let mut out = String::from("max(");
+	let mut wider = None;
+	for (tabs, other) in widest {
+		if wider.is_some_and(|w| other <= w) {
+			continue;
+		}
+		if wider.is_some() {
+			out.push_str(", ");
+		}
+		wider = Some(other);
+		if tabs > 0 {
+			out.push_str(tabs.format_into(&mut NumBuffer::new()));
+			out.push_str(" * var(--md-tab) + ");
+		}
+		out.push_str(other.format_into(&mut NumBuffer::new()));
+	}
+	if wider.is_none() {
+		out.push_str(gutter.format_into(&mut NumBuffer::new()));
+	}
+	out.push(')');
+	out
 }
 
 /// The length of the byte prefix `a` and `b` share; a char boundary when

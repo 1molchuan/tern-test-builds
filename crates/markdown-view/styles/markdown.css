@@ -535,14 +535,20 @@
 	}
 	/* diff fences: a section per file, side by side when wide, unified when narrow */
 	.md-diff {
-		container: md-diff / inline-size;
 		margin: 4px 0 22px;
 		border-radius: 12px;
 		background: var(--well);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		overflow: hidden;
 		font: 12px/1.6 var(--mono);
-		tab-size: 4;
+		/* what a file's rows are measured in (--md-diff-cells): a cell of the face above (its 0.6em
+		   advance) and a tab's cells; a host drawing fences in another face sets its cell */
+		--md-cw: 7.2px;
+		--md-tab: 4;
+		tab-size: var(--md-tab);
+	}
+	.md-diff-file {
+		container: md-diff / inline-size;
 	}
 	.md-diff-file + .md-diff-file {
 		border-top: 1px solid var(--l2);
@@ -569,12 +575,14 @@
 			}
 		}
 	}
-	/* side by side once wider than --md-split-at, unless this file was switched to unified */
+	/* side by side once the file is wider than --md-split-at and each half holds its widest row unwrapped
+	   (--md-diff-cells: its number, sign and text; 12px: the sign's inset without numbers, else room past
+	   the text), unless this file shows unified (switched to it, or its fence still arriving) */
 	.md-diff-split,
 	.md-lay {
 		display: none;
 	}
-	@container md-diff (width > var(--md-split-at, 760px)) {
+	@container md-diff (width > max(var(--md-split-at, 760px), calc(2 * (var(--md-diff-cells, 0) * var(--md-cw) + 12px)))) {
 		.md-diff-file:not(.unified) {
 			.md-diff-split {
 				display: block;
