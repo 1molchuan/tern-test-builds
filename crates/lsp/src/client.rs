@@ -145,6 +145,8 @@ impl LspClient {
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped());
+		// The daemon has no console: without this, Windows opens one per server.
+		stencil_sys::console::windowless(&mut cmd);
 
 		let mut child = cmd.spawn().map_err(|source| LspError::Spawn {
 			command: spec.command.display().to_string(),

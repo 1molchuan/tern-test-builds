@@ -12,5 +12,8 @@ jiff.workspace = true
 stencil-i18n.workspace = true
 web-time.workspace = true
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-foundation.workspace = true
+
 [lints]
 workspace = true

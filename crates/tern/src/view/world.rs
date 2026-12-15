@@ -1534,11 +1534,11 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 			"core.help.plugin",
 		),
 		(
-			"tern daemon [--socket PATH] [--login]",
+			"tern daemon [stop] [--socket PATH] [--login]",
 			"core.help.daemon",
 		),
 		(
-			"tern remote serve|install|login|trust|hosts|discover ...",
+			"tern remote serve|host-key|install|update|login|trust|setup|doctor|hosts|discover|forget ...",
 			"core.help.remote",
 		),
 		(

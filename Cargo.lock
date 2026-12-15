@@ -7837,6 +7837,7 @@ dependencies = [
  "stencil-filetype",
  "stencil-hash",
  "stencil-os",
+ "stencil-sys",
  "stencil-textbuf",
  "stencil-thread",
  "thiserror 2.0.21",
@@ -8894,6 +8895,7 @@ name = "stencil-time"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "objc2-foundation",
  "stencil-i18n",
  "web-time",
 ]

@@ -845,8 +845,15 @@ impl Session {
 					}
 				}
 			},
-			Some(_) => self.open_launch(self.space, cwd.clone(), command.clone()),
-			None => return self.open_launch(self.space, cwd, command),
+			Some(_) => {
+				self.switch_host(hosts::LOCAL);
+				self.open_launch(self.space, cwd.clone(), command.clone());
+			},
+			None => {
+				// The folder is this machine's: a remote host shown takes no tab of it.
+				self.switch_host(hosts::LOCAL);
+				return self.open_launch(self.space, cwd, command);
+			},
 		}
 		// A command names its block: the chooser the fresh tab opened (new
 		// tabs ask) gives its place to it, the fresh tab's now.

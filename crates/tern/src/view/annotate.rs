@@ -418,6 +418,9 @@ struct Toolbar {
 	undo:    bool,
 	redo:    bool,
 	discard: bool,
+	/// Done was pressed: the result is drawing and encoding until it reaches
+	/// the program.
+	saving:  bool,
 }
 
 #[derive(Clone, Copy)]
@@ -451,7 +454,8 @@ impl AnnotateAction {
 }
 
 fn toolbar(doc: &mut Document, bar: NodeId) {
-	let Some(&Toolbar { mode, color, undo, redo, discard }) = doc.context::<Toolbar>(bar) else {
+	let Some(&Toolbar { mode, color, undo, redo, discard, saving }) = doc.context::<Toolbar>(bar)
+	else {
 		return;
 	};
 	let ops = [
@@ -509,8 +513,8 @@ fn toolbar(doc: &mut Document, bar: NodeId) {
 			<div class="tn-an-group tn-an-end">
 				<button class="btn quiet" class:armed={discard} title={tr!("stage.annotate.discard_the_drawing_esc")}
 					on:click={AnnotateAction::Cancel}>{cancel}</button>
-				<button class="btn accent" title={done_title}
-					on:click={AnnotateAction::Done}>{tr!("stage.annotate.done")}</button>
+				<button class="btn accent" class:busy={saving} title={done_title}
+					aria-busy={flag(saving)} on:click={AnnotateAction::Done}>{tr!("stage.annotate.done")}</button>
 			</div>
 		</div>
 	);
@@ -861,16 +865,17 @@ fn sync(app: &mut Tern) {
 	} else {
 		style.color
 	};
-	let discard = app
+	let (discard, saving) = app
 		.ui
 		.context::<Toolbar>(shown.root)
-		.is_some_and(|bar| bar.discard);
+		.map_or((false, false), |bar| (bar.discard, bar.saving));
 	app.ui.provide(shown.root, Toolbar {
 		mode,
 		color,
 		undo: editor.can(Command::Undo),
 		redo: editor.can(Command::Redo),
 		discard,
+		saving,
 	});
 }
 
@@ -1362,6 +1367,9 @@ fn done(app: &mut Tern) {
 	let Some(target) = app.ui.context::<Target>(root).cloned() else {
 		return;
 	};
+	if app.ui.context::<Toolbar>(root).is_some_and(|bar| bar.saving) {
+		return;
+	}
 	disarm(app);
 	// The text being typed lands in the document first, and a crop under way
 	// stays as it is.
@@ -1398,6 +1406,7 @@ fn done(app: &mut Tern) {
 		},
 	};
 	let size = picture.size;
+	set_saving(app, root, true);
 	app.ui.picture_for(root, picture, move |doc, pixels| {
 		crate::view::defer(doc, move |app| {
 			if app.annotator.open.as_ref().is_some_and(|s| s.root == root) {
@@ -1429,8 +1438,21 @@ fn deliver(app: &mut Tern, target: &Target, size: [u32; 2], pixels: Option<Premu
 	close(app);
 }
 
-/// Says the result could not be attached, and why.
+/// Shows Done busy (`on`) from the press until the result reaches the
+/// program, or not after it failed.
+fn set_saving(app: &mut Tern, root: NodeId, on: bool) {
+	if let Some(toolbar) = app.ui.context::<Toolbar>(root).copied()
+		&& toolbar.saving != on
+	{
+		app.ui.provide(root, Toolbar { saving: on, ..toolbar });
+	}
+}
+
+/// Says the result could not be attached, and why; Done is ready again.
 fn attach_failed(app: &mut Tern, error: &str) {
+	if let Some(root) = app.annotator.open.as_ref().map(|s| s.root) {
+		set_saving(app, root, false);
+	}
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Error,

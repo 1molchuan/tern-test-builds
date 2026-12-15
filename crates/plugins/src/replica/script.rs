@@ -52,6 +52,9 @@ pub struct Script {
 	timers:   Rc<runtime::Timers>,
 	views:    Rc<views::Views>,
 }
+/// Most memory one UI script may hold.
+const MEMORY_LIMIT: usize = 32 << 20;
+
 impl Script {
 	/// Evaluate the restricted entry under its memory and execution budgets,
 	/// without capabilities.
@@ -67,7 +70,7 @@ impl Script {
 	fn load(source: &Source, caps: super::cap::Caps) -> mlua::Result<Self> {
 		source.check()?;
 		let lua = Lua::new();
-		lua.set_memory_limit(8 << 20)?;
+		lua.set_memory_limit(MEMORY_LIMIT)?;
 		lua.sandbox(true)?;
 		#[cfg(all(feature = "luau-jit", hosts))]
 		lua.enable_jit(true);
@@ -302,6 +305,13 @@ impl Script {
 			tracing::debug!(hook = name, ?elapsed, "UI hook exceeded soft budget");
 		}
 		drop(b);
+		// Luau has no emergency collection: an allocation past the limit fails
+		// even when garbage fills it. A renderer that rebuilds big tables each
+		// hook (a task manager's hundreds of rows) would leave the next hook
+		// without room while the incremental collector lags.
+		if self.lua.used_memory() > MEMORY_LIMIT / 2 {
+			self.lua.gc_collect().map_err(|e| e.to_string())?;
+		}
 		self.timers.observe(&ops);
 		let mut ops = ops;
 		// Row, retire, reply and change hooks run inside the outer flush.

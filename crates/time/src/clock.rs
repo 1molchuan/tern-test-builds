@@ -38,8 +38,39 @@ pub fn zone() -> jiff::tz::TimeZone {
 	if pinned().is_some() {
 		jiff::tz::TimeZone::UTC
 	} else {
-		jiff::tz::TimeZone::system()
+		system_zone()
 	}
+}
+
+/// The system's time zone.
+#[cfg(not(target_os = "ios"))]
+fn system_zone() -> jiff::tz::TimeZone {
+	jiff::tz::TimeZone::system()
+}
+
+/// The system's time zone, from Foundation: iOS keeps no time zone database
+/// where jiff looks for one (`/usr/share/zoneinfo`), so
+/// `TimeZone::system` reads UTC there. The zone's rules are parsed again only
+/// when its name changes (the device moved to another zone).
+#[cfg(target_os = "ios")]
+fn system_zone() -> jiff::tz::TimeZone {
+	use std::sync::Mutex;
+
+	use objc2_foundation::NSTimeZone;
+
+	static LAST: Mutex<Option<(String, jiff::tz::TimeZone)>> = Mutex::new(None);
+	let local = NSTimeZone::localTimeZone();
+	let name = local.name().to_string();
+	let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+	if let Some((known, tz)) = last.as_ref()
+		&& *known == name
+	{
+		return tz.clone();
+	}
+	let tz = jiff::tz::TimeZone::tzif(&name, &local.data().to_vec())
+		.unwrap_or_else(|_| jiff::tz::TimeZone::system());
+	*last = Some((name, tz.clone()));
+	tz
 }
 
 /// [`now`] in [`zone`].

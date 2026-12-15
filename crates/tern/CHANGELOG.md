@@ -162,6 +162,8 @@ versions (`src/changelog.rs`).
 - `tern wait --until prompt` returns for prompts that span two lines, such as starship's
 - Bash completion inserts `images`, not `images  (List images)`, for docker, kubectl and gh
 - Open scrollback in editor and Open whole output use your External editor when one is set
+- `tern help` lists every `tern remote` command and `tern daemon stop`
+- Done in the image annotator shows it is working until the edited image reaches the program
 
 #### omp & agent chats
 
@@ -208,6 +210,7 @@ versions (`src/changelog.rs`).
 - Swiping over Files rows with a finger scrolls them instead of moving files
 - In the model sheet on phones, what you type in the search no longer runs under the button at its left
 - Carly's orb no longer touches the words beside it in her bar on phones
+- Dates on iPhone use the phone's time zone instead of UTC
 
 #### macOS
 
@@ -236,6 +239,9 @@ versions (`src/changelog.rs`).
 - WSL shells started through a wrapper, such as NixOS-WSL's, get Tern's shell integration
 - PowerShell panes no longer start with Tern's own errors in `$Error`
 - PowerShell panes follow a changed prompt style again instead of logging os error 1314
+- Open in Tern from Explorer opens the folder in a session on this computer, not in a remote session
+- Language servers such as clangd no longer open a console window
+- Files opened from WSL (`\\wsl.localhost`) save instead of failing with os error 50
 
 #### Linux
 
@@ -267,6 +273,7 @@ versions (`src/changelog.rs`).
 - Remote pane ids from `cx.session:panes()` and `cx.hosts:terminal()` stay exact on long-running hosts
 - `kit.tooltip` with `hover = true` stays hidden until hover or focus
 - A picker opened with a selection deep in its list shows the selection bar on that row
+- The task manager no longer fails with not enough memory on machines with hundreds of processes
 
 #### Remote
 

@@ -662,11 +662,20 @@ fn replace(temp: &Path, target: &Path, how: How) -> io::Result<()> {
 			std::ptr::null(),
 		)
 	};
-	if ok == 0 {
-		Err(io::Error::last_os_error())
-	} else {
-		Ok(())
+	if ok != 0 {
+		return Ok(());
 	}
+	let error = io::Error::last_os_error();
+	// Shares without Windows security, such as WSL's `\\wsl.localhost`,
+	// refuse `ReplaceFileW` (ERROR_NOT_SUPPORTED) but take a replacing
+	// rename; they have no ACL or streams to keep.
+	if error.raw_os_error()
+		== Some(windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED as i32)
+	{
+		tracing::debug!(path = %target.display(), "file system cannot replace files; renaming over");
+		return fs::rename(temp, target);
+	}
+	Err(error)
 }
 
 /// Makes a rename in `dir` durable (best effort: some filesystems cannot
