@@ -773,6 +773,19 @@ fn open(
 		ev.stop();
 		close(&mut st, ui);
 	});
+	// The card spans the pane's width, so the blurred space beside the menu
+	// and in its gaps is the card's own: a tap there closes like the scrim.
+	let rc = cx.rc.clone();
+	ui.on_event(card, EventKind::Click, move |ui, ev| {
+		if ev.target != card {
+			return;
+		}
+		let Ok(mut st) = rc.try_borrow_mut() else {
+			return;
+		};
+		ev.stop();
+		close(&mut st, ui);
+	});
 	cx.st.chrome.hold =
 		Some(Hold { root, choices, card, text: lift.text(), rc: std::rc::Rc::downgrade(cx.rc) });
 	cx.st.out.push(Output::Haptic(Haptic::Medium));
