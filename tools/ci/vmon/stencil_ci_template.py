@@ -4,7 +4,7 @@
 # ///
 """Build the `stencil-ci` vmon template: the sandbox Tern's Linux CI jobs boot.
 
-Workflows select it with `runs-on: vmon-large/from=stencil-ci` (see the CI
+Workflows select it with `runs-on: vmon-xlarge/from=stencil-ci` (see the CI
 section of the platform repository's apps/build/README.md). It derives from
 vmon's public `ci` runner template (Ubuntu 24.04, systemd, Docker, `user` with
 passwordless sudo, GitHub actions/runner at /home/user/actions-runner, rustup
@@ -34,9 +34,11 @@ fetch every run:
   - target/cross holding package-tern.sh's pinned tools (cargo-xwin,
     rcodesign) and the Android SDK, NDK included, as it installs them,
   - the Cargo registry warmed, and a pre-built `target/`: the `web` job's
-    wasm, the windows-x86_64 package (`ci` profile; its host build scripts
-    and proc macros serve every cross target), `cargo check --workspace` and
-    the tern-sdk tests.
+    wasm, every vmon leg of tern.yml's `build` matrix packaged by
+    package-tern.sh as that job runs it (`ci` profile; the glibc
+    linux-x86_64 in its almalinux container's target/almalinux, beside the
+    serial legs), `cargo check --workspace`, the tern-sdk tests and ci.yml's
+    Linux gate (`just clippy`, `just test`'s test build).
 
 The repository is private, so nothing is cloned in the build: the script packs
 the pinned commit's objects from the local clone (`git pack-objects`) and
@@ -50,12 +52,24 @@ but correct). Build from a commit that is on GitHub (main) and whose assets
 are on cdn.stencil.so:
 
     E2B_API_URL=<vmon API URL> E2B_API_KEY=<`github-ci` team API key> \\
-        uv run tools/ci/vmon/stencil_ci_template.py [--ref main|<sha>] [--skip-cache]
+        uv run tools/ci/vmon/stencil_ci_template.py [--ref main|<sha>] [--tag NAME] [--skip-cache]
 
-The build runs at 8 vCPU / 16384 MB, the `vmon-large` size, so
-`vmon-large/from=stencil-ci` jobs fork its snapshot. It is tagged `default`
-and `stencil-<sha12>`; roll back with `vmon-large/from=stencil-ci:stencil-<sha12>`
-or by pointing `default` at an older build (`POST /templates/tags`).
+The build runs at 16 vCPU / 32768 MB, the `vmon-xlarge` size, so
+`vmon-xlarge/from=stencil-ci` jobs fork its snapshot (other sizes cold-boot
+its disk). It is tagged `default` and `stencil-<sha12>`; roll back with
+`vmon-xlarge/from=stencil-ci:stencil-<sha12>` or by pointing `default` at an
+older build (`POST /templates/tags`). `--tag NAME` tags it NAME alone, leaving
+`default` where it is, for a branch to try with
+`vmon-xlarge/from=stencil-ci:NAME`; the script refuses it while stencil-ci
+has no `default` tag, as a reference without a tag then resolves the newest
+ready build.
+
+vmon cancels a build after an hour, less than the pre-builds take, so they
+run in stages: each a `stencil-ci-stage` build from the last (`<tag>-<n>`),
+whose pre-build step starts the next pending one only within
+`--stage-minutes` of its start; a last build from the final stage adds the
+runner's `.env` and takes the stencil-ci name and tags. Every stage forks a
+full template, so `target/` carries over.
 """
 
 from __future__ import annotations
@@ -67,12 +81,15 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 REPO_URL = "https://github.com/stencil-hq/tern"
 NAME = "stencil-ci"
-CPU_COUNT = 8
-MEMORY_MB = 16384
+# The intermediate builds of the staged pre-build (see the module docstring).
+STAGE_NAME = "stencil-ci-stage"
+CPU_COUNT = 16
+MEMORY_MB = 32768
 ROOT = Path(__file__).resolve().parents[3]
 
 # actions/checkout's workspace for this repository; Cargo fingerprints are
@@ -114,7 +131,36 @@ APT_PACKAGES = [
     "mold",
 ]
 
+# The pre-builds, in order. Each runs once per template, the build user's
+# marker file in PREBUILT recording its seconds. `linux-x86_64` (glibc) runs
+# in the background beside the others: its almalinux container keeps its own
+# target/almalinux, while the rest share target/ and so its lock.
+PREBUILT = "/home/user/.cache/stencil-prebuilt"
+SERIAL_PREBUILDS = [
+    "web",
+    "windows-x86_64",
+    "windows-arm64",
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-musl-x86_64",
+    "linux-musl-arm64",
+    "android-arm64",
     "android-x86_64",
+    "check",
+    "tern-sdk-tests",
+    "clippy",
+    "tern-it-tests",
+    "tests",
+]
+GLIBC_PREBUILD = "linux-x86_64"
+PREBUILDS = [*SERIAL_PREBUILDS, GLIBC_PREBUILD]
+PREBUILD_NAMES = " ".join(PREBUILDS)
+# Printed by the status step (never in a command's text, so the logged
+# command does not match): `stencil-prebuilt: <name> <seconds>` per finished
+# pre-build, then `stencil-pending: <names>`.
+PREBUILT_LINE = re.compile(r"stencil-prebuilt: (\S+) (\d+)")
+PENDING_LINE = re.compile(r"stencil-pending:(.*)")
+
 # Retries a flaky download (the Microsoft CDN cuts bodies short now and then).
 RETRY = 'retry() { for i in 1 2 3 4; do "$@" && return 0; sleep $((i * 15)); done; return 1; }'
 
@@ -331,30 +377,124 @@ du -sh target/cross/*
 """
 
 
-def prebuild(p: Pins, sha: str) -> str:
-    """User: what the jobs build, as they build it: the `web` job's wasm, the
-    `build` job's windows-x86_64 package (package-tern.sh with the web client,
-    as CI runs it), plus `cargo check --workspace` and the tern-sdk tests."""
+def prebuild(p: Pins, sha: str, stage_minutes: int) -> str:
+    """User: the pending pre-builds, what the jobs build as they build it:
+    the `web` job's wasm, tern.yml's `build` legs (package-tern.sh without
+    signing secrets, so macOS bundles are ad-hoc signed and not notarized and
+    the APK is debug-signed; Windows legs with LLVM 20 first on PATH; the
+    runner `.env`'s TERN_MACOS_SDK and JAVA_HOME), `cargo check --workspace`,
+    the tern-sdk tests and ci.yml's `linux` job (`just clippy`, then its
+    test build: stencil-tern's `it` test first, then `just test`'s nextest,
+    whose build is `cargo test --no-run`, with mold through COMPILER_PATH).
+    After the first, a pre-build starts only within `stage_minutes` of the
+    step's start; the glibc leg's background build is waited for."""
     return f"""set -eux
 {ENV}
 cd {WORKSPACE}
 export GITHUB_SHA={sha}
-start=$SECONDS
-{p.wasm_pack_cmd}
-echo "web: $((SECONDS - start))s"; start=$SECONDS
-export TERN_WEB_PKG={WORKSPACE}/target/tern-web/pkg
-# LLVM 20 first, as tern.yml's Windows legs put it.
-PATH=/usr/lib/llvm-20/bin:$PATH tools/build/package-tern.sh windows-x86_64 0.0.0-template /tmp/stencil-dist
-rm -rf /tmp/stencil-dist
-unset TERN_WEB_PKG
-echo "windows-x86_64: $((SECONDS - start))s"; start=$SECONDS
-cargo check --workspace --locked
-echo "check: $((SECONDS - start))s"; start=$SECONDS
-cargo test -p tern-sdk --locked --no-run
-echo "tern-sdk tests: $((SECONDS - start))s"
+# Build steps run without a locale; javac (tools/android/build.sh) then reads
+# sources as US-ASCII and rejects their UTF-8.
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+export TERN_MACOS_SDK={MACOS_SDK_DIR}/MacOSX{p.macos_sdk}.sdk JAVA_HOME={JAVA_HOME}
+state={PREBUILT}
+mkdir -p "$state"
+budget=$(({stage_minutes} * 60))
+ran=0
+
+# Docker for the glibc leg's almalinux container and the musl legs' alpine
+# one; build steps run without an init system, so an engine of the step's
+# own, stopped at the end as pull_images stops its.
+sudo rm -f /run/docker.pid /run/docker.sock /run/containerd/containerd.sock
+sudo sh -c 'dockerd >/tmp/dockerd.log 2>&1 & echo $! >/tmp/dockerd.pid'
+for i in $(seq 60); do sudo docker info >/dev/null 2>&1 && break; sleep 1; done
+sudo docker info >/dev/null
+docker info >/dev/null 2>&1 || sudo chmod a+rw /run/docker.sock
+
+# NAME COMMAND...: once per template, timed, while the stage's budget lasts.
+run() {{
+	local name=$1 start=$SECONDS
+	shift
+	if [[ -e $state/$name ]] || ((ran && SECONDS >= budget)); then
+		return 0
+	fi
+	"$@"
+	echo $((SECONDS - start)) >"$state/$name"
+	echo "prebuilt $name in $((SECONDS - start))s"
+	df -h /
+	ran=1
+}}
+web() {{
+	{p.wasm_pack_cmd}
+}}
+# TARGET [VAR=VALUE...]: tern.yml's `Build and package` step, its outputs
+# (root's, from the glibc container) deleted.
+package() {{
+	local target=$1
+	shift
+	# Only while the pinned commit's package-tern.sh still requires it.
+	if grep -q TERN_WEB_PKG tools/build/package-tern.sh; then
+		export TERN_WEB_PKG=$PWD/target/tern-web/pkg
+	fi
+	env "$@" tools/build/package-tern.sh "$target" 0.0.0-template "/tmp/stencil-dist/$target"
+	sudo rm -rf "/tmp/stencil-dist/$target"
+}}
+llvm20=PATH=/usr/lib/llvm-20/bin:$PATH
+mold=COMPILER_PATH=/usr/libexec/mold
+
+run web web
+glibc=
+if [[ ! -e $state/{GLIBC_PREBUILD} ]]; then
+	glibc_start=$SECONDS
+	package {GLIBC_PREBUILD} >/tmp/glibc.log 2>&1 &
+	glibc=$!
+fi
+run windows-x86_64 package windows-x86_64 "$llvm20"
+run windows-arm64 package windows-arm64 "$llvm20"
+run macos-arm64 package macos-arm64
+run macos-x86_64 package macos-x86_64
+run linux-musl-x86_64 package linux-musl-x86_64
+run linux-musl-arm64 package linux-musl-arm64
+run android-arm64 package android-arm64
 run android-x86_64 package android-x86_64
+run check cargo check --workspace --locked
+run tern-sdk-tests cargo test -p tern-sdk --locked --no-run
+run clippy env "$mold" cargo clippy --workspace --all-targets --locked
+run tern-it-tests env "$mold" cargo test -p stencil-tern --test it --no-run --locked
+run tests env "$mold" cargo test --workspace --locked --no-run
+if [[ -n $glibc ]]; then
+	if ! wait "$glibc"; then
+		tail -n 300 /tmp/glibc.log
+		exit 1
+	fi
+	tail -n 20 /tmp/glibc.log
+	echo $((SECONDS - glibc_start)) >"$state/{GLIBC_PREBUILD}"
+	echo "prebuilt {GLIBC_PREBUILD} in $((SECONDS - glibc_start))s (beside the others)"
+fi
+
+sudo kill "$(cat /tmp/dockerd.pid)"
+timeout 120 sh -c 'while sudo kill -0 "$(cat /tmp/dockerd.pid)" 2>/dev/null; do sleep 1; done'
+sudo rm -f /tmp/dockerd.pid
 test -z "$(git status --porcelain --untracked-files=no)"
-du -sh target target/* "$CARGO_HOME/registry" "$RUSTUP_HOME" "$HOME/.cache/cargo-xwin" 2>/dev/null || true
+"""
+
+
+def status(nonce: str) -> str:
+    """User: the pre-builds done and pending, and the disk they take. The
+    nonce keeps the step out of the step cache, so a stage whose pre-build
+    step is a cache hit still reports."""
+    return f"""# {nonce}
+set -eu
+cd {WORKSPACE}
+pending=
+for name in {PREBUILD_NAMES}; do
+	if [[ -e {PREBUILT}/$name ]]; then
+		printf 'stencil-%s: %s %s\\n' prebuilt "$name" "$(cat {PREBUILT}/$name)"
+	else
+		pending="$pending $name"
+	fi
+done
+printf 'stencil-%s:%s\\n' pending "$pending"
+sudo du -sh target/* "$HOME/.cargo/registry" "$HOME/.rustup" "$HOME/.cache/cargo-xwin" 2>/dev/null || true
 df -h /
 """
 
@@ -377,59 +517,164 @@ def pack(sha: str, ctx: Path) -> None:
     print(f"src.pack: {(ctx / 'src.pack').stat().st_size / 2**20:.0f} MiB", flush=True)
 
 
-def make_template(sha: str, ctx: Path):
+# Same as `ci`: snapshot with dockerd up, so forks start ready.
+START_CMD = ("sudo systemctl start docker.service", "sudo docker info >/dev/null 2>&1")
+
+
+def make_stage(p: Pins, sha: str, ctx: Path, parent: str | None, stage_minutes: int):
+    """A pre-build stage: the first from `ci` with the toolchains and the
+    checkout, the others from the stage before."""
     from e2b import Template
 
-    p = Pins(sha)
+    if parent is None:
+        template = (
+            Template(file_context_path=str(ctx))
+            .from_template("ci")
+            .apt_install(APT_PACKAGES)
+            .run_cmd(install_tools(p), user="root")
+            .run_cmd(pull_images(p), user="root")
+            .run_cmd(xwin_download(p), user="user")
+            .copy(["src.pack"], "/tmp/stencil-src/", user="user")
+            .run_cmd(unpack(sha), user="user")
+            .run_cmd(install_rust(), user="user")
+            .run_cmd(cross_tools(p), user="user")
+        )
+    else:
+        template = Template().from_template(parent)
     return (
-        Template(file_context_path=str(ctx))
-        .from_template("ci")
-        .apt_install(APT_PACKAGES)
-        .run_cmd(install_tools(p), user="root")
-        .run_cmd(pull_images(p), user="root")
-        .run_cmd(xwin_download(p), user="user")
-        .copy(["src.pack"], "/tmp/stencil-src/", user="user")
-        .run_cmd(unpack(sha), user="user")
-        .run_cmd(install_rust(), user="user")
-        .run_cmd(cross_tools(p), user="user")
-        .run_cmd(prebuild(p, sha), user="user")
-        .run_cmd(runner_env(p), user="user")
-        # Same as `ci`: snapshot with dockerd up, so forks start ready.
-        .set_start_cmd("sudo systemctl start docker.service", "sudo docker info >/dev/null 2>&1")
+        template.run_cmd(prebuild(p, sha, stage_minutes), user="user")
+        .run_cmd(status(uuid.uuid4().hex), user="user")
+        .set_start_cmd(*START_CMD)
     )
+
+
+def make_final(p: Pins, parent: str):
+    from e2b import Template
+
+    return Template().from_template(parent).run_cmd(runner_env(p), user="user").set_start_cmd(*START_CMD)
+
+
+def build(template, name: str, tags: list[str], skip_cache: bool, on_line=None):
+    """Template.build at the template's size, echoing the build log."""
+    from e2b import Template
+
+    def log(entry) -> None:
+        print(entry, flush=True)
+        if on_line:
+            on_line(entry.message)
+
+    return Template.build(
+        template,
+        name,
+        tags=tags,
+        cpu_count=CPU_COUNT,
+        memory_mb=MEMORY_MB,
+        skip_cache=skip_cache,
+        on_build_logs=log,
+    )
+
+
+def has_default_tag() -> bool:
+    """Whether stencil-ci has a `default` tag (a missing template has none)."""
+    from e2b import Template
+    from e2b.exceptions import TemplateException
+
+    try:
+        return any(t.tag == "default" for t in Template.get_tags(NAME))
+    except TemplateException as e:
+        if "404" in str(e):
+            return False
+        raise
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ref", default="main", help="local branch, tag, or commit to warm from (default: main)")
     parser.add_argument("--skip-cache", action="store_true", help="rebuild every layer")
+    parser.add_argument(
+        "--tag",
+        metavar="NAME",
+        help="tag the build NAME only, leaving `default` (and the stencil-<sha12> tag) alone; "
+        f"jobs pick it with `runs-on: vmon-xlarge/from={NAME}:NAME`",
+    )
+    parser.add_argument(
+        "--stage-minutes",
+        type=int,
+        default=20,
+        metavar="N",
+        help="start no further pre-build after N minutes of a stage's pre-build step (default: 20; "
+        "vmon cancels a build after 60)",
+    )
+    parser.add_argument(
+        "--resume-stage",
+        type=int,
+        default=0,
+        metavar="N",
+        help="continue a staged build of the same --ref and --tag from its ready stage N",
+    )
     args = parser.parse_args()
+    if args.tag is not None and (args.tag == "default" or not re.fullmatch(r"[a-z0-9_.-]+", args.tag)):
+        sys.exit(f"stencil_ci_template.py: --tag {args.tag!r}: a tag matches [a-z0-9_.-]+ and is not `default`")
 
     for var in ("E2B_API_URL", "E2B_API_KEY"):
         if not os.environ.get(var):
             sys.exit(f"stencil_ci_template.py: set {var} (vmon API URL / API key of the `github-ci` team)")
 
-    from e2b import Template
-
     sha = git("rev-parse", "--verify", f"{args.ref}^{{commit}}").strip()
-    tag = f"stencil-{sha[:12]}"
+    if args.tag is None:
+        stage_tag = f"stencil-{sha[:12]}"
+        tags = ["default", stage_tag]
+    else:
+        # A reference without a tag resolves `default`, else the newest ready
+        # build: this one, had stencil-ci no `default`.
+        if not has_default_tag():
+            sys.exit(
+                f"stencil_ci_template.py: {NAME} has no `default` tag, so a --tag build would become what "
+                f"`from={NAME}` resolves; build it without --tag first or point `default` at a build"
+            )
+        stage_tag = args.tag
+        tags = [args.tag]
+
+    p = Pins(sha)
+    prebuilt: dict[str, int] = {}
+    pending: list[list[str]] = []
+
+    def on_line(message: str) -> None:
+        if found := PREBUILT_LINE.search(message):
+            prebuilt[found[1]] = int(found[2])
+        elif found := PENDING_LINE.search(message):
+            pending.append(found[1].split())
+
+    started = time.monotonic()
+    parent = f"{STAGE_NAME}:{stage_tag}-{args.resume_stage}" if args.resume_stage else None
     with tempfile.TemporaryDirectory(prefix="stencil-ci-") as tmp:
         ctx = Path(tmp)
-        pack(sha, ctx)
-        print(f"building {NAME} from {sha} (tags: default, {tag})", flush=True)
-        started = time.monotonic()
-        info = Template.build(
-            make_template(sha, ctx),
-            NAME,
-            tags=[tag],
-            cpu_count=CPU_COUNT,
-            memory_mb=MEMORY_MB,
-            skip_cache=args.skip_cache,
-            on_build_logs=lambda entry: print(entry, flush=True),
-        )
+        if parent is None:
+            pack(sha, ctx)
+        for stage in range(args.resume_stage + 1, len(PREBUILDS) + 1):
+            name = f"{STAGE_NAME}:{stage_tag}-{stage}"
+            before = len(prebuilt)
+            pending.clear()
+            print(f"building {name} from {sha} ({parent or 'ci'})", flush=True)
+            build(make_stage(p, sha, ctx, parent, args.stage_minutes), name, [], args.skip_cache, on_line)
+            if not pending:
+                sys.exit(f"stencil_ci_template.py: {name} reported no pending pre-builds")
+            parent = name
+            if not pending[-1]:
+                break
+            if len(prebuilt) == before:
+                sys.exit(f"stencil_ci_template.py: {name} pre-built nothing; pending: {' '.join(pending[-1])}")
+        else:
+            sys.exit(f"stencil_ci_template.py: pre-builds still pending: {' '.join(pending[-1])}")
+    print(f"building {NAME} from {parent} (tags: {', '.join(tags)})", flush=True)
+    info = build(make_final(p, parent), NAME, tags, args.skip_cache)
+    print("pre-builds (seconds; the glibc leg's beside the others):", flush=True)
+    for name in PREBUILDS:
+        print(f"  {name}: {prebuilt.get(name, '?')}", flush=True)
     print(
         f"{NAME} ready in {time.monotonic() - started:.0f}s: template {info.template_id}, "
-        f"build {info.build_id}, tags default + {tag}",
+        f"build {info.build_id}, tags {', '.join(tags)}; "
+        f"runs-on: vmon-xlarge/from={NAME}" + (f":{args.tag}" if args.tag else ""),
         flush=True,
     )
     return 0

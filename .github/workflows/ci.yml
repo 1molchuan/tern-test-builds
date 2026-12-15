@@ -14,9 +14,10 @@ name: CI
 #   longer matches Cargo.lock and the notices it gathers. stencil-ci has no
 #   cargo-about: the script fetches the pinned release, SHA-256 checked.
 # - `linux`: `just clippy` and `just test` (nextest's `ci`
-#   profile, then the doctests) on a vmon runner of the stencil-ci image
-#   (tools/ci/vmon/stencil_ci_template.py; its pre-built checkout is kept
-#   with `clean: false`).
+#   profile, then the doctests) on a vmon-xlarge runner (16 vCPU, 32 GiB:
+#   the release's gate waits on this job, the slowest) of the stencil-ci
+#   image (tools/ci/vmon/stencil_ci_template.py; its pre-built checkout is
+#   kept with `clean: false`).
 # - `macos-clippy`: `just check-macos`, clippy for aarch64-apple-darwin on a
 #   stencil-ci vmon runner, against the macOS SDK and with the clang
 #   package-tern.sh's macOS legs build with. Checking links nothing, so
@@ -60,11 +61,13 @@ on:
 permissions:
    contents: read
 
-# A pull request's newer push cancels its running check; on main a newer
-# push waits instead, since a cancelled run saves no cache. Called from
-# tern.yml the group carries its name, apart from main's own runs.
+# A pull request's newer push cancels its running check. Every push to main
+# runs at once, beside any earlier one: a release tag gates on its commit's
+# run (tern.yml's `main-ci`), which must not queue behind the previous
+# push's. Called from tern.yml the group carries its name, apart from main's
+# own runs.
 concurrency:
-   group: ci-${{ github.workflow }}-${{ github.ref }}
+   group: ci-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -121,7 +124,7 @@ jobs:
 
    linux:
       name: Linux (clippy, tests)
-      runs-on: vmon-large/from=stencil-ci
+      runs-on: vmon-xlarge/from=stencil-ci
       steps:
          # Over stencil-ci's pre-built checkout, keeping its target/.
          - uses: actions/checkout@v4
@@ -178,9 +181,9 @@ jobs:
            run: just clippy
 
          # stencil-tern's library and its unit-test crate take ~6 GB of rustc
-         # each, more on -Zthreads=8 (see Cargo.toml); with the rest of the
-         # test build that outgrows the runner's 16 GB (rustc was SIGKILLed),
-         # so swap takes the overflow.
+         # each, more on -Zthreads=8 (see Cargo.toml), side by side with the
+         # rest of the test build; swap takes any overflow of the runner's
+         # 32 GB rather than rustc being SIGKILLed.
          - name: Add swap
            run: |
               if [[ -z $(swapon --noheadings --show) ]]; then
@@ -191,14 +194,8 @@ jobs:
               fi
               free -g
 
-         # Side by side, the two still got rustc SIGKILLed with swap: build
-         # the library alone first, so `just test` reuses it and compiles
-         # only the unit-test crate. A test build, not `cargo build`: tests
-         # turn on dev-dependencies' features, so the library differs.
          - name: Test
-           run: |
-              cargo test -p stencil-tern --test it --no-run --locked
-              just test
+           run: just test
 
          - name: Record the cache's source tree
            if: github.ref == 'refs/heads/main'

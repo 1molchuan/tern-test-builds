@@ -4,5 +4,7 @@
 self-hosted-runner:
    labels:
       - vmon-small
+      - vmon-large
       - vmon-large/from=stencil-ci
+      - vmon-xlarge/from=stencil-ci
       - blacksmith-*

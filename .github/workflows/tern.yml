@@ -12,15 +12,16 @@ name: Tern
 # signed and notarized .dmg on macOS, an Authenticode-signed setup .exe on Windows
 # (package-tern-setup.sh), the .tar.gz itself on Linux, an APK signed with
 # Tern's release key on Android (which never updates itself). The web client
-# (crates/tern-web) ships in none of them: the `web` job builds it once,
-# every binary embeds its JS glue and the wasm's SRI hash (TERN_WEB_PKG,
-# package-tern.sh), and the wasm is published beside the packages as the
-# build's `web` file, which build.stencil.so serves to `tern web serve`'s
-# pages. The `web` job also builds Tern's pane player (crates/tern-player),
-# published as the build's `web` files tern_player.js and
-# tern_player_bg.wasm, which the live clip viewer embeds (the platform
-# repo's `just live-player` downloads them). The builds embed only files in
-# Git; test fixtures and the docs' figures (cdn.stencil.so) aren't needed.
+# (crates/tern-web) ships in none of them: the `web` job builds it beside the
+# packages and publish puts its glue and wasm beside them as the build's
+# `web` files, which build.stencil.so serves to `tern web serve`, whose
+# shipped daemon checks them against the build's signed manifest
+# (crates/tern/src/daemon/web.rs); the builds never wait for it. The `web`
+# job also builds Tern's pane player (crates/tern-player), published as the
+# build's `web` files tern_player.js and tern_player_bg.wasm, which the live
+# clip viewer embeds (the platform repo's `just live-player` downloads
+# them). The builds embed only files in Git; test fixtures and the docs'
+# figures (cdn.stencil.so) aren't needed.
 # Nothing is published, to build.stencil.so or TestFlight, unless the
 # commit passes the CI gate (.github/workflows/ci.yml: formatting, clippy and
 # tests), which main's run or the `ci` job runs beside the builds, or the
@@ -29,10 +30,12 @@ name: Tern
 # build job but `testflight` runs on Linux: macOS, Windows and Android
 # builds are cross-compiled, signed, notarized and packaged there.
 # x86_64 Linux jobs run on vmon runners (`vmon-small`: the base `ci` image;
-# `vmon-large/from=stencil-ci`: tools/ci/vmon/stencil_ci_template.py, which
-# bakes the toolchains, SDKs, Docker images and a pre-built checkout at the
-# workspace path, hence `clean: false`); linux-arm64 and testflight stay on
-# Blacksmith, which has the arm64 and macOS hosts vmon lacks.
+# `vmon-*/from=stencil-ci`: tools/ci/vmon/stencil_ci_template.py, which
+# bakes the toolchains, SDKs, Docker images and a checkout at the workspace
+# path with every vmon leg's target/ pre-built, hence `clean: false`);
+# linux-arm64 and testflight stay on Blacksmith, which has the arm64 and
+# macOS hosts vmon lacks. The legs run on vmon-xlarge (16 vCPU): the
+# `tern` link's ThinLTO is most of a leg and uses every core.
 # The binaries ship stripped; each target's debug symbols (.dSYM, .debug,
 # .pdb, the unstripped libtern.so) are a -symbols archive beside its
 # packages, kept as a run artifact and, when publishing, on build.stencil.so
@@ -67,15 +70,15 @@ permissions:
    contents: read
 
 env:
-   # Whether the jobs save their build caches (the build job's "Restore the
-   # build cache" says who reads them).
+   # Whether the jobs that keep an actions/cache (web, the Blacksmith legs)
+   # save it; vmon legs start from stencil-ci's pre-built target/ instead,
+   # since vmon's 50 GiB per-repository cache budget evicted theirs.
    SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/tern-v') }}
 
-# A newer run of the same ref waits for the running one instead of
-# cancelling it: a cancelled build saves no cache.
+# A retag (the same tag on a newer commit) cancels the run it replaces.
 concurrency:
    group: tern-${{ github.ref }}
-   cancel-in-progress: false
+   cancel-in-progress: true
 
 defaults:
    run:
@@ -259,7 +262,6 @@ jobs:
                  target/tern-web/pkg/stencil_tern_web_bg.wasm
               if-no-files-found: error
 
-         # Its own artifact: the build legs embed only the web client.
          - uses: actions/upload-artifact@v4
            with:
               name: tern-player
@@ -270,26 +272,31 @@ jobs:
 
    build:
       name: Build ${{ matrix.target }}
-      needs: [version, web]
+      needs: version
+      permissions:
+         contents: read
+         # The OIDC token tools/build/codesign.ts reaches the Cloud KMS
+         # signing key with (Windows legs of a release).
+         id-token: write
       strategy:
          fail-fast: false
          matrix:
             include:
                # Cross-compiled (package-tern.sh), either arch from either:
                # on x64, the only arch vmon runs.
-               - { target: macos-arm64, os: vmon-large/from=stencil-ci }
-               - { target: macos-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: windows-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: windows-arm64, os: vmon-large/from=stencil-ci }
-               - { target: linux-musl-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: linux-musl-arm64, os: vmon-large/from=stencil-ci }
+               - { target: macos-arm64, os: vmon-xlarge/from=stencil-ci }
+               - { target: macos-x86_64, os: vmon-xlarge/from=stencil-ci }
+               - { target: windows-x86_64, os: vmon-xlarge/from=stencil-ci }
+               - { target: windows-arm64, os: vmon-xlarge/from=stencil-ci }
+               - { target: linux-musl-x86_64, os: vmon-xlarge/from=stencil-ci }
+               - { target: linux-musl-arm64, os: vmon-xlarge/from=stencil-ci }
                # Built in an almalinux:8 container of the runner's arch: its
                # glibc 2.28 keeps the binaries running on older distros. An
                # arm64 one needs an arm64 host, which only Blacksmith has.
-               - { target: linux-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: linux-arm64, os: blacksmith-8vcpu-ubuntu-2204-arm }
+               - { target: linux-x86_64, os: vmon-xlarge/from=stencil-ci }
+               - { target: linux-arm64, os: blacksmith-16vcpu-ubuntu-2204-arm }
                # The NDK's Linux toolchain is x86_64 only.
-               - { target: android-arm64, os: vmon-large/from=stencil-ci }
+               - { target: android-arm64, os: vmon-xlarge/from=stencil-ci }
                # Chromebooks (and the x86_64 emulator).
                - { target: android-x86_64, os: vmon-xlarge/from=stencil-ci }
       runs-on: ${{ matrix.os }}
@@ -319,18 +326,16 @@ jobs:
            if: ${{ !startsWith(matrix.target, 'linux-') || startsWith(matrix.target, 'linux-musl-') }}
            run: rustup toolchain install
 
-         # Restores the newest target directory and Cargo registry a main run
-         # saved, workspace crates included: .cargo/config.toml's checksum
-         # freshness and the restored mtimes below reuse them across
-         # checkouts, so a build recompiles only the crates changed since.
-         # glibc legs keep theirs, Cargo home included, in their container's
-         # target/almalinux (package-tern.sh).
-         # Main runs and release tags save one (SAVE_CACHE). A ref reads its
-         # own caches, then main's; vmon gives every tag run one shared scope,
-         # so a release starts from the newest cache any earlier release saved.
-         # Blacksmith legs do too only with its per-branch cache isolation
-         # off (Blacksmith dashboard settings).
+         # vmon legs start from stencil-ci's pre-built target/ (every vmon
+         # leg's, glibc legs' container one in target/almalinux), which
+         # .cargo/config.toml's checksum freshness reuses: a build recompiles
+         # only the crates changed since the template's commit. Blacksmith
+         # legs restore the newest target directory and Cargo registry a
+         # main or tag run saved (SAVE_CACHE), with the mtimes recorded with
+         # it; only with Blacksmith's per-branch cache isolation off
+         # (dashboard settings) does a release read an earlier release's.
          - name: Restore the build cache
+           if: startsWith(matrix.os, 'blacksmith-')
            uses: actions/cache/restore@v4
            with:
               path: |
@@ -347,15 +352,8 @@ jobs:
          # file would rerun and rebuild everything above it; files unchanged
          # since the restored cache was built get their mtimes back instead.
          - name: Restore unchanged files' mtimes
+           if: startsWith(matrix.os, 'blacksmith-')
            run: tools/build/cache-mtimes.py apply
-
-         # Inside the checkout, so glibc legs' container sees it under /src
-         # (package-tern.sh), and after the cache restore, so this run's
-         # client replaces any cached one.
-         - uses: actions/download-artifact@v4
-           with:
-              name: tern-web
-              path: target/tern-web/pkg
 
          # The Developer ID identity (PKCS #12) and the App Store Connect API
          # key as files; package-tern.sh signs, notarizes and staples with
@@ -423,32 +421,56 @@ jobs:
               APPLE_API_ISSUER_ID: ${{ startsWith(matrix.target, 'macos-') && secrets.APPLE_API_ISSUER_ID || '' }}
               TERN_ANDROID_KEYSTORE_PASSWORD: ${{ startsWith(matrix.target, 'android-') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
               TERN_WINDOWS_PAYLOAD_DIR: ${{ startsWith(matrix.target, 'windows-') && needs.version.outputs.publish == 'true' && format('{0}/tern', runner.temp) || '' }}
-              TERN_WEB_PKG: ${{ github.workspace }}/target/tern-web/pkg
            run: tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist
+
+         # A release's Windows payload (TERN_WINDOWS_PAYLOAD_DIR): the GUI app
+         # and the console launcher a typed `tern` runs, signed before they
+         # are archived. With signing best-effort (the default), here and
+         # below, a Cloud KMS or timestamp authority failure leaves the files
+         # unsigned instead of blocking the release; required fails it, skip
+         # signs nothing. codesign.ts replaces a file only after checking its
+         # signature. stencil-ci supplies Bun; codesign.ts and
+         # codesign-chain.pem are vendored from oh-my-pi's scripts/. Signed
+         # here rather than after the CI gate: only `publish` ships, and it
+         # still waits for the gate.
+         - name: Sign and verify tern.exe and tern.com
+           if: startsWith(matrix.target, 'windows-') && needs.version.outputs.publish == 'true' && needs.version.outputs.signing != 'skip'
+           continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
+           run: bun tools/build/codesign.ts sign "$RUNNER_TEMP/tern/tern.exe" "$RUNNER_TEMP/tern/tern.com"
+
+         - name: Archive the release payload
+           if: startsWith(matrix.target, 'windows-') && needs.version.outputs.publish == 'true'
+           working-directory: ${{ runner.temp }}
+           run: zip -qr -X "$GITHUB_WORKSPACE/dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}.zip" tern
 
          # The per-user installer around the leg's portable package: Inno
          # Setup under Wine in stencil-ci's amake/innosetup image, which
          # compiles for either architecture.
          - name: Build the installer
-           if: startsWith(matrix.target, 'windows-') && needs.version.outputs.publish != 'true'
+           if: startsWith(matrix.target, 'windows-')
            run: |
               version="${{ needs.version.outputs.version }}" target="${{ matrix.target }}"
               tools/build/package-tern-setup.sh "dist/Tern-$version-$target.zip" "$version" "${target#windows-}" dist
+
+         - name: Sign and verify the installer
+           if: startsWith(matrix.target, 'windows-') && needs.version.outputs.publish == 'true' && needs.version.outputs.signing != 'skip'
+           continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
+           run: bun tools/build/codesign.ts sign "dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}-setup.exe"
 
          # The tree the cache now matches, for the next run's mtimes. A failed
          # or cancelled build keeps the restored record: what changed since
          # still counts as changed.
          - name: Record the cache's source tree
-           if: env.SAVE_CACHE == 'true'
+           if: env.SAVE_CACHE == 'true' && startsWith(matrix.os, 'blacksmith-')
            run: tools/build/cache-mtimes.py record
 
          # Saved on main even when the build fails or is cancelled.
          - name: Own the container build cache
-           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/almalinux/cargo/env') != ''
+           if: always() && env.SAVE_CACHE == 'true' && startsWith(matrix.os, 'blacksmith-') && hashFiles('target/almalinux/cargo/env') != ''
            run: sudo chown -R "$(id -u):$(id -g)" target/almalinux
 
          - name: Save the build cache
-           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/.rustc_info.json', 'target/almalinux/.rustc_info.json') != ''
+           if: always() && env.SAVE_CACHE == 'true' && startsWith(matrix.os, 'blacksmith-') && hashFiles('target/.rustc_info.json', 'target/almalinux/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
@@ -458,22 +480,10 @@ jobs:
                  ~/.cargo/git/db
               key: tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-         # Unsigned release inputs are outside publish's tern-* pattern.
-         - name: Stage the Windows release payload
-           if: startsWith(matrix.target, 'windows-') && needs.version.outputs.publish == 'true'
-           uses: actions/upload-artifact@v4
-           with:
-              name: unsigned-${{ matrix.target }}
-              path: ${{ runner.temp }}/tern
-              if-no-files-found: error
-              compression-level: 0
-
          # macOS: the .zip installed Terns update from and the .dmg people
          # install from; Windows the .zip and the setup .exe; Android the
-         # .apk; elsewhere the portable package alone. Windows releases
-         # get both their packages from windows-sign instead.
+         # .apk; elsewhere the portable package alone.
          - uses: actions/upload-artifact@v4
-           if: ${{ !startsWith(matrix.target, 'windows-') || needs.version.outputs.publish != 'true' }}
            with:
               name: tern-${{ matrix.target }}
               path: |
@@ -489,76 +499,19 @@ jobs:
               if-no-files-found: error
               compression-level: 0
 
-   windows-sign:
-      name: Sign Windows ${{ matrix.arch }}
-      # Sign only after all package builds and CI succeed.
-      # `ci` is skipped when main's run gated the commit.
-      needs: [version, build, main-ci, ci]
-      if: >-
-         ${{ !cancelled() && needs.version.outputs.publish == 'true'
-         && needs.build.result == 'success'
-         && (needs.version.outputs.ci == 'skip' || (needs.main-ci.result == 'success'
-         && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success'))) }}
-      runs-on: vmon-large/from=stencil-ci
-      permissions:
-         contents: read
-         # The OIDC token tools/build/codesign.ts reaches the Cloud KMS
-         # signing key with.
-         id-token: write
-      strategy:
-         matrix:
-            arch: [x86_64, arm64]
-      env:
-         VERSION: ${{ needs.version.outputs.version }}
-         ARCH: ${{ matrix.arch }}
-      steps:
-         - uses: actions/checkout@v4
-           with:
-              clean: false
-         # stencil-ci supplies Bun; tools/build/codesign.ts and
-         # codesign-chain.pem are vendored from oh-my-pi's scripts/.
-         - uses: actions/download-artifact@v4
-           with:
-              name: unsigned-windows-${{ matrix.arch }}
-              path: ${{ runner.temp }}/tern
-
-         # The GUI app and the console launcher a typed `tern` runs. With
-         # signing best-effort (the default), here and below, a Cloud KMS or
-         # timestamp authority failure leaves the files unsigned instead of
-         # blocking the release; required fails it, skip signs nothing.
-         # codesign.ts replaces a file only after checking its signature.
-         - name: Sign and verify tern.exe and tern.com
-           if: needs.version.outputs.signing != 'skip'
-           continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
-           run: bun tools/build/codesign.ts sign "$RUNNER_TEMP/tern/tern.exe" "$RUNNER_TEMP/tern/tern.com"
-
-         - name: Archive the signed payload
-           working-directory: ${{ runner.temp }}
-           run: |
-              mkdir dist
-              zip -qr -X "dist/Tern-$VERSION-windows-$ARCH.zip" tern
-
-         - name: Build the installer from the release ZIP
-           run: tools/build/package-tern-setup.sh "$RUNNER_TEMP/dist/Tern-$VERSION-windows-$ARCH.zip" "$VERSION" "$ARCH" "$RUNNER_TEMP/dist"
-
-         - name: Sign and verify the installer
-           if: needs.version.outputs.signing != 'skip'
-           continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
-           run: bun tools/build/codesign.ts sign "$RUNNER_TEMP/dist/Tern-$VERSION-windows-$ARCH-setup.exe"
-
-         - uses: actions/upload-artifact@v4
-           with:
-              name: tern-windows-${{ matrix.arch }}
-              path: ${{ runner.temp }}/dist
-              if-no-files-found: error
-              compression-level: 0
-
+   # Only after every package build, the web client and the CI gate
+   # succeed; `ci` is skipped when main's run gated the commit.
    publish:
       name: Publish to build.stencil.so
-      needs: [version, windows-sign]
-      if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.windows-sign.result == 'success' }}
-      # The base image has Bun and openssl, which the signed manifest needs.
-      runs-on: vmon-small
+      needs: [version, web, build, main-ci, ci]
+      if: >-
+         ${{ !cancelled() && needs.version.outputs.publish == 'true'
+         && needs.web.result == 'success' && needs.build.result == 'success'
+         && (needs.version.outputs.ci == 'skip' || (needs.main-ci.result == 'success'
+         && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success'))) }}
+      # The base image has Bun and openssl, which the signed manifest needs;
+      # 8 vCPU hash, digest and upload the packages in parallel.
+      runs-on: vmon-large
       permissions:
          contents: read
          # The OIDC token build.stencil.so authenticates publishes with, and

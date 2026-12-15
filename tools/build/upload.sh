@@ -51,6 +51,10 @@ shift 2
 url=${BUILD_URL:-https://build.stencil.so}
 audience=${BUILD_AUDIENCE:-build.stencil.so}
 here=$(cd "$(dirname "$0")" && pwd)
+# Files hashed, digested and uploaded at once: a build is gigabytes.
+parallel=8
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
 # curl with the given arguments: prints the response body, or on an HTTP
 # error prints it to stderr and fails.
@@ -88,22 +92,50 @@ parse() {
 	fi
 }
 
-# Adds FILE:PLATFORM:ARCH[:KIND] to $files.
+# Adds FILE:PLATFORM:ARCH[:KIND] to $files, with the SHA-256 in
+# $work/sha256/NAME when hash_files wrote one.
 declare_file() {
 	parse "$1"
+	local name sha256
+	name=$(basename "$file")
 	size=$(stat -c%s "$file" 2>/dev/null || stat -f%z "$file")
-	sha256=$(shasum -a 256 "$file" | cut -d' ' -f1)
-	files=$(jq -c --arg name "$(basename "$file")" --arg platform "$platform" --arg arch "$arch" \
+	if [[ -f $work/sha256/$name ]]; then
+		sha256=$(<"$work/sha256/$name")
+	else
+		sha256=$(shasum -a 256 "$file" | cut -d' ' -f1)
+	fi
+	files=$(jq -c --arg name "$name" --arg platform "$platform" --arg arch "$arch" \
 		--arg kind "$kind" --argjson size "$size" --arg sha256 "$sha256" \
 		'. + [{name: $name, platform: $platform, arch: $arch, kind: $kind, size: $size, sha256: $sha256}]' <<<"$files")
 }
 
+# Writes each spec's SHA-256 to $work/sha256/NAME and each archive's tree
+# digest to $work/tree/NAME, $parallel files at a time.
+hash_files() {
+	local spec
+	mkdir -p "$work/sha256" "$work/tree"
+	for spec in "$@"; do
+		parse "$spec"
+		printf '%s\0' "$file" >>"$work/all"
+		if [[ $kind == archive ]]; then
+			printf '%s\0' "$file" >>"$work/archives"
+		fi
+	done
+	xargs -0 -P "$parallel" -I{} sh -c 'shasum -a 256 "$1" | cut -d" " -f1 >"$2/${1##*/}"' \
+		sh {} "$work/sha256" <"$work/all"
+	if [[ -f $work/archives ]]; then
+		xargs -0 -P "$parallel" -I{} sh -c 'bun "$1" "$2" >"$3/${2##*/}"' \
+			sh "$here/tree-digest.ts" {} "$work/tree" <"$work/archives"
+	fi
+}
+
+hash_files "$@"
 files='[]'
 trees=()
 for spec in "$@"; do
 	declare_file "$spec"
 	if [[ $kind == archive ]]; then
-		digest=$(bun "$here/tree-digest.ts" "$file")
+		digest=$(<"$work/tree/$(basename "$file")")
 		trees+=("tree ${digest%% *} $platform-$arch")
 	fi
 done
@@ -111,8 +143,6 @@ done
 # The signed manifest of every file above, signed and checked.
 : "${GITHUB_REPOSITORY:?not set: the manifest names the source repository}"
 : "${GITHUB_SHA:?not set: the manifest names the source commit}"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 manifest="$work/$product-build-manifest.txt"
 {
 	printf 'product %s\nversion %s\nchannel stable\nsource %s@%s\n' \
@@ -162,13 +192,19 @@ created=$(jq -n --arg version "$version" --arg notes "$notes" --argjson files "$
 id=$(jq -r .build.id <<<"$created")
 echo "created $product build $id ($version)"
 
+# Every file to its presigned URL, $parallel at a time; xargs fails when any
+# upload did.
 for spec in "$@"; do
 	parse "$spec"
 	name=$(basename "$file")
 	upload=$(jq -r --arg name "$name" '.uploads[] | select(.name == $name) | .url' <<<"$created")
-	echo "uploading $name"
-	request --retry 3 --upload-file "$file" "$upload"
-done
+	printf '%s\0%s\0' "$file" "$upload"
+done | xargs -0 -n 2 -P "$parallel" sh -c '
+	echo "uploading ${1##*/}"
+	if ! body=$(curl --fail-with-body --silent --show-error --retry 3 --upload-file "$1" "$2"); then
+		printf "%s\n" "$body" >&2
+		exit 1
+	fi' sh
 
 published=$(request --retry 3 --header "Authorization: Bearer $token" \
 	--data-binary '' \
