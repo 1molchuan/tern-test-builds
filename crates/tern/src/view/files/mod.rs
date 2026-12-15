@@ -13,8 +13,7 @@
 //! (the ref digest, [`crate::view::git::refs`]). They show only while the
 //! pane follows a git checkout ([`crate::view::git::focused_root`]): as
 //! one-click tabs in the title bar over the pane where it has room
-//! ([`band`], which also opens and hides the pane), else dropping down from
-//! the header's title ([`switch`]);
+//! ([`band`]), else dropping down from the header's title ([`switch`]);
 //! the chosen tab is kept ([`filetree::FilesTab`]). A git tab's body lies
 //! over the tree, which stays laid out (hidden, not removed), so coming
 //! back finds its rows and scroll as they were; the tree's keys apply on
@@ -23,8 +22,8 @@
 //! DOM:
 //!
 //! ```text
-//! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows; .band / .tabs: the title bar
-//!                            shows the pane's opener / its views, [`band`])
+//! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows; .tabs: the title bar shows
+//!                            the views, [`band`])
 //!   header.ft-head
 //!     button.ft-title  glyph · root name · host chip · chevron (the views' door, [`switch`])
 //!     div.ft-tools     pin · plugins · more (new file, collapse all, …) · hide
@@ -170,10 +169,8 @@ struct HeadProps {
 	tab:        FilesTab,
 	/// Whether the pane follows a git checkout.
 	in_repo:    bool,
-	/// The title bar over the pane shows its opener ([`band::holds`]).
-	band:       bool,
-	/// …and its views as one-click tabs, which no longer drop out of the
-	/// title ([`band::holds_views`]).
+	/// The title bar over the pane shows the views as one-click tabs, which
+	/// no longer drop out of the title ([`band::holds`]).
 	view_tabs:  bool,
 }
 
@@ -283,7 +280,6 @@ impl RetainedComponent for FilesPane {
 		ui!(patch doc, root =>
 			<nav class="ft"
 				class:offline={head.offline}
-				class:band={head.band}
 				class:tabs={head.view_tabs}
 				class:t-changes={head.tab == FilesTab::Changes}
 				class:t-refs={head.tab == FilesTab::Refs}
@@ -462,7 +458,7 @@ pub struct TreeView {
 	/// setting: the quick terminal's, hidden as it opens whatever the other
 	/// windows show ([`super::quick::mount`]).
 	pub own:      Option<bool>,
-	/// The pane's opener and views in the title bar over it.
+	/// The pane's views in the title bar over it.
 	pub band:     band::Band,
 	/// The slide in or out under way.
 	slide:        Option<Slide>,
@@ -651,7 +647,7 @@ pub fn show_tab(app: &mut Tern, tab: FilesTab) {
 /// Brings the views' column and the bodies to the tab shown.
 fn sync_tabs(app: &mut Tern) {
 	let repo = in_repo(app);
-	let menu = repo && !band::holds_views(app);
+	let menu = repo && !band::holds(app);
 	let shown = (tab(app), repo, menu);
 	let Some((_, tabs, _)) = switch_nodes(app) else {
 		return;
@@ -1382,8 +1378,7 @@ fn grip_up(app: &mut Tern, current: NodeId) {
 /// The header (root name, host chip, pin) and footer props.
 fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 	let files = &app.session.files;
-	let band = band::holds(app);
-	let view_tabs = band::holds_views(app);
+	let view_tabs = band::holds(app);
 	let plugins = app.plugins.files_buttons().to_vec();
 	let tab = tab(app);
 	let Some(root) = files.root() else {
@@ -1398,7 +1393,6 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 			plugins,
 			tab,
 			in_repo,
-			band,
 			view_tabs,
 			..HeadProps::default()
 		};
@@ -1431,7 +1425,6 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 		plugins,
 		tab,
 		in_repo,
-		band,
 		view_tabs,
 	}
 }

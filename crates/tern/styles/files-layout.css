@@ -8,22 +8,16 @@
 }
 /* The lead keeps its place; the session hairline ends the space its buttons
    don't take. Its margin takes back the gap after it.
-   The Files pane's opener and views (.tb-fv, view/files/band.rs) end --fv-end
-   before that hairline, at the pane's edge, in line with the pane header's
-   tools: right-aligned in the free band over the shown pane, gliding with
-   it; after the lead's buttons while
-   the pane hides (--ft-free 0), in room the lead keeps for the opener (a
-   26px segment on its 2px track) --fv-to after them, the session button
-   giving up the room it keeps before the hairline. Without room beside the
-   shown pane (.fv-out) they go, and so does the opener's room. .tb-fv-at
-   marks where they end, for band.rs to measure the room.
+   The Files pane's views (.tb-fv, view/files/band.rs) end --fv-end before
+   that hairline, at the pane's edge, in line with the pane header's tools:
+   right-aligned in the free band over the shown pane, gliding with it.
+   .tb-fv-at marks where they end, for band.rs to measure the room.
    Where only the session button's name stands in their way, it folds away
    (.st-icon), leaving the button its glyph; its frame (.nmw) is as wide as the
    name and its room (--st-nm, band.rs), so the fold glides from there to none
    on the panes' spring, the glyph standing still. */
 :root.lay-tiles.tabs-h #tabbar .tb-lead {
 	--st-to-tab: calc((var(--st-off) + var(--tb-gap) + 1px) / 2);
-	--fv-to: 4px;
 	--fv-end: 10px;
 	--fv-at: calc(var(--st-to-tab) - 1px + var(--fv-end));
 	--ft-free: max(
@@ -41,12 +35,6 @@
 	margin-right: calc(var(--ft-free) - var(--tb-gap));
 	&:has(> :not([hidden])) {
 		padding-right: var(--tb-gap);
-	}
-	&:not(.fv-out) {
-		padding-right: calc(var(--fv-to) + 30px + var(--fv-at));
-		.tn-session-tab {
-			margin-right: 0;
-		}
 	}
 	.tn-session-tab {
 		gap: 0;
@@ -105,10 +93,6 @@
 				opacity 0.15s var(--ease);
 		}
 	}
-}
-/* there the opener stands in for the pane tools' Files toggle */
-:root.lay-tiles.tabs-h #tabbar .tb-tools .tn-files-t {
-	display: none;
 }
 
 /* A local file over a remote pane shows why it cannot land. */

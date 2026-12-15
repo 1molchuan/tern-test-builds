@@ -1,13 +1,13 @@
 //! The Files pane's views in the title bar, over the pane.
 //!
 //! Tiles with horizontal tabs keep the band of the tab bar over the Files
-//! pane free (the lead's `--ft-free`, files-layout.css). The pane's views
-//! sit there as a small segmented control (`.tb-fv`, files.css), right
-//! aligned a gap before the pane's edge, gliding with it: Files, then in a
-//! git checkout Changes and Branches & tags (`file_tree.view_tabs`). A click
-//! on another view shows it; on the one shown, it hides the pane. While the
-//! pane is hidden the control is its Files segment alone, after the session
-//! button: the pane's opener, in place of the pane tools' Files toggle.
+//! pane free (the lead's `--ft-free`, files-layout.css). While the pane
+//! shows a git checkout, its views sit there as a small segmented control
+//! (`.tb-fv`, files.css), right aligned a gap before the pane's edge,
+//! gliding with it: Files, Changes and Branches & tags (unless
+//! `file_tree.view_tabs` is off). A click on another view shows it; on the
+//! one shown, it hides the pane, and the control fades out of the band: the
+//! pane tools' Files toggle opens it again.
 //!
 //! Where the band has no room for it beside the session button's name, the
 //! name folds away and the button keeps its glyph (its name still its
@@ -15,15 +15,14 @@
 //! pane, a large avatar: [`fit`] measures each frame), it leaves the band,
 //! the name comes back and the header's title drops the views down instead
 //! ([`super::switch`]), as in every other layout, where the control never
-//! shows. While it shows, the
-//! header leaves out what it says: the folder glyph, and the Changes
-//! sheet's ± (`.ft.band`, `.ft.tabs`).
+//! shows. While it shows, the header leaves out what it says: the folder
+//! glyph, and the Changes sheet's ± (`.ft.tabs`).
 //!
 //! DOM (the tab bar's `.tb-lead`, after the session button):
 //!
 //! ```text
-//! div.tb-fv[role=group]  (.open: the pane shows; .out: no room in the band, inert;
-//!                         the lead .fv-out with it, or .st-icon: the session name folded)
+//! div.tb-fv[role=group]  (.out: out of the band (pane hidden, no views or no room), inert;
+//!                         the lead .st-icon: the session name folded)
 //!   button.fv-b ×3       Files · Changes · Branches & tags (.on: shown)
 //! span.tb-fv-at          where the control ends while the pane shows ([`fit`])
 //! ```
@@ -35,7 +34,7 @@ use super::{FilesTab, Tern};
 use crate::view::{tabbar, zoom};
 
 /// Room (CSS px, the tab bar's zoom) kept between the lead's last button
-/// and the control (`--fv-to`, files-layout.css).
+/// and the control.
 const TO: f32 = 4.0;
 
 /// The session name's room (CSS px) beyond the name: 6 before it, 2 after
@@ -109,46 +108,41 @@ pub fn mount(app: &mut Tern) {
 	sync(app);
 }
 
-/// A click on `tab`'s segment: the pane opens on its last view while hidden;
-/// shown, the view it shows hides it and another view shows.
+/// A click on `tab`'s segment: the view shown hides the pane; another view
+/// shows.
 fn pick(app: &mut Tern, tab: FilesTab) {
-	if !super::shows(app) || tab == super::tab(app) {
+	if tab == super::tab(app) {
 		super::toggle(app);
 	} else {
 		super::switch::choose(app, tab);
 	}
 }
 
-/// Whether the control shows in the band beside the shown pane.
+/// Whether the pane has views to switch: a git checkout, with View tabs on.
+fn views(app: &Tern) -> bool {
+	super::in_repo(app) && app.session.settings.file_tree.view_tabs
+}
+
+/// Whether the control shows the views in the band beside the shown pane.
 pub(super) fn holds(app: &Tern) -> bool {
 	let band = &app.tree.band;
-	band.here && band.fit != Fit::Out && super::shows(app)
+	band.here && band.fit != Fit::Out && super::shows(app) && views(app)
 }
 
-/// Whether the control in the band shows the views: it [`holds`] the pane's
-/// opener and, in a git checkout, its views (unless View tabs is off).
-pub(super) fn holds_views(app: &Tern) -> bool {
-	holds(app) && super::in_repo(app) && app.session.settings.file_tree.view_tabs
-}
-
-/// Brings the control up to the pane: hidden, its Files segment alone; shown,
-/// its views with the one shown marked, or out of the band without room.
+/// Brings the control up to the pane: its views with the one shown marked
+/// while it [`holds`] them, else faded out of the band.
 pub fn sync(app: &mut Tern) {
 	let root = app.tree.band.root;
 	if root == NodeId::default() {
 		return;
 	}
-	let open = super::shows(app);
-	let views = open && super::in_repo(app) && app.session.settings.file_tree.view_tabs;
+	let out = !holds(app);
 	let shown = super::tab(app);
-	let out = open && app.tree.band.fit == Fit::Out;
 	let lead = tabbar::lead(app);
-	app.ui.toggle_class(lead, "fv-out", out);
 	app.ui
-		.toggle_class(lead, "st-icon", open && app.tree.band.fit == Fit::Icon);
+		.toggle_class(lead, "st-icon", !out && app.tree.band.fit == Fit::Icon);
 	app.ui
-		.memo::<Band, _>(root, (open, views, shown, out, stencil_i18n::revision()), |doc, root| {
-			doc.toggle_class(root, "open", open);
+		.memo::<Band, _>(root, (shown, out, stencil_i18n::revision()), |doc, root| {
 			doc.toggle_class(root, "out", out);
 			if out {
 				doc.set_attr(root, "inert", true);
@@ -157,17 +151,8 @@ pub fn sync(app: &mut Tern) {
 			}
 			let buttons = doc.children(root).to_vec();
 			for (&button, tab) in buttons.iter().zip(VIEWS) {
-				let on = open && (tab == shown || !views);
-				let title = if on || !open {
-					super::toggle_title(open)
-				} else {
-					view_name(tab).into_owned()
-				};
-				if tab == FilesTab::Files || views {
-					doc.remove_attr(button, "hidden");
-				} else {
-					doc.set_attr(button, "hidden", true);
-				}
+				let on = tab == shown;
+				let title = if on { super::toggle_title(true) } else { view_name(tab).into_owned() };
 				doc.toggle_class(button, "on", on);
 				doc.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
 				doc.set_attr(button, "title", title);
@@ -179,9 +164,9 @@ pub fn sync(app: &mut Tern) {
 /// (each frame, after layout): from the lead's last button and [`TO`] to
 /// where it ends (`.tb-fv-at`, a gap before the pane's edge), counted as if
 /// the session button showed its name whole, then as if it showed none
-/// ([`Fit`]). The lead keeps the opener's room only while the control is in
-/// the band, and the name keeps its width however much of it shows, so the
-/// room measured is the same whatever the answer: no answer flips the next.
+/// ([`Fit`]). The name keeps its width however much of it shows and nothing
+/// else in the lead hangs on the answer, so the room measured is the same
+/// whatever the answer: no answer flips the next.
 pub fn fit(app: &mut Tern) {
 	let Band { root, at, here, fit, .. } = app.tree.band;
 	if root == NodeId::default() {
@@ -205,7 +190,7 @@ pub fn fit(app: &mut Tern) {
 	}
 	// Measured once the pane's room is the stage's (`sync_width`), not in
 	// a frame between the pane turning on and its sync.
-	if now_here && app.tree.open && super::shows(app) {
+	if now_here && app.tree.open && super::shows(app) && views(app) {
 		let lead = tabbar::lead(app);
 		let children = app.ui.children(lead).to_vec();
 		let mut start = app.ui.rect(lead).raw().x;

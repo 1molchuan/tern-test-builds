@@ -217,7 +217,7 @@
 	display: flex;
 	flex: none;
 	color: var(--t3);
-	.ft.band & {
+	.ft.tabs & {
 		display: none;
 	}
 	.ico,
@@ -1351,9 +1351,9 @@ html.lay-studio {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
 }
-/* the pane's opener and views in the title bar over it (view/files/band.rs), where the band is (files-layout.css): a
-   small segmented control of glyphs on a soft track, the view shown a lifted card, as the Changes list/tree toggle;
-   the pane hidden, its Files segment alone. Out of room, it fades and leaves the band to the header's title */
+/* the pane's views in the title bar over it (view/files/band.rs), where the band is (files-layout.css): a small
+   segmented control of glyphs on a soft track, the view shown a lifted card, as the Changes list/tree toggle. The
+   pane hidden, it fades out; out of room, it fades and leaves the band to the header's title */
 .tb-fv,
 .tb-fv-at {
 	display: none;
@@ -1380,9 +1380,6 @@ html.lay-studio {
 		transition:
 			color 0.15s var(--ease),
 			background-color 0.15s var(--ease);
-		&[hidden] {
-			display: none;
-		}
 		.ico {
 			width: 13px;
 			height: 13px;
