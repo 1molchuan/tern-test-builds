@@ -86,6 +86,10 @@ versions (`src/changelog.rs`).
 - With pane headers on, the open tab of a split shows only its block icons, since the headers already name its panes
 - A tab's hover card shows each pane's full name, an omp session's title included, wrapping long names instead of cutting them short
 
+#### Remote
+
+- The host's log names the path when a file a remote client asked for can't be opened
+
 ### Fixed
 
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke

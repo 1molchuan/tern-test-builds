@@ -2171,6 +2171,9 @@ impl State {
 					.and_then(|()| dunce::canonicalize(&file))
 					.map(|canonical| (canonical, true))
 					.map_err(Error::from);
+				if let Err(error) = &result {
+					tracing::warn!(id, path = %file.display(), error = %error, "cannot resolve file to open");
+				}
 				let _ = tx.send(Msg::Resolved { conn, id, result, note: Some(note) });
 			});
 			return;
@@ -2178,6 +2181,9 @@ impl State {
 		let path = expand_home(path);
 		self.pool.run(move || {
 			let result = resolve(&path, create).map_err(Error::from);
+			if let Err(error) = &result {
+				tracing::warn!(id, path = %path.display(), error = %error, "cannot resolve file to open");
+			}
 			let _ = tx.send(Msg::Resolved { conn, id, result, note: None });
 		});
 	}
@@ -2204,7 +2210,6 @@ impl State {
 		let (path, exists) = match result {
 			Ok(resolved) => resolved,
 			Err(error) => {
-				tracing::warn!(id, error = %error, "cannot resolve file to open");
 				return self.send(conn, Reply::Failed { id, error });
 			},
 		};
