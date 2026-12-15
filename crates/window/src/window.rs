@@ -2080,6 +2080,13 @@ pub fn checked_surface(
 	scope.end().and(surface)
 }
 
+/// `D`'s name without its path (`Tern`, `Pet`): which window a frame span
+/// in a profile belongs to.
+fn doc_name<D>() -> &'static str {
+	let name = std::any::type_name::<D>();
+	name.rsplit("::").next().unwrap_or(name)
+}
+
 impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn attached(&mut self, host: &mut Host) {
 		crate::perf::launch_mark("attached");
@@ -2316,7 +2323,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.present_held(host, held);
 			return;
 		}
-		let _frame = tracing::trace_span!("frame").entered();
+		let _frame = tracing::trace_span!("frame", doc = doc_name::<D>()).entered();
 		self.flush_move(host);
 		self.scrolls.frame(time.now, time.target);
 		self.send_scrolls(host);
