@@ -230,6 +230,7 @@ versions (`src/changelog.rs`).
 - On X11, an agent clicking in a browser block that just moved or reopened no longer closes Tern
 - Tern no longer freezes for a moment every two seconds while a Bluetooth trackpad or other device with a battery is connected
 - `hyprctl`, `swaymsg` and `niri msg` work in panes: they keep `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `I3SOCK` and `NIRI_SOCKET`
+- Clicking a Tern notification brings its window forward on Wayland desktops whose notification service hands over an activation token
 
 #### Plugins
 

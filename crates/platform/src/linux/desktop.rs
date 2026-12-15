@@ -423,6 +423,17 @@ impl State {
 					self.waker.send(Message::Settings(self.settings));
 				}
 			},
+			// Sent just before `ActionInvoked` (Desktop Notifications 1.2):
+			// the token of the click, with which the window may take focus.
+			#[cfg(feature = "notifications")]
+			(NOTIFICATIONS, "ActivationToken") => {
+				let Ok((server, token)) = body.deserialize::<(u32, &str)>() else {
+					return;
+				};
+				if self.shown.contains_key(&server) && !token.is_empty() {
+					self.waker.send(Message::ActivationToken(token.to_owned()));
+				}
+			},
 			#[cfg(feature = "notifications")]
 			(NOTIFICATIONS, "ActionInvoked") => {
 				let Ok((server, action)) = body.deserialize::<(u32, &str)>() else {

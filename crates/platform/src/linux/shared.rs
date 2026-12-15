@@ -162,6 +162,9 @@ pub enum Message {
 	Event(u64, Event),
 	/// The desktop's settings changed.
 	Settings(DesktopSettings),
+	/// The notification service handed over the activation token of the
+	/// user's action on a notification, just before telling which one.
+	ActivationToken(String),
 	/// A second launch forwarded its command line.
 	SecondInstance,
 	/// The user chose a row of window `id`'s tray menu.
@@ -444,6 +447,11 @@ pub struct Shared {
 	pub desktop:  Option<super::desktop::Desktop>,
 	/// The desktop's settings.
 	pub settings: Cell<DesktopSettings>,
+	/// The activation token of the user's last action on a notification,
+	/// until a window activates with it: a compositor moves focus only for
+	/// a token of a recent input event, and the window's own last one went
+	/// with the focus.
+	pub activation_token: RefCell<Option<String>>,
 	/// The app's answer to the drag event being handled.
 	pub drop:     DropAnswer,
 	/// Id of the next window.
@@ -478,6 +486,7 @@ impl Shared {
 			desktop: super::desktop::Desktop::start(&waker),
 			waker,
 			settings: Cell::new(DesktopSettings::default()),
+			activation_token: RefCell::new(None),
 			drop: DropAnswer::default(),
 			next_window: Cell::new(1),
 			quitting: Cell::new(false),
@@ -571,6 +580,9 @@ impl Shared {
 					}
 				},
 				Message::Settings(settings) => self.set_settings(settings),
+				Message::ActivationToken(token) => {
+					self.activation_token.replace(Some(token));
+				},
 				#[cfg(feature = "tray")]
 				Message::Menu(id, command) => {
 					if let Some(win) = self.window(id) {
