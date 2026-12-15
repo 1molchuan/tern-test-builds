@@ -276,6 +276,7 @@ versions (`src/changelog.rs`).
 
 - The notification sheet no longer duplicates actions above Carly. Open pane, Ask Carly and Dismiss are in the notification’s ⋯ menu.
 - The terminal toolbar no longer shows through the Settings header on phones.
+- Databases settings no longer crash on phones, including when searching Settings.
 - Pages from a computer's `localhost` load again on iPhone after the phone was locked, without restarting Tern
 - Opening a `localhost` page again on iPhone no longer sends Tern's own gate address to the page's server
 - A long press in a chat's composer on Android shows Cut, Copy, Paste and Select All again and keeps the word it selected

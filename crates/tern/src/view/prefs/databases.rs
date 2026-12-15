@@ -1212,8 +1212,7 @@ fn phone_colors(
 		</div>
 	);
 	let [(fg, _), (bg, _)] = fields;
-	let paint = move |doc: &mut Document| {
-		let (f, b) = super::with_model(doc, prefs, |m| (fg(&m.settings), bg(&m.settings)));
+	let paint = move |doc: &mut Document, f: Option<String>, b: Option<String>| {
 		let mut style = InlineStyle::new();
 		if let Some(f) = &f {
 			style = style.with_text(P::Color, f);
@@ -1229,7 +1228,7 @@ fn phone_colors(
 		);
 		doc.set_text(hex, &shown);
 	};
-	paint(doc);
+	paint(doc, fg(&model.settings), bg(&model.settings));
 	let theme = stencil_i18n::tr!("prefs.databases.theme");
 	for ((get, set), what) in fields.into_iter().zip(color_parts()) {
 		let field = doc.create(Tag::Label);
@@ -1239,7 +1238,10 @@ fn phone_colors(
 		);
 		color(doc, prefs, model, field, &color_label(label, &what), &theme, get, set);
 	}
-	doc.on(ed, EventKind::Input, move |doc: &mut Document, _| paint(doc));
+	doc.on(ed, EventKind::Input, move |doc: &mut Document, _| {
+		let (f, b) = super::with_model(doc, prefs, |m| (fg(&m.settings), bg(&m.settings)));
+		paint(doc, f, b);
+	});
 }
 
 fn color_parts() -> [std::borrow::Cow<'static, str>; 2] {
