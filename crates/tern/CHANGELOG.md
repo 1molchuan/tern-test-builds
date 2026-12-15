@@ -13,22 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Added
-
-#### omp & agent chats
-
-- **Remote live voice**: omp's `/live` on another machine can talk through the microphone and speaker of the Tern you view it from, with echo cancellation, noise suppression and auto gain (Settings › Agents › Live voice)
-- Click a pasted-text chip or its inline label in omp's composer to edit its text in the draft editor
-
-### Fixed
-
-- Searching the palette for Go to line, Wrap lines, Next change or Previous change no longer lists the language server commands
-
-#### omp & agent chats
-
-- Pasted text in omp opens as text again in the draft editor (⌃G, Ctrl+G) when Nerd Font icons are active
-- Keys typed the moment the draft editor opens land at the caret instead of jumping to the start of the text
-
 ## 0.9.57
 
 ### Breaking Changes
@@ -65,7 +49,9 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Remote live voice**: omp's `/live` on another machine can talk through the microphone and speaker of the Tern you view it from, with echo cancellation, noise suppression and auto gain (Settings › Agents › Live voice)
 - Click inline code to copy it, and rest on a commit hash to see the commit or click it to open its diffs
+- Click a pasted-text chip or its inline label in omp's composer to edit its text in the draft editor
 - `/btw` notes can Follow up, or Steer with this to send the side conversation to the main chat
 - Minimize omp's Console while its program keeps running
 - Choose what omp's composer bar shows in omp's Settings › Appearance › Composer Bar
@@ -167,6 +153,7 @@ versions (`src/changelog.rs`).
 - Changing a setting keeps a symlinked `settings.json` a link
 - Folder pickers find dot-folders such as `~/.agents`
 - `tern wait` returns once the command's output is on its block, including two-line prompts with `--until prompt`
+- Searching the palette for Go to line, Wrap lines, Next change or Previous change no longer lists the language server commands
 
 #### omp & agent chats
 
@@ -187,6 +174,8 @@ versions (`src/changelog.rs`).
 - Charts give their first six series distinct colors in every theme
 - The Spine and Console chat styles line up their composer, context bar, headings and icons
 - Queued messages in Console stay aligned with the composer in wide panes
+- Pasted text in omp opens as text again in the draft editor (⌃G, Ctrl+G) when Nerd Font icons are active
+- Keys typed the moment the draft editor opens land at the caret instead of jumping to the start of the text
 
 #### iOS & Android
 
