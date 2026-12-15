@@ -86,6 +86,7 @@ versions (`src/changelog.rs`).
 - Settings › General › Updates can stop the release notes from opening after Tern updates; the palette's What's new still shows them
 - Scripts without an extension are highlighted and get a language server from their `#!` line
 - File editors use language servers Zed downloaded when the host's PATH has none
+- On laptops with two graphics chips (Windows and Linux), the Automatic renderer draws with the integrated GPU so the discrete one can sleep; Settings › Advanced › Rendering › Renderer › GPU still picks it
 
 #### omp & agent chats
 

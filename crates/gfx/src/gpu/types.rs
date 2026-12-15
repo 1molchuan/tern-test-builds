@@ -834,7 +834,8 @@ pub struct AdapterInfo {
 	/// A low-power GPU beside a high-performance one (an Intel Mac's
 	/// integrated GPU); false where the API does not say.
 	pub low_power: bool,
-	/// It drives no display (Metal's `isHeadless`); false elsewhere.
+	/// It drives no display (Metal's `isHeadless`, a DXGI adapter without
+	/// outputs); false elsewhere.
 	pub headless:  bool,
 }
 

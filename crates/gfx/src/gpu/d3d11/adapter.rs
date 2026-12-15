@@ -219,6 +219,10 @@ fn probe(raw: IDXGIAdapter1, validate: bool) -> Option<Adapter> {
 	} else {
 		AdapterKind::Discrete
 	};
+	// An adapter with no outputs drives no display: an Optimus laptop's
+	// discrete GPU, whose frames reach the panel through the integrated one.
+	// SAFETY: a plain query of the adapter's first output.
+	let headless = unsafe { raw.EnumOutputs(0) }.is_err();
 	let info = AdapterInfo {
 		name,
 		vendor: desc.VendorId,
@@ -226,7 +230,7 @@ fn probe(raw: IDXGIAdapter1, validate: bool) -> Option<Adapter> {
 		api: Api::Direct3D11,
 		driver: driver_version(&raw),
 		low_power: false,
-		headless: false,
+		headless,
 	};
 	Some(Adapter { raw, info, software, warp, validate })
 }

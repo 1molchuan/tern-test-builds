@@ -195,11 +195,15 @@ pub fn translucent_windows() -> bool {
 /// Which device draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GpuChoice {
-	/// The system's pick (the discrete GPU; the Intel one on Intel Macs that
-	/// pair it with an AMD GPU), skipping adapters whose [`GpuInfo::name`] is in
-	/// `avoid` (ones that hung before): an integrated GPU (headless allowed)
-	/// when one is left, else the CPU renderer where there is one (not on
-	/// macOS, which keeps the GPU that hung).
+	/// The system's pick: the discrete GPU, but on a hybrid laptop (Windows
+	/// and Linux: Optimus or switchable graphics, where the integrated GPU
+	/// drives the display) the integrated one, so the discrete GPU sleeps;
+	/// the Intel one on Intel Macs that pair it with an AMD GPU. Adapters
+	/// whose [`GpuInfo::name`] is in `avoid` (ones that hung before) are
+	/// skipped: another GPU (integrated first, headless allowed) when one is
+	/// left, else the CPU renderer where there is one (not on macOS, which
+	/// keeps the GPU that hung). [`Self::Discrete`] still asks for the
+	/// discrete GPU.
 	Auto {
 		/// Names of adapters not to draw on.
 		avoid: Vec<String>,
@@ -534,16 +538,22 @@ async fn pick(
 	};
 	#[cfg(not(any(target_os = "macos", wasm)))]
 	let (first, rest, cpu) = {
-		let policy = Policy {
-			forced,
-			prefer,
-			low_power: choice == GpuChoice::Integrated,
-			linux: cfg!(target_os = "linux"),
-		};
 		let infos: Vec<gpu::AdapterInfo> = adapters
 			.iter()
 			.map(|adapter| adapter.info().clone())
 			.collect();
+		let low_power = match &choice {
+			GpuChoice::Integrated => true,
+			GpuChoice::Auto { .. } => {
+				let hybrid = hybrid(&infos, drives_display());
+				if hybrid {
+					tracing::info!("hybrid graphics: drawing on the integrated gpu that drives the display");
+				}
+				hybrid
+			},
+			GpuChoice::Discrete | GpuChoice::Cpu => false,
+		};
+		let policy = Policy { forced, prefer, low_power, linux: cfg!(target_os = "linux") };
 		let mut adapters: Vec<Option<gpu::Adapter>> = adapters.into_iter().map(Some).collect();
 		let mut order = rank(&infos, policy).into_iter().filter_map(|(at, reason)| {
 			let adapter = adapters.get_mut(at)?.take()?;
@@ -568,6 +578,62 @@ async fn pick(
 		(first, rest, cpu)
 	};
 	Ok(Picked { first, rest, cpu, cpu_missing })
+}
+
+/// Whether `adapters` are a hybrid system's (a laptop with Optimus or
+/// switchable graphics): a discrete GPU beside an integrated one that
+/// `drives` the display. [`GpuChoice::Auto`] draws on the integrated GPU
+/// there: a terminal needs none of the discrete one's power, which would
+/// otherwise stay awake (and warm) the whole time Tern runs, every frame
+/// copied over to the integrated GPU's display.
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
+fn hybrid(adapters: &[gpu::AdapterInfo], drives: impl Fn(&gpu::AdapterInfo) -> bool) -> bool {
+	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
+	adapters
+		.iter()
+		.any(|info| info.kind == gpu::AdapterKind::Discrete && hardware(info))
+		&& adapters.iter().any(|info| {
+			info.kind == gpu::AdapterKind::Integrated && hardware(info) && drives(info)
+		})
+}
+
+/// Whether an adapter drives a display, as [`hybrid`] asks: on Windows a
+/// Direct3D adapter with outputs (DXGI lists the panel's on the integrated
+/// GPU of an Optimus laptop, none on its discrete one; a desktop's monitors
+/// hang off its discrete GPU); on Linux a GPU of the boot display's vendor
+/// (`/sys/class/drm/card*/device/boot_vga`, what Mesa's device selection
+/// reads); nowhere else.
+#[cfg(not(any(target_os = "macos", wasm)))]
+fn drives_display() -> impl Fn(&gpu::AdapterInfo) -> bool {
+	#[cfg(windows)]
+	{
+		|info: &gpu::AdapterInfo| info.api == gpu::Api::Direct3D11 && !info.headless
+	}
+	#[cfg(target_os = "linux")]
+	{
+		let boot = boot_vga_vendor();
+		move |info: &gpu::AdapterInfo| boot.is_some_and(|vendor| vendor == info.vendor)
+	}
+	#[cfg(not(any(windows, target_os = "linux")))]
+	{
+		|_: &gpu::AdapterInfo| false
+	}
+}
+
+/// The PCI vendor id of the GPU the firmware booted the display on: the
+/// DRM card whose `boot_vga` is 1.
+#[cfg(target_os = "linux")]
+fn boot_vga_vendor() -> Option<u32> {
+	let cards = std::fs::read_dir("/sys/class/drm").ok()?;
+	cards.flatten().find_map(|card| {
+		let device = card.path().join("device");
+		let boot = std::fs::read_to_string(device.join("boot_vga")).ok()?;
+		if boot.trim() != "1" {
+			return None;
+		}
+		let vendor = std::fs::read_to_string(device.join("vendor")).ok()?;
+		u32::from_str_radix(vendor.trim().trim_start_matches("0x"), 16).ok()
+	})
 }
 
 /// PCI vendor id of Intel's GPUs, as Vulkan and GL (from the vendor
@@ -821,7 +887,7 @@ fn avoid_hung(avoid: &[String], first: &mut Candidate, rest: &mut Vec<Candidate>
 		tracing::info!(
 			%avoided,
 			adapter = %adapter.info().name,
-			"avoiding a gpu that hung before; drawing on the low-power gpu"
+			"avoiding a gpu that hung before; drawing on another gpu"
 		);
 	}
 	*first = Candidate { adapter, reason: Reason::AvoidHung };
@@ -1183,7 +1249,7 @@ mod tests {
 			AdapterKind::{self, Cpu, Discrete, Integrated, Other},
 			Api::{self, Direct3D11, OpenGl, OpenGlEs, Vulkan},
 		},
-		is_nvk_kepler, is_software, rank,
+		hybrid, is_nvk_kepler, is_software, rank,
 	};
 
 	/// Linux's defaults with no `STENCIL_GPU_API`, asking for high performance.
@@ -1214,6 +1280,23 @@ mod tests {
 	/// Mesa's software rasterizer on `api`.
 	fn mesa_software(api: Api) -> AdapterInfo {
 		adapter(api, Cpu, 0x1_0005, "llvmpipe (LLVM 17.0.6, 256 bits)")
+	}
+
+	#[test]
+	fn a_hybrid_laptop_is_a_discrete_gpu_beside_an_integrated_one_driving_the_display() {
+		let laptop = [
+			adapter(Direct3D11, Discrete, 0x10de, "NVIDIA GeForce GTX 860M"),
+			adapter(Direct3D11, Integrated, INTEL, "Intel(R) HD Graphics 4600"),
+		];
+		let integrated_drives = |info: &AdapterInfo| info.kind == Integrated;
+		assert!(hybrid(&laptop, integrated_drives));
+		// Automatic then ranks it as Integrated GPU does: the integrated GPU first.
+		let low_power = Policy { low_power: true, linux: false, ..LINUX };
+		assert_eq!(rank(&laptop, low_power)[0], (1, Reason::Hardware));
+		// A desktop whose monitors hang off the discrete GPU keeps it.
+		assert!(!hybrid(&laptop, |info: &AdapterInfo| info.kind == Discrete));
+		// No discrete GPU: nothing to spare.
+		assert!(!hybrid(&laptop[1..], integrated_drives));
 	}
 
 	#[test]
