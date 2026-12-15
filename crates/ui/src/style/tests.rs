@@ -598,6 +598,24 @@ fn container_bound_tracks_inherited_cell_length_and_local_width() {
 }
 
 #[test]
+fn container_bound_scales_a_unitless_extremum_by_a_length() {
+	let mut doc = doc_with(
+		".diff { container: c / inline-size; width: 200px; --cw: 10px; --tab: 4 }
+		@container c (width > calc(max(2 * var(--tab) + 11, 3) * var(--cw))) { .leaf { opacity: .5 } }",
+	);
+	let body = doc.body();
+	let diff = el(&mut doc, body, Tag::Div, "diff");
+	let leaf = el(&mut doc, diff, Tag::Div, "leaf");
+	let opacity = |doc: &mut Document| {
+		doc.update(doc.now);
+		doc.nodes[leaf].style.computed.number(Property::Opacity)
+	};
+	assert_eq!(opacity(&mut doc), Some(0.5), "19 cells of 10px fit in 200px");
+	doc.set_style(diff, "--tab: 8");
+	assert_eq!(opacity(&mut doc), Some(1.), "27 cells do not");
+}
+
+#[test]
 fn container_nested_breakpoints_settle_and_resize() {
 	let mut doc = doc_with(
 		".query { container: pane / inline-size; width:4px; height:12px }

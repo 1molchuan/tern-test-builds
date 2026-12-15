@@ -619,10 +619,24 @@ fn fold_additive(a: Calc, b: Calc, sign: f32) -> Calc {
 	}
 }
 
-/// Folds `min()` / `max()` when every argument shares a unit.
+/// Folds `min()` / `max()` when every argument is a number or every one
+/// shares a unit.
 fn fold_extremum(items: Vec<Calc>, min: bool) -> Calc {
 	let items: Vec<Calc> = items.into_iter().map(Calc::simplify).collect();
+	if let Some(n) = number_extremum(&items, min) {
+		return Calc::Number(n);
+	}
 	same_unit_extremum(&items, min).map_or_else(|| rebuild_extremum(items, min), Calc::Leaf)
+}
+
+/// The folded extremum when every item is a unitless number.
+fn number_extremum(items: &[Calc], min: bool) -> Option<f32> {
+	let mut acc: Option<f32> = None;
+	for item in items {
+		let Calc::Number(n) = *item else { return None };
+		acc = Some(acc.map_or(n, |a| if min { a.min(n) } else { a.max(n) }));
+	}
+	acc
 }
 
 /// The folded extremum when every item is a plain length of one unit.
