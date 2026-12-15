@@ -199,6 +199,7 @@ versions (`src/changelog.rs`).
 - The session daemon no longer shows up as a second Tern in the Dock or keeps `open -a Tern` from opening a window
 - The Disk widget follows the free space as it changes instead of keeping its first reading
 - Programs started before an update keep access to iCloud Drive and Tern's other permissions
+- The menu bar icon's tooltip no longer stays floating above other apps
 
 #### Windows
 

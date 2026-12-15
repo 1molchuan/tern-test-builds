@@ -1984,7 +1984,13 @@ impl StencilView {
 			(true, true) => NSCellImagePosition::ImageOnly,
 			(false, _) => NSCellImagePosition::NoImage,
 		});
-		button.setToolTip(tray.tooltip.as_deref().map(NSString::from_str).as_deref());
+		// Setting a tool tip, even the same, has AppKit drop the one it
+		// shows without hiding its window: from a menu bar item of an app
+		// in the background that window then floats above every app.
+		let shown = button.toolTip().map(|t| t.to_string());
+		if shown.as_deref() != tray.tooltip.as_deref() {
+			button.setToolTip(tray.tooltip.as_deref().map(NSString::from_str).as_deref());
+		}
 		let built = tray
 			.menu
 			.as_ref()
