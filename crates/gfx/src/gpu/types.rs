@@ -877,10 +877,12 @@ impl Caps {
 	/// ([`Self::samples`] or [`Self::depth_samples`]); 1 without one.
 	#[must_use]
 	pub fn samples_up_to(counts: u32, wanted: u32) -> u32 {
-		[8, 4, 2]
-			.into_iter()
-			.find(|&n| n <= wanted && counts & (1 << n) != 0)
-			.unwrap_or(1)
+		Self::sample_counts(counts).find(|&n| n <= wanted).unwrap_or(1)
+	}
+
+	/// All sample counts the renderer can select, highest first.
+	pub(crate) fn sample_counts(counts: u32) -> impl Iterator<Item = u32> {
+		[8, 4, 2, 1].into_iter().filter(move |&n| n == 1 || counts & (1 << n) != 0)
 	}
 }
 

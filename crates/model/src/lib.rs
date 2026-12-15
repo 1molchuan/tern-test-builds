@@ -41,6 +41,8 @@ use stencil_ui::{
 	headless::{self, Phase},
 };
 
+#[cfg(windows)]
+pub use self::render::register_pipelines;
 pub use self::{
 	build::{Built, Texture, Textures, build},
 	fence::{settle_models, source_at as fence_source},

@@ -127,6 +127,8 @@ pub use gpu::Error;
 pub use gradient::{AlphaInterpolation, Gradient, GradientColorSpace, GradientGeometry, Spread};
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
+#[cfg(all(windows, feature = "custom-gpu"))]
+pub use node::register_node_pipelines;
 #[cfg(feature = "custom-gpu")]
 pub use node::{NodeEncode, NodeState, NodeUpload, RenderNode};
 pub use options::RenderOptions;
@@ -934,10 +936,16 @@ impl Gpu {
 	/// pool thread, the copies a frame draws into an 8-bit drawable with (its
 	/// retained canvas, and the fragments composited over it as a scroll or
 	/// a hoisted view first does), which frames would otherwise compile as
-	/// they first need them.
+	/// they first need them. Direct3D instead finishes all shader variants
+	/// here: even a single cold FXC invocation can take seconds.
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+		#[cfg(windows)]
+		if self.api() == gpu::Api::Direct3D11 {
+			pipes.warm_d3d11(&self.device);
+			return;
+		}
 		pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
 	}
 

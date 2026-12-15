@@ -18,12 +18,12 @@ use crate::{
 	renderer::{Shared, TARGET_FORMAT},
 };
 
-/// The noise pipeline and the layout of its parameters, built when the first
-/// noise draws ([`Shared::turbulence_pipe`]).
+/// The noise pipeline and the layout of its parameters, shared by every
+/// renderer of the device.
 #[derive(Debug)]
 pub struct TurbulencePipe {
 	layout:   gpu::Layout,
-	pipeline: gpu::Pipeline,
+	pub(crate) pipeline: gpu::Pipeline,
 }
 
 /// A noise render [`Canvas::encode_turbulence`] draws this frame.
@@ -46,7 +46,7 @@ const PARAMS: [Entry; 1] = [Entry {
 }];
 
 impl TurbulencePipe {
-	fn new(device: &gpu::Device) -> Self {
+	pub(crate) fn new(device: &gpu::Device) -> Self {
 		let _span = tracing::debug_span!("turbulence_pipeline").entered();
 		let layout = device.layout(&LayoutDesc { label: "stencil turbulence", groups: &[&PARAMS] });
 		let shader = crate::renderer::shader(
@@ -90,9 +90,7 @@ impl Canvas {
 		grid: DeferredGrid,
 	) -> u64 {
 		let device = &gpu.device;
-		let pipe = sh
-			.turbulence_pipe
-			.get_or_insert_with(|| TurbulencePipe::new(device));
+		let pipe = sh.pipes.turbulence(device);
 		// A uniform buffer holds whole binding units.
 		let block = size_of::<TurbulenceParams>();
 		let mut contents = vec![0; block.next_multiple_of(UNIFORM_ALIGN as usize)];
@@ -124,7 +122,7 @@ impl Canvas {
 		commands: &mut gpu::Commands,
 		stamp: &mut Option<gpu::Stamp<'_>>,
 	) -> u32 {
-		let Some(pipe) = &sh.turbulence_pipe else {
+		let Some(pipe) = sh.pipes.turbulence_pipe() else {
 			return 0;
 		};
 		let mut passes = 0;

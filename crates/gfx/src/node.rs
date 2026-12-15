@@ -74,6 +74,35 @@ type BoxedState = Box<dyn NodeState>;
 /// Every [`NodeState`] of a renderer, by type.
 pub type NodeStates = HashMap<TypeId, BoxedState>;
 
+/// Immutable render-node resources built by the Direct3D warm-up, by type.
+#[cfg(windows)]
+pub(crate) type NodePipelines = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
+
+#[cfg(windows)]
+type Build = Arc<dyn Fn(&gpu::Device) -> Box<dyn Any + Send + Sync> + Send + Sync>;
+
+#[cfg(windows)]
+static BUILDERS: parking_lot::Mutex<Vec<(TypeId, Build)>> = parking_lot::Mutex::new(Vec::new());
+
+/// Registers a render node's fixed resources before the GPU worker starts
+/// [`Gpu::warm`]. Direct3D builds them once per device instead of invoking
+/// FXC on the first frame with the node ([`NodeUpload::warmed`]).
+#[cfg(windows)]
+pub fn register_node_pipelines<T: Any + Send + Sync>(build: fn(&gpu::Device) -> T) {
+	let id = TypeId::of::<T>();
+	let mut builders = BUILDERS.lock();
+	if !builders.iter().any(|&(key, _)| key == id) {
+		builders.push((id, Arc::new(move |device| Box::new(build(device)))));
+	}
+}
+
+#[cfg(windows)]
+pub(crate) fn warm(device: &gpu::Device) -> NodePipelines {
+	// Build outside the registry lock; an app may be booting at the same time.
+	let builders = BUILDERS.lock().clone();
+	builders.into_iter().map(|(id, build)| (id, build(device))).collect()
+}
+
 /// What [`RenderNode::prepare`] uploads with.
 #[derive(Debug)]
 pub struct NodeUpload<'a> {
@@ -92,6 +121,17 @@ pub struct NodeUpload<'a> {
 	/// Device px per CSS px of the render.
 	pub scale:  f32,
 	states:     &'a mut NodeStates,
+	#[cfg(windows)]
+	pipelines:  Option<&'a NodePipelines>,
+}
+
+#[cfg(windows)]
+impl<'a> NodeUpload<'a> {
+	/// The resources [`register_node_pipelines`] built for this device, if
+	/// the app warmed it on Direct3D.
+	pub fn warmed<T: Any>(&self) -> Option<&'a T> {
+		self.pipelines?.get(&TypeId::of::<T>())?.downcast_ref()
+	}
 }
 
 impl NodeUpload<'_> {
@@ -255,6 +295,8 @@ impl Canvas {
 			px: size,
 			scale,
 			states: &mut sh.node_states,
+			#[cfg(windows)]
+			pipelines: sh.pipes.node_pipelines(),
 		});
 		self
 			.bufs

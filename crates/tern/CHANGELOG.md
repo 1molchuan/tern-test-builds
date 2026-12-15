@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Typing in the font picker could freeze Tern for several seconds
+- Tern could freeze while drawing its first window, or an effect for the first time, after an update
 
 ## 0.9.57
 

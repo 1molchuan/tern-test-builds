@@ -511,6 +511,8 @@ impl<B: Backend> Device<B> {
 		}
 		Pipeline {
 			raw,
+			#[cfg(all(test, windows))]
+			serial: PIPELINE_SERIAL.fetch_add(1, Ordering::Relaxed),
 			layout: desc.layout.id,
 			shapes,
 			buffers: mask(desc.buffers.len()),
@@ -982,10 +984,17 @@ pub struct Layout<B: Backend = Native> {
 	groups: Arc<[Group]>,
 }
 
+/// Tests distinguish a pipeline built before a frame from one the frame
+/// built itself, even when other devices are compiling concurrently.
+#[cfg(all(test, windows))]
+pub(crate) static PIPELINE_SERIAL: AtomicU32 = AtomicU32::new(0);
+
 /// A render pipeline. Cloning shares it.
 #[derive(Clone, Debug)]
 pub struct Pipeline<B: Backend = Native> {
 	raw:     Option<B::Pipeline>,
+	#[cfg(all(test, windows))]
+	pub(crate) serial: u32,
 	/// [`Layout::id`] of its layout.
 	layout:  u32,
 	/// [`Group::shape`] of each group it reads (0: no such group).
@@ -995,6 +1004,20 @@ pub struct Pipeline<B: Backend = Native> {
 	format:  Format,
 	samples: u32,
 	depth:   bool,
+}
+
+#[cfg(windows)]
+impl Pipeline {
+	/// The Direct3D 11 pipeline for another 8-bit target. The RTV supplies
+	/// the format and the sample count; only the rasterizer's MSAA *bit*
+	/// is baked into the state. Keep the pass's exact attachment checks.
+	pub(crate) fn d3d11_target(&self, format: Format, samples: u32) -> Self {
+		debug_assert!(matches!(self.raw, Some(Either::A(_)) | None));
+		debug_assert!(matches!(self.format, Format::Bgra8 | Format::Rgba8));
+		debug_assert!(matches!(format, Format::Bgra8 | Format::Rgba8));
+		debug_assert_eq!(self.samples > 1, samples > 1);
+		Self { format, samples, ..self.clone() }
+	}
 }
 
 impl<B: Backend> Pipeline<B> {

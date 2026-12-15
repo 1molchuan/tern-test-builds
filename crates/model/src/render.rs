@@ -324,8 +324,14 @@ const fn address(wrap: ModelWrap) -> usize {
 	}
 }
 
-/// Model pipelines, layouts and fixed resources, built on first use.
-#[derive(Debug)]
+/// Register the same pipelines a first model uses with the GPU worker.
+#[cfg(windows)]
+pub fn register_pipelines() {
+	stencil_gfx::register_node_pipelines(ModelPipes::new);
+}
+
+/// Model pipelines, layouts and fixed resources.
+#[derive(Clone, Debug)]
 struct ModelPipes {
 	/// MSAA samples of renders (1 where 4× is unsupported).
 	samples:         u32,
@@ -1329,7 +1335,7 @@ impl ModelRender {
 /// attachments of each render size.
 #[derive(Debug, Default)]
 struct ModelCache {
-	/// Built when the first model is drawn.
+	/// Shared with the warm-up or built when the first model is drawn.
 	pipes:    Option<ModelPipes>,
 	/// Uploaded models and their renders' resources, by [`Model::id`].
 	models:   HashMap<u64, ModelGpu>,
@@ -1474,8 +1480,16 @@ impl RenderNode for ModelNode {
 		debug_assert_eq!(cx.format, TARGET_FORMAT, "gfx renders into its target format");
 		let device = cx.device;
 		let (frame, id, size, scale) = (cx.frame, cx.render, cx.px, cx.scale);
+		#[cfg(windows)]
+		let warmed = cx.warmed::<ModelPipes>();
 		let cache = cx.state::<ModelCache>();
-		let pipes: &ModelPipes = cache.pipes.get_or_insert_with(|| ModelPipes::new(device));
+		let pipes: &ModelPipes = cache.pipes.get_or_insert_with(|| {
+			#[cfg(windows)]
+			if let Some(pipes) = warmed {
+				return pipes.clone();
+			}
+			ModelPipes::new(device)
+		});
 		let data = cache
 			.models
 			.entry(model.id())

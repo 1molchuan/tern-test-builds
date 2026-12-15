@@ -16,8 +16,7 @@ use stencil_ui::{
 use super::{Tern, defer, defer_tracked, hud::Level, picker};
 use crate::settings::{Adjustment, ColorAdjustments};
 
-/// The default path has no root layer, shader registration or filter
-/// parameters.
+/// The default path has no root layer or filter parameters.
 pub(super) fn apply(doc: &mut Document, colors: ColorAdjustments) {
 	let root = doc.root();
 	if colors == ColorAdjustments::default() {
@@ -48,7 +47,7 @@ static FILTER: LazyLock<FilterFnId> = LazyLock::new(|| {
 		to_gfx:   |_, args, out| {
 			if let Some([tone, color]) = parameters(args) {
 				out.push(gfx::Filter::Custom {
-					kind:   *SHADER,
+					kind:   shader(),
 					params: smallvec![tone, color],
 					aux:    None,
 					shape:  None,
@@ -61,15 +60,18 @@ static FILTER: LazyLock<FilterFnId> = LazyLock::new(|| {
 	})
 });
 
-static SHADER: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
-	gfx::register_filter(gfx::FilterDesc {
-		label:   "tern-colors",
-		wgsl:    include_str!("colors.wgsl").into(),
-		margin:  |_| 0.0,
-		passes:  1,
-		spatial: None,
-	})
-});
+pub(super) fn shader() -> gfx::FilterKind {
+	static SHADER: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
+		gfx::register_filter(gfx::FilterDesc {
+			label:   "tern-colors",
+			wgsl:    include_str!("colors.wgsl").into(),
+			margin:  |_| 0.0,
+			passes:  1,
+			spatial: None,
+		})
+	});
+	*SHADER
+}
 
 /// Fold contrast about middle gray and brightness into one scale and offset.
 fn parameters(args: &[Value]) -> Option<[[f32; 4]; 2]> {

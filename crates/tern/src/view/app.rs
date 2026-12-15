@@ -7,6 +7,19 @@
 
 use super::Tern;
 
+/// Device opening races app boot. Register the shader kinds here too, before
+/// the Direct3D worker takes its snapshot, including effects normally
+/// registered only when first shown.
+#[cfg(windows)]
+pub(crate) fn register_shaders() {
+	stencil_effects::gpu::register();
+	super::monochrome::kinds();
+	super::power_off::filter();
+	super::colors::shader();
+	stencil_clawdi::render::outline::filter();
+	stencil_model::register_pipelines();
+}
+
 /// Tern's native boot ([`super::world::boot`]); a browser tab boots through
 /// `crate::web::boot` instead.
 ///

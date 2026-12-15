@@ -25,6 +25,8 @@ pub fn dir() -> Option<PathBuf> {
 /// setting and the state directory, drawing with OpenGL (ES) first when the
 /// OpenGL ES setting is on.
 pub fn options() -> GpuOptions {
+	#[cfg(windows)]
+	crate::view::app::register_shaders();
 	let saved = Settings::saved_gpu();
 	let choice = choice_in(saved.renderer, dir().as_deref());
 	let prefer = saved.opengl.then_some(Api::OpenGlEs);

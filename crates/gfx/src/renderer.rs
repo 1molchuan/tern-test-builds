@@ -525,6 +525,9 @@ type Built<V> = Arc<OnceLock<V>>;
 struct Warm {
 	graph:   OnceLock<gpu::Pipeline>,
 	glass:   OnceLock<gpu::Pipeline>,
+	noise:   OnceLock<crate::turbulence_render::TurbulencePipe>,
+	#[cfg(all(windows, feature = "custom-gpu"))]
+	nodes:   OnceLock<crate::node::NodePipelines>,
 	/// Copies of the filter shader ([`copy_pipeline`]), by format, sample
 	/// count and whether they blend over.
 	copies:  Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
@@ -610,8 +613,6 @@ pub struct Shared {
 	image_leases:                HashMap<u64, Weak<ImageRetirement>>,
 	next_image:                  u64,
 	pub(crate) deferred_rasters: HashMap<u64, DeferredRasterCache>,
-	/// The noise pipeline, built when the first noise draws.
-	pub(crate) turbulence_pipe:  Option<crate::turbulence_render::TurbulencePipe>,
 	/// External render nodes' renders, by [`crate::node::NodeRef::key`].
 	#[cfg(feature = "custom-gpu")]
 	pub(crate) nodes:            HashMap<usize, crate::node::NodeGpu>,
@@ -1008,6 +1009,28 @@ impl Spec<'_> {
 	}
 }
 
+/// Append in registration order. Each paint includes the entire primitive
+/// shader, so serial FXC calls would add all their compile times to startup.
+fn extend_custom<T: Send>(
+	device: &gpu::Device,
+	pipelines: &mut Vec<gpu::Pipeline>,
+	kinds: Vec<T>,
+	build: impl Fn(&gpu::Device, T) -> gpu::Pipeline + gpu::Threaded,
+) {
+	#[cfg(windows)]
+	if kinds.len() > 1 && device.info().api == gpu::Api::Direct3D11 {
+		let mut built = vec![None; kinds.len()];
+		stencil_thread::fan_out(
+			stencil_thread::Qos::Interactive,
+			built.iter_mut().zip(kinds),
+			|(slot, kind)| *slot = Some(build(device, kind)),
+		);
+		pipelines.extend(built.into_iter().map(|p| p.expect("fan_out built each pipeline")));
+		return;
+	}
+	pipelines.extend(kinds.into_iter().map(|kind| build(device, kind)));
+}
+
 impl Pipelines {
 	/// The built-in pipelines; the registered ones come with
 	/// [`Self::sync_custom`].
@@ -1093,7 +1116,8 @@ impl Pipelines {
 	/// Builds the pipelines of the filter passes and paint kinds registered
 	/// (by any renderer) since the last call.
 	pub(crate) fn sync_custom(&mut self, device: &gpu::Device) {
-		for (label, wgsl, spatial) in crate::custom::filters_from(self.filters.len()) {
+		let filters = crate::custom::filters_from(self.filters.len());
+		extend_custom(device, &mut self.filters, filters, |device, (label, wgsl, spatial)| {
 			let _span = tracing::debug_span!("custom_filter", label).entered();
 			let head = if spatial {
 				SPATIAL_FILTER_SOURCE
@@ -1117,8 +1141,8 @@ impl Pipelines {
 				samples: 1,
 				pathless: false,
 			};
-			self.filters.push(device.pipeline(&spec.desc()));
-		}
+			device.pipeline(&spec.desc())
+		});
 		self.base.sync_paints(device, &self.main_layout);
 		for raster in self.msaa.iter_mut().chain(&mut self.drawables) {
 			raster.sync_paints(device, &self.main_layout);
@@ -1199,6 +1223,102 @@ impl Pipelines {
 				.desc(),
 			)
 		})
+	}
+
+	/// Shared by the warm-up and every canvas that draws noise.
+	pub(crate) fn turbulence(
+		&self,
+		device: &gpu::Device,
+	) -> &crate::turbulence_render::TurbulencePipe {
+		self
+			.warm
+			.noise
+			.get_or_init(|| crate::turbulence_render::TurbulencePipe::new(device))
+	}
+
+	pub(crate) fn turbulence_pipe(&self) -> Option<&crate::turbulence_render::TurbulencePipe> {
+		self.warm.noise.get()
+	}
+
+	#[cfg(all(windows, feature = "custom-gpu"))]
+	pub(crate) fn node_pipelines(&self) -> Option<&crate::node::NodePipelines> {
+		self.warm.nodes.get()
+	}
+
+	/// Finish the entire FXC workload before publishing the device. Only
+	/// `center` versus `sample` changes the shader ([`sampled_shader`]);
+	/// neither BGRA versus RGBA nor the exact MSAA count changes it.
+	#[cfg(windows)]
+	pub(crate) fn warm_d3d11(&mut self, device: &gpu::Device) {
+		let _span = tracing::debug_span!("warm_d3d11").entered();
+		self.sync_custom(device);
+		let pipes = &*self;
+		stencil_thread::pool(stencil_thread::Qos::Interactive).in_place_scope(|scope| {
+			scope.spawn(|_| {
+				pipes.graph_filter(device);
+			});
+			scope.spawn(|_| {
+				pipes.glass(device);
+			});
+			scope.spawn(|_| {
+				pipes.turbulence(device);
+			});
+			#[cfg(feature = "custom-gpu")]
+			scope.spawn(|_| {
+				pipes.warm.nodes.get_or_init(|| crate::node::warm(device));
+			});
+
+			let formats = [Format::Rgba8, Format::Bgra8];
+			let blit = pipes.copy(device, TARGET_FORMAT, false, 1);
+			for format in formats {
+				slot(&pipes.warm.copies, (format, 1, false))
+					.get_or_init(|| blit.d3d11_target(format, 1));
+			}
+			let counts = device.caps().samples;
+			let max = Caps::samples_up_to(counts, u32::MAX);
+			let multi = (max > 1).then(|| pipes.multisampled(device, max));
+			for samples in Caps::sample_counts(counts) {
+				let raster = if samples == 1 {
+					&pipes.base
+				} else {
+					multi.as_ref().expect("the device supports MSAA")
+				};
+				let over = pipes.copy(device, TARGET_FORMAT, true, raster.samples);
+				for format in formats {
+					slot(&pipes.warm.copies, (format, samples, true))
+						.get_or_init(|| over.d3d11_target(format, samples));
+					if format != TARGET_FORMAT || samples != 1 {
+						slot(&pipes.warm.rasters, (format, samples))
+							.get_or_init(|| raster.d3d11_target(format, samples));
+					}
+				}
+			}
+		});
+	}
+
+	/// The multisampled pass pipelines. Direct3D prepares the same slots
+	/// a frame takes here, without enabling MSAA on the renderer by default.
+	fn multisampled(&self, device: &gpu::Device, samples: u32) -> Raster {
+		let build = || {
+			Raster::new(
+				device,
+				&self.main_layout,
+				&self.blend_layout,
+				&self.filter_layout,
+				&self.filter_module,
+				TARGET_FORMAT,
+				samples,
+			)
+		};
+		#[cfg(windows)]
+		if device.info().api == gpu::Api::Direct3D11 {
+			let mut raster = slot(&self.warm.rasters, (TARGET_FORMAT, samples))
+				.get_or_init(build)
+				.clone();
+			raster.sync_paints(device, &self.main_layout);
+			return raster;
+		}
+		build()
 	}
 
 	/// The pipelines of [`Op::Pass`]es: the multisampled ones while MSAA is
@@ -1339,6 +1459,38 @@ impl Pipelines {
 }
 
 impl Raster {
+	/// Reuse the compiled shader objects and fixed-function state, including
+	/// any void pipelines, without translating or compiling on a frame.
+	#[cfg(windows)]
+	fn d3d11_target(&self, format: Format, samples: u32) -> Self {
+		let target = |p: &gpu::Pipeline| p.d3d11_target(format, samples);
+		Self {
+			format,
+			samples,
+			prim: target(&self.prim),
+			prim_pathless: target(&self.prim_pathless),
+			comp_pathless: target(&self.comp_pathless),
+			comp_blit: target(&self.comp_blit),
+			text: target(&self.text),
+			rect: target(&self.rect),
+			fill: target(&self.fill),
+			solid: target(&self.solid),
+			image: target(&self.image),
+			shadow: target(&self.shadow),
+			comp_normal: target(&self.comp_normal),
+			comp_blend: target(&self.comp_blend),
+			comp_source_out: target(&self.comp_source_out),
+			comp_screen: target(&self.comp_screen),
+			comp_exclusion: target(&self.comp_exclusion),
+			comp_xor: target(&self.comp_xor),
+			comp_knockout: target(&self.comp_knockout),
+			comp_mask: target(&self.comp_mask),
+			comp_plus: target(&self.comp_plus),
+			filter: target(&self.filter),
+			paints: self.paints.iter().map(target).collect(),
+		}
+	}
+
 	/// Builds the pipelines drawing into targets of one format and sample count.
 	fn new(
 		device: &gpu::Device,
@@ -1569,7 +1721,8 @@ impl Raster {
 	/// the last call: the uber-shader with the kind's `paint_main`, without
 	/// the pathless specialization (any primitive may take the paint).
 	fn sync_paints(&mut self, device: &gpu::Device, main_layout: &gpu::Layout) {
-		for (label, wgsl) in crate::custom::paints_from(self.paints.len()) {
+		let paints = crate::custom::paints_from(self.paints.len());
+		extend_custom(device, &mut self.paints, paints, |device, (label, wgsl)| {
 			let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), self.samples);
 			let spec = Spec {
 				label,
@@ -1583,8 +1736,8 @@ impl Raster {
 				samples: self.samples,
 				pathless: false,
 			};
-			self.paints.push(device.pipeline(&spec.desc()));
-		}
+			device.pipeline(&spec.desc())
+		});
 	}
 
 	pub(crate) fn pipeline(&self, p: Pipe) -> &gpu::Pipeline {
@@ -2073,7 +2226,6 @@ impl Renderer {
 			image_leases: HashMap::default(),
 			next_image: 1,
 			deferred_rasters: HashMap::default(),
-			turbulence_pipe: None,
 			#[cfg(feature = "custom-gpu")]
 			nodes: HashMap::default(),
 			#[cfg(feature = "custom-gpu")]
@@ -2173,17 +2325,7 @@ impl Renderer {
 			sh.pipes.drawables.retain(|r| r.samples == 1);
 			sh.pipes.blit_over.retain(|&(_, n), _| n == 1);
 			let p = &sh.pipes;
-			sh.pipes.msaa = (samples > 1).then(|| {
-				Raster::new(
-					&gpu.device,
-					&p.main_layout,
-					&p.blend_layout,
-					&p.filter_layout,
-					&p.filter_module,
-					TARGET_FORMAT,
-					samples,
-				)
-			});
+			sh.pipes.msaa = (samples > 1).then(|| p.multisampled(&gpu.device, samples));
 			for canvas in self.canvases_mut() {
 				canvas.drop_shadows();
 			}
@@ -3687,6 +3829,60 @@ mod tests {
 	impl GlyphSource for NoGlyphs {
 		fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
 			None
+		}
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn d3d11_frames_reuse_the_workers_pipelines_at_every_sample_count() {
+		let gpu = Gpu::new().unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 {
+			return;
+		}
+		let kind = crate::register_paint(PaintDesc {
+			label: "warm white",
+			wgsl: "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }".into(),
+			encode: None,
+		});
+		let filter = crate::register_filter(FilterDesc {
+			label: "warm filter",
+			wgsl: "fn filter_main(q: vec2i, p: vec4f) -> vec4f { return p; }".into(),
+			margin: |_| 0.0,
+			passes: 1,
+			spatial: None,
+		});
+		gpu.warm();
+		let first_frame = gpu::PIPELINE_SERIAL.load(std::sync::atomic::Ordering::Relaxed);
+		let warmed = |p: &gpu::Pipeline| {
+			assert!(!p.is_void());
+			assert!(p.serial < first_frame, "a frame built its own pipeline");
+		};
+		let mut renderer = Renderer::new(&gpu);
+		let device = &gpu.device;
+		let pipes = &renderer.sh.pipes;
+		warmed(pipes.graph_filter(device));
+		warmed(pipes.glass(device));
+		warmed(&pipes.filters[filter.slot()]);
+		warmed(&pipes.turbulence(device).pipeline);
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let paint = Paint::Custom { kind, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &paint);
+		for msaa in [1, 2, 4, 8, 1] {
+			renderer.set_options(&gpu, &RenderOptions { msaa, ..RenderOptions::default() });
+			let samples = renderer.samples();
+			let pipes = &mut shared_mut(&mut renderer.sh).pipes;
+			for format in [Format::Rgba8, Format::Bgra8] {
+				pipes.prepare_drawable(device, format, samples);
+				let raster = pipes.drawable(format, samples);
+				warmed(&raster.prim);
+				warmed(&raster.paints[kind.slot()]);
+				warmed(&pipes.copy(device, format, false, 1));
+				warmed(&pipes.copy(device, format, true, samples));
+			}
+			let pixels = renderer
+				.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [8, 8], 1.0, Rgba::TRANSPARENT)
+				.unwrap();
+			assert_eq!(pixels[4 * 8 + 4].0, [255; 4]);
 		}
 	}
 
