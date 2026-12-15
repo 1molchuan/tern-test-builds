@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use stencil_git::{
-	model::{Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, Stash, short},
+	model::{Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, Snapshot, Stash, short},
 	ops::Op,
 	repo::{AiAsk, AiPanel, AiState, RepoSession},
 };
@@ -265,7 +265,7 @@ pub struct CommitFrame {
 	/// Its detail, once loaded.
 	detail: Option<Same<CommitDetail>>,
 	/// Its graph row (refs, unpushed), when loaded.
-	commit: Option<Commit>,
+	commit: Option<Row>,
 	/// The stash entry it is.
 	stash:  Option<Stash>,
 	/// It is `HEAD`.
@@ -278,6 +278,38 @@ pub struct CommitFrame {
 	all:    bool,
 }
 
+/// A graph row read through the shared snapshot, so a frame build copies no
+/// ref list.
+#[derive(Clone)]
+struct Row {
+	/// The snapshot holding the row.
+	snap: Rc<Snapshot>,
+	/// The row's index in `snap.commits`.
+	i:    usize,
+}
+
+impl std::ops::Deref for Row {
+	type Target = Commit;
+
+	fn deref(&self) -> &Commit {
+		&self.snap.commits[self.i]
+	}
+}
+
+/// Equal when it is the same snapshot's row; only a new snapshot compares
+/// the rows themselves (refs included), once per refresh.
+impl PartialEq for Row {
+	fn eq(&self, other: &Self) -> bool {
+		(Rc::ptr_eq(&self.snap, &other.snap) && self.i == other.i) || **self == **other
+	}
+}
+
+impl std::fmt::Debug for Row {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "Row({}, {} refs)", self.id, self.refs.len())
+	}
+}
+
 /// The frame for commit `id`.
 pub fn frame(repo: &RepoSession, id: &str, tree: bool) -> CommitFrame {
 	CommitFrame {
@@ -287,7 +319,12 @@ pub fn frame(repo: &RepoSession, id: &str, tree: bool) -> CommitFrame {
 			.as_ref()
 			.filter(|d| d.id == id)
 			.map(|d| Same(Rc::clone(d))),
-		commit: repo.snap.commits.iter().find(|c| c.id == id).cloned(),
+		commit: repo
+			.snap
+			.commits
+			.iter()
+			.position(|c| c.id == id)
+			.map(|i| Row { snap: Rc::clone(&repo.snap), i }),
 		stash: repo.snap.stashes.iter().find(|s| s.target == id).cloned(),
 		head: repo.snap.head.oid() == Some(id),
 		ai: repo
@@ -1176,5 +1213,28 @@ mod tests {
 			Some(format!("v{page}")),
 			"in listing order"
 		);
+	}
+
+	/// A refresh that adds a tag to the selected commit yields an unequal row,
+	/// while the same snapshot's row stays equal without comparing refs.
+	#[test]
+	fn row_notices_ref_change() {
+		let commit = |refs| Commit {
+			id: "a".repeat(40),
+			subject: String::new(),
+			summary: String::new(),
+			author: String::new(),
+			email: String::new(),
+			time: 0,
+			parents: Vec::new(),
+			refs,
+			local: false,
+		};
+		let snap = |refs| Rc::new(Snapshot { commits: vec![commit(refs)], ..Snapshot::default() });
+		let old = Row { snap: snap(Vec::new()), i: 0 };
+		assert!(old == old.clone());
+		assert!(old == Row { snap: snap(Vec::new()), i: 0 });
+		let tagged = Row { snap: snap(vec![label(RefKind::Tag, "v1", true, false)]), i: 0 };
+		assert!(old != tagged);
 	}
 }
