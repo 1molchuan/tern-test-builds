@@ -637,6 +637,12 @@ pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
 		// the last root.
 		return None;
 	}
+	// A Windows host's directory is absolute on any machine, though not to
+	// this one's `Path` (`C:\x` has no root on a Mac); `/C:/x`, as OSC 7's
+	// `file:` URL writes it, is `C:/x` to that host.
+	if let Some(windows) = pane.dir.path.to_str().and_then(crate::pathlink::windows_absolute) {
+		return Some((host, PathBuf::from(windows), false));
+	}
 	if !pane.dir.path.has_root() {
 		// `~` until the shell reports where it is (a browser tab, a remote
 		// host: the home is the daemon's to resolve). `has_root`, not

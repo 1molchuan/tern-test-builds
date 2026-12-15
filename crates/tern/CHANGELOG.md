@@ -225,6 +225,7 @@ versions (`src/changelog.rs`).
 - Connect from mobile and Add host work with account names that contain spaces, as many Windows accounts do
 - Servers that a remote host's browser blocks load no longer receive Tern's own access cookie
 - A long host name in the Add Host dialog's SSH config list ends in an ellipsis instead of running past the dialog
+- The Files pane lists a remote Windows host's folders for a focused terminal or agent from macOS, Linux, Android and the web
 
 #### Tabs
 
