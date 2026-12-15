@@ -271,12 +271,9 @@ fn working(busy: &Busy<'_>) -> Node<Msg> {
 		.into()
 }
 
-/// The steer in flight then the queued prompts; the first pill counts them
-/// all, the last queued one is editable.
+/// The steer in flight then the queued prompts; once a prompt is queued, the
+/// first pill holds Edit, which takes the last queued prompt back.
 fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
-	let steers = usize::from(steering.is_some());
-	let total = steers + queued.len();
-	let last = queued.len().checked_sub(1).map(|i| steers + i);
 	let pills = steering
 		.into_iter()
 		.map(|t| (t, stencil_i18n::tr!("view_dock.steering").into_owned()))
@@ -309,15 +306,7 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 						.truncate("end")
 						.wrap("none"),
 				);
-			if i == 0 && total > 1 {
-				row = row.child(
-					ui::badge(stencil_i18n::tr!("view_dock.queued_count", count = total))
-						.key("n")
-						.role("omp.queue.count")
-						.title(stencil_i18n::tr!("view_dock.queued_title", count = total)),
-				);
-			}
-			if Some(i) == last {
+			if i == 0 && !queued.is_empty() {
 				row = row.child(
 					ui::row()
 						.align("center")
@@ -608,48 +597,6 @@ mod tests {
 			limit_fact(&limit(LimitStatus::Rejected, Some(1.0))),
 			Some(("5h limit reached".to_owned(), "error"))
 		);
-	}
-
-	/// Each queue pill's `omp.queue.count` badge text, `None` where it has none.
-	fn queue_counts(steering: Option<&str>, queued: &[&str]) -> Vec<Option<String>> {
-		let queued: Vec<Queued> = queued
-			.iter()
-			.map(|text| Queued {
-				text:        (*text).to_owned(),
-				attachments: Vec::new(),
-				delivery:    Delivery::Interrupt,
-			})
-			.collect();
-		queue(steering, &queued)
-			.child_nodes()
-			.iter()
-			.map(|pill| {
-				pill
-					.child_nodes()
-					.iter()
-					.find(|c| {
-						c.props().get("role").and_then(serde_json::Value::as_str)
-							== Some("omp.queue.count")
-					})
-					.and_then(|c| {
-						c.props()
-							.get("text")
-							.and_then(serde_json::Value::as_str)
-							.map(str::to_owned)
-					})
-			})
-			.collect()
-	}
-
-	#[test]
-	fn queue_count_reads_as_a_total_not_a_position() {
-		assert_eq!(queue_counts(None, &["one"]), [None]);
-		assert_eq!(queue_counts(None, &["one", "two"]), [Some("2 queued".to_owned()), None]);
-		assert_eq!(queue_counts(Some("steer"), &["one", "two"]), [
-			Some("3 queued".to_owned()),
-			None,
-			None
-		]);
 	}
 
 	#[test]

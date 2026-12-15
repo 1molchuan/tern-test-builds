@@ -2138,14 +2138,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	[data-role='omp.queue.count'] {
-		flex: none;
-		white-space: nowrap;
-		height: 16px;
-		padding: 0 6px;
-		font: 550 11px/1 var(--sans);
-		font-variant-numeric: tabular-nums;
-	}
 	[data-role='omp.queue.edit'] {
 		flex: none;
 		gap: 5px;
