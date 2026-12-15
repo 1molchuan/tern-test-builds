@@ -338,9 +338,10 @@ fi
 # classes beside it post notifications and hear their buttons, show a host's
 # live update, and keep the keys of pushed ones; with push, the messaging
 # service that shows those (java-push, the only source that needs Firebase)
-# and the R classes join them.
+# and the R classes join them. The sources are UTF-8, which javac otherwise
+# reads in the locale's charset (US-ASCII without one).
 mkdir -p "$work/java"
-javac -source 8 -target 8 -bootclasspath "$platform/android.jar:$tools/core-lambda-stubs.jar" \
+javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform/android.jar:$tools/core-lambda-stubs.jar" \
 	${classpath[@]+"${classpath[@]}"} -d "$work/java" \
 	$(find "${java_roots[@]}" -name '*.java')
 jar cf "$work/stencil-platform.jar" -C "$work/java" .
