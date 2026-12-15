@@ -766,11 +766,14 @@ fn parse_osc7(url: &str) -> (Option<PathBuf>, Option<String>) {
 /// NULs removed, and the URL's authority; a non-URL, or an empty path, is
 /// `None`.
 ///
-/// The path is spelled as the shell's machine names it: [`windows_path`] on
-/// Windows, and on any machine for a drive path (`/C:/x`, [`drive_url`]),
-/// which only a Windows shell reports: a Mac or browser window showing a
-/// remote Windows host's pane hands it back to that host, whose git and file
-/// system read `C:\x`, not `/C:/x`.
+/// The path is spelled as the shell's machine names it: [`windows_path`] for
+/// a drive path (`/C:/x`, [`drive_url`]) on any machine, which only a Windows
+/// shell reports: a Mac or browser window showing a remote Windows host's
+/// pane hands it back to that host, whose git and file system read `C:\x`,
+/// not `/C:/x`. On Windows also for the forms only a Windows shell writes
+/// ([`windows_only`]: Git Bash's `/c/x`, a share's `//server/x`); any other
+/// rooted path stays as it is, as a Windows window mirrors a remote Linux
+/// host's panes, whose `/home/me` is no `\home\me`.
 fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 	let (host, path) = if let Some(rest) = url.strip_prefix("kitty-shell-cwd://") {
 		let slash = rest.find('/')?;
@@ -789,7 +792,7 @@ fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 	if path.is_empty() {
 		return None;
 	}
-	let path = if cfg!(windows) || drive_url(&path) {
+	let path = if drive_url(&path) || (cfg!(windows) && windows_only(&path)) {
 		windows_path(&path)
 	} else {
 		path
@@ -822,6 +825,17 @@ fn windows_path(path: &str) -> String {
 		native.push('\\');
 	}
 	native
+}
+
+/// Whether a file URL's path is one only a Windows shell writes: MSYS's
+/// drive form (`/c`, `/c/x`) or a share (`//server/share`).
+fn windows_only(path: &str) -> bool {
+	let bytes = path.as_bytes();
+	path.starts_with("//")
+		|| (bytes.len() >= 2
+			&& bytes[0] == b'/'
+			&& bytes[1].is_ascii_alphabetic()
+			&& matches!(bytes.get(2), None | Some(b'/')))
 }
 
 /// Whether a file URL's path is RFC 8089's form of a Windows drive path:
@@ -1121,6 +1135,15 @@ mod tests {
 		assert_eq!(windows_path("/C:x"), r"\C:x");
 		assert_eq!(windows_path("/tmp/x"), r"\tmp\x");
 		assert_eq!(windows_path("/"), r"\");
+	}
+
+	#[test]
+	fn osc7_keeps_a_remote_posix_directory_as_its_host_names_it() {
+		// A Windows window mirroring a Linux host's pane: the path goes back
+		// to that host, so its separators must stay `/`.
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]7;file://box/home/me/%E6%96%87%E6%A1%A3/code\x07");
+		assert_eq!(screen.cwd().and_then(Path::to_str), Some("/home/me/文档/code"));
 	}
 
 	#[test]

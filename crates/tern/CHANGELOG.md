@@ -178,6 +178,7 @@ versions (`src/changelog.rs`).
 - AltGr characters such as @ on AZERTY type in browser blocks
 - Local HTML files open as pages in browser blocks instead of downloading
 - Questions such as Restart the session daemon to finish updating? flash Tern in the taskbar when they open behind other windows
+- A Windows window connected to a Linux or macOS host shows that host's folders with `/` and one home folder in the folder picker, titles and pane folders
 
 #### Linux
 
