@@ -223,8 +223,13 @@ fn wsl_distro(path: &str) -> Option<&str> {
 		.or_else(|| path.strip_prefix("//"))?;
 	let (server, rest) = rest.split_once(sep)?;
 	let distro = rest.split(sep).next().unwrap_or_default();
-	let wsl = server.eq_ignore_ascii_case("wsl.localhost") || server.eq_ignore_ascii_case("wsl$");
-	(wsl && !distro.is_empty()).then_some(distro)
+	(wsl_server(server) && !distro.is_empty()).then_some(distro)
+}
+
+/// Whether `server` is the one Windows serves WSL's file systems under:
+/// `wsl.localhost`, or `wsl$` as Windows 10 names it.
+pub fn wsl_server(server: &str) -> bool {
+	server.eq_ignore_ascii_case("wsl.localhost") || server.eq_ignore_ascii_case("wsl$")
 }
 
 /// `path` under directory `dir` when relative.

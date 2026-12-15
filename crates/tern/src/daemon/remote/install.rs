@@ -1569,6 +1569,34 @@ fn start_user(account: &Account) -> Result<(), String> {
 	Ok(())
 }
 
+/// At login ([`crate::daemon::LOGIN`]) on Linux, starts this user's
+/// installed service detached ([`start_detached`]) when no systemd user
+/// manager runs it: under runit, dinit or s6 nothing else would start it
+/// after a reboot (tern-sdk#478).
+#[cfg(target_os = "linux")]
+pub(super) fn start_at_login() {
+	let Some(account) = Account::current() else {
+		return;
+	};
+	if !user_service_path(&account.home).is_file() {
+		return;
+	}
+	let managed = Command::new("systemctl")
+		.args(["--user", "show-environment"])
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.status()
+		.is_ok_and(|s| s.success());
+	if managed {
+		return;
+	}
+	match start_detached(&account) {
+		Ok(()) => tracing::info!("remote user service started at login"),
+		Err(why) => tracing::warn!(%why, "cannot start the remote user service at login"),
+	}
+}
+
 /// Runs `account`'s installed user service as its unit's `ExecStart=` says,
 /// for an init system Tern has no unit for (dinit, runit, s6) or a login
 /// the systemd user manager does not run for: in a session of its own, its

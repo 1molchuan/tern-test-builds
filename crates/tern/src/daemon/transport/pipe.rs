@@ -343,11 +343,12 @@ unsafe impl Send for Security {}
 impl Security {
 	/// A protected DACL with one entry: everything for `user`; nobody else
 	/// (no administrators, no system) may open the pipe. An elevated
-	/// daemon's pipe is labeled high integrity besides: the user's
-	/// unelevated programs may not write to it, which would run theirs with
-	/// the administrator's rights.
+	/// daemon's pipe is labeled high integrity besides (when its token is,
+	/// the only one that may so label it): the user's unelevated programs
+	/// may not write to it, which would run theirs with the
+	/// administrator's rights.
 	fn for_user(user: &User) -> io::Result<Self> {
-		let label = if super::sid::elevated() {
+		let label = if super::sid::high_integrity() {
 			"S:(ML;;NW;;;HI)"
 		} else {
 			""

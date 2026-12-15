@@ -56,9 +56,9 @@
 //! lines, so what a login shell's startup files print is ignored. Windows
 //! scripts are PowerShell fed the same way: the command `ssh` runs (in
 //! `cmd.exe` or PowerShell, whichever is the server's shell) is Windows
-//! PowerShell with an encoded bootstrap ([`BOOTSTRAP`]) that reads the
-//! script from standard input, so neither shell's quoting nor `cmd.exe`'s
-//! line limit applies.
+//! PowerShell with an encoded bootstrap ([`bootstrap`]) that reads the
+//! script's length in bytes from standard input, so neither shell's
+//! quoting nor `cmd.exe`'s line limit applies.
 
 use std::{
 	env,
@@ -444,12 +444,19 @@ main </dev/null
 "#;
 
 /// What the command `ssh` runs on a Windows host has Windows PowerShell run
-/// ([`encoded`]): reads standard input to its end as UTF-8 and runs it as
-/// a script, which answers on the same standard output and exits with its
-/// own status.
-const BOOTSTRAP: &str = "$i = [Console]::OpenStandardInput(); $m = New-Object IO.MemoryStream; \
-                         $i.CopyTo($m); & ([ScriptBlock]::Create((New-Object Text.UTF8Encoding \
-                         $false).GetString($m.ToArray())))";
+/// ([`encoded`]): reads the script's `len` bytes from standard input as
+/// UTF-8 and runs it, answering on the same standard output and exiting
+/// with its own status. It reads a known length rather than to the end:
+/// over Win32-OpenSSH, .NET Framework's console stdin never reports the
+/// end of more than 4096 bytes, so reading to it hangs (tern-sdk#373).
+fn bootstrap(len: usize) -> String {
+	format!(
+		"$i = [Console]::OpenStandardInput(); $b = New-Object byte[] {len}; $o = 0; \
+		 while ($o -lt {len}) {{ $r = $i.Read($b, $o, {len} - $o); if ($r -le 0) {{ break }}; \
+		 $o += $r }}; & ([ScriptBlock]::Create((New-Object Text.UTF8Encoding \
+		 $false).GetString($b, 0, $o)))"
+	)
+}
 
 /// What every Windows script starts with, before its variables: errors
 /// stop it; `Say` answers a `@key=value` line in UTF-8 (a line break in
@@ -595,16 +602,29 @@ Say fetch Invoke-WebRequest
 Say hasher Get-FileHash
 "#;
 
-/// Takes the archive this machine sends on standard input into
-/// `%USERPROFILE%\.tern-setup.zip`, where [`WIN_INSTALL`] looks for it.
-const WIN_RECEIVE: &str = r"$ErrorActionPreference = 'Stop'
+/// Takes the archive's `len` bytes this machine sends on standard input
+/// into `%USERPROFILE%\.tern-setup.zip`, where [`WIN_INSTALL`] looks for
+/// it; a known length, not to the end, as in [`bootstrap`].
+fn win_receive(len: u64) -> String {
+	format!(
+		r"$ErrorActionPreference = 'Stop'
+$i = [Console]::OpenStandardInput()
 $file = [IO.File]::Create((Join-Path $HOME '.tern-setup.zip'))
-try {
-	[Console]::OpenStandardInput().CopyTo($file)
-} finally {
+try {{
+	$b = New-Object byte[] 65536
+	$left = [long]{len}
+	while ($left -gt 0) {{
+		$r = $i.Read($b, 0, [int][Math]::Min([long]$b.Length, $left))
+		if ($r -le 0) {{ break }}
+		$file.Write($b, 0, $r)
+		$left -= $r
+	}}
+}} finally {{
 	$file.Dispose()
+}}
+"
+	)
 }
-";
 
 /// [`INSTALL`] for Windows: downloads `$url` (or takes the archive this
 /// machine sent), checks its SHA-256 `$sum`, unpacks it and moves the
@@ -1740,7 +1760,7 @@ impl<'a> Ssh<'a> {
 	) -> Result<Ran, Halt> {
 		let text = ps_text(vars, body);
 		let mut bytes = text.as_bytes();
-		self.run(step, &encoded(BOOTSTRAP), Some(&mut bytes), on_pair)
+		self.run(step, &encoded(&bootstrap(bytes.len())), Some(&mut bytes), on_pair)
 	}
 
 	/// Runs the install script for `report`'s system with `vars`.
@@ -1892,11 +1912,6 @@ impl<'a> Ssh<'a> {
 			"daemon.remote_setup.downloading_2",
 			label = stencil_i18n::Arg::display(&label),
 		)));
-		let send = if report.windows() {
-			encoded(WIN_RECEIVE)
-		} else {
-			format!("rm -f {STAGED}; cat > {STAGED}")
-		};
 		let name = if report.os == "Linux" {
 			"tern.tar.gz"
 		} else {
@@ -1910,6 +1925,15 @@ impl<'a> Ssh<'a> {
 		)));
 		let mut file = File::open(&archive)
 			.map_err(|e| Halt::failed(step, format!("{}: {e}", archive.display())))?;
+		let send = if report.windows() {
+			let len = file
+				.metadata()
+				.map_err(|e| Halt::failed(step, format!("{}: {e}", archive.display())))?
+				.len();
+			encoded(&win_receive(len))
+		} else {
+			format!("rm -f {STAGED}; cat > {STAGED}")
+		};
 		let ran = self.run(step, &send, Some(&mut file), &mut |_, _| {})?;
 		if !ran.status.success() {
 			return Err(self.failure(step, &ran));
@@ -2456,7 +2480,7 @@ fn ps_quote(value: &str) -> String {
 	out
 }
 
-/// A Windows script to feed [`BOOTSTRAP`]: [`WIN_PRELUDE`], `vars` set
+/// A Windows script to feed [`bootstrap`]: [`WIN_PRELUDE`], `vars` set
 /// (quoted), then `body`.
 fn ps_text(vars: &[(&str, &str)], body: &str) -> String {
 	let mut text = String::from(WIN_PRELUDE);
@@ -2778,7 +2802,9 @@ mod tests {
 
 	#[test]
 	fn the_powershell_command_decodes_to_its_script() {
-		let command = encoded(BOOTSTRAP);
+		let script = bootstrap(5000);
+		assert!(script.contains("New-Object byte[] 5000"));
+		let command = encoded(&script);
 		let encoded = command
 			.strip_prefix(
 				"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ",
@@ -2790,7 +2816,7 @@ mod tests {
 				.all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
 		);
 		let bytes = STANDARD.decode(encoded).expect("base64");
-		assert_eq!(String::from_utf16le(&bytes).expect("UTF-16"), BOOTSTRAP);
+		assert_eq!(String::from_utf16le(&bytes).expect("UTF-16"), script);
 	}
 
 	#[test]

@@ -371,7 +371,7 @@ fn unresolved(spec: &HostSpec, why: &str) -> Check {
 fn identities(spec: &HostSpec, network: Option<Network>, report: &mut Report) {
 	let home = crate::session::home_dir();
 	let ssh = ssh_config::lookup(&home, &spec.host, spec.user.as_deref());
-	let socket = agent::socket(&ssh);
+	let socket = client::agent_socket(&ssh);
 	report.add(match &socket {
 		None => {
 			Check::warn("agent", stencil_i18n::tr!("daemon.remote_doctor.no_ssh_agent_ssh_auth_sock",))

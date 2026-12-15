@@ -35,8 +35,11 @@ pub fn file_url(
 ) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let here = crate::session::hosts::on_this_machine(host);
 	let shares = cfg!(windows) && here;
+	// WSL's server names a Windows host's share wherever the pane runs: a
+	// remote Windows host's link keeps it (tern-sdk#389).
 	let (path, line, col) = file_url_text(url, cfg!(windows) || !here, |server| {
-		shares && !crate::session::hosts::names_this_machine(server)
+		crate::pathlink::wsl_server(server)
+			|| (shares && !crate::session::hosts::names_this_machine(server))
 	})?;
 	let path =
 		crate::pathlink::wsl_at(Path::new(&path), dir, here).unwrap_or_else(|| PathBuf::from(path));

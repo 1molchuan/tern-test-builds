@@ -1197,8 +1197,13 @@ impl Views {
 					term.respond(|s| s.surface_rendered(key, seq));
 				}
 			}
+			// The link to the program is lost: a click now acts on a frame it
+			// may no longer show (a confirmation it already withdrew), and it
+			// would land unasked once the link is back (tern-sdk#375).
+			let stale = term.input_held();
 			for out in m.held.drain(..).chain(m.view.take()) {
 				match out {
+					Output::Event(_) if stale => {},
 					// Clicks, and splits let go of (`change`), go to the
 					// canvas's owner.
 					Output::Event(event) if canvas => {

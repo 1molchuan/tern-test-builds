@@ -447,6 +447,14 @@ pub fn main() -> ExitCode {
 	{
 		use_window_secrets();
 	}
+	// Only these read `--help` themselves; any other subcommand would take
+	// it for a host or an address and act on it (tern-sdk#414).
+	if !matches!(command, "install" | "doctor" | "trust" | "host-key")
+		&& rest.iter().any(|a| a == "--help" || a == "-h")
+	{
+		stencil_trace::outln!("{}", usage());
+		return ExitCode::SUCCESS;
+	}
 	match command {
 		// From a client to a host; without one, this machine's own service.
 		#[cfg(hosts)]
@@ -492,28 +500,40 @@ pub fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		_ => {
-			// A Windows host has no system service: it serves the user who
-			// runs it, `--user` or not.
-			#[cfg(windows)]
-			stencil_trace::errln!(
-				"{}",
-				stencil_i18n::tr!("daemon.remote.usage_serve_user_listen_addr_port",)
-			);
-			#[cfg(not(windows))]
-			stencil_trace::errln!(
-				"{}",
-				stencil_i18n::tr!(
-					"daemon.remote.usage_serve_user_listen_addr_port_2",
-					start = if cfg!(target_os = "macos") {
-						"[--start | --at-boot]"
-					} else {
-						"[--start]"
-					},
-				)
-			);
+			stencil_trace::errln!("{}", usage());
 			ExitCode::from(2)
 		},
 	}
+}
+
+/// `tern remote`'s usage.
+#[cfg(native)]
+fn usage() -> String {
+	// A Windows host has no system service: it serves the user who runs it,
+	// `--user` or not.
+	#[cfg(windows)]
+	{
+		stencil_i18n::tr!("daemon.remote.usage_serve_user_listen_addr_port",).into_owned()
+	}
+	#[cfg(not(windows))]
+	{
+		stencil_i18n::tr!(
+			"daemon.remote.usage_serve_user_listen_addr_port_2",
+			start = if cfg!(target_os = "macos") {
+				"[--start | --at-boot]"
+			} else {
+				"[--start]"
+			},
+		)
+		.into_owned()
+	}
+}
+
+/// Starts this user's installed remote service at login where no service
+/// manager does (Linux without a systemd user manager).
+#[cfg(all(desktop, target_os = "linux"))]
+pub fn start_at_login() {
+	install::start_at_login();
 }
 
 /// Makes this process's secret store the one Tern's windows use (named by

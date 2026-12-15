@@ -483,12 +483,21 @@ fn path_leading(env: &[(String, String)], own: &OwnBin) -> Vec<(String, String)>
 /// answered; asks and waits as [`direct`] does.
 #[cfg(unix)]
 pub fn shell_path() -> Option<&'static str> {
+	shell_var("PATH")
+}
+
+/// Variable `name` as an interactive login shell sets it ([`login_vars`]),
+/// such as the `SSH_AUTH_SOCK` a user's startup files point at their own
+/// agent. `None` when unset or while the login shell has not answered;
+/// asks and waits as [`direct`] does.
+#[cfg(unix)]
+pub fn shell_var(name: &str) -> Option<&'static str> {
 	direct();
 	CAPTURED
 		.get()?
 		.iter()
-		.find(|(key, _)| key == "PATH")
-		.map(|(_, path)| path.as_str())
+		.find(|(key, _)| key == name)
+		.map(|(_, value)| value.as_str())
 }
 
 /// The `PATH` an interactive login shell builds now, asked afresh.

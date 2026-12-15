@@ -266,6 +266,10 @@ enum Load {
 	},
 	/// Shown: the file, or a card saying why not.
 	Done,
+	/// A card says why not, read while the file's host was out of reach
+	/// (its link down): it loads again once the host is back
+	/// (tern-sdk#561).
+	Down,
 }
 
 /// One `media` node's viewer.
@@ -894,7 +898,13 @@ pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
 	let Some(at) = find(app, id) else {
 		return;
 	};
-	let path = app.surface_media.hosted[at].label();
+	let h = &mut app.surface_media.hosted[at];
+	if let Some(file) = &h.file
+		&& !app.files.client.reaches(file.host)
+	{
+		h.load = Load::Down;
+	}
+	let path = h.label();
 	tracing::debug!(id, path, error = %error, "surface media unread");
 	match error {
 		wire::Error::NotFound => {
@@ -1095,7 +1105,9 @@ pub fn poll(app: &mut Tern) {
 		.surface_media
 		.hosted
 		.iter()
-		.filter(|h| matches!(h.load, Load::Finding(_) | Load::Blob { .. }) || !h.assets.is_empty())
+		.filter(|h| {
+			matches!(h.load, Load::Finding(_) | Load::Blob { .. } | Load::Down) || !h.assets.is_empty()
+		})
 		.map(|h| (h.id, h.load.clone(), !h.assets.is_empty()))
 		.collect();
 	for (id, state, assets) in waiting {
@@ -1125,6 +1137,16 @@ pub fn poll(app: &mut Tern) {
 						arrived(app, id, blob);
 					}
 				},
+			},
+			Load::Down => {
+				if let Some(at) = find(app, id)
+					&& app.surface_media.hosted[at]
+						.file
+						.as_ref()
+						.is_some_and(|f| app.files.client.reaches(f.host))
+				{
+					load(app, at);
+				}
 			},
 			_ => {},
 		}

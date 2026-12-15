@@ -1023,6 +1023,8 @@ pub fn main() -> ExitCode {
 /// start.
 #[cfg(native)]
 fn start_at_login(socket: &std::path::Path) -> ExitCode {
+	#[cfg(all(desktop, target_os = "linux"))]
+	remote::start_at_login();
 	if transport::connect(socket).is_ok() {
 		tracing::info!(path = %socket.display(), "session daemon already running at login");
 		return ExitCode::SUCCESS;

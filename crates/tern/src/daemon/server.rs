@@ -2519,7 +2519,7 @@ impl Daemon {
 				self.block_event(from, pane, block, event);
 			},
 			Request::Open { id, request } => {
-				let window = self.window_of(from);
+				let window = self.open_key(from, &request);
 				let to = open_window(&self.clients, &window, self.windows.focused);
 				let (to, reply) = self.hubs.relay.open(from, id, request, to);
 				self.send(to, &reply);

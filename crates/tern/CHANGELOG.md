@@ -252,6 +252,8 @@ versions (`src/changelog.rs`).
 - Open in Tern from Explorer opens the folder in a session on this computer, not in a remote session
 - Language servers such as clangd no longer open a console window
 - Files opened from WSL (`\\wsl.localhost`) save instead of failing with os error 50
+- Remote setup to a Windows host no longer hangs and fails with `#< CLIXML`
+- `tern remote serve` starts for non-administrator accounts instead of failing with os error 1314
 
 #### Linux
 
@@ -271,6 +273,7 @@ versions (`src/changelog.rs`).
 - `hyprctl`, `swaymsg` and `niri msg` work in panes: they keep `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `I3SOCK` and `NIRI_SOCKET`
 - Clicking a Tern notification brings its window forward on Wayland desktops whose notification service hands over an activation token
 - After a program copies on Wayland, pastes offer what you copy later instead of that program's copy forever
+- On distros without systemd, the remote service installed with `tern remote install --user` starts at login
 
 #### Plugins
 
@@ -285,6 +288,7 @@ versions (`src/changelog.rs`).
 - `kit.tooltip` with `hover = true` stays hidden until hover or focus
 - A picker opened with a selection deep in its list shows the selection bar on that row
 - The task manager no longer fails with not enough memory on machines with hundreds of processes
+- `tern open` in a remote host's pane goes to the window showing that pane, so `tern.route.open` handlers see it
 
 #### Remote
 
@@ -295,6 +299,11 @@ versions (`src/changelog.rs`).
 - The Files pane lists a remote Windows host's folders for a focused terminal or agent from macOS, Linux, Android and the web
 - A remote Linux pane's folder shows `/home/user` instead of `/\home\user` on Windows
 - In `tern web serve`, the Android keyboard's backspace and forward delete reach terminals
+- Clicks on a remote surface while its host is disconnected are dropped instead of acting after reconnecting
+- WSL file links in a remote Windows host's omp open the file instead of an empty tab
+- `tern remote <subcommand> --help` prints usage instead of treating `--help` as a host
+- Remote hosts use the SSH agent your shell sets in `SSH_AUTH_SOCK` when Tern is opened from the Dock
+- Images that failed to load while a host's link was down load on their own once it's back
 
 #### Tabs
 

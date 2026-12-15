@@ -660,6 +660,36 @@ impl Daemon {
 		}
 	}
 
+	/// The window key whose window a CLI `from`'s `tern open` (`request`:
+	/// `open::Request` JSON) goes to: the one whose structure holds the
+	/// pane it runs in, where the pane is shown even when the CLI's own key
+	/// (`$TERN_WINDOW_KEY`, set when the pane started) names another, such
+	/// as a key a window on another machine no longer shows
+	/// (tern-sdk#339); else the CLI's key ([`Self::window_of`]).
+	pub(super) fn open_key(&self, from: u64, request: &str) -> String {
+		let pane = serde_json::from_str::<serde_json::Value>(request)
+			.ok()
+			.and_then(|r| r.get("pane")?.as_u64());
+		let own = self.window_of(from);
+		let Some(pane) = pane else {
+			return own;
+		};
+		if self
+			.windows
+			.layouts
+			.get(&own)
+			.is_some_and(|l| pane_ids(l).contains(&pane))
+		{
+			return own;
+		}
+		self
+			.windows
+			.layouts
+			.iter()
+			.find(|(_, layout)| pane_ids(layout).contains(&pane))
+			.map_or(own, |(key, _)| key.clone())
+	}
+
 	/// The window key of client `id` (empty when it is gone).
 	pub(super) fn window_of(&self, id: u64) -> String {
 		self

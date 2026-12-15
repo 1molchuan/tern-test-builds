@@ -273,6 +273,13 @@ pub trait Link: Send {
 	fn answers_surfaces(&self) -> bool {
 		false
 	}
+
+	/// Whether the link is lost and holds what is written until it is back
+	/// ([`Terminal::input_held`]).
+	fn holds_input(&self) -> bool {
+		false
+	}
+
 	/// Whether the far end tells the program's live surface the size it
 	/// gives the program (TSP `resize`): a session daemon sizing a pane
 	/// several windows show by one of them. Its [`Terminal::remote`] window
@@ -1039,6 +1046,14 @@ impl Terminal {
 	#[must_use]
 	pub const fn is_remote(&self) -> bool {
 		matches!(self.backend, Backend::Remote { .. })
+	}
+
+	/// Whether a remote program's link is lost and holds what is written to
+	/// it until it is back ([`Link::holds_input`]): a surface's clicks made
+	/// now act on a frame the program may no longer show.
+	#[must_use]
+	pub fn input_held(&self) -> bool {
+		matches!(&self.backend, Backend::Remote { link, .. } if link.holds_input())
 	}
 
 	/// Whether the far end tells the program's surfaces its size

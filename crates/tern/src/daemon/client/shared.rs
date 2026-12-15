@@ -1294,6 +1294,10 @@ impl Link for PaneLink {
 			.send(&Request::Input { pane: self.pane, bytes: Bytes::copy_from_slice(bytes) });
 	}
 
+	fn holds_input(&self) -> bool {
+		self.shared.session.lock().held.on
+	}
+
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
 		self
 			.shared

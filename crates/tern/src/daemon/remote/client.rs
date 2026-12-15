@@ -577,6 +577,26 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	}
 }
 
+/// The agent socket for a host `ssh` configures ([`agent::socket`]), where
+/// `$SSH_AUTH_SOCK` is the one the user's login shell sets, as `ssh` in a
+/// terminal finds it: an app opened from the Dock or a desktop menu has the
+/// system's agent in its own environment, not the one the user's startup
+/// files point at (Bitwarden, 1Password, gpg-agent; tern-sdk#551). Blocks
+/// until the login shell has answered.
+pub(super) fn agent_socket(ssh: &ssh_config::HostConfig) -> Option<std::path::PathBuf> {
+	#[cfg(all(unix, desktop))]
+	if let None | Some(ssh_config::IdentityAgent::Env(_)) = &ssh.agent {
+		let name = match &ssh.agent {
+			Some(ssh_config::IdentityAgent::Env(name)) => name.as_str(),
+			_ => "SSH_AUTH_SOCK",
+		};
+		if let Some(socket) = stencil_login::env::shell_var(name).filter(|s| !s.is_empty()) {
+			return Some(std::path::PathBuf::from(socket));
+		}
+	}
+	agent::socket(ssh)
+}
+
 /// The keys `source` offers before any other ([`proof::ssh::inventory`]'s
 /// `preferred`): for `Auto` this device's key, none otherwise. Blocks.
 pub(super) fn preferred_keys(source: &KeySource) -> Vec<PrivateKey> {
@@ -2015,7 +2035,7 @@ impl Link {
 			let ssh = ssh_config::lookup(&home, &host, user.as_deref());
 			proof::ssh::credentials(
 				&source,
-				agent::socket(&ssh).as_deref(),
+				agent_socket(&ssh).as_deref(),
 				&ssh.identity_files,
 				&home,
 				preferred_keys(&source),
