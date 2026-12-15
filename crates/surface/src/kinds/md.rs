@@ -792,14 +792,14 @@ pub(crate) fn pace(cx: &mut Cx<'_>) -> bool {
 			},
 			Some(node) => {
 				let p = Props(node.props());
-				if !p.flag("stream") {
-					cx.st.clocks.typing.remove(id);
-				} else {
+				if p.flag("stream") {
 					let len = p.str("text").map_or(0, typing::streamed);
 					let epoch = cx.doc().node_epoch(node);
 					if let Some(typing) = cx.st.clocks.typing.get_mut(id) {
 						typing.finish(epoch, len);
 					}
+				} else {
+					cx.st.clocks.typing.remove(id);
 				}
 			},
 			None => {
@@ -1012,12 +1012,13 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 		);
 		let st = &mut *cx.st;
 		let current = st.transcript.rail_tail.contains(id);
+		let out_of_sight = st.out_of_sight();
 		let hold = rail::hold(
 			&mut st.clocks.rails,
 			id,
 			current,
 			s.stream,
-			s.rail.held() && !st.out_of_sight(),
+			s.rail.held() && !out_of_sight,
 			cx.env.now,
 		);
 		s.rail.draw(

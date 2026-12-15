@@ -843,6 +843,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	m.kids = kids;
 	let now = cx.ui.now;
 	let phone = cx.env.phone;
+	let out_of_sight = cx.st.out_of_sight();
 	let cx_regions = cx.st.regions;
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tray>();
@@ -922,9 +923,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		t.sel = t.rest_card();
 	}
 	// Whether anything is still live: the cards follow it once settled
-	// ([`tick`]); on first sight at once.
+	// ([`tick`]); on first sight or tab return at once.
 	let quiet = p.flag("quiet");
-	if pass.first {
+	if pass.first || out_of_sight {
 		t.quiet = quiet;
 		t.wants = t.want();
 	}

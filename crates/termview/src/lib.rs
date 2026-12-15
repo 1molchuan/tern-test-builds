@@ -1552,7 +1552,7 @@ const FLICK_REST_MS: f64 = 60.0;
 
 /// The dock as the blocks, the scrollbar's track and the back pill were
 /// last styled for ([`Grid::dock_styles`]).
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Docked {
 	/// Its height (px).
 	h:       f32,
