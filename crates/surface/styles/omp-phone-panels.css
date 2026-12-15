@@ -1,15 +1,14 @@
-/* omp panels on a phone (html.tn-phone): plan review, usage, jobs and sign-in as phone sheets.
+/* omp panels on a phone (html.tn-phone): plan review, usage and sign-in as phone sheets.
    omp-phone.css holds the shared grammar; kinds/panels_phone.rs adds the parts styled here: the
-   head's title and mono subtitle (.pp-ht), its leading text action (.pp-lead: ‹ Jobs, Cancel) and
+   head's title and mono subtitle (.pp-ht), its leading text action (.pp-lead) and
    Later (.pp-trail), the footer (.pp-bar: one solid primary .pp-go, a quiet .pp-quiet or a bare ⋯
    .pp-more), the menu (.pp-menu over .pp-dim), plan review's section track (.pp-chips) and
-   heading (.pp-h1), the job rows' glyph, meta line and chevron, and sign-in's Paste. */
+   heading (.pp-h1), and sign-in's Paste. */
 
 @scope (html.tn-phone) {
 	html.tn-phone
 		.sf-overlay.ph:is(
 			[data-role='omp.overlay.planReview'],
-			[data-role='omp.overlay.jobs'],
 			[data-role='omp.overlay.usage'],
 			[data-role='omp.overlay.login']
 		) {
@@ -108,15 +107,6 @@
 		.pp-trail {
 			font-weight: 600;
 			color: var(--accent-ink);
-		}
-		/* a pushed page's ‹ Back names where it goes */
-		&.pp-push .pp-lead {
-			padding-left: 0;
-			&::before {
-				content: '‹';
-				margin-right: 4px;
-				font: 400 24px/1 var(--sans);
-			}
 		}
 		.sf-ov-body {
 			gap: 14px;
@@ -448,220 +438,6 @@
 			border-radius: 14px;
 			font: 15px/1.45 var(--sans);
 			background: rgb(from var(--ink-pen, var(--warn)) r g b / 10%);
-		}
-	}
-
-	/* ---------- jobs: a list like the agent hub's; a row pushes its job's page */
-	html.tn-phone .sf-overlay.ph[data-role='omp.overlay.jobs'] {
-		/* a clamped output's "N more lines": a finger-sized row */
-		.sf-code-more {
-			min-height: 36px;
-		}
-		.sf-row[data-role='omp.jobs.split'] {
-			flex-direction: column;
-			flex-wrap: nowrap;
-			margin: 0 -8px;
-			overflow: visible;
-		}
-		.sf-col[data-role='omp.jobs.master'] {
-			flex: none;
-			padding: 0;
-		}
-		&:not(.pp-push) .sf-col[data-role='omp.jobs.detail'],
-		&.pp-push .sf-col[data-role='omp.jobs.master'] {
-			display: none;
-		}
-		.sf-text[data-role='omp.jobs.group'] {
-			padding: 14px 12px 6px;
-			font: 500 13px/18px var(--sans);
-			color: var(--t3);
-		}
-		/* a row: status glyph · label over a mono meta line · chevron; rows only tint */
-		.sf-item.pp-job {
-			display: grid;
-			grid-template-columns: 28px minmax(0, 1fr) 16px;
-			grid-template-rows: auto auto;
-			align-items: center;
-			column-gap: 14px;
-			row-gap: 3px;
-			min-height: 64px;
-			height: auto;
-			padding: 10px 12px;
-			border-radius: 16px;
-			&.sel {
-				background-color: transparent;
-				&::after {
-					display: none;
-				}
-			}
-			> :is(.sf-item-ic, .sf-item-detail, .sf-item-value, .sf-item-hint) {
-				display: none;
-			}
-			> .pp-glyph {
-				grid-column: 1;
-				grid-row: 1 / span 2;
-			}
-			> .sf-item-label {
-				grid-column: 2;
-				grid-row: 1;
-				min-width: 0;
-				overflow: hidden;
-				text-overflow: ellipsis;
-				white-space: nowrap;
-				font: 16px/21px var(--sans);
-				color: var(--t1);
-				.sf-t-mono {
-					font: 15px/21px var(--sans);
-					font-variant-numeric: tabular-nums;
-				}
-			}
-			> .pp-meta {
-				grid-column: 2;
-				grid-row: 2;
-				min-width: 0;
-				overflow: hidden;
-				text-overflow: ellipsis;
-				white-space: nowrap;
-				font: 13px/17px var(--sans);
-				color: var(--t3);
-				font-variant-numeric: tabular-nums;
-			}
-			> .pp-chev {
-				grid-column: 3;
-				grid-row: 1 / span 2;
-				color: var(--t4);
-				.ico {
-					width: 16px;
-					height: 16px;
-				}
-			}
-		}
-		/* the status glyph: running spins a violet arc, done checks green, failed crosses red */
-		.pp-glyph {
-			display: grid;
-			place-items: center;
-			width: 22px;
-			height: 22px;
-			justify-self: center;
-			border-radius: 999px;
-			.ico {
-				width: 20px;
-				height: 20px;
-			}
-			&[data-tone='pending'] {
-				width: 18px;
-				height: 18px;
-				border: 2.5px solid rgb(from light-dark(#7c5cff, #a78bfa) r g b / 28%);
-				border-top-color: light-dark(#7c5cff, #a78bfa);
-				animation: pp-spin 1s linear infinite;
-			}
-			&[data-tone='success'] {
-				color: var(--ok);
-			}
-			&[data-tone='error'] {
-				color: var(--bad);
-			}
-		}
-		/* the job's page: its facts, command and output; Cancel job is the footer */
-		.sf-col[data-role='omp.jobs.detail'] {
-			flex: none;
-			gap: 18px;
-			min-height: 0;
-			padding: 4px 8px 8px;
-			background: none;
-			box-shadow: none;
-		}
-		.sf-row[data-role='omp.jobs.status'] {
-			> :is([data-role='omp.btn'], .sf-text[data-role='omp.jobs.id']) {
-				display: none;
-			}
-		}
-		.sf-text[data-role='omp.jobs.state'] {
-			height: 28px;
-			padding: 0 12px 0 10px;
-			font: 500 14px/28px var(--sans);
-		}
-		[data-role='omp.jobs.age'] {
-			font-size: 15px;
-		}
-		.sf-text[data-role='omp.jobs.title'] {
-			font: 600 19px/1.35 var(--sans);
-		}
-		.sf-col[data-role='omp.jobs.about'] > .sf-text[data-role='omp.jobs.title'] {
-			-webkit-line-clamp: 3;
-		}
-		.sf-text[data-role='omp.jobs.caption'] {
-			font-size: 15px;
-		}
-		:is(.sf-code, .sf-shell)[data-role='omp.jobs.command'] {
-			border-radius: 16px;
-		}
-		.sf-code[data-role='omp.jobs.command'] {
-			font-size: 14px;
-		}
-		/* the facts are rows here, each a tap-high line, also when omp asks for one line of them */
-		.sf-kv[data-role='omp.jobs.facts'] {
-			flex-direction: column;
-			flex-wrap: nowrap;
-			align-items: stretch;
-			row-gap: 0;
-			font-size: 15px;
-			.sf-kv-item {
-				display: grid;
-				grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-				column-gap: 14px;
-				align-items: center;
-				min-height: 48px;
-				box-shadow: inset 0 -1px 0 var(--l1);
-			}
-			.sf-kv-sep {
-				display: none;
-			}
-			.sf-kv-v {
-				color: var(--t1);
-				text-align: right;
-			}
-		}
-		.sf-text[data-role='omp.jobs.stream'] .sf-t-mono {
-			font-size: 13px;
-		}
-		/* the output's header line at touch size: the source menu and Follow live a thumb's height */
-		.sf-row[data-role='omp.jobs.source'] {
-			gap: 10px;
-			min-height: 36px;
-			> .sf-menu > .sf-menu-trigger,
-			> .sf-button {
-				height: 34px;
-				padding: 0 10px;
-				border-radius: 10px;
-				font-size: 15px;
-			}
-			> .sf-menu {
-				margin-left: -10px;
-			}
-			> .sf-button {
-				margin-right: -10px;
-			}
-		}
-		.sf-text[data-role='omp.jobs.follow'] {
-			font-size: 13px;
-			line-height: 18px;
-		}
-		.sf-text[data-role='omp.jobs.label'] {
-			font: 500 13px/18px var(--sans);
-		}
-		:is(.sf-ansi[data-role='omp.jobs.output'], .sf-text[data-role='omp.jobs.nooutput']) {
-			border-radius: 16px;
-			font-size: 13px;
-		}
-		.sf-col[data-role='omp.jobs.empty'] {
-			padding: 40px 16px 48px;
-		}
-		.sf-text[data-role='omp.jobs.empty.title'] {
-			font: 600 17px/1.3 var(--sans);
-		}
-		.sf-text[data-role='omp.jobs.empty.note'] {
-			font-size: 15px;
 		}
 	}
 
@@ -1017,7 +793,6 @@
 		transform: scale(0.4);
 	}
 }
-
 
 /* holds (panels_phone.rs .pp-holds): the title while it refreshes, plan review's sections */
 @scope (html.tn-phone) {

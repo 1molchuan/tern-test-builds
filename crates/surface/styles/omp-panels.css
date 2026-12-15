@@ -63,11 +63,8 @@
 			top: 9px;
 			bottom: 9px;
 		}
-		/* sidebar-like lists (the plan's Contents, the jobs list): the selected row a lifted card, as
-		   kit .nav-row.on */
-		.sf-ov-card
-			:is(.sf-list[data-role='omp.plan.toc'], [data-role='omp.jobs.master'] .sf-list)
-			.sf-item {
+		/* Plan Contents: the selected row is a lifted card, as in kit .nav-row.on. */
+		.sf-ov-card .sf-list[data-role='omp.plan.toc'] .sf-item {
 			border-radius: var(--ctl-r);
 			&.sel {
 				color: var(--t1);
@@ -1234,15 +1231,6 @@
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
-	/* the jobs sheet: the job's whole widget above the output tail */
-	.sf-col[data-role='omp.jobs.widget'] {
-		margin: 2px 0 6px 2px;
-		padding: 8px 10px;
-		border-radius: 8px;
-		background: var(--omp-panel-well);
-		box-shadow: inset 0 0 0 1px var(--l1);
-	}
-
 	/* ---------- job tiles (omp's wait card, the HUD hover card): one quiet well of equal tiles, each
 	   a status and title line, a big figure, its chart, meter, bars or status dots, then quiet lines
 	   of stats and stage. Tiles wrap onto more rows and draw their hairlines just outside their left
@@ -1471,7 +1459,6 @@
 		transform: scaleY(0);
 	}
 }
-
 
 /* ---------- usage: a toolbar (Overview/Details as a segmented control, freshness, Refresh),
    a well of four headline figures, the quota rows (provider column · label · meter · left ·
@@ -4176,106 +4163,102 @@
 		background: none;
 	}
 
-	/* ---------- jobs: a master–detail split under the head, edge to edge like the palette's list |
-	   preview — the job tree (a type icon tinted by status) beside the selected job on a faint tint
-	   past a hairline: its status line, what it is for, its command in a soft well (the shell
-	   visualization of a traced command, its running step in view, else the plain code; each of its
-	   steps picks the output shown below, the shown one tinted), one quiet line of facts, and the
-	   output pane under one header line naming the source it shows (its own output, a pipe, a
-	   redirected file). It wraps into a stack when the card is too narrow
-	   for both (no container queries: flex-wrap, so a narrow split pane stacks as a narrow window
-	   does); the one hairline is the detail's own outer shadow, clipped by the split, so it reads as a
-	   divider on its left side by side and on its top once stacked. */
+	/* ---------- jobs: one strip with a fixed icon and independently scrolling tabs */
 	.sf-overlay[data-role='omp.overlay.jobs'] {
-		.sf-row[data-role='omp.jobs.split'] {
-			flex-wrap: wrap;
-			align-items: stretch;
-			overflow: hidden;
-			margin: calc(0px - var(--ov-y)) calc(0px - var(--ov-x)) -4px
-				calc(0px - var(--ov-start, var(--ov-x)));
+		--ov-y: 8px;
+		.sf-ov-body > .sf-col {
+			gap: 0;
 		}
-		.sf-col[data-role='omp.jobs.master'] {
-			flex: 1 1 320px;
-			min-width: 0;
-			max-width: 360px;
-			padding: 8px 8px 12px;
-			/* the tree takes the column's width, never its rows' */
-			:is(.sf-list, .sf-list-scroll, .sf-list-slot, .sf-item) {
-				min-width: 0;
-				max-width: 100%;
+		.sf-row[data-role='omp.jobs.bar'] {
+			--job-tab-h: 28px;
+			align-items: center;
+			gap: 8px;
+			padding: 0 10px 8px;
+			margin-inline: calc(0px - var(--ov-start, var(--ov-x))) calc(0px - var(--ov-x));
+			box-shadow: inset 0 -1px 0 var(--l1);
+		}
+		.sf-icon[data-role='omp.jobs.prefix'] {
+			flex: none;
+			display: grid;
+			place-items: center;
+			width: 24px;
+			color: var(--t2);
+		}
+		.sf-tabs[data-role='omp.jobs.tabs'] {
+			display: flex;
+			flex: 1;
+			flex-wrap: nowrap;
+			align-items: center;
+			overflow-x: auto;
+			overflow-y: hidden;
+			overscroll-behavior: contain;
+			box-shadow: none;
+			gap: 4px;
+			:is(.sf-tab, .kit-tab-item) {
+				flex: none;
+				height: var(--job-tab-h);
+				border-radius: 6px;
 			}
-			.sf-item-label {
+			.sf-tab {
+				display: flex;
+				align-items: center;
+				min-width: 0;
+				max-width: min(224px, 52vw);
+				padding: 0 8px;
+				gap: 6px;
+				box-shadow: none;
+				&.on {
+					color: var(--t1);
+				}
+				&:focus-visible {
+					box-shadow: var(--row-focus);
+				}
+			}
+			.sf-tab.on,
+			.kit-tab-item:has(> .sf-tab.on) {
+				background-color: var(--sel-bg);
+			}
+			.kit-tab-item > .sf-tab {
+				border-radius: 6px 0 0 6px;
+				&.on {
+					background: none;
+				}
+			}
+			.kit-tab-label {
+				display: block;
 				min-width: 0;
 				overflow: hidden;
 				text-overflow: ellipsis;
 				white-space: nowrap;
 			}
-		}
-		/* the list's quiet group labels (the palette's sentence-case group heads) */
-		.sf-text[data-role='omp.jobs.group'] {
-			padding: 10px 10px 4px;
-			font: 500 12px/16px var(--sans);
-			letter-spacing: 0;
-			color: var(--t3);
-			&:first-child {
-				padding-top: 4px;
+			.kit-tab-badge {
+				margin: 0;
+				font-size: 11px;
+				font-variant-numeric: tabular-nums;
+			}
+			.kit-tab-close {
+				display: grid;
+				place-items: center;
+				width: var(--job-tab-h);
+				height: var(--job-tab-h);
+				border-radius: 0 6px 6px 0;
+				font-size: 16px;
+				&:hover {
+					color: var(--bad);
+					background-color: var(--l1);
+				}
 			}
 		}
-		.sf-item-value {
-			font: 12px var(--sans);
-			color: var(--t3);
-			font-variant-numeric: tabular-nums;
-			.sf-t-mono {
-				font: inherit;
-				color: inherit;
+		&.ph .sf-ov-body {
+			padding-top: 16px;
+			.sf-row[data-role='omp.jobs.bar'] {
+				--job-tab-h: 44px;
 			}
 		}
-		.sf-item.sel .sf-item-value {
-			color: var(--t2);
-		}
-		/* a stable height: switching jobs doesn't make the centered sheet jump */
 		.sf-col[data-role='omp.jobs.detail'] {
-			flex: 1000 1 420px;
-			gap: 16px;
-			min-height: min(420px, 58vh);
-			padding: 18px 20px 20px;
-			background: color-mix(in srgb, var(--t1) 2%, transparent);
-			box-shadow: -1px -1px 0 var(--l1);
+			gap: 8px;
+			padding-top: 8px;
 		}
-		.sf-row[data-role='omp.jobs.status'] {
-			gap: 10px;
-			min-height: 28px;
-		}
-		/* the status pill: the tone's ink on its own tint, a running job's dot pulsing */
-		.sf-text[data-role='omp.jobs.state'] {
-			flex: none;
-			height: 22px;
-			padding: 0 9px 0 8px;
-			border-radius: 999px;
-			font: 500 12px/22px var(--sans);
-			letter-spacing: 0;
-			color: var(--tc);
-			background: rgb(from var(--tc) r g b/12%);
-		}
-		.sf-text[data-role='omp.jobs.state'][data-tone='muted'] {
-			color: var(--t2);
-			background: var(--l1);
-		}
-		[data-role='omp.jobs.age'] {
-			flex: none;
-			font: 13px var(--sans);
-			color: var(--t1);
-			font-variant-numeric: tabular-nums;
-		}
-		.sf-text[data-role='omp.jobs.id'] {
-			color: var(--t3);
-			.sf-t-mono {
-				font-size: 12px;
-			}
-		}
-		/* what the job is for, in its caller's words, over one quiet line on what the command does: a
-		   label for the command, not a headline. Two lines each at most: both carry their whole text
-		   as the tooltip (a title outside this block comes from an omp that sends none, and stays whole) */
 		.sf-col[data-role='omp.jobs.about'] {
 			gap: 3px;
 			> .sf-text {
@@ -4294,33 +4277,19 @@
 			font-size: 13px;
 			line-height: 1.45;
 		}
-		/* the command in a soft code well: plain code, or the shell visualization, whose markers hang
-		   in the well's left padding as they do in a run box's */
-		:is(.sf-code, .sf-shell)[data-role='omp.jobs.command'] {
-			border-radius: 10px;
-			background: var(--code-bg);
-			box-shadow: inset 0 0 0 1px var(--l1);
+		.sf-col[data-role='omp.jobs.run'] {
+			--run-bg: var(--code-bg);
 		}
 		.sf-code[data-role='omp.jobs.command'] {
+			padding-inline: 0;
 			font: 13px/1.6 var(--tv-font, var(--mono));
-			.sf-code-body {
-				padding: 8px 0;
-			}
-			/* off the grid's size: --sf-ls (content.css) spaces --sf-fs only */
-			.sf-ln {
-				letter-spacing: 0;
-			}
 		}
 		.sf-shell[data-role='omp.jobs.command'] {
-			padding: 9px 12px 9px 20px;
-			> .sf-shell-more {
-				margin-top: 4px;
-			}
+			padding-inline-start: 20px;
 		}
-		/* one quiet line: where it runs, what runs it, how it ended. An omp from before the facts were
-		   one line sends rows: those keep one key column (each kv item is its own grid) */
 		.sf-kv[data-role='omp.jobs.facts'] {
-			font-size: 12px;
+			font-size: 11px;
+			row-gap: 4px;
 			.sf-kv-k {
 				color: var(--t3);
 			}
@@ -4330,25 +4299,8 @@
 			.sf-kv-v .sf-t-num {
 				color: inherit;
 			}
-			&.inline {
-				row-gap: 4px;
-				.sf-kv-item {
-					gap: 6px;
-				}
-				.sf-kv-sep {
-					padding: 0 10px;
-				}
-			}
-			&:not(.inline) {
-				row-gap: 6px;
-				font-size: 13px;
-				.sf-kv-item {
-					grid-template-columns: 92px minmax(0, 1fr);
-					column-gap: 16px;
-				}
-				.sf-kv-v {
-					color: var(--t1);
-				}
+			.sf-kv-item {
+				gap: 6px;
 			}
 		}
 		/* the output pane: one header line over its text (with nothing yet, the same well holds one
@@ -4371,6 +4323,8 @@
 				align-self: center;
 				margin-left: -6px;
 				> .sf-menu-trigger {
+					display: flex;
+					align-items: center;
 					gap: 4px;
 					height: 22px;
 					padding: 0 6px;
@@ -4436,15 +4390,6 @@
 			letter-spacing: 0;
 			color: var(--t3);
 		}
-		.sf-ansi[data-role='omp.jobs.output'],
-		.sf-text[data-role='omp.jobs.nooutput'] {
-			border-radius: 10px;
-			background: var(--code-bg);
-			box-shadow: inset 0 0 0 1px var(--l1);
-		}
-		.sf-ansi[data-role='omp.jobs.output'] {
-			padding: 8px 12px;
-		}
 		.sf-text[data-role='omp.jobs.nooutput'] {
 			display: flex;
 			align-items: center;
@@ -4453,12 +4398,11 @@
 			font-size: 13px;
 			color: var(--t3);
 		}
-		/* footer: the count at a glance, quiet, on the buttons' baseline */
-		.sf-text[data-role='omp.jobs.summary'] {
-			padding-left: 8px;
-			font-size: 12px;
-			color: var(--t3);
-			font-variant-numeric: tabular-nums;
+		.sf-col[data-role='omp.jobs.widget'] {
+			padding: 8px 10px;
+			border-radius: 8px;
+			background: var(--omp-panel-well);
+			box-shadow: inset 0 0 0 1px var(--l1);
 		}
 		/* no jobs: what the sheet is for, centered */
 		.sf-col[data-role='omp.jobs.empty'] {
@@ -4492,12 +4436,6 @@
 			color: var(--t3);
 		}
 	}
-	@media (max-width: 760px) {
-		.sf-overlay[data-role='omp.overlay.jobs'] .sf-col[data-role='omp.jobs.detail'] {
-			min-height: 0;
-		}
-	}
-
 	/* ---------- autoresearch: a research session at a glance. The goal as a sentence over one quiet
 	   setup line; the headline numbers (best, baseline, confidence, runs) between hairlines with the
 	   secondary metrics at the best run; what runs now as a tinted strip (--live while a benchmark
@@ -4795,10 +4733,10 @@
 	   buttons, the answers themselves, with no hairline. A refused submit tints the field's band with
 	   a leading error edge and says why under the text. Keys live in the buttons' tooltips. */
 	.sf-col:is(
-			[data-role='omp.overlay.hook-input'],
-			[data-role='omp.overlay.hook-select'],
-			[data-role='omp.overlay.hook-confirm']
-		) {
+		[data-role='omp.overlay.hook-input'],
+		[data-role='omp.overlay.hook-select'],
+		[data-role='omp.overlay.hook-confirm']
+	) {
 		--hi-x: 18px;
 		gap: 0;
 		padding: 0;
@@ -5642,7 +5580,10 @@
 			/* one code line per row, mounted or virtual alike */
 			--sf-row: calc(var(--sf-lh) + 6px);
 			.sf-item[data-tone='success'] {
-				background-color: light-dark(rgb(from var(--ok) r g b/9%), rgb(from var(--ok) r g b/10%));
+				background-color: light-dark(
+					rgb(from var(--ok) r g b/9%),
+					rgb(from var(--ok) r g b/10%)
+				);
 				.sf-item-value {
 					background: light-dark(rgb(from var(--ok) r g b/9%), rgb(from var(--ok) r g b/8%));
 				}

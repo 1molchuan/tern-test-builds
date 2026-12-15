@@ -1,25 +1,20 @@
-//! omp's panel sheets on a phone ([`crate::Env::phone`]): what plan review,
-//! background jobs, usage and sign-in (`omp.overlay.planReview`, `.jobs`,
-//! `.usage`, `.login`) add to the shared sheet ([`super::phone_sheet`]).
+//! What omp's plan review, usage and sign-in panels add to the shared phone
+//! sheet ([`super::phone_sheet`]).
 //!
 //! [`render`] runs after the overlay placed its children, whenever it draws
 //! on a phone. Its parts are built once and carry `sf-deco` where they sit in
 //! a slot, which placement leaves alone:
 //!
 //! - Every panel: the head's title and subtitle (`div.pp-ht`), a leading
-//!   capsule (`button.pp-lead`: `‹ Jobs`, Cancel), and a footer (`div.pp-bar`)
-//!   with one white pill (`button.pp-go`), at most one quiet action
-//!   (`button.pp-quiet`) or a ⋯ circle (`button.pp-more`) opening a menu
-//!   (`div.pp-menu`).
+//!   capsule (`button.pp-lead`), and a footer (`div.pp-bar`) with one white
+//!   pill (`button.pp-go`), at most one quiet action (`button.pp-quiet`) or a ⋯
+//!   circle (`button.pp-more`) opening a menu (`div.pp-menu`).
 //! - Plan review: one reading column under section chips (`div.pp-chips`, ✎
 //!   note counts) that jump to their section and tint while it is read; the
 //!   plan's heading tops the column (`div.pp-h1`); a long press on a section
 //!   offers Add note (omp's section note: the section selected, then `a`) and
 //!   Copy; Approve and execute is the pill, the other exits and Copy plan sit
 //!   behind ⋯; Later (Escape, which keeps the plan pending) ends the head.
-//! - Jobs: the list alone at first, each row a status glyph, its label, a meta
-//!   line and a chevron; a row pushes its detail (`.pp-push` on the overlay),
-//!   `‹ Jobs` pops it, and a running job's Cancel job is the footer.
 //! - Usage: "Updated … ago" moves under the title; pulling the content down
 //!   from its top (`div.pp-pull`, [`pull_to_refresh`]) or holding the title
 //!   refreshes, beside omp's own Refresh; a provider row opens Details at its
@@ -74,7 +69,7 @@ pub struct Panel(Rc<RefCell<Inner>>);
 enum Act {
 	/// `activate` item `item` of list `list` (a plan exit).
 	Activate { list: String, item: String },
-	/// Custom action `act` of node `id` (Copy plan, Cancel job, Refresh…).
+	/// Custom action `act` of node `id` (Copy plan, Refresh…).
 	Action { id: String, act: String },
 	/// A note on plan section `item` of Contents `toc`.
 	Note { toc: String, item: String },
@@ -86,8 +81,6 @@ enum Act {
 	Open { href: String },
 	/// Escape for omp (Later).
 	Escape,
-	/// Back from a pushed job to the list.
-	Pop,
 	/// The system paste menu at element `field`.
 	Paste { field: NodeId },
 }
@@ -151,8 +144,6 @@ struct Inner {
 	sections: Vec<Section>,
 	notes:    Vec<(NodeId, Option<Act>, Act)>,
 	hooked:   Vec<NodeId>,
-	/// Jobs: a job's detail shows.
-	pushed:   bool,
 	/// Usage: Refresh, the tabs, the active tab and a report to scroll to.
 	refresh:  Option<String>,
 	tabs:     Option<String>,
@@ -165,21 +156,19 @@ struct Inner {
 	code:     String,
 }
 
-/// The four panels.
+/// Panels with their own phone controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind4 {
+enum PanelKind {
 	Plan,
-	Jobs,
 	Usage,
 	Login,
 }
 
-impl Kind4 {
+impl PanelKind {
 	/// The panel `role` names.
 	fn of(role: &str) -> Option<Self> {
 		match role {
 			"omp.overlay.planReview" => Some(Self::Plan),
-			"omp.overlay.jobs" => Some(Self::Jobs),
 			"omp.overlay.usage" => Some(Self::Usage),
 			"omp.overlay.login" => Some(Self::Login),
 			_ => None,
@@ -188,9 +177,9 @@ impl Kind4 {
 }
 
 /// Draws the phone parts of overlay `node` (element `el`, card `card`,
-/// head `head`, body `body`) when it is one of the four panels.
+/// head `head`, body `body`) if it has panel-specific controls.
 pub fn render(cx: &mut Cx<'_>, node: &Node, panel: &Panel, [el, card, head, body]: [NodeId; 4]) {
-	let Some(kind) = Props(node.props()).str("role").and_then(Kind4::of) else {
+	let Some(kind) = Props(node.props()).str("role").and_then(PanelKind::of) else {
 		return;
 	};
 	let built = panel.0.borrow().parts;
@@ -210,10 +199,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, panel: &Panel, [el, card, head, body
 	inner.quiet = None;
 	inner.more.clear();
 	match kind {
-		Kind4::Plan => plan(cx, node, &panel.0, &mut inner, p),
-		Kind4::Jobs => jobs(cx, node, &panel.0, &mut inner, p),
-		Kind4::Usage => usage(cx, node, &panel.0, &mut inner, p),
-		Kind4::Login => login(cx, node, &panel.0, &mut inner, p),
+		PanelKind::Plan => plan(cx, node, &panel.0, &mut inner, p),
+		PanelKind::Usage => usage(cx, node, &panel.0, &mut inner, p),
+		PanelKind::Login => login(cx, node, &panel.0, &mut inner, p),
 	}
 	let ui = &mut *cx.ui;
 	show(ui, p.lead, inner.lead.is_some());
@@ -223,11 +211,11 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, panel: &Panel, [el, card, head, body
 	show(ui, p.more, !inner.more.is_empty());
 	show(ui, p.bar, inner.go.is_some());
 	ui.toggle_class(card, "pp-foot", inner.go.is_some());
-	if kind != Kind4::Plan {
+	if kind != PanelKind::Plan {
 		show(ui, p.chips, false);
 		show(ui, p.h1, false);
 	}
-	if kind != Kind4::Login {
+	if kind != PanelKind::Login {
 		show(ui, p.paste, false);
 	}
 }
@@ -514,9 +502,6 @@ fn run(st: &mut State, ui: &mut UiDoc, rc: &Rc<RefCell<Inner>>, p: Parts, act: &
 		},
 		Act::Action { id, act } => {
 			st.event(json!({ "ev": "action", "id": id, "act": act }));
-			if act == "cancel" && rc.borrow().pushed {
-				st.out.push(Output::Haptic(Haptic::Warning));
-			}
 		},
 		Act::Note { toc, item } => {
 			// omp notes the section its Contents has selected on `a`.
@@ -548,10 +533,6 @@ fn run(st: &mut State, ui: &mut UiDoc, rc: &Rc<RefCell<Inner>>, p: Parts, act: &
 				.push(Output::Open { target: href.clone(), mods: Modifiers::default() });
 		},
 		Act::Escape => st.out.push(Output::Escape),
-		Act::Pop => {
-			rc.borrow_mut().pushed = false;
-			ui.remove_class(p.el, "pp-push");
-		},
 		Act::Paste { field } => {
 			let zoom = st.zoom.max(0.01);
 			let r = ui.rect_now(*field).raw();
@@ -937,110 +918,6 @@ fn reading(ui: &mut UiDoc, inner: &Inner, p: Parts) {
 	}
 }
 
-// ---------------------------------------------------------------- jobs
-
-/// The meta line of a job row: its kind and id (the tooltip's second line
-/// past the status, which the glyph shows) and its time.
-fn job_meta(title: &str, time: &str) -> String {
-	let facts = title
-		.lines()
-		.nth(1)
-		.and_then(|l| l.split_once(" · "))
-		.map_or("", |(_, rest)| rest);
-	match (facts.is_empty(), time.is_empty()) {
-		(false, false) => format!("{facts} · {time}"),
-		(false, true) => facts.to_owned(),
-		_ => time.to_owned(),
-	}
-}
-
-/// Background jobs.
-fn jobs(cx: &mut Cx<'_>, node: &Node, rc: &Rc<RefCell<Inner>>, inner: &mut Inner, p: Parts) {
-	let doc = cx.doc();
-	let detail = find(doc, node, "omp.jobs.detail");
-	if detail.is_none() {
-		inner.pushed = false;
-	}
-	cx.ui.toggle_class(p.el, "pp-push", inner.pushed);
-	if inner.pushed {
-		let id = detail
-			.and_then(|d| find(doc, d, "omp.jobs.id"))
-			.map_or_default(|n| shown(doc, n));
-		heading(cx.ui, p, &tr!("panels_phone.job"), &id);
-		inner.lead = Some(Act::Pop);
-		label(cx.ui, p.lead, &tr!("panels_phone.jobs"));
-		if let Some(cancel) = detail.and_then(|d| button_for(doc, d, "cancel")) {
-			inner.go = Some(Act::Action { id: cancel.id().to_owned(), act: "cancel".to_owned() });
-			label(cx.ui, p.go, &tr!("panels_phone.cancel_job"));
-		}
-	} else {
-		let summary = find(doc, node, "omp.jobs.summary").map(|n| shown(doc, n));
-		heading(cx.ui, p, &tr!("panels_phone.jobs"), summary.as_deref().unwrap_or_default());
-	}
-	cx.ui.toggle_class(p.go, "danger", inner.pushed);
-	// Rows: status glyph, label, meta line, chevron; a tap pushes the detail.
-	let Some(master) = find(doc, node, "omp.jobs.master") else {
-		return;
-	};
-	let mut items = Vec::new();
-	for list in doc.children(master).filter(|n| n.kind() == Kind::List) {
-		items.extend(doc.children(list).filter(|n| n.kind() == Kind::Item));
-	}
-	for item in items {
-		let Some(el) = el_of(cx.st, item.id()) else {
-			continue;
-		};
-		let ip = Props(item.props());
-		let meta_text =
-			job_meta(ip.str("title").unwrap_or_default(), &text::plain(&ip.text("value")));
-		let ui = &mut *cx.ui;
-		let kids = ui.children(el).to_vec();
-		let has = |class: &str| kids.iter().copied().find(|&k| ui.has_class(k, class));
-		let found = (has("pp-glyph"), has("pp-meta"));
-		let (glyph, meta) = if let (Some(g), Some(m)) = found {
-			(g, m)
-		} else {
-			let g = ui.create(Tag::Span);
-			ui.add_class(g, "pp-glyph");
-			ui.set_attr(g, "aria-hidden", "true");
-			let first = ui.children(el).first().copied();
-			ui.insert_before(el, g, first);
-			let m = ui.create(Tag::Span);
-			ui.add_class(m, "pp-meta");
-			ui.append(el, m);
-			let c = ui.create(Tag::Span);
-			ui.add_class(c, "pp-chev");
-			ui.set_attr(c, "aria-hidden", "true");
-			chips::set_icon(ui, c, Some(Icon::ChevR));
-			ui.append(el, c);
-			ui.add_class(el, "pp-job");
-			let r = Rc::clone(rc);
-			cx.on(el, EventKind::Click, move |_st, ui, _ev| {
-				let el_root = p.el;
-				r.borrow_mut().pushed = true;
-				ui.add_class(el_root, "pp-push");
-			});
-			(g, m)
-		};
-		let ui = &mut *cx.ui;
-		let tone = ip.str("tone").unwrap_or_default();
-		let icon = match tone {
-			"success" => Some(Icon::Check),
-			"error" => Some(Icon::XCircle),
-			_ => None,
-		};
-		let drawn = ui
-			.attr(glyph, "data-tone")
-			.and_then(|v| v.text())
-			.map(|t| t.into_owned());
-		if drawn.as_deref() != Some(tone) {
-			ui.set_attr(glyph, "data-tone", tone.to_owned());
-			chips::set_icon(ui, glyph, icon);
-		}
-		label(ui, meta, &meta_text);
-	}
-}
-
 // ---------------------------------------------------------------- usage
 
 /// Usage and quotas.
@@ -1263,13 +1140,6 @@ mod tests {
 	#[test]
 	fn plan_prompt_reads_as_a_mono_subtitle() {
 		assert_eq!(plan_sub("Plan mode — next step"), "plan mode · next step");
-	}
-
-	#[test]
-	fn job_meta_drops_the_status_the_glyph_shows() {
-		let title = "cargo nextest run\nDone · bash · bash-0c41";
-		assert_eq!(job_meta(title, "48.0s"), "bash · bash-0c41 · 48.0s");
-		assert_eq!(job_meta("just a label", "6.2s"), "6.2s");
 	}
 
 	#[test]

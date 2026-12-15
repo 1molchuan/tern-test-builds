@@ -1156,29 +1156,12 @@ fn refill(cx: &mut Cx<'_>, ls: &mut ListState) -> bool {
 /// the label spans drawn into it, and the active id (to keep it in view).
 #[derive(Default)]
 struct TabsState {
-	/// The kit [`Tabs`] root (`.kit-tabs`), present once mounted.
-	root:   Option<NodeId>,
+	mounted:  bool,
 	/// Each tab's label slot, in order, with the spans drawn into it.
-	tabs:   Vec<(NodeId, Vec<Span>)>,
-	/// The active id drawn.
-	active: Option<String>,
-}
-
-/// The kit props for a `tabs` strip: its items (plain labels; the spans are
-/// drawn onto the buttons after), the active selection and the surface's
-/// skin classes.
-fn tabs_props(items: &[(String, Vec<Span>)], active: &str) -> Tabs<()> {
-	Tabs::<()>::default()
-		.bare(true)
-		.tabs(
-			items
-				.iter()
-				.map(|(id, label)| Tab::new(id.clone(), text::plain(label)).label_slot())
-				.collect(),
-		)
-		.selected(active)
-		.class("sf-tabs")
-		.tab_class("sf-tab")
+	tabs:     Vec<(NodeId, Vec<Span>)>,
+	/// The active tab's whole box (including its close button) and index.
+	active:   Option<(NodeId, usize)>,
+	revealed: Option<(NodeId, usize, f32)>,
 }
 
 /// Builds or patches a `tabs` strip on the kit's retained [`Tabs`]: the
@@ -1188,72 +1171,82 @@ fn tabs_props(items: &[(String, Vec<Span>)], active: &str) -> Tabs<()> {
 /// the `select` event.
 fn render_tabs(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
-	let items: Vec<(String, Vec<Span>)> = p
+	let (tabs, items): (Vec<_>, Vec<_>) = p
 		.arr("items")
 		.iter()
-		.filter_map(|t| {
-			let t = Props(t.as_object()?);
-			Some((t.str("id")?.to_owned(), t.text("label")))
+		.filter_map(|item| {
+			let item = Props(item.as_object()?);
+			let id = item.str("id")?;
+			let label = item.text("label");
+			let mut tab = Tab::new(id, text::plain(&label)).label_slot();
+			if let Some(icon) = item.str("icon").and_then(icons::named) {
+				tab = tab.icon(icon);
+			}
+			if let Some(badge) = item.str("badge") {
+				tab = tab.badge(badge);
+			}
+			if item.str("close").is_some() {
+				tab = tab.closable();
+			}
+			Some((tab, (item, label)))
 		})
-		.collect();
-	let active = p.str("active").unwrap_or_default().to_owned();
+		.unzip();
+	let active = p.str("active").unwrap_or_default();
 	let seg = p.str("variant") == Some("segmented");
-	let el = m.el;
-	let id = node.id().to_owned();
-	let existing = m.state::<TabsState>().root;
-	let root = match existing {
-		Some(root) => {
-			cx.ui
-				.patch_component::<Tabs<()>>(root, tabs_props(&items, &active));
-			root
-		},
-		None => {
-			// The kit tab list lives on the node's own element, so its tabs
-			// are the node's children (`.sf-tabs > .sf-tab`), as the
-			// surface's and programs' sheets and selectors expect.
-			let root = el;
-			cx.ui.set_attr(root, "role", "tablist");
-			cx.ui
-				.attach_component::<Tabs<()>>(root, stencil_kit::TabsState::default());
-			cx.ui
-				.patch_component::<Tabs<()>>(root, tabs_props(&items, &active));
-			cx.on_action::<TabsAction>(root, move |st, _ui, action: &TabsAction| {
-				let TabsAction::Select(item) = action else {
-					return false;
-				};
-				st.event(json!({ "ev": "select", "id": id, "item": item }));
-				true
-			});
-			m.state::<TabsState>().root = Some(root);
-			root
-		},
-	};
+	let root = m.el;
+	if !m.state::<TabsState>().mounted {
+		let id = node.id().to_owned();
+		Tabs::<()>::attach(cx.ui, root, p.str("aria").unwrap_or_default());
+		cx.ui
+			.attach_component::<Tabs<()>>(root, stencil_kit::TabsState::default());
+		cx.on_action::<TabsAction>(root, move |st, _ui, action| {
+			let event = match action {
+				TabsAction::Select(item) => json!({ "ev": "select", "id": id, "item": item }),
+				TabsAction::Close(item) => {
+					json!({ "ev": "action", "id": id, "act": "close-tab", "value": item })
+				},
+			};
+			st.event(event);
+			true
+		});
+		m.state::<TabsState>().mounted = true;
+	}
+	cx.ui.patch_component::<Tabs<()>>(
+		root,
+		Tabs::<()>::default()
+			.bare(true)
+			.tabs(tabs)
+			.selected(active)
+			.label(p.str("aria").unwrap_or_default())
+			.class("sf-tabs")
+			.tab_class("sf-tab"),
+	);
 	let ui = &mut *cx.ui;
 	let ts = m.state::<TabsState>();
 	// `seg` sits on the node, which is the kit root holding the tabs (what
 	// the surface's sheets and programs target).
 	ui.toggle_class(root, "seg", seg);
-	// The kit label is its fallback text in `span.kit-tab-label`; draw the
-	// surface's spans into that slot (never clearing the button, whose icon,
-	// badge and close are siblings) and add the `data-tab` an author targets,
-	// re-drawing only the tabs whose content (or slot) changed.
-	let labels: Vec<(NodeId, NodeId)> = ui
-		.children(root)
-		.iter()
-		.copied()
-		.filter(|&b| ui.has_class(b, "kit-tab"))
-		.map(|button| {
-			let slot = ui
-				.children(button)
-				.iter()
-				.copied()
-				.find(|&n| ui.has_class(n, "kit-tab-label"))
-				.unwrap_or(button);
-			(button, slot)
-		})
-		.collect();
-	ts.tabs.truncate(labels.len());
-	for (i, &(button, slot)) in labels.iter().enumerate() {
+	// Closable tabs have a wrapper so the two buttons remain siblings.
+	let tops = ui.children(root).to_vec();
+	ts.tabs.truncate(items.len());
+	ts.active = None;
+	for (i, (top, (item, label))) in tops.into_iter().zip(items).enumerate() {
+		let (button, close) = if ui.has_class(top, "kit-tab-item") {
+			let &[button, close] = ui.children(top) else {
+				continue;
+			};
+			(button, Some(close))
+		} else {
+			(top, None)
+		};
+		let Some(slot) = ui
+			.children(button)
+			.iter()
+			.copied()
+			.find(|&n| ui.has_class(n, "kit-tab-label"))
+		else {
+			continue;
+		};
 		if ts.tabs.len() <= i {
 			ts.tabs.push((slot, Vec::new()));
 		}
@@ -1262,42 +1255,46 @@ fn render_tabs(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 			*drawn_slot = slot;
 			drawn.clear();
 		}
-		let (tab_id, label) = &items[i];
-		ui.set_attr(button, "data-tab", tab_id.clone());
-		if *drawn != *label {
-			text::render(ui, slot, label);
-			drawn.clone_from(label);
+		let tab_id = item.str("id");
+		set_attr_opt(ui, button, "data-tab", tab_id);
+		set_attr_opt(ui, button, "data-tone", item.str("tone"));
+		set_attr_opt(ui, button, "title", item.str("title"));
+		set_attr_opt(ui, button, "aria-label", item.str("aria"));
+		if let Some(close) = close {
+			set_attr_opt(ui, close, "aria-label", item.str("close"));
+			set_attr_opt(ui, close, "title", item.str("close"));
+		}
+		if tab_id == Some(active) {
+			ts.active = Some((top, i));
+		}
+		if *drawn != label {
+			text::render(ui, slot, &label);
+			*drawn = label;
 		}
 	}
-	ts.active = (!active.is_empty()).then_some(active);
 	// What the strip shows changed, or the region's width will: the active tab
 	// stays in view ([`reveal_tab`]).
-	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+	m.fit = Some(FitWhen { resize: true, box_size: true, ..FitWhen::default() });
 }
 
-/// Scrolls a strip the user can scroll sideways so its active tab shows
-/// whole, inside the strip's `scroll-padding` (where a stylesheet fades its
-/// ends). Only the strip moves: one out of sight never pulls the pane to it.
+/// Reveals the selection without fighting sideways scrolling as labels update.
 fn reveal_tab(ui: &mut UiDoc, m: &mut Mounted) {
 	let strip = m.el;
 	let ts = m.state::<TabsState>();
-	let Some(root) = ts.root else {
+	let Some((tab, index)) = ts.active else {
+		ts.revealed = None;
 		return;
 	};
-	let active = ts.active.clone();
-	let Some(tab) = ui
-		.children(root)
-		.to_vec()
-		.into_iter()
-		.find(|&b| ui.attr(b, "data-tab").and_then(|v| v.text()).as_deref() == active.as_deref())
-	else {
-		return;
-	};
+	let view = ui.client_size(strip).w;
 	let max = ui.max_scroll(strip)[0];
 	if max <= 0.0 || !ui.user_scrollable(strip)[0] {
+		ts.revealed = None;
 		return;
 	}
-	let view = ui.client_size(strip).w;
+	let visible = (tab, index, view);
+	if ts.revealed.replace(visible) == Some(visible) {
+		return;
+	}
 	let node = ui.node(strip);
 	let (current, top) = {
 		let s = node.scroll;

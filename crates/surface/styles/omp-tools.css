@@ -434,7 +434,11 @@
 		overflow: hidden;
 		max-height: calc(var(--sf-clamp) + 14px);
 		mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
-		-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
+		-webkit-mask-image: linear-gradient(
+			180deg,
+			#000 calc(100% - 2.2 * var(--sf-lh)),
+			transparent
+		);
 	}
 	/* children keep their full height: one that clips its own overflow (code, diff) would otherwise shrink to the clamp, and the next fit would measure it as fitting */
 	.sf-tool.clamped > .sf-tool-body > * {
@@ -732,7 +736,9 @@
 	.sf-tool .sf-icon[data-role='omp.tool.eval.prompt'][data-tone='muted'] {
 		color: var(--t4);
 	}
-	.sf-tool [data-role='omp.tool.eval.cell'][data-tone='pending'] [data-role='omp.tool.eval.prompt'] {
+	.sf-tool
+		[data-role='omp.tool.eval.cell'][data-tone='pending']
+		[data-role='omp.tool.eval.prompt'] {
 		color: var(--live);
 	}
 	.sf-tool [data-role='omp.tool.eval.cell'][data-tone='error'] [data-role='omp.tool.eval.prompt'] {
@@ -757,7 +763,7 @@
 	.sf-tool.clamp-children > .sf-tool-body > .sf-tool-hr::before {
 		display: none;
 	}
-	.sf-tool .sf-col[data-role='omp.run'] {
+	:is(.sf-tool .sf-col[data-role='omp.run'], .sf-col[data-role='omp.jobs.run']) {
 		gap: 0;
 		min-width: 0;
 		overflow: hidden;
@@ -771,10 +777,10 @@
 	.sf-tool .sf-col[data-role='omp.run'][data-tone='warning'] {
 		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/45%);
 	}
-	.sf-tool [data-role='omp.run'] > * {
+	:is(.sf-tool [data-role='omp.run'], [data-role='omp.jobs.run']) > * {
 		padding: var(--run-py, 8px) var(--run-px, 12px);
 	}
-	.sf-tool [data-role='omp.run'] > * + * {
+	:is(.sf-tool [data-role='omp.run'], [data-role='omp.jobs.run']) > * + * {
 		box-shadow: inset 0 1px 0 var(--run-line, var(--l1));
 	}
 	.sf-tool [data-role='omp.run'] > .sf-ansi {
@@ -818,7 +824,10 @@
 	   it, the output's on the one over it. A command over only the foot (no hairline: a run with no
 	   output yet) keeps its button in flow, inside the box that clips. The console draws no hairlines;
 	   a phone keeps its bars */
-	html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [data-role='omp.run'] {
+	html:not(.tn-phone)
+		:is(.sf-chat-reader, .sf-chat-spine)
+		.sf-tool.collapsed
+		[data-role='omp.run'] {
 		> :is(.sf-code, .sf-shell):has(+ :not([data-role='omp.run.foot'])):has(
 				> .sf-code-more:not(.sf-hidden)
 			),
@@ -1261,7 +1270,11 @@
 					transform 0.3s var(--ease);
 			}
 		}
-		&:is(.st-running, .st-pending, .st-error, .st-ask):not(.clamp-children, .single-job-wait, .sf-irc)
+		&:is(.st-running, .st-pending, .st-error, .st-ask):not(
+				.clamp-children,
+				.single-job-wait,
+				.sf-irc
+			)
 			> .sf-tool-body {
 			/* the state down to its dot, the resting line on under it */
 			&::before {
@@ -1278,7 +1291,8 @@
 				transform: none;
 			}
 		}
-		&:is(.st-running, .st-pending):not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
+		&:is(.st-running, .st-pending):not(.clamp-children, .single-job-wait, .sf-irc)
+			> .sf-tool-body {
 			--tool-tone: var(--live);
 			&::before {
 				box-shadow: 0 0 10px rgb(from var(--live) r g b/55%);
@@ -1524,7 +1538,11 @@
 				transform: none;
 				background: var(--omp-success, var(--ok));
 			}
-			[data-role='omp.run.state']:is([data-tone='error'], [data-tone='warning'], [data-tone='muted'])
+			[data-role='omp.run.state']:is(
+					[data-tone='error'],
+					[data-tone='warning'],
+					[data-tone='muted']
+				)
 				+ [data-role='omp.run.time']::before {
 				transform: none;
 			}

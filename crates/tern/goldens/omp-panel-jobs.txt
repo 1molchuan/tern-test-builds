@@ -1,4 +1,5 @@
-# Background jobs sheet (lg, centered), a master–detail split under the head: the job tree (the CreditAudit task, a running benchmark looping four passes that each redirect into their own log, a passed cargo nextest, a failed oxlint run), each row a type icon tinted by status, its label (what the job is for, else its command in Geist) and duration, beside the selected job's detail on a faint tint past a hairline; the footer counts '2 running · 2 recent' beside Close. First the task selected: Running pill, live elapsed, task · id and Cancel job, the task as the title, Agent/Directory on one line of facts and the 'No output yet' well. Then the benchmark: what it is for over its caption; its command as the shell visualization in a soft well, its steps clickable and the running go step (pass 3) tinted as the focused step; Directory/PID; the output header follows the flowing source on its own: the run-3.log source menu, the log's path and size, 'Following' with a pulsing dot, and the log's tail; then Cancel job hovered, its tooltip carrying the key. Then run-1.log picked from the source menu: the first pass's finished log, pinned, with Follow live in place of Following. Then the failed lint run: Failed pill, frozen duration, no Cancel, its plain command, exit code 1 in red and the full output's artifact on the facts line, and its output. Last every job gone: the 'No background jobs' empty state over a footer with Close alone. (thaw/wait/freeze-anims after each frame lets the selection move settle.)
+# Checks the task and running bash tabs, cancellation tooltip, a pinned output source,
+# a failed job with no cancel button, and the empty state.
 ready
 surface-play "goldens/fixtures/omp-panel-jobs.jsonl" until 1
 wait 400
@@ -9,7 +10,7 @@ thaw
 wait 400
 freeze-anims
 shot omp-panel-jobs-bash
-hover [data-role='omp.btn'][title^='Cancel']
+hover [data-tab='bg_13'] + .kit-tab-close
 thaw
 wait 700
 freeze-anims

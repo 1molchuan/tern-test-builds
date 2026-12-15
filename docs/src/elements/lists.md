@@ -732,7 +732,7 @@ dedicated builder.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `items` | `{ {id: string, label: Spans} }` | `{}` | The tabs in order. Entries without an `id` are skipped |
+| `items` | `{ Tab }` | `{}` | The tabs in order. Each has an `id` and `label` (spans); optional `icon` and `tone`, trailing `badge` text, `title` tooltip, `aria` label, and `close` label for an × button |
 | `active` | `string` | none | `id` of the active tab (`.on`, `aria-selected="true"`) |
 | `variant` | `"underline"` \| `"segmented"` | `"underline"` | The look. `"segmented"` adds class `seg`; other values read as `"underline"` |
 
@@ -740,6 +740,9 @@ dedicated builder.
 
 **Events:** a click on a tab sends `{ev = "select", id = <tabs node id>,
 item = <tab id>}`. `item` is the tab's `id` from `items`, not a node id.
+An × sends `{ev = "action", id = <tabs node id>, act = "close-tab",
+value = <tab id>}` without selecting the tab. Update `items` when the action
+changes which tabs or controls are available.
 
 **Styling:**
 

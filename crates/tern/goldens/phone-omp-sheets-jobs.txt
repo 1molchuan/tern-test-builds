@@ -1,13 +1,5 @@
-# Background jobs on an iPhone (omp-sheets-09, "like the agent hub"): "Jobs" over "2 running · 2
-# recent" with Done; the list alone, each row a status glyph (a spinning violet arc while running,
-# a green check when done, a red cross when failed), its label (what the job is for, else its
-# command in Geist, one line), a meta line (kind · id · time) and a chevron. A tap on the
-# benchmark pushes its page in the sheet: "‹ Jobs" back, "Job" over its id, the status pill and
-# runtime, what it is for over its caption, the command's shell visualization, Directory / PID as
-# rows, the output header following the newest pass's log (run-3.log menu, path and size,
-# Following) and its tail, with Cancel
-# job as the footer. Then the failed lint run's page (no Cancel, its plain command, exit code and
-# output), then back to the list, then no jobs at all.
+# Background jobs on an iPhone: a fixed jobs icon and sideways-scrolling tabs under the grabber.
+# The running command keeps its output source controls above the tail; the failed tab has no ×.
 size 390 844 3
 phone
 home-indicator 34
@@ -18,7 +10,7 @@ freeze-anims
 shot phone-omp-sheets-jobs
 thaw
 surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 1 until 2
-click [data-id$='/bg_13']
+click [data-tab='bg_13']
 wait 600
 freeze-anims
 shot phone-omp-sheets-jobs-bash
@@ -28,7 +20,6 @@ wait 600
 freeze-anims
 shot phone-omp-sheets-jobs-failed
 thaw
-click .pp-lead
 surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 4 until 5
 wait 600
 freeze-anims

@@ -4565,7 +4565,8 @@ fn a_wait_on_the_job_its_call_just_launched_shows_only_under_that_calls_line() {
 	pane.main(&[bash("t0", "rebuild the docs", "done"), wait("w0", "rebuild the docs")]);
 	pane.sync();
 	assert!(
-		pane.app
+		pane
+			.app
 			.ui
 			.has_class(pane.el("t0").expect("drawn"), "sf-work-now"),
 		"the launch shows whole while the agent waits on it"
@@ -4588,7 +4589,13 @@ fn a_wait_on_the_job_its_call_just_launched_shows_only_under_that_calls_line() {
 	pane.click(work_line(&pane, "Rebuild the docs"));
 	pane.sync();
 	pane.pass(FOLDED_MS);
-	assert!(pane.shown(pane.el("w0.out").expect("opening the call shows the job's output")));
+	assert!(
+		pane.shown(
+			pane
+				.el("w0.out")
+				.expect("opening the call shows the job's output")
+		)
+	);
 }
 
 #[test]
@@ -7051,7 +7058,9 @@ fn composer_dock(line: &Value) -> Value {
 fn a_stream_drawn_out_of_sight_leaves_out_a_fence_still_arriving() {
 	let mut pane = Pane::new();
 	pane.unseen = true;
-	pane.main(&[json!({"id": "a", "k": "md", "p": {"text": "```rust\nfn main() {}\n``", "stream": true}})]);
+	pane.main(&[
+		json!({"id": "a", "k": "md", "p": {"text": "```rust\nfn main() {}\n``", "stream": true}}),
+	]);
 	let el = pane.el("a").expect("reply drawn");
 	let text = pane.app.ui.text_content(el);
 	assert!(text.contains("fn main() {}"), "{text}");
@@ -11482,6 +11491,30 @@ fn a_tabs_strip_selects_through_the_kit_tablist_and_keeps_its_label_spans() {
 	assert_eq!(all(&pane, ".sf-tab"), tabs, "the tabs keep their elements");
 	assert!(pane.app.ui.has_class(tabs[1], "on"));
 	assert_eq!(all(&pane, ".sf-t-muted").len(), 1, "the label spans stay drawn");
+}
+
+#[test]
+fn closing_a_tab_reports_its_id_without_selecting_it() {
+	let mut pane = Pane::new();
+	let settled = json!({"id": "done", "label": "Finished"});
+	let running = json!({"id": "live", "label": "Running", "close": "Cancel job"});
+	pane.main(&[json!({"id": "t", "k": "tabs", "p": {
+		"active": "done", "items": [settled, running],
+	}})]);
+	let tabs = all(&pane, ".sf-tab");
+	let close = all(&pane, ".kit-tab-close");
+	assert_eq!(close.len(), 1);
+	pane.click(close[0]);
+	assert_eq!(pane.events(), [
+		json!({"ev": "action", "id": "t", "act": "close-tab", "value": "live", "sf": "s1"})
+	]);
+	assert!(pane.app.ui.has_class(tabs[0], "on"));
+
+	pane.frame(json!([["set", "t", {"items": [settled, {"id": "live", "label": "Cancelled"}]}]]));
+	pane.sync();
+	assert!(all(&pane, ".kit-tab-close").is_empty());
+	pane.click(tabs[1]);
+	assert_eq!(pane.events(), [json!({"ev": "select", "id": "t", "item": "live", "sf": "s1"})]);
 }
 
 #[test]
