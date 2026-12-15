@@ -96,6 +96,7 @@ use crate::{
 		BrowserCall, Caller, DRIVES_PAGES, Dock, Pane,
 		hosts::{self, HostId, LOCAL},
 	},
+	settings::LinkTarget,
 };
 
 /// How long an `open` waits for its page to take calls (ms).
@@ -1009,7 +1010,10 @@ fn step(app: &mut Tern, to: To, block: u64, node: NodeId, mut calls: VecDeque<We
 ///
 /// # Errors
 /// A request that does not read (`how` with `corner` or `show: false`
-/// among them), or an owner in no tab of this window.
+/// among them), an owner in no tab of this window, or (`unsupported`) a
+/// docked web page of a pane on this machine while web links open in the
+/// default browser ([`LinkTarget::Browser`]), which its program opens
+/// there.
 fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let owner = op
 		.get("owner")
@@ -1062,6 +1066,22 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	};
 	if hosts::host_of(owner) != host_of_caller(to) {
 		return Err(missing());
+	}
+	// A page docked by its pane (`how`) is one a program there opens for
+	// the user to look at, as a link clicked in its output: with web links
+	// opening in the default browser (Settings › General › Links) it is
+	// refused, and the program opens it there itself. Only for a pane on
+	// this machine: the default browser does not reach another host's
+	// `localhost`, which a browser block does.
+	if dock.is_some()
+		&& app.session.settings.link_target == LinkTarget::Browser
+		&& super::browser::is_web(&url)
+		&& hosts::on_this_machine(hosts::host_of(owner))
+	{
+		return Err(Fail::new(
+			"unsupported",
+			"web links open in the default browser here (Settings › General › Links): open the page there",
+		));
 	}
 	let page = Page { profile, ..Page::new(url.clone()) };
 	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]

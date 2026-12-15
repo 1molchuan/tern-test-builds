@@ -67,6 +67,7 @@ versions (`src/changelog.rs`).
 - Numbered lists in agent questions keep items 10 and up on one line
 - In the Spine chat style, the context bar ends at the composer's right edge instead of running to the window's edge
 - `/fork` works again in agent chats restored after a session daemon restart in PowerShell or Nushell, instead of saying the shell is unsupported
+- Pages omp opens for you, such as an MCP server's sign-in, open in your default browser when Settings › General › Links says so
 
 #### iOS & Android
 
