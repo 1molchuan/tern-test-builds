@@ -1617,7 +1617,7 @@ fn edit_plan(ui: &Document, m: &Mounted, op: Op<'_>) -> Option<(Plan, Option<Sel
 	let mut goal = ed.goal;
 	let mut drawn_at = |at, m| {
 		let runs = current.then(|| runs(ui, flow, d.text.len())).flatten();
-		drawn(ui, runs.as_deref(), text, at, m, &mut goal)
+		drawn(ui, flow, runs.as_deref(), text, at, m, &mut goal)
 	};
 	let sel = ed.sel_for(text, op, cursor, ui.now, &mut drawn_at);
 	let plan = ed.plan(text, cursor, sel, op, ui.now, drawn_at)?;
@@ -2511,9 +2511,10 @@ fn pos_of(ui: &Document, runs: &[Run], byte: usize) -> Option<TextPos> {
 }
 
 /// Motion `m` (one of [`Motion::is_drawn`]) from UTF-16 offset `at` in
-/// `text` as drawn: `None` for ↑/↓ past the first or last line.
+/// `text` as drawn in `flow`: `None` for ↑/↓ past the first or last line.
 fn drawn(
 	ui: &Document,
+	flow: NodeId,
 	runs: Option<&[Run]>,
 	text: &str,
 	at: usize,
@@ -2521,10 +2522,10 @@ fn drawn(
 	goal: &mut Option<f32>,
 ) -> Option<usize> {
 	match m {
-		Motion::Up | Motion::Down => vertical(ui, runs, text, at, m == Motion::Down, goal),
+		Motion::Up | Motion::Down => vertical(ui, flow, runs, text, at, m == Motion::Down, goal),
 		_ => Some(
 			runs
-				.and_then(|runs| line_edge(ui, runs, text, at, m == Motion::LineEnd))
+				.and_then(|runs| line_edge(ui, flow, runs, text, at, m == Motion::LineEnd))
 				.unwrap_or_else(|| editing::step(text, at, m)),
 		),
 	}
@@ -2533,7 +2534,14 @@ fn drawn(
 /// The start or `end` of the drawn line holding UTF-16 offset `at`. At a soft
 /// wrap the end stops before the break, so the caret stays on the line.
 /// `None` when layout cannot tell (the point lands on a prompt or ghost).
-fn line_edge(ui: &Document, runs: &[Run], text: &str, at: usize, end: bool) -> Option<usize> {
+fn line_edge(
+	ui: &Document,
+	flow: NodeId,
+	runs: &[Run],
+	text: &str,
+	at: usize,
+	end: bool,
+) -> Option<usize> {
 	let r = line_of(ui, runs, text, utf16_to_byte(text, at))?;
 	// The text's highlight has a rect per drawn line and per inline block on
 	// it (an `icon` span, such as an image chip's): this line spans them all.
@@ -2544,7 +2552,7 @@ fn line_edge(ui: &Document, runs: &[Run], text: &str, at: usize, end: bool) -> O
 		.map(|l| (l.x, l.x + l.w))
 		.reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?;
 	let x = if end { right - 0.5 } else { left + 0.5 };
-	let mut b = byte_at(ui, runs, ui.text_position_at(Vec2::new(x, r.center().y))?)?;
+	let mut b = byte_at(ui, runs, ui.text_position_in(flow, Vec2::new(x, r.center().y))?)?;
 	if end && line_of(ui, runs, text, b).is_some_and(|l| (l.y - r.y).abs() >= r.h * 0.5) {
 		b = segment::prev_grapheme(text, b);
 	}
@@ -2557,6 +2565,7 @@ fn line_edge(ui: &Document, runs: &[Run], text: &str, at: usize, end: bool) -> O
 /// ([`editing::line`]).
 fn vertical(
 	ui: &Document,
+	flow: NodeId,
 	runs: Option<&[Run]>,
 	text: &str,
 	at: usize,
@@ -2573,7 +2582,7 @@ fn vertical(
 	} else {
 		r.y - r.h * 0.5
 	};
-	let p = ui.text_position_at(Vec2::new(x, y))?;
+	let p = ui.text_position_in(flow, Vec2::new(x, y))?;
 	let b = byte_at(ui, runs, p)?;
 	// A hit on the same line: there is no line past it.
 	let line = line_of(ui, runs, text, b)?;

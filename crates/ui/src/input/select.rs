@@ -1460,10 +1460,15 @@ impl Document {
 	/// their own selection over rendered text (Markdown) map pointers with
 	/// it. `None` when no laid-out text is near. Layout must be current.
 	pub fn text_position_at(&self, pos: gfx::Vec2) -> Option<TextPos> {
-		let hit = paint::hit_test(self, pos.x, pos.y);
-		let element = hit
-			.and_then(|node| super::dispatch::element_of(self, node))
-			.unwrap_or_else(|| self.root());
+		position_near(self, element_at(self, pos), pos)
+	}
+
+	/// Like [`Self::text_position_at`] for keyboard motion in a text block.
+	/// Keep hits on nested inline boxes, but if the block is covered or
+	/// clipped, search its own lines instead of the document under the point.
+	pub fn text_position_in(&self, block: NodeId, pos: gfx::Vec2) -> Option<TextPos> {
+		let hit = element_at(self, pos);
+		let element = if within(self, block, hit) { hit } else { block };
 		position_near(self, element, pos)
 	}
 

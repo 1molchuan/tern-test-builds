@@ -5576,7 +5576,15 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	// The first and last drawn lines leave ↑ and ↓ to the program (its history).
 	assert_eq!(press(&mut pane, 3, up), None);
 	assert_eq!(press(&mut pane, text.len(), down), None);
-	// So does a list open at the caret (omp's autocomplete walks it).
+	// A box over the composer must not redirect keyboard motion.
+	let ui = &mut pane.app.ui;
+	let cover = ui.create(Tag::Div);
+	ui.set_style(cover, "position:fixed;inset:0;z-index:100");
+	ui.append(ui.body(), cover);
+	assert_eq!(press(&mut pane, at("whereas"), up), Some(at("jumps")));
+	assert_eq!(press(&mut pane, at("it goes"), end), Some(at("jumps") - 1));
+	pane.app.ui.remove(cover);
+	// A list open at the caret takes the arrows (omp's autocomplete walks it).
 	pane.frame(json!([["add", "ac", "dock", null, {"id": "ac", "k": "overlay",
 		"p": {"anchor": {"caret": "ed"}, "role": "omp.autocomplete"},
 		"c": [{"id": "ac.t", "k": "text", "p": {"text": "/model"}}]}]]));

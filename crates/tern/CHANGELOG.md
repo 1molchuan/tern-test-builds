@@ -226,6 +226,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Scrolling no longer stutters when the focused chat composer moves out of view in a large workspace
 - Switching to a tab no longer rearranges its chats after they show: a folded composer no longer opens and snaps shut, and replies that came in while the tab was hidden no longer fade in
 - Switching between omp agents no longer flashes a blank chat or leaves the previous agent's timer at the edge of the pane
 - Bash previews show the last lines of output right away instead of sometimes staying blank until expanded
