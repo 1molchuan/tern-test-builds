@@ -65,6 +65,7 @@ versions (`src/changelog.rs`).
 - `tern serve --help`, `tern shot --help` and `tern ctl --help` show their help instead of starting
 - Hovering or clicking a file in the Files pane no longer previews or opens a different file after you clicked part of a compact folder path
 - Blocks such as command lenses no longer stay drawn over a program that redraws the screen in place, such as `top`
+- Editors that show several cursors, such as Neovim's multicursor, show every cursor in the colors the editor sets
 
 #### omp & agent chats
 

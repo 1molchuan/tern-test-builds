@@ -120,6 +120,13 @@ impl Screen {
 			.collect()
 	}
 
+	/// The extra cursors' colors: `[0]` the text under one (`CSI > 30 … q`),
+	/// `[1]` the cursor itself (`CSI > 40 … q`).
+	#[must_use]
+	pub const fn extra_cursor_colors(&self) -> [ExtraCursorColor; 2] {
+		self.look.extra_cursor_color
+	}
+
 	/// DA1/DA2 (`CSI c` / `CSI > c`), answered through the embedder for DA1.
 	pub(super) fn report_device_attributes(&mut self, mode: u32, leader: Option<u8>) {
 		if mode != 0 {

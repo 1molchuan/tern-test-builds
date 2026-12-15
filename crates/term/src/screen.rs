@@ -330,7 +330,7 @@ enum Visibility {
 /// protocol (`CSI > 30 … q` for text under a cursor, `CSI > 40 … q` for the
 /// cursor itself).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ExtraCursorColor {
+pub enum ExtraCursorColor {
 	/// Same as the main cursor's colors.
 	#[default]
 	None,

@@ -25,8 +25,9 @@
 
 use std::cell::OnceCell;
 
+use stencil_kit::caret::CaretShape;
 use stencil_math::Vec2;
-use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
+use stencil_term::{Attrs, Color, ExtraCursorColor, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
 	ComputedStyle, PaintCx, Painted,
 	color::{Rgb8, Rgba},
@@ -39,7 +40,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, blocks, boxdraw, branch,
+	Metrics, THIN, blocks, boxdraw, branch,
 	contrast::selection_tint,
 	images::Picture,
 	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
@@ -69,42 +70,48 @@ const PAST_CONTRAST: f64 = 4.5;
 #[derive(Default)]
 pub struct Frame {
 	/// The visible rows, top to bottom.
-	pub rows:        Vec<Row>,
+	pub rows:          Vec<Row>,
 	/// Each row's top (px from the content box's top) when rows are not
 	/// evenly spaced (surface blocks between them, a pixel scroll); empty:
 	/// row `r` at `r` rows down.
-	pub tops:        Vec<f32>,
+	pub tops:          Vec<f32>,
 	/// Clip cells to this viewport height (none for standalone previews).
-	pub clip_h:      Option<f32>,
+	pub clip_h:        Option<f32>,
 	/// The cell; nothing paints before it is measured.
-	pub metrics:     Option<Metrics>,
+	pub metrics:       Option<Metrics>,
 	/// Resolves 256-color entries.
-	pub palette:     Palette,
+	pub palette:       Palette,
 	/// Bold ANSI 0–7 text uses the bright colors.
-	pub bold_bright: bool,
+	pub bold_bright:   bool,
 	/// Blinking (SGR 5) text is in its hidden phase.
-	pub blink_off:   bool,
+	pub blink_off:     bool,
 	/// The theme's colors as last painted.
-	inks:            Inks,
+	inks:              Inks,
 	/// The bold, italic and bold-italic families as last painted.
-	faces:           Faces,
+	faces:             Faces,
 	/// The [`text::FontSystem::cascade_generation`] as last painted.
-	cascade:         u64,
+	cascade:           u64,
 	/// Buffers a paint fills, kept so steady paints allocate nothing.
-	scratch:         Scratch,
+	scratch:           Scratch,
 	/// The emphasized search hit on screen: (row, column, columns).
-	pub hit:         Option<(u16, u16, u16)>,
+	pub hit:           Option<(u16, u16, u16)>,
 	/// The host's link underlines on screen: (row, column, columns), one
 	/// per row a link covers ([`crate::Grid::set_links`]).
-	pub links:       Vec<(u16, u16, u16)>,
+	pub links:         Vec<(u16, u16, u16)>,
 	/// Scratch: a row's skip-ink gaps (px), kept so paints allocate nothing.
-	gaps:            Vec<(f32, f32)>,
+	gaps:              Vec<(f32, f32)>,
 	/// Kitty graphics placements, in stacking order.
-	pub pictures:    Vec<Picture>,
+	pub pictures:      Vec<Picture>,
 	/// The row in `rows` holding an IME composition, drawn over the cursor
 	/// row ([`crate::compose`]): the cells it covers are cleared to the
 	/// background first, the rest of the row showing around it.
-	pub composed:    Option<usize>,
+	pub composed:      Option<usize>,
+	/// The multiple-cursors protocol's extra cursors on screen: (row,
+	/// column, shape), drawn over the cells.
+	pub extra_cursors: Vec<(u16, u16, CaretShape)>,
+	/// Their colors: `[0]` the text under one, `[1]` the cursor; the
+	/// cursor's own where the program set none.
+	pub extra_colors:  [ExtraCursorColor; 2],
 }
 
 /// The computed inputs a grid's cell measurements and shaping can read.
@@ -235,6 +242,8 @@ struct Scratch {
 	looks:  Vec<Look>,
 	/// Where each cell of the run being shaped starts in its text.
 	starts: Vec<usize>,
+	/// The glyphs of a cell under a covering extra cursor.
+	under:  Vec<gfx::GlyphInstance>,
 }
 
 /// A run shaped at the current metrics, with what drawing it takes that
@@ -648,12 +657,14 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		blink_off,
 		inks,
 		faces,
-		scratch: Scratch { looks, starts },
+		scratch: Scratch { looks, starts, under },
 		hit,
 		links,
 		pictures,
 		composed,
 		gaps,
+		extra_cursors,
+		extra_colors,
 		..
 	} = frame;
 	draw_pictures(cx, pictures.iter().filter(|p| p.below), Vec2::new(ox, oy));
@@ -943,6 +954,53 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 				ink_gaps(cx.fonts, shaped, left, (y - baseline, y + t - baseline), t, gaps);
 			}
 			skip_ink_line(cx, (x0, x1), y, t, gaps, &gfx::Paint::Solid(inks.link));
+		}
+		// The extra cursors on this row, over its cells; a covering one shows
+		// the character under it in its ink, as the cursor does.
+		for &(_, col, shape) in extra_cursors.iter().filter(|c| usize::from(c.0) == r) {
+			let under_cursor = runs
+				.iter()
+				.zip(&*looks)
+				.zip(shapes.iter())
+				.find(|((run, _), _)| run.col <= col && col < run.col + run.cols);
+			// Reverse video takes the cell's own colors.
+			let (cell_fg, cell_bg) = under_cursor.map_or(
+				(inks.tone(Tone::Fg), inks.tone(Tone::Bg)),
+				|((_, look), _)| {
+					(inks.tone(look.fg), look.back.map_or(inks.tone(Tone::Bg), |b| inks.back(b)))
+				},
+			);
+			let resolve = |color: ExtraCursorColor, own: Rgba, special: Rgba| match color {
+				ExtraCursorColor::None => own,
+				ExtraCursorColor::Special => special,
+				ExtraCursorColor::Rgb(rgb) => Rgba::from(rgb),
+				ExtraCursorColor::Indexed(i) => inks.tone(Tone::of(Color::Indexed(i), true, palette)),
+			};
+			let fill = resolve(extra_colors[1], inks.cursor, cell_fg);
+			let ink = resolve(extra_colors[0], inks.cursor_ink, cell_bg);
+			let x0 = ox + f32::from(col) * m.w;
+			let (y0, y1) = (snap(top), snap(top + m.h));
+			let cell = gfx::Rect::new(snap(x0), y0, snap(x0 + m.w) - snap(x0), y1 - y0);
+			let rect = shape.of(cell, THIN);
+			cx.scene
+				.fill(rect, shape.radii(rect), &gfx::Paint::Solid(fill));
+			let Some(((run, _), shaped)) = under_cursor.filter(|_| shape.covers()) else {
+				continue;
+			};
+			let left = ox + f32::from(run.col) * m.w;
+			// A glyph belongs to the cell its pen starts nearest to.
+			let within = (x0 - m.w * 0.5)..(x0 + m.w * 0.5);
+			under.clear();
+			under.extend(shaped.glyphs.iter().filter(|g| within.contains(&g.x)));
+			cx.scene.glyphs(under.as_slice(), &gfx::Paint::Solid(ink));
+			for stroke in shaped
+				.strokes
+				.iter()
+				.filter(|s| within.contains(&(left + s.x)))
+			{
+				let rect = gfx::Rect::new(left + stroke.x, top, stroke.w, m.h);
+				stroke.sprite.draw(cx, rect, scale, ink);
+			}
 		}
 	}
 	draw_pictures(cx, pictures.iter().filter(|p| !p.below), Vec2::new(ox, oy));

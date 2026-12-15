@@ -101,9 +101,9 @@ pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 
 /// The color properties [`Inks`] reads, in [`Inks::vars`] order: the
 /// foreground, background, selection, search marks 1–3, ANSI 0–15, the
-/// find's current match, the selection gradient's ends and the host's link
-/// underline.
-const VARS: [&str; 26] = [
+/// find's current match, the selection gradient's ends, the host's link
+/// underline and the cursor's fill and ink.
+const VARS: [&str; 28] = [
 	"--tv-fg",
 	"--tv-bg",
 	"--tv-sel",
@@ -130,6 +130,8 @@ const VARS: [&str; 26] = [
 	"--tv-sel-a",
 	"--tv-sel-b",
 	"--tv-link",
+	"--tv-cur",
+	"--tv-cur-ink",
 ];
 
 /// Index in [`VARS`] of `--tv-m1`.
@@ -142,6 +144,8 @@ const HIT: usize = 22;
 const SEL_A: usize = 23;
 /// Index in [`VARS`] of `--tv-link`.
 const LINK: usize = 25;
+/// Index in [`VARS`] of `--tv-cur`.
+const CURSOR: usize = 26;
 
 /// The theme's colors, from the grid element's custom properties
 /// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`), and the
@@ -153,20 +157,24 @@ const LINK: usize = 25;
 pub struct Inks {
 	/// The custom property map and color scheme last synced from; holding
 	/// the map keeps its address from naming another one.
-	read:         Option<(Rc<Vars>, Scheme)>,
+	read:           Option<(Rc<Vars>, Scheme)>,
 	/// The properties of [`VARS`], as last parsed.
-	vars:         [VarColor; VARS.len()],
-	fg:           Rgba,
-	bg:           Rgba,
-	sel:          Rgba,
-	marks:        [Rgba; 3],
-	ansi:         [Rgba; 16],
+	vars:           [VarColor; VARS.len()],
+	fg:             Rgba,
+	bg:             Rgba,
+	sel:            Rgba,
+	marks:          [Rgba; 3],
+	ansi:           [Rgba; 16],
 	/// The find's current match (`--tv-hit`).
-	pub hit:      Rgba,
+	pub hit:        Rgba,
 	/// The host's link underlines (`--tv-link`, [`crate::Grid::set_links`]).
-	pub link:     Rgba,
+	pub link:       Rgba,
+	/// The cursor's fill (`--tv-cur`), which extra cursors share.
+	pub cursor:     Rgba,
+	/// The character under a covering cursor (`--tv-cur-ink`).
+	pub cursor_ink: Rgba,
 	/// The selection's top and bottom colors, when both are set.
-	pub sel_grad: Option<(Rgb8, Rgb8)>,
+	pub sel_grad:   Option<(Rgb8, Rgb8)>,
 }
 
 impl Inks {
@@ -200,6 +208,8 @@ impl Inks {
 		self.ansi = std::array::from_fn(|i| vars[ANSI + i].get(self.fg));
 		self.hit = vars[HIT].get(Rgba::new(0.96, 0.69, 0.24, 0.85));
 		self.link = vars[LINK].get(self.fg);
+		self.cursor = vars[CURSOR].get(self.fg);
+		self.cursor_ink = vars[CURSOR + 1].get(self.bg);
 		self.sel_grad = vars[SEL_A]
 			.color()
 			.zip(vars[SEL_A + 1].color())

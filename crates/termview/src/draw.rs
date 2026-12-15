@@ -232,6 +232,39 @@ impl Grid {
 			changed = true;
 		}
 		text.note(n, cursor, changed);
+		// What the program asks for (shells' integration: a bar at every
+		// prompt) against the host's pick.
+		let program = drawn
+			.cursor_shape_set()
+			.then(|| match drawn.cursor_shape() {
+				CursorShape::Block => CaretShape::Block,
+				CursorShape::Beam => CaretShape::Bar,
+				CursorShape::Underline => CaretShape::Underline,
+			});
+		let own = self.options.cursor.shape_for(program, CaretShape::Block);
+		// The multiple-cursors protocol's extra cursors (an editor's
+		// multicursor) on the viewport rows they fall on, each in its own
+		// shape or, for shape 29, the cursor's.
+		let extras = screen
+			.extra_cursors()
+			.into_iter()
+			.filter_map(|c| {
+				let row = u16::try_from(i64::from(c.row) + offset).ok()?;
+				let shape = match c.shape {
+					1 => self.options.cursor.shape_for(Some(CaretShape::Block), own),
+					2 => self.options.cursor.shape_for(Some(CaretShape::Bar), own),
+					3 => self.options.cursor.shape_for(Some(CaretShape::Underline), own),
+					_ => own,
+				};
+				(usize::from(row) < n).then_some((row, c.col, shape))
+			})
+			.collect::<Vec<_>>();
+		let colors = screen.extra_cursor_colors();
+		if frame.extra_cursors != extras || frame.extra_colors != colors {
+			frame.extra_cursors = extras;
+			frame.extra_colors = colors;
+			changed = true;
+		}
 		self.drawn.blinking = frame
 			.rows
 			.iter()
@@ -272,22 +305,9 @@ impl Grid {
 			.drawn
 			.bars
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
-		// What the program asks for (shells' integration: a bar at every
-		// prompt) against the host's pick.
-		let program = drawn
-			.cursor_shape_set()
-			.then(|| match drawn.cursor_shape() {
-				CursorShape::Block => CaretShape::Block,
-				CursorShape::Beam => CaretShape::Bar,
-				CursorShape::Underline => CaretShape::Underline,
-			});
 		// A lock fills the cursor's cell, whatever its shape.
 		let lock = self.cursor.password;
-		let (shape, cols) = if lock {
-			(CaretShape::Block, 1)
-		} else {
-			(self.options.cursor.shape_for(program, CaretShape::Block), cols.max(1))
-		};
+		let (shape, cols) = if lock { (CaretShape::Block, 1) } else { (own, cols.max(1)) };
 		let caret = Caret { at, ch, cols, shape, y: y.to_bits(), field, lock };
 		let moved = self.cursor.caret.as_ref() != Some(&caret);
 		if moved {
