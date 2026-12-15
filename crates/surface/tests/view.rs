@@ -4929,6 +4929,61 @@ fn a_mode_chip_coming_into_an_empty_draft_buds_above_it_and_leaves_the_caret() {
 	assert!((caret.x - before.x).abs() < 0.5, "the caret stayed at {before:?}, not {caret:?}");
 }
 
+/// A mode chip budding from the composer's rim takes room over the
+/// composer: a row above it in the dock glides up into place instead of
+/// jumping there, and back down once the chip has gone.
+#[test]
+fn a_row_over_the_composer_glides_into_and_out_of_a_mode_chips_room() {
+	let mut pane = Pane::new();
+	let dock = pane.app.ui.children(pane.app.ui.body())[1];
+	pane
+		.app
+		.ui
+		.set_style(dock, "position:absolute;left:0;right:0;bottom:0");
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "q", "k": "row", "p": {"role": "omp.queue.item"}, "c": [
+				{"id": "q.t", "k": "text", "p": {"text": "Also update the flow-control section"}},
+			]},
+			{"id": "k", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "k.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+					{"id": "k.input", "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 18}},
+				]},
+			]},
+		]}],
+		["focus", "k.input"],
+	]));
+	pane.sync();
+	elapse(&mut pane, 600.0);
+	let row = pane.el("q").expect("queued row drawn");
+	let at = |pane: &Pane| pane.app.ui.rect_now(row).raw().y;
+	let low = at(&pane);
+
+	pane.frame(json!([
+		["set", "k", {"role": "omp.editor.bash"}],
+		["add", "k.line/mode", "k.line", "k.input", {"id": "k.line/mode", "k": "row",
+			"p": {"role": "omp.composer.mode", "align": "center"},
+			"c": [{"id": "k.line/mode/icon", "k": "icon", "p": {"name": "terminal"}}]}],
+	]));
+	pane.sync();
+	let shown = at(&pane);
+	assert!((shown - low).abs() < 1.0, "the row still shows where it was ({low} → {shown})");
+	elapse(&mut pane, 600.0);
+	let high = at(&pane);
+	assert!(low - high > 10.0, "it rose over the chip's room ({low} → {high})");
+
+	pane.frame(json!([["set", "k", {"role": "omp.editor"}], ["del", "k.line/mode"]]));
+	pane.sync();
+	assert!((at(&pane) - high).abs() < 1.0, "the room holds while the chip sinks");
+	elapse(&mut pane, 200.0);
+	pane.fit();
+	let shown = at(&pane);
+	assert!(low - shown > 5.0, "once the chip is gone the row glides down, not drops ({shown})");
+	elapse(&mut pane, 600.0);
+	assert!((at(&pane) - low).abs() < 1.0, "it settles where it started");
+}
+
 #[test]
 fn a_long_draft_scrolls_within_its_share_of_the_pane() {
 	let mut pane = Pane::new();

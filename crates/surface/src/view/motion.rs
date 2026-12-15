@@ -171,6 +171,9 @@ pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool
 		return false;
 	};
 	let Some(ms) = flip.ms else {
+		// Its arrivals' CSS is read once they are laid out ([`glide_in`]),
+		// which a tick before that fit must not cut short.
+		st.dock_motion.flip = Some(flip);
 		return false;
 	};
 	let main = st.regions[0];
