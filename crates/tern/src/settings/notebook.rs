@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use stencil_settings::settings;
 
 /// The longest autosave interval (s).
 pub const MAX_AUTOSAVE_SECS: u32 = 3600;
@@ -48,6 +49,7 @@ impl FigureFormat {
 }
 
 /// The notebook block's preferences (Settings › Notebooks).
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotebookSettings {
@@ -59,12 +61,12 @@ pub struct NotebookSettings {
 	/// (default off).
 	pub start_on_open:         bool,
 	/// An error stops the cells queued after it (default on).
-	pub stop_on_error:         bool,
+	pub stop_on_error:         bool = true,
 	/// Ask before restarting the kernel (default on).
-	pub ask_restart:           bool,
+	pub ask_restart:           bool = true,
 	/// Save every this many seconds while there are changes (default 120;
 	/// 0: never), up to [`MAX_AUTOSAVE_SECS`].
-	pub autosave_secs:         u32,
+	pub autosave_secs:         u32 = 120,
 	/// Record `metadata.execution` timestamps in cells (default off).
 	pub record_timing:         bool,
 	/// Code cells show line numbers (default off).
@@ -76,31 +78,12 @@ pub struct NotebookSettings {
 	pub complete_while_typing: bool,
 	/// Outputs longer than this many lines scroll (default 100; 0: never),
 	/// up to [`MAX_SCROLL_OUTPUTS_LINES`].
-	pub scroll_outputs_lines:  u32,
+	pub scroll_outputs_lines:  u32 = 100,
 	/// How figures render (default Retina).
 	pub figure_format:         FigureFormat,
 	/// HTML and JavaScript outputs that carry scripts run in a web view
 	/// (default on); off, they render statically.
-	pub interactive_html:      bool,
-}
-
-impl Default for NotebookSettings {
-	fn default() -> Self {
-		Self {
-			python:                None,
-			start_on_open:         false,
-			stop_on_error:         true,
-			ask_restart:           true,
-			autosave_secs:         120,
-			record_timing:         false,
-			line_numbers:          false,
-			wrap_code:             false,
-			complete_while_typing: false,
-			scroll_outputs_lines:  100,
-			figure_format:         FigureFormat::default(),
-			interactive_html:      true,
-		}
-	}
+	pub interactive_html:      bool = true,
 }
 
 impl NotebookSettings {

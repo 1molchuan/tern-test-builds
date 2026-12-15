@@ -240,7 +240,6 @@ pub enum Op {
 	Redo(Record),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// The commit a successful commit or amend made, including its optional push.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommitOutcome {

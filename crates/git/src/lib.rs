@@ -22,6 +22,9 @@
 //! is refused with [`GitError::PureJj`] — Tern drives git and does not write
 //! jj's store.
 
+// Settings structs give each field's default after `=` (`#[settings]`).
+#![feature(default_field_values)]
+
 pub mod actions;
 pub mod ai;
 pub mod ai_stage;

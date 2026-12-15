@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use stencil_macros::Sides;
+use stencil_settings::settings;
 
 /// The built-in agent ids a custom agent can't take: `stencil_acp`'s built-in
 /// table, which the wasm and iOS builds lack.
@@ -18,9 +18,9 @@ const BUILT_IN: &[&str] = &["claude", "codex", "copilot", "agy"];
 /// The agents section of `settings.json`: the agents run on the host whose
 /// shell they are typed in, which reads these from its own file, all but the
 /// notifications the window posts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Sides)]
+#[settings]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[sides(crate::settings::side)]
 pub struct AgentSettings {
 	/// Typing an agent CLI (`claude`, `codex`, …) in a Tern shell opens it
 	/// as an ACP chat in Tern instead of the agent's own interface. `None`
@@ -46,7 +46,7 @@ pub struct AgentSettings {
 	pub mcp:                    Vec<McpServer>,
 	/// Claude's chat shows its (summarized) thinking.
 	#[side(host)]
-	pub show_claude_thinking:   bool,
+	pub show_claude_thinking:   bool = true,
 	/// Agent ids that use their own file and terminal tools instead of
 	/// Tern's.
 	#[side(host)]
@@ -56,7 +56,7 @@ pub struct AgentSettings {
 	/// program that doesn't report its status sending a notification)
 	/// posts a system notification; clicking it brings Tern forward on that
 	/// pane.
-	pub notify_needs_attention: bool,
+	pub notify_needs_attention: bool = true,
 	/// A program in a pane outside the tab shown starting to wait on you (as
 	/// [`Self::notify_needs_attention`] has it) comes to the middle of the
 	/// window over that tab with the keys until it no longer waits; Esc
@@ -71,24 +71,7 @@ pub struct AgentSettings {
 	/// Live Activity, an Android ongoing notification), one per computer,
 	/// with Allow and Deny when one asks for approval. It rides on the
 	/// notifications above: with both off, no computer reaches the phone.
-	pub live_activity:          bool,
-}
-
-impl Default for AgentSettings {
-	fn default() -> Self {
-		Self {
-			auto_acp:               None,
-			keep_tui:               Vec::new(),
-			custom:                 Vec::new(),
-			mcp:                    Vec::new(),
-			show_claude_thinking:   true,
-			own_tools:              Vec::new(),
-			notify_needs_attention: true,
-			summon_needs_attention: false,
-			notify_turn_finished:   false,
-			live_activity:          true,
-		}
-	}
+	pub live_activity:          bool = true,
 }
 
 /// An ACP agent the user adds.

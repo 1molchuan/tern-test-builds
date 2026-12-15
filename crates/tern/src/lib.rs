@@ -46,6 +46,8 @@
 // The phone shell's `state` JSON (`view/world.rs`) nests deeper than
 // `json!`'s default limit.
 #![recursion_limit = "256"]
+// Settings structs give each field's default after `=` (`#[settings]`).
+#![feature(default_field_values)]
 
 #[cfg(desktop)]
 pub mod account;
@@ -59,6 +61,8 @@ pub mod agents;
 #[cfg(desktop)]
 pub mod ask;
 pub mod attention;
+#[cfg(desktop)]
+pub mod background_profile;
 pub mod browse;
 pub mod canvas;
 #[cfg(native)]
@@ -68,8 +72,6 @@ pub mod changelog;
 pub mod cloud;
 #[cfg(desktop)]
 pub mod completion;
-#[cfg(desktop)]
-pub mod background_profile;
 #[cfg(desktop)]
 pub mod crash;
 #[cfg(windows)]

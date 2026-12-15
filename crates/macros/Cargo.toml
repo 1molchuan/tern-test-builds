@@ -1,6 +1,6 @@
 [package]
 name = "stencil-macros"
-description = "Proc macros: `ui!` markup that mounts element trees and binds refs, `#[app]`, which makes an app binary out of a boot function, and `#[derive(Sides)]`, which says which machine each setting belongs to."
+description = "Proc macros: `ui!` markup that mounts element trees and binds refs, `#[app]`, which makes an app binary out of a boot function, and `#[settings]`, which declares a settings struct once per setting."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -16,6 +16,8 @@
 // Modules are private and `pub(crate)` marks their crate-internal API; the
 // nursery lint would rather see a bare `pub` there.
 #![allow(clippy::redundant_pub_crate, reason = "pub(crate) marks crate-internal API")]
+// Settings structs give each field's default after `=` (`#[settings]`).
+#![feature(default_field_values)]
 
 #[cfg(feature = "bench")]
 pub mod bench;

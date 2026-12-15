@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use stencil_disasm::{BackendChoice, BackendConfig};
+use stencil_settings::settings;
 
 /// Default primary view when opening an executable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,16 +32,17 @@ impl DefaultDisasmView {
 }
 
 /// Settings for binary analysis blocks (`Settings › Disassembler`).
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DisasmSettings {
 	/// Open executables and `.i64`/`.idb`/`.bndb` databases in the native
 	/// Disassembler workspace on click (quick preview/glimpse stays on the
 	/// instant metadata card).
-	pub open_executables:      bool,
+	pub open_executables:      bool = true,
 	/// Active backend preference (`auto`, `ida`, `ghidra`, `binja`,
 	/// `static_only`).
-	pub backend:               BackendChoice,
+	pub backend:               BackendChoice = BackendChoice::Auto,
 	/// Explicit IDA Pro install directory (`libidalib.*`). Empty = auto-detect.
 	pub ida_install_dir:       String,
 	/// Explicit Python interpreter for IDA (`idapro` + `ida_domain`). Empty =
@@ -50,7 +52,7 @@ pub struct DisasmSettings {
 	pub ghidra_install_dir:    String,
 	/// Allow automatic provisioning of Ghidra + JDK + PyGhidra when no IDA is
 	/// found.
-	pub auto_provision_ghidra: bool,
+	pub auto_provision_ghidra: bool = true,
 	/// Explicit Binary Ninja install directory or `.app` bundle. Empty =
 	/// auto-detect.
 	pub binja_install_dir:     String,
@@ -58,38 +60,17 @@ pub struct DisasmSettings {
 	pub binja_python:          String,
 	/// Share the managed database store with `omp`/`pi` (`~/.omp/agent/`).
 	/// When false, stores databases under Tern's own app data directory.
-	pub share_agent_store:     bool,
+	pub share_agent_store:     bool = true,
 	/// Optional explicit override for the managed database store directory.
 	pub store_dir:             String,
 	/// Default disassembly surface when opening a binary.
-	pub default_view:          DefaultDisasmView,
+	pub default_view:          DefaultDisasmView = DefaultDisasmView::Linear,
 	/// Open synchronized Pseudocode beside Disassembly by default on wide panes.
-	pub split_pseudocode:      bool,
+	pub split_pseudocode:      bool = true,
 	/// Show raw opcode bytes column in Linear Disassembly.
-	pub show_bytes:            bool,
+	pub show_bytes:            bool = true,
 	/// Show demangled C++/Rust/Swift symbol names when available.
-	pub demangle_names:        bool,
-}
-
-impl Default for DisasmSettings {
-	fn default() -> Self {
-		Self {
-			open_executables:      true,
-			backend:               BackendChoice::Auto,
-			ida_install_dir:       String::new(),
-			ida_python:            String::new(),
-			ghidra_install_dir:    String::new(),
-			auto_provision_ghidra: true,
-			binja_install_dir:     String::new(),
-			binja_python:          String::new(),
-			share_agent_store:     true,
-			store_dir:             String::new(),
-			default_view:          DefaultDisasmView::Linear,
-			split_pseudocode:      true,
-			show_bytes:            true,
-			demangle_names:        true,
-		}
-	}
+	pub demangle_names:        bool = true,
 }
 
 impl DisasmSettings {

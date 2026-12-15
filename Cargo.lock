@@ -7587,6 +7587,7 @@ dependencies = [
  "stencil-image",
  "stencil-io",
  "stencil-math",
+ "stencil-settings",
  "stencil-svg",
  "stencil-sys",
  "stencil-textbuf",
@@ -8360,6 +8361,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-settings"
+version = "0.1.0"
+dependencies = [
+ "stencil-macros",
+]
+
+[[package]]
 name = "stencil-shell"
 version = "0.1.0"
 dependencies = [
@@ -8555,6 +8563,7 @@ dependencies = [
  "stencil-image",
  "stencil-math",
  "stencil-os",
+ "stencil-settings",
  "stencil-sys",
  "stencil-thread",
  "stencil-time",
@@ -8665,7 +8674,6 @@ dependencies = [
  "stencil-lens",
  "stencil-login",
  "stencil-lsp",
- "stencil-macros",
  "stencil-markdown",
  "stencil-markdown-view",
  "stencil-math",
@@ -8681,6 +8689,7 @@ dependencies = [
  "stencil-prompt",
  "stencil-screen",
  "stencil-secrets",
+ "stencil-settings",
  "stencil-shell",
  "stencil-spelling",
  "stencil-sshkey",

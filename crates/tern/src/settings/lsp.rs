@@ -5,47 +5,34 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use stencil_lsp::{LspConfig, ServerOverride};
+use stencil_settings::settings;
 
 /// Language Server Protocol (LSP) preferences.
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LspSettings {
 	/// Start installed language servers on the file's host when a supported file
 	/// opens.
-	pub enabled:         bool,
+	pub enabled:         bool = true,
 	/// Show inline type and parameter inlay hints when LSP is enabled.
-	pub inlay_hints:     bool,
+	pub inlay_hints:     bool = true,
 	/// Show hover documentation popovers when LSP is enabled.
-	pub hover:           bool,
+	pub hover:           bool = true,
 	/// Show LSP autocomplete popups when LSP is enabled.
-	pub completion:      bool,
+	pub completion:      bool = true,
 	/// Show LSP diagnostics (squiggles, gutter dots, scrollbar ticks) when LSP
 	/// is enabled.
-	pub diagnostics:     bool,
+	pub diagnostics:     bool = true,
 	/// Show signature help while typing function call arguments when LSP is
 	/// enabled.
-	pub signature_help:  bool,
+	pub signature_help:  bool = true,
 	/// Quick custom server command overrides editable in Settings
 	/// (semicolon-separated `lang=command [args...]`, e.g. `rust=rust-analyzer;
 	/// python=basedpyright-langserver --stdio`).
 	pub custom_commands: String,
 	/// Structured per-language / per-server overrides in `settings.json`.
 	pub servers:         BTreeMap<String, ServerOverride>,
-}
-
-impl Default for LspSettings {
-	fn default() -> Self {
-		Self {
-			enabled:         true,
-			inlay_hints:     true,
-			hover:           true,
-			completion:      true,
-			diagnostics:     true,
-			signature_help:  true,
-			custom_commands: String::new(),
-			servers:         BTreeMap::new(),
-		}
-	}
 }
 
 impl LspSettings {

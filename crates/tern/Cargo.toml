@@ -75,7 +75,6 @@ stencil-platform = { workspace = true, features = ["associations", "audio", "cam
 stencil-lens.workspace = true
 stencil-lsp.workspace = true
 stencil-markdown.workspace = true
-stencil-macros.workspace = true
 # Model fences in markdown views (the `stencil_model::Models` plugin).
 stencil-model.workspace = true
 # Notebook blocks: the nbformat model, outputs and kernel requests on every
@@ -108,6 +107,7 @@ stencil-thread.workspace = true
 stencil-time.workspace = true
 stencil-trace.workspace = true
 stencil-secrets.workspace = true
+stencil-settings.workspace = true
 stencil-shell.workspace = true
 stencil-spelling.workspace = true
 stencil-system.workspace = true

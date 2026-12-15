@@ -15,15 +15,13 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use stencil_kit::prefs as kit;
+use stencil_settings::Side;
 use stencil_ui::{Document, NodeId, Tag, ui};
 
 use super::{Tern, TernPrefsModel};
 use crate::{
 	session::hosts::HostId,
-	settings::{
-		Settings,
-		side::{self, Side},
-	},
+	settings::{Settings, side},
 };
 
 /// Which machine's settings a control edits.

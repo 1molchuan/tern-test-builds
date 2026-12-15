@@ -4,11 +4,13 @@
 
 use serde::{Deserialize, Serialize};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
+use stencil_settings::settings;
 use stencil_surface::Chat;
 use stencil_window::grammar::Grammar;
 
 /// Window-wide color corrections, independent of the selected light and dark
 /// themes.
+#[settings]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ColorAdjustments {
@@ -20,27 +22,13 @@ pub struct ColorAdjustments {
 	/// Separation of light and dark tones, −100 to 100.
 	pub contrast:   i16,
 	/// Display gamma in hundredths, 50 to 150; 100 is neutral.
-	pub gamma:      i16,
+	pub gamma:      i16 = 100,
 	/// Color intensity, −100 (grayscale) to 100.
 	pub saturation: i16,
 	/// Color intensity weighted toward muted colors, −100 to 100.
 	pub vibrance:   i16,
 	/// White balance, −100 (cool) to 100 (warm).
 	pub warmth:     i16,
-}
-
-impl Default for ColorAdjustments {
-	fn default() -> Self {
-		Self {
-			brightness: 0,
-			luminance:  0,
-			contrast:   0,
-			gamma:      100,
-			saturation: 0,
-			vibrance:   0,
-			warmth:     0,
-		}
-	}
 }
 
 /// One slider, shared by Settings, the palette and settings file validation.
@@ -90,6 +78,7 @@ impl Adjustment {
 ///
 /// Terminal panes, program composers (omp's) and file-block editors.
 /// Elsewhere carets stay plain. Its defaults keep every place's own caret.
+#[settings]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CursorSettings {
@@ -101,7 +90,7 @@ pub struct CursorSettings {
 	/// they let go); off, the default, it always shows.
 	pub programs:     bool,
 	/// It blinks (in terminals, as programs ask); off, it holds steady.
-	pub blink:        bool,
+	pub blink:        bool = true,
 	/// The blink fades out and back in instead of switching.
 	pub smooth_blink: bool,
 	/// How long it glides to a new place (ms,
@@ -109,34 +98,17 @@ pub struct CursorSettings {
 	pub glide:        u16,
 	/// What it leaves behind when it jumps (after Neovide's effects), where
 	/// it has focus.
-	pub trail:        Trail,
+	pub trail:        Trail = Trail::Off,
 	/// What a change of its shape sets off (block ↔ bar, as Vim switches
 	/// modes; only programs change it, so with [`Self::shape`] unset or
 	/// [`Self::programs`] on), where it has focus.
-	pub pulse:        Pulse,
+	pub pulse:        Pulse = Pulse::Off,
 	/// The settings apply in terminal panes.
-	pub terminals:    bool,
+	pub terminals:    bool = true,
 	/// They apply in program composers (omp's) in terminal panes.
-	pub composer:     bool,
+	pub composer:     bool = true,
 	/// They apply in file blocks' editors, code and Markdown.
-	pub editors:      bool,
-}
-
-impl Default for CursorSettings {
-	fn default() -> Self {
-		Self {
-			shape:        None,
-			programs:     false,
-			blink:        true,
-			smooth_blink: false,
-			glide:        0,
-			trail:        Trail::Off,
-			pulse:        Pulse::Off,
-			terminals:    true,
-			composer:     true,
-			editors:      true,
-		}
-	}
+	pub editors:      bool = true,
 }
 
 impl CursorSettings {

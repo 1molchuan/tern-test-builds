@@ -23,6 +23,7 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use stencil_color::Rgb8;
+use stencil_settings::settings;
 
 pub use self::palettes::{colors, tern_tinted};
 use super::{
@@ -532,6 +533,7 @@ fn lenient_layout<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<L
 /// What the user picked; each `None` takes the preset's choice
 /// ([`PromptConfig::resolve`]). Unknown fields and names read as the
 /// preset's.
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Parts {
@@ -542,7 +544,7 @@ pub struct Parts {
 	#[serde(deserialize_with = "lenient", serialize_with = "by_name")]
 	pub fill:      Option<Fill>,
 	/// The blocks' shape; [`PromptShape::Auto`] takes the preset's.
-	pub shape:     PromptShape,
+	pub shape:     PromptShape = PromptShape::Auto,
 	/// The frame.
 	#[serde(deserialize_with = "lenient", serialize_with = "by_name")]
 	pub frame:     Option<Frame>,
@@ -578,29 +580,7 @@ pub struct Parts {
 	pub layout:    Option<Layout>,
 	/// An earlier prompt's bar collapses to its prompt character rather
 	/// than staying as a past bar. On by default.
-	pub collapse:  bool,
-}
-
-impl Default for Parts {
-	fn default() -> Self {
-		Self {
-			palette:   None,
-			fill:      None,
-			shape:     PromptShape::Auto,
-			frame:     None,
-			line_end:  None,
-			gap:       None,
-			char:      None,
-			separator: None,
-			git:       None,
-			dir:       None,
-			icons:     None,
-			spaced:    None,
-			clock:     None,
-			layout:    None,
-			collapse:  true,
-		}
-	}
+	pub collapse:  bool = true,
 }
 
 impl Parts {

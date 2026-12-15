@@ -2,7 +2,7 @@
 //!
 //! A remote host's panes run on it and show in a window on another machine,
 //! and both machines keep a `settings.json`. Every field of [`Settings`]
-//! says whose value counts (`#[side(…)]`, read by `#[derive(Sides)]`):
+//! says whose value counts (`#[side(…)]`, read by `#[settings]`):
 //!
 //! - [`Side::VIEWER`] (a field without the attribute): the window's, on every
 //!   host its panes run on: fonts, theme, keys, chat style, how prompts and
@@ -17,55 +17,10 @@
 //! - [`Side::BOTH`]: each machine applies its own (checking for updates, which
 //!   plugins load); in a remote tab the Settings screen edits either.
 
-use std::ops::BitOr;
-
 use serde_json::{Map, Value};
+use stencil_settings::{Schema, Side};
 
 use super::Settings;
-
-/// Which machine a preference applies on: flags, see the
-/// [module docs](self).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Side {
-	host:   bool,
-	viewer: bool,
-}
-
-impl Side {
-	/// Each machine, its own value.
-	pub const BOTH: Self = Self { host: true, viewer: true };
-	/// The machine running the programs.
-	pub const HOST: Self = Self { host: true, viewer: false };
-	/// The window's machine.
-	pub const VIEWER: Self = Self { host: false, viewer: true };
-
-	/// Whether a host applies its own value.
-	pub const fn host(self) -> bool {
-		self.host
-	}
-
-	/// Whether the window's value applies.
-	pub const fn viewer(self) -> bool {
-		self.viewer
-	}
-}
-
-impl BitOr for Side {
-	type Output = Self;
-
-	fn bitor(self, other: Self) -> Self {
-		Self { host: self.host || other.host, viewer: self.viewer || other.viewer }
-	}
-}
-
-/// A settings struct whose fields say their [`Side`]; derived with
-/// `#[derive(stencil_macros::Sides)]`.
-pub trait Sides {
-	/// The side of the preference at `path` (a field name, then keys
-	/// inside it); `None` for a name the struct lacks, or a section whose
-	/// fields differ (ask them).
-	fn side(path: &[&str]) -> Option<Side>;
-}
 
 /// The side of the preference at dotted `key` (`shell`, `agents.auto_acp`).
 pub fn of(key: &str) -> Option<Side> {

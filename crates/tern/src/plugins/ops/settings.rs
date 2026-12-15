@@ -14,6 +14,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use stencil_carly::Answer;
+use stencil_settings::{Schema, Side};
 use web_time::Instant;
 
 use crate::{
@@ -94,7 +95,7 @@ pub fn overview(settings: &Settings, prefix: &str) -> Result<Map<String, Value>,
 /// [`overview`] of the preferences a machine keeps for itself (side `host`
 /// or `both`): what `inspect object="settings"` lists for a remote host.
 pub fn host_overview(settings: &Settings, prefix: &str) -> Result<Map<String, Value>, String> {
-	overview_where(settings, prefix, |key| side::of(key).is_some_and(side::Side::host))
+	overview_where(settings, prefix, |key| side::of(key).is_some_and(Side::host))
 }
 
 fn overview_where(
@@ -189,8 +190,9 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 		};
 		meta.insert(String::from("side"), json!(name));
 	}
-	let field = key.rsplit('.').next().unwrap_or(key);
-	meta.insert(String::from("doc"), json!(schema::doc(shape.owner, field)));
+	if let Some(doc) = Settings::doc(&key.split('.').collect::<Vec<_>>()) {
+		meta.insert(String::from("doc"), json!(doc));
+	}
 	Ok(meta)
 }
 

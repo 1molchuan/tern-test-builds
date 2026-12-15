@@ -80,6 +80,7 @@ LEAF = [
 	"stencil-diagram",
 	"stencil-io",
 	"stencil-fonts-symbols",
+	"stencil-settings",
 	"stencil-vim",
 ]
 

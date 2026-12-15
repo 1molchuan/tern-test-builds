@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use stencil_db::{format, sqlite::ident::Quotes};
+use stencil_settings::settings;
 
 /// Where New database… and Open database… start (DB4S
 /// `db/savedefaultlocation`).
@@ -164,7 +165,8 @@ pub struct Recent {
 
 /// The data browser's colors for a kind of cell, `#rrggbb`; `None` keeps the
 /// theme's.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[settings]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CellColors {
 	/// Text.
@@ -175,72 +177,68 @@ pub struct CellColors {
 
 /// What the Structure area drags into an editor (DB4S's schema dock
 /// options, `SchemaDock/drop*`).
+#[settings]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DropSettings {
 	/// Dropping a table or columns writes a `SELECT` of them.
-	pub select_query: bool,
+	pub select_query: bool = true,
 	/// Dropping writes an `INSERT` of them.
 	pub insert:       bool,
 	/// Names come schema-qualified.
 	pub qualified:    bool,
 	/// Names come quoted.
-	pub quoted:       bool,
-}
-
-impl Default for DropSettings {
-	fn default() -> Self {
-		Self { select_query: true, insert: false, qualified: false, quoted: true }
-	}
+	pub quoted:       bool = true,
 }
 
 /// The SQLite block's preferences (Settings › Databases) and its recent
 /// list.
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SqliteSettings {
 	// General
 	/// Where file dialogs start.
-	pub location:           Location,
+	pub location:           Location = Location::Remember,
 	/// The folder [`Location::Always`] uses and [`Location::Session`]
 	/// starts each launch at; empty: home.
 	pub location_dir:       String,
 	/// The folder last opened from or saved to ([`Location::Remember`]).
 	pub last_dir:           String,
 	/// How many databases Open recent lists (DB4S 5).
-	pub max_recent:         u8,
+	pub max_recent:         u8 = 5,
 	/// Recently opened databases and projects, newest first.
 	pub recent:             Vec<Recent>,
 	/// ⌃⇧1–9 open the recent entries read-only (DB4S's read-only recent
 	/// file shortcuts).
 	pub recent_ro_keys:     bool,
 	/// Database file types the dialogs offer, before "All files".
-	pub file_types:         Vec<FileType>,
+	pub file_types:         Vec<FileType> = default_file_types(),
 	/// Restored blocks reopen their database at once (DB4S's "auto-load
 	/// last database at startup"); off, a restored block waits for Open.
 	pub reopen_on_restore:  bool,
 	/// Saving a project asks whether to keep each SQL tab's text in it
 	/// (DB4S `General/promptsqltabsinnewproject`).
-	pub ask_sql_tabs:       bool,
+	pub ask_sql_tabs:       bool = true,
 	// Database
 	/// The encoding new databases get (`UTF-8`, `UTF-16`, `UTF-16le`,
 	/// `UTF-16be`).
-	pub encoding:           String,
+	pub encoding:           String = String::from("UTF-8"),
 	/// `PRAGMA foreign_keys` on at open.
-	pub foreign_keys:       bool,
+	pub foreign_keys:       bool = true,
 	/// The structure shows `CREATE` statements on one line.
-	pub hide_line_breaks:   bool,
+	pub hide_line_breaks:   bool = true,
 	/// Rows the data browser fetches per page.
-	pub prefetch:           u32,
+	pub prefetch:           u32 = 50_000,
 	/// Most rows a browse query fetches (DB4S `databrowser/rows_limit`).
-	pub rows_limit:         usize,
+	pub rows_limit:         usize = 10_000_000,
 	/// The type new fields get in Edit Table.
-	pub default_field_type: String,
+	pub default_field_type: String = String::from("INTEGER"),
 	/// The structure's font size (pt). Every SQLite text size is points
 	/// read at 96 dpi and is the size at the default font size: the block
 	/// follows the font size beyond it. The tree defaults to 9pt (12px),
 	/// a source list's density, a step under the chrome.
-	pub structure_font:     u8,
+	pub structure_font:     u8 = 9,
 	/// A read-only database refreshes when its file changes on disk.
 	pub watch_read_only:    bool,
 	/// SQL run after opening a database (not read-only ones).
@@ -253,73 +251,81 @@ pub struct SqliteSettings {
 	/// The grid's font family; empty: the monospace face.
 	pub browse_font:        String,
 	/// The grid's and Edit Cell's font size (pt).
-	pub browse_font_size:   u8,
+	pub browse_font_size:   u8 = 10,
 	/// Characters a cell shows before it truncates.
-	pub symbol_limit:       u32,
+	pub symbol_limit:       u32 = 5000,
 	/// Rows past which the grid stops completing filters and computing
 	/// column sums.
-	pub complete_threshold: u32,
+	pub complete_threshold: u32 = 1000,
 	/// Image cells show the image.
 	pub image_preview:      bool,
 	/// Cells wrap their text.
-	pub cell_word_wrap:     bool,
+	pub cell_word_wrap:     bool = true,
 	/// Filters apply this long after typing stops (ms).
-	pub filter_delay_ms:    u32,
+	pub filter_delay_ms:    u32 = 200,
 	/// The filter's escape character.
-	pub filter_escape:      String,
+	pub filter_escape:      String = String::from("\\"),
 	/// What `NULL` cells read.
-	pub null_text:          String,
+	pub null_text:          String = String::from("NULL"),
 	/// What binary cells read.
-	pub blob_text:          String,
+	pub blob_text:          String = String::from("BLOB"),
 	/// `NULL` cells' colors.
+	#[section]
 	pub null_colors:        CellColors,
 	/// Binary cells' colors.
+	#[section]
 	pub blob_colors:        CellColors,
 	/// Plain cells' colors.
+	#[section]
 	pub regular_colors:     CellColors,
 	/// Cells under a display format's colors.
+	#[section]
 	pub formatted_colors:   CellColors,
 	/// Edit Cell indents JSON and XML compactly.
 	pub indent_compact:     bool,
 	/// Edit Cell sorts JSON object keys.
-	pub sort_keys:          bool,
+	pub sort_keys:          bool = true,
 	/// Edit Cell switches its mode to the cell's kind.
-	pub auto_switch_mode:   bool,
+	pub auto_switch_mode:   bool = true,
 	/// Edit Cell wraps text.
-	pub editor_word_wrap:   bool,
+	pub editor_word_wrap:   bool = true,
 	/// What dragging from the structure writes.
+	#[section]
 	pub drop:               DropSettings,
 	// SQL
 	/// The SQL editor's font family; empty: the monospace face.
 	pub editor_font:        String,
 	/// The SQL editor's font size (pt).
-	pub editor_font_size:   u8,
+	// DB4S's own are 12 on macOS (where Qt draws a point as a
+	// pixel), else 9; read at 96 dpi like every size here, 10pt
+	// matches the other SQLite text.
+	pub editor_font_size:   u8 = 10,
 	/// The results' and messages' font size (pt).
-	pub results_font_size:  u8,
+	pub results_font_size:  u8 = 10,
 	/// Columns per tab stop.
-	pub tab_size:           u8,
+	pub tab_size:           u8 = 4,
 	/// Indent with tabs (else spaces).
-	pub indent_tabs:        bool,
+	pub indent_tabs:        bool = true,
 	/// How long lines wrap.
-	pub wrap:               Wrap,
+	pub wrap:               Wrap = Wrap::Never,
 	/// How generated SQL quotes identifiers.
-	pub quotes:             Quotes,
+	pub quotes:             Quotes = Quotes::Double,
 	/// The editor completes keywords, tables and columns.
-	pub completion:         bool,
+	pub completion:         bool = true,
 	/// Completion's keyword case.
-	pub keyword_case:       KeywordCase,
+	pub keyword_case:       KeywordCase = KeywordCase::Upper,
 	/// The editor marks the statement that failed.
-	pub error_indicators:   bool,
+	pub error_indicators:   bool = true,
 	/// The editor and its results sit side by side.
 	pub horizontal_tiling:  bool,
 	/// SQL tabs show a close button.
-	pub close_buttons:      bool,
+	pub close_buttons:      bool = true,
 	/// The Execute area's editor share of the editor/results split, per
 	/// mille (DB4S `editor/splitter1_sizes`).
-	pub editor_split:       u16,
+	pub editor_split:       u16 = 500,
 	/// The results' share of the results/messages split, per mille (DB4S
 	/// `editor/splitter2_sizes`).
-	pub results_split:      u16,
+	pub results_split:      u16 = 720,
 	// Extensions
 	/// Extension libraries loaded into every database opened.
 	pub extensions:         Vec<String>,
@@ -331,31 +337,33 @@ pub struct SqliteSettings {
 	/// The Plot sheet's line type, as DB4S's combo index (`PlotDock/lineType`:
 	/// `None`, `Line`, `StepLeft`, `StepRight`, `StepCenter`, `Impulse`;
 	/// default `Line`).
-	pub plot_line_type:     u8,
+	pub plot_line_type:     u8 = 1,
 	/// The Plot sheet's point shape, as DB4S's combo index
 	/// (`PlotDock/pointShape`: None, Cross, Plus, Circle, Disc, …; default
 	/// Disc).
-	pub plot_point_shape:   u8,
+	pub plot_point_shape:   u8 = 4,
 	// Dialogs
 	/// What Import CSV and the exports used last.
+	#[section]
 	pub dialogs:            DialogMemory,
 }
 
 /// What the import and export dialogs used last, offered again next time
 /// (DB4S `importcsv/*`, `exportcsv/*`, `exportjson/*`, `exportsql/*`).
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DialogMemory {
 	/// Import CSV: the first line holds the column names.
-	pub csv_header:            bool,
+	pub csv_header:            bool = true,
 	/// Import CSV: the field separator (`None`: none).
-	pub csv_separator:         Option<char>,
+	pub csv_separator:         Option<char> = Some(','),
 	/// Import CSV: the quote character (`None`: none).
-	pub csv_quote:             Option<char>,
+	pub csv_quote:             Option<char> = Some('"'),
 	/// Import CSV: the file encoding.
-	pub csv_encoding:          String,
+	pub csv_encoding:          String = String::from("UTF-8"),
 	/// Import CSV: trim fields.
-	pub csv_trim:              bool,
+	pub csv_trim:              bool = true,
 	/// Import CSV: each file into a table of its own.
 	pub csv_separate_tables:   bool,
 	/// Import CSV: every column TEXT.
@@ -372,17 +380,17 @@ pub struct DialogMemory {
 	/// Import CSV: non-alphanumeric characters in column names become `_`.
 	pub csv_sanitize:          bool,
 	/// Export CSV: column names in the first line.
-	pub export_header:         bool,
+	pub export_header:         bool = true,
 	/// Export CSV: the field separator.
-	pub export_separator:      Option<char>,
+	pub export_separator:      Option<char> = Some(','),
 	/// Export CSV: the quote character.
-	pub export_quote:          Option<char>,
+	pub export_quote:          Option<char> = Some('"'),
 	/// Export CSV: the line break.
-	pub export_newline:        String,
+	pub export_newline:        String = String::from(if cfg!(windows) { "\r\n" } else { "\n" }),
 	/// Export JSON: indented.
-	pub json_pretty:           bool,
+	pub json_pretty:           bool = true,
 	/// Export SQL: `everything`, `schema` or `data`.
-	pub sql_what:              String,
+	pub sql_what:              String = String::from("everything"),
 	/// Export SQL: column names in each `INSERT`.
 	pub sql_column_names:      bool,
 	/// Export SQL: one `INSERT` with many rows.
@@ -390,36 +398,7 @@ pub struct DialogMemory {
 	/// Export SQL: the `CREATE` statements as stored.
 	pub sql_keep_original:     bool,
 	/// Export SQL: `IF NOT EXISTS` instead of dropping first.
-	pub sql_keep_old_schema:   bool,
-}
-
-impl Default for DialogMemory {
-	fn default() -> Self {
-		Self {
-			csv_header:            true,
-			csv_separator:         Some(','),
-			csv_quote:             Some('"'),
-			csv_encoding:          String::from("UTF-8"),
-			csv_trim:              true,
-			csv_separate_tables:   false,
-			csv_no_type_detection: false,
-			csv_local_conventions: false,
-			csv_fail_on_missing:   false,
-			csv_ignore_defaults:   false,
-			csv_conflict:          String::new(),
-			csv_sanitize:          false,
-			export_header:         true,
-			export_separator:      Some(','),
-			export_quote:          Some('"'),
-			export_newline:        String::from(if cfg!(windows) { "\r\n" } else { "\n" }),
-			json_pretty:           true,
-			sql_what:              String::from("everything"),
-			sql_column_names:      false,
-			sql_multi_row:         false,
-			sql_keep_original:     false,
-			sql_keep_old_schema:   true,
-		}
-	}
+	pub sql_keep_old_schema:   bool = true,
 }
 
 /// DB4S's default database file type: SQLite's extensions.
@@ -431,74 +410,6 @@ pub fn default_file_types() -> Vec<FileType> {
 			.map(|e| format!("*.{e}"))
 			.collect(),
 	}]
-}
-
-impl Default for SqliteSettings {
-	fn default() -> Self {
-		Self {
-			location:           Location::Remember,
-			location_dir:       String::new(),
-			last_dir:           String::new(),
-			max_recent:         5,
-			recent:             Vec::new(),
-			recent_ro_keys:     false,
-			file_types:         default_file_types(),
-			reopen_on_restore:  false,
-			ask_sql_tabs:       true,
-			encoding:           String::from("UTF-8"),
-			foreign_keys:       true,
-			hide_line_breaks:   true,
-			prefetch:           50_000,
-			rows_limit:         10_000_000,
-			default_field_type: String::from("INTEGER"),
-			structure_font:     9,
-			watch_read_only:    false,
-			startup_sql:        String::new(),
-			dont_ask_collation: false,
-			browse_font:        String::new(),
-			browse_font_size:   10,
-			symbol_limit:       5000,
-			complete_threshold: 1000,
-			image_preview:      false,
-			cell_word_wrap:     true,
-			filter_delay_ms:    200,
-			filter_escape:      String::from("\\"),
-			null_text:          String::from("NULL"),
-			blob_text:          String::from("BLOB"),
-			null_colors:        CellColors::default(),
-			blob_colors:        CellColors::default(),
-			regular_colors:     CellColors::default(),
-			formatted_colors:   CellColors::default(),
-			indent_compact:     false,
-			sort_keys:          true,
-			auto_switch_mode:   true,
-			editor_word_wrap:   true,
-			drop:               DropSettings::default(),
-			editor_font:        String::new(),
-			// DB4S's own are 12 on macOS (where Qt draws a point as a
-			// pixel), else 9; read at 96 dpi like every size here, 10pt
-			// matches the other SQLite text.
-			editor_font_size:   10,
-			results_font_size:  10,
-			tab_size:           4,
-			indent_tabs:        true,
-			wrap:               Wrap::Never,
-			quotes:             Quotes::Double,
-			completion:         true,
-			keyword_case:       KeywordCase::Upper,
-			error_indicators:   true,
-			horizontal_tiling:  false,
-			close_buttons:      true,
-			editor_split:       500,
-			results_split:      720,
-			extensions:         Vec::new(),
-			disable_regex:      false,
-			load_extension:     false,
-			plot_line_type:     1,
-			plot_point_shape:   4,
-			dialogs:            DialogMemory::default(),
-		}
-	}
 }
 
 /// Most entries [`SqliteSettings::max_recent`] allows.

@@ -8,6 +8,7 @@
 //! `git`); every field defaults when absent.
 
 use serde::{Deserialize, Serialize};
+use stencil_settings::settings;
 
 use crate::{
 	Encoding, GitConfig, Identity, Ssh,
@@ -28,22 +29,23 @@ pub struct Profile {
 }
 
 /// Every persisted git preference and piece of restored git view state.
+#[settings]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GitSettings {
 	// Fetching and history.
 	/// Background fetch interval in minutes (0 disables auto-fetch).
-	pub auto_fetch_minutes:  u16,
+	pub auto_fetch_minutes:  u16 = 5,
 	/// `fetch --prune` stale remote-tracking branches.
-	pub auto_prune:          bool,
+	pub auto_prune:          bool = true,
 	/// Branch name for new repositories.
-	pub default_branch_name: String,
+	pub default_branch_name: String = String::from("main"),
 	/// How the toolbar's Pull button integrates.
-	pub pull_mode:           PullMode,
+	pub pull_mode:           PullMode = PullMode::FastForward,
 	/// Initial history depth (at least [`MIN_INITIAL_COMMITS`]).
-	pub initial_commits:     usize,
+	pub initial_commits:     usize = 500,
 	/// Load older history while scrolling near the bottom.
-	pub lazy_load_commits:   bool,
+	pub lazy_load_commits:   bool = true,
 
 	// Profiles.
 	/// Commit identities.
@@ -53,7 +55,7 @@ pub struct GitSettings {
 
 	// SSH.
 	/// Use the system SSH agent and `~/.ssh/config`.
-	pub use_local_ssh_agent: bool,
+	pub use_local_ssh_agent: bool = true,
 	/// Private key path used when not using the agent.
 	pub ssh_private_key:     String,
 	/// Public key path (the one "Copy public key" reads).
@@ -65,7 +67,7 @@ pub struct GitSettings {
 
 	// Commit signing.
 	/// `gpg.program`.
-	pub gpg_program:             String,
+	pub gpg_program:             String = String::from("gpg"),
 	/// Signing key id (empty: git's default key).
 	pub gpg_key_id:              String,
 	/// `commit -S` by default.
@@ -75,40 +77,40 @@ pub struct GitSettings {
 
 	// Notifications.
 	/// Note when an operation succeeds.
-	pub notify_operation_success: bool,
+	pub notify_operation_success: bool = true,
 	/// Note when an operation fails.
-	pub notify_operation_failure: bool,
+	pub notify_operation_failure: bool = true,
 
 	// Executable.
 	/// Run [`Self::git_executable`] instead of `git` from `PATH`.
 	pub use_git_executable: bool,
 	/// Custom git executable.
-	pub git_executable:     String,
+	pub git_executable:     String = String::from("git"),
 
 	// Graph columns.
 	/// Graph author column (name and avatar).
 	pub show_commit_author: bool,
 	/// Graph date column.
-	pub show_commit_date:   bool,
+	pub show_commit_date:   bool = true,
 	/// Graph SHA column.
-	pub show_commit_sha:    bool,
+	pub show_commit_sha:    bool = true,
 
 	// Repository defaults.
 	/// Blob text encoding for diffs and the file view.
-	pub encoding: Encoding,
+	pub encoding: Encoding = Encoding::Utf8,
 
 	// Layout and restored view state.
 	/// Refs tab sections folded by a click on their title, by kind key
 	/// (`tags`, `remotes`, …).
 	pub sidebar_folded:       Vec<String>,
 	/// Graph branch/tag column width, px.
-	pub ref_column_width:     f32,
+	pub ref_column_width:     f32 = 180.0,
 	/// Graph lanes column width, px; `None` sizes it to the lane count.
 	pub graph_column_width:   Option<f32>,
 	/// Graph message column width, px.
-	pub message_column_width: f32,
+	pub message_column_width: f32 = 420.0,
 	/// Commit inspector width, px.
-	pub inspector_width:      f32,
+	pub inspector_width:      f32 = 360.0,
 	/// Side-by-side diff (else unified).
 	pub diff_split:           bool,
 	/// Show the whole file instead of the diff hunks.
@@ -117,7 +119,7 @@ pub struct GitSettings {
 	pub diff_wrap:            bool,
 	/// On a phone: wrap long diff lines (on by default: a phone's column
 	/// is too narrow to scroll lines sideways).
-	pub phone_diff_wrap:      bool,
+	pub phone_diff_wrap:      bool = true,
 	/// On a phone: side-by-side diffs (off by default: two columns crush
 	/// the code in portrait).
 	pub phone_diff_split:     bool,
@@ -126,7 +128,7 @@ pub struct GitSettings {
 	pub diff_image_split:     bool,
 	/// How diffs treat whitespace (exact → ignore whitespace → ignore
 	/// formatting).
-	pub diff_whitespace:      Whitespace,
+	pub diff_whitespace:      Whitespace = Whitespace::Exact,
 	/// File lists as a directory tree (else flat paths).
 	pub path_tree:            bool,
 
@@ -134,51 +136,6 @@ pub struct GitSettings {
 	/// omp model selector the AI help runs on; empty uses
 	/// [`DEFAULT_MODEL`].
 	pub ai_model: String,
-}
-
-impl Default for GitSettings {
-	fn default() -> Self {
-		Self {
-			auto_fetch_minutes:       5,
-			auto_prune:               true,
-			default_branch_name:      String::from("main"),
-			pull_mode:                PullMode::FastForward,
-			initial_commits:          500,
-			lazy_load_commits:        true,
-			profiles:                 Vec::new(),
-			profile:                  None,
-			use_local_ssh_agent:      true,
-			ssh_private_key:          String::new(),
-			ssh_public_key:           String::new(),
-			external_editor:          String::new(),
-			gpg_program:              String::from("gpg"),
-			gpg_key_id:               String::new(),
-			sign_commits_by_default:  false,
-			sign_tags_by_default:     false,
-			notify_operation_success: true,
-			notify_operation_failure: true,
-			use_git_executable:       false,
-			git_executable:           String::from("git"),
-			show_commit_author:       false,
-			show_commit_date:         true,
-			show_commit_sha:          true,
-			encoding:                 Encoding::Utf8,
-			sidebar_folded:           Vec::new(),
-			ref_column_width:         180.0,
-			graph_column_width:       None,
-			message_column_width:     420.0,
-			inspector_width:          360.0,
-			diff_split:               false,
-			diff_file_view:           false,
-			diff_wrap:                false,
-			phone_diff_wrap:          true,
-			phone_diff_split:         false,
-			diff_image_split:         false,
-			diff_whitespace:          Whitespace::Exact,
-			path_tree:                false,
-			ai_model:                 String::new(),
-		}
-	}
 }
 
 impl GitSettings {

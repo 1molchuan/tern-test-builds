@@ -22,8 +22,6 @@ pub struct Shape {
 	pub(crate) range:    Option<Value>,
 	/// Whether serde reads an optional value.
 	pub(crate) nullable: bool,
-	/// The struct declaring the field's Rust documentation.
-	pub(crate) owner:    &'static str,
 }
 
 /// Whether the dotted `key` names a struct of preferences (`cursor`,
@@ -41,10 +39,7 @@ pub fn shape(key: &str) -> Shape {
 	match path.as_slice() {
 		// `prompt_parts` reads through a lenient wrapper serde can't see
 		// into: the parts themselves are probed.
-		["prompt_parts"] => {
-			shape.kind = "object";
-			shape.owner = "Settings";
-		},
+		["prompt_parts"] => shape.kind = "object",
 		["prompt_parts", rest @ ..] => {
 			let _ = Parts::deserialize(Probe { path: rest, shape: &mut shape });
 		},
@@ -135,14 +130,13 @@ impl<'de> de::Deserializer<'de> for Probe<'_, '_> {
 
 	fn deserialize_struct<V: Visitor<'de>>(
 		self,
-		name: &'static str,
+		_: &'static str,
 		_: &'static [&'static str],
 		visitor: V,
 	) -> Result<V::Value, Self::Error> {
 		if self.path.is_empty() {
 			return self.found("object");
 		}
-		self.shape.owner = name;
 		visitor.visit_map(Field { probe: self, emitted: false })
 	}
 
@@ -213,46 +207,4 @@ impl<'de> MapAccess<'de> for Field<'_, '_> {
 	) -> Result<V::Value, Self::Error> {
 		seed.deserialize(Probe { path: &self.probe.path[1..], shape: self.probe.shape })
 	}
-}
-
-/// Reads the field's existing Rust documentation rather than a parallel per-key
-/// list.
-pub fn doc(owner: &str, field: &str) -> String {
-	const SOURCES: &[&str] = &[
-		include_str!("../settings.rs"),
-		include_str!("agents.rs"),
-		include_str!("carly.rs"),
-		include_str!("disasm.rs"),
-		include_str!("notebook.rs"),
-		include_str!("sqlite.rs"),
-		include_str!("../../../term/src/prompt_bar/design.rs"),
-		#[cfg(hosts)]
-		include_str!("cloud.rs"),
-		include_str!("../../../git/src/settings.rs"),
-	];
-	let declaration = format!("pub struct {owner} {{");
-	let field = format!("pub {field}:");
-	for source in SOURCES {
-		let Some((_, body)) = source.split_once(&declaration) else {
-			continue;
-		};
-		let mut docs = Vec::new();
-		for line in body.lines() {
-			let line = line.trim();
-			if line == "}" {
-				break;
-			}
-			if let Some(doc) = line.strip_prefix("/// ") {
-				docs.push(doc);
-			} else if line.starts_with(&field) {
-				return docs.join(" ");
-			} else if !line.starts_with("#[") && !line.is_empty() {
-				docs.clear();
-			}
-		}
-	}
-	stencil_i18n::tr!(
-		"core.settings_schema.persisted_tern_preference_uses_the_same_validation_and_application"
-	)
-	.into_owned()
 }

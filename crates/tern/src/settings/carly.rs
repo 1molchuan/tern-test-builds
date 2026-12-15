@@ -3,6 +3,7 @@
 //! built-in heartbeat task (id 0).
 
 use serde::{Deserialize, Serialize};
+use stencil_settings::settings;
 
 /// The model Carly uses by default: omp's fast role.
 pub const DEFAULT_MODEL: &str = "@smol";
@@ -14,33 +15,23 @@ pub const DEFAULT_HEARTBEAT_MINUTES: u32 = 30;
 pub const MAX_HEARTBEAT_MINUTES: u32 = 24 * 60;
 
 /// Carly's preferences.
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CarlySettings {
 	/// The omp model selector her agent runs on (`@smol`, `@default`, a
 	/// model name); empty: [`DEFAULT_MODEL`].
-	pub model:         String,
+	pub model:         String = String::from(DEFAULT_MODEL),
 	/// Minutes between runs of built-in scheduled task 0 (0: off; otherwise at
 	/// least 5, at most [`MAX_HEARTBEAT_MINUTES`]). The heartbeat runs only
 	/// while `HEARTBEAT.md` holds a task; its interval remains a setting, not a
 	/// custom task spec.
-	pub heartbeat:     u32,
+	pub heartbeat:     u32 = DEFAULT_HEARTBEAT_MINUTES,
 	/// The realtime voice (`sol`, `maple`, …); empty: omp's `live.voice`.
 	pub voice:         String,
 	/// Opening Carly (⌘ twice, the palette) turns her microphone on, as a
 	/// click on it does (default off).
 	pub voice_on_open: bool,
-}
-
-impl Default for CarlySettings {
-	fn default() -> Self {
-		Self {
-			model:         String::from(DEFAULT_MODEL),
-			heartbeat:     DEFAULT_HEARTBEAT_MINUTES,
-			voice:         String::new(),
-			voice_on_open: false,
-		}
-	}
 }
 
 impl CarlySettings {

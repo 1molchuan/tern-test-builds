@@ -204,7 +204,7 @@ mod tests {
 		for key in values.as_object().unwrap().keys() {
 			let description = describe(&app, key).unwrap_or_else(|why| panic!("{key}: {why}"));
 			assert!(!description["type"].as_str().unwrap().is_empty(), "{key}");
-			assert!(!description["doc"].as_str().unwrap().is_empty(), "{key}");
+			assert!(description["doc"].as_str().is_some_and(|doc| !doc.is_empty()), "{key}");
 			assert!(description["side"].is_string(), "{key}");
 			assert_eq!(description["default"], values[key], "{key}");
 		}

@@ -381,6 +381,7 @@ versions (`src/changelog.rs`).
 - A picker opened with a selection deep in its list shows the selection bar on that row
 - The task manager no longer fails with not enough memory on machines with hundreds of processes
 - `tern open` in a remote host's pane goes to the window showing that pane, so `tern.route.open` handlers see it
+- `cx.settings:describe` and Carly describe every setting with its own text, including file, LSP and paste settings that read a generic placeholder, and multi-paragraph descriptions in full
 
 #### Remote
 

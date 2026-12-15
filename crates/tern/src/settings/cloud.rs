@@ -7,6 +7,7 @@
 //! environment snapshots rebuild.
 
 use serde::{Deserialize, Deserializer, Serialize};
+use stencil_settings::settings;
 
 /// Secret-store account (`stencil_secrets::secrets()`) holding the
 /// self-hosted E2B API key.
@@ -151,6 +152,7 @@ impl<'de> Deserialize<'de> for Provider {
 
 /// Where a self-hosted E2B-compatible API lives. Its key is not here but in
 /// the secret store under [`API_KEY_ACCOUNT`].
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SelfHosted {
@@ -164,18 +166,7 @@ pub struct SelfHosted {
 	pub sandbox_url: String,
 	/// The machine template's alias stem (vmon teams write
 	/// `<team>/tern`).
-	pub template:    String,
-}
-
-impl Default for SelfHosted {
-	fn default() -> Self {
-		Self {
-			domain:      String::new(),
-			api_url:     String::new(),
-			sandbox_url: String::new(),
-			template:    String::from("tern"),
-		}
-	}
+	pub template:    String = String::from("tern"),
 }
 
 impl SelfHosted {
@@ -201,6 +192,7 @@ impl SelfHosted {
 }
 
 /// Send to cloud's preferences.
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CloudSettings {
@@ -208,39 +200,25 @@ pub struct CloudSettings {
 	pub provider:           Provider,
 	/// The self-hosted API, used when [`CloudSettings::provider`] is
 	/// [`Provider::SelfHosted`].
+	#[section]
 	pub self_hosted:        SelfHosted,
 	/// The machine size a Send asks for.
 	pub size:               MachineSize,
 	/// Idle minutes before a machine pauses, [`PAUSE_MIN`]..=[`PAUSE_MAX`]
 	/// (clamped on load).
 	#[serde(deserialize_with = "pause_minutes")]
-	pub pause_after_min:    u32,
+	pub pause_after_min:    u32 = 15,
 	/// Whether the model sign-ins (omp's provider tokens) go to the
 	/// machine.
 	pub send_sign_ins:      bool,
 	/// Whether the GitHub sign-in (the `gh` token, else git's credential
 	/// helper's) goes to the machine so clone, push and `gh` work there.
-	pub github:             bool,
+	pub github:             bool = true,
 	/// Globs of git-ignored files that travel with the checkout.
-	pub include:            Vec<String>,
+	pub include:            Vec<String> = DEFAULT_INCLUDE.iter().map(|g| String::from(*g)).collect(),
 	/// Days after which a self-hosted environment snapshot rebuilds after a
 	/// Send.
-	pub rebuild_after_days: u32,
-}
-
-impl Default for CloudSettings {
-	fn default() -> Self {
-		Self {
-			provider:           Provider::default(),
-			self_hosted:        SelfHosted::default(),
-			size:               MachineSize::default(),
-			pause_after_min:    15,
-			send_sign_ins:      false,
-			github:             true,
-			include:            DEFAULT_INCLUDE.iter().map(|g| String::from(*g)).collect(),
-			rebuild_after_days: 7,
-		}
-	}
+	pub rebuild_after_days: u32 = 7,
 }
 
 /// Reads [`CloudSettings::pause_after_min`], clamped to

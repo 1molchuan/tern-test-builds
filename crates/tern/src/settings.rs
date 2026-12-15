@@ -35,8 +35,8 @@ pub use shell::{
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
-use stencil_macros::Sides;
 use stencil_math::Size;
+use stencil_settings::settings;
 use stencil_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 use stencil_sys::user::Env;
 use stencil_term::{PromptStyle, prompt_bar::design::Parts};
@@ -403,13 +403,13 @@ pub enum CrossSessionClick {
 /// Everything Tern remembers between launches; each field's `#[side]` says
 /// which machine it applies on in a remote tab ([`side`]: the window's
 /// unless marked).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Sides)]
+#[settings]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-#[sides(crate::settings::side)]
 pub struct Settings {
 	/// The interface language (Settings › General › Language).
 	#[serde(default)]
-	pub language:                LanguagePref,
+	pub language:                LanguagePref = LanguagePref::Auto,
 	/// Appearance: follow the system, or always light or dark; it picks
 	/// [`Settings::theme_dark`] or [`Settings::theme_light`].
 	pub theme:                   ThemePref,
@@ -420,36 +420,38 @@ pub struct Settings {
 	/// follows omp's `theme.light`.
 	pub theme_light:             Option<String>,
 	/// Color adjustments applied to the window after drawing its contents.
+	#[section]
 	pub color_adjustments:       ColorAdjustments,
 	/// Finishing a selection copies it.
 	pub copy_on_select:          bool,
 	/// Whether a middle click pastes the primary selection (Linux).
-	pub middle_paste:            MiddlePaste,
+	pub middle_paste:            MiddlePaste = MiddlePaste::Desktop,
 	/// Eased mouse-wheel steps in terminals, editors and lists; off,
 	/// scrolling is immediate and terminals use whole rows.
-	pub smooth_scroll:           bool,
+	pub smooth_scroll:           bool = true,
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.
-	pub overscroll:              bool,
+	pub overscroll:              bool = true,
 	/// Three fingers swiping on the trackpad open the tab peek and Mission
 	/// Control, switch tabs and dismiss banners; off, Tern ignores them.
-	pub three_finger_swipes:     bool,
+	pub three_finger_swipes:     bool = true,
 	/// A pinch (trackpad or touch screen) outside a browser page or viewer
 	/// changes the font size; off, Tern ignores it and ⌘+ ⌘− ⌘0 still work.
-	pub pinch_zoom:              bool,
+	pub pinch_zoom:              bool = true,
 	/// Mouse-wheel and trackpad scroll speed, in percent of the system's
 	/// ([`SCROLL_SPEED_RANGE`]): terminals and native views scroll this much
 	/// for the travel the system reports.
-	pub scroll_speed:            u16,
+	pub scroll_speed:            u16 = 100,
 	/// The text cursor: its shape, blink, glide and effects, and where they
 	/// apply.
+	#[section]
 	pub cursor:                  CursorSettings,
 	/// The mouse pointer over terminals: the I-beam or the arrow.
 	pub pointer_shape:           PointerShape,
 	/// When terminals show their scrollbar: while scrolling, always or never.
 	pub scrollbar:               Scrollbar,
 	/// Whether motion is reduced: following the system, always, or never.
-	pub reduce_motion:           ReduceMotion,
+	pub reduce_motion:           ReduceMotion = ReduceMotion::System,
 	/// How hard terminals ripple when files are dropped onto them or a
 	/// bell rings.
 	pub ripples:                 Ripples,
@@ -486,27 +488,28 @@ pub struct Settings {
 	pub hyperlinks:              Permission,
 	/// Programs' desktop notifications (OSC 9, 99, 777) show as toasts and
 	/// inbox entries.
-	pub notifications:           bool,
+	pub notifications:           bool = true,
 	/// The notification filter rules
 	/// ([`stencil_term::NotificationFilter`]): a notification any rule
 	/// matches is dropped; `all` drops every one.
 	pub notification_filters:    Vec<String>,
 	/// What happens to pasted text.
+	#[section]
 	pub paste:                   PasteSettings,
 	/// When closing asks first.
 	pub confirm_close:           ConfirmClose,
 	/// A session closes once it has no tabs or parked blocks left (Settings
 	/// › Sessions › Closing; [`crate::session::Session::close_empty_spaces`]).
-	pub close_empty_sessions:    bool,
+	pub close_empty_sessions:    bool = true,
 	/// Window chrome.
 	pub layout:                  Layout,
 	/// Tiles' tab switches slide on a carousel (`view/stage.rs` `Slide`);
 	/// off, tabs swap at once.
-	pub tab_slide:               bool,
+	pub tab_slide:               bool = true,
 	/// The terminal's font size (px, within [`FONT_RANGE`]; Settings ›
 	/// Appearance › Font): the grid, and the text drawn in its face beside
 	/// it (editors, diffs, notebooks, programs' native views).
-	pub font_size:               u16,
+	pub font_size:               u16 = DEFAULT_FONT,
 	/// The interface's font size (px, within [`FONT_RANGE`]; Settings ›
 	/// Appearance › UI font): what the window's frame, blocks, sheets and
 	/// popups zoom by ([`Settings::ui_size`]). `None` follows
@@ -540,18 +543,18 @@ pub struct Settings {
 	pub font_family_bold_italic: String,
 	/// The grid's text weight (within [`WEIGHT_RANGE`]); bold draws
 	/// heavier ([`stencil_termview`] derives it).
-	pub font_weight:             u16,
+	pub font_weight:             u16 = DEFAULT_WEIGHT,
 	/// Added to the grid's cell width (Settings › Appearance › Cell width):
 	/// whole px (`1`, `-1`) or a percentage (`"-7%"`) of the face's
 	/// advance. Letters keep their size, centered in their cells. Command
 	/// lenses and agent chats also use this for machine text (`--sf-ls`).
 	#[serde(deserialize_with = "cell_adjust_lenient")]
-	pub adjust_cell_width:       CellAdjust,
+	pub adjust_cell_width:       CellAdjust = CellAdjust::NONE,
 	/// Added to the grid's row height (Settings › Appearance › Line height):
 	/// whole px (`2`, `-1`) or a percentage (`"20%"`) of the face's own line
 	/// height ([`crate::profile::GRID`]). Text stays centered in the row.
 	#[serde(deserialize_with = "cell_adjust_lenient")]
-	pub adjust_cell_height:      CellAdjust,
+	pub adjust_cell_height:      CellAdjust = CellAdjust::NONE,
 	/// macOS: the grid's text thickens by
 	/// [`Settings::font_thicken_strength`] (Settings › Appearance › Thicken
 	/// text): CoreText's font smoothing, without a heavier face
@@ -561,13 +564,13 @@ pub struct Settings {
 	pub font_thicken:            bool,
 	/// How much [`Settings::font_thicken`] thickens: 0, the lightest, to
 	/// 255.
-	pub font_thicken_strength:   u8,
+	pub font_thicken_strength:   u8 = u8::MAX,
 	/// Room between the grid's text and its pane's sides (px,
 	/// 0–[`MAX_PADDING`]; Settings › Appearance › Padding).
-	pub padding_x:               u8,
+	pub padding_x:               u8 = DEFAULT_PADDING,
 	/// Room between the grid's text and its pane's top and bottom (px,
 	/// 0–[`MAX_PADDING`]).
-	pub padding_y:               u8,
+	pub padding_y:               u8 = DEFAULT_PADDING,
 	/// The interface's font families as typed (Settings › Appearance › UI
 	/// font, `--sans`); empty uses the built-in face.
 	pub ui_font:                 String,
@@ -576,7 +579,7 @@ pub struct Settings {
 	/// font); empty uses the built-in faces.
 	pub code_font:               String,
 	/// What an agent block runs, through the login shell (`omp`).
-	pub agent_command:           String,
+	pub agent_command:           String = String::from(DEFAULT_AGENT),
 	/// omp's folder as typed (Settings › Advanced › omp folder): where
 	/// Tern reads omp's `config.yml` theme choice and `themes/` (`~` is the
 	/// home directory); empty uses the one omp's environment selects
@@ -617,7 +620,7 @@ pub struct Settings {
 	/// it shows (Settings › General › Move focus left into Files). Off, the
 	/// focus keys stay on the blocks; → still leaves a focused Files pane
 	/// (`view::commands::focus_dir`).
-	pub focus_enters_files:      bool,
+	pub focus_enters_files:      bool = true,
 	/// Icons worn in place of programs' own on tabs, the palette's pane rows
 	/// and parked cards (Settings › Appearance › Program icons), by the
 	/// program's key (`codex`, `vim`: its icons' `data-program`) or its
@@ -634,14 +637,14 @@ pub struct Settings {
 	pub system_title_bar:        bool,
 	/// macOS: the system's traffic lights sit in the tab bar, the default;
 	/// off, Tern draws its own in their place (`view::csd`).
-	pub system_traffic_lights:   bool,
+	pub system_traffic_lights:   bool = true,
 	/// When panes wear their headers.
 	pub pane_headers:            PaneHeaders,
 	/// How far panes without focus recede under a wash (`.tn-pane.dim`,
 	/// `stage.css`) while a split or a focused picture-in-picture shares the
 	/// window, 0–[`MAX_DIM`] %: the share of contrast their text gives up;
 	/// 0 keeps every pane at full contrast.
-	pub unfocused_dim:           u8,
+	pub unfocused_dim:           u8 = DEFAULT_DIM,
 	/// The widget bar along the window's foot, in order ([`crate::widgets`]);
 	/// none by default, and the bar shows while it holds any. While it holds
 	/// the Directory widget, the pane headers drop the directory and branch.
@@ -657,7 +660,7 @@ pub struct Settings {
 	pub widgets_hidden:          bool,
 	/// tmux running in a pane has its status line drawn as Tern's own, in
 	/// the pane headers' look (`view::tmux`).
-	pub tmux_status:             bool,
+	pub tmux_status:             bool = true,
 	/// A tab's splits even out whenever a block opens in it or closes, as
 	/// Even out splits does (`view::stage`); off by default, so dividers
 	/// stay where they were dragged.
@@ -668,7 +671,7 @@ pub struct Settings {
 	/// glass, 0–100 %: the dark panel's alpha, the light panel's halfway
 	/// to opaque, the page's in step
 	/// (`view::picker::glass_alpha`).
-	pub opacity:                 u8,
+	pub opacity:                 u8 = DEFAULT_OPACITY,
 	/// How much each pane's background covers what lies behind it through
 	/// glass, 0–100 %, apart from the window's [`Self::opacity`] (the pane
 	/// cards' `--tn-pane-a`, `view::picker::sync_style`); `None` follows
@@ -676,12 +679,12 @@ pub struct Settings {
 	pub pane_opacity:            Option<u8>,
 	/// The blur radius behind [`Material::Clear`] (pt, 0–[`MAX_BLUR`], 0:
 	/// sharp).
-	pub blur:                    u8,
+	pub blur:                    u8 = DEFAULT_BLUR,
 	/// How much floating glass (menus, popovers, the palette, dialogs)
 	/// frosts what lies behind it, 0–100 %: 0 clear, 50 regular, 100
 	/// frosted; larger glass frosts up to twice as much, past frosted
 	/// turning toward opaque (`--glass-frost`, `styles/themes.css`).
-	pub glass_frost:             u8,
+	pub glass_frost:             u8 = DEFAULT_GLASS_FROST,
 	/// Pane cards or flush panes.
 	pub density:                 Density,
 	/// How far apart pane cards stand (the Tiles layout, the Islands
@@ -696,10 +699,10 @@ pub struct Settings {
 	/// surfaces; off, Tern never answers their `hello` and they paint cells.
 	/// Plugin blocks and canvases, which have no cells to fall back to, keep
 	/// theirs.
-	pub native_surfaces:         bool,
+	pub native_surfaces:         bool = true,
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
-	pub command_lenses:          bool,
+	pub command_lenses:          bool = true,
 	/// Built-in lens ids (`git.log`, `stencil_lens::FAMILIES`) that stay off
 	/// while [`Self::command_lenses`] is on: their commands print cells.
 	pub lenses_disabled:         Vec<String>,
@@ -708,11 +711,11 @@ pub struct Settings {
 	/// or an eighth of the scrollback, whichever is more (default
 	/// [`crate::profile::FOLD_OUTPUT_LINES`]); 0 never folds and keeps every
 	/// line as printed (folds made before stay). Applies to running panes.
-	pub fold_output_lines:       u32,
+	pub fold_output_lines:       u32 = crate::profile::FOLD_OUTPUT_LINES,
 	/// Plugins under `<config>/plugins` (`docs`) load on
 	/// this machine; off, none does.
 	#[side(host | viewer)]
-	pub plugins:                 bool,
+	pub plugins:                 bool = true,
 	/// Plugin ids that stay unloaded while [`Self::plugins`] is on.
 	#[side(host | viewer)]
 	pub plugins_disabled:        Vec<String>,
@@ -723,17 +726,17 @@ pub struct Settings {
 	pub plugin_grants:           std::collections::BTreeMap<String, Vec<String>>,
 	/// The shell's Tab completions show in a native popover at the cursor
 	/// (the shell still decides what completes); off, the shell lists them.
-	pub native_completion:       bool,
+	pub native_completion:       bool = true,
 	/// Program composers (omp's) edit like text fields: ⇧ with the arrows
 	/// or a drag selects, ⌘A/⌘C/⌘X, typing replaces the selection
 	/// (`view::composer`); off, and while the program edits in Vim mode,
 	/// every key is the program's.
-	pub native_editing:          bool,
+	pub native_editing:          bool = true,
 	/// The text system corrects words and suggests the next one as you type
 	/// in chat composers (omp's and agent chats'), as in a messaging app; off,
 	/// their field turns `spellcheck` off and keyboards type what you tap.
 	/// On by default.
-	pub chat_autocorrect:        bool,
+	pub chat_autocorrect:        bool = true,
 	/// Markdown headings on surfaces: annotated at body size, or sized;
 	/// `None` follows the chat style ([`Headings::of`]).
 	pub surface_headings:        Option<Headings>,
@@ -746,30 +749,30 @@ pub struct Settings {
 	pub surface_diffs:           DiffLayout,
 	/// Columns per tab stop in code, diffs and command output on surfaces
 	/// ([`TAB_WIDTH_RANGE`]).
-	pub surface_tab_width:       u8,
+	pub surface_tab_width:       u8 = TAB_WIDTH,
 	/// Agent work (tool calls and thoughts) in chat transcripts on surfaces
 	/// groups under a "Worked for …" head, one line per step, in every chat
 	/// style; off, each call reads on its own. On by default.
-	pub surface_fold_work:       bool,
+	pub surface_fold_work:       bool = true,
 	/// A thought in chat transcripts on surfaces reads as a "Thought for 5s"
 	/// row that opens into its steps; off, its steps show in full. Off by
 	/// default.
 	pub surface_fold_thinking:   bool,
 	/// Lines a folded thinking step shows before it is cut off
 	/// ([`THOUGHT_LINES_RANGE`]). 1 by default.
-	pub surface_thought_lines:   u8,
+	pub surface_thought_lines:   u8 = 1,
 	/// Long lines of code in chat transcripts on surfaces (code blocks,
 	/// Markdown fences) wrap at the block's width instead of scrolling
 	/// sideways; a program's own `wrap` on a block wins. On by default.
-	pub surface_wrap:            bool,
+	pub surface_wrap:            bool = true,
 	/// omp's context line along the composer's top edge shows (a click
 	/// opens the context panel); off, the composer draws none.
-	pub context_bar:             bool,
+	pub context_bar:             bool = true,
 	/// omp's running subagents and background jobs show as the tray's cards
 	/// over the composer (the `tray` surface feature); off, Tern leaves the
 	/// feature out and omp shows them as before the tray, as counts over
 	/// the composer. Running sessions follow at once. On by default.
-	pub agents_tray:             bool,
+	pub agents_tray:             bool = true,
 	/// omp's composer stays open while its pane is not the one being typed
 	/// in; off (the default), it folds to one row.
 	pub keep_composer_open:      bool,
@@ -806,11 +809,11 @@ pub struct Settings {
 	/// compressed scrollback (64 MiB in all, the biggest trimmed first) to
 	/// restore after a crash. Clear (⇧⌘K) and a program's `ESC [3J` drop the
 	/// scrollback and its pages in the daemon and every window.
-	pub scrollback_lines:        usize,
+	pub scrollback_lines:        usize = crate::profile::SCROLLBACK_LINES,
 	/// Shells draw their prompt as a native bar in [`Self::prompt_style`]
 	/// (zsh, bash, fish, nushell and PowerShell; `Imported` only where zsh runs
 	/// powerlevel10k); applies to shells started afterwards.
-	pub native_prompt:           bool,
+	pub native_prompt:           bool = true,
 	/// The native prompt's preset (what [`Self::prompt_parts`] start from),
 	/// or the user's p10k config.
 	#[serde(with = "prompt_style_serde")]
@@ -824,6 +827,7 @@ pub struct Settings {
 	/// preset clears them. Don't apply to "Your p10k config"; apply at once
 	/// to every pane and every bar on screen.
 	#[serde(deserialize_with = "prompt_parts_lenient")]
+	#[section]
 	pub prompt_parts:            Parts,
 	/// Where new tabs start.
 	pub new_tabs:                TabDir,
@@ -849,22 +853,22 @@ pub struct Settings {
 	/// other machines' sessions does not read it, nor does the system
 	/// service (`tern remote serve` as root, `/etc/tern/access.toml`).
 	#[side(host)]
-	pub share_sessions:          bool,
+	pub share_sessions:          bool = true,
 	/// The session daemon shows its icon in the menu bar (macOS) or the
 	/// system tray (Windows, Linux desktops with one) for as long as it
 	/// runs: what its panes do, and Tern's actions without a window
 	/// (`tern tray`, `crate::tray`). The daemon starts and ends that helper
 	/// as this changes (`Settings::saved_tray_icon`).
 	#[side(host)]
-	pub tray_icon:               bool,
+	pub tray_icon:               bool = true,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	/// Hosts stay saved either way (`daemon::remote::hosts`): off, Settings ›
 	/// Hosts lists them to connect by hand.
-	pub reconnect_hosts:         bool,
+	pub reconnect_hosts:         bool = true,
 	/// A remote host that cannot be reached, or whose connection drops,
 	/// says so in a notice; off, only its status in the host lists does. A
 	/// connection the user just asked for still says why it failed.
-	pub host_notices:            bool,
+	pub host_notices:            bool = true,
 	/// Remote hosts (`user@host:port`, as `daemon::remote::HostSpec`
 	/// prints them) whose notices stay quiet while [`Self::host_notices`]
 	/// is on, as for that setting off.
@@ -882,24 +886,24 @@ pub struct Settings {
 	/// updates it when a window reaches it running an older Tern
 	/// (`view::hosts::update::auto`).
 	#[side(host | viewer)]
-	pub auto_update:             bool,
+	pub auto_update:             bool = true,
 	/// The tools Tern manages (omp, ovnfs, ABKit: `crate::managed`) move to
 	/// their newest build on their own, checked at the updater's cadence;
 	/// off, Tern still manages them but only their Check for updates
 	/// (Preferences › General, the palette) installs a newer one. Each
 	/// machine keeps its own.
 	#[side(host | viewer)]
-	pub update_tools:            bool,
+	pub update_tools:            bool = true,
 	/// The first window after an update opens What's new, the release notes
 	/// since the version launched before (`crate::changelog`); off, it
 	/// doesn't, and the palette's What's new still shows them.
-	pub whats_new:               bool,
+	pub whats_new:               bool = true,
 	/// A shipped Tern sends crash and freeze reports from the logs
 	/// folder to build.stencil.so (`crate::crash`; Settings › Advanced ›
 	/// Send crash reports); off, they stay on disk unsent.
 	/// `TERN_CRASH_REPORTS=0|1` overrides it.
 	#[side(host | viewer)]
-	pub crash_reports:           bool,
+	pub crash_reports:           bool = true,
 	/// Tern profiles itself in short random windows while the user is
 	/// active and keeps the aggregates in `perf.db` in the logs folder
 	/// (`crate::background_profile`; Settings › Advanced › Background
@@ -910,7 +914,7 @@ pub struct Settings {
 	/// macOS: a Tern started from a disk image, App Translocation or
 	/// Downloads offers to move itself to Applications (`view::relocate`);
 	/// its "Don't ask again" turns this off.
-	pub ask_to_move:             bool,
+	pub ask_to_move:             bool = true,
 	/// macOS and Linux: at each launch Tern brings its integration with the
 	/// system up to date (`crate::firstrun::integrate`): on macOS any
 	/// bundle its `tern` link on the login shell's `PATH`; a packaged Tern (a
@@ -922,22 +926,22 @@ pub struct Settings {
 	/// writes them: its package installs its own. Windows doesn't read it:
 	/// Tern registers there only when asked, and that switch shows and
 	/// changes the registration itself.
-	pub desktop_integration:     bool,
+	pub desktop_integration:     bool = true,
 	/// How wide a program's settings sheet (omp's `/settings`) docks in
 	/// its pane (px, at least [`MIN_PREFS_WIDTH`]; the pane also keeps it
 	/// within its own width).
-	pub prefs_width:             u16,
+	pub prefs_width:             u16 = DEFAULT_PREFS_WIDTH,
 	/// Where the parked panes' pile rests on the stage's bottom edge: its
 	/// center as a share of the stage's width (0.5, the middle), set by
 	/// sliding a card of the pile sideways (`view::park`).
-	pub park_pile:               f32,
+	pub park_pile:               f32 = 0.5,
 	/// The parked panes' pile's size, times its own (1.0) on top of what a
 	/// large stage grows it by ([`PARK_PILE_SIZE_RANGE`]), set by dragging a
 	/// card of the pile up or down with the secondary button (`view::park`).
-	pub park_pile_size:          f32,
+	pub park_pile_size:          f32 = 1.0,
 	/// Shape edges are anti-aliased; off draws them hard (MSAA still
 	/// smooths them).
-	pub antialias:               bool,
+	pub antialias:               bool = true,
 	/// Every glyph lands on a whole device pixel, as in most terminals
 	/// (`-stencil-text-snap: pixel` on the root, set by
 	/// `view::Tern::render`); off, glyphs keep quarter-pixel positions.
@@ -947,14 +951,14 @@ pub struct Settings {
 	/// Most frames a second a window draws, rounded down to a whole share of
 	/// its display's refresh (60 draws 55 on a 165 Hz display); `Display`
 	/// (the default) draws on every refresh.
-	pub frame_rate:              FrameRate,
+	pub frame_rate:              FrameRate = FrameRate::Display,
 	/// Frames present on the display's refresh (vsync), the default; off
 	/// presents each at once (may tear). It doesn't change how many frames
 	/// are drawn ([`Settings::frame_rate`]).
-	pub sync_to_display:         bool,
+	pub sync_to_display:         bool = true,
 	/// Frames the GPU may queue ahead of the display (1–
 	/// [`MAX_FRAMES_QUEUED`]).
-	pub frames_queued:           u8,
+	pub frames_queued:           u8 = MAX_FRAMES_QUEUED,
 	/// What draws the windows, from the next start (`crate::gpu::options`).
 	pub renderer:                Renderer,
 	/// The windows draw with OpenGL (ES) rather than Vulkan from the next
@@ -963,33 +967,42 @@ pub struct Settings {
 	pub opengl:                  bool,
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
+	#[section]
 	pub files:                   FileSettings,
 	/// Language servers (LSP): inlay hints, hover,
 	/// completion, diagnostics, and custom server commands.
+	#[section]
 	pub lsp:                     lsp::LspSettings,
 	/// The Files pane (the file tree): shown, width, what it lists.
+	#[section]
 	pub file_tree:               FileTreeSettings,
 	/// Git blocks: identity, signing, fetching, the AI, the graph and diff
 	/// views (Settings › Git).
+	#[section]
 	pub git:                     stencil_git::settings::GitSettings,
 	/// Send to cloud's preferences (Settings › Hosts › Cloud).
 	#[cfg(desktop)]
+	#[section]
 	pub cloud:                   cloud::CloudSettings,
 	/// SQLite blocks: their preferences and the recent databases
 	/// (Settings › Databases).
+	#[section]
 	pub sqlite:                  sqlite::SqliteSettings,
 	/// Disassembler blocks: binary analysis backends, store, and view defaults
 	/// (Settings › Disassembler).
+	#[section]
 	pub disasm:                  disasm::DisasmSettings,
 	/// Notebook blocks: the kernel, running, editing, outputs and saving
 	/// (Settings › Notebooks).
+	#[section]
 	pub notebook:                notebook::NotebookSettings,
 	/// Carly, the assistant: her model, voice and heartbeat (Settings ›
 	/// Carly).
+	#[section]
 	pub carly:                   carly::CarlySettings,
 	/// ACP agents: typed agent commands opening as ACP chats and your own
 	/// agents (Settings › Agents).
-	#[side(nested)]
+	#[section]
 	pub agents:                  agents::AgentSettings,
 	/// A phone: the push gateway it registers with, so the hosts it is
 	/// connected to can notify it while Tern is closed (`crate::push`).
@@ -1006,7 +1019,7 @@ pub struct Settings {
 	pub keymap:                  KeymapPreset,
 	/// The key [`KeymapPreset::Tmux`]'s bindings follow, spelled like a
 	/// `keybinds` key (`ctrl+a`), as tmux's `prefix` option.
-	pub keymap_prefix:           String,
+	pub keymap_prefix:           String = String::from(DEFAULT_PREFIX),
 	/// macOS: Ctrl and ⌘ are swapped system-wide (Karabiner, Modifier
 	/// Keys), so Tern reads them back as on PCs ([`Keyboard::Swapped`]):
 	/// Ctrl chords reach programs, Ctrl+Shift chords are Tern's, `keybinds`
@@ -1024,9 +1037,9 @@ pub struct Settings {
 	/// software keyboard type each key at once, as terminals read keys,
 	/// instead of holding a word back until it is finished. On by default,
 	/// except on Android ([`TERMINAL_IME`]).
-	pub terminal_ime:            bool,
+	pub terminal_ime:            bool = TERMINAL_IME,
 	/// The same for file blocks' editors (code, text and Markdown).
-	pub editor_ime:              bool,
+	pub editor_ime:              bool = true,
 	/// Keys of your own on the phone's key row, a cap each, spelled like a
 	/// `keybinds` key: a chord (`ctrl+alt+delete`) or a sequence pressed in
 	/// turn (`ctrl+b>%`). Empty (the default): the row's own keys alone.
@@ -1046,17 +1059,17 @@ pub struct Settings {
 	pub quick_style:             QuickStyle,
 	/// The quick terminal hides when another app or window takes the focus
 	/// from it. On by default.
-	pub quick_autohide:          bool,
+	pub quick_autohide:          bool = true,
 	/// macOS: Secure Keyboard Entry turns on while the focused pane waits
 	/// for a password (its program reads a line without echoing it), so
 	/// other apps can't read the keys typed into it. On by default.
-	pub auto_secure_input:       bool,
+	pub auto_secure_input:       bool = true,
 	/// macOS: Secure Keyboard Entry stays on whenever a Tern window is
 	/// focused, as Terminal.app's menu item of that name. Off by default.
 	pub secure_keyboard_entry:   bool,
 	/// A lock badge on the focused pane shows while Secure Keyboard Entry
 	/// is on.
-	pub secure_input_indication: bool,
+	pub secure_input_indication: bool = true,
 	/// Clawdi, the desktop pet that reacts to typing and keeps track of
 	/// Claude Code and omp sessions, sits on the desktop while Tern runs
 	/// (`view::clawdi`; the palette's Desktop pet). Off by default.
@@ -1117,94 +1130,80 @@ impl FilesSort {
 }
 
 /// The Files pane (`view::files`): whether it shows and what it lists.
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileTreeSettings {
 	/// The pane shows.
 	pub open:           bool,
 	/// Its width (px, [`MIN_TREE_WIDTH`]–[`MAX_TREE_WIDTH`]).
-	pub width:          u16,
+	pub width:          u16 = DEFAULT_TREE_WIDTH,
 	/// Dotfiles show (⇧⌘.).
-	pub hidden:         bool,
+	pub hidden:         bool = true,
 	/// Git-ignored entries show, dimmed.
-	pub ignored:        bool,
+	pub ignored:        bool = true,
 	/// The filter searches inside ignored folders.
 	pub search_ignored: bool,
 	/// Chains of single-folder folders show as one row.
-	pub compact:        bool,
+	pub compact:        bool = true,
 	/// What each folder's entries sort by.
-	pub sort:           FilesSort,
+	pub sort:           FilesSort = FilesSort::Name,
 	/// Z, newest or last first (no effect on [`FilesSort::Manual`]).
 	pub descending:     bool,
 	/// The tree reveals the active editor block's file.
-	pub reveal:         bool,
+	pub reveal:         bool = true,
 	/// A single click glimpses a file (`session::glimpse`); off, it only
 	/// selects it, and a double click or Space glimpses it.
-	pub preview_click:  bool,
+	pub preview_click:  bool = true,
 	/// In a git checkout the views (Files, Changes, Branches & tags) show as
 	/// one-click tabs in the title bar over the pane where it has room
 	/// (`view::files::band`); off, they drop out of the header's title.
-	pub view_tabs:      bool,
-}
-
-impl Default for FileTreeSettings {
-	fn default() -> Self {
-		Self {
-			open:           false,
-			width:          DEFAULT_TREE_WIDTH,
-			hidden:         true,
-			ignored:        true,
-			search_ignored: false,
-			compact:        true,
-			sort:           FilesSort::Name,
-			descending:     false,
-			reveal:         true,
-			preview_click:  true,
-			view_tabs:      true,
-		}
-	}
+	pub view_tabs:      bool = true,
 }
 
 /// Code line height range, in percent of the font size.
 pub const CODE_LINE_HEIGHT: (u16, u16) = (110, 200);
 
 /// How file blocks open and show text (the Files preferences page).
+#[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileSettings {
 	/// Text size in file editors and previews (px), independent of the terminal.
-	pub font_size:                u16,
+	pub font_size:                u16 = DEFAULT_FONT,
 	/// Code line height as a percentage of the editor font size.
-	pub line_height:              u16,
+	pub line_height:              u16 = 150,
 	/// macOS font smoothing strength for file editors (0 disables thickening).
-	pub font_thicken:             u8,
+	pub font_thicken:             u8 = 105,
 	/// Markdown opens as an editorial document (else as highlighted source).
-	pub markdown_rendered:        bool,
+	pub markdown_rendered:        bool = true,
 	/// Code wraps long lines.
-	pub wrap_code:                bool,
+	// A phone reads code wrapped, and saves on its own: it has no
+	// ⌘S (the phone's file page).
+	pub wrap_code:                bool = PHONE,
 	/// Prose (Markdown, plain text) wraps long lines.
-	pub wrap_prose:               bool,
+	pub wrap_prose:               bool = true,
 	/// The code view shows line numbers (legacy toggle; synced with
 	/// [`Self::line_number_mode`]).
-	pub line_numbers:             bool,
+	pub line_numbers:             bool = true,
 	/// Line number display mode (`off`, `absolute`, `relative`, `hybrid`).
-	pub line_number_mode:         LineNumberSetting,
+	pub line_number_mode:         LineNumberSetting = LineNumberSetting::Absolute,
 	/// The code view pins enclosing AST scope headers at the top while
 	/// scrolling.
-	pub sticky_scroll:            bool,
+	pub sticky_scroll:            bool = true,
 	/// Cells per tab stop, unless `.editorconfig` or per-language settings
 	/// say otherwise.
-	pub tab_width:                u8,
+	pub tab_width:                u8 = 4,
 	/// Programming font ligatures (`->`, `=>`, `!=`, `===`, …) when the font
 	/// supports them.
-	pub font_ligatures:           bool,
+	pub font_ligatures:           bool = true,
 	/// GPU-painted code minimap beside the scrollbar rail.
 	pub minimap:                  bool,
 	/// Vertical column rulers / wrap guides (e.g. `[80]` or `[100]`).
 	pub rulers:                   Vec<u32>,
 	/// Whitespace rendering mode (`none`, `selection`, `boundary`, `trailing`,
 	/// `all`).
-	pub render_whitespace:        WhitespaceSetting,
+	pub render_whitespace:        WhitespaceSetting = WhitespaceSetting::Selection,
 	/// Show inline git blame at the end of the primary caret's line.
 	pub git_blame_inline:         bool,
 	/// Show the age-tinted git blame lane in the gutter.
@@ -1212,17 +1211,21 @@ pub struct FileSettings {
 	/// Per-language setting overrides keyed by language name or file extension.
 	pub languages:                BTreeMap<String, LanguageSettings>,
 	/// Saving without ⌘S.
-	pub auto_save:                AutoSave,
+	pub auto_save:                AutoSave = if PHONE {
+		AutoSave::AfterDelay(1000)
+	} else {
+		AutoSave::Off
+	},
 	/// Where images pasted into Markdown are saved, relative to the
 	/// document (empty: beside it).
 	pub attachments:              String,
 	/// Data files (JSON, TOML, YAML, manifests, lockfiles, justfiles, ignore
 	/// and attributes files) open in their structured views; off, as plain
 	/// text. Binary data keeps its outline either way.
-	pub structured:               bool,
+	pub structured:               bool = true,
 	/// Data files look up package versions (npm, crates.io) and JSON
 	/// Schemas (declared ones, the `SchemaStore` catalog) online.
-	pub online:                   bool,
+	pub online:                   bool = true,
 	/// Run the language formatter before saving a file block (`⌘S`).
 	pub format_on_save:           bool,
 	/// Per-language formatter command overrides (language id or file extension
@@ -1244,46 +1247,6 @@ pub struct FileSettings {
 /// defaults read and save as a phone wants.
 const PHONE: bool = cfg!(not(hosts));
 
-impl Default for FileSettings {
-	fn default() -> Self {
-		Self {
-			font_size:                DEFAULT_FONT,
-			line_height:              150,
-			font_thicken:             105,
-			markdown_rendered:        true,
-			// A phone reads code wrapped, and saves on its own: it has no
-			// ⌘S (the phone's file page).
-			wrap_code:                PHONE,
-			wrap_prose:               true,
-			line_numbers:             true,
-			line_number_mode:         LineNumberSetting::Absolute,
-			sticky_scroll:            true,
-			tab_width:                4,
-			font_ligatures:           true,
-			minimap:                  false,
-			rulers:                   Vec::new(),
-			render_whitespace:        WhitespaceSetting::Selection,
-			git_blame_inline:         false,
-			git_blame_gutter:         false,
-			languages:                BTreeMap::new(),
-			auto_save:                if PHONE {
-				AutoSave::AfterDelay(1000)
-			} else {
-				AutoSave::Off
-			},
-			attachments:              String::new(),
-			structured:               true,
-			online:                   true,
-			format_on_save:           false,
-			formatters:               std::collections::BTreeMap::new(),
-			edit_predictions:         false,
-			edit_prediction_endpoint: String::new(),
-			edit_prediction_model:    String::new(),
-			vim_mode:                 false,
-		}
-	}
-}
-
 /// The auto-save delay choosing "After a delay" starts with (ms).
 pub const AUTO_SAVE_MS: u32 = 1_000;
 
@@ -1298,179 +1261,6 @@ pub enum AutoSave {
 	AfterDelay(u32),
 	/// When the block loses focus.
 	OnFocusChange,
-}
-
-impl Default for Settings {
-	fn default() -> Self {
-		Self {
-			language:                LanguagePref::Auto,
-			theme:                   ThemePref::default(),
-			theme_dark:              None,
-			theme_light:             None,
-			color_adjustments:       ColorAdjustments::default(),
-			copy_on_select:          false,
-			middle_paste:            MiddlePaste::Desktop,
-			smooth_scroll:           true,
-			overscroll:              true,
-			three_finger_swipes:     true,
-			pinch_zoom:              true,
-			scroll_speed:            100,
-			cursor:                  CursorSettings::default(),
-			pointer_shape:           PointerShape::default(),
-			scrollbar:               Scrollbar::default(),
-			reduce_motion:           ReduceMotion::System,
-			ripples:                 Ripples::default(),
-			crt_power_off:           false,
-			link_click:              LinkClick::default(),
-			link_target:             LinkTarget::default(),
-			browser_data:            BrowserData::default(),
-			browser_agent_data:      None,
-			browser_profiles:        Vec::new(),
-			browser_close_on_open:   false,
-			remote_localhost:        RemoteLocalhost::default(),
-			clipboard_write:         Permission::default(),
-			hyperlinks:              Permission::default(),
-			notifications:           true,
-			notification_filters:    Vec::new(),
-			paste:                   PasteSettings::default(),
-			confirm_close:           ConfirmClose::default(),
-			close_empty_sessions:    true,
-			layout:                  Layout::default(),
-			tab_slide:               true,
-			font_size:               DEFAULT_FONT,
-			ui_font_size:            None,
-			font_family:             String::new(),
-			font_family_bold:        String::new(),
-			font_family_italic:      String::new(),
-			font_family_bold_italic: String::new(),
-			font_weight:             DEFAULT_WEIGHT,
-			adjust_cell_width:       CellAdjust::NONE,
-			adjust_cell_height:      CellAdjust::NONE,
-			font_thicken:            false,
-			font_thicken_strength:   u8::MAX,
-			padding_x:               DEFAULT_PADDING,
-			padding_y:               DEFAULT_PADDING,
-			ui_font:                 String::new(),
-			code_font:               String::new(),
-			agent_command:           String::from(DEFAULT_AGENT),
-			omp_dir:                 String::new(),
-			tabs:                    TabOrientation::default(),
-			tabs_autohide:           false,
-			tabs_resizable:          false,
-			tabs_width:              None,
-			wheel_tabs:              false,
-			global_tab_numbers:      false,
-			focus_edge:              FocusEdge::default(),
-			focus_enters_files:      true,
-			program_icons:           BTreeMap::new(),
-			system_title_bar:        false,
-			system_traffic_lights:   true,
-			pane_headers:            PaneHeaders::default(),
-			unfocused_dim:           DEFAULT_DIM,
-			widgets:                 Vec::new(),
-			widget_look:             crate::widgets::Look::default(),
-			widgets_hidden:          false,
-			tmux_status:             true,
-			balance_splits:          false,
-			material:                Material::default(),
-			opacity:                 DEFAULT_OPACITY,
-			pane_opacity:            None,
-			blur:                    DEFAULT_BLUR,
-			glass_frost:             DEFAULT_GLASS_FROST,
-			density:                 Density::default(),
-			pane_gap:                None,
-			edge_gap:                None,
-			native_surfaces:         true,
-			command_lenses:          true,
-			lenses_disabled:         Vec::new(),
-			fold_output_lines:       crate::profile::FOLD_OUTPUT_LINES,
-			plugins:                 true,
-			plugins_disabled:        Vec::new(),
-			plugin_grants:           std::collections::BTreeMap::new(),
-			native_completion:       true,
-			native_editing:          true,
-			chat_autocorrect:        true,
-			surface_headings:        None,
-			surface_md_colors:       None,
-			surface_diffs:           DiffLayout::default(),
-			surface_tab_width:       TAB_WIDTH,
-			surface_fold_work:       true,
-			surface_fold_thinking:   false,
-			surface_thought_lines:   1,
-			surface_wrap:            true,
-			context_bar:             true,
-			agents_tray:             true,
-			keep_composer_open:      false,
-			composer_text:           ComposerText::default(),
-			surface_chat:            Chat::default(),
-			chat_width:              ChatWidth::default(),
-			welcome_intro:           WelcomeIntro::default(),
-			program_settings:        ProgramSettings::default(),
-			shell:                   String::new(),
-			scrollback_lines:        crate::profile::SCROLLBACK_LINES,
-			native_prompt:           true,
-			prompt_style:            PromptStyle::default(),
-			prompt_parts:            Parts::default(),
-			new_tabs:                TabDir::default(),
-			start_folder:            String::new(),
-			new_blocks:              NewBlocks::default(),
-			new_splits:              SplitDir::default(),
-			agent_placement:         AgentPlacement::default(),
-			cross_session_click:     CrossSessionClick::default(),
-			share_sessions:          true,
-			tray_icon:               true,
-			reconnect_hosts:         true,
-			host_notices:            true,
-			quiet_hosts:             Vec::new(),
-			private_hosts:           Vec::new(),
-			auto_update:             true,
-			update_tools:            true,
-			whats_new:               true,
-			crash_reports:           true,
-			background_profiling:    false,
-			ask_to_move:             true,
-			desktop_integration:     true,
-			prefs_width:             DEFAULT_PREFS_WIDTH,
-			park_pile:               0.5,
-			park_pile_size:          1.0,
-			antialias:               true,
-			snap_text:               false,
-			msaa:                    Msaa::default(),
-			frame_rate:              FrameRate::Display,
-			sync_to_display:         true,
-			frames_queued:           MAX_FRAMES_QUEUED,
-			renderer:                Renderer::default(),
-			opengl:                  false,
-			files:                   FileSettings::default(),
-			lsp:                     lsp::LspSettings::default(),
-			file_tree:               FileTreeSettings::default(),
-			git:                     stencil_git::settings::GitSettings::default(),
-			#[cfg(desktop)]
-			cloud:                   cloud::CloudSettings::default(),
-			sqlite:                  sqlite::SqliteSettings::default(),
-			disasm:                  disasm::DisasmSettings::default(),
-			notebook:                notebook::NotebookSettings::default(),
-			carly:                   carly::CarlySettings::default(),
-			agents:                  agents::AgentSettings::default(),
-			push_gateway:            None,
-			keybinds:                BTreeMap::new(),
-			keymap:                  KeymapPreset::default(),
-			keymap_prefix:           String::from(DEFAULT_PREFIX),
-			swap_ctrl_cmd:           false,
-			option_as_alt:           OptionKey::default(),
-			terminal_ime:            TERMINAL_IME,
-			editor_ime:              true,
-			extra_keys:              Vec::new(),
-			auto_secure_input:       true,
-			secure_keyboard_entry:   false,
-			secure_input_indication: true,
-			global_hotkey:           String::new(),
-			quick_hotkey:            String::new(),
-			quick_style:             QuickStyle::default(),
-			quick_autohide:          true,
-			clawdi:                  false,
-		}
-	}
 }
 
 impl Settings {

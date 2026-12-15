@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use stencil_settings::settings;
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle};
 use stencil_termview::{Pointer, Scrollbar as GridScrollbar};
 use stencil_window::grammar::Grammar;
@@ -160,15 +161,16 @@ pub enum Permission {
 
 /// What happens to text pasted into a pane, kitty's `paste_actions` (its
 /// `filter` script and `no-op` aside).
+#[settings]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PasteSettings {
 	/// `quote-urls-at-prompt`: a URL pasted at a shell prompt is
 	/// shell-quoted.
-	pub quote_urls_at_prompt: bool,
+	pub quote_urls_at_prompt: bool = true,
 	/// `confirm`: ask before pasting control codes, or newlines into a
 	/// program without bracketed paste (which runs each line).
-	pub confirm: bool,
+	pub confirm: bool = true,
 	/// `confirm-if-large`: ask before pasting more than
 	/// [`crate::paste::LARGE`] bytes.
 	pub confirm_if_large: bool,
@@ -179,19 +181,6 @@ pub struct PasteSettings {
 	/// without being Enter, into a program without bracketed paste (one with
 	/// it takes newlines as text).
 	pub replace_newline: bool,
-}
-
-impl Default for PasteSettings {
-	/// kitty's `quote-urls-at-prompt,confirm`.
-	fn default() -> Self {
-		Self {
-			quote_urls_at_prompt: true,
-			confirm: true,
-			confirm_if_large: false,
-			replace_dangerous_control_codes: false,
-			replace_newline: false,
-		}
-	}
 }
 
 /// Whether a middle click pastes the primary selection (Linux; Settings ›

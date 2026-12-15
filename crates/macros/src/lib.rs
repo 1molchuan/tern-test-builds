@@ -1,7 +1,7 @@
 //! Proc macros for the retained UI (`ui!(retain ...)` / `ui!(patch ...)`),
 //! apps (`#[app]`), command grammars (`#[derive(Grammar)]`), widget props
-//! (`#[derive(Props)]`) and the machine each setting belongs to
-//! (`#[derive(Sides)]`).
+//! (`#[derive(Props)]`) and settings structs declared once per setting
+//! (`#[settings]`, re-exported by `stencil_settings`).
 //!
 //! `stencil_ui::ui!` (which forwards to [`ui_impl!`] with its `$crate`)
 //! lowers HTML-like markup into retained patch calls on `stencil_ui::Document`:
@@ -45,8 +45,8 @@ mod app;
 mod grammar;
 mod markup;
 mod props;
+mod settings;
 mod sheet;
-mod sides;
 
 /// Checks a `sheet!` file against the CSS grammar and the provider manifests it
 /// links.
@@ -219,35 +219,45 @@ pub fn props(input: TokenStream) -> TokenStream {
 	}
 }
 
-/// Says which machine each field of a settings struct belongs to: the one
-/// running the programs (`host`), the one showing them (`viewer`, a field
-/// without the attribute), or each its own (`host | viewer`).
+/// Declares a settings struct, one declaration per setting; use it as
+/// `stencil_settings::settings`, whose crate the expansion names.
 ///
-/// Implements `Sides` of the module `#[sides(…)]` names, which also holds
-/// `Side` (with `HOST`, `VIEWER` and `BOTH`): `side(path)` answers for a
-/// field's name, followed by any keys inside it. A `#[side(nested)]` field's
-/// type derives `Sides` too and answers for the keys under it; the field
-/// itself answers `None`, as does a name the struct lacks.
+/// Each field takes its default after `=` (any expression, evaluated by
+/// `Default::default`; without one, its type's default), its documentation
+/// from its doc comment (required) and its side from `#[side(host)]`,
+/// `#[side(viewer)]` or `#[side(host | viewer)]` (the viewer's without one).
+/// A `#[section]` field's type is a `#[settings]` struct too, answering for
+/// the keys under it. A field's `#[cfg]` gates all it generates.
+///
+/// Writes the struct without the defaults, its `Default` and its
+/// `stencil_settings::Schema`. Goes above `#[derive(…)]`; the crate needs
+/// `#![feature(default_field_values)]` for the `=` syntax, although the
+/// defaults need not be const.
 ///
 /// ```ignore
-/// #[derive(Sides)]
-/// #[sides(crate::settings::side)]
+/// #[settings]
+/// #[derive(Clone, Debug, Serialize, Deserialize)]
+/// #[serde(default)]
 /// pub struct Settings {
-/// 	/// The window's font size.
-/// 	pub font_size: u16,
+/// 	/// The window's font size (px).
+/// 	pub font_size:   u16 = 14,
 /// 	/// The shell this machine's panes run.
 /// 	#[side(host)]
-/// 	pub shell:     String,
+/// 	pub shell:       String = String::from("/bin/zsh"),
 /// 	/// Each machine checks for its own updates.
 /// 	#[side(host | viewer)]
-/// 	pub auto_update: bool,
-/// 	#[side(nested)]
-/// 	pub agents:    AgentSettings,
+/// 	pub auto_update: bool = true,
+/// 	/// ACP agents.
+/// 	#[section]
+/// 	pub agents:      AgentSettings,
 /// }
+///
+/// assert_eq!(Settings::doc(&["font_size"]), Some("The window's font size (px)."));
+/// assert_eq!(Settings::side(&["agents", "auto_acp"]), AgentSettings::side(&["auto_acp"]));
 /// ```
-#[proc_macro_derive(Sides, attributes(side, sides))]
-pub fn sides(input: TokenStream) -> TokenStream {
-	match sides::expand(input.into()) {
+#[proc_macro_attribute]
+pub fn settings(attr: TokenStream, item: TokenStream) -> TokenStream {
+	match settings::expand(attr.into(), item.into()) {
 		Ok(tokens) => tokens.into(),
 		Err(error) => error.into_compile_error().into(),
 	}
