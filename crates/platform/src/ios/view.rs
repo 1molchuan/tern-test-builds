@@ -2292,7 +2292,7 @@ impl StencilView {
 			if taken {
 				self.forget_typed();
 				// ⌘ chords are commands (new tab, close), which never repeat.
-				if !key.is_modifier() && !held.meta {
+				if !code.is_modifier() && !held.meta {
 					self.start_repeat(usage, stroke.event(chars, mods, true));
 				}
 			}
