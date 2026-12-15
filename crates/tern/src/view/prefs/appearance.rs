@@ -1370,7 +1370,11 @@ fn slot_switch(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, se
 		);
 		if phone {
 			// The word and the count read as the option's name.
-			let pref = if dark { ThemePref::Dark } else { ThemePref::Light };
+			let pref = if dark {
+				ThemePref::Dark
+			} else {
+				ThemePref::Light
+			};
 			let word = pref.localized_label();
 			let looks = model.themes.iter().filter(|t| t.dark == dark).count();
 			let w = doc.create(Tag::Span);
@@ -1553,7 +1557,13 @@ fn import_row(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 /// theme it wrote.
 #[cfg(desktop)]
 fn import(app: &mut Tern) {
-	let source = app.prefs.model.borrow().theme_import_source.trim().to_owned();
+	let source = app
+		.prefs
+		.model
+		.borrow()
+		.theme_import_source
+		.trim()
+		.to_owned();
 	if source.is_empty() || app.prefs.theme_import.busy() {
 		return;
 	}
@@ -2373,11 +2383,7 @@ mod tests {
 		assert_eq!(app.session.theme(dark), index, "the tap kept the row's theme");
 		assert!(app.ui.has_class(row, "on"), "the row is checked");
 		let id = app.session.themes.get(index).map(|t| t.id.clone());
-		assert_eq!(
-			app.prefs.model.borrow().look.recent.first(),
-			id.as_ref(),
-			"the theme is recent"
-		);
+		assert_eq!(app.prefs.model.borrow().look.recent.first(), id.as_ref(), "the theme is recent");
 
 		let (row, other) = phone_row(&mut app, 4000.0, |i| i != index);
 		let r = app.ui.rect(row).raw();

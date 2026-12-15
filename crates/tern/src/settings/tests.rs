@@ -539,8 +539,17 @@ fn saving_keeps_a_symlinked_file_a_link() {
 	std::os::unix::fs::symlink(&real, dir.join(FILE)).expect("link");
 	let settings = Settings { font_size: 17, ..Settings::default() };
 	write(&dir, settings.changes().expect("json")).expect("save");
-	assert!(std::fs::symlink_metadata(dir.join(FILE)).expect("meta").file_type().is_symlink());
-	assert!(std::fs::read_to_string(&real).expect("read").contains(r#""font_size": 17"#));
+	assert!(
+		std::fs::symlink_metadata(dir.join(FILE))
+			.expect("meta")
+			.file_type()
+			.is_symlink()
+	);
+	assert!(
+		std::fs::read_to_string(&real)
+			.expect("read")
+			.contains(r#""font_size": 17"#)
+	);
 	assert_eq!(Settings::load_from(&dir).font_size, 17);
 	std::fs::remove_dir_all(&root).ok();
 }

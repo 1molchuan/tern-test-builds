@@ -41,9 +41,9 @@
 //!   the one shown
 //!   ([`Session::show_host_window`](crate::session::Session::show_host_window)).
 //!   Connecting with Add remote host offers it unasked ([`offer_host_windows`])
-//!   when the host kept nothing for this window, so a new session opened
-//!   there, while other windows of the host run sessions: ↵ attaches to one
-//!   of those instead, Esc keeps the new session.
+//!   when the host kept nothing for this window, so a new session opened there,
+//!   while other windows of the host run sessions: ↵ attaches to one of those
+//!   instead, Esc keeps the new session.
 //! - **Picture in picture over…**: every split block of every tab on the
 //!   focused block's host; ↵ floats the focused block over it (bottom right).
 //! - **Send selection to agent**: the session's agent blocks, the one focused
@@ -855,13 +855,7 @@ pub fn offer_host_windows(app: &mut Tern, host: HostId) {
 	app.picker.offer = app
 		.session
 		.host(host)
-		.is_some_and(|h| {
-			h.new_session
-				&& h
-					.link
-					.client()
-					.is_some_and(|c| !c.shows_every())
-		})
+		.is_some_and(|h| h.new_session && h.link.client().is_some_and(|c| !c.shows_every()))
 		.then(|| app.session.follow_host_windows(host).ok())
 		.flatten()
 		.map(|feed| Offer { host, feed });

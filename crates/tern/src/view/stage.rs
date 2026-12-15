@@ -623,8 +623,7 @@ impl PanePace {
 			&& (more
 				|| self.sample.is_some_and(|(last, _)| {
 					ui.app_wake().is_some_and(|due| due < last + BACKGROUND_MS)
-				}))
-		{
+				})) {
 			self.wake(ui);
 		}
 		false
@@ -2175,7 +2174,9 @@ fn balance(app: &mut Tern) {
 	let before = app.stage.counts.insert(tab, count);
 	if app.stage.counts.len() > app.session.tabs.len() {
 		let tabs = &app.session.tabs;
-		app.stage.counts.retain(|id, _| tabs.iter().any(|t| t.id == *id));
+		app.stage
+			.counts
+			.retain(|id, _| tabs.iter().any(|t| t.id == *id));
 	}
 	if app.session.settings.balance_splits && before.is_some_and(|n| n != count) {
 		let floor = floor(app);
@@ -2298,7 +2299,11 @@ fn sync(app: &mut Tern) {
 			// over its neighbors. A resize (the same splits holding the same
 			// panes, only the dividers moved) crosses nothing: every pane
 			// stays glass.
-			let resized = old.panes.iter().map(|p| p.0).eq(new.panes.iter().map(|p| p.0))
+			let resized = old
+				.panes
+				.iter()
+				.map(|p| p.0)
+				.eq(new.panes.iter().map(|p| p.0))
 				&& old
 					.dividers
 					.iter()
@@ -2509,7 +2514,9 @@ fn sync(app: &mut Tern) {
 		let visible = rect.is_some() && warming.is_none();
 		ui.toggle_class(view.root, "off", !visible);
 		if pacing {
-			view.pace.set(ui, view.root, visible, worn.focus == Some(me));
+			view
+				.pace
+				.set(ui, view.root, visible, worn.focus == Some(me));
 		}
 		// Park owns the pause on the body, not the root: phone watch and tab
 		// thumbnails may independently pause the root during a recording.
@@ -4572,7 +4579,9 @@ pub fn tick(app: &mut Tern) -> bool {
 	for view in &mut stage.panes {
 		if pacing {
 			let showing = !ui.has_class(view.root, "off");
-			view.pace.set(ui, view.root, showing, focus == Some(view.id));
+			view
+				.pace
+				.set(ui, view.root, showing, focus == Some(view.id));
 		}
 		let active = visible_set.contains(&view.id);
 		// The stage can still show a pane outside the tab's live set (for
@@ -4607,8 +4616,8 @@ pub fn tick(app: &mut Tern) -> bool {
 			continue;
 		};
 		let redraw = std::mem::take(&mut view.pace.deferred);
-		let style = redraw
-			.then(|| *grid_style.get_or_insert_with(|| GridStyle::of(&session.settings, touch)));
+		let style =
+			redraw.then(|| *grid_style.get_or_insert_with(|| GridStyle::of(&session.settings, touch)));
 		handle.with_grid(ui, |grid, doc| {
 			if active {
 				// Remote panes echo predictively while their link is slow,

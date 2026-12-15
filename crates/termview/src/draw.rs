@@ -257,7 +257,10 @@ impl Grid {
 				let shape = match c.shape {
 					1 => self.options.cursor.shape_for(Some(CaretShape::Block), own),
 					2 => self.options.cursor.shape_for(Some(CaretShape::Bar), own),
-					3 => self.options.cursor.shape_for(Some(CaretShape::Underline), own),
+					3 => self
+						.options
+						.cursor
+						.shape_for(Some(CaretShape::Underline), own),
 					_ => own,
 				};
 				(usize::from(row) < n).then_some((row, c.col, shape))
@@ -311,7 +314,11 @@ impl Grid {
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
 		// A lock fills the cursor's cell, whatever its shape.
 		let lock = self.cursor.password;
-		let (shape, cols) = if lock { (CaretShape::Block, 1) } else { (own, cols.max(1)) };
+		let (shape, cols) = if lock {
+			(CaretShape::Block, 1)
+		} else {
+			(own, cols.max(1))
+		};
 		let caret = Caret { at, ch, cols, shape, y: y.to_bits(), field, lock };
 		let moved = self.cursor.caret.as_ref() != Some(&caret);
 		if moved {

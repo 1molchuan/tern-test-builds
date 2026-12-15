@@ -113,38 +113,38 @@ const PLAYED_MS: f64 = 450.0;
 /// One surface's views in a pane.
 struct Mounted {
 	/// The surface.
-	key:    SurfaceId,
+	key:       SurfaceId,
 	/// Its view in the pane.
-	view:   View,
+	view:      View,
 	/// Mounted over the whole pane (a screen-mode surface covering it as a
 	/// page, [`stencil_term::Surfaces::covers`]).
-	cover:  bool,
+	cover:     bool,
 	/// Hidden while a screen surface stands in for it
 	/// ([`stencil_term::Surfaces::stand_in`]), its DOM kept for its return.
-	under:  bool,
+	under:     bool,
 	/// The last frame drawn (and acknowledged).
-	seq:    u64,
+	seq:       u64,
 	/// The last `reveal` request handled.
-	reveal: u64,
+	reveal:    u64,
 	/// The document instance and its count of `focus` ops that left no
 	/// field focused, as last handled ([`stencil_term::Surface::unfocused`]).
 	unfocused: (stencil_term::surface::InstanceUid, u64),
 	/// Views in thumbnails: the mirror and its view.
-	copies: Vec<(NodeId, View)>,
+	copies:    Vec<(NodeId, View)>,
 	/// Primary outputs queued before a hidden capture started, and the
 	/// media outputs of the capture ([`refresh_hidden`]). Capture-only
 	/// layout events are discarded, but earlier user actions are not.
-	held:   Vec<Output>,
+	held:      Vec<Output>,
 	/// The part of its block shown at its last fit ([`View::fit`]): a
 	/// change (a reflow, a scroll) fits it again and reads its marks
 	/// ([`View::marks`]) again.
-	fitted: Option<(f32, f32)>,
+	fitted:    Option<(f32, f32)>,
 	/// Drawn since its marks were last read.
-	remark: bool,
+	remark:    bool,
 	/// The version of its blocks' extents ([`View::items_revision`]) its
 	/// marks were last read at: a layout that measured its blocks anew
 	/// moves it, and the marks are read again from those heights.
-	marked: Option<stencil_ui::ItemsRevision>,
+	marked:    Option<stencil_ui::ItemsRevision>,
 }
 
 /// A pane's surface views (see the module docs).
