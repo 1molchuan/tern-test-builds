@@ -256,6 +256,9 @@ pub(super) struct Rail {
 	ic:    Option<NodeId>,
 	/// The last draw kept every step open ([`hold`]).
 	held:  bool,
+	/// Thoughts are expanded (Fold thinking off): no step folds unless the
+	/// user folds it, so "Thought lines" never cuts one.
+	open:  bool,
 }
 
 impl Rail {
@@ -263,7 +266,8 @@ impl Rail {
 	/// `el`, seated where the work fold says ([`Rail::seat`]);
 	/// `picked` holds the steps the user opened or folded, `stream` says the
 	/// current thought is still being written, and `hold` that every step
-	/// stays open ([`hold`]). A shown step that opens or folds goes on
+	/// stays open ([`hold`]), `expanded` that thoughts are expanded (every
+	/// step open unless picked). A shown step that opens or folds goes on
 	/// `moves` with its height, to ease from it ([`ease`]).
 	#[expect(clippy::too_many_arguments, reason = "one draw of the rail's inputs")]
 	pub(super) fn draw(
@@ -276,10 +280,12 @@ impl Rail {
 		stream: bool,
 		current: bool,
 		hold: bool,
+		expanded: bool,
 		seat: Seat,
 		moves: &mut Vec<(NodeId, f32)>,
 	) {
 		self.held = hold;
+		self.open = expanded;
 		while self.els.len() < steps.len() {
 			let step = ui.create(Tag::Div);
 			ui.add_class(step, "sf-step");
@@ -327,7 +333,7 @@ impl Rail {
 			let open = picked
 				.and_then(|p| p.get(&i))
 				.copied()
-				.unwrap_or(hold || (current && i == newest && !seat.below));
+				.unwrap_or(hold || expanded || (current && i == newest && !seat.below));
 			ui.toggle_class(els.step, "sf-step-title", step.title);
 			show_open(ui, els, step, open, moves);
 		}
@@ -377,6 +383,7 @@ impl Rail {
 		mark(ui, el, seat, shown.is_empty());
 		let newest = self.steps.len().saturating_sub(1);
 		if !self.held
+			&& !self.open
 			&& picked.is_none_or(|p| !p.contains_key(&newest))
 			&& let (Some(els), Some(step)) = (self.els.get(newest), self.steps.get(newest))
 		{

@@ -945,6 +945,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 			current && s.stream,
 			current,
 			hold,
+			st.look.expand_thoughts,
 			st.transcript
 				.rail_seats
 				.get(id)

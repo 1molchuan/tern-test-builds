@@ -174,6 +174,7 @@ versions (`src/changelog.rs`).
 - The context line above the omp composer keeps its full width while the agent tray shows cards in the Console style
 - Shift+click selects text in the omp composer
 - Ordered omp settings, such as compaction methods, can be reordered by dragging again
+- With Fold thinking off, thoughts show in full instead of being cut to Thought lines
 
 #### iOS & Android
 
