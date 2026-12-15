@@ -160,6 +160,7 @@ versions (`src/changelog.rs`).
 - Clear screen and scrollback no longer starts omp's live voice call in an omp chat
 - In the Spine chat style, the conversation line runs through the centers of its discs in wide panes
 - Charts and figures in chats and Markdown give each of their first six series its own color in every theme; sheets can set them with `--fig-c1` … `--fig-c6`
+- `/config` in Claude Code, Codex and Antigravity chats shows whole values instead of cutting them short
 
 #### iOS & Android
 

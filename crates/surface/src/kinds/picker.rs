@@ -325,7 +325,7 @@ struct Column {
 	/// past this.
 	width:    f32,
 	/// The width (px) its widest value and head take, up to [`TEXT_MAX`]
-	/// for a `text` column (`width` for others): the room it grows into
+	/// for a `text` or `dim` column (`width` for others): the room it grows into
 	/// while the label keeps [`LABEL_MIN`].
 	natural:  f32,
 }
@@ -340,7 +340,9 @@ fn fact_px(s: &str) -> f32 {
 fn measure_columns(columns: &mut [Column], items: &HashMap<String, Item>) {
 	for col in columns {
 		col.natural = col.width;
-		if col.fmt != Fmt::Text {
+		// Words (`text`, and `dim` words in a quieter ink) grow to their
+		// widest value; numbers and times keep their fixed width.
+		if !matches!(col.fmt, Fmt::Text | Fmt::Dim) {
 			continue;
 		}
 		let widest = items

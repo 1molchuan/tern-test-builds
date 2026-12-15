@@ -65,6 +65,28 @@ fn text_columns_grow_into_the_room_the_label_leaves() {
 }
 
 #[test]
+fn a_dim_value_column_grows_to_its_widest_value() {
+	let mut cols = vec![Column {
+		id: "value".to_owned(),
+		head: String::new(),
+		fmt: Fmt::Dim,
+		priority: 100.0,
+		width: Fmt::Dim.width(),
+		natural: Fmt::Dim.width(),
+	}];
+	let items: HashMap<_, _> = [("model", "Gemini 4 Neon (High reasoning)")]
+		.into_iter()
+		.filter_map(|(id, value)| {
+			Item::read(&json!({ "id": id, "label": "Model", "facts": { "value": value } }), 0.0)
+		})
+		.collect();
+	measure_columns(&mut cols, &items);
+	let natural = fact_px("Gemini 4 Neon (High reasoning)");
+	assert!(natural > Fmt::Dim.width());
+	assert_eq!(fit_columns(&cols, 760.0, LABEL_MIN), (vec![natural], 0));
+}
+
+#[test]
 fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 	let layer = gfx::Size { w: 900.0, h: 600.0 };
 	let at = |y: f32, h: f32, want: f32| {
