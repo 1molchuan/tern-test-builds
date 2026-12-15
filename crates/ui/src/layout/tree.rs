@@ -944,7 +944,14 @@ impl Tree<'_> {
 
 	/// Sizes a replaced element with a natural aspect ratio (CSS 2.1 §10.3.2,
 	/// §10.4, §10.6.2): an auto axis follows the other through the ratio and
-	/// min/max constraints are resolved together. `None` without a ratio.
+	/// min/max constraints are resolved together. A percentage `width` or
+	/// `max-width` against an indefinite containing block is cyclic, which
+	/// makes the box compressible (CSS Sizing 3 §5.2.1): its min-content width
+	/// resolves the percentage against zero, its max-content width ignores it,
+	/// and in definite room it measures as fit-content between the two, so a
+	/// shrink-to-fit box holding a `max-width: 100%` image squeezes it instead
+	/// of overflowing ([`leaf::layout`] does the same for boxes without a
+	/// ratio). `None` without a ratio.
 	fn replaced(&self, n: NodeId, inputs: LayoutInput) -> Option<LayoutOutput> {
 		let node = &self.doc.nodes[n];
 		let cs = &*node.style.computed;
@@ -987,23 +994,41 @@ impl Tree<'_> {
 		};
 		let known_w = inputs.known_dimensions.width.map(|w| (w - pb[0]).max(0.0));
 		let known_h = inputs.known_dimensions.height.map(|h| (h - pb[1]).max(0.0));
-		let min_w = resolve(P::MinWidth, parent.width, 0).unwrap_or(0.0);
-		let max_w = resolve(P::MaxWidth, parent.width, 0)
-			.unwrap_or(f32::INFINITY)
-			.max(min_w);
 		let min_h = resolve(P::MinHeight, parent.height, 1).unwrap_or(0.0);
 		let max_h = resolve(P::MaxHeight, parent.height, 1)
 			.unwrap_or(f32::INFINITY)
 			.max(min_h);
-		let style_w = resolve(P::Width, parent.width, 0).map(|w| w.clamp(min_w, max_w));
 		let style_h = resolve(P::Height, parent.height, 1).map(|h| h.clamp(min_h, max_h));
-		let width = known_w.or(style_w);
 		let height = known_h.or(style_h);
-		let natural = match (width, height) {
-			(Some(w), Some(h)) => gfx::Size::new(w, h),
-			(Some(w), None) => gfx::Size::new(w, (w / ratio).clamp(min_h, max_h)),
-			(None, Some(h)) => gfx::Size::new((h * ratio).clamp(min_w, max_w), h),
-			(None, None) => constrain(natural, [min_w, max_w], [min_h, max_h]),
+		// The content size with width percentages against `basis`, at content
+		// width `width` when given.
+		let fit = |basis: Option<f32>, width: Option<f32>| {
+			let min_w = resolve(P::MinWidth, basis, 0).unwrap_or(0.0);
+			let max_w = resolve(P::MaxWidth, basis, 0)
+				.unwrap_or(f32::INFINITY)
+				.max(min_w);
+			let width = width.or_else(|| resolve(P::Width, basis, 0).map(|w| w.clamp(min_w, max_w)));
+			match (width, height) {
+				(Some(w), Some(h)) => gfx::Size::new(w, h),
+				(Some(w), None) => gfx::Size::new(w, (w / ratio).clamp(min_h, max_h)),
+				(None, Some(h)) => gfx::Size::new((h * ratio).clamp(min_w, max_w), h),
+				(None, None) => constrain(natural, [min_w, max_w], [min_h, max_h]),
+			}
+		};
+		let style = &node.layout.data.style;
+		let cyclic = inherent
+			&& known_w.is_none()
+			&& parent.width.is_none()
+			&& style.is_replaced()
+			&& (style.size.width.uses_percentage() || style.max_size.width.uses_percentage());
+		let natural = match inputs.available_space.width {
+			AvailableSpace::MinContent if cyclic => fit(Some(0.0), None),
+			AvailableSpace::Definite(room) if cyclic => {
+				let min = fit(Some(0.0), None).w;
+				let max = fit(None, None).w;
+				fit(None, Some(max.min(min.max(room - pb.x))))
+			},
+			_ => fit(parent.width, known_w),
 		};
 		let size = Size { width: natural.w + pb.x, height: natural.h + pb.y };
 		Some(LayoutOutput::from_sizes(size, Rect {

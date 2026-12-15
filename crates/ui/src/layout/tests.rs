@@ -1084,6 +1084,32 @@ fn button_content_is_centered_vertically() {
 	assert_eq!(flex_ifc.origin[1], 0.0, "flex buttons keep their own alignment");
 }
 
+/// An end-aligned flex item (a chat bubble) holding a `max-width: 100%`
+/// image fits its container: the image's min-content contribution is zero,
+/// so the item's fit-content width gives way. A fixed-width image without
+/// a percentage max-width is not compressible and still widens the item.
+#[test]
+fn percent_max_width_image_lets_a_fit_content_item_shrink() {
+	let mut d = doc(
+		".col{display:flex;flex-direction:column;align-items:flex-end;width:200px}
+		 .bubble{padding:0 10px}
+		 .bubble img{display:block;max-width:100%}
+		 .bubble img.fixed{width:300px;max-width:none}",
+	);
+	let body = d.body();
+	let col = el(&mut d, body, Tag::Div, "col");
+	let fluid = el(&mut d, col, Tag::Div, "bubble");
+	let img = el(&mut d, fluid, Tag::Img, "");
+	d.set_intrinsic(img, Some(gfx::Size::new(400.0, 100.0)));
+	let rigid = el(&mut d, col, Tag::Div, "bubble");
+	let fixed = el(&mut d, rigid, Tag::Img, "fixed");
+	d.set_intrinsic(fixed, Some(gfx::Size::new(400.0, 100.0)));
+	d.flush();
+	assert_eq!(rect(&d, fluid), gfx::Rect::new(0.0, 0.0, 200.0, 45.0));
+	assert_eq!(d.box_size(img), Size::new(180.0, 45.0));
+	assert_eq!(d.box_size(rigid).w, 320.0);
+}
+
 #[test]
 fn replaced_height_follows_ratio_under_max_width() {
 	let mut d =
