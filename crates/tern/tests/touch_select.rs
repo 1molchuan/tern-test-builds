@@ -1,6 +1,11 @@
 //! A long press that selects a phone terminal's text types nothing at its
 //! lift: the key row rising would resize the grid under the selection and
 //! drop it. The selection and its edit menu stay, the keyboard down.
+//!
+//! The pane runs the machine's login shell, whose start prints what it
+//! will above the first prompt (macOS's `/bin/bash` 3.2: a notice that zsh
+//! is the default, with a link): the command clears the screen first, so
+//! its output starts on the top row whatever came before.
 
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
@@ -32,15 +37,20 @@ fn a_long_press_selection_in_a_phone_terminal_keeps_the_keyboard_down() {
 	session
 		.open("touch-select", dir.join("stencil-touch-select"), viewport, false, "")
 		.expect("tern boots");
+	// `\133` is the `[` printf writes: the line as typed shows `\133`, so
+	// `expect` waits for the output itself, which a shell without
+	// integration (it marks no command finishing) may print after `run`.
+	// The finger holds `error` on the top row, off the path link below.
 	for line in [
 		"phone",
 		"home-indicator 34",
 		"ready",
-		r#"run "printf 'error[E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n'""#,
+		r#"run "clear && printf 'error\\133E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n'""#,
+		r#"expect "error[E0425]""#,
 		"wait 300",
-		"touch down 1 40 156",
+		"touch down 1 40 70",
 		"wait 600",
-		"touch up 1 40 156",
+		"touch up 1 40 70",
 		"wait 300",
 	] {
 		run(&mut session, line);
