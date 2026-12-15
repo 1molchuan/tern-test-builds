@@ -1551,10 +1551,9 @@
 		background: var(--t2);
 	}
 	/* Skip & send: a skip-forward glyph in the warning ink (::before, one polygon: a play triangle
-	   and a bar) in Send's 32px round slot, outlined in the same ink glowing faintly (::after, a
-	   blurred band outside the ring); the label only in its tooltip */
+	   and a bar) in Send's 32px round slot, outlined in the same ink; the label only in its
+	   tooltip */
 	:scope [data-role='omp.composer.skip'] {
-		--skip-disc: round-rect(0 0 100% 100% / 50%);
 		position: relative;
 		flex: none;
 		width: 32px;
@@ -1586,18 +1585,8 @@
 				7.5px 0
 			);
 		}
-		&::after {
-			content: '';
-			position: absolute;
-			inset: 0;
-			pointer-events: none;
-			-stencil-shape: shape-union(0px, var(--skip-disc));
-			-stencil-shape-stroke: 3px outside;
-			background: rgb(from var(--sf-warn) r g b/40%);
-			filter: blur(3px);
-		}
 		&:hover {
-			background: rgb(from var(--sf-warn) r g b/12%);
+			background: var(--l1);
 		}
 	}
 
