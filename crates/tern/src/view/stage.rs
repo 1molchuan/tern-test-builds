@@ -229,6 +229,13 @@ const WARM_GAP_MS: f64 = 100.0;
 /// still settling after them finish when the pane shows.
 const WARM_TRIES: u8 = 60;
 
+/// How long a pane that lost the keys or the pointer keeps full rate (ms):
+/// the motion leaving starts, its composer folding
+/// ([`stencil_surface::view::FOLD_MS`]) and its focus light draining
+/// ([`HANDOFF_MS`]), plays out before [`BACKGROUND_HZ`] caps it. The slack
+/// covers the composer bar's glide, which starts once the folded row is laid
+/// out.
+const SETTLE_MS: f64 = stencil_surface::view::FOLD_MS.max(HANDOFF_MS) + 50.0;
 /// Slack when comparing pane edges (fractions of the stage).
 const EDGE_EPS: f32 = 0.001;
 

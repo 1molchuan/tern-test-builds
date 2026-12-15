@@ -158,8 +158,10 @@ pub fn composer(cx: &Cx<'_>) -> Option<NodeId> {
 	Some(cx.st.nodes.get(composer_node(cx.st, cx.doc())?.id())?.el)
 }
 
-/// How long the composer's explicit height motion takes (ms).
-const FOLD_MS: f64 = 320.0;
+/// How long the composer's fold and unfold motion takes (ms). Hosts keep a
+/// pane's motion at full rate at least this long once it loses focus, so
+/// the fold never plays under a background frame cap.
+pub const FOLD_MS: f64 = 320.0;
 
 /// The composer's rows whose height closes while the pane is unfocused.
 fn composer_rows(cx: &Cx<'_>) -> Vec<NodeId> {

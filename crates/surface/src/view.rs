@@ -173,6 +173,7 @@ pub(crate) use self::{
 };
 pub use self::{
 	acts::{click_selected, run_action, run_item_action},
+	composer::FOLD_MS,
 	editing::{Attachment, AttachmentKind, Draft, commit_composition},
 	isolate::isolating,
 	state::Nodes,
