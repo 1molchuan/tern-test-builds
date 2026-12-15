@@ -42,9 +42,9 @@ impl Grid {
 		self.dock.bare = bare;
 	}
 
-	/// Sets how the dock sits in the pane ([`Docking`]): where the
-	/// scrollbar's track ends and how far underlapping blocks run on under
-	/// it. Applies from the next [`Grid::draw`].
+	/// Sets how the dock sits in the pane ([`Docking`]): how far
+	/// underlapping blocks run on under it. Applies from the next
+	/// [`Grid::draw`].
 	pub const fn set_docking(&mut self, docking: Docking) {
 		self.dock.docking = docking;
 	}
@@ -277,18 +277,17 @@ impl Grid {
 	/// for a first dock), and places the scrollbar's track and the back pill
 	/// for dock `docked`.
 	pub(super) fn dock_styles(&mut self, ui: &mut Document, docked: Docked) {
-		let Docked { h: dock, under, docking, cut, .. } = docked;
+		let Docked { h: dock, under, cut, .. } = docked;
 		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under + cut);
 		ui.style(self.surfaces.blocks_el).text(P::Bottom, &bottom);
 		let at_once = self.dock.docked.is_none();
 		self.dock.rise.toward(docked.rows(), ui.now, at_once);
 		self.edge_styles(ui, docked);
-		// The scrollbar's track ends above a flush dock; the empty value
-		// falls back to the sheet's.
-		let bar = if dock > 0.0 && docking == Docking::Flush {
+		// The scrollbar's track ends above the dock, floating or flush, as a
+		// chat's ends above its composer; the empty value falls back to the
+		// sheet's.
+		let bar = if dock + cut > 0.0 {
 			format!("calc({}px + var(--tv-py, 0px) + var(--tv-bar-end))", dock + cut)
-		} else if cut > 0.0 {
-			format!("calc({cut}px + var(--tv-py, 0px) + var(--tv-bar-end))")
 		} else {
 			String::new()
 		};

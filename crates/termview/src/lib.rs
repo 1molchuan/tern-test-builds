@@ -125,11 +125,11 @@
 //! a document first shown does. A focused surface editor's caret
 //! takes the IME field ([`Grid::set_caret`]); keys go to the program as
 //! always, and a plain Return in the dock's editor (sending, in a chat)
-//! tail-locks the view again. The scrollbar's track ends above a dock flush
-//! across the pane, or runs on beside one floating clear of its edges
-//! ([`Grid::set_docking`]); the blocks may run on under the dock, behind the
-//! rows floating over its floor, and fade out at that floor, or under all
-//! of a floating dock ([`Grid::set_underlap`], [`Grid::set_floor`]). As
+//! tail-locks the view again. The scrollbar's track ends above the dock, as
+//! a chat's ends above its composer; the blocks may run on under the dock,
+//! behind the rows floating over its floor, and fade out at that floor, or
+//! under all of a floating dock ([`Grid::set_docking`],
+//! [`Grid::set_underlap`], [`Grid::set_floor`]). As
 //! Apple's soft scroll edge effect does, what runs on under the dock (the
 //! view scrolled back from the end) sinks into the background and blurs
 //! from the top of the first row floating bare ([`Grid::set_bare`]),
@@ -1591,14 +1591,13 @@ struct Rise {
 /// How the live surface's dock sits in the pane ([`Grid::set_docking`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Docking {
-	/// Flush across the pane: the scrollbar's track ends at its top, and
-	/// underlapping blocks end at its floor ([`Grid::set_underlap`]).
+	/// Flush across the pane: underlapping blocks end at its floor
+	/// ([`Grid::set_underlap`]).
 	#[default]
 	Flush,
 	/// Floating clear of the pane's edges, like a chat's composer card:
-	/// the track runs on beside it to the pane's bottom, and underlapping
-	/// blocks run on under all of it, its floor too, passing beside and
-	/// behind it rather than ending at a line across the pane.
+	/// underlapping blocks run on under all of it, its floor too, passing
+	/// beside and behind it rather than ending at a line across the pane.
 	Floating,
 }
 
