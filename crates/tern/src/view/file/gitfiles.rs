@@ -600,12 +600,11 @@ fn confirm_untrack(app: &mut Tern, place: stencil_git::repos::Place, paths: Vec<
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system
-		.message_box_then(message, move |app: &mut Tern, result| {
-			if matches!(result, DialogResult::Message { button: 0, .. }) {
-				run_op(app, &place, stencil_git::ops::Op::Untrack(paths));
-			}
-		});
+	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			run_op(app, &place, stencil_git::ops::Op::Untrack(paths));
+		}
+	});
 }
 
 /// Feeds `runs` to the workflow at `path` instead of GitHub (scenarios):

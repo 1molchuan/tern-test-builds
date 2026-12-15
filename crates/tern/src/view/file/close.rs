@@ -6,10 +6,9 @@ use super::*;
 /// Asks `message` about `ask`'s blocks; the answer goes to [`answer`].
 pub(super) fn ask_message(app: &mut Tern, message: MessageBox, ask: Ask) {
 	app.files.asking.extend_from_slice(ask.blocks());
-	app.system
-		.message_box_then(message, move |app: &mut Tern, result| {
-			answer(app, ask, &result);
-		});
+	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
+		answer(app, ask, &result);
+	});
 }
 
 /// The app quits: notes closed within their Undo go for good, and an

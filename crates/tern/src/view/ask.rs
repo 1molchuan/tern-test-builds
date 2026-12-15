@@ -18,15 +18,24 @@
 //! `tern://` link from outside Tern asks for ([`resume_session`]).
 //! Each message box's answer runs `answer` with what it asked.
 //!
+//! Every message box Tern shows goes through [`message_box_then`]: where
+//! the system has none to show (Linux without `zenity` or `kdialog`), Tern
+//! draws the question as an alert over the panel instead.
+//!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
+use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
+};
+
 use stencil_i18n::tr;
-use stencil_kit::{Dialog, DialogHandle};
+use stencil_kit::{CheckAction, Checkbox, Dialog, DialogHandle, Side};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_term::ClipboardTarget;
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{Document, NodeId, ui};
 use stencil_webview::{WebDocument as _, WebProfile};
 
 use super::{
@@ -746,32 +755,135 @@ pub fn pair(app: &mut Tern, link: crate::daemon::remote::pair::Link) {
 
 /// Shows `question`, whose answer runs [`answer`] with `ask`.
 fn ask(app: &mut Tern, question: MessageBox, ask: Ask) {
+	message_box_then(app, question, move |app, result| answer(app, ask, &result));
+}
+
+/// Shows `message` in the system's message box; its answer runs `then`.
+/// Where the system has none to show (Linux without `zenity` or
+/// `kdialog`), Tern asks in an alert it draws instead ([`drawn`]), so
+/// `then` never sees [`DialogResult::Unshown`].
+pub fn message_box_then(
+	app: &mut Tern,
+	message: MessageBox,
+	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
+) {
+	let fallback = message.clone();
 	app.system
-		.message_box_then(question, move |app: &mut Tern, result| answer(app, ask, &result));
+		.message_box_then(message, move |app: &mut Tern, result| {
+			if matches!(result, DialogResult::Unshown) {
+				drawn(app, fallback, then);
+			} else {
+				then(app, result);
+			}
+		});
+}
+
+/// A message box Tern draws ([`drawn`]) until it is answered.
+struct Drawn {
+	/// The alert, once open.
+	handle:  Cell<Option<DialogHandle>>,
+	/// The checkbox's state (false without one).
+	checked: Cell<bool>,
+	/// What runs with the answer; the first answer takes it.
+	then:    RefCell<Option<Box<dyn FnOnce(&mut Tern, DialogResult)>>>,
+}
+
+impl Drawn {
+	/// Closes the alert (already closed when dismissed) and answers
+	/// `button`.
+	fn answer(&self, doc: &mut Document, button: usize) {
+		if let Some(handle) = self.handle.take() {
+			handle.close(doc);
+		}
+		let Some(then) = self.then.borrow_mut().take() else {
+			return;
+		};
+		let checked = self.checked.get();
+		crate::view::defer(doc, move |app| {
+			then(app, DialogResult::Message { button, checked });
+			app.render();
+		});
+	}
+}
+
+/// Asks `message` in an alert over the panel, as the system's message box
+/// would: its default button is the primary action (⏎), its cancel button
+/// answers Esc (the default does without one), the other buttons line up
+/// before them, and a title heads the message where it has one.
+fn drawn(
+	app: &mut Tern,
+	message: MessageBox,
+	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
+) {
+	let MessageBox { kind, title, message, detail, buttons, default, cancel, checkbox } = message;
+	// `&` marks a Windows access key.
+	let mut labels: Vec<String> = buttons
+		.into_iter()
+		.map(|b| if b.contains('&') { b.replace('&', "") } else { b })
+		.collect();
+	if labels.is_empty() {
+		labels.push(tr!("stage.ask.ok").into_owned());
+	}
+	let default = default.min(labels.len() - 1);
+	let cancel = cancel.filter(|&c| c < labels.len());
+	let then: Box<dyn FnOnce(&mut Tern, DialogResult)> = Box::new(then);
+	let state = Rc::new(Drawn {
+		handle:  Cell::new(None),
+		checked: Cell::new(checkbox.as_ref().is_some_and(|(_, on)| *on)),
+		then:    RefCell::new(Some(then)),
+	});
+	let (heading, text) = match title {
+		Some(title) => (title, Some(message)),
+		None => (message, None),
+	};
+	let warns = matches!(kind, MessageKind::Warning | MessageKind::Error);
+	let primary = Rc::clone(&state);
+	let dismissed = Rc::clone(&state);
+	let mut dialog = Dialog::new(heading)
+		.alert()
+		.icon(match kind {
+			MessageKind::Warning | MessageKind::Error => Icon::Warn,
+			MessageKind::Question => Icon::Help,
+			MessageKind::Info | MessageKind::None => Icon::Info,
+		})
+		.danger(warns && cancel != Some(default))
+		.primary(labels[default].clone(), move |doc| primary.answer(doc, default))
+		.on_close(move |doc| dismissed.answer(doc, cancel.unwrap_or(default)));
+	dialog = match cancel.filter(|&c| c != default) {
+		Some(c) => dialog.cancel(labels[c].clone()),
+		None => dialog.no_cancel(),
+	};
+	for (index, label) in labels.into_iter().enumerate() {
+		if index != default && Some(index) != cancel {
+			let chosen = Rc::clone(&state);
+			dialog = dialog.button(label, Side::Trail, move |doc| chosen.answer(doc, index));
+		}
+	}
+	let toggled = Rc::clone(&state);
+	let dialog = dialog.body(move |ui, body| {
+		let root = ui!(retain ui, body =>
+			<div class="tn-ask">
+				if let Some(text) = text { <p class="tn-ask-msg">{text}</p> }
+				if let Some(detail) = detail { <p class="fm-help">{detail}</p> }
+			</div>
+		);
+		if let Some((label, on)) = checkbox {
+			let check = Checkbox::<()>::default().label(label).checked(on).render(ui, root);
+			ui.on_action::<CheckAction>(check.root, move |_, act| {
+				let CheckAction::Changed(on) = *act;
+				toggled.checked.set(on);
+				true
+			});
+		}
+	});
+	let handle = dialog.open(&mut app.ui, app.regions.panel);
+	state.handle.set(Some(handle));
 }
 
 /// The message box asking `ask` answered `result`.
 fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	if let Ask::Copy { pane, .. } = ask {
 		app.asks.copying.retain(|p| *p != pane);
-	}
-	// Nobody saw the question (Linux without a dialog tool): a paste held
-	// back for it, or a link's request, would vanish without a word.
-	if matches!(result, DialogResult::Unshown) {
-		let unasked = match ask {
-			Ask::Paste { .. } => {
-				Some((&tr!("stage.ask.paste_prompt_missing"), &tr!("stage.ask.paste_prompt_install")))
-			},
-			#[cfg(desktop)]
-			Ask::Resume { .. } => {
-				Some((&tr!("stage.ask.resume_prompt_missing"), &tr!("stage.ask.link_prompt_install")))
-			},
-			_ => None,
-		};
-		if let Some((title, detail)) = unasked {
-			stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, title, detail);
-			return;
-		}
 	}
 	let DialogResult::Message { button, .. } = *result else {
 		return;
@@ -920,6 +1032,57 @@ mod tests {
 		press(&mut app, stencil_ui::Key::Enter, false);
 		assert_eq!(questions(&app), 0);
 		assert!(app.session.pane(pane).is_none(), "Close ends it");
+	}
+
+	/// A question the system couldn't show (Linux without `zenity` or
+	/// `kdialog`) is drawn instead: Esc answers its cancel button, leaving the
+	/// link closed, and ⏎ its default one, opening it.
+	#[test]
+	fn a_question_the_system_cannot_show_is_drawn() {
+		let mut app = sleeping(ConfirmClose::Never);
+		app.session.settings.hyperlinks = Permission::Ask;
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let opened = Rc::new(Cell::new(false));
+		let ask_unshown = |app: &mut Tern| {
+			let flag = Rc::clone(&opened);
+			hyperlink(app, "https://example.com", move |_| flag.set(true));
+			let [id] = app.system.dialogs().collect::<Vec<_>>()[..] else {
+				panic!("one link question is open");
+			};
+			stencil_system::answer_dialog(app, id, DialogResult::Unshown);
+			app.render();
+		};
+		let drawn = |app: &Tern| {
+			let layers = app.ui.query_all(".mdl-layer").expect("selector");
+			layers
+				.into_iter()
+				.filter(|&l| !app.ui.is_exiting(l))
+				.count()
+		};
+		let press = |app: &mut Tern, key| {
+			let event = stencil_ui::InputEvent::KeyDown {
+				key,
+				mods: stencil_ui::Modifiers::default(),
+				repeat: false,
+				physical: Default::default(),
+			};
+			app.ui.handle_input(event);
+			app.drain_deferred();
+		};
+
+		ask_unshown(&mut app);
+		assert_eq!(drawn(&app), 1);
+		let focused = app.ui.focused().map(|f| app.ui.text_content(f));
+		assert_eq!(focused.as_deref(), Some("Open"), "focus starts on the default button");
+		press(&mut app, stencil_ui::Key::Escape);
+		assert_eq!(drawn(&app), 0);
+		assert!(!opened.get(), "Esc cancels");
+
+		ask_unshown(&mut app);
+		press(&mut app, stencil_ui::Key::Enter);
+		assert_eq!(drawn(&app), 0);
+		assert!(opened.get(), "⏎ opens the link");
 	}
 
 	/// ⌘Q (Quit Tern) asks as closing the last window does: with a command

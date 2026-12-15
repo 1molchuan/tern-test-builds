@@ -3204,8 +3204,9 @@ pub fn message_box_then(
 	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
 ) {
 	app.sqlite.asking += 1;
-	app.system
-		.message_box_then(message, move |app: &mut Tern, result| answered(app, result, then));
+	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
+		answered(app, result, then);
+	});
 }
 
 /// Opens native open dialog `dialog`; its answer runs `then`, after which

@@ -126,6 +126,7 @@ versions (`src/changelog.rs`).
 - Tern starts on WSLg's Wayland, and windows with Tern's title bar resize from their edges under WSLg's X11
 - `ssh -X` and X programs in Tern's panes find the display's login cookie on desktops that keep it outside `~/.Xauthority`
 - The tray icon is sharper on scaled KDE panels
+- Questions such as deleting a browser profile show in Tern's own dialog when neither zenity nor kdialog is installed, instead of doing nothing
 
 #### Plugins
 

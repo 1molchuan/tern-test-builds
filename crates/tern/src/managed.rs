@@ -638,15 +638,6 @@ fn claim_offer(root: &Root, on_path: Option<bool>, other: Option<&Other>) -> Opt
 	claimed
 }
 
-/// The window couldn't show the offer [`claim_offer`] handed it (Linux
-/// without a dialog tool): it isn't recorded as shown, so a later launch
-/// offers it again.
-fn unoffer(root: &Root) {
-	if let Err(error) = root.update(|state| state.offered = false) {
-		tracing::warn!(tool = root.tool.name, error = %error, "cannot forget the offer");
-	}
-}
-
 /// A build in `versions` that `bin/omp` (an engine's link) leads to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installed {
@@ -1841,8 +1832,6 @@ enum Job {
 	Check,
 	/// Stop managing omp.
 	Stop,
-	/// The offer couldn't be shown: offer it again on a later launch.
-	Unoffer,
 }
 
 /// The omp manager: a thread that installs, checks and stops, reporting
@@ -1882,12 +1871,6 @@ impl Manager {
 	/// Stops managing omp: removes what Tern made.
 	pub fn stop(&self) {
 		let _ = self.jobs.send(Job::Stop);
-	}
-
-	/// The first-time offer couldn't be shown: a later launch offers it
-	/// again.
-	pub fn unoffer(&self) {
-		let _ = self.jobs.send(Job::Unoffer);
 	}
 
 	/// The latest report since the last poll, offering omp when any of them
@@ -1954,10 +1937,6 @@ fn run(
 				let stopped = stop(&root, outside);
 				other = survey(&root, outside);
 				Some(stopped)
-			},
-			Some(Job::Unoffer) => {
-				unoffer(&root);
-				None
 			},
 			None if state.due(account::now()) && Instant::now() >= next_try => {
 				Some(check(&root, base, outside, false, &mut emit, &mut other))

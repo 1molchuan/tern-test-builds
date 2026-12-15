@@ -1554,10 +1554,9 @@ fn go_on(app: &mut Tern, then: Then) {
 
 /// Shows `message`; its answer goes on as `ask` says ([`answer`]).
 pub fn ask_message(app: &mut Tern, message: MessageBox, ask: Ask) {
-	app.system
-		.message_box_then(message, move |app: &mut Tern, result| {
-			answer(app, ask, &result);
-		});
+	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
+		answer(app, ask, &result);
+	});
 }
 
 /// The message box asking `ask` answered `result`.

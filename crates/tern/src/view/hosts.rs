@@ -1118,12 +1118,11 @@ pub(crate) fn forget_saved(app: &mut Tern, spec: &crate::daemon::remote::HostSpe
 		checkbox: None,
 	};
 	let (spec, name) = (spec.clone(), name.to_owned());
-	app.system
-		.message_box_then(question, move |app: &mut Tern, result| {
-			if matches!(result, DialogResult::Message { button: 0, .. }) {
-				forget_now(app, &spec, &name);
-			}
-		});
+	crate::view::ask::message_box_then(app, question, move |app: &mut Tern, result| {
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			forget_now(app, &spec, &name);
+		}
+	});
 	app.render();
 }
 

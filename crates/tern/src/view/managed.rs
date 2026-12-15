@@ -156,10 +156,9 @@ fn offer(app: &mut Tern, tool: &'static Tool, kind: &OfferKind) {
 		return;
 	}
 	side(app, tool).asking = true;
-	app.system
-		.message_box_then(offer_message(kind), move |app: &mut Tern, result| {
-			offered(app, tool, &result);
-		});
+	super::ask::message_box_then(app, offer_message(kind), move |app, result| {
+		offered(app, tool, &result);
+	});
 }
 
 /// The first-time offer's question for `kind`: Install omp or Manage omp
@@ -212,18 +211,12 @@ pub fn offer_message(kind: &OfferKind) -> MessageBox {
 	}
 }
 
-/// The dialog [`offer`] opened answered `result`. Install omp installs it; a
-/// dialog that couldn't be shown leaves the offer for a later launch;
+/// The dialog [`offer`] opened answered `result`. Install omp installs it;
 /// anything else leaves it (the offer never comes back).
 fn offered(app: &mut Tern, tool: &'static Tool, result: &DialogResult) {
 	side(app, tool).asking = false;
 	if matches!(result, DialogResult::Message { button: 0, .. }) {
 		install(app, tool);
-	} else if matches!(result, DialogResult::Unshown) {
-		tracing::info!(tool = tool.name, "offer not shown; offering it again next launch");
-		if let Some(manager) = &seen(app, tool).manager {
-			manager.unoffer();
-		}
 	} else {
 		tracing::info!(tool = tool.name, "offer declined");
 	}

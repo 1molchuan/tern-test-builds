@@ -557,10 +557,9 @@ pub fn trash_selection(app: &mut Tern) {
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system
-		.message_box_then(message, move |app: &mut Tern, result| {
-			answer(app, Ask::TrashDirty(paths), &result);
-		});
+	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
+		answer(app, Ask::TrashDirty(paths), &result);
+	});
 }
 
 /// Moves `items` on `host` to the Trash, asking nothing (the phone's
@@ -635,10 +634,9 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system
-		.message_box_then(message, move |app: &mut Tern, result| {
-			answer(app, Ask::Delete(items), &result);
-		});
+	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
+		answer(app, Ask::Delete(items), &result);
+	});
 }
 
 /// Message box `ask` answered `result`.

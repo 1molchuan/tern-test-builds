@@ -108,15 +108,14 @@ pub fn ask(app: &mut Tern) {
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system
-		.message_box_then(question, |app: &mut Tern, result| {
-			app.daemon_ux.asking = false;
-			match result {
-				DialogResult::Message { button: 0, .. } => app.session.replace_daemon(),
-				_ => app.session.keep_stale_daemon(),
-			}
-			app.render();
-		});
+	crate::view::ask::message_box_then(app, question, |app: &mut Tern, result| {
+		app.daemon_ux.asking = false;
+		match result {
+			DialogResult::Message { button: 0, .. } => app.session.replace_daemon(),
+			_ => app.session.keep_stale_daemon(),
+		}
+		app.render();
+	});
 }
 
 /// Whether to offer restarting this machine's daemon: it is another build
@@ -284,12 +283,11 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system
-		.message_box_then(question, move |app: &mut Tern, result| {
-			if matches!(result, DialogResult::Message { button: 0, .. }) {
-				restart_with(app, told(keeps_programs));
-			}
-		});
+	crate::view::ask::message_box_then(app, question, move |app: &mut Tern, result| {
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			restart_with(app, told(keeps_programs));
+		}
+	});
 }
 
 /// Asks whether to restart the daemon and end its programs, which it
@@ -319,12 +317,11 @@ fn ask_ending(app: &mut Tern, kept: Option<&str>) {
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system
-		.message_box_then(question, |app: &mut Tern, result| {
-			if matches!(result, DialogResult::Message { button: 0, .. }) {
-				restart_with(app, Programs::MayEnd);
-			}
-		});
+	crate::view::ask::message_box_then(app, question, |app: &mut Tern, result| {
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			restart_with(app, Programs::MayEnd);
+		}
+	});
 }
 
 /// Says New Window can't open beside the outdated daemon (it would not keep
@@ -484,13 +481,12 @@ fn renew_daemon(app: &mut Tern) {
 		cancel:   Some(1),
 		checkbox: None,
 	};
-	app.system
-		.message_box_then(question, |app: &mut Tern, result| {
-			app.daemon_ux.renew.asking = false;
-			if matches!(result, DialogResult::Message { button: 0, .. }) {
-				renew_now(app);
-			}
-		});
+	crate::view::ask::message_box_then(app, question, |app: &mut Tern, result| {
+		app.daemon_ux.renew.asking = false;
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			renew_now(app);
+		}
+	});
 }
 
 /// Stops the daemon and starts this build's, which takes the identity of
