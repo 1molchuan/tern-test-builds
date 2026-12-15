@@ -37,6 +37,11 @@ Pairing needs Tern on the computer and the app on the phone, nothing else.
 5. The sheet turns to **Connected** and closes. Your sessions appear on the
    phone.
 
+On a computer without a window (a server you reach over SSH), run
+`tern remote pair` in its shell instead: it prints the code in the terminal,
+with its link below, under the same rules. Your own remote service must be
+running there (`tern remote serve --user`, or `tern remote install --user`).
+
 The code carries the computer's host key, so the phone trusts that computer
 without asking, and its addresses on each private network it is on; the
 phone connects by whichever answers first. Pairing adds the phone's key to

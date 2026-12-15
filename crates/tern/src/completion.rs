@@ -595,6 +595,7 @@ const REMOTE: &[Cmd] = &[
 	Cmd { args: &[Arg::Host], ..cmd("update", "update this machine's service, or a host's") },
 	Cmd { args: &[Arg::Host, Arg::Text], ..cmd("trust", "pin a host's fingerprint") },
 	Cmd { args: &[Arg::Host], ..cmd("setup", "set a host up over ssh") },
+	cmd("pair", "a code that pairs a phone with this computer"),
 	Cmd {
 		flags: &[
 			flag("--host", "check this machine's service instead"),

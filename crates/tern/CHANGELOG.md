@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `tern remote pair` prints a code that pairs your phone with a computer that has no Tern window, such as a server you reach over SSH
+
 ### Changed
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view

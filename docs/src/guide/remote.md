@@ -98,6 +98,8 @@ Windows, phones and other computers can't connect yet. From a shell:
   older system service onto the copy.
 - `tern remote serve --user` runs the service in the foreground.
 - `tern remote host-key --user` prints the host key again.
+- `tern remote pair` prints a code that pairs a phone with this computer,
+  as **Connect from mobile…** shows it, for a computer without a window.
 - `tern remote trust HOST[:PORT] SHA256:…`, on the connecting device, pins
   a host's key as `host-key` printed it.
 - `tern remote hosts`, `tern remote discover` and `tern remote forget
@@ -130,7 +132,8 @@ new endpoint id, or pin the new fingerprint with `tern remote trust`.
 
 Tern for iPhone, iPad and Android drives your computer's sessions. On the
 computer, **Connect from mobile…** shows a pairing code to scan with the
-app. See [Tern on iPhone, iPad and Android](../guides/mobile.md) for getting
+app; `tern remote pair` prints one in a terminal. See
+[Tern on iPhone, iPad and Android](../guides/mobile.md) for getting
 the app, pairing and adding hosts by address.
 
 A paired computer reaches the phone while the app is closed: an agent that

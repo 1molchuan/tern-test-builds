@@ -687,6 +687,125 @@ pub fn restart_replaced_service() {
 	}
 }
 
+/// A fresh offer in `dir`, minted at `now` (Unix seconds), and the link
+/// that carries it: the code "Connect from mobile" and `tern remote pair`
+/// show. Blocks.
+///
+/// # Errors
+/// The host key or the offers file cannot be read or written, or this
+/// user has no name; for people.
+#[cfg(desktop)]
+pub fn code(dir: &Path, now: i64) -> Result<(Link, Offer), String> {
+	let (id, fingerprint) = host_key(dir).map_err(|e| {
+		stencil_i18n::tr!("files_carly.pair_sheet.the_host_key_e", e = stencil_i18n::Arg::display(&e))
+	})?;
+	let offer = mint(dir, now).map_err(|e| {
+		stencil_i18n::tr!(
+			"files_carly.pair_sheet.the_pairing_code_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
+	let unknown = if cfg!(windows) {
+		stencil_i18n::tr!("files_carly.pair_sheet.this_user_s_name_is_unknown_username_is_not_set")
+	} else {
+		stencil_i18n::tr!("files_carly.pair_sheet.this_user_has_no_password_database_entry")
+	};
+	let user = stencil_sys::user::Account::current()
+		.map(|a| a.name)
+		.ok_or(unknown)?;
+	let link = Link {
+		id,
+		fingerprint,
+		name: crate::daemon::identity::hostname(),
+		user,
+		secret: offer.secret.clone(),
+		expires: Some(offer.expires),
+		addrs: network_addrs(),
+	};
+	Ok((link, offer))
+}
+
+/// `tern remote pair`: "Connect from mobile" for a computer without a
+/// window (a server reached over SSH, a host serving `tern web serve`).
+/// Prints a fresh code's link, after its QR code when standard output is a
+/// terminal, for the phone's camera or **Scan the code**. This user's own
+/// service admits the phone, so it must run and share sessions.
+#[cfg(desktop)]
+pub(super) fn main(args: &[String]) -> std::process::ExitCode {
+	use std::process::ExitCode;
+
+	use stencil_trace::{errln, outln};
+	if !args.is_empty() {
+		errln!("{}", stencil_i18n::tr!("daemon.remote_pair.usage"));
+		return ExitCode::from(2);
+	}
+	if !crate::settings::Settings::load().share_sessions {
+		errln!("{}", stencil_i18n::tr!("daemon.remote_pair.sharing_off"));
+		return ExitCode::FAILURE;
+	}
+	if !super::install::user_running() {
+		errln!("{}", stencil_i18n::tr!("daemon.remote_pair.no_service"));
+		return ExitCode::FAILURE;
+	}
+	restart_replaced_service();
+	let Some(dir) = service_dir() else {
+		errln!(
+			"{}",
+			stencil_i18n::tr!("files_carly.pair_sheet.there_is_no_config_directory_for_tern_s_state")
+		);
+		return ExitCode::FAILURE;
+	};
+	let (link, _) = match code(&dir, jiff::Timestamp::now().as_second()) {
+		Ok(code) => code,
+		Err(why) => {
+			errln!("{why}");
+			return ExitCode::FAILURE;
+		},
+	};
+	let url = link.to_url();
+	if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+		// The link alone still pairs: opened on the phone, or typed there.
+		match qrcodegen::QrCode::encode_text(&url, qrcodegen::QrCodeEcc::Medium) {
+			Ok(qr) => outln!("{}", terminal_qr(&qr)),
+			Err(error) => tracing::warn!(error = ?error, "the pairing link fits no QR code"),
+		}
+	}
+	outln!("{url}");
+	outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_pair.scan",
+			name = stencil_i18n::Arg::display(&link.name),
+			minutes = LIFETIME / 60,
+		)
+	);
+	ExitCode::SUCCESS
+}
+
+/// QR code `qr` in half blocks (two modules a row of text), dark on light
+/// whatever the terminal's colors, inside the quiet zone scanners need.
+#[cfg(desktop)]
+fn terminal_qr(qr: &qrcodegen::QrCode) -> String {
+	/// Light modules around the code.
+	const QUIET: i32 = 4;
+	let span = -QUIET..qr.size() + QUIET;
+	let mut out = String::new();
+	// Out of bounds, `get_module` reads light: the quiet zone.
+	for y in span.clone().step_by(2) {
+		// Black on bright white.
+		out.push_str("\x1b[30;107m");
+		out.extend(span.clone().map(|x| match (qr.get_module(x, y), qr.get_module(x, y + 1)) {
+			(true, true) => '█',
+			(true, false) => '▀',
+			(false, true) => '▄',
+			(false, false) => ' ',
+		}));
+		out.push_str("\x1b[0m\n");
+	}
+	out.pop();
+	out
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

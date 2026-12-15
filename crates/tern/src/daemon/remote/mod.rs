@@ -464,6 +464,8 @@ pub fn main() -> ExitCode {
 		"setup" => setup::main(rest),
 		#[cfg(hosts)]
 		"doctor" => doctor::main(rest),
+		#[cfg(desktop)]
+		"pair" => pair::main(rest),
 		"hosts" => {
 			for SavedHost { spec, name } in hosts() {
 				if let Some(name) = name {

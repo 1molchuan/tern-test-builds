@@ -345,33 +345,7 @@ fn prepare(job: Job) -> Prepared {
 
 /// A fresh offer in `dir` and the code showing it. Blocks.
 fn mint(dir: PathBuf) -> Result<Code, String> {
-	let now = jiff::Timestamp::now().as_second();
-	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| {
-		stencil_i18n::tr!("files_carly.pair_sheet.the_host_key_e", e = stencil_i18n::Arg::display(&e))
-	})?;
-	let offer = pair::mint(&dir, now).map_err(|e| {
-		stencil_i18n::tr!(
-			"files_carly.pair_sheet.the_pairing_code_e",
-			e = stencil_i18n::Arg::display(&e)
-		)
-	})?;
-	let unknown = if cfg!(windows) {
-		stencil_i18n::tr!("files_carly.pair_sheet.this_user_s_name_is_unknown_username_is_not_set")
-	} else {
-		stencil_i18n::tr!("files_carly.pair_sheet.this_user_has_no_password_database_entry")
-	};
-	let user = stencil_sys::user::Account::current()
-		.map(|a| a.name)
-		.ok_or(unknown)?;
-	let link = Link {
-		id,
-		fingerprint,
-		name: crate::daemon::identity::hostname(),
-		user,
-		secret: offer.secret,
-		expires: Some(offer.expires),
-		addrs: pair::network_addrs(),
-	};
+	let (link, offer) = pair::code(&dir, jiff::Timestamp::now().as_second())?;
 	let qr = Arc::new(Qr::encode(&link.to_url())?);
 	Ok(Code { link, offer: offer.id, expires: offer.expires, dir: Some(dir), qr })
 }
