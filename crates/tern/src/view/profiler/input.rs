@@ -508,14 +508,47 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 		.skip(1)
 		.map(|n| view.label(n))
 		.collect();
-	let mut items = vec![
-		MenuItem::new(tr!("widgets.profiler_input.zoom_in"))
-			.lead(Icon::ZoomIn)
-			.sub(crate::view::menus::glyphs("⏎"))
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| zoom(app, id, node));
-			}),
-	];
+	// The zooms that move the graph, on one row: into the box (not the one
+	// shown whole), out a level and out to everything (when that is not
+	// the same as out a level).
+	let mut zooms: Vec<(Icon, std::borrow::Cow<'static, str>, &'static str, u32)> = Vec::new();
+	if node != focus {
+		zooms.push((Icon::ZoomIn, tr!("widgets.profiler_input.zoom_in"), "⏎", node));
+	}
+	if focus != 0 {
+		let parent = tree.nodes[focus as usize].parent;
+		zooms.push((Icon::ZoomOut, tr!("widgets.profiler_input.zoom_out"), "esc", parent));
+		if parent != 0 {
+			zooms.push((Icon::Fit, tr!("widgets.profiler_input.show_everything"), "0", 0));
+		}
+	}
+	let mut items = Vec::new();
+	match zooms.len() {
+		0 => {},
+		1 => {
+			let (icon, text, keys, to) = zooms.remove(0);
+			items.push(
+				MenuItem::new(text)
+					.lead(icon)
+					.sub(crate::view::menus::glyphs(keys))
+					.on_click(move |doc: &mut Document| {
+						crate::view::defer(doc, move |app| zoom(app, id, to));
+					}),
+			);
+		},
+		_ => {
+			let buttons = zooms
+				.into_iter()
+				.map(|(icon, text, keys, to)| menus::RowButton {
+					icon,
+					title: format!("{text}  {keys}"),
+					on: false,
+					run: std::rc::Rc::new(move |app: &mut Tern| zoom(app, id, to)),
+				})
+				.collect();
+			items.push(menus::icon_row(tr!("widgets.profiler_input.zoom"), Icon::ZoomIn, buttons));
+		},
+	}
 	if let Label::Frame(frame) = label {
 		items.push(
 			MenuItem::new(tr!("widgets.profiler_input.light_every_call"))
@@ -525,7 +558,9 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 				}),
 		);
 	}
-	items.push(MenuItem::separator());
+	if !items.is_empty() {
+		items.push(MenuItem::separator());
+	}
 	items.push(
 		MenuItem::new(tr!("widgets.profiler_input.copy_name"))
 			.lead(Icon::Copy)
@@ -537,26 +572,6 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 			.lead(Icon::Stack)
 			.on_click(move |doc: &mut Document| doc.copy(stack.join("\n"))),
 	);
-	if focus != 0 {
-		let parent = tree.nodes[focus as usize].parent;
-		items.push(MenuItem::separator());
-		items.push(
-			MenuItem::new(tr!("widgets.profiler_input.zoom_out"))
-				.lead(Icon::ZoomOut)
-				.sub(crate::view::menus::glyphs("esc"))
-				.on_click(move |doc: &mut Document| {
-					crate::view::defer(doc, move |app| zoom(app, id, parent));
-				}),
-		);
-		items.push(
-			MenuItem::new(tr!("widgets.profiler_input.show_everything"))
-				.lead(Icon::Fit)
-				.sub(crate::view::menus::glyphs("0"))
-				.on_click(move |doc: &mut Document| {
-					crate::view::defer(doc, move |app| zoom(app, id, 0));
-				}),
-		);
-	}
 	menus::open_at(app, x, y, items);
 }
 

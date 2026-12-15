@@ -22,8 +22,7 @@ use crate::{
 	session::{
 		Pane,
 		disasm::{
-			DisasmBlock, DrawerTab, LayoutPreset, PrimaryMode, SideTab, SidebarMode, SplitCompanion,
-			StageSurface,
+			DisasmBlock, DrawerTab, LayoutPreset, SideTab, SidebarMode, SplitCompanion, StageSurface,
 		},
 	},
 	view::{Tern, menus as view_menus},
@@ -390,11 +389,13 @@ fn build_search_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 }
 
 fn build_view_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
-	let (split_open, split_vertical, insp_open) = app
+	let (split_open, split_vertical, insp_open, show_bytes, demangle) = app
 		.session
 		.pane(id)
 		.and_then(Pane::disasm)
-		.map_or((false, false, false), |b| (b.split_open, b.split_vertical, b.inspector_open));
+		.map_or((false, false, false, true, true), |b| {
+			(b.split_open, b.split_vertical, b.inspector_open, b.show_bytes, b.demangle)
+		});
 	let calc_expr = app
 		.stage
 		.registered::<crate::view::disasm::DisasmView>(id)
@@ -433,6 +434,17 @@ fn build_view_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 			.disabled(!split_open)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::swap_panes(app, id))
+			}),
+		MenuItem::separator(),
+		MenuItem::new("Show raw opcode bytes")
+			.checked(show_bytes)
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| super::toggle_show_bytes(app, id))
+			}),
+		MenuItem::new("Demangle symbol names")
+			.checked(demangle)
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| super::toggle_demangle(app, id))
 			}),
 		MenuItem::separator(),
 		build_subviews_submenu(app, id),
@@ -785,21 +797,33 @@ pub fn disasm_row(
 				});
 			}),
 	);
-	items.push(build_jump_submenu(app, id, ea));
 	items.push(build_xrefs_submenu(id, ea, target_ea));
+	// The row's address as a bookmark; jumping anywhere, search and the
+	// layout are the ⋯ menu's (and their keys).
+	items.push(
+		MenuItem::new("Bookmark…")
+			.lead(Icon::Star)
+			.keys("⌥M")
+			.checked(is_bookmarked(app, id, ea))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| open_bookmark_note(app, id, ea))
+			}),
+	);
 
 	items.push(MenuItem::separator());
 
 	items.push(build_convert_submenu(id, ea));
 	items.push(build_operand_submenu(id, ea, op_index));
 	items.push(build_comments_submenu(id, ea));
-	items.push(build_functions_submenu(id, ea, func_ea, reg_hint.clone()));
+	items.push(build_functions_submenu(id, ea, func_ea, reg_hint));
 	items.push(build_patch_submenu(app, id, ea, &arch, bytes_owned, item_size));
 	items.push(build_color_submenu(app, id, ea));
 
-	items.push(MenuItem::separator());
-
-	if let Some(ident) = ident_owned.filter(|s| !s.is_empty()) {
+	let ident = ident_owned.filter(|s| !s.is_empty());
+	if ident.is_some() || has_highlights {
+		items.push(MenuItem::separator());
+	}
+	if let Some(ident) = ident {
 		let (label, icon) = if is_ident_locked {
 			("Unlock highlight", Icon::Unlock)
 		} else {
@@ -825,9 +849,6 @@ pub fn disasm_row(
 				}),
 		);
 	}
-
-	items.push(build_search_submenu(app, id, reg_hint));
-	items.push(build_view_layout_submenu(app, id));
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -924,12 +945,6 @@ pub fn pseudo_line(
 				)
 			},
 		);
-
-	let (split_open, split_vertical) = app
-		.session
-		.pane(id)
-		.and_then(Pane::disasm)
-		.map_or((false, false), |b| (b.split_open, b.split_vertical));
 
 	let eff_ea = ea.or(token_target).or(func_ea).unwrap_or(cursor_ea);
 	let clean_tok = token_text
@@ -1088,35 +1103,37 @@ pub fn pseudo_line(
 		);
 	}
 
+	// Rows needing an address or a function the line has none of are left
+	// out; the layout is the ⋯ menu's.
 	items.push(MenuItem::separator());
-
-	items.push(
-		MenuItem::new("Add / edit pseudocode comment…")
-			.lead(Icon::Message)
-			.keys("/")
-			.disabled(eff_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_comment_modal(app, id, eff_ea, "pseudo");
-				});
-			}),
-	);
+	let group = items.len();
 
 	let force_fea = func_ea.unwrap_or(eff_ea);
-	items.push(
-		MenuItem::new("Force call type…")
-			.lead(Icon::Braces)
-			.disabled(force_fea == 0 || eff_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::ForceCallType {
-						func_ea: force_fea,
-						call_ea: eff_ea,
-						decl:    String::new(),
+	if eff_ea != 0 {
+		items.push(
+			MenuItem::new("Add / edit pseudocode comment…")
+				.lead(Icon::Message)
+				.keys("/")
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						super::open_comment_modal(app, id, eff_ea, "pseudo");
 					});
-				});
-			}),
-	);
+				}),
+		);
+		items.push(
+			MenuItem::new("Force call type…")
+				.lead(Icon::Braces)
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						super::open_modal(app, id, ActiveModal::ForceCallType {
+							func_ea: force_fea,
+							call_ea: eff_ea,
+							decl:    String::new(),
+						});
+					});
+				}),
+		);
+	}
 
 	if let Some(dst) = token_target {
 		let dst_str = fmt_ea(app, id, dst);
@@ -1131,90 +1148,36 @@ pub fn pseudo_line(
 	}
 
 	let xref_ea = token_target.or(ea).or(func_ea).unwrap_or(eff_ea);
-	items.push(
-		MenuItem::new("Jump to xrefs…")
-			.lead(Icon::Link)
-			.keys("X")
-			.disabled(xref_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::open_xrefs_modal(app, id, xref_ea, false))
-			}),
-	);
-	items.push(
-		MenuItem::new("Xrefs tree")
-			.lead(Icon::Tree)
-			.keys("⇧X")
-			.disabled(xref_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::open_xrefs_tree(app, id, xref_ea, "to"))
-			}),
-	);
-	items.push(
-		MenuItem::new("Sync in Disassembly")
-			.lead(Icon::Code)
-			.disabled(eff_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| sync_in_disasm(app, id, eff_ea))
-			}),
-	);
-
-	items.push(MenuItem::separator());
-
-	items.push(
-		MenuItem::new("Hide casts")
-			.lead(Icon::EyeOff)
-			.keys("\\")
-			.checked(hide_casts)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_hide_casts(app, id))
-			}),
-	);
-	items.push(
-		MenuItem::new("Collapse declarations")
-			.lead(Icon::Layers)
-			.checked(collapse_decls)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_collapse_decls(app, id))
-			}),
-	);
-	items.push(
-		MenuItem::new("Copy pseudocode comments to disassembly")
-			.lead(Icon::Copy)
-			.disabled(force_fea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::send_op(app, id, DisasmOp::CopyPseudoComments { func_ea: force_fea });
-				});
-			}),
-	);
-	items.push(
-		MenuItem::new("Reset decompiler info")
-			.lead(Icon::Revert)
-			.danger()
-			.disabled(force_fea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::send_op(app, id, DisasmOp::ResetDecompiler { func_ea: force_fea });
-					super::request_decompile_current(app, id, true);
-				});
-			}),
-	);
-
-	if !il_levels.is_empty() {
-		items.push(build_il_submenu(id, force_fea, il_levels, &active_il));
+	if xref_ea != 0 {
+		items.push(
+			MenuItem::new("Jump to xrefs…")
+				.lead(Icon::Link)
+				.keys("X")
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| super::open_xrefs_modal(app, id, xref_ea, false))
+				}),
+		);
+		items.push(
+			MenuItem::new("Xrefs tree")
+				.lead(Icon::Tree)
+				.keys("⇧X")
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| super::open_xrefs_tree(app, id, xref_ea, "to"))
+				}),
+		);
 	}
-
-	items.push(
-		MenuItem::new("Force re-decompile")
-			.lead(Icon::Refresh)
-			.keys("F5")
-			.disabled(force_fea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| open_decompile_at(app, id, force_fea, true))
-			}),
-	);
-
-	items.push(MenuItem::separator());
+	if eff_ea != 0 {
+		items.push(
+			MenuItem::new("Sync in Disassembly")
+				.lead(Icon::Code)
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| sync_in_disasm(app, id, eff_ea))
+				}),
+		);
+	}
+	if items.len() > group {
+		items.push(MenuItem::separator());
+	}
 
 	let mut copy_items = Vec::with_capacity(4);
 	if let Some(tok) = clean_tok {
@@ -1236,68 +1199,82 @@ pub fn pseudo_line(
 			},
 		));
 	}
-	copy_items.push(
-		MenuItem::new("Copy entire pseudocode")
-			.lead(Icon::FileCode)
-			.disabled(!has_func)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					if let Some(text) = collect_full_pseudocode(app, id) {
-						copy_text(app, &text, "pseudocode");
-					}
-				});
-			}),
-	);
-	let ea_str = fmt_ea(app, id, eff_ea);
-	let ea_label = if eff_ea == 0 {
-		String::from("Copy address")
-	} else {
-		format!("Copy address ({ea_str})")
-	};
-	copy_items.push(
-		MenuItem::new(ea_label)
-			.lead(Icon::Copy)
-			.disabled(eff_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				let ea_str = ea_str.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
-			}),
-	);
-	items.push(MenuItem::submenu("Copy", copy_items).lead(Icon::Copy));
+	if has_func {
+		copy_items.push(
+			MenuItem::new("Copy entire pseudocode")
+				.lead(Icon::FileCode)
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						if let Some(text) = collect_full_pseudocode(app, id) {
+							copy_text(app, &text, "pseudocode");
+						}
+					});
+				}),
+		);
+	}
+	if eff_ea != 0 {
+		let ea_str = fmt_ea(app, id, eff_ea);
+		copy_items.push(
+			MenuItem::new(format!("Copy address ({ea_str})"))
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let ea_str = ea_str.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
+				}),
+		);
+	}
+	if !copy_items.is_empty() {
+		items.push(MenuItem::submenu("Copy", copy_items).lead(Icon::Copy));
+		items.push(MenuItem::separator());
+	}
 
-	let layout_items = vec![
-		MenuItem::new("Show Pseudocode only (maximize)")
-			.lead(Icon::Expand)
+	items.push(
+		MenuItem::new("Hide casts")
+			.lead(Icon::EyeOff)
+			.keys("\\")
+			.checked(hide_casts)
 			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::maximize_view(app, id, PrimaryMode::Pseudo))
+				crate::view::defer(doc, move |app| super::toggle_hide_casts(app, id))
 			}),
-		MenuItem::new("Open Disasm beside")
-			.lead(Icon::Split)
+	);
+	items.push(
+		MenuItem::new("Collapse declarations")
+			.lead(Icon::Layers)
+			.checked(collapse_decls)
 			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::set_split_surface(app, id, StageSurface::Linear);
-				});
+				crate::view::defer(doc, move |app| super::toggle_collapse_decls(app, id))
 			}),
-		MenuItem::new("Split vertical")
-			.lead(Icon::SplitDown)
-			.checked(split_vertical)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_split_vertical(app, id))
-			}),
-		MenuItem::new("Swap split panes")
-			.lead(Icon::Swap)
-			.disabled(!split_open)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::swap_panes(app, id))
-			}),
-		MenuItem::new("Close split")
-			.lead(Icon::X)
-			.disabled(!split_open)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::close_split(app, id))
-			}),
-	];
-	items.push(MenuItem::submenu("Layout", layout_items).lead(Icon::Columns));
+	);
+	if !il_levels.is_empty() {
+		items.push(build_il_submenu(id, force_fea, il_levels, &active_il));
+	}
+	if force_fea != 0 {
+		items.extend([
+			MenuItem::new("Copy pseudocode comments to disassembly")
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						super::send_op(app, id, DisasmOp::CopyPseudoComments { func_ea: force_fea });
+					});
+				}),
+			MenuItem::new("Force re-decompile")
+				.lead(Icon::Refresh)
+				.keys("F5")
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| open_decompile_at(app, id, force_fea, true))
+				}),
+			MenuItem::separator(),
+			MenuItem::new("Reset decompiler info")
+				.lead(Icon::Revert)
+				.danger()
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						super::send_op(app, id, DisasmOp::ResetDecompiler { func_ea: force_fea });
+						super::request_decompile_current(app, id, true);
+					});
+				}),
+		]);
+	}
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -1316,18 +1293,12 @@ pub fn hex_byte(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, hex_sel: &str,
 			};
 			(v.hex.file_offsets, v.hex_cols, v.hex_group, v.hex_big_endian, v.hex_editing, len.max(1))
 		});
-	let (split_open, split_vertical) = app
-		.session
-		.pane(id)
-		.and_then(Pane::disasm)
-		.map_or((false, false), |b| (b.split_open, b.split_vertical));
 
 	let has_hex = !hex_sel.trim().is_empty();
 	let has_ascii = !ascii_sel.is_empty();
 	let hex_owned = hex_sel.to_owned();
 	let ascii_owned = ascii_sel.to_owned();
 	let patch_prefill = hex_owned.clone();
-	let export_path = super::default_export_path(app, id, ExportKind::PatchedExe);
 
 	let col_items: Vec<MenuItem> = [8u8, 16, 32]
 		.into_iter()
@@ -1401,53 +1372,37 @@ pub fn hex_byte(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, hex_sel: &str,
 			}),
 	];
 
-	let layout_items = vec![
-		MenuItem::new("Show Hex only")
-			.lead(Icon::Expand)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::maximize_view(app, id, PrimaryMode::Hex))
-			}),
-		MenuItem::new("Split vertical")
-			.lead(Icon::SplitDown)
-			.checked(split_vertical)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_split_vertical(app, id))
-			}),
-		MenuItem::new("Swap panes")
-			.lead(Icon::Swap)
-			.disabled(!split_open)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::swap_panes(app, id))
-			}),
-		MenuItem::new("Close split")
-			.lead(Icon::X)
-			.disabled(!split_open)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::close_split(app, id))
-			}),
-	];
-
-	let items = vec![
+	// The byte's own actions and the hex view's settings; jumping, search,
+	// export and the layout are the ⋯ menu's.
+	let mut items = vec![
 		MenuItem::new(format!("Copy address ({ea_str})"))
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let ea_str = ea_str.clone();
 				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
 			}),
-		MenuItem::new("Copy hex bytes")
-			.lead(Icon::Binary)
-			.disabled(!has_hex)
-			.on_click(move |doc: &mut Document| {
-				let hex_owned = hex_owned.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &hex_owned, "hex bytes"));
-			}),
-		MenuItem::new("Copy ASCII")
-			.lead(Icon::TextQuote)
-			.disabled(!has_ascii)
-			.on_click(move |doc: &mut Document| {
-				let ascii_owned = ascii_owned.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &ascii_owned, "ASCII"));
-			}),
+	];
+	if has_hex {
+		items.push(
+			MenuItem::new("Copy hex bytes")
+				.lead(Icon::Binary)
+				.on_click(move |doc: &mut Document| {
+					let hex_owned = hex_owned.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &hex_owned, "hex bytes"));
+				}),
+		);
+	}
+	if has_ascii {
+		items.push(
+			MenuItem::new("Copy ASCII")
+				.lead(Icon::TextQuote)
+				.on_click(move |doc: &mut Document| {
+					let ascii_owned = ascii_owned.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &ascii_owned, "ASCII"));
+				}),
+		);
+	}
+	items.extend([
 		MenuItem::separator(),
 		MenuItem::new("Follow in Disassembly")
 			.lead(Icon::Code)
@@ -1486,17 +1441,6 @@ pub fn hex_byte(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, hex_sel: &str,
 					super::send_op(app, id, DisasmOp::RevertPatch { ea, size: sel_len });
 				});
 			}),
-		MenuItem::new("Export data…")
-			.lead(Icon::Download)
-			.on_click(move |doc: &mut Document| {
-				let export_path = export_path.clone();
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::ExportFile {
-						kind: ExportKind::PatchedExe,
-						path: export_path.clone(),
-					});
-				});
-			}),
 		MenuItem::separator(),
 		MenuItem::submenu("Column width", col_items).lead(Icon::Grid),
 		MenuItem::submenu("Word grouping", group_items).lead(Icon::Table),
@@ -1516,26 +1460,7 @@ pub fn hex_byte(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, hex_sel: &str,
 					app.render();
 				});
 			}),
-		MenuItem::separator(),
-		MenuItem::new("Jump to address…")
-			.lead(Icon::Compass)
-			.keys("G")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::Jump {
-						query:    String::new(),
-						selected: 0,
-					});
-				});
-			}),
-		MenuItem::new("Search byte sequence…")
-			.lead(Icon::Search)
-			.keys("⌥B")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::open_search_modal(app, id, SearchKind::Bytes))
-			}),
-		MenuItem::submenu("Layout", layout_items).lead(Icon::Columns),
-	];
+	]);
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -1549,13 +1474,13 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 	let name_for_copy = name;
 
 	let copy_items = vec![
-		MenuItem::new("Copy function name")
+		MenuItem::new("Name")
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let name_for_copy = name_for_copy.clone();
 				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "function name"));
 			}),
-		MenuItem::new(format!("Copy address ({ea_str})"))
+		MenuItem::new(format!("Address ({ea_str})"))
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let ea_str = ea_str.clone();
@@ -1564,13 +1489,13 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 	];
 
 	let items = vec![
-		MenuItem::new("Jump to function")
+		MenuItem::new("Jump to")
 			.lead(Icon::ArrowRight)
 			.keys("enter")
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::jump_to(app, id, ea))
 			}),
-		MenuItem::new("Decompile function")
+		MenuItem::new("Decompile")
 			.lead(Icon::Code)
 			.keys("F5")
 			.on_click(move |doc: &mut Document| {
@@ -1614,7 +1539,7 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 				crate::view::defer(doc, move |app| super::open_xrefs_tree(app, id, ea, "to"))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Rename function…")
+		MenuItem::new("Rename…")
 			.lead(Icon::Pen)
 			.keys("N")
 			.on_click(move |doc: &mut Document| {
@@ -1623,13 +1548,13 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 					open_rename_for_ea(app, id, ea, Some(name_for_rename.clone()));
 				});
 			}),
-		MenuItem::new("Set function type…")
+		MenuItem::new("Set type…")
 			.lead(Icon::Type)
 			.keys("Y")
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| open_set_type_for_ea(app, id, ea, None))
 			}),
-		MenuItem::new("Edit function…")
+		MenuItem::new("Edit…")
 			.lead(Icon::Sliders)
 			.keys("⌥P")
 			.on_click(move |doc: &mut Document| {
@@ -1654,7 +1579,7 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 		MenuItem::separator(),
 		MenuItem::submenu("Copy", copy_items).lead(Icon::Copy),
 		MenuItem::separator(),
-		MenuItem::new("Delete function")
+		MenuItem::new("Delete")
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |doc: &mut Document| {
@@ -1675,8 +1600,8 @@ pub fn name_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String) 
 	let name_for_rename = name.clone();
 	let name_for_copy = name;
 
-	let items = vec![
-		MenuItem::new("Jump to name")
+	let mut items = vec![
+		MenuItem::new("Jump to")
 			.lead(Icon::ArrowRight)
 			.keys("enter")
 			.on_click(move |doc: &mut Document| {
@@ -1744,20 +1669,25 @@ pub fn name_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String) 
 				crate::view::defer(doc, move |app| super::toggle_bookmark(app, id, ea))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Copy name")
-			.lead(Icon::Copy)
-			.disabled(name_for_copy.is_empty())
-			.on_click(move |doc: &mut Document| {
-				let name_for_copy = name_for_copy.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "name"));
-			}),
+	];
+	if !name_for_copy.is_empty() {
+		items.push(
+			MenuItem::new("Copy name")
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let name_for_copy = name_for_copy.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "name"));
+				}),
+		);
+	}
+	items.push(
 		MenuItem::new(format!("Copy address ({ea_str})"))
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let ea_str = ea_str.clone();
 				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
 			}),
-	];
+	);
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -1782,8 +1712,9 @@ pub fn problem_row(
 		format!("{kind}: {description}")
 	};
 
-	let items = vec![
-		MenuItem::new("Jump to problem")
+	// Reanalyze program is the File menu's: it is not this problem's.
+	let mut items = vec![
+		MenuItem::new("Jump to")
 			.lead(Icon::ArrowRight)
 			.keys("enter")
 			.on_click(move |doc: &mut Document| {
@@ -1815,6 +1746,26 @@ pub fn problem_row(
 					super::send_op(app, id, DisasmOp::MakeCode { ea });
 				});
 			}),
+		MenuItem::separator(),
+		MenuItem::new(format!("Copy address ({ea_str})"))
+			.lead(Icon::Copy)
+			.on_click(move |doc: &mut Document| {
+				let ea_str = ea_str.clone();
+				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
+			}),
+	];
+	if !detail.is_empty() {
+		items.push(
+			MenuItem::new("Copy description")
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let detail = detail.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &detail, "problem"));
+				}),
+		);
+	}
+	items.extend([
+		MenuItem::separator(),
 		MenuItem::new("Undefine")
 			.lead(Icon::Eraser)
 			.keys("U")
@@ -1824,28 +1775,7 @@ pub fn problem_row(
 					super::send_op(app, id, DisasmOp::Undefine { ea });
 				});
 			}),
-		MenuItem::new("Reanalyze program")
-			.lead(Icon::Refresh)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::send_op(app, id, DisasmOp::Reanalyze { start_ea: None, end_ea: None });
-				});
-			}),
-		MenuItem::separator(),
-		MenuItem::new(format!("Copy address ({ea_str})"))
-			.lead(Icon::Copy)
-			.on_click(move |doc: &mut Document| {
-				let ea_str = ea_str.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
-			}),
-		MenuItem::new("Copy problem description")
-			.lead(Icon::Copy)
-			.disabled(detail.is_empty())
-			.on_click(move |doc: &mut Document| {
-				let detail = detail.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &detail, "problem"));
-			}),
-	];
+	]);
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -1866,8 +1796,9 @@ pub fn segment_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Strin
 		});
 	let name_for_copy = name;
 
-	let items = vec![
-		MenuItem::new("Jump to segment")
+	// Rebase program is the Edit menu's (Segments): it is not this segment's.
+	let mut items = vec![
+		MenuItem::new("Jump to")
 			.lead(Icon::ArrowRight)
 			.keys("enter")
 			.on_click(move |doc: &mut Document| {
@@ -1879,21 +1810,12 @@ pub fn segment_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Strin
 				crate::view::defer(doc, move |app| show_in_hex(app, id, ea))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Edit segment…")
+		MenuItem::new("Edit…")
 			.lead(Icon::Pen)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::open_edit_segment_modal(app, id, ea))
 			}),
-		MenuItem::new("Rebase program…")
-			.lead(Icon::Rebase)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::RebaseProgram {
-						delta_hex: String::from("0x0"),
-					});
-				});
-			}),
-		MenuItem::new("Reanalyze segment")
+		MenuItem::new("Reanalyze")
 			.lead(Icon::Refresh)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| {
@@ -1902,20 +1824,25 @@ pub fn segment_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Strin
 				});
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Copy segment name")
-			.lead(Icon::Copy)
-			.disabled(name_for_copy.is_empty())
-			.on_click(move |doc: &mut Document| {
-				let name_for_copy = name_for_copy.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "segment name"));
-			}),
+	];
+	if !name_for_copy.is_empty() {
+		items.push(
+			MenuItem::new("Copy name")
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let name_for_copy = name_for_copy.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "segment name"));
+				}),
+		);
+	}
+	items.push(
 		MenuItem::new(format!("Copy start address ({ea_str})"))
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let ea_str = ea_str.clone();
 				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
 			}),
-	];
+	);
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -1966,16 +1893,9 @@ pub fn typelib_row(
 			})
 	};
 
-	let items = vec![
+	// Load C header file… is the File menu's: it is not this library's.
+	let mut items = vec![
 		primary_item,
-		MenuItem::new("Load C header file…")
-			.lead(Icon::FilePlus)
-			.keys("⌃F9")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::LoadHeader { path: String::new() });
-				});
-			}),
 		MenuItem::separator(),
 		MenuItem::new("Refresh type libraries & signatures")
 			.lead(Icon::Refresh)
@@ -1985,15 +1905,18 @@ pub fn typelib_row(
 					super::send_op(app, id, DisasmOp::ListSignatures);
 				});
 			}),
-		MenuItem::separator(),
-		MenuItem::new("Copy library name")
-			.lead(Icon::Copy)
-			.disabled(name_for_copy.is_empty())
-			.on_click(move |doc: &mut Document| {
-				let name_for_copy = name_for_copy.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "library name"));
-			}),
 	];
+	if !name_for_copy.is_empty() {
+		items.extend([
+			MenuItem::separator(),
+			MenuItem::new("Copy name")
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let name_for_copy = name_for_copy.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "library name"));
+				}),
+		]);
+	}
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -2004,8 +1927,8 @@ pub fn string_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, text: String
 	let ea_str = fmt_ea(app, id, ea);
 	let bookmarked = is_bookmarked(app, id, ea);
 
-	let items = vec![
-		MenuItem::new("Jump to string")
+	let mut items = vec![
+		MenuItem::new("Jump to")
 			.lead(Icon::ArrowRight)
 			.keys("enter")
 			.on_click(move |doc: &mut Document| {
@@ -2044,20 +1967,25 @@ pub fn string_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, text: String
 				crate::view::defer(doc, move |app| super::toggle_bookmark(app, id, ea))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Copy string value")
-			.lead(Icon::Copy)
-			.disabled(text.is_empty())
-			.on_click(move |doc: &mut Document| {
-				let text = text.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &text, "string"));
-			}),
+	];
+	if !text.is_empty() {
+		items.push(
+			MenuItem::new("Copy text")
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let text = text.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &text, "string"));
+				}),
+		);
+	}
+	items.push(
 		MenuItem::new(format!("Copy address ({ea_str})"))
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let ea_str = ea_str.clone();
 				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
 			}),
-	];
+	);
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -2089,19 +2017,10 @@ pub fn type_row(app: &mut Tern, id: u64, x: f32, y: f32, name: String, c_decl: O
 		.clone()
 		.unwrap_or_else(|| format!("struct {name_edit} {{\n\n}};"));
 
-	let apply_label = if cursor_ea == 0 {
-		String::from("Apply type at cursor EA")
-	} else {
-		format!("Apply type at {cursor_str}")
-	};
-	let struct_label = if cursor_ea == 0 {
-		String::from("Declare struct variable at cursor EA")
-	} else {
-		format!("Declare struct variable at {cursor_str}")
-	};
-
+	// New local type… is the Types tab's +, Load C header file… the File
+	// menu's: neither is this type's. Applying needs a cursor address.
 	let mut items = vec![
-		MenuItem::new("Inspect type layout")
+		MenuItem::new("Inspect layout")
 			.lead(Icon::Eye)
 			.on_click(move |doc: &mut Document| {
 				let name_inspect = name_inspect.clone();
@@ -2109,30 +2028,34 @@ pub fn type_row(app: &mut Tern, id: u64, x: f32, y: f32, name: String, c_decl: O
 					super::request_type_detail(app, id, name_inspect.clone());
 				});
 			}),
-		MenuItem::new(apply_label)
-			.lead(Icon::Type)
-			.disabled(cursor_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				let name_apply = name_apply.clone();
-				crate::view::defer(doc, move |app| {
-					let target = fmt_ea(app, id, cursor_ea);
-					super::send_op(app, id, DisasmOp::SetType { target, decl: name_apply.clone() });
-				});
-			}),
-		MenuItem::new(struct_label)
-			.lead(Icon::Box)
-			.disabled(cursor_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				let name_struct = name_struct.clone();
-				crate::view::defer(doc, move |app| {
-					super::send_op(app, id, DisasmOp::MakeDataEx {
-						ea:          cursor_ea,
-						kind:        DataKind::Struct,
-						struct_name: Some(name_struct.clone()),
-						count:       None,
+	];
+	if cursor_ea != 0 {
+		items.extend([
+			MenuItem::new(format!("Apply type at {cursor_str}"))
+				.lead(Icon::Type)
+				.on_click(move |doc: &mut Document| {
+					let name_apply = name_apply.clone();
+					crate::view::defer(doc, move |app| {
+						let target = fmt_ea(app, id, cursor_ea);
+						super::send_op(app, id, DisasmOp::SetType { target, decl: name_apply.clone() });
 					});
-				});
-			}),
+				}),
+			MenuItem::new(format!("Declare struct variable at {cursor_str}"))
+				.lead(Icon::Box)
+				.on_click(move |doc: &mut Document| {
+					let name_struct = name_struct.clone();
+					crate::view::defer(doc, move |app| {
+						super::send_op(app, id, DisasmOp::MakeDataEx {
+							ea:          cursor_ea,
+							kind:        DataKind::Struct,
+							struct_name: Some(name_struct.clone()),
+							count:       None,
+						});
+					});
+				}),
+		]);
+	}
+	items.extend([
 		MenuItem::separator(),
 		MenuItem::new("Edit C declaration…")
 			.lead(Icon::Pen)
@@ -2148,33 +2071,14 @@ pub fn type_row(app: &mut Tern, id: u64, x: f32, y: f32, name: String, c_decl: O
 					});
 				});
 			}),
-		MenuItem::new("New local type…")
-			.lead(Icon::Plus)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::SetType {
-						target:        String::new(),
-						is_local_type: true,
-						value:         String::new(),
-					});
-				});
-			}),
-		MenuItem::new("Load C header file…")
-			.lead(Icon::FilePlus)
-			.keys("⌃F9")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::LoadHeader { path: String::new() });
-				});
-			}),
 		MenuItem::separator(),
-		MenuItem::new("Copy type name")
+		MenuItem::new("Copy name")
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let name_copy = name_copy.clone();
 				crate::view::defer(doc, move |app| copy_text(app, &name_copy, "type name"));
 			}),
-	];
+	]);
 
 	if let Some(decl) = resolved_decl {
 		items.push(
@@ -2189,7 +2093,7 @@ pub fn type_row(app: &mut Tern, id: u64, x: f32, y: f32, name: String, c_decl: O
 
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Delete local type")
+		MenuItem::new("Delete")
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |doc: &mut Document| {
@@ -2211,8 +2115,8 @@ pub fn symbol_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String
 	let name_for_rename = name.clone();
 	let name_for_copy = name;
 
-	let items = vec![
-		MenuItem::new("Jump to symbol")
+	let mut items = vec![
+		MenuItem::new("Jump to")
 			.lead(Icon::ArrowRight)
 			.keys("enter")
 			.on_click(move |doc: &mut Document| {
@@ -2251,7 +2155,7 @@ pub fn symbol_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String
 				crate::view::defer(doc, move |app| open_call_graph(app, id, ea, "both"))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Rename symbol…")
+		MenuItem::new("Rename…")
 			.lead(Icon::Pen)
 			.keys("N")
 			.on_click(move |doc: &mut Document| {
@@ -2274,20 +2178,25 @@ pub fn symbol_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String
 				crate::view::defer(doc, move |app| super::toggle_bookmark(app, id, ea))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Copy symbol name")
-			.lead(Icon::Copy)
-			.disabled(name_for_copy.is_empty())
-			.on_click(move |doc: &mut Document| {
-				let name_for_copy = name_for_copy.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "symbol name"));
-			}),
+	];
+	if !name_for_copy.is_empty() {
+		items.push(
+			MenuItem::new("Copy name")
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let name_for_copy = name_for_copy.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &name_for_copy, "symbol name"));
+				}),
+		);
+	}
+	items.push(
 		MenuItem::new(format!("Copy address ({ea_str})"))
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let ea_str = ea_str.clone();
 				crate::view::defer(doc, move |app| copy_text(app, &ea_str, "address"));
 			}),
-	];
+	);
 
 	view_menus::open_at(app, x, y, items);
 }
@@ -2299,7 +2208,7 @@ pub fn bookmark_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, note: Stri
 	let note_for_edit = note.clone();
 
 	let mut items = vec![
-		MenuItem::new("Jump to bookmark")
+		MenuItem::new("Jump to")
 			.lead(Icon::ArrowRight)
 			.keys("enter")
 			.on_click(move |doc: &mut Document| {
@@ -2323,7 +2232,7 @@ pub fn bookmark_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, note: Stri
 				crate::view::defer(doc, move |app| super::open_xrefs_tree(app, id, ea, "to"))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Edit bookmark note…")
+		MenuItem::new("Edit note…")
 			.lead(Icon::Pen)
 			.keys("⌥M")
 			.on_click(move |doc: &mut Document| {
@@ -2345,7 +2254,7 @@ pub fn bookmark_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, note: Stri
 
 	if !note.trim().is_empty() {
 		items.push(
-			MenuItem::new("Copy bookmark note")
+			MenuItem::new("Copy note")
 				.lead(Icon::Copy)
 				.on_click(move |doc: &mut Document| {
 					let note = note.clone();
@@ -2356,7 +2265,7 @@ pub fn bookmark_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, note: Stri
 
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Remove bookmark")
+		MenuItem::new("Remove")
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |doc: &mut Document| {
@@ -2371,34 +2280,15 @@ pub fn bookmark_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, note: Stri
 /// Navigation Band at `ea`.
 pub fn navband(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64) {
 	let ea_str = fmt_ea(app, id, ea);
-	let entry_ea = app
-		.stage
-		.registered::<crate::view::disasm::DisasmView>(id)
-		.map_or(0, |v| v.meta.entry_ea);
 	let bookmarked = is_bookmarked(app, id, ea);
 
+	// The pressed address's actions; the entry point and Jump anywhere are
+	// the ⋯ menu's Jump (and G).
 	let items = vec![
 		MenuItem::new(format!("Jump to {ea_str}"))
 			.lead(Icon::ArrowRight)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::jump_to(app, id, ea))
-			}),
-		MenuItem::new("Jump to entry point")
-			.lead(Icon::Compass)
-			.disabled(entry_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::jump_to(app, id, entry_ea))
-			}),
-		MenuItem::new("Jump anywhere…")
-			.lead(Icon::Search)
-			.keys("G")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::Jump {
-						query:    String::new(),
-						selected: 0,
-					});
-				});
 			}),
 		MenuItem::separator(),
 		MenuItem::new("List xrefs to…")
@@ -2516,75 +2406,6 @@ fn build_disasm_copy_submenu(
 		));
 	}
 	MenuItem::submenu("Copy", copy_items).lead(Icon::Copy)
-}
-
-fn build_jump_submenu(app: &Tern, id: u64, ea: u64) -> MenuItem {
-	let (entry_ea, has_back, has_forward) = app
-		.stage
-		.registered::<crate::view::disasm::DisasmView>(id)
-		.map_or((0, false, false), |v| {
-			(v.meta.entry_ea, !v.nav_back.is_empty(), !v.nav_forward.is_empty())
-		});
-	let bookmarked = is_bookmarked(app, id, ea);
-
-	let items = vec![
-		MenuItem::new("Jump anywhere…")
-			.lead(Icon::Search)
-			.keys("G")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::Jump {
-						query:    String::new(),
-						selected: 0,
-					});
-				});
-			}),
-		MenuItem::new("Jump to entry point")
-			.lead(Icon::ArrowRight)
-			.disabled(entry_ea == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::jump_to(app, id, entry_ea))
-			}),
-		MenuItem::separator(),
-		MenuItem::new("Previous position")
-			.lead(Icon::Back)
-			.keys("esc")
-			.disabled(!has_back)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::nav_back(app, id);
-				});
-			}),
-		MenuItem::new("Next position")
-			.lead(Icon::Forward)
-			.keys("⌥→")
-			.disabled(!has_forward)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::nav_forward(app, id);
-				});
-			}),
-		MenuItem::separator(),
-		MenuItem::new("Bookmark position…")
-			.lead(Icon::Star)
-			.keys("⌥M")
-			.checked(bookmarked)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| open_bookmark_note(app, id, ea))
-			}),
-		MenuItem::new("Jump to bookmark…")
-			.lead(Icon::List)
-			.keys("⌃M")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					super::open_modal(app, id, ActiveModal::JumpBookmark {
-						query:    String::new(),
-						selected: 0,
-					});
-				});
-			}),
-	];
-	MenuItem::submenu("Jump", items).lead(Icon::Compass)
 }
 
 fn build_xrefs_submenu(id: u64, ea: u64, target_ea: u64) -> MenuItem {
@@ -3237,10 +3058,6 @@ fn build_search_items(app: &Tern, id: u64, reg_hint: Option<String>) -> Vec<Menu
 	]
 }
 
-fn build_search_submenu(app: &Tern, id: u64, reg_hint: Option<String>) -> MenuItem {
-	MenuItem::submenu("Search", build_search_items(app, id, reg_hint)).lead(Icon::Search)
-}
-
 fn build_il_submenu(id: u64, func_ea: u64, il_levels: Vec<String>, active_il: &str) -> MenuItem {
 	let il_items: Vec<MenuItem> = il_levels
 		.into_iter()
@@ -3442,84 +3259,6 @@ fn build_drawer_submenu(app: &Tern, id: u64) -> MenuItem {
 	}
 
 	MenuItem::submenu("Bottom drawer", items).lead(Icon::DockDown)
-}
-
-fn build_view_layout_submenu(app: &Tern, id: u64) -> MenuItem {
-	let (primary_surface, split_open, split_vertical, show_bytes, demangle, insp_open) = app
-		.session
-		.pane(id)
-		.and_then(Pane::disasm)
-		.map_or((StageSurface::Linear, false, false, true, true, false), |b| {
-			(
-				b.primary_surface,
-				b.split_open,
-				b.split_vertical,
-				b.show_bytes,
-				b.demangle,
-				b.inspector_open,
-			)
-		});
-
-	let (mode_label, mode_icon) =
-		if matches!(primary_surface, StageSurface::Graph | StageSurface::CallGraph) {
-			("Linear view", Icon::List)
-		} else {
-			("Graph view", Icon::Flow)
-		};
-
-	let items = vec![
-		MenuItem::new(mode_label)
-			.lead(mode_icon)
-			.keys("space")
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_graph_mode(app, id))
-			}),
-		MenuItem::separator(),
-		MenuItem::new("Show raw opcode bytes")
-			.checked(show_bytes)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_show_bytes(app, id))
-			}),
-		MenuItem::new("Demangle symbol names")
-			.checked(demangle)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_demangle(app, id))
-			}),
-		MenuItem::separator(),
-		build_layout_presets_submenu(app, id),
-		build_primary_surface_submenu(app, id),
-		build_split_surface_submenu(app, id),
-		MenuItem::new("Split vertical")
-			.lead(Icon::SplitDown)
-			.checked(split_vertical)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_split_vertical(app, id))
-			}),
-		MenuItem::new("Swap panes")
-			.lead(Icon::Swap)
-			.disabled(!split_open)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::swap_panes(app, id))
-			}),
-		MenuItem::new("Close split (single view)")
-			.lead(Icon::X)
-			.disabled(!split_open)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::close_split(app, id))
-			}),
-		MenuItem::separator(),
-		build_sidebar_mode_submenu(app, id),
-		MenuItem::new("Toggle Inspector sheet")
-			.lead(Icon::DockRight)
-			.keys("]")
-			.checked(insp_open)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::toggle_inspector(app, id))
-			}),
-		build_drawer_submenu(app, id),
-	];
-
-	MenuItem::submenu("View & Layout", items).lead(Icon::Columns)
 }
 
 // ---------------------------------------------------------------------------

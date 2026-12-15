@@ -244,8 +244,8 @@ fn chord_item(id: u64, chord: BoardChord, icon: Option<Icon>, disabled: bool) ->
 	item
 }
 
-/// The pane menu's board rows for block `id`: the selected card's actions,
-/// the views.
+/// The pane menu's board rows for block `id` (a press off cards and lanes:
+/// their own menus hold their actions): a new card, undo, the views.
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let Some(m) = app.boards.models.get(id) else {
 		return Vec::new();
@@ -256,19 +256,24 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 			MenuItem::separator(),
 		];
 	}
-	let card = m.mirror.cursor.is_some();
-	vec![
-		chord_item(id, BoardChord::NewBelow, Some(Icon::Plus), false),
-		chord_item(id, BoardChord::Edit, Some(Icon::Pen), !card),
-		chord_item(id, BoardChord::Toggle, Some(Icon::Check), !card),
-		chord_item(id, BoardChord::Details, Some(Icon::Note), !card),
-		chord_item(id, BoardChord::Delete, Some(Icon::Trash), !card),
-		chord_item(id, BoardChord::Undo, Some(Icon::Undo), !m.history.can_undo()),
+	let hide = app
+		.session
+		.pane(id)
+		.and_then(Pane::board)
+		.is_some_and(|b| b.hide_done);
+	let mut new = chord_item(id, BoardChord::NewBelow, Some(Icon::Plus), false);
+	new.label = tr!("blocks.board.new_card").into_owned();
+	let mut items = vec![new];
+	if m.history.can_undo() {
+		items.push(chord_item(id, BoardChord::Undo, Some(Icon::Undo), false));
+	}
+	items.extend([
 		MenuItem::separator(),
-		chord_item(id, BoardChord::SwitchView, None, false),
-		chord_item(id, BoardChord::HideDone, None, false),
+		chord_item(id, BoardChord::SwitchView, Some(Icon::List), false),
+		chord_item(id, BoardChord::HideDone, None, false).checked(hide),
 		MenuItem::separator(),
-	]
+	]);
+	items
 }
 
 /// The ⋯ menu's rows: the views, lanes, undo and the file.
@@ -366,11 +371,13 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 	};
 	let here = m.board.find(card).map_or_default(|(l, _)| l);
 	let untitled = tr!("blocks.board.tasks");
+	// The other lanes: the card's own is where it already is.
 	let lanes: Vec<MenuItem> = m
 		.board
 		.lanes
 		.iter()
 		.enumerate()
+		.filter(|&(l, _)| l != here)
 		.map(|(l, lane)| {
 			MenuItem::new(
 				lane
@@ -378,20 +385,17 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 					.clone()
 					.unwrap_or_else(|| untitled.clone().into_owned()),
 			)
-			.checked(l == here)
 			.on_click(move |doc| {
-				if l != here {
-					super::defer(doc, move |app| {
-						view::dispatch_event(
-							app,
-							id,
-							"board",
-							"click",
-							&json!({ "cmd": "move_to", "card": card.0, "lane": l, "slot": 0 }).to_string(),
-						);
-						app.render();
-					});
-				}
+				super::defer(doc, move |app| {
+					view::dispatch_event(
+						app,
+						id,
+						"board",
+						"click",
+						&json!({ "cmd": "move_to", "card": card.0, "lane": l, "slot": 0 }).to_string(),
+					);
+					app.render();
+				});
 			})
 		})
 		.collect();
@@ -409,12 +413,12 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 			});
 		}
 	};
-	let items = vec![
-		MenuItem::new(BoardChord::Edit.label())
+	let mut items = vec![
+		MenuItem::new(tr!("blocks.board.edit_title"))
 			.lead(Icon::Pen)
 			.sub(chord_keys(BoardChord::Edit))
 			.on_click(run("edit")),
-		MenuItem::new(BoardChord::Details.label())
+		MenuItem::new(tr!("blocks.board.details"))
 			.lead(Icon::Note)
 			.sub(chord_keys(BoardChord::Details))
 			.on_click(run("page")),
@@ -426,7 +430,11 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 		.lead(Icon::Check)
 		.sub(chord_keys(BoardChord::Toggle))
 		.on_click(run("toggle")),
-		MenuItem::submenu(tr!("blocks.board.move_to"), lanes),
+	];
+	if !lanes.is_empty() {
+		items.push(menus::move_submenu(lanes));
+	}
+	items.extend([
 		MenuItem::separator(),
 		MenuItem::new(tr!("blocks.board.copy_as_markdown"))
 			.lead(Icon::Copy)
@@ -437,12 +445,12 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 				});
 			}),
 		MenuItem::separator(),
-		MenuItem::new(BoardChord::Delete.label())
+		MenuItem::new(tr!("blocks.board.delete"))
 			.lead(Icon::Trash)
 			.danger()
 			.sub(chord_keys(BoardChord::Delete))
 			.on_click(run("delete")),
-	];
+	]);
 	touch::haptic(app, Haptic::Medium);
 	menus::open_at(app, x, y, items);
 }
@@ -477,9 +485,22 @@ pub(super) fn open_lane_menu(app: &mut Tern, id: u64, lane: usize, at: Option<(f
 	};
 	let lanes = m.board.lanes.len();
 	let by_name = !complete && m.board.done_lane() == Some(lane);
-	let item =
-		|chord: BoardChord, icon: Option<Icon>, enabled: bool| chord_item(id, chord, icon, !enabled);
-	let items = vec![
+	// The lane's chords act on it: its press made it the board's lane.
+	let item = |chord: BoardChord, icon: Option<Icon>| chord_item(id, chord, icon, false);
+	let mut moves = Vec::new();
+	if lane > 0 {
+		let mut left = item(BoardChord::MoveLaneLeft, Some(Icon::ArrowLeft));
+		left.label = tr!("core.menus.left").into_owned();
+		moves.push(left);
+	}
+	if lane + 1 < lanes {
+		let mut right = item(BoardChord::MoveLaneRight, Some(Icon::ArrowRight));
+		right.label = tr!("core.menus.right").into_owned();
+		moves.push(right);
+	}
+	let mut rename = item(BoardChord::RenameLane, Some(Icon::Pen));
+	rename.label = tr!("blocks.board.rename").into_owned();
+	let mut items = vec![
 		MenuItem::new(tr!("blocks.board.new_card"))
 			.lead(Icon::Plus)
 			.on_click(move |doc| {
@@ -494,38 +515,37 @@ pub(super) fn open_lane_menu(app: &mut Tern, id: u64, lane: usize, at: Option<(f
 					app.render();
 				});
 			}),
-		MenuItem::new(BoardChord::RenameLane.label())
-			.lead(Icon::Pen)
-			.sub(chord_keys(BoardChord::RenameLane))
-			.on_click(move |doc| {
-				super::defer(doc, move |app| {
-					view::dispatch_event(
-						app,
-						id,
-						"board",
-						"click",
-						&json!({ "cmd": "rename_lane", "lane": lane }).to_string(),
-					);
-					app.render();
-				});
-			}),
-		item(BoardChord::NewLane, Some(Icon::Columns), true),
+		item(BoardChord::NewLane, Some(Icon::Columns)),
 		MenuItem::separator(),
-		item(BoardChord::MoveLaneLeft, Some(Icon::ArrowLeft), lane > 0),
-		item(BoardChord::MoveLaneRight, Some(Icon::ArrowRight), lane + 1 < lanes),
-		MenuItem::new(BoardChord::DoneLane.label())
-			.sub(if by_name {
-				tr!("blocks.board.by_its_name")
-			} else {
-				std::borrow::Cow::Borrowed("")
-			})
-			.checked(complete || by_name)
-			.disabled(by_name)
-			.on_click(move |doc| {
-				super::defer(doc, move |app| chord_in(app, id, BoardChord::DoneLane))
-			}),
+		rename.on_click(move |doc| {
+			super::defer(doc, move |app| {
+				view::dispatch_event(
+					app,
+					id,
+					"board",
+					"click",
+					&json!({ "cmd": "rename_lane", "lane": lane }).to_string(),
+				);
+				app.render();
+			});
+		}),
+	];
+	if !moves.is_empty() {
+		items.push(menus::move_submenu(moves));
+	}
+	// A lane done by its name stays done: its toggle would change nothing.
+	if !by_name {
+		items.push(
+			MenuItem::new(BoardChord::DoneLane.label())
+				.checked(complete)
+				.on_click(move |doc| {
+					super::defer(doc, move |app| chord_in(app, id, BoardChord::DoneLane))
+				}),
+		);
+	}
+	items.extend([
 		MenuItem::separator(),
-		MenuItem::new(BoardChord::DeleteLane.label())
+		MenuItem::new(tr!("blocks.board.delete"))
 			.lead(Icon::Trash)
 			.danger()
 			.sub(chord_keys(BoardChord::DeleteLane))
@@ -541,7 +561,7 @@ pub(super) fn open_lane_menu(app: &mut Tern, id: u64, lane: usize, at: Option<(f
 					app.render();
 				});
 			}),
-	];
+	]);
 	if let Some(invoker) = invoker.filter(|&i| app.ui.contains(i)) {
 		menus::toggle_at(app, invoker, x, y, items);
 	} else {
@@ -554,38 +574,41 @@ fn sub_menu(app: &mut Tern, id: u64, n: usize, count: usize, x: f32, y: f32) {
 	if n >= count {
 		return;
 	}
-	let items = vec![
-		MenuItem::new(tr!("blocks.board.move_up"))
-			.lead(Icon::ArrowUp)
-			.disabled(n == 0)
-			.on_click(move |doc| {
-				super::defer(doc, move |app| {
-					view::dispatch_event(
-						app,
-						id,
-						"board",
-						"click",
-						&json!({ "cmd": "sub_move", "from": n, "to": n - 1 }).to_string(),
-					);
-					app.render();
-				});
-			}),
-		MenuItem::new(tr!("blocks.board.move_down"))
-			.lead(Icon::ArrowDown)
-			.disabled(n + 1 >= count)
-			.on_click(move |doc| {
-				super::defer(doc, move |app| {
-					view::dispatch_event(
-						app,
-						id,
-						"board",
-						"click",
-						&json!({ "cmd": "sub_move", "from": n, "to": n + 1 }).to_string(),
-					);
-					app.render();
-				});
-			}),
-		MenuItem::separator(),
+	let shift = move |to: usize| {
+		move |doc: &mut stencil_ui::Document| {
+			super::defer(doc, move |app| {
+				view::dispatch_event(
+					app,
+					id,
+					"board",
+					"click",
+					&json!({ "cmd": "sub_move", "from": n, "to": to }).to_string(),
+				);
+				app.render();
+			});
+		}
+	};
+	// Only the ways the subtask can go: the first goes no higher.
+	let mut moves = Vec::new();
+	if n > 0 {
+		moves.push(
+			MenuItem::new(tr!("core.menus.up"))
+				.lead(Icon::ArrowUp)
+				.on_click(shift(n - 1)),
+		);
+	}
+	if n + 1 < count {
+		moves.push(
+			MenuItem::new(tr!("core.menus.down"))
+				.lead(Icon::ArrowDown)
+				.on_click(shift(n + 1)),
+		);
+	}
+	let mut items = Vec::new();
+	if !moves.is_empty() {
+		items.extend([menus::move_submenu(moves), MenuItem::separator()]);
+	}
+	items.push(
 		MenuItem::new(tr!("blocks.board.delete"))
 			.lead(Icon::Trash)
 			.danger()
@@ -604,7 +627,7 @@ fn sub_menu(app: &mut Tern, id: u64, n: usize, count: usize, x: f32, y: f32) {
 					app.render();
 				});
 			}),
-	];
+	);
 	touch::haptic(app, Haptic::Medium);
 	menus::open_at(app, x, y, items);
 }

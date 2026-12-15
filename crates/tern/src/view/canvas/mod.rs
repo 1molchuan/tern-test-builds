@@ -1628,8 +1628,9 @@ fn copy_png(app: &mut Tern, id: u64) {
 	});
 }
 
-/// The pane menu's canvas rows for block `id`: export and copy as a
-/// picture.
+/// The pane menu's canvas rows for block `id`: Export as ▸ and Copy as ▸
+/// a picture. A picture of an empty canvas is left out, and everything
+/// until the canvas has loaded.
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let Some(view) = app
 		.stage
@@ -1637,38 +1638,39 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	else {
 		return Vec::new();
 	};
-	let empty = view.phase != Phase::Ready || view.view.editor().doc().paint_order().is_empty();
+	if view.phase != Phase::Ready {
+		return Vec::new();
+	}
+	let empty = view.view.editor().doc().paint_order().is_empty();
 	let mut items = Vec::new();
 	#[cfg(native)]
 	{
-		let export = |label: &str, icon: Icon, what: Export, disabled: bool| {
+		let export = |label: std::borrow::Cow<'static, str>, what: Export| {
 			MenuItem::new(label)
-				.lead(icon)
-				.disabled(disabled)
 				.on_click(move |doc| super::defer(doc, move |app| export_dialog(app, id, what)))
 		};
-		items.push(export(&tr!("blocks.canvas.export_as_png"), Icon::Image, Export::Png, empty));
-		items.push(export(&tr!("blocks.canvas.export_as_svg"), Icon::Download, Export::Svg, empty));
-		items.push(export(
-			&tr!("blocks.canvas.save_as_canvas_file"),
-			Icon::Save,
-			Export::Canvas,
-			view.phase != Phase::Ready,
-		));
+		let mut exports = Vec::new();
+		if !empty {
+			exports.push(export(tr!("blocks.canvas.png_2"), Export::Png));
+			exports.push(export(tr!("blocks.canvas.svg_2"), Export::Svg));
+		}
+		exports.push(export(tr!("blocks.canvas.canvas_file_2"), Export::Canvas));
+		items.push(MenuItem::submenu(tr!("blocks.canvas.export_as"), exports).lead(Icon::Download));
 	}
-	items.push(
-		MenuItem::new(tr!("blocks.canvas.copy_as_png"))
-			.lead(Icon::Copy)
-			.disabled(empty)
-			.on_click(move |doc| super::defer(doc, move |app| copy_png(app, id))),
-	);
-	items.push(
-		MenuItem::new(tr!("blocks.canvas.copy_as_svg"))
-			.lead(Icon::Copy)
-			.disabled(empty)
-			.on_click(move |doc| super::defer(doc, move |app| copy_svg(app, id))),
-	);
-	items.push(MenuItem::separator());
+	if !empty {
+		items.push(
+			MenuItem::submenu(tr!("blocks.canvas.copy_as"), vec![
+				MenuItem::new(tr!("blocks.canvas.png"))
+					.on_click(move |doc| super::defer(doc, move |app| copy_png(app, id))),
+				MenuItem::new(tr!("blocks.canvas.svg"))
+					.on_click(move |doc| super::defer(doc, move |app| copy_svg(app, id))),
+			])
+			.lead(Icon::Copy),
+		);
+	}
+	if !items.is_empty() {
+		items.push(MenuItem::separator());
+	}
 	items
 }
 

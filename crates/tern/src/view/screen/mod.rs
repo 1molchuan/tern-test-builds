@@ -2061,16 +2061,12 @@ fn display_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	menus::toggle_below(app, anchor, items);
 }
 
-/// The pane menu's screen items for block `id`: fit or actual size,
-/// control or view only, reconnect; none for other blocks.
+/// The pane menu's screen items for block `id`: the zoom on one row (fit,
+/// actual size, out, in) and full screen; control or view only, the
+/// pointer grab while it drives, quality; reconnect. None for other blocks.
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let Some(block) = app.session.pane(id).and_then(Pane::screen) else {
 		return Vec::new();
-	};
-	let (size, actual) = if block.actual {
-		(tr!("widgets.screen.fit_to_block"), false)
-	} else {
-		(tr!("widgets.screen.actual_size"), true)
 	};
 	let (mode, control) = if block.control {
 		(tr!("widgets.screen.view_only"), false)
@@ -2078,6 +2074,32 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 		(tr!("widgets.screen.control"), true)
 	};
 	let view = app.stage.registered::<crate::view::screen::ScreenView>(id);
+	let now = view.map_or(
+		if block.actual {
+			Zoom::Scale(1.0)
+		} else {
+			Zoom::Fit
+		},
+		ScreenView::zoom,
+	);
+	let zoom_to = |icon: Icon, title: std::borrow::Cow<'static, str>, to: Zoom| menus::RowButton {
+		icon,
+		title: title.into_owned(),
+		on: now == to,
+		run: Rc::new(move |app: &mut Tern| set_zoom(app, id, to, None)),
+	};
+	let step = |icon: Icon, title: std::borrow::Cow<'static, str>, inward: bool| menus::RowButton {
+		icon,
+		title: title.into_owned(),
+		on: false,
+		run: Rc::new(move |app: &mut Tern| zoom_step(app, id, inward)),
+	};
+	let zoom = menus::icon_row(tr!("widgets.screen.zoom"), Icon::Search, vec![
+		zoom_to(Icon::Shrink, tr!("widgets.screen.fit_to_block"), Zoom::Fit),
+		zoom_to(Icon::Expand, tr!("widgets.screen.actual_size"), Zoom::Scale(1.0)),
+		step(Icon::ZoomOut, tr!("widgets.screen.zoom_out"), false),
+		step(Icon::ZoomIn, tr!("widgets.screen.zoom_in"), true),
+	]);
 	let full = view.is_some_and(|v| v.full);
 	let grabbed = view.is_some_and(ScreenView::grabbed);
 	let drives = view.is_some_and(|v| v.live(block.control));
@@ -2107,7 +2129,6 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let grab_item = MenuItem::new(tr!("widgets.screen.grab_pointer"))
 		.lead(Icon::Lock)
 		.checked(grabbed)
-		.disabled(!drives)
 		.keys(&chord(Command::ScreenGrab))
 		.on_click(move |doc: &mut Document| {
 			crate::view::defer(doc, move |app| grab(app, id, !grabbed));
@@ -2128,29 +2149,13 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 			toggle = toggle.sub(crate::view::menus::chord(&keys));
 		}
 	}
-	let mut items = vec![
-		MenuItem::new(size)
-			.lead(if actual { Icon::Expand } else { Icon::Shrink })
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					set_zoom(app, id, if actual { Zoom::Scale(1.0) } else { Zoom::Fit }, None);
-				});
-			}),
-		MenuItem::new(tr!("widgets.screen.zoom_in"))
-			.lead(Icon::ZoomIn)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| zoom_step(app, id, true));
-			}),
-		MenuItem::new(tr!("widgets.screen.zoom_out"))
-			.lead(Icon::ZoomOut)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| zoom_step(app, id, false));
-			}),
-		full_item,
-		toggle,
-		grab_item,
-	];
+	let mut items = vec![zoom, full_item, MenuItem::separator(), toggle];
+	// The grab drives the host: offered while the block does (or holds it).
+	if drives || grabbed {
+		items.push(grab_item);
+	}
 	items.extend(quality);
+	items.push(MenuItem::separator());
 	items.push(
 		MenuItem::new(tr!("widgets.screen.reconnect"))
 			.lead(Icon::Repeat)

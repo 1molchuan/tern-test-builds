@@ -1560,7 +1560,8 @@ fn chord_item(id: u64, chord: NotebookChord, icon: Option<Icon>, disabled: bool)
 }
 
 /// The pane menu's notebook rows for block `id`: run, the cell
-/// operations, the kernel.
+/// operations, the kernel. What does not apply (Undo with nothing to undo,
+/// Interrupt with nothing running) is left out.
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let Some(view) = app
 		.stage
@@ -1576,22 +1577,35 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	}
 	let can_undo = view.model.as_ref().is_some_and(Model::can_undo);
 	let busy = view.busy();
-	vec![
+	let insert = |chord: NotebookChord, icon: Icon| menus::RowButton {
+		icon,
+		title: chord_title(chord),
+		on: false,
+		run: Rc::new(move |app: &mut Tern| chord_in(app, id, chord)),
+	};
+	let mut items = vec![
 		chord_item(id, NotebookChord::Run, Some(Icon::Play), false),
 		chord_item(id, NotebookChord::RunAll, None, false),
 		MenuItem::separator(),
-		chord_item(id, NotebookChord::InsertAbove, None, false),
-		chord_item(id, NotebookChord::InsertBelow, Some(Icon::Plus), false),
+		menus::icon_row(tr!("blocks.notebook.insert_cell"), Icon::Plus, vec![
+			insert(NotebookChord::InsertAbove, Icon::ArrowUp),
+			insert(NotebookChord::InsertBelow, Icon::ArrowDown),
+		]),
 		chord_item(id, NotebookChord::Cut, Some(Icon::Scissors), false),
 		chord_item(id, NotebookChord::Copy, Some(Icon::Copy), false),
 		chord_item(id, NotebookChord::PasteBelow, Some(Icon::Clipboard), false),
 		chord_item(id, NotebookChord::Delete, Some(Icon::Trash), false),
-		chord_item(id, NotebookChord::Undo, Some(Icon::Undo), !can_undo),
-		MenuItem::separator(),
-		chord_item(id, NotebookChord::Interrupt, Some(Icon::Stop), !busy),
-		chord_item(id, NotebookChord::Restart, Some(Icon::Repeat), false),
-		MenuItem::separator(),
-	]
+	];
+	if can_undo {
+		items.push(chord_item(id, NotebookChord::Undo, Some(Icon::Undo), false));
+	}
+	items.push(MenuItem::separator());
+	if busy {
+		items.push(chord_item(id, NotebookChord::Interrupt, Some(Icon::Stop), false));
+	}
+	items.push(chord_item(id, NotebookChord::Restart, Some(Icon::Repeat), false));
+	items.push(MenuItem::separator());
+	items
 }
 
 /// The ⋯ menu's rows: every notebook command, grouped.

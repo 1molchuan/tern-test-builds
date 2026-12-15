@@ -604,13 +604,23 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 		app.ui.focus(scroll);
 	}
 	app.render();
-	let Some((root, cell, kind, prompt)) = app
+	let Some((root, cell, kind, prompt, at, count, outputs)) = app
 		.stage
 		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| {
 			let cv = v.views.get(key)?;
-			let c = v.model.as_ref()?.get(key)?;
-			Some((v.root, cv.root, c.kind, super::cells::prompt(c)))
+			let model = v.model.as_ref()?;
+			let c = model.get(key)?;
+			let at = model.cells.position(key)?;
+			Some((
+				v.root,
+				cv.root,
+				c.kind,
+				super::cells::prompt(c),
+				at,
+				model.cells.len(),
+				!c.outputs.is_empty(),
+			))
 		})
 	else {
 		return;
@@ -677,9 +687,33 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 	} else {
 		(tr!("blocks.notebook.turn_into_code"), Chord::ToCode)
 	};
+	let shift = move |chord: Chord| {
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				select(app, id, key);
+				move_cell(app, id, chord);
+			});
+		}
+	};
+	// Only the ways the cell can go: the first goes no higher.
+	let mut moves = Vec::new();
+	if at > 0 {
+		moves.push(
+			MenuItem::new(tr!("core.menus.up"))
+				.lead(Icon::ArrowUp)
+				.on_click(shift(Chord::MoveUp)),
+		);
+	}
+	if at + 1 < count {
+		moves.push(
+			MenuItem::new(tr!("core.menus.down"))
+				.lead(Icon::ArrowDown)
+				.on_click(shift(Chord::MoveDown)),
+		);
+	}
 	let mut items = vec![
 		MenuItem::bare_row(tr!("blocks.notebook.run"), tiles),
-		MenuItem::submenu(tr!("blocks.notebook.insert_cell_below"), vec![
+		MenuItem::submenu(tr!("blocks.notebook.insert_below"), vec![
 			MenuItem::new(tr!("blocks.notebook.code"))
 				.lead(Icon::Code)
 				.on_click(insert(CellKind::Code)),
@@ -694,22 +728,11 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 				Icon::Code
 			})
 			.on_click(act(into)),
-		MenuItem::new(tr!("blocks.notebook.move_up"))
-			.lead(Icon::ArrowUp)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					select(app, id, key);
-					move_cell(app, id, Chord::MoveUp);
-				});
-			}),
-		MenuItem::new(tr!("blocks.notebook.move_down"))
-			.lead(Icon::ArrowDown)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					select(app, id, key);
-					move_cell(app, id, Chord::MoveDown);
-				});
-			}),
+	];
+	if !moves.is_empty() {
+		items.push(menus::move_submenu(moves));
+	}
+	items.extend([
 		MenuItem::separator(),
 		MenuItem::new(tr!("blocks.notebook.copy"))
 			.lead(Icon::Copy)
@@ -726,8 +749,9 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 					}
 				});
 			}),
-	];
-	if kind == CellKind::Code {
+	]);
+	// Clear output only where there is output to clear.
+	if kind == CellKind::Code && outputs {
 		items.push(
 			MenuItem::new(tr!("blocks.notebook.clear_output"))
 				.lead(Icon::Eraser)
@@ -748,7 +772,8 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 					inspector(app, id, Pane::Cell);
 				});
 			}),
-		MenuItem::new(tr!("blocks.notebook.delete_cell"))
+		MenuItem::separator(),
+		MenuItem::new(tr!("blocks.notebook.delete"))
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |doc: &mut Document| {

@@ -1831,9 +1831,34 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 					super::defer(doc, move |app| profile(app, id, pid, &p_name));
 				}),
 		);
+	}
+	if !cfg!(windows) {
+		let sig = if stopped {
+			Signal::Continue
+		} else {
+			Signal::Stop
+		};
+		let targets = targets.clone();
+		items.push(
+			MenuItem::new(if stopped {
+				tr!("widgets.procs.continue")
+			} else {
+				tr!("widgets.procs.stop")
+			})
+			.lead(if stopped { Icon::Play } else { Icon::Pause })
+			.on_click(move |doc| {
+				let targets = targets.clone();
+				super::defer(doc, move |app| {
+					signal(app, hosts::host_of(id), targets, sig);
+				});
+			}),
+		);
+	}
+	if !items.is_empty() {
 		items.push(MenuItem::separator());
 	}
-	items.extend([
+	// Quit and Force Quit end the menu, as their own group.
+	let quits = [
 		MenuItem::new(if one {
 			tr!("widgets.procs.quit_2")
 		} else {
@@ -1865,32 +1890,10 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 				super::defer(doc, move |app| ask_quit(app, id, targets, helpers, true));
 			}
 		}),
-	]);
-	if !cfg!(windows) {
-		let sig = if stopped {
-			Signal::Continue
-		} else {
-			Signal::Stop
-		};
-		items.push(
-			MenuItem::new(if stopped {
-				tr!("widgets.procs.continue")
-			} else {
-				tr!("widgets.procs.stop")
-			})
-			.lead(if stopped { Icon::Play } else { Icon::Pause })
-			.on_click(move |doc| {
-				let targets = targets.clone();
-				super::defer(doc, move |app| {
-					signal(app, hosts::host_of(id), targets, sig);
-				});
-			}),
-		);
-	}
-	items.push(MenuItem::separator());
+	];
 	items.push(
 		MenuItem::new(if one {
-			tr!("widgets.procs.copy")
+			tr!("widgets.procs.copy_row")
 		} else {
 			tr!("widgets.procs.copy_rows")
 		})
@@ -1938,6 +1941,8 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 				super::defer(doc, move |app| set_query(app, id, &name));
 			}),
 	);
+	items.push(MenuItem::separator());
+	items.extend(quits);
 	menus::open_at(app, x, y, items);
 }
 
