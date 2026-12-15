@@ -236,11 +236,7 @@ pub fn open(view: &StencilView, dialog: &OpenDialog) -> DialogId {
 	let id = DialogId::next();
 	let dialog = dialog.clone();
 	present(view, move |view, window| {
-		// SAFETY: `+[NSOpenPanel openPanel]` takes no arguments and returns
-		// a panel or nil; this runs on the main thread.
-		let panel: Option<Retained<NSOpenPanel>> =
-			unsafe { msg_send![NSOpenPanel::class(), openPanel] };
-		let Some(panel) = panel else {
+		let Some(panel) = open_panel(window.mtm()) else {
 			tracing::warn!("macOS gave no open panel; the dialog answers as canceled");
 			let result = DialogResult::Open { files: Vec::new(), blobs: Vec::new() };
 			deliver(&Weak::from(view), id, result);
@@ -295,6 +291,15 @@ pub fn open(view: &StencilView, dialog: &OpenDialog) -> DialogId {
 		panel.beginSheetModalForWindow_completionHandler(window, &handler);
 	});
 	id
+}
+
+/// A new open panel, or `None` when macOS gives none (seen on macOS 27),
+/// on which objc2's `NSOpenPanel::openPanel` panics. The page file chooser
+/// (`webview`) shares it.
+pub(super) fn open_panel(_: MainThreadMarker) -> Option<Retained<NSOpenPanel>> {
+	// SAFETY: `+[NSOpenPanel openPanel]` takes no arguments and returns a
+	// panel or nil; the marker proves this runs on the main thread.
+	unsafe { msg_send![NSOpenPanel::class(), openPanel] }
 }
 
 /// Shows a save panel for `dialog` as a sheet on `view`'s window;

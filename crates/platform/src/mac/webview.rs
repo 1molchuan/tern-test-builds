@@ -77,7 +77,7 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSModalResponse,
-	NSModalResponseOK, NSOpenPanel, NSResponder, NSView,
+	NSModalResponseOK, NSResponder, NSView,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -482,7 +482,11 @@ fn choose_files(
 		done.call((std::ptr::null_mut(),));
 		return;
 	};
-	let panel = NSOpenPanel::openPanel(web.mtm());
+	let Some(panel) = super::dialog::open_panel(web.mtm()) else {
+		tracing::warn!("macOS gave no open panel; the file chooser answers as canceled");
+		done.call((std::ptr::null_mut(),));
+		return;
+	};
 	// SAFETY: plain property reads.
 	let (multiple, directories) =
 		unsafe { (parameters.allowsMultipleSelection(), parameters.allowsDirectories()) };
