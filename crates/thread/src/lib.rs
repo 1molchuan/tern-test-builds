@@ -394,6 +394,10 @@ pub fn wait_exit<T>(thread: JoinHandle<T>) {
 	{
 		use std::os::unix::thread::JoinHandleExt as _;
 		let thread = thread.into_pthread_t();
+		// std's `RawPthread` follows std's own libc, which disagrees with this
+		// crate's on musl: an integer there, a pointer here.
+		#[allow(clippy::unnecessary_cast, reason = "a no-op where both libcs agree")]
+		let thread = thread as libc::pthread_t;
 		// SAFETY: `into_pthread_t` hands over a joinable thread that nothing
 		// else joins or detaches; its exit value is not read.
 		unsafe { libc::pthread_join(thread, std::ptr::null_mut()) };
