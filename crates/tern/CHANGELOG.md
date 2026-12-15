@@ -93,7 +93,6 @@ versions (`src/changelog.rs`).
 - Renaming a tab, session or host is a plain field in a menu instead of a titled box: a blank name shows what it falls back to, and a tab offers its tidy title under the field (↓ then ↵)
 - On laptops with two graphics chips (Windows and Linux), the Automatic renderer draws with the integrated GPU so the discrete one can sleep; Settings › Advanced › Rendering › Renderer › GPU still picks it
 - Videos fill their player and show their controls on glass over the picture only while you point at it, with the file's bar on a glass sheet across the top while paused; a video sent with a prompt is a small thumbnail at its own shape, and the audio player's controls take the same rounded style
-- Videos fill their player and show their controls on glass over the picture only while you point at it, with the file's bar on a glass sheet across the top while paused; a video sent with a prompt is a small thumbnail at its own shape
 - Under the pointer, the scrollbar of terminals and agent chats stands on a rounded glass platter clear of the pane's edges and the rounded corners of the pane and the window in every layout, instead of a boxed column; in agent chats it ends above the composer, and the prompt ticks rest closer to the edge, sliding into place as you scroll or point at them
 
 #### omp & agent chats
