@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A working tab's title shimmer was barely visible in light themes, and the open tab's dimmed too far
+- Reduced stalls while redrawing windows with many styled panes and controls
 
 ## 0.9.57
 

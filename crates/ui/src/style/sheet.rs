@@ -533,7 +533,7 @@ impl Entry {
 		node: NodeId,
 		bloom: &Bloom,
 		active: &ActiveScopes,
-		contexts: &mut Contexts,
+		contexts: &mut Contexts<'_>,
 		env: Option<&css::MediaEnv>,
 	) -> Option<u32> {
 		if !doc.nodes[node].element_state.contains(self.state)
@@ -1776,7 +1776,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 	}
 	let index = &doc.styles.index;
 	let active_scopes = index.active_scopes(doc, node);
-	let mut contexts = Contexts::default();
+	let mut contexts = Contexts::for_walk(&index.scope_cache, doc);
 	let env = doc.media_env();
 	index.selectors.each(doc, node, |bucket| {
 		for entry in &bucket.entries {

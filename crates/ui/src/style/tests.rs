@@ -401,6 +401,32 @@ fn native_scope_hops_limits_and_specificity() {
 }
 
 #[test]
+fn cached_scope_roots_follow_nested_boundaries_and_moves() {
+	let mut doc = doc_with(
+		"@scope (.inner) { .row {color:rgb(3,0,0)} }
+		 @scope (.outer) { .row {color:rgb(2,0,0)} }
+		 .row {color:rgb(1,0,0)}",
+	);
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "outer");
+	let inner = el(&mut doc, outer, Tag::Div, "inner");
+	let branch = el(&mut doc, inner, Tag::Div, "");
+	let first = el(&mut doc, branch, Tag::Div, "row");
+	let second = el(&mut doc, branch, Tag::Div, "row");
+	let colors = |doc: &mut Document| {
+		[first, second].map(|row| rgba(style(doc, row).color(Property::Color))[0])
+	};
+	assert_eq!(colors(&mut doc), [3, 3]);
+	doc.remove_class(inner, "inner");
+	assert_eq!(colors(&mut doc), [2, 2]);
+	doc.add_class(inner, "inner");
+	doc.append(body, branch);
+	assert_eq!(colors(&mut doc), [1, 1]);
+	doc.append(inner, branch);
+	assert_eq!(colors(&mut doc), [3, 3]);
+}
+
+#[test]
 fn saturated_descendant_keys_keep_scope_matching_and_other_keys_precise() {
 	let mut doc = doc_with(
 		".gate *, [data-mode] *, #panel * { padding-right:1px }

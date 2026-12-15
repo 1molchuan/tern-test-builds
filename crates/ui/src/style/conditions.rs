@@ -1,5 +1,6 @@
 //! Conditions that depend on the target's ancestors rather than the viewport.
 use std::{
+	cell::RefCell,
 	hash::{Hash, Hasher},
 	rc::Rc,
 };
@@ -363,9 +364,10 @@ impl ScopeRegistry {
 /// in O(1) without re-walking ancestors on every rule match.
 #[derive(Debug, Default)]
 pub(super) struct ScopeCache {
-	epoch: Option<u64>,
-	last:  Option<(NodeId, ActiveScopes)>,
-	nodes: HashMap<NodeId, ActiveScopes>,
+	epoch:   Option<u64>,
+	last:    Option<(NodeId, ActiveScopes)>,
+	nodes:   HashMap<NodeId, ActiveScopes>,
+	nearest: HashMap<(NodeId, ScopeId), Option<Host>>,
 }
 
 impl ScopeCache {
@@ -373,6 +375,54 @@ impl ScopeCache {
 		self.epoch = None;
 		self.last = None;
 		self.nodes.clear();
+		self.nearest.clear();
+	}
+
+	fn sync(&mut self, epoch: u64) {
+		if self.epoch != Some(epoch) {
+			self.clear_all();
+			self.epoch = Some(epoch);
+		}
+	}
+
+	/// Shares an ancestor's closest scope root, including misses.
+	fn nearest(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		id: ScopeId,
+		roots: &[CompiledSelector],
+	) -> Option<Host> {
+		self.sync(doc.styles.has_epoch);
+		let mut path = SmallVec::<[NodeId; 16]>::new();
+		let mut current = node;
+		let mut root = loop {
+			if let Some(&cached) = self.nearest.get(&(current, id)) {
+				break cached;
+			}
+			let result = if roots.iter().any(|root| root.matches(doc, current)) {
+				Some(Host { node: current, hops: 0 })
+			} else if let Some(parent) = doc.nodes[current].parent {
+				path.push(current);
+				current = parent;
+				continue;
+			} else {
+				None
+			};
+			if !doc.nodes[current].children.is_empty() {
+				self.nearest.insert((current, id), result);
+			}
+			break result;
+		};
+		for ancestor in path.into_iter().rev() {
+			if let Some(root) = &mut root {
+				root.hops += 1;
+			}
+			if !doc.nodes[ancestor].children.is_empty() {
+				self.nearest.insert((ancestor, id), root);
+			}
+		}
+		root
 	}
 
 	pub(super) fn active(
@@ -381,11 +431,7 @@ impl ScopeCache {
 		doc: &Document,
 		node: NodeId,
 	) -> ActiveScopes {
-		let epoch = doc.styles.has_epoch;
-		if self.epoch != Some(epoch) {
-			self.clear_all();
-			self.epoch = Some(epoch);
-		}
+		self.sync(doc.styles.has_epoch);
 		// Probes outside a walk must see pending mutations. Don't read or
 		// publish any ancestor state until the next walk starts.
 		let cache = !doc.styles.dirty;
@@ -449,7 +495,11 @@ fn needs_context(selector: &Selector, component: bool) -> bool {
 
 #[derive(Debug)]
 enum Condition {
-	Scope { roots: Rc<[CompiledSelector]>, limits: Box<[CompiledSelector]> },
+	Scope {
+		roots:  Rc<[CompiledSelector]>,
+		limits: Box<[CompiledSelector]>,
+		id:     Option<ScopeId>,
+	},
 	Container(Rc<ContainerQuery>),
 }
 
@@ -529,7 +579,7 @@ impl Groups {
 		let group = self.intern(styles, conditions, component);
 		if let Some(group) = &group {
 			for condition in &group.chain {
-				if let Condition::Scope { roots, limits } = condition {
+				if let Condition::Scope { roots, limits, .. } = condition {
 					for root in roots.iter().chain(limits) {
 						boundary(styles, root, &subjects);
 					}
@@ -596,16 +646,18 @@ impl Conditions {
 					let limits = limits.iter().map(compile).collect();
 					// The registry matches roots without a host or enclosing scope.
 					// A negative contextual test could otherwise prune a valid rule.
-					if !roots.is_empty() && !roots.iter().any(|s| needs_context(s, component.is_some()))
-					{
+					let id = (!roots.is_empty()
+						&& !roots.iter().any(|s| needs_context(s, component.is_some())))
+					.then(|| {
 						let id = styles
 							.index
 							.scopes
 							.acquire_roots(roots.as_slice().into(), &compiled);
 						mask.insert(id);
 						ids.push(id);
-					}
-					Condition::Scope { roots: compiled, limits }
+						id
+					});
+					Condition::Scope { roots: compiled, limits, id }
 				},
 			})
 			.collect();
@@ -618,13 +670,22 @@ impl Conditions {
 	}
 
 	/// Evaluate the chain for an isolated probe or a new candidate group.
-	pub(super) fn resolve(
+	fn resolve(
 		&self,
 		doc: &Document,
 		node: NodeId,
 		active: &ActiveScopes,
 		through_part: bool,
+		cache: Option<&RefCell<ScopeCache>>,
 	) -> Option<Context> {
+		if let Some(cache) = cache
+			&& self.component.is_none()
+			&& let [Condition::Scope { roots, limits, id: Some(id) }] = self.chain.as_ref()
+			&& limits.is_empty()
+		{
+			let root = cache.borrow_mut().nearest(doc, node, *id, roots)?;
+			return Some(Context { root: Some(root.node), host: None, hops: root.hops });
+		}
 		let mut ctx = Context { root: None, host: None, hops: u32::MAX };
 		if let Some(component) = self.component {
 			let host = active.host(doc, component, through_part)?;
@@ -639,7 +700,7 @@ impl Conditions {
 		let mut outer = doc.root();
 		for condition in &self.chain {
 			match condition {
-				Condition::Scope { roots, limits } => {
+				Condition::Scope { roots, limits, .. } => {
 					let (root, hops) = css::scoped_ancestor(
 						node,
 						outer,
@@ -701,11 +762,17 @@ pub(super) struct Context {
 /// Positive and negative resolutions for one subject. The rules keep the
 /// interned chains alive throughout matching, across all candidate buckets.
 #[derive(Default)]
-pub(super) struct Contexts {
+pub(super) struct Contexts<'a> {
 	resolved: SmallVec<[(*const Conditions, bool, Option<Context>); 4]>,
+	cache:    Option<&'a RefCell<ScopeCache>>,
 }
 
-impl Contexts {
+impl<'a> Contexts<'a> {
+	/// Reuses ancestor resolutions while matching a mutation-free style pass.
+	pub(super) fn for_walk(cache: &'a RefCell<ScopeCache>, doc: &Document) -> Self {
+		Self { cache: (!doc.styles.dirty).then_some(cache), ..Self::default() }
+	}
+
 	/// Resolve each condition chain once per distinct way of crossing a host.
 	pub(super) fn get(
 		&mut self,
@@ -724,7 +791,7 @@ impl Contexts {
 		{
 			return *result;
 		}
-		let result = conditions.resolve(doc, node, active, through_part);
+		let result = conditions.resolve(doc, node, active, through_part, self.cache);
 		self.resolved.push((key, through_part, result));
 		result
 	}
