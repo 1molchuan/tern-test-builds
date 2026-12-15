@@ -1,0 +1,6 @@
+# The done card's closer look after the newest finished agent was switched to another model it has not run on yet: its row names the picked model and its level, then the model that did its work (`gpt-5.6-sol · high (was sonnet-5.5) · 41 tools · 4m 12s`).
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-done-picked.jsonl" until 2
+wait 700
+shot omp-tray-done-picked
