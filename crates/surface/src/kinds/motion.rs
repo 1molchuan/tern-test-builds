@@ -146,11 +146,9 @@ fn elapsed(cx: &mut Cx<'_>, node: &Node, el: NodeId) {
 		timer
 	};
 	cx.ui.toggle_class(el, "sf-fast", timer.fast(cx.env.now));
-	// As `View::tick`: text effects resolve styles on any write.
-	let text = timer.text(cx.env.now);
-	if cx.ui.text_content(el) != text {
-		cx.ui.set_text(el, &text);
-	}
+	// Binding a new clock can reuse the old agent's element while its
+	// ancestors move. Only ticks roll digits, never the previous clock.
+	cx.ui.commit_text(el, &timer.text(cx.env.now));
 	cx.ui.set_attr(el, "role", "timer");
 	// A stopped timer's text never changes: written here, never ticked.
 	if timer.stopped.is_some() {
