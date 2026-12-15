@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 - **Resize splits from the palette**: Grow block, Shrink block and Size block to 1/3, 1/2 or 2/3, each bindable to a key
 - **Balance splits**: Settings › Appearance › Panes › Balance splits evens out a tab's splits whenever a block opens or closes in it
 - **Word completion**: in files no language server completes, three typed letters (or Ctrl+Space) suggest words already in the file, nearest first
+- Image diffs in git changes and reviews show a before/after slider: drag the divider, or use ←/→, to compare; the header's toggle switches back to side by side
 
 #### iOS & Android
 

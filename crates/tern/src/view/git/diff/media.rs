@@ -1,4 +1,6 @@
-//! Media and binary changes: the old and new side side by side.
+//! Media and binary changes: the old and new side side by side, or a
+//! picture changed on both sides one over the other under a before/after
+//! slider.
 //!
 //! Each side that has something to show opens in a
 //! [`MediaView`](stencil_editor::MediaView), the media viewer file blocks use:
@@ -18,6 +20,12 @@
 //! its color. Keys work on the focused side (see `stencil_editor::media`);
 //! ⌘+ / ⌘− / ⌘0 anywhere on the surface zoom the compare instead of the
 //! diff text.
+//!
+//! Under the slider (`.kd-media.swipe`, unless
+//! [`diff_image_split`](stencil_git::settings::GitSettings::diff_image_split))
+//! the two viewers fill one stage; the new picture shows right of the
+//! divider ([`Cut`]), the old one left of it. The divider follows a drag,
+//! ←/→ (⇧ for bigger steps), Home/End, and a double click centers it.
 //!
 //! A 3D model asks for the files it names (materials, textures) by paths
 //! relative to its own ([`asset`]): they are read at the side's revision,
@@ -46,7 +54,7 @@ use stencil_git::{
 use stencil_i18n::tr;
 use stencil_kit::{Empty, MenuItem};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, NodeId, PointerButton, ui};
+use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ui};
 
 use super::{Zoom, split, surface, surface_mut};
 use crate::view::{
@@ -97,6 +105,10 @@ pub struct Media {
 	/// Wakes the window as the viewers' background work lands (the
 	/// repositories' waker).
 	waker: stencil_thread::Wake,
+	/// `.kd-media`, while the viewers are mounted in it.
+	host:  Option<NodeId>,
+	/// The slider's divider, `.kd-swipe-h` (its [`Cut`]).
+	grip:  NodeId,
 }
 
 /// One side's viewer, where its file is stored and the nodes around it.
@@ -147,6 +159,7 @@ pub fn clear(app: &mut Tern, id: u64) {
 		return;
 	};
 	let media = &mut diff.media;
+	media.host = None;
 	for viewer in [media.old.take(), media.new.take()].into_iter().flatten() {
 		viewer.view.unmount(ui);
 	}
@@ -204,12 +217,64 @@ pub fn mount(app: &mut Tern, id: u64, host: NodeId, assets: &Assets, labels: (St
 	};
 	let mut old_col = NodeId::default();
 	let mut new_col = NodeId::default();
+	let mut grip = NodeId::default();
 	ui!(patch &mut app.ui, host =>
 		<div class="kd-media">
 			<div ref={&mut old_col} class="kd-mcol o"/>
 			<div ref={&mut new_col} class="kd-mcol n"/>
+			<div class="kd-swipe">
+				<div ref={&mut grip} class="kd-swipe-h" role="slider" tabindex="0"
+					aria-label={tr!("git.diff_media.divider_between_old_and_new")}
+					aria-valuemin="0" aria-valuemax="100"
+					on:pointerdown={|doc, ev| {
+						if ev.button != PointerButton::Primary {
+							return;
+						}
+						ev.prevent();
+						ev.stop();
+						doc.focus(ev.current);
+						doc.set_pointer_capture(ev.current);
+						doc.add_class(ev.current, "held");
+						if let Some(c) = doc.state_mut::<Cut>(ev.current) {
+							c.held = true;
+						}
+						follow(doc, ev);
+					}}
+					on:pointermove={|doc, ev| {
+						if doc.state::<Cut>(ev.current).is_some_and(|c| c.held) {
+							follow(doc, ev);
+						}
+					}}
+					on:pointerup={|doc, ev| release(doc, ev)}
+					on:pointercancel={|doc, ev| release(doc, ev)}
+					on:lostpointercapture={|doc, ev| release(doc, ev)}
+					on:dblclick={|doc, ev| {
+						ev.stop();
+						cut(doc, ev.current, 0.5);
+					}}
+					on:keydown={|doc, ev| {
+						if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+							return;
+						}
+						let at = doc.state::<Cut>(ev.current).map_or(0.5, |c| c.at);
+						let step = if ev.mods.shift { 0.1 } else { 0.02 };
+						let to = match ev.key {
+							Some(Key::Left) => at - step,
+							Some(Key::Right) => at + step,
+							Some(Key::Home) => 0.0,
+							Some(Key::End) => 1.0,
+							_ => return,
+						};
+						ev.prevent();
+						ev.stop();
+						cut(doc, ev.current, to);
+					}}>
+					<span class="kd-swipe-k"><i:chevrons-lr/></span>
+				</div>
+			</div>
 		</div>
 	);
+	cut(&mut app.ui, grip, 0.5);
 	let link = Link::new();
 	let waker = stencil_thread::Wake::Later(app.session.repos.waker().clone());
 	let (old_id, new_id) = ids(id);
@@ -221,6 +286,95 @@ pub fn mount(app: &mut Tern, id: u64, host: NodeId, assets: &Assets, labels: (St
 		diff.media.old = old;
 		diff.media.new = new;
 		diff.media.waker = waker;
+		diff.media.host = Some(host);
+		diff.media.grip = grip;
+	}
+	layout(app, id);
+}
+
+/// Whether `assets` are a picture on both sides (by their content): the
+/// changes the before/after slider compares.
+pub fn pictures(assets: &Assets, path: &str) -> bool {
+	let picture = |side: &Side| match side {
+		Side::Media { bytes, .. } => matches!(
+			stencil_editor::sniff(Path::new(path), &bytes[..bytes.len().min(SNIFF_LEN)]),
+			Kind::Image | Kind::Vector
+		),
+		_ => false,
+	};
+	picture(&assets.old) && picture(&assets.new)
+}
+
+/// Whether block `id`'s open change is a picture on both sides.
+pub fn compares(app: &Tern, id: u64) -> bool {
+	super::open(app, id).is_some_and(|o| {
+		o.diff()
+			.and_then(|d| d.assets.as_deref())
+			.is_some_and(|a| pictures(a, &o.request.path))
+	})
+}
+
+/// Lays block `id`'s change out as the setting says (pictures side by side
+/// or under the slider).
+pub fn layout(app: &mut Tern, id: u64) {
+	let side = app.session.settings.git.diff_image_split;
+	if let Some((ui, diff)) = split(app, id) {
+		lay(ui, &diff.media, side);
+	}
+}
+
+/// Puts `media`'s two pictures one over the other under the slider
+/// (`.kd-media.swipe`) unless `side` (side by side) or a side shows no
+/// picture (empty, a card, a model or a player).
+fn lay(ui: &mut Document, media: &Media, side: bool) {
+	let Some(host) = media.host else {
+		return;
+	};
+	let pictures = [&media.old, &media.new]
+		.into_iter()
+		.all(|v| v.as_ref().is_some_and(|v| v.picture));
+	ui.toggle_class(host, "swipe", pictures && !side);
+}
+
+/// Where the before/after slider divides the stage (on its divider,
+/// `.kd-swipe-h`).
+struct Cut {
+	/// The share of the stage's width, from its left, that shows the old
+	/// picture.
+	at:   f32,
+	/// The divider is being dragged.
+	held: bool,
+}
+
+/// Moves divider `grip` to `at` (a share of the stage's width): the new
+/// picture shows right of it (`--kd-cut` on `.kd-media`).
+fn cut(doc: &mut Document, grip: NodeId, at: f32) {
+	let at = at.clamp(0.0, 1.0);
+	let held = doc.state::<Cut>(grip).is_some_and(|c| c.held);
+	doc.set_state(grip, Cut { at, held });
+	if let Some(host) = doc.parent(grip).and_then(|rail| doc.parent(rail)) {
+		doc.style(host).var("--kd-cut", at);
+	}
+	doc.set_attr(grip, "aria-valuenow", format!("{}", (at * 100.0).round()));
+}
+
+/// Moves the divider `ev` lands on under the pointer.
+fn follow(doc: &mut Document, ev: &Event) {
+	let Some(rail) = doc.parent(ev.current) else {
+		return;
+	};
+	let r = doc.rect(rail).raw();
+	cut(doc, ev.current, (ev.x - r.x) / r.w.max(1.0));
+}
+
+/// Ends a drag of the divider `ev` lands on.
+fn release(doc: &mut Document, ev: &Event) {
+	let held = doc
+		.state_mut::<Cut>(ev.current)
+		.is_some_and(|c| std::mem::take(&mut c.held));
+	if held {
+		doc.remove_class(ev.current, "held");
+		doc.release_pointer_capture();
 	}
 }
 
@@ -515,6 +669,7 @@ fn facts_line(ui: &mut Document, viewer: &mut Viewer) {
 /// models and players), swaps a picture that cannot decode for a card and
 /// keeps the facts lines in step; true while they need frames.
 pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
+	let side = app.session.settings.git.diff_image_split;
 	let Some((ui, diff)) = split(app, id) else {
 		return false;
 	};
@@ -530,6 +685,7 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 		return false;
 	}
 	let more = editor_media::tick_handles(ui, &handles, now);
+	let mut failed = false;
 	for viewer in [&mut media.old, &mut media.new].into_iter().flatten() {
 		let failure = if viewer.picture {
 			viewer
@@ -549,6 +705,7 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 				tr!("git.diff_media.can_t_show_this_image")
 			};
 			viewer.picture = false;
+			failed = true;
 			ui.remove_class(viewer.frame, "img");
 			let card = Content::Card { icon: Icon::Warn.any(), title: &title, detail: &detail };
 			let waker = &media.waker;
@@ -563,6 +720,10 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 		{
 			facts_line(ui, viewer);
 		}
+	}
+	// A picture that cannot decode leaves nothing to slide over.
+	if failed {
+		lay(ui, media, side);
 	}
 	more
 }
@@ -731,7 +892,9 @@ pub fn settled(app: &Tern, id: u64) -> bool {
 ///
 /// Each viewer side's kind and, for a picture, its zoom (percent) and
 /// rectangle in its view (`[x, y, w, h]`, CSS px), for a model its format
-/// and triangles; `null` sides show no viewer.
+/// and triangles; `null` sides show no viewer. `slider`: the share of the
+/// stage left of the divider while the pictures are under the slider, else
+/// `null`.
 pub fn state(app: &Tern, id: u64) -> serde_json::Value {
 	let side = |v: &Option<Viewer>| {
 		v.as_ref().map(|v| {
@@ -754,10 +917,19 @@ pub fn state(app: &Tern, id: u64) -> serde_json::Value {
 			}
 		})
 	};
-	surface(app, id).map_or(
-		serde_json::Value::Null,
-		|d| serde_json::json!({ "old": side(&d.media.old), "new": side(&d.media.new) }),
-	)
+	surface(app, id).map_or(serde_json::Value::Null, |d| {
+		let slider = d
+			.media
+			.host
+			.filter(|&host| app.ui.has_class(host, "swipe"))
+			.and_then(|_| app.ui.state::<Cut>(d.media.grip))
+			.map(|c| c.at);
+		serde_json::json!({
+			"old": side(&d.media.old),
+			"new": side(&d.media.new),
+			"slider": slider,
+		})
+	})
 }
 
 /// ⌘+ / ⌘− / ⌘0 while block `id`'s surface compares pictures: zooms the
@@ -837,7 +1009,27 @@ pub fn menu(app: &mut Tern, media_root: NodeId, x: f32, y: f32, pixel: bool) {
 
 #[cfg(test)]
 mod tests {
-	use super::{bytes, ids, owner, sibling};
+	use std::sync::Arc;
+
+	use stencil_git::asset::{Assets, Side};
+
+	use super::{bytes, ids, owner, pictures, sibling};
+
+	#[test]
+	fn only_a_picture_on_both_sides_slides() {
+		let png = || Side::Media {
+			size:  16,
+			lfs:   None,
+			bytes: Arc::from(&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..]),
+		};
+		let changed = Assets { old: png(), new: png() };
+		assert!(pictures(&changed, "badge.png"));
+		// Added or deleted: one side has nothing to slide over.
+		let added = Assets { old: Side::Empty, new: png() };
+		assert!(!pictures(&added, "badge.png"));
+		let deleted = Assets { old: png(), new: Side::Empty };
+		assert!(!pictures(&deleted, "badge.png"));
+	}
 
 	#[test]
 	fn sizes_read_in_binary_units() {

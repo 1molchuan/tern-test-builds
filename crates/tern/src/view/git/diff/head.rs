@@ -26,6 +26,7 @@ enum HeadAction {
 	ToggleWrap,
 	CycleWs,
 	SetSplit(bool),
+	SetImageSplit(bool),
 	Hunk(isize),
 	OpenSearch,
 	StartEdit,
@@ -57,6 +58,7 @@ pub(super) fn install(doc: &mut Document, root: NodeId, id: u64) {
 			HeadAction::ToggleWrap => toggle_wrap(app, id),
 			HeadAction::CycleWs => cycle_whitespace(app, id),
 			HeadAction::SetSplit(split) => set_split(app, split),
+			HeadAction::SetImageSplit(split) => set_image_split(app, id, split),
 			HeadAction::Hunk(delta) => hunk(app, id, delta),
 			HeadAction::OpenSearch => super::open_search(app, id),
 			HeadAction::StartEdit | HeadAction::StageFile | HeadAction::ExternalEditor => {
@@ -166,6 +168,22 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let kind = doc
 		.and_then(|d| d.assets.as_deref())
 		.map(|a| super::media::change_kind(a, &req.path));
+	// A picture changed on both sides: the layout pair picks the
+	// before/after slider or side by side instead.
+	let pictures = doc
+		.and_then(|d| d.assets.as_deref())
+		.is_some_and(|a| super::media::pictures(a, &req.path));
+	let (split, lay) = if pictures {
+		let on = app.session.settings.git.diff_image_split;
+		(on, (HeadAction::SetImageSplit(false), HeadAction::SetImageSplit(true)))
+	} else {
+		(split, (HeadAction::SetSplit(false), HeadAction::SetSplit(true)))
+	};
+	let (one_title, one_label) = if pictures {
+		(tr!("git.diff_head.slider"), tr!("git.diff_head.before_and_after_slider"))
+	} else {
+		(tr!("git.diff_head.unified"), tr!("git.diff_head.unified_view"))
+	};
 	let can_edit = open.home == Scope::Unstaged
 		&& open.mode != OpenMode::History
 		&& !open.file.as_ref().is_some_and(|f| f.binary)
@@ -355,14 +373,18 @@ pub fn sync(app: &mut Tern, id: u64) {
 					<span class="kd-w">
 						<button class="icon-btn kd-lay-u" class:on={!split}
 							aria-pressed={if split { "false" } else { "true" }}
-							title={tr!("git.diff_head.unified")} aria-label={tr!("git.diff_head.unified_view")}
-							on:click={HeadAction::SetSplit(false)}>
-							<i:unified/>
+							title={one_title} aria-label={one_label}
+							on:click={lay.0}>
+							if pictures {
+								<i:swipe/>
+							} else {
+								<i:unified/>
+							}
 						</button>
 						<button class="icon-btn kd-lay-s" class:on={split}
 							aria-pressed={if split { "true" } else { "false" }}
 							title={tr!("git.diff_head.side_by_side")} aria-label={tr!("git.diff_head.split_view")}
-							on:click={HeadAction::SetSplit(true)}>
+							on:click={lay.1}>
 							<i:split/>
 						</button>
 						<span class="kd-sep"/>
@@ -421,6 +443,18 @@ pub(super) fn set_mode(app: &mut Tern, id: u64, mode: OpenMode) {
 pub(super) fn toggle_scope(app: &mut Tern, id: u64, scope: Scope) {
 	if open(app, id).is_some_and(|o| o.request.scope != scope) {
 		git::with_repo(app, id, |repo, _| repo.toggle_scope());
+		app.render();
+	}
+}
+
+/// Shows pictures changed on both sides side by side (`split`) or under the
+/// before/after slider (persisted), laying block `id`'s out at once.
+pub(super) fn set_image_split(app: &mut Tern, id: u64, split: bool) {
+	let on = &mut app.session.settings.git.diff_image_split;
+	if *on != split {
+		*on = split;
+		app.session.save_settings();
+		super::media::layout(app, id);
 		app.render();
 	}
 }

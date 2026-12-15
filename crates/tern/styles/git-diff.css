@@ -1302,7 +1302,8 @@
 			0 1px 2px var(--black-alpha-04);
 	}
 }
-[data-theme='dark'] .gb-surface .kd-mcol {
+[data-theme='dark'] .gb-surface .kd-mcol,
+[data-theme='dark'] .gb-surface .kd-media.swipe {
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--white-alpha-05);
@@ -1375,6 +1376,122 @@
 		}
 		&.none {
 			opacity: 0.75;
+		}
+	}
+	/* a picture changed on both sides, one over the other under the
+	   before/after slider (diff/media.rs): the labels and facts keep their
+	   halves, the pictures share the stage and the new one shows right of
+	   the divider */
+	.kd-media > .kd-swipe {
+		display: none;
+	}
+	.kd-media.swipe {
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		gap: 0;
+		border-radius: 10px;
+		background: light-dark(var(--card), var(--raise));
+		box-shadow:
+			inset 0 0 0 1px var(--l2),
+			0 1px 2px var(--black-alpha-04);
+		> .kd-mcol {
+			display: contents;
+		}
+		.kd-mlab {
+			grid-row: 1;
+			min-width: 0;
+		}
+		.kd-mbox {
+			grid-row: 2;
+			grid-column: 1 / -1;
+		}
+		.kd-mmeta {
+			grid-row: 3;
+		}
+		.kd-mcol.o .kd-mlab,
+		.kd-mcol.o .kd-mmeta {
+			grid-column: 1;
+		}
+		.kd-mcol.n .kd-mlab,
+		.kd-mcol.n .kd-mmeta {
+			grid-column: 2;
+		}
+		.kd-mcol.n .kd-mlab {
+			box-shadow:
+				inset 0 -1px 0 var(--l1),
+				inset 1px 0 0 var(--l1);
+		}
+		.kd-mcol.n .kd-mbox {
+			clip-path: inset(0 0 0 calc(var(--kd-cut, 0.5) * 100%));
+		}
+		> .kd-swipe {
+			display: block;
+			position: relative;
+			grid-row: 2;
+			grid-column: 1 / -1;
+			margin: 8px;
+			pointer-events: none;
+		}
+	}
+	/* the divider: a light line down the stage with a clear glass knob */
+	.kd-swipe-h {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: calc(var(--kd-cut, 0.5) * 100%);
+		width: 24px;
+		margin-left: -12px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		pointer-events: auto;
+		cursor: ew-resize;
+		outline: none;
+		&::before {
+			content: '';
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			left: 11px;
+			width: 2px;
+			background: rgb(255 255 255 / 90%);
+			box-shadow:
+				0 0 0 0.5px rgb(0 0 0 / 20%),
+				0 0 6px rgb(0 0 0 / 30%);
+		}
+		.kd-swipe-k {
+			position: relative;
+			display: grid;
+			place-items: center;
+			width: 28px;
+			height: 28px;
+			border-radius: 50%;
+			corner-shape: round;
+			zoom: var(--tn-zoom, 1);
+			/* a control over the picture: clear glass, its glyph bold and bright */
+			color: #fff;
+			color-scheme: dark;
+			background: rgb(0 0 0 / 35%);
+			backdrop-filter: glass(clear);
+			box-shadow: var(--pop-shadow);
+			transition:
+				background 0.15s var(--ease),
+				scale 0.5s spring(500ms, 0.15);
+			.ico {
+				width: 14px;
+				height: 14px;
+			}
+		}
+		&:hover .kd-swipe-k {
+			background: rgb(0 0 0 / 45%);
+			transition-duration: 0s, 0.5s;
+		}
+		&.held .kd-swipe-k {
+			scale: 1.1;
+		}
+		&:focus-visible .kd-swipe-k {
+			box-shadow:
+				var(--pop-shadow),
+				0 0 0 2px rgb(from var(--accent) r g b/60%);
 		}
 	}
 	.kd-mcard {

@@ -124,6 +124,9 @@ pub struct GitSettings {
 	/// On a phone: side-by-side diffs (off by default: two columns crush
 	/// the code in portrait).
 	pub phone_diff_split:     bool,
+	/// A picture changed on both sides shows its old and new side by side
+	/// (else one over the other under a before/after slider).
+	pub diff_image_split:     bool,
 	/// How diffs treat whitespace (exact → ignore whitespace → ignore
 	/// formatting).
 	pub diff_whitespace:      Whitespace,
@@ -174,6 +177,7 @@ impl Default for GitSettings {
 			diff_wrap:                false,
 			phone_diff_wrap:          true,
 			phone_diff_split:         false,
+			diff_image_split:         false,
 			diff_whitespace:          Whitespace::Exact,
 			path_tree:                false,
 			ai_model:                 String::new(),

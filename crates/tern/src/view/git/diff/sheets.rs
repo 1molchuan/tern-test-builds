@@ -84,6 +84,10 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 	let settings = &app.session.settings.git;
 	let ws = settings.diff_whitespace;
 	let (wrap, split) = (super::wraps(app), super::splits(app));
+	// A picture changed on both sides: Side by side turns the before/after
+	// slider off instead.
+	let pictures = super::media::compares(app, id);
+	let split = if pictures { settings.diff_image_split } else { split };
 	let spec = Spec::new(tr!("git.diff_sheets.view"))
 		.skins(super::super::PHONE_SKINS)
 		.sub(fmt::split_path(&path).1.to_owned())
@@ -148,7 +152,13 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 			.mount(ui, group);
 		Row::new(tr!("git.diff_sheets.side_by_side"))
 			.switch(split, move |doc, on| {
-				crate::view::defer(doc, move |app| head::set_split(app, on));
+				crate::view::defer(doc, move |app| {
+					if pictures {
+						head::set_image_split(app, id, on);
+					} else {
+						head::set_split(app, on);
+					}
+				});
 			})
 			.mount(ui, group);
 		let group = phone_sheet::group(ui, parts.page, &tr!("git.diff_sheets.file"));

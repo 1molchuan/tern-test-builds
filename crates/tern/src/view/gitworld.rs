@@ -232,6 +232,9 @@ pub enum Toggle {
 	/// Side-by-side diffs.
 	#[op("split")]
 	Split,
+	/// Pictures side by side instead of under the before/after slider.
+	#[op("image-split")]
+	ImageSplit,
 	/// Wrapped lines.
 	#[op("wrap")]
 	Wrap,
@@ -450,11 +453,13 @@ impl Git {
 				let prefs = &mut app.session.settings.git;
 				let setting = match toggle {
 					Toggle::Split => &mut prefs.diff_split,
+					Toggle::ImageSplit => &mut prefs.diff_image_split,
 					Toggle::Wrap => &mut prefs.diff_wrap,
 					Toggle::Tree => &mut prefs.path_tree,
 				};
 				*setting = on.on();
 				app.session.save_settings();
+				diff::media::layout(app, id);
 				app.render();
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
@@ -1140,6 +1145,7 @@ mod tests {
 			"git context more",
 			"git context all",
 			"git set split on",
+			"git set image-split on",
 			"git set tree off",
 			"git whitespace ignore-formatting",
 			"git ai staged",

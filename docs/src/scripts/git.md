@@ -111,6 +111,7 @@ shot git-context
 | Command | Does |
 | --- | --- |
 | `git set split on\|off` | Switches side-by-side diffs. |
+| `git set image-split on\|off` | Switches a picture changed on both sides between side by side and the before/after slider. |
 | `git set wrap on\|off` | Switches line wrapping. |
 | `git set tree on\|off` | Switches file lists between a tree and a list. |
 | `git whitespace exact\|ignore-space\|ignore-formatting` | Sets whitespace comparison. |

@@ -2,5 +2,6 @@
 ready
 git open media
 zoom
+git set image-split on
 git diff "icons/mark.svg"
 shot git-image-svg
