@@ -297,6 +297,14 @@ impl Pool {
 		if !nested {
 			CATransaction::flush();
 		}
+		tracing::trace!(
+			target: "stencil_platform::drawables",
+			layer = self.monitor.id(),
+			frame,
+			nested,
+			since_lease_ms = (CACurrentMediaTime() - lease.at) * 1000.0,
+			"drawable published"
+		);
 		// Keep the front pointer in the same publication order as contents:
 		// a delayed older callback must not make the visible slot leasable.
 		let watch = tracing::enabled!(tracing::Level::TRACE) || self.monitor.collecting();
@@ -343,6 +351,12 @@ impl Pool {
 		// the screen.
 		for frame in state.settled + 1..shown {
 			self.monitor.shown(frame_id(frame), 0.0);
+			tracing::trace!(
+				target: "stencil_platform::drawables",
+				layer = self.monitor.id(),
+				frame,
+				"drawable dropped"
+			);
 		}
 		state.settled = shown;
 		drop(state);
@@ -350,6 +364,7 @@ impl Pool {
 		tracing::trace!(
 			target: "stencil_platform::drawables",
 			layer = self.monitor.id(),
+			frame = shown,
 			queued = published - shown,
 			dropped = false,
 			estimated = true,
