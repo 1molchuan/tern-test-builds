@@ -875,6 +875,8 @@ fn shell_exec_args(
 		program
 	};
 	let name = crate::profile::shell_name(shell);
+	// fish rejects a command substitution in command position (after `exec`)
+	// at parse time, so the resolved path goes through a variable.
 	let script = match name.as_str() {
 		"zsh" => {
 			r#"if [[ $1 == /* ]]; then r=$1; else r=$(builtin whence -p -- "$1" 2>/dev/null); fi; [[ -n $r ]] && builtin exec -a "$1" -- "$r" "${@:2}""#
@@ -886,7 +888,7 @@ fn shell_exec_args(
 			r#"p=$1; shift; case $p in /*) r=$p ;; *) r=; IFS=:; for d in $PATH; do [ -z "$d" ] && d=.; if [ -f "$d/$p" ] && [ -x "$d/$p" ]; then r="$d/$p"; break; fi; done ;; esac; [ -n "$r" ] && exec "$r" "$@""#
 		},
 		"fish" => {
-			r"set p $argv[2]; set rest; if test (count $argv) -gt 2; set rest $argv[3..-1]; end; if string match -q '/*' -- $p; and test -x $p; exec $p $rest; else if command -q -- $p; exec (command -s -- $p) $rest; end"
+			r"set p $argv[2]; set rest; if test (count $argv) -gt 2; set rest $argv[3..-1]; end; if string match -q '/*' -- $p; and test -x $p; exec $p $rest; else if command -q -- $p; set -l r (command -s -- $p); exec $r $rest; end"
 		},
 		_ => return None,
 	};

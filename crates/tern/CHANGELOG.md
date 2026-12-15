@@ -128,6 +128,7 @@ versions (`src/changelog.rs`).
 - `git status` counts a file whose name has spaces as one file instead of one per word
 - Tabs and window titles name the shell you picked in Settings, such as fish, instead of your login shell
 - Conflicted files in git views show their changes against HEAD, conflict markers included, instead of No textual changes
+- Panes running omp or another program come back after a restart when fish is your shell
 
 #### omp & agent chats
 
