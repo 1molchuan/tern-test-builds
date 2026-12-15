@@ -709,22 +709,27 @@ fn typed(
 	first: bool,
 ) -> usize {
 	let id = node.id();
-	if !stream || cx.env.reduce_motion || cx.st.out_of_sight() {
+	if !stream || cx.env.reduce_motion {
 		cx.st.clocks.typing.remove(id);
 		return source.len();
 	}
 	let now = cx.env.now;
+	let settle = cx.st.out_of_sight();
 	// A stream arriving as the view watches types out from its start; one
 	// on the screen the view first draws, coming into reach as it was, or
 	// starting to stream later shows what it has.
 	let epoch = cx.doc().node_epoch(node);
-	let fresh = first && cx.st.arrived(epoch);
+	let fresh = !settle && first && cx.st.arrived(cx.doc().birth_epoch(node));
 	let typing = cx
 		.st
 		.clocks
 		.typing
 		.entry(id.to_owned())
 		.or_insert_with(|| Typing::new(epoch, if fresh { 0 } else { source.len() }, now));
+	if settle {
+		typing.finish(epoch, source.len());
+		return source.len();
+	}
 	let kept = old
 		.filter(|_| !first)
 		.map(|old| text::common_prefix(old, source));
@@ -742,7 +747,7 @@ pub(crate) fn pace(cx: &mut Cx<'_>) -> bool {
 		.clocks
 		.typing
 		.iter()
-		.filter(|(_, typing)| typing.ready(now))
+		.filter(|(_, typing)| typing.ready(now, cx.st.out_of_sight()))
 		.map(|(id, _)| id.clone())
 		.collect();
 	let mut drew = false;

@@ -224,6 +224,8 @@ pub struct Node {
 	children: Vec<Arc<str>>,
 	/// Parent id (`None` for the root).
 	parent:   Option<Arc<str>>,
+	/// Stamp at which the node was added.
+	born:     u64,
 	/// Stamp of the last change to this node's own state.
 	version:  u64,
 	/// Stamp of the last change at or below this node.
@@ -678,6 +680,7 @@ impl Document {
 			chat:     part::ChatProps::default(),
 			children: Vec::new(),
 			parent:   None,
+			born:     1,
 			version:  1,
 			subtree:  1,
 			settled:  false,
@@ -798,6 +801,12 @@ impl Document {
 	#[must_use]
 	pub const fn node_epoch(&self, node: &Node) -> EpochId {
 		EpochId::new(self.instance.0, node.version)
+	}
+
+	/// Revision the node was added in, even after its content changes.
+	#[must_use]
+	pub const fn birth_epoch(&self, node: &Node) -> EpochId {
+		EpochId::new(self.instance.0, node.born)
 	}
 
 	/// Cache key for the node and every descendant.
@@ -1386,6 +1395,7 @@ impl Document {
 			.insert(index, Arc::clone(&top));
 		let stamp = self.next_stamp();
 		for mut node in built {
+			node.born = stamp;
 			node.version = stamp;
 			node.subtree = stamp;
 			self.weight += node.weight;
@@ -1513,6 +1523,7 @@ impl Document {
 			props,
 			children: Vec::new(),
 			parent: Some(Arc::clone(parent)),
+			born: 0,
 			version: 0,
 			subtree: 0,
 			settled: false,
@@ -1583,6 +1594,7 @@ impl Document {
 			if kept {
 				*node = old.remove(&node.id).expect("looked up");
 			} else {
+				node.born = stamp;
 				node.version = stamp;
 			}
 			if !kept || node.children.iter().any(|c| stamped.get(c) == Some(&stamp)) {
@@ -1971,6 +1983,7 @@ fn card_nodes(
 		props,
 		children: Vec::new(),
 		parent: Some(Arc::clone(parent)),
+		born: 0,
 		version: 0,
 		subtree: 0,
 		settled: false,

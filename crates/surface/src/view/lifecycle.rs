@@ -204,7 +204,7 @@ impl View {
 		st.look.force |= st.host.phone != env.phone;
 		st.host.phone = env.phone;
 		st.host.visible = env.visible;
-		st.host.follow(env);
+		st.host.follow(env, surface.doc().epoch());
 		st.host.listens = surface.listens();
 		// A new font, zoom or cell redraws every node; colors are CSS
 		// variables.
@@ -590,7 +590,7 @@ impl View {
 		// or stop for a capture. New Markdown roots pick this up on mount.
 		{
 			let mut st = self.st.borrow_mut();
-			st.host.follow(env);
+			st.host.follow(env, surface.doc().epoch());
 			let pace = st.transcript.paced && env.visible;
 			if std::mem::replace(&mut st.transcript.fill.measure, pace) != pace {
 				for (id, m) in st.nodes.iter().filter(|(_, m)| m.kind == Kind::Md) {

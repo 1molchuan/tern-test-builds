@@ -804,8 +804,8 @@ fn mount_units(
 /// Mounts or draws block `id` of `main` ([`sync_node`]), a unit's first.
 /// A block mounted before scrolls back rather than arriving: `.sf-back`
 /// skips its arrival animations, which would fade in every block a scroll
-/// remounts. So does one that arrived out of sight
-/// ([`State::out_of_sight`]): it is simply there once the pane shows. The
+/// remounts. So does one already present when the pane returned, even if
+/// the transcript's layout budget delayed its mount. The
 /// second result reports whether an existing stub was hydrated.
 fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	// A folded block starting a unit (the decorations of its run seat
@@ -838,7 +838,11 @@ fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	let back = prior.is_none()
 		&& (cx.st.out_of_sight()
 			|| blocks.listed.contains(id)
-			|| (blocks.replayed_through != 0 && blocks.keys[id] <= blocks.replayed_through));
+			|| (blocks.replayed_through != 0 && blocks.keys[id] <= blocks.replayed_through)
+			|| cx
+				.doc()
+				.get(id)
+				.is_some_and(|node| cx.st.settled_on_return(cx.doc().birth_epoch(node))));
 	let el = sync_node(cx, id)?;
 	if back {
 		cx.ui.add_class(el, "sf-back");

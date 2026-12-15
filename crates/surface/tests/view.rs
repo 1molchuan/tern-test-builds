@@ -458,6 +458,30 @@ fn a_stream_arriving_as_the_view_watches_types_out_and_shows_whole_when_it_ends(
 }
 
 #[test]
+fn a_stream_shows_hidden_text_on_return_and_types_only_the_next_append() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col"}]]));
+	pane.sync();
+	pane.frame(json!([["add", "m", "main", null,
+		{"id": "m", "k": "md", "p": {"text": "first ".repeat(120), "stream": true}}]]));
+	pane.sync();
+	let drawn = |pane: &Pane| pane.app.ui.text_content(pane.el("m").expect("reply drawn"));
+	assert!(drawn(&pane).matches("first").count() < 120, "the reply is still typing");
+	pane.away(true);
+	pane.frame(json!([["text", "m", "append", "away ".repeat(120)]]));
+	pane.now += 5000.0;
+	pane.away(false);
+	pane.sync();
+	assert_eq!(drawn(&pane).matches("away").count(), 120, "all hidden text is already visible");
+	pane.frame(json!([["text", "m", "append", "live ".repeat(120)]]));
+	pane.now += 16.0;
+	pane.sync();
+	let text = drawn(&pane);
+	assert_eq!(text.matches("away").count(), 120, "no hidden text is replayed");
+	assert!((1..120).contains(&text.matches("live").count()), "new text types at the usual pace");
+}
+
+#[test]
 fn a_stream_rewritten_before_the_view_syncs_types_on_from_its_new_text() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": []}]]));
@@ -3714,7 +3738,7 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 	// Shown, a jump to the end draws its visible blocks at once; hidden,
 	// 400 more blocks arrive; shown again, the host takes the view to the
 	// new end in the fit it comes back in (Tern's grid holds the end).
-	let jump_and_return = |pane: &mut Pane| {
+	let jump_and_return = |pane: &mut Pane, stream: bool| {
 		pane.scroll_end();
 		let main = pane.region();
 		pane.now += 8.0;
@@ -3730,9 +3754,17 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 			pane.sync();
 		}
 		assert!(!pane.app.ui.items_pending(main), "the jump's lookahead filled");
+		pane.view.away();
 		pane.hide(true);
 		let ops: Vec<Value> = (400..800)
-			.map(|i| json!(["add", format!("t{i}"), "main", null, block(i)]))
+			.map(|i| {
+				let mut node = block(i);
+				if stream {
+					node["k"] = json!("md");
+					node["p"]["stream"] = json!(true);
+				}
+				json!(["add", format!("t{i}"), "main", null, node])
+			})
 			.collect();
 		pane.frame(Value::Array(ops));
 		pane.hide(false);
@@ -3742,13 +3774,13 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 		jumped
 	};
 	let mut whole = open(false);
-	let (visible, eager) = jump_and_return(&mut whole);
+	let (visible, eager) = jump_and_return(&mut whole, false);
 	whole.now = 4000.0;
 	whole.sync();
 	let want = shown(&whole);
 	assert!(want.iter().any(|(text, _)| text == "block 799"), "the new end: {want:?}");
 	let mut paced = open(true);
-	let (jumped, on_jump) = jump_and_return(&mut paced);
+	let (jumped, on_jump) = jump_and_return(&mut paced, false);
 	assert_eq!(jumped, visible, "the first frame shows the same blocks at the same positions");
 	assert!(on_jump < eager, "the jump mounted {on_jump} blocks; the full window holds {eager}");
 	let main = paced.region();
@@ -3786,6 +3818,30 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 	paced.now = 4000.0;
 	paced.sync();
 	assert_eq!(shown(&paced), want);
+
+	// A delayed block can receive another append before its first draw.
+	// Even then, none of its old text plays back.
+	let mut paced = open(true);
+	jump_and_return(&mut paced, true);
+	paced.now += 8.0;
+	paced.sync();
+	let main = paced.region();
+	let delayed = paced.app.ui.mounted_items(main).start - 1;
+	let id = format!("t{delayed}");
+	paced.frame(json!([["text", id, "append", " still streaming"]]));
+	let reply = (0..40)
+		.find_map(|_| {
+			paced.now += 8.0;
+			paced.sync();
+			paced.el(&id)
+		})
+		.expect("lookahead drew the deferred reply");
+	assert!(paced.app.ui.has_class(reply, "sf-back"), "no entrance for a hidden reply");
+	assert_eq!(
+		paced.app.ui.text_content(reply),
+		format!("block {delayed} still streaming"),
+		"the reply first draws whole rather than typing the backlog"
+	);
 }
 
 #[test]

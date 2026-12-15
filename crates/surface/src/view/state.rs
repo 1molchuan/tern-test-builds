@@ -241,7 +241,7 @@ impl State {
 				.clocks
 				.typing
 				.values()
-				.all(|typing| !typing.ready(env.now))
+				.all(|typing| !typing.ready(env.now, self.out_of_sight()))
 			&& self.clocks.rails.values().all(|&t| env.now < t)
 			&& self.look.thought_lines == env.thought_lines
 			&& self
@@ -251,14 +251,19 @@ impl State {
 				.is_some_and(|d| d.holds(surface, env))
 	}
 
-	/// Whether `node` changed with the latest document change a sync drew:
-	/// it arrives as the view watches, rather than with the screen the view
-	/// first draws, or comes back into reach as it was.
+	/// Whether a node was already in the document when the view returned,
+	/// even if layout had not mounted it yet.
+	pub(crate) fn settled_on_return(&self, birth: EpochId) -> bool {
+		!birth.newer_than(self.host.settled_through)
+	}
+
+	/// Whether a node was added as the view watched, rather than coming
+	/// into reach from a document it already held.
 	pub(crate) fn arrived(&self, epoch: EpochId) -> bool {
 		// Nothing arrives with the screen first drawn, nor with a document
 		// read anew: only after a baseline of this instance.
 		let since = epoch.baseline(self.sync.since);
-		since.is_some() && epoch.newer_than(since)
+		since.is_some() && epoch.newer_than(since) && !self.settled_on_return(epoch)
 	}
 
 	/// Whether a [`View::fit`] now would find nothing due and change

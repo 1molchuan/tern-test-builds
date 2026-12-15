@@ -1711,6 +1711,9 @@ pub struct Host {
 	/// after [`View::away`]: until a later frame, what arrived meanwhile
 	/// shows as arrived ([`State::out_of_sight`]).
 	back:               Option<f64>,
+	/// The document shown on return. Its blocks are not live arrivals even
+	/// if the transcript mounts them several frames later.
+	settled_through:    Option<EpochId>,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
 	pub(crate) listens: bool,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
@@ -1728,9 +1731,10 @@ pub struct Host {
 impl Host {
 	/// Takes a sync's or fit's environment: the first one in sight after
 	/// [`View::away`] starts its frame's catch-up, a later frame ends it.
-	fn follow(&mut self, env: &Env<'_>) {
+	fn follow(&mut self, env: &Env<'_>, epoch: EpochId) {
 		if env.visible && std::mem::take(&mut self.away) {
 			self.back = Some(env.now);
+			self.settled_through = Some(epoch);
 		} else {
 			self.expire(env.now);
 		}
