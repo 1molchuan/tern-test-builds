@@ -3,7 +3,9 @@
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
-use stencil_editor::{EditorAction, EditorData, EditorPolicy};
+use stencil_editor::{
+	EditorAction, EditorData, EditorPolicy, FileView, VideoFocus, VideoHandle, VideoView,
+};
 
 use super::*;
 
@@ -73,6 +75,13 @@ pub(in crate::view) fn policy(id: u64, waker: stencil_thread::Wake) -> EditorPol
 			});
 			true
 		})),
+		video_focus: Some(VideoFocus {
+			large:  false,
+			toggle: Rc::new(move |doc, _| {
+				crate::view::defer(doc, move |app| full_screen(app, id));
+				true
+			}),
+		}),
 		paste_image: Some(Rc::new(move |doc, root| {
 			// The callback comes from the nested Markdown editor, while
 			// the clipboard payload belongs to its enclosing file view.
@@ -95,6 +104,28 @@ pub(in crate::view) fn policy(id: u64, waker: stencil_thread::Wake) -> EditorPol
 		wiki_links: true,
 		..EditorPolicy::default()
 	}
+}
+
+/// Opens file block `id`'s video large in the lightbox, going on from where
+/// it is and pausing it here (the player's full-screen button and `f`).
+fn full_screen(app: &mut Tern, id: u64) {
+	let Some(root) = file_handle(app, id)
+		.and_then(|f| f.view(&app.ui))
+		.and_then(FileView::video_root)
+	else {
+		return;
+	};
+	let video = VideoHandle::from_root(root);
+	let Some(from) = video.get(&app.ui).and_then(VideoView::handoff) else {
+		return;
+	};
+	let name = if id == crate::view::quicklook::BLOCK {
+		crate::view::quicklook::file(app).map(|f| f.name().to_owned())
+	} else {
+		app.session.pane(id).and_then(Pane::file).map(|b| b.file.name().to_owned())
+	};
+	video.with(&mut app.ui, |_, v| v.pause());
+	crate::view::lightbox::open_video(app, from, name.unwrap_or_default(), video);
 }
 
 /// Dispatches one [`EditorAction`] emitted from file block `id`'s view.

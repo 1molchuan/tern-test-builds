@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Full-screen videos**: a video in a chat or a file view opens large over the window with its full-screen button or `f`, picking up where it was, and goes back to the same moment when you close it
 - Send crash reports also sends the frozen thread’s stack trace to Stencil if Tern freezes while rendering or handling input on desktop.
 - Background profiling (Settings › Advanced › Background profiling, off by default): Tern profiles itself for a few seconds now and then while you use it and keeps a summary in the logs folder; `tern perf` prints where the time went
 - `tern remote pair` prints a code that pairs your phone with a computer that has no Tern window, such as a server you reach over SSH
@@ -47,7 +48,6 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- A video in a chat opens large over the window with its full-screen button or `f`, picking up where it was, and goes back to the chat at the same moment when you close it
 - Dismiss All Finished in an agent card's menu clears every finished subagent from the tray at once
 - Click inline code in a chat to copy it; a drag still selects, and ⌘-click and file links work as before
 - `/btw` notes have Follow up and Steer with this: follow up in the same note, or send the whole side conversation to the main chat
