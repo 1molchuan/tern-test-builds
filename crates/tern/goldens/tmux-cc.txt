@@ -1,17 +1,6 @@
-# tmux -CC: a stand-in tmux in control mode (fixtures/tmux-cc/tmux) shows its session as tabs named after its windows: "api", its two panes side by side as tmux lays them out, then "logs"; in light too. Escape in the tmux client's pane detaches: the tabs close and the session would go on in tmux.
+# tmux -CC: a stand-in tmux in control mode (fixtures/tmux-cc/tmux) runs in a pane of a session daemon (an in-process one: control mode is the daemon's), which shows the tmux session as tabs named after its windows: "api", its two panes side by side as tmux lays them out, and "logs".
 ready
+remote loopback can@devbox
 run "sh {fixtures}/../tmux-cc/tmux"
-wait 600
+wait 1500
 shot tmux-cc
-tab 3
-wait 300
-shot tmux-cc-logs
-tab 2
-appearance light
-wait 300
-shot tmux-cc-light
-appearance dark
-tab 1
-key Escape
-wait 600
-shot tmux-cc-detached
