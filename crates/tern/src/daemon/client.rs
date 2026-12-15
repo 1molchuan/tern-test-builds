@@ -252,14 +252,10 @@ pub enum Programs {
 	/// and this build's restores what it saved. Its user was told they end,
 	/// or nothing would be lost.
 	MayEnd,
-	/// Keep them running in a new daemon process of this build, never in
-	/// place, which keeps the daemon's process (macOS: renewing the code
-	/// identity privacy holds against the programs it starts), or else run
-	/// on unchanged ([`RestartError::Kept`]).
-	Renew,
 	/// End them: the daemon stops and this build's restores what it saved,
-	/// a new process (macOS: renewing the code identity where no new
-	/// process could take the programs over).
+	/// a new process (macOS: renewing the code identity privacy holds
+	/// against its programs, which keep that of the process that started
+	/// them however it is handed on).
 	End,
 }
 
@@ -268,8 +264,8 @@ pub enum Programs {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RestartError {
 	/// It could not become this build keeping its programs, which was all
-	/// [`Programs::Keep`] or [`Programs::Renew`] allowed: it runs on
-	/// unchanged, its programs with it. Why.
+	/// [`Programs::Keep`] allowed: it runs on unchanged, its programs with
+	/// it. Why.
 	#[error("{0}")]
 	Kept(String),
 	/// The restart failed: why.
@@ -787,8 +783,8 @@ impl Client {
 	/// Unless `programs` is [`Programs::End`], the daemon becomes this
 	/// executable keeping every program running ([`Restart::HandedOver`],
 	/// `Client::keep_programs`). Where it cannot, or that fails,
-	/// [`Programs::Keep`] and [`Programs::Renew`] leave it running
-	/// unchanged, this client still attached ([`RestartError::Kept`]);
+	/// [`Programs::Keep`] leaves it running unchanged, this client still
+	/// attached ([`RestartError::Kept`]);
 	/// otherwise it is asked to stop ([`Request::Stop`]: its programs end and
 	/// it saves its state), and once its socket closed this executable's
 	/// daemon starts ([`start_daemon`]: the launch agent's where it can) and
@@ -828,8 +824,7 @@ impl Client {
 	///
 	/// # Errors
 	/// [`RestartError::Kept`]: it could not become this build keeping its
-	/// programs, all [`Programs::Keep`] or [`Programs::Renew`] allowed, and
-	/// runs on unchanged.
+	/// programs, all [`Programs::Keep`] allowed, and runs on unchanged.
 	/// [`RestartError::Failed`]: the daemon stops for its user (it told this
 	/// client to quit: a successor would undo that stop), the executable or
 	/// the socket's directory is unknown, the old daemon still accepts
@@ -846,7 +841,7 @@ impl Client {
 		}
 		let exe = std::env::current_exe().map_err(|e| RestartError::Failed(e.to_string()))?;
 		if programs != Programs::End {
-			let why = match self.keep_programs(&exe, version, programs) {
+			let why = match self.keep_programs(&exe, version) {
 				Ok(()) => return Ok(Restart::HandedOver),
 				Err(why) => why,
 			};
@@ -878,20 +873,18 @@ impl Client {
 	}
 
 	/// Has the daemon (protocol level `version`) become `exe`'s build
-	/// keeping every program, as `programs` allows, for
-	/// [`Client::restart_unattached`]: done, or why not, in its user's
-	/// words.
+	/// keeping every program, for [`Client::restart_unattached`]: done, or
+	/// why not, in its user's words.
 	///
 	/// On macOS a daemon that [`hands_on`] passes them to a new daemon
 	/// process ([`Handover::Successor`]): only a new process holds the
 	/// build's code identity, which macOS privacy holds against the programs
-	/// it starts, and runs as Tern's launch agent where the daemon was
-	/// spawned (`Client::moves_to_agent`). When that fails, or elsewhere, a
-	/// daemon that [`upgrades_in_place`] becomes the build in place
-	/// ([`Handover::InPlace`]), unless the process must be new
-	/// ([`Programs::Renew`], or the move under the launch agent).
+	/// it starts from then on, and runs as Tern's launch agent where the
+	/// daemon was spawned (`Client::moves_to_agent`). When that fails, or
+	/// elsewhere, a daemon that [`upgrades_in_place`] becomes the build in
+	/// place ([`Handover::InPlace`]), unless it moves under the launch agent.
 	#[cfg(native)]
-	fn keep_programs(&self, exe: &Path, version: u32, programs: Programs) -> Result<(), String> {
+	fn keep_programs(&self, exe: &Path, version: u32) -> Result<(), String> {
 		#[cfg(target_os = "macos")]
 		if hands_on(version) {
 			let error = match self.upgrade(exe, Handover::Successor) {
@@ -899,16 +892,9 @@ impl Client {
 				Err(error) => error.to_string(),
 			};
 			tracing::warn!(error = %error, "session daemon did not hand itself on");
-			if programs == Programs::Renew || self.moves_to_agent() {
+			if self.moves_to_agent() {
 				return Err(error);
 			}
-		}
-		if programs == Programs::Renew {
-			return Err(String::from(if hands_on(version) {
-				"only macOS renews a daemon's process"
-			} else {
-				"it runs a Tern too old to hand its programs to a new process"
-			}));
 		}
 		#[cfg(target_os = "macos")]
 		if self.moves_to_agent() {
@@ -967,9 +953,9 @@ impl Client {
 	/// other folders refuse them): it runs another executable file (one an
 	/// update set aside, another copy of Tern), or it started before that
 	/// one was installed (becoming this build in place keeps the launch-time
-	/// identity). Only a new daemon process gives its programs this one
-	/// ([`Programs::Renew`]). False when the daemon's process or this
-	/// executable is unknown.
+	/// identity). Only programs a new daemon process starts get this one,
+	/// so only a restart that ends them gives it to them ([`Programs::End`]).
+	/// False when the daemon's process or this executable is unknown.
 	#[cfg(target_os = "macos")]
 	pub fn runs_other_identity(&self) -> bool {
 		let Some(&pid) = self.shared.daemon_pid.get() else {

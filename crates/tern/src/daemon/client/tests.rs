@@ -358,13 +358,6 @@ fn a_restart_keeping_programs_never_stops_a_daemon_that_cannot_hand_over() {
 	assert!(matches!(too_old, Err(RestartError::Kept(_))), "{too_old:?}");
 	let requests = std::mem::take(&mut *sent.lock());
 	assert!(requests.is_empty(), "nothing asked of a daemon too old: {requests:?}");
-
-	// A renewal keeps the programs in a new process or not at all: never in
-	// place, never ending them.
-	let renew = client.restart_unattached(wire::HANDOFF, Programs::Renew);
-	assert!(matches!(renew, Err(RestartError::Kept(_))), "{renew:?}");
-	let requests = std::mem::take(&mut *sent.lock());
-	assert!(requests.is_empty(), "a daemon too old to hand on: {requests:?}");
 }
 
 /// On macOS a daemon that hands its programs on is asked to first, and
@@ -392,10 +385,6 @@ fn a_macos_restart_hands_the_programs_to_a_new_process_first() {
 	let kept = client.restart_unattached(wire::SUCCESSOR, Programs::Keep);
 	assert_eq!(kept, Err(RestartError::Kept(String::from(NO_HANDOFF))));
 	assert_eq!(handovers(&sent), [Handover::Successor, Handover::InPlace]);
-
-	let renew = client.restart_unattached(wire::SUCCESSOR, Programs::Renew);
-	assert_eq!(renew, Err(RestartError::Kept(String::from(NO_HANDOFF))));
-	assert_eq!(handovers(&sent), [Handover::Successor], "never in place");
 
 	let older = client.restart_unattached(wire::SUCCESSOR - 1, Programs::Keep);
 	assert!(matches!(older, Err(RestartError::Kept(_))), "{older:?}");

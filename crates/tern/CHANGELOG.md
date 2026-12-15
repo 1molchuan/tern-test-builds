@@ -68,6 +68,10 @@ versions (`src/changelog.rs`).
 - Pages from a computer's `localhost` load again on iPhone after the phone was locked, without restarting Tern
 - Opening a `localhost` page again on iPhone no longer sends Tern's own gate address to the page's server
 
+#### macOS
+
+- Restart on the card saying the session daemon runs an older Tern starts your shells and agents again under the current Tern, so macOS stops refusing them Documents and other folders
+
 ## 0.9.56
 
 ### Fixed

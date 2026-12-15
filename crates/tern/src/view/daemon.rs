@@ -45,10 +45,11 @@
 //! refused Documents and other folders. `renew` shows a card at the foot
 //! of the banner stack while the attached daemon runs under another
 //! identity than this window (`Session::daemon_other_identity`): its
-//! Restart has the daemon hand every program to a new process of this
-//! build (`Programs::Renew`, from protocol 67), else stops it and starts
-//! this build's, asking first when programs would end; Later puts it away
-//! in this window.
+//! Restart stops it and starts this build's, asking first when programs
+//! would end; Later puts it away in this window. Handing the programs to a
+//! new process would not do: a program answers to macOS privacy as the
+//! process that started it, so the old one would stay behind for them
+//! under the identity refused.
 //!
 //! [`Session::stale_daemon`]: crate::session::Session::stale_daemon
 //! [`Session::replace_daemon`]: crate::session::Session::replace_daemon
@@ -413,16 +414,11 @@ pub fn renew(app: &mut Tern) {
 
 /// Mounts the card at the foot of the banner stack (the banners arrive
 /// above it): what is wrong, what a restart does to the daemon's programs
-/// (they keep running where it hands them to a new process), Later and
-/// Restart. Its slot.
+/// (they start again), Later and Restart. Its slot.
 #[cfg(target_os = "macos")]
 fn mount_renew(app: &mut Tern) -> NodeId {
 	let stack = super::banners::root(app);
-	let programs = if app.session.daemon_renews_keeping_programs() {
-		tr!("stage.daemon.renew_keeps_everything")
-	} else {
-		tr!("stage.daemon.renew_restarts_shells")
-	};
+	let programs = tr!("stage.daemon.renew_restarts_shells");
 	let body = tr!("stage.daemon.renew_detail", programs = &programs);
 	let ui = &mut app.ui;
 	let mut card = NodeId::default();
@@ -456,34 +452,17 @@ fn later(app: &mut Tern) {
 	app.render();
 }
 
-/// The card's Restart: has the daemon hand every program to a new process
-/// of this build ([`Programs::Renew`]) where it can, else, or when that
-/// fails, stops it and starts this build's ([`renew_ending`]).
+/// The card's Restart: stops the daemon and starts this build's
+/// ([`renew_now`]), its programs ending, asking first unless nothing would
+/// be lost ([`Session::daemon_restart_loses_nothing`], which asks the
+/// daemon).
+///
+/// [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
 #[cfg(target_os = "macos")]
 fn renew_daemon(app: &mut Tern) {
 	if app.daemon_ux.renew.asking {
 		return;
 	}
-	if app.session.daemon_renews_keeping_programs() {
-		tracing::info!("renewing the session daemon's process, keeping its programs");
-		let kept = app.session.restart_daemon(Programs::Renew);
-		app.render();
-		if let Some(why) = kept {
-			renew_ending(app, Some(&why));
-		}
-		return;
-	}
-	renew_ending(app, None);
-}
-
-/// Stops the daemon and starts this build's ([`renew_now`]), its programs
-/// ending, asking first unless nothing would be lost
-/// ([`Session::daemon_restart_loses_nothing`], which asks the daemon);
-/// `kept`: why it just could not hand them to a new process.
-///
-/// [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
-#[cfg(target_os = "macos")]
-fn renew_ending(app: &mut Tern, kept: Option<&str>) {
 	if app.session.daemon_restart_loses_nothing() {
 		renew_now(app);
 		return;
@@ -491,20 +470,12 @@ fn renew_ending(app: &mut Tern, kept: Option<&str>) {
 	const ENDS: &str = "Programs are running in it, in this window or others. Restarting it ends \
 	                    them: omp sessions resume, agents and editors start again, other panes \
 	                    come back as shells with their scrollback.";
-	let detail = match kept {
-		Some(why) => tr!(
-			"stage.daemon.it_couldn_t_hand_them_to_a",
-			why = AsRef::<str>::as_ref(&why),
-			ENDS = AsRef::<str>::as_ref(&ENDS),
-		),
-		None => String::from(ENDS),
-	};
 	app.daemon_ux.renew.asking = true;
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
 		message:  tr!("stage.daemon.restart_the_session_daemon_and_end_its").into_owned(),
-		detail:   Some(detail),
+		detail:   Some(String::from(ENDS)),
 		buttons:  vec![
 			tr!("stage.daemon.restart").into_owned(),
 			tr!("stage.daemon.cancel").into_owned(),
