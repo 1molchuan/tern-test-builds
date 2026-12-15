@@ -12,3 +12,8 @@ shot omp-tool-wait-intent
 size 1280 800
 wait 300
 shot omp-tool-wait-narrow
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-wait.jsonl" from 2 until 3
+wait 300
+shot omp-tool-wait-folded

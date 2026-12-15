@@ -103,9 +103,12 @@
 		letter-spacing: -0.006em;
 		color: var(--t1);
 	}
-	.sf-tool[data-role='omp.tool.wait'].clamp-children .sf-tool-title {
-		align-self: center;
-		text-box: trim-both cap alphabetic;
+	.sf-tool[data-role='omp.tool.wait'].clamp-children .sf-tool-line {
+		align-self: stretch;
+		align-items: center;
+		> .sf-tool-title {
+			text-box: trim-both cap alphabetic;
+		}
 	}
 	.sf-tool-target {
 		flex: 0 1 auto;
