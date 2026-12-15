@@ -541,6 +541,35 @@ pub fn children(pid: u32, room: &mut [libc::pid_t]) -> impl Iterator<Item = u32>
 		.filter(|&child| child > 0)
 }
 
+/// The executables of every process this user can see (`proc_listallpids`,
+/// then `proc_pidpath` each; processes that ended meanwhile are skipped).
+#[cfg(target_os = "macos")]
+pub fn executables() -> Vec<std::path::PathBuf> {
+	// SAFETY: a null buffer asks for the count only.
+	let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+	let Ok(count) = usize::try_from(count) else {
+		return Vec::new();
+	};
+	// Room for processes started since the count.
+	let mut pids = vec![0 as libc::pid_t; count + 64];
+	let size = libc::c_int::try_from(size_of_val(pids.as_slice())).unwrap_or(libc::c_int::MAX);
+	// SAFETY: `pids` is valid for writes of `size` bytes.
+	let written = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+	pids.truncate(usize::try_from(written).unwrap_or(0).min(pids.len()));
+	let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+	pids
+		.into_iter()
+		.filter(|&pid| pid > 0)
+		.filter_map(|pid| {
+			// SAFETY: `buf` is valid for writes of its length, which is passed.
+			let len =
+				unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+			let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
+			Some(std::path::PathBuf::from(String::from_utf8_lossy(&buf[..len]).into_owned()))
+		})
+		.collect()
+}
+
 /// Makes this process the leader of a new session and of a new process group
 /// in it, without a controlling terminal (`setsid`). Async-signal-safe, so a
 /// `pre_exec` hook may call it between fork and exec.

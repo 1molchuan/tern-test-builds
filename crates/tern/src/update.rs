@@ -934,7 +934,7 @@ impl Install {
 					.and_then(|r| r.strip_prefix(n.as_str()))
 					.is_some_and(|r| r.starts_with(".old-") || r.starts_with(".new-"))
 			});
-			if aside {
+			if aside && !runs_from(&entry.path()) {
 				let _ = remove(&entry.path());
 			}
 		}
@@ -1027,6 +1027,21 @@ pub fn replaced(exe: &Path) -> bool {
 			.to_str()
 			.is_some_and(|name| name.starts_with('.') && name.contains(".old-"))
 	})
+}
+
+/// Whether a running process's executable lies in `path`. On macOS an old
+/// daemon left reaping the programs it handed on runs from the bundle an
+/// install set aside, and privacy (TCC) holds those programs against it by
+/// its executable's path: with the bundle deleted it can't, and they lose
+/// iCloud Drive and Tern's other grants. Elsewhere nothing needs the path.
+#[cfg(target_os = "macos")]
+fn runs_from(path: &Path) -> bool {
+	stencil_sys::process::executables().iter().any(|exe| exe.starts_with(path))
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn runs_from(_path: &Path) -> bool {
+	false
 }
 
 /// Deletes a file, a symlink or a folder with everything in it.
@@ -1443,7 +1458,7 @@ impl Store {
 		};
 		for entry in entries.flatten() {
 			let name = entry.file_name();
-			if entry.path().is_dir() && keep.is_none_or(|k| name != k) {
+			if entry.path().is_dir() && keep.is_none_or(|k| name != k) && !runs_from(&entry.path()) {
 				let _ = fs::remove_dir_all(entry.path());
 			}
 		}
