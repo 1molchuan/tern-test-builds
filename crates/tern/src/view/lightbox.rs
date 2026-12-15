@@ -393,10 +393,12 @@ pub fn open_model(app: &mut Tern, lang: &str, source: String) {
 	app.render();
 }
 
-/// Shows a video large over the window (a media slot's full-screen button,
-/// or `f` on its player), going on from `from`. Its player's own button
-/// (Exit full screen) and `f` close it like Esc; closing hands where it
-/// got to back to `back`, the player it came from.
+/// Shows a video large over the window, going on from `from`.
+///
+/// A media slot's or file view's full-screen button (or `f` on its player)
+/// opens it. Its player's own button (Exit full screen) and `f` close it
+/// like Esc; closing hands where it got to back to `back`, the player it
+/// came from.
 pub fn open_video(app: &mut Tern, from: Handoff, name: String, back: VideoHandle) {
 	close(app);
 	super::menus::close(app);
