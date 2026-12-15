@@ -257,6 +257,7 @@ versions (`src/changelog.rs`).
 
 - With a browser page focused, ⌘F's find field takes what you type instead of the page's own shortcuts
 - Key sequences such as ctrl+b>h work while a browser page has focus
+- ⌥ shortcuts such as ⌥X and ⌥N work while a browser block's page has focus on macOS
 
 ## 0.9.56
 

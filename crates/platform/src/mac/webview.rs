@@ -183,19 +183,22 @@ impl Target {
 		self.escapes.set(escapes);
 	}
 
-	/// Hands key press `event` to the app when it is a plain Escape the app
-	/// asked to get before the page ([`WebViewLook::escapes`]); whether the
-	/// app consumed it. `false` for every other key, and for an Escape the
-	/// app left: those are the page's.
+	/// Hands key press `event` to the app first when it is a plain Escape
+	/// the app asked to get before the page ([`WebViewLook::escapes`]) or
+	/// an ⌥ chord (⌘ and ⌃ chords already pass `performKeyEquivalent:`
+	/// first), as on Linux and Windows: the app's ⌥ shortcuts work with a
+	/// page focused. Whether the app consumed it; the keys it left, and
+	/// every other key, are the page's.
 	pub(super) fn escaped(&self, event: &NSEvent) -> bool {
+		let flags = event.modifierFlags();
 		let held = NSEventModifierFlags::Command
 			| NSEventModifierFlags::Control
 			| NSEventModifierFlags::Option
 			| NSEventModifierFlags::Shift;
-		self.escapes.get()
-			&& event.keyCode() == vk::ESCAPE
-			&& !event.modifierFlags().intersects(held)
-			&& self.view.load().is_some_and(|view| view.page_escape(event))
+		let escape = self.escapes.get() && event.keyCode() == vk::ESCAPE && !flags.intersects(held);
+		let option = flags.contains(NSEventModifierFlags::Option)
+			&& !flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control);
+		(escape || option) && self.view.load().is_some_and(|view| view.page_escape(event))
 	}
 
 	/// The app's view, while it is open.
@@ -311,9 +314,9 @@ define_class!(
 			if webinput::stray(event) {
 				return;
 			}
-			// The app's first where it asked ([`WebViewLook::escapes`]),
-			// unless a driver plays the key into the page or it ends an
-			// input method's composition there.
+			// The app's first for ⌥ chords and where it asked
+			// ([`WebViewLook::escapes`]), unless a driver plays the key into
+			// the page or it ends an input method's composition there.
 			if !webinput::playing() && !self.composing() && self.ivars().escaped(event) {
 				return;
 			}
