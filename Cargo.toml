@@ -1329,11 +1329,15 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 # the port, again until it goes through. The changes are also kept as
 # vendor/mio.patch, to reapply on an upgrade; drop it once upstream retries
 # such sockets and posts no needless wakes.
+# Syntect 5.3.0 propagates lazy regex compilation failures (including
+# Oniguruma running out of memory) through parsing errors instead of
+# panicking. Reapply vendor/syntect.patch until upstream does the same.
 [patch.crates-io]
 android-activity = { path = "vendor/android-activity" }
 khronos-egl = { path = "vendor/khronos-egl" }
 merman-render = { path = "vendor/merman-render" }
 mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
+syntect = { path = "vendor/syntect" }
 tracing-core = { path = "vendor/tracing-core" }
 x11rb = { path = "vendor/x11rb" }

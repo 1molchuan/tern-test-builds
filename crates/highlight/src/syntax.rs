@@ -87,7 +87,7 @@ impl Lang {
 	/// A fresh parser state for this grammar (the start of a text).
 	pub(super) fn fresh(&self) -> Parser {
 		Parser {
-			set:   Arc::clone(&self.set),
+			lang:  self.clone(),
 			parse: ParseState::new(self.syntax()),
 			stack: ScopeStack::new(),
 		}
@@ -118,8 +118,8 @@ impl Eq for Lang {}
 /// set whose contexts the state indexes (the only set it lexes with).
 #[derive(Clone)]
 pub struct Parser {
-	/// The set it lexes with.
-	set:   Arc<Grammars>,
+	/// The grammar it lexes with.
+	lang:  Lang,
 	/// syntect's parser state.
 	parse: ParseState,
 	/// The scopes open at this point.
@@ -134,7 +134,7 @@ impl Parser {
 		line: &str,
 		emit: Option<&mut dyn FnMut(Token, Range<usize>)>,
 	) -> bool {
-		scan_line(line, &self.set.set, &mut self.parse, &mut self.stack, emit)
+		scan_line(line, &self.lang, &mut self.parse, &mut self.stack, emit)
 	}
 
 	/// Parses `line` (with its line break), advancing the state, and returns
@@ -147,7 +147,7 @@ impl Parser {
 
 	/// The set it lexes with.
 	pub(super) const fn grammars(&self) -> &Arc<Grammars> {
-		&self.set
+		&self.lang.set
 	}
 
 	/// The scopes open at this point.
@@ -160,7 +160,7 @@ impl Parser {
 /// Equal states of the same set: lexing on from either gives the same spans.
 impl PartialEq for Parser {
 	fn eq(&self, other: &Self) -> bool {
-		Arc::ptr_eq(&self.set, &other.set) && self.parse == other.parse && self.stack == other.stack
+		self.lang == other.lang && self.parse == other.parse && self.stack == other.stack
 	}
 }
 
@@ -734,20 +734,27 @@ impl HighlightStream {
 	}
 }
 
-/// Parses `line` (with its line break) with `ss`, the set `parse` started
-/// on, advancing `parse` and `stack`, and hands `emit` each categorized run
-/// in order (within the line's body, unmerged); without `emit` it only
-/// advances the state. A parse error leaves the line plain and returns
-/// `false`.
+/// Parses `line` (with its line break), advancing `parse` and `stack` for
+/// `lang`, and hands `emit` each categorized run in order (within the line's
+/// body, unmerged); without `emit` it only advances the state. On a parse
+/// error the line stays plain and the next line starts with a fresh state.
 fn scan_line(
 	line: &str,
-	ss: &SyntaxSet,
+	lang: &Lang,
 	parse: &mut ParseState,
 	stack: &mut ScopeStack,
 	mut emit: Option<&mut dyn FnMut(Token, Range<usize>)>,
 ) -> bool {
-	let Ok(ops) = parse.parse_line(line, ss) else {
-		return false;
+	let ops = match parse.parse_line(line, &lang.set.set) {
+		Ok(ops) => ops,
+		Err(error) => {
+			tracing::debug!(grammar = lang.name(), %error, "grammar failed to parse a line");
+			// Syntect may have applied some grammar transitions before it failed.
+			// We haven't applied their scope operations, so reset both states.
+			*parse = ParseState::new(lang.syntax());
+			*stack = ScopeStack::new();
+			return false;
+		},
 	};
 	let body = line.trim_end_matches(['\n', '\r']).len();
 	let mut run = |range: Range<usize>, stack: &ScopeStack| {
@@ -1063,10 +1070,9 @@ mod tests {
 			("sk", "kernel k(a: global bf16[M, K]) threads(128) { let x = a[0, 0]; }\n"),
 			("blade", "@if($a) {{ $b }} @endif\n@php $c = 1; @endphp\n{{-- note --}}\n"),
 		] {
-			let lang_ref = lookup(lang).unwrap_or_else(|| panic!("{lang}"));
-			let Parser { set, mut parse, .. } = lang_ref.fresh();
+			let mut parser = lookup(lang).unwrap_or_else(|| panic!("{lang}")).fresh();
 			for line in LinesWithEndings::from(code) {
-				assert!(parse.parse_line(line, &set.set).is_ok(), "{lang}: {line:?}");
+				assert!(parser.scan(line, None), "{lang}: {line:?}");
 			}
 		}
 	}
@@ -1150,17 +1156,65 @@ mod tests {
 		assert_eq!(find("rs"), Some("Rust"));
 		let ini = set.find_syntax_by_token("ini").expect("INI");
 		assert_eq!(ini.file_extensions, ["ini"], "the user's INI replaced bat's");
-		let mut parse = ParseState::new(set.find_syntax_by_token("zed").expect("Zed"));
-		let mut stack = ScopeStack::new();
-		let mut tokens = Vec::new();
-		scan_line(
-			"widget # c\n",
-			&set,
-			&mut parse,
-			&mut stack,
-			Some(&mut |token, range| tokens.push((token, range))),
-		);
+		let set = Arc::new(Grammars { set, generation: 0 });
+		let mut parser = lookup_in(&set, "zed").expect("Zed").fresh();
+		let (tokens, parsed) = parser.highlight("widget # c\n");
+		assert!(parsed);
 		assert_eq!(tokens, [(Token::Keyword, 0..6), (Token::Comment, 7..10)]);
+	}
+
+	#[test]
+	fn lazy_regex_error_discards_line_and_resets_state() {
+		use syntect::parsing::{ParsingError, Regex, SyntaxSetBuilder, syntax_definition::Pattern};
+
+		let mut grammar = SyntaxDefinition::load_from_str(
+			r#"name: Broken
+scope: source.broken
+contexts:
+  main:
+    - match: 'word'
+      scope: keyword.control.broken
+    - match: '^>'
+      push: outer
+  outer:
+    - meta_scope: comment.block.broken
+    - match: '"'
+      push: broken
+  broken:
+    - meta_scope: string.quoted.broken
+    - match: '"'
+      pop: true
+"#,
+			true,
+			None,
+		)
+		.expect("a grammar with a nested context");
+		// Simulate a bad lazy compile from a grammar dump after the parser has
+		// pushed a nested context in a line that also has an earlier scope.
+		let broken = grammar
+			.contexts
+			.get_mut("broken")
+			.expect("the nested context");
+		let Pattern::Match(pattern) = &mut broken.patterns[0] else {
+			panic!("expected the closing quote pattern");
+		};
+		pattern.regex = Regex::new("(".into());
+		let mut builder = SyntaxSetBuilder::new();
+		builder.add(grammar);
+		let set = Arc::new(Grammars { set: builder.build(), generation: 0 });
+		let lang = lookup_in(&set, "Broken").expect("Broken");
+		let open = ">open\n";
+		let line = "text \"word\n";
+		let mut parse = ParseState::new(lang.syntax());
+		parse
+			.parse_line(open, &set.set)
+			.expect("the outer context opens");
+		assert!(matches!(parse.parse_line(line, &set.set), Err(ParsingError::RegexCompileError(_))));
+
+		let mut parser = lang.fresh();
+		assert!(parser.scan(open, None));
+		assert_eq!(parser.highlight(line), (vec![], false));
+		assert_eq!(parser.highlight("word plain\n"), (vec![(Token::Keyword, 0..4)], true));
 	}
 
 	#[test]
@@ -1892,9 +1946,11 @@ mod tests {
 	/// The scopes over the first byte of `needle` on line `line` of `code`
 	/// parsed as `lang`, outermost first.
 	fn scopes_at(lang: &str, code: &str, line: usize, needle: &str) -> Vec<String> {
-		let Parser { set, mut parse, mut stack } = lookup(lang).expect("a grammar").fresh();
+		let Parser { lang, mut parse, mut stack } = lookup(lang).expect("a grammar").fresh();
 		for (n, text) in LinesWithEndings::from(code).enumerate() {
-			let ops = parse.parse_line(text, &set.set).expect("the line parses");
+			let ops = parse
+				.parse_line(text, &lang.set.set)
+				.expect("the line parses");
 			let at = if n == line {
 				text
 					.find(needle)

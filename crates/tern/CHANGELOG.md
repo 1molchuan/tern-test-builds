@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 - Edits to displayed text no longer occasionally crash Tern during redraw
 - Git views refresh less often while refreshing is slow, and per-file line counts no longer vanish when more than about 30,000 files changed
 - Git views update from file changes instead of re-reading the repository every few seconds, and the Files pane, pane headers and git views share one status read per change
+- Syntax highlighting leaves a line plain if a pattern runs out of memory and can still highlight later lines
 - On Linux, the Files pane's git marks update when a file is written in place, not only when an editor saves it by replacing the file
 - Opening panes on Linux under Android no longer fails when the system cannot isolate the child process's open files
 - Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
