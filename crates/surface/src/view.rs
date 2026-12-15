@@ -1731,12 +1731,15 @@ pub struct Host {
 impl Host {
 	/// Takes a sync's or fit's environment: the first one in sight after
 	/// [`View::away`] starts its frame's catch-up, a later frame ends it.
-	fn follow(&mut self, env: &Env<'_>, epoch: EpochId) {
+	/// Returns `true` when this call just began the return catch-up.
+	fn follow(&mut self, env: &Env<'_>, epoch: EpochId) -> bool {
 		if env.visible && std::mem::take(&mut self.away) {
 			self.back = Some(env.now);
 			self.settled_through = Some(epoch);
+			true
 		} else {
 			self.expire(env.now);
+			false
 		}
 	}
 

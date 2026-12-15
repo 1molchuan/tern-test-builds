@@ -482,6 +482,105 @@ fn a_stream_shows_hidden_text_on_return_and_types_only_the_next_append() {
 }
 
 #[test]
+fn a_settled_stream_grown_while_hidden_and_unmounted_never_replays_its_backlog() {
+	let mut pane = Pane::new();
+	pane.clip(180.0);
+	let mut blocks = vec![json!({"id": "m0", "k": "md", "p": {"text": "intro.", "stream": true}})];
+	for i in 0..80 {
+		blocks.push(json!({"id": format!("b{i}"), "k": "text", "p": {"text": format!("row {i}")}}));
+	}
+	pane.main(&blocks);
+	// Let m0 catch up completely so its Typing entry has behind == false.
+	pane.pass(500.0);
+	assert_eq!(pane.app.ui.text_content(pane.el("m0").expect("m0 drawn")), "intro.");
+	// Scroll to the end so m0 unmounts while keeping its clocks.typing entry.
+	pane.scroll_end();
+	pane.sync();
+	assert!(pane.el("m0").is_none(), "m0 scrolled out of the mounted window");
+	// Switch tabs away, grow m0 while hidden, then return while still at the bottom.
+	pane.away(true);
+	pane.frame(json!([["text", "m0", "append", " hidden".repeat(120)]]));
+	pane.now += 5000.0;
+	pane.away(false);
+	pane.sync();
+	assert!(pane.el("m0").is_none(), "m0 is still unmounted on the return frame");
+	// Expire the return frame, append live text, then scroll back to m0.
+	pane.now += 16.0;
+	pane.sync();
+	pane.frame(json!([["text", "m0", "append", " live".repeat(80)]]));
+	pane.now += 16.0;
+	pane.scroll_to(0.0);
+	pane.sync();
+	let text = pane.app.ui.text_content(pane.el("m0").expect("m0 remounted"));
+	assert_eq!(text.matches("hidden").count(), 120, "all hidden text is settled, never replayed");
+	assert!((1..80).contains(&text.matches("live").count()), "only post-return text types out");
+}
+
+#[test]
+fn a_rate_and_shimmer_changed_while_hidden_settle_without_easing_or_swapping() {
+	let mut pane = Pane::new();
+	let label = |text: &str| json!({"spans": [{"t": text}], "role": "omp.working.label"});
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
+				{"id": "w", "k": "row", "p": {"role": "omp.working"}, "c": [
+					{"id": "w.label", "k": "shimmer", "p": label("Reading the frame loop")},
+					{"id": "r", "k": "rate", "p": {"value": 10.0, "unit": "tok/s"}},
+				]},
+			]},
+		]}],
+	]));
+	pane.sync();
+	assert_eq!(pane.app.ui.text_content(pane.el("r").expect("rate")), "10.0 tok/s");
+	pane.away(true);
+	pane.frame(json!([
+		["set", "r", {"value": 95.0}],
+		["set", "w.label", label("Finished the work")],
+	]));
+	pane.now += 5000.0;
+	pane.away(false);
+	pane.sync();
+	assert_eq!(
+		pane.app.ui.text_content(pane.el("r").expect("rate")),
+		"95.0 tok/s",
+		"rate jumps to its current value on return instead of easing from pre-hide state"
+	);
+	assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now + 16.0), None, "no ease running");
+	assert!(with_class(&pane, "sf-was").is_empty(), "no stale swap-text exit on return");
+	assert_eq!(
+		pane.app.ui.text_content(pane.el("w.label").expect("label")),
+		"Finished the work"
+	);
+}
+
+#[test]
+fn a_thought_that_finished_streaming_while_hidden_folds_immediately_on_return() {
+	let mut pane = Pane::new();
+	let long = "I'm checking how the rail folds an older step once a newer one lands. ".repeat(8);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "t", "k": "section", "p": {"role": "omp.thinking.live", "head": "Thinking…",
+			"collapsible": true, "collapsed": false}, "c": [
+			{"id": "reason", "k": "md", "p": {"text": format!("{}\n\nNow I'm reading", long.trim_end()), "stream": true}},
+		]},
+	]}]]));
+	pane.sync();
+	pane.pass(1000.0);
+	assert_eq!(open_steps(&pane, &["reason"]), [true, true], "both open while streaming");
+	pane.away(true);
+	pane.frame(json!([["set", "reason", {"stream": null}]]));
+	pane.now += 5000.0;
+	pane.away(false);
+	pane.sync();
+	assert_eq!(
+		open_steps(&pane, &["reason"]),
+		[false, true],
+		"finished while away: folds immediately on return without waiting SETTLE_MS"
+	);
+	assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now), None, "no rail settle timer pending");
+}
+
+#[test]
 fn a_stream_rewritten_before_the_view_syncs_types_on_from_its_new_text() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": []}]]));

@@ -1776,6 +1776,34 @@ fn a_hidden_screen_acknowledges_frames_as_they_apply() {
 }
 
 #[test]
+fn repeated_visibility_is_idempotent_while_hiding_still_acks_applied_frames() {
+	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
+	s.feed(b"\x1b[?2033h");
+	assert_eq!(s.take_replies(), b"\x1b[?999;1n");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let frame = |seq: u64| msg("f", &json!({"sf": "s1", "s": seq, "ops": []}));
+	let ack = |seq: u64| (String::from("e"), json!({"ev": "ack", "sf": "s1", "s": seq}));
+	s.set_visibility(true);
+	assert_eq!(s.take_replies(), b"\x1b[?999;1n", "unknown -> visible reports once");
+	s.set_visibility(true);
+	assert!(s.take_replies().is_empty(), "repeated visible sends nothing");
+	s.feed(&frame(1));
+	assert!(s.take_surface_input().is_empty(), "visible frame waits for draw");
+	s.set_visibility(false);
+	assert_eq!(s.take_replies(), b"\x1b[?999;2n");
+	assert_eq!(messages(&s.take_surface_input()), vec![ack(1)]);
+	s.set_visibility(false);
+	assert!(s.take_replies().is_empty(), "repeated hidden sends nothing");
+	assert!(s.take_surface_input().is_empty());
+	s.feed(&frame(2));
+	assert_eq!(messages(&s.take_surface_input()), vec![ack(2)]);
+	s.set_visibility(true);
+	assert_eq!(s.take_replies(), b"\x1b[?999;1n");
+	s.feed(&frame(3));
+	assert!(s.take_surface_input().is_empty(), "back in sight: waits for draw");
+}
+
+#[test]
 fn selection_text_includes_the_surface_text() {
 	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
 	s.feed(b"before\r\n");

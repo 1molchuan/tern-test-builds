@@ -337,7 +337,10 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 /// ([`ExitTransition::class`]); removing it first (the next swap) cancels
 /// that. False, `el` untouched, where the CSS asks for no swap.
 pub fn swap_text(ui: &mut stencil_ui::Document, el: NodeId) -> bool {
-	if var_ms(ui, el, "--sf-swap").is_none() {
+	// Not rendered (its pane out of sight, or in contents skipped for
+	// being off screen): nothing showed the previous text, so neither a
+	// width glide nor a cross-fade should play once it shows.
+	if !ui.rendered(el) || var_ms(ui, el, "--sf-swap").is_none() {
 		return false;
 	}
 	let node = ui.node(el);
@@ -350,10 +353,7 @@ pub fn swap_text(ui: &mut stencil_ui::Document, el: NodeId) -> bool {
 		.filter(|z| *z > 0.0)
 		.unwrap_or(1.0);
 	let width = node.layout().width / zoom;
-	// Not rendered (its pane out of sight, or in contents skipped for
-	// being off screen): nothing would show the glide, and starting one
-	// there resolves the hidden subtree's styles at once.
-	if width > 0.0 && ui.rendered(el) {
+	if width > 0.0 {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
 		let easing =
 			TimingFunction::Spring { duration: (SWAP_GLIDE_MS / 1000.0) as f32, bounce: 0.0 };

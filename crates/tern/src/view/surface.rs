@@ -348,6 +348,15 @@ impl Cx {
 		}
 	}
 
+	/// This context as a hidden pass (`visible: false`, no stage tick).
+	fn hidden(&self) -> Self {
+		Self {
+			stage_tick: None,
+			look:       Look { visible: false, ..self.look },
+			..self.clone()
+		}
+	}
+
 	fn route(&self, pane: u64) -> Option<&stencil_webview::WebAddresses> {
 		let host = crate::session::hosts::host_of(pane);
 		self
@@ -1112,10 +1121,9 @@ impl Views {
 		let cell = cell(grid, screen);
 		let mut marked = false;
 		let mut environment = None;
-		// Back in sight (or warming up out of sight) since the program heard
-		// the pane went: a window the output meanwhile moved off what a view
-		// holds fills in over frames.
-		let back = self.told.is_some_and(|(.., shown)| !shown);
+		// Back in sight since the program heard the pane went: a window the
+		// output meanwhile moved off what a view holds fills in over frames.
+		let back = cx.look.visible && self.told.is_some_and(|(.., shown)| !shown);
 		for m in &mut self.mounted {
 			let Some(surface) = surfaces.get(m.key).filter(|_| !m.under) else {
 				continue;
@@ -2211,6 +2219,13 @@ pub fn refresh_hidden(
 	pane: &PaneCx<'_>,
 	cx: &Cx,
 ) -> bool {
+	let hidden;
+	let cx = if cx.look.visible {
+		hidden = cx.hidden();
+		&hidden
+	} else {
+		cx
+	};
 	views.request_fit();
 	for m in &mut views.mounted {
 		m.held.extend(m.view.take());
@@ -2332,6 +2347,13 @@ pub fn hide(views: &mut Views, term: &mut Terminal) {
 	views.request_fit();
 	for m in &mut views.mounted {
 		m.view.away();
+	}
+	// A pane this window owns visibility for draws no frames while hidden:
+	// mark its screen hidden immediately so any unacked frames already applied
+	// are acknowledged now rather than stalling the program until the next
+	// poll (or its stall timeout).
+	if term.sight() != stencil_term::Sight::FarEnd {
+		term.set_visible(false);
 	}
 	let Some((cols, cell, true)) = views.told else {
 		return;

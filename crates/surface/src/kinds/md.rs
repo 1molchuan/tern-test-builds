@@ -715,11 +715,11 @@ fn typed(
 		return if stream { typing::streamed(source) } else { source.len() };
 	}
 	let now = cx.env.now;
-	let settle = cx.st.out_of_sight();
+	let epoch = cx.doc().node_epoch(node);
+	let settle = cx.st.out_of_sight() || cx.st.settled_on_return(epoch);
 	// A stream arriving as the view watches types out from its start; one
 	// on the screen the view first draws, coming into reach as it was, or
 	// starting to stream later shows what it has.
-	let epoch = cx.doc().node_epoch(node);
 	let fresh = !settle && first && cx.st.arrived(cx.doc().birth_epoch(node));
 	let typing = cx
 		.st
@@ -738,18 +738,49 @@ fn typed(
 	typing.step(epoch, source, kept, now, math)
 }
 
-/// Steps the typing streams due by now ([`Typing::ready`]): draws more of
-/// each mounted one; one out of reach shows whole, as nothing of it is in
-/// view. [`crate::View::sync`] calls it on the frames
+/// Whether `typing` (for `id`) needs [`pace`] to run at `now`: when
+/// `settle` is true (out of sight or returning), any tracked stream whose
+/// document node moved past what it last showed, stopped streaming, or
+/// disappeared must catch up immediately even if `!behind`; otherwise only
+/// a stream whose next typing step is due.
+fn typing_due(doc: &TermDoc, id: &str, typing: &Typing, now: f64, settle: bool) -> bool {
+	if !settle {
+		return typing.ready(now);
+	}
+	doc.get(id).is_none_or(|node| {
+		let p = Props(node.props());
+		!p.flag("stream")
+			|| !typing.settled(
+				doc.node_epoch(node),
+				p.str("text").map_or(0, typing::streamed),
+			)
+	})
+}
+
+/// Whether any tracked typing stream needs [`pace`] in this sync.
+pub(crate) fn needs_pace(st: &State, doc: &TermDoc, now: f64) -> bool {
+	let settle = st.out_of_sight();
+	st.clocks
+		.typing
+		.iter()
+		.any(|(id, typing)| typing_due(doc, id, typing, now, settle))
+}
+
+/// Steps the typing streams due by now ([`Typing::ready`]), or settles every
+/// tracked stream when out of sight or returning: draws each mounted one;
+/// one out of reach catches up in place so a later mount never replays the
+/// hidden backlog. [`crate::View::sync`] calls it on the frames
 /// [`crate::View::tick`] asks for. Returns whether any drew.
 pub(crate) fn pace(cx: &mut Cx<'_>) -> bool {
 	let now = cx.env.now;
+	let settle = cx.st.out_of_sight();
+	let doc = cx.doc();
 	let due: Vec<String> = cx
 		.st
 		.clocks
 		.typing
 		.iter()
-		.filter(|(_, typing)| typing.ready(now, cx.st.out_of_sight()))
+		.filter(|(id, typing)| typing_due(doc, id, typing, now, settle))
 		.map(|(id, _)| id.clone())
 		.collect();
 	let mut drew = false;
@@ -760,10 +791,15 @@ pub(crate) fn pace(cx: &mut Cx<'_>) -> bool {
 				drew = true;
 			},
 			Some(node) => {
-				let len = Props(node.props()).str("text").map_or(0, typing::streamed);
-				let epoch = cx.doc().node_epoch(node);
-				if let Some(typing) = cx.st.clocks.typing.get_mut(id) {
-					typing.finish(epoch, len);
+				let p = Props(node.props());
+				if !p.flag("stream") {
+					cx.st.clocks.typing.remove(id);
+				} else {
+					let len = p.str("text").map_or(0, typing::streamed);
+					let epoch = cx.doc().node_epoch(node);
+					if let Some(typing) = cx.st.clocks.typing.get_mut(id) {
+						typing.finish(epoch, len);
+					}
 				}
 			},
 			None => {
@@ -775,18 +811,19 @@ pub(crate) fn pace(cx: &mut Cx<'_>) -> bool {
 }
 
 /// Folds the rails whose steps stayed open past their stream's end
-/// ([`rail::hold`]) once due by now: draws each mounted one again; one out
-/// of reach drops its clock, as nothing of it is in view.
-/// [`crate::View::sync`] calls it on the frames [`crate::View::tick`] asks
-/// for. Returns whether any drew.
+/// ([`rail::hold`]) once due by now, or immediately when out of sight or
+/// returning: draws each mounted one again; one out of reach drops its
+/// clock, as nothing of it is in view. [`crate::View::sync`] calls it on
+/// the frames [`crate::View::tick`] asks for. Returns whether any drew.
 pub(crate) fn settle(cx: &mut Cx<'_>) -> bool {
 	let now = cx.env.now;
+	let settle = cx.st.out_of_sight();
 	let due: Vec<String> = cx
 		.st
 		.clocks
 		.rails
 		.iter()
-		.filter(|&(_, &t)| t <= now)
+		.filter(|&(_, &t)| settle || t <= now)
 		.map(|(id, _)| id.clone())
 		.collect();
 	let mut drew = false;
@@ -975,7 +1012,14 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 		);
 		let st = &mut *cx.st;
 		let current = st.transcript.rail_tail.contains(id);
-		let hold = rail::hold(&mut st.clocks.rails, id, current, s.stream, s.rail.held(), cx.env.now);
+		let hold = rail::hold(
+			&mut st.clocks.rails,
+			id,
+			current,
+			s.stream,
+			s.rail.held() && !st.out_of_sight(),
+			cx.env.now,
+		);
 		s.rail.draw(
 			cx.ui,
 			el,

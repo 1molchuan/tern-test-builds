@@ -237,12 +237,18 @@ impl State {
 			&& self.sync.sheets_version == surface.sheets_version()
 			&& self.resources.blob_version == env.surfaces.blob_version()
 			&& self.resources.images_version == env.images_version
+			&& !kinds::md::needs_pace(self, surface.doc(), env.now)
 			&& self
 				.clocks
-				.typing
+				.rails
 				.values()
-				.all(|typing| !typing.ready(env.now, self.out_of_sight()))
-			&& self.clocks.rails.values().all(|&t| env.now < t)
+				.all(|&t| !self.out_of_sight() && env.now < t)
+			&& (!self.out_of_sight()
+				|| self
+					.clocks
+					.rates
+					.values()
+					.all(|(_, rate, _, settled)| *settled && !rate.moving(env.now)))
 			&& self.look.thought_lines == env.thought_lines
 			&& self
 				.sync

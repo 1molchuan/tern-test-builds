@@ -1062,7 +1062,7 @@ impl Daemon {
 				next_block: 1,
 				focused:    None,
 				sizing:     HashMap::new(),
-				unseen:     stencil_hash::HashSet::default(),
+				unseen:     stencil_hash::HashMap::default(),
 				checkouts:  stencil_hash::HashMap::default(),
 				every:      0,
 				order:      Vec::new(),
@@ -1344,7 +1344,7 @@ impl Daemon {
 				"sf": sf,
 				"cols": cols,
 				"cell": {"w": cell.width, "h": cell.height},
-				"visible": !self.windows.unseen.contains(&pane),
+				"visible": !self.windows.unseen.contains_key(&pane),
 			});
 			p.term.respond(|s| s.surface_event(&event));
 		}
@@ -1817,6 +1817,28 @@ impl Daemon {
 				.is_some_and(|p| p.term.screen().surfaces().live().map(|s| s.key()) != told)
 		{
 			self.tell_checkout(id);
+		}
+		// A surface opened or closed on an unseen pane (e.g. omp started in a
+		// hidden tab): tell a new live surface it is hidden too (`p.term`
+		// already acknowledges its frames while hidden).
+		if !shadow
+			&& let Some(&told) = self.windows.unseen.get(&id)
+			&& let Some(p) = self.panes.get_mut(&id)
+		{
+			let live = p
+				.term
+				.screen()
+				.surfaces()
+				.live()
+				.map(|s| (s.key(), s.id().to_owned()));
+			let key = live.as_ref().map(|(key, _)| *key);
+			if key != told {
+				self.windows.unseen.insert(id, key);
+				if let Some((_, sf)) = live {
+					let event = serde_json::json!({"ev": "visible", "sf": sf, "visible": false});
+					p.term.respond(|s| s.surface_event(&event));
+				}
+			}
 		}
 		// A prompt printed right after the echo went off. It is the last
 		// thing the program prints before it waits, so while more output is
@@ -2386,7 +2408,9 @@ impl Daemon {
 				// away.
 				self.apply_screen_env();
 				// One too old to say what it shows shows every pane.
-				self.tell_sight();
+				if kind.is_window() {
+					self.tell_sight();
+				}
 			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
@@ -3289,6 +3313,7 @@ impl Daemon {
 		if !self.panes.contains_key(&pane) {
 			return;
 		}
+		self.tell_sight();
 		self.announce(pane, skip, |_| true);
 		self.emit(&Event::PaneSpawned { pane, by });
 	}

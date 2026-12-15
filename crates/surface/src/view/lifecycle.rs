@@ -169,19 +169,21 @@ impl View {
 	pub fn sync(&mut self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
 		self.follow_doc(ui, surface.doc());
 		self
-			.isolated(ui, |view, ui| view.sync_now(ui, surface, env))
+			.isolated(ui, |view, ui| view.sync_now(ui, surface, env, false))
 			.unwrap_or_else(|changed| changed)
 	}
 
 	/// Whether a host that already synced this view in the current frame
 	/// must do so again despite unchanged surface, environment and clock:
-	/// a local edit, queued action, fault or reload still needs applying.
+	/// a local edit, queued action, return from hiding, fault or reload still
+	/// needs applying.
 	pub fn sync_pending(&self) -> bool {
 		let st = self.st.borrow();
 		self.reload.get()
 			|| matches!(st.fault, Fault::Pending(_))
 			|| st.dirty
 			|| st.look.force
+			|| st.host.away
 			|| !st.pointer.acts.is_empty()
 	}
 
@@ -189,7 +191,13 @@ impl View {
 	///
 	/// Idle when the document and the host's inputs are as the last sync
 	/// left them and nothing local waits.
-	fn sync_now(&self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
+	fn sync_now(
+		&self,
+		ui: &mut stencil_ui::Document,
+		surface: &Surface,
+		env: &Env<'_>,
+		returned: bool,
+	) -> bool {
 		let _span = tracing::trace_span!("surface_apply", nodes = surface.doc().len()).entered();
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
@@ -204,7 +212,7 @@ impl View {
 		st.look.force |= st.host.phone != env.phone;
 		st.host.phone = env.phone;
 		st.host.visible = env.visible;
-		st.host.follow(env, surface.doc().epoch());
+		let returned = returned || st.host.follow(env, surface.doc().epoch());
 		st.host.listens = surface.listens();
 		// A new font, zoom or cell redraws every node; colors are CSS
 		// variables.
@@ -217,7 +225,7 @@ impl View {
 			let px = |v: f32| (v * 100.0) as u32;
 			(px(env.font), px(env.ui_font), px(env.cell.w), px(env.cell.h), px(env.advance))
 		};
-		if st.idle(surface, env, look) {
+		if !returned && st.idle(surface, env, look) {
 			return false;
 		}
 		let mut changed = std::mem::take(&mut st.dirty);
@@ -531,6 +539,20 @@ impl View {
 		changed |= kinds::md::settle(&mut cx);
 		kinds::web::sync(&mut cx);
 		sweep_orphans(&mut cx);
+		if cx.st.out_of_sight() {
+			let now = cx.env.now;
+			for (el, rate, unit, settled) in cx.st.clocks.rates.values_mut() {
+				if cx.ui.contains(*el) && (!*settled || rate.moving(now)) {
+					*rate = crate::clock::Rate::at(rate.to, now);
+					let text = crate::clock::rate_text(rate.to, unit);
+					if cx.ui.text_content(*el) != text {
+						cx.ui.set_text(*el, &text);
+						changed = true;
+					}
+					*settled = true;
+				}
+			}
+		}
 		kinds::chrome::prune(cx.ui, cx.st, doc);
 		kinds::run::prune(cx.st, doc);
 		kinds::md::prune(cx.st, doc);
@@ -598,18 +620,19 @@ impl View {
 		let _span = tracing::trace_span!("surface_fit").entered();
 		// A view can start pacing after its first draw (a newly warmed page)
 		// or stop for a capture. New Markdown roots pick this up on mount.
-		{
+		let returned = {
 			let mut st = self.st.borrow_mut();
-			st.host.follow(env, surface.doc().epoch());
+			let returned = st.host.follow(env, surface.doc().epoch());
 			let pace = st.transcript.paced && env.visible;
 			if std::mem::replace(&mut st.transcript.fill.measure, pace) != pace {
 				for (id, m) in st.nodes.iter().filter(|(_, m)| m.kind == Kind::Md) {
 					kinds::md::pace_measurements(ui, surface.doc(), id, m.el, pace);
 				}
 			}
-		}
+			returned
+		};
 		let at = ui.generation();
-		let changed = self.fit_once(ui, surface, env);
+		let changed = self.fit_once(ui, surface, env, returned);
 		let mut st = self.st.borrow_mut();
 		if !st.fit.waiting && ui.generation() != at && ui.needs_flush() {
 			// A grid can ask for another fit immediately after placing its
@@ -645,11 +668,17 @@ impl View {
 
 	/// One callback of the host's `finish_layout` loop. A write that changes
 	/// another stage's inputs yields to the driver before that stage runs.
-	fn fit_once(&self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
+	fn fit_once(
+		&self,
+		ui: &mut stencil_ui::Document,
+		surface: &Surface,
+		env: &Env<'_>,
+		returned: bool,
+	) -> bool {
 		// A host may fit before it syncs a newly arrived frame, even a
 		// replacement document with the same sequence. Fit only against
 		// mounted kinds belonging to this revision.
-		let sync_due = {
+		let sync_due = returned || {
 			let st = self.st.borrow();
 			st.dirty
 				|| st
@@ -658,7 +687,7 @@ impl View {
 					.as_ref()
 					.is_none_or(|d| d.doc != surface.doc().epoch())
 		};
-		let synced = sync_due && self.sync_now(ui, surface, env);
+		let synced = sync_due && self.sync_now(ui, surface, env, returned);
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;

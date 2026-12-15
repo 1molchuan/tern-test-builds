@@ -146,14 +146,18 @@ impl Screen {
 	/// screen's surface frames are acknowledged as they apply, as no host
 	/// draws them; hiding acknowledges those applied but not drawn yet.
 	pub(crate) fn set_visibility(&mut self, visible: bool) {
-		if !visible && self.visibility() {
-			self.acknowledge_applied();
-		}
-		self.host.visibility = if visible {
+		let next = if visible {
 			super::Visibility::Visible
 		} else {
 			super::Visibility::Hidden
 		};
+		if self.host.visibility == next {
+			return;
+		}
+		if !visible && self.visibility() {
+			self.acknowledge_applied();
+		}
+		self.host.visibility = next;
 		if self.modes.visibility {
 			self.report_visibility();
 		}

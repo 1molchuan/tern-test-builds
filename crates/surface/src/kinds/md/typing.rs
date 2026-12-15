@@ -61,11 +61,15 @@ impl Typing {
 		self.behind.then_some(self.at + STEP_MS)
 	}
 
-	/// Whether a step is due at `now`, or any text remains to be settled.
-	pub fn ready(&self, now: f64, settle: bool) -> bool {
-		self
-			.due()
-			.is_some_and(|due| settle || now + EARLY_MS >= due)
+	/// Whether a step is due at `now`.
+	pub fn ready(&self, now: f64) -> bool {
+		self.due().is_some_and(|due| now + EARLY_MS >= due)
+	}
+
+	/// Whether `self` already shows `len` bytes of `epoch` with nothing left
+	/// to type out.
+	pub fn settled(&self, epoch: EpochId, len: usize) -> bool {
+		!self.behind && self.shown.get(epoch) == Some(&len)
 	}
 
 	/// Carries only a validated prefix into the new revision. When a node
@@ -104,7 +108,7 @@ impl Typing {
 		math: Math,
 	) -> usize {
 		let shown = self.retarget(epoch, source, kept, now);
-		if !self.ready(now, false) {
+		if !self.ready(now) {
 			return shown;
 		}
 		let steps = (now - self.at) / STEP_MS;

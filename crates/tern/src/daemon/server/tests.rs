@@ -3916,6 +3916,94 @@ fn a_program_hears_its_pane_hidden_once_no_window_shows_it() {
 	assert!(sight_told(&typed).is_empty(), "an old window shows every pane");
 }
 
+#[test]
+fn a_daemon_acknowledges_hidden_and_detached_pane_frames_so_programs_never_stall() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let (tx, typed) = flume::unbounded();
+	let p = daemon.panes.get_mut(&7).expect("the pane");
+	let inbox = p.inbox.clone().expect("its inbox");
+	let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+	let screen = stencil_term::Screen::with_config(80, 24, config);
+	p.term = Terminal::remote(screen, Typed(tx), &inbox);
+	let _desk = welcomed(&mut daemon, 1);
+	let _laptop = welcomed(&mut daemon, 2);
+	let take_events = || -> Vec<serde_json::Value> {
+		let written: Vec<u8> = typed.try_iter().flatten().collect();
+		String::from_utf8_lossy(&written)
+			.split("\x1b_tsp;e;")
+			.skip(1)
+			.filter_map(|event| event.split("\x1b\\").next())
+			.filter_map(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+			.collect()
+	};
+	let acks_in = |events: &[serde_json::Value]| -> Vec<u64> {
+		events
+			.iter()
+			.filter(|e| e["ev"] == "ack")
+			.filter_map(|e| e["s"].as_u64())
+			.collect()
+	};
+	let visible_in = |events: &[serde_json::Value]| -> Vec<bool> {
+		events
+			.iter()
+			.filter(|e| e["ev"] == "visible")
+			.filter_map(|e| e["visible"].as_bool())
+			.collect()
+	};
+	let show = |daemon: &mut Daemon, id: u64, panes: Vec<u64>| {
+		daemon.note(Note::Request(id, Request::Shown { panes }));
+	};
+	written(&mut daemon, 7, b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+	show(&mut daemon, 1, vec![7]);
+	show(&mut daemon, 2, vec![7]);
+	// While shown, the daemon waits for windows to draw and acknowledge frames.
+	written(&mut daemon, 7, b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[]}\x1b\\");
+	written(&mut daemon, 7, b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":2,\"ops\":[]}\x1b\\");
+	assert!(take_events().is_empty(), "shown frames wait for a window draw");
+	// One window hides it while the other still shows it.
+	show(&mut daemon, 1, Vec::new());
+	assert!(take_events().is_empty(), "still shown by the other window");
+	// Once no window shows it, the daemon acknowledges already-applied frames
+	// immediately and tells the program it is hidden.
+	show(&mut daemon, 2, Vec::new());
+	let events = take_events();
+	assert_eq!(acks_in(&events), [2], "unacked frames applied before hide are acked now");
+	assert_eq!(visible_in(&events), [false]);
+	// Further frames while hidden are acknowledged as they apply.
+	for seq in 3..=5 {
+		let msg = format!("\x1b_tsp;f;{{\"sf\":\"s1\",\"s\":{seq},\"ops\":[]}}\x1b\\");
+		written(&mut daemon, 7, msg.as_bytes());
+		assert_eq!(acks_in(&take_events()), [seq], "hidden frame {seq}");
+	}
+	// A new surface opened while the pane is already unseen hears visible:false
+	// and has its frames acknowledged immediately.
+	written(
+		&mut daemon,
+		7,
+		b"\x1b_tsp;x;{\"id\":\"s1\"}\x1b\\\x1b_tsp;o;{\"id\":\"s2\",\"mode\":\"inline\"}\x1b\\",
+	);
+	assert_eq!(visible_in(&take_events()), [false], "new surface on unseen pane");
+	written(&mut daemon, 7, b"\x1b_tsp;f;{\"sf\":\"s2\",\"s\":1,\"ops\":[]}\x1b\\");
+	assert_eq!(acks_in(&take_events()), [1], "new surface frame acked while unseen");
+	// Returning to sight stops daemon auto-acking so windows own backpressure.
+	show(&mut daemon, 1, vec![7]);
+	assert_eq!(visible_in(&take_events()), [true]);
+	daemon.note(Note::Gone(2));
+	assert!(take_events().is_empty(), "window 1 still shows pane 7");
+	written(&mut daemon, 7, b"\x1b_tsp;f;{\"sf\":\"s2\",\"s\":2,\"ops\":[]}\x1b\\");
+	assert!(take_events().is_empty(), "shown again: waits for window draw");
+	// Once the last window disconnects, the pane becomes unseen and frames are
+	// acknowledged on the daemon so detached programs never stall.
+	daemon.note(Note::Gone(1));
+	let events = take_events();
+	assert_eq!(acks_in(&events), [2], "detaching the last window acks applied frames");
+	assert_eq!(visible_in(&events), [false]);
+	written(&mut daemon, 7, b"\x1b_tsp;f;{\"sf\":\"s2\",\"s\":3,\"ops\":[]}\x1b\\");
+	assert_eq!(acks_in(&take_events()), [3], "detached frame acked immediately");
+}
+
 /// Window `id` of the first key saying hello at protocol level
 /// `version`; its welcome waits on the receiver.
 fn hello_at(daemon: &mut Daemon, id: u64, version: u32) -> Frames {

@@ -26,9 +26,9 @@ pub(super) struct Windows {
 	pub(super) focused:    Option<u64>,
 	/// The window whose sizes apply, by window key.
 	pub(super) sizing:     HashMap<String, u64>,
-	/// The panes no window shows, their programs told so (TSP `visible`,
-	/// [`Daemon::tell_sight`]).
-	pub(super) unseen:     stencil_hash::HashSet<u64>,
+	/// The panes no window shows, and the live surface last told it is
+	/// hidden (TSP `visible`, [`Daemon::tell_sight`]).
+	pub(super) unseen:     stencil_hash::HashMap<u64, Option<SurfaceId>>,
 	/// What each pane's live surface last heard of its checkout (TSP
 	/// `checkout`, [`Daemon::tell_checkout`]): the surface (`None`: none
 	/// was live) and whether the window whose sizes apply shows it.
@@ -458,16 +458,22 @@ impl Daemon {
 		self
 			.windows
 			.unseen
-			.retain(|pane| self.panes.contains_key(pane));
+			.retain(|pane, _| self.panes.contains_key(pane));
+		let any_window = self
+			.clients
+			.values()
+			.any(|c| c.conn.ready && c.conn.kind.is_window() && !c.key.closed);
 		let windows: Vec<&Client> = self
 			.clients
 			.values()
 			.filter(|c| c.conn.ready && c.conn.kind.is_window() && !c.key.closed)
 			.filter(|c| c.view.said || c.conn.version < wire::SURFACE_SIGHT_LEVEL)
 			.collect();
-		// No window says what it shows (none attached, or none has said
-		// yet): the programs keep what they last heard.
-		if windows.is_empty() {
+		// An attached window has not said what it shows yet: wait for its
+		// first `Request::Shown` rather than flapping panes unseen. Once no
+		// window is attached at all, every pane is unseen so the daemon
+		// acknowledges its TSP frames and programs never stall.
+		if any_window && windows.is_empty() {
 			return;
 		}
 		let all = windows
@@ -480,19 +486,34 @@ impl Daemon {
 				let seen = all || windows.iter().any(|c| c.view.shown.contains(&pane));
 				(pane, seen)
 			})
-			.filter(|&(pane, seen)| self.windows.unseen.contains(&pane) == seen)
+			.filter(|&(pane, seen)| self.windows.unseen.contains_key(&pane) == seen)
 			.collect();
 		drop(windows);
 		for (pane, seen) in changed {
+			let Some(p) = self.panes.get_mut(&pane) else {
+				self.windows.unseen.remove(&pane);
+				continue;
+			};
+			// While no window shows the pane, the daemon's own screen
+			// acknowledges TSP frames as they apply (and reports ?2033
+			// visibility), so programs never stall on credits when mirrors
+			// are paused, unsynced, occluded or detached.
+			p.term.set_visible(seen);
+			let live = p
+				.term
+				.screen()
+				.surfaces()
+				.live()
+				.map(|s| (s.key(), s.id().to_owned()));
 			if seen {
 				self.windows.unseen.remove(&pane);
 			} else {
-				self.windows.unseen.insert(pane);
+				self
+					.windows
+					.unseen
+					.insert(pane, live.as_ref().map(|(key, _)| *key));
 			}
-			let Some(p) = self.panes.get_mut(&pane) else {
-				continue;
-			};
-			let Some(sf) = p.term.screen().surfaces().live().map(|s| s.id().to_owned()) else {
+			let Some((_, sf)) = live else {
 				continue;
 			};
 			let event = serde_json::json!({"ev": "visible", "sf": sf, "visible": seen});

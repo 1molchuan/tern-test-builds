@@ -294,7 +294,12 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 			// the dock pushes up glides ([`Flip`]); out of sight it is simply
 			// there.
 			let took = revive(cx.ui, cx.st, id);
-			if cx.st.sync.drawn.is_some() && !took && !cx.st.out_of_sight() && in_dock(cx.doc(), node) {
+			if cx.st.sync.drawn.is_some()
+				&& !took
+				&& !cx.st.out_of_sight()
+				&& !cx.st.settled_on_return(cx.doc().birth_epoch(node))
+				&& in_dock(cx.doc(), node)
+			{
 				cx.st.dock_motion.arrivals.push(el);
 				if cx.st.dock_motion.flip.is_none() {
 					arm_flip(cx.ui, cx.st, None);
