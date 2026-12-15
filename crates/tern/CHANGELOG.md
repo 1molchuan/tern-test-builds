@@ -97,6 +97,7 @@ versions (`src/changelog.rs`).
 - Scripts without an extension are highlighted and get a language server from their `#!` line
 - File editors use language servers Zed downloaded when the host's PATH has none
 - A block's right-click menu is shorter: Split right and down share one row, its moves sit under Move, and an agent chat's leaves out the terminal's scrollback and Restart shell
+- Right-click menus everywhere else are shorter too (git, Files, SQLite, notebooks, boards, canvas, screen, task manager, profiler, disassembler, picture in picture, images, the inbox): rows that wouldn't do anything are hidden, variants such as Reset, Ignore, Export and Copy Path sit in submenus, zoom, dock and split choices share one row, and destructive rows come last
 - Renaming a tab, session or host is a plain field in a menu instead of a titled box: a blank name shows what it falls back to, and a tab offers its tidy title under the field (↓ then ↵)
 - On laptops with two graphics chips (Windows and Linux), the Automatic renderer draws with the integrated GPU so the discrete one can sleep; Settings › Advanced › Rendering › Renderer › GPU still picks it
 - Videos fill their player and show their controls on glass over the picture only while you point at it, with the file's bar on a glass sheet across the top while paused; a video sent with a prompt is a small thumbnail at its own shape, and the audio player's controls take the same rounded style
