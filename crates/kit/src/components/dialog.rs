@@ -17,14 +17,15 @@
 //!     <div class="mdl-err" role="alert" hidden>⚠ <span class="mono">message</span></div>
 //!     <footer class="mdl-foot">
 //!       <div class="mdl-lead">lead buttons</div>
-//!       trail buttons · Cancel · <button class="btn accent mdl-go">Primary <kbd>⌘⏎</kbd></button>
+//!       trail buttons · Cancel · <button class="btn accent mdl-go">Primary <span class="kbd">⌘⏎</span></button>
 //!     </footer>
 //!   </div>
 //! </div>
 //! ```
 //!
-//! Keys: Esc cancels (closes and runs `on_close`), ⌘⏎ (or ⌃⏎) runs the
-//! primary action, Tab/⇧Tab cycle through the card's controls only. Focus
+//! Keys: Esc cancels (closes and runs `on_close`), ⌘⏎ (or ⌃⏎; Ctrl+Enter on
+//! PCs, its keycap written as [`primary_chord`] writes it) runs the primary
+//! action, Tab/⇧Tab cycle through the card's controls only. Focus
 //! moves into the dialog when it opens and back where it was when it closes.
 //!
 //! An alert ([`Dialog::alert`], `.mdl-alert`) is the short question with no
@@ -39,7 +40,7 @@ use std::rc::Rc;
 use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{Document, EventKind, Key, NodeId, RetainedComponent, Sheet, Tag, sheet, ui};
 
-use super::{Segmented, SegmentedAction, SegmentedHandle, popup};
+use super::{Kbd, Segmented, SegmentedAction, SegmentedHandle, popup, primary_chord};
 
 /// The `data-component` identity of a mounted dialog's layer
 /// (`.mdl-layer`): its card, head, body and footer carry `::part()` hooks
@@ -748,6 +749,11 @@ impl RetainedComponent for Dialog {
 			+ usize::from(props.primary.is_some());
 		doc.toggle_class(handle.foot, "stack", alert && buttons > 2);
 		let primary = props.primary.as_ref().map(|(label, _)| label);
+		let chord = if alert {
+			String::from("⏎")
+		} else {
+			primary_chord("Enter")
+		};
 		state.extras = props.extras;
 		handle.primary = None;
 		for (side, parent) in [(Side::Lead, state.lead), (Side::Trail, handle.foot)] {
@@ -774,11 +780,11 @@ impl RetainedComponent for Dialog {
 						}
 						if let Some(label) = primary {
 							<button ref={&mut handle.primary} class="btn sm accent mdl-go"
-								title={format!("{label}  {}", if alert { "⏎" } else { "⌘⏎" })}
+								title={format!("{label}  {chord}")}
 								on:click={move |doc, _| Self::activate(doc, layer)}>
 								{label}
 								if !alert {
-									<span class="kbd" aria-hidden="true">"⌘⏎"</span>
+									<Kbd props={Kbd::default().key(chord.as_str())} aria-hidden="true"/>
 								}
 							</button>
 						}

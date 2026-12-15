@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - The Markdown editor no longer crashes when picking up changes made outside Tern
 - The × on Carly's pill, submenus, the dock's tools, block toolbars and hover cards no longer vanish or switch while the pointer is on its way to them
 - Pane cards keep their outline along the top and sides of the window with Settings › Appearance › Edge gap at 0, as they already did along the bottom
+- Dialogs on Windows and Linux show Ctrl+Enter on their send button instead of ⌘⏎
 
 ## 0.9.56
 

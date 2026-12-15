@@ -199,6 +199,22 @@ pub fn keycap(key: &str) -> String {
 	glyph.to_owned()
 }
 
+/// Whether this host's keyboards name their keys in words (`Ctrl+Enter`)
+/// rather than macOS's glyphs (`⌘⏎`): Windows, Linux and Android, whose
+/// shortcut key (`primary`) is Ctrl.
+const PC: bool = cfg!(any(windows, target_os = "linux", target_os = "android"));
+
+/// The shortcut key with `key` (a name [`keycap`] takes: `Enter`, `A`) as
+/// one label [`Kbd`] and tooltips read, the way this host's keyboards write
+/// it: `⌘⏎`, `⌘A` on Apple's, `Ctrl+Enter`, `Ctrl+A` on PCs.
+pub fn primary_chord(key: &str) -> String {
+	if PC {
+		format!("Ctrl+{key}")
+	} else {
+		format!("⌘{}", keycap(key))
+	}
+}
+
 /// The caps of a chord written as one label, as [`Kbds::keys`] takes them.
 ///
 /// `⇧⌘C`, `⇧Tab`, `esc`, `Ctrl+Shift+T` and `⌃B %` all split: each modifier

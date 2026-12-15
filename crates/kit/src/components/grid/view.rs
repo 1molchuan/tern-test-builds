@@ -18,7 +18,7 @@ use super::{
 	EditMode, EditStart, FIT_CELLS, FIT_ROWS, Grid, GridEvent, GridModel, GridNode, GridPolicy,
 	HEADER_HEIGHT, Pos, ROW_HEIGHT, Rows, Sort, geom::float,
 };
-use crate::components::{SelectMode, decorative_glyph};
+use crate::components::{SelectMode, decorative_glyph, primary_chord};
 
 /// A slot showing nothing.
 pub(super) const NONE: usize = usize::MAX;
@@ -654,7 +654,11 @@ impl Grid {
 		let head_fz = el(ui, Tag::Div, "gr-hfz", head);
 		let head_top = el(ui, Tag::Div, "gr-htop", head_fz);
 		let corner = el(ui, Tag::Div, "gr-corner", head_top);
-		ui.set_attr(corner, "title", format!("{}  ⌘A", stencil_i18n::tr!("grid.select_all")));
+		ui.set_attr(
+			corner,
+			"title",
+			format!("{}  {}", stencil_i18n::tr!("grid.select_all"), primary_chord("A")),
+		);
 		let extra_fz = el(ui, Tag::Div, "gr-xfz", head_fz);
 		let extra_gap = el(ui, Tag::Div, "gr-xgap", extra_fz);
 		let items = el(ui, Tag::Div, "gr-rows", body);
