@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- The tab card's icons are twice as large and drawn as in the tab bar, in their state's color, instead of tiny symbols on white tiles
+
 #### omp & agent chats
 
 - Your spoken turns in `/live` appear in bubbles on the right, with wrapped text aligned to the left

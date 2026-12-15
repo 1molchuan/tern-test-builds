@@ -265,10 +265,12 @@
 			0 0.5px 1.5px rgb(0 0 0 / 25%);
 	}
 }
-/* a text tab's monochrome face wears the same badge on its corner, rimmed
-   in the page's color so it reads against the glyph (a working face pulses
-   instead) */
-.tt .tn-face {
+/* a text tab's monochrome face, and the tab card's, wears the same badge on
+   its corner, rimmed in the page's color so it reads against the glyph (a
+   working face says it in its color alone). The badge is part of the face,
+   so its monochrome() draws it in the face's color too: the face takes its
+   state's (layouts.css for the strip, below for the card) */
+:is(.tt, .tbc) .tn-face {
 	position: relative;
 	&[data-st]::after {
 		content: '';
@@ -306,10 +308,15 @@
 		background: var(--tn-bg-2, var(--bg-2));
 		box-shadow: inset 0 0 0 1.5px var(--st);
 	}
-		&[data-st='working']::after {
-			display: none;
-		}
+	&[data-st='working']::after {
+		display: none;
 	}
+}
+/* the card's faces hold still (no tnFaceLive): it shows while you read it */
+.tbc .tn-face[data-st] {
+	color: var(--st);
+	animation: none;
+}
 }
 /* a state in words beside its badge's shape (the session switcher):
    `.tn-st[data-st]` holds a `.tn-sh` shape and the words, in the state's ink */

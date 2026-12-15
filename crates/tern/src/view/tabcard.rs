@@ -3,8 +3,9 @@
 //! `styles/tab-card.css`), over everything and never hit:
 //!
 //! - its name and shortcut, when it has a name ([`super::tabbar::tab_name`]);
-//! - each of its blocks with its app icon ([`deck`]) and label, the first with
-//!   the shortcut when the tab has no name;
+//! - each of its blocks with its icon as the tab strip draws it
+//!   ([`deck::Face`]) and its label, the first with the shortcut when the tab
+//!   has no name;
 //! - what their processes use together, on one row: CPU (in percent of one
 //!   core, as process monitors print it) and memory, each with its icon and a
 //!   gauge of what the tab may use (its resource limits, else the machine)
@@ -31,7 +32,7 @@ use stencil_kit::{Kbds, shortcut_keys};
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, EventKind, NodeId, PxRect, RetainedComponent, Sheet, TimerId,
+	Document, EventKind, NodeId, PxRect, Sheet, TimerId,
 	gfx::Rect,
 	input::HoverWatch,
 	placement::{Overflow, Side},
@@ -41,7 +42,7 @@ use stencil_ui::{
 
 use super::{
 	Tern,
-	deck::{self, Card, Deck},
+	deck::{self, Card},
 	procs::units,
 	services::Capability,
 	tabdrag::List,
@@ -388,7 +389,7 @@ fn draw(app: &mut Tern) {
 			}
 			for (i, (card, label)) in panes.enumerate(), key = card.pane {
 				<div class="tbc-pane">
-					<PaneIcon props={card} memo={card}/>
+					<span class="tbc-ic">{deck::Face(&card)}</span>
 					<span class="tbc-label">{label.as_str()}</span>
 					if i == 0 && name.is_none() && !keys.is_empty() {
 						<Kbds class="tbc-keys" props={Kbds::default().keys(&shortcut_keys(&keys))}/>
@@ -425,25 +426,6 @@ fn level(share: Option<f32>) -> Option<&'static str> {
 		Some("bad")
 	} else {
 		(share >= LEVELS.0).then_some("warn")
-	}
-}
-
-/// Reuse the tab strip's renderer, keeping a pane's deck when it moves.
-struct PaneIcon;
-
-impl RetainedComponent for PaneIcon {
-	type Action = ();
-	type Props<'a> = Card;
-	type State = Deck;
-
-	fn mount(doc: &mut Document, parent: NodeId, card: Card) -> (NodeId, Deck) {
-		let deck = Deck { cards: vec![card], axis: None, pips: 0 };
-		(deck::mount(doc, parent, &deck, None), deck)
-	}
-
-	fn patch(doc: &mut Document, root: NodeId, deck: &mut Deck, card: Card) {
-		deck.cards[0] = card;
-		deck::patch(doc, root, deck);
 	}
 }
 
