@@ -691,7 +691,6 @@
 				min-width: 0;
 				overflow: hidden;
 				text-overflow: ellipsis;
-				text-box: trim-both cap alphabetic;
 			}
 		}
 		[data-status='queued'] [data-role='omp.tray.doing'] {
