@@ -1380,7 +1380,6 @@
 			color: var(--accent);
 		}
 		.ico {
-			stroke: currentColor;
 			color: var(--accent);
 		}
 		&::after {
@@ -1822,7 +1821,6 @@
 				box-shadow: none;
 				color: var(--t1);
 				> .ico {
-					stroke: currentColor;
 					color: var(--t2);
 				}
 				&::after {

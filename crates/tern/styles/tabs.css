@@ -495,11 +495,6 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	.nav-row.on & {
 		color: var(--t3);
 	}
-	/* the vertical list's current row strokes its icons with the accent
-	   gradient; the gauge stays plain */
-	.nav-row.on & .ico {
-		stroke: currentColor;
-	}
 }
 
 /* a tab's close button, ending its row (tabbar.rs close_button; the strip
@@ -584,13 +579,11 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	html.lay-float .tt & {
 		margin: 0 -6px 0 -4px;
 	}
-	/* the list's rows color and stroke their icons (the theme's sidebar.css); the
-	   button's follow the button */
+	/* the list's rows color their icons (kit base.css); the button's follow the button */
 	.nav-row & .ico,
 	.nav-row:hover & .ico,
 	.nav-row.on & .ico {
 		color: inherit;
-		stroke: currentColor;
 	}
 	html.tn-phone & {
 		display: none;
