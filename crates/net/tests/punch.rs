@@ -53,11 +53,15 @@ fn node(
 	Net::bind(config).expect("the node binds")
 }
 
+/// Waits until the relay registered every node: its link is up once its
+/// answer to the challenge went, before the relay checked it and routes to
+/// it, so only the welcome behind the registration (which tells the node
+/// where the relay saw it) says a peer's dial will find it.
 async fn linked(nodes: &[&Net]) {
 	timeout(WAIT, async {
 		for node in nodes {
 			let link = node.relay().expect("a relay link");
-			while !link.is_up() {
+			while !(link.is_up() && link.observed().is_some()) {
 				sleep(Duration::from_millis(5)).await;
 			}
 		}
