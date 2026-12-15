@@ -22,6 +22,7 @@
 //! | ⇥, ↵, → | accept (`cmp;pick`) |
 //! | Esc, ⌃G | dismiss (`cmp;none`) |
 //! | letters, ⌫ | edit the filter; ⌫ on an empty one dismisses, then erases on the line |
+//! | Space | dismisses, then types a space on the line (the word is done) |
 //! | ⌃W | clear the filter |
 //!
 //! ⇥ accepts, as an editor's completion list does, rather than cycling
@@ -197,6 +198,9 @@ enum Act {
 	/// Dismiss, then erase a character on the shell's line (⌫ on an empty
 	/// filter).
 	Erase,
+	/// Dismiss, then type a space on the shell's line: the word is done
+	/// (a filter never holds spaces; a shell word escapes its own).
+	Space,
 	/// Empty the filter.
 	Clear,
 }
@@ -857,6 +861,13 @@ fn run(app: &mut Tern, act: Act) {
 				send(app, pane, b"\x7f");
 			}
 		},
+		Act::Space => {
+			let pane = app.complete.open.as_ref().map(|o| o.pane);
+			dismiss(app);
+			if let Some(pane) = pane {
+				send(app, pane, b" ");
+			}
+		},
 		Act::Clear => {
 			let input = app.complete.input;
 			app.ui.set_input_value(input, "");
@@ -914,6 +925,7 @@ const fn act(key: Key, held: Held, empty: bool) -> Option<Act> {
 		Key::Char('g') if ctrl => Act::Dismiss,
 		Key::Char('w') if ctrl => Act::Clear,
 		Key::Backspace if empty && plain => Act::Erase,
+		Key::Space if !(held.ctrl || held.meta || held.alt) => Act::Space,
 		_ => return None,
 	})
 }
@@ -1304,5 +1316,8 @@ mod tests {
 		assert_eq!(act(Key::Char('w'), ctrl, false), Some(Act::Clear));
 		assert_eq!(act(Key::Backspace, none, true), Some(Act::Erase));
 		assert_eq!(act(Key::Backspace, none, false), None, "⌫ edits a non-empty filter");
+		assert_eq!(act(Key::Space, none, true), Some(Act::Space), "a space ends the word");
+		assert_eq!(act(Key::Space, none, false), Some(Act::Space));
+		assert_eq!(act(Key::Space, ctrl, true), None);
 	}
 }

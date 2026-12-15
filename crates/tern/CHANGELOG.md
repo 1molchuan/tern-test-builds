@@ -149,6 +149,7 @@ versions (`src/changelog.rs`).
 - A git block that can't open its folder as a repository has a Close button
 - Git change marks in rendered Markdown appear as soon as the diff is ready instead of after a click
 - Ctrl+A, Ctrl+Z and the other editing keys act on a focused text field instead of running a keybind you put on them
+- Space closes the shell completion list and types the space, so you can go on after a path
 
 #### omp & agent chats
 
