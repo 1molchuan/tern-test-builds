@@ -189,6 +189,19 @@ pub(crate) fn set_button_icon(doc: &mut Document, button: NodeId, icon: Icon) {
 	);
 }
 
+/// Starts or ends a volume drag on `bar`: its painter draws the held thumb,
+/// and `.drag` keeps the slider out of its mute capsule (av.css) while the
+/// pointer strays from it.
+pub(crate) fn set_vol_drag(
+	doc: &mut Document,
+	bar: NodeId,
+	state: &RefCell<VolumeBarState>,
+	on: bool,
+) {
+	state.borrow_mut().dragging = on;
+	doc.toggle_class(bar, "drag", on);
+}
+
 /// Shared state for [`VolumeBarPainted`].
 #[derive(Default)]
 pub(crate) struct VolumeBarState {

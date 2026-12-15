@@ -102,20 +102,22 @@
 		.ed-audio-controls {
 			display: contents;
 		}
-		.ed-audio-controls > .ed-av-group:first-child {
+		.ed-audio-controls > .ed-av-play {
 			order: -1;
-			> :not(.ed-av-play) {
-				display: none;
-			}
+			--ed-av-h: 30px;
+			--ed-av-face: var(--l2);
 		}
-		.ed-audio-controls > :is(.ed-av-sp, .ed-av-group:last-child) {
+		.ed-audio-controls > :is(.ed-av-group, .ed-av-sp) {
 			display: none;
 		}
 		.ed-av-time {
 			order: 1;
+			height: auto;
+			min-width: 0;
 			padding: 0;
 			font-size: 11px;
 			color: var(--t3);
+			background: none;
 		}
 	}
 	/* a video sent with a prompt (`media` of role `omp.user.video`, among its images): a 180px

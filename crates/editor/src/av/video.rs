@@ -40,7 +40,7 @@ use stencil_ui::{
 
 use super::{
 	VolumeBarPainted, VolumeBarState, format_fps, format_rate, format_time_pair, format_timecode,
-	fraction_x, is_secondary_click, media_extension, next_rate, set_button_icon,
+	fraction_x, is_secondary_click, media_extension, next_rate, set_button_icon, set_vol_drag,
 };
 use crate::{EditorAction, host::with_state};
 
@@ -366,18 +366,18 @@ impl VideoView {
 				<div ref={&mut hud} class="ed-video-hud" data-tip-clear="bar">
 					<div ref={&mut scrub} class="ed-video-scrub" role="slider" aria-label="Seek timeline"/>
 					<div class="ed-video-row">
-						<button ref={&mut play_btn} class="ed-av-play ed-video-pill" title="Play" aria-label="Play"/>
-						<div class="ed-video-pill ed-video-steps">
+						<button ref={&mut play_btn} class="ed-av-play" title="Play" aria-label="Play"/>
+						<div class="ed-av-group ed-av-steps">
 							<button ref={&mut prev_btn} class="ed-av-btn" title="Previous frame (,)" aria-label="Previous frame"/>
 							<button ref={&mut next_btn} class="ed-av-btn" title="Next frame (.)" aria-label="Next frame"/>
 						</div>
-						<div class="ed-video-pill ed-video-vol">
+						<div class="ed-av-group ed-av-volume">
 							<button ref={&mut mute_btn} class="ed-av-btn" title="Mute" aria-label="Toggle mute"/>
 							<div ref={&mut vol_bar} class="ed-av-vol" role="slider" aria-label="Volume"/>
 						</div>
-						<span ref={&mut time_el} class="ed-video-pill ed-video-time">"00:00 / --:--"</span>
+						<span ref={&mut time_el} class="ed-av-time">"00:00 / --:--"</span>
 						<span class="ed-av-sp"/>
-						<div class="ed-video-pill ed-video-opts">
+						<div class="ed-av-group ed-av-opts">
 							<button ref={&mut rate_btn} class="ed-av-rate" title="Playback speed" aria-label="Playback speed">"1×"</button>
 							<button ref={&mut loop_btn} class="ed-av-btn" title="Loop" aria-label="Toggle loop"/>
 						</div>
@@ -1245,8 +1245,7 @@ fn on_vol_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	with_video(doc, root, |doc, v| {
 		doc.set_pointer_capture(target);
 		v.scrubbing_vol = true;
-		v.vol_state.borrow_mut().dragging = true;
-		doc.add_class(v.vol_bar, "drag");
+		set_vol_drag(doc, v.vol_bar, &v.vol_state, true);
 		v.sync_hud(doc);
 		let frac = fraction_x(doc, v.vol_bar, x);
 		v.set_volume_fraction(doc, frac);
@@ -1269,8 +1268,7 @@ fn on_vol_up(doc: &mut Document, root: NodeId, ev: &Event) {
 		if v.scrubbing_vol {
 			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
-			v.vol_state.borrow_mut().dragging = false;
-			doc.remove_class(v.vol_bar, "drag");
+			set_vol_drag(doc, v.vol_bar, &v.vol_state, false);
 			let frac = fraction_x(doc, v.vol_bar, x);
 			v.set_volume_fraction(doc, frac);
 			doc.mark_paint(v.vol_bar);
@@ -1284,8 +1282,7 @@ fn on_vol_cancel(doc: &mut Document, root: NodeId) {
 		if v.scrubbing_vol {
 			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
-			v.vol_state.borrow_mut().dragging = false;
-			doc.remove_class(v.vol_bar, "drag");
+			set_vol_drag(doc, v.vol_bar, &v.vol_state, false);
 			doc.mark_paint(v.vol_bar);
 			v.sync_hud(doc);
 		}

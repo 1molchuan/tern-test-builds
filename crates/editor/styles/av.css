@@ -20,6 +20,18 @@
 	/* the volume bar's level (VolumeBarPainted) */
 	--ed-av-fill: var(--accent);
 	--ed-av-track: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.18));
+	/* the transport's capsules (shared transport, below): flat ink on the audio card; the video's
+	   HUD puts them on clear glass */
+	container: ed-av / inline-size;
+	--ed-av-h: 36px;
+	--ed-av-face: var(--l1);
+	--ed-av-filter: none;
+	--ed-av-shadow: none;
+	--ed-av-ink: var(--t1);
+	--ed-av-plate: var(--l2);
+	--ed-av-on-ink: var(--accent-ink);
+	--ed-av-on-bg: rgb(from var(--accent) r g b / 14%);
+	--ed-av-ring: var(--accent);
 	&:focus-visible {
 		outline: none;
 		box-shadow: none;
@@ -139,16 +151,15 @@
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
-	flex-wrap: wrap;
 }
 
 /* ---------- video player layout: the picture fills the view, nothing over it until the root
    carries `hud` (video.rs: the pointer moving over the video or resting on its controls, a pause
    under the pointer, a key, a tap) or a key focuses a control. Then its foot fades in: a timeline
-   across the whole width over a row of media-HUD pills (clear glass on a dim, bright glyphs,
-   dark whatever the theme), on a dark fade so the timeline reads over a bright picture */
+   across the whole width over the transport's capsules as media-HUD glass (clear glass on a dim,
+   bright glyphs, dark whatever the theme), on a dark fade so the timeline reads over a bright
+   picture */
 :scope.ed-video {
-	container: ed-video / inline-size;
 	background: #0b0c0e;
 }
 .ed-video-stage {
@@ -175,7 +186,15 @@
 	background: linear-gradient(rgb(0 0 0 / 0%), rgb(0 0 0 / 40%));
 	color: #fff;
 	color-scheme: dark;
-	--ed-video-pill: 40px;
+	--ed-av-h: 40px;
+	--ed-av-face: rgb(0 0 0 / 35%);
+	--ed-av-filter: glass(clear);
+	--ed-av-shadow: var(--pop-shadow);
+	--ed-av-ink: #fff;
+	--ed-av-plate: rgb(255 255 255 / 16%);
+	--ed-av-on-ink: #fff;
+	--ed-av-on-bg: rgb(255 255 255 / 22%);
+	--ed-av-ring: rgb(255 255 255 / 70%);
 	--ed-video-track: rgb(255 255 255 / 30%);
 	--ed-video-hover: rgb(255 255 255 / 50%);
 	--ed-video-fill: var(--accent);
@@ -208,248 +227,141 @@
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
-	> .ed-video-pill {
-		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		height: var(--ed-video-pill);
-		min-width: var(--ed-video-pill);
-		padding: 0;
-		border: 0;
-		border-radius: 999px;
-		color: #fff;
-		background: rgb(0 0 0 / 35%);
-		backdrop-filter: glass(clear);
-		box-shadow: var(--pop-shadow);
-	}
-	/* muted says itself by its glyph: no accent, no plate (before the hover below, which wins) */
-	.ed-video-vol > .ed-av-btn.on {
-		color: #fff;
-		background: transparent;
-	}
-	:is(.ed-av-play, .ed-av-btn, .ed-av-rate) {
-		flex: none;
-		height: var(--ed-video-pill);
-		min-width: var(--ed-video-pill);
-		width: auto;
-		border-radius: 999px;
-		color: #fff;
-		&:hover {
-			background: rgb(255 255 255 / 16%);
-		}
-		&:focus-visible {
-			box-shadow: inset 0 0 0 2px rgb(255 255 255 / 70%);
-		}
-		.ico {
-			width: 16px;
-			height: 16px;
-		}
-	}
-	:is(.ed-av-btn, .ed-av-rate) {
-		background: transparent;
-	}
-	/* loop on: a plate; mute says itself by its glyph */
-	.ed-video-opts .ed-av-btn.on {
-		color: #fff;
-		background: rgb(255 255 255 / 22%);
-	}
-	> .ed-video-time {
-		padding: 0 14px;
-	}
-	.ed-av-rate {
-		padding: 0 12px;
-		font: 500 13px var(--sans);
-		font-variant-numeric: tabular-nums;
-	}
-}
-/* the volume slides out of the mute pill under the pointer or while dragged */
-.ed-video-vol .ed-av-vol {
-	width: 0;
-	height: 100%;
-	opacity: 0;
-	transition:
-		width 0.2s var(--ease),
-		margin 0.2s var(--ease),
-		opacity 0.15s var(--ease);
-}
-.ed-video-vol:hover .ed-av-vol,
-.ed-video-vol .ed-av-vol.drag {
-	width: 64px;
-	margin-right: 12px;
-	opacity: 1;
-}
-.ed-video-time {
-	font: 500 13px var(--sans);
-	font-variant-numeric: tabular-nums;
-	text-box: trim-both cap alphabetic;
-	white-space: nowrap;
-}
-/* small players: smaller pills, then fewer */
-@container ed-video (width < 440px) {
-	.ed-video-row > .ed-video-steps {
-		display: none;
-	}
-}
-@container ed-video (width < 480px) {
-	.ed-video-hud {
-		--ed-video-pill: 32px;
-		padding: 24px 8px 8px;
-	}
-	.ed-video-row {
-		gap: 6px;
-	}
-	.ed-video-time,
-	.ed-video-row .ed-av-rate {
-		font-size: 12px;
-	}
-	.ed-video-row > .ed-video-time {
-		padding: 0 10px;
-	}
-}
-@container ed-video (width < 340px) {
-	.ed-video-row > .ed-video-opts {
-		display: none;
-	}
-}
-@container ed-video (width < 240px) {
-	.ed-video-row > .ed-video-time {
-		display: none;
-	}
 }
 
-/* ---------- shared transport controls */
-.ed-av-group {
+/* ---------- shared transport: the play circle, capsules of glyph buttons (`.ed-av-group`: frame
+   or 10s steps, mute with its volume, speed and loop) and the time, on the player's material
+   (`--ed-av-face`, `-filter`, `-shadow`) in its inks (`--ed-av-ink`, `-plate` under the pointer,
+   `-on-*` for a toggle that is on, `-ring` for keyboard focus) */
+.ed-av-play,
+.ed-av-group,
+.ed-av-time {
+	flex: none;
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	flex: none;
+	justify-content: center;
+	height: var(--ed-av-h);
+	min-width: var(--ed-av-h);
+	border-radius: 999px;
+	color: var(--ed-av-ink);
+	background: var(--ed-av-face);
+	backdrop-filter: var(--ed-av-filter);
+	box-shadow: var(--ed-av-shadow);
 }
 .ed-av-sp {
 	flex: 1 1 auto;
 	min-width: 4px;
 }
-.ed-av-play {
+.ed-av-play,
+.ed-av-btn,
+.ed-av-rate {
 	flex: none;
-	width: 30px;
-	height: 30px;
+	height: var(--ed-av-h);
+	min-width: var(--ed-av-h);
+	padding: 0;
 	border: 0;
-	border-radius: 50%;
+	/* controls-lint: allow glyph buttons are circles concentric with their capsule, as speed's 1× is */
+	border-radius: 999px;
 	display: grid;
 	place-items: center;
-	background: var(--accent);
-	color: #ffffff;
-	cursor: pointer;
-	transition:
-		filter 0.15s var(--ease),
-		transform 0.25s var(--out);
-	&:hover {
-		filter: brightness(1.08);
-	}
-	&:active {
-		transform: scale(0.95);
-		transition: transform 0.1s var(--out);
-	}
-	&:focus-visible {
-		outline: none;
-		box-shadow:
-			0 0 0 2px var(--tv-bg),
-			0 0 0 4px var(--accent);
-	}
-	.ico {
-		width: 14px;
-		height: 14px;
-	}
-}
-.ed-av-btn {
-	flex: none;
-	width: 26px;
-	height: 26px;
-	border: 0;
-	border-radius: var(--r-ctl, 7px);
-	display: grid;
-	place-items: center;
-	background: transparent;
-	color: var(--t2);
+	color: var(--ed-av-ink);
 	cursor: pointer;
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease),
 		transform 0.25s var(--out);
 	&:hover {
-		background: var(--l1);
-		color: var(--t1);
+		background: var(--ed-av-plate);
 		transition:
 			background 0s,
-			color 0s,
 			transform 0.25s var(--out);
 	}
 	&:active {
 		transform: scale(0.95);
 		transition: transform 0.1s var(--out);
 	}
-	&.on {
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b / 14%);
-	}
 	&:focus-visible {
 		outline: none;
-		box-shadow:
-			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b / 18%);
+		box-shadow: inset 0 0 0 2px var(--ed-av-ring);
 	}
 	.ico {
-		width: 14px;
-		height: 14px;
+		width: 16px;
+		height: 16px;
 	}
+}
+.ed-av-btn,
+.ed-av-rate {
+	background: transparent;
+}
+.ed-av-btn.on {
+	color: var(--ed-av-on-ink);
+	background: var(--ed-av-on-bg);
+}
+/* muted says itself by its glyph: no tint, no plate */
+.ed-av-volume > .ed-av-btn.on:not(:hover) {
+	color: var(--ed-av-ink);
+	background: transparent;
 }
 .ed-av-rate {
-	flex: none;
-	height: 24px;
-	min-width: 36px;
-	padding: 0 7px;
-	border: 0;
-	border-radius: var(--r-ctl, 7px);
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	align-content: center;
-	background: var(--l1);
-	font: 500 11.5px var(--mono);
+	padding: 0 12px;
+	font: 500 13px var(--sans);
 	font-variant-numeric: tabular-nums;
-	text-box: trim-both cap alphabetic;
-	color: var(--t2);
-	cursor: pointer;
-	transition:
-		background 0.15s var(--ease),
-		color 0.15s var(--ease);
-	&:hover {
-		background: var(--l2);
-		color: var(--t1);
-	}
-	&:focus-visible {
-		outline: none;
-		box-shadow:
-			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b / 18%);
-	}
 }
 .ed-av-time {
-	flex: none;
-	height: 24px;
-	padding: 0 4px;
-	align-content: center;
-	font: 12px var(--mono);
+	padding: 0 14px;
+	font: 500 13px var(--sans);
 	font-variant-numeric: tabular-nums;
 	text-box: trim-both cap alphabetic;
-	color: var(--t2);
 	white-space: nowrap;
 }
+/* the volume slides out of the mute capsule under the pointer or while dragged */
 .ed-av-vol {
 	flex: none;
-	width: 68px;
-	height: 24px;
+	width: 0;
+	height: 100%;
+	opacity: 0;
 	cursor: pointer;
+	transition:
+		width 0.2s var(--ease),
+		margin 0.2s var(--ease),
+		opacity 0.15s var(--ease);
+}
+.ed-av-volume:hover .ed-av-vol,
+.ed-av-vol.drag {
+	width: 64px;
+	margin-right: 12px;
+	opacity: 1;
+}
+/* small players: smaller capsules, then fewer */
+@container ed-av (width < 440px) {
+	.ed-av-steps {
+		display: none;
+	}
+}
+@container ed-av (width < 480px) {
+	.ed-video-hud {
+		--ed-av-h: 32px;
+		padding: 24px 8px 8px;
+	}
+	.ed-video-row {
+		gap: 6px;
+	}
+	.ed-av-time,
+	.ed-av-rate {
+		font-size: 12px;
+	}
+	.ed-av-time {
+		padding: 0 10px;
+	}
+}
+@container ed-av (width < 340px) {
+	.ed-av-opts {
+		display: none;
+	}
+}
+@container ed-av (width < 240px) {
+	.ed-av-time {
+		display: none;
+	}
 }
 
 /* ---------- error overlay card */
