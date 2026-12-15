@@ -421,3 +421,99 @@ fn a_picture_pasted_into_the_draft_lands_at_its_caret_once_the_program_attaches_
 		assert_eq!(cards_now[2]["gone"], false);
 	}
 }
+
+#[test]
+fn clicking_a_paste_chip_opens_it_editable_and_ctrl_g_unfolds_nerd_icon_pastes() {
+	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
+	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
+	session
+		.open(
+			"draft-paste-edit",
+			std::env::temp_dir().join("stencil-draft-paste-edit"),
+			viewport,
+			false,
+			"",
+		)
+		.expect("tern boots");
+	let pasted = "sooo line 1\nI know line 2\nline 3";
+	let fixture_dir = tempfile::tempdir().expect("temp dir");
+	let fixture = fixture_dir.path().join("paste-edit.jsonl");
+	let chips = json!({
+		"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+			{"id": "c1", "k": "card", "p": {
+				"role": "omp.composer.chip", "kind": "paste",
+				"head": [{"s": "strong icon", "t": TXT}, {"s": "strong", "t": "#1"}],
+				"actions": {"click": "edit"},
+			}, "c": [
+				{"id": "c1.p", "k": "text", "p": {"spans": [{"t": "sooo line 1\nI know line 2", "s": "muted"}]}},
+				{"id": "c1.m", "k": "text", "p": {"spans": [{"t": "+3 lines", "s": "dim"}]}},
+			]},
+		],
+	});
+	let line = json!({
+		"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": format!("{TXT} #1 "), "cursor": 5,
+				"decor": [
+					{"from": 0, "to": 4, "s": "accent strong", "atom": true,
+						"richAtom": {"type": "paste", "n": 1, "content": pasted}, "plain": pasted},
+				],
+			}},
+		],
+	});
+	let comp = json!({"id": "comp", "k": "col", "p": {"role": "omp.editor"}, "c": [chips, line]});
+	let ops = json!([
+		["add", "main", "s:1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s:1", null, {"id": "dock", "k": "col"}],
+		["add", "layer", "s:1", null, {"id": "layer", "k": "col"}],
+		["add", "comp", "dock", null, comp],
+		["focus", "ed"],
+	]);
+	let lines = [
+		json!({"t": 1790699999999u64, "dir": "out", "verb": "q", "body": {"q": "hello", "v": [1], "app": "omp", "features": ["edit"]}}),
+		json!({"t": 1790700000000u64, "dir": "out", "verb": "o", "body": {"id": "s:1", "mode": "inline", "title": "omp", "role": "omp.session"}}),
+		json!({"t": 1790700000200u64, "dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 1, "ops": ops}}),
+	];
+	let body = lines
+		.iter()
+		.map(|v| serde_json::to_string(v).unwrap())
+		.collect::<Vec<_>>()
+		.join("\n");
+	fs::write(&fixture, format!("{body}\n")).expect("fixture written");
+	let play = format!("surface-play {:?} until 1", fixture.display().to_string());
+	for line in ["ready", &play, "wait 400"] {
+		run(&mut session, line);
+	}
+
+	// Clicking the paste chip opens Tern's editable draft editor with its full
+	// text, and saving sends `change` back to the card.
+	for line in ["click [data-role=\"omp.composer.chip\"]", "wait 100"] {
+		run(&mut session, line);
+	}
+	let draft = state(&mut session)["draft"].clone();
+	assert_eq!(draft["text"], pasted, "paste card opens its text editable: {draft}");
+	for line in ["type \"edited: \"", "key Escape", "wait 200"] {
+		run(&mut session, line);
+	}
+	assert_eq!(state(&mut session)["draft"], Value::Null, "Esc closes and saves");
+	let changes: Vec<Value> = state(&mut session)["focused"]["surface_events"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter(|e| e["ev"] == "change" && e["id"] == "c1")
+		.cloned()
+		.collect();
+	assert_eq!(changes.len(), 1, "one change event sent: {changes:?}");
+	assert_eq!(changes[0]["value"], format!("edited: {pasted}"));
+
+	// ⌃G unfolds the Nerd-Font paste chip completely with no attachment icon or
+	// strip card left.
+	for line in [CTRL_G, "wait 100"] {
+		run(&mut session, line);
+	}
+	let full = state(&mut session)["draft"].clone();
+	assert_eq!(full["text"], format!("{pasted} "));
+	assert!(!full["text"].as_str().unwrap().contains(TXT));
+	assert_eq!(full["attachments"]["cards"][0]["shown"], false);
+}

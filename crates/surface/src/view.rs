@@ -924,10 +924,17 @@ pub enum Output {
 	/// Show this mermaid diagram large, to pan and zoom (its figure's
 	/// Open, or a click on its drawing).
 	Diagram(String),
-	/// Show the whole text a collapsed paste stands for, to read: a click on
-	/// an `md` mark that carries it (`expansion`, omp's `📄 #3` in a sent
-	/// prompt).
-	Pasted(String),
+	/// Show the whole text a collapsed paste stands for.
+	///
+	/// Read-only from a sent prompt (`card: None`), or editable from an
+	/// `omp.composer.chip` `kind="paste"` card / inline `paste` atom
+	/// (`card: Some(card_id)`).
+	Pasted {
+		/// The paste's full text.
+		text: String,
+		/// The composer `omp.composer.chip` card node id when editable.
+		card: Option<String>,
+	},
 	/// Show this SVG figure large, to pan and zoom (a click on its drawing).
 	Figure {
 		/// A standalone SVG drawn as the figure shows
@@ -1562,6 +1569,9 @@ enum Do {
 	/// images beside it: a work fold's pictures, which several replies hold
 	/// ([`crate::fold`]).
 	Zoom(Rc<[String]>),
+	/// Opens an inline `paste` atom at UTF-16 `from` in the focused composer
+	/// `editor` for editing ([`Output::Pasted`]).
+	EditPaste(usize),
 }
 
 /// A node's `actions` prop.
@@ -1698,34 +1708,34 @@ pub struct State {
 #[derive(Default)]
 pub struct Host {
 	/// [`Env::phone`] at the last sync: long presses open the hold menu.
-	pub(crate) phone:   bool,
+	pub(crate) phone:    bool,
 	/// [`Env::visible`] at the last sync. Out of sight, a host lays the view
 	/// out only for a picture of it (a thumbnail, a parked pane's face), so
 	/// what comes to the dock or leaves it does so at once
 	/// ([`State::out_of_sight`]).
-	visible:            bool,
+	visible:             bool,
 	/// The host took the view out of sight ([`View::away`]) and has not
 	/// synced it in sight since.
-	away:               bool,
+	away:                bool,
 	/// The frame (document ms) whose sync brought the view back into sight
 	/// after [`View::away`]: until a later frame, what arrived meanwhile
 	/// shows as arrived ([`State::out_of_sight`]).
-	back:               Option<f64>,
+	back:                Option<f64>,
 	/// The document shown on return. Its blocks are not live arrivals even
 	/// if the transcript mounts them several frames later.
-	settled_through:    Option<EpochId>,
+	settled_through:     Option<EpochId>,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
-	pub(crate) listens: bool,
+	pub(crate) listens:  bool,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
-	pub native_edit:    bool,
+	pub native_edit:     bool,
 	/// The events the program applies beyond the core set.
-	features:           ProgramFeatures,
+	pub(crate) features: ProgramFeatures,
 	/// [`Env::plain_links`] at the last sync.
-	plain_links:        bool,
+	plain_links:         bool,
 	/// A copy of a view shown elsewhere ([`View::mount_copy`]): it shows no
 	/// toasts, which the view it copies shows once.
-	pub(crate) copy:    bool,
+	pub(crate) copy:     bool,
 }
 
 impl Host {

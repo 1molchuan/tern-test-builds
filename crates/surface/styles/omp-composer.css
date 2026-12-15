@@ -1378,6 +1378,9 @@
 		border-radius: 10px;
 		background: var(--fill-2);
 		box-shadow: inset 0 0 0 1px var(--l2);
+		&.sf-act:hover {
+			background: var(--fill-3);
+		}
 	}
 	.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-progress {
 		position: absolute;

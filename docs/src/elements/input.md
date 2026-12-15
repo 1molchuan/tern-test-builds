@@ -183,6 +183,12 @@ image itself too, for apps that paste pictures. A `decor` range whose text is
 the `head` of a `kind = "paste"` card in the composer's `attachments` row
 copies as that card's `expansion`, the text it stands for.
 
+With `edit` on, a click on such a card whose `actions` has `click = "edit"`,
+or on its range in the editor, opens the text the range's `plain` holds in
+Tern's draft editor. Closing it with a change sends a `change` for the card
+whose `value` is the new text (empty when the user cleared it): replace the
+attachment's text, or drop the attachment for an empty one.
+
 On a touch screen (the iPhone app), a finger held in the focused field (not
 `readonly`) is the field's, not the pane's context menu. With `edit` on, the
 hold moves the caret under the finger (unless Tern's selection shows) and

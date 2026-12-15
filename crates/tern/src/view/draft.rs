@@ -94,7 +94,7 @@ impl Open {
 	const fn composer(&self) -> Option<&Composer> {
 		match &self.source {
 			Source::Composer(composer) => Some(composer),
-			Source::Value | Source::Pasted => None,
+			Source::Value | Source::Pasted(_) => None,
 		}
 	}
 }
@@ -105,14 +105,22 @@ enum Source {
 	Composer(Composer),
 	/// A structured value of the pane's file view, saved into it.
 	Value,
-	/// A pasted text of a sent message, to read.
-	Pasted,
+	/// A pasted text: read-only from a sent message (`None`), or editable for
+	/// a composer chip (`Some`).
+	Pasted(Option<PasteTarget>),
 }
 
 /// The composer node and its text and caret before editing.
 struct Composer {
 	node: String,
 	was:  (String, usize),
+}
+
+/// Target composer chip for an edited pasted text.
+struct PasteTarget {
+	sf:   String,
+	card: String,
+	was:  String,
 }
 
 /// Listen once on the persistent scrim; each draft owns its own decode results.
@@ -298,10 +306,12 @@ pub fn open_value(app: &mut Tern, pane: u64, draft: ValueDraft) -> bool {
 	true
 }
 
-/// Shows `text`, a pasted text of a message sent in pane `pane`'s chat,
-/// read-only as Markdown source, as ⌃G opens a draft; false when the
-/// editor is open already.
-pub fn open_pasted(app: &mut Tern, pane: u64, text: &str) -> bool {
+/// Shows `text` as Markdown source in the draft editor.
+///
+/// Read-only from a sent message (`card: None`), or editable for a composer
+/// chip (`card: Some((sf, card_id))`). Returns `false` when the editor is
+/// open already.
+pub fn open_pasted(app: &mut Tern, pane: u64, text: &str, card: Option<(String, String)>) -> bool {
 	if is_open(app) {
 		return false;
 	}
@@ -312,7 +322,12 @@ pub fn open_pasted(app: &mut Tern, pane: u64, text: &str) -> bool {
 		.map_or_default(crate::session::Pane::label);
 	let name = tr!("stage.draft.pasted_text");
 	let label = tr!("stage.draft.draft_program", name = &name, program = program.as_str());
-	let (root, body, strip) = mount_card(app, &name, &program, label.into(), Header::ReadOnly);
+	let header = if card.is_some() {
+		Header::Composer
+	} else {
+		Header::ReadOnly
+	};
+	let (root, body, strip) = mount_card(app, &name, &program, label.into(), header);
 	let mut meta = FileMeta::new(
 		format!("{NAME}.md"),
 		Kind::Markdown,
@@ -320,14 +335,17 @@ pub fn open_pasted(app: &mut Tern, pane: u64, text: &str) -> bool {
 		stencil_textbuf::encoding::Meta::default(),
 		false,
 	);
-	meta.read_only = Some(tr!("stage.draft.already_sent").into_owned());
+	if card.is_none() {
+		meta.read_only = Some(tr!("stage.draft.already_sent").into_owned());
+	}
 	let waker = file::editor_host::waker(app);
 	let doc = Rc::new(RefCell::new(Document::new(Rope::from(text), meta, &waker)));
 	let view = mount_file(app, body, &doc, name.into_owned(), 0, Mode::Source);
 	let att = attach::Attach::new(strip, Vec::new());
+	let target = card.map(|(sf, card)| PasteTarget { sf, card, was: text.to_owned() });
 	present(app, Open {
 		pane,
-		source: Source::Pasted,
+		source: Source::Pasted(target),
 		root,
 		view,
 		doc,
@@ -585,10 +603,11 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 		);
 		return false;
 	}
+	let unfolded = !open.att.expanded.is_empty();
 	attach::close(&mut app.ui, &mut open.att);
 	let Open { pane, source, root, view, doc, .. } = open;
 	let value = matches!(source, Source::Value);
-	let composer = match source {
+	let (composer, paste) = match source {
 		Source::Composer(composer) if exit == Exit::Apply => {
 			let doc = doc.borrow();
 			let text = doc.text.to_string();
@@ -596,9 +615,13 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 				.with_view(&mut app.ui, |ui, v| v.position(ui, &doc))
 				.flatten()
 				.map_or(text.len(), |p| p.selection.head);
-			Some((composer, text, caret))
+			(Some((composer, text, caret)), None)
 		},
-		_ => None,
+		Source::Pasted(Some(target)) if exit == Exit::Apply => {
+			let text = doc.borrow().text.to_string();
+			(None, (text != target.was).then_some((target, text)))
+		},
+		_ => (None, None),
 	};
 	view.with_view(&mut app.ui, |ui, v| v.reset(ui));
 	if app.ui.contains(root) {
@@ -622,7 +645,7 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 		return true;
 	}
 	if let Some((composer, text, caret)) = composer
-		&& (text.as_str(), caret) != (composer.was.0.as_str(), composer.was.1)
+		&& (text.as_str() != composer.was.0.as_str() || (!unfolded && caret != composer.was.1))
 	{
 		let Tern { ui, session, stage, .. } = app;
 		let told = session
@@ -632,6 +655,26 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 			.is_some_and(|(term, views)| views.redraft(ui, term, &composer.node, &text, caret));
 		if !told {
 			tracing::debug!(pane, "draft editor closed: its composer is gone");
+		}
+	}
+	if let Some((target, text)) = paste {
+		if let Some((term, views)) = app
+			.session
+			.pane_mut(pane)
+			.and_then(|p| p.term.as_mut())
+			.zip(app.stage.surfaces_only_mut(pane))
+		{
+			views.send_event(
+				term,
+				serde_json::json!({
+					"ev": "change",
+					"sf": target.sf,
+					"id": target.card,
+					"value": text,
+				}),
+			);
+		} else {
+			tracing::debug!(pane, "paste editor closed: its composer is gone");
 		}
 	}
 	if app.session.focus_id() == Some(pane) {

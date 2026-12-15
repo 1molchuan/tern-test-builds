@@ -70,23 +70,23 @@ const LIMITS: stencil_image::Limits =
 /// The open editor's attachments.
 pub(super) struct Attach {
 	/// The composer's attachments, as it last showed them.
-	list:     Vec<Attachment>,
+	list:                Vec<Attachment>,
 	/// The live surface's frame they were read at.
-	seq:      Option<u64>,
+	seq:                 Option<u64>,
 	/// The strip (`.tn-draft-strip`).
-	strip:    NodeId,
+	strip:               NodeId,
 	/// Labels [`Attach::unfold`] replaced with their pasted text: their
 	/// cards hide while the label is gone.
-	expanded: HashSet<String>,
+	pub(super) expanded: HashSet<String>,
 	/// Decoded pictures by blob id.
-	thumbs:   HashMap<String, Thumb>,
+	thumbs:              HashMap<String, Thumb>,
 	/// Dropping the draft disconnects in-flight results, even if a new draft
 	/// happens to use the same blob id.
-	decoder:  Option<(flume::Sender<Decoded>, flume::Receiver<Decoded>)>,
+	decoder:             Option<(flume::Sender<Decoded>, flume::Receiver<Decoded>)>,
 	/// The peek.
-	peek:     Peek,
+	peek:                Peek,
 	/// A paste or drop the program has yet to take.
-	watch:    Option<Watch>,
+	watch:               Option<Watch>,
 }
 
 /// Visual content shown inside a strip card or peek tooltip.
@@ -566,6 +566,7 @@ fn relist(app: &mut Tern) {
 			.att
 			.list
 			.iter()
+			.filter(|a| !open.att.expanded.contains(&a.label))
 			.map(|a| Atom { label: a.label.clone(), kind: atom_kind(a.kind) })
 			.collect();
 		let doc = open.doc.borrow();

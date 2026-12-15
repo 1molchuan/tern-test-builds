@@ -14933,7 +14933,7 @@ fn a_pasted_texts_label_shows_its_text_on_a_click() {
 		.take()
 		.into_iter()
 		.filter_map(|o| match o {
-			Output::Pasted(text) => Some(text),
+			Output::Pasted { text, card: None } => Some(text),
 			_ => None,
 		})
 		.collect();
@@ -18766,4 +18766,92 @@ fn a_run_moved_by_a_block_before_it_keeps_its_lines_their_focus_and_the_selectio
 	let t1 = pane.el("t1").expect("drawn");
 	assert!(pane.app.ui.has_class(t1, "sf-folded"));
 	assert!(pane.app.ui.attr(t1, "inert").is_none(), "no closing is left behind");
+}
+
+#[test]
+fn nerd_icon_normalized_composer_chips_still_match_draft_labels_and_unfold_pastes() {
+	let mut pane = Pane::new();
+	let pasted = "sooo\nI know\nline 3";
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "comp", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+				{"id": "c_img", "k": "card", "p": {
+					"role": "omp.composer.chip", "kind": "image",
+					"head": [{"s": "strong icon", "t": "\u{f03e}"}, {"s": "strong", "t": "#1"}],
+				}, "c": [
+					{"id": "c_img_p", "k": "image", "p": {"blob": "b1", "alt": "\u{f03e} #1"}},
+					{"id": "c_img_m", "k": "text", "p": {"spans": [{"t": "357x200", "s": "dim"}]}},
+				]},
+				{"id": "c_paste", "k": "card", "p": {
+					"role": "omp.composer.chip", "kind": "paste",
+					"head": [{"s": "strong icon", "t": "\u{f15c}"}, {"s": "strong", "t": "#1"}],
+					"actions": {"click": "edit"},
+				}, "c": [
+					{"id": "c_paste_p", "k": "text", "p": {"spans": [{"t": "sooo\nI know", "s": "muted"}]}},
+					{"id": "c_paste_m", "k": "text", "p": {"spans": [{"t": "+3 lines", "s": "dim"}]}},
+				]},
+			]},
+			{"id": "ed", "k": "editor", "p": {
+				"text": "\u{f03e} #1 \u{f15c} #1 ", "cursor": 10,
+				"decor": [
+					{"from": 0, "to": 4, "s": "accent strong", "atom": true,
+						"richAtom": {"type": "image", "n": 1}},
+					{"from": 5, "to": 9, "s": "accent strong", "atom": true,
+						"richAtom": {"type": "paste", "n": 1, "content": pasted}, "plain": pasted},
+				],
+			}},
+		]},
+	]}]]));
+	pane.sync();
+	let surface = pane.screen.surfaces().live().expect("a live surface");
+	let draft = pane.view.draft(&pane.app.ui, surface).expect("draft");
+	assert_eq!(draft.attachments.len(), 2);
+	assert_eq!(draft.attachments[0].label, "\u{f03e} #1");
+	assert_eq!(draft.attachments[0].kind, AttachmentKind::Image);
+	assert_eq!(draft.attachments[1].label, "\u{f15c} #1");
+	assert_eq!(draft.attachments[1].kind, AttachmentKind::Text);
+	assert_eq!(draft.attachments[1].expansion.as_deref(), Some(pasted));
+}
+
+#[test]
+fn clicking_a_paste_card_or_inline_paste_atom_emits_edit_paste() {
+	let mut pane = Pane::new();
+	let pasted = "line one\nline two\nline three";
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "comp", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+					{"id": "c_paste", "k": "card", "p": {
+						"role": "omp.composer.chip", "kind": "paste",
+						"head": [{"s": "strong icon", "t": "\u{f15c}"}, {"s": "strong", "t": "#1"}],
+						"actions": {"click": "edit"},
+					}},
+				]},
+				{"id": "ed", "k": "editor", "p": {
+					"text": "\u{f15c} #1 ", "cursor": 5,
+					"decor": [
+						{"from": 0, "to": 4, "s": "accent strong", "atom": true,
+							"richAtom": {"type": "paste", "n": 1, "content": pasted}, "plain": pasted},
+					],
+				}},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	pane.view.take();
+
+	// Clicking the card emits EditPaste naming both the editor and the clickable
+	// card.
+	pane.click(pane.el("c_paste").unwrap());
+	pane.sync();
+	let want = Output::Pasted { text: pasted.into(), card: Some("c_paste".into()) };
+	assert_eq!(pane.view.take(), [want.clone()]);
+
+	// Clicking the inline paste atom emits the same editable Pasted, and no
+	// action goes to the program.
+	let inline = classed_under(&pane, "ed", "sf-ed-paste");
+	pane.click(inline);
+	pane.sync();
+	assert_eq!(pane.view.take(), [want]);
 }

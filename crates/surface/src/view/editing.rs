@@ -508,6 +508,37 @@ pub enum AttachmentKind {
 /// makes it a picture and none pasted text; the image child's `blob` is
 /// its picture, a paste's first text child its preview and the last text
 /// child the caption.
+/// Joins `spans` back into text, restoring the single space omp's
+/// `normalizeIconSpans` strips on either side of an `icon` span so card
+/// heads (`\u{f15c}` + `#1`) match the editor's un-normalized text (`\u{f15c}
+/// #1`).
+fn plain_with_icon_spaces(spans: &[crate::text::Span]) -> String {
+	let mut out = String::new();
+	let mut prev_icon = None;
+	for span in spans {
+		if span.t.is_empty() {
+			continue;
+		}
+		let is_icon = span.has("icon");
+		if let Some(was_icon) = prev_icon
+			&& was_icon != is_icon
+			&& !out.ends_with(char::is_whitespace)
+			&& !span.t.starts_with(char::is_whitespace)
+		{
+			out.push(' ');
+		}
+		out.push_str(&span.t);
+		prev_icon = Some(is_icon);
+	}
+	out
+}
+
+fn chip_label(card: &Node) -> Option<String> {
+	let label = plain_with_icon_spaces(&Props(card.props()).text("head"));
+	let trimmed = label.trim();
+	(!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
 fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 	let Some(chips) = composer::find(doc, col, |n| part::composer(n) == Some("attachments")) else {
 		return Vec::new();
@@ -523,11 +554,7 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 		.filter(|card| card.kind() == Kind::Card)
 		.filter_map(|card| {
 			let props = Props(card.props());
-			let label: String = props.text("head").into_iter().map(|s| s.t).collect();
-			let label = label.trim();
-			if label.is_empty() {
-				return None;
-			}
+			let label = chip_label(card)?;
 			let image = doc.children(card).find(|n| n.kind() == Kind::Image);
 			let wave = doc
 				.children(card)
@@ -570,7 +597,7 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 				},
 			};
 			Some(Attachment {
-				label: label.to_owned(),
+				label,
 				kind,
 				blob: image
 					.and_then(|n| Props(n.props()).str("blob"))
@@ -587,11 +614,9 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 /// Gives each pasted text among `attachments` the `plain` of the `decor`
 /// range over its label in composer editor `editor`: the text that label
 /// stands for (omp sends it there, on the range it owns, rather than on the
-/// card).
-fn unfolded(editor: &Node, attachments: &mut [Attachment]) {
-	if !attachments.iter().any(|a| a.kind == AttachmentKind::Text) {
-		return;
-	}
+/// card). Paste `decor` entries (`richAtom.type == "paste"`) still unfold
+/// even if the card's label changed or no card was drawn.
+fn unfolded(editor: &Node, attachments: &mut Vec<Attachment>) {
 	let text = editor.text();
 	for decor in Props(editor.props()).arr("decor") {
 		let Some(d) = decor.as_object().map(Props) else {
@@ -609,8 +634,73 @@ fn unfolded(editor: &Node, attachments: &mut [Attachment]) {
 			.find(|a| a.kind == AttachmentKind::Text && a.label == label)
 		{
 			a.expansion = Some(plain.to_owned());
+		} else if d.obj("richAtom").and_then(|a| a.str("type")) == Some("paste") {
+			attachments.push(Attachment {
+				label:     label.to_owned(),
+				kind:      AttachmentKind::Text,
+				blob:      None,
+				peaks:     Vec::new(),
+				preview:   None,
+				caption:   None,
+				expansion: Some(plain.to_owned()),
+			});
 		}
 	}
+}
+
+/// Full text of a clicked composer paste `card` (`omp.composer.chip`,
+/// `kind="paste"`).
+pub fn paste_for_card(doc: &Document, st: &State, card: &Node) -> Option<String> {
+	let col = composer::composer_node(st, doc)?;
+	let editor = composer::find(doc, col, |n| n.kind() == Kind::Editor)?;
+	let label = chip_label(card)?;
+	let ed_text = editor.text();
+	Props(editor.props()).arr("decor").iter().find_map(|decor| {
+		let d = decor.as_object().map(Props)?;
+		let (plain, from, to) = (d.str("plain")?, d.count("from")?, d.count("to")?);
+		let slice = ed_text.get(utf16_to_byte(ed_text, from)..utf16_to_byte(ed_text, to))?;
+		(slice == label).then(|| plain.to_owned())
+	})
+}
+
+/// Full text and editable `omp.composer.chip` card id for an inline `paste`
+/// atom at UTF-16 `from` in `editor`.
+pub fn paste_at(
+	doc: &Document,
+	st: &State,
+	editor: &Node,
+	from: usize,
+) -> Option<(String, String)> {
+	let ed_text = editor.text();
+	let (plain, label) = Props(editor.props())
+		.arr("decor")
+		.iter()
+		.find_map(|decor| {
+			let d = decor.as_object().map(Props)?;
+			if d.count("from") != Some(from)
+				|| d.obj("richAtom").and_then(|a| a.str("type")) != Some("paste")
+			{
+				return None;
+			}
+			let (plain, to) = (d.str("plain")?, d.count("to")?);
+			let label = ed_text.get(utf16_to_byte(ed_text, from)..utf16_to_byte(ed_text, to))?;
+			Some((plain.to_owned(), label))
+		})?;
+	let chips = composer::composer_node(st, doc)
+		.and_then(|col| composer::find(doc, col, |n| part::composer(n) == Some("attachments")))?;
+	let card = doc
+		.children(chips)
+		.filter(|c| c.kind() == Kind::Card)
+		.find(|c| {
+			let p = Props(c.props());
+			p.str("role") == Some("omp.composer.chip")
+				&& p.str("kind") == Some("paste")
+				&& p.obj("actions").and_then(|a| a.str("click")) == Some("edit")
+				&& chip_label(c).as_deref() == Some(label)
+		})?
+		.id()
+		.to_owned();
+	Some((plain, card))
 }
 
 /// Has the editor `want` names leave that range of its text (UTF-16

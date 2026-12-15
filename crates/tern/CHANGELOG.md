@@ -13,9 +13,19 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- Click a pasted-text chip or its inline label in omp's composer to edit its text in the draft editor
+
 ### Fixed
 
 - Searching the palette for Go to line, Wrap lines, Next change or Previous change no longer lists the language server commands
+
+#### omp & agent chats
+
+- Pasted text in omp opens as text again in the draft editor (⌃G, Ctrl+G) when Nerd Font icons are active
 
 ## 0.9.57
 

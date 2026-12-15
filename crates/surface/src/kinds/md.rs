@@ -544,7 +544,8 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 					&& let Some(Pasted(text)) = ui.state::<Pasted>(chip)
 				{
 					ev.stop();
-					st.out.push(Output::Pasted(text.to_string()));
+					st.out
+						.push(Output::Pasted { text: text.to_string(), card: None });
 				}
 				return;
 			}

@@ -27,6 +27,12 @@ pub(super) fn resolve_acts(cx: &mut Cx<'_>) {
 				zoom(cx, &id, node, Some(&gallery), mods);
 				continue;
 			},
+			Do::EditPaste(from) => {
+				if let Some((text, card)) = editing::paste_at(cx.doc(), cx.st, node, from) {
+					cx.st.out.push(Output::Pasted { text, card: Some(card) });
+				}
+				continue;
+			},
 			Do::Action(act) => act,
 		};
 		if item.is_none()
@@ -95,6 +101,23 @@ pub(super) fn resolve_acts(cx: &mut Cx<'_>) {
 							.unwrap_or_default()
 							.to_owned(),
 					}),
+					None => send_action(cx, &id, node, &act, None, mods),
+				}
+			},
+			"edit"
+				if node.kind() == Kind::Card
+					&& Props(node.props()).str("role") == Some("omp.composer.chip")
+					&& Props(node.props()).str("kind") == Some("paste") =>
+			{
+				match cx
+					.st
+					.host
+					.features
+					.edit
+					.then(|| editing::paste_for_card(cx.doc(), cx.st, node))
+					.flatten()
+				{
+					Some(text) => cx.st.out.push(Output::Pasted { text, card: Some(id) }),
 					None => send_action(cx, &id, node, &act, None, mods),
 				}
 			},
@@ -583,6 +606,14 @@ pub fn queue_act(st: &mut State, id: &str, item: Option<&str>, act: &str, mods: 
 		what: Do::Action(act.to_owned()),
 		mods,
 	});
+	st.dirty = true;
+}
+
+/// Queues inline paste resolution at UTF-16 `from` in editor `id`.
+pub fn queue_edit_paste(st: &mut State, id: &str, from: usize, mods: Modifiers) {
+	st.pointer
+		.acts
+		.push(Act { id: id.to_owned(), item: None, what: Do::EditPaste(from), mods });
 	st.dirty = true;
 }
 

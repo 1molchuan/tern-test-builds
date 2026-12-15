@@ -148,6 +148,9 @@
 		border-radius: 2px;
 		background: var(--accent-tint-strong);
 	}
+	.sf-ed-paste {
+		cursor: pointer;
+	}
 	/* the caret: a 2px beam over the text, never a box in its lines (one would be a place for a line to break),
 	   that kinds/editor.rs centers on its line; as tall as the font's text (`normal` makes 1lh its ascent and
 	   descent), not the line's leading, as a native text view draws it; carets drawn as cells (block, underline)

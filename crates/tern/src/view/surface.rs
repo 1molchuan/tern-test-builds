@@ -494,13 +494,16 @@ pub enum Ask {
 		/// The pane.
 		pane: u64,
 	},
-	/// Show a pasted text of a message sent in pane `pane`'s chat in the
-	/// draft editor, read-only ([`super::draft::open_pasted`]).
+	/// Show a pasted text in the draft editor ([`super::draft::open_pasted`]):
+	/// read-only from a sent prompt (`card: None`), or editable for a composer
+	/// paste chip (`card: Some((sf, card_id))`).
 	Pasted {
 		/// The pane.
 		pane: u64,
 		/// The text.
 		text: String,
+		/// Target `(sf, card_id)` when editing a composer chip.
+		card: Option<(String, String)>,
 	},
 	/// Type into pane `pane`'s composer: on a phone it unfolds over the
 	/// keyboard ([`super::softkeys::resume`]); elsewhere it takes the keys.
@@ -1286,7 +1289,18 @@ impl Views {
 					Output::Compose => asks.push(Ask::Compose { pane }),
 					Output::Attach { anchor } => asks.push(Ask::Attach { pane, anchor }),
 					Output::EditDraft => asks.push(Ask::EditDraft { pane }),
-					Output::Pasted(text) => asks.push(Ask::Pasted { pane, text }),
+					Output::Pasted { text, card } => {
+						let card = card.and_then(|id| {
+							let sf = term
+								.screen()
+								.surfaces()
+								.get(m.key)
+								.filter(|s| s.is_open() && s.listens())
+								.map(|s| s.id().to_owned())?;
+							Some((sf, id))
+						});
+						asks.push(Ask::Pasted { pane, text, card });
+					},
 					Output::ReadFile { id, path, limit } => {
 						asks.push(Ask::ReadFile { pane, key: m.key, id, path, limit });
 					},
@@ -1712,9 +1726,15 @@ impl Views {
 		else {
 			return false;
 		};
+		self.send_event(term, event);
+		true
+	}
+
+	/// Sends `event` to the pane's surface and records it among
+	/// [`Views::heard`].
+	pub fn send_event(&mut self, term: &mut Terminal, event: Value) {
 		term.respond(|s| s.surface_event(&event));
 		self.hear(event);
-		true
 	}
 
 	/// Applies native editing `op` to the live view's focused editor
@@ -2892,8 +2912,8 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::EditDraft { pane } => {
 				super::draft::open(app, pane);
 			},
-			Ask::Pasted { pane, text } => {
-				super::draft::open_pasted(app, pane, &text);
+			Ask::Pasted { pane, text, card } => {
+				super::draft::open_pasted(app, pane, &text, card);
 			},
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
 			Ask::EndTyping { pane } => super::softkeys::end_typing(app, pane),

@@ -192,6 +192,8 @@ pub struct Decor {
 	pub plain:     Option<String>,
 	/// What a click on the range opens: a skill chip's `SKILL.md`.
 	pub href:      Option<String>,
+	/// Whether a click opens this pasted-text atom for editing.
+	pub paste:     bool,
 }
 
 impl Decor {
@@ -207,6 +209,8 @@ impl Decor {
 			.and_then(|atom| atom.get("path")?.as_str())
 			.filter(|path| !path.is_empty())
 			.map(str::to_owned);
+		let paste = plain.is_some()
+			&& rich_atom.is_some_and(|atom| atom.get("type").and_then(Value::as_str) == Some("paste"));
 		if from >= to
 			|| (atom == Some(true) || rich_atom.is_some() || plain.is_some())
 				&& (to > len || utf16_boundary(text, from) != from || utf16_boundary(text, to) != to)
@@ -223,6 +227,7 @@ impl Decor {
 			rich_atom: rich_atom.cloned(),
 			plain: plain.map(str::to_owned),
 			href,
+			paste,
 		})
 	}
 }
@@ -456,6 +461,9 @@ struct Drawn {
 	queue:       Option<Range<usize>>,
 	/// Linked decorations (bytes) and what they open ([`links`]).
 	links:       Vec<(Range<usize>, String)>,
+	/// Pasted-text decorations (bytes, UTF-16 `from`) that edit on click
+	/// ([`pastes`]).
+	pastes:      Vec<(Range<usize>, usize)>,
 }
 
 /// One line of an editor's code text.
@@ -1340,6 +1348,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		pieces: pieces(&shown, cursor, anchor, &ed.decor),
 		queue: prompt.then(|| queue_prefix(&shown, &ed.decor)).flatten(),
 		links: links(&shown, &ed.decor),
+		pastes: pastes(&shown, &ed.decor),
 		text: shown.into_owned(),
 		ghost,
 		placeholder,
@@ -2359,6 +2368,30 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	if st.link_click(ui, ev).is_some() {
 		return;
 	}
+	// A plain click on an inline paste atom (`span.sf-ed-paste`) opens it
+	// for editing in the host's draft editor without placing the caret.
+	if !ev.mods.shift
+		&& !ev.mods.primary
+		&& !ev.mods.alt
+		&& !ev.mods.secondary
+		&& !ev.pointer.activating
+		&& st.host.features.edit
+		&& !view::click_selected(ui)
+		&& let Some(span) = ui.closest(ev.target, ".sf-ed-paste")
+		&& let Some(from) = ui
+			.attr(span, "data-paste")
+			.and_then(|v| v.text())
+			.and_then(|v| v.parse::<usize>().ok())
+		&& st
+			.nodes
+			.get(id)
+			.and_then(|m| m.get::<Ed>())
+			.filter(|ed| !ed.modal)
+			.is_some_and(|ed| ed.decor.iter().any(|d| d.paste && d.from == from))
+	{
+		view::queue_edit_paste(st, id, from, ev.mods);
+		return;
+	}
 	if st.editing.focus.as_deref() != Some(id) {
 		let readonly = st
 			.nodes
@@ -2937,6 +2970,7 @@ fn flip_secret(st: &mut State, ui: &mut Document, id: &str) {
 	if let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) {
 		d.pieces = pieces(&text, cursor, anchor, &ed.decor);
 		d.links = links(&text, &ed.decor);
+		d.pastes = pastes(&text, &ed.decor);
 		d.text = text;
 		d.ahead = ahead;
 		d.preedit = preedit;
@@ -3242,6 +3276,14 @@ fn draw_text(
 				.iter()
 				.find(|(link, _)| link.start <= part.start && part.end <= link.end)
 				.map(|(_, href)| href.clone());
+			let paste_from = (href.is_none())
+				.then(|| {
+					d.pastes
+						.iter()
+						.find(|(paste, _)| paste.start <= part.start && part.end <= paste.end)
+						.map(|&(_, from)| from)
+				})
+				.flatten();
 			let span = Span {
 				t: d.text[part].to_owned(),
 				s: s.to_owned(),
@@ -3251,14 +3293,24 @@ fn draw_text(
 				cite: Vec::new(),
 				status: None,
 			};
+			let into = match paste_from {
+				Some(from) => {
+					let paste = ui.create(Tag::Span);
+					ui.add_class(paste, "sf-ed-paste");
+					ui.set_attr(paste, "data-paste", from.to_string());
+					ui.append(md_parent, paste);
+					paste
+				},
+				None => md_parent,
+			};
 			let into = match token {
 				Some(token) => {
 					let tk = ui.create(Tag::Span);
 					ui.add_class(tk, token.class());
-					ui.append(md_parent, tk);
+					ui.append(into, tk);
 					tk
 				},
-				None => md_parent,
+				None => into,
 			};
 			text::append(ui, into, std::slice::from_ref(&span));
 		}
@@ -3280,6 +3332,16 @@ fn links(text: &str, decor: &[Decor]) -> Vec<(Range<usize>, String)> {
 			let href = d.href.clone()?;
 			Some((utf16_to_byte(text, d.from)..utf16_to_byte(text, d.to), href))
 		})
+		.collect()
+}
+
+/// The byte ranges of `text` that pasted-text decorations cover, with each
+/// decoration's UTF-16 `from` offset for click lookup.
+fn pastes(text: &str, decor: &[Decor]) -> Vec<(Range<usize>, usize)> {
+	decor
+		.iter()
+		.filter(|d| d.paste)
+		.map(|d| (utf16_to_byte(text, d.from)..utf16_to_byte(text, d.to), d.from))
 		.collect()
 }
 
