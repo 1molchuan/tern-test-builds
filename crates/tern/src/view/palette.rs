@@ -25,7 +25,10 @@
 //!
 //! The Panes scope (⌃⌥⌘K, Find pane in all sessions…) lists every
 //! session's panes under their session's name, sessions in switcher order;
-//! ↵ switches to the pane's session and focuses it.
+//! ↵ switches to the pane's session and focuses it. The Running scope
+//! (⌃⌥⌘R, Show running tabs…) lists only those where a command or an agent
+//! works or a program waits on you ([`running`]); it shows under the Panes
+//! tab, and the footer's Running only switch flips between the two.
 //!
 //! The Commands scope (⇧⌘P, VS Code's Show All Commands) lists only what
 //! runs something: commands, the focused SQLite, notebook or board block's
@@ -123,6 +126,9 @@ pub enum Scope {
 	Sessions,
 	/// Every session's panes, under their session's name.
 	Panes,
+	/// Every session's [`running`] panes, under their session's name; the
+	/// Panes tab stands for it.
+	Running,
 	/// The hosts for a host pick ([`super::hosts::open_pick`]); the
 	/// Sessions tab stands for it.
 	Hosts,
@@ -158,6 +164,7 @@ impl Scope {
 	const fn tab(self) -> Self {
 		match self {
 			Self::Hosts => Self::Sessions,
+			Self::Running => Self::Panes,
 			scope => scope,
 		}
 	}
@@ -169,6 +176,7 @@ impl Scope {
 			Self::Commands => "Commands",
 			Self::Sessions => "Sessions",
 			Self::Panes => "Panes",
+			Self::Running => "Running",
 			Self::Hosts => "Hosts",
 			Self::Files => "Files",
 			Self::Search => "Search",
@@ -184,7 +192,7 @@ impl Scope {
 			Self::All => stencil_i18n::tr!("core.palette.all"),
 			Self::Commands => stencil_i18n::tr!("core.palette.commands"),
 			Self::Sessions | Self::Hosts => stencil_i18n::tr!("core.palette.sessions"),
-			Self::Panes => stencil_i18n::tr!("core.palette_group.panes"),
+			Self::Panes | Self::Running => stencil_i18n::tr!("core.palette_group.panes"),
 			Self::Files => stencil_i18n::tr!("core.palette.files"),
 			Self::Search => stencil_i18n::tr!("core.palette.search"),
 			Self::Symbols => Cow::Borrowed("Symbols"),
@@ -199,7 +207,7 @@ impl Scope {
 			Self::All => Icon::Grid,
 			Self::Commands => Icon::Bolt,
 			Self::Sessions | Self::Hosts => Icon::Layers,
-			Self::Panes => Icon::Columns,
+			Self::Panes | Self::Running => Icon::Columns,
 			Self::Files => Icon::File,
 			Self::Search => Icon::Search,
 			Self::Symbols => Icon::Hash,
@@ -215,6 +223,7 @@ impl Scope {
 			Self::Commands => stencil_i18n::tr!("core.palette.run_a_command"),
 			Self::Sessions => stencil_i18n::tr!("core.palette.find_or_create_a_session"),
 			Self::Panes => stencil_i18n::tr!("core.palette.find_a_pane_in_any_session"),
+			Self::Running => stencil_i18n::tr!("core.palette.find_a_running_pane"),
 			Self::Hosts => stencil_i18n::tr!("core.palette.find_a_host"),
 			Self::Files => stencil_i18n::tr!("core.palette.open_a_file_path_line_for_commands"),
 			Self::Search => stencil_i18n::tr!("core.palette.search_in_project_for_commands"),
@@ -654,7 +663,7 @@ const fn git_group_key(group: super::git::palette::Group) -> &'static str {
 /// The heading row `action` lists under in `scope`: a search hit's file path
 /// and the Panes scope's session names as they are, the rest localized.
 fn shown_group(scope: Scope, action: Action, group: Cow<'static, str>) -> String {
-	if matches!(action, Action::Hit(_)) || scope == Scope::Panes {
+	if matches!(action, Action::Hit(_)) || matches!(scope, Scope::Panes | Scope::Running) {
 		group.into_owned()
 	} else {
 		display_group(&group).into_owned()
@@ -741,6 +750,16 @@ fn sync_key_state(app: &mut Tern) {
 /// [`PaletteHandle::open`] / [`PaletteHandle::set_query`].
 fn prepare_source(app: &mut Tern, query: &str) {
 	let hits = ranked(app, query.trim());
+	// Running with nothing to list says why, rather than that a query missed.
+	if app.palette.scope == Scope::Running {
+		let idle = hits.is_empty() && query.trim().is_empty();
+		app.palette.empty_note.replace(idle.then(|| {
+			(
+				stencil_i18n::tr!("core.palette.nothing_is_running").into_owned(),
+				stencil_i18n::tr!("core.palette.running_panes_show_here").into_owned(),
+			)
+		}));
+	}
 	let groups = app
 		.palette
 		.git
@@ -888,7 +907,7 @@ pub fn mount(app: &mut Tern) {
 			}
 			*tabs_slot.borrow_mut() = TabsHandle { root: scopes, tabs, labels };
 		})
-		.foot(|ui, foot| footer(ui, foot, &[], ""))
+		.foot(|ui, foot| footer(ui, foot, &[], "", None))
 		.empty(move |doc, parent| {
 			let (title, body) = note.borrow().clone().unwrap_or_else(|| {
 				let query = empty_handle
@@ -1143,14 +1162,33 @@ fn set_hint(app: &mut Tern, scope: Scope) {
 		Scope::Panes => {
 			(Command::FindPane.keys(), stencil_i18n::tr!("core.palette.find_panes_anywhere"))
 		},
+		Scope::Running => {
+			(Command::ShowRunning.keys(), stencil_i18n::tr!("core.palette.running_panes_anywhere"))
+		},
 		_ => (Vec::new(), Cow::Borrowed("")),
 	};
 	let text = if keys.is_empty() { "" } else { words.as_ref() };
-	footer(&mut app.ui, app.palette.controller().foot, &keys, text);
+	// The Panes and Running scopes flip between each other with the
+	// Running only switch.
+	let running = match scope {
+		Scope::Panes => Some(false),
+		Scope::Running => Some(true),
+		_ => None,
+	};
+	footer(&mut app.ui, app.palette.controller().foot, &keys, text, running);
 }
 
-/// A single retained slot for both a scope's chord and a search's progress.
-fn footer(ui: &mut Document, foot: NodeId, keys: &[Cow<'static, str>], text: &str) {
+/// A single retained slot for both a scope's chord and a search's progress;
+/// with `running`, the Running only switch after it (on or off): a quiet
+/// text toggle listing the Running scope, or the Panes scope again.
+fn footer(
+	ui: &mut Document,
+	foot: NodeId,
+	keys: &[Cow<'static, str>],
+	text: &str,
+	running: Option<bool>,
+) {
+	let on = running == Some(true);
 	ui!(patch ui, foot =>
 		<div class="ck-foot">
 			<span><Kbd key="↑"/><Kbd key="↓"/><span>{stencil_i18n::tr!("core.palette.nav_hint")}</span></span>
@@ -1161,6 +1199,15 @@ fn footer(ui: &mut Document, foot: NodeId, keys: &[Cow<'static, str>], text: &st
 				}
 				<span>{text}</span>
 			</span>
+			if running.is_some() {
+				<button class="tn-pl-run" class:on={on} role="switch"
+					aria-checked={if on { "true" } else { "false" }}
+					title={Command::ShowRunning.title()}
+					on:click={PaletteAct::Scope(if on { Scope::Panes } else { Scope::Running })}>
+					if on { <i:check/> }
+					<span>{stencil_i18n::tr!("core.palette.running_only")}</span>
+				</button>
+			}
 			<span class="grow"><Kbd key="esc"/><span>{stencil_i18n::tr!("core.palette.close_hint")}</span></span>
 		</div>
 	);
@@ -1469,7 +1516,8 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			out.extend(host_items(app));
 			return out;
 		},
-		Scope::Panes => return every_pane_item(app),
+		Scope::Panes => return every_pane_item(app, false),
+		Scope::Running => return every_pane_item(app, true),
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
 		Scope::Search => return search_items(app),
@@ -1506,7 +1554,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			});
 		}
 	}
-	pane_items(app, s.space, &s.numbered_tabs(), &Cow::Borrowed("Panes"), &mut out);
+	pane_items(app, s.space, &s.numbered_tabs(), &Cow::Borrowed("Panes"), false, &mut out);
 	out.extend(space_items(app, query, false));
 	// The tabs closed lately, newest first: ↵ brings one back where it was.
 	for closed in s.closed_tabs() {
@@ -1524,10 +1572,11 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	out
 }
 
-/// Session `space`'s panes, each tab's in reading order with a `PiP` right
-/// after its owner, listed under `group`; the tab's chord (its place in
-/// `numbered`, [`crate::session::Session::numbered_tabs`]) shows on its
-/// focused pane, the one it lands on.
+/// Session `space`'s panes (only the [`running`] ones with `only_running`),
+/// each tab's in reading order with a `PiP` right after its owner, listed
+/// under `group`; the tab's chord (its place in `numbered`,
+/// [`crate::session::Session::numbered_tabs`]) shows on its focused pane,
+/// the one it lands on.
 #[expect(
 	clippy::ptr_arg,
 	reason = "each item clones the `Cow` itself: a `&str` would make the `'static` borrowed group \
@@ -1538,6 +1587,7 @@ fn pane_items(
 	space: u64,
 	numbered: &[usize],
 	group: &Cow<'static, str>,
+	only_running: bool,
 	out: &mut Vec<Item>,
 ) {
 	let s = &app.session;
@@ -1545,7 +1595,7 @@ fn pane_items(
 		let tab = &s.tabs[i];
 		let nth = numbered.iter().position(|&n| n == i);
 		for id in tab.blocks() {
-			let Some(pane) = s.pane(id) else {
+			let Some(pane) = s.pane(id).filter(|p| !only_running || running(p)) else {
 				continue;
 			};
 			let place = match tab.pip(id) {
@@ -1583,9 +1633,16 @@ fn pane_items(
 	}
 }
 
-/// The Panes scope's rows: every session's panes under the session's name
-/// (with its host's for a remote one), sessions in switcher order.
-fn every_pane_item(app: &Tern) -> Vec<Item> {
+/// Whether pane `p` is running: a command or an agent works there
+/// ([`crate::session::Pane::busy`]), or its program waits on you.
+fn running(p: &crate::session::Pane) -> bool {
+	p.busy() || p.state() == Some(stencil_term::status::State::Blocked)
+}
+
+/// The Panes scope's rows (the Running scope's with `only_running`): every
+/// session's panes under the session's name (with its host's for a remote
+/// one), sessions in switcher order.
+fn every_pane_item(app: &Tern, only_running: bool) -> Vec<Item> {
 	let s = &app.session;
 	let mut spaces: Vec<&crate::session::Space> = s.spaces.iter().collect();
 	spaces.sort_by_key(|space| s.switcher_rank(space.id));
@@ -1596,7 +1653,7 @@ fn every_pane_item(app: &Tern) -> Vec<Item> {
 			Some(host) => format!("{} · {}", space.name, host.name),
 			None => space.name.clone(),
 		};
-		pane_items(app, space.id, &numbered, &Cow::Owned(group), &mut out);
+		pane_items(app, space.id, &numbered, &Cow::Owned(group), only_running, &mut out);
 	}
 	out
 }
@@ -2059,7 +2116,7 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 	// rest go best group first, these breaking ties (and ordering them
 	// without a query). The Panes scope's groups are session names, which
 	// keep the switcher's order instead.
-	let named = app.palette.scope != Scope::Panes;
+	let named = !matches!(app.palette.scope, Scope::Panes | Scope::Running);
 	let pinned = |g: &str| match g {
 		_ if !named => 2,
 		"Recent" => 0,
@@ -2991,7 +3048,7 @@ fn search_status(app: &mut Tern) {
 	}
 	app.palette.empty_note.replace(Some(note));
 	let foot = app.palette.controller().foot;
-	footer(&mut app.ui, foot, &[], &status);
+	footer(&mut app.ui, foot, &[], &status, None);
 }
 
 /// The Search scope's rows: each matching line under its file's path, in
@@ -3151,7 +3208,7 @@ fn symbols_status(app: &mut Tern) {
 		)));
 	}
 	let foot = app.palette.controller().foot;
-	footer(&mut app.ui, foot, &[], "");
+	footer(&mut app.ui, foot, &[], "", None);
 }
 
 /// Starts or updates the Workspace Symbols background query (`⌘T`).
@@ -3202,7 +3259,7 @@ fn workspace_symbols_status(app: &mut Tern) {
 	} else {
 		String::new()
 	};
-	footer(&mut app.ui, foot, &[], &status);
+	footer(&mut app.ui, foot, &[], &status, None);
 }
 
 fn workspace_symbol_items(app: &Tern) -> Vec<Item> {
@@ -3307,7 +3364,9 @@ fn palette_chord_action(ev: &Event) -> Option<super::keymap::Action> {
 				action,
 				super::keymap::Action::Palette
 					| super::keymap::Action::Run(
-						Command::SwitchSession | Command::FindPane | Command::ShowCommands
+						Command::SwitchSession
+							| Command::FindPane | Command::ShowRunning
+							| Command::ShowCommands
 					)
 			) {
 				return Some(action.clone());
@@ -3466,6 +3525,37 @@ mod tests {
 		super::run_found(&mut app, pick, "publish");
 		assert_eq!(app.session.space, away, "switched to the pane's session");
 		assert_eq!(app.session.focus_id(), Some(there), "focused the pane");
+	}
+
+	/// The Running scope lists the panes of every session where a command
+	/// runs, and none of the idle ones beside them.
+	#[test]
+	fn the_running_scope_lists_running_panes_in_every_session() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let home = app.session.space;
+		let idle = app.session.focus_id().expect("a pane");
+		app.session.new_space(Some("deploys".to_owned()));
+		let busy = app.session.focus_id().expect("the new session's pane");
+		app.session.pane_mut(busy).expect("the pane").commands.running =
+			Some(crate::session::Running {
+				line:    String::from("cargo publish"),
+				started: stencil_time::clock::instant(),
+			});
+		app.session.switch_space(home);
+		super::open(&mut app);
+
+		let panes = |app: &mut Tern, scope| -> Vec<(Action, String)> {
+			super::find(app, scope, "")
+				.into_iter()
+				.filter(|f| matches!(f.action, Action::Pane(_)))
+				.map(|f| (f.action, f.group))
+				.collect()
+		};
+		assert!(panes(&mut app, Scope::Panes).iter().any(|(a, _)| *a == Action::Pane(idle)));
+		assert_eq!(panes(&mut app, Scope::Running), [(Action::Pane(busy), "deploys".to_owned())]);
+
+		app.session.pane_mut(busy).expect("the pane").commands.running = None;
+		assert!(panes(&mut app, Scope::Running).is_empty(), "nothing runs");
 	}
 
 	/// ⌫ in the empty query of the palette ⇧⌘P opened stays in Commands:

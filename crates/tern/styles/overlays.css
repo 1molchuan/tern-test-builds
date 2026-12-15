@@ -287,6 +287,37 @@
 .tn-pl-hint .kbd {
 	color: var(--t2);
 }
+/* the Panes and Running scopes' Running only switch (palette.rs footer): a
+   quiet text toggle, accent ink and a check while on */
+.tn-pl-run {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: var(--ctl-h-sm);
+	margin-inline: -8px;
+	padding: 0 8px;
+	border-radius: var(--ctl-r-sm);
+	font: inherit;
+	color: var(--t3);
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover {
+		color: var(--t2);
+		background: var(--l1);
+		transition: none;
+	}
+	&:active {
+		background: var(--l2);
+	}
+	&.on {
+		color: var(--accent-ink);
+	}
+	.ico {
+		width: 12px;
+		height: 12px;
+	}
+}
 /* the git scopes' tabs show only in a repository (palette.rs set_scope) */
 .tn-pl-scope[hidden] {
 	display: none;

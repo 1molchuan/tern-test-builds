@@ -40,6 +40,10 @@ versions (`src/changelog.rs`).
 
 - Go SDK: `ui.Picker` takes typed `Anchor`, `Search` and `Modal` fields, and `ui.Image` takes children drawn on the picture, such as a name label
 
+#### Tabs
+
+- Show running tabs… lists the panes of every session where a command or agent works or waits on you; the palette's Panes tab flips to it with Running only
+
 ### Changed
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view

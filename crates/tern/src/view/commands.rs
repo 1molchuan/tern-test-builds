@@ -254,6 +254,16 @@ define_commands! {
 		keywords: &["search panes", "go to pane", "tabs", "every session"],
 		localized_keywords: "core.command_keywords.find_pane",
 	}],
+	/// Open the palette's Running scope: the panes of every session where a
+	/// command or an agent works, or a program waits on you.
+	ShowRunning => [{
+		id: "show_running",
+		label: "Show running tabs…",
+		localized: stencil_i18n::tr!("core.commands.show_running"),
+		icon: Icon::Activity,
+		keywords: &["active", "busy", "working", "agents", "filter tabs", "every session"],
+		localized_keywords: "core.command_keywords.show_running",
+	}],
 	/// Create a session with a random name and switch to it.
 	NewSession => [{
 		id: "new_session",
@@ -2943,6 +2953,10 @@ impl Command {
 			},
 			Self::FindPane => {
 				palette::toggle_scope(app, palette::Scope::Panes);
+				return;
+			},
+			Self::ShowRunning => {
+				palette::toggle_scope(app, palette::Scope::Running);
 				return;
 			},
 			Self::NewSession => {

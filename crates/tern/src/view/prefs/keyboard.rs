@@ -1153,6 +1153,7 @@ const fn topic(command: Command) -> usize {
 		| Command::NewWindow
 		| Command::SwitchSession
 		| Command::FindPane
+		| Command::ShowRunning
 		| Command::NewSession
 		| Command::RenameSession
 		| Command::LockSession
