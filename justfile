@@ -156,7 +156,7 @@ test-changed base="HEAD": (_changed "test" base)
 
 [private]
 [positional-arguments]
-_changed mode base: (assets test_assets)
+_changed mode base:
     #!/usr/bin/env bash
     set -euo pipefail
     mode=$1 base=$2
@@ -168,6 +168,7 @@ _changed mode base: (assets test_assets)
     if [[ $selected == all ]]; then
         exec "{{ just_executable() }}" "$mode"
     fi
+    "{{ just_executable() }}" assets {{ test_assets }}
 
     packages=()
     flags=()
