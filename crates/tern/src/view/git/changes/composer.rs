@@ -4,8 +4,9 @@
 //! the Commit button with its "Commit and push" menu (⌘⏎ commits from either
 //! field, ⇧⌘⏎ commits and pushes; the keys live in its tooltip). An empty
 //! form's Commit writes the message first and stands without its menu, there
-//! being nothing to commit yet. Both fields grow with their text (the
-//! summary wraps to three lines, the description to ten) and scroll past that.
+//! being nothing to commit yet. The summary is one line: a long one ends in
+//! an ellipsis at rest and scrolls sideways under the caret while focused.
+//! The description grows with its text to ten lines and scrolls past that.
 //! When the form keeps Commit off, the note under the fields says why:
 //! nothing staged in a changed tree, or no summary. A running Write it
 //! spins on the control that started it, never on both: Commit when it
@@ -29,7 +30,7 @@ use stencil_git::{
 	repo::{AiAsk, AiState, PendingKind, RepoSession},
 };
 use stencil_i18n::tr;
-use stencil_kit::{MenuItem, SubmitPolicy, TextArea, TextAreaAction};
+use stencil_kit::{FieldAction, MenuItem, SubmitPolicy, TextArea, TextAreaAction, TextField};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Document, EventKind, Key, NodeId, Tag, ui};
 
@@ -466,19 +467,16 @@ fn patch(
 			</div>
 		}
 		<div class="ki-cm-sum">
-			<TextArea ref={&mut sum_node} class="ki-sum-frame"
-				on:action={move |doc, node, act: &TextAreaAction| {
-					let TextAreaAction::Input(text) = act;
-					doc.emit(node, ComposerAction::Summary(sheet, text.clone()))
+			<TextField ref={&mut sum_node} class="ki-sum-frame"
+				on:action={move |doc, node, act: &FieldAction| match act {
+					FieldAction::Input(text) => doc.emit(node, ComposerAction::Summary(sheet, text.clone())),
+					FieldAction::Submit(_) | FieldAction::Escape => false,
 				}}
-				props={TextArea::default()
+				props={TextField::default()
 					.value(c.summary.as_str())
 					.key(c.stamp)
 					.placeholder(tr!("git.changes_composer.summary"))
-					.label(tr!("git.changes_composer.commit_summary_2"))
-					.spellcheck(false)
-					.max_rows(3)
-					.submit_policy(SubmitPolicy::Never)}/>
+					.label(tr!("git.changes_composer.commit_summary_2"))}/>
 			<span class="ki-count72" class:warn={len > LIMIT} class:zero={len == 0}
 				title={tr!("git.changes_composer.summary_length_72_is_the_convention")}>{len}</span>
 		</div>
@@ -545,9 +543,9 @@ fn patch(
 /// directly; only the summary is a focus destination outside the composer.
 fn bind_fields(doc: &mut Document, sheet: Sheet, sum_node: NodeId, body_node: NodeId) -> NodeId {
 	let summary = doc
-		.component_state::<TextArea>(sum_node)
+		.component_state::<TextField>(sum_node)
 		.expect("mounted composer summary")
-		.area()
+		.field()
 		.input;
 	let body = doc
 		.component_state::<TextArea>(body_node)
@@ -585,16 +583,9 @@ fn commit_title() -> String {
 	tr!("git.changes_composer.commit_commit_commit_and_push_push", commit = &commit, push = &push)
 }
 
-/// The summary typed into `sheet`'s composer: a subject is one line, so a
-/// pasted line break becomes a space (in the field too).
+/// The summary typed into `sheet`'s composer (one line: the field takes a
+/// pasted line break as a space).
 fn typed_summary(app: &mut Tern, sheet: Sheet, text: &str) {
-	let flat = text.contains('\n').then(|| text.replace('\n', " "));
-	if let Some(flat) = &flat
-		&& let Some(field) = summary(app, sheet)
-	{
-		app.ui.set_input_value(field, flat);
-	}
-	let text = flat.as_deref().unwrap_or(text);
 	if let Some(origin) = sheet.origin(app) {
 		app.session
 			.repos

@@ -1681,7 +1681,7 @@
 		padding: 0;
 		background: transparent;
 	}
-	.fld.fld-area.ki-sum-frame,
+	.fld.ki-sum-frame,
 	.fld.fld-area.ki-desc-frame {
 		padding: 0;
 		gap: 0;
@@ -1691,21 +1691,23 @@
 			box-shadow: none;
 		}
 	}
-	/* The fields grow a line at a time (`--fld-rows`, the text's lines up
-	 * to the field's cap) and scroll past it. */
-	.fld.fld-area.ki-sum-frame {
+	.fld.ki-sum-frame {
 		flex: 1;
 		min-width: 0;
+		height: auto;
 	}
-	.ki-sum-frame .fld-area-input.ki-summary {
+	/* The summary is one line (a text field): a long one ends in an ellipsis
+	 * at rest and scrolls sideways under the caret while focused. */
+	.ki-sum-frame .fld-in.ki-summary {
 		width: 100%;
-		height: calc(var(--fld-rows, 1) * 1.42em + 14px);
-		min-height: 34px;
+		height: 34px;
 		padding: 7px 0;
-		font: 550 14px/1.42 var(--sans);
+		font: 550 14px/20px var(--sans);
 		letter-spacing: -0.01em;
 		color: var(--t1);
 	}
+	/* The description grows a line at a time (`--fld-rows`, its lines up
+	 * to the field's cap) and scrolls past it. */
 	.ki-desc-frame .fld-area-input.ki-desc {
 		width: 100%;
 		height: calc(var(--fld-rows, 2) * 1.5em + 6px);

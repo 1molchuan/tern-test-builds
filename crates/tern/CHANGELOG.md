@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view
 - Side-by-side diffs (edits and diff fences) show inline when a line wouldn't fit beside its pair, instead of wrapping both halves into ragged rows; a diff still streaming in stays inline until it's complete
+- The commit summary stays on one line: a long one ends in an ellipsis and scrolls sideways under the caret while you type, instead of wrapping
 
 #### omp & agent chats
 
@@ -26,6 +27,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
+- The commit summary and description show in the interface font again instead of monospace
 - Tern no longer freezes in repositories with tens of thousands of branches or tags: Branches & tags, the commit inspector, graph rows and the palette show the first ones with a "+N more" entry
 - Tern no longer crashes during startup on some Linux ARM64 systems
 - Git views and diffs open at once instead of waiting seconds for ovnfs checkouts' change counts or a repository refresh; a checkout's count fills in once ready

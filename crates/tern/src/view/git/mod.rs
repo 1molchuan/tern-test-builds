@@ -493,6 +493,7 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	skins("empty", &[PANE, GRAPH, INSPECTOR, DIFF, PHONE]);
 	skins("segmented", &[PANE, INSPECTOR, DIFF, PHONE, REPO_PHONE]);
 	skins("avatar", &[GRAPH, REPO_PHONE]);
+	skins("field", &[INSPECTOR, PHONE]);
 	refdrag::install(app);
 	app.ui.on_action::<GitTimer>(owner, |doc, act| {
 		let act = *act;
