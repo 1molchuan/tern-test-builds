@@ -197,6 +197,7 @@ versions (`src/changelog.rs`).
 - Tabs opened while your Mac is locked or Tern is hidden show in `tern ls`, `tern inspect` and on your phone right away, not only after you unlock
 - Updates no longer log a failed launch agent registration (Invalid argument) from the session daemon being replaced
 - The session daemon no longer shows up as a second Tern in the Dock or keeps `open -a Tern` from opening a window
+- The Disk widget follows the free space as it changes instead of keeping its first reading
 
 #### Windows
 

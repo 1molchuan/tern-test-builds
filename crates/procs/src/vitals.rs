@@ -248,11 +248,22 @@ impl Probe {
 		let (memory_parts, pressure) = (self.vm.parts(), crate::vm::pressure());
 		#[cfg(not(target_os = "macos"))]
 		let (memory_parts, pressure) = (None, None);
+		// On macOS a disk's own refresh rereads its volume URL, whose resource
+		// values CoreFoundation caches for the URL's lifetime: the free space
+		// would stay at its first reading. Relisting asks fresh URLs. Keeping
+		// unlisted disks keeps `home`'s index valid.
+		#[cfg(target_os = "macos")]
+		if self.home.is_some() {
+			self
+				.disks
+				.refresh_specifics(false, DiskRefreshKind::nothing().with_storage());
+		}
 		let (disk_used, disk_total) =
 			self
 				.home
 				.and_then(|i| self.disks.get_mut(i))
 				.map_or((0, 0), |disk| {
+					#[cfg(not(target_os = "macos"))]
 					disk.refresh_specifics(DiskRefreshKind::nothing().with_storage());
 					let total = disk.total_space();
 					(total.saturating_sub(disk.available_space()), total)
