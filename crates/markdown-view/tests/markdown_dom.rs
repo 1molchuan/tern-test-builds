@@ -709,6 +709,49 @@ fn diff_layout_toggles_only_the_file_under_its_header() {
 	assert_eq!(visible(&doc, "md-lay"), [false, false]);
 }
 
+/// A file that only adds or only removes lines starts unified where side by
+/// side fits, its toggle on unified; switching shows side by side.
+#[test]
+fn one_sided_diff_files_start_unified() {
+	let src = "```diff a.rs\n a\n+b\n```\n\n```diff b.rs\n a\n-b\n```\n\n```diff c.rs\n-a\n+b\n```";
+	let mut doc = Document::new();
+	setup(&mut doc);
+	doc.set_viewport(1200.0, 600.0, 1.0);
+	let body = doc.body();
+	let view = MarkdownView::default()
+		.source(src)
+		.diff_layout_toggle(true)
+		.mount(&mut doc, body);
+	doc.update(0.0);
+	let visible = |doc: &Document, class| {
+		with_class(doc, view.root, class)
+			.into_iter()
+			.map(|el| {
+				let style = &doc.node(el).style().computed;
+				style.keyword(css::Property::Display) != Some(css::Keyword::None)
+			})
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(visible(&doc, "md-diff-split"), [false, false, true]);
+	assert_eq!(
+		visible(&doc, "md-lay"),
+		[true, true, true],
+		"side by side fits, so each file can switch"
+	);
+	let pressed = |doc: &Document, class| {
+		with_class(doc, view.root, class)
+			.into_iter()
+			.map(|el| attr(doc, el, "aria-pressed").as_deref() == Some("true"))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(pressed(&doc, "md-lay-u"), [true, true, false]);
+
+	let split = with_class(&doc, view.root, "md-lay-s")[0];
+	click(&mut doc, split);
+	assert_eq!(visible(&doc, "md-diff-split"), [true, false, true]);
+	assert_eq!(pressed(&doc, "md-lay-s"), [true, false, true]);
+}
+
 /// A file shows side by side only while each half holds its widest line
 /// unwrapped, its tabs counted at the tab width (`--md-tab`).
 #[test]

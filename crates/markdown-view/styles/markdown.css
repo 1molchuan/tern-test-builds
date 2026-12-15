@@ -577,7 +577,8 @@
 	}
 	/* side by side once the file is wider than --md-split-at and each half holds its widest row unwrapped
 	   (--md-diff-cells: its number, sign and text; 12px: the sign's inset without numbers, else room past
-	   the text), unless this file shows unified (switched to it, or its fence still arriving) */
+	   the text), unless this file shows unified (switched to it, only adding or only removing lines, or its fence
+	   still arriving) */
 	.md-diff-split,
 	.md-lay {
 		display: none;

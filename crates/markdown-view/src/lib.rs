@@ -2692,9 +2692,11 @@ impl<'b> Builder<'b> {
 	/// then its rows twice, side by side (`div.md-diff-split`, a row per
 	/// pair) and unified (`div.md-diff-unified`), the file's width showing
 	/// one: side by side only where each half holds the file's widest row
-	/// unwrapped (`--md-diff-cells`, [`diff_cells`]). A fence still
-	/// `arriving` (streaming, unclosed) draws its rows unified alone
-	/// (`.unified`, no toggle): the lines so far cannot tell whether side by
+	/// unwrapped (`--md-diff-cells`, [`diff_cells`]). A file that only adds
+	/// or only removes lines starts unified (`.unified`): side by side would
+	/// leave one half blank. A fence still `arriving` (streaming, unclosed)
+	/// draws its rows unified alone (`.unified`, no toggle): the lines so far
+	/// cannot tell whether side by
 	/// side will fit, so the layout settles once, as the fence closes.
 	/// Paired changed lines mark their changed words (`span.md-dw`,
 	/// [`stencil_diff::emphasis`]); the indentation all of a file's lines
@@ -2712,7 +2714,17 @@ impl<'b> Builder<'b> {
 				.flat_map(|h| &h.lines)
 				.any(|l| l.old.is_some() || l.new.is_some());
 			self.doc.toggle_class(section, "nonum", !numbered);
-			self.doc.toggle_class(section, "unified", arriving);
+			let changes = |kind| {
+				file
+					.hunks
+					.iter()
+					.flat_map(|h| &h.lines)
+					.any(|l| l.kind == kind)
+			};
+			let one_sided = !(changes(DiffLineKind::Add) && changes(DiffLineKind::Del));
+			self
+				.doc
+				.toggle_class(section, "unified", arriving || one_sided);
 			let head = self.el(section, Tag::Div, &["md-diff-head"]);
 			let name = self.el(head, Tag::Span, &["md-diff-path"]);
 			if let Some(path) = file.path {
@@ -2724,7 +2736,7 @@ impl<'b> Builder<'b> {
 			}
 			self.text(name, file.path.unwrap_or("diff"));
 			if self.hooks.diff_tools && !arriving {
-				self.diff_layout(section, head);
+				self.diff_layout(section, head, one_sided);
 			}
 			let rows = diff_rows(file);
 			let indent = shared_indent(file);
@@ -2749,24 +2761,25 @@ impl<'b> Builder<'b> {
 
 	/// A diff head's layout toggle, as the git block's: `span.md-lay` of a
 	/// unified (`.md-lay-u`) and a side by side (`.md-lay-s`) icon button,
-	/// the shown layout's `.on`. The choice belongs to this file.
-	fn diff_layout(&mut self, section: NodeId, head: NodeId) {
+	/// the shown layout's `.on` (first `unified`, else side by side). The
+	/// choice belongs to this file.
+	fn diff_layout(&mut self, section: NodeId, head: NodeId, unified: bool) {
 		let group = self.el(head, Tag::Span, &["md-lay"]);
-		for (unified, icon, class) in
+		for (choice, icon, class) in
 			[(true, Icon::Unified, "md-lay-u"), (false, Icon::Split, "md-lay-s")]
 		{
 			let button = IconButton::default()
 				.icon(icon)
-				.label(layout_word(unified))
+				.label(layout_word(choice))
 				.mount_in(self.doc, group);
 			self.doc.add_class(button, class);
-			set_local_text(self.doc, button, LocalText::Layout(unified));
+			set_local_text(self.doc, button, LocalText::Layout(choice));
 			self.doc.on_event(button, EventKind::Click, move |doc, _| {
-				doc.toggle_class(section, "unified", unified);
-				mark_layout(doc, group, unified);
+				doc.toggle_class(section, "unified", choice);
+				mark_layout(doc, group, choice);
 			});
 		}
-		mark_layout(self.doc, group, false);
+		mark_layout(self.doc, group, unified);
 	}
 
 	/// Draws visual row `vis` of a diff's `rows` into `parent`, their shared

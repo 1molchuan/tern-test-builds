@@ -385,8 +385,9 @@ line groups of a long code fence and the items of a long list (once it stops str
 copy still see the whole source.
 
 **Diff fences.** Files show side by side where they fit (each half holds the file's longest line without
-wrapping) and inline in a narrow pane. A fence still streaming in shows inline until it closes, so a long line
-arriving late never flips it. Each file's header switches its own layout without changing the Edits setting.
+wrapping) and inline in a narrow pane or when the file only adds or only removes lines (side by side would leave
+one half blank). A fence still streaming in shows inline until it closes, so a long line arriving late never flips
+it. Each file's header switches its own layout without changing the Edits setting.
 
 **Images.** An `![alt](src)` image resolves through Tern, not the program: a file beside the pane (or an
 absolute path, `file://`, `~/`), a `data:` URI or an `http(s)` address is read and decoded off the UI thread
