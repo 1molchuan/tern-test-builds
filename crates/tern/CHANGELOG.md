@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- Your spoken turns in `/live` appear in right-aligned bubbles, including when they wrap
+
 ## 0.9.57
 
 ### Breaking Changes
