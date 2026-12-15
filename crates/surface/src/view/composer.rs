@@ -348,7 +348,9 @@ pub(super) fn sync_fold(cx: &mut Cx<'_>) {
 		cx.st.composer.fold.unfold_end = None;
 		for &row in &rows {
 			if !cx.ui.node(row).layout().has_box {
-				if !cx.st.composer.fold.due.contains(&row) {
+				if cx.st.composer.fold.heights.contains_key(&row) {
+					cap_row(cx, row, 0.0);
+				} else if !cx.st.composer.fold.due.contains(&row) {
 					cx.st.composer.fold.due.push(row);
 				}
 			} else if flipped {

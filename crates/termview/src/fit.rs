@@ -169,7 +169,7 @@ impl Grid {
 			.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock.el).h)));
 		// The content ends above the dock on the element's bottom edge, and
 		// the scrollbar's track spans the element: both follow every px.
-		let grown = (h - self.sizing.box_h).abs() >= 0.5;
+		let grown = (h - self.sizing.box_h).abs() >= 0.01;
 		let moved = refit
 			|| ((grown || redocked) && !self.surfaces.blocks.is_empty())
 			|| (grown && ui.has_class(self.track.bar, "has"));

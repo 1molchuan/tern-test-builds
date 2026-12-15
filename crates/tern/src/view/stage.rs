@@ -525,19 +525,25 @@ enum HStatus {
 /// keeps consuming every update; a deferred draw reads its latest state.
 #[derive(Default)]
 struct PanePace {
-	capped:   bool,
+	capped:       bool,
 	/// Shown with the keys or the pointer at the last [`Self::set`].
-	engaged:  bool,
+	engaged:      bool,
 	/// Document time the pane may be capped from: [`SETTLE_MS`] after it
 	/// last lost the keys or the pointer.
-	settle:   f64,
+	settle:       f64,
 	/// Document time and app tick of the last content batch.
-	sample:   Option<(f64, u64)>,
-	deferred: bool,
-	armed:    bool,
-	layout:   Option<u64>,
-	/// The pane's box at the last [`Self::plan_fit`].
-	size:     Option<gfx::Size>,
+	sample:       Option<(f64, u64)>,
+	/// A `stage::sync` ran before this frame's `stage::tick` (e.g. during
+	/// input): this frame's `stage::tick` joins that same batch.
+	pending_tick: bool,
+	/// Writes from `sync`/`tick` or an unfinished fit still need `stage::fit`
+	/// to settle the pane's layout before returning to the background rate.
+	unsettled:    bool,
+	/// Whether [`Self::plan_fit`] admitted this pane for the current fit pass.
+	fit_now:      bool,
+	deferred:     bool,
+	armed:        bool,
+	layout:       Option<u64>,
 }
 
 impl PanePace {
@@ -554,7 +560,11 @@ impl PanePace {
 			self.armed = false;
 			// A newly capped pane may already have a grid deadline before
 			// its first background sample. Keep the hand-off from losing it.
-			if capped && self.sample.is_some_and(|(last, _)| ui.now < last + BACKGROUND_MS) {
+			if capped
+				&& self
+					.sample
+					.is_some_and(|(last, _)| ui.now < last + BACKGROUND_MS)
+			{
 				self.wake(ui);
 			}
 		}
@@ -564,11 +574,23 @@ impl PanePace {
 		}
 	}
 
-	fn sample(&mut self, now: f64, tick: u64) -> bool {
+	fn sample(&mut self, now: f64, tick: u64, in_tick: bool) -> bool {
 		if let Some((last, batch)) = self.sample {
 			// Render, tick and fit can share a batch, not a later tick
 			// running while the document clock is frozen.
 			if (now, tick) == (last, batch) {
+				self.unsettled = true;
+				return true;
+			}
+			// A `stage::sync` ran before this frame's `stage::tick` (e.g.
+			// during input, before `begin_tick` bumped `ticks`): let this
+			// frame's tick join that same batch instead of locking it out for
+			// a full background interval.
+			if in_tick && self.pending_tick {
+				self.pending_tick = false;
+				self.sample = Some((now, tick));
+				self.unsettled = true;
+				self.armed = false;
 				return true;
 			}
 			if self.capped && now >= last && now < last + BACKGROUND_MS {
@@ -576,6 +598,8 @@ impl PanePace {
 			}
 		}
 		self.sample = Some((now, tick));
+		self.pending_tick = !in_tick;
+		self.unsettled = true;
 		self.armed = false;
 		true
 	}
@@ -606,34 +630,27 @@ impl PanePace {
 		false
 	}
 
-	fn fitting(&self, now: f64, tick: u64) -> bool {
-		!self.capped || self.sample == Some((now, tick))
+	fn plan_fit(&mut self, ui: &Document, root: NodeId, laid_out: impl FnOnce() -> bool) -> bool {
+		// Any layout change inside the pane (outer resize, divider drag, line
+		// wrap, block expand/collapse, dock fold, virtualized item measurement)
+		// or unfinished fit must run `stage::fit` in this very frame so the
+		// grid keeps the reading position pinned instead of zig-zagging on a
+		// later background sample. Do not overwrite `self.sample`: background
+		// output/tick sampling keeps its own 30 Hz cadence without starving.
+		let layout = ui.layout_revision(root);
+		let fit = !self.capped || self.unsettled || self.layout != Some(layout) || !laid_out();
+		self.fit_now = fit;
+		fit
 	}
 
-	fn plan_fit(&mut self, ui: &mut Document, root: NodeId, tick: u64) -> bool {
-		let size = ui.box_size(root);
-		let resized = self.size.replace(size).is_some_and(|was| was != size);
-		if !self.capped {
-			return true;
-		}
-		// The frame's layout already rewrapped a resized pane's content: its
-		// grid and views place it on the held reading position in this frame
-		// (a content batch for the frame), not a sample later, which would
-		// show the content a frame or more off where it is held.
-		if resized {
-			self.sample = Some((ui.now, tick));
-			self.armed = false;
-		}
-		let layout = ui.layout_revision(root);
-		if self.fitting(ui.now, tick) {
-			self.layout = Some(layout);
-			true
-		} else {
-			if self.layout != Some(layout) {
-				self.wake(ui);
-			}
-			false
-		}
+	fn take_fit(&mut self) -> bool {
+		std::mem::take(&mut self.fit_now)
+	}
+
+	fn after_fit(&mut self, ui: &Document, root: NodeId, settled: bool) {
+		self.pending_tick = false;
+		self.layout = Some(ui.layout_revision(root));
+		self.unsettled = !settled;
 	}
 }
 
@@ -2421,6 +2438,7 @@ fn sync(app: &mut Tern) {
 	let pacing = *FOCUS_PACE;
 	let dim = app.session.settings.unfocused_dim;
 	let shown = super::surface::Cx::of(app, true);
+	let hidden = warm.is_some().then(|| super::surface::Cx::of(app, false));
 	let mut unfloated = Vec::new();
 	// Panes that have waited on you long enough to wear the attention ring
 	// while they show unfocused (the needs-you ladder, `inbox::RING_MS`).
@@ -2445,6 +2463,7 @@ fn sync(app: &mut Tern) {
 		.var("--tn-dim", f32::from(dim) / 100.0);
 	let window_focused = session.window_focused;
 	let tick = stage.ticks;
+	let in_tick = stage.in_tick;
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
@@ -2568,8 +2587,10 @@ fn sync(app: &mut Tern) {
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
 		let grid = view.body.grid_handle().and_then(|handle| {
-			if !pacing || view.pace.sample(ui.now, tick) {
-				view.pace.deferred = false;
+			if !pacing || warming.is_some() || view.pace.sample(ui.now, tick, in_tick) {
+				if warming.is_none() {
+					view.pace.deferred = false;
+				}
 				Some((
 					handle,
 					super::runs::here(session, view.id),
@@ -2605,10 +2626,17 @@ fn sync(app: &mut Tern) {
 				git: tags.git.as_ref(),
 				checkout,
 			};
+			let cx = if warming.is_some() {
+				hidden.as_ref().unwrap_or(&shown)
+			} else {
+				&shown
+			};
 			handle.with_grid(ui, |grid, doc| {
-				view.sync_grid(doc, grid, pane, &me, &shown, grid_style);
+				view.sync_grid(doc, grid, pane, &me, cx, grid_style);
 			});
-			view.pace.follow(ui, false);
+			if warming.is_none() {
+				view.pace.follow(ui, false);
+			}
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
 		let zoomed = worn.zoomed && on && !session_pip;
@@ -4340,7 +4368,6 @@ pub fn fit(app: &mut Tern) {
 	let Tern { ui, session, stage, .. } = app;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let mut plans = Vec::new();
-	let tick = stage.ticks;
 	for view in &mut stage.panes {
 		let Some(handle) = view
 			.body
@@ -4350,7 +4377,10 @@ pub fn fit(app: &mut Tern) {
 			view.surfaces.request_fit();
 			continue;
 		};
-		if !view.pace.plan_fit(ui, view.root, tick) {
+		if !view
+			.pace
+			.plan_fit(ui, view.root, || handle.get(ui).is_none_or(|grid| grid.laid_out(ui)))
+		{
 			continue;
 		}
 		let Some(pane) = session.pane(view.id) else {
@@ -4387,7 +4417,7 @@ pub fn fit(app: &mut Tern) {
 		else {
 			continue;
 		};
-		if !view.pace.fitting(ui.now, tick) {
+		if !view.pace.take_fit() {
 			continue;
 		}
 		let prep = plans
@@ -4408,6 +4438,8 @@ pub fn fit(app: &mut Tern) {
 			continue;
 		};
 		let focused = typed == Some(view.id);
+		let gen_before = ui.generation();
+		let mut laid_out = true;
 		handle.with_grid(ui, |grid, doc| {
 			if let Some((planned, place, run_code, tags, checkout)) = prep {
 				let label = pane.label();
@@ -4439,11 +4471,18 @@ pub fn fit(app: &mut Tern) {
 				}
 			}
 			super::tmux::fit(doc, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
+			laid_out = grid.laid_out(doc);
 		});
+		let wrote = ui.generation() != gen_before;
+		let settled = laid_out && !(wrote && ui.needs_flush());
+		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);
 	}
 	super::surface::answer(app, asks);
-	fit_warm(app, &shown);
+	if app.stage.warming.is_some() {
+		let hidden = super::surface::Cx::of(app, false);
+		fit_warm(app, &hidden);
+	}
 	if resized {
 		super::tabbar::sync(app);
 	}
@@ -4490,10 +4529,11 @@ pub(super) fn frame_pending(app: &Tern) -> bool {
 			};
 			view.body.term_slot().is_some_and(lent)
 				|| view.tmux.lent_any(lent)
-				|| (!view.pace.armed
-					&& !view.surfaces.is_empty()
-					&& !app.ui.has_class(view.root, "off")
-					&& view.surfaces.frame_pending(&app.ui))
+				|| (!app.ui.has_class(view.root, "off")
+					&& (view.pace.unsettled
+						|| (!view.pace.armed
+							&& !view.surfaces.is_empty()
+							&& view.surfaces.frame_pending(&app.ui))))
 		})
 }
 
@@ -4541,7 +4581,7 @@ pub fn tick(app: &mut Tern) -> bool {
 		if !active && !view.pace.deferred {
 			continue;
 		}
-		if pacing && !view.pace.sample(ui.now, tick) {
+		if pacing && !view.pace.sample(ui.now, tick, true) {
 			if !view.pace.armed && view.surfaces.frame_pending(ui) {
 				view.pace.wake(ui);
 			}

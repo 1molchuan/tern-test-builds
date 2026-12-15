@@ -89,7 +89,9 @@ impl Grid {
 		self.mouse.tip_at = None;
 		let docked = self.dock.docked;
 		self.lay_out(ui, term, m);
-		self.place_seat(ui);
+		if ui.node(self.root).layout().has_box || self.dock.seat.is_none() {
+			self.place_seat(ui);
+		}
 		let preedit = ui.node(self.typing.input).input().preedit().cloned();
 		let recomposed = preedit != self.typing.preedit;
 		self.typing.preedit = preedit;

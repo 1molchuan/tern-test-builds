@@ -1068,3 +1068,58 @@ fn a_scaled_grid_maps_the_pointer_to_the_cell_it_shows() {
 	assert!((box_.x - shown.x).abs() < 1.0 && (box_.y - shown.bottom() - 4.0).abs() < 1.0);
 	assert_eq!(ui.hit_test(box_.center().x, box_.center().y), Some(pop));
 }
+
+#[test]
+fn drawing_while_unboxed_keeps_dock_styles_and_reading_hold_until_laid_out() {
+	let mut r = Reader::new();
+	let handle = r.handle;
+	let dock = r.grid().dock();
+	let head = r.ui.create(Tag::Div);
+	r.ui.set_style(head, "height:40px;flex:none");
+	let floor = r.ui.create(Tag::Div);
+	r.ui.set_style(floor, "height:80px;flex:none");
+	r.ui.append(dock, head);
+	r.ui.append(dock, floor);
+	handle
+		.with_grid(&mut r.ui, |grid, _| {
+			grid.set_underlap(Some(24.0));
+			grid.set_floor(Some(floor));
+		})
+		.expect("mounted");
+	r.settle();
+	r.ui.now += 500.0;
+	handle
+		.with(&mut r.ui, |grid, ui, term| {
+			grid.tick(ui, term, true);
+		})
+		.expect("mounted");
+	let docked_before = r.grid().dock.docked.expect("docked");
+	assert!(docked_before.floor >= 39.5, "dock floor measured: {docked_before:?}");
+	assert!(!r.grid().dock.rise.live, "scroll-edge rise settled before hiding");
+
+	r.ui.update(r.ui.now + 16.0);
+	assert!(!r.ui.node(handle.root()).layout().has_box);
+
+	// Returning tab removes `display:none` and draws before layout runs.
+	r.ui.set_style(handle.root(), "width:800px;height:600px");
+	handle
+		.with(&mut r.ui, |grid, ui, term| {
+			grid.draw(ui, term.expect("terminal"));
+		})
+		.expect("mounted");
+	assert_eq!(
+		r.grid().dock.docked,
+		Some(docked_before),
+		"unboxed pre-layout draw must not clobber dock geometry"
+	);
+	assert!(!r.grid().dock.rise.live, "unboxed pre-layout draw must not restart rise");
+	assert!(!r.grid().view.pos.follow, "unboxed pre-layout draw must keep reading hold");
+	assert!(!r.grid().laid_out(&r.ui), "unboxed draw must stay stale until laid out");
+
+	// Post-layout settle restores the exact geometry and reading position.
+	r.settle();
+	assert!(r.grid().laid_out(&r.ui));
+	assert_eq!(r.grid().dock.docked, Some(docked_before));
+	assert!(!r.grid().view.pos.follow);
+	assert_eq!(r.held(), 1000.0);
+}

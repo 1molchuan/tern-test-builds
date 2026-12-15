@@ -22,6 +22,21 @@ fn transcript_end(session: &mut Session<Tern>) -> f32 {
 	ui.rect_now(block).raw().bottom()
 }
 
+/// The bottom of the chat pane's latest transcript block and the top of its
+/// dock (viewport px).
+fn chat_pin(session: &mut Session<Tern>) -> (f32, f32) {
+	let ui = &session.app().ui;
+	let blocks = ui
+		.query_all(".tn-pane.agent .tv-block")
+		.expect("block selector");
+	let docks = ui
+		.query_all(".tn-pane.agent .tv-dock")
+		.expect("dock selector");
+	let block = *blocks.last().expect("chat block");
+	let dock = docks[0];
+	(ui.rect_now(block).raw().bottom(), ui.rect_now(dock).raw().y)
+}
+
 /// omp can send the welcome separately from saved turns. The first
 /// frame showing the reply must already leave room for the dock.
 #[test]
@@ -100,4 +115,112 @@ fn a_background_chat_keeps_its_end_pinned_in_the_frame_a_divider_drag_rewraps_it
 		(moved - settled).abs() < 0.5,
 		"the resizing frame shows the end where it settles: {moved}, then {settled}"
 	);
+}
+
+#[test]
+fn a_background_chat_stays_pinned_when_inner_content_reflows_without_resizing_the_pane() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1000.0, height: 700.0, scale: 2.0 };
+	session
+		.open("pane-inner-reflow", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	for line in [
+		"ready",
+		"layout tiles",
+		"split right",
+		"click 250 350",
+		r#"surface-play "goldens/fixtures/omp-scrollback.jsonl" until 30"#,
+		"wait 400",
+		r#"surface-play "goldens/fixtures/omp-scrollback.jsonl" from 30 paced 10"#,
+		"click 750 350",
+		"wait 600",
+	] {
+		run(&mut session, line);
+	}
+	for frame in 0..35 {
+		let (block_bottom, dock_top) = chat_pin(&mut session);
+		assert!(
+			(block_bottom - dock_top).abs() < 0.5,
+		);
+		run(&mut session, "wait 8");
+	}
+}
+
+#[test]
+fn returning_to_a_stale_tab_with_an_unfocused_chat_keeps_it_pinned_from_the_first_frame() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1000.0, height: 700.0, scale: 2.0 };
+	session
+		.open("pane-stale-tab", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	for line in [
+		"ready",
+		"layout tiles",
+		"split right",
+		"click 250 350",
+		r#"surface-play "goldens/fixtures/omp-scrollback.jsonl" until 30"#,
+		"wait 400",
+		r#"surface-play "goldens/fixtures/omp-scrollback.jsonl" from 30 paced 8"#,
+		"click 750 350",
+		"wait 200",
+		"tab new",
+		"ready",
+		// Let updates accumulate while Tab 1 is hidden.
+		"wait 1200",
+		"key Meta+1",
+	] {
+		run(&mut session, line);
+	}
+	for step in [0, 8, 8, 8, 9, 17, 50, 100] {
+		if step > 0 {
+			run(&mut session, &format!("wait {step}"));
+		}
+		let (block_bottom, dock_top) = chat_pin(&mut session);
+		assert!(
+			(block_bottom - dock_top).abs() < 0.5,
+		);
+	}
+}
+
+#[test]
+fn a_continuous_divider_drag_keeps_a_background_chat_pinned_on_every_step() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1000.0, height: 700.0, scale: 2.0 };
+	session
+		.open("pane-continuous-drag", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	for line in [
+		"ready",
+		"layout tiles",
+		"split right",
+		"click 250 350",
+		r#"surface-play "goldens/fixtures/omp-chat.jsonl""#,
+		"wait 700",
+		"click 750 350",
+		"wait 600",
+	] {
+		run(&mut session, line);
+	}
+	let pinned = transcript_end(&mut session);
+	let divider = {
+		let ui = &session.app().ui;
+		let el = ui.query_all(".tn-div.row").expect("divider selector")[0];
+		ui.rect_now(el).raw()
+	};
+	let (x, y) = (divider.center().x, divider.center().y);
+	run(&mut session, &format!("down {x} {y}"));
+	for step in 1_u16..=12 {
+		let nx = x - f32::from(step) * 8.0;
+		run(&mut session, &format!("move {nx} {y}"));
+		run(&mut session, "wait 8");
+		let moved = transcript_end(&mut session);
+		assert!(
+			(moved - pinned).abs() < 0.5,
+			"drag step {step}: background chat unpinned: {moved} vs {pinned}"
+		);
+	}
+	run(&mut session, &format!("up {} {y}", x - 96.0));
 }

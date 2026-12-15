@@ -11,7 +11,11 @@ impl Grid {
 		if self.surfaces.blocks.is_empty() {
 			return true;
 		}
+		if !ui.node(self.root).layout().has_box {
+			return false;
+		}
 		let held = |el: NodeId, h: f32| (ui.box_size(el).h - h).abs() < 0.01;
+		let dock = ui.box_size(self.dock.el).h;
 		!self.view.stale
 			&& self
 				.surfaces
@@ -22,7 +26,7 @@ impl Grid {
 			&& self
 				.dock
 				.docked
-				.is_none_or(|d| held(self.dock.el, d.h) && (d.cut - self.cut(ui)).abs() < 0.5)
+				.is_none_or(|d| held(self.dock.el, d.h) && !d.moved(self.docked_for(ui, dock)))
 			&& self.anchor_held(ui)
 			&& self.seat_held(ui)
 	}
@@ -72,7 +76,8 @@ impl Grid {
 			owner.map_or_else(|| screen.anchors(), |a| vec![a])
 		};
 		let row_h = f64::from(m.h);
-		self.view.stale = !self.surfaces.blocks.is_empty() && ui.needs_flush();
+		let has_box = ui.node(self.root).layout().has_box;
+		self.view.stale = !self.surfaces.blocks.is_empty() && (ui.needs_flush() || !has_box);
 		let next = &mut self.view.spans.next;
 		next.clear();
 		next.extend(self.surfaces.anchors.iter().map(|&(row, key)| {
@@ -119,10 +124,14 @@ impl Grid {
 		};
 		// What ends above the dock takes its height itself: a custom property
 		// on `.tv` would restyle every surface block whenever the dock grows.
-		let docked = self.docked_for(ui, dock);
-		if self.dock.docked != Some(docked) {
-			self.dock_styles(ui, docked);
-			self.dock.docked = Some(docked);
+		// While the grid itself has no box (a hidden tab returning before its
+		// first layout), `floor`, `bare` and `slot` all read unboxed; keep the
+		if has_box || self.dock.docked.is_none() {
+			let docked = self.docked_for(ui, dock);
+			if self.dock.docked != Some(docked) {
+				self.dock_styles(ui, docked);
+				self.dock.docked = Some(docked);
+			}
 		}
 		// The live bar stays in sight while its prompt is up; its command's
 		// output may scroll it away.
@@ -156,11 +165,14 @@ impl Grid {
 			segments::rows(rows) * row_h
 		};
 		// Seated over a slot, the dock reserves no room at the bottom.
-		let reserved = if self.slotted(ui).is_some() {
+		let seated = if has_box {
+			self.slotted(ui).is_some()
 			0.0
 		} else {
+			self.dock.seat.is_some()
 			dock
 		};
+		let reserved = if seated { 0.0 } else { dock };
 		self.view.view_h = (floor - f64::from(reserved)).max(row_h);
 		let back = i64::try_from(offset).unwrap_or(0);
 		if !self.view.layout.segmented() && !self.view.pixels {
@@ -193,7 +205,7 @@ impl Grid {
 			if let Some(y) = ui.scroll_anchor(hold.el) {
 				self.view.pos.px = f64::from(y);
 				hold.at = self.view.pos.px;
-			} else {
+			} else if has_box && !self.view.stale {
 				// Everything it held went: another document shows there.
 				self.view.pos.follow = true;
 			}
