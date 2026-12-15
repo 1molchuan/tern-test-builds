@@ -24,9 +24,9 @@
 //! ([`stencil_trace::profile`]).
 //!
 //! Filing runs on a worker ([`crate::report::file`]); a toast says where
-//! the report went: sent, saved (with Reveal in Finder, and for a
-//! performance report in a development build Fix it, which starts an agent
-//! on it in Tern's checkout), or kept for a later launch.
+//! the report went: sent, saved or kept for a later launch. In a development
+//! build every performance report on disk offers Fix it, which starts an
+//! agent on it in Tern's checkout.
 
 use std::{
 	borrow::Cow,
@@ -735,98 +735,127 @@ fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 	if kind == Kind::Performance {
 		clear_perf(app);
 	}
-	let reveal = |app: &mut Tern, level, text: &str, sub: &str, dir: PathBuf| {
-		let reveal_label = stencil_platform::reveal_label();
-		let fix_label = tr!("stage.report.fix_it");
-		let fix = (kind == Kind::Performance)
-			.then(checkout)
-			.flatten()
-			.map(|root| {
-				let dir = dir.clone();
-				ToastAction {
-					label:    &fix_label,
-					keys:     "",
-					primary:  true,
-					on_click: Box::new(move |doc| {
-						let (root, dir) = (root.clone(), dir.clone());
-						super::defer(doc, move |app| fix_it(app, root, &dir));
-					}),
-				}
-			});
-		let reveal = ToastAction {
-			label:    &reveal_label,
+	// The updater's build identity, independent of where the app was
+	// launched and whether TERN_REPORTS overrides delivery.
+	let fix = kind == Kind::Performance && crate::commit().is_none();
+	let (level, text, sub, dir) = match filed {
+		Filed::Sent(dir) => (
+			ToastLevel::Success,
+			tr!("stage.report.report_sent"),
+			tr!("stage.report.thanks_for_helping_make_tern_better"),
+			fix.then_some(dir),
+		),
+		Filed::Saved(dir) => (
+			ToastLevel::Info,
+			tr!("stage.report.report_saved"),
+			Cow::Owned(dir.display().to_string()),
+			Some(dir),
+		),
+		Filed::Later(dir, why) => (
+			ToastLevel::Info,
+			tr!("stage.report.report_not_sent_yet"),
+			Cow::Owned(tr!("stage.report.tern_sends_it_at_a_later_launch", why = why)),
+			fix.then_some(dir),
+		),
+		Filed::Refused(dir, status) => (
+			ToastLevel::Error,
+			tr!("stage.report.the_report_was_not_accepted"),
+			Cow::Owned(tr!("stage.report.the_build_service_answered_it_is_saved", status = *status)),
+			Some(dir),
+		),
+		Filed::Lost(why) => (
+			ToastLevel::Error,
+			tr!("stage.report.couldn_t_save_the_report"),
+			Cow::Borrowed(why.as_str()),
+			None,
+		),
+	};
+	let toast = ToastSpec { level, text: &text, sub: &sub, ..ToastSpec::default() };
+	let Some(dir) = dir else {
+		toast.show(&mut app.ui);
+		return;
+	};
+	let reveal_label = stencil_platform::reveal_label();
+	let fix_label = tr!("stage.report.fix_it");
+	let action = fix.then(|| {
+		let dir = dir.clone();
+		ToastAction {
+			label:    &fix_label,
 			keys:     "",
-			primary:  false,
+			primary:  true,
 			on_click: Box::new(move |doc| {
 				let dir = dir.clone();
-				super::defer(doc, move |app| app.system.reveal_path(dir));
+				super::defer(doc, move |app| fix_report(app, dir));
 			}),
-		};
-		let fixes = fix.is_some();
-		let toast = ToastSpec { level, text, sub, ..ToastSpec::default() };
-		if let Some(toast) = toast.actions(&mut app.ui, iter::once(reveal).chain(fix))
-			&& fixes
-		{
-			app.ui
-				.attach_component_sheets(toast, stencil_kit::TOAST_HOST, &[REPORT]);
-			app.ui.add_class(toast, "tn-fix");
 		}
+	});
+	let dir = dir.clone();
+	let reveal = ToastAction {
+		label:    &reveal_label,
+		keys:     "",
+		primary:  false,
+		on_click: Box::new(move |doc| {
+			let dir = dir.clone();
+			super::defer(doc, move |app| app.system.reveal_path(dir));
+		}),
 	};
-	match filed {
-		Filed::Sent(_) => {
-			stencil_kit::toast(
-				&mut app.ui,
-				&tr!("stage.report.report_sent"),
-				&tr!("stage.report.thanks_for_helping_make_tern_better"),
-			);
-		},
-		Filed::Saved(dir) => {
-			let sub = dir.display().to_string();
-			reveal(app, ToastLevel::Info, &tr!("stage.report.report_saved"), &sub, dir.clone());
-		},
-		Filed::Later(_, why) => {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Info,
-				&tr!("stage.report.report_not_sent_yet"),
-				&tr!("stage.report.tern_sends_it_at_a_later_launch", why = why),
-			);
-		},
-		Filed::Refused(dir, status) => {
-			let sub = tr!("stage.report.the_build_service_answered_it_is_saved", status = *status);
-			reveal(
-				app,
-				ToastLevel::Error,
-				&tr!("stage.report.the_report_was_not_accepted"),
-				&sub,
-				dir.clone(),
-			);
-		},
-		Filed::Lost(why) => {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				&tr!("stage.report.couldn_t_save_the_report"),
-				why,
-			);
-		},
+	if let Some(toast) = toast.actions(&mut app.ui, iter::once(reveal).chain(action))
+		&& fix
+	{
+		app.ui
+			.attach_component_sheets(toast, stencil_kit::TOAST_HOST, &[REPORT]);
+		app.ui.add_class(toast, "tn-fix");
 	}
 }
 
-/// The Tern checkout a development build runs from: the Cargo workspace
-/// holding this crate, found at run time ([`stencil_harness::SourceCrate`]).
-/// `None` in a shipping build, or when neither the working directory nor
-/// the executable lies in one.
+/// Prefer the checkout being run. An installed developer bundle can be
+/// outside every checkout, with Finder's working directory.
 fn checkout() -> Option<PathBuf> {
-	if cfg!(stencil_shipping) {
-		return None;
+	let source = stencil_harness::SourceCrate { package: env!("CARGO_PKG_NAME"), source: file!() };
+	let workspace = |tern: &Path| {
+		tern
+			.ancestors()
+			.find(|dir| dir.join("Cargo.lock").is_file() && dir.join(source.source).is_file())
+			.map(Path::to_owned)
+	};
+	let root = source.dir().as_deref().and_then(workspace);
+	// Never embed a build machine's source path in a shipping binary.
+	#[cfg(not(stencil_shipping))]
+	let root = root.or_else(|| workspace(Path::new(env!("CARGO_MANIFEST_DIR"))));
+	root
+}
+
+/// Resolve the agent's working directory only on click. If the checkout
+/// moved, let the developer choose it rather than using the active project.
+fn fix_report(app: &mut Tern, dir: PathBuf) {
+	if let Some(root) = checkout() {
+		fix_it(app, root, &dir);
+		return;
 	}
-	let tern =
-		stencil_harness::SourceCrate { package: env!("CARGO_PKG_NAME"), source: file!() }.dir()?;
-	tern
-		.ancestors()
-		.find(|dir| dir.join("Cargo.lock").is_file())
-		.map(Path::to_owned)
+	let dialog = stencil_system::OpenDialog {
+		title: Some(format!("Tern — {}", tr!("git.dialog.choose_a_folder"))),
+		button: Some(tr!("stage.report.fix_it").into_owned()),
+		pick: stencil_system::Pick::Directories,
+		..stencil_system::OpenDialog::default()
+	};
+	app.system
+		.open_dialog_then(dialog, move |app: &mut Tern, result| {
+			if let stencil_system::DialogResult::Open { files, .. } = result
+				&& let Some(root) = files.into_iter().next()
+			{
+				let source = root.join(file!());
+				if source.is_file() {
+					fix_it(app, root, &dir);
+				} else {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						ToastLevel::Error,
+						&tr!("stage.report.couldn_t_start_the_agent"),
+						&tr!("git.folders.value_does_not_exist", value = source.display().to_string()),
+					);
+				}
+			}
+		});
 }
 
 /// Fix it: starts Settings' agent in checkout `root`, in a tab of its own,
@@ -850,4 +879,35 @@ fn fix_it(app: &mut Tern, root: PathBuf, dir: &Path) {
 			);
 		},
 	}
+}
+
+#[cfg(test)]
+#[test]
+fn saved_profile_starts_the_agent_in_tern_not_the_profiled_project() {
+	use crate::{session::Session, settings::Settings};
+
+	let project = tempfile::tempdir().unwrap();
+	let settings = Settings { agent_command: String::from("cat"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, project.path().to_owned(), true));
+	let dir = project.path().join("reports/performance");
+	filed(&mut app, Kind::Performance, &Filed::Saved(dir.clone()));
+	let buttons = app.ui.query_all(".toast-act.primary").unwrap();
+	if crate::commit().is_some() {
+		assert!(buttons.is_empty());
+		return;
+	}
+	let [fix] = buttons[..] else {
+		panic!("a saved development profile should offer Fix it");
+	};
+	assert!(app.ui.click(fix));
+	app.drain_deferred();
+	let pane = app.session.focused().unwrap();
+	assert!(pane.dir.path.join(file!()).is_file(), "{}", pane.dir.path.display());
+	assert!(
+		pane
+			.agent
+			.prompt
+			.as_deref()
+			.is_some_and(|p| p.contains(&dir.display().to_string()))
+	);
 }
