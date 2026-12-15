@@ -97,8 +97,9 @@ pub use android_activity::AndroidApp;
 use android_activity::{
 	InputStatus, MainEvent, PollEvent,
 	input::{InputEvent, Keycode, MetaState, MotionAction},
-	ndk::{configuration::UiModeNight, native_window::NativeWindow},
+	ndk::native_window::NativeWindow,
 };
+use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 pub use host::{Host, Proxy};
 
 use crate::{
@@ -337,12 +338,57 @@ impl State {
 	}
 
 	/// The density's scale (160 dpi is 1) and the night theme, from the
-	/// activity's configuration.
+	/// activity's `Resources` configuration. Not [`AndroidApp::config`]: the
+	/// glue reads that from the `AAssetManager` `NativeActivity` captured at
+	/// creation, and a change of the activity's own configuration (moving to
+	/// another display, as between a phone and DeX) gives the activity's
+	/// resources a new asset manager, leaving the captured one on the first
+	/// display's density. Keeps the last values when the activity does not
+	/// answer.
 	fn read_config(&self) {
-		let config = self.activity.config();
-		let scale = config.density().map_or(1.0, |dpi| f64::from(dpi) / 160.0);
-		self.scale.set(scale.max(0.5));
-		self.dark.set(config.ui_mode_night() == UiModeNight::Yes);
+		/// `Configuration.UI_MODE_NIGHT_MASK`.
+		const NIGHT_MASK: i32 = 0x30;
+		/// `Configuration.UI_MODE_NIGHT_YES`.
+		const NIGHT_YES: i32 = 0x20;
+		// SAFETY: the activity's VM pointer stays valid for the process.
+		let vm = unsafe { JavaVM::from_raw(self.activity.vm_as_ptr().cast()) };
+		let config = vm.attach_current_thread(|env| -> jni::errors::Result<(i32, i32)> {
+			// SAFETY: the glue owns this global reference for the activity's
+			// lifetime; `JObject` borrows it without deleting it.
+			let activity = unsafe { JObject::from_raw(env, self.activity.activity_as_ptr().cast()) };
+			let resources = env
+				.call_method(
+					&activity,
+					jni_str!("getResources"),
+					jni_sig!("()Landroid/content/res/Resources;"),
+					&[],
+				)?
+				.l()?;
+			let config = env
+				.call_method(
+					&resources,
+					jni_str!("getConfiguration"),
+					jni_sig!("()Landroid/content/res/Configuration;"),
+					&[],
+				)?
+				.l()?;
+			let dpi = env
+				.get_field(&config, jni_str!("densityDpi"), jni_sig!("I"))?
+				.i()?;
+			let ui_mode = env
+				.get_field(&config, jni_str!("uiMode"), jni_sig!("I"))?
+				.i()?;
+			Ok((dpi, ui_mode))
+		});
+		match config {
+			Ok((dpi, ui_mode)) => {
+				// 0 is `DENSITY_DPI_UNDEFINED`.
+				let scale = if dpi > 0 { f64::from(dpi) / 160.0 } else { 1.0 };
+				self.scale.set(scale.max(0.5));
+				self.dark.set((ui_mode & NIGHT_MASK) == NIGHT_YES);
+			},
+			Err(error) => tracing::warn!(%error, "cannot read the activity's configuration"),
+		}
 	}
 
 	/// Publishes content and surface geometry before app callbacks. A raw
