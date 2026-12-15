@@ -356,6 +356,13 @@ impl Surface {
 		self.doc.reveal()
 	}
 
+	/// How many `focus` ops left no field focused (compare it;
+	/// [`Document::unfocused`]).
+	#[must_use]
+	pub const fn unfocused(&self) -> u64 {
+		self.doc.unfocused()
+	}
+
 	/// The latest `scroll` request (compare its `serial`).
 	#[must_use]
 	pub const fn scroll(&self) -> Option<&ScrollRequest> {

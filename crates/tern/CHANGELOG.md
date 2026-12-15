@@ -41,6 +41,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Go SDK: `ui.Picker` takes typed `Anchor`, `Search` and `Modal` fields, and `ui.Image` takes children drawn on the picture, such as a name label
+- A plugin block can put the touch keyboard away: a `focus` op naming no field ends typing in its pane
 
 #### Tabs
 

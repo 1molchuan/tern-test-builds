@@ -218,6 +218,35 @@ pub fn resume(app: &mut Tern, engaged: bool) {
 	follow_focus(app);
 }
 
+/// Pane `pane`'s program ended the user's typing: its surface's focus went
+/// to no field (a `focus` op naming `null`, or a node that isn't an
+/// `editor` or `input`). While the user types into that pane on a touch
+/// client, the field lets go and the keyboard goes down, as a tap off a field
+/// puts it away: so a block can tell a tap on its text (the field behind it
+/// focused, then the holder clicked) from a drag that scrolls it, and put
+/// the keyboard away only for the tap. Anywhere else, nothing.
+pub fn end_typing(app: &mut Tern, pane: u64) {
+	if !touch_client(app) || !engaged(app) {
+		return;
+	}
+	let Some(root) = app.stage.pane_root(pane) else {
+		return;
+	};
+	let typing_here = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, ".tn-pane") == Some(root));
+	if !typing_here {
+		return;
+	}
+	let mut st = press_state(&app.ui);
+	st.engaged = false;
+	st.leaving = false;
+	set_press(&mut app.ui, st);
+	blur_field_doc(&mut app.ui);
+	follow_focus(app);
+}
+
 /// Lets go of what the panes may not keep while [`may_focus`] says no
 /// (`stage::focus_grid`).
 ///
@@ -634,6 +663,38 @@ mod tests {
 		let field = ui.create(Tag::Input);
 		ui.append(tv, field);
 		assert!(super::types(&app.ui, field), "a block's field types");
+	}
+
+	/// A program putting its focus on no field ends the typing in its pane
+	/// (the keyboard goes down), and only there: a field elsewhere keeps it.
+	#[test]
+	fn a_program_ending_typing_lets_go_of_its_panes_field_only() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(390.0, 844.0, 1.0);
+		phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone client");
+		app.render();
+		let id = app.session.focus_id().expect("a pane");
+		let tv = app.stage.grid(&app.ui, id).expect("its grid").root();
+		let body = app.ui.body();
+		let ui = &mut app.ui;
+		let outside = ui.create(Tag::Input);
+		ui.append(body, outside);
+		let inside = ui.create(Tag::Input);
+		ui.append(tv, inside);
+
+		app.ui.focus(outside);
+		super::resume(&mut app, true);
+		super::end_typing(&mut app, id);
+		assert!(super::engaged(&app), "typing in another field goes on");
+		assert_eq!(app.ui.focused(), Some(outside));
+
+		app.ui.focus(inside);
+		super::end_typing(&mut app, id);
+		assert!(!super::engaged(&app), "the pane's typing ended");
+		assert_ne!(app.ui.focused(), Some(inside), "its field let go");
+		assert!(!app.ui.has_class(app.regions.panel, "ph-typing"));
 	}
 
 	/// A surface's field (`.sf-input`: omp's `/btw` follow-up) focused while

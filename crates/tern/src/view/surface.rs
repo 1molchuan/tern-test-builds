@@ -126,6 +126,9 @@ struct Mounted {
 	seq:    u64,
 	/// The last `reveal` request handled.
 	reveal: u64,
+	/// The document instance and its count of `focus` ops that left no
+	/// field focused, as last handled ([`stencil_term::Surface::unfocused`]).
+	unfocused: (stencil_term::surface::InstanceUid, u64),
 	/// Views in thumbnails: the mirror and its view.
 	copies: Vec<(NodeId, View)>,
 	/// Primary outputs queued before a hidden capture started, and the
@@ -461,6 +464,12 @@ pub enum Ask {
 	},
 	/// Play this haptic ([`super::touch::haptic`]; the phone shell only).
 	Haptic(stencil_surface::Haptic),
+	/// Pane `pane`'s program put its focus on no field: a touch client's
+	/// keyboard goes down ([`super::softkeys::end_typing`]).
+	EndTyping {
+		/// The pane.
+		pane: u64,
+	},
 	/// A chat's full-screen page opened or closed: the phone's top bar
 	/// shows the way back (`‹ Chat`) again.
 	Paged,
@@ -953,6 +962,7 @@ impl Views {
 					under: false,
 					seq: 0,
 					reveal: 0,
+					unfocused: (surface.doc().epoch().instance(), surface.unfocused()),
 					copies: Vec::new(),
 					held: Vec::new(),
 					fitted: None,
@@ -1168,6 +1178,17 @@ impl Views {
 			{
 				m.reveal = r.serial;
 				reveals.push((m.key, r.id.clone(), None, r.at));
+			}
+			// The program put its focus on no field: the user's typing ends.
+			// A document read anew (a restore, a reconnect) counts from its
+			// own start: what it counted was before this view saw it.
+			let unfocused = (surface.doc().epoch().instance(), surface.unfocused());
+			if unfocused != m.unfocused {
+				let ended = unfocused.0 == m.unfocused.0 && unfocused.1 > m.unfocused.1;
+				m.unfocused = unfocused;
+				if ended && open {
+					asks.push(Ask::EndTyping { pane });
+				}
 			}
 			if seq > m.seq {
 				m.seq = seq;
@@ -2795,6 +2816,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::draft::open_pasted(app, pane, &text);
 			},
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
+			Ask::EndTyping { pane } => super::softkeys::end_typing(app, pane),
 		}
 	}
 }

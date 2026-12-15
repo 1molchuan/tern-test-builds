@@ -404,6 +404,10 @@ dialect below) it is drawn the same way; a tag without a `src` draws nothing. A 
 `#gh-dark-mode-only` or `#gh-light-mode-only` shows in that appearance only. Find and copy see the tag as
 written; copied as HTML it is an `img` keeping its size.
 
+**Selecting.** The text selects like a page's: drag with a mouse, or hold a finger on a word on a touch screen and
+drag on to extend by words. When the finger lifts, Copy shows. This works on a phone held upright too. Only an
+agent chat's transcript takes the hold there for its own menu.
+
 **Build it:** `tern.ui.md(text, opts?)` (`opts`: `cwd`, `run`, `icons`, `head`, as below; see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.
 

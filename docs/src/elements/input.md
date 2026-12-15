@@ -93,6 +93,41 @@ it (a modal overlay may keep the keys). A click in the focused field places
 the caret only when native editing is on (below): for a block, only one that
 opts into the `edit` feature.
 
+### Ending typing on a touch screen
+
+On a touch screen (the iPhone app, a phone's browser) the keyboard is the
+user's: a finger raises it by touching a field, and puts it away by tapping
+anywhere that takes no typing. Whether a touch keeps the keyboard is decided
+as the finger lands, before anyone knows whether it taps, holds or drags.
+
+A `focus` op that leaves no field focused ends the typing: `["focus", null]`,
+or a node that is not an `editor` or `input` (`"main"`). If the user is
+typing into your block's pane, Tern lets go of the field and the keyboard
+goes down, as a tap off a field would. It counts every such op, even when
+the focus was already empty, so you can send it in answer to any event. On
+a desktop, or while the user isn't typing in your pane, it only moves the
+caret.
+
+That lets text scroll under the keyboard yet close it on a tap, as a chat
+app does. Put a transparent `editor` behind the text (`position: absolute`,
+`opacity: 0`, the text `pointer-events: none`) while one of your fields has
+the focus. A drag on the text then lands on the field, so the keyboard stays
+up and the text scrolls without sending events. A tap sends `focus` for the
+field behind and then the click of its holder (give the holder
+`actions = { click = "dismiss" }`); answer the click with `["focus", null]`.
+Leave the field out while nothing has your focus: a tap on a field raises the
+keyboard as it lifts, before your answer lowers it.
+
+```lua
+if ev.ev == "action" and ev.act == "dismiss" then -- the text's holder
+	s.focus = nil
+	cx:frame({ { "focus", tern.json.null } })
+end
+```
+
+A render that drops the focused field clears the focus without ending
+typing, and so does a `modal` overlay. Send the op.
+
 ## Native editing, `edit` and `undo`
 
 TSP lets the terminal keep a selection of its own over the drawn text (⇧ with

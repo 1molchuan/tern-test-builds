@@ -1970,7 +1970,8 @@ declare extern type BlockCx extends EffectCx with
 	function save(self): ()
 	--- Ends the block with exit `code`.
 	function exit(self, code: number): ()
-	--- Sends raw TSP frame ops.
+	--- Sends raw TSP frame ops. `{ "focus", id }` gives an `editor` or `input` the caret; `{ "focus", tern.json.null }`
+	--- (or a node of another kind) leaves no field focused and ends the user's typing: a touch keyboard goes down.
 	function frame(self, ops: { any }): ()
 	--- Stores `bytes` of type `mime` (`"image/png"`); returns the blob id for an `image` node's `blob` prop.
 	function blob(self, bytes: string, mime: string): string

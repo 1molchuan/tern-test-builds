@@ -647,6 +647,8 @@ pub struct Document {
 	cards:     Index,
 	/// The focused node.
 	focus:     Option<Arc<str>>,
+	/// How many `focus` ops left no field focused ([`Document::unfocused`]).
+	unfocused: u64,
 	/// Whether a `suspend` op is in force.
 	suspended: bool,
 	/// The stamp counter.
@@ -698,6 +700,7 @@ impl Document {
 			overlays: HashSet::default(),
 			cards: Index::default(),
 			focus: None,
+			unfocused: 0,
 			suspended: false,
 			stamp: 1,
 			version: 1,
@@ -755,6 +758,16 @@ impl Document {
 	#[must_use]
 	pub fn focus(&self) -> Option<&str> {
 		self.focus.as_deref()
+	}
+
+	/// How many `focus` ops left no `editor` or `input` focused (`null`, or
+	/// a node of another kind), unchanged focus included: each one ends the
+	/// user's typing, so a host lowers a touch keyboard the program's field
+	/// raised. Increases with every such op, so a host compares instead of
+	/// draining.
+	#[must_use]
+	pub const fn unfocused(&self) -> u64 {
+		self.unfocused
 	}
 
 	/// Whether a `suspend` op is in force.
@@ -1265,7 +1278,13 @@ impl Document {
 				} else {
 					Some(self.node_id(target)?)
 				};
-				if focus != self.focus {
+				let field = focus
+					.as_ref()
+					.is_some_and(|id| matches!(self.nodes[id].kind, Kind::Editor | Kind::Input));
+				if !field {
+					self.unfocused += 1;
+				}
+				if focus != self.focus || !field {
 					self.focus = focus;
 					self.bump_doc();
 				}

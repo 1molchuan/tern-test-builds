@@ -712,6 +712,34 @@ fn send_requires_explicit_per_input_readiness_even_when_editable_and_focused() {
 }
 
 #[test]
+fn each_focus_op_onto_no_field_ends_typing_even_when_the_focus_stays_empty() {
+	let mut s = screen(80, 24, 100, 1 << 20);
+	s.feed(&msg("q", &json!({"q": "hello", "v": [1]})));
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let mut seq = 0;
+	let mut frame = |s: &mut Screen, ops: Value| {
+		seq += 1;
+		s.feed(&msg("f", &json!({"sf": "s1", "s": seq, "ops": ops})));
+		doc_of(s).unfocused()
+	};
+	let start = frame(
+		&mut s,
+		json!([
+			["add", "ed", "s1", null, {"id": "ed", "k": "editor", "p": {"text": ""}}],
+			["add", "q", "s1", null, {"id": "q", "k": "input", "p": {"text": ""}}],
+			["add", "t", "s1", null, {"id": "t", "k": "text", "p": {"text": "hi"}}],
+			["focus", "ed"]
+		]),
+	);
+	assert_eq!(frame(&mut s, json!([["focus", "q"]])), start, "a field keeps typing");
+	assert_eq!(frame(&mut s, json!([["focus", null]])), start + 1);
+	assert_eq!(doc_of(&s).focus(), None);
+	assert_eq!(frame(&mut s, json!([["focus", null]])), start + 2, "already empty: ends it again");
+	assert_eq!(frame(&mut s, json!([["focus", "t"]])), start + 3, "not a field");
+	assert_eq!(frame(&mut s, json!([["focus", "ed"]])), start + 3);
+}
+
+#[test]
 fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_snapshot() {
 	let mut s = screen(80, 24, 100, 1 << 20);
 	s.feed(&msg(
