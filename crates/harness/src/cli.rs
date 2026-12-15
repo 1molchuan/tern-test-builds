@@ -647,13 +647,24 @@ fn help<A: Harness>(args: &[String]) -> Result<ExitCode, Usage> {
 pub fn run<A: Harness>() -> ExitCode {
 	let mut args = cli::start::<A>().into_iter();
 	let first = args.next();
+	let rest: Vec<String> = args.collect();
+	// `-h` or `--help` asks for the developer tooling's page: `shot`, `audit`
+	// and `serve` hand flags they don't take to the app, which would start
+	// with it, and `ctl` would send it as a command (its later words are the
+	// command's own).
+	let asks_help = |arg: &String| arg == "-h" || arg == "--help";
+	let wants_help = match first.as_deref() {
+		Some("shot" | "audit" | "serve") => rest.iter().any(asks_help),
+		Some("ctl") => rest.first().is_some_and(asks_help),
+		_ => false,
+	};
 	let role = match first.as_deref() {
+		_ if wants_help => None,
 		Some(command @ ("shot" | "serve" | "audit")) => Some(format!("{}-{command}", A::NAME)),
 		Some("ctl" | "register" | "unregister" | "bundle" | "help" | "-h" | "--help") => None,
 		_ => Some(A::NAME.to_owned()),
 	};
 	cli::trace::<A>(role.as_deref());
-	let rest: Vec<String> = args.collect();
 	// Where a usage error points: the developer tooling's own page for its
 	// commands.
 	let topic = match first.as_deref() {
@@ -662,6 +673,7 @@ pub fn run<A: Harness>() -> ExitCode {
 	};
 	let live = Live::<A> { control: None, out: None, app: PhantomData };
 	let result = match first.as_deref() {
+		_ if wants_help => help::<A>(&["dev".to_owned()]),
 		Some("shot") => shot::<A>(rest),
 		Some("audit") => audit::<A>(rest),
 		Some("serve") => serve::<A>(rest),

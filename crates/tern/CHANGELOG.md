@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 - Binding Ctrl+Shift+1–9 or Alt+1–9 (⌘1–9 or ⌥1–9 on Mac) to another command takes the key from Show tab by number with an Undo, instead of the tab still answering
 - The account menu's shortcuts look like other menus', and tooltips on Windows and Linux spell shortcuts as Ctrl+Shift+J instead of running the keys together
 - Scrolling with the wheel or trackpad while dragging a selection extends it to the text that scrolls under the pointer
+- `tern serve --help`, `tern shot --help` and `tern ctl --help` show their help instead of starting
 
 #### omp & agent chats
 
