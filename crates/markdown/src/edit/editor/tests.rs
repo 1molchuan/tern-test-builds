@@ -538,6 +538,87 @@ fn a_drag_selects() {
 	assert_eq!(t.ed.copy_text().as_deref(), Some("ne two "));
 }
 
+#[test]
+fn held_drag_tracks_math_fold() {
+	for clicks in [1, 2] {
+		let mut t = mount("alpha\n\n$$\nx^2\n$$\n\nomega\n");
+		let closed_size = t.ed.state().doc.content().size();
+		t.cmd(EditCommand::MoveDown { extend: false });
+		assert_eq!(t.ed.state().doc.child(1).text_content(), "$$");
+
+		// Press inside "omega" while math is expanded. The press moves
+		// the selection outside math and folds it under the held pointer.
+		let expanded_size = t.ed.state().doc.content().size();
+		let a = t
+			.ed
+			.coords_at_pos(&t.ui, expanded_size - 3, 1)
+			.expect("laid out");
+		assert!(t.ed.pointer_down(
+			&mut t.ui,
+			a.x,
+			a.y + a.h / 2.0,
+			PointerButton::Primary,
+			clicks,
+			Modifiers::default(),
+			&mut PlainViews,
+		));
+		assert_eq!(t.ed.state().doc.child(1).kind(), NodeType::MathBlock);
+		t.frame();
+
+		let b = t.ed.coords_at_pos(&t.ui, 2, 1).expect("laid out");
+		assert!(
+			t.ed
+				.pointer_move(&mut t.ui, b.x, b.y + b.h / 2.0, &mut PlainViews)
+		);
+		let expected = if clicks == 1 {
+			Selection::text(closed_size - 3, 2)
+		} else {
+			Selection::text(closed_size - 1, 1)
+		};
+		assert_eq!(t.sel(), expected);
+		assert!(t.ed.pointer_up());
+	}
+}
+
+#[test]
+fn held_drag_tracks_external_refresh_of_open_math() {
+	let mut t = mount("alpha\n\n$$\nabcdefghijklmn\n$$\n\nomega\n");
+	t.cmd(EditCommand::MoveDown { extend: false });
+	let a = t
+		.ed
+		.coords_at_pos(&t.ui, 17, 1)
+		.expect("inside expanded TeX");
+	assert!(t.ed.pointer_down(
+		&mut t.ui,
+		a.x,
+		a.y + a.h / 2.0,
+		PointerButton::Primary,
+		1,
+		Modifiers::default(),
+		&mut PlainViews,
+	));
+	assert_eq!(t.sel(), Selection::cursor_at(17));
+
+	// The refresh restores the atom before applying the external change.
+	t.ed.read_text(
+		&mut t.ui,
+		&[(5..5, 1)],
+		"alphas\n\n$$\nabcdefghijklmn\n$$\n\nomega\n",
+		None,
+		&mut PlainViews,
+	);
+	assert_eq!(t.ed.state().doc.child(1).kind(), NodeType::MathBlock);
+	t.frame();
+
+	let b = t.ed.coords_at_pos(&t.ui, 12, 1).expect("inside omega");
+	assert!(
+		t.ed
+			.pointer_move(&mut t.ui, b.x, b.y + b.h / 2.0, &mut PlainViews)
+	);
+	assert_eq!(t.sel(), Selection::text(10, 12));
+	assert!(t.ed.pointer_up());
+}
+
 /// Copy takes what the rendered document reads: a table's cells as
 /// tab-separated rows (an escaped pipe as the pipe it shows), a code
 /// block's text without its fences and list items under their drawn marker.

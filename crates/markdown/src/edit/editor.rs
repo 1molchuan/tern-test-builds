@@ -574,6 +574,7 @@ impl Editor {
 			&& let Some(clean) = open.clean
 		{
 			let sel = map_selection(&clean.doc, self.state.selection, &clean.backward);
+			self.map_held(&clean.backward);
 			self.state = EditorState::with_selection(clean.doc, sel);
 		}
 		let old = self.state.clone();
@@ -654,9 +655,11 @@ impl Editor {
 			tr.set_selection(Selection::between(&doc, a, h, None));
 		}
 		let (state, trs) = self.state.apply_transaction(tr);
+		if self.drag.is_some() && trs.iter().any(|t| t.doc_changed()) {
+			self.map_held(&mapping_of(&trs));
+		}
 		self.state = state;
 		self.motion = Motion::default();
-		self.map_held(&trs);
 		self.view.update(ui, &self.state.doc, views);
 		self.sync_caret(ui, false);
 		if self.state.selection != old.selection || !self.state.doc.ptr_eq(&old.doc) {
@@ -921,23 +924,20 @@ impl Editor {
 		};
 		let doc = self.state.doc.clone();
 		let sel = match (drag.word, input::word_selection(&doc, at.pos)) {
-			(Some((a0, a1)), Some(w)) if at.pos < a0 => Selection::text(a1, w.from().min(a0)),
-			(Some((a0, a1)), Some(w)) => Selection::text(a0, w.to().max(a1)),
+			(Some((a0, a1)), Some(w)) if at.pos < a0 => {
+				Selection::between(&doc, a1, w.from().min(a0), None)
+			},
+			(Some((a0, a1)), Some(w)) => Selection::between(&doc, a0, w.to().max(a1), None),
 			_ => Selection::between(&doc, drag.anchor, at.pos, None),
 		};
 		self.select(ui, sel, Motion::default(), true, views);
 		true
 	}
 
-	/// Moves the positions held across changes through `trs` into the new
-	/// document: a drag's anchor (and word), for a change landing mid-drag
-	/// (a reload, another window), and the composition's, for a command run
-	/// while composing (one the IME passed on, such as deleting the line).
-	fn map_held(&mut self, trs: &[Transaction]) {
-		if (self.drag.is_none() && self.preedit.is_none()) || !trs.iter().any(|t| t.doc_changed()) {
-			return;
-		}
-		let mapping = mapping_of(trs);
+	/// Moves the drag's anchor and word, and the IME composition's anchor,
+	/// into the next tree. This applies to transient math views as well as
+	/// changes to the source text.
+	fn map_held(&mut self, mapping: &Mapping) {
 		if let Some(drag) = &mut self.drag {
 			drag.anchor = mapping.map(drag.anchor, 1);
 			drag.word = drag
@@ -1094,6 +1094,7 @@ impl Editor {
 		let changed = trs.iter().any(|t| t.doc_changed());
 		let edits = if changed {
 			let mapping = mapping_of(&trs);
+			self.map_held(&mapping);
 			let (base_doc, write_mapping) =
 				if let Some(clean) = self.open_math.as_mut().and_then(|m| m.clean.take()) {
 					let mut total = clean.forward;
@@ -1117,7 +1118,6 @@ impl Editor {
 		} else {
 			Vec::new()
 		};
-		self.map_held(&trs);
 		let scroll = trs.iter().any(Transaction::scrolled_into_view);
 		let break_group = trs
 			.iter()
@@ -1657,6 +1657,7 @@ impl Editor {
 		let (next_state, trs) = self.state.apply_transaction(tr);
 		let forward = mapping_of(&trs);
 		let backward = forward.invert();
+		self.map_held(&forward);
 		self.open_math = Some(OpenMath {
 			from: pos,
 			to: pos + frag_size,
@@ -1715,6 +1716,7 @@ impl Editor {
 			} else {
 				map_selection(&clean.doc, sel, &clean.backward)
 			};
+			self.map_held(&clean.backward);
 			self.state = EditorState::with_selection(clean.doc, mapped);
 			self.view.update(ui, &self.state.doc, views);
 			self.sync_caret(ui, false);
