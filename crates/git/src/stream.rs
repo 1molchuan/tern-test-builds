@@ -933,13 +933,22 @@ mod tests {
 		let repo = temp.repo();
 		for path in ["conflict.txt", "new.txt", "added.txt"] {
 			let (doc, _) = run(&temp, &request(path, Scope::Unstaged));
-			let patch = diff::unstaged_patch(&repo, path, &["-M"], &[path]).unwrap();
+			// An unmerged path's combined diff has no rows: it shows against
+			// HEAD, its conflict markers among the changes, and offers no
+			// line staging. As a new file it would show them all added.
+			let conflicted = path == "conflict.txt";
+			let patch = if conflicted {
+				diff::git_diff(&repo, &["-M", "HEAD"], &[path]).unwrap()
+			} else {
+				diff::unstaged_patch(&repo, path, &["-M"], &[path]).unwrap()
+			};
 			let sections = diff::sections(&patch);
 			let (rows, hunks) =
 				diff::align(&diff::parse(diff::pick(&sections, path)).hunks, Encoding::Utf8);
-			// An unmerged path's combined diff has no rows; as a new file it
-			// would show its conflict markers added.
+			assert!(!rows.is_empty(), "{path}");
 			assert_eq!((doc.rows, doc.hunks), (rows, hunks), "{path}");
+			assert_eq!(doc.old_label, if conflicted { "HEAD" } else { "index" }, "{path}");
+			assert_eq!(doc.patchable, !conflicted, "{path}");
 		}
 	}
 

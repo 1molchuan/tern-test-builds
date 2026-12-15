@@ -51,6 +51,24 @@ pub fn unstaged_patch(
 	new_file_patch(repo, path, &[])
 }
 
+/// The worktree diff the diff view shows for `paths`, and whether it is
+/// against `HEAD`: an unmerged path's index diff is a combined (`diff
+/// --cc`) one, which has no rows to show, so a conflicted file diffs
+/// against `HEAD` instead, its conflict markers among the changes. (Line
+/// staging keeps [`unstaged_patch`]: its patches apply to the index.)
+fn worktree_patch(
+	repo: &Repo,
+	extra: &[&str],
+	paths: &[&str],
+) -> Result<(Vec<u8>, bool), GitError> {
+	let out = git_diff(repo, extra, paths)?;
+	if !out.starts_with(b"diff --cc ") {
+		return Ok((out, false));
+	}
+	let args = [extra, &["HEAD"]].concat();
+	Ok((git_diff(repo, &args, paths)?, true))
+}
+
 /// Untracked `path`'s diff against `/dev/null`, plus `extra` (`--binary`).
 fn new_file_patch(repo: &Repo, path: &str, extra: &[&str]) -> Result<Vec<u8>, GitError> {
 	let mut args = vec![
@@ -189,6 +207,9 @@ pub fn diff_sides(
 	// empty tree.
 	let base = sides.parent.as_deref().unwrap_or(EMPTY_TREE);
 	let empty = || tr!("diff.empty").into_owned();
+	// A conflicted path's rows are against HEAD, not the index line staging
+	// applies to.
+	let mut conflicted = false;
 	let (out, old_label, new_label) = match &req.scope {
 		Scope::Commit(id) => {
 			let old_label = sides
@@ -223,7 +244,10 @@ pub fn diff_sides(
 			(new_file_patch(repo, &req.path, &[])?, String::from("index"), String::from("worktree"))
 		},
 		Scope::Unstaged => {
-			(git_diff(repo, &with(&["-M"]), &paths)?, String::from("index"), String::from("worktree"))
+			let (out, against_head) = worktree_patch(repo, &with(&["-M"]), &paths)?;
+			conflicted = against_head;
+			let old_label = if against_head { "HEAD" } else { "index" };
+			(out, String::from(old_label), String::from("worktree"))
 		},
 	};
 	let sections = sections(&out);
@@ -257,7 +281,9 @@ pub fn diff_sides(
 		binary: patch.binary,
 		adds,
 		dels,
-		patchable: req.whitespace.patchable() && matches!(req.scope, Scope::Staged | Scope::Unstaged),
+		patchable: req.whitespace.patchable()
+			&& !conflicted
+			&& matches!(req.scope, Scope::Staged | Scope::Unstaged),
 		assets,
 	};
 	if req.whitespace == Whitespace::IgnoreFormatting {

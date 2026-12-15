@@ -127,6 +127,7 @@ versions (`src/changelog.rs`).
 - Browser blocks under the parked-pane pile stay live instead of turning into a blurred or black picture; the cards show through the page
 - `git status` counts a file whose name has spaces as one file instead of one per word
 - Tabs and window titles name the shell you picked in Settings, such as fish, instead of your login shell
+- Conflicted files in git views show their changes against HEAD, conflict markers included, instead of No textual changes
 
 #### omp & agent chats
 
