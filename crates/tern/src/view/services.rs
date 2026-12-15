@@ -60,6 +60,8 @@ pub(crate) enum Capability {
 	Predictions,
 	#[cfg(native)]
 	Icons,
+	#[cfg(target_os = "macos")]
+	WebExtensions,
 	#[cfg(desktop)]
 	Account,
 	#[cfg(desktop)]

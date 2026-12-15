@@ -542,6 +542,8 @@ enum CapsuleAction {
 fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 	let view = BrowserView::mount(ui, body, tabs.clone());
 	ui.attach_component_sheets(view.root(), BROWSER_HOST, &[super::stage::STAGE, PHONE]);
+	#[cfg(target_os = "macos")]
+	super::webext::dress(ui, view);
 	receive(ui, view, id);
 	ui.on_action::<CapsuleAction>(view.root(), move |doc, action| {
 		let action = *action;

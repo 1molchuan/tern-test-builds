@@ -140,6 +140,8 @@ pub mod usage;
 pub mod view;
 #[cfg(wasm)]
 pub mod web;
+#[cfg(target_os = "macos")]
+pub mod webext;
 pub mod widgets;
 
 /// The release this build is, else the crate's version.

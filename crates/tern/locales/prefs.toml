@@ -54638,3 +54638,60 @@ en = "View tabs"
 
 [prefs.pages.view_tabs_hint]
 en = "In a git checkout, Files, Changes and Branches & Tags show as one-click tabs under the header. Off, they open from the folder name."
+
+[prefs.webext.browser_extensions]
+en = "Browser extensions"
+
+[prefs.webext.extensions]
+en = "Extensions"
+
+[prefs.webext.hint]
+en = "Unpacked WebExtensions that run in browser blocks with every permission and site they ask for. Agents' pages run none. Each one with an action gets a button in the browser toolbar."
+
+[prefs.webext.needs_macos]
+en = "Browser extensions need macOS 15.4 or later. Added ones run once Tern does."
+
+[prefs.webext.needs_webkit]
+en = "Browser blocks draw with ABKit, which runs no extensions. Start Tern with STENCIL_WEBKIT=system to run them in Safari's WebKit."
+
+[prefs.webext.none_yet]
+en = "No extensions yet"
+
+[prefs.webext.loading]
+en = "Loading…"
+
+[prefs.webext.asks_for_nothing]
+en = "Asks for no permissions"
+
+[prefs.webext.add]
+en = "Add…"
+
+[prefs.webext.add_title]
+en = "Add a browser extension: its folder or a .zip"
+
+[prefs.webext.add_button]
+en = "Add"
+
+[prefs.webext.added]
+en = "Added {name}"
+
+[prefs.webext.couldn_t_add]
+en = "Couldn't add the extension"
+
+[prefs.webext.remove_name]
+en = "Remove {name}"
+
+[prefs.webext.remove_title]
+en = "Remove extension"
+
+[prefs.webext.remove_message]
+en = "Remove {name} from browser blocks?"
+
+[prefs.webext.remove_detail]
+en = "Tern deletes its copy of the extension; the folder or .zip you added it from stays."
+
+[prefs.webext.remove]
+en = "Remove"
+
+[prefs.webext.couldn_t_remove]
+en = "Couldn't remove the extension"

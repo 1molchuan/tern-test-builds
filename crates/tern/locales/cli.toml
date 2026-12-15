@@ -26615,3 +26615,18 @@ zh-Hant = "工作階段"
 
 [cli.plugins_ops_procs.the_host_s_latest_sample_doesn_t_show_process]
 en = "The host's latest sample doesn't show process {pid}, so which process it is can't be confirmed"
+
+[cli.webext.no_config_dir]
+en = "There is no config folder to keep browser extensions in"
+
+[cli.webext.bad_manifest]
+en = "The extension's manifest.json doesn't parse: {why}"
+
+[cli.webext.no_manifest]
+en = "{path} holds no manifest.json: give an unpacked extension's folder, or a .zip of one"
+
+[cli.webext.no_such_extension]
+en = "No browser extension {id} (`tern browser extension list` names them)"
+
+[cli.webext.copy_failed]
+en = "Couldn't copy {path}: {why}"

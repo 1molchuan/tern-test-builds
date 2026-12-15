@@ -290,6 +290,7 @@ define_class!(
 			// SAFETY: forwarding the same selector to WKWebView.
 			let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
 			if became {
+				super::webext::activated(self.ivars().id);
 				self.ivars().report(WebViewEvent::Focus(true));
 			}
 			became
@@ -676,6 +677,7 @@ impl WebView {
 		}
 		// SAFETY: setting the store of a configuration no view uses yet.
 		unsafe { configuration.setWebsiteDataStore(&webstore::for_view(store, proxy, mtm)) };
+		super::webext::configure(&configuration, store);
 		// The Web Inspector ([`WebViews::inspect`]) and the context menu's
 		// Inspect Element.
 		// SAFETY: a plain property read on the main thread.
@@ -1245,6 +1247,7 @@ impl Entry {
 
 	/// Hands focus back, stops observing and loading, and leaves the view.
 	fn close(&self) {
+		super::webext::closed(self.web.ivars().id);
 		self.web.focus(false);
 		#[cfg(feature = "webview-drive")]
 		if let Some(driver) = self.driver.get() {
@@ -1294,6 +1297,7 @@ impl WebViews {
 		frame.addSubview(&tilt);
 		let (web, watcher) = WebView::open(view, id, url, rect, store, proxy);
 		tilt.addSubview(&web);
+		super::webext::opened(id, &web, view);
 		let dock = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
 		if web.respondsToSelector(sel!(_setInspectorAttachmentView:)) {
 			// SAFETY: selector presence checked on the line above; it takes a

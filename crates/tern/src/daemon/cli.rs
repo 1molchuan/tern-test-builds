@@ -65,7 +65,7 @@ pub(crate) const COMMANDS: [&str; 29] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 41] = [
+pub(crate) const SYNTAX: [(&str, &str); 43] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]            "),
@@ -95,6 +95,8 @@ pub(crate) const SYNTAX: [(&str, &str); 41] = [
 		 FILE]...",
 	),
 	("browser", "tern browser JSON [--timeout SECONDS]     "),
+	("browser", "tern browser extension add PATH|ZIP       "),
+	("browser", "tern browser extension list | remove ID   "),
 	("plugin", "tern plugin list                          "),
 	("plugin", "tern plugin reload [ID]                   "),
 	("plugin", "tern plugin dir                           "),
@@ -140,6 +142,8 @@ const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
 	None,
 	None,
 	Some("daemon.cli.browser_summary"),
+	Some("daemon.cli.browser_extension_add_summary"),
+	Some("daemon.cli.browser_extension_list_summary"),
 	Some("daemon.cli.plugin_summary"),
 	Some("daemon.cli.plugin_summary_2"),
 	Some("daemon.cli.plugin_summary_3"),
@@ -738,6 +742,74 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			}
 			Ok(status.map_or(ExitCode::SUCCESS, |s| ExitCode::from(u8::try_from(s).unwrap_or(1))))
 		},
+		#[cfg(target_os = "macos")]
+		("browser", ["extension", "add", path]) => {
+			args.allow(&[])?;
+			let added = crate::webext::add(std::path::Path::new(path))?;
+			if json {
+				print_json(&serde_json::json!({
+					"id": added.id,
+					"name": added.name,
+					"version": added.version,
+					"dir": added.dir,
+				}))?;
+			} else {
+				out(&stencil_i18n::tr!(
+					"daemon.cli.extension_added",
+					name = stencil_i18n::Arg::display(&added.name),
+					version = stencil_i18n::Arg::display(&added.version),
+					id = stencil_i18n::Arg::display(&added.id),
+				));
+			}
+			Ok(ExitCode::SUCCESS)
+		},
+		#[cfg(target_os = "macos")]
+		("browser", ["extension", "remove", id]) => {
+			args.allow(&[])?;
+			crate::webext::remove(id)?;
+			if json {
+				print_json(&serde_json::json!({ "removed": id }))?;
+			} else {
+				out(&stencil_i18n::tr!(
+					"daemon.cli.extension_removed",
+					id = stencil_i18n::Arg::display(&id),
+				));
+			}
+			Ok(ExitCode::SUCCESS)
+		},
+		#[cfg(target_os = "macos")]
+		("browser", ["extension", "list"]) => {
+			args.allow(&[])?;
+			let installed = crate::webext::installed();
+			if json {
+				let list: Vec<_> = installed
+					.iter()
+					.map(|e| {
+						serde_json::json!({
+							"id": e.id,
+							"name": e.name,
+							"version": e.version,
+							"dir": e.dir,
+						})
+					})
+					.collect();
+				print_json(&list)?;
+			} else if installed.is_empty() {
+				out(&stencil_i18n::tr!("daemon.cli.no_extensions"));
+			} else {
+				let lines: Vec<String> = installed
+					.iter()
+					.map(|e| format!("{}\t{} {}", e.id, e.name, e.version).trim_end().to_owned())
+					.collect();
+				out(&lines.join("\n"));
+			}
+			Ok(ExitCode::SUCCESS)
+		},
+		#[cfg(not(target_os = "macos"))]
+		("browser", ["extension", ..]) => Err(Fail::Io(io::Error::new(
+			io::ErrorKind::Unsupported,
+			stencil_i18n::tr!("daemon.cli.extensions_macos_only").into_owned(),
+		))),
 		("browser", [op]) => {
 			args.allow(&["--timeout"])?;
 			let timeout = args.timeout()?;

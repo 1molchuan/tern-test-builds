@@ -69,6 +69,10 @@ versions (`src/changelog.rs`).
 
 - **Attach to a running session**: connecting to a computer offers its running sessions instead of a new one; `tern remote windows HOST` lists them and `tern remote attach HOST [WINDOW]` opens one
 
+#### macOS
+
+- **Browser extensions**: browser blocks run unpacked WebExtensions on macOS 15.4 and later, added in Settings › General › Browser extensions or with `tern browser extension add`, each with a toolbar button
+
 ### Changed
 
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view

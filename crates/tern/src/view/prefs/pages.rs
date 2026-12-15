@@ -340,6 +340,8 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s, v| s.link_target = v,
 	);
 	browser(doc, prefs, model);
+	#[cfg(target_os = "macos")]
+	crate::view::webext::section(doc, prefs);
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	system(doc, prefs, model);

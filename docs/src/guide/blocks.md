@@ -23,6 +23,14 @@ data for new browser blocks sets the default: one store for all, one per
 repository, one per session, or a profile you made with New profile… in
 the chip.
 
+On macOS 15.4 and later, browser blocks run WebExtensions: Settings ›
+General › Browser extensions › Add… takes an unpacked extension's folder or
+a `.zip` of one, as does `tern browser extension add PATH` (`list` and
+`remove ID` manage them). An extension gets every permission and site its
+manifest asks for, and one with an action shows a button in the browser
+toolbar that opens its popup. Pages agents browse in their own profile run
+no extensions. Browser blocks drawn with ABKit run none either.
+
 Agents and the `tern browser` command can drive browser blocks. The pages
 they open keep their data in a store of their own, listed as Agents in the
 profile chip so you can sign in there for them, unless the agent names a

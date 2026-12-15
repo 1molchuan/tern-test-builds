@@ -33263,3 +33263,21 @@ ur = "tern whoami: {socket}: {error}"
 vi = "tern whoami: {socket}: {error}"
 zh-Hans = "tern whoami: {socket}: {error}"
 zh-Hant = "tern whoami: {socket}: {error}"
+
+[daemon.cli.browser_extension_add_summary]
+en = "add an unpacked browser extension, or a .zip of one (macOS)"
+
+[daemon.cli.browser_extension_list_summary]
+en = "the browser extensions added, or remove one"
+
+[daemon.cli.extension_added]
+en = "added {name} {version} as {id}; browser blocks run it now"
+
+[daemon.cli.extension_removed]
+en = "removed {id}"
+
+[daemon.cli.no_extensions]
+en = "no browser extensions"
+
+[daemon.cli.extensions_macos_only]
+en = "Browser extensions need macOS 15.4 or later"

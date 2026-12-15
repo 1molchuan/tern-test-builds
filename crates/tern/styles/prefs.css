@@ -1351,6 +1351,47 @@ html .tn-stage > .pf.sheet {
 	height: 96px;
 }
 
+/* ---------- General › Browser extensions (view/webext.rs, macOS): each extension's name and version over what it may
+   do (or how loading went), with its Remove button */
+.tn-webext-row {
+	> .ico {
+		color: var(--t3);
+	}
+	.tn-webext-t {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		grid-template-columns: minmax(0, auto) 1fr;
+		column-gap: 6px;
+		row-gap: 2px;
+		align-items: baseline;
+	}
+	.tn-webext-name,
+	.tn-webext-meta {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.tn-webext-v,
+	.tn-webext-meta {
+		font-size: var(--fs-meta);
+		color: var(--t3);
+	}
+	.tn-webext-v {
+		font-variant-numeric: tabular-nums;
+	}
+	.tn-webext-meta {
+		grid-column: 1 / -1;
+		&:empty {
+			display: none;
+		}
+		&.bad {
+			color: var(--bad-ink);
+		}
+	}
+}
+
 /* ---------- General › Browser (prefs/pages.rs): the website data profiles the user made, each with its delete button */
 .pf-web-prof {
 	> .ico {

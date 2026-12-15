@@ -73,6 +73,8 @@ mod view;
 mod webcall;
 #[cfg(feature = "webview-drive")]
 mod webcapture;
+#[cfg(feature = "webview")]
+pub mod webext;
 #[cfg(feature = "webview-drive")]
 mod webinput;
 /// Without the page driver no played key event ever comes back to the app.

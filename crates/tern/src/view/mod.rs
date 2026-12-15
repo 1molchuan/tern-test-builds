@@ -225,6 +225,8 @@ pub mod update;
 pub mod upload;
 pub mod vtabs;
 pub mod webdata;
+#[cfg(target_os = "macos")]
+mod webext;
 pub mod widgets;
 pub mod window;
 pub mod windows;
@@ -1068,6 +1070,8 @@ impl Tern {
 			browser::install(&mut app);
 			favicons::install(&mut app);
 		}
+		#[cfg(target_os = "macos")]
+		webext::install(&mut app);
 		carly::install(&mut app);
 		draft::install(&mut app);
 		services::session(&mut app);

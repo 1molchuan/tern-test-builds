@@ -9447,3 +9447,9 @@ ur = "صفحے میں body موجود نہیں"
 vi = "trang không có body"
 zh-Hans = "页面没有 body 元素"
 zh-Hant = "頁面沒有 body 元素"
+
+[webext.not_a_folder]
+en = "The extension's folder can't be read"
+
+[webext.unreadable]
+en = "WebKit couldn't read the extension"

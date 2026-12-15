@@ -54872,3 +54872,6 @@ ur = "ونڈو 1"
 vi = "Cửa sổ 1"
 zh-Hans = "窗口 1"
 zh-Hant = "視窗 1"
+
+[stage.webext.extensions]
+en = "Extensions"
