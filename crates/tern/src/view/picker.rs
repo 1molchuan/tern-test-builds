@@ -381,6 +381,8 @@ pub struct Picker {
 	/// The window has glass (`html.glass`, set at boot outside headless
 	/// runs), which the solid material takes off.
 	glass:    bool,
+	/// Last corrections installed on the document root.
+	colors:   crate::settings::ColorAdjustments,
 	/// Takes the answer to a plugin's question ([`ask`]).
 	reply:    Option<Reply>,
 	/// The open host path ask.
@@ -517,6 +519,15 @@ pub fn mount(app: &mut Tern) {
 	app.picker = Picker { root, card, listbox: Some(listbox), content, ..Picker::default() };
 }
 
+/// Sync the root filter alone while a color slider is moving.
+pub(super) fn sync_colors(app: &mut Tern) {
+	let colors = app.session.settings.color_adjustments;
+	if app.picker.colors != colors {
+		app.picker.colors = colors;
+		super::colors::apply(&mut app.ui, colors);
+	}
+}
+
 /// Applies the interface style's material, density, opacity and glass frost
 /// to `<html>`.
 ///
@@ -528,6 +539,7 @@ pub fn mount(app: &mut Tern) {
 /// (`--tn-pane-gap`/`--tn-edge-gap`, `styles/layouts.css`).
 /// The window's backdrop follows in `Doc::sync` (`view::window`).
 pub fn sync_style(app: &mut Tern) {
+	sync_colors(app);
 	let s = &app.session.settings;
 	let (material, islands) = (s.material, s.density == Density::Islands);
 	let alpha = (s.opacity, app.theme == Theme::Dark);

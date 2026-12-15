@@ -434,7 +434,7 @@
 
 /* ---------- HUD (view/hud.rs): a glass card at the top of the window in
    the manner of macOS's brightness HUD, one slider per knob of its panel
-   (opacity and blur, or the pane gaps); no dimmed backdrop, so the change
+   (glass, pane gaps or colors); no dimmed backdrop, so the change
    is seen across the whole window */
 @scope (#hud) {
 	:scope {
@@ -472,6 +472,28 @@
 	gap: 10px;
 	height: 24px;
 }
+.tn-op.tn-colors {
+	max-height: calc(100vh - 84px) !important;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	.tn-color-reset {
+		margin-left: auto;
+		width: 26px;
+		padding: 0;
+		&.tn-color-idle {
+			display: none;
+		}
+	}
+}
+html.tn-phone .tn-op.tn-colors {
+	.tn-op-head {
+		height: 44px;
+	}
+	.tn-color-reset {
+		width: 44px;
+		height: 44px;
+	}
+}
 .tn-op-t {
 	font-size: 15px;
 	font-weight: 550;
@@ -496,11 +518,17 @@
 .tn-op-knob {
 	margin-top: 10px;
 }
+}
+@scope (#hud, .tn-color-settings) {
 .tn-op-label {
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	justify-content: space-between;
-	height: 18px;
+	height: 20px;
+	.nm,
+	.v {
+		text-box: trim-both cap alphabetic;
+	}
 	font-size: 13px;
 	font-weight: 500;
 	color: var(--t3);
@@ -527,7 +555,6 @@
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	margin-top: 2px;
 }
 /* the ends: opacity a hollow disc (clear) and a filled one (opaque); blur a
    crisp disc (sharp) and a haloed one (blurred); a gap two blocks close
@@ -536,7 +563,6 @@
 	flex: none;
 	width: 12px;
 	height: 12px;
-	margin-bottom: 8px;
 	border-radius: 50%;
 	box-shadow: inset 0 0 0 1.5px var(--t3);
 	&.hi {
@@ -549,16 +575,34 @@
 		&.lo {
 			width: 10px;
 			height: 10px;
-			margin: 0 1px 8px;
+			margin-inline: 1px;
 			background: var(--t2);
 			box-shadow: none;
 		}
 		&.hi {
 			width: 10px;
 			height: 10px;
-			margin: 0 2px 8px;
+			margin-inline: 2px;
 			background: var(--t3);
 			box-shadow: 0 0 4px 2px var(--t3);
+		}
+	}
+	.tn-op-knob.color & {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		box-shadow: none;
+		background: transparent;
+		color: var(--t3);
+		.ico {
+			width: 100%;
+			height: 100%;
+			flex: none;
+		}
+		&.hi {
+			width: 16px;
+			height: 16px;
+			color: var(--t2);
 		}
 	}
 	.tn-op-knob.gap & {
@@ -575,6 +619,7 @@
 /* The kit slider owns the entire hit area, ticks included. The HUD has
    its own value label and reads as a level rather than a thumb. */
 .tn-op-track {
+	--rail-height: 10px;
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -583,7 +628,10 @@
 		display: block;
 	}
 	.sld-track {
-		padding: 6px 0 8px;
+		padding: 7px 0;
+		html.tn-phone & {
+			padding-block: 17px;
+		}
 		&:focus-visible {
 			box-shadow: none;
 		}
@@ -595,7 +643,7 @@
 	.sld-bar {
 		display: block;
 		position: relative;
-		height: 10px;
+		height: var(--rail-height);
 		border-radius: 999px;
 		overflow: hidden;
 		background: var(--fill-3);
@@ -618,11 +666,12 @@
 		transition: none;
 	}
 }
+/* Only the bar and its endpoints participate in centering, even on a taller touch target. */
 .tn-op-ticks {
 	position: absolute;
 	left: 0;
 	right: 0;
-	bottom: 0;
+	top: calc(50% + var(--rail-height) / 2);
 	pointer-events: none;
 	display: flex;
 	justify-content: space-between;
@@ -640,10 +689,7 @@
 	font-size: 12px;
 	line-height: 1.4;
 	color: var(--t3);
-	&[hidden] {
-		display: none;
-	}
-	}
+}
 }
 
 /* ---------- rename (menus.rs open_rename): a menu under <body>, zoomed with the menus below, whose

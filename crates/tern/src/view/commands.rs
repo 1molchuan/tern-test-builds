@@ -1002,6 +1002,22 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.theme"),
 		icon: Icon::Sun,
 	}],
+	/// Adjust the window's colors live.
+	AdjustColors => [{
+		id: "adjust_colors",
+		label: "Adjust colors…",
+		localized: stencil_i18n::tr!("core.commands.adjust_colors"),
+		icon: Icon::Palette,
+		keywords: &["brightness", "luminance", "contrast", "gamma", "saturation", "vibrance", "warmth", "temperature", "color adjustments"],
+		localized_keywords: "core.command_keywords.adjust_colors",
+	}],
+	/// Restore the unfiltered theme without changing the theme selection.
+	ResetColors => [{
+		id: "reset_colors",
+		label: "Reset color adjustments",
+		localized: stencil_i18n::tr!("core.commands.reset_colors"),
+		icon: Icon::Undo,
+	}],
 	/// Open the HUD on the glass's opacity slider (live).
 	Opacity => [{
 		id: "opacity",
@@ -3361,6 +3377,11 @@ impl Command {
 				theme_picker::open(app);
 				return;
 			},
+			Self::AdjustColors => {
+				super::hud::open_colors(app);
+				return;
+			},
+			Self::ResetColors => super::colors::reset(app),
 			Self::Opacity => {
 				super::hud::open(app, super::hud::Knob::Opacity);
 				return;

@@ -42,9 +42,10 @@ use stencil_sys::user::Env;
 use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
+pub(crate) use theme::Adjustment;
 pub use theme::{
-	ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors, Material,
-	ReduceMotion, Ripples, ThemePref,
+	ColorAdjustments, ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors,
+	Material, ReduceMotion, Ripples, ThemePref,
 };
 
 /// The settings file name inside [`config_dir`].
@@ -418,6 +419,8 @@ pub struct Settings {
 	/// The theme whose light look the light appearance wears; `None`
 	/// follows omp's `theme.light`.
 	pub theme_light:             Option<String>,
+	/// Color adjustments applied to the window after drawing its contents.
+	pub color_adjustments:       ColorAdjustments,
 	/// Finishing a selection copies it.
 	pub copy_on_select:          bool,
 	/// Whether a middle click pastes the primary selection (Linux).
@@ -1304,6 +1307,7 @@ impl Default for Settings {
 			theme:                   ThemePref::default(),
 			theme_dark:              None,
 			theme_light:             None,
+			color_adjustments:       ColorAdjustments::default(),
 			copy_on_select:          false,
 			middle_paste:            MiddlePaste::Desktop,
 			smooth_scroll:           true,
@@ -1803,6 +1807,11 @@ impl Settings {
 			.map(|px| px.clamp(FONT_RANGE.0, FONT_RANGE.1));
 		settings.font_weight = settings.font_weight.clamp(WEIGHT_RANGE.0, WEIGHT_RANGE.1);
 		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
+		for adjustment in Adjustment::ALL {
+			let (min, max) = adjustment.bounds();
+			let value = adjustment.field(&mut settings.color_adjustments);
+			*value = (*value).clamp(min, max);
+		}
 		settings.opacity = settings.opacity.min(100);
 		settings.pane_opacity = settings.pane_opacity.map(|o| o.min(100));
 		settings.blur = settings.blur.min(MAX_BLUR);

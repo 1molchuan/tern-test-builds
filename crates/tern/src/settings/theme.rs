@@ -7,6 +7,85 @@ use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_surface::Chat;
 use stencil_window::grammar::Grammar;
 
+/// Window-wide color corrections, independent of the selected light and dark
+/// themes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColorAdjustments {
+	/// Black and white level offset, −100 to 100.
+	pub brightness: i16,
+	/// Lift or lower midtone luminance without moving black or white, −100 to
+	/// 100.
+	pub luminance:  i16,
+	/// Separation of light and dark tones, −100 to 100.
+	pub contrast:   i16,
+	/// Display gamma in hundredths, 50 to 150; 100 is neutral.
+	pub gamma:      i16,
+	/// Color intensity, −100 (grayscale) to 100.
+	pub saturation: i16,
+	/// Color intensity weighted toward muted colors, −100 to 100.
+	pub vibrance:   i16,
+	/// White balance, −100 (cool) to 100 (warm).
+	pub warmth:     i16,
+}
+
+impl Default for ColorAdjustments {
+	fn default() -> Self {
+		Self {
+			brightness: 0,
+			luminance:  0,
+			contrast:   0,
+			gamma:      100,
+			saturation: 0,
+			vibrance:   0,
+			warmth:     0,
+		}
+	}
+}
+
+/// One slider, shared by Settings, the palette and settings file validation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Adjustment {
+	Brightness,
+	Luminance,
+	Contrast,
+	Gamma,
+	Saturation,
+	Vibrance,
+	Warmth,
+}
+
+impl Adjustment {
+	pub const ALL: [Self; 7] = [
+		Self::Brightness,
+		Self::Luminance,
+		Self::Contrast,
+		Self::Gamma,
+		Self::Saturation,
+		Self::Vibrance,
+		Self::Warmth,
+	];
+
+	pub const fn bounds(self) -> (i16, i16) {
+		match self {
+			Self::Gamma => (50, 150),
+			_ => (-100, 100),
+		}
+	}
+
+	pub const fn field(self, colors: &mut ColorAdjustments) -> &mut i16 {
+		match self {
+			Self::Brightness => &mut colors.brightness,
+			Self::Luminance => &mut colors.luminance,
+			Self::Contrast => &mut colors.contrast,
+			Self::Gamma => &mut colors.gamma,
+			Self::Saturation => &mut colors.saturation,
+			Self::Vibrance => &mut colors.vibrance,
+			Self::Warmth => &mut colors.warmth,
+		}
+	}
+}
+
 /// The text cursor and where it applies (Settings › Appearance › Cursor).
 ///
 /// Terminal panes, program composers (omp's) and file-block editors.

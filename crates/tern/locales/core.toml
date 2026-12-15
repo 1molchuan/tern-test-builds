@@ -4860,6 +4860,12 @@ vi = "Đổi chủ đề…"
 zh-Hans = "更改主题…"
 zh-Hant = "更改主題…"
 
+[core.commands.adjust_colors]
+en = "Adjust colors…"
+
+[core.commands.reset_colors]
+en = "Reset color adjustments"
+
 [core.commands.opacity]
 en = "Change opacity…"
 ar = "غيّر درجة العتامة…"
@@ -12743,6 +12749,9 @@ zh-Hant = "收納區|收起|最小化"
 
 [core.command_keywords.toggle_appearance]
 en = "dark|light|mode|theme|appearance"
+
+[core.command_keywords.adjust_colors]
+en = "brightness|luminance|contrast|gamma|saturation|vibrance|warmth|temperature|color adjustments"
 
 [core.command_keywords.gaps]
 en = "spacing|gutter|margin|padding"

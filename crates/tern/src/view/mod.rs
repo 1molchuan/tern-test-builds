@@ -69,6 +69,7 @@ pub mod clawdi;
 pub mod cloud;
 #[cfg(desktop)]
 pub mod cloud_env;
+mod colors;
 pub mod commands;
 pub mod complete;
 mod composer;

@@ -16566,6 +16566,30 @@ vi = "Dùng chủ đề tối và sáng mà omp hiển thị thay vì những ch
 zh-Hans = "使用 omp 的深色和浅色主题，而不是此处保存的主题。{from}"
 zh-Hant = "使用 omp 的深色和淺色主題，而不是此處儲存的主題。{from}"
 
+[prefs.appearance.color_adjustments]
+en = "Color adjustments"
+
+[prefs.appearance.brightness]
+en = "Brightness"
+
+[prefs.appearance.luminance]
+en = "Luminance"
+
+[prefs.appearance.contrast]
+en = "Contrast"
+
+[prefs.appearance.gamma]
+en = "Gamma"
+
+[prefs.appearance.saturation]
+en = "Saturation"
+
+[prefs.appearance.vibrance]
+en = "Vibrance"
+
+[prefs.appearance.warmth]
+en = "Warmth"
+
 [prefs.appearance.theme]
 en = "Theme"
 ar = "السمة"

@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Color adjustments**: tune brightness, luminance, contrast, gamma, saturation, vibrance and warmth in Settings › Appearance or run Adjust colors… in the palette.
 - **Carly’s schedule**: open the bell to see upcoming actions at the bottom, and select any action to open its run history.
 - **Full-screen videos**: a video in a chat or a file view opens large over the window with its full-screen button or `f`, picking up where it was, and goes back to the same moment when you close it
 - Send crash reports also sends the frozen thread’s stack trace to Stencil if Tern freezes while rendering or handling input on desktop.

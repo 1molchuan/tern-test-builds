@@ -27,6 +27,21 @@ fn saves_only_values_off_their_defaults() {
 }
 
 #[test]
+fn color_adjustments_bound_extremes_and_omit_neutral_values() {
+	let mut settings = Settings::parse(
+		br#"{"color_adjustments":{"brightness":-150,"luminance":25,"gamma":0,"vibrance":140}}"#,
+	);
+	let changes = settings.changes().unwrap();
+	assert_eq!(
+		changes,
+		serde_json::json!({"color_adjustments":{"brightness":-100,"luminance":25,"gamma":50,"vibrance":100}})
+	);
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+	settings.color_adjustments = ColorAdjustments::default();
+	assert_eq!(settings.changes().unwrap(), serde_json::json!({}));
+}
+
+#[test]
 fn i18n_language_preference_round_trips_and_auto_is_omitted() {
 	let settings = Settings::parse(br#"{"language":"pt-br"}"#);
 	assert_eq!(settings.language.as_str(), "pt-BR");

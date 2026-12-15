@@ -511,6 +511,13 @@ html .tn-stage > .pf.sheet {
 	}
 }
 
+.pf-row.tn-color-idle {
+	display: none;
+}
+.tn-color-settings .tn-op-knob {
+	width: 100%;
+}
+
 /* ---------- prompt styles (prompt.rs): each style's name over a sample of its prompt, drawn by the grid's renderer on the
    terminal's background; the chosen one ringed in accent with a check, like the theme gallery's tiles */
 .tn-ps {

@@ -222,6 +222,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	);
 
 	cursor(doc, prefs, model, phone);
+	crate::view::colors::settings(doc, prefs, model.settings.color_adjustments);
 
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.interface_style"));
 	// The phone shell has no layout, window material, tab bar or title bar
