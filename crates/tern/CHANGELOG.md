@@ -232,6 +232,7 @@ versions (`src/changelog.rs`).
 - In headless `tern serve`, window plugins' `tern.timer` runs on app time, so `ctl wait` fires it
 - Remote pane ids from `cx.session:panes()` and `cx.hosts:terminal()` stay exact on long-running hosts
 - `kit.tooltip` with `hover = true` stays hidden until hover or focus
+- A picker opened with a selection deep in its list shows the selection bar on that row
 
 #### Remote
 

@@ -202,6 +202,9 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	// first placement lands at once instead of gliding in from where the
 	// unplaced sheet sat (the layer's edge).
 	ui.toggle_class(root, "moored", ps.placed.is_some());
+	// The rows are laid out now: the selection bar takes the selected row's
+	// real top (the render placed it before they were).
+	super::render::place_selbar(ui, dom, ps, zoom);
 	// A list reading up keeps its selection by the bar as its height
 	// changes (the pane resizes, the room above the composer shrinks).
 	let view_h = ui.client_size(dom.scroll).h;

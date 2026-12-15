@@ -8,6 +8,33 @@ use stencil_kit::{Tab, Tabs, TabsAction};
 use super::*;
 use crate::kinds::editor;
 
+/// Puts the selection bar on the selected row, or hides it. The row's top
+/// is only known once the rows are laid out, so the fit after layout places
+/// it again ([`super::fit::fit`]): a list mounted with its selection deep
+/// down must not show the bar where the unlaid rows put it.
+pub(super) fn place_selbar(ui: &mut Document, dom: Dom, ps: &mut PickerState, zoom: f32) {
+	if let Some(i) = ps.selected_index() {
+		let (y, h) = (ui.item_top(dom.rows, i) / ps.kz(zoom), ps.entry_h(i));
+		if ps.selbar_at == Some((y, h)) {
+			return;
+		}
+		ps.selbar_at = Some((y, h));
+		ui.remove_class(dom.selbar, "sf-hidden");
+		ui.style(dom.selbar)
+			.set(P::Transform, Transform::translate_y(y))
+			.set(P::Height, h);
+		set_attr_opt(
+			ui,
+			dom.rows,
+			"aria-activedescendant",
+			ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
+		);
+	} else if !ui.has_class(dom.selbar, "sf-hidden") {
+		ui.add_class(dom.selbar, "sf-hidden");
+		ui.remove_attr(dom.rows, "aria-activedescendant");
+	}
+}
+
 // ---------------------------------------------------------------- render
 
 /// Whether prop `key` differs from what was drawn (and records it).
@@ -697,22 +724,8 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		ps.selected = selected;
 		ps.reveal = true;
 	}
-	if let Some(i) = ps.selected_index() {
-		let (y, h) = (ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom), ps.entry_h(i));
-		ui.remove_class(dom.selbar, "sf-hidden");
-		ui.style(dom.selbar)
-			.set(P::Transform, Transform::translate_y(y))
-			.set(P::Height, h);
-		set_attr_opt(
-			ui,
-			dom.rows,
-			"aria-activedescendant",
-			ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
-		);
-	} else {
-		ui.add_class(dom.selbar, "sf-hidden");
-		ui.remove_attr(dom.rows, "aria-activedescendant");
-	}
+	ps.selbar_at = None;
+	place_selbar(ui, dom, ps, cx.st.zoom);
 
 	if layout == Layout::Tiles
 		&& changed(&mut ps.drawn, "tiles", &json!([ps.generation, ps.selected, get("columns")]))

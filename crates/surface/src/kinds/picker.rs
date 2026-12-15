@@ -908,6 +908,9 @@ struct PickerState {
 	homed:        bool,
 	layout:       Layout,
 	selected:     Option<String>,
+	/// Where the selection bar was put (top, height), until the next render
+	/// ([`render::place_selbar`]).
+	selbar_at:    Option<(f32, f32)>,
 	/// The row clicked last (a second click activates before the program
 	/// answers with `selected`).
 	clicked:      Option<String>,
