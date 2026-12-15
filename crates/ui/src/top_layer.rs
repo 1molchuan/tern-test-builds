@@ -908,6 +908,49 @@ mod tests {
 		assert_ne!(doc.hit_test(50.0, 55.0), Some(panel));
 	}
 
+	/// A hover-revealed control scaled away while its menu shows (the files
+	/// header's ⋯ once the pointer moves into the menu) leaves the menu where
+	/// it hung, not on the point the control shrank to; it still follows
+	/// where the control is laid out.
+	#[test]
+	fn an_anchor_scaled_to_nothing_keeps_its_overlay_where_it_is_laid_out() {
+		let mut doc = Document::new();
+		doc.set_viewport(320.0, 200.0, 1.0);
+		let body = doc.body();
+		doc.set_style(body, "margin:0");
+		let button = doc.create(Tag::Button);
+		let at = |left: u32, scale: u32| {
+			format!(
+				"position:absolute;left:{left}px;top:20px;width:26px;height:26px;padding:0;border:0;\
+				 scale:{scale}"
+			)
+		};
+		doc.set_style(button, at(40, 1));
+		doc.append(body, button);
+		let panel = doc.create(Tag::Div);
+		doc.set_style(panel, "width:80px;height:60px");
+		doc.append(body, panel);
+		doc.show_top_layer(panel, LayerTier::Popover, InputTrap::None);
+		doc.set_layer_anchor(
+			panel,
+			Some(AnchorPlacement {
+				anchor: Anchor::Node(button),
+				prefer: Side::Below,
+				gap:    4.0,
+				margin: 8.0,
+			}),
+		);
+		doc.update(0.0);
+		let hung = Rect::new(40.0, 50.0, 80.0, 60.0);
+		assert_eq!(doc.rect_now(panel).raw(), hung);
+		doc.set_style(button, at(40, 0));
+		doc.update(1.0);
+		assert_eq!(doc.rect_now(panel).raw(), hung, "the menu stays where it hung");
+		doc.set_style(button, at(60, 0));
+		doc.update(2.0);
+		assert_eq!(doc.rect_now(panel).raw(), Rect::new(60.0, 50.0, 80.0, 60.0));
+	}
+
 	#[test]
 	fn top_layer_embedded_scope_escapes_its_owner_clip_but_not_the_pane() {
 		let mut doc = Document::new();

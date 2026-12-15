@@ -1,0 +1,13 @@
+# The Files header's ⋯ menu stays where it opened while the pointer moves from the header into it: the
+# ⋯ button, which shows only while the header is hovered, stays shown and pressed for as long as its
+# menu hangs from it, and the header keeps its tools (files-more-menu-open, files-more-menu-inside).
+ready
+files fixture small
+ready
+files wait
+click ".ft-tools button[aria-label=More]"
+wait 300
+shot files-more-menu-open
+hover ".pop .mi"
+wait 400
+shot files-more-menu-inside

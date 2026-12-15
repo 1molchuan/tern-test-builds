@@ -836,6 +836,18 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 		.unwrap_or_default()
 }
 
+/// Border box of `node` in viewport px where it is laid out: [`client_rect`]
+/// without the node's own transform, its ancestors' still applied. A box
+/// without its own layout box (inline text) has its [`client_rect`].
+pub fn layout_client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
+	if !doc.contains(node) || !doc.is_attached(node) || !doc.node(node).layout.has_box {
+		return client_rect(doc, node);
+	}
+	let n = doc.node(node);
+	let m = geometry::layout_to_viewport(doc, node);
+	geometry::map_rect(&m, &gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height))
+}
+
 /// Viewport point → `node`'s border-box local px (inverting ancestor
 /// transforms, perspective and scroll offsets). `None` when the mapping is
 /// degenerate ([`Document::to_local`]).

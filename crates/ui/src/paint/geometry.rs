@@ -232,7 +232,7 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> Vec2 {
 /// space: position, the parent's scroll offset, the node's transform and the
 /// parent's perspective. Also returns the layout parent.
 pub fn to_parent(doc: &Document, node: NodeId) -> (Option<NodeId>, Mat4) {
-	to_parent_in(doc, node, false)
+	to_parent_in(doc, node, false, true)
 }
 
 /// Matrix from `node`'s border-box space to its layout parent's content
@@ -242,11 +242,12 @@ pub fn to_parent(doc: &Document, node: NodeId) -> (Option<NodeId>, Mat4) {
 /// parent's scroll does not move, sits at that offset in it. Also returns
 /// the layout parent.
 pub fn to_parent_content(doc: &Document, node: NodeId) -> (Option<NodeId>, Mat4) {
-	to_parent_in(doc, node, true)
+	to_parent_in(doc, node, true, true)
 }
 
-/// [`to_parent`] (`content`: [`to_parent_content`]).
-fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>, Mat4) {
+/// [`to_parent`] (`content`: [`to_parent_content`]; `own`: with the node's
+/// own transform).
+fn to_parent_in(doc: &Document, node: NodeId, content: bool, own: bool) -> (Option<NodeId>, Mat4) {
 	let n = doc.node(node);
 	let l = &n.layout;
 	let parent = layout::layout_parent(doc, node);
@@ -260,7 +261,7 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 	};
 	let sticky = sticky_offset(doc, node);
 	let mut m = translate(l.x + sticky[0] - scroll[0], l.y + sticky[1] - scroll[1]);
-	if let Some(t) = node_transform(doc, node) {
+	if let Some(t) = node_transform(doc, node).filter(|_| own) {
 		m *= t;
 		if let Some(p) = parent.filter(|_| !doc.layer_root(node)) {
 			let pl = &doc.node(p).layout;
@@ -288,7 +289,20 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 
 /// Matrix from `node`'s border-box space to viewport CSS px.
 pub fn to_viewport(doc: &Document, node: NodeId) -> Mat4 {
-	let (mut at, mut m) = to_parent(doc, node);
+	let (at, m) = to_parent(doc, node);
+	up_to_viewport(doc, at, m)
+}
+
+/// [`to_viewport`] without `node`'s own transform: where its laid-out box
+/// stands, its ancestors' transforms and scrolling still applied.
+pub fn layout_to_viewport(doc: &Document, node: NodeId) -> Mat4 {
+	let (at, m) = to_parent_in(doc, node, false, false);
+	up_to_viewport(doc, at, m)
+}
+
+/// `m`, a matrix into `at`'s border-box space, carried on to viewport CSS
+/// px through `at` and its layout ancestors.
+fn up_to_viewport(doc: &Document, mut at: Option<NodeId>, mut m: Mat4) -> Mat4 {
 	while let Some(p) = at {
 		let (next, pm) = to_parent(doc, p);
 		m = pm * m;

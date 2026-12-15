@@ -3247,7 +3247,17 @@ pub(crate) fn place_layer_anchors(doc: &mut Document) {
 			continue;
 		}
 		let anchor: crate::PxRect<crate::WindowPx> = match spec.anchor {
-			Anchor::Node(n) if tree.doc.contains(n) && tree.doc.is_attached(n) => tree.doc.rect_now(n),
+			// An anchor its own transform shrinks to nothing (a hover-revealed
+			// button scaled away after its fade) shows no box: the overlay keeps
+			// to where the anchor is laid out instead of following that point.
+			Anchor::Node(n) if tree.doc.contains(n) && tree.doc.is_attached(n) => {
+				let shown = tree.doc.rect_now(n);
+				if shown.raw().is_empty() {
+					crate::PxRect::new(crate::paint::layout_client_rect(tree.doc, n))
+				} else {
+					shown
+				}
+			},
 			Anchor::Node(_) => continue,
 			Anchor::Point(p) => crate::PxRect::new(gfx::Rect::from_origin_size(p, gfx::Size::ZERO)),
 			Anchor::Rect(r) => r,

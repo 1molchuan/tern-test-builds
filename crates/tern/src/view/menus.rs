@@ -284,16 +284,28 @@ fn open(
 }
 
 /// [`open`] for a menu already made.
+///
+/// The control that opened it reads as pressed for as long as it shows
+/// (`aria-expanded`, the kit's pressed state), so a control the pointer
+/// reveals stays while its menu hangs from it; one that keeps its own
+/// `aria-expanded` keeps it.
 fn show(app: &mut Tern, x: f32, y: f32, invoker: Option<NodeId>, mut menu: Menu) -> MenuHandle {
 	close(app);
 	app.menus.opener = opener(app);
 	if let Some(invoker) = invoker {
 		menu = menu.invoker(invoker);
 	}
+	let marked = invoker.filter(|&n| app.ui.attr(n, "aria-expanded").is_none());
+	if let Some(n) = marked {
+		app.ui.set_attr(n, "aria-expanded", "true");
+	}
 	let handle = menu
 		// An item may have opened the next menu (a submenu) before this
 		// one closed: that one stays tracked.
-		.on_close(|doc: &mut Document| {
+		.on_close(move |doc: &mut Document| {
+			if let Some(n) = marked.filter(|&n| doc.contains(n)) {
+				doc.remove_attr(n, "aria-expanded");
+			}
 			super::defer(doc, |app| {
 				app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui));
 				if app.menus.open.is_none() {
