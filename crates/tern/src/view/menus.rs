@@ -1745,7 +1745,7 @@ fn open_rename(
 			<div ref={&mut field}></div>
 			if let Some(name) = tidy {
 				<button class="tn-rename-tidy" title={Command::TidyTabTitle.label().into_owned()}
-					on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}
+					on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
 					on:click={{
 						let name = name.clone();
 						move |doc: &mut Document, _: &mut Event| {
