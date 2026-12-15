@@ -79,6 +79,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Panes you aren't typing in or pointing at redraw their output and long-running animations at up to 30 fps, leaving the pane you're using smoother; new animations still play at full speed for their first seconds (`TERN_FOCUS_PACE=0` turns this off)
 - **Themes go by their names**: a theme's dark and light versions are one theme (Nord, Tokyo Night, GitHub) instead of `dark-nord` and `light-nord`, and your picks carry over
 - Change theme… and Settings › Appearance › Theme list one appearance's themes at a time; their Dark | Light switch (⇥ in the picker) picks the other appearance's theme, so a dark theme is never kept for light
 - Toggle appearance in the palette flips between light and dark, in place of System, Light and Dark appearance

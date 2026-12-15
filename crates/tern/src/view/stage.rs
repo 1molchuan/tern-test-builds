@@ -229,6 +229,9 @@ const WARM_GAP_MS: f64 = 100.0;
 /// still settling after them finish when the pane shows.
 const WARM_TRIES: u8 = 60;
 
+/// Background panes sample content and motion at most this often.
+const BACKGROUND_HZ: u16 = 30;
+const BACKGROUND_MS: f64 = 1000.0 / BACKGROUND_HZ as f64;
 /// How long a pane that lost the keys or the pointer keeps full rate (ms):
 /// the motion leaving starts, its composer folding
 /// ([`stencil_surface::view::FOLD_MS`]) and its focus light draining
@@ -236,6 +239,9 @@ const WARM_TRIES: u8 = 60;
 /// covers the composer bar's glide, which starts once the folded row is laid
 /// out.
 const SETTLE_MS: f64 = stencil_surface::view::FOLD_MS.max(HANDOFF_MS) + 50.0;
+static FOCUS_PACE: std::sync::LazyLock<bool> =
+	std::sync::LazyLock::new(|| std::env::var_os("TERN_FOCUS_PACE").is_none_or(|v| v != "0"));
+
 /// Slack when comparing pane edges (fractions of the stage).
 const EDGE_EPS: f32 = 0.001;
 
@@ -515,6 +521,156 @@ enum HStatus {
 	Failed(i32),
 }
 
+/// A pane's presentation gate, not a terminal parse budget. The terminal
+/// keeps consuming every update; a deferred draw reads its latest state.
+#[derive(Default)]
+struct PanePace {
+	capped:   bool,
+	/// Shown with the keys or the pointer at the last [`Self::set`].
+	engaged:  bool,
+	/// Document time the pane may be capped from: [`SETTLE_MS`] after it
+	/// last lost the keys or the pointer.
+	settle:   f64,
+	/// Document time and app tick of the last content batch.
+	sample:   Option<(f64, u64)>,
+	deferred: bool,
+	armed:    bool,
+	layout:   Option<u64>,
+	/// The pane's box at the last [`Self::plan_fit`].
+	size:     Option<gfx::Size>,
+}
+
+impl PanePace {
+	fn set(&mut self, ui: &mut Document, root: NodeId, visible: bool, focused: bool) {
+		let idle = visible && !focused && ui.hovered_within(root).is_none();
+		if idle && self.engaged {
+			self.settle = ui.now + SETTLE_MS;
+		}
+		self.engaged = visible && !idle;
+		let capped = idle && ui.now >= self.settle;
+		if self.capped != capped {
+			ui.set_motion_cap(root, capped.then_some(BACKGROUND_HZ));
+			self.capped = capped;
+			self.armed = false;
+			// A newly capped pane may already have a grid deadline before
+			// its first background sample. Keep the hand-off from losing it.
+			if capped && self.sample.is_some_and(|(last, _)| ui.now < last + BACKGROUND_MS) {
+				self.wake(ui);
+			}
+		}
+		if !visible {
+			// A pane that returns to sight always draws its current state.
+			*self = Self::default();
+		}
+	}
+
+	fn sample(&mut self, now: f64, tick: u64) -> bool {
+		if let Some((last, batch)) = self.sample {
+			// Render, tick and fit can share a batch, not a later tick
+			// running while the document clock is frozen.
+			if (now, tick) == (last, batch) {
+				return true;
+			}
+			if self.capped && now >= last && now < last + BACKGROUND_MS {
+				return false;
+			}
+		}
+		self.sample = Some((now, tick));
+		self.armed = false;
+		true
+	}
+
+	fn wake(&mut self, ui: &mut Document) {
+		if !self.armed
+			&& let Some((last, _)) = self.sample
+		{
+			self.armed = true;
+			ui.wake_at(last + BACKGROUND_MS);
+		}
+	}
+
+	fn follow(&mut self, ui: &mut Document, more: bool) -> bool {
+		if !self.capped {
+			return more;
+		}
+		// Grids and surface views also request discrete wakes of their own.
+		// Don't lose a deadline that will be delivered between two samples.
+		if !self.armed
+			&& (more
+				|| self.sample.is_some_and(|(last, _)| {
+					ui.app_wake().is_some_and(|due| due < last + BACKGROUND_MS)
+				}))
+		{
+			self.wake(ui);
+		}
+		false
+	}
+
+	fn fitting(&self, now: f64, tick: u64) -> bool {
+		!self.capped || self.sample == Some((now, tick))
+	}
+
+	fn plan_fit(&mut self, ui: &mut Document, root: NodeId, tick: u64) -> bool {
+		let size = ui.box_size(root);
+		let resized = self.size.replace(size).is_some_and(|was| was != size);
+		if !self.capped {
+			return true;
+		}
+		// The frame's layout already rewrapped a resized pane's content: its
+		// grid and views place it on the held reading position in this frame
+		// (a content batch for the frame), not a sample later, which would
+		// show the content a frame or more off where it is held.
+		if false && resized {
+			self.sample = Some((ui.now, tick));
+			self.armed = false;
+		}
+		let layout = ui.layout_revision(root);
+		if self.fitting(ui.now, tick) {
+			self.layout = Some(layout);
+			true
+		} else {
+			if self.layout != Some(layout) {
+				self.wake(ui);
+			}
+			false
+		}
+	}
+}
+
+/// Shared terminal presentation settings for ordinary draws and catch-up.
+#[derive(Clone, Copy)]
+struct GridStyle {
+	options:     Options,
+	font:        u16,
+	touch:       bool,
+	tmux_status: bool,
+}
+
+impl GridStyle {
+	fn of(settings: &Settings, touch: bool) -> Self {
+		Self {
+			options: Options {
+				padding: Vec2::from(settings.padding()),
+				cell_width: settings.adjust_cell_width,
+				cell_height: settings.adjust_cell_height,
+				smooth_scroll: settings.smooth_scroll,
+				option_as_alt: settings.option_as_alt.alt(),
+				keyboard: settings.keyboard(),
+				ime: settings.terminal_ime,
+				cursor: settings.cursor.style(settings.cursor.terminals),
+				composer: settings.cursor.style(settings.cursor.composer),
+				autocorrect: settings.chat_autocorrect,
+				pointer: settings.pointer_shape.pointer(),
+				scrollbar: settings.scrollbar.scrollbar(),
+				..profile::GRID
+			},
+			font: settings.font_size,
+			touch,
+			tmux_status: settings.tmux_status,
+		}
+	}
+}
+
 /// One mounted pane.
 struct PaneView {
 	/// Pane id.
@@ -543,6 +699,45 @@ struct PaneView {
 	/// Laid out at its place in its tab since it mounted: shown, or warmed
 	/// up out of sight ([`Warming`]).
 	warm:     bool,
+	/// Coalesces writes to the grid and the program's surface views.
+	pace:     PanePace,
+}
+
+impl PaneView {
+	fn sync_grid(
+		&mut self,
+		ui: &mut Document,
+		grid: &mut Grid,
+		pane: &mut Pane,
+		me: &super::surface::PaneCx<'_>,
+		cx: &super::surface::Cx,
+		style: GridStyle,
+	) {
+		grid.set_options(ui, style.options);
+		// The phone's touch controls over the cells (term_blocks.rs).
+		grid.set_touch(ui, style.touch);
+		grid.set_font(ui, style.font);
+		// An exited program's transcript draws once more, its surfaces closed.
+		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
+			super::surface::sync(ui, grid, &mut self.surfaces, term, me, cx);
+		}
+		stencil_surface::View::bind_kept(
+			ui,
+			grid.root(),
+			pane.term.as_ref().and_then(|term| self.surfaces.live(term)),
+		);
+		super::tmux::sync(
+			ui,
+			&mut self.tmux,
+			self.inner,
+			pane,
+			style.options,
+			style.font,
+			me.focused,
+			style.tmux_status,
+			cx,
+		);
+	}
 }
 
 /// A full-pane surface view, retired when Reload recovers it.
@@ -1417,6 +1612,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		profile: None,
 		tmux: super::tmux::Layer::default(),
 		warm: false,
+		pace: PanePace::default(),
 	});
 }
 
@@ -2214,25 +2410,9 @@ fn sync(app: &mut Tern) {
 		.motion
 		.as_ref()
 		.map_or_default(|m| m.cards.clone());
-	let font = app.session.settings.font_size;
-	let settings = &app.session.settings;
-	let grid_options = Options {
-		padding: Vec2::from(settings.padding()),
-		cell_width: settings.adjust_cell_width,
-		cell_height: settings.adjust_cell_height,
-		smooth_scroll: settings.smooth_scroll,
-		option_as_alt: settings.option_as_alt.alt(),
-		keyboard: settings.keyboard(),
-		ime: settings.terminal_ime,
-		cursor: settings.cursor.style(settings.cursor.terminals),
-		composer: settings.cursor.style(settings.cursor.composer),
-		autocorrect: settings.chat_autocorrect,
-		pointer: settings.pointer_shape.pointer(),
-		scrollbar: settings.scrollbar.scrollbar(),
-		..profile::GRID
-	};
+	let grid_style = GridStyle::of(&app.session.settings, one);
 	let studio = super::shell::layout(app) == Some(crate::settings::Layout::Studio);
-	let tmux_status = app.session.settings.tmux_status;
+	let pacing = *FOCUS_PACE;
 	let dim = app.session.settings.unfocused_dim;
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
@@ -2255,9 +2435,10 @@ fn sync(app: &mut Tern) {
 	// The rows' room off the stage's foot, for what clears the home
 	// indicator, and the unfocused panes' wash (stage.css).
 	ui.style(stage.root)
-		.var("--tn-pad-y", Length::Px(grid_options.padding.y))
+		.var("--tn-pad-y", Length::Px(grid_style.options.padding.y))
 		.var("--tn-dim", f32::from(dim) / 100.0);
 	let window_focused = session.window_focused;
+	let tick = stage.ticks;
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
@@ -2300,7 +2481,11 @@ fn sync(app: &mut Tern) {
 			Some((_, r, warm_look)) => (Some(*r), warm_look),
 			None => (rect, &look),
 		};
-		ui.toggle_class(view.root, "off", rect.is_none() || warming.is_some());
+		let visible = rect.is_some() && warming.is_none();
+		ui.toggle_class(view.root, "off", !visible);
+		if pacing {
+			view.pace.set(ui, view.root, visible, worn.focus == Some(me));
+		}
 		// Park owns the pause on the body, not the root: phone watch and tab
 		// thumbnails may independently pause the root during a recording.
 		// Only the capture box toggles as a parked face is refreshed.
@@ -2376,9 +2561,21 @@ fn sync(app: &mut Tern) {
 		}
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
-		let run_code = super::runs::here(session, view.id);
-		let tags = session.chat_tags(view.id);
-		let checkout = session.shows_checkout(view.id);
+		let grid = view.body.grid_handle().and_then(|handle| {
+			if !pacing || view.pace.sample(ui.now, tick) {
+				view.pace.deferred = false;
+				Some((
+					handle,
+					super::runs::here(session, view.id),
+					session.chat_tags(view.id),
+					session.shows_checkout(view.id),
+				))
+			} else {
+				view.pace.deferred = true;
+				view.pace.wake(ui);
+				None
+			}
+		});
 		let wait = wait_of(session, view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
@@ -2387,50 +2584,25 @@ fn sync(app: &mut Tern) {
 		// Workplane under them wears none, its tab names it.
 		let headed = lying.is_some() || (!floating && worn.headed && !pane.is_workplane());
 		ui.toggle_class(view.root, "headed", standing || headed);
-		// An exited program's transcript draws once more, its surfaces
-		// closed. The grid fits its element once the frame is laid out
-		// ([`fit`]).
-		if let Some(handle) = view.body.grid_handle() {
+		if let Some((handle, run_code, tags, checkout)) = grid {
+			let label = pane.label();
+			let me = super::surface::PaneCx {
+				id: view.id,
+				dir: pane.dir.path.clone(),
+				focused: worn.typed == Some(view.id),
+				caption: super::surface::caption(pane, &label),
+				place: composer_place(worn.places, || &place),
+				run_code,
+				attach: super::surface::attaches(pane),
+				profile: &tags.profile,
+				pull: tags.pull.as_ref(),
+				git: tags.git.as_ref(),
+				checkout,
+			};
 			handle.with_grid(ui, |grid, doc| {
-				grid.set_options(doc, grid_options);
-				// The phone's touch controls over the cells (term_blocks.rs).
-				grid.set_touch(doc, one);
-				grid.set_font(doc, font);
-				let label = pane.label();
-				let caption = super::surface::caption(pane, &label);
-				let me = super::surface::PaneCx {
-					id: view.id,
-					dir: pane.dir.path.clone(),
-					focused: worn.typed == Some(view.id),
-					caption,
-					place: composer_place(worn.places, || &place),
-					run_code,
-					attach: super::surface::attaches(pane),
-					profile: &tags.profile,
-					pull: tags.pull.as_ref(),
-					git: tags.git.as_ref(),
-					checkout,
-				};
-				if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
-					super::surface::sync(doc, grid, &mut view.surfaces, term, &me, &shown);
-				}
-				stencil_surface::View::bind_kept(
-					doc,
-					grid.root(),
-					pane.term.as_ref().and_then(|term| view.surfaces.live(term)),
-				);
-				super::tmux::sync(
-					doc,
-					&mut view.tmux,
-					view.inner,
-					pane,
-					grid_options,
-					font,
-					worn.typed == Some(view.id),
-					tmux_status,
-					&shown,
-				);
+				view.sync_grid(doc, grid, pane, &me, &shown, grid_style);
 			});
+			view.pace.follow(ui, false);
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
 		let zoomed = worn.zoomed && on && !session_pip;
@@ -4162,6 +4334,7 @@ pub fn fit(app: &mut Tern) {
 	let Tern { ui, session, stage, .. } = app;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let mut plans = Vec::new();
+	let tick = stage.ticks;
 	for view in &mut stage.panes {
 		let Some(handle) = view
 			.body
@@ -4171,6 +4344,9 @@ pub fn fit(app: &mut Tern) {
 			view.surfaces.request_fit();
 			continue;
 		};
+		if !view.pace.plan_fit(ui, view.root, tick) {
+			continue;
+		}
 		let Some(pane) = session.pane(view.id) else {
 			view.surfaces.request_fit();
 			continue;
@@ -4205,6 +4381,9 @@ pub fn fit(app: &mut Tern) {
 		else {
 			continue;
 		};
+		if !view.pace.fitting(ui.now, tick) {
+			continue;
+		}
 		let prep = plans
 			.iter()
 			.find(|(id, ..)| *id == view.id)
@@ -4255,6 +4434,7 @@ pub fn fit(app: &mut Tern) {
 			}
 			super::tmux::fit(doc, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
 		});
+		view.pace.follow(ui, false);
 	}
 	super::surface::answer(app, asks);
 	fit_warm(app, &shown);
@@ -4304,7 +4484,8 @@ pub(super) fn frame_pending(app: &Tern) -> bool {
 			};
 			view.body.term_slot().is_some_and(lent)
 				|| view.tmux.lent_any(lent)
-				|| (!view.surfaces.is_empty()
+				|| (!view.pace.armed
+					&& !view.surfaces.is_empty()
 					&& !app.ui.has_class(view.root, "off")
 					&& view.surfaces.frame_pending(&app.ui))
 		})
@@ -4332,19 +4513,39 @@ pub fn tick(app: &mut Tern) -> bool {
 	let mut frames = warm(app);
 	let visible = drawn(app);
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
-	let typed = typed_in(app, keyed(app));
+	let focus = keyed(app);
+	let typed = typed_in(app, focus);
 	let places = places_shown(app, shown(app));
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
+	let pacing = *FOCUS_PACE;
+	let touch = pacing && super::phone::on(app);
+	let mut grid_style = None;
 	let Tern { ui, session, stage, .. } = app;
+	let tick = stage.ticks;
 	for view in &mut stage.panes {
-		if !visible_set.contains(&view.id) {
+		if pacing {
+			let showing = !ui.has_class(view.root, "off");
+			view.pace.set(ui, view.root, showing, focus == Some(view.id));
+		}
+		let active = visible_set.contains(&view.id);
+		// The stage can still show a pane outside the tab's live set (for
+		// example, on its way out). Catch up a deferred draw without
+		// starting its grid and surface clocks.
+		if !active && !view.pace.deferred {
 			continue;
 		}
-		if let Some(cover) = &mut view.crash {
+		if pacing && !view.pace.sample(ui.now, tick) {
+			if !view.pace.armed && view.surfaces.frame_pending(ui) {
+				view.pace.wake(ui);
+			}
+			continue;
+		}
+		let mut more = false;
+		if active && let Some(cover) = &mut view.crash {
 			let now = ui.now;
 			match cover.view.tick(ui, now) {
-				Some(due) if due <= now => frames = true,
+				Some(due) if due <= now => more = true,
 				Some(due) => ui.wake_at(due),
 				None => {},
 			}
@@ -4356,38 +4557,45 @@ pub fn tick(app: &mut Tern) -> bool {
 			}
 		}
 		let Some(handle) = view.body.grid_handle() else {
+			frames |= view.pace.follow(ui, more);
 			continue;
 		};
-		// Remote panes echo predictively while their link is slow, never a
-		// password: its program doesn't echo it.
-		let password = session
-			.pane(view.id)
-			.and_then(|p| p.term.as_ref())
-			.is_some_and(stencil_term::Terminal::password_input);
-		let echo = session
-			.pane_rtt(view.id)
-			.filter(|_| !password)
-			.map(|rtt| stencil_termview::predict::Echo { srtt: rtt.as_secs_f64() * 1000.0 });
+		let redraw = std::mem::take(&mut view.pace.deferred);
+		let style = redraw
+			.then(|| *grid_style.get_or_insert_with(|| GridStyle::of(&session.settings, touch)));
 		handle.with_grid(ui, |grid, doc| {
-			grid.set_echo(echo);
-			// This window's own PTYs (headless runs) say nothing when a prompt
-			// starts; the daemon's panes wake the window ([`super::secure`]).
-			grid.set_password_input(doc, password);
-			let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
-			frames |= grid.tick(doc, term, window);
-			if let Some(pane) = session.pane_mut(view.id) {
-				let focused = typed == Some(view.id);
-				frames |= super::tmux::tick(doc, &mut view.tmux, pane, focused, window, &shown);
+			if active {
+				// Remote panes echo predictively while their link is slow,
+				// never a password: its program doesn't echo it.
+				let password = session
+					.pane(view.id)
+					.and_then(|p| p.term.as_ref())
+					.is_some_and(Terminal::password_input);
+				let echo = session
+					.pane_rtt(view.id)
+					.filter(|_| !password)
+					.map(|rtt| stencil_termview::predict::Echo { srtt: rtt.as_secs_f64() * 1000.0 });
+				grid.set_echo(echo);
+				// This window's own PTYs (headless runs) say nothing when a prompt
+				// starts; the daemon's panes wake the window ([`super::secure`]).
+				grid.set_password_input(doc, password);
+				let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
+				more |= grid.tick(doc, term, window);
+				if let Some(pane) = session.pane_mut(view.id) {
+					let focused = typed == Some(view.id);
+					more |= super::tmux::tick(doc, &mut view.tmux, pane, focused, window, &shown);
+				}
 			}
 			// A pane without a live terminal, one that never had a surface, or
 			// whose last one is dropped, has nothing to sync: its place, caption
 			// and directory are not worked out.
-			let surface_active = session.pane(view.id).is_some_and(|pane| {
-				pane
-					.term
-					.as_ref()
-					.is_some_and(|t| !view.surfaces.is_empty() || !t.screen().surfaces().is_empty())
-			});
+			let surface_active = redraw
+				|| session.pane(view.id).is_some_and(|pane| {
+					pane
+						.term
+						.as_ref()
+						.is_some_and(|t| !view.surfaces.is_empty() || !t.screen().surfaces().is_empty())
+				});
 			if !surface_active {
 				return;
 			}
@@ -4414,12 +4622,16 @@ pub fn tick(app: &mut Tern) -> bool {
 					git: tags.git.as_ref(),
 					checkout,
 				};
-				if let Some(term) = pane.term.as_mut() {
-					frames |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
+				if let Some(style) = style {
+					view.sync_grid(doc, grid, pane, &me, &shown, style);
+				}
+				if active && let Some(term) = pane.term.as_mut() {
+					more |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
 					stencil_surface::View::bind_kept(doc, grid.root(), view.surfaces.live(term));
 				}
 			}
 		});
+		frames |= view.pace.follow(ui, more);
 	}
 	app.stage.in_tick = false;
 	frames |= super::surface_media::tick(app);
