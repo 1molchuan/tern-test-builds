@@ -227,6 +227,7 @@ versions (`src/changelog.rs`).
 - `/config` in Claude Code, Codex and Antigravity chats shows whole values instead of cutting them short
 - Long words and paths in omp's todo popover wrap inside it instead of running past its edge
 - The context line above the omp composer keeps its full width while the agent tray shows cards in the Console style
+- omp's composer bar no longer flashes past the composer's edge every second when it shows the clock or other facts that keep changing
 - Shift+click selects text in the omp composer
 - Ordered omp settings, such as compaction methods, can be reordered by dragging again
 - With Fold thinking off, thoughts show in full instead of being cut to Thought lines

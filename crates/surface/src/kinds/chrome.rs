@@ -6,7 +6,9 @@
 //! its children: segments go to the left group or, with `side:"right"`, the
 //! right one. When the strip is too narrow, [`fit`] drops segments by
 //! ascending `priority` ([`kept_segments`]) and the survivors that declare a
-//! `min` width truncate down to it with an ellipsis.
+//! `min` width truncate down to it with an ellipsis. A dropped segment stays
+//! laid out at its natural width, out of flow and unseen, so the next fit
+//! reads every segment's width without putting the dropped ones back first.
 //!
 //! **Seg.** An icon, spans and a tone; `actions` are common props (the view
 //! handles the clicks). A `seg` outside a status renders as one segment.
@@ -421,20 +423,35 @@ pub fn prune(ui: &mut UiDocument, st: &mut State, doc: &Document) {
 	});
 }
 
-/// Restores all segments before the level's shared natural-width measurement.
+/// Restores the segments' natural widths before the level's shared
+/// measurement: the truncated ones grow back. The dropped ones stay out of
+/// the strip, measured where they are.
 pub fn unfit(cx: &mut Cx<'_>, m: &Mounted) {
 	let Some(strip) = m.get::<Strip>() else {
 		return;
 	};
 	for id in strip.lefts.iter().chain(&strip.rights) {
 		if let Some(child) = cx.st.nodes.get(id) {
-			cx.ui.remove_class(child.el, "sf-drop");
 			cx.ui.remove_class(child.el, "shrinks");
 		}
 	}
 	for side in [strip.left, strip.right].into_iter().flatten() {
 		cx.ui.remove_class(side, "shrinks");
 	}
+}
+
+/// Puts every segment back in the strip at its natural width: the composer
+/// bar measures its facts laid out whole ([`crate::bar`]).
+pub fn undrop(cx: &mut Cx<'_>, m: &Mounted) {
+	let Some(strip) = m.get::<Strip>() else {
+		return;
+	};
+	for id in strip.lefts.iter().chain(&strip.rights) {
+		if let Some(child) = cx.st.nodes.get(id) {
+			cx.ui.remove_class(child.el, "sf-drop");
+		}
+	}
+	unfit(cx, m);
 }
 
 /// Fits a status strip: drops and truncates segments to its width.

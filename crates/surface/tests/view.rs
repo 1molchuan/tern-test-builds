@@ -7350,6 +7350,111 @@ fn a_working_sessions_bar_keeps_its_cut_folder_out_of_layout() {
 }
 
 #[test]
+fn ticking_facts_keep_the_bars_fit() {
+	// omp's clock says something new every second, as its counters do
+	// through a turn. Measuring the row again for each laid every item out
+	// at its natural width, past the composer's edge, for frames the host
+	// ended on and painted: the bar flashed once a second.
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar", "hostChips": []}, "c": [
+				{"id": "model", "k": "row", "p": {"role": "omp.composer.model"}, "c": [
+					{"id": "model.t", "k": "text", "p": {"text": "DeepSeek V4.1 Flash", "wrap": "none"}},
+				]},
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras", "transparent": true, "grow": 1}, "c": [
+					{"id": "host", "k": "seg", "p": {"priority": 4, "spans": [{"t": "msb-0e91a87c"}]}},
+					{"id": "session", "k": "seg", "p": {"priority": 3, "spans": [{"t": "01a278b1-b94b"}]}},
+					{"id": "tokens", "k": "seg", "p": {"priority": 2, "spans": [{"t": "↓156K ↑29K"}]}},
+					{"id": "clock", "k": "seg", "p": {"priority": 5, "spans": [{"t": "3:13:40"}]}},
+				]},
+				{"id": "usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$0.03", "wrap": "none"}},
+				{"id": "send", "k": "kbd", "p": {"role": "omp.composer.send", "keys": ["enter"]}},
+			]},
+		]},
+	]}]]));
+	let shown = |pane: &Pane, id: &str| {
+		!pane
+			.app
+			.ui
+			.has_class(pane.el(id).expect("fact drawn"), "sf-drop")
+	};
+	let cost = |pane: &Pane| {
+		!pane
+			.app
+			.ui
+			.has_class(pane.el("usage").expect("usage drawn"), "sf-cut")
+	};
+	// A width that drops the session and the tokens, keeping the clock, the
+	// host and the cost.
+	let width = (300..=900)
+		.rev()
+		.step_by(10)
+		.map(|w| w as f32)
+		.find(|&w| {
+			pane.app.ui.set_viewport(w, 600.0, 1.0);
+			for _ in 0..3 {
+				pane.sync();
+			}
+			shown(&pane, "clock")
+				&& shown(&pane, "host")
+				&& !shown(&pane, "session")
+				&& !shown(&pane, "tokens")
+				&& cost(&pane)
+		})
+		.expect("a width dropping only the low facts");
+	let bar = pane.el("bar").expect("bar drawn");
+	// Every layout from here on: whether it measured the row.
+	fn watch(ui: &mut Document, el: NodeId, measured: Rc<Cell<u32>>) {
+		ui.after_layout(el, move |ui| {
+			if ui.has_class(el, "sf-measure") {
+				measured.update(|n| n + 1);
+			}
+			watch(ui, el, measured);
+		});
+	}
+	let measured = Rc::new(Cell::new(0));
+	watch(&mut pane.app.ui, bar, Rc::clone(&measured));
+	for i in 0..6 {
+		pane.frame(json!([
+			["set", "clock", {"spans": [{"t": format!("3:13:4{}", i + 1)}]}],
+			["set", "tokens", {"spans": [{"t": format!("↓15{i}K ↑29K")}]}],
+		]));
+		pane.sync();
+		assert_eq!(measured.get(), 0, "{width}px, tick {i}: the row was not measured again");
+		assert!(
+			shown(&pane, "clock") && shown(&pane, "host") && !shown(&pane, "tokens") && cost(&pane),
+			"{width}px, tick {i}: the same facts show"
+		);
+	}
+	// A fact that grows gives way in place: the host, thrice as wide, no
+	// longer fits beside the clock (the session, as wide, found no room
+	// there).
+	pane.frame(
+		json!([["set", "host", {"spans": [{"t": "msb-0e91a87c msb-0e91a87c msb-0e91a87c"}]}]]),
+	);
+	pane.sync();
+	assert_eq!(measured.get(), 0, "{width}px: a grown fact refits only the facts");
+	assert!(shown(&pane, "clock") && !shown(&pane, "host"), "{width}px: the grown host gives way");
+	// Once not even the narrowest fact fits, the items before the facts give
+	// way again.
+	let long = "a fact far wider than the room any bar leaves for its facts";
+	pane.frame(json!([
+		["set", "host", {"spans": [{"t": long}]}],
+		["set", "session", {"spans": [{"t": long}]}],
+		["set", "tokens", {"spans": [{"t": long}]}],
+		["set", "clock", {"spans": [{"t": long}]}],
+	]));
+	for _ in 0..3 {
+		pane.sync();
+	}
+	assert!(!cost(&pane), "{width}px: the cost gave way to a fact");
+}
+
+#[test]
 fn the_programs_hello_brands_its_regions_and_composer() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [

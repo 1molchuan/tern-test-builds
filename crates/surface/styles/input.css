@@ -674,6 +674,7 @@
 		background: none;
 	}
 	.sf-st-row {
+		position: relative;
 		flex: 1;
 		min-width: 0;
 		display: flex;
@@ -714,8 +715,13 @@
 	.sf-seg.sf-act:active {
 		background: var(--l2);
 	}
+	/* a dropped segment stays measured at its natural width, out of flow and
+	   unseen (the row above holds it): the strip's fit and the composer bar's
+	   (chrome.rs, bar.rs) read it without laying every segment out again */
 	.sf-seg.sf-drop {
-		display: none;
+		position: absolute !important;
+		width: max-content;
+		visibility: hidden;
 	}
 	.sf-seg.shrinks {
 		flex: 0 1 auto;

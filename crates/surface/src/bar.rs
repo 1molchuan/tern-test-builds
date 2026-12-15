@@ -37,11 +37,14 @@
 //!
 //! A change in what the items say keeps the last fit while it still holds
 //! ([`holds`]): the row still shows whole, has the same items, the facts
-//! are unchanged, and the items that keep their natural width (all but the
-//! folder and the facts) have not given up the room the last item cut needs
-//! to come back ([`Held::headroom`]). Measuring lays every item out at its
-//! natural width, a layout a frame can end on and paint; a working session's
-//! tok/s, cost and checkout counts change many times a turn.
+//! measure as they did (the narrowest still fits their room and, beside a
+//! folder, all of them still take what they took; they drop among
+//! themselves in place, [`kinds::chrome`]), and the items that keep their
+//! natural width (all but the folder and the facts) have not given up the
+//! room the last item cut needs to come back ([`Held::headroom`]).
+//! Measuring lays every item out at its natural width, a layout a frame can
+//! end on and paint; a working session's tok/s, cost and checkout counts
+//! change many times a turn, omp's clock every second.
 //!
 //! The folded composer's caption (the view's `.sf-caption` deco, laid over
 //! the bar) then gets the room up to the usage ([`end_caption`]), so a long
@@ -147,12 +150,24 @@ struct Held {
 	/// The items in the row that keep their natural width (all but the
 	/// folder, the facts and what grows), with their widths (px).
 	widths:   Vec<(NodeId, f32)>,
-	/// The facts' subtree revision: they size themselves within the row, so
-	/// a change in them is measured again.
+	/// The facts' subtree revision.
 	facts:    Option<EpochId>,
+	/// The facts' natural widths at that revision ([`fact_widths`]).
+	sizes:    Option<FactWidths>,
 	/// How many px those items must give up before the last item cut fits
 	/// again; infinite with nothing cut.
 	headroom: f32,
+}
+
+/// The natural widths (px) of the facts in the bar ([`fact_widths`]).
+#[derive(Clone, Copy)]
+struct FactWidths {
+	/// The narrowest fact's, the least room the bar keeps for them; `None`
+	/// without a fact.
+	narrowest: Option<f32>,
+	/// All of theirs together: a folder's leading directories get only the
+	/// room every fact leaves ([`fit_place`]).
+	total:     f32,
 }
 
 enum Trial {
@@ -268,7 +283,8 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 					cx.st.refit.push(extras.id().to_owned());
 				}
 				let widths = rigid(cx.ui, el, flexible);
-				cx.st.composer.bar.held = Some(Held { widths, facts, headroom });
+				let sizes = extras.and_then(|x| fact_widths(cx, x));
+				cx.st.composer.bar.held = Some(Held { widths, facts, sizes, headroom });
 			},
 		}
 		return cx.ui.generation() != before;
@@ -291,10 +307,11 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 	{
 		end_caption(cx, bar, el, steps[USAGE]);
 		let widths = rigid(cx.ui, el, flexible);
-		cx.st.composer.bar.held = Some(Held { widths, facts, headroom: f32::INFINITY });
+		let sizes = extras.and_then(|x| fact_widths(cx, x));
+		cx.st.composer.bar.held = Some(Held { widths, facts, sizes, headroom: f32::INFINITY });
 		return cx.ui.generation() != before;
 	}
-	if check && holds(cx, el, place, flexible, facts) {
+	if check && holds(cx, el, place, flexible, extras) {
 		end_caption(cx, bar, el, steps[USAGE]);
 		return cx.ui.generation() != before;
 	}
@@ -322,7 +339,14 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 		cx.ui.add_class(m.el, "sf-cut");
 	}
 	if let Some(extras) = extras {
-		view::with_mounted(cx, extras.id(), kinds::unfit);
+		// Every fact back in the row, whole.
+		view::with_mounted(cx, extras.id(), |cx, node, m| {
+			if node.kind() == Kind::Status {
+				kinds::chrome::undrop(cx, m);
+			} else {
+				kinds::unfit(cx, node, m);
+			}
+		});
 	}
 	cx.ui.add_class(el, "sf-measure");
 	cx.st.composer.bar.trial = Some(Trial::Cut { from: 0, merged: false, last: None });
@@ -331,22 +355,24 @@ pub fn fit(cx: &mut Cx<'_>) -> bool {
 
 /// Whether the last fit of bar `el` still holds after what its items say
 /// changed (see the module docs): its row still shows whole, with the same
-/// items keeping their natural width, the same `facts` revision, and short
-/// of room for the last item cut. A folder squeezed to fit (`place` capped,
-/// or its last directory alone) also wants none of that room back. Holding,
-/// the row is kept as the items' new widths left it.
+/// items keeping their natural width, facts strip `extras` measuring as it
+/// did, and short of room for the last item cut. A folder squeezed to fit
+/// (`place` capped, or its last directory alone) also wants none of that
+/// room back. Holding, the row is kept as the items' new widths left it,
+/// and the facts drop among themselves to their room.
 fn holds(
 	cx: &mut Cx<'_>,
 	el: NodeId,
 	place: Option<NodeId>,
 	flexible: [Option<NodeId>; 2],
-	facts: Option<EpochId>,
+	extras: Option<&Node>,
 ) -> bool {
+	let facts = extras.map(|n| cx.doc().subtree_epoch(n));
 	let ui = &*cx.ui;
-	let Some(held) = cx.st.composer.bar.held.as_mut() else {
+	let Some(held) = cx.st.composer.bar.held.as_ref() else {
 		return false;
 	};
-	if held.facts != facts || overflow(ui, el) > SLACK {
+	if overflow(ui, el) > SLACK {
 		return false;
 	}
 	let widths = rigid(ui, el, flexible);
@@ -367,8 +393,37 @@ fn holds(
 	{
 		return false;
 	}
-	let grew = widths.iter().map(|&(_, w)| w).sum::<f32>()
+	let mut grew = widths.iter().map(|&(_, w)| w).sum::<f32>()
 		- held.widths.iter().map(|&(_, w)| w).sum::<f32>();
+	let sizes = if held.facts == facts {
+		held.sizes
+	} else {
+		let (Some(then), Some(now)) = (held.sizes, extras.and_then(|x| fact_widths(cx, x))) else {
+			return false;
+		};
+		match (then.narrowest, now.narrowest) {
+			// The narrowest fact is what the items before the facts make
+			// room for: it moves their room as their own widths do.
+			(Some(was), Some(is)) => {
+				let room = flexible[1].map_or(0.0, |x| {
+					let l = ui.node(x).layout();
+					l.width - l.border.left - l.border.right - l.padding.left - l.padding.right
+				});
+				if is > room + SLACK {
+					return false;
+				}
+				grew += is - was;
+			},
+			(None, None) => {},
+			_ => return false,
+		}
+		if place.is_some_and(|p| ui.node(p).layout().has_box)
+			&& (now.total - then.total).abs() > SLACK
+		{
+			return false;
+		}
+		Some(now)
+	};
 	let squeezed = place.is_some_and(|p| {
 		let n = ui.node(p);
 		n.layout().has_box
@@ -378,8 +433,13 @@ fn holds(
 	if held.headroom + grew <= 0.0 || (squeezed && grew < -SLACK) {
 		return false;
 	}
+	let Some(held) = cx.st.composer.bar.held.as_mut() else {
+		return false;
+	};
 	held.headroom += grew;
 	held.widths = widths;
+	held.facts = facts;
+	held.sizes = sizes;
 	true
 }
 
@@ -602,13 +662,28 @@ fn child<'d>(doc: &'d Document, bar: &'d Node, part: &str) -> Option<&'d Node> {
 /// by dropping its facts down to its narrowest one; 0 without a fact.
 fn give(cx: &Cx<'_>, extras: &Node, el: Option<NodeId>) -> f32 {
 	let Some(el) = el else { return 0.0 };
-	cx.doc()
-		.children(extras)
-		.filter(|n| n.kind() == Kind::Seg)
-		.filter_map(|n| cx.st.nodes.get(n.id()))
-		.map(|m| cx.ui.box_size(m.el).w)
-		.reduce(f32::min)
+	fact_widths(cx, extras)
+		.and_then(|f| f.narrowest)
 		.map_or(0.0, |narrowest| cx.ui.box_size(el).w - narrowest)
+}
+
+/// The natural widths of facts strip `extras`'s facts as laid out now, the
+/// dropped ones too (`.sf-drop` keeps them measured out of flow); `None`
+/// while the strip gave way or a fact shows cut short.
+fn fact_widths(cx: &Cx<'_>, extras: &Node) -> Option<FactWidths> {
+	let ui = &*cx.ui;
+	let drop = Atom::new("sf-drop");
+	let mut widths = FactWidths { narrowest: None, total: 0.0 };
+	for n in cx.doc().children(extras).filter(|n| n.kind() == Kind::Seg) {
+		let el = cx.st.nodes.get(n.id())?.el;
+		let l = ui.node(el).layout();
+		if !l.has_box || !shows_whole(ui, el, drop) {
+			return None;
+		}
+		widths.narrowest = Some(widths.narrowest.map_or(l.width, |w| w.min(l.width)));
+		widths.total += l.width;
+	}
+	Some(widths)
 }
 
 /// Overflow (px) under [`SLACK`] counts as fitting: layout widths are
