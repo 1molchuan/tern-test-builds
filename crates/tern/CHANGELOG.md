@@ -137,6 +137,7 @@ versions (`src/changelog.rs`).
 - In notes and rendered Markdown, moving the caret past the edge of a long code line scrolls the code block to keep it in view
 - Changing a setting keeps a symlinked settings.json a link, for dotfiles managers
 - Move agent to directory and the other folder pickers find dot-folders such as `~/.agents` once you type a `.`
+- Opening a folder as a file says This is a folder once instead of repeating it as is a directory
 
 #### omp & agent chats
 

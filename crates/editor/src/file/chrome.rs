@@ -645,7 +645,9 @@ impl FileView {
 		let shown = !matches!(content, CardContent::Empty);
 		let failed = if let CardContent::Failed(failure, path) = content {
 			let (title, actions) = failure_text(failure, path);
-			let detail = (failure.kind != FailureKind::NotFound).then_some(failure.detail.as_str());
+			// The title already says what a missing file or a folder is.
+			let detail = (!matches!(failure.kind, FailureKind::NotFound | FailureKind::IsDirectory))
+				.then_some(failure.detail.as_str());
 			let buttons = actions
 				.into_iter()
 				.filter_map(|(label, action, quiet)| match action {
