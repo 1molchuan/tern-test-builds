@@ -1867,6 +1867,66 @@
 		font-size: 10px;
 	}
 
+	/* ---------- a minimized console: one 26px row as a queued prompt's, the program's command
+	   and state, then Show and Force kill as quiet text buttons */
+	.sf-row[data-role='omp.console.bar'] {
+		height: 26px;
+		margin: 0 12px 6px;
+		gap: 8px;
+		padding: 0 3px 0 10px;
+		border-radius: var(--ctl-r);
+		background: var(--l1);
+		font: 13px/1 var(--sans);
+		color: var(--t2);
+		animation: omp-rise 0.22s var(--out) both;
+		> .sf-icon {
+			flex: none;
+			width: 14px;
+			height: 14px;
+			color: var(--t3);
+		}
+		> .sf-text {
+			flex: none;
+			white-space: nowrap;
+			font-size: 12px;
+		}
+		> .sf-text:nth-child(2) {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			font-size: 13px;
+		}
+	}
+	.sf-row[data-role='omp.console.bar.act'] {
+		flex: none;
+		height: 20px;
+		padding: 0 8px;
+		border-radius: var(--ctl-r-sm);
+		font: 500 12px/1 var(--sans);
+		color: var(--t3);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
+		&:hover {
+			background: var(--l2);
+			color: var(--t1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&[data-tone='error']:hover {
+			color: var(--bad);
+		}
+		&:active {
+			background: var(--l3);
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
+		}
+	}
+
 	/* ---------- HUD counter: right-aligned, one hairline box of running work.
 	   Each segment (`omp.hud.seg`: agents, background jobs) is its own button:
 	   a tinted icon and a bare count, the words in its hover label; a hairline

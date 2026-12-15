@@ -1,0 +1,11 @@
+# omp's interactive Console sheet running `bun run dev` (Vite ready on localhost:5173), its footer 'Keys go to the program' with Minimize and Force kill (esc); minimized, the sheet is gone and a 26px bar above the composer reads 'Console bun run dev · running' with Show and Force kill, the transcript readable behind it.
+ready
+surface-play "goldens/fixtures/omp-console-minimized.jsonl" until 1
+wait 700
+shot omp-console-minimized-sheet
+surface-play "goldens/fixtures/omp-console-minimized.jsonl" from 1 until 2
+wait 700
+shot omp-console-minimized
+hover [data-role='omp.console.bar.act']
+wait 700
+shot omp-console-minimized-hover
