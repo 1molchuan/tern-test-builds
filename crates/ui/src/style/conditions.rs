@@ -1,6 +1,7 @@
 //! Conditions that depend on the target's ancestors rather than the viewport.
 use std::{
 	hash::{Hash, Hasher},
+	num::NonZeroU32,
 	rc::Rc,
 };
 
@@ -9,10 +10,10 @@ use stencil_hash::HashMap;
 
 use super::{
 	Styles,
-	matching::{BucketKey, CompiledSelector, Filing, with_attribute_text},
+	matching::{CompiledSelector, FeatureBuckets, Filing, with_attribute_text},
 };
 use crate::{
-	Atom, AttrValue, Document, NodeId, Tag,
+	Atom, Document, Node, NodeId,
 	css::{
 		self, Combinator, Compound, ContainerQuery, Keyword as K, Property as P, PseudoClass,
 		Selector, SizeAxis, Value,
@@ -27,7 +28,14 @@ pub(super) fn host_attribute() -> Atom {
 /// Identifies a registered `@scope` prelude or component host boundary for
 /// O(1) bitmask pruning in [`super::sheet::RuleIndex`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ScopeId(u32);
+pub(super) struct ScopeId(NonZeroU32);
+
+impl ScopeId {
+	/// The registry slot, also used to compute its (possibly folded) mask bit.
+	const fn index(self) -> usize {
+		(self.0.get() - 1) as usize
+	}
+}
 
 /// Conservative 128-bit membership mask over [`ScopeId`]s.
 ///
@@ -40,7 +48,7 @@ impl ScopeMask {
 	pub(super) const EMPTY: Self = Self([0; 2]);
 
 	const fn bit(id: ScopeId) -> (usize, u64) {
-		let idx = (id.0 as usize) & 127;
+		let idx = id.index() & 127;
 		(idx >> 6, 1u64 << (idx & 63))
 	}
 
@@ -70,8 +78,10 @@ pub(super) struct ActiveScopes {
 
 #[derive(Clone, Copy, Debug)]
 struct Host {
-	node: NodeId,
-	hops: u32,
+	node:  NodeId,
+	hops:  u32,
+	/// The exact registry ID, absent for an unregistered host.
+	scope: Option<ScopeId>,
 }
 
 impl ActiveScopes {
@@ -80,17 +90,11 @@ impl ActiveScopes {
 		self.mask.contains(required)
 	}
 
-	fn host(&self, doc: &Document, component: &str, through_part: bool) -> Option<Host> {
-		let mut hosts = self.hosts.iter().flatten().copied();
-		let mut host = hosts.next()?;
-		if through_part && host.hops == 0 {
-			host = hosts.next()?;
-		}
-		let key = host_attribute();
-		let matches = |host: Host| {
-			with_attribute_text(doc.nodes[host.node].attr(key), |name| name == Some(component))
-		};
-		if matches(host) {
+	fn host(&self, component: ScopeId, through_part: bool) -> Option<Host> {
+		let nearest = self.hosts[0]?;
+		let skip = usize::from(through_part && nearest.hops == 0);
+		let host = self.hosts[skip]?;
+		if host.scope == Some(component) {
 			return Some(host);
 		}
 		// Nested hosts participate in the parent's layout. Below them only
@@ -98,7 +102,7 @@ impl ActiveScopes {
 		if host.hops != 0 && !through_part {
 			return None;
 		}
-		hosts.next().filter(|&host| matches(host))
+		self.hosts[skip + 1].filter(|host| host.scope == Some(component))
 	}
 }
 
@@ -115,108 +119,10 @@ struct ScopeEntry {
 	roots:    Rc<[CompiledSelector]>,
 }
 
-/// Scope root selectors indexed by their subject compound's features.
-#[derive(Debug, Default)]
-struct ScopeBuckets {
-	ids:       HashMap<Box<str>, SmallVec<[ScopeId; 2]>>,
-	classes:   HashMap<Atom, SmallVec<[ScopeId; 2]>>,
-	tags:      HashMap<Tag, SmallVec<[ScopeId; 2]>>,
-	values:    HashMap<Atom, HashMap<Box<str>, SmallVec<[ScopeId; 2]>>>,
-	attrs:     HashMap<Atom, SmallVec<[ScopeId; 2]>>,
-	root:      SmallVec<[ScopeId; 2]>,
-	universal: SmallVec<[ScopeId; 2]>,
-}
-
-impl ScopeBuckets {
-	fn push(list: &mut SmallVec<[ScopeId; 2]>, id: ScopeId) {
-		if !list.contains(&id) {
-			list.push(id);
-		}
-	}
-
-	fn file(&mut self, key: BucketKey, id: ScopeId) {
-		match key {
-			BucketKey::Root => Self::push(&mut self.root, id),
-			BucketKey::Id(name) => Self::push(self.ids.entry(name).or_default(), id),
-			BucketKey::Class(class) => Self::push(self.classes.entry(class).or_default(), id),
-			BucketKey::Tag(tag) => Self::push(self.tags.entry(tag).or_default(), id),
-			BucketKey::Value(name, value) => Self::push(
-				self
-					.values
-					.entry(name)
-					.or_default()
-					.entry(value)
-					.or_default(),
-				id,
-			),
-			BucketKey::Attr(name) => Self::push(self.attrs.entry(name).or_default(), id),
-		}
-	}
-
-	fn file_universal(&mut self, id: ScopeId) {
-		Self::push(&mut self.universal, id);
-	}
-
-	fn remove(&mut self, id: ScopeId) {
-		let keep = |list: &mut SmallVec<[ScopeId; 2]>| {
-			list.retain(|x| *x != id);
-			!list.is_empty()
-		};
-		self.ids.retain(|_, v| keep(v));
-		self.classes.retain(|_, v| keep(v));
-		self.tags.retain(|_, v| keep(v));
-		for values in self.values.values_mut() {
-			values.retain(|_, v| keep(v));
-		}
-		self.values.retain(|_, v| !v.is_empty());
-		self.attrs.retain(|_, v| keep(v));
-		self.root.retain(|x| *x != id);
-		self.universal.retain(|x| *x != id);
-	}
-
-	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&[ScopeId])) {
-		let n = &doc.nodes[node];
-		if !self.ids.is_empty() && !n.attrs.is_empty() {
-			with_attribute_text(n.attr(Atom::ID), |id| {
-				if let Some(ids) = id.and_then(|id| self.ids.get(id)) {
-					consider(ids);
-				}
-			});
-		}
-		if !self.classes.is_empty() {
-			for class in &n.classes {
-				if let Some(ids) = self.classes.get(class) {
-					consider(ids);
-				}
-			}
-		}
-		if !self.tags.is_empty()
-			&& let Some(ids) = n.tag().and_then(|tag| self.tags.get(&tag))
-		{
-			consider(ids);
-		}
-		if !(self.values.is_empty() && self.attrs.is_empty()) {
-			for (name, value) in &n.attrs {
-				if let Some(values) = self.values.get(name) {
-					with_attribute_text(Some(value), |text| {
-						if let Some(ids) = text.and_then(|text| values.get(text)) {
-							consider(ids);
-						}
-					});
-				}
-				if *value != AttrValue::Bool(false)
-					&& let Some(ids) = self.attrs.get(name)
-				{
-					consider(ids);
-				}
-			}
-		}
-		if !self.root.is_empty() && node == doc.root() {
-			consider(&self.root);
-		}
-		if !self.universal.is_empty() {
-			consider(&self.universal);
-		}
+/// Files a scope once, even if multiple root selectors use the same bucket.
+fn push_scope(list: &mut SmallVec<[ScopeId; 2]>, id: ScopeId) {
+	if !list.contains(&id) {
+		list.push(id);
 	}
 }
 
@@ -224,10 +130,11 @@ impl ScopeBuckets {
 #[derive(Debug, Default)]
 pub(super) struct ScopeRegistry {
 	entries:      Vec<Option<ScopeEntry>>,
-	free:         Vec<u32>,
+	free:         Vec<ScopeId>,
 	by_key:       HashMap<ScopeKey, ScopeId>,
 	by_component: HashMap<&'static str, ScopeId>,
-	buckets:      ScopeBuckets,
+	buckets:      FeatureBuckets<SmallVec<[ScopeId; 2]>>,
+	universal:    SmallVec<[ScopeId; 2]>,
 	active_count: usize,
 }
 
@@ -237,15 +144,18 @@ impl ScopeRegistry {
 	}
 
 	fn alloc(&mut self, key: ScopeKey, roots: Rc<[CompiledSelector]>) -> ScopeId {
-		let id = if let Some(slot) = self.free.pop() {
-			self.entries[slot as usize] = Some(ScopeEntry { key: key.clone(), refcount: 1, roots });
-			ScopeId(slot)
+		let id = if let Some(id) = self.free.pop() {
+			self.entries[id.index()] = Some(ScopeEntry { key: key.clone(), refcount: 1, roots });
+			id
 		} else {
-			let slot = u32::try_from(self.entries.len()).expect("fewer than 2^32 scopes");
+			let id = u32::try_from(self.entries.len() + 1)
+				.ok()
+				.and_then(NonZeroU32::new)
+				.expect("fewer than 2^32 scopes");
 			self
 				.entries
 				.push(Some(ScopeEntry { key: key.clone(), refcount: 1, roots }));
-			ScopeId(slot)
+			ScopeId(id)
 		};
 		self.by_key.insert(key, id);
 		self.active_count += 1;
@@ -253,7 +163,7 @@ impl ScopeRegistry {
 	}
 
 	fn retain(&mut self, id: ScopeId) {
-		self.entries[id.0 as usize]
+		self.entries[id.index()]
 			.as_mut()
 			.expect("live scope entry")
 			.refcount += 1;
@@ -288,10 +198,10 @@ impl ScopeRegistry {
 			match sel.filing().0 {
 				Filing::Subject(keys) => {
 					for k in keys {
-						self.buckets.file(k, id);
+						push_scope(self.buckets.bucket(k), id);
 					}
 				},
-				Filing::Parent(_) | Filing::Universal => self.buckets.file_universal(id),
+				Filing::Parent(_) | Filing::Universal => push_scope(&mut self.universal, id),
 			}
 		}
 		id
@@ -299,20 +209,26 @@ impl ScopeRegistry {
 
 	pub(super) fn release(&mut self, ids: &[ScopeId]) {
 		for &id in ids {
-			let Some(entry) = self.entries[id.0 as usize].as_mut() else {
+			let Some(entry) = self.entries[id.index()].as_mut() else {
 				continue;
 			};
 			entry.refcount -= 1;
 			if entry.refcount == 0 {
-				let entry = self.entries[id.0 as usize].take().expect("checked above");
+				let entry = self.entries[id.index()].take().expect("checked above");
 				self.by_key.remove(&entry.key);
 				match entry.key {
 					ScopeKey::Component(name) => {
 						self.by_component.remove(name);
 					},
-					ScopeKey::Roots(_) => self.buckets.remove(id),
+					ScopeKey::Roots(_) => {
+						self.buckets.retain(|bucket| {
+							bucket.retain(|x| *x != id);
+							!bucket.is_empty()
+						});
+						self.universal.retain(|x| *x != id);
+					},
 				}
-				self.free.push(id.0);
+				self.free.push(id);
 				self.active_count -= 1;
 			}
 		}
@@ -320,18 +236,18 @@ impl ScopeRegistry {
 
 	/// Advance the parent's scope state to `node`. Unregistered component
 	/// hosts still hide their descendants from the enclosing sheet.
-	pub(super) fn extend(&self, doc: &Document, node: NodeId, active: &mut ActiveScopes) {
+	pub(super) fn extend(&self, doc: &Document, node: NodeId, n: &Node, active: &mut ActiveScopes) {
 		if !self.by_component.is_empty() {
 			for host in active.hosts.iter_mut().flatten() {
 				host.hops += 1;
 			}
-			let n = &doc.nodes[node];
 			if !n.attrs.is_empty() {
 				with_attribute_text(n.attr(host_attribute()), |name| {
 					let Some(name) = name else { return };
+					let scope = self.by_component.get(name).copied();
 					active.hosts.rotate_right(1);
-					active.hosts[0] = Some(Host { node, hops: 0 });
-					if let Some(&id) = self.by_component.get(name) {
+					active.hosts[0] = Some(Host { node, hops: 0, scope });
+					if let Some(id) = scope {
 						active.mask.insert(id);
 					}
 				});
@@ -340,13 +256,13 @@ impl ScopeRegistry {
 				return;
 			}
 		}
-		self.buckets.each(doc, node, |ids| {
+		let mut mark = |ids: &[ScopeId]| {
 			for &id in ids {
 				// Even a folded bit already present cannot change the mask.
 				if active.mask.contains_id(id) {
 					continue;
 				}
-				if let Some(entry) = &self.entries[id.0 as usize]
+				if let Some(entry) = &self.entries[id.index()]
 					&& entry
 						.roots
 						.iter()
@@ -355,7 +271,12 @@ impl ScopeRegistry {
 					active.mask.insert(id);
 				}
 			}
+		};
+		self.buckets.any(n, node == doc.root(), |ids| {
+			mark(ids);
+			false
 		});
+		mark(&self.universal);
 	}
 }
 
@@ -369,57 +290,91 @@ pub(super) struct ScopeCache {
 }
 
 impl ScopeCache {
+	/// Forgets all memoized masks and hosts after a registry change.
 	pub(super) fn clear_all(&mut self) {
 		self.epoch = None;
 		self.last = None;
 		self.nodes.clear();
 	}
 
+	/// Computes inclusive scope state, using the parent's cached state when possible.
 	pub(super) fn active(
 		&mut self,
 		registry: &ScopeRegistry,
 		doc: &Document,
 		node: NodeId,
 	) -> ActiveScopes {
-		let epoch = doc.styles.has_epoch;
-		if self.epoch != Some(epoch) {
-			self.clear_all();
-			self.epoch = Some(epoch);
-		}
 		// Probes outside a walk must see pending mutations. Don't read or
 		// publish any ancestor state until the next walk starts.
 		let cache = !doc.styles.dirty;
-		let mut active = ActiveScopes::default();
-		let mut chain: SmallVec<[NodeId; 16]> = SmallVec::new();
-		let mut cur = doc.nodes[node].parent;
-		while let Some(id) = cur {
-			if cache {
-				if let Some((cached, scopes)) = self.last
-					&& cached == id
-				{
-					active = scopes;
-					break;
-				}
-				if let Some(&scopes) = self.nodes.get(&id) {
-					self.last = Some((id, scopes));
-					active = scopes;
-					break;
-				}
-			}
-			chain.push(id);
-			cur = doc.nodes[id].parent;
+		let epoch = doc.styles.has_epoch;
+		if cache && self.epoch != Some(epoch) {
+			self.clear_all();
+			self.epoch = Some(epoch);
 		}
-		for &id in chain.iter().rev() {
-			registry.extend(doc, id, &mut active);
-			if cache {
-				self.nodes.insert(id, active);
-				self.last = Some((id, active));
+		let n = &doc.nodes[node];
+		let mut active = if let Some(parent) = n.parent {
+			if cache && let Some(scopes) = self.cached(parent) {
+				scopes
+			} else {
+				self.uncached_parent(registry, doc, parent, cache)
 			}
-		}
-		registry.extend(doc, node, &mut active);
-		if cache && !doc.nodes[node].children.is_empty() {
+		} else {
+			ActiveScopes::default()
+		};
+		registry.extend(doc, node, n, &mut active);
+		if cache && !n.children.is_empty() {
 			self.nodes.insert(node, active);
 			self.last = Some((node, active));
+		}
+		active
+	}
+
+	/// The last parent is usually reused across siblings.
+	#[inline]
+	fn cached(&mut self, node: NodeId) -> Option<ActiveScopes> {
+		if let Some((cached, active)) = &self.last
+			&& *cached == node
+		{
+			return Some(*active);
+		}
+		let active = *self.nodes.get(&node)?;
+		self.last = Some((node, active));
+		Some(active)
+	}
+
+	/// Fills missing ancestors from the nearest cached ancestor or the root.
+	#[inline(never)]
+	fn uncached_parent(
+		&mut self,
+		registry: &ScopeRegistry,
+		doc: &Document,
+		parent: NodeId,
+		cache: bool,
+	) -> ActiveScopes {
+		let mut chain: SmallVec<[(NodeId, &Node); 16]> = SmallVec::new();
+		let n = &doc.nodes[parent];
+		chain.push((parent, n));
+		let mut cursor = n.parent;
+		let mut active = loop {
+			let Some(id) = cursor else {
+				break ActiveScopes::default();
+			};
+			if cache && let Some(&scopes) = self.nodes.get(&id) {
+				break scopes;
+			}
+			let n = &doc.nodes[id];
+			chain.push((id, n));
+			cursor = n.parent;
+		};
+		for &(id, n) in chain.iter().rev() {
+			registry.extend(doc, id, n, &mut active);
+			if cache {
+				self.nodes.insert(id, active);
+			}
+		}
+		if cache {
+			self.last = Some((parent, active));
 		}
 		active
 	}
@@ -489,7 +444,7 @@ fn boundary(styles: &mut Styles, root: &CompiledSelector, subjects: &[CompiledSe
 /// mask: limits, nested scope order and container queries all affect matching.
 #[derive(Debug)]
 pub(super) struct Conditions {
-	component: Option<&'static str>,
+	component: Option<ScopeId>,
 	chain:     Box<[Condition]>,
 	/// Necessary (but not sufficient) ancestor features.
 	pub mask:  ScopeMask,
@@ -578,11 +533,12 @@ impl Conditions {
 	) -> Self {
 		let mut mask = ScopeMask::EMPTY;
 		let mut ids = SmallVec::new();
-		if let Some(component) = component {
-			let id = styles.index.scopes.acquire_component(component);
+		let component = component.map(|name| {
+			let id = styles.index.scopes.acquire_component(name);
 			mask.insert(id);
 			ids.push(id);
-		}
+			id
+		});
 		let chain = conditions
 			.iter()
 			.map(|condition| match condition {
@@ -617,21 +573,22 @@ impl Conditions {
 		needs_context(selector, self.component.is_some())
 	}
 
-	/// Evaluate the chain for an isolated probe or a new candidate group.
-	pub(super) fn resolve(
+	/// The implicit component scope uses already-computed host distances.
+	fn initial_context<'a>(
 		&self,
-		doc: &Document,
-		node: NodeId,
-		active: &ActiveScopes,
 		through_part: bool,
+		active: impl FnOnce() -> &'a ActiveScopes,
 	) -> Option<Context> {
-		let mut ctx = Context { root: None, host: None, hops: u32::MAX };
 		if let Some(component) = self.component {
-			let host = active.host(doc, component, through_part)?;
-			ctx.host = Some(host.node);
-			ctx.root = Some(host.node);
-			ctx.hops = host.hops;
+			let host = active().host(component, through_part)?;
+			Some(Context { root: Some(host.node), host: Some(host.node), hops: host.hops })
+		} else {
+			Some(Context { root: None, host: None, hops: u32::MAX })
 		}
+	}
+
+	/// Evaluate explicit conditions for a new candidate group.
+	fn resolve(&self, doc: &Document, node: NodeId, mut ctx: Context) -> Option<Context> {
 		// An explicit outer @scope can test the window or any intervening
 		// ancestor, while the component still bounds the subjects it can style.
 		// Nested @scopes must stay inside the preceding CSS scope.
@@ -698,8 +655,8 @@ pub(super) struct Context {
 	pub hops: u32,
 }
 
-/// Positive and negative resolutions for one subject. The rules keep the
-/// interned chains alive throughout matching, across all candidate buckets.
+/// Positive and negative resolutions of explicit chains for one subject.
+/// The rules keep the chains alive across all candidate buckets.
 #[derive(Default)]
 pub(super) struct Contexts {
 	resolved: SmallVec<[(*const Conditions, bool, Option<Context>); 4]>,
@@ -707,15 +664,19 @@ pub(super) struct Contexts {
 
 impl Contexts {
 	/// Resolve each condition chain once per distinct way of crossing a host.
-	pub(super) fn get(
+	pub(super) fn get<'a>(
 		&mut self,
 		doc: &Document,
 		node: NodeId,
-		active: &ActiveScopes,
 		conditions: &Conditions,
 		through_part: bool,
+		active: impl FnOnce() -> &'a ActiveScopes,
 	) -> Option<Context> {
 		let through_part = conditions.component.is_some() && through_part;
+		// Component-only rules share the host distances already in `ActiveScopes`.
+		if conditions.chain.is_empty() {
+			return conditions.initial_context(through_part, active);
+		}
 		let key = std::ptr::from_ref(conditions);
 		if let Some((_, _, result)) = self
 			.resolved
@@ -724,7 +685,9 @@ impl Contexts {
 		{
 			return *result;
 		}
-		let result = conditions.resolve(doc, node, active, through_part);
+		let result = conditions
+			.initial_context(through_part, active)
+			.and_then(|ctx| conditions.resolve(doc, node, ctx));
 		self.resolved.push((key, through_part, result));
 		result
 	}

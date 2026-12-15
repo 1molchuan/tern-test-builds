@@ -7,19 +7,15 @@ use std::{
 	rc::Rc,
 };
 
-use stencil_hash::HashMap;
-
 use super::{
 	Longhands, Styles,
 	cascade::WORDS,
 	conditions::{ActiveScopes, Conditions, Context, Contexts, Groups, ScopeMask},
 	has_longhand,
-	matching::{
-		AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing, with_attribute_text,
-	},
+	matching::{AncestorFilter, Bloom, BloomValues, CompiledSelector, FeatureBuckets, Filing},
 };
 use crate::{
-	Atom, AttrValue, Document, ElementState, NodeId, Tag,
+	Document, ElementState, Node, NodeId,
 	css::{self, DeclValue, Declaration, MediaQuery, Property, PseudoElement, Value},
 };
 
@@ -371,8 +367,9 @@ impl Rule {
 				};
 				self
 					.match_selector(doc, node, selector, test, |group| {
-						let active = active.get_or_init(|| doc.styles.index.active_scopes(doc, node));
-						contexts.get(doc, node, active, group, selector.exposes_part())
+						contexts.get(doc, node, group, selector.exposes_part(), || {
+							active.get_or_init(|| doc.styles.index.active_scopes(doc, node))
+						})
 					})
 					.is_some()
 			})
@@ -505,6 +502,17 @@ impl SubjectTest {
 	}
 }
 
+/// What remains after the subject state check for an indexed candidate.
+#[derive(Clone, Copy, Debug)]
+enum EntryTest {
+	/// Neither the rule nor the selector needs another check.
+	Proven,
+	/// Only the selector remains: the rule has no conditions.
+	Selector { proven: bool },
+	/// The rule has media or ancestor conditions as well as a selector.
+	Rule(SubjectTest),
+}
+
 /// An index entry: a rule and which of its selectors is filed here.
 #[derive(Debug)]
 struct Entry {
@@ -520,39 +528,63 @@ struct Entry {
 	selector: u16,
 	/// Required state of the subject.
 	state:    ElementState,
-	test:     SubjectTest,
+	test:     EntryTest,
+}
+
+/// Data shared by every candidate for one element. The resize walk supplies
+/// inherited scopes but no media environment: entering and leaving rules both
+/// invalidate their subjects.
+struct Candidates<'a> {
+	doc:      &'a Document,
+	node:     NodeId,
+	state:    ElementState,
+	bloom:    &'a Bloom,
+	env:      Option<&'a css::MediaEnv>,
+	active:   OnceCell<ActiveScopes>,
+	contexts: Contexts,
 }
 
 impl Entry {
-	/// The resize walk passes no media environment: entering and leaving rules
-	/// both invalidate their subjects.
+	/// The rule's compiled selector filed by this entry.
 	#[inline]
-	fn proximity(
-		&self,
-		doc: &Document,
-		node: NodeId,
-		bloom: &Bloom,
-		active: &ActiveScopes,
-		contexts: &mut Contexts,
-		env: Option<&css::MediaEnv>,
-	) -> Option<u32> {
-		if !doc.nodes[node].element_state.contains(self.state)
-			|| !active.contains(self.scopes)
-			|| !self.filter.admits(bloom)
-		{
+	fn compiled(&self) -> &CompiledSelector {
+		&self.rule.selectors[usize::from(self.selector)]
+	}
+
+	/// Tests a candidate and returns its scope proximity.
+	#[inline]
+	fn proximity(&self, cx: &mut Candidates<'_>) -> Option<u32> {
+		if !cx.state.contains(self.state) {
 			return None;
 		}
-		if let Some(env) = env
+		let doc = cx.doc;
+		let node = cx.node;
+		let test = match self.test {
+			EntryTest::Proven => return Some(u32::MAX),
+			_ if !self.filter.admits(cx.bloom) => return None,
+			EntryTest::Selector { proven } => {
+				return self
+					.compiled()
+					.matches_candidate(doc, node, proven)
+					.then_some(u32::MAX);
+			},
+			EntryTest::Rule(test) => test,
+		};
+		let active = || cx.active.get_or_init(|| doc.styles.index.active_scopes(doc, node));
+		if self.scopes != ScopeMask::EMPTY && !active().contains(self.scopes) {
+			return None;
+		}
+		if let Some(env) = cx.env
 			&& let Some(media) = &self.rule.media
 			&& !media.matches(env)
 		{
 			return None;
 		}
-		let selector = &self.rule.selectors[usize::from(self.selector)];
+		let selector = self.compiled();
 		self
 			.rule
-			.match_selector(doc, node, selector, self.test, |group| {
-				contexts.get(doc, node, active, group, selector.exposes_part())
+			.match_selector(doc, node, selector, test, |group| {
+				cx.contexts.get(doc, node, group, selector.exposes_part(), active)
 			})
 	}
 }
@@ -667,15 +699,14 @@ impl Bucket {
 		self.entries.push(entry);
 	}
 
-	/// Returns whether any entries were removed.
+	/// Drops entries and reports whether the bucket still has any.
 	fn retain(&mut self, keep: &mut impl FnMut(&Entry) -> bool) -> bool {
 		let before = self.entries.len();
 		self.entries.retain(keep);
-		let removed = self.entries.len() != before;
-		if removed {
+		if self.entries.len() != before {
 			self.last_property.set(None);
 		}
-		removed
+		!self.is_empty()
 	}
 
 	fn is_empty(&self) -> bool {
@@ -689,119 +720,11 @@ impl Bucket {
 			return found;
 		}
 		let found = self.entries.iter().any(|entry| {
-			entry.rule.selectors[usize::from(entry.selector)]
-				.pseudo_element
-				.is_none()
+			entry.compiled().pseudo_element.is_none()
 				&& has_longhand(&entry.rule.parsed().properties, property)
 		});
 		self.last_property.set(Some((property, found)));
 		found
-	}
-}
-
-/// Entries filed by the features of one element ([`BucketKey`]).
-#[derive(Debug, Default)]
-struct Buckets {
-	/// By `#id`.
-	ids:     HashMap<Box<str>, Bucket>,
-	/// By `.class`.
-	classes: HashMap<Atom, Bucket>,
-	/// By type selector.
-	tags:    HashMap<Tag, Bucket>,
-	/// By attribute name, then exact value (`[name=value]`).
-	values:  HashMap<Atom, HashMap<Box<str>, Bucket>>,
-	/// By attribute name.
-	attrs:   HashMap<Atom, Bucket>,
-	/// `:root`.
-	root:    Bucket,
-}
-
-impl Buckets {
-	/// Files `entry` under `key`.
-	fn file(&mut self, key: BucketKey, entry: Entry) {
-		match key {
-			BucketKey::Root => self.root.push(entry),
-			BucketKey::Id(id) => self.ids.entry(id).or_default().push(entry),
-			BucketKey::Class(class) => self.classes.entry(class).or_default().push(entry),
-			BucketKey::Tag(tag) => self.tags.entry(tag).or_default().push(entry),
-			BucketKey::Value(name, value) => self
-				.values
-				.entry(name)
-				.or_default()
-				.entry(value)
-				.or_default()
-				.push(entry),
-			BucketKey::Attr(name) => self.attrs.entry(name).or_default().push(entry),
-		}
-	}
-
-	/// Drops the entries `keep` rejects and any bucket left empty.
-	fn retain(&mut self, keep: &mut impl FnMut(&Entry) -> bool) {
-		let mut removed = false;
-		for entries in self
-			.ids
-			.values_mut()
-			.chain(self.classes.values_mut())
-			.chain(self.tags.values_mut())
-			.chain(self.values.values_mut().flat_map(HashMap::values_mut))
-			.chain(self.attrs.values_mut())
-		{
-			removed |= entries.retain(keep);
-		}
-		self.root.retain(keep);
-		if removed {
-			self.ids.retain(|_, v| !v.is_empty());
-			self.classes.retain(|_, v| !v.is_empty());
-			self.tags.retain(|_, v| !v.is_empty());
-			for values in self.values.values_mut() {
-				values.retain(|_, v| !v.is_empty());
-			}
-			self.values.retain(|_, v| !v.is_empty());
-			self.attrs.retain(|_, v| !v.is_empty());
-		}
-	}
-
-	/// Calls `consider` with every bucket element `node` is in.
-	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&Bucket)) {
-		let n = &doc.nodes[node];
-		if !self.ids.is_empty() && !n.attrs.is_empty() {
-			with_attribute_text(n.attr(Atom::ID), |id| {
-				if let Some(entries) = id.and_then(|id| self.ids.get(id)) {
-					consider(entries);
-				}
-			});
-		}
-		if !self.classes.is_empty() {
-			for class in &n.classes {
-				if let Some(entries) = self.classes.get(class) {
-					consider(entries);
-				}
-			}
-		}
-		if !self.tags.is_empty()
-			&& let Some(entries) = n.tag().and_then(|tag| self.tags.get(&tag))
-		{
-			consider(entries);
-		}
-		if !(self.values.is_empty() && self.attrs.is_empty()) {
-			for (name, value) in &n.attrs {
-				if let Some(values) = self.values.get(name) {
-					with_attribute_text(Some(value), |text| {
-						if let Some(entries) = text.and_then(|text| values.get(text)) {
-							consider(entries);
-						}
-					});
-				}
-				if *value != AttrValue::Bool(false)
-					&& let Some(entries) = self.attrs.get(name)
-				{
-					consider(entries);
-				}
-			}
-		}
-		if !self.root.is_empty() && node == doc.root() {
-			consider(&self.root);
-		}
 	}
 }
 
@@ -821,10 +744,10 @@ pub(super) struct RuleIndex {
 /// Shared by the full cascade and the subset of rules crossing a breakpoint.
 #[derive(Debug, Default)]
 struct SelectorIndex {
-	own:       Buckets,
+	own:       FeatureBuckets<Bucket>,
 	/// Universal subjects linked by `>` (`.row > *`), by their parent's
 	/// features.
-	parent:    Buckets,
+	parent:    FeatureBuckets<Bucket>,
 	universal: Bucket,
 }
 
@@ -838,12 +761,22 @@ impl SelectorIndex {
 		}
 	}
 
-	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&Bucket)) {
-		self.own.each(doc, node, &mut consider);
-		if let Some(parent) = doc.nodes[node].parent {
-			self.parent.each(doc, parent, &mut consider);
-		}
-		consider(&self.universal);
+	/// Visits subject, parent and universal buckets in that order until a hit.
+	#[inline]
+	fn any(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		n: &Node,
+		mut consider: impl FnMut(&Bucket) -> bool,
+	) -> bool {
+		let root = doc.root();
+		self.own.any(n, node == root, &mut consider)
+			|| (!self.parent.is_empty()
+				&& n.parent.is_some_and(|parent| {
+					self.parent.any(&doc.nodes[parent], parent == root, &mut consider)
+				}))
+			|| (!self.universal.is_empty() && consider(&self.universal))
 	}
 
 	/// Files one selector of `rule` where [`CompiledSelector::filing`] says.
@@ -857,14 +790,21 @@ impl SelectorIndex {
 			.map_or((ScopeMask::EMPTY, false), |group| {
 				(group.mask, group.contextual(&rule.source[usize::from(selector)]))
 			});
-		let test = SubjectTest::new(proven, proven && compiled.is_single(), contextual);
+		let trivial = proven && compiled.is_single();
+		let test = if rule.conditions.is_none() && rule.media.is_none() {
+			if trivial { EntryTest::Proven } else { EntryTest::Selector { proven } }
+		} else {
+			EntryTest::Rule(SubjectTest::new(proven, trivial, contextual))
+		};
 		let entry =
 			|| Entry { filter: filter.clone(), scopes, rule: Rc::clone(rule), selector, state, test };
 		match filing {
-			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
+			Filing::Subject(keys) => keys
+				.into_iter()
+				.for_each(|key| self.own.bucket(key).push(entry())),
 			Filing::Parent(keys) => keys
 				.into_iter()
-				.for_each(|key| self.parent.file(key, entry())),
+				.for_each(|key| self.parent.bucket(key).push(entry())),
 			Filing::Universal => self.universal.push(entry()),
 		}
 	}
@@ -886,8 +826,8 @@ impl RuleIndex {
 		let retained = |r: &Rc<Rule>| !rules.iter().any(|rule| Rc::ptr_eq(rule, r));
 		self.viewport.retain(retained);
 		let mut keep = |entry: &Entry| retained(&entry.rule);
-		self.selectors.own.retain(&mut keep);
-		self.selectors.parent.retain(&mut keep);
+		self.selectors.own.retain(|bucket| bucket.retain(&mut keep));
+		self.selectors.parent.retain(|bucket| bucket.retain(&mut keep));
 		self.selectors.universal.retain(&mut keep);
 		for rule in rules {
 			if let Some(group) = &rule.conditions {
@@ -959,21 +899,22 @@ pub(super) fn media_changes(
 		}
 		let mut active = *inherited;
 		if !index.scopes.is_empty() {
-			index.scopes.extend(doc, node, &mut active);
+			index.scopes.extend(doc, node, n, &mut active);
 		}
 		if subject {
 			// Pseudo-element selectors also invalidate the host.
-			let mut contexts = Contexts::default();
-			let mut found = false;
-			selectors.each(doc, node, |bucket| {
-				found = found
-					|| bucket.entries.iter().any(|entry| {
-						entry
-							.proximity(doc, node, &bloom, &active, &mut contexts, None)
-							.is_some()
-					});
-			});
-			if found {
+			let mut cx = Candidates {
+				doc,
+				node,
+				state: n.element_state,
+				bloom: &bloom,
+				env: None,
+				active: OnceCell::from(active),
+				contexts: Contexts::default(),
+			};
+			if selectors.any(doc, node, n, |bucket| {
+				bucket.entries.iter().any(|entry| entry.proximity(&mut cx).is_some())
+			}) {
 				changed.push(node);
 			}
 		}
@@ -1749,11 +1690,7 @@ impl Document {
 		{
 			return true;
 		}
-		let mut found = false;
-		self.styles.index.selectors.each(self, node, |bucket| {
-			found = found || bucket.may_declare(property);
-		});
-		found
+		self.styles.index.selectors.any(self, node, n, |bucket| bucket.may_declare(property))
 	}
 
 	/// Schedules a full re-match and recompute after the sheets changed.
@@ -1775,18 +1712,23 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 		return;
 	}
 	let index = &doc.styles.index;
-	let active_scopes = index.active_scopes(doc, node);
-	let mut contexts = Contexts::default();
 	let env = doc.media_env();
-	index.selectors.each(doc, node, |bucket| {
+	let mut cx = Candidates {
+		doc,
+		node,
+		state: n.element_state,
+		bloom,
+		env: Some(&env),
+		active: OnceCell::new(),
+		contexts: Contexts::default(),
+	};
+	index.selectors.any(doc, node, n, |bucket| {
 		for entry in &bucket.entries {
-			let Some(proximity) =
-				entry.proximity(doc, node, bloom, &active_scopes, &mut contexts, Some(&env))
-			else {
+			let Some(proximity) = entry.proximity(&mut cx) else {
 				continue;
 			};
 			let rule = &entry.rule;
-			let selector = &rule.selectors[usize::from(entry.selector)];
+			let selector = entry.compiled();
 			note(&doc.styles, rule);
 			out.push(Matched {
 				rule: Rc::clone(rule),
@@ -1796,6 +1738,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				seq: u16::try_from(out.len()).unwrap_or(u16::MAX),
 			});
 		}
+		false
 	});
 	if out.len() > 1 {
 		merge_duplicates(out);
