@@ -55,11 +55,14 @@
 		padding: var(--sp-pad-y) var(--sp-pad);
 		gap: var(--sp-gap);
 	}
-	/* the rail: through the discs' centers, from the first one's */
+	/* the rail: through the discs' centers, from the first one's. It keeps its
+	   static x, the content edge the discs sit on: the padding's 4% resolves
+	   against the pane, a `left` would resolve it against the capped column */
 	:scope.sf-main::before {
 		content: '';
 		position: absolute;
-		left: calc(var(--sp-pad) + var(--sp-disc) / 2 - 0.5px);
+		align-self: start;
+		margin-left: calc(var(--sp-disc) / 2 - 0.5px);
 		top: calc(var(--sp-pad-y) + var(--sp-disc) / 2);
 		bottom: var(--sp-pad-y);
 		width: 1px;

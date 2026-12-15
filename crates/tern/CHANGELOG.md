@@ -153,6 +153,7 @@ versions (`src/changelog.rs`).
 - The Delete key deletes a session in an ACP chat's Sessions picker, as Backspace does
 - Pasting into an agent question's Other field puts the text there instead of in the composer underneath
 - Clear screen and scrollback no longer starts omp's live voice call in an omp chat
+- In the Spine chat style, the conversation line runs through the centers of its discs in wide panes
 
 #### iOS & Android
 
