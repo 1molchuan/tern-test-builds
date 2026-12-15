@@ -56,8 +56,8 @@ const GHOSTTY: &[(&str, &str)] = &[
 	("apple:cmd+7", "goto_tab:7"),
 	("apple:cmd+digit_8", "goto_tab:8"),
 	("apple:cmd+8", "goto_tab:8"),
-	// Ghostty binds 9 by character alone; by position too here, or
-	// Tern's ⌘ on digit_9 (tab 9) would answer first.
+	// Ghostty binds 9 by character alone; by position too here, as 1–8,
+	// where the digit row types symbols alone (AZERTY).
 	("apple:cmd+digit_9", "last_tab"),
 	("apple:cmd+9", "last_tab"),
 	("apple:shift+cmd+enter", "zoom"),

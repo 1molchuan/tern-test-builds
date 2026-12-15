@@ -75,7 +75,9 @@
 //! `ctrl+shift+2` is ⌃⇧2 whether ⇧2 types `@` (US) or `'` (Turkish); last,
 //! where the layout types a letter of another alphabet (Cyrillic, Greek, …),
 //! its key's US character, so `cmd+t` opens a tab on a Russian layout too,
-//! unless `cmd+е` is bound. Action names:
+//! unless `cmd+е` is bound. An entry for a physical key or for the character
+//! it types on a US keyboard replaces the bindings of both (`ctrl+shift+1`
+//! takes `ctrl+shift+digit_1` from the tabs). Action names:
 //!
 //! - every palette command by its [`Command::id`] (`new_tab`, `split_right`,
 //!   `layout:rail`, `move_pane:left`, …);
@@ -137,7 +139,7 @@ use stencil_editor::markdown::keys::Chord as MarkdownChord;
 use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_termview::Keyboard;
-use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
+use stencil_ui::{EditCommand, Key, Modifiers, Physical, Shortcut, ShortcutError};
 
 pub use self::{
 	board::Chord as BoardChord, canvas::Chord as CanvasChord, disasm::Chord as DisasmChord,
@@ -1388,9 +1390,31 @@ pub fn spelled(keys: &[Shortcut]) -> String {
 
 /// Whether an entry of `keys` (running something: `runs`) takes the
 /// binding of `below` from a layer under it: its own keys, a sequence they
-/// start, or, when it runs something, a chord that starts it.
+/// start, or, when it runs something, a chord that starts it. Chords that
+/// are one press ([`same_press`]) count as the same: binding Ctrl+Shift+1
+/// takes the default `ctrl+shift+digit_1` too, which a press would
+/// otherwise match first.
 fn takes(keys: &[Shortcut], runs: bool, below: &[Shortcut]) -> bool {
-	below.starts_with(keys) || (runs && keys.starts_with(below))
+	let starts = |long: &[Shortcut], short: &[Shortcut]| {
+		long.len() >= short.len() && long.iter().zip(short).all(|(a, b)| same_press(a, b))
+	};
+	starts(below, keys) || (runs && starts(keys, below))
+}
+
+/// Whether chords `a` and `b` name one press: equal, or the same modifiers
+/// on a physical key (`digit_1`) and on the character that key types on a
+/// US keyboard (`1`), both of which [`Shortcut::pressed`] reads a press of
+/// it as.
+fn same_press(a: &Shortcut, b: &Shortcut) -> bool {
+	if a == b {
+		return true;
+	}
+	match (a.key, b.key) {
+		(Key::Other(code), Key::Char(c)) | (Key::Char(c), Key::Other(code)) => {
+			a.mods == b.mods && Physical { code, unshifted: None }.us() == Some(c)
+		},
+		_ => false,
+	}
 }
 
 /// `rows` as one layer: the actions of the same keys gathered on the first
@@ -1949,7 +1973,7 @@ fn rebind(settings: &mut Settings, keys: &[Shortcut], actions: Vec<Action>) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{KeyPress, Physical};
+	use stencil_ui::KeyPress;
 
 	use super::*;
 	use crate::settings::KeymapPreset;
@@ -2519,6 +2543,29 @@ mod tests {
 		reset(&mut settings, &down);
 		reset(&mut settings, &new_tab);
 		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
+	}
+
+	#[test]
+	fn a_chord_on_a_digit_takes_the_same_chord_on_its_key() {
+		// Ctrl+Shift+1 and Alt+2 pick tabs by digit and by the digit row's
+		// key on PCs; a press tries the key first, so a keybind on either
+		// spelling must take both or the tab still answers.
+		let new_tab = Action::Run(Command::NewTab);
+		let settings =
+			user(&[("ctrl+shift+1", one("new_tab")), ("alt+digit_2", one("new_tab"))]);
+		let (map, errors) = Keymap::on(Keyboard::Linux, &settings, &[]);
+		assert!(errors.is_empty(), "{errors:?}");
+		let ctrl_shift = Modifiers { primary: true, shift: true, ..Modifiers::default() };
+		let alt = Modifiers { alt: true, ..Modifiers::default() };
+		for press in [us_press(Key::Char('!'), ctrl_shift), us_press(Key::Char('2'), alt)] {
+			let first = Shortcut::pressed(&press).find_map(|chord| map.get(&[chord]).first().cloned());
+			assert_eq!(first, Some(new_tab.clone()), "{press:?}");
+		}
+		// The other chords of tab 1 and tab 2 stay.
+		let linux = |spelled: &str| keybind_keys(Keyboard::Linux, spelled).expect(spelled);
+		let tab = |n| map.keys(&Action::Tab(n)).map(<[Shortcut]>::to_vec).collect::<Vec<_>>();
+		assert_eq!(tab(0), [linux("alt+1"), linux("alt+digit_1")]);
+		assert_eq!(tab(1), [linux("ctrl+shift+2"), linux("ctrl+shift+digit_2")]);
 	}
 
 	/// Where focus is, as far as which defaults apply goes.

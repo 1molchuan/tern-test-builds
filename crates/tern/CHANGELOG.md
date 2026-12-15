@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 - Dialogs on Windows and Linux show Ctrl+Enter on their send button instead of ⌘⏎
 - Report issue or feature request… sends reports again instead of failing with error 413
 - `tern remote serve` no longer keeps a CPU core at 100% after its connection moves between a direct path and the relay
+- Binding Ctrl+Shift+1–9 or Alt+1–9 (⌘1–9 or ⌥1–9 on Mac) to another command takes the key from Show tab by number with an Undo, instead of the tab still answering
 
 #### iOS & Android
 
