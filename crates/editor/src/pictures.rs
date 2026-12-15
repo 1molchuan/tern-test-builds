@@ -224,10 +224,12 @@ fn decode(bytes: &[u8], name: &str, fonts: &SvgFonts) -> Result<Decoded, String>
 		} else if name.contains("@3x.") {
 			3.0
 		} else {
+			// Only a PNG's whole-screen density (144 dpi → 2) means retina;
+			// any other stored dpi is print metadata, as browsers treat it.
 			stencil_image::read_info(format, bytes)
 				.ok()
-				.and_then(|i| i.density)
-				.unwrap_or(1.0)
+				.filter(|i| i.format == stencil_image::Format::Png)
+				.map_or(1.0, |i| i.screen_scale())
 		};
 		let size = Size::new(bitmap.width as f32 / density, bitmap.height as f32 / density);
 		let mut bitmap = bitmap.premultiply();
@@ -239,4 +241,30 @@ fn decode(bytes: &[u8], name: &str, fonts: &SvgFonts) -> Result<Decoded, String>
 	let svg = Svg::parse(bytes, Some(fonts)).map_err(|e| e.to_string())?;
 	svg.drawing();
 	Ok(Decoded::Vector(svg))
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_color::Rgba8;
+	use stencil_ui::text::FontSystem;
+
+	use super::*;
+
+	fn size_at(scale: f64) -> Size {
+		let mut png = Vec::new();
+		stencil_image::encode_png_at_scale(40, 20, &[Rgba8::new(255, 0, 0, 255); 800], scale, &mut png)
+			.unwrap();
+		match decode(&png, "plot.png", &SvgFonts::from_system(FontSystem::new())).unwrap() {
+			Decoded::Raster(_, size) => size,
+			Decoded::Vector(_) => panic!("decoded a PNG as a vector"),
+		}
+	}
+
+	#[test]
+	fn print_dpi_keeps_natural_size_and_retina_png_halves() {
+		// 300 dpi (a Matplotlib figure) is print metadata: one pixel per point.
+		assert_eq!(size_at(300.0 / 72.0), Size::new(40.0, 20.0));
+		// 144 dpi is a 2× screenshot.
+		assert_eq!(size_at(2.0), Size::new(20.0, 10.0));
+	}
 }

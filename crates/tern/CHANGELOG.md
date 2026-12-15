@@ -132,6 +132,7 @@ versions (`src/changelog.rs`).
 - Conflicted files in git views show their changes against HEAD, conflict markers included, instead of No textual changes
 - Panes running omp or another program come back after a restart when fish is your shell
 - Settings › Files & Editor and Sessions are fully translated into Simplified and Traditional Chinese
+- Images saved with a print density, such as Matplotlib figures at 300 dpi, show at full size in Markdown files instead of a few pixels wide
 
 #### omp & agent chats
 
