@@ -630,7 +630,8 @@
 		&:is([data-icon='merge'], [data-icon='info']) {
 			--pk-c: var(--omp-success, var(--sf-c-success));
 		}
-		&[data-icon='plug'] {
+		/* Integrations: MCP resources and the scope (link), Computer use (monitor), Browser use (globe) */
+		&:is([data-icon='link'], [data-icon='monitor'], [data-icon='globe']) {
 			--pk-c: var(--omp-syntaxType, var(--sf-c-info));
 		}
 		&[data-icon='laptop'] {
