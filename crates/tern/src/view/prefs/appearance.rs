@@ -2316,24 +2316,22 @@ mod tests {
 		assert_eq!(recent, ["d", "c", "a"]);
 	}
 
-	/// The phone list's theme rows wholly on screen, with their catalog
-	/// indices.
-	fn phone_rows(app: &mut Tern) -> Vec<(NodeId, usize)> {
+	/// The phone list's first theme row whose look `pick` takes, with its
+	/// catalog index, scrolled to the screen's middle (clear of the pinned
+	/// specimen) and laid out at app time `at`.
+	fn phone_row(app: &mut Tern, at: f64, pick: impl Fn(usize) -> bool) -> (NodeId, usize) {
 		let list = find(&app.ui, app.prefs.kit.doc(&app.ui), "ph-ap-list").expect("the theme list");
-		let h = app.ui.viewport.h;
-		let rows: Vec<(NodeId, usize)> = app
+		let (row, index) = app
 			.ui
 			.children(list)
 			.iter()
-			.filter_map(|&row| Some((row, index_of(&app.ui, row)?)))
-			.collect();
-		rows
-			.into_iter()
-			.filter(|&(row, _)| {
-				let r = app.ui.rect(row).raw();
-				r.y >= 0.0 && r.max().y <= h
-			})
-			.collect()
+			.find_map(|&row| Some((row, index_of(&app.ui, row).filter(|&i| pick(i))?)))
+			.expect("a theme's row");
+		app.ui.scroll_into_view(row, ScrollBlock::Center);
+		app.ui.update(at);
+		let r = app.ui.rect(row).raw();
+		assert!(r.y >= 0.0 && r.max().y <= app.ui.viewport.h, "the row shows");
+		(row, index)
 	}
 
 	/// On the phone a tap on a theme's row keeps it at once (checked, and
@@ -2365,10 +2363,8 @@ mod tests {
 			primary: true,
 			..Pointer::MOUSE
 		};
-		let (row, index) = phone_rows(&mut app)
-			.into_iter()
-			.find(|&(_, i)| i != app.session.theme(dark))
-			.expect("another theme's row shows");
+		let saved = app.session.theme(dark);
+		let (row, index) = phone_row(&mut app, 3000.0, |i| i != saved);
 		let r = app.ui.rect(row).raw();
 		let Vec2 { x, y } = r.center();
 		let button = PointerButton::Primary;
@@ -2384,10 +2380,7 @@ mod tests {
 			"the theme is recent"
 		);
 
-		let (row, other) = phone_rows(&mut app)
-			.into_iter()
-			.find(|&(_, i)| i != index)
-			.expect("a third theme's row shows");
+		let (row, other) = phone_row(&mut app, 4000.0, |i| i != index);
 		let r = app.ui.rect(row).raw();
 		let Vec2 { x, y } = r.center();
 		let button = PointerButton::Secondary;
