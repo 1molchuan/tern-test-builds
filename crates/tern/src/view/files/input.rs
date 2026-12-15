@@ -12,7 +12,7 @@ use stencil_files::{
 	proto::Prio,
 };
 use stencil_kit::{SelectMode, TYPE_AHEAD_MS};
-use stencil_ui::{EventKind, Key, Modifiers, NodeId, PointerButton};
+use stencil_ui::{EventKind, Key, Modifiers, NodeId, PointerButton, PointerType};
 
 use super::{FileRef, Tern, activate, file::Where, focus_rows, has_focus};
 use crate::filetree::{self, DEEP_LIMIT, set_row_open};
@@ -35,6 +35,7 @@ pub fn attach(app: &mut Tern) {
 		let row = items.and_then(|it| doc.item_index(it, ev.target));
 		let button = ev.button;
 		let mods = ev.mods;
+		let touch = ev.pointer.kind == PointerType::Touch;
 		let (x, y) = (ev.x, ev.y);
 		let on_chevron = doc.closest(ev.target, ".tw").is_some();
 		let segment = doc.closest(ev.target, ".seg").and_then(|n| {
@@ -56,7 +57,7 @@ pub fn attach(app: &mut Tern) {
 			ev.prevent();
 		}
 		crate::view::defer(doc, move |app| {
-			press(app, row, button, mods, x, y, on_chevron, segment);
+			press(app, row, button, mods, touch, x, y, on_chevron, segment);
 		});
 	});
 	doc.on(body, EventKind::DblClick, move |doc, ev| {
@@ -240,13 +241,15 @@ fn after_move(app: &mut Tern, i: usize) {
 
 /// A press on a row: select (⌘ toggles, ⇧ extends), folders toggle, the
 /// chevron toggles without selecting; secondary opens the menu; middle
-/// opens in the background.
+/// opens in the background. A finger's press arms no drag: a swipe over
+/// the rows scrolls them instead of moving files.
 #[expect(clippy::too_many_arguments, reason = "deferred pointerdown event snapshot")]
 fn press(
 	app: &mut Tern,
 	row: Option<usize>,
 	button: PointerButton,
 	mods: Modifiers,
+	touch: bool,
 	x: f32,
 	y: f32,
 	on_chevron: bool,
@@ -281,7 +284,9 @@ fn press(
 	if button != PointerButton::Primary {
 		return;
 	}
-	super::drag::arm(app, i, button, mods, x, y);
+	if !touch {
+		super::drag::arm(app, i, button, mods, x, y);
+	}
 	if on_chevron {
 		toggle_row(app, i, mods.alt);
 		focus_rows(app);

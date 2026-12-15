@@ -174,6 +174,7 @@ versions (`src/changelog.rs`).
 - Tapping anywhere outside a long-pressed message's menu closes it, including beside the menu
 - Turning an iPhone to landscape no longer leaves omp's agent hub and other pickers half in the phone layout, with stray labels and overlapping rows
 - Files on iPhone keeps its bar below the status bar, so Back works again
+- Swiping over Files rows with a finger scrolls them instead of moving files
 
 #### macOS
 
