@@ -175,7 +175,7 @@ versions (`src/changelog.rs`).
 - The commit summary and description show in the interface font again instead of monospace
 - Tern no longer freezes in repositories with tens of thousands of branches or tags: Branches & tags, the commit inspector, graph rows and the palette show the first ones with a "+N more" entry
 - On Linux ARM64 systems whose graphics driver ends Tern's GPU setup, Tern reports that no GPU is available instead of crashing at startup
-- Git views and diffs open at once instead of waiting seconds for ovnfs checkouts' change counts or a repository refresh; a checkout's count fills in once ready
+- Git shows cached history right away and new history before it finishes counting changes across working trees; diffs no longer wait for a queued refresh
 - Edits to displayed text no longer occasionally crash Tern during redraw
 - Git views refresh less often while refreshing is slow, and per-file line counts no longer vanish when more than about 30,000 files changed
 - Git views update from file changes instead of re-reading the repository every few seconds, and the Files pane, pane headers and git views share one status read per change

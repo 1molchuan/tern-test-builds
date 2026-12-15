@@ -744,7 +744,9 @@ fn sync_layout(app: &mut Tern, id: u64) -> Option<NodeId> {
 	let inspector = reviews || (!only && repo.is_some_and(|r| r.sel != Selection::None));
 	let root = view.regions.root;
 	ui.style(root).var("--insp", Length::Px(width));
-	let loading = view.failed.is_none() && repo.is_none_or(|r| !r.ready);
+	// Reviews have no graph and need the live working tree to pick a file.
+	let loading = view.failed.is_none()
+		&& repo.is_none_or(|r| if reviews { !r.ready } else { !r.has_snapshot() });
 	let (_, tools) = block_frame(ui, root, id, Layout {
 		reviews,
 		only,

@@ -33,8 +33,8 @@ pub const DEFAULT_LIMIT: usize = 500;
 /// Work for the git thread.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Job {
-	/// The cached snapshot (provisional) when there is one, then a real
-	/// snapshot at the current limit.
+	/// Preview cached history or the first graph before status, then send
+	/// the complete snapshot at the current limit.
 	Open,
 	/// Re-read everything at `limit` commits (paging doubles it).
 	Snapshot {
@@ -121,7 +121,7 @@ pub struct Units {
 /// A result from the git thread.
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
-	/// A full snapshot (provisional when painted from the cache).
+	/// A provisional first paint or the complete repository snapshot.
 	Snapshot(Box<Snapshot>),
 	/// Refs unchanged: fresh index and worktree status only.
 	Status {

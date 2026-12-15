@@ -23,15 +23,17 @@ use crate::view::Tern;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tools {
 	/// The repository Back returns to (its name).
-	back: Option<String>,
+	back:  Option<String>,
 	/// HEAD's label and whether detached.
-	head: Option<(String, bool)>,
+	head:  Option<(String, bool)>,
 	/// Ahead / behind the upstream.
-	ab:   (u32, u32),
+	ab:    (u32, u32),
+	/// Only a complete snapshot allows repository actions.
+	ready: bool,
 	/// Whether fetch, pull and push are running.
-	busy: (bool, bool, bool),
+	busy:  (bool, bool, bool),
 	/// Undo / redo available.
-	undo: (bool, bool),
+	undo:  (bool, bool),
 }
 
 /// Actions emitted by controls in [`ToolbarView`].
@@ -89,6 +91,7 @@ impl RetainedComponent for ToolbarView {
 					aria-label={tr!("git.toolbar.back")} title={back_title}
 					on:click={ToolbarAction::Back}><i:back/></button>
 				<button class="gb-tb-branch" class:gone={!has_repo} class:detached={detached}
+					disabled={!state.ready}
 					title={tr!("git.toolbar.switch_branch")}
 					on:click={ToolbarAction::Branches}>
 					if let Some((head, _)) = &state.head {
@@ -103,23 +106,23 @@ impl RetainedComponent for ToolbarView {
 					}
 				</button>
 				<div class="gb-grp" role="group" aria-label={tr!("git.toolbar.sync")}>
-					<button class="icon-btn gb-tb sy" class:busy={fetch} disabled={!has_repo}
+					<button class="icon-btn gb-tb sy" class:busy={fetch} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.fetch_all_remotes")}
 						title={tr!("git.toolbar.fetch_all_remotes")}
 						on:click={ToolbarAction::Fetch}><i:fetch/></button>
-					<button class="icon-btn gb-tb sy" class:busy={pull} disabled={!has_repo}
+					<button class="icon-btn gb-tb sy" class:busy={pull} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.pull")} title={tr!("git.toolbar.pull")}
 						on:click={ToolbarAction::Pull}>
 						<i:pull/>
 						if behind > 0 { <span class="n">{behind}</span> }
 					</button>
-					<button class="icon-btn gb-tb sy chev"
+					<button class="icon-btn gb-tb sy chev" disabled={!state.ready}
 						aria-label={tr!("git.toolbar.pull_options")}
 						title={tr!("git.toolbar.pull_options")}
 						on:click={|doc: &mut Document, ev: &mut stencil_ui::Event| {
 							doc.emit(ev.current, ToolbarAction::PullMenu(ev.current));
 						}}><i:chev/></button>
-					<button class="icon-btn gb-tb sy" class:busy={push} disabled={!has_repo}
+					<button class="icon-btn gb-tb sy" class:busy={push} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.push")} title={tr!("git.toolbar.push")}
 						on:click={ToolbarAction::Push}>
 						<i:push/>
@@ -136,18 +139,18 @@ impl RetainedComponent for ToolbarView {
 				</div>
 				<div class="gb-grp" class:no-repo={!has_repo} role="group"
 					aria-label={tr!("git.toolbar.actions")}>
-					<button class="icon-btn gb-tb"
+					<button class="icon-btn gb-tb" disabled={!state.ready}
 						aria-label={tr!("git.toolbar.new_branch")} title={branch_title}
 						on:click={ToolbarAction::NewBranch}><i:branch/></button>
-					<button class="icon-btn gb-tb"
+					<button class="icon-btn gb-tb" disabled={!state.ready}
 						aria-label={tr!("git.toolbar.stash_changes")}
 						title={tr!("git.toolbar.stash_changes")}
 						on:click={ToolbarAction::Stash}><i:stash/></button>
-					<button class="icon-btn gb-tb"
+					<button class="icon-btn gb-tb" disabled={!state.ready}
 						aria-label={tr!("git.toolbar.pop_stash")}
 						title={tr!("git.toolbar.pop_stash")}
 						on:click={ToolbarAction::PopStash}><i:rewind/></button>
-					<button class="icon-btn gb-tb"
+					<button class="icon-btn gb-tb" disabled={!state.ready}
 						aria-label={tr!("git.toolbar.more_actions")}
 						title={tr!("git.toolbar.more_actions")}
 						on:click={|doc: &mut Document, ev: &mut stencil_ui::Event| {
@@ -220,7 +223,8 @@ fn tools(app: &Tern, id: u64) -> Tools {
 				.file_name()
 				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
 		});
-	Tools { back, head, ab, busy, undo }
+	let ready = repo.is_some_and(|r| r.ready);
+	Tools { back, head, ab, ready, busy, undo }
 }
 
 /// Whether this repository's fetch, pull and push controls are busy, in that

@@ -580,7 +580,7 @@ pub struct RepoSession {
 	/// Bumped by every [`Self::set_snapshot`], never by status updates: what
 	/// the history rows show changes only when it does.
 	history:             u64,
-	/// A real (non-cached) snapshot arrived; mutations are allowed.
+	/// A complete snapshot arrived; mutations are allowed.
 	pub ready:           bool,
 	/// History rows requested.
 	pub limit:           usize,
@@ -851,7 +851,9 @@ impl RepoSession {
 		quiet: Quiet,
 	) -> Option<AiPatch> {
 		let _span = tracing::trace_span!("repo_event", ticket).entered();
-		if let Event::Snapshot(_) | Event::Status { .. } = &event {
+		if matches!(&event, Event::Status { .. })
+			|| matches!(&event, Event::Snapshot(s) if !s.provisional)
+		{
 			self.refresh_answered(ticket, Instant::now());
 		}
 		if let Event::Failed { what, .. } = &event
@@ -862,7 +864,9 @@ impl RepoSession {
 		}
 		match event {
 			Event::Snapshot(snap) => {
-				if ticket < self.tickets.snapshot && snap.provisional {
+				// A reconnect replays Open with its original ticket. Never
+				// replace live status with a preview, even under the same ticket.
+				if snap.provisional && (self.ready || ticket < self.tickets.snapshot) {
 					return None;
 				}
 				tracing::debug!(
@@ -877,7 +881,7 @@ impl RepoSession {
 				if !snap.provisional {
 					self.read_landed(false);
 				}
-				let changed = self.open_changed(&snap.working);
+				let changed = !snap.provisional && self.open_changed(&snap.working);
 				self.set_snapshot(Rc::from(snap));
 				self.after_snapshot(changed);
 			},
@@ -1183,6 +1187,11 @@ impl RepoSession {
 		}
 	}
 
+	/// The graph can render a preview before [`Self::ready`] permits writes.
+	pub fn has_snapshot(&self) -> bool {
+		self.ready || self.snap.provisional
+	}
+
 	/// Replaces the whole snapshot (history, refs and status).
 	pub fn set_snapshot(&mut self, snap: Rc<Snapshot>) {
 		self.snap = snap;
@@ -1200,6 +1209,15 @@ impl RepoSession {
 	/// snapshot; `changed`: the open file's status entry changed
 	/// ([`Self::open_changed`]).
 	fn after_snapshot(&mut self, changed: bool) {
+		if let Some(search) = &mut self.search {
+			search.hits = graph_hits(&self.snap.commits, &search.query);
+			search.cur = search.cur.min(search.hits.len().saturating_sub(1));
+		}
+		// A truncated or history-only preview can't tell us a selected
+		// commit or an open working-tree file is gone.
+		if self.snap.provisional {
+			return;
+		}
 		if let Selection::Commits { ids, anchor } = &mut self.sel {
 			let snap = &self.snap;
 			ids.retain(|id| {
@@ -1214,10 +1232,6 @@ impl RepoSession {
 			} else if !ids.contains(anchor) {
 				anchor.clone_from(&ids[0]);
 			}
-		}
-		if let Some(search) = &mut self.search {
-			search.hits = graph_hits(&self.snap.commits, &search.query);
-			search.cur = search.cur.min(search.hits.len().saturating_sub(1));
 		}
 		self.after_status(changed);
 	}
@@ -3621,6 +3635,38 @@ mod tests {
 		let failed = Event::Failed { what: "status".into(), error: String::from("x") };
 		script.answer(&mut s, ours + 3, failed);
 		assert!(s.refreshing.is_none());
+	}
+
+	#[test]
+	fn a_preview_keeps_a_pending_diff_but_never_supersedes_live_status() {
+		let script = Script::default();
+		let mut s = script.session();
+		s.open_file(
+			DiffRequest {
+				path:       String::from("a"),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Default::default(),
+			},
+			OpenMode::Diff,
+		);
+		let preview =
+			|| Event::Snapshot(Box::new(Snapshot { provisional: true, ..Snapshot::default() }));
+		script.answer(&mut s, 1, preview());
+		assert!(s.has_snapshot() && s.open.is_some());
+		assert!(s.run_observed(Op::StageAll).is_err());
+		assert_eq!(s.status_read().count, 0);
+
+		let working = Working { files: vec![edited("a", 10)] };
+		script.answer(
+			&mut s,
+			1,
+			Event::Snapshot(Box::new(Snapshot { working, ..Snapshot::default() })),
+		);
+		script.answer(&mut s, 1, preview());
+		assert!(s.ready && s.open.is_some());
+		assert_eq!(s.snap.working.files[0].path, "a");
+		assert_eq!(s.status_read().count, 1);
 	}
 
 	#[test]

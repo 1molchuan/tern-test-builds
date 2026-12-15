@@ -270,6 +270,8 @@ struct Bar {
 	head:  Option<(String, bool)>,
 	/// Ahead / behind.
 	ab:    (u32, u32),
+	/// Only a complete snapshot allows repository actions.
+	ready: bool,
 	/// Running: fetch, pull, push.
 	busy:  (bool, bool, bool),
 	/// Range mode's picks.
@@ -584,6 +586,7 @@ fn bar_model(app: &Tern, id: u64) -> Option<Bar> {
 		refs,
 		head,
 		ab,
+		ready: repo.ready,
 		busy: super::toolbar::sync_running(repo),
 		range,
 		span,
@@ -670,7 +673,7 @@ fn sync_bar(app: &mut Tern, id: u64, top: NodeId, bar: NodeId, range: NodeId) {
 	);
 	ui!(patch doc, bar =>
 		<div class="gp-bar" role="toolbar" aria-label={tr!("git.pages.sync")} hidden={ranging}>
-			<button class="gp-b gp-branch tp-press tp-btn"
+			<button class="gp-b gp-branch tp-press tp-btn" disabled={!next.ready}
 				class:detached={next.head.as_ref().is_some_and(|(_, d)| *d)}
 				title={tr!("git.pages.switch_branch")}
 				aria-label={branch_label}
@@ -683,7 +686,7 @@ fn sync_bar(app: &mut Tern, id: u64, top: NodeId, bar: NodeId, range: NodeId) {
 					}
 				}
 			</button>
-			<button class="gp-b gp-pull tp-press tp-btn"
+			<button class="gp-b gp-pull tp-press tp-btn" disabled={!next.ready}
 				class:busy={next.busy.1}
 				title={tr!("git.pages.pull_hold_for_its_mode")}
 				on:click={PagesAction::Pull}
@@ -701,7 +704,7 @@ fn sync_bar(app: &mut Tern, id: u64, top: NodeId, bar: NodeId, range: NodeId) {
 					<span class="gp-c">{next.ab.1.to_string()}</span>
 				}
 			</button>
-			<button class="gp-b gp-push tp-press tp-btn"
+			<button class="gp-b gp-push tp-press tp-btn" disabled={!next.ready}
 				class:busy={next.busy.2}
 				class:primary={next.ab.0 > 0}
 				title={tr!("git.pages.push")}
@@ -713,7 +716,7 @@ fn sync_bar(app: &mut Tern, id: u64, top: NodeId, bar: NodeId, range: NodeId) {
 					<span class="gp-c">{next.ab.0.to_string()}</span>
 				}
 			</button>
-			<button class="gp-b gp-more tp-press tp-btn"
+			<button class="gp-b gp-more tp-press tp-btn" disabled={!next.ready}
 				aria-label={tr!("git.pages.repository_actions")}
 				title={tr!("git.pages.repository_actions")}
 				on:click={PagesAction::More}><i:more/></button>
@@ -1799,14 +1802,7 @@ impl Act {
 
 	/// An action unfolding into `choices`.
 	pub fn unfold(label: impl Into<String>, icon: Icon, choices: Vec<Self>) -> Self {
-		Self {
-			label: label.into(),
-			icon,
-			note: None,
-			bad: false,
-			run: None,
-			unfold: choices,
-		}
+		Self { label: label.into(), icon, note: None, bad: false, run: None, unfold: choices }
 	}
 
 	/// A note at its end.
@@ -2031,7 +2027,9 @@ pub fn branch_actions_for(
 		}
 	};
 	// Merge, rebase and fast-forward show only where they would move HEAD.
-	let stand = tip.as_deref().map_or(Lineage::UNKNOWN, |t| lineage(snap, t));
+	let stand = tip
+		.as_deref()
+		.map_or(Lineage::UNKNOWN, |t| lineage(snap, t));
 	let mut first = Vec::new();
 	if !current {
 		first.push(Act::new(tr!("git.pages.checkout"), Icon::Check, run(Op::Checkout(full.clone()))));

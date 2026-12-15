@@ -47,8 +47,8 @@ pub struct Snapshot {
 	pub refs_sig:    u64,
 	/// An operation git is in the middle of (merge, rebase, …).
 	pub operation:   Option<Operation>,
-	/// Painted from the on-disk cache before git ran: history may be stale
-	/// and mutations wait for the real snapshot.
+	/// A cached or history-only preview. Status may be missing or stale;
+	/// mutations wait for the complete snapshot.
 	pub provisional: bool,
 }
 

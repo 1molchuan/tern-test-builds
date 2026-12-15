@@ -272,6 +272,12 @@ fn next_job(queue: &Queue) -> Option<(u64, Job)> {
 	}
 }
 
+/// Only an open without a cache needs an intermediate graph.
+enum Paint {
+	HistoryFirst,
+	Complete,
+}
+
 /// The git thread's state.
 struct Runner {
 	/// The repository and call settings.
@@ -308,14 +314,17 @@ impl Runner {
 					.cache
 					.as_ref()
 					.and_then(|cache| cache::load(cache.dir(), &repo.root));
-				if let Some(cached) = cached {
+				let paint = if let Some(cached) = cached {
 					self.emit(ticket, Event::Snapshot(Box::new(cached)));
-				}
-				return self.snapshot(ticket);
+					Paint::Complete
+				} else {
+					Paint::HistoryFirst
+				};
+				return self.snapshot(ticket, paint);
 			},
 			Job::Snapshot { limit } => {
 				self.limit = limit.max(1);
-				return self.snapshot(ticket);
+				return self.snapshot(ticket, Paint::Complete);
 			},
 			Job::Refresh => return self.refresh(ticket),
 			Job::Op(op) => {
@@ -377,11 +386,18 @@ impl Runner {
 		self.emit(ticket, event);
 	}
 
-	/// Reads, caches and queues a full snapshot. The cache gets a bounded
-	/// copy, written off this thread, so the next job never waits on the
-	/// write.
-	fn snapshot(&mut self, ticket: u64) {
-		let snapshot = match read::snapshot_in(&self.repo, self.limit, &mut self.checkouts) {
+	/// A cold open publishes one bounded graph before the status scans.
+	/// Only the complete read advances the refresh signature and disk cache.
+	fn snapshot(&mut self, ticket: u64, paint: Paint) {
+		let graph = read::graph_in(&self.repo, self.limit, &mut self.checkouts);
+		let result = graph.and_then(|read| {
+			if matches!(paint, Paint::HistoryFirst) && !read.snapshot.commits.is_empty() {
+				let preview = cache::trimmed(&read.snapshot);
+				self.emit(ticket, Event::Snapshot(Box::new(preview)));
+			}
+			read.finish()
+		});
+		let snapshot = match result {
 			Ok(snapshot) => snapshot,
 			Err(error) => {
 				let error = error.to_string();
@@ -406,7 +422,7 @@ impl Runner {
 				};
 				self.emit(ticket, event);
 			},
-			Ok(_) => self.snapshot(ticket),
+			Ok(_) => self.snapshot(ticket, Paint::Complete),
 			Err(error) => {
 				self.emit(ticket, Event::Failed { what: "refresh".into(), error: error.to_string() });
 			},
@@ -505,11 +521,18 @@ mod tests {
 				.iter()
 				.any(|(t, e)| *t == stage && !matches!(e, Event::Done { .. }))
 		});
-		let snapshot = events.iter().find_map(|(ticket, event)| match event {
+		let mut snapshots = events.iter().filter_map(|(ticket, event)| match event {
 			Event::Snapshot(snapshot) if *ticket == open => Some(snapshot),
 			_ => None,
 		});
-		assert!(snapshot.is_some_and(|s| !s.provisional && s.commits.len() == 1));
+		let preview = snapshots.next().expect("graph before status");
+		let live = snapshots.next().expect("complete snapshot");
+		assert!(preview.provisional && !live.provisional);
+		assert_eq!(preview.commits[0].subject, "first");
+		assert_eq!(preview.commits, live.commits);
+		assert_eq!(preview.layout, live.layout);
+		assert!(preview.working.files.is_empty());
+		assert!(live.working.unstaged().any(|f| f.path == "b.txt"));
 		let done = events.iter().find_map(|(ticket, event)| match event {
 			Event::Done { op, result } if *ticket == stage => Some((op, result)),
 			_ => None,
@@ -556,10 +579,11 @@ mod tests {
 			stencil_thread::Wake::Noop,
 		);
 		let open = first.submit(Job::Open);
-		let events = drain_until(&first, |events| !events.is_empty());
-		assert!(
-			matches!(events.first(), Some((t, Event::Snapshot(s))) if *t == open && !s.provisional)
-		);
+		drain_until(&first, |events| {
+			events
+				.iter()
+				.any(|(t, e)| *t == open && matches!(e, Event::Snapshot(s) if !s.provisional))
+		});
 		drop(first);
 		// The cache is written off the git thread: wait for the file.
 		let deadline = Instant::now() + Duration::from_secs(10);
@@ -568,24 +592,22 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(5));
 		}
 
+		t.write("a.txt", "two\n");
+		t.commit("second");
 		let second =
 			Worker::spawn(t.repo.clone(), Some(cache_dir), DEFAULT_LIMIT, stencil_thread::Wake::Noop);
 		second.submit(Job::Open);
 		let events = drain_until(&second, |events| {
 			events
 				.iter()
-				.filter(|(_, e)| matches!(e, Event::Snapshot(_)))
-				.count()
-				== 2
+				.any(|(_, e)| matches!(e, Event::Snapshot(s) if !s.provisional))
 		});
-		let flags: Vec<bool> = events
-			.iter()
-			.filter_map(|(_, e)| match e {
-				Event::Snapshot(s) => Some(s.provisional),
-				_ => None,
-			})
-			.collect();
-		assert_eq!(flags, [true, false]);
+		let [(_, Event::Snapshot(cached)), (_, Event::Snapshot(live))] = &events[..] else {
+			panic!("one cached preview, then live history: {events:?}");
+		};
+		assert!(cached.provisional && !live.provisional);
+		assert_eq!(cached.commits[0].subject, "first");
+		assert_eq!(live.commits[0].subject, "second");
 	}
 
 	#[test]

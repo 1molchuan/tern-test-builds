@@ -942,7 +942,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
 	value["ready"] = json!(repo.ready);
 	value["provisional"] = json!(snap.provisional);
 	value["running"] = json!(repo.running.iter().map(|p| &p.label).collect::<Vec<_>>());
-	if !repo.ready && !snap.provisional {
+	if !repo.has_snapshot() {
 		return value;
 	}
 	value["head"] = match &snap.head {

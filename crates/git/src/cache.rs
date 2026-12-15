@@ -181,9 +181,9 @@ fn file(dir: &Path, root: &Path) -> PathBuf {
 		.join(format!("{:016x}.json", hash.finish()))
 }
 
-/// What the cache keeps of `snapshot` (see the module docs), copying only
-/// that: lanes are recomputed and `has_more` set when commits were cut.
-fn trimmed(snapshot: &Snapshot) -> Snapshot {
+/// The bounded first page for a cold preview or the disk cache. Recompute
+/// lanes and set `has_more` when commits were cut.
+pub(crate) fn trimmed(snapshot: &Snapshot) -> Snapshot {
 	let kept = snapshot.commits.len().min(CACHED_COMMITS);
 	let cut = kept < snapshot.commits.len();
 	let commits: Vec<Commit> = snapshot.commits[..kept]
@@ -222,7 +222,7 @@ fn trimmed(snapshot: &Snapshot) -> Snapshot {
 		limit: if cut { CACHED_COMMITS } else { snapshot.limit },
 		refs_sig: snapshot.refs_sig,
 		operation: snapshot.operation.clone(),
-		provisional: false,
+		provisional: snapshot.provisional,
 	}
 }
 

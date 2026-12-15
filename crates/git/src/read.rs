@@ -18,15 +18,19 @@
 //!    among them: the `ovnfs` module reads those checkouts as worktrees, which
 //!    costs a few git and ovnfs calls per checkout, several at once, and
 //!    nothing in a repository without checkouts);
-//! 4. `worktree list --porcelain`, plus one `status --porcelain` per *linked*
-//!    worktree (none in the common case, and none past [`COUNTED_WORKTREES`]);
+//! 4. `worktree list --porcelain`;
 //! 5. one `log --date-order` over every tip, fed on stdin (skipped when there
 //!    are no commits);
 //! 6. one `rev-list --not --remotes` for the unpushed set (skipped without
 //!    remote-tracking branches: everything is local);
+//!
+//! The worker can paint the graph at this point, before:
+//!
 //! 7. `stash list` (only when `refs/stash` exists);
 //! 8. `submodule status` (only when `.gitmodules` exists);
-//! 9. `status --porcelain=v2`.
+//! 9. one `status --porcelain` per linked worktree (none past
+//!    [`COUNTED_WORKTREES`]);
+//! 10. `status --porcelain=v2` and change statistics.
 //!
 //! `HEAD` and the in-progress operation are read from files in the git
 //! directory, not through git. On a 56k-commit, 3k-branch repository a
@@ -99,16 +103,48 @@ const STASH_FIELDS: usize = 4;
 /// A commit an ovnfs checkout has and the repository lacks is fetched first
 /// from the checkout's remote: the one thing a snapshot writes.
 pub fn snapshot(repo: &Repo, limit: usize) -> Result<Snapshot, GitError> {
-	snapshot_in(repo, limit, &mut ovnfs::Checkouts::default())
+	graph_in(repo, limit, &mut ovnfs::Checkouts::default())?.finish()
 }
 
-/// [`snapshot`] for a repository's worker, which keeps its `checkouts`
-/// between snapshots: only those touched since are read again.
-pub(crate) fn snapshot_in(
-	repo: &Repo,
+/// History and refs, ready to paint while the worker reads the working trees.
+pub(crate) struct GraphRead<'a> {
+	/// The graph alone, not yet authoritative for changes or operations.
+	pub snapshot: Snapshot,
+	repo:         &'a Repo,
+	git_dir:      PathBuf,
+	has_stash:    bool,
+	/// Indices of linked worktrees eligible for a status read.
+	count:        Vec<usize>,
+}
+
+impl GraphRead<'_> {
+	/// Completes the same snapshot without walking history again.
+	pub fn finish(mut self) -> Result<Snapshot, GitError> {
+		let _span = tracing::debug_span!("snapshot_status").entered();
+		let snap = &mut self.snapshot;
+		if self.has_stash {
+			snap.stashes = stashes(self.repo)?;
+		}
+		if self.repo.abs(".gitmodules").is_file() {
+			snap.submodules = submodules(self.repo)?;
+		}
+		for index in self.count {
+			let tree = &mut snap.worktrees[index];
+			tree.changes = changes_in(self.repo, &tree.path);
+		}
+		snap.working = working(self.repo)?;
+		snap.operation = operation(&self.git_dir, &snap.working);
+		snap.provisional = false;
+		Ok(self.snapshot)
+	}
+}
+
+/// Reads all graph inputs, reusing the worker's unchanged ovnfs checkouts.
+pub(crate) fn graph_in<'a>(
+	repo: &'a Repo,
 	limit: usize,
 	checkouts: &mut ovnfs::Checkouts,
-) -> Result<Snapshot, GitError> {
+) -> Result<GraphRead<'a>, GitError> {
 	let _span = tracing::debug_span!("snapshot", limit).entered();
 	let dirs = Dirs::read(repo)?;
 	// Before the refs are read: this may fetch.
@@ -122,18 +158,9 @@ pub(crate) fn snapshot_in(
 	let remotes = remotes(repo, &checkout_remotes)?;
 	let head = resolve_head(head_ref, &refs);
 	let (branches, tags) = classify(&refs, &remotes, &head);
-	let stashes = if refs.iter().any(|r| r.name == "refs/stash") {
-		stashes(repo)?
-	} else {
-		Vec::new()
-	};
-	let mut worktrees = worktrees(repo)?;
+	let has_stash = refs.iter().any(|r| r.name == "refs/stash");
+	let (mut worktrees, count) = worktrees(repo)?;
 	worktrees.extend(checkouts);
-	let submodules = if repo.abs(".gitmodules").is_file() {
-		submodules(repo)?
-	} else {
-		Vec::new()
-	};
 	let tips = tips(&head, &branches, &tags, &worktrees);
 	let (mut commits, has_more) = history(repo, &tips, limit)?;
 	let has_remotes = branches.iter().any(|b| b.remote.is_some());
@@ -142,9 +169,7 @@ pub(crate) fn snapshot_in(
 	mark_local(&mut commits, unpushed.as_ref());
 	label(&mut commits, &head, &branches, &tags, &worktrees);
 	let layout = graph::layout(&commits, head.oid());
-	let working = working(repo)?;
-	let operation = operation(&dirs.git, &working);
-	Ok(Snapshot {
+	let snapshot = Snapshot {
 		name: repo
 			.root
 			.file_name()
@@ -154,18 +179,16 @@ pub(crate) fn snapshot_in(
 		branches,
 		remotes,
 		tags,
-		stashes,
 		worktrees,
-		submodules,
 		commits,
 		layout,
-		working,
 		has_more,
 		limit,
 		refs_sig,
-		operation,
-		provisional: false,
-	})
+		provisional: true,
+		..Snapshot::default()
+	};
+	Ok(GraphRead { snapshot, repo, git_dir: dirs.git, has_stash, count })
 }
 
 /// Reads the index and worktree status and the operation git is in the
@@ -853,26 +876,24 @@ fn stashes(repo: &Repo) -> Result<Vec<Stash>, GitError> {
 /// this many none is counted.
 pub(crate) const COUNTED_WORKTREES: usize = 16;
 
-/// Linked worktrees other than this one, with their changed-path counts
-/// while there are at most [`COUNTED_WORKTREES`].
-fn worktrees(repo: &Repo) -> Result<Vec<Worktree>, GitError> {
+/// Linked worktrees other than this one and the indices to count after paint.
+fn worktrees(repo: &Repo) -> Result<(Vec<Worktree>, Vec<usize>), GitError> {
 	let out = repo.git(&["worktree", "list", "--porcelain"])?;
 	let here = canonical(&repo.root);
 	let linked: Vec<WorktreeEntry> = parse_worktrees(&out)
 		.into_iter()
 		.filter(|w| canonical(&w.worktree.path) != here && !w.bare)
 		.collect();
-	let count = linked.len() <= COUNTED_WORKTREES;
-	Ok(linked
-		.into_iter()
-		.map(|w| {
-			let mut worktree = w.worktree;
-			if count && !w.prunable {
-				worktree.changes = changes_in(repo, &worktree.path);
-			}
-			worktree
-		})
-		.collect())
+	let mut count = Vec::new();
+	if linked.len() <= COUNTED_WORKTREES {
+		count.extend(
+			linked
+				.iter()
+				.enumerate()
+				.filter_map(|(i, w)| (!w.prunable).then_some(i)),
+		);
+	}
+	Ok((linked.into_iter().map(|w| w.worktree).collect(), count))
 }
 
 /// The branches checked out in any worktree of `repo`, this one included
@@ -2091,7 +2112,10 @@ mod tests {
 		fs::write(path.join("b.txt"), "edited\n").unwrap();
 		f.set_changed("agent", &["b.txt"]);
 
-		let s = snapshot_in(&f.repo, 100, &mut f.checkouts()).unwrap();
+		let s = graph_in(&f.repo, 100, &mut f.checkouts())
+			.unwrap()
+			.finish()
+			.unwrap();
 		let remotes: Vec<&str> = s.remotes.iter().map(|r| r.name.as_str()).collect();
 		assert_eq!(remotes, ["origin"]);
 		let branches: Vec<&str> = s.branches.iter().map(|b| b.name.as_str()).collect();
@@ -2123,7 +2147,10 @@ mod tests {
 		commit(&path, "b.txt", "two\n");
 		// The snapshot fetches the commit, moving a tracking ref: its digest
 		// is of the refs after, or every refresh would read it all again.
-		let s = snapshot_in(&f.repo, 10, &mut f.checkouts()).unwrap();
+		let s = graph_in(&f.repo, 10, &mut f.checkouts())
+			.unwrap()
+			.finish()
+			.unwrap();
 		assert_eq!(refs_signature(&f.repo).unwrap(), s.refs_sig);
 	}
 
