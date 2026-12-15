@@ -1325,8 +1325,8 @@ attributes or the SVG's own CSS, take the pane's theme colors as SVG figures in 
 In a live mount they are custom properties on `.sf-img-svg`, which your sheet can set too. Everywhere else they come
 from `--fig-fg`, `--fig-muted`, `--fig-surface`, `--fig-border`, `--fig-accent`, `--fig-success`, `--fig-warning`,
 `--fig-error` and `--fig-c1` … `--fig-c6`, which a theme or sheet sets on `.sf-md` (Markdown figures and SVG fences)
-or `.sf-image`. The six series colors are the theme's keyword color and five turns of its hue, so they stay apart in
-every theme. SVG scripts and event
+or `.sf-image`. The six series colors are the theme's keyword hue at an even, chart-friendly lightness and five turns
+of it, so they stay apart and alike in weight in every theme. SVG scripts and event
 handlers do not run, and the drawing cannot fetch files or network resources. Give the root a `viewBox` or both
 `width` and `height` so Tern can size it.
 

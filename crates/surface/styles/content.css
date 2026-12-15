@@ -553,13 +553,17 @@
 		--fig-success: var(--omp-success, var(--sf-c-success));
 		--fig-warning: var(--omp-warning, var(--sf-c-warning));
 		--fig-error: var(--omp-error, var(--sf-c-error));
-		--fig-c1: var(--omp-syntaxKeyword, var(--tk-keyword));
-		/* the series turn from c1 as mermaid.css's do (set again: they resolve against this c1) */
-		--fig-c2: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 120));
-		--fig-c3: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 240));
-		--fig-c4: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 60));
-		--fig-c5: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 180));
-		--fig-c6: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 300));
+		/* the series take the keyword's hue and turn as mermaid.css's do (set again: they resolve
+		   against this keyword) */
+		--fig-c1: light-dark(
+			oklch(from var(--omp-syntaxKeyword, var(--tk-keyword)) 0.65 clamp(0.12, c, 0.17) h),
+			oklch(from var(--omp-syntaxKeyword, var(--tk-keyword)) 0.68 clamp(0.11, c, 0.14) h)
+		);
+		--fig-c2: oklch(from var(--fig-c1) l c calc(h + 120));
+		--fig-c3: oklch(from var(--fig-c1) l c calc(h + 240));
+		--fig-c4: oklch(from var(--fig-c1) l c calc(h + 60));
+		--fig-c5: oklch(from var(--fig-c1) l c calc(h + 180));
+		--fig-c6: oklch(from var(--fig-c1) l c calc(h + 300));
 	}
 	.sf-md .md .mfig-body .mmd-fallback {
 		padding: 0;

@@ -12,15 +12,19 @@
 	--fig-success: var(--ok);
 	--fig-warning: var(--warn);
 	--fig-error: var(--bad);
-	/* series: the theme's keyword color, then five turns of its hue a sixth of the wheel apart
-	   (triad first), at its lightness and at least some chroma, so six series stay six colors
-	   in every theme (syntax colors repeat in many: titanium's keyword and type are one blue) */
-	--fig-c1: var(--tk-keyword);
-	--fig-c2: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 120));
-	--fig-c3: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 240));
-	--fig-c4: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 60));
-	--fig-c5: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 180));
-	--fig-c6: oklch(from var(--fig-c1) l max(c, 0.11) calc(h + 300));
+	/* series: the theme's keyword hue at one bright, even lightness and chroma per scheme, then
+	   five turns of it a sixth of the wheel apart (triad first), so six series stay six even
+	   colors in every theme (syntax colors repeat in many: titanium's keyword and type are one
+	   blue; some are full primaries: omp's light keyword is #0000ff) */
+	--fig-c1: light-dark(
+		oklch(from var(--tk-keyword) 0.65 clamp(0.12, c, 0.17) h),
+		oklch(from var(--tk-keyword) 0.68 clamp(0.11, c, 0.14) h)
+	);
+	--fig-c2: oklch(from var(--fig-c1) l c calc(h + 120));
+	--fig-c3: oklch(from var(--fig-c1) l c calc(h + 240));
+	--fig-c4: oklch(from var(--fig-c1) l c calc(h + 60));
+	--fig-c5: oklch(from var(--fig-c1) l c calc(h + 180));
+	--fig-c6: oklch(from var(--fig-c1) l c calc(h + 300));
 }
 .mmd-fallback {
 	margin: 0;
