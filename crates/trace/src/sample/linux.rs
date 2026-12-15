@@ -39,6 +39,11 @@ const REFRESH: u32 = 16;
 /// does not (it blocks the signal, or did not get a CPU in time) is skipped.
 const ANSWER: Duration = Duration::from_millis(2);
 
+/// How long [`Target::capture`] waits instead: it takes the one stack a
+/// report needs, such as a frozen thread's, so it rides out a busy CPU's
+/// scheduling delay rather than skip the thread.
+const CAPTURE_ANSWER: Duration = Duration::from_millis(250);
+
 /// How long a parked thread waits for the sampler at most (in futex waits
 /// of a millisecond), so that a sampler gone wrong cannot hold it forever.
 const PARK_ROUNDS: u32 = 100;
@@ -301,7 +306,8 @@ impl Target {
 		let Ok(mut sampler) = Sampler::new() else {
 			return 0;
 		};
-		stop_and_walk(sampler.pid, self.0, &mut sampler.window, frames).unwrap_or_default()
+		stop_and_walk(sampler.pid, self.0, &mut sampler.window, frames, CAPTURE_ANSWER)
+			.unwrap_or_default()
 	}
 }
 
@@ -363,7 +369,9 @@ impl Sampler {
 			}
 			thread.cpu = cpu;
 			let tid = thread.tid;
-			if let Some(depth) = stop_and_walk(self.pid, tid, &mut self.window, &mut self.frames) {
+			if let Some(depth) =
+				stop_and_walk(self.pid, tid, &mut self.window, &mut self.frames, ANSWER)
+			{
 				out.push(tid as u64, &self.frames[..depth]);
 			} else {
 				// Not scheduled in time, or it blocks the signal: then it is
@@ -460,12 +468,14 @@ fn install_signal() -> io::Result<libc::sigaction> {
 }
 
 /// Walks `tid` while it is parked in the signal handler and then releases it.
-/// `None` when the thread did not answer, `Some(0)` when sending failed.
+/// `None` when the thread did not park within `answer`, `Some(0)` when
+/// sending failed.
 fn stop_and_walk(
 	pid: pid_t,
 	tid: pid_t,
 	window: &mut Window,
 	frames: &mut [usize; MAX_DEPTH],
+	answer: Duration,
 ) -> Option<usize> {
 	// Profiling and on-demand snapshots share one signal and register exchange.
 	let _exchange = SIGNAL_STATE.lock();
@@ -481,11 +491,11 @@ fn stop_and_walk(
 		REQUEST.store(0, Ordering::Relaxed);
 		return Some(0);
 	}
-	let parked = wait_for(&PARKED, number, ANSWER)
+	let parked = wait_for(&PARKED, number, answer)
 		// Withdrawn unless the handler took it just now: then it parks
 		// within a few instructions.
 		|| (REQUEST.compare_exchange(request, 0, Ordering::AcqRel, Ordering::Acquire).is_err()
-			&& wait_for(&PARKED, number, ANSWER));
+			&& wait_for(&PARKED, number, answer));
 	// From here until the release, nothing allocates, locks or logs.
 	let depth = parked.then(|| {
 		let regs = Regs {
