@@ -161,6 +161,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Crash reports no longer include Tern's own test runs or deliberate pane-crash injections, so real reports aren't crowded out of a send batch
 - Scrolling the Files pane is smoother, especially in large windows with many panes
 - Menus opened from a button that shows on hover, such as the Files header's ⋯, no longer jump when the pointer moves into them
 - A highlighted row in the Files pane covers its folder chevron and git dot again instead of cutting through them

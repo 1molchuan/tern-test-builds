@@ -235,6 +235,11 @@ impl<'a> Config<'a> {
 		}
 	}
 
+	/// The process role used to name its diagnostic files.
+	pub const fn role(&self) -> &'a str {
+		self.role
+	}
+
 	/// The app's own target prefixes besides the framework's `stencil`
 	/// (`myapp` for a crate `myapp`): the log keeps their events from `info`,
 	/// a default profile records their spans.

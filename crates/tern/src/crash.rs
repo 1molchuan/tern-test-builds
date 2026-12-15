@@ -1,7 +1,10 @@
 //! Crash and freeze reports: Tern tells build.stencil.so what happened.
 //!
-//! Every Tern process with a log file writes a report when it panics
-//! ([`stencil_trace::crash`]: bounded, in the logs folder's `crashes/`);
+//! Tern processes with a log file write a report when they panic, except
+//! developer harnesses and intentional injections. An unresponsive desktop
+//! UI thread also leaves a report. Both live in the logs folder's
+//! `crashes/` ([`stencil_trace::crash`]).
+//!
 //! [`hooks`] fills its context: this build (version, commit, target) as
 //! diagnostics start, the system (OS and its version, kernel, Linux desktop
 //! and session type, CPUs, memory, locale) on a background thread, and the
@@ -21,9 +24,10 @@
 //! Reports are written either way: the logs folder shows them.
 
 use std::{
+	borrow::Cow,
 	fs::{self, File},
 	io::{self, Write as _},
-	path::Path,
+	path::{Path, PathBuf},
 	process::{Command, ExitCode, Stdio},
 	sync::atomic::{AtomicBool, Ordering},
 	time::Duration,
@@ -62,6 +66,10 @@ const LOCK: &str = "send.lock";
 
 /// The product the reports are for.
 const PRODUCT: &str = "tern";
+/// Whether this process belongs to the developer harness, not a user session.
+pub(crate) const fn qa_role(role: &str) -> bool {
+	matches!(role.as_bytes(), b"tern-shot" | b"tern-serve" | b"tern-audit")
+}
 
 /// Tern's crash report hooks for [`stencil_trace::Config::with_crash_reports`].
 pub const fn hooks() -> CrashHooks {
@@ -275,38 +283,64 @@ fn send(dir: &Path, wait: bool, token: impl FnOnce() -> Option<String>) {
 	if !locked {
 		return;
 	}
-	let mut reports = stencil_trace::crash::pending(dir);
+	let reports = uploadable(dir);
 	if reports.is_empty() {
 		return;
 	}
-	reports.reverse();
 	let token = token();
 	let url = format!("{}/api/products/{PRODUCT}/crashes", update::build_url());
 	let agent = account::http_agent(Some(API_TIMEOUT));
-	for path in reports.into_iter().take(PER_RUN) {
-		let status = upload(&agent, &url, token.as_deref(), &path);
-		let name = path.file_name().unwrap_or_default().to_string_lossy();
+	for (path, json) in reports {
+		let status = upload(&agent, &url, token.as_deref(), &json);
+		let name = path.file_name().unwrap_or_default();
 		if keep(status) {
-			tracing::info!(report = %name, status, "crash report not sent; kept for later");
+			tracing::info!(report = %name.display(), status, "crash report not sent; kept for later");
 			break;
 		}
-		tracing::info!(report = %name, status, "crash report sent");
-		if let Err(e) = fs::remove_file(&path) {
-			tracing::warn!(report = %name, error = %e, "cannot delete a sent crash report");
-		}
+		tracing::info!(report = %name.display(), status, "crash report sent");
+		remove_report(&path);
 	}
 }
 
-/// Posts the report at `path` gzipped: the build service's status, `None`
-/// when it was not reached. A report that can't be read or is too large to
-/// be one answers `413`, which deletes it.
-fn upload(agent: &ureq::Agent, url: &str, token: Option<&str>, path: &Path) -> Option<u16> {
-	const UNSENDABLE: Option<u16> = Some(413);
-	if !fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_FILE) {
-		return UNSENDABLE;
+/// Reads up to one batch of eligible reports, newest first. Clears old QA
+/// files even if real reports fill the batch or the network is unreachable.
+fn uploadable(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+	#[derive(serde::Deserialize)]
+	struct Origin<'a> {
+		process: Option<&'a str>,
+		#[serde(borrow)]
+		message: Cow<'a, str>,
 	}
-	let Ok(body) = fs::read(path).and_then(|json| gzip(&json)) else {
-		return UNSENDABLE;
+
+	let mut reports = Vec::new();
+	for path in stencil_trace::crash::pending(dir).into_iter().rev() {
+		if fs::metadata(&path).is_ok_and(|meta| meta.len() <= MAX_FILE)
+			&& let Ok(json) = fs::read(&path)
+			&& let Ok(origin) = serde_json::from_slice::<Origin<'_>>(&json)
+			&& !origin.process.is_some_and(qa_role)
+			// Old live harness injections are indistinguishable by role.
+			&& origin.message != "Developer-triggered pane crash"
+		{
+			if reports.len() < PER_RUN {
+				reports.push((path, json));
+			}
+		} else {
+			remove_report(&path);
+		}
+	}
+	reports
+}
+
+fn remove_report(path: &Path) {
+	if let Err(e) = fs::remove_file(path) {
+		tracing::warn!(report = %path.display(), error = %e, "cannot delete a crash report");
+	}
+}
+
+/// Posts `json` gzipped: the build service's status, `None` when unreachable.
+fn upload(agent: &ureq::Agent, url: &str, token: Option<&str>, json: &[u8]) -> Option<u16> {
+	let Ok(body) = gzip(json) else {
+		return Some(413);
 	};
 	let mut request = agent
 		.post(url)
@@ -347,6 +381,41 @@ mod tests {
 		for status in [None, Some(429), Some(500), Some(502), Some(503), Some(408)] {
 			assert!(keep(status), "{status:?} keeps");
 		}
+	}
+
+	#[test]
+	fn queued_qa_panics_do_not_crowd_out_real_crash_reports() {
+		let tmp = tempfile::tempdir().unwrap();
+		let queued = |ms, process, message| {
+			let path = tmp.path().join(format!("{ms}-1.json"));
+			let json = serde_json::json!({ "process": process, "message": message });
+			fs::write(&path, json.to_string()).unwrap();
+			path
+		};
+		let real = queued(20, "tern-daemon", "genuine panic\nwith details");
+		let qa = [
+			queued(1, "tern-shot", "old QA panic"),
+			queued(2, "tern", "Developer-triggered pane crash"),
+			queued(3, "tern-shot", "uncaught QA panic"),
+			queued(4, "tern-serve", "uncaught QA panic"),
+			queued(5, "tern-audit", "uncaught QA panic"),
+			queued(6, "tern-shot", "multiline\nQA panic"),
+		];
+
+		for ms in 11..11 + PER_RUN {
+			queued(ms, "tern", "real panic");
+		}
+		let mut uploads = uploadable(tmp.path()).into_iter();
+		let (path, bytes) = uploads.next().expect("real report is eligible");
+		assert_eq!(path, real);
+		assert_eq!(
+			serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["message"],
+			"genuine panic\nwith details",
+		);
+		assert_eq!(uploads.count(), PER_RUN - 1);
+		assert!(qa.iter().all(|file| !file.exists()));
+		assert!(tmp.path().join("11-1.json").is_file(), "the next real report stays queued");
+		assert!(real.is_file());
 	}
 
 	#[test]

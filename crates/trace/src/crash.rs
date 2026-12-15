@@ -25,6 +25,7 @@
 //! each at most [`MAX_BYTES`] (the log's oldest lines go first).
 
 use std::{
+	cell::Cell,
 	collections::BTreeMap,
 	fs::{self, File},
 	io::{self, Write as _},
@@ -179,6 +180,26 @@ static SETUP: OnceLock<Setup> = OnceLock::new();
 
 /// Panic reports this process started to write.
 static WRITTEN: AtomicU32 = AtomicU32::new(0);
+thread_local! {
+	static LOCAL_ONLY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs an intentional panic injection without spooling a report.
+/// The panic hook still logs it, and reports on other threads are unaffected.
+pub fn without_report<T>(f: impl FnOnce() -> T) -> T {
+	struct Restore<'a>(&'a Cell<bool>, bool);
+
+	impl Drop for Restore<'_> {
+		fn drop(&mut self) {
+			self.0.set(self.1);
+		}
+	}
+
+	LOCAL_ONLY.with(|flag| {
+		let _restore = Restore(flag, flag.replace(true));
+		f()
+	})
+}
 
 /// This process's reports.
 struct Setup {
@@ -255,7 +276,9 @@ struct Incident<'a> {
 /// Spools a panic's report unless it was injected or the process hit its cap.
 pub(crate) fn report_panic(thread: &str, message: &str, location: Option<&str>, trace: &str) {
 	let Some(setup) = SETUP.get() else { return };
-	if WRITTEN.fetch_add(1, Ordering::Relaxed) >= PER_PROCESS {
+	if LOCAL_ONLY.try_with(Cell::get).unwrap_or_default()
+		|| WRITTEN.fetch_add(1, Ordering::Relaxed) >= PER_PROCESS
+	{
 		return;
 	}
 	spool(setup, Incident { thread, message, location, frames: panic_frames(trace) });
@@ -620,13 +643,23 @@ mod tests {
 	}
 
 	#[test]
-	fn a_process_writes_at_most_its_share_of_reports() {
+	fn local_panics_leave_the_report_budget_for_real_failures() {
 		let tmp = tempfile::tempdir().unwrap();
 		enable(tmp.path(), "test", CrashHooks::default());
+		let dir = tmp.path().join(DIR);
+		let injected = std::panic::catch_unwind(|| {
+			without_report(|| {
+				without_report(|| report_panic("main", "nested injection", None, TRACE));
+				report_panic("main", "injection", None, TRACE);
+				panic!("injection");
+			});
+		});
+		assert!(injected.is_err());
+		assert!(pending(&dir).is_empty());
 		for _ in 0..PER_PROCESS + 2 {
 			report_panic("main", "boom", None, TRACE);
 		}
-		assert_eq!(pending(&tmp.path().join(DIR)).len(), PER_PROCESS as usize);
+		assert_eq!(pending(&dir).len(), PER_PROCESS as usize);
 	}
 
 	#[cfg(desktop)]

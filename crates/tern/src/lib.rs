@@ -246,10 +246,14 @@ pub const fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'
 	crash_reports(config.with_profile("gix=info"))
 }
 
-/// `config` with Tern's crash reports ([`crash::hooks`]).
+/// `config` with Tern's crash reports, except in developer harness processes.
 #[cfg(desktop)]
 const fn crash_reports(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
-	config.with_crash_reports(crash::hooks())
+	if crash::qa_role(config.role()) {
+		config
+	} else {
+		config.with_crash_reports(crash::hooks())
+	}
 }
 
 /// `config`: no crash reports where Tern can't send them.

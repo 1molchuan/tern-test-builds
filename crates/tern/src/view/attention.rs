@@ -787,12 +787,14 @@ fn row_menu(app: &mut Tern, seq: u64, x: f32, y: f32) {
 			.on_click(move |doc| crate::view::defer(doc, move |app| open_pane(app, pane))),
 	];
 	if !detail.is_empty() {
-		items.push(MenuItem::new(tr!("phone.attention.copy_detail")).lead(Icon::Copy).on_click(
-			move |doc| {
-				let detail = detail.clone();
-				crate::view::defer(doc, move |app| copy(app, detail));
-			},
-		));
+		items.push(
+			MenuItem::new(tr!("phone.attention.copy_detail"))
+				.lead(Icon::Copy)
+				.on_click(move |doc| {
+					let detail = detail.clone();
+					crate::view::defer(doc, move |app| copy(app, detail));
+				}),
+		);
 	}
 	items.extend([
 		MenuItem::separator(),

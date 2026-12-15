@@ -1664,11 +1664,17 @@ pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 	let mounted = stage
 		.pane_mut(pane)
 		.ok_or_else(|| format!("crash-pane: pane {pane} is not mounted"))?;
+	let inject = |view: &mut stencil_surface::View, ui: &mut stencil_ui::Document| {
+		#[cfg(desktop)]
+		stencil_trace::crash::without_report(|| view.crash(ui, why));
+		#[cfg(not(desktop))]
+		view.crash(ui, why);
+	};
 	if let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref())
 		&& term.screen().surfaces().page().is_some()
 		&& let Some(view) = mounted.surfaces.live_mut(term)
 	{
-		view.crash(ui, why);
+		inject(view, ui);
 	} else {
 		let cover = mounted.crash.get_or_insert_with(|| {
 			let root = ui.create(Tag::Div);
@@ -1681,7 +1687,7 @@ pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 			});
 			Crash { root, view }
 		});
-		cover.view.crash(ui, why);
+		inject(&mut cover.view, ui);
 	}
 	focus_grid(app);
 	Ok(())

@@ -2665,10 +2665,9 @@ impl Command {
 			| Self::LspTriggerCompletion => {
 				super::file::focused(app).is_some_and(|id| super::file::supports_lsp(app, id, self))
 			},
-			Self::RevealFile
-			| Self::OpenFileOutside
-			| Self::CopyFilePath
-			| Self::CopyRelativePath => file.is_some(),
+			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath | Self::CopyRelativePath => {
+				file.is_some()
+			},
 			Self::FocusChanges | Self::FocusBranches => super::files::in_repo(app),
 			Self::SendSelectionToAgent => super::file::send::available(app),
 			Self::InlineAiEdit | Self::TriggerEditPrediction => super::file::inline_ai::available(app),
@@ -3375,7 +3374,11 @@ impl Command {
 				return;
 			},
 			Self::ToggleAppearance => {
-				let pref = if app.dark_slot() { ThemePref::Light } else { ThemePref::Dark };
+				let pref = if app.dark_slot() {
+					ThemePref::Light
+				} else {
+					ThemePref::Dark
+				};
 				app.session.set_appearance(pref);
 			},
 			Self::CopyOnSelect => s.toggle_copy_on_select(),
