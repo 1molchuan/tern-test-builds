@@ -101,8 +101,8 @@ struct Declared<'a> {
 	registered:  SmallVec<[(Property, Slot<'a>); 2]>,
 	/// The longhands whose slot is not [`Slot::None`].
 	mask:        Longhands,
-	/// Custom property declarations in cascade order.
-	customs:     SmallVec<[(&'a str, &'a str); 4]>,
+	/// The winning declaration of each custom property, still unresolved.
+	customs:     Customs<'a>,
 	/// `var()`-containing declarations: property (maybe a shorthand) and raw
 	/// text.
 	unresolved:  SmallVec<[(Property, &'a str); 4]>,
@@ -114,8 +114,9 @@ struct Declared<'a> {
 }
 
 impl<'a> Declared<'a> {
-	/// Applies one declaration on top of what is declared so far.
-	fn apply(&mut self, item: Item<'a>) {
+	/// Applies one declaration on top of what is declared so far. The
+	/// replay for logical longhands already has its custom properties.
+	fn apply<const CUSTOM: bool>(&mut self, item: Item<'a>) {
 		let declaration = match item {
 			Item::Decl(d) => d,
 			Item::Slot(p) => {
@@ -125,7 +126,11 @@ impl<'a> Declared<'a> {
 		};
 		let property = declaration.property;
 		match &declaration.value {
-			DeclValue::Custom { name, value } => self.customs.push((name.as_str(), value.as_str())),
+			DeclValue::Custom { name, value } => {
+				if CUSTOM {
+					declare_custom(&mut self.customs, name.as_str(), value.as_str());
+				}
+			},
 			DeclValue::Unresolved(raw) => {
 				let index = u16::try_from(self.unresolved.len()).unwrap_or(u16::MAX);
 				self.unresolved.push((property, raw.as_str()));
@@ -209,7 +214,7 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 		sources:     SmallVec::new(),
 		has_logical: false,
 	};
-	each_declaration::<false>(input, |d| declared.apply(d));
+	each_declaration::<false>(input, |d| declared.apply::<true>(d));
 	let parent = input.parent.unwrap_or(input.initial);
 	let vars = custom_properties(&declared.customs, &parent.vars, input.old_vars);
 	let mut reads_scheme = false;
@@ -256,8 +261,7 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 		declared.mask.fill(0);
 		declared.registered.clear();
 		declared.unresolved.clear();
-		declared.customs.clear();
-		each_declaration::<false>(input, |d| declared.apply(d));
+		each_declaration::<false>(input, |d| declared.apply::<false>(d));
 	}
 	compute(input, &declared, vars, reads_scheme)
 }
@@ -266,12 +270,12 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 /// longhands: an element keeping its values under changed inherited
 /// variables takes these.
 pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
-	let mut customs: SmallVec<[(&str, &str); 4]> = SmallVec::new();
+	let mut customs = Customs::new();
 	each_declaration::<true>(input, |item| {
 		if let Item::Decl(d) = item
 			&& let DeclValue::Custom { name, value } = &d.value
 		{
-			customs.push((name.as_str(), value.as_str()));
+			declare_custom(&mut customs, name.as_str(), value.as_str());
 		}
 	});
 	let parent = &input.parent.unwrap_or(input.initial).vars;
@@ -290,7 +294,17 @@ fn each_declaration<'a, const CUSTOM_ONLY: bool>(
 	input: &CascadeInput<'a>,
 	mut f: impl FnMut(Item<'a>),
 ) {
-	let mut decl = |d: &'a Declaration| f(Item::Decl(d));
+	let mut important = false;
+	let applies = |d: &Declaration| !CUSTOM_ONLY || matches!(d.value, DeclValue::Custom { .. });
+	let mut normal = |d: &'a Declaration, hint: bool| {
+		if applies(d) {
+			if d.important && !hint {
+				important = true;
+			} else {
+				f(Item::Decl(d));
+			}
+		}
+	};
 	let mut hints = Some(input.hints);
 	for m in input
 		.matched
@@ -300,29 +314,30 @@ fn each_declaration<'a, const CUSTOM_ONLY: bool>(
 		if m.rule.origin == SheetOrigin::Author
 			&& let Some(hints) = hints.take()
 		{
-			hints.iter().for_each(&mut decl);
+			hints.iter().for_each(|d| normal(d, true));
 		}
 		if CUSTOM_ONLY && !m.rule.has_custom() {
 			continue;
 		}
-		m.rule
-			.declarations()
-			.iter()
-			.filter(|d| !d.important)
-			.for_each(&mut decl);
+		m.rule.declarations().iter().for_each(|d| normal(d, false));
 	}
-	hints.unwrap_or_default().iter().for_each(&mut decl);
+	hints.unwrap_or_default().iter().for_each(|d| normal(d, true));
 	if let Some(inline) = input.inline {
-		inline
-			.rest()
-			.iter()
-			.filter(|d| !d.important)
-			.for_each(&mut decl);
+		inline.rest().iter().for_each(|d| normal(d, false));
 		if !CUSTOM_ONLY {
 			inline.slotted().for_each(|p| f(Item::Slot(p)));
 		}
 	}
-	let mut decl = |d: &'a Declaration| f(Item::Decl(d));
+	// Most styles have no applicable `!important` declarations. Don't
+	// regroup and walk the same matches a second time in that case.
+	if !important {
+		return;
+	}
+	let mut decl = |d: &'a Declaration| {
+		if d.important && applies(d) {
+			f(Item::Decl(d));
+		}
+	};
 	let mut inline = input.inline;
 	let ranks = input
 		.matched
@@ -331,11 +346,7 @@ fn each_declaration<'a, const CUSTOM_ONLY: bool>(
 		if rank[0].rule.origin.above_inline()
 			&& let Some(inline) = inline.take()
 		{
-			inline
-				.rest()
-				.iter()
-				.filter(|d| d.important)
-				.for_each(&mut decl);
+			inline.rest().iter().for_each(&mut decl);
 		}
 		for m in rank
 			.iter()
@@ -344,19 +355,11 @@ fn each_declaration<'a, const CUSTOM_ONLY: bool>(
 			if CUSTOM_ONLY && !m.rule.has_custom() {
 				continue;
 			}
-			m.rule
-				.declarations()
-				.iter()
-				.filter(|d| d.important)
-				.for_each(&mut decl);
+			m.rule.declarations().iter().for_each(&mut decl);
 		}
 	}
 	if let Some(inline) = inline {
-		inline
-			.rest()
-			.iter()
-			.filter(|d| d.important)
-			.for_each(&mut decl);
+		inline.rest().iter().for_each(&mut decl);
 	}
 }
 
@@ -370,15 +373,8 @@ fn custom_properties(
 	if customs.is_empty() {
 		return Rc::clone(parent);
 	}
-	let mut own: SmallVec<[(&str, &str); 4]> = SmallVec::new();
-	for &(name, raw) in customs {
-		match own.iter_mut().find(|(n, _)| *n == name) {
-			Some(entry) => entry.1 = raw,
-			None => own.push((name, raw)),
-		}
-	}
 	let get = |name: &str| parent.get(name).map(Rc::as_ref);
-	let lookup = |name: &str| match own.iter().find(|(n, _)| *n == name) {
+	let lookup = |name: &str| match customs.iter().find(|(n, _)| *n == name) {
 		Some(&(_, raw)) => match raw.trim() {
 			"initial" => None,
 			"inherit" | "unset" => get(name),
@@ -387,7 +383,7 @@ fn custom_properties(
 		None => get(name),
 	};
 	// The values stay borrowed until they go into a new map.
-	let values: SmallVec<[Own<'_>; 4]> = own
+	let values: SmallVec<[Own<'_>; 4]> = customs
 		.iter()
 		.map(|&(name, raw)| {
 			let value = match raw.trim() {
@@ -415,6 +411,17 @@ fn custom_properties(
 /// A custom property an element declares and its substituted value (`None`:
 /// guaranteed-invalid), borrowed until it goes into a new map.
 type Own<'a> = (&'a str, Option<Cow<'a, str>>);
+
+/// One winning custom property declaration per name, in first-seen order.
+type Customs<'a> = SmallVec<[(&'a str, &'a str); 4]>;
+
+/// Records the higher-priority declaration without moving the name.
+fn declare_custom<'a>(customs: &mut Customs<'a>, name: &'a str, raw: &'a str) {
+	match customs.iter_mut().find(|(n, _)| *n == name) {
+		Some(entry) => entry.1 = raw,
+		None => customs.push((name, raw)),
+	}
+}
 
 /// Fast ASCII check for a `var(` substring (case-insensitive).
 /// `css::substitute_vars` scans for literal `var(` (not CSS-escaped names) and
@@ -815,7 +822,7 @@ fn resolve_kept(
 ) -> (Option<Expanded>, bool) {
 	let dark = scheme == Scheme::Dark;
 	let raw_addr = raw.as_ptr().addr();
-	let key = (property, dark, Rc::as_ptr(vars).addr(), raw_addr, raw.len());
+	let key = || (property, dark, Rc::as_ptr(vars).addr(), raw_addr, raw.len());
 	let (base_addr, delta_bits) = vars.base_key();
 	let base_key = (property, dark, base_addr, raw_addr, raw.len());
 	let registrations = css::registrations();
@@ -825,10 +832,13 @@ fn resolve_kept(
 			memo.base_entries.clear();
 			memo.registrations = registrations;
 		}
-		if let Some(hit) = memo
-			.entries
-			.get(&key)
-			.filter(|hit| std::ptr::eq(hit.vars.as_ptr(), Rc::as_ptr(vars)) && *hit.raw == *raw)
+		// An exact-map entry is only ever stored when a delta affects
+		// resolution. Maps with no overrides can go straight to the base.
+		if delta_bits != 0
+			&& let Some(hit) = memo
+				.entries
+				.get(&key())
+				.filter(|hit| std::ptr::eq(hit.vars.as_ptr(), Rc::as_ptr(vars)) && *hit.raw == *raw)
 		{
 			return Some((hit.expanded.clone(), hit.picked));
 		}
@@ -854,9 +864,8 @@ fn resolve_kept(
 			memo.base_entries.clear();
 		}
 		if (reads & delta_bits) == 0 {
-			let (_, base, _) = vars.base_weak();
 			memo.base_entries.insert(base_key, BaseResolution {
-				base,
+				base: vars.base_weak(),
 				raw: raw.into(),
 				reads,
 				expanded: expanded.clone(),
@@ -869,7 +878,7 @@ fn resolve_kept(
 				expanded: expanded.clone(),
 				picked,
 			};
-			memo.entries.insert(key, resolution);
+			memo.entries.insert(key(), resolution);
 		}
 	});
 	(expanded, picked)

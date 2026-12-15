@@ -215,6 +215,11 @@ struct NodeCache {
 	sig:                 MatchSig,
 	/// Inline declarations were present at the last cascade.
 	had_inline:          bool,
+	/// CSS registrations and SVG scope when the base was last cascaded.
+	base_registrations:  usize,
+	base_svg_content:    bool,
+	/// The base read a normally reset value from the parent.
+	base_reads_reset:    bool,
 	/// The element's custom properties are not simply its parent's (it
 	/// declares some): what changed in them is not what changed in the
 	/// parent's ([`VarMask::between`]).
@@ -1247,6 +1252,20 @@ fn element_rules_eq(kept: &[Matched], all: &[Matched]) -> bool {
 	}
 	iter.next().is_none()
 }
+
+/// An element's ordinary cascade reads the ordered rules, not the selector
+/// specificity or scope proximity that put them in that order.
+fn same_base_rules(a: &[Matched], b: &[Matched]) -> bool {
+	fn rules(matched: &[Matched]) -> impl Iterator<Item = &Rc<Rule>> {
+		matched
+			.iter()
+			.filter(|m| m.pseudo.is_none() && !m.rule.starting)
+			.map(|m| &m.rule)
+	}
+	let mut b = rules(b);
+	rules(a).all(|a| b.next().is_some_and(|b| Rc::ptr_eq(a, b))) && b.next().is_none()
+}
+
 impl Walk {
 	/// Could any active selector's subject occur in this inclusive subtree?
 	const fn subjects_reach(&self, cache: &NodeCache) -> bool {
@@ -1278,7 +1297,7 @@ impl Walk {
 		node: NodeId,
 		parent: &Rc<ComputedStyle>,
 		blockify: bool,
-	) -> Option<Rc<ComputedStyle>> {
+	) -> Option<(Rc<ComputedStyle>, bool)> {
 		if self.shared.is_empty() {
 			return None;
 		}
@@ -1302,11 +1321,11 @@ impl Walk {
 				s.first || Rc::ptr_eq(&s.style.vars, &parent.vars)
 			};
 			if vars_ok && element_rules_eq(&s.matched, matched) && s.reads_like(parent) {
-				let style = Rc::clone(&s.style);
+				let hit = (Rc::clone(&s.style), s.reads_reset);
 				if way > 0 {
 					self.shared[base..=base + way].rotate_right(1);
 				}
-				return Some(style);
+				return Some(hit);
 			}
 		}
 		None
@@ -2935,6 +2954,27 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	}
 
 	let display_before = n.style.computed.keyword(Property::Display);
+	let subjects = walk.subjects.len();
+	if clean
+		&& !recascade
+		&& adopt.is_none()
+		&& !revar
+		&& !retime
+		&& !pass.full
+		&& !pass.fresh
+		&& !walk.reading_path
+	{
+		// The local style and animation inputs are already current. Only
+		// descend, preserving placement, subject and deferred replay work.
+		let deferred = DeferredPlan {
+			full:    false,
+			rematch: rematch_below,
+			change:  Change::default(),
+			dirty:   flags.contains(Dirty::DESCENDANT),
+			display: display_before,
+		};
+		return enter_children(doc, node, pass, walk, subjects, styled, deferred);
+	}
 	let parent = n.parent;
 	// Read once: the re-match block and the cascade below both need them.
 	let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
@@ -2946,7 +2986,6 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		(!walk.reading_path && pass.rematch) || resibling_below || rematch_below;
 	let rematch = pass.rematch || resibling || subject;
 	let mut need_cascade = recascade || !styled || cascade_dirty;
-	let subjects = walk.subjects.len();
 	let mut moved = false;
 	let mut rules_changed = false;
 	if rematch || style_dirty {
@@ -2995,20 +3034,24 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		// A moved element inherits from a new parent.
 		need_cascade |= moved;
 		rules_changed = cache.matched != matched;
-		// With the same rules the cascade reads what it read before unless
-		// the inline declarations changed, which comes with `Dirty::CASCADE`
-		// (or as them appearing or going), or the presentational hints did,
-		// with the element's attributes (`Dirty::STYLE`). An element
-		// catching up after hiding with either still runs it, to start its
-		// CSS animations from the result.
+		// Pseudo/starting rules and match metadata still get published, but
+		// don't feed the ordinary cascade. Retain the old recascade if its
+		// other inputs could have changed (including viewport readers also
+		// marked for matching and resets taken via explicit inheritance).
 		let declares = has_inline || cache.had_inline || hinted;
-		if rules_changed
+		need_cascade = need_cascade
 			|| has_inline != cache.had_inline
 			|| (hinted && style_dirty)
 			|| (declares && pass.fresh)
-		{
-			need_cascade = true;
-		}
+			|| (rules_changed
+				&& (declares
+					|| pass.fresh
+					|| pass.parent_changed
+					|| cache.base_reads_reset
+					|| n.style.base.reads_viewport
+					|| cache.base_registrations != css::registrations()
+					|| cache.base_svg_content != doc.is_svg_content(node)
+					|| !same_base_rules(&cache.matched, &matched)));
 		let n = &mut doc.nodes[node];
 		let cache = &mut n.style.cache;
 		if rules_changed {
@@ -3078,6 +3121,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let n = &doc.nodes[node];
 		let parent_style = parent.map(|p| Rc::clone(&doc.nodes[p].style.computed));
 		let blockify = node == root || parent_style.as_deref().is_some_and(is_flex_or_grid);
+		let svg_content = doc.is_svg_content(node);
 		// Without inline style, presentational hints (SVG) or an animation,
 		// the element's cascade reads only what an earlier element's may have
 		// read: identical siblings (code tokens, list rows) take one style.
@@ -3087,8 +3131,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			.filter(|_| shares)
 			.and_then(|p| walk.shared_style(doc, node, p, blockify));
 		let reused = shared.is_some();
-		let mut reads_reset = false;
-		let new = if let Some(style) = shared {
+		let reads_reset;
+		let new = if let Some((style, reset)) = shared {
+			reads_reset = reset;
 			Cascaded::Shared(style)
 		} else {
 			let hints = if hinted {
@@ -3106,7 +3151,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				initial: &doc.styles.initial,
 				lengths: lengths(doc, node == root),
 				blockify,
-				svg_content: doc.is_svg_content(node),
+				svg_content,
 				old_vars: styled.then_some(&n.style.base.vars),
 				old_values: styled.then_some(&n.style.base.values),
 				reads_reset: Cell::new(false),
@@ -3143,6 +3188,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let cache = &mut doc.nodes[node].style.cache;
 		cache.own_vars = own_vars;
 		cache.had_inline = has_inline;
+		cache.base_registrations = walk.shared_registrations;
+		cache.base_svg_content = svg_content;
+		cache.base_reads_reset = reads_reset;
 		if shares
 			&& !reused
 			&& let Some(parent) = parent_style
@@ -3174,15 +3222,20 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	if retimed {
 		anim::retime(doc, node);
 	}
-	let animated = animated || retimed;
-	let old_root = (node == doc.root()).then(|| Rc::clone(&doc.nodes[node].style.computed));
-	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
+	let animated = animated || retimed || pass.fresh;
+	let change = if base_changed || animated || !styled {
+		let old_root = (node == doc.root()).then(|| Rc::clone(&doc.nodes[node].style.computed));
+		let change = finalize(doc, node, base_changed, animated, !styled, vars);
+		if change.changed
+			&& let Some(old) = old_root
+		{
+			root_length_basis_changed(doc, walk, &old);
+		}
+		change
+	} else {
+		Change::default()
+	};
 	rematch_children |= change.query;
-	if change.changed
-		&& let Some(old) = old_root
-	{
-		root_length_basis_changed(doc, walk, &old);
-	}
 	doc.nodes[node].style.cache.styled = true;
 	let none = doc.nodes[node]
 		.style
@@ -3226,7 +3279,10 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	if pseudo {
 		update_pseudo_styles(doc, node);
 	}
-	note_lengths(doc, node);
+	// The reader sets depend only on the settled base, overlay and pseudos.
+	if base_changed || change.changed || pseudo {
+		note_lengths(doc, node);
+	}
 	if (pseudo || style_dirty) && (had || generated(&doc.nodes[node].style)) {
 		sync_generated(doc, node);
 	}
@@ -3262,13 +3318,28 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		full: pass.full,
 		rematch: rematch_children,
 		change,
-		// Retimed animations below ([`retime_below`]) mark it too.
+			// Retimed animations below ([`retime_below`]) mark it too.
 		dirty: doc.nodes[node].dirty.contains(Dirty::DESCENDANT),
 		display: display_before,
 	};
+	enter_children(doc, node, pass, walk, subjects, styled, deferred)
+}
+
+/// Carries the element's settled style into its children, including work
+/// omitted by a hidden pass or an earlier path-only read.
+fn enter_children(
+	doc: &mut Document,
+	node: NodeId,
+	pass: Pass,
+	walk: &mut Walk,
+	subjects: usize,
+	styled: bool,
+	deferred: DeferredPlan,
+) -> Option<Frame> {
 	if defer_children(doc, node, pass.force, subjects, deferred, walk) {
 		return None;
 	}
+	let mut change = deferred.change;
 	let display = doc.nodes[node].style.computed.keyword(Property::Display);
 	let cache = &mut doc.nodes[node].style.cache;
 	let replay = std::mem::take(&mut cache.deferred);
@@ -3344,7 +3415,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	};
 	let plan = ChildPlan {
 		full: pass.full || replay_full,
-		rematch: rematch_children || replay_rematch,
+		rematch: deferred.rematch || replay_rematch,
 		shifted,
 		shifted_back: resized && doc.styles.deps.placed.after,
 		edge_changed,
@@ -3947,33 +4018,28 @@ fn finalize(
 		return Change::default();
 	}
 	let n = &doc.nodes[node];
-	let base = Rc::clone(&n.style.base);
-	let anim_overlay = n.anim.overlay();
 	let mut overlay: Longhands = [0; WORDS];
-	let computed = if anim_overlay.is_empty() {
-		base
-	} else {
-		let mut overlaid = false;
-		for (property, value) in anim_overlay {
-			let i = property.index();
-			overlay[i / 64] |= 1 << (i % 64);
-			overlaid |= !groups::value_eq(base.get(*property), value);
-		}
-		if overlaid {
-			let mut effective = (*base).clone();
-			overlay_lengths(doc, node, &mut effective);
-			Rc::new(effective)
-		} else {
-			base
-		}
-	};
-	let candidates: Longhands = std::array::from_fn(|i| overlay[i] | n.style.cache.overlay[i]);
-	let old = Rc::clone(&doc.nodes[node].style.computed);
-	doc.nodes[node].style.cache.overlay = overlay;
-	if !first && Rc::ptr_eq(&old, &computed) {
+	let mut overlaid = false;
+	for (property, value) in n.anim.overlay() {
+		let i = property.index();
+		overlay[i / 64] |= 1 << (i % 64);
+		overlaid |= !groups::value_eq(n.style.base.get(*property), value);
+	}
+	let effective = overlaid.then(|| {
+		let mut effective = (*n.style.base).clone();
+		overlay_lengths(doc, node, &mut effective);
+		Rc::new(effective)
+	});
+	let style = &mut doc.nodes[node].style;
+	let previous = std::mem::replace(&mut style.cache.overlay, overlay);
+	if !first && Rc::ptr_eq(&style.computed, effective.as_ref().unwrap_or(&style.base)) {
 		return Change::default();
 	}
-	if base_changed || first || !promotion_neutral(&candidates) {
+	let old = Rc::clone(&style.computed);
+	let computed = effective.unwrap_or_else(|| Rc::clone(&style.base));
+	let candidates = (!base_changed && !first)
+		.then(|| std::array::from_fn(|i| overlay[i] | previous[i]));
+	if candidates.as_ref().is_none_or(|set| !promotion_neutral(set)) {
 		doc.paint.invalidate_promotion();
 	}
 	let (invalidation, inherit, prune) = if first {
@@ -3984,7 +4050,7 @@ fn finalize(
 			&computed,
 			&doc.styles.explicit_inherit.get(),
 			vars,
-			(!base_changed).then_some(&candidates),
+			candidates.as_ref(),
 		)
 	};
 	match invalidation {
@@ -4195,14 +4261,21 @@ fn diff(
 	let mut invalidation = Invalidation::None;
 	let mut inherit = false;
 	let mut changed: Longhands = [0; WORDS];
-	old.values.for_each_difference(&new.values, |p| {
-		if candidates.is_none_or(|set| has_longhand(set, p)) {
-			let i = p.index();
-			invalidation = invalidation.max(p.invalidation());
-			inherit |= p.inherited() || has_longhand(explicit_inherit, p) || p == Property::Display;
-			changed[i / 64] |= 1 << (i % 64);
-		}
-	});
+	let mut record = |p: Property| {
+		let i = p.index();
+		invalidation = invalidation.max(p.invalidation());
+		inherit |= p.inherited() || has_longhand(explicit_inherit, p) || p == Property::Display;
+		changed[i / 64] |= 1 << (i % 64);
+	};
+	if let Some(candidates) = candidates {
+		for_each_longhand(candidates, |p| {
+			if old.values.differs_at(&new.values, p) {
+				record(p);
+			}
+		});
+	} else {
+		old.values.for_each_difference(&new.values, record);
+	}
 	let prunable = ![Property::FontSize, Property::FontWeight]
 		.into_iter()
 		.any(|p| has_longhand(&changed, p));
@@ -5392,6 +5465,26 @@ mod incremental {
 	/// A length of the node's computed style in px, after a restyle.
 	fn px(doc: &mut Document, node: NodeId, p: Property) -> f32 {
 		computed(doc, node).px(p, 0.0)
+	}
+
+	#[test]
+	fn matching_only_a_pseudo_and_reordering_element_rules_both_take_effect() {
+		let mut doc = doc_with(
+			".row, .row.hot {width:24px}
+			 .row {width:12px}
+			 .row.show::before {content:'visible'}",
+		);
+		let body = doc.body();
+		let row = el(&mut doc, body, Tag::Div, "row");
+		assert_eq!(px(&mut doc, row, Property::Width), 12.0);
+		assert!(doc.node(row).style.before.is_none());
+
+		doc.add_class(row, "show");
+		assert_eq!(px(&mut doc, row, Property::Width), 12.0);
+		assert!(doc.node(row).style.before.is_some(), "pseudo rules changed independently");
+
+		doc.add_class(row, "hot");
+		assert_eq!(px(&mut doc, row, Property::Width), 24.0, "the same rules changed order");
 	}
 
 	#[test]
