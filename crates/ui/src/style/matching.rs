@@ -2,15 +2,15 @@
 //! the ancestor bloom filter used while restyling.
 
 use std::{
-	borrow::Cow,
 	cell::RefCell,
 	fmt::{self, Write},
-	hash::{Hash, Hasher},
+	hash::{BuildHasher, Hash, Hasher},
 	rc::Rc,
 };
 
+use hashbrown::{HashTable, hash_table::Entry};
 use smallvec::SmallVec;
-use stencil_hash::{HashMap, HashSet};
+use stencil_hash::{FixedState, HashMap, HashSet};
 
 use crate::{
 	Atom, AttrValue, Document, ElementState, Node, NodeId, Nodes, Tag,
@@ -183,11 +183,12 @@ impl Alternative {
 		let parts = &self.0;
 		let last = parts.len() - 1;
 		for (j, (_, compound)) in parts[..last].iter().enumerate() {
-			compound.record_contexts(false, deps);
-			let beside = parts[j + 1].0.is_sibling();
-			let impact = HasImpact::of(compound, &parts[j + 1..], subject);
-			compound.record_has(&Relaxed::default(), None, &impact, deps);
-			if beside {
+			if !compound.pseudo.is_empty() {
+				compound.record_contexts(false, deps);
+				let impact = HasImpact::of(compound, &parts[j + 1..], subject);
+				compound.record_has(&Relaxed::default(), None, &impact, deps);
+			}
+			if parts[j + 1].0.is_sibling() {
 				compound.record_sibling(deps);
 			} else {
 				let below = if subject {
@@ -1329,8 +1330,9 @@ pub(super) struct AncestorDeps {
 	/// contexts (which may stand outside an anchor's subtree).
 	has_states:          HasStates,
 	has_context_states:  u32,
-	/// Interned subjects of the entries.
-	subjects:            HashSet<Subject>,
+	/// Interned subjects of the entries and their hashes (reused on table
+	/// growth, without visiting the compounds again).
+	subjects:            HashTable<(u64, Subject)>,
 	/// Every descendant entry added, by feature, filter and subject address
 	/// ([`AncestorDeps::add_descendant`]): adding one stays O(1) instead of
 	/// scanning its list, which made compiling large sheets quadratic.
@@ -1487,30 +1489,43 @@ impl AncestorDeps {
 	/// descendant step (`.on .list *`) would search each element's
 	/// ancestors, so the whole subtree re-matches instead.
 	fn intern(&mut self, parts: &[(Combinator, CompiledCompound)]) -> Option<Subject> {
-		// The compounds after the last keyed one: all of them when none is,
-		// the first one's link to the ancestor compound included.
-		let unkeyed = parts
-			.iter()
-			.rposition(|(_, compound)| compound.keyed())
-			.map_or(0, |keyed| keyed + 1);
-		if parts[unkeyed..]
-			.iter()
-			.any(|(link, _)| *link != Combinator::Child)
-		{
-			return None;
+		// Every link after the last keyed compound must be `>`. When there
+		// is no key, this includes the first link to the ancestor compound.
+		for (link, compound) in parts.iter().rev() {
+			if compound.keyed() {
+				break;
+			}
+			if *link != Combinator::Child {
+				return None;
+			}
 		}
 		// Only `>` links to the ancestor compound are checked (against the
 		// subject's root); any other link is matched as a descendant one.
-		let mut parts = Cow::Borrowed(parts);
-		if !matches!(parts[0].0, Combinator::Child | Combinator::Descendant) {
-			parts.to_mut()[0].0 = Combinator::Descendant;
-		}
-		if let Some(interned) = self.subjects.get(&*parts) {
-			return Some(Rc::clone(interned));
-		}
-		let interned: Subject = parts.into();
-		self.subjects.insert(Rc::clone(&interned));
-		Some(interned)
+		let ((link, head), tail) = parts.split_first().unwrap();
+		let first = match link {
+			Combinator::Child => Combinator::Child,
+			_ => Combinator::Descendant,
+		};
+		let hash = FixedState::default().hash_one((first, head, tail));
+		let entry = self.subjects.entry(
+			hash,
+			|(_, s)| s[0].0 == first && s[0].1 == *head && s[1..] == *tail,
+			|(h, _)| *h,
+		);
+		Some(match entry {
+			Entry::Occupied(e) => Rc::clone(&e.get().1),
+			Entry::Vacant(e) => {
+				let interned: Subject = if first == *link {
+					Rc::from(parts)
+				} else {
+					std::iter::once((first, head.clone()))
+						.chain(tail.iter().cloned())
+						.collect()
+				};
+				e.insert((hash, Rc::clone(&interned)));
+				interned
+			},
+		})
 	}
 
 	/// Interned subjects stay alive in `self.subjects`, so their addresses
@@ -2022,7 +2037,7 @@ impl CompiledSelector {
 				(*combinator, compiled)
 			})
 			.collect();
-		Self::record_path(&parts, deps);
+		Self::record_path(&parts, parts.len(), deps);
 		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
 	}
 
@@ -2047,18 +2062,26 @@ impl CompiledSelector {
 			return;
 		}
 		let path = [self.parts.as_ref(), subject.parts.as_ref()].concat();
-		Self::record_path(&path, deps);
+		// Descendant entries entirely within the subject use the same
+		// compound and suffix as before the join. The other dependency
+		// passes still see the full path, including the boundary prefix.
+		Self::record_path(&path, self.parts.len(), deps);
 	}
 
-	fn record_path(parts: &[(Combinator, CompiledCompound)], deps: &mut AncestorDeps) {
+	fn record_path(
+		parts: &[(Combinator, CompiledCompound)],
+		new_ancestors: usize,
+		deps: &mut AncestorDeps,
+	) {
 		let last = parts.len().saturating_sub(1);
 		// Descendant invalidation sets: every compound linked to its successor
 		// by a child or descendant step is an ancestor of the subject (the
 		// successor being the subject, an ancestor of it or a sibling of one).
 		// Compounds before a `+` or `~` are siblings: the sibling signatures
 		// cover them.
-		if last > 0 && !parts.iter().any(|(_, c)| c.never) {
-			for i in 0..last {
+		let ancestors = new_ancestors.min(last);
+		if ancestors > 0 && !parts.iter().any(|(_, c)| c.never) {
+			for i in 0..ancestors {
 				if !parts[i + 1].0.is_sibling() {
 					let subject = deps.intern(&parts[i + 1..]);
 					parts[i]
@@ -2068,18 +2091,19 @@ impl CompiledSelector {
 			}
 		}
 		for (i, (combinator, compound)) in parts.iter().enumerate() {
-			let parent = (i > 0 && *combinator == Combinator::Child).then(|| &parts[i - 1].1);
-			compound.record_empty(&Relaxed::default(), parent, &mut deps.empty);
 			if combinator.is_sibling() && i > 0 {
 				parts[i - 1].1.record_sibling(deps);
 			}
+			if compound.pseudo.is_empty() {
+				continue;
+			}
+			let parent = (i > 0 && *combinator == Combinator::Child).then(|| &parts[i - 1].1);
+			compound.record_empty(&Relaxed::default(), parent, &mut deps.empty);
 			compound.record_of_filters(deps);
 			if !compound.never {
 				compound.record_contexts(i == last, deps);
 				let impact = HasImpact::of(compound, &parts[i + 1..], true);
-				let parent_attr = (i > 0 && *combinator == Combinator::Child)
-					.then(|| PrefixIndex::attr_key(&parts[i - 1].1))
-					.flatten();
+				let parent_attr = parent.and_then(PrefixIndex::attr_key);
 				compound.record_has(&Relaxed::default(), parent_attr, &impact, deps);
 			}
 		}
