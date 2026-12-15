@@ -969,7 +969,9 @@
 		.cy-orb {
 			box-sizing: content-box;
 			padding: 11px;
-			margin: -11px;
+			/* the padding draws (its glass disc and rim grow to 44px): the field
+			   keeps the pill's gap from that, not from the 22px orb inside */
+			margin: -11px 0 -11px -11px;
 		}
 		.cy-mic,
 		.cy-spin {

@@ -181,6 +181,7 @@ versions (`src/changelog.rs`).
 - Files on iPhone keeps its bar below the status bar, so Back works again
 - Swiping over Files rows with a finger scrolls them instead of moving files
 - In the model sheet on phones, what you type in the search no longer runs under the button at its left
+- Carly's orb no longer touches the words beside it in her bar on phones
 
 #### macOS
 
