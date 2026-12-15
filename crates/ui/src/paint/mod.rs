@@ -895,55 +895,58 @@ fn canvas_layer(window: gfx::Rect, density: f32) -> gfx::Layer {
 #[derive(Debug)]
 struct Fragmented {
 	/// The renderer canvas its recordings draw into.
-	id:         gfx::FragmentId,
+	id:           gfx::FragmentId,
 	/// The last recording.
-	last:       Option<Arc<gfx::Fragment>>,
+	last:         Option<Arc<gfx::Fragment>>,
 	/// The recording before `last` while the root records build after
 	/// build: the renderer still holds `last` when the next one records, but
 	/// has let this one go, so its buffers record the next.
-	spare:      Option<Arc<gfx::Fragment>>,
+	spare:        Option<Arc<gfx::Fragment>>,
 	/// Consecutive reused builds since `spare` was populated; keeps `spare`
 	/// warm across short pauses before releasing its buffers.
-	spare_idle: u8,
+	spare_idle:   u8,
 	/// Version of the last recording made for `id` (0 before any): the next
 	/// one takes the version after it, also across a fragment turned off
 	/// and on again, so the renderer replans its canvas.
-	version:    u64,
+	version:      u64,
 	/// Replay environment of the fragment's own local grid.
-	env:        Option<PaintEnvKey>,
+	env:          Option<PaintEnvKey>,
+	/// Border box in the recording's pixel grid. A windowed root keeps
+	/// its subpixel origin on each axis until that dimension changes.
+	recorded_box: gfx::Rect,
 	/// Something `last` shows changed since it was recorded: a repaint in
 	/// the subtree (`stale_from`), or a change without one (an image it
 	/// samples, a retained raster an extension draws, a box placed anew),
 	/// each short of what barrier roots inside record themselves
 	/// (`stale_up`).
-	stale:      bool,
+	stale:        bool,
 	/// How it was last drawn through its recording at a translation (in a
 	/// layer of its own or without one): then it is a barrier, recording a
 	/// change inside it alone while the recording around it stays (drawing
 	/// its newest recording,
 	/// [`gfx::Renderer::publish_fragment`]) as long as it is drawn there
 	/// alike. `None` otherwise.
-	barrier:    Option<Placement>,
+	barrier:      Option<Placement>,
 	/// The images `last` samples itself (not through the fragments it
 	/// references, which list their own), with their versions then.
-	images:     Vec<(gfx::ImageId, Option<u64>)>,
+	images:       Vec<(gfx::ImageId, Option<u64>)>,
 	/// The build that last referenced or recorded it.
-	used:       u64,
+	used:         u64,
 	/// The build that last tried to draw this root in its normal paint order.
-	attempted:  u64,
+	attempted:    u64,
 	/// Records only a window of it around what shows
 	/// ([`Recording::Windowed`]).
-	windowed:   bool,
+	windowed:     bool,
 	/// The part of its border-box space `last` holds, or `None` for its
 	/// whole subtree (`full`).
-	window:     Option<gfx::Rect>,
+	window:       Option<gfx::Rect>,
 	/// The part of its border-box space a recording of its whole subtree
 	/// held when `last` was one: its border box and the ink overflowing it
 	/// (`emit::overflow_window`).
-	full:       gfx::Rect,
+	full:         gfx::Rect,
 	/// The shown part of a windowed root, in its border-box space, as
 	/// clipped by the recording that draws it.
-	seen:       Option<gfx::Rect>,
+	seen:         Option<gfx::Rect>,
 }
 
 impl Fragmented {
@@ -962,6 +965,7 @@ impl Fragmented {
 			spare_idle: 0,
 			version,
 			env: None,
+			recorded_box: gfx::Rect::ZERO,
 			stale: false,
 			barrier: None,
 			images: Vec::new(),
@@ -3106,7 +3110,7 @@ mod tests {
 		assert_eq!(paint(&mut doc, 16.0), (1, 0), "the shown part left the first window");
 		let grown = doc.fragment(rows).expect("recorded");
 		assert!(grown.size.h < 2000.0, "the window holds {:?} of the rows", grown.size);
-		for (i, top) in [-30.0, -60.0, -40.0].into_iter().enumerate() {
+		for (i, top) in [-30.2, -60.3, -40.0].into_iter().enumerate() {
 			doc.style(host).set(Property::Top, top);
 			let t = 32.0 + 16.0 * f64::from(u8::try_from(i).unwrap_or(0));
 			assert_eq!(paint(&mut doc, t), (0, 1), "moved to {top} inside the window");
@@ -3126,6 +3130,32 @@ mod tests {
 			ours == render(&mut fresh, &gpu, &mut fresh_renderer),
 			"the moved recording paints like a fresh one"
 		);
+	}
+
+	/// Collapsing space above a bottom-pinned transcript moves the host
+	/// and the rows inside it in opposite directions. A stationary line
+	/// must stay on the same device pixels throughout the reflow.
+	#[test]
+	fn windowed_reflow_keeps_pinned_rows_still() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for scale in [1.0, 2.0] {
+			let mut doc = Document::new();
+			let [host, rows] = windowed_page(&mut doc, 0.0);
+			doc.set_viewport(240.0, 140.0, scale);
+			let mut frame = |padding: f32, time| {
+				doc.style(rows).set(Property::PaddingTop, padding);
+				doc.style(host).set(Property::Top, -1899.7 - padding);
+				doc.update(time);
+				doc.scene(&gpu, &mut renderer);
+				render(&mut doc, &gpu, &mut renderer)
+			};
+			let pinned = frame(20.0, 0.0);
+			for (i, padding) in (1..).zip([12.6, 8.3, 4.7, 0.0]) {
+				let image = frame(padding, f64::from(i) * 16.0);
+				assert!(image == pinned, "pinned rows shifted at {padding}px, {scale}x");
+			}
+		}
 	}
 
 	/// Restyling a row outside a windowed root's recorded window keeps the

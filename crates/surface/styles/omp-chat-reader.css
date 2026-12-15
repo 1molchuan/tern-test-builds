@@ -892,6 +892,11 @@
 			--rd-intro: braille;
 		}
 	}
+	/* The opening frame is also the prelude to a resume. Reveal the
+	   centered layout with the aurora, not before it. Input is live already. */
+	:scope.sf-fresh:not(.sf-compact):is(.sf-main, .sf-dock) {
+		animation: rd-fade-in 0.14s var(--out) 0.1s backwards;
+	}
 	:scope .sf-slot {
 		position: relative;
 		flex: none;
@@ -1178,6 +1183,23 @@
 	}
 	to {
 		opacity: 0;
+	}
+}
+
+/* A restored conversation opens directly at its end. Only a first send
+   takes the composer and welcome from the middle to their resting places. */
+.tv-block:has(> .sf-main.sf-restoring),
+.tv-dock:has(> .sf-dock.sf-restoring) {
+	transition: none;
+}
+@scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console) {
+	:scope.sf-restoring {
+		--rd-glide: 0s;
+		.sf-slot::before,
+		.sf-slot::after,
+		.sf-col[data-role^='omp.editor'] {
+			transition: none;
+		}
 	}
 }
 

@@ -331,6 +331,41 @@ struct Transform {
 }
 
 impl Transform {
+	/// A windowed recording can reflow against a fixed edge. Carry the
+	/// placement remainder into the resized axis so its contents and the
+	/// compensating move round together. A scroll alone must keep the
+	/// recorded grid: it moves all the rows as one, without repainting.
+	fn local_origin(&self, doc: &Document, records: bool, residual: Vec2) -> Vec2 {
+		if !records {
+			return residual;
+		}
+		let fragments = doc.paint.fragments.borrow();
+		let state = &fragments[&self.node];
+		if !state.windowed {
+			return Vec2::ZERO;
+		}
+		if state
+			.env
+			.is_none_or(|env| env.device != doc.scale.to_bits())
+		{
+			return residual;
+		}
+		let last = state.recorded_box;
+		let layout = &doc.node(self.node).layout;
+		Vec2::new(
+			if layout.width == last.w {
+				last.x
+			} else {
+				residual.x
+			},
+			if layout.height == last.h {
+				last.y
+			} else {
+				residual.y
+			},
+		)
+	}
+
 	/// Recomputes `local` and `persp` from the boxes' current sizes. `false`
 	/// when either is gone (an identity transform).
 	fn refresh(&mut self, doc: &Document, records: bool) -> bool {
@@ -1887,7 +1922,7 @@ impl Plan {
 							.expect("transformed context")
 							.slots
 							.local;
-						self.geos[local as usize].origin = if records { Vec2::ZERO } else { residual };
+						self.geos[local as usize].origin = t.local_origin(doc, records, residual);
 						local
 					},
 					Outcome::Folded(geo) => geo,
@@ -2490,10 +2525,7 @@ impl Plan {
 				}
 				let s = Self::fill(&mut self.spaces, &mut self.live, slot, Space::VIEWPORT);
 				space = Some(s);
-				// Moving a fragment must not change its recording.
-				if !records {
-					local_origin = residual;
-				}
+				local_origin = t.local_origin(doc, records, residual);
 				Outcome::Space(s)
 			};
 			self.steps.push(Step::Transform { transform, outcome });

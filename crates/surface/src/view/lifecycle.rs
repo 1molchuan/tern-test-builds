@@ -363,12 +363,22 @@ impl View {
 		let chat_skin = !is_output(surface) && surface.chat_styled();
 		st.look.skin = chat_skin.then_some(env.chat);
 		let folded = composer_folds(env, st, surface.doc());
-		st.composer.fresh = chat_skin
+		let fresh = chat_skin
 			&& env.chat.docking() == Docking::Floating
 			&& !env.phone
 			&& !env.surfaces.covers(surface)
 			&& env.surfaces.live_id() == Some(surface.key())
 			&& opening(surface.doc()).is_some_and(|opening| opening.welcome.is_some());
+		// The welcome and saved turns can arrive in separate frames.
+		// Place both regions before the first layout that shows history.
+		if st.composer.fresh && !fresh && restoring_history(surface.doc()) {
+			let [main, dock, _] = st.regions;
+			for el in [main, dock] {
+				ui.add_class(el, "sf-restoring");
+				ui.after_layout(el, move |ui| ui.remove_class(el, "sf-restoring"));
+			}
+		}
+		st.composer.fresh = fresh;
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);

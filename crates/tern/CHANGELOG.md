@@ -236,6 +236,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Resuming an omp session opens at the latest reply without the text shaking or the composer sliding down over the conversation
 - Scrolling no longer stutters when the focused chat composer moves out of view in a large workspace
 - Returning to a tab shows omp chats already settled: replies that arrived while away don’t replay, and folded composers stay folded
 - Replies no longer jump up a line and back while they stream in, as when a code block closes or a list starts under a paragraph

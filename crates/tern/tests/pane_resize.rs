@@ -16,8 +16,45 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 /// The bottom of the chat pane's transcript block.
 fn transcript_end(session: &mut Session<Tern>) -> f32 {
 	let ui = &session.app().ui;
-	let block = ui.query_all(".tn-pane.agent .tv-block").expect("block selector")[0];
+	let block = ui
+		.query_all(".tn-pane.agent .tv-block")
+		.expect("block selector")[0];
 	ui.rect_now(block).raw().bottom()
+}
+
+/// omp can send the welcome separately from saved turns. The first
+/// frame showing the reply must already leave room for the dock.
+#[test]
+fn resumed_chat_opens_with_its_reply_and_composer_in_place() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1000.0, height: 700.0, scale: 2.0 };
+	session
+		.open("chat-resume", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	for line in [
+		"ready",
+		"freeze-anims",
+		r#"surface-play "goldens/fixtures/omp-chat.jsonl" until 1"#,
+		"motion-at 40",
+	] {
+		run(&mut session, line);
+	}
+	let positions = |session: &mut Session<Tern>| {
+		let ui = &session.app().ui;
+		[".sf-main .md", ".sf-editor"].map(|selector| {
+			let elements = ui.query_all(selector).expect("chat selector");
+			ui.rect_now(*elements.last().expect("chat element"))
+				.raw()
+				.bottom()
+		})
+	};
+	run(&mut session, r#"surface-play "goldens/fixtures/omp-chat.jsonl" from 1 until 3"#);
+	run(&mut session, "motion-at 80");
+	let opened = positions(&mut session);
+	run(&mut session, "motion-at 700");
+	let settled = positions(&mut session);
+	assert_eq!(opened, settled, "the reply and draft start at their final positions");
 }
 
 #[test]

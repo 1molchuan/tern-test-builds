@@ -1000,7 +1000,7 @@ impl<'a> Emitter<'a> {
 				*self.raster_revision += 1;
 			}
 			self.snap = t;
-			(t, outer.space)
+			(t + inner.origin, outer.space)
 		} else {
 			if let Some(placed) = &mut barrier {
 				placed.layer = Some(layer.clone());
@@ -1118,20 +1118,26 @@ impl<'a> Emitter<'a> {
 		if matches!(n.style.computed.get(Property::ClipPath), crate::css::Value::Url(_)) {
 			return None;
 		}
+		let phase = plan.geos[inner as usize].origin;
 		Some(super::Placement {
-			at,
-			size: gfx::Size::new(n.layout.width, n.layout.height),
+			at:       at + phase,
+			size:     gfx::Size::new(n.layout.width, n.layout.height),
 			windowed: false,
-			window: None,
-			full: self.fragment_overflow(node, overflow),
-			style: Rc::clone(&n.style.computed),
-			layer: None,
+			window:   None,
+			full:     self.fragment_overflow(node, phase, overflow),
+			style:    Rc::clone(&n.style.computed),
+			layer:    None,
 		})
 	}
 
 	/// Measures the root's recording bounds once for its layer and placement.
-	fn fragment_overflow(&self, node: NodeId, overflow: &OnceCell<gfx::Rect>) -> gfx::Rect {
-		*overflow.get_or_init(|| overflow_window(self.doc, node, self.device))
+	fn fragment_overflow(
+		&self,
+		node: NodeId,
+		phase: Vec2,
+		overflow: &OnceCell<gfx::Rect>,
+	) -> gfx::Rect {
+		*overflow.get_or_init(|| overflow_window(self.doc, node, self.device, phase))
 	}
 
 	/// Before painting: the barrier roots that repainted themselves
@@ -1217,8 +1223,8 @@ impl<'a> Emitter<'a> {
 				.zip(now.as_ref())
 				.is_some_and(|(was, now)| was.same(now));
 			let holds_env = || {
-				matches!(plan.items.get(at + 1), Some(Item::Box { geo, .. })
-				if env == Some(self.env(self.device, Vec2::ZERO, plan.geos[*geo as usize].snap)))
+				let g = plan.layer_box(node);
+				env == Some(self.env(self.device, g.origin * self.device, g.snap))
 			};
 			let covers = || {
 				window.is_none_or(|window| {
@@ -1324,13 +1330,15 @@ impl<'a> Emitter<'a> {
 		};
 		let n = self.doc.node(node);
 		let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+		let inner = plan.geos[inner as usize];
+		let phase = inner.origin;
 		// What a recording of the whole subtree covers: the border box and
 		// the ink its subtree paints past it, so a fragment draws what the
 		// subtree painted inline would.
 		let overflow = overflow
 			.filter(|_| density == self.device)
-			.unwrap_or_else(|| overflow_window(self.doc, node, density));
-		let env = self.env(density, Vec2::ZERO, plan.geos[inner as usize].snap);
+			.unwrap_or_else(|| overflow_window(self.doc, node, density, phase));
+		let env = self.env(density, phase * density, inner.snap);
 		let (seen, covered) = {
 			let fragments = self.doc.paint.fragments.borrow();
 			let state = &fragments[&node];
@@ -1411,9 +1419,9 @@ impl<'a> Emitter<'a> {
 					let m = Vec2::new(w.w.min(WINDOW_MARGIN), w.h.min(WINDOW_MARGIN));
 					let grown =
 						gfx::Rect::from_origin_size(w.origin() - m, w.size() + Size::from(m) * 2.0);
-					on_grid(grown.intersect(&ink), density)
+					on_grid(grown.intersect(&ink), density, phase)
 				} else {
-					on_grid(w, density)
+					on_grid(w, density, phase)
 				}
 			})
 		});
@@ -1444,7 +1452,6 @@ impl<'a> Emitter<'a> {
 		recording.clear(stencil_color::Rgba8::TRANSPARENT);
 		std::mem::swap(self.scene, &mut recording);
 		let outer = plan.geos[geo as usize];
-		let inner = plan.geos[inner as usize];
 		let saved = (self.snap, self.bound, self.local);
 		self.local =
 			Some(plan.spaces[inner.space as usize].to_viewport.inverse()).filter(Mat4::is_finite);
@@ -1462,12 +1469,15 @@ impl<'a> Emitter<'a> {
 		self.synced = Some(outer.clip);
 		self.scale = density;
 		self.offset = Vec2::ZERO;
-		let bound = window.outset(self.slack());
+		// The cached window is border-box relative; the scene paints in
+		// the local pixel grid, with the box at `phase` in that grid.
+		let raster = window + phase;
+		let bound = raster.outset(self.slack());
 		self.bound = Some((bound, inner.space, self.clips.layers.len()));
 		self.view = self.cull.then_some((bound, inner.space));
-		let layered = window.x != 0.0 || window.y != 0.0 || density != self.device;
+		let layered = raster.x != 0.0 || raster.y != 0.0 || density != self.device;
 		if layered {
-			self.scene.push_layer(super::canvas_layer(window, density));
+			self.scene.push_layer(super::canvas_layer(raster, density));
 		}
 		self.sync(plan, inner.clip);
 		self.snap = inner.snap;
@@ -1502,6 +1512,7 @@ impl<'a> Emitter<'a> {
 			state.spare_idle = 0;
 			state.version = version;
 			state.env = Some(env);
+			state.recorded_box = whole + phase;
 			state.stale = false;
 			state.images = images;
 			state.window = recorded_window;
@@ -1733,7 +1744,9 @@ impl<'a> Emitter<'a> {
 		} else {
 			let ink = match holds {
 				Holds::Subtree => source_ink(doc, node),
-				Holds::Recording(overflow) => own_ink(n).union(&self.fragment_overflow(node, overflow)),
+				Holds::Recording(overflow) => {
+					own_ink(n).union(&self.fragment_overflow(node, local, overflow))
+				},
 			};
 			ink.translate(local[0], local[1])
 		};
@@ -2539,15 +2552,15 @@ pub(super) fn outside(ink: &gfx::Rect, view: &gfx::Rect) -> bool {
 /// optimization: it must show what painting the subtree inline would. The
 /// overflow is bounded to a viewport's size past each edge, so ink placed
 /// far away (an offscreen menu) never allocates a huge canvas.
-fn overflow_window(doc: &Document, node: NodeId, scale: f32) -> gfx::Rect {
+fn overflow_window(doc: &Document, node: NodeId, scale: f32, phase: Vec2) -> gfx::Rect {
 	let n = doc.node(node);
 	let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
 	let ink = inner_ink(doc, node);
-	if within(&ink, &whole) {
+	if phase == Vec2::ZERO && within(&ink, &whole) {
 		return whole;
 	}
 	let reach = doc.viewport.w.max(doc.viewport.h);
-	on_grid(ink.intersect(&whole.outset(reach)).union(&whole), scale)
+	on_grid(ink.intersect(&whole.outset(reach)).union(&whole), scale, phase)
 }
 
 /// Whether `r` lies within `outer`.
@@ -2559,7 +2572,8 @@ fn within(r: &gfx::Rect, outer: &gfx::Rect) -> bool {
 /// is whole device px at `scale` (one at integer scales): a windowed
 /// fragment's canvas starts on a device pixel, so its window's layer copies
 /// its texels 1:1 and its glyphs snap as they would in place.
-fn on_grid(r: gfx::Rect, scale: f32) -> gfx::Rect {
+fn on_grid(r: gfx::Rect, scale: f32, phase: Vec2) -> gfx::Rect {
+	let r = r + phase;
 	let step = (1..=8u8)
 		.map(f32::from)
 		.find(|k| {
@@ -2571,7 +2585,7 @@ fn on_grid(r: gfx::Rect, scale: f32) -> gfx::Rect {
 	let y = (r.y / step).floor() * step;
 	let right = (r.right() / step).ceil() * step;
 	let bottom = (r.bottom() / step).ceil() * step;
-	gfx::Rect::new(x, y, right - x, bottom - y)
+	gfx::Rect::new(x, y, right - x, bottom - y) - phase
 }
 
 /// Paints box decorations of `node` (styled `style`) over `g`: outer
@@ -3120,12 +3134,15 @@ mod tests {
 		doc.append(c, big);
 		doc.update(0.0);
 		assert_eq!(super::super::hit::hit_test(&doc, 200.0, 50.0), Some(big), "visible overflow");
-		assert!(super::overflow_window(&doc, c, 1.0).w > 100.0);
+		assert!(super::overflow_window(&doc, c, 1.0, gfx::Vec2::ZERO).w > 100.0);
 		doc.add_class(c, "p");
 		doc.update(0.0);
 		assert_ne!(super::super::hit::hit_test(&doc, 200.0, 50.0), Some(big), "clipped");
 		assert_eq!(super::super::hit::hit_test(&doc, 50.0, 50.0), Some(big));
-		assert_eq!(super::overflow_window(&doc, c, 1.0), gfx::Rect::new(0.0, 0.0, 100.0, 100.0));
+		assert_eq!(
+			super::overflow_window(&doc, c, 1.0, gfx::Vec2::ZERO),
+			gfx::Rect::new(0.0, 0.0, 100.0, 100.0)
+		);
 	}
 
 	#[test]

@@ -122,6 +122,27 @@ pub(super) fn opening(doc: &Document) -> Option<Opening<'_>> {
 	Some(Opening { welcome })
 }
 
+/// A welcome followed by a conversation, not a first send. A new prompt
+/// can itself arrive settled, and can already have a streaming reply.
+pub(super) fn restoring_history(doc: &Document) -> bool {
+	let Some(main) = doc.get("main") else {
+		return false;
+	};
+	let mut saw_prompt = false;
+	for node in doc.children(main) {
+		if node.settled() && part::reply_shaped(node) {
+			return true;
+		}
+		if part::chat(node) == Some(part::Chat::Prompt) {
+			if saw_prompt {
+				return true;
+			}
+			saw_prompt = true;
+		}
+	}
+	false
+}
+
 /// The dock's composer column (omp's `omp.editor*`) node in `doc`, if omp
 /// shows one.
 pub fn composer_node<'d>(st: &State, doc: &'d Document) -> Option<&'d Node> {
@@ -337,7 +358,9 @@ pub(super) fn sync_fold(cx: &mut Cx<'_>) {
 				cx.ui.style(row).set(Property::MaxHeight, 0.0);
 			}
 		}
-	} else if flipped && (cx.st.out_of_sight() || rows.iter().all(|&r| !cx.ui.node(r).layout().has_box)) {
+	} else if flipped
+		&& (cx.st.out_of_sight() || rows.iter().all(|&r| !cx.ui.node(r).layout().has_box))
+	{
 		// Nothing showed it folded: it opens at once.
 		cx.st.composer.fold.unfold_end = None;
 		for &row in &rows {
