@@ -1174,6 +1174,10 @@ fn mark_local(commits: &mut [Commit], unpushed: Option<&HashSet<String>>) {
 /// Attaches ref labels: detached `HEAD`, branches (a local and the
 /// same-named remote-tracking branches at one commit share a label), tags,
 /// linked worktrees.
+///
+/// Only refs at one of `commits` make labels, and a remote branch finds the
+/// label it joins by `(commit, short name)` in a map: 60,000 remote branches
+/// on one commit took 2.6 s scanning that commit's labels one by one.
 fn label(
 	commits: &mut [Commit],
 	head: &Head,
@@ -1181,7 +1185,14 @@ fn label(
 	tags: &[Tag],
 	worktrees: &[Worktree],
 ) {
-	let mut at: HashMap<&str, Vec<RefLabel>> = HashMap::default();
+	let index: HashMap<&str, usize> = commits
+		.iter()
+		.enumerate()
+		.map(|(i, c)| (c.id.as_str(), i))
+		.collect();
+	let mut at: Vec<Vec<RefLabel>> = vec![Vec::new(); commits.len()];
+	// The first branch label per (commit, short name), as an index in `at`.
+	let mut named: HashMap<(usize, &str), usize> = HashMap::default();
 	let new = |kind, name: &str, local, head| RefLabel {
 		kind,
 		name: name.to_owned(),
@@ -1190,52 +1201,52 @@ fn label(
 		head,
 		checkout: false,
 	};
-	if let Head::Detached { oid } = head {
-		at.entry(oid)
-			.or_default()
-			.push(new(RefKind::Head, "HEAD", false, true));
+	if let Head::Detached { oid } = head
+		&& let Some(&i) = index.get(oid.as_str())
+	{
+		at[i].push(new(RefKind::Head, "HEAD", false, true));
 	}
 	for branch in branches {
-		let labels = at.entry(&branch.target).or_default();
+		let Some(&i) = index.get(branch.target.as_str()) else {
+			continue;
+		};
+		let labels = &mut at[i];
 		let Some(remote) = &branch.remote else {
+			named.entry((i, &branch.name)).or_insert(labels.len());
 			labels.push(new(RefKind::Branch, &branch.name, true, branch.current));
 			continue;
 		};
 		let short = branch.short();
-		if let Some(label) = labels
-			.iter_mut()
-			.find(|l| l.kind == RefKind::Branch && l.name == short)
-		{
-			label.remotes.push(remote.clone());
-		} else {
-			let mut label = new(RefKind::Branch, short, false, false);
-			label.remotes.push(remote.clone());
-			labels.push(label);
-		}
+		let slot = *named.entry((i, short)).or_insert_with(|| {
+			labels.push(new(RefKind::Branch, short, false, false));
+			labels.len() - 1
+		});
+		labels[slot].remotes.push(remote.clone());
 	}
 	for tag in tags {
-		at.entry(&tag.target)
-			.or_default()
-			.push(new(RefKind::Tag, &tag.name, false, false));
+		if let Some(&i) = index.get(tag.target.as_str()) {
+			at[i].push(new(RefKind::Tag, &tag.name, false, false));
+		}
 	}
 	for worktree in worktrees {
-		if let Some(oid) = &worktree.head {
+		if let Some(&i) = worktree.head.as_deref().and_then(|oid| index.get(oid)) {
 			let mut label = new(RefKind::Worktree, &worktree.name, false, false);
 			label.checkout = worktree.kind == WorktreeKind::Checkout;
-			at.entry(oid).or_default().push(label);
+			at[i].push(label);
 		}
 	}
-	for commit in commits {
-		if let Some(mut labels) = at.remove(commit.id.as_str()) {
-			labels.sort_by_key(|l| match l.kind {
-				RefKind::Head => 0,
-				RefKind::Branch if l.head => 1,
-				RefKind::Branch => 2,
-				RefKind::Tag => 3,
-				RefKind::Worktree => 4,
-			});
-			commit.refs = labels;
+	for (commit, mut labels) in commits.iter_mut().zip(at) {
+		if labels.is_empty() {
+			continue;
 		}
+		labels.sort_by_key(|l| match l.kind {
+			RefKind::Head => 0,
+			RefKind::Branch if l.head => 1,
+			RefKind::Branch => 2,
+			RefKind::Tag => 3,
+			RefKind::Worktree => 4,
+		});
+		commit.refs = labels;
 	}
 }
 
@@ -1250,6 +1261,24 @@ const NUMSTAT_PATHSPECS: usize = 64;
 /// files are counted apart, conflicts not at all).
 const fn numstat_counts(side: Option<Change>) -> bool {
 	matches!(side, Some(c) if !matches!(c, Change::Untracked | Change::Conflicted))
+}
+
+/// What one [`working`] read spends line-counting untracked files, which it
+/// re-reads on every refresh: in a debug build 5,000 three-line files took
+/// 60 ms and 300 files of 1–4 MiB 260 ms. Files past either limit, in status
+/// (path) order, get no stat.
+#[derive(Clone, Copy, Debug)]
+struct UntrackedBudget {
+	/// Untracked files still to look at.
+	files: usize,
+	/// Bytes still to read.
+	bytes: u64,
+}
+
+impl UntrackedBudget {
+	/// One [`working`] read's: 1,000 files (~12 ms of small files) and 16 MiB
+	/// (~6 ms warm; four files at [`MAX_FILE_BYTES`]).
+	const READ: Self = Self { files: 1_000, bytes: 16 << 20 };
 }
 
 /// Index and worktree status (`status --porcelain=v2`), with per-side line
@@ -1292,13 +1321,14 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 		};
 		let (staged, unstaged) = (stats(true), stats(false));
 		let mut bytes = Vec::new();
+		let mut budget = UntrackedBudget::READ;
 		for file in &mut working.files {
 			// A whole-tree diff also lists paths status counts otherwise.
 			file.staged_stat = numstat_counts(file.staged)
 				.then(|| staged.get(&file.path).copied())
 				.flatten();
 			file.unstaged_stat = if file.unstaged == Some(Change::Untracked) {
-				untracked_stat(&repo.abs(&file.path), &mut bytes)
+				untracked_stat(&repo.abs(&file.path), &mut bytes, &mut budget)
 			} else {
 				numstat_counts(file.unstaged)
 					.then(|| unstaged.get(&file.path).copied())
@@ -1309,8 +1339,14 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 	Ok(working)
 }
 
-/// Counts a new file against an empty base without spawning git per path.
-fn untracked_stat(path: &Path, bytes: &mut Vec<u8>) -> Option<(u32, u32)> {
+/// Counts a new file against an empty base without spawning git per path,
+/// spending one file and the bytes read from `budget`; `None` once a limit is
+/// reached.
+fn untracked_stat(
+	path: &Path,
+	bytes: &mut Vec<u8>,
+	budget: &mut UntrackedBudget,
+) -> Option<(u32, u32)> {
 	fn additions(bytes: &[u8]) -> Option<(u32, u32)> {
 		if is_binary(bytes) {
 			return None;
@@ -1319,20 +1355,20 @@ fn untracked_stat(path: &Path, bytes: &mut Vec<u8>) -> Option<(u32, u32)> {
 		Some((u32::try_from(lines).ok()?, 0))
 	}
 
+	budget.files = budget.files.checked_sub(1)?;
 	let meta = fs::symlink_metadata(path).ok()?;
 	if meta.file_type().is_symlink() {
 		return additions(fs::read_link(path).ok()?.as_os_str().as_encoded_bytes());
 	}
-	if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+	let cap = budget.bytes.min(MAX_FILE_BYTES);
+	if !meta.is_file() || meta.len() > cap {
 		return None;
 	}
 	bytes.clear();
-	fs::File::open(path)
-		.ok()?
-		.take(MAX_FILE_BYTES + 1)
-		.read_to_end(bytes)
-		.ok()?;
-	if bytes.len() as u64 > MAX_FILE_BYTES {
+	let read = fs::File::open(path).ok()?.take(cap + 1).read_to_end(bytes);
+	budget.bytes = budget.bytes.saturating_sub(bytes.len() as u64);
+	read.ok()?;
+	if bytes.len() as u64 > cap {
 		return None;
 	}
 	additions(bytes)
@@ -2507,5 +2543,113 @@ mod tests {
 	fn quoted_paths_unquote() {
 		assert_eq!(unquote("/plain path"), "/plain path");
 		assert_eq!(unquote(r#""/a\tb\"c\303\274""#), "/a\tb\"cü");
+	}
+
+	#[test]
+	fn label_merges_many_branches_on_one_commit_and_skips_unloaded_commits() {
+		const N: usize = 2_000;
+		let commit = |id: &str| Commit {
+			id:      id.to_owned(),
+			subject: String::new(),
+			summary: String::new(),
+			author:  String::new(),
+			email:   String::new(),
+			time:    0,
+			parents: Vec::new(),
+			refs:    Vec::new(),
+			local:   false,
+		};
+		let (a, b, off) = ("a".repeat(40), "b".repeat(40), "f".repeat(40));
+		let mut commits = vec![commit(&a), commit(&b)];
+		let branch = |name: String, remote: Option<&str>, target: &str, current| Branch {
+			name,
+			remote: remote.map(str::to_owned),
+			target: target.to_owned(),
+			upstream: None,
+			ahead: 0,
+			behind: 0,
+			gone: false,
+			current,
+		};
+		// As `classify` orders them: locals, then remote branches.
+		let mut branches: Vec<Branch> = (0..N)
+			.step_by(2)
+			.map(|i| branch(format!("n{i}"), None, &a, i == 2))
+			.collect();
+		for remote in ["origin", "upstream"] {
+			branches.extend((0..N).map(|i| branch(format!("{remote}/n{i}"), Some(remote), &a, false)));
+			branches.push(branch(format!("{remote}/n1"), Some(remote), &b, false));
+			branches.push(branch(format!("{remote}/gone"), Some(remote), &off, false));
+		}
+		let tag = |name: &str, target: &str| Tag {
+			name:      name.to_owned(),
+			target:    target.to_owned(),
+			annotated: false,
+			subject:   None,
+		};
+		let tags = [tag("v2", &a), tag("v1", &a), tag("old", &off)];
+		let worktree = Worktree {
+			name:    "wt".into(),
+			path:    "/wt".into(),
+			branch:  None,
+			head:    Some(a.clone()),
+			changes: 0,
+			locked:  false,
+			kind:    WorktreeKind::Checkout,
+		};
+		label(&mut commits, &Head::Detached { oid: a.clone() }, &branches, &tags, &[worktree]);
+
+		let new = |kind, name: &str, local, remotes: &[&str], head| RefLabel {
+			kind,
+			name: name.to_owned(),
+			local,
+			remotes: remotes.iter().map(|r| (*r).to_owned()).collect(),
+			head,
+			checkout: false,
+		};
+		let both = ["origin", "upstream"];
+		let mut expected = vec![
+			new(RefKind::Head, "HEAD", false, &[], true),
+			new(RefKind::Branch, "n2", true, &both, true),
+		];
+		expected.extend(
+			(0..N)
+				.step_by(2)
+				.filter(|&i| i != 2)
+				.map(|i| new(RefKind::Branch, &format!("n{i}"), true, &both, false)),
+		);
+		expected.extend(
+			(1..N)
+				.step_by(2)
+				.map(|i| new(RefKind::Branch, &format!("n{i}"), false, &both, false)),
+		);
+		expected.push(new(RefKind::Tag, "v2", false, &[], false));
+		expected.push(new(RefKind::Tag, "v1", false, &[], false));
+		let mut wt = new(RefKind::Worktree, "wt", false, &[], false);
+		wt.checkout = true;
+		expected.push(wt);
+		assert_eq!(commits[0].refs, expected);
+		assert_eq!(commits[1].refs, [new(RefKind::Branch, "n1", false, &both, false)]);
+	}
+
+	#[test]
+	fn untracked_stat_stops_at_the_budget() {
+		let t = TempRepo::new();
+		t.write("a.txt", "1\n2\n");
+		t.write("b.txt", "1\n2\n3\n4");
+		t.write("c.txt", "abcdef");
+		t.write("empty.txt", "");
+		let mut bytes = Vec::new();
+		let mut budget = UntrackedBudget { files: 4, bytes: 10 };
+		let mut stat = |path: &str| untracked_stat(&t.repo.abs(path), &mut bytes, &mut budget);
+		assert_eq!(stat("a.txt"), Some((2, 0)));
+		// 7 bytes with 6 left: not read.
+		assert_eq!(stat("b.txt"), None);
+		// Exactly the 6 left.
+		assert_eq!(stat("c.txt"), Some((1, 0)));
+		assert_eq!(stat("empty.txt"), Some((0, 0)));
+		// Out of files.
+		assert_eq!(stat("a.txt"), None);
+		assert_eq!((budget.files, budget.bytes), (0, 0));
 	}
 }
