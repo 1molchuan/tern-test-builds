@@ -245,6 +245,12 @@
 		display: grid;
 	}
 }
+.gb-failed {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 14px;
+}
 .gb.stated .gb-main {
 	visibility: hidden;
 }

@@ -1,0 +1,6 @@
+# A git block on a folder that is no repository says why and offers Close (tern-sdk#318).
+ready
+git open /tmp
+shot git-not-a-repo
+click ".gb-failed .btn"
+shot git-not-a-repo-closed

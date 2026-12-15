@@ -803,13 +803,24 @@ fn block_frame(ui: &mut Document, root: NodeId, id: u64, layout: Layout<'_>) -> 
 						</div>
 					}
 				} else if let Some(error) = layout.error {
-					<Empty title={cannot_open()} body={error.to_owned()}
-						skin={stencil_kit::EmptySkin {
-							root: "gb-card",
-							title: "gb-card-t",
-							body: "gb-card-s",
-							..Default::default()
-						}}/>
+					<div class="gb-failed">
+						<Empty title={cannot_open()} body={error.to_owned()}
+							skin={stencil_kit::EmptySkin {
+								root: "gb-card",
+								title: "gb-card-t",
+								body: "gb-card-s",
+								..Default::default()
+							}}/>
+						// Without a pane header there is no other close control
+						// on the block.
+						<button class="btn sm" on:click={move |ui, _| {
+							crate::view::defer(ui, move |app| {
+								crate::view::guard::close(app, crate::view::guard::Target::Pane(id));
+							});
+						}}>
+							{tr!("git.diff_head.close")}
+						</button>
+					</div>
 				}
 			</div>
 		</div>
