@@ -1079,14 +1079,16 @@ impl Document {
 		}
 	}
 
-	/// Evicts the oldest settled child of `main` (retention), returning its
-	/// id, or `None` when none is settled.
+	/// Evicts the oldest child of `main` while it is settled (retention),
+	/// returning its id, or `None` when it is not. Retention trims the
+	/// transcript from its top only: a child newer than one still unsettled
+	/// stays, so blocks still being built never cost the latest messages.
 	pub(crate) fn evict_settled(&mut self) -> Option<Arc<str>> {
 		let main = self.nodes.get("main")?;
 		let victim = main
 			.children
-			.iter()
-			.find(|id| self.nodes.get(*id).is_some_and(|n| n.settled))
+			.first()
+			.filter(|id| self.nodes.get(*id).is_some_and(|n| n.settled))
 			.cloned()?;
 		let main_id = Arc::clone(&main.id);
 		self.detach(&victim, &main_id);

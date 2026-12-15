@@ -54,6 +54,11 @@ versions (`src/changelog.rs`).
 - Binding Ctrl+Shift+1–9 or Alt+1–9 (⌘1–9 or ⌥1–9 on Mac) to another command takes the key from Show tab by number with an Undo, instead of the tab still answering
 - The account menu's shortcuts look like other menus', and tooltips on Windows and Linux spell shortcuts as Ctrl+Shift+J instead of running the keys together
 
+#### omp & agent chats
+
+- A swipe deck's dots wrap onto more lines under the cards instead of running past the edges of the question when there are many cards
+- Long agent chats no longer lose their newest messages past the memory budget while older tool cards are still running
+
 #### iOS & Android
 
 - Pages from a computer's `localhost` load again on iPhone after the phone was locked, without restarting Tern

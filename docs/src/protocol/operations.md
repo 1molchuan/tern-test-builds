@@ -46,13 +46,15 @@ frame, stylesheet or close that leaves the pane over budget evicts,
 in this order:
 
 1. Closed surfaces and finished command blocks, whole, oldest first.
-2. The oldest settled top-level children of `main` of open surfaces. Only a
-   child you settled itself counts, not one with a settled descendant. Tern
-   reports each with a `gone` event (`{"ev":"gone","sf":…,"ids":[…]}`) when
-   the surface listens, and a later op on an evicted id is rejected as an
-   unknown node.
+2. The oldest top-level children of `main` of open surfaces, up to the first
+   one not settled: Tern trims the transcript from its top only, so a child
+   newer than one you have not settled stays. Only a child you settled itself
+   counts, not one with a settled descendant. Tern reports each with a `gone`
+   event (`{"ev":"gone","sf":…,"ids":[…]}`) when the surface listens, and a
+   later op on an evicted id is rejected as an unknown node.
 
-When nothing settled is left, the pane stays over budget. Closed surfaces also
+When the oldest child left is not settled, the pane stays over budget until
+you settle it. Closed surfaces also
 go whole when their anchor row leaves the scrollback.
 
 Applying a frame costs Tern time in proportion to its ops, layout is

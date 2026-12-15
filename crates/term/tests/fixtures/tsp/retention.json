@@ -1,5 +1,5 @@
 {
-	"about": "over the retention budget the oldest settled main children are evicted and reported gone; unsettled ones stay",
+	"about": "over the retention budget the oldest main children are evicted and reported gone while settled; an unsettled one stays, and so does every child after it",
 	"config": {
 		"budget": 3000
 	},
@@ -144,8 +144,7 @@
 				]
 			},
 			"evicts": [
-				"b0",
-				"b2"
+				"b0"
 			]
 		},
 		{
@@ -179,6 +178,13 @@
 							"k": "md",
 							"p": {
 								"text": "block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 block 1 "
+							}
+						},
+						{
+							"id": "b2",
+							"k": "md",
+							"p": {
+								"text": "block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 block 2 "
 							}
 						},
 						{
@@ -221,7 +227,9 @@
 				"msg": "unknown id b0"
 			}
 		],
-		"settled": [],
+		"settled": [
+			"b2"
+		],
 		"focus": null,
 		"suspended": false,
 		"events": [
@@ -229,8 +237,7 @@
 				"ev": "gone",
 				"sf": "s1",
 				"ids": [
-					"b0",
-					"b2"
+					"b0"
 				]
 			}
 		]

@@ -1333,8 +1333,8 @@ impl Screen {
 
 	/// Evicts under the retention budget: closed surfaces whole (lens blocks
 	/// included, bar the one capturing), oldest first, then the oldest
-	/// settled `main` children of open ones (which their programs hear about
-	/// with `gone`, when they listen).
+	/// `main` children of open ones up to the first one not settled (which
+	/// their programs hear about with `gone`, when they listen).
 	pub(super) fn enforce_surface_budget(&mut self) {
 		let budget = self.tsp.surfaces.budget;
 		let capturing = self.shell.lens.as_ref().map(|c| c.key());
