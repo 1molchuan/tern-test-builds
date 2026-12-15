@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.57
+
 ### Breaking Changes
 
 - Plugin and theme CSS: surfaces are `--bg-1` to `--bg-6` and washes `--fill-1` to `--fill-4`, replacing the old surface variables; status colors gain `-tint`, `-tint-strong`, `-border` and `-ring`
