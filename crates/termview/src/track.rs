@@ -4,15 +4,13 @@
 use super::*;
 
 impl Grid {
-	/// How far above the pane's bottom edge the scrollbar's track ends
-	/// with the dock `docked` (px): above a dock it ends at
-	/// ([`Grid::dock_styles`]), else the sheet's [`BAR_INSET`].
-	fn bar_bottom(&self, docked: Option<Docked>) -> f32 {
+	/// How far the dock `docked` lifts the end of the scrollbar's track
+	/// (px): a flush one by its height and the grid's padding
+	/// ([`Grid::dock_styles`]), else not at all.
+	fn bar_lift(&self, docked: Option<Docked>) -> f32 {
 		match docked {
-			Some(Docked { h, docking: Docking::Flush, .. }) if h > 0.0 => {
-				h + self.options.padding.y + BAR_INSET
-			},
-			_ => BAR_INSET,
+			Some(Docked { h, docking: Docking::Flush, .. }) if h > 0.0 => h + self.options.padding.y,
+			_ => 0.0,
 		}
 	}
 
@@ -142,7 +140,7 @@ impl Grid {
 			h if h > 0.0 => r.h / h,
 			_ => 1.0,
 		};
-		let track = (self.bar_bottom(docked) - self.bar_bottom(self.dock.docked)).mul_add(scale, r.h);
+		let track = (self.bar_lift(docked) - self.bar_lift(self.dock.docked)).mul_add(scale, r.h);
 		self.sync_ticks(ui, track, total);
 		overview::set_view(ui, self.track.bar, self.view.view_h, total, self.view.scroll);
 	}

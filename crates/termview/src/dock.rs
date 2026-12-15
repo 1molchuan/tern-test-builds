@@ -286,9 +286,9 @@ impl Grid {
 		// The scrollbar's track ends above a flush dock; the empty value
 		// falls back to the sheet's.
 		let bar = if dock > 0.0 && docking == Docking::Flush {
-			format!("calc({}px + var(--tv-py, 0px) + {BAR_INSET}px)", dock + cut)
+			format!("calc({}px + var(--tv-py, 0px) + var(--tv-bar-end))", dock + cut)
 		} else if cut > 0.0 {
-			format!("calc({cut}px + var(--tv-py, 0px) + {BAR_INSET}px)")
+			format!("calc({cut}px + var(--tv-py, 0px) + var(--tv-bar-end))")
 		} else {
 			String::new()
 		};

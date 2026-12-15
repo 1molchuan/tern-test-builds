@@ -37,8 +37,11 @@
 	}
 	/* corners round only where the card meets the stage's edges (.edge-l, .edge-t, .edge-r, .foot: stage.rs
 	   edges), so the window alone reads rounded; between two cards they're square. A headed pane's header carries
-	   its top corners (zoomed: divided by the zoom), its body the bottom ones */
+	   its top corners (zoomed: divided by the zoom), its body the bottom ones. The body's right corners go to the
+	   terminal's scrollbar too (--tv-corner-tr/-br, termview.css), so its track's ends clear them */
 	.tn-body {
+		--tv-corner-tr: 0px;
+		--tv-corner-br: 0px;
 		border-radius: 0;
 	}
 	&.edge-t.edge-l {
@@ -54,11 +57,17 @@
 		.tn-body {
 			border-top-right-radius: var(--tn-card-r);
 		}
+		.tn-body {
+			--tv-corner-tr: var(--tn-card-r);
+		}
 	}
 	&.foot.edge-r {
 		&::before,
 		.tn-body {
 			border-bottom-right-radius: var(--tn-card-r);
+		}
+		.tn-body {
+			--tv-corner-br: var(--tn-card-r);
 		}
 	}
 	&.foot.edge-l {
@@ -81,6 +90,7 @@
 		}
 		&.edge-t .tn-body,
 		.tn-body {
+			--tv-corner-tr: 0px;
 			border-top-left-radius: 0;
 			border-top-right-radius: 0;
 		}
@@ -135,6 +145,8 @@
 		padding: var(--tn-card-in);
 	}
 	.tn-body {
+		--tv-corner-tr: var(--tn-card-r);
+		--tv-corner-br: var(--tn-card-r);
 		overflow: hidden;
 		border-radius: var(--tn-card-r);
 		background: var(--panel);

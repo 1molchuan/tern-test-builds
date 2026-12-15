@@ -301,9 +301,6 @@ const CHIP_H: f32 = 22.0;
 /// How long the grid's size must hold before a shell at its prompt is told
 /// it ([`Grid::fit`]; ms).
 const PROMPT_HOLD_MS: f64 = 100.0;
-/// The scrollbar track's inset from the pane's top and bottom edges (px,
-/// `.tv-bar` in the sheet).
-const BAR_INSET: f32 = 2.0;
 /// Largest share of the pane [`Grid::set_aside`] reserves.
 pub const ASIDE_SHARE: f32 = 0.6;
 
