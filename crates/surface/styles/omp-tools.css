@@ -1167,10 +1167,9 @@
 		&.clamp-children > .sf-tool-head .sf-tool-time {
 			display: inline;
 		}
-		/* an inline tool's body is inset behind a guide of its own; a run's body puts the line on
-		   the fold's axis instead, the resting line through the body (its run boxes draw theirs
-		   over it, with the state on top), so a folded run's line and the run's are one */
-		&.clamp-children > .sf-tool-body {
+		/* A run puts its boxes on the fold's axis, so their edge and the guide read as one line,
+		   even when a single-job Wait hides its entire body while collapsed. */
+		&:is(.clamp-children, .single-job-wait) > .sf-tool-body {
 			position: relative;
 			margin-left: 0;
 			padding-left: 0;
@@ -1203,7 +1202,7 @@
 		   dot at its end, settling into the line's own gray once done (the dot sinking back into
 		   it), red with the dot kept when it failed. Tools this frequent take the light version of
 		   a run's motion: no wash, no bloom. */
-		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+		&:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
 			--tool-tone: var(--line-rest);
 			/* where the stretch ends: the middle of the body's last line */
 			--tool-end: 10px;
@@ -1261,7 +1260,7 @@
 					transform 0.3s var(--ease);
 			}
 		}
-		&:is(.st-running, .st-pending, .st-error, .st-ask):not(.clamp-children, .sf-irc)
+		&:is(.st-running, .st-pending, .st-error, .st-ask):not(.clamp-children, .single-job-wait, .sf-irc)
 			> .sf-tool-body {
 			/* the state down to its dot, the resting line on under it */
 			&::before {
@@ -1278,7 +1277,7 @@
 				transform: none;
 			}
 		}
-		&:is(.st-running, .st-pending):not(.clamp-children, .sf-irc) > .sf-tool-body {
+		&:is(.st-running, .st-pending):not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
 			--tool-tone: var(--live);
 			&::before {
 				box-shadow: 0 0 10px rgb(from var(--live) r g b/55%);
@@ -1290,17 +1289,17 @@
 					sf-run-breathe 2s var(--ease) 0.8s infinite;
 			}
 		}
-		&.st-error:not(.clamp-children, .sf-irc) > .sf-tool-body {
+		&.st-error:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
 			--tool-tone: var(--omp-error, var(--bad));
 		}
-		&.st-ask:not(.clamp-children, .sf-irc) > .sf-tool-body {
+		&.st-ask:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
 			--tool-tone: var(--ink-pen, var(--omp-warning, var(--warn)));
 		}
 		/* edits: a diff opens on the line, also each file's of a multi-file edit under its path and
 		   counts (on the text column); a changed row is its tint and its colored sign, its numbers
 		   and the fold rows' words starting on the text column, so the line stays the only thing on
 		   the axis */
-		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+		&:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
 			> .sf-section > .sf-section-body > .sf-diff {
 				margin-left: calc(var(--line-axis, 7px) - var(--line-text, 22px));
 				border-top-left-radius: 0;
@@ -1320,10 +1319,10 @@
 			}
 		}
 		/* an inline tool's "N more" on the text column too (its base margin is for the inline guide) */
-		&.inline:not(.clamp-children, .sf-irc) > .sf-tool-more {
+		&.inline:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-more {
 			margin-left: calc(var(--line-text, 22px) - 6px);
 		}
-		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+		&:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
 			/* a file's runs split by `…` gaps (tool.rs `divide`) share one well open on the line:
 			   the gaps sit inside it under the line numbers (on the well's fill where the style
 			   gives it one), the flex gaps around them taken back, the corners where runs meet
@@ -1361,7 +1360,7 @@
 				}
 			}
 		}
-		&.inline:not(.clamp-children, .sf-irc) > .sf-tool-body > .sf-tool-gap {
+		&.inline:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body > .sf-tool-gap {
 			margin-block: -6px;
 		}
 		/* a live tool's runs (an eval's cells as they come) resolve in place */
@@ -1562,7 +1561,7 @@
 		   hairlines; a match row keeps its tint and gutter color but gives up its edge mark,
 		   which would stand beside the line; a file's count reads as the chip's own quiet
 		   number, not a chip in a chip. */
-		&:not(.clamp-children, .sf-irc) > .sf-tool-body {
+		&:not(.clamp-children, .single-job-wait, .sf-irc) > .sf-tool-body {
 			> .sf-row[data-role='omp.tool.file'] + .sf-tool-hr::before,
 			> .sf-code + .sf-row[data-role='omp.tool.file'].sf-tool-hr::before {
 				display: none;

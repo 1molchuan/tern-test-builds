@@ -9,6 +9,15 @@ shot omp-tool-wait-single
 click "[data-role='omp.tool.wait'] > .sf-tool-head"
 wait 300
 shot omp-tool-wait-single-open
+size 1280 800
+palette "Chat style: Spine"
+key Enter
+wait 300
+shot omp-tool-wait-single-open-spine
+palette "Chat style: Reader"
+key Enter
+size 1440 900
+wait 300
 click "[data-role='omp.tool.wait'] > .sf-tool-head"
 surface-play "goldens/fixtures/omp-tool-wait.jsonl" from 1 until 2
 wait 300
