@@ -331,6 +331,9 @@ impl Daemon {
 				attention: Attention::new(),
 				state_dirty: true,
 				persisted: false,
+				sleep: super::Sleep::Awake,
+				keep_awake: false,
+				last_cpu: None,
 			});
 			self.sync_panes();
 			Ok(())
@@ -496,15 +499,12 @@ impl Daemon {
 			.panes
 			.iter()
 			.filter(|(_, p)| p.exited.is_none() && p.shadow.is_none())
-			.map(|(&pane, p)| {
-				let screen = p.term.screen();
-				PaneInfo {
-					pane,
-					cwd: Some(p.dir().to_string_lossy().into_owned()),
-					program: p.program.clone(),
-					title: screen.title().to_owned(),
-					busy: p.running.is_some(),
-				}
+			.map(|(&pane, p)| PaneInfo {
+				pane,
+				cwd: Some(p.dir().to_string_lossy().into_owned()),
+				program: p.program.clone(),
+				title: p.title().to_owned(),
+				busy: p.running.is_some(),
 			})
 			.collect()
 	}

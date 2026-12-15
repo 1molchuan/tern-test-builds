@@ -118,7 +118,13 @@ use stencil_kit::{
 		visible_columns,
 	},
 };
-use stencil_term::{Kind, Node, RevealAt, surface::Derived};
+use stencil_term::{
+	Kind, Node, RevealAt,
+	surface::{
+		Derived,
+		search::{cell_text, searchable_rows},
+	},
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, InlineStyle, NodeId, PointerButton, ScrollBlock, Tag,
@@ -1873,101 +1879,11 @@ pub fn row_text(node: &Node, item: &str) -> Option<String> {
 	Some(texts.join("\t"))
 }
 
-/// A cell as plain text: its spans, a text cell's text, a badge's or
-/// button's label, a meter's tooltip or percentage; a sparkline is empty.
-fn cell_text(value: &Value) -> String {
-	if let Some(m) = CellMeter::parse(value) {
-		return match m.value {
-			_ if !m.title.is_empty() => m.title,
-			Some(v) => format!("{}%", (v * 100.0).round()),
-			None => String::new(),
-		};
-	}
-	match Shape::parse(value) {
-		(Some(Shape::Badge { text, .. }), _) => text,
-		(Some(Shape::Button(b)), _) => Props(&b).str("text").unwrap_or_default().to_owned(),
-		(_, spans) => text::plain(&spans),
-	}
-}
-
-/// The text a host's find searches in a `kv`, `table` or `tree` node.
-///
-/// Their rows are data rather than nodes: each row's keys and values, heads and
-/// cells (as Copy row reads them), or label in drawn order, each on a line
-/// of its own so no match spans two; a tree's rows under branches its
-/// program shows open. Empty for other kinds.
-pub fn find_text(node: &Node) -> String {
-	let rows: Vec<String> = find_rows(node).into_iter().map(|(_, text)| text).collect();
-	rows.join("\n")
-}
-
-/// The rows [`find_text`] searches, in order, each with its id: a table's
-/// head row (always first, empty without heads) and a `kv` item have none.
-fn find_rows(node: &Node) -> Vec<(Option<&str>, String)> {
-	let p = Props(node.props());
-	let mut rows = Vec::new();
-	match node.kind() {
-		Kind::Kv => {
-			for item in p.arr("items") {
-				let item = item.as_object().map(Props);
-				let [k, v] = ["k", "v"].map(|key| item.map_or_default(|o| text::plain(&o.text(key))));
-				rows.push((None, format!("{k}\n{v}")));
-			}
-		},
-		Kind::Table => {
-			let cols: Vec<Col> = p.arr("cols").iter().filter_map(Col::parse).collect();
-			let heads: Vec<String> = cols.iter().map(|c| text::plain(&c.head)).collect();
-			rows.push((None, heads.join("\n")));
-			let mut seen = HashSet::default();
-			for row in p
-				.arr("rows")
-				.iter()
-				.filter_map(|r| r.as_object().map(Props))
-			{
-				let Some(id) = row.str("id").filter(|id| seen.insert(*id)) else {
-					continue;
-				};
-				let cells = row.obj("cells");
-				let texts: Vec<String> = cols
-					.iter()
-					.map(|c| {
-						cells
-							.and_then(|cells| cells.0.get(&c.id))
-							.map_or_default(cell_text)
-					})
-					.collect();
-				rows.push((Some(id), texts.join("\n")));
-			}
-		},
-		Kind::Tree => tree_find_rows(p.arr("nodes"), &mut HashSet::default(), &mut rows),
-		_ => {},
-	}
-	rows
-}
-
-/// Appends the labels of tree `nodes` and of the children of those open
-/// (by their `open` prop) to `rows`, in preorder.
-fn tree_find_rows<'a>(
-	nodes: &'a [Value],
-	seen: &mut HashSet<&'a str>,
-	rows: &mut Vec<(Option<&'a str>, String)>,
-) {
-	for p in nodes.iter().filter_map(|v| v.as_object().map(Props)) {
-		let Some(id) = p.str("id").filter(|id| seen.insert(*id)) else {
-			continue;
-		};
-		rows.push((Some(id), text::plain(&p.text("label"))));
-		if p.bool("open") == Some(true) {
-			tree_find_rows(p.arr("children"), seen, rows);
-		}
-	}
-}
-
 /// The drawn row of data node `node` (a `kv`, `table` or `tree`) holding
-/// find occurrence `nth` of `query`, counted as [`find_text`] counts them,
-/// and the occurrence's number within it, scrolled into view inside `main`
-/// (the pane around it is the host's to scroll); `Err` with where the row
-/// will be (viewport px) while it is not mounted, its container scrolled to
+/// find occurrence `nth` of `query`, counted as [`searchable_rows`] counts
+/// them, and the occurrence's number within it, scrolled into view inside
+/// `main` (the pane around it is the host's to scroll); `Err` with where the
+/// row will be (viewport px) while it is not mounted, its container scrolled to
 /// bring it in when it scrolls inside `main`. `None` when every row is
 /// drawn (an inline `kv`) or no row holds the occurrence.
 pub(crate) fn reveal_hit(
@@ -1977,7 +1893,7 @@ pub(crate) fn reveal_hit(
 	query: &Query,
 	nth: usize,
 ) -> Option<Result<(NodeId, usize), gfx::Rect>> {
-	let rows = find_rows(node);
+	let rows = searchable_rows(node);
 	let mut before = 0;
 	let (row, nth) = rows.iter().enumerate().find_map(|(i, (_, text))| {
 		let n = query.find_in(text).count();

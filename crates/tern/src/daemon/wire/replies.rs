@@ -161,9 +161,12 @@ pub enum Reply {
 	/// Pane `pane`'s program could not start.
 	Failed {
 		/// The pane.
-		pane:  u64,
+		pane:     u64,
 		/// Why.
-		error: String,
+		error:    String,
+		/// The previous pane no longer exists after this failure
+		/// ([`HIBERNATE_LEVEL`]).
+		terminal: bool,
 	},
 	/// A batch of listing `id` ([`Request::ListDir`]).
 	Dir {
@@ -398,6 +401,81 @@ pub enum Reply {
 		ok:     bool,
 		/// Its JSON result, or why it failed.
 		value:  String,
+	},
+	/// Pane `pane` went to sleep: what a window needs to show it without its
+	/// program ([`HIBERNATE_LEVEL`]).
+	Hibernated {
+		/// The pane.
+		pane:             u64,
+		/// This hibernation's identity, for chunk and search requests.
+		snapshot:         u64,
+		/// The title its program last set.
+		title:            String,
+		/// Its working directory.
+		cwd:              String,
+		/// Columns.
+		cols:             u16,
+		/// Rows.
+		rows:             u16,
+		/// The session file the omp it ran reported, which waking resumes.
+		omp_session_file: Option<String>,
+		/// It is pinned awake.
+		keep_awake:       bool,
+		/// The surface snapshot's header.
+		header:           Bytes,
+		/// Its last visible screen.
+		tail_screen:      Bytes,
+		/// How many cold chunks the snapshot holds.
+		tail_chunks:      u32,
+		/// The newest chunks, sent ahead so the window scrolls at once.
+		initial_chunks:   Vec<SurfaceChunkData>,
+		/// Why the last wake failed, if it did.
+		wake_error:       Option<String>,
+	},
+	/// Sleeping pane `pane` started waking ([`HIBERNATE_LEVEL`]).
+	Waking {
+		/// The pane.
+		pane: u64,
+	},
+	/// The answer to [`Request::SurfaceChunk`]: one cold chunk of sleeping
+	/// pane `pane`'s surface.
+	SurfaceChunk {
+		/// The pane.
+		pane:     u64,
+		/// The requested snapshot.
+		snapshot: u64,
+		/// The chunk's index in its snapshot.
+		chunk:    u32,
+		/// The chunk, empty if the snapshot is no longer available.
+		bytes:    Bytes,
+	},
+	/// The answer to [`Request::SurfaceSearch`].
+	SurfaceSearch {
+		/// The search.
+		id:       u64,
+		/// The pane.
+		pane:     u64,
+		/// The requested snapshot.
+		snapshot: u64,
+		/// The chunks that match.
+		hits:     Vec<SurfaceSearchHit>,
+	},
+	/// Result of a hibernate, wake or keep-awake command ([`HIBERNATE_LEVEL`]).
+	SleepAnswer {
+		/// The pane.
+		pane:  u64,
+		/// Why the daemon refused, or `None` if it accepted the command.
+		error: Option<String>,
+	},
+	/// A pane's sleep eligibility and pin, on sync and changes
+	/// ([`HIBERNATE_LEVEL`]).
+	SleepState {
+		/// The pane.
+		pane:       u64,
+		/// The daemon can stop and resume its program.
+		can_sleep:  bool,
+		/// It is pinned awake.
+		keep_awake: bool,
 	},
 	/// A lens block's native view after a block event.
 	LensView {

@@ -210,8 +210,16 @@ impl View {
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
-		st.host.features = env.surfaces.features();
+		// A hibernated surface has no program to tell its features: its
+		// composer edits locally (native editing, as a program applying
+		// `edit` events would draw it) until the host wakes the program and
+		// hands it the draft ([`View::local_draft`]).
+		let hibernated = surface.is_hibernated();
+		let mut features = env.surfaces.features();
+		features.edit |= hibernated;
+		st.host.features = features;
 		st.host.native_edit = env.native_editing && st.host.features.edit;
+		st.host.hibernated = hibernated;
 		st.host.plain_links = env.plain_links;
 		// A device-mode change (desktop ↔ phone) redraws every phone-dependent
 		// kind: their render reads `cx.env.phone`, and only the full `force`
@@ -221,7 +229,9 @@ impl View {
 		st.host.phone = env.phone;
 		st.host.visible = env.visible;
 		let returned = returned || st.host.follow(env, surface.doc().epoch());
-		st.host.listens = surface.listens();
+		// A hibernated surface's controls stay live: what they send is the
+		// host's to catch, wake the program with and replay.
+		st.host.listens = surface.listens() || hibernated;
 		// A new font, zoom or cell redraws every node; colors are CSS
 		// variables.
 		#[expect(
@@ -400,6 +410,7 @@ impl View {
 		let classes = [
 			env.reduce_motion.then_some("sf-still"),
 			(!env.visible).then_some("sf-paused"),
+			st.host.hibernated.then_some("sf-hibernated"),
 			(!env.focused).then_some("sf-unfocused"),
 			folded.then_some("sf-folded"),
 			(!env.window_focused).then_some("sf-blurred"),
@@ -654,6 +665,9 @@ impl View {
 		};
 		let at = ui.generation();
 		let changed = self.fit_once(ui, surface, env, returned);
+		if surface.paged().is_some() {
+			stencil_termview::PagedCopy::finish(ui, self.st.borrow().regions[0]);
+		}
 		let mut st = self.st.borrow_mut();
 		if !st.fit.waiting && ui.generation() != at && ui.needs_flush() {
 			// A grid can ask for another fit immediately after placing its
@@ -879,10 +893,13 @@ impl View {
 		{
 			due(now);
 		}
-		if let Some(t) = st.clocks.timers.tick(ui, now) {
+		// A hibernated program advances nothing: its timers, rates and
+		// streams hold as it left them, and only local motion asks for frames.
+		let hibernated = st.host.hibernated;
+		if !hibernated && let Some(t) = st.clocks.timers.tick(ui, now) {
 			due(t);
 		}
-		for (el, rate, unit, settled) in st.clocks.rates.values_mut() {
+		for (el, rate, unit, settled) in st.clocks.rates.values_mut().filter(|_| !hibernated) {
 			// A settled rate's text is its target's, written once.
 			let moving = rate.moving(now);
 			if !moving && *settled {
@@ -897,7 +914,7 @@ impl View {
 		if let Some(t) = st.resources.runs.tick(ui, now) {
 			due(t);
 		}
-		for typing in st.clocks.typing.values() {
+		for typing in st.clocks.typing.values().filter(|_| !hibernated) {
 			if let Some(t) = typing.due() {
 				due(t);
 			}

@@ -673,7 +673,8 @@ fn every_message_round_trips_through_a_frame() {
 		Reply::Exited { pane: 2, status: 130 },
 		Reply::Layout { json: String::from("{}"), revision: 0 },
 		Reply::Layout { json: String::from("{\"spaces\":[]}"), revision: 7 },
-		Reply::Failed { pane: 2, error: String::from("no such file") },
+		Reply::Failed { pane: 2, error: String::from("no such file"), terminal: false },
+		Reply::Failed { pane: 2, error: String::from("block removed"), terminal: true },
 		Reply::Dir {
 			id:      3,
 			root:    String::from("/home/me/src"),
@@ -743,6 +744,9 @@ fn every_message_round_trips_through_a_frame() {
 					omp_session_file: Some(String::from("/tmp/s ü.jsonl")),
 					quiet_ms:         1_500,
 					working:          true,
+					hibernated:       true,
+					keep_awake:       true,
+					can_sleep:        true,
 				}],
 				clients:  vec![
 					ClientInfo {
@@ -1465,6 +1469,10 @@ fn pane(pane: u64, keep_open: bool, prompt: Option<PromptStyle>) -> PaneState {
 			Vec::new()
 		},
 		saved_at_ms: (pane == 2).then_some(1_795_543_200_000),
+		hibernated: false,
+		keep_awake: false,
+		hibernate_snapshot: None,
+		hibernate_draft: None,
 		cwd: String::from("/tmp"),
 		width: 640,
 		height: 480,
@@ -1519,6 +1527,152 @@ fn state() -> State {
 /// `state` as a build before the log wrote its state file.
 fn tds8(state: &State) -> Vec<u8> {
 	[&STATE_MAGIC[..], &pb::State::from(state).encode_to_vec()].concat()
+}
+
+#[test]
+fn hibernation_messages_round_trip_and_ride_their_streams() {
+	for request in [
+		Request::Hibernate { pane: 3 },
+		Request::Wake { pane: 3 },
+		Request::SetKeepAwake { pane: 3, on: true },
+		Request::SetKeepAwake { pane: 3, on: false },
+		Request::SurfaceChunk { pane: 3, snapshot: 42, chunk: 7 },
+		Request::SurfaceSearch {
+			id:             9,
+			pane:           3,
+			snapshot:       42,
+			query:          String::from("error ü"),
+			case_sensitive: true,
+			loaded:         vec![0, 10, 11],
+		},
+	] {
+		assert_eq!(Request::decode(Bytes::from(request.encode())), Ok(request));
+	}
+	let hibernated = Reply::Hibernated {
+		pane:             3,
+		snapshot:         42,
+		title:            String::from("omp ü"),
+		cwd:              String::from("/srv"),
+		cols:             120,
+		rows:             40,
+		omp_session_file: Some(String::from("/tmp/s.jsonl")),
+		keep_awake:       false,
+		header:           Bytes::from_static(b"head"),
+		tail_screen:      Bytes::from_static(b"screen"),
+		tail_chunks:      12,
+		initial_chunks:   vec![
+			SurfaceChunkData { chunk: 10, bytes: Bytes::from_static(b"ten") },
+			SurfaceChunkData { chunk: 11, bytes: Bytes::from_static(b"eleven") },
+		],
+		wake_error:       Some(String::from("spawn failed")),
+	};
+	assert_eq!(hibernated.route(), Some(Route::Pane(3)));
+	assert_eq!(Reply::decode(Bytes::from(hibernated.encode())), Ok(hibernated));
+	let waking = Reply::Waking { pane: 3 };
+	assert_eq!(waking.route(), Some(Route::Pane(3)));
+	assert_eq!(Reply::decode(Bytes::from(waking.encode())), Ok(waking));
+	for answer in [
+		Reply::SleepAnswer { pane: 3, error: None },
+		Reply::SleepAnswer { pane: 3, error: Some(String::from("no resume recipe")) },
+		Reply::SleepState { pane: 3, can_sleep: true, keep_awake: false },
+		Reply::SleepState { pane: 3, can_sleep: false, keep_awake: true },
+	] {
+		assert_eq!(Reply::decode(Bytes::from(answer.encode())), Ok(answer));
+	}
+	let chunk = Reply::SurfaceChunk {
+		pane:     3,
+		snapshot: 42,
+		chunk:    4,
+		bytes:    Bytes::from_static(b"\0lz4"),
+	};
+	assert_eq!(chunk.route(), Some(Route::History(3)));
+	assert_eq!(Reply::decode(Bytes::from(chunk.encode())), Ok(chunk));
+	let search = Reply::SurfaceSearch {
+		id:       9,
+		pane:     3,
+		snapshot: 42,
+		hits:     vec![SurfaceSearchHit { chunk: 2, block_id: String::from("b7"), count: 3 }],
+	};
+	assert_eq!(search.route(), None);
+	assert_eq!(Reply::decode(Bytes::from(search.encode())), Ok(search));
+	for event in [Event::PaneHibernated { pane: 3 }, Event::PaneWoke { pane: 3 }] {
+		assert!(Events::ALL.contains(event.kind()));
+		let reply = Reply::Event(event);
+		assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));
+	}
+	assert_eq!(Events::named("pane_hibernated"), Some(Events::PANE_HIBERNATED));
+	assert_eq!(Events::named("pane_woke"), Some(Events::PANE_WOKE));
+}
+
+#[test]
+fn unversioned_cold_requests_and_answers_decode_as_snapshot_zero() {
+	let request = |kind| Request::decode(pb::Request { kind: Some(kind) }.encode_to_vec().into());
+	let reply = |kind| Reply::decode(pb::Reply { kind: Some(kind) }.encode_to_vec().into());
+	assert_eq!(
+		request(request::Kind::SurfaceChunk(request::SurfaceChunk {
+			pane: 7,
+			chunk: 4,
+			..Default::default()
+		})),
+		Ok(Request::SurfaceChunk { pane: 7, snapshot: 0, chunk: 4 })
+	);
+	let search = request(request::Kind::SurfaceSearch(request::SurfaceSearch {
+		id: 2,
+		pane: 7,
+		query: "old".into(),
+		..Default::default()
+	}));
+	assert!(
+		matches!(search, Ok(Request::SurfaceSearch { snapshot: 0, loaded, .. }) if loaded.is_empty())
+	);
+	assert!(matches!(
+		reply(reply::Kind::Hibernated(reply::Hibernated { pane: 7, ..Default::default() })),
+		Ok(Reply::Hibernated { pane: 7, snapshot: 0, .. })
+	));
+	assert!(matches!(
+		reply(reply::Kind::SurfaceChunk(reply::SurfaceChunk {
+			pane: 7,
+			chunk: 4,
+			..Default::default()
+		})),
+		Ok(Reply::SurfaceChunk { pane: 7, chunk: 4, snapshot: 0, .. })
+	));
+	assert!(matches!(
+		reply(reply::Kind::SurfaceSearch(reply::SurfaceSearch {
+			id: 2,
+			pane: 7,
+			..Default::default()
+		})),
+		Ok(Reply::SurfaceSearch { id: 2, pane: 7, snapshot: 0, .. })
+	));
+}
+
+#[test]
+fn hibernation_state_round_trips_and_older_panes_read_awake() {
+	let mut asleep = pane(1, false, None);
+	asleep.hibernated = true;
+	asleep.keep_awake = true;
+	asleep.hibernate_snapshot = Some(String::from("/state/1.surf"));
+	asleep.hibernate_draft = Some(String::from("git st ü"));
+	let pb = pb::PaneState::from(&asleep);
+	assert_eq!(PaneState::try_from(pb.clone()), Ok(asleep));
+	let older = pb::PaneState {
+		hibernated: false,
+		keep_awake: false,
+		hibernate_snapshot: None,
+		hibernate_draft: None,
+		..pb
+	};
+	let older = PaneState::try_from(older).expect("an older pane");
+	assert!(!older.hibernated && !older.keep_awake);
+	assert_eq!((older.hibernate_snapshot, older.hibernate_draft), (None, None));
+	let info = pb::PaneInfo {
+		pane: 5,
+		identity: Some(pb::Identity::from(&chain())),
+		..pb::PaneInfo::default()
+	};
+	let info = PaneInfo::try_from(info).expect("an older pane");
+	assert!(!info.hibernated && !info.keep_awake && !info.can_sleep);
 }
 
 #[test]

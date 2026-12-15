@@ -38,6 +38,9 @@ pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -
 			cx.st.transcript.rail_seats.clear();
 			cx.st.transcript.rail_tail.clear();
 			cx.st.transcript.thoughts.clear();
+			for (_, (cold, _)) in cx.st.transcript.blocks.cold_els.drain() {
+				cx.ui.remove(cold);
+			}
 			cx.st.transcript.blocks = Blocks::new();
 			cx.st.transcript.fill = Filling::default();
 			cx.ui.remove_class(el, "sf-filling");
@@ -66,6 +69,24 @@ pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -
 		m.subtree = Some(subtree);
 		cx.st.nodes.insert(key, m);
 		return true;
+	}
+	// Another paging (a chunk loaded or evicted, paging begun or over)
+	// takes the cold chunks and the units anew.
+	let paging = cx.surface.paged().map(|p| p.revision);
+	if cx.st.transcript.blocks.paging != paging {
+		if paging.is_some() && cx.st.transcript.blocks.paging.is_none() {
+			let view = Rc::downgrade(cx.rc);
+			stencil_termview::PagedCopy::bind(cx.ui, el, move |ui| {
+				view.upgrade().is_some_and(|view| {
+					let st = view.borrow();
+					!selected_cold(ui, el, &st.transcript.blocks.cold).is_empty()
+				})
+			});
+		} else if paging.is_none() {
+			cx.ui.take_state::<stencil_termview::PagedCopy>(el);
+		}
+		cx.st.transcript.blocks.paging = paging;
+		cx.st.transcript.blocks.regroup = true;
 	}
 	let b = &cx.st.transcript.blocks;
 	let mut decor = b.dirty_from.is_some();
@@ -169,18 +190,344 @@ impl Blocks {
 		self.regroup |= changed && self.folded.contains(id);
 	}
 
-	/// The unit (`main`'s engine item) holding block `index`, by the child
-	/// list the units were taken for: a block joining a unit resolves to
-	/// it. `None` past that list, or while [`mount_main`] has the units out.
+	/// The engine item of the unit holding block `index` (`main`'s cold
+	/// chunks are items between the units, [`Cold`]), by the child list
+	/// the units were taken for: a block joining a unit resolves to it.
+	/// `None` past that list, or while [`mount_main`] has the units out.
 	pub(super) fn unit(&self, index: usize) -> Option<usize> {
 		if index >= self.grouped {
 			return None;
 		}
-		self
+		let unit = self
 			.units
 			.partition_point(|&first| first <= index)
-			.checked_sub(1)
+			.checked_sub(1)?;
+		Some(item_of(&self.cold, unit))
 	}
+
+	/// How many engine items `main` holds: its units and its cold chunks.
+	pub(super) const fn items_len(&self) -> usize {
+		self.units.len() + self.cold.len()
+	}
+
+	/// Takes `main`'s cold chunks anew from `paged` (none without paging)
+	/// over the units: each before the first unit of the next chunk loaded,
+	/// else after the last of the chunk loaded before it (the archive's
+	/// chunks lead `main`). A chunk cold before keeps its item key. True
+	/// when they changed.
+	fn take_cold(&mut self, paged: Option<&PagedMain>, line: f32) -> bool {
+		let Some(paged) = paged.filter(|p| p.chunks.len() > p.loaded.len()) else {
+			let changed = !self.cold.is_empty();
+			self.cold.clear();
+			return changed;
+		};
+		// Block `id`'s index among `main`'s children, as last taken.
+		let sigs = &self.sigs;
+		let index = |id: &String| sigs.get(id.as_str()).map(|&(i, _)| i);
+		let blocks = |chunk: u32| paged.chunk_blocks.get(chunk as usize).into_iter().flatten();
+		let prev = std::mem::take(&mut self.cold);
+		let mut old = prev.iter().peekable();
+		let mut cold = Vec::with_capacity(paged.chunks.len() - paged.loaded.len());
+		for meta in &paged.chunks {
+			let chunk = meta.index;
+			if paged.is_loaded(chunk) {
+				continue;
+			}
+			let units = &self.units;
+			let next = paged
+				.loaded
+				.range(chunk.saturating_add(1)..)
+				.find_map(|&at| blocks(at).find_map(index));
+			let at = match next {
+				Some(first) => units.partition_point(|&u| u < first),
+				None => paged
+					.loaded
+					.range(..chunk)
+					.rev()
+					.find_map(|&at| blocks(at).rev().find_map(index))
+					.map_or(0, |last| units.partition_point(|&u| u <= last)),
+			};
+			while old.next_if(|c| c.chunk < chunk).is_some() {}
+			let key = old.next_if(|c| c.chunk == chunk).map_or_else(
+				|| {
+					self.next_key += 1;
+					self.next_key
+				},
+				|c| c.key,
+			);
+			let height = meta.estimated_height_px.max(line);
+			cold.push(Cold { chunk, at, item: at + cold.len(), key, height });
+		}
+		let changed = cold != prev;
+		self.cold = cold;
+		changed
+	}
+}
+
+/// What one of `main`'s engine items is ([`slot`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+	/// A unit of blocks, by its index in [`Blocks::units`].
+	Unit(usize),
+	/// A cold chunk, by its index in [`Blocks::cold`].
+	Cold(usize),
+}
+
+/// What engine item `item` of `main` is, among the cold chunks `cold`
+/// ([`Cold::item`]) and the units around them.
+fn slot(cold: &[Cold], item: usize) -> Slot {
+	let k = cold.partition_point(|c| c.item < item);
+	match cold.get(k) {
+		Some(c) if c.item == item => Slot::Cold(k),
+		_ => Slot::Unit(item - k),
+	}
+}
+
+/// The engine item of unit `unit`, past the cold chunks `cold` before it.
+fn item_of(cold: &[Cold], unit: usize) -> usize {
+	unit + cold.partition_point(|c| c.at <= unit)
+}
+
+/// Selection endpoints and all intervening items must remain available for
+/// Copy.
+fn selected_items(ui: &stencil_ui::Document, main: NodeId) -> Option<Range<usize>> {
+	let selection = ui.input().selection()?;
+	let a = ui.item_index(main, selection.anchor.node)?;
+	let b = ui.item_index(main, selection.focus.node)?;
+	Some(a.min(b)..a.max(b) + 1)
+}
+
+/// Cold items within the selection, without walking the rest of the archive.
+fn selected_cold<'a>(ui: &stencil_ui::Document, main: NodeId, cold: &'a [Cold]) -> &'a [Cold] {
+	let Some(range) = selected_items(ui, main) else {
+		return &[];
+	};
+	let first = cold.partition_point(|c| c.item < range.start);
+	let end = cold.partition_point(|c| c.item < range.end);
+	&cold[first..end]
+}
+
+impl View {
+	/// Keeps a navigation target loaded until the host clears it with `None`.
+	pub fn pin_chunk(&mut self, chunk: Option<u32>) {
+		self.st.borrow_mut().transcript.blocks.pin = chunk;
+	}
+
+	/// The chunks of `surface`'s paged `main` ([`Surface::paged`]) not
+	/// loaded whose stand-in items lie in or within a viewport's height of
+	/// `main`'s visible part, nearest first: what a host loads next
+	/// ([`Surface::splice_chunk`]). Empty without paging, while `main` is
+	/// out of sight or its items are not in step with this view.
+	pub fn needed_chunks(&self, ui: &stencil_ui::Document, surface: &Surface) -> Vec<u32> {
+		let Some(paged) = surface.paged() else {
+			return Vec::new();
+		};
+		let st = self.st.borrow();
+		let Some((top, bottom)) = main_view(ui, &st) else {
+			return Vec::new();
+		};
+		let main = st.regions[0];
+		let reach = bottom - top;
+		let (lo, hi) = (top - reach, bottom + reach);
+		let cold = &st.transcript.blocks.cold;
+		let border = ui.node(main).layout().border.top;
+		let Some(first) = ui.item_at(main, lo - border) else {
+			return Vec::new();
+		};
+		let last = ui.item_at(main, hi - border).unwrap_or(first);
+		let start = cold.partition_point(|c| c.item < first);
+		let mut near: Vec<(f32, u32)> = cold[start..]
+			.iter()
+			.take_while(|c| c.item <= last)
+			.filter(|c| !paged.is_loaded(c.chunk))
+			.filter_map(|c| {
+				let (from, to) = item_span(ui, main, c.item, c.item);
+				(from < hi && to > lo).then(|| (gap(from, to, top, bottom), c.chunk))
+			})
+			.collect();
+		near.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+		// One drag can cross many pages. Request them together so Copy
+		// doesn't need another round trip per missing page.
+		let selected = selected_cold(ui, main, cold);
+		let mut needed = Vec::with_capacity(near.len() + selected.len());
+		needed.extend(near.into_iter().map(|(_, chunk)| chunk));
+		for gap in selected {
+			if !paged.is_loaded(gap.chunk)
+				&& (gap.item < first || gap.item > last || !needed.contains(&gap.chunk))
+			{
+				needed.push(gap.chunk);
+			}
+		}
+		needed
+	}
+
+	/// The loaded chunks of `surface`'s paged `main` lying more than 2.5
+	/// viewport heights outside `main`'s visible part, farthest first, each
+	/// with the height (px) its items take as laid out, for a host to evict
+	/// ([`Surface::evict_chunk`]) and stand in exactly. The chunks in sight
+	/// (else the nearest on either side) and one loaded chunk on each side
+	/// of them always stay, so scrolling a little never churns. Empty
+	/// without paging, while `main` is out of sight or its items are not in
+	/// step with this view.
+	pub fn evictable_chunks(&self, ui: &stencil_ui::Document, surface: &Surface) -> Vec<(u32, f32)> {
+		let Some(paged) = surface.paged() else {
+			return Vec::new();
+		};
+		let st = self.st.borrow();
+		let Some((top, bottom)) = main_view(ui, &st) else {
+			return Vec::new();
+		};
+		let main = st.regions[0];
+		let b = &st.transcript.blocks;
+		let held = ui.held_items(main);
+		let selected = selected_items(ui, main);
+		let doc = surface.doc();
+		let focused_item = |id: &str| {
+			std::iter::successors(doc.get(id), |n| n.parent().and_then(|id| doc.get(id)))
+				.find(|n| n.parent() == Some("main"))
+				.and_then(|node| b.sigs.get(node.id()))
+				.and_then(|&(i, _)| b.unit(i))
+		};
+		let focus = [
+			doc.focus().and_then(focused_item),
+			st.editing.focus.as_deref().and_then(focused_item),
+			ui.focused().and_then(|el| ui.item_index(main, el)),
+		];
+		let index = |id: &String| b.sigs.get(id.as_str()).map(|&(i, _)| i);
+		// Each loaded chunk's span in `main`, in order.
+		let spans: Vec<_> = paged
+			.loaded
+			.iter()
+			.filter_map(|&chunk| {
+				let ids = paged.chunk_blocks.get(chunk as usize)?;
+				let first = b.unit(ids.iter().find_map(index)?)?;
+				let last = b.unit(ids.iter().rev().find_map(index)?)?;
+				let (from, to) = item_span(ui, main, first, last);
+				let pinned = b.pin == Some(chunk)
+					|| selected
+						.as_ref()
+						.is_some_and(|s| s.start <= last && s.end > first)
+					|| held
+						.iter()
+						.chain(focus.iter().flatten())
+						.any(|i| (first..=last).contains(i));
+				Some((chunk, from, to, pinned))
+			})
+			.collect();
+		let shown = |s: &(u32, f32, f32, bool)| s.2 > top && s.1 < bottom;
+		let (keep_from, keep_to) = if let Some(first) = spans.iter().position(shown) {
+			let last = spans.iter().rposition(shown).unwrap_or(first);
+			(first.saturating_sub(1), last + 1)
+		} else {
+			let below = spans.partition_point(|s| s.2 <= top);
+			(below.saturating_sub(1), below)
+		};
+		let margin = 2.5 * (bottom - top);
+		let mut far: Vec<(f32, u32, f32)> = spans
+			.iter()
+			.enumerate()
+			.filter(|&(i, s)| !s.3 && (i < keep_from || i > keep_to))
+			.filter_map(|(_, &(chunk, from, to, _))| {
+				let gap = gap(from, to, top, bottom);
+				(gap > margin).then_some((gap, chunk, to - from))
+			})
+			.collect();
+		far.sort_by(|x, y| y.0.total_cmp(&x.0));
+		far.into_iter().map(|(_, chunk, px)| (chunk, px)).collect()
+	}
+
+	/// The heights (px, the gap after included) `main`'s blocks took as last
+	/// laid out, by block id: a unit's at its first block, the blocks
+	/// joining it none. Blocks never laid out are left out, for a frozen
+	/// archive to estimate. Empty while `main`'s items are not in step with
+	/// this view.
+	pub fn block_heights(
+		&self,
+		ui: &stencil_ui::Document,
+	) -> std::collections::HashMap<String, f32> {
+		let st = self.st.borrow();
+		let main = st.regions[0];
+		let b = &st.transcript.blocks;
+		let mut heights = std::collections::HashMap::new();
+		if ui.items_len(main) != b.items_len() || b.sigs.len() != b.grouped {
+			return heights;
+		}
+		let mut ids: Vec<Option<&Arc<str>>> = vec![None; b.grouped];
+		for (id, &(i, _)) in &b.sigs {
+			if let Some(at) = ids.get_mut(i) {
+				*at = Some(id);
+			}
+		}
+		for (u, &start) in b.units.iter().enumerate() {
+			let e = ui.item_extent(main, item_of(&b.cold, u));
+			if e.epoch == 0 {
+				continue;
+			}
+			let end = b.units.get(u + 1).copied().unwrap_or(b.grouped);
+			for (i, id) in ids[start..end].iter().enumerate() {
+				if let Some(id) = id {
+					heights.insert(id.to_string(), if i == 0 { e.px } else { 0.0 });
+				}
+			}
+		}
+		heights
+	}
+}
+
+/// The part `[top, bottom]` (px from `main`'s border box) of `main` in
+/// sight, while it shows some and its items are in step with the view.
+fn main_view(ui: &stencil_ui::Document, st: &State) -> Option<(f32, f32)> {
+	let main = st.regions[0];
+	if ui.items_len(main) != st.transcript.blocks.items_len() {
+		return None;
+	}
+	let [top, bottom] = ui.visible_part(main)?;
+	(bottom > top).then_some((top, bottom))
+}
+
+/// Where `main`'s items `first..=last` lie (px from its border box): from
+/// the first's top to the last's end, its gap included.
+fn item_span(ui: &stencil_ui::Document, main: NodeId, first: usize, last: usize) -> (f32, f32) {
+	let border = ui.node(main).layout().border.top;
+	let from = border + ui.item_top(main, first);
+	let to = border + ui.item_top(main, last) + ui.item_extent(main, last).px;
+	(from, to)
+}
+
+/// How far `from..to` lies outside `top..bottom` (0 overlapping).
+fn gap(from: f32, to: f32, top: f32, bottom: f32) -> f32 {
+	if to <= top {
+		top - to
+	} else if from >= bottom {
+		from - bottom
+	} else {
+		0.0
+	}
+}
+
+/// Mounts cold chunk `cold`'s placeholder: an empty `.sf-cold-chunk` its
+/// height tall, drawing nothing of the chunk. Kept while it stays mounted.
+fn mount_cold(cx: &mut Cx<'_>, cold: &Cold) -> NodeId {
+	let px = cx.st.css(cold.height);
+	let els = &mut cx.st.transcript.blocks.cold_els;
+	if let Some((el, at)) = els.get_mut(&cold.chunk)
+		&& cx.ui.contains(*el)
+	{
+		if (*at - px).abs() > f32::EPSILON {
+			*at = px;
+			cx.ui
+				.set_style(*el, InlineStyle::new().with(Property::MinHeight, px));
+		}
+		return *el;
+	}
+	let el = cx.ui.create(Tag::Div);
+	cx.ui.add_class(el, "sf-cold-chunk");
+	cx.ui.set_attr(el, "aria-hidden", "true");
+	cx.ui.set_attr(el, "data-chunk", cold.chunk.to_string());
+	cx.ui
+		.set_style(el, InlineStyle::new().with(Property::MinHeight, px));
+	els.insert(cold.chunk, (el, px));
+	el
 }
 
 impl State {
@@ -414,23 +761,32 @@ pub(super) fn regroup(cx: &mut Cx<'_>, node: &Node, fresh: bool) -> bool {
 	moved |= b.units.len() != n;
 	b.units.truncate(n);
 	b.grouped = ids.len();
+	let line = cx.st.text_line();
+	let b = &mut cx.st.transcript.blocks;
+	moved |= b.take_cold(cx.surface.paged(), line);
 	if !(moved || fresh) {
 		return false;
 	}
 	let width = cx.ui.node(main).layout().width;
 	let cols = cx.cols(width);
-	let line = cx.st.text_line();
 	let doc = cx.doc();
 	let b = &mut cx.st.transcript.blocks;
 	// Item stamps carry the document instance: a block of a document read
-	// anew at the same sequence is never taken for the one measured.
+	// anew at the same sequence is never taken for the one measured. A cold
+	// chunk's is its height, which an eviction measured anew.
 	let stamp = |id: &str| doc.get(id).map_or_default(|n| doc.subtree_epoch(n).stamp());
-	let (keys, units, folded, wraps) = (&b.keys, &b.units, &b.folded, &mut b.wraps);
+	let (keys, units, folded, wraps, cold) = (&b.keys, &b.units, &b.folded, &mut b.wraps, &b.cold);
 	let changed = cx.ui.sync_items(
 		main,
 		ItemSelection::Stored,
-		units.iter().map(|&i| (keys[&ids[i]], stamp(&ids[i]))),
-		|u, _| wraps.rows(doc, &ids[units[u]], cols).max(ESTIMATE_LINES) * line,
+		(0..units.len() + cold.len()).map(|item| match slot(cold, item) {
+			Slot::Unit(u) => (keys[&ids[units[u]]], stamp(&ids[units[u]])),
+			Slot::Cold(k) => (cold[k].key, u64::from(cold[k].height.to_bits())),
+		}),
+		|item, _| match slot(cold, item) {
+			Slot::Unit(u) => wraps.rows(doc, &ids[units[u]], cols).max(ESTIMATE_LINES) * line,
+			Slot::Cold(k) => cold[k].height,
+		},
 	);
 	// A unit new to the engine takes its first block's fold; one whose
 	// first block folded while it joined another has it to catch up on.
@@ -636,12 +992,17 @@ pub(super) fn mount_main(
 ) -> bool {
 	// Taken out while blocks mount, which needs the whole context.
 	let units = std::mem::take(&mut cx.st.transcript.blocks.units);
-	let mounted = mount_units(cx, node, m, wanted, changed, &units);
+	let cold = std::mem::take(&mut cx.st.transcript.blocks.cold);
+	let mounted = mount_units(cx, node, m, wanted, changed, &units, &cold);
 	cx.st.transcript.blocks.units = units;
+	cx.st.transcript.blocks.cold = cold;
 	mounted
 }
 
-/// [`mount_main`] over `units`, the first block index of each.
+/// [`mount_main`] over `units`, the first block index of each, and the
+/// cold chunks `cold` between them: engine item indices count both
+/// ([`slot`]). A cold chunk mounts as its placeholder ([`mount_cold`]),
+/// never as blocks.
 fn mount_units(
 	cx: &mut Cx<'_>,
 	node: &Node,
@@ -649,16 +1010,21 @@ fn mount_units(
 	wanted: Range<usize>,
 	changed: &mut Vec<String>,
 	units: &[usize],
+	cold: &[Cold],
 ) -> bool {
 	let main = cx.st.regions[0];
 	let ids = node.children();
-	// Unit `u`'s first block, the one it mounts.
-	let at = |u: usize| &ids[units[u]];
-	let wanted = wanted.start.min(units.len())..wanted.end.min(units.len());
-	let wanted = paced(cx, wanted, ids, units);
-	// The units the engine keeps mounted outside the window, ascending.
+	let items = units.len() + cold.len();
+	// Item `u`'s first block, the one it mounts; `None` for a cold chunk.
+	let at = |u: usize| match slot(cold, u) {
+		Slot::Unit(unit) => Some(&ids[units[unit]]),
+		Slot::Cold(_) => None,
+	};
+	let wanted = wanted.start.min(items)..wanted.end.min(items);
+	let wanted = paced(cx, wanted, ids, units, cold);
+	// The items the engine keeps mounted outside the window, ascending.
 	let mut held = cx.ui.held_items(main);
-	held.retain(|u| *u < units.len() && !wanted.contains(u));
+	held.retain(|u| *u < items && !wanted.contains(u));
 	// Their place among the children: before the window when they precede
 	// it, after it when they follow.
 	let ordered = || {
@@ -670,21 +1036,23 @@ fn mount_units(
 			.chain(held.iter().copied().filter(|&u| u >= wanted.end))
 	};
 	let ordered_len = held.len() + (wanted.end - wanted.start);
-	let same = m.kids.len() == ordered_len
+	// The blocks mounted, in order: a cold chunk's placeholder is none.
+	let ordered_blocks = || ordered().filter_map(at);
+	let same = m.kids.len() == ordered_blocks().count()
 		&& m
 			.kids
 			.iter()
-			.zip(ordered())
-			.all(|(a, u)| a.as_str() == &**at(u));
+			.zip(ordered_blocks())
+			.all(|(a, id)| a.as_str() == &**id);
 	if !same {
 		let mut prev_kids = std::mem::take(&mut cx.st.transcript.blocks.prev_kids);
 		std::mem::swap(&mut prev_kids, &mut m.kids);
 		let live: Option<HashSet<&str>> =
-			(ordered_len > 16).then(|| ordered().map(|u| &**at(u)).collect());
+			(ordered_len > 16).then(|| ordered_blocks().map(|id| &**id).collect());
 		#[expect(clippy::iter_with_drain, reason = "the emptied list is kept as `prev_kids`")]
 		for old in prev_kids.drain(..) {
 			let kept = live.as_ref().map_or_else(
-				|| ordered().any(|u| &**at(u) == old.as_str()),
+				|| ordered_blocks().any(|id| &**id == old.as_str()),
 				|live| live.contains(old.as_str()),
 			);
 			if !kept {
@@ -705,7 +1073,10 @@ fn mount_units(
 	held_pairs.clear();
 	let mut hydrated = false;
 	let mut mount = |u: usize| {
-		let id = at(u);
+		let id = match slot(cold, u) {
+			Slot::Unit(unit) => &ids[units[unit]],
+			Slot::Cold(k) => return Some(mount_cold(cx, &cold[k])),
+		};
 		let (el, was_stub) = mount_block(cx, id)?;
 		if was_stub {
 			hydrated = true;
@@ -745,8 +1116,7 @@ fn mount_units(
 	if !same {
 		m.kids.clear();
 		m.kids.reserve(mounted.len());
-		for &u in &mounted {
-			let id = at(u);
+		for id in mounted.iter().filter_map(|&u| at(u)) {
 			m.kids.push(id.to_string());
 			if !cx.st.transcript.blocks.listed.contains(id) {
 				cx.st.transcript.blocks.listed.insert(Arc::clone(id));
@@ -758,7 +1128,16 @@ fn mount_units(
 	// from the surface document instead of mounting every unit between a
 	// selection's ends.
 	let doc = cx.doc();
-	for u in cx.ui.missing_item_texts(main) {
+	for item in cx.ui.missing_item_texts(main) {
+		let u = match slot(cold, item) {
+			Slot::Unit(u) => u,
+			// A jumped selection loads the gap in `needed_chunks`. The
+			// placeholder has no text; its replacement gets real item keys.
+			Slot::Cold(_) => {
+				cx.ui.exclude_item_from_copy(main, item);
+				continue;
+			},
+		};
 		let Some(&start) = units.get(u) else {
 			continue;
 		};
@@ -779,7 +1158,8 @@ fn mount_units(
 			text.push_str(&copy_text(doc, block));
 			last = md;
 		}
-		cx.ui.set_item_text(main, u, Rc::from(text), spaced || last);
+		cx.ui
+			.set_item_text(main, item, Rc::from(text), spaced || last);
 	}
 	if order == cx.st.transcript.blocks.order && cx.ui.mounted_items(main) == range {
 		cx.st.transcript.blocks.next = order;
@@ -801,16 +1181,32 @@ fn mount_units(
 			})
 			.peekable();
 		let mut inserted = false;
-		for (id, &el) in m.kids.iter().zip(&order) {
+		let mut kids = m.kids.iter();
+		for &el in &order {
 			let same = kept.next_if(|&old| old == el).is_some();
 			// `place` inserts before the next block, after any decorations
-			// preceding it. That block must reseat them too.
-			if !same || inserted {
+			// preceding it. That block must reseat them too. A cold chunk's
+			// placeholder is no block: nothing seats before it.
+			let id = (!cx.ui.has_class(el, "sf-cold-chunk"))
+				.then(|| kids.next())
+				.flatten();
+			if let Some(id) = id
+				&& (!same || inserted)
+			{
 				changed.push(id.clone());
 			}
 			inserted = !same;
 		}
 	}
+	// The placeholders of cold chunks leaving the window go: one mounts
+	// again as it comes back.
+	cx.st.transcript.blocks.cold_els.retain(|_, (el, _)| {
+		let keep = order.contains(el);
+		if !keep {
+			cx.ui.remove(*el);
+		}
+		keep
+	});
 	place(cx.ui, main, &order);
 	cx.ui
 		.set_mounted_items_held(main, range.start, &order[first..first + len], &held_pairs);
@@ -883,7 +1279,13 @@ const VISIBLE_MOUNT: usize = 12;
 /// the lookahead follows over the next frames. A unit costs what its first
 /// block does, the only one it mounts, and a folded one nothing: it mounts
 /// as a stub, so a long folded transcript fills in one layout.
-fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize]) -> Range<usize> {
+fn paced(
+	cx: &mut Cx<'_>,
+	wanted: Range<usize>,
+	ids: &[Arc<str>],
+	units: &[usize],
+	cold: &[Cold],
+) -> Range<usize> {
 	if !cx.st.transcript.paced(cx.env.visible) {
 		return wanted;
 	}
@@ -893,7 +1295,11 @@ fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize
 	let blocks = &cx.st.transcript.blocks;
 	let doc = cx.doc();
 	let cost = |u: usize| {
-		let id = &ids[units[u]];
+		// A cold chunk mounts as an empty placeholder: free.
+		let Slot::Unit(unit) = slot(cold, u) else {
+			return 0;
+		};
+		let id = &ids[units[unit]];
 		if held.contains(&u) || blocks.folded.contains(&**id) {
 			0
 		} else {

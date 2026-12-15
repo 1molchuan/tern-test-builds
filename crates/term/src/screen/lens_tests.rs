@@ -589,6 +589,19 @@ fn a_done_block_survives_a_snapshot() {
 }
 
 #[test]
+fn a_frozen_running_block_is_history_not_a_new_capture() {
+	let (mut s, lenses) = lensed(20, 6, 100);
+	s.feed(run("ls").as_bytes());
+	s.feed(b"output\r\n");
+	let config = Config { lenses: Some(lenses), ..Config::default() };
+	let copy = Screen::restore(&s.save_hibernated(None), config).unwrap();
+	assert_eq!(prop(&copy, "state"), "done");
+	assert!(copy.shell.lens.is_none());
+	assert_eq!(block(&copy).and_then(Surface::block_raw), Some("output\r\n"));
+	assert_eq!(prop(&s, "state"), "running", "the original may still abort hibernation");
+}
+
+#[test]
 fn a_running_block_resumes_after_a_snapshot() {
 	let (mut s, lenses) = lensed(20, 6, 100);
 	s.feed(run("ls").as_bytes());

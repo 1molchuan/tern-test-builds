@@ -66,9 +66,9 @@ impl Grid {
 		let rows = i64::from(screen.rows());
 		let history = screen.history_len();
 		let offset = screen.display_offset();
-		// A live inline surface owns the pane like the alternate screen: its
-		// anchor starts the content, and no scrollback, shell row or older
-		// block shows around it.
+		// A live or hibernated inline surface owns the pane: its anchor
+		// starts the content, and no scrollback, shell row or older block
+		// shows around it.
 		let owner = screen.owning_anchor();
 		self.surfaces.anchors = if screen.alt_screen() {
 			Vec::new()

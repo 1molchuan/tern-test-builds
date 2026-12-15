@@ -236,6 +236,15 @@ impl<T: Link + 'static> From<T> for Box<dyn Link> {
 	}
 }
 
+/// Holds user input behind earlier edits during a handover, without delaying
+/// protocol replies.
+pub trait DeferredInput: Send {
+	/// Queues raw user input in arrival order.
+	fn write(&mut self, bytes: &[u8]);
+	/// Queues a paste including all original clipboard flavors.
+	fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>);
+}
+
 /// The far end of a [`Terminal::remote`] terminal: a program running
 /// elsewhere (a session daemon owning the pseudoterminal).
 pub trait Link: Send {
@@ -712,6 +721,8 @@ pub struct Terminal {
 	/// Input typed for the shell's first prompt, oldest first, held back
 	/// until that prompt takes input ([`Terminal::expect_prompt`]).
 	held:            Option<Vec<Held>>,
+	/// A host transferring earlier work to a newly resumed program.
+	deferred:        Option<Box<dyn DeferredInput>>,
 	/// Its program started with Tern's shell integration
 	/// ([`Terminal::integrated`]).
 	integrated:      bool,
@@ -902,6 +913,7 @@ impl Terminal {
 			#[cfg(unix)]
 			asking: None,
 			held: None,
+			deferred: None,
 			integrated,
 		})
 	}
@@ -951,6 +963,7 @@ impl Terminal {
 			untold: false,
 			asking: None,
 			held: None,
+			deferred: None,
 			integrated: false,
 		})
 	}
@@ -980,6 +993,7 @@ impl Terminal {
 			#[cfg(unix)]
 			asking:              None,
 			held:                None,
+			deferred:            None,
 			integrated:          false,
 		}
 	}
@@ -1276,12 +1290,28 @@ impl Terminal {
 		changed
 	}
 
+	/// Whether user actions currently belong to a handover queue.
+	#[must_use]
+	pub const fn deferring_input(&self) -> bool {
+		self.deferred.is_some()
+	}
+
+	/// Routes user writes and pastes to `input` until the host clears it for
+	/// replay.
+	pub fn defer_input(&mut self, input: Option<Box<dyn DeferredInput>>) {
+		self.deferred = input;
+	}
+
 	/// Writes raw input and returns the viewport to the live screen. Writes to
 	/// an exited program are dropped. While the terminal asks a question for
 	/// `kitten ssh` (a password, say), input answers it instead of reaching
 	/// the program.
 	pub fn write(&mut self, bytes: &[u8]) {
 		self.state.screen_mut().scroll_display(i32::MIN);
+		if let Some(input) = &mut self.deferred {
+			input.write(bytes);
+			return;
+		}
 		#[cfg(unix)]
 		if self.answer_question(bytes) {
 			return;
@@ -1308,6 +1338,11 @@ impl Terminal {
 	/// the flavors are dropped. A remote terminal hands the paste to the far
 	/// end ([`Link::paste`]).
 	pub fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		if let Some(input) = &mut self.deferred {
+			self.state.screen_mut().scroll_display(i32::MIN);
+			input.paste(text, flavors);
+			return;
+		}
 		self.state.screen_mut().prompt_bar_keys(b"");
 		// Pasted for the first prompt: pasted into it once it takes input,
 		// bracketed as it asks then.
@@ -1379,6 +1414,7 @@ impl Terminal {
 		let asking = false;
 		if bytes.len() == 1
 			&& !asking
+			&& self.deferred.is_none()
 			&& self.screen().termios_signals()
 			&& self.signal_for_key(bytes[0])
 		{
@@ -1470,6 +1506,12 @@ impl Terminal {
 			},
 			None => false,
 		}
+	}
+
+	/// Disables focus, visibility and in-band resize reports on a sleeping
+	/// mirror.
+	pub fn suppress_focus_reports(&mut self) {
+		self.state.screen_mut().suppress_focus_reports();
 	}
 
 	/// Reports a focus transition to the program, when it asked for them

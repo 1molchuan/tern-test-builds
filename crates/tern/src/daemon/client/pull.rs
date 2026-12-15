@@ -56,6 +56,9 @@ struct Mirror {
 	/// was in sync once): after a reconnect it syncs again whether or not
 	/// the window ever said its order.
 	held:   bool,
+	/// Its pane sleeps ([`wire::Reply::Hibernated`]) and no live screen came
+	/// since: syncing it again waits until the window shows it.
+	asleep: bool,
 }
 
 impl Mirror {
@@ -69,6 +72,7 @@ impl Mirror {
 			first:  false,
 			wanted: false,
 			held:   false,
+			asleep: false,
 		}
 	}
 }
@@ -197,6 +201,44 @@ impl Pull {
 	pub(super) fn snapshot(&mut self, pane: u64) {
 		if !self.on {
 			self.mirrors.entry(pane).or_insert_with(Mirror::due).phase = Phase::Synced;
+		} else if let Some(mirror) = self.mirrors.get_mut(&pane) {
+			// A live screen: the pane is awake again.
+			mirror.asleep = false;
+		}
+	}
+
+	/// Pane `pane` sleeps: what the window shows of it came
+	/// ([`wire::Reply::Hibernated`]), so its mirror is in sync, but the
+	/// window holds no live terminal a reconnect must sync again unless the
+	/// pane is on screen.
+	pub(super) fn hibernated(&mut self, pane: u64, out: &mut Vec<Request>) {
+		if !self.on {
+			return;
+		}
+		if !self.panes.contains(&pane) {
+			self.panes.push(pane);
+		}
+		// Neither the cursor nor outstanding scrollback pages from the
+		// retired live terminal can be used with a frozen screen.
+		self
+			.mirrors
+			.insert(pane, Mirror { phase: Phase::Synced, asleep: true, ..Mirror::due() });
+		if self.page == Some(pane) {
+			self.page = None;
+			// No history reply is due to release the one shared page slot.
+			self.pump(out);
+		}
+	}
+
+	/// The window dropped sleeping pane `pane`'s mirror: it is synced afresh
+	/// (no output to resume from) once the window shows the pane again.
+	pub(super) fn evict_hibernated(&mut self, pane: u64) {
+		let Some(mirror) = self.mirrors.get_mut(&pane) else {
+			return;
+		};
+		// Leave a newer live mirror or a sync already in flight alone.
+		if mirror.asleep && mirror.phase == Phase::Synced {
+			mirror.phase = Phase::Due;
 		}
 	}
 
@@ -224,6 +266,12 @@ impl Pull {
 			}
 			let epoch = self.epoch.unwrap_or(0);
 			let mirror = self.mirrors.entry(pane).or_insert_with(Mirror::due);
+			// Hibernated already completed this sync without a live
+			// cursor. The window may even have evicted it since.
+			if mirror.asleep {
+				self.pump(out);
+				return;
+			}
 			mirror.phase = Phase::Synced;
 			mirror.held = true;
 			if replayed {
@@ -372,13 +420,14 @@ impl Pull {
 	}
 
 	/// Asks for what is due while there is room in flight.
-	fn pump(&mut self, out: &mut Vec<Request>) {
+	pub(super) fn pump(&mut self, out: &mut Vec<Request>) {
 		let Some(epoch) = self.epoch.filter(|_| self.on && self.listed) else {
 			return;
 		};
 		// The first screens a window asks for are those it shows: until it
 		// said its order, only mirrors it holds sync again.
 		let ordered = self.ordered;
+		let on_screen = &self.order[..self.shown];
 		let asked = self
 			.mirrors
 			.values()
@@ -388,10 +437,11 @@ impl Pull {
 			let due: Vec<u64> = self
 				.queue()
 				.filter(|p| {
-					self
-						.mirrors
-						.get(p)
-						.is_some_and(|m| m.phase == Phase::Due && (ordered || m.held))
+					self.mirrors.get(p).is_some_and(|m| {
+						m.phase == Phase::Due
+							&& (ordered || m.held)
+							&& (!m.asleep || on_screen.contains(p))
+					})
 				})
 				.take(SYNCS - asked)
 				.collect();
@@ -412,7 +462,10 @@ impl Pull {
 		}
 		let first = |m: &Mirror| m.first && m.more;
 		let wanted = |m: &Mirror| m.wanted && m.more;
-		let all_synced = self.panes.iter().all(|&p| self.synced_mirror(p).is_some());
+		// Sleeping panes off screen wait to be shown, not for their pages.
+		let all_synced = self.panes.iter().all(|&p| {
+			self.synced_mirror(p).is_some() || self.mirrors.get(&p).is_some_and(|m| m.asleep)
+		});
 		// The first page of a pane on screen, then a page the view scrolled
 		// to, then (once every screen came) the others' first pages.
 		let next = self.order[..self.shown]
@@ -470,6 +523,77 @@ mod tests {
 		pull.welcomed(wire::PULL_LEVEL, &mut out);
 		pull.listed(7, vec![1, 2], &mut out);
 		assert_eq!(out, [Request::Sync { pane: 2, epoch: 7, have: Some(0) }]);
+	}
+
+	#[test]
+	fn hibernating_during_a_page_request_releases_scroll_back_for_other_panes() {
+		let mut pull = Pull::default();
+		let mut out = Vec::new();
+		pull.welcomed(wire::HIBERNATE_LEVEL, &mut out);
+		pull.listed(7, vec![1, 2], &mut out);
+		pull.prioritize(&[1, 2], 2, &mut out);
+		pull.synced(1, (23, 40, 2), false, false, &mut out);
+		pull.synced(2, (57, 60, 3), false, false, &mut out);
+		assert!(matches!(out.last(), Some(Request::HistoryPage { pane: 1, .. })));
+		out.clear();
+		pull.hibernated(1, &mut out);
+		assert!(matches!(out.as_slice(), [Request::HistoryPage {
+			pane: 2,
+			before: 60,
+			generation: 3,
+			..
+		}]));
+	}
+
+	#[test]
+	fn reconnect_after_hibernation_never_resumes_the_retired_live_screen() {
+		let mut pull = Pull::default();
+		let mut out = Vec::new();
+		pull.welcomed(wire::HIBERNATE_LEVEL, &mut out);
+		pull.listed(7, vec![1], &mut out);
+		pull.prioritize(&[1], 1, &mut out);
+		pull.synced(1, (23, 40, 2), false, false, &mut out);
+		pull.hibernated(1, &mut out);
+		pull.lost();
+		out.clear();
+		pull.welcomed(wire::HIBERNATE_LEVEL, &mut out);
+		pull.listed(7, vec![1], &mut out);
+		assert_eq!(out, [Request::Shown { panes: vec![1] }, Request::Sync {
+			pane:  1,
+			epoch: 7,
+			have:  None,
+		}]);
+	}
+
+	/// A sleeping pane whose mirror the window dropped off screen is not
+	/// synced again in the background, only once the window shows it, and
+	/// then afresh.
+	#[test]
+	fn a_dropped_sleeping_mirror_syncs_again_only_when_shown() {
+		let mut pull = Pull::default();
+		let mut out = Vec::new();
+		pull.welcomed(wire::HIBERNATE_LEVEL, &mut out);
+		pull.listed(7, vec![1, 2], &mut out);
+		pull.prioritize(&[1, 2], 2, &mut out);
+		pull.hibernated(2, &mut out);
+		pull.synced(2, (5, 0, 0), false, false, &mut out);
+		pull.synced(1, (3, 0, 0), false, false, &mut out);
+		pull.evict_hibernated(2);
+		out.clear();
+		pull.prioritize(&[1, 2], 1, &mut out);
+		assert_eq!(out, [Request::Shown { panes: vec![1] }]);
+		out.clear();
+		pull.lost();
+		pull.welcomed(wire::HIBERNATE_LEVEL, &mut out);
+		pull.listed(7, vec![1, 2], &mut out);
+		assert_eq!(out, [Request::Shown { panes: vec![1] }, Request::Sync {
+			pane:  1,
+			epoch: 7,
+			have:  Some(3),
+		}]);
+		out.clear();
+		pull.prioritize(&[2, 1], 1, &mut out);
+		assert!(out.contains(&Request::Sync { pane: 2, epoch: 7, have: None }));
 	}
 
 	/// The daemon answers a page whose numbering moved (a resize rewrapped

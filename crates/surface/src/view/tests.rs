@@ -1,14 +1,14 @@
 use serde_json::{Value, json};
 use stencil_math::Size;
 use stencil_term::{
-	Config, Kind, Screen, Surface,
+	Config, FrozenSurfaceArchive, Kind, Screen, Surface, SurfaceId, SurfaceState, Surfaces,
 	surface::{EpochId, InstanceUid},
 };
-use stencil_ui::{Document as UiDocument, EditCommand, Tag, css::Property};
+use stencil_ui::{Document as UiDocument, EditCommand, ScrollBehavior, Tag, css::Property};
 
 use super::{
-	Chat, ChatWidth, DESIGN_FONT, EditOp, Env, FIT_SIGHT_READS, Hosts, Intro, Place, Settled,
-	TAB_WIDTH, Tags, View, isolating, list_at_caret, spacing,
+	Chat, ChatWidth, DESIGN_FONT, EditOp, Env, FIT_SIGHT_READS, Hosts, Intro, Output, Place,
+	Settled, TAB_WIDTH, Tags, View, isolating, list_at_caret, spacing,
 };
 
 struct Keyboard {
@@ -29,7 +29,7 @@ impl Keyboard {
 	}
 
 	fn surface(&self) -> &Surface {
-		self.screen.surfaces().live().unwrap()
+		self.screen.surfaces().active_inline().unwrap()
 	}
 
 	fn frame(&mut self, ops: Value) {
@@ -38,52 +38,77 @@ impl Keyboard {
 		self
 			.screen
 			.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
-		let env = Env {
-			surfaces:          self.screen.surfaces(),
-			dark:              false,
-			reduce_motion:     false,
-			font:              DESIGN_FONT,
-			ui_font:           DESIGN_FONT,
-			cell:              Size::new(8.0, 17.0),
-			advance:           8.0,
-			now:               self.ui.now,
-			visible:           true,
-			sized_headings:    false,
-			theme_markdown:    false,
-			split_diffs:       false,
-			tab_width:         TAB_WIDTH,
-			fold_work:         false,
-			expand_thoughts:   false,
-			thought_lines:     1,
-			wrap_code:         false,
-			chat:              Chat::default(),
-			focused:           true,
-			fold_unfocused:    false,
-			window_focused:    true,
-			phone:             false,
-			compact:           false,
-			caption:           Default::default(),
-			place:             Place::default(),
-			dir:               "",
-			tags:              Tags::default(),
-			chat_width:        ChatWidth::default(),
-			intro:             Intro::default(),
-			settings_window:   false,
-			native_editing:    true,
-			markdown_composer: false,
-			plain_links:       false,
-			run_code:          false,
-			native_output:     true,
-			images:            None,
-			images_version:    0,
-			attach:            false,
-			draft_editor:      false,
-			web:               None,
-		};
-		self
-			.view
-			.sync(&mut self.ui, env.surfaces.live().unwrap(), &env);
+		self.sync();
+	}
+
+	/// Syncs the view with the session surface, live or hibernated.
+	fn sync(&mut self) {
+		let surfaces = self.screen.surfaces();
+		let surface = surfaces.active_inline().unwrap();
+		let now = self.ui.now;
+		self.view.sync(&mut self.ui, surface, &env(surfaces, now));
 		assert!(self.view.crash_why().is_none(), "{:?}", self.view.crash_why());
+	}
+}
+
+/// The host state of the tests' views.
+fn env(surfaces: &Surfaces, now: f64) -> Env<'_> {
+	Env {
+		surfaces,
+		dark: false,
+		reduce_motion: false,
+		font: DESIGN_FONT,
+		ui_font: DESIGN_FONT,
+		cell: Size::new(8.0, 17.0),
+		advance: 8.0,
+		now,
+		visible: true,
+		sized_headings: false,
+		theme_markdown: false,
+		split_diffs: false,
+		tab_width: TAB_WIDTH,
+		fold_work: false,
+		expand_thoughts: false,
+		thought_lines: 1,
+		wrap_code: false,
+		chat: Chat::default(),
+		focused: true,
+		fold_unfocused: false,
+		window_focused: true,
+		phone: false,
+		compact: false,
+		caption: Default::default(),
+		place: Place::default(),
+		dir: "",
+		tags: Tags::default(),
+		chat_width: ChatWidth::default(),
+		intro: Intro::default(),
+		settings_window: false,
+		native_editing: true,
+		markdown_composer: false,
+		plain_links: false,
+		run_code: false,
+		native_output: true,
+		images: None,
+		images_version: 0,
+		attach: false,
+		draft_editor: false,
+		web: None,
+	}
+}
+
+/// Syncs and fits `view` with surface `key` of `screen` until its layout
+/// holds.
+fn settle(ui: &mut UiDocument, view: &mut View, screen: &Screen, key: SurfaceId) {
+	let surfaces = screen.surfaces();
+	let surface = surfaces.get(key).unwrap();
+	for _ in 0..8 {
+		let env = env(surfaces, ui.now);
+		view.sync(ui, surface, &env);
+		ui.update(ui.now);
+		view.fit(ui, surface, &env);
+		ui.update(ui.now);
+		assert!(view.crash_why().is_none(), "{:?}", view.crash_why());
 	}
 }
 
@@ -278,4 +303,309 @@ fn a_panic_drawing_a_view_leaves_a_crashed_page_in_its_hosts_alone() {
 	assert_eq!(failed, Err(true), "a fresh draw can fail through the same boundary");
 	let shown = ui.text_content(view.st.borrow().regions[0]);
 	assert!(shown.contains("failed again on reload"), "Reload does not suppress a fresh panic");
+}
+
+#[test]
+fn a_hibernated_non_composer_field_leaves_keys_for_the_program() {
+	for kind in ["input", "editor"] {
+		let mut pane = Keyboard::new();
+		pane.frame(json!([
+			["add","main","s1",null,{"id":"main","k":"col"}],
+			["add","dock","s1",null,{"id":"dock","k":"col","c":[
+				{"id":"field","k":kind,"p":{"text":"original","typeahead":true}},
+				{"id":"col","k":"col","p":{"composerPart":"composer"},"c":[
+					{"id":"ed","k":"editor","p":{"text":"draft"}}
+				]}
+			]}],
+			["focus","field"]
+		]));
+		assert!(pane.screen.hibernate_live_surfaces());
+		let key = pane.surface().key();
+		settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+		assert!(!pane.view.accepts(&pane.ui, EditOp::Insert("x")));
+		assert!(pane.view.edit(&mut pane.ui, EditOp::Insert("x")).is_none());
+		assert_eq!(pane.view.local_draft(&pane.ui).unwrap().1, "draft");
+	}
+}
+
+#[test]
+fn a_hibernated_surface_draws_main_and_dock_edits_locally_and_its_controls_still_act() {
+	let mut pane = Keyboard::new();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id":"main", "k":"col", "c":[
+			{"id":"said", "k":"text", "p":{"text":"Earlier words"}}
+		]}],
+		["add", "dock", "s1", null, {"id":"dock", "k":"col", "c":[
+			{"id":"col", "k":"col", "p":{"composerPart":"composer"}, "c":[
+				{"id":"ed", "k":"editor", "p":{"text":"", "cursor":0}}
+			]},
+			{"id":"go", "k":"button", "p":{"label":"Go"}}
+		]}],
+		["focus", "ed"]
+	]));
+	assert!(pane.screen.hibernate_live_surfaces());
+	let key = pane.surface().key();
+	assert_eq!(pane.surface().state(), SurfaceState::Hibernated);
+	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+	{
+		let st = pane.view.st.borrow();
+		assert!(st.host.hibernated && st.host.listens, "its controls stay live for the host");
+		for id in ["said", "ed", "go"] {
+			let m = st.nodes.get(id).unwrap_or_else(|| panic!("{id} is drawn"));
+			assert!(pane.ui.contains(m.el), "{id} is in the DOM");
+		}
+		assert!(pane.ui.has_class(st.regions[1], "sf-hibernated"));
+	}
+
+	// The composer edits here at once, with no program to answer.
+	let edited = pane
+		.view
+		.edit(&mut pane.ui, EditOp::Insert("hi"))
+		.expect("a local edit");
+	assert!(edited.event.is_some(), "the edit is the host's to replay on wake");
+	let draft = ("ed".to_owned(), "hi".to_owned(), 2);
+	assert_eq!(pane.view.local_draft(&pane.ui).as_ref(), Some(&draft));
+	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+	assert_eq!(pane.view.local_draft(&pane.ui).as_ref(), Some(&draft), "no frame takes it back");
+	let (id, text, cursor) = draft;
+	assert!(pane.screen.set_hibernated_draft(key, &id, text, cursor));
+	settle(&mut pane.ui, &mut pane.view, &pane.screen, key);
+	pane
+		.view
+		.edit(&mut pane.ui, EditOp::Insert("!"))
+		.expect("continued typing");
+	assert_eq!(pane.view.local_draft(&pane.ui).unwrap().1, "hi!", "the caret survived redraw");
+
+	// A program's button still reports its click, for the host to wake the
+	// program with.
+	let go = pane.view.st.borrow().nodes.get("go").expect("go").el;
+	pane.view.take();
+	pane.ui.click(go);
+	pane.sync();
+	let acted = pane.view.take().into_iter().any(|out| {
+		matches!(out, Output::Event(ev) if ev["ev"] == "action" && ev["id"] == "go" && ev["act"] == "click")
+	});
+	assert!(acted, "the click reaches the host");
+}
+
+/// A transcript with one item per page, selected from the first row through
+/// `end`.
+fn selected_pages(
+	missing: &[u32],
+	end: usize,
+) -> (UiDocument, View, Screen, SurfaceId, stencil_ui::NodeId, FrozenSurfaceArchive) {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	let mut live = Keyboard::new();
+	let blocks: Vec<_> = (0..100)
+		.map(|i| {
+			json!({
+				"id":format!("p{i}"),"k":"text","p":{"chatPart":"prompt","text":format!("Message {i}")}
+			})
+		})
+		.collect();
+	live.frame(json!([
+		["add","main","s1",null,{"id":"main","k":"col","c":blocks}],
+		["focus","p4"]
+	]));
+	let archive = FrozenSurfaceArchive::from_surface(
+		live.surface(),
+		&std::collections::HashMap::<String, f32>::new(),
+		1,
+	)
+	.unwrap();
+	let chunks: Vec<_> = (0..100)
+		.filter(|i| !missing.contains(i))
+		.map(|i| archive.decode_chunk(i).unwrap())
+		.collect();
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	let key = screen.load_hibernated_surface(&archive.header, &chunks);
+	let mut ui = UiDocument::new();
+	<stencil_effects::Effects as stencil_ui::Plugin>::install(&mut ui);
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
+	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
+	ui.set_viewport(800.0, 600.0, 1.0);
+	assert!(
+		ui.add_sheet("pager.css", ".pager { height: 240px; overflow-y: auto }")
+			.is_empty()
+	);
+	let body = ui.body();
+	let pager = ui.create(Tag::Div);
+	ui.add_class(pager, "pager");
+	ui.append(body, pager);
+	let mut view = View::mount(&mut ui, Hosts { main: pager, dock: body, layer: body });
+	settle(&mut ui, &mut view, &screen, key);
+	let main = view.st.borrow().regions[0];
+	let mut row = |index| ui.rect(ui.item_element(main, index).unwrap()).raw();
+	let (a, b) = (row(0), row(end));
+	ui.handle_input(InputEvent::PointerDown {
+		x:       a.x + 1.0,
+		y:       a.center().y,
+		button:  PointerButton::Primary,
+		clicks:  1,
+		pointer: Pointer::default(),
+		mods:    Modifiers::default(),
+	});
+	ui.handle_input(InputEvent::PointerMove {
+		x:       b.x + 40.0,
+		y:       b.center().y,
+		pointer: Pointer::default(),
+		mods:    Modifiers::default(),
+	});
+	ui.handle_input(InputEvent::PointerUp {
+		x:       b.x + 40.0,
+		y:       b.center().y,
+		button:  PointerButton::Primary,
+		pointer: Pointer::default(),
+		mods:    Modifiers::default(),
+	});
+	assert!(ui.input().selection().is_some(), "selection from {a:?} to {b:?}");
+	(ui, view, screen, key, pager, archive)
+}
+
+#[test]
+fn copying_before_selected_pages_arrive_waits_for_the_whole_range() {
+	use std::{cell::RefCell, rc::Rc};
+
+	let (mut ui, mut view, mut screen, key, pager, archive) = selected_pages(&[1, 2, 3], 4);
+	let main = view.st.borrow().regions[0];
+	let body = ui.body();
+	let grid = stencil_termview::GridHandle::mount(
+		&mut ui,
+		body,
+		Rc::new(RefCell::new(None::<stencil_term::Terminal>)),
+	);
+	// The selection, not the viewport, must request all three missing pages.
+	ui.scroll_to(pager, 0.0, ui.items_total(main), ScrollBehavior::Auto);
+	settle(&mut ui, &mut view, &screen, key);
+	assert_eq!(view.needed_chunks(&ui, screen.surfaces().get(key).unwrap()), [1, 2, 3]);
+	let selected = ui.input().selection();
+	ui.copy("previous".to_owned());
+	assert_eq!(grid.with_grid(&mut ui, |g, ui| g.copy(ui, None)), Some(true));
+	assert_eq!(ui.copied(), Some("previous"));
+	for i in [3, 1, 2] {
+		assert!(screen.splice_surface_chunk(key, archive.decode_chunk(i).unwrap()));
+		settle(&mut ui, &mut view, &screen, key);
+		assert_eq!(ui.input().selection(), selected, "page {i} moved the selection");
+		if i != 2 {
+			assert_eq!(
+				ui.copied(),
+				Some("previous"),
+				"a partial response never replaces the clipboard"
+			);
+		}
+	}
+	let copied = ui.copied().unwrap();
+	assert!(copied.contains("Message 1\nMessage 2\nMessage 3"), "{copied:?}");
+	assert_eq!(copied, stencil_ui::input::selection_text(&ui));
+}
+
+#[test]
+fn eviction_keeps_the_selection_focus_and_navigation_targets() {
+	let (mut ui, mut view, mut screen, key, pager, _) = selected_pages(&[], 2);
+	let main = view.st.borrow().regions[0];
+	let selection = stencil_ui::input::selection_text(&ui);
+	assert!(selection.contains("Message 1"), "{selection:?}");
+	ui.pin_item(main, Some(5));
+	view.pin_chunk(Some(6));
+	ui.scroll_to(pager, 0.0, ui.items_total(main), ScrollBehavior::Auto);
+	settle(&mut ui, &mut view, &screen, key);
+	let pages = view.evictable_chunks(&ui, screen.surfaces().get(key).unwrap());
+	assert!(pages.iter().any(|&(i, _)| i == 7), "unprotected old messages page out");
+	assert!(pages.iter().all(|&(i, _)| ![0, 1, 2, 4, 5, 6].contains(&i)), "{pages:?}");
+	for (i, height) in pages {
+		assert!(screen.evict_surface_chunk(key, i, Some(height)));
+	}
+	settle(&mut ui, &mut view, &screen, key);
+	assert_eq!(stencil_ui::input::selection_text(&ui), selection);
+	assert_eq!(screen.surfaces().get(key).unwrap().doc().focus(), Some("p4"));
+	view.pin_chunk(None);
+	assert!(
+		view
+			.evictable_chunks(&ui, screen.surfaces().get(key).unwrap())
+			.iter()
+			.any(|&(i, _)| i == 6)
+	);
+}
+
+#[test]
+fn a_paged_main_stands_in_cold_chunks_asks_for_near_ones_and_takes_them_in_place() {
+	// Three turns of four blocks: three chunks of a turn each.
+	let mut live = Keyboard::new();
+	let mut ops = vec![json!(["add", "main", "s1", null, {"id":"main", "k":"col"}])];
+	let mut heights = std::collections::HashMap::new();
+	for turn in 0..3 {
+		// Chunk 0 is far taller than the viewport, chunk 1 a little.
+		let height = [1250.0_f32, 75.0, 40.0][turn];
+		let prompt = format!("p{turn}");
+		heights.insert(prompt.clone(), height);
+		ops.push(json!(["add", prompt, "main", null, {"id":prompt, "k":"text", "p":{
+			"chatPart":"prompt", "text":format!("Question {turn}")
+		}}]));
+		for work in 0..3 {
+			let id = format!("w{turn}.{work}");
+			heights.insert(id.clone(), height);
+			ops.push(json!(["add", id, "main", null, {"id":id, "k":"text", "p":{
+				"text":format!("Answer {turn}.{work}")
+			}}]));
+		}
+	}
+	live.frame(Value::Array(ops));
+	let archive =
+		FrozenSurfaceArchive::from_surface(live.surface(), &heights, 4).expect("a main region");
+	assert_eq!(archive.header.chunks.len(), 3);
+
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	let key =
+		screen.load_hibernated_surface(&archive.header, &[archive.decode_chunk(2).expect("chunk 2")]);
+	let mut ui = UiDocument::new();
+	assert!(
+		ui.add_sheet("pager.css", ".pager { height: 600px; overflow-y: auto }")
+			.is_empty()
+	);
+	let body = ui.body();
+	let pager = ui.create(Tag::Div);
+	ui.add_class(pager, "pager");
+	ui.append(body, pager);
+	let mut view = View::mount(&mut ui, Hosts { main: pager, dock: body, layer: body });
+	settle(&mut ui, &mut view, &screen, key);
+	let main = view.st.borrow().regions[0];
+	{
+		let st = view.st.borrow();
+		let b = &st.transcript.blocks;
+		let cold: Vec<_> = b.cold.iter().map(|c| (c.chunk, c.at, c.item)).collect();
+		assert_eq!(cold, [(0, 0, 0), (1, 0, 1)], "two stand-ins lead chunk 2");
+		assert_eq!(b.units.len(), 4, "chunk 2's blocks");
+		assert_eq!(ui.items_len(main), 6);
+		assert!(ui.item_extent(main, 0).px >= 5000.0, "chunk 0 at its height");
+	}
+
+	// Near chunk 2's top, chunk 1 (just above it) loads first.
+	let top = ui.item_top(main, 2);
+	ui.scroll_to(pager, 0.0, top - 100.0, ScrollBehavior::Auto);
+	settle(&mut ui, &mut view, &screen, key);
+	let needed = view.needed_chunks(&ui, screen.surfaces().get(key).expect("paged"));
+	assert_eq!(needed.first(), Some(&1), "{needed:?}");
+	let p2 = view.st.borrow().transcript.blocks.keys["p2"];
+	// A pane anchors a reading line in the block. The placeholder above
+	// it is only an estimate, and shrinks when the real turn arrives.
+	ui.set_scroll_anchor(main, Some(top + 8.0));
+
+	assert!(screen.splice_surface_chunk(key, archive.decode_chunk(1).expect("chunk 1")));
+	settle(&mut ui, &mut view, &screen, key);
+	let needed = view.needed_chunks(&ui, screen.surfaces().get(key).expect("paged"));
+	assert!(!needed.contains(&1), "{needed:?}");
+	let st = view.st.borrow();
+	let b = &st.transcript.blocks;
+	let cold: Vec<_> = b.cold.iter().map(|c| (c.chunk, c.item)).collect();
+	assert_eq!(cold, [(0, 0)], "chunk 1's stand-in gave way to its blocks");
+	assert_eq!(b.units.len(), 8);
+	assert_eq!(ui.items_len(main), 9);
+	assert_eq!(b.keys["p2"], p2, "chunk 2's blocks keep their items");
+	assert_eq!(b.unit(4), Some(5), "chunk 2 follows chunk 1's blocks");
+	let held = ui
+		.scroll_anchor(main)
+		.expect("the reading line stays anchored");
+	assert!((held - ui.item_top(main, 5) - 8.0).abs() < 1.0, "the same line remains in sight");
 }

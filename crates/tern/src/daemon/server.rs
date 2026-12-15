@@ -109,7 +109,7 @@ use crate::{
 	limits::TabLimits,
 	profile,
 	session::shell_events::{self, HandleTracker, ShellEvent},
-	settings::Settings,
+	settings::{HibernateSettings, Settings},
 };
 
 /// What panes learn before a window says ([`Request::Surfaces`]):
@@ -138,6 +138,7 @@ mod every;
 mod fork;
 #[cfg(unix)]
 mod handoff;
+mod hibernate;
 mod host_settings;
 mod live;
 mod notebooks;
@@ -171,6 +172,7 @@ use attention::{Attention, Feed};
 #[cfg(hosts)]
 use carly::*;
 use client::*;
+use hibernate::*;
 use pane::*;
 use persist::Saves;
 use plugins::Hook;
@@ -221,6 +223,14 @@ enum Note {
 	Joined(u64, Outbox, Option<u32>),
 	/// A window sent a request.
 	Request(u64, Request),
+	/// A worker searched a frozen archive for this window.
+	SurfaceSearch {
+		from:     u64,
+		id:       u64,
+		pane:     u64,
+		snapshot: u64,
+		hits:     Vec<wire::SurfaceSearchHit>,
+	},
 	/// A window's directory capability answered ([`Daemon::cap_call`]).
 	Cap {
 		/// The window.
@@ -452,78 +462,83 @@ struct Waiter {
 /// The daemon's state.
 struct Daemon {
 	/// Panes by id.
-	panes:      BTreeMap<u64, Pane>,
+	panes:        BTreeMap<u64, Pane>,
 	/// Panes windows closed while their programs ran, oldest first, for a
 	/// [`Spawn::reopens`] to start again ([`Daemon::keep_closed`]).
-	closed:     VecDeque<PaneState>,
+	closed:       VecDeque<PaneState>,
+	/// Last advertised hibernation capabilities and pin states.
+	sleep_states: HashMap<u64, (bool, bool)>,
 	/// Connections by id.
-	clients:    HashMap<u64, Client>,
+	clients:      HashMap<u64, Client>,
 	/// Waits not answered yet, oldest first.
-	waits:      Vec<Waiter>,
+	waits:        Vec<Waiter>,
 	/// Window keys, their structures and whose sizes apply.
-	windows:    Windows,
+	windows:      Windows,
 	/// What every pane's screen gets until a window says otherwise.
-	defaults:   ScreenDefaults,
+	defaults:     ScreenDefaults,
 	/// The socket the daemon listens on (panes learn it to ask back).
-	socket:     PathBuf,
+	socket:       PathBuf,
 	/// The daemon's own user at this machine (local windows' identity).
-	local:      Identity,
+	local:        Identity,
 	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
-	started:    Instant,
+	started:      Instant,
 	/// The state file and when the state last went into it.
-	saves:      Saves,
+	saves:        Saves,
 	/// When the daemon idles out, stops, restarts or becomes another build.
-	life:       Lifecycle,
+	life:         Lifecycle,
 	/// The helper process that shows it in the menu bar or system tray.
-	tray:       tray::Tray,
+	tray:         tray::Tray,
 	/// The note channel, for Files tree engines' wakes (and on Windows
 	/// panes' reader and exit threads).
-	notes:      Arc<Notes>,
+	notes:        Arc<Notes>,
 	/// The file and canvas hubs, relays, the put writer and the plugins.
-	hubs:       Hubs,
+	hubs:         Hubs,
 	/// The prompt engine and the panes it computes bars for.
-	prompts:    crate::session::prompt::Prompts,
+	prompts:      crate::session::prompt::Prompts,
 	/// The user's omp gateway and the hosted Carlys.
 	#[cfg(hosts)]
-	agents:     Agents,
+	agents:       Agents,
 	/// The kernels notebook sessions run, live, starting and parked.
 	#[cfg(hosts)]
-	kernels:    notebooks::Kernels,
+	kernels:      notebooks::Kernels,
 	/// The engines SQLite sessions run, live and parked.
-	sqlites:    sqlite::Feeds,
+	sqlites:      sqlite::Feeds,
 	/// The profiles this daemon records for windows, which outlive them.
-	recordings: recordings::Recordings,
+	recordings:   recordings::Recordings,
 	/// The panes recorded as clips ([`Request::Record`]).
-	casts:      cast::Casts,
+	casts:        cast::Casts,
 	/// The tmux sessions panes' tmux clients show, and their mirrors.
-	watch:      watch::Watch,
+	watch:        watch::Watch,
 	/// This run's random name ([`Reply::Panes`]): output counts go on only
 	/// within one, so a mirror resumes only from one it kept of this run.
-	epoch:      u64,
+	epoch:        u64,
 	/// What the clients following the panes' attention were told
 	/// ([`Daemon::attention_due`]).
-	feed:       Feed,
+	feed:         Feed,
 	/// The panes' remote live audio: their typists, endpoints and calls
 	/// ([`live`]).
-	live:       live::Lives,
+	live:         live::Lives,
 	/// The grants phones gave this host and what they were pushed
 	/// ([`Daemon::push_due`]).
 	#[cfg(hosts)]
-	push:       push::Pushes,
+	push:         push::Pushes,
 }
 
 /// What every pane's screen gets: the user's settings until a window says
 /// otherwise.
 struct ScreenDefaults {
 	/// How every pane's screen looks and behaves ([`Looks`]).
-	looks:  Looks,
+	looks:     Looks,
 	/// A window said [`Self::surfaces`] (or the state file kept what one
 	/// said): saved with the state, overriding the settings next start.
-	told:   bool,
+	told:      bool,
 	/// The built-in lenses every pane's screen runs, with the ones turned off:
 	/// the user's `lenses_disabled` setting, then what a window says
 	/// ([`Request::Lenses`]).
-	lenses: Registry,
+	lenses:    Registry,
+	/// When idle panes go to sleep ([`hibernate`]): the user's settings,
+	/// read again at each idle scan.
+	hibernate: HibernateSettings,
 }
 
 /// When the daemon idles out, stops, restarts or becomes another build.
@@ -803,6 +818,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	daemon.defaults.looks.surfaces = surfaces_of(&settings);
 	daemon.defaults.looks.scrollback = settings.scrollback_lines;
 	daemon.defaults.lenses.set_off(&settings.lenses_disabled);
+	daemon.defaults.hibernate = settings.hibernate.clone();
 	daemon.defaults.looks.prompt = settings.prompt_config();
 	// Control files of panes an earlier daemon ran: those handed over or
 	// restored below get theirs again.
@@ -829,6 +845,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			}
 		},
 	}
+	daemon.gc_snapshots();
 	#[cfg(hosts)]
 	{
 		let keeper_notes = Arc::clone(&daemon.notes);
@@ -1056,6 +1073,7 @@ impl Daemon {
 		Self {
 			panes: BTreeMap::new(),
 			closed: VecDeque::new(),
+			sleep_states: HashMap::new(),
 			clients: HashMap::new(),
 			waits: Vec::new(),
 			windows: Windows {
@@ -1072,9 +1090,10 @@ impl Daemon {
 				order:      Vec::new(),
 			},
 			defaults: ScreenDefaults {
-				looks:  Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
-				told:   false,
-				lenses: Registry::default(),
+				looks:     Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
+				told:      false,
+				lenses:    Registry::default(),
+				hibernate: HibernateSettings::default(),
 			},
 			socket: socket.to_path_buf(),
 			local: Identity::local(),
@@ -1327,6 +1346,11 @@ impl Daemon {
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
+		// A sleeping pane keeps the size for its wake.
+		if p.resize_asleep(cols, rows, width, height) {
+			self.saves.dirty = true;
+			return;
+		}
 		let (cols, rows) = if p.shadow.is_some() {
 			(p.term.screen().cols(), p.term.screen().rows())
 		} else {
@@ -1435,13 +1459,20 @@ impl Daemon {
 		stencil_thread::set(stencil_thread::Qos::User);
 		let mut checked = Instant::now();
 		let mut followed = Instant::now();
+		let mut scanned = Instant::now();
+		let mut capabilities = Instant::now();
 		#[cfg(unix)]
 		let mut asked = Instant::now();
 		loop {
 			// Closed pseudoterminals whose program has not been reaped yet
 			// are checked again shortly, as is a structure waiting to be
 			// saved.
-			let reaping = self.panes.values().any(|p| !p.open && p.exited.is_none());
+			// So are panes going to sleep or waking.
+			let reaping = self
+				.panes
+				.values()
+				.any(|p| p.sleep.is_awake() && !p.open && p.exited.is_none())
+				|| self.sleep_changing();
 			// Idle waits wake it when they may hold.
 			let paused = self.clients.values().any(|c| c.view.any_paused());
 			let timeout = if reaping || self.saves.relaid || paused {
@@ -1483,7 +1514,9 @@ impl Daemon {
 			if self.life.stopping {
 				return End::Stopped(None);
 			}
-			if let Some(Upgrading { from, id, exe, handover }) = self.life.upgrade.take() {
+			if !self.sleep_changing()
+				&& let Some(Upgrading { from, id, exe, handover }) = self.life.upgrade.take()
+			{
 				// Back only when it failed.
 				let error = match handover {
 					Handover::InPlace => self.hand_over(&exe),
@@ -1502,6 +1535,15 @@ impl Daemon {
 			self.pump_due();
 			self.resume_paused_panes();
 			self.reap();
+			self.poll_sleepers();
+			if capabilities.elapsed() >= Duration::from_secs(1) {
+				self.refresh_sleep_states();
+				capabilities = Instant::now();
+			}
+			if scanned.elapsed() >= SCAN_EVERY {
+				self.scan_idle();
+				scanned = Instant::now();
+			}
 			if followed.elapsed() >= FOLLOW_EVERY {
 				self.follow_dirs();
 				followed = Instant::now();
@@ -1702,6 +1744,11 @@ impl Daemon {
 	/// some window takes are made.
 	fn output(&mut self, id: u64) {
 		let _span = tracing::trace_span!("daemon_output", id).entered();
+		// A pane asleep, going to sleep or waking tees nothing.
+		if self.panes.get(&id).is_some_and(|p| !p.sleep.is_awake()) {
+			self.sleeper_output(id);
+			return;
+		}
 		let clock = self.clock();
 		let recorded = self.cast_takes(id);
 		let Some(pane) = self.panes.get_mut(&id) else {
@@ -1995,7 +2042,8 @@ impl Daemon {
 		let now = state::unix_now_ms();
 		let mut pruned_any = false;
 		for pane in self.panes.values_mut() {
-			if pane.shadow.is_some() || pane.resume.is_empty() {
+			// A sleeping pane's records are its snapshot's to keep.
+			if pane.shadow.is_some() || pane.resume.is_empty() || !pane.sleep.is_awake() {
 				continue;
 			}
 			let mut changed = false;
@@ -2157,6 +2205,11 @@ impl Daemon {
 				}
 				continue;
 			}
+			// A pane going to sleep ends its program on purpose
+			// ([`Daemon::poll_hibernating`]); a sleeping one has none.
+			if !pane.sleep.is_awake() {
+				continue;
+			}
 			if pane.exited.is_none()
 				&& let Some(status) = pane.term.exit_status()
 			{
@@ -2284,6 +2337,9 @@ impl Daemon {
 				self.tell_sight();
 			},
 			Note::Request(id, request) => self.request(id, request),
+			Note::SurfaceSearch { from, id, pane, snapshot, hits } => {
+				self.send(from, &Reply::SurfaceSearch { id, pane, snapshot, hits });
+			},
 			Note::Fork { client, id, op } => self.fork(client, id, op),
 			Note::Stencil { client, id } => self.stencil(client, id),
 			#[cfg(hosts)]
@@ -2430,9 +2486,16 @@ impl Daemon {
 			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
-				self.spawn(from, &spawn);
+				self.spawn(from, &spawn, false);
 			},
-			Request::Input { pane, bytes } => self.input(from, pane, &bytes),
+			Request::RestartPane { spawn } => {
+				self.spend(from);
+				self.spawn(from, &spawn, true);
+			},
+			Request::Input { pane, .. }
+			| Request::Key { pane, .. }
+			| Request::Mouse { pane, .. }
+			| Request::Paste { pane, .. } => self.pane_input(from, pane, request),
 			Request::Resize { pane, cols, rows, width, height } => {
 				let size = (cols, rows, width, height);
 				let Some(client) = self.clients.get_mut(&from) else {
@@ -2464,7 +2527,7 @@ impl Daemon {
 				}
 			},
 			Request::Clear { pane } => {
-				if let Some(p) = self.panes.get_mut(&pane) {
+				if let Some(p) = self.panes.get_mut(&pane).filter(|p| p.sleep.is_awake()) {
 					p.term.clear();
 					p.state_dirty = true;
 					self.saves.dirty = true;
@@ -2530,7 +2593,12 @@ impl Daemon {
 				self.defaults.lenses.set_off(&off);
 			},
 			Request::NativePrompt(on) => self.defaults.looks.native_prompt = on,
-			Request::HostSettings { patch } => self.host_settings(from, patch.as_deref()),
+			Request::HostSettings { patch } => {
+				self.host_settings(from, patch.as_deref());
+				if patch.is_some() {
+					self.defaults.hibernate = Settings::load().hibernate;
+				}
+			},
 			Request::SharedHosts => self.shared_hosts(from),
 			Request::WidgetAction { plugin, widget, row, act } => {
 				let action = stencil_plugins::widget::WidgetAction { widget, row, act };
@@ -2687,7 +2755,7 @@ impl Daemon {
 				};
 				let reply = match self.panes.get(&pane) {
 					Some(p) => Reply::Identity(p.identity.clone()),
-					None => Reply::Failed { pane, error: String::from(NO_PANE) },
+					None => Reply::Failed { pane, error: String::from(NO_PANE), terminal: false },
 				};
 				queue(&client.conn.tx, &reply);
 			},
@@ -2700,33 +2768,7 @@ impl Daemon {
 				self.saves.dirty = true;
 				self.tell_pane(pane, &Reply::KeepOpen { pane, on });
 			},
-			Request::Inspect { id } => {
-				let Some(key) = self.clients.get(&from).map(|c| &c.key) else {
-					return;
-				};
-				let (layout, revision) = if key.every {
-					(self.every_layout(), self.windows.every)
-				} else {
-					(self.windows.layouts.get(&key.window).cloned(), self.revision_of(&key.window))
-				};
-				let inspect = Inspect {
-					layout,
-					panes: self
-						.panes
-						.iter()
-						.filter(|(_, p)| key.sees(&p.window) && p.shadow.is_none())
-						.map(|(&pane, p)| p.info(pane))
-						.collect(),
-					clients: self
-						.clients
-						.iter()
-						.filter(|(_, c)| c.conn.ready && c.conn.kind != ClientKind::Tray)
-						.map(|(&conn, c)| c.info(conn))
-						.collect(),
-					revision,
-				};
-				self.send(from, &Reply::Inspect { id, inspect });
-			},
+			Request::Inspect { id } => self.inspect(from, id),
 			Request::Process { id, pane } => {
 				let reply = match self.panes.get(&pane) {
 					Some(p) => Reply::Process { id, process: process_info(pane, p) },
@@ -2738,20 +2780,34 @@ impl Daemon {
 				self.put(from, id, &path, put::Chunk { offset, bytes, done, mode });
 			},
 			Request::Capture { id, pane, format, scrollback, surfaces } => {
+				let what = stencil_term::Capture { scrollback, surfaces };
 				let reply = match self.panes.get(&pane) {
-					Some(p) => Reply::Capture {
-						id,
-						text: p
-							.term
-							.screen()
-							.capture(format, stencil_term::Capture { scrollback, surfaces }),
+					// A sleeping pane is read from its snapshot, asleep still.
+					Some(p) if p.frozen().is_some() => {
+						match self.cold_screen(pane, scrollback, surfaces) {
+							Ok(screen) => Reply::Capture { id, text: screen.capture(format, what) },
+							Err(error) => Reply::Error { id, error: error.to_string() },
+						}
 					},
+					Some(p) => Reply::Capture { id, text: p.term.screen().capture(format, what) },
 					None => Reply::Error { id, error: String::from(NO_PANE) },
 				};
 				self.send(from, &reply);
 			},
 			Request::PaneSave { id, pane } => {
 				let reply = match self.panes.get(&pane) {
+					Some(p) if p.frozen().is_some() => match self.cold_screen(pane, true, true) {
+						Ok(screen) => Reply::PaneSaved {
+							id,
+							cols: screen.cols(),
+							rows: screen.rows(),
+							exited: None,
+							keep_open: p.keep_open,
+							screen: Bytes::from(screen.save()),
+							history: Bytes::from(screen.save_history()),
+						},
+						Err(error) => Reply::Error { id, error: error.to_string() },
+					},
 					Some(p) => {
 						let screen = p.term.screen();
 						Reply::PaneSaved {
@@ -2768,30 +2824,6 @@ impl Daemon {
 				};
 				self.send(from, &reply);
 			},
-			// A `tmux -CC` client reads commands there, not keys
-			// ([`Daemon::cc_typed`]).
-			Request::Key { pane, .. } | Request::Mouse { pane, .. } | Request::Paste { pane, .. }
-				if self.is_gateway(pane) => {},
-			Request::Key { pane, key, mods } => {
-				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
-					let _ = p.term.press(key, mods);
-				}
-			},
-			Request::Mouse { pane, action, button, col, row, mods } => {
-				if let Some(p) = self.panes.get_mut(&pane) {
-					let cell = p.term.screen().cell_size();
-					let _ = p.term.mouse(&MouseEvent {
-						action,
-						button,
-						mods,
-						col,
-						row,
-						x: u32::from(col) * cell.width,
-						y: u32::from(row) * cell.height,
-					});
-				}
-			},
-			Request::Paste { pane, text, flavors } => self.paste(pane, &text, flavors),
 			Request::Subscribe { events } => {
 				if let Some(client) = self.clients.get_mut(&from) {
 					client.events = events;
@@ -2894,7 +2926,107 @@ impl Daemon {
 			},
 			Request::TmuxWindow { pane, window } => self.tmux_select_window(pane, window),
 			Request::TmuxPane { pane } => self.tmux_select_pane(pane),
+			Request::Hibernate { pane }
+			| Request::Wake { pane }
+			| Request::SetKeepAwake { pane, .. } => {
+				let result = if self
+					.panes
+					.get(&pane)
+					.is_some_and(|p| self.sees(from, &p.window))
+				{
+					match request {
+						Request::Hibernate { .. } => self.begin_hibernate(pane),
+						Request::Wake { .. } => self.wake(pane),
+						Request::SetKeepAwake { on, .. } => {
+							self.set_keep_awake(pane, on);
+							Ok(())
+						},
+						_ => unreachable!("sleep command"),
+					}
+				} else {
+					Err("no such pane".into())
+				};
+				self.send(from, &Reply::SleepAnswer { pane, error: result.err() });
+			},
+			Request::SurfaceChunk { pane, snapshot, chunk } => {
+				self.surface_chunk(from, pane, snapshot, chunk);
+			},
+			Request::SurfaceSearch { id, pane, snapshot, query, case_sensitive, loaded } => {
+				self.surface_search(from, id, pane, snapshot, query, case_sensitive, loaded);
+			},
 		}
+	}
+
+	/// Delivers previously accepted input, including after its sender left.
+	fn deliver_input(&mut self, from: u64, request: Request) {
+		match request {
+			Request::Input { pane, bytes } => self.input(from, pane, &bytes),
+			Request::Key { pane, .. } | Request::Mouse { pane, .. } | Request::Paste { pane, .. }
+				if self.is_gateway(pane) => {},
+			Request::Key { pane, key, mods } => {
+				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
+					let _ = p.term.press(key, mods);
+				}
+			},
+			Request::Mouse { pane, action, button, col, row, mods } => {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					let cell = p.term.screen().cell_size();
+					let _ = p.term.mouse(&MouseEvent {
+						action,
+						button,
+						mods,
+						col,
+						row,
+						x: u32::from(col) * cell.width,
+						y: u32::from(row) * cell.height,
+					});
+				}
+			},
+			Request::Paste { pane, text, flavors } => self.paste(pane, &text, flavors),
+			_ => unreachable!("only pane input is delivered"),
+		}
+	}
+
+	/// Reports the current state. A script uses Inspect as an input fence;
+	/// windows' periodic host inspections must never wait on another pane.
+	fn inspect(&mut self, from: u64, id: u64) {
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		if client.conn.kind == ClientKind::Cli
+			&& let Some(input) = self.panes.values_mut().find_map(|p| p.sleep.held_by(from))
+		{
+			input.defer_inspect(from, id);
+			return;
+		}
+		let key = &client.key;
+		let (layout, revision) = if key.every {
+			(self.every_layout(), self.windows.every)
+		} else {
+			(self.windows.layouts.get(&key.window).cloned(), self.revision_of(&key.window))
+		};
+		let inspect = Inspect {
+			layout,
+			panes: self
+				.panes
+				.iter()
+				.filter(|(_, p)| key.sees(&p.window) && p.shadow.is_none())
+				.map(|(&pane, p)| p.info(pane, self.can_sleep(pane)))
+				.collect(),
+			clients: self
+				.clients
+				.iter()
+				.filter(|(_, c)| c.conn.ready && c.conn.kind != ClientKind::Tray)
+				.map(|(&conn, c)| c.info(conn))
+				.collect(),
+			revision,
+		};
+		self.send(from, &Reply::Inspect { id, inspect });
+	}
+
+	/// Whether client `from` sees window key `window`'s panes.
+	fn sees(&self, from: u64, window: &str) -> bool {
+		self.clients.get(&from).is_some_and(|c| c.key.sees(window))
 	}
 
 	/// Hands client `from`'s file request to the hub, whose workers answer
@@ -3218,6 +3350,13 @@ impl Daemon {
 			};
 			let mut whole = Vec::new();
 			for &(pane, p) in &shown {
+				// A sleeping pane shows the screen it went to sleep with.
+				if let Some(frozen) = p.frozen_snapshot(pane) {
+					if !client.send(&frozen) {
+						return;
+					}
+					continue;
+				}
 				let screen = p.term.screen();
 				let saved = screen.save();
 				let bytes = if bare_first && saved.len() > BARE_OVER {
@@ -3287,6 +3426,9 @@ impl Daemon {
 		}
 		// The key's other windows learn what this one just did.
 		for pane in shown {
+			if kind.is_window() && version < wire::HIBERNATE_LEVEL {
+				let _ = self.wake(pane);
+			}
 			self.check_password(pane);
 		}
 		self.joined_while_stopping(id, kind);
@@ -3301,16 +3443,23 @@ impl Daemon {
 	/// running pane for an unstarted one asks this, and replacing the pane
 	/// would hang its program up. One whose program exited starts again
 	/// under its id, as does one [`Request::Kill`] removed.
-	fn spawn(&mut self, from: u64, spawn: &Spawn) {
-		if self
-			.panes
-			.get(&spawn.pane)
-			.is_some_and(|p| p.exited.is_none())
-		{
+	/// Only an explicit restart can replace a running or sleeping pane,
+	/// regardless of whether a concurrent wake has already committed.
+	fn spawn(&mut self, from: u64, spawn: &Spawn, restart: bool) {
+		let current = self.panes.get(&spawn.pane);
+		if current.is_some_and(|p| p.shadow.is_some() || !self.sees(from, &p.window)) {
+			self.send(from, &Reply::Failed {
+				pane:     spawn.pane,
+				error:    NO_PANE.into(),
+				terminal: false,
+			});
+			return;
+		}
+		if !restart && current.is_some_and(|p| p.exited.is_none()) {
 			tracing::warn!(client = from, id = spawn.pane, "spawn of a running pane refused");
 			if let Some(client) = self.clients.get(&from) {
 				let error = String::from("it is running already");
-				queue(&client.conn.tx, &Reply::Failed { pane: spawn.pane, error });
+				queue(&client.conn.tx, &Reply::Failed { pane: spawn.pane, error, terminal: false });
 			}
 			return;
 		}
@@ -3318,14 +3467,37 @@ impl Daemon {
 			.clients
 			.get(&from)
 			.map_or_else(|| self.local.clone(), |c| c.conn.identity.clone());
-		let window = self.window_of(from);
+		let skip = (!restart).then_some(from);
+		let window = current.map_or_else(|| self.window_of(from), |p| p.window.clone());
+		let replacing_block =
+			(restart && current.is_some() && spawn.plugin.is_some()).then(|| window.clone());
 		match self.start_reopened(spawn, identity, window) {
-			Ok(()) => self.started(spawn.pane, from, Some(from)),
+			Ok(()) => self.started(spawn.pane, from, skip),
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
-				if let Some(client) = self.clients.get(&from) {
-					let failed = Reply::Failed { pane: spawn.pane, error };
-					queue(&client.conn.tx, &failed);
+				let failed =
+					Reply::Failed { pane: spawn.pane, error, terminal: replacing_block.is_some() };
+				self.send(from, &failed);
+				if let Some(window) = replacing_block {
+					// The plugin host recycles the old instance before starting
+					// a new one. Failed is terminal for a block, in every mirror.
+					// Its pane flow has already been forgotten by drop_pane.
+					for (&id, client) in &self.clients {
+						if id != from
+							&& client.conn.ready
+							&& client.conn.kind.is_window()
+							&& client.key.sees(&window)
+						{
+							client.send(&failed);
+						}
+					}
+					self.saves.dirty = true;
+					self.sync_panes();
+				}
+				// The requester may have already discarded its old mirror.
+				// Force a complete checkpoint through normal viewer credit.
+				if restart && self.panes.contains_key(&spawn.pane) {
+					self.sync(from, spawn.pane, self.epoch, None);
 				}
 			},
 		}
@@ -3405,6 +3577,11 @@ impl Daemon {
 
 	/// Sends one complete replay or checkpoint to a mirror.
 	fn sync_pane(&mut self, from: u64, pane: u64, epoch: u64, have: Option<u64>, resuming: bool) {
+		// Only broadcasts advance the shared state. A single mirror's sync
+		// must not mask changes from windows which are already watching.
+		if !resuming {
+			self.update_sleep_state(pane);
+		}
 		let clock = self.clock();
 		let current = self.epoch;
 		let Some(client) = self.clients.get(&from) else {
@@ -3421,10 +3598,6 @@ impl Daemon {
 			self.send(from, &gone);
 			return;
 		}
-		let view = self.tmux_view_of(pane).filter(|_| tmux);
-		let Some(p) = self.panes.get_mut(&pane) else {
-			return;
-		};
 		// A fresh inbox cannot replace one still holding paid-for frames.
 		if client.metered() && client.view.in_flight(pane) != 0 {
 			if let Some(client) = self.clients.get_mut(&from) {
@@ -3432,6 +3605,22 @@ impl Daemon {
 			}
 			return;
 		}
+		if self.panes.get(&pane).is_some_and(|p| p.frozen().is_some()) {
+			if client.conn.version < wire::HIBERNATE_LEVEL && client.conn.kind.is_window() {
+				let _ = self.wake(pane);
+			}
+			self.sync_asleep(from, pane, resuming);
+			return;
+		}
+		let sleep_state = self
+			.sleep_states
+			.get(&pane)
+			.copied()
+			.filter(|_| client.conn.version >= wire::HIBERNATE_LEVEL);
+		let view = self.tmux_view_of(pane).filter(|_| tmux);
+		let Some(p) = self.panes.get_mut(&pane) else {
+			return;
+		};
 		let have = have.filter(|_| !client.conn.json && epoch == current);
 		p.term.set_surface_clock(clock);
 		let numbering = p.term.screen().history_generation();
@@ -3524,12 +3713,29 @@ impl Daemon {
 				Err(error) => tracing::warn!(pane,%error,"plugin UI checkpoint cannot be sent"),
 			}
 		}
+		if let Some((can_sleep, keep_awake)) = sleep_state {
+			frames.extend(
+				framed(&Reply::SleepState { pane, can_sleep, keep_awake }).map(SharedFrame::from),
+			);
+		}
 		let synced = Reply::Synced { pane, seq: p.seq, lines, replayed, gone: false, generation };
 		let Some(done) = framed(&synced) else {
 			return;
 		};
 		frames.push(done.into());
 		let client = self.clients.get_mut(&from).expect("syncing viewer");
+		Self::send_sync(client, pane, frames, resuming, have);
+		tracing::debug!(id = from, pane, replayed, "pane sync attempted");
+	}
+
+	/// Uses the same metering and retry path for live and frozen checkpoints.
+	fn send_sync(
+		client: &mut Client,
+		pane: u64,
+		mut frames: Vec<SharedFrame>,
+		resuming: bool,
+		have: Option<u64>,
+	) {
 		let sent = if client.metered() {
 			let charge = frames.iter().map(pane_charge).sum();
 			pane_receipt(pane, charge).is_some_and(|receipt| {
@@ -3543,7 +3749,6 @@ impl Daemon {
 		};
 		if sent {
 			client.view.resumed(pane);
-			tracing::debug!(id = from, pane, replayed, "pane synced");
 		} else if !resuming && client.metered() {
 			client.view.pause(pane, have.unwrap_or(u64::MAX));
 		}
@@ -3643,8 +3848,79 @@ impl Daemon {
 	) -> Result<(), String> {
 		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
 		if let Some(launch) = &spawn.plugin {
+			// The plugin host keys its running blocks by pane id.
+			if self.panes.contains_key(&spawn.pane) {
+				self.drop_pane(spawn.pane);
+			}
 			return self.start_block(spawn, launch, identity, window);
 		}
+		let Spawned { term, program, args, cwd } =
+			self.spawn_term(spawn, &identity, &window, resume_file, &[])?;
+		tracing::debug!(
+			id = spawn.pane,
+			program = %program,
+			pid = term.child_pid(),
+			"pane process spawned"
+		);
+		// Do not tear down a terminal, a staging process or a checkpoint
+		// until the replacement started. No requests interleave this swap.
+		if self.panes.contains_key(&spawn.pane) {
+			self.drop_pane(spawn.pane);
+		}
+		self.panes.insert(spawn.pane, Pane {
+			term,
+			open: true,
+			exited: None,
+			identity,
+			cwd,
+			program,
+			pixels: (0, 0),
+			args,
+			keep_open: spawn.keep_open,
+			prompt: spawn.prompt,
+			wrote_at: Instant::now(),
+			window,
+			handles: HandleTracker::new(),
+			resume: Vec::new(),
+			resume_file: None,
+			typed: None,
+			plugin: None,
+			inbox: None,
+			running: None,
+			cut_off: None,
+			moved_to: None,
+			tmux: FollowedTmux::default(),
+			password: None,
+			shadow: None,
+			cc: None,
+			limits: spawn.limits,
+			seq: 0,
+			sent: Replay::default(),
+			attention: Attention::new(),
+			state_dirty: true,
+			persisted: false,
+			sleep: Sleep::Awake,
+			keep_awake: false,
+			last_cpu: None,
+		});
+		self.prompt_open(spawn.pane);
+		self.sync_panes();
+		Ok(())
+	}
+
+	/// Starts `spawn`'s program (not a plugin block) for `identity` in
+	/// window key `window` on a terminal of its own, its output waking the
+	/// loop for its pane: with the one-time `resume_file` and `extra_env`
+	/// set. The program, arguments and directory it started with come back
+	/// with it.
+	fn spawn_term(
+		&mut self,
+		spawn: &Spawn,
+		identity: &Identity,
+		window: &str,
+		resume_file: Option<&Path>,
+		extra_env: &[(String, String)],
+	) -> Result<Spawned, String> {
 		let settings = Settings::load();
 		let (mut program, mut args) = if spawn.program.is_empty() {
 			login_shell(&settings, &spawn.args)
@@ -3669,7 +3945,7 @@ impl Daemon {
 			(String::from(PANE_ENV), spawn.pane.to_string()),
 			(String::from(PANE_SOCKET_ENV), self.socket.to_string_lossy().into_owned()),
 			// Scripts run in the pane edit its window's structure.
-			(String::from(WINDOW_KEY_ENV), window.clone()),
+			(String::from(WINDOW_KEY_ENV), window.to_owned()),
 			// `tern open` here goes to this daemon, never to a window the
 			// daemon's own environment came from.
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
@@ -3695,6 +3971,7 @@ impl Daemon {
 				path.to_string_lossy().into_owned(),
 			));
 		}
+		env.extend_from_slice(extra_env);
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		// The pane keeps `args` as written: a restore reads them back.
 		let run = state::own_acp(&program, &args);
@@ -3710,7 +3987,7 @@ impl Daemon {
 		// Opened from another machine, `pbcopy` copies to that machine's
 		// clipboard.
 		#[cfg(all(unix, hosts))]
-		super::copy::remote_pbcopy(&mut env, base_env.as_deref(), &identity);
+		super::copy::remote_pbcopy(&mut env, base_env.as_deref(), identity);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(desktop)]
 		crate::managed::pane_path(&mut env, base_env.as_deref());
@@ -3752,51 +4029,23 @@ impl Daemon {
 				return Err(error.to_string());
 			},
 		};
-		tracing::debug!(
-			id = spawn.pane,
-			program = %program,
-			pid = term.child_pid(),
-			"pane process spawned"
-		);
 		self.dress(term.screen_mut());
 		term.screen_mut().set_tmux_control(true);
-		self.panes.insert(spawn.pane, Pane {
-			term,
-			open: true,
-			exited: None,
-			identity,
-			cwd,
-			program,
-			pixels: (0, 0),
-			args,
-			keep_open: spawn.keep_open,
-			prompt: spawn.prompt,
-			wrote_at: Instant::now(),
-			window,
-			handles: HandleTracker::new(),
-			resume: Vec::new(),
-			resume_file: None,
-			typed: None,
-			plugin: None,
-			inbox: None,
-			running: None,
-			cut_off: None,
-			moved_to: None,
-			tmux: FollowedTmux::default(),
-			password: None,
-			shadow: None,
-			cc: None,
-			limits: spawn.limits,
-			seq: 0,
-			sent: Replay::default(),
-			attention: Attention::new(),
-			state_dirty: true,
-			persisted: false,
-		});
-		self.prompt_open(spawn.pane);
-		self.sync_panes();
-		Ok(())
+		Ok(Spawned { term, program, args, cwd })
 	}
+}
+
+/// A program [`Daemon::spawn_term`] started: its terminal, and the program,
+/// arguments and directory it started with.
+struct Spawned {
+	/// The terminal.
+	term:    Terminal,
+	/// The program.
+	program: String,
+	/// Its arguments.
+	args:    Vec<String>,
+	/// Its directory.
+	cwd:     PathBuf,
 }
 
 /// A request's kind, never its input or other payload.
@@ -3804,6 +4053,7 @@ const fn request_kind(request: &Request) -> &'static str {
 	match request {
 		Request::Hello { .. } => "hello",
 		Request::Spawn(_) => "spawn",
+		Request::RestartPane { .. } => "restart_pane",
 		Request::Input { .. } => "input",
 		Request::Resize { .. } => "resize",
 		Request::Kill { .. } => "kill",
@@ -3885,6 +4135,11 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Presence { .. } => "presence",
 		Request::TmuxWindow { .. } => "tmux_window",
 		Request::TmuxPane { .. } => "tmux_pane",
+		Request::Hibernate { .. } => "hibernate",
+		Request::Wake { .. } => "wake",
+		Request::SetKeepAwake { .. } => "set_keep_awake",
+		Request::SurfaceChunk { .. } => "surface_chunk",
+		Request::SurfaceSearch { .. } => "surface_search",
 	}
 }
 

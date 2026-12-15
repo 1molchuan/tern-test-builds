@@ -1017,6 +1017,10 @@ pub struct Settings {
 	/// Carly).
 	#[section]
 	pub carly:                   carly::CarlySettings,
+	/// Pane hibernation: when idle panes' processes stop to free memory and
+	/// how they wake (Settings › Agents).
+	#[section]
+	pub hibernate:               HibernateSettings,
 	/// ACP agents: typed agent commands opening as ACP chats and your own
 	/// agents (Settings › Agents).
 	#[section]
@@ -1661,6 +1665,7 @@ impl Settings {
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
 		settings.carly.clamp();
+		settings.hibernate.clamp();
 		settings.agents.clamp();
 		settings.push_gateway = settings
 			.push_gateway
@@ -1960,6 +1965,43 @@ pub fn saved_since(seen: u64) -> Option<(u64, Settings)> {
 			.filter(|_| *saves > seen)
 			.map(|settings| (*saves, settings.clone()))
 	})
+}
+
+/// The longest idle wait before a pane hibernates (minutes): a week.
+pub const MAX_HIBERNATE_IDLE_MINUTES: u32 = 7 * 24 * 60;
+
+/// The largest process-tree RSS threshold for idle hibernation (MiB): 1 TiB.
+pub const MAX_HIBERNATE_RSS_MB: u32 = 1024 * 1024;
+
+/// When idle panes hibernate (stop their processes, keeping their screen)
+/// and how they wake.
+#[settings]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HibernateSettings {
+	/// Minutes a hidden pane idles before it hibernates (0: never).
+	pub idle_minutes:         u32 = 15,
+	/// Minutes a visible, unfocused pane idles before it hibernates (0:
+	/// never).
+	pub visible_idle_minutes: u32 = 45,
+	/// The process-tree resident memory (MiB) a pane must use before idling
+	/// hibernates it.
+	pub min_rss_mb:           u32 = 100,
+	/// The first keystroke in a hibernated chat's composer starts waking its
+	/// agent; off, it waits for submit or an action.
+	pub wake_on_type:         bool = true,
+	/// A daemon restart starts resumable panes of inactive tabs hibernated.
+	pub lazy_restore:         bool = true,
+}
+
+impl HibernateSettings {
+	/// Keeps values in range: nonzero idle waits last at least a minute and at
+	/// most [`MAX_HIBERNATE_IDLE_MINUTES`].
+	pub fn clamp(&mut self) {
+		self.idle_minutes = self.idle_minutes.min(MAX_HIBERNATE_IDLE_MINUTES);
+		self.visible_idle_minutes = self.visible_idle_minutes.min(MAX_HIBERNATE_IDLE_MINUTES);
+		self.min_rss_mb = self.min_rss_mb.min(MAX_HIBERNATE_RSS_MB);
+	}
 }
 
 pub mod agents;

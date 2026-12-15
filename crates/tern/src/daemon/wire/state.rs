@@ -250,63 +250,71 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneState {
 	/// The pane.
-	pub pane:             u64,
+	pub pane:               u64,
 	/// The program it ran (a restart runs it again: as a login shell, or
 	/// relaunching the omp session it had).
-	pub program:          String,
+	pub program:            String,
 	/// The program's arguments (an agent pane's login shell `-c` command).
-	pub args:             Vec<String>,
+	pub args:               Vec<String>,
 	/// The session file the omp it runs reported (`omp_session_file`), which
 	/// a restart resumes: its program's, or the command its shell was
 	/// running or that ended without its user quitting it (`cut_off`; older
 	/// daemons kept a shell's after any end).
-	pub omp_session_file: Option<String>,
+	pub omp_session_file:   Option<String>,
 	/// The `<agent>:<session>` the `tern acp` chat it runs reported
 	/// (`tern_acp_session`), which a restart resumes with `tern acp`.
-	pub acp_session:      Option<String>,
+	pub acp_session:        Option<String>,
 	/// The command line its shell was running (`OSC 133;C`), which a
 	/// restart runs again at the new shell's first prompt when it is
 	/// restartable (`state::restartable`).
-	pub command:          Option<String>,
+	pub command:            Option<String>,
 	/// `command` ended without its user quitting it (`state::quit`: a
 	/// shutdown's SIGTERM, a crash) and its shell sat at its prompt since: a
 	/// restart brings it back, with the chat it reported, as though it still
 	/// ran.
-	pub cut_off:          bool,
+	pub cut_off:            bool,
 	/// Accepted OSC 7577 program resume records for this pane, newest last.
-	pub resume:           Vec<ResumeRecord>,
+	pub resume:             Vec<ResumeRecord>,
 	/// Unix milliseconds when this pane state was snapshotted, used to check
 	/// the shutdown grace window for recently-exited resume owners.
-	pub saved_at_ms:      Option<u64>,
+	pub saved_at_ms:        Option<u64>,
+	/// It sleeps: a restart keeps it asleep instead of running its program.
+	pub hibernated:         bool,
+	/// It is pinned awake: hibernation passes it by.
+	pub keep_awake:         bool,
+	/// The path of its hibernated surface snapshot on disk.
+	pub hibernate_snapshot: Option<String>,
+	/// The unsent prompt draft it had when it went to sleep.
+	pub hibernate_draft:    Option<String>,
 	/// Its working directory: the last one its shell reported, else where
 	/// it started.
-	pub cwd:              String,
+	pub cwd:                String,
 	/// Pixel width of its grid (0: never reported).
-	pub width:            u16,
+	pub width:              u16,
 	/// Pixel height of its grid (0: never reported).
-	pub height:           u16,
+	pub height:             u16,
 	/// Who started it.
-	pub identity:         Identity,
+	pub identity:           Identity,
 	/// Columns.
-	pub cols:             u16,
+	pub cols:               u16,
 	/// Rows.
-	pub rows:             u16,
+	pub rows:               u16,
 	/// Its program's exit status, if it had exited.
-	pub exited:           Option<i32>,
+	pub exited:             Option<i32>,
 	/// It stays after its program exits.
-	pub keep_open:        bool,
+	pub keep_open:          bool,
 	/// Its native prompt style ([`Spawn::prompt`]), kept when it restarts.
-	pub prompt:           Option<PromptStyle>,
+	pub prompt:             Option<PromptStyle>,
 	/// Its screen (`stencil_term::Screen::save`).
-	pub screen:           Bytes,
+	pub screen:             Bytes,
 	/// Its scrollback at `cols` (`stencil_term::Screen::save_history`; empty:
 	/// none).
-	pub history:          Bytes,
+	pub history:            Bytes,
 	/// The plugin block type it runs instead of a program, with its state.
-	pub plugin:           Option<PluginLaunch>,
+	pub plugin:             Option<PluginLaunch>,
 	/// Its tab's resource ceilings it was started with ([`Spawn::limits`]),
 	/// kept when it restarts.
-	pub limits:           Option<TabLimits>,
+	pub limits:             Option<TabLimits>,
 }
 
 /// One accepted OSC 7577 program resume record persisted on a [`PaneState`].
@@ -363,6 +371,8 @@ impl State {
 				let file = p.omp_session_file.as_ref().map_or_default(String::len);
 				let acp = p.acp_session.as_ref().map_or_default(String::len);
 				let command = p.command.as_ref().map_or_default(String::len);
+				let snapshot = p.hibernate_snapshot.as_ref().map_or_default(String::len);
+				let draft = p.hibernate_draft.as_ref().map_or_default(String::len);
 				let resume: usize = p
 					.resume
 					.iter()
@@ -380,6 +390,8 @@ impl State {
 					+ file
 					+ acp
 					+ command
+					+ snapshot
+					+ draft
 					+ resume
 					+ p.cwd.len()
 					+ p.screen.len()

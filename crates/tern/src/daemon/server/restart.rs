@@ -371,6 +371,9 @@ impl Daemon {
 	/// told to relaunch still attached, hear why), or has the loop end as on
 	/// a stop signal.
 	pub(super) fn restart_due(&mut self, now: Instant) {
+		if self.life.restarting.is_some() && self.sleep_changing() {
+			return;
+		}
 		let clients = &self.clients;
 		let Some(restarting) = self.life.due(|w| clients.contains_key(&w), now) else {
 			return;
@@ -1198,6 +1201,10 @@ mod tests {
 			history: Bytes::new(),
 			plugin: None,
 			limits: None,
+			hibernated: false,
+			keep_awake: false,
+			hibernate_snapshot: None,
+			hibernate_draft: None,
 		};
 		let layout = r#"{"panes":[{"id":7},{"id":9}],"space":1}"#;
 		let state = State {

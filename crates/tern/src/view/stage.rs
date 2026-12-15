@@ -692,33 +692,36 @@ impl GridStyle {
 /// One mounted pane.
 struct PaneView {
 	/// Pane id.
-	id:       u64,
+	id:        u64,
 	/// `.tn-pane`.
-	root:     NodeId,
+	root:      NodeId,
 	/// The floating control while its output is recorded ([`super::record`]).
-	rec:      super::record::Pill,
+	rec:       super::record::Pill,
 	/// `.tn-body`, which a ripple distorts.
-	inner:    NodeId,
+	inner:     NodeId,
 	/// What shows its body.
-	body:     BodyView,
+	body:      BodyView,
 	/// Views of its program's surfaces.
-	surfaces: super::surface::Views,
+	surfaces:  super::surface::Views,
 	/// A developer crash cover when no live screen surface fills the pane.
-	crash:    Option<Crash>,
+	crash:     Option<Crash>,
 	/// Bells already flashed.
-	bells:    u32,
+	bells:     u32,
 	/// Agent turns already marked ([`finish`]).
-	turns:    u32,
+	turns:     u32,
 	/// The theme of its omp profile laid over its body ([`sync_profiles`]);
 	/// `None`: the window's.
-	profile:  Option<crate::themes::Variant>,
+	profile:   Option<crate::themes::Variant>,
 	/// What it draws over its grid for a tmux client in it.
-	tmux:     super::tmux::Layer,
+	tmux:      super::tmux::Layer,
 	/// Laid out at its place in its tab since it mounted: shown, or warmed
 	/// up out of sight ([`Warming`]).
-	warm:     bool,
+	warm:      bool,
 	/// Coalesces writes to the grid and the program's surface views.
-	pace:     PanePace,
+	pace:      PanePace,
+	/// Its failed wake ([`crate::session::Pane::wake_error`]) was toasted:
+	/// the next one toasts once this one cleared.
+	wake_told: bool,
 }
 
 impl PaneView {
@@ -1634,6 +1637,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		tmux: super::tmux::Layer::default(),
 		warm: false,
 		pace: PanePace::default(),
+		wake_told: false,
 	});
 }
 
@@ -1997,7 +2001,7 @@ fn cold(app: &Tern) -> Option<u64> {
 			&& app
 				.session
 				.pane(id)
-				.is_some_and(|p| p.term.is_some() || p.ended.is_some())
+				.is_some_and(|p| !p.hibernated && (p.term.is_some() || p.ended.is_some()))
 			&& tab.is_some_and(|t| {
 				Some(t.id) != shown && arrangement(t, one).0.iter().any(|(p, _)| *p == id)
 			})
@@ -2190,6 +2194,28 @@ fn balance(app: &mut Tern) {
 	if app.session.settings.balance_splits && before.is_some_and(|n| n != count) {
 		let floor = floor(app);
 		app.session.equalize(tab, floor);
+	}
+}
+
+/// A chat may print a banner first. Bound the wait for its first surface
+/// without treating ordinary startup output as failure.
+fn watch_chat_startup(ui: &mut stencil_ui::Document, root: NodeId, pane: &Pane) {
+	const WAIT_MS: f64 = 30_000.0;
+	if pane.watch_startup(ui.now + WAIT_MS) {
+		let id = pane.id;
+		ui.after_for(root, WAIT_MS, move |doc| {
+			super::defer(doc, move |app| {
+				app.stage.reclaim_terms(&mut app.session);
+				let now = app.ui.now;
+				if app
+					.session
+					.pane_mut(id)
+					.is_some_and(|p| p.expire_startup(now))
+				{
+					app.render();
+				}
+			});
+		});
 	}
 }
 
@@ -2544,7 +2570,8 @@ fn sync(app: &mut Tern) {
 		}
 		retime_still(ui, view.root);
 		let Some(r) = rect else {
-			if let Some(pane) = session.pane_mut(view.id) {
+			let evict = if let Some(pane) = session.pane_mut(view.id) {
+				watch_chat_startup(ui, stage.root, pane);
 				// A turn that ends out of sight marks the tab, not the
 				// pane's edge once its tab shows.
 				view.turns = pane.signals.turns;
@@ -2552,9 +2579,42 @@ fn sync(app: &mut Tern) {
 					super::surface::hide(&mut view.surfaces, term);
 				}
 				super::tmux::hide(&mut view.tmux, pane);
+				pane.hibernated && (pane.term.is_some() || !view.surfaces.is_empty())
+			} else {
+				false
+			};
+			// A sleeping pane out of sight keeps nothing alive: its views,
+			// their DOM and its mirror go, its tail comes back with sight.
+			if evict {
+				if let Some(handle) = view.body.grid_handle() {
+					handle.with_grid(ui, |grid, doc| view.surfaces.unmount_all(doc, grid, me));
+				}
+				session.evict_hibernated_pane(me);
 			}
 			continue;
 		};
+		// A sleeping pane coming into sight rebuilds its tail and dock from
+		// what its daemon showed of it.
+		if session
+			.pane(me)
+			.is_some_and(|p| p.hibernated && p.term.is_none())
+		{
+			session.hydrate_hibernated_pane(me);
+		}
+		// A wake that failed says so once; the frozen transcript stays.
+		let wake_error = session.pane(me).and_then(|p| p.wake_error.as_deref());
+		if wake_error.is_some() != view.wake_told {
+			view.wake_told = wake_error.is_some();
+			let toast = wake_error.map(|err| crate::session::Toast {
+				level: stencil_kit::ToastLevel::Error,
+				text:  tr!("stage.pane.wake_failed").into_owned(),
+				sub:   err.to_owned(),
+				pane:  Some(me),
+			});
+			if let Some(toast) = toast {
+				session.out.toast(toast);
+			}
+		}
 		// The tab sliding out keeps the look it last showed.
 		if sliding && placed(&rects).is_none() && lying.is_none() {
 			continue;
@@ -2625,6 +2685,7 @@ fn sync(app: &mut Tern) {
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
+		watch_chat_startup(ui, stage.root, pane);
 		// A card on a plane always wears its header, its handle; the
 		// Workplane under them wears none, its tab names it.
 		let headed = lying.is_some() || (!floating && worn.headed && !pane.is_workplane());
@@ -4416,7 +4477,8 @@ pub fn fit(app: &mut Tern) {
 			term,
 			&shown,
 			view.id,
-			pane.term.is_some(),
+			pane.term.is_some() && !pane.hibernated,
+			pane.hibernated,
 			typed == Some(view.id),
 			places,
 			run_code,
@@ -4515,20 +4577,47 @@ pub fn fit(app: &mut Tern) {
 /// Gives the live panes the sizes their grids planned
 /// ([`stencil_termview::Resize::apply`]). The caller starts rewrapping
 /// immediately, with idle interactive workers helping when several panes
-/// resize.
+/// resize. A sleeping pane rewraps here alone
+/// ([`stencil_termview::Resize::apply_local`]), its program none the
+/// wiser, and its daemon keeps the size for the wake
+/// ([`Session::resize_hibernated`]).
 fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned, bool)]) {
 	use stencil_thread::Qos;
+	let mut asleep = Vec::new();
 	let jobs: Vec<_> = session
 		.panes
 		.iter_mut()
 		.filter_map(|pane| {
 			let (_, planned, _) = plans.iter().find(|(id, ..)| *id == pane.id)?;
-			Some((pane.term.as_mut()?, planned.fit.resize?))
+			let resize = planned.fit.resize?;
+			if pane.hibernated {
+				asleep.push(pane.id);
+			}
+			Some((pane.term.as_mut()?, resize, pane.hibernated))
 		})
 		.collect();
 	let _span =
 		(jobs.len() > 1).then(|| tracing::trace_span!("pane_resizes", count = jobs.len()).entered());
-	stencil_thread::fan_out(Qos::Interactive, jobs, |(term, resize)| resize.apply(term));
+	stencil_thread::fan_out(Qos::Interactive, jobs, |(term, resize, local)| {
+		if local {
+			resize.apply_local(term);
+		} else {
+			resize.apply(term);
+		}
+	});
+	for id in asleep {
+		let Some(screen) = session
+			.pane(id)
+			.and_then(|p| p.term.as_ref())
+			.map(Terminal::screen)
+		else {
+			continue;
+		};
+		let (w, h) = screen.text_area_px();
+		let (cols, rows) = (screen.cols(), screen.rows());
+		let px = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+		session.resize_hibernated(id, cols, rows, px(w), px(h));
+	}
 }
 
 /// Whether a visible pane has surface work to run on the next frame drawn,
@@ -4719,4 +4808,4 @@ pub fn sizes(app: &Tern) -> Vec<(u64, u16, u16)> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::view) mod tests;

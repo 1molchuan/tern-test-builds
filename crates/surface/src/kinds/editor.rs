@@ -793,6 +793,10 @@ impl Ed {
 
 	/// Plans native editing with indivisible atoms; ordinary moves without
 	/// a selection remain the program's except when stepping over an atom.
+	/// `local` (no program runs: its surface hibernated) plans here what
+	/// would be the program's too ([`editing::plan_local`]), a delete
+	/// taking whole any atom it reaches into.
+	#[expect(clippy::too_many_arguments, reason = "the plan's inputs, all read once")]
 	fn plan(
 		&self,
 		text: &str,
@@ -801,6 +805,7 @@ impl Ed {
 		op: Op<'_>,
 		now: f64,
 		drawn: impl FnMut(usize, Motion) -> Option<usize>,
+		local: bool,
 	) -> Option<Plan> {
 		let decor = self.edit_decor(now);
 		let motion = match op {
@@ -824,7 +829,22 @@ impl Ed {
 				return Some(Plan::Caret(snap_at(decor, at, at.cmp(&cursor))));
 			}
 		}
-		let plan = editing::plan(text, cursor, sel, op, drawn)?;
+		let plan = match editing::plan(text, cursor, sel, op, drawn) {
+			Some(plan) => plan,
+			None if local => match editing::plan_local(text, cursor, op)? {
+				Plan::Replace { mut from, mut to, text, copy } if from < to => {
+					for d in decor.clone() {
+						if d.is_atom() && from < d.to && d.from < to {
+							from = from.min(d.from);
+							to = to.max(d.to);
+						}
+					}
+					Plan::Replace { from, to, text, copy }
+				},
+				plan => plan,
+			},
+			None => return None,
+		};
 		let origin = sel.map_or(cursor, |s| s.head);
 		let bias = |at: usize| match motion {
 			Some((m, _)) if m.is_vertical() => Ordering::Equal,
@@ -1602,14 +1622,19 @@ fn in_composer(doc: &TermDoc, node: &Node) -> bool {
 
 /// Whether native editing applies `op` to editor `m` now.
 ///
-/// Uses the same motion and selection rules as [`edit`].
-pub fn accepts(ui: &Document, m: &Mounted, op: Op<'_>) -> bool {
-	edit_plan(ui, m, op).is_some()
+/// Uses the same motion and selection rules as [`edit`], `local` as there.
+pub fn accepts(ui: &Document, m: &Mounted, op: Op<'_>, local: bool) -> bool {
+	edit_plan(ui, m, op, local).is_some()
 }
 
 /// Plan against the program's expected text and caret. Input dispatch needs
 /// an immediate answer; until layout matches that text, use logical lines.
-fn edit_plan(ui: &Document, m: &Mounted, op: Op<'_>) -> Option<(Plan, Option<Sel>, Option<f32>)> {
+fn edit_plan(
+	ui: &Document,
+	m: &Mounted,
+	op: Op<'_>,
+	local: bool,
+) -> Option<(Plan, Option<Sel>, Option<f32>)> {
 	let ed = m.get::<Ed>().filter(|ed| !ed.modal)?;
 	let d = ed.drawn.as_ref()?;
 	let flow = ed.text?;
@@ -1621,7 +1646,7 @@ fn edit_plan(ui: &Document, m: &Mounted, op: Op<'_>) -> Option<(Plan, Option<Sel
 		drawn(ui, flow, runs.as_deref(), text, at, m, &mut goal)
 	};
 	let sel = ed.sel_for(text, op, cursor, ui.now, &mut drawn_at);
-	let plan = ed.plan(text, cursor, sel, op, ui.now, drawn_at)?;
+	let plan = ed.plan(text, cursor, sel, op, ui.now, drawn_at, local)?;
 	Some((plan, sel, goal))
 }
 
@@ -1630,9 +1655,18 @@ fn edit_plan(ui: &Document, m: &Mounted, op: Op<'_>) -> Option<(Plan, Option<Sel
 /// Moves
 /// its selection, or returns the `edit` event and clipboard text the host
 /// passes on. `None` when native editing does not apply (the key goes on to
-/// the program).
-pub fn edit(ui: &mut Document, m: &mut Mounted, id: &str, op: Op<'_>) -> Option<Edited> {
-	let (plan, sel, goal) = edit_plan(ui, m, op)?;
+/// the program). With `local` (no program runs: its surface hibernated),
+/// typing and the deletes and moves at the caret apply here too
+/// ([`super::editing::plan_local`]): the text expected changes at once, and
+/// the `edit` event is the host's to hand the program it wakes.
+pub fn edit(
+	ui: &mut Document,
+	m: &mut Mounted,
+	id: &str,
+	op: Op<'_>,
+	local: bool,
+) -> Option<Edited> {
+	let (plan, sel, goal) = edit_plan(ui, m, op, local)?;
 	let el = m.el;
 	let now = ui.now;
 	let ed = m.state::<Ed>();

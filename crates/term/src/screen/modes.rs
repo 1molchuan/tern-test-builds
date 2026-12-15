@@ -141,6 +141,14 @@ impl Screen {
 		!matches!(self.host.visibility, super::Visibility::Hidden)
 	}
 
+	/// A mirror with no running program must not turn host state changes into
+	/// input.
+	pub(crate) const fn suppress_focus_reports(&mut self) {
+		self.modes.focus_events = false;
+		self.modes.visibility = false;
+		self.modes.inband_resize = false;
+	}
+
 	/// Records a visibility change (`Terminal::set_visible`); the report goes
 	/// out only while ?2033 is on. Hidden, the
 	/// screen's surface frames are acknowledged as they apply, as no host

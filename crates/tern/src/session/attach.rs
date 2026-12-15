@@ -54,7 +54,7 @@ use stencil_webview::WebProfile;
 use web_time::Instant;
 
 use super::{
-	DEFAULT_SPACE, Node, Pane, Park, PathBuf, Session, Space, Tab, TabColor, Toast,
+	DEFAULT_SPACE, HibernatedMeta, Node, Pane, Park, PathBuf, Session, Space, Tab, TabColor, Toast,
 	hosts::{self, HostId, LOCAL, Show, Shown, host_of, native, tagged},
 	layout_sync, profile,
 };
@@ -540,28 +540,30 @@ fn discard<T, E>(result: Result<(Client, Welcome, T), E>, close: bool, closing: 
 #[derive(Default)]
 struct Presence {
 	/// Its client events (`None`: staged peers only).
-	feed:     Option<EventFeed>,
+	feed:          Option<EventFeed>,
 	/// What the daemon held when this window came (the clients attached,
 	/// where its panes are), from a worker.
-	listed:   Option<Receiver<Inspect>>,
+	listed:        Option<Receiver<Inspect>>,
 	/// The daemon asked again after its link came back, for where its
 	/// panes are (moves it announced meanwhile were lost).
-	relisted: Option<Receiver<Inspect>>,
+	relisted:      Option<Receiver<Inspect>>,
 	/// Connections the feed announced (came or left) before the list.
-	seen:     Vec<u64>,
+	seen:          Vec<u64>,
 	/// Panes the feed told moved ([`Event::CwdChanged`]) after the latest
 	/// inspection on its way was asked: the feed knows better than its
 	/// answer.
-	moved:    Vec<u64>,
+	moved:         Vec<u64>,
+	/// Native pane ids whose pin or eligibility changed after Inspect was sent.
+	sleep_changed: HashSet<u64>,
 	/// The daemon was asked again ([`Session::relist`]) since `listed`
 	/// was: that first answer's directories are older than the second's.
-	stale:    bool,
+	stale:         bool,
 	/// The others attached, in the order they came.
-	peers:    Vec<ClientInfo>,
+	peers:         Vec<ClientInfo>,
 	/// The connection that last changed the structure.
-	editor:   Option<u64>,
+	editor:        Option<u64>,
 	/// This window's connection there (its welcome's `conn`).
-	me:       u64,
+	me:            u64,
 }
 
 /// What a daemon keeps for the next window, in its own ids (scripts edit
@@ -2506,9 +2508,10 @@ impl Session {
 			.collect();
 		let mut started = false;
 		for id in ids {
+			// A sleeping pane runs there still: it never starts here.
 			let waits = self
 				.pane(id)
-				.is_some_and(|p| p.term.is_none() && p.body.is_program() && p.alive());
+				.is_some_and(|p| p.term.is_none() && p.body.is_program() && p.alive() && !p.hibernated);
 			if !waits {
 				self.attached.deferred.remove(&id);
 			} else if !daemon.screen_due(native(id)) {
@@ -2544,8 +2547,12 @@ impl Session {
 			.iter()
 			.enumerate()
 			.filter(|(_, p)| {
+				// A sleeping pane's screen that came is its live one: it woke.
 				host_of(p.id) == host
 					&& (self.attached.resyncs.contains(&p.id)
+						|| p.restarting
+						|| p.hibernated
+						|| p.waking
 						|| (p.term.is_none() && p.body.is_program() && p.exited.is_none()))
 					&& daemon.screen_ready(native(p.id))
 			})
@@ -2561,8 +2568,20 @@ impl Session {
 				break;
 			}
 			if let Some(term) = daemon.take_terminal(native(pane.id), config.clone()) {
-				pane.term = Some(term);
+				if pane.restarting {
+					pane.reset_for_restart();
+				} else {
+					pane.wake_error = None;
+				}
+				pane.install_mirror(term);
 				pane.error = None;
+				// Awake again; what was typed or clicked asleep stays for its
+				// live surface to replay.
+				pane.hibernated = false;
+				pane.waking = false;
+				pane.pending_chunks.clear();
+				pane.hibernate_meta = None;
+				pane.cold_search = None;
 				seed(pane);
 				self.attached.resyncs.remove(&pane.id);
 				changed = true;
@@ -2640,6 +2659,12 @@ impl Session {
 					Update::OpenCall { .. } => "open_call",
 					Update::Tmux { .. } => "tmux",
 					Update::TmuxCc { .. } => "tmux_cc",
+					Update::Hibernated { .. } => "hibernated",
+					Update::Waking { .. } => "waking",
+					Update::SurfaceChunk { .. } => "surface_chunk",
+					Update::SurfaceSearch { .. } => "surface_search",
+					Update::SleepState { .. } => "sleep_state",
+					Update::SleepAnswer { .. } => "sleep_answer",
 				},
 				"daemon message received"
 			);
@@ -2706,8 +2731,15 @@ impl Session {
 					tracing::warn!(host, id = pane, error = %error, "daemon could not start pane");
 					let mut what = "shell";
 					if let Some(p) = self.pane_mut(tag(pane)) {
-						p.term = None;
-						p.error = Some(error.clone());
+						// A plugin is keyed by pane id; launching its replacement
+						// already retired the old block, even if startup failed.
+						let survived =
+							p.cancel_restart() && p.plugin.is_none() && (p.term.is_some() || p.hibernated);
+						if !survived {
+							p.term = None;
+							p.ended = None;
+							p.error = Some(error.clone());
+						}
 						if p.plugin.is_some() {
 							what = "block";
 						}
@@ -2860,6 +2892,148 @@ impl Session {
 					changed |= self.hear_tmux_cc(host, tag(pane), view.as_ref());
 				},
 				Update::TmuxCc { .. } => {},
+				Update::SleepState { pane, can_sleep, keep_awake } => {
+					self.hear_sleep_state(host, pane, can_sleep, keep_awake);
+				},
+				// Only the daemon's SleepState changes the checkmark, including
+				// when another window or a script was the requester.
+				Update::SleepAnswer { pane, error } => {
+					if let Some(error) = error {
+						if let Some(p) = self.pane_mut(tag(pane)).filter(|p| p.waking) {
+							p.wake_failed(error);
+						} else {
+							self.out.toast(Toast {
+								level: stencil_kit::ToastLevel::Error,
+								text:  error,
+								sub:   String::new(),
+								pane:  Some(tag(pane)),
+							});
+						}
+					}
+				},
+				Update::Hibernated {
+					pane,
+					snapshot,
+					title,
+					cwd,
+					cols,
+					rows,
+					omp_session_file,
+					keep_awake,
+					header,
+					tail_screen,
+					tail_chunks: _,
+					initial_chunks,
+					wake_error,
+				} => {
+					let id = tag(pane);
+					let on_screen = order[..shown].contains(&id);
+					self.hear_sleep_state(host, pane, false, keep_awake);
+					let surfaces = self.looks.surfaces;
+					let Some(p) = self.pane_mut(id) else {
+						continue;
+					};
+					let mut loaded: Vec<_> = initial_chunks.iter().map(|c| c.chunk).collect();
+					loaded.sort_unstable();
+					let meta = HibernatedMeta {
+						snapshot,
+						title,
+						cwd,
+						cols,
+						rows,
+						omp_session_file,
+						header,
+						tail_screen,
+						loaded,
+					};
+					p.cold_search = None;
+					p.hibernated = true;
+					p.waking = false;
+					p.exited = None;
+					p.error = None;
+					p.wake_error = None;
+					if let Some(error) = wake_error {
+						p.wake_failed(error);
+					}
+					p.pending_chunks.clear();
+					if !meta.cwd.is_empty() {
+						p.dir.path = PathBuf::from(&meta.cwd);
+					}
+					if let Some(file) = &meta.omp_session_file {
+						p.agent.listed_omp_session = Some(file.clone());
+					}
+					meta.title.clone_into(&mut p.title);
+					p.ended = None;
+					if on_screen {
+						p.term = Some(hibernated_terminal(
+							pane,
+							&meta,
+							&daemon,
+							(*config).clone(),
+							surfaces,
+							p.wake_input.get_or_insert_default(),
+						));
+						p.hibernate_meta = Some(meta);
+						seed(p);
+					} else {
+						p.term = None;
+						p.hibernate_meta = Some(meta);
+						daemon.drop_hibernated_mirror(pane);
+					}
+				},
+				Update::Waking { pane } => {
+					if let Some(p) = self.pane_mut(tag(pane)) {
+						p.waking = true;
+						p.wake_error = None;
+					}
+				},
+				Update::SurfaceSearch { id, pane, snapshot, hits } => {
+					if let Some(p) = self.pane_mut(tag(pane))
+						&& p
+							.hibernate_meta
+							.as_ref()
+							.is_some_and(|m| m.snapshot == snapshot)
+						&& let Some(search) = &mut p.cold_search
+						&& search.generation == id
+					{
+						search.hits = Some(hits);
+					}
+				},
+				Update::SurfaceChunk { pane, snapshot, chunk, bytes } => {
+					let Some(p) = self.pane_mut(tag(pane)) else {
+						continue;
+					};
+					if p
+						.hibernate_meta
+						.as_ref()
+						.is_none_or(|m| m.snapshot != snapshot)
+						|| !p.pending_chunks.remove(&chunk)
+					{
+						continue;
+					}
+					// Empty: the daemon has no such chunk.
+					if bytes.is_empty() {
+						continue;
+					}
+					let Some(decoded) = stencil_term::DecodedChunk::decode(chunk, &bytes) else {
+						tracing::warn!(
+							host,
+							pane,
+							chunk,
+							"cannot decode a sleeping pane's surface chunk"
+						);
+						continue;
+					};
+					if let Some(term) = p.term.as_mut()
+						&& let Some(key) = term
+							.screen()
+							.surfaces()
+							.hibernated()
+							.map(stencil_term::Surface::key)
+					{
+						term.screen_mut().splice_surface_chunk(key, decoded);
+					}
+				},
 			}
 		}
 		// After the updates: a lost host has no screens to give.
@@ -2958,6 +3132,19 @@ impl Session {
 			.retain(|(id, _)| host_of(*id) != host);
 		self.attached.resyncs.retain(|id| host_of(*id) != host);
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
+			pane.cancel_restart();
+			// Its sleep went with the daemon that kept it; a reattach says
+			// again whether it sleeps.
+			if std::mem::take(&mut pane.hibernated) {
+				pane.waking = false;
+				pane.wake_error = None;
+				pane.hibernate_meta = None;
+				pane.cold_search = None;
+				pane.pending_chunks.clear();
+				if pane.term.is_none() {
+					pane.error = Some(error.to_owned());
+				}
+			}
 			if pane
 				.term
 				.as_ref()
@@ -3110,8 +3297,22 @@ impl Session {
 		let relisted = ask(self);
 		if let Some(p) = self.attached.presence.get_mut(&host) {
 			p.moved.clear();
+			p.sleep_changed.clear();
 			p.stale = true;
 			p.relisted = relisted;
+		}
+	}
+
+	/// A streamed sleep update outranks the inspection already on its way.
+	fn hear_sleep_state(&mut self, host: HostId, pane: u64, can_sleep: bool, keep_awake: bool) {
+		if let Some(p) = self.attached.presence.get_mut(&host)
+			&& (p.listed.is_some() || p.relisted.is_some())
+		{
+			p.sleep_changed.insert(pane);
+		}
+		if let Some(p) = self.pane_mut(tagged(host, pane)) {
+			p.can_sleep = can_sleep;
+			p.keep_awake = keep_awake;
 		}
 	}
 
@@ -3145,9 +3346,12 @@ impl Session {
 		// A re-inspection after the link came back is the newer answer.
 		let relisted = answer(&mut p.relisted).map(|inspect| inspect.panes);
 		let mut dirs = relisted.or(listed).unwrap_or_default();
-		let omp: Vec<(u64, Option<String>)> = dirs
+		let omp: Vec<_> = dirs
 			.iter_mut()
-			.map(|d| (tagged(host, d.pane), d.omp_session_file.take()))
+			.map(|d| {
+				let sleep = (!p.sleep_changed.contains(&d.pane)).then_some((d.keep_awake, d.can_sleep));
+				(tagged(host, d.pane), d.omp_session_file.take(), sleep)
+			})
 			.collect();
 		// A pane the feed told moved since the question was asked is where
 		// the feed said: the daemon only tells moves, in order, so its last
@@ -3155,14 +3359,20 @@ impl Session {
 		dirs.retain(|d| !p.moved.contains(&d.pane));
 		if p.listed.is_none() && p.relisted.is_none() {
 			p.moved.clear();
+			p.sleep_changed.clear();
 		}
 		let dirs: Vec<_> = dirs
 			.into_iter()
 			.map(|d| (tagged(host, d.pane), d.cwd, d.followed))
 			.collect();
-		for (id, file) in omp {
+		for (id, file, sleep) in omp {
 			if let Some(pane) = self.pane_mut(id) {
 				pane.agent.listed_omp_session = file;
+				if let Some((keep_awake, can_sleep)) = sleep {
+					changed |= (pane.keep_awake, pane.can_sleep) != (keep_awake, can_sleep);
+					pane.keep_awake = keep_awake;
+					pane.can_sleep = can_sleep;
+				}
 			}
 		}
 		for (pane, cwd, followed) in dirs {
@@ -3623,6 +3833,265 @@ fn saved_label(saved: &SavedPane) -> String {
 		kind = stencil_i18n::Arg::display(&kind),
 		value_2 = stencil_i18n::Arg::display(&(saved.cwd.display())),
 	)
+}
+
+impl Session {
+	/// Host `id`'s daemon client, for pane `id` (tagged).
+	pub(super) fn client_of(&self, id: u64) -> Option<&Client> {
+		self.host(host_of(id)).and_then(|h| h.link.client())
+	}
+
+	/// Whether this window can offer the pane's daemon-backed sleep commands.
+	pub fn sleep_commands(&self, pane: &Pane) -> bool {
+		(pane.can_sleep || pane.hibernated)
+			&& pane.body.is_program()
+			&& pane.plugin.is_none()
+			&& pane.exited.is_none()
+			&& self.client_of(pane.id).is_some_and(Client::hibernates)
+	}
+
+	/// Puts pane `id` to sleep ([`Client::hibernate`]): its daemon stops its
+	/// program and answers [`Update::Hibernated`]. Nothing for a pane no
+	/// daemon runs or one that sleeps already.
+	pub fn hibernate_pane(&mut self, id: u64) {
+		if self
+			.pane(id)
+			.is_none_or(|p| p.hibernated || !self.sleep_commands(p))
+		{
+			return;
+		}
+		if let Some(client) = self.client_of(id) {
+			client.hibernate(native(id));
+		}
+	}
+
+	/// Wakes sleeping pane `id` ([`Client::wake`]); its live screen follows.
+	/// Nothing while it already wakes.
+	pub fn wake_pane(&mut self, id: u64) {
+		let Some(client) = self.client_of(id).cloned() else {
+			return;
+		};
+		let Some(pane) = self
+			.pane_mut(id)
+			.filter(|p| p.hibernated && !p.waking && !p.restarting)
+		else {
+			return;
+		};
+		if client.wake(native(id)) {
+			pane.waking = true;
+			pane.wake_error = None;
+		}
+	}
+
+	/// Pins pane `id` awake (`on`) or lets its daemon put it to sleep again
+	/// ([`Client::set_keep_awake`]).
+	pub fn set_keep_awake(&mut self, id: u64, on: bool) {
+		let Some(client) = self.client_of(id).cloned() else {
+			return;
+		};
+		if self
+			.pane(id)
+			.is_some_and(|p| p.can_sleep && self.sleep_commands(p))
+		{
+			client.set_keep_awake(native(id), on);
+		}
+	}
+
+	/// Asks for cold chunk `chunk` of sleeping pane `id`'s surface
+	/// ([`Client::surface_chunk`]), once until it came
+	/// ([`Update::SurfaceChunk`]).
+	pub fn request_surface_chunk(&mut self, id: u64, chunk: u32) {
+		let Some(client) = self.client_of(id).cloned() else {
+			return;
+		};
+		if let Some(p) = self.pane_mut(id)
+			&& let Some(meta) = &p.hibernate_meta
+			&& !p.pending_chunks.contains(&chunk)
+			&& client.surface_chunk(native(id), meta.snapshot, chunk)
+		{
+			p.pending_chunks.insert(chunk);
+		}
+	}
+
+	/// Drops sleeping pane `id`'s terminal, out of sight now, and its
+	/// mirror ([`Client::drop_hibernated_mirror`]); what its daemon showed of
+	/// it stays to rebuild it ([`Self::hydrate_hibernated_pane`]).
+	pub fn evict_hibernated_pane(&mut self, id: u64) {
+		let Some(client) = self.client_of(id).cloned() else {
+			return;
+		};
+		let Some(pane) = self.pane_mut(id).filter(|p| p.hibernated) else {
+			return;
+		};
+		pane.term = None;
+		pane.ended = None;
+		pane.pending_chunks.clear();
+		client.drop_hibernated_mirror(native(id));
+	}
+
+	/// Rebuilds sleeping pane `id`'s terminal, back in sight, from what its
+	/// daemon showed of it. Without that, the pane being on screen has the
+	/// window sync it again ([`Client::prioritize`]), which brings it.
+	pub fn hydrate_hibernated_pane(&mut self, id: u64) {
+		let Some(client) = self.client_of(id).cloned() else {
+			return;
+		};
+		let surfaces = self.looks.surfaces;
+		let Some(config) = self
+			.hosts
+			.iter_mut()
+			.find(|h| h.id == host_of(id))
+			.map(|h| h.mirror_config(&self.looks.theme, self.looks.scrollback))
+		else {
+			return;
+		};
+		let Some(pane) = self
+			.pane_mut(id)
+			.filter(|p| p.hibernated && p.term.is_none())
+		else {
+			return;
+		};
+		let Some(meta) = pane
+			.hibernate_meta
+			.as_ref()
+			.filter(|m| !m.tail_screen.is_empty() || !m.header.is_empty())
+		else {
+			return;
+		};
+		pane.term = Some(hibernated_terminal(
+			native(id),
+			meta,
+			&client,
+			(*config).clone(),
+			surfaces,
+			pane.wake_input.get_or_insert_default(),
+		));
+		seed(pane);
+	}
+
+	/// Tells sleeping pane `id`'s daemon the size the window gives it
+	/// ([`Client::resize`]), without waking it.
+	pub fn resize_hibernated(&self, id: u64, cols: u16, rows: u16, width: u16, height: u16) {
+		if let Some(client) = self.client_of(id) {
+			client.resize(native(id), cols, rows, width, height);
+		}
+	}
+
+	/// Starts a Find pass over just the sleeping pane's unloaded chunks.
+	pub fn search_hibernated_surface(&mut self, id: u64, generation: u64, query: &str) {
+		if self.pane(id).is_none_or(|p| !p.hibernated) {
+			return;
+		}
+		let Some(client) = self.client_of(id).cloned() else {
+			return;
+		};
+		let Some(pane) = self.pane_mut(id) else {
+			return;
+		};
+		pane.cold_search = None;
+		if !query.is_empty()
+			&& let Some(meta) = &pane.hibernate_meta
+			&& let Some(paged) = pane
+				.term
+				.as_ref()
+				.and_then(|t| t.screen().surfaces().hibernated()?.paged())
+			&& paged.loaded.len() < paged.chunks.len()
+			&& client.surface_search(
+				generation,
+				native(id),
+				meta.snapshot,
+				query,
+				false,
+				paged.loaded.iter().copied().collect(),
+			) {
+			pane.cold_search = Some(super::ColdSearch { generation, hits: None });
+		}
+	}
+}
+
+/// The link of a sleeping pane's terminal ([`hibernated_terminal`]): what is
+/// typed or pasted goes to its daemon, which wakes the pane with it and
+/// hands it to the program once awake; a size reflows it there without
+/// waking it. No program runs behind it to exit.
+struct Asleep {
+	/// Keys following local edits must follow them on the wire as well.
+	input:  super::WakeQueue,
+	/// The pane (the daemon's id).
+	pane:   u64,
+	/// Its daemon.
+	client: Client,
+}
+
+impl stencil_term::Link for Asleep {
+	fn write(&mut self, bytes: &[u8]) {
+		if self.input.pending() {
+			let request = !self.input.restarting() && !self.input.forwarding();
+			self.input.push(super::WakeInput::Bytes(bytes.to_vec()));
+			if request {
+				self.client.wake(self.pane);
+			}
+		} else {
+			self.client.input(self.pane, bytes);
+		}
+	}
+
+	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
+		self.client.resize(self.pane, cols, rows, width, height);
+	}
+
+	fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		if self.input.pending() {
+			self
+				.input
+				.push(super::WakeInput::Paste(text.to_owned(), flavors));
+			if !self.input.restarting() {
+				self.client.wake(self.pane);
+			}
+		} else {
+			self.client.paste(self.pane, text, flavors);
+		}
+	}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		None
+	}
+
+	/// Clearing asks a program; asleep, none runs: the pane wakes, so the
+	/// next Clear reaches it.
+	fn clear(&mut self) {
+		self.client.wake(self.pane);
+	}
+}
+
+/// Sleeping pane `pane`'s (the daemon's id) terminal, from what its daemon
+/// showed of it: its frozen screen (a blank one of its size when that does
+/// not read), with its frozen surface and the chunks that came with it.
+fn hibernated_terminal(
+	pane: u64,
+	meta: &HibernatedMeta,
+	client: &Client,
+	config: stencil_term::Config,
+	surfaces: stencil_term::SurfaceEnv,
+	input: &super::WakeQueue,
+) -> stencil_term::Terminal {
+	let mut screen = stencil_term::Screen::restore(&meta.tail_screen, config.clone())
+		.unwrap_or_else(|_| stencil_term::Screen::with_config(meta.cols, meta.rows, config));
+	screen.set_surface_env(surfaces);
+	if !meta.header.is_empty() {
+		if let Some(header) = stencil_term::FrozenSurfaceHeader::decode(&meta.header) {
+			screen.index_hibernated_surface(&header, &meta.loaded);
+			input.restore(&mut screen);
+		} else {
+			tracing::warn!(pane, "cannot decode a sleeping pane's surface header");
+		}
+	}
+	let mut term = stencil_term::Terminal::remote(
+		screen,
+		Asleep { pane, client: client.clone(), input: input.clone() },
+		&stencil_term::Inbox::new(),
+	);
+	term.suppress_focus_reports();
+	term
 }
 
 /// Seeds pane `pane`'s caption, directory and progress from the screen it

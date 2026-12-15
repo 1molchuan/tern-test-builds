@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 29] = [
+pub(crate) const COMMANDS: [&str; 32] = [
 	"ls",
 	"inspect",
 	"new",
@@ -45,6 +45,9 @@ pub(crate) const COMMANDS: [&str; 29] = [
 	"kill",
 	"wait",
 	"keep-open",
+	"hibernate",
+	"wake",
+	"keep-awake",
 	"send",
 	"capture",
 	"process",
@@ -65,7 +68,7 @@ pub(crate) const COMMANDS: [&str; 29] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 43] = [
+pub(crate) const SYNTAX: [(&str, &str); 46] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]            "),
@@ -83,6 +86,9 @@ pub(crate) const SYNTAX: [(&str, &str); 43] = [
 	("kill", "tern kill session SESSION"),
 	("wait", "tern wait BLOCK [--until exit|prompt|idle=MS] [--timeout SECONDS]"),
 	("keep-open", "tern keep-open BLOCK on|off"),
+	("hibernate", "tern hibernate BLOCK"),
+	("wake", "tern wake BLOCK"),
+	("keep-awake", "tern keep-awake BLOCK on|off"),
 	("send", "tern send BLOCK keys COMBO... | text TEXT | paste TEXT"),
 	("send", "tern send BLOCK mouse press|release|move COL ROW [--button B] [--mods M]"),
 	("capture", "tern capture BLOCK [--html|--ansi] [--scrollback] [--surfaces]"),
@@ -130,6 +136,9 @@ const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
 	Some("daemon.cli.dock_summary"),
 	Some("daemon.cli.rename_summary"),
 	Some("daemon.cli.focus_summary"),
+	None,
+	None,
+	None,
 	None,
 	None,
 	None,
@@ -842,6 +851,40 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let script = args.script()?;
 			let block = script.resolve(block)?;
 			script.keep_open(block, on)?;
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("hibernate", [block]) => {
+			args.allow(&[])?;
+			let script = args.script()?;
+			let block = script.resolve(block)?;
+			script.hibernate(block)?;
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("wake", [block]) => {
+			args.allow(&[])?;
+			let script = args.script()?;
+			let block = script.resolve(block)?;
+			script.wake(block)?;
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("keep-awake", [block, on]) => {
+			args.allow(&[])?;
+			let on = match *on {
+				"on" => true,
+				"off" => false,
+				_ => {
+					return Err(Fail::Usage(stencil_i18n::tr!(
+						"daemon.cli.keep_awake_off",
+						on = stencil_i18n::Arg::display(&on),
+					)));
+				},
+			};
+			let script = args.script()?;
+			let block = script.resolve(block)?;
+			script.keep_awake(block, on)?;
 			done(json, "block", block)?;
 			Ok(ExitCode::SUCCESS)
 		},
@@ -1852,6 +1895,13 @@ fn block_line(block: &Block, detail: bool) -> String {
 	}
 	if block.keep_open {
 		line.push_str(&stencil_i18n::tr!("daemon.cli.keep_open"));
+	}
+	// Named as `tern hibernate` and `tern keep-awake` name them.
+	if block.hibernated {
+		line.push_str(&stencil_i18n::tr!("daemon.cli.hibernated"));
+	}
+	if block.keep_awake {
+		line.push_str(&stencil_i18n::tr!("daemon.cli.keep_awake"));
 	}
 	if block.end_on_success {
 		line.push_str(&stencil_i18n::tr!("daemon.cli.end_success"));

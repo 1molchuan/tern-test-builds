@@ -107,6 +107,8 @@ pub(super) struct Subsystems {
 	/// Where the answers to questions in flight go, by request id (also
 	/// the ids of requests whose answers come among the updates).
 	pub(super) answers:     Registry<Sender<Reply>>,
+	/// Scripts waiting for a sleep command's answer, keyed by pane.
+	pub(super) sleep:       HashMap<u64, Sender<Option<String>>>,
 	/// Files tree sessions.
 	pub(super) trees:       Registry<Arc<Tree>>,
 	/// Screen sharing sessions.
@@ -134,6 +136,7 @@ impl Default for Subsystems {
 		Self {
 			listings:    Registry::default(),
 			answers:     Registry::default(),
+			sleep:       HashMap::default(),
 			trees:       Registry::default(),
 			screens:     Registry::default(),
 			procs:       Registry::default(),
@@ -182,6 +185,9 @@ pub(super) struct PaneState {
 	credit:              Option<MirrorCredit>,
 	/// Its screen, waiting for a terminal.
 	pub(super) pending:  Option<Pending>,
+	/// A restart retired a waiting screen: its successor still replaces
+	/// the window's mirror, even if the original program survived.
+	pub(super) resync:   bool,
 	/// Its program's exit status.
 	pub(super) exit:     Option<i32>,
 	/// The last size it asked for: cols, rows, pixel width and height.
@@ -242,6 +248,13 @@ pub(super) struct Panes {
 }
 
 impl Panes {
+	/// Detaches a pane's screen, partial checkpoint and sync cursor together.
+	pub(super) fn forget(&mut self, pane: u64) {
+		self.map.remove(&pane);
+		self.checkpoint.take_if(|(of, ..)| *of == pane);
+		self.pull.forget(pane);
+	}
+
 	/// Pane `pane`'s output queue.
 	fn inbox(&self, pane: u64) -> Option<Inbox> {
 		self.map.get(&pane).and_then(|state| state.inbox.clone())
@@ -388,7 +401,7 @@ impl Shared {
 		self.meta.conn.store(conn, Ordering::Relaxed);
 		self.meta.level.store(version, Ordering::Relaxed);
 		self.session.lock().room = room;
-		self.schedule(|pull, out| pull.welcomed(version, out));
+		self.schedule(|panes, out| panes.pull.welcomed(version, out));
 		self.tell_checkouts();
 		self.notify(Capability::Session);
 	}
@@ -416,6 +429,15 @@ impl Shared {
 	pub(in crate::daemon) fn send(&self, request: &Request) {
 		crate::record::request(self.recording, request);
 		self.transport.send(request);
+	}
+
+	/// Forwards the text and all clipboard representations to the daemon.
+	pub(super) fn paste(&self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		let flavors = flavors
+			.into_iter()
+			.map(|(mime, data)| (mime, Bytes::from(data)))
+			.collect();
+		self.send(&Request::Paste { pane, text: text.to_owned(), flavors });
 	}
 
 	/// Sends git `request`, made in git epoch `epoch`
@@ -523,20 +545,26 @@ impl Shared {
 	/// Drops an inbox that will not be parsed further. The caller still
 	/// holds the pane lock, so no late worker can return its reservation twice.
 	pub(super) fn discard_inbox(&self, panes: &mut Panes, pane: u64) {
-		if let Some(account) = panes.map.get_mut(&pane).and_then(|s| s.credit.take())
+		let Some(state) = panes.map.get_mut(&pane) else {
+			return;
+		};
+		state.pending = None;
+		state.inbox = None;
+		state.prompt = None;
+		if let Some(account) = state.credit.take()
 			&& panes.pull.generation() == account.generation
 		{
 			self.return_credit(pane, account.outstanding, account.generation);
 		}
 	}
 
-	/// Runs `step` on the sync scheduler, then sends what it asked for (the
-	/// panes are not locked meanwhile).
-	pub(super) fn schedule(&self, step: impl FnOnce(&mut pull::Pull, &mut Vec<Request>)) {
+	/// Updates the mirrors and their sync scheduler together, then sends
+	/// what the scheduler asked for without holding the pane lock.
+	pub(super) fn schedule(&self, step: impl FnOnce(&mut Panes, &mut Vec<Request>)) {
 		let mut out = Vec::new();
 		let generation = {
 			let mut panes = self.panes.lock();
-			step(&mut panes.pull, &mut out);
+			step(&mut panes, &mut out);
 			let generation = panes.pull.generation();
 			self.meta.pull_gen.store(generation, Ordering::Relaxed);
 			for request in &out {
@@ -680,7 +708,8 @@ impl Shared {
 			let inbox = self.pane_inbox(&mut panes, pane);
 			panes.pull.snapshot(pane);
 			let state = panes.map.entry(pane).or_default();
-			let known = state.inbox.replace(inbox.clone()).is_some();
+			let known = state.inbox.replace(inbox.clone()).is_some() || state.resync;
+			state.resync = false;
 			// The screen carries what the engine sent before it.
 			state.prompt = None;
 			if let Some(status) = exited {
@@ -800,14 +829,26 @@ impl Shared {
 			},
 			Reply::History { pane, bytes, top, more, generation, .. } => {
 				self.push(Update::History { pane, bytes });
-				self.schedule(|pull, out| pull.paged(pane, (top, generation), more, out));
+				self.schedule(|panes, out| panes.pull.paged(pane, (top, generation), more, out));
 			},
 			Reply::Exited { pane, status } => {
 				self.panes.lock().map.entry(pane).or_default().exit = Some(status);
 				self.notify(Capability::Session);
 			},
 			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
-			Reply::Failed { pane, error } => self.push(Update::Failed { pane, error }),
+			Reply::Failed { pane, error, terminal } => {
+				if terminal {
+					// Failed and Snapshot share the pane stream. Discard earlier
+					// screens here, not when the window drains the failure: a
+					// newer instance may have started by then. The daemon
+					// already retired the old instance's credit account.
+					self.schedule(|panes, out| {
+						panes.forget(pane);
+						panes.pull.pump(out);
+					});
+				}
+				self.push(Update::Failed { pane, error });
+			},
 			Reply::Dir { id, root, entries, done, error } => {
 				let listing = self.subsystems().listings.get(id).cloned();
 				if let Some(listing) = listing {
@@ -858,6 +899,64 @@ impl Shared {
 				if let Ok(view) = view {
 					self.push(Update::TmuxCc { pane, view });
 				}
+			},
+			// The answer to a sync of a sleeping pane (its [`Reply::Synced`]
+			// follows), or news that a pane the window shows fell asleep.
+			Reply::Hibernated {
+				pane,
+				snapshot,
+				title,
+				cwd,
+				cols,
+				rows,
+				omp_session_file,
+				keep_awake,
+				header,
+				tail_screen,
+				tail_chunks,
+				initial_chunks,
+				wake_error,
+			} => {
+				// Retire only what preceded this snapshot. Waiting for the
+				// window to evict it could discard a subsequent wake instead.
+				self.schedule(|panes, out| {
+					self.discard_inbox(panes, pane);
+					panes.checkpoint.take_if(|(of, ..)| *of == pane);
+					panes.pull.hibernated(pane, out);
+				});
+				self.push(Update::Hibernated {
+					pane,
+					snapshot,
+					title,
+					cwd,
+					cols,
+					rows,
+					omp_session_file,
+					keep_awake,
+					header,
+					tail_screen,
+					tail_chunks,
+					initial_chunks,
+					wake_error,
+				});
+			},
+			Reply::Waking { pane } => self.push(Update::Waking { pane }),
+			Reply::SurfaceChunk { pane, snapshot, chunk, bytes } => {
+				self.push(Update::SurfaceChunk { pane, snapshot, chunk, bytes });
+			},
+			Reply::SurfaceSearch { id, pane, snapshot, hits } => {
+				self.push(Update::SurfaceSearch { id, pane, snapshot, hits });
+			},
+			Reply::SleepAnswer { pane, error } => {
+				let waiter = self.subsystems().sleep.remove(&pane);
+				if let Some(waiter) = waiter {
+					let _ = waiter.send(error);
+				} else {
+					self.push(Update::SleepAnswer { pane, error });
+				}
+			},
+			Reply::SleepState { pane, can_sleep, keep_awake } => {
+				self.push(Update::SleepState { pane, can_sleep, keep_awake });
 			},
 			Reply::PromptValues { pane, values } => {
 				let mut panes = self.panes.lock();
@@ -923,12 +1022,14 @@ impl Shared {
 			// first order ([`Client::prioritize`]): this comes before it
 			// adopted the layout the welcome carried.
 			Reply::Panes { epoch, panes } => {
-				self.schedule(|pull, out| pull.listed(epoch, panes, out));
+				self.schedule(|state, out| state.pull.listed(epoch, panes, out));
 				self.notify(Capability::Session);
 			},
 			Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
-				self.schedule(|pull, out| {
-					pull.synced(pane, (seq, lines, generation), replayed, gone, out);
+				self.schedule(|panes, out| {
+					panes
+						.pull
+						.synced(pane, (seq, lines, generation), replayed, gone, out);
 				});
 				self.notify(Capability::Session);
 			},
@@ -1120,6 +1221,7 @@ impl Shared {
 				.collect();
 			// Dropping the senders wakes the askers.
 			subsystems.answers.clear();
+			subsystems.sleep.clear();
 			subsystems.sqlite_down = true;
 			(listings, Arc::clone(&subsystems.git))
 		};
@@ -1345,13 +1447,7 @@ impl Link for PaneLink {
 	}
 
 	fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
-		let flavors = flavors
-			.into_iter()
-			.map(|(mime, data)| (mime, Bytes::from(data)))
-			.collect();
-		self
-			.shared
-			.send(&Request::Paste { pane: self.pane, text: text.to_owned(), flavors });
+		self.shared.paste(self.pane, text, flavors);
 	}
 
 	fn exit_status(&mut self) -> Option<i32> {

@@ -113,8 +113,8 @@ use stencil_kit::motion::{Keyframe, timing};
 use stencil_markdown_view::OnImage;
 use stencil_math::{Size, Vec2};
 use stencil_term::{
-	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceFont, SurfaceMode,
-	Surfaces,
+	Document, Kind, Node, PagedMain, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceFont,
+	SurfaceMode, Surfaces,
 	surface::{Derived, EpochId, InstanceUid, part},
 };
 use stencil_termview::{Docking, Mark};
@@ -1708,34 +1708,40 @@ pub struct State {
 #[derive(Default)]
 pub struct Host {
 	/// [`Env::phone`] at the last sync: long presses open the hold menu.
-	pub(crate) phone:    bool,
+	pub(crate) phone:      bool,
 	/// [`Env::visible`] at the last sync. Out of sight, a host lays the view
 	/// out for a capture or to warm it up, so what comes to the dock or
 	/// leaves it does so at once
 	/// ([`State::out_of_sight`]).
-	visible:             bool,
+	visible:               bool,
 	/// The host took the view out of sight ([`View::away`]) and has not
 	/// synced it in sight since.
-	away:                bool,
+	away:                  bool,
 	/// The frame (document ms) whose sync brought the view back into sight
 	/// after [`View::away`]: until a later frame, what arrived meanwhile
 	/// shows as arrived ([`State::out_of_sight`]).
-	back:                Option<f64>,
+	back:                  Option<f64>,
 	/// The document shown on return. Its blocks are not live arrivals even
 	/// if the transcript mounts them several frames later.
-	settled_through:     Option<EpochId>,
-	/// [`Surface::listens`] at the last sync: controls flip only then.
-	pub(crate) listens:  bool,
+	settled_through:       Option<EpochId>,
+	/// [`Surface::listens`] at the last sync, or the surface hibernated
+	/// (its controls' events are the host's to wake the program with):
+	/// controls flip only then.
+	pub(crate) listens:    bool,
+	/// [`Surface::is_hibernated`] at the last sync: no program advances its
+	/// timers, rates or streams ([`View::tick`]), and its composer edits
+	/// locally ([`View::local_draft`]).
+	pub(crate) hibernated: bool,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
-	pub native_edit:     bool,
+	pub native_edit:       bool,
 	/// The events the program applies beyond the core set.
-	pub(crate) features: ProgramFeatures,
+	pub(crate) features:   ProgramFeatures,
 	/// [`Env::plain_links`] at the last sync.
-	plain_links:         bool,
+	plain_links:           bool,
 	/// A copy of a view shown elsewhere ([`View::mount_copy`]): it shows no
 	/// toasts, which the view it copies shows once.
-	pub(crate) copy:     bool,
+	pub(crate) copy:       bool,
 }
 
 impl Host {
@@ -1808,7 +1814,7 @@ pub(crate) struct Look {
 #[derive(Default)]
 struct Synced {
 	/// The flags, chat skin, width and intro classes on all three regions.
-	classes:        [Option<&'static str>; 14],
+	classes:        [Option<&'static str>; 15],
 	/// The `o` role the regions carry as `data-surface`.
 	role:           Option<String>,
 	/// The program's `hello` name (`omp`, `hermes`) the regions carry as
@@ -2463,8 +2469,9 @@ pub(crate) struct Blocks {
 	/// pictures and held steps, a step's line), closing ones included: a
 	/// folded one still starts a unit, where they show.
 	decorated:             HashSet<Arc<str>>,
-	/// `main`'s engine items: each unit's first block index, ascending (the
-	/// first is 0) over the `grouped` blocks they were taken for.
+	/// `main`'s units, its engine items with the cold chunks between them
+	/// (`cold`): each unit's first block index, ascending (the first is 0)
+	/// over the `grouped` blocks they were taken for.
 	units:                 Vec<usize>,
 	/// How many blocks `units` cover.
 	grouped:               usize,
@@ -2474,12 +2481,41 @@ pub(crate) struct Blocks {
 	/// At least one folded block was unfolded since the last `sync_region` and
 	/// needs its stub hydrated.
 	pub(crate) unfolded:   bool,
-	/// Scratch unit indices mounted in `main`, reused across sync and fit.
+	/// Scratch item indices mounted in `main`, reused across sync and fit.
 	mounted:               Vec<usize>,
-	/// Scratch `(unit, el)` pairs for held units outside `main`'s window.
+	/// Scratch `(item, el)` pairs for held items outside `main`'s window.
 	held:                  Vec<(usize, NodeId)>,
 	/// Scratch previous `m.kids` buffer reused when mounted blocks change.
 	prev_kids:             Vec<String>,
+	/// The chunks of a paged `main` ([`Surface::paged`]) not loaded,
+	/// ascending: each one engine item among the units ([`Cold`]).
+	cold:                  Vec<Cold>,
+	/// The placeholders of the cold chunks mounted, by chunk index: the
+	/// element and the CSS min-height it was given.
+	cold_els:              HashMap<u32, (NodeId, f32)>,
+	/// The paging revision `cold` was taken for; another regroups `main`.
+	paging:                Option<InstanceUid>,
+	/// A host navigation awaiting a page or its layout.
+	pin:                   Option<u32>,
+}
+
+/// A chunk of a paged `main` not loaded: one engine item standing in for
+/// its blocks at its height, among the units of the chunks loaded
+/// ([`Blocks::cold`]). Mounted, it is a bare `.sf-cold-chunk` placeholder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Cold {
+	/// The chunk's index in the archive.
+	chunk:  u32,
+	/// The units before it.
+	at:     usize,
+	/// Its engine item index (`at` plus the cold chunks before it).
+	item:   usize,
+	/// Its item key, from the blocks' key space: a chunk cold again (evicted
+	/// after loading) takes a new one.
+	key:    u64,
+	/// Its height (px): the chunk's measured or estimated one, a line at
+	/// least.
+	height: f32,
 }
 
 impl Blocks {
@@ -2509,6 +2545,10 @@ impl Blocks {
 			mounted:          Vec::new(),
 			held:             Vec::new(),
 			prev_kids:        Vec::new(),
+			cold:             Vec::new(),
+			cold_els:         HashMap::default(),
+			paging:           None,
+			pin:              None,
 		}
 	}
 }

@@ -791,6 +791,34 @@ pub enum Ask {
 		/// The pane.
 		pane: u64,
 	},
+	/// Pane `pane`'s hibernated transcript scrolled to cold chunk `chunk`
+	/// of its paged `main`, not loaded yet
+	/// ([`crate::session::Session::request_surface_chunk`]).
+	NeedSurfaceChunk {
+		/// The pane.
+		pane:  u64,
+		/// The chunk.
+		chunk: u32,
+	},
+	/// A control of pane `pane`'s hibernated surface was used (a button, a
+	/// chip, a picker row): the pane wakes and its program hears `event`
+	/// once it runs again.
+	WakeWithAction {
+		/// The pane.
+		pane:  u64,
+		/// The surface's event (`{"ev": "action", …}`).
+		event: Value,
+	},
+}
+
+/// Whether hibernated surface event `event` is the user acting on a
+/// control, which wakes the pane ([`Ask::WakeWithAction`]); the rest
+/// (edits, scrolls, focus) are the view's own and need no program.
+fn wakes(event: &Value) -> bool {
+	matches!(
+		event.get("ev").and_then(Value::as_str),
+		Some("action" | "submit" | "change" | "activate")
+	)
 }
 
 /// The ask of a media output of surface `key` of pane `pane`
@@ -1122,11 +1150,17 @@ impl Views {
 		}
 		let inline = tail.and_then(|key| surfaces.get(key));
 		let live_id = surfaces.live_id();
+		// A hibernated session surface keeps its dock as the live one does:
+		// its composer still edits, only no working row pulses.
 		let live_inline = inline.filter(|s| {
-			Some(s.key()) == live_id
-				&& s.mode() == SurfaceMode::Inline
-				&& s.state() == SurfaceState::Live
+			s.mode() == SurfaceMode::Inline
+				&& match s.state() {
+					SurfaceState::Live => Some(s.key()) == live_id,
+					SurfaceState::Hibernated => Some(s.key()) == surfaces.active_inline_id(),
+					_ => false,
+				}
 		});
+		let edited = editing_id(surfaces);
 		let dock = inline
 			.map(|s| (s.key(), s.doc().epoch(), ui.structure_generation(), live_inline.is_some()));
 		ui.memo::<Grid, _>(grid.dock(), dock, |ui, _| {
@@ -1148,14 +1182,14 @@ impl Views {
 			Some(doc.subtree_epoch(doc.get("dock")?))
 		});
 		ui.memo::<part::Chat, _>(grid.dock(), work, |ui, _| {
-			grid.set_live(ui, inline.is_some_and(working));
+			grid.set_live(ui, inline.is_some_and(|s| !s.is_hibernated() && working(s)));
 		});
-		// The IME composition in the grid's field draws in the live view's
+		// The IME composition in the grid's field draws in the edited view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
 		let preedit = grid.composition(ui).cloned();
 		for m in &mut self.mounted {
 			m.view
-				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == live_id));
+				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == edited));
 		}
 		// Another chat shows in the pane (a subagent's in place of the
 		// session's, or the session's back): it opens at its end.
@@ -1254,6 +1288,10 @@ impl Views {
 		}
 		let checkout = pane.checkout;
 		let (pane, dir) = (pane.id, pane.dir.as_path());
+		// No program runs to hear the views: what they send waits for the
+		// wake ([`Ask::WakeWithAction`]).
+		let sleeping = asleep(term.screen().surfaces());
+		let handing_over = term.deferring_input();
 		let mut reveals = Vec::new();
 		let mut events = Vec::new();
 		let mut typed = String::new();
@@ -1263,7 +1301,7 @@ impl Views {
 			let Some(surface) = term.screen().surfaces().get(m.key) else {
 				continue;
 			};
-			let (open, seq) = (surface.is_open(), surface.seq());
+			let (open, seq, hibernated) = (surface.is_open(), surface.seq(), surface.is_hibernated());
 			// A command block's program has exited (or never listened): its
 			// view's events go to the plugin whose lens shows it, if any.
 			let block = surface.mode() == SurfaceMode::Block;
@@ -1313,6 +1351,27 @@ impl Views {
 					},
 					Output::Event(event) if plugin_lens => {
 						asks.push(Ask::Block { pane, key: m.key, event });
+					},
+					Output::Event(event) if hibernated => {
+						if wakes(&event) {
+							asks.push(Ask::WakeWithAction { pane, event });
+						}
+					},
+					// An authentication choice or other prerequisite is live
+					// already. Only the composer's own controls wait behind it.
+					Output::Event(event) if handing_over && !block && wakes(&event) => {
+						let composer = term.screen().surfaces().get(m.key).is_some_and(|s| {
+							event
+								.get("id")
+								.and_then(Value::as_str)
+								.and_then(|id| s.doc().get(id))
+								.is_some_and(|target| part::in_prompt_composer(s.doc(), target))
+						});
+						if composer {
+							asks.push(Ask::WakeWithAction { pane, event });
+						} else {
+							events.push(event);
+						}
 					},
 					// A built-in lens's row activated (a double click, a tap on
 					// the phone): one that names a file opens it as ⌘-clicking
@@ -1440,6 +1499,31 @@ impl Views {
 					Output::Haptic(h) => asks.push(Ask::Haptic(h)),
 				}
 			}
+			// A hibernated transcript pages its cold chunks: those its
+			// window reaches come from the daemon, those far behind it go,
+			// leaving their measured heights.
+			if hibernated {
+				let Some(paged) = term
+					.screen()
+					.surfaces()
+					.get(m.key)
+					.filter(|s| s.paged().is_some())
+				else {
+					continue;
+				};
+				let evictable = m.view.evictable_chunks(ui, paged);
+				asks.extend(
+					m.view
+						.needed_chunks(ui, paged)
+						.into_iter()
+						.map(|chunk| Ask::NeedSurfaceChunk { pane, chunk }),
+				);
+				for (chunk, height) in evictable {
+					term
+						.screen_mut()
+						.evict_surface_chunk(m.key, chunk, Some(height));
+				}
+			}
 		}
 		let screen = term.screen();
 		let cell = screen.cell_size();
@@ -1478,6 +1562,9 @@ impl Views {
 			{
 				events.push(json!({"ev": "checkout", "sf": sf, "shown": checkout}));
 			}
+		}
+		if sleeping {
+			events.clear();
 		}
 		if !typed.is_empty() {
 			term.write(typed.as_bytes());
@@ -1636,13 +1723,13 @@ impl Views {
 	/// what it draws (omp's ask walking its options), so they keep the view
 	/// where it is ([`Grid::set_keys_held`]).
 	fn place_caret(&self, ui: &mut Document, grid: &mut Grid, term: &Terminal) {
-		let live = self.live(term);
+		let live = self.editing(term);
 		let caret = live.and_then(|v| v.caret(ui));
 		let secret = caret.is_some() && live.is_some_and(|v| v.secret());
 		grid.set_caret(ui, caret);
 		ui.set_secret(grid.input(), secret);
 		let surfaces = term.screen().surfaces();
-		let surface = surfaces.live();
+		let surface = surfaces.live().or_else(|| surfaces.hibernated());
 		let stays = caret.is_some() && live.zip(surface).is_some_and(|(v, s)| v.sends_stay(s));
 		grid.set_composer_stays(stays);
 		let inline =
@@ -1717,9 +1804,104 @@ impl Views {
 			.map(|m| &mut m.view)
 	}
 
+	/// The view of `term`'s session surface
+	/// ([`stencil_term::Surfaces::active_inline`]): its open inline
+	/// surface, else its hibernated one.
+	pub fn active_inline(&self, term: &Terminal) -> Option<&View> {
+		let key = term.screen().surfaces().active_inline_id()?;
+		self.mounted.iter().find(|m| m.key == key).map(|m| &m.view)
+	}
+
+	/// [`Views::active_inline`], to edit through.
+	pub fn active_inline_mut(&mut self, term: &Terminal) -> Option<&mut View> {
+		let key = term.screen().surfaces().active_inline_id()?;
+		self
+			.mounted
+			.iter_mut()
+			.find(|m| m.key == key)
+			.map(|m| &mut m.view)
+	}
+
+	/// The view the pane's keys edit: the live surface's, else, while no
+	/// program runs, its hibernated session surface's
+	/// ([`Views::active_inline`]).
+	pub fn editing(&self, term: &Terminal) -> Option<&View> {
+		if asleep(term.screen().surfaces()) {
+			self.active_inline(term)
+		} else {
+			self.live(term)
+		}
+	}
+
+	/// The hibernated session surface's composer draft as edited here
+	/// ([`View::local_draft`]), kept on its screen
+	/// ([`stencil_term::Screen::set_hibernated_draft`]) so it draws at
+	/// once and survives the view; `None` while the pane is not asleep or
+	/// shows no composer editor.
+	pub fn keep_draft(&self, ui: &Document, term: &mut Terminal) -> Option<(String, String, usize)> {
+		let surfaces = term.screen().surfaces();
+		if !asleep(surfaces) {
+			return None;
+		}
+		let key = surfaces.active_inline_id()?;
+		let (node, text, cursor) = self
+			.mounted
+			.iter()
+			.find(|m| m.key == key)?
+			.view
+			.local_draft(ui)?;
+		term
+			.screen_mut()
+			.set_hibernated_draft(key, &node, text.clone(), cursor);
+		Some((node, text, cursor))
+	}
+
 	/// Whether any surface is mounted.
 	pub const fn is_empty(&self) -> bool {
 		self.mounted.is_empty()
+	}
+
+	/// Unmounts every view of pane `pane` (a hibernated pane out of sight
+	/// lets its mirror go, [`crate::session::Session::evict_hibernated_pane`]):
+	/// their DOM, thumbnail copies and grid blocks go, their media asks and
+	/// [`Ask::Gone`] wait in [`Views::after_draw`]'s queue, and the grid
+	/// forgets the dock, cover and caret they placed. What the program was
+	/// told starts over with the views mounted next.
+	pub fn unmount_all(&mut self, ui: &mut Document, grid: &mut Grid, pane: u64) {
+		for gone in self.mounted.drain(..) {
+			let key = gone.key;
+			let unmedia = gone.view.unmount(ui);
+			self.parted.extend(
+				gone
+					.held
+					.into_iter()
+					.chain(unmedia)
+					.filter_map(|out| media_ask(pane, key, out)),
+			);
+			for (_, copy) in gone.copies {
+				drop(copy.unmount(ui));
+			}
+			self.parted.push(Ask::Gone { pane, key });
+			if !gone.cover {
+				grid.drop_block(ui, key);
+			}
+		}
+		self.page = None;
+		self.stand_in = None;
+		self.told = None;
+		self.checkout_told = None;
+		self.stepping = false;
+		self.fit_pending = true;
+		grid.set_cover(ui, Cover::Off);
+		grid.set_floor(None);
+		grid.set_bare(None);
+		grid.set_slot(None);
+		grid.suppress_scrollbar(false);
+		grid.set_live(ui, false);
+		grid.set_aside(ui, None);
+		grid.set_caret(ui, None);
+		grid.set_composer_stays(false);
+		grid.set_keys_held(false);
 	}
 
 	/// Whether surface `key` has a view.
@@ -1788,6 +1970,23 @@ impl Views {
 		text: &str,
 		cursor: usize,
 	) -> bool {
+		// Asleep, the draft stays here and on the screen until the wake
+		// hands it over.
+		if asleep(term.screen().surfaces()) {
+			let Some(key) = term.screen().surfaces().active_inline_id() else {
+				return false;
+			};
+			let redrafted = self
+				.active_inline_mut(term)
+				.and_then(|view| view.redraft(ui, node, text, cursor))
+				.is_some();
+			if redrafted {
+				term
+					.screen_mut()
+					.set_hibernated_draft(key, node, text.to_owned(), cursor);
+			}
+			return redrafted;
+		}
 		let Some(event) = self
 			.live_mut(term)
 			.and_then(|view| view.redraft(ui, node, text, cursor))
@@ -1808,12 +2007,20 @@ impl Views {
 	/// Applies native editing `op` to the live view's focused editor
 	/// ([`View::edit`]), sending the program its `edit` event; `None` when
 	/// the editor does not take `op`. The copy and the pass are the caller's.
+	/// Asleep, the hibernated session surface's editor applies it here and
+	/// the event goes nowhere: the wake hands the program the draft
+	/// ([`Views::keep_draft`]).
 	pub fn edit(
 		&mut self,
 		ui: &mut Document,
 		term: &mut Terminal,
 		op: EditOp<'_>,
 	) -> Option<Edited> {
+		if asleep(term.screen().surfaces()) {
+			let mut edited = self.active_inline_mut(term)?.edit(ui, op)?;
+			edited.event = None;
+			return Some(edited);
+		}
 		let mut edited = self.live_mut(term)?.edit(ui, op)?;
 		if let Some(event) = edited.event.take() {
 			term.respond(|s| s.surface_event(&event));
@@ -1978,6 +2185,14 @@ impl Views {
 		self.uncovered(key)?.run_offset(ui, surface, id)
 	}
 
+	/// Keeps the selected Find page resident from request through reveal.
+	pub fn pin_find(&mut self, pin: Option<(SurfaceId, u32)>) {
+		for m in &mut self.mounted {
+			m.view
+				.pin_chunk(pin.and_then(|(key, chunk)| (key == m.key).then_some(chunk)));
+		}
+	}
+
 	/// Shows `hit` in surface `key`'s view as the find's current match
 	/// ([`View::set_hit`]), clearing it from every other view; `None` clears
 	/// them all.
@@ -2077,7 +2292,7 @@ pub fn fit(
 	live: bool,
 	asks: &mut Vec<Ask>,
 ) -> bool {
-	let planned = plan(ui, grid, views, term, cx, live);
+	let planned = plan(ui, grid, views, term, cx, live, false);
 	if let Some(resize) = planned.fit.resize {
 		resize.apply(term);
 	}
@@ -2107,11 +2322,14 @@ pub fn plan(
 	term: &Terminal,
 	cx: &Cx,
 	live: bool,
+	hibernated: bool,
 ) -> Planned {
 	let _span = tracing::trace_span!("pane_plan").entered();
 	views.reserve(ui, grid, term, cx);
 	let size = (term.screen().cols(), term.screen().rows());
-	let fit = if live {
+	// A hibernated pane reflows to its element too, its program none the
+	// wiser ([`stencil_termview::Resize::apply_local`]).
+	let fit = if live || hibernated {
 		grid.fit(ui, term)
 	} else {
 		Fit::default()
@@ -2136,6 +2354,8 @@ impl Views {
 
 	/// The grid owns its layout work. A live renderer also gets a pass for
 	/// its own deadlines, output or caret motion, without a document write.
+	/// A `hibernated` pane fits its grid without telling a program
+	/// ([`plan`]), so its untold size asks for no pass of its own.
 	#[expect(clippy::too_many_arguments, reason = "borrowed grid and pane inputs")]
 	pub(super) fn plan_visible(
 		&self,
@@ -2145,6 +2365,7 @@ impl Views {
 		cx: &Cx,
 		pane: u64,
 		live: bool,
+		hibernated: bool,
 		focused: bool,
 		places: bool,
 		run_code: bool,
@@ -2153,8 +2374,9 @@ impl Views {
 		let surfaces = screen.surfaces();
 		let cell = screen.cell_size();
 		// Leave the grid in its document slot on an idle pass.
-		let prepare =
-			|ui: &mut Document| grid.with_grid(ui, |grid, ui| plan(ui, grid, self, term, cx, live));
+		let prepare = |ui: &mut Document| {
+			grid.with_grid(ui, |grid, ui| plan(ui, grid, self, term, cx, live, hibernated))
+		};
 		let mut planned = None;
 		if ui.memo::<Planned, _>(
 			grid.root(),
@@ -2162,7 +2384,7 @@ impl Views {
 				ui.generation(),
 				ui.placement_epoch(),
 				cx.inputs(pane),
-				(live, focused, places, run_code),
+				(live, hibernated, focused, places, run_code),
 				screen.version(),
 				screen.display_offset(),
 				(screen.alt_screen(), screen.paste_events(), cell.width, cell.height),
@@ -2964,6 +3186,17 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 					super::stage::focus_grid(app);
 				}
 			},
+			Ask::NeedSurfaceChunk { pane, chunk } => app.session.request_surface_chunk(pane, chunk),
+			Ask::WakeWithAction { pane, event } => {
+				let Some(p) = app.session.pane_mut(pane) else {
+					continue;
+				};
+				p.wake_input
+					.get_or_insert_default()
+					.push(crate::session::WakeInput::Action(event));
+				app.session.wake_pane(pane);
+				app.render();
+			},
 			Ask::Menu { pane, key, node, item, x, y, items, from } => {
 				let detail = if super::phone::on(app) {
 					Detail::Line
@@ -3184,6 +3417,23 @@ pub struct NodeHit {
 	pub nth: Option<usize>,
 }
 
+/// Whether `surfaces` have no program running and a hibernated session
+/// surface in its place ([`stencil_term::SurfaceState::Hibernated`]):
+/// what its views edit stays here until the pane wakes.
+fn asleep(surfaces: &stencil_term::Surfaces) -> bool {
+	surfaces.live_id().is_none() && surfaces.hibernated().is_some()
+}
+
+/// The surface the pane's keys edit ([`Views::editing`]): the live one,
+/// else, asleep, the hibernated session surface.
+fn editing_id(surfaces: &stencil_term::Surfaces) -> Option<SurfaceId> {
+	if asleep(surfaces) {
+		surfaces.active_inline_id()
+	} else {
+		surfaces.live_id()
+	}
+}
+
 /// Whether the chat works on a turn: its dock holds the working row
 /// ([`part::Chat::Working`]), which the phone's back pill names the turn of
 /// ([`Grid::set_live`]).
@@ -3239,7 +3489,7 @@ pub fn find_hits(term: &Terminal, views: &Views, query: &Query) -> Vec<NodeHit> 
 		};
 		let mut stack = vec![root];
 		while let Some(node) = stack.pop() {
-			let n = query.find_in(&node_text(node)).count();
+			let n = query.find_in(&stencil_term::searchable_text(node)).count();
 			hits.extend((0..n).map(|nth| NodeHit {
 				key,
 				row,
@@ -3265,38 +3515,13 @@ pub fn shows(term: &Terminal, text: &str) -> bool {
 			.filter_map(|id| doc.get(id))
 			.collect();
 		while let Some(node) = stack.pop() {
-			if node_text(node).contains(text) {
+			if stencil_term::searchable_text(node).contains(text) {
 				return true;
 			}
 			stack.extend(doc.children(node));
 		}
 		false
 	})
-}
-
-/// A node's own searchable text: its primary text, the text of its span
-/// props (`spans`, `head`, `label`, `detail`, `value`) and a data node's
-/// rows ([`stencil_surface::kinds::data::find_text`]).
-fn node_text(node: &stencil_term::Node) -> String {
-	let mut text = node.text().to_owned();
-	for prop in ["spans", "head", "label", "detail", "value"] {
-		if let Some(spans) = node.prop(prop).and_then(Value::as_array) {
-			for t in spans
-				.iter()
-				.filter_map(|s| s.get("t").and_then(Value::as_str))
-			{
-				text.push_str(t);
-			}
-		}
-	}
-	let rows = stencil_surface::kinds::data::find_text(node);
-	if !rows.is_empty() {
-		if !text.is_empty() {
-			text.push('\n');
-		}
-		text.push_str(&rows);
-	}
-	text
 }
 
 // ---------------------------------------------------------------- play

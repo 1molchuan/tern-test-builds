@@ -638,6 +638,239 @@ fn live_meta(pid: u32) -> Option<LiveMeta> {
 	Some(LiveMeta { started: micros })
 }
 
+/// The sole foreground job of a terminal, identified across PID reuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Job {
+	/// The program itself, past any waiting shell wrappers.
+	pub(super) pid:     u32,
+	/// Its OS start stamp.
+	pub(super) started: u64,
+	/// Its terminal's foreground process group.
+	pub(super) group:   u32,
+}
+
+impl Job {
+	/// Follows a single chain of waiting shells to the foreground program.
+	/// A sibling (even in the same group) makes ownership ambiguous. A
+	/// login shell must have handed its terminal to a separate job.
+	pub(super) fn foreground(child: u32, group: u32, interactive: bool) -> Option<Self> {
+		#[cfg(any(target_os = "macos", target_os = "linux"))]
+		{
+			if group <= 1 || Some(group) == pgid(std::process::id()) {
+				return None;
+			}
+			let shell_group = pgid(child)?;
+			if interactive && shell_group == group {
+				return None;
+			}
+			let mut pid = child;
+			for _ in 0..8 {
+				let current = pgid(pid)?;
+				if current != group && current != shell_group {
+					return None;
+				}
+				let started = live_meta(pid)?.started;
+				if super::state::Flavor::of(&name(pid)?).is_none() {
+					return (current == group).then_some(Self { pid, started, group });
+				}
+				let [next] = *children(pid).as_slice() else {
+					return None;
+				};
+				pid = next;
+			}
+			None
+		}
+		#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+		{
+			let _ = (child, group, interactive);
+			None
+		}
+	}
+
+	/// Whether the program we resolved still runs.
+	pub(super) fn alive(self) -> bool {
+		same_alive(self.pid, Some(self.started))
+	}
+
+	/// Signals just the group we proved owned the terminal, never a shell's
+	/// new foreground job or a replacement process with the same pid.
+	pub(super) fn signal(self, force: bool) -> bool {
+		#[cfg(unix)]
+		{
+			use stencil_sys::process::{self, Signal};
+			let signal = if force {
+				Signal::Kill
+			} else {
+				Signal::Terminate
+			};
+			self.alive()
+				&& pgid(self.pid) == Some(self.group)
+				&& process::signal_group(self.group, signal).is_ok()
+		}
+		#[cfg(not(unix))]
+		{
+			let _ = force;
+			false
+		}
+	}
+}
+
+/// Samples CPU time (ns) and optionally resident memory (bytes) in one
+/// walk of the job's tree. A missing root CPU sample means unknown.
+pub(super) fn tree_usage(root: u32, memory: bool) -> (Option<u64>, u64) {
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	{
+		let mut cpu = cpu_ns(root);
+		let mut rss = if memory {
+			rss_bytes(root).unwrap_or(0)
+		} else {
+			0
+		};
+		for pid in descendants(root) {
+			if let Some(total) = &mut cpu {
+				*total = total.saturating_add(cpu_ns(pid).unwrap_or(0));
+			}
+			if memory {
+				rss = rss.saturating_add(rss_bytes(pid).unwrap_or(0));
+			}
+		}
+		(cpu, rss)
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	{
+		let _ = (root, memory);
+		(None, 0)
+	}
+}
+
+/// Whether the host is short of memory now: macOS's VM pressure level is
+/// warning or worse; Linux's available memory is under a tenth of its total.
+pub(super) fn memory_pressure_high() -> bool {
+	#[cfg(target_os = "macos")]
+	{
+		let mut level: libc::c_int = 0;
+		let mut len = std::mem::size_of::<libc::c_int>();
+		// SAFETY: the name is NUL-terminated; `level` and `len` describe a
+		// writable `c_int`, and no new value is set.
+		let read = unsafe {
+			libc::sysctlbyname(
+				c"kern.memorystatus_vm_pressure_level".as_ptr(),
+				(&raw mut level).cast(),
+				&raw mut len,
+				std::ptr::null_mut(),
+				0,
+			)
+		};
+		read == 0 && level >= 2
+	}
+	#[cfg(target_os = "linux")]
+	{
+		use std::io::Read as _;
+		let mut buf = [0u8; 1024];
+		let Ok(mut file) = std::fs::File::open("/proc/meminfo") else {
+			return false;
+		};
+		let Ok(len) = file.read(&mut buf) else {
+			return false;
+		};
+		let kib = |key: &[u8]| {
+			buf[..len].split(|&b| b == b'\n').find_map(|line| {
+				let rest = line.strip_prefix(key)?;
+				std::str::from_utf8(rest)
+					.ok()?
+					.split_whitespace()
+					.next()?
+					.parse::<u64>()
+					.ok()
+			})
+		};
+		match (kib(b"MemTotal:"), kib(b"MemAvailable:")) {
+			(Some(total), Some(available)) => total > 0 && available < total / 10,
+			_ => false,
+		}
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	{
+		false
+	}
+}
+
+/// `pid`'s task info (`PROC_PIDTASKINFO`).
+#[cfg(target_os = "macos")]
+fn task_info(pid: u32) -> Option<libc::proc_taskinfo> {
+	let pid = libc::c_int::try_from(pid).ok()?;
+	let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
+	// SAFETY: all-zero is a valid `proc_taskinfo` (plain integers).
+	let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+	// SAFETY: `info` is a writable `proc_taskinfo` of `size` bytes.
+	let read =
+		unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
+	(read == size).then_some(info)
+}
+
+/// `pid`'s resident memory in bytes.
+#[cfg(target_os = "macos")]
+fn rss_bytes(pid: u32) -> Option<u64> {
+	task_info(pid).map(|info| info.pti_resident_size)
+}
+
+/// `pid`'s user plus system CPU time in ns, its Mach ticks scaled by the
+/// timebase.
+#[cfg(target_os = "macos")]
+fn cpu_ns(pid: u32) -> Option<u64> {
+	let info = task_info(pid)?;
+	let ticks = info.pti_total_user.saturating_add(info.pti_total_system);
+	let (numer, denom) = *MACH_TIMEBASE;
+	u64::try_from(u128::from(ticks) * u128::from(numer) / u128::from(denom)).ok()
+}
+
+/// The Mach tick's length as nanoseconds = ticks × `.0` / `.1`.
+#[cfg(target_os = "macos")]
+static MACH_TIMEBASE: std::sync::LazyLock<(u64, u64)> = std::sync::LazyLock::new(mach_timebase);
+
+/// Reads the Mach timebase.
+#[cfg(target_os = "macos")]
+#[expect(deprecated, reason = "libc points at the mach2 crate for this one call")]
+fn mach_timebase() -> (u64, u64) {
+	let mut info = libc::mach_timebase_info { numer: 0, denom: 0 };
+	// SAFETY: fills the record it is given.
+	let read = unsafe { libc::mach_timebase_info(&raw mut info) };
+	if read == 0 && info.denom != 0 {
+		(u64::from(info.numer), u64::from(info.denom))
+	} else {
+		(1, 1)
+	}
+}
+
+/// `pid`'s resident memory in bytes (`/proc/<pid>/statm`'s pages).
+#[cfg(target_os = "linux")]
+fn rss_bytes(pid: u32) -> Option<u64> {
+	let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
+	let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+	// SAFETY: `sysconf` only reads a system constant.
+	let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
+	Some(pages.saturating_mul(page))
+}
+
+/// `pid`'s user plus system CPU time in ns (`/proc/<pid>/stat` clock ticks).
+#[cfg(target_os = "linux")]
+fn cpu_ns(pid: u32) -> Option<u64> {
+	let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+	// Fields after the parenthesized name, which may hold spaces: state is
+	// the first, utime the 12th, stime the 13th.
+	let mut fields = stat
+		.get(stat.rfind(')')? + 1..)?
+		.split_whitespace()
+		.skip(11);
+	let user: u64 = fields.next()?.parse().ok()?;
+	let system: u64 = fields.next()?.parse().ok()?;
+	// SAFETY: `sysconf` only reads a system constant.
+	let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
+		.ok()
+		.filter(|&hz| hz > 0)?;
+	Some(user.saturating_add(system).saturating_mul(1_000_000_000) / hz)
+}
+
 // Arguments and directories are only read on macOS and Linux.
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
@@ -767,6 +1000,9 @@ mod tests {
 
 	impl Drop for Shell {
 		fn drop(&mut self) {
+			for child in descendants(self.pid()) {
+				let _ = stencil_sys::process::signal(child, stencil_sys::process::Signal::Kill);
+			}
 			let _ = stencil_sys::process::signal_group(self.pid(), stencil_sys::process::Signal::Kill);
 			let _ = self.0.wait();
 		}
@@ -788,6 +1024,22 @@ mod tests {
 		let sh = Shell::run("sleep 30 & a=$!; (cd \"$1\" && exec sleep 30) & wait $a", dir.path());
 		sh.until(|pid| children(pid).len() == 2);
 		assert_eq!(worker(sh.pid()), None, "which child it waits on cannot be told");
+	}
+
+	#[test]
+	fn this_process_tree_has_memory_and_cpu_time() {
+		let me = std::process::id();
+		let (cpu, rss) = tree_usage(me, true);
+		assert!(rss > 0);
+		assert!(cpu.is_some());
+	}
+
+	#[test]
+	fn a_shell_with_a_background_job_has_other_jobs() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let sh = Shell::run("set -m; sleep 30 & wait", dir.path());
+		sh.until(|pid| !children(pid).is_empty());
+		assert!(Job::foreground(sh.pid(), sh.pid(), true).is_none());
 	}
 
 	#[test]

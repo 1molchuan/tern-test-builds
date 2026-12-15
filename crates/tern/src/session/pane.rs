@@ -1,6 +1,10 @@
 //! One block of a tab ([`Pane`]): its program or other body, what its
 //! shell reported, and the commands it ran.
 
+use std::sync::Arc;
+
+use parking_lot::RwLock;
+
 use super::*;
 
 /// A command the shell reported started (OSC 133;C).
@@ -210,6 +214,614 @@ pub struct Pane {
 	/// current screen. An attach, a direct replay or the background parser
 	/// can change that between polls: use [`Terminal::with_screen_summary`].
 	pub(super) surface_facts: Option<SurfaceFacts>,
+	/// Its daemon put it to sleep ([`Update::Hibernated`](crate::daemon::client::Update::Hibernated)):
+	/// no program runs; `term`, when the window holds one, shows its frozen
+	/// screen and surface.
+	pub hibernated:           bool,
+	/// Awaiting confirmation of an atomic restart; its old program may survive.
+	pub(super) restarting:    bool,
+	/// It sleeps and its wake is under way: its live screen follows.
+	pub waking:               bool,
+	/// Its daemon never puts it to sleep ([`Session::set_keep_awake`]).
+	pub keep_awake:           bool,
+	/// The daemon has a resume recipe and no hard blocker for this pane.
+	pub can_sleep:            bool,
+	/// Why its last wake failed, while it still sleeps.
+	pub wake_error:           Option<String>,
+	/// What its daemon showed of it asleep, kept to rebuild `term` in place
+	/// when it comes back into sight ([`Session::hydrate_hibernated_pane`]).
+	pub hibernate_meta:       Option<HibernatedMeta>,
+	/// Cold chunks of its sleeping surface asked of its daemon and not come
+	/// yet ([`Session::request_surface_chunk`]).
+	pub pending_chunks:       stencil_hash::HashSet<u32>,
+	/// Local editing and subsequent input in delivery order, shared with the
+	/// frozen terminal.
+	pub(crate) wake_input:    Option<WakeQueue>,
+	/// Input whose original chat cannot safely be identified, never sent to a
+	/// program.
+	pub(crate) unsent:        Option<String>,
+	/// Show the recovered draft when its pane next has focus.
+	pub(crate) show_unsent:   bool,
+	/// The outstanding Find generation and its reply, if delivered.
+	pub(crate) cold_search:   Option<ColdSearch>,
+}
+
+/// One search of the pane's current archive; a new query invalidates its
+/// predecessor.
+pub struct ColdSearch {
+	pub generation: u64,
+	pub hits:       Option<Vec<crate::daemon::wire::SurfaceSearchHit>>,
+}
+
+/// Frozen terminal input after the window took charge of a draft or action.
+#[derive(Clone, Default)]
+pub struct WakeQueue(Arc<RwLock<WakeBuffer>>);
+
+#[derive(Default)]
+struct WakeBuffer {
+	items:       Vec<WakeInput>,
+	/// The replacement owns input from here on. Until its first screen
+	/// arrives the old program can still survive a failed restart.
+	restart:     Option<usize>,
+	/// Only this chat may take over input typed during an atomic replacement.
+	target:      Option<shell_events::SessionHandle>,
+	/// The resumed program has shown a surface. Only then can its absence
+	/// mean the program closed it for a terminal login.
+	saw_surface: bool,
+	/// Window-clock deadline for the first surface, never for a login or dialog.
+	startup_due: Option<f64>,
+}
+
+/// One immutable boundary in the input stream, except for the trailing editable
+/// draft.
+pub enum WakeInput {
+	Draft { node: String, text: String, cursor: usize, submit: bool },
+	Action(serde_json::Value),
+	Bytes(Vec<u8>),
+	Paste(String, Vec<(String, Vec<u8>)>),
+}
+
+impl stencil_term::DeferredInput for WakeQueue {
+	fn write(&mut self, bytes: &[u8]) {
+		self.push(WakeInput::Bytes(bytes.to_vec()));
+	}
+
+	fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		self.push(WakeInput::Paste(text.to_owned(), flavors));
+	}
+}
+
+impl WakeQueue {
+	pub(crate) fn pending(&self) -> bool {
+		let queue = self.0.read();
+		queue.restart.is_some() || !queue.items.is_empty()
+	}
+
+	pub(super) fn restarting(&self) -> bool {
+		self.0.read().restart.is_some()
+	}
+
+	fn begin_restart(&self) {
+		let mut queue = self.0.write();
+		queue.restart = Some(queue.items.len());
+	}
+
+	/// Ends a restart: a replacement retires the input before its boundary.
+	/// Either way the startup wait starts over for whichever program now runs,
+	/// so a deadline that expired during the restart cannot block a new one.
+	fn finish_restart(&self, replaced: bool) {
+		let mut queue = self.0.write();
+		queue.startup_due = None;
+		if let Some(boundary) = queue.restart.take()
+			&& replaced
+		{
+			queue.items.drain(..boundary);
+		}
+	}
+
+	fn direct_input(&self, term: &stencil_term::Terminal) -> bool {
+		if let Some(surface) = term.screen().surfaces().live() {
+			self.0.write().saw_surface = true;
+			Pane::prerequisite(surface)
+		} else {
+			self.0.read().saw_surface
+		}
+	}
+
+	fn needs_editor(&self) -> bool {
+		self
+			.0
+			.read()
+			.items
+			.iter()
+			.any(|i| matches!(i, WakeInput::Draft { .. }))
+	}
+
+	// Once a key goes to the program we cannot predict its effect on the draft.
+	pub(crate) fn forwarding(&self) -> bool {
+		let queue = self.0.read();
+		matches!(
+			queue.items[queue.restart.unwrap_or_default()..].last(),
+			Some(WakeInput::Bytes(_) | WakeInput::Paste(..))
+		)
+	}
+
+	pub(crate) fn push(&self, input: WakeInput) {
+		let mut queue = self.0.write();
+		if matches!(input, WakeInput::Draft { .. })
+			&& matches!(queue.items.last(), Some(WakeInput::Draft { submit: false, .. }))
+		{
+			queue.items.pop();
+			// Editing the draft still visible across Restart makes the
+			// entire edited value the replacement's, including its caret.
+			let at = queue.items.len();
+			if let Some(boundary) = &mut queue.restart {
+				*boundary = (*boundary).min(at);
+			}
+		}
+		queue.items.push(input);
+	}
+
+	pub(crate) fn take(&self) -> Vec<WakeInput> {
+		std::mem::take(&mut self.0.write().items)
+	}
+
+	// Recover text in arrival order. If there is no longer a known editor,
+	// return plain text for the detached draft instead of arming a retry.
+	fn recover(&self, detached: bool) -> (Option<String>, bool) {
+		let mut queue = self.0.write();
+		let mut draft: Option<(Option<String>, String, usize)> = None;
+		let mut canceled = false;
+		let edited_since_restart = queue.restart.is_some_and(|at| at < queue.items.len());
+		for item in std::mem::take(&mut queue.items) {
+			let addition = match item {
+				WakeInput::Draft { node, text, cursor, .. } => {
+					if let Some((_, joined, caret)) = draft.as_mut() {
+						joined.push('\n');
+						*caret = joined.len() + cursor;
+						joined.push_str(&text);
+					} else {
+						draft = Some((Some(node), text, cursor));
+					}
+					continue;
+				},
+				WakeInput::Paste(text, flavors) => {
+					canceled |= !flavors.is_empty();
+					text
+				},
+				WakeInput::Bytes(bytes) => {
+					let Ok(text) = String::from_utf8(bytes) else {
+						canceled = true;
+						continue;
+					};
+					if text
+						.chars()
+						.any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+					{
+						canceled = true;
+						continue;
+					}
+					if text.contains('\r') {
+						text.replace('\r', "\n")
+					} else {
+						text
+					}
+				},
+				WakeInput::Action(_) => {
+					canceled = true;
+					continue;
+				},
+			};
+			if let Some((_, text, caret)) = &mut draft {
+				text.insert_str(*caret, &addition);
+				*caret += addition.len();
+			} else if detached {
+				let cursor = addition.len();
+				draft = Some((None, addition, cursor));
+			} else {
+				canceled = true;
+			}
+		}
+		if detached {
+			return (draft.map(|(_, text, _)| text), canceled);
+		}
+		if let Some((Some(node), text, cursor)) = draft {
+			queue
+				.items
+				.push(WakeInput::Draft { node, text, cursor, submit: false });
+		}
+		if queue.restart.is_some() {
+			queue.restart = Some(if edited_since_restart {
+				0
+			} else {
+				queue.items.len()
+			});
+		}
+		(None, canceled)
+	}
+
+	pub(crate) fn restore(&self, screen: &mut stencil_term::Screen) {
+		let queue = self.0.read();
+		if let Some(WakeInput::Draft { node, text, cursor, submit }) = queue
+			.items
+			.iter()
+			.rev()
+			.find(|i| matches!(i, WakeInput::Draft { .. }))
+			&& let Some(key) = screen.surfaces().active_inline_id()
+		{
+			if *submit {
+				screen.set_hibernated_draft(key, node, String::new(), 0);
+			} else {
+				screen.set_hibernated_draft(key, node, text.clone(), *cursor);
+			}
+		}
+	}
+}
+
+impl Pane {
+	/// Mark the current input boundary while the old mirror stays visible.
+	pub(super) fn begin_restart(&mut self) {
+		self.restarting = true;
+		if self.hibernated || self.wake_input.is_some() {
+			self.wake_input.get_or_insert_default().begin_restart();
+		}
+	}
+
+	/// Keep all input for the surviving program if replacement did not commit.
+	pub(super) fn cancel_restart(&mut self) -> bool {
+		if !std::mem::take(&mut self.restarting) {
+			return false;
+		}
+		if let Some(queue) = &self.wake_input {
+			queue.finish_restart(false);
+		}
+		true
+	}
+
+	/// Identify the current program, not the previous attach's cached listing.
+	fn reported_chat(&self) -> Option<shell_events::SessionHandle> {
+		if let Some(handle) = &self.commands.handles.handle {
+			return Some(handle.clone());
+		}
+		let mut handles = shell_events::HandleTracker::default();
+		for (name, value) in self.term.as_ref()?.screen().user_vars() {
+			if let Some(var) = shell_events::classify_user_var(name, Some(value)) {
+				handles.apply_var(var);
+			}
+		}
+		handles.handle
+	}
+
+	/// Keep orphaned text in the pane's local draft editor. Neither a shell
+	/// nor a later, unrelated chat inherits its queued Returns.
+	pub(super) fn recover_wake_input(&mut self) {
+		let Some(queue) = self.wake_input.take() else {
+			return;
+		};
+		if let Some(term) = &mut self.term {
+			term.defer_input(None);
+		}
+		let (text, canceled) = queue.recover(true);
+		if canceled {
+			self.wake_error = Some(stencil_i18n::tr!("stage.pane.wake_input_canceled").into_owned());
+		}
+		if let Some(text) = text.filter(|text| !text.is_empty()) {
+			self.keep_unsent(text);
+			self.show_unsent = true;
+		}
+	}
+
+	/// Retain an unsent draft without overwriting an earlier recovery.
+	pub(crate) fn keep_unsent(&mut self, text: String) {
+		if let Some(prior) = &mut self.unsent {
+			if !prior.is_empty() {
+				prior.push('\n');
+			}
+			prior.push_str(&text);
+		} else {
+			self.unsent = Some(text);
+		}
+	}
+
+	/// Retire the previous job only once the daemon has replaced it.
+	pub(super) fn reset_for_restart(&mut self) {
+		self.wake_error = None;
+		if self.restarting
+			&& let Some(queue) = &self.wake_input
+		{
+			queue.finish_restart(true);
+			if queue.pending() {
+				// Restarting a shell does not relaunch a command typed in it.
+				// Even an agent block may open a different session this time.
+				let target = self.agent.command.as_ref().and_then(|_| {
+					self
+						.hibernate_meta
+						.as_ref()
+						.and_then(|m| m.omp_session_file.clone())
+						.map(shell_events::SessionHandle::Omp)
+						.or_else(|| self.reported_chat())
+				});
+				if let Some(target) = target {
+					let mut buffer = queue.0.write();
+					buffer.target = Some(target);
+					buffer.saw_surface = false;
+					buffer.startup_due = None;
+				} else {
+					self.recover_wake_input();
+				}
+			}
+		} else {
+			self.wake_input = None;
+		}
+		self.restarting = false;
+		self.term = None;
+		self.ended = None;
+		self.hibernated = false;
+		self.waking = false;
+		self.hibernate_meta = None;
+		self.commands.handles.command_started();
+		self.agent.listed_omp_session = None;
+		self.cold_search = None;
+		self.pending_chunks.clear();
+		self.can_sleep = false;
+		self.agent.prompt = None;
+		self.agent.pending = false;
+		self.agent.error = None;
+		self.agent.carly_turn = false;
+		self.exited = None;
+		self.error = None;
+		self.commands.running = None;
+		self.signals.progress = None;
+		self.title.clear();
+		self.surfaced = false;
+	}
+
+	/// A starting agent advertising native submission can draw its field before
+	/// it accepts Return.
+	pub(crate) fn unsendable(&self) -> bool {
+		use stencil_term::surface::{Kind, part};
+		let Some(surfaces) = self.term.as_ref().map(|term| term.screen().surfaces()) else {
+			return false;
+		};
+		let Some(surface) = surfaces.live().filter(|_| surfaces.features().send) else {
+			return false;
+		};
+		let doc = surface.doc();
+		doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
+			matches!(field.kind(), Kind::Editor | Kind::Input)
+				&& part::in_prompt_composer(doc, field)
+				&& field.prop("sendable").and_then(serde_json::Value::as_bool) != Some(true)
+		})
+	}
+
+	/// Cancels pending submissions and resolves any waiting agent caller.
+	pub(super) fn wake_failed(&mut self, mut error: String) {
+		if let Some(input) = &self.wake_input {
+			let (_, canceled) = input.recover(false);
+			if canceled {
+				error.push('\n');
+				error.push_str(&stencil_i18n::tr!("stage.pane.wake_input_canceled"));
+			}
+			if let Some(term) = &mut self.term {
+				input.restore(term.screen_mut());
+			}
+		}
+		if self.agent.prompt.take().is_some() {
+			self.agent.pending = false;
+			self.agent.carly_turn = false;
+			self.agent.error = Some(error.clone());
+		}
+		self.waking = false;
+		self.wake_error = Some(error);
+	}
+
+	/// Joins keys and pastes sent to the new mirror to the same ordered queue
+	/// as input from the frozen one, without holding protocol acknowledgments.
+	pub(crate) fn install_mirror(&mut self, mut term: stencil_term::Terminal) {
+		if let Some(queue) = self.wake_input.as_ref().filter(|q| q.pending()) {
+			if !queue.direct_input(&term) {
+				term.defer_input(Some(Box::new(queue.clone())));
+			}
+		} else {
+			self.wake_input = None;
+		}
+		self.term = Some(term);
+	}
+
+	/// Whether newer grid input must wait behind the edits made before the live
+	/// mirror arrived.
+	pub(crate) fn handing_over(&self) -> bool {
+		!self.hibernated && self.wake_input.as_ref().is_some_and(WakeQueue::pending)
+	}
+
+	/// Arm one window timer while a replacement has not shown its first surface.
+	pub(crate) fn watch_startup(&self, due: f64) -> bool {
+		if self.restarting || self.hibernated || self.waking {
+			return false;
+		}
+		let Some(input) = &self.wake_input else {
+			return false;
+		};
+		let mut queue = input.0.write();
+		if queue.saw_surface || queue.items.is_empty() || queue.startup_due.is_some() {
+			return false;
+		}
+		queue.startup_due = Some(due);
+		true
+	}
+
+	/// Release a terminal-only program after a bounded wait. An old timer
+	/// cannot expire a newer handover or interrupt terminal authentication.
+	pub(crate) fn expire_startup(&mut self, now: f64) -> bool {
+		if self.restarting
+			|| self.hibernated
+			|| self.waking
+			|| !self.wake_input.as_ref().is_some_and(|input| {
+				let queue = input.0.read();
+				!queue.saw_surface && queue.startup_due.is_some_and(|due| now >= due)
+			})
+			|| self
+				.term
+				.as_ref()
+				.is_none_or(|t| t.screen().surfaces().live().is_some())
+		{
+			return false;
+		}
+		self.recover_wake_input();
+		true
+	}
+
+	/// A dialog can be the prerequisite for the editor becoming sendable.
+	/// Its keystrokes and pastes must go to it, never into a pending prompt.
+	fn prerequisite(surface: &stencil_term::Surface) -> bool {
+		use stencil_term::surface::{Kind, part};
+		let doc = surface.doc();
+		if doc
+			.focus()
+			.and_then(|id| doc.get(id))
+			.is_some_and(|field| !part::in_prompt_composer(doc, field))
+		{
+			return true;
+		}
+		if doc.get("layer").is_some_and(|layer| {
+			doc.children(layer).any(|n| {
+				n.kind() != Kind::Toast
+					&& n.prop("modal").and_then(serde_json::Value::as_bool) != Some(false)
+			})
+		}) {
+			return true;
+		}
+		fn dialog(doc: &stencil_term::surface::Document, node: &stencil_term::Node) -> bool {
+			node.role() == Some("omp.dock.dialog")
+				|| part::asks(node)
+				|| doc.children(node).any(|child| dialog(doc, child))
+		}
+		doc.get("dock").is_some_and(|dock| dialog(doc, dock))
+	}
+
+	/// Delivers held input against the resumed program's actual editor, even
+	/// without a mounted view.
+	pub(super) fn replay_wake_input(&mut self) -> bool {
+		use serde_json::{Value, json};
+		use stencil_term::surface::{Kind, part};
+		if self.restarting || self.waking || !self.handing_over() {
+			return false;
+		}
+		let unsendable = self.unsendable();
+		let queue = self.wake_input.as_ref().expect("handing over");
+		let Some(term) = &mut self.term else {
+			return false;
+		};
+		// Keep the blank startup screen behind the draft, but allow a
+		// foreground login to take input once the program closed its surface.
+		if queue.direct_input(term) {
+			if term.deferring_input() {
+				term.defer_input(None);
+				return true;
+			}
+			return false;
+		}
+		// A launcher can print warnings before opening the chat. Only a
+		// marked shell prompt, exit, or the startup deadline ends the wait.
+		if term.screen().surfaces().live().is_none() && term.screen().shell_prompt_ready() {
+			self.recover_wake_input();
+			return true;
+		}
+		if !term.deferring_input() {
+			term.defer_input(Some(Box::new(queue.clone())));
+		}
+		if unsendable {
+			return false;
+		}
+		let surfaces = term.screen().surfaces();
+		let Some(surface) = surfaces
+			.live()
+			.filter(|s| s.listens() && s.state() == stencil_term::SurfaceState::Live)
+		else {
+			return false;
+		};
+		let doc = surface.doc();
+		let editor = doc.focus().and_then(|id| doc.get(id)).filter(|field| {
+			field.kind() == Kind::Editor
+				&& part::in_prompt_composer(doc, field)
+				&& !["readonly", "disabled", "hidden"]
+					.iter()
+					.any(|p| field.prop(p).and_then(Value::as_bool) == Some(true))
+		});
+		if editor.is_none() && queue.needs_editor() {
+			return false;
+		}
+		let sf = surface.id().to_owned();
+		let send = surfaces.features().send;
+		let id = editor.map(|n| n.id().to_owned());
+		// A daemon restores the saved draft before announcing this screen.
+		// Replace that text (not the old editor id, nor an assumed empty draft).
+		let mut len = editor.map_or(0, |n| n.text().encode_utf16().count());
+		let target = queue.0.write().target.take();
+		if let Some(target) = target
+			&& self.reported_chat().as_ref() != Some(&target)
+		{
+			self.recover_wake_input();
+			return true;
+		}
+		let term = self.term.as_mut().expect("live editor");
+		term.defer_input(None);
+		for input in self.wake_input.take().expect("held input").take() {
+			match input {
+				WakeInput::Draft { text, cursor, submit, .. } => {
+					let cursor = text[..cursor].encode_utf16().count();
+					let edit = json!({
+						"ev":"edit", "sf":sf, "id":id, "len":len, "from":0, "to":len,
+						"text":text, "cursor":cursor
+					});
+					term.respond(|s| s.surface_event(&edit));
+					if submit {
+						if send {
+							let event = json!({"ev":"send", "sf":sf, "id":id, "text":text});
+							term.respond(|s| s.surface_event(&event));
+						} else {
+							let _ = term.press(stencil_term::Key::Enter, stencil_term::Mods::EMPTY);
+						}
+						len = 0;
+					} else {
+						len = text.encode_utf16().count();
+					}
+				},
+				WakeInput::Action(mut event) => {
+					event["sf"] = Value::String(sf.clone());
+					term.respond(|s| s.surface_event(&event));
+				},
+				WakeInput::Bytes(bytes) => term.write(&bytes),
+				WakeInput::Paste(text, flavors) => term.paste(&text, flavors),
+			}
+		}
+		true
+	}
+}
+
+/// What a sleeping pane's daemon showed of it
+/// ([`Update::Hibernated`](crate::daemon::client::Update::Hibernated)): enough
+/// to draw it again without asking.
+pub struct HibernatedMeta {
+	/// Generation of the archive on the daemon.
+	pub snapshot:         u64,
+	/// The title its program set last.
+	pub title:            String,
+	/// Its working directory.
+	pub cwd:              String,
+	/// Columns of its frozen screen.
+	pub cols:             u16,
+	/// Rows of its frozen screen.
+	pub rows:             u16,
+	/// The session file of the omp it ran.
+	pub omp_session_file: Option<String>,
+	/// Its frozen surface's header ([`stencil_term::FrozenSurfaceHeader`]),
+	/// empty when it had none.
+	pub header:           bytes::Bytes,
+	/// Its frozen screen ([`stencil_term::Screen::restore`]).
+	pub tail_screen:      bytes::Bytes,
+	/// Chunks already embedded in the tail screen, in archive order.
+	pub loaded:           Vec<u32>,
 }
 
 /// Where a pane works: its directory, the host that reported it, and
@@ -383,7 +995,7 @@ pub(super) struct Echo {
 impl Pane {
 	/// A block about to start in `cwd`, running `command` (`None`: the
 	/// shell).
-	pub(super) const fn new(id: u64, cwd: PathBuf, command: Option<String>) -> Self {
+	pub(super) fn new(id: u64, cwd: PathBuf, command: Option<String>) -> Self {
 		Self {
 			id,
 			agent: AgentTurn {
@@ -430,6 +1042,18 @@ impl Pane {
 			echo: RefCell::new(None),
 			place: RefCell::new(None),
 			surface_facts: None,
+			hibernated: false,
+			restarting: false,
+			waking: false,
+			keep_awake: false,
+			can_sleep: false,
+			wake_error: None,
+			hibernate_meta: None,
+			pending_chunks: stencil_hash::HashSet::default(),
+			wake_input: None,
+			unsent: None,
+			show_unsent: false,
+			cold_search: None,
 		}
 	}
 
@@ -499,16 +1123,17 @@ impl Pane {
 	}
 
 	/// Whether its program says it is mid-work: working, or blocked on the
-	/// user.
+	/// user. A sleeping pane's does not.
 	pub fn working(&self) -> bool {
-		self.state().is_some_and(State::under_way)
+		!self.hibernated && self.state().is_some_and(State::under_way)
 	}
 
 	/// Whether it works: while the running command reports its status (omp
 	/// rests between turns), whether that says it is mid-work; else whether a
-	/// command runs at all.
+	/// command runs at all. A sleeping pane's does not.
 	pub fn busy(&self) -> bool {
-		self.working() || (self.commands.running.is_some() && !self.commands.reports)
+		!self.hibernated
+			&& (self.working() || (self.commands.running.is_some() && !self.commands.reports))
 	}
 
 	/// Whether its agent works on the prompt Carly handed it: the turn is
@@ -525,9 +1150,17 @@ impl Pane {
 	/// wear the Agent chip, and Carly prompts them through `cx.agents` (both
 	/// speak omp's chat vocabulary and the TSP `send` feature), as is any
 	/// program whose live surface is a chat. A plugin block is one exactly
-	/// while its live surface is a chat.
+	/// while its live surface is a chat. A sleeping pane that ran omp stays
+	/// one whether or not the window holds its terminal.
 	pub fn is_agent(&self) -> bool {
 		if self.body.is_program() && self.plugin.is_none() && self.agent.command.is_some() {
+			return true;
+		}
+		if self
+			.hibernate_meta
+			.as_ref()
+			.is_some_and(|m| m.omp_session_file.is_some())
+		{
 			return true;
 		}
 		self.with_agent_summary(|_| ()).is_some()
@@ -574,6 +1207,7 @@ impl Pane {
 	/// hold. Its grid holds the typing meanwhile (`view::composer::holds`).
 	pub fn starting_chat(&self) -> bool {
 		if !self.body.is_program()
+			|| self.hibernated
 			|| self.plugin.is_some()
 			|| self.exited.is_some()
 			|| self.error.is_some()
@@ -627,6 +1261,7 @@ impl Pane {
 	pub fn runs_program(&self) -> bool {
 		use program::Program;
 		if !self.body.is_program()
+			|| self.hibernated
 			|| self.exited.is_some()
 			|| self.error.is_some()
 			|| self
@@ -740,6 +1375,16 @@ impl Pane {
 	/// [`Self::title`] of a pane running a program.
 	pub(super) fn program_title(&self) -> Option<&str> {
 		let title = self.title.trim();
+		// Asleep, an omp's title (the one its daemon showed it with) names
+		// its session, as its surface did awake, though no surface listens.
+		if !title.is_empty()
+			&& self
+				.hibernate_meta
+				.as_ref()
+				.is_some_and(|m| m.omp_session_file.is_some())
+		{
+			return Some(title);
+		}
 		let surfaces = self
 			.term
 			.as_ref()

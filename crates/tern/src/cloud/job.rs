@@ -2146,6 +2146,9 @@ mod tests {
 			omp_session_file: file.map(str::to_owned),
 			quiet_ms,
 			working,
+			hibernated: false,
+			keep_awake: false,
+			can_sleep: false,
 		}
 	}
 

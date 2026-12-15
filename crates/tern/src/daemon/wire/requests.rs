@@ -59,6 +59,12 @@ pub enum Request {
 	},
 	/// Start a program in a new pane.
 	Spawn(Spawn),
+	/// Replace the current program atomically, asleep or awake
+	/// ([`HIBERNATE_LEVEL`]).
+	RestartPane {
+		/// The new program and the pane it replaces.
+		spawn: Spawn,
+	},
 	/// Input for pane `pane`'s program.
 	Input {
 		/// The pane.
@@ -463,6 +469,52 @@ pub enum Request {
 	/// The window's own settings a plugin UI may read (the allowed keys,
 	/// JSON), for the VMs this daemon runs for it.
 	ViewerSettings(String),
+	/// Put pane `pane` to sleep: stop its program and page its surface to
+	/// disk; answered by [`Reply::SleepAnswer`] ([`HIBERNATE_LEVEL`]).
+	Hibernate {
+		/// The pane.
+		pane: u64,
+	},
+	/// Wake sleeping pane `pane`: run its program again; answered by
+	/// [`Reply::SleepAnswer`] ([`HIBERNATE_LEVEL`]).
+	Wake {
+		/// The pane.
+		pane: u64,
+	},
+	/// Pin pane `pane` awake (`on`) or let hibernation take it again;
+	/// answered by [`Reply::SleepAnswer`] ([`HIBERNATE_LEVEL`]).
+	SetKeepAwake {
+		/// The pane.
+		pane: u64,
+		/// Whether it stays awake.
+		on:   bool,
+	},
+	/// Ask for cold chunk `chunk` of sleeping pane `pane`'s surface;
+	/// answered by [`Reply::SurfaceChunk`] ([`HIBERNATE_LEVEL`]).
+	SurfaceChunk {
+		/// The pane.
+		pane:     u64,
+		/// The snapshot the window is showing.
+		snapshot: u64,
+		/// The chunk's index in its snapshot.
+		chunk:    u32,
+	},
+	/// Search sleeping pane `pane`'s surface on disk; answered by
+	/// [`Reply::SurfaceSearch`] with the same `id` ([`HIBERNATE_LEVEL`]).
+	SurfaceSearch {
+		/// The window's id for the search.
+		id:             u64,
+		/// The pane.
+		pane:           u64,
+		/// The snapshot the window is showing.
+		snapshot:       u64,
+		/// The text to find.
+		query:          String,
+		/// Whether case must match.
+		case_sensitive: bool,
+		/// Chunks the window searched locally, to skip on disk.
+		loaded:         Vec<u32>,
+	},
 	/// A plugin UI instance asks for a directory capability (git, files,
 	/// SQLite) of pane `pane`, which this daemon owns; it authorizes the
 	/// query itself and answers [`Reply::CapAnswer`] with `ticket`.

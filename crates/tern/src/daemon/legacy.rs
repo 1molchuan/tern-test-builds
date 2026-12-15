@@ -100,6 +100,10 @@ pub fn state_v7(bytes: &[u8]) -> Result<State, DecodeError> {
 				history,
 				plugin: None,
 				limits: None,
+				hibernated: false,
+				keep_awake: false,
+				hibernate_snapshot: None,
+				hibernate_draft: None,
 			})
 		})
 		.collect::<Result<_, _>>()?;

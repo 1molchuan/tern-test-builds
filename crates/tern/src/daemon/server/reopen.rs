@@ -26,7 +26,7 @@ impl Daemon {
 		if self.closed.len() == KEPT {
 			self.closed.pop_front();
 		}
-		self.closed.push_back(Self::pane_state(pane, p));
+		self.closed.push_back(Self::pane_state(pane, p, Bytes::new(), Bytes::new()));
 	}
 
 	/// Starts `spawn` for `identity` in window key `window` as

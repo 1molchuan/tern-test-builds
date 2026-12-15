@@ -912,6 +912,34 @@ fn mouse_is_not_consumed_when_the_program_does_not_track() {
 }
 
 #[test]
+fn handover_defers_keys_and_paste_but_not_terminal_reports() {
+	struct Queue(flume::Sender<Vec<u8>>);
+	impl DeferredInput for Queue {
+		fn write(&mut self, bytes: &[u8]) {
+			self.0.send(bytes.to_vec()).unwrap();
+		}
+
+		fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+			assert_eq!(flavors, [("image/png".to_owned(), vec![7, 8])]);
+			self.0.send(text.as_bytes().to_vec()).unwrap();
+		}
+	}
+
+	let mut screen = Screen::with_config(80, 24, Config::default());
+	screen.feed(b"\x1b[?1004h");
+	let mut term = Terminal::remote(screen, Silent, &Inbox::new());
+	let (tx, rx) = flume::unbounded();
+	term.defer_input(Some(Box::new(Queue(tx))));
+	term.write(b"first");
+	assert!(term.focus(true));
+	term.paste("middle", vec![("image/png".into(), vec![7, 8])]);
+	assert!(term.key(&escape()));
+	term.defer_input(None);
+	term.write(b"live");
+	assert_eq!(rx.try_iter().collect::<Vec<_>>(), [b"first".as_slice(), b"middle", b"\x1b"]);
+}
+
+#[test]
 fn focus_reports_are_edge_triggered() {
 	let mut term = echo_back("printf '\\033[?1004h';", 80);
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.screen().focus_events()));

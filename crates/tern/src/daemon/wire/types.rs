@@ -302,7 +302,7 @@ pub struct Events(pub(super) u32);
 
 impl Events {
 	/// Every kind.
-	pub const ALL: Self = Self((1 << 10) - 1);
+	pub const ALL: Self = Self((1 << 12) - 1);
 	/// The name of every kind at once.
 	const ALL_NAME: &str = "all";
 	/// [`Event::Bell`].
@@ -316,7 +316,7 @@ impl Events {
 	/// [`Event::LayoutChanged`].
 	pub const LAYOUT_CHANGED: Self = Self(1 << 6);
 	/// Every kind with its name, as [`Event`] serializes it.
-	const NAMED: [(&str, Self); 10] = [
+	const NAMED: [(&str, Self); 12] = [
 		("client_connected", Self::CLIENT_CONNECTED),
 		("client_left", Self::CLIENT_LEFT),
 		("pane_spawned", Self::PANE_SPAWNED),
@@ -327,6 +327,8 @@ impl Events {
 		("title_changed", Self::TITLE_CHANGED),
 		("cwd_changed", Self::CWD_CHANGED),
 		("bell", Self::BELL),
+		("pane_hibernated", Self::PANE_HIBERNATED),
+		("pane_woke", Self::PANE_WOKE),
 	];
 	/// No kind.
 	pub const NONE: Self = Self(0);
@@ -334,10 +336,14 @@ impl Events {
 	pub const PANE_CLOSED: Self = Self(1 << 4);
 	/// [`Event::PaneExited`].
 	pub const PANE_EXITED: Self = Self(1 << 5);
+	/// [`Event::PaneHibernated`].
+	pub const PANE_HIBERNATED: Self = Self(1 << 10);
 	/// [`Event::PaneResized`].
 	pub const PANE_RESIZED: Self = Self(1 << 3);
 	/// [`Event::PaneSpawned`].
 	pub const PANE_SPAWNED: Self = Self(1 << 2);
+	/// [`Event::PaneWoke`].
+	pub const PANE_WOKE: Self = Self(1 << 11);
 	/// [`Event::TitleChanged`].
 	pub const TITLE_CHANGED: Self = Self(1 << 7);
 
@@ -445,6 +451,17 @@ pub enum Event {
 		/// The pane.
 		pane: u64,
 	},
+	/// Pane `pane` went to sleep: its program stopped and its surface is
+	/// on disk.
+	PaneHibernated {
+		/// The pane.
+		pane: u64,
+	},
+	/// Pane `pane` woke from sleep.
+	PaneWoke {
+		/// The pane.
+		pane: u64,
+	},
 }
 
 impl Event {
@@ -461,6 +478,8 @@ impl Event {
 			Self::TitleChanged { .. } => Events::TITLE_CHANGED,
 			Self::CwdChanged { .. } => Events::CWD_CHANGED,
 			Self::Bell { .. } => Events::BELL,
+			Self::PaneHibernated { .. } => Events::PANE_HIBERNATED,
+			Self::PaneWoke { .. } => Events::PANE_WOKE,
 		}
 	}
 }
@@ -521,6 +540,34 @@ pub struct PaneInfo {
 	pub quiet_ms:         u64,
 	/// Its program says it is mid-work (OSC 7501 working or blocked).
 	pub working:          bool,
+	/// It sleeps: its program stopped and its surface lives on disk
+	/// ([`Request::Hibernate`]).
+	pub hibernated:       bool,
+	/// It is pinned awake: hibernation passes it by
+	/// ([`Request::SetKeepAwake`]).
+	pub keep_awake:       bool,
+	/// The daemon can stop and resume its program ([`HIBERNATE_LEVEL`]).
+	pub can_sleep:        bool,
+}
+
+/// One cold chunk of a sleeping pane's surface ([`Reply::Hibernated`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceChunkData {
+	/// The chunk's index in its snapshot.
+	pub chunk: u32,
+	/// The chunk.
+	pub bytes: Bytes,
+}
+
+/// One chunk matching a [`Request::SurfaceSearch`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceSearchHit {
+	/// The chunk's index in its snapshot.
+	pub chunk:    u32,
+	/// The surface block the matches are in.
+	pub block_id: String,
+	/// How many matches it holds.
+	pub count:    u32,
 }
 
 /// What a tmux client running in a pane shows ([`Reply::Tmux`]).

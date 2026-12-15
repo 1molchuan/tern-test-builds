@@ -11191,7 +11191,7 @@ mod find {
 			.next()
 			.expect("a surface")
 			.doc();
-		let text = stencil_surface::kinds::data::find_text(doc.get("t").expect("the table"));
+		let text = stencil_term::searchable_text(doc.get("t").expect("the table"));
 		assert_eq!(
 			Query::new("NEEDLE")
 				.expect("a query")

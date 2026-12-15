@@ -818,6 +818,29 @@ pub enum Command {
 		keywords = "core.command_keywords.record_pane",
 	)]
 	RecordPane,
+	/// Put the focused pane's program to sleep: its daemon freezes the
+	/// screen and stops the process until something wakes it (`hibernate`).
+	#[key(
+		label = "core.commands.hibernate_pane",
+		icon = Icon::Moon,
+		keywords = "core.command_keywords.hibernate_pane",
+	)]
+	HibernatePane,
+	/// Bring the focused hibernated pane's program back.
+	#[key(
+		label = "core.commands.wake_pane",
+		icon = Icon::Sun,
+		keywords = "core.command_keywords.wake_pane",
+	)]
+	WakePane,
+	/// Keep the focused pane's program from hibernating on its own, or let
+	/// it again.
+	#[key(
+		label = "core.commands.toggle_keep_awake",
+		icon = Icon::Pin,
+		keywords = "core.command_keywords.toggle_keep_awake",
+	)]
+	ToggleKeepAwake,
 	/// Move keyboard focus to the tab list (its active tab).
 	#[key(label = "core.commands.focus_tabs", icon = Icon::TabsH)]
 	FocusTabs,
@@ -1714,6 +1737,17 @@ impl Command {
 			// A terminal whose daemon records panes (Stop recording on one
 			// recorded).
 			Self::RecordPane => super::record::available(app),
+			// A live program to put to sleep.
+			Self::HibernatePane | Self::WakePane | Self::ToggleKeepAwake => {
+				app.session.focused().is_some_and(|p| {
+					app.session.sleep_commands(p)
+						&& match self {
+							Self::HibernatePane => !p.hibernated,
+							Self::WakePane => p.hibernated,
+							_ => p.can_sleep,
+						}
+				})
+			},
 			Self::SignOut => super::account::signed_in(app),
 			// A window that updates itself; Restart while a build is pending.
 			#[cfg(desktop)]
@@ -2477,6 +2511,21 @@ impl Command {
 				palette::close(app);
 				super::record::toggle_focused(app);
 				return;
+			},
+			Self::HibernatePane => {
+				if let Some(id) = s.focus_id() {
+					s.hibernate_pane(id);
+				}
+			},
+			Self::WakePane => {
+				if let Some(id) = s.focus_id() {
+					s.wake_pane(id);
+				}
+			},
+			Self::ToggleKeepAwake => {
+				if let Some((id, on)) = s.focused().map(|p| (p.id, !p.keep_awake)) {
+					s.set_keep_awake(id, on);
+				}
 			},
 			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
 			Self::WidgetLook(look) => s.set_widget_look(look),

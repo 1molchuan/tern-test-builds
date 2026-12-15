@@ -214,6 +214,23 @@ impl Grid {
 	}
 }
 
+impl Resize {
+	/// Resizes `term` as [`Resize::apply`] does, rewrapping its screen and
+	/// taking the cell size, but tells its program nothing: for a pane whose
+	/// program is stopped (its surface hibernated), which a size sent now
+	/// would wake. The screen keeps the size untold
+	/// ([`Terminal::size_untold`]), so the first [`Resize::apply`] once the
+	/// program runs again tells it.
+	pub fn apply_local(self, term: &mut Terminal) {
+		if self.settle {
+			term.settle_reflow();
+			term.reflow_pixels(self.cols, self.rows, self.cell);
+		} else {
+			term.resize_interactive(self.cols, self.rows, self.cell, false);
+		}
+	}
+}
+
 /// The columns × rows of `m`-sized cells that fit a `w`×`h` element minus
 /// its `(x, y)` padding; `None` while it has no size.
 pub fn grid_size(w: f32, h: f32, m: Metrics, pad: Vec2) -> Option<(u16, u16)> {

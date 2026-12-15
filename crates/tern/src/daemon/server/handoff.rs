@@ -139,6 +139,16 @@ impl Daemon {
 	/// process's numbers (`lock` and `listener`: the socket's), else why
 	/// not, everything as it was.
 	pub(super) fn pack(&mut self, lock: RawFd, listener: RawFd) -> Result<Packed, String> {
+		if self.sleep_changing()
+			|| self
+				.panes
+				.values()
+				.any(|p| p.frozen().is_some_and(|h| !h.pending.is_empty()))
+		{
+			return Err(
+				"cannot hand over a pane while it has undelivered input or is changing".into(),
+			);
+		}
 		self.stop_plugins();
 		for pane in self.panes.values_mut() {
 			pane.term.stop_reading();
@@ -163,7 +173,7 @@ impl Daemon {
 		let mut snapshot = self.snapshot(usize::MAX);
 		snapshot
 			.panes
-			.retain(|s| s.plugin.is_some() || panes.iter().any(|h| h.pane == s.pane));
+			.retain(|s| s.hibernated || s.plugin.is_some() || panes.iter().any(|h| h.pane == s.pane));
 		// A build after that cannot take the handoff restores this instead,
 		// as after a crash.
 		if let Some(saved) = self.state() {
@@ -297,6 +307,16 @@ impl Daemon {
 				self.restore_block(saved, window);
 				continue;
 			}
+			// A sleeping pane has no program to take over: it sleeps on.
+			if saved.hibernated {
+				let window = owners.get(&saved.pane).cloned().unwrap_or_default();
+				if self.restore_asleep(&saved, &window) {
+					seeded.push(saved);
+				} else {
+					lost.push(saved.pane);
+				}
+				continue;
+			}
 			let Some(pane) = held.remove(&saved.pane) else {
 				lost.push(saved.pane);
 				continue;
@@ -370,6 +390,9 @@ impl Daemon {
 				attention,
 				state_dirty: true,
 				persisted: true,
+				sleep: super::Sleep::Awake,
+				keep_awake: saved.keep_awake,
+				last_cpu: None,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

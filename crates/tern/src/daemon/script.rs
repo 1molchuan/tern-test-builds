@@ -282,6 +282,11 @@ pub struct Block {
 	pub exited:         Option<i32>,
 	/// It stays after its program exits.
 	pub keep_open:      bool,
+	/// It sleeps: its program stopped and its surface lives on disk until
+	/// it wakes ([`Script::hibernate`]).
+	pub hibernated:     bool,
+	/// Hibernation passes it by ([`Script::keep_awake`]).
+	pub keep_awake:     bool,
 	/// Its program exiting with status 0 ends its session
 	/// ([`Launch::end_on_success`]).
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -753,6 +758,8 @@ impl Script {
 			rows: info.map_or_default(|p| p.rows),
 			exited: info.and_then(|p| p.exited),
 			keep_open: info.is_some_and(|p| p.keep_open),
+			hibernated: info.is_some_and(|p| p.hibernated),
+			keep_awake: info.is_some_and(|p| p.keep_awake),
 			end_on_success: saved.is_some_and(|p| p.end_on_success),
 			focused: focus == Some(id),
 			live: info.is_some(),
@@ -1105,11 +1112,6 @@ impl Script {
 		error
 	}
 
-	/// Waits until the daemon applied everything sent so far.
-	fn sync(&self) -> io::Result<()> {
-		self.client.inspect().map(drop)
-	}
-
 	/// Creates session `name` with one tab running `launch`.
 	///
 	/// # Errors
@@ -1400,26 +1402,27 @@ impl Script {
 	/// Types `command` and Enter into block `pane`.
 	///
 	/// # Errors
-	/// When the daemon does not answer.
+	/// When the daemon refuses the input or does not answer.
 	pub fn run(&self, pane: u64, command: &str) -> io::Result<()> {
 		self.client.input(pane, format!("{command}\r").as_bytes());
-		self.sync()
+		self.client.input_fence(pane)
 	}
 
 	/// Types `text` into block `pane` as it is.
 	///
 	/// # Errors
-	/// When the daemon does not answer.
+	/// When the daemon refuses the input or does not answer.
 	pub fn type_text(&self, pane: u64, text: &str) -> io::Result<()> {
 		self.client.input(pane, text.as_bytes());
-		self.sync()
+		self.client.input_fence(pane)
 	}
 
 	/// Presses the keys `combos` names in block `pane`, in order (`Up`,
 	/// `Ctrl+c`; see [`wire::parse_combo`]).
 	///
 	/// # Errors
-	/// When a combo names no key (none is pressed then).
+	/// When a combo names no key (none is pressed then), or the daemon
+	/// refuses the input or does not answer.
 	pub fn send_keys(&self, pane: u64, combos: &[impl AsRef<str>]) -> io::Result<()> {
 		if let Some(bad) = combos
 			.iter()
@@ -1430,23 +1433,23 @@ impl Script {
 		for combo in combos {
 			self.client.key(pane, combo.as_ref()).map_err(invalid)?;
 		}
-		self.sync()
+		self.client.input_fence(pane)
 	}
 
 	/// Pastes `text` into block `pane` (bracketed when its program asked).
 	///
 	/// # Errors
-	/// When the daemon does not answer.
+	/// When the daemon refuses the input or does not answer.
 	pub fn paste(&self, pane: u64, text: &str) -> io::Result<()> {
-		self.client.paste(pane, text);
-		self.sync()
+		self.client.paste(pane, text, Vec::new());
+		self.client.input_fence(pane)
 	}
 
 	/// A pointer event in block `pane` at cell `col`,`row` (reported when
 	/// its program tracks the mouse).
 	///
 	/// # Errors
-	/// When the daemon does not answer.
+	/// When the daemon refuses the input or does not answer.
 	pub fn mouse(
 		&self,
 		pane: u64,
@@ -1456,7 +1459,7 @@ impl Script {
 		mods: Mods,
 	) -> io::Result<()> {
 		self.client.mouse(pane, action, button, col, row, mods);
-		self.sync()
+		self.client.input_fence(pane)
 	}
 
 	/// Keeps block `pane` after its program exits, or lets it close.
@@ -1465,7 +1468,35 @@ impl Script {
 	/// When the daemon does not answer.
 	pub fn keep_open(&self, pane: u64, on: bool) -> io::Result<()> {
 		self.client.set_keep_open(pane, on);
-		self.sync()
+		self.client.inspect().map(drop)
+	}
+
+	/// Puts block `pane` to sleep: the daemon stops its program and keeps
+	/// its surface on disk until it wakes (a block it cannot resume stays
+	/// awake).
+	///
+	/// # Errors
+	/// When the daemon predates hibernation, refuses or does not answer.
+	pub fn hibernate(&self, pane: u64) -> io::Result<()> {
+		self.client.sleep_command(pane, Client::hibernate)
+	}
+
+	/// Wakes sleeping block `pane`: the daemon runs its program again.
+	///
+	/// # Errors
+	/// When the daemon predates hibernation, refuses or does not answer.
+	pub fn wake(&self, pane: u64) -> io::Result<()> {
+		self.client.sleep_command(pane, Client::wake)
+	}
+
+	/// Pins block `pane` awake (`on`), or lets hibernation take it again.
+	///
+	/// # Errors
+	/// When the daemon predates hibernation, refuses or does not answer.
+	pub fn keep_awake(&self, pane: u64, on: bool) -> io::Result<()> {
+		self
+			.client
+			.sleep_command(pane, |client, pane| client.set_keep_awake(pane, on))
 	}
 
 	/// Waits until block `pane` meets `until`, at most `timeout`; its

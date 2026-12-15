@@ -34,6 +34,26 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 		(stencil_i18n::tr!("prefs.agents.fold_work"), "tool calls work worked expand collapse steps"),
 		(stencil_i18n::tr!("prefs.agents.fold_thinking"), "thoughts expand reasoning collapse"),
 		(stencil_i18n::tr!("prefs.agents.thought_lines"), "thought lines thinking lines max lines"),
+		(
+			stencil_i18n::tr!("prefs.agents.hibernate_hidden"),
+			"hibernate hibernation sleep suspend idle memory ram background hidden",
+		),
+		(
+			stencil_i18n::tr!("prefs.agents.hibernate_visible"),
+			"hibernate hibernation sleep suspend idle memory ram visible",
+		),
+		(
+			stencil_i18n::tr!("prefs.agents.hibernate_min_memory"),
+			"hibernate hibernation memory ram threshold minimum size",
+		),
+		(
+			stencil_i18n::tr!("prefs.agents.wake_on_type"),
+			"wake resume hibernate hibernation sleep typing keystroke",
+		),
+		(
+			stencil_i18n::tr!("prefs.agents.lazy_restore"),
+			"lazy restore startup launch hibernate hibernation sleep memory ram wake",
+		),
 		(stencil_i18n::tr!("prefs.pages.show_hidden_files"), "dotfiles"),
 		(stencil_i18n::tr!("prefs.pages.auto_save"), "autosave"),
 		(

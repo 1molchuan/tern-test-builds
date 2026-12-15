@@ -2,7 +2,9 @@
 //! Notifications (which agent events post a system notification while Tern
 //! is in the background, on a desktop whether an agent waiting on you comes
 //! to the middle of the window, and on a phone whether they reach it while
-//! Tern is closed and whether the Lock Screen shows what the agents do);
+//! Tern is closed and whether the Lock Screen shows what the agents do),
+//! Hibernation (when idle panes' programs sleep to free memory and how
+//! they wake);
 //! on desktop also ACP chats (typed agent CLIs open as ACP chats, Claude's
 //! thinking), a group per built-in agent (its CLI and adapter, whether it
 //! opens as one and uses its own file and terminal tools), Custom agents
@@ -36,7 +38,8 @@ use super::{At, TernPrefsModel};
 use crate::settings::agents::{CustomAgent, McpServer};
 use crate::{
 	settings::{
-		AgentPlacement, DEFAULT_AGENT, THOUGHT_LINES_RANGE,
+		AgentPlacement, DEFAULT_AGENT, MAX_HIBERNATE_IDLE_MINUTES, MAX_HIBERNATE_RSS_MB,
+		THOUGHT_LINES_RANGE,
 		agents::{AgentSettings, McpTransport},
 	},
 	view::{commands::Command, keymap::command_label as key, menus},
@@ -57,6 +60,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	#[cfg(desktop)]
 	live_voice(doc, prefs, model);
 	notifications(doc, prefs, model);
+	hibernation(doc, prefs, model);
 	#[cfg(desktop)]
 	acp_chats(doc, prefs, model);
 	#[cfg(desktop)]
@@ -390,6 +394,73 @@ fn chat(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&stencil_i18n::tr!("prefs.agents.keep_composer_open_detail"),
 		|s| s.keep_composer_open,
 		|s, v| s.keep_composer_open = v,
+	);
+}
+
+/// Hibernation: how long an idle pane's program runs, hidden or in sight
+/// but unfocused, before its daemon freezes its screen and stops it, the
+/// memory it must hold first, whether typing in a hibernated chat starts
+/// waking its agent, and whether a daemon restart leaves inactive tabs'
+/// panes asleep ([`crate::settings::HibernateSettings`]).
+fn hibernation(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.hibernation"));
+	let minutes = || {
+		Steps::new(0, i64::from(MAX_HIBERNATE_IDLE_MINUTES), 5)
+			.unit(stencil_i18n::tr!("prefs.units.min"))
+			.zero(stencil_i18n::tr!("prefs.zero.never"))
+	};
+	stepper(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.hibernate_hidden"),
+		&stencil_i18n::tr!("prefs.agents.hibernate_hidden_detail"),
+		|s| i64::from(s.hibernate.idle_minutes),
+		|s, v| s.hibernate.idle_minutes = u32::try_from(v).unwrap_or(0),
+		minutes(),
+	);
+	stepper(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.hibernate_visible"),
+		&stencil_i18n::tr!("prefs.agents.hibernate_visible_detail"),
+		|s| i64::from(s.hibernate.visible_idle_minutes),
+		|s, v| s.hibernate.visible_idle_minutes = u32::try_from(v).unwrap_or(0),
+		minutes(),
+	);
+	stepper(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.hibernate_min_memory"),
+		&stencil_i18n::tr!("prefs.agents.hibernate_min_memory_detail"),
+		|s| i64::from(s.hibernate.min_rss_mb),
+		|s, v| s.hibernate.min_rss_mb = u32::try_from(v).unwrap_or(0),
+		Steps::new(0, i64::from(MAX_HIBERNATE_RSS_MB), 50).unit(stencil_i18n::tr!("prefs.units.mib")),
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.wake_on_type"),
+		&stencil_i18n::tr!("prefs.agents.wake_on_type_detail"),
+		|s| s.hibernate.wake_on_type,
+		|s, v| s.hibernate.wake_on_type = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.lazy_restore"),
+		&stencil_i18n::tr!("prefs.agents.lazy_restore_detail"),
+		|s| s.hibernate.lazy_restore,
+		|s, v| s.hibernate.lazy_restore = v,
 	);
 }
 

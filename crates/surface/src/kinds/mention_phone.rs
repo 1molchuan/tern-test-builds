@@ -344,7 +344,7 @@ fn go_up(st: &mut State, ui: &mut UiDoc, back: &Back) {
 	} else {
 		Op::Insert(&back.parent)
 	};
-	events.extend(editor::edit(ui, m, &back.editor, op).and_then(|e| e.event));
+	events.extend(editor::edit(ui, m, &back.editor, op, st.host.hibernated).and_then(|e| e.event));
 	for ev in events {
 		st.event(ev);
 	}

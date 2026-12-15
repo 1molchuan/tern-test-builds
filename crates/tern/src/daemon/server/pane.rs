@@ -114,6 +114,15 @@ pub(super) struct Pane {
 	pub(super) state_dirty: bool,
 	/// Whether this pane has been sent to [`Store`] at least once.
 	pub(super) persisted:   bool,
+	/// Whether it sleeps ([`hibernate`](super::hibernate)): asleep, its
+	/// terminal is a one-cell stand-in and its output reaches nobody.
+	pub(super) sleep:       Sleep,
+	/// It is pinned awake: idling never puts it to sleep
+	/// ([`Request::SetKeepAwake`]).
+	pub(super) keep_awake:  bool,
+	/// Its processes' CPU time (ns) at the last idle scan and when it was
+	/// read, to tell a quiet program from a busy one.
+	pub(super) last_cpu:    Option<(u64, Instant)>,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -166,6 +175,9 @@ impl Pane {
 	/// it (OSC 7), else where its program works ([`Pane::moved_to`]), else
 	/// where it started.
 	pub(super) fn dir(&self) -> &Path {
+		if let Some(h) = self.frozen() {
+			return Path::new(&h.meta.cwd);
+		}
 		self
 			.tmux
 			.dir
@@ -184,7 +196,8 @@ impl Pane {
 	/// runs a command (`-c`: an agent), which still runs, and no shell
 	/// reported a directory (OSC 7), which would say better.
 	pub(super) fn follows_dir(&self) -> bool {
-		self.plugin.is_none()
+		self.sleep.is_awake()
+			&& self.plugin.is_none()
 			&& self.exited.is_none()
 			&& self.args.iter().any(|a| a == "-c")
 			&& self.term.screen().cwd().is_none()
@@ -194,21 +207,47 @@ impl Pane {
 	/// pixel grid (0: unknown); true when its columns or rows changed.
 	pub(super) fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) -> bool {
 		let before = (self.term.screen().cols(), self.term.screen().rows());
-		if width > 0 && height > 0 {
-			let cell = CellSize::new(
-				u32::from(width) / u32::from(cols.max(1)),
-				u32::from(height) / u32::from(rows.max(1)),
-			);
-			self.term.resize_pixels(cols, rows, cell);
-		} else {
-			self.term.resize(cols, rows);
-		}
+		resize_term(&mut self.term, cols, rows, width, height);
 		self.pixels = (width, height);
 		before != (self.term.screen().cols(), self.term.screen().rows())
 	}
 
+	/// Whether it sleeps.
+	pub(super) const fn is_hibernated(&self) -> bool {
+		matches!(self.sleep, Sleep::Hibernated(_))
+	}
+
+	/// Whether it is waking.
+	pub(super) const fn is_waking(&self) -> bool {
+		matches!(self.sleep, Sleep::Waking(_))
+	}
+
 	/// What [`Request::Inspect`] tells about it.
-	pub(super) fn info(&self, pane: u64) -> PaneInfo {
+	pub(super) fn info(&self, pane: u64, can_sleep: bool) -> PaneInfo {
+		let hibernated = self.is_hibernated() || self.is_waking();
+		if let Some(h) = self.frozen() {
+			return PaneInfo {
+				pane,
+				program: self.program.clone(),
+				args: self.args.clone(),
+				cwd: h.meta.cwd.clone(),
+				cols: h.meta.cols,
+				rows: h.meta.rows,
+				width: h.meta.pixels.0,
+				height: h.meta.pixels.1,
+				exited: None,
+				identity: self.identity.clone(),
+				keep_open: self.keep_open,
+				title: h.meta.title.clone(),
+				followed: false,
+				omp_session_file: h.meta.omp_session_file.clone(),
+				quiet_ms: u64::try_from(self.wrote_at.elapsed().as_millis()).unwrap_or(u64::MAX),
+				working: false,
+				hibernated,
+				can_sleep,
+				keep_awake: self.keep_awake,
+			};
+		}
 		let screen = self.term.screen();
 		PaneInfo {
 			pane,
@@ -233,6 +272,9 @@ impl Pane {
 				.status()
 				.current()
 				.is_some_and(|record| record.state.under_way()),
+			hibernated,
+			can_sleep,
+			keep_awake: self.keep_awake,
 		}
 	}
 
@@ -260,6 +302,20 @@ impl Pane {
 	}
 }
 
+/// Resizes `term`'s pseudoterminal to `cols`×`rows` over a `width`×`height`
+/// pixel grid (0: unknown).
+pub(super) fn resize_term(term: &mut Terminal, cols: u16, rows: u16, width: u16, height: u16) {
+	if width > 0 && height > 0 {
+		let cell = CellSize::new(
+			u32::from(width) / u32::from(cols.max(1)),
+			u32::from(height) / u32::from(rows.max(1)),
+		);
+		term.resize_pixels(cols, rows, cell);
+	} else {
+		term.resize(cols, rows);
+	}
+}
+
 impl Daemon {
 	/// Takes pane `pane` out of the daemon: the one exit path every removal
 	/// site uses, so no window keeps a size, sync or credit for it and its
@@ -273,8 +329,20 @@ impl Daemon {
 		self.cast_ended(pane);
 		// Its calls' media stops.
 		self.live_dropped(pane);
-		let dropped = self.panes.remove(&pane);
+		let mut dropped = self.panes.remove(&pane);
+		self.sleep_states.remove(&pane);
+		if let Some(pending) = dropped.as_mut().and_then(|p| p.sleep.take_pending()) {
+			self.resolve_input(pane, pending, Some("Input rejected: the pane closed or restarted"));
+		}
 		if let Some(path) = dropped.as_ref().and_then(|p| p.resume_file.as_deref()) {
+			let _ = std::fs::remove_file(path);
+		}
+		if let Some(path) = dropped.as_ref().and_then(|p| p.sleep.snapshot_path()) {
+			ColdSnapshot::remove(path);
+		}
+		if let Some(Sleep::Waking(w)) = dropped.as_ref().map(|p| &p.sleep)
+			&& let Some(path) = w.resume_file.as_deref()
+		{
 			let _ = std::fs::remove_file(path);
 		}
 		for client in self.clients.values_mut() {

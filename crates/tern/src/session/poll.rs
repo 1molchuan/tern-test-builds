@@ -419,12 +419,17 @@ impl Session {
 			if let Some(status) = term.exit_status() {
 				term.screen_mut().close_live_surfaces();
 				term.screen_mut().program_exited();
+				if pane.handing_over() {
+					pane.recover_wake_input();
+				}
 				pane.ended = pane.term.take();
 				pane.commands.running = None;
 				pane.title.clear();
 				pane.signals.progress = None;
 				exits.push((pane.id, status));
 				changed = true;
+			} else {
+				changed |= pane.replay_wake_input();
 			}
 		}
 		#[cfg(native)]
@@ -450,10 +455,11 @@ impl Session {
 					.events
 					.push(crate::plugins::Event::AgentFinished { pane: id, end: TurnEnd::Exited });
 			}
-			if self.end_session_on_success(id, status) {
+			let unsent = self.pane(id).is_some_and(|p| p.unsent.is_some());
+			if !unsent && self.end_session_on_success(id, status) {
 				continue;
 			}
-			let kept = self.keeps_open(id);
+			let kept = unsent || self.keeps_open(id);
 			// In sight (drawn in the window that has the keys), the pane's own
 			// card says how it ended: a toast would say it twice.
 			let in_sight = status != 0 && self.window_focused && self.drawn(id);

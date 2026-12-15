@@ -176,13 +176,19 @@ use super::*;
 /// 83: windows report held keys to the fields that list them (the surface
 /// feature `hold`), which daemons leave out while a window below
 /// [`HOLD_LEVEL`] is attached.
+/// 84: panes hibernate and wake ([`Request::Hibernate`], [`Request::Wake`],
+/// [`Reply::Hibernated`], [`Reply::Waking`]), windows page a sleeping pane's
+/// cold chunks and search it offline ([`Request::SurfaceChunk`],
+/// [`Request::SurfaceSearch`]), pin panes awake ([`Request::SetKeepAwake`])
+/// and restart panes atomically ([`Request::RestartPane`],
+/// [`HIBERNATE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 83;
+pub const VERSION: u32 = 84;
 
 /// The first level whose windows report a key held in a program's field to
 /// that field (the surface feature `hold`, a `hold` event).
@@ -204,6 +210,11 @@ pub const LIVE_AUDIO_LEVEL: u32 = 82;
 /// of their panes controls ([`Reply::TmuxCc`]): its windows as tabs, their
 /// panes as panes.
 pub const TMUX_CC_LEVEL: u32 = 80;
+
+/// The first level whose daemons hibernate panes: they stop a pane's
+/// program and page its surface to disk, serve its cold chunks and offline
+/// searches, and honor keep-awake pins.
+pub const HIBERNATE_LEVEL: u32 = 84;
 
 /// First level whose file hub answers
 /// [`crate::files::wire::Request::Thumbnail`].

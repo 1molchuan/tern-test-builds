@@ -1,8 +1,16 @@
 use stencil_kit::Select;
-use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
+use stencil_ui::{InputEvent, Key, KeyPress, Modifiers, Pointer, PointerButton};
 
 use super::*;
-use crate::{session::Session, settings::Settings};
+use crate::{
+	daemon::{
+		client::{Client, Welcome},
+		identity::Identity,
+		wire,
+	},
+	session::{HibernatedMeta, Session},
+	settings::Settings,
+};
 
 /// A frame at `t` ms, as a window draws it; whether it asks for another.
 fn frame_at(app: &mut Tern, t: f64) -> bool {
@@ -81,6 +89,863 @@ fn a_tab_never_shown_warms_up_while_the_window_rests() {
 fn deliver(app: &mut Tern) {
 	app.ui.dispatch_pending();
 	app.drain_deferred();
+}
+
+/// An omp chat surface `s1`: `turns` turns in `main` (a prompt `p{n}` and
+/// three answers saying "Needle"), an empty composer `ed` in `dock`,
+/// focused.
+fn chat_surface(turns: usize) -> Vec<u8> {
+	let mut ops = vec![
+		serde_json::json!(["add", "main", "s1", null, {"id": "main", "k": "col"}]),
+		serde_json::json!(["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+		]}]),
+	];
+	for turn in 0..turns {
+		let prompt = format!("p{turn}");
+		ops.push(serde_json::json!(["add", prompt, "main", null, {
+			"id": prompt, "k": "text", "p": {"chatPart": "prompt", "text": format!("Question {turn}")},
+		}]));
+		for work in 0..3 {
+			let id = format!("w{turn}.{work}");
+			ops.push(serde_json::json!(["add", id, "main", null, {"id": id, "k": "col", "c": [
+				{"id": format!("{id}.t"), "k": "text", "p": {"text": format!("Answer {turn} part {work} Needle")}},
+			]}]));
+		}
+	}
+	ops.push(serde_json::json!(["focus", "ed"]));
+	let open = serde_json::json!({"id": "s1", "mode": "inline", "chat": true});
+	let frame = serde_json::json!({"sf": "s1", "s": 1, "ops": ops});
+	format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\").into_bytes()
+}
+
+/// A window of two tabs with daemon answers driven by the test,
+/// the first tab shown and drawn: its pane
+/// sleeps ([`Pane::hibernated`]) with what its daemon showed of it, a
+/// chat surface of ten turns archived in chunks of two turns, the newest
+/// chunk sent along.
+pub(in crate::view) struct Asleep {
+	pub app:     Tern,
+	/// The sleeping pane, in the first tab.
+	pub pane:    u64,
+	/// The second tab's pane.
+	pub other:   u64,
+	/// Its surface's archive, as its daemon keeps it.
+	pub archive: stencil_term::FrozenSurfaceArchive,
+	pub client:  Client,
+}
+
+pub(in crate::view) fn asleep() -> Asleep {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let welcome = Welcome {
+		ids:      1,
+		layout:   None,
+		identity: Identity { hops: Vec::new() },
+		conn:     1,
+		build:    None,
+		version:  wire::VERSION,
+		plugins:  None,
+		window:   Some(String::new()),
+	};
+	let client = Client::replaying(wire::VERSION);
+	app.session.attach(client.clone(), welcome);
+	while app.session.tabs.len() < 2 {
+		app.session.new_tab();
+	}
+	app.session.select_tab(1);
+	let other = app.session.focus_id().expect("the second tab's pane");
+	app.session.select_tab(0);
+	let pane = app.session.focus_id().expect("the first tab's pane");
+
+	let lenses = std::sync::Arc::new(stencil_lens::Registry::default());
+	let config = crate::profile::config(stencil_term::Theme::default(), 1000, lenses);
+	let mut screen = stencil_term::Screen::with_config(80, 24, config.clone());
+	screen.set_surface_env(stencil_term::SurfaceEnv {
+		enabled: true,
+		..stencil_term::SurfaceEnv::default()
+	});
+	screen.feed(&chat_surface(10));
+	let surface = screen
+		.surfaces()
+		.iter()
+		.rev()
+		.find(|s| s.id() == "s1")
+		.expect("the chat surface");
+	let archive = stencil_term::FrozenSurfaceArchive::from_surface(
+		surface,
+		&std::collections::HashMap::<String, f32>::new(),
+		6,
+	)
+	.expect("a main region");
+	assert!(archive.header.chunks.len() > 1, "chunks stay out of the window");
+	let newest = archive.header.chunks.last().expect("chunks").index;
+	// As on the daemon, the saved terminal already contains the frozen
+	// document. The window restores paging information, not a second copy.
+	let mut tail = stencil_term::Screen::with_config(80, 24, config);
+	tail.set_surface_env(stencil_term::SurfaceEnv {
+		enabled: true,
+		..stencil_term::SurfaceEnv::default()
+	});
+	tail.feed(b"\x1b[?1004h");
+	tail.load_hibernated_surface(&archive.header, &[archive.decode_chunk(newest).unwrap()]);
+	let meta = HibernatedMeta {
+		title:            String::from("omp"),
+		cwd:              String::new(),
+		cols:             80,
+		rows:             24,
+		omp_session_file: None,
+		header:           bytes::Bytes::from(archive.encode_header()),
+		tail_screen:      tail.save().into(),
+		loaded:           vec![newest],
+		snapshot:         42,
+	};
+	let p = app.session.pane_mut(pane).expect("the pane");
+	p.term = None;
+	p.ended = None;
+	p.hibernated = true;
+	p.waking = false;
+	p.hibernate_meta = Some(meta);
+	app.render();
+	deliver(&mut app);
+	frame_at(&mut app, 8.33);
+	deliver(&mut app);
+	Asleep { app, pane, other, archive, client }
+}
+
+/// Whether pane `id` wakes ([`Pane::waking`]).
+fn waking(app: &Tern, id: u64) -> bool {
+	app.session.pane(id).expect("the pane").waking
+}
+
+/// A sleeping pane out of sight lets its terminal go and is never warmed
+/// up; back in sight its tail and dock are rebuilt from what its daemon
+/// showed, and a new size reflows it here without waking it.
+#[test]
+fn a_hibernated_pane_evicts_off_tab_skips_warming_and_reflows_without_waking() {
+	let Asleep { mut app, pane, other, .. } = asleep();
+	assert!(app.session.pane(pane).is_some_and(|p| p.term.is_some()), "shown, it is rebuilt");
+
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	assert_eq!(app.session.focus_id(), Some(other));
+	let p = app.session.pane(pane).expect("the pane");
+	assert!(p.hibernated, "it sleeps on");
+	assert!(p.term.is_none(), "out of sight, its terminal is evicted");
+	assert_ne!(cold(&app), Some(pane), "a sleeping pane is never warmed up");
+
+	app.session.select_tab(0);
+	app.render();
+	frame_at(&mut app, 25.0);
+	deliver(&mut app);
+	let p = app.session.pane(pane).expect("the pane");
+	assert!(!p.waking, "coming into sight does not wake it");
+	let term = p.term.as_ref().expect("back in sight, its tail is rebuilt");
+	assert_eq!(
+		term
+			.screen()
+			.surfaces()
+			.iter()
+			.filter(|s| s.id() == "s1")
+			.count(),
+		1
+	);
+	let doc = term
+		.screen()
+		.surfaces()
+		.hibernated()
+		.expect("its frozen surface")
+		.doc();
+	assert!(doc.get("dock").is_some(), "its dock is back");
+	assert!(doc.get("main").is_some(), "its transcript is back");
+	assert!(app.stage.surfaces(pane).is_some_and(|v| !v.is_empty()), "its surface is mounted");
+	let cols = term.screen().cols();
+
+	app.ui.set_viewport(760.0, 600.0, 1.0);
+	app.render();
+	frame_at(&mut app, 33.33);
+	frame_at(&mut app, 41.66);
+	let p = app.session.pane(pane).expect("the pane");
+	assert!(p.hibernated && !p.waking, "a resize never wakes it");
+	let reflowed = p.term.as_ref().expect("its terminal").screen().cols();
+	assert!(reflowed < cols, "it reflowed here to the narrower stage: {cols} -> {reflowed}");
+}
+
+/// The actual text drawn by the sleeping editor.
+fn draft(app: &Tern, id: u64) -> Option<&str> {
+	let term = app.session.pane(id)?.term.as_ref()?;
+	Some(
+		term
+			.screen()
+			.surfaces()
+			.hibernated()?
+			.doc()
+			.get("ed")?
+			.text(),
+	)
+}
+
+/// Typing into a sleeping pane's composer edits its draft here at once.
+/// Without Wake on type the pane sleeps on while drafting and Return
+/// wakes it to send; with it the first keystroke wakes it.
+#[test]
+fn typing_in_a_hibernated_composer_updates_locally_and_respects_wake_on_type() {
+	use super::super::composer;
+
+	let Asleep { mut app, pane, .. } = asleep();
+	app.session.settings.hibernate.wake_on_type = false;
+	assert_eq!(composer::focused_grid(&app), Some(pane), "its composer has the keys");
+	assert!(composer::insert(&mut app, "hello"), "the composer takes the text");
+	assert_eq!(draft(&app, pane), Some("hello"), "the draft is edited here");
+	assert!(!waking(&app, pane), "drafting does not wake it");
+	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+	let p = app.session.pane(pane).expect("the pane");
+	assert_eq!(draft(&app, pane), Some(""), "the next key starts a new message");
+	assert!(p.waking, "Return wakes it");
+
+	let Asleep { mut app, pane, .. } = asleep();
+	app.session.settings.hibernate.wake_on_type = true;
+	assert!(composer::insert(&mut app, "x"), "the composer takes the text");
+	assert_eq!(draft(&app, pane), Some("x"), "the draft is edited here");
+	assert!(waking(&app, pane), "the first keystroke wakes it");
+}
+
+#[test]
+fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, archive, .. } = asleep();
+	app.session.settings.hibernate.wake_on_type = false;
+	assert!(composer::insert(&mut app, "résumé"));
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	assert!(app.session.pane(pane).unwrap().term.is_none());
+	app.session.select_tab(0);
+	app.render();
+	frame_at(&mut app, 25.0);
+	deliver(&mut app);
+	assert_eq!(draft(&app, pane), Some("résumé"));
+	assert!(composer::insert(&mut app, "!"));
+	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+	assert!(composer::insert(&mut app, "second"));
+	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+	assert!(composer::insert(&mut app, "draft"));
+	let meta = app
+		.session
+		.pane(pane)
+		.unwrap()
+		.hibernate_meta
+		.as_ref()
+		.unwrap();
+	let chunk = meta.loaded[0];
+	client.replay(wire::Reply::Hibernated {
+		pane:             crate::session::hosts::native(pane),
+		snapshot:         meta.snapshot,
+		title:            meta.title.clone(),
+		cwd:              meta.cwd.clone(),
+		cols:             meta.cols,
+		rows:             meta.rows,
+		omp_session_file: None,
+		keep_awake:       false,
+		header:           meta.header.clone(),
+		tail_screen:      meta.tail_screen.clone(),
+		tail_chunks:      archive.header.chunks.len() as u32,
+		initial_chunks:   vec![wire::SurfaceChunkData {
+			chunk,
+			bytes: bytes::Bytes::copy_from_slice(archive.raw_chunk(chunk).unwrap()),
+		}],
+		wake_error:       Some("offline".into()),
+	});
+	app.session.poll();
+	app.render();
+	frame_at(&mut app, 33.33);
+	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft"));
+	assert!(composer::insert(&mut app, "?"));
+	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft?"));
+	assert!(!waking(&app, pane));
+}
+
+/// The replacement's first screen confirms an atomic restart.
+pub(in crate::view) fn confirm_restart(app: &mut Tern, client: &Client, id: u64) {
+	client.replay(wire::Reply::Snapshot {
+		pane:      crate::session::hosts::native(id),
+		cols:      80,
+		rows:      24,
+		exited:    None,
+		keep_open: false,
+		screen:    stencil_term::Screen::new(80, 24).save().into(),
+	});
+	app.session.poll();
+}
+
+#[test]
+fn failed_atomic_restart_keeps_the_original_mirror_and_its_editable_draft() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	app.session.settings.hibernate.wake_on_type = false;
+	assert!(composer::insert(&mut app, "unsaved"));
+	app.session.restart(pane);
+	client.replay(wire::Reply::Failed {
+		pane:     crate::session::hosts::native(pane),
+		error:    "cannot start".to_owned(),
+		terminal: false,
+	});
+	app.session.poll();
+	assert_eq!(draft(&app, pane), Some("unsaved"));
+	assert!(app.session.pane(pane).unwrap().error.is_none());
+	assert!(composer::insert(&mut app, "!"));
+	assert_eq!(draft(&app, pane), Some("unsaved!"));
+}
+
+#[test]
+fn failed_wake_recovers_forwarded_paste_and_return_as_editable_text() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	assert!(composer::insert(&mut app, "before "));
+	app.paste_into(pane, "paste", Vec::new());
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term.write(b"\rnext");
+	client.replay(wire::Reply::SleepAnswer {
+		pane:  crate::session::hosts::native(pane),
+		error: Some("offline".into()),
+	});
+	app.session.poll();
+	app.render();
+	frame_at(&mut app, 16.66);
+	assert_eq!(draft(&app, pane), Some("before paste\nnext"));
+	assert!(composer::insert(&mut app, "!"));
+	assert_eq!(draft(&app, pane), Some("before paste\nnext!"));
+	let retries = app
+		.session
+		.pane(pane)
+		.unwrap()
+		.wake_input
+		.as_ref()
+		.unwrap()
+		.take();
+	assert!(matches!(&retries[..], [crate::session::WakeInput::Draft { text, submit: false, .. }]
+		if text == "before paste\nnext!"));
+}
+
+#[test]
+fn restart_retires_the_frozen_screen_and_input_even_after_switching_tabs() {
+	let Asleep { mut app, pane, client, .. } = asleep();
+	assert!(super::super::composer::insert(&mut app, "abandoned"));
+	app.session.restart(pane);
+	confirm_restart(&mut app, &client, pane);
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	let p = app.session.pane(pane).unwrap();
+	assert!(!p.hibernated && !p.waking && p.hibernate_meta.is_none());
+	assert!(p.wake_input.is_none());
+	assert!(
+		p.term
+			.as_ref()
+			.is_some_and(|term| term.screen().surfaces().hibernated().is_none())
+	);
+}
+
+#[test]
+fn off_tab_agent_prompt_requests_wake_and_only_the_daemon_confirms_a_pin() {
+	let Asleep { mut app, pane, client, .. } = asleep();
+	client.replay(wire::Reply::SleepState {
+		pane:       crate::session::hosts::native(pane),
+		can_sleep:  true,
+		keep_awake: false,
+	});
+	app.session.poll();
+	app.session.set_keep_awake(pane, true);
+	assert!(!app.session.pane(pane).unwrap().keep_awake);
+	client.replay(wire::Reply::SleepState {
+		pane:       crate::session::hosts::native(pane),
+		can_sleep:  true,
+		keep_awake: true,
+	});
+	app.session.poll();
+	assert!(app.session.pane(pane).unwrap().keep_awake);
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	assert!(app.session.pane(pane).unwrap().term.is_none());
+	crate::plugins::ops::agents::ask(&mut app, pane, "review", true).unwrap();
+	assert!(waking(&app, pane));
+	client.replay(wire::Reply::SleepAnswer {
+		pane:  crate::session::hosts::native(pane),
+		error: Some("offline".into()),
+	});
+	app.session.poll();
+	let agent = &app.session.pane(pane).unwrap().agent;
+	assert_eq!(agent.error.as_deref(), Some("offline"));
+	assert!(!agent.pending && !agent.carly_turn && agent.prompt.is_none());
+	crate::plugins::ops::agents::submit(&mut app, pane, "try again").unwrap();
+	assert!(waking(&app, pane));
+	let agent = &app.session.pane(pane).unwrap().agent;
+	assert_eq!(agent.prompt.as_deref(), Some("try again"));
+	assert!(agent.error.is_none());
+}
+
+#[test]
+fn sleeping_focus_reports_stay_local() {
+	let Asleep { mut app, pane, .. } = asleep();
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	assert!(!term.focus(false));
+	assert!(!term.focus(true));
+}
+
+/// A program whose received keys, pastes and surface events are observable.
+fn capture_terminal(
+	screen: stencil_term::Screen,
+) -> (stencil_term::Terminal, flume::Receiver<Vec<u8>>) {
+	struct Input(flume::Sender<Vec<u8>>);
+	impl stencil_term::Link for Input {
+		fn write(&mut self, bytes: &[u8]) {
+			self.0.send(bytes.to_vec()).unwrap();
+		}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, text: &str, _: Vec<(String, Vec<u8>)>) {
+			self.write(text.as_bytes());
+		}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	let (tx, rx) = flume::unbounded();
+	let mut term = stencil_term::Terminal::remote(screen, Input(tx), &stencil_term::Inbox::new());
+	term.respond(|_| {});
+	rx.drain().for_each(drop);
+	(term, rx)
+}
+
+fn captured_events(bytes: &[u8]) -> Vec<serde_json::Value> {
+	std::str::from_utf8(bytes)
+		.unwrap()
+		.split("\x1b_tsp;e;")
+		.skip(1)
+		.map(|s| serde_json::from_str(s.split_once("\x1b\\").unwrap().0).unwrap())
+		.collect()
+}
+
+#[test]
+fn a_failed_plugin_restart_does_not_leave_an_interactive_looking_mirror() {
+	let Asleep { mut app, other, client, .. } = asleep();
+	let block = app.session.pane_mut(other).unwrap();
+	block.plugin = Some(crate::session::PluginPane {
+		kind:       String::from("hello.counter"),
+		args:       Vec::new(),
+		title:      String::from("Counter"),
+		icon:       String::from("puzzle"),
+		fullscreen: false,
+	});
+	let (term, _rx) = capture_terminal(stencil_term::Screen::new(80, 24));
+	block.term = Some(term);
+	app.session.restart(other);
+	client.replay(wire::Reply::Failed {
+		pane:     crate::session::hosts::native(other),
+		error:    String::from("plugin unavailable"),
+		terminal: true,
+	});
+	app.session.poll();
+	let block = app.session.pane(other).unwrap();
+	assert!(block.term.is_none() && block.ended.is_none());
+	assert_eq!(block.error.as_deref(), Some("plugin unavailable"));
+}
+
+/// The replacement announces its actual session independently of its composer
+/// id.
+fn replacement_chat(file: &str) -> stencil_term::Screen {
+	let mut screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+		surfaces: true,
+		..stencil_term::Config::default()
+	});
+	open_replacement_chat(&mut screen, file);
+	screen
+}
+
+fn open_replacement_chat(screen: &mut stencil_term::Screen, file: &str) {
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+	screen.feed(
+		format!("\x1b]1337;SetUserVar=omp_session_file={}\x07", STANDARD.encode(file.as_bytes()))
+			.as_bytes(),
+	);
+	screen.feed(b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\",\"send\"]}\x1b\\");
+	screen.feed(&chat_surface(1));
+	screen.feed(
+		b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":2,\"ops\":[[\"set\",\"ed\",{\"sendable\":true}]]}\x1b\\",
+	);
+}
+
+fn restart_target(app: &mut Tern, pane: u64) -> String {
+	let file = std::env::temp_dir()
+		.join("original.jsonl")
+		.to_string_lossy()
+		.into_owned();
+	let owner = app.session.pane_mut(pane).unwrap();
+	owner.agent.command = Some(format!("omp --resume {file}"));
+	owner.hibernate_meta.as_mut().unwrap().omp_session_file = Some(file.clone());
+	file
+}
+
+#[test]
+fn restart_drafts_are_never_delivered_to_an_unrelated_chat() {
+	use super::super::{composer, draft as editor};
+	for shell in [true, false] {
+		let Asleep { mut app, pane, client, .. } = asleep();
+		restart_target(&mut app, pane);
+		if shell {
+			// The chat was entered as a command, not an agent block.
+			app.session.pane_mut(pane).unwrap().agent.command = None;
+		}
+		app.session.restart(pane);
+		assert!(composer::insert(&mut app, "private prompt"));
+		assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+		confirm_restart(&mut app, &client, pane);
+		if shell {
+			assert_eq!(app.session.pane(pane).unwrap().unsent.as_deref(), Some("private prompt"));
+		}
+		let other = std::env::temp_dir().join("unrelated.jsonl");
+		let (term, rx) = capture_terminal(replacement_chat(&other.to_string_lossy()));
+		app.session.pane_mut(pane).unwrap().install_mirror(term);
+		app.session.poll();
+		app.render();
+		frame_at(&mut app, 16.66);
+		deliver(&mut app);
+		assert_eq!(editor::state(&mut app)["text"], "private prompt");
+		assert!(editor::close(&mut app));
+		assert!(editor::open(&mut app, pane));
+		assert_eq!(editor::state(&mut app)["text"], "private prompt");
+		assert!(editor::close(&mut app));
+		let bytes: Vec<u8> = rx.drain().flatten().collect();
+		assert!(
+			!captured_events(&bytes)
+				.iter()
+				.any(|e| e["ev"] == "edit" || e["ev"] == "send")
+		);
+		assert!(!String::from_utf8_lossy(&bytes).contains("private prompt"));
+	}
+}
+
+#[test]
+fn failed_agent_startup_releases_the_terminal_and_recovers_held_typing() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	restart_target(&mut app, pane);
+	app.session.restart(pane);
+	assert!(composer::insert(&mut app, "waiting"));
+	confirm_restart(&mut app, &client, pane);
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term.write(b" for startup");
+	// A shell reporting its prompt again is definitive; a diagnostic alone
+	// isn't.
+	term
+		.screen_mut()
+		.feed(b"startup failed\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
+	app.session.poll();
+	let p = app.session.pane(pane).unwrap();
+	assert!(!p.term.as_ref().unwrap().deferring_input());
+	assert_eq!(p.unsent.as_deref(), Some("waiting for startup"));
+}
+
+#[test]
+fn terminal_only_startup_recovers_input_at_the_deadline() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	restart_target(&mut app, pane);
+	app.session.restart(pane);
+	assert!(composer::insert(&mut app, "waiting"));
+	confirm_restart(&mut app, &client, pane);
+	let p = app.session.pane_mut(pane).unwrap();
+	let term = p.term.as_mut().unwrap();
+	term.write(b" for startup");
+	term.screen_mut().feed(b"\x1b[?2026hterminal\x1b[?2026l");
+	app.session.poll();
+	let p = app.session.pane_mut(pane).unwrap();
+	p.watch_startup(1_000.0);
+	assert!(!p.expire_startup(999.0));
+	assert!(p.term.as_ref().unwrap().deferring_input());
+	assert!(p.expire_startup(1_000.0));
+	assert!(!p.term.as_ref().unwrap().deferring_input());
+	assert_eq!(p.unsent.as_deref(), Some("waiting for startup"));
+}
+
+#[test]
+fn a_startup_deadline_that_passes_during_a_failed_restart_is_armed_again() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	restart_target(&mut app, pane);
+	app.session.restart(pane);
+	assert!(composer::insert(&mut app, "waiting"));
+	confirm_restart(&mut app, &client, pane);
+	let p = app.session.pane_mut(pane).unwrap();
+	p.term.as_mut().unwrap().screen_mut().feed(b"terminal");
+	app.session.poll();
+	assert!(app.session.pane_mut(pane).unwrap().watch_startup(1_000.0));
+
+	// The deadline passes while a second restart is pending, then that
+	// restart fails: the surviving program gets a fresh wait, not none.
+	app.session.restart(pane);
+	assert!(!app.session.pane_mut(pane).unwrap().expire_startup(1_000.0));
+	client.replay(wire::Reply::Failed {
+		pane:     crate::session::hosts::native(pane),
+		error:    "cannot start".to_owned(),
+		terminal: false,
+	});
+	app.session.poll();
+	let p = app.session.pane_mut(pane).unwrap();
+	assert!(p.watch_startup(2_000.0));
+	assert!(p.expire_startup(2_000.0));
+	assert_eq!(p.unsent.as_deref(), Some("waiting"));
+}
+
+#[test]
+fn launcher_banner_before_the_same_chat_keeps_the_prompt_and_later_input_in_order() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	let original = restart_target(&mut app, pane);
+	app.session.restart(pane);
+	assert!(composer::insert(&mut app, "first message"));
+	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+	confirm_restart(&mut app, &client, pane);
+
+	let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+		surfaces: true,
+		..stencil_term::Config::default()
+	});
+	let (mut term, rx) = capture_terminal(screen);
+	term
+		.screen_mut()
+		.feed(b"Launcher: checking for updates...\r\n");
+	app.session.pane_mut(pane).unwrap().install_mirror(term);
+	app.session.poll();
+	let p = app.session.pane_mut(pane).unwrap();
+	assert!(p.unsent.is_none());
+	p.term.as_mut().unwrap().write(b"second-");
+	app.session.paste_into(pane, "message", Vec::new());
+	let before: Vec<u8> = rx.drain().flatten().collect();
+	assert!(!String::from_utf8_lossy(&before).contains("message"));
+
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	open_replacement_chat(term.screen_mut(), &original);
+	app.session.poll();
+	let bytes: Vec<u8> = rx.drain().flatten().collect();
+	let events = captured_events(&bytes);
+	let messages: Vec<_> = events
+		.iter()
+		.filter(|e| e["ev"] == "send")
+		.map(|e| e["text"].as_str().unwrap())
+		.collect();
+	assert_eq!(messages, ["first message"]);
+	let received = std::str::from_utf8(&bytes).unwrap();
+	assert!(received.rfind("first message").unwrap() < received.find("second-message").unwrap());
+}
+
+#[test]
+fn restart_preserves_typing_after_the_request_but_retires_previous_submissions() {
+	use super::super::composer;
+	let Asleep { mut app, pane, client, .. } = asleep();
+	let original = restart_target(&mut app, pane);
+	let enter = KeyPress::new(Key::Enter, Modifiers::default());
+	assert!(composer::insert(&mut app, "old prompt"));
+	assert!(composer::key(&mut app, &enter));
+	app.session.restart(pane);
+	assert!(composer::insert(&mut app, "new prompt"));
+	assert!(composer::key(&mut app, &enter));
+	assert!(composer::insert(&mut app, "unfinished"));
+	confirm_restart(&mut app, &client, pane);
+
+	// The daemon announces a blank terminal before the agent opens its
+	// composer. Typing and paste in this gap must follow the previous draft.
+	app.session
+		.pane_mut(pane)
+		.unwrap()
+		.term
+		.as_mut()
+		.unwrap()
+		.write(b"later-");
+	app.session.paste_into(pane, "paste", Vec::new());
+	let (term, rx) = capture_terminal(replacement_chat(&original));
+	app.session.pane_mut(pane).unwrap().install_mirror(term);
+	app.session.poll();
+	let bytes: Vec<u8> = rx.drain().flatten().collect();
+	let events = captured_events(&bytes);
+	let prompts: Vec<_> = events
+		.iter()
+		.filter(|e| e["ev"] == "send")
+		.map(|e| e["text"].as_str().unwrap())
+		.collect();
+	assert_eq!(prompts, ["new prompt"]);
+	let draft = events.iter().rev().find(|e| e["ev"] == "edit").unwrap();
+	assert_eq!(draft["text"], "unfinished");
+	let received = std::str::from_utf8(&bytes).unwrap();
+	assert!(received.find("unfinished").unwrap() < received.find("later-paste").unwrap());
+}
+
+#[test]
+fn wake_replays_each_return_and_the_remaining_draft_off_tab_once_ready() {
+	use super::super::composer;
+	let Asleep { mut app, pane, .. } = asleep();
+	for prompt in ["first", "second"] {
+		assert!(composer::insert(&mut app, prompt));
+		assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+	}
+	assert!(composer::insert(&mut app, "third"));
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	let mut screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+		surfaces: true,
+		..stencil_term::Config::default()
+	});
+	screen.feed(b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\",\"send\"]}\x1b\\");
+	let chat = String::from_utf8(chat_surface(1))
+		.unwrap()
+		.replace("\"ed\"", "\"renamed\"");
+	screen.feed(chat.as_bytes());
+	screen.feed(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":2,\"ops\":[[\"set\",\"renamed\",{\"text\":\"saved\",\"sendable\":false}]]}\x1b\\");
+	let (term, rx) = capture_terminal(screen);
+	let p = app.session.pane_mut(pane).unwrap();
+	p.waking = false;
+	p.hibernated = false;
+	p.hibernate_meta = None;
+	p.install_mirror(term);
+	app.session.poll();
+	// A paste ordinarily releases held grid keys. While the program starts
+	// both must instead follow the draft, even if the tab is hidden.
+	app.session
+		.pane_mut(pane)
+		.unwrap()
+		.term
+		.as_mut()
+		.unwrap()
+		.write(b"typed-before-");
+	app.paste_into(pane, "pasted-", Vec::new());
+	app.session
+		.pane_mut(pane)
+		.unwrap()
+		.term
+		.as_mut()
+		.unwrap()
+		.write(b"typed-after");
+	// Hiding a pane acknowledges its frames, but never submits the prompt.
+	let before: Vec<u8> = rx.drain().flatten().collect();
+	assert!(!before.contains(&b'\r'));
+	assert!(!String::from_utf8_lossy(&before).contains("typed-"));
+	assert!(!String::from_utf8_lossy(&before).contains("pasted-"));
+	assert!(
+		!captured_events(&before)
+			.iter()
+			.any(|e| e["ev"] == "edit" || e["ev"] == "send")
+	);
+	// Authentication can appear after the first frame. A docked sign-in
+	// dialog owns input even before it focuses a text field.
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term.screen_mut().feed(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":3,\"ops\":[[\"add\",\"auth\",\"dock\",null,{\"id\":\"auth\",\"k\":\"col\",\"p\":{\"role\":\"omp.dock.dialog\"}}]]}\x1b\\");
+	app.session.poll();
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term.write(b"choice");
+	app.paste_into(pane, "response", Vec::new());
+	let login: Vec<u8> = rx.drain().flatten().collect();
+	assert!(
+		std::str::from_utf8(&login)
+			.unwrap()
+			.contains("choiceresponse")
+	);
+	assert!(
+		!captured_events(&login)
+			.iter()
+			.any(|e| e["ev"] == "edit" || e["ev"] == "send")
+	);
+	// A terminal-based login closes the surface and runs a foreground
+	// command. None of the command's input belongs in the pending draft.
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term
+		.screen_mut()
+		.feed(b"\x1b_tsp;x;{\"id\":\"s1\",\"keep\":false}\x1b\\");
+	app.session.poll();
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	assert!(term.screen().surfaces().live().is_none());
+	term.write(b"terminal-");
+	app.paste_into(pane, "login", Vec::new());
+	let login: Vec<u8> = rx.drain().flatten().collect();
+	assert!(
+		std::str::from_utf8(&login)
+			.unwrap()
+			.contains("terminal-login")
+	);
+	assert!(
+		!captured_events(&login)
+			.iter()
+			.any(|e| e["ev"] == "edit" || e["ev"] == "send")
+	);
+
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	let screen = term.screen_mut();
+	screen.feed(b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\",\"send\"]}\x1b\\");
+	screen.feed(chat.as_bytes());
+	screen.feed(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":2,\"ops\":[[\"set\",\"renamed\",{\"text\":\"saved\",\"sendable\":true}]]}\x1b\\");
+	app.session.poll();
+	app.session.poll();
+	let bytes: Vec<u8> = rx.drain().flatten().collect();
+	let events = captured_events(&bytes);
+	let edits: Vec<_> = events
+		.iter()
+		.filter(|e| e["ev"] == "edit" || e["ev"] == "send")
+		.collect();
+	let messages: Vec<_> = edits
+		.iter()
+		.map(|e| (e["ev"].as_str().unwrap(), e["text"].as_str().unwrap()))
+		.collect();
+	assert_eq!(messages, [
+		("edit", "first"),
+		("send", "first"),
+		("edit", "second"),
+		("send", "second"),
+		("edit", "third"),
+	]);
+	assert!(edits.iter().all(|e| e["id"] == "renamed"));
+	assert_eq!(edits[0]["len"], 5, "replace the program's restored draft");
+	assert_eq!(edits[2]["len"], 0);
+	assert_eq!(edits[4]["len"], 0, "after Return the previous draft has gone");
+	let received = std::str::from_utf8(&bytes).unwrap();
+	assert!(
+		!received.contains("choice")
+			&& !received.contains("response")
+			&& !received.contains("terminal-login")
+	);
+	assert!(
+		received.find("third").unwrap() < received.find("typed-before-pasted-typed-after").unwrap()
+	);
+}
+
+/// Paging through a sleeping pane reads what it shows, never waking it.
+#[test]
+fn scrolling_a_hibernated_pane_never_wakes_it() {
+	let Asleep { mut app, pane, .. } = asleep();
+	for mods in [Modifiers::default(), Modifiers { shift: true, ..Modifiers::default() }] {
+		app.ui.handle_input(InputEvent::KeyDown {
+			key: Key::PageUp,
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		app.drain_deferred();
+		deliver(&mut app);
+		frame_at(&mut app, 16.66);
+	}
+	let p = app.session.pane(pane).expect("the pane");
+	assert!(p.hibernated && !p.waking, "scrolling does not wake it");
+	assert!(!p.wake_input.as_ref().is_some_and(|q| q.pending()), "nothing waits for a wake");
 }
 
 /// A window with the native canvas Lua `code` opens (run as Carly), drawn,

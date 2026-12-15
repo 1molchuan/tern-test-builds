@@ -979,8 +979,8 @@ pub(super) struct KeyContext {
 /// What pane's grid asks of the app while it is dispatched to.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PaneKeys {
-	/// Plain PageUp and PageDown page its scrollback while a program runs
-	/// (`TermPolicy::pages`).
+	/// Plain `PageUp` and `PageDown` page its scrollback while a program runs,
+	/// and while it sleeps (`TermPolicy::pages`).
 	pub(super) pages: bool,
 	/// What its starting agent is not ready for (`TermPolicy::holds`).
 	pub(super) hold:  super::composer::Hold,
@@ -1085,12 +1085,16 @@ pub(super) fn publish(app: &mut Tern) {
 	let ids: Vec<u64> = app.stage.grid_handles().map(|(id, ..)| id).collect();
 	let mut panes = stencil_hash::HashMap::with_capacity_and_hasher(ids.len(), Default::default());
 	for id in ids {
-		let pages = app
-			.session
-			.pane(id)
-			.and_then(|p| p.term.as_ref())
-			.zip(app.stage.surfaces(id))
-			.is_some_and(|(term, views)| views.pages(&app.ui, term));
+		// A sleeping pane's PageUp and PageDown scroll it, never waking its
+		// program.
+		let pages = app.session.pane(id).is_some_and(|p| {
+			p.hibernated
+				|| p
+					.term
+					.as_ref()
+					.zip(app.stage.surfaces(id))
+					.is_some_and(|(term, views)| views.pages(&app.ui, term))
+		});
 		let hold = super::composer::hold(app, id);
 		panes.insert(id, PaneKeys { pages, hold });
 	}

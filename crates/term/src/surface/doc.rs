@@ -1138,6 +1138,44 @@ impl Document {
 		}
 	}
 
+	/// Hibernation: drops `layer` and any toast or overlay elsewhere outside
+	/// `main` (none would ever be answered), the pending `reveal` and
+	/// `scroll` requests and the suspension. Unlike [`Document::close`],
+	/// `main`, `dock` and the focus stay: the pane keeps showing its
+	/// transcript and its composer, editable locally.
+	pub(crate) fn hibernate(&mut self) {
+		let root = Arc::clone(&self.root);
+		let mut doomed: Vec<(Arc<str>, Arc<str>)> = Vec::new();
+		for region in self.root().children() {
+			if &**region == "layer" {
+				doomed.push((Arc::clone(region), Arc::clone(&root)));
+			} else if &**region != "main" {
+				self.transients(&self.nodes[region], &mut doomed);
+			}
+		}
+		for (id, parent) in &doomed {
+			self.detach(id, parent);
+			self.unregister(id);
+			self.touch(parent);
+		}
+		self.reveal = None;
+		self.scroll = None;
+		self.suspended = false;
+		self.bump_doc();
+	}
+
+	/// The toasts and overlays (by kind or blocking role) in `node`'s
+	/// subtree, outermost only, with their parents.
+	fn transients(&self, node: &Node, out: &mut Vec<(Arc<str>, Arc<str>)>) {
+		for child in self.children(node) {
+			if matches!(child.kind, Kind::Toast | Kind::Overlay) || child.blocking_overlay() {
+				out.push((Arc::clone(&child.id), Arc::clone(&node.id)));
+			} else {
+				self.transients(child, out);
+			}
+		}
+	}
+
 	/// Evicts the oldest child of `main` while it is settled (retention),
 	/// returning its id, or `None` when it is not. Retention trims the
 	/// transcript from its top only: a child newer than one still unsettled
@@ -1825,8 +1863,8 @@ impl Document {
 	}
 
 	/// Stamps the document for a change outside the nodes (focus, reveal,
-	/// suspension).
-	const fn bump_doc(&mut self) {
+	/// suspension, paging).
+	pub(crate) const fn bump_doc(&mut self) {
 		self.version = self.next_stamp();
 	}
 

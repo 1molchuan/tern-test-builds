@@ -17,6 +17,7 @@ impl From<&Request> for pb::Request {
 				})
 			},
 			Request::Spawn(spawn) => Kind::Spawn(pb::Spawn::from(spawn)),
+			Request::RestartPane { spawn } => Kind::RestartPane(pb::Spawn::from(spawn)),
 			Request::Input { pane, bytes } => {
 				Kind::Input(request::Input { pane: *pane, bytes: bytes.clone() })
 			},
@@ -208,6 +209,24 @@ impl From<&Request> for pb::Request {
 			Request::ViewerSettings(settings) => {
 				Kind::ViewerSettings(request::ViewerSettings { settings: settings.clone() })
 			},
+			&Request::Hibernate { pane } => Kind::Hibernate(request::Hibernate { pane }),
+			&Request::Wake { pane } => Kind::Wake(request::Wake { pane }),
+			&Request::SetKeepAwake { pane, on } => {
+				Kind::SetKeepAwake(request::SetKeepAwake { pane, on })
+			},
+			&Request::SurfaceChunk { pane, snapshot, chunk } => {
+				Kind::SurfaceChunk(request::SurfaceChunk { pane, snapshot, chunk })
+			},
+			Request::SurfaceSearch { id, pane, snapshot, query, case_sensitive, loaded } => {
+				Kind::SurfaceSearch(request::SurfaceSearch {
+					id:             *id,
+					pane:           *pane,
+					snapshot:       *snapshot,
+					query:          query.clone(),
+					case_sensitive: *case_sensitive,
+					loaded:         loaded.clone(),
+				})
+			},
 			Request::CapCall { ticket, plugin, entry, pane, query } => {
 				Kind::CapCall(request::CapCall {
 					ticket: *ticket,
@@ -324,6 +343,7 @@ impl TryFrom<pb::Request> for Request {
 				every:    m.every,
 			},
 			Kind::Spawn(m) => Self::Spawn(m.try_into()?),
+			Kind::RestartPane(m) => Self::RestartPane { spawn: m.try_into()? },
 			Kind::Input(m) => Self::Input { pane: m.pane, bytes: m.bytes },
 			Kind::Resize(m) => Self::Resize {
 				pane:   m.pane,
@@ -484,6 +504,20 @@ impl TryFrom<pb::Request> for Request {
 			Kind::PluginUiSync(m) => Self::PluginUiSync { pane: m.pane, headless: m.headless },
 			Kind::BundledView(m) => Self::BundledView { view: m.view, packet: m.packet },
 			Kind::ViewerSettings(m) => Self::ViewerSettings(m.settings),
+			Kind::Hibernate(m) => Self::Hibernate { pane: m.pane },
+			Kind::Wake(m) => Self::Wake { pane: m.pane },
+			Kind::SetKeepAwake(m) => Self::SetKeepAwake { pane: m.pane, on: m.on },
+			Kind::SurfaceChunk(m) => {
+				Self::SurfaceChunk { pane: m.pane, snapshot: m.snapshot, chunk: m.chunk }
+			},
+			Kind::SurfaceSearch(m) => Self::SurfaceSearch {
+				id:             m.id,
+				pane:           m.pane,
+				snapshot:       m.snapshot,
+				query:          m.query,
+				case_sensitive: m.case_sensitive,
+				loaded:         m.loaded,
+			},
 			Kind::CapCall(m) => Self::CapCall {
 				ticket: m.ticket,
 				plugin: m.plugin,
@@ -686,9 +720,11 @@ impl From<&Reply> for pb::Reply {
 			Reply::Layout { json, revision } => {
 				Kind::Layout(reply::Layout { json: json.clone(), revision: *revision })
 			},
-			Reply::Failed { pane, error } => {
-				Kind::Failed(reply::Failed { pane: *pane, error: error.clone() })
-			},
+			Reply::Failed { pane, error, terminal } => Kind::Failed(reply::Failed {
+				pane:     *pane,
+				error:    error.clone(),
+				terminal: *terminal,
+			}),
 			Reply::Dir { id, root, entries, done, error } => Kind::Dir(reply::Dir {
 				id:      *id,
 				root:    root.clone(),
@@ -760,6 +796,73 @@ impl From<&Reply> for pb::Reply {
 			},
 			Reply::BundledFrame { view, packet } => {
 				Kind::BundledFrame(reply::BundledFrame { view: *view, packet: packet.clone() })
+			},
+			Reply::Hibernated {
+				pane,
+				snapshot,
+				title,
+				cwd,
+				cols,
+				rows,
+				omp_session_file,
+				keep_awake,
+				header,
+				tail_screen,
+				tail_chunks,
+				initial_chunks,
+				wake_error,
+			} => Kind::Hibernated(reply::Hibernated {
+				pane:             *pane,
+				snapshot:         *snapshot,
+				title:            title.clone(),
+				cwd:              cwd.clone(),
+				cols:             u32::from(*cols),
+				rows:             u32::from(*rows),
+				omp_session_file: omp_session_file.clone(),
+				keep_awake:       *keep_awake,
+				header:           header.clone(),
+				tail_screen:      tail_screen.clone(),
+				tail_chunks:      *tail_chunks,
+				initial_chunks:   initial_chunks
+					.iter()
+					.map(|c| reply::SurfaceChunk {
+						pane:     *pane,
+						snapshot: *snapshot,
+						chunk:    c.chunk,
+						bytes:    c.bytes.clone(),
+					})
+					.collect(),
+				wake_error:       wake_error.clone(),
+			}),
+			&Reply::Waking { pane } => Kind::Waking(reply::Waking { pane }),
+			Reply::SleepAnswer { pane, error } => {
+				Kind::SleepAnswer(reply::SleepAnswer { pane: *pane, error: error.clone() })
+			},
+			&Reply::SleepState { pane, can_sleep, keep_awake } => {
+				Kind::SleepState(reply::SleepState { pane, can_sleep, keep_awake })
+			},
+			Reply::SurfaceChunk { pane, snapshot, chunk, bytes } => {
+				Kind::SurfaceChunk(reply::SurfaceChunk {
+					pane:     *pane,
+					snapshot: *snapshot,
+					chunk:    *chunk,
+					bytes:    bytes.clone(),
+				})
+			},
+			Reply::SurfaceSearch { id, pane, snapshot, hits } => {
+				Kind::SurfaceSearch(reply::SurfaceSearch {
+					id:       *id,
+					pane:     *pane,
+					snapshot: *snapshot,
+					hits:     hits
+						.iter()
+						.map(|h| reply::SurfaceSearchHit {
+							chunk:    h.chunk,
+							block_id: h.block_id.clone(),
+							count:    h.count,
+						})
+						.collect(),
+				})
 			},
 			Reply::CapAnswer { ticket, ok, value } => Kind::CapAnswer(reply::CapAnswer {
 				ticket: *ticket,
@@ -926,7 +1029,9 @@ impl TryFrom<pb::Reply> for Reply {
 			},
 			Kind::Exited(m) => Self::Exited { pane: m.pane, status: m.status },
 			Kind::Layout(m) => Self::Layout { json: m.json, revision: m.revision },
-			Kind::Failed(m) => Self::Failed { pane: m.pane, error: m.error },
+			Kind::Failed(m) => {
+				Self::Failed { pane: m.pane, error: m.error, terminal: m.terminal }
+			},
 			Kind::Dir(m) => Self::Dir {
 				id:      m.id,
 				root:    m.root,
@@ -985,6 +1090,52 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::BundledFrame(m) => Self::BundledFrame { view: m.view, packet: m.packet },
 			Kind::CapAnswer(m) => Self::CapAnswer { ticket: m.ticket, ok: m.ok, value: m.value },
 			Kind::TmuxCc(m) => Self::TmuxCc { pane: m.pane, view: m.view },
+			Kind::Hibernated(m) => Self::Hibernated {
+				pane:             m.pane,
+				snapshot:         m.snapshot,
+				title:            m.title,
+				cwd:              m.cwd,
+				cols:             u16_of(m.cols)?,
+				rows:             u16_of(m.rows)?,
+				omp_session_file: m.omp_session_file,
+				keep_awake:       m.keep_awake,
+				header:           m.header,
+				tail_screen:      m.tail_screen,
+				tail_chunks:      m.tail_chunks,
+				initial_chunks:   m
+					.initial_chunks
+					.into_iter()
+					.map(|c| SurfaceChunkData { chunk: c.chunk, bytes: c.bytes })
+					.collect(),
+				wake_error:       m.wake_error,
+			},
+			Kind::Waking(m) => Self::Waking { pane: m.pane },
+			Kind::SleepAnswer(m) => Self::SleepAnswer { pane: m.pane, error: m.error },
+			Kind::SleepState(m) => Self::SleepState {
+				pane:       m.pane,
+				can_sleep:  m.can_sleep,
+				keep_awake: m.keep_awake,
+			},
+			Kind::SurfaceChunk(m) => Self::SurfaceChunk {
+				pane:     m.pane,
+				snapshot: m.snapshot,
+				chunk:    m.chunk,
+				bytes:    m.bytes,
+			},
+			Kind::SurfaceSearch(m) => Self::SurfaceSearch {
+				id:       m.id,
+				pane:     m.pane,
+				snapshot: m.snapshot,
+				hits:     m
+					.hits
+					.into_iter()
+					.map(|h| SurfaceSearchHit {
+						chunk:    h.chunk,
+						block_id: h.block_id,
+						count:    h.count,
+					})
+					.collect(),
+			},
 			Kind::LensView(m) => Self::LensView { pane: m.pane, block: m.block, view: m.view },
 			Kind::Effects(m) => Self::Effects { effects: m.effects },
 			Kind::Widgets(m) => Self::Widgets { widgets: m.widgets },
@@ -1143,7 +1294,9 @@ impl Reply {
 	/// their own higher-priority stream so they never wait behind frames.
 	pub const fn route(&self) -> Option<Route> {
 		match self {
-			Self::History { pane, .. } => Some(Route::History(*pane)),
+			Self::History { pane, .. } | Self::SurfaceChunk { pane, .. } => {
+				Some(Route::History(*pane))
+			},
 			Self::Snapshot { pane, .. }
 			| Self::Blob { pane, .. }
 			| Self::Image { pane, .. }
@@ -1158,6 +1311,9 @@ impl Reply {
 			| Self::PromptValues { pane, .. }
 			| Self::PromptConfig { pane, .. }
 			| Self::UiFrame { pane, .. }
+			| Self::Hibernated { pane, .. }
+			| Self::SleepState { pane, .. }
+			| Self::Waking { pane, .. }
 			| Self::LensView { pane, .. }
 			| Self::Synced { pane, .. } => Some(Route::Pane(*pane)),
 			Self::Screen { id, event: stencil_screen::proto::Event::Audio { .. } } => {
@@ -1204,28 +1360,32 @@ impl From<pb::ResumeRecord> for ResumeRecord {
 impl From<&PaneState> for pb::PaneState {
 	fn from(pane: &PaneState) -> Self {
 		Self {
-			pane:             pane.pane,
-			program:          pane.program.clone(),
-			args:             pane.args.clone(),
-			omp_session_file: pane.omp_session_file.clone(),
-			acp_session:      pane.acp_session.clone(),
-			command:          pane.command.clone(),
-			cut_off:          pane.cut_off,
-			resume:           pane.resume.iter().map(pb::ResumeRecord::from).collect(),
-			saved_at_ms:      pane.saved_at_ms,
-			cwd:              pane.cwd.clone(),
-			width:            u32::from(pane.width),
-			height:           u32::from(pane.height),
-			identity:         Some(pb::Identity::from(&pane.identity)),
-			cols:             u32::from(pane.cols),
-			rows:             u32::from(pane.rows),
-			exited:           pane.exited,
-			keep_open:        pane.keep_open,
-			prompt:           pane.prompt.map(prompt_code),
-			screen:           pane.screen.clone(),
-			history:          pane.history.clone(),
-			plugin:           pane.plugin.as_ref().map(pb::PluginLaunch::from),
-			limits:           pane.limits.as_ref().map(pb::TabLimits::from),
+			pane:               pane.pane,
+			program:            pane.program.clone(),
+			args:               pane.args.clone(),
+			omp_session_file:   pane.omp_session_file.clone(),
+			acp_session:        pane.acp_session.clone(),
+			command:            pane.command.clone(),
+			cut_off:            pane.cut_off,
+			resume:             pane.resume.iter().map(pb::ResumeRecord::from).collect(),
+			saved_at_ms:        pane.saved_at_ms,
+			hibernated:         pane.hibernated,
+			keep_awake:         pane.keep_awake,
+			hibernate_snapshot: pane.hibernate_snapshot.clone(),
+			hibernate_draft:    pane.hibernate_draft.clone(),
+			cwd:                pane.cwd.clone(),
+			width:              u32::from(pane.width),
+			height:             u32::from(pane.height),
+			identity:           Some(pb::Identity::from(&pane.identity)),
+			cols:               u32::from(pane.cols),
+			rows:               u32::from(pane.rows),
+			exited:             pane.exited,
+			keep_open:          pane.keep_open,
+			prompt:             pane.prompt.map(prompt_code),
+			screen:             pane.screen.clone(),
+			history:            pane.history.clone(),
+			plugin:             pane.plugin.as_ref().map(pb::PluginLaunch::from),
+			limits:             pane.limits.as_ref().map(pb::TabLimits::from),
 		}
 	}
 }
@@ -1235,28 +1395,32 @@ impl TryFrom<pb::PaneState> for PaneState {
 
 	fn try_from(pb: pb::PaneState) -> Result<Self, DecodeError> {
 		Ok(Self {
-			pane:             pb.pane,
-			program:          pb.program,
-			args:             pb.args,
-			omp_session_file: pb.omp_session_file,
-			acp_session:      pb.acp_session,
-			command:          pb.command,
-			cut_off:          pb.cut_off,
-			resume:           pb.resume.into_iter().map(ResumeRecord::from).collect(),
-			saved_at_ms:      pb.saved_at_ms,
-			cwd:              pb.cwd,
-			width:            u16_of(pb.width)?,
-			height:           u16_of(pb.height)?,
-			identity:         identity_of(pb.identity)?,
-			cols:             u16_of(pb.cols)?,
-			rows:             u16_of(pb.rows)?,
-			exited:           pb.exited,
-			keep_open:        pb.keep_open,
-			prompt:           pb.prompt.as_deref().map(prompt_of),
-			screen:           pb.screen,
-			history:          pb.history,
-			plugin:           pb.plugin.map(PluginLaunch::from),
-			limits:           limits_of(pb.limits)?,
+			pane:               pb.pane,
+			program:            pb.program,
+			args:               pb.args,
+			omp_session_file:   pb.omp_session_file,
+			acp_session:        pb.acp_session,
+			command:            pb.command,
+			cut_off:            pb.cut_off,
+			resume:             pb.resume.into_iter().map(ResumeRecord::from).collect(),
+			saved_at_ms:        pb.saved_at_ms,
+			hibernated:         pb.hibernated,
+			keep_awake:         pb.keep_awake,
+			hibernate_snapshot: pb.hibernate_snapshot,
+			hibernate_draft:    pb.hibernate_draft,
+			cwd:                pb.cwd,
+			width:              u16_of(pb.width)?,
+			height:             u16_of(pb.height)?,
+			identity:           identity_of(pb.identity)?,
+			cols:               u16_of(pb.cols)?,
+			rows:               u16_of(pb.rows)?,
+			exited:             pb.exited,
+			keep_open:          pb.keep_open,
+			prompt:             pb.prompt.as_deref().map(prompt_of),
+			screen:             pb.screen,
+			history:            pb.history,
+			plugin:             pb.plugin.map(PluginLaunch::from),
+			limits:             limits_of(pb.limits)?,
 		})
 	}
 }

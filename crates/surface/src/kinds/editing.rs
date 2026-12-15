@@ -277,6 +277,35 @@ pub fn plan(
 	}
 }
 
+/// What `op` does at the caret (`cursor`, UTF-16) of a hibernated editor.
+///
+/// Where [`plan`] leaves the key to the program, typing inserts at the
+/// caret, the deletes take the
+/// grapheme, word or line start they reach, and a move without ⇧ moves the
+/// caret by logical lines. `None` for what has no local effect.
+pub fn plan_local(text: &str, cursor: usize, op: Op<'_>) -> Option<Plan> {
+	let at = cursor.min(len16(text));
+	let cmd = match op {
+		Op::Insert(typed) => {
+			return Some(Plan::Replace { from: at, to: at, text: typed.to_owned(), copy: None });
+		},
+		Op::Command(cmd) => cmd,
+	};
+	if let Some((m, false)) = Motion::of(cmd) {
+		let to = step(text, at, m);
+		return (to != at).then_some(Plan::Caret(to));
+	}
+	let (from, to) = match cmd {
+		EditCommand::DeleteBackward => (step(text, at, Motion::Left), at),
+		EditCommand::DeleteForward => (at, step(text, at, Motion::Right)),
+		EditCommand::DeleteWordBackward => (step(text, at, Motion::WordLeft), at),
+		EditCommand::DeleteWordForward => (at, step(text, at, Motion::WordRight)),
+		EditCommand::DeleteToLineStart => (step(text, at, Motion::LineStart), at),
+		_ => return None,
+	};
+	(from < to).then(|| Plan::Replace { from, to, text: String::new(), copy: None })
+}
+
 /// Moves `at` by motion `m` in `text` (UTF-16 offsets). `Up`/`Down` go by
 /// logical lines here, keeping the column: the fallback when layout cannot
 /// tell visual lines.

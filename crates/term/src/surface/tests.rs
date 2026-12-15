@@ -2,13 +2,14 @@
 //! by omp's reference applier), property tests and screen-level behavior of
 //! TSP surfaces.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use serde_json::{Value, json};
 
 use crate::{
-	Config, LiveQuery, ProgramFeatures, Screen, ScrollBy, StandIn, SurfaceBlind, SurfaceEnv,
-	SurfaceId, SurfaceState, surface::Document,
+	Config, DecodedChunk, FrozenSurfaceArchive, FrozenSurfaceHeader, LiveQuery, ProgramFeatures,
+	Screen, ScrollBy, StandIn, Surface, SurfaceBlind, SurfaceEnv, SurfaceId, SurfaceState,
+	surface::Document,
 };
 
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
@@ -197,6 +198,7 @@ fn run_fixture(path: &Path) -> Vec<String> {
 				SurfaceState::Live => "live",
 				SurfaceState::Suspended => "suspended",
 				SurfaceState::Closed => "closed",
+				SurfaceState::Hibernated => "hibernated",
 			})
 		});
 		if &got != want {
@@ -769,7 +771,7 @@ fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_sn
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	assert_eq!(s.surfaces().app(), Some("omp"));
 	let both =
-		ProgramFeatures { edit: true, undo: true, send: true, live_audio: false };
+		ProgramFeatures { edit: true, undo: true, send: true, live_audio: false, hibernate: false };
 	assert_eq!(s.surfaces().features(), both, "unknown features are ignored");
 	// A window attaching later restores the name and features without
 	// answering them.
@@ -899,7 +901,8 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"window",
 			"jobs",
 			"inline",
-			"hold"
+			"hold",
+			"hibernate"
 		])
 	);
 	let kinds = reply["kinds"].as_array().expect("the kinds");
@@ -2765,4 +2768,458 @@ fn a_document_read_anew_at_the_same_sequence_is_a_revision_no_reader_has_seen() 
 	assert_eq!(node.version(), restored.get("a").expect("a").version());
 	assert_ne!(replayed.node_epoch(node), back);
 	assert_ne!(node.prop("text"), restored.get("a").expect("a").prop("text"));
+}
+
+/// A chat surface `s1` holding `turns` turns in `main` (a prompt `p{n}` and
+/// work blocks `w{n}.0` to `w{n}.2`, each with a text child), a composer
+/// in `dock` (editor `ed`, focused) and a toast in `layer`.
+fn hibernation_screen(turns: usize) -> Screen {
+	let mut s = screen(80, 24, 100, 1 << 24);
+	s.feed(&msg("o", &json!({"id": "s1", "chat": true})));
+	let mut ops = vec![
+		json!(["add", "main", "s1", null, {"id": "main", "k": "col"}]),
+		json!(["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "draft"}},
+			]},
+		]}]),
+		json!(["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "toast", "k": "toast", "p": {"text": "saved"}},
+		]}]),
+	];
+	for turn in 0..turns {
+		let prompt = format!("p{turn}");
+		ops.push(json!(["add", prompt, "main", null, {
+			"id": prompt, "k": "text", "p": {"chatPart": "prompt", "text": format!("Question {turn}")},
+		}]));
+		for work in 0..3 {
+			let id = format!("w{turn}.{work}");
+			ops.push(json!(["add", id, "main", null, {"id": id, "k": "col", "c": [
+				{"id": format!("{id}.t"), "k": "text", "p": {"text": format!("Answer {turn} part {work} Needle")}},
+			]}]));
+		}
+	}
+	ops.push(json!(["focus", "ed"]));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": ops})));
+	s
+}
+
+/// The newest surface `s1`.
+fn surface_s1(s: &Screen) -> &Surface {
+	s.surfaces()
+		.iter()
+		.rev()
+		.find(|x| x.id() == "s1")
+		.expect("s1")
+}
+
+/// The ids of `main`'s blocks, in order.
+fn main_ids(doc: &Document) -> Vec<String> {
+	doc.get("main")
+		.expect("main")
+		.children()
+		.iter()
+		.map(|id| id.to_string())
+		.collect()
+}
+
+/// The archive of [`hibernation_screen`]'s ten turns in chunks of at least
+/// six blocks: two turns (eight blocks) each.
+fn ten_turn_archive() -> (Vec<String>, FrozenSurfaceArchive) {
+	let s = hibernation_screen(10);
+	let surface = surface_s1(&s);
+	let archive = FrozenSurfaceArchive::from_surface(surface, &HashMap::<String, f32>::new(), 6)
+		.expect("a main region");
+	(main_ids(surface.doc()), archive)
+}
+
+#[test]
+fn chunks_end_only_before_a_prompt_so_no_turn_is_split() {
+	let (ids, archive) = ten_turn_archive();
+	let header = &archive.header;
+	assert_eq!(header.total_blocks, 40);
+	assert_eq!(header.chunks.len(), 5, "{:?}", header.chunks);
+	let mut start = 0;
+	for (at, meta) in header.chunks.iter().enumerate() {
+		let chunk = archive.decode_chunk(meta.index).expect("decodes");
+		assert_eq!(meta.index as usize, at);
+		assert_eq!(meta.start_block, start);
+		assert_eq!(meta.block_count as usize, chunk.top_ids.len());
+		assert_eq!(meta.prompt_count, 2);
+		assert!(chunk.top_ids[0].starts_with('p'), "a chunk starts a turn: {:?}", chunk.top_ids);
+		assert_eq!(chunk.top_ids.len() % 4, 0, "whole turns only");
+		assert_eq!(meta.first_block_id, chunk.top_ids[0]);
+		assert_eq!(&meta.last_block_id, chunk.top_ids.last().expect("blocks"));
+		assert!(meta.estimated_height_px >= 40.0 * 8.0);
+		let start_at = start as usize;
+		assert_eq!(chunk.top_ids, ids[start_at..start_at + chunk.top_ids.len()]);
+		start += meta.block_count;
+	}
+	// A target over the whole transcript keeps it in one chunk.
+	let s = hibernation_screen(3);
+	let one = FrozenSurfaceArchive::from_surface(surface_s1(&s), &HashMap::<String, f32>::new(), 64)
+		.expect("a main region");
+	assert_eq!(one.header.chunks.len(), 1);
+	// Measured heights win over the estimate.
+	let heights: HashMap<String, f32> = main_ids(surface_s1(&s).doc())
+		.into_iter()
+		.map(|id| (id, 10.0))
+		.collect();
+	let measured =
+		FrozenSurfaceArchive::from_surface(surface_s1(&s), &heights, 64).expect("a main region");
+	assert!((measured.header.chunks[0].estimated_height_px - 120.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn an_archive_round_trips_and_is_searched_without_building_it() {
+	let (_, archive) = ten_turn_archive();
+	let bytes = archive.encode();
+	assert_eq!(FrozenSurfaceArchive::decode(&bytes).as_ref(), Some(&archive));
+	assert!(FrozenSurfaceArchive::decode(&bytes[..bytes.len() - 1]).is_none(), "truncated");
+	let mut old = bytes;
+	old[..8].copy_from_slice(b"TSFA0001");
+	assert!(FrozenSurfaceArchive::decode(&old).is_none(), "another format");
+	let header = FrozenSurfaceHeader::decode(&archive.encode_header()).expect("header");
+	assert_eq!(header, archive.header);
+	assert_eq!(header.focus.as_deref(), Some("ed"));
+	let raw = archive.raw_chunk(1).expect("chunk 1");
+	let chunk = DecodedChunk::decode(1, raw).expect("decodes");
+	assert_eq!(chunk.index, 1);
+	assert_eq!(chunk.top_ids[0], "p2");
+	assert_eq!(chunk.nodes[1]["c"][0]["p"]["text"], "Answer 2 part 0 Needle");
+	assert_eq!(archive.decode_chunk(1), Some(chunk));
+	assert!(archive.raw_chunk(5).is_none());
+	assert!(DecodedChunk::decode(0, b"junk").is_none());
+
+	let sensitive = archive.search_text("Needle", true, &[]);
+	assert_eq!(sensitive.len(), 30);
+	assert!(
+		sensitive
+			.iter()
+			.all(|hit| hit.count == 1 && hit.block_id.starts_with('w'))
+	);
+	assert!(archive.search_text("needle", true, &[]).is_empty());
+	assert_eq!(archive.search_text("needle", false, &[]), sensitive);
+	let hits = archive.search_text("question 7", false, &[]);
+	assert_eq!(hits.len(), 1);
+	assert_eq!((hits[0].chunk, hits[0].block_id.as_str()), (3, "p7"));
+	assert!(archive.search_text("", false, &[]).is_empty());
+	assert!(archive.search_text("question 7", false, &[3]).is_empty());
+}
+
+#[test]
+fn a_paged_surface_splices_chunks_in_order_and_evicts_them_whole() {
+	let (ids, archive) = ten_turn_archive();
+	let key = SurfaceId::new(99).expect("nonzero");
+	let tail = [archive.decode_chunk(4).expect("chunk 4")];
+	let mut surface = Surface::from_frozen_tail(key, &archive.header, &tail);
+	assert_eq!(surface.state(), SurfaceState::Hibernated);
+	assert!(surface.has_dock() && !surface.is_open() && !surface.listens());
+	assert!(surface.chat());
+	assert_eq!(main_ids(surface.doc()), ids[32..]);
+	assert_eq!(surface.doc().focus(), Some("ed"));
+	assert!(surface.doc().get("layer").is_none(), "layer is never frozen");
+	assert_eq!(surface.loaded_chunk_ids(4), Some(&ids[32..]));
+
+	for index in [1, 3, 2, 0] {
+		let chunk = archive.decode_chunk(index).expect("chunk");
+		assert!(surface.splice_chunk(chunk), "chunk {index}");
+	}
+	assert!(!surface.splice_chunk(archive.decode_chunk(2).expect("chunk")), "already loaded");
+	let mut out_of_range = archive.decode_chunk(2).expect("chunk");
+	out_of_range.index = 9;
+	assert!(!surface.splice_chunk(out_of_range));
+	assert_eq!(main_ids(surface.doc()), ids, "the transcript's own order");
+	surface.doc().check();
+
+	let epoch = surface.doc().epoch();
+	assert!(surface.evict_chunk(2, Some(512.0)));
+	assert!(surface.doc().epoch().newer_than(Some(epoch)));
+	assert!(surface.doc().get("w4.0").is_none());
+	assert!(surface.doc().get("w4.0.t").is_none(), "descendants go too");
+	assert_eq!(main_ids(surface.doc()).len(), 32);
+	let paged = surface.paged().expect("paged");
+	assert!((paged.chunks[2].estimated_height_px - 512.0).abs() < f32::EPSILON);
+	assert!(!paged.is_loaded(2));
+	assert_eq!(paged.chunk_of_block("w6.1"), Some(3));
+	assert_eq!(paged.chunk_of_block("w4.1"), None);
+	assert!(!surface.evict_chunk(2, Some(1.0)), "idempotent");
+	let paged = surface.paged().expect("paged");
+	assert!((paged.chunks[2].estimated_height_px - 512.0).abs() < f32::EPSILON);
+	assert_eq!(surface.loaded_chunk_ids(2), None);
+	surface.doc().check();
+
+	assert!(surface.splice_chunk(archive.decode_chunk(2).expect("chunk")));
+	assert_eq!(main_ids(surface.doc()), ids);
+	surface.doc().check();
+}
+
+#[test]
+fn a_page_read_uses_archive_relative_offsets_and_respects_section_bounds() {
+	use std::io::Cursor;
+
+	let (_, archive) = ten_turn_archive();
+	let encoded = archive.encode();
+	let mut file = Cursor::new([b"earlier sections".as_slice(), &encoded, b"following"].concat());
+	let start = b"earlier sections".len() as u64;
+	let len = encoded.len() as u64;
+	file.set_position(start);
+	let bytes = FrozenSurfaceArchive::read_chunk(&mut file, len, 2)
+		.unwrap()
+		.unwrap();
+	assert_eq!(bytes, archive.raw_chunk(2).unwrap());
+	let end = file.position() - start;
+	assert!(end < len, "reading a middle page stops before the next one");
+	file.set_position(start);
+	assert!(FrozenSurfaceArchive::read_chunk(&mut file, end - 1, 2).is_err());
+	file.set_position(start);
+	assert!(
+		FrozenSurfaceArchive::read_chunk(&mut file, len, 5)
+			.unwrap()
+			.is_none()
+	);
+}
+
+#[test]
+fn frozen_find_matches_styled_runs_data_and_unicode_without_decoding_pages() {
+	let mut s = hibernation_screen(1);
+	s.feed(&msg(
+		"f",
+		&json!({"sf":"s1", "s":2, "ops":[
+			["set", "p0", {
+				"spans":[{"t":"spa"},{"t":"ns Σ"}], "head":[{"t":"Σ"}], "label":[{"t":"Σ"}],
+				"detail":[{"t":"Σ"}], "value":[{"t":"Σ"}], "title":"Σ", "lines":["Σ"],
+				"hunks":[{"lines":[{"text":"Σ"}]}]
+			}],
+			["add", "data", "main", null, {"id":"data","k":"table","p":{
+				"cols":[{"id":"first","head":"Heading"}],
+				"rows":[{"id":"row","cells":{"first":{"badge":{"text":"Σ"}}}}]
+			}}]
+		]}),
+	));
+	let live = surface_s1(&s);
+	let mut archive =
+		FrozenSurfaceArchive::from_surface(live, &HashMap::<String, f32>::new(), 10).unwrap();
+	let meta = &archive.header.chunks[0];
+	archive.chunk_data[..meta.byte_len as usize].fill(0);
+	assert!(archive.decode_chunk(0).is_none(), "search must not depend on the page payload");
+	let hot = crate::searchable_text(live.doc().get("p0").unwrap());
+	assert!(hot.contains("spans Σ"));
+	assert_eq!(hot.matches('Σ').count(), 8);
+	let hits = archive.search_text("ς", false, &[]);
+	assert_eq!(
+		hits
+			.iter()
+			.map(|h| (h.block_id.as_str(), h.count))
+			.collect::<Vec<_>>(),
+		[("p0", 8), ("data", 1)]
+	);
+	assert_eq!(archive.search_text("spans", true, &[])[0].block_id, "p0");
+	assert!(archive.search_text("ς", true, &[]).is_empty());
+}
+
+#[test]
+fn frozen_auxiliary_surfaces_close_without_losing_flow_history() {
+	let mut s = hibernation_screen(1);
+	let key = surface_s1(&s).key();
+	s.feed(&msg("o", &json!({"id":"flow","mode":"flow"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf":"flow","s":1,"ops":[
+			["add","main","flow",null,{"id":"main","k":"text","p":{"text":"earlier output"}}]
+		]}),
+	));
+	s.feed(&msg("o", &json!({"id":"cover","mode":"screen"})));
+	for archived in [None, Some(key)] {
+		let copy = Screen::restore(&s.save_hibernated(archived), Config::default()).unwrap();
+		assert!(copy.surfaces().live().is_none());
+		assert!(!copy.surfaces().listening());
+		assert_eq!(copy.owning_anchor().map(|(_, id)| id), Some(key));
+		assert_eq!(state_of(&copy, "cover"), None);
+		assert_eq!(state_of(&copy, "flow"), Some(SurfaceState::Closed));
+		let flow = copy.surfaces().iter().find(|s| s.id() == "flow").unwrap();
+		assert_eq!(flow.doc().node_text("main"), Some("earlier output"));
+	}
+	assert_eq!(state_of(&s, "cover"), Some(SurfaceState::Live));
+}
+
+#[test]
+fn a_frozen_anchor_in_history_rebinds_once_without_its_scrollback() {
+	let mut s = hibernation_screen(1);
+	let key = surface_s1(&s).key();
+	let archive =
+		FrozenSurfaceArchive::from_surface(surface_s1(&s), &HashMap::<String, f32>::new(), 4)
+			.unwrap();
+	s.feed(&[b'\n'; 30]);
+	let original = s.owning_anchor().unwrap();
+	assert!(original.0 < 0);
+	let saved = s.save_hibernated(Some(key));
+	let history = s.save_history();
+	let chunks = [archive.decode_chunk(0).unwrap()];
+	for early in [false, true] {
+		let mut tail = Screen::restore(&saved, Config::default()).unwrap();
+		if early {
+			tail.restore_history(&history).unwrap();
+		}
+		assert_eq!(tail.load_hibernated_surface(&archive.header, &chunks), key);
+		let owner = tail.owning_anchor().unwrap();
+		assert_eq!(owner.1, key);
+		if early {
+			assert_eq!(owner, original);
+		} else {
+			assert!(owner.0 >= 0);
+			let mirror = Screen::restore(&tail.save(), Config::default()).unwrap();
+			assert_eq!(mirror.owning_anchor(), Some(owner));
+			tail.restore_history(&history).unwrap();
+		}
+		assert_eq!(tail.anchors(), [owner]);
+		assert_eq!(surface_s1(&tail).doc().node_text("p0"), Some("Question 0"));
+	}
+}
+
+#[test]
+fn an_archived_session_reuses_its_anchor_and_keeps_earlier_surfaces() {
+	let mut s = hibernation_screen(1);
+	let first = surface_s1(&s).key();
+	s.feed(&msg("x", &json!({"id":"s1","keep":true})));
+	s.feed(b"\r\n$ ");
+	s.feed(&msg("o", &json!({"id":"next"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf":"next","s":1,"ops":[
+			["add","main","next",null,{"id":"main","k":"col","c":[
+				{"id":"last","k":"text","p":{"text":"last message"}}
+			]}]
+		]}),
+	));
+	let active = s.surfaces().active_inline().unwrap();
+	let key = active.key();
+	let archive =
+		FrozenSurfaceArchive::from_surface(active, &HashMap::<String, f32>::new(), 10).unwrap();
+	let anchors = s.anchors();
+	let owner = s.owning_anchor();
+	assert_eq!(owner.map(|(_, id)| id), Some(key));
+	let mut tail = Screen::restore(&s.save_hibernated(Some(key)), Config::default()).unwrap();
+	assert!(
+		tail
+			.surfaces()
+			.get(key)
+			.unwrap()
+			.doc()
+			.get("last")
+			.is_none()
+	);
+	let chunks = [archive.decode_chunk(0).unwrap()];
+	assert_eq!(tail.load_hibernated_surface(&archive.header, &chunks), key);
+	let mut client = Screen::restore(&tail.save(), Config::default()).unwrap();
+	assert_eq!(client.index_hibernated_surface(&archive.header, &[0]), Some(key));
+	assert_eq!(
+		client
+			.surfaces()
+			.get(key)
+			.unwrap()
+			.loaded_chunk_ids(0)
+			.unwrap(),
+		["last"]
+	);
+	assert_eq!(client.load_hibernated_surface(&archive.header, &chunks), key);
+	assert_eq!(client.anchors(), anchors);
+	assert_eq!(client.owning_anchor(), owner);
+	assert_eq!(client.surfaces().len(), 2);
+	assert_eq!(client.surfaces().get(first).unwrap().doc().node_text("p0"), Some("Question 0"));
+	assert_eq!(client.surfaces().get(key).unwrap().doc().node_text("last"), Some("last message"));
+}
+
+#[test]
+fn settled_blocks_can_still_be_trimmed_after_paging_and_adoption() {
+	let mut s = hibernation_screen(2);
+	s.feed(&msg(
+		"f",
+		&json!({"sf":"s1", "s":2, "ops":[
+			["settle","p0"], ["settle","w0.0.t"], ["settle","w0.0"]
+		]}),
+	));
+	let archive =
+		FrozenSurfaceArchive::from_surface(surface_s1(&s), &HashMap::<String, f32>::new(), 4)
+			.unwrap();
+	assert!(s.hibernate_live_surfaces());
+	let key = s.load_hibernated_surface(&archive.header, &[archive.decode_chunk(1).unwrap()]);
+	assert!(s.splice_surface_chunk(key, archive.decode_chunk(0).unwrap()));
+	s.feed(&msg("o", &json!({"id":"s1", "adopt":true})));
+	let live = s.surfaces().live().unwrap();
+	assert_eq!(settled(live.doc()), ["p0", "w0.0", "w0.0.t"]);
+	let mut doc = live.doc().clone();
+	assert_eq!(doc.evict_settled().as_deref(), Some("p0"));
+	assert_eq!(doc.evict_settled().as_deref(), Some("w0.0"));
+	assert!(doc.evict_settled().is_none(), "the first unsettled block stays");
+}
+
+#[test]
+fn a_hibernated_surface_keeps_main_and_dock_across_a_snapshot_and_is_adopted() {
+	let mut s = hibernation_screen(2);
+	assert!(s.hibernate_live_surfaces());
+	let surface = s.surfaces().hibernated().expect("hibernated");
+	let key = surface.key();
+	assert_eq!(surface.state(), SurfaceState::Hibernated);
+	assert_eq!(main_ids(surface.doc()).len(), 8);
+	assert!(surface.doc().get("ed").is_some(), "the dock stays");
+	assert!(surface.doc().get("layer").is_none() && surface.doc().get("toast").is_none());
+	assert_eq!(surface.doc().focus(), Some("ed"));
+	assert!(s.surfaces().live().is_none());
+	assert_eq!(s.surfaces().active_inline_id(), Some(key));
+	assert!(!s.surfaces().listening());
+	s.surface_event(&json!({"ev": "click", "sf": "s1", "id": "ed"}));
+	assert!(s.take_surface_input().is_empty(), "no program listens");
+	assert!(!s.hibernate_live_surfaces(), "nothing left to hibernate");
+
+	let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	let restored = copy.surfaces().hibernated().expect("stays hibernated");
+	assert_eq!(restored.key(), key);
+	assert_eq!(main_ids(restored.doc()), main_ids(surface_s1(&s).doc()));
+	assert_eq!(restored.doc().node_text("ed"), Some("draft"));
+	assert_eq!(restored.doc().focus(), Some("ed"));
+
+	s.feed(&msg("o", &json!({"id": "s1", "adopt": true, "chat": true})));
+	let live = s.surfaces().live().expect("adopted");
+	assert_eq!((live.key(), live.state()), (key, SurfaceState::Live));
+	assert_eq!(main_ids(live.doc()).len(), 8, "main stays");
+	assert!(live.doc().get("dock").is_none(), "the program sends its dock again");
+	assert!(s.surfaces().hibernated().is_none());
+
+	// The shell taking the pane closes a hibernated surface, kept.
+	let mut s = hibernation_screen(1);
+	s.hibernate_live_surfaces();
+	s.feed(b"\x1b]133;A\x07$ ");
+	let closed = surface_s1(&s);
+	assert_eq!(closed.state(), SurfaceState::Closed);
+	assert_eq!(main_ids(closed.doc()).len(), 4);
+	assert!(closed.doc().get("dock").is_none());
+}
+
+#[test]
+fn a_hibernated_composer_keeps_its_draft_edited_locally() {
+	let mut s = hibernation_screen(1);
+	let key = surface_s1(&s).key();
+	assert!(!s.set_hibernated_draft(key, "ed", "early".into(), 5), "only once hibernated");
+	let draft = surface_s1(&s).composer_draft().expect("a composer");
+	assert_eq!((draft.node_id.as_str(), draft.text.as_str()), ("ed", "draft"));
+	assert!(!draft.has_attachments);
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 2, "ops": [
+			["set", "ed", {"cursor": 0, "anchor": 2}],
+			["add", "att", "composer", null, {"id": "att", "k": "attachment", "p": {"name": "a.png"}}],
+		]}),
+	));
+	assert!(s.hibernate_live_surfaces());
+	let epoch = surface_s1(&s).doc().epoch();
+	assert!(s.set_hibernated_draft(key, "ed", "ȟ𝄞 words".into(), "ȟ𝄞".len()));
+	assert!(surface_s1(&s).doc().epoch().newer_than(Some(epoch)));
+	let node = surface_s1(&s).doc().get("ed").unwrap();
+	assert_eq!(node.prop("cursor"), Some(&json!(3)));
+	assert!(node.prop("anchor").is_none());
+	assert!(!s.set_hibernated_draft(key, "p0", "x".into(), 1), "not a dock field");
+	let draft = surface_s1(&s).composer_draft().expect("a composer");
+	assert_eq!(draft.text, "ȟ𝄞 words");
+	assert!(draft.has_attachments);
 }

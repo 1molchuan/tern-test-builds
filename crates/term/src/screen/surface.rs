@@ -37,12 +37,25 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Document, Hello, Kind, LiveQuery, MAX_BLOB, MAX_SHEETS, NamedMedia, Program,
-		ProgramFeatures, ProgramSheet, RelayedBlob, Surface, SurfaceBlind, SurfaceEnv, SurfaceFont,
-		SurfaceId, SurfaceMode, SurfaceState, Surfaces, blob_cache, decor_blobs,
+		Buffer, DecodedChunk, Document, FrozenSurfaceHeader, Hello, Kind, LiveQuery, MAX_BLOB,
+		MAX_SHEETS, NamedMedia, Program, ProgramFeatures, ProgramSheet, RelayedBlob, Surface,
+		SurfaceBlind, SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode, SurfaceState, Surfaces,
+		blob_cache, decor_blobs,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
+
+/// How a snapshot should replay the program's surfaces.
+#[derive(Clone, Copy)]
+pub(super) enum Snapshot {
+	/// Preserve the running program exactly.
+	Live,
+	/// Stop auxiliary surfaces, preserving the optional archived session's
+	/// anchor.
+	Frozen(Option<SurfaceId>),
+	/// Restore everything as closed scrollback.
+	History,
+}
 
 /// The protocol version this terminal speaks.
 const VERSION: u64 = 1;
@@ -51,7 +64,7 @@ const CREDITS: u64 = 2;
 /// Features the `hello` reply lists ([`Screen::surface_features`] leaves
 /// `tray` out while [`SurfaceEnv::no_tray`], and what the views cannot draw
 /// or report, [`Screen::set_surface_blind`]).
-const FEATURES: [&str; 17] = [
+const FEATURES: [&str; 18] = [
 	"blobs",
 	"settle",
 	"adopt",
@@ -69,6 +82,7 @@ const FEATURES: [&str; 17] = [
 	"jobs",
 	"inline",
 	"hold",
+	"hibernate",
 ];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
@@ -398,9 +412,9 @@ impl Screen {
 		out
 	}
 
-	/// The anchor of the live inline surface while it owns the pane, as
-	/// [`Screen::anchors`] reports it: a program in surface mode is shown
-	/// like one on the alternate screen, with no shell rows or scrollback
+	/// The anchor of the live or hibernated inline surface while it owns the
+	/// pane, as [`Screen::anchors`] reports it: a program in surface mode is
+	/// shown like one on the alternate screen, with no shell rows or scrollback
 	/// around its document. `None` while the surface is suspended (the grid
 	/// is handed back), closed, covered by a screen surface, or absent, and
 	/// for flow surfaces, which never own the pane. A screen surface standing
@@ -416,8 +430,10 @@ impl Screen {
 				stand_in.inline
 			}
 		} else {
-			let live = surfaces.live()?;
-			if live.mode() != SurfaceMode::Inline || live.state() != SurfaceState::Live {
+			let live = surfaces.live().or_else(|| surfaces.hibernated())?;
+			if live.mode() != SurfaceMode::Inline
+				|| !matches!(live.state(), SurfaceState::Live | SurfaceState::Hibernated)
+			{
 				return None;
 			}
 			live.key()
@@ -531,11 +547,209 @@ impl Screen {
 		}
 	}
 
+	/// The pane's program is being stopped to save resources: its
+	/// full-screen surfaces are discarded and an open flow surface closes
+	/// (kept), while its open inline session surface hibernates
+	/// ([`SurfaceState::Hibernated`]): `main` and `dock` stay, `layer` goes,
+	/// and nothing is sent to the program any more. A restarted program
+	/// takes it back with `o` `adopt:true`. False when there was no inline
+	/// surface to hibernate.
+	pub fn hibernate_live_surfaces(&mut self) -> bool {
+		self.touch();
+		let screens: Vec<SurfaceId> = self
+			.tsp
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.is_open() && s.mode == SurfaceMode::Screen)
+			.map(Surface::key)
+			.collect();
+		for key in screens {
+			self.remove_surface(key);
+		}
+		if let Some(key) = self.tsp.surfaces.open_in(Buffer::Main, SurfaceMode::Flow) {
+			self.close_surface(key, true);
+		}
+		let inline = self.tsp.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
+		self.tsp.surfaces.forget_program();
+		self.tsp.acks.clear();
+		let Some(key) = inline else {
+			return false;
+		};
+		let surface = self.tsp.surfaces.get_mut(key).expect("open surface");
+		surface.doc.hibernate();
+		surface.hibernated = true;
+		surface.closed = false;
+		surface.quiet = true;
+		self.surface_changed(key);
+		true
+	}
+
+	/// Shows a frozen transcript as a hibernated inline session surface
+	/// ([`Surface::from_frozen_tail`]) anchored at the cursor's row of the
+	/// main screen (the stashed one's last blank row while the alternate
+	/// screen is shown), its clocked ages counting from the screen's clock.
+	/// Reuses an existing frozen anchor; a different session closes, kept.
+	pub fn load_hibernated_surface(
+		&mut self,
+		header: &FrozenSurfaceHeader,
+		initial_chunks: &[DecodedChunk],
+	) -> SurfaceId {
+		self.touch();
+		let existing = self
+			.tsp
+			.surfaces
+			.hibernated()
+			.filter(|surface| surface.id() == header.surface_id)
+			.map(Surface::key);
+		let key = existing.unwrap_or_else(|| {
+			self.crash_close(Buffer::Main, SurfaceMode::Inline);
+			self.tsp.surfaces.allocate()
+		});
+		if existing.is_none() || self.tsp.surfaces.awaiting.contains(&key) {
+			self.anchor_hibernated(key);
+		}
+		let clock = self.tsp.surfaces.clock;
+		let mut surface = Surface::from_frozen_tail_at(key, header, initial_chunks, clock);
+		if !surface.sheets.is_empty() {
+			self.tsp.surfaces.sheets += 1;
+			surface.sheets_version = self.tsp.surfaces.sheets;
+		}
+		let mut named = Named::default();
+		for node in initial_chunks.iter().flat_map(|chunk| &chunk.nodes) {
+			named_subtree(node, &mut named);
+		}
+		let media = named_media(&surface, key, &named.media);
+		let blobs: Vec<String> = surface
+			.doc
+			.nodes()
+			.flat_map(|node| {
+				node
+					.prop("blob")
+					.and_then(Value::as_str)
+					.into_iter()
+					.chain(decor_blobs(node.prop("decor")))
+			})
+			.map(str::to_owned)
+			.collect();
+		if let Some(slot) = self.tsp.surfaces.get_mut(key) {
+			*slot = surface;
+		} else {
+			self.tsp.surfaces.insert(surface);
+		}
+		self.seek_blobs(blobs.iter().map(String::as_str));
+		self.events.extend(media.into_iter().map(Event::MediaNamed));
+		self.surface_changed(key);
+		key
+	}
+
+	/// With no history in a tail, rebind its session on the main grid. If
+	/// history arrives later, its old landmark no longer binds a second time.
+	fn anchor_hibernated(&mut self, key: SurfaceId) {
+		self.tsp.surfaces.awaiting.retain(|&id| id != key);
+		if let Some(stash) = self.scroll.main_stash.as_mut() {
+			let at = stash
+				.iter()
+				.rposition(holds_nothing)
+				.unwrap_or_else(|| stash.len().saturating_sub(1));
+			if let Some(line) = stash.get_mut(at) {
+				line.surface = Some(key);
+			}
+		} else {
+			self.anchor_inline(key);
+		}
+	}
+
+	/// Attaches the paging index to an already restored tail, with `loaded` in
+	/// document order.
+	pub fn index_hibernated_surface(
+		&mut self,
+		header: &FrozenSurfaceHeader,
+		loaded: &[u32],
+	) -> Option<SurfaceId> {
+		let key = self.tsp.surfaces.hibernated()?.key();
+		self.tsp.surfaces.get_mut(key)?.index_tail(header, loaded)?;
+		if self.tsp.surfaces.awaiting.contains(&key) {
+			self.anchor_hibernated(key);
+		}
+		self.touch();
+		self.surface_changed(key);
+		Some(key)
+	}
+
+	/// Splices `chunk` into the `main` of paged surface `key`
+	/// ([`Surface::splice_chunk`]), its clocked ages counting from the
+	/// screen's clock, and looks up the blobs it names.
+	pub fn splice_surface_chunk(&mut self, key: SurfaceId, chunk: DecodedChunk) -> bool {
+		let mut named = Named::default();
+		for node in &chunk.nodes {
+			named_subtree(node, &mut named);
+		}
+		let blobs: Vec<String> = named.blobs.iter().map(|&id| id.to_owned()).collect();
+		let media_ids: Vec<String> = named.media.iter().map(|&id| id.to_owned()).collect();
+		let clock = self.tsp.surfaces.clock;
+		let Some(surface) = self.tsp.surfaces.get_mut(key) else {
+			return false;
+		};
+		if !surface.splice_chunk_at(chunk, clock) {
+			return false;
+		}
+		let media_ids: Vec<&str> = media_ids.iter().map(String::as_str).collect();
+		let media = named_media(surface, key, &media_ids);
+		self.touch();
+		self.seek_blobs(blobs.iter().map(String::as_str));
+		self.events.extend(media.into_iter().map(Event::MediaNamed));
+		self.surface_changed(key);
+		true
+	}
+
+	/// Evicts chunk `index` from the `main` of paged surface `key`
+	/// ([`Surface::evict_chunk`]).
+	pub fn evict_surface_chunk(
+		&mut self,
+		key: SurfaceId,
+		index: u32,
+		measured_height_px: Option<f32>,
+	) -> bool {
+		let evicted = self
+			.tsp
+			.surfaces
+			.get_mut(key)
+			.is_some_and(|s| s.evict_chunk(index, measured_height_px));
+		if evicted {
+			self.touch();
+			self.surface_changed(key);
+		}
+		evicted
+	}
+
+	/// Sets the text the user typed into a hibernated surface's composer
+	/// field ([`Surface::set_local_draft`]).
+	pub fn set_hibernated_draft(
+		&mut self,
+		key: SurfaceId,
+		node_id: &str,
+		text: String,
+		cursor: usize,
+	) -> bool {
+		let set = self
+			.tsp
+			.surfaces
+			.get_mut(key)
+			.is_some_and(|s| s.set_local_draft(node_id, text, cursor));
+		if set {
+			self.touch();
+			self.surface_changed(key);
+		}
+		set
+	}
+
 	/// The pane's program exited: every open surface closes as if with
 	/// `keep:true` (full-screen ones are discarded, inline and flow ones
 	/// kept), so the dead pane still
 	/// shows the transcript, and nothing answers the program any more until
-	/// something asks or opens a surface.
+	/// something asks or opens a surface. A hibernated surface is not open
+	/// and stays hibernated.
 	pub fn close_live_surfaces(&mut self) {
 		self.touch();
 		self.tsp.surfaces.forget_program();
@@ -560,16 +774,42 @@ impl Screen {
 	/// closes, kept), as do seeded surfaces ([`Screen::seed_surfaces`]),
 	/// which are no program's. Nothing answers the program any more until
 	/// something asks or opens a surface (an `adopt` after `fg` hears `gone`
-	/// and starts over).
+	/// and starts over). A hibernated surface is no running program's
+	/// either: the shell taking the pane closes it, kept like one closed
+	/// with `keep:true` (its `dock` goes), so its transcript stays and a
+	/// program started from the shell can still adopt it.
 	pub(super) fn discard_surfaces(&mut self) {
 		self.tsp.surfaces.forget_program();
+		let hibernated: Vec<SurfaceId> = self
+			.tsp
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.hibernated)
+			.map(Surface::key)
+			.collect();
+		if self
+			.tsp
+			.inline_undo
+			.as_ref()
+			.is_some_and(|(key, _)| hibernated.contains(key))
+		{
+			self.tsp.inline_undo = None;
+		}
+		for &key in &hibernated {
+			self.close_hibernated(key);
+		}
 		self.release_inline_anchor();
 		let all: Vec<SurfaceId> = self
 			.tsp
 			.surfaces
 			.list
 			.iter()
-			.filter(|s| !matches!(s.mode, SurfaceMode::Block | SurfaceMode::Flow) && !s.seeded)
+			.filter(|s| {
+				!matches!(s.mode, SurfaceMode::Block | SurfaceMode::Flow)
+					&& !s.seeded
+					&& !hibernated.contains(&s.key)
+			})
 			.map(Surface::key)
 			.collect();
 		for key in all {
@@ -885,13 +1125,23 @@ impl Screen {
 		surface.stands_in = mode == SurfaceMode::Screen && opening.inline;
 		surface.seeded = self.tsp.surfaces_restoring && message.param("seeded").is_some();
 		self.tsp.surfaces.insert(surface);
+		// A hibernated surface replays open, so its frames apply, and
+		// hibernates once the replay is done (`restore_surfaces`).
+		if restored.is_some() && mode == SurfaceMode::Inline && message.param("hibernated").is_some()
+		{
+			self.tsp.surfaces.hibernating.push(key);
+		}
 		self.surface_changed(key);
 	}
 
-	/// `o` with `adopt`: reopen the newest closed inline surface with this
-	/// id (`quiet` with `listen:false`, `closable`, `chat` and `font` as
-	/// the open says), or tell the program it is gone unless it doesn't
-	/// listen.
+	/// `o` with `adopt`: reopen the newest closed or hibernated inline
+	/// surface with this id (`quiet` with `listen:false`, `closable`, `chat`
+	/// and `font` as the open says), or tell the program it is gone unless
+	/// it doesn't listen. A hibernated one gives up its `dock` and focus as
+	/// [`Document::close`] does for a closed one (the program sends its
+	/// live composer again; hosts read [`Surface::composer_draft`] before
+	/// waking it), keeping `main`; its paging ends once every chunk is
+	/// loaded.
 	fn surface_adopt(&mut self, id: &str, opening: Opening) {
 		let Opening { title, role, quiet, closable, chat, inline: _, font } = opening;
 		let open = self.tsp.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
@@ -906,7 +1156,9 @@ impl Screen {
 			.list
 			.iter()
 			.rev()
-			.find(|s| s.closed && !s.seeded && s.mode == SurfaceMode::Inline && s.id == id)
+			.find(|s| {
+				(s.closed || s.hibernated) && !s.seeded && s.mode == SurfaceMode::Inline && s.id == id
+			})
 			.map(Surface::key);
 		let Some(key) = found else {
 			if !quiet {
@@ -914,8 +1166,17 @@ impl Screen {
 			}
 			return;
 		};
+		// Closed first, so the crash-close of what it replaces leaves it.
+		self.close_hibernated(key);
 		self.crash_close(Buffer::Main, SurfaceMode::Inline);
 		let surface = self.tsp.surfaces.get_mut(key).expect("found above");
+		if surface
+			.paged
+			.as_ref()
+			.is_some_and(|paged| paged.loaded.len() == paged.chunks.len())
+		{
+			surface.paged = None;
+		}
 		surface.closed = false;
 		surface.quiet = quiet;
 		surface.closable = closable;
@@ -992,23 +1253,7 @@ impl Screen {
 		let media: Vec<NamedMedia> = if restoring {
 			Vec::new()
 		} else {
-			named
-				.media
-				.iter()
-				.filter_map(|&id| {
-					let node = surface
-						.doc
-						.get(id)
-						.filter(|n| matches!(n.kind(), Kind::Media))?;
-					let text = |prop| node.prop(prop).and_then(Value::as_str);
-					Some(NamedMedia {
-						surface: key,
-						node:    id.to_owned(),
-						path:    text("path").filter(|p| !p.is_empty())?.to_owned(),
-						rev:     text("rev").map(str::to_owned),
-					})
-				})
-				.collect()
+			named_media(surface, key, &named.media)
 		};
 		self.seek_blobs(named.blobs);
 		self.events.extend(media.into_iter().map(Event::MediaNamed));
@@ -1151,17 +1396,43 @@ impl Screen {
 		}
 	}
 
+	/// A hibernated surface closes, kept: it gives up its `dock` and focus
+	/// ([`Document::close`]) and stays adoptable.
+	fn close_hibernated(&mut self, key: SurfaceId) {
+		let Some(surface) = self.tsp.surfaces.get_mut(key).filter(|s| s.hibernated) else {
+			return;
+		};
+		surface.hibernated = false;
+		surface.closed = true;
+		surface.doc.close();
+		self.surface_changed(key);
+	}
+
 	/// Crash-closes what a new surface of `mode` in `buffer` replaces. A
 	/// screen surface replaces the buffer's screen surface and only covers
 	/// its inline one, which stays live beneath. An inline surface (a
-	/// program starting its session) replaces the inline surface and
-	/// discards any screen surface still covering it. A flow surface only
-	/// replaces the flow surface, which the others leave alone.
+	/// program starting its session) replaces the inline surface, a
+	/// hibernated one included (closed, kept), and discards any screen
+	/// surface still covering it. A flow surface only replaces the flow
+	/// surface, which the others leave alone.
 	fn crash_close(&mut self, buffer: Buffer, mode: SurfaceMode) {
 		if mode == SurfaceMode::Inline
 			&& let Some(key) = self.tsp.surfaces.open_in(buffer, SurfaceMode::Screen)
 		{
 			self.close_surface(key, false);
+		}
+		if mode == SurfaceMode::Inline {
+			let hibernated: Vec<SurfaceId> = self
+				.tsp
+				.surfaces
+				.list
+				.iter()
+				.filter(|s| s.hibernated && s.buffer == buffer)
+				.map(Surface::key)
+				.collect();
+			for key in hibernated {
+				self.close_hibernated(key);
+			}
 		}
 		if let Some(key) = self.tsp.surfaces.open_in(buffer, mode) {
 			self.close_surface(key, true);
@@ -1547,21 +1818,25 @@ impl Screen {
 	}
 
 	/// Every surface as TSP messages that rebuild it through the parser: a
-	/// synthetic `o` binding its anchor row (`key=`), its stylesheets (`s`),
-	/// one `f` adding the document with its settle hints,
-	/// focus and suspension, and `x` for closed ones. Closed surfaces come
-	/// first so the open ones end up open.
+	/// synthetic `o` binding its anchor row (`key=`, and `hibernated=1` for
+	/// a hibernated one), its stylesheets (`s`), one `f` adding the document
+	/// with its settle hints, focus and suspension, and `x` for closed ones.
+	/// Closed surfaces come first, then hibernated ones (which replay open,
+	/// so an `o` after them would close them), so the open ones end up open.
 	/// Clocked ages are advanced to the current clock (a stopped `elapsed`
 	/// keeps the age it was sent, as it no longer counts). A listening
 	/// program's `hello` goes first, so the restored screen knows its name
 	/// and features ([`Surfaces::app`], [`Surfaces::features`]; the restore
 	/// drops the reply).
-	pub(super) fn surfaces_snapshot(&self) -> Vec<u8> {
+	pub(super) fn surfaces_snapshot(&self, snapshot: Snapshot) -> Vec<u8> {
 		let mut out = Vec::new();
 		let said = self.tsp.surfaces.program.hello();
 		let app = said.and_then(|said| said.app.as_deref());
 		let features = said.map_or_default(|said| said.features).names();
-		if self.tsp.surfaces.listening() && (app.is_some() || !features.is_empty()) {
+		if matches!(snapshot, Snapshot::Live)
+			&& self.tsp.surfaces.listening()
+			&& (app.is_some() || !features.is_empty())
+		{
 			let mut hello = json!({"q": "hello", "v": [VERSION]});
 			if let Some(app) = app {
 				hello["app"] = json!(app);
@@ -1577,6 +1852,7 @@ impl Screen {
 			.list
 			.iter()
 			.filter(|s| s.closed)
+			.chain(self.tsp.surfaces.list.iter().filter(|s| s.hibernated))
 			.chain(
 				self
 					.tsp
@@ -1593,7 +1869,7 @@ impl Screen {
 					.iter()
 					.filter(|s| s.is_open() && s.buffer == Buffer::Alt),
 			);
-		out.extend(self.surface_messages(order, false));
+		out.extend(self.surface_messages(order, snapshot));
 		out
 	}
 
@@ -1611,7 +1887,7 @@ impl Screen {
 			.list
 			.iter()
 			.filter(|s| s.mode != SurfaceMode::Screen && s.buffer == Buffer::Main);
-		(self.tsp.surfaces.next, self.surface_messages(order, true))
+		(self.tsp.surfaces.next, self.surface_messages(order, Snapshot::History))
 	}
 
 	/// Replays [`Screen::history_surfaces`] into this screen before the
@@ -1635,10 +1911,16 @@ impl Screen {
 	fn surface_messages<'a>(
 		&self,
 		order: impl Iterator<Item = &'a Surface>,
-		close: bool,
+		snapshot: Snapshot,
 	) -> Vec<u8> {
 		let mut out = Vec::new();
 		for (n, surface) in order.enumerate() {
+			let frozen = matches!(snapshot, Snapshot::Frozen(_));
+			if frozen && surface.mode == SurfaceMode::Screen {
+				continue;
+			}
+			let close =
+				matches!(snapshot, Snapshot::History) || (frozen && surface.mode == SurfaceMode::Flow);
 			let mut open = Map::new();
 			open.insert("id".into(), surface.id.clone().into());
 			let mode = match surface.mode {
@@ -1675,8 +1957,18 @@ impl Screen {
 				"m"
 			};
 			let seeded = if surface.seeded { ";seeded=1" } else { "" };
-			let params = format!("key={};buf={buf}{seeded}", surface.key.get());
+			let detached = matches!(snapshot, Snapshot::Frozen(Some(key)) if key == surface.key);
+			let session = frozen && surface.mode == SurfaceMode::Inline && surface.is_open();
+			let hibernated = if (surface.hibernated || session) && !close {
+				";hibernated=1"
+			} else {
+				""
+			};
+			let params = format!("key={};buf={buf}{seeded}{hibernated}", surface.key.get());
 			out.extend_from_slice(&wire::encode_with("o", &params, &Value::Object(open)));
+			if detached {
+				continue;
+			}
 			for (i, sheet) in surface.sheets.iter().enumerate() {
 				let body = json!({"sf": surface.id, "name": sheet.name, "css": sheet.css});
 				chunked(&mut out, "s", &format!("c=css{n}-{i}"), body.to_string().as_bytes());
@@ -1701,6 +1993,9 @@ impl Screen {
 			}
 			memo.finish();
 			drop(memo);
+			if frozen && surface.mode == SurfaceMode::Block && super::lens::block_running(doc) {
+				push_op(&mut frame, &json!(["set", "b", {"state": "done", "age": null}]));
+			}
 			for id in doc.settled_ids() {
 				push_op(&mut frame, &json!(["settle", &*id]));
 			}
@@ -1730,6 +2025,17 @@ impl Screen {
 		self.tsp.surfaces_restoring = true;
 		self.feed(bytes);
 		self.tsp.surfaces_restoring = false;
+		let hibernating = std::mem::take(&mut self.tsp.surfaces.hibernating);
+		for key in &hibernating {
+			if let Some(surface) = self.tsp.surfaces.get_mut(*key).filter(|s| s.is_open()) {
+				surface.doc.hibernate();
+				surface.hibernated = true;
+				surface.quiet = true;
+			}
+		}
+		if !hibernating.is_empty() && !self.tsp.surfaces.listening() {
+			self.tsp.surfaces.forget_program();
+		}
 		for surface in &mut self.tsp.surfaces.list {
 			surface.doc.mark_restored();
 		}
@@ -1812,39 +2118,60 @@ fn queue_ack(acks: &mut Vec<(SurfaceId, u64)>, s: &Surface, seq: u64) {
 	}
 }
 
+/// The `media` nodes among `ids` in `surface` (handle `key`) that name a
+/// file, as [`Event::MediaNamed`] reports them.
+fn named_media(surface: &Surface, key: SurfaceId, ids: &[&str]) -> Vec<NamedMedia> {
+	ids.iter()
+		.filter_map(|&id| {
+			let node = surface
+				.doc
+				.get(id)
+				.filter(|n| matches!(n.kind(), Kind::Media))?;
+			let text = |prop| node.prop(prop).and_then(Value::as_str);
+			Some(NamedMedia {
+				surface: key,
+				node:    id.to_owned(),
+				path:    text("path").filter(|p| !p.is_empty())?.to_owned(),
+				rev:     text("rev").map(str::to_owned),
+			})
+		})
+		.collect()
+}
+
+/// What the nodes of wire subtree `node` name.
+fn named_subtree<'a>(node: &'a Value, out: &mut Named<'a>) {
+	let kind = node.get("k").and_then(Value::as_str);
+	let props = node.get("p");
+	if kind == Some(Kind::Image.as_str())
+		&& let Some(blob) = props.and_then(|p| p.get("blob")).and_then(Value::as_str)
+	{
+		out.blobs.push(blob);
+	}
+	if (kind == Some(Kind::Editor.as_str()) || kind == Some(Kind::Input.as_str()))
+		&& let Some(props) = props
+	{
+		out.blobs.extend(decor_blobs(props.get("decor")));
+	}
+	if kind == Some(Kind::Media.as_str())
+		&& let Some(id) = node.get("id").and_then(Value::as_str)
+	{
+		out.media.push(id);
+	}
+	for child in node
+		.get("c")
+		.and_then(Value::as_array)
+		.into_iter()
+		.flatten()
+	{
+		named_subtree(child, out);
+	}
+}
+
 /// What the `image`, `media`, `editor` and `input` nodes a frame's `ops` add
 /// (with their subtrees) or point elsewhere (`set` of an image's `blob`, a
 /// field's `decor`, a media node's `path` or `rev`) name; `doc` is the
 /// document after the frame.
 fn named<'a>(ops: &'a [Value], doc: &Document) -> Named<'a> {
-	/// What the nodes of wire subtree `node` name.
-	fn subtree<'a>(node: &'a Value, out: &mut Named<'a>) {
-		let kind = node.get("k").and_then(Value::as_str);
-		let props = node.get("p");
-		if kind == Some(Kind::Image.as_str())
-			&& let Some(blob) = props.and_then(|p| p.get("blob")).and_then(Value::as_str)
-		{
-			out.blobs.push(blob);
-		}
-		if (kind == Some(Kind::Editor.as_str()) || kind == Some(Kind::Input.as_str()))
-			&& let Some(props) = props
-		{
-			out.blobs.extend(decor_blobs(props.get("decor")));
-		}
-		if kind == Some(Kind::Media.as_str())
-			&& let Some(id) = node.get("id").and_then(Value::as_str)
-		{
-			out.media.push(id);
-		}
-		for child in node
-			.get("c")
-			.and_then(Value::as_array)
-			.into_iter()
-			.flatten()
-		{
-			subtree(child, out);
-		}
-	}
 	let mut out = Named::default();
 	for op in ops {
 		let Some(args) = op.as_array() else {
@@ -1853,7 +2180,7 @@ fn named<'a>(ops: &'a [Value], doc: &Document) -> Named<'a> {
 		match args.first().and_then(Value::as_str) {
 			Some("add") => {
 				if let Some(node) = args.get(4) {
-					subtree(node, &mut out);
+					named_subtree(node, &mut out);
 				}
 			},
 			Some("set") => {

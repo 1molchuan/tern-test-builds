@@ -1,6 +1,59 @@
 use super::*;
 use crate::session::hosts::HostState;
 
+#[cfg(desktop)]
+#[test]
+fn restart_is_one_replacement_even_if_the_mirror_missed_the_wake() {
+	use crate::daemon::{
+		client,
+		identity::Identity,
+		wire::{Request, VERSION},
+	};
+
+	let (client, sent) = client::recording(VERSION, None);
+	let mut session = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+	session.attach(client, Welcome {
+		ids:      1,
+		layout:   None,
+		identity: Identity::local(),
+		conn:     1,
+		build:    None,
+		version:  VERSION,
+		plugins:  None,
+		window:   Some(String::new()),
+	});
+	session.set_wake(stencil_thread::Wake::Noop);
+	let id = session.focus_id().unwrap();
+	for (asleep, waking) in [(true, true), (true, false), (false, false)] {
+		let pane = session.pane_mut(id).unwrap();
+		pane.hibernated = asleep;
+		pane.waking = waking;
+		sent.lock().clear();
+		session.restart(id);
+		let sent = sent.lock();
+		let mut commands = sent.iter().filter(|r| {
+			matches!(r, Request::Kill { .. } | Request::Spawn(_) | Request::RestartPane { .. })
+		});
+		assert!(
+			matches!(commands.next(), Some(Request::RestartPane { spawn }) if spawn.pane == native(id))
+		);
+		assert!(commands.next().is_none(), "no race window between kill and spawn");
+	}
+}
+
+#[cfg(desktop)]
+#[test]
+fn sleeping_paste_keeps_image_only_clipboard_data() {
+	use stencil_term::Link;
+	let (client, sent) = crate::daemon::client::recording(crate::daemon::wire::VERSION, None);
+	let mut link = Asleep { pane: 17, client, input: Default::default() };
+	link.paste("", vec![("image/png".into(), vec![7, 8, 9])]);
+	assert!(matches!(sent.lock().as_slice(),
+		[crate::daemon::wire::Request::Paste { pane: 17, text, flavors }]
+		if text.is_empty() && flavors.len() == 1 && flavors[0].0 == "image/png"
+			&& flavors[0].1.as_ref() == [7, 8, 9]));
+}
+
 /// A remote host whose connection drops says so unless its notices are
 /// off (that host's, or every host's); its status says it either way.
 #[test]
@@ -367,6 +420,9 @@ fn stopping_the_daemon_spares_only_resting_panes() {
 		omp_session_file: None,
 		quiet_ms:         0,
 		working:          false,
+		hibernated:       false,
+		can_sleep:        false,
+		keep_awake:       false,
 	};
 	let proc = |pid: u32, name: &str| Proc {
 		pid,
@@ -445,6 +501,9 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 			omp_session_file: None,
 			quiet_ms: 0,
 			working: false,
+			hibernated: false,
+			can_sleep: false,
+			keep_awake: false,
 		}],
 		clients:  Vec::new(),
 		revision: 0,
@@ -463,6 +522,7 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 	let (third, relisted) = flume::unbounded();
 	s.ask_again(host, Vec::new(), |_| Some(relisted));
 	assert!(s.hear_events(host, vec![moved("/c")]));
+	s.hear_sleep_state(host, pane, true, true);
 	third.send(inspect("/b")).expect("send");
 	s.hear_host(host);
 	assert_eq!(cwd(&s), PathBuf::from("/c"), "the move after the question stands");
@@ -471,6 +531,14 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 	first.send(inspect("/old")).expect("send");
 	s.hear_host(host);
 	assert_eq!(cwd(&s), PathBuf::from("/c"), "the first answer is stale");
+	let current = s.pane(id).unwrap();
+	assert!(current.keep_awake && current.can_sleep, "older inspections must not undo a pin");
+	let (latest, relisted) = flume::unbounded();
+	s.ask_again(host, Vec::new(), |_| Some(relisted));
+	latest.send(inspect("/c")).unwrap();
+	s.hear_host(host);
+	let current = s.pane(id).unwrap();
+	assert!(!current.keep_awake && !current.can_sleep, "a new inspection can update the pin");
 }
 
 #[test]

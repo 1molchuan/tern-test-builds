@@ -634,6 +634,83 @@ pub enum Update {
 		/// The request (`open::Request` JSON).
 		request: String,
 	},
+	/// Pane `pane` sleeps ([`wire::Reply::Hibernated`]): its program
+	/// stopped and its surface lives on the daemon's disk; the window shows
+	/// it from `header`, `tail_screen` and `initial_chunks`, and pulls older
+	/// chunks with [`Client::surface_chunk`].
+	Hibernated {
+		/// The pane.
+		pane:             u64,
+		/// This hibernation's identity, for chunk and search requests.
+		snapshot:         u64,
+		/// The title its program last set.
+		title:            String,
+		/// Its working directory.
+		cwd:              String,
+		/// Columns.
+		cols:             u16,
+		/// Rows.
+		rows:             u16,
+		/// The session file the omp it ran reported, which waking resumes.
+		omp_session_file: Option<String>,
+		/// It is pinned awake.
+		keep_awake:       bool,
+		/// The surface snapshot's header.
+		header:           Bytes,
+		/// Its last visible screen.
+		tail_screen:      Bytes,
+		/// How many cold chunks the snapshot holds.
+		tail_chunks:      u32,
+		/// The newest chunks, sent ahead so the window scrolls at once.
+		initial_chunks:   Vec<wire::SurfaceChunkData>,
+		/// Why the last wake failed, if it did.
+		wake_error:       Option<String>,
+	},
+	/// Sleeping pane `pane` started waking ([`wire::Reply::Waking`]); its
+	/// live screen follows once its program is back.
+	Waking {
+		/// The pane.
+		pane: u64,
+	},
+	/// Cold chunk `chunk` of sleeping pane `pane`'s surface came
+	/// ([`Client::surface_chunk`]).
+	SurfaceChunk {
+		/// The pane.
+		pane:     u64,
+		/// The requested snapshot.
+		snapshot: u64,
+		/// The chunk's index in its snapshot.
+		chunk:    u32,
+		/// The chunk, empty if the snapshot is no longer available.
+		bytes:    Bytes,
+	},
+	/// A search of a sleeping pane finished ([`Client::surface_search`]).
+	SurfaceSearch {
+		/// The window's search id.
+		id:       u64,
+		/// The pane.
+		pane:     u64,
+		/// The requested snapshot.
+		snapshot: u64,
+		/// The matching chunks, excluding those searched locally.
+		hits:     Vec<wire::SurfaceSearchHit>,
+	},
+	/// The result of a hibernate, wake or keep-awake command.
+	SleepAnswer {
+		/// The pane.
+		pane:  u64,
+		/// Why the daemon refused, or `None` if it accepted the command.
+		error: Option<String>,
+	},
+	/// A pane's sleep eligibility and pin, on sync and changes.
+	SleepState {
+		/// The pane.
+		pane:       u64,
+		/// The daemon can stop and resume its program.
+		can_sleep:  bool,
+		/// It is pinned awake.
+		keep_awake: bool,
+	},
 	/// The connection is gone for good: the local daemon died, or a remote
 	/// link gave up (after [`LinkState::Failed`]).
 	Lost,
@@ -1383,10 +1460,45 @@ impl Client {
 	/// (blank until output arrives), with the screen settings the window
 	/// last gave ([`Client::surfaces`]).
 	pub fn spawn(&self, spawn: Spawn, config: Config) -> Terminal {
+		self.spawn_terminal(spawn, config, false)
+	}
+
+	/// Requests an atomic replacement, returning a blank mirror only for
+	/// legacy daemons. Otherwise keep displaying the old one until sync.
+	pub fn restart_pane(&self, spawn: Spawn, config: Config) -> Option<Terminal> {
+		let pane = spawn.pane;
+		if !self.hibernates() {
+			self.shared.send(&Request::Kill { pane });
+			return Some(self.spawn_terminal(spawn, config, true));
+		}
+		{
+			let mut panes = self.shared.panes.lock();
+			// A pending screen has no parser to repay its receipts. Release
+			// its credit before the daemon tries to sync a replacement (or
+			// the original if restart fails). Keep an installed mirror live.
+			if let Some(state) = panes.map.get_mut(&pane) {
+				state.exit = None;
+				if state.pending.is_some() {
+					state.resync = true;
+					self.shared.discard_inbox(&mut panes, pane);
+				}
+			}
+			panes.checkpoint.take_if(|(of, ..)| *of == pane);
+		}
+		self.shared.send(&Request::RestartPane { spawn });
+		None
+	}
+
+	/// Opens the mirror before sending the start or restart request.
+	fn spawn_terminal(&self, spawn: Spawn, config: Config, restart: bool) -> Terminal {
 		let pane = spawn.pane;
 		let inbox = {
 			let mut panes = self.shared.panes.lock();
 			self.shared.discard_inbox(&mut panes, pane);
+			if restart {
+				panes.map.remove(&pane);
+				panes.checkpoint.take_if(|(of, ..)| *of == pane);
+			}
 			let inbox = self.shared.pane_inbox(&mut panes, pane);
 			let state = panes.map.entry(pane).or_default();
 			state.pending = None;
@@ -1530,14 +1642,16 @@ impl Client {
 	pub fn prioritize(&self, order: &[u64], shown: usize) {
 		self
 			.shared
-			.schedule(|pull, out| pull.prioritize(order, shown, out));
+			.schedule(|panes, out| panes.pull.prioritize(order, shown, out));
 	}
 
 	/// The view scrolled to the top of pane `pane`'s scrollback: its next
 	/// older page comes as an [`Update::History`], if the daemon has one
 	/// (pull level).
 	pub fn want_history(&self, pane: u64) {
-		self.shared.schedule(|pull, out| pull.want(pane, out));
+		self
+			.shared
+			.schedule(|panes, out| panes.pull.want(pane, out));
 	}
 
 	/// Whether pane `pane`'s mirror is current: its screen came on this
@@ -1610,15 +1724,7 @@ impl Client {
 	pub fn forget(&self, pane: u64) {
 		let mut panes = self.shared.panes.lock();
 		self.shared.discard_inbox(&mut panes, pane);
-		panes.map.remove(&pane);
-		panes.pull.forget(pane);
-		if panes
-			.checkpoint
-			.as_ref()
-			.is_some_and(|(of, ..)| *of == pane)
-		{
-			panes.checkpoint = None;
-		}
+		panes.forget(pane);
 	}
 
 	/// What the daemon's prompt engine sent for pane `pane` since the last
@@ -1692,6 +1798,90 @@ impl Client {
 		self.shared.send(&Request::SetKeepOpen { pane, on });
 	}
 
+	/// Whether the negotiated protocol supports pane hibernation. Replays
+	/// also deliver the asynchronous replies recorded at this level.
+	pub fn hibernates(&self) -> bool {
+		self.shared.level() >= wire::HIBERNATE_LEVEL
+	}
+
+	/// Sends a hibernation request only to a daemon that understands it.
+	fn send_sleep(&self, request: impl FnOnce() -> Request) -> bool {
+		if !self.hibernates() {
+			return false;
+		}
+		self.shared.send(&request());
+		true
+	}
+
+	/// Asks the daemon to stop `pane` and page its surface to disk. Returns
+	/// whether the request went out; [`Update::SleepAnswer`] gives the result.
+	pub fn hibernate(&self, pane: u64) -> bool {
+		self.send_sleep(|| Request::Hibernate { pane })
+	}
+
+	/// Asks the daemon to wake `pane`. Returns whether the request went out;
+	/// [`Update::SleepAnswer`] gives the result.
+	pub fn wake(&self, pane: u64) -> bool {
+		self.send_sleep(|| Request::Wake { pane })
+	}
+
+	/// Asks to pin `pane` awake (`on`) or release it. Returns whether the
+	/// request went out; [`Update::SleepAnswer`] gives the result.
+	pub fn set_keep_awake(&self, pane: u64, on: bool) -> bool {
+		self.send_sleep(|| Request::SetKeepAwake { pane, on })
+	}
+
+	/// Waits for a script's hibernation command, without consuming window
+	/// updates. A pane has one command in flight until its answer or disconnect,
+	/// even after timeout: a late answer must never satisfy another command.
+	#[cfg(native)]
+	pub(super) fn sleep_command(
+		&self,
+		pane: u64,
+		send: impl FnOnce(&Self, u64) -> bool,
+	) -> io::Result<()> {
+		let (tx, rx) = flume::bounded(1);
+		{
+			let mut subsystems = self.shared.subsystems();
+			let std::collections::hash_map::Entry::Vacant(waiter) = subsystems.sleep.entry(pane)
+			else {
+				return Err(io::ErrorKind::WouldBlock.into());
+			};
+			waiter.insert(tx);
+		}
+		if !send(self, pane) {
+			self.shared.subsystems().sleep.remove(&pane);
+			return Err(io::Error::new(
+				io::ErrorKind::Unsupported,
+				"the session daemon predates hibernation: restart it (Restart session daemon) first",
+			));
+		}
+		match rx.recv_timeout(QUERY) {
+			Ok(None) => Ok(()),
+			Ok(Some(error)) => Err(io::Error::other(error)),
+			Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
+				io::ErrorKind::TimedOut,
+				stencil_i18n::tr!("daemon.client.session_did_answer_2",).into_owned(),
+			)),
+			Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
+				io::ErrorKind::ConnectionAborted,
+				stencil_i18n::tr!("daemon.client.session_went_away",).into_owned(),
+			)),
+		}
+	}
+
+	/// Requests cold chunk `chunk` of `snapshot` as an [`Update::SurfaceChunk`].
+	/// Returns whether the request went out.
+	pub fn surface_chunk(&self, pane: u64, snapshot: u64, chunk: u32) -> bool {
+		self.send_sleep(|| Request::SurfaceChunk { pane, snapshot, chunk })
+	}
+
+	/// Syncs an evicted sleeping mirror afresh once the window shows it
+	/// again ([`Client::prioritize`]). A newer live screen stays intact.
+	pub fn drop_hibernated_mirror(&self, pane: u64) {
+		self.shared.panes.lock().pull.evict_hibernated(pane);
+	}
+
 	/// Shows window `@window` of the tmux session the tmux client in pane
 	/// `pane` shows (a click on its native status line); a daemon before
 	/// [`wire::TMUX_LEVEL`] never told the window about it.
@@ -1750,11 +1940,38 @@ impl Client {
 			.send(&Request::Mouse { pane, action, button, col, row, mods });
 	}
 
-	/// Pastes `text` into pane `pane` (bracketed when its program asked).
-	pub fn paste(&self, pane: u64, text: &str) {
-		self
-			.shared
-			.send(&Request::Paste { pane, text: text.to_owned(), flavors: Vec::new() });
+	/// Pastes `text` and its clipboard flavors into `pane`, as a live terminal
+	/// does.
+	pub fn paste(&self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		self.shared.paste(pane, text, flavors);
+	}
+
+	/// Waits for the daemon to deliver or reject a script's input. Unlike a
+	/// regular inspection this can span program shutdown and a full wake.
+	#[cfg(native)]
+	pub(super) fn input_fence(&self, pane: u64) -> io::Result<()> {
+		self.inspect_within(Duration::from_secs(60))?;
+		self.input_result(pane)
+	}
+
+	/// Takes the first rejection of a script's input batch, retiring all of
+	/// its errors together so a later send cannot inherit one.
+	#[cfg(native)]
+	fn input_result(&self, pane: u64) -> io::Result<()> {
+		let mut refused = None;
+		self.shared.session.lock().updates.retain_mut(|update| {
+			if let Update::SleepAnswer { pane: of, error } = update
+				&& *of == pane
+				&& error.is_some()
+			{
+				if refused.is_none() {
+					refused = error.take();
+				}
+				return false;
+			}
+			true
+		});
+		refused.map_or(Ok(()), |error| Err(io::Error::other(error)))
 	}
 
 	/// What runs in the daemon: the structure, every pane and every client.
@@ -1762,7 +1979,12 @@ impl Client {
 	/// # Errors
 	/// When the daemon does not answer in time or the connection drops.
 	pub fn inspect(&self) -> io::Result<Inspect> {
-		match self.ask(|id| Request::Inspect { id }, Some(QUERY))? {
+		self.inspect_within(QUERY)
+	}
+
+	/// Asks for the current state with the deadline of the calling operation.
+	fn inspect_within(&self, timeout: Duration) -> io::Result<Inspect> {
+		match self.ask(|id| Request::Inspect { id }, Some(timeout))? {
 			Reply::Inspect { inspect, .. } => Ok(inspect),
 			_ => Err(unexpected()),
 		}
@@ -1866,6 +2088,28 @@ impl Client {
 			Reply::Capture { text, .. } => Ok(text),
 			_ => Err(unexpected()),
 		}
+	}
+
+	/// Requests a search of `snapshot` without waking `pane`, excluding
+	/// `loaded` chunks. Returns whether sent; [`Update::SurfaceSearch`]
+	/// carries the answer with the window's query generation `id`.
+	pub fn surface_search(
+		&self,
+		id: u64,
+		pane: u64,
+		snapshot: u64,
+		query: &str,
+		case_sensitive: bool,
+		loaded: Vec<u32>,
+	) -> bool {
+		self.send_sleep(|| Request::SurfaceSearch {
+			id,
+			pane,
+			snapshot,
+			query: query.to_owned(),
+			case_sensitive,
+			loaded,
+		})
 	}
 
 	/// Waits until pane `pane` meets `until`, at most `timeout` (`None`: as

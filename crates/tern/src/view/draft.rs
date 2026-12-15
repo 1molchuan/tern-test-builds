@@ -93,7 +93,7 @@ impl Open {
 	const fn composer(&self) -> Option<&Composer> {
 		match &self.source {
 			Source::Composer(composer) => Some(composer),
-			Source::Value | Source::Pasted(_) => None,
+			Source::Value | Source::Pasted(_) | Source::Recovered => None,
 		}
 	}
 }
@@ -107,6 +107,9 @@ enum Source {
 	/// A pasted text: read-only from a sent message (`None`), or editable for
 	/// a composer chip (`Some`).
 	Pasted(Option<PasteTarget>),
+	/// Unsent input recovered locally; dismissal must never edit a program's
+	/// composer.
+	Recovered,
 }
 
 /// The composer node and its text and caret before editing.
@@ -150,20 +153,20 @@ pub fn focused(app: &Tern) -> Option<Mode> {
 /// Whether ⌃G is the draft editor's: it is open, or the focused grid's
 /// composer holds a draft to open.
 pub fn applies(app: &Tern) -> bool {
-	composer_open(app) || super::composer::focused_grid(app).is_some_and(|id| has_draft(app, id))
+	draft_open(app) || super::composer::focused_grid(app).is_some_and(|id| has_draft(app, id))
 }
 
 /// Whether [`toggle`] does anything (the palette offers it): the editor is
 /// open, or the focused pane's composer holds a draft.
 pub fn available(app: &Tern) -> bool {
-	composer_open(app) || app.session.focus_id().is_some_and(|id| has_draft(app, id))
+	draft_open(app) || app.session.focus_id().is_some_and(|id| has_draft(app, id))
 }
 
-fn composer_open(app: &Tern) -> bool {
+fn draft_open(app: &Tern) -> bool {
 	app.draft
 		.open
 		.as_ref()
-		.is_some_and(|o| o.composer().is_some())
+		.is_some_and(|o| matches!(o.source, Source::Composer(_) | Source::Recovered))
 }
 
 /// The editor of a structured value or a pasted text has focus, rather than
@@ -197,20 +200,26 @@ pub fn run_code_chord(app: &mut Tern, chord: stencil_code::keys::Chord) {
 /// ⌃G: puts an open draft back in its composer, else opens the focused
 /// pane's.
 pub fn toggle(app: &mut Tern) {
-	if composer_open(app) {
+	if draft_open(app) {
 		close(app);
 	} else if let Some(id) = app.session.focus_id() {
 		open(app, id);
 	}
 }
 
-/// Whether pane `pane`'s composer holds a [`draft`], without copying it.
+/// Whether pane `pane` holds a draft to edit, without copying it: an unsent
+/// one recovered here ([`crate::session::Pane::unsent`]) or its composer's
+/// [`draft`].
 fn has_draft(app: &Tern, pane: u64) -> bool {
-	app.session
-		.pane(pane)
-		.and_then(|p| p.term.as_ref())
-		.and_then(|term| app.stage.surfaces(pane)?.live(term))
-		.is_some_and(|view| view.has_draft(&app.ui))
+	let Some(p) = app.session.pane(pane) else {
+		return false;
+	};
+	p.unsent.is_some()
+		|| p
+			.term
+			.as_ref()
+			.and_then(|term| app.stage.surfaces(pane)?.live(term))
+			.is_some_and(|view| view.has_draft(&app.ui))
 }
 
 /// Pane `pane`'s composer draft, when its live surface has one to edit.
@@ -228,6 +237,15 @@ fn draft(app: &Tern, pane: u64) -> Option<stencil_surface::Draft> {
 pub fn open(app: &mut Tern, pane: u64) -> bool {
 	if is_open(app) {
 		return false;
+	}
+	if let Some(owner) = app.session.pane_mut(pane)
+		&& let Some(text) = owner.unsent.as_mut()
+	{
+		// Keep the pane marked as holding unsent work while the editor owns it.
+		let text = std::mem::take(text);
+		owner.show_unsent = false;
+		open_local(app, pane, &text, Source::Recovered);
+		return true;
 	}
 	let Some(draft) = draft(app, pane) else {
 		return false;
@@ -314,18 +332,25 @@ pub fn open_pasted(app: &mut Tern, pane: u64, text: &str, card: Option<(String, 
 	if is_open(app) {
 		return false;
 	}
+	let target = card.map(|(sf, card)| PasteTarget { sf, card, was: text.to_owned() });
+	open_local(app, pane, text, Source::Pasted(target));
+	true
+}
+
+/// A detached document: its contents are never handed to a terminal.
+/// `source` is [`Source::Pasted`] or [`Source::Recovered`].
+fn open_local(app: &mut Tern, pane: u64, text: &str, source: Source) {
 	super::menus::close(app);
 	let program = app
 		.session
 		.pane(pane)
 		.map_or_default(crate::session::Pane::label);
-	let name = tr!("stage.draft.pasted_text");
-	let label = tr!("stage.draft.draft_program", name = &name, program = program.as_str());
-	let header = if card.is_some() {
-		Header::Composer
-	} else {
-		Header::ReadOnly
+	let (name, header) = match &source {
+		Source::Recovered => (tr!("stage.draft.unsent"), Header::Recovered),
+		Source::Pasted(Some(_)) => (tr!("stage.draft.pasted_text"), Header::Composer),
+		_ => (tr!("stage.draft.pasted_text"), Header::ReadOnly),
 	};
+	let label = tr!("stage.draft.draft_program", name = &name, program = program.as_str());
 	let (root, body, strip) = mount_card(app, &name, &program, label.into(), header);
 	let mut meta = FileMeta::new(
 		format!("{NAME}.md"),
@@ -334,30 +359,20 @@ pub fn open_pasted(app: &mut Tern, pane: u64, text: &str, card: Option<(String, 
 		stencil_textbuf::encoding::Meta::default(),
 		false,
 	);
-	if card.is_none() {
+	if matches!(source, Source::Pasted(None)) {
 		meta.read_only = Some(tr!("stage.draft.already_sent").into_owned());
 	}
 	let waker = file::editor_host::waker(app);
 	let doc = Rc::new(RefCell::new(Document::new(Rope::from(text), meta, &waker)));
 	let view = mount_file(app, body, &doc, name.into_owned(), 0, Mode::Source);
 	let att = attach::Attach::new(strip, Vec::new());
-	let target = card.map(|(sf, card)| PasteTarget { sf, card, was: text.to_owned() });
-	present(app, Open {
-		pane,
-		source: Source::Pasted(target),
-		root,
-		view,
-		doc,
-		layer: None,
-		hidden: false,
-		att,
-	});
-	true
+	present(app, Open { pane, source, root, view, doc, layer: None, hidden: false, att });
 }
 
 /// Header controls reflect where editing results go.
 enum Header {
 	Composer,
+	Recovered,
 	Value,
 	ReadOnly,
 }
@@ -369,7 +384,8 @@ fn mount_card(
 	label: Cow<'static, str>,
 	header: Header,
 ) -> (NodeId, NodeId, NodeId) {
-	let composer = matches!(header, Header::Composer);
+	let composer = matches!(header, Header::Composer | Header::Recovered);
+	let recovered = matches!(header, Header::Recovered);
 	let editable = !matches!(header, Header::ReadOnly);
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
@@ -394,7 +410,11 @@ fn mount_card(
 			<div ref={&mut body} class="tn-body"/>
 			<footer class="tn-gl-foot tn-draft-foot">
 				<div ref={&mut strip} class="tn-draft-strip" role="list" aria-label={tr!("stage.draft.attachments")}/>
-				<span class="tn-draft-hint">{tr!("stage.draft.click_outside_or_press")}<Kbd key="esc"/>{tr!("stage.draft.to_put_it_back_in_the_composer")}</span>
+				if recovered {
+					<span class="tn-draft-hint">{tr!("stage.draft.unsent_hint")}</span>
+				} else {
+					<span class="tn-draft-hint">{tr!("stage.draft.click_outside_or_press")}<Kbd key="esc"/>{tr!("stage.draft.to_put_it_back_in_the_composer")}</span>
+				}
 			</footer>
 			<div class="tn-draft-edge" aria-hidden="true"/>
 		</section>
@@ -607,6 +627,18 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 	let Open { pane, source, root, view, doc, .. } = open;
 	let value = matches!(source, Source::Value);
 	let (composer, paste) = match source {
+		Source::Recovered => {
+			if let Some(owner) = app.session.pane_mut(pane) {
+				let newer = owner.unsent.take().filter(|text| !text.is_empty());
+				if exit == Exit::Apply && !doc.borrow().text.is_empty() {
+					owner.keep_unsent(doc.borrow().text.to_string());
+				}
+				if let Some(text) = newer {
+					owner.keep_unsent(text);
+				}
+			}
+			(None, None)
+		},
 		Source::Composer(composer) if exit == Exit::Apply => {
 			let doc = doc.borrow();
 			let text = doc.text.to_string();
@@ -652,7 +684,9 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 			.and_then(|p| p.term.as_mut())
 			.zip(stage.surfaces_only_mut(pane))
 			.is_some_and(|(term, views)| views.redraft(ui, term, &composer.node, &text, caret));
-		if !told {
+		if told {
+			super::composer::keep_draft(app, pane, app.session.settings.hibernate.wake_on_type);
+		} else {
 			tracing::debug!(pane, "draft editor closed: its composer is gone");
 		}
 	}
@@ -698,6 +732,18 @@ pub fn close(app: &mut Tern) -> bool {
 /// hidden); at the end of `stage::sync`, before the grid takes focus.
 pub fn sync(app: &mut Tern) {
 	let Some(open) = app.draft.open.as_mut() else {
+		if let Some(owner) = app.session.focused().filter(|p| p.show_unsent) {
+			let pane = owner.id;
+			super::defer(&mut app.ui, move |app| {
+				if app
+					.session
+					.focused()
+					.is_some_and(|p| p.id == pane && p.show_unsent)
+				{
+					self::open(app, pane);
+				}
+			});
+		}
 		return;
 	};
 	let pane = open.pane;
@@ -794,7 +840,12 @@ fn prefs(settings: &Settings, kind: Kind) -> Prefs {
 /// strip follow it, a peek goes.
 pub fn edited(app: &mut Tern) {
 	facts(app);
-	if composer_open(app) {
+	if app
+		.draft
+		.open
+		.as_ref()
+		.is_some_and(|o| o.composer().is_some())
+	{
 		attach::edited(app);
 	}
 }

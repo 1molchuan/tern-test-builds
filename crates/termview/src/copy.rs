@@ -5,6 +5,71 @@ use stencil_ui::{Tag, input::TextPos};
 
 use super::*;
 
+/// A paged transcript's Copy gate: never publish a partial document selection.
+pub struct PagedCopy {
+	missing: Box<dyn Fn(&Document) -> bool>,
+	pending: Option<(NodeId, stencil_ui::input::Selection)>,
+}
+
+impl PagedCopy {
+	/// Binds the transcript's page lookup to its virtual container.
+	pub fn bind(ui: &mut Document, main: NodeId, missing: impl Fn(&Document) -> bool + 'static) {
+		ui.set_state(main, Self { missing: Box::new(missing), pending: None });
+	}
+
+	/// Only selected text matters: an unrelated viewport rebind can stay
+	/// pending.
+	fn ready(&self, ui: &Document, main: NodeId) -> bool {
+		!(self.missing)(ui) && ui.missing_item_texts(main).is_empty()
+	}
+
+	/// Queues this exact selection if its text still needs pages.
+	fn defer(ui: &mut Document, grid: NodeId) -> bool {
+		let Some(selection) = ui.input().selection() else {
+			return false;
+		};
+		let main = ui
+			.ancestors(selection.anchor.node)
+			.find(|&node| ui.state::<Self>(node).is_some());
+		let Some(main) = main else {
+			return false;
+		};
+		let gate = ui.state::<Self>(main).expect("bound transcript");
+		if gate.ready(ui, main) {
+			return false;
+		}
+		ui.state_mut::<Self>(main)
+			.expect("bound transcript")
+			.pending = Some((grid, selection));
+		true
+	}
+
+	/// Completes a queued Copy after the selected items have their text, unless
+	/// selection changed.
+	pub fn finish(ui: &mut Document, main: NodeId) {
+		let Some(gate) = ui.state::<Self>(main) else {
+			return;
+		};
+		let Some((grid, selection)) = gate.pending else {
+			return;
+		};
+		let current = ui.input().selection() == Some(selection);
+		if current && !gate.ready(ui, main) {
+			return;
+		}
+		ui.state_mut::<Self>(main)
+			.expect("bound transcript")
+			.pending = None;
+		if current {
+			let text = stencil_ui::input::selection_text(ui);
+			if !text.is_empty() {
+				ui.copy(text);
+				run_bare(ui, grid, |grid, ui| grid.flash_selection(ui));
+			}
+		}
+	}
+}
+
 /// Viewport rectangle `r` in the px of a box at `origin` that shows `zoom`
 /// times its layout size ([`Grid::zoom`]).
 fn local(r: gfx::Rect, origin: gfx::Rect, zoom: f32) -> gfx::Rect {
@@ -238,6 +303,9 @@ impl Grid {
 			return true;
 		}
 		// Text selected inside a surface block is the document's selection.
+		if PagedCopy::defer(ui, self.root) {
+			return true;
+		}
 		let text = stencil_ui::input::selection_text(ui);
 		if text.is_empty() {
 			return false;

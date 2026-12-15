@@ -275,11 +275,15 @@ impl Flavor {
 	/// (`make -j8 | tee log`), several quoted where they need it, with
 	/// [`Self::call`] before a quoted program (`& 'C:\a b\x.exe' arg`).
 	pub(super) fn command_line(self, words: &[String]) -> Option<String> {
-		let (first, rest) = match words {
-			[] => return None,
-			[one] => return Some(one.clone()),
-			[first, rest @ ..] => (first, rest),
-		};
+		match words {
+			[one] => Some(one.clone()),
+			_ => self.argv_line(words),
+		}
+	}
+
+	/// Quotes an argv as a command, even when it names just one executable.
+	pub(super) fn argv_line(self, words: &[String]) -> Option<String> {
+		let (first, rest) = words.split_first()?;
 		let mut line = String::new();
 		if self.needs_quotes(first) {
 			line.push_str(self.call());
@@ -290,6 +294,26 @@ impl Flavor {
 			self.word_into(word, &mut line);
 		}
 		Some(line)
+	}
+
+	/// Runs a resume line from `cwd` in a retained shell, never from a
+	/// different directory if the change of directory fails.
+	pub(super) fn in_dir(self, cwd: &str, line: &str) -> Option<String> {
+		if !Path::new(cwd).is_absolute() || cwd.chars().any(char::is_control) {
+			return None;
+		}
+		let mut command = String::from(match self {
+			Self::PowerShell => "Set-Location -ErrorAction Stop -LiteralPath ",
+			_ => "cd ",
+		});
+		self.quoted_into(cwd, &mut command);
+		command.push_str(match self {
+			Self::Posix => " && ",
+			Self::Fish => "; and ",
+			Self::PowerShell | Self::Nu => "; ",
+		});
+		command.push_str(line);
+		Some(command)
 	}
 
 	/// Whether `word` must be quoted to reach a command as itself.
@@ -801,7 +825,10 @@ pub(super) fn plan_resume(
 	reopen_hooked: bool,
 ) -> Option<ResumePlan> {
 	let record = select_resume(pane, current_user)?;
-	if reopen_hooked && runs_chat(pane, &record.argv) {
+	if reopen_hooked
+		&& ((pane.omp_session_file.is_some() && runs_omp(&record.argv))
+			|| (pane.acp_session.is_some() && runs_acp(&record.argv)))
+	{
 		return None;
 	}
 	// Working directory priority: explicit `cwd` key (must exist or do not
@@ -856,27 +883,24 @@ pub(super) fn plan_resume(
 	}
 }
 
-/// Whether `argv` runs `pane`'s reported chat: omp (directly or as a
-/// script's interpreter argument) for an omp session, `tern acp` for an
-/// ACP one.
-fn runs_chat(pane: &PaneState, argv: &[String]) -> bool {
-	let stem = |arg: &String| {
-		Path::new(arg)
-			.file_stem()
-			.and_then(|s| s.to_str())
-			.map(str::to_owned)
-	};
-	if pane.omp_session_file.is_some()
-		&& argv
-			.iter()
-			.take(2)
-			.any(|a| stem(a).as_deref() == Some("omp"))
-	{
-		return true;
+/// Whether the foreground program is omp itself or its script interpreter.
+/// An arbitrary wrapper that takes `omp` as an argument does not own the chat.
+pub(super) fn runs_omp(argv: &[String]) -> bool {
+	let stem = |i: usize| Path::new(argv.get(i)?).file_stem()?.to_str();
+	match stem(0) {
+		Some("omp") => true,
+		Some("bun" | "node" | "nodejs") => stem(1) == Some("omp"),
+		_ => false,
 	}
-	pane.acp_session.is_some()
-		&& argv.first().and_then(stem).as_deref() == Some("tern")
-		&& argv.get(1).is_some_and(|a| a == "acp")
+}
+
+/// Whether the foreground program is the ACP chat host.
+pub(super) fn runs_acp(argv: &[String]) -> bool {
+	argv
+		.first()
+		.and_then(|arg| Path::new(arg).file_stem()?.to_str())
+		.is_some_and(|name| name.eq_ignore_ascii_case("tern"))
+		&& argv.get(1).is_some_and(|arg| arg == "acp")
 }
 
 /// Whether `program` (empty: host default shell) is a shell whose integration
@@ -1414,6 +1438,19 @@ impl Store {
 		})
 	}
 
+	/// Where sleeping panes' cold snapshots live
+	/// (`server::hibernate::ColdSnapshot`): `hibernated/` beside
+	/// `daemon.state` in the state directory, else `<name>.hibernated`
+	/// beside the state file, so a test's daemon keeps its own.
+	pub(super) fn hibernate_dir(&self) -> Option<PathBuf> {
+		let path = self.path.as_ref()?;
+		Some(if path.file_name().is_some_and(|name| name == FILE) {
+			path.with_file_name("hibernated")
+		} else {
+			path.with_extension("hibernated")
+		})
+	}
+
 	/// Where one-time OSC 7577 resume argument files live while restored
 	/// shells start up: `resume/` beside `daemon.state`, else `<name>.resume`.
 	pub(super) fn resume_dir(&self) -> Option<PathBuf> {
@@ -1770,28 +1807,32 @@ mod tests {
 	/// Pane `id` as the daemon saves it with `screen`.
 	pub(super) fn saved(id: u64, screen: &Screen) -> PaneState {
 		PaneState {
-			pane:             id,
-			program:          String::from("/bin/sh"),
-			args:             Vec::new(),
-			omp_session_file: None,
-			acp_session:      None,
-			command:          None,
-			cut_off:          false,
-			resume:           Vec::new(),
-			saved_at_ms:      None,
-			cwd:              String::from("/"),
-			width:            0,
-			height:           0,
-			identity:         Identity::local(),
-			cols:             screen.cols(),
-			rows:             screen.rows(),
-			exited:           None,
-			keep_open:        false,
-			prompt:           None,
-			screen:           Bytes::from(screen.save()),
-			history:          Bytes::from(screen.save_history()),
-			plugin:           None,
-			limits:           None,
+			pane:               id,
+			program:            String::from("/bin/sh"),
+			args:               Vec::new(),
+			omp_session_file:   None,
+			acp_session:        None,
+			command:            None,
+			cut_off:            false,
+			resume:             Vec::new(),
+			saved_at_ms:        None,
+			cwd:                String::from("/"),
+			width:              0,
+			height:             0,
+			identity:           Identity::local(),
+			cols:               screen.cols(),
+			rows:               screen.rows(),
+			exited:             None,
+			keep_open:          false,
+			prompt:             None,
+			screen:             Bytes::from(screen.save()),
+			history:            Bytes::from(screen.save_history()),
+			plugin:             None,
+			limits:             None,
+			hibernated:         false,
+			keep_awake:         false,
+			hibernate_snapshot: None,
+			hibernate_draft:    None,
 		}
 	}
 

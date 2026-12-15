@@ -1085,7 +1085,13 @@ fn hint(action: &Action) -> String {
 		Action::Disasm(_) => Cow::Borrowed("In disassembler blocks."),
 		Action::Plugin(_) => tr!("prefs.keyboard.context_plugin"),
 		Action::Run(Command::KeepQuick) => tr!("prefs.keyboard.context_quick"),
-		Action::Run(Command::SelectAll | Command::RecordPane) => {
+		Action::Run(
+			Command::SelectAll
+			| Command::RecordPane
+			| Command::HibernatePane
+			| Command::WakePane
+			| Command::ToggleKeepAwake,
+		) => {
 			tr!("prefs.keyboard.context_terminal")
 		},
 		Action::Run(Command::CopySessionLink) => tr!("prefs.keyboard.context_omp"),
@@ -1222,6 +1228,9 @@ const fn topic(command: Command) -> usize {
 		| Command::MovePaneToTab
 		| Command::MovePaneToSession
 		| Command::RecordPane
+		| Command::HibernatePane
+		| Command::WakePane
+		| Command::ToggleKeepAwake
 		| Command::Restart => 1,
 		Command::Copy
 		| Command::SelectAll

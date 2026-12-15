@@ -84,6 +84,9 @@ impl View {
 	pub fn edit(&mut self, ui: &mut stencil_ui::Document, op: EditOp<'_>) -> Option<Edited> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
+		if !replayable(ui, st) {
+			return None;
+		}
 		let picker = open_picker(ui, st)
 			.filter(|(_, m)| picker_takes(m, op))
 			.map(|(id, _)| id.to_owned());
@@ -99,7 +102,7 @@ impl View {
 		if !matches!(m.kind, Kind::Editor | Kind::Input) {
 			return None;
 		}
-		if kinds::editor::keep(ui, m, op) {
+		if !st.host.hibernated && kinds::editor::keep(ui, m, op) {
 			st.refit.push(id);
 			st.dirty = true;
 			return Some(Edited::default());
@@ -108,7 +111,7 @@ impl View {
 			return None;
 		}
 		let m = st.nodes.get_mut(&id)?;
-		let mut edited = kinds::editor::edit(ui, m, &id, op)?;
+		let mut edited = kinds::editor::edit(ui, m, &id, op, st.host.hibernated)?;
 		if let Some(Value::Object(ev)) = &mut edited.event {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
 		}
@@ -152,7 +155,7 @@ impl View {
 	pub fn host_text(&mut self, ui: &mut stencil_ui::Document, shown: bool) -> Option<HostText> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
-		let text = if shown && st.host.native_edit {
+		let text = if shown && st.host.native_edit && replayable(ui, st) {
 			st.editing
 				.focus
 				.as_ref()
@@ -203,7 +206,7 @@ impl View {
 	) -> Option<Edited> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
-		if !st.host.native_edit {
+		if !st.host.native_edit || !replayable(ui, st) {
 			return None;
 		}
 		let id = st.editing.focus.clone()?;
@@ -397,6 +400,20 @@ impl View {
 		let st = self.st.borrow();
 		st.host.features.edit
 			&& composer_editor(ui, &st).is_some_and(|(_, m)| kinds::editor::has_content(ui, m))
+	}
+
+	/// The dock composer's editor as edited here, for a host to hand to a
+	/// program it wakes ([`View::redraft`]): its node id, its text (the
+	/// local edits of a hibernated surface included, [`View::edit`]) and the
+	/// caret as a byte offset into it. Unlike [`View::draft`], it asks
+	/// nothing of the program. `None` without a drawn composer editor or
+	/// while native editing steps aside from it ([`kinds::editor::content`]).
+	pub fn local_draft(&self, ui: &stencil_ui::Document) -> Option<(String, String, usize)> {
+		let st = self.st.borrow();
+		let (node, m) = composer_editor(ui, &st)?;
+		let (text, cursor) = kinds::editor::content(ui, m)?;
+		let cursor = utf16_to_byte(&text, cursor);
+		Some((node.to_owned(), text, cursor))
 	}
 
 	/// What `copied` (an [`Edited::copy`]) puts on the clipboard
@@ -737,6 +754,15 @@ pub fn elide(
 	}
 }
 
+/// With no program to receive edits, only the field `local_draft` returns can
+/// consume input.
+fn replayable(ui: &stencil_ui::Document, st: &State) -> bool {
+	!st.host.hibernated
+		|| composer_editor(ui, st).is_some_and(|(id, m)| {
+			st.editing.focus.as_deref() == Some(id) && kinds::editor::has_content(ui, m)
+		})
+}
+
 /// The dock composer's editor (node id and mounted state): the focused
 /// editor when it is one, else the first drawn in the composer.
 pub(super) fn composer_editor<'s>(
@@ -849,30 +875,39 @@ fn picker_edit(
 /// What [`View::accepts`] reads whatever the op: the open modal picker and
 /// the focused editor.
 struct Accepting<'a> {
-	ui:     &'a stencil_ui::Document,
-	st:     &'a State,
-	picker: Option<&'a Mounted>,
-	editor: Option<&'a Mounted>,
+	ui:         &'a stencil_ui::Document,
+	st:         &'a State,
+	picker:     Option<&'a Mounted>,
+	editor:     Option<&'a Mounted>,
+	/// [`replayable`]: a hibernated surface takes edits only in the
+	/// composer field a wake hands to its program.
+	replayable: bool,
 }
 
 impl<'a> Accepting<'a> {
 	fn new(ui: &'a stencil_ui::Document, st: &'a State) -> Self {
 		let picker = open_picker(ui, st).map(|(_, m)| m);
-		Self { ui, st, picker, editor: focused_editor(st) }
+		let replayable = replayable(ui, st);
+		Self { ui, st, picker, editor: focused_editor(st), replayable }
 	}
 
-	/// [`View::accepts`].
+	/// [`View::accepts`]. A hibernated surface keeps no typeahead (no
+	/// program runs to take it) and edits its composer locally.
 	fn accepts(&self, op: EditOp<'_>) -> bool {
+		if !self.replayable {
+			return false;
+		}
 		if self.picker.is_some_and(|m| picker_takes(m, op)) {
 			return true;
 		}
 		let Some(m) = self.editor else {
 			return false;
 		};
-		kinds::editor::keeps(m, op)
+		let hibernated = self.st.host.hibernated;
+		(!hibernated && kinds::editor::keeps(m, op))
 			|| (!kinds::editor::holds(m)
 				&& edits_natively(self.ui, self.st, op)
-				&& kinds::editor::accepts(self.ui, m, op))
+				&& kinds::editor::accepts(self.ui, m, op, hibernated))
 	}
 }
 

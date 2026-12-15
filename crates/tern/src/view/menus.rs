@@ -797,6 +797,7 @@ fn open_pane_menu(
 					}),
 			);
 		}
+		tools.extend(hibernate_items(app, id));
 		if !chat {
 			tools.push(item(Command::Restart));
 		}
@@ -929,6 +930,55 @@ pub(super) fn icon_row(label: impl Into<String>, lead: Icon, buttons: Vec<RowBut
 		);
 	});
 	MenuItem::row(label, child).lead(lead)
+}
+
+/// The pane menu's sleep rows for program pane `id`: Wake pane on a
+/// hibernated one, Hibernate pane and Keep pane awake (checked while it
+/// is kept) on a live resumable program.
+fn hibernate_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(pane) = app
+		.session
+		.pane(id)
+		.filter(|p| app.session.sleep_commands(p))
+	else {
+		return Vec::new();
+	};
+	let (command, wake) = if pane.hibernated {
+		(Command::WakePane, true)
+	} else {
+		(Command::HibernatePane, false)
+	};
+	let keep_awake = pane.keep_awake;
+	let mut items = vec![
+		MenuItem::new(command.label())
+			.lead(command.icon())
+			.sub(keycaps(command))
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					close(app);
+					if wake {
+						app.session.wake_pane(id);
+					} else {
+						app.session.hibernate_pane(id);
+					}
+				});
+			}),
+	];
+	if pane.can_sleep {
+		items.push(
+			MenuItem::new(Command::ToggleKeepAwake.label())
+				.lead(Command::ToggleKeepAwake.icon())
+				.sub(keycaps(Command::ToggleKeepAwake))
+				.checked(keep_awake)
+				.on_click(move |doc: &mut Document| {
+					super::defer(doc, move |app| {
+						close(app);
+						app.session.set_keep_awake(id, !keep_awake);
+					});
+				}),
+		);
+	}
+	items
 }
 
 /// The pane menu's guesses for the word misspelled under (`x`, `y`) in

@@ -89,8 +89,19 @@
 //! program still starting or busy shows it before reading it, however long
 //! that takes; the keys still reach the program as they are typed, in order
 //! (a Return after the text it sends).
+//!
+//! A hibernated pane's composer ([`Pane::hibernated`]) edits here with no
+//! program at all: typing, pastes, deletes, moves and undo apply to its
+//! draft at once ([`stencil_surface::View::edit`]), which its screen keeps
+//! ([`keep_draft`]) and the woken program takes over
+//! during the session poll. Typing starts the wake under the
+//! Wake on type setting; `/` and `@` (the program's
+//! commands and mentions), a plain Return (sent once it runs, ⇧ or ⌥
+//! Return break the line here) and every key that goes on to the program
+//! (↑ at an empty draft, Escape, ⌃ chords) wake it, its daemon holding
+//! those keys until it runs. Scrolling, selecting, copying, Find and
+//! resizing never wake it.
 
-use serde_json::Value;
 use stencil_surface::{EditOp, EditSent, kinds::editing::byte_to_utf16};
 use stencil_term::{
 	Key as TermKey, Mods,
@@ -100,7 +111,7 @@ use stencil_termview::{Keyboard, Sending};
 use stencil_ui::{EditCommand, Key, KeyPress, Modifiers};
 
 use super::Tern;
-use crate::session::Pane;
+use crate::session::{Pane, WakeInput};
 
 /// The text-field command `key` with `m` is on `keyboard`, for the keys the
 /// composer may take ([`apple_command`], [`pc_command`]).
@@ -259,6 +270,9 @@ pub(super) struct Keys {
 	pastes:   bool,
 	/// Typed text goes over its selection ([`insert`]).
 	inserts:  bool,
+	/// Its pane sleeps ([`Pane::hibernated`]) and its draft edits here: a
+	/// Return is the composer's ([`sleeping_return`]).
+	sleeps:   bool,
 }
 
 impl Keys {
@@ -266,9 +280,9 @@ impl Keys {
 	pub(super) fn of(app: &Tern) -> Self {
 		use EditCommand as E;
 		let keyboard = app.session.settings.keyboard();
-		if focused_grid(app).is_none() {
-			return Self { keyboard, takes: Vec::new(), pastes: false, inserts: false };
-		}
+		let Some(id) = focused_grid(app) else {
+			return Self { keyboard, takes: Vec::new(), pastes: false, inserts: false, sleeps: false };
+		};
 		// Paste follows typing ([`applies`]), below.
 		let edits = [
 			E::DeleteBackward,
@@ -296,16 +310,17 @@ impl Keys {
 		if inserts || pastes {
 			takes.push(E::Paste);
 		}
-		Self { keyboard, takes, pastes, inserts }
+		Self { keyboard, takes, pastes, inserts, sleeps: inserts && sleeping(app, id) }
 	}
 
 	/// Whether the focused composer takes `press` from the program, as it
-	/// stood: its editing commands that apply, and ⌃V for a program that
-	/// reads pastes itself.
+	/// stood: its editing commands that apply, ⌃V for a program that
+	/// reads pastes itself, and a sleeping pane's Return.
 	pub(super) fn takes(&self, press: &KeyPress) -> bool {
-		(press_command(self.keyboard, press).is_some_and(|c| self.takes.contains(&c))
+		((press_command(self.keyboard, press).is_some_and(|c| self.takes.contains(&c))
 			|| (apple_paste(self.keyboard, press) && self.pastes))
-			&& !super::keys::unbound(press)
+			&& !super::keys::unbound(press))
+			|| (self.sleeps && is_return(press))
 	}
 
 	/// Whether typed text goes over its selection ([`insert`]).
@@ -342,12 +357,19 @@ pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
 	focused_view(app).is_some_and(|v| v.accepts(&app.ui, op))
 }
 
-/// The focused grid's live surface view, where its composer is
-/// ([`focused_grid`]).
+/// The surface view the focused grid's keys edit ([`focused_grid`]):
+/// its live surface's, or a sleeping pane's session surface's
+/// ([`super::surface::Views::editing`]); none once a key went to the
+/// program ([`local_editing`]).
 fn focused_view(app: &Tern) -> Option<&stencil_surface::View> {
 	let id = focused_grid(app)?;
-	let term = app.session.pane(id)?.term.as_ref()?;
-	app.stage.surfaces(id)?.live(term)
+	let term = app
+		.session
+		.pane(id)
+		.filter(|p| local_editing(p))?
+		.term
+		.as_ref()?;
+	app.stage.surfaces(id)?.editing(term)
 }
 
 /// Runs `press` in the focused composer; false when it is not the
@@ -355,6 +377,9 @@ fn focused_view(app: &Tern) -> Option<&stencil_surface::View> {
 pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
 	if super::keys::unbound(press) {
 		return false;
+	}
+	if let Some(taken) = sleeping_return(app, press) {
+		return taken;
 	}
 	let keyboard = app.session.settings.keyboard();
 	match press_command(keyboard, press) {
@@ -382,6 +407,101 @@ pub fn run(app: &mut Tern, command: EditCommand) -> bool {
 /// composer's selection; false when there is none.
 pub fn insert(app: &mut Tern, text: &str) -> bool {
 	apply(app, EditOp::Insert(text))
+}
+
+/// After a forwarded key only the program knows what is in the editor.
+fn local_editing(pane: &Pane) -> bool {
+	if pane.handing_over() {
+		return pane
+			.term
+			.as_ref()
+			.is_some_and(|term| !term.deferring_input());
+	}
+	!pane.wake_input.as_ref().is_some_and(|q| q.forwarding())
+}
+
+/// Whether pane `id` sleeps ([`Pane::hibernated`]).
+fn sleeping(app: &Tern, id: u64) -> bool {
+	app.session.pane(id).is_some_and(|p| p.hibernated)
+}
+
+/// Whether `press` is a Return, bare or with ⇧ or ⌥ (a line break).
+const fn is_return(press: &KeyPress) -> bool {
+	matches!(press.key, Key::Enter) && !press.mods.primary && !press.mods.secondary
+}
+
+/// A Return in a sleeping pane's composer ([`Keys::takes`]): a bare one
+/// keeps the draft and wakes the pane, which sends it once its program runs
+/// in order with other submissions; ⇧ or ⌥ breaks the line here. `None`
+/// for any other key, or a pane awake or without a composer.
+fn sleeping_return(app: &mut Tern, press: &KeyPress) -> Option<bool> {
+	if !is_return(press) {
+		return None;
+	}
+	let id = focused_grid(app).filter(|&id| sleeping(app, id))?;
+	if !accepts(app, EditOp::Insert("")) {
+		return None;
+	}
+	if press.mods.shift || press.mods.alt {
+		return Some(apply(app, EditOp::Insert("\n")));
+	}
+	let pane = app.session.pane_mut(id)?;
+	let term = pane.term.as_mut()?;
+	let views = app.stage.surfaces_only_mut(id)?;
+	let (node, text, cursor) = views.keep_draft(&app.ui, term)?;
+	// The next key edits a fresh draft, even in the same dispatch turn.
+	if !views.redraft(&mut app.ui, term, &node, "", 0) {
+		return None;
+	}
+	pane
+		.wake_input
+		.get_or_insert_default()
+		.push(WakeInput::Draft { node, text, cursor, submit: true });
+	app.session.wake_pane(id);
+	publish(app);
+	super::keys::publish(app);
+	app.render();
+	Some(true)
+}
+
+/// Keeps sleeping pane `id`'s composer draft as edited here on its screen
+/// and for its wake, starting it when `wake`. Nothing for a pane awake.
+pub(super) fn keep_draft(app: &mut Tern, id: u64, wake: bool) {
+	let Tern { ui, session, stage, .. } = app;
+	let Some(pane) = session.pane_mut(id).filter(|p| p.hibernated) else {
+		return;
+	};
+	if let Some(term) = pane.term.as_mut()
+		&& let Some((node, text, cursor)) = stage.surfaces(id).and_then(|v| v.keep_draft(ui, term))
+	{
+		pane
+			.wake_input
+			.get_or_insert_default()
+			.push(WakeInput::Draft { node, text, cursor, submit: false });
+	}
+	if wake {
+		session.wake_pane(id);
+	}
+}
+
+/// Whether `op` changes a sleeping composer's text (typing, pasting,
+/// deleting, cutting, undoing), which wakes its pane under Wake on type;
+/// moves and selections never do.
+const fn changes_text(op: EditOp<'_>) -> bool {
+	use EditCommand as E;
+	matches!(
+		op,
+		EditOp::Insert(_)
+			| EditOp::Command(
+				E::DeleteBackward
+					| E::DeleteForward
+					| E::DeleteWordBackward
+					| E::DeleteWordForward
+					| E::DeleteToLineStart
+					| E::Cut
+					| E::Undo
+			)
+	)
 }
 
 /// Shows the focused pane's composer to the host's text system: its grid's
@@ -434,6 +554,11 @@ pub fn published(app: &Tern, id: u64) -> bool {
 /// typing and a plain ⌫ are foreseen, other keys and pastes are not.
 /// A manual prompt takes over from Carly without waiting for a status change.
 pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
+	// The sleeping link sends the input or queues it behind the last local
+	// edit. Never re-read the frozen editor after a forwarded key.
+	if sleeping(app, id) {
+		app.session.wake_pane(id);
+	}
 	if let Sending::Key(key, mods) = input
 		&& let Some(pane) = app.session.pane_mut(id)
 		&& pane.agent.carly_turn
@@ -548,8 +673,8 @@ pub(super) fn send_kept(app: &mut Tern, id: u64) {
 /// Whether pane `id`'s chat agent, starting, is not ready for `input`
 /// (`TermPolicy::holds`): for nothing until it shows its surface or draws
 /// in the cells instead ([`Pane::starting_chat`]), then for no Return until
-/// its prompt composer takes submissions ([`unsendable`]), as omp's drops one
-/// while it loads.
+/// its prompt composer takes submissions ([`Pane::unsendable`]), as omp's drops
+/// one while it loads.
 /// Its grid holds what is typed after it too, so a Return goes after the
 /// text before it. Read during dispatch as the pane stood (`keys::publish`);
 /// typing held while it starts makes it hold Returns until it takes them
@@ -558,6 +683,12 @@ pub(super) fn hold(app: &mut Tern, id: u64) -> Hold {
 	let Some(pane) = app.session.pane_mut(id) else {
 		return Hold::Nothing;
 	};
+	if pane.handing_over() {
+		// The live terminal now queues all input, including pastes and
+		// keybind bytes, behind the frozen draft. Do not split it over two
+		// queues.
+		return Hold::Nothing;
+	}
 	if pane.starting_chat() {
 		return Hold::All;
 	}
@@ -566,7 +697,7 @@ pub(super) fn hold(app: &mut Tern, id: u64) -> Hold {
 	if !pane.agent.launching {
 		return Hold::Nothing;
 	}
-	pane.agent.launching = unsendable(pane);
+	pane.agent.launching = pane.unsendable();
 	if pane.agent.launching {
 		Hold::Return
 	} else {
@@ -607,24 +738,6 @@ pub(super) fn held(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Whether `pane`'s keys are in a prompt composer that takes no submission
-/// yet: its program submits through the `send` feature, and the focused
-/// editor in its live surface's composer is not `sendable`.
-fn unsendable(pane: &Pane) -> bool {
-	let Some(surfaces) = pane.term.as_ref().map(|term| term.screen().surfaces()) else {
-		return false;
-	};
-	let Some(surface) = surfaces.live().filter(|_| surfaces.features().send) else {
-		return false;
-	};
-	let doc = surface.doc();
-	doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
-		matches!(field.kind(), Kind::Editor | Kind::Input)
-			&& part::in_prompt_composer(doc, field)
-			&& field.props().get("sendable").and_then(Value::as_bool) != Some(true)
-	})
-}
-
 /// Sends the starting agents what their grids held that they are ready for
 /// now ([`hold`]), after every frame: the composer [`publish`] just
 /// published draws the typing at once ([`sent`]).
@@ -651,7 +764,7 @@ pub fn release(app: &mut Tern) {
 pub fn reply_quote(app: &Tern, id: u64) -> Option<String> {
 	let term = app.session.pane(id)?.term.as_ref()?;
 	let dock = app.stage.grid(&app.ui, id)?.dock();
-	let caret = app.stage.surfaces(id)?.live(term)?.caret(&app.ui)?;
+	let caret = app.stage.surfaces(id)?.editing(term)?.caret(&app.ui)?;
 	if !app.ui.ancestors(caret).any(|a| a == dock) {
 		return None;
 	}
@@ -670,13 +783,24 @@ pub fn reply_quote(app: &Tern, id: u64) -> Option<String> {
 /// The pane menu's Reply with Selection: pastes `quoted` ([`reply_quote`])
 /// into pane `id`'s composer, where the program keeps it as its draft (with
 /// its own undo) without sending it, and gives the pane's grid the keys.
+/// A sleeping pane takes it into its draft here and wakes to take it over;
+/// one without a composer to edit gets the paste, which its daemon holds.
 pub fn reply(app: &mut Tern, id: u64, quoted: &str) {
 	if app.session.focus_id() != Some(id) {
 		app.session.focus(id);
 	}
-	app.paste_into(id, quoted, Vec::new());
+	let asleep = sleeping(app, id);
+	if !asleep {
+		app.paste_into(id, quoted, Vec::new());
+	}
 	if let Some(handle) = app.stage.grid_handle(id) {
 		handle.focus(&mut app.ui);
+	}
+	if asleep {
+		if edit(app, EditOp::Insert(quoted)).is_none() {
+			app.paste_into(id, quoted, Vec::new());
+		}
+		keep_draft(app, id, true);
 	}
 	app.render();
 }
@@ -713,35 +837,43 @@ fn quote(text: &str) -> String {
 /// after the event ([`stencil_surface::Edited::pass`]: text typed over a
 /// picker's selected query, which the event cleared).
 fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
-	let Some(id) = focused_grid(app) else {
-		return false;
-	};
+	edit(app, op).is_some_and(|pass| !pass)
+}
+
+/// [`apply`]: whether `op` still goes on to the program, `None` when the
+/// composer does not take it. In a sleeping pane the draft edited here is
+/// kept for the wake ([`keep_draft`]), which a text change starts under
+/// Wake on type, and `/` or `@` (a command or a mention) always.
+fn edit(app: &mut Tern, op: EditOp<'_>) -> Option<bool> {
+	let id = focused_grid(app)?;
+	let wake = changes_text(op)
+		&& (app.session.settings.hibernate.wake_on_type || matches!(op, EditOp::Insert("/" | "@")));
 	let Tern { ui, session, stage, system, .. } = app;
-	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
-		return false;
-	};
-	let Some(views) = stage.surfaces_only_mut(id) else {
-		return false;
-	};
-	let Some(edited) = views.edit(ui, term, op) else {
-		return false;
-	};
+	let term = session
+		.pane_mut(id)
+		.filter(|p| local_editing(p))
+		.and_then(|p| p.term.as_mut())?;
+	let views = stage.surfaces_only_mut(id)?;
+	let edited = views.edit(ui, term, op)?;
 	if let Some(copied) = edited.copy
-		&& let Some(view) = views.live(term)
+		&& let Some(view) = views.editing(term)
 	{
 		system.set_clipboard(view.clipboard(copied, term.screen().surfaces()));
 	}
+	keep_draft(app, id, wake);
 	publish(app);
 	// The edit changed what the composer takes (typing goes over a new
 	// selection) without touching the DOM yet, so `keys::refresh` would
 	// keep the stale context for the next key.
 	super::keys::publish(app);
 	app.render();
-	!edited.pass
+	Some(edited.pass)
 }
 
 #[cfg(test)]
 mod tests {
+	use serde_json::Value;
+
 	use super::*;
 
 	const fn mods(shift: bool, alt: bool, meta: bool) -> Modifiers {

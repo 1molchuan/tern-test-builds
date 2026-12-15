@@ -619,7 +619,7 @@ impl View {
 		let blocks = &mut st.transcript.blocks;
 		let len = ui.items_len(main);
 		let in_step = main_node.is_some_and(|m| Some(doc.node_epoch(m)) == blocks.version)
-			&& len == blocks.units.len()
+			&& len == blocks.items_len()
 			&& blocks.grouped == ids.len()
 			&& blocks.prompts.len == ids.len();
 		// Before reconciliation the prompt labels may already have changed;

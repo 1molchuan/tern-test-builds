@@ -84,6 +84,30 @@ impl Saves {
 	}
 }
 
+/// How a saved pane's program starts again ([`Daemon::plan_launch`]).
+pub(super) struct Launch {
+	/// The program.
+	pub(super) program:     String,
+	/// Its arguments.
+	pub(super) args:        Vec<String>,
+	/// Where it starts.
+	pub(super) cwd:         String,
+	/// It runs the pane's own program again, not a login shell.
+	pub(super) relaunched:  bool,
+	/// The line its login shell is typed at its first prompt.
+	pub(super) typed:       Option<String>,
+	/// The OSC 7577 command its login shell runs from a one-time
+	/// `TERN_RESUME_FILE` ([`Daemon::resume_file_for`]).
+	pub(super) resume_argv: Option<Vec<String>>,
+}
+
+impl Launch {
+	/// Whether it runs the pane's program again rather than a bare shell.
+	pub(super) const fn resumes(&self) -> bool {
+		self.relaunched || self.typed.is_some() || self.resume_argv.is_some()
+	}
+}
+
 impl Daemon {
 	/// Saves the state when due: a new structure at once (at most every
 	/// [`state::LAYOUT_GAP`], serializing zero panes), and changed panes every
@@ -165,19 +189,26 @@ impl Daemon {
 	/// Serializes a single non-shadow pane `p` with at most `history_cap` bytes
 	/// of newest scrollback.
 	pub(super) fn snapshot_pane(pane: u64, p: &Pane, history_cap: usize) -> PaneState {
-		let screen = p.term.screen();
-		PaneState {
-			screen: Bytes::from(screen.save()),
-			history: Bytes::from(screen.save_history_within(history_cap)),
-			..Self::pane_state(pane, p)
+		// A sleeping pane keeps its screen in its snapshot, the state file
+		// what windows show of it.
+		if let Some(h) = p.frozen() {
+			return Self::asleep_state(pane, p, h);
 		}
+		if let Sleep::Hibernating(h) = &p.sleep {
+			return Self::asleep_state(pane, p, &h.cold);
+		}
+		let screen = p.term.screen();
+		Self::pane_state(
+			pane,
+			p,
+			Bytes::from(screen.save()),
+			Bytes::from(screen.save_history_within(history_cap)),
+		)
 	}
 
-	/// What non-shadow pane `p` runs, as [`Self::snapshot_pane`] saves it
-	/// but without its screen and scrollback: what a restart, or a reopen of
-	/// its block once closed ([`Self::keep_closed`]), starts again.
-	pub(super) fn pane_state(pane: u64, p: &Pane) -> PaneState {
-		let screen = p.term.screen();
+	/// Pane `p` as the state file keeps it, with `screen` and `history`.
+	pub(super) fn pane_state(pane: u64, p: &Pane, screen: Bytes, history: Bytes) -> PaneState {
+		let grid = p.term.screen();
 		// A chat its user did not quit is kept as though it still ran.
 		let cut_off = p.cut_off.as_ref().and_then(|(_, handle)| handle.as_ref());
 		let handle = p.handles.handle.as_ref().or(cut_off);
@@ -206,15 +237,19 @@ impl Daemon {
 			width: p.pixels.0,
 			height: p.pixels.1,
 			identity: p.identity.clone(),
-			cols: screen.cols(),
-			rows: screen.rows(),
+			cols: grid.cols(),
+			rows: grid.rows(),
 			exited: p.exited,
 			keep_open: p.keep_open,
 			prompt: p.prompt,
-			screen: Bytes::new(),
-			history: Bytes::new(),
+			screen,
+			history,
 			plugin: p.plugin.clone(),
 			limits: p.limits,
+			hibernated: false,
+			keep_awake: p.keep_awake,
+			hibernate_snapshot: None,
+			hibernate_draft: None,
 		}
 	}
 
@@ -277,6 +312,12 @@ impl Daemon {
 			.iter()
 			.flat_map(|(window, layout)| pane_ids(layout).into_iter().map(|id| (id, window.as_str())))
 			.collect();
+		// Panes only hidden tabs show start once somebody looks.
+		let lazy = if self.defaults.hibernate.lazy_restore {
+			background_panes(&saved.layouts)
+		} else {
+			std::collections::HashSet::new()
+		};
 		for pane in saved.panes {
 			let id = pane.pane;
 			let kept = pane.clone();
@@ -284,7 +325,12 @@ impl Daemon {
 			// A safe start (#113): a pane whose restore panics is left out,
 			// the others restore. AssertUnwindSafe: a panic leaves at most
 			// this pane half started, which goes below.
-			let restore = std::panic::AssertUnwindSafe(|| self.restore_pane(pane, window));
+			let restore = std::panic::AssertUnwindSafe(|| {
+				if !pane.hibernated && lazy.contains(&id) && self.restore_lazily(&pane, &window) {
+					return false;
+				}
+				self.restore_pane(pane, window)
+			});
 			match crate::unwind::isolate("daemon restore", id, restore) {
 				Some(true) => {
 					restored.push(id);
@@ -318,6 +364,10 @@ impl Daemon {
 	pub(super) fn restore_pane(&mut self, pane: PaneState, window: String) -> bool {
 		if pane.plugin.is_some() {
 			self.restore_block(pane, window);
+			return false;
+		}
+		// A pane that slept sleeps on, no program started.
+		if pane.hibernated && self.restore_asleep(&pane, &window) {
 			return false;
 		}
 		let seed = state::seed(
@@ -358,6 +408,7 @@ impl Daemon {
 			self.saves.resume_dirty = true;
 		}
 		if let Some(p) = self.panes.get_mut(&pane.pane) {
+			p.keep_awake = pane.keep_awake;
 			p.resize(pane.cols, pane.rows, pane.width, pane.height);
 			if let Some(seed) = seed {
 				let screen = p.term.screen_mut();
@@ -375,82 +426,14 @@ impl Daemon {
 		!relaunched
 	}
 
-	/// How saved pane `pane` starts again: as its OSC 7577 record says
-	/// ([`state::plan_resume`]); else an agent pane resuming the chat it
-	/// reported ([`state::relaunch`]) or, its program still running, its
-	/// restartable command again ([`state::rerun`]); else a login shell,
-	/// typed at its first prompt the chat or restartable command it was
-	/// `running` ([`state::typed_reopen`], [`state::typed_rerun`]). The
-	/// plugins' `reopen` filters hear of the chat as pane `pane.pane`'s.
+	/// How saved pane `pane` starts again: as [`Self::plan_launch`] says,
+	/// materializing any one-time `TERN_RESUME_FILE` for its shell.
 	pub(super) fn restart_plan(&self, pane: &PaneState, running: bool) -> Restart {
-		let resume_plan = (!stencil_sys::user::is_elevated())
-			.then(stencil_sys::user::current_id)
-			.flatten()
-			.and_then(|user| state::plan_resume(pane, &user, self.reopen_hooked()));
-		match resume_plan {
-			Some(
-				state::ResumePlan::Direct { program, args, cwd }
-				| state::ResumePlan::ShellExec { program, args, cwd },
-			) => Restart { program, args, cwd, relaunched: true, typed: None, resume_file: None },
-			Some(state::ResumePlan::ShellFile { argv, cwd }) => {
-				let dir = self
-					.saves
-					.store
-					.resume_dir()
-					.or_else(|| state::state_dir().map(|d| d.join("resume")));
-				Restart {
-					program: pane.program.clone(),
-					args: profile::login_args(&pane.program),
-					cwd,
-					relaunched: false,
-					typed: None,
-					resume_file: dir.and_then(|d| state::write_resume_file(&d, pane.pane, &argv)),
-				}
-			},
-			Some(state::ResumePlan::Blocked) => Restart {
-				program:     pane.program.clone(),
-				args:        profile::login_args(&pane.program),
-				cwd:         pane.cwd.clone(),
-				relaunched:  false,
-				typed:       None,
-				resume_file: None,
-			},
-			None => {
-				let handle = pane
-					.acp_session
-					.clone()
-					.map(Handle::Acp)
-					.or_else(|| pane.omp_session_file.clone().map(Handle::Omp));
-				let handle = handle.as_ref();
-				let reopen = Reopen::Resume;
-				let filter = |opening: Opening<'_>| {
-					let line = pane.command.as_deref();
-					self.filter_reopen(pane.pane, &pane.cwd, &pane.program, line, opening)
-				};
-				let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen, filter)
-					.or_else(|| {
-						pane
-							.exited
-							.is_none()
-							.then(|| state::rerun(&pane.program, &pane.args))
-							.flatten()
-					});
-				let typed = running
-					.then(|| {
-						state::typed_reopen(&pane.program, &pane.args, handle, reopen, filter)
-							.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
-					})
-					.flatten();
-				Restart {
-					program: pane.program.clone(),
-					relaunched: relaunch.is_some(),
-					args: relaunch.unwrap_or_else(|| profile::login_args(&pane.program)),
-					cwd: pane.cwd.clone(),
-					typed,
-					resume_file: None,
-				}
-			},
-		}
+		let Launch { program, args, cwd, relaunched, typed, resume_argv } =
+			self.plan_launch(pane, running);
+		let resume_file =
+			resume_argv.as_deref().and_then(|argv| self.resume_file_for(pane.pane, argv));
+		Restart { program, args, cwd, relaunched, typed, resume_file }
 	}
 
 	/// Starts `spawn`'s pane (its size, looks and limits) for `identity` in
@@ -482,6 +465,90 @@ impl Daemon {
 			}
 		}
 		Ok(())
+	}
+
+	/// How saved pane `pane`'s program starts again, `running` when its
+	/// shell was running a command: an accepted OSC 7577 record's command
+	/// ([`state::plan_resume`]), else the chat it reported, relaunched
+	/// ([`state::relaunch`]) or typed at its shell's first prompt
+	/// ([`state::typed_reopen`]), or its restartable command run again
+	/// ([`state::rerun`], [`state::typed_rerun`]); else its login shell.
+	pub(super) fn plan_launch(&self, pane: &PaneState, running: bool) -> Launch {
+		let resume_plan = (!stencil_sys::user::is_elevated())
+			.then(stencil_sys::user::current_id)
+			.flatten()
+			.and_then(|user| state::plan_resume(pane, &user, self.reopen_hooked()));
+		let login = || profile::login_args(&pane.program);
+		match resume_plan {
+			Some(
+				state::ResumePlan::Direct { program, args, cwd }
+				| state::ResumePlan::ShellExec { program, args, cwd },
+			) => Launch { program, args, cwd, relaunched: true, typed: None, resume_argv: None },
+			Some(state::ResumePlan::ShellFile { argv, cwd }) => Launch {
+				program: pane.program.clone(),
+				args: login(),
+				cwd,
+				relaunched: false,
+				typed: None,
+				resume_argv: Some(argv),
+			},
+			Some(state::ResumePlan::Blocked) => Launch {
+				program:     pane.program.clone(),
+				args:        login(),
+				cwd:         pane.cwd.clone(),
+				relaunched:  false,
+				typed:       None,
+				resume_argv: None,
+			},
+			None => {
+				let handle = pane
+					.acp_session
+					.clone()
+					.map(Handle::Acp)
+					.or_else(|| pane.omp_session_file.clone().map(Handle::Omp));
+				let handle = handle.as_ref();
+				let reopen = Reopen::Resume;
+				let filter = |opening: Opening<'_>| {
+					let line = pane.command.as_deref();
+					self.filter_reopen(pane.pane, &pane.cwd, &pane.program, line, opening)
+				};
+				let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen, filter)
+					.or_else(|| {
+						pane
+							.exited
+							.is_none()
+							.then(|| state::rerun(&pane.program, &pane.args))
+							.flatten()
+					});
+				let relaunched = relaunch.is_some();
+				let args = relaunch.unwrap_or_else(login);
+				let typed = (pane.cut_off || running)
+					.then(|| {
+						state::typed_reopen(&pane.program, &pane.args, handle, reopen, filter)
+							.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
+					})
+					.flatten();
+				Launch {
+					program: pane.program.clone(),
+					args,
+					cwd: pane.cwd.clone(),
+					relaunched,
+					typed,
+					resume_argv: None,
+				}
+			},
+		}
+	}
+
+	/// A one-time `TERN_RESUME_FILE` running `argv` for pane `pane`'s shell
+	/// at its first prompt.
+	pub(super) fn resume_file_for(&self, pane: u64, argv: &[String]) -> Option<PathBuf> {
+		let dir = self
+			.saves
+			.store
+			.resume_dir()
+			.or_else(|| state::state_dir().map(|d| d.join("resume")))?;
+		state::write_resume_file(&dir, pane, argv)
 	}
 
 	/// Starts saved plugin block pane `pane` again in window key `window`:

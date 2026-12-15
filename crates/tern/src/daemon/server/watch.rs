@@ -638,6 +638,9 @@ impl Daemon {
 			attention: Attention::new(),
 			state_dirty: false,
 			persisted: false,
+			sleep: super::Sleep::Awake,
+			keep_awake: false,
+			last_cpu: None,
 		});
 		self.announce(pane, None, takes_tmux);
 		self.tmux_feed(pane, start);

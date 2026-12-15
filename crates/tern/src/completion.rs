@@ -331,6 +331,24 @@ const COMMANDS: &[Cmd] = &[
 	Cmd {
 		flags: SCRIPT,
 		args: &[Arg::Block],
+		..cmd("hibernate", "put a block to sleep, its program stopped until it wakes")
+	},
+	Cmd {
+		flags: SCRIPT,
+		args: &[Arg::Block],
+		..cmd("wake", "run a sleeping block's program again")
+	},
+	Cmd {
+		flags: SCRIPT,
+		args: &[
+			Arg::Block,
+			Arg::Words(&[("on", "keep it awake"), ("off", "let it sleep when idle")]),
+		],
+		..cmd("keep-awake", "keep a block from going to sleep")
+	},
+	Cmd {
+		flags: SCRIPT,
+		args: &[Arg::Block],
 		verbs: &[
 			Cmd { rest: Some(Arg::Words(KEYS)), ..cmd("keys", "key combos, such as ctrl+c") },
 			Cmd { rest: Some(Arg::Text), ..cmd("text", "type text") },

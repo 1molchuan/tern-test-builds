@@ -233,6 +233,7 @@ use self::{
 	wheel::wheel,
 };
 pub use self::{
+	copy::PagedCopy,
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
 	prompt::{PromptGlyphs, PromptSample},

@@ -84,6 +84,15 @@ impl Screen {
 		pb::Screen::from(self).encode_to_vec()
 	}
 
+	/// Saves a sleeping screen with auxiliary surfaces finalized and `archived`
+	/// detached.
+	#[must_use]
+	pub fn save_hibernated(&self, archived: Option<SurfaceId>) -> Vec<u8> {
+		let mut saved = message(self, false, false);
+		saved.surfaces = self.surfaces_snapshot(super::surface::Snapshot::Frozen(archived));
+		saved.encode_to_vec()
+	}
+
 	/// Whether the screen can be sent to a live mirror without losing an
 	/// unfinished graphics upload.
 	#[must_use]
@@ -442,7 +451,7 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		link_keys: s.vt.links.keys().map(<[u8]>::to_vec).collect(),
 		surfaces_next: s.tsp.surfaces.next,
 		surfaces: if surfaces {
-			s.surfaces_snapshot()
+			s.surfaces_snapshot(super::surface::Snapshot::Live)
 		} else {
 			Vec::new()
 		},

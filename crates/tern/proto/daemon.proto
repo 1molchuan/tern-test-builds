@@ -758,6 +758,37 @@ message Request {
     uint64 id = 1;
     string request = 2;
   }
+  // Put a pane to sleep: stop its program and page its surface to disk
+  // (level 84).
+  message Hibernate {
+    uint64 pane = 1;
+  }
+  // Wake a sleeping pane: run its program again (level 84).
+  message Wake {
+    uint64 pane = 1;
+  }
+  // Pin a pane awake (`on`) or let hibernation take it again (level 84).
+  message SetKeepAwake {
+    uint64 pane = 1;
+    bool on = 2;
+  }
+  // Ask for one cold chunk of a sleeping pane's surface (level 84).
+  message SurfaceChunk {
+    uint64 pane = 1;
+    uint32 chunk = 2;
+    uint64 snapshot = 3;
+  }
+  // Search a sleeping pane's surface on disk; answered by
+  // `Reply.SurfaceSearch` with the same `id` (level 84).
+  message SurfaceSearch {
+    uint64 id = 1;
+    uint64 pane = 2;
+    string query = 3;
+    bool case_sensitive = 4;
+    uint64 snapshot = 5;
+    // Chunks the window already searched locally.
+    repeated uint32 loaded = 6;
+  }
   // A message for omp session `id` of this client (level 29): `request` is
   // `daemon::omp::OmpRequest` JSON (post to the host's omp gateway, cancel a
   // post, end).
@@ -1050,6 +1081,14 @@ message Request {
     LiveAudio live_audio = 84;
     LiveReply live_reply = 85;
     LiveEvent live_event = 86;
+    // Level 84: pane hibernation.
+    Hibernate hibernate = 87;
+    Wake wake = 88;
+    SetKeepAwake set_keep_awake = 89;
+    SurfaceChunk surface_chunk = 90;
+    SurfaceSearch surface_search = 91;
+    // Stop the current program in any sleep phase and spawn its replacement.
+    Spawn restart_pane = 92;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1169,6 +1208,12 @@ message PaneInfo {
   uint64 quiet_ms = 15;
   // Its program says it is mid-work (OSC 7501 working or blocked).
   bool working = 16;
+  // It sleeps: its program stopped and its surface lives on disk.
+  bool hibernated = 17;
+  // It is pinned awake: hibernation passes it by.
+  bool keep_awake = 18;
+  // The daemon can stop and resume this program (level 84).
+  bool can_sleep = 19;
 }
 
 // One process of a pane.
@@ -1232,6 +1277,14 @@ message Event {
   message Bell {
     uint64 pane = 1;
   }
+  // A pane went to sleep (level 84).
+  message PaneHibernated {
+    uint64 pane = 1;
+  }
+  // A sleeping pane woke (level 84).
+  message PaneWoke {
+    uint64 pane = 1;
+  }
 
   oneof kind {
     ClientConnected client_connected = 1;
@@ -1244,6 +1297,8 @@ message Event {
     TitleChanged title_changed = 8;
     CwdChanged cwd_changed = 9;
     Bell bell = 10;
+    PaneHibernated pane_hibernated = 11;
+    PaneWoke pane_woke = 12;
   }
 }
 
@@ -1399,6 +1454,8 @@ message Reply {
   message Failed {
     uint64 pane = 1;
     string error = 2;
+    // The failed replacement retired the previous pane (level 84).
+    bool terminal = 3;
   }
   // One entry of a directory listing.
   message Entry {
@@ -1827,6 +1884,64 @@ message Reply {
   // hosts, in its order, but those it keeps to itself (its
   // `private_hosts` setting). No keys or secrets: a device connecting to
   // one pins its key and logs in on its own.
+  // A pane went to sleep (level 84): what a window needs to show it without
+  // its program — its look, its last screen, and its newest cold chunks.
+  message Hibernated {
+    uint64 pane = 1;
+    string title = 2;
+    string cwd = 3;
+    uint32 cols = 4;
+    uint32 rows = 5;
+    optional string omp_session_file = 6;
+    bool keep_awake = 7;
+    // The surface snapshot's header.
+    bytes header = 8;
+    // Its last visible screen.
+    bytes tail_screen = 9;
+    // How many cold chunks the snapshot holds.
+    uint32 tail_chunks = 10;
+    // The newest chunks, sent ahead so the window can scroll at once.
+    repeated SurfaceChunk initial_chunks = 11;
+    // Why the last wake failed, if it did.
+    optional string wake_error = 12;
+    // Identifies this snapshot across chunk and search requests.
+    uint64 snapshot = 13;
+  }
+  // A sleeping pane started waking (level 84).
+  message Waking {
+    uint64 pane = 1;
+  }
+  // One cold chunk of a sleeping pane's surface (level 84).
+  message SurfaceChunk {
+    uint64 pane = 1;
+    uint32 chunk = 2;
+    bytes bytes = 3;
+    uint64 snapshot = 4;
+  }
+  // One chunk matching a `SurfaceSearch`.
+  message SurfaceSearchHit {
+    uint32 chunk = 1;
+    string block_id = 2;
+    uint32 count = 3;
+  }
+  // The answer to `Request.SurfaceSearch` (level 84).
+  message SurfaceSearch {
+    uint64 id = 1;
+    uint64 pane = 2;
+    repeated SurfaceSearchHit hits = 3;
+    uint64 snapshot = 4;
+  }
+  // Result of Hibernate, Wake or SetKeepAwake for the requester (level 84).
+  message SleepAnswer {
+    uint64 pane = 1;
+    optional string error = 2;
+  }
+  // Initial sleep eligibility and pin, and changes to either (level 84).
+  message SleepState {
+    uint64 pane = 1;
+    bool can_sleep = 2;
+    bool keep_awake = 3;
+  }
   message SharedHosts {
     // One saved host: its address (`user@host:port` or
     // `user@<endpoint id>`) and the display name the machine gave it.
@@ -1937,6 +2052,13 @@ message Reply {
     TmuxCc tmux_cc = 67;
     // Level 82.
     LiveCall live_call = 68;
+    // Level 84: pane hibernation.
+    Hibernated hibernated = 69;
+    Waking waking = 70;
+    SurfaceChunk surface_chunk = 71;
+    SurfaceSearch surface_search = 72;
+    SleepAnswer sleep_answer = 73;
+    SleepState sleep_state = 74;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;
@@ -2000,6 +2122,14 @@ message PaneState {
   // Unix milliseconds when this pane state was snapshotted, used to decide
   // whether a recently-exited resume record is within the shutdown grace window.
   optional uint64 saved_at_ms = 23;
+  // It sleeps: a restart keeps it asleep instead of running its program.
+  bool hibernated = 24;
+  // It is pinned awake: hibernation passes it by.
+  bool keep_awake = 25;
+  // The path of its hibernated surface snapshot on disk.
+  optional string hibernate_snapshot = 26;
+  // The unsent prompt draft it had when it went to sleep.
+  optional string hibernate_draft = 27;
 }
 
 // One accepted OSC 7577 program resume record for a pane.

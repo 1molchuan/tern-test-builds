@@ -220,9 +220,9 @@
 }
 
 
-/* still: hidden copies (.sf-paused) */
+/* Still while hidden or hibernated. */
 @scope (.sf-region, .sf-skeleton) {
-	.sf-paused .sf-skeleton {
+	:is(.sf-paused, .sf-hibernated) .sf-skeleton {
 		& .sk-b::after {
 			display: none;
 			animation: none;

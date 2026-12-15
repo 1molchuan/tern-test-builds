@@ -16,7 +16,7 @@
 //!   link's URL) marks its last one; none at all, or a whole-node hit (a
 //!   command block, found in raw output its drawn view may not show), rings the
 //!   node (`.sf-hit`) instead. A `kv`, `table` or `tree` counts its rows' text
-//!   ([`crate::kinds::data::find_text`]) and marks the occurrence in the row
+//!   ([`stencil_term::searchable_text`]) and marks the occurrence in the row
 //!   drawing it, as a `code` block does in its line's row; a row not mounted
 //!   yet is scrolled toward, its estimated place standing for the match until
 //!   it mounts.

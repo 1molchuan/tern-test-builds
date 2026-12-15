@@ -746,6 +746,9 @@ impl From<&PaneInfo> for pb::PaneInfo {
 			omp_session_file: pane.omp_session_file.clone(),
 			quiet_ms:         pane.quiet_ms,
 			working:          pane.working,
+			hibernated:       pane.hibernated,
+			keep_awake:       pane.keep_awake,
+			can_sleep:        pane.can_sleep,
 		}
 	}
 }
@@ -771,6 +774,9 @@ impl TryFrom<pb::PaneInfo> for PaneInfo {
 			omp_session_file: pb.omp_session_file,
 			quiet_ms:         pb.quiet_ms,
 			working:          pb.working,
+			hibernated:       pb.hibernated,
+			keep_awake:       pb.keep_awake,
+			can_sleep:        pb.can_sleep,
 		})
 	}
 }
@@ -890,6 +896,8 @@ impl From<&Event> for pb::Event {
 				followed: *followed,
 			}),
 			&Event::Bell { pane } => Kind::Bell(event::Bell { pane }),
+			&Event::PaneHibernated { pane } => Kind::PaneHibernated(event::PaneHibernated { pane }),
+			&Event::PaneWoke { pane } => Kind::PaneWoke(event::PaneWoke { pane }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -917,6 +925,8 @@ impl TryFrom<pb::Event> for Event {
 				Self::CwdChanged { pane: e.pane, cwd: e.cwd, followed: e.followed }
 			},
 			Kind::Bell(e) => Self::Bell { pane: e.pane },
+			Kind::PaneHibernated(e) => Self::PaneHibernated { pane: e.pane },
+			Kind::PaneWoke(e) => Self::PaneWoke { pane: e.pane },
 		})
 	}
 }

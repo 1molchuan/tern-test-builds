@@ -16,8 +16,10 @@
 //! command's output (`screen/lens.rs`).
 
 pub(crate) mod blob_cache;
+pub(crate) mod chunks;
 pub(crate) mod doc;
 pub mod part;
+pub mod search;
 pub use wire::Frame;
 #[cfg(test)]
 mod tests;
@@ -31,11 +33,20 @@ use std::{
 	sync::Arc,
 };
 
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use stencil_encoding::hex;
 use stencil_filetype::FileType;
 
-pub use self::doc::{
-	Derived, Document, EpochId, InstanceUid, Kind, Node, Reveal, RevealAt, ScrollBy, ScrollRequest,
+pub use self::{
+	chunks::{
+		ChunkMeta, ChunkSearchHit, DEFAULT_BLOCKS_PER_CHUNK, DecodedChunk, FrozenSurfaceArchive,
+		FrozenSurfaceHeader, PagedMain,
+	},
+	doc::{
+		Derived, Document, EpochId, InstanceUid, Kind, Node, Reveal, RevealAt, ScrollBy,
+		ScrollRequest,
+	},
 };
 
 /// A screen-mode surface drawn in place of the live inline surface it
@@ -94,7 +105,8 @@ pub enum SurfaceMode {
 }
 
 /// The base face of a surface's regions (`o`'s `font`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SurfaceFont {
 	/// The terminal's mono face on its cell grid: every surface unless asked.
 	#[default]
@@ -135,6 +147,9 @@ pub enum SurfaceState {
 	/// Closed with `keep`: `main` stays in scrollback, not editable until
 	/// adopted.
 	Closed,
+	/// Process hibernated: `main` and `dock` stay rendered and locally
+	/// interactive; `layer` stripped, no program listens; adoptable on wake.
+	Hibernated,
 }
 
 /// Which screen buffer a surface belongs to.
@@ -192,8 +207,28 @@ pub struct Surface {
 	/// ([`crate::Screen::seed_surfaces`]): no program owns it, so a shell
 	/// prompt leaves it and no program adopts it.
 	pub(crate) seeded:         bool,
+	/// Its program was stopped to save resources
+	/// ([`crate::Screen::hibernate_live_surfaces`]): neither open nor
+	/// closed, it keeps `main` and `dock` until a program adopts it.
+	pub(crate) hibernated:     bool,
+	/// The paging of a `main` holding only some chunks of a frozen
+	/// transcript ([`Surface::from_frozen_tail`]).
+	pub(crate) paged:          Option<PagedMain>,
 	/// What the last snapshot serialized of the document.
 	pub(crate) wire:           WireCache,
+}
+
+/// The text a composer holds: what a host keeps of a hibernated pane's
+/// draft, or hands to the program that wakes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposerDraft {
+	/// The composer's editor or input node.
+	pub node_id:         String,
+	/// Its `text`.
+	pub text:            String,
+	/// The composer holds attachments (`attachment` nodes, or the field's
+	/// `attachments` or `decor` blobs) besides the text.
+	pub has_attachments: bool,
 }
 
 /// A surface's [`doc::WireMemo`], locked as snapshots read the screen
@@ -235,6 +270,8 @@ impl Surface {
 			quiet: false,
 			closable: false,
 			seeded: false,
+			hibernated: false,
+			paged: None,
 			wire: WireCache::default(),
 		}
 	}
@@ -278,10 +315,12 @@ impl Surface {
 		self.mode
 	}
 
-	/// Live, suspended or closed.
+	/// Live, suspended, closed or hibernated.
 	#[must_use]
 	pub const fn state(&self) -> SurfaceState {
-		if self.closed {
+		if self.hibernated {
+			SurfaceState::Hibernated
+		} else if self.closed {
 			SurfaceState::Closed
 		} else if self.doc.suspended() {
 			SurfaceState::Suspended
@@ -290,10 +329,84 @@ impl Surface {
 		}
 	}
 
-	/// Whether frames reach it (live or suspended).
+	/// Whether frames reach it (live or suspended); a hibernated one has no
+	/// program to send them.
 	#[must_use]
 	pub const fn is_open(&self) -> bool {
-		!self.closed
+		!self.closed && !self.hibernated
+	}
+
+	/// Whether its program was hibernated ([`SurfaceState::Hibernated`]).
+	#[must_use]
+	pub const fn is_hibernated(&self) -> bool {
+		self.hibernated
+	}
+
+	/// Whether hosts show its `dock`: live or hibernated.
+	#[must_use]
+	pub const fn has_dock(&self) -> bool {
+		matches!(self.state(), SurfaceState::Live | SurfaceState::Hibernated)
+	}
+
+	/// The paging of its `main` over a frozen transcript, while it has one.
+	#[must_use]
+	pub const fn paged(&self) -> Option<&PagedMain> {
+		self.paged.as_ref()
+	}
+
+	/// The prompt composer's field in `dock` (the focused editor or input
+	/// of a prompt composer, else the first) and what it holds.
+	#[must_use]
+	pub fn composer_draft(&self) -> Option<ComposerDraft> {
+		let doc = &self.doc;
+		let dock = doc
+			.get("dock")
+			.filter(|n| n.parent() == Some(doc.root().id()))?;
+		let focus = doc.focus();
+		let (mut first, mut focused, mut attached) = (None, None, false);
+		doc.walk(dock, &mut |node| {
+			attached |= node.kind() == Kind::Attachment;
+			if matches!(node.kind(), Kind::Editor | Kind::Input) && part::in_prompt_composer(doc, node)
+			{
+				first.get_or_insert(node);
+				if focus == Some(node.id()) {
+					focused = Some(node);
+				}
+			}
+		});
+		let field = focused.or(first)?;
+		let listed = field
+			.prop("attachments")
+			.and_then(Value::as_array)
+			.is_some_and(|a| !a.is_empty());
+		let decorated = decor_blobs(field.prop("decor")).next().is_some();
+		Some(ComposerDraft {
+			node_id:         field.id().to_owned(),
+			text:            field.text().to_owned(),
+			has_attachments: attached || listed || decorated,
+		})
+	}
+
+	/// Replaces a hibernated dock editor's draft and caret (byte offset)
+	/// together.
+	pub fn set_local_draft(&mut self, node_id: &str, text: String, cursor: usize) -> bool {
+		let doc = &self.doc;
+		if !self.hibernated
+			|| !doc.get(node_id).is_some_and(|node| {
+				node.kind() == Kind::Editor
+					&& std::iter::successors(Some(node), |n| n.parent().and_then(|id| doc.get(id)))
+						.any(|n| n.id() == "dock" && n.parent() == Some(doc.root().id()))
+			}) {
+			return false;
+		}
+		let Some(prefix) = text.get(..cursor) else {
+			return false;
+		};
+		let cursor = prefix.encode_utf16().count();
+		let mut changes = json!({"cursor": cursor, "anchor": null});
+		changes["text"] = Value::String(text);
+		let op = Value::Array(vec![Value::from("set"), Value::from(node_id), changes]);
+		self.doc.apply_frame(&[op], 0).is_empty()
 	}
 
 	/// The title `o` gave.
@@ -496,7 +609,7 @@ pub(crate) const MAX_BLOBS: usize = 256 << 20;
 
 /// One program stylesheet (`s` verb): CSS the renderer confines to the
 /// surface it came with, replaced wholesale per name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramSheet {
 	/// The program's name for it (`[A-Za-z0-9_-]{1,64}`).
 	pub name: String,
@@ -528,6 +641,9 @@ pub struct ProgramFeatures {
 	/// (`docs/src/protocol/live-audio.md`): the `live-*` queries and the
 	/// `audio-endpoints`, `live-levels` and `live-ended` events.
 	pub live_audio: bool,
+	/// `hibernate`: it may be stopped while idle and adopt its surface
+	/// again when restarted ([`crate::Screen::hibernate_live_surfaces`]).
+	pub hibernate:  bool,
 }
 
 impl ProgramFeatures {
@@ -541,6 +657,7 @@ impl ProgramFeatures {
 				"undo" => features.undo = true,
 				"send" => features.send = true,
 				"live-audio" => features.live_audio = true,
+				"hibernate" => features.hibernate = true,
 				_ => {},
 			}
 		}
@@ -554,6 +671,7 @@ impl ProgramFeatures {
 			("undo", self.undo),
 			("send", self.send),
 			("live-audio", self.live_audio),
+			("hibernate", self.hibernate),
 		]
 		.into_iter()
 		.filter_map(|(name, on)| on.then_some(name))
@@ -732,41 +850,44 @@ pub struct TermProgram {
 pub struct Surfaces {
 	/// Surfaces in open order, which is handle order (handles are
 	/// allocated increasing and snapshots keep them).
-	pub(crate) list:      Vec<Surface>,
+	pub(crate) list:        Vec<Surface>,
 	/// The next handle number.
-	pub(crate) next:      u32,
+	pub(crate) next:        u32,
 	/// Whether the alternate buffer is active.
-	pub(crate) alt:       bool,
+	pub(crate) alt:         bool,
 	/// Blobs by sha256 hex.
-	pub(crate) blobs:     HashMap<String, Blob>,
+	pub(crate) blobs:       HashMap<String, Blob>,
 	/// Bytes of blobs kept.
-	pub(crate) blob_len:  usize,
+	pub(crate) blob_len:    usize,
 	/// Blob use counter.
-	pub(crate) blob_use:  u64,
+	pub(crate) blob_use:    u64,
 	/// Blobs newly stored ([`Surfaces::blob_version`]).
-	pub(crate) blobs_in:  u64,
+	pub(crate) blobs_in:    u64,
 	/// Blob ids `image` nodes named that neither the store nor the blob
 	/// cache held when looked for, each reported once
 	/// ([`crate::Screen::take_missing_blobs`]); storing one forgets it.
-	pub(crate) sought:    HashSet<String>,
+	pub(crate) sought:      HashSet<String>,
 	/// Stylesheet messages accepted (the next [`Surface::sheets_version`]).
-	pub(crate) sheets:    u64,
+	pub(crate) sheets:      u64,
 	/// Chunk reassembly.
-	pub(crate) chunks:    wire::Reassembler,
+	pub(crate) chunks:      wire::Reassembler,
 	/// Host clock (ms).
-	pub(crate) clock:     u64,
+	pub(crate) clock:       u64,
 	/// Whether the host set the clock yet.
-	pub(crate) clock_set: bool,
+	pub(crate) clock_set:   bool,
 	/// The host's hello inputs.
-	pub(crate) env:       SurfaceEnv,
+	pub(crate) env:         SurfaceEnv,
 	/// Retention budget in bytes.
-	pub(crate) budget:    usize,
+	pub(crate) budget:      usize,
 	/// Surfaces restored from a snapshot whose anchor is expected in
 	/// scrollback that hasn't arrived yet.
-	pub(crate) awaiting:  Vec<SurfaceId>,
+	pub(crate) awaiting:    Vec<SurfaceId>,
 	/// The program speaking the protocol: whether it gets answers and what
 	/// its `hello` said.
-	pub(crate) program:   Program,
+	pub(crate) program:     Program,
+	/// Surfaces a snapshot being replayed marks hibernated once its frames
+	/// are in ([`crate::Screen::restore`]).
+	pub(crate) hibernating: Vec<SurfaceId>,
 }
 
 impl Surfaces {
@@ -843,6 +964,32 @@ impl Surfaces {
 	#[must_use]
 	pub fn live_id(&self) -> Option<SurfaceId> {
 		self.live().map(Surface::key)
+	}
+
+	/// The newest hibernated inline surface of the main screen.
+	#[must_use]
+	pub fn hibernated(&self) -> Option<&Surface> {
+		self.list.iter().rev().find(|s| {
+			s.state() == SurfaceState::Hibernated
+				&& s.mode == SurfaceMode::Inline
+				&& s.buffer == Buffer::Main
+		})
+	}
+
+	/// The main screen's session surface: its open inline surface, else its
+	/// hibernated one ([`Surfaces::hibernated`]).
+	#[must_use]
+	pub fn active_inline(&self) -> Option<&Surface> {
+		self
+			.open_in(Buffer::Main, SurfaceMode::Inline)
+			.and_then(|key| self.get(key))
+			.or_else(|| self.hibernated())
+	}
+
+	/// The handle of [`Surfaces::active_inline`].
+	#[must_use]
+	pub fn active_inline_id(&self) -> Option<SurfaceId> {
+		self.active_inline().map(Surface::key)
 	}
 
 	/// The live screen-mode surface standing in for the live inline surface
@@ -1004,6 +1151,7 @@ impl Surfaces {
 	pub(crate) fn remove(&mut self, key: SurfaceId) -> Option<Surface> {
 		let at = self.list.binary_search_by_key(&key, Surface::key).ok()?;
 		self.awaiting.retain(|k| *k != key);
+		self.hibernating.retain(|k| *k != key);
 		Some(self.list.remove(at))
 	}
 
@@ -1081,6 +1229,7 @@ impl Surfaces {
 		self.blob_len = 0;
 		self.sought.clear();
 		self.awaiting.clear();
+		self.hibernating.clear();
 		self.forget_program();
 		keys
 	}

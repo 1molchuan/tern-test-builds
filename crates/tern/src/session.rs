@@ -1448,7 +1448,7 @@ impl Session {
 		self.push_pane(Pane { plugin, ..Pane::new(id, cwd, command) });
 		if self.wakes.ready {
 			let limits = into.and_then(|at| self.tab_limits(at));
-			self.start_in(id, limits);
+			self.start_in(id, limits, false);
 		}
 		id
 	}
@@ -1480,7 +1480,7 @@ impl Session {
 	/// resource ceilings of the tab holding it.
 	fn start(&mut self, id: u64) {
 		let limits = self.tab_of(id).and_then(|at| self.tab_limits(at));
-		self.start_in(id, limits);
+		self.start_in(id, limits, false);
 	}
 
 	/// Starts pane `id`'s program in its directory: in its host's daemon
@@ -1489,7 +1489,7 @@ impl Session {
 	/// names, when it names one. A daemon that would start it unconfined
 	/// (one before [`crate::daemon::wire::LIMITS_LEVEL`]) starts nothing:
 	/// the pane says why.
-	fn start_in(&mut self, id: u64, limits: Option<TabLimits>) {
+	fn start_in(&mut self, id: u64, limits: Option<TabLimits>, replace: bool) {
 		if !self.wakes.ready {
 			return;
 		}
@@ -1597,7 +1597,16 @@ impl Session {
 				reopens,
 			};
 			daemon.surfaces(surfaces);
-			let mut term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
+			let config = profile::config(colors, scrollback, lenses);
+			let mut term = if replace {
+				let Some(term) = daemon.restart_pane(spawn, config) else {
+					pane.begin_restart();
+					return;
+				};
+				term
+			} else {
+				daemon.spawn(spawn, config)
+			};
 			if shell {
 				if let Some(bar) = expected {
 					term.screen_mut().expect_shell_bar(bar);
@@ -2530,21 +2539,18 @@ impl Session {
 	/// Restarts pane `id`'s program in its directory.
 	pub fn restart(&mut self, id: u64) {
 		tracing::debug!(id, "pane restart requested");
-		if self.pane(id).is_none_or(|p| !p.body.is_program()) {
-			return;
-		}
-		self.kill(id);
-		let Some(pane) = self.pane_mut(id) else {
+		let atomic = self.client_of(id).is_some_and(|client| client.hibernates());
+		let Some(pane) = self.pane_mut(id).filter(|p| p.body.is_program()) else {
 			return;
 		};
-		pane.term = None;
-		pane.exited = None;
-		pane.error = None;
-		pane.commands.running = None;
-		pane.signals.progress = None;
-		pane.title.clear();
-		pane.surfaced = false;
-		self.start(id);
+		// An atomic replacement can fail without disturbing the old job.
+		// Keep the mirror and its unsent drafts until the new screen arrives.
+		if !atomic {
+			pane.reset_for_restart();
+		}
+		// Only the daemon knows whether an in-flight wake has committed.
+		let limits = self.tab_of(id).and_then(|at| self.tab_limits(at));
+		self.start_in(id, limits, true);
 		self.touch();
 	}
 
@@ -2579,10 +2585,25 @@ impl Session {
 	/// clipboard's other `flavors` offered beside it to a program that reads
 	/// pastes itself ([`stencil_term::Terminal::paste`]).
 	pub fn paste_into(&mut self, id: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
-		if let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		let Some(pane) = self.pane(id) else {
+			return;
+		};
+		if pane.hibernated
+			&& let Some(queue) = pane.wake_input.as_ref().filter(|q| q.pending())
+		{
+			queue.push(WakeInput::Paste(text.to_owned(), flavors));
+			self.wake_pane(id);
+		} else if pane.hibernated {
+			// A selection sent from another tab must not need to mount the agent.
+			if let Some(client) = self.client_of(id) {
+				client.paste(hosts::native(id), text, flavors);
+			}
+		} else if let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut()) {
 			term.paste(text, flavors);
-			self.touch();
+		} else {
+			return;
 		}
+		self.touch();
 	}
 
 	/// Clears pane `id`'s screen and scrollback and has the shell redraw its
@@ -4276,7 +4297,8 @@ pub use arrangement::{
 };
 pub use outbox::{Clip, Completing, Outbox, Toast};
 use pane::SurfaceFacts;
-pub use pane::{Alert, Body, Finished, Pane, RAN, Ran, Running};
+pub use pane::{Alert, Body, Finished, HibernatedMeta, Pane, RAN, Ran, Running};
+pub(crate) use pane::{ColdSearch, WakeInput, WakeQueue};
 pub use poll::Polled;
 pub use tab::{Space, Tab, TabColor};
 pub(crate) mod attach;

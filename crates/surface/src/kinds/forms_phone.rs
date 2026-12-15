@@ -492,7 +492,7 @@ fn edit(st: &mut State, ui: &mut UiDoc, id: &str, op: Op<'_>) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
-	let Some(edited) = editor::edit(ui, m, id, op) else {
+	let Some(edited) = editor::edit(ui, m, id, op, st.host.hibernated) else {
 		tracing::debug!(id, "hook field: native edit refused");
 		return;
 	};

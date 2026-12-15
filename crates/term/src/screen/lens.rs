@@ -761,7 +761,7 @@ impl Screen {
 }
 
 /// Whether a block document's command is still running.
-fn block_running(doc: &Document) -> bool {
+pub(super) fn block_running(doc: &Document) -> bool {
 	doc.get("b")
 		.and_then(|b| b.prop("state"))
 		.and_then(Value::as_str)

@@ -190,6 +190,7 @@ fn queue(app: &mut Tern, id: u64, prompt: String, carly: bool) {
 	pane.agent.prompt = Some(prompt);
 	pane.agent.pending = true;
 	pane.agent.carly_turn = carly;
+	app.session.wake_pane(id);
 	poll(&mut app.session);
 }
 
@@ -209,6 +210,9 @@ enum Delivery {
 /// has the feature, else typed); one without a surface is typed at its
 /// prompt. A plugin block is never typed into.
 fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
+	if pane.hibernated || pane.waking || pane.handing_over() {
+		return Ok(None);
+	}
 	let Some(term) = pane.term.as_ref().filter(|_| pane.alive()) else {
 		return Ok(None);
 	};
@@ -323,7 +327,11 @@ pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 		return Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_has_exited").into_owned());
 	}
 	if let Some(error) = &pane.agent.error {
-		return Err(error.clone());
+		if pane.agent.prompt.is_some() {
+			return Err(error.clone());
+		}
+		// A failed wake resolved the old prompt. A new prompt is a new attempt.
+		pane.agent.error = None;
 	}
 	if pane.agent.prompt.is_some() || pane.agent.pending {
 		return Err(
@@ -336,6 +344,7 @@ pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 	} else {
 		pane.agent.prompt = Some(prompt.to_owned());
 		pane.agent.pending = true;
+		app.session.wake_pane(id);
 	}
 	Ok(())
 }

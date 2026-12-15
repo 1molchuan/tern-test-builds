@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn hibernate_defaults_partial_override_and_clamp() {
+	let defaults = HibernateSettings::default();
+	assert_eq!(
+		(
+			defaults.idle_minutes,
+			defaults.visible_idle_minutes,
+			defaults.min_rss_mb,
+			defaults.wake_on_type,
+			defaults.lazy_restore
+		),
+		(15, 45, 100, true, true)
+	);
+
+	let mut loaded: Settings =
+		serde_json::from_str(r#"{"hibernate": {"idle_minutes": 0, "wake_on_type": false}}"#)
+			.expect("json");
+	assert_eq!(loaded.hibernate.visible_idle_minutes, 45);
+	assert_eq!(
+		loaded.changes().expect("json"),
+		serde_json::json!({"hibernate": {"idle_minutes": 0, "wake_on_type": false}})
+	);
+
+	loaded.hibernate.idle_minutes = u32::MAX;
+	loaded.hibernate.min_rss_mb = u32::MAX;
+	loaded.clamp();
+	assert_eq!(loaded.hibernate.idle_minutes, MAX_HIBERNATE_IDLE_MINUTES);
+	assert_eq!(loaded.hibernate.min_rss_mb, MAX_HIBERNATE_RSS_MB);
+	assert_eq!(loaded.hibernate.visible_idle_minutes, 45);
+}
+
+#[test]
 fn saves_only_values_off_their_defaults() {
 	assert_eq!(Settings::default().changes().expect("json"), serde_json::json!({}));
 	let mut settings = Settings { font_size: 15, ..Settings::default() };
