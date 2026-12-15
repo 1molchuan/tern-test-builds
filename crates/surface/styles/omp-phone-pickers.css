@@ -102,6 +102,11 @@
 						min-width: 0;
 						margin: 0;
 					}
+					/* head actions sit absolute at the left: the title and search
+					   start past them (their 12 inset + one 44 button + a 12 gap) */
+					&:has(> .pk-hacts:not(.sf-hidden)) {
+						padding-left: calc(24px + var(--tp-ctl, 44px));
+					}
 				}
 			}
 			.pk-ic,
