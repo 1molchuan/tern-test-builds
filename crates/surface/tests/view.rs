@@ -4422,10 +4422,14 @@ fn a_single_job_wait_discloses_the_existing_job_details() {
 	pane.sync();
 	let job = pane.el("suite").expect("the original tile was revealed");
 	assert!(pane.shown(job));
-	pane.click(job);
-	assert!(pane.events().iter().any(|event| {
-		event["id"] == "suite" && event["act"] == "job.output" && event["value"] == "suite"
-	}));
+	pane.click_id("suite");
+	let events = pane.events();
+	assert!(
+		events.iter().any(|event| {
+			event["id"] == "suite" && event["act"] == "job.output" && event["value"] == "suite"
+		}),
+		"{events:?}"
+	);
 	pane.click(head);
 	pane.sync();
 	assert!(!pane.el("suite").is_some_and(|job| pane.shown(job)));
