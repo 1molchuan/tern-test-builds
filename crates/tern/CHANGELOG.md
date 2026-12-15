@@ -116,7 +116,7 @@ versions (`src/changelog.rs`).
 - A stalled omp request's status line leads with a packet-burst icon in place of its spinner and arrow, turning amber and flashing once the stream needs attention
 - The agent tray's dots follow omp's status words instead of leading the line, so its spinner always comes first
 - Agent cards use tool icons, such as a terminal glyph for Bash, to leave more room for the command or file name
-- Waiting on one job shows its name beside the stopwatch and opens to its output, or adds no row at all when the agent just started that job
+- Waiting on one background command shows its name beside the stopwatch and opens to its output, or adds no row at all when the agent just started it
 - A running tool's own icon breathes instead of a spinner beside its clock
 - A wait that ran out with nothing new strikes its stopwatch through and no longer opens to omp's note; back-to-back waits read as one row counting them
 - The `@` menu's Integrations show a link instead of a plug, and its Computer use and Browser use rows take the Integrations color
