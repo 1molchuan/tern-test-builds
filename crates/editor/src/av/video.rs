@@ -3,14 +3,16 @@
 //! Opens video streams off the UI thread via `stencil_code::work`, presents
 //! zero-copy `IOSurface` frames on macOS (`add_external_image`) or in-place
 //! updated premultiplied RGBA8 textures (`update_image`) with zero per-frame
-//! DOM relayout. The picture fills the view; its transport floats over it as
-//! a clear-glass bar (timeline scrubbing, frame stepping, playback speed,
-//! loop, mute, volume) that shows while the pointer moves over the video
-//! (or rests on the bar), a key acts or a tap asks for it, and stays while
-//! paused under the pointer. A paused video without the bar shows a play
-//! badge instead. The root carries `hud` while the bar shows, `playing`
-//! while it plays, and `--ed-video-ar` (the frame's width over its height)
-//! once known, for hosts that size the view to the video's shape.
+//! DOM relayout. The picture fills the view; its transport floats over its
+//! foot (`.ed-video-hud`): a timeline across the whole width over a row of
+//! glass pills (play · frame steps · mute, its volume sliding out under the
+//! pointer · time, then speed · loop at the end). Nothing shows over the
+//! picture until the pointer moves over the video; the controls stay while
+//! the pointer rests on them or a pause sits under it, and for a moment
+//! after a key acts or a tap asks for them. The root carries `hud` while
+//! they show, `playing` while the video plays, and `--ed-video-ar` (the
+//! frame's width over its height) once known, for hosts that size the view
+//! to the video's shape.
 
 use std::{
 	cell::RefCell,
@@ -37,8 +39,8 @@ use stencil_ui::{
 };
 
 use super::{
-	VolumeBarPainted, VolumeBarState, format_fps, format_rate, format_timecode, fraction_x,
-	is_secondary_click, media_extension, next_rate, set_button_icon,
+	VolumeBarPainted, VolumeBarState, format_fps, format_rate, format_time_pair, format_timecode,
+	fraction_x, is_secondary_click, media_extension, next_rate, set_button_icon,
 };
 use crate::{EditorAction, host::with_state};
 
@@ -298,8 +300,7 @@ pub struct VideoView {
 	hud:            NodeId,
 	scrub:          NodeId,
 	play_btn:       NodeId,
-	pos_el:         NodeId,
-	dur_el:         NodeId,
+	time_el:        NodeId,
 	rate_btn:       NodeId,
 	loop_btn:       NodeId,
 	mute_btn:       NodeId,
@@ -321,8 +322,7 @@ pub struct VideoView {
 	shown_muted:    bool,
 	shown_looping:  bool,
 	shown_rate:     String,
-	shown_pos:      String,
-	shown_dur:      String,
+	shown_time:     String,
 	/// The frame's width over its height, as last written to `--ed-video-ar`.
 	shown_ar:       Option<f32>,
 	last_pos_secs:  f64,
@@ -351,31 +351,37 @@ impl VideoView {
 			NodeId::default(),
 			NodeId::default(),
 		);
-		let (mut pos_el, mut dur_el, mut rate_btn, mut loop_btn, mut mute_btn, mut vol_bar) = (
-			NodeId::default(),
+		let (mut time_el, mut rate_btn, mut loop_btn, mut mute_btn, mut vol_bar) = (
 			NodeId::default(),
 			NodeId::default(),
 			NodeId::default(),
 			NodeId::default(),
 			NodeId::default(),
 		);
-		let (mut badge, mut error_box, mut err_ic, mut error_detail) =
-			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let (mut error_box, mut err_ic, mut error_detail) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
 		let root = ui!(retain doc, parent =>
 			<div class="ed-video" tabindex="0" role="region" aria-label="Video player">
 				<div ref={&mut stage} class="ed-video-stage"/>
-				<span ref={&mut badge} class="ed-video-badge" aria-hidden="true"/>
 				<div ref={&mut hud} class="ed-video-hud" data-tip-clear="bar">
-					<button ref={&mut play_btn} class="ed-av-play" title="Play" aria-label="Play"/>
-					<button ref={&mut prev_btn} class="ed-av-btn ed-video-step" title="Previous frame (,)" aria-label="Previous frame"/>
-					<button ref={&mut next_btn} class="ed-av-btn ed-video-step" title="Next frame (.)" aria-label="Next frame"/>
-					<span ref={&mut pos_el} class="ed-video-time">"00:00"</span>
 					<div ref={&mut scrub} class="ed-video-scrub" role="slider" aria-label="Seek timeline"/>
-					<span ref={&mut dur_el} class="ed-video-time ed-video-dur">"--:--"</span>
-					<button ref={&mut rate_btn} class="ed-av-rate" title="Playback speed" aria-label="Playback speed">"1×"</button>
-					<button ref={&mut loop_btn} class="ed-av-btn ed-video-loop" title="Loop" aria-label="Toggle loop"/>
-					<button ref={&mut mute_btn} class="ed-av-btn" title="Mute" aria-label="Toggle mute"/>
-					<div ref={&mut vol_bar} class="ed-av-vol" role="slider" aria-label="Volume"/>
+					<div class="ed-video-row">
+						<button ref={&mut play_btn} class="ed-av-play ed-video-pill" title="Play" aria-label="Play"/>
+						<div class="ed-video-pill ed-video-steps">
+							<button ref={&mut prev_btn} class="ed-av-btn" title="Previous frame (,)" aria-label="Previous frame"/>
+							<button ref={&mut next_btn} class="ed-av-btn" title="Next frame (.)" aria-label="Next frame"/>
+						</div>
+						<div class="ed-video-pill ed-video-vol">
+							<button ref={&mut mute_btn} class="ed-av-btn" title="Mute" aria-label="Toggle mute"/>
+							<div ref={&mut vol_bar} class="ed-av-vol" role="slider" aria-label="Volume"/>
+						</div>
+						<span ref={&mut time_el} class="ed-video-pill ed-video-time">"00:00 / --:--"</span>
+						<span class="ed-av-sp"/>
+						<div class="ed-video-pill ed-video-opts">
+							<button ref={&mut rate_btn} class="ed-av-rate" title="Playback speed" aria-label="Playback speed">"1×"</button>
+							<button ref={&mut loop_btn} class="ed-av-btn" title="Loop" aria-label="Toggle loop"/>
+						</div>
+					</div>
 				</div>
 				<div ref={&mut error_box} class="ed-av-error ed-off" role="alert">
 					<span ref={&mut err_ic} class="ed-av-error-ic"/>
@@ -386,7 +392,6 @@ impl VideoView {
 		);
 
 		set_button_icon(doc, play_btn, Icon::Play);
-		decorative_icon(doc, Icon::Play, badge);
 		decorative_icon(doc, Icon::FramePrev, prev_btn);
 		decorative_icon(doc, Icon::FrameNext, next_btn);
 		decorative_icon(doc, Icon::Repeat, loop_btn);
@@ -450,8 +455,7 @@ impl VideoView {
 			hud,
 			scrub,
 			play_btn,
-			pos_el,
-			dur_el,
+			time_el,
 			rate_btn,
 			loop_btn,
 			mute_btn,
@@ -473,8 +477,7 @@ impl VideoView {
 			shown_muted: false,
 			shown_looping: false,
 			shown_rate: String::from("1×"),
-			shown_pos: String::from("00:00"),
-			shown_dur: String::from("--:--"),
+			shown_time: String::from("00:00 / --:--"),
 			shown_ar: None,
 			last_pos_secs: 0.0,
 			duration_secs: None,
@@ -811,19 +814,11 @@ impl VideoView {
 		doc.mark_paint(self.stage);
 	}
 
-	/// Writes the elapsed time before the timeline and the length after it.
 	fn sync_timecode(&mut self, doc: &mut Document, pos: f64, dur: Option<f64>) {
-		let pos = format_timecode(pos);
-		if pos != self.shown_pos {
-			self.shown_pos = pos;
-			doc.set_text(self.pos_el, &self.shown_pos);
-		}
-		let dur = dur
-			.filter(|d| d.is_finite() && *d >= 0.0)
-			.map_or_else(|| String::from("--:--"), format_timecode);
-		if dur != self.shown_dur {
-			self.shown_dur = dur;
-			doc.set_text(self.dur_el, &self.shown_dur);
+		let label = format_time_pair(pos, dur);
+		if label != self.shown_time {
+			self.shown_time = label;
+			doc.set_text(self.time_el, &self.shown_time);
 		}
 	}
 
@@ -1251,6 +1246,7 @@ fn on_vol_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		doc.set_pointer_capture(target);
 		v.scrubbing_vol = true;
 		v.vol_state.borrow_mut().dragging = true;
+		doc.add_class(v.vol_bar, "drag");
 		v.sync_hud(doc);
 		let frac = fraction_x(doc, v.vol_bar, x);
 		v.set_volume_fraction(doc, frac);
@@ -1274,6 +1270,7 @@ fn on_vol_up(doc: &mut Document, root: NodeId, ev: &Event) {
 			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
 			v.vol_state.borrow_mut().dragging = false;
+			doc.remove_class(v.vol_bar, "drag");
 			let frac = fraction_x(doc, v.vol_bar, x);
 			v.set_volume_fraction(doc, frac);
 			doc.mark_paint(v.vol_bar);
@@ -1288,6 +1285,7 @@ fn on_vol_cancel(doc: &mut Document, root: NodeId) {
 			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
 			v.vol_state.borrow_mut().dragging = false;
+			doc.remove_class(v.vol_bar, "drag");
 			doc.mark_paint(v.vol_bar);
 			v.sync_hud(doc);
 		}

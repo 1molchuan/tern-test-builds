@@ -142,10 +142,11 @@
 	flex-wrap: wrap;
 }
 
-/* ---------- video player layout: the picture fills the view; the transport is a media HUD over
-   its foot (clear glass on a dim, bright glyphs, dark whatever the theme) while the root carries
-   `hud` (video.rs: the pointer moving over it or resting on the bar, a pause under the pointer, a
-   key, a tap) or a key focuses one of its controls; a paused video without it wears a play badge */
+/* ---------- video player layout: the picture fills the view, nothing over it until the root
+   carries `hud` (video.rs: the pointer moving over the video or resting on its controls, a pause
+   under the pointer, a key, a tap) or a key focuses a control. Then its foot fades in: a timeline
+   across the whole width over a row of media-HUD pills (clear glass on a dim, bright glyphs,
+   dark whatever the theme), on a dark fade so the timeline reads over a bright picture */
 :scope.ed-video {
 	container: ed-video / inline-size;
 	background: #0b0c0e;
@@ -157,97 +158,90 @@
 	cursor: pointer;
 	--ed-video-bg: light-dark(#101114, #090a0c);
 }
-/* the pointer goes with the bar while the video plays */
+/* the pointer goes with the controls while the video plays */
 :scope.ed-video.playing:not(.hud) > .ed-video-stage {
 	cursor: none;
-}
-.ed-video-badge {
-	position: absolute;
-	z-index: 1;
-	left: calc(50% - 22px);
-	top: calc(50% - 22px);
-	width: 44px;
-	height: 44px;
-	border-radius: 50%;
-	corner-shape: round;
-	display: grid;
-	place-items: center;
-	color: #fff;
-	color-scheme: dark;
-	background: rgb(0 0 0 / 35%);
-	backdrop-filter: glass(clear);
-	box-shadow: var(--pop-shadow);
-	pointer-events: none;
-	opacity: 0;
-	transition: opacity 0.11s var(--ease);
-	:scope.ed-video:not(.playing, .hud, .loading) > & {
-		opacity: 1;
-		transition-duration: 0.18s;
-	}
-	.ico {
-		width: 18px;
-		height: 18px;
-		path {
-			fill: currentColor;
-		}
-	}
 }
 .ed-video-hud {
 	position: absolute;
 	z-index: 1;
-	left: 8px;
-	right: 8px;
-	bottom: 8px;
+	left: 0;
+	right: 0;
+	bottom: 0;
 	display: flex;
-	align-items: center;
-	gap: 2px;
-	height: 36px;
-	padding: 0 10px 0 4px;
-	border-radius: 18px;
+	flex-direction: column;
+	gap: 4px;
+	padding: 28px 12px 10px;
+	background: linear-gradient(rgb(0 0 0 / 0%), rgb(0 0 0 / 40%));
 	color: #fff;
 	color-scheme: dark;
-	background: rgb(0 0 0 / 35%);
-	backdrop-filter: glass(clear);
-	box-shadow: var(--pop-shadow);
-	--ed-video-track: rgb(255 255 255 / 28%);
-	--ed-video-hover: rgb(255 255 255 / 45%);
-	--ed-video-fill: #fff;
-	--ed-video-knob: #fff;
-	--ed-av-track: rgb(255 255 255 / 28%);
+	--ed-video-pill: 40px;
+	--ed-video-track: rgb(255 255 255 / 30%);
+	--ed-video-hover: rgb(255 255 255 / 50%);
+	--ed-video-fill: var(--accent);
+	--ed-video-knob: var(--accent);
+	--ed-av-track: rgb(255 255 255 / 30%);
 	--ed-av-fill: #fff;
 	--t1: #fff;
-	/* it leaves as a plain fade in half its arrival, stepping back down once gone; it arrives rising */
+	/* it leaves as a plain fade in half its arrival */
 	opacity: 0;
-	transform: translateY(6px);
 	pointer-events: none;
-	transition:
-		opacity 0.11s var(--ease),
-		transform 0s 0.11s;
+	transition: opacity 0.11s var(--ease);
 	:scope.ed-video.hud > &,
 	&:has(:focus-visible) {
 		opacity: 1;
-		transform: none;
 		pointer-events: auto;
-		transition:
-			opacity 0.18s var(--ease),
-			transform 0.22s var(--out);
+		transition-duration: 0.18s;
 	}
 	&.ed-off {
 		display: none;
 	}
-	:is(.ed-av-play, .ed-av-btn, .ed-av-rate) {
-		width: 28px;
-		height: 28px;
-		border-radius: 50%;
-		corner-shape: round;
+}
+/* the painter insets its track 6px: the track runs from the first pill's edge to the last's */
+.ed-video-scrub {
+	height: 16px;
+	margin: 0 -6px;
+	cursor: pointer;
+}
+.ed-video-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	> .ed-video-pill {
+		flex: none;
+		display: flex;
+		align-items: center;
+		height: var(--ed-video-pill);
+		min-width: var(--ed-video-pill);
+		padding: 0;
+		border: 0;
+		border-radius: 999px;
 		color: #fff;
-		background: transparent;
+		background: rgb(0 0 0 / 35%);
+		backdrop-filter: glass(clear);
+		box-shadow: var(--pop-shadow);
+	}
+	:is(.ed-av-play, .ed-av-btn, .ed-av-rate) {
+		flex: none;
+		height: var(--ed-video-pill);
+		min-width: var(--ed-video-pill);
+		width: auto;
+		border-radius: 999px;
+		color: #fff;
 		&:hover {
 			background: rgb(255 255 255 / 16%);
 		}
 		&:focus-visible {
 			box-shadow: inset 0 0 0 2px rgb(255 255 255 / 70%);
 		}
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+	}
+	:is(.ed-av-btn, .ed-av-rate) {
+		background: transparent;
 	}
 	.ed-av-play .ico path {
 		fill: currentColor;
@@ -257,52 +251,65 @@
 		background: rgb(255 255 255 / 22%);
 	}
 	.ed-av-rate {
-		width: auto;
-		min-width: 28px;
-		padding: 0 6px;
-		border-radius: 14px;
-		font: 500 12px var(--sans);
+		padding: 0 12px;
+		font: 500 13px var(--sans);
 		font-variant-numeric: tabular-nums;
 	}
-	.ed-av-vol {
-		width: 56px;
-		height: 28px;
-	}
-	/* narrow players keep play, the timeline and mute */
-	@container ed-video (width < 560px) {
-		.ed-video-step,
-		.ed-av-vol {
-			display: none;
-		}
-	}
-	@container ed-video (width < 400px) {
-		.ed-av-rate,
-		.ed-video-loop {
-			display: none;
-		}
-	}
-	@container ed-video (width < 240px) {
-		.ed-video-time {
-			display: none;
-		}
-	}
+}
+/* the volume slides out of the mute pill under the pointer or while dragged */
+.ed-video-vol .ed-av-vol {
+	width: 0;
+	height: 100%;
+	opacity: 0;
+	transition:
+		width 0.2s var(--ease),
+		margin 0.2s var(--ease),
+		opacity 0.15s var(--ease);
+}
+.ed-video-vol:hover .ed-av-vol,
+.ed-video-vol .ed-av-vol.drag {
+	width: 64px;
+	margin-right: 12px;
+	opacity: 1;
 }
 .ed-video-time {
-	flex: none;
-	padding: 0 6px;
-	font: 500 12px var(--sans);
+	padding: 0 14px;
+	font: 500 13px var(--sans);
 	font-variant-numeric: tabular-nums;
 	text-box: trim-both cap alphabetic;
-	color: rgb(255 255 255 / 92%);
+	white-space: nowrap;
 }
-.ed-video-dur {
-	color: rgb(255 255 255 / 62%);
+/* small players: smaller pills, then fewer */
+@container ed-video (width < 560px) {
+	.ed-video-row > .ed-video-steps {
+		display: none;
+	}
 }
-.ed-video-scrub {
-	flex: 1;
-	min-width: 48px;
-	height: 28px;
-	cursor: pointer;
+@container ed-video (width < 480px) {
+	.ed-video-hud {
+		--ed-video-pill: 32px;
+		padding: 24px 8px 8px;
+	}
+	.ed-video-row {
+		gap: 6px;
+	}
+	.ed-video-time,
+	.ed-video-row .ed-av-rate {
+		font-size: 12px;
+	}
+	.ed-video-time {
+		padding: 0 10px;
+	}
+}
+@container ed-video (width < 360px) {
+	.ed-video-row > .ed-video-opts {
+		display: none;
+	}
+}
+@container ed-video (width < 240px) {
+	.ed-video-row > .ed-video-time {
+		display: none;
+	}
 }
 
 /* ---------- shared transport controls */
