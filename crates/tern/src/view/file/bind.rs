@@ -95,7 +95,7 @@ impl Reaction for FilePane {
 			return;
 		}
 		let phone_on = crate::view::phone::on(app);
-		let Tern { ui, files, session, crumbs, .. } = app;
+		let Tern { ui, files, session, crumbs, plugins, .. } = app;
 		let now = ui.now;
 		let Some(block) = session.pane(id).and_then(Pane::file) else {
 			return;
@@ -180,9 +180,11 @@ impl Reaction for FilePane {
 		let lang_pointer = stencil_code::LanguagePointer {
 			definition:      settings.lsp.enabled && caps.is_some_and(|c| c.definition),
 			type_definition: settings.lsp.enabled && caps.is_some_and(|c| c.type_definition),
-			hover:           settings.lsp.enabled
-				&& settings.lsp.hover
-				&& caps.is_some_and(|c| c.hover || (settings.lsp.inlay_hints && c.inlay_hint)),
+			// A plugin's `editor_hover` handlers hear the pointer too.
+			hover:           plugins.editor_hover()
+				|| (settings.lsp.enabled
+					&& settings.lsp.hover
+					&& caps.is_some_and(|c| c.hover || (settings.lsp.inlay_hints && c.inlay_hint))),
 		};
 
 		let text_borrow = doc.text.as_ref().map(|t| t.borrow());

@@ -98,7 +98,9 @@ Use local fields, scrolling and other native primitives for interaction.
 name), the innermost keyed `target`, the `shift`/`alt`/`primary`/`secondary`
 modifiers (`primary` is ⌘ on a Mac, Ctrl elsewhere), `button`, `clicks`,
 `x`/`y` from the node's corner, `clientX`/`clientY`, wheel `dx`/`dy`, a
-field's `anchor`/`caret`, and for pointer events `pointerId`,
+field's `anchor`/`caret`, for `scroll` the offset (`scrollLeft`/`scrollTop`,
+also `dx`/`dy`) with the visible box (`clientWidth`/`clientHeight`) and the
+content (`scrollWidth`/`scrollHeight`), and for pointer events `pointerId`,
 `pointerType` (`"mouse"`, `"pen"` or `"touch"`), `isPrimary`, `pressure`
 and `time`. `pointermove` arrives at most once a frame per pointer with the
 latest position (`coalesced` counts the moves folded into it) and never while

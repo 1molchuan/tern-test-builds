@@ -716,6 +716,7 @@ chip.
 | `bar` | `"auto"` \| `"always"` | `"auto"` | When the thumb shows: while the user scrolls (not for a `scroll` op), as the pointer comes in and once when there first is something to scroll, or always while there is something to scroll |
 | `gap` | `"none"` \| `"xs"` \| `"sm"` \| `"md"` \| `"lg"` | `"none"` | Space between the children, as a [`col`](#col)'s |
 | `noun` | string or `{ string, string }` | none | What the counts name: `"line"` (plural with an `s`) or `{ "entry", "entries" }`: "4 more lines", "2 new entries". Without it: "4 more", "2 new" |
+| `report` | boolean | `false` | Send `scroll` once the view rests after scrolling (below) |
 
 The bound is the common `max.h` (or a height from the parent: `grow` in a sized `col`, `basis`); without one the box
 grows with its content and nothing scrolls. The other common props work too: `title`, `aria`, `role`, `hidden`, the
@@ -770,8 +771,27 @@ return {
 
 **Children:** any nodes, drawn in order (spaced by `gap`).
 
-**Events:** none. Scrolling, the pin and the counts are the viewer's, so a `scroll` in a closed surface or one opened
-with `listen = false` scrolls the same.
+**Events:** with `report = true`, once the view rests after it scrolled (by the user or the `scroll` op; about 120 ms
+after the last move), it sends where it rests, in CSS px:
+
+```lua
+{ ev = "scroll", id = "main.chat", value = { top = 0, left = 0, view = { w = 480, h = 320 }, content = { w = 480, h = 2400 } } }
+```
+
+`top` and `left` are the offset (0 at the start), `view` the visible box and `content` everything it scrolls, so
+`content.h - view.h - top` is what is left below. A chat loads older messages when `top` comes near 0, and a long list
+fills the rows that came into view. Content that grows above the view without moving what shows sends nothing. Block
+and lens programs hear it; a [canvas](../reference/api-window.md#canvas-cx) does not.
+Without `report` the box sends nothing. Scrolling, the pin and the counts stay the viewer's either way, so a `scroll`
+in a closed surface or one opened with `listen = false` scrolls the same and sends nothing.
+
+```lua
+-- event(state, ev, cx)
+if ev.ev == "scroll" and ev.id == "main.chat" and ev.value.top < 200 and not state.loading then
+	state.loading = true
+	load_older(state)
+end
+```
 
 **Keyboard:** nodes never take focus. The program scrolls the box with the [`scroll` op](../protocol/documents.md#frame-ops)
 on its id (or any node inside it): `"page-up"`, `"page-down"`, `"line-up"`, `"line-down"`, `"start"`, `"end"`. From a

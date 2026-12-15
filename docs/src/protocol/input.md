@@ -257,6 +257,7 @@ own. Some kinds send events of their own without an `actions` prop:
 | `pager` | `change` with `value` the page (1-based); `action` `more` ([Navigation](../elements/lists.md#pager)) |
 | `tree` | `toggle` with `key` the item ([Data](../elements/data.md#tree)) |
 | `split` | `change` on release with `value` every pane's share, summing to 1 ([Layout](../elements/layout.md#split)) |
+| `scroll` with `report` | `scroll` once the view rests, `value` `{"top","left","view":{"w","h"},"content":{"w","h"}}` in CSS px ([Layout](../elements/layout.md#scroll)) |
 | `carousel` | `change` with `value` the index of the slide now shown ([Data](../elements/data.md#carousel)) |
 | `image` with the `annotate` action | `change` with `value` the annotated picture `{"mime","data","w","h"}` once the user is done ([Data](../elements/data.md#image)) |
 | `attachment` | `action` with `act` `remove`, `retry` or one of its `actions` ([Data](../elements/data.md#attachment)) |

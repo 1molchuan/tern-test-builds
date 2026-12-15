@@ -77,8 +77,8 @@ const HOOKS: [&str; 11] = [
 /// Block events a block's `event` handler hears (the rest are protocol
 /// traffic: acks, resizes, theme and visibility changes, errors), and `send`
 /// when its type lists that feature.
-const USER_EVENTS: [&str; 8] =
-	["action", "select", "activate", "change", "toggle", "focus", "edit", "undo"];
+const USER_EVENTS: [&str; 9] =
+	["action", "select", "activate", "change", "toggle", "focus", "edit", "undo", "scroll"];
 
 /// A started worker thread.
 pub(super) struct Spawned {

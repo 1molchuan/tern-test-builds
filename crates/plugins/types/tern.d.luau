@@ -232,6 +232,14 @@ export type PaneEvent = {
 	--- Wheel delta, or a scroll's offset.
 	dx: number,
 	dy: number,
+	--- `scroll`: the offset (as `dx`/`dy`), the visible box and the scrolled content, in CSS px;
+	--- `scrollHeight - clientHeight - scrollTop` is what is left below.
+	scrollLeft: number?,
+	scrollTop: number?,
+	clientWidth: number?,
+	clientHeight: number?,
+	scrollWidth: number?,
+	scrollHeight: number?,
 	--- A text field's selection, as byte offsets.
 	anchor: number?,
 	caret: number?,
@@ -760,11 +768,12 @@ export type Columns = {
 }
 
 --- An event from a node of a block or lens view (`{ev = "action", act = …, …}`). Blocks get only
---- action/select/activate/change/toggle/focus/edit/undo, and `send` (`id`, `text`: a prompt Tern submits into editor
+--- action/select/activate/change/toggle/focus/edit/undo/scroll, and `send` (`id`, `text`: a prompt Tern submits into editor
 --- `id`) once they list the "send" feature; lens events are not filtered. An action name containing
 --- `=` is split into `act` and `value`; `mods` lists `shift`/`ctrl`/`alt`/`meta`, present only when a modifier was
 --- held. `change` comes from a clicked `tern.ui.el` checkbox/radio (`id`, `name`, `value`, `checked`)
---- or a native text field (`id`, `value`, `caret`, `anchor` as byte offsets). A drag in a
+--- or a native text field (`id`, `value`, `caret`, `anchor` as byte offsets). `scroll` comes from a `scroll` node with
+--- `report = true` once its view rests: `value = {top, left, view = {w, h}, content = {w, h}}` in CSS px. A drag in a
 --- `drag` container or onto a `drop` node arrives as one `action` on the release (see `Node.p`).
 export type UiEvent = {
 	--- Event name.
@@ -1666,6 +1675,41 @@ export type WidgetActionEvent = {
 	act: string,
 	--- Host only: the key of the window it came from, when known.
 	window: string?,
+}
+
+--- A zero-based position as language servers count it: `character` counts UTF-16 code units.
+export type EditorPosition = { line: number, character: number }
+
+--- Window only: the pointer rests on a word in a native file editor (`tern.on("editor_hover", …)`), or the Hover
+--- command runs at the caret. Every plugin's handlers hear it; the first `ev:reply` fills the hover card, in place of
+--- the language server's. Answer later (after `tern.process.run`, a timer or a `cx` call) while the hover is current:
+--- it ends when the pointer leaves the word, the text changes or the pane closes.
+export type EditorHover = {
+	--- The file pane.
+	pane: number,
+	--- The file's host name.
+	host: string,
+	--- The file's path, absolute on its host.
+	path: string,
+	--- The file's `file://` URI.
+	uri: string,
+	--- Its language server language id (`"rust"`, `"swift"`), when Tern knows one.
+	language: string?,
+	--- The text version the position belongs to.
+	revision: number,
+	--- The byte offset under the pointer, from 0.
+	byte: number,
+	--- The word under the pointer (letters, digits and `_`).
+	word: string,
+	--- Where the pointer rests.
+	position: EditorPosition,
+	--- The word's start and end on its line.
+	range: { start: EditorPosition, ["end"]: EditorPosition },
+	--- The editor's whole text, unsaved changes included; nil once the text changed.
+	read: (self: EditorHover) -> string?,
+	--- Shows `markdown` in the hover card, anchored to the word; false when the hover ended, another reply came
+	--- first or `markdown` is blank.
+	reply: (self: EditorHover, markdown: string) -> boolean,
 }
 
 --- Window only: the Files pane as a `tern.files.button` handler sees it.
@@ -2948,11 +2992,13 @@ declare tern: {
 	--- (SessionEndedEvent), `budget` (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy
 	--- consumes the owner's click), `canvas_resized` (CanvasResized; every owner handler runs),
 	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts) and
-	--- `notification_action` (NotificationActionEvent; a click on one of this plugin's `cx:notify` notifications).
+	--- `notification_action` (NotificationActionEvent; a click on one of this plugin's `cx:notify` notifications) and
+	--- `editor_hover(ev: EditorHover, cx)` (a file editor's pointer rests on a word; `ev:reply` fills its hover card).
 	--- `window_start` runs once per plugin per window. The `spawn` and `reopen` waits (50 ms) count from when the
 	--- request is queued.
 	on: ((name: "locale", fn: (ev: LocaleEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "locale", fn: (ev: LocaleEvent) -> ()) -> ())
+		& ((name: "editor_hover", fn: (ev: EditorHover, cx: WindowCx) -> ()) -> ())
 		& ((name: string, fn: (...any) -> ...any) -> ()),
 
 	--- Window only: adds a palette command, also bindable as action `plugin.<plugin>.<id>`.

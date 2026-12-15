@@ -841,6 +841,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `canvas_resized` | `(ev: CanvasResized, cx)`: the user let go of a `split` they dragged (or reset) in a canvas this plugin owns; the canvas already keeps `ev.sizes` as the split's `sizes` ([Canvas cx](#canvas-cx)) |
 | `widget_action` | `(ev: {widget, row, act}, cx) -> boolean?`: a click on a button of one of this plugin's widget cards ([Widget cards](#widget-cards)); the first truthy return takes it |
 | `notification_action` | `(ev: {id, pane?}, cx)`: a click on one of this plugin's notifications ([System notifications](#system-notifications)); Tern is already in front, on `pane` when the notification named one still open |
+| `editor_hover` | `(ev: EditorHover, cx)`: the pointer rests on a word in a native file editor; `ev.word`, `ev.position` and `ev.range` (zero-based, UTF-16) say where, `ev:read()` gives the unsaved text and the first `ev:reply(markdown)` fills the hover card, now or later while the hover is current ([Events](events.md#editor_hover)) |
 | `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
 | `unload` | `(cx)`: a reload is about to replace this plugin's VM in this window, or the plugin is being turned off |
 

@@ -137,13 +137,18 @@ pub struct UiEvent {
 	pub button:    Option<Button>,
 	/// Click count of a click, dblclick or press.
 	pub clicks:    u8,
-	/// Pointer position in CSS px from the bound node's border box.
+	/// Pointer position in CSS px from the bound node's border box; a
+	/// `scroll`'s viewport width (`clientWidth`), which keeps the wire
+	/// format older hosts read.
 	pub x:         i32,
-	/// Pointer position in CSS px from the bound node's border box.
+	/// Pointer position in CSS px from the bound node's border box; a
+	/// `scroll`'s viewport height (`clientHeight`).
 	pub y:         i32,
-	/// Pointer position in viewport CSS px (to place a layer at the pointer).
+	/// Pointer position in viewport CSS px (to place a layer at the
+	/// pointer); a `scroll`'s content width (`scrollWidth`).
 	pub client_x:  i32,
-	/// Pointer position in viewport CSS px.
+	/// Pointer position in viewport CSS px; a `scroll`'s content height
+	/// (`scrollHeight`).
 	pub client_y:  i32,
 	/// Wheel delta or scroll offset in CSS px.
 	pub dx:        i32,
@@ -270,10 +275,24 @@ impl UiEvent {
 			t.raw_set("button", b.name())?;
 		}
 		t.raw_set("clicks", self.clicks)?;
-		t.raw_set("x", self.x)?;
-		t.raw_set("y", self.y)?;
-		t.raw_set("clientX", self.client_x)?;
-		t.raw_set("clientY", self.client_y)?;
+		if self.name == "scroll" {
+			// A scroll's offset, viewport and content, as the DOM names them.
+			t.raw_set("scrollLeft", self.dx)?;
+			t.raw_set("scrollTop", self.dy)?;
+			t.raw_set("clientWidth", self.x)?;
+			t.raw_set("clientHeight", self.y)?;
+			t.raw_set("scrollWidth", self.client_x)?;
+			t.raw_set("scrollHeight", self.client_y)?;
+			t.raw_set("x", 0)?;
+			t.raw_set("y", 0)?;
+			t.raw_set("clientX", 0)?;
+			t.raw_set("clientY", 0)?;
+		} else {
+			t.raw_set("x", self.x)?;
+			t.raw_set("y", self.y)?;
+			t.raw_set("clientX", self.client_x)?;
+			t.raw_set("clientY", self.client_y)?;
+		}
 		t.raw_set("dx", self.dx)?;
 		t.raw_set("dy", self.dy)?;
 		if let Some((anchor, caret)) = self.selection {

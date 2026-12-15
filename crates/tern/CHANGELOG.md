@@ -54,6 +54,8 @@ versions (`src/changelog.rs`).
 - An `md` node's `cwd` is where its relative images, path links and path spans resolve
 - Plugins can clear one pane's alert without moving the focus (`cx.session:clear_alert`), and focusing a pane from a plugin clears its alert again
 - Plugins can post system notifications while Tern is in the background (`cx:notify`); a click brings Tern forward on the plugin's block
+- Window plugins can answer hovers in Tern's file editor with `tern.on("editor_hover", …)` and `ev:reply(markdown)`; the new Word Hover example shows how
+- A `scroll` node with `report = true` tells its block or lens where it comes to rest: offset, visible size and content size
 
 #### Tabs
 

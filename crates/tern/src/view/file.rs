@@ -101,6 +101,13 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	reactive::install::<bind::FileStatus>(&mut app.ui, owner, ());
 }
 
+/// Shows a plugin's answer to the hover a file editor asked about, while
+/// the pointer still rests there (`editor_hover`, `ev:reply`).
+#[cfg(native)]
+pub(crate) fn plugin_hover_replies(app: &mut Tern) {
+	lsp::hover::plugin_replies(app);
+}
+
 /// The file block's stage registration. The block wears its file type's
 /// icon, its toolbar ends in a close button, and it tells the pane header
 /// whether it saves and where its caret is, which the header shows in the
@@ -208,6 +215,7 @@ pub mod sheets;
 mod undo;
 mod views;
 mod web;
+mod wiki;
 
 use actions::*;
 pub use actions::{
@@ -333,6 +341,8 @@ pub struct Files {
 	/// New notes waiting for their (empty) text to load, and what they
 	/// start out holding ([`seeded_note`]).
 	seeds:                Vec<(FileRef, String)>,
+	/// Wikilinks' walks for notes and the notes they create ([`wiki`]).
+	wiki:                 wiki::Wiki,
 	/// A recording of where the views stand is due ([`record_soon`]).
 	recording:            bool,
 	/// The auto-save delay's timer is set ([`arm_auto_save`]).

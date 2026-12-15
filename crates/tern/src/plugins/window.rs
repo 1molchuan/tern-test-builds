@@ -38,8 +38,8 @@ use stencil_plugins::{
 use stencil_ui::Document;
 
 use super::{
-	Command, Decision, Event, FilesButton, FilesInput, Formatters, LinkRequest, OpenRequest,
-	PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx, ops::lua_id,
+	Command, Decision, EditorHover, Event, FilesButton, FilesInput, Formatters, LinkRequest,
+	OpenRequest, PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx, ops::lua_id,
 };
 use crate::{session::Toast, view::Tern};
 
@@ -61,6 +61,7 @@ const EVENTS: [&str; 22] = [
 	"canvas_resized",
 	"widget_action",
 	"notification_action",
+	"editor_hover",
 	"budget",
 	"agent_state",
 	"focus",
@@ -159,6 +160,8 @@ struct Contributions {
 	/// The plugins' `tern.chrome.widget` widgets, by plugin id then
 	/// registration order.
 	widgets:       Vec<WidgetDecl>,
+	/// A plugin listens to `editor_hover`: file editors track the pointer.
+	editor_hover:  bool,
 }
 
 /// The chrome formatters' cached results, by input.
@@ -343,6 +346,12 @@ impl Window {
 	/// The plugins' Files pane header buttons, in plugin order.
 	pub fn files_buttons(&self) -> &[FilesButton] {
 		&self.contrib.files
+	}
+
+	/// Whether a plugin listens to `editor_hover` (file editors then report
+	/// where the pointer rests).
+	pub fn editor_hover(&self) -> bool {
+		self.contrib.editor_hover
 	}
 
 	/// Plugin `plugin`'s live window mount `id`, for granting it native
@@ -605,6 +614,7 @@ impl Window {
 					title:  b.title.clone(),
 					icon:   b.icon.clone(),
 				}));
+			self.contrib.editor_hover |= h.events.iter().any(|(e, _)| e == "editor_hover");
 			self.contrib.formatters.tab |= h.tab_title.is_some();
 			self.contrib.formatters.window |= h.window_title.is_some();
 			self.contrib.formatters.status |= h.status.is_some();
@@ -965,7 +975,10 @@ fn install(
 					event = stencil_i18n::Arg::display(&event),
 				)));
 			}
-			h.borrow_mut().events.push((event, func));
+			let mut h = h.borrow_mut();
+			// File editors start reporting the pointer ([`settle`]).
+			h.changed |= event == "editor_hover";
+			h.events.push((event, func));
 			Ok(())
 		})?,
 	)?;
@@ -1336,6 +1349,8 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 	let inner = std::mem::replace(&mut app.plugins, window);
 	app.plugins.registry.reload_asked |= inner.registry.reload_asked;
 	settle(app);
+	// The call may have answered a file editor's hover (`ev:reply`).
+	crate::view::file::plugin_hover_replies(app);
 	for text in inner.host.carly_asks {
 		crate::view::carly::ask(app, &text);
 	}
@@ -1377,9 +1392,14 @@ fn settle(app: &mut Tern) {
 		app.plugins.chrome.redraw = true;
 	}
 	if changed {
+		let hover = app.plugins.contrib.editor_hover;
 		app.plugins.rebuild();
 		app.plugins.chrome.redraw = true;
 		crate::view::keys::apply(app);
+		// The file editors start or stop reporting the pointer.
+		if app.plugins.contrib.editor_hover != hover {
+			app.render();
+		}
 	}
 	// The stand-in of a call in progress ([`with`]) has none to give.
 	if app.plugins.registry.live && app.session.plugin.icons != app.plugins.contrib.program_icons {
@@ -1921,6 +1941,76 @@ pub fn notification_action(app: &mut Tern, plugin: &str, id: &str, pane: Option<
 			);
 		}
 	});
+/// Hands `hover`, the word a file editor's pointer rests on, to every
+/// plugin's `editor_hover` handlers, in plugin then registration order.
+/// The first `ev:reply` answers it; the editor shows it once the call
+/// returns ([`with`]).
+pub fn editor_hover(app: &mut Tern, hover: &EditorHover) {
+	with(app, true, |w, app| {
+		for p in &w.registry.plugins {
+			let funcs: Vec<Function> = p
+				.handlers
+				.borrow()
+				.events
+				.iter()
+				.filter(|(name, _)| name == "editor_hover")
+				.map(|(_, func)| func.clone())
+				.collect();
+			for func in &funcs {
+				invoke(
+					p,
+					app,
+					"editor_hover",
+					CALL,
+					func,
+					|lua| Ok(MultiValue::from_vec(vec![Value::Table(hover_table(lua, hover)?)])),
+					|_| Ok(()),
+				);
+			}
+		}
+	});
+}
+
+/// `hover` as an `editor_hover` handler sees it (`EditorHover` in
+/// `tern.d.luau`).
+fn hover_table(lua: &Lua, hover: &EditorHover) -> mlua::Result<Table> {
+	let position = |(line, character): (u32, u32)| -> mlua::Result<Table> {
+		let t = lua.create_table()?;
+		t.set("line", line)?;
+		t.set("character", character)?;
+		Ok(t)
+	};
+	let t = lua.create_table()?;
+	t.set("pane", lua_id(hover.pane))?;
+	t.set("host", hover.host.as_str())?;
+	t.set("path", hover.path.as_str())?;
+	t.set("uri", hover.uri.as_str())?;
+	t.set("language", hover.language)?;
+	t.set("revision", hover.revision)?;
+	t.set("byte", hover.byte)?;
+	t.set("word", hover.word.as_str())?;
+	t.set("position", position(hover.position)?)?;
+	let range = lua.create_table()?;
+	range.set("start", position(hover.range.0)?)?;
+	range.set("end", position(hover.range.1)?)?;
+	t.set("range", range)?;
+	let (text, revision, seq) = (Rc::clone(&hover.text), hover.revision, hover.seq);
+	let sink = hover.sink.clone();
+	let current = Rc::clone(&text);
+	t.set(
+		"reply",
+		lua.create_function(move |_, (_, markdown): (Value, String)| {
+			Ok(current.borrow().version == revision && sink.answer(seq, markdown))
+		})?,
+	)?;
+	t.set(
+		"read",
+		lua.create_function(move |_, _: Value| {
+			let text = text.borrow();
+			Ok((text.version == revision).then(|| text.text.to_string()))
+		})?,
+	)?;
+	Ok(t)
 }
 
 /// The first plugin decision on file open `req` (`tern.route.open`);

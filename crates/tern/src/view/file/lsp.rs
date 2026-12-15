@@ -536,7 +536,7 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 				publish_requests(app);
 			},
 			Pending::Hover => {
-				hover::close(app);
+				hover::failed(app);
 			},
 			Pending::CompletionResolve { .. } => {
 				if let Some(cmp) = &mut app.files.lsp.completion {
@@ -742,11 +742,14 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 /// Whether this file's ready server offers `cmd` and the editor can use it.
 pub(in crate::view) fn supports(app: &Tern, block: u64, cmd: Command) -> bool {
 	let settings = &app.session.settings.lsp;
-	if !settings.enabled
-		|| !views::file_handle(app, block)
-			.and_then(|h| h.view(&app.ui))
-			.is_some_and(|view| view.mode().is_code())
-	{
+	let code = views::file_handle(app, block)
+		.and_then(|h| h.view(&app.ui))
+		.is_some_and(|view| view.mode().is_code());
+	// A plugin's `editor_hover` handlers answer Hover without a server.
+	if code && matches!(cmd, Command::LspHover) && app.plugins.editor_hover() {
+		return true;
+	}
+	if !settings.enabled || !code {
 		return false;
 	}
 	let Some(doc) = app.files.doc_of_block(block) else {

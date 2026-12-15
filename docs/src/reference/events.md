@@ -314,6 +314,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
 | `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string}`; see [`widget_action`](#widget_action) |
 | `notification_action` | `(ev, cx)` | `{id: string, pane: number?}`; see [`notification_action`](#notification_action) |
+| `editor_hover` | `(ev, cx)` | `EditorHover`: `{pane, host, path, uri, language?, revision, byte, word, position, range}` with `ev:read()` and `ev:reply(markdown)`; see [`editor_hover`](#editor_hover) |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
 | `unload` | `(cx)` | None |
 
@@ -543,6 +544,51 @@ that is still open. Only that plugin's handlers run, in registration order.
 | --- | --- |
 | `id` | The `id` it was posted with (`""` without one) |
 | `pane` | The block Tern came forward on; absent when the notification named none or it closed |
+### `editor_hover`
+
+The pointer rests on a word in a native file editor (about 350 ms), or the
+Hover command runs at the caret, in that window. Every plugin's handlers
+hear it, in plugin then registration order. Positions count from zero and
+`character` counts UTF-16 code units, as language servers do, so `position`
+and `range` go into a `textDocument/hover` request unchanged.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The file pane |
+| `host`, `path`, `uri` | The file's host name, its absolute path there and its `file://` URI |
+| `language` | Its language server language id (`rust`, `swift`), when Tern knows one |
+| `revision` | The text version the position belongs to |
+| `byte` | The byte offset under the pointer |
+| `word` | The word under the pointer: letters, digits and `_` |
+| `position` | `{line, character}` under the pointer |
+| `range` | `{start, ["end"]}`: where the word starts and ends |
+
+`ev:read()` returns the editor's whole text, unsaved changes included, or
+nil once the text changed. `ev:reply(markdown)` shows `markdown` in Tern's
+hover card, anchored to the word, and returns true. Only the first reply
+counts, and it replaces the language server's documentation. A handler can
+reply later, from a `tern.process.run` callback, a timer or a `cx` call, as
+long as the hover is current: once the pointer leaves the word, the text
+changes or the pane closes, `ev:reply` returns false and nothing shows. A
+blank reply returns false too. Not replying declines; the language server's
+card shows as usual. The card never moves the caret or takes focus.
+
+```lua
+tern.on("editor_hover", function(ev, cx)
+	if ev.language ~= "swift" then
+		return
+	end
+	tern.process.run({ "my-hover", ev.path, tostring(ev.position.line),
+		tostring(ev.position.character) }, {}, function(result)
+		if result.status == 0 then
+			ev:reply(result.stdout)
+		end
+	end)
+end)
+```
+
+While a plugin listens to `editor_hover`, file editors report where the
+pointer rests even with language servers off.
 
 ### Delivery and ordering
 

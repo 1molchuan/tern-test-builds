@@ -394,4 +394,104 @@ fn a_plugin_handler_runs_plugin_actions() {
 	assert!(run_action(&mut app, "plugin.probe.call"));
 	let win = WinInput::of(&app.session);
 	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("call;own;again;"));
+/// An `editor_hover` handler hears the word under the pointer with its
+/// position in UTF-16 units, reads the unsaved text and answers once; after
+/// an edit the hover is stale: no text to read and no reply taken.
+#[test]
+fn editor_hover_reports_the_word_and_takes_one_reply_until_the_text_changes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		tern.on("editor_hover", function(ev, cx)
+			local text = ev:read()
+			local first = ev:reply("**" .. ev.word .. "**")
+			local again = ev:reply("again")
+			cx:toast("info", string.format("%s %d:%d %d-%d %s %s %s %s", ev.word, ev.position.line,
+				ev.position.character, ev.range.start.character, ev.range["end"].character,
+				tostring(text ~= nil and string.find(text, "crab", 1, true) ~= nil), tostring(first),
+				tostring(again), ev.path))
+		end)
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir: dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("probe"),
+			name: String::from("Probe"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	assert!(app.plugins.editor_hover(), "file editors report the pointer");
+	let shown = |app: &Tern| -> Vec<String> {
+		let ui = &app.ui;
+		ui.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect()
+	};
+	let before = shown(&app).len();
+	// "🦀" is two UTF-16 units and four bytes: `crab` starts at character 3.
+	let source = "let a = 1;\n🦀 crab = 2;\n";
+	let meta = stencil_code::FileMeta::new(
+		"/src/main.rs",
+		stencil_code::Kind::Code,
+		source.len() as u64,
+		stencil_textbuf::encoding::Meta::default(),
+		false,
+	);
+	let text = Rc::new(RefCell::new(stencil_code::Document::new(
+		stencil_textbuf::Rope::from(source),
+		meta,
+		&stencil_thread::Wake::Noop,
+	)));
+	let sink = super::super::HoverSink::default();
+	let hover = |seq: u64, text: &Rc<RefCell<stencil_code::Document>>| EditorHover {
+		pane: 7,
+		host: String::from("local"),
+		path: String::from("/src/main.rs"),
+		uri: String::from("file:///src/main.rs"),
+		language: Some("rust"),
+		revision: text.borrow().version,
+		byte: 11 + 4 + 1 + 2,
+		position: (1, 5),
+		range: ((1, 3), (1, 7)),
+		word: String::from("crab"),
+		text: Rc::clone(text),
+		seq,
+		sink: sink.clone(),
+	};
+	sink.open(1);
+	let first = hover(1, &text);
+	editor_hover(&mut app, &first);
+	assert!(!sink.waits(1), "the reply closed the round");
+	assert_eq!(shown(&app)[before..], ["crab 1:5 3-7 true true false /src/main.rs"]);
+	// The text changes while the next round is open: the hover is stale.
+	sink.open(2);
+	let second = hover(2, &text);
+	text.borrow_mut().version += 1;
+	editor_hover(&mut app, &second);
+	assert!(sink.waits(2), "a stale reply leaves the round open");
+	assert_eq!(shown(&app)[before + 1..], ["crab 1:5 3-7 false false false /src/main.rs"]);
 }

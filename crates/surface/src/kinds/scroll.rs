@@ -5,10 +5,10 @@
 //! scrollbar ([`stencil_kit::scrollbar`] geometry).
 //!
 //! - `variant: "bar"` (default): the thumb shows while the user scrolls the
-//!   view (not for the program's `scroll` op), when the pointer comes in
-//!   and once when it first has something to scroll, then fades; its 12px
-//!   band takes a press and drags like a native scrollbar. `bar: "always"`
-//!   keeps it showing.
+//!   view (not for the program's `scroll` op), when the pointer comes in and
+//!   once when it first has something to scroll, then fades; its 12px band
+//!   takes a press and drags like a native scrollbar. `bar: "always"` keeps it
+//!   showing.
 //! - `variant: "fade"`: the edges where content continues fade out, and a "N
 //!   more ↓" chip counts the children wholly below the fold; a click on it
 //!   scrolls a page down.
@@ -28,24 +28,28 @@
 //! `div.sf-scroll-bar(aria-hidden) > div.sf-scroll-thumb`,
 //! `button.sf-scroll-more` and `div.sf-scroll-dock > button.sf-scroll-jump`.
 //!
-//! Everything here is the viewer's: no events go to the program, so an
-//! inert surface scrolls the same. The program scrolls the view with the
-//! `scroll` op (`["scroll", id, "end"]` pins it again).
+//! Everything here is the viewer's, so an inert surface scrolls the same.
+//! The program scrolls the view with the `scroll` op (`["scroll", id,
+//! "end"]` pins it again). With `report: true` a listening surface sends it
+//! `scroll` once the view rests: the offset, the view's size and the
+//! content's, in CSS px (load older messages near the top, say).
 
-use serde_json::Value;
+use std::rc::Rc;
+
+use serde_json::{Value, json};
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_kit::scrollbar;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, EventKind, NodeId, PointerButton, ScrollBehavior, Tag, css::Property as P,
+	Document, EventKind, NodeId, PointerButton, ScrollBehavior, Tag, TimerId, css::Property as P,
 };
 
 use crate::{
 	kinds::chips,
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// How far short of its end (window px) a view still counts as at its end.
@@ -53,6 +57,9 @@ const SLACK: f32 = 4.0;
 
 /// The share of the view one click on the "more" chip scrolls.
 const PAGE: f32 = 0.85;
+
+/// How long a `report` view rests before it sends `scroll` (ms).
+const SETTLE_MS: f64 = 120.0;
 
 /// A drawn `scroll` node.
 struct Scroll {
@@ -93,6 +100,10 @@ struct Scroll {
 	/// Where in the thumb the pointer holds it while dragging (window px
 	/// from the thumb's top).
 	grab:    Option<f32>,
+	/// `report: true`: the program hears where the view rests.
+	report:  bool,
+	/// The rest that sends `scroll`, while the view moves.
+	settle:  Option<TimerId>,
 }
 
 /// The parts of the drawing last written.
@@ -174,6 +185,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		return;
 	};
 	s.fade = p.str("variant") == Some("fade");
+	s.report = p.bool("report") == Some(true);
 	let stick = p.str("stick") == Some("end");
 	if stick != s.pin.stick {
 		s.pin.stick = stick;
@@ -275,6 +287,8 @@ fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 		flash: false,
 		quiet: false,
 		grab: None,
+		report: false,
+		settle: None,
 	}));
 	m.fit = Some(FitWhen { resize: true, box_size: true, ..FitWhen::default() });
 	hook(cx, id, el, view, bar, more, jump);
@@ -292,11 +306,12 @@ fn hook(
 	jump: NodeId,
 ) {
 	let key = id.to_owned();
+	let rc = Rc::downgrade(cx.rc);
 	cx.on(view, EventKind::Scroll, move |st: &mut State, ui, ev| {
 		if ev.target != view {
 			return;
 		}
-		let zoom = st.zoom;
+		let (zoom, listens) = (st.zoom, st.host.listens);
 		let Some(m) = st.nodes.get_mut(&key) else {
 			return;
 		};
@@ -311,6 +326,20 @@ fn hook(
 			flash(ui, s);
 		}
 		refresh(ui, m, zoom);
+		// The program hears where the view rests, once per stretch of
+		// scrolling.
+		if !ev.anchored
+			&& listens
+			&& let Some(s) = scroll_of(m)
+			&& s.report
+			&& let Some(rc) = rc.upgrade()
+		{
+			if let Some(timer) = s.settle.take() {
+				ui.cancel_timer_for(view, timer);
+			}
+			let key = key.clone();
+			s.settle = Some(view::after(ui, view, &rc, SETTLE_MS, move |st, ui| report(st, ui, &key)));
+		}
 	});
 	let key = id.to_owned();
 	cx.on(el, EventKind::PointerEnter, move |st: &mut State, ui, _ev| {
@@ -426,6 +455,33 @@ fn flash(ui: &mut Document, s: &mut Scroll) {
 	ui.remove_class(s.bar, off);
 	ui.add_class(s.bar, on);
 	s.flash = !s.flash;
+}
+
+/// Sends `scroll` for node `id`: where its view rests, its size and its
+/// content's, in CSS px.
+fn report(st: &mut State, ui: &mut Document, id: &str) {
+	let z = st.zoom.max(0.01);
+	let Some(s) = st.nodes.get_mut(id).and_then(scroll_of) else {
+		return;
+	};
+	s.settle = None;
+	if !st.host.listens {
+		return;
+	}
+	let view = s.view;
+	let at = ui.node(view).scroll;
+	let (client, size) = (ui.client_size(view), ui.scroll_size(view));
+	let px = |v: f32| (v / z).round() as i64;
+	st.event(json!({
+		"ev": "scroll",
+		"id": id,
+		"value": {
+			"top": px(at[1]),
+			"left": px(at[0]),
+			"view": { "w": px(client.w), "h": px(client.h) },
+			"content": { "w": px(size.w), "h": px(size.h) },
+		},
+	}));
 }
 
 /// Notes that the program's `scroll` op moved `m`'s view (when `m` is a

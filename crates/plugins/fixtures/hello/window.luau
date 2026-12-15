@@ -1,6 +1,6 @@
 -- The window half of the hello fixture: a command, a key bind, an override,
--- routes, chrome formatters, a widget, a Files pane button, CSS, a workspace
--- and questions to the user.
+-- routes, chrome formatters, a widget, a Files pane button, CSS, a workspace,
+-- questions to the user and a file editor hover.
 
 local tern = require("tern")
 
@@ -292,3 +292,15 @@ tern.command({
 		cx:toast("info", string.format("Bench: %.1f ms", took), string.format("sum %d · jit %s", sum, tostring(tern.runtime.jit)))
 	end,
 })
+
+-- File editors: the word the pointer rests on (or the caret, on Hover) and
+-- how often the unsaved text uses it, in the hover card.
+tern.on("editor_hover", function(ev, _cx)
+	local text = ev:read()
+	if text == nil then
+		return
+	end
+	local _, uses = string.gsub(text, "%f[%w_]" .. ev.word .. "%f[^%w_]", "")
+	ev:reply(string.format("**%s** · line %d, column %d\n\n%d uses in this file", ev.word,
+		ev.position.line + 1, ev.position.character + 1, uses))
+end)

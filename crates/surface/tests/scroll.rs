@@ -234,3 +234,39 @@ fn short_content_scrolls_nothing_and_shows_nothing() {
 	assert!(!shown(&pane, chip(&pane)));
 	assert!(!shown(&pane, pill(&pane)));
 }
+
+/// Lets scrolling rest past the `report` delay.
+fn rest(pane: &mut Pane) {
+	pane.now += 500.0;
+	pane.app.ui.update(pane.now);
+	pane.app.ui.run_callbacks();
+	pane.sync();
+}
+
+#[test]
+fn a_report_view_sends_where_it_rests_once_scrolling_stops() {
+	let mut pane = pane(&json!({"report": true}), 12);
+	let ui = &pane.app.ui;
+	let (shown, content) = (ui.client_size(view(&pane)), ui.scroll_size(view(&pane)));
+	let to = row(&pane) * 2.0;
+	scroll_to(&mut pane, to);
+	scroll_to(&mut pane, to + row(&pane));
+	assert!(pane.events().is_empty(), "nothing while the view may still move");
+	rest(&mut pane);
+	let events = pane.events();
+	assert_eq!(events.len(), 1, "one event for the stretch: {events:?}");
+	let ev = &events[0];
+	assert_eq!((ev["ev"].as_str(), ev["id"].as_str()), (Some("scroll"), Some("log")));
+	let value = &ev["value"];
+	assert_eq!(value["top"], json!(top(&pane).round() as i64));
+	assert_eq!(value["left"], json!(0));
+	assert_eq!(value["view"]["h"], json!(shown.h.round() as i64));
+	assert_eq!(value["content"]["h"], json!(content.h.round() as i64));
+	rest(&mut pane);
+	assert!(pane.events().is_empty(), "resting on sends nothing more");
+
+	let mut quiet = self::pane(&json!({}), 12);
+	scroll_to(&mut quiet, to);
+	rest(&mut quiet);
+	assert!(quiet.events().is_empty(), "without `report` the view tells nothing");
+}

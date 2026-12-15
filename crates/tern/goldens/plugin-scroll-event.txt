@@ -1,0 +1,16 @@
+# Plugin scroll event: the hello fixture's Feed block holds a `scroll` with `report`, opened at its end. "Oldest" takes
+# it to its start with the `scroll` op; once it rests there the block hears `scroll` (offset, view and content size),
+# loads 20 older messages above and its status line says where the view rested. Light, then dark.
+ready
+plugins fixtures
+palette "New Feed"
+key Enter
+plugins expect "Scroll the feed"
+shot plugin-scroll-event-open
+click "[data-surface='plugin.hello.feed'] .sf-badge"
+plugins expect "20 older loaded"
+wait 300
+shot plugin-scroll-event
+appearance dark
+wait 300
+shot plugin-scroll-event-dark

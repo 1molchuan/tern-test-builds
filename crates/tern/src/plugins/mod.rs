@@ -138,7 +138,7 @@ pub(crate) use window::carly::install_tasks as install_carly_tasks;
 pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
-	Window, files_button, load, locale_changed, notification_action, override_command,
+	Window, editor_hover, files_button, load, locale_changed, notification_action, override_command,
 	palette_commands, poll, reload, reload_one, route_link, route_open, run_action, set_wake,
 	window_start,
 };
@@ -831,6 +831,82 @@ pub struct FilesButton {
 	pub icon:   String,
 }
 
+/// Where `editor_hover` handlers' replies wait for the file editor: the
+/// round still open and the first reply to it. A round closes when the
+/// pointer leaves its word, the text changes or a reply arrives.
+#[derive(Clone, Default)]
+pub struct HoverSink {
+	/// The open round (0: none).
+	live:  std::rc::Rc<std::cell::Cell<u64>>,
+	/// The reply the editor has not shown yet: its round and Markdown.
+	reply: std::rc::Rc<std::cell::RefCell<Option<(u64, String)>>>,
+}
+
+impl HoverSink {
+	/// Round `seq` starts: replies to it count until [`close`](Self::close).
+	pub fn open(&self, seq: u64) {
+		self.live.set(seq);
+	}
+
+	/// No round is open any more.
+	pub fn close(&self) {
+		self.live.set(0);
+	}
+
+	/// Whether round `seq` still takes a reply.
+	pub fn waits(&self, seq: u64) -> bool {
+		seq != 0 && self.live.get() == seq
+	}
+
+	/// Takes `markdown` as round `seq`'s answer and closes the round; false
+	/// when the round is closed or `markdown` is blank.
+	pub fn answer(&self, seq: u64, markdown: String) -> bool {
+		if !self.waits(seq) || markdown.trim().is_empty() {
+			return false;
+		}
+		self.live.set(0);
+		*self.reply.borrow_mut() = Some((seq, markdown));
+		true
+	}
+
+	/// The reply waiting for the editor, once.
+	pub fn take(&self) -> Option<(u64, String)> {
+		self.reply.borrow_mut().take()
+	}
+}
+
+/// A word in a native file editor the pointer rests on, as `editor_hover`
+/// handlers see it. Positions count lines and UTF-16 units from zero, as
+/// language servers do.
+pub struct EditorHover {
+	/// The file pane.
+	pub pane:      u64,
+	/// The file's host (its name).
+	pub host:      String,
+	/// The file's path, absolute on its host.
+	pub path:      String,
+	/// Its `file://` URI.
+	pub uri:       String,
+	/// Its language server language id, when Tern knows one.
+	pub language:  Option<&'static str>,
+	/// The text version the position belongs to.
+	pub revision:  u64,
+	/// The byte offset under the pointer.
+	pub byte:      usize,
+	/// The position under the pointer.
+	pub position:  (u32, u32),
+	/// The word's start and end.
+	pub range:     ((u32, u32), (u32, u32)),
+	/// The word.
+	pub word:      String,
+	/// The editor's text, unsaved changes included (`ev:read()`).
+	pub text:      std::rc::Rc<std::cell::RefCell<stencil_code::Document>>,
+	/// The round this hover opened in `sink`.
+	pub seq:       u64,
+	/// Where `ev:reply(markdown)` puts its answer.
+	pub sink:      HoverSink,
+}
+
 /// The Files pane as a header button's handler sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilesInput {
@@ -1097,6 +1173,11 @@ impl Window {
 		&[]
 	}
 
+	/// Whether a plugin listens to `editor_hover`: none here.
+	pub const fn editor_hover(&self) -> bool {
+		false
+	}
+
 	/// This window's plugins: none.
 	pub const fn loaded(&self) -> Vec<stencil_plugins::catalog::Entry> {
 		Vec::new()
@@ -1181,6 +1262,10 @@ pub const fn run_action(_: &mut Tern, _: &str) -> bool {
 pub const fn files_button(_: &mut Tern, _: &str, _: &str, _: &FilesInput) -> bool {
 	false
 }
+
+/// No plugin hears a hover here.
+#[cfg(wasm)]
+pub const fn editor_hover(_: &mut Tern, _: &EditorHover) {}
 
 /// No override runs here.
 #[cfg(wasm)]

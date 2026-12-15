@@ -2,7 +2,7 @@ schema = 1
 id = "hello"
 name = "Hello"
 version = "0.1.0"
-description = "The plugin fixture: a greeting lens, a counter block, an echo chat block and a few hooks."
+description = "The plugin fixture: a greeting lens, a counter block, an echo chat block, a feed block and a few hooks."
 icon = "sparkle"
 host = "host.luau"
 window = "window.luau"
@@ -20,6 +20,10 @@ title = "Echo"
 [[blocks]]
 id = "layers"
 title = "Layers"
+
+[[blocks]]
+id = "feed"
+title = "Feed"
 
 [[lenses]]
 id = "greet"

@@ -30,7 +30,7 @@ with the program's other output.
 | Layout | Tern | The program never measures text. It needs the width in cells (`cols` in the hello reply and `resize` events) only for the `rows` fallback and ANSI output width. |
 | Animation | Tern | Motion kinds (`spinner`, `shimmer`, `elapsed`, …) are clocked by Tern. The program sends no per-frame updates. |
 | State and input | The program | Keys reach the program as pty input. Its editors, selection lists and modes stay its own state machines, drawn from the state it sends. Pointer actions come back as events. |
-| View-only state | Tern | Hover and scroll position are Tern's alone and never reported. Folding and a click on an `el` checkbox or radio change at once in the window and are reported (`toggle`, `change`), so the program can mirror them. |
+| View-only state | Tern | Hover and scroll position are Tern's alone and reported only by a `scroll` node with `report`. Folding and a click on an `el` checkbox or radio change at once in the window and are reported (`toggle`, `change`), so the program can mirror them. |
 | Theme | Tern | Tern's theme colors the surface; a program can add its own stylesheets. |
 | History | The program | Every node stays addressable by id while its surface is open, in the viewport or deep in scrollback, unless Tern drops it under its retention budget (a `gone` event). There are no "final" rows: a card that scrolled away can still change. A closed surface stays on screen with `keep` but takes no more frames. |
 

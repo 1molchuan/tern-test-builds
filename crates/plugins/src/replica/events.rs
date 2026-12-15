@@ -505,6 +505,11 @@ fn bind(
 			"scroll" => {
 				let at = doc.node(n).scroll;
 				(out.dx, out.dy) = (at.x.round() as i32, at.y.round() as i32);
+				// No pointer here: the viewport rides in `x`/`y` and the
+				// content in `client_x`/`client_y` ([`UiEvent::table`]).
+				let (view, content) = (doc.client_size(n), doc.scroll_size(n));
+				(out.x, out.y) = (view.w.round() as i32, view.h.round() as i32);
+				(out.client_x, out.client_y) = (content.w.round() as i32, content.h.round() as i32);
 			},
 			_ => {},
 		}

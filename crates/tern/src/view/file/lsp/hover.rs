@@ -1,7 +1,9 @@
-//! Language-server documentation, anchored to the symbol's row.
+//! Language-server documentation, anchored to the symbol's row. Plugins
+//! listening to `editor_hover` hear the word first; the first one to reply
+//! fills the card instead of the server.
 
 use serde_json::json;
-use stencil_lsp::types::Hover;
+use stencil_lsp::{position::byte_to_position, types::Hover};
 use stencil_markdown_view::{Builder, Hooks};
 use stencil_ui::{Document, NodeId, TimerId, css::Property as P, gfx, ui};
 
@@ -18,23 +20,34 @@ const LEAVE_MS: f64 = 180.0;
 struct Active {
 	block:  u64,
 	anchor: gfx::Rect,
+	/// The `editor_hover` round it opened (0: no plugin was asked).
+	seq:    u64,
 	body:   Body,
 }
 
 enum Body {
+	/// Only a plugin may still answer; nothing shows yet.
+	Plugins,
 	Request { ticket: u64, doc: u64, version: u64 },
 	Card { root: NodeId, leave: Option<TimerId> },
 }
 
 #[derive(Default)]
 pub(super) struct State {
-	dwell:  Option<(u64, NodeId, TimerId)>,
-	active: Option<Active>,
+	dwell:   Option<(u64, NodeId, TimerId)>,
+	active:  Option<Active>,
+	/// The last `editor_hover` round.
+	seq:     u64,
+	/// Where the plugins' replies wait.
+	plugins: crate::plugins::HoverSink,
 }
 
 impl State {
+	/// A request or card is up (a silent wait on plugins does not take Esc).
 	pub(super) fn has_active(&self) -> bool {
-		self.active.is_some()
+		self.active
+			.as_ref()
+			.is_some_and(|a| !matches!(a.body, Body::Plugins))
 	}
 }
 
@@ -103,7 +116,7 @@ fn dwell(app: &mut Tern, block: u64, point: gfx::Vec2) {
 		app.files.lsp.hover.active = Some(inlay);
 		super::publish_requests(app);
 	} else {
-		request(app, block, id, byte, rect);
+		start(app, block, id, byte, rect);
 	}
 }
 
@@ -116,10 +129,142 @@ pub(super) fn at_caret(app: &mut Tern) {
 		return;
 	};
 	close(app);
-	request(app, block, doc, byte, anchor);
+	start(app, block, doc, byte, anchor);
 }
 
-fn request(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::Rect) {
+/// Asks the plugins' `editor_hover` handlers, then the language server,
+/// about `byte`; a plugin's reply wins over the server's.
+fn start(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::Rect) {
+	hide(app);
+	let seq = ask_plugins(app, block, doc, byte, anchor);
+	let waiting = app
+		.files
+		.lsp
+		.hover
+		.active
+		.as_ref()
+		.is_some_and(|a| a.seq == seq && matches!(a.body, Body::Plugins));
+	if seq == 0 || waiting {
+		request(app, block, doc, byte, anchor, seq);
+	}
+}
+
+/// Hands the word at `byte` to the plugins' `editor_hover` handlers; the
+/// round it opened, or 0 when none listens or no word is there. A reply
+/// given during the call is already on screen when it returns.
+fn ask_plugins(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::Rect) -> u64 {
+	if !app.plugins.editor_hover() {
+		return 0;
+	}
+	let Some(d) = app.files.doc(doc) else {
+		return 0;
+	};
+	let Some(text) = d.text.clone() else {
+		return 0;
+	};
+	let (revision, word, position, range) = {
+		let t = text.borrow();
+		let Some(word) = stencil_textbuf::segment::identifier_at(&t.text, byte) else {
+			return 0;
+		};
+		let at = |b| {
+			let p = byte_to_position(&t.text, b);
+			(p.line, p.character)
+		};
+		let range = (at(word.start), at(word.end));
+		(t.version, t.text.text(word).into_owned(), at(byte), range)
+	};
+	let host = app
+		.session
+		.host(d.file.host)
+		.map(|h| h.name.clone())
+		.unwrap_or_default();
+	let path = &d.file.path;
+	let (uri, language) = (
+		stencil_lsp::uri::path_to_uri(path),
+		stencil_lsp::registry::language_id_for_path(path),
+	);
+	let path = path.to_string_lossy().into_owned();
+	let state = &mut app.files.lsp.hover;
+	state.seq += 1;
+	let seq = state.seq;
+	state.plugins.open(seq);
+	state.active = Some(Active { block, anchor, seq, body: Body::Plugins });
+	let hover = crate::plugins::EditorHover {
+		pane: block,
+		host,
+		path,
+		uri,
+		language,
+		revision,
+		byte,
+		position,
+		range,
+		word,
+		text,
+		seq,
+		sink: state.plugins.clone(),
+	};
+	crate::plugins::editor_hover(app, &hover);
+	seq
+}
+
+/// Shows the plugin reply to the open round, unless the pointer already
+/// left its word or the pane closed.
+#[cfg(native)]
+pub(in crate::view::file) fn plugin_replies(app: &mut Tern) {
+	let state = &app.files.lsp.hover;
+	let Some((seq, markdown)) = state.plugins.take() else {
+		return;
+	};
+	let Some(block) = state
+		.active
+		.as_ref()
+		.filter(|a| a.seq == seq && !matches!(a.body, Body::Card { leave: Some(_), .. }))
+		.map(|a| a.block)
+	else {
+		return;
+	};
+	if app.files.doc_of_block(block).is_none() {
+		hide(app);
+		return;
+	}
+	let Some(Active { anchor, body, .. }) = app.files.lsp.hover.active.take() else {
+		return;
+	};
+	match body {
+		Body::Plugins => {},
+		Body::Request { ticket, .. } => {
+			app.files.lsp.pending.remove(&ticket);
+			app.files.client.lsp_cancel(ticket);
+		},
+		Body::Card { root, .. } => app.ui.remove(root),
+	}
+	app.files.lsp.hover.active = Some(Active { seq, ..card(&mut app.ui, block, anchor, &markdown) });
+	super::publish_requests(app);
+}
+
+/// The server failed the request; a plugin may still answer it.
+pub(super) fn failed(app: &mut Tern) {
+	if let Some(Active { block, anchor, seq, body: Body::Request { .. } }) =
+		app.files.lsp.hover.active.take_if(|a| matches!(a.body, Body::Request { .. }))
+	{
+		wait_for_plugins(app, block, anchor, seq);
+	} else {
+		close(app);
+	}
+}
+
+/// Keeps waiting on round `seq`'s plugins once the server gave nothing.
+fn wait_for_plugins(app: &mut Tern, block: u64, anchor: gfx::Rect, seq: u64) {
+	let state = &mut app.files.lsp.hover;
+	if state.plugins.waits(seq) {
+		state.active = Some(Active { block, anchor, seq, body: Body::Plugins });
+	}
+	super::publish_requests(app);
+}
+
+fn request(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::Rect, seq: u64) {
 	if !app.session.settings.lsp.enabled
 		|| !app.session.settings.lsp.hover
 		|| !app.files.lsp.capabilities(doc).is_some_and(|c| c.hover)
@@ -135,14 +280,14 @@ fn request(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::Rect)
 	if let Some(ticket) = app.files.client.lsp_request(doc, "hover", params) {
 		app.files.lsp.pending.insert(ticket, Pending::Hover);
 		app.files.lsp.hover.active =
-			Some(Active { block, anchor, body: Body::Request { ticket, doc, version } });
+			Some(Active { block, anchor, seq, body: Body::Request { ticket, doc, version } });
 		super::publish_requests(app);
 	}
 }
 
 /// Only a live ticket can reach here; an edit can still invalidate its byte.
 pub(super) fn response(app: &mut Tern, payload: &str) -> bool {
-	let Some(Active { block, anchor, body: Body::Request { doc, version, .. } }) =
+	let Some(Active { block, anchor, seq, body: Body::Request { doc, version, .. } }) =
 		app.files.lsp.hover.active.take()
 	else {
 		return false;
@@ -158,15 +303,15 @@ pub(super) fn response(app: &mut Tern, payload: &str) -> bool {
 		return false;
 	}
 	let Ok(hover) = serde_json::from_str::<Hover>(payload) else {
-		super::publish_requests(app);
+		wait_for_plugins(app, block, anchor, seq);
 		return false;
 	};
 	let markdown = hover.contents.to_markdown();
 	if markdown.trim().is_empty() {
-		super::publish_requests(app);
+		wait_for_plugins(app, block, anchor, seq);
 		return false;
 	}
-	app.files.lsp.hover.active = Some(card(&mut app.ui, block, anchor, &markdown));
+	app.files.lsp.hover.active = Some(Active { seq, ..card(&mut app.ui, block, anchor, &markdown) });
 	super::publish_requests(app);
 	true
 }
@@ -187,7 +332,7 @@ fn leave(app: &mut Tern) {
 		return;
 	};
 	match &mut active.body {
-		Body::Request { .. } => hide(app),
+		Body::Plugins | Body::Request { .. } => hide(app),
 		Body::Card { root, leave } => {
 			let card_root = *root;
 			leave.get_or_insert_with(|| {
@@ -200,11 +345,13 @@ fn leave(app: &mut Tern) {
 }
 
 fn hide(app: &mut Tern) {
+	app.files.lsp.hover.plugins.close();
 	let Some(active) = app.files.lsp.hover.active.take() else {
 		return;
 	};
 	super::publish_requests(app);
 	match active.body {
+		Body::Plugins => {},
 		Body::Request { ticket, .. } => {
 			app.files.lsp.pending.remove(&ticket);
 			app.files.client.lsp_cancel(ticket);
@@ -233,7 +380,7 @@ pub(super) fn close(app: &mut Tern) -> bool {
 	if let Some((_, owner, timer)) = app.files.lsp.hover.dwell.take() {
 		app.ui.cancel_timer_for(owner, timer);
 	}
-	let active = app.files.lsp.hover.active.is_some();
+	let active = app.files.lsp.hover.has_active();
 	hide(app);
 	active
 }
@@ -284,7 +431,7 @@ fn card(ui: &mut Document, block: u64, anchor: gfx::Rect, markdown: &str) -> Act
 		.set(P::Left, z.local(left))
 		.set(side, z.local(inset))
 		.set(P::MaxHeight, z.local(room).clamp(0.0, MAX_HEIGHT));
-	Active { block, anchor, body: Body::Card { root, leave: None } }
+	Active { block, anchor, seq: 0, body: Body::Card { root, leave: None } }
 }
 
 #[cfg(test)]

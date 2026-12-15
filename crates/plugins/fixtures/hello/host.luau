@@ -1,5 +1,5 @@
--- The host half of the hello fixture: the `greet` lens, the `counter` and
--- `echo` blocks and two pane hooks.
+-- The host half of the hello fixture: the `greet` lens, the `counter`,
+-- `echo`, `layers` and `feed` blocks and two pane hooks.
 
 local tern = require("tern")
 local ui = tern.ui
@@ -347,6 +347,58 @@ tern.block.define("layers", {
 	end,
 	save = function(state)
 		return { layers = state.layers, facts = state.facts }
+	end,
+})
+
+-- Block `feed`: a chat-like `scroll` that reports where it rests
+-- (`report`). It opens at its end; coming to rest within 40 px of the top
+-- loads 20 older messages above, and the status line says where the view
+-- last rested. "Oldest" takes the view to its start with the `scroll` op.
+
+local FEED_PAGE = 20
+
+tern.block.define("feed", {
+	init = function(_cx, _args, _saved)
+		return { first = 41, last = 60, loaded = 0, rest = nil }
+	end,
+	title = function(_state)
+		return "Feed"
+	end,
+	view = function(state, _cx)
+		local messages = {}
+		for n = state.first, state.last do
+			table.insert(messages, with(ui.text({ ui.span(string.format("Message %d", n)) }), { key = "m" .. n }))
+		end
+		local rest = state.rest
+		local status = if rest
+			then string.format("Rested %d px from the top, %d px above the end; %d older loaded", rest.top,
+				rest.content.h - rest.view.h - rest.top, state.loaded)
+			else "Scroll the feed"
+		return {
+			main = ui.col({
+				with(ui.text({ ui.span(status, "muted") }), { key = "status" }),
+				badge("Oldest", "accent", "oldest"),
+				ui.node("scroll", {
+					key = "feed",
+					stick = "end",
+					report = true,
+					noun = { "message", "messages" },
+					max = { h = "12lines" },
+				}, messages),
+			}),
+		}
+	end,
+	event = function(state, ev, cx)
+		if ev.ev == "action" and ev.act == "oldest" then
+			cx:frame({ { "scroll", "main.feed", "start" } })
+		elseif ev.ev == "scroll" and ev.id == "main.feed" then
+			state.rest = ev.value
+			if ev.value.top < 40 and state.first > 1 then
+				local first = math.max(1, state.first - FEED_PAGE)
+				state.loaded += state.first - first
+				state.first = first
+			end
+		end
 	end,
 })
 
