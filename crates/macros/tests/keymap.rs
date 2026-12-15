@@ -3,33 +3,42 @@
 
 use stencil_macros::keymap;
 
-#[keymap]
+#[keymap(
+	/// How loud it is.
+	volume: u8 = 1,
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Inner {
 	/// Refresh.
 	#[key(text = "Refresh", keys = ["f5", "cmd+r"])]
 	Refresh,
 	/// Filter.
-	#[key(text = "Filter")]
+	#[key(text = "Filter", volume = 3)]
 	Filter,
 }
 
-#[keymap]
+#[keymap(volume: u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outer {
 	/// Save.
-	#[key(text = "Save", keys = ["cmd+s"])]
+	#[key(text = "Save", keys = ["cmd+s"], volume = 2)]
 	Save,
 	/// Moves lines up (`false`) or down.
-	#[key(of = false, id = "move_up", text = "Up", keys = ["alt+up", "cmd+s"])]
-	#[key(of = true, id = "move_down", text = "Down")]
+	#[key(of = false, id = "move_up", text = "Up", keys = ["alt+up", "cmd+s"], volume = 4)]
+	#[key(of = true, id = "move_down", text = "Down", volume = 5)]
 	MoveLines(bool),
 	/// The inner actions.
 	#[key(nested = "inner")]
 	Inner(Inner),
 	/// Named after the variant.
-	#[key(text = "Read only")]
+	#[key(text = "Read only", volume = 0)]
 	ReadOnly,
+}
+
+#[test]
+fn properties_take_each_actions_value_else_the_default_and_nested_ones_ask_their_enum() {
+	assert_eq!(Outer::ALL.map(Outer::volume), [2, 4, 5, 1, 3, 0]);
+	assert_eq!(Outer::MoveLines(true).english_label(), "Down");
 }
 
 #[test]

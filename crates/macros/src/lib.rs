@@ -273,8 +273,9 @@ pub fn settings(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - `id = "…"`: its name in the keymap (default: the unit variant's name in
 ///   snake case; a payload's value needs one);
 /// - `label = "…"`: the i18n key of what the palette and the Keyboard page call
-///   it (`tr!`), or `text = "…"`: that name as it is, untranslated; every
-///   action or none;
+///   it (`tr!`; its English from the crate's `i18n::t_for`), `label = expr`: a
+///   label made at run time, or `text = "…"`: that name as it is,
+///   untranslated; every action or none;
 /// - `keys = ["…", …]`: its default keys, the first the one menus show;
 /// - `of = …`: the payload, one `#[key]` per value (`MoveLines(bool)` takes
 ///   `#[key(of = false, …)]` and `#[key(of = true, …)]`).
@@ -283,12 +284,15 @@ pub fn settings(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// enum lists that enum's actions as its own, named `browse.<id>`.
 /// `#[keymap(no_keys)]` is for an enum whose default keys are rows of
 /// another table, ordered among other actions there: it declares none, and
-/// gets no `DEFAULTS` or `keys`.
+/// gets no `DEFAULTS` or `keys`. `#[keymap(/// doc` `name: Type = default)]`
+/// declares a property every action gives as `#[key(name = …)]` (or takes
+/// its default), read by a `const fn name(self) -> Type`.
 ///
 /// Writes `ALL` (every action in declaration order), `DEFAULTS` (every
 /// default binding, in declaration order: among actions sharing keys the
 /// first declared is ahead), `keys(self)`, `id(self)` (a `String` once an
-/// enum nests another), `from_id` and, when labelled, `label(self)`.
+/// enum nests another), `from_id`, when labelled `label(self)` and
+/// `english_label(self)`, and the properties.
 ///
 /// ```ignore
 /// #[keymap]

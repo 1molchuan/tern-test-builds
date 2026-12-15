@@ -2219,10 +2219,10 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			let Action::Run(command) = item.action else {
 				return None;
 			};
-			let aliases = command.localized_keywords();
-			let score = std::iter::once(command.english_label())
-				.chain(command.keywords().iter().copied())
-				.chain(aliases.split('|').filter(|word| !word.is_empty()))
+			let english = command.english_label();
+			let aliases = command.aliases();
+			let score = std::iter::once(&*english)
+				.chain(aliases.iter().map(String::as_str))
 				.filter_map(|word| fuzzy(query, word).map(|m| m.score))
 				.reduce(f64::max)?;
 			Some((item, Vec::new(), score - KEYWORD_COST, i))

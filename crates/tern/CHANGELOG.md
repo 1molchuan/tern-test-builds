@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Searching the palette for Go to line, Wrap lines, Next change or Previous change no longer lists the language server commands
+
 ## 0.9.57
 
 ### Breaking Changes

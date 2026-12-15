@@ -14265,6 +14265,42 @@ vi = "quyền riêng tư|bảo mật|quyền truy cập toàn bộ ổ đĩa|m�
 zh-Hans = "隐私|安全性|完全磁盘访问权限|本地网络|开发者工具|守护进程"
 zh-Hant = "隱私|安全性|完全磁碟存取權限|本地網路|開發者工具|背景服務"
 
+[core.command_keywords.toggle_lsp]
+en = "lsp|language server|intellisense|code intelligence"
+
+[core.command_keywords.restart_lsp]
+en = "lsp|language server|reload"
+
+[core.command_keywords.lsp_go_to_definition]
+en = "lsp|definition|jump|symbol"
+
+[core.command_keywords.lsp_go_to_type_definition]
+en = "lsp|type|definition"
+
+[core.command_keywords.lsp_go_to_implementation]
+en = "lsp|implementation|trait|interface"
+
+[core.command_keywords.lsp_find_references]
+en = "lsp|references|usages"
+
+[core.command_keywords.lsp_rename_symbol]
+en = "lsp|rename|refactor"
+
+[core.command_keywords.lsp_code_actions]
+en = "lsp|quick fix|refactor|actions"
+
+[core.command_keywords.lsp_hover]
+en = "lsp|hover|documentation|type"
+
+[core.command_keywords.lsp_next_diagnostic]
+en = "lsp|error|warning|diagnostic|problem"
+
+[core.command_keywords.lsp_prev_diagnostic]
+en = "lsp|error|warning|diagnostic|problem"
+
+[core.command_keywords.lsp_trigger_completion]
+en = "lsp|complete|autocomplete|suggest"
+
 [core.help.about]
 en = "a multiplexing terminal"
 ar = "طرفية تجمع عدة جلسات في واجهة واحدة"
