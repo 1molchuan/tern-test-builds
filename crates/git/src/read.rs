@@ -58,7 +58,6 @@ use crate::{
 		Snapshot, Stash, Submodule, SubmoduleState, Tag, Working, WorkingFile, Worktree,
 		WorktreeKind,
 	},
-	ops::Gitflow,
 	ovnfs,
 };
 
@@ -481,13 +480,9 @@ pub fn patch_path(
 	Ok(truncate(repo.config.encoding.decode(&bytes), max_bytes))
 }
 
-/// LFS patterns, the LFS filter, sparse-checkout paths and git-flow names.
+/// LFS patterns, the LFS filter and sparse-checkout paths.
 pub fn repo_prefs(repo: &Repo) -> Result<RepoPrefs, GitError> {
-	let config = config_regexp(
-		repo,
-		&[],
-		r"^(gitflow\.(branch|prefix)\..*|filter\.lfs\..*|core\.sparsecheckout)$",
-	)?;
+	let config = config_regexp(repo, &[], r"^(filter\.lfs\..*|core\.sparsecheckout)$")?;
 	let value = |key: &str| {
 		config
 			.iter()
@@ -510,22 +505,8 @@ pub fn repo_prefs(repo: &Repo) -> Result<RepoPrefs, GitError> {
 	} else {
 		None
 	};
-	let gitflow = config
-		.iter()
-		.any(|(k, _)| k.starts_with("gitflow."))
-		.then(|| {
-			let defaults = Gitflow::default();
-			let pick = |key: &str, fallback: String| value(key).map_or(fallback, str::to_owned);
-			Gitflow {
-				main:    pick("gitflow.branch.master", defaults.main),
-				develop: pick("gitflow.branch.develop", defaults.develop),
-				feature: pick("gitflow.prefix.feature", defaults.feature),
-				release: pick("gitflow.prefix.release", defaults.release),
-				hotfix:  pick("gitflow.prefix.hotfix", defaults.hotfix),
-			}
-		});
 	let attributes = fs::read_to_string(repo.abs(".gitattributes")).unwrap_or_default();
-	Ok(RepoPrefs { lfs_patterns: lfs_patterns(&attributes), lfs_installed, sparse, gitflow })
+	Ok(RepoPrefs { lfs_patterns: lfs_patterns(&attributes), lfs_installed, sparse })
 }
 
 /// Subject and body of `HEAD`'s message (the amend prefill).
@@ -2450,24 +2431,19 @@ mod tests {
 	}
 
 	#[test]
-	fn repo_prefs_reads_lfs_sparse_and_gitflow() {
+	fn repo_prefs_reads_lfs_and_sparse_checkout() {
 		let t = TempRepo::new();
 		t.commit("dir/a.txt", "1\n", "one");
 		let prefs = repo_prefs(&t.repo).unwrap();
-		assert!(prefs.lfs_patterns.is_empty() && prefs.sparse.is_none() && prefs.gitflow.is_none());
+		assert!(prefs.lfs_patterns.is_empty() && prefs.sparse.is_none());
 
 		t.write(".gitattributes", "# lfs\n*.psd filter=lfs diff=lfs merge=lfs -text\n*.txt text\n");
-		t.git(&["config", "gitflow.branch.master", "prod"]);
-		t.git(&["config", "gitflow.prefix.feature", "feat/"]);
 		t.git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
 		t.git(&["sparse-checkout", "set", "dir"]);
 		let prefs = repo_prefs(&t.repo).unwrap();
 		assert_eq!(prefs.lfs_patterns, ["*.psd"]);
 		assert!(prefs.lfs_installed);
 		assert_eq!(prefs.sparse.as_deref(), Some("dir"));
-		let flow = prefs.gitflow.unwrap();
-		assert_eq!((flow.main.as_str(), flow.feature.as_str()), ("prod", "feat/"));
-		assert_eq!(flow.develop, "develop");
 	}
 
 	#[test]

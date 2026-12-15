@@ -617,7 +617,7 @@ pub struct RepoSession {
 	pending_kinds:       Vec<(u64, PendingKind)>,
 	/// Completion listeners for operations requested by automation.
 	observers:           Vec<(u64, flume::Sender<Result<String, String>>)>,
-	/// LFS / sparse / gitflow state (Preferences › Repository).
+	/// LFS and sparse checkout state (Preferences › Repository).
 	pub prefs:           Option<RepoPrefs>,
 	/// The AI answer shown in the inspector.
 	pub ai:              Option<AiPanel>,
@@ -1142,11 +1142,7 @@ impl RepoSession {
 							open.anchor = None;
 						}
 					},
-					Op::LfsTrack(_)
-					| Op::LfsUntrack(_)
-					| Op::SparseSet(_)
-					| Op::SparseDisable
-					| Op::GitflowInit(_) => {
+					Op::LfsTrack(_) | Op::LfsUntrack(_) | Op::SparseSet(_) | Op::SparseDisable => {
 						self.load_prefs();
 					},
 					Op::StageAll if std::mem::take(&mut self.compose_after_stage) => {
@@ -1416,7 +1412,7 @@ impl RepoSession {
 		self.snap.commits.len() < self.limit && self.snap.has_more
 	}
 
-	/// Loads LFS / sparse / gitflow state.
+	/// Loads LFS and sparse checkout state.
 	pub fn load_prefs(&mut self) {
 		self.tickets.prefs = self.worker.submit(Job::RepoPrefs);
 	}
@@ -2753,7 +2749,6 @@ pub fn op_label(op: &Op) -> String {
 		Op::LfsUntrack(p) => tr!("op.lfs-untrack", pattern = p),
 		Op::Untrack(p) if p.len() == 1 => tr!("op.untrack-file", path = file_name(&p[0])),
 		Op::Untrack(p) => tr!("op.untrack-files", count = p.len()),
-		Op::GitflowInit(_) => tr!("op.gitflow").into_owned(),
 		Op::SparseSet(_) => tr!("op.sparse").into_owned(),
 		Op::SparseDisable => tr!("op.sparse-disable").into_owned(),
 		Op::Undo(_) => tr!("op.undo").into_owned(),

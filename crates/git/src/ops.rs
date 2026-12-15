@@ -230,8 +230,6 @@ pub enum Op {
 	/// `git rm --cached -- <paths>`: stop tracking files, keeping them on
 	/// disk.
 	Untrack(Vec<String>),
-	/// Write git-flow config and create the develop branch when missing.
-	GitflowInit(Gitflow),
 	/// `git sparse-checkout set` with newline- or space-separated paths.
 	SparseSet(String),
 	/// `git sparse-checkout disable`.
@@ -242,34 +240,7 @@ pub enum Op {
 	Redo(Record),
 }
 
-/// git-flow branch names and prefixes (Preferences › Gitflow).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Gitflow {
-	/// Production branch.
-	pub main:    String,
-	/// Integration branch.
-	pub develop: String,
-	/// Feature prefix (`feature/`).
-	pub feature: String,
-	/// Release prefix.
-	pub release: String,
-	/// Hotfix prefix.
-	pub hotfix:  String,
-}
-
-impl Default for Gitflow {
-	fn default() -> Self {
-		Self {
-			main:    String::from("main"),
-			develop: String::from("develop"),
-			feature: String::from("feature/"),
-			release: String::from("release/"),
-			hotfix:  String::from("hotfix/"),
-		}
-	}
-}
-
 /// The commit a successful commit or amend made, including its optional push.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommitOutcome {

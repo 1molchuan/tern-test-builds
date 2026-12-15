@@ -970,8 +970,6 @@ pub struct RepoPrefs {
 	/// Sparse-checkout paths, one per line (`None` when sparse checkout is
 	/// disabled).
 	pub sparse:        Option<String>,
-	/// git-flow names from `gitflow.*` config (`None` when not initialized).
-	pub gitflow:       Option<crate::ops::Gitflow>,
 }
 
 /// One undoable change.

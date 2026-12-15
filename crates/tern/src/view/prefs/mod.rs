@@ -35,7 +35,7 @@
 //! model, memory, voice and heartbeat; `carly`),
 //! Keyboard (every command's shortcuts, to unbind, record or reset;
 //! [`keyboard`]), Git (git blocks' fetching, history, diffs, identities,
-//! SSH, signing, AI, and the focused repository's git-flow, LFS and sparse
+//! SSH, signing, AI, and the focused repository's LFS and sparse
 //! checkout; [`git`]), Sessions
 //! (the daemon, what reconnects at launch), Hosts (remote hosts and pinned
 //! host keys; [`hosts`]) and Advanced (`settings.json`, the config

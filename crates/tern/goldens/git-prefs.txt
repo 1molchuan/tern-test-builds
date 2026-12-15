@@ -1,6 +1,6 @@
 # Settings › Git: fetching and history, graph columns, diffs, commit identities, SSH, signing, the
-# external editor, the git executable, notifications, AI, and the focused repository's git-flow, LFS
-# and sparse checkout.
+# external editor, the git executable, notifications, AI, and the focused repository's LFS and
+# sparse checkout.
 ready
 git open fixture
 git wait

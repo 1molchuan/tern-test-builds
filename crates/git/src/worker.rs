@@ -86,7 +86,7 @@ pub enum Job {
 	},
 	/// `HEAD`'s subject and body (amend prefill).
 	HeadMessage,
-	/// Repository preferences (LFS, sparse checkout, git-flow).
+	/// Repository preferences (LFS and sparse checkout).
 	RepoPrefs,
 	/// A mutation, followed by a refresh.
 	Op(Op),

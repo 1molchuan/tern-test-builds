@@ -414,6 +414,10 @@ versions (`src/changelog.rs`).
 - Key sequences such as ctrl+b>h work while a browser page has focus
 - ⌥ shortcuts such as ⌥X and ⌥N work while a browser block's page has focus on macOS
 
+### Removed
+
+- Gitflow settings and the Initialize git-flow command are gone. Existing branches and repository configuration are left untouched.
+
 ### Breaking Changes
 
 - Plugin and theme CSS: surfaces are now `--bg-1` (fields) to `--bg-6` (opaque popovers) and washes `--fill-1` to `--fill-4`; the old page, panel, card, raise, well, code, chip, control and ink variables are gone, and each status color gains `-tint`, `-tint-strong`, `-border` and `-ring` variants

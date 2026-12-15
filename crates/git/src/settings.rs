@@ -2,7 +2,7 @@
 //! restore.
 //!
 //! Covers the git, identity (profiles), SSH, signing, external editor,
-//! notification, encoding, gitflow and AI settings plus the layout the git
+//! notification, encoding and AI settings plus the layout the git
 //! views keep (graph columns, inspector width, diff modes, path tree, folded
 //! Refs sections). Tern persists them inside its own settings file (under
 //! `git`); every field defaults when absent.
@@ -13,7 +13,6 @@ use crate::{
 	Encoding, GitConfig, Identity, Ssh,
 	ai::Ai,
 	model::{PullMode, Whitespace},
-	ops::Gitflow,
 };
 
 /// The smallest initial history depth (Preferences › Git).
@@ -97,8 +96,6 @@ pub struct GitSettings {
 	// Repository defaults.
 	/// Blob text encoding for diffs and the file view.
 	pub encoding: Encoding,
-	/// Branch names and prefixes offered by Initialize Gitflow.
-	pub gitflow:  Gitflow,
 
 	// Layout and restored view state.
 	/// Refs tab sections folded by a click on their title, by kind key
@@ -166,7 +163,6 @@ impl Default for GitSettings {
 			show_commit_date:         true,
 			show_commit_sha:          true,
 			encoding:                 Encoding::Utf8,
-			gitflow:                  Gitflow::default(),
 			sidebar_folded:           Vec::new(),
 			ref_column_width:         180.0,
 			graph_column_width:       None,
@@ -262,7 +258,6 @@ mod tests {
 			ssh_private_key: String::from("/keys/id_ed25519"),
 			sign_commits_by_default: true,
 			encoding: Encoding::Latin1,
-			gitflow: Gitflow { develop: String::from("dev"), ..Gitflow::default() },
 			graph_column_width: Some(96.0),
 			diff_split: true,
 			diff_wrap: true,

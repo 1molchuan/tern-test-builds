@@ -1,7 +1,7 @@
 //! The Git page: how git blocks fetch, read history and show diffs, the
 //! commit identities, SSH, signing, the external editor, notifications, AI
 //! and the git executable ([`GitSettings`], `Settings::git`), then the
-//! focused repository's git-flow, LFS and sparse checkout state, read from
+//! focused repository's LFS and sparse checkout state, read from
 //! it when the page shows.
 //!
 //! Path rows (keys, the GPG program, the git executable) are text fields
@@ -18,7 +18,7 @@ use stencil_git::{
 	Encoding, Identity,
 	ai::DEFAULT_MODEL,
 	model::{LfsOp, PullMode, RepoPrefs},
-	ops::{Gitflow, Op},
+	ops::Op,
 	repos::Opening,
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
 };
@@ -48,7 +48,7 @@ type Get<T> = kit::Get<Settings, T>;
 type Set<T> = kit::Set<Settings, T>;
 
 /// What the page's structure depends on besides the page: the focused
-/// checkout with its repository's git-flow / LFS / sparse state (`None`
+/// checkout with its repository's LFS and sparse checkout state (`None`
 /// until the repository opens, then `Some(None)` until that is read), and
 /// the profiles with the selected one.
 pub(super) type Key =
@@ -186,7 +186,6 @@ pub(super) fn discrete(git: &GitSettings) -> GitSettings {
 		gpg_program: String::new(),
 		gpg_key_id: String::new(),
 		git_executable: String::new(),
-		gitflow: Gitflow::default(),
 		ai_model: String::new(),
 		ref_column_width: d.ref_column_width,
 		graph_column_width: d.graph_column_width,
@@ -826,7 +825,7 @@ fn run(doc: &mut Document, op: Op) {
 }
 
 /// The focused repository's state for its sections: its name and
-/// git-flow / LFS / sparse state (`None` while the repository is found or
+/// LFS and sparse checkout state (`None` while the repository is found or
 /// that is read, which this starts); `None` without a repository. The page
 /// follows it, so it stays open until that state arrives.
 pub(super) fn repo_state(app: &mut Tern) -> Option<(String, Option<RepoPrefs>)> {
@@ -849,14 +848,12 @@ pub(super) fn repo_state(app: &mut Tern) -> Option<(String, Option<RepoPrefs>)> 
 	Some((repo.snap.name.clone(), repo.prefs.clone()))
 }
 
-/// The focused repository: git-flow names and initialization, LFS and
-/// sparse checkout.
-fn repository(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
-	let state = model.git_repo.clone();
+/// The focused repository's LFS and sparse checkout settings.
+fn repository(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.git.repository"));
 	let status = doc.create(Tag::Div);
 	doc.append(sec, status);
-	match &state {
+	match &model.git_repo {
 		None => {
 			ui!(patch doc, status =>
 				<div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.git.no_repository_focus_a_git_block_or")}</span></div>
@@ -868,122 +865,15 @@ fn repository(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 					<span class="dim">{name.clone()}</span></div>
 			);
 		},
-		Some((name, Some(_))) => {
+		Some((name, Some(repo_prefs))) => {
 			ui!(patch doc, status =>
 				<div class="pf-status ok"><i:check/><span>{stencil_i18n::tr!("prefs.git.the_focused_repository")}</span>
 					<span class="dim">{name.clone()}</span></div>
 			);
+			lfs(doc, prefs, repo_prefs);
+			sparse(doc, prefs, repo_prefs.sparse.as_deref());
 		},
 	}
-	let repo_prefs = state.and_then(|(_, p)| p);
-	gitflow(doc, prefs, model, repo_prefs.as_ref());
-	if let Some(repo_prefs) = repo_prefs {
-		lfs(doc, prefs, &repo_prefs);
-		sparse(doc, prefs, repo_prefs.sparse.as_deref());
-	}
-}
-
-/// Git-flow: its state in the focused repository (`repo_prefs`, once read),
-/// the branch names and prefixes, initialization.
-fn gitflow(
-	doc: &mut Document,
-	prefs: kit::Prefs,
-	model: &mut TernPrefsModel,
-	repo_prefs: Option<&RepoPrefs>,
-) {
-	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.git.git_flow"));
-	let current = repo_prefs.and_then(|p| p.gitflow.clone());
-	if let Some(flow) = &current {
-		let status = doc.create(Tag::Div);
-		doc.append(sec, status);
-		ui!(patch doc, status =>
-			<div class="pf-status ok"><i:check/><span>{stencil_i18n::tr!("prefs.git.initialized_in_this_repository")}</span>
-				<span class="dim">{format!("{} · {}", flow.main, flow.develop)}</span></div>
-		);
-		let grid = doc.create(Tag::Dl);
-		doc.add_class(grid, "pf-dl");
-		doc.append(sec, grid);
-		for (k, v) in flow_rows(flow) {
-			let dt = doc.create(Tag::Dt);
-			doc.set_text(dt, &k);
-			doc.append(grid, dt);
-			let dd = doc.create(Tag::Dd);
-			doc.set_text(dd, &v);
-			doc.append(grid, dd);
-		}
-	} else if repo_prefs.is_some() {
-		let status = doc.create(Tag::Div);
-		doc.append(sec, status);
-		ui!(patch doc, status => <div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.git.git_flow_is_not_set_up_here")}</span></div>);
-	}
-	let hint = if current.is_some() {
-		stencil_i18n::tr!("prefs.git.default_for_other_repositories")
-	} else {
-		"".into()
-	};
-	let fields: [(&str, &str, Get<String>, Set<String>); 5] = [
-		(
-			&stencil_i18n::tr!("prefs.git.production_branch"),
-			"main",
-			|s| s.git.gitflow.main.clone(),
-			|s, v| s.git.gitflow.main = v,
-		),
-		(
-			&stencil_i18n::tr!("prefs.git.development_branch"),
-			"develop",
-			|s| s.git.gitflow.develop.clone(),
-			|s, v| s.git.gitflow.develop = v,
-		),
-		(
-			&stencil_i18n::tr!("prefs.git.feature_prefix"),
-			"feature/",
-			|s| s.git.gitflow.feature.clone(),
-			|s, v| s.git.gitflow.feature = v,
-		),
-		(
-			&stencil_i18n::tr!("prefs.git.release_prefix"),
-			"release/",
-			|s| s.git.gitflow.release.clone(),
-			|s, v| s.git.gitflow.release = v,
-		),
-		(
-			&stencil_i18n::tr!("prefs.git.hotfix_prefix"),
-			"hotfix/",
-			|s| s.git.gitflow.hotfix.clone(),
-			|s, v| s.git.gitflow.hotfix = v,
-		),
-	];
-	for (label, placeholder, get, set) in fields {
-		text(doc, prefs, model, sec, label, &hint, placeholder, get, set);
-	}
-	if repo_prefs.is_some() && current.is_none() {
-		let ctl = actions(
-			doc,
-			prefs,
-			sec,
-			&stencil_i18n::tr!("prefs.git.initialize"),
-			&stencil_i18n::tr!("prefs.git.writes_gitflow_to_git_config_and_creates"),
-		);
-		let btn = doc.create(Tag::Button);
-		doc.append(ctl, btn);
-		ui!(patch doc, btn =>
-			<button class="btn sm accent" on:click={move |doc: &mut Document, _| {
-				let flow = super::with_model(doc, prefs, |m| m.settings.git.gitflow.clone());
-				run(doc, Op::GitflowInit(flow));
-			}}><i:flow/>{stencil_i18n::tr!("prefs.git.initialize_git_flow")}</button>
-		);
-	}
-}
-
-/// Label/value rows of a git-flow configuration.
-fn flow_rows(flow: &Gitflow) -> [(std::borrow::Cow<'static, str>, String); 5] {
-	[
-		(stencil_i18n::tr!("prefs.git.production"), flow.main.clone()),
-		(stencil_i18n::tr!("prefs.git.development"), flow.develop.clone()),
-		(stencil_i18n::tr!("prefs.git.features"), flow.feature.clone()),
-		(stencil_i18n::tr!("prefs.git.releases"), flow.release.clone()),
-		(stencil_i18n::tr!("prefs.git.hotfixes"), flow.hotfix.clone()),
-	]
 }
 
 /// Tracks the pattern typed into `input` through Git LFS.

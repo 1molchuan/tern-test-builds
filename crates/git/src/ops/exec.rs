@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
 
-use super::{CommitOutcome, Gitflow, Op, Outcome};
+use super::{CommitOutcome, Op, Outcome};
 use crate::{
 	GitConfig, GitError, Repo, base_command,
 	model::{
@@ -115,7 +115,6 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::LfsTrack(pattern) => lfs_pattern(repo, "track", pattern, "outcome.lfs-track"),
 		Op::LfsUntrack(pattern) => lfs_pattern(repo, "untrack", pattern, "outcome.lfs-untrack"),
 		Op::Untrack(paths) => untrack(repo, paths),
-		Op::GitflowInit(flow) => gitflow_init(repo, flow),
 		Op::SparseSet(paths) => sparse_set(repo, paths),
 		Op::SparseDisable => {
 			simple(repo, &["sparse-checkout", "disable"], tr!("outcome.disabled-sparse"))
@@ -184,7 +183,6 @@ pub const fn kind(op: &Op) -> &'static str {
 		Op::LfsTrack(_) => "lfs_track",
 		Op::LfsUntrack(_) => "lfs_untrack",
 		Op::Untrack(_) => "untrack",
-		Op::GitflowInit(_) => "gitflow_init",
 		Op::SparseSet(_) => "sparse_set",
 		Op::SparseDisable => "sparse_disable",
 		Op::Undo(_) => "undo",
@@ -1053,38 +1051,6 @@ fn lfs_pattern(repo: &Repo, verb: &str, pattern: &str, message: &str) -> Result<
 	simple(repo, &["lfs", verb, pattern], tr!(message, pattern = pattern))
 }
 
-/// Writes the git-flow config and creates the develop branch (at the main
-/// branch, else `HEAD`) when missing.
-fn gitflow_init(repo: &Repo, flow: &Gitflow) -> Result<Outcome, GitError> {
-	let main = required(&flow.main, "error.empty-main-branch")?;
-	let develop = ref_name(repo, &flow.develop, "branch")?;
-	for (key, value) in [
-		("gitflow.branch.master", main),
-		("gitflow.branch.develop", develop),
-		("gitflow.prefix.feature", flow.feature.trim()),
-		("gitflow.prefix.release", flow.release.trim()),
-		("gitflow.prefix.hotfix", flow.hotfix.trim()),
-	] {
-		git(repo, &["config", key, value])?;
-	}
-	if !local_exists(repo, develop)? {
-		let start = if local_exists(repo, main)? {
-			main
-		} else {
-			"HEAD"
-		};
-		if rev(repo, start)?.is_none() {
-			return Err(GitError::Invalid(tr!(
-				"error.gitflow-no-start",
-				develop = develop,
-				start = start
-			)));
-		}
-		git(repo, &["branch", develop, start])?;
-	}
-	Ok(toast(tr!("outcome.initialized-gitflow")))
-}
-
 /// `git sparse-checkout set` with whitespace-separated paths (disables when
 /// there are none).
 fn sparse_set(repo: &Repo, paths: &str) -> Result<Outcome, GitError> {
@@ -1865,16 +1831,6 @@ pub mod tests {
 		assert_eq!(in_progress(&t.repo).unwrap(), None);
 		assert_eq!(t.rev("HEAD^1"), ours);
 		assert_eq!(t.rev("HEAD^2"), t.rev("other"));
-	}
-
-	#[test]
-	fn gitflow_init_creates_develop() {
-		let t = TempRepo::with_commit();
-		t.exec(Op::GitflowInit(Gitflow::default()));
-		assert_eq!(t.rev("develop"), t.rev("main"));
-		assert_eq!(t.git(&["config", "gitflow.branch.develop"]).trim(), "develop");
-		assert_eq!(t.git(&["config", "gitflow.prefix.feature"]).trim(), "feature/");
-		assert_eq!(t.branch().as_deref(), Some("main"));
 	}
 
 	#[test]

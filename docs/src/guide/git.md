@@ -45,8 +45,8 @@ In a git block or the Files pane's git tabs:
 
 Settings › Git sets fetching, how history and diffs show, your commit
 identity, SSH and signing, git notifications, an external editor and the
-git executable. Its Repository, Git-flow, Large file storage and Sparse
-checkout sections apply to the repository in focus.
+git executable. Large file storage and Sparse checkout apply to the
+repository in focus.
 
 ## Reviewing
 

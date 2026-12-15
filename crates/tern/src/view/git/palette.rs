@@ -969,10 +969,6 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 		Item::new(g, tr!("git.palette.lfs_track_or_untrack_patterns"), Icon::Database, Action::Prefs)
 			.keys("large files"),
 	);
-	items.push(
-		Item::new(g, tr!("git.palette.initialize_git_flow"), Icon::Flow, Action::Prefs)
-			.keys("gitflow"),
-	);
 	items.push(Item::new(g, tr!("git.palette.sparse_checkout"), Icon::Funnel, Action::Prefs));
 	items.push(
 		Item::new(g, tr!("git.palette.jump_to_head"), Icon::Commit, Action::JumpHead)
