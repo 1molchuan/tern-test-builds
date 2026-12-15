@@ -892,12 +892,17 @@
 		background: var(--bg-4);
 		box-shadow: inset 0 0 0 1px var(--rd-line, var(--l1));
 		transition: box-shadow 0.15s var(--ease);
-		> .sf-img-frame {
+		> :is(.sf-img-frame, .sf-img-svg) {
+			display: block;
 			width: 100%;
 			height: 100%;
 			max-height: none;
 			object-fit: contain;
 			box-shadow: none;
+		}
+		/* Retained SVGs carry their natural width inline outside the gallery. */
+		> div.sf-img-svg {
+			width: 100% !important;
 		}
 		&.sf-zoom:hover {
 			box-shadow: inset 0 0 0 1px var(--l3);
@@ -931,9 +936,12 @@
 	}
 	.sf-col[data-role='omp.reads.peek'] {
 		gap: 6px;
-		> .sf-image > .sf-img-frame {
+		> .sf-image > :is(.sf-img-frame, .sf-img-svg) {
 			max-height: min(60vh, 540px);
 			box-shadow: 0 0 0 1px var(--l1);
+		}
+		> .sf-image > .sf-img-svg {
+			min-width: min(320px, 70vw);
 		}
 		> .sf-text {
 			padding: 0 3px 1px;

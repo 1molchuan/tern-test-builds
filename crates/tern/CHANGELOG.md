@@ -238,6 +238,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- SVG drawings in chat galleries and folded tool results show as thumbnails instead of tiny or blank previews
 - Resuming an omp session opens at the latest reply without the text shaking or the composer sliding down over the conversation
 - Scrolling no longer stutters when the focused chat composer moves out of view in a large workspace
 - Returning to a tab shows omp chats already settled: replies that arrived while away don’t replay, and folded composers stay folded

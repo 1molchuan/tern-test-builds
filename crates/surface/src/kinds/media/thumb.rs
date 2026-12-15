@@ -4,8 +4,8 @@
 //! off the UI thread, landing when ready and drawn again when a blob that was
 //! absent arrives ([`super::arrived`]).
 //!
-//! [`thumb`] mounts `img.sf-thumb` (the painted frame, natural size the
-//! decoded px) into the host and flags the host `.sf-thumb-ready` while the
+//! [`thumb`] mounts `.sf-thumb` (a painted raster frame or the same scoped
+//! SVG as an `image`) into the host and flags it `.sf-thumb-ready` while the
 //! pixels show; the caller's CSS sizes the frame (`width/height: 100%`,
 //! `object-fit: cover`, or one side set and the other following the ratio)
 //! and shows its own fallback until the flag is set.
@@ -17,17 +17,22 @@ use super::*;
 /// One mounted thumbnail.
 pub struct Host {
 	/// The element it draws into.
-	el:      NodeId,
+	el:     NodeId,
 	/// The blob id.
-	blob:    String,
+	blob:   String,
 	/// Corner radius of the painted frame (px).
-	radius:  f32,
-	/// The pending decode's generation.
-	loading: Option<u64>,
+	radius: f32,
 	/// The mounted frame.
-	img:     Option<NodeId>,
-	/// Holds a cache reference (false while the blob is absent).
-	raster:  bool,
+	img:    Option<NodeId>,
+	source: Source,
+}
+
+/// Only rasters hold an upload reference; the epoch is set while decoding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+	Absent,
+	Vector,
+	Raster(Option<u64>),
 }
 
 /// Shows blob `blob` in `host` as thumbnail `key` with `radius` px corners;
@@ -38,7 +43,7 @@ pub fn thumb(cx: &mut Cx<'_>, key: &str, host: NodeId, blob: Option<&str>, radiu
 		&& h.el == host
 		&& Some(h.blob.as_str()) == blob
 		&& h.radius.to_bits() == radius.to_bits()
-		&& (h.raster || cx.env.surfaces.blob(&h.blob).is_none())
+		&& (h.source != Source::Absent || cx.env.surfaces.blob(&h.blob).is_none())
 	{
 		return;
 	}
@@ -46,20 +51,30 @@ pub fn thumb(cx: &mut Cx<'_>, key: &str, host: NodeId, blob: Option<&str>, radiu
 	let Some(blob) = blob else {
 		return;
 	};
-	let mut h =
-		Host { el: host, blob: blob.to_owned(), radius, loading: None, img: None, raster: false };
-	if let Some(bytes) = cx.env.surfaces.blob(blob) {
-		h.raster = true;
-		match cx.st.resources.images.acquire(blob, key, bytes.shared()) {
-			Acquired::Ready(upload) => show(cx.ui, &mut h, &upload),
-			Acquired::Loading { epoch, start } => {
-				h.loading = Some(epoch);
-				if start {
-					poll_image(cx.ui, cx.st.regions[0], Rc::downgrade(cx.rc), blob.to_owned(), epoch);
-				}
-			},
-			Acquired::Missing(_) => {},
-		}
+	let mut h = Host { el: host, blob: blob.to_owned(), radius, img: None, source: Source::Absent };
+	match cx.env.surfaces.blob(blob) {
+		Some(bytes) if bytes.file_type() == Some(FileType::Svg) => {
+			h.source = Source::Vector;
+			if let Some((img, pixels)) = mount_svg(cx.ui, host, None, bytes.bytes(), key) {
+				cx.ui
+					.set_intrinsic(img, Some(natural_size((None, None), pixels)));
+				mark(cx.ui, &mut h, img);
+			}
+		},
+		Some(bytes) => {
+			h.source = Source::Raster(None);
+			match cx.st.resources.images.acquire(blob, key, bytes.shared()) {
+				Acquired::Ready(upload) => show(cx.ui, &mut h, &upload),
+				Acquired::Loading { epoch, start } => {
+					h.source = Source::Raster(Some(epoch));
+					if start {
+						poll_image(cx.ui, cx.st.regions[0], Rc::downgrade(cx.rc), blob.to_owned(), epoch);
+					}
+				},
+				Acquired::Missing(_) => {},
+			}
+		},
+		None => {},
 	}
 	cx.ui.toggle_class(host, "sf-thumb-ready", h.img.is_some());
 	cx.st.resources.images.thumbs.insert(key.to_owned(), h);
@@ -83,7 +98,7 @@ fn release(ui: &mut Document, cache: &mut ImageCache, key: &str) {
 	if ui.contains(h.el) {
 		ui.remove_class(h.el, "sf-thumb-ready");
 	}
-	if h.raster {
+	if matches!(h.source, Source::Raster(_)) {
 		cache.release(ui, &h.blob, key);
 	}
 }
@@ -91,9 +106,13 @@ fn release(ui: &mut Document, cache: &mut ImageCache, key: &str) {
 /// Mounts `upload`'s frame into `h`'s host.
 fn show(ui: &mut Document, h: &mut Host, upload: &Upload) {
 	let img = painted(ui, Rc::clone(&upload.frames), upload.pixels, h.radius);
+	ui.append(h.el, img);
+	mark(ui, h, img);
+}
+
+fn mark(ui: &mut Document, h: &mut Host, img: NodeId) {
 	ui.add_class(img, "sf-thumb");
 	ui.set_attr(img, "aria-hidden", "true");
-	ui.append(h.el, img);
 	h.img = Some(img);
 }
 
@@ -111,20 +130,19 @@ pub(super) fn land(
 	let Some(h) = cache.thumbs.get_mut(key) else {
 		return false;
 	};
-	if h.blob != id || h.loading != Some(epoch) || !ui.contains(h.el) {
+	if h.blob != id || h.source != Source::Raster(Some(epoch)) || !ui.contains(h.el) {
 		if h.blob != id {
 			cache.release(ui, id, key);
 		}
 		return true;
 	}
-	h.loading = None;
-	let absent = matches!(result, Err(Missing::Absent));
-	match result {
-		Ok(upload) => show(ui, h, upload),
-		Err(_) => h.raster &= !absent,
+	h.source = Source::Raster(None);
+	if let Ok(upload) = result {
+		show(ui, h, upload);
 	}
 	ui.toggle_class(h.el, "sf-thumb-ready", h.img.is_some());
-	if absent {
+	if matches!(result, Err(Missing::Absent)) {
+		h.source = Source::Absent;
 		cache.release(ui, id, key);
 	}
 	st.dirty = true;
@@ -141,7 +159,7 @@ pub(super) fn arrived(cx: &mut Cx<'_>) -> bool {
 		.images
 		.thumbs
 		.iter()
-		.filter(|(_, h)| !h.raster && surfaces.blob(&h.blob).is_some())
+		.filter(|(_, h)| h.source == Source::Absent && surfaces.blob(&h.blob).is_some())
 		.map(|(key, h)| (key.clone(), h.el, h.blob.clone(), h.radius))
 		.collect();
 	for (key, el, blob, radius) in &waiting {

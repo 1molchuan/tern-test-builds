@@ -71,7 +71,7 @@
 			background: var(--bg-1);
 			box-shadow: inset 0 0 0 1px rgb(0 0 0 / 10%);
 		}
-		.av-face svg {
+		.av-face svg:not(.sf-thumb) {
 			width: 62% !important;
 			height: 62% !important;
 		}

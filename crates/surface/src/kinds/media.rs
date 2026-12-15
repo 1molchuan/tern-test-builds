@@ -663,7 +663,7 @@ fn picture(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		let missing = match (svg, blob) {
 			(Some(svg), _) => match mount_svg(ui, el, s.over, svg, &format!("sf{}", node.id())) {
 				None => Some(Missing::Undecodable),
-				Some(pixels) => {
+				Some((_, pixels)) => {
 					s.vector = true;
 					s.pixels = pixels;
 					None
@@ -1055,14 +1055,15 @@ pub(crate) fn standalone_svg(
 /// Live DOM responds to CSS and keyframes, its figure tokens (`var(--fg)` …)
 /// set on `.sf-img-svg` (`content.css`); complex SVGs paint into a div
 /// ([`SvgPicture`]).
-/// Returns the natural size, or `None` if the bytes cannot be parsed.
+/// Returns the mounted root and natural size, or `None` if the bytes cannot be
+/// parsed.
 fn mount_svg(
 	ui: &mut Document,
 	el: NodeId,
 	over: Option<NodeId>,
 	bytes: &[u8],
 	scope: &str,
-) -> Option<(u32, u32)> {
+) -> Option<(NodeId, (u32, u32))> {
 	if bytes.len() > svg_mount::MAX_BYTES {
 		return None;
 	}
@@ -1095,7 +1096,7 @@ fn mount_svg(
 		clippy::cast_sign_loss,
 		reason = "SVG sizes are small positive px"
 	)]
-	Some((size.w.max(1.0).round() as u32, size.h.max(1.0).round() as u32))
+	Some((root, (size.w.max(1.0).round() as u32, size.h.max(1.0).round() as u32)))
 }
 
 /// A standalone SVG drawn by the full renderer. One using `var()` draws the
@@ -1517,8 +1518,8 @@ mod tests {
 		let src = br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:link="http://www.w3.org/1999/xlink" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" letter-spacing="1"><linearGradient id="g"><stop offset="0"/></linearGradient><path id="p" d="M0 0h1" fill="url(#g)" mask="url( '#m')" stroke="url(other.svg#g)" tabindex="0"/><svg width="8" height="4"><use link:href="#p"/></svg><text><tspan>caption</tspan></text></svg>"##;
 		let mut ui = Document::new();
 		let body = ui.body();
-		assert_eq!(mount_svg(&mut ui, body, None, src, "n1"), Some((64, 32)));
-		let root = ui.children(body)[0];
+		let (root, pixels) = mount_svg(&mut ui, body, None, src, "n1").expect("SVG mounted");
+		assert_eq!(pixels, (64, 32));
 		assert_eq!(ui.node(root).tag(), Some(Tag::Svg));
 		let attr = |node, name| {
 			ui.attr(node, name)
@@ -1573,8 +1574,8 @@ mod tests {
 		let body = ui.body();
 		let source = br#"<svg width="8" height="4"><rect width="8" height="4" fill="blue"/>
 			<image href="file:///not-a-host-asset.png" width="8" height="4"/></svg>"#;
-		assert_eq!(mount_svg(&mut ui, body, None, source, "n1"), Some((8, 4)));
-		let root = ui.children(body)[0];
+		let (root, pixels) = mount_svg(&mut ui, body, None, source, "n1").expect("SVG mounted");
+		assert_eq!(pixels, (8, 4));
 		let bitmap =
 			render(&drawing(&ui, root).expect("external image requires the retained renderer"));
 		assert_eq!(bitmap.pixel(4, 2).0, [0, 0, 255, 255]);
@@ -1588,8 +1589,7 @@ mod tests {
 		let el = ui.create(Tag::Div);
 		let root = ui.root();
 		ui.append(root, el);
-		let pixels = mount_svg(&mut ui, el, None, src, "n1").expect("SVG mounted");
-		let child = ui.children(el)[0];
+		let (child, pixels) = mount_svg(&mut ui, el, None, src, "n1").expect("SVG mounted");
 		assert_eq!(ui.node(child).tag(), Some(Tag::Div));
 		let bitmap =
 			render(&drawing(&ui, child).expect("inline SVG styles require the full renderer"));
@@ -1616,8 +1616,8 @@ mod tests {
 		let el = ui.create(Tag::Div);
 		let root = ui.root();
 		ui.append(root, el);
-		assert_eq!(mount_svg(&mut ui, el, None, src, "n1"), Some((8, 4)));
-		let child = ui.children(el)[0];
+		let (child, pixels) = mount_svg(&mut ui, el, None, src, "n1").expect("SVG mounted");
+		assert_eq!(pixels, (8, 4));
 		let mut center = |ui: &mut Document, surface: &str| {
 			ui.style(el).var("--fig-surface", surface);
 			ui.update(0.0);

@@ -14824,6 +14824,45 @@ fn a_link_previews_once_with_another_panes_chat_in_the_document() {
 }
 
 #[test]
+fn an_svg_read_fills_its_tile_and_appears_in_folded_work_when_its_blob_arrives() {
+	let svg = br#"<svg viewBox="0 0 16 16"><path stroke="currentColor" d="M1 14Q8 1 15 3"/></svg>"#;
+	let (blob, wire) = image_blob(svg, "image/svg+xml");
+	let reads = json!({"id": "g", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		{"id": "g.r", "k": "col", "p": {"role": "omp.reads"}, "c": [
+			{"id": "g.i", "k": "row", "p": {"role": "omp.reads.images"}, "c": [
+				{"id": "i", "k": "image", "p": {"role": "omp.reads.image", "blob": blob, "alt": "curve.svg"}},
+			]},
+		]},
+	]});
+	let mut pane = Pane::new();
+	pane.screen.feed(&wire);
+	pane.main(std::slice::from_ref(&reads));
+	let ui = &pane.app.ui;
+	let picture = ui.children(pane.el("i").unwrap())[0];
+	let size = ui.box_size(picture);
+	assert!(size.w > 16.0 && size.h > 16.0, "gallery fits the icon to its tile: {size:?}");
+
+	let mut folded = Pane::new();
+	folded.work = true;
+	folded.main(&[bash("t", "Inspect icons", "done"), reads, answer("a")]);
+	let shot = with_class(&folded, "sf-work-shot")[0];
+	assert!(folded.app.ui.children(shot).is_empty());
+	folded.screen.feed(&wire);
+	folded.sync();
+	let frame = folded.app.ui.children(shot)[0];
+	assert_eq!(folded.app.ui.box_size(frame), folded.app.ui.box_size(shot));
+	folded.click(shot);
+	folded.sync();
+	assert!(
+		folded
+			.view
+			.take()
+			.iter()
+			.any(|o| matches!(o, Output::Zoom { images, at: 0 } if images[0].name == "curve.svg"))
+	);
+}
+
+#[test]
 fn a_runs_picture_previews_larger_in_its_image_nodes_card() {
 	let mut pane = Pane::new();
 	pane.work = true;
