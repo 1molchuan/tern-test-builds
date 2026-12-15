@@ -234,6 +234,7 @@ versions (`src/changelog.rs`).
 - Replies no longer jump up a line and back while they stream in, as when a code block closes or a list starts under a paragraph
 - Switching between omp agents no longer flashes a blank chat or leaves the previous agent's timer at the edge of the pane
 - Bash previews show the last lines of output right away instead of sometimes staying blank until expanded
+- A running Bash command's folded preview in Reader and Spine shows its Expand button whole instead of cut in half before any output arrives
 - Icons in compaction dividers (such as the ❄ of a cold-resume Spotlit) sit centered instead of a pixel low, and icons right after a word keep a space from it
 - Working and Worked for headings sit directly below the agent’s commentary without a blank line
 - The Spotlight savings and chevron on Working and Worked for headings match the size and line of the diff counts instead of sitting smaller and lower

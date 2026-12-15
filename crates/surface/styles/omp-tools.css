@@ -820,21 +820,27 @@
 		display: none;
 	}
 	/* in Reader and Spine it rides the hairline it folds at, centered: the command's on the one under
-	   it, the output's on the one over it. The console draws no hairlines; a phone keeps its bars */
+	   it, the output's on the one over it. A command over only the foot (no hairline: a run with no
+	   output yet) keeps its button in flow, inside the box that clips. The console draws no hairlines;
+	   a phone keeps its bars */
 	html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [data-role='omp.run'] {
-		> :is(.sf-code, .sf-shell):not(:last-child):has(> .sf-code-more:not(.sf-hidden)),
+		> :is(.sf-code, .sf-shell):has(+ :not([data-role='omp.run.foot'])):has(
+				> .sf-code-more:not(.sf-hidden)
+			),
 		> .sf-ansi:has(> .sf-ansi-more.tail:not(.sf-hidden)) {
 			position: relative;
 			overflow: visible;
 		}
-		> :is(.sf-code, .sf-shell):not(:last-child):has(> .sf-code-more:not(.sf-hidden)),
+		> :is(.sf-code, .sf-shell):has(+ :not([data-role='omp.run.foot'])):has(
+				> .sf-code-more:not(.sf-hidden)
+			),
 		> :has(+ .sf-ansi > .sf-ansi-more.tail:not(.sf-hidden)) {
 			padding-bottom: calc(var(--run-py, 8px) + 6px);
 		}
 		> .sf-ansi:has(> .sf-ansi-more.tail:not(.sf-hidden)) {
 			padding-top: calc(var(--run-py, 8px) + 6px);
 		}
-		> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more,
+		> :is(.sf-code, .sf-shell):has(+ :not([data-role='omp.run.foot'])) > .sf-code-more,
 		> .sf-ansi > .sf-ansi-more.tail {
 			position: absolute;
 			left: 50%;
@@ -855,7 +861,7 @@
 				box-shadow: 0 0 0 1px var(--accent);
 			}
 		}
-		> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more {
+		> :is(.sf-code, .sf-shell):has(+ :not([data-role='omp.run.foot'])) > .sf-code-more {
 			bottom: -10px;
 		}
 		> .sf-ansi > .sf-ansi-more.tail {
