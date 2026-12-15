@@ -169,10 +169,8 @@ impl Grid {
 		// Seated over a slot, the dock reserves no room at the bottom.
 		let seated = if has_box {
 			self.slotted(ui).is_some()
-			0.0
 		} else {
 			self.dock.seat.is_some()
-			dock
 		};
 		let reserved = if seated { 0.0 } else { dock };
 		self.view.view_h = (floor - f64::from(reserved)).max(row_h);
