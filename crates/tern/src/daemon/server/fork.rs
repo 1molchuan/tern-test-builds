@@ -94,14 +94,20 @@ impl Daemon {
 			}
 			(source.program.clone(), args, None)
 		} else {
-			let shell = typed_into(&source.program);
-			let args = profile::login_args(shell);
-			let mut typed = state::typed_reopen(shell, &args, Some(handle), Reopen::Fork, filter)
+			// This host's shell by name: the daemon starts its Shell setting's
+			// (nu, say) where the login shell may be another, and the line is
+			// quoted for the shell that reads it.
+			let shell = match typed_into(&source.program) {
+				"" => crate::settings::Settings::load().shell_program(),
+				shell => shell.to_owned(),
+			};
+			let args = profile::login_args(&shell);
+			let mut typed = state::typed_reopen(&shell, &args, Some(handle), Reopen::Fork, filter)
 				.ok_or(ForkError::Unsupported("Tern cannot hand a session to this shell"))?;
 			if let Some(token) = handoff {
 				state::hand_over(&mut typed, token);
 			}
-			(shell.to_owned(), args, Some(typed))
+			(shell, args, Some(typed))
 		};
 		let window = source.window.clone();
 		let mut structure: Structure = self
