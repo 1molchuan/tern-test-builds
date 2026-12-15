@@ -8,8 +8,8 @@
 use super::Tern;
 
 /// Device opening races app boot. Register the shader kinds here too, before
-/// the Direct3D worker takes its snapshot, including effects normally
-/// registered only when first shown.
+/// the device-opening thread compiles them (`Gpu::warm`), including effects
+/// normally registered only when first shown.
 #[cfg(windows)]
 pub(crate) fn register_shaders() {
 	stencil_effects::gpu::register();

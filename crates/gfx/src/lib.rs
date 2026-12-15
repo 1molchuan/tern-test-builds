@@ -941,6 +941,9 @@ impl Gpu {
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+		// Filters registered before the device opened compile here too, so a
+		// window's first renderer (`Self::pipelines`) need not.
+		pipes.sync_custom(&self.device);
 		#[cfg(windows)]
 		if self.api() == gpu::Api::Direct3D11 {
 			pipes.warm_d3d11(&self.device);

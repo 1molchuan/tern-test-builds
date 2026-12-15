@@ -1253,10 +1253,9 @@ impl Pipelines {
 	/// `center` versus `sample` changes the shader ([`sampled_shader`]);
 	/// neither BGRA versus RGBA nor the exact MSAA count changes it.
 	#[cfg(windows)]
-	pub(crate) fn warm_d3d11(&mut self, device: &gpu::Device) {
+	pub(crate) fn warm_d3d11(&self, device: &gpu::Device) {
 		let _span = tracing::debug_span!("warm_d3d11").entered();
-		self.sync_custom(device);
-		let pipes = &*self;
+		let pipes = self;
 		stencil_thread::pool(stencil_thread::Qos::Interactive).in_place_scope(|scope| {
 			scope.spawn(|_| {
 				pipes.graph_filter(device);
