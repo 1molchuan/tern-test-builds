@@ -3832,6 +3832,46 @@
 				letter-spacing: 0;
 			}
 		}
+		/* a typed answer (omp-panels.css) is one of those rows: a flat band, ❯ in the gutter while Enter takes it */
+		> .sf-row[data-role='omp.hook-select.field'] {
+			position: relative;
+			min-height: 0;
+			margin: 4px 0 0;
+			padding: 0 var(--hi-x) 0 calc(3 * var(--sf-cw));
+			border-radius: 0;
+			font: inherit;
+			letter-spacing: 0;
+			.sf-input,
+			.sf-input.focused {
+				--sf-lh: inherit;
+				height: var(--sf-lh);
+			}
+			> .sf-text[data-role='omp.hook-select.field-detail'] {
+				font-size: inherit;
+			}
+			&[data-tone] {
+				box-shadow:
+					inset 0 1px 0 var(--l1),
+					inset 0 -1px 0 var(--l1);
+				&::after {
+					content: '❯';
+					position: absolute;
+					left: calc(0.5 * var(--sf-cw));
+					top: 0;
+					width: calc(2 * var(--sf-cw));
+					line-height: var(--sf-lh);
+					text-align: center;
+					color: var(--accent);
+					pointer-events: none;
+				}
+			}
+			&[data-tone='accent'] {
+				background: var(--cn-sel);
+			}
+			+ .sf-list[data-role='omp.hook-select.options'] {
+				padding-top: 0;
+			}
+		}
 		> .sf-row[data-role='omp.actions']:last-child {
 			padding: 6px var(--hi-x);
 		}

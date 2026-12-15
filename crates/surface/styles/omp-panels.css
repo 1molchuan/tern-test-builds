@@ -4829,6 +4829,97 @@
 				color: var(--t3);
 			}
 		}
+		/* a pasted secret's heading: the title, then the value as a mono chip — its first and last
+		   characters around a blurred run of noise that stands for the body (never the body) — and its
+		   kind and length, wrapping under the title when the line is narrow */
+		.sf-row[data-role='omp.secret-paste.line'] {
+			flex-wrap: wrap;
+			gap: 4px 10px;
+		}
+		.sf-row[data-role='omp.secret-paste.value'] {
+			flex: none;
+			overflow: hidden;
+			padding: 1px 7px;
+			border-radius: 6px;
+			background: var(--l1);
+			font: 12.5px/18px var(--mono);
+			color: var(--t2);
+		}
+		.sf-text[data-role='omp.secret-paste.censor'] {
+			margin: 0 1px;
+			filter: blur(2.6px);
+			font-weight: 700;
+			color: var(--t1);
+			user-select: none;
+			-webkit-user-select: none;
+		}
+		.sf-text[data-role='omp.secret-paste.facts'] {
+			flex: none;
+			font-size: 13px;
+			color: var(--t3);
+		}
+		/* a typed answer in an option's place (a pasted secret's name, `omp.hook-select.field`): a
+		   palette row with no box — its icon, the text (the placeholder, `ephemeral`, in italics) and
+		   what Enter does with it, or why it refused, at the row's end. Highlighted as a row while
+		   Enter takes it; the options continue under it. */
+		> .sf-row[data-role='omp.hook-select.field'] {
+			column-gap: 10px;
+			min-height: 34px;
+			margin: 6px 6px 0;
+			padding: 0 12px;
+			border-radius: 10px;
+			font: 14px/20px var(--sans);
+			letter-spacing: -0.006em;
+			cursor: text;
+			> .sf-icon {
+				color: var(--t3);
+			}
+			.sf-input,
+			.sf-input.focused {
+				--sf-lh: 20px;
+				flex: 1 1 0;
+				min-width: 64px;
+				height: 20px;
+				padding: 0;
+				border-radius: 0;
+				background: none;
+				box-shadow: none;
+				font: inherit;
+				color: var(--t1);
+			}
+			.sf-ed-prompt {
+				display: none;
+			}
+			.sf-ed-ph {
+				font-style: italic;
+				color: var(--t3);
+			}
+			/* Enter answers with the row under it: no caret says otherwise (typing brings the field back) */
+			&:not([data-tone]) .sf-caret {
+				visibility: hidden;
+			}
+			> .sf-text[data-role='omp.hook-select.field-detail'] {
+				flex: 0 1 auto;
+				min-width: 0;
+				font-size: 13px;
+				color: var(--t3);
+			}
+			&[data-tone='accent'] {
+				background-color: var(--sf-sel, var(--row-cur));
+				> .sf-icon {
+					color: var(--accent-ink);
+				}
+			}
+			&[data-tone='error'] {
+				background: rgb(from var(--bad) r g b/7%);
+				> .sf-text[data-role='omp.hook-select.field-detail'] {
+					color: var(--sf-bad, var(--bad));
+				}
+			}
+			+ .sf-list[data-role='omp.hook-select.options'] {
+				padding-top: 1px;
+			}
+		}
 		/* a search typed into a long list, under it */
 		> .sf-text:not([data-role]) {
 			padding: 0 var(--hi-x) 8px;
