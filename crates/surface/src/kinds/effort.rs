@@ -13,7 +13,7 @@
 //! (Reduce Motion) and `.sf-paused` hold the fire still.
 //!
 //! DOM: `span.sf-effort[data-level](role=meter) > svg.sf-eff >
-//! [defs > linearGradient#fire, path.crown, circle.track, circle.arc,
+//! [defs > linearGradient, path.crown, circle.track, circle.arc,
 //! circle.blaze, path.ember]`, or `svg.sf-eff > path.arc` for infinity.
 //!
 //! On a phone the composer's effort chip (its `effort` part, or the glyph
@@ -24,6 +24,8 @@
 //! level crossed; a pick (or the release over one) sets it with the chip's
 //! `thinking.set` action (the level as `value`). Styles:
 //! `omp-phone-pickers.css`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use stencil_i18n::tr;
 use stencil_term::{Document as TermDoc, Kind, Node, surface::part};
@@ -478,7 +480,12 @@ fn build(ui: &mut Document, el: NodeId) -> (NodeId, NodeId) {
 	let svg = glyph_svg(ui);
 	let defs = ui.create(Tag::SvgElement(SvgElement::Defs));
 	let grad = ui.create(Tag::SvgElement(SvgElement::LinearGradient));
-	ui.set_attr(grad, "id", "fire");
+	// Fragment IDs are document-wide: sharing one makes other glyphs
+	// repaint when a ring mounts, unmounts or changes its gradient.
+	static NEXT_FIRE: AtomicU64 = AtomicU64::new(0);
+	let fire_id = format!("sf-eff-fire-{}", NEXT_FIRE.fetch_add(1, Ordering::Relaxed));
+	let fire = format!("url(#{fire_id})");
+	ui.set_attr(grad, "id", fire_id);
 	ui.set_attr(grad, "gradientUnits", "userSpaceOnUse");
 	for (attr, v) in [("x1", 0.0), ("y1", 14.0), ("x2", 0.0), ("y2", -3.0)] {
 		ui.set_attr(grad, attr, v);
@@ -491,7 +498,7 @@ fn build(ui: &mut Document, el: NodeId) -> (NodeId, NodeId) {
 	}
 	ui.append(defs, grad);
 	ui.append(svg, defs);
-	let crown = path(ui, "crown", CROWN);
+	let crown = path(ui, "crown", CROWN, fire.clone());
 	ui.append(svg, crown);
 	let track = circle(ui, "track");
 	ui.append(svg, track);
@@ -500,9 +507,9 @@ fn build(ui: &mut Document, el: NodeId) -> (NodeId, NodeId) {
 	ui.set_attr(arc, "transform", "rotate(-90 8 8)");
 	ui.append(svg, arc);
 	let blaze = circle(ui, "blaze");
-	ui.set_attr(blaze, "stroke", "url(#fire)");
+	ui.set_attr(blaze, "stroke", fire.clone());
 	ui.append(svg, blaze);
-	let ember = path(ui, "ember", EMBER);
+	let ember = path(ui, "ember", EMBER, fire);
 	ui.append(svg, ember);
 	ui.append(el, svg);
 	(svg, arc)
@@ -519,11 +526,11 @@ fn circle(ui: &mut Document, class: &str) -> NodeId {
 }
 
 /// A path of class `class` drawing `d`, filled with the fire.
-fn path(ui: &mut Document, class: &str, d: &'static str) -> NodeId {
+fn path(ui: &mut Document, class: &str, d: &'static str, fire: String) -> NodeId {
 	let p = ui.create(Tag::SvgElement(SvgElement::Path));
 	ui.add_class(p, class);
 	ui.set_attr(p, "d", d);
-	ui.set_attr(p, "fill", "url(#fire)");
+	ui.set_attr(p, "fill", fire);
 	p
 }
 
