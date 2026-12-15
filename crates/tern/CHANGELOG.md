@@ -189,6 +189,10 @@ versions (`src/changelog.rs`).
 - Remote panes keep your prompt style after the host's Tern restarts or updates, instead of falling back to the imported prompt
 - Connect from mobile and Add host work with account names that contain spaces, as many Windows accounts do
 
+#### Tabs
+
+- Float with side tabs on auto-hide hides the top bar with the column instead of leaving it over the terminal
+
 ## 0.9.56
 
 ### Fixed

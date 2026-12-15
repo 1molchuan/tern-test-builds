@@ -266,8 +266,7 @@ html.lay-tiles.tabs-v.tabs-auto {
 		padding-top: 12px;
 	}
 }
-html.lay-rail.tabs-v.tabs-auto #tabbar,
-html.lay-studio.tabs-v.tabs-auto #tabbar {
+html:is(.lay-rail, .lay-studio, .lay-float).tabs-v.tabs-auto #tabbar {
 	transform: translateX(calc(0px - var(--vt-w)));
 	opacity: 0;
 	pointer-events: none;
@@ -275,8 +274,7 @@ html.lay-studio.tabs-v.tabs-auto #tabbar {
 		transform 0.2s var(--ease),
 		opacity 0.16s var(--ease);
 }
-html.lay-rail.tabs-v.tabs-auto.tn-vt-out #tabbar,
-html.lay-studio.tabs-v.tabs-auto.tn-vt-out #tabbar {
+html:is(.lay-rail, .lay-studio, .lay-float).tabs-v.tabs-auto.tn-vt-out #tabbar {
 	transform: none;
 	opacity: 1;
 	pointer-events: auto;
