@@ -72,11 +72,16 @@
 /* ---------- the composer's context line rides the tray (tray.rs `ride`): while the tray shows it
    lies along the tray's top edge, inside its corners, instead of the composer's top edge, which
    the tray covers. The dock says how far up and in; the line follows each frame of the tray's
-   height change. Its share and window labels sit in the 12px clear band over the tray */
+   height change. Its share and window labels sit in the 12px clear band over the tray. It is
+   placed against its containing block (what `ride` measures) even where a skin keeps it in the
+   column's flow (Console), where the insets would otherwise only shift it and a width of auto
+   shrinks it to nothing */
 @scope (.sf-region) {
 	:scope.sf-dock.sf-tray-ctx
 		.sf-col[data-role^='omp.editor']
 		> .sf-meter[data-role='omp.composer.context'] {
+		position: absolute;
+		margin: 0;
 		top: calc(-12px - var(--sf-tray-lift, 0px));
 		left: var(--sf-tray-ctx-l, 22px);
 		right: var(--sf-tray-ctx-r, 22px);

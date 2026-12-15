@@ -171,6 +171,7 @@ versions (`src/changelog.rs`).
 - Charts and figures in chats and Markdown give each of their first six series its own color in every theme; sheets can set them with `--fig-c1` … `--fig-c6`
 - `/config` in Claude Code, Codex and Antigravity chats shows whole values instead of cutting them short
 - Long words and paths in omp's todo popover wrap inside it instead of running past its edge
+- The context line above the omp composer keeps its full width while the agent tray shows cards in the Console style
 
 #### iOS & Android
 
