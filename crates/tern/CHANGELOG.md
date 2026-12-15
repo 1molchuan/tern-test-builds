@@ -82,6 +82,7 @@ versions (`src/changelog.rs`).
 - On a foldable Android phone opened up, such as the Galaxy Z Fold or Pixel Fold, Tern uses the phone layout: one pane at a time, with tabs in the drawer
 - Text in plugin blocks and command output selects with a long press on an upright iPhone too, with Copy, as it already did sideways
 - Dragging a selection handle to the top or bottom of the screen scrolls, so you can select and copy output longer than the screen
+- Slash commands on the phone: tapping a `/` suggestion runs it with the keyboard kept up, and the ↖ arrow puts it in the prompt to add arguments
 
 #### Linux
 

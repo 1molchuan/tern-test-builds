@@ -172,6 +172,10 @@
 		border-radius: 4px;
 		font-size: 11px;
 	}
+	/* a phone strip's fill arrow (omp-phone.css shows it on command rows) */
+	.sf-item-fill {
+		display: none;
+	}
 	.sf-item.sel mark.sf-mark {
 		background: light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/28%));
 	}

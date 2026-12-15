@@ -166,6 +166,9 @@ pub fn hook(
 /// (`div.ph-strip-head`: title, count, Done) shown while it is the full
 /// Commands list (`.ph-all` on the overlay), and the All commands row
 /// (`button.ph-strip-all`) under a command strip's matches, which opens it.
+/// A press on the strip never takes the keys from the prompt: the keyboard
+/// stays up. A command row's tap runs it, its fill arrow puts it in the
+/// prompt ([`super::list`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Strip {
 	head:  NodeId,
@@ -221,6 +224,14 @@ impl Strip {
 		cx.on(done, EventKind::Click, move |_st: &mut State, ui, ev: &mut Event| {
 			ev.stop();
 			ui.remove_class(root, "ph-all");
+		});
+		// The keys stay in the prompt: a press anywhere on the strip (a row,
+		// its fill arrow, All commands, Done, a scroll) leaves the keyboard
+		// up, so a command picked to take arguments is typed on at once.
+		cx.on(root, EventKind::PointerDown, move |_st: &mut State, ui, ev: &mut Event| {
+			if ui.has_class(root, "ph-strip") {
+				ev.keep_focus();
+			}
 		});
 		Self { head, count, all, total }
 	}

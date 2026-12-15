@@ -1,0 +1,23 @@
+# The `/` strip on an iPhone, made for a finger: a tap on a command runs it (Enter on that row), and
+# the fill arrow at its end (↖, as in iOS's search suggestions) puts the command in the prompt to take
+# its arguments; a press anywhere on the strip leaves the keyboard up. File rows (`@`) keep no arrow.
+# Light, then dark, then the full Commands list.
+size 390 844 3
+phone
+home-indicator 34
+appearance light
+ready
+surface-play "goldens/fixtures/omp-picker-models-roles.jsonl" until s:1#9
+wait 500
+freeze-anims
+shot phone-omp-slash-fill
+thaw
+appearance dark
+wait 300
+freeze-anims
+shot phone-omp-slash-fill-dark
+thaw
+click .ph-strip-all
+wait 500
+freeze-anims
+shot phone-omp-slash-fill-all

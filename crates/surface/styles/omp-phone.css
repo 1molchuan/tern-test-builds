@@ -110,7 +110,9 @@
 		   full-width glass strip that buds from the composer's top edge (overlay.rs places it, never off
 		   the screen). A row is an icon tile, the command or file name (mono, what was typed in accent)
 		   over its one-line description or folder, and a live value at the end; folders come first, as
-		   omp sends them, with a chevron; a tap inserts or opens */
+		   omp sends them, with a chevron; a tap on a file or folder inserts or opens it, on a command
+		   runs it, and a command's fill arrow (↖) at the row's end puts it in the prompt for its
+		   arguments. A press on the strip leaves the keyboard up (phone_sheet.rs Strip) */
 		.sf-overlay.ph-strip {
 			padding: 0;
 			> .sf-ov-card {
@@ -195,6 +197,31 @@
 			}
 			.sf-item-hint {
 				display: none;
+			}
+			/* the fill arrow: iOS's search suggestions' ↖, a whole-height 44px target running to the
+			   row's rounded end */
+			&:not(.ph-files) .sf-item {
+				grid-template-columns: 36px minmax(0, 1fr) auto auto;
+			}
+			&:not(.ph-files) .sf-item-fill {
+				display: flex;
+				grid-row: 1 / 5;
+				grid-column: 4;
+				align-self: stretch;
+				align-items: center;
+				justify-content: center;
+				width: 44px;
+				margin: -6px -14px -6px -6px;
+				padding: 0;
+				border: 0;
+				border-radius: 0 22px 22px 0;
+				background-color: transparent;
+				color: var(--t3);
+				svg {
+					width: 18px;
+					height: 18px;
+					transform: scaleX(-1);
+				}
 			}
 			/* All commands under a command strip's matches; the Commands head while it is the whole
 			   list (.ph-all) */

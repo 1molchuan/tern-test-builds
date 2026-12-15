@@ -211,6 +211,14 @@ selecting. When the item has its own `actions.click`, that action replaces
 your block's `event(state, ev, cx)`; nothing changes on screen until your
 view sends the new `selected`.
 
+On a phone, a finger's tap sends `activate` at once (and no `select`) on a
+row of a command block's lens and of a list in an `overlay` anchored at an
+editor's caret (the suggestions strip over the composer) whose rows aren't
+files or folders. Those strip rows end in a fill arrow whose tap sends
+`select`, and a press anywhere on the strip leaves the editor focused, so
+the keyboard stays up: treat `activate` as Enter on the row and `select` as
+Tab.
+
 Keys (arrows, Enter) are not handled by the list: they reach your block's
 `key` handler. Move your selection there and return the new view.
 

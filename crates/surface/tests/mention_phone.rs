@@ -1,7 +1,8 @@
 //! omp's `@` file strip on a phone: the crumb steps back out of a folder
 //! through the composer's text, and a file reference deletes as one token.
 //! omp's mention bar (`@`, `^`, `#`) docks above the composer, where a
-//! finger's tap on a row inserts it.
+//! finger's tap on a row inserts it. In the `/` strip a tap runs a command
+//! and its fill arrow puts it in the prompt, the keyboard staying up.
 
 use serde_json::{Value, json};
 use stencil_surface::EditOp;
@@ -41,6 +42,23 @@ impl Pane {
 		}, "c": [{"id": "f", "k": "col", "c": [{"id": "f.list", "k": "list", "c": [
 			item("src/surface/", "surface/", "folder"),
 			item("src/lib.rs", "lib.rs", "file")
+		]}]}]}]]));
+		self.sync();
+		self.sync();
+	}
+
+	/// The `/` strip listing two commands.
+	fn commands(&mut self) {
+		let item = |name: &str, detail: &str| {
+			json!({"id": format!("c.list/{name}"), "k": "item", "p": {
+				"label": [{"t": format!("/{name}")}], "detail": [{"t": detail, "s": "muted"}]
+			}})
+		};
+		self.frame(json!([["add", "ac", "layer", null, {"id": "ac", "k": "overlay", "p": {
+			"anchor": {"caret": "in"}, "role": "omp.autocomplete"
+		}, "c": [{"id": "c", "k": "col", "c": [{"id": "c.list", "k": "list", "c": [
+			item("compact", "Compact the context"),
+			item("model", "Pick a model")
 		]}]}]}]]));
 		self.sync();
 		self.sync();
@@ -158,6 +176,35 @@ fn the_mention_bar_docks_above_the_composer_and_a_tap_inserts() {
 		json!({"ev": "select", "sf": "s1", "id": "mp", "item": item}),
 		json!({"ev": "activate", "sf": "s1", "id": "mp", "item": item}),
 	]);
+}
+
+#[test]
+fn a_tap_on_a_command_runs_it_and_its_fill_arrow_puts_it_in_the_prompt() {
+	let mut pane = Pane::phone_editor("/", 1, json!([]));
+	pane.keyboard_up();
+	pane.commands();
+	let field = pane.app.ui.focused();
+	assert!(field.is_some(), "the prompt has the keys");
+	let row = pane.el("c.list/compact").expect("the command drawn");
+	let fill = pane
+		.all_by_class("sf-item-fill")
+		.into_iter()
+		.find(|&f| pane.app.ui.parent(f) == Some(row))
+		.expect("the row ends in its fill arrow");
+	let ev = |ev: &str| json!({"ev": ev, "sf": "s1", "id": "c.list", "item": "c.list/compact"});
+
+	pane.events();
+	let at = pane.middle(row);
+	pane.tap_at(at);
+	pane.sync();
+	assert_eq!(pane.events(), [ev("activate")], "a tap runs the command");
+	assert_eq!(pane.app.ui.focused(), field, "the keyboard stays up");
+
+	let at = pane.middle(fill);
+	pane.tap_at(at);
+	pane.sync();
+	assert_eq!(pane.events(), [ev("select")], "the fill arrow completes it");
+	assert_eq!(pane.app.ui.focused(), field, "the keyboard stays up to type its arguments");
 }
 
 #[test]

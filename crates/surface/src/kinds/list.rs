@@ -17,9 +17,13 @@
 //! Clicks send `select`, double clicks `activate`, except a ⌘-click
 //! on a link in the item, which opens it; the program owns the selection and
 //! answers with `selected`, which the list keeps in view. On the phone a
-//! finger's tap on a row of a command block's lens sends `activate` at once
-//! ([`tap_opens`]): double-tapping to open is no phone idiom, and selecting a
-//! lens row serves nothing there.
+//! finger's tap on a row of a command block's lens or of a `/` command strip
+//! (an editor's caret suggestions, [`super::phone_sheet`]) sends `activate`
+//! at once ([`tap_opens`]): double-tapping to open is no phone idiom,
+//! selecting a lens row serves nothing there, and a command tapped runs, as
+//! Enter would. A strip's rows also end in a fill arrow
+//! (`button.sf-item-fill`, iOS's search suggestions' ↖), whose tap sends
+//! `select`: the command goes into the prompt to take arguments.
 //!
 //! An `item` renders on its own too (one row outside a list). A `tabs`
 //! strip sends `select` with the tab id.
@@ -31,7 +35,8 @@
 //! - `item`: `div.sf-item(role=option in a list, .sel, .off) > span.sf-item-ic
 //!   (icon, tinted by `tone`) + span.sf-item-label (`mark.sf-mark` hits) +
 //!   span.sf-item-detail (dim, truncating; the flexible filler) +
-//!   span.sf-item-value (right) + span.sf-item-hint.kbds (keycaps)`.
+//!   span.sf-item-value (right) + span.sf-item-hint.kbds (keycaps) +
+//!   button.sf-item-fill (a phone strip's rows)`.
 //! - `tabs`: the kit's retained tablist (`.kit-tabs`/`.kit-tab`, its roving
 //!   focus and its `Select` action) inside the node's `.sf-tabs`, which also
 //!   carries the surface's skin (`div.sf-tab(role=tab, aria-selected, data-tab,
@@ -43,11 +48,13 @@ use std::ops::Range;
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_kit::{Kbds, Tab, Tabs, TabsAction};
 use stencil_term::{
 	Document, Kind, Node, RevealAt,
 	surface::{Derived, EpochId},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document as UiDoc, Event, EventKind, NodeId, ScrollBehavior, Tag, css::Property as P,
 };
@@ -450,9 +457,10 @@ fn render_item(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	}
 	let actions = Props(node.props()).obj("actions");
 	let el = m.el;
-	let ui = &mut *cx.ui;
 	let is = m.state::<ItemState>();
 	let fresh = is.view.is_none();
+	let fill = fresh && list.is_some() && cx.env.phone && in_strip(doc, node);
+	let ui = &mut *cx.ui;
 	let view = *is.view.get_or_insert_with(|| ItemView::build(ui, el));
 	let old = is.data.as_ref().map(|d| (d, is.filter.as_str()));
 	view.draw(ui, &data, old, filter);
@@ -481,16 +489,55 @@ fn render_item(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 			});
 		}
 	}
+	if fill {
+		fill_button(cx, el, node.id().to_owned());
+	}
 }
 
 /// Whether `e`, on row element `row`, is a finger's on the phone in a
-/// command block's lens, whose tap opens the row (see the module docs).
+/// command block's lens or a `/` command strip, whose tap opens (runs) the
+/// row (see the module docs).
 fn tap_opens(st: &State, ui: &UiDoc, row: NodeId, e: &Event) -> bool {
 	st.host.phone
 		&& ui.direct(e.pointer)
-		&& ui
-			.inclusive_ancestors(row)
-			.any(|n| ui.has_class(n, "sf-block"))
+		&& ui.inclusive_ancestors(row).any(|n| {
+			let strip = ui.has_class(n, "ph-strip") && !ui.has_class(n, "ph-files");
+			strip || ui.has_class(n, "sf-block")
+		})
+}
+
+/// Whether item `node` is a row of an overlay at an editor's caret (omp's
+/// `/` and `@` suggestions), which a phone shows as a strip over the
+/// composer ([`super::phone_sheet`]).
+fn in_strip(doc: &Document, node: &Node) -> bool {
+	let mut at = node.parent().and_then(|p| doc.get(p));
+	while let Some(n) = at {
+		if n.kind() == Kind::Overlay {
+			return Props(n.props())
+				.obj("anchor")
+				.is_some_and(|a| a.str("caret").is_some());
+		}
+		at = n.parent().and_then(|p| doc.get(p));
+	}
+	false
+}
+
+/// Ends phone strip row `row` (item node `id`) with its fill arrow: a tap
+/// sends `select`, which puts the command in the prompt rather than running
+/// it (the row's own tap). Shown on command rows only (`omp-phone.css`).
+fn fill_button(cx: &mut Cx<'_>, row: NodeId, id: String) {
+	let ui = &mut *cx.ui;
+	let fill = ui.create(Tag::Button);
+	ui.add_class(fill, "sf-item-fill");
+	ui.add_class(fill, "tp-press");
+	ui.set_attr(fill, "aria-label", tr!("list.fill"));
+	ui.set_attr(fill, "title", tr!("list.fill"));
+	chips::append_icon(ui, fill, Icon::ArrowDiag);
+	ui.append(row, fill);
+	cx.on(fill, EventKind::Click, move |st: &mut State, _ui, e: &mut Event| {
+		e.stop();
+		item_event(st, e, &id, "select");
+	});
 }
 
 /// The event a row's `kind_ev` (`select` for a click, `activate` for a
