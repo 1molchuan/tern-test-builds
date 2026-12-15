@@ -41,18 +41,18 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			.iter()
 			.filter(|a| a.path().is_ident("cfg"))
 			.collect();
-		let default = match field.default.take() {
-			Some((_, expr)) => quote!(#expr),
-			None => quote!(::core::default::Default::default()),
-		};
+		let default = field
+			.default
+			.take()
+			.map_or_else(|| quote!(::core::default::Default::default()), |(_, expr)| quote!(#expr));
 		inits.push(quote!(#(#cfgs)* #ident: #default));
 		docs.push(quote!(#(#cfgs)* [#key] => #some(#doc)));
 		let side = match side {
-			Some(flags) => {
+			Side::Flags(flags) => {
 				sides.push(quote!(#(#cfgs)* [#key, ..] => #some(#flags)));
 				quote!(#some(#flags))
 			},
-			None => {
+			Side::Section => {
 				let ty = &field.ty;
 				docs.push(quote!(#(#cfgs)* [#key, rest @ ..] => <#ty as #schema>::doc(rest)));
 				sides.push(quote!(#(#cfgs)* [#key, rest @ ..] => <#ty as #schema>::side(rest)));
@@ -136,22 +136,26 @@ fn doc(attrs: &[Attribute]) -> syn::Result<Option<String>> {
 	Ok((!text.is_empty()).then_some(text))
 }
 
-/// The field's side as a `stencil_settings::Side`: its `#[side(host | viewer)]`
-/// flags, the viewer's without them, or `None` for a `#[section]`, whose
-/// fields say theirs.
-fn side(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {
+/// Where a field's side comes from.
+enum Side {
+	/// Its `#[side(…)]` flags as a `stencil_settings::Side`; the viewer's
+	/// without them.
+	Flags(TokenStream),
+	/// `#[section]`: its type's own `Schema`, whose fields say theirs.
+	Section,
+}
+
+/// Reads the field's `#[side(host | viewer)]` or `#[section]`.
+fn side(attrs: &[Attribute]) -> syn::Result<Side> {
 	let flags = attrs.iter().find(|a| a.path().is_ident("side"));
 	if let Some(section) = attrs.iter().find(|a| a.path().is_ident("section")) {
 		section.meta.require_path_only()?;
-		return match flags {
-			Some(flags) => {
-				Err(syn::Error::new_spanned(flags, "a #[section]'s side comes from its fields"))
-			},
-			None => Ok(None),
-		};
+		return flags.map_or(Ok(Side::Section), |flags| {
+			Err(syn::Error::new_spanned(flags, "a #[section]'s side comes from its fields"))
+		});
 	}
 	let Some(flags) = flags else {
-		return Ok(Some(quote!(::stencil_settings::Side::VIEWER)));
+		return Ok(Side::Flags(quote!(::stencil_settings::Side::VIEWER)));
 	};
 	flags
 		.parse_args_with(|input: ParseStream<'_>| {
@@ -175,7 +179,7 @@ fn side(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {
 			}
 		})
 		.map(|flags| {
-			Some(match flags {
+			Side::Flags(match flags {
 				(true, true) => quote!(::stencil_settings::Side::BOTH),
 				(true, false) => quote!(::stencil_settings::Side::HOST),
 				_ => quote!(::stencil_settings::Side::VIEWER),
