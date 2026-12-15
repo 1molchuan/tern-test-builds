@@ -110,8 +110,6 @@ const RING: usize = 4096;
 const DEFAULT_SIZE: Size = Size::new(1280.0, 800.0);
 /// The largest page layout size scripts may ask for (CSS px, each side).
 const MAX_SIZE: f64 = 16_384.0;
-/// The website data store an `open` uses by default.
-const PROFILE: &str = "agent";
 /// The runtime ops that change a page's settings: remembered per block and
 /// replayed on a new native view.
 const SETTINGS: [&str; 8] =
@@ -1038,7 +1036,8 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let width = size_field(op, "width")?.unwrap_or_else(|| f64::from(DEFAULT_SIZE.w));
 	let height = size_field(op, "height")?.unwrap_or_else(|| f64::from(DEFAULT_SIZE.h));
 	let profile = match op.get("profile") {
-		None => WebProfile::Named(String::from(PROFILE)),
+		// Settings › General › Browser's store for agents' pages.
+		None => app.session.agent_page_profile(owner),
 		Some(Json::Null) => WebProfile::Default,
 		Some(Json::String(name)) if !name.is_empty() => WebProfile::Named(name.clone()),
 		Some(_) => return Err(Fail::invalid(tr!("stage.automation.open_profile_must_be_a_name"))),

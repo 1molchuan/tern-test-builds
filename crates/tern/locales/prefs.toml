@@ -2746,7 +2746,7 @@ zh-Hans = "新建浏览器块的网站数据"
 zh-Hant = "新增瀏覽器區塊的網站資料"
 
 [prefs.pages.where_a_new_block_keeps_its_cookies]
-en = "Where a new block keeps its cookies, storage and caches: one store for all, its repository's or its session's. A block's profile chip switches it."
+en = "Where a new block keeps its cookies, storage and caches: one store for all, its repository's, its session's or a profile you made. A block's profile chip switches it."
 ar = "مكان حفظ ملفات تعريف الارتباط وبيانات التخزين وذاكرات التخزين المؤقت للكتلة الجديدة: مخزن واحد لجميع الكتل، أو مخزن خاص بمستودع الكتلة، أو مخزن خاص بجلستها. للتبديل بين المخازن، استخدم شارة ملف التعريف في الكتلة."
 bg = "Къде новият блок пази бисквитките, локалните данни и кеша си: в общо хранилище, в хранилище за текущото хранилище на проекта или за текущата сесия. Можете да смените профила от бутона в блока."
 bn = "একটি নতুন ব্লক তার কুকি, স্টোরেজ এবং ক্যাশ কোথায় রাখে: সবার জন্য একটি স্টোর, তার রিপোজিটরির নাকি তার সেশনের। একটি ব্লকের প্রোফাইল চিপ এটি বদলায়।"
@@ -2924,6 +2924,21 @@ ur = "ہر سیشن کے لیے الگ"
 vi = "Theo phiên"
 zh-Hans = "按会话"
 zh-Hant = "按工作階段"
+
+[prefs.pages.agents_own]
+en = "Agents' own"
+
+[prefs.pages.website_data_for_agents_pages]
+en = "Website data for agents' pages"
+
+[prefs.pages.where_pages_agents_open_keep_their]
+en = "Where pages agents open (omp's browser tool, tern browser) keep their cookies, storage and caches, unless the agent names a profile. Agents' own is Agents in a block's profile chip, where you can sign in for them."
+
+[prefs.pages.close_after_opening_in_default_browser]
+en = "Close after opening in default browser"
+
+[prefs.pages.open_in_default_browser_also_closes]
+en = "Open in default browser also closes the browser block, or just its tab when it has more."
 
 [prefs.pages.profiles]
 en = "Profiles"

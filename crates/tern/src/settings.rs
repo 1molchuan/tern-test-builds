@@ -329,9 +329,10 @@ pub enum LinkTarget {
 }
 
 /// Which website data store (cookies, storage, caches) a new browser block
-/// starts in ([`Settings::browser_data`]); its profile chip switches it
-/// after (`session::webdata`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// starts in ([`Settings::browser_data`], and for scripts' pages
+/// [`Settings::browser_agent_data`]); its profile chip switches it after
+/// (`session::webdata`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserData {
 	/// The store every block shares unless it picked another.
@@ -342,6 +343,8 @@ pub enum BrowserData {
 	Repository,
 	/// Its session's, kept after the session closes.
 	Session,
+	/// A profile the user made ([`Settings::browser_profiles`]), by name.
+	Profile(String),
 }
 
 /// Which machine a remote host's browser blocks and inline pages reach at
@@ -452,10 +455,17 @@ pub struct Settings {
 	/// Which website data store new browser blocks start in (macOS and
 	/// Linux; other builds keep every page in the shared one).
 	pub browser_data:            BrowserData,
+	/// Which website data store the pages agents and scripts open (`tern
+	/// browser`'s `open` naming no `profile`) keep their data in; `None`:
+	/// the agents' own store, `agent` (Settings › General › Browser).
+	pub browser_agent_data:      Option<BrowserData>,
 	/// The website data profiles the user made, by name (Settings › General
 	/// › Browser, a browser block's profile menu): trimmed, never blank,
 	/// without `:`.
 	pub browser_profiles:        Vec<String>,
+	/// Whether a browser block's Open in default browser also closes it
+	/// (its shown tab, when it has more), Settings › General › Browser.
+	pub browser_close_on_open:   bool,
 	/// Which machine browser blocks and inline pages of a remote host's
 	/// panes reach at `localhost` (Settings › Hosts › Browser blocks).
 	pub remote_localhost:        RemoteLocalhost,
@@ -1255,7 +1265,9 @@ impl Default for Settings {
 			link_click:              LinkClick::default(),
 			link_target:             LinkTarget::default(),
 			browser_data:            BrowserData::default(),
+			browser_agent_data:      None,
 			browser_profiles:        Vec::new(),
+			browser_close_on_open:   false,
 			remote_localhost:        RemoteLocalhost::default(),
 			clipboard_write:         Permission::default(),
 			hyperlinks:              Permission::default(),

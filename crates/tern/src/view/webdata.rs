@@ -5,14 +5,15 @@
 //! repository's folder, its session's name, a profile's name, "Private",
 //! or a script's store's raw name); a press opens the menu at it
 //! ([`menu`]): Shared · the repository (when the block is in one) · the
-//! block's session · each profile the user made · Private, the block's one
+//! block's session · each profile the user made · Agents (the store agents'
+//! pages keep their data in, when that is their own) · Private, the block's one
 //! checked; New profile… asks for a name ([`super::menus::new_profile`]),
 //! adds it and moves the block there; Clear website data… (not for
 //! Private) asks first ([`super::ask::clear_web_data`]), then erases the
 //! store, and every page keeping its data there reloads. Picking another
 //! store moves the block's page there in every window: the page loads
 //! again in it. Settings › General › Browser picks the store new blocks
-//! start in and deletes profiles ([`delete_profile`]).
+//! and agents' pages start in and deletes profiles ([`delete_profile`]).
 //!
 //! Only macOS and Linux keep pages in stores of their choosing
 //! ([`STORES`]); elsewhere the chip stays hidden.
@@ -24,10 +25,13 @@ use stencil_ui::NodeId;
 use stencil_webview::{WebDocument as _, WebProfile};
 
 use super::{Tern, ask, menus};
-use crate::session::{
-	Session,
-	hosts::host_of,
-	webdata::{Store, profile_name},
+use crate::{
+	session::{
+		Session,
+		hosts::host_of,
+		webdata::{AGENT, Store, profile_name},
+	},
+	settings::BrowserData,
 };
 
 /// Whether this build's browser blocks keep their pages in website data
@@ -48,8 +52,9 @@ pub fn chip_label(session: &Session, id: u64) -> Option<String> {
 
 /// The stores browser block `id`'s menu offers, in order: Shared, its
 /// repository (on this machine only when its directory is in one), its
-/// session, the profiles the user made, the store it keeps a script's
-/// name in, Private.
+/// session, the profiles the user made, the agents' own (while agents'
+/// pages start there and no profile of the user's is so named), the store
+/// it keeps a script's name in, Private.
 fn choices(session: &Session, id: u64, current: &Store) -> Vec<Store> {
 	let mut stores = vec![Store::Shared];
 	if let Some(pane) = session.pane(id) {
@@ -75,6 +80,11 @@ fn choices(session: &Session, id: u64, current: &Store) -> Vec<Store> {
 			.cloned()
 			.map(Store::Named),
 	);
+	let settings = &session.settings;
+	if settings.browser_agent_data.is_none() && !settings.browser_profiles.iter().any(|n| n == AGENT)
+	{
+		stores.push(Store::Agent);
+	}
 	if !stores.contains(current) && *current != Store::Private {
 		stores.push(current.clone());
 	}
@@ -89,6 +99,7 @@ const fn icon(store: &Store) -> Icon {
 		Store::Repository { .. } => Icon::Folder,
 		Store::Session(_) => Icon::Layers,
 		Store::Named(_) | Store::Other(_) => Icon::User,
+		Store::Agent => Icon::Sparkle,
 		Store::Private => Icon::EyeOff,
 	}
 }
@@ -99,7 +110,7 @@ const fn kind(store: &Store) -> &'static str {
 		Store::Repository { .. } => "Repository",
 		Store::Session(_) => "Session",
 		Store::Other(_) => "Script",
-		Store::Shared | Store::Named(_) | Store::Private => "",
+		Store::Shared | Store::Named(_) | Store::Agent | Store::Private => "",
 	}
 }
 
@@ -185,10 +196,19 @@ pub fn new_profile(app: &mut Tern, id: u64, input: &str) {
 
 /// Deletes the profile the user made named `name`: its website data is
 /// erased and it leaves the list; blocks still keeping their pages there
-/// keep the name.
+/// keep the name. New blocks that started there start in the shared store
+/// again, agents' pages in their own.
 pub fn delete_profile(app: &mut Tern, name: &str) {
 	app.ui.clear_web_data(&WebProfile::Named(name.to_owned()));
-	app.session.settings.browser_profiles.retain(|n| n != name);
+	let settings = &mut app.session.settings;
+	settings.browser_profiles.retain(|n| n != name);
+	let deleted = |data: &BrowserData| matches!(data, BrowserData::Profile(n) if n == name);
+	if deleted(&settings.browser_data) {
+		settings.browser_data = BrowserData::Shared;
+	}
+	if settings.browser_agent_data.as_ref().is_some_and(deleted) {
+		settings.browser_agent_data = None;
+	}
 	save(app);
 }
 
@@ -254,5 +274,29 @@ mod tests {
 		assert_eq!(app.session.page_store(mine), Some(Store::Named(String::from("Work"))));
 		new_profile(&mut app, mine, "a:b");
 		assert_eq!(app.session.settings.browser_profiles, ["Work"], "a bad name adds none");
+		app.session.settings.browser_data = BrowserData::Profile(String::from("Work"));
+		let work = app.session.new_browser("", Where::Tab);
+		assert_eq!(app.session.page_store(work), Some(Store::Named(String::from("Work"))));
+		app.session.settings.browser_agent_data = Some(BrowserData::Profile(String::from("Work")));
+		assert_eq!(app.session.agent_page_profile(work), WebProfile::Named("Work".into()));
+		// Deleting the profile sends new blocks back to the shared store and
+		// agents' pages to their own.
+		delete_profile(&mut app, "Work");
+		assert_eq!(app.session.settings.browser_data, BrowserData::Shared);
+		assert_eq!(app.session.settings.browser_agent_data, None);
+		assert_eq!(app.session.agent_page_profile(work), WebProfile::Named(AGENT.into()));
+	}
+
+	#[test]
+	fn the_agents_store_is_offered_while_agents_pages_start_there() {
+		let mut app = app();
+		let id = app.session.new_browser("", Where::Tab);
+		let offered = |app: &Tern| choices(&app.session, id, &Store::Shared).contains(&Store::Agent);
+		assert!(offered(&app));
+		app.session.settings.browser_agent_data = Some(BrowserData::Shared);
+		assert!(!offered(&app), "agents' pages keep their data elsewhere");
+		app.session.settings.browser_agent_data = None;
+		app.session.settings.browser_profiles.push(String::from(AGENT));
+		assert!(!offered(&app), "the user's own profile named so stands for it");
 	}
 }

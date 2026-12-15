@@ -20,9 +20,19 @@ General › Links › Open web links in says Default browser.
 On macOS and Linux, a block's profile chip, in the address bar, picks where
 it keeps cookies, logins and caches. Settings › General › Browser › Website
 data for new browser blocks sets the default: one store for all, one per
-repository, or one per session. Profiles you made are listed there too.
+repository, one per session, or a profile you made with New profile… in
+the chip.
 
-Agents and the `tern browser` command can drive browser blocks.
+Agents and the `tern browser` command can drive browser blocks. The pages
+they open keep their data in a store of their own, listed as Agents in the
+profile chip so you can sign in there for them, unless the agent names a
+`profile`. Settings › General › Browser › Website data for agents' pages
+picks another store for them: the shared one, per repository or per
+session (by the block the page floats over), or a profile you made.
+
+Settings › General › Browser › Close after opening in default browser makes
+a block's Open in default browser button also close the block, or just its
+shown tab when it has more.
 
 An agent in a block on a remote host drives browser blocks in the Tern
 window that shows that block's session, when the host has no Tern window of

@@ -1860,8 +1860,10 @@ reset, the block stays).
 `open` takes `owner` (the block to float over), optional `url`
 (`about:blank`), `corner = "tl" | "tr" | "bl" | "br"` (`"br"`), `width` and
 `height` (the page size in CSS px, 1280 × 800 by default), `profile` (a
-website data store name, `"agent"` by default, `tern.json.null` for the
-default store)
+website data store name, such as a profile the user made; by default the
+store Settings › General › Browser › Website data for agents' pages picks,
+the agents' own `"agent"` unless changed; `tern.json.null` for the shared
+store)
 and `show` (`true`), or `how = "beside" | "below" | "over"` to dock the block by
 `owner` instead of floating it: a split to its right or below it, or `over` in
 its place (the owner parked, its program running) until the page closes. A

@@ -4606,6 +4606,34 @@ pub fn segmented<M: PrefsModel, T: Copy + PartialEq + 'static>(
 	ctl
 }
 
+/// A choice row as a pop-up button: the current choice and a chevron; a
+/// press opens a menu of the choices under it, checked on the current. For
+/// choices that grow (a list the user makes), where a segment would not
+/// fit; returns its control slot.
+#[expect(clippy::too_many_arguments, reason = "matches segmented")]
+pub fn choice<M: PrefsModel, T: Copy + PartialEq + 'static>(
+	doc: &mut Document,
+	prefs: Prefs,
+	model: &mut M,
+	sec: NodeId,
+	label: &str,
+	hint: &str,
+	options: &[(T, &str)],
+	get: Get<M::Settings, T>,
+	set: Set<M::Settings, T>,
+) -> NodeId {
+	let ctl = row(doc, prefs, sec, label, hint);
+	let other = |current: T| options.iter().map(|&(v, _)| v).find(|&v| v != current);
+	let place = model.place(doc, ctl, &|s| {
+		if let Some(v) = other(get(s)) {
+			set(s, v);
+		}
+	});
+	let current = get(model.settings(place));
+	menu_row::<M, T>(doc, prefs, ctl, label, options, place, current, set);
+	ctl
+}
+
 /// Roving key site marker for `prefs` segmented radio groups.
 struct PrefsSegKeys;
 
@@ -4655,6 +4683,11 @@ fn menu_row<M: PrefsModel, T: Copy + PartialEq + 'static>(
 		</button>
 	);
 	doc.set_text(value, name);
+	if !prefs.stacked(doc) {
+		// Beside its label ([`choice`]): the page's popup button.
+		doc.add_class(button, "btn");
+		doc.add_class(button, "sm");
+	}
 	IconHandle::mount(Icon::Chev, doc, button);
 	if let Some(row) = doc.parent(ctl) {
 		doc.add_class(row, "pf-link");

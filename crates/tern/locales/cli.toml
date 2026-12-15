@@ -26283,6 +26283,9 @@ vi = "Dùng chung"
 zh-Hans = "共享"
 zh-Hant = "共享"
 
+[cli.session_webdata.agents]
+en = "Agents"
+
 [cli.session_webdata.private]
 en = "Private"
 ar = "خاص"

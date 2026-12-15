@@ -23,6 +23,8 @@ versions (`src/changelog.rs`).
 - Focus Changes and Focus Branches & Tags open the Files pane on that tab (⌃⇧G and ⌃⇧B on macOS, Ctrl+Alt+Shift+G and B elsewhere)
 - Find in Folder: right-click a folder in the Files pane, or run Search in current folder…, to search and replace in that folder alone
 - Focus File Tree (⌃⇧E, Ctrl+Alt+Shift+E elsewhere) opens the Files pane on its tree
+- Settings › General › Browser › Website data can be a profile you made, for new blocks and separately for agents' pages, which now appear as Agents in the profile chip
+- Settings › General › Browser › Close after opening in default browser makes Open in default browser also close the block
 
 #### iOS & Android
 

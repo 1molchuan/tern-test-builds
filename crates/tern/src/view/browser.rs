@@ -170,8 +170,7 @@ pub(super) fn receive(ui: &mut Document, web: Browser, id: u64) {
 /// What browser view `id` leaves to Tern.
 fn act(app: &mut Tern, id: u64, action: &BrowserAction) {
 	match action {
-		// Through the window's system integration (a failure becomes a toast).
-		BrowserAction::OpenOutside(url) => app.system.open_url(url),
+		BrowserAction::OpenOutside(url) => open_outside(app, id, url),
 		BrowserAction::Page { tab, event } => page_event(app, id, *tab, event),
 		BrowserAction::Navigate(url) => navigate(app, id, url),
 		BrowserAction::NewWindow { tab, url } => new_window(app, id, *tab, url),
@@ -188,6 +187,35 @@ fn act(app: &mut Tern, id: u64, action: &BrowserAction) {
 		BrowserAction::Predict(text) => predict(app, id, text),
 		#[cfg(not(native))]
 		BrowserAction::FetchIcon(_) | BrowserAction::Predict(_) => {},
+	}
+}
+
+/// Browser view `id`'s shown page `url` opens in the default browser,
+/// through the window's system integration (a failure becomes a toast).
+/// With Settings › General › Browser's Close after opening in default
+/// browser ([`crate::settings::Settings::browser_close_on_open`]) the block's
+/// shown tab closes too, the block itself when it is the last; never the
+/// peek's page nor a block scripts drive.
+fn open_outside(app: &mut Tern, id: u64, url: &str) {
+	app.system.open_url(url);
+	if !app.session.settings.browser_close_on_open
+		|| id == super::quicklook::BLOCK
+		|| app.automation.drives(id)
+	{
+		return;
+	}
+	let Some((count, shown)) = app
+		.session
+		.pane(id)
+		.and_then(crate::session::Pane::tabs)
+		.map(|tabs| (tabs.len(), tabs.shown_key()))
+	else {
+		return;
+	};
+	if count > 1 {
+		edit_tabs(app, id, TabEdit::Close(shown));
+	} else {
+		super::guard::close(app, super::guard::Target::Pane(id));
 	}
 }
 
@@ -1013,7 +1041,7 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 				let link = link.clone();
 				super::defer(doc, move |app| {
 					phone_sheet::close(app);
-					app.system.open_url(&link);
+					open_outside(app, id, &link);
 				});
 			})
 			.mount(ui, share);

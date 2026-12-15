@@ -14,15 +14,18 @@
 //! | a profile the user made | `Named(<name>)` (trimmed, non-blank, no `:`) |
 //! | Private | `Private` (never written to disk) |
 //!
-//! Scripts' stores (`agent`, a name an `open` gave) stay bare names, so
-//! scripts can use a profile the user made; one the user never made shows
-//! as [`Store::Other`].
+//! Scripts' stores (the agents' own, [`AGENT`]; a name an `open` gave) stay
+//! bare names, so scripts can use a profile the user made; [`AGENT`] shows
+//! as [`Store::Agent`], another one the user never made as
+//! [`Store::Other`].
 //!
 //! [`Settings::browser_data`] picks the store a new block starts in
-//! ([`Session::new_page_profile`]); the block's profile chip switches it
-//! (`view::webdata`).
+//! ([`Session::new_page_profile`]), [`Settings::browser_agent_data`] the
+//! one a page scripts open starts in ([`Session::agent_page_profile`]); the
+//! block's profile chip switches it (`view::webdata`).
 //!
 //! [`Settings::browser_data`]: crate::settings::Settings::browser_data
+//! [`Settings::browser_agent_data`]: crate::settings::Settings::browser_agent_data
 
 use std::{
 	path::{Path, PathBuf},
@@ -41,6 +44,9 @@ use crate::settings::BrowserData;
 const FOLDER: &str = "folder:";
 /// The prefix of a session's store name.
 const SESSION: &str = "session:";
+/// The agents' own store: where the pages scripts open keep their data
+/// unless Settings › General › Browser names another, or the `open` does.
+pub const AGENT: &str = "agent";
 
 /// A website data store as the profile chip and its menu show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +69,9 @@ pub enum Store {
 	Named(String),
 	/// Kept in memory only, gone with the web view.
 	Private,
-	/// A store a script named that is no profile the user made (`agent`).
+	/// The agents' own ([`AGENT`]), unless the user made a profile so named.
+	Agent,
+	/// A store a script named that is no profile the user made.
 	Other(String),
 }
 
@@ -87,6 +95,8 @@ impl Store {
 		}
 		if named.iter().any(|n| n == name) {
 			Self::Named(name.clone())
+		} else if name == AGENT {
+			Self::Agent
 		} else {
 			Self::Other(name.clone())
 		}
@@ -104,6 +114,7 @@ impl Store {
 				WebProfile::Named(format!("{FOLDER}{host}:{}", root.display()))
 			},
 			Self::Session(key) => WebProfile::Named(format!("{SESSION}{key}")),
+			Self::Agent => WebProfile::Named(AGENT.to_owned()),
 			Self::Named(name) | Self::Other(name) => WebProfile::Named(name.clone()),
 		}
 	}
@@ -160,16 +171,45 @@ pub fn space_key() -> String {
 
 impl Session {
 	/// The store a new browser block in directory `cwd` on host `host`
-	/// starts in, as [`Settings::browser_data`] says: the shared one, its
-	/// repository's ([`repository_root`] on this machine; elsewhere the
-	/// directory, named with its host) or the current session's.
+	/// starts in, as [`Settings::browser_data`] says ([`Self::data_profile`]
+	/// in the current session).
 	///
 	/// [`Settings::browser_data`]: crate::settings::Settings::browser_data
 	pub fn new_page_profile(&self, cwd: &Path, host: HostId) -> WebProfile {
-		match self.settings.browser_data {
+		self.data_profile(&self.settings.browser_data, cwd, host, &self.current_space().key)
+	}
+
+	/// The store a page scripts open over block `owner` naming none starts
+	/// in, as [`Settings::browser_agent_data`] says: the agents' own
+	/// ([`AGENT`]) unless it names another ([`Self::data_profile`], by
+	/// `owner`'s directory and session).
+	///
+	/// [`Settings::browser_agent_data`]: crate::settings::Settings::browser_agent_data
+	pub fn agent_page_profile(&self, owner: u64) -> WebProfile {
+		let agent = || WebProfile::Named(AGENT.to_owned());
+		let Some(data) = &self.settings.browser_agent_data else {
+			return agent();
+		};
+		let Some(pane) = self.pane(owner) else {
+			return agent();
+		};
+		let space = self
+			.pane_space(owner)
+			.and_then(|s| self.space_of(s))
+			.unwrap_or_else(|| self.current_space());
+		self.data_profile(data, &pane.dir.path, hosts::host_of(owner), &space.key)
+	}
+
+	/// The store `data` names for a block in directory `cwd` on host
+	/// `host` in the session keyed `space`: the shared one, its repository's
+	/// ([`repository_root`] on this machine; elsewhere the directory, named
+	/// with its host), the session's or a profile the user made.
+	fn data_profile(&self, data: &BrowserData, cwd: &Path, host: HostId, space: &str) -> WebProfile {
+		match data {
 			BrowserData::Shared => WebProfile::Default,
 			BrowserData::Repository => self.folder_store(cwd, host).profile(),
-			BrowserData::Session => Store::Session(self.current_space().key.clone()).profile(),
+			BrowserData::Session => Store::Session(space.to_owned()).profile(),
+			BrowserData::Profile(name) => Store::Named(name.clone()).profile(),
 		}
 	}
 
@@ -190,12 +230,13 @@ impl Session {
 	}
 
 	/// What the profile chip calls `store`: "Shared", the repository's
-	/// folder name, the session's name, the profile's name, "Private", or
-	/// a script's store's raw name.
+	/// folder name, the session's name, the profile's name, "Private",
+	/// "Agents", or a script's store's raw name.
 	pub fn store_label(&self, store: &Store) -> String {
 		match store {
 			Store::Shared => stencil_i18n::tr!("cli.session_webdata.shared").into_owned(),
 			Store::Private => stencil_i18n::tr!("cli.session_webdata.private").into_owned(),
+			Store::Agent => stencil_i18n::tr!("cli.session_webdata.agents").into_owned(),
 			Store::Repository { root, .. } => root
 				.file_name()
 				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()),
@@ -245,7 +286,8 @@ mod tests {
 			Store::Repository { host: Some(String::from("box")), root: PathBuf::from("~/app") },
 			Store::Session(String::from("00ff")),
 			Store::Named(String::from("Work")),
-			Store::Other(String::from("agent")),
+			Store::Agent,
+			Store::Other(String::from("scraper")),
 		];
 		for store in stores {
 			assert_eq!(Store::of(&store.profile(), &named), store, "{store:?}");
@@ -253,6 +295,9 @@ mod tests {
 		// A user's profile is a bare name, which scripts may name too.
 		assert_eq!(Store::Named(String::from("Work")).profile(), WebProfile::Named("Work".into()));
 		assert_eq!(Store::of(&WebProfile::Named("Work".into()), &[]), Store::Other("Work".into()));
+		// A profile the user named `agent` is theirs, not the agents' own.
+		let agent = WebProfile::Named(AGENT.into());
+		assert_eq!(Store::of(&agent, &[AGENT.into()]), Store::Named(AGENT.into()));
 	}
 
 	#[test]

@@ -3,7 +3,7 @@
 use stencil_i18n::tr;
 use stencil_kit::{
 	Select, SelectAction,
-	prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text},
+	prefs::{Steps, actions, choice, row, section, segmented, stack, stepper, switch, text},
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_kit::{Switch, SwitchAction};
@@ -52,25 +52,85 @@ fn shell_hint() -> String {
 	}
 }
 
-/// The Browser section: the website data store new browser blocks start
-/// in, and the profiles the user made, each deleted (with its data) after
-/// asking ([`crate::view::ask::delete_profile`]). macOS and Linux.
+/// The website data stores a new browser block may start in, in Settings'
+/// order: the shared one, its repository's, its session's, then each
+/// profile the user made. The Browser section's choices name them by
+/// position.
+fn data_choices(s: &settings::Settings) -> impl Iterator<Item = BrowserData> + '_ {
+	[BrowserData::Shared, BrowserData::Repository, BrowserData::Session]
+		.into_iter()
+		.chain(s.browser_profiles.iter().cloned().map(BrowserData::Profile))
+}
+
+/// The Browser section: whether Open in default browser closes the block,
+/// and (macOS and Linux) the website data store new browser blocks and the
+/// pages agents open start in, and the profiles the user made, each deleted
+/// (with its data) after asking ([`crate::view::ask::delete_profile`]).
 fn browser(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.pages.browser"));
-	segmented(
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.close_after_opening_in_default_browser"),
+		&stencil_i18n::tr!("prefs.pages.open_in_default_browser_also_closes"),
+		|s| s.browser_close_on_open,
+		|s, v| s.browser_close_on_open = v,
+	);
+	if !crate::view::webdata::STORES {
+		return;
+	}
+	let profiles = model.settings.browser_profiles.clone();
+	let (shared, repository, session, agents) = (
+		stencil_i18n::tr!("prefs.pages.shared"),
+		stencil_i18n::tr!("prefs.pages.per_repository"),
+		stencil_i18n::tr!("prefs.pages.per_session"),
+		stencil_i18n::tr!("prefs.pages.agents_own"),
+	);
+	let stores: Vec<&str> = [&*shared, &*repository, &*session]
+		.into_iter()
+		.chain(profiles.iter().map(String::as_str))
+		.collect();
+	let new_blocks: Vec<(usize, &str)> = stores.iter().copied().enumerate().collect();
+	choice(
 		doc,
 		prefs,
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.website_data_for_new_browser_blocks"),
 		&stencil_i18n::tr!("prefs.pages.where_a_new_block_keeps_its_cookies"),
-		&[
-			(BrowserData::Shared, &stencil_i18n::tr!("prefs.pages.shared")),
-			(BrowserData::Repository, &stencil_i18n::tr!("prefs.pages.per_repository")),
-			(BrowserData::Session, &stencil_i18n::tr!("prefs.pages.per_session")),
-		],
-		|s| s.browser_data,
-		|s, v| s.browser_data = v,
+		&new_blocks,
+		|s| {
+			data_choices(s)
+				.position(|d| d == s.browser_data)
+				.unwrap_or_default()
+		},
+		|s, at| {
+			let data = data_choices(s).nth(at);
+			if let Some(data) = data {
+				s.browser_data = data;
+			}
+		},
+	);
+	// 0 is the agents' own store; the others are `new_blocks`' one later.
+	let agent_pages: Vec<(usize, &str)> =
+		std::iter::once(&*agents).chain(stores.iter().copied()).enumerate().collect();
+	choice(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.website_data_for_agents_pages"),
+		&stencil_i18n::tr!("prefs.pages.where_pages_agents_open_keep_their"),
+		&agent_pages,
+		|s| {
+			s.browser_agent_data
+				.as_ref()
+				.and_then(|agent| data_choices(s).position(|d| d == *agent))
+				.map_or(0, |at| at + 1)
+		},
+		|s, at| s.browser_agent_data = at.checked_sub(1).and_then(|at| data_choices(s).nth(at)),
 	);
 	let ctl = row(
 		doc,
@@ -80,7 +140,6 @@ fn browser(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&stencil_i18n::tr!("prefs.pages.stores_of_your_own_made_with_new"),
 	);
 	stack(doc, ctl);
-	let profiles = model.settings.browser_profiles.clone();
 	let list = stencil_kit::prefs::EditableList::mount(
 		doc,
 		ctl,
@@ -134,8 +193,8 @@ fn language(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 }
 
 /// General: the interface language, shell, new tabs and splits, selection,
-/// links, the browser (macOS and Linux), the Files pane, saving, and
-/// (desktop) system integration and updates.
+/// links, the browser (its website data on macOS and Linux), the Files
+/// pane, saving, and (desktop) system integration and updates.
 pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	language(doc, prefs, model);
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.pages.tabs_and_splits"));
@@ -280,9 +339,7 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.link_target,
 		|s, v| s.link_target = v,
 	);
-	if crate::view::webdata::STORES {
-		browser(doc, prefs, model);
-	}
+	browser(doc, prefs, model);
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	system(doc, prefs, model);
