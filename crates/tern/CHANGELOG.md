@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Project search results show their lines in syntax colors, colored in the background as they scroll into view
+- Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view
 
 #### omp & agent chats
 

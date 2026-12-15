@@ -18,10 +18,12 @@
 //! confirmed. The funnel adds the include and exclude globs and the switch
 //! that searches hidden and git-ignored files too.
 
+mod light;
 mod results;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
+pub(super) use light::{Landed, Light};
 use results::{At, Results, Row, snippet};
 use stencil_files::search::{
 	CaseMode, File as SearchFile, ReplaceFilter, SearchOptions, parse_globs,
@@ -174,6 +176,8 @@ pub struct Search {
 	next:      Option<Results>,
 	/// The replace request under way.
 	replacing: Option<u64>,
+	/// Tells as the listed hits' colors land.
+	landed:    Landed,
 	/// What held the keyboard as the bar opened.
 	restore:   Option<NodeId>,
 }
@@ -260,9 +264,10 @@ pub fn mount(app: &mut Tern) {
 		crate::view::defer(doc, move |app| run(app, act));
 		true
 	});
-	let results = Rc::clone(&app.search.results);
+	app.search.landed = Landed::new(ui.work_wake());
+	let (results, landed) = (Rc::clone(&app.search.results), app.search.landed.clone());
 	ui.after_work_for(root, move |doc| {
-		if results.borrow_mut().sync() {
+		if landed.take() && results.borrow_mut().sync() {
 			crate::view::defer(doc, relist);
 		}
 		false
@@ -1094,7 +1099,7 @@ fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
 		};
 		ui.sync_input_value(inputs.of(field), None, value);
 	}
-	show_rows(ui, list, &search.results, &search.fields);
+	show_rows(ui, list, search);
 	drop(results);
 	search.nodes = Some(Nodes { root, column, inputs, cancel, list });
 }
@@ -1102,16 +1107,16 @@ fn render_into(app: &mut Tern, root: NodeId, column: NodeId) {
 /// Redraws the list's rows alone, for highlighting that landed.
 fn relist(app: &mut Tern) {
 	if let Some(nodes) = app.search.nodes {
-		show_rows(&mut app.ui, nodes.list, &app.search.results, &app.search.fields);
+		show_rows(&mut app.ui, nodes.list, &app.search);
 	}
 }
 
 /// Binds the list's rows to the result set, pulled as they scroll in.
-fn show_rows(ui: &mut Document, list: NodeId, results: &Rc<RefCell<Results>>, fields: &Rc<Fields>) {
-	let rows = results.borrow();
-	let data = Rc::clone(results);
-	let fields = Rc::clone(fields);
-	let wake = ui.work_wake();
+fn show_rows(ui: &mut Document, list: NodeId, search: &Search) {
+	let rows = search.results.borrow();
+	let data = Rc::clone(&search.results);
+	let fields = Rc::clone(&search.fields);
+	let landed = search.landed.clone();
 	let selected = rows.selected;
 	let replacing = fields.replace_open;
 	let preview = (replacing && !rows.index.is_empty()).then(|| fields.options());
@@ -1119,7 +1124,7 @@ fn show_rows(ui: &mut Document, list: NodeId, results: &Rc<RefCell<Results>>, fi
 		<VirtualList selection={ItemSelection::Widget}
 			rows={rows.items(&fields)}
 			estimate={|index, _| row_height(rows.index[index])}>
-			|index, key| match data.borrow().row(index, &wake) {
+			|index, key| match data.borrow().row(index, &landed) {
 				Row::File(group) => <div class="ps-file" class:on={selected == Some(index)}
 					class:folded={group.collapsed} role="treeitem"
 					aria-expanded={if group.collapsed { "false" } else { "true" }}

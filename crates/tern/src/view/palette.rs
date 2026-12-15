@@ -69,11 +69,13 @@
 
 use std::{
 	borrow::Cow,
-	cell::{Cell, RefCell},
+	cell::{Cell, OnceCell, RefCell},
+	ops::Range,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
 
+use stencil_highlight::Token;
 use stencil_kit::{
 	Empty, Kbd, Kbds, PaletteAfter, PaletteHandle, PaletteRow, PaletteSource, TabsHandle,
 	browser::address,
@@ -87,6 +89,7 @@ use super::{
 	commands::Command,
 	file::{FileRef, Open, Where},
 	reactive::{self, Change, Phase, Reaction},
+	search::{Landed, Light},
 	services::Capability,
 };
 use crate::{session::display_path, settings::LinkTarget};
@@ -390,9 +393,11 @@ pub struct Palette {
 	search_next:       Option<Search>,
 	/// The Workspace Symbols scope's background query.
 	ws_symbols:        WorkspaceSymbolsState,
-	/// The marked characters of each listed search row's label (set while
-	/// the rows are listed).
-	hit_marks:         RefCell<Vec<Vec<usize>>>,
+	/// What each listed search row's label marks (set while the rows are
+	/// listed).
+	hit_marks:         RefCell<Vec<HitMarks>>,
+	/// Tells as the Search scope's rows' colors land.
+	landed:            Landed,
 	/// What the empty list says instead of "Nothing matches" (the Search
 	/// scope's state), shared with its slot.
 	empty_note:        Rc<RefCell<Option<(String, String)>>>,
@@ -444,6 +449,7 @@ impl Reaction for Palette {
 }
 
 pub(in crate::view) fn install(app: &mut Tern) {
+	app.palette.landed = Landed::new(app.ui.work_wake());
 	let root = app.palette.controller().root;
 	reactive::install::<Palette>(&mut app.ui, root, ());
 	app.subscribe(root, &[Capability::Palette, Capability::Browse], poll);
@@ -452,8 +458,16 @@ pub(in crate::view) fn install(app: &mut Tern) {
 /// A file row's target: file, line, column.
 type FileTarget = (FileRef, Option<u32>, Option<u32>);
 
+/// What a listed search row's label marks.
+struct HitMarks {
+	/// Its matches, as char indices.
+	matches: Vec<usize>,
+	/// Its syntax tokens so far, as byte ranges.
+	tokens:  Vec<(Token, Range<usize>)>,
+}
+
 /// The Search scope's search: what it asked and what came back.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Search {
 	/// Its ticket while it runs ([`super::file::search`]).
 	ticket: Option<u64>,
@@ -463,6 +477,8 @@ struct Search {
 	root:   Option<String>,
 	/// The files found so far, with their lines.
 	files:  Vec<stencil_files::search::File>,
+	/// Each file's listed lines' highlighting, started as they list.
+	lights: Vec<OnceCell<Light>>,
 	/// How many lines `files` hold.
 	lines:  usize,
 	/// It stopped at a bound.
@@ -486,10 +502,16 @@ impl Search {
 		}
 		self.lines += files.iter().map(|f| f.lines.len()).sum::<usize>();
 		self.files.extend(files);
+		self.lights.resize_with(self.files.len(), OnceCell::new);
 		if done {
 			self.ticket = None;
 			self.capped = capped;
 		}
+	}
+
+	/// Pulls the colors that landed for its listed lines; whether any did.
+	fn sync(&mut self) -> bool {
+		Light::sync_all(self.lights.iter_mut().filter_map(OnceCell::get_mut))
 	}
 }
 
@@ -544,6 +566,8 @@ enum Dress {
 	Space { id: u64, marks: [usize; 3] },
 	/// Host `id`'s row, with a Disconnect button when it `disconnects`.
 	Host { id: crate::session::hosts::HostId, disconnects: bool },
+	/// A search hit's syntax tokens over its label (none yet: plain).
+	Code(Vec<(Token, Range<usize>)>),
 }
 
 /// What the palette's row and heading controls ask of the app: emitted from
@@ -760,6 +784,13 @@ fn prepare_source(app: &mut Tern, query: &str) {
 			Action::Git(n) => Dress::Git(super::git::palette::dress(app, n)),
 			Action::Space(id) => Dress::Space { id, marks: space_marks(app, id) },
 			Action::Host(id) => Dress::Host { id, disconnects: disconnects(app, id) },
+			Action::Hit(n) => Dress::Code(
+				app.palette
+					.hit_marks
+					.borrow()
+					.get(n)
+					.map_or_default(|h| h.tokens.clone()),
+			),
 			_ => Dress::Plain,
 		};
 		let group = shown_group(app.palette.scope, action, item.group);
@@ -1282,8 +1313,16 @@ fn refresh(app: &mut Tern) {
 	}
 }
 
-/// Re-lists what a press held back once it was released ([`refresh`]).
+/// Re-lists the Search scope's rows whose colors landed, and what a press
+/// held back once it was released ([`refresh`]).
 pub fn tick(app: &mut Tern) {
+	if app.palette.landed.take()
+		&& app.palette.search.sync()
+		&& is_open(app)
+		&& app.palette.scope == Scope::Search
+	{
+		refresh(app);
+	}
 	if app.palette.stale && is_open(app) && app.ui.input().pressed().is_none() {
 		render(app);
 	}
@@ -1975,8 +2014,7 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 					.hit_marks
 					.borrow()
 					.get(n)
-					.cloned()
-					.unwrap_or_default();
+					.map_or_default(|h| h.matches.clone());
 				return Some((item, marks, 0.0, i));
 			}
 			if let Action::WorkspaceSym(_) = item.action {
@@ -2238,11 +2276,14 @@ fn dress(doc: &mut Document, root: NodeId, view: &RowView) {
 		.iter()
 		.copied()
 		.find(|&node| doc.has_class(node, "ck-sub"));
+	if let (Dress::Code(tokens), Some(label_node)) = (&view.dress, label_node) {
+		code_label(doc, label_node, &view.label, &view.marks, tokens);
+	}
 	if let (Some(label_node), Some(sub)) = (label_node, sub) {
 		doc.append(label_node, sub);
 	}
 	match &view.dress {
-		Dress::Plain => {},
+		Dress::Plain | Dress::Code(_) => {},
 		Dress::Pane { deck, alert } => {
 			let Some(ic) = doc.children(root).first().copied() else {
 				return;
@@ -2283,6 +2324,64 @@ fn dress(doc: &mut Document, root: NodeId, view: &RowView) {
 				host_buttons(doc, root, *id, &view.label);
 			}
 		},
+	}
+}
+
+/// Draws a search hit's `label` into its `.ck-label` `node` in place of
+/// the kit's text: each match in a `<mark>` as the kit marks them, the text
+/// between in its `tokens`' `.tk-*` classes.
+fn code_label(
+	doc: &mut Document,
+	node: NodeId,
+	label: &str,
+	marks: &[usize],
+	tokens: &[(Token, Range<usize>)],
+) {
+	/// What a char of the label is drawn as.
+	#[derive(Clone, Copy, PartialEq, Eq)]
+	enum Ink {
+		Plain,
+		Mark,
+		Token(Token),
+	}
+	for child in doc.children(node).to_vec() {
+		doc.remove(child);
+	}
+	let mut marks = marks.iter().copied().peekable();
+	let mut tokens = tokens.iter().peekable();
+	// Where each run of one ink starts.
+	let mut runs: Vec<(Ink, usize)> = Vec::new();
+	for (i, (at, _)) in label.char_indices().enumerate() {
+		while tokens.next_if(|(_, r)| r.end <= at).is_some() {}
+		let ink = if marks.next_if_eq(&i).is_some() {
+			Ink::Mark
+		} else {
+			tokens
+				.peek()
+				.filter(|(_, r)| r.start <= at)
+				.map_or(Ink::Plain, |(token, _)| Ink::Token(*token))
+		};
+		if runs.last().is_none_or(|&(last, _)| last != ink) {
+			runs.push((ink, at));
+		}
+	}
+	for (k, &(ink, from)) in runs.iter().enumerate() {
+		let to = runs.get(k + 1).map_or(label.len(), |&(_, at)| at);
+		let text = &label[from..to];
+		let run = match ink {
+			Ink::Plain => {
+				doc.append_text(node, text);
+				continue;
+			},
+			Ink::Mark => doc.create(Tag::Mark),
+			Ink::Token(token) => {
+				let span = doc.create(Tag::Span);
+				doc.add_class(span, token.class());
+				span
+			},
+		};
+		doc.append_text(run, text);
+		doc.append(node, run);
 	}
 }
 
@@ -2905,15 +3004,18 @@ fn search_items(app: &Tern) -> Vec<Item> {
 	let mut out = Vec::new();
 	if let (Some((host, ..)), Some(root)) = (&s.asked, &s.root) {
 		let root = Path::new(root);
-		'files: for file in &s.files {
+		for (file, light) in s.files.iter().zip(&s.lights) {
+			let room = SEARCH_ROWS - out.len();
+			if room == 0 {
+				break;
+			}
+			let lines = &file.lines[..file.lines.len().min(room)];
+			let light = light.get_or_init(|| Light::start(&file.path, lines, &app.palette.landed));
 			let path = stencil_files::proto::join(root, file.path.as_bytes());
 			let icon: Icon = stencil_code::Kind::guess(&path).icon().into();
-			for line in &file.lines {
-				if out.len() == SEARCH_ROWS {
-					break 'files;
-				}
-				marks.push(
-					line
+			for line in lines {
+				marks.push(HitMarks {
+					matches: line
 						.text
 						.char_indices()
 						.enumerate()
@@ -2925,7 +3027,8 @@ fn search_items(app: &Tern) -> Vec<Item> {
 						})
 						.map(|(i, _)| i)
 						.collect(),
-				);
+					tokens:  light.tokens(line.number).to_vec(),
+				});
 				out.push(Item {
 					action: Action::Hit(out.len()),
 					group: file.path.clone().into(),

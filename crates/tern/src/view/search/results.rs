@@ -2,13 +2,15 @@
 //! rows they list (a file, then its matching lines) and the selection over
 //! them, and the background highlighting of the lines that show.
 
-use std::{borrow::Cow, cell::OnceCell, ops::Range, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, cell::OnceCell, ops::Range, path::PathBuf};
 
 use stencil_files::search::{File, Line, SearchOptions, preview_line_replacements};
-use stencil_highlight::{Grammar, Job, Token};
-use stencil_thread::Wake;
+use stencil_highlight::Token;
 
-use super::Fields;
+use super::{
+	Fields,
+	light::{Landed, Light},
+};
 
 /// One file's matching lines.
 pub(super) struct Group {
@@ -22,38 +24,6 @@ pub(super) struct Group {
 	pub lines:     Vec<Line>,
 	/// Its lines' highlighting, started once one of them shows.
 	light:         OnceCell<Light>,
-}
-
-/// A file's matching lines highlighting in the background, each from
-/// scratch: lines apart in a file share no parser state.
-struct Light {
-	job:     Job,
-	/// The number of each line the job highlights, ascending; dismissing a
-	/// line leaves the job's lines as they were.
-	numbers: Box<[u32]>,
-	/// How many times highlighting landed, so the rows it colors redraw.
-	landed:  u32,
-}
-
-impl Light {
-	fn start(group: &Group, wake: Wake) -> Self {
-		let job = Job::start(Grammar::Path(group.path.clone()), wake);
-		for line in &group.lines {
-			job.push(0, Arc::from([line.text.clone()]));
-			job.reset(0);
-		}
-		Self { job, numbers: group.lines.iter().map(|l| l.number).collect(), landed: 0 }
-	}
-
-	/// Line `number`'s tokens: none until they land, or without a grammar.
-	fn tokens(&self, number: u32) -> &[(Token, Range<usize>)] {
-		self
-			.numbers
-			.binary_search(&number)
-			.ok()
-			.and_then(|at| self.job.spans(0, at))
-			.map_or_default(Vec::as_slice)
-	}
 }
 
 /// A row of the list. Rows, keys and the selection all index the same
@@ -210,9 +180,9 @@ impl Results {
 	}
 
 	/// Row `index`'s content. A file's first hit to show starts highlighting
-	/// its lines in the background, `wake` waking the window as they land
+	/// its lines in the background, `landed` telling as their colors land
 	/// ([`Self::sync`]); until then its hits are plain.
-	pub fn row(&self, index: usize, wake: &Wake) -> Row<'_> {
+	pub fn row(&self, index: usize, landed: &Landed) -> Row<'_> {
 		match self.index[index] {
 			At::File(file) => Row::File(&self.files[file]),
 			At::Hit { file, line } => {
@@ -220,7 +190,7 @@ impl Results {
 				let hit = &group.lines[line];
 				let light = group
 					.light
-					.get_or_init(|| Light::start(group, wake.clone()));
+					.get_or_init(|| Light::start(&group.path, &group.lines, landed));
 				Row::Hit(hit, light.tokens(hit.number))
 			},
 		}
@@ -229,14 +199,7 @@ impl Results {
 	/// Pulls the highlighting that landed since the last call; whether any
 	/// did.
 	pub fn sync(&mut self) -> bool {
-		let mut landed = false;
-		for light in self.files.iter_mut().filter_map(|g| g.light.get_mut()) {
-			if light.job.sync() {
-				light.landed += 1;
-				landed = true;
-			}
-		}
-		landed
+		Light::sync_all(self.files.iter_mut().filter_map(|g| g.light.get_mut()))
 	}
 
 	/// Every row's key and a hash of what it shows: a search's lines never
@@ -262,7 +225,7 @@ impl Results {
 					stencil_hash::hash((group.collapsed, group.matches, replace, selected))
 				},
 				At::Hit { file, .. } => {
-					let landed = self.files[file].light.get().map(|l| l.landed);
+					let landed = self.files[file].light.get().map(Light::landed);
 					stencil_hash::hash((hit, selected, landed))
 				},
 			};
