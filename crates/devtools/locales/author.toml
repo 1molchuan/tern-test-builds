@@ -1930,7 +1930,7 @@ tr = "Yama"
 uk = "Патч"
 ur = "پیچ"
 vi = "Bản vá"
-zh-Hans = "补丁"
+zh-Hans = "补丁文件"
 zh-Hant = "修補檔"
 
 [changes.revert]
