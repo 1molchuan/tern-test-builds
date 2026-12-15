@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 - On Linux, the Files pane's git marks update when a file is written in place, not only when an editor saves it by replacing the file
 - Opening panes on Linux under Android no longer fails when the system cannot isolate the child process's open files
 - Notes show their Markdown formatted and edit in place again instead of opening as plain text with line numbers
+- File and note toolbars no longer flash their buttons and caret position next to the title as you type
 - Dragging a selection across a closing formula in Markdown no longer crashes Tern
 - Panes showing diffs, code, tables or block output no longer crash with "index out of bounds" when their rows change while a text selection spans them
 - The Markdown editor no longer crashes when picking up changes made outside Tern

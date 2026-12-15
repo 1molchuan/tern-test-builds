@@ -48,6 +48,9 @@ pub fn finish_layout_with<H>(
 		// without size observers, effects and fit read that layout.
 		let d = doc(host);
 		d.flush_layout();
+		// A geometry read during effects or fit lays out the writes made
+		// before it in this round.
+		let flushes = d.flush_times.flushes;
 		// A reveal during fit may publish a new virtual window on a forced
 		// geometry read or at commit, without moving an observed box.
 		let demand = d.visibility.demand;
@@ -57,8 +60,9 @@ pub fn finish_layout_with<H>(
 		fit(host);
 		let d = doc(host);
 		// A staged fit may need the result of a style write even when it
-		// leaves the size unchanged.
-		let refit = d.needs_flush();
+		// leaves the size unchanged, also once a later fit's geometry read
+		// has laid that write out: the next round reads it before paint.
+		let refit = d.needs_flush() || d.flush_times.flushes != flushes;
 		if !d.end_layout_batch() && !refit && d.visibility.demand == demand && !d.sizes_moved() {
 			break;
 		}

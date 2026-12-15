@@ -6,6 +6,7 @@
 
 mod chrome_cases;
 mod element_extension;
+mod fit_rounds;
 mod frame_allocs;
 mod gradients;
 mod grid_chrome;
