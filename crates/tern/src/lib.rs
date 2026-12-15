@@ -85,6 +85,8 @@ pub mod filetree;
 pub mod firstrun;
 pub mod gitinfo;
 #[cfg(native)]
+pub mod gitwatch;
+#[cfg(native)]
 pub mod gpu;
 pub mod i18n;
 pub mod inbox;

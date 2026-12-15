@@ -194,6 +194,8 @@ impl Session {
 								if let Some(root) = crate::gitinfo::root_of(&pane.dir.path)
 									&& !crate::filetree::lend::is_lent(&self.files, &root)
 									&& let Some(open) = super::git::local_repo_at(&self.repos, &root)
+									// A watch refreshes it on whatever the command changed.
+									&& !self.gitwatch.covers(&open)
 								{
 									self.repos.refresh(&open);
 								}

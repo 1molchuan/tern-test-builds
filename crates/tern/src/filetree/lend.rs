@@ -80,9 +80,10 @@ pub fn lent_to(session: &Session) -> Option<&Place> {
 /// The repositories git views on screen keep reading, as covers for the
 /// pane headers there ([`crate::gitinfo::Cover`]).
 ///
-/// Each on this machine whose last status read landed, unfailed, within
-/// [`crate::gitinfo::cover_lasts`]; not the lent one, which the Files root's
-/// cover already names ([`super::covers`]).
+/// Each on this machine with a status read landed, unfailed, that a file
+/// watch keeps fresh ([`crate::gitwatch`]) or that is no older than
+/// [`crate::gitinfo::cover_lasts`]; not the lent one, which the Files
+/// root's cover already names ([`super::covers`]).
 #[cfg(native)]
 pub fn git_covers(session: &Session) -> Vec<crate::gitinfo::Cover> {
 	let now = web_time::Instant::now();
@@ -97,12 +98,13 @@ pub fn git_covers(session: &Session) -> Vec<crate::gitinfo::Cover> {
 			let repo = session.repos.get(place)?;
 			let read = repo.status_read();
 			let at = read.at.filter(|_| !read.failed)?;
-			(now.saturating_duration_since(at) < crate::gitinfo::cover_lasts(read.took)).then(|| {
-				crate::gitinfo::Cover {
-					root:    place.root.clone(),
-					summary: repo.worktree_summary(),
-					reads:   read.count,
-				}
+			let live = session.gitwatch.covers(place);
+			let fresh = now.saturating_duration_since(at) < crate::gitinfo::cover_lasts(read.took);
+			(live || fresh).then(|| crate::gitinfo::Cover {
+				root: place.root.clone(),
+				summary: repo.worktree_summary(),
+				reads: read.count,
+				live,
 			})
 		})
 		.collect()

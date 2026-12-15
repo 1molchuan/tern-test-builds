@@ -9,6 +9,19 @@ pub use stencil_os::watch::{Event, TreeWatch, tree};
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub use self::none::{Event, TreeWatch, tree};
 
+/// Whether a change at `rel` in `.git` (`.git` or `.git/…`, relative to the
+/// worktree) can change what `git status` reports: the index, `HEAD`, refs,
+/// a merge, or the exclude file; not objects, logs or hooks.
+pub fn git_state_changed(rel: &[u8]) -> bool {
+	let inner = rel.strip_prefix(b".git/").unwrap_or_default();
+	inner.is_empty()
+		|| inner == b"index"
+		|| inner == b"HEAD"
+		|| inner.starts_with(b"refs")
+		|| inner == b"MERGE_HEAD"
+		|| inner == b"info"
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod none {
 	use std::{

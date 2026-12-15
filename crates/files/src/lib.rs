@@ -18,6 +18,8 @@
 //!   locally or over a daemon's wire.
 //! - [`worker`]: the engine's threads for one window or one daemon client:
 //!   listings, the watcher, git status, the index and operations.
+//! - [`watch`]: the platform's tree watch, and which changes in `.git` move
+//!   `git status` (Tern's repository watches share both).
 //!
 //! On wasm32 (the web client, where every tree is remote) only the model,
 //! the sort, the matcher, the protocol and search results build.
@@ -37,6 +39,6 @@ pub mod sort;
 pub mod status;
 pub mod symbols;
 #[cfg(native)]
-mod watch;
+pub mod watch;
 #[cfg(native)]
 pub mod worker;

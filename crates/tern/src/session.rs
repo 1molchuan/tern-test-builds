@@ -240,6 +240,10 @@ pub struct Session {
 	/// The branch and changes of the visible panes' directories
 	/// ([`crate::gitinfo`]).
 	pub git:               crate::gitinfo::GitInfo,
+	/// File watches of the repositories git views show on this machine
+	/// ([`crate::gitwatch`]).
+	#[cfg(native)]
+	pub gitwatch:          crate::gitwatch::Watches,
 	/// The pull requests of the branches the visible omp chats work on
 	/// ([`crate::pulls`]).
 	pub pulls:             crate::pulls::Pulls,
@@ -739,6 +743,8 @@ impl Session {
 			power_off: false,
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
+			#[cfg(native)]
+			gitwatch: crate::gitwatch::Watches::default(),
 			pulls: crate::pulls::Pulls::default(),
 			files: crate::filetree::Files::new(ephemeral),
 			reviews: crate::reviews::Reviews::new(if ephemeral {

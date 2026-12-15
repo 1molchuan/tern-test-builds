@@ -606,6 +606,7 @@ pub fn covers(files: &Files) -> Vec<crate::gitinfo::Cover> {
 		root:    repo.clone(),
 		summary: summary.clone(),
 		reads:   u64::from(root.status.0),
+		live:    false,
 	}]
 }
 

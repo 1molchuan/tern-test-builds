@@ -31,10 +31,11 @@
 //!   change of it (or has the git view's repository read it,
 //!   [`crate::filetree::lend`]);
 //! - a repository a git view on screen keeps reading
-//!   ([`crate::filetree::lend::git_covers`]), while its last read is no older
-//!   than this worker would poll the checkout ([`cover_lasts`]): a view that
-//!   stops reading (its window unfocused) lets the cover lapse, and the
-//!   checkout is polled here again.
+//!   ([`crate::filetree::lend::git_covers`]): while a file watch refreshes it
+//!   on every change ([`crate::gitwatch`]; a mark there needs no read), else
+//!   while its last read is no older than this worker would poll the checkout
+//!   ([`cover_lasts`]): a view that stops reading (its window unfocused) lets
+//!   the cover lapse, and the checkout is polled here again.
 //!
 //! The worker shows a covered checkout's directories what the cover found
 //! and polls it no more; a mark there is answered by the next cover read
@@ -139,8 +140,8 @@ const GRACE: Duration = Duration::from_secs(30);
 const COVER_WAIT: Duration = POLL;
 
 /// A checkout another reader reads for the pane headers: the Files pane's
-/// engine, which runs `git status` on every change of the root it shows
-/// ([`GitInfo::cover`]).
+/// engine, which runs `git status` on every change of the root it shows,
+/// or a git view ([`GitInfo::cover`]).
 #[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cover {
@@ -151,6 +152,10 @@ pub struct Cover {
 	/// How many reads it made: a mark is answered by a read numbered past
 	/// the last one before it.
 	pub reads:   u64,
+	/// A file watch brings a read for every change of the checkout
+	/// ([`crate::gitwatch`]): a mark there needs none, as whatever the
+	/// command changed is read anyway.
+	pub live:    bool,
 }
 
 #[cfg(native)]
@@ -280,15 +285,15 @@ impl Reads {
 			} else {
 				entry.hidden_at.get_or_insert(now);
 			}
-			if ask.stale.contains(dir) {
+			let cover = entry
+				.root
+				.as_deref()
+				.and_then(|root| cover_of(&self.covers, &self.reals, root));
+			if ask.stale.contains(dir) && !cover.is_some_and(|cover| cover.live) {
 				entry.stale = true;
 				// The cover's reads so far may predate the command: a later
 				// one answers.
-				entry.marked = entry
-					.root
-					.as_deref()
-					.and_then(|root| cover_of(&self.covers, &self.reals, root))
-					.map(|cover| (now, cover.reads));
+				entry.marked = cover.map(|cover| (now, cover.reads));
 			}
 		}
 		// A mark on a directory new here: its checkout's last read may predate
@@ -1026,6 +1031,7 @@ mod tests {
 			root: repo.clone(),
 			summary: Summary { staged, ..Summary::default() },
 			reads,
+			live: false,
 		};
 		let ask = |covers: Vec<Cover>, stale: Vec<PathBuf>| Ask {
 			watched: vec![repo.clone()],
@@ -1094,8 +1100,12 @@ mod tests {
 		let link = home.path().join("link");
 		std::os::unix::fs::symlink(&repo, &link).expect("a link");
 		let now = Instant::now();
-		let cover =
-			Cover { root: repo, summary: Summary { staged: 3, ..Summary::default() }, reads: 1 };
+		let cover = Cover {
+			root:    repo,
+			summary: Summary { staged: 3, ..Summary::default() },
+			reads:   1,
+			live:    false,
+		};
 		let mut reads = Reads::default();
 		reads.watch(
 			Ask { watched: vec![link.clone()], stale: Vec::new(), covers: vec![cover], seq: 0 },

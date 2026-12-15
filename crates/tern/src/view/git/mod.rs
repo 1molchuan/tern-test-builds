@@ -38,7 +38,10 @@
 //! lends it its `git status` runs, and its engine's watcher refreshes it on
 //! every change ([`crate::filetree::lend`]), so focus and finished commands
 //! go through that engine and the periodic poll only fills a
-//! [`LENT_POLL`] silence.
+//! [`WATCHED_POLL`] silence. The others on this machine get a file watch of
+//! their own where one sees every change ([`crate::gitwatch`]): a change
+//! refreshes them ([`refresh_changed`]), and they too are polled only after
+//! a [`WATCHED_POLL`] silence.
 //!
 //! Keyboard: a block's commit list is its focus home ([`focus`]); the
 //! graph's, inspector's and file lists' keys are in their modules, the
@@ -128,11 +131,15 @@ const INSPECTOR_MAX: f32 = 0.6;
 /// unanswered, or still resting after a slow one
 /// ([`stencil_git::repo::POLL_REST`]), sits a tick out.
 const POLL_MS: f64 = 2500.0;
-/// How long after its last status read the repository the Files pane lends
-/// its runs to is polled anyway: the engine's watcher, which refreshes it on
-/// every change it sees ([`crate::filetree::lend`]), misses an ovnfs
-/// checkout elsewhere and a linked worktree's git directory.
-const LENT_POLL: Duration = Duration::from_secs(30);
+/// How long after its last status read a watched repository (the one the
+/// Files pane lends its runs to, [`crate::filetree::lend`], or one with a
+/// watch of its own, [`crate::gitwatch`]) is polled anyway: a watch misses
+/// the change counts of its ovnfs checkouts elsewhere.
+const WATCHED_POLL: Duration = Duration::from_secs(30);
+/// How soon a watched repository that changed while its last refresh still
+/// rested is looked at again (ms).
+#[cfg(native)]
+const WATCH_RETRY_MS: f64 = 250.0;
 /// How often the auto-fetch clocks are checked (ms).
 const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
 /// How long a [`focused_root`] lookup is reused: bounds how late a `git
@@ -156,6 +163,9 @@ pub struct Git {
 	pub changes: changes::Changes,
 	/// The Files pane's Refs tab.
 	pub refs:    refs::Refs,
+	/// A [`GitTimer::Watched`] is on its way.
+	#[cfg(native)]
+	watch_retry: bool,
 	/// The last [`focused_root`] lookup in a local pane's directory.
 	root:        RefCell<Option<RootLookup>>,
 	/// Phone merges and branch deletes waiting to land, each then offering
@@ -461,6 +471,9 @@ impl KeptScroll {
 enum GitTimer {
 	Poll,
 	AutoFetch,
+	/// A watched repository changed while its last refresh rested.
+	#[cfg(native)]
+	Watched,
 }
 
 /// Installs the window-wide repository owner. Files tabs mount with the
@@ -496,6 +509,11 @@ pub(in crate::view) fn install(app: &mut Tern) {
 				app.session.repos.auto_fetch();
 				app.render();
 				schedule_auto_fetch(app);
+			},
+			#[cfg(native)]
+			GitTimer::Watched => {
+				app.git.watch_retry = false;
+				refresh_changed(app);
 			},
 		});
 		true
@@ -541,6 +559,8 @@ impl Reaction for Git {
 		active.dedup();
 		app.session.repos.set_active(&active);
 		crate::filetree::lend::shown(&mut app.session, &active);
+		#[cfg(native)]
+		sync_watches(app, &active);
 		// Hidden inspectors keep linked worktrees and composer drafts.
 		let mut retained = sheet_roots(app, &mounted(app));
 		retained.extend(super::prefs::git::retained_root(app));
@@ -806,8 +826,48 @@ pub fn poll(app: &mut Tern) {
 	pathpick::poll(app);
 	folders::poll(app);
 	poll_undoable(app);
+	#[cfg(native)]
+	refresh_changed(app);
 	if app.git.avatars.poll(&mut app.ui, &app.session.repos) {
 		app.render();
+	}
+}
+
+/// Watches the repositories `shown` on this machine but the one the Files
+/// pane lends its runs to, whose engine watches it ([`crate::gitwatch`]).
+#[cfg(native)]
+fn sync_watches(app: &mut Tern, shown: &[Place]) {
+	use crate::session::hosts;
+
+	let lent = crate::filetree::lend::lent_to(&app.session).cloned();
+	let roots: Vec<Place> = shown
+		.iter()
+		.filter(|place| {
+			place.host == hosts::LOCAL
+				&& hosts::on_this_machine(place.host)
+				&& lent.as_ref() != Some(*place)
+		})
+		.cloned()
+		.collect();
+	let wake = app.session.waker_for(Capability::Git);
+	app.session.gitwatch.sync(&roots, &wake);
+}
+
+/// Refreshes the watched repositories that changed once their last refresh
+/// rested ([`crate::gitwatch::Watches::due`]); looks again in
+/// [`WATCH_RETRY_MS`] while one has not.
+#[cfg(native)]
+fn refresh_changed(app: &mut Tern) {
+	let due = app.session.gitwatch.due(&app.session.repos, Instant::now());
+	for root in &due {
+		app.session.repos.refresh(root);
+	}
+	if app.session.gitwatch.waiting() && !app.git.watch_retry {
+		app.git.watch_retry = true;
+		let owner = app.stage.root();
+		app.ui.after_for(owner, WATCH_RETRY_MS, move |doc| {
+			doc.emit(owner, GitTimer::Watched);
+		});
 	}
 }
 
@@ -873,8 +933,9 @@ fn refresh_shown(app: &mut Tern) {
 }
 
 /// Re-reads the repositories on screen a periodic poll may read now
-/// ([`stencil_git::repo::RepoSession::poll_due`]); the one the Files pane
-/// lends its status runs to only once [`LENT_POLL`] passed without a read.
+/// ([`stencil_git::repo::RepoSession::poll_due`]); a watched one (lent to
+/// the Files pane's engine, or with a watch of its own) only once
+/// [`WATCHED_POLL`] passed without a read.
 fn poll_shown(app: &mut Tern) {
 	let now = Instant::now();
 	let lent = crate::filetree::lend::lent_to(&app.session).cloned();
@@ -882,11 +943,15 @@ fn poll_shown(app: &mut Tern) {
 		let Some(repo) = app.session.repos.get(&root) else {
 			continue;
 		};
-		let unwatched = lent.as_ref() != Some(&root)
+		#[cfg(native)]
+		let watched = lent.as_ref() == Some(&root) || app.session.gitwatch.covers(&root);
+		#[cfg(not(native))]
+		let watched = lent.as_ref() == Some(&root);
+		let unwatched = !watched
 			|| repo
 				.status_read()
 				.at
-				.is_none_or(|at| now.saturating_duration_since(at) >= LENT_POLL);
+				.is_none_or(|at| now.saturating_duration_since(at) >= WATCHED_POLL);
 		if unwatched && repo.poll_due(now) {
 			app.session.repos.refresh(&root);
 		}

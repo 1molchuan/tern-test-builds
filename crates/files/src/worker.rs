@@ -1228,7 +1228,7 @@ impl Main {
 			};
 			root.repo_dirty |= rel.is_empty() || rel == b".git" || rescan;
 			if rel == b".git" || rel.starts_with(b".git/") {
-				status |= git_state_changed(&rel);
+				status |= watch::git_state_changed(&rel);
 				continue;
 			}
 			if rescan {
@@ -1652,17 +1652,6 @@ fn entry_facts(cache: &HashMap<RelPath, Listing>, dir: &[u8]) -> (bool, bool) {
 		.get(parent(dir))
 		.and_then(|l| l.find(name, true).map(|i| l.get(i)))
 		.map_or_default(|e| (e.flags.has(Flags::IGNORED), e.kind == Kind::SymlinkDir))
-}
-
-/// Whether a change in `.git` (relative path) can change `git status`.
-fn git_state_changed(rel: &[u8]) -> bool {
-	let inner = rel.strip_prefix(b".git/").unwrap_or_default();
-	inner.is_empty()
-		|| inner == b"index"
-		|| inner == b"HEAD"
-		|| inner.starts_with(b"refs")
-		|| inner == b"MERGE_HEAD"
-		|| inner == b"info"
 }
 
 /// Whether a changed folder holds a `.gitignore` (its rules may have
