@@ -365,11 +365,6 @@ pub struct Host {
 	/// The hosts its machine saved and shares, as its daemon last said
 	/// them (remote hosts; [`Session::shared_hosts`]).
 	pub(super) shared: Vec<SharedHost>,
-	/// The user asked for its current connection attempt (added it,
-	/// Retry, trusted its key): a failure says why even when its notices
-	/// are off ([`Session::host_notices`]). Taken as the attempt ends.
-	#[cfg(native)]
-	pub(super) asked:  bool,
 }
 
 /// What to show once a host attaches.
@@ -682,8 +677,6 @@ impl Host {
 			staged: None,
 			prefs: None,
 			shared: Vec::new(),
-			#[cfg(native)]
-			asked: false,
 		}
 	}
 
@@ -878,11 +871,25 @@ impl CloudResume {
 	}
 }
 
+/// Carried by the attempt, not the host: a restore can finish after a user
+/// action.
+#[cfg(native)]
+#[derive(Clone, Copy)]
+enum ConnectReason {
+	Restore,
+	SwitchWindow,
+	Explicit,
+}
+
 /// A connection attempt's outcome, from its worker thread.
 #[cfg(native)]
-pub(super) enum Attempt {
+enum Attempt {
 	/// A finished handshake.
-	Finished { host: HostId, result: Result<(Client, Welcome), ConnectError> },
+	Finished {
+		host:   HostId,
+		reason: ConnectReason,
+		result: Result<(Client, Welcome), ConnectError>,
+	},
 	/// A finished handshake with a "Connect from mobile" code, to the host
 	/// it calls `name`.
 	Paired { host: HostId, result: Result<(Client, Welcome), ConnectError>, name: String },
@@ -1413,7 +1420,7 @@ impl Session {
 		}
 		let name = remote::saved_name(&spec).or(name);
 		let id = self.register_host(spec, name, Some(Show::Saved))?;
-		self.connect_asked(id);
+		self.connect_host(id, ConnectReason::Explicit);
 		Ok(id)
 	}
 
@@ -1446,15 +1453,6 @@ impl Session {
 			}
 		}
 		offered
-	}
-
-	/// [`Self::connect_host`] on the user's word: its failure says why
-	/// whatever the host's notices ([`Host::asked`]).
-	fn connect_asked(&mut self, id: HostId) {
-		if let Some(host) = self.host_mut(id) {
-			host.asked = true;
-		}
-		self.connect_host(id);
 	}
 
 	/// Pairs with the host a "Connect from mobile" code names (the phone's
@@ -1526,7 +1524,6 @@ impl Session {
 		host.link.state = HostState::Connecting;
 		host.settable = false;
 		host.changed_key = None;
-		host.asked = true;
 		let tx = self.daemon.attempts.tx.clone();
 		let wake = self.wakes.wake.clone();
 		let options = remote::Options {
@@ -1560,7 +1557,7 @@ impl Session {
 				wake.wake();
 			});
 		if let Err(error) = spawned {
-			host_failed(self, id, error.to_string());
+			host_failed(self, id, ConnectReason::Explicit, error.to_string());
 		}
 		self.touch();
 	}
@@ -1731,7 +1728,6 @@ impl Session {
 			staged: None,
 			prefs: None,
 			shared: Vec::new(),
-			asked: false,
 		});
 		self.touch();
 		Ok(id)
@@ -1844,7 +1840,7 @@ impl Session {
 			self.touch();
 			return;
 		}
-		self.connect_asked(id);
+		self.connect_host(id, ConnectReason::Explicit);
 	}
 
 	/// Pins the new key host `id` presented when it was refused for a changed
@@ -1872,7 +1868,7 @@ impl Session {
 			self.touch();
 			return;
 		}
-		self.connect_asked(id);
+		self.connect_host(id, ConnectReason::Explicit);
 	}
 
 	/// Connects to host `id` again: a failed one afresh, one whose link is
@@ -1883,7 +1879,7 @@ impl Session {
 			return;
 		};
 		if host.link.failed() {
-			self.connect_asked(id);
+			self.connect_host(id, ConnectReason::Explicit);
 		} else if host.link.state.retryable()
 			&& let Some(client) = host.link.client()
 		{
@@ -1957,7 +1953,7 @@ impl Session {
 	}
 
 	/// Starts connecting to remote host `id` on a worker thread.
-	fn connect_host(&mut self, id: HostId) {
+	fn connect_host(&mut self, id: HostId, reason: ConnectReason) {
 		tracing::debug!(host = id, "remote daemon connection requested");
 		let own = self.window_key.clone();
 		let ephemeral = self.ephemeral;
@@ -2013,11 +2009,11 @@ impl Session {
 						Err(error) => result = Err(ConnectError::Protocol(error)),
 					}
 				}
-				let _ = tx.send(Attempt::Finished { host: id, result });
+				let _ = tx.send(Attempt::Finished { host: id, reason, result });
 				wake.wake();
 			});
 		if let Err(error) = spawned {
-			host_failed(self, id, error.to_string());
+			host_failed(self, id, reason, error.to_string());
 		}
 		self.touch();
 	}
@@ -2094,7 +2090,7 @@ impl Session {
 		{
 			tracing::warn!(host = id, error = %error, "cannot remember the host's window");
 		}
-		self.connect_host(id);
+		self.connect_host(id, ConnectReason::SwitchWindow);
 	}
 
 	/// Shows window `key` of the saved host at `address` in this window
@@ -2134,7 +2130,7 @@ impl Session {
 		if let Some(host) = self.host_mut(id) {
 			host.picked = picked;
 		}
-		self.connect_asked(id);
+		self.connect_host(id, ConnectReason::Explicit);
 		Ok(id)
 	}
 
@@ -2432,7 +2428,7 @@ impl Session {
 					return;
 				},
 			};
-			self.connect_host(id);
+			self.connect_host(id, ConnectReason::Restore);
 		}
 	}
 
@@ -2444,9 +2440,11 @@ impl Session {
 		}
 		let changed = !attempts.is_empty();
 		for attempt in attempts {
-			let (host, result, paired) = match attempt {
-				Attempt::Finished { host, result } => (host, result, None),
-				Attempt::Paired { host, result, name } => (host, result, Some(name)),
+			let (host, result, reason, paired) = match attempt {
+				Attempt::Finished { host, reason, result } => (host, result, reason, None),
+				Attempt::Paired { host, result, name } => {
+					(host, result, ConnectReason::Explicit, Some(name))
+				},
 				#[cfg(hosts)]
 				Attempt::Resuming { host, started } => {
 					if let Some(h) = self.host_mut(host) {
@@ -2561,7 +2559,7 @@ impl Session {
 							| ConnectError::Denied(_)
 							| ConnectError::NoCredentials(_)
 					);
-					host_failed(self, host, error.to_string());
+					host_failed(self, host, reason, error.to_string());
 					// An endpoint id names no machine ssh could reach.
 					if let Some(h) = self.host_mut(host) {
 						h.settable =
@@ -2569,10 +2567,6 @@ impl Session {
 						h.changed_key = changed;
 					}
 				},
-			}
-			// The attempt the user asked for is over, whichever way.
-			if let Some(h) = self.host_mut(host) {
-				h.asked = false;
 			}
 		}
 		if changed {
@@ -2729,30 +2723,31 @@ fn parse(address: &str) -> Result<HostSpec, String> {
 	address.trim().parse().map_err(|e| format!("{e}"))
 }
 
-/// Marks host `id` failed with `error` and says so.
+/// Keep the failure in Hosts even when the attempt doesn't warrant a toast.
 #[cfg(native)]
-fn host_failed(session: &mut Session, id: HostId, error: String) {
+fn host_failed(session: &mut Session, id: HostId, reason: ConnectReason, error: String) {
 	tracing::warn!(host = id, error = %error, "remote daemon connection failed");
+	let notify = match reason {
+		ConnectReason::Restore => false,
+		ConnectReason::SwitchWindow => session
+			.host(id)
+			.is_some_and(|h| session.host_notices(h.address())),
+		ConnectReason::Explicit => true,
+	};
 	let Some(host) = session.host_mut(id) else {
 		return;
 	};
-	host.link.state = HostState::Failed(error.clone());
-	let asked = std::mem::take(&mut host.asked);
-	let name = host.name.clone();
-	let address = host.address().to_owned();
-	if !asked && !session.host_notices(&address) {
-		session.touch();
-		return;
-	}
-	session.out.toasts.push(Toast {
+	let toast = notify.then(|| Toast {
 		level: stencil_kit::ToastLevel::Error,
 		text:  stencil_i18n::tr!(
 			"cli.session_hosts.could_not_connect_to",
-			name = stencil_i18n::Arg::display(&name),
+			name = stencil_i18n::Arg::display(&host.name),
 		),
-		sub:   error,
+		sub:   error.clone(),
 		pane:  None,
 	});
+	host.link.state = HostState::Failed(error);
+	session.out.toasts.extend(toast);
 }
 
 #[cfg(test)]

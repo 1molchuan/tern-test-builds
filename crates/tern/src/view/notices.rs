@@ -554,6 +554,9 @@ fn pane_of(id: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_platform::HostError;
+	use stencil_system::{Call, HasSystem as _, SystemEvent};
+
 	use super::*;
 
 	fn agents(needs_attention: bool, turn_finished: bool) -> AgentSettings {
@@ -822,6 +825,19 @@ mod tests {
 			due(&s, from, false, &both, &mut HashMap::new()).is_empty(),
 			"the host pushes its turns too"
 		);
+	}
+
+	#[test]
+	fn a_blocked_notification_does_not_raise_a_toast_but_a_failed_link_still_does() {
+		let mut app = Tern::new(session(AgentSettings::default()));
+		let refused = |call| SystemEvent::Failed {
+			call,
+			error: HostError::Failed(String::from("blocked by system settings")),
+		};
+		app.system_event(&refused(Call::Notify(String::from("pane:1"))));
+		assert!(app.ui.query_all(".toast").expect("toasts").is_empty());
+		app.system_event(&refused(Call::OpenUrl(String::from("https://example.org"))));
+		assert_eq!(app.ui.query_all(".toast").expect("toasts").len(), 1);
 	}
 
 	#[test]

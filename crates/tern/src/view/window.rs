@@ -1734,6 +1734,8 @@ impl HasSystem for Tern {
 			return;
 		};
 		let title = match call {
+			// A blocked background notification shouldn't become an in-app alert.
+			Call::Notify(_) => return,
 			Call::OpenPath(_) => stencil_i18n::tr!("core.window.could_not_open_the_file"),
 			Call::OpenUrl(_) => stencil_i18n::tr!("core.window.could_not_open_the_link"),
 			Call::RegisterShortcut(_) => {

@@ -96,6 +96,7 @@ versions (`src/changelog.rs`).
 - In a git checkout, Files, Changes and Branches & Tags are one-click tabs in the title bar above the Files pane (where it's tight the session button shows just its icon, and where there's still no room they're the header's dropdown); a click on the view shown hides the pane. Settings › Files › View tabs turns the dropdown back on
 - Settings › General › Updates can turn off automatic updates of omp, ovnfs and ABKit; Tern keeps managing them and installs a new build when you choose Check for updates
 - Settings › General › Updates can stop the release notes from opening after Tern updates; the palette's What's new still shows them
+- Tern no longer shows a pop-up when the system blocks a notification
 - Scripts without an extension are highlighted and get a language server from their `#!` line
 - File editors use language servers Zed downloaded when the host's PATH has none
 - A block's right-click menu is shorter: Split right and down share one row, its moves sit under Move, and an agent chat's leaves out the terminal's scrollback and Restart shell
@@ -159,6 +160,7 @@ versions (`src/changelog.rs`).
 
 #### Remote
 
+- If Tern can't reconnect to a saved host at launch, the error appears in Hosts instead of a pop-up
 - The host's log names the path when a file a remote client asked for can't be opened
 
 ### Fixed

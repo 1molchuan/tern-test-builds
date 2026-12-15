@@ -1,11 +1,8 @@
 use super::*;
 
-/// A host that cannot be reached says so unless its notices are off
-/// (all hosts', or that one's); a connection the user asked for says
-/// why it failed either way, once.
 #[test]
 #[cfg(native)]
-fn unreachable_hosts_stay_quiet_unless_the_user_asked() {
+fn restoring_a_host_is_silent_but_an_explicit_connection_always_reports_failure() {
 	let mut s =
 		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
 	let unreachable = || {
@@ -16,33 +13,32 @@ fn unreachable_hosts_stay_quiet_unless_the_user_asked() {
 		})
 	};
 	// Returns whether a failed attempt on `host` left a notice.
-	let fail = |s: &mut Session, host: HostId| {
+	let fail = |s: &mut Session, host: HostId, reason| {
 		s.out.toasts.clear();
 		s.daemon
 			.attempts
 			.tx
-			.send(Attempt::Finished { host, result: Err(unreachable()) })
+			.send(Attempt::Finished { host, reason, result: Err(unreachable()) })
 			.expect("sent");
 		assert!(s.poll_attempts(), "the attempt landed");
-		assert!(matches!(s.host(host).expect("the host").link.state, HostState::Failed(_)));
+		assert_eq!(
+			s.host(host).expect("the host").link.state,
+			HostState::Failed(unreachable().to_string())
+		);
 		!s.out.toasts.is_empty()
 	};
-	let loud = s.stage_host("me@loud").expect("a host");
-	let quiet = s.stage_host("me@quiet").expect("a host");
-	s.set_host_quiet("me@quiet", true);
-	assert!(fail(&mut s, loud), "notices are on");
-	assert!(!fail(&mut s, quiet), "this host's notices are quiet");
+	let host = s.stage_host("me@desk").expect("a host");
+	assert!(!fail(&mut s, host, ConnectReason::Restore), "silent even with notices on");
+	assert!(fail(&mut s, host, ConnectReason::SwitchWindow));
 
-	s.host_mut(quiet).expect("the host").asked = true;
-	assert!(fail(&mut s, quiet), "the user asked for this attempt");
-	assert!(!fail(&mut s, quiet), "the next one is the host's own again");
+	s.set_host_quiet("me@desk", true);
+	assert!(!fail(&mut s, host, ConnectReason::SwitchWindow));
+	assert!(fail(&mut s, host, ConnectReason::Explicit));
 
-	s.set_host_quiet("me@quiet", false);
+	s.set_host_quiet("me@desk", false);
 	s.settings.host_notices = false;
-	assert!(!fail(&mut s, loud), "every host's notices are off");
-	assert!(!fail(&mut s, quiet), "every host's notices are off");
-	s.host_mut(loud).expect("the host").asked = true;
-	assert!(fail(&mut s, loud), "the user asked for this attempt");
+	assert!(!fail(&mut s, host, ConnectReason::SwitchWindow));
+	assert!(fail(&mut s, host, ConnectReason::Explicit));
 }
 
 /// The hosts a host's machine shares are offered once each, by the
