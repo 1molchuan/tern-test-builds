@@ -597,8 +597,9 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	}
 }
 
-/* a tab whose title's pane works (deck.rs Deck::working; tabbar.rs,
-   vtabs.rs .working): a glint sweeps its title left to right, then rests,
+/* a tab whose title's pane's program says it works (deck.rs Deck::working; a
+   command running without saying so stays still; tabbar.rs, vtabs.rs
+   .working): a glint sweeps its title left to right, then rests,
    on the beat its working icon pulses to (deck.css tnFaceLive).
    The title dims to --t3 (--t2 on the active or hovered tab) under a --t1
    band: a 200% gradient whose band starts and ends just off either edge

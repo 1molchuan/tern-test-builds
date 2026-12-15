@@ -1,6 +1,7 @@
 @layer defaults;
 
-/* Scratch editors share a quiet sweep around the edge, never over the text. */
+/* Scratch editors share a quiet sweep around the edge as they open, never over the text, then the edge rests: a draft
+   left open draws nothing. */
 @scope (.tn-stage) {
 	.tn-draft-edge {
 	--tn-edge-stops:
@@ -8,7 +9,7 @@
 		rgb(from var(--accent) r g b/75%) 88%, rgb(from var(--accent) r g b/10%) 100%;
 	z-index: 12;
 	pointer-events: none;
-	animation: tnEdgeLap 7s steps(140, end) infinite;
+	animation: tnEdgeLap 7s steps(140, end);
 }
 
 .tn-draft-discard {

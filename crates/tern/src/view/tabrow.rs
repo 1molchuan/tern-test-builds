@@ -318,8 +318,14 @@ mod tests {
 		let mut doc = Document::new();
 		let body = doc.body();
 		let root = mount(&mut doc, body, 1, List::Bar);
-		let card =
-			Card { pane: 2, program: Program::Shell, icon: None, glyph: None, mark: None };
+		let card = Card {
+			pane:    2,
+			program: Program::Shell,
+			icon:    None,
+			glyph:   None,
+			mark:    None,
+			still:   false,
+		};
 		let mut deck = Deck { cards: vec![card], ..Deck::default() };
 		let mut faces = [card];
 		let paint = |doc: &mut Document, deck: &Deck, faces: &[Card]| {
@@ -346,7 +352,19 @@ mod tests {
 		paint(&mut doc, &deck, &faces);
 		assert!(doc.has_class(root, "working"));
 		assert!(doc.matches(tile, r#"[data-st="working"]"#));
+		assert!(doc.attr(tile, "data-still").is_none());
 		assert!(doc.attr(face, "data-st").is_none());
+
+		// A command its program says nothing about (an editor, a server)
+		// keeps the working mark but nothing on the tab moves.
+		deck.cards[0].still = true;
+		paint(&mut doc, &deck, &faces);
+		assert!(!doc.has_class(root, "working"));
+		assert!(doc.matches(tile, r#"[data-st="working"][data-still]"#));
+		deck.cards[0].still = false;
+		paint(&mut doc, &deck, &faces);
+		assert!(doc.has_class(root, "working"));
+		assert!(doc.attr(tile, "data-still").is_none());
 
 		faces[0].mark = Some(deck::Mark::Waiting);
 		paint(&mut doc, &deck, &faces);

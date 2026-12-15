@@ -741,6 +741,7 @@ body > .pop.closing {
 	&.done {
 		background: var(--ok);
 	}
+	/* it pings as it goes live, then holds: a dot left live for hours (a running command) draws nothing */
 	&.live {
 		background: var(--live);
 		&::after {
@@ -749,7 +750,7 @@ body > .pop.closing {
 			inset: 0;
 			border-radius: 50%;
 			background: var(--live);
-			animation: dotPing 1.6s var(--ease) infinite;
+			animation: dotPing 1.6s var(--ease) 3 both;
 		}
 	}
 }

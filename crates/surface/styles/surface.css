@@ -1385,11 +1385,12 @@
 	.sf-effort[data-level='max'] .arc {
 		opacity: 0;
 	}
+	/* the fire flickers as it catches, then burns still: the chip sits in an idle composer for hours */
 	.sf-effort[data-level='max'] .crown {
-		animation: sf-flame 1.4s var(--ease) 0.5s infinite;
+		animation: sf-flame 1.4s var(--ease) 0.5s 3;
 	}
 	.sf-effort[data-level='max'] .ember {
-		animation: sf-ember 0.9s var(--ease) 0.5s infinite alternate;
+		animation: sf-ember 0.9s var(--ease) 0.5s 4 alternate;
 	}
 }
 @keyframes sf-flame {

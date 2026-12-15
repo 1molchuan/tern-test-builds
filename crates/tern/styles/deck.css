@@ -117,8 +117,10 @@
 }
 
 /* ---------- state (deck.rs Mark): --st is the color of an icon's pane's
-   state, the most pressing one: its program working --accent, as any
-   running command does, pulsing (below); waiting on you --warn; a failure
+   state, the most pressing one: its program working --accent, pulsing
+   (below), and any other running command --accent, still (deck.rs
+   Card::still: nothing about it changes while it runs, so nothing draws);
+   waiting on you --warn; a failure
    --bad, its program's while it says so (the focused pane's too), a
    command's until seen; the bell, out of sight, --accent. A finish marks
    no tab (deck.rs Card::mark): the inbox keeps it.
@@ -144,7 +146,7 @@
    ahead of the face after it (--ahead, tabbar.rs), so the one beside the
    title keeps the beat. The gloss sweeps in 450 ms and holds still between
    sweeps. */
-.tn-face[data-st='working'] {
+.tn-face[data-st='working']:not([data-still]) {
 	animation: tnFaceLive 2.4s ease-in-out infinite;
 	animation-delay: calc(var(--ahead, 0) * -200ms);
 }
@@ -157,7 +159,7 @@
 		opacity: 0.2;
 	}
 }
-.tn-dk-c[data-st='working']::before {
+.tn-dk-c[data-st='working']:not([data-still])::before {
 	content: '';
 	position: absolute;
 	inset: 0;
@@ -215,7 +217,7 @@
 		transform 0.18s var(--out),
 		background-color 0.18s var(--ease);
 }
-.tn-dk-c[data-st='working']::after {
+.tn-dk-c[data-st='working']:not([data-still])::after {
 	animation: tnStLive 2.4s ease-in-out infinite;
 }
 @keyframes tnStLive {

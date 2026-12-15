@@ -45,10 +45,11 @@
 			.wg-run-disc {
 				fill: rgb(from var(--live) r g b / 18%);
 			}
+			/* it pulses as the command starts, then holds: a command left running draws nothing */
 			.wg-run-dot {
 				fill: var(--live);
 				opacity: 1;
-				animation: wg-run-pulse 1.6s var(--ease) infinite;
+				animation: wg-run-pulse 1.6s var(--ease) 3;
 			}
 		}
 		&.ok {
@@ -155,7 +156,7 @@
 		}
 		&.run {
 			fill: var(--live);
-			animation: wg-run-pulse 1.6s var(--ease) infinite;
+			animation: wg-run-pulse 1.6s var(--ease) 3;
 		}
 	}
 

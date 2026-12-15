@@ -72,6 +72,8 @@ versions (`src/changelog.rs`).
 - Blocks such as command lenses no longer stay drawn over a program that redraws the screen in place, such as `top`
 - Editors that show several cursors, such as Neovim's multicursor, show every cursor in the colors the editor sets
 - Dragging a board card moves it again, and no longer selects its title text
+- Tern no longer redraws nonstop while a pane runs an editor, SSH session or server: its tab and header marks pulse as it starts, then hold still
+- An omp chat at max thinking, a zoomed pane, an open draft and an idle Carly no longer keep animating, so an idle window uses no GPU
 
 #### omp & agent chats
 

@@ -178,6 +178,11 @@ pub struct Card {
 	/// that is old news on a tab, which the inbox keeps. `None` where the
 	/// surface around it says that already.
 	pub mark:    Option<Mark>,
+	/// Its [`Mark::Working`] is a command that runs without its program
+	/// saying it works ([`Pane::busy`] alone: an editor, a shell over SSH,
+	/// a server): the mark shows still (`data-still`, `deck.css`), as
+	/// nothing about it changes while it runs.
+	pub still:   bool,
 }
 
 impl Card {
@@ -190,6 +195,7 @@ impl Card {
 			icon: s.program_icon(p, program),
 			glyph: p.mark().map(|m| m.icon),
 			mark: Mark::of(p).filter(|&m| m != Mark::Done),
+			still: !p.working(),
 		}
 	}
 
@@ -256,14 +262,14 @@ impl Deck {
 			.position(|c| c.pane == pane)
 	}
 
-	/// Whether its front card's pane works ([`Mark::Working`]): the focused
-	/// leaf, which a tab's title names, so the tab lists shimmer the title
-	/// (`.working`, tabs.css).
+	/// Whether its front card's program says it works ([`Mark::Working`],
+	/// not [`Card::still`]): the focused leaf, which a tab's title names, so
+	/// the tab lists shimmer the title (`.working`, tabs.css).
 	pub fn working(&self) -> bool {
 		self
 			.cards
 			.first()
-			.is_some_and(|c| c.mark == Some(Mark::Working))
+			.is_some_and(|c| c.mark == Some(Mark::Working) && !c.still)
 	}
 
 	/// `text` set beside this deck: [`Card::beside`] its front card.
@@ -358,11 +364,9 @@ fn marked(doc: &mut Document, node: NodeId, card: &Card) {
 	}
 	doc.patch_attr(node, "data-program", card.program.key());
 	doc.patch_attr(node, "data-icon", card.icon.map(|i| i.name()));
-	set_mark(doc, node, card.mark);
-}
-
-fn set_mark(doc: &mut Document, node: NodeId, mark: Option<Mark>) {
-	doc.patch_attr(node, "data-st", mark.map(Mark::key));
+	doc.patch_attr(node, "data-st", card.mark.map(Mark::key));
+	let still = card.still && card.mark == Some(Mark::Working);
+	doc.patch_attr(node, "data-still", still.then_some(""));
 }
 
 /// Makes the icon `node` holds the whole of it, whatever size its context

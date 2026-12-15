@@ -3,7 +3,8 @@
 //! A ring fills
 //! clockwise one rung per level (`off` empty … `xhigh` five sixths), in the
 //! level's `thinking<Level>` color; at `max` it closes and catches fire, a
-//! crown of flames rising off the ring with an ember inside, both flickering.
+//! crown of flames rising off the ring with an ember inside, both flickering
+//! a few times as it catches, then burning still.
 //! `persistent` has no depth: an infinity loop replaces the ring. Any
 //! other level (`auto` before it resolves) is a dashed empty ring.
 //!

@@ -13,7 +13,7 @@ pub enum DotState {
 	/// Plain gray dot (`.sdot`).
 	#[default]
 	Idle,
-	/// Pinging live dot (`.sdot.live`).
+	/// Live dot, pinging a few times as it goes live (`.sdot.live`).
 	Live,
 	/// Green done dot (`.sdot.done`).
 	Done,

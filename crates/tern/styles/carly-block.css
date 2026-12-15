@@ -105,7 +105,9 @@
 			inset 0 0 0 1px light-dark(rgba(24, 26, 44, 0.1), var(--white-alpha-16)),
 			0 4px 12px -4px rgb(0 0 0/22%);
 
-		/* Her glyph's orbits, slow. */
+		/* Her glyph's orbits, slow, turning while she works (`.working`,
+		   block.rs) and holding still otherwise: a conversation left open
+		   draws nothing. */
 		.cy-blob {
 			position: absolute;
 			inset: 10px;
@@ -113,7 +115,7 @@
 			border-radius: 50%;
 			pointer-events: none;
 			transform: rotate(-30deg) scaleY(0.38);
-			animation: cyOrbit 9s linear infinite;
+			animation: cyOrbit 9s linear infinite paused;
 
 			&.b {
 				transform: rotate(30deg) scaleY(0.38);
@@ -127,6 +129,10 @@
 				animation-duration: 15s;
 				animation-delay: -7s;
 			}
+		}
+
+		&.working .cy-blob {
+			animation-play-state: running;
 		}
 	}
 

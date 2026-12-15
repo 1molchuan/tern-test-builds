@@ -263,6 +263,8 @@ struct BlockProps {
 	notice:    Option<String>,
 	link:      Option<(String, bool)>,
 	button:    Button,
+	/// She works ([`working`]): her avatar's orbits turn.
+	working:   bool,
 	voice:     bool,
 	talks:     bool,
 	dictation: Option<String>,
@@ -350,7 +352,7 @@ impl RetainedComponent for CarlyBlockPane {
 					</div>
 				</div>
 				<div class="cb-who">
-					<span class="cb-avatar" aria-hidden="true">
+					<span class="cb-avatar" class:working={p.working} aria-hidden="true">
 						<span class="cy-blob a"/><span class="cy-blob b"/><span class="cy-blob c"/>
 					</span>
 					<div class="cb-tag">
@@ -753,6 +755,7 @@ fn sync_view(ui: &mut Document, view: &mut CarlyView, carly: &Carly, around: &Ar
 		notice: carly.notice.clone(),
 		link: around.link.clone(),
 		button,
+		working: around.working,
 		voice: carly.voice.on,
 		talks: around.talks,
 		dictation,
