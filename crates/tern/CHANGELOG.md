@@ -203,6 +203,11 @@ versions (`src/changelog.rs`).
 - Closing several selected tabs with Confirm before closing on asks once for all of them and closes them all
 - A renamed or colored tab whose only pane you park comes back as that tab, name and color included
 
+#### Browser blocks
+
+- With a browser page focused, ⌘F's find field takes what you type instead of the page's own shortcuts
+- Key sequences such as ctrl+b>h work while a browser page has focus
+
 ## 0.9.56
 
 ### Fixed

@@ -290,6 +290,12 @@ impl Sequence {
 	}
 }
 
+/// Whether a key sequence is under way (`ctrl+b>h` after `ctrl+b`): its next
+/// key is the window's, so a page with the keyboard hands it back meanwhile.
+pub fn sequence_under_way(doc: &Document) -> bool {
+	Sequence::current(doc).is_some()
+}
+
 /// What a key press does in the keymap.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolved {

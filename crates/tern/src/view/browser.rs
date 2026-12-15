@@ -1186,12 +1186,19 @@ const fn sheet_covers(_: &Tern) -> bool {
 /// pages scripts drive, which stay live out of sight
 /// ([`super::automation::keep_live`]); whatever paints over a page covers it
 /// by itself (the window's driver blurs its still in). Keyboard focus goes
-/// to the focused browser block's page unless its address field or an
-/// overlay holds it, else back to the document. Browser pages zoom by the
+/// to the focused browser block's page unless its address field, the find
+/// bar, an overlay or a key sequence under way holds it, else back to the
+/// document. Browser pages zoom by the
 /// font size's `--tn-zoom` times the block's own page zoom.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
-	let (overlay, away) = (overlay_open(app), away(app));
+	// The find bar floating over the focused block keeps the keys it holds,
+	// and the window takes the next key of a sequence a chord began (a page
+	// with the keyboard would type `h` of `ctrl+b>h`).
+	let overlay = overlay_open(app)
+		|| super::find::has_focus(app)
+		|| super::keys::sequence_under_way(&app.ui);
+	let away = away(app);
 	let focus = app.session.focus_id();
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, session, .. } = app;
@@ -1313,6 +1320,28 @@ mod tests {
 		assert_eq!(after, super::super::zoom::factor(&app), "as the window's chrome");
 		Command::FontReset.run(&mut app);
 		assert_eq!(zoom(&mut app), 1.0, "⌘0 sets it back");
+	}
+
+	/// tern-sdk#423: ⌘F over a browser block takes the keys from the page,
+	/// so typing searches instead of running the page's own shortcuts.
+	#[test]
+	fn the_find_bar_takes_the_keys_from_the_focused_page() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		let focused = |app: &mut Tern| {
+			sync(app);
+			let page = web(&app, id)
+				.and_then(|web| web.page(&app.ui))
+				.expect("the block's view");
+			app.ui.web_slot(page).expect("its web view").focused
+		};
+		assert!(focused(&mut app), "the focused block's page has the keys");
+		Command::Find.run(&mut app);
+		app.render();
+		assert!(super::super::find::has_focus(&app), "⌘F focuses the find field");
+		assert!(!focused(&mut app), "the page gives up the keys to the find field");
 	}
 
 	#[test]
