@@ -96,9 +96,10 @@
 		border-radius: var(--ctl-r-touch);
 		font-size: 14px;
 	}
-	/* menus and popovers: iOS context menu rows */
+	/* menus and popovers: iOS context menu rows. They keep the interface
+	   zoom (--tn-zoom) like the panes around them; only the phone shell,
+	   which draws at 1, resets it (below). */
 	body > .pop {
-		zoom: 1;
 		.mi {
 			min-height: 44px;
 			gap: 12px;
@@ -216,6 +217,9 @@
 }
 /* the phone's floor: no text under 11 */
 @scope (:root.tn-phone) {
+	:scope:is(html) body > .pop {
+		zoom: 1;
+	}
 	:scope:is(html) :is(.sf-mt-lbl, .sf-mt-total, .pk-mark, .sf-text.sf-act) {
 		font-size: 11px;
 	}

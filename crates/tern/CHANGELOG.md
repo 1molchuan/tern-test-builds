@@ -147,6 +147,7 @@ versions (`src/changelog.rs`).
 - Tern on Android no longer keeps a CPU core busy while idle
 - The Add host sheet no longer shows text through its buttons, and This device stays on one line
 - On Android, a browser block's menu offers Open in browser instead of Open in Safari
+- Context menus on iPad and unfolded phones follow the interface size like the rest of the window, instead of drawing at full phone size
 
 #### macOS
 
