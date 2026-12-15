@@ -497,30 +497,39 @@ fn a_program_starts_with_the_open_file_limit_this_process_inherited() {
 
 #[test]
 fn a_program_inherits_no_descriptor_but_its_terminal() {
-	use std::os::fd::AsRawFd as _;
+	use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 
-	// Left open across `exec`, as a library may leave one.
-	const LEFT_OPEN: libc::c_int = 200;
+	// Left open across `exec`, as a library may leave one. Allocate a fresh
+	// slot so parallel tests can hold their own descriptors.
 	let null = std::fs::File::open("/dev/null").expect("open /dev/null");
-	// SAFETY: duplicates an open descriptor onto a number this test owns.
-	assert_eq!(unsafe { libc::dup2(null.as_raw_fd(), LEFT_OPEN) }, LEFT_OPEN);
-	let script = format!("[ -e /dev/fd/{LEFT_OPEN} ] && echo LEAKED || echo CLOSED");
-	let mut term = Terminal::spawn_command(
+	// SAFETY: `null` is open and F_DUPFD returns a fresh descriptor.
+	let fd = unsafe { libc::fcntl(null.as_raw_fd(), libc::F_DUPFD, 64) };
+	assert!(fd >= 64, "F_DUPFD: {}", std::io::Error::last_os_error());
+	let script = format!(
+		"if [ -e /dev/fd/{fd} ]; then echo LEAKED; elif [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then echo \
+		 READY; else echo NOTTY; fi"
+	);
+	let started = Terminal::spawn_command(
 		"/bin/sh",
 		&["-c", &script],
 		&std::env::temp_dir(),
 		40,
 		5,
 		stencil_thread::Wake::Noop,
-	)
-	.expect("spawn /bin/sh");
+	);
+	// SAFETY: checks whether the descriptor we opened is still ours after
+	// spawning.
+	assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, 0, "parent lost descriptor {fd}");
+	// SAFETY: F_DUPFD returned a fresh descriptor and it is still open.
+	let _held = unsafe { OwnedFd::from_raw_fd(fd) };
+	let mut term = started.expect("spawn /bin/sh");
 	let answered = wait_until(&mut term, Duration::from_secs(10), |term| {
 		let text = screen_text(term);
-		text.contains("CLOSED") || text.contains("LEAKED")
+		["READY", "LEAKED", "NOTTY"]
+			.iter()
+			.any(|word| text.contains(word))
 	});
-	// SAFETY: closes the descriptor this test opened.
-	unsafe { libc::close(LEFT_OPEN) };
-	assert!(answered && screen_text(&term).contains("CLOSED"), "{}", screen_text(&term));
+	assert!(answered && screen_text(&term).contains("READY"), "{}", screen_text(&term));
 }
 
 #[test]
@@ -554,44 +563,67 @@ fn a_program_whose_directory_is_gone_starts_at_home() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_program_starts_with_the_smallest_descriptor_table_however_large_this_processs_is() {
-	use std::os::fd::AsRawFd as _;
-
-	// Grows this process's table to 8192 slots.
-	const HIGH: libc::c_int = 4999;
-	// Before Linux 5.9 (no `close_range`) the child copies the whole table.
-	let none: libc::c_uint = libc::c_uint::MAX;
-	// SAFETY: closes nothing: the range starts past every descriptor.
-	if unsafe { libc::syscall(libc::SYS_close_range, none, none, 0) } != 0 {
-		return;
+fn a_program_inherits_no_descriptor_when_linux_close_range_is_limited() {
+	for flags_only in [true, false] {
+		// A seccomp filter applies to this thread and the processes it
+		// starts, not to other tests. It cannot be removed from the thread.
+		thread::spawn(move || {
+			let insn = |code: u32, jt, jf, k| libc::sock_filter { code: code as u16, jt, jf, k };
+			let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
+			let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+			let ret = libc::BPF_RET | libc::BPF_K;
+			let errno = if flags_only {
+				libc::EINVAL
+			} else {
+				libc::ENOSYS
+			};
+			// struct seccomp_data: syscall number at 0, args[2] at 32.
+			// `close_range` reads only the low word of the flags argument.
+			let flags_offset = if cfg!(target_endian = "little") {
+				32
+			} else {
+				36
+			};
+			let mut filter = [
+				insn(load, 0, 0, 0),
+				insn(equal, 0, 3, libc::SYS_close_range as u32),
+				insn(load, 0, 0, flags_offset),
+				insn(equal, u8::from(flags_only), 0, 0),
+				insn(ret, 0, 0, libc::SECCOMP_RET_ERRNO | errno as u32),
+				insn(ret, 0, 0, libc::SECCOMP_RET_ALLOW),
+			];
+			let program = libc::sock_fprog {
+				len:    u16::try_from(filter.len()).unwrap(),
+				filter: filter.as_mut_ptr(),
+			};
+			// SAFETY: both prctl calls affect only this thread; `program`
+			// names a live filter that PR_SET_SECCOMP copies.
+			unsafe {
+				let zero: libc::c_ulong = 0;
+				assert_eq!(
+					libc::prctl(libc::PR_SET_NO_NEW_PRIVS, zero + 1, zero, zero, zero),
+					0,
+					"PR_SET_NO_NEW_PRIVS: {}",
+					std::io::Error::last_os_error(),
+				);
+				assert_eq!(
+					libc::prctl(
+						libc::PR_SET_SECCOMP,
+						libc::c_ulong::from(libc::SECCOMP_MODE_FILTER),
+						&raw const program,
+						zero,
+						zero,
+					),
+					0,
+					"PR_SET_SECCOMP: {}",
+					std::io::Error::last_os_error(),
+				);
+			}
+			a_program_inherits_no_descriptor_but_its_terminal();
+		})
+		.join()
+		.unwrap();
 	}
-	let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-	// SAFETY: getrlimit fills the struct the pointer names.
-	assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) }, 0);
-	if limit.rlim_max <= 5000 {
-		return;
-	}
-	limit.rlim_cur = limit.rlim_cur.max(5000);
-	// SAFETY: raises this test process's own soft limit under its hard one.
-	assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) }, 0);
-	let null = std::fs::File::open("/dev/null").expect("open /dev/null");
-	// SAFETY: duplicates an open descriptor onto a number this test owns.
-	assert_eq!(unsafe { libc::dup2(null.as_raw_fd(), HIGH) }, HIGH);
-	// The shell's own table: `$$` is the program this process started.
-	let script = "set -- $(grep FDSize /proc/$$/status); printf 'TABLE[%s]\\n' \"$2\"";
-	let mut term = Terminal::spawn_command(
-		"/bin/sh",
-		&["-c", script],
-		&std::env::temp_dir(),
-		40,
-		5,
-		stencil_thread::Wake::Noop,
-	)
-	.expect("spawn /bin/sh");
-	let answered = wait_for_text(&mut term, "TABLE[", Duration::from_secs(10));
-	// SAFETY: closes the descriptor this test opened.
-	unsafe { libc::close(HIGH) };
-	assert!(answered && screen_text(&term).contains("TABLE[64]"), "{}", screen_text(&term));
 }
 
 #[test]
