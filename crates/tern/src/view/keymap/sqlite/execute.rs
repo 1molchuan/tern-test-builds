@@ -19,206 +19,111 @@
 //! | ⌘= ⌘− ⌘0 (editor focused) | zoom in, out, reset |
 //! | ⇧⌘C / ⌥⌘C (results focused) | copy with headers / as SQL |
 
+use stencil_macros::keymap;
+
 /// An Execute SQL action.
+#[keymap]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
 	/// Execute all statements, or the selected ones.
+	#[key(
+		label = "files_carly.keymap_sqlite_execute.execute_all_selected_sql",
+		keys = ["apple:cmd+enter", "pc:ctrl+enter", "f5", "apple:cmd+r", "pc:ctrl+r"],
+	)]
 	Execute,
 	/// Execute the statement on the caret's line.
+	#[key(label = "files_carly.keymap_sqlite_execute.execute_current_line", keys = ["shift+f5"])]
 	ExecuteLine,
 	/// Stop the running statements.
+	#[key(
+		label = "files_carly.keymap_sqlite_execute.stop_sql_execution",
+		keys = ["apple:cmd+.", "pc:ctrl+."],
+	)]
 	Stop,
 	/// A new SQL tab.
+	#[key(label = "files_carly.keymap_sqlite_execute.new_sql_tab", keys = ["ctrl+t"])]
 	NewTab,
 	/// Open SQL files into tabs.
+	#[key(
+		label = "files_carly.keymap_sqlite_execute.open_sql_file",
+		keys = ["apple:ctrl+shift+t", "pc:ctrl+o"],
+	)]
 	OpenFile,
 	/// Save the tab's SQL to its file (asks where when it has none).
+	#[key(label = "files_carly.keymap_sqlite_execute.save_sql_file")]
 	SaveFile,
 	/// Save the tab's SQL to a new file.
+	#[key(label = "files_carly.keymap_sqlite_execute.save_sql_file_as")]
 	SaveFileAs,
 	/// Close the SQL tab.
+	#[key(label = "files_carly.keymap_sqlite_execute.close_sql_tab", keys = ["ctrl+w"])]
 	CloseTab,
 	/// Rename the SQL tab.
+	#[key(label = "files_carly.keymap_sqlite_execute.rename_sql_tab")]
 	RenameTab,
 	/// Duplicate the SQL tab.
+	#[key(label = "files_carly.keymap_sqlite_execute.duplicate_sql_tab")]
 	DuplicateTab,
 	/// The next SQL tab.
+	#[key(label = "files_carly.keymap_sqlite_execute.next_sql_tab", keys = ["ctrl+tab"])]
 	NextTab,
 	/// The previous SQL tab.
+	#[key(label = "files_carly.keymap_sqlite_execute.previous_sql_tab", keys = ["ctrl+alt+tab"])]
 	PreviousTab,
 	/// Keyboard focus to the editor.
+	#[key(label = "files_carly.keymap_sqlite_execute.focus_sql_editor", keys = ["ctrl+page_up"])]
 	FocusEditor,
 	/// Keyboard focus to the results.
+	#[key(label = "files_carly.keymap_sqlite_execute.focus_sql_results", keys = ["ctrl+page_down"])]
 	FocusResults,
 	/// Open the completion list at the caret.
+	#[key(label = "files_carly.keymap_sqlite_execute.complete_sql", keys = ["ctrl+space"])]
 	Complete,
 	/// Larger editor text.
+	#[key(
+		label = "files_carly.keymap_sqlite_execute.zoom_sql_editor_in",
+		keys = ["apple:cmd+=", "apple:shift+cmd+=", "pc:ctrl+shift+equal"],
+	)]
 	ZoomIn,
 	/// Smaller editor text.
+	#[key(
+		label = "files_carly.keymap_sqlite_execute.zoom_sql_editor_out",
+		keys = ["cmd+-", "pc:ctrl+shift+minus"],
+	)]
 	ZoomOut,
 	/// The editor text at its set size.
+	#[key(
+		label = "files_carly.keymap_sqlite_execute.reset_sql_editor_zoom",
+		keys = ["apple:cmd+0", "pc:ctrl+shift+backspace"],
+	)]
 	ZoomReset,
 	/// Copy the selected results with their column names.
+	#[key(
+		id = "copy_with_headers",
+		label = "files_carly.keymap_sqlite_execute.copy_results_with_headers",
+		keys = ["apple:shift+cmd+c"],
+	)]
 	CopyHeaders,
 	/// Copy the selected results as `INSERT` statements.
+	#[key(
+		id = "copy_as_sql",
+		label = "files_carly.keymap_sqlite_execute.copy_results_as_sql",
+		keys = ["apple:alt+cmd+c"],
+	)]
 	CopySql,
 	/// Export the results to a CSV file.
+	#[key(label = "files_carly.keymap_sqlite_execute.export_results_to_csv")]
 	ExportCsv,
 	/// Export the results to a JSON file.
+	#[key(label = "files_carly.keymap_sqlite_execute.export_results_to_json")]
 	ExportJson,
 	/// Save the results' query as a view.
+	#[key(id = "save_as_view", label = "files_carly.keymap_sqlite_execute.save_results_as_view")]
 	SaveView,
 	/// Put the results beside the editor, or under it.
+	#[key(
+		id = "toggle_tiling",
+		label = "files_carly.keymap_sqlite_execute.results_beside_the_editor"
+	)]
 	Tiling,
 }
-
-impl Key {
-	/// Every action, in palette order.
-	pub const ALL: [Self; 24] = [
-		Self::Execute,
-		Self::ExecuteLine,
-		Self::Stop,
-		Self::NewTab,
-		Self::OpenFile,
-		Self::SaveFile,
-		Self::SaveFileAs,
-		Self::CloseTab,
-		Self::RenameTab,
-		Self::DuplicateTab,
-		Self::NextTab,
-		Self::PreviousTab,
-		Self::FocusEditor,
-		Self::FocusResults,
-		Self::Complete,
-		Self::ZoomIn,
-		Self::ZoomOut,
-		Self::ZoomReset,
-		Self::CopyHeaders,
-		Self::CopySql,
-		Self::ExportCsv,
-		Self::ExportJson,
-		Self::SaveView,
-		Self::Tiling,
-	];
-
-	/// Its name after `sqlite.execute.`.
-	pub const fn id(self) -> &'static str {
-		match self {
-			Self::Execute => "execute",
-			Self::ExecuteLine => "execute_line",
-			Self::Stop => "stop",
-			Self::NewTab => "new_tab",
-			Self::OpenFile => "open_file",
-			Self::SaveFile => "save_file",
-			Self::SaveFileAs => "save_file_as",
-			Self::CloseTab => "close_tab",
-			Self::RenameTab => "rename_tab",
-			Self::DuplicateTab => "duplicate_tab",
-			Self::NextTab => "next_tab",
-			Self::PreviousTab => "previous_tab",
-			Self::FocusEditor => "focus_editor",
-			Self::FocusResults => "focus_results",
-			Self::Complete => "complete",
-			Self::ZoomIn => "zoom_in",
-			Self::ZoomOut => "zoom_out",
-			Self::ZoomReset => "zoom_reset",
-			Self::CopyHeaders => "copy_with_headers",
-			Self::CopySql => "copy_as_sql",
-			Self::ExportCsv => "export_csv",
-			Self::ExportJson => "export_json",
-			Self::SaveView => "save_as_view",
-			Self::Tiling => "toggle_tiling",
-		}
-	}
-
-	/// What the palette and the Keyboard page call it.
-	pub fn label(self) -> std::borrow::Cow<'static, str> {
-		match self {
-			Self::Execute => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.execute_all_selected_sql")
-			},
-			Self::ExecuteLine => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.execute_current_line")
-			},
-			Self::Stop => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.stop_sql_execution"),
-			Self::NewTab => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.new_sql_tab"),
-			Self::OpenFile => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.open_sql_file"),
-			Self::SaveFile => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.save_sql_file"),
-			Self::SaveFileAs => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.save_sql_file_as")
-			},
-			Self::CloseTab => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.close_sql_tab"),
-			Self::RenameTab => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.rename_sql_tab"),
-			Self::DuplicateTab => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.duplicate_sql_tab")
-			},
-			Self::NextTab => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.next_sql_tab"),
-			Self::PreviousTab => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.previous_sql_tab")
-			},
-			Self::FocusEditor => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.focus_sql_editor")
-			},
-			Self::FocusResults => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.focus_sql_results")
-			},
-			Self::Complete => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.complete_sql"),
-			Self::ZoomIn => stencil_i18n::tr!("files_carly.keymap_sqlite_execute.zoom_sql_editor_in"),
-			Self::ZoomOut => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.zoom_sql_editor_out")
-			},
-			Self::ZoomReset => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.reset_sql_editor_zoom")
-			},
-			Self::CopyHeaders => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.copy_results_with_headers")
-			},
-			Self::CopySql => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.copy_results_as_sql")
-			},
-			Self::ExportCsv => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.export_results_to_csv")
-			},
-			Self::ExportJson => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.export_results_to_json")
-			},
-			Self::SaveView => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.save_results_as_view")
-			},
-			Self::Tiling => {
-				stencil_i18n::tr!("files_carly.keymap_sqlite_execute.results_beside_the_editor")
-			},
-		}
-	}
-}
-
-/// Default keys.
-pub const DEFAULTS: &[(&str, Key)] = &[
-	("apple:cmd+enter", Key::Execute),
-	("pc:ctrl+enter", Key::Execute),
-	("f5", Key::Execute),
-	("apple:cmd+r", Key::Execute),
-	("pc:ctrl+r", Key::Execute),
-	("shift+f5", Key::ExecuteLine),
-	("apple:cmd+.", Key::Stop),
-	("pc:ctrl+.", Key::Stop),
-	("ctrl+t", Key::NewTab),
-	// Ctrl+Shift+T opens a tab on PCs.
-	("apple:ctrl+shift+t", Key::OpenFile),
-	("pc:ctrl+o", Key::OpenFile),
-	("ctrl+w", Key::CloseTab),
-	("ctrl+tab", Key::NextTab),
-	("ctrl+alt+tab", Key::PreviousTab),
-	("ctrl+page_up", Key::FocusEditor),
-	("ctrl+page_down", Key::FocusResults),
-	("ctrl+space", Key::Complete),
-	("apple:cmd+=", Key::ZoomIn),
-	("apple:shift+cmd+=", Key::ZoomIn),
-	("pc:ctrl+shift+equal", Key::ZoomIn),
-	("cmd+-", Key::ZoomOut),
-	("pc:ctrl+shift+minus", Key::ZoomOut),
-	("apple:cmd+0", Key::ZoomReset),
-	("pc:ctrl+shift+backspace", Key::ZoomReset),
-	("apple:shift+cmd+c", Key::CopyHeaders),
-	("apple:alt+cmd+c", Key::CopySql),
-];

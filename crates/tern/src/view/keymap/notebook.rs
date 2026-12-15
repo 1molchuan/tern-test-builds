@@ -44,6 +44,8 @@
 //! | ⌘F / ⌥⌘F | both | find in the notebook / with replace (Tern's Find command opens it) |
 //! | ⌘⏎ | the Properties sheet's metadata editors | apply the JSON |
 
+use stencil_macros::keymap;
+
 use crate::session::notebook::Sheet;
 
 /// Where a chord's keys apply in the focused notebook block.
@@ -70,9 +72,6 @@ pub enum Twice {
 }
 
 impl Twice {
-	/// Every double press.
-	pub const ALL: [Self; 3] = [Self::Delete, Self::Interrupt, Self::Restart];
-
 	/// The chord a double press runs.
 	pub const fn chord(self) -> Chord {
 		match self {
@@ -84,504 +83,282 @@ impl Twice {
 }
 
 /// A notebook block action.
+#[keymap]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Chord {
 	/// Edit the selected cell (edit mode).
+	#[key(label = "files_carly.keymap_notebook.edit_cell", keys = ["enter"])]
 	Edit,
 	/// Leave the editor (command mode).
+	#[key(label = "files_carly.keymap_notebook.leave_cell_editor")]
 	Command,
 	/// Run the selected cells and select the one below (inserting a cell
 	/// at the end).
+	#[key(label = "files_carly.keymap_notebook.run_cell_select_below", keys = ["shift+enter"])]
 	RunSelectBelow,
 	/// Run the selected cells in place.
+	#[key(
+		label = "files_carly.keymap_notebook.run_selected_cells",
+		keys = ["ctrl+enter", "apple:cmd+enter"],
+	)]
 	Run,
 	/// Run the selected cells and insert a code cell below.
+	#[key(label = "files_carly.keymap_notebook.run_cell_insert_below", keys = ["alt+enter"])]
 	RunInsertBelow,
 	/// Run every cell.
+	#[key(label = "files_carly.keymap_notebook.run_all_cells")]
 	RunAll,
 	/// Run the cells above the selected one.
+	#[key(label = "files_carly.keymap_notebook.run_cells_above")]
 	RunAbove,
 	/// Run the selected cell and every one below it.
+	#[key(label = "files_carly.keymap_notebook.run_selected_cell_and_below")]
 	RunBelow,
 	/// Insert a code cell above.
+	#[key(label = "files_carly.keymap_notebook.insert_cell_above", keys = ["a"])]
 	InsertAbove,
 	/// Insert a code cell below.
+	#[key(label = "files_carly.keymap_notebook.insert_cell_below", keys = ["b"])]
 	InsertBelow,
 	/// Cut the selected cells.
+	#[key(label = "files_carly.keymap_notebook.cut_cells", keys = ["x"])]
 	Cut,
 	/// Copy the selected cells.
+	#[key(label = "files_carly.keymap_notebook.copy_cells", keys = ["c"])]
 	Copy,
 	/// Paste cells below the selection.
+	#[key(label = "files_carly.keymap_notebook.paste_cells_below", keys = ["v"])]
 	PasteBelow,
 	/// Paste cells above the selection.
+	#[key(label = "files_carly.keymap_notebook.paste_cells_above", keys = ["shift+v"])]
 	PasteAbove,
 	/// Duplicate the selected cells below them.
+	#[key(label = "files_carly.keymap_notebook.duplicate_cells")]
 	Duplicate,
 	/// Delete the selected cells.
+	#[key(label = "files_carly.keymap_notebook.delete_cells")]
 	Delete,
 	/// A double press's key ([`Twice`]).
+	#[key(
+		of = Twice::Delete,
+		id = "twice.delete",
+		label = "files_carly.keymap_notebook.delete_cells_press_twice",
+		keys = ["d"],
+	)]
+	#[key(
+		of = Twice::Interrupt,
+		id = "twice.interrupt",
+		label = "files_carly.keymap_notebook.interrupt_kernel_press_twice",
+		keys = ["i"],
+	)]
+	#[key(
+		of = Twice::Restart,
+		id = "twice.restart",
+		label = "files_carly.keymap_notebook.restart_kernel_press_twice",
+		keys = ["0"],
+	)]
 	Twice(Twice),
 	/// Undo the last cell operation.
+	#[key(label = "files_carly.keymap_notebook.undo_cell_operation", keys = ["z", "cmd+z"])]
 	Undo,
 	/// Redo the last undone cell operation.
+	#[key(
+		label = "files_carly.keymap_notebook.redo_cell_operation",
+		keys = ["shift+z", "apple:shift+cmd+z"],
+	)]
 	Redo,
 	/// Turn the selected cells into code.
+	#[key(label = "files_carly.keymap_notebook.change_to_code", keys = ["y"])]
 	ToCode,
 	/// Turn the selected cells into markdown.
+	#[key(label = "files_carly.keymap_notebook.change_to_markdown", keys = ["m"])]
 	ToMarkdown,
 	/// Turn the selected cells into raw cells.
+	#[key(label = "files_carly.keymap_notebook.change_to_raw", keys = ["r"])]
 	ToRaw,
 	/// Turn the selected cells into a markdown heading of this level
 	/// (1–6).
+	#[key(of = 1, id = "heading.1", label = "files_carly.keymap_notebook.heading_1", keys = ["1"])]
+	#[key(of = 2, id = "heading.2", label = "files_carly.keymap_notebook.heading_2", keys = ["2"])]
+	#[key(of = 3, id = "heading.3", label = "files_carly.keymap_notebook.heading_3", keys = ["3"])]
+	#[key(of = 4, id = "heading.4", label = "files_carly.keymap_notebook.heading_4", keys = ["4"])]
+	#[key(of = 5, id = "heading.5", label = "files_carly.keymap_notebook.heading_5", keys = ["5"])]
+	#[key(of = 6, id = "heading.6", label = "files_carly.keymap_notebook.heading_6", keys = ["6"])]
 	Heading(u8),
 	/// Select the cell above.
+	#[key(label = "files_carly.keymap_notebook.select_cell_above", keys = ["k", "up"])]
 	SelectAbove,
 	/// Select the cell below.
+	#[key(label = "files_carly.keymap_notebook.select_cell_below", keys = ["j", "down"])]
 	SelectBelow,
 	/// Extend the selection up.
+	#[key(
+		label = "files_carly.keymap_notebook.extend_selection_above",
+		keys = ["shift+k", "shift+up"],
+	)]
 	ExtendAbove,
 	/// Extend the selection down.
+	#[key(
+		label = "files_carly.keymap_notebook.extend_selection_below",
+		keys = ["shift+j", "shift+down"],
+	)]
 	ExtendBelow,
 	/// Select every cell.
+	#[key(label = "files_carly.keymap_notebook.select_all_cells", keys = ["cmd+a"])]
 	SelectAll,
 	/// Move the selected cells up.
+	#[key(label = "files_carly.keymap_notebook.move_cells_up", keys = ["ctrl+shift+up"])]
 	MoveUp,
 	/// Move the selected cells down.
+	#[key(label = "files_carly.keymap_notebook.move_cells_down", keys = ["ctrl+shift+down"])]
 	MoveDown,
 	/// Merge the selected cells (one selected: with the cell below).
+	#[key(label = "files_carly.keymap_notebook.merge_selected_cells", keys = ["shift+m"])]
 	Merge,
 	/// Merge the selected cell into the one above.
+	#[key(label = "files_carly.keymap_notebook.merge_cell_above")]
 	MergeAbove,
 	/// Merge the cell below into the selected one.
+	#[key(label = "files_carly.keymap_notebook.merge_cell_below")]
 	MergeBelow,
 	/// Split the edited cell at the caret.
+	#[key(
+		label = "files_carly.keymap_notebook.split_cell",
+		keys = ["apple:ctrl+shift+minus", "pc:ctrl+alt+minus"],
+	)]
 	Split,
 	/// Collapse or expand the selected cells' inputs.
+	#[key(label = "files_carly.keymap_notebook.collapse_input")]
 	CollapseInput,
 	/// Collapse or expand the selected cells' outputs.
+	#[key(label = "files_carly.keymap_notebook.collapse_output", keys = ["o"])]
 	CollapseOutput,
 	/// Scroll the selected cells' outputs, or let them grow.
+	#[key(label = "files_carly.keymap_notebook.scroll_output", keys = ["shift+o"])]
 	ScrollOutput,
 	/// Line numbers in the selected cells, on or off.
+	#[key(label = "files_carly.keymap_notebook.line_numbers", keys = ["l"])]
 	LineNumbers,
 	/// Line numbers in every cell, on or off.
+	#[key(label = "files_carly.keymap_notebook.line_numbers_in_all_cells", keys = ["shift+l"])]
 	AllLineNumbers,
 	/// Clear the selected cells' outputs.
+	#[key(label = "files_carly.keymap_notebook.clear_cell_output")]
 	ClearOutput,
 	/// Clear every cell's outputs.
+	#[key(label = "files_carly.keymap_notebook.clear_all_outputs")]
 	ClearAll,
 	/// Interrupt the kernel.
+	#[key(label = "files_carly.keymap_notebook.interrupt_kernel")]
 	Interrupt,
 	/// Restart the kernel (asks first unless the setting is off).
+	#[key(label = "files_carly.keymap_notebook.restart_kernel")]
 	Restart,
 	/// Restart the kernel and clear every output.
+	#[key(label = "files_carly.keymap_notebook.restart_kernel_and_clear_outputs")]
 	RestartClear,
 	/// Restart the kernel and run every cell.
+	#[key(label = "files_carly.keymap_notebook.restart_kernel_and_run_all")]
 	RestartRunAll,
 	/// Shut the kernel down.
+	#[key(label = "files_carly.keymap_notebook.shut_down_kernel")]
 	Shutdown,
 	/// Choose the interpreter the kernel runs.
+	#[key(label = "files_carly.keymap_notebook.change_interpreter")]
 	Interpreter,
 	/// Save the notebook (and its checkpoint).
+	#[key(label = "files_carly.keymap_notebook.save_notebook", keys = ["cmd+s"])]
 	Save,
 	/// Save from command mode's plain key (S), which edit mode types.
+	#[key(label = "files_carly.keymap_notebook.save_notebook_command_mode", keys = ["s"])]
 	SaveKey,
 	/// Save the notebook to another file and go on there.
+	#[key(label = "files_carly.keymap_notebook.save_notebook_as")]
 	SaveAs,
 	/// Rename the notebook's file.
+	#[key(label = "files_carly.keymap_notebook.rename_notebook")]
 	Rename,
 	/// Go back to the last checkpoint.
+	#[key(label = "files_carly.keymap_notebook.revert_notebook_to_checkpoint")]
 	RevertCheckpoint,
 	/// Read the notebook from disk again.
+	#[key(label = "files_carly.keymap_notebook.reload_notebook_from_disk")]
 	Reload,
 	/// Export as a Python script.
+	#[key(label = "files_carly.keymap_notebook.export_notebook_as_python")]
 	ExportPython,
 	/// Export as Markdown (images beside it).
+	#[key(label = "files_carly.keymap_notebook.export_notebook_as_markdown")]
 	ExportMarkdown,
 	/// Export as a static HTML page.
+	#[key(label = "files_carly.keymap_notebook.export_notebook_as_html")]
 	ExportHtml,
 	/// Scroll the notebook down a page.
+	#[key(label = "files_carly.keymap_notebook.scroll_notebook_down", keys = ["space"])]
 	ScrollDown,
 	/// Scroll the notebook up a page.
+	#[key(label = "files_carly.keymap_notebook.scroll_notebook_up", keys = ["shift+space"])]
 	ScrollUp,
 	/// Larger notebook text.
+	#[key(
+		label = "files_carly.keymap_notebook.zoom_notebook_in",
+		keys = ["apple:cmd+=", "apple:shift+cmd+=", "pc:ctrl+shift+equal"],
+	)]
 	ZoomIn,
 	/// Smaller notebook text.
+	#[key(label = "files_carly.keymap_notebook.zoom_notebook_out", keys = ["cmd+-"])]
 	ZoomOut,
 	/// The notebook text at the terminal's size.
+	#[key(
+		label = "files_carly.keymap_notebook.reset_notebook_zoom",
+		keys = ["apple:cmd+0", "pc:ctrl+shift+backspace"],
+	)]
 	ZoomReset,
 	/// Show or hide a right sheet.
+	#[key(
+		of = Sheet::Contents,
+		id = "sheet.contents",
+		label = "files_carly.keymap_notebook.table_of_contents",
+	)]
+	#[key(
+		of = Sheet::Properties,
+		id = "sheet.properties",
+		label = "files_carly.keymap_notebook.cell_properties",
+	)]
+	#[key(
+		of = Sheet::Variables,
+		id = "sheet.variables",
+		label = "files_carly.keymap_notebook.variables",
+	)]
+	#[key(
+		of = Sheet::Help,
+		id = "sheet.help",
+		label = "files_carly.keymap_notebook.contextual_help",
+	)]
 	Sheet(Sheet),
 	/// The keyboard shortcuts (Preferences › Keyboard on the notebook
 	/// chords).
+	#[key(label = "files_carly.keymap_notebook.notebook_keyboard_shortcuts", keys = ["h"])]
 	Shortcuts,
 	/// Find and replace across the notebook's cells.
+	#[key(label = "files_carly.keymap_notebook.find_and_replace_in_notebook", keys = ["alt+cmd+f"])]
 	FindReplace,
 	/// Apply the metadata JSON being edited in the Properties sheet.
+	#[key(
+		label = "files_carly.keymap_notebook.apply_metadata",
+		keys = ["apple:cmd+enter", "pc:ctrl+enter"],
+	)]
 	ApplyMetadata,
 	/// Complete at the caret from the kernel (with something before the
 	/// caret on its line; else ⇥ indents).
+	#[key(label = "files_carly.keymap_notebook.complete", keys = ["tab"])]
 	Complete,
 	/// The inspection tooltip at the caret (a second press expands it).
+	#[key(label = "files_carly.keymap_notebook.show_inspection_tooltip", keys = ["shift+tab"])]
 	Inspect,
 }
 
-/// Every default binding: keys as [`super::DEFAULTS`] spells them (`pc:`
-/// and `apple:` rows too) with their chord.
-const DEFAULTS: &[(&str, Chord)] = &[
-	("enter", Chord::Edit),
-	("shift+enter", Chord::RunSelectBelow),
-	("ctrl+enter", Chord::Run),
-	("apple:cmd+enter", Chord::Run),
-	("alt+enter", Chord::RunInsertBelow),
-	("a", Chord::InsertAbove),
-	("b", Chord::InsertBelow),
-	("x", Chord::Cut),
-	("c", Chord::Copy),
-	("v", Chord::PasteBelow),
-	("shift+v", Chord::PasteAbove),
-	("d", Chord::Twice(Twice::Delete)),
-	("z", Chord::Undo),
-	("cmd+z", Chord::Undo),
-	("shift+z", Chord::Redo),
-	("apple:shift+cmd+z", Chord::Redo),
-	("y", Chord::ToCode),
-	("m", Chord::ToMarkdown),
-	("r", Chord::ToRaw),
-	("1", Chord::Heading(1)),
-	("2", Chord::Heading(2)),
-	("3", Chord::Heading(3)),
-	("4", Chord::Heading(4)),
-	("5", Chord::Heading(5)),
-	("6", Chord::Heading(6)),
-	("k", Chord::SelectAbove),
-	("up", Chord::SelectAbove),
-	("j", Chord::SelectBelow),
-	("down", Chord::SelectBelow),
-	("shift+k", Chord::ExtendAbove),
-	("shift+up", Chord::ExtendAbove),
-	("shift+j", Chord::ExtendBelow),
-	("shift+down", Chord::ExtendBelow),
-	("ctrl+shift+up", Chord::MoveUp),
-	("ctrl+shift+down", Chord::MoveDown),
-	("shift+m", Chord::Merge),
-	// Ctrl+Shift+− shrinks the font on PCs, ahead of this.
-	("apple:ctrl+shift+minus", Chord::Split),
-	("pc:ctrl+alt+minus", Chord::Split),
-	("i", Chord::Twice(Twice::Interrupt)),
-	("0", Chord::Twice(Twice::Restart)),
-	("l", Chord::LineNumbers),
-	("shift+l", Chord::AllLineNumbers),
-	("o", Chord::CollapseOutput),
-	("shift+o", Chord::ScrollOutput),
-	("s", Chord::SaveKey),
-	("cmd+s", Chord::Save),
-	("space", Chord::ScrollDown),
-	("shift+space", Chord::ScrollUp),
-	("cmd+a", Chord::SelectAll),
-	("h", Chord::Shortcuts),
-	("apple:cmd+=", Chord::ZoomIn),
-	("apple:shift+cmd+=", Chord::ZoomIn),
-	("pc:ctrl+shift+equal", Chord::ZoomIn),
-	("cmd+-", Chord::ZoomOut),
-	("apple:cmd+0", Chord::ZoomReset),
-	("pc:ctrl+shift+backspace", Chord::ZoomReset),
-	("alt+cmd+f", Chord::FindReplace),
-	("apple:cmd+enter", Chord::ApplyMetadata),
-	("pc:ctrl+enter", Chord::ApplyMetadata),
-	("tab", Chord::Complete),
-	("shift+tab", Chord::Inspect),
-];
-
-/// Every default binding: keys as [`super::DEFAULTS`] spells them (`pc:`
-/// and `apple:` rows too) with their chord.
-pub fn defaults() -> impl Iterator<Item = (&'static str, Chord)> {
-	DEFAULTS.iter().copied()
-}
-
 impl Chord {
-	/// Every chord, in palette order.
-	pub fn all() -> Vec<Self> {
-		let mut all = vec![
-			Self::Edit,
-			Self::Command,
-			Self::RunSelectBelow,
-			Self::Run,
-			Self::RunInsertBelow,
-			Self::RunAll,
-			Self::RunAbove,
-			Self::RunBelow,
-			Self::InsertAbove,
-			Self::InsertBelow,
-			Self::Cut,
-			Self::Copy,
-			Self::PasteBelow,
-			Self::PasteAbove,
-			Self::Duplicate,
-			Self::Delete,
-		];
-		all.extend(Twice::ALL.map(Self::Twice));
-		all.extend([Self::Undo, Self::Redo, Self::ToCode, Self::ToMarkdown, Self::ToRaw]);
-		all.extend((1..=6).map(Self::Heading));
-		all.extend([
-			Self::SelectAbove,
-			Self::SelectBelow,
-			Self::ExtendAbove,
-			Self::ExtendBelow,
-			Self::SelectAll,
-			Self::MoveUp,
-			Self::MoveDown,
-			Self::Merge,
-			Self::MergeAbove,
-			Self::MergeBelow,
-			Self::Split,
-			Self::CollapseInput,
-			Self::CollapseOutput,
-			Self::ScrollOutput,
-			Self::LineNumbers,
-			Self::AllLineNumbers,
-			Self::ClearOutput,
-			Self::ClearAll,
-			Self::Interrupt,
-			Self::Restart,
-			Self::RestartClear,
-			Self::RestartRunAll,
-			Self::Shutdown,
-			Self::Interpreter,
-			Self::Save,
-			Self::SaveKey,
-			Self::SaveAs,
-			Self::Rename,
-			Self::RevertCheckpoint,
-			Self::Reload,
-			Self::ExportPython,
-			Self::ExportMarkdown,
-			Self::ExportHtml,
-			Self::ScrollDown,
-			Self::ScrollUp,
-			Self::ZoomIn,
-			Self::ZoomOut,
-			Self::ZoomReset,
-		]);
-		all.extend(Sheet::ALL.map(Self::Sheet));
-		all.extend([
-			Self::Shortcuts,
-			Self::FindReplace,
-			Self::ApplyMetadata,
-			Self::Complete,
-			Self::Inspect,
-		]);
-		all
-	}
-
-	/// Its name after `notebook.` (`run`, `heading.2`, `sheet.contents`).
-	pub fn id(self) -> String {
-		let fixed = match self {
-			Self::Edit => "edit",
-			Self::Command => "command",
-			Self::RunSelectBelow => "run_select_below",
-			Self::Run => "run",
-			Self::RunInsertBelow => "run_insert_below",
-			Self::RunAll => "run_all",
-			Self::RunAbove => "run_above",
-			Self::RunBelow => "run_below",
-			Self::InsertAbove => "insert_above",
-			Self::InsertBelow => "insert_below",
-			Self::Cut => "cut",
-			Self::Copy => "copy",
-			Self::PasteBelow => "paste_below",
-			Self::PasteAbove => "paste_above",
-			Self::Duplicate => "duplicate",
-			Self::Delete => "delete",
-			Self::Twice(Twice::Delete) => "twice.delete",
-			Self::Twice(Twice::Interrupt) => "twice.interrupt",
-			Self::Twice(Twice::Restart) => "twice.restart",
-			Self::Undo => "undo",
-			Self::Redo => "redo",
-			Self::ToCode => "to_code",
-			Self::ToMarkdown => "to_markdown",
-			Self::ToRaw => "to_raw",
-			Self::Heading(level) => return format!("heading.{level}"),
-			Self::SelectAbove => "select_above",
-			Self::SelectBelow => "select_below",
-			Self::ExtendAbove => "extend_above",
-			Self::ExtendBelow => "extend_below",
-			Self::SelectAll => "select_all",
-			Self::MoveUp => "move_up",
-			Self::MoveDown => "move_down",
-			Self::Merge => "merge",
-			Self::MergeAbove => "merge_above",
-			Self::MergeBelow => "merge_below",
-			Self::Split => "split",
-			Self::CollapseInput => "collapse_input",
-			Self::CollapseOutput => "collapse_output",
-			Self::ScrollOutput => "scroll_output",
-			Self::LineNumbers => "line_numbers",
-			Self::AllLineNumbers => "all_line_numbers",
-			Self::ClearOutput => "clear_output",
-			Self::ClearAll => "clear_all",
-			Self::Interrupt => "interrupt",
-			Self::Restart => "restart",
-			Self::RestartClear => "restart_clear",
-			Self::RestartRunAll => "restart_run_all",
-			Self::Shutdown => "shutdown",
-			Self::Interpreter => "interpreter",
-			Self::Save => "save",
-			Self::SaveKey => "save_key",
-			Self::SaveAs => "save_as",
-			Self::Rename => "rename",
-			Self::RevertCheckpoint => "revert_checkpoint",
-			Self::Reload => "reload",
-			Self::ExportPython => "export_python",
-			Self::ExportMarkdown => "export_markdown",
-			Self::ExportHtml => "export_html",
-			Self::ScrollDown => "scroll_down",
-			Self::ScrollUp => "scroll_up",
-			Self::ZoomIn => "zoom_in",
-			Self::ZoomOut => "zoom_out",
-			Self::ZoomReset => "zoom_reset",
-			Self::Sheet(sheet) => return format!("sheet.{}", sheet.code()),
-			Self::Shortcuts => "shortcuts",
-			Self::FindReplace => "find_replace",
-			Self::ApplyMetadata => "apply_metadata",
-			Self::Complete => "complete",
-			Self::Inspect => "inspect",
-		};
-		String::from(fixed)
-	}
-
-	/// The chord [`Chord::id`] names.
-	pub fn from_id(id: &str) -> Option<Self> {
-		Self::all().into_iter().find(|c| c.id() == id)
-	}
-
-	/// What the palette and the Keyboard page call it.
-	pub fn label(self) -> std::borrow::Cow<'static, str> {
-		match self {
-			Self::Edit => stencil_i18n::tr!("files_carly.keymap_notebook.edit_cell"),
-			Self::Command => stencil_i18n::tr!("files_carly.keymap_notebook.leave_cell_editor"),
-			Self::RunSelectBelow => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.run_cell_select_below")
-			},
-			Self::Run => stencil_i18n::tr!("files_carly.keymap_notebook.run_selected_cells"),
-			Self::RunInsertBelow => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.run_cell_insert_below")
-			},
-			Self::RunAll => stencil_i18n::tr!("files_carly.keymap_notebook.run_all_cells"),
-			Self::RunAbove => stencil_i18n::tr!("files_carly.keymap_notebook.run_cells_above"),
-			Self::RunBelow => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.run_selected_cell_and_below")
-			},
-			Self::InsertAbove => stencil_i18n::tr!("files_carly.keymap_notebook.insert_cell_above"),
-			Self::InsertBelow => stencil_i18n::tr!("files_carly.keymap_notebook.insert_cell_below"),
-			Self::Cut => stencil_i18n::tr!("files_carly.keymap_notebook.cut_cells"),
-			Self::Copy => stencil_i18n::tr!("files_carly.keymap_notebook.copy_cells"),
-			Self::PasteBelow => stencil_i18n::tr!("files_carly.keymap_notebook.paste_cells_below"),
-			Self::PasteAbove => stencil_i18n::tr!("files_carly.keymap_notebook.paste_cells_above"),
-			Self::Duplicate => stencil_i18n::tr!("files_carly.keymap_notebook.duplicate_cells"),
-			Self::Delete => stencil_i18n::tr!("files_carly.keymap_notebook.delete_cells"),
-			Self::Twice(Twice::Delete) => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.delete_cells_press_twice")
-			},
-			Self::Twice(Twice::Interrupt) => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.interrupt_kernel_press_twice")
-			},
-			Self::Twice(Twice::Restart) => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_press_twice")
-			},
-			Self::Undo => stencil_i18n::tr!("files_carly.keymap_notebook.undo_cell_operation"),
-			Self::Redo => stencil_i18n::tr!("files_carly.keymap_notebook.redo_cell_operation"),
-			Self::ToCode => stencil_i18n::tr!("files_carly.keymap_notebook.change_to_code"),
-			Self::ToMarkdown => stencil_i18n::tr!("files_carly.keymap_notebook.change_to_markdown"),
-			Self::ToRaw => stencil_i18n::tr!("files_carly.keymap_notebook.change_to_raw"),
-			Self::Heading(1) => stencil_i18n::tr!("files_carly.keymap_notebook.heading_1"),
-			Self::Heading(2) => stencil_i18n::tr!("files_carly.keymap_notebook.heading_2"),
-			Self::Heading(3) => stencil_i18n::tr!("files_carly.keymap_notebook.heading_3"),
-			Self::Heading(4) => stencil_i18n::tr!("files_carly.keymap_notebook.heading_4"),
-			Self::Heading(5) => stencil_i18n::tr!("files_carly.keymap_notebook.heading_5"),
-			Self::Heading(_) => stencil_i18n::tr!("files_carly.keymap_notebook.heading_6"),
-			Self::SelectAbove => stencil_i18n::tr!("files_carly.keymap_notebook.select_cell_above"),
-			Self::SelectBelow => stencil_i18n::tr!("files_carly.keymap_notebook.select_cell_below"),
-			Self::ExtendAbove => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.extend_selection_above")
-			},
-			Self::ExtendBelow => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.extend_selection_below")
-			},
-			Self::SelectAll => stencil_i18n::tr!("files_carly.keymap_notebook.select_all_cells"),
-			Self::MoveUp => stencil_i18n::tr!("files_carly.keymap_notebook.move_cells_up"),
-			Self::MoveDown => stencil_i18n::tr!("files_carly.keymap_notebook.move_cells_down"),
-			Self::Merge => stencil_i18n::tr!("files_carly.keymap_notebook.merge_selected_cells"),
-			Self::MergeAbove => stencil_i18n::tr!("files_carly.keymap_notebook.merge_cell_above"),
-			Self::MergeBelow => stencil_i18n::tr!("files_carly.keymap_notebook.merge_cell_below"),
-			Self::Split => stencil_i18n::tr!("files_carly.keymap_notebook.split_cell"),
-			Self::CollapseInput => stencil_i18n::tr!("files_carly.keymap_notebook.collapse_input"),
-			Self::CollapseOutput => stencil_i18n::tr!("files_carly.keymap_notebook.collapse_output"),
-			Self::ScrollOutput => stencil_i18n::tr!("files_carly.keymap_notebook.scroll_output"),
-			Self::LineNumbers => stencil_i18n::tr!("files_carly.keymap_notebook.line_numbers"),
-			Self::AllLineNumbers => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.line_numbers_in_all_cells")
-			},
-			Self::ClearOutput => stencil_i18n::tr!("files_carly.keymap_notebook.clear_cell_output"),
-			Self::ClearAll => stencil_i18n::tr!("files_carly.keymap_notebook.clear_all_outputs"),
-			Self::Interrupt => stencil_i18n::tr!("files_carly.keymap_notebook.interrupt_kernel"),
-			Self::Restart => stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel"),
-			Self::RestartClear => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_and_clear_outputs")
-			},
-			Self::RestartRunAll => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_and_run_all")
-			},
-			Self::Shutdown => stencil_i18n::tr!("files_carly.keymap_notebook.shut_down_kernel"),
-			Self::Interpreter => stencil_i18n::tr!("files_carly.keymap_notebook.change_interpreter"),
-			Self::Save => stencil_i18n::tr!("files_carly.keymap_notebook.save_notebook"),
-			Self::SaveKey => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.save_notebook_command_mode")
-			},
-			Self::SaveAs => stencil_i18n::tr!("files_carly.keymap_notebook.save_notebook_as"),
-			Self::Rename => stencil_i18n::tr!("files_carly.keymap_notebook.rename_notebook"),
-			Self::RevertCheckpoint => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.revert_notebook_to_checkpoint")
-			},
-			Self::Reload => stencil_i18n::tr!("files_carly.keymap_notebook.reload_notebook_from_disk"),
-			Self::ExportPython => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_python")
-			},
-			Self::ExportMarkdown => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_markdown")
-			},
-			Self::ExportHtml => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_html")
-			},
-			Self::ScrollDown => stencil_i18n::tr!("files_carly.keymap_notebook.scroll_notebook_down"),
-			Self::ScrollUp => stencil_i18n::tr!("files_carly.keymap_notebook.scroll_notebook_up"),
-			Self::ZoomIn => stencil_i18n::tr!("files_carly.keymap_notebook.zoom_notebook_in"),
-			Self::ZoomOut => stencil_i18n::tr!("files_carly.keymap_notebook.zoom_notebook_out"),
-			Self::ZoomReset => stencil_i18n::tr!("files_carly.keymap_notebook.reset_notebook_zoom"),
-			Self::Sheet(Sheet::Contents) => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.table_of_contents")
-			},
-			Self::Sheet(Sheet::Properties) => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.cell_properties")
-			},
-			Self::Sheet(Sheet::Variables) => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.variables")
-			},
-			Self::Sheet(Sheet::Help) => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.contextual_help")
-			},
-			Self::Shortcuts => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.notebook_keyboard_shortcuts")
-			},
-			Self::FindReplace => {
-				stencil_i18n::tr!("files_carly.keymap_notebook.find_and_replace_in_notebook")
-			},
-			Self::ApplyMetadata => stencil_i18n::tr!("files_carly.keymap_notebook.apply_metadata"),
-			Self::Complete => stencil_i18n::tr!("files_carly.keymap_notebook.complete"),
-			Self::Inspect => stencil_i18n::tr!("files_carly.keymap_notebook.show_inspection_tooltip"),
-		}
-	}
-
 	/// Where its keys apply ([`Mode`]); the palette and menus run any chord
 	/// in either mode.
 	pub const fn mode(self) -> Mode {
@@ -625,22 +402,5 @@ impl Chord {
 			Self::Command | Self::Split | Self::Complete | Self::Inspect => Mode::Edit,
 			_ => Mode::Any,
 		}
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::Chord;
-
-	#[test]
-	fn chord_names_round_trip_and_are_unique() {
-		let all = Chord::all();
-		for chord in &all {
-			assert_eq!(Chord::from_id(&chord.id()), Some(*chord), "{}", chord.id());
-		}
-		let mut ids: Vec<String> = all.iter().map(|c| c.id()).collect();
-		ids.sort();
-		ids.dedup();
-		assert_eq!(ids.len(), all.len(), "two chords share a name");
 	}
 }

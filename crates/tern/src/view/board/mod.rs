@@ -214,7 +214,7 @@ pub fn palette_chords(app: &Tern) -> Vec<BoardChord> {
 	if m.phase != Phase::Ready {
 		return vec![BoardChord::OpenMarkdown];
 	}
-	BoardChord::all()
+	BoardChord::ALL.to_vec()
 }
 
 /// A chord's tooltip: its label and keys (`New card below  N`).

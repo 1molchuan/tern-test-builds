@@ -1206,13 +1206,7 @@ fn flips_mirror_about_the_selection_center() {
 }
 
 #[test]
-fn commands_have_unique_names_and_default_keys() {
-	let mut ids: Vec<&str> = Command::ALL.iter().map(|c| c.id()).collect();
-	ids.sort_unstable();
-	let n = ids.len();
-	ids.dedup();
-	assert_eq!(ids.len(), n);
-	assert_eq!(Command::from_id("bring_to_front"), Some(Command::BringToFront));
+fn commands_have_default_keys() {
 	let key = |c: char, m: Modifiers| Command::from_key(&Key::Char(c), m);
 	assert_eq!(key('r', NONE), Some(Command::Tool(Tool::Geo(Form::Rect))));
 	assert_eq!(key('q', NONE), Some(Command::ToggleToolLock));

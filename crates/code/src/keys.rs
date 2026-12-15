@@ -11,8 +11,8 @@
 //! line's leading spaces deletes back to the previous indent stop, and a `)`
 //! `]` `}` typed after nothing but blanks takes its opener's indentation. The
 //! chords below have no text-system command, so the view takes them from
-//! the key press itself (`CodePolicy::chord`, by default
-//! [`chord`] over [`DEFAULTS`]; a host that rebinds keys names chords by
+//! the key press itself (`CodePolicy::chord`, by default [`chord`] over
+//! [`Chord::DEFAULTS`]; a host that rebinds keys names chords by
 //! [`Chord::id`]); the host sees every key first and keeps its own chords
 //! (`CodePolicy::keeps`).
 //!
@@ -87,200 +87,141 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
+use stencil_macros::keymap;
 use stencil_ui::{KeyPress, Shortcut};
 
-/// An editor chord ([`chord`]).
+/// An editor chord ([`chord`]), named in a host's keymap by [`Chord::id`]
+/// (`add_next_occurrence`).
+///
+/// One default key binds two chords only where the view picks one by its
+/// layout: ⌘⏎ leaves an inline view and opens a line below in a block view
+/// ([`chord`] gives the first).
+#[keymap]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chord {
 	/// ⌥↑ (false) / ⌥↓ (true).
+	#[key(of = false, id = "move_lines_up", keys = ["alt+up"])]
+	#[key(of = true, id = "move_lines_down", keys = ["alt+down"])]
 	MoveLines(bool),
 	/// ⌥⇧↑ (false) / ⌥⇧↓ (true).
+	#[key(of = false, id = "duplicate_lines_up", keys = ["alt+shift+up"])]
+	#[key(of = true, id = "duplicate_lines_down", keys = ["alt+shift+down"])]
 	DuplicateLines(bool),
 	/// ⌃⇧↑ (false) / ⌃⇧↓ (true).
+	#[key(of = false, id = "add_caret_above", keys = ["ctrl+shift+up"])]
+	#[key(of = true, id = "add_caret_below", keys = ["ctrl+shift+down"])]
 	AddCaret(bool),
 	/// ⌘D.
+	#[key(id = "add_next_occurrence", keys = ["cmd+d"])]
 	AddNext,
 	/// ⌥⌘D.
+	#[key(id = "skip_occurrence", keys = ["alt+cmd+d"])]
 	SkipNext,
 	/// ⇧⌘L.
+	#[key(id = "select_all_occurrences", keys = ["shift+cmd+l"])]
 	SelectAllMatches,
+	/// ⌘L: select the carets' lines (again: one more).
+	#[key(keys = ["cmd+l"])]
+	SelectLine,
 	/// ⌥⇧I.
+	#[key(id = "carets_at_line_ends", keys = ["alt+shift+i"])]
 	LineEnds,
 	/// ⌘/.
+	#[key(id = "toggle_comment", keys = ["cmd+/"])]
 	Comment,
 	/// Tab (false) / ⇧Tab (true).
+	#[key(of = false, id = "indent", keys = ["tab"])]
+	#[key(of = true, id = "outdent", keys = ["shift+tab"])]
 	Indent(bool),
 	/// ⌘Z.
+	#[key(keys = ["cmd+z"])]
 	Undo,
 	/// ⇧⌘Z.
+	#[key(keys = ["shift+cmd+z"])]
 	Redo,
 	/// Esc.
+	#[key(keys = ["escape"])]
 	Escape,
 	/// ⌘⏎ in inline views (block views open a line below on it,
 	/// [`Chord::NewLine`]).
+	#[key(id = "leave_inline_block", keys = ["cmd+enter"])]
 	Leave,
+	/// ⌘⏎ (false: below; block views) / ⌥⌘⏎ (true: above): a new line.
+	#[key(of = false, id = "newline_below", keys = ["cmd+enter"])]
+	#[key(of = true, id = "newline_above", keys = ["alt+cmd+enter"])]
+	NewLine(bool),
 	/// ⌥Z.
+	#[key(id = "toggle_wrap", keys = ["alt+z"])]
 	Wrap,
 	/// ⌘F (false) / ⌥⌘F (true: with replace).
+	#[key(of = false, id = "find", keys = ["cmd+f"])]
+	#[key(of = true, id = "find_replace", keys = ["alt+cmd+f"])]
 	Find(bool),
 	/// ⌃G.
+	#[key(id = "go_to_line", keys = ["ctrl+g"])]
 	Goto,
 	/// ⌘G (false) / ⇧⌘G (true: backwards).
+	#[key(of = false, id = "find_next", keys = ["cmd+g"])]
+	#[key(of = true, id = "find_previous", keys = ["shift+cmd+g"])]
 	FindStep(bool),
 	/// ⌘E.
+	#[key(id = "use_selection_for_find", keys = ["cmd+e"])]
 	UseSelection,
 	/// ⌃K: delete to the line's end into the kill buffer.
+	#[key(id = "delete_to_line_end", keys = ["ctrl+k"])]
 	KillLine,
 	/// ⌃Y: insert the kill buffer.
+	#[key(keys = ["ctrl+y"])]
 	Yank,
-	/// ⌘L: select the carets' lines (again: one more).
-	SelectLine,
 	/// ⌃J.
+	#[key(keys = ["ctrl+j"])]
 	JoinLines,
-	/// ⌘⏎ (false: below; block views) / ⌥⌘⏎ (true: above): a new line.
-	NewLine(bool),
 	/// ⌥F5 (false) / ⇧⌥F5 (true: backwards).
+	#[key(of = false, id = "next_change", keys = ["alt+f5"])]
+	#[key(of = true, id = "previous_change", keys = ["alt+shift+f5"])]
 	StepChange(bool),
 	/// ⌃⌥← (false) / ⌃⌥→ (true): to the previous subword start / next
 	/// subword end.
+	#[key(of = false, id = "subword_left", keys = ["ctrl+alt+left"])]
+	#[key(of = true, id = "subword_right", keys = ["ctrl+alt+right"])]
 	SubwordMove(bool),
 	/// ⌃⌥⇧← (false) / ⌃⌥⇧→ (true): extend by a subword.
+	#[key(of = false, id = "select_subword_left", keys = ["ctrl+alt+shift+left"])]
+	#[key(of = true, id = "select_subword_right", keys = ["ctrl+alt+shift+right"])]
 	SubwordSelect(bool),
 	/// ⌃⌥⌫ (false) / ⌃⌥⌦ (true: forward): delete a subword.
+	#[key(of = false, id = "delete_subword_backward", keys = ["ctrl+alt+backspace"])]
+	#[key(of = true, id = "delete_subword_forward", keys = ["ctrl+alt+delete"])]
 	SubwordDelete(bool),
 	/// ⌃⇧→.
+	#[key(id = "expand_selection", keys = ["ctrl+shift+right"])]
 	Expand,
 	/// ⌃⇧←.
+	#[key(id = "shrink_selection", keys = ["ctrl+shift+left"])]
 	Shrink,
 	/// ⌥⌘[: fold at the carets.
+	#[key(keys = ["alt+cmd+["])]
 	Fold,
 	/// ⌥⌘]: unfold at the carets.
+	#[key(keys = ["alt+cmd+]"])]
 	Unfold,
 	/// ⌥⌘\: fold or unfold at the primary caret.
+	#[key(keys = ["alt+cmd+\\"])]
 	ToggleFold,
 	/// ⇧⌥⌘[.
+	#[key(keys = ["alt+shift+cmd+["])]
 	FoldAll,
 	/// ⇧⌥⌘].
+	#[key(keys = ["alt+shift+cmd+]"])]
 	UnfoldAll,
 }
 
-impl Chord {
-	/// Its name in a host's keymap (`add_next_occurrence`).
-	pub const fn id(self) -> &'static str {
-		match self {
-			Self::MoveLines(false) => "move_lines_up",
-			Self::MoveLines(true) => "move_lines_down",
-			Self::DuplicateLines(false) => "duplicate_lines_up",
-			Self::DuplicateLines(true) => "duplicate_lines_down",
-			Self::AddCaret(false) => "add_caret_above",
-			Self::AddCaret(true) => "add_caret_below",
-			Self::AddNext => "add_next_occurrence",
-			Self::SkipNext => "skip_occurrence",
-			Self::SelectAllMatches => "select_all_occurrences",
-			Self::LineEnds => "carets_at_line_ends",
-			Self::Comment => "toggle_comment",
-			Self::Indent(false) => "indent",
-			Self::Indent(true) => "outdent",
-			Self::Undo => "undo",
-			Self::Redo => "redo",
-			Self::Escape => "escape",
-			Self::Leave => "leave_inline_block",
-			Self::Wrap => "toggle_wrap",
-			Self::Find(false) => "find",
-			Self::Find(true) => "find_replace",
-			Self::Goto => "go_to_line",
-			Self::FindStep(false) => "find_next",
-			Self::FindStep(true) => "find_previous",
-			Self::UseSelection => "use_selection_for_find",
-			Self::KillLine => "delete_to_line_end",
-			Self::Yank => "yank",
-			Self::SelectLine => "select_line",
-			Self::JoinLines => "join_lines",
-			Self::NewLine(false) => "newline_below",
-			Self::NewLine(true) => "newline_above",
-			Self::StepChange(false) => "next_change",
-			Self::StepChange(true) => "previous_change",
-			Self::SubwordMove(false) => "subword_left",
-			Self::SubwordMove(true) => "subword_right",
-			Self::SubwordSelect(false) => "select_subword_left",
-			Self::SubwordSelect(true) => "select_subword_right",
-			Self::SubwordDelete(false) => "delete_subword_backward",
-			Self::SubwordDelete(true) => "delete_subword_forward",
-			Self::Expand => "expand_selection",
-			Self::Shrink => "shrink_selection",
-			Self::Fold => "fold",
-			Self::Unfold => "unfold",
-			Self::ToggleFold => "toggle_fold",
-			Self::FoldAll => "fold_all",
-			Self::UnfoldAll => "unfold_all",
-		}
-	}
-
-	/// The chord named `id` ([`Chord::id`]).
-	pub fn from_id(id: &str) -> Option<Self> {
-		DEFAULTS.iter().map(|&(_, c)| c).find(|c| c.id() == id)
-	}
-}
-
-/// The default keys: every chord once, as a [`Shortcut`] string.
-///
-/// One key binds two chords only where the view picks one by its layout: ⌘⏎
-/// leaves an inline view and opens a line below in a block view ([`chord`]
-/// gives the first).
-pub const DEFAULTS: [(&str, Chord); 45] = [
-	("alt+up", Chord::MoveLines(false)),
-	("alt+down", Chord::MoveLines(true)),
-	("alt+shift+up", Chord::DuplicateLines(false)),
-	("alt+shift+down", Chord::DuplicateLines(true)),
-	("ctrl+shift+up", Chord::AddCaret(false)),
-	("ctrl+shift+down", Chord::AddCaret(true)),
-	("cmd+d", Chord::AddNext),
-	("alt+cmd+d", Chord::SkipNext),
-	("shift+cmd+l", Chord::SelectAllMatches),
-	("cmd+l", Chord::SelectLine),
-	("alt+shift+i", Chord::LineEnds),
-	("cmd+/", Chord::Comment),
-	("tab", Chord::Indent(false)),
-	("shift+tab", Chord::Indent(true)),
-	("cmd+z", Chord::Undo),
-	("shift+cmd+z", Chord::Redo),
-	("escape", Chord::Escape),
-	("cmd+enter", Chord::Leave),
-	("cmd+enter", Chord::NewLine(false)),
-	("alt+cmd+enter", Chord::NewLine(true)),
-	("alt+z", Chord::Wrap),
-	("cmd+f", Chord::Find(false)),
-	("alt+cmd+f", Chord::Find(true)),
-	("ctrl+g", Chord::Goto),
-	("cmd+g", Chord::FindStep(false)),
-	("shift+cmd+g", Chord::FindStep(true)),
-	("cmd+e", Chord::UseSelection),
-	("ctrl+k", Chord::KillLine),
-	("ctrl+y", Chord::Yank),
-	("ctrl+j", Chord::JoinLines),
-	("alt+f5", Chord::StepChange(false)),
-	("alt+shift+f5", Chord::StepChange(true)),
-	("ctrl+alt+left", Chord::SubwordMove(false)),
-	("ctrl+alt+right", Chord::SubwordMove(true)),
-	("ctrl+alt+shift+left", Chord::SubwordSelect(false)),
-	("ctrl+alt+shift+right", Chord::SubwordSelect(true)),
-	("ctrl+alt+backspace", Chord::SubwordDelete(false)),
-	("ctrl+alt+delete", Chord::SubwordDelete(true)),
-	("ctrl+shift+right", Chord::Expand),
-	("ctrl+shift+left", Chord::Shrink),
-	("alt+cmd+[", Chord::Fold),
-	("alt+cmd+]", Chord::Unfold),
-	("alt+cmd+\\", Chord::ToggleFold),
-	("alt+shift+cmd+[", Chord::FoldAll),
-	("alt+shift+cmd+]", Chord::UnfoldAll),
-];
-
-/// The editor chord `press` presses under [`DEFAULTS`] (a key's first), if
-/// any.
+/// The editor chord `press` presses under [`Chord::DEFAULTS`] (a key's
+/// first), if any.
 pub fn chord(press: &KeyPress) -> Option<Chord> {
 	static KEYS: LazyLock<HashMap<Shortcut, Chord>> = LazyLock::new(|| {
-		let mut keys: HashMap<Shortcut, Chord> = HashMap::with_capacity(DEFAULTS.len());
-		for &(spelled, c) in &DEFAULTS {
+		let mut keys: HashMap<Shortcut, Chord> = HashMap::with_capacity(Chord::DEFAULTS.len());
+		for &(spelled, c) in Chord::DEFAULTS {
 			keys
 				.entry(spelled.parse().expect("default editor chords parse"))
 				.or_insert(c);
@@ -322,14 +263,13 @@ mod tests {
 	}
 
 	#[test]
-	fn every_default_parses_to_its_own_keys_and_names_its_chord() {
+	fn every_default_parses_and_only_the_layout_chord_shares_keys() {
 		let mut seen = Vec::new();
-		for (keys, c) in DEFAULTS {
+		for &(keys, c) in Chord::DEFAULTS {
 			let shortcut: Shortcut = keys.parse().expect(keys);
 			let shared = c == Chord::NewLine(false);
 			assert!(shared || !seen.contains(&shortcut), "{keys} is bound twice");
 			seen.push(shortcut);
-			assert_eq!(Chord::from_id(c.id()), Some(c));
 		}
 		// ⌘⏎ presses the inline views' chord; block views open a line below.
 		let enter = KeyPress::new(Key::Enter, m("m"));

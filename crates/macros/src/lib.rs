@@ -1,7 +1,8 @@
 //! Proc macros for the retained UI (`ui!(retain ...)` / `ui!(patch ...)`),
 //! apps (`#[app]`), command grammars (`#[derive(Grammar)]`), widget props
-//! (`#[derive(Props)]`) and settings structs declared once per setting
-//! (`#[settings]`, re-exported by `stencil_settings`).
+//! (`#[derive(Props)]`), settings structs declared once per setting
+//! (`#[settings]`, re-exported by `stencil_settings`) and keymap actions
+//! declared once per action (`#[keymap]`).
 //!
 //! `stencil_ui::ui!` (which forwards to [`ui_impl!`] with its `$crate`)
 //! lowers HTML-like markup into retained patch calls on `stencil_ui::Document`:
@@ -43,6 +44,7 @@ use proc_macro::TokenStream;
 
 mod app;
 mod grammar;
+mod keymap;
 mod markup;
 mod props;
 mod settings;
@@ -258,6 +260,55 @@ pub fn props(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn settings(attr: TokenStream, item: TokenStream) -> TokenStream {
 	match settings::expand(attr.into(), item.into()) {
+		Ok(tokens) => tokens.into(),
+		Err(error) => error.into_compile_error().into(),
+	}
+}
+
+/// Declares an enum of keymap actions, one declaration per action.
+///
+/// Each action is a unit variant, or a value of a variant with a payload,
+/// and its `#[key(…)]` says:
+///
+/// - `id = "…"`: its name in the keymap (default: the unit variant's name in
+///   snake case; a payload's value needs one);
+/// - `label = "…"`: the i18n key of what the palette and the Keyboard page call
+///   it (`tr!`), or `text = "…"`: that name as it is, untranslated; every
+///   action or none;
+/// - `keys = ["…", …]`: its default keys, the first the one menus show;
+/// - `of = …`: the payload, one `#[key]` per value (`MoveLines(bool)` takes
+///   `#[key(of = false, …)]` and `#[key(of = true, …)]`).
+///
+/// `#[key(nested = "browse")]` on a variant wrapping another `#[keymap]`
+/// enum lists that enum's actions as its own, named `browse.<id>`.
+/// `#[keymap(no_keys)]` is for an enum whose default keys are rows of
+/// another table, ordered among other actions there: it declares none, and
+/// gets no `DEFAULTS` or `keys`.
+///
+/// Writes `ALL` (every action in declaration order), `DEFAULTS` (every
+/// default binding, in declaration order: among actions sharing keys the
+/// first declared is ahead), `keys(self)`, `id(self)` (a `String` once an
+/// enum nests another), `from_id` and, when labelled, `label(self)`.
+///
+/// ```ignore
+/// #[keymap]
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// pub enum Chord {
+/// 	/// Select the card above.
+/// 	#[key(label = "board.select_card_above", keys = ["up", "k"])]
+/// 	Up,
+/// 	/// Move lines up (`false`) or down.
+/// 	#[key(of = false, id = "move_lines_up", label = "code.up", keys = ["alt+up"])]
+/// 	#[key(of = true, id = "move_lines_down", label = "code.down", keys = ["alt+down"])]
+/// 	MoveLines(bool),
+/// }
+///
+/// assert_eq!(Chord::from_id("up"), Some(Chord::Up));
+/// assert_eq!(Chord::DEFAULTS[1], ("k", Chord::Up));
+/// ```
+#[proc_macro_attribute]
+pub fn keymap(attr: TokenStream, item: TokenStream) -> TokenStream {
+	match keymap::expand(attr.into(), item.into()) {
 		Ok(tokens) => tokens.into(),
 		Err(error) => error.into_compile_error().into(),
 	}

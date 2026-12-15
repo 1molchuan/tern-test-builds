@@ -3874,7 +3874,7 @@ pub fn palette_chords(app: &Tern) -> Vec<SqliteChord> {
 	};
 	// The numbered recent entries are keys, not rows (Open recent lists
 	// them by name).
-	SqliteChord::all()
+	SqliteChord::ALL
 		.into_iter()
 		.filter(|c| c.area().is_none_or(|a| a == area))
 		.filter(|c| {

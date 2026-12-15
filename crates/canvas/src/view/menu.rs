@@ -54,10 +54,7 @@ impl MenuCommand {
 			"copy_as_png" => Some(Self::CopyAs(ImageFormat::Png)),
 			"export_as_svg" => Some(Self::ExportAs(ImageFormat::Svg)),
 			"export_as_png" => Some(Self::ExportAs(ImageFormat::Png)),
-			_ => Command::ALL
-				.iter()
-				.find(|c| c.id() == id)
-				.map(|&c| Self::Run(c)),
+			_ => Command::from_id(id).map(Self::Run),
 		}
 	}
 }

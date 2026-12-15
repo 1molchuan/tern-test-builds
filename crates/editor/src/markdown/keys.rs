@@ -7,8 +7,9 @@
 //! visual line's edges, ⌘↑/↓ to the document's ends, ⇧ extends; ⌫ ⌦ ⌥⌫
 //! ⌘⌫; ⏎; ⌘A; ⌘C ⌘X ⌘V; ⌘Z ⇧⌘Z; Tab; Esc. The chords below have no
 //! text-system command; the view takes them from the key press
-//! (`EditorPolicy::markdown_chord`, by default [`chord`] over [`DEFAULTS`];
-//! a host that rebinds keys names chords by [`Chord::id`]).
+//! (`EditorPolicy::markdown_chord`, by default [`chord`] over
+//! [`Chord::DEFAULTS`]; a host that rebinds keys names chords by
+//! [`Chord::id`]).
 //! ⌘E (Rendered ↔ Source) and ⌘K (the palette) are the host's. Find takes
 //! the code view's keys (`CodePolicy::chord`: [`stencil_code::keys`]' ⌘F, ⌘G /
 //! ⇧⌘G, Use Selection for Find) and its bar, over the text the view draws
@@ -42,74 +43,49 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
+use stencil_macros::keymap;
 use stencil_ui::{KeyPress, Shortcut};
 
-/// A Markdown chord ([`chord`]).
+/// A Markdown chord ([`chord`]), named in a host's keymap by [`Chord::id`]
+/// (`bold`).
+#[keymap]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chord {
 	/// ⌘B.
+	#[key(keys = ["cmd+b"])]
 	Bold,
 	/// ⌘I.
+	#[key(keys = ["cmd+i"])]
 	Italic,
 	/// ⇧⌘X.
+	#[key(id = "strikethrough", keys = ["shift+cmd+x"])]
 	Strike,
 	/// ⇧⌘K.
+	#[key(keys = ["shift+cmd+k"])]
 	Link,
 	/// ⌥↑ (false) / ⌥↓ (true).
+	#[key(of = false, id = "move_block_up", keys = ["alt+up"])]
+	#[key(of = true, id = "move_block_down", keys = ["alt+down"])]
 	MoveBlock(bool),
 	/// ⌘D (block selection).
+	#[key(id = "duplicate_block", keys = ["cmd+d"])]
 	Duplicate,
 	/// ⇧Tab.
+	#[key(keys = ["shift+tab"])]
 	Outdent,
 	/// ⇧⏎.
+	#[key(keys = ["shift+enter"])]
 	HardBreak,
 	/// ⇧↑ (false) / ⇧↓ (true) in block selection.
+	#[key(of = false, id = "extend_blocks_up", keys = ["shift+up"])]
+	#[key(of = true, id = "extend_blocks_down", keys = ["shift+down"])]
 	ExtendBlocks(bool),
 }
 
-impl Chord {
-	/// Its name in a host's keymap (`bold`).
-	pub const fn id(self) -> &'static str {
-		match self {
-			Self::Bold => "bold",
-			Self::Italic => "italic",
-			Self::Strike => "strikethrough",
-			Self::Link => "link",
-			Self::MoveBlock(false) => "move_block_up",
-			Self::MoveBlock(true) => "move_block_down",
-			Self::Duplicate => "duplicate_block",
-			Self::Outdent => "outdent",
-			Self::HardBreak => "hard_break",
-			Self::ExtendBlocks(false) => "extend_blocks_up",
-			Self::ExtendBlocks(true) => "extend_blocks_down",
-		}
-	}
-
-	/// The chord named `id` ([`Chord::id`]).
-	pub fn from_id(id: &str) -> Option<Self> {
-		DEFAULTS.iter().map(|&(_, c)| c).find(|c| c.id() == id)
-	}
-}
-
-/// The default keys: every chord once, as a [`Shortcut`] string.
-pub const DEFAULTS: [(&str, Chord); 11] = [
-	("cmd+b", Chord::Bold),
-	("cmd+i", Chord::Italic),
-	("shift+cmd+x", Chord::Strike),
-	("shift+cmd+k", Chord::Link),
-	("alt+up", Chord::MoveBlock(false)),
-	("alt+down", Chord::MoveBlock(true)),
-	("cmd+d", Chord::Duplicate),
-	("shift+tab", Chord::Outdent),
-	("shift+enter", Chord::HardBreak),
-	("shift+up", Chord::ExtendBlocks(false)),
-	("shift+down", Chord::ExtendBlocks(true)),
-];
-
-/// The Markdown chord `press` presses under [`DEFAULTS`], if any.
+/// The Markdown chord `press` presses under [`Chord::DEFAULTS`], if any.
 pub fn chord(press: &KeyPress) -> Option<Chord> {
 	static KEYS: LazyLock<HashMap<Shortcut, Chord>> = LazyLock::new(|| {
-		DEFAULTS
+		Chord::DEFAULTS
 			.iter()
 			.map(|&(keys, c)| (keys.parse().expect("default Markdown chords parse"), c))
 			.collect()
@@ -121,7 +97,7 @@ pub fn chord(press: &KeyPress) -> Option<Chord> {
 mod tests {
 	use stencil_ui::{Key, KeyPress, Modifiers, Shortcut};
 
-	use super::{Chord, DEFAULTS, chord};
+	use super::{Chord, chord};
 
 	#[test]
 	fn the_palette_and_mode_chords_stay_the_hosts() {
@@ -136,13 +112,12 @@ mod tests {
 	}
 
 	#[test]
-	fn every_default_parses_to_its_own_keys_and_names_its_chord() {
+	fn every_default_parses_and_binds_one_chord() {
 		let mut seen = Vec::new();
-		for (keys, c) in DEFAULTS {
+		for &(keys, _) in Chord::DEFAULTS {
 			let shortcut: Shortcut = keys.parse().expect(keys);
 			assert!(!seen.contains(&shortcut), "{keys} is bound twice");
 			seen.push(shortcut);
-			assert_eq!(Chord::from_id(c.id()), Some(c));
 		}
 	}
 }

@@ -46,6 +46,7 @@ stencil-diagram-view.workspace = true
 stencil-highlight.workspace = true
 stencil-i18n.workspace = true
 stencil-kit.workspace = true
+stencil-macros.workspace = true
 stencil-math.workspace = true
 stencil-markdown-view.workspace = true
 stencil-markdown = { workspace = true, features = ["editor"] }

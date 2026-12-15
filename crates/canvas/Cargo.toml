@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 stencil-filetype.workspace = true
+stencil-macros.workspace = true
 stencil-xml.workspace = true
 stencil-i18n.workspace = true
 stencil-hash.workspace = true

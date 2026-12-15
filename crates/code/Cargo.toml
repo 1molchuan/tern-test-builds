@@ -22,6 +22,7 @@ stencil-icons.workspace = true
 stencil-highlight.workspace = true
 stencil-image.workspace = true
 stencil-kit.workspace = true
+stencil-macros.workspace = true
 stencil-math.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true

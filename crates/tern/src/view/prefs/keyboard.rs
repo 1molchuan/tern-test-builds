@@ -626,15 +626,11 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 	let commands: Vec<Action> = Command::ALL
 		.into_iter()
 		.map(Action::Run)
-		.chain(keymap::SqliteChord::all().into_iter().map(Action::Sqlite))
-		.chain(
-			keymap::NotebookChord::all()
-				.into_iter()
-				.map(Action::Notebook),
-		)
-		.chain(keymap::BoardChord::all().into_iter().map(Action::Board))
+		.chain(keymap::SqliteChord::ALL.map(Action::Sqlite))
+		.chain(keymap::NotebookChord::ALL.map(Action::Notebook))
+		.chain(keymap::BoardChord::ALL.map(Action::Board))
 		.chain(keymap::CanvasChord::all().into_iter().map(Action::Canvas))
-		.chain(keymap::DisasmChord::all().into_iter().map(Action::Disasm))
+		.chain(keymap::DisasmChord::ALL.map(Action::Disasm))
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
@@ -1055,7 +1051,7 @@ fn label(action: &Action) -> String {
 		Action::Code(chord) => words(chord.id()),
 		Action::Markdown(chord) => words(chord.id()),
 		Action::Git(key) => words(key.id()),
-		Action::Browser(key) => key.label().to_owned(),
+		Action::Browser(key) => key.label().into_owned(),
 		Action::Sqlite(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Notebook(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Board(chord) => chord.label().trim_end_matches('…').to_owned(),

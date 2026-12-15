@@ -1530,7 +1530,7 @@ pub fn palette_chords(app: &Tern) -> Vec<NotebookChord> {
 	if view.phase != Phase::Ready {
 		return vec![NotebookChord::Reload];
 	}
-	NotebookChord::all()
+	NotebookChord::ALL
 		.into_iter()
 		.filter(|c| {
 			!matches!(

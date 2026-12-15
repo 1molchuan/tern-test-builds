@@ -138,6 +138,7 @@ use stencil_code::keys::Chord as CodeChord;
 use stencil_editor::markdown::keys::Chord as MarkdownChord;
 use stencil_i18n::tr;
 use stencil_kit::Kbds;
+use stencil_macros::keymap;
 use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Physical, Shortcut, ShortcutError};
 
@@ -200,6 +201,7 @@ pub enum Action {
 /// What a git key does, where focus is in a git block or the Files pane's
 /// Changes or Refs tab; the diff keys while the repository has a file open
 /// in the diff surface (`keys::git`).
+#[keymap(no_keys)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GitKey {
 	/// Find in the open diff, else search the graph.
@@ -217,12 +219,15 @@ pub enum GitKey {
 	/// Select the next commit (no diff open).
 	NextCommit,
 	/// Select the previous commit (no diff open).
+	#[key(id = "previous_commit")]
 	PrevCommit,
 	/// Peek at the selected commit, or close the peek.
 	Peek,
 	/// Select the working tree (no diff open).
+	#[key(id = "select_working_tree")]
 	SelectWip,
 	/// The commit composer's summary field.
+	#[key(id = "commit_message")]
 	Composer,
 	/// Re-read the repository.
 	Refresh,
@@ -231,26 +236,33 @@ pub enum GitKey {
 	/// The next hunk (the whole file: change) of the open diff.
 	NextHunk,
 	/// The previous hunk of the open diff.
+	#[key(id = "previous_hunk")]
 	PrevHunk,
 	/// A review's line cursor down a line, into the next file past the
 	/// last (`view::git::review`).
 	NextLine,
 	/// A review's line cursor up a line, into the previous file past the
 	/// first.
+	#[key(id = "previous_line")]
 	PrevLine,
 	/// The next changed file.
 	NextFile,
 	/// The previous changed file.
+	#[key(id = "previous_file")]
 	PrevFile,
 	/// Wrap long diff lines.
+	#[key(id = "toggle_wrap")]
 	Wrap,
 	/// Whitespace: exact → ignore whitespace → ignore formatting.
+	#[key(id = "cycle_whitespace")]
 	Whitespace,
 	/// Reveal 20 more unchanged lines above and below the current hunk.
 	ExpandContext,
 	/// Reveal every unchanged line of the open diff, or fold them again.
+	#[key(id = "toggle_all_context")]
 	AllContext,
 	/// Edit the open working-tree file in a file block.
+	#[key(id = "edit_file")]
 	Edit,
 	/// Stage / unstage the picked lines, else the file.
 	Stage,
@@ -264,151 +276,42 @@ pub enum GitKey {
 	MarkReviewed,
 }
 
-impl GitKey {
-	/// Every git key.
-	pub const ALL: [Self; 29] = [
-		Self::Find,
-		Self::NewBranch,
-		Self::Undo,
-		Self::Redo,
-		Self::Back,
-		Self::Forward,
-		Self::NextCommit,
-		Self::PrevCommit,
-		Self::Peek,
-		Self::SelectWip,
-		Self::Composer,
-		Self::Refresh,
-		Self::FilterRefs,
-		Self::NextHunk,
-		Self::PrevHunk,
-		Self::NextLine,
-		Self::PrevLine,
-		Self::NextFile,
-		Self::PrevFile,
-		Self::Wrap,
-		Self::Whitespace,
-		Self::ExpandContext,
-		Self::AllContext,
-		Self::Edit,
-		Self::Stage,
-		Self::DiscardLines,
-		Self::DiscardFile,
-		Self::Comment,
-		Self::MarkReviewed,
-	];
-
-	/// Its name in the keymap, after `git.`.
-	pub const fn id(self) -> &'static str {
-		match self {
-			Self::Find => "find",
-			Self::NewBranch => "new_branch",
-			Self::Undo => "undo",
-			Self::Redo => "redo",
-			Self::Back => "back",
-			Self::Forward => "forward",
-			Self::NextCommit => "next_commit",
-			Self::PrevCommit => "previous_commit",
-			Self::Peek => "peek",
-			Self::SelectWip => "select_working_tree",
-			Self::Composer => "commit_message",
-			Self::Refresh => "refresh",
-			Self::FilterRefs => "filter_refs",
-			Self::NextHunk => "next_hunk",
-			Self::PrevHunk => "previous_hunk",
-			Self::NextLine => "next_line",
-			Self::PrevLine => "previous_line",
-			Self::NextFile => "next_file",
-			Self::PrevFile => "previous_file",
-			Self::Wrap => "toggle_wrap",
-			Self::Whitespace => "cycle_whitespace",
-			Self::ExpandContext => "expand_context",
-			Self::AllContext => "toggle_all_context",
-			Self::Edit => "edit_file",
-			Self::Stage => "stage",
-			Self::DiscardLines => "discard_lines",
-			Self::DiscardFile => "discard_file",
-			Self::Comment => "comment",
-			Self::MarkReviewed => "mark_reviewed",
-		}
-	}
-
-	/// The git key named `id` ([`GitKey::id`]).
-	pub fn from_id(id: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|k| k.id() == id)
-	}
-}
-
 /// What a browser key does, where focus is in a browser block: its page
 /// moves through its history, as a browser's toolbar buttons do, and in a
 /// block with tabs its tabs open, close and take turns, as Chrome's do.
+#[keymap(no_keys)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrowserKey {
 	/// Back to the previous page.
+	#[key(text = "Browser back")]
 	Back,
 	/// Forward to the next page.
+	#[key(text = "Browser forward")]
 	Forward,
 	/// Load the page again.
+	#[key(text = "Browser reload")]
 	Reload,
 	/// A new tab, in a block with tabs.
+	#[key(text = "Browser new tab")]
 	NewTab,
 	/// Close the tab shown, in a block with tabs.
+	#[key(text = "Browser close tab")]
 	CloseTab,
 	/// Show the next tab (the first after the last), in a block with tabs.
+	#[key(text = "Browser next tab")]
 	NextTab,
 	/// Show the previous tab (the last before the first), in a block with
 	/// tabs.
+	#[key(id = "previous_tab", text = "Browser previous tab")]
 	PrevTab,
 }
 
 impl BrowserKey {
-	/// Every browser key.
-	pub const ALL: [Self; 7] = [
-		Self::Back,
-		Self::Forward,
-		Self::Reload,
-		Self::NewTab,
-		Self::CloseTab,
-		Self::NextTab,
-		Self::PrevTab,
-	];
-
-	/// Its name in the keymap, after `browser.`.
-	pub const fn id(self) -> &'static str {
-		match self {
-			Self::Back => "back",
-			Self::Forward => "forward",
-			Self::Reload => "reload",
-			Self::NewTab => "new_tab",
-			Self::CloseTab => "close_tab",
-			Self::NextTab => "next_tab",
-			Self::PrevTab => "previous_tab",
-		}
-	}
-
-	/// Its name in Settings › Keyboard.
-	pub const fn label(self) -> &'static str {
-		match self {
-			Self::Back => "Browser back",
-			Self::Forward => "Browser forward",
-			Self::Reload => "Browser reload",
-			Self::NewTab => "Browser new tab",
-			Self::CloseTab => "Browser close tab",
-			Self::NextTab => "Browser next tab",
-			Self::PrevTab => "Browser previous tab",
-		}
-	}
-
 	/// Whether it acts on a browser block's tabs, which only a block with
 	/// tabs takes: elsewhere its keys keep what else they do (a new Tern
 	/// tab, closing the block, showing the previous Tern tab).
 	pub const fn on_tabs(self) -> bool {
 		matches!(self, Self::NewTab | Self::CloseTab | Self::NextTab | Self::PrevTab)
-	}
-
-	/// The browser key named `id` ([`BrowserKey::id`]).
-	pub fn from_id(id: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|k| k.id() == id)
 	}
 }
 
@@ -619,8 +522,8 @@ fn escape(bytes: &[u8]) -> String {
 
 /// Tern's default bindings, in priority order per shortcut and, per
 /// action, the chord menus show first. The editor's tables
-/// ([`stencil_code::keys::DEFAULTS`],
-/// [`stencil_editor::markdown::keys::DEFAULTS`]) follow, after Tern's
+/// ([`stencil_code::keys::Chord::DEFAULTS`],
+/// [`stencil_editor::markdown::keys::Chord::DEFAULTS`]) follow, after Tern's
 /// actions on shared keys unless listed here (`cmd+d` adds the next
 /// occurrence where text is edited, before splitting). Written for Apple
 /// keyboards, as macOS's Terminal binds them; on PCs the
@@ -1159,25 +1062,25 @@ impl Keymap {
 		let defaults = DEFAULTS.iter().filter_map(|(keys, action)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::Tern)?, action.clone()))
 		});
-		let editor = stencil_code::keys::DEFAULTS
+		let editor = CodeChord::DEFAULTS
 			.iter()
 			.map(|&(k, c)| (parse(k), Action::Code(c)));
-		let markdown = stencil_editor::markdown::keys::DEFAULTS
+		let markdown = MarkdownChord::DEFAULTS
 			.iter()
 			.map(|&(k, c)| (parse(k), Action::Markdown(c)));
-		let sqlite = sqlite::defaults().filter_map(|(keys, chord)| {
+		let sqlite = SqliteChord::DEFAULTS.iter().filter_map(|&(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Sqlite(chord)))
 		});
-		let notebook = notebook::defaults().filter_map(|(keys, chord)| {
+		let notebook = NotebookChord::DEFAULTS.iter().filter_map(|&(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Notebook(chord)))
 		});
-		let board = board::defaults().filter_map(|(keys, chord)| {
+		let board = BoardChord::DEFAULTS.iter().filter_map(|&(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Board(chord)))
 		});
 		let canvas = canvas::defaults().filter_map(|(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Canvas(chord)))
 		});
-		let disasm = disasm::defaults().filter_map(|(keys, chord)| {
+		let disasm = DisasmChord::DEFAULTS.iter().filter_map(|&(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Disasm(chord)))
 		});
 		let mut map = Self { keyboard, ..Self::default() };
@@ -1291,7 +1194,10 @@ impl Keymap {
 	/// `keybinds`, a preset's or a plugin's), so they reach the program even
 	/// where a view would take them itself.
 	pub fn unbinds(&self, keys: &[Shortcut]) -> bool {
-		self.index.get(keys).is_some_and(|&i| self.binds[i].1.is_empty())
+		self
+			.index
+			.get(keys)
+			.is_some_and(|&i| self.binds[i].1.is_empty())
 	}
 
 	/// Whether `keys` start a bound sequence, so a press of them waits for
@@ -2064,13 +1970,26 @@ mod tests {
 		let mut settings = Settings::default();
 		clear_all(&mut settings);
 		let map = Keymap::new(&settings, &[]).0;
-		assert!(map.binds().iter().all(|(_, actions)| actions.iter().all(essential)));
+		assert!(
+			map.binds()
+				.iter()
+				.all(|(_, actions)| actions.iter().all(essential))
+		);
 		assert!(map.keys(&Action::Palette).next().is_some());
-		assert!(map.keys(&Action::Run(Command::Preferences)).next().is_some());
+		assert!(
+			map.keys(&Action::Run(Command::Preferences))
+				.next()
+				.is_some()
+		);
 		assert!(map.keys(&Action::Run(Command::FocusFiles)).next().is_none());
 		settings.keybinds.clear();
 		let back = Keymap::new(&settings, &[]).0;
-		assert!(back.keys(&Action::Run(Command::FocusFiles)).next().is_some());
+		assert!(
+			back
+				.keys(&Action::Run(Command::FocusFiles))
+				.next()
+				.is_some()
+		);
 	}
 
 	#[test]
@@ -2629,8 +2548,7 @@ mod tests {
 		// key on PCs; a press tries the key first, so a keybind on either
 		// spelling must take both or the tab still answers.
 		let new_tab = Action::Run(Command::NewTab);
-		let settings =
-			user(&[("ctrl+shift+1", one("new_tab")), ("alt+digit_2", one("new_tab"))]);
+		let settings = user(&[("ctrl+shift+1", one("new_tab")), ("alt+digit_2", one("new_tab"))]);
 		let (map, errors) = Keymap::on(Keyboard::Linux, &settings, &[]);
 		assert!(errors.is_empty(), "{errors:?}");
 		let ctrl_shift = Modifiers { primary: true, shift: true, ..Modifiers::default() };
@@ -2641,7 +2559,11 @@ mod tests {
 		}
 		// The other chords of tab 1 and tab 2 stay.
 		let linux = |spelled: &str| keybind_keys(Keyboard::Linux, spelled).expect(spelled);
-		let tab = |n| map.keys(&Action::Tab(n)).map(<[Shortcut]>::to_vec).collect::<Vec<_>>();
+		let tab = |n| {
+			map.keys(&Action::Tab(n))
+				.map(<[Shortcut]>::to_vec)
+				.collect::<Vec<_>>()
+		};
 		assert_eq!(tab(0), [linux("alt+1"), linux("alt+digit_1")]);
 		assert_eq!(tab(1), [linux("ctrl+shift+2"), linux("ctrl+shift+digit_2")]);
 	}

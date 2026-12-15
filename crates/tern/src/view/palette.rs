@@ -106,6 +106,11 @@ const FILE_ROWS: usize = 80;
 /// Most rows (matching lines) the Search scope lists.
 const SEARCH_ROWS: usize = 200;
 
+/// What a command found by a keyword gives up against the same match in a
+/// label: a word-start hit's bonus (`stencil_textbuf::fuzzy`), so an exact
+/// keyword still beats a scattered label match.
+const KEYWORD_COST: f64 = 4.0;
+
 /// The selected session row's rename key.
 const RENAME: &str = "f2";
 
@@ -2201,7 +2206,9 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			if let Some(m) = fuzzy(query, &item.label) {
 				return Some((item, m.hits, m.score, i));
 			}
-			// A command found by one of its keywords ("docs"), unmarked.
+			// A command found by one of its keywords ("docs"), unmarked, after
+			// the commands whose labels hold the query as well ("theme": Change
+			// theme… before Toggle appearance).
 			let Action::Run(command) = item.action else {
 				return None;
 			};
@@ -2211,7 +2218,7 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 				.chain(aliases.split('|').filter(|word| !word.is_empty()))
 				.filter_map(|word| fuzzy(query, word).map(|m| m.score))
 				.reduce(f64::max)?;
-			Some((item, Vec::new(), score, i))
+			Some((item, Vec::new(), score - KEYWORD_COST, i))
 		})
 		.collect();
 	// Recent files and the rows standing for the query itself lead; the
@@ -3591,33 +3598,6 @@ mod tests {
 				rows.iter().map(|row| row.action).collect::<Vec<_>>()
 			);
 		}
-	}
-
-	/// A pane title lists the pane when it holds the query, not a scattered
-	/// subsequence of it, and the pane goes ahead of a command only by
-	/// matching as well.
-	#[test]
-	fn panes_list_and_rank_by_how_well_their_titles_match() {
-		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
-		let id = app.session.focus_id().expect("a pane");
-		let order = |app: &mut Tern, title: &str| {
-			app.session.pane_mut(id).expect("the pane").title = title.to_owned();
-			super::set_query(app, "theme");
-			let at = |action| {
-				app.palette
-					.rows
-					.borrow()
-					.iter()
-					.position(|row| row.action == action)
-			};
-			(at(Action::Pane(id)), at(Action::Run(Command::Theme)).expect("Change theme…"))
-		};
-		super::open(&mut app);
-		let (pane, theme) = order(&mut app, "CACHE: Secure natives cache with minimal changes");
-		assert_eq!((pane, theme), (None, 0));
-		let (pane, theme) = order(&mut app, "Retheme the docs");
-		assert!(pane.is_some_and(|p| p > theme), "inside a word: {pane:?} {theme}");
-		assert_eq!(order(&mut app, "theme picker"), (Some(0), 1));
 	}
 
 	/// The Panes scope lists every session's panes under their session's

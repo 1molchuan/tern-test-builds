@@ -39,6 +39,7 @@ mod tests;
 pub mod tools;
 mod transform;
 
+use stencil_macros::keymap;
 use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
@@ -412,105 +413,184 @@ pub struct Has {
 
 /// Everything the editor does on request: tools, edits, arrangement, view.
 /// Hosts bind keys and menus to these ([`Command::id`] names them).
+#[keymap]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
 	/// Switch tool.
+	#[key(of = Tool::Select, id = "tool_select", label = "command.select", keys = ["v"])]
+	#[key(of = Tool::Lasso, id = "tool_lasso", label = "command.lasso", keys = ["s"])]
+	#[key(of = Tool::Hand, id = "tool_hand", label = "command.hand", keys = ["h"])]
+	#[key(of = Tool::Draw, id = "tool_draw", label = "command.draw", keys = ["d"])]
+	#[key(of = Tool::Highlight, id = "tool_highlight", label = "command.highlight", keys = ["shift+d"])]
+	#[key(of = Tool::Eraser, id = "tool_eraser", label = "command.eraser", keys = ["e", "x"])]
+	#[key(of = Tool::Laser, id = "tool_laser", label = "command.laser_pointer", keys = ["k"])]
+	#[key(of = Tool::Arrow, id = "tool_arrow", label = "command.arrow", keys = ["a"])]
+	#[key(of = Tool::Line, id = "tool_line", label = "command.line", keys = ["l"])]
+	#[key(of = Tool::Geo(Form::Rect), id = "tool_rect", label = "command.rectangle", keys = ["r"])]
+	#[key(of = Tool::Geo(Form::Ellipse), id = "tool_ellipse", label = "command.ellipse", keys = ["o"])]
+	#[key(of = Tool::Geo(Form::Diamond), id = "tool_diamond", label = "command.diamond")]
+	#[key(of = Tool::Geo(Form::Triangle), id = "tool_triangle", label = "command.triangle")]
+	#[key(of = Tool::Geo(Form::Hexagon), id = "tool_hexagon", label = "command.hexagon")]
+	#[key(of = Tool::Geo(Form::Parallelogram), id = "tool_parallelogram", label = "command.parallelogram")]
+	#[key(of = Tool::Geo(Form::Star), id = "tool_star", label = "command.star")]
+	#[key(of = Tool::Geo(Form::Cylinder), id = "tool_cylinder", label = "command.cylinder")]
+	#[key(of = Tool::Geo(Form::Pill), id = "tool_pill", label = "command.pill")]
+	#[key(of = Tool::Geo(Form::Bracket), id = "tool_bracket", label = "command.bracket")]
+	#[key(of = Tool::Geo(Form::Brace), id = "tool_brace", label = "command.brace")]
+	#[key(of = Tool::Polygon, id = "tool_polygon", label = "command.polygon", keys = ["p"])]
+	#[key(of = Tool::Curve, id = "tool_curve", label = "command.curve")]
+	#[key(of = Tool::Text, id = "tool_text", label = "command.text", keys = ["t"])]
+	#[key(of = Tool::Geo(Form::Note), id = "tool_note", label = "command.note", keys = ["n"])]
 	Tool(Tool),
 	/// Keep creation tools armed after a shape (else they return to select).
+	#[key(label = "command.keep_tool_selected", keys = ["q"])]
 	ToggleToolLock,
 	/// Undo.
+	#[key(label = "command.undo", keys = ["cmd+z"])]
 	Undo,
 	/// Redo.
+	#[key(label = "command.redo", keys = ["apple:shift+cmd+z", "pc:ctrl+y"])]
 	Redo,
 	/// Delete the selection.
+	#[key(label = "command.delete")]
 	Delete,
 	/// Duplicate the selection (offset 16, 16).
+	#[key(label = "command.duplicate", keys = ["cmd+d"])]
 	Duplicate,
 	/// Select every shape at the current group level.
+	#[key(label = "command.select_all", keys = ["cmd+a"])]
 	SelectAll,
 	/// Leave the entered group, else clear the selection.
+	#[key(label = "command.deselect")]
 	Deselect,
 	/// Group the selection; a lone selected group ungroups (⌘G toggles).
+	#[key(label = "command.group", keys = ["cmd+g"])]
 	Group,
 	/// Ungroup the selected groups.
+	#[key(label = "command.ungroup", keys = ["shift+cmd+g"])]
 	Ungroup,
 	/// Lock the selection (it deselects: locked shapes ignore the
 	/// pointer), or unlock it when every selected shape is locked.
+	#[key(label = "command.lock", keys = ["shift+l", "shift+cmd+l"])]
 	ToggleLock,
 	/// Unlock every locked shape on the canvas.
+	#[key(label = "command.unlock_all")]
 	UnlockAll,
 	/// Copy the first selected shape's style.
+	#[key(label = "command.copy_style")]
 	CopyStyle,
 	/// Apply the copied style to the selection.
+	#[key(label = "command.paste_style")]
 	PasteStyle,
 	/// To the front.
+	#[key(label = "command.bring_to_front", keys = ["cmd+]"])]
 	BringToFront,
 	/// One step forward.
+	#[key(label = "command.bring_forward", keys = ["]"])]
 	BringForward,
 	/// One step back.
+	#[key(label = "command.send_backward", keys = ["["])]
 	SendBackward,
 	/// To the back.
+	#[key(label = "command.send_to_back", keys = ["cmd+["])]
 	SendToBack,
 	/// Align the selection's left edges (two or more).
+	#[key(label = "command.align_left", keys = ["alt+a"])]
 	AlignLeft,
 	/// Align centers horizontally.
+	#[key(label = "command.align_centers", keys = ["alt+h"])]
 	AlignCenter,
 	/// Align right edges.
+	#[key(label = "command.align_right", keys = ["alt+d"])]
 	AlignRight,
 	/// Align top edges.
+	#[key(label = "command.align_top", keys = ["alt+w"])]
 	AlignTop,
 	/// Align middles vertically.
+	#[key(label = "command.align_middles", keys = ["alt+v"])]
 	AlignMiddle,
 	/// Align bottom edges.
+	#[key(label = "command.align_bottom", keys = ["alt+s"])]
 	AlignBottom,
 	/// Even horizontal spacing (three or more).
+	#[key(id = "distribute_horizontally", label = "command.distribute_horizontally", keys = ["alt+shift+h"])]
 	DistributeH,
 	/// Even vertical spacing (three or more).
+	#[key(id = "distribute_vertically", label = "command.distribute_vertically", keys = ["alt+shift+v"])]
 	DistributeV,
-	/// Line two or more shapes up left to right with an even gap.
-	StackH,
-	/// Line two or more shapes up top to bottom with an even gap.
-	StackV,
-	/// Pack two or more shapes into a compact block about their center.
-	Pack,
 	/// Widen two or more shapes to the selection's full width.
+	#[key(id = "stretch_horizontally", label = "command.stretch_horizontally")]
 	StretchH,
 	/// Heighten two or more shapes to the selection's full height.
+	#[key(id = "stretch_vertically", label = "command.stretch_vertically")]
 	StretchV,
+	/// Line two or more shapes up left to right with an even gap.
+	#[key(id = "stack_horizontally", label = "command.stack_horizontally")]
+	StackH,
+	/// Line two or more shapes up top to bottom with an even gap.
+	#[key(id = "stack_vertically", label = "command.stack_vertically")]
+	StackV,
+	/// Pack two or more shapes into a compact block about their center.
+	#[key(label = "command.pack")]
+	Pack,
 	/// Turn the selection 15° clockwise (to the next multiple of 15°).
+	#[key(id = "rotate_clockwise", label = "command.rotate_clockwise", keys = ["shift+."])]
 	RotateCw,
 	/// Turn the selection 15° counterclockwise.
+	#[key(id = "rotate_counterclockwise", label = "command.rotate_counterclockwise", keys = ["shift+,"])]
 	RotateCcw,
 	/// Mirror horizontally.
+	#[key(id = "flip_horizontally", label = "command.flip_horizontally", keys = ["shift+h"])]
 	FlipH,
 	/// Mirror vertically.
+	#[key(id = "flip_vertically", label = "command.flip_vertically", keys = ["shift+v"])]
 	FlipV,
 	/// Edit the selected shape's text.
+	#[key(label = "command.edit_text")]
 	EditText,
 	/// Crop the selected image: its crop box takes handles and its picture
 	/// moves under it ([`Editor::cropping`]).
+	#[key(label = "command.crop")]
 	Crop,
 	/// Show the selected cropped image's whole picture again, about the same
 	/// center at the same scale.
+	#[key(label = "command.reset_crop")]
 	ResetCrop,
 	/// Ask the host for an image to insert at the view center.
+	#[key(label = "command.insert_image")]
 	InsertImage,
 	/// Zoom in a step about the view center.
+	#[key(label = "command.zoom_in", keys = ["cmd+=", "="])]
 	ZoomIn,
 	/// Zoom out a step.
+	#[key(label = "command.zoom_out", keys = ["cmd+-", "-"])]
 	ZoomOut,
 	/// Fit everything.
+	#[key(label = "command.zoom_to_fit", keys = ["shift+1"])]
 	ZoomToFit,
 	/// Fit the selection.
+	#[key(label = "command.zoom_to_selection", keys = ["shift+2"])]
 	ZoomToSelection,
 	/// Back to 100%.
+	#[key(label = "command.zoom_to_100", keys = ["shift+0"])]
 	ZoomReset,
 	/// Set the document look.
+	#[key(of = Look::Clean, id = "look_clean", label = "command.clean")]
+	#[key(of = Look::Mono, id = "look_mono", label = "command.mono")]
+	#[key(of = Look::Sketch, id = "look_sketch", label = "command.sketch")]
 	Look(Look),
 	/// Set the paper.
+	#[key(of = Paper::Dots, id = "paper_dots", label = "command.dots")]
+	#[key(of = Paper::Grid, id = "paper_grid", label = "command.grid")]
+	#[key(of = Paper::Lines, id = "paper_lines", label = "command.lines")]
+	#[key(of = Paper::None, id = "paper_none", label = "command.none")]
 	Paper(Paper),
 	/// Set the fill style of the selection and of new shapes
 	/// ([`StyleEdit::FillStyle`]; `None` takes the fill away).
+	#[key(of = None, id = "fill_none", label = "command.no_fill")]
+	#[key(of = Some(FillStyle::Semi), id = "fill_semi", label = "command.semi_fill")]
+	#[key(of = Some(FillStyle::Solid), id = "fill_solid", label = "command.solid_fill", keys = ["alt+f"])]
+	#[key(of = Some(FillStyle::Pattern), id = "fill_pattern", label = "command.pattern_fill", keys = ["alt+shift+f"])]
 	Fill(Option<FillStyle>),
 }
 

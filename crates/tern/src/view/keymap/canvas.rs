@@ -66,9 +66,9 @@ const CLIPBOARD: [(&str, Chord); 7] = [
 
 /// The default keys of every chord, in the keymap's syntax.
 pub fn defaults() -> impl Iterator<Item = (&'static str, Chord)> {
-	Command::ALL
+	Command::DEFAULTS
 		.iter()
-		.flat_map(|&c| c.keys().iter().map(move |&keys| (keys, Chord::Run(c))))
+		.map(|&(keys, c)| (keys, Chord::Run(c)))
 		.chain(CLIPBOARD)
 }
 

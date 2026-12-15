@@ -3381,7 +3381,7 @@ pub fn run_chord_in(app: &mut Tern, id: u64, chord: DisasmChord) {
 /// The chords the Command Palette lists while a disassembler block has focus.
 pub fn palette_chords(app: &Tern) -> Vec<DisasmChord> {
 	if focused(app).is_some() {
-		DisasmChord::all()
+		DisasmChord::ALL.to_vec()
 	} else {
 		Vec::new()
 	}
