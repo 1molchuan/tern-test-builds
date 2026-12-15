@@ -1440,9 +1440,10 @@ impl Tern {
 	/// next paint is captured and the change lands after it, the whole
 	/// window (chrome and content alike) cross-fading from that capture
 	/// ([`stencil_effects::screen::play_then`]). No element transitions its
-	/// colors: a flip restyles once.
+	/// colors: a flip restyles once. Out of sight the window paints nothing
+	/// to capture: the change lands at once.
 	pub(crate) fn apply_theme(&mut self, fade: bool) -> bool {
-		if fade && self.tint.is_some() && self.theme_differs() {
+		if fade && !self.ui.occluded() && self.tint.is_some() && self.theme_differs() {
 			// One capture covers every change asked for before it lands:
 			// the change applies whatever the shown theme is by then.
 			if !stencil_effects::screen::capture_pending(&self.ui) {

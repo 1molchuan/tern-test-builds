@@ -134,6 +134,10 @@ pub trait ElementExtension: Any {
 		false
 	}
 
+	/// The document went out of sight ([`Document::set_occluded`]): it
+	/// paints nothing until it shows again.
+	fn hidden(&mut self, _doc: &mut Document) {}
+
 	/// Whether the next [`Document::scene`] captures the frame for it (a
 	/// screen transition's [`ExtensionDesc::finish`]): drivers that do not
 	/// paint every frame paint then ([`Document::capture_pending`]), and
@@ -657,6 +661,11 @@ pub(crate) fn capture_pending(doc: &Document) -> bool {
 /// [`ElementExtension::flushed`] of every extension.
 pub(crate) fn flushed(doc: &mut Document) {
 	each(doc, |extension, doc| extension.flushed(doc));
+}
+
+/// [`ElementExtension::hidden`] of every extension.
+pub(crate) fn hidden(doc: &mut Document) {
+	each(doc, |extension, doc| extension.hidden(doc));
 }
 
 /// [`ElementExtension::seek`] of every extension.

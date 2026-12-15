@@ -123,9 +123,14 @@ impl PartialEq for FilterTransition {
 /// capture ([`play_then`] runs
 /// the change at the right time), or the capture shows the change already.
 /// A request while another effect plays captures that one mid-way and takes
-/// over. Does nothing in a document created before [`crate::Effects`]
-/// registered.
+/// over. Does nothing in a document out of sight ([`Document::occluded`]),
+/// which paints nothing to capture until it shows again (the change goes
+/// in at once: [`play_then`]'s at the next [`Document::run_callbacks`]),
+/// or in one created before [`crate::Effects`] registered.
 pub fn play(doc: &mut Document, effect: ScreenTransition) {
+	if doc.occluded() {
+		return;
+	}
 	if let Some(id) = EXTENSION.get().copied() {
 		doc.with_extension::<Screen, _>(id, |screen, _| screen.pending = Some(effect));
 	}
@@ -222,6 +227,15 @@ impl ElementExtension for Screen {
 
 	fn active(&self, _doc: &Document) -> bool {
 		self.pending.is_some() || self.playing.is_some()
+	}
+
+	/// Out of sight, no paint comes to capture a request or step an effect
+	/// (a locked screen, a covered window): both end, so the change a
+	/// request waits to uncover ([`play_then`]) goes in now rather than
+	/// whenever the window shows again.
+	fn hidden(&mut self, _doc: &mut Document) {
+		self.pending = None;
+		self.playing = None;
 	}
 
 	fn capture_pending(&self) -> bool {

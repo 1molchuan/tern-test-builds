@@ -97,6 +97,30 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 	);
 }
 
+/// Out of sight a window paints nothing to capture: a request waiting for
+/// its capture as the document hides ends, one made while hidden is no
+/// request, and the change each uncovers goes in at the next callbacks.
+#[test]
+fn an_effect_out_of_sight_waits_for_no_capture() {
+	let mut doc = app(false);
+	doc.update(0.0);
+	let changes = Rc::new(Cell::new(0));
+	let count = Rc::clone(&changes);
+	screen::play_then(&mut doc, ScreenTransition::FADE, move |_| count.set(count.get() + 1));
+	assert!(screen::capture_pending(&doc));
+	doc.set_occluded(true);
+	assert!(!screen::capture_pending(&doc), "hiding drops the request");
+	doc.run_callbacks();
+	assert_eq!(changes.get(), 1, "its change goes in without a paint");
+	let count = Rc::clone(&changes);
+	screen::play_then(&mut doc, ScreenTransition::FADE, move |_| count.set(count.get() + 1));
+	assert!(!screen::capture_pending(&doc), "hidden, a request waits for nothing");
+	doc.run_callbacks();
+	assert_eq!(changes.get(), 2);
+	doc.set_occluded(false);
+	assert_eq!(screen::playing(&doc), None, "nothing plays once it shows again");
+}
+
 /// A filter that leaves its input as it is.
 const COPY: &str =
 	"fn filter_main(q: vec2i, pos: vec4f) -> vec4f { return textureLoad(src, q, 0); }";

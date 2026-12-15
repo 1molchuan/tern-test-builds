@@ -372,11 +372,15 @@ impl Document {
 	/// and the caret blink stop asking for frames. Their clocks run on, so the
 	/// first frame back in view shows them where they are. The app's timers
 	/// ([`Document::after_for`]) and [`Self::wake_at`] requests are unaffected.
+	/// Extensions hear it ([`crate::ElementExtension::hidden`]): a frame
+	/// capture they wait for would never come.
 	pub fn set_occluded(&mut self, on: bool) {
-		if on && !self.occluded {
-			self.pause_rasters();
-		}
+		let hiding = on && !self.occluded;
 		self.occluded = on;
+		if hiding {
+			self.pause_rasters();
+			crate::extension::hidden(self);
+		}
 	}
 
 	/// Whether the document is out of sight ([`Self::set_occluded`]): its window
