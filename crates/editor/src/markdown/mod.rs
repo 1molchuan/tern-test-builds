@@ -1145,7 +1145,10 @@ impl MarkdownEditor {
 		if let Some(at) = pull.wake_at {
 			ui.wake_at(at);
 		}
+		// Landed hunks lay out in the next frame's fit: ask for that frame,
+		// or the marks wait for some later input to draw one.
 		self.marks_due |= pull.landed;
+		more |= pull.landed;
 		// A glance hides the overlay: nothing to blink.
 		if !stencil_code::within(ui, self.root, "pip-glance") {
 			overlay::blink(self, ui, now);
