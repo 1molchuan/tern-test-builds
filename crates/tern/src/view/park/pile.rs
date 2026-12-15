@@ -567,15 +567,18 @@ fn zoom(stage: Size) -> f32 {
 pub(super) fn staged(app: &mut Tern, stage: gfx::Size) {
 	app.park.pile.stage = Some(stage);
 	wear(app);
+	dodge(app);
 }
 
-/// Post-layout pass, every frame: keeps the pile out of the caret's way
-/// when that may have changed ([`check_dodge`], which reads the frame's
-/// layout; the flag [`dodge`] sets says whether to look).
+/// Keeps the pile out of the caret's way when either may have moved.
 pub(super) fn fit(app: &mut Tern) {
-	if std::mem::take(&mut app.park.pile.recheck) {
-		check_dodge(app);
+	// Earlier fits can write new geometry. Leave the check queued for the
+	// next layout round instead of flushing their writes here.
+	if !app.park.pile.recheck || app.ui.needs_flush() {
+		return;
 	}
+	app.park.pile.recheck = false;
+	check_dodge(app);
 }
 
 /// Zooms the pile for the stage's size times the size it was given (at its
@@ -738,12 +741,17 @@ pub(super) fn put(app: &mut Tern, share: f32) {
 
 // ------------------------------------------------------------ the caret
 
-/// The focused pane's caret (viewport px), when it shows one
-/// ([`crate::view::stage::Stage::caret`]).
-fn caret(app: &mut Tern) -> Option<gfx::Rect> {
-	let id = app.session.focus_id()?;
+/// The focused pane's surface editor caret, or its terminal cursor's cell,
+/// in viewport px from the published layout.
+fn caret(app: &Tern) -> Option<gfx::Rect> {
 	let Tern { ui, session, stage, .. } = app;
-	stage.caret(ui, id, session.pane(id)?.term.as_ref()?)
+	let id = session.focus_id()?;
+	let term = session.pane(id)?.term.as_ref()?;
+	if let Some(el) = stage.surfaces(id).and_then(|v| v.live(term)).and_then(|v| v.caret(ui)) {
+		return Some(ui.rect_now(el).raw());
+	}
+	let (row, col) = term.screen().cursor()?;
+	stage.grid(ui, id)?.cell_rect(ui, row, col, 1)
 }
 
 /// Whether `a` and `b` overlap.
