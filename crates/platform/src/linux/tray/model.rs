@@ -457,12 +457,20 @@ pub const fn ink(dark: bool) -> Rgb8 {
 	}
 }
 
-/// `image` at every one of [`SIDES`], template pixels in `ink`; none when
-/// it has no pixels.
+/// `image` at each of [`SIDES`] it is not smaller than, and at its own size
+/// where that is none of them, template pixels in `ink`; none when it has
+/// no pixels. A side past the image's would only be blown up: a host
+/// wanting one scales the largest pixmap itself, and one scaling down to
+/// its slot (33 px at 150%) takes the closest larger pixmap, sharper drawn
+/// from the image than from a blown-up copy.
 pub fn pixmaps(image: &Image, ink: Rgb8) -> Vec<Pixmap> {
+	let own = image.width.max(image.height);
 	SIDES
 		.iter()
-		.filter_map(|&side| pixmap(image, side, ink))
+		.copied()
+		.filter(|&side| side <= own)
+		.chain((!SIDES.contains(&own) && own < SIDES[SIDES.len() - 1]).then_some(own))
+		.filter_map(|side| pixmap(image, side, ink))
 		.collect()
 }
 
@@ -764,6 +772,16 @@ mod tests {
 		let clear = [0_u8; 4];
 		let rows: Vec<&[u8]> = pixmap.argb.chunks(16).collect();
 		assert_eq!(rows, [clear.repeat(4), blue.repeat(4), clear.repeat(4), clear.repeat(4)]);
+	}
+
+	#[test]
+	fn pixmaps_are_never_larger_than_the_image() {
+		let mark = image(36, &[[0, 0, 0, 255]; 36 * 36], true);
+		let sides: Vec<i32> = pixmaps(&mark, Rgb8::WHITE).iter().map(|p| p.side).collect();
+		assert_eq!(sides, [16, 22, 32, 36]);
+		let large = image(128, &[[0, 0, 0, 255]; 128 * 128], false);
+		let sides: Vec<i32> = pixmaps(&large, Rgb8::WHITE).iter().map(|p| p.side).collect();
+		assert_eq!(sides, SIDES.map(|side| side as i32));
 	}
 
 	#[test]

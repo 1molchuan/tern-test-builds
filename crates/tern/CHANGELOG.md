@@ -125,6 +125,7 @@ versions (`src/changelog.rs`).
 - Screen sharing falls back to view-only when the desktop's remote-control portal fails partway, as on Hyprland, and portal errors name the interface that failed
 - Tern starts on WSLg's Wayland, and windows with Tern's title bar resize from their edges under WSLg's X11
 - `ssh -X` and X programs in Tern's panes find the display's login cookie on desktops that keep it outside `~/.Xauthority`
+- The tray icon is sharper on scaled KDE panels
 
 #### Plugins
 
