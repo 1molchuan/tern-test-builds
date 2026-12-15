@@ -300,8 +300,8 @@ pub fn diff_sides(
 pub fn file(repo: &Repo, path: &str, rev: &Rev) -> Result<FileDoc, GitError> {
 	let bytes = match rev {
 		Rev::Worktree => worktree_bytes(repo, path)?,
-		Rev::Index => repo.git_bytes(&["cat-file", "blob", &format!(":0:{path}")], None)?,
-		Rev::Commit(id) => repo.git_bytes(&["cat-file", "blob", &format!("{id}:{path}")], None)?,
+		Rev::Index => blob_bytes(repo, &format!(":0:{path}"))?,
+		Rev::Commit(id) => blob_bytes(repo, &format!("{id}:{path}"))?,
 	};
 	let binary = is_binary(&bytes);
 	let size = bytes.len() as u64;
@@ -347,7 +347,7 @@ pub fn whole(repo: &Repo, req: &DiffRequest) -> Result<FileDoc, GitError> {
 pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 	let old = req.old_path.as_deref().unwrap_or(&req.path);
 	let blob = |spec: String| -> Option<stencil_textbuf::Rope> {
-		let bytes = repo.git_bytes(&["cat-file", "blob", &spec], None).ok()?;
+		let bytes = blob_bytes(repo, &spec).ok()?;
 		Some(decode(&bytes, repo.config.encoding).0)
 	};
 	// A side the path is missing from shows every line as added.
@@ -370,13 +370,37 @@ pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 	})
 }
 
-/// The worktree content of `path` (a symlink's target path).
+/// The worktree content of `path` (a symlink's target path; a submodule's
+/// checkout, a directory, its [`subproject`] line).
 pub fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
 	let abs = repo.abs(path);
-	if fs::symlink_metadata(&abs)?.file_type().is_symlink() {
+	let meta = fs::symlink_metadata(&abs)?;
+	if meta.file_type().is_symlink() {
 		return Ok(fs::read_link(&abs)?.into_os_string().into_encoded_bytes());
 	}
+	if meta.is_dir() {
+		// `-C` stacks on the repository's own, so `path` stays relative.
+		return Ok(subproject(&repo.git(&["-C", path, "rev-parse", "HEAD"])?));
+	}
 	Ok(fs::read(abs)?)
+}
+
+/// The blob `spec` (`:0:path`, `<rev>:path`) names; a gitlink (a submodule
+/// entry, whose object is a commit) reads as its [`subproject`] line.
+fn blob_bytes(repo: &Repo, spec: &str) -> Result<Vec<u8>, GitError> {
+	repo.git_bytes(&["cat-file", "blob", spec], None).or_else(|error| {
+		match repo.git(&["cat-file", "-t", spec]) {
+			Ok(kind) if kind.trim() == "commit" => {
+				Ok(subproject(&repo.git(&["rev-parse", "--verify", spec])?))
+			},
+			_ => Err(error),
+		}
+	})
+}
+
+/// A submodule at commit `oid` as `git diff` shows it.
+fn subproject(oid: &str) -> Vec<u8> {
+	format!("Subproject commit {}\n", oid.trim()).into_bytes()
 }
 
 /// Whether `bytes` has a NUL within the probe window.
@@ -740,5 +764,36 @@ pub mod tests {
 		untracked.path = String::from("new.txt");
 		let bases = whole(&repo, &untracked).unwrap().bases;
 		assert_eq!((bases.index, bases.head), (Some(Rope::new()), None));
+	}
+
+	#[test]
+	fn a_changed_submodule_reads_as_its_subproject_commit() {
+		let sub = TempRepo::new();
+		sub.write("a.txt", "a\n");
+		let old = sub.commit("a");
+		let parent = TempRepo::new();
+		parent.write("f.txt", "x\n");
+		parent.commit("init");
+		let url = sub.dir.to_string_lossy().into_owned();
+		parent.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", &url, "sub"]);
+		parent.commit("sm");
+		let checkout = TempRepo { dir: parent.dir.join("sub") };
+		checkout.git(&["config", "user.name", "Test"]);
+		checkout.git(&["config", "user.email", "test@example.com"]);
+		checkout.git(&["config", "commit.gpgsign", "false"]);
+		checkout.write("a.txt", "b\n");
+		let new = checkout.commit("b");
+		// Dropping it would delete the submodule's checkout too early.
+		std::mem::forget(checkout);
+
+		let req = DiffRequest {
+			path: String::from("sub"),
+			old_path: None,
+			scope: Scope::Unstaged,
+			whitespace: Whitespace::Exact,
+		};
+		let doc = whole(&parent.repo(), &req).unwrap();
+		assert_eq!(doc.text, format!("Subproject commit {new}\n").as_str());
+		assert_eq!(doc.bases.index.unwrap(), format!("Subproject commit {old}\n").as_str());
 	}
 }
