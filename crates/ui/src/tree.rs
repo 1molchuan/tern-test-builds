@@ -1662,11 +1662,16 @@ impl Document {
 	}
 
 	/// Change attachment before any extension can query the new tree.
-	fn set_parent(&mut self, child: NodeId, parent: Option<NodeId>) {
+	/// Recompute inherited motion only for a lasting parent change, not
+	/// for an intermediate unlink or a subtree about to be freed.
+	fn set_parent(&mut self, child: NodeId, parent: Option<NodeId>, repace: bool) {
 		let n = &mut self.nodes[child];
 		n.parent = parent;
 		if !n.is_text() || !n.children.is_empty() {
 			self.topology_gen = self.topology_gen.wrapping_add(1);
+		}
+		if repace {
+			anim::motion_reparented(self, child, parent);
 		}
 	}
 
@@ -1897,7 +1902,7 @@ impl Document {
 		};
 		// Insertion is an atomic move for inherited context: observers must
 		// never see the intermediate detached ancestry.
-		self.detach_inner(child);
+		self.detach_inner(child, false);
 		let children = &self.nodes[parent].children;
 		let index = before
 			.and_then(|b| children.iter().position(|&c| c == b))
@@ -1916,7 +1921,7 @@ impl Document {
 			&& style::has_content(self, child)
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
-		self.set_parent(child, Some(parent));
+		self.set_parent(child, Some(parent), true);
 		let svg_styles = self.link_svg_styles(parent, child, true);
 		anim::inserted(self, child);
 		if !self.nodes[child].is_text() {
@@ -1968,14 +1973,14 @@ impl Document {
 	/// Detaches `id` from its parent, keeping the subtree alive for
 	/// re-insertion.
 	pub fn detach(&mut self, id: NodeId) {
-		self.detach_inner(id);
+		self.detach_inner(id, true);
 		crate::input::relinked(self, id);
 		self.refresh_context(id, None);
 	}
 
-	fn detach_inner(&mut self, id: NodeId) {
+	fn detach_inner(&mut self, id: NodeId, repace: bool) {
 		style::moving(self, id);
-		if let Some(parent) = self.unlink(id) {
+		if let Some(parent) = self.unlink(id, repace) {
 			crate::extension::unlinked(self, id, parent, true);
 			anim::disconnected(self, id);
 		}
@@ -1988,7 +1993,7 @@ impl Document {
 	/// detached then, it is disconnected as by `detach`.
 	pub fn lift(&mut self, id: NodeId) {
 		style::moving(self, id);
-		if let Some(parent) = self.unlink(id) {
+		if let Some(parent) = self.unlink(id, true) {
 			crate::extension::unlinked(self, id, parent, true);
 			anim::lifted(self, id);
 		}
@@ -1996,7 +2001,7 @@ impl Document {
 
 	/// Takes `id` out of its parent's child list: the parent it left, none
 	/// when it had none.
-	fn unlink(&mut self, id: NodeId) -> Option<NodeId> {
+	fn unlink(&mut self, id: NodeId, repace: bool) -> Option<NodeId> {
 		let parent = self.nodes[id].parent?;
 		self.release_item_prefix(id, parent);
 		let siblings = &self.nodes[parent].children;
@@ -2008,7 +2013,7 @@ impl Document {
 		};
 		// While it still stands where the `:has()` it leaves are anchored.
 		style::leaving(self, id, index);
-		self.set_parent(id, None);
+		self.set_parent(id, None, repace);
 		if let Some(index) = index {
 			self.nodes[parent].children.remove(index);
 		}
@@ -2055,7 +2060,7 @@ impl Document {
 			return;
 		}
 		crate::memo::leaving(self, id);
-		if let Some(parent) = self.unlink(id) {
+		if let Some(parent) = self.unlink(id, false) {
 			crate::extension::unlinked(self, id, parent, false);
 		}
 		self.free_unlinked(id, kept);
@@ -2235,7 +2240,7 @@ impl Document {
 				self.nodes[id].children.push(child);
 			} else {
 				emptied |= style::has_content(self, child);
-				self.set_parent(child, None);
+				self.set_parent(child, None, false);
 				svg_styles |= self.link_svg_styles(id, child, false);
 				self.element_moved(id, child, false);
 				self.a11y.reparented(child);

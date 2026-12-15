@@ -936,6 +936,28 @@ fn frame_policy_caps_grids_without_changing_full_rate() {
 }
 
 #[test]
+fn a_motion_cap_paces_new_motion_only_after_its_grace() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes spin{to{transform:rotate(1turn)}}.s{animation:spin 1s linear infinite}",
+		&["s"],
+	);
+	doc.set_motion_cap(nodes[0], Some(30));
+	let turn = |doc: &Document| doc.node(nodes[0]).style.computed.get(P::Transform).clone();
+	doc.update(0.0);
+	doc.update(1000.0);
+	let before = turn(&doc);
+	doc.update(1004.0);
+	assert_ne!(turn(&doc), before, "within its grace every frame turns it");
+	// 4000 ms is a tick of the 30 Hz grid.
+	doc.update(4000.0);
+	let held = turn(&doc);
+	assert!(!doc.update(4010.0), "past the grace it holds between ticks");
+	assert_eq!(turn(&doc), held);
+	doc.update(4000.0 + 1000.0 / 30.0);
+	assert_ne!(turn(&doc), held, "the next 30 Hz tick turns it");
+}
+
+#[test]
 fn grid_cap_uses_divisors_of_sixty() {
 	for (fps, cap) in
 		[(120, None), (60, None), (59, Some(30)), (30, Some(30)), (7, Some(6)), (0, None)]

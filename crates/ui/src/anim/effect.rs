@@ -85,6 +85,8 @@ pub struct ScrollLink {
 	/// timeline is inactive (no scroll container, nothing to scroll): the
 	/// effect then applies nothing.
 	pub local:    Option<f64>,
+	/// Latest input, which may wait for the owner's next grid tick.
+	pub target:   Option<f64>,
 }
 
 /// A running (or filling) keyframe effect plus its animation's playback
@@ -124,6 +126,9 @@ pub struct Effect {
 	/// Its tracks and timing took reduced motion's form ([`reduce_timing`],
 	/// [`reduce_tracks`]).
 	pub reduced:    bool,
+	/// Document time it was created at: a motion cap leaves it alone for
+	/// its first [`super::MOTION_CAP_GRACE_MS`] ([`Self::cap_at`]).
+	pub born:       f64,
 }
 
 impl Effect {
@@ -143,6 +148,7 @@ impl Effect {
 			canceled: false,
 			scroll: None,
 			reduced: false,
+			born: now,
 		}
 	}
 
@@ -254,13 +260,20 @@ impl Effect {
 	/// to what the app's data set (a meter's color as a sample comes in) is
 	/// ambient, and sampled every frame a few of them keep a fast display at
 	/// its full rate. `None`: every frame.
-	fn pace_hz(&self, policy: FramePolicy) -> Option<f64> {
-		if !self.timing.iterations.is_infinite()
+	fn pace_hz(&self, policy: FramePolicy, cap: u16) -> Option<f64> {
+		let uncapped = if !self.timing.iterations.is_infinite()
 			&& (policy.interacting || matches!(self.kind, Kind::Css { display_rate: true, .. }))
 		{
-			return None;
+			None
+		} else {
+			policy.hz(self.class())
+		};
+		if cap == 0 {
+			uncapped
+		} else {
+			let cap = f64::from(cap);
+			Some(uncapped.map_or(cap, |hz| hz.min(cap)))
 		}
-		policy.hz(self.class())
 	}
 
 	/// Timeline time the effect shows at the frame at `now` under `policy`:
@@ -268,10 +281,29 @@ impl Effect {
 	/// the frame falls in (a frame `DUE_SLACK_MS` early counts as on the
 	/// next one), [`PAST_JUMP_MS`] past it so a `steps()` jump on the tick
 	/// shows, and never before the effect's start.
-	pub fn sample_time(&self, now: f64, policy: FramePolicy) -> f64 {
-		match self.pace_hz(policy) {
+	pub fn sample_time(&self, now: f64, policy: FramePolicy, cap: u16) -> f64 {
+		let cap = self.cap_at(now, cap);
+		match self.pace_hz(policy, cap) {
+			// Leaving the grace never steps back past the frames it showed
+			// (`born + MOTION_CAP_GRACE_MS` is at most `now` once capped).
+			Some(hz) if cap != 0 => (grid_floor(now, hz) + PAST_JUMP_MS)
+				.max(self.start)
+				.max(self.born + super::MOTION_CAP_GRACE_MS),
 			Some(hz) => (grid_floor(now, hz) + PAST_JUMP_MS).max(self.start),
 			None => now,
+		}
+	}
+
+	/// The subtree motion cap that applies to the effect at `now`: none
+	/// while it is younger than [`super::MOTION_CAP_GRACE_MS`], so motion
+	/// that just started (a fold, a glide, a state change, a loop coming
+	/// into view) plays at the rate it would uncapped, and only motion that
+	/// keeps going is paced.
+	pub(super) fn cap_at(&self, now: f64, cap: u16) -> u16 {
+		if cap != 0 && now - self.born < super::MOTION_CAP_GRACE_MS {
+			0
+		} else {
+			cap
 		}
 	}
 
@@ -280,11 +312,19 @@ impl Effect {
 	/// ([`Self::sample_time`]) changes at the first tick after the one `now`
 	/// shows on which its sample can differ: the next tick while its value
 	/// moves, the tick a plateau ends on (rounded up) while it holds still.
-	pub fn next_change(&self, now: f64, policy: FramePolicy) -> f64 {
-		let Some(hz) = self.pace_hz(policy).filter(|_| self.pending == 0) else {
+	pub fn next_change(&self, now: f64, policy: FramePolicy, cap: u16) -> f64 {
+		let cap = self.cap_at(now, cap);
+		if self.pending != 0 {
+			return if cap == 0 {
+				now
+			} else {
+				grid_after(now, f64::from(cap))
+			};
+		}
+		let Some(hz) = self.pace_hz(policy, cap) else {
 			return self.change_after(now);
 		};
-		let at = self.sample_time(now, policy);
+		let at = (grid_floor(now, hz) + PAST_JUMP_MS).max(self.start);
 		let next = grid_after(now, hz);
 		let change = self.change_after(at);
 		if change <= at {
@@ -556,9 +596,10 @@ pub fn sample(
 	base: &ComputedStyle,
 	now: f64,
 	policy: FramePolicy,
+	cap: u16,
 	out: &mut Vec<(Property, Value)>,
 ) {
-	sample_with(effects, base, out, |effect| effect.progress(effect.sample_time(now, policy)));
+	sample_with(effects, base, out, |effect| effect.progress(effect.sample_time(now, policy, cap)));
 }
 
 /// Samples a document seek before its running effects finish: each gets the

@@ -188,6 +188,9 @@ pub(crate) fn register() {
 struct Entry {
 	state:           FollowState,
 	last:            f64,
+	/// When its current run of motion started (it last left rest): a
+	/// motion cap paces it only after its grace.
+	since:           f64,
 	target:          DVec2,
 	initialized:     bool,
 	active:          bool,
@@ -242,20 +245,38 @@ impl Extension {
 			return;
 		}
 		let Properties { target: target_p, squash: squash_p, .. } = properties();
-		let now = doc.now;
 		let mut active = false;
+		let mut wake: Option<f64> = None;
 		let samples = &mut self.samples;
 		let dirty = &mut self.dirty;
 		self.entries.retain(|&node, entry| {
 			let Some(n) = doc.nodes.get(node) else {
 				return false;
 			};
+			// Motion starting from rest is new: it plays its grace uncapped.
+			let since = if entry.active { entry.since } else { doc.now };
+			let capped = if seek.is_none() {
+				doc.capped_extension_time(node, since)
+			} else {
+				None
+			};
+			let now = capped.unwrap_or(doc.now);
+			let visible = n.layout().has_box && doc.is_attached(node);
+			let waiting = capped.is_some()
+				&& now <= entry.last
+				&& entry.initialized
+				&& visible
+				&& !doc.reduced_motion;
+			if waiting && entry.active {
+				active = true;
+				let at = doc.next_extension_sample(Some((node, since)));
+				wake = Some(wake.map_or(at, |wake| wake.min(at)));
+				return true;
+			}
 			let style = &n.style().computed;
 			let Some(params) = params(style) else {
 				return false;
 			};
-			entry.state.retune(params);
-			entry.segment.retune(params);
 			let size = Size::new(n.layout().width, n.layout().height);
 			let animated_target = n.anim().running_source(target_p);
 			let sample_target = |samples: &[(Property, Value)]| {
@@ -272,12 +293,22 @@ impl Extension {
 			} else {
 				target_value(style.get(target_p), style, size)
 			};
+			if waiting {
+				entry.active = target != entry.target;
+				if entry.active {
+					active = true;
+					let at = doc.next_extension_sample(Some((node, since)));
+					wake = Some(wake.map_or(at, |wake| wake.min(at)));
+				}
+				return true;
+			}
+			entry.state.retune(params);
+			entry.segment.retune(params);
 			let squash = match style.get(squash_p) {
 				Value::Number(v) => f64::from(*v),
 				_ => 0.0,
 			};
 			let before = (entry.state.position, entry.scale);
-			let visible = n.layout().has_box && doc.is_attached(node);
 			let dt = ((now - entry.last) / 1000.0).max(0.0);
 			if !entry.initialized || doc.reduced_motion || !visible {
 				entry.state.snap(target);
@@ -326,9 +357,12 @@ impl Extension {
 					entry.state.advance(target, velocity, dt);
 				}
 			}
+			let was_active = entry.active;
 			entry.active = visible && !entry.state.is_settled(target);
 			if !entry.active {
 				entry.state.snap(target);
+			} else if !was_active {
+				entry.since = doc.now;
 			}
 			if animated_target.is_none() && entry.animated_target.is_some() {
 				// Finish the last moving-input step before retaining the physical
@@ -340,7 +374,15 @@ impl Extension {
 			entry.target = target;
 			entry.animated_target = animated_target;
 			entry.last = now;
-			active |= entry.active;
+			if entry.active {
+				active = true;
+				let at = if capped.is_some() {
+					doc.next_extension_sample(Some((node, entry.since)))
+				} else {
+					doc.now + 1000.0 / 120.0
+				};
+				wake = Some(wake.map_or(at, |wake| wake.min(at)));
+			}
 			if before != (entry.state.position, entry.scale) {
 				dirty.push(node);
 			}
@@ -353,8 +395,8 @@ impl Extension {
 			doc.extension_transform_changed(node);
 		}
 		self.dirty.clear();
-		if active {
-			doc.wake_at(now + 1000.0 / 120.0);
+		if let Some(at) = wake {
+			doc.wake_at(at);
 		}
 	}
 }
@@ -379,6 +421,7 @@ impl ElementExtension for Extension {
 			self.entries.insert(node, Entry {
 				state,
 				last: doc.now,
+				since: doc.now,
 				target: DVec2::ZERO,
 				initialized: false,
 				active: false,
@@ -414,6 +457,18 @@ impl ElementExtension for Extension {
 
 	fn active(&self, _doc: &Document) -> bool {
 		self.active
+	}
+
+	fn motion_due(&self, doc: &Document) -> Option<f64> {
+		if !self.active {
+			return None;
+		}
+		self
+			.entries
+			.iter()
+			.filter(|(_, entry)| entry.active)
+			.map(|(&node, entry)| doc.next_extension_sample(Some((node, entry.since))))
+			.reduce(f64::min)
 	}
 
 	/// Additional transform around the authored transform origin.

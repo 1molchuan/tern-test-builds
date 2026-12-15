@@ -188,7 +188,7 @@ impl Document {
 		touched.sort_unstable();
 		touched.dedup();
 		for node in touched {
-			self.anim_refresh(node);
+			self.anim_refresh(node, true);
 		}
 	}
 

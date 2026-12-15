@@ -134,6 +134,14 @@ pub trait ElementExtension: Any {
 		false
 	}
 
+	/// When active motion next needs a frame: [`Document::now`] for the next
+	/// display refresh, a later time for paced motion, or `None` when idle.
+	/// Extensions owning independent node effects can combine the requests
+	/// from [`Document::next_extension_sample`] for those nodes.
+	fn motion_due(&self, doc: &Document) -> Option<f64> {
+		self.active(doc).then(|| doc.next_extension_sample(None))
+	}
+
 	/// The document went out of sight ([`Document::set_occluded`]): it
 	/// paints nothing until it shows again.
 	fn hidden(&mut self, _doc: &mut Document) {}
@@ -679,6 +687,20 @@ pub(crate) fn active(doc: &Document) -> bool {
 		.slots
 		.iter()
 		.any(|extension| extension.active(doc))
+}
+
+/// The earliest frame any extension requests. A display-rate request wins.
+pub(crate) fn motion_due(doc: &Document) -> Option<f64> {
+	let mut next: Option<f64> = None;
+	for extension in &doc.extensions.slots {
+		if let Some(at) = extension.motion_due(doc) {
+			if at <= doc.now {
+				return Some(at);
+			}
+			next = Some(next.map_or(at, |next| at.min(next)));
+		}
+	}
+	next
 }
 
 /// Paints the content of the extensions in `set` for `cx.node` (those the

@@ -6,7 +6,7 @@ use super::{
 		Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, reduce_tracks,
 		resolve,
 	},
-	next_id, refresh,
+	next_id, refresh_with_clock,
 	timing::Timing,
 };
 use crate::{ComputedStyle, Document, NodeId, css::TimingFunction};
@@ -68,7 +68,7 @@ impl Document {
 		n.anim.effects.push(effect);
 		self.anim.waapi.insert(id, node);
 		self.anim_sweep_ids();
-		self.anim_refresh(node);
+		self.anim_refresh(node, false);
 		id
 	}
 
@@ -146,7 +146,7 @@ impl Document {
 			if end.is_finite() {
 				e.paused = false;
 				e.finished = false;
-				e.hold = None;
+				e.hold = Some(end);
 				e.pending = 0;
 				e.start = now - end;
 			}
@@ -215,13 +215,14 @@ impl Document {
 			return;
 		};
 		f(effect, now);
-		self.anim_refresh(node);
+		self.anim_refresh(node, false);
 	}
 
 	/// Re-samples `node` at the current time and marks it when its overlay
 	/// changed.
-	pub(super) fn anim_refresh(&mut self, node: NodeId) {
-		let changed = refresh(&mut self.nodes, &mut self.anim, self.now, node, None).changed;
+	pub(super) fn anim_refresh(&mut self, node: NodeId, exact: bool) {
+		let changed =
+			refresh_with_clock(&mut self.nodes, &mut self.anim, self.now, node, None, exact).changed;
 		if changed {
 			self.mark_animated(node);
 		}

@@ -267,6 +267,12 @@ impl FramePolicy {
 /// (`effect::PAST_JUMP_MS`), so an early refresh still shows the new step.
 const DUE_SLACK_MS: f64 = effect::PAST_JUMP_MS / 2.0;
 
+/// How long new motion in a capped subtree ([`Document::set_motion_cap`])
+/// runs as if uncapped before the cap paces it: a transition, a short
+/// animation or the first seconds of a loop play smoothly; only motion that
+/// keeps going is slowed.
+pub const MOTION_CAP_GRACE_MS: f64 = 3000.0;
+
 /// Handle to an effect: an animation started with [`Document::animate`], or
 /// a CSS transition or animation ([`Document::animations`]).
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -308,33 +314,38 @@ enum Parking {
 #[derive(Clone, Debug, Default)]
 pub struct NodeAnim {
 	/// Effects in composite order.
-	effects:      Vec<Effect>,
+	effects:       Vec<Effect>,
 	/// Sampled values by property (sorted), applied over the base style.
-	overlay:      Vec<(Property, Value)>,
+	overlay:       Vec<(Property, Value)>,
 	/// Listed in [`AnimState::running`].
-	queued:       bool,
+	queued:        bool,
 	/// Listed in [`AnimState::effect_nodes`].
-	indexed:      bool,
+	indexed:       bool,
 	/// Running CSS effects may park, or CSS effects need their first reveal.
-	parking:      Parking,
+	parking:       Parking,
 	/// CSS may retarget tracks without changing their effect ids.
-	tracks_epoch: u64,
+	tracks_epoch:  u64,
 	/// CSS animations configured while unrendered, awaiting reveal.
-	pending_css:  bool,
+	pending_css:   bool,
 	/// The element did not render at its last style change (`display: none`
 	/// on it or an ancestor).
-	hidden:       bool,
+	hidden:        bool,
 	/// The element was disconnected since its last style: its next style
 	/// change has no before-change style (no transitions).
-	fresh:        bool,
+	fresh:         bool,
 	/// Timeline times `[from, until)` over which its last [`refresh`] found
 	/// every running effect holding still: [`tick`] skips it in between.
-	still:        DVec2,
+	still:         DVec2,
+	/// This element's own requested motion cap, and the lowest cap through
+	/// its ancestors (zero means uncapped). The latter is propagated on
+	/// changes, so sampling never needs to walk the tree.
+	motion_cap:    u16,
+	effective_cap: u16,
 	/// The scroll cache tracks at least one active scroll-driven effect.
-	linked:       bool,
+	linked:        bool,
 	/// Listed in [`AnimState::named`]: the element names scroll timelines
 	/// (`scroll-timeline-name`).
-	named:        bool,
+	named:         bool,
 }
 
 impl NodeAnim {
@@ -485,6 +496,8 @@ pub struct AnimState {
 	display_rate:           &'static [&'static str],
 	/// The document's frame policy ([`Document::set_frame_policy`]).
 	policy:                 FramePolicy,
+	/// Number of elements with a local motion cap.
+	motion_caps:            usize,
 	/// The `animation-delay` (ms) each node's descendants' CSS animations run
 	/// with instead of their own ([`Document::retime_subtree`]).
 	delays:                 HashMap<NodeId, f64>,
@@ -535,13 +548,18 @@ impl AnimState {
 		&self.running
 	}
 
-	/// Timeline time (ms) at which the next running effect's value changes,
-	/// `None` while nothing runs: at or before the document's time while some
+	/// Timeline time (ms) at which the next running effect's value changes
+	/// or a capped scroll-driven effect takes its queued input. `None` while
+	/// nothing runs: at or before the document's time while some
 	/// value changes continuously, later while every running effect holds
 	/// still (a start delay, a flat keyframe stretch, a `steps()` plateau, an
 	/// endless effect between its ticks: [`FramePolicy::pace`]).
 	pub fn next_change(&self) -> Option<f64> {
-		self.next.filter(|_| !self.running.is_empty())
+		let timed = self.next.filter(|_| !self.running.is_empty());
+		self
+			.scroll_cache
+			.next()
+			.map_or(timed, |at| Some(timed.map_or(at, |next| next.min(at))))
 	}
 
 	/// How many effects were ever started (CSS transitions and animations,
@@ -575,6 +593,48 @@ impl Document {
 		self.anim.policy
 	}
 
+	/// Caps how often motion inside `node`'s subtree samples. CSS and WAAPI
+	/// animations, transitions and element-extension motion on `node` and
+	/// its descendants step on the `hz` grid of document time, even during
+	/// user interaction. `None` removes this node's cap. Nested caps take
+	/// the lowest rate. Running effects keep their phase and re-pace at
+	/// their next sample. An unchanged cap is cheap to set every frame.
+	///
+	/// # Panics
+	/// A rate must be a nonzero divisor of 60 Hz.
+	pub fn set_motion_cap(&mut self, node: NodeId, hz: Option<u16>) {
+		let Some(n) = self.nodes.get_mut(node) else {
+			return;
+		};
+		if (n.anim.motion_cap != 0).then_some(n.anim.motion_cap) == hz {
+			return;
+		}
+		assert!(hz.is_none_or(|hz| hz > 0 && 60 % hz == 0), "invalid motion cap");
+		if n.anim.motion_cap == 0 {
+			self.anim.motion_caps += 1;
+		} else if hz.is_none() {
+			self.anim.motion_caps -= 1;
+		}
+		n.anim.motion_cap = hz.unwrap_or(0);
+		let parent = n.parent;
+		let inherited = parent.map_or(0, |parent| self.nodes[parent].anim.effective_cap);
+		propagate_motion_cap(self, node, inherited);
+	}
+
+	/// Whether any node has a subtree motion cap.
+	const fn has_motion_caps(&self) -> bool {
+		self.anim.motion_caps != 0
+	}
+
+	/// The lowest motion cap on `node` or its ancestors, if any.
+	pub fn motion_cap(&self, node: NodeId) -> Option<u16> {
+		if !self.has_motion_caps() {
+			return None;
+		}
+		let hz = self.nodes.get(node)?.anim.effective_cap;
+		(hz != 0).then_some(hz)
+	}
+
 	/// Sets how the document paces animation frames. Endless CSS animations
 	/// started (or resumed) from now on start on its beat; every running
 	/// effect is sampled under it from the next [`Self::update`] on, where it
@@ -589,7 +649,13 @@ impl Document {
 		// frame under the new pacing.
 		for &node in &self.anim.running {
 			if let Some(n) = self.nodes.get_mut(node) {
-				n.anim.still = DVec2::ZERO;
+				let now = self.now;
+				let cap = n.anim.effective_cap;
+				if cap == 0 || n.anim.effects.iter().any(|e| e.cap_at(now, cap) == 0) {
+					n.anim.still = DVec2::ZERO;
+				} else {
+					n.anim.still.y = grid_ceil(now, f64::from(cap));
+				}
 			}
 		}
 	}
@@ -661,7 +727,7 @@ impl Document {
 					effect.seek(now, ms);
 				}
 			}
-			let result = refresh(&mut self.nodes, &mut self.anim, now, node, None);
+			let result = refresh_with_clock(&mut self.nodes, &mut self.anim, now, node, None, true);
 			if result.changed {
 				self.mark_animated(node);
 			}
@@ -738,8 +804,14 @@ impl Document {
 	/// too while the policy runs it every frame; otherwise it steps on the
 	/// repaint grid ([`Self::extensions_due`]).
 	pub fn animating(&self) -> bool {
-		self.anim.next_change().is_some_and(|at| at <= self.now)
-			|| (self.extensions_due().is_none() && crate::extension::active(self))
+		if self.anim.next_change().is_some_and(|at| at <= self.now) {
+			return true;
+		}
+		if self.has_motion_caps() {
+			crate::extension::motion_due(self).is_some_and(|at| at <= self.now)
+		} else {
+			self.extension_hz(None).is_none() && crate::extension::active(self)
+		}
 	}
 
 	/// Whether an element extension is in motion
@@ -750,19 +822,136 @@ impl Document {
 		crate::extension::active(self)
 	}
 
-	/// When an element extension in motion next steps: the next tick of the
-	/// pace's repaint grid while the user gives no input
-	/// ([`FramePolicy::interacting`]). `None` while none moves, under
-	/// [`Pace::Full`] or while interacting (it then asks for every frame).
-	/// Away from input that motion is ambient (an agent's ticking timers
-	/// rolling their digits, text resolving in): stepping it at 30 Hz keeps
-	/// several panes of it from driving a fast display at its full rate.
+	/// When paced extension motion next steps. Display-rate requests are
+	/// already handled by [`Self::animating`].
 	pub(crate) fn extensions_due(&self) -> Option<f64> {
-		let policy = self.anim.policy;
-		if policy.interacting || !crate::extension::active(self) {
-			return None;
+		if self.has_motion_caps() {
+			crate::extension::motion_due(self).filter(|&at| at > self.now)
+		} else {
+			let hz = self.extension_hz(None)?;
+			crate::extension::active(self).then(|| grid_after(self.now, hz))
 		}
-		policy.next_tick(AnimClass::Repaint, self.now)
+	}
+
+	/// The next frame a running element extension needs. `None` for `node`
+	/// means document-wide motion. An uncapped extension asks for the
+	/// display rate during input or on a full-rate timeline, otherwise for
+	/// the frame policy's repaint rate.
+	pub fn next_extension_sample(&self, owner: Option<(NodeId, f64)>) -> f64 {
+		let cap = owner.and_then(|(node, since)| self.extension_cap(node, since));
+		self
+			.extension_hz(cap)
+			.map_or(self.now, |hz| grid_after(self.now, hz))
+	}
+
+	/// The latest motion sample time for a capped extension owner whose
+	/// current motion started at `since`, or `None` if the owner can sample
+	/// every frame it is called on (uncapped, or within the cap's
+	/// [`MOTION_CAP_GRACE_MS`]).
+	pub fn capped_extension_time(&self, node: NodeId, since: f64) -> Option<f64> {
+		let cap = self.extension_cap(node, since)?;
+		self
+			.extension_hz(Some(cap))
+			.map(|hz| grid_floor(self.now, hz).max(since + MOTION_CAP_GRACE_MS))
+	}
+
+	/// The cap on `node`'s motion started at `since`: none while it is
+	/// younger than [`MOTION_CAP_GRACE_MS`].
+	fn extension_cap(&self, node: NodeId, since: f64) -> Option<u16> {
+		self
+			.motion_cap(node)
+			.filter(|_| self.now - since >= MOTION_CAP_GRACE_MS)
+	}
+
+	fn extension_hz(&self, cap: Option<u16>) -> Option<f64> {
+		let policy = self.anim.policy;
+		let global = if policy.interacting {
+			None
+		} else {
+			policy.hz(AnimClass::Repaint)
+		};
+		cap.map_or(global, |cap| {
+			let cap = f64::from(cap);
+			Some(global.map_or(cap, |hz| hz.min(cap)))
+		})
+	}
+}
+
+/// An attached subtree inherits the cap cached on its new parent.
+pub(crate) fn motion_reparented(doc: &mut Document, root: NodeId, parent: Option<NodeId>) {
+	if doc.anim.motion_caps != 0 {
+		let inherited = parent.map_or(0, |parent| doc.nodes[parent].anim.effective_cap);
+		propagate_motion_cap(doc, root, inherited);
+	}
+}
+
+/// Only walk branches whose effective cap changes. A stricter nested cap
+/// can leave a whole branch unchanged.
+fn propagate_motion_cap(doc: &mut Document, root: NodeId, inherited: u16) {
+	fn apply(anim: &mut NodeAnim, inherited: u16) -> bool {
+		let cap = match (anim.motion_cap, inherited) {
+			(0, cap) | (cap, 0) => cap,
+			(own, inherited) => own.min(inherited),
+		};
+		if anim.effective_cap == cap {
+			return false;
+		}
+		anim.effective_cap = cap;
+		true
+	}
+
+	let now = doc.now;
+	let root_anim = &mut doc.nodes[root].anim;
+	if !apply(root_anim, inherited) {
+		return;
+	}
+	let mut earliest: Option<f64> = None;
+	let mut scroll_changed = false;
+	let cache = &mut doc.anim.scroll_cache;
+	let mut repace = |node, anim: &mut NodeAnim| {
+		if anim.queued || anim.linked {
+			let cap = anim.effective_cap;
+			let fresh = anim.effects.iter().any(|e| e.cap_at(now, cap) == 0);
+			let due = if cap == 0 || fresh {
+				now
+			} else {
+				grid_ceil(now, f64::from(cap))
+			};
+			if anim.queued {
+				anim.still = DVec2::new(now, due);
+				earliest = Some(earliest.map_or(due, |at| at.min(due)));
+			}
+			scroll_changed |= anim.linked && cache.repace(node, due);
+		}
+	};
+	repace(root, root_anim);
+	if !doc.nodes[root].children.is_empty() {
+		let mut stack = std::mem::take(&mut doc.anim.stack);
+		stack.push(root);
+		while let Some(node) = stack.pop() {
+			let cap = doc.nodes[node].anim.effective_cap;
+			for i in 0..doc.nodes[node].children.len() {
+				let child = doc.nodes[node].children[i];
+				if apply(&mut doc.nodes[child].anim, cap) {
+					repace(child, &mut doc.nodes[child].anim);
+					if !doc.nodes[child].children.is_empty() {
+						stack.push(child);
+					}
+				}
+			}
+		}
+		doc.anim.stack = stack;
+	}
+	if let Some(at) = earliest {
+		doc.anim.changes_at(at);
+		doc.wake_for_motion(at);
+	}
+	if scroll_changed {
+		doc.anim.scroll_cache.update_next();
+		if let Some(at) = doc.anim.scroll_cache.next() {
+			doc.anim.scroll_due |= at <= now + DUE_SLACK_MS;
+			doc.wake_for_motion(at);
+		}
 	}
 }
 
@@ -779,6 +968,11 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 	let _span = tracing::trace_span!("animation_tick", count = doc.anim.running.len()).entered();
 	let now = doc.now;
 	doc.anim.next = None;
+	doc.anim.scroll_due |= doc
+		.anim
+		.scroll_cache
+		.next()
+		.is_some_and(|at| at <= now + DUE_SLACK_MS);
 	if !doc.anim.lifted.is_empty() {
 		landed(doc);
 	}
@@ -796,7 +990,19 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 				doc.anim.changes_at(until);
 				return true;
 			}
-			n.anim.effects.iter_mut().for_each(|e| e.tick_pending(now));
+			let cap = n.anim.effective_cap;
+			for effect in &mut n.anim.effects {
+				let cap = effect.cap_at(now, cap);
+				if cap == 0 {
+					effect.tick_pending(now);
+					continue;
+				}
+				let hz = f64::from(cap);
+				let at = grid_floor(now, hz);
+				if from > now || at > grid_floor(from, hz) {
+					effect.tick_pending(at);
+				}
+			}
 		}
 		let result = refresh(&mut doc.nodes, &mut doc.anim, now, node, None);
 		slots::refreshed(doc, node, result);
@@ -1136,7 +1342,18 @@ fn update<'k>(
 			.or_else(|| old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None)));
 		if let Some(old) = old {
 			let ids = &mut state.next_id;
-			transition::update(anim, ids, &mut state.motion, node, now, old, new, &settings, reduced);
+			transition::update(
+				anim,
+				ids,
+				&mut state.motion,
+				node,
+				now,
+				old,
+				new,
+				&settings,
+				reduced,
+				state.policy,
+			);
 		}
 		keyframes::update(anim, state, node, now, new, delay, reduced, lookup);
 		anim.effects.sort_by_key(Effect::order);
@@ -1235,6 +1452,7 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 
 /// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
+	state.motion_caps -= usize::from(anim.motion_cap != 0);
 	if !state.moved.is_empty()
 		&& let Some(moved) = state.moved.remove(&node)
 		&& moved.phase == MovePhase::Nested
@@ -1508,6 +1726,19 @@ fn refresh(
 	node: NodeId,
 	base: Option<&ComputedStyle>,
 ) -> Refresh {
+	refresh_with_clock(nodes, state, now, node, base, false)
+}
+
+/// Explicit playback controls and document seeks show the requested time
+/// immediately; subsequent samples still use the cap.
+fn refresh_with_clock(
+	nodes: &mut Nodes,
+	state: &mut AnimState,
+	now: f64,
+	node: NodeId,
+	base: Option<&ComputedStyle>,
+	exact: bool,
+) -> Refresh {
 	let Some(n) = nodes.get_mut(node) else {
 		return Refresh::default();
 	};
@@ -1519,12 +1750,27 @@ fn refresh(
 		&*stored
 	};
 	let anim = &mut n.anim;
+	let cap = anim.effective_cap;
+	let policy = state.policy;
+	let exact = exact && cap != 0;
+	let sample_cap = if exact { 0 } else { cap };
+	let sample_policy = if exact {
+		FramePolicy::default()
+	} else {
+		policy
+	};
 
 	let mut i = 0;
 	while i < anim.effects.len() {
 		let effect = &mut anim.effects[i];
 		let end = effect.timing.end_time();
-		if !effect.running() || effect.local(now) < end {
+		if !effect.running()
+			|| effect.local(if sample_cap == 0 {
+				now
+			} else {
+				effect.sample_time(now, policy, cap)
+			}) < end
+		{
 			i += 1;
 			continue;
 		}
@@ -1560,7 +1806,6 @@ fn refresh(
 		state.effect_nodes.insert(node);
 	}
 
-	let policy = state.policy;
 	let mut next: Option<f64> = None;
 	let mut waapi = false;
 	let mut has_css = false;
@@ -1570,7 +1815,7 @@ fn refresh(
 		linked |= scroll_timeline::active(e);
 		if e.running() {
 			waapi |= matches!(e.kind, Kind::Waapi);
-			let at = e.next_change(now, policy);
+			let at = e.next_change(now, policy, cap);
 			next = Some(next.map_or(at, |held| held.min(at)));
 		}
 	}
@@ -1597,7 +1842,7 @@ fn refresh(
 	anim.still = DVec2::new(now, next.unwrap_or(now));
 	let mut scratch = std::mem::take(&mut state.scratch);
 	scratch.clear();
-	effect::sample(&anim.effects, base, now, policy, &mut scratch);
+	effect::sample(&anim.effects, base, now, sample_policy, sample_cap, &mut scratch);
 	let changed = scratch != anim.overlay;
 	if changed {
 		std::mem::swap(&mut scratch, &mut anim.overlay);

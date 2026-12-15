@@ -40,6 +40,7 @@ fn scroll_link(
 			timeline: timeline.clone(),
 			range:    range.cloned().unwrap_or_default(),
 			local:    None,
+			target:   None,
 		}),
 	}
 }

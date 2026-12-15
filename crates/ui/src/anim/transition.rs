@@ -7,7 +7,7 @@
 //! the others run at most [`super::effect::REDUCED_MS`] without bounce.
 
 use super::{
-	Motion, NodeAnim,
+	FramePolicy, Motion, NodeAnim,
 	effect::{Effect, Kind, reduce_timing, travel},
 	next_id,
 	timing::secs_to_ms,
@@ -139,7 +139,16 @@ pub fn update(
 	new: &ComputedStyle,
 	settings: &Settings<'_>,
 	reduced: bool,
+	policy: FramePolicy,
 ) {
+	let cap = anim.effective_cap;
+	let sample = |effect: &Effect| {
+		if cap == 0 {
+			now
+		} else {
+			effect.sample_time(now, policy, cap)
+		}
+	};
 	let reduce = |mut effect: Effect| {
 		if reduced {
 			reduce_timing(&mut effect.timing);
@@ -148,7 +157,8 @@ pub fn update(
 	};
 	// Completed transitions no longer count as running.
 	anim.effects.retain(|e| {
-		let keep = !matches!(e.kind, Kind::Transition { .. }) || e.local(now) < e.timing.end_time();
+		let keep =
+			!matches!(e.kind, Kind::Transition { .. }) || e.local(sample(e)) < e.timing.end_time();
 		if !keep {
 			motion.ended(node, e);
 		}
@@ -177,8 +187,9 @@ pub fn update(
 			i += 1;
 			continue;
 		}
+		let sampled = sample(effect);
 		let current = effect
-			.current_value(now)
+			.current_value(sampled)
 			.unwrap_or_else(|| old.get(property).clone());
 		if current == *after
 			|| (reduced && travel(property))
@@ -190,7 +201,7 @@ pub fn update(
 			continue;
 		}
 		let replacement = reduce(if reversing_start == after {
-			let output = effect.progress(now).unwrap_or(0.0);
+			let output = effect.progress(sampled).unwrap_or(0.0);
 			let factor = (output * shortening + (1.0 - shortening))
 				.abs()
 				.clamp(0.0, 1.0);

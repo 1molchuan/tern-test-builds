@@ -117,6 +117,9 @@ impl Plan {
 #[derive(Default)]
 pub(super) struct Cache {
 	linked:       HashMap<NodeId, SmallVec<[(u64, f64); 1]>>,
+	/// Capped owners with an input waiting for the next tick.
+	deferred:     HashMap<NodeId, f64>,
+	next:         Option<f64>,
 	plan:         Plan,
 	resolve:      bool,
 	check_tree:   bool,
@@ -163,11 +166,39 @@ impl Cache {
 	/// Drops a freed node or one whose last link stopped running.
 	pub(super) fn forget(&mut self, node: NodeId) {
 		self.linked.remove(&node);
+		if !self.deferred.is_empty() && self.deferred.remove(&node) == self.next {
+			self.update_next();
+		}
 		self.resolve = true;
 		if self.linked.is_empty() {
 			self.plan.sources.clear();
 			self.plan.dependencies.clear();
 		}
+	}
+
+	/// Earliest queued scroll sample, including a transition back to uncapped.
+	pub(super) const fn next(&self) -> Option<f64> {
+		self.next
+	}
+
+	/// Refreshes the deadline after one or more owners were re-paced.
+	pub(super) fn update_next(&mut self) {
+		self.next = self.deferred.values().copied().reduce(f64::min);
+	}
+
+	fn defer(&mut self, node: NodeId, at: f64) {
+		let at = *self.deferred.entry(node).or_insert(at);
+		self.next = Some(self.next.map_or(at, |next| next.min(at)));
+	}
+
+	/// Repace outstanding input with the owner's new cap. Returns whether
+	/// the earliest queued scroll sample needs to be recomputed.
+	pub(super) fn repace(&mut self, node: NodeId, at: f64) -> bool {
+		if let Some(due) = self.deferred.get_mut(&node) {
+			*due = at;
+			return true;
+		}
+		false
 	}
 
 	/// Recheck the paths used to resolve sources after a tree or box change.
@@ -277,9 +308,13 @@ pub fn sync(doc: &mut Document) -> bool {
 	let cache = &doc.anim.scroll_cache;
 	let resolve = cache.resolve || (cache.check_tree && !cache.plan.holds(doc));
 	let scrolled = cache.scroll_epoch != doc.scroll_epoch;
+	let now = doc.now;
+	let sample_due = cache
+		.next()
+		.is_some_and(|at| at <= now + super::DUE_SLACK_MS);
 	let cache = &mut doc.anim.scroll_cache;
 	cache.check_tree = false;
-	if !resolve && !due && !scrolled && cache.layout == layout {
+	if !resolve && !due && !scrolled && !sample_due && cache.layout == layout {
 		return false;
 	}
 
@@ -314,8 +349,8 @@ pub fn sync(doc: &mut Document) -> bool {
 			{
 				doc.anim.scroll_cache.sampled += 1;
 			}
-			let effect = doc.nodes[node]
-				.anim
+			let anim = &mut doc.nodes[node].anim;
+			let effect = anim
 				.effects
 				.iter_mut()
 				.find(|e| e.id == id)
@@ -323,11 +358,38 @@ pub fn sync(doc: &mut Document) -> bool {
 			let link = effect.scroll.as_deref_mut().expect("active scroll link");
 			let local = position
 				.and_then(|(offset, max)| local_time_at(offset[axis], max[axis], link, &effect.timing));
+			link.target = local;
 			if local != link.local {
-				link.local = local;
-				plan.moved.push(node);
+				if anim.effective_cap == 0 {
+					link.local = local;
+					plan.moved.push(node);
+				} else {
+					let at = super::grid_after(now, f64::from(anim.effective_cap));
+					doc.anim.scroll_cache.defer(node, at);
+				}
 			}
 		}
+	}
+
+	if sample_due {
+		let cache = &mut doc.anim.scroll_cache;
+		let nodes = &mut doc.nodes;
+		cache.deferred.retain(|&node, at| {
+			if *at > now + super::DUE_SLACK_MS {
+				return true;
+			}
+			let mut changed = false;
+			for effect in nodes[node].anim.effects.iter_mut().filter(|e| active(e)) {
+				let link = effect.scroll.as_deref_mut().expect("active scroll link");
+				changed |= link.local != link.target;
+				link.local = link.target;
+			}
+			if changed {
+				plan.moved.push(node);
+			}
+			false
+		});
+		cache.update_next();
 	}
 
 	// Several timelines may contribute to a single overlay.

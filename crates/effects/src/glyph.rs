@@ -442,6 +442,7 @@ impl Glyphs {
 	}
 
 	/// The entry applying to `span`'s glyphs.
+	#[cfg(test)]
 	fn owner(&self, doc: &Document, span: NodeId) -> Option<&Entry> {
 		self.entries.get(&self.owner_of(doc, span)?)
 	}
@@ -470,12 +471,11 @@ impl Glyphs {
 	}
 
 	/// Advances timed motion to the document clock.
-	fn advance(&mut self, doc: &mut Document) {
+	fn advance(&mut self, doc: &mut Document, exact: bool) {
 		if self.active == 0 {
 			return;
 		}
 		let mut dirty = std::mem::take(&mut self.dirty);
-		let now = doc.now;
 		let reduced = doc.reduced_motion;
 		let mut completed = 0;
 		self.entries.retain(|&node, entry| {
@@ -485,6 +485,15 @@ impl Glyphs {
 			let Some(motion) = &mut entry.motion else {
 				return true;
 			};
+			let capped = if exact {
+				None
+			} else {
+				doc.capped_extension_time(node, motion.start)
+			};
+			let now = capped.unwrap_or(doc.now);
+			if capped.is_some() && now <= motion.last && !reduced {
+				return true;
+			}
 			let finished = reduced || now - motion.start >= motion.end(&entry.snapshot);
 			if motion.last != now || finished {
 				dirty.push(node);
@@ -769,7 +778,7 @@ impl ElementExtension for Glyphs {
 	}
 
 	fn tick(&mut self, doc: &mut Document) {
-		self.advance(doc);
+		self.advance(doc, false);
 	}
 
 	fn flushed(&mut self, doc: &mut Document) {
@@ -785,11 +794,28 @@ impl ElementExtension for Glyphs {
 				motion.last = f64::NAN;
 			}
 		}
-		self.advance(doc);
+		self.advance(doc, true);
 	}
 
 	fn active(&self, _doc: &Document) -> bool {
 		self.active != 0 || !self.morphs.is_empty() || !self.captures.is_empty()
+	}
+
+	fn motion_due(&self, doc: &Document) -> Option<f64> {
+		let pending = !self.morphs.is_empty() || !self.captures.is_empty();
+		let pending = pending.then(|| doc.next_extension_sample(None));
+		if self.active == 0 {
+			return pending;
+		}
+		self
+			.entries
+			.iter()
+			.filter(|(_, entry)| entry.timed())
+			.map(|(&node, entry)| {
+				doc.next_extension_sample(entry.motion.as_ref().map(|m| (node, m.start)))
+			})
+			.chain(pending)
+			.reduce(f64::min)
 	}
 
 	fn removed(&mut self, _doc: &mut Document, node: NodeId) {
@@ -845,8 +871,9 @@ impl ElementExtension for Glyphs {
 			if !inside && !over.contains(&target) {
 				continue;
 			}
+			let now = entry.paint_time(doc, target);
 			if inside {
-				let now_bits = doc.now.to_bits();
+				let now_bits = now.to_bits();
 				let doc_gen = doc.generation();
 				let cached_margin = entry
 					.margin_cache
@@ -857,7 +884,7 @@ impl ElementExtension for Glyphs {
 					let mut m = 0.0_f32;
 					for (ci, cluster) in entry.snapshot.clusters.iter().enumerate() {
 						for (gi, glyph) in cluster.glyphs.iter().enumerate() {
-							let effect = entry.sample(ci, gi, doc.now, glyph.at);
+							let effect = entry.sample(ci, gi, now, glyph.at);
 							let reach = 64.0_f32.max(glyph.size * 2.0);
 							let scale = finite(effect.scale[0])
 								.abs()
@@ -888,7 +915,7 @@ impl ElementExtension for Glyphs {
 						continue;
 					}
 					for (gi, glyph) in cluster.glyphs.iter().enumerate() {
-						let effect = entry.sample(ci, gi, doc.now, glyph.at);
+						let effect = entry.sample(ci, gi, now, glyph.at);
 						let reach = 64.0_f32.max(glyph.size * 2.0);
 						let scale = finite(effect.scale[0])
 							.abs()
@@ -913,7 +940,7 @@ impl ElementExtension for Glyphs {
 				if used[ci] {
 					continue;
 				}
-				let t = motion.progress(&entry.snapshot, ci, doc.now);
+				let t = motion.progress(&entry.snapshot, ci, now);
 				if t >= 1.0 {
 					continue;
 				}
@@ -966,6 +993,7 @@ impl ElementExtension for Glyphs {
 			return false;
 		};
 		let relative = doc.relative_origin(holder, entry.snapshot.anchor);
+		let now = entry.paint_time(doc, memo.node.expect("entry has an owner"));
 		out.clear();
 		let mut last = None;
 		let mut within = 0;
@@ -987,7 +1015,7 @@ impl ElementExtension for Glyphs {
 					.unwrap_or(0);
 			}
 			let at = relative + pens.transform_point2(Vec2::new(glyph.x, glyph.y));
-			out.push(entry.sample(ci, first + within, doc.now, at));
+			out.push(entry.sample(ci, first + within, now, at));
 			within += 1;
 		}
 		true
@@ -1022,11 +1050,12 @@ impl ElementExtension for Glyphs {
 			let mut paint_at = at;
 			let mut run_keys: Option<((u32, u32, text::GlyphMask, text::TextSnap), text::RunGlyphs)> =
 				None;
+			let now = entry.paint_time(cx.doc, target);
 			for (ci, cluster) in old.clusters.iter().enumerate() {
 				if used[ci] {
 					continue;
 				}
-				let t = motion.progress(&entry.snapshot, ci, cx.now);
+				let t = motion.progress(&entry.snapshot, ci, now);
 				if t >= 1.0 {
 					continue;
 				}
@@ -1605,6 +1634,17 @@ impl Motion {
 }
 
 impl Entry {
+	/// Retain the last sampled pose if some other work repaints this scope
+	/// between ticks.
+	fn paint_time(&self, doc: &Document, owner: NodeId) -> f64 {
+		if let Some(motion) = &self.motion
+			&& doc.capped_extension_time(owner, motion.start).is_some()
+		{
+			return motion.last;
+		}
+		doc.now
+	}
+
 	/// Whether the document clock drives it.
 	fn timed(&self) -> bool {
 		self
@@ -1865,15 +1905,17 @@ fn change_glyph_text(
 		// Retarget from the presentation, not the previous destination.
 		let anchor = old.anchor;
 		for cluster in &mut old.clusters {
-			for (index, glyph) in cluster.glyphs.iter_mut().enumerate() {
-				if let Some(entry) = glyphs.owner(doc, cluster.node)
-					&& let Some(&ci) = entry
-						.snapshot
-						.lookup
-						.get(&(cluster.node, cluster.source.start as u32))
-				{
-					let delta = doc.relative_origin(anchor, entry.snapshot.anchor);
-					glyph.effect = entry.sample(ci, index, doc.now, glyph.at + delta);
+			if let Some(owner) = glyphs.owner_of(doc, cluster.node)
+				&& let Some(entry) = glyphs.entries.get(&owner)
+				&& let Some(&ci) = entry
+					.snapshot
+					.lookup
+					.get(&(cluster.node, cluster.source.start as u32))
+			{
+				let delta = doc.relative_origin(anchor, entry.snapshot.anchor);
+				let now = entry.paint_time(doc, owner);
+				for (index, glyph) in cluster.glyphs.iter_mut().enumerate() {
+					glyph.effect = entry.sample(ci, index, now, glyph.at + delta);
 				}
 			}
 		}
@@ -1884,11 +1926,12 @@ fn change_glyph_text(
 			&& let Some(motion) = &entry.motion
 			&& let MotionKind::Morph { old: previous, used, offset, scale, blur, .. } = &motion.kind
 		{
+			let now = entry.paint_time(doc, node);
 			for (ci, cluster) in previous.clusters.iter().enumerate() {
 				if used[ci] {
 					continue;
 				}
-				let t = motion.progress(&entry.snapshot, ci, doc.now);
+				let t = motion.progress(&entry.snapshot, ci, now);
 				if t >= 1.0 {
 					continue;
 				}
