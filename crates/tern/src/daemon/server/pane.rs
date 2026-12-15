@@ -124,6 +124,18 @@ pub(super) struct FollowedTmux {
 }
 
 impl Pane {
+	/// Has its shell type `line` ([`Typed`]): at its first marked prompt, or
+	/// right away when the shell has no integration to mark one (`sh`,
+	/// `dash`): it reads the line once it reads input, where waiting would
+	/// leave the pane at a bare prompt.
+	pub(super) fn type_line(&mut self, line: String) {
+		if self.term.integrated() {
+			self.typed = Some(Typed::new(line));
+		} else {
+			self.term.write(format!("{line}\r").as_bytes());
+		}
+	}
+
 	/// Writes the keys a window typed to its program, holding them while
 	/// its shell is yet to run the line it is typed ([`Typed`]), at most
 	/// [`HOLD_TYPING`]: past that the line is given up and the keys held
@@ -229,7 +241,9 @@ impl Pane {
 	) -> Option<Result<Option<i32>, &'static str>> {
 		match until {
 			Until::Exit => self.exited.map(|status| Ok(Some(status))),
-			Until::Prompt if self.term.screen().at_shell_prompt() => Some(Ok(None)),
+			// The nearest mark at or above the cursor: a prompt spanning
+			// lines leaves the cursor on a row its `OSC 133;A` did not mark.
+			Until::Prompt if state::at_prompt(self.term.screen()) => Some(Ok(None)),
 			Until::Prompt => self
 				.exited
 				.map(|_| Err("the program exited without a prompt")),

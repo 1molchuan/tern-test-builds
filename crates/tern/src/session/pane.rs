@@ -949,7 +949,7 @@ impl Pane {
 			.map(|r| r.line.as_str())
 			.filter(|l| !l.is_empty())
 			.or(self.agent.command.as_deref())
-			.and_then(|l| l.split_whitespace().next())
+			.and_then(command_word_of)
 			.map(word_base)
 	}
 

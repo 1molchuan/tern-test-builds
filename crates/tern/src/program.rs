@@ -77,6 +77,8 @@ pub enum Program {
 	CursorAgent,
 	/// opencode.
 	Opencode,
+	/// Google Antigravity's CLI (`agy`).
+	Antigravity,
 	/// Another coding agent: aider, amp, goose.
 	Agent,
 	/// Cargo.
@@ -274,6 +276,7 @@ impl Program {
 			Self::Copilot => Icon::TileCopilot,
 			Self::CursorAgent => Icon::TileCursorAgent,
 			Self::Opencode => Icon::TileOpencode,
+			Self::Antigravity => Icon::TileAntigravity,
 			Self::Agent => Icon::TileAgent,
 			Self::Cargo => Icon::TileCargo,
 			Self::Node => Icon::TileNode,
@@ -332,7 +335,7 @@ impl Program {
 			Self::Copilot => Icon::MiCopilot,
 			Self::CursorAgent => Icon::MiCursor,
 			Self::Opencode => Icon::ProviderOpencode,
-			Self::Agent => Icon::Sparkle,
+			Self::Antigravity | Self::Agent => Icon::Sparkle,
 			Self::Cargo => Icon::AppRust,
 			Self::Node => Icon::AppNode,
 			Self::Bun => Icon::AppBun,
@@ -418,6 +421,7 @@ impl Program {
 			"copilot" => Self::Copilot,
 			"cursor-agent" => Self::CursorAgent,
 			"opencode" => Self::Opencode,
+			"agy" | "antigravity" => Self::Antigravity,
 			"aider" | "amp" | "goose" | "qwen" | "crush" | "droid" | "auggie" | "plandex" => {
 				Self::Agent
 			},
@@ -495,6 +499,7 @@ impl Program {
 			Self::Copilot => "Copilot",
 			Self::CursorAgent => "Cursor Agent",
 			Self::Opencode => "opencode",
+			Self::Antigravity => "Antigravity",
 			Self::Agent => "Agent",
 			Self::Cargo => "Cargo",
 			Self::Node => "Node",
@@ -555,6 +560,7 @@ impl Program {
 			Self::Copilot => "copilot",
 			Self::CursorAgent => "cursor-agent",
 			Self::Opencode => "opencode",
+			Self::Antigravity => "antigravity",
 			Self::Agent => "agent",
 			Self::Cargo => "cargo",
 			Self::Node => "node",
@@ -797,6 +803,13 @@ mod tests {
 		assert_eq!(of("Google Chrome", &["/Applications/x", "--type=gpu"]), Program::Other);
 		assert_eq!(of("nvim", &["nvim", "bun.lock"]), Program::Vim, "a tool keeps its own name");
 		assert_eq!(of("node", &["node", "/opt/homebrew/bin/gemini"]), Program::Gemini);
+	}
+
+	#[test]
+	fn agy_lines_name_antigravity_past_assignments() {
+		assert_eq!(Program::of_line("agy -i hello"), Program::Antigravity);
+		assert_eq!(Program::of_line("FOO=1 agy"), Program::Antigravity);
+		assert_eq!(Program::Antigravity.icon(), Icon::TileAntigravity);
 	}
 
 	#[test]

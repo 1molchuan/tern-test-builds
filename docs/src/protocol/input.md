@@ -98,6 +98,37 @@ or as a paste event with mode 5522. Nothing is sent; the quote is your draft
 to edit and undo, and the pane takes the keys so the user can type the reply
 under it.
 
+## Paste events (OSC 5522)
+
+A program that turns on mode 5522 (`CSI ? 5522 h`) gets each paste as a
+paste event instead of bracketed text, and reads the pasted data itself,
+in any of the types the clipboard holds. Values marked b64 are base64.
+The event is three packets, with no `id`:
+
+```text
+OSC 5522;type=read:status=OK:pw=<b64 password>
+OSC 5522;type=read:status=DATA:mime=Lg==:pw=<b64 password>;<b64 the types, space separated>
+OSC 5522;type=read:status=DONE:pw=<b64 password>
+```
+
+Read it with that one-time password, a human-readable `name` and the types
+you want:
+
+```text
+OSC 5522;type=read:id=<id>:pw=<b64 password>:name=<b64 name>;<b64 text/plain>
+```
+
+The reply is `status=OK`, one `status=DATA:mime=<b64 type>;<b64 data>`
+packet per type (data in chunks of 4096 bytes before encoding), then
+`status=DONE`. Every reply packet, and a refusal, carries the read's `id`
+when it gave one (its `[A-Za-z0-9_+.-]` characters, up to 512), so a program
+with several reads or paste events in flight should give each read an `id`
+and match replies by it. Each password reads its paste once.
+
+Every other read (no password or name, a password already used, one of
+another paste) is refused with `status=EPERM`: programs never read the
+clipboard beyond what the user pasted.
+
 ## Typeahead
 
 A program that cannot read input yet (it is still starting, its event loop

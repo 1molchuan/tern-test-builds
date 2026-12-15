@@ -189,8 +189,10 @@ impl Daemon {
 		self
 			.start(&spawn, identity, window.clone())
 			.map_err(ForkError::Failed)?;
-		if let Some(p) = self.panes.get_mut(&pane) {
-			p.typed = typed.map(super::Typed::new);
+		if let Some(p) = self.panes.get_mut(&pane)
+			&& let Some(line) = typed
+		{
+			p.type_line(line);
 		}
 		self.started(pane, from, None);
 		self.relay_layout(from, window, json);

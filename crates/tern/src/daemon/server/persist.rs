@@ -381,7 +381,9 @@ impl Daemon {
 		if let Some(p) = self.panes.get_mut(&pane.pane) {
 			p.resume_file = resume_file;
 			p.resize(pane.cols, pane.rows, pane.width, pane.height);
-			p.typed = typed.map(Typed::new);
+			if let Some(line) = typed {
+				p.type_line(line);
+			}
 			if let Some(seed) = seed {
 				let screen = p.term.screen_mut();
 				screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);

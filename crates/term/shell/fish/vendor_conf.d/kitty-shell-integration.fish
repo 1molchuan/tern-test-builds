@@ -322,10 +322,14 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 		set --erase __ksi_resume_file
 		if test -r "$resume_file"
 			set --local args
-			set --local IFS ""
-			while read --local --line line
-				set --append -- args "$line"
-			end < "$resume_file"
+			# Scope the empty IFS to the read loop: left in scope, it keeps
+			# command substitutions below from splitting on newlines.
+			begin
+				set --local IFS ""
+				while read --local --line line
+					set --append -- args "$line"
+				end < "$resume_file"
+			end
 			command rm -f -- "$resume_file" 2>/dev/null
 			if test (count $args) -gt 0
 				set --local prog $args[1]

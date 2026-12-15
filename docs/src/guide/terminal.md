@@ -73,7 +73,8 @@ last selected.
   selection on the clipboard. On Linux, **Middle-click paste** is there too.
 - Settings › Terminal › Security › Programs copy to the clipboard sets
   whether vim, tmux and programs over ssh may copy (OSC 52). Programs never
-  read the clipboard.
+  read the clipboard: they get only what you paste, which a program that
+  turns on mode 5522 reads as a paste event (`tern docs protocol/input`).
 - Settings › Terminal › Pasting asks before risky pastes (control codes, or
   line breaks into a program that would run each line) and large ones, and
   quotes URLs pasted at the shell prompt.

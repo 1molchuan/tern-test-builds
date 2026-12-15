@@ -1,0 +1,16 @@
+# A tab running Antigravity's CLI (`agy`) wears the Antigravity tile, also
+# when the command starts with an environment assignment: the first tab runs
+# `agy`, the second `FOO=1 agy` (a shell function stands in for the CLI).
+ready
+rename "agy"
+run "agy() { sleep 600; }"
+wait 300
+run "agy"
+tab new
+ready
+rename "env agy"
+run "agy() { sleep 600; }"
+wait 300
+run "FOO=1 agy"
+wait 500
+shot tab-icon-agy

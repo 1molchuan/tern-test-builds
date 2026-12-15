@@ -1003,6 +1003,7 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Copilot
 		| Program::CursorAgent
 		| Program::Opencode
+		| Program::Antigravity
 		| Program::Agent
 		| Program::Vim
 		| Program::Helix
@@ -2532,5 +2533,14 @@ mod tests {
 			.map(|p| (p.pane, p.cwd.as_str()))
 			.collect();
 		assert_eq!(ids_and_cwds, [(1, "/updated-1"), (3, "/added-3")]);
+	}
+
+	#[test]
+	fn a_prompt_spanning_two_lines_counts_as_the_prompt_until_a_command_runs() {
+		let mut screen = Screen::new(80, 24);
+		screen.feed(b"\x1b]133;A\x07top\r\n$ \x1b]133;B\x07");
+		assert!(at_prompt(&screen));
+		screen.feed(b"ls\r\n\x1b]133;C\x07out\r\n");
+		assert!(!at_prompt(&screen));
 	}
 }

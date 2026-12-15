@@ -4422,6 +4422,21 @@ pub fn display_path(path: &Path) -> String {
 	tilde(path, &home_dir())
 }
 
+/// The word naming the program command line `line` runs, past leading
+/// `NAME=value` assignments and an `env` (with its own assignments), as
+/// [`crate::program::Program::of_line`] reads it: `FOO=1 agy` runs `agy`.
+fn command_word_of(line: &str) -> Option<&str> {
+	let assignment = |word: &str| {
+		word.split_once('=').is_some_and(|(name, _)| {
+			name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+				&& name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+		})
+	};
+	line
+		.split_whitespace()
+		.find(|&word| !assignment(word) && word_base(word) != "env")
+}
+
 /// Command word `word` without directories or the `-` that marks a login
 /// shell ([`Pane::program_name`]).
 fn word_base(word: &str) -> &str {

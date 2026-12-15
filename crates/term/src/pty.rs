@@ -705,6 +705,9 @@ pub struct Terminal {
 	/// Input typed for the shell's first prompt, oldest first, held back
 	/// until that prompt takes input ([`Terminal::expect_prompt`]).
 	held:            Option<Vec<Held>>,
+	/// Its program started with Tern's shell integration
+	/// ([`Terminal::integrated`]).
+	integrated:      bool,
 }
 
 /// Input held back for a shell's first prompt ([`Terminal::expect_prompt`]).
@@ -859,9 +862,7 @@ impl Terminal {
 		if let Some(token) = &resume_token {
 			env.set(crate::resume::TOKEN_ENV, token.as_str());
 		}
-		if let Some(dir) = shell_dir() {
-			shell::inject(program, &mut args, &mut env, dir);
-		}
+		let integrated = shell_dir().is_some_and(|dir| shell::inject(program, &mut args, &mut env, dir));
 		let (program, args) = match launcher.split_first() {
 			Some((first, rest)) => {
 				let line = rest.iter().map(|arg| (*arg).to_owned());
@@ -893,7 +894,17 @@ impl Terminal {
 			#[cfg(unix)]
 			asking:              None,
 			held:                None,
+			integrated,
 		})
+	}
+
+	/// Whether its program started with Tern's shell integration, which
+	/// marks its prompts (`OSC 133`). False for a shell Tern has none for
+	/// (`sh`, `dash`, `ksh`), with the integration off, and for an adopted or
+	/// remote program, whose start it did not see.
+	#[must_use]
+	pub const fn integrated(&self) -> bool {
+		self.integrated
 	}
 
 	/// A terminal for a program already running on a pseudoterminal this
@@ -932,6 +943,7 @@ impl Terminal {
 			untold: false,
 			asking: None,
 			held: None,
+			integrated: false,
 		})
 	}
 
@@ -960,6 +972,7 @@ impl Terminal {
 			#[cfg(unix)]
 			asking:              None,
 			held:                None,
+			integrated:          false,
 		}
 	}
 

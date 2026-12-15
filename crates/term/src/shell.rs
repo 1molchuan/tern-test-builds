@@ -145,7 +145,9 @@ const WSL_SHARED: &[&str] = &[
 
 /// What wsl.exe runs (`--exec /bin/sh -c`) in place of the user's login
 /// shell: a POSIX `sh` script that starts that shell (its `/etc/passwd`
-/// entry, else `$SHELL`) as [`inject`] would on Linux. A bash reads the
+/// entry, else `$SHELL`) as [`inject`] would on Linux. A wrapper the passwd
+/// entry names (NixOS-WSL's `…-wrapped-zsh/wrapper`) is still exec'd, but
+/// the integration follows the `shell` symlink beside it. A bash reads the
 /// integration through `ENV` and `--posix` as a login shell, a zsh through
 /// `ZDOTDIR` when it has startup files, a fish through `XDG_DATA_DIRS` as a
 /// login shell. Any other shell, and a bash, zsh or fish whose integration
@@ -163,6 +165,7 @@ const WSL_START: &str = concat!(
 	"case $s in /*) ;; *) s=${SHELL:-/bin/sh} ;; esac; ",
 	"[ -x $s ] || s=/bin/sh; ",
 	"n=${s##*/}; ",
+	"case $n in bash|zsh|fish) ;; *) [ -L ${s%/*}/shell ] && t=$(readlink -f ${s%/*}/shell) && n=${t##*/} ;; esac; ",
 	"case $n in ",
 	"bash) if [ -r $d/bash/kitty.bash ]; then export ENV=$d/bash/kitty.bash; ",
 	"case ${HISTFILE+x} in x) ;; ",

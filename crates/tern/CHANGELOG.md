@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Show running tabs… lists the panes of every session where a command or agent works or waits on you; the palette's Panes tab flips to it with Running only
+- Antigravity (`agy`) tabs show the Antigravity icon, and `program_icons` matches commands that start with `VAR=value` or `env`
 
 #### Remote
 
@@ -158,6 +159,7 @@ versions (`src/changelog.rs`).
 - Git change marks in rendered Markdown appear as soon as the diff is ready instead of after a click
 - Ctrl+A, Ctrl+Z and the other editing keys act on a focused text field instead of running a keybind you put on them
 - Space closes the shell completion list and types the space, so you can go on after a path
+- `tern wait --until prompt` returns for prompts that span two lines, such as starship's
 
 #### omp & agent chats
 
@@ -182,6 +184,7 @@ versions (`src/changelog.rs`).
 - Shift+click selects text in the omp composer
 - Ordered omp settings, such as compaction methods, can be reordered by dragging again
 - With Fold thinking off, thoughts show in full instead of being cut to Thought lines
+- omp's `/fork`, and chats restored after a restart, start omp in shells without Tern's integration (`sh`, `dash`) instead of leaving a bare prompt
 
 #### iOS & Android
 
@@ -226,6 +229,8 @@ versions (`src/changelog.rs`).
 - `tern remote doctor --host` no longer reports nothing listens on UDP 8376 while `tern remote serve` listens there
 - `tern remote setup` on a Windows host whose shell answers in another language sets the host up through PowerShell instead of stopping at Inspect
 - Git blocks and Changes open local repositories when the PC's DNS name is longer than its 15-character computer name
+- Restoring a pane in fish no longer prints switch: Expected at most one argument before the program starts
+- WSL shells started through a wrapper, such as NixOS-WSL's, get Tern's shell integration
 
 #### Linux
 
