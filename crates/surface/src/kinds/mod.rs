@@ -181,6 +181,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 			forms_phone::mark(cx, node, m);
 			ask_phone::mark(cx, node, m);
 		},
+		Kind::Text if crate::tray::owns_call(cx.ui, node, m.el) => {
+			crate::tray::render_call(cx, node, m, pass);
+		},
 		Kind::Text => text::render(cx, node, m, pass),
 		Kind::Md => md::render(cx, node, m, pass),
 		Kind::Doc => doc::render(cx, node, m, pass),

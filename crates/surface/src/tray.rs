@@ -237,7 +237,7 @@ use stencil_ui::{
 use crate::{
 	clock::Format,
 	fleet::{self, Status},
-	kinds::{chips, motion::reformat},
+	kinds::{chips, motion::reformat, text},
 	props::Props,
 	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State, keyed_rows, place},
 };
@@ -251,9 +251,36 @@ const PEEK: &str = "omp.tray.peek";
 /// The status row's role.
 const HEAD: &str = "omp.hud.activity";
 
-/// Draws a compact call's leading tool label as a glyph, leaving plain activity text alone.
-pub(crate) fn call_preview(ui: &mut UiDocument, el: NodeId, p: Props<'_>) -> bool {
-	if p.str("role") != Some("omp.tray.call") {
+/// The compact call preview's wire role and mounted marker.
+const CALL: &str = "omp.tray.call";
+const CALL_ICON: &str = "sf-tray-call-preview";
+
+/// Whether the tray renders this call or needs to clear a previous preview from it.
+pub(crate) fn owns_call(ui: &UiDocument, node: &Node, el: NodeId) -> bool {
+	Props(node.props()).str("role") == Some(CALL) || ui.has_class(el, CALL_ICON)
+}
+
+/// Draws a tool call, or lets the text renderer show activity without a tool.
+pub(crate) fn render_call(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let el = m.el;
+	let was_icon = cx.ui.has_class(el, CALL_ICON);
+	if call_preview(cx.ui, el, Props(node.props())) {
+		if !was_icon {
+			text::unhost(&mut cx.st.chrome.hover, m);
+			cx.ui.add_class(el, CALL_ICON);
+		}
+		// The detail ellipsizes in CSS, independently of the glyph.
+		m.fit = None;
+	} else {
+		if was_icon {
+			cx.ui.remove_class(el, CALL_ICON);
+		}
+		text::render(cx, node, m, Pass { first: pass.first || was_icon });
+	}
+}
+
+fn call_preview(ui: &mut UiDocument, el: NodeId, p: Props<'_>) -> bool {
+	if p.str("role") != Some(CALL) {
 		return false;
 	}
 	let [tool, rest @ ..] = p.arr("spans") else {
