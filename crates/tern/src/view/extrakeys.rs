@@ -29,9 +29,10 @@
 //! - In a chat (omp's composer has the keys) the arrows move in the composer or
 //!   reach omp as a hardware keyboard's do, and History stays with the
 //!   terminal. ctrl's layer there names what omp does with each chord (`^C
-//!   clear`, `^D exit`, `^R search`, `^A start`, `^E end`); the shell's `^L
-//!   clear` and `^Z suspend` leave, so `←` and `↓` keep their faces and go with
-//!   Control ([`CHAT_CHORDS`]).
+//!   clear`, `^D exit`, `^R search`, `^J new line`, `^A start`, `^E end`):
+//!   Return sends the message, so `^J` on `↓`, in `^Z suspend`'s place, is
+//!   how a phone breaks a line; the shell's `^L clear` leaves, so `←` keeps
+//!   its face and goes with Control ([`CHAT_CHORDS`]).
 //!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
@@ -176,15 +177,16 @@ const CHORDS: [Option<Chord>; 8] = [
 	Some(Chord { letter: 'e', name: "phone.extrakeys.chord_end" }),
 ];
 
-/// The ctrl layer in a chat, named by what omp does with each chord; the
-/// shell's clear and suspend leave, their caps' arrows going with Control.
+/// The ctrl layer in a chat, named by what omp does with each chord: a new
+/// line in suspend's place (Return sends), and the shell's clear leaves, its
+/// cap's arrow going with Control.
 const CHAT_CHORDS: [Option<Chord>; 8] = [
 	Some(Chord { letter: 'c', name: "phone.extrakeys.clear" }),
 	Some(Chord { letter: 'd', name: "phone.extrakeys.chord_exit" }),
 	None,
 	Some(Chord { letter: 'r', name: "phone.extrakeys.chord_search" }),
 	None,
-	None,
+	Some(Chord { letter: 'j', name: "phone.extrakeys.chord_newline" }),
 	Some(Chord { letter: 'a', name: "phone.extrakeys.chord_start" }),
 	Some(Chord { letter: 'e', name: "phone.extrakeys.chord_end" }),
 ];
@@ -243,8 +245,9 @@ pub struct ExtraKeys {
 	card:    NodeId,
 	/// Its caps, left to right.
 	caps:    [NodeId; 8],
-	/// Each cap's chord name (`.ek-cn`), where either ctrl layer gives it one.
-	names:   [Option<NodeId>; 8],
+	/// Each cap's chord, its letter (`.ek-cc`) and name (`.ek-cn`), where
+	/// either ctrl layer gives it one.
+	chords:  [Option<(NodeId, NodeId)>; 8],
 	/// The strip of the user's own keys (`.ek-mine`).
 	strip:   NodeId,
 	/// The user's own keys, left to right.
@@ -281,23 +284,23 @@ pub fn mount(app: &mut Tern) {
 			on:pointerdown={|_, ev: &mut Event| ev.keep_focus()}/>
 	);
 	let mut caps = [row; 8];
-	let mut names = [None; 8];
-	for (i, (cap, name)) in caps.iter_mut().zip(&mut names).enumerate() {
-		(*cap, *name) = mount_cap(ui, row, i);
+	let mut chords = [None; 8];
+	for (i, (cap, chord)) in caps.iter_mut().zip(&mut chords).enumerate() {
+		(*cap, *chord) = mount_cap(ui, row, i);
 	}
 	let strip = ui!(retain ui, row =>
 		<div class="ek-mine" role="group" aria-label={tr!("phone.extrakeys.your_keys")} hidden/>
 	);
 	ui.on_capture_event(body, EventKind::KeyDown, held_key);
 	app.phone_ui.softkeys.extra =
-		ExtraKeys { row, card, caps, names, strip, ..ExtraKeys::default() };
+		ExtraKeys { row, card, caps, chords, strip, ..ExtraKeys::default() };
 	paint(app);
 }
 
 /// Mounts cap `i` into `row`: its face, its chord, `↑`'s History glyph,
-/// and its press and hold. Returns the cap and its chord's name, which
-/// [`paint`] names for a terminal or a chat.
-fn mount_cap(ui: &mut Document, row: NodeId, i: usize) -> (NodeId, Option<NodeId>) {
+/// and its press and hold. Returns the cap and its chord's letter and name,
+/// which [`paint`] sets for a terminal or a chat.
+fn mount_cap(ui: &mut Document, row: NodeId, i: usize) -> (NodeId, Option<(NodeId, NodeId)>) {
 	let face = ROW[i];
 	let cap = ui.create(Tag::Button);
 	ui.append(row, cap);
@@ -373,19 +376,19 @@ fn mount_cap(ui: &mut Document, row: NodeId, i: usize) -> (NodeId, Option<NodeId
 		ui!(patch ui, mark => <span class="ek-g" aria-hidden="true"/>);
 		stencil_kit::decorative_icon(ui, Icon::History, mark);
 	}
-	let name = CHORDS[i].map(|chord| {
-		let mut name = NodeId::default();
+	let chord = CHORDS[i].map(|chord| {
+		let (mut letter, mut name) = (NodeId::default(), NodeId::default());
 		let wrap = ui.create(Tag::Span);
 		ui.append(cap, wrap);
 		ui!(patch ui, wrap =>
 			<span class="ek-c">
-				<span class="ek-cc">{chord_label(chord)}</span>
+				<span ref={&mut letter} class="ek-cc">{chord_label(chord)}</span>
 				<span ref={&mut name} class="ek-cn">{crate::i18n::t(chord.name)}</span>
 			</span>
 		);
-		name
+		(letter, name)
 	});
-	(cap, name)
+	(cap, chord)
 }
 
 /// `^C` for Control-C.
@@ -729,7 +732,7 @@ fn paint(app: &mut Tern) {
 		return;
 	}
 	let chat_changed = extra.painted.is_none_or(|was| was.chat != look.chat);
-	let (row, caps, names) = (extra.row, extra.caps, extra.names);
+	let (row, caps, chords) = (extra.row, extra.caps, extra.chords);
 	app.phone_ui.softkeys.extra.painted = Some(look);
 	let ui = &mut app.ui;
 	ui.toggle_class(row, "ek-full", look.full || look.chat);
@@ -742,13 +745,14 @@ fn paint(app: &mut Tern) {
 		};
 		ui.set_attr(row, "aria-label", aria);
 		// A cap with no chord in this layer (`.ek-nc`) keeps its face.
-		for (i, (&cap, name)) in caps.iter().zip(names).enumerate() {
-			let Some(name) = name else {
+		for (i, (&cap, nodes)) in caps.iter().zip(chords).enumerate() {
+			let Some((letter, name)) = nodes else {
 				continue;
 			};
 			let chord = chord(look, i);
 			ui.toggle_class(cap, "ek-nc", chord.is_none());
 			if let Some(chord) = chord {
+				ui.set_text(letter, &chord_label(chord));
 				ui.set_text(name, &crate::i18n::t(chord.name));
 			}
 		}
@@ -1072,8 +1076,8 @@ mod tests {
 	/// keyboard with the arrows, and its caps reach the composer as a
 	/// hardware keyboard's keys would: a latched ctrl or alt goes with the
 	/// next key the row or the keyboard sends, and ctrl's layer leaves the
-	/// shell's clear and suspend to a terminal, their arrows going with
-	/// Control.
+	/// shell's clear to a terminal, its arrow going with Control, and makes
+	/// suspend's cap a new line.
 	#[test]
 	#[cfg(native)]
 	fn a_chats_composer_gets_the_row_as_hardware_keys() {
@@ -1108,7 +1112,10 @@ mod tests {
 		let latched = Look { held: Held { ctrl: true, alt: false }, ..chat };
 		assert_eq!(label(latched, 0), "Control-C, clear");
 		assert_eq!(does(latched, 4), Does::Press(Key::Left), "no ^L clear in a chat");
-		assert_eq!(does(latched, 5), Does::Press(Key::Down), "no ^Z suspend in a chat");
+		assert_eq!(does(latched, 5), Does::Press(Key::Char('j')), "^J breaks the line in a chat");
+		assert_eq!(label(latched, 5), "Control-J, new line");
+		let cap = app.phone_ui.softkeys.extra.caps[5];
+		assert!(app.ui.text_content(cap).contains("^J"), "the cap shows ^J, not ^Z");
 
 		let seen = Rc::new(RefCell::new(Vec::new()));
 		let log = Rc::clone(&seen);

@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 - The `@` menu's Integrations show a link instead of a plug, and its Computer use and Browser use rows take the Integrations color
 - Diff fences that only add or only remove lines show inline instead of side by side with one half blank; the header still switches them
 
+#### iOS & Android
+
+- In a chat on iPhone and Android, ctrl on the key row offers ^J for a new line, since Return sends the message
+
 ### Fixed
 
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
