@@ -175,14 +175,14 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 	// Reset's modes, past a soft reset to HEAD (which moves nothing).
 	let mut modes = Vec::new();
 	for mode in [ResetMode::Soft, ResetMode::Mixed, ResetMode::Hard] {
-		let (label, icon, note) = match mode {
+		let (label, note) = match mode {
 			ResetMode::Soft if is_head => continue,
-			ResetMode::Soft => (tr!("git.menus.reset_keep_all"), Icon::Check, "soft"),
-			ResetMode::Mixed => (tr!("git.menus.reset_keep_working_copy"), Icon::File, "mixed"),
-			ResetMode::Hard => (tr!("git.menus.reset_discard_all"), Icon::Trash, "hard"),
+			ResetMode::Soft => (tr!("git.menus.reset_keep_all"), "soft"),
+			ResetMode::Mixed => (tr!("git.menus.reset_keep_working_copy"), "mixed"),
+			ResetMode::Hard => (tr!("git.menus.reset_discard_all"), "hard"),
 		};
 		let (o, to) = (origin.clone(), id.clone());
-		let entry = MenuItem::new(label).lead(icon).sub(note).on_click(move |doc| {
+		let entry = MenuItem::new(label).sub(note).on_click(move |doc| {
 			let (o, to) = (o.clone(), to.clone());
 			crate::view::defer(doc, move |app| {
 				let op = Op::Reset { to, mode };
