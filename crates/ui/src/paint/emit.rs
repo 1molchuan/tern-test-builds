@@ -2994,13 +2994,46 @@ pub fn slot_allowance(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 }
 
 /// Whether `node`'s ink, as its transform is now, lies within its slot's
-/// allowance ([`slot_allowance`], taken at the last full emit).
+/// allowance ([`slot_allowance`], taken at the last full emit). Only what
+/// shows counts: a parent clipping it on both axes (its containing block,
+/// see [`parent_clip`]) hides the rest, whose ink nothing measured, so a
+/// comet sliding out of its track stays contained.
 pub fn slot_contained(doc: &Document, node: NodeId) -> bool {
 	let Some(allowance) = doc.anim.value_slots.get(node).and_then(|s| s.allowance) else {
 		return false;
 	};
-	let (_, m) = geometry::to_parent(doc, node);
-	within(&geometry::map_rect(&m, &ink(doc, node)), &allowance)
+	let (placer, m) = geometry::to_parent(doc, node);
+	let mut shown = geometry::map_rect(&m, &ink(doc, node));
+	if let Some(clip) = placer.and_then(|p| parent_clip(doc, node, p)) {
+		shown = shown.intersect(&clip);
+		if shown.is_empty() {
+			return true;
+		}
+	}
+	within(&shown, &allowance)
+}
+
+/// The overflow clip of `parent`, the nearest box above `node` and the box
+/// that places it, when it clips on both axes: the padding box in its
+/// border-box space, which its measured ink holds ([`content_ink`] counts no
+/// child of such a box), and all of `node` that shows. `None` when `node`
+/// can escape the clip: fixed, anchored to or itself a top layer.
+fn parent_clip(doc: &Document, node: NodeId, parent: NodeId) -> Option<gfx::Rect> {
+	let p = doc.node(parent);
+	if !Look::of_node(p).clips_both()
+		|| doc.ancestors(node).find(|&a| doc.node(a).layout.has_box) != Some(parent)
+		|| doc.layer_root(node)
+		|| doc.has_layer_anchor(node)
+		|| doc
+			.node(node)
+			.style
+			.computed
+			.is(Property::Position, Keyword::Fixed)
+	{
+		return None;
+	}
+	let g = BoxGeom::of(doc, parent, Vec2::ZERO, Vec2::ZERO, doc.scale);
+	Some(g.overflow_clip([true, true]).0)
 }
 
 /// Snaps a CSS px coordinate to the device pixel grid.
@@ -3822,6 +3855,57 @@ mod tests {
 			.count();
 		assert!(off * 100 <= a.pixels.len(), "t={t}: {off} pixels differ from the full paint");
 		assert!(doc.fragment(pane).is_some());
+	}
+
+	/// A comet sliding through its clipping track in a slot, partly or
+	/// wholly past the track's edges, records nothing (what shows of it stays
+	/// within what the track measured) and renders like a full paint of the
+	/// same moment.
+	#[test]
+	fn a_slot_sliding_out_of_its_clipping_parent_records_nothing() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/20px sans-serif}
+			.pane{position:absolute;left:0;top:0;width:160px;height:100px;background:#eee}
+			.track{position:absolute;left:20px;top:40px;width:100px;height:6px;overflow:hidden;
+				background:#ccd}
+			.comet{position:absolute;left:0;top:0;width:24px;height:6px;z-index:2;background:#c00;
+				animation:c 1000ms linear infinite}
+			@keyframes c{from{transform:translateX(-100%)}to{transform:translateX(420%)}}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(160.0, 100.0, 2.0);
+		let body = doc.body();
+		let pane = div(&mut doc, body, "pane");
+		doc.append_text(pane, "a row of text");
+		let track = div(&mut doc, pane, "track");
+		let comet = div(&mut doc, track, "comet");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		for t in [0.0, 16.0] {
+			build(&mut doc, t, &gpu, &mut renderer);
+		}
+		assert!(doc.anim.value_slots.forces_space(comet), "the comet slides in a slot");
+		let mut kept = doc.fragment(pane).expect("the pane is recorded");
+		// Past the left edge, inside, past the right edge, wholly past it.
+		for t in [1100.0, 1500.0, 1900.0, 1990.0] {
+			doc.update(t);
+			assert!(doc.paint.flagged.is_empty(), "t={t}: nothing to repaint");
+			assert_eq!(painted(&mut doc, &gpu, &mut renderer), (0, 0), "t={t}: nothing is emitted");
+			let now = doc.fragment(pane).expect("still recorded");
+			assert!(std::sync::Arc::ptr_eq(&kept, &now), "t={t}: the pane's recording is kept");
+			let slotted = render(&mut doc, &gpu, &mut renderer);
+			doc.mark_paint(comet);
+			doc.scene(&gpu, &mut renderer);
+			doc.paint_counts = Default::default();
+			let full = render(&mut doc, &gpu, &mut renderer);
+			same(&slotted, &full, &format!("t={t}"));
+			kept = doc.fragment(pane).expect("recorded again");
+		}
 	}
 
 	/// Appends a `div` of `class` to `parent`.

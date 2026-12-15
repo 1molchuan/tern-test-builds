@@ -905,6 +905,30 @@ mod tests {
 		}
 	}
 
+	/// Several endless effects in one pane each record alone on a tick; the
+	/// pane's recording is kept.
+	#[test]
+	fn several_endless_glints_in_one_root_record_only_themselves() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, holder] = page(&mut doc, "");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		let others = [glint(&mut doc, pane), glint(&mut doc, pane)];
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		assert_eq!(roots(&doc), sorted([pane, holder, others[0], others[1]]));
+		let kept = doc.fragment(pane).expect("the pane records");
+		for t in [16.0, 32.0, 48.0, 64.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (3, 1), "at {t} ms");
+			let now = doc.fragment(pane).expect("still recorded");
+			assert!(Arc::ptr_eq(&kept, &now), "the pane's recording is kept at {t} ms");
+		}
+	}
+
 	#[test]
 	fn an_unisolated_blending_child_keeps_its_glint_in_the_paint_group() {
 		let Ok(gpu) = gfx::Gpu::new() else {

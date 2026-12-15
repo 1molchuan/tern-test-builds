@@ -1066,6 +1066,11 @@ pub struct Plan {
 	old_items:           Vec<Item>,
 	old_steps:           Vec<Step>,
 	old_escapes:         Vec<Esc>,
+	/// The viewport's top layer roots the last walk ordered, whose parts of
+	/// [`Plan::old_items`] a patch may copy ([`Plan::presented`]), and the
+	/// ones the current walk orders.
+	old_presented:       Vec<NodeId>,
+	presented:           Vec<NodeId>,
 	/// Child list changes since the order was last brought up to date.
 	moves:               Vec<Moved>,
 	/// More than [`MAX_MOVES`] came: the next patch walks everything again.
@@ -2308,6 +2313,8 @@ impl Plan {
 		std::mem::swap(&mut self.items, &mut self.old_items);
 		std::mem::swap(&mut self.steps, &mut self.old_steps);
 		std::mem::swap(&mut self.escapes, &mut self.old_escapes);
+		std::mem::swap(&mut self.presented, &mut self.old_presented);
+		self.presented.clear();
 		self.items.clear();
 		self.steps.clear();
 		self.dependencies.walk(reuse);
@@ -2343,11 +2350,24 @@ impl Plan {
 		self.context(doc, root, geo, reuse);
 		// The viewport's top layers are separate roots, not children of the
 		// CSS root's span (including when that span is a retained layer).
-		self.presented(doc, None, 0, NO_CLIP);
+		self.presented(doc, None, 0, NO_CLIP, reuse);
 		self.index_steps(doc);
 	}
 
-	fn presented(&mut self, doc: &Document, owner: Option<NodeId>, parent: u32, clip: u32) {
+	/// Orders the top layers `owner` scopes (`None`: the viewport's) in
+	/// geometry `parent` and clip `clip`. A viewport layer the last walk
+	/// ordered too copies its part of the last order while unmarked, as a
+	/// child context does, when `reuse`; its offsets count from the start of
+	/// the order then. One it did not order (hidden, or under `display:
+	/// none` since) holds offsets of an older order and is walked afresh.
+	fn presented(
+		&mut self,
+		doc: &Document,
+		owner: Option<NodeId>,
+		parent: u32,
+		clip: u32,
+		reuse: bool,
+	) {
 		for entry in &doc.layers.entries {
 			if entry.owner != owner {
 				continue;
@@ -2375,7 +2395,11 @@ impl Plan {
 			r.sig = sig;
 			let outer = self.place(doc, root, &look, parent, clip, &mut r.slots);
 			self.recs.insert(root, r);
-			self.context(doc, root, outer, false);
+			let reuse = owner.is_none() && reuse && self.old_presented.contains(&root);
+			self.context(doc, root, outer, reuse);
+			if owner.is_none() {
+				self.presented.push(root);
+			}
 		}
 	}
 
@@ -2529,7 +2553,7 @@ impl Plan {
 		self.lists.push(lists);
 		if doc.owns_layers(node) {
 			let scoped = self.clip_axes(doc, node, geo, &mut rec.slots.scope_clip, [true, true]);
-			self.presented(doc, Some(node), geo, scoped);
+			self.presented(doc, Some(node), geo, scoped, false);
 		}
 		if self.over(node, n, &look) {
 			self.items.push(Item::Over { node, geo });
@@ -2932,6 +2956,80 @@ mod tests {
 			}
 		}
 		([plan.builds, plan.patches], plan.visits)
+	}
+
+	/// A change outside a shown top layer copies the layer's part of the
+	/// order instead of walking it again; a layer shown again, or under a
+	/// box rendered again, after a patch that left it out is walked afresh.
+	/// Every patch orders like a fresh build.
+	#[test]
+	fn patches_copy_unchanged_top_layers() {
+		use crate::top_layer::{InputTrap, LayerTier};
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.layer{position:absolute;left:10px;top:10px;width:120px;height:90px;background:#fff}
+			.ctx{position:relative;z-index:1;width:40px;height:10px;opacity:.9}
+			.tint{background:#f00}
+			.gone{display:none}
+			.row{height:10px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let wrap = doc.create(Tag::Div);
+		doc.append(body, wrap);
+		let layer = doc.create(Tag::Div);
+		doc.add_class(layer, "layer");
+		doc.append(wrap, layer);
+		let mut inner = Vec::new();
+		for _ in 0..3 {
+			let ctx = doc.create(Tag::Div);
+			doc.add_class(ctx, "ctx");
+			doc.append(layer, ctx);
+			inner.push(ctx);
+		}
+		doc.show_top_layer(layer, LayerTier::Modal, InputTrap::Modal);
+		let mut t = 0.0;
+		let mut step = |doc: &mut Document| {
+			t += 16.0;
+			doc.update(t);
+			cached(doc)
+		};
+		step(&mut doc);
+		let row = |doc: &mut Document| {
+			let row = doc.create(Tag::Div);
+			doc.add_class(row, "row");
+			let body = doc.body();
+			doc.append(body, row);
+		};
+		row(&mut doc);
+		let (_, [walked, copied]) = step(&mut doc);
+		assert!(walked < 4, "the layer's four contexts are copied, not walked ({walked} walked)");
+		assert!(copied >= 1, "the layer is copied");
+		// Inside the layer.
+		doc.add_class(inner[1], "tint");
+		step(&mut doc);
+		doc.remove(inner[2]);
+		step(&mut doc);
+		// Left out by a patch, then shown again with offsets of an older order.
+		doc.hide_top_layer(layer);
+		step(&mut doc);
+		row(&mut doc);
+		step(&mut doc);
+		doc.show_top_layer(layer, LayerTier::Modal, InputTrap::Modal);
+		step(&mut doc);
+		row(&mut doc);
+		step(&mut doc);
+		doc.add_class(wrap, "gone");
+		step(&mut doc);
+		doc.remove_class(inner[1], "tint");
+		row(&mut doc);
+		step(&mut doc);
+		doc.remove_class(wrap, "gone");
+		step(&mut doc);
+		row(&mut doc);
+		step(&mut doc);
 	}
 
 	/// Compares the actual property trees used by rendering and hit testing
