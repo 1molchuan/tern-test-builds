@@ -14,6 +14,7 @@
 //! - The widget bar's focused language server status
 
 pub(super) mod hover;
+pub(super) mod words;
 
 use serde_json::{Value, json};
 use stencil_code::{
@@ -27,7 +28,7 @@ use stencil_kit::{
 use stencil_lsp::{
 	ServerStatus,
 	position::text_edits_to_changeset,
-	registry::{ServerPreference, language_id_for_path, preferred_server},
+	registry::{ServerPreference, language_id_for_path, language_id_for_text, preferred_server},
 	types::{
 		CodeActionOrCommand, CompletionContext, CompletionItem, CompletionList,
 		CompletionTriggerKind, DiagnosticSeverity, Documentation, InlayHintLabel, Location,
@@ -124,17 +125,20 @@ struct CompletionSite {
 	version:      u64,
 	head:         usize,
 	prefix_start: usize,
+	/// Suggests the file's own words ([`words`]), not a server's items.
+	words:        bool,
 }
 
 impl CompletionSite {
 	fn current(self, app: &Tern) -> bool {
 		app.session.settings.lsp.enabled
 			&& app.session.settings.lsp.completion
-			&& app
-				.files
-				.lsp
-				.capabilities(self.doc)
-				.is_some_and(|c| c.completion)
+			&& (self.words
+				|| app
+					.files
+					.lsp
+					.capabilities(self.doc)
+					.is_some_and(|c| c.completion))
 			&& app.files.doc_of_block(self.block).is_some_and(|d| {
 				d.id == self.doc
 					&& d.text.as_ref().is_some_and(|t| {
@@ -194,6 +198,8 @@ pub(super) struct LspState {
 	completion_query: Option<CompletionQuery>,
 	/// Active autocomplete popup.
 	completion:       Option<CompletionPopup>,
+	/// Completion from the file's words where no server completes.
+	words:            words::State,
 	/// Pointer dwell, outstanding request and interactive documentation card.
 	hover:            hover::State,
 }
@@ -376,6 +382,15 @@ pub(in crate::view) struct FocusedServer<'a> {
 	pub(in crate::view) online:    bool,
 }
 
+/// The language server language of `doc`: its path's, or for an unnamed
+/// script, its interpreter line's.
+pub(super) fn doc_language(doc: &Doc) -> Option<&'static str> {
+	match &doc.text {
+		Some(text) => language_id_for_text(&doc.file.path, &text.borrow().text),
+		None => language_id_for_path(&doc.file.path),
+	}
+}
+
 /// Reads only the focused source's host report; unsupported views have no
 /// widget face.
 pub(in crate::view) fn focused_server(app: &Tern) -> Option<FocusedServer<'_>> {
@@ -388,14 +403,14 @@ pub(in crate::view) fn focused_server(app: &Tern) -> Option<FocusedServer<'_>> {
 	let online = app.files.client.reaches(host);
 	// A retargeted block may still be bound to the previous document until
 	// the next stage sync. Never show that file's server in the meantime.
-	let report = app
+	let doc = app
 		.files
 		.doc_of_block(block)
-		.filter(|doc| online && doc.file == pane.file)
-		.and_then(|doc| app.files.lsp.servers.get(&doc.id));
+		.filter(|doc| online && doc.file == pane.file);
+	let report = doc.and_then(|doc| app.files.lsp.servers.get(&doc.id));
 	let language = report
 		.map(|s| s.language.as_str())
-		.or_else(|| language_id_for_path(&pane.file.path))?;
+		.or_else(|| doc.map_or_else(|| language_id_for_path(&pane.file.path), doc_language))?;
 	let preference = preferred_server(language, app.files.client.lsp_config()?)?;
 	let enabled = app.session.settings.lsp.enabled;
 	let off = !enabled || matches!(preference, ServerPreference::Disabled);
@@ -737,7 +752,14 @@ pub(in crate::view) fn supports(app: &Tern, block: u64, cmd: Command) -> bool {
 	let Some(doc) = app.files.doc_of_block(block) else {
 		return false;
 	};
-	let Some(caps) = app.files.lsp.capabilities(doc.id) else {
+	let caps = app.files.lsp.capabilities(doc.id);
+	if matches!(cmd, Command::LspTriggerCompletion) && !caps.is_some_and(|c| c.completion) {
+		// Without a server's completion, the file's own words complete.
+		return settings.completion
+			&& !doc.file.is_note()
+			&& doc.text.as_ref().is_some_and(|t| !t.borrow().read_only());
+	}
+	let Some(caps) = caps else {
 		return false;
 	};
 	match cmd {
@@ -865,7 +887,11 @@ pub(super) fn run_command(app: &mut Tern, cmd: Command) {
 				&& let Some(code) = views::code_handle(app, id)
 			{
 				code.focus(&mut app.ui);
-				trigger_completion(app, id, CompletionTriggerKind::Invoked, None);
+				if server_completes(app, id) {
+					trigger_completion(app, id, CompletionTriggerKind::Invoked, None);
+				} else {
+					words::trigger(app, id, true);
+				}
 			}
 		},
 		_ => {},
@@ -1366,7 +1392,7 @@ pub(super) fn on_cmd_click(
 	let Some(doc) = app.files.doc_of_block(block) else {
 		return false;
 	};
-	let participates = language_id_for_path(&doc.file.path)
+	let participates = doc_language(doc)
 		.zip(app.files.client.lsp_config())
 		.and_then(|(lang, config)| preferred_server(lang, config))
 		.is_some_and(|pref| !matches!(pref, ServerPreference::Disabled));
@@ -1444,7 +1470,11 @@ pub(super) fn on_typed(app: &mut Tern, block: u64, inserted: &str) {
 		.files
 		.doc_of_block(block)
 		.and_then(|d| app.files.lsp.capabilities(d.id))
+		.filter(|c| c.completion)
 	else {
+		if last_ch.is_alphanumeric() || last_ch == '_' {
+			words::trigger(app, block, false);
+		}
 		return;
 	};
 	let mut buf = [0; char::MAX_LEN_UTF8];
@@ -1456,6 +1486,14 @@ pub(super) fn on_typed(app: &mut Tern, block: u64, inserted: &str) {
 		// additionalTextEdits are coordinates in the *previous* document.
 		trigger_completion(app, block, CompletionTriggerKind::Invoked, None);
 	}
+}
+
+/// Whether a ready server completes `block`'s file.
+fn server_completes(app: &Tern, block: u64) -> bool {
+	app.files
+		.doc_of_block(block)
+		.and_then(|d| app.files.lsp.capabilities(d.id))
+		.is_some_and(|c| c.completion)
 }
 
 fn trigger_completion(
@@ -1482,6 +1520,7 @@ fn trigger_completion(
 		version: doc.version,
 		head,
 		prefix_start: identifier_at(&doc.text, head).map_or(head, |w| w.start),
+		words: false,
 	};
 	drop(doc);
 	app.files.lsp.completion_query = Some(CompletionQuery {
@@ -1717,6 +1756,7 @@ fn resolve_selected_completion(app: &mut Tern) {
 	}
 	let doc = cmp.site.doc;
 	if cmp.items[index].resolved
+		|| cmp.site.words
 		|| !app
 			.files
 			.lsp
@@ -1841,6 +1881,7 @@ pub(super) fn dismiss_completion_for(app: &mut Tern, block: u64) {
 }
 
 fn close_completion(app: &mut Tern) {
+	app.files.lsp.words.cancel();
 	let ticket = app.files.lsp.completion_query.take().and_then(|q| q.ticket);
 	let resolve = app.files.lsp.completion.take().and_then(|cmp| {
 		cmp.view.remove(&mut app.ui);

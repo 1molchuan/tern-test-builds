@@ -192,8 +192,27 @@ pub const BUILTIN_SERVERS: &[ServerSpec] = &[
 /// Maps a file path to its standard LSP `languageId`.
 #[must_use]
 pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
+	language_id_for_type(stencil_filetype::FileType::from_path(path)?)
+}
+
+/// The `languageId` of an open document: its path's, or for a file its name
+/// says nothing about (`deploy`, `~/bin/backup`), its interpreter line's
+/// (`#!/usr/bin/env bash`), as the editor highlights it.
+#[must_use]
+pub fn language_id_for_text(path: &Path, text: &stencil_textbuf::Rope) -> Option<&'static str> {
 	use stencil_filetype::FileType as F;
-	Some(match F::from_path(path)?.syntax() {
+	match F::from_path(path) {
+		Some(named) => language_id_for_type(named),
+		None => {
+			let end = text.floor_char(text.len().min(256));
+			language_id_for_type(F::from_shebang(text.text(0..end).as_bytes())?)
+		},
+	}
+}
+
+fn language_id_for_type(kind: stencil_filetype::FileType) -> Option<&'static str> {
+	use stencil_filetype::FileType as F;
+	Some(match kind.syntax() {
 		F::GoMod => "gomod",
 		F::GoWork => "gowork",
 		F::Makefile => "makefile",
@@ -303,7 +322,8 @@ pub(crate) fn server_group(
 	Some((name, find_workspace_root(file, markers)))
 }
 
-/// Chooses the first installed candidate on the host. A configured command is
+/// Chooses the first installed candidate on the host, then one Zed downloaded
+/// for itself into `zed` ([`zed_languages`]). A configured command is
 /// authoritative; a typo must not silently launch another server. Never
 /// search relative PATH entries (including the workspace via an empty entry).
 #[cfg(native)]
@@ -312,6 +332,7 @@ pub(crate) fn resolve_server(
 	workspace_root: &Path,
 	config: &LspConfig,
 	path: &std::ffi::OsStr,
+	zed: &[PathBuf],
 ) -> Result<ResolvedServer, String> {
 	let path = std::env::join_paths(std::env::split_paths(path).filter(|dir| dir.is_absolute()))
 		.map_err(|err| format!("Invalid host PATH: {err}"))?;
@@ -337,14 +358,36 @@ pub(crate) fn resolve_server(
 		});
 	}
 
-	for spec in builtins(lang).filter(|s| enabled(s, config)) {
+	let specs = || builtins(lang).filter(move |s| enabled(s, config));
+	let mut found = None;
+	for spec in specs() {
 		let server_ov = config.servers.get(spec.name);
-		let binary = if let Some(program) = command(server_ov) {
-			locate(program)?
-		} else if let Some(binary) = stencil_os::path::which(spec.binary, &path, None) {
-			binary
-		} else {
-			continue;
+		if let Some(program) = command(server_ov) {
+			found = Some((spec, locate(program)?, None));
+			break;
+		}
+		if let Some(binary) = stencil_os::path::which(spec.binary, &path, None) {
+			found = Some((spec, binary, None));
+			break;
+		}
+	}
+	let found = found.or_else(|| {
+		specs().find_map(|spec| {
+			let (binary, node) = zed.iter().find_map(|dir| zed_server(dir, spec.binary, &path))?;
+			Some((spec, binary, node))
+		})
+	});
+	if let Some((spec, binary, node)) = found {
+		let server_ov = config.servers.get(spec.name);
+		// Zed's npm servers start through `env node`: lend them Zed's Node.js.
+		let path = match node {
+			Some(dir) => std::env::join_paths(
+				std::env::split_paths(&path)
+					.filter(|dir| dir.is_absolute())
+					.chain([dir]),
+			)
+			.map_err(|err| format!("Invalid host PATH: {err}"))?,
+			None => path,
 		};
 		return Ok(ResolvedServer {
 			name: spec.name.to_owned(),
@@ -360,14 +403,109 @@ pub(crate) fn resolve_server(
 				.or_else(|| ov.and_then(|o| o.initialization_options.clone())),
 		});
 	}
-	let programs: Vec<_> = builtins(lang)
-		.filter(|s| enabled(s, config))
-		.map(|s| s.binary)
-		.collect();
+	let programs: Vec<_> = specs().map(|s| s.binary).collect();
 	Err(format!(
 		"No language server on the host PATH. Install {} or configure an absolute command.",
 		programs.join(" or ")
 	))
+}
+
+/// The folders where an installed Zed keeps the language servers it downloads
+/// for itself, from the host's environment `var`; only those that exist.
+#[cfg(native)]
+pub(crate) fn zed_languages(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+	let dir = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+	let home = dir("HOME");
+	let mut data = Vec::new();
+	if cfg!(target_os = "macos") {
+		data.extend(home.map(|h| h.join("Library/Application Support/Zed")));
+	} else if cfg!(windows) {
+		data.extend(dir("LOCALAPPDATA").map(|d| d.join("Zed")));
+	} else {
+		data.extend(
+			dir("XDG_DATA_HOME")
+				.or_else(|| home.as_ref().map(|h| h.join(".local/share")))
+				.map(|d| d.join("zed")),
+		);
+		// The Flatpak build keeps its own data folder.
+		data.extend(home.map(|h| h.join(".var/app/dev.zed.Zed/data/zed")));
+	}
+	data
+		.into_iter()
+		.map(|d| d.join("languages"))
+		.filter(|d| d.is_dir())
+		.collect()
+}
+
+/// `binary` among the servers Zed downloaded into `languages`: an npm package's
+/// `node_modules/.bin` entry, or a versioned download (`rust-analyzer-2025-06-02`,
+/// `clangd_19.1.2/bin/clangd`), newest first. Also Zed's own Node.js folder when
+/// the server is an npm package and `path` runs no `node`.
+#[cfg(native)]
+fn zed_server(
+	languages: &Path,
+	binary: &str,
+	path: &std::ffi::OsStr,
+) -> Option<(PathBuf, Option<PathBuf>)> {
+	use stencil_os::path::which;
+	let sorted_desc = |dir: &Path| -> Vec<PathBuf> {
+		let mut entries: Vec<_> = std::fs::read_dir(dir)
+			.into_iter()
+			.flatten()
+			.filter_map(|e| Some(e.ok()?.path()))
+			.collect();
+		entries.sort_unstable_by(|a, b| b.cmp(a));
+		entries
+	};
+	let adapters = sorted_desc(languages);
+	for adapter in &adapters {
+		let bin = adapter.join("node_modules").join(".bin");
+		if let Some(found) = which(binary, bin.as_os_str(), None) {
+			let node = if which("node", path, None).is_some() {
+				None
+			} else {
+				zed_node(languages)
+			};
+			return Some((found, node));
+		}
+	}
+	for adapter in &adapters {
+		for entry in sorted_desc(adapter) {
+			let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+			let versioned = name
+				.strip_prefix(binary)
+				.is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']));
+			if !versioned {
+				continue;
+			}
+			let found = if entry.is_dir() {
+				which(binary, entry.join("bin").as_os_str(), None)
+					.or_else(|| which(binary, entry.as_os_str(), None))
+			} else {
+				which(name, adapter.as_os_str(), None)
+			};
+			if found.is_some() {
+				return found.map(|f| (f, None));
+			}
+		}
+	}
+	None
+}
+
+/// The newest Node.js Zed installed next to `languages` (`…/node/node-v22…`):
+/// the folder holding its `node`.
+#[cfg(native)]
+fn zed_node(languages: &Path) -> Option<PathBuf> {
+	let mut installs: Vec<_> = std::fs::read_dir(languages.parent()?.join("node"))
+		.ok()?
+		.filter_map(|e| Some(e.ok()?.path()))
+		.collect();
+	installs.sort_unstable_by(|a, b| b.cmp(a));
+	installs.into_iter().find_map(|install| {
+		[install.join("bin"), install]
+			.into_iter()
+			.find(|dir| stencil_os::path::which("node", dir.as_os_str(), None).is_some())
+	})
 }
 
 #[cfg(test)]
@@ -385,6 +523,16 @@ mod tests {
 		assert_eq!(language_id_for_path(Path::new("init.luau")), Some("luau"));
 		assert_eq!(language_id_for_path(Path::new("flake.nix")), Some("nix"));
 		assert_eq!(language_id_for_path(Path::new("unknown.xyz")), None);
+	}
+
+	#[test]
+	fn an_unnamed_script_takes_its_interpreter_lines_language_but_a_name_wins() {
+		let bash = stencil_textbuf::Rope::from("#!/usr/bin/env bash\necho hi\n");
+		assert_eq!(language_id_for_text(Path::new("bin/deploy"), &bash), Some("shellscript"));
+		assert_eq!(language_id_for_text(Path::new("notes.txt"), &bash), None);
+		let python = stencil_textbuf::Rope::from("#!/usr/bin/python3\n");
+		assert_eq!(language_id_for_text(Path::new("tool.rs"), &python), Some("rust"));
+		assert_eq!(language_id_for_text(Path::new("tool"), &python), Some("python"));
 	}
 
 	#[test]
@@ -420,8 +568,41 @@ mod tests {
 			args: Some(vec!["--stdio".to_owned()]),
 			..ServerOverride::default()
 		});
-		let resolved = resolve_server("rust", Path::new("/tmp"), &cfg, "".as_ref()).unwrap();
+		let resolved = resolve_server("rust", Path::new("/tmp"), &cfg, "".as_ref(), &[]).unwrap();
 		assert_eq!(resolved.command, exe);
 		assert_eq!(resolved.args, vec!["--stdio"]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn servers_zed_downloaded_start_when_the_path_has_none() {
+		use std::os::unix::fs::PermissionsExt;
+		let data = std::env::temp_dir().join(format!("stencil-lsp-zed-{}", std::process::id()));
+		let executable = |file: PathBuf| {
+			std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+			std::fs::write(&file, "#!/bin/sh\n").unwrap();
+			std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+			file
+		};
+		let languages = data.join("languages");
+		executable(languages.join("rust-analyzer/rust-analyzer-2025-01-06"));
+		let newest = executable(languages.join("rust-analyzer/rust-analyzer-2025-06-02"));
+		let bash =
+			executable(languages.join("bash-language-server/node_modules/.bin/bash-language-server"));
+		let node = executable(data.join("node/node-v22.5.1-linux-x64/bin/node"));
+		let cfg = LspConfig { enabled: true, ..LspConfig::default() };
+		let zed = [languages];
+
+		let rust = resolve_server("rust", Path::new("/tmp"), &cfg, "".as_ref(), &zed).unwrap();
+		assert_eq!(rust.command, newest);
+		let shell = resolve_server("shellscript", Path::new("/tmp"), &cfg, "".as_ref(), &zed).unwrap();
+		assert_eq!(shell.command, bash);
+		assert_eq!(shell.args, ["start"]);
+		assert!(
+			std::env::split_paths(&shell.path).any(|dir| dir == node.parent().unwrap()),
+			"an npm server without node on PATH borrows Zed's"
+		);
+		assert!(resolve_server("go", Path::new("/tmp"), &cfg, "".as_ref(), &zed).is_err());
+		let _ = std::fs::remove_dir_all(&data);
 	}
 }

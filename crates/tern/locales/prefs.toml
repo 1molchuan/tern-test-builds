@@ -54403,7 +54403,7 @@ zh-Hans = "启用语言服务器"
 zh-Hant = "啟用語言伺服器"
 
 [prefs.files.lsp_enabled_hint]
-en = "Use language servers installed on the file’s host for completions, navigation and diagnostics. Turning this off stops the servers."
+en = "Use language servers installed on the file’s host (or downloaded there by Zed) for completions, navigation and diagnostics. Turning this off stops the servers."
 zh-Hans = "使用文件所在主机上安装的语言服务器进行补全、导航和诊断。关闭后会停止这些服务器。"
 zh-Hant = "使用檔案所在主機上安裝的語言伺服器進行補全、導覽和診斷。關閉後會停止這些伺服器。"
 
@@ -54413,7 +54413,7 @@ zh-Hans = "自动补全"
 zh-Hant = "自動補全"
 
 [prefs.files.lsp_completion_hint]
-en = "Show fuzzy-filtered completion suggestions while typing or on Ctrl+Space."
+en = "Show fuzzy-filtered completion suggestions while typing or on Ctrl+Space. Files no language server completes suggest words already in the file."
 zh-Hans = "输入时或按 Ctrl+Space 时显示模糊筛选的补全建议。"
 zh-Hant = "輸入時或按 Ctrl+Space 時顯示模糊篩選的補全建議。"
 

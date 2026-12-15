@@ -268,6 +268,44 @@ impl FileType {
 		}
 	}
 
+	/// The script language an interpreter line names (`#!/bin/bash`,
+	/// `#!/usr/bin/env -S python3 -u`), for files whose name says nothing.
+	/// A head without one is no evidence.
+	pub fn from_shebang(head: &[u8]) -> Option<Self> {
+		fn basename(word: &str) -> &str {
+			word.rsplit(['/', '\\']).next().unwrap_or(word)
+		}
+		let line = head.strip_prefix(b"#!")?;
+		let line = &line[..memchr::memchr(b'\n', line).unwrap_or(line.len())];
+		let mut words = std::str::from_utf8(line).ok()?.split_ascii_whitespace();
+		let mut program = basename(words.next()?);
+		if program == "env" {
+			// `env -S prog args`, `env VAR=1 prog`: the first plain word runs.
+			program = basename(words.find(|w| !w.starts_with('-') && !w.contains('='))?);
+		}
+		// `python3.12`, `ruby2.7`, `lua5.4` run the language of their stem.
+		let stem = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+		Some(match stem {
+			"sh" | "dash" | "ash" | "ksh" | "mksh" | "pdksh" | "yash" => Self::Shell,
+			"bash" => Self::Bash,
+			"zsh" => Self::Zsh,
+			"fish" => Self::Fish,
+			// `uv run --script` runs a Python script with inline dependencies.
+			"python" | "pypy" | "uv" => Self::Python,
+			"node" | "nodejs" => Self::JavaScript,
+			"deno" | "bun" | "tsx" | "ts-node" => Self::TypeScript,
+			"ruby" => Self::Ruby,
+			"perl" => Self::Perl,
+			"php" => Self::Php,
+			"lua" | "luajit" => Self::Lua,
+			"pwsh" | "powershell" => Self::PowerShell,
+			"Rscript" => Self::R,
+			"julia" => Self::Julia,
+			"elixir" => Self::Elixir,
+			_ => return None,
+		})
+	}
+
 	/// Refines an envelope signature without allowing a conflicting name to
 	/// override the bytes.
 	pub const fn refine(self, hint: Option<Self>) -> Self {
@@ -500,6 +538,25 @@ mod tests {
 		);
 		assert_eq!(FileType::sniff(b"\xca\xfe\xba\xbe\0\0\0\x02"), Some(FileType::Dylib));
 		assert_eq!(FileType::sniff(b"\xca\xfe\xba\xbe\0\0\0\x3d"), None);
+	}
+
+	#[test]
+	fn interpreter_lines_name_the_script_language() {
+		for (head, kind) in [
+			(&b"#!/bin/bash\nset -e\n"[..], Some(FileType::Bash)),
+			(b"#!/usr/bin/env bash\r\necho", Some(FileType::Bash)),
+			(b"#! /bin/sh -eu\n", Some(FileType::Shell)),
+			(b"#!/usr/bin/env -S python3.12 -u\n", Some(FileType::Python)),
+			(b"#!/usr/bin/env -S uv run --script\n", Some(FileType::Python)),
+			(b"#!/usr/bin/env FOO=1 node\n", Some(FileType::JavaScript)),
+			(b"#!/usr/local/bin/zsh", Some(FileType::Zsh)),
+			(b"#!/usr/bin/env\n", None),
+			(b"#!/usr/bin/awkward\n", None),
+			(b"echo #!/bin/bash\n", None),
+			(b"", None),
+		] {
+			assert_eq!(FileType::from_shebang(head), kind, "{}", String::from_utf8_lossy(head));
+		}
 	}
 
 	#[test]

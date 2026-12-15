@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 - **Tern's manual in a pane**: `tern docs --pane`, Open Tern manual (also in the Help menu) and Search Tern manual… show the built-in manual offline, rendered, with links between pages
 - **Resize splits from the palette**: Grow block, Shrink block and Size block to 1/3, 1/2 or 2/3, each bindable to a key
 - **Balance splits**: Settings › Appearance › Panes › Balance splits evens out a tab's splits whenever a block opens or closes in it
+- **Word completion**: in files no language server completes, three typed letters (or Ctrl+Space) suggest words already in the file, nearest first
 
 #### iOS & Android
 
@@ -63,6 +64,8 @@ versions (`src/changelog.rs`).
 - In a git checkout, Files, Changes and Branches & Tags are one-click tabs under the Files header again; Settings › Files › View tabs turns the title dropdown back on
 - Settings › General › Updates can turn off automatic updates of omp, ovnfs and ABKit; Tern keeps managing them and installs a new build when you choose Check for updates
 - Settings › General › Updates can stop the release notes from opening after Tern updates; the palette's What's new still shows them
+- Scripts without an extension are highlighted and get a language server from their `#!` line
+- File editors use language servers Zed downloaded when the host's PATH has none
 
 #### omp & agent chats
 

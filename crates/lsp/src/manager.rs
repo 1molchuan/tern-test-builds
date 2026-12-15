@@ -17,7 +17,7 @@ use stencil_thread::Qos;
 
 use crate::{
 	client::{LspClient, ServerEvent},
-	registry::{language_id_for_path, resolve_server, server_group},
+	registry::{language_id_for_text, resolve_server, server_group},
 	types::{Diagnostic, LspConfig, ServerCapabilities, ServerStatus},
 	uri::uri_to_path,
 };
@@ -153,6 +153,18 @@ impl HostEnvironment {
 		}
 	}
 
+	/// The host's variable `name`.
+	fn var(&self, name: &str) -> Option<OsString> {
+		match self {
+			Self::Inherit(_) => std::env::var_os(name),
+			Self::Login(vars) => vars
+				.iter()
+				.rev()
+				.find(|(k, _)| k == name || (cfg!(windows) && k.eq_ignore_ascii_case(name)))
+				.map(|(_, v)| OsString::from(v)),
+		}
+	}
+
 	fn vars(&self) -> Option<&[(String, String)]> {
 		match self {
 			Self::Inherit(_) => None,
@@ -251,7 +263,7 @@ impl LspManager {
 
 	/// Tracks an open buffer, binding it to a process if enabled.
 	pub fn did_open(self: &Arc<Self>, path: PathBuf, version: i32, text: Rope) {
-		let Some(language) = language_id_for_path(&path) else {
+		let Some(language) = language_id_for_text(&path, &text) else {
 			return;
 		};
 		let mut inner = self.inner.lock();
@@ -499,7 +511,14 @@ impl LspManager {
 				}
 				let (tx, rx) = flume::unbounded();
 				let env = host_env(&worker_key.group);
-				let launch = match resolve_server(lang, &worker_key.workspace, &config, env.path()) {
+				let zed = crate::registry::zed_languages(|name| env.var(name));
+				let launch = match resolve_server(
+					lang,
+					&worker_key.workspace,
+					&config,
+					env.path(),
+					&zed,
+				) {
 					Ok(spec) => {
 						let result =
 							LspClient::start(&spec, env.vars(), tx, &stop).map_err(|err| err.to_string());

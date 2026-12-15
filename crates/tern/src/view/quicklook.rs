@@ -286,7 +286,8 @@ impl work::Task for Prepare {
 fn ready(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {
 	let cut = (bytes.len() as u64) < size;
 	if let Some(decoded) = file::preview_text(kind, &bytes, cut) {
-		let meta = FileMeta::new(path, kind, size, decoded.meta, decoded.lossy);
+		let mut meta = FileMeta::new(path, kind, size, decoded.meta, decoded.lossy);
+		meta.detect_interpreter(&bytes);
 		Ready::Text { text: decoded.rope, meta, size, cut }
 	} else {
 		let note = cut.then(|| {

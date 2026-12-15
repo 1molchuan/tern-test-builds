@@ -1,0 +1,13 @@
+# No language server completes Ruby: three typed letters suggest the file's own words that fit
+# (`deploy_target`, `dependencies`, `depends_on`, `deploy_log`, `dependency`), nearest first.
+ready
+palette "Toggle Language Server"
+key Enter
+file open goldens/fixtures/editor/tasks.rb split 16:1
+type "    dep"
+wait 300
+shot file-words
+key Escape
+key Ctrl+Space
+wait 300
+shot file-words-invoked

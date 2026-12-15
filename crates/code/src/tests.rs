@@ -2153,3 +2153,20 @@ fn snippet_session_mirrors_edits_and_steps_tabstops() {
 		assert_eq!(view.selections().primary().head, 13);
 	});
 }
+
+#[test]
+fn an_unnamed_script_highlights_as_its_interpreter_line_names_but_a_named_file_keeps_its_type() {
+	let waker = Wake::new(|| {});
+	let open = |path: &str, text: &str| {
+		let size = text.len() as u64;
+		let meta = FileMeta::new(path, Kind::Code, size, encoding::Meta::default(), false);
+		let mut doc = Document::new(Rope::from(text), meta, &waker);
+		doc.detect_interpreter();
+		doc
+	};
+	let script = open("bin/deploy", "#!/usr/bin/env bash\necho hi\n");
+	assert_eq!(script.meta.language.as_deref(), Some("bash"));
+	assert_eq!(script.ast_lang(), Some(stencil_ast::Lang::Bash));
+	let notes = open("notes.txt", "#!/bin/sh\necho hi\n");
+	assert_eq!(notes.meta.language, None);
+}

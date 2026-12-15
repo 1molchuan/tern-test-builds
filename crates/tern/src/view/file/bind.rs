@@ -109,7 +109,7 @@ impl Reaction for FilePane {
 			.then(|| block.file.dir());
 		ui.provide(root, editor_host::FileLinkBase(link_base));
 		let lsp_click = session.settings.lsp.enabled
-			&& stencil_lsp::registry::language_id_for_path(&doc.file.path)
+			&& super::lsp::doc_language(doc)
 				.zip(files.client.lsp_config())
 				.and_then(|(lang, config)| stencil_lsp::registry::preferred_server(lang, config))
 				.is_some_and(|pref| !matches!(pref, stencil_lsp::registry::ServerPreference::Disabled));

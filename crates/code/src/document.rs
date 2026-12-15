@@ -103,7 +103,28 @@ impl FileMeta {
 			.clone()
 			.map_or_else(|| Grammar::Path(self.path.clone()), Grammar::Name)
 	}
+
+	/// Names the language of a file its name says nothing about (`deploy`,
+	/// `~/bin/backup`) from the interpreter line of its first bytes
+	/// (`#!/usr/bin/env bash`); whether [`Self::language`] changed.
+	pub fn detect_interpreter(&mut self, head: &[u8]) -> bool {
+		use stencil_filetype::FileType;
+		let named = FileType::from_path(std::path::Path::new(&self.path)).is_some();
+		if self.language.is_some() || named {
+			return false;
+		}
+		let head = &head[..head.len().min(INTERPRETER_HEAD)];
+		let Some(language) = FileType::from_shebang(head).and_then(FileType::extension) else {
+			return false;
+		};
+		self.language = Some(language.to_owned());
+		true
+	}
 }
+
+/// The leading bytes [`Document::detect_interpreter`] reads for an
+/// interpreter line.
+const INTERPRETER_HEAD: usize = 256;
 
 /// The text of one indentation level.
 pub const fn indent_unit(indent: Indent) -> &'static str {
@@ -346,17 +367,22 @@ impl Document {
 		}
 	}
 
-	/// Updates the AST language override and re-parses.
-	pub fn ast_set_language(&mut self, language: Option<&str>) {
+	/// [`FileMeta::detect_interpreter`] over the loaded text: highlighting
+	/// and the syntax tree switch to the language its interpreter line names.
+	pub fn detect_interpreter(&mut self) {
+		let end = self.text.floor_char(self.text.len().min(INTERPRETER_HEAD));
+		let changed = self.meta.detect_interpreter(self.text.text(0..end).as_bytes());
+		if !changed {
+			return;
+		}
+		if let Some(highlight) = &mut self.highlight {
+			highlight.set_grammar(self.meta.grammar());
+		}
 		#[cfg(native)]
 		if let Some(ast) = &mut self.ast {
-			let lang = TreeTracker::resolve_lang(language, &self.meta.path);
+			let lang = TreeTracker::resolve_lang(self.meta.language.as_deref(), &self.meta.path);
 			self.ast_cache.borrow_mut().clear();
 			ast.set_lang(lang, self.version, &self.text);
-		}
-		#[cfg(wasm)]
-		{
-			let _ = language;
 		}
 	}
 

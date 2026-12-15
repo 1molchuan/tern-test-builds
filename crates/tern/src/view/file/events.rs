@@ -176,6 +176,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				if crate::files::accepts_text(kind) {
 					d.kind = kind;
 					text.meta.kind = kind;
+					text.detect_interpreter();
 				} else if !d.restored && !d.new_file && mine.is_none() && !files.dirty(doc) {
 					// Older hubs may have decoded a byte-backed format as text.
 					// Ask for its original bytes, not a re-encoding of the rope.

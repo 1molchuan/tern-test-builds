@@ -25,6 +25,7 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 		frames = true;
 	}
 	frames |= super::grammars::poll(app);
+	frames |= super::lsp::words::tick(app);
 	frames |= super::gitfiles::tick(app, visible);
 	frames |= super::predict::tick(app);
 	frames |= super::inline_ai::tick(app);

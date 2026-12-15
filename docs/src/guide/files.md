@@ -103,8 +103,11 @@ note, which every tab of the session reaches.
 ## Language servers
 
 Open a source file to start an installed language server on **the host that owns the file**.
-Tern looks on that host’s PATH; it does not download servers. For example, Go uses `gopls`,
-Rust uses `rust-analyzer`, and C and C++ use `clangd`.
+Tern looks on that host’s PATH, then among the servers Zed downloaded on that host; it does
+not download servers itself. For example, Go uses `gopls`, Rust uses `rust-analyzer`, C and
+C++ use `clangd`, and shell scripts use `bash-language-server`. A script without an
+extension is read by its `#!` line, so `#!/usr/bin/env bash` gets Bash highlighting and
+the shell server.
 
 To see server status, open **Edit widgets…** in the palette and add **Language Server**
 under **Focused pane**. Like **Branch**, it lives in the widget bar and follows focus.
@@ -121,7 +124,8 @@ code actions, including **Open Definition Beside** without a modifier key.
 Type an identifier for completions, or request them with **Ctrl+Space**. Use ↑/↓ to
 choose, Tab or Enter to accept, and Esc to dismiss. The actions available depend on
 what the server supports. If macOS uses Ctrl+Space to switch input sources, choose
-**Trigger Autocomplete** in Tern’s palette instead.
+**Trigger Autocomplete** in Tern’s palette instead. In a file no server completes, three
+typed letters (or Ctrl+Space) suggest words already in the file, nearest first.
 
 ## Previews
 
