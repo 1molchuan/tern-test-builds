@@ -1,6 +1,8 @@
 //! Headless renders checked pixel by pixel.
 
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use std::{cell::RefCell, panic::catch_unwind};
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
@@ -171,15 +173,64 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	assert_eq!(image.pixel(2, 1), Rgba8([0; 4]));
 }
 
+#[cfg(target_os = "macos")]
+thread_local! {
+	static BATCH_DEVICE: RefCell<Option<Gpu>> = const { RefCell::new(None) };
+}
+
 fn render(scene: &Scene, w: u32, h: u32, clear: Rgba) -> Image {
-	let gpu = Gpu::new().expect("Metal device");
-	let mut renderer = Renderer::new(&gpu);
-	renderer.render_to_image(&gpu, scene, &mut Blocks, w, h, 1.0, clear)
+	let draw =
+		|gpu: &Gpu| Renderer::new(gpu).render_to_image(gpu, scene, &mut Blocks, w, h, 1.0, clear);
+	#[cfg(target_os = "macos")]
+	if let Some(image) = BATCH_DEVICE.with_borrow(|gpu| gpu.as_ref().map(&draw)) {
+		return image;
+	}
+	draw(&Gpu::new().expect("GPU device"))
+}
+
+/// One submission lane on macOS: share the device and pipelines, but
+/// create a fresh renderer and scene for every independent pixel case.
+#[cfg(target_os = "macos")]
+#[test]
+fn shared_device_pixel_regressions() {
+	macro_rules! cases {
+		($($case:ident),* $(,)?) => {{
+			let cases: &[(&str, fn())] = &[$((stringify!($case), $case)),*];
+			cases
+		}};
+	}
+
+	let cases = cases![
+		vector_layer_density_keeps_glyph_source_metrics,
+		small_path_keeps_its_hole_with_crisp_and_smooth_edges,
+		retained_path_preserves_fractional_clip_coverage,
+		long_edges_keep_winding_when_zoomed_far_beyond_the_viewport,
+		opaque_rect_covers_exactly_its_pixels,
+		outer_shadow_darkens_outside_but_not_inside_the_box,
+		inset_hairline_shadow_draws_one_pixel_inside,
+		neutral_filters_keep_group_coverage_under_a_fractional_clip,
+		half_opacity_layer_halves_alpha,
+		glyphs_land_at_pen_origin_minus_bearing,
+		translucent_backdrop_replaces_the_unfiltered_content_under_it,
+		scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render,
+		perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_render,
+		minified_layer_is_box_filtered_not_aliased,
+		axis_aligned_layers_snap_to_device_pixels,
+		raster_offset_aligns_texels_with_the_screen_pixel_grid,
+		blank_layers_can_still_erase_or_generate_pixels,
+	];
+	BATCH_DEVICE.set(Some(Gpu::new().expect("GPU device")));
+	let failed: Vec<_> = cases
+		.iter()
+		.filter_map(|&(name, test)| catch_unwind(test).is_err().then_some(name))
+		.collect();
+	BATCH_DEVICE.set(None);
+	assert!(failed.is_empty(), "offscreen pixel cases failed: {failed:?}");
 }
 
 const RED: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn vector_layer_density_keeps_glyph_source_metrics() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 20.0, 20.0));
@@ -196,7 +247,7 @@ fn vector_layer_density_keeps_glyph_source_metrics() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn small_path_keeps_its_hole_with_crisp_and_smooth_edges() {
 	use stencil_gfx::Edges;
 	use stencil_math::Affine2;
@@ -219,7 +270,7 @@ fn small_path_keeps_its_hole_with_crisp_and_smooth_edges() {
 	assert!((1..255).contains(&green(21)));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn retained_path_preserves_fractional_clip_coverage() {
 	let clip = Rect::new(10.75, 0.0, 10.0, 32.0);
 	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);
@@ -393,7 +444,7 @@ fn pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn long_edges_keep_winding_when_zoomed_far_beyond_the_viewport() {
 	let mut builder = PathBuilder::new();
 	builder.move_to(Vec2::splat(-128.0));
@@ -528,7 +579,7 @@ fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 	);
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn opaque_rect_covers_exactly_its_pixels() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(2.0, 2.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(RED));
@@ -539,7 +590,7 @@ fn opaque_rect_covers_exactly_its_pixels() {
 	assert_eq!(img.pixel(1, 5), Rgba8([255, 255, 255, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn outer_shadow_darkens_outside_but_not_inside_the_box() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let shadow = Shadow {
@@ -623,7 +674,7 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn inset_hairline_shadow_draws_one_pixel_inside() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let shadow =
@@ -635,7 +686,7 @@ fn inset_hairline_shadow_draws_one_pixel_inside() {
 	assert_eq!(img.pixel(3, 10), Rgba8([255, 255, 255, 255]));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn neutral_filters_keep_group_coverage_under_a_fractional_clip() {
 	let rect = Rect::new(0.0, 0.0, 32.0, 24.0);
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -653,7 +704,7 @@ fn neutral_filters_keep_group_coverage_under_a_fractional_clip() {
 	assert_eq!((g, b), (0, 0));
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn half_opacity_layer_halves_alpha() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 16.0, 16.0));
@@ -667,7 +718,7 @@ fn half_opacity_layer_halves_alpha() {
 	assert!(r >= 250 && g == 0 && b == 0, "straight color {r} {g} {b}");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn glyphs_land_at_pen_origin_minus_bearing() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.glyphs(&[GlyphInstance { key: GlyphKey(7), x: 5.0, y: 10.0 }], &Paint::Solid(Rgba::BLACK));
@@ -820,7 +871,7 @@ fn backdrop_filter_sees_through_transform_only_layers() {
 /// transparent canvas (a see-through window) a line under a blurring glass
 /// shows only blurred, never crisp through the translucent blur. With the
 /// glass at half opacity, half of the unfiltered line shows.
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn translucent_backdrop_replaces_the_unfiltered_content_under_it() {
 	let scene = |opacity: f32| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -1083,7 +1134,7 @@ fn max_diff(a: &Image, b: &Image, x0: u32, x1: u32, y0: u32, y1: u32) -> u8 {
 	worst
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render() {
 	// scale(0.5) with a matching raster scale: 1 px bars on screen stay crisp.
 	let mut layered = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -1101,7 +1152,7 @@ fn scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render() {
 	assert!(max_diff(&a, &b, 0, 48, 0, 12) <= 2, "scaled layer differs from direct render");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_render() {
 	// perspective(1000px) translateZ(500px) doubles everything.
 	let mut p = Mat4::IDENTITY;
@@ -1122,7 +1173,7 @@ fn perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_r
 	assert!(max_diff(&a, &b, 0, 48, 0, 16) <= 2, "magnified layer differs from direct render");
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn minified_layer_is_box_filtered_not_aliased() {
 	// A 1-in-4 bar pattern shrunk 4x from a full-resolution raster averages to
 	// 25% ink; point-sampling bilinear taps would land between bars (white).
@@ -1141,7 +1192,7 @@ fn minified_layer_is_box_filtered_not_aliased() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn axis_aligned_layers_snap_to_device_pixels() {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 4.0, 4.0));
@@ -1163,7 +1214,7 @@ fn axis_aligned_layers_snap_to_device_pixels() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn raster_offset_aligns_texels_with_the_screen_pixel_grid() {
 	// Screen translation (10.3, 2.6) at scale 1: the producer passes the
 	// fractional part as the raster offset and snaps its content to the
@@ -1977,7 +2028,7 @@ fn backdrop_only_panes_do_not_rasterize_a_transparent_foreground() {
 	}
 }
 
-#[test]
+#[cfg_attr(not(target_os = "macos"), test)]
 fn blank_layers_can_still_erase_or_generate_pixels() {
 	let rect = Rect::new(4.0, 4.0, 8.0, 8.0);
 	let mut layer = Layer::new(rect);
