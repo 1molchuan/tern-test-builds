@@ -223,8 +223,7 @@ pub fn mount(app: &mut Tern) {
 /// text; other drags pass on to it.
 pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
 	ui!(retain ui, root =>
-		<button class="tn-grip" title={tr!("stage.panedrag.drag_to_move_the_pane_click_for")}
-			aria-label={tr!("stage.panedrag.pane_menu")} aria-haspopup="menu"
+		<button class="tn-grip" aria-label={tr!("stage.panedrag.pane_menu")} aria-haspopup="menu"
 			on:pointerdown={move |doc, ev| {
 				if ev.button == PointerButton::Auxiliary {
 					ev.prevent();
