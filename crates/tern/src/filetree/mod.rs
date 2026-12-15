@@ -12,7 +12,11 @@
 //! ([`stencil_files::worker::Worker`] or a daemon session), answers arrive
 //! through [`poll`], which merges them and reports what the view must do
 //! beyond redrawing ([`Effect`]).
+//!
+//! The engine's `git status` runs also serve the pane headers ([`covers`]),
+//! and go to a git view's repository when one shows the root's ([`lend`]).
 
+pub mod lend;
 pub mod persist;
 
 use std::{
@@ -394,6 +398,8 @@ pub struct Files {
 	/// The tab chosen (kept in `files.json`; read when the pane first
 	/// shows, [`restore_tab`]).
 	pub tab:            FilesTab,
+	/// Whose status runs serve the shown root ([`lend`]).
+	lend:               lend::Lend,
 }
 
 impl Files {
@@ -574,6 +580,33 @@ pub fn set_shown(session: &mut Session, shown: bool) {
 	}
 	files.shown = shown;
 	files.send_visibility();
+	lend::sync(session);
+}
+
+/// The shown root's checkout as its engine last read it, for pane headers.
+///
+/// A [`crate::gitinfo::Cover`] on this machine while the pane shows (its
+/// engine runs status on every change), once a read landed.
+#[cfg(native)]
+pub fn covers(files: &Files) -> Vec<crate::gitinfo::Cover> {
+	let Some(root) = files.root().filter(|r| {
+		r.opened
+			&& files.backend_shown(r.key.host)
+			&& files
+				.backends
+				.iter()
+				.any(|(host, backend)| *host == r.key.host && matches!(backend, Backend::Local(_)))
+	}) else {
+		return Vec::new();
+	};
+	let (Some(repo), Some(summary)) = (&root.repo, &root.summary) else {
+		return Vec::new();
+	};
+	vec![crate::gitinfo::Cover {
+		root:    repo.clone(),
+		summary: summary.clone(),
+		reads:   u64::from(root.status.0),
+	}]
 }
 
 /// Watches for changes (`true`) or polls shown folders instead.
@@ -816,7 +849,15 @@ pub fn poll(session: &mut Session) -> Option<Vec<Effect>> {
 		}
 		apply_run(session, host, &mut run, view, &mut effects);
 	}
+	// An engine's ask wakes the pane with no event.
+	lend::sync(session);
 	session.files.persist_tick();
+	// A status read goes to the pane headers in its checkout now
+	// ([`covers`]).
+	#[cfg(native)]
+	if changed {
+		session.watch_git();
+	}
 	if changed {
 		session.files.generation += 1;
 		Some(effects)

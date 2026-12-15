@@ -1,0 +1,251 @@
+//! Who reads the git status of the repository the Files pane shows.
+//!
+//! Three readers may want one checkout's `git status`: the Files engine (its
+//! tree's marks and header, on every change the watcher reports,
+//! [`stencil_files::worker`]), an open repository's worker (the git views'
+//! working tree, richer: renames, every untracked file, line counts) and
+//! the pane headers ([`crate::gitinfo`]). One run per change serves them
+//! all, by this rule:
+//!
+//! - While a git view on screen shows the repository holding the Files pane's
+//!   root (on this machine, the pane showing, the repository read once), the
+//!   engine lends its runs there
+//!   ([`stencil_files::worker::Worker::lend_status`]): a run falling due asks
+//!   that repository to refresh instead, and each status read the repository
+//!   applies goes back to the engine
+//!   ([`stencil_git::repo::RepoSession::worktree_status`]), which sends the
+//!   tree its delta as from its own run. The engine's watcher is then the
+//!   repository's clock: the git view's periodic poll sits out ([`lent_to`],
+//!   `crate::view::git`), and a finished command or window focus asks the
+//!   engine, not the repository.
+//! - Otherwise the engine runs `git status` itself.
+//! - Either way the pane headers in that checkout show the Files root's summary
+//!   ([`super::covers`]) instead of reading it themselves.
+//!
+//! Remote hosts keep their engine's own runs (it runs in their daemon), as
+//! does a build without in-process git or engine (a browser tab).
+
+use std::path::{Path, PathBuf};
+
+use stencil_files::proto::Request;
+use stencil_git::repos::Place;
+
+use crate::session::{Session, hosts};
+
+/// The lend's state ([`super::Files::lend`]).
+#[derive(Default)]
+#[cfg_attr(wasm, allow(dead_code, reason = "a browser tab runs no engine of its own"))]
+pub struct Lend {
+	/// The repositories on screen in the git views and the Files pane's git
+	/// tabs, as they last named them ([`shown`]).
+	shown:    Vec<Place>,
+	/// The lent repository: the engine's spelling of its root, and the
+	/// place the git views open it at.
+	to:       Option<(PathBuf, Place)>,
+	/// The engine's asks taken ([`stencil_files::worker::Worker::status_asks`]).
+	asks:     u64,
+	/// The repository's status read last supplied
+	/// ([`stencil_git::repo::StatusRead::count`]); `None` before one.
+	supplied: Option<u64>,
+	/// The last match of a root's repository among [`Self::shown`]: the
+	/// repository as the engine spelled it, the shown places then, and the
+	/// one that is the same directory.
+	matched:  Option<(PathBuf, Vec<Place>, Option<Place>)>,
+	/// The shown root's repository on this machine as the engine spelled
+	/// it, and its real path, found once per spelling: a shell may report a
+	/// directory in it another way (`/tmp` and `/private/tmp`).
+	real:     Option<(PathBuf, PathBuf)>,
+}
+
+/// Names the repositories on screen in the git views and the Files pane's
+/// git tabs (every render of them), then hands the status over again.
+pub fn shown(session: &mut Session, roots: &[Place]) {
+	let lend = &mut session.files.lend;
+	if lend.shown != roots {
+		lend.shown = roots.to_vec();
+		sync(session);
+	}
+}
+
+/// The repository the Files engine lends its status runs to, as the git
+/// views open it; `None` while it runs them itself.
+pub fn lent_to(session: &Session) -> Option<&Place> {
+	session.files.lend.to.as_ref().map(|(_, place)| place)
+}
+
+/// Re-reads the shown root's status after a command finished in `dir`.
+///
+/// Only when that repository holds `dir` (spelled either way), on this
+/// machine: the command may have committed, which only its repository's
+/// directory shows, or changed nothing the pane headers' marks wait on
+/// ([`crate::gitinfo`]).
+pub fn command_finished(files: &super::Files, dir: &Path) {
+	let Some(root) = files
+		.root()
+		.filter(|r| r.key.host == hosts::LOCAL && files.backend_shown(r.key.host))
+	else {
+		return;
+	};
+	let Some((repo, real)) = files
+		.lend
+		.real
+		.as_ref()
+		.filter(|(repo, _)| root.repo.as_ref() == Some(repo))
+	else {
+		return;
+	};
+	let inside = dir.starts_with(repo)
+		|| dir.starts_with(real)
+		|| std::fs::canonicalize(dir).is_ok_and(|dir| dir.starts_with(real));
+	if inside {
+		files.send(root.key.host, Request::Refresh);
+	}
+}
+
+/// Whether the engine lends its runs to the repository at `root`.
+///
+/// Either spelling of `root`, on this machine. A finished command there
+/// needs no refresh of its own, as the engine asks one
+/// ([`command_finished`]).
+pub fn is_lent(files: &super::Files, root: &Path) -> bool {
+	let (Some((lent, place)), Some((spelled, real))) = (&files.lend.to, &files.lend.real) else {
+		return false;
+	};
+	lent == spelled
+		&& (root == place.root
+			|| root == spelled
+			|| root == real
+			|| std::fs::canonicalize(root).is_ok_and(|root| root == *real))
+}
+
+/// Brings the lend in step with what shows.
+///
+/// Lends or takes the runs back as the Files root and the git views
+/// change, takes the engine's asks to the repository, and gives the engine
+/// each status read the repository applied. Cheap when nothing moved;
+/// called whenever either side wakes.
+pub fn sync(session: &mut Session) {
+	#[cfg(native)]
+	{
+		let target = target(session);
+		let files = &mut session.files;
+		let lend = &mut files.lend;
+		let repo = files
+			.roots
+			.first()
+			.filter(|root| root.key.host == hosts::LOCAL)
+			.and_then(|root| root.repo.as_ref());
+		if lend.real.as_ref().map(|(spelled, _)| spelled) != repo {
+			lend.real = repo.map(|repo| {
+				(repo.clone(), std::fs::canonicalize(repo).unwrap_or_else(|_| repo.clone()))
+			});
+		}
+		let Some(engine) = files
+			.backends
+			.iter()
+			.find_map(|(host, backend)| match backend {
+				super::Backend::Local(worker) if *host == hosts::LOCAL => Some(worker),
+				_ => None,
+			})
+		else {
+			lend.to = None;
+			return;
+		};
+		if lend.to != target {
+			tracing::debug!(to = ?target.as_ref().map(|(_, place)| &place.root), "files status lent");
+			engine.lend_status(target.as_ref().map(|(repo, _)| repo.clone()));
+			lend.asks = engine.status_asks();
+			lend.supplied = None;
+			lend.to = target;
+		}
+		let Some((repo, place)) = &lend.to else {
+			return;
+		};
+		let asks = engine.status_asks();
+		if asks != lend.asks {
+			lend.asks = asks;
+			session.repos.refresh(place);
+		}
+		let Some(repository) = session.repos.get(place) else {
+			return;
+		};
+		let read = repository.status_read();
+		if lend.supplied == Some(read.count) {
+			return;
+		}
+		lend.supplied = Some(read.count);
+		let status = if read.failed {
+			Err(String::from("the repository's status read failed"))
+		} else {
+			Ok(repository.worktree_status())
+		};
+		engine.supply_status(repo.clone(), status, read.took);
+	}
+	#[cfg(wasm)]
+	let _ = session;
+}
+
+/// What the engine should lend its runs to now: the repository holding the
+/// shown root, on this machine, when a git view on screen shows it and its
+/// first read landed.
+#[cfg(native)]
+fn target(session: &mut Session) -> Option<(PathBuf, Place)> {
+	let files = &mut session.files;
+	if !hosts::runs_git_here(hosts::LOCAL) || !files.backend_shown(hosts::LOCAL) {
+		return None;
+	}
+	let root = files.root().filter(|r| r.opened)?;
+	let repo = root.repo.clone()?;
+	let place = matching(&mut files.lend, &repo)?;
+	session.repos.get(&place).filter(|r| r.ready)?;
+	Some((repo, place))
+}
+
+/// The shown place that is the repository at `repo` (one spelling of its
+/// root or another: `/tmp` and `/private/tmp`), matched again only when
+/// either side changed.
+#[cfg(native)]
+fn matching(lend: &mut Lend, repo: &Path) -> Option<Place> {
+	if let Some((at, shown, found)) = &lend.matched
+		&& at == repo
+		&& *shown == lend.shown
+	{
+		return found.clone();
+	}
+	let local = || {
+		lend
+			.shown
+			.iter()
+			.filter(|p| p.host == stencil_git::repos::LOCAL)
+	};
+	let found = local().find(|p| p.root == repo).cloned().or_else(|| {
+		let real = std::fs::canonicalize(repo).ok()?;
+		local()
+			.find(|p| std::fs::canonicalize(&p.root).is_ok_and(|r| r == real))
+			.cloned()
+	});
+	lend.matched = Some((repo.to_path_buf(), lend.shown.clone(), found.clone()));
+	found
+}
+
+#[cfg(all(test, native))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_shown_repository_is_matched_through_another_spelling_of_its_root() {
+		let home = tempfile::tempdir().expect("a directory");
+		let real = std::fs::canonicalize(home.path()).expect("its real path");
+		let repo = real.join("repo");
+		std::fs::create_dir(&repo).expect("the repository");
+		let link = real.join("link");
+		#[cfg(unix)]
+		std::os::unix::fs::symlink(&repo, &link).expect("a link");
+		#[cfg(not(unix))]
+		let link = repo.clone();
+		let mut lend = Lend { shown: vec![Place::local(repo.clone())], ..Lend::default() };
+		assert_eq!(matching(&mut lend, &link), Some(Place::local(repo.clone())));
+		lend.shown = vec![Place::new(1, repo.clone())];
+		assert_eq!(matching(&mut lend, &repo), None, "another host's checkout is not this one");
+	}
+}

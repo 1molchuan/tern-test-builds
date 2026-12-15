@@ -183,11 +183,17 @@ impl Session {
 						#[cfg(native)]
 						if local {
 							self.git.refresh(&pane.dir.path);
+							// The Files engine reads the checkout it shows
+							// again, for the repository it lends its runs to
+							// too, which then needs no refresh of its own.
+							crate::filetree::lend::command_finished(&self.files, &pane.dir.path);
 							#[cfg(hosts)]
 							{
 								// It may also have made or removed a checkout.
 								self.checkout_epoch += 1;
-								if let Some(root) = crate::gitinfo::root_of(&pane.dir.path) {
+								if let Some(root) = crate::gitinfo::root_of(&pane.dir.path)
+									&& !crate::filetree::lend::is_lent(&self.files, &root)
+								{
 									self.repos.refresh(&stencil_git::repos::Place::local(root));
 								}
 							}
@@ -294,6 +300,7 @@ impl Session {
 						#[cfg(native)]
 						if local && end.is_some() {
 							self.git.refresh(&pane.dir.path);
+							crate::filetree::lend::command_finished(&self.files, &pane.dir.path);
 						}
 						// With a prompt waiting, the agent is about to work
 						// again: the turn that ended is not the one asked for.

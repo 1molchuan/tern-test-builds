@@ -13,6 +13,7 @@ use std::{
 	path::PathBuf,
 	rc::Rc,
 	sync::Arc,
+	time::Duration,
 };
 
 use serde_json::Value;
@@ -48,6 +49,23 @@ const NAV_DEPTH: usize = 50;
 /// 2 s, every 10 s), leaving the rest for diffs and operations. The spacing
 /// the Files pane and the terminal's git marks give their status runs.
 pub const POLL_REST: u32 = 4;
+
+/// The status reads a repository applied ([`RepoSession::status_read`]).
+///
+/// Another view of its working tree follows it to show the same read (the
+/// Files pane, which lends its status runs to an open repository).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusRead {
+	/// How many landed: each snapshot (not a provisional one), each status,
+	/// changed or not, and each failed refresh.
+	pub count:  u64,
+	/// How long the last answered refresh took, asked to answered.
+	pub took:   Duration,
+	/// When the last one landed.
+	pub at:     Option<Instant>,
+	/// The last one failed: the snapshot holds the read before.
+	pub failed: bool,
+}
 
 /// History rows requested first.
 pub const FIRST_PAGE: usize = 500;
@@ -615,6 +633,8 @@ pub struct RepoSession {
 	refreshing:          Option<(u64, Instant)>,
 	/// Polls leave the repository be until then ([`POLL_REST`]).
 	rest_until:          Option<Instant>,
+	/// The status reads applied ([`Self::status_read`]).
+	read:                StatusRead,
 }
 
 /// AI-assisted staging of the working tree ([`crate::ai_stage`]).
@@ -727,6 +747,7 @@ impl RepoSession {
 			blobs: HashMap::new(),
 			refreshing: None,
 			rest_until: None,
+			read: StatusRead::default(),
 		}
 	}
 
@@ -823,6 +844,7 @@ impl RepoSession {
 			&& matches!(&**what, "refresh" | "status" | "snapshot")
 		{
 			self.refresh_answered(ticket, Instant::now());
+			self.read_landed(true);
 		}
 		match event {
 			Event::Snapshot(snap) => {
@@ -838,6 +860,9 @@ impl RepoSession {
 				);
 				self.tickets.snapshot = self.tickets.snapshot.max(ticket);
 				self.ready |= !snap.provisional;
+				if !snap.provisional {
+					self.read_landed(false);
+				}
 				let changed = self.open_changed(&snap.working);
 				self.set_snapshot(Rc::from(snap));
 				self.after_snapshot(changed);
@@ -846,6 +871,7 @@ impl RepoSession {
 				if ticket < self.tickets.snapshot {
 					return None;
 				}
+				self.read_landed(false);
 				if self.snap.working == working && self.snap.operation == operation {
 					return None;
 				}
@@ -1277,6 +1303,74 @@ impl RepoSession {
 		tracing::trace!(ticket = asked, took_ms = took.as_millis(), "refresh answered");
 		self.refreshing = None;
 		self.rest_until = Some(now + took * POLL_REST);
+		self.read.took = took;
+	}
+
+	/// Counts a status read that landed, or `failed` ([`Self::status_read`]).
+	fn read_landed(&mut self, failed: bool) {
+		self.read.count += 1;
+		self.read.at = Some(Instant::now());
+		self.read.failed = failed;
+	}
+
+	/// The status reads applied so far: their number moves with each one
+	/// that landed (the working tree in [`Self::snap`] may be unchanged).
+	pub const fn status_read(&self) -> StatusRead {
+		self.read
+	}
+
+	/// The working tree as [`stencil_vcs::git::GitRepo::status`] reports it,
+	/// from the latest snapshot: what the Files pane shows of a repository
+	/// whose status runs it lends here. This read lists every untracked file
+	/// (where `git status` alone collapses a wholly untracked folder, so the
+	/// untracked count may be higher) and a rename as one path.
+	pub fn worktree_status(&self) -> stencil_vcs::WorktreeStatus {
+		use stencil_vcs::{FileStatus, PathStatus, WorktreeStatus, WorktreeSummary};
+
+		let snap = &self.snap;
+		let branch = snap.head.branch();
+		let tracking = branch.and_then(|name| {
+			snap
+				.branches
+				.iter()
+				.find(|b| b.remote.is_none() && b.name == name)
+		});
+		let mut summary = WorktreeSummary {
+			branch: branch.map(str::to_owned),
+			commit: snap.head.oid().map(str::to_owned),
+			upstream: tracking.and_then(|b| b.upstream.clone()),
+			ahead: tracking.map_or(0, |b| b.ahead),
+			behind: tracking.map_or(0, |b| b.behind),
+			..WorktreeSummary::default()
+		};
+		let entries = snap
+			.working
+			.files
+			.iter()
+			.map(|f| {
+				let status = match (f.staged, f.unstaged) {
+					(Some(Change::Conflicted), _) | (_, Some(Change::Conflicted)) => {
+						summary.conflicted += 1;
+						FileStatus::Conflicted
+					},
+					(_, Some(Change::Untracked)) => {
+						summary.untracked += 1;
+						FileStatus::Untracked
+					},
+					(staged, unstaged) => {
+						summary.staged += u32::from(staged.is_some());
+						summary.modified += u32::from(unstaged.is_some());
+						if unstaged.is_some() {
+							FileStatus::Modified
+						} else {
+							FileStatus::Staged
+						}
+					},
+				};
+				PathStatus { path: f.path.clone().into_bytes(), status, dir: false }
+			})
+			.collect();
+		WorktreeStatus { summary, entries }
 	}
 
 	/// Doubles the history limit (graph paging), up to [`MAX_LIMIT`].
@@ -2739,6 +2833,65 @@ mod tests {
 		Event::Status { working: Working { files }, operation: None }
 	}
 
+	#[test]
+	fn the_working_tree_reads_as_git_status_counts_it_and_every_read_counts() {
+		use stencil_vcs::FileStatus;
+
+		use crate::model::{Branch, Head};
+
+		let script = Script::default();
+		let mut s = script.session();
+		let snap = Snapshot {
+			head: Head::Branch { name: "main".into(), oid: Some("abc".into()) },
+			branches: vec![Branch {
+				name:     "main".into(),
+				remote:   None,
+				target:   "abc".into(),
+				upstream: Some("origin/main".into()),
+				ahead:    2,
+				behind:   1,
+				gone:     false,
+				current:  true,
+			}],
+			..Snapshot::default()
+		};
+		script.answer(&mut s, 1, Event::Snapshot(Box::new(snap)));
+		let side = |path: &str, staged, unstaged| WorkingFile { staged, unstaged, ..edited(path, 1) };
+		let files = vec![
+			side("both.rs", Some(Change::Modified), Some(Change::Modified)),
+			side("staged.rs", Some(Change::Added), None),
+			side("new.txt", None, Some(Change::Untracked)),
+			side("clash.rs", Some(Change::Conflicted), Some(Change::Conflicted)),
+		];
+		script.answer(&mut s, 2, status(files.clone()));
+		// The same status again still counts: the Files pane's ask waits on it.
+		script.answer(&mut s, 3, status(files));
+		assert_eq!(s.status_read().count, 3);
+		let read = s.worktree_status();
+		let sum = &read.summary;
+		assert_eq!(
+			(sum.branch.as_deref(), sum.commit.as_deref(), sum.upstream.as_deref()),
+			(Some("main"), Some("abc"), Some("origin/main"))
+		);
+		assert_eq!((sum.ahead, sum.behind), (2, 1));
+		assert_eq!(
+			(sum.staged, sum.modified, sum.untracked, sum.conflicted),
+			(2, 1, 1, 1),
+			"each side of a change counts once; a conflict on neither"
+		);
+		let statuses: Vec<_> = read
+			.entries
+			.iter()
+			.map(|e| (String::from_utf8_lossy(&e.path).into_owned(), e.status))
+			.collect();
+		assert_eq!(statuses, vec![
+			("both.rs".to_owned(), FileStatus::Modified),
+			("staged.rs".to_owned(), FileStatus::Staged),
+			("new.txt".to_owned(), FileStatus::Untracked),
+			("clash.rs".to_owned(), FileStatus::Conflicted),
+		]);
+	}
+
 	/// A worktree edit of `path`, its content stamped `stamp`.
 	fn edited(path: &str, stamp: u64) -> WorkingFile {
 		WorkingFile {
@@ -3438,7 +3591,9 @@ mod tests {
 		script.answer(&mut s, merged, status(Vec::new()));
 		let rest = s.rest_until.expect("answered");
 		assert!(rest >= asked + Duration::from_secs(1) * (1 + super::POLL_REST));
-		let before = rest.checked_sub(Duration::from_millis(1)).expect("after asking");
+		let before = rest
+			.checked_sub(Duration::from_millis(1))
+			.expect("after asking");
 		assert!(!s.poll_due(before), "still resting");
 		assert!(s.poll_due(rest));
 

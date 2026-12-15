@@ -23,6 +23,15 @@
 //! that only a result that differs from the last one; a send wakes the
 //! window, and [`GitInfo::poll`] takes it on the UI thread.
 //!
+//! A checkout the Files pane shows is not read here: its engine runs the
+//! same `git status` on every change of it (or has the git view's
+//! repository read it, [`crate::filetree::lend`]), and the session hands
+//! each of its results over as a [`Cover`] ([`GitInfo::cover`]). The
+//! worker shows a covered checkout's directories what the cover found and
+//! polls it no more; a mark there is answered by the next cover read (the
+//! session asks the Files engine for one as the command finishes), or,
+//! when none comes within [`COVER_WAIT`], by a read of its own.
+//!
 //! A browser tab reads nothing: its panes' directories are on the daemon's
 //! machine, and it has no worker threads.
 
@@ -104,6 +113,28 @@ const KEEP: usize = 64;
 /// How long an off-screen directory's summary stays warm.
 const GRACE: Duration = Duration::from_secs(30);
 
+/// How long a mark in a covered checkout waits for the cover's next read
+/// before the worker reads the checkout itself: the Files engine spaces its
+/// runs by `max(1 s, 4 × the last)`, so a tree whose status takes under 2 s
+/// answers well within it.
+#[cfg(native)]
+const COVER_WAIT: Duration = POLL;
+
+/// A checkout another reader reads for the pane headers: the Files pane's
+/// engine, which runs `git status` on every change of the root it shows
+/// ([`GitInfo::cover`]).
+#[cfg(native)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cover {
+	/// The checkout's root, as [`stencil_vcs`] finds it.
+	pub root:    PathBuf,
+	/// What its last read found.
+	pub summary: Summary,
+	/// How many reads it made: a mark is answered by a read numbered past
+	/// the last one before it.
+	pub reads:   u64,
+}
+
 #[cfg(native)]
 struct Cached {
 	/// What it shows (`None`: outside a checkout), once `known`.
@@ -117,13 +148,30 @@ struct Cached {
 	hidden_at: Option<Instant>,
 	/// A finished command asked to read it again.
 	stale:     bool,
+	/// A mark made while its checkout was covered ([`Cover`]): when, and the
+	/// cover's reads then.
+	marked:    Option<(Instant, u64)>,
 }
 
 #[cfg(native)]
 impl Cached {
 	/// A directory not read yet, `stale` when a mark asks for it.
 	const fn new(now: Instant, stale: bool) -> Self {
-		Self { shows: None, known: false, root: None, read_at: now, hidden_at: None, stale }
+		Self {
+			shows: None,
+			known: false,
+			root: None,
+			read_at: now,
+			hidden_at: None,
+			stale,
+			marked: None,
+		}
+	}
+
+	/// Answers its mark.
+	const fn answered(&mut self) {
+		self.stale = false;
+		self.marked = None;
 	}
 }
 
@@ -136,6 +184,8 @@ struct Run {
 	ended:    Instant,
 	/// How long that read took.
 	took:     Duration,
+	/// The cover read it showed ([`Cover::reads`]); `None`: read here.
+	cover:    Option<u64>,
 }
 
 #[cfg(native)]
@@ -160,20 +210,68 @@ struct Reads {
 	last:    HashMap<PathBuf, Cached>,
 	/// The checkouts of the remembered directories, by root.
 	runs:    HashMap<PathBuf, Run>,
+	/// The checkouts another reader reads, as last told, by real root.
+	covers:  Vec<(PathBuf, Cover)>,
+	/// Each checkout root's real path (symlinks followed), by spelling,
+	/// found once: the Files pane and a pane's directory may name one
+	/// checkout two ways (`/tmp/x` and `/private/tmp/x`).
+	reals:   HashMap<PathBuf, PathBuf>,
+}
+
+/// The real path of the checkout spelled `root`, found once
+/// ([`Reads::reals`]); the spelling itself when it cannot be resolved.
+#[cfg(native)]
+fn real(reals: &mut HashMap<PathBuf, PathBuf>, root: &Path) -> PathBuf {
+	if let Some(real) = reals.get(root) {
+		return real.clone();
+	}
+	let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+	reals.insert(root.to_path_buf(), real.clone());
+	real
+}
+
+/// The cover of the checkout spelled `root`, if any: one naming the same
+/// real path.
+#[cfg(native)]
+fn cover_of<'a>(
+	covers: &'a [(PathBuf, Cover)],
+	reals: &HashMap<PathBuf, PathBuf>,
+	root: &Path,
+) -> Option<&'a Cover> {
+	let real = reals.get(root).map_or(root, PathBuf::as_path);
+	covers
+		.iter()
+		.find(|(at, _)| at == real)
+		.map(|(_, cover)| cover)
 }
 
 #[cfg(native)]
 impl Reads {
-	/// Takes `ask`'s directories on screen and read-again marks; returns
-	/// what those coming into sight showed when last read.
+	/// Takes `ask`'s directories on screen, read-again marks and covers;
+	/// returns what those coming into sight showed when last read.
 	fn watch(&mut self, ask: Ask, now: Instant) -> Vec<Found> {
+		let reals = &mut self.reals;
+		self.covers = ask
+			.covers
+			.into_iter()
+			.map(|cover| (real(reals, &cover.root), cover))
+			.collect();
 		for (dir, entry) in &mut self.last {
 			if ask.watched.contains(dir) {
 				entry.hidden_at = None;
 			} else {
 				entry.hidden_at.get_or_insert(now);
 			}
-			entry.stale |= ask.stale.contains(dir);
+			if ask.stale.contains(dir) {
+				entry.stale = true;
+				// The cover's reads so far may predate the command: a later
+				// one answers.
+				entry.marked = entry
+					.root
+					.as_deref()
+					.and_then(|root| cover_of(&self.covers, &self.reals, root))
+					.map(|cover| (now, cover.reads));
+			}
 		}
 		// A mark on a directory new here: its checkout's last read may predate
 		// the command.
@@ -199,22 +297,52 @@ impl Reads {
 	/// When watched `dir` is read next: at once before its first read, and
 	/// when marked outside a checkout; marked, once its checkout rested;
 	/// otherwise at its checkout's next poll ([`POLL`] after the last look
-	/// outside one).
-	fn due_at(&self, dir: &Path, now: Instant) -> Instant {
+	/// outside one). In a covered checkout: when the cover moved past what
+	/// it shows, else never; marked there, once a later cover read came, or
+	/// [`COVER_WAIT`] after the mark.
+	fn due_at(&self, dir: &Path, now: Instant) -> Option<Instant> {
 		let Some(entry) = self.last.get(dir) else {
-			return now;
+			return Some(now);
 		};
-		match (entry.root.as_ref().and_then(|root| self.runs.get(root)), entry.stale) {
+		let run = entry.root.as_ref().and_then(|root| self.runs.get(root));
+		if let Some(cover) = entry
+			.root
+			.as_deref()
+			.and_then(|root| cover_of(&self.covers, &self.reals, root))
+		{
+			match (entry.stale, entry.marked) {
+				(true, Some((at, seen))) => {
+					return Some(if cover.reads > seen {
+						now
+					} else {
+						at + COVER_WAIT
+					});
+				},
+				// Marked before its checkout was covered: as uncovered.
+				(true, None) => {},
+				(false, _) => {
+					return run
+						.is_none_or(|run| run.cover != Some(cover.reads))
+						.then_some(now);
+				},
+			}
+		}
+		Some(match (run, entry.stale) {
 			(Some(run), true) => run.rested(),
 			(Some(run), false) => run.next_poll(),
 			(None, true) => now,
 			(None, false) => entry.read_at + POLL,
-		}
+		})
 	}
 
-	/// When the next watched directory falls due; `None` with none watched.
+	/// When the next watched directory falls due; `None` with none watched
+	/// or due.
 	fn next_due(&self, now: Instant) -> Option<Instant> {
-		self.watched.iter().map(|dir| self.due_at(dir, now)).min()
+		self
+			.watched
+			.iter()
+			.filter_map(|dir| self.due_at(dir, now))
+			.min()
 	}
 
 	/// Whether every read a mark asked of a watched directory was done.
@@ -228,23 +356,27 @@ impl Reads {
 	/// Reads the watched directories due at `now`: `locate` finds each one's
 	/// checkout (its root, and what `summarize` reads), and each checkout is
 	/// read once, unless its last read is fresh and none of its directories
-	/// is marked. `summarize` says how long its read took. Returns the
+	/// is marked. `summarize` says how long its read took. A covered
+	/// checkout shows its cover instead (`covered` adds what the checkout
+	/// itself says), unless a mark there waited for one in vain. Returns the
 	/// watched directories that show something new.
 	fn read_due<R>(
 		&mut self,
 		now: Instant,
 		locate: impl Fn(&Path) -> Result<Option<(PathBuf, R)>, ()>,
 		mut summarize: impl FnMut(&R) -> (Result<Checkout, ()>, Duration),
+		covered: impl Fn(&R, &Summary) -> Checkout,
 		mut warm: impl FnMut(Found),
 	) -> Vec<Found> {
 		let due: Vec<PathBuf> = self
 			.watched
 			.iter()
-			.filter(|dir| self.due_at(dir, now) <= now)
+			.filter(|dir| self.due_at(dir, now).is_some_and(|at| at <= now))
 			.cloned()
 			.collect();
 		let mut found = Vec::new();
-		// Each checkout to read: its root, what reads it, whether marked.
+		// Each checkout to read: its root, what reads it, whether a mark
+		// needs a read of its own (one no cover read answered).
 		let mut checkouts: Vec<(PathBuf, R, bool)> = Vec::new();
 		for dir in due {
 			let located = locate(&dir);
@@ -253,6 +385,7 @@ impl Reads {
 				.entry(dir.clone())
 				.or_insert_with(|| Cached::new(now, false));
 			let marked = std::mem::take(&mut entry.stale);
+			let mark = entry.marked.take();
 			entry.read_at = now;
 			match located {
 				Ok(Some((root, repo))) => {
@@ -266,10 +399,17 @@ impl Reads {
 						entry.shows = Some(checkout.clone());
 						warm((dir, entry.shows.clone()));
 					}
+					if !self.reals.contains_key(&root) {
+						real(&mut self.reals, &root);
+					}
+					let answered = mark
+						.zip(cover_of(&self.covers, &self.reals, &root))
+						.is_some_and(|((_, seen), cover)| cover.reads > seen);
+					let own = marked && !answered;
 					entry.root = Some(root.clone());
 					match checkouts.iter_mut().find(|(known, ..)| *known == root) {
-						Some((.., any)) => *any |= marked,
-						None => checkouts.push((root, repo, marked)),
+						Some((.., any)) => *any |= own,
+						None => checkouts.push((root, repo, own)),
 					}
 				},
 				Ok(None) => {
@@ -285,29 +425,51 @@ impl Reads {
 			}
 		}
 		let mut clock = now;
-		for (root, repo, marked) in checkouts {
-			let fresh = self
-				.runs
-				.get(&root)
-				.is_some_and(|run| !marked && now < run.next_poll());
-			if !fresh {
-				let (result, took) = summarize(&repo);
-				clock += took;
-				// A failed read keeps the last result.
-				let checkout = result
-					.ok()
-					.or_else(|| self.runs.get(&root).and_then(|run| run.checkout.clone()));
-				self
-					.runs
-					.insert(root.clone(), Run { checkout, ended: clock, took });
+		for (root, repo, own) in checkouts {
+			// A read of its own is newer than the cover read it overrides.
+			let seen = cover_of(&self.covers, &self.reals, &root).map(|cover| cover.reads);
+			let cover = cover_of(&self.covers, &self.reals, &root)
+				.filter(|_| !own)
+				.cloned();
+			let last = self.runs.get(&root);
+			let read = match &cover {
+				Some(cover) => last.is_none_or(|run| run.cover != Some(cover.reads)),
+				None => !last.is_some_and(|run| !own && now < run.next_poll()),
+			};
+			if read {
+				let run = match &cover {
+					Some(cover) => Run {
+						checkout: Some(covered(&repo, &cover.summary)),
+						ended:    clock,
+						took:     Duration::ZERO,
+						cover:    Some(cover.reads),
+					},
+					None => {
+						let (result, took) = summarize(&repo);
+						clock += took;
+						// A failed read keeps the last result.
+						let checkout = result
+							.ok()
+							.or_else(|| last.and_then(|run| run.checkout.clone()));
+						Run { checkout, ended: clock, took, cover: seen }
+					},
+				};
+				self.runs.insert(root.clone(), run);
 			}
 			let shows = self.runs.get(&root).and_then(|run| run.checkout.clone());
 			for (dir, entry) in &mut self.last {
 				if entry.root.as_ref() != Some(&root) {
 					continue;
 				}
-				// Marks made before this read are answered by it.
-				entry.stale &= fresh;
+				// Marks made before this read are answered by it: a read of
+				// its own answers them all, a cover read those it follows.
+				match (&cover, read) {
+					(None, true) => entry.answered(),
+					(Some(cover), _) if entry.marked.is_some_and(|(_, seen)| cover.reads > seen) => {
+						entry.answered();
+					},
+					_ => {},
+				}
 				if let Some(checkout) = &shows
 					&& (!entry.known || entry.shows.as_ref() != Some(checkout))
 				{
@@ -343,6 +505,11 @@ impl Reads {
 		self
 			.runs
 			.retain(|root, _| last.values().any(|entry| entry.root.as_ref() == Some(root)));
+		let covers = &self.covers;
+		self.reals.retain(|root, _| {
+			last.values().any(|entry| entry.root.as_ref() == Some(root))
+				|| covers.iter().any(|(_, cover)| cover.root == *root)
+		});
 	}
 }
 
@@ -376,11 +543,13 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
 }
 
 /// A request to the worker: the directories on screen (those new to it are
-/// read now) and which of them to read again.
+/// read now), which of them to read again, and the checkouts another
+/// reader reads.
 #[cfg(native)]
 struct Ask {
 	watched: Vec<PathBuf>,
 	stale:   Vec<PathBuf>,
+	covers:  Vec<Cover>,
 	/// Its number: asks are numbered from 1 in the order sent.
 	seq:     u64,
 }
@@ -410,6 +579,10 @@ pub struct GitInfo {
 	/// Watched directories to read again, sent with the next watch.
 	#[cfg(native)]
 	stale:   Vec<PathBuf>,
+	/// The checkouts another reader reads ([`Self::cover`]), and whether
+	/// they changed since the last watch.
+	#[cfg(native)]
+	covers:  (Vec<Cover>, bool),
 	/// The number of the last ask sent.
 	#[cfg(native)]
 	sent:    u64,
@@ -482,9 +655,19 @@ impl GitInfo {
 			self.watched = dirs;
 		}
 		#[cfg(native)]
-		if moved || !self.stale.is_empty() {
+		if moved || !self.stale.is_empty() || std::mem::take(&mut self.covers.1) {
 			let stale = std::mem::take(&mut self.stale);
 			self.send(stale);
+		}
+	}
+
+	/// Names the checkouts another reader reads, with what it last found
+	/// (the Files pane's root, [`crate::filetree::covers`]); sent with the
+	/// next [`Self::watch`]. The worker reads none of them itself.
+	#[cfg(native)]
+	pub fn cover(&mut self, covers: Vec<Cover>) {
+		if covers != self.covers.0 {
+			self.covers = (covers, true);
 		}
 	}
 
@@ -537,7 +720,12 @@ impl GitInfo {
 	fn send(&mut self, stale: Vec<PathBuf>) {
 		if let Some(tx) = &self.tx {
 			self.sent += 1;
-			let _ = tx.send(Ask { watched: self.watched.clone(), stale, seq: self.sent });
+			let _ = tx.send(Ask {
+				watched: self.watched.clone(),
+				stale,
+				covers: self.covers.0.clone(),
+				seq: self.sent,
+			});
 		}
 	}
 
@@ -588,6 +776,10 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake, done: &Atomi
 			Instant::now(),
 			locate,
 			|repo: &Arc<GitRepo>| summarize(repo),
+			|repo: &Arc<GitRepo>, summary| Checkout {
+				summary:  summary.clone(),
+				worktree: worktree(repo),
+			},
 			|warm| {
 				if results.send(warm).is_ok() {
 					wake.wake();
@@ -636,18 +828,20 @@ fn summarize(repo: &GitRepo) -> (Result<Checkout, ()>, Duration) {
 	let summary = repo.summary();
 	let took = started.elapsed();
 	let checkout = summary
-		.map(|summary| {
-			let info = repo.info();
-			let worktree = info.primary_root().map(|primary| Worktree {
-				root:    info.repo_root.clone(),
-				primary: primary.to_owned(),
-			});
-			Checkout { summary, worktree }
-		})
+		.map(|summary| Checkout { summary, worktree: worktree(repo) })
 		.map_err(|error| {
 			tracing::debug!(path = %root.display(), error = %error, "cannot read git summary");
 		});
 	(checkout, took)
+}
+
+/// The linked worktree `repo` is, if any.
+#[cfg(native)]
+fn worktree(repo: &GitRepo) -> Option<Worktree> {
+	let info = repo.info();
+	info
+		.primary_root()
+		.map(|primary| Worktree { root: info.repo_root.clone(), primary: primary.to_owned() })
 }
 
 #[cfg(all(test, native))]
@@ -682,9 +876,16 @@ mod tests {
 				summarized.push(checkout.clone());
 				read.clone()
 			},
+			|_: &PathBuf, summary| Checkout { summary: summary.clone(), worktree: None },
 			|_| {},
 		);
 		summarized
+	}
+
+	/// The staged count `dir` shows.
+	fn staged(reads: &Reads, dir: &Path) -> Option<u32> {
+		let shows = reads.last.get(dir)?.shows.as_ref()?;
+		Some(shows.summary.staged)
 	}
 
 	#[test]
@@ -697,6 +898,7 @@ mod tests {
 		let ask = |dir: &PathBuf, stale: &[PathBuf]| Ask {
 			watched: vec![dir.clone()],
 			stale:   stale.to_vec(),
+			covers:  Vec::new(),
 			seq:     0,
 		};
 		let quick = (Ok(checkout()), Duration::ZERO);
@@ -731,13 +933,22 @@ mod tests {
 		let in_tmp = |_: &Path| PathBuf::from("/tmp");
 		let timeout = (Err(()), secs(5));
 		let mut reads = Reads::default();
-		reads.watch(Ask { watched: panes.clone(), stale: Vec::new(), seq: 1 }, now);
+		reads
+			.watch(Ask { watched: panes.clone(), stale: Vec::new(), covers: Vec::new(), seq: 1 }, now);
 		assert_eq!(round(&mut reads, now, in_tmp, &timeout), vec![tmp.clone()]);
 		let ended = now + secs(5);
 		assert_eq!(reads.next_due(ended), Some(ended + secs(100)), "polled 5 % of the time");
 		assert!(round(&mut reads, ended + POLL, in_tmp, &timeout).is_empty());
 		// A command finishing in one pane reads it once the checkout rested.
-		reads.watch(Ask { watched: panes.clone(), stale: vec![panes[1].clone()], seq: 2 }, ended);
+		reads.watch(
+			Ask {
+				watched: panes.clone(),
+				stale:   vec![panes[1].clone()],
+				covers:  Vec::new(),
+				seq:     2,
+			},
+			ended,
+		);
 		assert!(round(&mut reads, ended + secs(1), in_tmp, &timeout).is_empty());
 		assert!(!reads.answered(), "the mark is still owed");
 		assert_eq!(reads.next_due(ended + secs(1)), Some(ended + secs(20)));
@@ -757,9 +968,13 @@ mod tests {
 		let ask = |pane: &PathBuf, stale: Vec<PathBuf>| Ask {
 			watched: vec![repo.clone(), pane.clone()],
 			stale,
+			covers: Vec::new(),
 			seq: 0,
 		};
-		reads.watch(Ask { watched: vec![repo.clone()], stale: Vec::new(), seq: 0 }, now);
+		reads.watch(
+			Ask { watched: vec![repo.clone()], stale: Vec::new(), covers: Vec::new(), seq: 0 },
+			now,
+		);
 		assert_eq!(round(&mut reads, now, in_repo, &quick), vec![repo.clone()]);
 		assert!(reads.watch(ask(&sub, Vec::new()), later).is_empty());
 		assert!(round(&mut reads, later, in_repo, &quick).is_empty(), "`cd sub` runs no git");
@@ -776,9 +991,83 @@ mod tests {
 				assert_eq!(rx.try_recv().unwrap(), (deeper.clone(), Some(checkout())));
 				(Ok(updated.clone()), Duration::from_secs(2))
 			},
+			|(), summary| Checkout { summary: summary.clone(), worktree: None },
 			|warm| tx.send(warm).unwrap(),
 		);
 		assert!(changed.contains(&(deeper, Some(updated))));
+	}
+
+	#[test]
+	fn a_covered_checkout_runs_no_git_and_a_mark_there_waits_for_the_next_cover_read() {
+		let now = Instant::now();
+		let at = |secs| now + Duration::from_secs(secs);
+		let repo = PathBuf::from("/r");
+		let in_repo = |_: &Path| PathBuf::from("/r");
+		let quick = (Ok(checkout()), Duration::ZERO);
+		let cover = |staged, reads| Cover {
+			root: repo.clone(),
+			summary: Summary { staged, ..Summary::default() },
+			reads,
+		};
+		let ask = |covers: Vec<Cover>, stale: Vec<PathBuf>| Ask {
+			watched: vec![repo.clone()],
+			stale,
+			covers,
+			seq: 0,
+		};
+		let mut reads = Reads::default();
+		reads.watch(ask(Vec::new(), Vec::new()), now);
+		assert_eq!(round(&mut reads, now, in_repo, &quick), vec![repo.clone()]);
+		// The Files pane shows it: its read shows, and polls stop.
+		reads.watch(ask(vec![cover(1, 1)], Vec::new()), at(1));
+		assert!(round(&mut reads, at(1), in_repo, &quick).is_empty(), "a cover runs no git");
+		assert_eq!(staged(&reads, &repo), Some(1));
+		assert_eq!(reads.next_due(at(1) + POLL * 3), None, "a covered checkout is not polled");
+		// A command finished: the cover's read from before it does not answer.
+		reads.watch(ask(vec![cover(1, 1)], vec![repo.clone()]), at(2));
+		assert!(round(&mut reads, at(3), in_repo, &quick).is_empty());
+		assert!(!reads.answered(), "the mark waits for the next cover read");
+		reads.watch(ask(vec![cover(2, 2)], Vec::new()), at(4));
+		assert!(round(&mut reads, at(4), in_repo, &quick).is_empty(), "the next read answers");
+		assert!(reads.answered());
+		assert_eq!(staged(&reads, &repo), Some(2));
+		// No cover read follows a mark: the worker reads the checkout itself,
+		// and the old cover does not replace what that read found.
+		reads.watch(ask(vec![cover(2, 2)], vec![repo.clone()]), at(5));
+		assert_eq!(reads.next_due(at(5)), Some(at(5) + COVER_WAIT));
+		assert_eq!(round(&mut reads, at(5) + COVER_WAIT, in_repo, &quick), vec![repo.clone()]);
+		assert!(reads.answered());
+		assert_eq!(staged(&reads, &repo), Some(0));
+		assert_eq!(reads.next_due(at(5) + COVER_WAIT), None);
+		// Out of the Files pane: polled again.
+		reads.watch(ask(Vec::new(), Vec::new()), at(6) + COVER_WAIT);
+		assert_eq!(reads.next_due(at(6) + COVER_WAIT), Some(at(5) + COVER_WAIT + POLL));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_cover_reaches_a_checkout_its_directory_spells_another_way() {
+		// The Files pane names the checkout by its real path; a pane's
+		// directory reached it through a link (`/tmp` on macOS).
+		let home = tempfile::tempdir().expect("a directory");
+		let repo = std::fs::canonicalize(home.path())
+			.expect("its real path")
+			.join("repo");
+		std::fs::create_dir(&repo).expect("the checkout");
+		let link = home.path().join("link");
+		std::os::unix::fs::symlink(&repo, &link).expect("a link");
+		let now = Instant::now();
+		let cover =
+			Cover { root: repo, summary: Summary { staged: 3, ..Summary::default() }, reads: 1 };
+		let mut reads = Reads::default();
+		reads.watch(
+			Ask { watched: vec![link.clone()], stale: Vec::new(), covers: vec![cover], seq: 0 },
+			now,
+		);
+		let quick = (Ok(checkout()), Duration::ZERO);
+		assert!(round(&mut reads, now, own, &quick).is_empty(), "the cover reads it");
+		assert_eq!(staged(&reads, &link), Some(3));
+		assert_eq!(reads.next_due(now + POLL * 2), None, "and it is not polled");
 	}
 
 	#[test]
@@ -801,7 +1090,7 @@ mod tests {
 		for i in 0..KEEP + 2 {
 			let dir = PathBuf::from(format!("/{i}"));
 			let at = now + Duration::from_millis(i as u64);
-			reads.watch(Ask { watched: vec![dir], stale: Vec::new(), seq: 0 }, at);
+			reads.watch(Ask { watched: vec![dir], stale: Vec::new(), covers: Vec::new(), seq: 0 }, at);
 			round(&mut reads, at, own, &(Ok(checkout()), Duration::ZERO));
 		}
 		assert_eq!(reads.last.len(), KEEP);

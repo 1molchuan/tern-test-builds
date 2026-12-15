@@ -12,7 +12,11 @@
 //! - `files-git` runs `git status` for the root's repository: at most one run
 //!   in flight, 300 ms after the last change that could matter, never sooner
 //!   than `max(1 s, 4 × the last run)` after the previous one, and only while
-//!   the pane shows. Results go out as deltas.
+//!   the pane shows. Results go out as deltas. While the front end lends the
+//!   root's repository to a reader that already reads it
+//!   ([`Worker::lend_status`]: a git view's), the same schedule asks that
+//!   reader instead and takes its answer ([`Worker::supply_status`]): one `git
+//!   status` per change serves both.
 //! - `files-op` runs file operations one at a time (their undo records must
 //!   apply in order) and the folders they touched are re-listed at once,
 //!   without waiting for the watcher.
@@ -108,6 +112,9 @@ pub struct Worker {
 	tx:   flume::Sender<Msg>,
 	/// Out of `files-main`.
 	rx:   flume::Receiver<Event>,
+	/// Status runs asked of the lent repository's reader, shared with
+	/// `files-main`.
+	asks: Arc<AtomicU64>,
 	/// `files-main`, joined on drop.
 	main: Option<JoinHandle<()>>,
 }
@@ -128,14 +135,46 @@ impl Worker {
 		let (tx, inbox) = flume::unbounded();
 		let (out, rx) = flume::unbounded();
 		let loop_tx = tx.clone();
-		let main = Builder::new("files-main", Qos::User)
-			.spawn(move || Main::new(config, loop_tx, out, wake).run(&inbox))?;
-		Ok(Self { tx, rx, main: Some(main) })
+		let state = Main::new(config, loop_tx, out, wake);
+		let asks = Arc::clone(&state.asks);
+		let main = Builder::new("files-main", Qos::User).spawn(move || state.run(&inbox))?;
+		Ok(Self { tx, rx, asks, main: Some(main) })
 	}
 
 	/// Sends a request.
 	pub fn send(&self, request: Request) {
 		let _ = self.tx.send(Msg::Req(request));
+	}
+
+	/// Lends the git status runs of the repository at `repo` (its root, as
+	/// [`Event::Opened`] names it) to a reader that already reads it, or
+	/// takes them back (`None`). While the shown root is in it, a run that
+	/// falls due asks instead of running git: [`Self::status_asks`] counts
+	/// up and the front end wakes, and [`Self::supply_status`] answers. An
+	/// ask left unanswered when the lend ends runs git at once.
+	pub fn lend_status(&self, repo: Option<PathBuf>) {
+		let _ = self.tx.send(Msg::Lend(repo));
+	}
+
+	/// How many status runs the engine has asked of the lent repository's
+	/// reader ([`Self::lend_status`]).
+	pub fn status_asks(&self) -> u64 {
+		self.asks.load(Ordering::Acquire)
+	}
+
+	/// Gives the engine the lent repository's status as its reader read it
+	/// (every changed path, repository-relative, and the summary) and how
+	/// long reading took. It answers the ask in flight, if any, and goes out
+	/// as an [`Event::Status`] delta like the engine's own runs; ignored
+	/// unless `repo` is lent and holds the shown root, and while a run the
+	/// engine started itself before the lend is in flight.
+	pub fn supply_status(
+		&self,
+		repo: PathBuf,
+		result: Result<stencil_vcs::WorktreeStatus, String>,
+		took: Duration,
+	) {
+		let _ = self.tx.send(Msg::Supply { repo, result, took });
 	}
 
 	/// The next event, if one is ready.
@@ -188,6 +227,19 @@ enum Msg {
 		result:  Result<(StatusMap, stencil_vcs::WorktreeSummary), String>,
 		/// How long git took.
 		took:    Duration,
+	},
+	/// The front end lent a repository's status runs, or took them back
+	/// ([`Worker::lend_status`]).
+	Lend(Option<PathBuf>),
+	/// The lent repository's reader read its status
+	/// ([`Worker::supply_status`]).
+	Supply {
+		/// The repository's root.
+		repo:   PathBuf,
+		/// Its changed paths and summary, or the error.
+		result: Result<stencil_vcs::WorktreeStatus, String>,
+		/// How long reading took.
+		took:   Duration,
 	},
 	/// Filter results.
 	Found {
@@ -475,6 +527,9 @@ struct Root {
 	status:              StatusMap,
 	/// A status run is in flight.
 	status_run:          bool,
+	/// That run is an ask of the lent repository's reader, not `files-git`'s
+	/// ([`Worker::lend_status`]).
+	status_lent:         bool,
 	/// When the next status run should start.
 	status_due:          Option<Instant>,
 	/// When the oldest change waiting for a status run arrived.
@@ -491,6 +546,19 @@ struct Root {
 	excludes_generation: u64,
 	/// The last poll without a live watcher.
 	polled:              Instant,
+}
+
+impl Root {
+	/// Forgets an ask of the lent repository's reader still in flight
+	/// ([`Worker::lend_status`]), which will not be answered: git runs
+	/// instead at `now`, or once the root shows again.
+	fn drop_ask(&mut self, now: Instant) {
+		if !std::mem::take(&mut self.status_lent) {
+			return;
+		}
+		self.status_run = false;
+		self.status_due = Some(now);
+	}
 }
 
 /// An inactive root. Its watcher only records invalidations; no timer runs
@@ -542,6 +610,11 @@ struct Main {
 	generation: Arc<AtomicU64>,
 	/// Polling instead of watching ([`Request::Watch`]).
 	polling:    bool,
+	/// The repository whose status runs a reader outside answers, by root
+	/// ([`Worker::lend_status`]).
+	lent:       Option<PathBuf>,
+	/// Status runs asked of that reader, shared with [`Worker`].
+	asks:       Arc<AtomicU64>,
 }
 
 impl Main {
@@ -571,7 +644,55 @@ impl Main {
 			ops: None,
 			generation: Arc::new(AtomicU64::new(0)),
 			polling: false,
+			lent: None,
+			asks: Arc::new(AtomicU64::new(0)),
 		}
+	}
+
+	/// Whether the shown root's repository is lent
+	/// ([`Worker::lend_status`]).
+	fn lends(&self) -> bool {
+		let (Some(lent), Some(root)) = (&self.lent, &self.root) else {
+			return false;
+		};
+		root.repo.as_ref().is_some_and(|r| r.git.root() == lent)
+	}
+
+	/// The front end lent a repository's status runs, or took them back.
+	fn lend(&mut self, repo: Option<PathBuf>) {
+		tracing::debug!(repo = ?repo, "status lent");
+		self.lent = repo;
+		if self.lends() {
+			return;
+		}
+		// An ask nobody answers now: git runs instead, at once.
+		if let Some(root) = self.root.as_mut() {
+			root.drop_ask(Instant::now());
+		}
+	}
+
+	/// The lent repository's reader read its status.
+	fn supplied(
+		&mut self,
+		repo: &Path,
+		result: Result<stencil_vcs::WorktreeStatus, String>,
+		took: Duration,
+	) {
+		if self.lent.as_deref() != Some(repo) || !self.lends() {
+			return;
+		}
+		let Some(root) = self.root.as_mut() else {
+			return;
+		};
+		// A run the engine started before the lend answers for itself.
+		if root.status_run && !root.status_lent {
+			return;
+		}
+		root.status_lent = false;
+		let prefix = root.repo.as_ref().map_or_default(|r| r.prefix.clone());
+		let session = root.session;
+		let result = result.map(|s| (status_map(&s.entries, &prefix), s.summary));
+		self.status_done(session, result, took);
 	}
 
 	/// The loop: messages, then due timers, then one wake.
@@ -683,6 +804,8 @@ impl Main {
 			},
 			Msg::Watch { session, events } => self.watched(session, events),
 			Msg::Status { session, result, took } => self.status_done(session, result, took),
+			Msg::Lend(repo) => self.lend(repo),
+			Msg::Supply { repo, result, took } => self.supplied(&repo, result, took),
 			Msg::Found { session, found } => {
 				if self.root.as_ref().is_some_and(|r| r.session == session) {
 					self.emit(Event::Matches {
@@ -763,7 +886,9 @@ impl Main {
 				}
 			},
 			Request::Shown(on) => self.shown(on),
-			Request::Refresh => self.status_soon(Duration::ZERO),
+			// The watcher's report of what the command changed, a moment
+			// later, joins this run.
+			Request::Refresh => self.status_soon(STATUS_DEBOUNCE),
 			Request::Watch(on) => {
 				self.polling = !on;
 				if !on {
@@ -804,6 +929,8 @@ impl Main {
 			&& old.error.is_none()
 		{
 			old.opts = old_opts;
+			// Its reader answers only for the shown root.
+			old.drop_ask(now);
 			self.warm.push(WarmRoot { at: now, root: old });
 		}
 		if let Some(i) = self.warm.iter().position(|r| r.root.path == path) {
@@ -905,6 +1032,7 @@ impl Main {
 			live: true,
 			status: StatusMap::default(),
 			status_run: false,
+			status_lent: false,
 			status_due: None,
 			status_first: None,
 			status_end: None,
@@ -1190,17 +1318,27 @@ impl Main {
 		}
 	}
 
-	/// Starts a status run on `files-git`.
+	/// Starts a status run on `files-git`, or asks the lent repository's
+	/// reader for one.
 	fn run_status(&mut self) {
+		let lent = self.lends();
 		let Some(root) = self.root.as_mut() else {
 			return;
 		};
 		let Some(repo) = root.repo.clone() else {
 			return;
 		};
+		let session = root.session;
 		root.status_due = None;
 		root.status_first = None;
 		root.status_run = true;
+		if lent {
+			root.status_lent = true;
+			self.asks.fetch_add(1, Ordering::AcqRel);
+			// Wakes the front end, which asks the reader.
+			self.dirty = true;
+			return;
+		}
 		if self.git.is_none() {
 			let (tx, rx) = flume::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
 			let back = self.tx.clone();
@@ -1226,7 +1364,7 @@ impl Main {
 			self.git = Some(tx);
 		}
 		if let Some(git) = &self.git {
-			let _ = git.send((root.session, repo.git, repo.prefix));
+			let _ = git.send((session, repo.git, repo.prefix));
 		}
 	}
 
@@ -1679,6 +1817,66 @@ mod tests {
 		assert_ne!(root.session, session, "a new checkout must reject old in-flight results");
 		assert!(root.repo.is_some());
 		assert!(root.status_due.is_some());
+		main.stop();
+	}
+
+	#[test]
+	fn a_lent_repository_answers_status_runs_until_the_lend_ends() {
+		use stencil_vcs::{PathStatus, WorktreeStatus, WorktreeSummary};
+
+		let a = tempfile::tempdir().unwrap();
+		let b = tempfile::tempdir().unwrap();
+		let a_path = std::fs::canonicalize(a.path()).unwrap();
+		assert!(
+			Command::new("git")
+				.current_dir(&a_path)
+				.args(["init", "-q"])
+				.status()
+				.unwrap()
+				.success()
+		);
+		let (mut main, events) = state();
+		main.open(a_path.clone(), Opts::default());
+		main.lend(Some(a_path.clone()));
+		main.run_status();
+		assert!(main.git.is_none(), "a lent run starts no git");
+		assert_eq!(main.asks.load(Ordering::Acquire), 1);
+		// The reader's read becomes the tree's status.
+		let read = WorktreeStatus {
+			summary: WorktreeSummary { modified: 1, ..WorktreeSummary::default() },
+			entries: vec![PathStatus {
+				path:   b"src/a.rs".to_vec(),
+				status: FileStatus::Modified,
+				dir:    false,
+			}],
+		};
+		main.supplied(&a_path, Ok(read), Duration::from_millis(5));
+		let root = main.root.as_ref().unwrap();
+		assert!(!root.status_run, "the supply answered the ask");
+		assert_eq!(root.status.aggregate(b"src"), Status::Modified);
+		assert!(events.try_iter().any(
+			|e| matches!(e, Event::Status { summary, delta, .. } if summary.modified == 1 && !delta.is_empty())
+		));
+		// An ask still out when the root goes warm runs git on its return.
+		main.run_status();
+		main.open(b.path().to_path_buf(), Opts::default());
+		main.open(a_path.clone(), Opts::default());
+		let root = main.root.as_ref().unwrap();
+		assert!(!root.status_run && root.status_due.is_some(), "the dropped ask runs again");
+		// An ask still out when the lend ends runs git at once.
+		main.run_status();
+		assert_eq!(main.asks.load(Ordering::Acquire), 3);
+		main.lend(None);
+		let root = main.root.as_ref().unwrap();
+		assert!(!root.status_run && root.status_due.is_some());
+		main.supplied(&a_path, Ok(WorktreeStatus::default()), Duration::ZERO);
+		assert_eq!(
+			main.root.as_ref().unwrap().status.aggregate(b"src"),
+			Status::Modified,
+			"a supply after the lend is ignored"
+		);
+		main.run_status();
+		assert!(main.git.is_some(), "taken back, git runs");
 		main.stop();
 	}
 

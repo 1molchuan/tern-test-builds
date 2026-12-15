@@ -277,11 +277,14 @@ impl super::Session {
 	}
 
 	/// Applies the repositories' background results: their notes become
-	/// toasts, and a clone or init that finished opens a git block on it.
-	/// Says whether anything changed.
+	/// toasts, and a clone or init that finished opens a git block on it;
+	/// a status read of the repository the Files pane lends its runs to
+	/// goes to its engine ([`crate::filetree::lend`]). Says whether
+	/// anything changed.
 	pub(super) fn poll_repos(&mut self) -> bool {
 		let _span = tracing::trace_span!("git_results").entered();
 		let Polled { changed, created } = self.repos.poll();
+		crate::filetree::lend::sync(self);
 		let noted = self.toast_repo_notes();
 		let opened = !created.is_empty();
 		if opened {

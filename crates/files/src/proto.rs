@@ -118,7 +118,8 @@ pub enum Request {
 	/// The pane showed (`true`) or hid: hidden, the watcher stops after a
 	/// grace period and git status pauses.
 	Shown(bool),
-	/// Re-reads git status now (window focus, a command finished).
+	/// Re-reads git status (window focus, a command finished) once the
+	/// watcher's report of the same change could join, 300 ms on.
 	Refresh,
 	/// Watch for changes (`true`, the default) or poll shown folders every
 	/// few seconds instead (volumes whose events can't be trusted).

@@ -32,6 +32,14 @@
 //! (shared by every block and tab showing it); each block's mounted view is
 //! a [`GitView`] in the stage; what all of them share is [`Git`].
 //!
+//! Reads: the repositories on screen re-read their status as the window
+//! takes focus, after a command finishes and every [`POLL_MS`] while it has
+//! focus. The one holding the Files pane's root is the exception: the pane
+//! lends it its `git status` runs, and its engine's watcher refreshes it on
+//! every change ([`crate::filetree::lend`]), so focus and finished commands
+//! go through that engine and the periodic poll only fills a
+//! [`LENT_POLL`] silence.
+//!
 //! Keyboard: a block's commit list is its focus home ([`focus`]); the
 //! graph's, inspector's and file lists' keys are in their modules, the
 //! window-level git keys in `view/keys/git.rs`. Transients (dialogs, the
@@ -120,6 +128,11 @@ const INSPECTOR_MAX: f32 = 0.6;
 /// unanswered, or still resting after a slow one
 /// ([`stencil_git::repo::POLL_REST`]), sits a tick out.
 const POLL_MS: f64 = 2500.0;
+/// How long after its last status read the repository the Files pane lends
+/// its runs to is polled anyway: the engine's watcher, which refreshes it on
+/// every change it sees ([`crate::filetree::lend`]), misses an ovnfs
+/// checkout elsewhere and a linked worktree's git directory.
+const LENT_POLL: Duration = Duration::from_secs(30);
 /// How often the auto-fetch clocks are checked (ms).
 const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
 /// How long a [`focused_root`] lookup is reused: bounds how late a `git
@@ -527,6 +540,7 @@ impl Reaction for Git {
 		active.sort();
 		active.dedup();
 		app.session.repos.set_active(&active);
+		crate::filetree::lend::shown(&mut app.session, &active);
 		// Hidden inspectors keep linked worktrees and composer drafts.
 		let mut retained = sheet_roots(app, &mounted(app));
 		retained.extend(super::prefs::git::retained_root(app));
@@ -846,24 +860,34 @@ fn shown_roots(app: &Tern) -> Vec<Place> {
 	roots
 }
 
-/// Re-reads the repositories on screen now.
+/// Re-reads the repositories on screen now, but the one the Files pane
+/// lends its status runs to: the window's focus asks its engine, which
+/// refreshes it ([`crate::filetree::refresh_status`]).
 fn refresh_shown(app: &mut Tern) {
+	let lent = crate::filetree::lend::lent_to(&app.session).cloned();
 	for root in shown_roots(app) {
-		app.session.repos.refresh(&root);
+		if lent.as_ref() != Some(&root) {
+			app.session.repos.refresh(&root);
+		}
 	}
 }
 
 /// Re-reads the repositories on screen a periodic poll may read now
-/// ([`stencil_git::repo::RepoSession::poll_due`]).
+/// ([`stencil_git::repo::RepoSession::poll_due`]); the one the Files pane
+/// lends its status runs to only once [`LENT_POLL`] passed without a read.
 fn poll_shown(app: &mut Tern) {
 	let now = Instant::now();
+	let lent = crate::filetree::lend::lent_to(&app.session).cloned();
 	for root in shown_roots(app) {
-		if app
-			.session
-			.repos
-			.get(&root)
-			.is_some_and(|r| r.poll_due(now))
-		{
+		let Some(repo) = app.session.repos.get(&root) else {
+			continue;
+		};
+		let unwatched = lent.as_ref() != Some(&root)
+			|| repo
+				.status_read()
+				.at
+				.is_none_or(|at| now.saturating_duration_since(at) >= LENT_POLL);
+		if unwatched && repo.poll_due(now) {
 			app.session.repos.refresh(&root);
 		}
 	}
