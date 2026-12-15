@@ -2,11 +2,13 @@
 
 use std::{fmt, ops::Range, ptr::NonNull, sync::Arc};
 
-use objc2::runtime::ProtocolObject;
+use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::{
 	MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder,
 	MTLCounterDontSample, MTLCullMode, MTLIndexType, MTLLoadAction, MTLOrigin,
-	MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLSamplerState, MTLScissorRect, MTLSize,
+	MTLRenderCommandEncoder, MTLRenderPassColorAttachmentDescriptor,
+	MTLRenderPassDepthAttachmentDescriptor, MTLRenderPassDescriptor,
+	MTLRenderPassSampleBufferAttachmentDescriptor, MTLSamplerState, MTLScissorRect, MTLSize,
 	MTLStoreAction, MTLViewport, MTLWinding,
 };
 use parking_lot::Mutex;
@@ -39,9 +41,8 @@ pub struct Commands {
 	buffer:   Option<Obj<ProtocolObject<dyn MTLCommandBuffer>>>,
 	render:   Option<Obj<ProtocolObject<dyn MTLRenderCommandEncoder>>>,
 	blit:     Option<Obj<ProtocolObject<dyn MTLBlitCommandEncoder>>>,
-	/// The descriptor every pass begins from, emptied of its resources
-	/// once its encoder copied it.
-	pass:     Option<Obj<MTLRenderPassDescriptor>>,
+	/// Exclusively checked out for the render passes in this recorder.
+	pass:     Option<PassSetup>,
 	/// What the buffer's completion settles.
 	done:     Done,
 	/// Window passes saved for the courier to encode.
@@ -61,6 +62,157 @@ impl fmt::Debug for Commands {
 			.field("in_pass", &self.render.is_some())
 			.field("deferred", &self.deferred.is_some())
 			.finish_non_exhaustive()
+	}
+}
+
+/// One idle descriptor per queue, with no attachment resources held.
+#[derive(Default)]
+pub(super) struct PassPool(Mutex<Option<PassSetup>>);
+
+impl PassPool {
+	/// Checks out a descriptor without holding the pool lock during encoding.
+	fn take(&self) -> PassSetup {
+		let setup = self.0.lock().take();
+		setup.unwrap_or_else(PassSetup::new)
+	}
+
+	/// Returns a descriptor for another recorder, without its textures.
+	fn give(&self, mut setup: PassSetup) {
+		setup.textures(None, None, None);
+		let mut idle = self.0.lock();
+		if idle.is_none() {
+			*idle = Some(setup);
+		}
+	}
+}
+
+/// The reusable configuration of a native render pass. Metal snapshots it
+/// when it opens an encoder; only this recorder edits it between passes.
+struct PassSetup {
+	raw:       Obj<MTLRenderPassDescriptor>,
+	color:     Obj<MTLRenderPassColorAttachmentDescriptor>,
+	depth:     Option<Obj<MTLRenderPassDepthAttachmentDescriptor>>,
+	samples:   Option<Obj<MTLRenderPassSampleBufferAttachmentDescriptor>>,
+	/// Addresses of the color, resolve and depth textures held by `raw`.
+	textures:  [usize; 3],
+	load:      Option<MTLLoadAction>,
+	store:     Option<MTLStoreAction>,
+	/// The last clear color, compared bitwise before converting to Metal's f64.
+	clear:     Option<[u32; 4]>,
+}
+
+impl PassSetup {
+	/// The descriptor and its always-present color attachment.
+	fn new() -> Self {
+		let raw = Obj(MTLRenderPassDescriptor::new());
+		// SAFETY: attachment 0 exists on every device.
+		let color = Obj(unsafe { raw.colorAttachments().objectAtIndexedSubscript(0) });
+		Self {
+			raw,
+			color,
+			depth: None,
+			samples: None,
+			textures: [0; 3],
+			load: None,
+			store: None,
+			clear: None,
+		}
+	}
+
+	/// Changes only the attachments whose textures differ. The descriptor
+	/// retains them, so their addresses cannot be reused while cached here.
+	fn textures(&mut self, color: Option<&Texture>, resolve: Option<&Texture>, depth: Option<&Texture>) {
+		let next = [color, resolve, depth].map(|texture| texture.map_or(0, Texture::addr));
+		if self.textures[0] != next[0] {
+			self.color.setTexture(color.map(Texture::raw));
+		}
+		if self.textures[1] != next[1] {
+			self.color.setResolveTexture(resolve.map(Texture::raw));
+		}
+		if self.textures[2] != next[2] {
+			let attachment = self.depth.get_or_insert_with(|| {
+				let depth = Obj(self.raw.depthAttachment());
+				depth.setLoadAction(MTLLoadAction::Clear);
+				depth.setClearDepth(1.0);
+				depth.setStoreAction(MTLStoreAction::DontCare);
+				depth
+			});
+			attachment.setTexture(depth.map(Texture::raw));
+		}
+		self.textures = next;
+	}
+
+	/// Opens an encoder with these attachments and actions.
+	fn begin(
+		&mut self,
+		buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+		desc: &PassDesc<'_, Metal>,
+	) -> Option<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
+		self.textures(Some(desc.color), desc.resolve, desc.depth);
+		let load = match desc.load {
+			Load::Clear(PremulRgba(rgba)) => {
+				let bits = rgba.map(f32::to_bits);
+				if self.clear != Some(bits) {
+					let [red, green, blue, alpha] = rgba.map(f64::from);
+					self.color.setClearColor(MTLClearColor { red, green, blue, alpha });
+					self.clear = Some(bits);
+				}
+				MTLLoadAction::Clear
+			},
+			Load::Load => MTLLoadAction::Load,
+		};
+		if self.load != Some(load) {
+			self.color.setLoadAction(load);
+			self.load = Some(load);
+		}
+		let store = store_action(desc.store, desc.resolve.is_some());
+		if self.store != Some(store) {
+			self.color.setStoreAction(store);
+			self.store = Some(store);
+		}
+
+		let samples = if let Some(stamp) = desc.stamp {
+			let samples = self.samples.get_or_insert_with(|| {
+				// SAFETY: attachment 0 exists wherever counters are sampled.
+				let samples = Obj(unsafe {
+					self.raw.sampleBufferAttachments().objectAtIndexedSubscript(0)
+				});
+				// SAFETY: these two boundaries never sample.
+				unsafe {
+					samples.setEndOfVertexSampleIndex(MTLCounterDontSample);
+					samples.setStartOfFragmentSampleIndex(MTLCounterDontSample);
+				}
+				samples
+			});
+			// SAFETY: the indices are inside the stopwatch's buffer (two per lap).
+			unsafe {
+				samples.setSampleBuffer(Some(stamp.watch.samples()));
+				let index = 2 * stamp.lap as usize;
+				samples.setStartOfVertexSampleIndex(if stamp.begin {
+					index
+				} else {
+					MTLCounterDontSample
+				});
+				samples.setEndOfFragmentSampleIndex(if stamp.end {
+					index + 1
+				} else {
+					MTLCounterDontSample
+				});
+			}
+			Some(samples)
+		} else {
+			None
+		};
+		let render = buffer.renderCommandEncoderWithDescriptor(&self.raw);
+		if let Some(samples) = samples {
+			samples.setSampleBuffer(None);
+			// SAFETY: neither stage should sample without a sample buffer.
+			unsafe {
+				samples.setStartOfVertexSampleIndex(MTLCounterDontSample);
+				samples.setEndOfFragmentSampleIndex(MTLCounterDontSample);
+			}
+		}
+		render
 	}
 }
 
@@ -288,7 +440,7 @@ impl Sizes {
 /// What a pass has set, so a bind sets only what changed.
 struct State {
 	pipeline:  Option<Pipeline>,
-	cull:      Option<MTLCullMode>,
+	cull:      MTLCullMode,
 	arguments: Arguments,
 	/// The index buffer and the offset of index 0.
 	index:     Option<(Buffer, u64)>,
@@ -296,7 +448,7 @@ struct State {
 
 impl State {
 	const EMPTY: Self =
-		Self { pipeline: None, cull: None, arguments: Arguments::EMPTY, index: None };
+		Self { pipeline: None, cull: MTLCullMode::None, arguments: Arguments::EMPTY, index: None };
 }
 
 /// The cached arguments of the two shader stages.
@@ -476,14 +628,17 @@ impl Commands {
 
 	/// Its command buffer, made now if it has none; `None` (raised) when
 	/// Metal makes none.
-	fn buffer(&mut self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
-		if self.buffer.is_none() {
-			match self.shared.command_buffer() {
-				Ok(buffer) => self.buffer = Some(buffer),
-				Err(error) => self.shared.faults.raise(error),
+	fn buffer<'a>(
+		shared: &Shared,
+		slot: &'a mut Option<Obj<ProtocolObject<dyn MTLCommandBuffer>>>,
+	) -> Option<&'a ProtocolObject<dyn MTLCommandBuffer>> {
+		if slot.is_none() {
+			match shared.command_buffer() {
+				Ok(buffer) => *slot = Some(buffer),
+				Err(error) => shared.faults.raise(error),
 			}
 		}
-		self.buffer.as_deref()
+		slot.as_deref()
 	}
 
 	/// Ends the blit encoder, if one is open.
@@ -526,9 +681,10 @@ impl Commands {
 	/// Ends the render encoder, if one is open, and forgets its state; the
 	/// stamps of a pass that drew nothing are written after it.
 	fn end_pass_encoder(&mut self) {
-		if let Some(render) = self.render.take() {
-			render.endEncoding();
-		}
+		let Some(render) = self.render.take() else {
+			return;
+		};
+		render.endEncoding();
 		*self.state = State::EMPTY;
 		if let Some(stamp) = self.blank.take()
 			&& let Some(buffer) = &self.buffer
@@ -545,6 +701,9 @@ impl Drop for Commands {
 		self.blank = None;
 		self.end_pass_encoder();
 		self.end_blit();
+		if let Some(setup) = self.pass.take() {
+			self.shared.pass_setups.give(setup);
+		}
 		// A window recording never submitted: its storage still serves.
 		if let Some(recorded) = self.deferred.take() {
 			self.shared.recordings.give(recorded);
@@ -591,91 +750,20 @@ impl backend::Commands<Metal> for Commands {
 			return;
 		}
 		self.end_blit();
-		let raw = Obj::clone(
-			self
-				.pass
-				.get_or_insert_with(|| Obj(MTLRenderPassDescriptor::new())),
-		);
-		// SAFETY: attachment 0 exists on every device.
-		let color = unsafe { raw.colorAttachments().objectAtIndexedSubscript(0) };
-		color.setTexture(Some(desc.color.raw()));
-		match desc.load {
-			Load::Clear(PremulRgba([red, green, blue, alpha])) => {
-				color.setLoadAction(MTLLoadAction::Clear);
-				color.setClearColor(MTLClearColor {
-					red:   f64::from(red),
-					green: f64::from(green),
-					blue:  f64::from(blue),
-					alpha: f64::from(alpha),
-				});
-			},
-			Load::Load => color.setLoadAction(MTLLoadAction::Load),
-		}
-		if let Some(resolve) = desc.resolve {
-			color.setResolveTexture(Some(resolve.raw()));
-		}
-		color.setStoreAction(store_action(desc.store, desc.resolve.is_some()));
-		let depth = desc.depth.map(|depth| {
-			let attachment = raw.depthAttachment();
-			attachment.setTexture(Some(depth.raw()));
-			attachment.setLoadAction(MTLLoadAction::Clear);
-			attachment.setClearDepth(1.0);
-			attachment.setStoreAction(MTLStoreAction::DontCare);
-			attachment
-		});
-		let samples = desc.stamp.map(|stamp| {
-			// SAFETY: attachment 0 exists wherever counters are sampled.
-			let samples = unsafe { raw.sampleBufferAttachments().objectAtIndexedSubscript(0) };
-			// SAFETY: the indices are inside the stopwatch's buffer (two per lap).
-			unsafe {
-				samples.setSampleBuffer(Some(stamp.watch.samples()));
-				let index = 2 * stamp.lap as usize;
-				samples.setStartOfVertexSampleIndex(if stamp.begin {
-					index
-				} else {
-					MTLCounterDontSample
-				});
-				samples.setEndOfVertexSampleIndex(MTLCounterDontSample);
-				samples.setStartOfFragmentSampleIndex(MTLCounterDontSample);
-				samples.setEndOfFragmentSampleIndex(if stamp.end {
-					index + 1
-				} else {
-					MTLCounterDontSample
-				});
-			}
+		if let Some(stamp) = desc.stamp {
 			self.done.stamps.push(Stamped {
 				watch: stamp.watch.clone(),
 				lap:   stamp.lap,
 				begin: stamp.begin,
 				end:   stamp.end,
 			});
-			samples
-		});
-		let render = self
-			.buffer()
-			.and_then(|buffer| buffer.renderCommandEncoderWithDescriptor(&raw));
-		// The encoder copied the descriptor. Clear only the attachments this
-		// pass used, so the descriptor keeps no resources alive and does not
-		// touch its lazily created depth or sample attachments when unused.
-		color.setTexture(None);
-		if desc.resolve.is_some() {
-			color.setResolveTexture(None);
 		}
-		if let Some(depth) = depth {
-			depth.setTexture(None);
-		}
-		if let Some(samples) = samples {
-			samples.setSampleBuffer(None);
-			// SAFETY: neither stage should sample without a sample buffer.
-			unsafe {
-				samples.setStartOfVertexSampleIndex(MTLCounterDontSample);
-				samples.setEndOfFragmentSampleIndex(MTLCounterDontSample);
-			}
-		}
-		let Some(render) = render else {
-			if self.buffer.is_none() {
-				return;
-			}
+		let Some(buffer) = Self::buffer(&self.shared, &mut self.buffer) else {
+			return;
+		};
+		let setup = self.pass.get_or_insert_with(|| self.shared.pass_setups.take());
+		let Some(render) = setup.begin(buffer, desc) else {
+			setup.textures(None, None, None);
 			self
 				.shared
 				.faults
@@ -688,7 +776,6 @@ impl backend::Commands<Metal> for Commands {
 		if let Some(label) = super::label(desc.label) {
 			render.setLabel(Some(&label));
 		}
-		render.setFrontFacingWinding(MTLWinding::CounterClockwise);
 		if let Some([x, y, width, height]) = desc.area {
 			render.setScissorRect(MTLScissorRect {
 				x:      x as usize,
@@ -768,10 +855,13 @@ impl backend::Commands<Metal> for Commands {
 		}
 		let piped = pipeline.piped();
 		let previous = self.state.pipeline.as_ref().map(Pipeline::piped);
+		if previous.is_none() {
+			render.setFrontFacingWinding(MTLWinding::CounterClockwise);
+		}
 		render.setRenderPipelineState(&piped.state);
-		if self.state.cull != Some(piped.cull) {
+		if self.state.cull != piped.cull {
 			render.setCullMode(piped.cull);
-			self.state.cull = Some(piped.cull);
+			self.state.cull = piped.cull;
 		}
 		// The front admits only pipelines matching this pass's depth attachment.
 		if let Some(depth) = piped.depth.as_deref()
@@ -834,7 +924,9 @@ impl backend::Commands<Metal> for Commands {
 			recorded.ops.push(Op::Indices(buffer.clone(), offset));
 			return;
 		}
-		self.state.index = Some((buffer.clone(), offset));
+		if self.render.is_some() {
+			self.state.index = Some((buffer.clone(), offset));
+		}
 	}
 
 	fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
@@ -1013,7 +1105,7 @@ impl Commands {
 	/// Encodes a validated texture copy.
 	fn copy_now(&mut self, copy: &TextureCopy<'_, Metal>) {
 		if self.blit.is_none() {
-			let Some(buffer) = self.buffer() else {
+			let Some(buffer) = Self::buffer(&self.shared, &mut self.buffer) else {
 				return;
 			};
 			let Some(blit) = buffer.blitCommandEncoder() else {

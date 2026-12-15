@@ -1136,8 +1136,11 @@ impl<B: Backend> Commands<B> {
 			piped: false,
 			live: false,
 			clipped: false,
+			viewport: [0, 0, (whole[2] as f32).to_bits(), (whole[3] as f32).to_bits()],
+			scissor: area.unwrap_or(whole),
 			shapes: [0; MAX_GROUPS],
 			groups: [const { Slot::EMPTY }; MAX_GROUPS],
+			groups_ready: false,
 			slots: 0,
 			fed: 0,
 			indices: 0,
@@ -1243,10 +1246,16 @@ pub struct Pass<'a, B: Backend = Native> {
 	live:    bool,
 	/// The scissor is empty: draws show nothing.
 	clipped: bool,
+	/// Bits of the valid viewport the backend already has.
+	viewport: [u32; 4],
+	/// The scissor set on the backend; empty scissors only set `clipped`.
+	scissor: [u32; 4],
 	/// [`Pipeline::shapes`] of the pipeline set last.
 	shapes:  [u32; MAX_GROUPS],
 	/// What is bound at each group index.
 	groups:  [Slot<B>; MAX_GROUPS],
+	/// Every group the current layout reads is valid and sent to the backend.
+	groups_ready: bool,
 	/// Vertex buffer slots the pipeline reads.
 	slots:   u8,
 	/// Slots a live buffer feeds.
@@ -1261,25 +1270,33 @@ pub struct Pass<'a, B: Backend = Native> {
 impl<B: Backend> Pass<'_, B> {
 	/// Maps clip space onto `rect` (`[x, y, width, height]`, device px).
 	pub fn viewport(&mut self, rect: Rect) {
+		let values = rect.to_array();
+		let bits = values.map(f32::to_bits);
+		if self.viewport == bits {
+			return;
+		}
 		let sound = admit(
 			self.faults,
-			rect.to_array().iter().all(|v| v.is_finite()) && rect.w >= 0.0 && rect.h >= 0.0,
+			values.iter().all(|v| v.is_finite()) && rect.w >= 0.0 && rect.h >= 0.0,
 			format_args!("viewport: not a rectangle"),
 		);
 		if sound && let Some(raw) = &mut self.raw {
 			raw.viewport(rect);
+			self.viewport = bits;
 		}
 	}
 
 	/// Limits draws to the part of `rect` (`[x, y, width, height]`) inside
 	/// the pass's area; draws show nothing while there is none.
 	pub fn scissor(&mut self, rect: [u32; 4]) {
-		let rect = clip(rect, self.area);
+		let rect = if rect == self.scissor { rect } else { clip(rect, self.area) };
 		self.clipped = rect[2] == 0 || rect[3] == 0;
 		if !self.clipped
+			&& self.scissor != rect
 			&& let Some(raw) = &mut self.raw
 		{
 			raw.scissor(rect);
+			self.scissor = rect;
 		}
 	}
 
@@ -1306,7 +1323,9 @@ impl<B: Backend> Pass<'_, B> {
 			for slot in &mut self.groups {
 				slot.dirty = true;
 			}
+			self.groups_ready = false;
 		}
+		self.groups_ready &= self.shapes == pipeline.shapes;
 		self.piped = true;
 		self.shapes = pipeline.shapes;
 		self.slots = pipeline.buffers;
@@ -1341,6 +1360,7 @@ impl<B: Backend> Pass<'_, B> {
 		slot.dynamic = offsets.len().min(MAX_DYNAMIC) as u8;
 		slot.offsets[..slot.dynamic as usize].copy_from_slice(&offsets[..slot.dynamic as usize]);
 		slot.dirty = true;
+		self.groups_ready = false;
 	}
 
 	/// Reads vertex slot `slot` from `buffer`, `offset` bytes in, for the
@@ -1392,6 +1412,9 @@ impl<B: Backend> Pass<'_, B> {
 		if !self.live || self.clipped || self.fed & self.slots != self.slots {
 			return None;
 		}
+		if self.groups_ready {
+			return Some(raw);
+		}
 		for (group, (shape, slot)) in self.shapes.iter().zip(&self.groups).enumerate() {
 			if *shape == 0 {
 				continue;
@@ -1412,6 +1435,7 @@ impl<B: Backend> Pass<'_, B> {
 				raw.bind(group as u32, bindings, &slot.offsets[..slot.dynamic as usize]);
 			}
 		}
+		self.groups_ready = true;
 		Some(raw)
 	}
 
@@ -1629,6 +1653,8 @@ mod tests {
 			pass.draw(0..4, 0..1);
 			pass.scissor([50, 50, 10, 10]);
 			pass.draw(0..4, 1..2);
+			pass.scissor([10, 10, 5, 20]);
+			pass.draw(0..4, 2..3);
 		}
 		assert_eq!(Trace::calls(&device), [
 			Call::BeginPass,
@@ -1636,6 +1662,7 @@ mod tests {
 			Call::Scissor([10, 10, 5, 20]),
 			Call::Bind(0),
 			Call::Draw(0..1),
+			Call::Draw(2..3),
 			Call::EndPass,
 		]);
 	}

@@ -386,8 +386,13 @@ impl Canvas {
 						..PassDesc::new("stencil pass", color, load)
 					});
 					passes += 1;
+					let partial_clear = clear.is_some() && !whole && !rects.is_empty();
+					if draws.is_empty() && !partial_clear {
+						continue;
+					}
 					pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
-					if clear.is_some() && !whole && !rects.is_empty() {
+					let mut bound = Bound::default();
+					if partial_clear {
 						pass.pipeline(&raster.filter);
 						pass.bind(0, &frame.filter, &[self.bufs.clear_params]);
 						pass.bind(1, &dummy.bind, &[]);
@@ -396,6 +401,8 @@ impl Canvas {
 							pass.scissor(*r);
 							pass.draw(0..3, 0..1);
 						}
+						bound.scissor = rects.last().copied();
+						bound.tex = Some(Tex::Dummy);
 					}
 					if draws.is_empty() {
 						continue;
@@ -403,7 +410,6 @@ impl Canvas {
 					let full = [[0, 0, extent[0], extent[1]]];
 					let rects = if partial.is_some() { rects } else { &full[..] };
 					pass.bind(0, &frame.main, &[*globals]);
-					let mut bound = Bound::default();
 					for r in rects {
 						self.draw_list(
 							env,
@@ -473,7 +479,7 @@ impl Canvas {
 						continue;
 					}
 					debug_assert!(*target != *src && *target != *aux, "filter attachment feedback");
-					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
+					let mut pass = self.begin_cleared(env, commands, *target, Some(*extent), stamp);
 					passes += 1;
 					match op {
 						Op::Filter { kind, .. } => pass.pipeline(env.sh.pipes.filter(*kind)),
@@ -497,7 +503,7 @@ impl Canvas {
 						debug_assert!(false, "planned compose renders into unresolved target {target:?}");
 						continue;
 					}
-					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
+					let mut pass = self.begin_cleared(env, commands, *target, Some(*extent), stamp);
 					passes += 1;
 					let mut bound = Bound::default();
 					for slot in slots {
@@ -528,7 +534,7 @@ impl Canvas {
 						pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
 						pass
 					} else {
-						self.begin_cleared(env, commands, *target, *extent, stamp)
+						self.begin_cleared(env, commands, *target, Some(*extent), stamp)
 					};
 					passes += 1;
 					pass.pipeline(&base.filter);
@@ -546,7 +552,7 @@ impl Canvas {
 						continue;
 					}
 					debug_assert!(*target != *src && *target != *aux, "glass attachment feedback");
-					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
+					let mut pass = self.begin_cleared(env, commands, *target, Some(*extent), stamp);
 					passes += 1;
 					pass.pipeline(env.sh.pipes.glass(&self.device));
 					pass.bind(1, self.bind_of(env, *src), &[]);
@@ -645,7 +651,7 @@ impl Canvas {
 		if self.whole(Tex::Frame, [w, h]) {
 			return 0;
 		}
-		drop(self.begin_cleared(env, commands, Tex::Frame, [new.w, new.h], stamp));
+		drop(self.begin_cleared(env, commands, Tex::Frame, None, stamp));
 		commands.copy(&TextureCopy {
 			src:       &old.texture,
 			src_at:    shift.src,
@@ -769,14 +775,14 @@ impl Canvas {
 		[lo[0], lo[1], hi[0].saturating_sub(lo[0]), hi[1].saturating_sub(lo[1])]
 	}
 
-	/// Begins a render pass clearing `target` to transparent, with the
-	/// viewport over its top-left `extent`; takes the frame timer's `stamp`.
+	/// Begins a render pass clearing `target` to transparent; takes the frame
+	/// timer's `stamp`. For drawing, `extent` sets the top-left viewport.
 	pub(super) fn begin_cleared<'p>(
 		&self,
 		env: Env<'_>,
 		commands: &'p mut gpu::Commands,
 		target: Tex,
-		extent: [u32; 2],
+		extent: Option<[u32; 2]>,
 		stamp: &mut Option<gpu::Stamp<'_>>,
 	) -> gpu::Pass<'p> {
 		let mut pass = commands.pass(&PassDesc {
@@ -787,7 +793,9 @@ impl Canvas {
 				Load::Clear(PremulRgba([0.0; 4])),
 			)
 		});
-		pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
+		if let Some([w, h]) = extent {
+			pass.viewport(Rect::new(0.0, 0.0, w as f32, h as f32));
+		}
 		pass
 	}
 }

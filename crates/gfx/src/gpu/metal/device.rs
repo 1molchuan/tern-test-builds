@@ -27,7 +27,7 @@ use stencil_thread::PriorityMutex;
 use super::{
 	Metal, Obj,
 	archive::Archive,
-	commands::{Commands, RecordingPool},
+	commands::{Commands, PassPool, RecordingPool},
 	done::{self, Done},
 	pipeline::{self, Layout, Pipeline, Shader},
 	resources::{self, Bindings, Buffer, Sampler, Texture},
@@ -129,6 +129,8 @@ pub(super) struct Shared {
 	upload_order:          PriorityMutex<()>,
 	/// Window recordings' storage between frames.
 	pub(super) recordings: RecordingPool,
+	/// The pass descriptor and attachment objects for the next recorder.
+	pub(super) pass_setups: PassPool,
 	/// The largest readback staging buffer of at most [`READBACK_KEEP`]
 	/// bytes, idle: the next readback that fits copies into it.
 	readback:              Mutex<Option<Staging>>,
@@ -297,6 +299,7 @@ impl Device {
 				uploads: PriorityMutex::new(Uploads::default()),
 				upload_order: PriorityMutex::default(),
 				recordings: RecordingPool::default(),
+				pass_setups: PassPool::default(),
 				readback: Mutex::new(None),
 			}),
 		}
