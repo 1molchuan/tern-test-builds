@@ -1811,6 +1811,15 @@
 		gap: 0;
 		padding: 0;
 	}
+	/* the tool approval (omp-panels.css) likewise, at the composer's place and corner */
+	:scope .sf-col[data-role='omp.approval'] {
+		--ap-x: 20px;
+		gap: 0;
+		padding: 0;
+		> .sf-row[data-role='omp.actions']:last-child {
+			padding: 8px 12px 10px 14px;
+		}
+	}
 	/* the prefs editor sheet: the overlay sheets' corner and insets */
 	:scope .sf-prefs .pf-editor > .sf-col {
 		--ov-r: 20px;

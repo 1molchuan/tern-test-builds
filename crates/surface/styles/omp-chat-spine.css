@@ -1728,6 +1728,17 @@
 		gap: 0;
 		padding: 4px 0 6px;
 	}
+	/* the tool approval (omp-panels.css) likewise: its parts on the paper's insets */
+	:scope .sf-col[data-role='omp.approval'] {
+		--ap-x: 12px;
+		gap: 0;
+		padding: 4px 0 0;
+		/* no card around it here: the terminal is the block on the paper */
+		> .sf-col[data-role='omp.approval.term'] {
+			margin: 6px 10px 4px;
+			border-radius: 12px;
+		}
+	}
 	/* a dialog over the composer shares the composer's paper, a hairline between them */
 	:scope .sf-col[data-role='omp.dock.dialog'] {
 		margin: 0 0 6px;

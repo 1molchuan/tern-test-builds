@@ -96,6 +96,7 @@ versions (`src/changelog.rs`).
 
 - omp's paste menu, secret prompts, confirmations and extension questions rise out of the composer instead of replacing it with a sheet at the top of the pane: the composer folds to one row with your draft under the question and opens again when you answer
 - omp's secret prompt shows the pasted value with its middle blurred out and names the secret in its first row (left blank, it stays hidden for this session only); the paste menu's choices have icons
+- omp's tool approvals rise out of the composer as a small terminal with the command as the chat draws it, then Deny and Approve, each once; the composer folds to your draft under it and its context line no longer sits under the approval
 - Claude Code, Codex, Gemini and other agent chats ask for permission, answers, sign-in and plan approval right above the composer instead of in a sheet that dims the chat; click the folded composer to keep typing, Esc returns to the question
 - The text caret in chat composers and fields is as tall as the text instead of the whole line; block and underline carets still fill the line
 - A compaction queued for your next omp message is a mark on the composer's context line where it compacts to, the part it cuts dashed, instead of a chip before your draft; click the mark to cancel it

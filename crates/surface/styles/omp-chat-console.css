@@ -3794,7 +3794,8 @@
 		:is(
 			.sf-overlay[data-role^='omp.overlay.'],
 			.sf-col[data-role^='omp.overlay.'],
-			.sf-col[data-role^='omp.editor.ask']
+			.sf-col[data-role^='omp.editor.ask'],
+			.sf-col[data-role='omp.approval']
 		)
 		:is(.sf-row, .sf-button)[data-role='omp.btn']
 		> :is(.sf-text, .sf-btn-label)
@@ -3877,6 +3878,39 @@
 		}
 		> .sf-row[data-role='omp.actions']:last-child {
 			padding: 6px var(--hi-x);
+		}
+	}
+	/* the tool approval (omp-panels.css): its parts on the console's gutter (each child already sits
+	   there, below), its text where the transcript's starts */
+	:scope .sf-col[data-role='omp.approval'] {
+		--ap-x: 12px;
+		gap: 0;
+		/* the call's terminal: square, as the console's blocks are */
+		> .sf-col[data-role='omp.approval.term'] {
+			margin-block: 4px 6px;
+			border-radius: 0;
+		}
+		> .sf-list[data-role='omp.approval.choices'] {
+			padding: 4px 0;
+			.sf-item {
+				min-height: 0;
+				padding: 0 var(--ap-x);
+				border-radius: 0;
+				font: inherit;
+				letter-spacing: 0;
+			}
+		}
+		/* the meter's share and window sit on the composer's top edge, under the bar: clear them */
+		> .sf-row[data-role='omp.actions']:last-child {
+			padding: 6px var(--ap-x) 14px;
+		}
+		/* a highlighted Deny reads as the console's highlighted Approve does: a tint, not a fill */
+		.sf-button[data-role='omp.btn'][data-variant='danger'] {
+			color: var(--bad-ink);
+			background: rgb(from var(--bad) r g b/16%);
+			&:hover {
+				background: rgb(from var(--bad) r g b/22%);
+			}
 		}
 	}
 	/* an agent's question over the composer (omp-panels.css): the hook prompts' insets */

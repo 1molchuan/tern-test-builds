@@ -103,6 +103,7 @@
 			.sf-overlay[data-role^='omp.overlay.'],
 			.sf-col[data-role^='omp.overlay.'],
 			.sf-col[data-role^='omp.editor.ask'],
+			.sf-col[data-role='omp.approval'],
 			.sf-col[data-role='omp.ask.card']
 		)
 		:is(.sf-row, .sf-button)[data-role='omp.btn']
@@ -4992,6 +4993,197 @@
 			padding: 10px 14px 10px 0;
 			box-shadow: none;
 		}
+	}
+
+	/* ---------- tool approval: omp's `omp.approval`, in `omp.dock.dialog` over the folded composer
+	   like the hook prompts (above). The call is a small terminal running to the card's edges, dark
+	   in either appearance: a title strip (the tool's icon and name, the countdown, Show all where the full
+	   prompt holds more), the origin or reason as `#` comments, then the command after a `$` as the
+	   transcript draws it (a compound command's segment rules under it) or the call's details, all
+	   mono, scrolling past eight lines. The other scopes (remember, a grant, the session), when the
+	   call offers any, are the palette's rows; then the actions full-bleed under a hairline: Deny and
+	   Approve at the end. The choice Enter takes is the filled one — Approve in the accent, Deny in
+	   the error (a draft's Enter denies) — or a row's plate, never both. Keys live in the buttons'
+	   tooltips. */
+	.sf-col[data-role='omp.approval'] {
+		--ap-x: 18px;
+		gap: 0;
+		padding: 0;
+		/* the terminal runs to the card's edges: its corners are the card's */
+		overflow: hidden;
+		font: 13px/1.4 var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t1);
+		/* a terminal's colors in either appearance: its face (the theme's own terminal background
+		   once the appearance is dark, below), light ink in four steps, and the shell tokens and
+		   segment marks in a terminal's palette */
+		> .sf-col[data-role='omp.approval.term'] {
+			--term-bg: #17181c;
+			--term-fg: #e8e8eb;
+			--t1: var(--term-fg);
+			--t2: rgb(from var(--term-fg) r g b/78%);
+			--t3: rgb(from var(--term-fg) r g b/52%);
+			--t4: rgb(from var(--term-fg) r g b/34%);
+			--l1: rgb(255 255 255/6%);
+			--l2: rgb(255 255 255/10%);
+			--omp-syntaxFunction: #7ee787;
+			--omp-syntaxKeyword: #ff7b72;
+			--omp-syntaxType: #d2a8ff;
+			--omp-syntaxString: #a5d6ff;
+			--omp-syntaxNumber: #79c0ff;
+			--omp-syntaxVariable: #ffa657;
+			--omp-syntaxOperator: #9aa1ab;
+			--omp-syntaxPunctuation: #9aa1ab;
+			--omp-syntaxComment: #8b929c;
+			--sf-c-success: #7ee787;
+			--sf-c-warning: #e3b341;
+			--sf-c-accent: #79c0ff;
+			--sf-c-muted: var(--t3);
+			--sf-c-dim: var(--t3);
+			color-scheme: dark;
+			min-width: 0;
+			overflow: hidden;
+			background: var(--term-bg);
+			color: var(--t1);
+		}
+		.sf-row[data-role='omp.approval.bar'] {
+			min-width: 0;
+			min-height: 34px;
+			padding: 0 6px 0 12px;
+			background: rgb(255 255 255/4%);
+			box-shadow: inset 0 -1px 0 rgb(255 255 255/6%);
+			.sf-icon,
+			.ico {
+				flex: none;
+				width: 14px;
+				height: 14px;
+				color: var(--t3);
+			}
+		}
+		.sf-text[data-role='omp.approval.title'] {
+			min-width: 0;
+			font: 600 12.5px/1 var(--mono);
+			letter-spacing: 0;
+			color: var(--t2);
+		}
+		.sf-row[data-role='omp.approval.timer'] .sf-elapsed {
+			font: 12px/1 var(--mono);
+			font-variant-numeric: tabular-nums;
+			color: var(--t3);
+		}
+		/* Show all / Show less: a quiet control on the strip */
+		.sf-button[data-role='omp.btn'][data-id$='/expand'] {
+			height: 24px;
+			padding: 0 8px;
+			font: 500 12px/1 var(--sans);
+			color: var(--t3);
+			background: transparent;
+			box-shadow: none;
+			&:hover {
+				color: var(--t1);
+				background: rgb(255 255 255/8%);
+			}
+		}
+		.sf-text[data-role='omp.approval.notes'] {
+			padding: 10px 14px 0;
+			font: 12.5px/19px var(--mono);
+			letter-spacing: 0;
+			color: var(--t3);
+		}
+		/* the command or details: eight of their lines before they scroll (`max` counts --sf-row) */
+		.sf-list[data-role='omp.approval.code'] {
+			--sf-row: 19px;
+			--sf-lh: 19px;
+			padding: 10px 0 12px;
+			user-select: text;
+			-webkit-user-select: text;
+			> .sf-list-scroll {
+				padding: 0 14px;
+			}
+			.sf-col[data-role='omp.approval.details'] {
+				gap: 2px;
+			}
+			.sf-text,
+			.sf-shell {
+				font: 12.5px/19px var(--mono);
+				letter-spacing: 0;
+				color: var(--t1);
+			}
+			.sf-text {
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
+			}
+			.sf-text[data-role='omp.approval.ps1'] {
+				flex: none;
+				color: var(--t3);
+				user-select: none;
+				-webkit-user-select: none;
+			}
+			/* the transcript's command, without its Raw/Pseudo switch: nothing to switch here */
+			.sf-shell {
+				--sv-tools-w: 0px;
+				flex: 1 1 0;
+			}
+			.sf-shell-toolbar,
+			.sf-shell-tools-gap {
+				display: none;
+			}
+			.sf-text[data-role='omp.approval.segment'] {
+				color: var(--t2);
+			}
+		}
+		/* the other scopes: the palette's rows, inset by the sheet's own 6px */
+		> .sf-list[data-role='omp.approval.choices'] {
+			padding: 6px;
+			box-shadow: inset 0 1px 0 var(--l1);
+			.sf-list-slot {
+				gap: 1px;
+			}
+			.sf-item {
+				column-gap: 10px;
+				min-height: 34px;
+				padding: 0 12px;
+				border-radius: 10px;
+				font: 14px/20px var(--sans);
+				letter-spacing: -0.006em;
+			}
+		}
+		> .sf-row[data-role='omp.actions']:last-child {
+			gap: 6px;
+			padding: 8px 10px 8px 12px;
+			flex-wrap: nowrap;
+			box-shadow: inset 0 1px 0 var(--l1);
+			> .sf-button[data-role='omp.btn'] {
+				height: 28px;
+				padding: 0 11px;
+				border-radius: 8px;
+				font: 500 13px/1 var(--sans);
+			}
+		}
+		.sf-text[data-role='omp.approval.hint'] {
+			min-width: 0;
+			padding-left: 4px;
+			font: 12.5px/1.3 var(--sans);
+			color: var(--t3);
+		}
+		/* Deny highlighted (a draft's Enter, or the arrows): the error's fill, as Approve takes the accent's */
+		.sf-button[data-role='omp.btn'][data-variant='danger'] {
+			color: #fff;
+			background: var(--bad-fill);
+			&:hover {
+				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 12%);
+			}
+			&:active {
+				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 20%);
+			}
+		}
+	}
+	/* a dark appearance's terminal is the theme's own, a step deeper than the card it sits in */
+	:where([data-theme='dark'])
+		.sf-col[data-role='omp.approval']
+		> .sf-col[data-role='omp.approval.term'] {
+		--term-bg: color-mix(in oklab, var(--tv-bg, #17181c), black 45%);
+		--term-fg: var(--tv-fg, #e8e8eb);
 	}
 
 	/* ---------- advisor: the review-interval field over the advisors' prefs page (the page and its
