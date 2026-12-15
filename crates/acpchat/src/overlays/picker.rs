@@ -340,7 +340,7 @@ impl Picker {
 		Step::Run(Effect::SessionScope(scope))
 	}
 
-	/// Sessions can be deleted (Backspace on an empty query, with a confirm);
+	/// Sessions can be deleted (Backspace or Delete on an empty query, with a confirm);
 	/// `note` follows "Delete “title”?".
 	pub fn deletable(mut self, note: impl Into<String>) -> Self {
 		self.delete_note = Some(note.into());
@@ -1013,7 +1013,7 @@ impl Overlay for Picker {
 			}
 			return Step::Stay;
 		}
-		if key.is("backspace") && self.query.is_empty() && self.delete_note.is_some() {
+		if (key.is("backspace") || key.is("delete")) && self.query.is_empty() && self.delete_note.is_some() {
 			return self.ask_delete();
 		}
 		if key.is("escape") {
@@ -1222,6 +1222,13 @@ mod tests {
 			["s1"]
 		);
 		assert_eq!(picker.selected.as_deref(), Some("s1"));
+	}
+
+	#[test]
+	fn the_delete_key_asks_like_backspace() {
+		let mut picker = sessions();
+		assert!(matches!(picker.key_press(&Key::named("delete")), Step::Stay));
+		assert_eq!(picker.confirm.as_deref(), Some("s2"));
 	}
 
 	#[test]
