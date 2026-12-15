@@ -4550,6 +4550,48 @@ fn a_single_job_wait_discloses_output_directly() {
 }
 
 #[test]
+fn a_wait_on_the_job_its_call_just_launched_shows_only_under_that_calls_line() {
+	let wait = |id: &str, job: &str| {
+		json!({"id": id, "k": "tool", "p": {
+			"name": "wait", "role": "omp.tool.wait", "title": job, "status": "running",
+			"preview": "none", "collapsible": true, "collapsed": true
+		}, "c": [{"id": format!("{id}.run"), "k": "col", "p": {"role": "omp.run"}, "c": [
+			{"id": format!("{id}.out"), "k": "ansi",
+				"p": {"role": "omp.wait.output", "text": "Compiling", "follow": true}}
+		]}]})
+	};
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[bash("t0", "rebuild the docs", "done"), wait("w0", "rebuild the docs")]);
+	pane.sync();
+	assert!(
+		pane.app
+			.ui
+			.has_class(pane.el("t0").expect("drawn"), "sf-work-now"),
+		"the launch shows whole while the agent waits on it"
+	);
+	assert!(folds(&pane, "w0") && work_lines(&pane).is_empty(), "the wait shows nothing");
+
+	pane.frame(json!([
+		["set", "w0", {"status": "done"}],
+		["add", "t1", "main", null, bash("t1", "Run the suite", "done")],
+		["add", "w1", "main", null, wait("w1", "Build the site")],
+		["add", "a", "main", null, answer("a")],
+	]));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(
+		work_lines(&pane),
+		["Rebuild the docs", "Run the suite", "Build the site"],
+		"a wait on another job keeps its line"
+	);
+	pane.click(work_line(&pane, "Rebuild the docs"));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert!(pane.shown(pane.el("w0.out").expect("opening the call shows the job's output")));
+}
+
+#[test]
 fn previews_give_way_inside_an_open_tool_and_clamp_again_when_it_folds() {
 	let mut pane = Pane::new();
 	pane.main(&[run_tool(true)]);

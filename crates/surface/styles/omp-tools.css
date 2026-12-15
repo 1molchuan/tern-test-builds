@@ -88,20 +88,15 @@
 	.sf-tool.st-cancelled .sf-tool-ic {
 		color: var(--t3);
 	}
-	/* running: the tool's own icon shimmers, a band crossing it on the text shimmer's 2 s beat
-	   (`sf-sh`), instead of a spinner beside the timer */
+	/* running: the tool's own icon breathes instead of a spinner beside the timer */
 	.sf-tool.st-running > .sf-tool-head > .sf-tool-ic .ico {
-		mask-image: linear-gradient(90deg, rgb(0 0 0/50%) 42%, #000 50%, rgb(0 0 0/50%) 58%);
-		mask-size: 300% 100%;
-		animation: sf-ic-sh 2s linear infinite;
+		animation: sf-pulse 1.6s var(--ease) infinite;
 	}
 	.sf-still .sf-tool.st-running > .sf-tool-head > .sf-tool-ic .ico {
-		mask-image: none;
 		animation: none;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.sf-tool.st-running > .sf-tool-head > .sf-tool-ic .ico {
-			mask-image: none;
 			animation: none;
 		}
 	}
@@ -1773,15 +1768,6 @@
 	}
 	.sf-ck-item.fresh .sf-ck-t {
 		animation: sf-ck-strike 0.3s var(--out) both;
-	}
-}
-/* a running tool's icon: the shimmer band crosses it left to right (`sf-sh`'s direction) */
-@keyframes sf-ic-sh {
-	from {
-		mask-position: 100% 0;
-	}
-	to {
-		mask-position: 0% 0;
 	}
 }
 /* runs on the line (see the section in the scope above): the stretch draws down from the node, the

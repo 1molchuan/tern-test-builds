@@ -12,8 +12,11 @@
 //! were interrupted before writing (holding at most the turn's usage footer,
 //! [`footer`]), the
 //! replies holding only what the turn's reads showed (omp's `omp.reads`
-//! gallery), and thought-only replies right after a thought-only reply (the
-//! chain [`crate::thoughts`] draws as one thought). Pictures from tool
+//! gallery), thought-only replies right after a thought-only reply (the
+//! chain [`crate::thoughts`] draws as one thought), and a single-job wait
+//! on the job the call right before it launched: its line would read the
+//! call's intent again, so it shows only when the step is opened
+//! ([`Step::take_wait`]). Pictures from tool
 //! results and read galleries show together under the head ([`Shots`]).
 //! A toast shows over the view,
 //! not in it (omp's status lines, such as a service tier change): the fold
@@ -963,6 +966,9 @@ struct Step {
 	/// thoughts read inline ([`Projection::update`]), and the rails it seats as
 	/// one ([`Seat`]).
 	bodies: Vec<Body>,
+	/// The single-job waits it took in ([`Self::take_wait`]), indices into
+	/// [`Self::ids`].
+	waits:  Vec<usize>,
 }
 
 /// A thought step's body (an `md` right under a thought section, which
@@ -1172,6 +1178,10 @@ struct Call {
 	intent_only: bool,
 	/// The model's intent line, when it gave one.
 	intent:      Option<String>,
+	/// A single-job wait's job, by the name its launch's intent gave it,
+	/// capitalized as [`Self::intent`]: the call that launched it takes the
+	/// wait in ([`Step::take_wait`]).
+	job:         Option<String>,
 	/// The command or target, on one line.
 	cmd:         String,
 	/// Its `status` (the line's `data-state`).
@@ -2292,12 +2302,11 @@ fn refold(ui: &mut UiDocument, st: &mut State, key: &str) {
 /// node it scrolls to: `chain` is the node and its ancestors under `main`.
 /// A step the head held lines up every step.
 pub fn open(ui: &mut UiDocument, st: &mut State, chain: &[&str]) -> bool {
-	let Some((key, i)) = st.transcript.folds.iter().find_map(|(key, head)| {
-		let i = head
-			.steps
-			.iter()
-			.position(|s| s.ids.iter().any(|b| chain.contains(&b.as_str())))?;
-		Some((key.clone(), i))
+	let Some((key, i, j)) = st.transcript.folds.iter().find_map(|(key, head)| {
+		head.steps.iter().enumerate().find_map(|(i, s)| {
+			let j = s.ids.iter().position(|b| chain.contains(&b.as_str()))?;
+			Some((key.clone(), i, j))
+		})
 	}) else {
 		return false;
 	};
@@ -2309,7 +2318,7 @@ pub fn open(ui: &mut UiDocument, st: &mut State, chain: &[&str]) -> bool {
 	let Some(&ProjectedItem { show, held, .. }) = head.projection.items.get(i) else {
 		return false;
 	};
-	if show.blocks() && held == 0 {
+	if show.blocks() && held == 0 && !head.steps[i].hides(j, &head.opened) {
 		return false;
 	}
 	if held > 0 {
@@ -2441,7 +2450,10 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 			if !model && el.is_none() {
 				continue;
 			}
-			let folded = !show.blocks() || notes.contains(id) || step.covers(j, held);
+			let folded = !show.blocks()
+				|| notes.contains(id)
+				|| step.covers(j, held)
+				|| step.hides(j, &head.opened);
 			let (mut was, mut closes) = (false, false);
 			if let Some(el) = el {
 				if folded {
@@ -2923,7 +2935,10 @@ fn runs(
 			Some(Work::Thoughts(took, live)) => {
 				cur.push(Step { live, ..Step::new(id, took, Act::Thoughts) });
 			},
-			Some(Work::Call(call, took)) => cur.push(Step::new(id, took, Act::Call(call))),
+			Some(Work::Call(call, took)) => match cur.last_mut() {
+				Some(step) if step.launched(&call) => step.take_wait(id, took),
+				_ => cur.push(Step::new(id, took, Act::Call(call))),
+			},
 			Some(Work::Event(event)) => cur.push(Step::new(id, None, Act::Event(event))),
 			None => match (cur.last_mut(), node) {
 				(Some(step), Some(node)) if carried(doc, node) => {
@@ -3063,6 +3078,7 @@ impl Step {
 			spot: None,
 			live: false,
 			bodies: Vec::new(),
+			waits: Vec::new(),
 		}
 	}
 
@@ -3100,6 +3116,29 @@ impl Step {
 			}
 		}
 		held > 0 && end.is_some_and(|end| end <= held)
+	}
+
+	/// Whether `wait` is a single-job wait on the job this step's call
+	/// launched: the step's line already reads the job's name.
+	fn launched(&self, wait: &Call) -> bool {
+		matches!(&self.act, Act::Call(c) if wait.job.is_some() && c.intent == wait.job)
+	}
+
+	/// Takes in block `id`, a single-job wait that took `took` on the job
+	/// this step's call launched ([`Self::launched`]): the step's time runs
+	/// on through the wait, which shows only once the step is opened
+	/// ([`Self::hides`]).
+	fn take_wait(&mut self, id: &str, took: Option<f64>) {
+		self.waits.push(self.ids.len());
+		self.ids.push(id.to_owned());
+		self.took = sum(self.took, took);
+	}
+
+	/// Whether its block `block` stays folded however the step shows: a wait
+	/// it took in ([`Self::take_wait`]) until the step is in `opened`, even
+	/// while it shows whole as the growing run's last step.
+	fn hides(&self, block: usize, opened: &HashSet<String>) -> bool {
+		self.waits.contains(&block) && !opened.contains(&self.ids[0])
 	}
 
 	/// Its icon: the tool's, a brain for thoughts, an event's own.
@@ -3393,6 +3432,7 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 		.or_else(|| part::omp_tool(node))
 		.unwrap_or_default();
 	let output_wait = kinds::tool::wait_output_only(p);
+	let wait_title = output_wait.then(|| p.text("title"));
 	let intent = if !output_wait {
 		p.str("intent")
 			.map(str::trim)
@@ -3408,8 +3448,8 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 	let intent_only = kinds::tool::wait_with_details(p);
 	let call = Call {
 		icon: icons::for_role(&format!("omp.tool.{name}")),
-		title: if output_wait {
-			text::plain(&p.text("title"))
+		title: if let Some(spans) = &wait_title {
+			text::plain(spans)
 		} else if intent_only {
 			capitalized(name)
 		} else {
@@ -3419,6 +3459,11 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 		},
 		intent_only,
 		intent,
+		// Its title's first span: back-to-back waits add their count after it.
+		job: wait_title
+			.as_ref()
+			.and_then(|spans| spans.first())
+			.map(|span| capitalized(span.t.trim())),
 		cmd: one_line(&cmd),
 		status: p.str("status").unwrap_or_default().to_owned(),
 		access: p.str("access").and_then(Access::parse),

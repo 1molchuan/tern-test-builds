@@ -14,7 +14,7 @@
 //! [span.sf-tool-ic, span.sf-tool-title, span.sf-tool-target.<kind>,
 //! span.sf-tool-meta…, span.sf-badge…, span.sf-tool-sp, span.sf-tool-note,
 //! span.sf-chip.st-error (exit), span.sf-tool-time, span.sf-tool-st (error
-//! and cancelled glyphs; a running tool's icon shimmers instead),
+//! and cancelled glyphs; a running tool's icon breathes instead),
 //! span.sf-chev, button.sf-tool-copy, span.sf-tool-acts > button…],
 //! div.sf-tool-body, button.sf-tool-more]`.
 //!
@@ -525,7 +525,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 		chips::set_icon(ui, icon_el, icon);
 		s.shown.0 = icon;
 	}
-	// Running has no glyph: the icon itself shimmers (`omp-tools.css`).
+	// Running has no glyph: the icon itself breathes (`omp-tools.css`).
 	if s.shown.1 != status {
 		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 		enum GlyphKey {
