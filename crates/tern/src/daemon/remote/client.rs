@@ -1791,7 +1791,7 @@ impl Link {
 				return None;
 			}
 			dialer.endpoints.rebind();
-			let deadline = self.options.timeout.min(live::RECONNECT_DEADLINE);
+			let deadline = self.options.timeout.min(live::reconnect_deadline(attempt, measured));
 			match self.establish(dialer, shared, deadline, measured).await {
 				Ok((session, welcome, timing)) => {
 					if !self.drain_overflow(requests) {

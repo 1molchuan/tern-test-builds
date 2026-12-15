@@ -322,8 +322,9 @@ fn ticker() -> Interval {
 /// then after a [`live::backoff`] that grows to 2 s while dials fail (busy,
 /// unreachable, not serving: every failure is retried); once the link had
 /// a connection, each attempt is cut off after
-/// [`live::RECONNECT_DEADLINE`] and starts with the RTT it measured, so a
-/// network that comes back is used within one backoff and a round trip.
+/// [`live::reconnect_deadline`] and starts with the RTT it measured, so a
+/// network that comes back is used within one backoff and a round trip,
+/// and a slow one still gets through.
 /// A stall ([`LinkState::Stalled`]) makes the node's direct endpoint
 /// recover its paths in place.
 ///
@@ -406,9 +407,10 @@ async fn keep_up(
 		set(state, LinkState::Connecting);
 		let attempt = net.connect_rtt(node, alpn, rtt);
 		let dialed = match rtt {
-			Some(_) => tokio::time::timeout(live::RECONNECT_DEADLINE, attempt)
-				.await
-				.ok(),
+			Some(_) => {
+				let deadline = live::reconnect_deadline(failures.saturating_add(1), rtt);
+				tokio::time::timeout(deadline, attempt).await.ok()
+			},
 			None => Some(attempt.await),
 		};
 		match dialed {

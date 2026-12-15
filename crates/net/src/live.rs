@@ -4,7 +4,7 @@
 //! How long it may go unheard before it counts as
 //! stalled ([`STALL`], [`stall_after`]), the [`Watchdog`] that tells, how
 //! long a reconnect waits ([`backoff`]) and may take
-//! ([`RECONNECT_DEADLINE`]), and moving an endpoint to a fresh socket when
+//! ([`reconnect_deadline`]), and moving an endpoint to a fresh socket when
 //! the network under it may be gone ([`rebind`]). A dialing endpoint
 //! ([`endpoint`]) also moves to a fresh socket by itself when the system
 //! takes its own away (iOS reclaims a suspended app's sockets), rather than
@@ -25,13 +25,36 @@ use crate::punch::mux::Mux;
 /// Three keep-alive intervals ([`tls::KEEP_ALIVE`](crate::tls::KEEP_ALIVE))
 /// without a packet.
 pub const STALL: Duration = Duration::from_secs(3);
-/// The most a reconnect attempt's login may take.
+/// The most a first reconnect attempt's login may take on a fast link
+/// ([`reconnect_deadline`]).
 ///
-/// A network that is gone
-/// gets a fresh attempt (and socket) this often rather than once per
-/// connection timeout. The embedding application caps its own timeout
-/// with it.
+/// A network that is gone gets a fresh attempt (and socket) this soon
+/// rather than after a whole connection timeout.
 pub const RECONNECT_DEADLINE: Duration = Duration::from_secs(4);
+/// The round trips a reconnect's login may take: a full hybrid-key
+/// handshake, whose server flight exceeds QUIC's anti-amplification budget
+/// and so takes a round trip more than an Ed25519 one
+/// ([`tls`](crate::tls)), a lost packet resent, the proof and the hello's
+/// answer, with room for a relay's leg.
+const LOGIN_ROUND_TRIPS: u32 = 8;
+/// How many times later attempts double [`RECONNECT_DEADLINE`] at most
+/// (to 16 s), before the embedding application's own timeout caps them.
+const DEADLINE_DOUBLINGS: u32 = 2;
+
+/// The most reconnect attempt `attempt` (from 1) may take to log in, on a
+/// link whose round trip last measured `rtt`.
+///
+/// [`RECONNECT_DEADLINE`] doubled for each attempt before it, at most
+/// [`DEADLINE_DOUBLINGS`] times, and never less than
+/// [`LOGIN_ROUND_TRIPS`] of the measured round trip: a network that is gone
+/// gets fresh attempts soon, while a slow one (mobile data at hundreds of
+/// milliseconds) gets time to finish a login instead of running out on
+/// every attempt. The embedding application caps it with its own timeout.
+pub fn reconnect_deadline(attempt: u32, rtt: Option<Duration>) -> Duration {
+	let grown =
+		RECONNECT_DEADLINE.saturating_mul(1 << attempt.saturating_sub(1).min(DEADLINE_DOUBLINGS));
+	rtt.map_or(grown, |rtt| grown.max(rtt.saturating_mul(LOGIN_ROUND_TRIPS)))
+}
 
 /// Backoff before reconnect attempt `attempt` (from 1).
 ///
@@ -303,6 +326,24 @@ mod tests {
 			}
 			assert!(backoff(u32::MAX) <= Duration::from_secs(2));
 		}
+	}
+
+	/// A reconnect's login gets 4 s, then 8 s, then 16 s from the third
+	/// attempt on, and at least eight round trips of a slow link from the
+	/// first: a 1 s link's first attempt gets 8 s, not 4 s.
+	#[test]
+	fn reconnect_logins_grow_with_attempts_and_slow_round_trips() {
+		let secs = Duration::from_secs;
+		assert_eq!(reconnect_deadline(0, None), secs(4));
+		assert_eq!(reconnect_deadline(1, None), secs(4));
+		assert_eq!(reconnect_deadline(2, None), secs(8));
+		assert_eq!(reconnect_deadline(3, None), secs(16));
+		assert_eq!(reconnect_deadline(u32::MAX, None), secs(16));
+		assert_eq!(reconnect_deadline(1, Some(Duration::from_millis(50))), secs(4));
+		assert_eq!(reconnect_deadline(1, Some(secs(1))), secs(8));
+		assert_eq!(reconnect_deadline(2, Some(secs(1))), secs(8));
+		assert_eq!(reconnect_deadline(1, Some(secs(3))), secs(24));
+		assert_eq!(reconnect_deadline(1, Some(Duration::MAX)), Duration::MAX);
 	}
 
 	/// A connection counts as stalled after 3 s, or four round trips on a
