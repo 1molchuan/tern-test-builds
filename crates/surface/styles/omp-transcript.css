@@ -2690,6 +2690,10 @@
 		letter-spacing: -0.016em;
 		color: var(--t1);
 	}
+	/* code keeps step with the title's size, as in headings, not the ask card's 13px (omp-panels.css) */
+	[data-role='omp.swipe.copy'] > .sf-text[data-role='omp.swipe.title'] .sf-t-code {
+		font-size: 0.86em;
+	}
 	/* a card of words alone: its question large in the middle, on a faint wash of the accent */
 	.sf-col:is(
 			[data-role='omp.swipe.card'],
