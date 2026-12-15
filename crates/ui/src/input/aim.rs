@@ -99,7 +99,8 @@ fn follow(doc: &Document, aim: Aim, hit: Option<NodeId>, pos: Vec2) -> Option<Ai
 
 /// A hold for the pointer moving from `from` to `pos`, off the hovered
 /// element onto `hit` (or nothing), toward a target of the hovered chain:
-/// the nearest one it heads for.
+/// the nearest one it heads for. A linked target whose host the pointer
+/// stays inside starts none.
 fn start(doc: &Document, hit: Option<NodeId>, from: Vec2, pos: Vec2) -> Option<Aim> {
 	let held = doc.input.hovered.filter(|&h| doc.contains(h))?;
 	if hit.is_some_and(|h| doc.inclusive_ancestors(h).any(|n| n == held)) {
@@ -117,11 +118,17 @@ fn start(doc: &Document, hit: Option<NodeId>, from: Vec2, pos: Vec2) -> Option<A
 				.computed
 				.is(Property::StencilAim, Keyword::Auto)
 		});
+	// A linked overlay's host is what reveals it: while the pointer stays
+	// inside the host, hover keeps it revealed and nothing needs holding
+	// (a nested element under the pointer may reveal its own).
 	let linked = doc
 		.input
 		.aim_links
 		.iter()
-		.filter(|(_, host)| chain.contains(host))
+		.filter(|&&(_, host)| {
+			chain.contains(&host)
+				&& !hit.is_some_and(|h| doc.inclusive_ancestors(h).any(|n| n == host))
+		})
 		.map(|&(target, _)| target);
 	let mut best: Option<Aim> = None;
 	for target in declared.chain(linked) {
