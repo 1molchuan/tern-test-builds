@@ -1689,10 +1689,6 @@ pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPoli
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	stencil_secrets::boot(mode);
 	let headless = mode == Mode::Headless;
-	#[cfg(desktop)]
-	if !headless {
-		stencil_trace::freeze::watch();
-	}
 	// Listing the installed font families is a round trip to the font
 	// server: beside the boot, before the first text layout needs it.
 	#[cfg(target_os = "macos")]

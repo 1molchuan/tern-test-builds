@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 - A working tab's title shimmer was barely visible in light themes, and the open tab's dimmed too far
 - Reduced stalls while redrawing windows with many styled panes and controls
+- Slow startup no longer counts as a freeze before the first window is ready for input
 - Tern could crash while editing a canvas text as its pane redrew, such as when switching to the phone layout
 
 #### macOS

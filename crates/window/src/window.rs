@@ -1616,9 +1616,12 @@ impl<D: Doc> DocWindow<D> {
 			self.sync_backing = false;
 			tracing::debug!("presented first frame on new window backing");
 		}
-		// The window is up once its first frame shows.
+		// The next turn can take input. A drawn but unpresented frame
+		// must not mark the launch interactive or arm freeze reporting.
 		if presented == Presented::Shown && matches!(self.setup, Setup::Pending) {
 			self.setup = Setup::Done;
+			#[cfg(native)]
+			host.proxy().wake();
 		}
 		#[cfg(target_os = "android")]
 		host.startup_frame(presented == Presented::Shown);
@@ -1770,10 +1773,6 @@ impl<D: Doc> DocWindow<D> {
 		}
 		if scene.is_some_and(|pass| pass.drawn) {
 			self.record(sample, at, more);
-			#[cfg(native)]
-			if self.perf.frames() == 1 {
-				host.proxy().wake();
-			}
 		} else {
 			self.perf.idle(more, Some(at));
 		}
@@ -1815,7 +1814,9 @@ impl<D: Doc> DocWindow<D> {
 		)
 	)]
 	fn turn(&mut self, host: &mut Host) {
-		if self.perf.turn() {
+		if matches!(self.setup, Setup::Done) && self.perf.turn() {
+			#[cfg(desktop)]
+			stencil_trace::freeze::watch();
 			#[cfg(any(target_os = "macos", windows))]
 			host.launched();
 		}
@@ -2589,11 +2590,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			});
 		} else if drawn {
 			self.record(sample, time.now, more);
-			// The launch is interactive at the run loop's next turn.
-			#[cfg(native)]
-			if self.perf.frames() == 1 {
-				host.proxy().wake();
-			}
 		} else {
 			self.perf.idle(more, Some(time.now));
 		}
