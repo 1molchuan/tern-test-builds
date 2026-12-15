@@ -4,8 +4,8 @@
    painted. What floats over its cards (chevrons, the scrubber's name) is solid, never a second
    glass. The status row
    before it floats above it, as with no tray. What omp
-   docks between the tray and the composer (its queue) shows above the tray instead, under the
-   status row (`.sf-tray-low` below), so the tray always joins the composer; without a composer
+   docks between the tray and the composer (an older omp's queue) shows above the tray instead,
+   under the status row (`.sf-tray-low` below), so the tray always joins the composer; without a composer
    at all (`.closed`) it closes on its own bottom. 64px cards that meet the composer; when they
    overflow (`.over`) a 12px lane under them holds a 3px scrubber that maps every card; the
    closer look's 152px panel opens over the cards (`.peek`), the tray growing upward. The chat

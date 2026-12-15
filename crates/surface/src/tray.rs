@@ -26,11 +26,12 @@
 //! the status row right before it floats above it, as with no tray, and the
 //! context line rides the box's top edge ([`ride`]), `.under` keeping its
 //! labels' band clear of whatever shows above. The tray always joins the
-//! composer: what omp docks between the tray and the composer (its queue) shows
-//! above the tray, under the status row (the tray, the composer's dock child
-//! and what follows it carry `.sf-tray-low`, `order: 1` in the dock's flex
-//! column). `.closed` only without a composer: the tray then closes with its
-//! own bottom radius instead of tucking behind it.
+//! composer: what omp docks between the tray and the composer (an older
+//! omp's queue) shows above the tray, under the status row (the tray, the
+//! composer's dock child and what follows it carry `.sf-tray-low`,
+//! `order: 1` in the dock's flex column). `.closed` only without a
+//! composer: the tray then closes with its own bottom radius instead of
+//! tucking behind it.
 //!
 //! Widths ([`fit`]): every card is at least [`MIN_CARD`] wide, `k = ⌊row
 //! width / MIN_CARD⌋` cards a page (one under [`NARROW`]); when all fit they
@@ -2833,8 +2834,9 @@ fn unride(ui: &mut UiDocument, dock: NodeId) -> bool {
 /// The tier the pane has room for (see [`Tier`]): the pane is what the
 /// layer covers; the composer's dock child (`floor`) and what follows it
 /// take it from the composer's top to the pane's bottom, and what omp docks
-/// between the tray and the composer (its queue), which shows above the
-/// tray's header ([`sync`]), takes its own height and the dock's gap too.
+/// between the tray and the composer (an older omp's queue), which shows
+/// above the tray's header ([`sync`]), takes its own height and the dock's
+/// gap too.
 fn tier(ui: &mut UiDocument, regions: [NodeId; 3], root: NodeId, floor: Option<NodeId>) -> Tier {
 	let pane = ui.box_size(regions[2]).h;
 	let (Some(parent), Some(after), true) = (ui.parent(root), floor, pane > 0.0) else {
@@ -3059,10 +3061,10 @@ pub fn sync(cx: &mut Cx<'_>) -> bool {
 			changed = true;
 		}
 	}
-	// The tray always joins the composer: what omp docks between them (its
-	// queue) shows above the tray instead, under the status row. The tray,
-	// and the composer's child and what follows it, take `order: 1`; the
-	// ones in between keep their place before.
+	// The tray always joins the composer: what omp docks between them (an
+	// older omp's queue) shows above the tray instead, under the status
+	// row. The tray, and the composer's child and what follows it, take
+	// `order: 1`; the ones in between keep their place before.
 	let floor_at = floor.and_then(|f| kids.iter().position(|&k| k == f));
 	let lift = shown && !phone && floor_at.is_some();
 	for (i, &k) in kids.iter().enumerate() {
