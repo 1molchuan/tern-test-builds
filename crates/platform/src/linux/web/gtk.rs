@@ -86,6 +86,7 @@ api! {
 		fn gtk_init_check(*mut c_int, *mut *mut *mut c_char) -> c_int;
 		fn gtk_offscreen_window_new() -> *mut c_void;
 		fn gtk_offscreen_window_get_surface(*mut c_void) -> *mut c_void;
+		fn gtk_window_set_mnemonic_modifier(*mut c_void, c_uint);
 		fn gtk_container_add(*mut c_void, *mut c_void);
 		fn gtk_widget_show(*mut c_void);
 		fn gtk_widget_hide(*mut c_void);
@@ -820,6 +821,11 @@ impl Engine {
 			if window.is_null() {
 				return Err(stencil_i18n::tr!("web_error.gtk_window").into_owned());
 			}
+			// No mnemonic modifier: a focus-in event would otherwise ask
+			// GDK's X11 input backend for the pointer state over this
+			// window, whose XID field holds a cairo surface for offscreen
+			// windows, and the X error (BadWindow) ends the process.
+			(gtk.gtk_window_set_mnemonic_modifier)(window, 0);
 			(gtk.gtk_container_add)(window, raw);
 			(gtk.gtk_widget_set_size_request)(raw, 1, 1);
 			let engine = (&raw const *self).cast_mut().cast();
