@@ -222,3 +222,6 @@ ur = "لکھنے والا تھریڈ موجود نہیں: {detail}"
 vi = "không có luồng ghi: {detail}"
 zh-Hans = "无写入线程：{detail}"
 zh-Hant = "無寫入執行緒：{detail}"
+
+[profile.summary_already_recording]
+en = "a profile is already recording"

@@ -131,6 +131,8 @@ pub mod profile;
 pub mod ring;
 #[cfg(native)]
 mod sample;
+#[cfg(native)]
+pub mod summary;
 
 #[cfg(native)]
 pub use crash::crash_context;

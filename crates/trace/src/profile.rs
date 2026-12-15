@@ -24,6 +24,13 @@
 //! `Profile`, then `ProfileChunk`s of call-tree nodes and samples), which
 //! Perfetto draws as each thread's samples and flame graphs. [`counter`]
 //! values become counter tracks (`C`), such as the GPU time of each frame.
+//! Fields a span records after it was entered ride on its end (`E`), whose
+//! arguments trace viewers merge into the slice.
+//!
+//! [`start_summary`] records the same spans and stacks without a file: its
+//! writer folds them into a [`Summary`] ([`crate::summary`]), for an app's
+//! background profiling. One recording runs at a time; a trace started
+//! meanwhile takes over and drops the summary.
 
 use std::{
 	fmt::{self, Write as _},
@@ -55,7 +62,11 @@ use tracing_subscriber::{
 	registry::LookupSpan,
 };
 
-use crate::{dependency_level, max_level, native::HOME};
+use crate::{
+	dependency_level, max_level,
+	native::HOME,
+	summary::{self, Summary},
+};
 
 /// Bytes after which a profile stops by itself.
 const LIMIT: u64 = 1 << 30;
@@ -99,15 +110,18 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 		.parse::<Targets>()
 		.map_err(|e| format!("{directives:?}: {e}"))?;
 	let mut open = OPEN.lock();
-	if let Some(open) = open.as_ref() {
+	if let Some(Open::Trace { path, .. }) = open.as_ref() {
 		return Err(stencil_i18n::tr!(
 			"profile.already_recording",
-			path = open.path.display().to_string()
+			path = path.display().to_string()
 		));
+	}
+	if let Some(Open::Summary { generation, writer }) = open.take() {
+		take_over(generation, writer);
 	}
 	let finishing = || stencil_i18n::tr!("profile.finishing").into_owned();
 	let mut capture = CAPTURE.try_lock().ok_or_else(finishing)?;
-	if capture.is_some() {
+	if capture.is_some() || SUMMARY.lock().is_some() {
 		return Err(finishing());
 	}
 	fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -133,7 +147,7 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 		.spawn(move || write_until_stopped(generation, sampler));
 	match spawned {
 		Ok(writer) => {
-			*open = Some(Open { path: path.clone(), generation, writer });
+			*open = Some(Open::Trace { path: path.clone(), generation, writer });
 			Ok(path)
 		},
 		Err(e) => {
@@ -147,13 +161,114 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	}
 }
 
-/// Stops the recording profile (`None` when none records): nothing more is
-/// recorded, and its writer finishes the file on its own thread.
+/// Stops the recording profile (`None` when none records, a summary
+/// included): nothing more is recorded, and its writer finishes the file on
+/// its own thread.
 pub fn stop() -> Option<Stopping> {
-	let Open { path, writer, .. } = OPEN.lock().take()?;
+	let Open::Trace { path, writer, .. } = OPEN.lock().take_if(|open| open.is_trace())? else {
+		return None;
+	};
 	end_recording();
 	writer.thread().unpark();
 	Some(Stopping { path, writer })
+}
+
+/// Starts a summary recording, folded in memory into a [`Summary`].
+///
+/// It sees what the default directives allow (as [`start`] with `None`),
+/// without a file ([`crate::summary`]); events, span fields and counters are
+/// not kept. A trace started meanwhile ([`start`]) takes over and drops it.
+///
+/// # Errors
+/// [`init`](crate::init) has not run, a profile or summary is already
+/// recording, the last one's writer is still finishing, or the writer
+/// thread cannot start.
+pub fn start_summary() -> Result<(), String> {
+	let home = HOME
+		.get()
+		.ok_or_else(|| stencil_i18n::tr!("profile.not_initialized").into_owned())?;
+	let filter = home
+		.profile
+		.parse::<Targets>()
+		.map_err(|e| format!("{:?}: {e}", home.profile))?;
+	let mut open = OPEN.lock();
+	if open.is_some() {
+		return Err(stencil_i18n::tr!("profile.summary_already_recording").into_owned());
+	}
+	let finishing = || stencil_i18n::tr!("profile.finishing").into_owned();
+	if CAPTURE.try_lock().ok_or_else(finishing)?.is_some() {
+		return Err(finishing());
+	}
+	let mut summary = SUMMARY.lock();
+	if summary.is_some() {
+		return Err(finishing());
+	}
+	let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+	*summary = Some((generation, summary::Builder::new(now())));
+	drop(summary);
+	let dependencies = dependency_level(&filter, &home.ours);
+	SUMMARIZING.store(true, Ordering::Relaxed);
+	set_filter(Some(filter));
+	crate::native::set_profile_dependencies(Some(dependencies));
+	RECORDING.store(generation, Ordering::Relaxed);
+	let sampler = crate::sample::start()
+		.inspect_err(|e| tracing::warn!(error = %e, "the summary records no stack samples"))
+		.ok();
+	let spawned = Builder::new("stencil-profile", Qos::Utility)
+		.spawn(move || summarize_until_stopped(generation, sampler));
+	match spawned {
+		Ok(writer) => {
+			*open = Some(Open::Summary { generation, writer });
+			Ok(())
+		},
+		Err(e) => {
+			end_recording();
+			SUMMARY.lock().take();
+			Err(stencil_i18n::tr!("profile.no_writer", detail = e.to_string()))
+		},
+	}
+}
+
+/// Stops the summary recording (`None` when none records: none started, or
+/// a trace took over); its writer finishes the [`Summary`] on its own
+/// thread.
+pub fn stop_summary() -> Option<Summarizing> {
+	let Open::Summary { writer, .. } = OPEN.lock().take_if(|open| !open.is_trace())? else {
+		return None;
+	};
+	end_recording();
+	writer.thread().unpark();
+	Some(Summarizing { writer })
+}
+
+/// Whether a summary (not a trace) records ([`start_summary`]).
+pub fn summarizing() -> bool {
+	SUMMARIZING.load(Ordering::Relaxed)
+}
+
+/// A stopped summary whose writer is naming its stacks ([`stop_summary`]).
+#[derive(Debug)]
+pub struct Summarizing {
+	writer: JoinHandle<Option<Summary>>,
+}
+
+impl Summarizing {
+	/// Waits for the summary; `None` when the writer did not finish it (a
+	/// trace took over, the process exited, or the writer panicked).
+	pub fn wait(self) -> Option<Summary> {
+		self.writer.join().ok().flatten()
+	}
+}
+
+/// Ends summary `generation` for a trace about to start: drops what it
+/// folded and waits for its writer, so its sampler is gone before the
+/// trace's starts.
+fn take_over(generation: u64, writer: JoinHandle<Option<Summary>>) {
+	SUMMARY.lock().take_if(|(number, _)| *number == generation);
+	end_recording();
+	writer.thread().unpark();
+	let _ = writer.join();
+	tracing::debug!("a trace took over the summary recording");
 }
 
 /// A stopped profile whose file its writer is finishing ([`stop`]).
@@ -211,7 +326,7 @@ pub fn number() -> Option<u64> {
 /// profile records; nothing otherwise. Perfetto draws each series over the
 /// timeline as the track `<track> <series>` (`frame gpu_ms`).
 pub fn counter(track: &'static str, series: &'static str, value: f64) {
-	if active() {
+	if active() && !summarizing() {
 		push(Mark { at: now(), kind: Kind::Counter(track, series, value) });
 	}
 }
@@ -219,21 +334,25 @@ pub fn counter(track: &'static str, series: &'static str, value: f64) {
 /// Marks the profile stopped and has the recorder see nothing again.
 fn end_recording() {
 	RECORDING.store(0, Ordering::Relaxed);
+	SUMMARIZING.store(false, Ordering::Relaxed);
 	set_filter(None);
 	crate::native::set_profile_dependencies(None);
 }
 
-/// The file the recording profile writes to.
+/// The file the recording profile writes to (`None` for a summary).
 pub fn recording() -> Option<PathBuf> {
-	OPEN.lock().as_ref().map(|open| open.path.clone())
+	match OPEN.lock().as_ref()? {
+		Open::Trace { path, .. } => Some(path.clone()),
+		Open::Summary { .. } => None,
+	}
 }
 
 /// Has the recording profile's writer write its marks so far out now (the
 /// file stays open), without waiting for it.
 pub(crate) fn flush_soon() {
-	if let Some(open) = OPEN.lock().as_ref() {
+	if let Some(Open::Trace { writer, .. }) = OPEN.lock().as_ref() {
 		FLUSH.store(true, Ordering::Relaxed);
-		open.writer.thread().unpark();
+		writer.thread().unpark();
 	}
 }
 
@@ -251,6 +370,7 @@ pub(crate) fn flush() {
 pub(crate) fn close() {
 	OPEN.lock().take();
 	RECORDING.store(0, Ordering::Relaxed);
+	SUMMARY.lock().take();
 	let capture = CAPTURE.lock().take();
 	if let Some(capture) = capture {
 		capture.finish();
@@ -268,23 +388,48 @@ where
 /// What the recorder sees (`None`: nothing).
 static FILTER: RwLock<Option<Targets>> = RwLock::new(None);
 
-/// The recording profile: its file and writer, while it records. Never
-/// held for long, unlike [`CAPTURE`].
+/// The recording profile or summary and its writer, while it records.
+/// Never held for long, unlike [`CAPTURE`].
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 
-/// A recording profile ([`OPEN`]).
-struct Open {
-	/// Its trace file.
-	path:       PathBuf,
-	/// Which profile it is ([`GENERATION`]).
-	generation: u64,
-	/// Its writer thread.
-	writer:     JoinHandle<Option<Recorded>>,
+/// A recording profile or summary ([`OPEN`]); each is numbered by
+/// [`GENERATION`].
+enum Open {
+	/// A trace ([`start`]).
+	Trace {
+		/// Its file.
+		path:       PathBuf,
+		generation: u64,
+		writer:     JoinHandle<Option<Recorded>>,
+	},
+	/// A summary ([`start_summary`]).
+	Summary { generation: u64, writer: JoinHandle<Option<Summary>> },
+}
+
+impl Open {
+	const fn is_trace(&self) -> bool {
+		matches!(self, Self::Trace { .. })
+	}
+
+	const fn generation(&self) -> u64 {
+		match self {
+			Self::Trace { generation, .. } | Self::Summary { generation, .. } => *generation,
+		}
+	}
 }
 
 /// The open profile's file: its writer holds it while draining and
 /// finishing it, so only the writer, [`flush`] and [`close`] wait for it.
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+
+/// The recording summary ([`start_summary`]) as its writer folds it, with
+/// its [`GENERATION`]; held while folding, so a new recording cannot start
+/// until the writer took what is left of the old one.
+static SUMMARY: Mutex<Option<(u64, summary::Builder)>> = Mutex::new(None);
+
+/// Whether the recording is a summary: the recorder keeps no fields, events
+/// or counters.
+static SUMMARIZING: AtomicBool = AtomicBool::new(false);
 
 /// The recording profile's [`GENERATION`], 0 while none records
 /// ([`number`]).
@@ -379,20 +524,29 @@ fn push(mark: Mark) {
 	let _ = LANE.try_with(|lane| lane.marks.lock().push(mark));
 }
 
+/// Every lane that may hold marks; a finished thread's lane goes once it
+/// is empty.
+fn lanes() -> Vec<Arc<Lane>> {
+	let mut lanes = LANES.lock();
+	lanes.retain(|lane| Arc::strong_count(lane) > 1 || !lane.marks.lock().is_empty());
+	lanes.clone()
+}
+
 /// A span entered or left, an event or a counter's value.
-struct Mark {
+pub(crate) struct Mark {
 	/// When ([`now`]).
-	at:   u64,
+	pub(crate) at:   u64,
 	/// What happened.
-	kind: Kind,
+	pub(crate) kind: Kind,
 }
 
 /// What a [`Mark`] records.
-enum Kind {
+pub(crate) enum Kind {
 	/// A span entered (its callsite), with its fields as JSON members.
 	Begin(&'static Metadata<'static>, Option<Arc<str>>),
-	/// A span left.
-	End,
+	/// A span left, with all its fields when it recorded some since it was
+	/// entered.
+	End(Option<Arc<str>>),
 	/// An event (its callsite): its message and its other fields as JSON
 	/// members.
 	Event(&'static Metadata<'static>, Box<str>, Box<str>),
@@ -401,7 +555,12 @@ enum Kind {
 }
 
 /// A span's fields as JSON members (`"k":v,…`), kept in its extensions.
-struct SpanArgs(Arc<str>);
+struct SpanArgs {
+	members:  Arc<str>,
+	/// Fields were recorded since it was last entered: its end carries
+	/// them.
+	recorded: AtomicBool,
+}
 
 /// The recorder.
 struct Recorder;
@@ -411,28 +570,37 @@ where
 	S: Subscriber + for<'a> LookupSpan<'a>,
 {
 	fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
-		if attrs.fields().is_empty() {
+		if attrs.fields().is_empty() || summarizing() {
 			return;
 		}
 		let mut args = Args::default();
 		attrs.record(&mut args);
 		if let Some(span) = ctx.span(id) {
-			span.extensions_mut().insert(SpanArgs(args.members.into()));
+			span
+				.extensions_mut()
+				.insert(SpanArgs { members: args.members.into(), recorded: AtomicBool::new(false) });
 		}
 	}
 
 	fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
+		if summarizing() {
+			return;
+		}
 		let Some(span) = ctx.span(id) else { return };
 		let mut extensions = span.extensions_mut();
 		let mut args = Args::default();
-		if let Some(SpanArgs(old)) = extensions.remove::<SpanArgs>() {
-			args.members.push_str(&old);
+		if let Some(old) = extensions.remove::<SpanArgs>() {
+			args.members.push_str(&old.members);
 		}
 		values.record(&mut args);
-		extensions.insert(SpanArgs(args.members.into()));
+		extensions
+			.insert(SpanArgs { members: args.members.into(), recorded: AtomicBool::new(true) });
 	}
 
 	fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+		if summarizing() {
+			return;
+		}
 		let at = now();
 		let meta = event.metadata();
 		let mut args = Args::default();
@@ -455,16 +623,28 @@ where
 	fn on_enter(&self, id: &Id, ctx: Context<'_, S>) {
 		let at = now();
 		let Some(span) = ctx.span(id) else { return };
-		let args = span
-			.extensions()
-			.get::<SpanArgs>()
-			.map(|a| Arc::clone(&a.0));
+		let args = span.extensions().get::<SpanArgs>().map(|a| {
+			a.recorded.store(false, Ordering::Relaxed);
+			Arc::clone(&a.members)
+		});
 		push(Mark { at, kind: Kind::Begin(span.metadata(), args) });
 	}
 
-	fn on_exit(&self, _: &Id, _: Context<'_, S>) {
+	fn on_exit(&self, id: &Id, ctx: Context<'_, S>) {
+		let at = now();
 		// `Filtered` has already checked that this ID exists and is enabled.
-		push(Mark { at: now(), kind: Kind::End });
+		let args = if summarizing() {
+			None
+		} else {
+			ctx.span(id).and_then(|span| {
+				span
+					.extensions()
+					.get::<SpanArgs>()
+					.filter(|a| a.recorded.swap(false, Ordering::Relaxed))
+					.map(|a| Arc::clone(&a.members))
+			})
+		};
+		push(Mark { at, kind: Kind::End(args) });
 	}
 }
 
@@ -698,13 +878,7 @@ impl Capture {
 
 	/// Writes every lane's marks since the last drain.
 	fn drain_lanes(&mut self) -> io::Result<()> {
-		let lanes = {
-			let mut lanes = LANES.lock();
-			// A finished thread's lane goes once it is empty.
-			lanes.retain(|lane| Arc::strong_count(lane) > 1 || !lane.marks.lock().is_empty());
-			lanes.clone()
-		};
-		for lane in lanes {
+		for lane in lanes() {
 			let marks = std::mem::take(&mut *lane.marks.lock());
 			if marks.is_empty() {
 				continue;
@@ -718,7 +892,7 @@ impl Capture {
 				self.entry(|e| {
 					let phase = match mark.kind {
 						Kind::Begin(..) => "B",
-						Kind::End => "E",
+						Kind::End(_) => "E",
 						Kind::Event(..) => "i",
 						Kind::Counter(..) => "C",
 					};
@@ -733,7 +907,11 @@ impl Capture {
 								let _ = write!(e, r#","args":{{{args}}}"#);
 							}
 						},
-						Kind::End => {},
+						Kind::End(args) => {
+							if let Some(args) = args {
+								let _ = write!(e, r#","args":{{{args}}}"#);
+							}
+						},
 						Kind::Event(meta, message, args) => {
 							e.push_str(r#","s":"t","name":"#);
 							quote(e, message);
@@ -921,7 +1099,7 @@ fn write_until_stopped(
 		// Unless [`stop`] just took it.
 		if OPEN
 			.lock()
-			.take_if(|open| open.generation == generation)
+			.take_if(|open| open.generation() == generation)
 			.is_some()
 		{
 			end_recording();
@@ -938,6 +1116,46 @@ fn write_until_stopped(
 	drop(sampler);
 	let mut capture = CAPTURE.lock();
 	Some(capture.take_if(|c| c.generation == generation)?.finish())
+}
+
+/// The writer thread of summary `generation`: folds the marks and stacks
+/// into its [`SUMMARY`] every [`INTERVAL`] until it stops; then stops
+/// `sampler`, folds the rest and names the stacks, returning the summary
+/// (`None` when a trace took over or [`close`] dropped it).
+fn summarize_until_stopped(
+	generation: u64,
+	sampler: Option<crate::sample::Running>,
+) -> Option<Summary> {
+	crate::sample::quiet(crate::sample::current_tid());
+	let fold = |builder: &mut summary::Builder| {
+		for lane in lanes() {
+			let marks = std::mem::take(&mut *lane.marks.lock());
+			if !marks.is_empty() {
+				builder.marks(lane.tid, &lane.name, &marks);
+			}
+		}
+		builder.samples(&crate::sample::take());
+	};
+	loop {
+		// [`stop_summary`] and [`take_over`] wake it early.
+		thread::park_timeout(INTERVAL);
+		let mut summary = SUMMARY.lock();
+		let (_, builder) = summary
+			.as_mut()
+			.filter(|(number, _)| *number == generation)?;
+		if RECORDING.load(Ordering::Relaxed) != generation {
+			break;
+		}
+		fold(builder);
+	}
+	// The sampler's last stacks, then the rest under the lock: a new
+	// recording waits for it.
+	drop(sampler);
+	let mut summary = SUMMARY.lock();
+	let (_, mut builder) = summary.take_if(|(number, _)| *number == generation)?;
+	fold(&mut builder);
+	drop(summary);
+	Some(builder.finish(now()))
 }
 
 /// Appends `values` to `out`, comma-separated.
@@ -984,10 +1202,13 @@ mod tests {
 		}
 	}
 
-	/// The only test that records: profiles are process-wide.
+	/// Held by each test that records: recordings are process-wide.
+	static RECORDS: Mutex<()> = Mutex::new(());
+
 	#[test]
 	fn a_profile_is_valid_chrome_json() {
 		const SAMPLES: usize = 64;
+		let _alone = RECORDS.lock();
 		let dir = tempfile::tempdir().expect("dir");
 		let _ = HOME.set(crate::native::Home::scratch(dir.path()));
 		let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer()));
@@ -998,6 +1219,9 @@ mod tests {
 				let _frame = tracing::trace_span!("frame", n = 1_u64, label = "a \"b\"").entered();
 				tracing::trace!(bytes = 3_u64, "read");
 				let _inner = tracing::trace_span!("paint").entered();
+				// Known only once its work is done: its end carries it.
+				let style = tracing::trace_span!("style", restyled = tracing::field::Empty).entered();
+				style.record("restyled", 7_u64);
 			}
 			let worker = dispatch.clone();
 			let spinner = Builder::new("worker", Qos::User)
@@ -1058,7 +1282,13 @@ mod tests {
 			.filter(|e| !["M", "E", "P", "C"].contains(&e["ph"].as_str().unwrap_or_default()))
 			.filter_map(|e| e["name"].as_str())
 			.collect();
-		assert_eq!(names, ["frame", "read", "paint", "job"]);
+		assert_eq!(names, ["frame", "read", "paint", "style", "job"]);
+		assert!(
+			entries
+				.iter()
+				.any(|e| e["ph"] == "E" && e["args"]["restyled"] == 7),
+			"a field recorded after the enter rides on the end"
+		);
 		let counters: Vec<(&str, f64)> = entries
 			.iter()
 			.filter(|e| e["ph"] == "C")
@@ -1128,6 +1358,106 @@ mod tests {
 				.iter()
 				.any(|e| e["name"] == "thread_name" && e["args"]["name"] == "worker")
 		);
+	}
+
+	#[test]
+	fn a_summary_times_spans_and_folds_stacks() {
+		const SAMPLES: u64 = 32;
+		let _alone = RECORDS.lock();
+		let dir = tempfile::tempdir().expect("dir");
+		let _ = HOME.set(crate::native::Home::scratch(dir.path()));
+		let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer()));
+		let summary = tracing::dispatcher::with_default(&dispatch, || {
+			start_summary().expect("start");
+			assert!(start_summary().is_err(), "one recording at a time");
+			assert!(summarizing() && active());
+			assert_eq!(recording(), None, "a summary has no file");
+			assert!(stop().is_none(), "stopping a trace leaves a summary alone");
+			{
+				let _outer = tracing::trace_span!("outer").entered();
+				thread::sleep(Duration::from_millis(5));
+				for _ in 0..2 {
+					let _inner = tracing::trace_span!("inner").entered();
+					thread::sleep(Duration::from_millis(5));
+				}
+			}
+			let worker = dispatch.clone();
+			Builder::new("pool-3", Qos::User)
+				.spawn(move || {
+					tracing::dispatcher::with_default(&worker, || {
+						let _job = tracing::debug_span!("job").entered();
+						let tid = crate::sample::current_tid();
+						let deadline = Instant::now() + Duration::from_secs(10);
+						while SUMMARY
+							.lock()
+							.as_ref()
+							.is_none_or(|(_, builder)| builder.sampled(tid) < SAMPLES)
+						{
+							spin_for_profile(Duration::from_millis(25));
+							assert!(Instant::now() < deadline, "the sampler did not capture the worker");
+						}
+					});
+				})
+				.expect("spawn")
+				.join()
+				.expect("join");
+			let summary = stop_summary()
+				.expect("summarizing")
+				.wait()
+				.expect("summary");
+			assert!(!active() && !summarizing());
+			// A trace takes over a summary, which is then gone.
+			start_summary().expect("start again");
+			let path = start(Some("stencil_trace=trace")).expect("a trace takes over");
+			assert!(!summarizing());
+			assert!(stop_summary().is_none());
+			let stopping = stop().expect("the trace records");
+			assert_eq!(stopping.path(), path);
+			stopping.wait().expect("finished");
+			summary
+		});
+		let span = |name: &str| {
+			summary
+				.threads
+				.iter()
+				.flat_map(|t| &t.spans)
+				.find(|s| s.name == name)
+				.unwrap_or_else(|| panic!("no {name} span"))
+		};
+		let (outer, inner) = (span("outer"), span("inner"));
+		assert_eq!((outer.count, inner.count), (1, 2));
+		assert!(inner.total >= Duration::from_millis(10));
+		assert_eq!(
+			outer.total.checked_sub(outer.own),
+			Some(inner.total),
+			"self time leaves the nested spans out"
+		);
+		assert!(outer.own >= Duration::from_millis(5));
+		let pool = summary
+			.threads
+			.iter()
+			.find(|t| t.name == "pool-*")
+			.expect("the pool's threads fold into one role");
+		assert_eq!(
+			pool
+				.spans
+				.iter()
+				.map(|s| (s.name, s.count))
+				.collect::<Vec<_>>(),
+			[("job", 1)]
+		);
+		assert!(pool.samples >= SAMPLES && pool.busy > 0);
+		assert_eq!(pool.samples, pool.stacks.iter().map(|s| s.samples).sum::<u64>());
+		if cfg!(unix) {
+			assert!(
+				pool.stacks.iter().flat_map(|s| &s.frames).any(|&i| {
+					summary.frames[i as usize]
+						.function
+						.contains("spin_for_profile")
+				}),
+				"stacks name their functions"
+			);
+		}
 	}
 
 	#[test]
