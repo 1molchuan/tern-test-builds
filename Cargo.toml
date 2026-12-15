@@ -1187,7 +1187,11 @@ opt-level = 3
 # frontend checks it 2-2.5x faster (48 s -> 21 s with 8 threads under load).
 # It makes the .rmeta nondeterministic, which costs cache hits only for the
 # binaries and tests above it, and those rebuild whenever it changes anyway.
+# Its code is glue over the framework crates, where the hot loops live, so it
+# builds at opt-level 0: LLVM's passes over its unit tests drop from 131 s to
+# 12 s (the whole unit 158 s -> 62 s) and those tests run no slower.
 [profile.dev.package.stencil-tern]
+opt-level = 0
 rustflags = ["-Zthreads=8"]
 
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
