@@ -572,6 +572,8 @@
 		}
 	}
 }
+/* a git tab's body takes the keys (Focus Changes, Focus Branches & Tags) and shows no ring for it: the theme's outer
+   ring would box the whole pane */
 .ft-tab {
 	position: absolute;
 	z-index: 7;
@@ -583,6 +585,9 @@
 	flex-direction: column;
 	min-height: 0;
 	outline: none;
+	&:focus-visible {
+		box-shadow: none;
+	}
 	.ft.t-changes &.changes,
 	.ft.t-refs &.refs {
 		display: flex;
