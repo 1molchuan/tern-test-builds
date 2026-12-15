@@ -646,93 +646,94 @@
 	}
 }
 
-/* ---------- rename: a popover under <body> (menus.rs), zoomed with the menus below */
+/* ---------- rename (menus.rs open_rename): a menu under <body>, zoomed with the menus below, whose
+   first row is the field itself, like omp's secret prompt (omp-panels.css `omp.hook-select.field`):
+   no box and no ring, its blank value as an italic placeholder, what ↵ does at its end. An offered
+   name (a tab's tidy title) is a row under it. The plate (.sel) is the row ↵ takes; the caret leaves
+   the field while an offer holds it. No title, no key legend: ↵ and Esc say themselves */
 @scope (.tn-rename) {
 	:scope {
-	width: 300px;
-	padding: 10px 10px 8px;
-	display: flex;
-	flex-direction: column;
-	gap: 7px;
-}
-.tn-rename-t {
-	padding: 0 2px;
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--t3);
-}
-/* the name Tidy tab title would give, under the field (menus.rs open_rename): a quiet row a click
-   saves */
-.tn-rename-tidy {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	height: 26px;
-	padding: 0 8px;
-	border-radius: 6px;
-	font-size: 12px;
-	color: var(--t2);
-	.ico {
-		width: 14px;
-		height: 14px;
-		flex: none;
-		color: var(--t3);
+		width: 280px;
+		display: flex;
+		flex-direction: column;
 	}
-	> span {
+	.tn-rename-row,
+	.tn-rename-offer {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		height: var(--menu-row, 24px);
+		padding: 0 9px;
+		border-radius: 7px;
+		font-size: 13px;
+		white-space: nowrap;
+		color: var(--t1);
+		> .ico {
+			flex: none;
+			width: 15px;
+			height: 15px;
+			color: var(--t3);
+		}
+		&.sel {
+			background: var(--row-cur);
+		}
+	}
+	.tn-rename-row {
+		height: 28px;
+		cursor: text;
+		&:not(.sel) .tn-rename-in {
+			caret-color: transparent;
+		}
+	}
+	.tn-rename-slot {
+		flex: 1 1 0;
+		min-width: 0;
+	}
+	.tn-rename-in {
+		box-sizing: border-box;
+		width: 100%;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: none;
+		font: inherit;
+		color: var(--t1);
+		&,
+		&:focus,
+		&:focus-visible {
+			box-shadow: none;
+			outline: none;
+		}
+		&::placeholder {
+			font-style: italic;
+			color: var(--t3);
+		}
+	}
+	.tn-rename-act {
+		flex: none;
+		max-width: 45%;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	&:hover {
-		background: var(--row-cur);
-		color: var(--t1);
-	}
-	&:active {
-		background: var(--row-press);
-	}
-}
-.tn-rename-in {
-	box-sizing: border-box;
-	width: 100%;
-	height: 32px;
-	padding: 0 10px;
-	border-radius: 8px;
-	border: 0;
-	font-size: 13px;
-	color: var(--t1);
-	background: var(--well);
-	/* the field holds focus the whole time it is up: its ring is the focus ring (the kit clears an
-	   input's own, theme.css) */
-	&,
-	&:focus-visible {
-		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/45%),
-			0 0 0 3px rgb(from var(--accent) r g b/12%);
-	}
-}
-/* its legend: the palette footer's at field scale, the keys as keycaps (menus.rs) */
-.tn-rename-s {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	padding: 1px 2px 0;
-	font-size: 12px;
-	color: var(--t3);
-	white-space: nowrap;
-	> span {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-	}
-	.kbd {
-		min-width: 18px;
-		height: 18px;
-		padding: 0 4px;
-		font-size: 11px;
 		color: var(--t3);
 	}
+	.tn-rename-offer {
+		> span {
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		&:hover {
+			background: var(--row-cur);
+		}
+		&:active {
+			background: var(--row-press);
+		}
 	}
+}
+/* the pointer on an offer takes the plate from the field */
+.tn-rename:has(.tn-rename-offer:hover) .tn-rename-row.sel {
+	background: none;
 }
 
 /* ---------- image lightbox (lightbox.rs): the image over a dark scrim, a quiet bar on

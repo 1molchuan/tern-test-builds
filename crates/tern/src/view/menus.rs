@@ -24,10 +24,8 @@ use stencil_math::Vec2;
 use stencil_surface::Misspelling;
 use stencil_termview::GridMenu;
 use stencil_tern_icons::Icon;
-#[cfg(cloud)]
-use stencil_ui::Key;
 use stencil_ui::{
-	Document, Event, Modifiers, NodeId,
+	Document, Event, EventKind, Key, Modifiers, NodeId,
 	input::EditMenu,
 	placement::{Overflow, Side},
 	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
@@ -1621,6 +1619,7 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 		return;
 	};
 	let current = app.session.tab_title(tab);
+	let blank = app.session.auto_title(tab);
 	let tidy = app
 		.session
 		.tidy_name(id)
@@ -1629,7 +1628,7 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 		app,
 		&stencil_i18n::tr!("core.menus.rename_tab_2"),
 		&current,
-		&stencil_i18n::tr!("core.menus.empty_follows_the_pane"),
+		&blank,
 		anchor,
 		Renaming::Tab(id),
 		tidy,
@@ -1648,7 +1647,7 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 		app,
 		&stencil_i18n::tr!("core.menus.rename_session"),
 		&current,
-		&stencil_i18n::tr!("core.menus.empty_keeps_the_name"),
+		&current,
 		anchor,
 		Renaming::Session(id),
 		None,
@@ -1666,11 +1665,16 @@ pub fn rename_host(
 	current: &str,
 ) {
 	close(app);
+	let blank = app
+		.session
+		.host(id)
+		.and_then(crate::session::hosts::Host::own_name)
+		.unwrap_or_default();
 	open_rename(
 		app,
 		&stencil_i18n::tr!("core.menus.rename_host"),
 		current,
-		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
+		&blank,
 		anchor,
 		Renaming::Host(id),
 		None,
@@ -1687,11 +1691,12 @@ pub fn rename_saved_host(
 	current: &str,
 ) {
 	close(app);
+	let blank = spec.name();
 	open_rename(
 		app,
 		&stencil_i18n::tr!("core.menus.rename_host"),
 		current,
-		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
+		&blank,
 		anchor,
 		Renaming::Saved(spec),
 		None,
@@ -1706,21 +1711,25 @@ pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
 		app,
 		&stencil_i18n::tr!("core.menus.new_profile"),
 		"",
-		&stencil_i18n::tr!("core.menus.empty_cancels"),
+		&stencil_i18n::tr!("core.menus.profile_name"),
 		anchor,
 		Renaming::Profile(id),
 		None,
 	);
 }
 
-/// The rename field titled `title` holding `current`, under `anchor`;
-/// `tidy`, a name it suggests under the input (a tab's tidy title), which a
-/// click saves while the input keeps the keys.
+/// The rename field under `anchor`, holding `current`: a menu whose first
+/// row is the field itself, borderless, `blank` (what a blank name gives)
+/// as its italic placeholder and `title` (what ↵ does) at its end; `tidy`,
+/// a name it offers (a tab's tidy title), is a row under it. ↓ and ↑ move
+/// the highlight between them, typing brings it back to the field, and ↵
+/// saves the highlighted one, as a click on the offer does. No title, no
+/// key legend, no buttons: ↵, Esc and a press outside say themselves.
 fn open_rename(
 	app: &mut Tern,
 	title: &str,
 	current: &str,
-	empty: &str,
+	blank: &str,
 	anchor: NodeId,
 	target: Renaming,
 	tidy: Option<String>,
@@ -1738,13 +1747,17 @@ fn open_rename(
 	)
 	.expect("shell menu mount");
 	let ui = &mut app.ui;
-	let mut field = NodeId::default();
+	let (mut row, mut field, mut offer) = (NodeId::default(), NodeId::default(), NodeId::default());
 	let pop = ui!(retain ui, body =>
 		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
-			<div class="tn-rename-t">{title.to_owned()}</div>
-			<div ref={&mut field}></div>
-			if let Some(name) = tidy {
-				<button class="tn-rename-tidy" title={Command::TidyTabTitle.label().into_owned()}
+			<div class="tn-rename-row sel" ref={&mut row}>
+				<i:pen/>
+				<div class="tn-rename-slot" ref={&mut field}></div>
+				<span class="tn-rename-act">{title.to_owned()}</span>
+			</div>
+			if let Some(name) = tidy.clone() {
+				<button class="tn-rename-offer" ref={&mut offer} tabindex="-1"
+					title={Command::TidyTabTitle.label().into_owned()}
 					on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
 					on:click={{
 						let name = name.clone();
@@ -1761,11 +1774,6 @@ fn open_rename(
 					<span>{name.clone()}</span>
 				</button>
 			}
-			<div class="tn-rename-s">
-				<span><span class="kbd">"↵"</span>"save"</span>
-				<span><span class="kbd">"esc"</span>"cancel"</span>
-				<span>{empty.to_owned()}</span>
-			</div>
 		</div>
 	);
 	ui.set_state(pop, target);
@@ -1776,16 +1784,37 @@ fn open_rename(
 			.label(title)
 			.class("tn-rename-in"),
 	);
+	ui.set_attr(edit_root, "placeholder", blank.to_owned());
+	// The highlight: on the field (↵ saves what it holds) or on the offer.
+	let pick = move |doc: &mut Document, offered: bool| {
+		doc.toggle_class(row, "sel", !offered);
+		doc.toggle_class(offer, "sel", offered);
+	};
+	if tidy.is_some() {
+		ui.on_event(edit_root, EventKind::KeyDown, move |doc, ev| {
+			let offered = match ev.key {
+				Some(Key::Down) => true,
+				Some(Key::Up) => false,
+				_ => return,
+			};
+			ev.prevent();
+			pick(doc, offered);
+		});
+	}
 	ui.on_action::<InlineEditAction>(edit_root, move |doc, act| {
 		match act {
 			InlineEditAction::Commit(name) => {
-				let name = name.clone();
+				let name = match &tidy {
+					Some(offered) if doc.has_class(offer, "sel") => offered.clone(),
+					_ => name.clone(),
+				};
 				super::defer(doc, move |app| rename_commit(app, pop, &name));
 			},
 			InlineEditAction::Blur(_) | InlineEditAction::Cancel => {
 				super::defer(doc, move |app| rename_cancel(app, pop));
 			},
-			InlineEditAction::Input(_) | InlineEditAction::Move(..) => {},
+			InlineEditAction::Input(_) => pick(doc, false),
+			InlineEditAction::Move(..) => {},
 		}
 		true
 	});

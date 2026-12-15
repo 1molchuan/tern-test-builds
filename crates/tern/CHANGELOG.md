@@ -90,6 +90,7 @@ versions (`src/changelog.rs`).
 - Scripts without an extension are highlighted and get a language server from their `#!` line
 - File editors use language servers Zed downloaded when the host's PATH has none
 - A block's right-click menu is shorter: Split right and down share one row, its moves sit under Move, and an agent chat's leaves out the terminal's scrollback and Restart shell
+- Renaming a tab, session or host is a plain field in a menu instead of a titled box: a blank name shows what it falls back to, and a tab offers its tidy title under the field (↓ then ↵)
 - On laptops with two graphics chips (Windows and Linux), the Automatic renderer draws with the integrated GPU so the discrete one can sleep; Settings › Advanced › Rendering › Renderer › GPU still picks it
 - Videos fill their player and show their controls on glass over the picture only while you point at it; a video sent with a prompt shows as a small thumbnail at its own shape
 - Under the pointer, the scrollbar of terminals and agent chats stands on a rounded glass platter clear of the pane's edges and the rounded corners of the pane and the window in every layout, instead of a boxed column; in agent chats it ends above the composer, and the prompt ticks rest closer to the edge, sliding into place as you scroll or point at them
@@ -137,7 +138,7 @@ versions (`src/changelog.rs`).
 - A tab's hover card shows each pane's full name, an omp session's title included, wrapping long names instead of cutting them short
 - Holding ⌘ (Ctrl+Shift on Windows and Linux) shows the tab numbers too, as holding ⌥ does
 - The notification center opens on the first finished or waiting item instead of a pane still working
-- A tab's right-click menu is shorter: its moves sit under Move, Rename tab… suggests the tidy title under its field, and a second click on the tab's color removes it
+- A tab's right-click menu is shorter: its moves sit under Move, Tidy tab title waits under Rename tab…'s field, and a second click on the tab's color removes it
 
 #### Remote
 

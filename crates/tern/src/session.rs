@@ -1282,9 +1282,16 @@ impl Session {
 	/// branch's pull request (`name · #123`), since its program no longer
 	/// names it ([`Self::shows_checkout`]).
 	pub fn tab_title(&self, tab: &Tab) -> String {
-		if let Some(name) = &tab.name {
-			return name.clone();
+		match &tab.name {
+			Some(name) => name.clone(),
+			None => self.auto_title(tab),
 		}
+	}
+
+	/// What `tab` is called without a name: its focused leaf's
+	/// [`Pane::label`], with the pull request its checkout is on. The rename
+	/// field shows it as what a blank name gives.
+	pub fn auto_title(&self, tab: &Tab) -> String {
 		let leaf = tab.focused_leaf();
 		let Some(label) = self.pane(leaf).map(Pane::label) else {
 			return String::new();

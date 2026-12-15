@@ -643,6 +643,13 @@ impl HostPlugins {
 }
 
 impl Host {
+	/// The name its address gives it ([`HostSpec::name`]), which a blank
+	/// rename goes back to; `None` for this machine.
+	#[cfg(native)]
+	pub fn own_name(&self) -> Option<String> {
+		self.spec.as_ref().map(HostSpec::name)
+	}
+
 	/// This machine, before its daemon attaches; ids start at `next`, and
 	/// its screens run the built-in lenses `builtin` leaves on.
 	pub(super) fn local(next: u64, builtin: Registry) -> Self {
