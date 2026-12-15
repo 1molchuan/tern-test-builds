@@ -112,6 +112,7 @@ versions (`src/changelog.rs`).
 - The `@` menu's Integrations show a link instead of a plug, and its Computer use and Browser use rows take the Integrations color
 - Diff fences that only add or only remove lines show inline instead of side by side with one half blank; the header still switches them
 - Headings in your messages and a subagent's Shared context are quieter, a step above their text instead of page-title size
+- Files one omp bash run or eval cell changes show as one card of file chips, each with its lines added and removed, that unfolds into each file's diff, instead of a row per file
 - Bash commands in omp chats color their arguments: flags, paths, quoted strings and numbers each take their syntax color
 - Eval rows in omp chats show Python and JavaScript icons instead of language pills
 - After you switch an agent's model, the agent tray names the new model right away, with "(was …)" until it answers

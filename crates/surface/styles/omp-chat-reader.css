@@ -735,7 +735,7 @@
 		color: inherit;
 	}
 
-	/* file rows (inline read groups, lists): pill links that wrap */
+	/* file rows and chips (inline read groups, lists, changed files): pill links that wrap */
 	:scope .sf-tool.inline > .sf-tool-body,
 	:scope .sf-tool-body [data-role='omp.tool.files'] {
 		flex-direction: row;
@@ -746,7 +746,7 @@
 	:scope .sf-tool-body [data-role='omp.tool.files'] > * {
 		flex: 1 1 100%;
 	}
-	:scope .sf-tool-body .sf-row[data-role='omp.tool.file'] {
+	:scope .sf-tool-body .sf-row:is([data-role='omp.tool.file'], [data-role='omp.tool.chip']) {
 		flex: 0 1 auto;
 		min-height: 24px;
 		height: 24px;
@@ -759,18 +759,18 @@
 			box-shadow 0.15s var(--ease),
 			scale 0.3s var(--out);
 	}
-	:scope .sf-tool-body .sf-row[data-role='omp.tool.file']:hover {
+	:scope .sf-tool-body .sf-row:is([data-role='omp.tool.file'], [data-role='omp.tool.chip']):hover {
 		box-shadow: inset 0 0 0 1px var(--l3);
 		transition:
 			box-shadow 0s,
 			scale 0.3s var(--out);
 	}
-	:scope .sf-tool-body .sf-row[data-role='omp.tool.file']:active {
+	:scope .sf-tool-body .sf-row:is([data-role='omp.tool.file'], [data-role='omp.tool.chip']):active {
 		box-shadow: inset 0 0 0 1px var(--l4);
 		scale: 0.97;
 		transition: scale 0.1s var(--out);
 	}
-	:scope .sf-row[data-role='omp.tool.file'] .sf-text {
+	:scope .sf-row:is([data-role='omp.tool.file'], [data-role='omp.tool.chip']) .sf-text {
 		white-space: pre;
 		overflow: hidden;
 		text-overflow: ellipsis;

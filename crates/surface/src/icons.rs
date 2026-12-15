@@ -136,6 +136,7 @@ const ROLES: &[(&str, Icon)] = &[
 	("python", Icon::AppPython),
 	("edit", Icon::Pen),
 	("write", Icon::FilePlus),
+	("changes", Icon::FilesPen),
 	("apply_patch", Icon::Diff),
 	("ast-edit", Icon::Wand),
 	("ast_edit", Icon::Wand),

@@ -1,8 +1,8 @@
 # Third-party icons
 
 The stroke glyphs `tools/icons/lucide.ts` lists are [Lucide](https://lucide.dev)'s, from
-lucide-static 1.91.0, redrawn on the 16-unit grid (some under the set's own names), under this
-license:
+lucide-static 1.91.0, redrawn on the 16-unit grid (some under the set's own names), as is
+`svg/files-pen.svg`, which stacks a sheet behind Lucide's `file-pen`, all under this license:
 
 ```text
 ISC License
