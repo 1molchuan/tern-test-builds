@@ -45,7 +45,6 @@ pub use self::{
 	fallback::fallback,
 	raster::{SizedHandle, glyph_mask, rasterize},
 };
-use super::color;
 use crate::fonts::{
 	Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontSystem, SYSTEM_MONO, SYSTEM_UI, family_key,
 	match_face, width_percent,
@@ -435,22 +434,18 @@ fn face_reference(font: &IDWriteFont) -> Option<IDWriteFontFaceReference> {
 
 type Candidate = (IDWriteFontFaceReference, FaceStyle);
 
-/// The face CSS font matching picks from installed family `family`, plus
-/// whether italic must be synthesized. DirectWrite's simulated faces are
+type Candidates = SmallVec<[Candidate; 8]>;
+
+/// Installed family `family`'s faces. DirectWrite's simulated faces are
 /// left out: this crate synthesizes italic itself and bold never.
-fn family_font(
-	family: &IDWriteFontFamily,
-	weight: f32,
-	italic: bool,
-	width: f32,
-) -> Option<(IDWriteFontFaceReference, bool, bool)> {
+fn family_faces(family: &IDWriteFontFamily) -> Candidates {
 	// SAFETY: plain getter on a live family.
 	let count = unsafe { family.GetFontCount() };
 	let set = family.cast::<IDWriteFontFamily2>().ok().and_then(|family| {
 		// SAFETY: plain getter on a live family.
 		unsafe { family.GetFontSet() }.ok()
 	});
-	let faces: SmallVec<[Candidate; 8]> = (0..count)
+	(0..count)
 		// SAFETY: `index` is below the font count; plain getters on a live font.
 		.filter_map(|index| unsafe {
 			let font = family.GetFont(index).ok()?;
@@ -469,9 +464,30 @@ fn family_font(
 			};
 			Some((face, style))
 		})
-		.collect();
-	let ((face, style), synthetic) = match_face(&faces, |(_, style)| *style, weight, italic, width)?;
-	Some((face.clone(), style.italic, synthetic))
+		.collect()
+}
+
+/// The face CSS font matching picks among `faces`, mapped into `fonts`,
+/// plus whether italic must be synthesized. Matching reads metadata only,
+/// so a winner whose file cannot be read (deleted, on a drive gone offline)
+/// gives way to the next best instead of losing the family.
+fn pick(
+	fonts: &mut FontSystem,
+	mut faces: Candidates,
+	weight: f32,
+	italic: bool,
+	width: f32,
+) -> Option<(FaceId, bool)> {
+	while let Some(((face, style), synthetic)) =
+		match_face(&faces, |(_, style)| *style, weight, italic, width)
+	{
+		if let Some(id) = load(fonts, face.clone(), style.italic) {
+			return Some((id, synthetic));
+		}
+		let failed = face.as_raw();
+		faces.retain(|(face, _)| face.as_raw() != failed);
+	}
+	None
 }
 
 /// DirectWrite exposes weight, stretch and style as decimal strings in a
@@ -495,23 +511,16 @@ fn number(set: &IDWriteFontSet, index: u32, property: DWRITE_FONT_PROPERTY_ID) -
 	)
 }
 
-/// The face CSS font matching picks at `weight` and style among the
-/// installed faces whose GDI family name (`name` ID 1: `JetBrainsMono NFM`,
-/// the short name Nerd Fonts give Windows; `… NFM Light` holds only the
-/// Light faces) or else PostScript name is `name`, found through the system
-/// font set (Windows 10); with whether it is italic and whether italic must
-/// be synthesized. The family models list neither name.
-fn named_face(
-	fonts: &IDWriteFontSet,
-	name: &str,
-	weight: f32,
-	italic: bool,
-	width: f32,
-) -> Option<(IDWriteFontFaceReference, bool, bool)> {
+/// The installed faces whose GDI family name (`name` ID 1: `JetBrainsMono
+/// NFM`, the short name Nerd Fonts give Windows; `… NFM Light` holds only
+/// the Light faces), then those whose PostScript name is `name`, found
+/// through the system font set (Windows 10). The family models list neither
+/// name.
+fn named_faces<'a>(fonts: &'a IDWriteFontSet, name: &str) -> impl Iterator<Item = Candidates> + 'a {
 	let name = HSTRING::from(name);
 	[DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME]
 		.into_iter()
-		.find_map(|id| {
+		.filter_map(move |id| {
 			let property = DWRITE_FONT_PROPERTY {
 				propertyId:    id,
 				propertyValue: PCWSTR(name.as_ptr()),
@@ -519,10 +528,10 @@ fn named_face(
 			};
 			// SAFETY: the property's strings outlive the call; indices are
 			// below the count.
-			let faces: SmallVec<[Candidate; 4]> = unsafe {
+			unsafe {
 				let found = fonts.GetMatchingFonts2(&[property]).ok()?;
 				let set = found.cast::<IDWriteFontSet1>().ok();
-				(0..found.GetFontCount())
+				let faces = (0..found.GetFontCount())
 					.filter_map(|index| {
 						let face = found.GetFontFaceReference(index).ok()?;
 						if face.GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE {
@@ -540,17 +549,15 @@ fn named_face(
 						};
 						Some((face, style))
 					})
-					.collect()
-			};
-			let ((face, style), synthetic) =
-				match_face(&faces, |(_, style)| *style, weight, italic, width)?;
-			Some((face.clone(), style.italic, synthetic))
+					.collect();
+				Some(faces)
+			}
 		})
 }
 
 /// Installed family `name` at CSS `weight` and style, plus whether italic
 /// must be synthesized; failing that, the faces whose GDI family name or
-/// PostScript name it is ([`named_face`]). The system UI and monospace keys
+/// PostScript name it is ([`named_faces`]). The system UI and monospace keys
 /// have no installed counterpart here: they resolve through
 /// [`FontSystem::alias`].
 pub fn system(
@@ -564,11 +571,14 @@ pub fn system(
 		return None;
 	}
 	let collection = collection()?;
-	let (face, italic_face, synthetic) = collection
+	let family = collection
 		.family(&family_key(name))
-		.and_then(|family| family_font(&family, weight, italic, width))
-		.or_else(|| named_face(collection.set.as_ref()?, name, weight, italic, width))?;
-	load(fonts, face, italic_face).map(|face| (face, synthetic))
+		.map(|family| family_faces(&family));
+	let named = collection.set.iter().flat_map(|set| named_faces(set, name));
+	family
+		.into_iter()
+		.chain(named)
+		.find_map(|faces| pick(fonts, faces, weight, italic, width))
 }
 
 /// Font file (loader identity, reference key) and face index: what a loaded
@@ -741,7 +751,7 @@ mod tests {
 	use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_SIMULATIONS_NONE, IDWriteFactory3};
 	use windows_core::{HSTRING, Interface};
 
-	use super::{Catalog, Collection, dwrite, family_font, load, named_face};
+	use super::{Catalog, Collection, dwrite, family_faces, named_faces, pick};
 	use crate::fonts::{FontSystem, family_key};
 
 	/// A private DirectWrite collection, without changing the machine's fonts.
@@ -774,7 +784,7 @@ mod tests {
 			Catalog { current: Some(Arc::clone(&before)), generation: 0, checked: None };
 		assert!(!before.listing().iter().any(|family| family.name == name));
 		assert!(before.family(&key).is_none());
-		assert!(named_face(before.set.as_ref().unwrap(), name, 400.0, false, 100.0).is_none());
+		assert!(named_faces(before.set.as_ref().unwrap(), name).all(|faces| faces.is_empty()));
 
 		catalog.publish(None);
 		assert_eq!(catalog.generation, 0);
@@ -783,13 +793,11 @@ mod tests {
 		let after = catalog.current.unwrap();
 		assert!(after.listing().iter().any(|family| family.name == name));
 		let family = after.family(&key).unwrap();
-		let (regular, ..) = family_font(&family, 400.0, false, 100.0).unwrap();
-		let (gdi, italic, synthetic) =
-			named_face(after.set.as_ref().unwrap(), name, 400.0, true, 100.0).unwrap();
-		assert!(!italic && synthetic);
 		let mut fonts = FontSystem::new();
-		let id = load(&mut fonts, regular, false).unwrap();
-		assert_eq!(load(&mut fonts, gdi, italic), Some(id));
+		let (id, _) = pick(&mut fonts, family_faces(&family), 400.0, false, 100.0).unwrap();
+		let gdi = named_faces(after.set.as_ref().unwrap(), name)
+			.find_map(|faces| pick(&mut fonts, faces, 400.0, true, 100.0));
+		assert_eq!(gdi, Some((id, true)), "the regular face, italic synthesized");
 		let face = &mut fonts.faces[id as usize];
 		let glyph = face.glyph('A');
 		assert_ne!(glyph, 0);

@@ -706,11 +706,13 @@ pub struct SizedFont {
 	pub platform: SizedHandle,
 }
 
-/// Resolution of one system family per (rounded weight, italic): face and
-/// synthetic italic, or the [`backend::installed_generation`] of a miss,
-/// retried once the installed fonts change (a font installed while the app
-/// runs resolves without a restart).
-type WeightCache = HashMap<(u16, bool, u32), Result<(FaceId, bool), u64>>;
+/// Resolution of one system family per (rounded weight, italic, width):
+/// face and synthetic italic, or `None` for a miss, with the
+/// [`backend::installed_generation`] it was made at. Both are redone once the
+/// installed fonts change: a font installed while the app runs resolves
+/// without a restart, and a match made without it (DirectWrite matches
+/// against its previous snapshot while it rebuilds one) picks it.
+type WeightCache = HashMap<(u16, bool, u32), (Option<(FaceId, bool)>, u64)>;
 
 /// A family entry matched to a face.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -847,8 +849,9 @@ pub struct FontSystem {
 	/// italic.
 	system:                   HashMap<String, WeightCache>,
 	/// Face names that name no family ([`FontSystem::face_name`]) → how they
-	/// read, or the [`backend::installed_generation`] of a miss.
-	face_names:               HashMap<String, Result<FaceName, u64>>,
+	/// read (`None` for a miss), with the [`backend::installed_generation`]
+	/// that reading was made at.
+	face_names:               HashMap<String, (Option<FaceName>, u64)>,
 	/// Installed faces the DirectWrite or portable backend loaded (CoreText
 	/// keeps them itself).
 	#[cfg(not(coretext))]
@@ -1267,6 +1270,12 @@ impl FontSystem {
 			.push(Registration::Alias { family, to: to.to_owned() });
 		self.derived.clear();
 		self.cascade += 1;
+	}
+
+	/// Counts changes to the installed fonts: [`Self::families`] lists anew
+	/// once it moves.
+	pub fn installed_generation(&self) -> u64 {
+		backend::installed_generation()
 	}
 
 	/// Every family a family list can name, sorted by name: the registered
@@ -2050,13 +2059,12 @@ impl FontSystem {
 	fn face_name(&mut self, name: &str, weight: f32, italic: bool, width: f32) -> Option<Resolved> {
 		let installed = backend::installed_generation();
 		let read = match self.face_names.get(name) {
-			Some(Ok(read)) => read.clone(),
-			Some(Err(missed)) if *missed == installed => return None,
+			Some((read, at)) if *at == installed => read.clone()?,
 			_ => {
 				let read = self.read_face_name(name);
 				self
 					.face_names
-					.insert(name.to_owned(), read.clone().ok_or(installed));
+					.insert(name.to_owned(), (read.clone(), installed));
 				read?
 			},
 		};
@@ -2148,10 +2156,10 @@ impl FontSystem {
 		};
 		let key = (weight.round().clamp(0.0, 1000.0) as u16, italic, width.to_bits());
 		let installed = backend::installed_generation();
-		match self.system.get(name).and_then(|entries| entries.get(&key)) {
-			Some(Ok(found)) => return Some(*found),
-			Some(Err(missed)) if *missed == installed => return None,
-			_ => {},
+		if let Some(&(found, at)) = self.system.get(name).and_then(|entries| entries.get(&key))
+			&& at == installed
+		{
+			return found;
 		}
 		let found = backend::system(self, name, weight, italic, width);
 		if found.is_none() {
@@ -2163,7 +2171,7 @@ impl FontSystem {
 			.system
 			.entry(name.to_owned())
 			.or_default()
-			.insert(key, found.ok_or(installed));
+			.insert(key, (found, installed));
 		found
 	}
 

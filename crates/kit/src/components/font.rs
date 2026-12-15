@@ -172,22 +172,29 @@ struct PickerState {
 /// rows show, in order.
 struct Open {
 	/// The `.pop.font-pop`.
-	pop:      NodeId,
+	pop:        NodeId,
 	/// The list of families.
-	list:     ListboxHandle,
+	list:       ListboxHandle,
 	/// The specimen under it.
-	specimen: NodeId,
+	specimen:   NodeId,
 	/// Every family, in the rows' order.
-	families: Rc<[FamilyInfo]>,
+	families:   Rc<[FamilyInfo]>,
+	/// The installed fonts `families` lists
+	/// ([`FontSystem::installed_generation`]).
+	generation: u64,
+	/// Which families the rows show.
+	which:      Show,
 }
 
 impl Clone for Open {
 	fn clone(&self) -> Self {
 		Self {
-			pop:      self.pop,
-			list:     self.list,
-			specimen: self.specimen,
-			families: Rc::clone(&self.families),
+			pop:        self.pop,
+			list:       self.list,
+			specimen:   self.specimen,
+			families:   Rc::clone(&self.families),
+			generation: self.generation,
+			which:      self.which,
 		}
 	}
 }
@@ -473,6 +480,12 @@ fn show(doc: &mut Document, input: NodeId, which: Show) {
 		Some(open) => open,
 		None => mount_list(doc, input, picker, anchor),
 	};
+	if let Some(open) = doc
+		.state_mut::<PickerState>(input)
+		.and_then(|s| s.open.as_mut())
+	{
+		open.which = which;
+	}
 	let text = doc.input_value(input).to_owned();
 	let caret = doc.node(input).input().caret();
 	let (_, name) = entry(&text, caret, picker.list);
@@ -505,6 +518,7 @@ fn show(doc: &mut Document, input: NodeId, which: Show) {
 
 /// Builds `input`'s list (empty) under `anchor` and marks it open.
 fn mount_list(doc: &mut Document, input: NodeId, picker: FontPicker, anchor: NodeId) -> Open {
+	let generation = doc.fonts.installed_generation();
 	let families: Rc<[FamilyInfo]> = ordered(doc.fonts.families(), picker.kind).into();
 	let body = doc.body();
 	let pop = doc.create(Tag::Div);
@@ -512,7 +526,6 @@ fn mount_list(doc: &mut Document, input: NodeId, picker: FontPicker, anchor: Nod
 	doc.add_class(pop, "font-pop");
 	doc.set_attr(pop, "part", "list");
 	doc.append(body, pop);
-	let names = Rc::clone(&families);
 	let list = Listbox::new(Vec::new())
 		.class("font-list")
 		.input(input)
@@ -521,8 +534,13 @@ fn mount_list(doc: &mut Document, input: NodeId, picker: FontPicker, anchor: Nod
 		.virtual_rows(true)
 		.matcher(rank)
 		.row_slot(move |doc, node, i| {
-			if let Some(family) = names.get(i).filter(|family| !family.symbol) {
-				face(doc, node, &family.name);
+			let name = doc
+				.state::<PickerState>(input)
+				.and_then(|s| s.open.as_ref()?.families.get(i))
+				.filter(|family| !family.symbol)
+				.map(|family| family.name.clone());
+			if let Some(name) = name {
+				face(doc, node, &name);
 			}
 		})
 		.mount(doc, pop);
@@ -544,11 +562,41 @@ fn mount_list(doc: &mut Document, input: NodeId, picker: FontPicker, anchor: Nod
 		.dismiss(PopoverDismiss::Light { invoker: Some(invoker) })
 		.attach_with(doc, pop, move |doc| dismiss(doc, input, pop));
 	doc.add_class(anchor, "open");
-	let open = Open { pop, list, specimen, families };
+	// Checked on every frame while the list stays up; released with `pop`.
+	doc.after_work_for(pop, move |doc| {
+		relist(doc, input, pop);
+		false
+	});
+	let open = Open { pop, list, specimen, families, generation, which: Show::All };
 	if let Some(s) = doc.state_mut::<PickerState>(input) {
 		s.open = Some(open.clone());
 	}
 	open
+}
+
+/// Lists the families anew in `input`'s open list `pop` once the installed
+/// fonts change: opening the list can be what starts the check that finds a
+/// newly installed family, whose listing lands frames later.
+fn relist(doc: &mut Document, input: NodeId, pop: NodeId) {
+	let generation = doc.fonts.installed_generation();
+	let Some((kind, which)) = doc.state::<PickerState>(input).and_then(|s| {
+		let open = s
+			.open
+			.as_ref()
+			.filter(|open| open.pop == pop && open.generation != generation)?;
+		Some((s.picker.kind, open.which))
+	}) else {
+		return;
+	};
+	let families = ordered(doc.fonts.families(), kind).into();
+	if let Some(open) = doc
+		.state_mut::<PickerState>(input)
+		.and_then(|s| s.open.as_mut())
+	{
+		open.families = families;
+		open.generation = generation;
+	}
+	show(doc, input, which);
 }
 
 /// Draws a row's name (`row`'s `.ck-label`) in family `name` (not for a

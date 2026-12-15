@@ -124,6 +124,21 @@ fn installed_families_resolve_by_name_with_loose_spacing() {
 }
 
 #[test]
+fn a_face_installed_later_replaces_the_one_matched_without_it() {
+	let dir = FontDir::new("installed-later", &[]);
+	let install = |file: &str| {
+		std::fs::copy(Path::new(ASSETS).join(file), dir.0.join(file)).unwrap();
+		assert_eq!(stencil_text::register_font_folder(&dir.0), 1);
+	};
+	install("IoskeleyMonoTerm-Regular.ttf");
+	let mut fonts = FontSystem::new();
+	let medium = TextStyle { weight: 500.0, ..style(&["Ioskeley Mono Term"]) };
+	assert_eq!(fonts.resolved_face(&medium).as_deref(), Some("Ioskeley Mono Term"));
+	install("IoskeleyMonoTerm-Medium.ttf");
+	assert_eq!(fonts.resolved_face(&medium).as_deref(), Some("Ioskeley Mono Term Medium"));
+}
+
+#[test]
 fn face_names_pick_an_installed_family_s_face() {
 	let regular = format!("{ASSETS}/IoskeleyMonoTerm-Regular.ttf");
 	let medium = format!("{ASSETS}/IoskeleyMonoTerm-Medium.ttf");
