@@ -402,8 +402,9 @@ pub use accesskit;
 #[cfg(target_os = "linux")]
 pub use agent::repair_login_agent;
 pub use agent::{
-	Agent, AgentError, Daemon, agent_process, daemon_registered, login_agent_registered,
-	open_login_items, register_daemon, register_login_agent, start_agent, unregister_login_agent,
+	Agent, AgentError, Daemon, agent_process, background_process, daemon_registered,
+	login_agent_registered, open_login_items, register_daemon, register_login_agent, start_agent,
+	unregister_login_agent,
 };
 #[cfg(windows)]
 pub use agent::{login_command, register_login_command, unregister_login_command};

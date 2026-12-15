@@ -483,3 +483,27 @@ mod tests {
 		assert_eq!(spawn(&refused), Spawn::Failed("OS_REASON_CODESIGNING"));
 	}
 }
+
+/// [`crate::background_process`]: `TransformProcessType` to a background
+/// application, which LaunchServices lists as `BackgroundOnly`.
+pub fn background_process() {
+	#[repr(C)]
+	struct ProcessSerialNumber {
+		high: u32,
+		low:  u32,
+	}
+	/// `kCurrentProcess`.
+	const CURRENT_PROCESS: u32 = 2;
+	/// `kProcessTransformToBackgroundApplication`.
+	const TO_BACKGROUND: u32 = 2;
+	#[link(name = "ApplicationServices", kind = "framework")]
+	unsafe extern "C" {
+		fn TransformProcessType(psn: *const ProcessSerialNumber, transform: u32) -> i32;
+	}
+	let psn = ProcessSerialNumber { high: 0, low: CURRENT_PROCESS };
+	// SAFETY: a valid serial number for this process and a defined transform.
+	let status = unsafe { TransformProcessType(&raw const psn, TO_BACKGROUND) };
+	if status != 0 {
+		tracing::debug!(status, "background process transform refused");
+	}
+}

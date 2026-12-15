@@ -418,3 +418,19 @@ pub fn login_agent_registered(agent: &Agent) -> Result<bool, AgentError> {
 		Err(AgentError::Unavailable)
 	}
 }
+
+/// Makes this process a background-only one for the rest of its life: an
+/// agent or server running the app's own executable (macOS). Without it,
+/// the first window-server contact (a screen share's capture, a pasteboard
+/// or display query) can register it with LaunchServices as a second
+/// foreground copy of the app: a second Dock icon that bounces, and
+/// `open -a` failing because the app looks already running. Call it first
+/// thing, before anything talks to the window server. No effect elsewhere.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "the macOS body asks the system")
+)]
+pub fn background_process() {
+	#[cfg(target_os = "macos")]
+	crate::mac::agent::background_process();
+}

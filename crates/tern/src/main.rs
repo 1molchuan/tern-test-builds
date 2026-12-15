@@ -246,8 +246,11 @@ fn main() -> ExitCode {
 	// every pane and connection, past the 256 a launchd service may open:
 	// they raise their open-file limit (and give shells the one they found,
 	// `stencil_os::open_files`). Commands that run and exit keep it.
+	// The daemon and the servers run Tern's own executable but are never
+	// the app: no Dock icon, and `open -a Tern` still opens the window.
 	let outcome = match command.as_deref() {
 		Some("daemon") => {
+			stencil_platform::background_process();
 			#[cfg(unix)]
 			stencil_os::open_files::raise();
 			stencil_tern::daemon::main()
@@ -256,12 +259,14 @@ fn main() -> ExitCode {
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		Some(stencil_tern::tray::COMMAND) => stencil_tern::tray::main(),
 		Some("remote") => {
+			stencil_platform::background_process();
 			#[cfg(unix)]
 			stencil_os::open_files::raise();
 			stencil_tern::daemon::remote::main()
 		},
 		#[cfg(hosts)]
 		Some("web") => {
+			stencil_platform::background_process();
 			#[cfg(unix)]
 			stencil_os::open_files::raise();
 			stencil_tern::daemon::web::main()
