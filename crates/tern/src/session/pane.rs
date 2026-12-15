@@ -191,6 +191,10 @@ pub struct Pane {
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
 	pub end_on_success:       bool,
+	/// The shell it runs on this machine (the Shell setting's program, else
+	/// the login shell); empty on a remote host, whose daemon picks its own
+	/// ([`Pane::shell`]).
+	pub(super) shell:         String,
 	/// Whether `title` only names `cwd` ([`echoes_dir`]) as last worked out,
 	/// with what it was worked out from: it reads the home directory and
 	/// this machine's name, which a frame asking every pane's label must
@@ -417,6 +421,7 @@ impl Pane {
 			plugin: None,
 			tmux: None,
 			end_on_success: false,
+			shell: String::new(),
 			echo: RefCell::new(None),
 			place: RefCell::new(None),
 			surface_facts: None,
@@ -894,7 +899,7 @@ impl Pane {
 			.command
 			.as_deref()
 			.and_then(|c| c.split_whitespace().next())
-			.unwrap_or_else(|| profile::shell());
+			.unwrap_or_else(|| self.shell());
 		if program.is_empty() {
 			return place.to_owned();
 		}
@@ -906,8 +911,18 @@ impl Pane {
 	pub fn program_name(&self) -> String {
 		self
 			.front_word()
-			.unwrap_or_else(|| word_base(profile::shell()))
+			.unwrap_or_else(|| word_base(self.shell()))
 			.to_owned()
+	}
+
+	/// The shell it runs: the one it started in on this machine, else (a
+	/// remote host's, its daemon's to pick) this machine's login shell.
+	pub(crate) fn shell(&self) -> &str {
+		if self.shell.is_empty() {
+			profile::shell()
+		} else {
+			&self.shell
+		}
 	}
 
 	/// [`Self::program_name`] of a terminal block, borrowed (`cargo`,
@@ -920,7 +935,7 @@ impl Pane {
 		Some(
 			self
 				.front_word()
-				.unwrap_or_else(|| word_base(profile::shell())),
+				.unwrap_or_else(|| word_base(self.shell())),
 		)
 		.filter(|word| !word.is_empty())
 	}

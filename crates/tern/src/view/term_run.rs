@@ -439,7 +439,7 @@ fn shell_name(pane: &Pane) -> String {
 		.command
 		.as_deref()
 		.and_then(|c| c.split_whitespace().next())
-		.unwrap_or_else(|| crate::profile::shell());
+		.unwrap_or_else(|| pane.shell());
 	program.rsplit('/').next().unwrap_or(program).to_owned()
 }
 

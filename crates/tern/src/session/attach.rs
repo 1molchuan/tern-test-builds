@@ -1798,6 +1798,13 @@ impl Session {
 		let tag = |id: u64| tagged(host, id);
 		let shown = self.tab().map(|t| t.id);
 		let config = profile::config(self.looks.theme, self.looks.scrollback, self.host_lenses(host));
+		// This machine's daemon started its shells in the Shell setting's;
+		// a remote host's daemon picks its own.
+		let shell = if hosts::on_this_machine(host) {
+			self.settings.shell_program()
+		} else {
+			String::new()
+		};
 		let mut old: Vec<Pane> = self
 			.panes
 			.extract_if(.., |p| host_of(p.id) == host)
@@ -1815,7 +1822,10 @@ impl Session {
 				tag(id),
 				AssertUnwindSafe(|| restore_pane(host, saved, &mut old, &daemon, &config)),
 			);
-			if let Some(pane) = restored {
+			if let Some(mut pane) = restored {
+				if pane.shell.is_empty() {
+					pane.shell.clone_from(&shell);
+				}
 				self.panes.push(pane);
 			} else {
 				// Its program goes on in the daemon, out of this window.
@@ -2489,6 +2499,12 @@ impl Session {
 				},
 				Update::Link(link) => {
 					if self.link_changed(host, link) {
+						// The connection reached may be a daemon that started or
+						// took over meanwhile, back on its host's settings: it
+						// draws this window's look again, as on joining.
+						if !cfg!(wasm) {
+							self.tell_looks(&daemon);
+						}
 						#[cfg(native)]
 						daemon.set_plugin_locale(&self.plugin.locale);
 						self.relist(host);

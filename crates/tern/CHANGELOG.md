@@ -85,6 +85,7 @@ versions (`src/changelog.rs`).
 - An omp chat at max thinking, a zoomed pane, an open draft and an idle Carly no longer keep animating, so an idle window uses no GPU
 - Browser blocks under the parked-pane pile stay live instead of turning into a blurred or black picture; the cards show through the page
 - `git status` counts a file whose name has spaces as one file instead of one per word
+- Tabs and window titles name the shell you picked in Settings, such as fish, instead of your login shell
 
 #### omp & agent chats
 
@@ -125,6 +126,10 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - A `scroll` node's thumb no longer flashes when the plugin scrolls it with the `scroll` op
+
+#### Remote
+
+- Remote panes keep your prompt style after the host's Tern restarts or updates, instead of falling back to the imported prompt
 
 ## 0.9.56
 

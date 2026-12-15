@@ -1538,6 +1538,7 @@ impl Session {
 		// account's login shell): an empty program, which that host's
 		// daemon resolves and starts with its login flags.
 		let program = if here { program } else { String::new() };
+		pane.shell.clone_from(&program);
 		let args = pane.args(&program);
 		// A shell block's first prompt shows at once and takes what is typed
 		// before the shell is up.
