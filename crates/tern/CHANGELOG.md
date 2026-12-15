@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 - Reduced stalls while redrawing windows with many styled panes and controls
 - Tern could crash while editing a canvas text as its pane redrew, such as when switching to the phone layout
 
+#### macOS
+
+- Tern could appear unresponsive and refuse to open from the Dock or Finder while a background service was running
+
 #### Windows
 
 - Typing in the font picker could freeze Tern for several seconds
