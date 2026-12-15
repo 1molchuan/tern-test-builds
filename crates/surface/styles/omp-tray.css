@@ -1307,9 +1307,13 @@
 			/* cards in a row that settled alike: one glyph, their count after it */
 			&.stack {
 				display: inline-flex;
-				gap: 2px;
+				gap: 3px;
 				width: auto;
 				padding: 0 4px 0 1px;
+				/* the check's 45° turn draws 2px past its 4.5px box on both sides */
+				> .sf-fg[data-g='done'] {
+					margin-inline: 2px;
+				}
 			}
 			> .sf-tray-pip-n {
 				font: 500 11px/14px var(--sans);

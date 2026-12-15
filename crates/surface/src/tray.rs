@@ -157,11 +157,12 @@
 //! `order` keeps them first, so they never move as the row's own words come
 //! and go), `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]
 //! [data-waiting][.stack]…, button.sf-tray-more]`: a dot per card
-//! ([`sync_dots`], in the cards' order as the scrubber's segments, the
-//! settled ones quiet), cards in a row that settled alike (done, stopped)
-//! sharing one, as does the done card, with how many they stand for after
-//! its glyph (`.stack >
-//! span.sf-tray-pip-n`, [`dot_slots`]), at most [`MAX_DOTS`] dots then a
+//! ([`sync_dots`], in the cards' order as the scrubber's segments) while any
+//! is queued, running or failed, the settled ones (done, stopped) having
+//! none; once every card has settled, those in a row that settled alike
+//! share one, as does the done card, with how many they stand for after its
+//! glyph (`.stack >
+//! span.sf-tray-pip-n`, [`dot_runs`]), at most [`MAX_DOTS`] dots then a
 //! `+N` pill (its title how many more);
 //! the tray mounts them again when the status row they sat in went
 //! ([`live_dots`]); resting on a dot
@@ -219,7 +220,7 @@
 //! going back there ([`crate::View::tray_focused`]). Nothing in the tray
 //! opens omp's agents hub.
 
-use std::fmt::NumBuffer;
+use std::{fmt::NumBuffer, ops::Range};
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
@@ -489,9 +490,10 @@ pub struct Tray {
 	tier:        Tier,
 	/// The dots tier's dots, in order.
 	pips:        Vec<NodeId>,
-	/// The dot of card `i`, for the cards that have one ([`dot_slots`]).
-	dotted:      Vec<NodeId>,
-	/// Cards left without a dot ([`MAX_DOTS`]), which the `+N` stands for.
+	/// Each card that has a dot ([`dot_runs`]) with it, in card order.
+	dotted:      Vec<(usize, NodeId)>,
+	/// Cards the [`MAX_DOTS`] cap left without a dot, which the `+N` stands
+	/// for.
 	hidden:      usize,
 	/// The dots tier's card shows; when it goes once the pointer left (ms).
 	float_open:  bool,
@@ -573,6 +575,13 @@ impl Tray {
 	fn sel_index(&self) -> Option<usize> {
 		let sel = self.sel.as_deref()?;
 		self.cards.iter().position(|c| c.id == sel)
+	}
+
+	/// The dot of card `i`, if it has one ([`dot_runs`]).
+	fn dot_of(&self, i: usize) -> Option<NodeId> {
+		self.dotted
+			.iter()
+			.find_map(|&(card, el)| (card == i).then_some(el))
 	}
 
 	/// Whether keyboard focus is in the row.
@@ -1857,14 +1866,14 @@ fn keydown(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event) -> Vec
 		// The dots tier moves along its dots, the card floating over each.
 		Key::Left | Key::Right | Key::Home | Key::End if t.tier == Tier::Dots => {
 			if let Some(last) = t.dotted.len().checked_sub(1) {
-				let pos = at.filter(|&a| a <= last);
+				let pos = at.and_then(|a| t.dotted.iter().position(|&(card, _)| card == a));
 				let to = match (key, pos) {
 					(Key::Left, Some(p)) => p.saturating_sub(1),
 					(Key::Right, Some(p)) => (p + 1).min(last),
 					(Key::End, _) => last,
 					_ => 0,
 				};
-				t.sel = Some(t.cards[to].id.clone());
+				t.sel = Some(t.cards[t.dotted[to].0].id.clone());
 				draw(ui, t);
 			}
 			(Vec::new(), Then::Stay)
@@ -2179,7 +2188,7 @@ fn roll(ui: &mut UiDocument, t: &mut Tray, ev: &mut Event, d: f32) {
 /// The card of the dot `target` is in.
 fn dot_at(ui: &UiDocument, t: &Tray, target: NodeId) -> Option<usize> {
 	ui.inclusive_ancestors(target)
-		.find_map(|n| t.dotted.iter().position(|&el| el == n))
+		.find_map(|n| t.dotted.iter().find_map(|&(card, el)| (el == n).then_some(card)))
 }
 
 /// Where window x `x` falls on the scrubber, in cards (`0..n`).
@@ -2364,10 +2373,10 @@ fn back_to_main(st: &mut State, ui: &mut UiDocument, id: &str, ev: &Event) -> bo
 fn seat(ui: &mut UiDocument, t: &Tray, sel: Option<usize>) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let open = t.tier == Tier::Dots && (t.float_open || t.focused(ui));
-	let dot = sel.and_then(|i| t.dotted.get(i).copied());
+	let dot = sel.and_then(|i| t.dot_of(i));
 	let open = open && dot.is_some();
 	ui.toggle_class(d.root, "float-open", open);
-	for &el in &t.dotted {
+	for &(_, el) in &t.dotted {
 		ui.toggle_class(el, "on", open && Some(el) == dot);
 	}
 	let seated: Vec<NodeId> = ui
@@ -2408,18 +2417,17 @@ fn seat(ui: &mut UiDocument, t: &Tray, sel: Option<usize>) {
 	}
 }
 
-/// The dots tier's dots: one per card, in the cards' order (the program's,
-/// as the cards and the scrubber show them), so dot `i` is card `i`'s. At
-/// most [`MAX_DOTS`], then `+N` naming how many more. Nothing at all without
-/// cards, or in another tier.
+/// The dots tier's dots ([`dot_runs`]), in the cards' order (the program's,
+/// as the cards and the scrubber show them). At most [`MAX_DOTS`], then `+N`
+/// naming how many more. Nothing at all without cards, or in another tier.
 fn sync_dots(ui: &mut UiDocument, t: &mut Tray) {
 	let Some((root, dots, more)) = t.dom.as_ref().map(|d| (d.root, d.dots, d.more)) else {
 		return;
 	};
 	let shown = t.tier == Tier::Dots && !t.phone && !ui.has_class(root, "sf-hidden");
 	let cards: &[Card] = if shown { &t.cards } else { &[] };
-	let slots = dot_slots(cards.iter().map(|c| c.status));
-	let wanted = slots.last().map_or(0, |&k| k + 1);
+	let (runs, hidden) = dot_runs(cards);
+	let wanted = runs.len();
 	while t.pips.len() > wanted {
 		if let Some(el) = t.pips.pop() {
 			ui.remove(el);
@@ -2434,10 +2442,8 @@ fn sync_dots(ui: &mut UiDocument, t: &mut Tray) {
 		ui.insert_before(dots, el, Some(more));
 		t.pips.push(el);
 	}
-	let mut first = 0;
-	for (run, &el) in slots.chunk_by(|a, b| a == b).zip(&t.pips) {
-		let shared = &cards[first..first + run.len()];
-		first += run.len();
+	for (run, &el) in runs.iter().zip(&t.pips) {
+		let shared = &cards[run.clone()];
 		let c = &shared[0];
 		let n = shared.iter().map(|c| c.count).sum();
 		mark_status(ui, el, c);
@@ -2461,8 +2467,12 @@ fn sync_dots(ui: &mut UiDocument, t: &mut Tray) {
 		ui.set_attr(el, "title", "");
 		stack(ui, el, n);
 	}
-	t.dotted = slots.iter().map(|&k| t.pips[k]).collect();
-	t.hidden = cards.len() - slots.len();
+	t.dotted = runs
+		.iter()
+		.zip(&t.pips)
+		.flat_map(|(run, &el)| run.clone().map(move |card| (card, el)))
+		.collect();
+	t.hidden = hidden;
 	ui.toggle_class(more, "sf-hidden", t.hidden == 0);
 	ui.set_text(more, &format!("+{}", t.hidden));
 	ui.set_attr(more, "title", tr!("tray.more_cards", count = t.hidden));
@@ -2470,31 +2480,38 @@ fn sync_dots(ui: &mut UiDocument, t: &mut Tray) {
 	ui.toggle_class(dots, "sf-hidden", cards.is_empty());
 }
 
-/// The dot each card has in the dots tier ([`sync_dots`]) for the cards in
-/// `states`' order, up to the first one left without (`slots[i]` is card
-/// `i`'s): a dot of its own for each, except that cards in a row that
-/// settled alike (done, stopped) share one, at most [`MAX_DOTS`] dots. Seven
-/// finished agents are one ✓ with their count, not seven ticks.
-fn dot_slots(states: impl IntoIterator<Item = Status>) -> Vec<usize> {
-	let mut slots = Vec::new();
-	let mut run = None;
-	for s in states {
-		let settled = matches!(s, Status::Done | Status::Stopped);
-		if let Some(&last) = slots.last()
-			&& settled
-			&& run == Some(s)
-		{
-			slots.push(last);
-			continue;
+/// The dots the dots tier shows ([`sync_dots`]), each as the cards it stands
+/// for, and how many cards the [`MAX_DOTS`] cap left without one.
+///
+/// While any card is queued, running or failed those are the dots, one
+/// each: the settled ones (done, stopped) have none. Once every card has
+/// settled, cards in a row that settled alike share one. Seven finished
+/// agents are one ✓ with their count, not seven ticks.
+fn dot_runs(cards: &[Card]) -> (Vec<Range<usize>>, usize) {
+	let settled = |c: &Card| matches!(c.status, Status::Done | Status::Stopped);
+	let active = !cards.iter().all(settled);
+	let mut runs: Vec<Range<usize>> = Vec::new();
+	let mut hidden = 0;
+	for (i, c) in cards.iter().enumerate() {
+		if settled(c) {
+			if active {
+				continue;
+			}
+			if let Some(run) = runs.last_mut()
+				&& run.end == i
+				&& cards[run.start].status == c.status
+			{
+				run.end += 1;
+				continue;
+			}
 		}
-		let next = slots.last().map_or(0, |&k| k + 1);
-		if next == MAX_DOTS {
-			break;
+		if runs.len() == MAX_DOTS {
+			hidden += 1;
+		} else {
+			runs.push(i..i + 1);
 		}
-		slots.push(next);
-		run = settled.then_some(s);
 	}
-	slots
+	(runs, hidden)
 }
 
 /// Writes how many dot `el` stands for (its cards, the done card's agents)
@@ -2575,10 +2592,10 @@ fn take_focus(ui: &mut UiDocument, t: &mut Tray) {
 	}
 	// In the dots tier the keyboard starts on the first dot.
 	if t.tier == Tier::Dots
-		&& !t.dotted.is_empty()
-		&& t.sel_index().is_none_or(|i| i >= t.dotted.len())
+		&& let Some(&(first, _)) = t.dotted.first()
+		&& t.sel_index().is_none_or(|i| t.dot_of(i).is_none())
 	{
-		t.sel = Some(t.cards[0].id.clone());
+		t.sel = Some(t.cards[first].id.clone());
 	}
 	if let Some(i) = t.sel_index() {
 		select(ui, t, i, Reveal::Nearest);

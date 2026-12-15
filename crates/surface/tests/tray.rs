@@ -445,8 +445,8 @@ fn a_short_pane_shows_a_dot_per_card_in_card_order() {
 	assert_eq!(tier(&p), "tier-dots");
 	assert_eq!(
 		dots(&p),
-		["running", "done", "queued", "queued", "failed", "stopped", "running"],
-		"as the cards and their scrubber segments, never by state"
+		["running", "queued", "queued", "failed", "running"],
+		"as the cards and their scrubber segments, never by state; the settled ones have none while others are active"
 	);
 	p.frame(json!([["set", "a", {"status": "done"}], ["set", "q", {"status": "done"}],
 		["set", "c", {"status": "done"}], ["set", "d", {"status": "stopped"}],
@@ -1351,6 +1351,24 @@ fn entering_the_dots_starts_on_the_first_dot_every_time() {
 }
 
 #[test]
+fn dots_stand_for_the_cards_that_have_one_while_settled_cards_have_none() {
+	let mut p = pane(&[("s", "done"), ("a", "running"), ("t", "stopped"), ("c", "running")]);
+	room(&mut p, tray::ROW_H - 1.0);
+	bump(&mut p, 1);
+	assert_eq!(dots(&p), ["running", "running"]);
+	assert_eq!(selected(&p).as_deref(), Some("a"), "the keyboard starts on the first dot's card");
+	key(&mut p, Key::Right);
+	assert_eq!(selected(&p).as_deref(), Some("c"), "→ passes the card without a dot");
+	key(&mut p, Key::Left);
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[1];
+	let r = p.app.ui.rect(dot).raw();
+	p.move_to(r.center());
+	p.sync();
+	assert_eq!(selected(&p).as_deref(), Some("c"), "the second dot is the fourth card's");
+}
+
+#[test]
 fn the_row_keeps_the_navigation_keys_and_gives_the_keyboard_back_on_down_and_tab() {
 	let mut p = four();
 	room(&mut p, 400.0);
@@ -1759,7 +1777,7 @@ fn the_done_card_counts_as_the_agents_it_stands_for() {
 		.into_iter()
 		.map(|el| ui.text_content(el))
 		.collect();
-	assert_eq!(pips, ["", "", "9"], "the finished agent and the done card's eight share a ✓");
+	assert_eq!(pips, ["", ""], "no ✓ for the finished agents while two still run");
 }
 
 #[test]
