@@ -121,12 +121,14 @@ boundary *args:
 # Run every workspace test (nextest + doctests).
 [group('test')]
 test: (assets test_assets) && (doctest "--workspace")
-    cargo nextest run --workspace --locked --no-tests=pass
+    # --tests keeps unit and integration tests without linking ordinary examples
+    # (including Tern's remote_bench). Clippy checks them with --all-targets.
+    cargo nextest run --workspace --tests --locked --no-tests=pass
 
 # Run tests for a single crate, e.g. `just test-pkg stencil-term`.
 [group('test')]
 test-pkg pkg: (assets test_assets) && (doctest "-p" pkg)
-    cargo nextest run -p {{ pkg }} --locked --no-tests=pass
+    cargo nextest run -p {{ pkg }} --tests --locked --no-tests=pass
 
 # Fuzz Rust patch decoding or generation with ASan (apply, roundtrip).
 [group('test')]

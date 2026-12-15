@@ -185,7 +185,6 @@ SERIAL_PREBUILDS = [
     "check",
     "tern-sdk-tests",
     "clippy",
-    "tern-it-tests",
     "tests",
 ]
 GLIBC_PREBUILD = "linux-x86_64"
@@ -450,9 +449,9 @@ def prebuild(p: Pins, sha: str, stage_minutes: int) -> str:
     signing secrets, so macOS bundles are ad-hoc signed and not notarized and
     the APK is debug-signed; Windows legs with LLVM 20 first on PATH; the
     runner `.env`'s TERN_MACOS_SDK and JAVA_HOME), `cargo check --workspace`,
-    the tern-sdk tests and ci.yml's `linux` job (`just clippy`, then its
-    test build: stencil-tern's `it` test first, then `just test`'s nextest,
-    whose build is `cargo test --no-run`, with mold through COMPILER_PATH).
+    the tern-sdk tests and ci.yml's `linux` job (`just clippy`, then the
+    workspace test targets `just test` passes to nextest, with mold through
+    COMPILER_PATH).
     After the first, a pre-build starts only within `stage_minutes` of the
     step's start; the glibc leg's background build is waited for."""
     return f"""set -eux
@@ -506,7 +505,6 @@ package() {{
 	sudo rm -rf "/tmp/stencil-dist/$target"
 }}
 llvm20=PATH=/usr/lib/llvm-20/bin:$PATH
-mold=COMPILER_PATH=/usr/libexec/mold
 
 run web web
 glibc=
@@ -525,9 +523,11 @@ run android-arm64 package android-arm64
 run android-x86_64 package android-x86_64
 run check cargo check --workspace --locked
 run tern-sdk-tests cargo test -p tern-sdk --locked --no-run
-run clippy env "$mold" cargo clippy --workspace --all-targets --locked
-run tern-it-tests env "$mold" cargo test -p stencil-tern --test it --no-run --locked
-run tests env "$mold" cargo test --workspace --locked --no-run
+# Match ci.yml: the checkout pins incremental on even under CI, and Cargo
+# cannot reuse those units for the non-incremental Linux gate.
+export CARGO_INCREMENTAL=0 COMPILER_PATH=/usr/libexec/mold
+run clippy cargo clippy --workspace --all-targets --locked
+run tests cargo test --workspace --tests --locked --no-run
 if [[ -n $glibc ]]; then
 	if ! wait "$glibc"; then
 		tail -n 300 /tmp/glibc.log
