@@ -532,13 +532,22 @@ fn status_long(lines: &[OutputLine]) -> Option<Status> {
 
 /// Takes the untracked or ignored paths `rows` listed under `area`: one per
 /// line, or packed into columns with `column.ui` ([`parse::packed`]).
+///
+/// Git leaves spaces in these paths unquoted, so a lone `a b c.png` reads as
+/// three columns. Git sorts the list, so columns that read out of order were
+/// blanks inside paths: the rows are then one path each.
 fn list_paths(s: &mut Status, area: Option<usize>, rows: &mut Vec<&str>) {
 	let (a, change) = match area {
 		Some(a @ UNTRACKED) => (a, ("untracked", "muted")),
 		Some(a @ IGNORED) => (a, ("ignored", "muted")),
 		_ => return,
 	};
-	s.sections[a].extend(parse::packed(rows).iter().map(|p| entry(change, p)));
+	let packed = parse::packed(rows);
+	if packed.is_sorted_by(|x, y| x < y) {
+		s.sections[a].extend(packed.iter().map(|p| entry(change, p)));
+	} else {
+		s.sections[a].extend(rows.iter().map(|p| entry(change, p)));
+	}
 	rows.clear();
 }
 
@@ -1715,6 +1724,19 @@ mod tests {
 			"d2/bb.just",
 			"d2/cccccc.txt",
 			"my file.txt",
+		]);
+	}
+
+	/// Without `column.ui` each row is one path, spaces and all, even when the
+	/// words of different rows line up.
+	#[test]
+	fn untracked_paths_with_spaces_stay_whole() {
+		let out = "On branch main\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\tart/active and inactive game graphic buttons.png\n\tart/my notes.txt\n\tart/my plans.txt\n";
+		let v = view(lens("git status"), out, 0).unwrap();
+		assert_eq!(labels(section_of(&v, "untracked")), [
+			"art/active and inactive game graphic buttons.png",
+			"art/my notes.txt",
+			"art/my plans.txt",
 		]);
 	}
 
