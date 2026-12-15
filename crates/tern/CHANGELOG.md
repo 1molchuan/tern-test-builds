@@ -182,6 +182,7 @@ versions (`src/changelog.rs`).
 - `ssh -X` and X programs in Tern's panes find the display's login cookie on desktops that keep it outside `~/.Xauthority`
 - The tray icon is sharper on scaled KDE panels
 - Questions such as deleting a browser profile show in Tern's own dialog when neither zenity nor kdialog is installed, instead of doing nothing
+- Clicks in browser blocks land where you click when the interface font size isn't the default
 
 #### Plugins
 

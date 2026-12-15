@@ -1172,8 +1172,8 @@ impl Surface {
 						time,
 						modifiers(held, buttons),
 						button,
-						x,
-						y,
+						at.x,
+						at.y,
 						if pressed { clicks.max(1) } else { 0 },
 					)
 				},
