@@ -5,12 +5,15 @@
 //! recording around it is kept. Paint-only effects promote the element;
 //! layer effects (opacity, transforms, filters, shadows), which the
 //! recording around a root draws, promote the smallest box holding it.
-//! Promotion is all or nothing per enclosing root, and demotes a second
-//! after the effect stops. A root that continuously repaints unrelated
-//! content records the effect with it at no extra cost, while a promoted
-//! element would add a canvas to draw each frame. Promotion under such a
-//! root pauses until it is calm ([`Load`]). Scrolling and virtual items'
-//! independent mount and update cadence do not count toward this load.
+//! A promoted element demotes a second after the effect stops. A root that
+//! continuously repaints unrelated content records the effect with it at no
+//! extra cost, while a promoted element would add a canvas to draw each
+//! frame. Promotion under such a root pauses until it is calm ([`Load`]).
+//! An effect no promotion isolates repaints the root on its ticks, which
+//! count toward that load: one that moves now and then (a star's hop every
+//! few seconds) leaves the root calm, and the effects promoted beside it
+//! isolated, in between. Scrolling and virtual items' independent mount and
+//! update cadence do not count toward this load.
 
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
@@ -146,21 +149,21 @@ impl Load {
 	}
 }
 
-/// The targets under one enclosing root.
+/// The targets under one enclosing root. An endless effect under it that
+/// no target isolates adds none: its repaints count toward the root's load
+/// ([`Load`]) as any other repaint of the root does.
 struct Group {
 	/// The enclosing root.
 	root:    NodeId,
 	/// What to promote under it.
 	targets: SmallVec<[NodeId; 4]>,
-	/// Some endless effect under it cannot be isolated.
-	failed:  bool,
 	/// A repaint of the surrounding recording in the previous build.
 	busy:    bool,
 }
 
 impl Group {
 	fn can_promote(&self) -> bool {
-		!self.failed && self.targets.len() <= MAX_PER_ROOT
+		!self.targets.is_empty() && self.targets.len() <= MAX_PER_ROOT
 	}
 }
 
@@ -493,14 +496,14 @@ fn assess_groups(doc: &Document, p: &Promotion, sources: &[Source], groups: &mut
 			.iter()
 			.position(|g| g.root == root)
 			.unwrap_or_else(|| {
-				groups.push(Group { root, targets: SmallVec::new(), failed: false, busy: false });
+				groups.push(Group { root, targets: SmallVec::new(), busy: false });
 				groups.len() - 1
 			});
 		let g = &mut groups[at];
-		match target {
-			Some(t) if !g.targets.contains(&t) => g.targets.push(t),
-			Some(_) => {},
-			None => g.failed = true,
+		if let Some(t) = target
+			&& !g.targets.contains(&t)
+		{
+			g.targets.push(t);
 		}
 	}
 	for g in groups {
@@ -512,7 +515,8 @@ fn assess_groups(doc: &Document, p: &Promotion, sources: &[Source], groups: &mut
 
 /// Marks the groups for which the last build repainted something the root
 /// records that no promotion would isolate. A target stops the walk even
-/// in a failed group, and an enclosing root counts its own repaints but
+/// in a group that cannot promote, and an enclosing root counts its own
+/// repaints but
 /// stops the walk to roots above it, even if it isn't itself a barrier.
 /// Virtual containers also stop the load walk: remounting an item or
 /// streaming into it is not evidence that the region around it remains busy.
@@ -744,21 +748,23 @@ mod tests {
 		doc.append(target, dirty);
 		let mut p = Promotion {
 			groups: vec![
-				Group { root: outer, targets: smallvec![target], failed: false, busy: false },
+				Group { root: outer, targets: smallvec![target], busy: false },
 				Group {
 					root:    other,
 					targets: smallvec![other_target],
-					failed:  false,
 					busy:    false,
 				},
-				Group { root: failed, targets: smallvec![], failed: true, busy: false },
+				Group { root: failed, targets: smallvec![], busy: false },
 			],
 			..Promotion::default()
 		};
 		p.index_groups();
 		doc.paint.dirty_nodes = vec![dirty, failed];
 		repainted(&mut doc, &mut p, 1);
-		assert!(p.groups.iter().all(|g| !g.busy), "a target and a failed root both stop the walk");
+		assert!(
+			p.groups.iter().all(|g| !g.busy),
+			"a target and a root with nothing to promote both stop the walk"
+		);
 
 		doc.append(other, dirty);
 		repainted(&mut doc, &mut p, 2);
@@ -787,7 +793,6 @@ mod tests {
 			groups: vec![Group {
 				root:    pane,
 				targets: smallvec![target],
-				failed:  false,
 				busy:    false,
 			}],
 			..Promotion::default()
@@ -1123,9 +1128,11 @@ mod tests {
 		}
 	}
 
-	/// Promotion happens for every endless effect under a root or for none.
+	/// An effect that cannot be isolated keeps its root recording each tick,
+	/// so promotion beside it stops; too many effects or no large root
+	/// around them promote nothing.
 	#[test]
-	fn promotion_is_all_or_nothing_per_root() {
+	fn promotion_needs_a_calm_large_root_and_few_effects() {
 		let Ok(gpu) = gfx::Gpu::new() else {
 			return;
 		};
@@ -1142,9 +1149,11 @@ mod tests {
 		let wide = doc.create(Tag::Div);
 		doc.add_class(wide, "wide");
 		doc.append(pane, wide);
-		paint(&mut doc, &gpu, &mut renderer, 0.0);
-		assert_eq!(roots(&doc), vec![pane], "a layout effect fails its root");
-		for t in [16.0, 32.0] {
+		for i in 0..8 {
+			paint(&mut doc, &gpu, &mut renderer, f64::from(i) * 16.0);
+		}
+		assert_eq!(roots(&doc), vec![pane], "a layout effect keeps its root busy");
+		for t in [128.0, 144.0] {
 			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 0), "at {t} ms");
 		}
 		// (b) More glints than a root takes.
@@ -1177,6 +1186,42 @@ mod tests {
 		paint(&mut doc, &gpu, &mut renderer, 0.0);
 		paint(&mut doc, &gpu, &mut renderer, 16.0);
 		assert_eq!(roots(&doc), vec![pane], "a small root promotes nothing");
+	}
+
+	/// An effect no promotion isolates that moves now and then (a hop every
+	/// two seconds) stops promotion beside it only around its hops: between
+	/// them the glint records alone and the pane's recording is kept.
+	#[test]
+	fn an_occasional_unisolated_effect_leaves_promotion_beside_it() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, holder] = page(
+			&mut doc,
+			".hop{width:10px;height:10px;background:#000;animation:h 2000ms linear infinite}
+			@keyframes h{0%,80%,100%{margin-left:0}90%{margin-left:6px}}",
+		);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		let hop = doc.create(Tag::Div);
+		doc.add_class(hop, "hop");
+		doc.append(pane, hop);
+		let mut t = 0.0;
+		// Through a hop and the calm after it.
+		while t < 2_600.0 {
+			paint(&mut doc, &gpu, &mut renderer, t);
+			t += 16.0;
+		}
+		assert_eq!(roots(&doc), sorted([pane, holder]), "promoted between hops");
+		let kept = doc.fragment(pane).expect("the pane records");
+		for _ in 0..4 {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 1), "at {t} ms");
+			assert!(Arc::ptr_eq(&kept, &doc.fragment(pane).expect("recorded")), "at {t} ms");
+			t += 16.0;
+		}
 	}
 
 	/// While something else in the pane repaints build after build, the
