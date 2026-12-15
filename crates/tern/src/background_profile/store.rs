@@ -1,8 +1,10 @@
-//! `perf.db`: the background profiler's aggregates (SQLite in the logs
-//! folder). Windows and their threads are kept one row each; spans and stack
-//! samples add up per UTC day, build and thread, and stacks are interned as
-//! function ids so the database stays small. Data older than
-//! [`RETENTION_DAYS`] is pruned at most once a day.
+//! `perf.db`: the background profiler's aggregates, SQLite in the logs
+//! folder.
+//!
+//! Windows and their threads are kept one row each; spans and stack samples
+//! add up per UTC day, build and thread, and stacks are interned as function
+//! ids so the database stays small. Data older than [`RETENTION_DAYS`] is
+//! pruned at most once a day.
 //!
 //! Some queries to dig in directly (`sqlite3 perf.db`):
 //!
@@ -143,7 +145,7 @@ impl Store {
 	}
 
 	/// The connection (reports and tests read through it).
-	pub fn conn(&self) -> &Connection {
+	pub const fn conn(&self) -> &Connection {
 		&self.conn
 	}
 
@@ -204,18 +206,17 @@ impl Store {
 			for stack in &thread.stacks {
 				let mut blob = Vec::with_capacity(stack.frames.len() * 4);
 				for &frame in &stack.frames {
-					let id = match functions.get(&frame) {
-						Some(&id) => id,
-						None => {
-							let Some(f) = summary.frames.get(frame as usize) else {
-								continue;
-							};
-							add_function.execute(params![&*f.function, &*f.module])?;
-							let id: u32 =
-								function_id.query_row(params![&*f.function, &*f.module], |r| r.get(0))?;
-							functions.insert(frame, id);
-							id
-						},
+					let id = if let Some(&id) = functions.get(&frame) {
+						id
+					} else {
+						let Some(f) = summary.frames.get(frame as usize) else {
+							continue;
+						};
+						add_function.execute(params![&*f.function, &*f.module])?;
+						let id: u32 =
+							function_id.query_row(params![&*f.function, &*f.module], |r| r.get(0))?;
+						functions.insert(frame, id);
+						id
 					};
 					blob.extend_from_slice(&id.to_le_bytes());
 				}
@@ -285,7 +286,7 @@ mod tests {
 	use super::*;
 
 	/// A one-thread summary: `stack` sampled `samples` times, one span.
-	pub(crate) fn summary(names: &[&str], stack: Vec<u32>, samples: u64) -> Summary {
+	fn summary(names: &[&str], stack: Vec<u32>, samples: u64) -> Summary {
 		Summary {
 			wall:    Duration::from_secs(10),
 			frames:  names

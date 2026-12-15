@@ -1,4 +1,6 @@
-//! Background profiling: with Settings › Advanced › Background profiling on
+//! Background profiling: Tern profiles itself now and then while you use it.
+//!
+//! With Settings › Advanced › Background profiling on
 //! ([`crate::settings::Settings::background_profiling`], overridden by
 //! `TERN_BACKGROUND_PROFILING=0|1`), Tern profiles itself in short random
 //! windows while the user is active and keeps compact aggregates in
@@ -131,7 +133,7 @@ fn run() {
 
 /// Records one window and stores it.
 fn window(store: &mut Option<store::Store>) {
-	let length = SHORTEST + (LONGEST - SHORTEST).mul_f64(uniform());
+	let length = SHORTEST + LONGEST.saturating_sub(SHORTEST).mul_f64(uniform());
 	if let Err(error) = profile::start_summary() {
 		tracing::debug!(%error, "background profile window skipped");
 		return;
