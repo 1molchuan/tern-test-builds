@@ -350,11 +350,7 @@ impl Cx {
 
 	/// This context as a hidden pass (`visible: false`, no stage tick).
 	fn hidden(&self) -> Self {
-		Self {
-			stage_tick: None,
-			look:       Look { visible: false, ..self.look },
-			..self.clone()
-		}
+		Self { stage_tick: None, look: Look { visible: false, ..self.look }, ..self.clone() }
 	}
 
 	fn route(&self, pane: u64) -> Option<&stencil_webview::WebAddresses> {

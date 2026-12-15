@@ -1097,6 +1097,10 @@ fn drawing_while_unboxed_keeps_dock_styles_and_reading_hold_until_laid_out() {
 	assert!(docked_before.floor >= 39.5, "dock floor measured: {docked_before:?}");
 	assert!(!r.grid().dock.rise.live, "scroll-edge rise settled before hiding");
 
+	// Hide the pane (as a hidden tab's `.off` does) so `layout().has_box`
+	// clears.
+	r.ui
+		.set_style(handle.root(), "display:none;width:800px;height:600px");
 	r.ui.update(r.ui.now + 16.0);
 	assert!(!r.ui.node(handle.root()).layout().has_box);
 

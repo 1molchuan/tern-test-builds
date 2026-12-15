@@ -126,6 +126,8 @@ impl Grid {
 		// on `.tv` would restyle every surface block whenever the dock grows.
 		// While the grid itself has no box (a hidden tab returning before its
 		// first layout), `floor`, `bare` and `slot` all read unboxed; keep the
+		// last valid dock styles instead of clobbering them and restarting
+		// `rise`.
 		if has_box || self.dock.docked.is_none() {
 			let docked = self.docked_for(ui, dock);
 			if self.dock.docked != Some(docked) {

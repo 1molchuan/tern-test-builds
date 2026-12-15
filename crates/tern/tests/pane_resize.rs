@@ -134,6 +134,8 @@ fn a_background_chat_stays_pinned_when_inner_content_reflows_without_resizing_th
 		"wait 400",
 		r#"surface-play "goldens/fixtures/omp-scrollback.jsonl" from 30 paced 10"#,
 		"click 750 350",
+		// Past SETTLE_MS so the unfocused chat pane enters the 30 Hz background
+		// rate.
 		"wait 600",
 	] {
 		run(&mut session, line);
@@ -142,6 +144,8 @@ fn a_background_chat_stays_pinned_when_inner_content_reflows_without_resizing_th
 		let (block_bottom, dock_top) = chat_pin(&mut session);
 		assert!(
 			(block_bottom - dock_top).abs() < 0.5,
+			"frame {frame}: background chat unpinned during inner reflow: block bottom \
+			 {block_bottom}, dock top {dock_top}"
 		);
 		run(&mut session, "wait 8");
 	}
@@ -180,6 +184,8 @@ fn returning_to_a_stale_tab_with_an_unfocused_chat_keeps_it_pinned_from_the_firs
 		let (block_bottom, dock_top) = chat_pin(&mut session);
 		assert!(
 			(block_bottom - dock_top).abs() < 0.5,
+			"stale tab return (+{step}ms): unfocused chat unpinned: block bottom {block_bottom}, \
+			 dock top {dock_top}"
 		);
 	}
 }

@@ -497,7 +497,8 @@ fn a_settled_stream_grown_while_hidden_and_unmounted_never_replays_its_backlog()
 	pane.scroll_end();
 	pane.sync();
 	assert!(pane.el("m0").is_none(), "m0 scrolled out of the mounted window");
-	// Switch tabs away, grow m0 while hidden, then return while still at the bottom.
+	// Switch tabs away, grow m0 while hidden, then return while still at the
+	// bottom.
 	pane.away(true);
 	pane.frame(json!([["text", "m0", "append", " hidden".repeat(120)]]));
 	pane.now += 5000.0;
@@ -511,7 +512,10 @@ fn a_settled_stream_grown_while_hidden_and_unmounted_never_replays_its_backlog()
 	pane.now += 16.0;
 	pane.scroll_to(0.0);
 	pane.sync();
-	let text = pane.app.ui.text_content(pane.el("m0").expect("m0 remounted"));
+	let text = pane
+		.app
+		.ui
+		.text_content(pane.el("m0").expect("m0 remounted"));
 	assert_eq!(text.matches("hidden").count(), 120, "all hidden text is settled, never replayed");
 	assert!((1..80).contains(&text.matches("live").count()), "only post-return text types out");
 }
@@ -548,10 +552,7 @@ fn a_rate_and_shimmer_changed_while_hidden_settle_without_easing_or_swapping() {
 	);
 	assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now + 16.0), None, "no ease running");
 	assert!(with_class(&pane, "sf-was").is_empty(), "no stale swap-text exit on return");
-	assert_eq!(
-		pane.app.ui.text_content(pane.el("w.label").expect("label")),
-		"Finished the work"
-	);
+	assert_eq!(pane.app.ui.text_content(pane.el("w.label").expect("label")), "Finished the work");
 }
 
 #[test]

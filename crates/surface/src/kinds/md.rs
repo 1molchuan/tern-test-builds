@@ -712,7 +712,11 @@ fn typed(
 	let id = node.id();
 	if !stream || cx.env.reduce_motion {
 		cx.st.clocks.typing.remove(id);
-		return if stream { typing::streamed(source) } else { source.len() };
+		return if stream {
+			typing::streamed(source)
+		} else {
+			source.len()
+		};
 	}
 	let now = cx.env.now;
 	let epoch = cx.doc().node_epoch(node);
@@ -721,12 +725,10 @@ fn typed(
 	// on the screen the view first draws, coming into reach as it was, or
 	// starting to stream later shows what it has.
 	let fresh = !settle && first && cx.st.arrived(cx.doc().birth_epoch(node));
-	let typing = cx
-		.st
-		.clocks
-		.typing
-		.entry(id.to_owned())
-		.or_insert_with(|| Typing::new(epoch, if fresh { 0 } else { typing::streamed(source) }, now));
+	let typing =
+		cx.st.clocks.typing.entry(id.to_owned()).or_insert_with(|| {
+			Typing::new(epoch, if fresh { 0 } else { typing::streamed(source) }, now)
+		});
 	if settle {
 		let shown = typing::streamed(source);
 		typing.finish(epoch, shown);
@@ -750,10 +752,7 @@ fn typing_due(doc: &TermDoc, id: &str, typing: &Typing, now: f64, settle: bool) 
 	doc.get(id).is_none_or(|node| {
 		let p = Props(node.props());
 		!p.flag("stream")
-			|| !typing.settled(
-				doc.node_epoch(node),
-				p.str("text").map_or(0, typing::streamed),
-			)
+			|| !typing.settled(doc.node_epoch(node), p.str("text").map_or(0, typing::streamed))
 	})
 }
 

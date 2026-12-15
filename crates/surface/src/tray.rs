@@ -256,7 +256,8 @@ const HEAD: &str = "omp.hud.activity";
 const CALL: &str = "omp.tray.call";
 const CALL_ICON: &str = "sf-tray-call-preview";
 
-/// Whether the tray renders this call or needs to clear a previous preview from it.
+/// Whether the tray renders this call or needs to clear a previous preview from
+/// it.
 pub(crate) fn owns_call(ui: &UiDocument, node: &Node, el: NodeId) -> bool {
 	Props(node.props()).str("role") == Some(CALL) || ui.has_class(el, CALL_ICON)
 }
