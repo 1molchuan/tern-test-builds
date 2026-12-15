@@ -6,7 +6,10 @@
 @layer defaults {
 	@scope (.ft) {
 		:scope {
-			--ft-in: 10px;
+			/* a row is the kit's plate, 6px in from the tree's edges (kit tree.css); its chevron starts --ft-pad inside it,
+			   --ft-in from the tree's edge, which the skeleton and the rename and new-entry fields line up with */
+			--ft-pad: 10px;
+			--ft-in: calc(6px + var(--ft-pad));
 			--ft-tw: 10px;
 			--ft-ic: 14px;
 			--ft-gap: 7px;
@@ -662,8 +665,6 @@
 .ft-row {
 	cursor: default;
 	gap: var(--ft-gap);
-	padding-left: var(--ft-in);
-	padding-right: 8px;
 	transition: background-color 0.15s var(--ease);
 	&:hover {
 		transition: background-color 0s;
@@ -904,18 +905,22 @@
 		}
 	}
 }
-/* selection, the one house recipe: an inset rounded plate on the row's own layer (::before, under its content,
+/* selection, the one house recipe: the row's rounded plate on its own layer (::before, under its content,
    which no transition touches, so the row a key moves the selection off shows none of it on the next frame).
    --row-cur while the tree holds focus, --row-cur-idle otherwise; never accent, no edge bar. Hover is the same plate in --row-hover; the
    keyboard's ring is the plate's own edge, never a second rect */
 .ft .ft-row {
+	/* the kit's padding reads its --d, which these rows leave unset (their chevron's margin indents them), so
+	   both edges are set here; the guides stand under the chevrons, as the kit's do */
+	padding: 0 8px 0 var(--ft-pad);
+	background-position: calc(var(--ft-pad) + var(--ft-tw) / 2) 0;
 	&:hover {
 		background-color: transparent;
 	}
 	&::before {
 		content: '';
 		position: absolute;
-		inset: 1px 6px;
+		inset: 1px 0;
 		z-index: -1;
 		pointer-events: none;
 		border-radius: var(--row-r);
@@ -925,8 +930,6 @@
 		background: var(--row-hover);
 	}
 	&.on::before {
-		inset: 1px 6px;
-		border-radius: var(--row-r);
 		background-color: var(--row-cur-idle);
 		background-image: none;
 	}
