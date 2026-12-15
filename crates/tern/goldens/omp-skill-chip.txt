@@ -1,0 +1,12 @@
+# A skill in a chat: a `/skill:review` card under a turn (its ✦ review chip a link to the skill's SKILL.md) and
+# the same chip committed in the composer's draft, hovered: underlined, its tooltip naming the file. Then a
+# click on the composer's chip: the SKILL.md opens in a file block beside the chat.
+ready
+surface-play "goldens/fixtures/omp-skill-chip.jsonl" until s:1#3
+wait 300
+hover "[data-role='omp.composer.line'] .sf-link"
+wait 700
+shot omp-skill-chip
+click "[data-role='omp.composer.line'] .sf-link"
+wait 400
+shot omp-skill-chip-open

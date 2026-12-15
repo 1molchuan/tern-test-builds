@@ -190,6 +190,8 @@ pub struct Decor {
 	pub rich_atom: Option<Value>,
 	/// Plain-text clipboard fallback for the range.
 	pub plain:     Option<String>,
+	/// What a click on the range opens: a skill chip's `SKILL.md`.
+	pub href:      Option<String>,
 }
 
 impl Decor {
@@ -200,6 +202,11 @@ impl Decor {
 		let atom = p.bool("atom");
 		let rich_atom = p.get("richAtom").filter(|atom| atom.is_object());
 		let plain = p.str("plain");
+		let href = rich_atom
+			.filter(|atom| atom.get("type").and_then(Value::as_str) == Some("skill"))
+			.and_then(|atom| atom.get("path")?.as_str())
+			.filter(|path| !path.is_empty())
+			.map(str::to_owned);
 		if from >= to
 			|| (atom == Some(true) || rich_atom.is_some() || plain.is_some())
 				&& (to > len || utf16_boundary(text, from) != from || utf16_boundary(text, to) != to)
@@ -215,6 +222,7 @@ impl Decor {
 			atom,
 			rich_atom: rich_atom.cloned(),
 			plain: plain.map(str::to_owned),
+			href,
 		})
 	}
 }
@@ -446,6 +454,8 @@ struct Drawn {
 	elided:      Option<Range<usize>>,
 	/// The yield-queue prefix (bytes) drawn as `↳` ([`queue_prefix`]).
 	queue:       Option<Range<usize>>,
+	/// Linked decorations (bytes) and what they open ([`links`]).
+	links:       Vec<(Range<usize>, String)>,
 }
 
 /// One line of an editor's code text.
@@ -1305,6 +1315,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		elided: elided.and_then(|range| elided_bytes(&shown, range)),
 		pieces: pieces(&shown, cursor, anchor, &ed.decor),
 		queue: prompt.then(|| queue_prefix(&shown, &ed.decor)).flatten(),
+		links: links(&shown, &ed.decor),
 		text: shown.into_owned(),
 		ghost,
 		placeholder,
@@ -2875,6 +2886,7 @@ fn flip_secret(st: &mut State, ui: &mut Document, id: &str) {
 	let (cursor, anchor) = ed.selection(ui.now);
 	if let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) {
 		d.pieces = pieces(&text, cursor, anchor, &ed.decor);
+		d.links = links(&text, &ed.decor);
 		d.text = text;
 		d.ahead = ahead;
 		d.preedit = preedit;
@@ -3175,11 +3187,16 @@ fn draw_text(
 			None => parent,
 		};
 		for (part, token) in tokenize(stretch.clone(), &d.syntax) {
+			let href = d
+				.links
+				.iter()
+				.find(|(link, _)| link.start <= part.start && part.end <= link.end)
+				.map(|(_, href)| href.clone());
 			let span = Span {
 				t:      d.text[part].to_owned(),
 				s:      s.to_owned(),
 				fx:     fx.to_owned(),
-				href:   None,
+				href,
 				title:  None,
 				cite:   Vec::new(),
 				status: None,
@@ -3201,6 +3218,19 @@ fn draw_text(
 			}
 		}
 	}
+}
+
+/// The byte ranges of `text` that decorations with an `href` cover, and
+/// what each opens: their runs draw as links (`span.sf-link`), which a click
+/// opens as any link on the surface does ([`crate::view::State::link_click`]).
+fn links(text: &str, decor: &[Decor]) -> Vec<(Range<usize>, String)> {
+	decor
+		.iter()
+		.filter_map(|d| {
+			let href = d.href.clone()?;
+			Some((utf16_to_byte(text, d.from)..utf16_to_byte(text, d.to), href))
+		})
+		.collect()
 }
 
 /// Appends the typeset SVG widget for rendered formula `m` into `parent`.

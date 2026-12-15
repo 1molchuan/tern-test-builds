@@ -8889,6 +8889,38 @@ fn plain_links_open_inline_links_on_click_but_not_node_links_or_shift_clicks() {
 }
 
 #[test]
+fn a_click_on_a_skill_chip_in_the_composer_opens_its_skill_file() {
+	let mut pane = Pane::new();
+	pane.plain = true;
+	let skill = json!({"type": "skill", "name": "review", "path": "/skills/review/SKILL.md"});
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": "✦ review fix it", "cursor": 15, "decor": [
+					{"from": 0, "to": 8, "s": "customMessageLabel strong", "atom": true,
+					 "richAtom": skill, "plain": "/skill:review"},
+				],
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	pane.view.take();
+	pane.click(link_text(&pane, "✦ review"));
+	pane.sync();
+	let opened: Vec<_> = pane
+		.view
+		.take()
+		.into_iter()
+		.filter(|out| matches!(out, Output::Open { .. }))
+		.collect();
+	assert_eq!(opened, [Output::Open {
+		target: "/skills/review/SKILL.md".into(),
+		mods:   Modifiers::default(),
+	}]);
+}
+
+#[test]
 fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 	let link = |url: &str| json!([{"t": "here", "href": url}, {"t": " and more"}]);
 	let mut pane = Pane::new();
