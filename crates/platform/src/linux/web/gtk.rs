@@ -96,6 +96,8 @@ api! {
 		fn gtk_widget_get_window(*mut c_void) -> *mut c_void;
 		fn gtk_widget_get_scale_factor(*mut c_void) -> c_int;
 		fn gtk_main_do_event(*mut c_void);
+		fn gdk_error_trap_push();
+		fn gdk_error_trap_pop_ignored();
 		fn gtk_settings_get_default() -> *mut c_void;
 		fn gdk_event_new(c_int) -> *mut c_void;
 		fn gdk_event_free(*mut c_void);
@@ -1474,12 +1476,19 @@ impl Page {
 		self.send(event);
 	}
 
-	/// Dispatches `event` as if GDK had read it, then frees it.
+	/// Dispatches `event` as if GDK had read it, then frees it. On X11 the
+	/// handlers may query the seat's pointer against a window the server has
+	/// already destroyed (a page moved or recreated while a driver played
+	/// input): that `BadWindow` is ignored instead of GDK's default handler
+	/// ending the app (tern-sdk#275). Elsewhere the trap does nothing.
 	fn send(&self, event: *mut c_void) {
 		let gtk = &self.engine.gtk;
-		// SAFETY: a complete event this page made and owns.
+		// SAFETY: a complete event this page made and owns; the trap is
+		// pushed and popped around it on the main thread.
 		unsafe {
+			(gtk.gdk_error_trap_push)();
 			(gtk.gtk_main_do_event)(event);
+			(gtk.gdk_error_trap_pop_ignored)();
 			(gtk.gdk_event_free)(event);
 		}
 	}

@@ -186,6 +186,7 @@ versions (`src/changelog.rs`).
 - Clicks in browser blocks land where you click when the interface font size isn't the default
 - Focusing a browser block no longer closes Tern on X11 when pages run on WebKitGTK
 - Videos in browser blocks no longer play solid green on NVIDIA's driver
+- On X11, an agent clicking in a browser block that just moved or reopened no longer closes Tern
 
 #### Plugins
 
