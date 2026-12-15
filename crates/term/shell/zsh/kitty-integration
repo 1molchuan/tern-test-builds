@@ -400,7 +400,7 @@ _ksi_tern() {
 # then report where we are and put the marks back.
 _ksi_precmd() {
 	# `$_` before any command here sets it (zsh restores it after a function).
-	'builtin' 'local' last=$_ code=$?
+	'builtin' 'local' last="$_" code=$?
 	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	# A `?` line asks omp now, as the command it stands for (see tern-ask).
