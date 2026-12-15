@@ -1401,7 +1401,7 @@ fn kept_themes(model: &TernPrefsModel) -> String {
 			.get(model.saved_theme(dark))
 			.map_or_default(|t| t.title.clone())
 	};
-	tr!("prefs.appearance.kept_themes", dark = title(true), light = title(false)).into_owned()
+	tr!("prefs.appearance.kept_themes", dark = title(true), light = title(false))
 }
 
 /// Writes `hint` ([`kept_themes`]) into the Themes row once a look was kept
