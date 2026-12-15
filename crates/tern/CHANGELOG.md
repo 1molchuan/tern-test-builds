@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- Your spoken turns in `/live` appear in right-aligned bubbles, including when they wrap
+- Your spoken turns in `/live` appear in bubbles on the right, with wrapped text aligned to the left
 
 ## 0.9.57
 

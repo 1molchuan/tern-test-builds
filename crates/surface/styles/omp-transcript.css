@@ -821,7 +821,7 @@
 	[data-role='omp.user.spoken'] > .sf-text {
 		max-width: min(90%, 66ch);
 		padding: 6px 12px;
-		text-align: right;
+		text-align: left;
 	}
 	.sf-card[data-role='omp.user'] > .sf-card-body {
 		gap: var(--sf-inner-gap);
