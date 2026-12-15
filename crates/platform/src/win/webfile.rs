@@ -113,7 +113,10 @@ impl Answer {
 
 impl Scope {
 	/// The scope of `url` for web view `id`: `None` unless it is a `file:`
-	/// URL naming a local path.
+	/// URL naming a local PDF, video or audio file. Any other local file (an
+	/// HTML page above all) loads as the `file:` URL itself, as a browser
+	/// opens it, its own page finding its stylesheets and scripts; served
+	/// here it could only download ([`mime`]).
 	pub fn of(id: WebViewId, url: &str) -> Option<Self> {
 		let path = file_path(url)?;
 		let address = url.split(['?', '#']).next().unwrap_or(url);
@@ -122,6 +125,9 @@ impl Scope {
 			.next()
 			.filter(|n| !n.is_empty())?
 			.to_owned();
+		if mime(&name) == stencil_filetype::mime::APPLICATION_OCTET_STREAM {
+			return None;
+		}
 		let origin = format!("https://file-{}.stencil.example/", id.0);
 		let page = crate::webview::media_page(&format!("{origin}{name}"));
 		Some(Self { origin, path, name, url: url.to_owned(), page })
@@ -361,6 +367,10 @@ mod tests {
 		assert!(matches!(scope.answer(&format!("{origin}secret.txt"), None), Answer::Refused));
 		assert!(matches!(scope.answer(&format!("{origin}../secret.txt"), None), Answer::Refused));
 		assert_eq!(scope.shown(format!("{origin}clip%20one.mp4")), url);
+		assert!(
+			Scope::of(WebViewId(7), "file:///C:/site/index.html").is_none(),
+			"an HTML page loads as its file: URL, never served as a download"
+		);
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }
