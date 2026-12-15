@@ -27,7 +27,9 @@ they would there. The toolbar names the host (`.kit-web-via`). The host's
 default), `"private"` (the host itself and private networks), `"local"`
 (the host itself) or `"off"`, which loads pages from this machine as a
 host running an older Tern does. Pages load this way on macOS 14 and later
-and on Linux; Windows, iOS and Android load them from this machine.
+and on Linux; Windows, iOS, Android and ABKit's separate host process
+(ABHost) on macOS load them from this machine, reaching only the host's
+`localhost` through the link.
 
 Wherever the window runs (iOS and Android included), a remote host's
 `file://` addresses and its `localhost`, `127.0.0.1` and `[::1]` `http://`
