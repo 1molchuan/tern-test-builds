@@ -833,11 +833,11 @@ impl CanvasView {
 	/// up in the host's sheet instead ([`CanvasEvent::Styling`]) and
 	/// [`CanvasEvent::Feel`] for its haptics.
 	pub fn set_phone(&self, doc: &mut Document, on: bool) {
+		if self.inner.state.borrow().phone == on {
+			return;
+		}
 		{
 			let mut st = self.inner.state.borrow_mut();
-			if st.phone == on {
-				return;
-			}
 			st.phone = on;
 			st.editor.set_dots(on);
 			st.chrome.shown = None;

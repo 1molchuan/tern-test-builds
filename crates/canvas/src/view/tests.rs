@@ -240,6 +240,48 @@ fn typing_shows_live_and_escape_keeps_it_as_one_step() {
 }
 
 #[test]
+fn text_stays_over_its_label_when_placement_renders_the_pane() {
+	struct Pane;
+	impl stencil_ui::RetainedComponent for Pane {
+		type Action = std::convert::Infallible;
+		type Props<'a> = CanvasView;
+		type State = CanvasView;
+
+		fn mount(_: &mut Document, host: NodeId, view: CanvasView) -> (NodeId, CanvasView) {
+			(host, view)
+		}
+
+		fn patch(_: &mut Document, _: NodeId, view: &mut CanvasView, next: CanvasView) {
+			*view = next;
+		}
+
+		fn render(doc: &mut Document, host: NodeId, view: &mut CanvasView) {
+			let phone = doc.use_context::<bool>(host).copied().expect("phone mode");
+			view.set_phone(doc, phone);
+		}
+	}
+
+	let mut app = App::new(boxed(), Options::default());
+	let view = app.view().clone();
+	let root = app.ui.root();
+	app.ui.provide(root, false);
+	app.ui.mount_component::<Pane>(app.ui.body(), view.clone());
+	app.edit_label();
+	let text = app.text();
+	let before = app.ui.rect(text).raw();
+
+	// Leave the pane dirty until the pump reads the canvas zoom to place the field.
+	app.ui.provide(root, true);
+	app.ui.set_style(view.root(), "zoom:2");
+	pump(&mut app.ui, &view.inner);
+	assert!(app.ui.has_class(view.root(), "cv-phone"));
+	assert_eq!(app.ui.focused(), Some(text));
+	let after = app.ui.rect(text).raw();
+	assert!(after.w > 0.0 && after.h > 0.0);
+	assert!(after.center().distance(before.center()) < 1.0, "{before:?} -> {after:?}");
+}
+
+#[test]
 fn a_press_outside_commits_the_text_editor() {
 	let mut app = App::new(boxed(), Options::default());
 	app.edit_label();

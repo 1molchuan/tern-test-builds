@@ -171,6 +171,9 @@ pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 
 /// Lays the textarea over the edited text for its current content.
 fn place(doc: &mut Document, inner: &Inner) {
+	// Layout can render the host and change the canvas's phone mode. Let
+	// that finish before borrowing the editor or reading the field.
+	let zoom = f64::from(doc.current_zoom(inner.root)).max(1e-6);
 	let value = doc.input_value(inner.text).to_owned();
 	let css = {
 		let st = inner.state.borrow();
@@ -178,7 +181,6 @@ fn place(doc: &mut Document, inner: &Inner) {
 			return;
 		};
 		let camera = st.editor.camera();
-		let zoom = f64::from(doc.current_zoom(inner.root)).max(1e-6);
 		let laid = laid_out(&mut doc.fonts, editing, &value);
 		let size = DVec2::new(laid.width, laid.height);
 		style(editing, camera.to_view(editing.corners[0]), camera.zoom, zoom, size, laid.size)
