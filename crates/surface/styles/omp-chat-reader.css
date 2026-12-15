@@ -1602,20 +1602,35 @@
 			color 0s,
 			scale 0.1s var(--out);
 	}
-	/* Send and Stop are one disc in one slot, and a turn swaps them there. The one that leaves
-	   stays a moment as the view's ghost (`--sf-exit`), lifted out of the row over its old place
-	   at the bar's end, and fades and shrinks while the other grows in from a small blur: one
-	   button changing its glyph, no bounce. A button arriving with no ghost beside it (first
-	   paint, the bar unfolding) just stands there */
-	:scope :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']) {
+	/* Send, Stop and Skip & send are one control in one slot, and a turn or an ask waiting above
+	   swaps them there. The one that leaves stays a moment as the view's ghost (`--sf-exit`),
+	   lifted out of the row over its old place at the bar's end, and fades and shrinks while the
+	   other grows in from a small blur: one button changing its glyph, no bounce. A button
+	   arriving with no ghost beside it (first paint, the bar unfolding) just stands there */
+	:scope
+		:is(
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop'],
+			[data-role='omp.composer.skip']
+		) {
 		--sf-exit: 250ms;
 	}
-	:scope :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']) * {
+	:scope
+		:is(
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop'],
+			[data-role='omp.composer.skip']
+		)
+		* {
 		--sf-exit: 0s;
 	}
 	:scope
 		.sf-row[data-role='omp.composer.bar']
-		> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']).sf-ghost {
+		> :is(
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop'],
+			[data-role='omp.composer.skip']
+		).sf-ghost {
 		position: absolute;
 		top: 50%;
 		right: 0;
@@ -1626,7 +1641,11 @@
 	}
 	:scope
 		.sf-row[data-role='omp.composer.bar']:has(> .sf-ghost)
-		> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']):not(.sf-ghost) {
+		> :is(
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop'],
+			[data-role='omp.composer.skip']
+		):not(.sf-ghost) {
 		/* a symbol replace: the old glyph is gone before the new one grows in, never both at once */
 		animation: omp-swap-in 160ms spring(160ms, 0.15) 90ms backwards;
 	}

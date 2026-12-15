@@ -1616,6 +1616,20 @@
 	:is(.sf-row, .sf-col):has(> .sf-expand) {
 		position: relative;
 	}
+	/* on the draft's own row it stands in the row's flow instead, at its end, taking no room (its
+	   margins): a positioned row would become the containing block of the mode chip budding from
+	   the composer's rim, which belongs to the composer's box (Console's box is the row itself, a
+	   compact host's chip stands in the row) */
+	:scope:not(.sf-chat-console, .sf-compact)
+		.sf-row[data-role='omp.composer.line']:has(> .sf-expand) {
+		position: static;
+		column-gap: 0;
+		> .sf-expand {
+			position: relative;
+			align-self: flex-start;
+			margin: 0 0 -24px -24px;
+		}
+	}
 	[data-role='omp.composer.chips']:has(> .sf-expand) {
 		padding-right: 30px;
 	}
