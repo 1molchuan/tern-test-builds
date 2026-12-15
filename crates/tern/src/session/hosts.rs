@@ -163,7 +163,10 @@ pub const fn runs_git_here(host: HostId) -> bool {
 /// compared case-insensitively, with either side's short name (before the
 /// first `.`) accepted too. A browser tab has no machine of its own.
 pub fn names_this_machine(host: &str) -> bool {
-	stencil_sys::user::host_name().is_some_and(|me| same_host(host, &me))
+	[stencil_sys::user::host_name(), stencil_sys::user::dns_host_name()]
+		.into_iter()
+		.flatten()
+		.any(|me| same_host(host, &me))
 }
 
 /// Whether `name` (a shell's OSC 7 host) names the machine host `host`'s shells

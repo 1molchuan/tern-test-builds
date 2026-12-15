@@ -503,6 +503,30 @@ pub fn host_name() -> Option<String> {
 		.filter(|name| !name.is_empty())
 }
 
+/// This machine's DNS host name (`GetComputerNameExW`), which shells on
+/// Windows may report in OSC 7 instead of [`host_name`]: the NetBIOS
+/// `%COMPUTERNAME%` stops at 15 characters, the DNS name does not.
+#[cfg(windows)]
+pub fn dns_host_name() -> Option<String> {
+	use windows_sys::Win32::System::SystemInformation::{
+		ComputerNameDnsHostname, GetComputerNameExW,
+	};
+	let mut buf = [0u16; 256];
+	let mut len = buf.len() as u32;
+	// SAFETY: `buf` is writable for `len` UTF-16 units, which is passed.
+	if unsafe { GetComputerNameExW(ComputerNameDnsHostname, buf.as_mut_ptr(), &raw mut len) } == 0 {
+		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot read the DNS host name");
+		return None;
+	}
+	Some(String::from_utf16_lossy(&buf[..len as usize])).filter(|name| !name.is_empty())
+}
+
+/// No other name than [`host_name`] off Windows.
+#[cfg(not(windows))]
+pub const fn dns_host_name() -> Option<String> {
+	None
+}
+
 /// This machine's name for people and identity records: [`host_name`] when
 /// it is a DNS name, else on macOS the Bonjour local host name (Sharing
 /// settings, `scutil --get LocalHostName`).

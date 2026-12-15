@@ -193,6 +193,7 @@ versions (`src/changelog.rs`).
 - A Windows window connected to a Linux or macOS host shows that host's folders with `/` and one home folder in the folder picker, titles and pane folders
 - `tern remote doctor --host` no longer reports nothing listens on UDP 8376 while `tern remote serve` listens there
 - `tern remote setup` on a Windows host whose shell answers in another language sets the host up through PowerShell instead of stopping at Inspect
+- Git blocks and Changes open local repositories when the PC's DNS name is longer than its 15-character computer name
 
 #### Linux
 
