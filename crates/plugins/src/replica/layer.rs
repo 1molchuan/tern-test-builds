@@ -58,7 +58,11 @@ pub(super) fn layer(
 		"popover" => (LayerTier::Popover, InputTrap::OverStage),
 		"tooltip" => (LayerTier::Tooltip, InputTrap::None),
 		"hidden" => {
+			// Out of the top layer and out of the flow too: a node that was
+			// never shown (a hover tooltip at rest) is not drawn in place.
+			// Showing it again removes the attribute.
 			doc.hide_top_layer(n);
+			doc.set_attr(n, "hidden", true);
 			return Ok(());
 		},
 		_ => return Err("unknown layer tier".into()),
