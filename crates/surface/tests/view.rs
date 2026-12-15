@@ -3370,6 +3370,28 @@ fn blocks_scrolled_back_into_the_window_skip_their_arrival() {
 }
 
 #[test]
+fn switching_conversations_shows_the_replayed_reply_on_the_first_frame() {
+	let mut pane = Pane::new();
+	pane.view.pace(true);
+	pane.clip(360.0);
+	pane.main(&[json!({"id": "old", "k": "text", "p": {"role": "omp.assistant", "text": "Main"}})]);
+	let text = "word ".repeat(3000);
+	pane.frame(json!([
+		["del", "old"],
+		["add", "agent", "main", null, {"id": "agent", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "reply", "k": "md", "p": {"stream": true, "text": text}},
+		]}],
+	]));
+	pane.sync();
+	let agent = pane.el("agent").expect("replacement mounted");
+	let ui = &pane.app.ui;
+	for el in [pane.region(), agent] {
+		assert_eq!(ui.node(el).style().computed.number(Property::Opacity), Some(1.0));
+	}
+	assert_eq!(ui.text_content(agent).matches("word").count(), 3000);
+}
+
+#[test]
 fn a_moved_node_keeps_its_element_and_its_arrival_does_not_replay() {
 	let mut pane = Pane::new();
 	pane.app.ui.add_sheet(

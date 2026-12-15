@@ -253,6 +253,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 	let mut dirty = b.dirty_from;
 	if fresh {
 		let mut old = std::mem::take(&mut b.keys);
+		let previous = old.len();
 		b.keys.reserve(ids.len());
 		for id in ids {
 			let key = old.remove(id).unwrap_or_else(|| {
@@ -261,6 +262,22 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 			});
 			b.keys.insert(Arc::clone(id), key);
 		}
+		// A session switch renews every block id, even when returning to
+		// Main. These are existing messages, not a burst of new replies.
+		let conversation = cx.surface.chat() && opening(doc).is_none();
+		if b.conversation && conversation && old.len() == previous {
+			b.replayed_through = b.next_key;
+			cx.st.sync.since = None;
+			let fill = &mut cx.st.transcript.fill;
+			fill.replacing = cx.env.visible;
+			if let Some(fade) = fill.fade.take() {
+				cx.ui.anim_cancel(fade);
+			}
+			if std::mem::take(&mut fill.hidden) {
+				cx.ui.remove_class(main, "sf-filling");
+			}
+		}
+		b.conversation = conversation;
 		let keys = &b.keys;
 		if reset {
 			dirty = Some(0);
@@ -816,7 +833,10 @@ fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	}
 	let prior = cx.st.nodes.get(&**id);
 	let was_stub = prior.is_some_and(|m| m.folded_stub);
-	let back = prior.is_none() && cx.st.transcript.blocks.listed.contains(id);
+	let blocks = &cx.st.transcript.blocks;
+	let back = prior.is_none()
+		&& (blocks.listed.contains(id)
+			|| (blocks.replayed_through != 0 && blocks.keys[id] <= blocks.replayed_through));
 	let el = sync_node(cx, id)?;
 	if back {
 		cx.ui.add_class(el, "sf-back");
@@ -871,8 +891,9 @@ fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize
 		fill.visible = VISIBLE_MOUNT;
 	}
 	let visible_cost = charge(visible.clone());
-	let immediate = !visible.is_empty() && visible_cost <= fill.visible;
+	let immediate = !visible.is_empty() && (fill.replacing || visible_cost <= fill.visible);
 	if !fill.hidden
+		&& !fill.replacing
 		&& !immediate
 		&& (mounted.is_empty() || (cx.st.transcript.back && held.is_empty()))
 		&& charged > FILL_BLOCKS
@@ -888,7 +909,7 @@ fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize
 	}
 	let mut window = if immediate {
 		fill.left = fill.left.saturating_sub(visible_cost);
-		fill.visible -= visible_cost;
+		fill.visible = fill.visible.saturating_sub(visible_cost);
 		fill.hidden = false;
 		cx.ui.remove_class(main, "sf-filling");
 		let joined = !held.is_empty() && held.start <= visible.end && visible.start <= held.end;
@@ -950,6 +971,7 @@ fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize
 pub(super) fn end_fill(cx: &mut Cx<'_>) {
 	let main = cx.st.regions[0];
 	let fill = &mut cx.st.transcript.fill;
+	fill.replacing = false;
 	if !fill.hidden {
 		return;
 	}
@@ -973,12 +995,12 @@ pub(super) fn end_fill(cx: &mut Cx<'_>) {
 	if !cx.env.visible {
 		return;
 	}
-	cx.ui.animate(
+	fill.fade = Some(cx.ui.animate(
 		main,
 		frames([
 			Frame::new().set(Property::Opacity, 0.0_f32),
 			Frame::new().set(Property::Opacity, 1.0_f32),
 		]),
 		timing(FILL_FADE_MS, stencil_kit::motion::OUT, Fill::None),
-	);
+	));
 }

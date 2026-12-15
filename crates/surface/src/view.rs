@@ -68,6 +68,8 @@
 //! hidden). `main` stays transparent (`.sf-filling`) until the window holds
 //! every block it wants, then fades in. A scroll jump in a shown transcript
 //! mounts what the clip shows immediately; only lookahead is paced.
+//! Replacing a conversation in place (switching agents) shows the new
+//! visible window immediately, without replaying message arrivals.
 //!
 //! A sync whose document version and host inputs are as the last one left
 //! them, with nothing local waiting, does nothing.
@@ -2289,18 +2291,22 @@ const FILL_FADE_MS: f64 = 140.0;
 /// scrolling an already shown transcript prioritizes the visible items.
 #[derive(Default)]
 struct Filling {
+	/// A new conversation is taking over a visible window, not opening one.
+	replacing: bool,
 	/// The region is hidden until its initial or returning window has filled.
-	hidden:  bool,
+	hidden:    bool,
+	/// A reveal of the previous window must not fade a replacement.
+	fade:      Option<AnimId>,
 	/// The frame ([`stencil_ui::Document::frame_count`]) [`Self::left`]
 	/// counts for: by the clock, a stopped timeline would never start
 	/// another. Blocks mounted in it wait for its update to measure them.
-	frame:   Option<u64>,
+	frame:     Option<u64>,
 	/// Remaining ordinary mount credits (lookahead and gradual fills).
-	left:    usize,
+	left:      usize,
 	/// Remaining credits for the immediate, visible part of the window.
-	visible: usize,
+	visible:   usize,
 	/// First measurements in the mounted Markdown trees are being paced.
-	measure: bool,
+	measure:   bool,
 }
 
 /// `main`'s blocks as the items of its engine virtual container, kept in
@@ -2324,6 +2330,10 @@ pub(crate) struct Blocks {
 	keys:                  HashMap<Arc<str>, u64>,
 	/// The last key handed out.
 	next_key:              u64,
+	/// The previous list held a conversation, not the empty chat's welcome.
+	conversation:          bool,
+	/// Keys through this one arrived together as a restored conversation.
+	replayed_through:      u64,
 	/// The blocks' content as their estimates count it.
 	wraps:                 Wraps,
 	/// Each block's previous child index and [`decor_sig`], by id.
@@ -2370,26 +2380,28 @@ impl Blocks {
 	/// Nothing taken yet.
 	fn new() -> Self {
 		Self {
-			version:    None,
-			subtree:    None,
-			keys:       HashMap::default(),
-			next_key:   0,
-			wraps:      Wraps::default(),
-			sigs:       HashMap::default(),
-			dirty_from: None,
-			prompts:    queries::Prompts::default(),
-			order:      Vec::new(),
-			next:       Vec::new(),
-			listed:     HashSet::default(),
-			folded:     HashSet::default(),
-			decorated:  HashSet::default(),
-			units:      Vec::new(),
-			grouped:    0,
-			regroup:    false,
-			unfolded:   false,
-			mounted:    Vec::new(),
-			held:       Vec::new(),
-			prev_kids:  Vec::new(),
+			version:          None,
+			subtree:          None,
+			keys:             HashMap::default(),
+			next_key:         0,
+			conversation:     false,
+			replayed_through: 0,
+			wraps:            Wraps::default(),
+			sigs:             HashMap::default(),
+			dirty_from:       None,
+			prompts:          queries::Prompts::default(),
+			order:            Vec::new(),
+			next:             Vec::new(),
+			listed:           HashSet::default(),
+			folded:           HashSet::default(),
+			decorated:        HashSet::default(),
+			units:            Vec::new(),
+			grouped:          0,
+			regroup:          false,
+			unfolded:         false,
+			mounted:          Vec::new(),
+			held:             Vec::new(),
+			prev_kids:        Vec::new(),
 		}
 	}
 }
