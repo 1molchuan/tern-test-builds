@@ -240,11 +240,6 @@ prost-build.workspace = true
 protox.workspace = true
 # The target-class aliases (`wasm`, `native`, `hosts`, `desktop`).
 stencil-cfg.workspace = true
-# The web client's Subresource Integrity (`TERN_WEB_PKG`): sha384 (sha2, the
-# runtime's build of it: "One build", workspace manifest) in standard base64
-# (data-encoding).
-data-encoding.workspace = true
-sha2.workspace = true
 
 [features]
 default = ["cloud", "devtools", "workplane"]

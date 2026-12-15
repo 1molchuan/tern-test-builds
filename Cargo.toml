@@ -195,9 +195,6 @@ ctr = { version = "0.10.1", default-features = false }
 # stencil-net: `punch::seal`'s Ed25519→X25519 offer sealing (already in the
 # tree at this version through ed25519-dalek).
 curve25519-dalek = { version = "5.0.0", default-features = false }
-# stencil-tern's build script: the web bundle's subresource integrity
-# (base64).
-data-encoding = "2.11.1"
 dispatch2 = "0.3.1"
 # stencil-mesh: glTF `KHR_draco_mesh_compression` geometry (pure-Rust decoder).
 draco-core = { version = "2.3.2", default-features = false, features = ["decoder", "point_cloud_decode", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }

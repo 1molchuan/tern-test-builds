@@ -8593,7 +8593,6 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "bytes",
- "data-encoding",
  "dunce",
  "embed-resource",
  "encoding_rs",

@@ -8,7 +8,6 @@ use rsa::{
 	pkcs8::DecodePrivateKey as _,
 	signature::{SignatureEncoding as _, Signer as _},
 };
-use sha2::{Digest as _, Sha256};
 use stencil_encoding::hex;
 
 use super::*;

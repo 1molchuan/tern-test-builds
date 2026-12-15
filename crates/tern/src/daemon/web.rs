@@ -2,15 +2,23 @@
 //! listener (loopback port [`DEFAULT_PORT`] unless `--listen` says
 //! otherwise).
 //!
-//! - `GET /` and the files under it: the web client. A release build serves a
-//!   shell built into it (its page, JS glue, web manifest and icons) whose page
-//!   loads this release's wasm from the build service
-//!   (`{build_url}/web/tern/{version}/stencil_tern_web_bg.wasm`), pinned by its
-//!   Subresource Integrity, so a tampered download does not run with the page's
-//!   token. A development build serves `tern-web/` beside the directory holding
-//!   this executable — `target/tern-web/`, where `just tern-web` builds it, for
-//!   a `tern` built in the workspace. `--assets DIR` serves `DIR` in either.
-//!   Nothing there is secret.
+//! - `GET /` and the files under it: the web client. A release build
+//!   (`cfg(stencil_shipping)`) serves a shell built into it (its page, web
+//!   manifest and icons) completed from this release's files on the build
+//!   service: on the first request it fetches the release's signed manifest
+//!   (`{build_url}/web/tern/{version}/tern-build-manifest.txt`, verified as the
+//!   updater verifies it, [`crate::signed`]), downloads the JS glue
+//!   (`stencil_tern_web.js`) checked against the manifest's size and SHA-256,
+//!   and pins the page's wasm (`stencil_tern_web_bg.wasm`, loaded from the
+//!   build service) to the manifest's SHA-256 as its Subresource Integrity, so
+//!   a tampered download does not run with the page's token. The verified shell
+//!   is kept for the process; when getting it fails, requests for the client
+//!   answer why (and the operator's log says so) and one at least
+//!   [`SHELL_RETRY`] after the last attempt tries again. A development build
+//!   serves `tern-web/` beside the directory holding this executable —
+//!   `target/tern-web/`, where `just tern-web` builds it, for a `tern` built in
+//!   the workspace. `--assets DIR`
+//!   serves `DIR` in either. Nothing there is secret.
 //! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol verbatim
 //!   to the user's daemon (started when none runs, as a window does): each
 //!   binary message is exactly one frame, length prefix included, as on the
@@ -73,7 +81,10 @@ use std::{
 };
 
 use bytes::Bytes;
-use stencil_encoding::hex;
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	hex,
+};
 use stencil_trace::{errln, outln};
 use tokio::{
 	io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
@@ -90,6 +101,7 @@ use super::{
 	transport::{self, Stream},
 	wire::{self, ClientKind, Request},
 };
+use crate::signed;
 
 /// The port `serve` listens on by default (on loopback).
 pub const DEFAULT_PORT: u16 = 8377;
@@ -106,6 +118,9 @@ const STARTUP: Duration = Duration::from_secs(5);
 /// How long a write to a browser may stall before it counts as gone.
 const WRITE_STALL: Duration = Duration::from_secs(60);
 
+/// How long after a failed attempt to get the built-in shell the next one may
+/// start.
+const SHELL_RETRY: Duration = Duration::from_secs(30);
 /// The token file in Tern's config directory.
 const TOKEN_FILE: &str = "web-token";
 /// The command line.
@@ -116,27 +131,26 @@ fn usage() -> std::borrow::Cow<'static, str> {
 const NO_CLIENT: &str =
 	"No web client here: build it with `just tern-web`, or pass --assets DIR.\n";
 /// The web client's page.
-#[cfg_attr(
-	not(any(tern_web_cdn, test)),
-	expect(dead_code, reason = "the built-in shell's; tested in every build")
-)]
 const INDEX: &str = include_str!("../../../tern-web/index.html");
 /// The page's link to the wasm beside it, which the built-in shell points at
 /// the build service.
-#[cfg_attr(
-	not(any(tern_web_cdn, test)),
-	expect(dead_code, reason = "the built-in shell's; tested in every build")
-)]
 const WASM_LINK: &str = r#"href="pkg/stencil_tern_web_bg.wasm""#;
+/// The build service target the web client's files are published for
+/// (`.github/workflows/tern.yml`'s publish, `tools/build/upload.sh`).
+const WEB_TARGET: &str = "web-wasm32";
+/// The web client's JS glue, which the built-in shell serves at
+/// `/pkg/stencil_tern_web.js`.
+const GLUE: &str = "stencil_tern_web.js";
+/// The web client's wasm, which the built-in shell's page loads from the
+/// build service.
+const WASM: &str = "stencil_tern_web_bg.wasm";
 /// The manifest template; the bootstrap selects a localized description.
 const MANIFEST: &str = include_str!("../../../tern-web/manifest.webmanifest");
 /// Browser shell copy shared by the two Wasm hosts.
 const BOOTSTRAP_COPY: &str = include_str!("../../../tern-web/bootstrap.json");
-/// The built-in shell's files beside its page (`/` and `/index.html`), by
-/// path.
-#[cfg(tern_web_cdn)]
-const SHELL: [(&str, &[u8]); 10] = [
-	("/pkg/stencil_tern_web.js", include_bytes!(concat!(env!("OUT_DIR"), "/stencil_tern_web.js"))),
+/// The built-in shell's files beside its page (`/` and `/index.html`) and
+/// its JS glue (`/pkg/stencil_tern_web.js`), by path.
+const SHELL: [(&str, &[u8]); 9] = [
 	("/manifest.webmanifest", MANIFEST.as_bytes()),
 	("/bootstrap.json", BOOTSTRAP_COPY.as_bytes()),
 	("/bootstrap.js", include_bytes!("../../../tern-web/bootstrap.js")),
@@ -370,31 +384,46 @@ enum Client {
 	/// A directory: `--assets DIR`, else (a development build) `tern-web/`
 	/// beside this executable's directory.
 	Dir(PathBuf),
-	/// The shell built into this executable.
-	#[cfg(tern_web_cdn)]
-	Shell {
-		/// The page, its wasm link pinned to `wasm`.
-		index: Bytes,
-		/// This release's wasm on the build service.
-		wasm:  String,
-	},
+	/// The shell built into this executable, completed from this release's
+	/// files on the build service on first need.
+	Shell(ShellSource),
+}
+
+/// This release's built-in shell on the build service: got on first need
+/// and kept once verified; after a failure, its reason answers until
+/// `retry` has passed since the attempt, then a request tries again.
+struct ShellSource {
+	/// The build service.
+	base:    String,
+	/// The release.
+	version: &'static str,
+	/// How long after a failed attempt the next may start.
+	retry:   Duration,
+	/// The verified shell.
+	shell:   OnceLock<Shell>,
+	/// When the last attempt failed and the answer saying why; held while an
+	/// attempt runs, so requests meanwhile wait for its outcome.
+	failed:  parking_lot::Mutex<Option<(Instant, Bytes)>>,
+}
+
+/// The built-in shell of a release: its page, the wasm link pinned to the
+/// release's wasm on the build service, and its JS glue.
+struct Shell {
+	/// The page.
+	index: Bytes,
+	/// The JS glue, as the release's signed manifest lists it.
+	glue:  Bytes,
 }
 
 impl Client {
-	/// The client without `--assets`: the built-in shell, its wasm this
-	/// release's on the build service.
-	#[cfg(tern_web_cdn)]
+	/// The client without `--assets`: in a release build the built-in shell,
+	/// in a development build the directory `just tern-web` builds.
 	fn builtin() -> Self {
-		let wasm = wasm_url(&crate::update::build_url(), crate::VERSION);
-		let index = pin_wasm(INDEX, &wasm, env!("TERN_WEB_INTEGRITY")).into();
-		Self::Shell { index, wasm }
-	}
-
-	/// The client without `--assets` in a development build: the directory
-	/// `just tern-web` builds.
-	#[cfg(not(tern_web_cdn))]
-	fn builtin() -> Self {
-		Self::Dir(default_assets())
+		if cfg!(stencil_shipping) {
+			Self::Shell(ShellSource::new(crate::update::build_url(), crate::VERSION, SHELL_RETRY))
+		} else {
+			Self::Dir(default_assets())
+		}
 	}
 
 	/// Where the client comes from, for the operator: its directory, or the
@@ -402,34 +431,107 @@ impl Client {
 	fn source(&self) -> String {
 		match self {
 			Self::Dir(dir) => dir.display().to_string(),
-			#[cfg(tern_web_cdn)]
-			Self::Shell { wasm, .. } => wasm.clone(),
+			Self::Shell(source) => wasm_url(&source.base, source.version),
 		}
 	}
 }
 
+impl ShellSource {
+	/// Tern `version`'s shell on the build service at `base`, not yet got.
+	const fn new(base: String, version: &'static str, retry: Duration) -> Self {
+		Self { base, version, retry, shell: OnceLock::new(), failed: parking_lot::Mutex::new(None) }
+	}
+
+	/// The shell ([`fetch_shell`]), or the answer to a request for the client
+	/// saying why there is none, which the operator's log says too when an
+	/// attempt fails.
+	fn get(&self) -> Result<&Shell, Bytes> {
+		if let Some(shell) = self.shell.get() {
+			return Ok(shell);
+		}
+		let mut failed = self.failed.lock();
+		// Got while this request waited for another's attempt.
+		if let Some(shell) = self.shell.get() {
+			return Ok(shell);
+		}
+		if let Some((at, why)) = &*failed
+			&& at.elapsed() < self.retry
+		{
+			return Err(why.clone());
+		}
+		match fetch_shell(&self.base, self.version) {
+			Ok(shell) => {
+				*failed = None;
+				Ok(self.shell.get_or_init(|| shell))
+			},
+			Err(why) => {
+				let message = format!(
+					"No web client here: Tern {}'s web client on {} was refused: {why}. Pass \
+					 --assets DIR to serve one.",
+					self.version, self.base
+				);
+				tracing::warn!(error = %why, "built-in web client unavailable");
+				log(None, &message);
+				let answer = Bytes::from(format!("{message}\n"));
+				*failed = Some((Instant::now(), answer.clone()));
+				Err(answer)
+			},
+		}
+	}
+}
+
+/// Tern `version`'s shell from the build service at `base`: its signed
+/// manifest fetched and verified once, the JS glue it lists downloaded and
+/// checked against it, and the page pinned to the wasm it lists.
+///
+/// # Errors
+/// Why the release's web client isn't taken.
+fn fetch_shell(base: &str, version: &str) -> Result<Shell, signed::Refusal> {
+	let manifest = signed::manifest(base, "tern", version)?;
+	let (glue, wasm) = web_files(&manifest, version)?;
+	let glue = signed::download(base, "tern", version, glue)?;
+	Ok(Shell { index: shell_page(base, version, wasm).into(), glue: glue.into() })
+}
+
+/// The JS glue and the wasm `manifest`, Tern `version`'s, lists.
+///
+/// # Errors
+/// The manifest not being Tern `version`'s, or not listing either file.
+fn web_files<'m>(
+	manifest: &'m signed::Manifest,
+	version: &str,
+) -> Result<(&'m signed::File, &'m signed::File), signed::Refusal> {
+	let wanted =
+		|name| signed::Wanted { product: "tern", version, stable: false, target: WEB_TARGET, name };
+	Ok((manifest.file(wanted(GLUE))?, manifest.file(wanted(WASM))?))
+}
+
+/// The built-in shell's page for Tern `version` on the build service at
+/// `base`: its wasm link pinned to `wasm`, the manifest's.
+fn shell_page(base: &str, version: &str, wasm: &signed::File) -> String {
+	pin_wasm(INDEX, &wasm_url(base, version), &sri(&wasm.sha256))
+}
+
+/// The Subresource Integrity of the file whose SHA-256 is `sha256`, lowercase
+/// hex as a verified manifest lists it: `sha256-<base64>`.
+fn sri(sha256: &str) -> String {
+	let digest = hex::decode(sha256.as_bytes()).expect("a manifest's SHA-256 is hex");
+	format!("sha256-{}", STANDARD.encode(digest))
+}
+
 /// The address of Tern `version`'s wasm on the build service at `base`.
-#[cfg_attr(
-	not(any(tern_web_cdn, test)),
-	expect(dead_code, reason = "the built-in shell's; tested in every build")
-)]
 fn wasm_url(base: &str, version: &str) -> String {
-	format!("{base}/web/tern/{version}/stencil_tern_web_bg.wasm")
+	format!("{base}/web/tern/{version}/{WASM}")
 }
 
 /// The page `index` loading its wasm from `url`, which the browser runs only
-/// when its digest is `integrity` (`sha384-<base64>`).
-#[cfg_attr(
-	not(any(tern_web_cdn, test)),
-	expect(dead_code, reason = "the built-in shell's; tested in every build")
-)]
+/// when its digest is `integrity` (`sha256-<base64>`).
 fn pin_wasm(index: &str, url: &str, integrity: &str) -> String {
 	index.replacen(WASM_LINK, &format!(r#"href="{url}" integrity="{integrity}""#), 1)
 }
 
 /// Where the web client is in a development build: `tern-web/` beside this
 /// executable's directory (`target/tern-web/` for `target/*/tern`).
-#[cfg(not(tern_web_cdn))]
 fn default_assets() -> PathBuf {
 	std::env::current_exe()
 		.ok()
@@ -737,8 +839,10 @@ async fn handle(server: Arc<Server>, stream: TcpStream, pending: Pending) -> io:
 				}
 				match &server.client {
 					Client::Dir(root) => serve_file(root, &head),
-					#[cfg(tern_web_cdn)]
-					Client::Shell { index, .. } => Ok(serve_shell(index, &head)),
+					Client::Shell(source) => Ok(match source.get() {
+						Ok(shell) => serve_shell(shell, &head),
+						Err(why) => respond("404 Not Found", "", why),
+					}),
 				}
 			},
 			_ => Ok(respond("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n")),
@@ -826,12 +930,13 @@ fn serve_file(root: &Path, head: &Head) -> io::Result<Response> {
 	))
 }
 
-/// Serves the built-in shell's file `head` names: `index` at `/` and
-/// `/index.html`, else one [`SHELL`] lists.
-#[cfg(tern_web_cdn)]
-fn serve_shell(index: &Bytes, head: &Head) -> Response {
+/// Serves the built-in shell's file `head` names: its page at `/` and
+/// `/index.html`, its glue at `/pkg/stencil_tern_web.js`, else one [`SHELL`]
+/// lists.
+fn serve_shell(shell: &Shell, head: &Head) -> Response {
 	let (name, body) = match head.path.as_str() {
-		"/" | "/index.html" => ("/index.html", index.clone()),
+		"/" | "/index.html" => ("/index.html", shell.index.clone()),
+		path if path.strip_prefix("/pkg/") == Some(GLUE) => (GLUE, shell.glue.clone()),
 		path => match SHELL.iter().find(|(name, _)| *name == path) {
 			Some(&(name, body)) => (name, Bytes::from_static(body)),
 			None => return respond("404 Not Found", "", "Not found\n"),
@@ -1249,5 +1354,152 @@ mod tests {
 		assert!(load_or_create_token(&path).is_err());
 		assert!(token_matches(&token, &token));
 		assert!(!token_matches(&token[1..], &token));
+	}
+
+	/// A canary Tern 1.2.3 manifest listing `files` (name, target, bytes).
+	fn tern_manifest(files: &[(&str, &str, &[u8])]) -> Vec<u8> {
+		use sha2::{Digest as _, Sha256};
+		let digests: Vec<String> = files
+			.iter()
+			.map(|(_, _, bytes)| hex::encode(&Sha256::digest(bytes)))
+			.collect();
+		let entries: Vec<(&str, &str, u64, &str)> = files
+			.iter()
+			.zip(&digests)
+			.map(|(&(name, target, bytes), sha)| (name, target, bytes.len() as u64, sha.as_str()))
+			.collect();
+		crate::signed::tests::manifest("tern", "1.2.3", "canary", &entries)
+	}
+
+	/// `bytes` verified under the test release key.
+	fn verified(bytes: &[u8]) -> signed::Manifest {
+		signed::verify(bytes, &crate::signed::tests::sign(bytes)).expect("verified")
+	}
+
+	/// Paths a fake build service answers with `200` and their bodies.
+	type Routes = Arc<parking_lot::Mutex<HashMap<String, Vec<u8>>>>;
+
+	/// A build service answering each path `routes` lists with `200` and its
+	/// body, any other with `404`: its base, and the routes to change.
+	fn build_service(routes: HashMap<String, Vec<u8>>) -> (String, Routes) {
+		let routes: Routes = Arc::new(parking_lot::Mutex::new(routes));
+		let served = Arc::clone(&routes);
+		use std::io::BufRead as _;
+		let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+		let base = format!("http://{}", listener.local_addr().expect("addr"));
+		stencil_thread::Builder::new("fake-build-service", stencil_thread::Qos::User)
+			.spawn(move || {
+				for stream in listener.incoming().flatten() {
+					let mut reader = std::io::BufReader::new(&stream);
+					let mut request = String::new();
+					while reader.read_line(&mut request).is_ok_and(|n| n > 2) {}
+					let path = request.split_whitespace().nth(1).unwrap_or_default();
+					let (status, body) = served
+						.lock()
+						.get(path)
+						.map_or((404, Vec::new()), |body| (200, body.clone()));
+					let head = format!(
+						"HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+						body.len()
+					);
+					let _ = (&stream).write_all(head.as_bytes());
+					let _ = (&stream).write_all(&body);
+				}
+			})
+			.expect("spawn");
+		(base, routes)
+	}
+
+	/// The routes of Tern 1.2.3's signed web client, its glue `glue`.
+	fn web_release(glue: &[u8], wasm: &[u8]) -> HashMap<String, Vec<u8>> {
+		let manifest = tern_manifest(&[(GLUE, WEB_TARGET, glue), (WASM, WEB_TARGET, wasm)]);
+		let dir = "/web/tern/1.2.3";
+		HashMap::from([
+			(format!("{dir}/tern-build-manifest.txt.sig"), crate::signed::tests::sign(&manifest)),
+			(format!("{dir}/tern-build-manifest.txt"), manifest),
+			(format!("{dir}/{GLUE}"), glue.to_vec()),
+		])
+	}
+
+	#[test]
+	fn the_shells_files_are_the_web_entries_of_the_releases_manifest() {
+		let manifest = verified(&tern_manifest(&[
+			("tern-macos-arm64.zip", "macos-arm64", b"zip"),
+			(GLUE, WEB_TARGET, b"glue"),
+			(WASM, WEB_TARGET, b"wasm!"),
+		]));
+		let (glue, wasm) = web_files(&manifest, "1.2.3").expect("both listed");
+		assert_eq!((glue.name.as_str(), glue.size), (GLUE, 4));
+		assert_eq!((wasm.name.as_str(), wasm.size), (WASM, 5));
+		assert!(matches!(web_files(&manifest, "1.2.4"), Err(signed::Refusal::Version { .. })));
+		let elsewhere =
+			verified(&tern_manifest(&[(GLUE, WEB_TARGET, b"glue"), (WASM, "macos-arm64", b"wasm")]));
+		assert_eq!(
+			web_files(&elsewhere, "1.2.3").err(),
+			Some(signed::Refusal::Missing { name: WASM.into(), target: WEB_TARGET.into() })
+		);
+		let no_glue = verified(&tern_manifest(&[(WASM, WEB_TARGET, b"wasm")]));
+		assert_eq!(
+			web_files(&no_glue, "1.2.3").err(),
+			Some(signed::Refusal::Missing { name: GLUE.into(), target: WEB_TARGET.into() })
+		);
+	}
+
+	#[test]
+	fn the_wasms_integrity_is_its_manifest_sha256_in_base64() {
+		assert_eq!(
+			sri("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+			"sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+		);
+		assert_eq!(
+			sri("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+			"sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+		);
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn a_release_shell_takes_the_verified_glue_and_pins_the_listed_wasm() {
+		let (glue, wasm) = (b"export default function init() {}\n".as_slice(), b"\0asm".as_slice());
+		let dir = "/web/tern/1.2.3";
+		let (base, routes) = build_service(web_release(glue, wasm));
+		let shell = fetch_shell(&base, "1.2.3").expect("the shell");
+		assert_eq!(&shell.glue[..], glue);
+		let page = std::str::from_utf8(&shell.index).expect("utf-8");
+		assert!(page.contains(&format!(
+			r#"href="{base}{dir}/{WASM}" integrity="sha256-{}""#,
+			STANDARD.encode(<sha2::Sha256 as sha2::Digest>::digest(wasm))
+		)));
+		let request = b"GET /pkg/stencil_tern_web.js HTTP/1.1\r\n\r\n";
+		let head = read_head(&mut request.as_slice()).await.expect("a head");
+		let response = serve_shell(&shell, &head);
+		assert!(response.head.starts_with("HTTP/1.1 200"));
+		assert!(response.head.contains(&format!("Content-Length: {}\r\n", glue.len())));
+
+		let mut tampered = glue.to_vec();
+		tampered[0] ^= 1;
+		for bad in [tampered, [glue, b"//"].concat(), glue[1..].to_vec()] {
+			routes.lock().insert(format!("{dir}/{GLUE}"), bad.clone());
+			assert_eq!(
+				fetch_shell(&base, "1.2.3").err(),
+				Some(signed::Refusal::Mismatch(GLUE.into())),
+				"glue {bad:?}"
+			);
+		}
+		routes.lock().clear();
+		assert_eq!(fetch_shell(&base, "1.2.3").err(), Some(signed::Refusal::Absent));
+	}
+
+	#[test]
+	fn a_failed_shell_is_retried_after_the_backoff_and_a_verified_one_kept() {
+		let (base, routes) = build_service(HashMap::new());
+		let mut source = ShellSource::new(base, "1.2.3", Duration::from_secs(3600));
+		let why = source.get().err().expect("no manifest yet");
+		assert!(std::str::from_utf8(&why).expect("utf-8").contains("no signed manifest"));
+		routes.lock().extend(web_release(b"glue", b"wasm"));
+		assert_eq!(source.get().err(), Some(why), "within the backoff the failure answers");
+		source.retry = Duration::ZERO;
+		assert_eq!(&source.get().expect("retried").glue[..], b"glue");
+		routes.lock().clear();
+		assert_eq!(&source.get().expect("kept").glue[..], b"glue");
 	}
 }

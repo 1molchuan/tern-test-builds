@@ -30,12 +30,18 @@
 //! It must then be the product and version offered, on the stable channel
 //! when the newest build was asked for, and list the file for the target;
 //! the size and SHA-256 Tern checks the download (or a patch's result)
-//! against are the manifest's ([`signed`]).
+//! against are the manifest's ([`signed`]). A caller taking several files
+//! of one build fetches its manifest once ([`manifest`]) and downloads each
+//! file checked against it ([`download`]).
 
 use std::{str, sync::LazyLock, time::Duration};
 
 use rsa::{RsaPublicKey, pkcs1v15, pkcs8::DecodePublicKey as _, signature::Verifier as _};
-use stencil_encoding::base64::{Engine as _, STANDARD};
+use sha2::{Digest as _, Sha256};
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	hex,
+};
 
 use crate::{account, managed::compare_versions};
 
@@ -182,6 +188,9 @@ pub(crate) enum Refusal {
 		/// This target.
 		target: String,
 	},
+	/// A file downloaded isn't the size or SHA-256 the manifest lists.
+	#[error("its {0} isn't the size and SHA-256 its manifest lists")]
+	Mismatch(String),
 }
 
 /// A build's release channel.
@@ -231,6 +240,20 @@ pub(crate) struct File {
 	pub(crate) sha256: String,
 }
 
+impl File {
+	/// Whether `bytes` are this file: its size and SHA-256.
+	///
+	/// # Errors
+	/// [`Refusal::Mismatch`].
+	pub(crate) fn check(&self, bytes: &[u8]) -> Result<(), Refusal> {
+		if bytes.len() as u64 == self.size && hex::encode(&Sha256::digest(bytes)) == self.sha256 {
+			Ok(())
+		} else {
+			Err(Refusal::Mismatch(self.name.clone()))
+		}
+	}
+}
+
 /// What a caller takes from a build: the manifest must match it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Wanted<'a> {
@@ -254,13 +277,7 @@ pub(crate) struct Wanted<'a> {
 /// # Errors
 /// Why the build isn't taken.
 pub(crate) fn signed(base: &str, wanted: Wanted<'_>) -> Result<Signed, Refusal> {
-	let name = format!("{}-build-manifest.txt", wanted.product);
-	// The version as one path segment (a `+` would read as a space).
-	let version = wanted.version.replace('+', "%2B");
-	let url = format!("{base}/web/{}/{version}/{name}", wanted.product);
-	let manifest = fetch(&url, MANIFEST_MAX)?;
-	let signature = fetch(&format!("{url}.sig"), SIGNATURE_MAX)?;
-	let manifest = verify(&manifest, &signature)?;
+	let manifest = manifest(base, wanted.product, wanted.version)?;
 	let file = manifest.file(wanted)?.clone();
 	let tree = manifest
 		.trees
@@ -268,6 +285,49 @@ pub(crate) fn signed(base: &str, wanted: Wanted<'_>) -> Result<Signed, Refusal> 
 		.find(|(target, _)| *target == wanted.target)
 		.map(|(_, digest)| digest.clone());
 	Ok(Signed { file, tree })
+}
+
+/// The directory of `product` `version`'s files on the build service at
+/// `base`.
+fn build_dir(base: &str, product: &str, version: &str) -> String {
+	// The version as one path segment (a `+` would read as a space).
+	let version = version.replace('+', "%2B");
+	format!("{base}/web/{product}/{version}")
+}
+
+/// Fetches the signed manifest of `product` `version` from the build service
+/// at `base` and verifies it. Says nothing yet about which build it must be
+/// ([`Manifest::file`]).
+///
+/// # Errors
+/// Why the build isn't taken.
+pub(crate) fn manifest(base: &str, product: &str, version: &str) -> Result<Manifest, Refusal> {
+	let url = format!("{}/{product}-build-manifest.txt", build_dir(base, product, version));
+	let manifest = fetch(&url, MANIFEST_MAX)?;
+	let signature = fetch(&format!("{url}.sig"), SIGNATURE_MAX)?;
+	verify(&manifest, &signature)
+}
+
+/// Downloads `file`, which the signed manifest of `product` `version` lists,
+/// from the build service at `base`, checked against the manifest
+/// ([`File::check`]).
+///
+/// # Errors
+/// The download failing or not being the file listed.
+pub(crate) fn download(
+	base: &str,
+	product: &str,
+	version: &str,
+	file: &File,
+) -> Result<Vec<u8>, Refusal> {
+	let url = format!("{}/{}", build_dir(base, product, version), file.name);
+	let bytes = fetch(&url, file.size).map_err(|why| match why {
+		Refusal::Absent => Refusal::Fetch(format!("{url} answered 404")),
+		Refusal::Size => Refusal::Mismatch(file.name.clone()),
+		why => why,
+	})?;
+	file.check(&bytes)?;
+	Ok(bytes)
 }
 
 /// GETs `url`, at most `max` bytes.
@@ -285,16 +345,17 @@ fn fetch(url: &str, max: u64) -> Result<Vec<u8>, Refusal> {
 		404 => return Err(Refusal::Absent),
 		status => return Err(fail(&format_args!("{url} answered {status}"))),
 	}
-	let bytes = response
+	// `max + 1`: the reader refuses reading on once it has read its limit,
+	// which an EOF read after exactly `max` bytes would be.
+	response
 		.body_mut()
 		.with_config()
 		.limit(max + 1)
 		.read_to_vec()
-		.map_err(|e| fail(&e))?;
-	if bytes.len() as u64 > max {
-		return Err(Refusal::Size);
-	}
-	Ok(bytes)
+		.map_err(|e| match e {
+			ureq::Error::BodyExceedsLimit(_) => Refusal::Size,
+			e => fail(&e),
+		})
 }
 
 /// Checks `signature` over `manifest` with the trusted keys, then reads the
