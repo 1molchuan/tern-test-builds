@@ -165,6 +165,7 @@ versions (`src/changelog.rs`).
 
 - Restart on the card saying the session daemon runs an older Tern starts your shells and agents again under the current Tern, so macOS stops refusing them Documents and other folders
 - Tabs opened while your Mac is locked or Tern is hidden show in `tern ls`, `tern inspect` and on your phone right away, not only after you unlock
+- Updates no longer log a failed launch agent registration (Invalid argument) from the session daemon being replaced
 
 #### Windows
 

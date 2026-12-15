@@ -620,10 +620,13 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
 /// Tern's launch agent where the agent serves the socket and runs no process
 /// (neither this daemon nor an old one reaping, [`Reaper`]), else as this
 /// process's child, which outlives it ([`spawn_daemon`]: its own process
-/// group, responsible for itself).
+/// group, responsible for itself). A daemon whose bundle an update moved
+/// aside ([`runs_installed`]) cannot register the agent (`SMAppService`
+/// answers "Invalid argument" for a bundle no longer there), so it spawns
+/// straight away.
 fn start(exe: &Path, socket: &Path) -> io::Result<()> {
 	#[cfg(target_os = "macos")]
-	if crate::daemon::client::agent_serves(exe, socket) {
+	if runs_installed(exe) && crate::daemon::client::agent_serves(exe, socket) {
 		match stencil_platform::agent_process(&crate::daemon::AGENT) {
 			Ok(None) => match stencil_platform::start_agent(&crate::daemon::AGENT) {
 				Ok(()) => return Ok(()),
@@ -645,6 +648,20 @@ fn start(exe: &Path, socket: &Path) -> io::Result<()> {
 		}
 	}
 	spawn_daemon(exe, socket)
+}
+
+/// Whether this process still runs from `exe`'s bundle: its executable is
+/// that file or the bundle's daemon program, not one an update renamed
+/// aside (`.Tern.app.old-*`) or deleted.
+#[cfg(target_os = "macos")]
+fn runs_installed(exe: &Path) -> bool {
+	let real = |path: &Path| std::fs::canonicalize(path).ok();
+	let Some(own) = crate::daemon::process::exe(std::process::id()).and_then(|own| real(&own)) else {
+		return false;
+	};
+	[exe.to_owned(), crate::daemon::client::daemon_program(exe)]
+		.iter()
+		.any(|path| real(path).as_ref() == Some(&own))
 }
 
 /// The successor's connection to `waiting` at `path`, within [`ARRIVE`];
