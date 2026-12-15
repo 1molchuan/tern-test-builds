@@ -13,6 +13,12 @@
 //! process responsible for itself, as launchd and Launch Services start
 //! apps: running an app bundle's executable, it holds that app's
 //! permissions however its starter fares, and so do the programs it starts.
+//!
+//! A program on a network volume is never disclaimed: responsible for
+//! itself, it needs Files & Folders › Network Volumes of its own just to
+//! load, and macOS stops it on a prompt for that, again for every unsigned
+//! build (a development build in a network-mounted checkout). It runs as
+//! its starter instead, which reached that volume already.
 
 use std::{
 	ffi::{CString, OsStr, c_char, c_int},
@@ -35,7 +41,8 @@ unsafe extern "C" {
 }
 
 /// Has `command` start a process responsible for itself, not for this
-/// process's responsible process ([module docs](self)).
+/// process's responsible process ([module docs](self)); leaves `command`
+/// as it is when its program lies on a network volume.
 ///
 /// The child `command` forks prepares as always (working directory,
 /// standard streams, process group, every other `pre_exec` hook), then runs
@@ -51,6 +58,9 @@ unsafe extern "C" {
 /// byte, or the spawn attributes cannot be made. A program that does not
 /// start fails `command`'s spawn, as an `exec` that fails does.
 pub fn disclaim(command: &mut Command) -> io::Result<()> {
+	if !local(Path::new(command.get_program())) {
+		return Ok(());
+	}
 	let exec = Exec::new(command)?;
 	// SAFETY: `Exec::run` is async-signal-safe: it reads memory allocated
 	// before the fork and calls `posix_spawn`, which hands its arguments to
@@ -60,15 +70,19 @@ pub fn disclaim(command: &mut Command) -> io::Result<()> {
 }
 
 /// A pre-allocated `posix_spawn` specification that starts a detached child
-/// responsible for itself ([module docs](self)), with its own process group,
-/// default unmasked signals and `/dev/null` on standard streams.
+/// responsible for itself ([module docs](self)).
+///
+/// The child has its own process group, default unmasked signals and
+/// `/dev/null` on standard streams. A program on a network volume is not
+/// disclaimed.
 ///
 /// Built while normal allocation is allowed, then [`Detached::spawn`] runs
 /// using only async-signal-safe system calls (no heap allocation, locks, or
 /// environment reads).
 pub struct Detached {
 	/// `POSIX_SPAWN_SETPGROUP`, `POSIX_SPAWN_SETSIGDEF`,
-	/// `POSIX_SPAWN_SETSIGMASK`, responsibility disclaimed.
+	/// `POSIX_SPAWN_SETSIGMASK`, responsibility disclaimed on a local
+	/// volume.
 	attr:         SpawnAttr,
 	/// `/dev/null` opened onto descriptors 0, 1 and 2.
 	file_actions: FileActions,
@@ -96,6 +110,7 @@ impl Detached {
 	/// When `program`, an argument or an environment variable contains a NUL
 	/// byte, or the spawn attributes or file actions cannot be initialized.
 	pub fn new(program: &Path, args: &[&OsStr]) -> io::Result<Self> {
+		let disclaim = c_int::from(local(program));
 		let program = c_string(program.as_os_str().as_bytes())?;
 		let mut strings = vec![program.clone()];
 		for arg in args {
@@ -135,7 +150,7 @@ impl Detached {
 				libc::posix_spawnattr_setsigdefault(&mut attr.0, &raw const sig_all),
 				libc::posix_spawnattr_setsigmask(&mut attr.0, &raw const sig_none),
 				libc::posix_spawnattr_setflags(&mut attr.0, flags),
-				responsibility_spawnattrs_setdisclaim(&mut attr.0, 1),
+				responsibility_spawnattrs_setdisclaim(&mut attr.0, disclaim),
 			]
 		};
 		for err in results {
@@ -235,6 +250,21 @@ impl Drop for FileActions {
 		// SAFETY: initialized in `FileActions::new` and destroyed once.
 		unsafe { libc::posix_spawn_file_actions_destroy(&mut self.0) };
 	}
+}
+
+/// Whether `program` lies on a local volume (`MNT_LOCAL`); `true` when
+/// `statfs` cannot tell, so the spawn fails or disclaims as it would have.
+fn local(program: &Path) -> bool {
+	let Ok(path) = CString::new(program.as_os_str().as_bytes()) else {
+		return true;
+	};
+	// SAFETY: plain data that `statfs` fills; all zeros is a valid value.
+	let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+	// SAFETY: `path` is NUL-terminated and `stat` is writable.
+	if unsafe { libc::statfs(path.as_ptr(), &raw mut stat) } < 0 {
+		return true;
+	}
+	stat.f_flags & libc::MNT_LOCAL as u32 != 0
 }
 
 fn c_string(bytes: &[u8]) -> io::Result<CString> {
