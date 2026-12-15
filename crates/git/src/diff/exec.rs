@@ -389,10 +389,14 @@ pub fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
 /// entry, whose object is a commit) reads as its [`subproject`] line.
 fn blob_bytes(repo: &Repo, spec: &str) -> Result<Vec<u8>, GitError> {
 	repo.git_bytes(&["cat-file", "blob", spec], None).or_else(|error| {
-		match repo.git(&["cat-file", "-t", spec]) {
-			Ok(kind) if kind.trim() == "commit" => {
-				Ok(subproject(&repo.git(&["rev-parse", "--verify", spec])?))
-			},
+		// A submodule's commit usually lives in its own repository, not in
+		// these objects: an entry that resolves to an object missing here
+		// is one too.
+		let gitlink = repo
+			.git(&["cat-file", "-t", spec])
+			.map_or(true, |kind| kind.trim() == "commit");
+		match gitlink.then(|| repo.git(&["rev-parse", "--verify", "--quiet", spec])) {
+			Some(Ok(oid)) if !oid.trim().is_empty() => Ok(subproject(&oid)),
 			_ => Err(error),
 		}
 	})
