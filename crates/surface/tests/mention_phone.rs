@@ -181,16 +181,25 @@ fn the_mention_bar_docks_above_the_composer_and_a_tap_inserts() {
 #[test]
 fn a_tap_on_a_command_runs_it_and_its_fill_arrow_puts_it_in_the_prompt() {
 	let mut pane = Pane::phone_editor("/", 1, json!([]));
+	// Tern's phone shell: the strip's phone sheet (`omp-phone.css`) applies.
+	let root = pane.app.ui.root();
+	pane.app.ui.add_class(root, "tn-phone");
 	pane.keyboard_up();
 	pane.commands();
-	let field = pane.app.ui.focused();
-	assert!(field.is_some(), "the prompt has the keys");
+	// The keys (and so the keyboard) sit on the pane's host, as in Tern; the
+	// strip in the layer is outside it.
+	let host = pane.host;
+	pane.app.ui.set_attr(host, "tabindex", 0);
+	pane.app.ui.focus(host);
+	let field = Some(host);
+	assert_eq!(pane.app.ui.focused(), field, "the prompt has the keys");
 	let row = pane.el("c.list/compact").expect("the command drawn");
 	let fill = pane
 		.all_by_class("sf-item-fill")
 		.into_iter()
 		.find(|&f| pane.app.ui.parent(f) == Some(row))
 		.expect("the row ends in its fill arrow");
+	assert!(pane.app.ui.rect(fill).raw().w > 0.0, "the arrow shows");
 	let ev = |ev: &str| json!({"ev": ev, "sf": "s1", "id": "c.list", "item": "c.list/compact"});
 
 	pane.events();

@@ -662,7 +662,8 @@ mod tests {
 		assert!(json.len() <= MAX_FIELDS, "{} bytes", json.len());
 		let fields: serde_json::Value = serde_json::from_slice(&json).unwrap();
 		let kept = fields["log"].as_str().unwrap();
-		assert!(kept.len() > MAX_FIELDS - 1024, "as much as fits: {}", kept.len());
+		// JSON escapes every newline, so the kept log sits a little under the cap.
+		assert!(kept.len() > MAX_FIELDS * 9 / 10, "as much as fits: {}", kept.len());
 		assert!(log.ends_with(kept), "the newest lines");
 		assert!(kept.starts_with(&line), "from a line's start");
 		assert_eq!(fields["message"], "words");

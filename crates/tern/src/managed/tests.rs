@@ -874,7 +874,7 @@ fn a_pending_patch_is_waited_for_then_downloaded_alone() {
 	assert_eq!(fs::read(root.current()).expect("bin/omp"), old);
 	let state = root.load();
 	let since = state.waiting.as_ref().expect("waiting").since;
-	assert!(state.due(state.checked), "a pending patch is checked for again");
+	assert!(state.due(state.checked, true, false), "a pending patch is checked for again");
 	assert_eq!(state.retry(), update::PATCH_RETRY);
 	assert_eq!(report(&root, &state, None, None, None).waiting.as_deref(), Some("18.10.0"));
 	// Asked again while pending: the wait keeps its start.
@@ -890,7 +890,7 @@ fn a_pending_patch_is_waited_for_then_downloaded_alone() {
 	assert_eq!(fs::read(root.current()).expect("bin/omp"), new);
 	let state = root.load();
 	assert_eq!(state.waiting, None);
-	assert!(!state.due(state.checked));
+	assert!(!state.due(state.checked, true, false));
 	assert_eq!(state.retry(), RETRY);
 }
 
@@ -1218,7 +1218,7 @@ fn a_takeover_waits_for_a_pending_patch_then_downloads_only_it() {
 	assert_eq!(stub.count("/files/omp"), 0, "the whole file waits");
 	let state = root.load();
 	assert_eq!(state.installed, None);
-	assert!(state.due(state.checked) && state.retry() == update::PATCH_RETRY);
+	assert!(state.due(state.checked, true, false) && state.retry() == update::PATCH_RETRY);
 	let shown = report(&root, &state, None, None, None);
 	assert_eq!((shown.installed, shown.waiting.as_deref()), (None, Some("18.10.0")));
 	// The re-check finds the patch: only it is downloaded.

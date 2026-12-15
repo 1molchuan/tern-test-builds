@@ -394,6 +394,8 @@ fn a_plugin_handler_runs_plugin_actions() {
 	assert!(run_action(&mut app, "plugin.probe.call"));
 	let win = WinInput::of(&app.session);
 	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("call;own;again;"));
+}
+
 /// An `editor_hover` handler hears the word under the pointer with its
 /// position in UTF-16 units, reads the unsaved text and answers once; after
 /// an edit the hover is stale: no text to read and no reply taken.
@@ -432,6 +434,7 @@ fn editor_hover_reports_the_word_and_takes_one_reply_until_the_text_changes() {
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
+		Clock::default(),
 		&Children::default(),
 	)
 	.expect("the entry loads");
@@ -493,5 +496,9 @@ fn editor_hover_reports_the_word_and_takes_one_reply_until_the_text_changes() {
 	text.borrow_mut().version += 1;
 	editor_hover(&mut app, &second);
 	assert!(sink.waits(2), "a stale reply leaves the round open");
-	assert_eq!(shown(&app)[before + 1..], ["crab 1:5 3-7 false false false /src/main.rs"]);
+	// The plugin's toast replaces its last one.
+	assert_eq!(
+		shown(&app).last().map(String::as_str),
+		Some("crab 1:5 3-7 false false false /src/main.rs")
+	);
 }

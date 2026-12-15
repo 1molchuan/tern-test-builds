@@ -1014,12 +1014,12 @@ fn swatches_and_severity_pills_are_found_as_the_parser_finds_them() {
 
 #[test]
 fn wikilinks_need_both_bracket_pairs_and_a_target() {
-	let found = |text: &str| -> Vec<(&str, &str)> {
+	fn found(text: &str) -> Vec<(&str, &str)> {
 		super::wikilinks(text)
 			.into_iter()
 			.map(|l| (&text[l.range], &text[l.target]))
 			.collect()
-	};
+	}
 	assert_eq!(found("see [[Ideas]] and [[ notes/Plan | the plan ]]."), [
 		("[[Ideas]]", "Ideas"),
 		("[[ notes/Plan | the plan ]]", "notes/Plan"),

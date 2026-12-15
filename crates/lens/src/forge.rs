@@ -690,6 +690,7 @@ mod tests {
 			env: Vec::new(),
 			cwd: Some(Path::new("/tmp")),
 			line,
+			expands: false,
 		}
 	}
 

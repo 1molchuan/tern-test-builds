@@ -7495,8 +7495,8 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 	let (w, h) = (pane.cell.w, pane.cell.h);
 	let mini = pane.app.ui.query_all(".tv-mini").expect("selector")[0];
 	let r = pane.app.ui.rect(mini).raw();
-	let at =
-		|col: f32, line: f32| Vec2::new((col + 0.5).mul_add(w, r.x), (line + 0.5).mul_add(h, r.y));
+	// The caret position before cell `col`, as in text.
+	let at = |col: f32, line: f32| Vec2::new(col.mul_add(w, r.x), (line + 0.5).mul_add(h, r.y));
 	let pointer = Pointer::default();
 	let mods = Modifiers::default();
 	let press = |pane: &mut Pane, at: Vec2, clicks: u32| {
@@ -7518,9 +7518,9 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 			mods,
 		});
 	};
-	// A drag selects cells linearly, lines ending in a line break.
+	// A drag selects between caret positions, lines ending in a line break.
 	press(&mut pane, at(6.0, 0.0), 1);
-	let moved = at(5.0, 1.0);
+	let moved = at(6.0, 1.0);
 	pane
 		.app
 		.ui
@@ -7571,8 +7571,8 @@ fn terminal_output_selects_a_tab_as_one_character_at_the_configured_stops() {
 		drag_select(&mut pane, at(stop + 2.0, 0.0), at(1.0, 0.0));
 		assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "\tX  ");
 		// After A, the tab ends at the same stop rather than adding a fixed
-		// width.
-		drag_select(&mut pane, at(stop - 1.0, 1.0), at(stop, 1.0));
+		// width: a press in its last column takes it in.
+		drag_select(&mut pane, at(stop - 2.0, 1.0), at(stop, 1.0));
 		assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "\tZ");
 	}
 }
@@ -15976,8 +15976,8 @@ fn a_chain_read_inline_is_one_rail_with_the_brain_on_its_first_step_shown() {
 	);
 	assert_eq!(
 		open_steps(&pane, &["r0.k0/body", "r0.k1/body", "r0.k2/body"]),
-		[false, false, false, false, false],
-		"the next call folds the whole rail"
+		[true, true, true, true, true],
+		"with thinking unfolded, the next call folds no step"
 	);
 	// Three calls after it: the head holds the first thought's three steps.
 	let mut pane = run(3);

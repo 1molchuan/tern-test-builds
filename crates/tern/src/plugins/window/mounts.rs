@@ -510,6 +510,7 @@ mod tests {
 			&paths,
 			"test",
 			stencil_thread::Wake::Noop,
+			stencil_plugins::clock::Clock::default(),
 			&Children::default(),
 		)
 		.expect("the entry loads");

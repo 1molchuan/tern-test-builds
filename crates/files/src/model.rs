@@ -1420,7 +1420,13 @@ mod tests {
 		let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
 		for round in 0..40 {
 			let mut tree = Tree::new();
-			let view = View { hidden: round % 3 != 0, ignored: true, compact: round % 2 == 0 };
+			let view = View {
+				hidden:     round % 3 != 0,
+				ignored:    true,
+				compact:    round % 2 == 0,
+				by:         sort::By::Name,
+				descending: false,
+			};
 			let mut flat = Flat::default();
 			flat.rebuild(&tree, view);
 			for _ in 0..200 {

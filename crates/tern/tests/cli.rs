@@ -735,7 +735,7 @@ fn plugin_commands_install_list_link_and_remove_packages() {
 	let fixture = checkout::crate_dir().join("../plugins/fixtures/hello");
 	let fixture = std::fs::canonicalize(fixture).expect("the fixture");
 	let source = fixture.to_str().expect("UTF-8");
-	let line = "hello 0.1.0 Hello — 3 blocks, 1 lenses, window  ready";
+	let line = "hello 0.1.0 Hello — 4 blocks, 1 lenses, window  ready";
 
 	assert_eq!(plugin_ok(&config, &["dir"]).trim(), plugins.to_str().expect("UTF-8"));
 	assert_eq!(plugin_ok(&config, &["list"]).trim(), "no plugins");

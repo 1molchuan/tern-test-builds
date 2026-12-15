@@ -250,7 +250,8 @@ fn a_report_view_sends_where_it_rests_once_scrolling_stops() {
 	let (shown, content) = (ui.client_size(view(&pane)), ui.scroll_size(view(&pane)));
 	let to = row(&pane) * 2.0;
 	scroll_to(&mut pane, to);
-	scroll_to(&mut pane, to + row(&pane));
+	let by = to + row(&pane);
+	scroll_to(&mut pane, by);
 	assert!(pane.events().is_empty(), "nothing while the view may still move");
 	rest(&mut pane);
 	let events = pane.events();

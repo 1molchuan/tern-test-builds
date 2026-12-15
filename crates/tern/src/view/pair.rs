@@ -113,7 +113,7 @@ mod tests {
 	use std::path::PathBuf;
 
 	use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
-	use stencil_system::{DialogResult, HasSystem as _, SystemEvent};
+	use stencil_system::{HasSystem as _, SystemEvent};
 
 	use super::*;
 	use crate::{
@@ -159,7 +159,7 @@ mod tests {
 
 	/// The system opening a pairing link (the camera read a code, a page
 	/// linked to it) asks first, naming the host, its address and key:
-	/// nothing is added before the answer or after Cancel. Pair adds the
+	/// in Tern's own alert: nothing is added before the answer or after Esc. ⏎ (Pair) adds the
 	/// host it names under its name, by endpoint id (an ephemeral session
 	/// connects nowhere). A broken code adds nothing; other links are not
 	/// taken.
@@ -179,18 +179,29 @@ mod tests {
 		// By its address: this machine may share the name.
 		let address = link.spec().to_string();
 		let paired = |app: &Tern| app.session.hosts().iter().any(|h| h.address() == address);
-		for (button, adds) in [(1, false), (0, true)] {
-			app.system_event(&SystemEvent::OpenUrl(link.to_url()));
-			let [question] = app.system.dialogs().collect::<Vec<_>>()[..] else {
-				panic!("one pairing question is open");
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let alerts = |app: &Tern| {
+			let layers = app.ui.query_all(".mdl-layer").expect("selector");
+			layers.into_iter().filter(|&l| !app.ui.is_exiting(l)).count()
+		};
+		let press = |app: &mut Tern, key| {
+			let event = stencil_ui::InputEvent::KeyDown {
+				key,
+				mods: stencil_ui::Modifiers::default(),
+				repeat: false,
+				physical: Default::default(),
 			};
+			app.ui.handle_input(event);
+			app.drain_deferred();
+		};
+		for (key, adds) in [(stencil_ui::Key::Escape, false), (stencil_ui::Key::Enter, true)] {
+			app.system_event(&SystemEvent::OpenUrl(link.to_url()));
+			app.render();
+			assert_eq!((alerts(&app), app.system.dialogs().count()), (1, 0), "one pairing alert is open");
 			assert!(!paired(&app), "nothing is added before the answer");
-			stencil_system::answer_dialog(&mut app, question, DialogResult::Message {
-				button,
-				checked: false,
-			});
-			assert_eq!(paired(&app), adds, "button {button}");
-			assert_eq!(app.system.dialogs().count(), 0);
+			press(&mut app, key);
+			app.render();
+			assert_eq!(paired(&app), adds, "{key:?}");
 		}
 		let host = app
 			.session

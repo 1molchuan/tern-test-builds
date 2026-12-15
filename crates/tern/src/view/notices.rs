@@ -848,6 +848,7 @@ mod tests {
 		s.new_space(Some(String::from("api")));
 		let mut app = Tern::new(s);
 		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.notices.phase = Some(stencil_platform::AppPhase::Background);
 		let notice = |pane| PluginNotice {
 			id: String::from("agent-3"),
 			title: String::from("agent-3"),
