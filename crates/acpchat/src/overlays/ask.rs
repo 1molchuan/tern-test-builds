@@ -1048,6 +1048,16 @@ impl Overlay for Ask {
 		Step::Stay
 	}
 
+	fn paste(&mut self, text: &str) -> bool {
+		let Some(field) = self.fields.get_mut(self.at).filter(|f| f.typed()) else {
+			return false;
+		};
+		let at = field.text.cursor;
+		field.text.splice(at, at, text);
+		field.touched = true;
+		true
+	}
+
 	fn action(&mut self, action: Action) -> Step {
 		match action {
 			Action::Act(act) => match act.as_str() {
@@ -1318,6 +1328,16 @@ mod tests {
 		let mut ask = omp_ask(Some(json!({"type": "string"})));
 		assert!(matches!(ask.key_press(&Key::named("enter")), Step::Stay));
 		assert_eq!(ask.fields[ask.at].name, "more", "the next question, not the Other answer");
+	}
+
+	#[test]
+	fn a_paste_goes_into_the_other_answer_not_past_a_choice() {
+		let mut ask = omp_ask(None);
+		assert!(!ask.paste("duckdb"), "the choice list takes no text");
+		ask.key_press(&Key::named("tab"));
+		assert!(ask.paste("duck"));
+		type_text(&mut ask, "db");
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db__other": "duckdb"}));
 	}
 
 	/// Cursor's two-question fixture.

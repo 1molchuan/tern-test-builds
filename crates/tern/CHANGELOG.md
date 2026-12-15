@@ -150,6 +150,7 @@ versions (`src/changelog.rs`).
 - On phones, the thinking-level menu shows all its levels instead of being cut off behind the chat
 - Web pages inside omp chats go live when clicked instead of staying blurred
 - The Delete key deletes a session in an ACP chat's Sessions picker, as Backspace does
+- Pasting into an agent question's Other field puts the text there instead of in the composer underneath
 
 #### iOS & Android
 

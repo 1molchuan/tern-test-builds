@@ -201,6 +201,12 @@ pub trait Overlay {
 	/// An event from one of the overlay's nodes.
 	fn action(&mut self, action: Action) -> Step;
 
+	/// Pasted text while this overlay is on top: whether a field of its own
+	/// took it (else the composer does).
+	fn paste(&mut self, _text: &str) -> bool {
+		false
+	}
+
 	/// Data the overlay waited for.
 	fn feed(&mut self, _feed: Feed) {}
 }
@@ -267,6 +273,12 @@ impl Stack {
 		};
 		let step = top.key_press(key);
 		Outcome::Taken(self.apply(self.list.len() - 1, step))
+	}
+
+	/// Pasted text for the top overlay's field, unless it lent the composer
+	/// the keys; whether it took it.
+	pub fn paste(&mut self, text: &str) -> bool {
+		!self.lent() && self.list.last_mut().is_some_and(|top| top.paste(text))
 	}
 
 	/// An event from overlay `key`'s nodes.
