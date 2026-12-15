@@ -12,6 +12,11 @@
 //! [`Document::set_copy_text`] in place of its content; an element with a
 //! [`Document::set_copy_source`] copies the source of what is selected in
 //! it.
+//!
+//! An element painting its own text ([`Document::set_painted_text`], a
+//! terminal's cells) takes part as laid-out text does: positions inside it
+//! are its offsets at the element, it highlights what the selection covers
+//! of it and copies that among the rest.
 
 use std::{borrow::Cow, cell::OnceCell, cmp::Ordering, ops::Range, rc::Rc};
 
@@ -19,7 +24,7 @@ use smallvec::SmallVec;
 use stencil_hash::HashMap;
 use stencil_textbuf::segment;
 
-use super::{Drag, PaintedSelection, Selection, SelectionSerializer, SourceCopy, TextPos, Unit};
+use super::{Drag, PaintedText, Selection, SelectionSerializer, SourceCopy, TextPos, Unit};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property, PseudoElement},
@@ -34,6 +39,11 @@ fn text_of(doc: &Document, node: NodeId) -> Option<&str> {
 		NodeKind::Text(text) => Some(text),
 		NodeKind::Element(_) => None,
 	}
+}
+
+/// The text element `node` paints itself ([`Document::set_painted_text`]).
+fn painted_text(doc: &Document, node: NodeId) -> Option<&Rc<dyn PaintedText>> {
+	doc.nodes.get(node)?.input.painted_text.as_ref()
 }
 
 /// Whether text inside `node` is selectable: the nearest non-`auto` computed
@@ -221,6 +231,14 @@ fn nearest_ifc(doc: &Document, element: NodeId, pos: gfx::Vec2) -> Option<(NodeI
 /// part in when the point is level with its lines, else in the nearest
 /// one inside `element`.
 fn position_near(doc: &Document, element: NodeId, pos: gfx::Vec2) -> Option<TextPos> {
+	// Over text an element paints itself: its offset there.
+	if let Some((host, painted)) = doc
+		.inclusive_ancestors(element)
+		.find_map(|n| Some((n, painted_text(doc, n)?)))
+	{
+		let offset = painted.offset_at(doc, pos).min(painted.end());
+		return Some(TextPos::new(doc, host, offset));
+	}
 	let own = ifc_of(doc, element, pos);
 	let level = own.filter(|&(holder, inline)| ifc_distance(doc, holder, inline, pos) == Some(0.0));
 	let (holder, inline) = level.or_else(|| nearest_ifc(doc, element, pos)).or(own)?;
@@ -235,9 +253,13 @@ pub(super) fn position_from_point(
 	pos: gfx::Vec2,
 ) -> Option<TextPos> {
 	let at = position_near(doc, element, pos)?;
-	doc.parent(at.node)
-		.is_some_and(|p| selectable(doc, p))
-		.then_some(at)
+	// A text node's element decides; an element painting its text, itself.
+	let holder = if doc.node(at.node).is_text() {
+		doc.parent(at.node)
+	} else {
+		Some(at.node)
+	};
+	holder.is_some_and(|h| selectable(doc, h)).then_some(at)
 }
 
 /// The element under viewport point `pos` (the root when nothing is).
@@ -437,13 +459,20 @@ pub(super) fn over_text(doc: &Document, element: NodeId, pos: gfx::Vec2) -> bool
 /// The word around text position `at`.
 fn word_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
 	let TextPos { node, offset, .. } = at;
-	let (start, end) =
-		text_of(doc, node).map_or((offset, offset), |text| segment::word_at(text, offset));
+	let (start, end) = match (text_of(doc, node), painted_text(doc, node)) {
+		(Some(text), _) => segment::word_at(text, offset),
+		(None, Some(painted)) => painted.word(offset),
+		(None, None) => (offset, offset),
+	};
 	(TextPos::new(doc, node, start), TextPos::new(doc, node, end))
 }
 
 /// The whole inline formatting context around text position `at`.
 fn paragraph_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
+	if let Some(painted) = painted_text(doc, at.node) {
+		let (start, end) = painted.line(at.offset);
+		return (TextPos::new(doc, at.node, start), TextPos::new(doc, at.node, end));
+	}
 	let whole = (
 		TextPos::new(doc, at.node, 0),
 		TextPos::new(doc, at.node, text_of(doc, at.node).map_or_default(str::len)),
@@ -559,9 +588,6 @@ fn extend_unit(
 /// what changed. An end in a removed text node (a drag whose start was
 /// re-rendered away) selects nothing.
 pub fn set_selection(doc: &mut Document, selection: Option<Selection>) {
-	if let Some(painted) = doc.input.painted.take() {
-		painted.release(doc);
-	}
 	let selection = selection.filter(|s| s.anchor.is_current(doc) && s.focus.is_current(doc));
 	if doc.input.selection == selection {
 		return;
@@ -601,6 +627,35 @@ pub fn set_selection(doc: &mut Document, selection: Option<Selection>) {
 		if let Some(range) = doc.input.ordered {
 			repaint(doc, range);
 		}
+	}
+	show_painted(doc);
+}
+
+/// Has each element painting its own text ([`Document::set_painted_text`])
+/// highlight what the selection covers of it now, where that changed.
+fn show_painted(doc: &mut Document) {
+	if doc.input.painted.is_empty() {
+		return;
+	}
+	let bounds = Bounds::new(doc);
+	let mut shows = Vec::new();
+	let mut painted = std::mem::take(&mut doc.input.painted);
+	painted.retain_mut(|(host, shown)| {
+		let Some(text) = painted_text(doc, *host).filter(|_| doc.contains(*host)) else {
+			return false;
+		};
+		let range = bounds
+			.as_ref()
+			.and_then(|b| b.painted_range(doc, *host, text.end()));
+		if range != *shown {
+			*shown = range;
+			shows.push((Rc::clone(text), range));
+		}
+		true
+	});
+	doc.input.painted = painted;
+	for (text, range) in shows {
+		text.show(doc, range);
 	}
 }
 
@@ -909,6 +964,33 @@ impl Bounds {
 		(from < to && doc.parent(text).is_some_and(|p| selectable(doc, p))).then_some((from, to))
 	}
 
+	/// The selected offsets of element `host`, which paints its text itself
+	/// up to offset `end` ([`PaintedText`]): from the start's offset when it
+	/// lies in `host` (else from 0 when `host` follows the start) to the
+	/// end's when it lies in `host` (else to `end` when `host` precedes it).
+	pub(crate) fn painted_range(
+		&self,
+		doc: &Document,
+		host: NodeId,
+		end: usize,
+	) -> Option<(usize, usize)> {
+		let from = if host == self.start.node {
+			self.start.offset
+		} else if self.order(doc, host, Which::Start) == Placement::After {
+			0
+		} else {
+			return None;
+		};
+		let to = if host == self.end.node {
+			self.end.offset
+		} else if self.order(doc, host, Which::End) == Placement::Before {
+			end
+		} else {
+			return None;
+		};
+		(from < to && selectable(doc, host)).then_some((from, to.min(end)))
+	}
+
 	/// Whether no node in `root`'s subtree can be selected: `root` follows
 	/// the selection's end in tree order, or precedes its start, without
 	/// being an ancestor of that endpoint (an ancestor's subtree still
@@ -956,6 +1038,11 @@ fn source_piece(doc: &Document, bounds: &Bounds, element: NodeId) -> Option<Stri
 /// a text node; one holding its end is covered in part).
 fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<Cow<'a, str>> {
 	let Some(text) = text_of(doc, node) else {
+		if let Some(painted) = painted_text(doc, node) {
+			let (from, to) = bounds.painted_range(doc, node, painted.end())?;
+			let text = painted.text(from, to);
+			return (shown(doc, node) && !text.is_empty()).then_some(Cow::Owned(text));
+		}
 		let copy = doc.node(node).input.copy_text.as_deref()?;
 		if !shown(doc, node) || !selectable(doc, node) || bounds.end_chain.contains(node) {
 			return None;
@@ -1104,9 +1191,6 @@ fn append_stored(
 /// source of what is selected in elements copying it
 /// ([`super::selection_source`]).
 pub(super) fn text(doc: &Document, source: bool) -> String {
-	if let Some(painted) = &doc.input.painted {
-		return painted.text();
-	}
 	let mut out = String::new();
 	let Some(bounds) = Bounds::new(doc) else {
 		return out;
@@ -1291,14 +1375,17 @@ fn line_of(doc: &Document, node: NodeId) -> Option<(NodeId, gfx::Vec2)> {
 /// The viewport rectangles the selection highlights (see
 /// [`super::selection_rects`]).
 pub(super) fn rects(doc: &Document) -> Vec<gfx::Rect> {
-	if let Some(painted) = &doc.input.painted {
-		return painted.rects(doc);
-	}
 	let mut out = Vec::new();
 	let Some(bounds) = Bounds::new(doc) else {
 		return out;
 	};
 	walk(doc, bounds.start.node, bounds.end.node, |node| {
+		if let Some(painted) = painted_text(doc, node) {
+			if bounds.painted_range(doc, node, painted.end()).is_some() {
+				out.extend(painted.rects(doc));
+			}
+			return;
+		}
 		let Some((a, b)) = bounds.range_in(doc, node) else {
 			return;
 		};
@@ -1354,16 +1441,16 @@ impl Document {
 		self.input.serializer = serializer;
 	}
 
-	/// Makes `painted` the selection ([`PaintedSelection`]): clears the
-	/// document selection and releases the painted one it replaces, unless
-	/// that is `painted` again (a press extending its own selection).
-	pub fn claim_selection(&mut self, painted: Rc<dyn PaintedSelection>) {
-		let old = self.input.painted.take();
-		set_selection(self, None);
-		if let Some(old) = old.filter(|old| !Rc::ptr_eq(old, &painted)) {
-			old.release(self);
+	/// Makes element `node` paint `text` itself ([`PaintedText`], a
+	/// terminal's cells) for the document selection to run through, or no
+	/// longer (`None`).
+	pub fn set_painted_text(&mut self, node: NodeId, text: Option<Rc<dyn PaintedText>>) {
+		let on = text.is_some();
+		self.node_mut(node).input.painted_text = text;
+		self.input.painted.retain(|&(n, _)| n != node);
+		if on {
+			self.input.painted.push((node, None));
 		}
-		self.input.painted = Some(painted);
 	}
 
 	/// The text position under viewport point `pos` (CSS px), or the

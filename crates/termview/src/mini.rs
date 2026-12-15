@@ -4,13 +4,15 @@
 //! element's width and painted with the grid painter, one row per line of
 //! output, with no cursor or input.
 //!
-//! The mouse selects like the grid: a drag selects cells from the press,
-//! linearly across lines, a double click a word, a triple click a line, and
-//! shift extends the selection by what made it. The selection is the
-//! screen's own (painted as the grid paints its own) and becomes the
-//! document's ([`stencil_ui::input::PaintedSelection`]), so whatever copies
-//! the document selection copies it: the grid's copy chords and menu, Copy
-//! on select. The next press anywhere else ends it.
+//! Its cells are text the document selection runs through
+//! ([`stencil_ui::PaintedText`]): a drag selects cells linearly across
+//! lines, a double click a word, a triple click a line, shift extends, and
+//! a selection can start or end in the prose around it and take in both,
+//! as copying does (the grid's copy chords and menu, Copy on select). What
+//! the selection covers of the output is the screen's own selection,
+//! painted as the grid paints its own. An offset is a boundary between
+//! cells: `line × (columns + 1) + column`, the column past the last being
+//! the line's end.
 //!
 //! Hosts embed them where output belongs inside other content: Tern Surface
 //! Protocol `ansi` blocks (tool output that wraps and reflows natively) and
@@ -34,10 +36,9 @@ use std::{cell::RefCell, num::NonZeroU8, rc::Rc};
 use stencil_math::Size;
 use stencil_term::{Config, Run, Screen, SelectionMode};
 use stencil_ui::{
-	Document, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag,
+	Document, InlineStyle, NodeId, PaintedText, Tag,
 	css::{Length, Property as P},
 	gfx,
-	input::PaintedSelection,
 };
 
 use crate::{
@@ -66,7 +67,8 @@ pub struct Mini {
 	has_tabs:  bool,
 }
 
-/// What a [`Mini`] shares with its handlers and its [`Claim`].
+/// What a [`Mini`] shares with the document's selection through its
+/// [`Cells`].
 struct Inner {
 	/// A mirrored screen has only a viewport; paint its changed rows by stamp.
 	mirrored: bool,
@@ -81,16 +83,17 @@ struct Inner {
 	window:   (usize, usize),
 	/// Whether rows changed since the window was last extracted.
 	stale:    bool,
-	/// Last cell under the pointer while dragging.
-	drag:     Option<(usize, u16)>,
-	/// What the last press selected by (double click: words, triple:
-	/// lines), which a drag and a shift-click extend by.
-	mode:     SelectionMode,
+	/// The offsets the document selection covers (see the module docs),
+	/// which the screen's selection shows.
+	shown:    Option<(usize, usize)>,
 }
 
-/// The selection of one [`Mini`] as the document's
-/// ([`Document::claim_selection`]).
-struct Claim(Rc<RefCell<Inner>>);
+/// The cells of one [`Mini`] (its `.tv-mini` element) as text the document
+/// selection runs through.
+struct Cells {
+	inner: Rc<RefCell<Inner>>,
+	root:  NodeId,
+}
 
 fn screen(cols: u16, tab_width: NonZeroU8) -> Screen {
 	let config =
@@ -117,10 +120,9 @@ impl Mini {
 			rows_el,
 			window: (0, 0),
 			stale: true,
-			drag: None,
-			mode: SelectionMode::Char,
+			shown: None,
 		}));
-		hook(doc, root, &inner);
+		doc.set_painted_text(root, Some(Rc::new(Cells { inner: Rc::clone(&inner), root })));
 		Self { inner, root, tab_width, has_tabs: false }
 	}
 
@@ -174,7 +176,6 @@ impl Mini {
 		let mut inner = self.inner.borrow_mut();
 		inner.screen = screen(cols, self.tab_width);
 		inner.mirrored = false;
-		inner.drag = None;
 		inner.stale = true;
 	}
 
@@ -231,6 +232,9 @@ impl Mini {
 			inner.screen.resize(cols, SCREEN_ROWS);
 			inner.stale = true;
 		}
+		// The document's selection still covers the same offsets, now on
+		// the reflowed cells.
+		self.inner.borrow_mut().apply();
 	}
 
 	/// Columns the output wraps at.
@@ -414,82 +418,169 @@ impl Inner {
 			.scroll_display(i32::try_from(delta).unwrap_or(i32::MAX));
 	}
 
-	/// The (line, column) under viewport point (`x`, `y`) of an element
-	/// whose top-left is at `origin`, shown `zoom` times its layout size
-	/// ([`shown_scale`]), clamped to the output; `None` before there is
-	/// any.
-	fn cell_at(&self, origin: gfx::Rect, zoom: f32, x: f32, y: f32) -> Option<(usize, u16)> {
-		let m = self.metrics().filter(|m| m.w > 0.0 && m.h > 0.0)?;
-		let (x, y) = ((x - origin.x) / zoom, (y - origin.y) / zoom);
-		let last = self.lines().checked_sub(1)?;
-		#[expect(
-			clippy::cast_possible_truncation,
-			clippy::cast_sign_loss,
-			clippy::cast_precision_loss,
-			reason = "clamped to the output before the casts; line counts far below 2^24"
-		)]
-		let at = (
-			(y / m.h).floor().clamp(0.0, last as f32) as usize,
-			(x / m.w)
-				.floor()
-				.clamp(0.0, f32::from(self.screen.cols().saturating_sub(1))) as u16,
-		);
-		Some(at)
+	/// Offsets per line: a boundary before each column and the line's end.
+	fn stride(&self) -> usize {
+		usize::from(self.screen.cols()) + 1
 	}
 
-	/// A primary press at cell `at` with `clicks` and `shift`: a double
-	/// click selects the word, a triple click the line, shift extends the
-	/// selection and a plain press drops it; a drag goes on from here.
-	fn press(&mut self, at: (usize, u16), clicks: u32, shift: bool) {
-		let row = self.reveal(at.0);
-		match clicks {
-			2 => {
-				self.screen.select_word((row, at.1));
-				self.mode = SelectionMode::Word;
-			},
-			n if n >= 3 => {
-				self.screen.select_line(row);
-				self.mode = SelectionMode::Line;
-			},
-			_ if shift && self.screen.has_selection() => {
-				self.screen.extend_selection((row, at.1), self.mode);
-			},
-			_ => {
-				self.screen.begin_selection((row, at.1));
-				self.mode = SelectionMode::Char;
-			},
-		}
-		self.scroll_to(0);
-		self.drag = Some(at);
+	/// The offset after the output (the end of its last line).
+	fn end(&self) -> usize {
+		self.lines() * self.stride()
 	}
 
-	/// Moves a drag's loose end to cell `at`: the first move of a plain
-	/// drag off its cell selects from the press, later ones (and word or
-	/// line drags) extend from the anchor. Whether the selection changed.
-	fn drag_to(&mut self, at: (usize, u16)) -> bool {
-		if self.drag.is_none_or(|last| last == at) {
-			return false;
+	/// The first and last cell, as (line, column), of the cells between
+	/// offsets `from` and `to`; `None` when they hold none.
+	fn cells(&self, (from, to): (usize, usize)) -> Option<((usize, u16), (usize, u16))> {
+		let stride = self.stride();
+		let last_line = self.lines().checked_sub(1)?;
+		let cols = self.screen.cols();
+		let col = |c: usize| u16::try_from(c).unwrap_or(u16::MAX);
+		// A start at a line's end starts the next line.
+		let start = match (from / stride, from % stride) {
+			(line, c) if c >= usize::from(cols) => (line + 1, 0),
+			(line, c) => (line, col(c)),
+		};
+		// An end at a line's start ends the line before at its last cell.
+		let end = match (to / stride, to % stride) {
+			(0, 0) => return None,
+			(line, 0) => (line - 1, cols - 1),
+			(line, c) => (line, col(c.min(usize::from(cols))) - 1),
+		};
+		let end = if end.0 > last_line { (last_line, cols - 1) } else { end };
+		(start <= end).then_some((start, end))
+	}
+
+	/// The line visible row 0 shows (`history − display offset`).
+	fn first_shown(&self) -> usize {
+		self.screen
+			.history_len()
+			.saturating_sub(self.screen.display_offset())
+	}
+
+	/// Selects the cells between offsets `range` on the screen, or none.
+	fn select(&mut self, range: Option<(usize, usize)>) {
+		let Some((a, b)) = range.and_then(|range| self.cells(range)) else {
+			self.screen.clear_selection();
+			return;
+		};
+		let row = self.reveal(a.0);
+		if a == b {
+			self.screen.select((row, a.1), (row, a.1));
+		} else {
+			self.screen.begin_selection((row, a.1));
+			let row = self.reveal(b.0);
+			self.screen.extend_selection((row, b.1), SelectionMode::Char);
 		}
-		let row = self.reveal(at.0);
-		self.screen.extend_selection((row, at.1), self.mode);
 		self.scroll_to(0);
-		self.drag = Some(at);
-		true
+	}
+
+	/// Selects what the document selection covers again, after a reflow or
+	/// a measurement that selected something else.
+	fn apply(&mut self) {
+		self.select(self.shown);
+	}
+
+	/// The offsets of the screen's selection, as (visible row, column)
+	/// ends read while row 0 shows line `first`.
+	fn selected(&self, first: usize) -> Option<(usize, usize)> {
+		let ((r0, c0), (r1, c1)) = self.screen.selection_ends()?;
+		let stride = self.stride();
+		let line = |row: i64| usize::try_from(i64::try_from(first).ok()? + row).ok();
+		Some((
+			line(r0)? * stride + usize::from(c0),
+			line(r1)? * stride + usize::from(c1) + 1,
+		))
+	}
+
+	/// The offsets around offset `at` that `pick` selects at its cell
+	/// (visible row, column): a word or a line. Leaves the screen's
+	/// selection as it was.
+	fn around(&mut self, at: usize, pick: impl FnOnce(&mut Screen, (u16, u16))) -> (usize, usize) {
+		let stride = self.stride();
+		let cols = self.screen.cols();
+		let (line, col) = (at / stride, at % stride);
+		let Some(line) = self.lines().checked_sub(1).map(|last| line.min(last)) else {
+			return (at, at);
+		};
+		let col = u16::try_from(col).unwrap_or(u16::MAX).min(cols - 1);
+		let row = self.reveal(line);
+		pick(&mut self.screen, (row, col));
+		let range = self.selected(self.first_shown()).unwrap_or((at, at));
+		self.scroll_to(0);
+		self.apply();
+		range
 	}
 }
 
-impl PaintedSelection for Claim {
-	fn text(&self) -> String {
-		self
-			.0
-			.try_borrow()
-			.ok()
-			.and_then(|inner| inner.screen.selection_text())
-			.unwrap_or_default()
+impl PaintedText for Cells {
+	fn end(&self) -> usize {
+		self.inner.try_borrow().map_or(0, |inner| inner.end())
+	}
+
+	fn offset_at(&self, doc: &Document, pos: gfx::Vec2) -> usize {
+		let Ok(inner) = self.inner.try_borrow() else {
+			return 0;
+		};
+		let Some(m) = inner.metrics().filter(|m| m.w > 0.0 && m.h > 0.0) else {
+			return 0;
+		};
+		let (origin, zoom) = (doc.rect(self.root).raw(), shown_scale(doc, self.root));
+		let (x, y) = ((pos.x - origin.x) / zoom, (pos.y - origin.y) / zoom);
+		if y < 0.0 {
+			return 0;
+		}
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "non-negative, clamped to the line's columns"
+		)]
+		let (line, col) = (
+			(y / m.h).floor() as usize,
+			(x / m.w)
+				.round()
+				.clamp(0.0, f32::from(inner.screen.cols())) as usize,
+		);
+		if line >= inner.lines() {
+			return inner.end();
+		}
+		line * inner.stride() + col
+	}
+
+	fn word(&self, at: usize) -> (usize, usize) {
+		self.inner
+			.try_borrow_mut()
+			.map_or((at, at), |mut inner| inner.around(at, Screen::select_word))
+	}
+
+	fn line(&self, at: usize) -> (usize, usize) {
+		self.inner.try_borrow_mut().map_or((at, at), |mut inner| {
+			inner.around(at, |screen, (row, _)| screen.select_line(row))
+		})
+	}
+
+	fn text(&self, from: usize, to: usize) -> String {
+		let Ok(mut inner) = self.inner.try_borrow_mut() else {
+			return String::new();
+		};
+		if inner.shown != Some((from, to)) {
+			inner.select(Some((from, to)));
+		}
+		let text = inner.screen.selection_text().unwrap_or_default();
+		inner.apply();
+		text
+	}
+
+	fn show(&self, doc: &mut Document, range: Option<(usize, usize)>) {
+		let Ok(mut inner) = self.inner.try_borrow_mut() else {
+			return;
+		};
+		inner.shown = range;
+		inner.apply();
+		inner.repaint(doc);
 	}
 
 	fn rects(&self, doc: &Document) -> Vec<gfx::Rect> {
-		let Ok(inner) = self.0.try_borrow() else {
+		let Ok(inner) = self.inner.try_borrow() else {
 			return Vec::new();
 		};
 		let Some(m) = inner.metrics() else {
@@ -521,84 +612,11 @@ impl PaintedSelection for Claim {
 			})
 			.collect()
 	}
-
-	fn release(&self, doc: &mut Document) {
-		let Ok(mut inner) = self.0.try_borrow_mut() else {
-			return;
-		};
-		inner.drag = None;
-		inner.screen.finish_selection();
-		if inner.screen.has_selection() {
-			inner.screen.clear_selection();
-			inner.repaint(doc);
-		}
-	}
-}
-
-/// Hooks the pointer of mini terminal `root`: a primary press makes its
-/// selection the document's and selects (see the module docs), moves while
-/// it is down drag the selection, and the release or a cancel ends the drag.
-/// Secondary presses (the context menu) and touches (fingers, and pens
-/// where they touch the screen) leave the selection alone.
-fn hook(doc: &mut Document, root: NodeId, inner: &Rc<RefCell<Inner>>) {
-	let claim: Rc<dyn PaintedSelection> = Rc::new(Claim(Rc::clone(inner)));
-	let pressed = Rc::clone(inner);
-	doc.on_event(root, EventKind::PointerDown, move |doc: &mut Document, ev: &mut Event| {
-		if ev.button != PointerButton::Primary
-			|| doc.direct(ev.pointer)
-			|| crate::pointer::secondary(ev)
-		{
-			return;
-		}
-		// No document selection starts under the press: this one is.
-		ev.prevent();
-		doc.claim_selection(Rc::clone(&claim));
-		let (origin, zoom) = (doc.rect(root).raw(), shown_scale(doc, root));
-		let Ok(mut inner) = pressed.try_borrow_mut() else {
-			return;
-		};
-		let Some(at) = inner.cell_at(origin, zoom, ev.x, ev.y) else {
-			inner.drag = None;
-			return;
-		};
-		inner.press(at, ev.clicks, ev.mods.shift);
-		inner.repaint(doc);
-	});
-	let moved = Rc::clone(inner);
-	doc.on_event(root, EventKind::PointerMove, move |doc: &mut Document, ev: &mut Event| {
-		if moved
-			.try_borrow()
-			.ok()
-			.is_none_or(|inner| inner.drag.is_none())
-		{
-			return;
-		}
-		let (origin, zoom) = (doc.rect(root).raw(), shown_scale(doc, root));
-		let Ok(mut inner) = moved.try_borrow_mut() else {
-			return;
-		};
-		if let Some(at) = inner.cell_at(origin, zoom, ev.x, ev.y)
-			&& inner.drag_to(at)
-		{
-			inner.repaint(doc);
-		}
-	});
-	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
-		let released = Rc::clone(inner);
-		doc.on_event(root, kind, move |_doc: &mut Document, _ev: &mut Event| {
-			if let Ok(mut inner) = released.try_borrow_mut() {
-				inner.drag = None;
-				inner.screen.finish_selection();
-			}
-		});
-	}
 }
 
 #[cfg(test)]
 mod tests {
 	use std::fmt::Write as _;
-
-	use stencil_ui::input::selection_text;
 
 	use super::*;
 
@@ -623,65 +641,86 @@ mod tests {
 		assert!(mini.inner.borrow_mut().extract(1_000, 5).is_empty());
 	}
 
-	/// A drag selects linearly from the press to the pointer's cell, lines
-	/// apart in the scrollback included, one line of text per output line;
-	/// a plain press alone selects nothing.
+	/// The cells of `mini` as the document's selection reads them.
+	fn cells(mini: &Mini) -> Cells {
+		Cells { inner: Rc::clone(&mini.inner), root: mini.root }
+	}
+
+	/// The offset before cell (`line`, `col`) of a `cols`-column output.
+	const fn at(cols: usize, line: usize, col: usize) -> usize {
+		line * (cols + 1) + col
+	}
+
+	/// A selection runs linearly between its offsets, lines apart in the
+	/// scrollback included, one line of text per output line, and reading
+	/// it leaves the live screen showing.
 	#[test]
-	fn drag_selects_across_the_scrollback() {
+	fn a_range_selects_across_the_scrollback() {
 		let (_app, mut mini) = mounted();
 		mini.fit(10, 3, |_| unreachable!());
 		for i in 0..60 {
 			mini.feed(format!("line {i}\r\n").as_bytes());
 		}
-		let mut inner = mini.inner.borrow_mut();
-		inner.press((3, 5), 1, false);
-		assert!(!inner.screen.has_selection());
-		assert!(inner.drag_to((50, 3)));
+		let text = cells(&mini).text(at(10, 3, 5), at(10, 50, 4));
 		let mut want = String::from("3\n");
 		for i in 4..50 {
 			let _ = writeln!(want, "line {i}");
 		}
 		want.push_str("line");
-		assert_eq!(inner.screen.selection_text().as_deref(), Some(want.as_str()));
-		assert_eq!(inner.screen.display_offset(), 0, "reading rows sees the live screen");
+		assert_eq!(text, want);
+		assert_eq!(mini.inner.borrow().screen.display_offset(), 0, "reading rows sees the live screen");
+		assert!(!mini.inner.borrow().screen.has_selection(), "nothing shown");
 	}
 
+	/// A double click's word in a mirrored terminal is the mirror's own,
+	/// and measuring it leaves the shown selection as it was.
 	#[test]
 	fn native_leaf_terminal_mirrors_visible_cells_and_keeps_its_own_selection() {
 		let (mut doc, mut mini) = mounted();
 		let mut source = Screen::new(12, 3);
 		source.feed(b"alpha beta\r\nsecond");
 		mini.mirror(&mut doc, &source);
-		mini.inner.borrow_mut().press((0, 7), 2, false);
-		let claim = Claim(Rc::clone(&mini.inner));
-		assert_eq!(claim.text(), "beta");
+		let cells = cells(&mini);
+		let (from, to) = cells.word(at(12, 0, 7));
+		assert_eq!((from, to), (at(12, 0, 6), at(12, 0, 10)));
+		assert!(!mini.inner.borrow().screen.has_selection());
+		cells.show(&mut doc, Some((from, to)));
+		assert_eq!(cells.text(from, to), "beta");
+		assert_eq!(cells.line(at(12, 1, 2)), (at(12, 1, 0), at(12, 1, 6)));
+		assert_eq!(
+			mini.inner.borrow().screen.selection_text().as_deref(),
+			Some("beta"),
+			"still shown"
+		);
 		assert!(!source.has_selection());
-		source.feed(b"\r\nthird");
-		mini.mirror(&mut doc, &source);
-		assert!(mini.text().contains("third"));
-		assert_eq!(claim.text(), "beta");
-		source.feed(b"\r\nfourth");
-		mini.mirror(&mut doc, &source);
-		assert!(!mini.text().contains("alpha"));
-		assert_eq!(claim.text(), "");
 	}
 
-	/// Dragging within a tab highlights and copies the whole tab. Shift
-	/// extends to the adjacent real spaces without turning them into a tab.
+	/// A selection within a tab highlights and copies the whole tab; one
+	/// reaching past it takes the real spaces after it as they are.
 	#[test]
 	fn a_tab_is_one_painted_selection_unit() {
 		let (mut doc, mut mini) = mounted();
-		let bytes = b"\t  x";
-		mini.feed(bytes);
-		let claim = Claim(Rc::clone(&mini.inner));
-		mini.inner.borrow_mut().press((0, 1), 1, false);
-		mini.inner.borrow_mut().drag_to((0, 2));
+		mini.feed(b"\t  x");
 		mini.fit(80, 3, |_| unreachable!());
 		mini.show(&mut doc, 0, 1, 1);
-		assert_eq!(claim.text(), "\t");
-		assert_eq!(claim.rects(&doc)[0].w, 30.0);
-		mini.inner.borrow_mut().press((0, 4), 1, true);
-		assert_eq!(claim.text(), "\t  ");
+		let cells = cells(&mini);
+		cells.show(&mut doc, Some((at(80, 0, 1), at(80, 0, 3))));
+		assert_eq!(cells.text(at(80, 0, 1), at(80, 0, 3)), "\t");
+		assert_eq!(cells.rects(&doc)[0].w, 30.0);
+		assert_eq!(cells.text(at(80, 0, 1), at(80, 0, 5)), "\t  ");
+	}
+
+	/// Offsets past the output's last line end at its last cell; a range
+	/// from a line's end to the next line's start holds no cell.
+	#[test]
+	fn ranges_clamp_to_the_output() {
+		let (_app, mut mini) = mounted();
+		mini.fit(4, 3, |_| unreachable!());
+		mini.feed(b"ab\r\ncd");
+		let cells = cells(&mini);
+		assert_eq!(cells.end(), at(4, 2, 0));
+		assert_eq!(cells.text(at(4, 1, 0), cells.end()), "cd");
+		assert_eq!(cells.text(at(4, 0, 4), at(4, 1, 0)), "");
 	}
 
 	/// A stop depends on the column reached *after* wrapping. Changing the
@@ -697,19 +736,5 @@ mod tests {
 		assert_eq!(mini.inner.borrow().screen.cursor(), Some((1, 4)));
 		mini.fit(6, 4, |mini| mini.feed(bytes));
 		assert_eq!(mini.inner.borrow().screen.cursor(), Some((1, 5)));
-	}
-
-	/// A double click's word is the document's selection, so copying takes
-	/// it, until the document clears it, which drops the highlight too.
-	#[test]
-	fn the_selection_is_the_documents_until_cleared() {
-		let (mut doc, mut mini) = mounted();
-		mini.feed(b"alpha beta\r\n");
-		doc.claim_selection(Rc::new(Claim(Rc::clone(&mini.inner))));
-		mini.inner.borrow_mut().press((0, 7), 2, false);
-		assert_eq!(selection_text(&doc), "beta");
-		doc.clear_selection();
-		assert_eq!(selection_text(&doc), "");
-		assert!(!mini.inner.borrow().screen.has_selection());
 	}
 }

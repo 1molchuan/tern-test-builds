@@ -194,6 +194,7 @@ versions (`src/changelog.rs`).
 - Agent CLIs without a native surface, such as `hermes`, get your keys at once instead of Tern holding them
 - A key unbound in keybinds (`"ctrl+v": []`) reaches omp instead of the composer taking it, so omp pastes screenshots itself
 - The Commands and shortcuts sheet ends long descriptions with an ellipsis instead of cutting them mid-word
+- A text selection can start in a chat's text and continue into a command's output, or the other way, and copying takes both
 
 #### iOS & Android
 

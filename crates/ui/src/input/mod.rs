@@ -177,7 +177,14 @@ impl TextPos {
 			&& self.revision == node.text_revision
 			&& match &node.kind {
 				crate::NodeKind::Text(text) => text.is_char_boundary(self.offset),
-				crate::NodeKind::Element(_) => self.offset == 0,
+				crate::NodeKind::Element(_) => {
+					self.offset == 0
+						|| node
+							.input
+							.painted_text
+							.as_ref()
+							.is_some_and(|painted| self.offset <= painted.end())
+				},
 			}
 	}
 }
@@ -746,6 +753,9 @@ pub struct NodeInput {
 	/// What a selection inside the element copies in place of its drawn
 	/// text ([`Document::set_copy_source`]).
 	copy_source: Option<Rc<dyn SourceCopy>>,
+	/// The text the element paints itself, which the selection runs
+	/// through ([`Document::set_painted_text`]).
+	painted_text: Option<Rc<dyn PaintedText>>,
 }
 
 /// What [`NodeInput::field`] reads for elements whose field state was never
@@ -867,19 +877,39 @@ pub struct Selection {
 	pub focus:  TextPos,
 }
 
-/// A selection an element draws in content it paints itself.
+/// Text an element paints itself (a terminal's cells) that the document
+/// text selection runs through as it does laid-out text
+/// ([`Document::set_painted_text`]).
 ///
-/// Such a selection (a painted terminal's cells) stands in for the document
-/// selection while it holds ([`Document::claim_selection`]): [`selection_text`]
-/// and [`selection_rects`] read it, so copying takes it, and the next document
-/// selection or [`Document::clear_selection`] releases it.
-pub trait PaintedSelection {
-	/// The selected text, as copying takes it (empty: nothing selected).
-	fn text(&self) -> String;
-	/// The viewport rects (CSS px) the selection covers where it shows.
+/// Positions in it are offsets from 0 to [`PaintedText::end`] in reading
+/// order, which only the element interprets: a [`TextPos`] at the element
+/// with that offset. A selection starting, ending or passing through the
+/// element covers the offsets between its ends there, which the element
+/// highlights ([`PaintedText::show`]) and copies ([`PaintedText::text`])
+/// among the document's text.
+pub trait PaintedText {
+	/// The offset after the last character (the first is 0).
+	fn end(&self) -> usize;
+	/// The offset nearest viewport point `pos` (CSS px): 0 above the text,
+	/// [`PaintedText::end`] below it.
+	fn offset_at(&self, doc: &Document, pos: gfx::Vec2) -> usize;
+	/// The word around offset `at`, as a double click selects it.
+	fn word(&self, at: usize) -> (usize, usize);
+	/// The line around offset `at`, as a triple click selects it.
+	fn line(&self, at: usize) -> (usize, usize);
+	/// The text between offsets `from` and `to`, as copying takes it.
+	fn text(&self, from: usize, to: usize) -> String;
+	/// The viewport rects (CSS px) of what [`PaintedText::show`] highlights
+	/// where it shows.
 	fn rects(&self, doc: &Document) -> Vec<gfx::Rect>;
-	/// Another selection replaced it or it was cleared: drop the highlight.
-	fn release(&self, doc: &mut Document);
+	/// Highlights offsets `from..to`, or nothing (`None`).
+	fn show(&self, doc: &mut Document, range: Option<(usize, usize)>);
+}
+
+impl std::fmt::Debug for dyn PaintedText {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("PaintedText")
+	}
 }
 
 /// How a document's selection copies as text where content conventions
@@ -973,9 +1003,10 @@ pub struct InputState {
 	pub(crate) focused: Option<NodeId>,
 	/// Current document text selection.
 	pub(crate) selection: Option<Selection>,
-	/// The painted selection standing in for `selection`
-	/// ([`Document::claim_selection`]).
-	painted: Option<Rc<dyn PaintedSelection>>,
+	/// The elements painting text the selection runs through
+	/// ([`Document::set_painted_text`]), each with the offsets it last
+	/// highlighted.
+	painted: Vec<(NodeId, Option<(usize, usize)>)>,
 	/// How the selection copies where content conventions decide
 	/// ([`Document::set_selection_serializer`]).
 	serializer: Option<Rc<dyn SelectionSerializer>>,
@@ -1579,10 +1610,10 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 /// its first line, nested items indented by their parents' markers, table
 /// cells tab-separated with a row per line, the copy text of an element
 /// covered whole in place of its content ([`Document::set_copy_text`], a
-/// formula's TeX); a claimed [`PaintedSelection`]'s text instead; empty when
-/// nothing is selected. Exactly what is selected, as drawn: an element with
-/// a [`SourceCopy`] gives its drawn text here ([`selection_source`] gives
-/// its source).
+/// formula's TeX), the selected part of an element's [`PaintedText`];
+/// empty when nothing is selected. Exactly what is selected, as drawn: an
+/// element with a [`SourceCopy`] gives its drawn text here
+/// ([`selection_source`] gives its source).
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc, false)
 }
@@ -1597,8 +1628,8 @@ pub fn selection_source(doc: &crate::Document) -> String {
 }
 
 /// The viewport rectangles (CSS px, through transforms and scrolling) the
-/// document selection highlights, in document order (a claimed
-/// [`PaintedSelection`]'s rects instead); empty when nothing is selected.
+/// document selection highlights, in document order (an element's
+/// [`PaintedText`] giving its own); empty when nothing is selected.
 pub fn selection_rects(doc: &crate::Document) -> Vec<gfx::Rect> {
 	select::rects(doc)
 }

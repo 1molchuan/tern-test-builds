@@ -9,8 +9,8 @@
 //! ([`super::HostText`]), the focused text field's value, the document
 //! text selection. Fields and host text show handles only on hosts
 //! without text interaction ([`crate::HostCaps::text_interaction`],
-//! whose host draws its own); a painted selection
-//! ([`super::PaintedSelection`]) shows none.
+//! whose host draws its own); an end in text an element paints itself
+//! ([`super::PaintedText`]) shows none.
 //!
 //! Dragging a handle moves that end of the selection to the text under
 //! the finger, offset by where the finger grabbed the handle so it never
@@ -161,7 +161,9 @@ pub(super) fn selected(doc: &Document) -> Option<Owner> {
 			}
 		}
 	}
-	(doc.input.painted.is_none() && doc.input.ordered.is_some_and(|(a, b)| a != b))
+	doc.input
+		.ordered
+		.is_some_and(|(a, b)| a != b)
 		.then_some(Owner::Text)
 }
 

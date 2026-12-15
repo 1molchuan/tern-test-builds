@@ -4072,6 +4072,74 @@ fn a_copied_formula_is_its_source() {
 	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n[formula]\ndone");
 }
 
+/// Text an element paints itself takes part in the document selection: a
+/// selection from the prose before it into it copies the prose and its text
+/// up to the end there, one across it copies it whole between the prose,
+/// the element highlights what is selected of it until the selection goes,
+/// and a point over it is a position at its offset there.
+#[test]
+fn a_selection_runs_through_painted_text() {
+	/// Lines painted as one string, offsets its bytes; logs what it shows.
+	struct Lines(Rc<std::cell::RefCell<Vec<Option<(usize, usize)>>>>);
+	const TEXT: &str = "a.txt\nb.txt";
+	impl PaintedText for Lines {
+		fn end(&self) -> usize {
+			TEXT.len()
+		}
+
+		fn offset_at(&self, _doc: &Document, _pos: crate::gfx::Vec2) -> usize {
+			2
+		}
+
+		fn word(&self, at: usize) -> (usize, usize) {
+			(at, at)
+		}
+
+		fn line(&self, _at: usize) -> (usize, usize) {
+			(0, TEXT.len())
+		}
+
+		fn text(&self, from: usize, to: usize) -> String {
+			TEXT[from..to].to_owned()
+		}
+
+		fn rects(&self, _doc: &Document) -> Vec<crate::gfx::Rect> {
+			Vec::new()
+		}
+
+		fn show(&self, _doc: &mut Document, range: Option<(usize, usize)>) {
+			self.0.borrow_mut().push(range);
+		}
+	}
+	let mut app = app();
+	let body = app.ui.body();
+	let before = el(&mut app, body, Tag::P);
+	app.ui.append_text(before, "$ ls");
+	let host = el(&mut app, body, Tag::Div);
+	app.ui.set_style(host, "height:40px");
+	let shown = Rc::new(std::cell::RefCell::new(Vec::new()));
+	app.ui
+		.set_painted_text(host, Some(Rc::new(Lines(Rc::clone(&shown)))));
+	let after = el(&mut app, body, Tag::P);
+	app.ui.append_text(after, "done");
+	app.ui.update(0.0);
+	let anchor = TextPos::new(&app.ui, app.ui.children(before)[0], 0);
+	let focus = TextPos::new(&app.ui, host, 8);
+	super::select::set_selection(&mut app.ui, Some(Selection { anchor, focus }));
+	assert_eq!(selection_text(&app.ui), "$ ls\na.txt\nb.");
+	assert_eq!(shown.borrow().last(), Some(&Some((0, 8))));
+	select_between(&mut app, before, after);
+	assert_eq!(selection_text(&app.ui), "$ ls\na.txt\nb.txt\ndone");
+	assert_eq!(shown.borrow().last(), Some(&Some((0, TEXT.len()))));
+	app.ui.clear_selection();
+	assert_eq!(shown.borrow().last(), Some(&None));
+	let r = app.ui.rect_now(host).raw();
+	let at = app
+		.ui
+		.text_position_at(crate::gfx::Vec2::new(r.x + 5.0, r.y + 5.0));
+	assert_eq!(at, Some(TextPos::new(&app.ui, host, 2)));
+}
+
 /// A laid-out app with one `.g` element in `<body>`, styled by `css`.
 fn grip_app(css: &str) -> (App, NodeId) {
 	let mut app = app();
