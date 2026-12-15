@@ -333,20 +333,20 @@ impl Daemon {
 		let relaunched = restart.relaunched;
 		// Its program, arguments and folder are the restart's.
 		let spawn = Spawn {
-			pane: pane.pane,
-			cwd: String::new(),
-			program: String::new(),
-			args: Vec::new(),
-			cols: pane.cols,
-			rows: pane.rows,
-			theme: None,
+			pane:      pane.pane,
+			cwd:       String::new(),
+			program:   String::new(),
+			args:      Vec::new(),
+			cols:      pane.cols,
+			rows:      pane.rows,
+			theme:     None,
 			keep_open: pane.keep_open,
 			// The native prompt is the window's to give (a viewer
 			// preference): a restored shell starts again with the one it had.
-			prompt: pane.prompt,
-			plugin: None,
-			limits: pane.limits,
-			reopens: None,
+			prompt:    pane.prompt,
+			plugin:    None,
+			limits:    pane.limits,
+			reopens:   None,
 		};
 		if let Err(error) = self.start_restart(spawn, restart, pane.identity, window) {
 			tracing::warn!(id = pane.pane, error = %error, "cannot restore daemon pane");
