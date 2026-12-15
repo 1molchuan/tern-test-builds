@@ -2094,7 +2094,8 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 		on: false,
 		run: Rc::new(move |app: &mut Tern| zoom_step(app, id, inward)),
 	};
-	let zoom = menus::icon_row(tr!("widgets.screen.zoom"), Icon::Search, vec![
+	// "Scale": the pane menu's own Zoom (the block) follows below.
+	let zoom = menus::icon_row(tr!("widgets.screen.scale"), Icon::ZoomIn, vec![
 		zoom_to(Icon::Shrink, tr!("widgets.screen.fit_to_block"), Zoom::Fit),
 		zoom_to(Icon::Expand, tr!("widgets.screen.actual_size"), Zoom::Scale(1.0)),
 		step(Icon::ZoomOut, tr!("widgets.screen.zoom_out"), false),

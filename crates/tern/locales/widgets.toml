@@ -36186,6 +36186,9 @@ vi = "Đang chờ các màn hình của máy chủ…"
 zh-Hans = "正在等待主机的显示器…"
 zh-Hant = "正在等待主機的顯示器…"
 
+[widgets.screen.scale]
+en = "Scale"
+
 [widgets.screen.zoom]
 en = "Zoom"
 ar = "تكبير/تصغير"
