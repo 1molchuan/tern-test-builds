@@ -8994,6 +8994,36 @@ fn a_picker_row_follows_its_item_and_redraws_only_when_its_item_changes() {
 	);
 }
 
+/// A picker drawn as the phone's sheet loses its phone parts (the segmented
+/// scope control) when the host leaves the phone shell (an iPhone turned to
+/// landscape), and gets them back when it returns.
+#[test]
+fn a_picker_follows_the_device_mode_between_phone_and_desktop() {
+	let mut pane = Pane::new();
+	pane.phone = true;
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Agents",
+		"scopes": [{"id": "all", "label": "All"}, {"id": "running", "label": "Running"}],
+		"scope": "all",
+		"items": [{"id": "a", "label": "Alpha"}],
+	}}]]));
+	pane.sync();
+	assert_eq!(all(&pane, ".sf-picker.ph").len(), 1, "a phone sheet on the phone");
+	assert_eq!(all(&pane, ".pk-seg").len(), 1);
+
+	pane.phone = false;
+	pane.sync();
+	assert!(all(&pane, ".sf-picker.ph").is_empty(), "the desktop's frame off the phone");
+	assert!(all(&pane, ".pk-seg").is_empty(), "no phone scope control left unstyled");
+	assert_eq!(all(&pane, "#pk-a").len(), 1, "its rows redrawn");
+
+	pane.phone = true;
+	pane.sync();
+	assert_eq!(all(&pane, ".sf-picker.ph").len(), 1, "the phone sheet again");
+	assert_eq!(all(&pane, ".pk-seg").len(), 1);
+}
+
 /// An update keeps the bar's buttons and the scope rows whose action or
 /// scope did not change (the focused one stays focused), redraws the
 /// changed ones in place, and moves the active scope without new rows.

@@ -1,0 +1,17 @@
+# omp's agent hub opened on an iPhone, then the phone turned to landscape: wider than the phone
+# shell, the hub draws as the desktop's picker (scopes in the sidebar, the table's columns on one
+# line), with no unstyled "AllRunningDoneParked" row from the phone sheet's segmented control; turned
+# back, it is the phone's sheet again.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-agent-hub.jsonl" until 1
+wait 400
+shot phone-agents-hub-rotate-portrait
+size 844 390 3
+wait 400
+shot phone-agents-hub-rotate-landscape
+size 390 844 3
+wait 400
+shot phone-agents-hub-rotate-back

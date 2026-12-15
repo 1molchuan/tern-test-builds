@@ -348,6 +348,15 @@ pub fn card_host(m: &Mounted) -> NodeId {
 	.unwrap_or(m.el)
 }
 
+/// Whether `m`'s element was built for the other device mode (desktop ↔
+/// phone) in a way its render cannot patch: the walk remounts it.
+pub fn device_stale(m: &Mounted, phone: bool) -> bool {
+	match m.kind {
+		Kind::Picker => picker::built_for_other_device(m, phone),
+		_ => false,
+	}
+}
+
 /// Releases what dropping `m`'s element does not (images, the host's media
 /// viewers, a `web` node's page, a code block's fold heads hosting hover
 /// cards).

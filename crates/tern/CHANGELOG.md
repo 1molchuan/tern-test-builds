@@ -154,6 +154,7 @@ versions (`src/changelog.rs`).
 - On Android, a browser block's menu offers Open in browser instead of Open in Safari
 - Context menus on iPad and unfolded phones follow the interface size like the rest of the window, instead of drawing at full phone size
 - Tapping anywhere outside a long-pressed message's menu closes it, including beside the menu
+- Turning an iPhone to landscape no longer leaves omp's agent hub and other pickers half in the phone layout, with stray labels and overlapping rows
 
 #### macOS
 

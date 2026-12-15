@@ -257,11 +257,19 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 			cx.ui.add_class(m.el, &format!("sf-{}", kind.as_str()));
 			(m, true)
 		},
-		Some(m) if m.kind == kind && m.tag == tag && m.children == children => (m, false),
+		Some(m)
+			if m.kind == kind
+				&& m.tag == tag
+				&& m.children == children
+				&& !kinds::device_stale(&m, cx.env.phone) =>
+		{
+			(m, false)
+		},
 		old => {
 			if let Some(old) = old {
 				// The kind or the element (an `el`'s `tag`) changed under the
-				// same id: start over.
+				// same id, or the device mode under parts built once: start
+				// over.
 				drop_mounted(cx.ui, cx.st, cx.surface.doc(), id, old);
 			}
 			let el = cx.ui.create(tag);

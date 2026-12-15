@@ -197,6 +197,15 @@ pub fn unmount(ui: &mut Document, st: &mut State, m: &Mounted) {
 	}
 }
 
+/// Whether `m` was built for the other device mode: its phone sheet (or
+/// touch bar) on a desktop host, or the desktop's frame on a phone (an
+/// iPhone turned to landscape leaves the phone shell). The walk remounts
+/// it, since the phone parts are built into the frame once.
+pub fn built_for_other_device(m: &Mounted, phone: bool) -> bool {
+	m.get::<PickerState>()
+		.is_some_and(|ps| ps.dom.is_some() && (ps.phone.is_some() || ps.tap) != phone)
+}
+
 /// Builds or patches a picker.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let root = m.el;

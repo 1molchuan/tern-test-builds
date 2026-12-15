@@ -2391,4 +2391,4 @@ mod tests;
 use fit::Rise;
 pub use fit::fit;
 pub(crate) use fit::float;
-pub use render::{render, unmount};
+pub use render::{built_for_other_device, render, unmount};
