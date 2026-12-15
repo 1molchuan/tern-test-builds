@@ -68,7 +68,7 @@ use std::{
 use smallvec::SmallVec;
 use stencil_code::{Kind, limits::FULL};
 use stencil_editor::{
-	EditorAction, EditorPolicy, MediaHandle, MediaView, SNIFF_LEN,
+	EditorAction, EditorPolicy, MediaHandle, MediaView, SNIFF_LEN, VideoFocus, VideoView,
 	file::human_size,
 	media::{self, Link, Media, Zoom},
 };
@@ -468,6 +468,15 @@ fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, aske
 			});
 			true
 		})),
+		video_focus: Some(VideoFocus {
+			large:  false,
+			toggle: std::rc::Rc::new(move |doc, _| {
+				super::defer(doc, move |app| {
+					expand_video(app, id);
+				});
+				true
+			}),
+		}),
 		..EditorPolicy::default()
 	});
 	ui.on_action::<EditorAction>(el, move |doc, action| match action {
@@ -758,6 +767,25 @@ fn show(app: &mut Tern, id: u64, media: Media<'_>) {
 		view.show(ui, media, &name, &waker);
 		toolbar(ui, h.view.root(), Some((&h.asked, h.file.as_ref(), view.picture().is_some())));
 	});
+}
+
+/// Opens viewer `id`'s video in the lightbox, going on from where it is
+/// and pausing it here (its player's full-screen button and `f`); whether
+/// one showed.
+fn expand_video(app: &mut Tern, id: u64) -> bool {
+	let Some(h) = app.surface_media.hosted.iter().find(|h| h.id == id) else {
+		return false;
+	};
+	let Some(video) = h.view.get(&app.ui).and_then(MediaView::video) else {
+		return false;
+	};
+	let Some(from) = video.get(&app.ui).and_then(VideoView::handoff) else {
+		return false;
+	};
+	let name = h.file.as_ref().map_or_default(|f| f.name().to_owned());
+	video.with(&mut app.ui, |_, v| v.pause());
+	lightbox::open_video(app, from, name, video);
+	true
 }
 
 /// Opens viewer `id`'s picture in the lightbox (its Expand button, and

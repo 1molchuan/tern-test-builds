@@ -875,6 +875,16 @@
 	.ed-img-stage:focus-visible {
 		box-shadow: none;
 	}
+	/* a video (lightbox.rs open_video) plays edge to edge under the bar, its letterbox the dim */
+	&.video .tn-lb-frame {
+		margin: 0;
+	}
+	.ed-video {
+		background: none;
+	}
+	.ed-video-stage {
+		--ed-video-bg: rgb(0 0 0 / 0%);
+	}
 }
 .tn-lb-nav {
 	position: absolute;

@@ -36,7 +36,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use stencil_editor::{
-	EditorAction, EditorPolicy, ImageHandle, ImageView, Media, MediaHandle, MediaView, Zoom,
+	EditorAction, EditorPolicy, Handoff, ImageHandle, ImageView, Media, MediaHandle, MediaView,
+	VideoFocus, VideoHandle, VideoView, Zoom,
 	media::{copy_color, copy_image},
 };
 use stencil_i18n::tr;
@@ -112,10 +113,13 @@ struct Gallery {
 	fence: Option<Fence>,
 	/// The phone's chrome.
 	phone: Option<phone::Viewer>,
-	/// The images (none for a model).
+	/// The images (none for a model or a video).
 	shots: Vec<Shot>,
 	/// The one shown.
 	at:    usize,
+	/// The video shown ([`open_video`]) and the player it came from, which
+	/// gets it back on close.
+	video: Option<(VideoHandle, VideoHandle)>,
 }
 
 impl Gallery {
@@ -189,8 +193,18 @@ fn open_on(app: &mut Tern, shots: Vec<Shot>, at: usize, source: bool) {
 			..stencil_code::CodePolicy::default()
 		});
 	}
-	app.lightbox.open =
-		Some(Gallery { layer, root, frame, tools, phone, shots, at, model: None, fence: None });
+	app.lightbox.open = Some(Gallery {
+		layer,
+		root,
+		frame,
+		tools,
+		phone,
+		shots,
+		at,
+		model: None,
+		fence: None,
+		video: None,
+	});
 	show(app, at);
 	if source {
 		phone::set_source(app, true, false);
@@ -374,6 +388,51 @@ pub fn open_model(app: &mut Tern, lang: &str, source: String) {
 		phone: Some(viewer),
 		shots: Vec::new(),
 		at: 0,
+		video: None,
+	});
+	app.render();
+}
+
+/// Shows a video large over the window (a media slot's full-screen button,
+/// or `f` on its player), going on from `from`. Its player's own button
+/// (Exit full screen) and `f` close it like Esc; closing hands where it
+/// got to back to `back`, the player it came from.
+pub fn open_video(app: &mut Tern, from: Handoff, name: String, back: VideoHandle) {
+	close(app);
+	super::menus::close(app);
+	let headless = app.session.ephemeral();
+	let waker = file::editor_host::waker(app);
+	let ui = &mut app.ui;
+	let layer = layer(ui);
+	let (root, frame, tools) = desktop(ui, layer.root);
+	actions(ui, root);
+	ui.add_class(root, "video");
+	ui.provide(root, EditorPolicy {
+		video_focus: Some(VideoFocus {
+			large:  true,
+			toggle: Rc::new(|doc: &mut Document, node: NodeId| doc.emit(node, Action::Close)),
+		}),
+		..EditorPolicy::default()
+	});
+	let video = VideoHandle::mount(ui, frame, &waker);
+	video.with(ui, |ui, v| {
+		v.set_headless(headless);
+		v.resume(ui, from);
+		v.focus(ui);
+	});
+	ui.set_attr(root, "aria-label", name.clone());
+	ui.provide(root, Caption { name, count: String::new(), link: false });
+	app.lightbox.open = Some(Gallery {
+		layer,
+		root,
+		frame,
+		tools,
+		model: None,
+		fence: None,
+		phone: None,
+		shots: Vec::new(),
+		at: 0,
+		video: Some((video, back)),
 	});
 	app.render();
 }
@@ -577,6 +636,9 @@ pub fn tick(app: &mut Tern) -> bool {
 		if let Some(model) = lb.model {
 			more |= stencil_editor::media::tick_handles(ui, &[model], now);
 		}
+		if let Some((video, _)) = lb.video {
+			more |= video.tick(ui, now);
+		}
 		more
 	};
 	phone::tick(app) | more
@@ -650,6 +712,13 @@ pub fn close(app: &mut Tern) -> bool {
 	if let Some(model) = lb.model.take() {
 		model.unmount(&mut app.ui);
 	}
+	if let Some((video, back)) = lb.video.take() {
+		let left = video.get(&app.ui).and_then(VideoView::handoff);
+		video.unmount(&mut app.ui);
+		if let Some(left) = left {
+			back.with(&mut app.ui, |ui, v| v.resume(ui, left));
+		}
+	}
 	lb.layer.close(&mut app.ui);
 	let focused = app.ui.focused();
 	super::stage::return_focus(app, focused);
@@ -666,6 +735,9 @@ pub fn settled(app: &Tern) -> bool {
 			&& lb
 				.model
 				.is_none_or(|m| m.get(&app.ui).is_none_or(|m| m.settled(&app.ui)))
+			&& lb
+				.video
+				.is_none_or(|(v, _)| v.get(&app.ui).is_none_or(VideoView::settled))
 	})
 }
 
@@ -681,7 +753,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"name": lb.shots.get(lb.at).map(|s| s.name.clone()),
 		"zoom": img.map(|v| v.facts().zoom),
 		"rect": img.and_then(ImageView::image_rect),
-		"failed": img.is_none() && lb.model.is_none(),
+		"failed": img.is_none() && lb.model.is_none() && lb.video.is_none(),
+		"video": lb.video.is_some(),
 	});
 	if lb.phone.is_some() {
 		state["phone"] = phone::state(lb, &app.ui);
