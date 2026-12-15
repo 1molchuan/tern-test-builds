@@ -695,10 +695,11 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 }
 
 /// How much of `source` (bytes) `node` draws, `old` the source it drew from
-/// until now when that changed: all of it, unless it streams in a pane in
-/// sight ([`crate::view::State::out_of_sight`]: not on the frame that shows
-/// text that arrived while it was away) without Reduce Motion and types out
-/// ([`Typing`]).
+/// until now when that changed: all of it, unless it streams. A stream in a
+/// pane in sight ([`crate::view::State::out_of_sight`]: not on the frame
+/// that shows text that arrived while it was away) without Reduce Motion
+/// types out ([`Typing`]); otherwise it shows what [`typing::streamed`]
+/// shows: all but a last line of block markers still arriving.
 fn typed(
 	cx: &mut Cx<'_>,
 	node: &Node,
@@ -711,7 +712,7 @@ fn typed(
 	let id = node.id();
 	if !stream || cx.env.reduce_motion {
 		cx.st.clocks.typing.remove(id);
-		return source.len();
+		return if stream { typing::streamed(source) } else { source.len() };
 	}
 	let now = cx.env.now;
 	let settle = cx.st.out_of_sight();
@@ -725,10 +726,11 @@ fn typed(
 		.clocks
 		.typing
 		.entry(id.to_owned())
-		.or_insert_with(|| Typing::new(epoch, if fresh { 0 } else { source.len() }, now));
+		.or_insert_with(|| Typing::new(epoch, if fresh { 0 } else { typing::streamed(source) }, now));
 	if settle {
-		typing.finish(epoch, source.len());
-		return source.len();
+		let shown = typing::streamed(source);
+		typing.finish(epoch, shown);
+		return shown;
 	}
 	let kept = old
 		.filter(|_| !first)
@@ -758,7 +760,7 @@ pub(crate) fn pace(cx: &mut Cx<'_>) -> bool {
 				drew = true;
 			},
 			Some(node) => {
-				let len = Props(node.props()).str("text").map_or(0, str::len);
+				let len = Props(node.props()).str("text").map_or(0, typing::streamed);
 				let epoch = cx.doc().node_epoch(node);
 				if let Some(typing) = cx.st.clocks.typing.get_mut(id) {
 					typing.finish(epoch, len);

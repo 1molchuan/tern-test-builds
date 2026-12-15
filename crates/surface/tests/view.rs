@@ -7002,6 +7002,20 @@ fn composer_dock(line: &Value) -> Value {
 	]}])
 }
 
+// Regression: a stream drawn without typing (out of sight, Reduce Motion)
+// showed a closing fence still arriving as one more code line, which went
+// away once the fence's last backtick came.
+#[test]
+fn a_stream_drawn_out_of_sight_leaves_out_a_fence_still_arriving() {
+	let mut pane = Pane::new();
+	pane.unseen = true;
+	pane.main(&[json!({"id": "a", "k": "md", "p": {"text": "```rust\nfn main() {}\n``", "stream": true}})]);
+	let el = pane.el("a").expect("reply drawn");
+	let text = pane.app.ui.text_content(el);
+	assert!(text.contains("fn main() {}"), "{text}");
+	assert!(!text.contains("``"), "no half fence line: {text}");
+}
+
 // Regression: a pane shown again after its tab was out of sight rearranged
 // in sight. A folded composer row omp drew again meanwhile showed open and
 // shut over 320ms, pulling the transcript down with it, and a reply that

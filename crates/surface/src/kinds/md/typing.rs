@@ -84,7 +84,8 @@ impl Typing {
 		shown
 	}
 
-	/// Shows this revision's whole source without mounting it.
+	/// Shows `len` bytes of this revision's source at once (its whole, or
+	/// what [`streamed`] shows of it) and types nothing until it grows.
 	pub fn finish(&mut self, epoch: EpochId, len: usize) {
 		self.shown.set(epoch, len);
 		self.behind = false;
@@ -154,6 +155,13 @@ fn settle(source: &str, mut cut: usize, math: Math) -> usize {
 		}
 		cut = end;
 	}
+}
+
+/// How much of a streaming `source` shows when nothing types it out
+/// (Reduce Motion, a view out of sight, a stream first drawn mid-way): all
+/// of it but a last line of block markers still arriving ([`marks`]).
+pub fn streamed(source: &str) -> usize {
+	marks(source, source.len())
 }
 
 /// Whether `c` can only mark a block at a line's start so far: a fence run,
@@ -580,6 +588,15 @@ mod tests {
 		assert_eq!(settle(prose, prose.find('-').expect("dash") + 1, Math::On), 16);
 		let start = text.find("- run").expect("bullet");
 		assert_eq!(settle(text, start, Math::On), start);
+	}
+
+	#[test]
+	fn a_stream_shown_at_once_leaves_out_a_line_of_markers_still_arriving() {
+		assert_eq!(streamed("```rust\nfn main() {}\n``"), 21, "the fence waits");
+		assert_eq!(streamed("Steps:\n-"), 7, "so does a bullet");
+		for whole in ["```rust\nfn main() {}\n```\n", "Steps:\n- r", "Steps:\n", "`code` here"] {
+			assert_eq!(streamed(whole), whole.len(), "{whole}");
+		}
 	}
 
 	#[test]
