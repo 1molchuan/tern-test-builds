@@ -1872,6 +1872,8 @@ pub(crate) struct Composer {
 	/// The expand button at the composer's top right ([`sync_expand`]), while
 	/// drawn.
 	expand:         Option<NodeId>,
+	/// The column carrying the mode chip's measured width ([`fit_bud`]).
+	bud_holder:     Option<NodeId>,
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
 	place:          Option<(NodeId, Placed)>,

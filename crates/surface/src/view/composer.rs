@@ -801,6 +801,40 @@ pub(super) fn sync_attach(cx: &mut Cx<'_>) -> bool {
 	!placed
 }
 
+/// Fits the composer's rim, context line and Spine's paper to the mode chip.
+/// Read the drawn row so an exiting chip keeps its room until it disappears.
+/// A props pass can replace the column's inline style without moving the chip:
+/// let the style setter compare against the value actually on the column.
+pub(super) fn fit_bud(cx: &mut Cx<'_>) {
+	let ui = &*cx.ui;
+	let child = |parent, role: &str| {
+		ui.children(parent).iter().copied().find(|&el| {
+			ui.attr(el, "data-role")
+				.and_then(|v| v.text())
+				.is_some_and(|r| r == role)
+		})
+	};
+	let bud = composer(cx).and_then(|col| {
+		let row = child(col, "omp.composer.line")?;
+		let chip = ui.node(child(row, "omp.composer.mode")?);
+		let style = &chip.style().computed;
+		if !chip.layout().has_box || !style.is(Property::Position, Keyword::Absolute) {
+			return None;
+		}
+		Some((ui.parent(col)?, cx.st.css(chip.layout().width)))
+	});
+	let holder = bud.map(|(el, _)| el);
+	if let Some(old) = std::mem::replace(&mut cx.st.composer.bud_holder, holder)
+		&& Some(old) != holder
+		&& ui.contains(old)
+	{
+		cx.ui.style(old).clear_var("--sf-bud-w");
+	}
+	if let Some((el, width)) = bud {
+		cx.ui.style(el).var("--sf-bud-w", Length::Px(width));
+	}
+}
+
 /// Keeps the expand button as a `button.sf-deco.sf-expand` at the top right
 /// of the dock composer's draft ([`expand_host`]) while the host edits
 /// drafts in its own editor ([`Env::draft_editor`]) and the program applies

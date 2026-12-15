@@ -1244,7 +1244,7 @@
 	}
 	/* a mode chip buds from the paper's top edge over the draft's start (omp-composer.css), in the
 	   paper's fill with the hairline's ink round it: the hairline breaks under its base (the bud's
-	   width from kinds/editor.rs `fit_bud`) where the bud's own, a 1px band inside its contour,
+	   width from view/composer.rs `fit_bud`) where the bud's own, a 1px band inside its contour,
 	   takes over, reaching the band under the edge (its clip and its ::before 1px past its base).
 	   The paper keeps the bud's room over it */
 	:scope:not(.sf-folded).sf-dock

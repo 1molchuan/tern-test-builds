@@ -323,7 +323,7 @@
 	   var(--bud-tab))`, in its own box: the tab (`--bud-tab`) and what it rises from
 	   (`--bud-plate`): the chip's face and the edge hairline just outside it (::before) over a
 	   plate under its base, cut at the edge by its clip; the composer's rim running round
-	   composer and bud (its ::after, the bud's width from kinds/editor.rs `fit_bud`), so no line
+	   composer and bud (its ::after, the bud's width from view/composer.rs `fit_bud`), so no line
 	   crosses the base; the context line wrapping round it. The bud's box starts where the
 	   composer's corner ends (`--bud-at`, its radius: rounder hosts set theirs), so the fillets
 	   rest on the flat of the top edge. A bud rises out of the edge as its tab grows from
@@ -356,13 +356,16 @@
 		.sf-col[data-role^='omp.editor']:has(
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
 		) {
+		/* Before measurement the tab is empty. A negative width would invalidate the whole
+		   shape, letting the rim's gradient paint across the draft. */
+		--bud-tab-w: max(0px, calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f)));
 		--bud-tab: round-rect(
-			calc(var(--bud-at) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
-				calc(var(--bud-h) + 2 * var(--bud-f)) / var(--bud-r)
+			calc(var(--bud-at) + var(--bud-f)) 0 var(--bud-tab-w) calc(var(--bud-h) + 2 * var(--bud-f))
+				/ var(--bud-r)
 		);
 		--bud-tab-flat: round-rect(
-			calc(var(--bud-at) + var(--bud-f)) calc(var(--bud-h) + 2 * var(--bud-f))
-				calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f)) calc(2 * var(--bud-f)) / var(--bud-r)
+			calc(var(--bud-at) + var(--bud-f)) calc(var(--bud-h) + 2 * var(--bud-f)) var(--bud-tab-w)
+				calc(2 * var(--bud-f)) / var(--bud-r)
 		);
 	}
 	:scope:not(.sf-compact, .sf-folded, .sf-chat-spine, .sf-chat-console)
@@ -429,12 +432,12 @@
 		> .sf-meter[data-role='omp.composer.context'] {
 		--ctx-bud-end: calc(var(--ctx-bud-x) + var(--sf-bud-w, 0px));
 		--bud-tab: round-rect(
-			calc(var(--ctx-bud-x) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
+			calc(var(--ctx-bud-x) + var(--bud-f)) 0 var(--bud-tab-w)
 				calc(var(--bud-h) + 2 * var(--bud-f)) / var(--bud-r)
 		);
 		--bud-tab-flat: round-rect(
 			calc(var(--ctx-bud-x) + var(--bud-f)) calc(var(--bud-h) + 2 * var(--bud-f))
-				calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f)) calc(2 * var(--bud-f)) / var(--bud-r)
+				var(--bud-tab-w) calc(2 * var(--bud-f)) / var(--bud-r)
 		);
 		--bud-plate: round-rect(-40px var(--bud-h) calc(100% + 80px) 8px / 0px);
 		> .sf-mt-track {

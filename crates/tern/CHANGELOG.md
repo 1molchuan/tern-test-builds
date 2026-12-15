@@ -115,7 +115,7 @@ versions (`src/changelog.rs`).
 - Claude Code, Codex, Gemini and other agent chats ask for permission, answers, sign-in and plan approval right above the composer instead of in a sheet that dims the chat; click the folded composer to keep typing, Esc returns to the question
 - The text caret in chat composers and fields is as tall as the text instead of the whole line; block and underline carets still fill the line
 - A compaction queued for your next omp message is a mark on the composer's context line where it compacts to, the part it cuts dashed, instead of a chip before your draft; click the mark to cancel it
-- The omp composer's mode chips (bash, python, `?`, a /btw note, a tangent) rise out of its top edge instead of sitting over your draft's first line, and the context line runs round them; the `skips ask` chip is gone since Send already reads Skip & send
+- The omp composer's mode chips rise from its top edge, with the context line wrapping around them and the draft staying clear when you switch panes; Send already reads Skip & send, so the `skips ask` chip is gone
 - A stalled omp request's status line leads with a packet-burst icon in place of its spinner and arrow, turning amber and flashing once the stream needs attention
 - The agent tray's dots follow omp's status words instead of leading the line, so its spinner always comes first
 - Agent cards use tool icons, such as a terminal glyph for Bash, to leave more room for the command or file name

@@ -716,6 +716,7 @@ impl View {
 		if cx.st.fit.pending.is_some() {
 			return changed;
 		}
+		fit_bud(&mut cx);
 		changed |= fit_expand(&mut cx);
 		sweep_orphans(&mut cx);
 		if cx.ui.needs_flush() && cx.ui.generation() != at {

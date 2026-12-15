@@ -1628,7 +1628,7 @@
 	}
 	/* a mode chip buds from the box's top-left rim (omp-composer.css) in the box's own fill and the
 	   terminal's face. The box's ring runs round box and bud as one contour: a stroke of their union
-	   (::before; the bud's width from kinds/editor.rs `fit_bud`), the btw glow a band outside it
+	   (::before; the bud's width from view/composer.rs `fit_bud`), the btw glow a band outside it
 	   (::after), so no line crosses the bud's base. The context line lies on the ring and runs round
 	   the bud with it, and keeps the bud's room over the box, so attachments over it stay clear */
 	:scope:not(.sf-compact)

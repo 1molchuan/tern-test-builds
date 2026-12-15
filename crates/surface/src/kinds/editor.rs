@@ -148,7 +148,7 @@ use stencil_textbuf::segment;
 use stencil_ui::{
 	Document, EditCommand, Event, EventKind, FieldLine, HostText, InlineStyle, NodeId, NodeKind,
 	PointerButton, ScrollbarPolicy, SvgElement, Tag, TextPos,
-	css::{Keyword, Length, Property as P, Transform},
+	css::{Length, Property as P, Transform},
 	gfx,
 	input::{Preedit, selection_range},
 };
@@ -547,9 +547,6 @@ struct Ed {
 	/// Gutter padding applied to `text` (`PaddingLeft` in CSS px), when
 	/// non-zero.
 	gutter_pad: Option<f32>,
-	/// The width published as `--sf-bud-w` (CSS px) while an element
-	/// before the field is lifted out of its row ([`fit_bud`]).
-	bud:        Option<f32>,
 	/// The addons drawn.
 	addons:     Option<Addons>,
 	/// Their elements, removed when the addons change.
@@ -1173,11 +1170,6 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first || m.get::<Ed>().is_none_or(|ed| ed.text.is_none()) {
 		build(cx.ui, m);
 		hook_scroll(cx, node.id(), m);
-	}
-	// The composer's mode chip on its rim ([`fit_bud`]) changes size
-	// without the field changing: refit as the dock lays out.
-	if let Some(fit) = &mut m.fit {
-		fit.regions = prompt;
 	}
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
@@ -3403,11 +3395,9 @@ fn preedit_caret(p: &Preedit) -> usize {
 /// refit after that is laid out: placed now, it would read the text where
 /// it was.
 pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
-	let el = m.el;
 	let ed = m.state::<Ed>();
 	let mut moved = false;
 	if let Some(flow) = ed.text {
-		fit_bud(cx, el, ed);
 		let width = cx
 			.ui
 			.children(flow)
@@ -3433,43 +3423,6 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	} else {
 		place_caret(cx.ui, ed, cx.st.zoom);
 	}
-}
-
-/// Publishes the width of the element just before field `el` in its row
-/// while a style lifts that element out of the row (the composer's mode
-/// chip, `position: absolute` on the composer's rim, `omp-composer.css`):
-/// `--sf-bud-w` (CSS px) on what holds the row's parent (the dock's column,
-/// Spine's paper), so what is laid beside it there (the context line, the
-/// paper's top hairline) leaves it room. Cleared when it goes.
-fn fit_bud(cx: &mut Cx<'_>, el: NodeId, ed: &mut Ed) {
-	let width = bud_width(cx.ui, el).map(|w| cx.st.css(w));
-	if ed.bud == width {
-		return;
-	}
-	ed.bud = width;
-	let ui = &*cx.ui;
-	let Some(holder) = ui
-		.parent(el)
-		.and_then(|row| ui.parent(row))
-		.and_then(|col| ui.parent(col))
-	else {
-		return;
-	};
-	let mut style = cx.ui.style(holder);
-	match width {
-		Some(w) => style.var("--sf-bud-w", Length::Px(w)),
-		None => style.clear_var("--sf-bud-w"),
-	};
-}
-
-/// The border-box width (layout px) of the element just before field `el`
-/// in its row when it is positioned absolutely ([`fit_bud`]).
-fn bud_width(ui: &Document, el: NodeId) -> Option<f32> {
-	let row = ui.parent(el)?;
-	let kids = ui.children(row);
-	let bud = ui.node(*kids[..kids.iter().position(|&n| n == el)?].last()?);
-	(bud.layout().has_box && bud.style().computed.is(P::Position, Keyword::Absolute))
-		.then(|| bud.layout().width)
 }
 
 /// Applies program-owned scrolling, otherwise reveals the caret when

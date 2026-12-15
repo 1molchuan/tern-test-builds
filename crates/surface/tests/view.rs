@@ -5071,6 +5071,53 @@ fn a_mode_chip_coming_into_an_empty_draft_buds_above_it_and_leaves_the_caret() {
 	assert!((caret.x - before.x).abs() < 0.5, "the caret stayed at {before:?}, not {caret:?}");
 }
 
+#[test]
+fn the_composer_rim_and_context_label_still_clear_a_mode_chip_after_a_dock_update() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "group", "k": "col", "c": [
+				{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+					{"id": "ctx", "k": "meter", "p": {"role": "omp.composer.context",
+						"style": "bar", "value": 0.01, "label": "1%"}},
+					{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+						{"id": "mode", "k": "row", "p": {"role": "omp.composer.mode"}, "c": [
+							{"id": "label", "k": "text", "p": {"text": "Spotlight <64k"}},
+						]},
+						{"id": "ed", "k": "editor", "p": {"text": "draft", "cursor": 5}},
+					]},
+				]},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	elapse(&mut pane, 500.0);
+	// Only the group redraws while folded. The chip keeps its width.
+	pane.focused = false;
+	pane.sync();
+	elapse(&mut pane, 500.0);
+	pane.frame(json!([["set", "group", {"gap": "sm"}]]));
+	pane.sync();
+	pane.focused = true;
+	pane.sync();
+	elapse(&mut pane, 500.0);
+	let ui = &pane.app.ui;
+	let chip = ui.rect_now(pane.el("mode").unwrap()).raw();
+	let label = ui.rect_now(classed_under(&pane, "ctx", "sf-mt-lbl")).raw();
+	assert!(label.x >= chip.x + chip.w - 0.5, "{label:?} overlaps {chip:?}");
+	let rim = ui
+		.children(pane.el("composer").unwrap())
+		.iter()
+		.map(|&el| ui.node(el))
+		.find(|node| node.pseudo == Some(css::PseudoElement::After))
+		.expect("composer rim");
+	assert!(
+		stencil_effects::shape::union(&rim.style().computed).is_some(),
+		"an unclipped rim paints over the entire draft"
+	);
+}
+
 /// A mode chip budding from the composer's rim takes room over the
 /// composer: a row above it in the dock glides up into place instead of
 /// jumping there, and back down once the chip has gone.
