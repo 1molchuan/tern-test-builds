@@ -133,6 +133,7 @@ versions (`src/changelog.rs`).
 - Panes running omp or another program come back after a restart when fish is your shell
 - Settings › Files & Editor and Sessions are fully translated into Simplified and Traditional Chinese
 - Images saved with a print density, such as Matplotlib figures at 300 dpi, show at full size in Markdown files instead of a few pixels wide
+- Switching a CSV file between Table and Text in a glimpse no longer closes it
 
 #### omp & agent chats
 

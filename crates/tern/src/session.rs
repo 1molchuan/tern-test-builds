@@ -2113,6 +2113,9 @@ impl Session {
 		let tab = &mut self.tabs[at];
 		if let Some(pip) = tab.pip_mut(old) {
 			pip.pane = new;
+		} else if let Some(glimpse) = tab.glimpse.as_mut().filter(|g| g.pane == old) {
+			glimpse.pane = new;
+			self.nav.glimpsed = Some(new);
 		} else if !tab.swap_on_plane(old, new) {
 			tab.root.replace(old, new);
 		}

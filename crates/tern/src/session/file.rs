@@ -1652,6 +1652,19 @@ mod tests {
 	}
 
 	#[test]
+	fn a_glimpsed_csv_switches_between_table_and_text_in_the_glimpse() {
+		let mut s = session();
+		let text = open(&mut s, "/tmp/people.csv", Where::Glimpse).id;
+		assert_eq!(s.glimpse().map(|g| g.pane), Some(text));
+		let table = s.swap_to_table(text).expect("a file block");
+		assert_eq!(s.glimpse().map(|g| g.pane), Some(table), "the table shows in the glimpse");
+		assert_eq!(s.focus_id(), Some(table));
+		let back = s.swap_to_text(table).expect("a SQLite block on a file");
+		assert_eq!(s.glimpse().map(|g| g.pane), Some(back), "so does the text");
+		assert!(s.pane(back).is_some());
+	}
+
+	#[test]
 	fn a_csv_files_table_and_text_take_each_others_place() {
 		use crate::{layout::Corner, session::sqlite::Target};
 		let mut s = session();
