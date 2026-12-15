@@ -4732,11 +4732,11 @@ fn the_composer_grows_to_contain_wrapped_drafts() {
 	}
 }
 
-/// `?` in an empty draft starts a /btw ask: omp lays its mode chip over the
-/// draft's first line, and the caret goes past the chip, where typing
-/// starts, not under it.
+/// `?` in an empty draft starts a /btw ask: omp's mode chip buds from the
+/// composer's rim, above it, and the caret stays where typing starts, at the
+/// draft's own edge.
 #[test]
-fn a_mode_chip_coming_into_an_empty_draft_puts_the_caret_past_it() {
+fn a_mode_chip_coming_into_an_empty_draft_buds_above_it_and_leaves_the_caret() {
 	let mut pane = Pane::new();
 	let dock = pane.app.ui.children(pane.app.ui.body())[1];
 	pane
@@ -4754,6 +4754,15 @@ fn a_mode_chip_coming_into_an_empty_draft_puts_the_caret_past_it() {
 		["focus", "k.input"],
 	]));
 	pane.sync();
+	pane.app.ui.update(pane.now);
+	let caret_at = |pane: &Pane| {
+		pane
+			.app
+			.ui
+			.rect_now(classed_under(pane, "k.input", "sf-caret"))
+			.raw()
+	};
+	let before = caret_at(&pane);
 	pane.frame(json!([
 		["set", "k", {"role": "omp.editor.btw-ask"}],
 		["add", "k.line/mode", "k.line", "k.input", {"id": "k.line/mode", "k": "row",
@@ -4764,10 +4773,13 @@ fn a_mode_chip_coming_into_an_empty_draft_puts_the_caret_past_it() {
 	pane.app.ui.update(pane.now);
 	let ui = &pane.app.ui;
 	let chip = ui.rect_now(pane.el("k.line/mode").unwrap()).raw();
-	let caret = ui
-		.rect_now(classed_under(&pane, "k.input", "sf-caret"))
-		.raw();
-	assert!(caret.x >= chip.x + chip.w, "the caret {caret:?} past the chip {chip:?}");
+	let composer = ui.rect_now(pane.el("k").unwrap()).raw();
+	assert!(
+		chip.y + chip.h <= composer.y + 0.5,
+		"the chip {chip:?} stands on the composer's top edge {composer:?}"
+	);
+	let caret = caret_at(&pane);
+	assert!((caret.x - before.x).abs() < 0.5, "the caret stayed at {before:?}, not {caret:?}");
 }
 
 #[test]
@@ -11162,6 +11174,39 @@ fn vim_mode_looks_belong_to_omps_composer() {
 		omp_nor > omp_ins + 2.0,
 		"omp's composer draws a block caret in normal mode ({omp_nor} vs {omp_ins})"
 	);
+}
+
+#[test]
+fn a_meter_mark_with_an_act_sends_it_in_place_of_the_meters_click() {
+	let mut pane = Pane::new();
+	let meter = |act: Option<&str>| {
+		let mut mark =
+			json!({"at": 0.5, "icon": "context.shrink", "title": "Spotlight to <64k tokens on send"});
+		if let Some(act) = act {
+			mark["act"] = json!(act);
+		}
+		json!({"value": 0.8, "size": "lg", "marks": [mark], "actions": {"click": "status.context"}})
+	};
+	pane.main(&[json!({"id": "ctx", "k": "meter", "p": meter(Some("compaction.cancel"))})]);
+	let action = |act: &str| json!({"ev": "action", "id": "ctx", "act": act, "sf": "s1"});
+	let click_mark = |pane: &mut Pane| {
+		let glyph = pane
+			.app
+			.ui
+			.children(classed_under(pane, "ctx", "sf-mt-mark"))[0];
+		pane.click(glyph);
+		pane.sync();
+		pane.events()
+	};
+	assert_eq!(click_mark(&mut pane), [action("compaction.cancel")]);
+	// The rest of the track keeps the meter's own click.
+	pane.click(classed_under(&pane, "ctx", "sf-mt-track"));
+	pane.sync();
+	assert_eq!(pane.events(), [action("status.context")]);
+	// A mark that no longer acts is part of the meter again.
+	pane.frame(json!([["set", "ctx", meter(None)]]));
+	pane.sync();
+	assert_eq!(click_mark(&mut pane), [action("status.context")]);
 }
 
 #[test]

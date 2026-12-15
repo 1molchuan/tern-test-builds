@@ -1204,6 +1204,7 @@
 @scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console) {
 	:scope.sf-dock.sf-fresh:not(.sf-folded) .sf-col[data-role^='omp.editor'] {
 		--sf-draft-share: 0.3;
+		--bud-at: 26px;
 		padding: 18px 14px 12px 22px;
 		border-radius: 26px;
 		.sf-editor {
@@ -1287,6 +1288,7 @@
 		align-self: center;
 		width: calc(100% - 24px);
 		max-width: var(--rd-composer);
+		--bud-at: 22px;
 		margin: 0 auto 10px;
 		padding: 14px 12px 10px 18px;
 		gap: 8px;
@@ -1341,15 +1343,6 @@
 	}
 	:scope .sf-col[data-role^='omp.editor'] .sf-ed-ph {
 		color: var(--t3);
-	}
-	/* the mode chip takes the composer's 22px line, not the pane's: the line clips its overflow
-	   (omp-composer.css, for the fold), so a taller or lifted chip would lose its top edge. Its label
-	   reads in the pills' sans, not the terminal's mono */
-	:scope [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
-		height: 22px;
-		margin-top: 0;
-		font: 500 13px/1 var(--sans);
-		letter-spacing: -0.003em;
 	}
 	/* the tail wraps under the text as a toolbar: thinking chip left, send/stop right */
 	:scope [data-role='omp.composer.line'] {

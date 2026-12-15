@@ -21,8 +21,8 @@
 //! characters, transparent, so every offset holds, and a caret between them
 //! splits the run and shows them as typed.
 //!
-//! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code]
-//! > div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
+//! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
+//! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
 //! span.sf-ed-ahead?, [span.sf-ed-preedit,
 //! span.sf-caret, span.sf-ed-preedit] | [span.sf-caret, span.sf-ed-ghost |
 //! span.sf-ed-ph], runs…, span.sf-ed-eol?]`, then `span.sf-ed-mode[data-mode]`
@@ -3339,9 +3339,11 @@ fn preedit_caret(p: &Preedit) -> usize {
 }
 
 /// Reserves a shared gutter column and puts the caret at its place
-/// ([`place_caret`]). A fit that moves the text (its gutter changed)
-/// leaves the caret to the refit after that is laid out: placed now, it
-/// would read the text where it was.
+/// ([`place_caret`]).
+///
+/// A fit that moves the text (its gutter changed) leaves the caret to the
+/// refit after that is laid out: placed now, it would read the text where
+/// it was.
 pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let ed = m.state::<Ed>();
@@ -3378,15 +3380,21 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 /// Publishes the width of the element just before field `el` in its row
 /// while a style lifts that element out of the row (the composer's mode
 /// chip, `position: absolute` on the composer's rim, `omp-composer.css`):
-/// `--sf-bud-w` (CSS px) on the row's parent, so what that parent lays
-/// beside it (the context line) starts past it. Cleared when it goes.
+/// `--sf-bud-w` (CSS px) on what holds the row's parent (the dock's column,
+/// Spine's paper), so what is laid beside it there (the context line, the
+/// paper's top hairline) leaves it room. Cleared when it goes.
 fn fit_bud(cx: &mut Cx<'_>, el: NodeId, ed: &mut Ed) {
 	let width = bud_width(cx.ui, el).map(|w| cx.st.css(w));
 	if ed.bud == width {
 		return;
 	}
 	ed.bud = width;
-	let Some(holder) = cx.ui.parent(el).and_then(|row| cx.ui.parent(row)) else {
+	let ui = &*cx.ui;
+	let Some(holder) = ui
+		.parent(el)
+		.and_then(|row| ui.parent(row))
+		.and_then(|col| ui.parent(col))
+	else {
 		return;
 	};
 	let mut style = cx.ui.style(holder);

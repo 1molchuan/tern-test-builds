@@ -1634,8 +1634,7 @@
 		gap: var(--sf-cw);
 		align-items: baseline;
 	}
-	:scope .sf-col[data-role^='omp.editor'] .sf-editor::before,
-	:scope .sf-col[data-role^='omp.editor'] .sf-ed-lead::after {
+	:scope .sf-col[data-role^='omp.editor'] .sf-editor::before {
 		content: '❯';
 		flex: none;
 		line-height: var(--sf-lh);
@@ -1643,48 +1642,96 @@
 		user-select: none;
 		-webkit-user-select: none;
 	}
-	:scope .sf-col[data-role='omp.editor.bash'] .sf-editor::before,
-	:scope .sf-col[data-role='omp.editor.bash'] .sf-ed-lead::after {
+	:scope .sf-col[data-role='omp.editor.bash'] .sf-editor::before {
 		color: var(--omp-bashMode, var(--warn));
 	}
-	:scope .sf-col[data-role='omp.editor.python'] .sf-editor::before,
-	:scope .sf-col[data-role='omp.editor.python'] .sf-ed-lead::after {
+	:scope .sf-col[data-role='omp.editor.python'] .sf-editor::before {
 		color: var(--omp-pythonMode, var(--sf-info));
 	}
-	:scope .sf-col[data-role='omp.editor.btw-ask'] .sf-editor::before,
-	:scope .sf-col[data-role='omp.editor.btw-ask'] .sf-ed-lead::after {
+	:scope .sf-col[data-role='omp.editor.btw-ask'] .sf-editor::before {
 		color: var(--omp-btwMode, var(--accent));
 	}
-	/* a mode chip leads the prompt, the ❯ after it: the chip in the box's first cell, the ❯ in the
-	   draft's lead past it (kinds/editor.rs `fit_lead`, the field `.leads`) rather than the field's
-	   own, so the draft's later lines run from the box's edge, under both */
-	:scope:not(.sf-compact) [data-role='omp.composer.line'] {
-		> [data-role='omp.composer.mode'] {
-			top: calc((40px - var(--sf-lh)) / 2);
-			left: 12px;
-		}
-		.sf-ed-lead {
+	/* a mode chip buds from the box's top-left rim (omp-composer.css) in the box's own fill and the
+	   terminal's face. The box's ring runs round box and bud as one contour: a stroke of their union
+	   (::before; the bud's width from kinds/editor.rs `fit_bud`), the btw glow a band outside it
+	   (::after), so no line crosses the bud's base. The context line starts past the bud and keeps
+	   the bud's room over the box, so attachments over it stay clear */
+	:scope:not(.sf-compact)
+		.sf-col[data-role^='omp.editor']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
+		) {
+		--bud-at: 6px;
+		--cn-ring: var(--l3);
+		margin-top: 0;
+		> [data-role='omp.composer.line'] {
+			--bud-union: shape-union(
+				var(--bud-f),
+				round-rect(0 var(--bud-h) 100% calc(100% - var(--bud-h)) / 6px),
+				round-rect(
+					calc(var(--bud-at) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
+						calc(var(--bud-h) + 6px) / 4px
+				)
+			);
 			position: relative;
-			margin-right: calc(3 * var(--sf-cw));
+			box-shadow: none;
 		}
-		.sf-ed-lead::after {
+		> [data-role='omp.composer.line']::before,
+		> [data-role='omp.composer.line']::after {
+			content: '';
 			position: absolute;
-			top: 0;
-			left: calc(100% + var(--sf-cw));
+			inset: calc(-1 * var(--bud-h)) 0 0;
+			pointer-events: none;
+			-stencil-shape: var(--bud-union);
 		}
-		.sf-editor.leads::before {
+		> [data-role='omp.composer.line']::before {
+			-stencil-shape-stroke: 1px;
+			background: var(--cn-ring);
+		}
+		> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
+			--bud-shape: shape-union(
+				var(--bud-f),
+				round-rect(var(--bud-f) 0 calc(100% - 2 * var(--bud-f)) calc(100% + 8px) / 4px),
+				round-rect(0 100% 100% var(--bud-h) / 0px)
+			);
+			padding: 0 calc(var(--bud-f) + var(--sf-cw));
+			font: inherit;
+			background: var(--cn-box);
+			backdrop-filter: none;
+		}
+		> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']::before {
 			content: none;
 		}
+		> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'].sf-act:hover {
+			background:
+				linear-gradient(
+					rgb(from var(--mode-color) r g b/10%),
+					rgb(from var(--mode-color) r g b/10%)
+				),
+				var(--cn-box);
+		}
 	}
-	:scope [data-role='omp.composer.line'] > [data-role='omp.composer.mode'],
-	:scope .sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {
-		height: var(--sf-lh);
-		margin-top: 0;
-		padding: 0;
-		border-radius: 0;
-		background: none;
-		box-shadow: none;
-		font: inherit;
+	/* (as omp-composer.css's line past the bud, which it overrides) the box starts 12px before the
+	   measure's gutter, the line ends 6px inside it */
+	html:not(.tn-phone)
+		:scope:not(.sf-compact)
+		.sf-col[data-role^='omp.editor']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
+		)
+		> .sf-meter[data-role='omp.composer.context'] {
+		--cn-bud: calc(var(--bud-at) + var(--sf-bud-w, 0px) + 2px);
+		left: calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut) - 12px + var(--cn-bud));
+		width: calc(min(100%, 1040px) - var(--cn-gut) + 6px - var(--cn-bud));
+		margin-top: calc(var(--bud-h) - 13px);
+	}
+	:scope:not(.sf-compact)
+		.sf-col[data-role='omp.editor.btw']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
+		) {
+		--cn-ring: rgb(from var(--accent) r g b/70%);
+		> [data-role='omp.composer.line']::after {
+			-stencil-shape-stroke: 3px outside;
+			background: rgb(from var(--accent) r g b/12%);
+		}
 	}
 	/* a block caret, as a terminal draws it: the whole cell */
 	:scope .sf-col[data-role^='omp.editor'] .sf-caret {

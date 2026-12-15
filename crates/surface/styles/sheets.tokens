@@ -13,6 +13,9 @@
 --a             <number>
 --at            <integer> inline
 --av-h          <number>  inline
+--bud-at        <length>
+--bud-f         <length>
+--bud-h         <length>
 --cc            <color>
 --cn-pane       <color>
 --depth         <integer> inline
@@ -27,11 +30,13 @@
 --ind-unit      <length>  inline
 --lx            <number>  inline
 --ly            <number>  inline
+--mode-color    <color>
 --px            <number>  inline
 --r             <number>  inline
 --sc            <color>   inline
 --sf-bad        <color>
 --sf-block-gap  <length>
+--sf-bud-w      <length>  inline
 --sf-c-accent   <color>
 --sf-c-error    <color>
 --sf-c-link     <color>

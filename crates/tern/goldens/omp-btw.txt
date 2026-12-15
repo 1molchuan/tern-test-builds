@@ -1,4 +1,4 @@
-# /btw answered in a note where it was asked (Reader): an accent-washed card under the turn, `btw` and the question over the answer; hovered, copy and × in its corner; clicked, the note rings and the composer glows with its `btw` chip (drafts go to the note); a follow-up answered in the note under a hairline; Esc back to the chat; × folds it to one line. Then Spine and Console, pointed at the note and folded.
+# /btw answered in a note where it was asked (Reader): an accent-washed card under the turn, `btw` and the question over the answer; hovered, copy and × in its corner; clicked, the note rings and the composer glows with its `btw` chip budding from its top-left rim (drafts go to the note); a follow-up answered in the note under a hairline; Esc back to the chat; × folds it to one line. Then Spine and Console, pointed at the note and folded.
 size 1315 912
 ready
 surface-play "goldens/fixtures/omp-btw.jsonl" until s:1#161

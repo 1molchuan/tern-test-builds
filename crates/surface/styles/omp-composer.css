@@ -198,6 +198,35 @@
 	[data-role='omp.composer.context'][data-level='bad']:hover .sf-mt-lbl {
 		color: var(--bad);
 	}
+	/* what the compaction queued for the next send cuts (omp's `hatch` part past its mark): the
+	   line runs dashed there, in the fill's ink */
+	[data-role='omp.composer.context'] .sf-mt-part.hatch {
+		--mt-dash: color-mix(in srgb, var(--t1) 42%, transparent);
+		background: repeating-linear-gradient(
+			90deg,
+			var(--mt-dash) 0 3px,
+			transparent 3px 6px
+		) !important;
+	}
+	[data-role='omp.composer.context'][data-level='bad'] .sf-mt-part.hatch {
+		--mt-dash: var(--bad);
+	}
+	/* a mark that acts (the queued compaction's, a click cancels it): a 20px target over its glyph
+	   and tick, the tick painted at its foot, the glyph at full strength. Compact hosts keep their
+	   own placement (omp-compact.css). */
+	:scope:not(.sf-compact) .sf-meter[data-role='omp.composer.context'] .sf-mt-mark.sf-act {
+		top: -12px;
+		bottom: -2px;
+		width: 20px;
+		margin-left: -10px;
+		background: linear-gradient(var(--tc), var(--tc)) 50% 100% / 1px 5px no-repeat;
+		> svg {
+			top: 0;
+			bottom: auto;
+			left: 5px;
+			opacity: 1;
+		}
+	}
 	/* the running turn's comet: a short ink stretch sweeping the line, light on dark and dark on light; ink, not
 	   the accent, so it adds motion without adding color to a bar whose chips already carry the theme's */
 	.sf-col[data-role^='omp.editor'][data-tone='pending']
@@ -233,60 +262,20 @@
 	}
 }
 
-
-/* Leading composer atoms (compaction, bash/python/btw, tangent, skips-ask): inline-weighted
-   icon + optional label in a color-keyed 1px rounded frame with no fill; session mode in the
-   bar stays plain text. */
+/* Leading composer atoms (bash, python, btw, tangent): omp's mode chip before the draft, its glyph
+   and label in the mode's ink. Outside a compact host's capsule it buds from the composer's
+   top-left rim (below); in the capsule it stays in the line, a color-keyed frame before the
+   draft. Session mode in the bar stays plain text. */
 @scope (.sf-region) {
 	:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'] {
 		--mode-color: var(--omp-bashMode, var(--sf-warn));
 		flex: none;
-		gap: 5px;
-		height: 24px;
-		margin-top: max(0px, calc((var(--sf-lh) - 24px) / 2));
-		padding: 0 7px;
-		/* controls-lint: allow inline composer atom box, slightly rounded rather than a pill */
-		border-radius: 5px;
-		font: 600 13px/1 var(--tv-font, var(--mono));
+		gap: 4px;
+		font: 600 12px/1 var(--sans);
 		color: var(--mode-color);
-		background: none;
-		box-shadow: inset 0 0 0 1px rgb(from var(--mode-color) r g b/55%);
 		transition:
 			background-color 0.15s var(--ease),
-			box-shadow 0.15s var(--ease),
-			opacity 0.15s var(--ease),
-			visibility 0.15s;
-	}
-}
-
-/* outside a compact host's capsule the chip stands at the start of the draft's first line, laid
-   over it: the draft leaves it that room (kinds/editor.rs `fit_lead`) and its later lines run
-   under it. A draft scrolled past its top (`.scrolled`) fades it rather than run under it. */
-@scope (.sf-region) {
-	:scope:not(.sf-compact) {
-		[data-role='omp.composer.line'] {
-			position: relative;
-		}
-		[data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
-			position: absolute;
-			top: 0;
-			left: 0;
-		}
-		[data-role='omp.composer.line'] .sf-ed-lead {
-			margin-right: 10px;
-		}
-		.sf-row[data-role='omp.composer.line']:has(> .sf-editor.scrolled)
-			> [data-role='omp.composer.mode'] {
-			opacity: 0;
-			visibility: hidden;
-		}
-	}
-}
-
-/* icon-only mode chips (bash, python, btw) sit in a near-square box */
-@scope (.sf-region) {
-	:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode']:not(:has(.sf-text)) {
-		padding: 0 5px;
+			box-shadow 0.15s var(--ease);
 	}
 	:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'][data-tone] {
 		--mode-color: var(--tc);
@@ -300,18 +289,154 @@
 	.sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {
 		--mode-color: var(--accent);
 	}
-	:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'].sf-act:hover {
+	[data-role='omp.composer.mode'] .sf-icon,
+	[data-role='omp.composer.mode'] .sf-icon .ico {
+		width: 13px;
+		height: 13px;
+	}
+
+	/* in a compact host's capsule: a 1px rounded frame in the mode's ink, no fill */
+	:scope.sf-compact [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
+		height: 22px;
+		padding: 0 6px;
+		/* controls-lint: allow inline composer atom box, slightly rounded rather than a pill */
+		border-radius: 5px;
+		box-shadow: inset 0 0 0 1px rgb(from var(--mode-color) r g b/55%);
+	}
+	:scope.sf-compact
+		[data-role='omp.composer.line']
+		> [data-role='omp.composer.mode'].sf-act:hover {
 		background: rgb(from var(--mode-color) r g b/10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--mode-color) r g b/75%);
 		transition-duration: 0s;
 	}
-	[data-role='omp.composer.mode'] .sf-icon {
-		width: 14px;
-		height: 14px;
+
+	/* everywhere else the chip is a bud on the composer's top-left rim: a tab rising from its top
+	   edge, joined to it by concave fillets, in the composer's face. It stands outside the
+	   composer's box (the line is not its containing block, so the line's clip leaves it), its base
+	   on the top edge, so the draft starts at the text's edge and the two faces never overlap. The
+	   chip's union (`--bud-shape`: the tab and a plate under its base, cut at the edge by its
+	   clip) shapes its face and the edge hairline just outside it (::before), over the composer's
+	   own edge there; the composer's rim runs round both as one union (its ::after, the bud's
+	   width from kinds/editor.rs `fit_bud`), so no line crosses the base. The bud's box starts
+	   where the composer's corner ends (`--bud-at`, its radius: rounder hosts set theirs), so the
+	   fillets rest on the flat of the top edge */
+	:scope:not(.sf-compact) {
+		--bud-h: 22px;
+		--bud-f: 6px;
+		--bud-at: 16px;
 	}
-	[data-role='omp.composer.mode'] .sf-icon .ico {
-		width: 14px;
-		height: 14px;
+	:scope:not(.sf-compact) .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.line'] {
+		overflow: visible;
+	}
+	/* the bud's room over the composer, so the rows floating above it (working row, queue, HUD,
+	   attachments) never run into it */
+	:scope:not(.sf-compact, .sf-folded)
+		.sf-col[data-role^='omp.editor']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
+		) {
+		margin-top: var(--bud-h);
+	}
+	:scope:not(.sf-compact, .sf-folded, .sf-chat-spine, .sf-chat-console)
+		.sf-col[data-role^='omp.editor']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
+		) {
+		/* a continuous corner of radius r is a superellipse of exponent 3.26 and radius 1.5287r
+		   (gfx `Radii::continuous`) */
+		--bud-union: shape-union(
+			var(--bud-f),
+			round-rect(
+				0 var(--bud-h) 100% calc(100% - var(--bud-h)) / calc(1.528665 * var(--bud-at)) / 3.258
+			),
+			round-rect(
+				calc(var(--bud-at) + var(--bud-f)) 0 calc(var(--sf-bud-w, 0px) - 2 * var(--bud-f))
+					calc(var(--bud-h) + 2 * var(--bud-f)) / 7px
+			)
+		);
+		-stencil-rim: none;
+		&::after {
+			content: '';
+			display: block;
+			position: absolute;
+			inset: calc(-1 * var(--bud-h)) 0 0;
+			z-index: 3;
+			pointer-events: none;
+			-stencil-shape: var(--bud-union);
+			-stencil-shape-stroke: 0.5px;
+			background: var(--rim);
+		}
+		/* talking to a /btw note: the accent ring and its glow run round the bud too, in place of
+		   the rim, the specular and the bud's edge */
+		&[data-role='omp.editor.btw'] {
+			box-shadow: var(--composer-shadow);
+			&::before {
+				display: block;
+				inset: calc(-1 * var(--bud-h)) 0 0;
+				border-radius: 0;
+				background: rgb(from var(--accent) r g b/12%);
+				-stencil-shape: var(--bud-union);
+				-stencil-shape-stroke: 4px outside;
+			}
+			&::after {
+				-stencil-shape-stroke: 1px outside;
+				background: rgb(from var(--accent) r g b/65%);
+			}
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']::before {
+				content: none;
+			}
+		}
+	}
+	/* the context line starts where the bud's fillet meets the top edge; a phone's runs along the
+	   bottom edge, clear of it */
+	html:not(.tn-phone)
+		:scope:not(.sf-compact)
+		.sf-col[data-role^='omp.editor']:has(
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
+		)
+		> .sf-meter[data-role='omp.composer.context'] {
+		left: calc(var(--bud-at) + var(--sf-bud-w, 0px) + 2px);
+	}
+	:scope:not(.sf-compact)
+		.sf-col[data-role^='omp.editor']
+		> [data-role='omp.composer.line']
+		> [data-role='omp.composer.mode'] {
+		--bud-shape: shape-union(
+			var(--bud-f),
+			round-rect(
+				var(--bud-f) 0 calc(100% - 2 * var(--bud-f)) calc(100% + 2 * var(--bud-f)) / 7px
+			),
+			round-rect(0 100% 100% var(--bud-h) / 0px)
+		);
+		position: absolute;
+		left: var(--bud-at);
+		bottom: 100%;
+		z-index: 2;
+		box-sizing: border-box;
+		height: var(--bud-h);
+		margin: 0;
+		padding: 0 calc(var(--bud-f) + 8px);
+		background: var(--composer-face);
+		backdrop-filter: var(--composer-filter);
+		-stencil-shape: var(--bud-shape);
+		clip-path: inset(-2px -2px 0 -2px);
+		&::before {
+			content: '';
+			position: absolute;
+			inset: 0;
+			pointer-events: none;
+			-stencil-shape: var(--bud-shape);
+			-stencil-shape-stroke: 0.5px outside;
+			background: var(--pop-edge);
+		}
+		&.sf-act:hover {
+			background:
+				linear-gradient(
+					rgb(from var(--mode-color) r g b/10%),
+					rgb(from var(--mode-color) r g b/10%)
+				),
+				var(--composer-face);
+			transition-duration: 0s;
+		}
 	}
 
 	/* viewing a subagent (omp.composer.focus): the glass's title while what you
@@ -1053,7 +1178,7 @@
 		scale: 0.95;
 	}
 	/* Skip & send: what Enter does while an ask waits above the composer (a draft there skips it),
-	   in the warning tone of the `skips ask` chip before the text */
+	   in the warning tone: the one sign that sending skips the questions */
 	[data-role='omp.composer.skip'] {
 		display: inline-flex;
 		align-items: center;

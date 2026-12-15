@@ -6,19 +6,20 @@
 //! the fill unless the node sets its own `tone`. `marks` are ticks on the
 //! track (the auto-compaction threshold); a bar mark with an `icon` carries
 //! it on the track, which breaks for it (a mask on the rail and fills, half
-//! `--sf-mt-gap` either side, [`gap_mask`]). `parts` replace the single fill
-//! and take the color a span of their token draws in ([`tokens::fill_color`]).
-//! `label` reads the value, `total` the whole (a context window's `200K`).
-//! On first show the fill grows from zero (`meter-fill`, .6s); later values
-//! ease (.4s, CSS). A block grid with `steps` is one row of that many cells
-//! (`data-steps`: the effort meter omp sends terminals without the `effort`
-//! kind, `▮▮▮▯`), else 10 columns by the size's rows. A wave is a row of bars
-//! painted in its own fragment ([`Wave`]): they swing with the level on the
-//! document clock.
+//! `--sf-mt-gap` either side, [`gap_mask`]); a mark with an `act` sends it
+//! when clicked, in place of the meter's own click. `parts` replace the single
+//! fill and take the color a span of their token draws in
+//! ([`tokens::fill_color`]). `label` reads the value, `total` the whole (a
+//! context window's `200K`). On first show the fill grows from zero
+//! (`meter-fill`, .6s); later values ease (.4s, CSS). A block grid with `steps`
+//! is one row of that many cells (`data-steps`: the effort meter omp sends
+//! terminals without the `effort` kind, `▮▮▮▯`), else 10 columns by the size's
+//! rows. A wave is a row of bars painted in its own fragment ([`Wave`]): they
+//! swing with the level on the document clock.
 //!
 //! DOM: `div.sf-meter[data-style][data-size][data-level](role=meter) >
 //! [div.sf-mt-track[.gapped] > [div.sf-mt-rail], (div.sf-mt-fill |
-//! div.sf-mt-part…), div.sf-mt-mark[.icon]…]
+//! div.sf-mt-part…), div.sf-mt-mark[.icon][.sf-act]…]
 //! | svg.sf-mt-ring > [circle.track, circle.arc…, line.mark…]
 //! | div.sf-mt-blocks > i…
 //! | span.sf-mt-wave` then `span.sf-mt-lbl`, `span.sf-mt-total`.
@@ -32,7 +33,7 @@ use stencil_kit::components::meter::{
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, NodeId, PaintCx, Painted, Retention, SvgElement, Tag,
+	Document, EventKind, NodeId, PaintCx, Painted, Retention, SvgElement, Tag,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value as CssValue},
 	gfx,
@@ -44,7 +45,7 @@ use crate::{
 	props::Props,
 	text::{self, Span},
 	tokens,
-	view::{Cx, Mounted, Pass},
+	view::{Cx, Mounted, Pass, State, run_action},
 };
 
 /// Duration of the first fill, in ms (`meter-fill`).
@@ -125,6 +126,8 @@ pub struct Mark {
 	pub title: String,
 	/// Drawn on a bar's track, which breaks for it.
 	pub icon:  Option<Icon>,
+	/// Sent on a click on a bar's mark, in place of the meter's own click.
+	pub act:   Option<String>,
 }
 
 /// What a meter shows (compared before redrawing).
@@ -171,6 +174,8 @@ struct Meter {
 	wave:      Option<NodeId>,
 	/// Generation counter for `rebuild`.
 	build_seq: u64,
+	/// Whether the click handler of acting marks is bound ([`bind_mark_acts`]).
+	acts:      bool,
 }
 
 /// The threshold level as the surface's `data-level` attribute.
@@ -257,6 +262,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 					tone:  p.tone().unwrap_or_default().to_owned(),
 					title: p.str("title").unwrap_or_default().to_owned(),
 					icon:  p.str("icon").and_then(icons::named),
+					act:   p.str("act").map(str::to_owned),
 				})
 			})
 			.collect(),
@@ -264,6 +270,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		label: p.text("label"),
 		total: p.text("total"),
 	};
+	if next.style == Style::Bar && next.marks.iter().any(|mark| mark.act.is_some()) {
+		bind_mark_acts(cx, node, m);
+	}
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	ui.set_attr(el, "role", "meter");
@@ -492,10 +501,43 @@ pub(crate) fn build_bar(
 			ui.add_class(t, "icon");
 			chips::append_icon(ui, t, icon);
 		}
+		if let Some(act) = &mark.act {
+			ui.add_class(t, "sf-act");
+			ui.set_attr(t, "role", "button");
+			ui.set_attr(t, "data-act", act.clone());
+		}
 		ui.append(track, t);
 	}
 	ui.append(el, track);
 	fills
+}
+
+/// Binds meter `m`'s click on a mark carrying an `act` (`data-act`, from
+/// [`build_bar`]): it sends that act and skips the meter's own click
+/// (omp's queued compaction, which a click on its mark cancels). Bound once,
+/// in the capture phase, so it runs before the meter's `actions`.
+fn bind_mark_acts(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
+	let st = m.state::<Meter>();
+	if st.acts {
+		return;
+	}
+	st.acts = true;
+	let (el, id) = (m.el, node.id().to_owned());
+	cx.on_capture(el, EventKind::Click, move |st: &mut State, ui, ev| {
+		let Some(act) = std::iter::once(ev.target)
+			.chain(ui.ancestors(ev.target))
+			.take_while(|&at| at != el)
+			.find_map(|at| {
+				ui.attr(at, "data-act")
+					.and_then(|v| v.text())
+					.map(|v| v.into_owned())
+			})
+		else {
+			return;
+		};
+		ev.stop();
+		run_action(st, ui, &id, &act, ev);
+	});
 }
 
 /// Where the bar breaks: the positions (0–1) of the marks carrying icons.

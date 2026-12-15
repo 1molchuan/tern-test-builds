@@ -918,12 +918,6 @@
 	:scope [data-role='omp.composer.line'] {
 		min-height: 40px;
 	}
-	/* the mode chip as tall as the draft's 21px line (14px/1.5), which it lies over: the line under
-	   it starts below its frame */
-	:scope [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
-		height: 21px;
-		margin-top: 0;
-	}
 	:scope .sf-col[data-role^='omp.editor'] .sf-editor {
 		font:
 			14px/1.5 var(--sans),
@@ -1232,6 +1226,51 @@
 	:scope .sf-meter[data-role='omp.composer.context'] {
 		left: calc(var(--sp-side) - 8px);
 		right: calc(var(--sp-side) - 8px);
+	}
+	/* a mode chip buds from the paper's top edge over the draft's start (omp-composer.css), in the
+	   paper's fill with the hairline's ink round it; the hairline breaks under its base (the bud's
+	   width from kinds/editor.rs `fit_bud`), the paper keeps the bud's room over it and the context
+	   line starts past it */
+	:scope:not(.sf-folded).sf-dock
+		> .sf-col:not([data-role]):has(
+			> .sf-col[data-role^='omp.editor']
+				> [data-role='omp.composer.line']
+				> [data-role='omp.composer.mode']
+		) {
+		--bud-at: 0px;
+		--sp-line: var(--l2);
+		--sp-paper: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.018));
+		--sp-bud-x: calc(var(--sp-side) + var(--bud-at));
+		margin-top: var(--bud-h);
+		background:
+			linear-gradient(
+					to right,
+					var(--sp-line) var(--sp-bud-x),
+					transparent var(--sp-bud-x) calc(var(--sp-bud-x) + var(--sf-bud-w, 0px)),
+					var(--sp-line) 0
+				)
+				top / 100% 1px no-repeat,
+			var(--sp-paper);
+		box-shadow: none;
+		&:has(> [data-role='omp.editor.btw']) {
+			--sp-line: rgb(from var(--accent) r g b/70%);
+			--sp-paper: light-dark(rgb(from var(--accent) r g b/4%), rgb(from var(--accent) r g b/5%));
+		}
+		> .sf-col[data-role^='omp.editor'] {
+			margin-top: calc(0px - var(--sp-context-room, 0px));
+			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
+				left: calc(var(--sp-side) + var(--bud-at));
+				background: var(--sp-paper);
+				backdrop-filter: none;
+				&::before {
+					-stencil-shape-stroke: 1px;
+					background: var(--sp-line);
+				}
+			}
+			> .sf-meter[data-role='omp.composer.context'] {
+				left: calc(var(--sp-side) + var(--bud-at) + var(--sf-bud-w, 0px) + 2px);
+			}
+		}
 	}
 	:scope.sf-folded
 		.sf-meter[data-role='omp.composer.context']:not(:hover)

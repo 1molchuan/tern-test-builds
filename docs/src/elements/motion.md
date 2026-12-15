@@ -570,7 +570,7 @@ node's `--mt` color, and their width (2 px, 3 px at `lg`) follows the height a s
 | `style` | `"bar"` \| `"ring"` \| `"blocks"` \| `"wave"` | `"bar"` | The shape. An older Tern draws `"wave"` as a bar |
 | `size` | `"sm"` \| `"md"` \| `"lg"` | `"sm"` | See the shape table. Any other value reads as `sm` |
 | `steps` | integer 1–20 | none | `blocks` only: one row of exactly this many cells (`data-steps`). Out-of-range values are ignored |
-| `marks` | `{ { at, tone?, title?, icon? } }` | none | Ticks at `at` (0–1, required). See below |
+| `marks` | `{ { at, tone?, title?, icon?, act? } }` | none | Ticks at `at` (0–1, required). See below |
 | `label` | Spans | none | Text after the shape, usually the value (`72%`) |
 | `total` | Spans | none | Text after the label, usually the whole (`200K`), dimmer |
 | `tone` | Tone | accent | Fill color. Wins over the threshold level (`neutral` doesn't) |
@@ -593,6 +593,7 @@ node's `--mt` color, and their width (2 px, 3 px at `lg`) follows the height a s
 | `tone` | Tone | Tick color (`data-tone` on the tick) |
 | `title` | string | Tooltip (bar ticks only) |
 | `icon` | icon name | Bar only. Draws the icon on the track and breaks the track and fills around it, `--sf-mt-gap` wide (default 14 px). See [`icon` in Data](data.md) for icon names |
+| `act` | string | Bar only. A click on the tick sends `{ev:"action", id, act}` for the meter instead of its own `click` action (the tick gets `role="button"` and class `sf-act`) |
 
 On a ring, marks are short radial ticks. Block grids ignore marks. In a block grid, the parts fill cells in order.
 Each part gets its rounded share, and the total matches the rounded sum.
@@ -603,7 +604,7 @@ can draw its own meter. Without `value` or `parts`, the node gets class `unknown
 
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node.
+**Events:** a click on a mark with `act` sends that act; otherwise `actions` work as on any node.
 
 **Styling:**
 
