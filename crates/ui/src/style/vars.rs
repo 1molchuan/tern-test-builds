@@ -116,14 +116,17 @@ impl Vars {
 		self.at(hash(name), name)
 	}
 
-	/// Reserves the address of the shared base without retaining its contents.
-	pub(super) fn base_weak(&self) -> Weak<Flat> {
-		Rc::downgrade(&self.base)
+	/// The shared base table address (weakly holdable) and a conservative
+	/// [`bit`] mask of every name overridden in `delta`. When a declaration
+	/// reads no name whose bit is in `delta_bits` (and transitively none of
+	/// its referenced values do), it resolves identically to any other `Vars`
+	/// sharing `base` whose `delta_bits` also disjointly skips those reads.
+	pub(super) fn base_weak(&self) -> (usize, Weak<Flat>, u64) {
+		(Rc::as_ptr(&self.base).addr(), Rc::downgrade(&self.base), self.delta_bits)
 	}
 
 	/// Address of the shared base table and conservative [`bit`] mask of names
-	/// overridden in `delta`. A declaration reading none of those bits
-	/// resolves as it would from the shared base alone.
+	/// overridden in `delta` (without touching `base`'s weak count).
 	#[inline]
 	pub(super) fn base_key(&self) -> (usize, u64) {
 		(Rc::as_ptr(&self.base).addr(), self.delta_bits)
@@ -256,24 +259,16 @@ impl Vars {
 
 	/// [`Self::diff`] over the names either delta says.
 	fn diff_deltas(&self, other: &Self, mut f: impl FnMut(&str) -> bool) -> bool {
-		let same_base = Rc::ptr_eq(&self.base, &other.base);
-		for (name, value) in &self.delta {
+		for (name, _) in &self.delta {
 			let h = hash(name);
-			// Neither delta stores what the shared base already says, so
-			// a missing or different entry necessarily changes this name.
-			let changed = if same_base {
-				find(&other.delta, h, name).is_none_or(|(_, other)| value != other)
-			} else {
-				self.at(h, name) != other.at(h, name)
-			};
-			if changed && !f(name) {
+			if self.at(h, name) != other.at(h, name) && !f(name) {
 				return false;
 			}
 		}
 		for (name, _) in &other.delta {
 			let h = hash(name);
 			if find(&self.delta, h, name).is_none()
-				&& (same_base || self.at(h, name) != other.at(h, name))
+				&& self.at(h, name) != other.at(h, name)
 				&& !f(name)
 			{
 				return false;
