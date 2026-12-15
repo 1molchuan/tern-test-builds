@@ -218,6 +218,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		items.extend([
 			MenuItem::separator(),
 			item(Command::CopyFilePath),
+			item(Command::CopyRelativePath),
 			item(Command::RevealFile),
 			item(Command::OpenFileOutside),
 			MenuItem::separator(),
@@ -509,6 +510,7 @@ pub(super) const fn command_of(what: FileAction) -> Option<crate::view::commands
 		FileAction::Reveal => Command::RevealFile,
 		FileAction::OpenOutside => Command::OpenFileOutside,
 		FileAction::CopyPath => Command::CopyFilePath,
+		FileAction::CopyRelativePath => Command::CopyRelativePath,
 		_ => return None,
 	})
 }

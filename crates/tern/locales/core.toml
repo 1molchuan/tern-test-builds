@@ -38594,3 +38594,12 @@ en = "Cycle Line Number Mode"
 
 [core.commands.cycle_whitespace_mode]
 en = "Cycle Whitespace Rendering"
+
+[core.commands.focus_changes]
+en = "Focus Changes"
+
+[core.commands.focus_branches]
+en = "Focus Branches & Tags"
+
+[core.commands.copy_relative_path]
+en = "Copy relative path"

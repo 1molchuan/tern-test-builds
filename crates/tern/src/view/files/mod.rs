@@ -587,7 +587,7 @@ pub fn shows(app: &Tern) -> bool {
 
 /// Whether the pane follows a git checkout (its Changes and Refs tabs
 /// show).
-fn in_repo(app: &Tern) -> bool {
+pub fn in_repo(app: &Tern) -> bool {
 	super::git::focused_root(app).is_some()
 }
 
@@ -819,6 +819,15 @@ pub fn focus(app: &mut Tern) {
 	}
 	set_open(app, true);
 	app.render();
+	if shows(app) {
+		focus_tab(app);
+	}
+}
+
+/// Shows the pane on `tab` and gives that tab keyboard focus (Focus
+/// Changes, Focus Branches & Tags).
+pub fn focus_on(app: &mut Tern, tab: FilesTab) {
+	show_tab(app, tab);
 	if shows(app) {
 		focus_tab(app);
 	}

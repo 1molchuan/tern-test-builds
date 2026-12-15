@@ -166,6 +166,18 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			edit,
 		);
 	}
+	let ctl = actions(
+		doc,
+		prefs,
+		sec,
+		&stencil_i18n::tr!("prefs.keyboard.clear_all_shortcuts"),
+		&stencil_i18n::tr!("prefs.keyboard.clear_all_shortcuts_hint"),
+	);
+	let btn = doc.create(Tag::Button);
+	doc.append(ctl, btn);
+	ui!(patch doc, btn =>
+		<button class="btn sm tn-pf-clear-keys" on:click={move |doc: &mut Document, _| clear_all(doc, prefs)}>{stencil_i18n::tr!("prefs.keyboard.clear_all")}</button>
+	);
 	// The settings window heads a page with its name alone: what the lead
 	// says about the rows below goes here.
 	if prefs.wide(doc) {
@@ -960,6 +972,26 @@ fn reset_all(doc: &mut Document, prefs: kit::Prefs) {
 		ToastLevel::Success,
 		&stencil_i18n::tr!("prefs.keyboard.restored_the_default_shortcuts"),
 		"settings.json",
+		&stencil_i18n::tr!("prefs.keyboard.undo"),
+		"",
+		move |doc: &mut Document| restore(doc, prefs, before.clone()),
+	);
+}
+
+/// "Clear all shortcuts": unbinds every key but the essentials
+/// ([`keymap::clear_all`]), with an Undo.
+fn clear_all(doc: &mut Document, prefs: kit::Prefs) {
+	let (before, after) = super::with_model(doc, prefs, |m| {
+		let before = m.settings.keybinds.clone();
+		keymap::clear_all(&mut m.settings);
+		(before, m.settings.keybinds.clone())
+	});
+	restore(doc, prefs, after);
+	toast_action(
+		doc,
+		ToastLevel::Success,
+		&stencil_i18n::tr!("prefs.keyboard.cleared_all_shortcuts"),
+		&stencil_i18n::tr!("prefs.keyboard.cleared_all_shortcuts_detail"),
 		&stencil_i18n::tr!("prefs.keyboard.undo"),
 		"",
 		move |doc: &mut Document| restore(doc, prefs, before.clone()),

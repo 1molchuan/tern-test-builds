@@ -907,6 +907,14 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("ctrl+cmd+e", Action::Run(Command::Files)),
 	("apple:shift+cmd+e", Action::Run(Command::FocusFiles)),
 	("pc:ctrl+digit_0", Action::Run(Command::FocusFiles)),
+	// VS Code's Source Control key.
+	("apple:ctrl+shift+g", Action::Run(Command::FocusChanges)),
+	("pc:ctrl+alt+shift+g", Action::Run(Command::FocusChanges)),
+	("apple:ctrl+shift+b", Action::Run(Command::FocusBranches)),
+	("pc:ctrl+alt+shift+b", Action::Run(Command::FocusBranches)),
+	// Finder's Copy as Pathname key.
+	("apple:alt+cmd+c", Action::Run(Command::CopyRelativePath)),
+	("pc:ctrl+alt+shift+r", Action::Run(Command::CopyRelativePath)),
 	("shift+cmd+i", Action::Run(Command::Inbox)),
 	// Not Ctrl+Shift+U on PCs: that starts IBus's Unicode entry on Linux.
 	("apple:shift+cmd+u", Action::Run(Command::PeekNextWaiting)),
@@ -1926,6 +1934,38 @@ pub fn reset(settings: &mut Settings, action: &Action) {
 	}
 }
 
+/// Whether "Clear all shortcuts" keeps `action` bound: the palette and
+/// Settings (the way back to every command), quitting, the clipboard,
+/// select all, and the keys that edit text or send bytes to a program.
+fn essential(action: &Action) -> bool {
+	matches!(
+		action,
+		Action::Palette
+			| Action::Send(_)
+			| Action::Edit(_)
+			| Action::Run(
+				Command::Preferences
+					| Command::Quit
+					| Command::Copy
+					| Command::Paste
+					| Command::SelectAll
+			)
+	)
+}
+
+/// Unbinds every key in `settings`' `keybinds` from all but its
+/// [`essential`] actions: "Clear all shortcuts" in Settings › Keyboard.
+pub fn clear_all(settings: &mut Settings) {
+	let current = Keymap::new(settings, &plugin_binds()).0;
+	for (keys, actions) in current.binds() {
+		if actions.iter().all(essential) {
+			continue;
+		}
+		let kept = actions.iter().filter(|a| essential(a)).cloned().collect();
+		rebind(settings, keys, kept);
+	}
+}
+
 /// Takes the entry of `spelled`'s keys out of `keybinds`, however it is
 /// spelled there, so the keys run their defaults (the preset's and
 /// plugins') again: what `cx.settings:reset` does.
@@ -2006,6 +2046,20 @@ mod tests {
 		for command in Command::ALL {
 			assert_eq!(Command::from_id(command.id()), Some(command), "{}", command.id());
 		}
+	}
+
+	#[test]
+	fn clear_all_keeps_only_the_essentials_and_undoes_by_restoring_keybinds() {
+		let mut settings = Settings::default();
+		clear_all(&mut settings);
+		let map = Keymap::new(&settings, &[]).0;
+		assert!(map.binds().iter().all(|(_, actions)| actions.iter().all(essential)));
+		assert!(map.keys(&Action::Palette).next().is_some());
+		assert!(map.keys(&Action::Run(Command::Preferences)).next().is_some());
+		assert!(map.keys(&Action::Run(Command::FocusFiles)).next().is_none());
+		settings.keybinds.clear();
+		let back = Keymap::new(&settings, &[]).0;
+		assert!(back.keys(&Action::Run(Command::FocusFiles)).next().is_some());
 	}
 
 	#[test]

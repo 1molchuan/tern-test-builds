@@ -1,0 +1,11 @@
+# Settings › Keyboard › Preset: "Clear all shortcuts" (shortcuts-clear-row), pressed: every command row
+# loses its keys but the palette, Settings, Quit, the clipboard and text editing, with an Undo toast
+# (shortcuts-cleared).
+ready
+prefs keyboard
+a11y scroll-into-view ".tn-pf-clear-keys"
+wait 200
+shot shortcuts-clear-row
+a11y click ".tn-pf-clear-keys"
+wait 400
+shot shortcuts-cleared

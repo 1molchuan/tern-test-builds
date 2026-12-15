@@ -18,6 +18,9 @@ versions (`src/changelog.rs`).
 - `tern remote pair` prints a code that pairs your phone with a computer that has no Tern window, such as a server you reach over SSH
 - Drag a board's lanes by their header to reorder them
 - Settings › Appearance › Pane opacity sets how much the panes' background covers the desktop through glass, apart from the window's Opacity
+- Settings › Keyboard › Clear all shortcuts unbinds everything except the palette, Settings, Quit, the clipboard and text editing, with Undo
+- Copy relative path for files (⌥⌘C on macOS, Ctrl+Alt+Shift+R elsewhere), also in a file block's right-click menu
+- Focus Changes and Focus Branches & Tags open the Files pane on that tab (⌃⇧G and ⌃⇧B on macOS, Ctrl+Alt+Shift+G and B elsewhere)
 
 #### iOS & Android
 

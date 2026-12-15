@@ -1450,6 +1450,20 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.focus_files"),
 		icon: Icon::Files,
 	}],
+	/// Show Files on its Changes tab and focus it.
+	FocusChanges => [{
+		id: "focus_changes",
+		label: "Focus Changes",
+		localized: stencil_i18n::tr!("core.commands.focus_changes"),
+		icon: Icon::Diff,
+	}],
+	/// Show Files on its Branches & Tags tab and focus it.
+	FocusBranches => [{
+		id: "focus_branches",
+		label: "Focus Branches & Tags",
+		localized: stencil_i18n::tr!("core.commands.focus_branches"),
+		icon: Icon::Branch,
+	}],
 	/// Reveal the active editor block's file in Files.
 	RevealActiveFile => [{
 		id: "reveal_active_file",
@@ -2188,6 +2202,13 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.copy_file_path"),
 		icon: Icon::Copy,
 	}],
+	/// Copy the focused file's path relative to its project root.
+	CopyRelativePath => [{
+		id: "copy_relative_path",
+		label: "Copy relative path",
+		localized: stencil_i18n::tr!("core.commands.copy_relative_path"),
+		icon: Icon::Copy,
+	}],
 	/// Paste the focused file block's selection, with its path and lines,
 	/// into an agent block's prompt without sending it
 	/// ([`super::file::send`]).
@@ -2569,7 +2590,11 @@ impl Command {
 			| Self::LspTriggerCompletion => {
 				super::file::focused(app).is_some_and(|id| super::file::supports_lsp(app, id, self))
 			},
-			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
+			Self::RevealFile
+			| Self::OpenFileOutside
+			| Self::CopyFilePath
+			| Self::CopyRelativePath => file.is_some(),
+			Self::FocusChanges | Self::FocusBranches => super::files::in_repo(app),
 			Self::SendSelectionToAgent => super::file::send::available(app),
 			Self::InlineAiEdit | Self::TriggerEditPrediction => super::file::inline_ai::available(app),
 			Self::ToggleEditPredictions => true,
@@ -3417,6 +3442,16 @@ impl Command {
 				super::files::focus(app);
 				return;
 			},
+			Self::FocusChanges => {
+				palette::close(app);
+				super::files::focus_on(app, crate::filetree::FilesTab::Changes);
+				return;
+			},
+			Self::FocusBranches => {
+				palette::close(app);
+				super::files::focus_on(app, crate::filetree::FilesTab::Refs);
+				return;
+			},
 			Self::FocusTabs => {
 				palette::close(app);
 				super::tabbar::focus_tabs(app);
@@ -3718,6 +3753,7 @@ impl Command {
 			| Self::RevealFile
 			| Self::OpenFileOutside
 			| Self::CopyFilePath
+			| Self::CopyRelativePath
 			| Self::ToggleLsp
 			| Self::RestartLsp
 			| Self::LspGoToDefinition

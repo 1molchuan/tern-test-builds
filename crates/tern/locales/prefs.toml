@@ -54337,3 +54337,18 @@ ur = "ونڈو کی دھندلاہٹ سے الگ، ہر پین کا پس منظ�
 vi = "Mức nền của mỗi khung che những gì phía sau, độc lập với độ mờ đục của cửa sổ."
 zh-Hans = "每个窗格的背景遮住其后内容的程度，与窗口不透明度无关。"
 zh-Hant = "每個窗格的背景遮住其後內容的程度，與視窗不透明度無關。"
+
+[prefs.keyboard.clear_all_shortcuts]
+en = "Clear all shortcuts"
+
+[prefs.keyboard.clear_all_shortcuts_hint]
+en = "Unbinds every shortcut but the palette, Settings, Quit, the clipboard and text editing keys, so your own hotkeys reach the system."
+
+[prefs.keyboard.clear_all]
+en = "Clear all"
+
+[prefs.keyboard.cleared_all_shortcuts]
+en = "Cleared all shortcuts"
+
+[prefs.keyboard.cleared_all_shortcuts_detail]
+en = "Bind what you need below"

@@ -207,6 +207,7 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 		Command::RevealFile => action(app, id, FileAction::Reveal),
 		Command::OpenFileOutside => action(app, id, FileAction::OpenOutside),
 		Command::CopyFilePath => action(app, id, FileAction::CopyPath),
+		Command::CopyRelativePath => action(app, id, FileAction::CopyRelativePath),
 		Command::ToggleWrap => toggle_wrap(app, id),
 		Command::ToggleStickyScroll => {
 			app.session.settings.files.sticky_scroll = !app.session.settings.files.sticky_scroll;
