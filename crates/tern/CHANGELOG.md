@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - `tern remote pair` prints a code that pairs your phone with a computer that has no Tern window, such as a server you reach over SSH
+- Drag a board's lanes by their header to reorder them
 
 ### Changed
 
@@ -70,6 +71,7 @@ versions (`src/changelog.rs`).
 - Hovering or clicking a file in the Files pane no longer previews or opens a different file after you clicked part of a compact folder path
 - Blocks such as command lenses no longer stay drawn over a program that redraws the screen in place, such as `top`
 - Editors that show several cursors, such as Neovim's multicursor, show every cursor in the colors the editor sets
+- Dragging a board card moves it again, and no longer selects its title text
 
 #### omp & agent chats
 

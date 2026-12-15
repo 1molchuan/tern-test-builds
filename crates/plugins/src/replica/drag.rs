@@ -1,8 +1,9 @@
 //! In-window drag and reorder. A press only arms; past the threshold the
-//! source follows the pointer (`--drag-x`/`--drag-y` on `.dragging`), the drop
-//! zone under it shows its slot (`.drop-over`, `.drop-before`, `.drop-end`),
-//! the scroller under it autoscrolls near its edges, and the release reports
-//! the payload, slot index and the key it lands before.
+//! source follows the pointer (`--drag-x`/`--drag-y` on `.dragging`) and ends
+//! any text selection the press began, the drop zone under it that takes its
+//! payload (`data-drop-accept`) shows its slot (`.drop-over`, `.drop-before`,
+//! `.drop-end`), the scroller under it autoscrolls near its edges, and the
+//! release reports the payload, slot index and the key it lands before.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -11,14 +12,15 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use stencil_kit::drag::{Arm, edge_speed};
-use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ScrollBehavior, gfx::Vec2};
+use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Tag, gfx::Vec2};
 
-use super::{Events, Listener, UiEvent};
+use super::{Events, Listener, UiEvent, events::KeyOf};
 
 /// Axes a press must travel along before it becomes a drag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
-	/// Distance in any direction; slots stack vertically.
+	/// Distance in any direction; slots follow the source's siblings: left to
+	/// right when they sit side by side, else stacked.
 	#[default]
 	Both,
 	/// Horizontal travel; slots run left to right.
@@ -57,6 +59,8 @@ struct Press {
 	start:  Vec2,
 	at:     Vec2,
 	active: bool,
+	/// Slots run left to right (set once the drag starts).
+	across: bool,
 	slot:   Option<Slot>,
 	speed:  Option<(NodeId, f32)>,
 	tick:   bool,
@@ -68,14 +72,15 @@ pub(super) struct Source {
 }
 
 /// Slot of `p` among `zone`'s keyed element children other than `skip`:
-/// the first child whose middle lies past the pointer along the axis. In a
-/// virtual list, the index is the item's dataset index.
+/// the first child whose middle lies past the pointer, left to right when
+/// `across`, else top to bottom. In a virtual list, the index is the item's
+/// dataset index.
 fn slot_in(
 	doc: &Document,
 	zone: NodeId,
 	skip: Option<NodeId>,
 	p: Vec2,
-	axis: Axis,
+	across: bool,
 ) -> (usize, Option<(NodeId, String)>) {
 	let mut index = 0;
 	for &child in doc.children(zone) {
@@ -86,9 +91,10 @@ fn slot_in(
 			continue;
 		};
 		let r = doc.rect_now(child).raw();
-		let past = match axis {
-			Axis::X => p.x < r.x + r.w * 0.5,
-			Axis::Both | Axis::Y => p.y < r.y + r.h * 0.5,
+		let past = if across {
+			p.x < r.x + r.w * 0.5
+		} else {
+			p.y < r.y + r.h * 0.5
 		};
 		let at = doc.item_index(zone, child).unwrap_or(index);
 		if past {
@@ -99,14 +105,58 @@ fn slot_in(
 	(index, None)
 }
 
-/// The innermost drop zone under `p`, never the source or inside it.
-fn zone_at(doc: &Document, zones: &Zones, source: NodeId, p: Vec2) -> Option<(NodeId, String)> {
+/// Whether `source` and its keyed siblings run across: one starts right of
+/// the one before it, on its line.
+fn runs_across(doc: &Document, source: NodeId) -> bool {
+	let Some(parent) = doc.parent(source) else {
+		return false;
+	};
+	let mut last: Option<(f32, f32, f32)> = None;
+	for &child in doc.children(parent) {
+		if doc.node(child).tag().is_none() || doc.state::<KeyOf>(child).is_none() {
+			continue;
+		}
+		let r = doc.rect_now(child).raw();
+		if r.w <= 0.0 && r.h <= 0.0 {
+			continue;
+		}
+		if let Some((right, top, bottom)) = last
+			&& r.x >= right - 1.0
+			&& r.y < bottom
+			&& top < r.y + r.h
+		{
+			return true;
+		}
+		last = Some((r.x + r.w, r.y, r.y + r.h));
+	}
+	false
+}
+
+/// Whether zone `zone` takes `payload`: a `data-drop-accept` attribute lists
+/// the payload prefixes it takes (whitespace-separated); without one it
+/// takes any.
+fn accepts(doc: &Document, zone: NodeId, payload: &str) -> bool {
+	doc.attr(zone, "data-drop-accept")
+		.and_then(|v| v.text())
+		.is_none_or(|v| v.split_whitespace().any(|w| payload.starts_with(w)))
+}
+
+/// The innermost drop zone under `p` that takes `payload`, never the source
+/// or inside it.
+fn zone_at(
+	doc: &Document,
+	zones: &Zones,
+	source: NodeId,
+	payload: &str,
+	p: Vec2,
+) -> Option<(NodeId, String)> {
 	let mut zones = zones.borrow_mut();
 	zones.retain(|(_, n, _)| doc.contains(*n));
 	zones
 		.iter()
 		.filter(|(_, n, live)| live.get() && doc.is_attached(*n))
 		.filter(|(_, n, _)| !doc.inclusive_ancestors(*n).any(|a| a == source))
+		.filter(|(_, n, _)| accepts(doc, *n, payload))
 		.filter(|(_, n, _)| {
 			let r = doc.rect_now(*n).raw();
 			p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
@@ -150,13 +200,14 @@ fn track(doc: &mut Document, source: NodeId, press: &mut Press, spec: &Dragging,
 		.var("--drag-x", format!("{}px", d.x).as_str());
 	doc.style(source)
 		.var("--drag-y", format!("{}px", d.y).as_str());
-	let slot = zone_at(doc, zones, source, p).map(|(zone, key)| {
-		let (index, before) = slot_in(doc, zone, Some(source), p, spec.axis);
+	let across = press.across;
+	let slot = zone_at(doc, zones, source, &spec.payload, p).map(|(zone, key)| {
+		let (index, before) = slot_in(doc, zone, Some(source), p, across);
 		Slot { zone, key, index, before }
 	});
 	mark(doc, press.slot.as_ref(), slot.as_ref());
 	press.slot = slot;
-	let vertical = spec.axis != Axis::X;
+	let vertical = !across;
 	let under = press.slot.as_ref().map_or(source, |s| s.zone);
 	press.speed = scroller(doc, under, vertical).and_then(|s| {
 		let r = doc.rect_now(s).raw();
@@ -187,7 +238,7 @@ fn schedule(
 			return;
 		};
 		let s = doc.node(scroller).scroll;
-		let vertical = spec.borrow().axis != Axis::X;
+		let vertical = !press.across;
 		let (x, y) = if vertical {
 			(s.x, s.y + speed)
 		} else {
@@ -230,7 +281,14 @@ impl Source {
 		let press: Rc<RefCell<Option<Press>>> = Rc::default();
 		let (s, p) = (spec.clone(), press.clone());
 		doc.on_event(node, EventKind::PointerDown, move |doc, ev| {
-			if ev.button != PointerButton::Primary {
+			// A press in a text field (an editor open in the source) selects
+			// its text.
+			if ev.button != PointerButton::Primary
+				|| doc
+					.inclusive_ancestors(ev.target)
+					.take_while(|&a| a != node)
+					.any(|a| doc.node(a).tag().is_some_and(Tag::is_text_field))
+			{
 				return;
 			}
 			let at = Vec2::new(ev.x, ev.y);
@@ -246,6 +304,7 @@ impl Source {
 				start: at,
 				at,
 				active: false,
+				across: false,
 				slot: None,
 				speed: None,
 				tick: false,
@@ -261,10 +320,20 @@ impl Source {
 			}
 			if !press.active {
 				press.active = true;
+				press.across = match s.borrow().axis {
+					Axis::X => true,
+					Axis::Y => false,
+					Axis::Both => runs_across(doc, node),
+				};
 				doc.set_pointer_capture(node);
 				doc.deny_click();
+				// The press began a text selection (a card's title is
+				// selectable); the drag ends it.
+				doc.clear_selection();
 				doc.add_class(node, "dragging");
 			}
+			// Claimed: the moves no longer extend a selection.
+			ev.prevent();
 			ev.stop();
 			track(doc, node, press, &s.borrow(), &z);
 			if press.speed.is_some() && !press.tick {
@@ -331,6 +400,6 @@ const fn gesture(axis: Axis) -> &'static str {
 /// External drops (another app's text, a system drag) land in the same slot
 /// format, so a zone handles both alike.
 pub(super) fn external_value(doc: &Document, zone: NodeId, p: Vec2, text: &str) -> String {
-	let (index, before) = slot_in(doc, zone, None, p, Axis::Y);
+	let (index, before) = slot_in(doc, zone, None, p, false);
 	format!("{text}\t{index}\t{}", before.map(|(_, k)| k).unwrap_or_default())
 }

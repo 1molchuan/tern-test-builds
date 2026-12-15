@@ -95,12 +95,15 @@ export type PaneUI = {
 	--- grip reports `{ev="resize", value=fraction}` on release; restating the basis it started from
 	--- moves it back. Changing the slots or axis needs a remount (remove and recreate the node).
 	split: (key:string,first:string,grip:string,second:string,basisPoints:number,column:boolean)->(),
-	--- A press arms; past `threshold` px (default 4) along `axis` the node drags (class `dragging`,
-	--- `--drag-x`/`--drag-y` offsets) and its click is cancelled. Release over a `drop`-bound zone of
-	--- this instance sends that zone `drop` with value `payload.."\t"..index.."\t"..beforeKey`
-	--- (index among its keyed children, or the dataset index in a virtual list; beforeKey "" = end).
-	--- The zone shows `drop-over`, the slot's next child `drop-before` (or the zone `drop-end`), and
-	--- the scroller under the pointer autoscrolls near its edges. Escape cancels.
+	--- A press arms (not one in a text field inside the node); past `threshold` px (default 4) along
+	--- `axis` the node drags (class `dragging`, `--drag-x`/`--drag-y` offsets), its click is
+	--- cancelled and no text gets selected. Release over a `drop`-bound zone of this instance sends
+	--- that zone `drop` with value `payload.."\t"..index.."\t"..beforeKey` (index among its keyed
+	--- children, or the dataset index in a virtual list; beforeKey "" = end). A zone with a
+	--- `data-drop-accept` attribute takes only payloads starting with one of its space-separated
+	--- prefixes. Slots run left to right for `x`, top to bottom for `y`, and for `both` as the
+	--- node's siblings sit. The zone shows `drop-over`, the slot's next child `drop-before` (or the
+	--- zone `drop-end`), and the scroller under the pointer autoscrolls near its edges. Escape cancels.
 	drag: (key:string,payload:string,opts:{threshold:number?,axis:("both"|"x"|"y")?}?)->(),
 	--- Swipe actions by direction; only directions with an action are claimed, so taps and scrolling
 	--- elsewhere stay normal. The node follows natively (`swiping`, `swipe-<dir>`, `swipe-armed`,

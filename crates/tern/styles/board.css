@@ -1068,6 +1068,33 @@
 		transition: padding-bottom 0.18s var(--out);
 	}
 }
+/* a lane in the air (dragged by its header or empty space), and the gap it would land in: before
+   the lane it would precede (or the Add lane button), across on the board, above in a stack */
+.bd-lane.dragging {
+	z-index: 40;
+	translate: var(--drag-x, 0) var(--drag-y, 0);
+	pointer-events: none;
+	cursor: grabbing;
+	background: light-dark(var(--tv-bg), color-mix(in srgb, var(--tv-bg), var(--t1) 14%));
+	box-shadow: var(--pop-shadow);
+	transition: none;
+}
+.bd-lanes > .drop-before {
+	margin-left: 34px;
+	transition: margin-left 0.18s var(--out);
+}
+.tn-board.list .bd-lanes > .drop-before {
+	margin-left: auto;
+	margin-top: 34px;
+	transition: margin-top 0.18s var(--out);
+}
+@container board (max-width: 599.99px) {
+	.tn-board .bd-lanes > .drop-before {
+		margin-left: 0;
+		margin-top: 34px;
+		transition: margin-top 0.18s var(--out);
+	}
+}
 
 /* ---------- loading, failed, away */
 .bd-state {

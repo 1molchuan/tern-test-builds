@@ -713,7 +713,7 @@ chip.
 | `variant` | `"bar"` \| `"fade"` | `"bar"` | The look (below). Other values read as `bar` |
 | `stick` | `"end"` | none | Keep to the end while content grows, until the user scrolls up from it; then show the **↓ N new** pill |
 | `pinned` | boolean | `true` with `stick` | Whether a stuck view follows its end. The user's scrolling changes it locally; a value that changes from the one last drawn wins (`false` opens a log at its start, still offering the pill) |
-| `bar` | `"auto"` \| `"always"` | `"auto"` | When the thumb shows: while scrolling (and as the pointer comes in), or always while there is something to scroll |
+| `bar` | `"auto"` \| `"always"` | `"auto"` | When the thumb shows: while the user scrolls (not for a `scroll` op), as the pointer comes in and once when there first is something to scroll, or always while there is something to scroll |
 | `gap` | `"none"` \| `"xs"` \| `"sm"` \| `"md"` \| `"lg"` | `"none"` | Space between the children, as a [`col`](#col)'s |
 | `noun` | string or `{ string, string }` | none | What the counts name: `"line"` (plural with an `s`) or `{ "entry", "entries" }`: "4 more lines", "2 new entries". Without it: "4 more", "2 new" |
 

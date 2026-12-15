@@ -1016,6 +1016,55 @@ return {
 		assert_eq!(parts[2], format!("list#{index}"));
 	}
 
+	/// Lanes side by side, each a draggable holding a zone for cards.
+	const LANES: &str = r#"
+return {
+	mount = function(ui)
+		ui.el("lanes", "", "div"); ui.classes("lanes", "lanes")
+		ui.attr("lanes", "data-drop-accept", "L"); ui.bind("lanes", "drop")
+		for i = 1, 3 do
+			local l, c = "L" .. i, "c" .. i
+			ui.el(l, "lanes", "div"); ui.classes(l, "lane"); ui.drag(l, l)
+			ui.el(c, l, "div"); ui.classes(c, "cards")
+			ui.attr(c, "data-drop-accept", "c"); ui.bind(c, "drop")
+		end
+	end,
+}"#;
+
+	#[test]
+	fn a_drag_lands_only_in_a_zone_taking_its_payload_slotted_across_a_row() {
+		let mut doc = Document::new();
+		doc.set_viewport(400.0, 300.0, 1.0);
+		doc.add_sheet(
+			"test",
+			".lanes{display:flex} .lane{flex:none;width:100px;height:200px} .cards{height:180px}",
+		);
+		let body = doc.body();
+		let a = Instance::mount_with(LANES, &mut doc, body, Json::Null, Host::default()).unwrap();
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let sink = heard.clone();
+		a.set_service_sink(Rc::new(move |ev: &crate::replica::UiEvent| {
+			sink
+				.borrow_mut()
+				.push((ev.key.to_string(), ev.name.to_string(), ev.value.to_string()));
+		}));
+		let first = doc.rect(node(&a, "L1")).raw();
+		let last = doc.rect(node(&a, "L3")).raw();
+		let (x, y) = (first.x + 10.0, first.y + first.h / 2.0);
+		// Released over the last lane's card zone, right of its middle: the
+		// lane goes to the lanes' end, not into the cards.
+		let to = last.x + last.w * 0.75;
+		pointer(&mut doc, Some(true), x, y);
+		pointer(&mut doc, None, x + 8.0, y);
+		assert!(doc.has_class(node(&a, "L1"), "dragging"));
+		pointer(&mut doc, None, to, y);
+		pointer(&mut doc, Some(false), to, y);
+		let heard = heard.borrow();
+		let drops: Vec<_> = heard.iter().filter(|e| e.1 == "drop").collect();
+		assert_eq!(drops.len(), 1, "{heard:?}");
+		assert_eq!((drops[0].0.as_str(), drops[0].2.as_str()), ("lanes", "L1\t2\t"));
+	}
+
 	#[test]
 	fn views_are_scoped_to_granted_names_and_stop_hearing_after_unmount() {
 		let mut doc = Document::new();

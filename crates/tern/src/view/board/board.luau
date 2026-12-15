@@ -1189,25 +1189,26 @@ local function closeDetails(ui)
 	end
 end
 
-local function moveLaneDelta(ui, delta: number)
-	if not snap or #snap.lanes == 0 then
+-- A lane dragged from index `from0` to `to0` (0-based, after the move).
+local function dropLane(ui, from0: number, to0: number)
+	local lane = snap and snap.lanes[from0 + 1]
+	if not lane or to0 == from0 then
 		return
 	end
-	local curLane = snap.lanes[st.lane + 1]
-	if not curLane then
-		return
-	end
-	local to = math.clamp(st.lane + delta, 0, #snap.lanes - 1)
-	if to == st.lane then
-		return
-	end
-	capCall(ui, "move_lane", { lane = curLane.id, position = to + 1 }, function(ok)
+	capCall(ui, "move_lane", { lane = lane.id, position = to0 + 1 }, function(ok)
 		if ok then
-			st.lane = to
+			st.lane = to0
 			fetchSnapshot(ui)
 			renderNow(ui)
 		end
 	end)
+end
+
+local function moveLaneDelta(ui, delta: number)
+	if not snap or #snap.lanes == 0 then
+		return
+	end
+	dropLane(ui, st.lane, math.clamp(st.lane + delta, 0, #snap.lanes - 1))
 end
 
 local function deleteLane(ui, laneIdx0: number)
@@ -1688,6 +1689,8 @@ local function renderLane(lanes, vis: any, laneIdx0: number, solo: boolean)
 		role = "listitem",
 		["aria-label"] = laneTitle .. " · " .. tostring(count),
 		["data-lane"] = tostring(l.id),
+		-- A finger reorders lanes from the lane menu: a pan through a lane scrolls.
+		drag = if props.phone == true then nil else { payload = key, threshold = 4 },
 	})
 	local renaming = edit and edit.kind == "lane" and edit.lane == l.id
 	local head
@@ -1776,9 +1779,10 @@ local function renderLane(lanes, vis: any, laneIdx0: number, solo: boolean)
 	local list = kit.place(scope, cardsKey, sec, "div", {
 		class = "bd-cards",
 		role = "list",
+		["data-drop-accept"] = "c",
 		on = {
 			drop = function(u, ev)
-				local cStr, slotStr = string.match(ev.value, "^c(%d+)\t(%d+)$")
+				local cStr, slotStr = string.match(ev.value, "^c(%d+)\t(%d+)\t")
 				local cardId = tonumber(cStr or "")
 				local slot0 = tonumber(slotStr or "")
 				if cardId and slot0 ~= nil then
@@ -2406,6 +2410,17 @@ local function draw(root)
 		tabindex = "0",
 		role = "list",
 		["aria-label"] = L.lanes,
+		["data-drop-accept"] = "L",
+		on = {
+			drop = function(u, ev)
+				local lStr, slotStr = string.match(ev.value, "^L(%d+)\t(%d+)\t")
+				local entry = laneLookup[tonumber(lStr or "")]
+				local slot0 = tonumber(slotStr or "")
+				if entry and slot0 ~= nil then
+					dropLane(u, entry.idx - 1, math.min(slot0, #snap.lanes - 1))
+				end
+			end,
+		},
 	})
 	local solo = #visible == 1
 	local edit = st.edit
