@@ -532,22 +532,12 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* the shortcut: one plain glyph string in --t3, as the menus set it (`.pop .mi > .sub`), not a row of boxed caps */
+	/* the shortcut: flat (Kbds::plain) in --t3 as the menus' (`.pop .mi > .sub`), a step up with the row's plate */
 	.tn-keys {
 		padding-left: 20px;
-		.kbds {
-			gap: 0;
-		}
-		.kbd {
-			min-width: 0;
-			height: auto;
-			padding: 0;
-			border-radius: 0;
-			background: none;
-			box-shadow: none;
-			font: 400 var(--fs-chrome)/var(--lh-chrome) var(--sans);
-			color: var(--t3);
-		}
+	}
+	&:is(:hover, :focus-visible) .tn-keys .kbds {
+		color: var(--t2);
 	}
 }
 .tn-hp-act-ic {

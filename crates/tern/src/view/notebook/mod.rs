@@ -998,12 +998,12 @@ fn mount(doc: &mut Document, body: NodeId, id: u64, block: &NotebookBlock) -> No
 
 /// A chord's tooltip: its label and keys (`Run cell, select below  ⇧⏎`).
 fn chord_title(chord: NotebookChord) -> String {
-	let caps = keymap::shown_caps(&keymap::Action::Notebook(chord));
+	let keys = keymap::shown_label(&keymap::Action::Notebook(chord));
 	let label = chord.label();
-	if caps.is_empty() {
+	if keys.is_empty() {
 		label.into_owned()
 	} else {
-		format!("{label}  {}", caps.concat())
+		format!("{label}  {keys}")
 	}
 }
 

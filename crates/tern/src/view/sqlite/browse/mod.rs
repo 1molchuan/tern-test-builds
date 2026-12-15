@@ -397,11 +397,11 @@ pub fn tab_mut(view: &mut SqliteView) -> Option<RefMut<'_, Tab>> {
 
 /// A chord's tooltip: its label and keys (`Refresh  F5`).
 fn title(chord: Chord) -> String {
-	let caps = keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord)));
-	if caps.is_empty() {
+	let keys = keymap::shown_label(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord)));
+	if keys.is_empty() {
 		chord.label().into_owned()
 	} else {
-		format!("{}  {}", chord.label(), caps.concat())
+		format!("{}  {keys}", chord.label())
 	}
 }
 

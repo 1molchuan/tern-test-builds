@@ -291,12 +291,11 @@ pub fn caps(chord: Chord) -> MenuChild {
 
 /// `"Label  ⌘K"` for a title.
 pub fn chord_title(chord: Chord) -> String {
-	let caps =
-		keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord))).concat();
-	if caps.is_empty() {
+	let keys = keymap::shown_label(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord)));
+	if keys.is_empty() {
 		chord.label().into_owned()
 	} else {
-		format!("{}  {caps}", chord.label())
+		format!("{}  {keys}", chord.label())
 	}
 }
 

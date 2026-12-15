@@ -750,7 +750,7 @@ fn format_title(label: &str, keys: &[Cow<'static, str>]) -> String {
 	if keys.is_empty() {
 		label.to_owned()
 	} else {
-		format!("{label}  {}", keys.concat())
+		format!("{label}  {}", super::keymap::label(keys))
 	}
 }
 
@@ -837,7 +837,7 @@ fn render_popover(app: &mut Tern) {
 							<span class="tn-hp-act-ic" aria-hidden="true"><i:sliders/></span>
 							<span class="lbl">{tr!("stage.hosts.settings")}</span>
 							if !prefs_keys.is_empty() {
-								<span class="tn-keys"><Kbds keys={&prefs_keys}/></span>
+								<span class="tn-keys"><Kbds props={Kbds::default().keys(&prefs_keys).plain(true)}/></span>
 							}
 						</button>
 						<button class="tn-hp-act danger" title={tr!("stage.hosts.sign_out")} on:click={PopoverAction::SignOut}>
@@ -910,7 +910,7 @@ fn render_popover(app: &mut Tern) {
 					<span class="tn-hp-act-ic" aria-hidden="true"><i:server/></span>
 					<span class="lbl">{switch}</span>
 					if !switch_keys.is_empty() {
-						<span class="tn-keys"><Kbds keys={&switch_keys}/></span>
+						<span class="tn-keys"><Kbds props={Kbds::default().keys(&switch_keys).plain(true)}/></span>
 					}
 				</button>
 				if !host.is_local() {

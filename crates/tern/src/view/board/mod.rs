@@ -219,11 +219,11 @@ pub fn palette_chords(app: &Tern) -> Vec<BoardChord> {
 
 /// A chord's tooltip: its label and keys (`New card below  N`).
 fn chord_title(chord: BoardChord) -> String {
-	let caps = keymap::shown_caps(&keymap::Action::Board(chord));
-	if caps.is_empty() {
+	let keys = keymap::shown_label(&keymap::Action::Board(chord));
+	if keys.is_empty() {
 		chord.label().into_owned()
 	} else {
-		format!("{}  {}", chord.label(), caps.concat())
+		format!("{}  {keys}", chord.label())
 	}
 }
 

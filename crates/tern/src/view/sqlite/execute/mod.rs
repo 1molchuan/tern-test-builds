@@ -401,13 +401,13 @@ fn save_split(app: &mut Tern, fraction: f32, editor: bool) {
 
 /// A chord's tooltip: its label and keys.
 fn chord_title(chord: Chord) -> String {
-	let caps = super::super::keymap::shown_caps(&super::super::keymap::Action::Sqlite(
+	let keys = super::super::keymap::shown_label(&super::super::keymap::Action::Sqlite(
 		super::super::keymap::SqliteChord::Execute(chord),
 	));
-	if caps.is_empty() {
+	if keys.is_empty() {
 		chord.label().into_owned()
 	} else {
-		format!("{}  {}", chord.label(), caps.concat())
+		format!("{}  {keys}", chord.label())
 	}
 }
 

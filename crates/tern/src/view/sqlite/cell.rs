@@ -809,13 +809,13 @@ impl CellView {
 
 /// A chord's tooltip: its label and keys.
 fn title(chord: Chord) -> String {
-	let caps = crate::view::keymap::shown_caps(&crate::view::keymap::Action::Sqlite(
+	let keys = crate::view::keymap::shown_label(&crate::view::keymap::Action::Sqlite(
 		crate::view::keymap::SqliteChord::Cell(chord),
 	));
-	if caps.is_empty() {
+	if keys.is_empty() {
 		chord.label().into_owned()
 	} else {
-		format!("{}  {}", chord.label(), caps.concat())
+		format!("{}  {keys}", chord.label())
 	}
 }
 

@@ -1250,12 +1250,12 @@ fn mount(
 
 /// A chord's tooltip: its label and keys (`Write changes  ⌘S`).
 fn chord_title(chord: SqliteChord) -> String {
-	let caps = super::keymap::shown_caps(&super::keymap::Action::Sqlite(chord));
+	let keys = super::keymap::shown_label(&super::keymap::Action::Sqlite(chord));
 	let label = chord.label();
-	if caps.is_empty() {
+	if keys.is_empty() {
 		label.into_owned()
 	} else {
-		format!("{label}  {}", caps.concat())
+		format!("{label}  {keys}")
 	}
 }
 
