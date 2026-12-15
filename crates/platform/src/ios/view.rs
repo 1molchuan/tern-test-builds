@@ -138,6 +138,11 @@ pub struct ViewIvars {
 	timer: RefCell<Option<Retained<NSTimer>>>,
 	/// `CACurrentMediaTime` at which `timer` fires.
 	timer_deadline: Cell<f64>,
+	/// The hardware key the app took that is still held: its HID usage, its
+	/// key-down and the timer repeating it ([`Self::start_repeat`]).
+	held_key: RefCell<Option<(isize, Event, Retained<NSTimer>)>>,
+	/// Ticks of the held key's timer so far ([`KEY_REPEAT_DELAY`]).
+	held_ticks: Cell<u32>,
 	/// The size, scale and overscan last reported through `resized`.
 	reported: Cell<Option<(DSize, f64, f64)>>,
 	/// How much of the view's right side is overscan
@@ -420,6 +425,24 @@ define_class!(
 		#[unsafe(method(stencilDisplayTick:))]
 		fn display_tick(&self, link: &CADisplayLink) {
 			self.tick(link);
+		}
+
+		#[unsafe(method(stencilKeyRepeat:))]
+		fn key_repeat(&self, timer: &NSTimer) {
+			let event = self.ivars().held_key.borrow().as_ref().and_then(|(_, event, ours)| {
+				std::ptr::eq(&**ours, timer).then(|| event.clone())
+			});
+			match event {
+				Some(event) => {
+					let ticks = self.ivars().held_ticks.get() + 1;
+					self.ivars().held_ticks.set(ticks);
+					if ticks > KEY_REPEAT_DELAY {
+						self.dispatch(event);
+					}
+				},
+				// A stale timer: stop it.
+				None => timer.invalidate(),
+			}
 		}
 
 		#[unsafe(method(stencilTimerFired:))]
@@ -842,6 +865,13 @@ define_class!(
 		}
 	}
 );
+
+/// Seconds between a held hardware key's repeats.
+const KEY_REPEAT_INTERVAL: f64 = 1.0 / 30.0;
+
+/// Repeat-timer ticks before a held hardware key starts repeating (half a
+/// second).
+const KEY_REPEAT_DELAY: u32 = 15;
 
 /// `rect` as a `CGRect`.
 const fn cg(rect: DRect) -> CGRect {
@@ -1297,6 +1327,8 @@ impl StencilView {
 			drawable_target: Cell::new(None),
 			timer: RefCell::new(None),
 			timer_deadline: Cell::new(0.0),
+			held_key: RefCell::new(None),
+			held_ticks: Cell::new(0),
 			reported: Cell::new(None),
 			overscan: Cell::new(0.0),
 			resizing: Cell::new(false),
@@ -2223,6 +2255,9 @@ impl StencilView {
 		if keys::is_right_alt(usage) {
 			self.ivars().right_alt.set(down);
 		}
+		if !down && self.ivars().held_key.borrow().as_ref().is_some_and(|(held, ..)| *held == usage) {
+			self.stop_repeat();
+		}
 		if self.ivars().document.borrow().is_composing() {
 			return false;
 		}
@@ -2243,15 +2278,54 @@ impl StencilView {
 		let mut mods = held.modifiers(Keymap::Apple);
 		mods.alt_right = held.alt && self.ivars().right_alt.get();
 		if down {
+			self.stop_repeat();
 			// One the app took never reaches the input system, which then no
 			// longer knows what is before the caret.
-			let taken = self.press(stroke, chars, held, mods);
+			let taken = self.press(stroke, chars.clone(), held, mods);
 			if taken {
 				self.forget_typed();
+				// ⌘ chords are commands (new tab, close), which never repeat.
+				if !key.is_modifier() && !held.meta {
+					self.start_repeat(usage, stroke.event(chars, mods, true));
+				}
 			}
 			taken
 		} else {
 			self.dispatch(stroke.event(chars, mods, false))
+		}
+	}
+
+	/// Repeats key-down `event` of the key at HID usage `usage` while it is
+	/// held, every [`KEY_REPEAT_INTERVAL`] after [`KEY_REPEAT_DELAY`] ticks:
+	/// UIKit sends one press however long a key is held and repeats only
+	/// what its text system types.
+	fn start_repeat(&self, usage: isize, mut event: Event) {
+		if let Event::Key { repeat, .. } = &mut event {
+			*repeat = true;
+		}
+		let target: &AnyObject = self;
+		// SAFETY: the target implements `stencilKeyRepeat:` taking the
+		// NSTimer, and the timer retains it until it is invalidated.
+		let timer = unsafe {
+			NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+				KEY_REPEAT_INTERVAL,
+				target,
+				sel!(stencilKeyRepeat:),
+				None,
+				true,
+			)
+		};
+		// SAFETY: scheduling on the main run loop from the main thread; the
+		// mode is an immutable Foundation constant.
+		unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+		self.ivars().held_ticks.set(0);
+		self.ivars().held_key.replace(Some((usage, event, timer)));
+	}
+
+	/// Stops repeating the held key, if one repeats.
+	fn stop_repeat(&self) {
+		if let Some((_, _, timer)) = self.ivars().held_key.take() {
+			timer.invalidate();
 		}
 	}
 

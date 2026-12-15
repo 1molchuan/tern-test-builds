@@ -49,6 +49,10 @@
 //! Alt and the Windows/Super key chords stay the program's and the app's. A
 //! Mac with Ctrl and ⌘ swapped keeps the Mac's Option keys, which PCs leave
 //! unbound in text (⌥↓ to a paragraph's end).
+//!
+//! A key unbound on purpose in `keybinds` (`"ctrl+v": []`) is never the
+//! composer's: it reaches the program, which then handles it itself.
+//!
 //! Ctrl+V (⌃V on Apple keyboards, Claude Code's image paste key) in a pane
 //! whose program reads pastes itself (mode 5522: omp, Tern's agent chats)
 //! pastes the clipboard with or without a selection, as a paste event with
@@ -290,8 +294,9 @@ impl Keys {
 	/// stood: its editing commands that apply, and ⌃V for a program that
 	/// reads pastes itself.
 	pub(super) fn takes(&self, press: &KeyPress) -> bool {
-		press_command(self.keyboard, press).is_some_and(|c| self.takes.contains(&c))
-			|| (apple_paste(self.keyboard, press) && self.pastes)
+		(press_command(self.keyboard, press).is_some_and(|c| self.takes.contains(&c))
+			|| (apple_paste(self.keyboard, press) && self.pastes))
+			&& !super::keys::unbound(press)
 	}
 
 	/// Whether typed text goes over its selection ([`insert`]).
@@ -340,6 +345,9 @@ pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
 /// Runs `press` in the focused composer; false when it is not the
 /// composer's.
 pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
+	if super::keys::unbound(press) {
+		return false;
+	}
 	let keyboard = app.session.settings.keyboard();
 	match press_command(keyboard, press) {
 		Some(command) => run(app, command),

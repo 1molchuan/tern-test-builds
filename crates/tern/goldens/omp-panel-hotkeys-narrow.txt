@@ -1,0 +1,6 @@
+# Keyboard shortcuts in a narrow window: action descriptions too long for their column end in an ellipsis instead of being cut mid-word.
+ready
+size 560 640
+surface-play "goldens/fixtures/omp-panel-hotkeys.jsonl" until 1
+freeze-anims
+shot omp-panel-hotkeys-narrow

@@ -436,6 +436,14 @@ fn chords(press: &KeyPress) -> impl Iterator<Item = Shortcut> {
 	Shortcut::pressed(press).chain(typed)
 }
 
+/// Whether `press` is a chord the keymap unbinds on purpose
+/// ([`Keymap::unbinds`]): it goes to the program, past the composer's own
+/// editing keys (`"ctrl+v": []` hands Ctrl+V to omp's own paste).
+pub(super) fn unbound(press: &KeyPress) -> bool {
+	let keymap = keymap::current();
+	chords(press).any(|chord| keymap.unbinds(&[chord]))
+}
+
 /// Whether a sequence's last key repeats `action` on its own for
 /// [`REPEAT_MS`] (tmux binds its pane keys `-r`).
 const fn repeats(action: &Action) -> bool {

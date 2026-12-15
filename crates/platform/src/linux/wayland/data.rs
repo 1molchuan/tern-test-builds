@@ -124,6 +124,11 @@ pub struct Data {
 	selection:   RefCell<Option<WlDataOffer>>,
 	/// This process's selection source and what it serves.
 	own:         RefCell<Option<(WlDataSource, Arc<Payload>)>>,
+	/// Whether `own` is still the selection: set by a copy, cleared when the
+	/// compositor announces a selection that is not ours. A compositor that
+	/// refuses a copy (a stale serial) never cancels the source, so without
+	/// this a refused copy would answer every read until the next copy.
+	own_current: Cell<bool>,
 	/// The primary selection another client (or this one) offers.
 	primary:     RefCell<Option<ZwpPrimarySelectionOfferV1>>,
 	/// This process's primary selection source and what it serves.
@@ -156,13 +161,21 @@ impl Data {
 		}
 		let payload = Arc::new(Payload::clipboard(data));
 		let source = offer_source(manager, &wl.qh, &payload);
+		source.offer(owner_mime());
 		device.set_selection(Some(&source), wl.seat.serial.get());
 		*self.own.borrow_mut() = Some((source, payload));
+		self.own_current.set(true);
+	}
+
+	/// What this process's selection serves, while it is the selection.
+	fn served(&self) -> Option<Arc<Payload>> {
+		let own = self.own.borrow();
+		own.as_ref().filter(|_| self.own_current.get()).map(|(_, payload)| Arc::clone(payload))
 	}
 
 	/// The selection's plain text.
 	pub fn clipboard_text(&self, wl: &Conn) -> Option<String> {
-		if let Some((_, payload)) = self.own.borrow().as_ref() {
+		if let Some(payload) = self.served() {
 			return payload.clip.text.clone();
 		}
 		let selection = self.selection.borrow();
@@ -171,7 +184,7 @@ impl Data {
 
 	/// Every flavor of the selection.
 	pub fn clipboard(&self, wl: &Conn) -> ClipboardData {
-		if let Some((_, payload)) = self.own.borrow().as_ref() {
+		if let Some(payload) = self.served() {
 			return payload.clip.clone();
 		}
 		let selection = self.selection.borrow();
@@ -186,7 +199,7 @@ impl Data {
 
 	/// The media types the selection's owner offers, distinct, in its order.
 	pub fn clipboard_types(&self) -> Vec<String> {
-		if let Some((_, payload)) = self.own.borrow().as_ref() {
+		if let Some(payload) = self.served() {
 			return payload.offered_types();
 		}
 		let selection = self.selection.borrow();
@@ -199,7 +212,7 @@ impl Data {
 	/// The bytes of each of `types` the selection's owner offers, in its
 	/// order (the first of each; absent and unreadable types skipped).
 	pub fn clipboard_flavors(&self, wl: &Conn, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		if let Some((_, payload)) = self.own.borrow().as_ref() {
+		if let Some(payload) = self.served() {
 			return payload.offered_flavors(types);
 		}
 		let selection = self.selection.borrow();
@@ -214,6 +227,9 @@ impl Data {
 
 	/// The compositor announced a new selection.
 	fn set_selection(&self, offer: Option<WlDataOffer>) {
+		let marker = owner_mime();
+		let ours = offer.as_ref().and_then(offered).is_some_and(|o| o.mimes().contains(&marker));
+		self.own_current.set(ours);
 		if let Some(old) = self.selection.replace(offer) {
 			old.destroy();
 		}
@@ -526,6 +542,13 @@ fn wait_for(fd: BorrowedFd<'_>, events: libc::c_short, left: Duration) {
 	// SAFETY: one initialized entry, whose descriptor is borrowed, so open
 	// for the call.
 	unsafe { libc::poll(&raw mut pollfd, 1, millis) };
+}
+
+/// The media type this process's clipboard sources offer beside their
+/// flavors, so the compositor's announcement tells our selection from
+/// another client's ([`Data::set_selection`]).
+fn owner_mime() -> String {
+	format!("application/x-stencil-owner-{}", std::process::id())
 }
 
 /// A data source offering every flavor of `payload`.

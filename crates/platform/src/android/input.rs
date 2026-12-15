@@ -351,7 +351,11 @@ pub fn key(
 	};
 	let code = event.key_code();
 	let meta = event.meta_state();
-	let typed = character(activity, event, meta);
+	// A layout's key character map has no character for most chords with
+	// Ctrl, Alt or Meta (it answers 0): such a chord is its key's character
+	// under Shift and Caps Lock alone, so Ctrl+Shift+P is ⇧P as on PCs.
+	let typed = character(activity, event, meta)
+		.or_else(|| character(activity, event, MetaState(meta.0 & SHIFT_AND_CAPS)));
 	let unshifted = if meta.shift_on() || meta.caps_lock_on() {
 		None
 	} else {
@@ -496,6 +500,10 @@ const fn clipboard_key(code: Keycode) -> Option<crate::EditCommand> {
 	})
 }
 
+/// `META_SHIFT_MASK | META_CAPS_LOCK_ON`: the modifiers that choose a key's
+/// character rather than make a chord of it.
+const SHIFT_AND_CAPS: u32 = 0xc1 | 0x0010_0000;
+
 /// The character `event`'s key types under `meta` on its device's layout.
 fn character(activity: &AndroidApp, event: &KeyEvent<'_>, meta: MetaState) -> Option<char> {
 	let map = activity.device_key_character_map(event.device_id()).ok()?;
@@ -522,6 +530,18 @@ const fn named(code: Keycode) -> Option<Key> {
 		Keycode::PageUp => Key::PageUp,
 		Keycode::PageDown => Key::PageDown,
 		Keycode::Space => Key::Space,
+		Keycode::F1 => Key::F(1),
+		Keycode::F2 => Key::F(2),
+		Keycode::F3 => Key::F(3),
+		Keycode::F4 => Key::F(4),
+		Keycode::F5 => Key::F(5),
+		Keycode::F6 => Key::F(6),
+		Keycode::F7 => Key::F(7),
+		Keycode::F8 => Key::F(8),
+		Keycode::F9 => Key::F(9),
+		Keycode::F10 => Key::F(10),
+		Keycode::F11 => Key::F(11),
+		Keycode::F12 => Key::F(12),
 		_ => return None,
 	})
 }

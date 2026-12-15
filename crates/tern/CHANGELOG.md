@@ -191,6 +191,8 @@ versions (`src/changelog.rs`).
 - With Fold thinking off, thoughts show in full instead of being cut to Thought lines
 - omp's `/fork`, and chats restored after a restart, start omp in shells without Tern's integration (`sh`, `dash`) instead of leaving a bare prompt
 - Agent CLIs without a native surface, such as `hermes`, get your keys at once instead of Tern holding them
+- A key unbound in keybinds (`"ctrl+v": []`) reaches omp instead of the composer taking it, so omp pastes screenshots itself
+- The Commands and shortcuts sheet ends long descriptions with an ellipsis instead of cutting them mid-word
 
 #### iOS & Android
 
@@ -212,6 +214,8 @@ versions (`src/changelog.rs`).
 - In the model sheet on phones, what you type in the search no longer runs under the button at its left
 - Carly's orb no longer touches the words beside it in her bar on phones
 - Dates on iPhone use the phone's time zone instead of UTC
+- Hardware-keyboard chords with Shift and another modifier and F1–F12 work on Android
+- Held hardware-keyboard keys repeat on iPad
 
 #### macOS
 
@@ -261,6 +265,7 @@ versions (`src/changelog.rs`).
 - Tern no longer freezes for a moment every two seconds while a Bluetooth trackpad or other device with a battery is connected
 - `hyprctl`, `swaymsg` and `niri msg` work in panes: they keep `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `I3SOCK` and `NIRI_SOCKET`
 - Clicking a Tern notification brings its window forward on Wayland desktops whose notification service hands over an activation token
+- After a program copies on Wayland, pastes offer what you copy later instead of that program's copy forever
 
 #### Plugins
 
@@ -284,6 +289,7 @@ versions (`src/changelog.rs`).
 - A long host name in the Add Host dialog's SSH config list ends in an ellipsis instead of running past the dialog
 - The Files pane lists a remote Windows host's folders for a focused terminal or agent from macOS, Linux, Android and the web
 - A remote Linux pane's folder shows `/home/user` instead of `/\home\user` on Windows
+- In `tern web serve`, the Android keyboard's backspace and forward delete reach terminals
 
 #### Tabs
 

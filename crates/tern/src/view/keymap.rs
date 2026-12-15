@@ -1287,6 +1287,13 @@ impl Keymap {
 		self.index.get(keys).map_or(&[], |&i| &self.binds[i].1)
 	}
 
+	/// Whether `keys` are unbound on purpose (`unbind` or `[]` in
+	/// `keybinds`, a preset's or a plugin's), so they reach the program even
+	/// where a view would take them itself.
+	pub fn unbinds(&self, keys: &[Shortcut]) -> bool {
+		self.index.get(keys).is_some_and(|&i| self.binds[i].1.is_empty())
+	}
+
 	/// Whether `keys` start a bound sequence, so a press of them waits for
 	/// the next key.
 	pub fn starts(&self, keys: &[Shortcut]) -> bool {
@@ -2477,6 +2484,19 @@ mod tests {
 		assert_eq!("browser.back".parse(), Ok(back.clone()));
 		assert_eq!(back.to_string(), "browser.back");
 		assert!("browser.home".parse::<Action>().is_err());
+	}
+
+	#[test]
+	fn only_keys_unbound_on_purpose_count_as_unbound() {
+		let (map, errors) = Keymap::on(
+			Keyboard::Apple,
+			&user(&[("ctrl+v", Binding::Many(Vec::new())), ("ctrl+shift+v", one("unbind"))]),
+			&[],
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		assert!(map.unbinds(&keys("ctrl+v")));
+		assert!(map.unbinds(&keys("ctrl+shift+v")));
+		assert!(!map.unbinds(&keys("ctrl+alt+v")), "never bound is not unbound");
 	}
 
 	#[test]

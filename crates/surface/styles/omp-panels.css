@@ -3067,12 +3067,13 @@
 		.sf-tbl {
 			grid-template-columns: 180px minmax(0, 1fr) !important;
 		}
+		/* block cells centered by line-height, not flex: a flex cell's text is an anonymous
+		   flex item, which text-overflow never cuts with an ellipsis */
 		.sf-tbl-c {
 			height: 30px;
 			padding-top: 0;
 			padding-bottom: 0;
-			display: flex;
-			align-items: center;
+			line-height: 30px;
 			box-shadow: none;
 			&:not(:first-child) {
 				color: var(--t2);
@@ -3082,6 +3083,7 @@
 		.sf-t-key {
 			display: inline-flex;
 			align-items: center;
+			vertical-align: middle;
 			height: 20px;
 			min-width: 20px;
 			padding: 0 6px;

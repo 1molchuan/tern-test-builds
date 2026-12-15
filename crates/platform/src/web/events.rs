@@ -508,6 +508,30 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 	}
 }
 
+/// A virtual keyboard's deletion as a press and release of `key`, as iOS
+/// and Android deliver theirs: a terminal sends the key to its program
+/// (an editing command alone never reaches it), and a field that leaves
+/// the key unconsumed edits by its text binding, as [`key_down`] does.
+fn tap(shared: &Shared, key: Key) {
+	let (code, _) = key.us_physical();
+	let event = |down| Event::Key {
+		key,
+		code,
+		unshifted: None,
+		chars: conventions::named_characters(key).map_or_default(String::from),
+		mods: Modifiers::default(),
+		repeat: false,
+		down,
+	};
+	if !shared.dispatch(event(true))
+		&& let Some(Binding::Text(Some(command))) =
+			conventions::binding(key, Default::default(), shared.keymap, TextInput::On)
+	{
+		shared.dispatch(Event::Command(command));
+	}
+	shared.dispatch(event(false));
+}
+
 /// An unconsumed key-down that triggers an accelerator of the installed
 /// menu: performs the item's command and keeps the key from the browser.
 /// Returns whether it matched.
@@ -613,12 +637,8 @@ fn text_input(shared: &Shared, event: &web_sys::Event) {
 	}
 	clear_text(shared);
 	match event.input_type().as_str() {
-		"deleteContentBackward" => {
-			shared.dispatch(Event::Command(EditCommand::DeleteBackward));
-		},
-		"deleteContentForward" => {
-			shared.dispatch(Event::Command(EditCommand::DeleteForward));
-		},
+		"deleteContentBackward" => tap(shared, Key::Backspace),
+		"deleteContentForward" => tap(shared, Key::Delete),
 		kind if kind.starts_with("insert") && !value.is_empty() => {
 			shared.dispatch(Event::Text(value));
 		},
