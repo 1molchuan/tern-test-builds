@@ -1828,13 +1828,12 @@ fn stage(
 		.and_then(|()| install.entries(&root).map(drop))
 		.and_then(|()| install.trusts(&root));
 	let _ = fs::remove_file(&archive);
-	if unpacked.is_err() {
-		let _ = fs::remove_dir_all(dir);
-	}
-	if unpacked.is_ok() {
-		tracing::info!("update staged and verified");
-	} else {
-		tracing::warn!("cannot unpack or verify update");
+	match &unpacked {
+		Ok(()) => tracing::info!("update staged and verified"),
+		Err(why) => {
+			let _ = fs::remove_dir_all(dir);
+			tracing::warn!(error = %why, "cannot unpack or verify update");
+		},
 	}
 	unpacked
 }
