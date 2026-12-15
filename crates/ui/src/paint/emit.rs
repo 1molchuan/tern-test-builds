@@ -2920,7 +2920,21 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 			stack.extend(cn.children.iter().copied());
 			continue;
 		}
-		let (_, m) = geometry::to_parent(doc, c);
+		let (placer, m) = geometry::to_parent(doc, c);
+		// A box an ancestor places (absolutely positioned, its containing
+		// block above `node`) lays out in that ancestor's space: map it
+		// into this node's, or its ink lands offset by the way between.
+		let m = match placer.filter(|&p| p != node) {
+			Some(p) => {
+				let here = geometry::to_viewport(doc, node);
+				if here.determinant().abs() > f32::EPSILON {
+					here.inverse() * geometry::to_viewport(doc, p) * m
+				} else {
+					m
+				}
+			},
+			None => m,
+		};
 		let child = if doc.anim.value_slots.forces_space(c) {
 			slot_envelope(doc, c, &cn.style.computed, &m)
 		} else {
@@ -3019,6 +3033,39 @@ mod tests {
 		gfx,
 		input::{Selection, TextPos},
 	};
+
+	/// A box its grandparent places (absolutely positioned in it, out over
+	/// its top edge, from inside a row) counts where it draws: the row's ink
+	/// and the grandparent's reach up to it, so a layer sized by that ink
+	/// never cuts it off.
+	#[test]
+	fn a_box_placed_by_an_ancestor_counts_in_ink_where_it_draws() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.col{position:absolute;left:0;top:100px;width:300px;padding:11px 14px}
+			.col{display:flex;flex-direction:column}
+			.row{display:flex}.ed{flex:1;height:20px}
+			.bud{position:absolute;left:14px;bottom:100%;width:40px;height:22px}",
+		);
+		let body = doc.body();
+		let col = doc.create(Tag::Div);
+		doc.add_class(col, "col");
+		doc.append(body, col);
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "row");
+		doc.append(col, row);
+		let bud = doc.create(Tag::Div);
+		doc.add_class(bud, "bud");
+		doc.append(row, bud);
+		let ed = doc.create(Tag::Div);
+		doc.add_class(ed, "ed");
+		doc.append(row, ed);
+		doc.update(0.0);
+		assert_eq!(super::ink(&doc, row).y, -33.0, "the row's ink reaches the bud over the column");
+		assert_eq!(super::inner_ink(&doc, col).y, -22.0, "the column's ink reaches the bud");
+	}
 
 	/// `contain: paint` clips descendants like `overflow: clip`: a child
 	/// overflowing it neither widens its recording window nor takes hits
