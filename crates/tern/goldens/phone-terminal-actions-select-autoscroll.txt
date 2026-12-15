@@ -1,22 +1,28 @@
-# Terminal actions on the phone: a selection longer than the screen. Output runs past the top; a
-# number held in it is selected, and its end handle, dragged up to the rows' top edge and held there,
-# scrolls the scrollback up, the selection following into the rows scrolled in (a line per step just
-# inside the edge, faster nearer it). The loupe stays over the moving end; let go, the edit menu
-# offers Copy for the whole run.
+# Terminal actions on the phone: a selection longer than the screen. With the keyboard's key row up
+# (a tap on the cells first: raising it on the long press's lift would resize the grid and drop the
+# selection), a number held in output that ran past the top is selected; its start handle, dragged
+# up to the rows' top edge and held there, scrolls the scrollback up a few lines a step, the
+# selection following into the rows scrolled in under the loupe. Brought back down and let go, the
+# handle stands on a row that was off screen, and the edit menu (Copy, Paste, Select Line, Select
+# Block, ▸) hangs above it.
 size 390 844 3
 phone
 home-indicator 34
 ready
 run "seq 1 400"
 wait 300
-touch down 1 14 420
+touch tap 1 200 500
+wait 400
+touch down 2 14 420
 wait 600
-touch up 1 14 420
+touch up 2 14 420
 wait 300
-touch down 2 32 436
-touch move 2 32 110 steps 8
-wait 1500
+touch down 3 12 400
+touch move 3 40 75 steps 8
+wait 1000
 shot phone-terminal-actions-select-autoscroll
-touch up 2 32 110
-wait 300
+touch move 3 40 300 steps 8
+wait 200
+touch up 3 40 300
+wait 400
 shot phone-terminal-actions-select-autoscroll-menu
