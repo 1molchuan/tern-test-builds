@@ -55,12 +55,42 @@ A CSS theme builds on another theme and lays its rules over it.
 - **Chains.** A CSS theme built on another gets both sheets, the base's
   first, and can use the base's `:root` variables.
 
+## Import a terminal color scheme
+
+Tern imports the color schemes made for other terminals. In Settings ›
+Appearance › Theme, paste one of these into **Import theme** and click
+**Import**:
+
+- A theme page of [terminalcolors.com](https://terminalcolors.com), such as
+  `https://terminalcolors.com/themes/tomorrow/night-eighties/`.
+- The URL of a Ghostty theme or an Alacritty `.toml` color scheme. A GitHub
+  file page works too: Tern reads the raw file.
+- The path of such a file on this computer.
+
+Tern saves the scheme as a theme in its own `themes` folder, named after the
+page or file (`tomorrow-night-eighties.json`), and switches to it. The
+scheme's background, text, cursor and 16 ANSI colors color the terminal, and
+Tern works out the sidebar, tab bar, accent and omp's chat colors from them.
+Importing the same scheme again replaces the theme. A name that a built-in
+theme has gets `-imported` added.
+
+From a shell, `tern themes import SOURCE` does the same, with `--name NAME`
+to choose the theme's name:
+
+```sh
+tern themes import https://terminalcolors.com/themes/tomorrow/night-eighties/
+tern themes import ~/Downloads/nord.toml --name nord-alacritty
+```
+
+The theme is an omp theme ([below](#omps-themes)), so you can edit its
+file, or build a CSS theme on it with `@import "tomorrow-night-eighties";`.
+
 ## Where themes live
 
 | Folder | Holds | Read when |
 | --- | --- | --- |
-| `<config>/themes/`, beside `settings.json` | Tern's CSS themes, `<name>.css` | Always. |
-| `Documents/Themes` in Tern's app storage, beside `Plugins` (on iOS, the Files app's On My iPhone or iPad › Tern › Themes) | Tern's CSS themes | On iOS and Android, in place of `<config>/themes/`. |
+| `<config>/themes/`, beside `settings.json` | Tern's CSS themes, `<name>.css`, and omp themes, `<name>.json` (imported schemes) | Always. |
+| `Documents/Themes` in Tern's app storage, beside `Plugins` (on iOS, the Files app's On My iPhone or iPad › Tern › Themes) | Tern's CSS and omp themes | On iOS and Android, in place of `<config>/themes/`. |
 | omp's `themes/`: `~/.omp/agent/themes/`, or `~/.omp/profiles/<name>/agent/themes/` for a named omp profile | omp's themes, `<name>.json` | omp is set up on this machine. |
 
 `<config>` is Tern's configuration directory
@@ -107,7 +137,7 @@ optional to Tern:
 | `vars` | Named colors that the other sections can refer to. |
 | `colors` | omp's color tokens (`accent`, `success`, `muted`, `syntaxString`, …). |
 | `export` | omp's HTML export colors: `pageBg`, `cardBg`. |
-| `terminal` | The terminal the theme is made for: `background`, `foreground`, `chrome`, `widget` and the 16-color `ansi` list. |
+| `terminal` | The terminal the theme is made for: `background`, `foreground`, `chrome`, `widget`, `cursor` and the 16-color `ansi` list. |
 | `$schema` | Ignored by Tern; editors use it for completion. |
 
 omp only loads a theme whose `colors` has every one of its tokens; Tern
@@ -137,7 +167,8 @@ A value Tern can't resolve, such as a misspelled name, counts as unset.
 | `terminal.chrome` | The sidebar, tab bar and title bar. | A step darker than the background. |
 | `terminal.widget` | Raised rows and buttons. | `export.cardBg` when its lightness is close to the background's, otherwise a blend of the background and text. |
 | `terminal.ansi` | ANSI colors 0–15, all 16 in order. | Tern makes them from the theme's other colors. |
-| `colors.accent` | Selection, focus, the cursor and highlighted controls. | `colors.borderAccent`, else the text color. |
+| `terminal.cursor` | The cursor. | The accent. |
+| `colors.accent` | Selection, focus, the cursor (without `terminal.cursor`) and highlighted controls. | `colors.borderAccent`, else the text color. |
 | `colors.borderAccent`, `colors.border` | The second color in the accent gradient. | The accent. |
 | `colors.success`, `colors.error`, `colors.warning` | Done, failed and warning marks; also ANSI green, red and yellow when there is no `ansi` list. | The text color. |
 | `colors.muted`, `colors.dim` | Secondary and faint interface text; `dim` is also ANSI bright black. | Blends of the text and background. |

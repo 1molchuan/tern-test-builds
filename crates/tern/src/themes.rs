@@ -5,7 +5,10 @@
 //! themes are the JSON files of omp's `themes/` directory, and Tern's own
 //! are the CSS files of Tern's theme folder ([`folder`]), each laid over a
 //! base theme ([`css`]). A built-in's name stays the built-in's, and Tern's
-//! folder beats omp's. Like omp, each theme is one appearance, and a dark
+//! folder beats omp's. Tern's folder also takes omp-format `*.json` themes:
+//! the ones `tern themes import` and Settings › Appearance › Import theme
+//! write from terminal color schemes (`import`). Like omp, each theme is
+//! one appearance, and a dark
 //! and a light theme are chosen separately: Tern's own choice when the user
 //! made one in Tern, else the one omp shows, else omp's defaults
 //! ([`DEFAULT_DARK`], [`DEFAULT_LIGHT`]).
@@ -13,7 +16,8 @@
 //! omp's directory is the folder Settings › Advanced › omp folder names,
 //! else the one omp itself would use ([`Source::find`]: its profile and
 //! agent directory environment). The catalog and what omp shows
-//! follow both folders live: a worker watches Tern's `themes/*.css`, and
+//! follow both folders live: a worker watches Tern's `themes/*.css` and
+//! `themes/*.json`, and
 //! `config.yml` and `themes/*.json` in omp's directory ([`Themes::watch`],
 //! [`Themes::poll`]).
 //!
@@ -63,6 +67,8 @@ use stencil_surface::tokens::{OMP_TOKENS, is_fill, omp_var};
 use stencil_thread::Wake;
 
 mod css;
+#[cfg(desktop)]
+pub mod import;
 
 /// omp's default dark theme (its `theme.dark` setting's default).
 pub const DEFAULT_DARK: &str = "titanium";
@@ -203,17 +209,21 @@ pub fn folder() -> Option<PathBuf> {
 /// Where the user's themes and omp's choice are read from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dirs {
-	/// Tern's own theme folder ([`folder`]): its `*.css` themes.
+	/// Tern's own theme folder ([`folder`]): its `*.css` and `*.json`
+	/// themes.
 	pub tern: Option<PathBuf>,
 	/// omp's configuration: its `config.yml` and `themes/*.json`.
 	pub omp:  Option<Source>,
 }
 
 impl Dirs {
-	/// The theme files under these folders: Tern's `*.css`, then omp's
-	/// `*.json`.
+	/// The theme files under these folders: Tern's `*.css` and `*.json`,
+	/// then omp's `*.json`.
 	fn themes(&self) -> impl Iterator<Item = (String, PathBuf)> {
-		let tern = self.tern.iter().flat_map(|dir| files(dir, "css"));
+		let tern = self
+			.tern
+			.iter()
+			.flat_map(|dir| files(dir, "css").into_iter().chain(files(dir, "json")));
 		let omp = self
 			.omp
 			.iter()
@@ -558,8 +568,10 @@ impl Themes {
 	}
 
 	/// Reads the catalog again and takes `config.yml`'s choice (an
-	/// unparsable file chooses nothing new).
-	fn reload(&mut self) -> bool {
+	/// unparsable file chooses nothing new); true when either changed. A
+	/// theme just written (an import) is listed at once, before the worker
+	/// sees its file settle.
+	pub fn reload(&mut self) -> bool {
 		self.stamp = stamp(&self.dirs);
 		let (list, config) = read(&self.dirs);
 		let mut changed = list != self.list;
@@ -1068,6 +1080,7 @@ fn stamp(dirs: &Dirs) -> Stamp {
 	}
 	if let Some(dir) = &dirs.tern {
 		scan_dir(dir, "css", &mut files);
+		scan_dir(dir, "json", &mut files);
 	}
 	files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 	files
@@ -1078,7 +1091,13 @@ fn stamp(dirs: &Dirs) -> Stamp {
 ///
 /// Each has `name`, `dark`, and `tokens` (the custom properties the view
 /// sets, `--omp-*` included), for the theme gallery's contrast audit.
+/// `tern themes import …` imports a terminal color scheme
+/// (`import::main`, desktop only).
 pub fn main() -> std::process::ExitCode {
+	#[cfg(desktop)]
+	if std::env::args().nth(2).as_deref() == Some("import") {
+		return import::main();
+	}
 	let themes: Vec<Value> = BUILTIN
 		.iter()
 		.map(|t| {
@@ -1186,6 +1205,8 @@ struct Terminal {
 	chrome:     Option<Value>,
 	/// Lifted rows, buttons and popovers.
 	widget:     Option<Value>,
+	/// The cursor block (else the accent).
+	cursor:     Option<Value>,
 	/// ANSI colors 0–15.
 	ansi:       Option<[Value; 16]>,
 }
@@ -1609,7 +1630,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 	let variant = Variant {
 		background,
 		foreground,
-		cursor: readable(accent, 4.5),
+		cursor: readable(json.terminal(term.cursor.as_ref()).unwrap_or(accent), 4.5),
 		cursor_text: background,
 		selection: accent,
 		ansi,
@@ -1994,10 +2015,15 @@ mod tests {
 		let paper = theme("paper");
 		assert!(!paper.dark);
 		assert_eq!(paper.variant, theme(DEFAULT_LIGHT).variant);
-		// A missing base, a loop and JSON in Tern's folder are left out.
-		for name in ["lost", "loop-a", "loop-b", "old"] {
+		// A missing base and a loop are left out.
+		for name in ["lost", "loop-a", "loop-b"] {
 			assert_eq!(themes.position(name), None, "{name}");
 		}
+		// JSON in Tern's folder is an omp theme (what an import writes).
+		let old = theme("old");
+		assert!(!old.dark);
+		assert_eq!(old.sheet, None);
+		assert_eq!(old.variant.background, Rgb8::from_u32(0xfa_fa_fa));
 		assert_eq!(gruvbox.sheet, None);
 	}
 

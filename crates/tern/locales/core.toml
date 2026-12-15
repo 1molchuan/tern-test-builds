@@ -14001,6 +14001,9 @@ vi = "Hướng dẫn của Tern, được tích hợp sẵn: các trang, một t
 zh-Hans = "Tern 的内置手册：页面列表、单个页面（guide/remote 或其标题），或包含每个词的章节（`tern docs --help`）"
 zh-Hant = "Tern 的內建手冊：所有頁面、單一頁面（guide/remote 或其標題），或包含每個字的章節（`tern docs --help`）"
 
+[core.help.themes_import]
+en = "import a terminal color scheme as a theme: a terminalcolors.com page, or a Ghostty or Alacritty scheme's URL or file (`tern themes import --help`)"
+
 [core.help.ctl]
 en = "in a Tern pane, a control command (`tern help dev`) for the window showing it, such as css reload, state or clawdi help (--control EP: a window or serve started with that endpoint)"
 ar = "تنفيذ أمر تحكّم من داخل جزء في Tern للنافذة التي تعرضه (راجع `tern help dev`)، مثل css reload أو state أو clawdi help (--control EP: نافذة أو مثيل serve بدأ التشغيل بنقطة النهاية هذه)"

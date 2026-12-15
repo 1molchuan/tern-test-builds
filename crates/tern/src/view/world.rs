@@ -1512,6 +1512,10 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 			"core.help.docs",
 		),
 		(
+			"tern themes import SOURCE [--name NAME]",
+			"core.help.themes_import",
+		),
+		(
 			"tern ctl COMMAND...",
 			"core.help.ctl",
 		),

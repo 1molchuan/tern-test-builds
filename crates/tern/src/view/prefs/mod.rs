@@ -490,6 +490,12 @@ pub struct TernPrefsModel {
 	/// Current plugin Install… source string.
 	#[cfg(desktop)]
 	pub(super) install_source: String,
+	/// Whether an Appearance › Import theme is running.
+	#[cfg(desktop)]
+	pub(super) theme_import_busy: bool,
+	/// The Appearance › Import theme field's source.
+	#[cfg(desktop)]
+	pub(super) theme_import_source: String,
 	/// Plugin key bindings `(chord, command)`.
 	pub(super) plugin_binds: Vec<(String, String)>,
 	/// Whether Live Activity push is offered.
@@ -668,6 +674,9 @@ pub struct Prefs {
 	/// The Plugins page's Install… field and running install.
 	#[cfg(desktop)]
 	install:          plugins::Install,
+	/// The Appearance page's running Import theme.
+	#[cfg(desktop)]
+	theme_import:     appearance::ThemeImport,
 	/// Whether the Hosts › Cloud section's self-hosted API key is saved.
 	#[cfg(desktop)]
 	api_key:          hosts::ApiKey,
@@ -681,6 +690,7 @@ pub struct Prefs {
 pub fn poll(app: &mut Tern) {
 	plugins::poll(app);
 	hosts::poll(app);
+	appearance::poll(app);
 }
 
 /// `settings` without what changes without restructuring the page: the
@@ -1144,6 +1154,7 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	#[cfg(desktop)]
 	{
 		m.install_busy = app.prefs.install.busy();
+		m.theme_import_busy = app.prefs.theme_import.busy();
 	}
 	m.plugin_binds = app.plugins.binds().to_vec();
 	#[cfg(native)]

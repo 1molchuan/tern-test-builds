@@ -26238,6 +26238,60 @@ vi = "@import phải chỉ định một chủ đề dưới dạng chuỗi: @im
 zh-Hans = "@import 必须以字符串形式指定主题名称：@import \"dark-nord\";"
 zh-Hant = "@import 必須以字串形式指定主題名稱：@import \"dark-nord\";"
 
+[cli.themes_import.usage]
+en = "usage: tern themes import SOURCE [--name NAME]"
+
+[cli.themes_import.help]
+en = "Imports a terminal color scheme as a Tern theme. SOURCE is a terminalcolors.com theme page (https://terminalcolors.com/themes/tomorrow/night-eighties/), the URL of a Ghostty or Alacritty color scheme, or such a file. The theme is saved in Tern's theme folder, named after its source unless --name says; importing again replaces it. Choose it in Settings › Appearance or with Change theme….\n\n{usage}"
+
+[cli.themes_import.usage_error]
+en = "tern themes import: {why}\n{usage}"
+
+[cli.themes_import.name_needs_a_value]
+en = "--name needs a value"
+
+[cli.themes_import.unknown_flag]
+en = "unknown flag {flag}"
+
+[cli.themes_import.one_source]
+en = "one source at a time: {arg}"
+
+[cli.themes_import.needs_a_source]
+en = "name a terminalcolors.com page, a URL or a file"
+
+[cli.themes_import.imported]
+en = "Imported {name} into {path}"
+
+[cli.themes_import.failed]
+en = "tern themes import: {error}"
+
+[cli.themes_import.fetch]
+en = "cannot fetch {url}: {why}"
+
+[cli.themes_import.no_download]
+en = "{url} offers no Ghostty download"
+
+[cli.themes_import.read]
+en = "cannot read {path}: {why}"
+
+[cli.themes_import.format]
+en = "not a Ghostty or Alacritty color scheme"
+
+[cli.themes_import.missing]
+en = "the color scheme leaves out {colors}"
+
+[cli.themes_import.name]
+en = "a theme name needs a letter or digit"
+
+[cli.themes_import.taken]
+en = "{name} is a built-in theme: choose another name"
+
+[cli.themes_import.no_folder]
+en = "Tern has no theme folder here"
+
+[cli.themes_import.write]
+en = "cannot write {path}: {why}"
+
 [cli.session_webdata.shared]
 en = "Shared"
 ar = "مشترك"

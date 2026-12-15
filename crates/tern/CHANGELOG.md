@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 - Settings › General › Browser › Website data can be a profile you made, for new blocks and separately for agents' pages, which now appear as Agents in the profile chip
 - Settings › General › Browser › Close after opening in default browser makes Open in default browser also close the block
 - Settings › Pinch to zoom text turns off pinch zoom of the text size; ⌘+, ⌘− and ⌘0 keep working, and web pages keep their own pinch
+- **Import themes**: paste a terminalcolors.com theme page, or a Ghostty or Alacritty color scheme's URL or file, into Settings › Appearance › Import theme, or run `tern themes import`
 
 #### iOS & Android
 

@@ -495,6 +495,14 @@ const COMMANDS: &[Cmd] = &[
 		..cmd("docs", "Tern's manual: the pages, a page, or a search")
 	},
 	Cmd {
+		verbs: &[Cmd {
+			flags: &[valued("--name", "save it under this name", Arg::Text)],
+			args: &[Arg::Path],
+			..cmd("import", "a terminalcolors.com page, or a Ghostty or Alacritty scheme's URL or file")
+		}],
+		..cmd("themes", "terminal color schemes as Tern themes")
+	},
+	Cmd {
 		flags: &[
 			valued("--socket", "listen on this socket", Arg::Path),
 			flag("--login", "start it in the background unless it runs"),

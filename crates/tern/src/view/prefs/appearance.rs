@@ -108,6 +108,8 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		appearance(doc, prefs, model, sec);
 		gallery(doc, prefs, model, sec);
 		follow(doc, prefs, model, sec);
+		#[cfg(desktop)]
+		import_row(doc, prefs, model, sec);
 		section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.text"))
 	};
 	font(doc, prefs, model, sec);
@@ -1322,6 +1324,127 @@ fn follow(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: No
 			});
 		}}><i:undo/>{stencil_i18n::tr!("prefs.appearance.follow_omp")}</button>
 	);
+}
+
+/// The Theme section's running Import theme.
+#[cfg(desktop)]
+#[derive(Default)]
+pub struct ThemeImport {
+	/// The running import's outcome, once it ends.
+	running: Option<flume::Receiver<Result<crate::themes::import::Imported, String>>>,
+}
+
+#[cfg(desktop)]
+impl ThemeImport {
+	/// Whether an import is in flight.
+	pub(super) const fn busy(&self) -> bool {
+		self.running.is_some()
+	}
+}
+
+/// The Import theme row: a terminalcolors.com theme page, or a Ghostty or
+/// Alacritty scheme's URL or file, and its button ([`import`]).
+#[cfg(desktop)]
+fn import_row(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
+	let ctl = actions(
+		doc,
+		prefs,
+		sec,
+		&tr!("prefs.appearance.import_theme"),
+		&tr!("prefs.appearance.import_theme_detail"),
+	);
+	let mut input = NodeId::default();
+	let mut go = NodeId::default();
+	let wrap = doc.create(Tag::Div);
+	doc.append(ctl, wrap);
+	ui!(patch doc, wrap =>
+		<div class="pf-btns">
+			<input ref={&mut input} class="pf-in tn-pf-in" placeholder={tr!("prefs.appearance.import_theme_placeholder")}
+				autocomplete="off" spellcheck="false" aria-label={tr!("prefs.appearance.import_theme")}
+				on:input={move |doc: &mut Document, ev: &mut Event| {
+					let value = doc.input_value(ev.current).to_owned();
+					super::with_model(doc, prefs, |m| m.theme_import_source = value);
+				}}/>
+			<button ref={&mut go} class="btn sm" on:click={|doc: &mut Document, _| crate::view::defer(doc, import)}><i:download/>{tr!("prefs.appearance.import")}</button>
+		</div>
+	);
+	doc.set_input_value(input, &model.theme_import_source);
+	if model.theme_import_busy {
+		doc.set_attr(go, "disabled", "true");
+	}
+}
+
+/// Imports the typed source on a thread (it may fetch); [`poll`] keeps the
+/// theme it wrote.
+#[cfg(desktop)]
+fn import(app: &mut Tern) {
+	let source = app.prefs.model.borrow().theme_import_source.trim().to_owned();
+	if source.is_empty() || app.prefs.theme_import.busy() {
+		return;
+	}
+	let (tx, rx) = flume::bounded(1);
+	let wake = app.service_wake(crate::view::services::Capability::Prefs);
+	let spawned = stencil_thread::Builder::new("tern-theme-import", stencil_thread::Qos::User)
+		.spawn(move || {
+			let result = crate::themes::import::import(&source, None).map_err(|e| e.to_string());
+			let _ = tx.send(result);
+			wake.wake();
+		});
+	if let Err(error) = spawned {
+		tracing::warn!(%error, "cannot start the theme import");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			&tr!("prefs.appearance.cannot_import_the_theme"),
+			&error.to_string(),
+		);
+		return;
+	}
+	app.prefs.theme_import.running = Some(rx);
+	super::refresh(app);
+	app.render();
+}
+
+/// Keeps a finished import's theme for its appearance (the catalog read
+/// again so it lists the new file at once) and says so, or why it failed.
+#[cfg(desktop)]
+pub fn poll(app: &mut Tern) {
+	let Some(rx) = &app.prefs.theme_import.running else {
+		return;
+	};
+	let result = match rx.try_recv() {
+		Ok(result) => result,
+		Err(flume::TryRecvError::Empty) => return,
+		Err(_) => Err(tr!("prefs.appearance.the_import_stopped").into_owned()),
+	};
+	app.prefs.theme_import.running = None;
+	match result {
+		Ok(theme) => {
+			app.prefs.model.borrow_mut().theme_import_source.clear();
+			app.session.themes.reload();
+			let kept = app
+				.session
+				.themes
+				.position(&theme.name)
+				.and_then(|i| Some((app.session.themes.get(i)?.dark, i)));
+			if let Some((dark, index)) = kept {
+				app.session.set_theme(dark, index);
+			}
+			stencil_kit::toast(
+				&mut app.ui,
+				&tr!("prefs.appearance.imported_name", name = &theme.name),
+				&theme.path.display().to_string(),
+			);
+		},
+		Err(error) => stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			&tr!("prefs.appearance.cannot_import_the_theme"),
+			&error,
+		),
+	}
+	super::refresh(app);
+	app.render();
 }
 
 /// A mouse press on a tile: resting [`super::HOLD_MS`], it peeks at the

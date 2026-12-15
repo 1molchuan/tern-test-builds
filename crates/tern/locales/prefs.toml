@@ -21160,6 +21160,27 @@ vi = "Theo dõi omp"
 zh-Hans = "跟随 omp"
 zh-Hant = "跟隨 omp"
 
+[prefs.appearance.import_theme]
+en = "Import theme"
+
+[prefs.appearance.import_theme_detail]
+en = "A terminalcolors.com theme page, or a Ghostty or Alacritty color scheme's URL or file"
+
+[prefs.appearance.import_theme_placeholder]
+en = "https://terminalcolors.com/themes/…"
+
+[prefs.appearance.import]
+en = "Import"
+
+[prefs.appearance.imported_name]
+en = "Imported {name}"
+
+[prefs.appearance.cannot_import_the_theme]
+en = "Can't import the theme"
+
+[prefs.appearance.the_import_stopped]
+en = "The import stopped"
+
 [prefs.appearance.main_1]
 en = "main ↑1"
 ar = "main ↑1"
