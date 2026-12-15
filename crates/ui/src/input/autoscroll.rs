@@ -5,8 +5,14 @@
 //! scrolled in. A box that cannot move that way leaves the axis to the next
 //! container out, so a wide code block scrolls sideways inside a page that
 //! scrolls down. Runs from [`super::tick`] on every frame it scrolls.
+//!
+//! A finger cannot go past a box that runs to the screen's edge, so a
+//! dragged selection handle ([`super::handles`]) starts scrolling
+//! [`TOUCH_EDGE`] inside the edge, the speed growing as it nears the edge
+//! and past it, once the finger has really moved it (a handle nudged where
+//! it stands by the edge scrolls nothing).
 
-use super::{Drag, scroll, select};
+use super::{Drag, TextPos, Unit, handles, scroll, select};
 use crate::{
 	Document, NodeId, gfx,
 	paint::{hit_test, to_local},
@@ -22,32 +28,45 @@ const MAX_SPEED: f32 = 3.0;
 /// it, CSS px (never deeper than its padding).
 const EDGE: f32 = 16.0;
 
+/// How far inside a container's edge a finger starts scrolling it, CSS px
+/// (Apple's and Material's smallest touch target; never deeper than a
+/// quarter of the box).
+const TOUCH_EDGE: f32 = 44.0;
+
+/// What a running selection drag extends.
+#[derive(Clone, Copy)]
+enum Dragged {
+	/// A pointer's drag (or a finger's long press) through the text.
+	Text { unit: Unit, origin: (TextPos, TextPos) },
+	/// A selection handle.
+	Handle,
+}
+
 /// Advances the autoscroll of a selection drag to the document time;
 /// returns whether the pointer is past an edge that can still scroll (it
 /// needs another frame).
 pub(super) fn tick(doc: &mut Document) -> bool {
 	let _span = tracing::trace_span!("autoscroll_tick").entered();
 	let was = doc.input.autoscroll_at.is_some();
-	let (Some(Drag::Text { unit, origin }), Some(pos)) = (doc.input.drag, doc.input.pointer) else {
+	let dragged = match (doc.input.drag, doc.input.pointer) {
+		(Some(Drag::Text { unit, origin }), Some(pos)) => {
+			Some((Dragged::Text { unit, origin }, origin.0.node, pos))
+		},
+		_ => handles::dragging_text(doc).map(|(anchor, pos)| (Dragged::Handle, anchor, pos)),
+	};
+	let Some((dragged, anchor, pos)) = dragged.filter(|&(_, anchor, _)| doc.contains(anchor)) else {
 		doc.input.autoscroll_at = None;
 		if was {
 			tracing::debug!("autoscroll stopped");
 		}
 		return false;
 	};
+	let touch = matches!(dragged, Dragged::Handle);
 	let now = doc.now;
 	let dt = doc
 		.input
 		.autoscroll_at
 		.map_or_default(|at| (now - at) as f32);
-	let anchor = origin.0.node;
-	if !doc.contains(anchor) {
-		doc.input.autoscroll_at = None;
-		if was {
-			tracing::debug!("autoscroll stopped");
-		}
-		return false;
-	}
 	let chain: smallvec::SmallVec<[NodeId; 16]> = doc
 		.ancestors(anchor)
 		.filter(|&n| scroll::scroller(doc, n).is_some())
@@ -69,13 +88,19 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 			if taken[axis] || !sc.user[axis] || sc.max[axis] <= 0.0 {
 				continue;
 			}
-			// Border, then up to EDGE of padding, on each side.
-			let (b0, b1) = if axis == 0 {
-				(l.border.left + l.padding.left.min(EDGE), l.border.right + l.padding.right.min(EDGE))
-			} else {
-				(l.border.top + l.padding.top.min(EDGE), l.border.bottom + l.padding.bottom.min(EDGE))
-			};
 			let extent = if axis == 0 { size.w } else { size.h };
+			// A pointer: the border, then up to EDGE of padding, on each
+			// side. A finger: TOUCH_EDGE in from the border box.
+			let (b0, b1) = if touch {
+				let band = TOUCH_EDGE.min(extent / 4.0);
+				(band, band)
+			} else if axis == 0 {
+				let (b, p) = (&l.border, &l.padding);
+				(b.left + p.left.min(EDGE), b.right + p.right.min(EDGE))
+			} else {
+				let (b, p) = (&l.border, &l.padding);
+				(b.top + p.top.min(EDGE), b.bottom + p.bottom.min(EDGE))
+			};
 			let (lo, hi) = (b0, extent - b1);
 			let past = if local[axis] < lo {
 				local[axis] - lo
@@ -106,8 +131,15 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 	} else if was && !active {
 		tracing::debug!("autoscroll stopped");
 	}
-	if moved && let Some(hit) = hit_test(doc, pos[0], pos[1]) {
-		select::drag(doc, hit, unit, origin, pos);
+	if moved {
+		match dragged {
+			Dragged::Text { unit, origin } => {
+				if let Some(hit) = hit_test(doc, pos[0], pos[1]) {
+					select::drag(doc, hit, unit, origin, pos);
+				}
+			},
+			Dragged::Handle => handles::follow(doc),
+		}
 	}
 	active
 }

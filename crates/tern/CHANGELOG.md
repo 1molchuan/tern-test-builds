@@ -81,6 +81,7 @@ versions (`src/changelog.rs`).
 - On Android tablets, unfolded foldables and monitors in desktop mode or DeX, Tern uses desktop sizes for text, rows, menus and spacing, and shows shortcuts and scrollbars
 - On a foldable Android phone opened up, such as the Galaxy Z Fold or Pixel Fold, Tern uses the phone layout: one pane at a time, with tabs in the drawer
 - Text in plugin blocks and command output selects with a long press on an upright iPhone too, with Copy, as it already did sideways
+- Dragging a selection handle to the top or bottom of the screen scrolls, so you can select and copy output longer than the screen
 
 #### Linux
 

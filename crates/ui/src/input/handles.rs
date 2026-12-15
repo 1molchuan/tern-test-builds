@@ -18,7 +18,10 @@
 //! selection, a field through its caret and anchor, host text as a
 //! [`BeforeInput::Select`] to its input. Meanwhile the host's loupe
 //! magnifies the moving end ([`crate::HostRequest::Loupe`]); the lift puts
-//! it away and offers the edit menu at the selection.
+//! it away and offers the edit menu at the selection. A document text
+//! handle held near a scroll container's edge scrolls it, the dragged end
+//! following into the text scrolled in ([`super::autoscroll`],
+//! [`dragging_text`], [`follow`]), so a selection reaches past the screen.
 
 use stencil_color::Rgba;
 
@@ -38,6 +41,10 @@ const DROP: f32 = 11.0;
 const DOT: f32 = 5.0;
 /// Width of the lollipop's bar, CSS px.
 const BAR: f32 = 2.0;
+/// How far the finger moves a grabbed handle before holding it by a scroll
+/// container's edge scrolls (half a touch target, CSS px): a nudge where it
+/// stands does not.
+const ARM: f32 = 22.0;
 
 /// Whose selection the handles stand at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +121,12 @@ struct Grab {
 	/// From the finger to the point it aims at (the line's middle at the
 	/// caret when it grabbed the handle).
 	offset:  gfx::Vec2,
+	/// Where the finger is, viewport CSS px.
+	finger:  gfx::Vec2,
+	/// Where it grabbed the handle.
+	from:    gfx::Vec2,
+	/// It went [`ARM`] px from there: by an edge, it autoscrolls.
+	armed:   bool,
 }
 
 /// Whether handles show and the one being dragged.
@@ -388,7 +401,15 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: gfx::Vec2) -> bool {
 		},
 	};
 	let aim = end.aim();
-	doc.input.handles.grab = Some(Grab { pointer, owner, fixed, offset: aim - pos });
+	doc.input.handles.grab = Some(Grab {
+		pointer,
+		owner,
+		fixed,
+		offset: aim - pos,
+		finger: pos,
+		from: pos,
+		armed: false,
+	});
 	doc.input.loupe = super::Loupe::Show(aim);
 	true
 }
@@ -401,11 +422,39 @@ pub(super) fn moved(doc: &mut Document, pointer: u32, pos: gfx::Vec2) -> Option<
 		.input
 		.handles
 		.grab
+		.as_mut()
 		.filter(|grab| grab.pointer == pointer)?;
+	grab.finger = pos;
+	let d = pos - grab.from;
+	grab.armed |= d[0].hypot(d[1]) >= ARM;
+	let grab = *grab;
 	let aim = pos + grab.offset;
 	let end = drag_end(doc, grab, aim);
 	doc.input.loupe = super::Loupe::Show(end.map_or(aim, End::aim));
 	Some(true)
+}
+
+/// While a document text handle is dragged (moved [`ARM`] px since it was
+/// grabbed): the node holding the selection's end it keeps (whose scroll
+/// containers autoscroll) and where the finger is.
+pub(super) fn dragging_text(doc: &Document) -> Option<(NodeId, gfx::Vec2)> {
+	match doc.input.handles.grab? {
+		Grab { owner: Owner::Text, fixed: Fixed::Text(fixed), finger, armed: true, .. } => {
+			Some((fixed.node, finger))
+		},
+		_ => None,
+	}
+}
+
+/// The text under a still dragged handle scrolled: its end moves to the text
+/// it aims at now, as a move there would.
+pub(super) fn follow(doc: &mut Document) {
+	let Some(grab) = doc.input.handles.grab else {
+		return;
+	};
+	let aim = grab.finger + grab.offset;
+	let end = drag_end(doc, grab, aim);
+	doc.input.loupe = super::Loupe::Show(end.map_or(aim, End::aim));
 }
 
 /// Moves the dragged end of `grab`'s selection to the text nearest

@@ -12,14 +12,20 @@
 //! Dragging a handle moves that end cell by cell under the finger 1:1 (the
 //! grab's offset kept), the other end staying on its text; the loupe shows
 //! the cells around the moving end magnified [`LOUPE_SCALE`]×, above the
-//! finger. A one-finger drag elsewhere still scrolls; a tap off the
+//! finger. Held within [`TARGET`] px of the rows' top or bottom edge (or
+//! past it), a handle scrolls the scrollback that way, faster the nearer the
+//! edge, and its end follows into the rows scrolled in ([`autoscroll`]), so
+//! a selection reaches output longer than the screen. It starts once the
+//! finger has moved the handle half a target, so a nudge by the edge scrolls
+//! nothing. A one-finger drag elsewhere still scrolls; a tap off the
 //! selection clears it, a tap on it asks the host for its menu again.
 
+use stencil_kit::{scroll::AUTO_MS, scrollbar};
 use stencil_math::{Size, Vec2};
 use stencil_term::{Prompt, Screen, SelectionMode, Terminal};
 use stencil_ui::{Document, Event, InlineStyle, NodeId, PointerButton, css::Property as P, ui};
 
-use super::{Grid, GridMenu, Pressed, TermAction, TouchSelect, lend, policy};
+use super::{Grid, GridMenu, Pressed, TermAction, TouchSelect, lend, policy, px};
 
 /// The smallest side of a handle's touch target (px): Apple's least target.
 const TARGET: f32 = 44.0;
@@ -56,17 +62,25 @@ pub struct TouchSel {
 	held:    bool,
 	/// The handle being dragged.
 	drag:    Option<Drag>,
+	/// A held handle's autoscroll step is due ([`autoscroll`]).
+	auto:    bool,
 }
 
 /// A handle's drag.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
 	/// It moves the selection's first cell (else its last).
-	start: bool,
+	start:  bool,
 	/// The finger's offset from the middle of the cell it moves (px).
-	off:   Vec2,
+	off:    Vec2,
 	/// The visible row that cell is on.
-	row:   u16,
+	row:    u16,
+	/// Where the finger is (viewport px).
+	finger: Vec2,
+	/// Where it grabbed the handle (viewport px).
+	from:   Vec2,
+	/// It went half a [`TARGET`] from there: by an edge, it autoscrolls.
+	armed:  bool,
 }
 
 impl Grid {
@@ -182,6 +196,7 @@ fn show(ui: &mut Document, grid: &mut Grid) {
 			on: false,
 			held: false,
 			drag: None,
+			auto: false,
 		}
 	});
 	ts.on = true;
@@ -287,7 +302,14 @@ pub fn press(
 	let cy = origin.y + grid.row_top(ui, row) + m.h / 2.0;
 	let lens = grid.mirror(ui, loupe_el);
 	if let Some(ts) = grid.fingers.tsel.as_mut() {
-		ts.drag = Some(Drag { start, off: Vec2::new(ev.x - cx, ev.y - cy), row });
+		ts.drag = Some(Drag {
+			start,
+			off: Vec2::new(ev.x - cx, ev.y - cy),
+			row,
+			finger: Vec2::new(ev.x, ev.y),
+			from: Vec2::new(ev.x, ev.y),
+			armed: false,
+		});
 		ts.lens = Some(lens);
 		ui.toggle_class(ts.layer, "dragging", true);
 	}
@@ -397,23 +419,93 @@ pub fn moving(doc: &mut Document, root: NodeId, ev: &Event) -> bool {
 		let Some(term) = term else {
 			return;
 		};
-		let (x, y) = (ev.x - drag.off.x, ev.y - drag.off.y);
-		let Some((at, _)) = grid.cell_at(ui, term, x, y) else {
-			return;
-		};
-		let start = term.screen_mut().move_selection_end(drag.start, at);
-		if let Some(ts) = grid.fingers.tsel.as_mut() {
-			ts.drag = Some(Drag { start, row: at.0, ..drag });
+		let finger = Vec2::new(ev.x, ev.y);
+		let gone = (finger.x - drag.from.x).hypot(finger.y - drag.from.y);
+		let armed = drag.armed || gone >= TARGET / 2.0;
+		let drag = Drag { finger, armed, ..drag };
+		if let Some(row) = drag_to(grid, ui, term, drag) {
+			crossed = row != drag.row;
 		}
-		grid.mouse.mode = SelectionMode::Char;
-		grid.draw(ui, term);
-		loupe(ui, grid, stencil_math::Vec2::new(ev.x, ev.y), at);
-		crossed = at.0 != drag.row;
+		if armed
+			&& grid.touch_edge(ui, drag.finger.y).1 > 0.0
+			&& let Some(ts) = grid.fingers.tsel.as_mut()
+			&& !ts.auto
+		{
+			ts.auto = true;
+			ui.after_for(root, AUTO_MS, move |doc| autoscroll(doc, root));
+		}
 	});
 	if crossed {
 		doc.emit(root, TermAction::TouchSelect(TouchSelect::Row));
 	}
 	handled
+}
+
+/// Moves `drag`'s end to the cell under its finger (less the grab's
+/// offset), redraws and brings the loupe after it; the visible row the end
+/// lands on. The drag keeps the finger either way.
+fn drag_to(grid: &mut Grid, ui: &mut Document, term: &mut Terminal, drag: Drag) -> Option<u16> {
+	if let Some(ts) = grid.fingers.tsel.as_mut() {
+		ts.drag = Some(drag);
+	}
+	let (x, y) = (drag.finger.x - drag.off.x, drag.finger.y - drag.off.y);
+	let (at, _) = grid.cell_at(ui, term, x, y)?;
+	let start = term.screen_mut().move_selection_end(drag.start, at);
+	if let Some(ts) = grid.fingers.tsel.as_mut() {
+		ts.drag = Some(Drag { start, row: at.0, ..drag });
+	}
+	grid.mouse.mode = SelectionMode::Char;
+	grid.draw(ui, term);
+	loupe(ui, grid, drag.finger, at);
+	Some(at.0)
+}
+
+/// One step of a handle held by the rows' top or bottom edge: the view
+/// scrolls that way, a line just inside the edge and more the nearer the
+/// finger is to it (at most eight past it), the dragged end follows into
+/// the rows scrolled in, and the next step is due while the finger stays.
+fn autoscroll(doc: &mut Document, root: NodeId) {
+	lend(doc, root, |grid, ui, term| {
+		let Some(ts) = grid.fingers.tsel.as_mut() else {
+			return;
+		};
+		ts.auto = false;
+		let (Some(drag), Some(term), Some(m)) = (ts.drag, term, grid.sizing.metrics) else {
+			return;
+		};
+		let (up, depth) = grid.touch_edge(ui, drag.finger.y);
+		let lines = i32::try_from(scrollbar::auto_lines(depth, m.h)).unwrap_or(0);
+		if lines == 0 {
+			return;
+		}
+		grid.scroll_by(ui, term, if up { lines } else { -lines });
+		drag_to(grid, ui, term, drag);
+		if let Some(ts) = grid.fingers.tsel.as_mut() {
+			ts.auto = true;
+		}
+		ui.after_for(root, AUTO_MS, move |doc| autoscroll(doc, root));
+	});
+}
+
+impl Grid {
+	/// How deep viewport y `y` is in the band [`TARGET`] px inside the
+	/// rows' top (`true`) or bottom edge, or past it (px); 0 between the
+	/// bands. A finger cannot go past rows that run to the screen's foot, so
+	/// a held handle scrolls from inside the edge.
+	fn touch_edge(&self, ui: &Document, y: f32) -> (bool, f32) {
+		if self.sizing.metrics.is_none() {
+			return (false, 0.0);
+		}
+		let zoom = self.zoom(ui);
+		let top = ui.rect_now(self.drawn.rows_el).raw().y;
+		let h = px(self.view.view_h) * zoom;
+		let band = (TARGET * zoom).min(h / 4.0);
+		if y < top + band {
+			(true, (top + band - y) / zoom)
+		} else {
+			(false, ((y - (top + h - band)) / zoom).max(0.0))
+		}
+	}
 }
 
 /// A lift on grid `root` the touch selection takes: a handle's drag ends

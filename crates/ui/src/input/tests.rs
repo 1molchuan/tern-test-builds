@@ -5874,6 +5874,58 @@ fn a_handle_drag_extends_a_touch_selection() {
 	assert_eq!(selection_text(&app.ui), "hello brave new world");
 }
 
+/// A selection handle held near the foot of a scroller that runs to the
+/// screen's edge, where a finger cannot go past it, scrolls it on every
+/// frame and the dragged end follows into the text scrolled in, so a
+/// selection reaches past what shows; held in the middle, it stops.
+#[test]
+fn a_handle_held_near_a_scroller_edge_autoscrolls_it() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"handle-auto.css",
+		"html,body{ margin:0 }.p{width:200px;height:200px;overflow-y:auto;white-space:pre}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::Div);
+	app.ui.add_class(p, "p");
+	let text: String = (0..80).map(|i| format!("line {i}\n")).collect();
+	app.ui.append_text(p, &text);
+	app.ui.update(0.0);
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
+	let mut t = tuning().long_press_ms;
+	app.ui.update(t);
+	app.ui.run_callbacks();
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
+	assert_eq!(selection_text(&app.ui), "line");
+
+	let end = app.ui.input.selection().expect("a selection").focus;
+	let caret = app.ui.caret_rect(end).expect("laid out");
+	let grip = gfx::Vec2::new(caret.x + 11.0, caret.bottom() + 11.0);
+	send(&mut app, touch_down(2, grip[0], grip[1]), Some(p));
+	// Into the bottom band, short of the box's edge.
+	send(&mut app, touch_move(2, 40.0, 190.0), Some(p));
+	let first = selection_text(&app.ui).len();
+	assert_eq!(app.ui.node(p).scroll[1], 0.0, "nothing scrolled yet");
+	for _ in 0..30 {
+		t += 16.0;
+		assert!(app.ui.update(t), "frames keep coming while held by the edge");
+	}
+	let y = app.ui.node(p).scroll[1];
+	assert!(y > 0.0, "scrolled down");
+	assert!(selection_text(&app.ui).len() > first, "the end followed into the text scrolled in");
+
+	send(&mut app, touch_move(2, 40.0, 100.0), Some(p));
+	t += 16.0;
+	app.ui.update(t);
+	t += 16.0;
+	app.ui.update(t);
+	assert_eq!(app.ui.node(p).scroll[1], y, "in the middle it stops");
+	send(&mut app, touch_up(2, 40.0, 100.0), Some(p));
+	assert!(selection_text(&app.ui).starts_with("line 0\n"), "the start stayed");
+}
+
 /// Where selections show handles (Android), a finger held in a text field
 /// focuses it and selects the word under it instead of opening its context
 /// menu; the lift offers the field's edit menu over the word.
