@@ -366,6 +366,12 @@ pub fn vertical(app: &Tern) -> bool {
 	app.session.settings.tabs == TabOrientation::Vertical && !super::phone::on(app)
 }
 
+/// Whether the tabs run down a column (the vertical list, rail's bar), where
+/// a tab moves up and down instead of left and right.
+pub fn column(app: &Tern) -> bool {
+	vertical(app) || super::shell::layout(app) == Some(Layout::Rail)
+}
+
 /// The host heads, in host order: every remote host's (one connecting or
 /// failed still shows its state and Retry), and this machine's only while
 /// another host has sessions; sessions all on this machine go unnamed.

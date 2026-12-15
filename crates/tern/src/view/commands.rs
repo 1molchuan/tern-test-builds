@@ -1438,11 +1438,12 @@ define_commands! {
 		icon: Icon::Wand,
 	}],
 	/// Copy a link that comes back to the active tab's omp chat later
-	/// (`session_link`).
+	/// (`session_link`). Its id predates the label, which says chat so it
+	/// never reads as one of Tern's sessions.
 	CopySessionLink => [{
 		id: "copy_session_link",
-		label: "Copy link to session",
-		localized: stencil_i18n::tr!("core.commands.copy_session_link"),
+		label: "Copy link to chat",
+		localized: stencil_i18n::tr!("core.commands.copy_chat_link"),
 		icon: Icon::Link,
 	}],
 	/// Record the focused pane's output and upload it to live.omp.sh, or
@@ -2514,10 +2515,11 @@ impl Command {
 	/// left and right read up and down where the tabs run down a column
 	/// (vertical tabs, rail's column).
 	pub fn label_in(self, app: &Tern) -> Cow<'static, str> {
-		let column = || vtabs::vertical(app) || super::shell::layout(app) == Some(Layout::Rail);
 		match self {
-			Self::MoveTabLeft if column() => stencil_i18n::tr!("core.commands.move_tab_up"),
-			Self::MoveTabRight if column() => stencil_i18n::tr!("core.commands.move_tab_down"),
+			Self::MoveTabLeft if vtabs::column(app) => stencil_i18n::tr!("core.commands.move_tab_up"),
+			Self::MoveTabRight if vtabs::column(app) => {
+				stencil_i18n::tr!("core.commands.move_tab_down")
+			},
 			Self::RecordPane if super::record::focused_recording(app) => {
 				stencil_i18n::tr!("core.commands.stop_recording")
 			},

@@ -661,6 +661,37 @@
 	font-weight: 500;
 	color: var(--t3);
 }
+/* the name Tidy tab title would give, under the field (menus.rs open_rename): a quiet row a click
+   saves */
+.tn-rename-tidy {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 6px;
+	font-size: 12px;
+	color: var(--t2);
+	.ico {
+		width: 14px;
+		height: 14px;
+		flex: none;
+		color: var(--t3);
+	}
+	> span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	&:hover {
+		background: var(--row-cur);
+		color: var(--t1);
+	}
+	&:active {
+		background: var(--row-press);
+	}
+}
 .tn-rename-in {
 	box-sizing: border-box;
 	width: 100%;
@@ -1530,6 +1561,27 @@ html.tn-touch:not(.tn-desk) .tn-an {
 		font-size: 13px;
 		white-space: nowrap;
 	}
+	/* sibling actions as icon buttons on their row's trailing edge (menus.rs split_row: Split
+	   right, down), each a row-high plate the house highlight fills; tooltips name them */
+	.tn-mi-btns {
+		display: flex;
+		gap: 2px;
+	}
+	.tn-mi-btn {
+		display: grid;
+		place-items: center;
+		width: 30px;
+		height: var(--menu-row, 24px);
+		border-radius: 6px;
+		color: var(--t2);
+		&:hover {
+			background: var(--row-cur);
+			color: var(--t1);
+		}
+		&:active {
+			background: var(--row-press);
+		}
+	}
 	.mi-sec {
 		padding: 6px 9px 2px;
 	}
@@ -1582,6 +1634,11 @@ html.tn-touch:not(.tn-desk) .tn-an {
 	.mi-row {
 		padding-right: 6px;
 		border-radius: 0;
+	}
+	.tn-mi-btn {
+		width: 44px;
+		height: 32px;
+		border-radius: 8px;
 	}
 	.mi-sec {
 		padding: 8px 10px 3px;

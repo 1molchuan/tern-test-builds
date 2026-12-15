@@ -222,7 +222,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			item(Command::RevealFile),
 			item(Command::OpenFileOutside),
 			MenuItem::separator(),
-			item(Command::ClosePane),
+			crate::view::menus::close_item(),
 		]);
 	}
 	match invoker {
@@ -242,7 +242,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	use stencil_tern_icons::Icon;
 
-	use crate::view::{commands::Command, menus::item};
+	use crate::view::{commands::Command, menus, menus::item};
 	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
 		return Vec::new();
 	};
@@ -309,8 +309,8 @@ pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 			MenuItem::separator(),
 		]);
 	}
-	items.extend([Command::SplitDown, Command::MovePaneToTab, Command::ParkPane].map(item));
-	items.extend([MenuItem::separator(), item(Command::ClosePane)]);
+	items.extend(menus::layout_items(app));
+	items.extend([MenuItem::separator(), menus::close_item()]);
 	items
 }
 

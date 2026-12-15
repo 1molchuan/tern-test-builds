@@ -64,8 +64,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `move_tab_to_window` | Move tab to window… | | | The whole tab, splits and all (`tern move BLOCK window KEY --whole-tab`) |
 | `rename_tab` | Rename tab… | ⇧⌘R | Ctrl+Alt+Shift+T | |
 | `show_previous_tab` | Show previous tab | ⌃⇧Tab | Ctrl+Shift+Tab | |
-| `tidy_tab_title` | Tidy tab title | | | |
-| `copy_session_link` | Copy link to session | ⌥⇧⌘C | Ctrl+Alt+Shift+C | The focused omp chat's (from the palette and the tab menu, the tab's omp chat); the `tern://omp` link brings Tern forward on it, or resumes its session once its block closed |
+| `tidy_tab_title` | Tidy tab title | | | Rename tab… offers the same name under its field |
+| `copy_session_link` | Copy link to chat | ⌥⇧⌘C | Ctrl+Alt+Shift+C | The focused omp chat's (from the palette, the tab's omp chat); the `tern://omp` link brings Tern forward on it, or resumes its session once its block closed |
 | `focus_tabs` | Focus tab list | | | |
 | `peek` | Peek at tabs | ⌃⌥↓ | Ctrl+Alt+↓ | |
 | `mission_control` | Mission Control | ⌃⌥↑ | Ctrl+Alt+↑ | In Mission Control and the tab peek, the arrows or h/j/k/l move the selection, Home/End pick the first or last card, ⏎ or Space opens it, Esc closes |

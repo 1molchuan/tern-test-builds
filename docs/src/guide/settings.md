@@ -100,7 +100,7 @@ Keyboard shows the ones your keyboard and preset use.
 | **Switch session…** | ⌃⌘K (Ctrl+Shift+Space) |
 | **Find pane in all sessions…** | ⌃⌥⌘K (Ctrl+Alt+Shift+Space) |
 | **Show running tabs…** | ⌃⌥⌘R (Ctrl+Alt+Shift+D) |
-| **Copy link to session** (an omp chat) | ⌥⇧⌘C (Ctrl+Alt+Shift+C) |
+| **Copy link to chat** (an omp chat) | ⌥⇧⌘C (Ctrl+Alt+Shift+C) |
 | **Switch host…** | ⌃⌘H (Ctrl+Shift+J) |
 | **Add remote host…** | ⌃⌘N (Ctrl+Shift+Y) |
 

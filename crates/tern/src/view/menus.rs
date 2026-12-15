@@ -24,15 +24,15 @@ use stencil_math::Vec2;
 use stencil_surface::Misspelling;
 use stencil_termview::GridMenu;
 use stencil_tern_icons::Icon;
+#[cfg(cloud)]
+use stencil_ui::Key;
 use stencil_ui::{
-	Document, Modifiers, NodeId,
+	Document, Event, Modifiers, NodeId,
 	input::EditMenu,
 	placement::{Overflow, Side},
 	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
 	ui,
 };
-#[cfg(cloud)]
-use stencil_ui::{Event, Key};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
 #[cfg(cloud)]
@@ -40,7 +40,7 @@ use crate::settings::cloud::MachineSize;
 use crate::{
 	limits::{Limits, Room},
 	session::{
-		TabColor,
+		Pane, TabColor,
 		hosts::{LOCAL, host_of},
 	},
 	settings::LinkTarget,
@@ -649,10 +649,11 @@ fn open_pane_menu(
 		super::term_actions::open(app, id);
 		return;
 	}
-	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
-	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
 	let pane = app.session.pane(id);
 	let shell = pane.is_some_and(|p| p.term.is_some() || p.ended.is_some());
+	// A chat (omp's, an agent's) stands over the terminal: its grid,
+	// scrollback and shell are out of sight, and so out of its menu.
+	let chat = pane.is_some_and(Pane::shows_chat);
 	let procs = pane.is_some_and(|p| p.procs().is_some());
 	let page = pane.is_some_and(|p| p.page().is_some());
 	let target = app.session.settings.link_target;
@@ -763,7 +764,9 @@ fn open_pane_menu(
 	}
 	if shell {
 		items.push(item(Command::Paste));
-		items.push(item(Command::SelectAll));
+		if !chat {
+			items.push(item(Command::SelectAll));
+		}
 		// An omp chat: a link back to it (the press focused the pane).
 		#[cfg(desktop)]
 		if super::session_link::shows(app, id) {
@@ -771,48 +774,20 @@ fn open_pane_menu(
 		}
 		items.push(MenuItem::separator());
 	}
-	items.push(item(Command::SplitRight));
-	items.push(item(Command::SplitDown));
-	if multi {
-		items.push(item(Command::Pip));
-	}
-	if multi {
-		let zoom = if zoomed {
-			MenuItem::new(stencil_i18n::tr!("core.menus.restore_pane"))
-				.lead(Icon::Shrink)
-				.sub(keycaps(Command::Zoom))
-				.on_click(|doc: &mut Document| super::defer(doc, |app| Command::Zoom.run(app)))
-		} else {
-			item(Command::Zoom)
-		};
-		items.push(zoom);
-	}
-	for command in [Command::MovePaneToTab, Command::MovePaneToSession, Command::MovePaneToWindow] {
-		if command.available(app) {
-			items.push(item(command));
-		}
-	}
-	if Command::ParkPane.available(app) {
-		// Notebooks and SQL editors keep its chord: no hint there.
-		let park = item(Command::ParkPane);
-		items.push(if keys::runs(app, Command::ParkPane) {
-			park
-		} else {
-			park.sub(String::new())
-		});
-	}
+	items.extend(layout_items(app));
 	items.push(MenuItem::separator());
+	let mut tools = Vec::new();
 	if shell {
-		items.push(item(Command::Find));
-		items.push(item(Command::OpenScrollback));
-		items.push(item(Command::Clear));
+		if !chat {
+			tools.extend([Command::Find, Command::OpenScrollback, Command::Clear].map(item));
+		}
 		if super::record::offered(app, id) {
 			let (label, icon) = if super::record::recording(&app.session, id).is_some() {
 				(stencil_i18n::tr!("core.menus.stop_recording"), Icon::Stop)
 			} else {
-				(Command::RecordPane.label(), Command::RecordPane.icon())
+				(stencil_i18n::tr!("core.menus.record"), Command::RecordPane.icon())
 			};
-			items.push(
+			tools.push(
 				MenuItem::new(label)
 					.lead(icon)
 					.sub(keycaps(Command::RecordPane))
@@ -824,21 +799,102 @@ fn open_pane_menu(
 					}),
 			);
 		}
-		items.push(item(Command::Restart));
-		items.push(MenuItem::separator());
+		if !chat {
+			tools.push(item(Command::Restart));
+		}
 	} else if procs {
 		// Find in a task-manager block focuses its filter.
-		items.push(
+		tools.push(
 			MenuItem::new(stencil_i18n::tr!("core.menus.filter_processes"))
 				.lead(Icon::Search)
 				.sub(keycaps(Command::Find))
 				.on_click(|doc: &mut Document| super::defer(doc, |app| Command::Find.run(app))),
 		);
+	}
+	if !tools.is_empty() {
+		items.extend(tools);
 		items.push(MenuItem::separator());
 	}
-	items.push(item(Command::ClosePane));
+	items.push(close_item());
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
+}
+
+/// The focused block's place in its tab, for its menus (the pane menu, a
+/// file block's): Split right and down on one row ([`split_row`]), Picture
+/// in picture and Zoom in a split, then Move (to another tab, session or
+/// window) and Park. Rows name no noun: the menu is the block's own.
+pub(super) fn layout_items(app: &Tern) -> Vec<MenuItem> {
+	let tab = app.session.tab();
+	let multi = tab.is_some_and(|t| t.root.leaves().len() > 1);
+	let mut items = vec![split_row()];
+	if multi {
+		items.push(item(Command::Pip));
+		let zoom = if tab.is_some_and(|t| t.zoomed) {
+			short(Command::Zoom, stencil_i18n::tr!("core.menus.restore")).lead(Icon::Shrink)
+		} else {
+			short(Command::Zoom, stencil_i18n::tr!("core.menus.zoom"))
+		};
+		items.push(zoom);
+	}
+	let moves: Vec<MenuItem> = [
+		(Command::MovePaneToTab, stencil_i18n::tr!("core.menus.to_tab")),
+		(Command::MovePaneToSession, stencil_i18n::tr!("core.menus.to_session")),
+		(Command::MovePaneToWindow, stencil_i18n::tr!("core.menus.to_window")),
+	]
+	.into_iter()
+	.filter(|(command, _)| command.available(app))
+	.map(|(command, label)| short(command, label))
+	.collect();
+	if !moves.is_empty() {
+		items.push(move_submenu(moves));
+	}
+	if Command::ParkPane.available(app) {
+		let park = short(Command::ParkPane, stencil_i18n::tr!("core.menus.park"));
+		// Notebooks and SQL editors keep its chord: no hint there.
+		items.push(if keys::runs(app, Command::ParkPane) {
+			park
+		} else {
+			park.sub(String::new())
+		});
+	}
+	items
+}
+
+/// A block menu's Close: closes the focused block.
+pub(super) fn close_item() -> MenuItem {
+	short(Command::ClosePane, stencil_i18n::tr!("core.menus.close"))
+}
+
+/// [`item`] under the menu's own `label`, for a menu whose target names
+/// itself: a block's Zoom, not the palette's Zoom block.
+fn short(command: Command, label: Cow<'static, str>) -> MenuItem {
+	let mut row = item(command);
+	row.label = label.into_owned();
+	row
+}
+
+/// A menu's Move submenu of `moves`, the places its target can go.
+fn move_submenu(moves: Vec<MenuItem>) -> MenuItem {
+	MenuItem::submenu(stencil_i18n::tr!("core.menus.move"), moves).lead(Icon::ArrowRight)
+}
+
+/// A block's Split row: Split right and Split down as icon buttons on one
+/// line, each with its command's label and chord as its tooltip.
+fn split_row() -> MenuItem {
+	let buttons = MenuChild::new(|ui, slot| {
+		ui!(retain ui, slot =>
+			<span class="tn-mi-btns">
+				<button class="tn-mi-btn" role="menuitem" title={Command::SplitRight.title()}
+					aria-label={Command::SplitRight.label().into_owned()}
+					on:click={|doc: &mut Document, _| super::defer(doc, |app| Command::SplitRight.run(app))}><i:split/></button>
+				<button class="tn-mi-btn" role="menuitem" title={Command::SplitDown.title()}
+					aria-label={Command::SplitDown.label().into_owned()}
+					on:click={|doc: &mut Document, _| super::defer(doc, |app| Command::SplitDown.run(app))}><i:split-down/></button>
+			</span>
+		);
+	});
+	MenuItem::row(stencil_i18n::tr!("core.menus.split"), buttons).lead(Icon::Columns)
 }
 
 /// The pane menu's guesses for the word misspelled under (`x`, `y`) in
@@ -1029,11 +1085,10 @@ fn copy_item(label: &str, text: String) -> MenuItem {
 /// on another tab opens its menu without switching to it: choosing a row
 /// that runs a command on the active tab selects the tab first.
 ///
-/// Rename, tidy title, a link back to the omp chat it runs
-/// (`session_link`), color label, resource limits and Send to
-/// cloud, then new, move (to a side, a session, a window), lock its
-/// session and close. Toggle control `invoker` (the phone's title) opens
-/// and closes it.
+/// Rename (which offers the tidy title), color label, resource limits and
+/// Send to cloud, then new, Move ([`tab_moves`]), lock its session and
+/// close: what acts on the tab itself. Toggle control `invoker` (the
+/// phone's title) opens and closes it.
 pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f32, y: f32) {
 	if invoker.is_some_and(|i| untoggle(app, i)) {
 		return;
@@ -1050,23 +1105,16 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 		return;
 	};
 	let inactive = s.tab().is_none_or(|t| t.id != id);
-	let others = s.space_tabs(space).len() > 1;
 	// The phone shows one block of a split tab at a time, headerless: its
 	// Close block lives here, beside Close tab, which would end them all.
 	let split = super::phone::on(app) && leaves > 1;
 	let locked = s.is_locked(space);
 	let swatches = swatches(id, color);
-	let destinations = session_destinations(app, id);
-	let no_destination = destinations.is_empty();
-	let mut items = vec![item(Command::Rename), item(Command::TidyTabTitle)];
-	// A tab running an omp chat: a link back to it.
-	if Command::CopySessionLink.available(app) {
-		items.push(item(Command::CopySessionLink));
-	}
-	items.extend([
+	let mut items = vec![
+		item(Command::Rename),
 		MenuItem::row(stencil_i18n::tr!("core.menus.color"), swatches).lead(Icon::Palette),
 		MenuItem::separator(),
-	]);
+	];
 	items.extend(limit_rows(app, id));
 	#[cfg(cloud)]
 	let send = send_row(app, limits);
@@ -1085,25 +1133,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 		}
 	}
 	items.extend([MenuItem::separator(), item(Command::NewTab)]);
-	if others {
-		for command in [Command::MoveTabLeft, Command::MoveTabRight] {
-			items.push(
-				MenuItem::new(command.label_in(app))
-					.lead(command.icon())
-					.sub(keycaps(command))
-					.on_click(move |doc: &mut Document| {
-						super::defer(doc, move |app| command.run(app));
-					}),
-			);
-		}
-	}
-	items.push(
-		MenuItem::submenu(stencil_i18n::tr!("core.menus.move_tab_to_session"), destinations)
-			.disabled(no_destination),
-	);
-	if Command::MoveTabToWindow.available(app) {
-		items.push(item(Command::MoveTabToWindow));
-	}
+	items.extend(tab_moves(app, id, inactive));
 	items.push(MenuItem::separator());
 	let lock = if locked {
 		stencil_i18n::tr!("core.menus.unlock_session")
@@ -1125,27 +1155,68 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 		close.label = stencil_i18n::tr!("core.menus.close_tabs", count = picked);
 	}
 	items.push(close);
-	if Command::ReopenClosedTab.available(app) {
-		items.push(item(Command::ReopenClosedTab));
-	}
 	if inactive {
-		for row in &mut items {
-			let Some(run) = row.on_click.take() else {
-				continue;
-			};
-			row.on_click = Some(Rc::new(move |doc: &mut Document| {
-				super::defer(doc, move |app| {
-					if let Some(index) = app.session.tab_index(id) {
-						tabbar::select(app, index);
-					}
-				});
-				run(doc);
-			}));
-		}
+		items = items.into_iter().map(|row| opening(row, id)).collect();
 	}
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
 	draft(app, menu, id);
+}
+
+/// Tab `id`'s Move submenu: a step left and right (up and down in a
+/// column, [`super::vtabs::column`]) among its session's tabs, then every
+/// other session on its host, then another window; nothing with nowhere to
+/// go. The steps and the window act on the open tab: in another tab's menu
+/// (`inactive`) they open it first ([`opening`]).
+fn tab_moves(app: &Tern, id: u64, inactive: bool) -> Option<MenuItem> {
+	let space = app.session.tab_by_id(id)?.space;
+	let on_tab = |row: MenuItem| if inactive { opening(row, id) } else { row };
+	let mut moves = Vec::new();
+	if app.session.space_tabs(space).len() > 1 {
+		let (back, ahead) = if super::vtabs::column(app) {
+			(stencil_i18n::tr!("core.menus.up"), stencil_i18n::tr!("core.menus.down"))
+		} else {
+			(stencil_i18n::tr!("core.menus.left"), stencil_i18n::tr!("core.menus.right"))
+		};
+		moves.extend([
+			on_tab(short(Command::MoveTabLeft, back)),
+			on_tab(short(Command::MoveTabRight, ahead)),
+		]);
+	}
+	let sessions = session_destinations(app, id);
+	if !sessions.is_empty() {
+		if !moves.is_empty() {
+			moves.push(MenuItem::separator());
+		}
+		moves.push(MenuItem::section(stencil_i18n::tr!("core.menus.sessions")));
+		moves.extend(sessions);
+	}
+	if Command::MoveTabToWindow.available(app) {
+		if !moves.is_empty() {
+			moves.push(MenuItem::separator());
+		}
+		moves.push(on_tab(short(
+			Command::MoveTabToWindow,
+			stencil_i18n::tr!("core.menus.to_window"),
+		)));
+	}
+	(!moves.is_empty()).then(|| move_submenu(moves))
+}
+
+/// `row` choosing on tab `id`: its command acts on the open tab, so a click
+/// opens tab `id` first.
+fn opening(mut row: MenuItem, id: u64) -> MenuItem {
+	if let Some(run) = row.on_click.take() {
+		row.on_click = Some(Rc::new(move |doc: &mut Document| {
+			super::defer(doc, move |app| {
+				if let Some(index) = app.session.tab_index(id) {
+					tabbar::select(app, index);
+				}
+			});
+			run(doc);
+		}));
+	}
+	row
 }
 
 /// The menu of session `space`'s head `head` in the vertical tab list:
@@ -1495,34 +1566,37 @@ fn tab_menu_skin(ui: &mut Document, host: NodeId) {
 	]);
 }
 
-/// The tab menu's color swatches: none, then every [`TabColor`],
-/// `current` checked. A click labels the tab that opened the menu.
+/// The tab menu's color swatches: every [`TabColor`], `current` checked. A
+/// click labels the tab that opened the menu; on the checked one it takes
+/// the color off (as Finder's tag colors do), its × showing under the
+/// pointer.
 fn swatches(id: u64, current: Option<TabColor>) -> MenuChild {
 	MenuChild::new(move |ui, slot| {
-		let colors = std::iter::once(None).chain(TabColor::ALL.map(Some));
 		let label = |color| match color {
-			None => stencil_i18n::tr!("core.menus.no_color"),
-			Some(TabColor::Red) => stencil_i18n::tr!("core.menus.swatch_red"),
-			Some(TabColor::Orange) => stencil_i18n::tr!("core.menus.swatch_orange"),
-			Some(TabColor::Yellow) => stencil_i18n::tr!("core.menus.swatch_yellow"),
-			Some(TabColor::Green) => stencil_i18n::tr!("core.menus.swatch_green"),
-			Some(TabColor::Teal) => stencil_i18n::tr!("core.menus.swatch_teal"),
-			Some(TabColor::Blue) => stencil_i18n::tr!("core.menus.swatch_blue"),
-			Some(TabColor::Purple) => stencil_i18n::tr!("core.menus.swatch_purple"),
-			Some(TabColor::Pink) => stencil_i18n::tr!("core.menus.swatch_pink"),
+			TabColor::Red => stencil_i18n::tr!("core.menus.swatch_red"),
+			TabColor::Orange => stencil_i18n::tr!("core.menus.swatch_orange"),
+			TabColor::Yellow => stencil_i18n::tr!("core.menus.swatch_yellow"),
+			TabColor::Green => stencil_i18n::tr!("core.menus.swatch_green"),
+			TabColor::Teal => stencil_i18n::tr!("core.menus.swatch_teal"),
+			TabColor::Blue => stencil_i18n::tr!("core.menus.swatch_blue"),
+			TabColor::Purple => stencil_i18n::tr!("core.menus.swatch_purple"),
+			TabColor::Pink => stencil_i18n::tr!("core.menus.swatch_pink"),
 		};
+		let remove = stencil_i18n::tr!("core.menus.remove_color");
 		let host = ui!(retain ui, slot =>
 			<span class="tn-tc-sws">
-				for color in colors, key = color.map_or("none", TabColor::key) {
-					<button class="tn-tc-sw" class:on={color == current}
-						data-tc={color.map_or("none", TabColor::key)} role="menuitemradio"
-						aria-checked={(color == current).to_string()} aria-label={label(color)} title={label(color)}
+				for color in TabColor::ALL, key = color.key() {
+					<button class="tn-tc-sw" class:on={Some(color) == current}
+						data-tc={color.key()} role="menuitemcheckbox"
+						aria-checked={(Some(color) == current).to_string()} aria-label={label(color)}
+						title={if Some(color) == current { remove.clone() } else { label(color) }}
 						on:click={move |doc: &mut Document, _| {
+							let pick = (Some(color) != current).then_some(color);
 							super::defer(doc, move |app| {
-								app.session.color_tab(id, color);
+								app.session.color_tab(id, pick);
 								app.render();
 							});
-						}}/>
+						}}><i:x/></button>
 				}
 			</span>
 		);
@@ -1538,13 +1612,19 @@ pub fn rename(app: &mut Tern) {
 	}
 }
 
-/// Opens the shared rename field for a tab, active or not, at its card.
+/// Opens the shared rename field for a tab, active or not, at its card,
+/// offering the name Tidy tab title would give it
+/// ([`crate::session::Session::tidy_name`]) when that is another.
 fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 	close(app);
 	let Some(tab) = app.session.tab_by_id(id) else {
 		return;
 	};
 	let current = app.session.tab_title(tab);
+	let tidy = app
+		.session
+		.tidy_name(id)
+		.filter(|name| !name.is_empty() && *name != current);
 	open_rename(
 		app,
 		&stencil_i18n::tr!("core.menus.rename_tab_2"),
@@ -1552,6 +1632,7 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 		&stencil_i18n::tr!("core.menus.empty_follows_the_pane"),
 		anchor,
 		Renaming::Tab(id),
+		tidy,
 	);
 }
 
@@ -1570,6 +1651,7 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 		&stencil_i18n::tr!("core.menus.empty_keeps_the_name"),
 		anchor,
 		Renaming::Session(id),
+		None,
 	);
 }
 
@@ -1591,6 +1673,7 @@ pub fn rename_host(
 		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
 		anchor,
 		Renaming::Host(id),
+		None,
 	);
 }
 
@@ -1611,6 +1694,7 @@ pub fn rename_saved_host(
 		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
 		anchor,
 		Renaming::Saved(spec),
+		None,
 	);
 }
 
@@ -1625,10 +1709,13 @@ pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
 		&stencil_i18n::tr!("core.menus.empty_cancels"),
 		anchor,
 		Renaming::Profile(id),
+		None,
 	);
 }
 
-/// The rename field titled `title` holding `current`, under `anchor`.
+/// The rename field titled `title` holding `current`, under `anchor`;
+/// `tidy`, a name it suggests under the input (a tab's tidy title), which a
+/// click saves while the input keeps the keys.
 fn open_rename(
 	app: &mut Tern,
 	title: &str,
@@ -1636,6 +1723,7 @@ fn open_rename(
 	empty: &str,
 	anchor: NodeId,
 	target: Renaming,
+	tidy: Option<String>,
 ) {
 	app.menus.opener = opener(app);
 	let origin = if app.ui.contains(anchor) {
@@ -1655,6 +1743,24 @@ fn open_rename(
 		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
 			<div class="tn-rename-t">{title.to_owned()}</div>
 			<div ref={&mut field}></div>
+			if let Some(name) = tidy {
+				<button class="tn-rename-tidy" title={Command::TidyTabTitle.label().into_owned()}
+					on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}
+					on:click={{
+						let name = name.clone();
+						move |doc: &mut Document, _: &mut Event| {
+							let name = name.clone();
+							super::defer(doc, move |app| {
+								if let Some(pop) = app.menus.rename {
+									rename_commit(app, pop, &name);
+								}
+							});
+						}
+					}}>
+					<i:wand/>
+					<span>{name.clone()}</span>
+				</button>
+			}
 			<div class="tn-rename-s">
 				<span><span class="kbd">"↵"</span>"save"</span>
 				<span><span class="kbd">"esc"</span>"cancel"</span>

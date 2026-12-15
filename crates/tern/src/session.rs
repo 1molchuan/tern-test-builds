@@ -3367,13 +3367,21 @@ impl Session {
 		}
 	}
 
-	/// Names the active tab after its panes (Tidy tab title): the focused
-	/// pane's [`program::tidy`] label, then another pane's when it differs
-	/// (`nvim notes.md · btop`). Returns the name and the title it replaced;
-	/// renaming undoes it.
+	/// Names the active tab after its panes (Tidy tab title, [`Self::tidy_name`]).
+	/// Returns the name and the title it replaced; renaming undoes it.
 	pub fn tidy_tab_title(&mut self) -> Option<(String, String)> {
 		let tab = self.tab()?;
 		let before = self.tab_title(tab);
+		let name = self.tidy_name(tab.id)?;
+		self.rename_tab(Some(&name));
+		Some((name, before))
+	}
+
+	/// What Tidy tab title names tab `id`: the focused pane's
+	/// [`program::tidy`] label, then another pane's when it differs (`nvim
+	/// notes.md · btop`). The rename field offers it too (`view::menus`).
+	pub fn tidy_name(&self, id: u64) -> Option<String> {
+		let tab = self.tab_by_id(id)?;
 		let mut labels: Vec<String> = Vec::new();
 		let order = std::iter::once(tab.focus).chain(tab.root.leaves());
 		for label in order.filter_map(|id| self.pane(id)).map(program::tidy) {
@@ -3382,9 +3390,7 @@ impl Session {
 			}
 		}
 		labels.truncate(2);
-		let name = labels.join(" · ");
-		self.rename_tab(Some(&name));
-		Some((name, before))
+		Some(labels.join(" · "))
 	}
 
 	/// Wakes the session to consume its updates.

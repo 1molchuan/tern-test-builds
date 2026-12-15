@@ -819,11 +819,19 @@ impl Pane {
 	/// Whether the pane shows an omp chat: its program's live surface speaks
 	/// omp's dialect ([`stencil_term::Surface::speaks_omp`]).
 	pub fn shows_omp(&self) -> bool {
-		self
-			.term
-			.as_ref()
-			.and_then(|t| t.screen().surfaces().live())
-			.is_some_and(stencil_term::Surface::speaks_omp)
+		self.live_surface().is_some_and(stencil_term::Surface::speaks_omp)
+	}
+
+	/// Whether the pane shows a chat (omp's, an ACP agent's): its program's
+	/// live surface is a chat session ([`stencil_term::Surface::chat`]),
+	/// standing over the terminal's grid and scrollback.
+	pub fn shows_chat(&self) -> bool {
+		self.live_surface().is_some_and(stencil_term::Surface::chat)
+	}
+
+	/// Its program's live surface ([`stencil_term::Surfaces::live`]).
+	fn live_surface(&self) -> Option<&stencil_term::Surface> {
+		self.term.as_ref().and_then(|t| t.screen().surfaces().live())
 	}
 
 	/// What to call the pane: the program's [`title`](Self::title), else the

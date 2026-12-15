@@ -1,4 +1,4 @@
-# A right click on a tab that isn't open: its menu (with Move to Session) opens and the open tab stays open.
+# A right click on a tab that isn't open: its menu (Move listing the other session) opens and the open tab stays open.
 ready
 session rename "design"
 tab new

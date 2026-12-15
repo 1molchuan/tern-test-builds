@@ -1,7 +1,7 @@
 //! Links to omp sessions.
 //!
-//! Copy link to session (an omp chat's pane menu, its tab's menu, the
-//! palette, ⌥⇧⌘C) puts `tern://omp?…` ([`Link`]) on the clipboard: as text,
+//! Copy link to chat (an omp chat's pane menu, the palette, ⌥⇧⌘C) puts
+//! `tern://omp?…` ([`Link`]) on the clipboard: as text,
 //! and as a link named after the chat for notes that keep rich text. The
 //! link names the session file omp reported (what `omp --resume` takes) and
 //! the pane it ran in, by its daemon's id, with its host by name when that
@@ -139,8 +139,8 @@ fn runs_omp(pane: &Pane) -> bool {
 }
 
 /// The pane of the active tab a link names: the focused one when it runs
-/// omp, else the tab's first that does (Copy link to session's from the tab
-/// menu, the palette and its keys).
+/// omp, else the tab's first that does (Copy link to chat's from the
+/// palette and its keys).
 pub fn tab_pane(app: &Tern) -> Option<u64> {
 	let tab = app.session.tab()?;
 	std::iter::once(tab.focus)
@@ -149,7 +149,7 @@ pub fn tab_pane(app: &Tern) -> Option<u64> {
 }
 
 /// Whether pane `id` runs an omp chat a link can name (the pane menu offers
-/// Copy link to session).
+/// Copy link to chat).
 pub fn shows(app: &Tern, id: u64) -> bool {
 	app.session.pane(id).is_some_and(runs_omp)
 }

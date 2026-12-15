@@ -7695,50 +7695,8 @@ vi = "Làm gọn tiêu đề thẻ"
 zh-Hans = "整理标签页标题"
 zh-Hant = "整理分頁標題"
 
-[core.commands.copy_session_link]
-en = "Copy link to session"
-ar = "انسخ رابط الجلسة"
-bg = "Копирай връзката към сесията"
-bn = "সেশনের লিংক কপি করুন"
-cs = "Zkopírovat odkaz na relaci"
-da = "Kopiér link til session"
-de = "Link zur Sitzung kopieren"
-el = "Αντιγραφή συνδέσμου συνεδρίας"
-es = "Copiar enlace a la sesión"
-et = "Kopeeri seansi link"
-fa = "کپی پیوند نشست"
-fi = "Kopioi linkki istuntoon"
-fil = "Kopyahin ang link sa session"
-fr = "Copier le lien vers la session"
-he = "העתקת קישור לסשן"
-hi = "सत्र का लिंक कॉपी करें"
-hr = "Kopiraj poveznicu na sesiju"
-hu = "Munkamenet hivatkozásának másolása"
-id = "Salin tautan ke sesi"
-it = "Copiare il link alla sessione"
-ja = "セッションへのリンクをコピー"
-kk = "Сеанс сілтемесін көшіру"
-ko = "세션 링크 복사"
-lt = "Kopijuoti seanso nuorodą"
-ms = "Salin pautan ke sesi"
-nb = "Kopier lenke til økten"
-nl = "Link naar sessie kopiëren"
-pl = "Kopiuj link do sesji"
-pt-BR = "Copiar link da sessão"
-pt-PT = "Copiar ligação da sessão"
-ro = "Copiază linkul către sesiune"
-ru = "Скопировать ссылку на сеанс"
-si = "සැසියට සබැඳිය පිටපත් කරන්න"
-sk = "Kopírovať odkaz na reláciu"
-sr = "Копирај везу до сесије"
-sv = "Kopiera länk till sessionen"
-th = "คัดลอกลิงก์ไปยังเซสชัน"
-tr = "Oturum bağlantısını kopyala"
-uk = "Копіювати посилання на сеанс"
-ur = "سیشن کا لنک کاپی کریں"
-vi = "Sao chép liên kết tới phiên"
-zh-Hans = "复制会话链接"
-zh-Hant = "複製工作階段連結"
+[core.commands.copy_chat_link]
+en = "Copy link to chat"
 
 [core.commands.record_pane]
 en = "Record pane"
@@ -18315,50 +18273,50 @@ vi = "Sao chép mã nguồn SVG"
 zh-Hans = "复制 SVG 源码"
 zh-Hant = "複製 SVG 原始碼"
 
-[core.menus.restore_pane]
-en = "Restore pane"
-ar = "استعادة الجزء"
-bg = "Възстанови панела"
-bn = "প্যান পুনরুদ্ধার করুন"
-cs = "Obnovit panel"
-da = "Gendan panel"
-de = "Bereich wiederherstellen"
-el = "Επαναφορά τμήματος παραθύρου"
-es = "Restaurar panel"
-et = "Taasta paan"
-fa = "بازگرداندن بخش"
-fi = "Palauta ruutu"
-fil = "Ibalik ang pane"
-fr = "Restaurer le volet"
-he = "שחזור חלונית"
-hi = "पेन बहाल करें"
-hr = "Vrati okno"
-hu = "Panel visszaállítása"
-id = "Pulihkan panel"
-it = "Ripristinare il riquadro"
-ja = "ペインを元に戻す"
-kk = "Тақтаны қалпына келтіру"
-ko = "페인 복원"
-lt = "Atkurti sritį"
-ms = "Pulihkan anak tetingkap"
-nb = "Gjenopprett panel"
-nl = "Deelvenster herstellen"
-pl = "Przywróć panel"
-pt-BR = "Restaurar painel"
-pt-PT = "Restaurar painel"
-ro = "Restaurează panoul"
-ru = "Восстановить панель"
-si = "පැනලය යළි පිහිටුවන්න"
-sk = "Obnoviť panel"
-sr = "Врати окно"
-sv = "Återställ panel"
-th = "คืนค่าพาเนล"
-tr = "Bölmeyi geri yükle"
-uk = "Відновити панель"
-ur = "پین بحال کریں"
-vi = "Khôi phục khung"
-zh-Hans = "恢复窗格"
-zh-Hant = "恢復窗格"
+[core.menus.zoom]
+en = "Zoom"
+
+[core.menus.restore]
+en = "Restore"
+
+[core.menus.split]
+en = "Split"
+
+[core.menus.move]
+en = "Move"
+
+[core.menus.to_tab]
+en = "Tab…"
+
+[core.menus.to_session]
+en = "Session…"
+
+[core.menus.to_window]
+en = "Window…"
+
+[core.menus.sessions]
+en = "Sessions"
+
+[core.menus.left]
+en = "Left"
+
+[core.menus.right]
+en = "Right"
+
+[core.menus.up]
+en = "Up"
+
+[core.menus.down]
+en = "Down"
+
+[core.menus.park]
+en = "Park"
+
+[core.menus.record]
+en = "Record"
+
+[core.menus.close]
+en = "Close"
 
 [core.menus.stop_recording]
 en = "Stop recording"
@@ -19395,50 +19353,8 @@ vi = "Đóng thẻ"
 zh-Hans = "关闭标签页"
 zh-Hant = "關閉分頁"
 
-[core.menus.no_color]
-en = "No color"
-ar = "بلا لون"
-bg = "Без цвят"
-bn = "রং নেই"
-cs = "Bez barvy"
-da = "Ingen farve"
-de = "Keine Farbe"
-el = "Χωρίς χρώμα"
-es = "Sin color"
-et = "Värvita"
-fa = "بدون رنگ"
-fi = "Ei väriä"
-fil = "Walang kulay"
-fr = "Sans couleur"
-he = "ללא צבע"
-hi = "कोई रंग नहीं"
-hr = "Bez boje"
-hu = "Nincs szín"
-id = "Tanpa warna"
-it = "Nessun colore"
-ja = "色なし"
-kk = "Түссіз"
-ko = "색상 없음"
-lt = "Be spalvos"
-ms = "Tiada warna"
-nb = "Ingen farge"
-nl = "Geen kleur"
-pl = "Bez koloru"
-pt-BR = "Sem cor"
-pt-PT = "Sem cor"
-ro = "Fără culoare"
-ru = "Без цвета"
-si = "වර්ණයක් නැත"
-sk = "Bez farby"
-sr = "Без боје"
-sv = "Ingen färg"
-th = "ไม่มีสี"
-tr = "Renk yok"
-uk = "Без кольору"
-ur = "کوئی رنگ نہیں"
-vi = "Không màu"
-zh-Hans = "无颜色"
-zh-Hant = "無顏色"
+[core.menus.remove_color]
+en = "Remove color"
 
 [core.menus.swatch_red]
 en = "Red"
