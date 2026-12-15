@@ -32,6 +32,10 @@ filter = '''
     | (package(stencil-canvas) & test(/^export::tests::(shared_device_regressions|png_of_a_huge_document_is_clamped)$/))
     | (package(stencil-text) & test(/opentype_svg_glyphs_draw_in_color_on_the_gpu/))
     | (package(stencil-tern) & test(/^view::(carly::canvas::tests::a_shot_maps|annotate::tests::)/))
+    | (package(stencil-tern) & binary(=it) & (
+        test(/^(av_view|cross_session|dock_ask|draft|files_width|mission_blocks|monochrome)::/)
+        | test(/^(pane_resize|park_dodge|pdf_view|plan_doc|quick_chat|read_dwell|tab_faces|touch_select)::/)
+    ))
 '''
 test-group = "gpu"
 
