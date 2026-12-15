@@ -230,6 +230,7 @@ versions (`src/changelog.rs`).
 
 - Scrolling no longer stutters when the focused chat composer moves out of view in a large workspace
 - Switching to a tab no longer rearranges its chats after they show: a folded composer no longer opens and snaps shut, and replies that came in while the tab was hidden no longer fade in
+- Replies no longer jump up a line and back while they stream in, as when a code block closes or a list starts under a paragraph
 - Switching between omp agents no longer flashes a blank chat or leaves the previous agent's timer at the edge of the pane
 - Bash previews show the last lines of output right away instead of sometimes staying blank until expanded
 - Icons in compaction dividers (such as the ❄ of a cold-resume Spotlit) sit centered instead of a pixel low, and icons right after a word keep a space from it
