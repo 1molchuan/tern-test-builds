@@ -15,10 +15,10 @@ use crate::session::hosts;
 /// this machine's daemon id itself.
 const LUA_PACKED: u64 = 1 << 52;
 /// Where a packed Lua id's host slot sits.
-const LUA_HOST: u32 = 44;
+const LUA_HOST: u32 = 46;
 /// Where a packed Lua id's connection block sits: a daemon id is the block
 /// a connection's welcome gave it (high 32 bits) and its place in that block.
-const LUA_BLOCK: u32 = 24;
+const LUA_BLOCK: u32 = 20;
 /// The connection block bits a packed Lua id keeps.
 const LUA_BLOCKS: u64 = (1 << (LUA_HOST - LUA_BLOCK)) - 1;
 /// The place bits a packed Lua id keeps.
@@ -28,9 +28,11 @@ const LUA_PLACES: u64 = (1 << LUA_BLOCK) - 1;
 ///
 /// Pane or tab id `id` as a Lua number below 2^53, so exact in a double.
 /// This machine's ids go as its daemon (and `tern ls`) has them. A remote
-/// host's are packed above [`LUA_PACKED`]: its slot, the low 20 bits of the
-/// connection block and the low 24 bits of the place in it, which hold
-/// every id until its daemon has welcomed a million windows.
+/// host's are packed above [`LUA_PACKED`]: its slot (6 bits; hosts take the
+/// first free slot), the low 26 bits of the connection block and the low 20
+/// bits of the place in it. Every `tern` command and window that connects
+/// takes a block, so a long-lived daemon's blocks outgrow 20 bits; 26 hold
+/// 67 million connections, 20 a million panes per connection.
 pub fn lua_id(id: u64) -> i64 {
 	let (host, native) = (hosts::host_of(id), hosts::native(id));
 	let id = if host == hosts::LOCAL && native < LUA_PACKED {
@@ -48,7 +50,7 @@ pub fn app_id(n: i64) -> u64 {
 	if n < LUA_PACKED {
 		return hosts::tagged(hosts::LOCAL, n);
 	}
-	let host = hosts::HostId::try_from((n >> LUA_HOST) & 0xff).unwrap_or(hosts::LOCAL);
+	let host = hosts::HostId::try_from((n >> LUA_HOST) & 0x3f).unwrap_or(hosts::LOCAL);
 	let block = (n >> LUA_BLOCK) & LUA_BLOCKS;
 	hosts::tagged(host, (block << 32) | (n & LUA_PLACES))
 }
@@ -103,7 +105,9 @@ mod tests {
 			(0xf_ffff << 32) | 7,
 			hosts::tagged(1, 5),
 			hosts::tagged(3, (0x10d2 << 32) | 2),
-			hosts::tagged(255, (0xf_ffff << 32) | 0xff_ffff),
+			(0x7268d7 << 32) | 3,
+			hosts::tagged(1, (0x7268d7 << 32) | 5),
+			hosts::tagged(63, (0x3ff_ffff << 32) | 0xf_ffff),
 		] {
 			let n = lua_id(id);
 			assert!((0..1 << 53).contains(&n), "{id:#x} → {n:#x} is not exact in a double");
