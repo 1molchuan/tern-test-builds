@@ -527,6 +527,17 @@ pub(super) fn drag(
 	};
 	set_selection(doc, Some(Selection { anchor, focus }));
 }
+/// Extends a text selection drag to what lies under the pointer after the
+/// content scrolled beneath it (a wheel, its glide or momentum while the
+/// button is held), as a move there would.
+pub(super) fn follow_scroll(doc: &mut Document) {
+	let (Some(Drag::Text { unit, origin }), Some(pos)) = (doc.input.drag, doc.input.pointer) else {
+		return;
+	};
+	if let Some(hit) = paint::hit_test(doc, pos[0], pos[1]) {
+		drag(doc, hit, unit, origin, pos);
+	}
+}
 
 /// Anchor/focus when extending a word or paragraph selection `origin` to the
 /// unit `(a, b)` under the pointer.

@@ -6738,6 +6738,44 @@ fn a_selection_drag_past_a_scroller_edge_autoscrolls_it() {
 	send_real(&mut app, release_at(50.0, 5.0));
 }
 
+/// Wheeling a scroller while a selection drag holds the button still extends
+/// the selection to the text scrolled under the pointer, without a move.
+#[test]
+fn wheeling_during_a_selection_drag_extends_it_to_the_text_under_the_pointer() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"wheel-select.css",
+		"html,body{ margin:0 }.p{width:200px;height:40px;overflow-y:auto;white-space:pre}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::Div);
+	app.ui.add_class(p, "p");
+	let text: String = (0..40).map(|i| format!("line {i}\n")).collect();
+	app.ui.append_text(p, &text);
+	app.ui.update(0.0);
+	send_real(&mut app, press_at(2.0, 5.0));
+	send_real(&mut app, move_at(30.0, 30.0));
+	let before = selection_text(&app.ui).len();
+	send_real(&mut app, InputEvent::Wheel {
+		x: 30.0,
+		y: 30.0,
+		dx: 0.0,
+		dy: 200.0,
+		precise: true,
+		phase: ScrollPhase::Changed,
+		momentum: ScrollPhase::None,
+		mods: Modifiers::default(),
+	});
+	app.ui.update(16.0);
+	assert!(app.ui.node(p).scroll[1] > 0.0, "the wheel scrolled the box");
+	assert!(
+		selection_text(&app.ui).len() > before,
+		"the selection followed the text scrolled under the still pointer"
+	);
+	send_real(&mut app, release_at(30.0, 30.0));
+}
+
 #[test]
 fn typed_views_match_their_kinds_and_wheel_writes_back() {
 	let node = NodeId::default();

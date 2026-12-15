@@ -1641,6 +1641,9 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	let wheeling = wheel_smooth::tick(doc);
 	let settling = snap::tick(doc);
 	let smoothing = smooth::tick(doc);
+	if moving || wheeling || settling || smoothing {
+		select::follow_scroll(doc);
+	}
 	let autoscrolling = autoscroll::tick(doc);
 	let fading = scroll::tick(doc);
 	let mut caret_fading = false;

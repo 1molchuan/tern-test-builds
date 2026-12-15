@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 - `tern remote serve` no longer keeps a CPU core at 100% after its connection moves between a direct path and the relay
 - Binding Ctrl+Shift+1–9 or Alt+1–9 (⌘1–9 or ⌥1–9 on Mac) to another command takes the key from Show tab by number with an Undo, instead of the tab still answering
 - The account menu's shortcuts look like other menus', and tooltips on Windows and Linux spell shortcuts as Ctrl+Shift+J instead of running the keys together
+- Scrolling with the wheel or trackpad while dragging a selection extends it to the text that scrolls under the pointer
 
 #### omp & agent chats
 

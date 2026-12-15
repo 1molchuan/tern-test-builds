@@ -9,6 +9,7 @@ use super::{
 	EventKind, Modifiers, ScrollPhase,
 	dispatch::{dispatch, element_of, queue},
 	pointer::{self, PointerInput},
+	select,
 	smooth::{self, Curve},
 	snap::{self, Strategy},
 	swipe, wheel_smooth,
@@ -739,9 +740,16 @@ pub(super) fn wheel(doc: &mut Document, hit: impl Fn(&Document) -> Hits, wheel: 
 	if event.delta != wheel.delta {
 		swipe::refuse(doc);
 		let redirected = Wheel { delta: event.delta, ..wheel };
-		return scroll_default(doc, target, &redirected).0 || ran;
+		let scrolled = scroll_default(doc, target, &redirected).0;
+		if scrolled {
+			select::follow_scroll(doc);
+		}
+		return scrolled || ran;
 	}
 	let (scrolled, rest) = scroll_default(doc, target, &wheel);
+	if scrolled {
+		select::follow_scroll(doc);
+	}
 	ran |= swipe::offer(doc, target, &wheel, rest);
 	scrolled || ran
 }
