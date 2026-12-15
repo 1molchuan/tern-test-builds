@@ -211,6 +211,7 @@ versions (`src/changelog.rs`).
 - Long agent chats no longer lose their newest messages past the memory budget while older tool cards are still running
 - Numbered lists in agent questions keep items 10 and up on one line
 - In the Spine chat style, the context bar spans only the composer instead of running to the window's edges
+- Pasting a screenshot into the draft editor attaches the image even when the clipboard also contains text
 - In the Spine chat style, Hermes, Claude Code, Codex and Antigravity chats lay their composer on the same strip as omp's, its draft and bar lined up with the chat, instead of flush against the pane's edge
 - `/fork` works again in agent chats restored after a session daemon restart in PowerShell or Nushell, and opens in the shell you picked in Settings
 - Pages omp opens for you, such as an MCP server's sign-in, open in your default browser when Settings › General › Links says so

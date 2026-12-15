@@ -384,36 +384,40 @@ fn a_tldraw_copy_is_an_attachment_not_markup_in_the_draft() {
 
 #[test]
 fn a_picture_pasted_into_the_draft_lands_at_its_caret_once_the_program_attaches_it() {
-	let mut session = open_attached("draft-paste");
-	let opened = text(&mut session);
 	let dir = tempfile::tempdir().expect("a temporary directory");
 	let mut png = Vec::new();
 	stencil_image::encode_png(1, 1, &[stencil_color::Rgba8::new(9, 8, 7, 255)], &mut png)
 		.expect("a PNG");
 	let shot = dir.path().join("shot.png");
 	std::fs::write(&shot, &png).expect("written");
-	let clipboard = format!("clipboard flavor image/png {:?}", shot.display().to_string());
-	for line in [clipboard.as_str(), "key Meta+v", "wait 100"] {
-		run(&mut session, line);
-	}
-	assert_eq!(text(&mut session), opened, "nothing lands before the program takes it");
-	assert_eq!(
-		state(&mut session)["draft"]["attachments"]["waiting"],
-		true,
-		"the picture went to the program, which has yet to take it"
-	);
-	// omp attaches it: its next frame shows the label in the composer and a
-	// third chip.
 	let path = checkout::crate_dir().join(ATTACHED);
 	let play = format!("surface-play {:?} from 1 until 2", path.display().to_string());
-	for line in [play.as_str(), "wait 300"] {
-		run(&mut session, line);
+	for (name, flavors) in [
+		("draft-paste", "flavor image/png"),
+		("draft-paste-with-text", "text \"Text from the screenshot\" flavor public.png"),
+	] {
+		let mut session = open_attached(name);
+		let opened = text(&mut session);
+		let clipboard = format!("clipboard {flavors} {:?}", shot.display().to_string());
+		for line in [clipboard.as_str(), "key Meta+v", "wait 100"] {
+			run(&mut session, line);
+		}
+		assert_eq!(text(&mut session), opened, "{name}: no fallback text in the draft");
+		assert_eq!(
+			state(&mut session)["draft"]["attachments"]["waiting"],
+			true,
+			"{name}: the program can read the attachment"
+		);
+		// omp attaches the picture and emits the label and a third chip.
+		for line in [play.as_str(), "wait 300"] {
+			run(&mut session, line);
+		}
+		let draft = state(&mut session)["draft"].clone();
+		let want = format!("{opened} {IMG} #3 ");
+		assert_eq!(draft["text"], want.as_str(), "the label at the caret: {draft}");
+		assert_eq!(draft["caret"], want.len(), "the caret after it: {draft}");
+		let cards_now = cards(&mut session);
+		assert_eq!(cards_now.len(), 3, "its card joins the strip: {cards_now:?}");
+		assert_eq!(cards_now[2]["gone"], false);
 	}
-	let draft = state(&mut session)["draft"].clone();
-	let want = format!("{opened} {IMG} #3 ");
-	assert_eq!(draft["text"], want.as_str(), "the label at the caret: {draft}");
-	assert_eq!(draft["caret"], want.len(), "the caret after it: {draft}");
-	let cards_now = cards(&mut session);
-	assert_eq!(cards_now.len(), 3, "its card joins the strip: {cards_now:?}");
-	assert_eq!(cards_now[2]["gone"], false);
 }

@@ -39,6 +39,7 @@ use std::cmp::Reverse;
 
 use stencil_code::{Atom, AtomHover, AtomKind, Mode};
 use stencil_editor::{FileHandle, Position};
+use stencil_filetype::clipboard::sniff_picture;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
@@ -923,11 +924,18 @@ pub fn paste(
 		super::super::window::paste_canvas(app, pane, canvas);
 		return true;
 	}
-	if data.files.is_empty()
-		&& (data.text.as_deref().is_some_and(|text| !text.is_empty())
-			|| (data.image.is_none() && data.custom.is_empty()))
-	{
-		return false;
+	if data.files.is_empty() && data.image.is_none() {
+		let attachment = if data.text.as_deref().is_some_and(|text| !text.is_empty()) {
+			data
+				.custom
+				.iter()
+				.any(|(_, bytes)| sniff_picture(bytes).is_some())
+		} else {
+			!data.custom.is_empty()
+		};
+		if !attachment {
+			return false;
+		}
 	}
 	watch(app);
 	super::super::window::paste_pane(app, pane, data);
@@ -956,8 +964,7 @@ fn dropped(doc: &mut stencil_ui::Document, ev: &mut Event) {
 		.blobs
 		.iter()
 		.filter_map(|b| {
-			stencil_filetype::clipboard::sniff_picture(&b.bytes)
-				.map(|kind| (kind.mime().to_owned(), b.bytes.to_vec()))
+			sniff_picture(&b.bytes).map(|kind| (kind.mime().to_owned(), b.bytes.to_vec()))
 		})
 		.collect();
 	if files.is_empty() && pictures.is_empty() {
