@@ -25476,6 +25476,12 @@ vi = "Tự động cập nhật"
 zh-Hans = "自动更新"
 zh-Hant = "自動更新"
 
+[core.update_view.update_tools_automatically]
+en = "Update omp, ovnfs and ABKit automatically"
+
+[core.update_view.show_whats_new_after_updating]
+en = "Show What's new after updating"
+
 [core.update_view.downloading]
 en = "Downloading…"
 ar = "جارٍ التنزيل…"

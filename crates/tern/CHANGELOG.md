@@ -46,6 +46,8 @@ versions (`src/changelog.rs`).
 - A board card's details show its whole title and all of its notes, growing with the text, instead of cutting them off in a small box
 - Report issue or feature request… has an Include Tern's recent log checkbox, so you can send a report without your log
 - In a git checkout, Files, Changes and Branches & Tags are one-click tabs under the Files header again; Settings › Files › View tabs turns the title dropdown back on
+- Settings › General › Updates can turn off automatic updates of omp, ovnfs and ABKit; Tern keeps managing them and installs a new build when you choose Check for updates
+- Settings › General › Updates can stop the release notes from opening after Tern updates; the palette's What's new still shows them
 
 #### omp & agent chats
 

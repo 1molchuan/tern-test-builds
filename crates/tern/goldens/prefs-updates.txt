@@ -1,0 +1,7 @@
+# Settings search for "update" lists General's Updates switches: Update automatically (Tern
+# itself), Update omp, ovnfs and ABKit automatically (off, Tern keeps managing them and only
+# their Check for updates installs a newer build) and Show What's new after updating (off, an
+# update opens no release notes; the palette's What's new still does), each on, with its line.
+ready
+prefs search "update"
+shot prefs-updates

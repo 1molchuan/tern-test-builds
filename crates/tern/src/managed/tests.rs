@@ -1009,7 +1009,7 @@ fn a_window_reports_the_offer_once_when_it_claims_it() {
 		let thread = stencil_thread::Builder::new("tern-omp", stencil_thread::Qos::User)
 			.spawn(move || {
 				let wake = Wake::Noop;
-				run(Some(root), "http://127.0.0.1:9", NOWHERE, &rx, &tx, &wake);
+				run(Some(root), "http://127.0.0.1:9", NOWHERE, true, &rx, &tx, &wake);
 			})
 			.expect("spawn");
 		// The thread reports before it waits for work; no work ends it.
@@ -1025,6 +1025,23 @@ fn a_window_reports_the_offer_once_when_it_claims_it() {
 	assert!(root.load().offered);
 	let second = start(&root);
 	assert_eq!(second.offer, None, "{second:?}");
+}
+
+#[test]
+fn turning_tool_updates_off_stops_the_scheduled_checks_only() {
+	let now = update::CHECK_EVERY.as_secs() * 3;
+	let stale = State { managed: true, checked: 0, ..State::default() };
+	assert!(stale.due(now, true, false));
+	assert!(!stale.due(now, false, false), "off: nothing checks on its own");
+	assert!(!stale.due(now, false, true), "a past Check for updates left nothing waiting");
+	let waiting = State {
+		waiting: Some(update::PatchWait { build: String::from("19.5.0"), since: now }),
+		..stale.clone()
+	};
+	assert!(waiting.due(now, false, true), "the update a Check for updates found goes on");
+	assert!(!waiting.due(now, false, false), "one left by an earlier scheduled check doesn't");
+	let unmanaged = State { managed: false, ..stale };
+	assert!(!unmanaged.due(now, true, true));
 }
 
 /// What a native executable starts with here ([`native`]).

@@ -43,7 +43,8 @@
 //!
 //! The [`Manager`] thread asks `GET /api/products/omp/latest/{target}?
 //! channel=stable&from_version=<installed>` (omp is public: no token) at the
-//! updater's cadence ([`update::CHECK_EVERY`]) once Tern manages omp, and
+//! updater's cadence ([`update::CHECK_EVERY`]) once Tern manages omp (only
+//! when asked, Check for updates, with `Settings::update_tools` off), and
 //! installs a newer version only, never an older one unless the installed
 //! one was yanked (`versions/{installed}` answers `404 no_build`, [`yanked`]):
 //! a build the service took back is replaced by its newest. It installs from
@@ -546,9 +547,13 @@ struct State {
 impl State {
 	/// Whether a window checks at `now` (Unix seconds) on its schedule: Tern
 	/// manages omp, and the last check is [`update::CHECK_EVERY`] old or an
-	/// update waits for its patch.
-	const fn due(&self, now: u64) -> bool {
-		self.managed
+	/// update waits for its patch, when scheduled checks are on (`auto`);
+	/// off, only to go on with an update waiting for its patch that the
+	/// user's Check for updates found (`asked`).
+	const fn due(&self, now: u64, auto: bool, asked: bool) -> bool {
+		let scheduled = auto || (asked && self.waiting.is_some());
+		scheduled
+			&& self.managed
 			&& (self.waiting.is_some() || now.abs_diff(self.checked) >= update::CHECK_EVERY.as_secs())
 	}
 
@@ -1832,6 +1837,8 @@ enum Job {
 	Check,
 	/// Stop managing omp.
 	Stop,
+	/// Scheduled checks on or off (`Settings::update_tools`).
+	Auto(bool),
 }
 
 /// The omp manager: a thread that installs, checks and stops, reporting
@@ -1845,17 +1852,25 @@ pub struct Manager {
 }
 
 impl Manager {
-	/// Starts `tool`'s manager; `wake` wakes the window when the report
-	/// changes.
+	/// Starts `tool`'s manager, checking on its schedule when `auto`; `wake`
+	/// wakes the window when the report changes.
 	///
 	/// # Errors
 	/// The thread could not start.
-	pub fn start(tool: &'static Tool, wake: Wake) -> io::Result<Self> {
+	pub fn start(tool: &'static Tool, auto: bool, wake: Wake) -> io::Result<Self> {
 		let (jobs, rx) = flume::unbounded();
 		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new(format!("tern-{}", tool.name), stencil_thread::Qos::User)
-			.spawn(move || run(Root::locate(tool), &update::build_url(), SYSTEM, &rx, &tx, &wake))?;
+			.spawn(move || {
+				run(Root::locate(tool), &update::build_url(), SYSTEM, auto, &rx, &tx, &wake);
+			})?;
 		Ok(Self { jobs, events })
+	}
+
+	/// Turns the checks on its schedule on or off; Check for updates works
+	/// either way.
+	pub fn set_auto(&self, on: bool) {
+		let _ = self.jobs.send(Job::Auto(on));
 	}
 
 	/// Manages omp from now on and installs it now.
@@ -1887,11 +1902,14 @@ impl Manager {
 	}
 }
 
-/// The manager thread; ends when the [`Manager`] goes.
+/// The manager thread; ends when the [`Manager`] goes. It checks on its
+/// schedule only when `auto` ([`Job::Auto`]), or to go on with an update a
+/// Check for updates found waiting for its patch.
 fn run(
 	root: Option<Root>,
 	base: &str,
 	outside: Outside,
+	mut auto: bool,
 	jobs: &Receiver<Job>,
 	events: &Sender<Report>,
 	wake: &Wake,
@@ -1922,6 +1940,9 @@ fn run(
 		emit(Report { offer: Some(kind), ..offer });
 	}
 	let mut next_try = Instant::now() + FIRST_CHECK;
+	// The user's Check for updates last asked: an update it left waiting
+	// for its patch goes on while scheduled checks are off.
+	let mut asked = false;
 	loop {
 		let job = match jobs.recv_timeout(POLL) {
 			Ok(job) => Some(job),
@@ -1931,14 +1952,22 @@ fn run(
 		let state = root.load();
 		let outcome = match job {
 			Some(Job::Install) => Some(manage(&root, base, outside, &mut emit, &mut other)),
-			Some(Job::Check) => Some(check(&root, base, outside, true, &mut emit, &mut other)),
+			Some(Job::Check) => {
+				asked = true;
+				Some(check(&root, base, outside, true, &mut emit, &mut other))
+			},
+			Some(Job::Auto(on)) => {
+				auto = on;
+				asked = false;
+				None
+			},
 			Some(Job::Stop) => {
 				emit(report(&root, &state, Some(Busy::Stopping), None, other.clone()));
 				let stopped = stop(&root, outside);
 				other = survey(&root, outside);
 				Some(stopped)
 			},
-			None if state.due(account::now()) && Instant::now() >= next_try => {
+			None if state.due(account::now(), auto, asked) && Instant::now() >= next_try => {
 				Some(check(&root, base, outside, false, &mut emit, &mut other))
 			},
 			None => None,

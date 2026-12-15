@@ -1802,12 +1802,18 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		open_file(&mut app, file)?;
 	}
 	// After an update, the release notes since the version launched before
-	// open as a note once the window settles (`Doc::tick`). Development
-	// builds carry the crate's version, not a release's: they never record.
+	// open as a note once the window settles (`Doc::tick`), unless the user
+	// turned that off (`Settings::whats_new`); the version is recorded
+	// either way, so turning it on again opens only later notes.
+	// Development builds carry the crate's version, not a release's: they
+	// never record.
 	if !headless && crate::commit().is_some() {
-		app.whats_new = crate::changelog::launched(crate::VERSION).and_then(|seen| {
-			crate::changelog::since(crate::changelog::CHANGELOG, &seen, crate::VERSION)
-		});
+		let seen = crate::changelog::launched(crate::VERSION);
+		if app.session.settings.whats_new {
+			app.whats_new = seen.and_then(|seen| {
+				crate::changelog::since(crate::changelog::CHANGELOG, &seen, crate::VERSION)
+			});
+		}
 	}
 	// A desktop window may sign in to a Stencil account (shots, goldens and
 	// `serve` never do).

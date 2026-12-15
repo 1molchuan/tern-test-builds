@@ -402,6 +402,7 @@ impl Reaction for View {
 			updater.set_auto(auto);
 			app.desktop.update.auto = auto;
 		}
+		super::managed::follow(app);
 		let show = pending(app).is_some() && !super::account::is_shown(app);
 		app.ui.toggle_class(app.ui.root(), "tn-update", show);
 	}
@@ -541,7 +542,8 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 }
 
 /// Preferences › General › Updates: the status line, this build with the
-/// Check or Restart button, and Update automatically.
+/// Check or Restart button, Update automatically, the same for the tools
+/// Tern manages, and What's new after an update.
 pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 	doc: &mut Document,
 	prefs: Prefs,
@@ -571,6 +573,28 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 		 only when you choose Restart to update.",
 		|s| s.auto_update,
 		|s, v| s.auto_update = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("core.update_view.update_tools_automatically"),
+		"Install new builds of omp, ovnfs and ABKit as Tern finds them. Off, Tern keeps managing \
+		 them, and a new build installs only when you choose Check for updates in its section below.",
+		|s| s.update_tools,
+		|s, v| s.update_tools = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("core.update_view.show_whats_new_after_updating"),
+		"Open the release notes of the versions you skipped once Tern starts on a new one. The \
+		 palette's What's new shows them any time.",
+		|s| s.whats_new,
+		|s, v| s.whats_new = v,
 	);
 }
 

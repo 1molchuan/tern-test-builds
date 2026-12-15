@@ -861,6 +861,17 @@ pub struct Settings {
 	/// (`view::hosts::update::auto`).
 	#[side(host | viewer)]
 	pub auto_update:             bool,
+	/// The tools Tern manages (omp, ovnfs, ABKit: `crate::managed`) move to
+	/// their newest build on their own, checked at the updater's cadence;
+	/// off, Tern still manages them but only their Check for updates
+	/// (Preferences › General, the palette) installs a newer one. Each
+	/// machine keeps its own.
+	#[side(host | viewer)]
+	pub update_tools:            bool,
+	/// The first window after an update opens What's new, the release notes
+	/// since the version launched before (`crate::changelog`); off, it
+	/// doesn't, and the palette's What's new still shows them.
+	pub whats_new:               bool,
 	/// A shipped Tern sends the crash reports its panics leave in the logs
 	/// folder to build.stencil.so (`crate::crash`; Settings › Advanced ›
 	/// Send crash reports); off, they stay on disk unsent.
@@ -1341,6 +1352,8 @@ impl Default for Settings {
 			quiet_hosts:             Vec::new(),
 			private_hosts:           Vec::new(),
 			auto_update:             true,
+			update_tools:            true,
+			whats_new:               true,
 			crash_reports:           true,
 			ask_to_move:             true,
 			desktop_integration:     true,

@@ -3,7 +3,10 @@
 //! background; the window asks it to and says where the tool stands.
 //!
 //! A desktop window ([`launch`]) starts every manager once it can be woken
-//! ([`start`]); headless runs, the web client and iOS never do. The palette
+//! ([`start`]); headless runs, the web client and iOS never do. The managers
+//! update their tools on their own unless Preferences › General › Updates
+//! turned that off (`Settings::update_tools`, [`follow`]); Check for
+//! updates installs a newer build either way. The palette
 //! offers Install omp (Install ovnfs, Install ABKit) until Tern manages it,
 //! then Check for omp updates and Stop managing omp, each answered with a
 //! toast once the manager settles; its rows' subtitles and Preferences ›
@@ -47,6 +50,9 @@ pub struct View {
 	applies: bool,
 	/// The manager, once the window can be woken.
 	manager: Option<Manager>,
+	/// Whether it checks on its schedule, as last told
+	/// (`Settings::update_tools`).
+	auto:    bool,
 	/// What it last reported.
 	report:  Option<Report>,
 	/// What the user asked for that the next settled report answers.
@@ -89,14 +95,32 @@ pub fn launch(app: &mut Tern) {
 
 /// Starts the managers in a desktop window; elsewhere nothing.
 pub fn start(app: &mut Tern, wake: &stencil_thread::Wake) {
+	let auto = app.session.settings.update_tools;
 	for tool in TOOLS {
 		let view = side(app, tool);
 		if !view.applies || view.manager.is_some() {
 			continue;
 		}
-		match Manager::start(tool, wake.clone()) {
-			Ok(manager) => view.manager = Some(manager),
+		match Manager::start(tool, auto, wake.clone()) {
+			Ok(manager) => {
+				view.manager = Some(manager);
+				view.auto = auto;
+			},
 			Err(e) => tracing::warn!(tool = tool.name, error = %e, "cannot start tool manager"),
+		}
+	}
+}
+
+/// Tells the running managers whether to update their tools on their own
+/// once `Settings::update_tools` changes.
+pub fn follow(app: &mut Tern) {
+	let auto = app.session.settings.update_tools;
+	for view in &mut app.desktop.managed.0 {
+		if view.auto != auto
+			&& let Some(manager) = &view.manager
+		{
+			manager.set_auto(auto);
+			view.auto = auto;
 		}
 	}
 }
