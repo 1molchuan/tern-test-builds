@@ -331,8 +331,15 @@
 	:scope .sf-work-line[data-state='error'] > .sf-work-row > .sf-work-ic {
 		color: var(--omp-error, var(--bad));
 	}
-	:scope :is(.sf-work-row, .sf-work-head) > .sf-work-spot {
+	:scope .sf-work-row > .sf-work-spot {
 		font: inherit;
+	}
+	/* the head's words and figures on the row's baseline, as every terminal line's and its ✻:
+	   one face and line height, no trim to the capitals */
+	:scope.sf-main
+		.sf-work-head
+		:is(.sf-work-label, .sf-work-stat, .sf-work-spot-icon, .sf-work-spot-count) {
+		text-box: normal;
 	}
 	/* a thought shown whole in a run: its words on the column, as the lines' */
 	:scope.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body,

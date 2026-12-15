@@ -172,11 +172,19 @@
 	:scope .sf-work-line:focus-visible {
 		box-shadow: 0 0 0 1px var(--accent);
 	}
+	/* the head's words, diff stats and Spotlight figure trimmed to their capitals: centered as
+	   flex items, they share one line with the star and the chevron */
 	:scope .sf-work-head .sf-work-label {
+		align-self: stretch;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		text-box: trim-both cap alphabetic;
+		align-content: center;
+	}
+	:scope .sf-work-counter > .sf-work-stat {
+		text-box: trim-both cap alphabetic;
 	}
 	/* the run's tool pictures: a grid under its head, each zooming on a click */
 	:scope .sf-work-shots {
@@ -495,24 +503,34 @@
 		display: none;
 	}
 	/* the Spotlight figure of the step ("★ 1.2k"), always shown at the line's end; a pill on hover
-	   when a click opens the comparison. The head shows the run's total after its diff stats. */
+	   when a click opens the comparison. The head shows the run's total after its diff stats, in
+	   their face. Its star centers on the count's capitals. */
 	:is(.sf-work-row, .sf-work-head) > .sf-work-spot {
 		display: flex;
 		align-items: center;
 		gap: 4px;
 		flex: none;
+		min-height: 18px;
 		padding: 0 6px;
 		border-radius: 5px;
-		font: 12px/18px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 		transition: background-color 0.15s var(--ease);
+	}
+	.sf-work-row > .sf-work-spot {
+		font: 12px/18px var(--sans);
+	}
+	/* the star stands on the count's baseline, as in running text: both trimmed to the figure's
+	   capitals and centered alike (the glyph sits low in its own box) */
+	.sf-work-spot-icon {
+		text-box: trim-both cap alphabetic;
 	}
 	:is(.sf-work-row, .sf-work-head) > .sf-work-spot[data-tone='accent'] {
 		font-weight: 500;
 		color: var(--sf-c-accent);
 	}
 	.sf-work-spot-count {
+		text-box: trim-both cap alphabetic;
 		-stencil-text-effect: morph;
 		-stencil-text-scale: 0.96 0.96;
 		-stencil-text-blur: 1.5px;
