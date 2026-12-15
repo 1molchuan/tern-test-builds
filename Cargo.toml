@@ -1194,6 +1194,23 @@ opt-level = 3
 opt-level = 0
 rustflags = ["-Zthreads=8"]
 
+# Keep codegen cheap in the UI and plugin consumers. The layout, text, CSS,
+# rendering and terminal engines keep their optimized dev builds.
+[profile.dev.package.stencil-acpchat]
+opt-level = 0
+[profile.dev.package.stencil-canvas]
+opt-level = 0
+[profile.dev.package.stencil-devtools]
+opt-level = 0
+[profile.dev.package.stencil-editor]
+opt-level = 0
+[profile.dev.package.stencil-lens]
+opt-level = 0
+[profile.dev.package.stencil-plugins]
+opt-level = 0
+[profile.dev.package.stencil-surface]
+opt-level = 0
+
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
 # ThinLTO still inlines across them and across crates. One unit would leave
 # ThinLTO only crate boundaries to work on and serialize the largest crate
