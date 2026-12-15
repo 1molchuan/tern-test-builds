@@ -29,15 +29,15 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos, blocking};
 use windows::Win32::Graphics::DirectWrite::{
 	DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_AXIS_RANGE, DWRITE_FONT_AXIS_TAG_WIDTH,
-	DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, DWRITE_FONT_PROPERTY,
-	DWRITE_FONT_PROPERTY_ID, DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME,
-	DWRITE_FONT_PROPERTY_ID_STRETCH, DWRITE_FONT_PROPERTY_ID_STYLE, DWRITE_FONT_PROPERTY_ID_WEIGHT,
-	DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STYLE_NORMAL,
-	DWriteCreateFactory, IDWriteFactory2, IDWriteFactory6, IDWriteFont, IDWriteFont1, IDWriteFont3,
-	IDWriteFontCollection, IDWriteFontCollection1, IDWriteFontFace, IDWriteFontFaceReference,
-	IDWriteFontFallback, IDWriteFontFamily, IDWriteFontFamily2, IDWriteFontFile,
-	IDWriteFontFileLoader, IDWriteFontSet, IDWriteFontSet1, IDWriteLocalFontFileLoader,
-	IDWriteLocalizedStrings,
+	DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, DWRITE_FONT_PROPERTY, DWRITE_FONT_PROPERTY_ID,
+	DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, DWRITE_FONT_PROPERTY_ID_STRETCH,
+	DWRITE_FONT_PROPERTY_ID_STYLE, DWRITE_FONT_PROPERTY_ID_WEIGHT,
+	DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_SIMULATIONS_NONE,
+	DWRITE_FONT_STYLE_NORMAL, DWriteCreateFactory, IDWriteFactory2, IDWriteFactory6, IDWriteFont,
+	IDWriteFont1, IDWriteFont3, IDWriteFontCollection, IDWriteFontCollection1, IDWriteFontFace,
+	IDWriteFontFaceReference, IDWriteFontFallback, IDWriteFontFamily, IDWriteFontFamily2,
+	IDWriteFontFile, IDWriteFontFileLoader, IDWriteFontSet, IDWriteFontSet1,
+	IDWriteLocalFontFileLoader, IDWriteLocalizedStrings,
 };
 use windows_core::{BOOL, HSTRING, Interface, PCWSTR, w};
 
@@ -178,14 +178,14 @@ impl Collection {
 		Some(Self::index(fonts, typographic))
 	}
 
-	fn index(
-		fonts: IDWriteFontCollection,
-		typographic: Option<Com<IDWriteFontCollection>>,
-	) -> Self {
-		let set = fonts.cast::<IDWriteFontCollection1>().ok().and_then(|fonts| {
-			// SAFETY: plain getter on a live collection.
-			unsafe { fonts.GetFontSet() }.ok()
-		});
+	fn index(fonts: IDWriteFontCollection, typographic: Option<Com<IDWriteFontCollection>>) -> Self {
+		let set = fonts
+			.cast::<IDWriteFontCollection1>()
+			.ok()
+			.and_then(|fonts| {
+				// SAFETY: plain getter on a live collection.
+				unsafe { fonts.GetFontSet() }.ok()
+			});
 		let _span = tracing::debug_span!("font_discovery").entered();
 		let start = Instant::now();
 		let mut families = HashMap::default();
@@ -242,7 +242,10 @@ static CATALOG: LazyLock<Mutex<Catalog>> = LazyLock::new(|| {
 
 fn catalog() -> MutexGuard<'static, Catalog> {
 	let mut catalog = CATALOG.lock();
-	if catalog.checked.is_some_and(|last| last.elapsed() >= RECHECK) {
+	if catalog
+		.checked
+		.is_some_and(|last| last.elapsed() >= RECHECK)
+	{
 		catalog.checked = None;
 		let previous = catalog.current.clone();
 		if let Err(error) = blocking::run(Qos::Utility, move || {
@@ -396,13 +399,16 @@ fn variable_width(set: &IDWriteFontSet1, index: u32) -> Option<(f32, f32)> {
 			Ok(()) => &ranges[..count as usize],
 			Err(_) if count as usize > ranges.len() => {
 				extra = vec![DWRITE_FONT_AXIS_RANGE::default(); count as usize];
-				set.GetFontAxisRanges(index, &mut extra, &raw mut count).ok()?;
+				set.GetFontAxisRanges(index, &mut extra, &raw mut count)
+					.ok()?;
 				&extra[..count as usize]
 			},
 			Err(_) => return None,
 		}
 	};
-	let axis = ranges.iter().find(|axis| axis.axisTag == DWRITE_FONT_AXIS_TAG_WIDTH)?;
+	let axis = ranges
+		.iter()
+		.find(|axis| axis.axisTag == DWRITE_FONT_AXIS_TAG_WIDTH)?;
 	(axis.minValue < axis.maxValue).then_some((axis.minValue, axis.maxValue))
 }
 
@@ -477,11 +483,16 @@ fn number(set: &IDWriteFontSet, index: u32, property: DWRITE_FONT_PROPERTY_ID) -
 	// SAFETY: both out pointers are live locals and the string getter
 	// checks the index and buffer size.
 	unsafe {
-		set.GetPropertyValues3(index, property, &raw mut exists, &raw mut values).ok()?;
+		set.GetPropertyValues3(index, property, &raw mut exists, &raw mut values)
+			.ok()?;
 		values?.GetString(0, &mut digits).ok()?;
 	}
 	let end = digits.iter().position(|&digit| digit == 0)?;
-	Some(digits[..end].iter().fold(0, |value, &digit| value * 10 + (digit - u16::from(b'0'))))
+	Some(
+		digits[..end]
+			.iter()
+			.fold(0, |value, &digit| value * 10 + (digit - u16::from(b'0'))),
+	)
 }
 
 /// The face CSS font matching picks at `weight` and style among the
@@ -759,7 +770,8 @@ mod tests {
 		let name = "Ioskeley Mono Term";
 		let key = family_key(name);
 		let before = Arc::new(snapshot(&["GeistVariable.ttf"]));
-		let mut catalog = Catalog { current: Some(Arc::clone(&before)), generation: 0, checked: None };
+		let mut catalog =
+			Catalog { current: Some(Arc::clone(&before)), generation: 0, checked: None };
 		assert!(!before.listing().iter().any(|family| family.name == name));
 		assert!(before.family(&key).is_none());
 		assert!(named_face(before.set.as_ref().unwrap(), name, 400.0, false, 100.0).is_none());
@@ -771,7 +783,7 @@ mod tests {
 		let after = catalog.current.unwrap();
 		assert!(after.listing().iter().any(|family| family.name == name));
 		let family = after.family(&key).unwrap();
-		let (regular, _, _) = family_font(&family, 400.0, false, 100.0).unwrap();
+		let (regular, ..) = family_font(&family, 400.0, false, 100.0).unwrap();
 		let (gdi, italic, synthetic) =
 			named_face(after.set.as_ref().unwrap(), name, 400.0, true, 100.0).unwrap();
 		assert!(!italic && synthetic);

@@ -270,7 +270,8 @@ fn text_stays_over_its_label_when_placement_renders_the_pane() {
 	let text = app.text();
 	let before = app.ui.rect(text).raw();
 
-	// Leave the pane dirty until the pump reads the canvas zoom to place the field.
+	// Leave the pane dirty until the pump reads the canvas zoom to place the
+	// field.
 	app.ui.provide(root, true);
 	app.ui.set_style(view.root(), "zoom:2");
 	pump(&mut app.ui, &view.inner);

@@ -3296,10 +3296,8 @@ mod tests {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
 		doc.set_viewport(128.0, 60.0, 1.0);
-		let errors = doc.add_sheet(
-			"replay.css",
-			"body{margin:0}div{font:32px/44px monospace;letter-spacing:8px}",
-		);
+		let errors = doc
+			.add_sheet("replay.css", "body{margin:0}div{font:32px/44px monospace;letter-spacing:8px}");
 		assert!(errors.is_empty(), "{errors:?}");
 		let para = doc.create(Tag::Div);
 		doc.append(doc.body(), para);
