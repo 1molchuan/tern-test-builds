@@ -1881,6 +1881,7 @@ fn address(app: &Tern) -> String {
 	let host = app.ui.input_value(d.host).trim().to_owned();
 	let user = user_input(&app.ui, d.card)
 		.map_or_else(String::new, |user| app.ui.input_value(user).trim().to_owned());
+	let user = crate::daemon::remote::escape_user(&user);
 	match host.split_once('@') {
 		_ if user.is_empty() => host,
 		Some((_, rest)) => format!("{user}@{rest}"),

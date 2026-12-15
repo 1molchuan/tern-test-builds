@@ -202,7 +202,7 @@ impl FromStr for HostSpec {
 		}
 		let (user, rest) = match s.rsplit_once('@') {
 			Some(("", _)) => return Err(ParseError::EmptyUser),
-			Some((user, rest)) => (Some(user.to_owned()), rest),
+			Some((user, rest)) => (Some(unescape_user(user)), rest),
 			None => (None, s),
 		};
 		let (id, port) = match rest.rsplit_once(':') {
@@ -243,12 +243,61 @@ impl FromStr for HostSpec {
 	}
 }
 
+/// `user` as a spec writes it: `%` and whitespace percent-encoded, so a
+/// spec stays one word (Windows account names may have spaces) wherever
+/// it is stored or passed.
+pub fn escape_user(user: &str) -> std::borrow::Cow<'_, str> {
+	if !user.chars().any(|c| c == '%' || c.is_whitespace()) {
+		return std::borrow::Cow::Borrowed(user);
+	}
+	let mut out = String::with_capacity(user.len() + 4);
+	for c in user.chars() {
+		if c == '%' || c.is_whitespace() {
+			let mut buf = [0; 4];
+			for b in c.encode_utf8(&mut buf).bytes() {
+				out.push_str(&format!("%{b:02X}"));
+			}
+		} else {
+			out.push(c);
+		}
+	}
+	std::borrow::Cow::Owned(out)
+}
+
+/// The user an [`escape_user`]d spec names; a `%` not followed by two hex
+/// digits stays as written.
+fn unescape_user(user: &str) -> String {
+	if !user.contains('%') {
+		return user.to_owned();
+	}
+	let bytes = user.as_bytes();
+	let mut out = Vec::with_capacity(bytes.len());
+	let mut i = 0;
+	while i < bytes.len() {
+		let hex = bytes
+			.get(i + 1..i + 3)
+			.and_then(|h| std::str::from_utf8(h).ok())
+			.and_then(|h| u8::from_str_radix(h, 16).ok());
+		match (bytes[i], hex) {
+			(b'%', Some(b)) => {
+				out.push(b);
+				i += 3;
+			}
+			(b, _) => {
+				out.push(b);
+				i += 1;
+			}
+		}
+	}
+	String::from_utf8(out).unwrap_or_else(|_| user.to_owned())
+}
+
 impl fmt::Display for HostSpec {
 	/// The shortest form that parses back: `user@host`, the port only when
 	/// it is not [`DEFAULT_PORT`].
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		if let Some(user) = &self.user {
-			write!(f, "{user}@")?;
+			write!(f, "{}@", escape_user(user))?;
 		}
 		match (self.port == DEFAULT_PORT, self.host.contains(':')) {
 			(true, _) => f.write_str(&self.host),
@@ -821,6 +870,12 @@ mod tests {
 		assert_eq!("server:ssh".parse::<HostSpec>(), Err(ParseError::BadPort(String::from("ssh"))));
 		assert_eq!("[::1]x".parse::<HostSpec>(), Err(ParseError::BadPort(String::from("x"))));
 		assert_eq!("my server".parse::<HostSpec>(), Err(ParseError::BadChar));
+		// A Windows account name with a space survives as one word.
+		let spec = "Gerrit%20Bergsma@host".parse::<HostSpec>().expect("spec");
+		assert_eq!(spec.user.as_deref(), Some("Gerrit Bergsma"));
+		assert_eq!(spec.to_string(), "Gerrit%20Bergsma@host");
+		let odd = HostSpec { host: "h".into(), port: DEFAULT_PORT, user: Some("a%b c".into()) };
+		assert_eq!(odd.to_string().parse::<HostSpec>(), Ok(odd));
 	}
 
 	#[test]

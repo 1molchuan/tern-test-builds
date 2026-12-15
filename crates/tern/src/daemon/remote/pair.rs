@@ -206,12 +206,14 @@ impl Link {
 			return Err(LinkError::BadName);
 		}
 		let user = user.ok_or(LinkError::Missing("user"))?;
+		// Inner spaces are allowed: Windows account names may have them.
 		if user.is_empty()
 			|| user.len() > MAX_NAME
 			|| user.starts_with('-')
+			|| user.trim() != user
 			|| user
 				.chars()
-				.any(|c| c.is_whitespace() || c.is_control() || matches!(c, '@' | ':' | '/'))
+				.any(|c| c.is_control() || (c.is_whitespace() && c != ' ') || matches!(c, '@' | ':' | '/'))
 		{
 			return Err(LinkError::BadUser);
 		}
@@ -899,6 +901,12 @@ mod tests {
 		assert_eq!(Link::parse(&blank), Err(LinkError::BadName));
 		assert_eq!(Link::parse(&swap("user=can", "user=-oProxy")), Err(LinkError::BadUser));
 		assert_eq!(Link::parse(&swap("user=can", "user=a%40b")), Err(LinkError::BadUser));
+		assert_eq!(Link::parse(&swap("user=can", "user=+a")), Err(LinkError::BadUser));
+		assert_eq!(
+			Link::parse(&swap("user=can", "user=Gerrit+Bergsma")).map(|l| l.user),
+			Ok("Gerrit Bergsma".to_owned()),
+			"a Windows account name may have a space"
+		);
 		let secret = link().secret;
 		assert_eq!(Link::parse(&swap(&secret, &secret[..20])), Err(LinkError::BadSecret));
 		assert_eq!(Link::parse(&swap("100.64.1.2%3A8376", "nowhere")), Err(LinkError::BadAddr));
