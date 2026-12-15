@@ -23,9 +23,9 @@ WHAT IT COVERS
   (some compile C and C++ into the program, such as Luau); development
   dependencies are not. Stencil's own workspace crates are covered by LICENSE.
   The vendored crates in vendor/ (android-activity, khronos-egl,
-  merman-render, mio, noq-proto, tracing-core, tree-sitter, x11rb) are
-  crates.io releases with Stencil's patches (vendor/*.patch) and are listed
-  with the others, under their own licenses.
+  merman-render, mio, noq-proto, sysinfo, tracing-core, tree-sitter, x11rb)
+  are crates.io releases with Stencil's patches (vendor/*.patch) and are
+  listed with the others, under their own licenses.
 - The Rust standard library, which the toolchain compiles into every program.
 - Fonts, icons, grammars and themes compiled into the program.
 - Third-party code ported into Stencil's crates, with the notice of each.

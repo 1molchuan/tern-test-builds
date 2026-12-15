@@ -1335,6 +1335,12 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 # which lld-link left pointing at the image base, crashing Tern on Windows
 # as soon as a downloaded grammar loaded. The change is also kept as
 # vendor/tree-sitter.patch; drop it once a release defines the macro itself.
+# sysinfo 0.40.0 with a `// stencil patch:` fix on macOS: listing disks read
+# the properties of every mount, network ones included, before dropping those
+# that are not local, so every vitals sample and Disk card turn made macOS ask
+# to let Tern access files on a network volume. Non-local mounts are skipped
+# before any read, as upstream's main branch does. The change is also kept as
+# vendor/sysinfo.patch; drop it once a release skips them itself.
 [patch.crates-io]
 android-activity = { path = "vendor/android-activity" }
 khronos-egl = { path = "vendor/khronos-egl" }
@@ -1342,6 +1348,7 @@ merman-render = { path = "vendor/merman-render" }
 mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
 syntect = { path = "vendor/syntect" }
+sysinfo = { path = "vendor/sysinfo" }
 tracing-core = { path = "vendor/tracing-core" }
 tree-sitter = { path = "vendor/tree-sitter" }
 x11rb = { path = "vendor/x11rb" }
