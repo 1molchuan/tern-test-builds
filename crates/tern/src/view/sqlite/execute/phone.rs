@@ -231,7 +231,7 @@ pub fn mount(ui: &mut Document, root: NodeId, frame: NodeId, id: u64) -> Phone {
 		let act = act.clone();
 		crate::view::defer(doc, move |app| match act {
 			PhoneExecAct::SaveMenu(anchor) => {
-				let items = super::results::save_items(app, id);
+				let items = super::results::save_items(app, id, false);
 				crate::view::menus::toggle_below(app, anchor, items);
 			},
 			PhoneExecAct::SetDetent(next) => {

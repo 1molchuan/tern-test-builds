@@ -332,7 +332,7 @@ pub fn mount(ui: &mut Document, top: NodeId, bottom: NodeId, id: u64) -> Pane {
 	ui.on_action(root, move |doc, act: &ResultsAct| {
 		let ResultsAct::SaveMenu(anchor) = *act;
 		crate::view::defer(doc, move |app| {
-			let items = save_items(app, id);
+			let items = save_items(app, id, false);
 			crate::view::menus::toggle_below(app, anchor, items);
 		});
 		true
@@ -956,27 +956,35 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 	app.render();
 }
 
-pub(super) fn save_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+/// The Save results rows: Export to CSV, to JSON, Save as view. The
+/// toolbar's menu shows them all, those that can't run now disabled; a
+/// context menu (`hide`) only those that can.
+pub(super) fn save_items(app: &Tern, id: u64, hide: bool) -> Vec<MenuItem> {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
-	let row = |k: Chord, label: &str| {
-		MenuItem::new(label)
-			.sub(super::chord_sub(k))
-			.disabled(!super::applies(app, view, k))
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::chord(app, id, k))
-			})
-	};
-	vec![
-		row(Chord::ExportCsv, &tr!("sqlite.execute_results.export_to_csv")),
-		row(Chord::ExportJson, &tr!("sqlite.execute_results.export_to_json")),
-		row(Chord::SaveView, &tr!("sqlite.execute_results.save_as_view_2")),
+	[
+		(Chord::ExportCsv, tr!("sqlite.execute_results.export_to_csv")),
+		(Chord::ExportJson, tr!("sqlite.execute_results.export_to_json")),
+		(Chord::SaveView, tr!("sqlite.execute_results.save_as_view_2")),
 	]
+	.into_iter()
+	.filter_map(|(k, label)| {
+		let can = super::applies(app, view, k);
+		(can || !hide).then(|| {
+			MenuItem::new(label)
+				.sub(super::chord_sub(k))
+				.disabled(!can)
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| super::chord(app, id, k))
+				})
+		})
+	})
+	.collect()
 }
 
 /// The results grid's menu: copy (plain, with headers, as SQL), then
-/// Save results.
+/// Save results; only what applies (no copies without rows).
 fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let any = app
 		.stage
@@ -987,35 +995,42 @@ fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 				.is_some_and(|t| t.results.borrow().has_rows())
 		});
 	let copy_row = |label: &str, keys: MenuChild, mode: CopyMode| {
-		MenuItem::new(label)
-			.sub(keys)
-			.disabled(!any)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					copy(app, id, mode);
-				});
-			})
+		MenuItem::new(label).sub(keys).on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				copy(app, id, mode);
+			});
+		})
 	};
-	let mut items = vec![
-		copy_row(
-			&tr!("sqlite.execute_results.copy"),
-			crate::view::menus::glyphs("⌘C"),
-			CopyMode::Plain,
-		),
-		copy_row(
-			&tr!("sqlite.execute_results.copy_with_headers"),
-			super::chord_sub(Chord::CopyHeaders),
-			CopyMode::Headers,
-		),
-		copy_row(
-			&tr!("sqlite.execute_results.copy_as_sql"),
-			super::chord_sub(Chord::CopySql),
-			CopyMode::Sql,
-		),
-		MenuItem::separator(),
-	];
-	items.push(MenuItem::submenu(tr!("sqlite.execute_results.save_results"), save_items(app, id)));
-	crate::view::menus::open_at(app, x, y, items);
+	let mut items = Vec::new();
+	if any {
+		items.extend([
+			copy_row(
+				&tr!("sqlite.execute_results.copy"),
+				crate::view::menus::glyphs("⌘C"),
+				CopyMode::Plain,
+			),
+			copy_row(
+				&tr!("sqlite.execute_results.copy_with_headers"),
+				super::chord_sub(Chord::CopyHeaders),
+				CopyMode::Headers,
+			),
+			copy_row(
+				&tr!("sqlite.execute_results.copy_as_sql"),
+				super::chord_sub(Chord::CopySql),
+				CopyMode::Sql,
+			),
+		]);
+	}
+	let saves = save_items(app, id, true);
+	if !saves.is_empty() {
+		if !items.is_empty() {
+			items.push(MenuItem::separator());
+		}
+		items.push(MenuItem::submenu(tr!("sqlite.execute_results.save_results"), saves));
+	}
+	if !items.is_empty() {
+		crate::view::menus::open_at(app, x, y, items);
+	}
 }
 
 /// Reads the current tab's result rows for the Plot sheet with `f`.

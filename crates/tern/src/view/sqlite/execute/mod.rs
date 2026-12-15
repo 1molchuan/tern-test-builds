@@ -951,8 +951,9 @@ fn set_font_size(app: &mut Tern, block: u64, px: u16) {
 	app.render();
 }
 
-/// The SQL editor's context menu: the text commands, find and replace,
-/// comment, execution and zoom.
+/// The SQL editor's context menu: undo and redo, the text commands,
+/// comment, find and replace and zoom, then execution (Stop while it
+/// runs). What doesn't apply now (no selection, read-only) is left out.
 fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext) {
 	let MenuContext::Text { selection, read_only, .. } = *at else {
 		return;
@@ -966,79 +967,94 @@ fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext)
 	let Some(code) = view.execute.index(slot).map(|i| view.execute.tabs[i].code) else {
 		return;
 	};
-	let item = |label: &str, keys: &[&str], disabled: bool, cmd: stencil_ui::EditCommand| {
+	let item = |label: &str, keys: &[&str], cmd: stencil_ui::EditCommand| {
 		stencil_kit::MenuItem::new(label)
 			.sub(crate::view::menus::chord(keys))
-			.disabled(disabled)
 			.on_click(move |doc: &mut Document| code.command(doc, cmd))
 	};
-	let chord_item = |label: &str, keys: &[&str], c: CodeChord, disabled: bool| {
+	let chord_item = |label: &str, keys: &[&str], c: CodeChord| {
 		stencil_kit::MenuItem::new(label)
 			.sub(crate::view::menus::chord(keys))
-			.disabled(disabled)
 			.on_click(move |doc: &mut Document| code.run_chord(doc, c))
 	};
-	let area = |key: Chord, disabled: bool| {
+	let area = |key: Chord| {
 		stencil_kit::MenuItem::new(key.label())
 			.sub(chord_sub(key))
-			.disabled(disabled)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| chord(app, block, key))
 			})
 	};
 	let running = view.execute.running.is_some();
-	let items = vec![
-		chord_item(&tr!("sqlite.execute.undo"), &["⌘", "Z"], CodeChord::Undo, read_only),
-		chord_item(&tr!("sqlite.execute.redo"), &["⇧", "⌘", "Z"], CodeChord::Redo, read_only),
-		stencil_kit::MenuItem::separator(),
-		item(
-			&tr!("sqlite.execute.cut"),
-			&["⌘", "X"],
-			!selection || read_only,
-			stencil_ui::EditCommand::Cut,
-		),
-		item(&tr!("sqlite.execute.copy"), &["⌘", "C"], !selection, stencil_ui::EditCommand::Copy),
-		stencil_kit::MenuItem::new(tr!("sqlite.execute.paste"))
-			.sub(crate::view::menus::glyphs("⌘V"))
-			.disabled(read_only)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					focus_editor(app, block);
-					app.input.paste = Some(super::super::Paste::Text);
-				});
+	let edit = !read_only;
+	let cut = selection && edit;
+	let groups = [
+		vec![
+			edit.then(|| chord_item(&tr!("sqlite.execute.undo"), &["⌘", "Z"], CodeChord::Undo)),
+			edit.then(|| {
+				chord_item(&tr!("sqlite.execute.redo"), &["⇧", "⌘", "Z"], CodeChord::Redo)
 			}),
-		item(
-			&tr!("sqlite.execute.delete"),
-			&["⌫"],
-			!selection || read_only,
-			stencil_ui::EditCommand::DeleteBackward,
-		),
-		item(
-			&tr!("sqlite.execute.select_all"),
-			&["⌘", "A"],
-			false,
-			stencil_ui::EditCommand::SelectAll,
-		),
-		stencil_kit::MenuItem::separator(),
-		chord_item(&tr!("sqlite.execute.find"), &["⌘", "F"], CodeChord::Find(false), false),
-		chord_item(
-			&tr!("sqlite.execute.find_and_replace"),
-			&["⌥", "⌘", "F"],
-			CodeChord::Find(true),
-			read_only,
-		),
-		chord_item(&tr!("sqlite.execute.toggle_comment"), &["⌘", "/"], CodeChord::Comment, read_only),
-		stencil_kit::MenuItem::separator(),
-		area(Chord::Execute, running),
-		area(Chord::ExecuteLine, running),
-		area(Chord::Stop, !running),
-		stencil_kit::MenuItem::separator(),
-		stencil_kit::MenuItem::submenu(tr!("sqlite.execute.zoom"), vec![
-			area(Chord::ZoomIn, false),
-			area(Chord::ZoomOut, false),
-			area(Chord::ZoomReset, false),
-		]),
+		],
+		vec![
+			cut.then(|| {
+				item(&tr!("sqlite.execute.cut"), &["⌘", "X"], stencil_ui::EditCommand::Cut)
+			}),
+			selection.then(|| {
+				item(&tr!("sqlite.execute.copy"), &["⌘", "C"], stencil_ui::EditCommand::Copy)
+			}),
+			edit.then(|| {
+				stencil_kit::MenuItem::new(tr!("sqlite.execute.paste"))
+					.sub(crate::view::menus::glyphs("⌘V"))
+					.on_click(move |doc: &mut Document| {
+						crate::view::defer(doc, move |app| {
+							focus_editor(app, block);
+							app.input.paste = Some(super::super::Paste::Text);
+						});
+					})
+			}),
+			cut.then(|| {
+				item(&tr!("sqlite.execute.delete"), &["⌫"], stencil_ui::EditCommand::DeleteBackward)
+			}),
+			Some(item(
+				&tr!("sqlite.execute.select_all"),
+				&["⌘", "A"],
+				stencil_ui::EditCommand::SelectAll,
+			)),
+		],
+		vec![
+			edit.then(|| {
+				chord_item(&tr!("sqlite.execute.toggle_comment"), &["⌘", "/"], CodeChord::Comment)
+			}),
+			Some(chord_item(&tr!("sqlite.execute.find"), &["⌘", "F"], CodeChord::Find(false))),
+			edit.then(|| {
+				chord_item(
+					&tr!("sqlite.execute.find_and_replace"),
+					&["⌥", "⌘", "F"],
+					CodeChord::Find(true),
+				)
+			}),
+			Some(stencil_kit::MenuItem::submenu(tr!("sqlite.execute.zoom"), vec![
+				area(Chord::ZoomIn),
+				area(Chord::ZoomOut),
+				area(Chord::ZoomReset),
+			])),
+		],
+		vec![
+			(!running).then(|| area(Chord::Execute)),
+			(!running).then(|| area(Chord::ExecuteLine)),
+			running.then(|| area(Chord::Stop)),
+		],
 	];
+	let mut items = Vec::new();
+	for group in groups {
+		let mut rows = group.into_iter().flatten().peekable();
+		if rows.peek().is_none() {
+			continue;
+		}
+		if !items.is_empty() {
+			items.push(stencil_kit::MenuItem::separator());
+		}
+		items.extend(rows);
+	}
 	super::super::menus::open_at(app, x, y, items);
 }
 

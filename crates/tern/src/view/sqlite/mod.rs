@@ -869,7 +869,14 @@ impl RetainedComponent for SqlitePane {
 				on:pointerdown={move |doc, ev| {
 					let secondary = ev.button == PointerButton::Secondary
 						|| (cfg!(target_os = "macos") && ev.mods.secondary);
-					if secondary && doc.closest(ev.target, "input,textarea").is_none() {
+					// A grid's cells and headers and the code views (SQL
+					// editor, log, cell editor) open their own menus without
+					// stopping the press: the block's menu is the rest's.
+					if secondary
+						&& doc
+							.closest(ev.target, "input,textarea,.gr-c,.gr-h,.gr-corner,.ed-code")
+							.is_none()
+					{
 						ev.prevent();
 						ev.stop();
 						doc.emit(root, SqliteAct::Pressed { x: ev.x, y: ev.y });
@@ -3955,35 +3962,39 @@ pub fn find(app: &mut Tern) -> bool {
 	}
 }
 
-/// The pane menu's SQLite rows for block `id`: write, revert, undo, the
-/// areas, the sheets and the database menu.
+/// The pane menu's SQLite rows for block `id`, before the block's own:
+/// write, revert and undo while they apply (as the toolbar's buttons do),
+/// then the Database submenu, what acts on the open database; nothing
+/// while none is open. Opening another database, the areas and Close
+/// stay with the ⋯ menu, the toolbar and the pane menu's Close.
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
-	let block = app.session.pane(id).and_then(Pane::sqlite);
-	let area = block.map(|b| b.area);
-	let mut items = vec![
-		chord_item(SqliteChord::Write, Icon::Save, !(view.writable() && view.status.dirty)),
-		chord_item(SqliteChord::Revert, Icon::Revert, !(view.is_open() && view.status.dirty)),
-		chord_item(SqliteChord::Undo, Icon::Undo, !(view.is_open() && view.status.can_undo)),
-		MenuItem::separator(),
-	];
-	for &a in areas(view) {
-		items.push(
-			MenuItem::new(a.label())
-				.radio(area == Some(a))
-				.sub(super::menus::chord(&super::keymap::shown_caps(&super::keymap::Action::Sqlite(
-					SqliteChord::Area(a),
-				))))
-				.on_click(move |doc: &mut Document| {
-					super::defer(doc, move |app| show_area(app, id, a));
-				}),
-		);
+	let open = view.is_open();
+	let busy = !view.jobs.is_empty() || view.opening.is_some();
+	let dirty = open && view.status.dirty && !busy;
+	let mut items = Vec::new();
+	if dirty && !view.status.read_only {
+		items.push(chord_item(SqliteChord::Write, Icon::Save, false));
 	}
-	items.push(MenuItem::separator());
-	items.extend(database_items(app, id));
-	items.push(MenuItem::separator());
+	if dirty {
+		items.push(chord_item(SqliteChord::Revert, Icon::Revert, false));
+	}
+	if open && view.status.can_undo && !busy {
+		items.push(chord_item(SqliteChord::Undo, Icon::Undo, false));
+	}
+	if !open {
+		return items;
+	}
+	if !items.is_empty() {
+		items.push(MenuItem::separator());
+	}
+	items.extend([
+		MenuItem::submenu(tr!("sqlite.database.database"), file_items(app, id))
+			.lead(Icon::Database),
+		MenuItem::separator(),
+	]);
 	items
 }
 
@@ -3997,16 +4008,9 @@ fn chord_item(chord: SqliteChord, icon: Icon, disabled: bool) -> MenuItem {
 		.on_click(move |doc: &mut Document| super::defer(doc, move |app| run_chord(app, chord)))
 }
 
-/// The ⋯ Database menu's rows for block `id`: open, attach, import,
-/// export, tools, project, close.
+/// The ⋯ Database menu's rows for block `id`: open, then what acts on
+/// the open database ([`file_items`]), then close.
 fn database_items(app: &Tern, id: u64) -> Vec<MenuItem> {
-	let view = app.stage.registered::<crate::view::sqlite::SqliteView>(id);
-	let open = view.is_some_and(SqliteView::is_open);
-	let file = app
-		.session
-		.pane(id)
-		.and_then(Pane::sqlite)
-		.and_then(|b| b.target.path().map(|_| b.target.read_only()));
 	let mut items = vec![
 		MenuItem::new(tr!("sqlite.database.open_database_2"))
 			.lead(Icon::Open)
@@ -4014,13 +4018,38 @@ fn database_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 		MenuItem::new(tr!("sqlite.database.open_database_read_only"))
 			.on_click(|doc: &mut Document| super::defer(doc, |app| open_dialog(app, true))),
 		MenuItem::submenu(tr!("sqlite.database.open_recent"), recent_items(app)),
-		// DB4S disables it while changes wait for Write Changes.
-		chord_item(
-			SqliteChord::Tools(ToolsKey::SaveDatabaseAs),
-			Icon::Save,
-			!(open && view.is_some_and(|v| !v.status.dirty)),
-		),
 	];
+	items.extend(file_items(app, id));
+	items.push(MenuItem::separator());
+	items.push(
+		MenuItem::new(tr!("sqlite.database.close_database"))
+			.lead(Icon::X)
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					guard::close(app, guard::Target::Pane(id));
+				});
+			}),
+	);
+	items
+}
+
+/// What acts on block `id`'s open database, for the ⋯ menu and the pane
+/// menu's Database submenu: save as and reopen, then create and modify,
+/// attach and detach, import, export, tools and project.
+fn file_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let view = app.stage.registered::<crate::view::sqlite::SqliteView>(id);
+	let open = view.is_some_and(SqliteView::is_open);
+	let file = app
+		.session
+		.pane(id)
+		.and_then(Pane::sqlite)
+		.and_then(|b| b.target.path().map(|_| b.target.read_only()));
+	// DB4S disables it while changes wait for Write Changes.
+	let mut items = vec![chord_item(
+		SqliteChord::Tools(ToolsKey::SaveDatabaseAs),
+		Icon::Save,
+		!(open && view.is_some_and(|v| !v.status.dirty)),
+	)];
 	if let Some(read_only) = file {
 		items.push(
 			MenuItem::new(if read_only {
@@ -4036,16 +4065,6 @@ fn database_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	}
 	items.push(MenuItem::separator());
 	items.extend(dialogs::menu_items(app, id));
-	items.push(MenuItem::separator());
-	items.push(
-		MenuItem::new(tr!("sqlite.database.close_database"))
-			.lead(Icon::X)
-			.on_click(move |doc: &mut Document| {
-				super::defer(doc, move |app| {
-					guard::close(app, guard::Target::Pane(id));
-				});
-			}),
-	);
 	items
 }
 

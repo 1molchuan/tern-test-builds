@@ -753,7 +753,9 @@ pub fn menu_of(app: &mut Tern, id: u64, name: &str) -> bool {
 }
 
 /// The row's long-press menu: everything the desktop's structure menu,
-/// toolbar and shortcuts did for it, the swipe actions among them.
+/// toolbar and shortcuts did for it, the swipe actions among them; Drop
+/// last. What a read-only database can't do is left out, and rows name
+/// no noun: the menu is the object's own.
 fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
@@ -775,12 +777,11 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 		_ => {},
 	}
 	match obj {
-		Obj::Table(oid) => {
+		Obj::Table(oid) if writable => {
 			let (a, b) = (oid.clone(), oid.clone());
 			items.push(
-				MenuItem::new(tr!("sqlite.phone_db.modify_table"))
+				MenuItem::new(tr!("sqlite.menus.modify"))
 					.lead(Icon::Pen)
-					.disabled(!writable)
 					.on_click(move |doc: &mut Document| {
 						let a = a.clone();
 						crate::view::defer(doc, move |app| phone_query::open_schema(app, id, Some(a)));
@@ -789,25 +790,25 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 			items.push(
 				MenuItem::new(tr!("sqlite.phone_db.create_index"))
 					.lead(Icon::Key)
-					.disabled(!writable)
 					.on_click(move |doc: &mut Document| {
 						let b = b.clone();
 						crate::view::defer(doc, move |app| dialogs::create_index_on(app, id, b));
 					}),
 			);
 		},
-		Obj::Index(oid) | Obj::View(oid) | Obj::Trigger(oid) => {
+		Obj::Table(_) => {},
+		Obj::Index(oid) | Obj::View(oid) | Obj::Trigger(oid) if writable => {
 			if let Some((kind, _)) = obj.kind() {
 				let o = oid.clone();
 				let label = match kind {
-					structure::Kind::Index => tr!("sqlite.phone_db.modify_index"),
-					structure::Kind::View => tr!("sqlite.phone_db.edit_view_sql"),
-					_ => tr!("sqlite.phone_db.edit_trigger_sql"),
+					structure::Kind::View | structure::Kind::Trigger => {
+						tr!("sqlite.menus.edit_in_sql")
+					},
+					_ => tr!("sqlite.menus.modify"),
 				};
 				items.push(
 					MenuItem::new(label)
 						.lead(Icon::Pen)
-						.disabled(!writable)
 						.on_click(move |doc: &mut Document| {
 							let o = o.clone();
 							crate::view::defer(doc, move |app| {
@@ -817,25 +818,31 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 				);
 			}
 		},
-		Obj::Schema(name) => items.push(tools::detach_item(app, id).title(name.clone())),
+		Obj::Index(_) | Obj::View(_) | Obj::Trigger(_) => {},
+		Obj::Schema(name) => {
+			items.extend(tools::detach_item(app, id).map(|i| i.title(name.clone())));
+		},
 	}
 	if let Some((kind, oid)) = obj.kind() {
-		items.push(MenuItem::separator());
+		if !items.is_empty() {
+			items.push(MenuItem::separator());
+		}
 		let sql = create_sql(view, kind, oid);
-		items.push(
-			MenuItem::new(tr!("sqlite.phone_db.copy_create_statement"))
-				.lead(Icon::Copy)
-				.disabled(sql.is_empty())
-				.on_click(move |doc: &mut Document| {
-					doc.copy(sql.clone());
-					stencil_kit::toast_level(
-						doc,
-						stencil_kit::ToastLevel::Success,
-						&tr!("sqlite.phone_db.copied_the_create_statement"),
-						"",
-					);
-				}),
-		);
+		if !sql.is_empty() {
+			items.push(
+				MenuItem::new(tr!("sqlite.phone_db.copy_create_statement"))
+					.lead(Icon::Copy)
+					.on_click(move |doc: &mut Document| {
+						doc.copy(sql.clone());
+						stencil_kit::toast_level(
+							doc,
+							stencil_kit::ToastLevel::Success,
+							&tr!("sqlite.phone_db.copied_the_create_statement"),
+							"",
+						);
+					}),
+			);
+		}
 		let name = oid.name.clone();
 		items.push(
 			MenuItem::new(tr!("sqlite.phone_db.copy_name"))
@@ -856,19 +863,13 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 				}),
 		);
 	}
-	if let Some((kind, oid)) = obj.kind() {
+	if let Some((kind, oid)) = obj.kind().filter(|_| writable) {
 		let o = oid.clone();
-		let label = match kind {
-			structure::Kind::Table => tr!("sqlite.phone_db.drop_table_2"),
-			structure::Kind::View => tr!("sqlite.phone_db.drop_view"),
-			structure::Kind::Index => tr!("sqlite.phone_db.drop_index"),
-			structure::Kind::Trigger => tr!("sqlite.phone_db.drop_trigger"),
-		};
 		items.push(MenuItem::separator());
 		items.push(
-			MenuItem::new(label)
+			MenuItem::new(tr!("sqlite.menus.drop"))
 				.lead(Icon::Trash)
-				.disabled(!writable)
+				.danger()
 				.on_click(move |doc: &mut Document| {
 					let o = o.clone();
 					crate::view::defer(doc, move |app| {
@@ -881,7 +882,9 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 				}),
 		);
 	}
-	menus::open_at(app, x, y, items);
+	if !items.is_empty() {
+		menus::open_at(app, x, y, items);
+	}
 }
 
 /// `oid`'s stored `CREATE` statement.

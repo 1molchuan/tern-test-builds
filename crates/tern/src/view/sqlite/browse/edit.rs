@@ -1217,29 +1217,23 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 	}
 }
 
-/// The cell menu's filter rows for cell `p`: Use as Exact Filter, the
-/// Use in Filter Expression ▸ submenu (DB4S `useAsFilter`) and Edit
-/// Conditional Formats….
-pub fn filter_items(id: u64, p: Pos) -> Vec<MenuItem> {
-	let item = move |f: CellFilter| {
-		MenuItem::new(f.label()).on_click(move |doc: &mut Document| {
-			crate::view::defer(doc, move |app| use_as_filter(app, id, p, f));
+/// The cell menu's Filter by value ▸ submenu for cell `p` (DB4S
+/// `useAsFilter`): equal to it first, then the expressions.
+pub fn filter_item(id: u64, p: Pos) -> MenuItem {
+	let filters = CellFilter::ALL
+		.iter()
+		.map(|&f| {
+			let label = match f {
+				CellFilter::Exact => tr!("sqlite.menus.equal_to"),
+				_ => f.label(),
+			};
+			MenuItem::new(label).on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| use_as_filter(app, id, p, f));
+			})
 		})
-	};
-	vec![
-		item(CellFilter::Exact).lead(stencil_tern_icons::Icon::Funnel),
-		MenuItem::submenu(
-			tr!("sqlite.browse_edit.use_in_filter_expression"),
-			CellFilter::ALL[1..].iter().map(|&f| item(f)).collect(),
-		)
-		.lead(stencil_tern_icons::Icon::Sliders),
-		MenuItem::new(tr!("sqlite.browse_edit.edit_conditional_formats"))
-			.lead(stencil_tern_icons::Icon::Palette)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| super::condformats::open(app, id, p.col));
-			}),
-		MenuItem::separator(),
-	]
+		.collect();
+	MenuItem::submenu(tr!("sqlite.menus.filter_by_value"), filters)
+		.lead(stencil_tern_icons::Icon::Funnel)
 }
 
 /// Sets cell `p`'s column filter from its value through `f`.

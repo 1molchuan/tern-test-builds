@@ -536,7 +536,8 @@ fn set_entry(app: &mut Tern, id: u64, row: usize, entry: Entry, show: bool) {
 }
 
 /// The row's ⋯ menu (and the value's context menu): Set to NULL, an
-/// empty string, back to the default. The ⋯ button (`invoker`) toggles it.
+/// empty string, back to the default, less the one the value is now. The
+/// ⋯ button (`invoker`) toggles it.
 fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32, y: f32) {
 	let Some(d) = super::get::<AddRecord>(app, id) else {
 		return;
@@ -555,29 +556,32 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 		},
 		None => tr!("sqlite.dialogs_add_record.leave_blank_default").into_owned(),
 	};
-	let mut null = MenuItem::new(tr!("sqlite.dialogs_add_record.set_to_null"))
-		.disabled(*entry == Entry::Null)
-		.on_click(move |doc: &mut Document| {
-			crate::view::defer(doc, move |app| set_entry(app, id, row, Entry::Null, true));
-		});
-	if !caps.is_empty() {
-		null = null.sub(crate::view::menus::chord(&caps));
+	let mut items = Vec::new();
+	if *entry != Entry::Null {
+		let mut null = MenuItem::new(tr!("sqlite.dialogs_add_record.set_to_null")).on_click(
+			move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| set_entry(app, id, row, Entry::Null, true));
+			},
+		);
+		if !caps.is_empty() {
+			null = null.sub(crate::view::menus::chord(&caps));
+		}
+		items.push(null);
 	}
-	let items = vec![
-		null,
-		MenuItem::new(tr!("sqlite.dialogs_add_record.empty_string"))
-			.disabled(*entry == Entry::Text(String::new()))
-			.on_click(move |doc: &mut Document| {
+	if *entry != Entry::Text(String::new()) {
+		items.push(MenuItem::new(tr!("sqlite.dialogs_add_record.empty_string")).on_click(
+			move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| {
 					set_entry(app, id, row, Entry::Text(String::new()), true);
 				});
-			}),
-		MenuItem::new(default)
-			.disabled(*entry == Entry::Default)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| set_entry(app, id, row, Entry::Default, true));
-			}),
-	];
+			},
+		));
+	}
+	if *entry != Entry::Default {
+		items.push(MenuItem::new(default).on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| set_entry(app, id, row, Entry::Default, true));
+		}));
+	}
 	match invoker {
 		Some(invoker) => {
 			menus::toggle_at(app, invoker, x, y, items);

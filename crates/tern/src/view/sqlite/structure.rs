@@ -33,6 +33,7 @@
 //! tables between databases.
 
 use std::{
+	borrow::Cow,
 	collections::{HashMap, HashSet},
 	rc::Rc,
 };
@@ -67,7 +68,7 @@ use crate::{
 	view::{
 		Tern,
 		keymap::{self, SqliteChord, sqlite::structure::Key as Chord},
-		menus,
+		menus::{self, RowButton, icon_row},
 	},
 };
 
@@ -2421,100 +2422,102 @@ fn item(label: impl Into<String>, icon: Option<Icon>, chord: Option<Chord>) -> M
 	item
 }
 
-/// The context menu of the current row (DB4S's tree menu; the Schema
-/// sheet adds Copy and the Clipboard/Drop options).
+/// The context menu of the current row (DB4S's tree menu): what acts on
+/// it (browse, modify, create an index; detach a schema), the copies (the
+/// Schema sheet adds its drop-style copy and the Clipboard and drop
+/// options), Export as CSV or JSON on one row, then Delete. What the
+/// database can't do now (read-only, `temp`) is left out. An object's
+/// rows name no noun; a field's name its table or view, which they act
+/// on.
 fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem> {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
 	let writable = view.writable();
 	let current = current_item(app, id, sheet);
-	let mut items = Vec::new();
+	let mut acts = Vec::new();
+	let mut delete = None;
 	match &current {
 		Some(Item::Schema(name)) => {
-			let n = name.clone();
-			items.push(
-				item(
-					tr!("sqlite.structure.detach_database_2"),
-					Some(Icon::FolderMinus),
-					Some(Chord::Delete),
-				)
-				.disabled(name == "temp" || !view.is_open())
-				.on_click(move |doc: &mut Document| {
-					let n = n.clone();
-					crate::view::defer(doc, move |app| tools::detach(app, id, &n));
-				}),
-			);
-		},
-		Some(Item::Object(kind, oid) | Item::Field(kind, oid, _)) => {
-			let (kind, oid) = (*kind, oid.clone());
-			if kind.browsable() {
-				let o = oid.clone();
-				items.push(
-					item(
-						tr!(
-							"sqlite.structure.browse_value",
-							value = stencil_i18n::Arg::display(&(kind.code()))
-						),
-						Some(Icon::Grid),
-						Some(Chord::Browse),
-					)
-					.on_click(move |doc: &mut Document| {
-						let o = o.clone();
-						crate::view::defer(doc, move |app| browse::show_table(app, id, &o));
-					}),
-				);
-			}
-			let o = oid.clone();
-			let modify = match kind {
-				Kind::Table => tr!("sqlite.structure.modify_table"),
-				Kind::Index => tr!("sqlite.structure.modify_index"),
-				Kind::View => tr!("sqlite.structure.edit_view_in_sql"),
-				Kind::Trigger => tr!("sqlite.structure.edit_trigger_in_sql"),
-			};
-			items.push(
-				item(modify, Some(Icon::Pen), Some(Chord::Modify))
-					.disabled(!writable)
-					.on_click(move |doc: &mut Document| {
-						let o = o.clone();
-						crate::view::defer(doc, move |app| modify_object(app, id, kind, &o));
-					}),
-			);
-			if kind == Kind::Table {
-				let o = oid.clone();
-				items.push(
-					item(tr!("sqlite.structure.create_index_2"), Some(Icon::Key), None)
-						.disabled(!writable)
+			if name != "temp" && view.is_open() {
+				let n = name.clone();
+				acts.push(
+					item(tr!("sqlite.menus.detach"), Some(Icon::FolderMinus), Some(Chord::Delete))
 						.on_click(move |doc: &mut Document| {
-							let o = o.clone();
-							crate::view::defer(doc, move |app| dialogs::create_index_on(app, id, o));
+							let n = n.clone();
+							crate::view::defer(doc, move |app| tools::detach(app, id, &n));
 						}),
 				);
 			}
-			let o = oid;
-			items.push(
-				item(
+		},
+		Some(Item::Object(kind, oid) | Item::Field(kind, oid, _)) => {
+			let (kind, oid) = (*kind, oid.clone());
+			let own = matches!(current, Some(Item::Object(..)));
+			if kind.browsable() {
+				let o = oid.clone();
+				let label = if own {
+					tr!("sqlite.phone_db.browse").into_owned()
+				} else {
+					tr!(
+						"sqlite.structure.browse_value",
+						value = stencil_i18n::Arg::display(&(kind.code()))
+					)
+				};
+				acts.push(item(label, Some(Icon::Grid), Some(Chord::Browse)).on_click(
+					move |doc: &mut Document| {
+						let o = o.clone();
+						crate::view::defer(doc, move |app| browse::show_table(app, id, &o));
+					},
+				));
+			}
+			if writable {
+				let o = oid.clone();
+				let modify = match (kind, own) {
+					(Kind::View | Kind::Trigger, true) => tr!("sqlite.menus.edit_in_sql"),
+					(Kind::Table | Kind::Index, true) => tr!("sqlite.menus.modify"),
+					(Kind::Table, false) => tr!("sqlite.structure.modify_table"),
+					(Kind::Index, false) => tr!("sqlite.structure.modify_index"),
+					(Kind::View, false) => tr!("sqlite.structure.edit_view_in_sql"),
+					(Kind::Trigger, false) => tr!("sqlite.structure.edit_trigger_in_sql"),
+				};
+				acts.push(item(modify, Some(Icon::Pen), Some(Chord::Modify)).on_click(
+					move |doc: &mut Document| {
+						let o = o.clone();
+						crate::view::defer(doc, move |app| modify_object(app, id, kind, &o));
+					},
+				));
+				if kind == Kind::Table {
+					let o = oid.clone();
+					let label = tr!("sqlite.structure.create_index_2");
+					acts.push(item(label, Some(Icon::Key), None).on_click(move |doc: &mut Document| {
+						let o = o.clone();
+						crate::view::defer(doc, move |app| dialogs::create_index_on(app, id, o));
+					}));
+				}
+				let label = if own {
+					tr!("sqlite.menus.delete").into_owned()
+				} else {
 					tr!(
 						"sqlite.structure.delete_value_2",
 						value = stencil_i18n::Arg::display(&(kind.code()))
-					),
-					Some(Icon::Trash),
-					Some(Chord::Delete),
-				)
-				.danger()
-				.disabled(!writable)
-				.on_click(move |doc: &mut Document| {
-					let o = o.clone();
-					crate::view::defer(doc, move |app| ask_delete(app, id, kind, &o));
-				}),
-			);
+					)
+				};
+				delete = Some(
+					item(label, Some(Icon::Trash), Some(Chord::Delete))
+						.danger()
+						.on_click(move |doc: &mut Document| {
+							let o = oid.clone();
+							crate::view::defer(doc, move |app| ask_delete(app, id, kind, &o));
+						}),
+				);
+			}
 		},
 		None => {},
 	}
+	let mut copies = Vec::new();
 	if current.is_some() {
-		items.push(MenuItem::separator());
-		items.push(
-			// In the sheet ⌘C copies as a drop would (its Copy row).
+		copies.push(
+			// In the sheet ⌘C copies as a drop would (its own row).
 			item(
 				tr!("sqlite.structure.copy_create_statement"),
 				Some(Icon::Copy),
@@ -2526,7 +2529,7 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem> {
 				});
 			}),
 		);
-		items.push(
+		copies.push(
 			item(tr!("sqlite.structure.copy_name"), Some(Icon::Tag), Some(Chord::CopyName)).on_click(
 				move |doc: &mut Document| {
 					crate::view::defer(doc, move |app| copy_names(app, id, sheet));
@@ -2534,49 +2537,71 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem> {
 			),
 		);
 	}
-	if let Some(oid) = current.as_ref().and_then(Item::browsable).cloned() {
-		items.push(MenuItem::separator());
-		let o = oid.clone();
-		items.push(
-			MenuItem::new(tr!("sqlite.structure.export_as_csv_file"))
-				.lead(Icon::Download)
-				.on_click(move |doc: &mut Document| {
-					let o = o.clone();
-					crate::view::defer(doc, move |app| {
-						dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![o]);
-					});
-				}),
-		);
-		items.push(
-			MenuItem::new(tr!("sqlite.structure.export_as_json_file"))
-				.lead(Icon::Download)
-				.on_click(move |doc: &mut Document| {
-					let oid = oid.clone();
-					crate::view::defer(doc, move |app| {
-						dialogs::export_data(app, id, dialogs::DataKind::Json, vec![oid]);
-					});
-				}),
-		);
-	}
 	if sheet {
-		if !items.is_empty() {
-			items.push(MenuItem::separator());
+		// The sheet's copy says what it writes; copying just names is Copy
+		// name's (⌘C still copies them qualified and quoted as set).
+		let drop = app.session.settings.sqlite.drop;
+		let label = if drop.select_query {
+			Some(tr!("sqlite.menus.copy_select"))
+		} else if drop.insert {
+			Some(tr!("sqlite.menus.copy_insert"))
+		} else {
+			None
+		};
+		if let Some(label) = label.filter(|_| current.is_some()) {
+			copies.push(item(label, Some(Icon::Clipboard), Some(Chord::CopyCreate)).on_click(
+				move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| copy_drop(app, id, true));
+				},
+			));
 		}
-		if current.is_some() {
-			items.push(
-				item(tr!("sqlite.structure.copy"), Some(Icon::Clipboard), Some(Chord::CopyCreate))
-					.on_click(move |doc: &mut Document| {
-						crate::view::defer(doc, move |app| copy_drop(app, id, true));
-					}),
-			);
-		}
-		items.push(
+		copies.push(
 			MenuItem::submenu(
 				tr!("sqlite.structure.clipboard_and_drop_options"),
 				tools::drop_items(app),
 			)
 			.lead(Icon::Sliders),
 		);
+	}
+	let export: Vec<MenuItem> = current
+		.as_ref()
+		.and_then(Item::browsable)
+		.map(|oid| {
+			let button = |icon: Icon, title: Cow<'static, str>, kind: dialogs::DataKind| {
+				let oid = oid.clone();
+				RowButton {
+					icon,
+					title: title.into_owned(),
+					on: false,
+					run: Rc::new(move |app: &mut Tern| {
+						dialogs::export_data(app, id, kind, vec![oid.clone()]);
+					}),
+				}
+			};
+			icon_row(tr!("sqlite.dialogs.export"), Icon::Download, vec![
+				button(
+					Icon::Table,
+					tr!("sqlite.structure.export_as_csv_file"),
+					dialogs::DataKind::Csv,
+				),
+				button(
+					Icon::Braces,
+					tr!("sqlite.structure.export_as_json_file"),
+					dialogs::DataKind::Json,
+				),
+			])
+		})
+		.into_iter()
+		.collect();
+	let mut items = Vec::new();
+	for group in [acts, copies, export, delete.into_iter().collect()] {
+		if group.is_empty() {
+			continue;
+		}
+		if !items.is_empty() {
+			items.push(MenuItem::separator());
+		}
+		items.extend(group);
 	}
 	items
 }

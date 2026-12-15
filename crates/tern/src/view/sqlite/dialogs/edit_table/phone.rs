@@ -1154,37 +1154,50 @@ fn row_up(app: &mut Tern, id: u64) {
 	super::super::with::<EditTable, _>(app, id, |_, d| d.ph.swipe = None);
 }
 
-/// A column's long-press menu: Move up, Move down, Remove.
+/// A column's long-press menu: Edit, Move (up and down on one row, where
+/// it can go), Remove.
 fn column_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
+	use crate::view::menus::{RowButton, icon_row};
+
 	let n = super::super::get::<EditTable>(app, id).map_or(0, |d| d.model.table.fields.len());
-	let items = vec![
-		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.edit_column")).on_click(
-			move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					ph(app, id, |d| {
-						d.ph.col = Some(i);
-						d.selected = Some(i);
-					});
+	let mut items = vec![MenuItem::new(tr!("sqlite.phone_row.edit")).on_click(
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				ph(app, id, |d| {
+					d.ph.col = Some(i);
+					d.selected = Some(i);
 				});
-			},
-		),
-		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.move_up"))
-			.disabled(i == 0)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| move_field(app, id, i, Move::Up));
-			}),
-		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.move_down"))
-			.disabled(i + 1 >= n)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| move_field(app, id, i, Move::Down));
-			}),
+			});
+		},
+	)];
+	let step = |icon: Icon, title: std::borrow::Cow<'static, str>, to: Move| RowButton {
+		icon,
+		title: title.into_owned(),
+		on: false,
+		run: std::rc::Rc::new(move |app: &mut Tern| move_field(app, id, i, to)),
+	};
+	let mut moves = Vec::new();
+	if i > 0 {
+		moves.push(step(Icon::ArrowUp, tr!("sqlite.dialogs_edit_table_phone.move_up"), Move::Up));
+	}
+	if i + 1 < n {
+		moves.push(step(
+			Icon::ArrowDown,
+			tr!("sqlite.dialogs_edit_table_phone.move_down"),
+			Move::Down,
+		));
+	}
+	if !moves.is_empty() {
+		items.push(icon_row(tr!("core.menus.move"), Icon::Grip, moves));
+	}
+	items.extend([
 		MenuItem::separator(),
 		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.remove"))
 			.danger()
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| remove(app, id, i));
 			}),
-	];
+	]);
 	crate::view::menus::open_at(app, x, y, items);
 }
 

@@ -1174,9 +1174,9 @@ pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 		chord_item(app, id, &tr!("sqlite.dialogs.create_index"), Chord::CreateIndex),
 		MenuItem::separator(),
 		super::tools::attach_item(app, id),
-		super::tools::detach_item(app, id),
-		MenuItem::separator(),
 	];
+	items.extend(super::tools::detach_item(app, id));
+	items.push(MenuItem::separator());
 	items.extend([
 		MenuItem::submenu(tr!("sqlite.dialogs.import"), vec![
 			chord_item(app, id, &tr!("sqlite.dialogs.database_from_sql_file"), Chord::ImportSql),

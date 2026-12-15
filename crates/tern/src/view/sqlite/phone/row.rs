@@ -737,7 +737,8 @@ fn follow_fk(app: &mut Tern, id: u64, i: usize) {
 	app.render();
 }
 
-/// A value's long-press menu: Edit, Copy, Set to NULL, Use as filter.
+/// A value's long-press menu: Edit, Copy, Set to NULL, Use as filter (no
+/// Edit or Set to NULL where the value can't change).
 fn field_menu(app: &mut Tern, id: u64, name: &str, x: f32, y: f32) {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
@@ -761,46 +762,46 @@ fn field_menu(app: &mut Tern, id: u64, name: &str, x: f32, y: f32) {
 		Value::Null => String::from("=NULL"),
 		v => format!("={}", v.text()),
 	};
-	let items = vec![
-		MenuItem::section(name.to_owned()),
-		MenuItem::new(tr!("sqlite.phone_row.edit"))
-			.lead(Icon::Pen)
-			.disabled(!can)
-			.on_click(move |doc: &mut Document| {
-				let n1 = n1.clone();
-				crate::view::defer(doc, move |app| {
-					edit_field(app, id, &n1);
-				});
-			}),
-		MenuItem::new(tr!("sqlite.phone_row.copy"))
-			.lead(Icon::Copy)
-			.on_click(move |doc: &mut Document| {
-				doc.copy(v1.clone());
-			}),
-		MenuItem::new(tr!("sqlite.phone_row.set_to_null"))
-			.lead(Icon::SlashCircle)
-			.disabled(!can)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					if let Some(key) = app
-						.stage
-						.registered::<crate::view::sqlite::SqliteView>(id)
-						.and_then(|v| v.browse.tab())
-						.and_then(|t| t.model.lead(row, 0).cloned())
-					{
-						edit::write_cell(app, id, row, i + 1, &key, Value::Null);
-					}
-				});
-			}),
-		MenuItem::new(tr!("sqlite.phone_row.use_as_filter"))
-			.lead(Icon::Funnel)
-			.on_click(move |doc: &mut Document| {
-				let text = filter_text.clone();
-				crate::view::defer(doc, move |app| {
-					super::sheets::open_filter(app, id, Some(i + 1), Some(text));
-				});
-			}),
-	];
+	let edit_row = MenuItem::new(tr!("sqlite.phone_row.edit"))
+		.lead(Icon::Pen)
+		.on_click(move |doc: &mut Document| {
+			let n1 = n1.clone();
+			crate::view::defer(doc, move |app| {
+				edit_field(app, id, &n1);
+			});
+		});
+	let copy_row = MenuItem::new(tr!("sqlite.phone_row.copy"))
+		.lead(Icon::Copy)
+		.on_click(move |doc: &mut Document| {
+			doc.copy(v1.clone());
+		});
+	let null_row = MenuItem::new(tr!("sqlite.phone_row.set_to_null"))
+		.lead(Icon::SlashCircle)
+		.on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				if let Some(key) = app
+					.stage
+					.registered::<crate::view::sqlite::SqliteView>(id)
+					.and_then(|v| v.browse.tab())
+					.and_then(|t| t.model.lead(row, 0).cloned())
+				{
+					edit::write_cell(app, id, row, i + 1, &key, Value::Null);
+				}
+			});
+		});
+	let filter_row = MenuItem::new(tr!("sqlite.phone_row.use_as_filter"))
+		.lead(Icon::Funnel)
+		.on_click(move |doc: &mut Document| {
+			let text = filter_text.clone();
+			crate::view::defer(doc, move |app| {
+				super::sheets::open_filter(app, id, Some(i + 1), Some(text));
+			});
+		});
+	let items = if can {
+		vec![MenuItem::section(name.to_owned()), edit_row, copy_row, null_row, filter_row]
+	} else {
+		vec![MenuItem::section(name.to_owned()), copy_row, filter_row]
+	};
 	menus::open_at(app, x, y, items);
 }
 

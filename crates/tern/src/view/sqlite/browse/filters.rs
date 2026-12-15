@@ -614,8 +614,10 @@ fn put(app: &mut Tern, id: u64, col: usize, template: &filter::Template) {
 	}
 }
 
-/// The filter field menu of grid column `col` (`None`: the global field)
-/// at viewport (`x`, `y`) (DB4S `FilterLineEdit::showContextMenu`).
+/// The filter field menu of grid column `col` (`None`: the global field,
+/// only What's this?) at viewport (`x`, `y`) (DB4S
+/// `FilterLineEdit::showContextMenu`): the Set filter expression submenu,
+/// then the column's conditional formats (Clear all while it has some).
 pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 	let text = col
 		.and_then(|c| {
@@ -628,55 +630,55 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 				.map(|f| f.handle)
 		})
 		.map_or_default(|h| h.value(&app.ui));
-	let mut expr =
-		vec![MenuItem::new(tr!("sqlite.browse_filters.what_s_this")).on_click(
-			move |doc: &mut Document| crate::view::defer(doc, move |app| help(app, id, x, y)),
-		)];
-	if let Some(col) = col {
-		expr.push(MenuItem::separator());
-		for t in filter::PRESETS.iter().chain(&filter::HELPERS) {
-			if t == &filter::HELPERS[0] {
-				expr.push(MenuItem::separator());
-			}
-			let t = *t;
-			expr.push(MenuItem::new(t.label()).on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| put(app, id, col, &t));
-			}));
+	let help_item = MenuItem::new(tr!("sqlite.browse_filters.what_s_this")).on_click(
+		move |doc: &mut Document| crate::view::defer(doc, move |app| help(app, id, x, y)),
+	);
+	let Some(col) = col else {
+		menus::open_at(app, x, y, vec![help_item]);
+		return;
+	};
+	let mut expr = vec![help_item, MenuItem::separator()];
+	for t in filter::PRESETS.iter().chain(&filter::HELPERS) {
+		if t == &filter::HELPERS[0] {
+			expr.push(MenuItem::separator());
 		}
+		let t = *t;
+		expr.push(MenuItem::new(t.label()).on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| put(app, id, col, &t));
+		}));
 	}
-	let mut items =
-		vec![MenuItem::submenu(tr!("sqlite.browse_filters.set_filter_expression"), expr)];
-	if let Some(col) = col {
-		items.push(MenuItem::separator());
-		if text.is_empty() {
-			items.push(
-				MenuItem::new(tr!("sqlite.browse_filters.clear_all_conditional_formats")).on_click(
-					move |doc: &mut Document| {
-						crate::view::defer(doc, move |app| {
-							super::condformats::clear_column(app, id, col)
-						});
-					},
-				),
-			);
-		} else {
-			let t = text;
-			items.push(
-				MenuItem::new(tr!("sqlite.browse_filters.use_for_conditional_format")).on_click(
-					move |doc: &mut Document| {
-						let t = t.clone();
-						crate::view::defer(doc, move |app| {
-							super::condformats::add_from_filter(app, id, col, &t);
-						});
-					},
-				),
-			);
-		}
+	let mut items = vec![
+		MenuItem::submenu(tr!("sqlite.browse_filters.set_filter_expression"), expr),
+		MenuItem::separator(),
+	];
+	if !text.is_empty() {
 		items.push(
-			MenuItem::new(tr!("sqlite.browse_filters.edit_conditional_formats"))
-				.sub(super::columns::caps(Chord::EditCondFormats))
-				.on_click(move |doc: &mut Document| {
-					crate::view::defer(doc, move |app| super::condformats::open(app, id, col));
-				}),
+			MenuItem::new(tr!("sqlite.browse_filters.use_for_conditional_format")).on_click(
+				move |doc: &mut Document| {
+					let t = text.clone();
+					crate::view::defer(doc, move |app| {
+						super::condformats::add_from_filter(app, id, col, &t);
+					});
+				},
+			),
+		);
+	}
+	items.push(
+		MenuItem::new(tr!("sqlite.browse_filters.edit_conditional_formats"))
+			.sub(super::columns::caps(Chord::EditCondFormats))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| super::condformats::open(app, id, col));
+			}),
+	);
+	if super::columns::has_cond_formats(app, id, col) {
+		items.push(
+			MenuItem::new(tr!("sqlite.browse_filters.clear_all_conditional_formats")).on_click(
+				move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						super::condformats::clear_column(app, id, col);
+					});
+				},
+			),
 		);
 	}
 	menus::open_at(app, x, y, items);

@@ -1763,7 +1763,8 @@ fn chip_up_end(app: &mut Tern, id: u64) {
 	app.ui.release_pointer_capture();
 }
 
-/// Tab `key`'s menu: rename, duplicate, save, close.
+/// Tab `key`'s menu: rename, duplicate, save, close. Rows name no noun:
+/// the menu is the tab's own.
 fn chip_menu(app: &mut Tern, id: u64, key: u32, x: f32, y: f32) {
 	use super::super::super::keymap::sqlite::execute::Key as Chord;
 	let row = |label: &str, chord: Option<Chord>, f: fn(&mut Tern, u64, u32)| {
@@ -1776,21 +1777,21 @@ fn chip_menu(app: &mut Tern, id: u64, key: u32, x: f32, y: f32) {
 		item
 	};
 	let items = vec![
-		row(&tr!("sqlite.execute_tabs.rename_tab"), None, |app, id, key| {
+		row(&tr!("sqlite.menus.rename"), None, |app, id, key| {
 			start_rename(app, id, Some(key));
 		}),
-		row(&tr!("sqlite.execute_tabs.duplicate_tab"), None, |app, id, key| {
+		row(&tr!("sqlite.phone_row.duplicate"), None, |app, id, key| {
 			duplicate(app, id, Some(key));
 		}),
 		stencil_kit::MenuItem::separator(),
-		row(&tr!("sqlite.execute_tabs.save_sql_file"), None, |app, id, key| {
+		row(&tr!("sqlite.execute_tabs.save"), None, |app, id, key| {
 			save(app, id, Some(key), false);
 		}),
-		row(&tr!("sqlite.execute_tabs.save_sql_file_as"), None, |app, id, key| {
+		row(&tr!("sqlite.menus.save_as"), None, |app, id, key| {
 			save(app, id, Some(key), true);
 		}),
 		stencil_kit::MenuItem::separator(),
-		row(&tr!("sqlite.execute_tabs.close_tab"), Some(Chord::CloseTab), |app, id, key| {
+		row(&tr!("core.menus.close"), Some(Chord::CloseTab), |app, id, key| {
 			ask_close(app, id, Some(key));
 		}),
 	];

@@ -821,8 +821,9 @@ pub fn attach_item(app: &Tern, id: u64) -> MenuItem {
 	)
 }
 
-/// The ⋯ Database menu's Detach ▸ submenu: each attached database.
-pub fn detach_item(app: &Tern, id: u64) -> MenuItem {
+/// The ⋯ Database menu's Detach ▸ submenu: each attached database; none
+/// with nothing attached.
+pub fn detach_item(app: &Tern, id: u64) -> Option<MenuItem> {
 	let names = attached(app, id);
 	let items: Vec<MenuItem> = names
 		.iter()
@@ -836,13 +837,9 @@ pub fn detach_item(app: &Tern, id: u64) -> MenuItem {
 				})
 		})
 		.collect();
-	if items.is_empty() {
-		MenuItem::new(tr!("sqlite.tools.detach_database"))
-			.lead(Icon::FolderMinus)
-			.disabled(true)
-	} else {
+	(!items.is_empty()).then(|| {
 		MenuItem::submenu(tr!("sqlite.tools.detach_database"), items).lead(Icon::FolderMinus)
-	}
+	})
 }
 
 /// The ⋯ Database menu's Tools ▸ submenu (DB4S's Tools menu).

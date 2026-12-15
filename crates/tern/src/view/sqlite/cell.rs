@@ -1473,7 +1473,9 @@ fn refused(app: &mut Tern, id: u64) {
 	);
 }
 
-/// The code view's context menu (`CodeAction::Menu`).
+/// The code view's context menu (`CodeAction::Menu`): the text commands
+/// that apply (no Cut or Copy without a selection, no Cut or Paste in a
+/// read-only cell). The sheet's own actions are its bar's and ⋯ menu's.
 fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let (selection, read_only) = match at {
 		MenuContext::Text { selection, read_only, .. } => (*selection, *read_only),
@@ -1486,46 +1488,74 @@ fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	else {
 		return;
 	};
-	let command =
-		|label: &str, icon: Icon, keys: &str, cmd: stencil_ui::EditCommand, disabled: bool| {
-			MenuItem::new(label)
-				.lead(icon)
-				.sub(crate::view::menus::glyphs(keys))
-				.disabled(disabled)
-				.on_click(move |doc: &mut Document| code.command(doc, cmd))
-		};
-	let mut items = vec![
-		command("Cut", Icon::Slash, "⌘X", stencil_ui::EditCommand::Cut, !selection || read_only),
-		command("Copy", Icon::Copy, "⌘C", stencil_ui::EditCommand::Copy, !selection),
-		MenuItem::new(tr!("sqlite.cell.paste"))
-			.lead(Icon::Clipboard)
-			.sub(crate::view::menus::glyphs("⌘V"))
-			.disabled(read_only)
-			.on_click(|doc: &mut Document| {
-				crate::view::defer(doc, |app| {
-					app.input.paste = Some(crate::view::Paste::Text);
-				});
-			}),
-		command("Select All", Icon::Selection, "⌘A", stencil_ui::EditCommand::SelectAll, false),
-		MenuItem::separator(),
-	];
-	items.extend(cell_items(app, id));
+	let command = |label: &str, icon: Icon, keys: &str, cmd: stencil_ui::EditCommand| {
+		MenuItem::new(label)
+			.lead(icon)
+			.sub(crate::view::menus::glyphs(keys))
+			.on_click(move |doc: &mut Document| code.command(doc, cmd))
+	};
+	let mut items = Vec::new();
+	if selection && !read_only {
+		items.push(command(
+			&tr!("sqlite.execute.cut"),
+			Icon::Scissors,
+			"⌘X",
+			stencil_ui::EditCommand::Cut,
+		));
+	}
+	if selection {
+		items.push(command(
+			&tr!("sqlite.cell.copy"),
+			Icon::Copy,
+			"⌘C",
+			stencil_ui::EditCommand::Copy,
+		));
+	}
+	if !read_only {
+		items.push(
+			MenuItem::new(tr!("sqlite.cell.paste"))
+				.lead(Icon::Clipboard)
+				.sub(crate::view::menus::glyphs("⌘V"))
+				.on_click(|doc: &mut Document| {
+					crate::view::defer(doc, |app| {
+						app.input.paste = Some(crate::view::Paste::Text);
+					});
+				}),
+		);
+	}
+	items.push(command(
+		&tr!("sqlite.cell.select_all"),
+		Icon::Selection,
+		"⌘A",
+		stencil_ui::EditCommand::SelectAll,
+	));
 	crate::view::menus::open_at(app, x, y, items);
 }
 
-/// The hex editor's context menu at viewport (`x`, `y`).
+/// The hex editor's context menu at viewport (`x`, `y`): Copy (with a
+/// selection), Copy hex and ASCII, Select all.
 fn hex_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let selection = app
 		.stage
 		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| !v.cell.hex.selection().is_empty());
-	let mut items = vec![
-		MenuItem::new(tr!("sqlite.cell.copy"))
+	let mut items = Vec::new();
+	if selection {
+		items.push(
+			MenuItem::new(tr!("sqlite.cell.copy"))
+				.lead(Icon::Copy)
+				.sub(crate::view::menus::glyphs("⌘C"))
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| hex::copy_selection(app, id))
+				}),
+		);
+	}
+	items.extend([
+		MenuItem::new(Chord::CopyHexAscii.label().trim_start_matches("Edit cell: "))
 			.lead(Icon::Copy)
-			.sub(crate::view::menus::glyphs("⌘C"))
-			.disabled(!selection)
+			.sub(caps(Chord::CopyHexAscii))
 			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| hex::copy_selection(app, id))
+				crate::view::defer(doc, move |app| copy_hex_ascii(app, id))
 			}),
 		MenuItem::new(tr!("sqlite.cell.select_all"))
 			.lead(Icon::Selection)
@@ -1533,9 +1563,7 @@ fn hex_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| hex::select_all(app, id))
 			}),
-		MenuItem::separator(),
-	];
-	items.extend(cell_items(app, id));
+	]);
 	crate::view::menus::open_at(app, x, y, items);
 }
 

@@ -551,7 +551,8 @@ pub fn set_source(app: &mut Tern, id: u64, source: Source) {
 	app.render();
 }
 
-/// The log's context menu: copy, select all, find, clear.
+/// The log's context menu: copy (with a selection) and select all, find,
+/// then clear; an empty log offers only find.
 fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let MenuContext::Text { selection, .. } = *at else {
 		return;
@@ -563,32 +564,41 @@ fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	else {
 		return;
 	};
-	let items = vec![
-		MenuItem::new(tr!("sqlite.execute_log.copy"))
-			.sub(crate::view::menus::glyphs("⌘C"))
-			.disabled(!selection)
-			.on_click(move |doc: &mut UiDocument| {
-				code.command(doc, stencil_ui::EditCommand::Copy);
-			}),
-		MenuItem::new(tr!("sqlite.execute_log.select_all"))
-			.sub(crate::view::menus::glyphs("⌘A"))
-			.disabled(empty)
-			.on_click(move |doc: &mut UiDocument| {
-				code.command(doc, stencil_ui::EditCommand::SelectAll);
-			}),
-		MenuItem::separator(),
+	let mut items = Vec::new();
+	if selection {
+		items.push(
+			MenuItem::new(tr!("sqlite.execute_log.copy"))
+				.sub(crate::view::menus::glyphs("⌘C"))
+				.on_click(move |doc: &mut UiDocument| {
+					code.command(doc, stencil_ui::EditCommand::Copy);
+				}),
+		);
+	}
+	if !empty {
+		items.extend([
+			MenuItem::new(tr!("sqlite.execute_log.select_all"))
+				.sub(crate::view::menus::glyphs("⌘A"))
+				.on_click(move |doc: &mut UiDocument| {
+					code.command(doc, stencil_ui::EditCommand::SelectAll);
+				}),
+			MenuItem::separator(),
+		]);
+	}
+	items.push(
 		MenuItem::new(tr!("sqlite.execute_log.find"))
 			.sub(crate::view::menus::glyphs("⌘F"))
 			.on_click(move |doc: &mut UiDocument| {
 				code.run_chord(doc, CodeChord::Find(false));
 			}),
-		MenuItem::separator(),
-		MenuItem::new(tr!("sqlite.execute_log.clear"))
-			.disabled(empty)
-			.on_click(move |doc: &mut UiDocument| {
+	);
+	if !empty {
+		items.extend([
+			MenuItem::separator(),
+			MenuItem::new(tr!("sqlite.execute_log.clear")).on_click(move |doc: &mut UiDocument| {
 				crate::view::defer(doc, move |app| clear_log(app, id));
 			}),
-	];
+		]);
+	}
 	crate::view::menus::open_at(app, x, y, items);
 }
 

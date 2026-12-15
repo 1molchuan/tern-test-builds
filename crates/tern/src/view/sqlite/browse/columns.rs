@@ -8,10 +8,11 @@
 //!
 //! - header click sorts by that column alone (again: flips), ⌘-click adds it to
 //!   (or flips it in) a multi-column sort; Clear Sorting.
-//! - the header menu: Show rowid column (tables with a rowid), Freeze columns
-//!   up to here, Hide column(s), Show all columns, Select column, Unlock view
-//!   editing (views: a pseudo primary key), Edit display format…, Set encoding…
-//!   / for all tables…, Copy column name; Conditional formats…
+//! - the header menu: Select column, Copy name; Freeze columns up to here,
+//!   Hide column(s), Show all columns (while some are hidden), Show rowid
+//!   column (tables with a rowid); Edit display format…, Conditional
+//!   formats…, Unlock view editing (views: a pseudo primary key); the
+//!   Encoding submenu (this table… / all tables…).
 //! - resizing stores widths; a table first shown fits its columns.
 //! - the column tools: Clear Filters, Clear Sorting, Save table as ▾ (CSV,
 //!   JSON, view), the format toolbar toggle, Find column, and the global
@@ -375,6 +376,16 @@ fn table(app: &Tern, id: u64) -> Option<ObjectId> {
 		.map(|t| t.table.clone())
 }
 
+/// Whether grid column `col` of block `id`'s current table has
+/// conditional formats.
+pub(super) fn has_cond_formats(app: &Tern, id: u64, col: usize) -> bool {
+	table(app, id).is_some_and(|t| {
+		super::super::block_of(&app.session, id)
+			.and_then(|b| b.project.settings(&t))
+			.is_some_and(|s| s.cond_formats.get(&col).is_some_and(|f| !f.is_empty()))
+	})
+}
+
 /// The current table's settings (defaults when it has none yet).
 fn settings(app: &Tern, id: u64) -> BrowseSettings {
 	table(app, id)
@@ -488,13 +499,18 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 	} else {
 		items.push(MenuItem::section(name));
 	}
-	if rowid_allowed(query) {
-		items.push(item(Chord::ShowRowid).checked(s.show_rowid).on_click(
-			move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| show_rowid(app, id, None));
-			},
-		));
-	}
+	items.push(item(Chord::SelectColumn).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| select_column(app, id, col));
+	}));
+	// The column's own menu: its name is the heading's, no noun needed.
+	items.push(
+		MenuItem::new(tr!("sqlite.structure.copy_name"))
+			.sub(caps(Chord::CopyColumnName))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| copy_name(app, id, col));
+			}),
+	);
+	items.push(MenuItem::separator());
 	let frozen = s.frozen_columns != 0;
 	items.push(
 		item(Chord::FreezeColumns)
@@ -506,16 +522,27 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 	items.push(item(Chord::HideColumns).on_click(move |doc: &mut Document| {
 		crate::view::defer(doc, move |app| hide(app, id, Some(col)));
 	}));
-	let any_hidden = s.hidden_columns.iter().any(|(&c, &h)| h && c > 0);
-	items.push(item(Chord::ShowAllColumns).disabled(!any_hidden).on_click(
-		move |doc: &mut Document| {
+	if s.hidden_columns.iter().any(|(&c, &h)| h && c > 0) {
+		items.push(item(Chord::ShowAllColumns).on_click(move |doc: &mut Document| {
 			crate::view::defer(doc, move |app| show_all(app, id));
-		},
-	));
-	items.push(item(Chord::SelectColumn).on_click(move |doc: &mut Document| {
-		crate::view::defer(doc, move |app| select_column(app, id, col));
-	}));
+		}));
+	}
+	if rowid_allowed(query) {
+		items.push(item(Chord::ShowRowid).checked(s.show_rowid).on_click(
+			move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| show_rowid(app, id, None));
+			},
+		));
+	}
 	items.push(MenuItem::separator());
+	if col > 0 {
+		items.push(item(Chord::EditDisplayFormat).on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| display::open(app, id, col));
+		}));
+	}
+	items.push(item(Chord::EditCondFormats).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| condformats::open(app, id, col));
+	}));
 	if query.is_view {
 		let unlocked = query.has_custom_rowid();
 		items.push(
@@ -526,25 +553,21 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 				}),
 		);
 	}
-	items.push(item(Chord::EditDisplayFormat).disabled(col == 0).on_click(
-		move |doc: &mut Document| {
-			crate::view::defer(doc, move |app| display::open(app, id, col));
-		},
-	));
-	items.push(item(Chord::EditCondFormats).on_click(move |doc: &mut Document| {
-		crate::view::defer(doc, move |app| condformats::open(app, id, col));
-	}));
-	items.push(MenuItem::separator());
-	items.push(item(Chord::SetEncoding).on_click(move |doc: &mut Document| {
-		crate::view::defer(doc, move |app| ask_encoding(app, id, false));
-	}));
-	items.push(item(Chord::SetEncodingAll).on_click(move |doc: &mut Document| {
-		crate::view::defer(doc, move |app| ask_encoding(app, id, true));
-	}));
-	items.push(MenuItem::separator());
-	items.push(item(Chord::CopyColumnName).on_click(move |doc: &mut Document| {
-		crate::view::defer(doc, move |app| copy_name(app, id, col));
-	}));
+	// The table's text encoding, this one's or every table's.
+	items.push(
+		MenuItem::submenu(tr!("sqlite.browse_columns.encoding"), vec![
+			MenuItem::new(tr!("sqlite.menus.this_table"))
+				.sub(caps(Chord::SetEncoding))
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| ask_encoding(app, id, false));
+				}),
+			MenuItem::new(tr!("sqlite.menus.all_tables"))
+				.sub(caps(Chord::SetEncodingAll))
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| ask_encoding(app, id, true));
+				}),
+		]),
+	);
 	drop(tab);
 	menus::open_at(app, x, y, items);
 }

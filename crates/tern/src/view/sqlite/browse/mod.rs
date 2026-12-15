@@ -2193,16 +2193,16 @@ fn finish_rename(app: &mut Tern, id: u64, i: usize) {
 	app.render();
 }
 
-/// A tab's context menu: New, Rename, Close.
+/// A tab's context menu: Rename, Close (a new tab is the strip's +).
 fn tab_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
 	let items = vec![
-		chord_item(id, Chord::NewTab, Some(Icon::Plus), false),
-		MenuItem::new(tr!("sqlite.browse.rename_data_browser_2"))
+		MenuItem::new(tr!("sqlite.menus.rename"))
 			.lead(Icon::Pen)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| rename_tab(app, id, i));
 			}),
-		MenuItem::new(tr!("sqlite.browse.close_data_browser"))
+		MenuItem::separator(),
+		MenuItem::new(tr!("core.menus.close"))
 			.lead(Icon::X)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| close_tab(app, id, i));
@@ -2351,7 +2351,9 @@ fn follow_link(app: &mut Tern, id: u64, row: usize, col: usize) {
 	}
 }
 
-/// The context menu of cell `p` (DB4S's grid menu).
+/// The context menu of cell `p` (DB4S's grid menu): Edit cell and Set to
+/// NULL, the clipboard, then filtering by its value. What a read-only grid
+/// can't do is left out; its column's formats are the header's.
 fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
@@ -2365,20 +2367,22 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 		&& tab.model.value(p.row, p.col - 1).is_some()
 		&& !tab.model.is_binary(p.row, p.col.saturating_sub(1));
 	drop(tab);
-	let mut items = Vec::new();
-	if filterable {
-		items.extend(edit::filter_items(id, p));
-	}
-	items.extend([
+	let mut items = vec![
 		MenuItem::new(tr!("sqlite.browse.edit_cell"))
 			.lead(Icon::Pen)
 			.sub(crate::view::menus::glyphs("⌘E"))
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| open_cell(app, id, p.row, p.col));
 			}),
-		MenuItem::separator(),
-		chord_item(id, Chord::SetNull, Some(Icon::SlashCircle), !can),
-		chord_item(id, Chord::Cut, Some(Icon::Scissors), !can),
+	];
+	if can {
+		items.push(chord_item(id, Chord::SetNull, Some(Icon::SlashCircle), false));
+	}
+	items.push(MenuItem::separator());
+	if can {
+		items.push(chord_item(id, Chord::Cut, Some(Icon::Scissors), false));
+	}
+	items.extend([
 		MenuItem::new(tr!("sqlite.browse.copy"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
@@ -2389,22 +2393,29 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 			}),
 		chord_item(id, Chord::CopyHeaders, Some(Icon::Table), false),
 		chord_item(id, Chord::CopySql, Some(Icon::Code), false),
-		MenuItem::new(tr!("sqlite.browse.paste"))
-			.lead(Icon::Clipboard)
-			.sub(crate::view::menus::glyphs("⌘V"))
-			.disabled(!can)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| {
-					app.input.paste = Some(crate::view::Paste::Pane);
-					app.render();
-				});
-			}),
 	]);
+	if can {
+		items.push(
+			MenuItem::new(tr!("sqlite.browse.paste"))
+				.lead(Icon::Clipboard)
+				.sub(crate::view::menus::glyphs("⌘V"))
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						app.input.paste = Some(crate::view::Paste::Pane);
+						app.render();
+					});
+				}),
+		);
+	}
+	if filterable {
+		items.push(MenuItem::separator());
+		items.push(edit::filter_item(id, p));
+	}
 	menus::open_at(app, x, y, items);
 }
 
-/// The record header's menu (row `row`'s number): Duplicate, Delete,
-/// Adjust rows to contents.
+/// The record header's menu (row `row`'s number): Duplicate and Adjust
+/// rows to contents, then Delete; a read-only grid keeps only Adjust.
 fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
@@ -2423,32 +2434,37 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 	});
 	drop(tab);
 	let adjust = view.browse.adjust_rows;
-	let items = vec![
-		MenuItem::new(tr!("sqlite.browse.duplicate_record", count = n))
-			.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
-				keymap::SqliteChord::Browse(Chord::DuplicateRecord),
-			))))
-			.disabled(!can)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| run(app, id, Chord::DuplicateRecord));
-			}),
-		MenuItem::new(tr!("sqlite.browse.delete_record", count = n))
-			.lead(Icon::Trash)
-			.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
-				keymap::SqliteChord::Browse(Chord::DeleteRecords),
-			))))
-			.disabled(!can)
-			.danger()
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| run(app, id, Chord::DeleteRecords));
-			}),
-		MenuItem::separator(),
-		MenuItem::new(Chord::AdjustRows.label())
-			.checked(adjust)
-			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| run(app, id, Chord::AdjustRows));
-			}),
-	];
+	let mut items = Vec::new();
+	if can {
+		items.push(
+			MenuItem::new(tr!("sqlite.browse.duplicate_record", count = n))
+				.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
+					keymap::SqliteChord::Browse(Chord::DuplicateRecord),
+				))))
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| run(app, id, Chord::DuplicateRecord));
+				}),
+		);
+	}
+	items.push(MenuItem::new(Chord::AdjustRows.label()).checked(adjust).on_click(
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| run(app, id, Chord::AdjustRows));
+		},
+	));
+	if can {
+		items.extend([
+			MenuItem::separator(),
+			MenuItem::new(tr!("sqlite.browse.delete_record", count = n))
+				.lead(Icon::Trash)
+				.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
+					keymap::SqliteChord::Browse(Chord::DeleteRecords),
+				))))
+				.danger()
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| run(app, id, Chord::DeleteRecords));
+				}),
+		]);
+	}
 	menus::open_at(app, x, y, items);
 }
 

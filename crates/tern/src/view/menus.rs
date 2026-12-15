@@ -658,8 +658,8 @@ fn open_pane_menu(
 	let mut items = press
 		.as_ref()
 		.map_or_default(|p| spelling_items(app, id, p.x, p.y, false));
-	// A SQLite block: write, revert, undo, its areas and its database menu
-	// first.
+	// A SQLite block: write, revert and undo while they apply, then its
+	// Database submenu.
 	items.extend(super::sqlite::pane_items(app, id));
 	// A notebook block: its cell, run and kernel actions first.
 	items.extend(super::notebook::pane_items(app, id));

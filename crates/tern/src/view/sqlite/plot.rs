@@ -732,7 +732,7 @@ pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> PlotView {
 			PlotAct::LoadAll => load_all(app, id),
 			PlotAct::AskSave => ask_save(app, id),
 			PlotAct::OptionsMenu(anchor) => {
-				let items = menu_items(app, id);
+				let items = menu_items(app, id, false);
 				crate::view::menus::toggle_below(app, anchor, items);
 			},
 			PlotAct::SetLine(style) => set_line(app, id, style),
@@ -2011,10 +2011,12 @@ pub fn zoom_by(app: &mut Tern, id: u64, factor: f64) {
 	draw(ui, plot);
 }
 
-/// The plot's context menu at the pointer.
+/// The plot's context menu at the pointer: what applies now.
 fn context_at(app: &mut Tern, id: u64, x: f32, y: f32) {
-	let items = menu_items(app, id);
-	crate::view::menus::open_at(app, x, y, items);
+	let items = menu_items(app, id, true);
+	if !items.is_empty() {
+		crate::view::menus::open_at(app, x, y, items);
+	}
 }
 
 /// A chord's keycaps for a menu's `.sub`.
@@ -2025,8 +2027,10 @@ fn caps(chord: Chord) -> MenuChild {
 	crate::view::menus::chord(&caps)
 }
 
-/// The plot's menu (DB4S's context menu, plus save, load all and reset).
-fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+/// The plot's menu (DB4S's context menu, plus save, load all and reset):
+/// the toolbar's Options menu shows every row, those that can't run now
+/// disabled; the context menu (`hide`) only those that can.
+fn menu_items(app: &Tern, id: u64, hide: bool) -> Vec<MenuItem> {
 	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
@@ -2034,8 +2038,8 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let drawn = plot.scene.is_some();
 	let bars = plot.data.as_ref().is_some_and(Data::bars);
 	let partial = plot.loaded.1.is_some_and(|t| t > plot.loaded.0);
-	let mut items = vec![
-		MenuItem::new(tr!("sqlite.plot.copy"))
+	let actions = [
+		MenuItem::new(tr!("sqlite.menus.copy_image"))
 			.lead(Icon::Copy)
 			.sub(caps(Chord::Copy))
 			.disabled(!drawn)
@@ -2047,8 +2051,6 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 			.sub(caps(Chord::Save))
 			.disabled(!drawn)
 			.on_click(move |doc: &mut Document| crate::view::defer(doc, move |app| ask_save(app, id))),
-	];
-	items.extend([
 		MenuItem::new(tr!("sqlite.plot.load_all_data"))
 			.lead(Icon::Download)
 			.sub(caps(Chord::LoadAll))
@@ -2061,24 +2063,35 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| reset_view(app, id))
 			}),
-		MenuItem::separator(),
-	]);
-	for toggle in Toggle::ALL {
-		let chord = toggle.chord();
-		items.push(
-			MenuItem::new(toggle.label())
-				.checked(toggle.on(&plot.settings))
-				.disabled(
-					plot.origin.is_none()
-						|| (toggle == Toggle::Stacked && !bars)
-						|| (toggle == Toggle::LogX && bars),
-				)
-				.sub(caps(chord))
-				.on_click(move |doc: &mut Document| {
-					crate::view::defer(doc, move |app| set_toggle(app, id, toggle, None));
-				}),
-		);
+	];
+	let can = [drawn, drawn, partial, plot.zoom != Zoom::default()];
+	let mut items: Vec<MenuItem> = actions
+		.into_iter()
+		.zip(can)
+		.filter_map(|(row, can)| (can || !hide).then_some(row))
+		.collect();
+	let toggles: Vec<MenuItem> = Toggle::ALL
+		.into_iter()
+		.filter_map(|toggle| {
+			let off = plot.origin.is_none()
+				|| (toggle == Toggle::Stacked && !bars)
+				|| (toggle == Toggle::LogX && bars);
+			let chord = toggle.chord();
+			(!(off && hide)).then(|| {
+				MenuItem::new(toggle.label())
+					.checked(toggle.on(&plot.settings))
+					.disabled(off)
+					.sub(caps(chord))
+					.on_click(move |doc: &mut Document| {
+						crate::view::defer(doc, move |app| set_toggle(app, id, toggle, None));
+					})
+			})
+		})
+		.collect();
+	if !items.is_empty() && !toggles.is_empty() {
+		items.push(MenuItem::separator());
 	}
+	items.extend(toggles);
 	items
 }
 
