@@ -26,7 +26,12 @@ use crate::{
 	daemon::identity::WINDOW_KEY_ENV,
 	plugins::ops::{Caller, app_id, lua_id},
 	session::Toast,
-	view::{Tern, commands::Command, file},
+	view::{
+		Tern,
+		commands::Command,
+		file,
+		notices::{self, PluginNotice},
+	},
 };
 
 pub mod actions;
@@ -232,6 +237,17 @@ fn resolve_spec(session: &crate::session::Session, spec: &str) -> Option<u64> {
 		.or_else(|| session.resolve(spec))
 }
 
+/// The plugin whose notifications `caller` posts (`cx:notify`); Carly
+/// posts none.
+fn notifier(caller: &Caller) -> mlua::Result<&str> {
+	match caller {
+		Caller::Plugin(id) => Ok(id),
+		Caller::Carly { .. } => Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_cx_mod.cx_notify_is_for_plugins").into_owned(),
+		)),
+	}
+}
+
 /// Resolve the same toast levels as surface and host plugins.
 fn level(name: &str) -> mlua::Result<ToastLevel> {
 	ToastLevel::named(name).ok_or_else(|| {
@@ -324,6 +340,30 @@ impl UserData for Cx<'_> {
 				Ok(())
 			},
 		);
+		methods.add_method("notify", |_, cx, opts: Table| {
+			let plugin = notifier(&cx.caller)?;
+			let title = opts
+				.get::<Option<String>>("title")?
+				.filter(|title| !title.trim().is_empty())
+				.ok_or_else(|| {
+					mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_mod.cx_notify_title_is_missing").into_owned(),
+					)
+				})?;
+			let notice = PluginNotice {
+				id: opts.get::<Option<String>>("id")?.unwrap_or_default(),
+				title,
+				body: opts.get::<Option<String>>("body")?.unwrap_or_default(),
+				silent: opts.get::<Option<bool>>("sound")? == Some(false),
+				pane: opts.get::<Option<i64>>("pane")?.map(app_id),
+			};
+			Ok(notices::post_for_plugin(&mut borrow(&cx.app)?, plugin, notice))
+		});
+		methods.add_method("remove_notification", |_, cx, id: Option<String>| {
+			let plugin = notifier(&cx.caller)?;
+			notices::remove_for_plugin(&mut borrow(&cx.app)?, plugin, id.as_deref().unwrap_or_default());
+			Ok(())
+		});
 		methods.add_method("copy", |_, cx, text: String| {
 			borrow(&cx.app)?.ui.copy(text);
 			Ok(())
@@ -398,11 +438,10 @@ mod tests {
 		.expect("the handler runs")
 	}
 
-	#[test]
-	fn a_plugin_knows_its_window_key_and_its_processes_script_that_window() {
-		let dir = Dir(std::env::temp_dir().join(format!("tern-cx-key-{}", std::process::id())));
+	/// A window VM for plugin `test`, its files under `dir`.
+	fn window_vm(dir: &Dir) -> Vm {
 		std::fs::create_dir_all(&dir.0).expect("VM dir");
-		let vm = Vm::new(Setup {
+		Vm::new(Setup {
 			context: Context::Window,
 			owner:   Owner {
 				id: "test".into(),
@@ -415,7 +454,45 @@ mod tests {
 			clock:   Clock::default(),
 			profile: Profile::Plugin,
 		})
-		.expect("VM");
+		.expect("VM")
+	}
+
+	#[test]
+	fn a_plugin_clears_a_panes_alert_in_place_or_by_a_focus_pass() {
+		let dir = Dir(std::env::temp_dir().join(format!("tern-cx-alert-{}", std::process::id())));
+		let vm = window_vm(&dir);
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let away = app.session.focus_id().expect("a pane");
+		app.session.new_tab();
+		let here = app.session.focus_id().expect("a pane");
+		let alert = |app: &Tern| app.session.pane(away).and_then(|p| p.signals.alert);
+		app.session.record(away, crate::session::Alert::Waiting, String::new());
+		let cleared: bool =
+			run(&vm, &mut app, &format!("return cx.session:clear_alert({})", super::lua_id(away)));
+		assert!(cleared);
+		assert_eq!(alert(&app), None);
+		assert!(app.session.inbox.is_empty());
+		assert_eq!(app.session.focus_id(), Some(here), "the focus stays");
+
+		app.session.record(away, crate::session::Alert::Waiting, String::new());
+		run::<()>(
+			&vm,
+			&mut app,
+			&format!(
+				"cx.layout:focus({}) cx.layout:focus({})",
+				super::lua_id(away),
+				super::lua_id(here)
+			),
+		);
+		assert_eq!(app.session.focus_id(), Some(here));
+		assert_eq!(alert(&app), None, "a focus pass reads it");
+		assert!(app.session.inbox.is_empty());
+	}
+
+	#[test]
+	fn a_plugin_knows_its_window_key_and_its_processes_script_that_window() {
+		let dir = Dir(std::env::temp_dir().join(format!("tern-cx-key-{}", std::process::id())));
+		let vm = window_vm(&dir);
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		assert_eq!(run::<String>(&vm, &mut app, "return cx:window_key()"), "");
 		app.session.set_window_key(String::from("2"));

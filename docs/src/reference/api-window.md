@@ -840,6 +840,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 | `canvas_resized` | `(ev: CanvasResized, cx)`: the user let go of a `split` they dragged (or reset) in a canvas this plugin owns; the canvas already keeps `ev.sizes` as the split's `sizes` ([Canvas cx](#canvas-cx)) |
 | `widget_action` | `(ev: {widget, row, act}, cx) -> boolean?`: a click on a button of one of this plugin's widget cards ([Widget cards](#widget-cards)); the first truthy return takes it |
+| `notification_action` | `(ev: {id, pane?}, cx)`: a click on one of this plugin's notifications ([System notifications](#system-notifications)); Tern is already in front, on `pane` when the notification named one still open |
 | `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
 | `unload` | `(cx)`: a reload is about to replace this plugin's VM in this window, or the plugin is being turned off |
 
@@ -933,12 +934,15 @@ declare extern type WindowCx with
 	function pick(self, opts: PickOptions): Awaitable<PickItem?>
 	function prompt(self, opts: PromptOptions?): Awaitable<string?>
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
+	function notify(self, opts: NotifyOptions): boolean
+	function remove_notification(self, id: string?): ()
 	function copy(self, text: string): ()
 	function window_key(self): string
 end
 
 type ToastLevel = "success" | "info" | "warning" | "error"
 type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
+type NotifyOptions = { title: string, body: string?, id: string?, sound: boolean?, pane: number? }
 ```
 
 Window handlers that act get a `cx`: commands, binds, overrides, routes,
@@ -975,6 +979,8 @@ running raises `cx is already in use`.
 | `cx:pick(opts)` | [Asks the user](#asking-the-user) to choose one of `opts.items` in a picker over the focused pane; resolves with the chosen item, `nil` when dismissed | `cx:pick: items is missing`, `cx:pick: items is empty`, `cx:pick: item <n> is not a table`, `cx:pick: item <n> has no label` |
 | `cx:prompt(opts?)` | [Asks the user](#asking-the-user) to type a line in a field over the focused pane; resolves with the text, `nil` when dismissed | |
 | `cx:toast(level, text, sub?)` | Shows a toast in this window; `sub` is a second line | ``unknown toast level `<level>` (success, info, warning or error)`` |
+| `cx:notify(opts)` | [Posts a system notification](#system-notifications) under Tern's name while Tern is not the active app; `true` when it posted, `false` while Tern is active (nothing posts: toast instead) | `cx:notify: title is missing`, `cx:notify: only plugins post notifications` (Carly) |
+| `cx:remove_notification(id?)` | Takes back this plugin's notification `id` (default `""`), shown or not | `cx:notify: only plugins post notifications` (Carly) |
 | `cx:copy(text)` | Puts `text` on the clipboard | |
 | `cx:window_key()` | This window's key: what `tern … --window KEY` takes and `tern inspect` lists beside each client's `conn` (`""` for the first window, `"2"`, `"3"`, … for the others). Processes started with `tern.process.run` from the window context get it as `TERN_WINDOW_KEY`, so `tern …` commands they run reach this window without `--window` | |
 
@@ -1001,6 +1007,42 @@ dealt, and the block just closes; so does a block parked or floated since.
 
 Layout and session changes replicate to the other windows of the session;
 focus stays this window's own.
+
+### System notifications
+
+`cx:notify` reaches the user while Tern is in the background, where a toast
+does not: a plugin keeping its own queue of agents that need the user posts
+for its items, independent of Settings › Agents › Notifications.
+
+| Field | Meaning |
+| --- | --- |
+| `title` | The bold first line (required) |
+| `body` | The text below it |
+| `id` | The plugin's own id for it (default `""`): a newer notification with the same id replaces it, `cx:remove_notification(id)` takes it back |
+| `sound` | `false` posts it silently |
+| `pane` | A block to bring forward on a click, usually one of the plugin's own |
+
+A click brings Tern forward, this window in front, on `pane` when it is still
+open (switching tab and session), then runs the plugin's
+[`notification_action`](events.md#notification_action) handlers with
+`{id, pane?}`. Posting nothing while Tern is active keeps one event from
+notifying twice: the plugin's view in the window already shows it.
+
+```lua
+local function needs_you(cx, agent)
+	if not cx:notify({ title = agent.name, body = agent.question, id = agent.id, pane = roster }) then
+		cx:toast("info", agent.name, agent.question)
+	end
+end
+
+tern.on("notification_action", function(ev, cx)
+	-- ev.pane is the roster, already in front: show the agent's card.
+	select_agent(ev.id)
+end)
+```
+
+When the agent is handled in the roster, `cx:remove_notification(agent.id)`
+takes its notification out of Notification Center.
 
 ### Asking the user
 
@@ -1411,6 +1453,7 @@ declare extern type SessionCx with
 	function tabs(self): { TabInfo }
 	function focused(self): number?
 	function resolve(self, spec: string): number?
+	function clear_alert(self, pane: number | string): boolean
 	function block_types(self): { BlockTypeInfo }
 end
 ```
@@ -1421,6 +1464,7 @@ end
 | `tabs()` | Every tab of the window, in every session, as [`TabInfo`](#ternchrometab_title) |
 | `focused()` | The focused pane's id, or `nil` |
 | `resolve(spec)` | The pane `spec` names, or `nil`: `"@focused"`, a pane id, an exact title, a title in any case, then a program name, parked panes included; among several matches, one in the active tab first, then one in any tab before a parked one |
+| `clear_alert(pane)` | Clears the pane's alert, by id or `resolve` spec, where it stands: its inbox entries and its tab's mark go and the focus stays, as when the user has dealt with it in the plugin's own view. `true` when it had an alert, `false` for none or an unknown pane |
 | `block_types()` | The block types this window can open on its current host, as `{kind, title, icon, palette, fullscreen}`: the native canvas, then every block of each Ready plugin there (`kind` is `"<plugin>.<block>"`; `palette` is whether the palette offers it, `fullscreen` whether the block has its tab to itself) |
 
 ```lua
@@ -1943,7 +1987,7 @@ type FloatOpts = { focus: boolean?, size: { number }? }
 | --- | --- | --- |
 | `new_tab(launch?)` | Opens a tab in the current session running `launch`, makes it active | The new pane, or `nil` when `launch.block` names a type the host lacks |
 | `split(target, dir, launch?)` | Splits pane `target` with a new pane on its `dir` side, on `target`'s host, in `target`'s directory unless `launch.cwd` is set; the new pane takes its tab's focus | The new pane, or `nil` when `target` is in no tab or the block type is missing |
-| `focus(pane)` | Focuses the pane (in this window) | nothing |
+| `focus(pane)` | Focuses the pane (in this window) and clears its alert at once, as the user seeing it does; focusing back in the same callback leaves it cleared | nothing |
 | `close(pane)` | Raw session close for plugins and Carly | nothing |
 | `move(pane, target, dir, reveal?)` | Moves pane to target's edge, or swaps for `"swap"`; reveals by default for plugins and Carly | `true` when it moved, `false` when it was refused |
 | `resize(pane, dir, cells)` | Moves the pane's nearest divider toward dir by about cells; negative moves it the other way | `true` when a divider moved, `false` when none did |

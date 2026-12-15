@@ -52,6 +52,14 @@
 //! more than the id, which a push can choose: a button answers only for a pane
 //! this process posted a notification about and has not shown since
 //! ([`own`]).
+//!
+//! **Plugins post their own** (`cx:notify`, [`post_for_plugin`]), under
+//! Tern's name and only while Tern is not the active app, whatever the
+//! agent settings say. Their id names the plugin and the plugin's own id
+//! (`plugin:simul:agent-3`), so the plugin's next one with that id replaces
+//! it and it can take one back ([`remove_for_plugin`]). A click brings Tern
+//! forward, on the block the plugin named when it is still open, and tells
+//! the plugin (`notification_action`, [`plugin_clicked`]).
 
 use std::collections::HashMap;
 
@@ -99,6 +107,9 @@ impl Pushes {
 
 /// What a pane's notification id starts with (`pane:12`).
 const PREFIX: &str = "pane:";
+/// What a plugin's notification id starts with (`plugin:<plugin>:<id>`).
+#[cfg(native)]
+const PLUGIN_PREFIX: &str = "plugin:";
 
 /// What the window posted.
 #[derive(Debug, Default)]
@@ -122,6 +133,82 @@ pub struct Notices {
 	/// Permission to notify was asked for ahead ([`asks_ahead`]).
 	#[cfg(not(hosts))]
 	asked:  bool,
+	/// The plugins' notifications posted from this window and not yet
+	/// clicked or taken back: their id and the block a click brings
+	/// forward.
+	#[cfg(native)]
+	plugins: Vec<(String, Option<u64>)>,
+}
+
+/// What a plugin asks to post (`cx:notify`).
+#[cfg(native)]
+#[derive(Debug, Default)]
+pub struct PluginNotice {
+	/// The plugin's own id for it: a newer one with the same id replaces it.
+	pub id:     String,
+	/// Its bold first line.
+	pub title:  String,
+	/// Its body.
+	pub body:   String,
+	/// Posts without a sound.
+	pub silent: bool,
+	/// The block a click brings Tern forward on.
+	pub pane:   Option<u64>,
+}
+
+/// Posts plugin `plugin`'s `notice` unless Tern is the active app (its
+/// [`active`] test, as for the agents'); true when it posted.
+#[cfg(native)]
+pub fn post_for_plugin(app: &mut Tern, plugin: &str, notice: PluginNotice) -> bool {
+	if active(app.notices.phase, super::windows::any_focused(app)) {
+		return false;
+	}
+	let id = plugin_notice_id(plugin, &notice.id);
+	app.notices.plugins.retain(|(posted, _)| *posted != id);
+	app.notices.plugins.push((id.clone(), notice.pane));
+	app.system.notify(Notification {
+		id,
+		title: notice.title,
+		body: notice.body,
+		silent: notice.silent,
+		..Notification::default()
+	});
+	true
+}
+
+/// Takes back plugin `plugin`'s notification `id`, shown or not.
+#[cfg(native)]
+pub fn remove_for_plugin(app: &mut Tern, plugin: &str, id: &str) {
+	let id = plugin_notice_id(plugin, id);
+	app.notices.plugins.retain(|(posted, _)| *posted != id);
+	app.system.remove_notification(&id);
+}
+
+/// A click on a plugin's notification `id`: Tern comes forward, on the
+/// block it named when that is still open, and the plugin hears
+/// `notification_action`. False for another notification.
+#[cfg(native)]
+pub fn plugin_clicked(app: &mut Tern, id: &str) -> bool {
+	let Some((plugin, own)) = id.strip_prefix(PLUGIN_PREFIX).and_then(|rest| rest.split_once(':'))
+	else {
+		return false;
+	};
+	let pane = app
+		.notices
+		.plugins
+		.iter()
+		.position(|(posted, _)| posted == id)
+		.and_then(|at| app.notices.plugins.remove(at).1)
+		.filter(|&pane| app.session.pane(pane).is_some());
+	bring_forward(app, pane);
+	crate::plugins::notification_action(app, plugin, own, pane);
+	true
+}
+
+/// The system id of plugin `plugin`'s notification `id`.
+#[cfg(native)]
+fn plugin_notice_id(plugin: &str, id: &str) -> String {
+	format!("{PLUGIN_PREFIX}{plugin}:{id}")
 }
 
 /// Starts after the entries the inbox holds as the window opens.
@@ -751,5 +838,32 @@ mod tests {
 		assert!(!take_raise(&mut app), "once");
 		assert!(!clicked(&mut app, super::super::carly::NOTIFICATION, None), "Carly's is hers");
 		assert!(!take_raise(&mut app));
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_plugins_notification_replaces_its_namesake_and_a_click_opens_its_block() {
+		let mut s = session(AgentSettings::default());
+		let block = s.focus_id().expect("a pane");
+		s.new_space(Some(String::from("api")));
+		let mut app = Tern::new(s);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let notice = |pane| PluginNotice {
+			id: String::from("agent-3"),
+			title: String::from("agent-3"),
+			pane,
+			..PluginNotice::default()
+		};
+		assert!(post_for_plugin(&mut app, "simul", notice(None)), "Tern is in the background");
+		assert!(post_for_plugin(&mut app, "simul", notice(Some(block))));
+		assert_eq!(app.notices.plugins, [(String::from("plugin:simul:agent-3"), Some(block))]);
+		assert!(!plugin_clicked(&mut app, &id(block)), "an agent's is not a plugin's");
+		assert!(plugin_clicked(&mut app, "plugin:simul:agent-3"));
+		assert_eq!(app.session.focus_id(), Some(block), "its block's session and tab come back");
+		assert!(take_raise(&mut app));
+		assert!(app.notices.plugins.is_empty(), "a click uses it up");
+		post_for_plugin(&mut app, "simul", notice(Some(block)));
+		remove_for_plugin(&mut app, "simul", "agent-3");
+		assert!(app.notices.plugins.is_empty());
 	}
 }

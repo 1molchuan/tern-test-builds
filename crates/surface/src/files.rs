@@ -121,6 +121,46 @@ pub(crate) fn target(href: &str) -> Option<(String, Option<u32>)> {
 	Some((path, line))
 }
 
+/// Link or image target `href` against directory `base` (an `md` node's
+/// `cwd`): a relative path joined to it, `./` dropped; `None` for an
+/// address, a `file://` URL, an in-page `#anchor` and a rooted path (`/`,
+/// `~`, `\`, a Windows drive), which stay as written.
+pub(crate) fn rebased(href: &str, base: &str) -> Option<String> {
+	let bytes = href.as_bytes();
+	let drive = bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+	if !names_path(href) || href.starts_with("file:") || href.starts_with(['/', '~', '\\']) || drive {
+		return None;
+	}
+	let rel = href.strip_prefix("./").unwrap_or(href);
+	Some(format!("{}/{rel}", base.trim_end_matches(['/', '\\'])))
+}
+
+/// Joins the relative path links under `root` (`a[href]`, `href` spans
+/// `.sf-link[data-href]`) to directory `base` ([`rebased`]), so opening,
+/// [`sweep`]'s icons and previews read them from there; their text stays as
+/// written.
+pub(crate) fn rebase_links(ui: &mut UiDocument, root: NodeId, base: &str) {
+	let mut stack = vec![root];
+	while let Some(n) = stack.pop() {
+		let attr = if ui.node(n).tag() == Some(Tag::A) {
+			Some("href")
+		} else if ui.has_class(n, "sf-link") {
+			Some("data-href")
+		} else {
+			None
+		};
+		if let Some(attr) = attr
+			&& let Some(joined) = ui
+				.attr(n, attr)
+				.and_then(|v| v.text())
+				.and_then(|href| rebased(&href, base))
+		{
+			ui.set_attr(n, attr, joined);
+		}
+		stack.extend_from_slice(ui.children(n));
+	}
+}
+
 /// Whether `text` starts with a URL scheme (`https:`, `mailto:`), which a
 /// Windows drive (`C:`) or a path does not.
 fn scheme(text: &str) -> bool {
@@ -472,6 +512,18 @@ mod tests {
 		assert_eq!(target("mailto:me@x.dev"), None);
 		assert_eq!(target("#usage"), None);
 		assert_eq!(target("a.rs#L0"), Some(("a.rs".into(), None)));
+	}
+
+	#[test]
+	fn a_relative_path_joins_the_md_nodes_folder_and_the_rest_stay() {
+		assert_eq!(rebased("docs/a.md:12", "/repo/"), Some("/repo/docs/a.md:12".into()));
+		assert_eq!(rebased("./img/x.png", "/repo"), Some("/repo/img/x.png".into()));
+		assert_eq!(rebased("../b.md#L3", "~/work"), Some("~/work/../b.md#L3".into()));
+		for kept in ["/abs/a.md", "~/a.md", r"C:\x\a.md", r"\\srv\a.md", "file:///a.md", "https://x.dev/a.png"] {
+			assert_eq!(rebased(kept, "/repo"), None, "{kept}");
+		}
+		assert_eq!(rebased("data:image/png;base64,AA", "/repo"), None);
+		assert_eq!(rebased("#usage", "/repo"), None);
 	}
 
 	#[test]

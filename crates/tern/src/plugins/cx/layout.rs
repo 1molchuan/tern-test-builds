@@ -68,8 +68,16 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			Ok(pane.map(lua_id))
 		},
 	);
+	// A pane a plugin or Carly focuses counts as seen at once: the view's
+	// dwell (`view::inbox`) keeps the user's hops through tabs from clearing
+	// alerts, not a caller's deliberate pass.
 	methods.add_method("focus", |_, cx, pane: i64| {
-		borrow(&cx.app)?.session.focus(app_id(pane));
+		let mut app = borrow(&cx.app)?;
+		let pane = app_id(pane);
+		app.session.focus(pane);
+		if app.session.focus_id() == Some(pane) {
+			app.session.clear_alert(pane);
+		}
 		Ok(())
 	});
 	methods.add_method("close", |_, cx, pane: i64| {

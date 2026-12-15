@@ -1,0 +1,16 @@
+# A plugin clears one pane's alert where it stands (`cx.session:clear_alert`): the first tab's
+# Waiting mark and its Needs you card go while the focus stays on the second tab; the other
+# tab's alert stays.
+ready
+rename "agent"
+alert waiting "Allow edit?"
+tab new
+ready
+rename "build"
+alert failed "cargo test failed"
+tab new
+ready
+inbox
+shot plugin-clear-alert-before
+carly lua "cx.session:clear_alert(cx.session:tabs()[1].pane)"
+shot plugin-clear-alert

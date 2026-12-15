@@ -54,12 +54,13 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 22] = [
 	"window_start",
 	"locale",
 	"canvas_action",
 	"canvas_resized",
 	"widget_action",
+	"notification_action",
 	"budget",
 	"agent_state",
 	"focus",
@@ -1883,6 +1884,43 @@ pub(super) fn widget_action(app: &mut Tern, plugin: &str, action: &widget::Widge
 			.unwrap_or(false)
 		})
 	})
+}
+
+/// Runs every one of `plugin`'s `notification_action` handlers: the user
+/// clicked its notification `id` (`cx:notify`), and Tern came forward on
+/// `pane` when the notification named one still open.
+pub fn notification_action(app: &mut Tern, plugin: &str, id: &str, pane: Option<u64>) {
+	with(app, true, |w, app| {
+		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
+			return;
+		};
+		let funcs: Vec<Function> = p
+			.handlers
+			.borrow()
+			.events
+			.iter()
+			.filter(|(name, _)| name == "notification_action")
+			.map(|(_, func)| func.clone())
+			.collect();
+		for func in &funcs {
+			invoke(
+				p,
+				app,
+				"notification_action",
+				CALL,
+				func,
+				|lua| {
+					let ev = lua.create_table()?;
+					ev.set("id", id)?;
+					if let Some(pane) = pane {
+						ev.set("pane", lua_id(pane))?;
+					}
+					Ok(MultiValue::from_vec(vec![Value::Table(ev)]))
+				},
+				|_| Ok(()),
+			);
+		}
+	});
 }
 
 /// The first plugin decision on file open `req` (`tern.route.open`);

@@ -1,8 +1,8 @@
 //! Session inspection method registration.
 
-use mlua::UserDataMethods;
+use mlua::{UserDataMethods, Value};
 
-use super::{SessionCx, borrow, lua_id, resolve_spec};
+use super::{SessionCx, borrow, lua_id, read::resolve, resolve_spec};
 
 /// Registers session inspection on each scoped context.
 pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
@@ -32,5 +32,12 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 	methods.add_method("focused", |_, cx, ()| Ok(borrow(&cx.app)?.session.focus_id().map(lua_id)));
 	methods.add_method("resolve", |_, cx, spec: String| {
 		Ok(resolve_spec(&borrow(&cx.app)?.session, &spec).map(lua_id))
+	});
+	methods.add_method("clear_alert", |_, cx, spec: Value| {
+		let mut app = borrow(&cx.app)?;
+		let Some(pane) = resolve(&app, spec)? else {
+			return Ok(false);
+		};
+		Ok(app.session.clear_alert(pane))
 	});
 }

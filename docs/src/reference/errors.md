@@ -167,6 +167,8 @@ Raised by `tern` members; the member pages give each in context.
 | `no program runs in that pane` | Window `cx:run` | The pane has no running terminal |
 | ``unknown command `<id>` `` | Window `cx:command` | Not a built-in command id |
 | ``unknown toast level `<level>` (success, info, warning or error)`` | Window `cx:toast` | Host `cx:toast` accepts any level instead |
+| `cx:notify: title is missing` | Window `cx:notify` | `opts.title` is absent or blank |
+| `cx:notify: only plugins post notifications` | Window `cx:notify`, `cx:remove_notification` from Carly | Carly's own alerts notify by themselves |
 | ``unknown how `<how>` `` | Window `cx:open`, `cx:new_block` | |
 | ``unknown direction `<dir>` (right, down, left or up)`` | `cx.layout` methods | |
 | `tern.chrome.refresh: not from a formatter` | `tern.chrome.refresh` | Called while a chrome formatter or a widget's `render` runs (either half); call it from a timer, event, callback or command |

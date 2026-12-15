@@ -313,6 +313,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
 | `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
 | `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string}`; see [`widget_action`](#widget_action) |
+| `notification_action` | `(ev, cx)` | `{id: string, pane: number?}`; see [`notification_action`](#notification_action) |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
 | `unload` | `(cx)` | None |
 
@@ -530,6 +531,18 @@ every handler runs; its `cx` effects go to the clicking window, and
 
 A window attached to a host whose Tern predates widget actions shows the
 buttons of that host's widgets disabled.
+
+### `notification_action`
+
+A click on one of this plugin's system notifications
+([`cx:notify`](api-window.md#system-notifications)), in the window that
+posted it. Tern has come forward by then, on the notification's `pane` when
+that is still open. Only that plugin's handlers run, in registration order.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The `id` it was posted with (`""` without one) |
+| `pane` | The block Tern came forward on; absent when the notification named none or it closed |
 
 ### Delivery and ordering
 

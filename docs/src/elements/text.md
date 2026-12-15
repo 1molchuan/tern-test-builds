@@ -206,7 +206,7 @@ plain click opens it too, unless ⇧ is held or the click ended a text selection
 | --- | --- |
 | A URL with a scheme (`https://…`, `mailto:…`) | Through the window's link handling, `tern.route.link` first (see [Routing](../guides/routing.md)) |
 | `file://…` | The file, in a file block, through Tern's system integration |
-| No scheme: a path (`./README.md`, `docs/a.md:12`, `../b.md#L3`, `src/a.rs:10-20`, `src/a.rs#L10-L20`, `~/x`, `C:\x`) | `%XX`-decoded; a relative one resolves against the pane's working directory, on the pane's host; it opens in a file block like a `file://` link, at the line (a range at its first line). A path that does not exist on this machine shows a toast naming the resolved path |
+| No scheme: a path (`./README.md`, `docs/a.md:12`, `../b.md#L3`, `src/a.rs:10-20`, `src/a.rs#L10-L20`, `~/x`, `C:\x`) | `%XX`-decoded; a relative one resolves against the pane's working directory (inside an `md` node with a `cwd`, against that folder), on the pane's host; it opens in a file block like a `file://` link, at the line (a range at its first line). A path that does not exist on this machine shows a toast naming the resolved path |
 
 `tern.ui.path(p, cwd)` builds a `path` span linked to the absolute `file://` URL.
 
@@ -389,7 +389,8 @@ wrapping) and inline in a narrow pane or when the file only adds or only removes
 one half blank). A fence still streaming in shows inline until it closes, so a long line arriving late never flips
 it. Each file's header switches its own layout without changing the Edits setting.
 
-**Images.** An `![alt](src)` image resolves through Tern, not the program: a file beside the pane (or an
+**Images.** An `![alt](src)` image resolves through Tern, not the program: a file beside the pane, or in the
+node's `cwd` when it sets one (or an
 absolute path, `file://`, `~/`), a `data:` URI or an `http(s)` address is read and decoded off the UI thread
 and shows in place at its natural size, never wider than the column (a file on another host is read through
 that host). A source Tern cannot read keeps the chip — an image icon and the alt text, titled with the source.
@@ -416,7 +417,7 @@ agent chat's transcript takes the hold there for its own menu.
 | `text` | string | `""` | The Markdown source |
 | `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. Its last element draws at 86% opacity, and a trailing paragraph, heading or list item ends in a pulsing accent caret. A mermaid, math or TikZ fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out. Text that arrives while the pane shows the node types out at a steady pace (feature `pace`): 30 steps a second, each at least three characters and an eighth of what waits, so a burst catches up within about a second. A link's destination, a formula and a table row appear whole. It shows whole once `stream` turns off and when the node first draws with a restored screen |
 | `marks` | `Spans` | none | Spans drawn in place of their literal text wherever it occurs in prose. At each point the earliest match wins, the longest on a tie. omp uses it for chips, skills and mentions in a sent prompt. A mark whose `href` is `agent://<id>` or `job://<id>` is a live chip instead of a link, its `status` (`failed`, `queued`, `running`, `done`, `stopped`) drawn as a glyph and color; a click sends `action` `fleet.thread` with the id as `value` on the `md` node. A mark with an `expansion` (the whole text a collapsed paste stands for) is a button: a click opens that text read-only in Tern's draft editor |
-| `cwd` | string | the pane's | The folder a shell code block's Run runs in: `~` is the home, a relative path is under the pane's folder. Run reports a path that is no folder there (`Couldn't start: no folder …`) |
+| `cwd` | string | the pane's | The text's folder: relative image sources, path links (`[a](docs/a.md:12)`) and path spans (`` `src/a.rs:10` ``) resolve against it, their text staying as written, and a shell code block's Run runs in it. `~` is the home, a relative path is under the pane's folder. Run reports a path that is no folder there (`Couldn't start: no folder …`) |
 | `run` | bool | `true` | `false`: shell code blocks offer no Run (text the program does not trust) |
 | `icons` | bool | `false` | Code block heads are icons (`.code-icon`): Run a play (Stop a stop while it runs), Copy a copy that turns into a check once copied; their words are the tooltip and accessible name. The card is `.head-icons` |
 | `head` | `hover` \| `always` | `hover` | `hover`: a code block's head shows on hover or focus (and always on a phone, where nothing hovers); `always`: it always shows, in the flow above the code. The card is `.head-shown` while its head always shows |

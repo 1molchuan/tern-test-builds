@@ -489,6 +489,20 @@ impl Session {
 		self.version += 1;
 	}
 
+	/// Clears pane `pane`'s alert (its inbox entries and its tab's unseen
+	/// mark) where it stands, without moving the focus: the user dealt with
+	/// it elsewhere (a plugin's card for it). True when it had either.
+	pub fn clear_alert(&mut self, pane: u64) -> bool {
+		let marked = self.pane(pane).is_some_and(|p| p.signals.alert.is_some());
+		let listed = self.inbox.entries().iter().any(|e| e.pane == pane);
+		if !(marked || listed) {
+			return false;
+		}
+		self.mark_read(pane);
+		self.version += 1;
+		true
+	}
+
 	/// The tab holding pane `pane`.
 	pub fn pane_tab(&self, pane: u64) -> Option<&Tab> {
 		self.tabs.iter().find(|t| t.holds(pane))
@@ -564,6 +578,22 @@ mod tests {
 		s.clear_inbox();
 		assert!(s.inbox.is_empty());
 		assert_eq!(s.pane(second).and_then(|p| p.signals.alert), None);
+	}
+
+	#[test]
+	fn clearing_one_panes_alert_keeps_the_focus_and_the_others() {
+		let mut s = session();
+		let away = s.focus_id().expect("a pane");
+		s.new_tab();
+		let here = s.focus_id().expect("a pane");
+		s.record(away, Alert::Waiting, String::from("Allow edit?"));
+		s.record(here, Alert::Bell, String::new());
+		assert!(s.clear_alert(away));
+		assert_eq!(s.focus_id(), Some(here), "the focus stays");
+		assert_eq!(s.pane(away).and_then(|p| p.signals.alert), None);
+		assert_eq!(s.tabs.first().and_then(|t| s.tab_alert(t)), None, "its tab's mark goes");
+		assert_eq!(s.inbox.entries().iter().map(|e| e.pane).collect::<Vec<_>>(), [here]);
+		assert!(!s.clear_alert(away), "nothing left to clear");
 	}
 
 	#[test]

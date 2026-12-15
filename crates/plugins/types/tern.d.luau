@@ -618,10 +618,11 @@ export type TableOpts = {
 	empty: Spans?,
 }
 
---- Options of `tern.ui.md`: how its code blocks run and show their heads.
+--- Options of `tern.ui.md`: where its relative paths start, how its code blocks run and show their heads.
 export type MdOpts = {
-	--- The folder a shell code block's Run runs in: `~` the home, a relative path under the pane's folder
-	--- (default the pane's). Run reports a path that is no folder.
+	--- The text's folder (default the pane's): relative images, path links and path spans resolve against it,
+	--- and a shell code block's Run runs in it. `~` is the home, a relative path is under the pane's folder.
+	--- Run reports a path that is no folder.
 	cwd: string?,
 	--- `false`: shell code blocks offer no Run (for text the plugin does not trust).
 	run: boolean?,
@@ -2318,6 +2319,8 @@ declare extern type SessionCx with
 	function focused(self): number?
 	--- Pane id for `spec`: an id, `"@focused"`, a title or a program.
 	function resolve(self, spec: string): number?
+	--- Clears the pane's alert (its inbox entry and tab mark) without moving the focus; true when it had one.
+	function clear_alert(self, pane: number | string): boolean
 	--- Native and Ready plugin block types on this window's current host.
 	function block_types(self): { BlockTypeInfo }
 	--- Desktop: waits for the pane's shell command to finish (OSC 133), or the deadline; returns its output text.
@@ -2331,7 +2334,7 @@ declare extern type LayoutCx with
 	function new_tab(self, launch: Launch?, reveal: Reveal?): number?
 	--- Splits target; the default gives its tab's focus to the new pane without switching tabs.
 	function split(self, target: number, dir: Dir, launch: Launch?, reveal: Reveal?): number?
-	--- Focuses a pane in this window.
+	--- Focuses a pane in this window and clears its alert (inbox entry and tab mark).
 	function focus(self, pane: number): ()
 	--- Closes a pane through the raw session operation; no confirmation guard and no return.
 	function close(self, pane: number): ()
@@ -2503,6 +2506,12 @@ declare extern type WindowCx with
 	function prompt(self, opts: PromptOptions?): Awaitable<string?>
 	--- Shows a toast; `sub` is a secondary line.
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
+	--- Plugins only: posts a system notification under Tern's name while Tern is not the active app; true when it
+	--- posted, false while Tern is active (toast instead). A click brings Tern forward on `pane` and delivers
+	--- `notification_action` (NotificationActionEvent) to this plugin.
+	function notify(self, opts: NotifyOptions): boolean
+	--- Plugins only: takes back this plugin's notification `id` (default `""`), shown or not.
+	function remove_notification(self, id: string?): ()
 	--- Copies `text` to the clipboard.
 	function copy(self, text: string): ()
 	--- This window's key, as `tern … --window KEY` takes it and `tern inspect` lists it (`""` for the first
@@ -2523,6 +2532,28 @@ export type PickItem = {
 	--- Shows a check: the current choice.
 	current: boolean?,
 	[string]: any,
+}
+
+--- Window only: what `cx:notify` posts.
+export type NotifyOptions = {
+	--- The bold first line (required).
+	title: string,
+	--- The text below it.
+	body: string?,
+	--- The plugin's own id for it (default `""`): a newer one with the same id replaces it.
+	id: string?,
+	--- `false` posts it without a sound.
+	sound: boolean?,
+	--- A block (usually one of this plugin's) a click brings Tern forward on.
+	pane: number?,
+}
+
+--- Window only: a click on one of this plugin's notifications (`tern.on("notification_action", …)`).
+export type NotificationActionEvent = {
+	--- The `id` it was posted with (`""` without one).
+	id: string,
+	--- The block Tern came forward on; nil when it named none or the block closed.
+	pane: number?,
 }
 
 --- Window only: what `cx:pick` asks.
@@ -2915,8 +2946,9 @@ declare tern: {
 	--- for `focus`, `pane_created`, `pane_closed`, `tab_created`, `tab_closed`, `command_started`, `command_finished`, `cwd`,
 	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `session_ended`
 	--- (SessionEndedEvent), `budget` (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy
-	--- consumes the owner's click), `canvas_resized` (CanvasResized; every owner handler runs) and
-	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts).
+	--- consumes the owner's click), `canvas_resized` (CanvasResized; every owner handler runs),
+	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts) and
+	--- `notification_action` (NotificationActionEvent; a click on one of this plugin's `cx:notify` notifications).
 	--- `window_start` runs once per plugin per window. The `spawn` and `reopen` waits (50 ms) count from when the
 	--- request is queued.
 	on: ((name: "locale", fn: (ev: LocaleEvent, cx: WindowCx) -> ()) -> ())

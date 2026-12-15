@@ -1648,6 +1648,12 @@ impl HasSystem for Tern {
 				super::carly::open(self);
 				return;
 			},
+			// A plugin's notification (`cx:notify`): Tern comes forward on
+			// the block it named and the plugin hears the click.
+			#[cfg(native)]
+			SystemEvent::NotificationClicked { id, .. } if super::notices::plugin_clicked(self, id) => {
+				return;
+			},
 			// An agent's notification: Tern comes forward on its pane.
 			SystemEvent::NotificationClicked { id, action }
 				if super::notices::clicked(self, id, action.as_deref()) =>

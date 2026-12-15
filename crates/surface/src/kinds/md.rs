@@ -33,6 +33,11 @@
 //! text). A click on a drawn image outside a link asks the host to show it
 //! large ([`Output::Image`]).
 //!
+//! With a `cwd`, the node's relative image sources reach the host joined to
+//! it, and so do its relative path links and path spans
+//! ([`crate::files::rebase_links`]): the text's folder may be another than
+//! the pane's.
+//!
 //! Prose and marked runs in inline code draw through [`crate::text::append`],
 //! so Nerd codepoints become icons and `marks` retain their styles.
 //!
@@ -206,7 +211,13 @@ struct MdState {
 	marks:        Marks,
 	/// The source's link reference definitions, shared by the chunks.
 	defs:         Rc<Definitions>,
+	/// The node's `cwd`, which its chunks' relative images resolve against.
+	base:         Base,
 }
+
+/// An `md` node's `cwd`, shared with its chunks' image hooks: what their
+/// relative image sources resolve against ([`crate::files::rebased`]).
+pub(crate) type Base = Rc<RefCell<Option<String>>>;
 
 /// Source and host context for one retained Markdown chunk.
 pub(crate) struct Content<'a> {
@@ -232,6 +243,8 @@ pub(crate) struct Content<'a> {
 	/// The node's `cwd`: where file location chips resolve
 	/// ([`MarkdownView::cwd`]).
 	pub cwd:         Option<&'a str>,
+	/// The node's `cwd` as it changes: where relative images resolve.
+	pub base:        Base,
 	/// Diff fences offer a per-file layout toggle.
 	pub diff_tools:  bool,
 }
@@ -260,6 +273,7 @@ pub(crate) fn mount_view(
 		images,
 		code_icons,
 		cwd,
+		base,
 		diff_tools,
 	} = content;
 	let code_marks = Rc::clone(&marks);
@@ -329,11 +343,15 @@ pub(crate) fn mount_view(
 		});
 	if let Some(images) = images {
 		let st = st.clone();
+		let zoom_base = Rc::clone(&base);
 		view = view
-			.on_image(move |ui, src| images(ui, src))
+			.on_image(move |ui, src| match rebase(&base, src) {
+				Some(src) => images(ui, &src),
+				None => images(ui, src),
+			})
 			.on_image_zoom(move |_ui, image| {
-				let (src, name) = (image.src.to_owned(), image.name.to_owned());
-				push(&st, Output::Image { src, name });
+				let src = rebase(&zoom_base, image.src).unwrap_or_else(|| image.src.to_owned());
+				push(&st, Output::Image { src, name: image.name.to_owned() });
 			});
 	}
 	let handle = view.mount(ui, parent);
@@ -347,6 +365,12 @@ pub(crate) fn mount_view(
 		}
 	});
 	handle
+}
+
+/// Image source `src` against the node's `cwd` ([`Base`]); `None` when it
+/// stays as written.
+fn rebase(base: &Base, src: &str) -> Option<String> {
+	crate::files::rebased(src, base.borrow().as_deref()?)
 }
 
 /// Draws again the `md` images whose pixels the host has since uploaded
@@ -652,6 +676,9 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	}
 	s.stream = stream;
 	s.run_code = run_code;
+	if s.code.cwd() != code.cwd() {
+		*s.base.borrow_mut() = code.cwd().map(str::to_owned);
+	}
 	s.code = code;
 	s.body = body;
 	if !first
@@ -896,6 +923,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 				images:      images.clone(),
 				code_icons:  s.code.icons,
 				cwd:         s.code.cwd(),
+				base:        Rc::clone(&s.base),
 				diff_tools:  true,
 			}));
 			chunk.dirty = false;
@@ -916,6 +944,9 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 		if redraw {
 			for (host, part) in chunk.hosts.borrow().iter() {
 				cx.st.chrome.hover.host_part(*host, id, part);
+			}
+			if let Some(base) = s.code.cwd() {
+				crate::files::rebase_links(cx.ui, view.root, base);
 			}
 			crate::files::note_links(cx.ui, view.root);
 		}

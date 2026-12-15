@@ -174,6 +174,7 @@ fn math(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				images:      None,
 				code_icons:  false,
 				cwd:         None,
+				base:        Rc::default(),
 				diff_tools:  false,
 			}));
 		},

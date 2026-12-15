@@ -138,8 +138,9 @@ pub(crate) use window::carly::install_tasks as install_carly_tasks;
 pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
-	Window, files_button, load, locale_changed, override_command, palette_commands, poll, reload,
-	reload_one, route_link, route_open, run_action, set_wake, window_start,
+	Window, files_button, load, locale_changed, notification_action, override_command,
+	palette_commands, poll, reload, reload_one, route_link, route_open, run_action, set_wake,
+	window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.

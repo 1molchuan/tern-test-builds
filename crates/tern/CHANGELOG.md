@@ -51,6 +51,9 @@ versions (`src/changelog.rs`).
 
 - Go SDK: `ui.Picker` takes typed `Anchor`, `Search` and `Modal` fields, and `ui.Image` takes children drawn on the picture, such as a name label
 - A plugin block can put the touch keyboard away: a `focus` op naming no field ends typing in its pane
+- An `md` node's `cwd` is where its relative images, path links and path spans resolve
+- Plugins can clear one pane's alert without moving the focus (`cx.session:clear_alert`), and focusing a pane from a plugin clears its alert again
+- Plugins can post system notifications while Tern is in the background (`cx:notify`); a click brings Tern forward on the plugin's block
 
 #### Tabs
 
