@@ -37,15 +37,14 @@ pub fn discrete_lsp(
 
 /// Language servers, their launch commands and the features they provide.
 fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
-	let sec = section(doc, prefs, "Language Servers (LSP)");
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.files.lsp"));
 	switch(
 		doc,
 		prefs,
 		model,
 		sec,
-		"Enable Language Servers",
-		"Use language servers installed on the file’s host for completions, navigation and \
-		 diagnostics. Turning this off stops the servers.",
+		&stencil_i18n::tr!("prefs.files.lsp_enabled"),
+		&stencil_i18n::tr!("prefs.files.lsp_enabled_hint"),
 		|s| s.lsp.enabled,
 		|s, v| s.lsp.enabled = v,
 	);
@@ -55,8 +54,8 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			prefs,
 			model,
 			sec,
-			"Autocomplete",
-			"Show fuzzy-filtered completion suggestions while typing or on Ctrl+Space.",
+			&stencil_i18n::tr!("prefs.files.lsp_completion"),
+			&stencil_i18n::tr!("prefs.files.lsp_completion_hint"),
 			|s| s.lsp.completion,
 			|s, v| s.lsp.completion = v,
 		);
@@ -65,8 +64,8 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			prefs,
 			model,
 			sec,
-			"Hover documentation",
-			"Show symbol type and Markdown documentation popovers on hover.",
+			&stencil_i18n::tr!("prefs.files.lsp_hover"),
+			&stencil_i18n::tr!("prefs.files.lsp_hover_hint"),
 			|s| s.lsp.hover,
 			|s, v| s.lsp.hover = v,
 		);
@@ -75,8 +74,8 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			prefs,
 			model,
 			sec,
-			"Signature help",
-			"Show parameter hints while typing inside function call parentheses.",
+			&stencil_i18n::tr!("prefs.files.lsp_signature_help"),
+			&stencil_i18n::tr!("prefs.files.lsp_signature_help_hint"),
 			|s| s.lsp.signature_help,
 			|s, v| s.lsp.signature_help = v,
 		);
@@ -85,8 +84,8 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			prefs,
 			model,
 			sec,
-			"Inlay hints",
-			"Render inline type and parameter hints inside code lines.",
+			&stencil_i18n::tr!("prefs.files.lsp_inlay_hints"),
+			&stencil_i18n::tr!("prefs.files.lsp_inlay_hints_hint"),
 			|s| s.lsp.inlay_hints,
 			|s, v| s.lsp.inlay_hints = v,
 		);
@@ -95,9 +94,8 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			prefs,
 			model,
 			sec,
-			"Diagnostics",
-			"Show language server errors and warnings as squiggles, gutter indicators, and scrollbar \
-			 ticks.",
+			&stencil_i18n::tr!("prefs.files.lsp_diagnostics"),
+			&stencil_i18n::tr!("prefs.files.lsp_diagnostics_hint"),
 			|s| s.lsp.diagnostics,
 			|s, v| s.lsp.diagnostics = v,
 		);
@@ -106,9 +104,8 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			prefs,
 			model,
 			sec,
-			"Custom server commands",
-			"Override server binaries per language as semicolon-separated `lang=command [args]` \
-			 entries.",
+			&stencil_i18n::tr!("prefs.files.lsp_custom_commands"),
+			&stencil_i18n::tr!("prefs.files.lsp_custom_commands_hint"),
 			"rust=rust-analyzer; python=basedpyright-langserver --stdio",
 			|s| s.lsp.custom_commands.clone(),
 			|s, v| s.lsp.custom_commands = v,
@@ -409,9 +406,8 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		prefs,
 		model,
 		sec,
-		"Vim mode",
-		"Modal editing with motions, operators, text objects, macros, and Ex commands in file \
-		 editors.",
+		&stencil_i18n::tr!("prefs.files.vim_mode"),
+		&stencil_i18n::tr!("prefs.files.vim_mode_hint"),
 		|s| s.files.vim_mode,
 		|s, v| s.files.vim_mode = v,
 	);
@@ -420,17 +416,16 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 /// AI & Edit Predictions: inline ghost-text completions and custom FIM
 /// endpoint.
 fn ai(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
-	let sec = section(doc, prefs, "AI & Edit Predictions");
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.files.ai"));
 	switch(
 		doc,
 		prefs,
 		model,
 		sec,
-		"Edit predictions",
-		&format!(
-			"Show ghost-text completions after a typing pause ({} to trigger manually). Sensitive \
-			 files (.env, keys, secrets) are never sent.",
-			key(Command::TriggerEditPrediction, "alt+\\")
+		&stencil_i18n::tr!("prefs.files.edit_predictions"),
+		&stencil_i18n::tr!(
+			"prefs.files.edit_predictions_hint",
+			shortcut = stencil_i18n::Arg::display(&key(Command::TriggerEditPrediction, "alt+\\"))
 		),
 		|s| s.files.edit_predictions,
 		|s, v| s.files.edit_predictions = v,
@@ -442,8 +437,8 @@ fn ai(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 			prefs,
 			model,
 			sec,
-			"Prediction endpoint",
-			"Optional custom FIM / Ollama / OpenAI-compatible URL (leave blank to use omp / Carly).",
+			&stencil_i18n::tr!("prefs.files.prediction_endpoint"),
+			&stencil_i18n::tr!("prefs.files.prediction_endpoint_hint"),
 			"http://localhost:11434/api/generate",
 			|s| s.files.edit_prediction_endpoint.clone(),
 			|s, v| s.files.edit_prediction_endpoint = v,
@@ -453,8 +448,8 @@ fn ai(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 			prefs,
 			model,
 			sec,
-			"Prediction model",
-			"Optional model override for edit predictions (leave blank for @smol / provider default).",
+			&stencil_i18n::tr!("prefs.files.prediction_model"),
+			&stencil_i18n::tr!("prefs.files.prediction_model_hint"),
 			"@smol",
 			|s| s.files.edit_prediction_model.clone(),
 			|s, v| s.files.edit_prediction_model = v,
@@ -507,8 +502,8 @@ fn saving(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		prefs,
 		model,
 		sec,
-		"Format on save",
-		"Run the language's external formatter before saving a file.",
+		&stencil_i18n::tr!("prefs.files.format_on_save"),
+		&stencil_i18n::tr!("prefs.files.format_on_save_hint"),
 		|s| s.files.format_on_save,
 		|s, v| s.files.format_on_save = v,
 	);

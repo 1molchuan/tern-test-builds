@@ -972,10 +972,9 @@ pub fn sessions(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.clicking_another_session_s_tab"),
-		&format!(
-			"In the side tab list and Mission Control. Stay keeps this session until a double click; \
-			 the session switcher ({}) and the inbox always switch.",
-			key(Command::SwitchSession, "ctrl+cmd+k")
+		&stencil_i18n::tr!(
+			"prefs.pages.cross_session_click_hint",
+			shortcut = stencil_i18n::Arg::display(&key(Command::SwitchSession, "ctrl+cmd+k"))
 		),
 		&[
 			(CrossSessionClick::Switch, &stencil_i18n::tr!("prefs.pages.switch")),

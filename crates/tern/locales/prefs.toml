@@ -8722,6 +8722,11 @@ vi = "Nhấp vào thẻ của phiên khác"
 zh-Hans = "点击其他会话的标签页时"
 zh-Hant = "點選其他工作階段的分頁時"
 
+[prefs.pages.cross_session_click_hint]
+en = "In the side tab list and Mission Control. Stay keeps this session until a double click; the session switcher ({shortcut}) and the inbox always switch."
+zh-Hans = "适用于侧边标签列表和调度中心。选择“保持不动”时，双击前保持在当前会话；会话切换器（{shortcut}）和收件箱始终会切换。"
+zh-Hant = "適用於側邊標籤列表和指揮中心。選擇「保持不動」時，按兩下前保持在目前工作階段；工作階段切換器（{shortcut}）和收件匣一律會切換。"
+
 [prefs.pages.switch]
 en = "Switch"
 ar = "تبديل"
@@ -54233,93 +54238,283 @@ zh-Hant = "JSON、YAML 和 TOML 檔案以大綱開啟，package.json 和 Cargo.t
 
 [prefs.files.font_size]
 en = "Editor font size"
+zh-Hans = "编辑器字号"
+zh-Hant = "編輯器字型大小"
 
 [prefs.files.font_size_hint]
 en = "Text size in file editors and previews. Zooming in a code editor leaves terminals unchanged."
+zh-Hans = "文件编辑器和预览中的文字大小。在代码编辑器中缩放不会影响终端。"
+zh-Hant = "檔案編輯器和預覽中的文字大小。在程式碼編輯器中縮放不會影響終端機。"
 
 [prefs.files.line_height]
 en = "Code line height"
+zh-Hans = "代码行高"
+zh-Hant = "程式碼行高"
 
 [prefs.files.line_height_hint]
 en = "Space from one line of code to the next, as a percentage of the editor font size."
+zh-Hans = "代码相邻两行之间的距离，以编辑器字号的百分比表示。"
+zh-Hant = "程式碼相鄰兩行之間的距離，以編輯器字型大小的百分比表示。"
 
 [prefs.files.font_thicken]
 en = "Editor text thickness"
+zh-Hans = "编辑器文字粗细"
+zh-Hant = "編輯器文字粗細"
 
 [prefs.files.font_thicken_hint]
 en = "Thicken strokes with macOS font smoothing, from 0 (off) to 255."
+zh-Hans = "通过 macOS 字体平滑加粗笔画，范围 0（关闭）到 255。"
+zh-Hant = "透過 macOS 字型平滑加粗筆畫，範圍 0（關閉）到 255。"
 
 [prefs.files.sticky_scroll]
 en = "Sticky scroll"
+zh-Hans = "粘性滚动"
+zh-Hant = "黏性捲動"
 
 [prefs.files.sticky_scroll_hint]
 en = "Pin enclosing function, class, and block headers at the top of the code editor while scrolling."
+zh-Hans = "滚动时将外层函数、类和代码块的标题固定在代码编辑器顶部。"
+zh-Hant = "捲動時將外層函式、類別和程式碼區塊的標題固定在程式碼編輯器頂端。"
 
 [prefs.files.line_number_off]
 en = "Off"
+zh-Hans = "关闭"
+zh-Hant = "關閉"
 
 [prefs.files.line_number_absolute]
 en = "Absolute"
+zh-Hans = "绝对"
+zh-Hant = "絕對"
 
 [prefs.files.line_number_relative]
 en = "Relative"
+zh-Hans = "相对"
+zh-Hant = "相對"
 
 [prefs.files.line_number_hybrid]
 en = "Hybrid"
+zh-Hans = "混合"
+zh-Hant = "混合"
 
 [prefs.files.font_ligatures]
 en = "Font ligatures"
+zh-Hans = "字体连字"
+zh-Hant = "字型連字"
 
 [prefs.files.font_ligatures_hint]
 en = "Render programming ligatures (->, =>, !=, ===) when the font supports them."
+zh-Hans = "在字体支持时渲染编程连字（->、=>、!=、===）。"
+zh-Hant = "在字型支援時呈現程式設計連字（->、=>、!=、===）。"
 
 [prefs.files.minimap]
 en = "Code minimap"
+zh-Hans = "代码缩略图"
+zh-Hant = "程式碼縮圖"
 
 [prefs.files.minimap_hint]
 en = "Show a miniature syntax overview beside the scrollbar."
+zh-Hans = "在滚动条旁显示语法概览缩略图。"
+zh-Hant = "在捲軸旁顯示語法概覽縮圖。"
 
 [prefs.files.whitespace]
 en = "Render whitespace"
+zh-Hans = "显示空白字符"
+zh-Hant = "顯示空白字元"
 
 [prefs.files.whitespace_hint]
 en = "Draw dots for spaces and arrows for tabs."
+zh-Hans = "用圆点表示空格，用箭头表示制表符。"
+zh-Hant = "用圓點表示空格，用箭頭表示定位字元。"
 
 [prefs.files.whitespace_none]
 en = "None"
+zh-Hans = "无"
+zh-Hant = "無"
 
 [prefs.files.whitespace_selection]
 en = "Selection"
+zh-Hans = "选区"
+zh-Hant = "選取範圍"
 
 [prefs.files.whitespace_boundary]
 en = "Boundary"
+zh-Hans = "边界"
+zh-Hant = "邊界"
 
 [prefs.files.whitespace_trailing]
 en = "Trailing"
+zh-Hans = "行尾"
+zh-Hant = "行尾"
 
 [prefs.files.whitespace_all]
 en = "All"
+zh-Hans = "全部"
+zh-Hant = "全部"
 
 [prefs.files.rulers]
 en = "Column rulers"
+zh-Hans = "列标尺"
+zh-Hant = "欄標尺"
 
 [prefs.files.rulers_hint]
 en = "Comma-separated column numbers for vertical wrap guides (e.g. 80, 100)."
+zh-Hans = "以逗号分隔的列号，用作竖直换行参考线（例如 80, 100）。"
+zh-Hant = "以逗號分隔的欄號，用作垂直換行參考線（例如 80, 100）。"
 
 [prefs.files.rulers_placeholder]
 en = "80, 100"
+zh-Hans = "80, 100"
+zh-Hant = "80, 100"
 
 [prefs.files.git_blame_inline]
 en = "Inline git blame"
+zh-Hans = "行内 git blame"
+zh-Hant = "行內 git blame"
 
 [prefs.files.git_blame_inline_hint]
 en = "Show author, age, and commit summary at the end of the current line."
+zh-Hans = "在当前行末尾显示作者、时间和提交摘要。"
+zh-Hant = "在目前行尾顯示作者、時間和提交摘要。"
 
 [prefs.files.git_blame_gutter]
 en = "Git blame gutter"
+zh-Hans = "git blame 栏"
+zh-Hant = "git blame 欄"
 
 [prefs.files.git_blame_gutter_hint]
 en = "Show an age-tinted blame column in the gutter with commit hover cards."
+zh-Hans = "在行号栏中显示按时间着色的 blame 列，悬停可查看提交卡片。"
+zh-Hant = "在行號欄中顯示依時間著色的 blame 欄，懸停可檢視提交卡片。"
+
+[prefs.files.lsp]
+en = "Language Servers (LSP)"
+zh-Hans = "语言服务器 (LSP)"
+zh-Hant = "語言伺服器 (LSP)"
+
+[prefs.files.lsp_enabled]
+en = "Enable Language Servers"
+zh-Hans = "启用语言服务器"
+zh-Hant = "啟用語言伺服器"
+
+[prefs.files.lsp_enabled_hint]
+en = "Use language servers installed on the file’s host for completions, navigation and diagnostics. Turning this off stops the servers."
+zh-Hans = "使用文件所在主机上安装的语言服务器进行补全、导航和诊断。关闭后会停止这些服务器。"
+zh-Hant = "使用檔案所在主機上安裝的語言伺服器進行補全、導覽和診斷。關閉後會停止這些伺服器。"
+
+[prefs.files.lsp_completion]
+en = "Autocomplete"
+zh-Hans = "自动补全"
+zh-Hant = "自動補全"
+
+[prefs.files.lsp_completion_hint]
+en = "Show fuzzy-filtered completion suggestions while typing or on Ctrl+Space."
+zh-Hans = "输入时或按 Ctrl+Space 时显示模糊筛选的补全建议。"
+zh-Hant = "輸入時或按 Ctrl+Space 時顯示模糊篩選的補全建議。"
+
+[prefs.files.lsp_hover]
+en = "Hover documentation"
+zh-Hans = "悬停文档"
+zh-Hant = "懸停文件"
+
+[prefs.files.lsp_hover_hint]
+en = "Show symbol type and Markdown documentation popovers on hover."
+zh-Hans = "悬停时在弹出框中显示符号类型和 Markdown 文档。"
+zh-Hant = "懸停時在彈出框中顯示符號類型和 Markdown 文件。"
+
+[prefs.files.lsp_signature_help]
+en = "Signature help"
+zh-Hans = "签名帮助"
+zh-Hant = "簽章說明"
+
+[prefs.files.lsp_signature_help_hint]
+en = "Show parameter hints while typing inside function call parentheses."
+zh-Hans = "在函数调用的括号内输入时显示参数提示。"
+zh-Hant = "在函式呼叫的括號內輸入時顯示參數提示。"
+
+[prefs.files.lsp_inlay_hints]
+en = "Inlay hints"
+zh-Hans = "内嵌提示"
+zh-Hant = "內嵌提示"
+
+[prefs.files.lsp_inlay_hints_hint]
+en = "Render inline type and parameter hints inside code lines."
+zh-Hans = "在代码行内显示类型和参数提示。"
+zh-Hant = "在程式碼行內顯示類型和參數提示。"
+
+[prefs.files.lsp_diagnostics]
+en = "Diagnostics"
+zh-Hans = "诊断"
+zh-Hant = "診斷"
+
+[prefs.files.lsp_diagnostics_hint]
+en = "Show language server errors and warnings as squiggles, gutter indicators, and scrollbar ticks."
+zh-Hans = "以波浪线、行号栏标记和滚动条刻度显示语言服务器的错误和警告。"
+zh-Hant = "以波浪線、行號欄標記和捲軸刻度顯示語言伺服器的錯誤和警告。"
+
+[prefs.files.lsp_custom_commands]
+en = "Custom server commands"
+zh-Hans = "自定义服务器命令"
+zh-Hant = "自訂伺服器命令"
+
+[prefs.files.lsp_custom_commands_hint]
+en = "Override server binaries per language as semicolon-separated `lang=command [args]` entries."
+zh-Hans = "按语言覆盖服务器程序，格式为以分号分隔的 `lang=command [args]` 条目。"
+zh-Hant = "依語言覆寫伺服器程式，格式為以分號分隔的 `lang=command [args]` 項目。"
+
+[prefs.files.vim_mode]
+en = "Vim mode"
+zh-Hans = "Vim 模式"
+zh-Hant = "Vim 模式"
+
+[prefs.files.vim_mode_hint]
+en = "Modal editing with motions, operators, text objects, macros, and Ex commands in file editors."
+zh-Hans = "在文件编辑器中使用模式编辑：移动、操作符、文本对象、宏和 Ex 命令。"
+zh-Hant = "在檔案編輯器中使用模式編輯：移動、運算子、文字物件、巨集和 Ex 命令。"
+
+[prefs.files.ai]
+en = "AI & Edit Predictions"
+zh-Hans = "AI 与编辑预测"
+zh-Hant = "AI 與編輯預測"
+
+[prefs.files.edit_predictions]
+en = "Edit predictions"
+zh-Hans = "编辑预测"
+zh-Hant = "編輯預測"
+
+[prefs.files.edit_predictions_hint]
+en = "Show ghost-text completions after a typing pause ({shortcut} to trigger manually). Sensitive files (.env, keys, secrets) are never sent."
+zh-Hans = "停止输入片刻后显示幽灵文本补全（按 {shortcut} 手动触发）。敏感文件（.env、密钥、机密）绝不会被发送。"
+zh-Hant = "停止輸入片刻後顯示幽靈文字補全（按 {shortcut} 手動觸發）。敏感檔案（.env、金鑰、機密）絕不會被傳送。"
+
+[prefs.files.prediction_endpoint]
+en = "Prediction endpoint"
+zh-Hans = "预测端点"
+zh-Hant = "預測端點"
+
+[prefs.files.prediction_endpoint_hint]
+en = "Optional custom FIM / Ollama / OpenAI-compatible URL (leave blank to use omp / Carly)."
+zh-Hans = "可选的自定义 FIM / Ollama / OpenAI 兼容 URL（留空则使用 omp / Carly）。"
+zh-Hant = "可選的自訂 FIM / Ollama / OpenAI 相容 URL（留空則使用 omp / Carly）。"
+
+[prefs.files.prediction_model]
+en = "Prediction model"
+zh-Hans = "预测模型"
+zh-Hant = "預測模型"
+
+[prefs.files.prediction_model_hint]
+en = "Optional model override for edit predictions (leave blank for @smol / provider default)."
+zh-Hans = "可选的编辑预测模型覆盖（留空则使用 @smol / 提供商默认值）。"
+zh-Hant = "可選的編輯預測模型覆寫（留空則使用 @smol / 供應商預設值）。"
+
+[prefs.files.format_on_save]
+en = "Format on save"
+zh-Hans = "保存时格式化"
+zh-Hant = "儲存時格式化"
+
+[prefs.files.format_on_save_hint]
+en = "Run the language's external formatter before saving a file."
+zh-Hans = "保存文件前运行该语言的外部格式化工具。"
+zh-Hant = "儲存檔案前執行該語言的外部格式化工具。"
 
 [prefs.plugins.grant_read]
 en = "Let {part} read this. Nothing is granted until you turn it on."

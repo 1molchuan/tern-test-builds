@@ -131,6 +131,7 @@ versions (`src/changelog.rs`).
 - Tabs and window titles name the shell you picked in Settings, such as fish, instead of your login shell
 - Conflicted files in git views show their changes against HEAD, conflict markers included, instead of No textual changes
 - Panes running omp or another program come back after a restart when fish is your shell
+- Settings › Files & Editor and Sessions are fully translated into Simplified and Traditional Chinese
 
 #### omp & agent chats
 
