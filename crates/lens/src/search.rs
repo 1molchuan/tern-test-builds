@@ -157,6 +157,7 @@ fn mode(cmd: &Command<'_>) -> Option<Mode> {
 		env:     Vec::new(),
 		cwd:     cmd.cwd,
 		line:    cmd.line,
+		expands: cmd.expands,
 	};
 	let declined: &[&str] = match tool {
 		Tool::Rg => &[

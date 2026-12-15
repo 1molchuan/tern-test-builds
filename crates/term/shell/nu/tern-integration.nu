@@ -434,6 +434,10 @@ do --env {
 	let execute = {||
 		let line = (commandline)
 		if ($line | str trim | is-empty) or $line == $ask_command { return }
+		# A key binding's block (`executehostcommand`) that opens with a
+		# comment line marks itself as no command of the user's: atuin's
+		# Ctrl+R puts its `# <uuid>` token there, which history skips too.
+		if ($line =~ '^#[^\n]*\n') { return }
 		$env.__tern.ran = true
 		$env.__tern.last = $line
 		if $marks {

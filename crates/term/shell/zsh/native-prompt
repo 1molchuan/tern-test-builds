@@ -1838,6 +1838,7 @@ _npp_owr() {
 _npp_zle_update() {
 	# Before `emulate`: with the user's options, no_unset among them.
 	[[ -z ${_npp_line_finished-} ]] || return 0
+	(( ! ${_npp_resetting-0} )) || return 0
 	emulate -L zsh -o extended_glob -o no_aliases
 	_npp_mode_now
 	if [[ $REPLY != $_npp_vi ]]; then
@@ -1853,7 +1854,13 @@ _npp_zle_update() {
 		local reserved=$_npp_line2
 		_npp_render
 		_npp_emit_update
-		[[ $_npp_line2 == $reserved ]] || zle reset-prompt
+		# reset-prompt fires zle-line-pre-redraw again synchronously; with
+		# plugins (zsh-vi-mode) that report a different mode inside that
+		# redraw, this would recurse until FUNCNEST. One redraw is enough.
+		if [[ $_npp_line2 != $reserved ]] && (( ! ${_npp_resetting-0} )); then
+			local -i _npp_resetting=1
+			zle reset-prompt
+		fi
 		return 0
 	fi
 	if (( _npp_has_soc )) && _npp_soc_update; then

@@ -69,7 +69,9 @@ pub const FAMILY: Family = Family {
 /// its flags change the output into a shape the views don't read.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	let a = cmd.args.as_slice();
-	if has(a, "", &["help", "version"]) {
+	// The paths it lists resolve against arguments the shell had yet to
+	// expand (`ls ${colorflag}` from an alias would open `${colorflag}/a`).
+	if cmd.expands || has(a, "", &["help", "version"]) {
 		return None;
 	}
 	let ctx = Ctx::of(cmd);

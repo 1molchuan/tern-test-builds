@@ -63,6 +63,9 @@ pub struct Command<'a> {
 	pub cwd:     Option<&'a Path>,
 	/// The line the command was read from.
 	pub line:    &'a str,
+	/// Whether an argument holds a parameter the shell expands (`$name`,
+	/// `${…}`): the words the program got are not the ones in `args`.
+	pub expands: bool,
 }
 
 impl<'a> Command<'a> {
@@ -89,6 +92,7 @@ impl<'a> Command<'a> {
 			env,
 			cwd: run.cwd,
 			line: run.line,
+			expands: words[at + 1..].iter().any(|w| w.param),
 		})
 	}
 }
@@ -324,6 +328,16 @@ struct Word {
 	quoted: bool,
 	/// Whether it holds a command substitution (`$(…)`, backticks).
 	subst:  bool,
+	/// Whether it holds a parameter expansion (`$name`, `${…}`), unquoted or
+	/// in double quotes.
+	param:  bool,
+}
+
+/// Whether `$` followed by `next` starts a parameter expansion.
+fn parameter(next: Option<char>) -> bool {
+	next.is_some_and(|c| {
+		c.is_ascii_alphanumeric() || matches!(c, '_' | '{' | '@' | '*' | '#' | '?' | '$' | '!' | '-')
+	})
 }
 
 /// Splits a line into shell words.
@@ -493,6 +507,11 @@ impl Lexer {
 					w.subst = true;
 					self.backtick(&mut w.text)?;
 				},
+				'$' if parameter(self.peek(1)) => {
+					w.param = true;
+					w.text.push(c);
+					self.at += 1;
+				},
 				_ => {
 					w.text.push(c);
 					self.at += 1;
@@ -539,6 +558,10 @@ impl Lexer {
 					self.at -= 1;
 					w.subst = true;
 					self.backtick(&mut w.text)?;
+				},
+				'$' if parameter(self.peek(0)) => {
+					w.param = true;
+					w.text.push(c);
 				},
 				_ => w.text.push(c),
 			}
@@ -764,6 +787,17 @@ mod tests {
 		let bare = parse("git --version").unwrap();
 		assert_eq!(bare.sub(&valued), None);
 		assert!(bare.rest(&valued).is_empty());
+	}
+
+	#[test]
+	fn parameter_expansions_leave_the_arguments_unknown() {
+		assert!(parse("command ls ${colorflag}").unwrap().expands);
+		assert!(parse("ls \"$dir\"").unwrap().expands);
+		assert!(parse("ls $HOME").unwrap().expands);
+		assert!(!parse("ls '$x' \\$y").unwrap().expands);
+		// Quoted or escaped, a `$` is text.
+		assert_eq!(args("ls '$x' \\$y"), ("ls".to_owned(), vec!["$x".to_owned(), "$y".to_owned()]));
+		assert_eq!(args("echo cost: $"), ("echo".to_owned(), vec!["cost:".to_owned(), "$".to_owned()]));
 	}
 
 	#[test]

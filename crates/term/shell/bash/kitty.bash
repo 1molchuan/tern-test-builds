@@ -693,8 +693,27 @@ builtin unset _ksi_pc _ksi_armed
 # (once more is harmless: the status is reported once a command ran), and
 # put the marks back.
 if [[ -n $_ksi_ble ]] && builtin declare -F blehook > /dev/null; then
+	# After each command ble.sh draws its end-of-line mark and moves the
+	# cursor before any hook runs, which a command lens reads as interactive
+	# output: the command ends before that. ble.sh may define the function
+	# only as it attaches, so this is tried again at each prompt.
+	_ksi_ble_wrap_eol() {
+		builtin declare -F _ksi_ble_adjust_eol > /dev/null && return 0
+		builtin local def
+		def=$(builtin declare -f ble-edit/exec/.adjust-eol 2> /dev/null) || return 0
+		builtin eval "_ksi_ble_adjust_eol() ${def#*$'\n'}"
+		ble-edit/exec/.adjust-eol() {
+			if [[ $_ksi_state == 1 ]] && (( _ksi_seen_prompt && _ksi_marks )); then
+				_ksi_osc "133;D;${_ble_edit_exec_lastexit:-0}"
+				_ksi_state=2
+			fi
+			_ksi_ble_adjust_eol "$@"
+		}
+	}
+	_ksi_ble_wrap_eol
 	_ksi_ble_precmd() {
 		_ksi_status=$?
+		_ksi_ble_wrap_eol
 		\_ksi_prompt_command
 		\_ksi_arm
 	}

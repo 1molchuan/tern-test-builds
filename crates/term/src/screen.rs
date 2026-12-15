@@ -633,6 +633,11 @@ struct ShellState {
 	/// gives back: a program killed before it could reset them leaves them
 	/// behind.
 	command_input:    Option<ShellInput>,
+	/// Whether the shell reported a command's end (`OSC 133;D`). Such a shell
+	/// always ends a command before its next prompt, so an `OSC 133;A` while
+	/// one runs is the program's own mark (pi prints one per message), which
+	/// must not take back the keyboard flags it pushed.
+	ends_reported:    bool,
 	/// The absolute row (in [`Screen::lines_pushed`]'s count) the last
 	/// `OSC 133;C` marked as its command's output start.
 	command_row:      Option<u64>,
@@ -837,6 +842,7 @@ impl Screen {
 				last_exit_status: 0,
 				command_running:  false,
 				command_input:    None,
+				ends_reported:    false,
 				command_row:      None,
 				command_drew:     false,
 				command_hello:    false,

@@ -1578,23 +1578,47 @@ fn grid(names: &[&str]) -> Node {
 	capped(build::row(chips).prop("wrap", true).prop("gap", "md"), names.len())
 }
 
-/// `brew list` / `brew search`: names under `==> Formulae` / `==> Casks`.
+/// `brew list` / `brew search`: names under `==> Formulae` / `==> Casks`. A
+/// `Warning:` or `Error:` and the lines after it, up to a blank line or a
+/// section, are brew's message (a tap's deprecation and where to report
+/// it), shown as text above the names.
 fn brew_names(texts: &[&str]) -> Option<Node> {
 	let mut groups: Vec<(Option<&str>, Vec<&str>)> = vec![(None, Vec::new())];
 	let mut block: Vec<&str> = Vec::new();
+	let mut notes: Vec<&str> = Vec::new();
+	let mut in_note = false;
 	for &t in texts {
 		if let Some(h) = t.strip_prefix("==> ") {
+			in_note = false;
 			flush(&mut groups, &mut block);
 			groups.push((Some(h), Vec::new()));
 		} else if t.trim().is_empty() {
+			in_note = false;
 			flush(&mut groups, &mut block);
-		} else if !t.starts_with("Warning:") && !t.starts_with("Error:") {
+		} else if in_note || t.starts_with("Warning:") || t.starts_with("Error:") {
+			in_note = true;
+			notes.push(t.trim());
+		} else {
 			block.push(t);
 		}
 	}
 	flush(&mut groups, &mut block);
 	groups.retain(|g| !g.1.is_empty());
-	match groups.as_slice() {
+	let names = brew_groups(&groups)?;
+	if notes.is_empty() {
+		return Some(names);
+	}
+	let mut rows: Vec<Node> = notes
+		.iter()
+		.map(|n| build::text(vec![span(*n, "muted")]))
+		.collect();
+	rows.push(names);
+	Some(build::col(rows))
+}
+
+/// The name groups [`brew_names`] read, or `None` when none has a name.
+fn brew_groups(groups: &[(Option<&str>, Vec<&str>)]) -> Option<Node> {
+	match groups {
 		[] => None,
 		[(None, names)] => Some(grid(names)),
 		_ => Some(build::col(
@@ -2217,6 +2241,20 @@ mod tests {
 		assert_eq!(testing::recognize("brew list git").as_deref(), None);
 		let v = run("brew search rip", include_str!("../tests/fixtures/system/brew_search.txt"));
 		assert_eq!(find(&v, "section").len(), 2);
+	}
+
+	#[test]
+	fn brew_search_keeps_a_taps_warning_out_of_the_names() {
+		let output = "Warning: Calling the `verified` parameter in the `url` stanza is deprecated!\n\
+		              Please report this issue to the stablyai/homebrew-orca tap, or even better:\n  \
+		              /opt/homebrew/Library/Taps/stablyai/homebrew-orca/Casks/orca@rc.rb:8\n\
+		              ==> Casks\n\
+		              stablyai/orca/orca                         stablyai/orca/orca@rc\n";
+		let v = run("brew search stablyai/orca", output);
+		let sections = find(&v, "section");
+		assert_eq!(sections.len(), 1);
+		assert_eq!(text(&sections[0]["p"]["head"]), "Casks  2");
+		assert!(text(&v).contains("Please report this issue"));
 	}
 
 	#[test]

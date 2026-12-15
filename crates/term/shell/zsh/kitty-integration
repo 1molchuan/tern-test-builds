@@ -399,7 +399,8 @@ _ksi_tern() {
 # Runs just before each prompt is printed: close the command that just ended,
 # then report where we are and put the marks back.
 _ksi_precmd() {
-	'builtin' 'local' -i code=$?
+	# `$_` before any command here sets it (zsh restores it after a function).
+	'builtin' 'local' last=$_ code=$?
 	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	# A `?` line asks omp now, as the command it stands for (see tern-ask).
@@ -440,13 +441,15 @@ _ksi_precmd() {
 	   (( $+builtins[sched] )) && ! 'builtin' 'zle'; then
 		# What it runs sets $?: put the command's status back, which an
 		# empty line keeps. zsh parses it then, with the user's aliases and
-		# options: one command, every word quoted.
-		'builtin' 'sched' +0 "'_ksi_sched_mark' '$code'"
+		# options: one command, every word quoted. The last word is the
+		# command's last argument, which the sched command leaves in `$_`.
+		'builtin' 'sched' +0 "'_ksi_sched_mark' '$code' ${(qq)last}"
 	fi
 }
 
 # Run by `sched` once every precmd hook has run (see _ksi_precmd): puts the
-# marks back and returns `$1`, the command's status.
+# marks back and returns `$1`, the command's status. `$2` is only there to
+# put the previous command's last argument back in `$_`.
 _ksi_sched_mark() {
 	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases

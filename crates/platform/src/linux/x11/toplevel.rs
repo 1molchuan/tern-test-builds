@@ -106,6 +106,10 @@ pub struct Toplevel {
 	/// The focus [`make_key`](Self::make_key) took, which
 	/// [`resign_key`](Self::resign_key) gives back.
 	took_from:    Cell<Option<Window>>,
+	/// [`make_key`](Self::make_key) ran before the window was viewable: X
+	/// refuses the input focus for an unmapped window (`BadMatch`), so it is
+	/// set at `MapNotify`.
+	focus_on_map: Cell<bool>,
 	/// Mapped (viewable).
 	mapped:       Cell<bool>,
 	/// Iconified (ICCCM `WM_STATE`).
@@ -319,6 +323,7 @@ impl Toplevel {
 			moving: Cell::new(false),
 			input: RefCell::new(None),
 			took_from: Cell::new(None),
+			focus_on_map: Cell::new(false),
 			mapped: Cell::new(false),
 			iconic: Cell::new(false),
 			wm_states: Cell::new(States::default()),
@@ -435,6 +440,13 @@ impl Toplevel {
 		}
 		if mapped {
 			self.update_period();
+			if self.focus_on_map.take() {
+				let _ = self.x.xcb.set_input_focus(
+					InputFocus::PARENT,
+					self.window,
+					x11rb::CURRENT_TIME,
+				);
+			}
 		}
 		self.reconfigure(win);
 	}
@@ -843,13 +855,18 @@ impl Toplevel {
 				.filter(|&focus| focus != self.window);
 			self.took_from.set(focus);
 		}
-		let _ = xcb.set_input_focus(InputFocus::PARENT, self.window, x11rb::CURRENT_TIME);
+		if self.mapped.get() {
+			let _ = xcb.set_input_focus(InputFocus::PARENT, self.window, x11rb::CURRENT_TIME);
+		} else {
+			self.focus_on_map.set(true);
+		}
 	}
 
 	/// Gives the keyboard back after [`make_key`](Self::make_key): the
 	/// focus returns to where it was, unless it moved on since. Windows the
 	/// window manager focuses leave it to the window manager.
 	pub fn resign_key(&self, _win: &Win) {
+		self.focus_on_map.set(false);
 		let Some(previous) = self.took_from.take() else {
 			return;
 		};

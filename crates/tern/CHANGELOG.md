@@ -171,6 +171,11 @@ versions (`src/changelog.rs`).
 - Open scrollback in editor and Open whole output use your External editor when one is set
 - `tern help` lists every `tern remote` command and `tern daemon stop`
 - Done in the image annotator shows it is working until the edited image reaches the program
+- In zsh, `$_` holds the previous command's last argument again
+- Programs that print their own prompt marks, such as pi, keep the keyboard flags they pushed, so Alt shortcuts keep working
+- `ls` with an argument the shell expands no longer opens files at the wrong path
+- In nushell, atuin's Ctrl+R no longer shows up as a command
+- `brew search` shows a tap's warning as text instead of listing its words as formulae
 
 #### omp & agent chats
 
@@ -234,6 +239,7 @@ versions (`src/changelog.rs`).
 - The Disk widget follows the free space as it changes instead of keeping its first reading
 - Programs started before an update keep access to iCloud Drive and Tern's other permissions
 - The menu bar icon's tooltip no longer stays floating above other apps
+- zsh with zsh-vi-mode and the native prompt no longer prints maximum nested function level reached on every keystroke
 
 #### Windows
 
@@ -277,6 +283,8 @@ versions (`src/changelog.rs`).
 - Clicking a Tern notification brings its window forward on Wayland desktops whose notification service hands over an activation token
 - After a program copies on Wayland, pastes offer what you copy later instead of that program's copy forever
 - On distros without systemd, the remote service installed with `tern remote install --user` starts at login
+- With bash and ble.sh, command output shows natively again instead of falling back to raw
+- On X11 the quick terminal takes keyboard focus when it opens
 
 #### Plugins
 
@@ -307,6 +315,7 @@ versions (`src/changelog.rs`).
 - `tern remote <subcommand> --help` prints usage instead of treating `--help` as a host
 - Remote hosts use the SSH agent your shell sets in `SSH_AUTH_SOCK` when Tern is opened from the Dock
 - Images that failed to load while a host's link was down load on their own once it's back
+- New tabs and splits no longer try to start in a directory an ssh session inside the focused block reported
 
 #### Tabs
 

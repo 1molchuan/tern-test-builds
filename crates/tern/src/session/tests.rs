@@ -8,6 +8,19 @@ fn session() -> Session {
 }
 
 #[test]
+fn new_blocks_skip_a_directory_another_machine_reported() {
+	let mut s = session();
+	let id = s.focus_id().expect("a pane");
+	let p = s.pane_mut(id).expect("the pane");
+	(p.dir.path, p.dir.host) = (PathBuf::from("/srv/app"), None);
+	assert_eq!(s.start_dir(), PathBuf::from("/srv/app"));
+	// An ssh in the pane reported /root on its target.
+	let p = s.pane_mut(id).expect("the pane");
+	(p.dir.path, p.dir.host) = (PathBuf::from("/root"), Some(String::from("far.invalid")));
+	assert_eq!(s.start_dir(), PathBuf::from("/tmp"));
+}
+
+#[test]
 fn an_agent_guards_closing_only_mid_turn() {
 	let running = |line: &str| Some(Running { line: line.into(), started: Instant::now() });
 	let said = |report: &[u8]| {

@@ -244,6 +244,7 @@ fn nested<'a>(cmd: &Command<'a>, rest: &[String]) -> Command<'a> {
 		env:     Vec::new(),
 		cwd:     cmd.cwd,
 		line:    cmd.line,
+		expands: cmd.expands,
 	}
 }
 

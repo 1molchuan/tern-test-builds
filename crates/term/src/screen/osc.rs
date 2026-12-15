@@ -522,8 +522,9 @@ impl Screen {
 					// before the prompt's row is marked (an unwrapped one
 					// moves the cursor).
 					self.lens_finish(0);
-					// The previous command's output ended here.
-					self.finish_command(0);
+					// The previous command's output ended here. Its input
+					// modes go back only when the shell does not report ends.
+					self.finish_command(0, !self.shell.ends_reported);
 					// The program that reported is gone.
 					self.change_status(Records::prompt);
 					// The shell prints a prompt, so a surface's program is
@@ -574,10 +575,14 @@ impl Screen {
 				self.shell.command_running = true;
 				self.shell.command_drew = false;
 				self.shell.command_hello = false;
-				self.shell.command_input = Some(ShellInput {
-					key_depth:    self.vt.key_flags[0].depth(),
-					paste_events: self.modes.paste_events,
-				});
+				// A program's own marks inside the command keep the shell's
+				// modes from its start.
+				if self.shell.command_input.is_none() {
+					self.shell.command_input = Some(ShellInput {
+						key_depth:    self.vt.key_flags[0].depth(),
+						paste_events: self.modes.paste_events,
+					});
+				}
 				self.elide_started();
 				self.lens_open(&cmdline, expanded.as_deref());
 				self.events.push(Event::CommandStarted { cmdline });
@@ -589,15 +594,20 @@ impl Screen {
 					.and_then(|params| params.parse::<i32>().ok())
 					.unwrap_or(0);
 				self.lens_finish(status);
-				self.finish_command(status);
+				self.shell.ends_reported = true;
+				self.finish_command(status, true);
+				// A program's own `133;A` already ended the command; the
+				// shell's end still gives its input modes back.
+				self.restore_command_input();
 			},
 			_ => {},
 		}
 	}
 
 	/// Ends the current command, if one was started with `OSC 133;C` (kitty
-	/// ignores an end mark that has no matching start).
-	fn finish_command(&mut self, exit_status: i32) {
+	/// ignores an end mark that has no matching start). `restore_input` gives
+	/// the shell's input modes back.
+	fn finish_command(&mut self, exit_status: i32, restore_input: bool) {
 		if !self.shell.command_running {
 			return;
 		}
@@ -612,12 +622,8 @@ impl Screen {
 		});
 		// Long output folds.
 		self.elide_finished();
-		// Input modes a killed program changed and never reset go back to the
-		// shell's: keyboard frames it pushed on the main screen (the shell's
-		// own, at or below the depth, stay) and paste events.
-		if let Some(input) = self.shell.command_input.take() {
-			self.vt.key_flags[0].truncate(input.key_depth);
-			self.modes.paste_events = input.paste_events;
+		if restore_input {
+			self.restore_command_input();
 		}
 		// A program that died mid-work leaves its report up.
 		self
@@ -627,6 +633,16 @@ impl Screen {
 		self.change_status(|records| records.progress(ProgressState::Unset, 0));
 		tracing::debug!(status = exit_status, "shell command finished");
 		self.events.push(Event::CommandFinished { exit_status });
+	}
+
+	/// Input modes a killed program changed and never reset go back to the
+	/// shell's: keyboard frames it pushed on the main screen (the shell's own,
+	/// at or below the depth, stay) and paste events.
+	fn restore_command_input(&mut self) {
+		if let Some(input) = self.shell.command_input.take() {
+			self.vt.key_flags[0].truncate(input.key_depth);
+			self.modes.paste_events = input.paste_events;
+		}
 	}
 
 	/// OSC 5113: a file transfer.
@@ -1816,15 +1832,34 @@ mod tests {
 		assert!(screen.paste_events());
 		osc(&mut screen, "\x1b]133;D;137\x07");
 		assert!(!screen.paste_events(), "the shell would type the packets out");
-		// A prompt that ends a command whose end went unreported does too.
-		osc(&mut screen, "\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07");
-		feed(&mut screen, b"\x1b[?5522h");
-		osc(&mut screen, "\x1b]133;A\x07");
-		assert!(!screen.paste_events());
 		// Turned on at the prompt and kept over the command, they stay.
-		feed(&mut screen, b"\x1b[?5522h\x1b]133;B\x07\x1b]133;C\x07");
+		feed(&mut screen, b"\x1b]133;A\x07\x1b[?5522h\x1b]133;B\x07\x1b]133;C\x07");
 		osc(&mut screen, "\x1b]133;D;0\x07");
 		assert!(screen.paste_events());
+	}
+
+	#[test]
+	fn a_prompt_ends_input_modes_of_a_shell_that_reports_no_ends() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07");
+		feed(&mut screen, b"\x1b[?5522h\x1b[>3u");
+		osc(&mut screen, "\x1b]133;A\x07");
+		assert!(!screen.paste_events());
+		assert_eq!(screen.key_flags(), 0);
+	}
+
+	#[test]
+	fn a_programs_own_prompt_mark_keeps_its_keyboard_flags() {
+		// pi wraps each message in 133;A/B/C under a shell that reports ends.
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07");
+		osc(&mut screen, "\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07");
+		feed(&mut screen, b"\x1b[>7u");
+		feed(&mut screen, b"\x1b]133;A\x07msg\x1b]133;B\x07\x1b]133;C\x07");
+		assert_eq!(screen.key_flags(), 7);
+		// Killed, it leaves them to the shell's end, which pops them.
+		osc(&mut screen, "\x1b]133;D;137\x07");
+		assert_eq!(screen.key_flags(), 0);
 	}
 
 	#[test]

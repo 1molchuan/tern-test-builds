@@ -1346,9 +1346,22 @@ impl Session {
 	/// [`Self::local_home`] (the remote user's home on a remote host).
 	pub(crate) fn start_dir(&self) -> PathBuf {
 		match self.focused() {
-			Some(pane) => pane.dir.path.clone(),
+			Some(pane) => self.inherited_dir(pane),
 			None if self.current_host() == hosts::LOCAL => self.local_home(),
 			None => hosts::remote_home(),
+		}
+	}
+
+	/// Where a block opened from pane `pane` starts: its directory, unless
+	/// another machine reported it (an ssh inside the pane), which names
+	/// nothing on the pane's host: then that host's home.
+	fn inherited_dir(&self, pane: &Pane) -> PathBuf {
+		if pane.dir.host.is_none() {
+			pane.dir.path.clone()
+		} else if hosts::host_of(pane.id) == hosts::LOCAL {
+			self.local_home()
+		} else {
+			hosts::remote_home()
 		}
 	}
 
@@ -1809,7 +1822,7 @@ impl Session {
 		};
 		let cwd = match launch.cwd {
 			Some(cwd) => cwd,
-			None => self.pane(target)?.dir.path.clone(),
+			None => self.inherited_dir(self.pane(target)?),
 		};
 		if let Some(plane) = plane.filter(|_| launch.block.is_none()) {
 			let beside = self.tabs.iter().find_map(|t| t.sheet_of(target));
