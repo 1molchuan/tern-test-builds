@@ -3998,6 +3998,7 @@
 	/* an ask form's list markers take cells: the marker's and the space's */
 	:scope .sf-col[data-role='omp.editor.ask'] .sf-col[data-role='omp.ask.form'] {
 		--ask-hang: 2ch;
+		--ask-hang-wide: 4ch;
 		--ask-hang-space: 1ch;
 	}
 

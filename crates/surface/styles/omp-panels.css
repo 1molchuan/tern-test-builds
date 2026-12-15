@@ -2537,8 +2537,9 @@
 	}
 	.sf-col:is([data-role='omp.ask.form'], [data-role='omp.ask.card']) {
 		/* a list marker's column and, of it, the space omp writes after the marker, in the text's
-		   face */
+		   face; a list of ten items or more numbers in two digits, which take the wide column */
 		--ask-hang: 1.15em;
+		--ask-hang-wide: 1.75em;
 		--ask-hang-space: 0.25em;
 		font: 13px/19px var(--sans);
 		color: var(--t1);
@@ -2576,11 +2577,15 @@
 		   a fixed column in the item's inset, so wrapped lines start under the text, not the bullet */
 		[data-role='omp.ask.bullets'] {
 			gap: 6px;
+			&:has(> .sf-text:nth-child(10)) {
+				--ask-hang: var(--ask-hang-wide);
+			}
 			> .sf-text {
 				padding-left: var(--ask-hang);
 				> .sf-t-muted:first-child {
 					display: inline-block;
-					width: calc(var(--ask-hang) - var(--ask-hang-space));
+					min-width: calc(var(--ask-hang) - var(--ask-hang-space));
+					white-space: nowrap;
 					margin-left: calc(0px - var(--ask-hang));
 					color: var(--t4);
 				}
