@@ -2229,13 +2229,17 @@ pub fn link_at(
 	let col = parts
 		.next()
 		.and_then(|n| n.trim_end_matches(':').parse().ok());
-	let looks = path.contains('/')
-		|| path.rsplit_once('.').is_some_and(|(stem, ext)| {
-			!stem.is_empty()
-				&& !ext.is_empty()
-				&& ext.len() <= 8
-				&& ext.chars().all(char::is_alphanumeric)
-		});
+	// A path names something: comment markers (`//!`, `/*`) and bare
+	// slashes are punctuation.
+	let named = path.chars().any(char::is_alphanumeric);
+	let looks = named
+		&& (path.contains('/')
+			|| path.rsplit_once('.').is_some_and(|(stem, ext)| {
+				!stem.is_empty()
+					&& !ext.is_empty()
+					&& ext.len() <= 8
+					&& ext.chars().all(char::is_alphanumeric)
+			}));
 	looks.then(|| {
 		let target = OpenTarget::Path { path: path.to_owned(), line, col, fragment: None };
 		(from..from + token.len(), target)
@@ -2786,6 +2790,11 @@ mod tests {
 			}))
 		);
 		assert_eq!(link_at(&text, 62), None);
+		// Comment markers and lone slashes open nothing.
+		let text = rope("//! docs\n/* x */ a / b\n");
+		assert_eq!(link_at(&text, 1), None);
+		assert_eq!(link_at(&text, 10), None);
+		assert_eq!(link_at(&text, 19), None);
 	}
 
 	#[test]
