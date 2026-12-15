@@ -1,11 +1,11 @@
 //! Commits a surface view asks the window about ([`Output::ReadCommit`],
-//! [`Output::OpenCommit`]): a commit chip in a chat's Markdown
-//! (`` `f474651040` ``) names a commit of the repository at its pane's
-//! working directory.
+//! [`Output::OpenCommit`]).
 //!
-//! Each looks the commit up off the window's thread (`Qos::Utility`): the
-//! repository holding the pane's directory ([`surface_media::place`], on this
-//! machine only), then the commit's detail
+//! A commit chip in a chat's Markdown (`` `f474651040` ``) names a commit of
+//! the repository at its pane's working directory. Each request looks the
+//! commit up off the window's thread (`Qos::Utility`): the repository
+//! holding the pane's directory ([`surface_media::place`], on this machine
+//! only), then the commit's detail
 //! ([`stencil_git::read::commit_detail`]). A lookup goes back to the view
 //! that asked as a [`CommitCard`] ([`View::commit_read`]); an open shows the
 //! commit, by its full id, in the repository's git view, as a blame card's

@@ -130,6 +130,7 @@ enum Source {
 }
 
 /// What the host told of a commit ([`Output::ReadCommit`]).
+#[derive(Clone)]
 enum Commit {
 	/// The host looks it up.
 	Reading(ReadId),
@@ -260,26 +261,20 @@ impl Hover {
 	}
 
 	/// What the host told of commit `hash`, asked of it the first time
-	/// (into `out`); `None` while it looks.
-	fn commit(&mut self, hash: &str, out: &mut Vec<Output>) -> Option<Option<Rc<CommitCard>>> {
-		let at = self.commits.iter().position(|(h, _)| h == hash);
-		let commit = match at {
-			Some(at) => self.commits.remove(at).1,
-			None => {
-				let id = ReadId::next();
-				out.push(Output::ReadCommit { id, hash: hash.to_owned() });
-				Commit::Reading(id)
-			},
+	/// (into `out`).
+	fn commit(&mut self, hash: &str, out: &mut Vec<Output>) -> Commit {
+		let commit = if let Some(at) = self.commits.iter().position(|(h, _)| h == hash) {
+			self.commits.remove(at).1
+		} else {
+			let id = ReadId::next();
+			out.push(Output::ReadCommit { id, hash: hash.to_owned() });
+			Commit::Reading(id)
 		};
-		let known = match &commit {
-			Commit::Reading(_) => None,
-			Commit::Known(card) => Some(card.clone()),
-		};
-		self.commits.push((hash.to_owned(), commit));
+		self.commits.push((hash.to_owned(), commit.clone()));
 		if self.commits.len() > KEEP {
 			self.commits.remove(0);
 		}
-		known
+		commit
 	}
 
 	/// Whether commit chip `el` names a commit the host said it does not
@@ -539,12 +534,12 @@ pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 		Some((el, Host { source: Source::Commit(hash), .. }, _)) => {
 			let st = &mut *cx.st;
 			match st.chrome.hover.commit(&hash, &mut st.out) {
-				Some(Some(card)) => {
+				Commit::Known(Some(card)) => {
 					commit = Some(card);
 					Some((el, Host { id: String::new(), source: Source::Commit(hash) }, None))
 				},
-				Some(None) => None,
-				None => {
+				Commit::Known(None) => None,
+				Commit::Reading(_) => {
 					st.chrome.hover.pending = Some(el);
 					None
 				},
