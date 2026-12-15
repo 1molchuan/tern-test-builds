@@ -167,6 +167,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - A `scroll` node's thumb no longer flashes when the plugin scrolls it with the `scroll` op
+- `cx.agents:ask` sent while an agent is mid-turn no longer leaves it stuck working and refusing every later ask
 
 #### Remote
 

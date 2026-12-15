@@ -363,7 +363,11 @@ fn type_prompt(pane: &mut Pane, prompt: &str, delivery: Delivery) {
 			term.write(b"\r");
 		},
 	}
-	pane.agent.pending = true;
+	// Mid-turn, the agent folds the prompt into the running turn: no new
+	// turn starts to take it up (poll clears `pending` only on entering
+	// work), so marking it pending would leave the pane "working" forever
+	// and refuse every later ask.
+	pane.agent.pending = !pane.working();
 }
 
 /// Which sessions an agent inspection includes.
