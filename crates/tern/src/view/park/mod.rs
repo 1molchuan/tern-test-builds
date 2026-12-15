@@ -606,6 +606,52 @@ mod tests {
 		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [left]);
 	}
 
+	/// A browser block left alone in its tab under the resting pile keeps
+	/// its page live: the cards cut through the page drawn above the window
+	/// instead of covering it, which would swap it for its blurred still for
+	/// as long as a pane is parked.
+	#[test]
+	fn the_resting_pile_cuts_through_a_page_rather_than_covering_it() {
+		use crate::session::file::Where;
+
+		let (mut app, left, right) = split_app();
+		let page = app.session.new_browser("https://a.example/", Where::Beside);
+		app.render();
+		park(&mut app, left);
+		park(&mut app, right);
+		app.ui.update(3000.0);
+		laid_out(&mut app);
+		app.render();
+		assert_eq!(leaves(&app), [page], "the page has the tab to itself");
+		let node = crate::view::browser::web(&app, page)
+			.and_then(|web| web.page(&app.ui))
+			.expect("the block's view");
+		let paper = app.ui.query_all(".pk-fan .pk-c").expect("parses")[0];
+		let card = app.ui.rect(paper).raw();
+		let (mut layers, mut holes) = (Vec::new(), Vec::new());
+		app.ui.native_layers(&mut layers, &mut holes);
+		let layer = layers
+			.iter()
+			.find(|l| l.node == node)
+			.expect("its web view");
+		let rect = layer.rect.expect("it shows");
+		assert!(
+			rect.intersects(&card),
+			"the card at {card:?} rests over the page at {rect:?}"
+		);
+		assert!(
+			!layer.occluded(),
+			"the pile covers the page: {:?}",
+			&holes[layer.occluders.clone()]
+		);
+		assert!(
+			holes[layer.holes.clone()]
+				.iter()
+				.any(|h| h.rect.intersects(&card)),
+			"the card shows through the page"
+		);
+	}
+
 	/// A card pressed and dragged out of the pile lands where the pane drag
 	/// shows (here: left of the pane it is dropped on), and the press deals
 	/// nothing by itself; the pile refuses its own card.

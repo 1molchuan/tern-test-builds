@@ -52,6 +52,13 @@
 //! **Drop.** While a pane is dragged (`.pk-pile.dragging`) the pocket shows,
 //! even with nothing parked; a drag over it opens it wide and dropping
 //! parks the pane. A card dragged out of the pile is refused there.
+//!
+//! **Over a page.** A browser block's page may draw above the document (a
+//! native view, as on Windows and Linux): what of the pile shows there,
+//! each card's paper, the pocket, the count and the drop label, is a hole
+//! in it (`Document::set_native_hole`) rather than something covering it,
+//! which would hide the live page behind its blurred still for as long as
+//! a pane is parked.
 
 use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
@@ -222,6 +229,9 @@ pub fn mount(app: &mut Tern) {
 		</div>
 	);
 	ui.attach_component_sheets(root, "tn-park", &[PARK]);
+	for part in ["pk-pocket", "pk-more", "pk-drop-l"] {
+		ui.set_native_hole(slot(ui, root, part), true);
+	}
 	ui.on_action(root, |doc, &action: &Action| {
 		crate::view::defer(doc, move |app| match action {
 			Action::Raise => super::raise(app),
@@ -355,6 +365,7 @@ pub(super) fn render(app: &mut Tern) {
 						doc.set_state(node, card);
 						doc.toggle_class(node, "calling", card.calling);
 						let rise = paper(doc, node, session, source, card.suit, &label, &status);
+						doc.set_native_hole(FanCard::paper(doc, node), true);
 						stand(doc, node, rise, card, i, n);
 						if previous.is_none() {
 							let face = faces.iter().find(|face| face.pane == pane);

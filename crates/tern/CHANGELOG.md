@@ -74,6 +74,7 @@ versions (`src/changelog.rs`).
 - Dragging a board card moves it again, and no longer selects its title text
 - Tern no longer redraws nonstop while a pane runs an editor, SSH session or server: its tab and header marks pulse as it starts, then hold still
 - An omp chat at max thinking, a zoomed pane, an open draft and an idle Carly no longer keep animating, so an idle window uses no GPU
+- Browser blocks under the parked-pane pile stay live instead of turning into a blurred or black picture; the cards show through the page
 
 #### omp & agent chats
 
