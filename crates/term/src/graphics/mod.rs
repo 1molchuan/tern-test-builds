@@ -735,6 +735,12 @@ impl Graphics {
 		let image_id = if starts_upload {
 			self.loading.loading_for = None;
 			if command.data_width > MAX_IMAGE_DIMENSION || command.data_height > MAX_IMAGE_DIMENSION {
+				tracing::warn!(
+					width = command.data_width,
+					height = command.data_height,
+					max = MAX_IMAGE_DIMENSION,
+					"image refused: too large"
+				);
 				reply.fail(
 					Code::EInval,
 					stencil_i18n::tr!(
@@ -1556,6 +1562,12 @@ impl Graphics {
 			!(transmission == Transmission::Direct && self.loading.loading_for.is_some());
 		if starts_upload {
 			if cmd.data_width > MAX_IMAGE_DIMENSION || cmd.data_height > MAX_IMAGE_DIMENSION {
+				tracing::warn!(
+					width = cmd.data_width,
+					height = cmd.data_height,
+					max = MAX_IMAGE_DIMENSION,
+					"image refused: too large"
+				);
 				reply.fail(
 					Code::EInval,
 					stencil_i18n::tr!(
