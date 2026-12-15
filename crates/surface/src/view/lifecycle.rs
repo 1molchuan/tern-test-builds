@@ -78,23 +78,21 @@ impl View {
 			}
 		});
 		for el in [main, dock, layer] {
-			let rc = Rc::clone(&st);
-			// A press outside a `web` node's focused page takes the keyboard
-			// back from it ([`kinds::web::pressed`]).
-			// A press in `main` or the dock outside a node with an `outside`
-			// action runs it ([`acts::pressed_outside`]); one in the layer is
-			// on a popup above them all, and runs only the `outside` of a
-			// modal overlay's nodes it is outside of.
 			let in_layer = el == layer;
-			ui.on_capture_event(el, EventKind::PointerDown, move |doc, ev| {
-				if let Ok(mut st) = rc.try_borrow_mut() {
-					if in_layer && st.chrome.work_review.is_some() {
-						return;
+			for kind in [EventKind::PointerDown, EventKind::Click] {
+				let rc = Rc::clone(&st);
+				ui.on_capture_event(el, kind, move |doc, ev| {
+					if let Ok(mut st) = rc.try_borrow_mut() {
+						if in_layer && st.chrome.work_review.is_some() {
+							return;
+						}
+						if kind == EventKind::PointerDown {
+							kinds::web::pressed(&mut st, doc, &rc, ev.target);
+						}
+						acts::outside(&mut st, doc, ev, in_layer);
 					}
-					kinds::web::pressed(&mut st, doc, &rc, ev.target);
-					acts::pressed_outside(&mut st, doc, ev.target, ev.mods, in_layer);
-				}
-			});
+				});
+			}
 			let rc = Rc::clone(&st);
 			// A click on a link opens it ([`State::link_click`]).
 			ui.on_event(el, EventKind::Click, move |doc, ev| {

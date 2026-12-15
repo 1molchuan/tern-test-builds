@@ -421,7 +421,8 @@ export interface Actions {
    /** What a long press on a touch screen offers (same entries as `menu`); a phone's hold menu lists them, the desktop ignores them. */
    readonly hold?: readonly MenuEntry[];
    /**
-    * Runs on every press starting outside the node (and outside the dock's composer).
+    * Runs on a press outside the node and the dock composer. Inputs and editors
+    * run it on a completed outside click, including in the composer.
     * While a modal overlay shows, only its own nodes get it: a press on its
     * backdrop runs the overlay's.
     */

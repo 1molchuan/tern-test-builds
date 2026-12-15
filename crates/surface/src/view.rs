@@ -1536,8 +1536,6 @@ struct Actions {
 	/// Whether the context menu ends in Tern's Copy (no hidden `copy` item:
 	/// [`hides_copy`]).
 	copy:     bool,
-	/// A press starting outside the node ([`acts::pressed_outside`]).
-	outside:  Option<String>,
 }
 
 /// The composer bar's model and effort chips as last drawn, which an open
@@ -2002,6 +2000,9 @@ struct Pointer {
 	acts:    Vec<Act>,
 	/// `actions` of nodes that have them.
 	actions: HashMap<String, Actions>,
+	/// Nodes listening for an outside press, or an outside click for a text
+	/// field.
+	outside: HashMap<String, (EventKind, String)>,
 }
 
 /// Local view choices by sibling-scoped `key` (else id), which survive

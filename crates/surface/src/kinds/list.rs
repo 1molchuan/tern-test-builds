@@ -34,7 +34,8 @@
 //!   div.sf-item rows)] + div.sf-list-empty`.
 //! - `item`: `div.sf-item(role=option in a list, .sel, .off) > span.sf-item-ic
 //!   (icon, tinted by `tone`) + span.sf-item-label (`mark.sf-mark` hits) +
-//!   span.sf-item-detail (dim, truncating; the flexible filler) +
+//!   span.sf-item-detail (dim, truncating; on an editable ask option it
+//!   contains `button.sf-item-note`, the note or an Add note cue) +
 //!   span.sf-item-value (right) + span.sf-item-hint.kbds (keycaps) +
 //!   button.sf-item-fill (a phone strip's rows)`.
 //! - `tabs`: the kit's retained tablist (`.kit-tabs`/`.kit-tab`, its roving
@@ -44,7 +45,7 @@
 //!   strip a stylesheet lets scroll sideways (`overflow-x: auto`) keeps its
 //!   active tab in view, inside the strip's `scroll-padding`.
 
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
@@ -64,7 +65,7 @@ use crate::{
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Pass, State},
 };
 
 mod split;
@@ -248,6 +249,8 @@ struct ItemData {
 	icon:     Option<String>,
 	/// `hint` key names.
 	hint:     Vec<String>,
+	/// Inline action advertised by an omp ask choice's menu.
+	note:     bool,
 	/// `disabled`.
 	disabled: bool,
 	/// Known `tone`.
@@ -260,20 +263,28 @@ impl ItemData {
 	/// Reads `node`'s item props.
 	fn read(node: &Node) -> Self {
 		let p = Props(node.props());
+		let disabled = p.flag("disabled");
 		Self {
-			label:    p.text("label"),
-			detail:   p.text("detail"),
-			value:    p.text("value"),
-			icon:     p.str("icon").map(str::to_owned),
-			hint:     p
+			label: p.text("label"),
+			detail: p.text("detail"),
+			value: p.text("value"),
+			icon: p.str("icon").map(str::to_owned),
+			hint: p
 				.arr("hint")
 				.iter()
 				.filter_map(Value::as_str)
 				.map(str::to_owned)
 				.collect(),
-			disabled: p.flag("disabled"),
-			tone:     p.tone().map(str::to_owned),
-			part:     Part::Row,
+			note: !disabled
+				&& matches!(p.str("role"), Some("omp.ask.option" | "omp.ask.check"))
+				&& p.obj("actions").is_some_and(|a| {
+					a.arr("menu")
+						.iter()
+						.any(|entry| entry.as_str() == Some("note"))
+				}),
+			disabled,
+			tone: p.tone().map(str::to_owned),
+			part: Part::Row,
 		}
 	}
 }
@@ -293,6 +304,8 @@ struct ItemView {
 	value:  NodeId,
 	/// Keycaps.
 	hint:   NodeId,
+	/// Present only on a choice with an advertised note action.
+	note:   Option<NodeId>,
 }
 
 impl ItemView {
@@ -315,12 +328,69 @@ impl ItemView {
 		for hidden in [ic, value, hint] {
 			ui.add_class(hidden, "sf-hidden");
 		}
-		Self { el, ic, label, detail, value, hint }
+		Self { el, ic, label, detail, value, hint, note: None }
+	}
+
+	/// An editable note is the row's detail, not a second copy of it.
+	fn draw_detail(&mut self, ui: &mut UiDoc, rc: &Rc<RefCell<State>>, data: &ItemData) {
+		if !data.note {
+			if let Some(button) = self.note.take() {
+				ui.remove(button);
+				ui.remove_class(self.el, "sf-note-row");
+			}
+			text::render(ui, self.detail, &data.detail);
+			return;
+		}
+		let row = self.el;
+		let button = *self.note.get_or_insert_with(|| {
+			let button = ui.create(Tag::Button);
+			ui.add_class(row, "sf-note-row");
+			ui.add_class(button, "sf-item-note");
+			ui.set_text(self.detail, "");
+			ui.append(self.detail, button);
+			view::on_doc(ui, rc, button, EventKind::Click, move |st, ui, e| {
+				e.stop();
+				if e.clicks > 1 {
+					return;
+				}
+				// A virtual row is reused: take the id it represents *now*.
+				let id = ui
+					.attr(row, "data-item")
+					.or_else(|| ui.attr(row, "data-id"))
+					.and_then(|id| id.text())
+					.expect("drawn list item")
+					.into_owned();
+				view::run_action(st, ui, &id, "note", e);
+			});
+			ui.on_event(button, EventKind::DblClick, |_, e| e.stop());
+			button
+		});
+		let label = if data
+			.detail
+			.iter()
+			.all(|s| s.t.trim().is_empty() && s.cite.is_empty())
+		{
+			let label = tr!("list.add_note");
+			ui.set_text(button, &format!("＋ {label}"));
+			label
+		} else {
+			text::render(ui, button, &data.detail);
+			tr!("list.edit_note")
+		};
+		ui.set_attr(button, "aria-label", label.clone());
+		ui.set_attr(button, "title", label);
 	}
 
 	/// Draws `new` (marked by `filter`), touching only what differs from
 	/// `old` (the data and filter drawn last; `None` draws everything).
-	fn draw(&self, ui: &mut UiDoc, new: &ItemData, old: Option<(&ItemData, &str)>, filter: &str) {
+	fn draw(
+		&mut self,
+		ui: &mut UiDoc,
+		rc: &Rc<RefCell<State>>,
+		new: &ItemData,
+		old: Option<(&ItemData, &str)>,
+		filter: &str,
+	) {
 		if old.is_none_or(|(o, f)| o.label != new.label || f != filter) {
 			draw_label(ui, self.label, &new.label, filter);
 		}
@@ -330,8 +400,8 @@ impl ItemView {
 			files::mark_entry(ui, self.ic, icon);
 			ui.toggle_class(self.ic, "sf-hidden", icon.is_none());
 		}
-		if old.is_none_or(|(o, _)| o.detail != new.detail) {
-			text::render(ui, self.detail, &new.detail);
+		if old.is_none_or(|(o, _)| o.detail != new.detail || o.note != new.note) {
+			self.draw_detail(ui, rc, new);
 		}
 		if old.is_none_or(|(o, _)| o.value != new.value) {
 			text::render(ui, self.value, &new.value);
@@ -461,9 +531,9 @@ fn render_item(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let fresh = is.view.is_none();
 	let fill = fresh && list.is_some() && cx.env.phone && in_strip(doc, node);
 	let ui = &mut *cx.ui;
-	let view = *is.view.get_or_insert_with(|| ItemView::build(ui, el));
+	let view = is.view.get_or_insert_with(|| ItemView::build(ui, el));
 	let old = is.data.as_ref().map(|d| (d, is.filter.as_str()));
-	view.draw(ui, &data, old, filter);
+	view.draw(ui, cx.rc, &data, old, filter);
 	set_attr_opt(ui, el, "role", list.map(|_| "option"));
 	if fresh && list.is_some() {
 		ui.set_attr(el, "aria-selected", "false");
@@ -730,7 +800,7 @@ impl ListState {
 
 	/// Mounts the rows the slot's virtual container wants, in order,
 	/// keeping rows that stay; true when the DOM changed.
-	fn fill(&mut self, ui: &mut UiDoc, doc: &Document) -> bool {
+	fn fill(&mut self, ui: &mut UiDoc, doc: &Document, rc: &Rc<RefCell<State>>) -> bool {
 		let Some(dom) = self.dom else { return false };
 		let wanted = ui.wanted_items(dom.slot);
 		let mut changed = wanted != (self.first..self.first + self.drawn.len());
@@ -778,7 +848,7 @@ impl ListState {
 				let data = item
 					.data
 					.update(doc.node_epoch(node), |_| ItemData::read(node));
-				row.view.draw(ui, data, None, &self.filter);
+				row.view.draw(ui, rc, data, None, &self.filter);
 				row.generation = self.generation;
 				changed = true;
 			}
@@ -922,7 +992,7 @@ fn render_list(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				if let (Some(view), Some(data)) = (is.view, &is.data)
 					&& is.filter != ls.filter
 				{
-					view.draw(cx.ui, data, Some((data, &is.filter)), &ls.filter);
+					draw_label(cx.ui, view.label, &data.label, &ls.filter);
 					is.filter.clone_from(&ls.filter);
 				}
 			}
@@ -1049,7 +1119,7 @@ fn scroll_to_item(cx: &mut Cx<'_>, id: &str, ls: &mut ListState, item: &str, at:
 /// Mounts the rows a virtual list's container wants (as of the last
 /// layout); true when it drew any.
 fn refill(cx: &mut Cx<'_>, ls: &mut ListState) -> bool {
-	if !ls.virt || !ls.fill(cx.ui, cx.surface.doc()) {
+	if !ls.virt || !ls.fill(cx.ui, cx.surface.doc(), cx.rc) {
 		return false;
 	}
 	cx.st.dirty = true;

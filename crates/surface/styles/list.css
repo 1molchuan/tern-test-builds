@@ -172,6 +172,40 @@
 		border-radius: 4px;
 		font-size: 11px;
 	}
+	/* The detail takes a line; only its text-sized button edits the note. */
+	.sf-item.sf-note-row {
+		flex-wrap: wrap;
+		row-gap: 1px;
+		> .sf-item-detail {
+			order: 9;
+			flex: 1 0 100%;
+			display: flex;
+		}
+	}
+	.sf-item-note {
+		display: block;
+		min-width: 0;
+		max-width: 100%;
+		padding: 0;
+		border-radius: var(--ctl-r-sm);
+		background: transparent;
+		color: var(--t3);
+		font: 400 12px/18px var(--sans);
+		text-align: start;
+		white-space: pre-wrap;
+		cursor: default;
+		&:hover,
+		&:focus-visible {
+			color: var(--t1);
+			background: var(--l1);
+		}
+		&:focus-visible {
+			box-shadow: inset 0 0 0 1px var(--accent);
+		}
+		&:active {
+			background: var(--l2);
+		}
+	}
 	/* a phone strip's fill arrow (omp-phone.css shows it on command rows) */
 	.sf-item-fill {
 		display: none;
@@ -260,5 +294,12 @@
 	.sf-tabs.seg > .sf-tab.on {
 		color: var(--t1);
 		background: var(--l1);
+	}
+}
+
+@scope (html.tn-phone) {
+	html.tn-phone .sf-item.sf-note-row {
+		--sf-note-hit: 44px;
+		min-height: var(--sf-note-hit);
 	}
 }

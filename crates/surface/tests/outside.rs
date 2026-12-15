@@ -63,6 +63,26 @@ fn a_press_on_the_node_or_in_the_composer_keeps_it() {
 	assert_eq!(acts(&mut p, "in"), []);
 }
 
+#[test]
+fn an_independent_field_commits_on_clicking_away_including_the_composer() {
+	let mut p = pane();
+	p.frame(json!([["add", "field", "main", null, {"id": "field", "k": "editor", "p": {
+		"text": "compress first", "actions": {"outside": "save-note"}
+	}}]]));
+	p.sync();
+	p.events();
+
+	assert!(!acts(&mut p, "field").iter().any(|(id, _)| id == "field"));
+	let composer = p.el("in").expect("composer field");
+	let at = p.middle(composer);
+	p.press(at, 1);
+	p.sync();
+	assert!(sent(&mut p).is_empty(), "do not move the target before release");
+	p.release(at);
+	p.sync();
+	assert_eq!(sent(&mut p), [("field".into(), "save-note".into())]);
+}
+
 /// [`pane`] with a modal dialog in the layer: the overlay `dlg` and a
 /// `pick` inside its card both have an `outside` action.
 fn modal() -> Pane {

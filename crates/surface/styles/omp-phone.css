@@ -418,12 +418,13 @@
 			}
 			.sf-list[data-role='omp.ask.options'] {
 				--sf-row: 60px;
+				--ask-label-inset: 44px;
 				.sf-item {
 					flex-wrap: wrap;
 					align-items: flex-start;
 					min-height: 60px;
 					height: auto;
-					padding: 12px 14px 12px 44px;
+					padding: 12px 14px 12px var(--ask-label-inset);
 					border-radius: 18px;
 					/* the marker keeps the card row's own inset */
 					&::before,

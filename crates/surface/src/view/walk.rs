@@ -531,6 +531,7 @@ fn drop_mounted(
 	st.walk.ported.remove(id);
 	st.fit.fitters.remove(id);
 	st.pointer.actions.remove(id);
+	st.pointer.outside.remove(id);
 	st.chrome.hover.forget(kinds::card_host(&m));
 	crate::transition::forget(st, id);
 	if inside || st.regions.contains(&m.el) || !ui.contains(m.el) {

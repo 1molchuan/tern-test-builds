@@ -286,6 +286,7 @@ pub(super) fn common_actions(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		.or_else(|| button.then_some(Props(&none)))
 	else {
 		cx.st.pointer.actions.remove(&id);
+		cx.st.pointer.outside.remove(&id);
 		cx.ui.remove_class(m.el, "sf-act");
 		cx.ui.remove_class(m.el, "sf-holds");
 		return;
@@ -295,8 +296,28 @@ pub(super) fn common_actions(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		dblclick: a.str("dblclick").map(str::to_owned),
 		menu:     parse_menu(a.arr("menu")),
 		copy:     !hides_copy(a.arr("menu")),
-		outside:  a.str("outside").map(str::to_owned),
 	};
+	if let Some(act) = a.str("outside") {
+		let trigger = if matches!(node.kind(), Kind::Editor | Kind::Input) {
+			EventKind::Click
+		} else {
+			EventKind::PointerDown
+		};
+		if cx
+			.st
+			.pointer
+			.outside
+			.get(&id)
+			.is_none_or(|(k, a)| *k != trigger || a != act)
+		{
+			cx.st
+				.pointer
+				.outside
+				.insert(id.clone(), (trigger, act.into()));
+		}
+	} else {
+		cx.st.pointer.outside.remove(&id);
+	}
 	if button {
 		// A button clicks with `click` when the program names no act;
 		// disabled or busy, it sends nothing.
@@ -383,36 +404,37 @@ pub(super) fn common_actions(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	});
 }
 
-/// A press starting on `target` in `main` or the dock: queues the `outside`
-/// action of every node it lands outside of. A press in the dock's composer
-/// counts as inside: it writes to the node (omp's follow-ups to the /btw
-/// note the composer talks to), so it keeps what the node stands for.
+/// Dismisses outside a node on press. A text field commits on click instead:
+/// collapsing it on press could move the intended click target before release.
+/// A composer press stays inside the content it writes to, but a click there
+/// leaves an independent text field.
 ///
 /// In the layer (`layer`), only a press in a modal overlay, on its backdrop
 /// or in its card, sends any: the `outside` actions of that overlay's own
 /// nodes it lands outside of (the modal blocks everything else). An
 /// overlay's inside is its card, so a backdrop press reaches the overlay's
 /// own `outside`.
-pub(super) fn pressed_outside(
-	st: &mut State,
-	ui: &stencil_ui::Document,
-	target: NodeId,
-	mods: Modifiers,
-	layer: bool,
-) {
-	if st.pointer.actions.values().all(|a| a.outside.is_none()) {
+pub(super) fn outside(st: &mut State, ui: &mut stencil_ui::Document, ev: &Event, layer: bool) {
+	let mut listeners = st
+		.pointer
+		.outside
+		.iter()
+		.filter(|(_, (k, _))| *k == ev.kind)
+		.peekable();
+	if listeners.peek().is_none() {
 		return;
 	}
-	let composer = st
-		.composer
-		.ids
-		.borrow()
-		.col
-		.as_deref()
-		.and_then(|id| st.nodes.get(id))
-		.map(|m| m.el);
-	let path: Vec<NodeId> = ui.inclusive_ancestors(target).collect();
-	if composer.is_some_and(|el| path.contains(&el)) {
+	let path: Vec<NodeId> = ui.inclusive_ancestors(ev.target).collect();
+	if ev.kind == EventKind::PointerDown
+		&& st
+			.composer
+			.ids
+			.borrow()
+			.col
+			.as_deref()
+			.and_then(|id| st.nodes.get(id))
+			.is_some_and(|m| path.contains(&m.el))
+	{
 		return;
 	}
 	// The innermost modal overlay the press is in.
@@ -429,22 +451,29 @@ pub(super) fn pressed_outside(
 		Some(Some(el)) => Some(el),
 		None => None,
 	};
-	let outside: Vec<(String, String)> = st
-		.pointer
-		.actions
-		.iter()
-		.filter_map(|(id, a)| Some((id, a.outside.as_ref()?)))
-		.filter(|(id, _)| match st.nodes.get(*id) {
+	let before = st.pointer.acts.len();
+	for (id, (_, act)) in listeners {
+		let outside = match st.nodes.get(id) {
 			None => modal.is_none(),
 			Some(m) => {
 				modal.is_none_or(|o| ui.inclusive_ancestors(m.el).any(|el| el == o))
 					&& !path.contains(&kinds::overlay::card(m).unwrap_or(m.el))
 			},
-		})
-		.map(|(id, act)| (id.clone(), act.clone()))
-		.collect();
-	for (id, act) in outside {
-		queue_act(st, &id, None, &act, mods);
+		};
+		if outside {
+			st.pointer.acts.push(Act {
+				id:   id.clone(),
+				item: None,
+				what: Do::Action(act.clone()),
+				mods: ev.mods,
+			});
+		}
+	}
+	if st.pointer.acts.len() != before {
+		if ev.kind == EventKind::Click {
+			commit_composition(st, ui);
+		}
+		st.dirty = true;
 	}
 }
 

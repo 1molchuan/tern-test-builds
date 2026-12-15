@@ -4671,6 +4671,54 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 }
 
 #[test]
+fn an_ask_note_grows_with_its_lines_then_scrolls() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(420.0, 600.0, 1.0);
+	pane.main(&[json!({"id": "ask", "k": "col", "p": {"role": "omp.ask.card"}, "c": [
+		{"id": "options", "k": "list", "p": {"role": "omp.ask.options"}, "c": [
+			{"id": "opt", "k": "item", "p": {"role": "omp.ask.check", "label": "Copy in the background"}},
+			{"id": "field", "k": "col", "p": {"role": "omp.field"}, "c": [
+				{"id": "note", "k": "editor", "p": {"role": "omp.ask.note.editor", "maxLines": 4}},
+			]},
+		]},
+	]})]);
+	for chat in [Chat::Console, Chat::Spine, Chat::Reader] {
+		pane.chat = chat;
+		pane.sync();
+		let label = pane.child(pane.el("opt").unwrap(), "sf-item-label");
+		let note = pane.el("note").unwrap();
+		let label = pane.app.ui.rect(label).raw();
+		let field = pane.app.ui.rect(note).raw();
+		assert!(
+			(field.x - label.x).abs() <= 1.0 && field.y >= label.y + label.h,
+			"{chat:?}: the field {field:?} should start under the label {label:?}"
+		);
+	}
+	let mut measure = |text: &str| {
+		pane.frame(json!([["set", "note", {"text": text, "cursor": text.len()}]]));
+		pane.sync();
+		let note = pane.el("note").expect("note field");
+		let ui = &mut pane.app.ui;
+		let scroll = ui.query_all(".sf-ed-scroll").unwrap()[0];
+		let flow = ui.query_all(".sf-ed-text").unwrap()[0];
+		let field = ui.rect(note).raw();
+		let visible = ui.rect(scroll).raw();
+		let top = visible.y - field.y;
+		let bottom = field.y + field.h - visible.y - visible.h;
+		assert!(top >= 6.0 && (top - bottom).abs() <= 1.0, "insets: {top}, {bottom}");
+		(field.h, visible.h, ui.rect(flow).raw().h)
+	};
+	let (one, ..) = measure("short");
+	let (two, ..) = measure("first\nsecond");
+	assert!(two > one, "a newline should grow the field: {one} → {two}");
+	assert!(measure(&"a wrapped note ".repeat(6)).0 > one, "soft wraps should grow it too");
+	let (four, ..) = measure("one\ntwo\nthree\nfour");
+	let (five, visible, content) = measure("one\ntwo\nthree\nfour\nfive");
+	assert!(four > two && five == four && content > visible, "overflow stays inside the field");
+	assert_eq!(measure("short").0, one, "deleting lines releases the extra space");
+}
+
+#[test]
 fn the_composer_grows_to_contain_wrapped_drafts() {
 	for in_row in [false, true] {
 		let mut pane = Pane::new();
@@ -8784,6 +8832,75 @@ fn clicks_resolve_actions_against_the_document() {
 		out.contains(&Output::Event(json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"}))),
 		"{out:?}"
 	);
+}
+
+#[test]
+fn inline_ask_note_edits_the_option_without_choosing_it() {
+	let id = "form/questions/3/options/2";
+	for virtual_list in [false, true] {
+		let mut pane = Pane::new();
+		pane.main(&[json!({"id": "options", "k": "list",
+		"p": {"role": "omp.ask.options", "virtual": virtual_list},
+		"c": [
+			{"id": id, "k": "item", "p": {"role": "omp.ask.check", "label": "Include logs"}},
+			{"id": "locked", "k": "item", "p": {"role": "omp.ask.option", "label": "Unavailable",
+				"disabled": true, "actions": {"menu": ["note"]}}},
+			{"id": "unrelated", "k": "item", "p": {"label": "Document", "actions": {"menu": ["note"]}}}
+		]})]);
+		assert!(all(&pane, ".sf-item-note").is_empty());
+
+		pane.frame(json!([["set", id, {"actions": {"menu": ["note"]}}]]));
+		pane.sync();
+		let [button] = all(&pane, "button.sf-item-note")[..] else {
+			panic!("only the enabled ask option offers a note")
+		};
+		assert_eq!(pane.app.ui.text_content(button), "＋ Add note");
+		let [label] = all(&pane, ".sf-note-row .sf-item-label")[..] else {
+			panic!("note's option label")
+		};
+		let note_box = pane.app.ui.rect(button).raw();
+		let label_box = pane.app.ui.rect(label).raw();
+		assert!(
+			(label_box.x - note_box.x).abs() < 1.0 && note_box.y >= label_box.y + label_box.h - 1.0
+		);
+		let [detail] = all(&pane, ".sf-note-row .sf-item-detail")[..] else {
+			panic!("note's second line")
+		};
+		assert!(note_box.w < pane.app.ui.rect(detail).raw().w, "the cue does not take the row");
+		let send =
+			|id: &str| Output::Event(json!({"ev": "action", "id": id, "act": "note", "sf": "s1"}));
+		let center = pane.middle(button);
+		pane.press(center, 1);
+		pane.release(center);
+		pane.press(center, 2);
+		pane.release(center);
+		pane.sync();
+		assert_eq!(pane.view.take(), [send(id)]);
+
+		pane.frame(json!([["set", id, {"detail": ["Include ", {"t": "stderr", "s": "strong"}]}]]));
+		pane.sync();
+		assert_eq!(pane.app.ui.text_content(detail), "Include stderr", "shown exactly once");
+		let [rich] = all(&pane, ".sf-item-note .sf-t-strong")[..] else {
+			panic!("the saved note keeps its rich spans inside the edit target")
+		};
+		pane.click(rich);
+		pane.sync();
+		assert_eq!(pane.view.take(), [send(id)]);
+
+		// The virtual pool repurposes the first row for the newly available
+		// option.
+		pane.frame(json!([["move", "locked", "options", id], ["set", "locked", {"disabled": false}],
+			["set", id, {"actions": {"menu": []}, "detail": []}]]));
+		pane.sync();
+		let [button] = all(&pane, "button.sf-item-note")[..] else {
+			panic!("another option remains editable while this one is editing")
+		};
+		assert_eq!(pane.app.ui.text_content(button), "＋ Add note");
+		pane.app.ui.focus(button);
+		pane.key(stencil_ui::Key::Enter);
+		pane.sync();
+		assert_eq!(pane.view.take(), [send("locked")]);
+	}
 }
 
 #[test]

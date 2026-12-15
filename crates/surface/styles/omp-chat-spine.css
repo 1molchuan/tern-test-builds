@@ -1795,13 +1795,13 @@
 		--ask-row-y: 5px;
 		--ask-mark: 14px;
 		--ask-line: 18px;
+		--ask-label-inset: 34px;
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-list-slot {
 		gap: 0;
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item {
 		min-height: 28px;
-		padding-left: 34px;
 		border-radius: var(--ctl-r);
 		column-gap: 8px;
 	}

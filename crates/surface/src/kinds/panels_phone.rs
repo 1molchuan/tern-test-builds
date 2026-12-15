@@ -860,7 +860,7 @@ fn plan(cx: &mut Cx<'_>, node: &Node, rc: &Rc<RefCell<Inner>>, inner: &mut Inner
 				let mut rows = Vec::with_capacity(2);
 				if let Some(note) = note {
 					rows.push(Row {
-						label:  tr!("panels_phone.add_note").into_owned(),
+						label:  tr!("list.add_note").into_owned(),
 						detail: None,
 						icon:   Some(Icon::Pen),
 						act:    note.clone(),

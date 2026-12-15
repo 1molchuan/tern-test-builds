@@ -2199,6 +2199,9 @@
 		background: rgb(from var(--accent) r g b/5%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/16%);
 		animation: omp-arrive 0.28s var(--out) backwards;
+		> :is([data-role='omp.ask.card.body'], [data-role='omp.ask.skip']):last-child {
+			margin-bottom: 12px;
+		}
 	}
 	.sf-row[data-role='omp.ask.card.head'] {
 		gap: 8px;

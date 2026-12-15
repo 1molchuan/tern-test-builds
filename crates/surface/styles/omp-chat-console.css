@@ -3993,14 +3993,17 @@
 	:scope .sf-card[data-role^='omp.overlay.'] .sf-md[data-role='omp.ask.question']::before {
 		content: none;
 	}
-	:scope .sf-list[data-role='omp.ask.options'] .sf-list-slot {
-		gap: 0;
+	:scope .sf-list[data-role='omp.ask.options'] {
+		--ask-label-inset: calc(7 * var(--sf-cw));
+		.sf-list-slot {
+			gap: 0;
+		}
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item {
 		min-height: 0;
 		column-gap: var(--sf-cw);
 		row-gap: 0;
-		padding: 3px 16px 3px calc(7 * var(--sf-cw));
+		padding: 3px 16px 3px var(--ask-label-inset);
 		border-radius: 0;
 	}
 	:scope .sf-list[data-role='omp.ask.options'] .sf-item::before,
