@@ -3290,6 +3290,63 @@ mod tests {
 		}
 	}
 
+	#[test]
+	fn whole_replay_drops_a_removed_bidi_run() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(128.0, 60.0, 1.0);
+		let errors = doc.add_sheet(
+			"replay.css",
+			"body{margin:0}div{font:32px/44px monospace;letter-spacing:8px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let para = doc.create(Tag::Div);
+		doc.append(doc.body(), para);
+		let source = doc.append_text(para, "I\u{05d0}");
+		doc.update(0.0);
+		let inline = doc.node(para).layout.inline.as_ref().unwrap();
+		let [first, _] = &inline.paragraph.lines[0].runs[..] else {
+			panic!("expected separate LTR and RTL runs")
+		};
+		let split = first.width as u32;
+
+		// Paint the paragraph directly: a subtree capture disables whole replay,
+		// and building a new frame would advance the paint generation.
+		let mut paint = |doc: &mut Document| {
+			let mut scene = gfx::Scene::new(Rgba8::TRANSPARENT);
+			let mut fonts = std::mem::take(&mut doc.fonts);
+			let g = BoxGeom::of(doc, para, Vec2::ZERO, Vec2::ZERO, 1.0);
+			paint_inline(
+				&mut Emitter::new(
+					doc,
+					&mut scene,
+					&mut fonts,
+					&gpu,
+					&mut renderer,
+					&mut Default::default(),
+					1,
+					&mut Default::default(),
+				),
+				para,
+				Vec2::ZERO,
+				&g,
+				None,
+			);
+			doc.fonts = fonts;
+			let image =
+				renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 128, 60, 1.0, Rgba::TRANSPARENT);
+			let ink = |mut xs: std::ops::Range<u32>| {
+				xs.any(|x| (0..60).any(|y| image.pixel(x, y).0[3] > 128))
+			};
+			(ink(0..split), ink(split..128))
+		};
+		assert_eq!(paint(&mut doc), (true, true));
+		doc.set_text(source, "I");
+		doc.flush();
+		assert_eq!(paint(&mut doc), (true, false));
+	}
+
 	/// Scrolled glyphs and their decorations raster as on a fresh paint.
 	#[test]
 	fn scrolled_text_matches_a_fresh_paint() {
