@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
 - Tern no longer freezes in repositories with tens of thousands of branches or tags: Branches & tags, the commit inspector, graph rows and the palette show the first ones with a "+N more" entry
 - Git views and diffs open at once instead of waiting seconds for ovnfs checkouts' change counts or a repository refresh; a checkout's count fills in once ready
+- Edits to displayed text no longer occasionally crash Tern during redraw
 - Git views refresh less often while refreshing is slow, and per-file line counts no longer vanish when more than about 30,000 files changed
 - Git views update from file changes instead of re-reading the repository every few seconds, and the Files pane, pane headers and git views share one status read per change
 - On Linux, the Files pane's git marks update when a file is written in place, not only when an editor saves it by replacing the file

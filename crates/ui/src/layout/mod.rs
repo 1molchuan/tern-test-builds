@@ -106,50 +106,57 @@ slotmap::new_key_type! {
 pub struct NodeLayout {
 	/// Border-box left relative to the layout parent's border-box origin, CSS
 	/// px.
-	pub x:             f32,
+	pub x: f32,
 	/// Border-box top relative to the layout parent's border-box origin, CSS px.
-	pub y:             f32,
+	pub y: f32,
 	/// Border-box width.
-	pub width:         f32,
+	pub width: f32,
 	/// Border-box height.
-	pub height:        f32,
+	pub height: f32,
 	/// Border widths (top, right, bottom, left).
-	pub border:        Insets,
+	pub border: Insets,
 	/// Padding (top, right, bottom, left).
-	pub padding:       Insets,
+	pub padding: Insets,
 	/// Used margins (top, right, bottom, left).
-	pub margin:        Insets,
+	pub margin: Insets,
 	/// Scrollable overflow width (content plus padding) of the padding box.
-	pub scroll_width:  f32,
+	pub scroll_width: f32,
 	/// Scrollable overflow height of the padding box.
 	pub scroll_height: f32,
 	/// Whether the node generates a box this frame (`display: none` and inline
 	/// elements do not).
-	pub has_box:       bool,
+	pub has_box: bool,
 	/// Inline content, when this node is an inline formatting context root.
-	pub inline:        Option<InlineLayout>,
+	pub inline: Option<InlineLayout>,
 	/// Inline formatting contexts of anonymous boxes owned by this node, in
 	/// document order (origins relative to this node's border box).
-	pub anonymous:     Vec<InlineLayout>,
+	pub anonymous: Vec<InlineLayout>,
+	/// Publication stamp for `inline` and `anonymous`. Paint can run against
+	/// these layouts before the next build bumps its content generations.
+	pub(crate) inline_revision: u64,
 	/// Symbol drawn instead of text by a `disc`/`circle`/`square` outside
 	/// `::marker` box.
-	pub symbol:        Option<MarkerSymbol>,
+	pub symbol: Option<MarkerSymbol>,
 	/// The node `x`/`y` are relative to.
-	parent:            Option<NodeId>,
+	parent: Option<NodeId>,
 	/// Which of the `parent`'s inline formatting contexts (its `inline`, then
 	/// its `anonymous`) held this inline-level node when last laid out:
 	/// [`inline_layout`] finds it without scanning a holder of many runs.
-	ifc:               u32,
+	ifc: u32,
 	/// Last layout pass that changed this node's or a descendant's geometry
 	/// or laid-out availability. Kept even when skipped contents shed state.
-	revision:          u64,
+	revision: u64,
 	/// Last change to source or shaped text in this node's DOM subtree.
-	text_revision:     u64,
+	text_revision: u64,
 	/// Internal per-node layout state.
-	data:              tree::Slot,
+	data: tree::Slot,
 }
 
 impl NodeLayout {
+	fn inline_changed(&mut self) {
+		self.inline_revision = self.inline_revision.wrapping_add(1);
+	}
+
 	/// Whether `content-visibility` skips the node's contents this layout
 	/// (it is a placeholder box; nothing below it has a box).
 	pub(crate) fn skipped(&self) -> bool {

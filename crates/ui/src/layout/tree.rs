@@ -1438,6 +1438,7 @@ impl Tree<'_> {
 			std::mem::take(&mut self.doc.nodes[n].layout.anonymous)
 		};
 		if kind != Kind::Input && !own_ifc && self.doc.nodes[n].layout.inline.take().is_some() {
+			self.doc.nodes[n].layout.inline_changed();
 			self.doc.changed_layout(n);
 		}
 		let button = self.doc.nodes[n].tag() == Some(Tag::Button);
@@ -1469,13 +1470,17 @@ impl Tree<'_> {
 			}
 		}
 		if ifcs.len() > ifc_index {
+			self.doc.nodes[n].layout.inline_changed();
 			self.doc.changed_layout(n);
 		}
 		ifcs.truncate(ifc_index);
 		if own_ifc {
 			let layout = &mut self.doc.nodes[n].layout;
 			layout.inline = ifcs.pop();
-			layout.anonymous.clear();
+			if !layout.anonymous.is_empty() {
+				layout.anonymous.clear();
+				layout.inline_changed();
+			}
 		} else {
 			self.doc.nodes[n].layout.anonymous = ifcs;
 		}
@@ -1642,6 +1647,7 @@ impl Tree<'_> {
 			} else {
 				ifcs.push(ifc);
 			}
+			self.doc.nodes[owner].layout.inline_changed();
 			if changed {
 				self.doc.mark_moved(owner);
 				self.doc.changed_layout(owner);
@@ -1767,7 +1773,9 @@ impl Tree<'_> {
 			.is_some_and(|old| old.origin == origin && old.has_paragraph(paragraph));
 		if !same {
 			let ifc = InlineLayout::new(Rc::clone(paragraph), vec![n], origin, Vec::new());
-			self.doc.nodes[n].layout.inline = Some(ifc);
+			let layout = &mut self.doc.nodes[n].layout;
+			layout.inline = Some(ifc);
+			layout.inline_changed();
 			self.doc.mark_moved(n);
 			self.doc.changed_layout(n);
 		}
@@ -1841,8 +1849,10 @@ impl Tree<'_> {
 		let was_boxed = nl.has_box;
 		nl.data.visible = false;
 		nl.has_box = false;
-		nl.inline = None;
-		nl.anonymous.clear();
+		if nl.inline.take().is_some() || !nl.anonymous.is_empty() {
+			nl.anonymous.clear();
+			nl.inline_changed();
+		}
 		if was_boxed && self.doc.anim.has_scroll_linked() {
 			self.doc.anim.invalidate_scroll_resolution();
 		}
@@ -1939,22 +1949,26 @@ impl Tree<'_> {
 		);
 		let rect = [r.x, r.y, r.w, r.h].map(|v| quantize(v, self.doc.scale));
 		let ml = &mut self.doc.nodes[marker].layout;
+		let text_changed = ml
+			.inline
+			.as_ref()
+			.is_none_or(|old| old.spans != [span] || *old.paragraph != paragraph);
 		let changed = !ml.has_box
 			|| ml.parent != Some(item)
 			|| [ml.x, ml.y, ml.width, ml.height] != rect
 			|| ml.symbol.is_some()
-			|| !ml
-				.inline
-				.as_ref()
-				.is_some_and(|old| *old.paragraph == paragraph);
+			|| text_changed;
 		[ml.x, ml.y, ml.width, ml.height] = rect;
 		ml.border = gfx::Insets::ZERO;
 		ml.padding = gfx::Insets::ZERO;
 		ml.has_box = true;
 		ml.parent = Some(item);
 		ml.data.visible = true;
-		ml.inline =
-			Some(InlineLayout::new(Rc::new(paragraph), vec![span], gfx::Vec2::ZERO, Vec::new()));
+		if text_changed {
+			ml.inline =
+				Some(InlineLayout::new(Rc::new(paragraph), vec![span], gfx::Vec2::ZERO, Vec::new()));
+			ml.inline_changed();
+		}
 		ml.symbol = None;
 		if changed {
 			self.doc.changed_layout(marker);
@@ -2026,7 +2040,9 @@ impl Tree<'_> {
 		ml.has_box = true;
 		ml.parent = Some(item);
 		ml.data.visible = true;
-		ml.inline = None;
+		if ml.inline.take().is_some() {
+			ml.inline_changed();
+		}
 		ml.symbol = Some(symbol);
 		if changed {
 			self.doc.changed_layout(marker);
@@ -2589,6 +2605,7 @@ fn shed(doc: &mut Document, n: NodeId) {
 	nl.has_box = false;
 	nl.inline = None;
 	nl.anonymous = Vec::new();
+	nl.inline_changed();
 	nl.symbol = None;
 	node.paint.shed();
 	doc.mark_moved(n);
@@ -3150,6 +3167,7 @@ fn swap_text(doc: &mut Document, node: NodeId) -> Option<NodeId> {
 		.as_mut()
 		.unwrap_or_else(|| &mut layout.anonymous[index]);
 	ifc.paragraph = paragraph;
+	layout.inline_changed();
 	Some(owner)
 }
 

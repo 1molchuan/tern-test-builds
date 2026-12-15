@@ -295,26 +295,22 @@ fn shifted_glyphs(
 	scene.glyphs(scratch, paint);
 }
 
-/// Paragraph geometry and inline ancestors retained while the IFC's content
-/// or the document's non-scroll structure is unchanged, with each
-/// paragraph's retained paint. Scroll offsets and the current clip are not
-/// cached.
+/// Retained paragraph geometry, inline ancestors and paint. Scroll offsets
+/// and the current clip are not cached.
 #[derive(Clone, Debug, Default)]
 pub(super) struct InlineCache {
-	generation: Option<u64>,
+	/// Both geometry and baked paint must describe the published layout, even
+	/// if a paint runs before its content generation has caught up.
+	inline_revision: u64,
+	generation:      Option<u64>,
 	/// Stable document structure at preparation; scroll and timed repaints
 	/// can change the content generation without changing paragraph geometry.
-	structure:  Option<u64>,
-	paragraphs: Vec<ParagraphInfo>,
-	/// Retained paint of each paragraph. Every change to the spans' styles
-	/// (and their ancestors') or to the layout bumps both the content
-	/// generation and the structure, so it holds while either is still the
-	/// one of `painted`.
-	paint:      RefCell<Vec<ParagraphPaint>>,
-	/// The content generation and structure `paint` was last known to hold
-	/// at, by a paint ([`prepared`] with `painting`, where generations are
-	/// current).
-	painted:    (Option<u64>, Option<u64>),
+	structure:       Option<u64>,
+	paragraphs:      Vec<ParagraphInfo>,
+	paint:           RefCell<Vec<ParagraphPaint>>,
+	/// The content generation and structure `paint` last held at a paint.
+	/// Once the layout matches, either may hold across scroll and timed paints.
+	painted:         (Option<u64>, Option<u64>),
 }
 
 /// Conservative vertical ink bounds and decoration order of one paragraph.
@@ -355,9 +351,9 @@ struct Decoration {
 /// [`InlineCache::paint`] is (see the [module](self) docs).
 #[derive(Clone, Debug, Default)]
 struct ParagraphPaint {
-	/// Whether the other fields describe the current layout; cleared when
-	/// the paragraph info is rebuilt, and the vectors reset (keeping their
-	/// capacity) at the next paint.
+	/// Whether the baked paint describes the current paragraph and styles.
+	/// When invalidated, the vectors are reset (keeping their capacity) at
+	/// the next paint.
 	ready:       bool,
 	/// Per span, resolved on first paint.
 	spans:       Vec<SpanInfo>,
@@ -450,6 +446,15 @@ struct Replay {
 	scene: Option<Arc<gfx::Scene>>,
 }
 
+impl Replay {
+	fn clear(&mut self) {
+		self.at = None;
+		self.still = false;
+		self.scene = None;
+		self.emits.clear();
+	}
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ShadowRun {
 	run:        usize,
@@ -507,14 +512,10 @@ impl RunStroke {
 }
 
 impl ParagraphPaint {
-	/// Makes the retained paint match paragraph `inline`: resets it when it
-	/// does not (or its span and line counts differ), else marks the
-	/// [`Self::positional`] spans for resolving again.
+	/// Resets invalidated paint against the published paragraph. Otherwise
+	/// marks the [`Self::positional`] spans for resolving again.
 	fn prepare(&mut self, inline: &layout::InlineLayout) {
-		if self.ready
-			&& self.spans.len() == inline.spans.len()
-			&& self.line_runs.len() == inline.paragraph.lines.len()
-		{
+		if self.ready {
 			for si in self.positional.drain(..) {
 				self.spans[si as usize].ready = false;
 			}
@@ -528,9 +529,8 @@ impl ParagraphPaint {
 		self.runs.clear();
 		self.strokes.clear();
 		self.glyphs.clear();
-		self.replay.at = None;
-		self.replay.still = false;
-		self.replay.scene = None;
+		self.shadow_runs.clear();
+		self.replay.clear();
 		let total_runs: usize = inline.paragraph.lines.iter().map(|l| l.runs.len()).sum();
 		let total_glyphs: usize = inline
 			.paragraph
@@ -764,14 +764,12 @@ impl ParagraphInfo {
 	}
 }
 
-/// Shares the same preparation between the box preflight and paragraph paint,
-/// and across builds whose content or non-scroll structure is unchanged.
-/// Rebuilding retains the vectors' capacity, like the emitter's other scratch.
-/// Content generations are current only while painting (a build bumps them
-/// first), so other callers (`painting` false) reuse by structure alone, and
-/// only painting resets the retained paint ([`InlineCache::painted`]): a hit
-/// test rebuilding the paragraphs while the rest of the document changes
-/// leaves it to hold.
+/// Shares preparation between the box preflight and paragraph paint. Every
+/// caller checks the published layout: a hit test can see a reshaped paragraph
+/// first, or an immediate capture can paint it before the next build.
+///
+/// For an unchanged layout, non-paint callers reuse geometry by structure
+/// alone and leave the retained paint for the next paint to judge.
 fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache> {
 	let n = doc.node(root);
 	let cell = n.paint.inline.get_or_init(Box::default);
@@ -781,15 +779,23 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 		(painting && g == generation) || (structure.is_some() && s == structure)
 	};
 	let cached = cell.borrow();
-	let current = holds((cached.generation, cached.structure));
-	let baked = !painting || holds(cached.painted);
+	let same_layout = cached.inline_revision == n.layout.inline_revision;
+	let current = same_layout && holds((cached.generation, cached.structure));
+	let baked = same_layout && (!painting || holds(cached.painted));
 	if current && baked {
 		return cached;
 	}
 	drop(cached);
 	let mut cached = cell.borrow_mut();
 	let count = usize::from(n.layout.inline.is_some()) + n.layout.anonymous.len();
-	let InlineCache { generation: built, structure: at, paragraphs, paint, painted } = &mut *cached;
+	let InlineCache {
+		inline_revision,
+		generation: built,
+		structure: at,
+		paragraphs,
+		paint,
+		painted,
+	} = &mut *cached;
 	if !current {
 		paragraphs.resize_with(count, ParagraphInfo::default);
 		for (info, inline) in paragraphs
@@ -798,6 +804,7 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 		{
 			info.update(doc, root, inline);
 		}
+		*inline_revision = n.layout.inline_revision;
 		*built = generation;
 		*at = structure;
 	}
@@ -1181,10 +1188,7 @@ fn paragraph(
 		replay,
 		..
 	} = baked;
-	replay.at = None;
-	replay.still = false;
-	replay.scene = None;
-	replay.emits.clear();
+	replay.clear();
 	// Whether the walk emits the paragraph whole, for the next paint to
 	// emit again ([`Replay`]), and the bounds of what it emits.
 	let mut whole = plain;
@@ -3207,6 +3211,83 @@ mod tests {
 			format!("{:?}", doc.paint.scene).contains(&format!("{red:?}")),
 			"the restyled span paints in its new color"
 		);
+	}
+
+	#[test]
+	fn immediate_capture_rebakes_reshaped_inline_text() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for stroke in [false, true] {
+			let mut doc = Document::new();
+			doc.set_viewport(128.0, 60.0, 1.0);
+			let errors = doc.add_sheet(
+				"reshape.css",
+				"body{margin:0}
+				.text{width:128px;height:60px;font:32px/44px monospace;letter-spacing:8px}
+				.stroke{-webkit-text-stroke:2px red}",
+			);
+			assert!(errors.is_empty(), "{errors:?}");
+			let para = doc.create(Tag::Div);
+			doc.add_class(para, "text");
+			if stroke {
+				doc.add_class(para, "stroke");
+			}
+			doc.append(doc.body(), para);
+			let source = doc.append_text(para, "I");
+			doc.update(0.0);
+			doc.scene(&gpu, &mut renderer);
+
+			// Publish the new run without building a frame. A hit test sees the
+			// new bounds, and a space capture paints before generations advance.
+			let generation = doc.node(para).paint.generation;
+			doc.set_text(source, "II");
+			doc.flush();
+			assert_eq!(doc.node(para).paint.generation, generation);
+			let inline = doc.node(para).layout.inline.as_ref().unwrap();
+			assert_eq!(inline.spans.len(), 2);
+			let [line] = &inline.paragraph.lines[..] else {
+				panic!("expected one line")
+			};
+			let [run] = &line.runs[..] else {
+				panic!("expected one run")
+			};
+			assert_eq!(run.glyphs.len(), 2);
+			assert_eq!(hit_span(&doc, para, 0.0, 0.0, Vec2::new(4.0, 10.0)), Some(source));
+			let capture = doc
+				.capture_subtree_in(para, para, &gpu, &mut renderer)
+				.unwrap();
+			let [w, h] = capture.snapshot.info().unwrap().pixel_size;
+			let mut scene = gfx::Scene::new(Rgba8::TRANSPARENT);
+			assert!(capture.snapshot.draw(
+				&mut scene,
+				gfx::Rect::new(0.0, 0.0, w as f32, h as f32),
+				1.0
+			));
+			let image =
+				renderer.render_to_image(&gpu, &scene, &mut doc.fonts, w, h, 1.0, Rgba::TRANSPARENT);
+			let mut previous = false;
+			let mut glyphs = 0;
+			let mut strokes = 0;
+			for x in 0..w {
+				let ink = (0..h).any(|y| image.pixel(x, y).0[3] > 128);
+				if ink && !previous {
+					glyphs += 1;
+					strokes += u32::from(
+						(x..w)
+							.take_while(|&x| (0..h).any(|y| image.pixel(x, y).0[3] > 128))
+							.any(|x| {
+								(0..h).any(|y| {
+									let [r, g, b, a] = image.pixel(x, y).0;
+									a > 128 && r > 192 && g < 64 && b < 64
+								})
+							}),
+					);
+				}
+				previous = ink;
+			}
+			assert_eq!(glyphs, 2, "both reshaped glyphs appear in the capture");
+			assert_eq!(strokes, if stroke { 2 } else { 0 }, "the outline matches each glyph");
+		}
 	}
 
 	/// Scrolled glyphs and their decorations raster as on a fresh paint.
