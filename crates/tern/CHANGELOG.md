@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 - Project search results and the palette's Search tab show their lines in syntax colors, colored in the background as they come into view
 - Side-by-side diffs (edits and diff fences) show inline when a line wouldn't fit beside its pair, instead of wrapping both halves into ragged rows; a diff still streaming in stays inline until it's complete
 - The commit summary stays on one line: a long one ends in an ellipsis and scrolls sideways under the caret while you type, instead of wrapping
+- A board card's details show its whole title and all of its notes, growing with the text, instead of cutting them off in a small box
 
 #### omp & agent chats
 

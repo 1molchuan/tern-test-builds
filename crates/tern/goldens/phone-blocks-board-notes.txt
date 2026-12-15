@@ -1,0 +1,10 @@
+# Phone task board: the card page of a card with long notes (fixture `notes`):
+# every line of the notes shows under the subtasks, the page scrolling as a whole.
+size 390 844 3
+phone
+home-indicator 34
+ready
+board fixture notes
+board page "Migrate"
+board wait
+shot phone-blocks-board-notes
