@@ -637,6 +637,11 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	.sub {
 		display: none;
 	}
+	/* the open tab of a split whose panes wear headers (tabbar.rs TabRow::headed): the
+	   headers name its panes, so the tab keeps its icons and doesn't say a name twice */
+	&.headed .tx {
+		display: none;
+	}
 	/* the shortcut (tabbar.rs meta) shows in rail's column alone */
 	.mk,
 	.hint {
@@ -865,6 +870,13 @@ html.lay-rail {
 		.tx {
 			flex: 1 1 auto;
 			gap: 1px;
+		}
+		/* a headed split's tab (above) keeps its second line: where it is, how many panes */
+		&.headed .tx {
+			display: flex;
+		}
+		&.headed .nm {
+			display: none;
 		}
 		.mk.keys {
 			display: inline-flex;

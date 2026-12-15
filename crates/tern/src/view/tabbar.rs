@@ -206,6 +206,10 @@ pub struct TabRow {
 	pub named:  bool,
 	/// Its blocks' labels ([`Session::tab_labels`]): its `title`'s lines.
 	pub labels: Vec<String>,
+	/// The open, unnamed tab of a split whose panes wear their headers
+	/// (Preferences › Panes): the headers name its panes, so the strip
+	/// keeps its icons and drops the title rather than say one twice.
+	pub headed: bool,
 	/// Where tabs are text alone ([`Layout::tab_icons`]): its blocks
 	/// (leaves and `PiPs`) whose icons lead the title, the others in
 	/// reading order, then the focused leaf the title names.
@@ -346,6 +350,11 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 			let cwd = pane.map_or_default(|p| s.place(p).label);
 			let name = tab_name(s, plugins, t);
 			let named = name.is_some();
+			let on = i == s.nav.active;
+			let headed = on
+				&& !named
+				&& t.root.leaves().len() > 1
+				&& s.settings.pane_headers.shows(t.laid().len() > 1);
 			let title = name.unwrap_or_else(|| {
 				if layout == Some(Layout::Studio) {
 					pane.map_or_default(|p| p.caption(&cwd))
@@ -406,11 +415,12 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 					}
 				},
 				panes,
-				on: i == s.nav.active,
+				on,
 				picked: picked.contains(&t.id),
 				deck,
 				named,
 				labels,
+				headed,
 				faces,
 				peer: s.peer_changes(t.id),
 			}
@@ -1319,10 +1329,11 @@ fn patch_tab(doc: &mut Document, node: NodeId, rows: &[TabRow], i: usize) {
 		picked:  row.picked,
 		nth:     Some(i),
 		content: tabrow::Content::Bar {
-			faces: &row.faces,
-			sub:   &row.sub,
-			post:  i > 0 && rows[i - 1].on,
-			peer:  row.peer,
+			faces:  &row.faces,
+			sub:    &row.sub,
+			post:   i > 0 && rows[i - 1].on,
+			peer:   row.peer,
+			headed: row.headed,
 		},
 	});
 }

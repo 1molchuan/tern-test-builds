@@ -108,7 +108,10 @@ impl<'de> Deserialize<'de> for Layout {
 /// The header also names the pane's directory and branch — unless the
 /// widget bar holds the Directory widget
 /// ([`Settings::widgets`](super::Settings::widgets)), which is then their one
-/// home; nothing is said twice. Automation names it by its word
+/// home; nothing is said twice. So with the title: the open tab of a split
+/// whose panes wear headers keeps its icons and drops its title (the
+/// strip's `TabRow::headed`), and a lone pane's header drops its title
+/// for its tab's. Automation names it by its word
 /// (`pane-headers never|split|always`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum PaneHeaders {

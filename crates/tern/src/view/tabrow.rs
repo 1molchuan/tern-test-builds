@@ -29,6 +29,7 @@ struct Props {
 	bar:    bool,
 	post:   bool,
 	peer:   u32,
+	headed: bool,
 	locale: u64,
 }
 
@@ -155,7 +156,9 @@ pub(super) fn mount(doc: &mut Document, parent: NodeId, tab: u64, list: List) ->
 }
 
 pub(super) enum Content<'a> {
-	Bar { faces: &'a [Card], sub: &'a str, post: bool, peer: u32 },
+	/// `headed`: its panes' headers name them ([`tabbar::TabRow::headed`]),
+	/// so the title shows only to the screen reader.
+	Bar { faces: &'a [Card], sub: &'a str, post: bool, peer: u32, headed: bool },
 	Vertical { hits: &'a [usize] },
 }
 
@@ -176,9 +179,11 @@ pub(super) struct Row<'a> {
 /// Updates a mounted button, returning whether its projection changed.
 pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 	let (tab, nth) = (row.tab, row.nth);
-	let (bar, faces, sub, post, peer, hits) = match row.content {
-		Content::Bar { faces, sub, post, peer } => (true, faces, sub, post, peer, &[][..]),
-		Content::Vertical { hits } => (false, &[][..], "", false, 0, hits),
+	let (bar, faces, sub, post, peer, headed, hits) = match row.content {
+		Content::Bar { faces, sub, post, peer, headed } => {
+			(true, faces, sub, post, peer, headed, &[][..])
+		},
+		Content::Vertical { hits } => (false, &[][..], "", false, 0, false, hits),
 	};
 	let props = Props {
 		tab,
@@ -191,6 +196,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 		bar,
 		post,
 		peer,
+		headed,
 		locale: stencil_i18n::revision(),
 	};
 	let map = keymap::current();
@@ -228,6 +234,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 	ui!(patch doc, root =>
 		<button class={if bar { "tt kit-tab" } else { "nav-row" }} class:on={row.on}
 			class:picked={row.picked} class:working={row.deck.working()} class:post={post}
+			class:headed={headed}
 			class:tn-pc={peer > 0} class:odd={peer % 2 == 1} data-tc={row.color.map(TabColor::key)}
 			role={bar.then_some("tab")} aria-current={(!bar && row.on).then_some("page")}
 			aria-selected={bar.then_some(if row.on { "true" } else { "false" })}
@@ -340,7 +347,7 @@ mod tests {
 				on: true,
 				picked: false,
 				nth: Some(0),
-				content: Content::Bar { faces, sub: "", post: false, peer: 0 },
+				content: Content::Bar { faces, sub: "", post: false, peer: 0, headed: false },
 			})
 		};
 		assert!(paint(&mut doc, &deck, &faces));

@@ -50,6 +50,10 @@ versions (`src/changelog.rs`).
 
 - Web pages on the system's WPE WebKit or WebKitGTK run in WebKit's bubblewrap sandbox wherever bubblewrap works
 
+#### Tabs
+
+- With pane headers on, the open tab of a split shows only its block icons, since the headers already name its panes
+
 ### Fixed
 
 - Project search and the palette's Search tab keep their matches listed as you type instead of blanking to "Searching…" and flashing on every keystroke
