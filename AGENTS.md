@@ -20,16 +20,18 @@ Commands live in `justfile` (`just --list`). Repo layout and overview live in `R
 
 ## UI & CSS
 
-For any view, stylesheet, motion, or interaction work, read `.omp/skills/native-app-design/SKILL.md`.
+For any view, stylesheet, motion, or interaction work, read `.omp/skills/native-app-design/SKILL.md` and `.omp/skills/design-rulebook/SKILL.md` (scoped auto-triggered rules live in `.omp/rules/`). For non-trivial UI changes, propose 3–6 structurally distinct inline SVG mockups before editing code, propagate the chosen direction virally across owned pickers/popovers/sub-views, inspect rendered light/dark/mobile output before yielding, and never mutate user-visible UI just to appease a test.
 
 - **No pixel nudges**: never use `top: ±1px`, 1–2px `translate`, 1–3px `margin-top`/`padding-top`, `vertical-align: ±1px`, or `height == line-height` centering. Use `text-box: trim-both cap alphabetic` on the text's own element and `align-content: center`. If a pixel is still off, fix `crates/ui` or `crates/text`.
 - **Floating chrome**: always use `glass()` via tokens (`--pop-fill`/`--pop-filter`, `--modal-fill`/`--modal-filter`, `glass(clear|frosted)`), never hand-rolled `blur()`/`saturate()` stacks or rims.
-- **Banned UI patterns** (never add in native CSS, views, plugins, or docs; replace any you touch):
-  - *Side stripes on rounded boxes*: no colored leading/trailing edge bar (`inset 2px 0 0`, `border-left: 2px solid`, edge `::before`/`<i>` strips, half-rounded callouts). Straight bars on square full-bleed rows (marked code lines, diff gutters) and blockquote rules are fine. Check with `rg -n 'inset -?[2-4]px 0 0|border-(left|right): *[2-3]px solid' crates/*/styles sdk`.
-  - *Accent for selection*: no accent bar, tint, or ring on selected rows — use neutral plates (`--row-cur`/`--row-cur-idle`), lifted cards (`--sel-bg`/`--sel-shadow`) in sidebars, or a check glyph; `--row-focus` is keyboard focus only.
-  - *Two markers for one fact*: pick one carrier (chip, icon, or tint); delete any marker it replaced.
-  - *Decorative hue / glows*: idle chrome is ink (`--t2`, `--t3`); no `--grad` outside hero marks; shadows are black at low alpha (`bun tools/css/shadows.ts`); only `--live` presence and omp's thinking level may glow.
-  - *ALL-CAPS & web defaults*: no `text-transform: uppercase`, no underlined links, no default scrollbars (`scrollbar-width: thin|none`), no browser-blue focus rings.
+- **Banned UI patterns** (never add in native CSS, views, plugins, or docs; replace any you touch; cross-stack rulebook: `skill://design-rulebook`):
+  - *Side stripes on rounded boxes*: no colored leading/trailing edge bar (`inset 2px 0 0`, `border-left: 2px solid`, edge `::before`/`<i>` strips, half-rounded callouts). Straight bars on square full-bleed rows (marked code lines, diff gutters) and blockquote rules are fine. Enforced by `bun run lint:stripes`.
+  - *Accent for selection & focus rings on feed cards*: no accent bar, tint, or ring on selected rows — use neutral plates (`--row-cur`/`--row-cur-idle`), lifted cards (`--sel-bg`/`--sel-shadow`) in sidebars, or a check glyph; `--row-focus` is keyboard focus on lists only, never notification/feed cards (`--plat-hl` neutral tint only).
+  - *Card-in-card nesting & words in bubbles*: one surface per container (divide inside with `1px` `--l1` hairlines; inner terminals/code run flush); no text actions or status notices inside capsule pills (`bun run lint:controls`).
+  - *Two markers for one fact & dead chrome*: pick one carrier (chip, icon, or tint) and delete duplicates across parent/child layers; collapse empty/done chrome with `display: none` (never `visibility: hidden` holding gaps); suppress `+1` collapse stubs; omit `Cancel | Select` / `Close | Use` footers on keyboard-dismissible popovers; attach hover tooltips **only** to unnamed icon buttons (or overflow-truncated text), never labeled controls or file rows.
+  - *Generic dimmed modals for contextual prompts*: keep blocking chat prompts (`/btw`, `ask`, secret/paste/approval) inline or composer-morphing (iOS-27 style) rather than dimming the transcript behind centered modals; no separate "Agent Hub" pages.
+  - *Decorative hue / glows*: idle chrome is ink (`--t2`, `--t3`), derived from the theme's background OKLCH hue only (`bun run lint:colors`); no `--grad` outside hero marks; shadows are black at low alpha (`bun run lint:shadows`); only `--live` presence, Carly turns, and omp's thinking level may glow.
+  - *ALL-CAPS & web defaults*: no `text-transform: uppercase`, no underlined links, no default scrollbars (`scrollbar-width: thin|none`), no browser-blue focus rings, no Tailwind slate-blue darks (`#1e293b`/`#334155`).
   - *Explained fields*: no titled box around one text field, no accent ring or halo on it, no `↵ save · esc cancel` legend. Naming and renaming is an implicit field row (the skill's §5 Modal composition, `menus.rs` `open_rename`): the field as a menu's first row, its blank value as placeholder, offers as rows under it.
 
 ## GUI Inspection & Live CSS Reload

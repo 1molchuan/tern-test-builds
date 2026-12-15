@@ -4923,7 +4923,6 @@
 			}
 			&[data-tone='error'] {
 				background: var(--bad-tint);
-				box-shadow: inset 2px 0 0 var(--bad);
 			}
 		}
 		> .sf-row[data-role='omp.actions']:last-child {

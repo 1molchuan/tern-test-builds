@@ -766,7 +766,6 @@
 		}
 		&.on {
 			background: var(--dt-sel-bg);
-			box-shadow: inset 2px 0 0 var(--dt-sel-bar);
 			color: var(--t1);
 		}
 	}

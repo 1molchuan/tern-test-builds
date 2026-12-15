@@ -19,9 +19,9 @@ body {
 	--dt-prop: light-dark(#c80000, #5db0d7);
 	--dt-num: light-dark(#1c00cf, #9980ff);
 	--dt-str: light-dark(#c41a16, #f28b54);
-	--dt-sel-bg: var(--accent-tint);
+	--dt-sel-bg: var(--row-cur);
 	--dt-sel-bar: var(--accent);
-	--dt-hover: var(--l1);
+	--dt-hover: var(--fill-2);
 	display: flex;
 	flex-direction: column;
 	height: 100vh;

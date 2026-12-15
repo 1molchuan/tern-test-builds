@@ -905,7 +905,7 @@ impl CodeView {
 				face:        None,
 				size:        12,
 				zoom:        1.0,
-				line_height: 1.42,
+				line_height: 1.5,
 				pinch:       1.0,
 				zoom_anchor: None,
 			},
