@@ -199,6 +199,7 @@ versions (`src/changelog.rs`).
 - Focusing a browser block no longer closes Tern on X11 when pages run on WebKitGTK
 - Videos in browser blocks no longer play solid green on NVIDIA's driver
 - On X11, an agent clicking in a browser block that just moved or reopened no longer closes Tern
+- Tern no longer freezes for a moment every two seconds while a Bluetooth trackpad or other device with a battery is connected
 
 #### Plugins
 

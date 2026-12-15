@@ -203,6 +203,11 @@ mod imp {
 	}
 
 	/// Whether the power supplies say the machine runs on battery.
+	///
+	/// Reads only what [`super::on_battery`] weighs: `online` of adapters and
+	/// `status` of the machine's own batteries. A peripheral's battery
+	/// (`scope=Device`, e.g. a Bluetooth trackpad) is never read further: its
+	/// `status` asks the device over HID and can block for a second.
 	fn on_battery() -> bool {
 		let Ok(entries) = fs::read_dir("/sys/class/power_supply") else {
 			return false;
@@ -211,7 +216,14 @@ mod imp {
 			.filter_map(Result::ok)
 			.map(|entry| {
 				let dir = entry.path();
-				["type", "online", "status", "scope"].map(|name| attr(&dir, name))
+				let kind = attr(&dir, "type");
+				let scope = attr(&dir, "scope");
+				let (online, status) = match kind.as_str() {
+					"Mains" | "USB" | "Wireless" => (attr(&dir, "online"), String::new()),
+					"Battery" if scope != "Device" => (String::new(), attr(&dir, "status")),
+					_ => (String::new(), String::new()),
+				};
+				[kind, online, status, scope]
 			})
 			.collect();
 		super::on_battery(read.iter().map(|[kind, online, status, scope]| Supply {
