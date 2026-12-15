@@ -1455,6 +1455,17 @@ fn show_slot(doc: &mut Document, prefs: kit::Prefs, dark: bool, button: NodeId) 
 	crate::view::defer(doc, |app| touch::haptic(app, Haptic::Selection));
 }
 
+/// Where omp's theme choice comes from, `from` (the omp profile read) after
+/// it; the Themes row's hint names the themes themselves.
+fn omp_source(model: &TernPrefsModel, from: &str) -> String {
+	let key = if model.omp_has_themes {
+		"prefs.appearance.omp_config_themes"
+	} else {
+		"prefs.appearance.omp_default_themes"
+	};
+	tr!(key, from = from)
+}
+
 /// Where the themes come from: following omp's choice (what a running omp
 /// shows, else its `config.yml`, else its defaults) from the omp profile
 /// Tern reads, or Tern's own with a way back to omp's.
@@ -1471,16 +1482,7 @@ fn follow(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: No
 		});
 	let s = &model.settings;
 	if s.theme_dark.is_none() && s.theme_light.is_none() {
-		let named = |dark: bool| {
-			let i = model.saved_theme(dark);
-			model.themes.get(i).map_or_default(|t| t.title.clone())
-		};
-		let key = if model.omp_has_themes {
-			"prefs.appearance.configured_omp_themes"
-		} else {
-			"prefs.appearance.default_omp_themes"
-		};
-		let detail = tr!(key, dark = named(true), light = named(false), from = from);
+		let detail = omp_source(model, &from);
 		actions(doc, prefs, sec, &stencil_i18n::tr!("prefs.appearance.following_omp"), &detail);
 		return;
 	}
@@ -2039,14 +2041,10 @@ fn list_rows(model: &TernPrefsModel) -> (Vec<ListRow>, Option<usize>) {
 	let themes = &model.themes;
 	let kept = pinned(&model.settings, dark).then(|| model.saved_theme(dark));
 	let rows = listed(themes.iter().map(|t| (t.id.as_str(), t.dark)), dark, &model.look.recent);
-	// omp's choice for this appearance: what Following omp shows.
-	let omp = |d| themes.get(model.omp_theme(d));
-	let follow = format!(
-		"{} when dark, {} when light",
-		omp(true).map_or("", |t| t.title.as_str()),
-		omp(false).map_or("", |t| t.title.as_str())
-	);
-	let entries = std::iter::once(omp(dark).map(|t| {
+	// omp's choice for this appearance: what Following omp shows (the
+	// Themes row's hint names both).
+	let follow = omp_source(model, "");
+	let entries = std::iter::once(themes.get(model.omp_theme(dark)).map(|t| {
 		(
 			None,
 			stencil_i18n::tr!("prefs.appearance.following_omp").into_owned(),
