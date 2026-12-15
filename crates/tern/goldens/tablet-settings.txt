@@ -1,5 +1,6 @@
-# Tern on a tablet (an Android tablet or an iPad in landscape: the phone client, wider than the
-# phone shell): the desktop layouts, reached by touch alone. Rail, whose column hides the tab bar's
+# Tern on a tablet (an iPad in landscape: the phone client, wider than the phone shell; Android's
+# large screens keep the desktop's sizes, android-large): the desktop layouts, reached by touch
+# alone. Rail, whose column hides the tab bar's
 # tools, lists Settings as its last row, after the bell (tablet-settings-rail); a tap opens the
 # settings window and keeps the row pressed (tablet-settings-rail-open). Before a host is added,
 # the welcome keeps Hosts and Settings at the window's top corners (tablet-settings-hello); Hosts

@@ -1027,8 +1027,9 @@
 	}
 }
 /* touch screens: finger-sized tools (the phone's bar wraps into rows under the picture,
-   annotate.rs places it over the home indicator) */
-html.tn-touch .tn-an {
+   annotate.rs places it over the home indicator); Android's large screens
+   (html.tn-desk) keep the desktop's */
+html.tn-touch:not(.tn-desk) .tn-an {
 	.tn-an-tool {
 		width: 38px;
 		height: 38px;

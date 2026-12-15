@@ -66,6 +66,14 @@
 //!
 //! The bell and the settings sheet move into place when the shell comes and
 //! back when it goes ([`apply`]), so each keeps its one set of handlers.
+//!
+//! Wider than the shell, the client keeps the desktop layouts. An iPad sizes
+//! them for a finger (`html.tn-touch`, `styles/touch.css`); Android on a large
+//! screen (a tablet, an unfolded foldable, a monitor in desktop mode or `DeX`,
+//! [`large`]) wears the desktop's own sizes instead (`html.tn-desk`,
+//! [`desk`]): its rows, type and spacing, shortcuts and scrollbars, as a
+//! computer draws them. The keyboard still waits to be raised and the key row
+//! still rides it.
 
 use serde_json::{Value, json};
 #[cfg(native)]
@@ -211,6 +219,10 @@ pub struct Phone {
 	client:            bool,
 	/// A scenario made it run no programs of its own (`phone no-host`).
 	hostless:          bool,
+	/// The window wears the desktop's sizes (`html.tn-desk`, [`desk`]).
+	desk:              bool,
+	/// A scenario made its screen a large Android one (`phone large`).
+	large:             bool,
 	/// The drawer is open.
 	open:              bool,
 	/// Bumped as the drawer opens or closes, so a late hide leaves a newer
@@ -819,11 +831,40 @@ fn wanted(app: &Tern) -> bool {
 	!app.is_embed() && (CLIENT || app.phone_ui.bar.client) && width > 0.0 && width <= COMPACT
 }
 
+/// Whether the window's screen is a large Android one (a tablet, an
+/// unfolded foldable, a monitor in desktop mode or `DeX`), or a scenario's
+/// `phone large` stands in for one.
+fn large(app: &Tern) -> bool {
+	#[cfg(target_os = "android")]
+	if stencil_platform::android::large_screen() {
+		return true;
+	}
+	app.phone_ui.bar.large
+}
+
+/// Whether the touch client, wider than the shell, wears the desktop's sizes
+/// (`html.tn-desk`): on a large Android screen ([`large`]).
+pub const fn desk(app: &Tern) -> bool {
+	app.phone_ui.bar.desk
+}
+
+/// Whether the window should wear the desktop's sizes ([`desk`]).
+fn desk_wanted(app: &Tern) -> bool {
+	client(app) && !wanted(app) && large(app)
+}
+
 /// Turns the shell on or off as the window's width and the client call for it.
 ///
 /// `html.tn-phone`, the bell into the top bar and the settings sheet over the
 /// whole window, or back. Runs before the views sync (they read [`on`]).
 pub fn apply(app: &mut Tern) {
+	let desk = desk_wanted(app);
+	if desk != app.phone_ui.bar.desk {
+		tracing::debug!(desk, "desktop sizes");
+		app.phone_ui.bar.desk = desk;
+		let html = app.ui.root();
+		app.ui.toggle_class(html, "tn-desk", desk);
+	}
 	let on = wanted(app);
 	if on == app.phone_ui.bar.on {
 		return;
@@ -908,9 +949,10 @@ fn present_hello(app: &mut Tern, win: NodeId) {
 }
 
 /// Re-renders once the window crossed [`COMPACT`] (each frame: a rotation,
-/// a resize, Slide Over).
+/// a resize, Slide Over) or moved to a screen of another class (a monitor
+/// connected for desktop mode).
 pub fn follow(app: &mut Tern) {
-	if wanted(app) != app.phone_ui.bar.on {
+	if wanted(app) != app.phone_ui.bar.on || desk_wanted(app) != app.phone_ui.bar.desk {
 		app.render();
 	}
 }
@@ -2074,6 +2116,7 @@ pub fn state(app: &Tern) -> Value {
 	json!({
 		"on": app.phone_ui.bar.on,
 		"client": client(app),
+		"desk": desk(app),
 		"drawer": app.phone_ui.bar.open,
 		"back": back,
 		"hello": greets(app),
@@ -2094,6 +2137,11 @@ pub enum Script {
 	/// `remote state` moves it on.
 	#[op("phone returning {address}")]
 	Returning(String),
+	/// Makes the window's screen a large Android one (bare: on), or not: a
+	/// tablet, an unfolded foldable or a monitor in desktop mode. Wider than
+	/// the shell, the phone client there wears the desktop's sizes.
+	#[op("phone large [{on}]")]
+	Large(Option<OnOff>),
 	/// Makes the window the phone client, as the iOS app is (bare: on), or
 	/// not: at most 600 px wide, it takes the phone shell.
 	///
@@ -2113,6 +2161,7 @@ impl Script {
 					.stage_host(address)
 					.map_err(CommandError::Failed)?;
 			},
+			Self::Large(on) => app.phone_ui.bar.large = on.is_none_or(OnOff::on),
 			Self::Phone(on) => app.phone_ui.bar.client = on.is_none_or(OnOff::on),
 		}
 		app.render();

@@ -45,6 +45,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - In a chat on iPhone and Android, ctrl on the key row offers ^J for a new line, since Return sends the message
+- On Android tablets, unfolded foldables and monitors in desktop mode or DeX, Tern uses desktop sizes for text, rows, menus and spacing, and shows shortcuts and scrollbars
 
 #### Linux
 

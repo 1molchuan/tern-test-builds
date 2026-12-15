@@ -166,6 +166,16 @@ pub fn activity() -> Option<&'static AndroidApp> {
 	ACTIVITY.get()
 }
 
+/// Whether the activity's screen is a large one: a tablet, an unfolded
+/// foldable, or a monitor in desktop mode or `DeX`. Its smallest width is at
+/// least 600 dp, Android's own line between phone and tablet layouts
+/// (`sw600dp`), whichever way the device is turned.
+pub fn large_screen() -> bool {
+	activity()
+		.and_then(|app| app.config().smallest_screen_width_dp())
+		.is_some_and(|dp| dp >= 600)
+}
+
 /// The app's command line, without the program name: Android gives an app
 /// none, so it is empty but in a debuggable build a developer handed one
 /// ([`init`]).

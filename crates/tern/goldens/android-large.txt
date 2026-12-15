@@ -1,0 +1,37 @@
+# Tern on a large Android screen (a tablet, an unfolded foldable, a monitor in desktop mode or DeX):
+# wider than the phone shell, the phone client wears the desktop's sizes (html.tn-desk) where an
+# iPad sizes the desktop layouts for a finger. First the iPad's touch sizes for comparison
+# (android-large-ipad, its palette android-large-ipad-palette); then Android's: the tab bar,
+# buttons, type and spacing as a computer draws them (android-large), the palette's rows with their
+# shortcuts (android-large-palette), a tab's menu (android-large-menu), and the window in dark
+# (android-large-dark).
+size 1280 800 2
+phone
+ready
+layout tiles
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+shot android-large-ipad
+palette
+wait 500
+shot android-large-ipad-palette
+key Escape
+wait 300
+phone large
+wait 300
+shot android-large
+palette
+wait 500
+shot android-large-palette
+key Escape
+wait 300
+click ".tt.on" right
+wait 900
+shot android-large-menu
+key Escape
+wait 300
+appearance dark
+wait 300
+shot android-large-dark

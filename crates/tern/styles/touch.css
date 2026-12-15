@@ -61,13 +61,10 @@
 	}
 }
 
-/* ---------- the kit's desktop components on a touch screen (html.tn-touch:
-   phone and tablet): rows a finger takes at iOS sizes, no keycaps, no
-   scrollbars. One layer here rather than per surface. */
+/* The keyboard and panel are sibling hosts on a tablet and card children on
+   the phone. Both use the same keyboard clearance. */
 @scope (:root.tn-touch) {
 	:scope:is(html) {
-	/* The keyboard and panel are sibling hosts on a tablet and card
-	   children on the phone. Both use the same keyboard clearance. */
 	--ek-bar: 48px;
 	&.ek-two {
 		--ek-bar: 96px;
@@ -75,6 +72,15 @@
 	#panel.ph-keys {
 		bottom: var(--ek-bar);
 	}
+	}
+}
+
+/* ---------- the kit's desktop components on a touch screen (html.tn-touch:
+   phone and tablet): rows a finger takes at iOS sizes, no keycaps, no
+   scrollbars. One layer here rather than per surface. Android on a large
+   screen (html.tn-desk, view/phone.rs) keeps the desktop's sizes. */
+@scope (:root.tn-touch:not(.tn-desk)) {
+	:scope:is(html) {
 	/* shortcuts mean nothing without a keyboard */
 	.kbd,
 	.kbds {
@@ -154,9 +160,17 @@
 	}
 	}
 }
-/* the tablet's tab bar (no phone shell): 44pt hit areas, drawn a little
-   smaller; the key row a centered group of caps, not stretched */
+/* the tablet's key row (no phone shell): a centered group of caps, not
+   stretched */
 @scope (:root.tn-touch:not(.tn-phone)) {
+	:scope:is(html) #tn-ph-keys {
+		grid-template-columns: repeat(8, 52px);
+		justify-content: center;
+	}
+}
+/* the iPad's tab bar (no phone shell; html.tn-desk keeps the desktop's):
+   44pt hit areas, drawn a little smaller */
+@scope (:root.tn-touch:not(.tn-phone, .tn-desk)) {
 	:scope:is(html) {
 	#tabbar .tb-in {
 		height: auto;
@@ -198,10 +212,6 @@
 			height: 12px;
 		}
 	}
-	#tn-ph-keys {
-		grid-template-columns: repeat(8, 52px);
-		justify-content: center;
-	}
 	}
 }
 /* the phone's floor: no text under 11 */
@@ -226,7 +236,7 @@
 }
 /* names, paths and values in chrome are sans (code and terminal output
    keep mono) */
-@scope (:root.tn-touch) {
+@scope (:root.tn-touch:not(.tn-desk)) {
 	:scope:is(html) :is(.pf-val, .pf-crumb, .pf-in, .nm, .tn-ct-last, .dlg-in, .toast > span).mono {
 		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
