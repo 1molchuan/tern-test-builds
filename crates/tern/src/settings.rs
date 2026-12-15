@@ -897,6 +897,13 @@ pub struct Settings {
 	/// `TERN_CRASH_REPORTS=0|1` overrides it.
 	#[side(host | viewer)]
 	pub crash_reports:           bool,
+	/// Tern profiles itself in short random windows while the user is
+	/// active and keeps the aggregates in `perf.db` in the logs folder
+	/// (`crate::background_profile`; Settings › Advanced › Background
+	/// profiling), for `tern perf` to report. Off by default.
+	/// `TERN_BACKGROUND_PROFILING=0|1` overrides it.
+	#[side(host | viewer)]
+	pub background_profiling:    bool,
 	/// macOS: a Tern started from a disk image, App Translocation or
 	/// Downloads offers to move itself to Applications (`view::relocate`);
 	/// its "Don't ask again" turns this off.
@@ -1415,6 +1422,7 @@ impl Default for Settings {
 			update_tools:            true,
 			whats_new:               true,
 			crash_reports:           true,
+			background_profiling:    false,
 			ask_to_move:             true,
 			desktop_integration:     true,
 			prefs_width:             DEFAULT_PREFS_WIDTH,
@@ -1596,6 +1604,20 @@ impl Settings {
 			}
 		}
 		saved::<Saved>().crash_reports
+	}
+
+	/// The saved [`Settings::background_profiling`] alone, or the default:
+	/// what `tern perf` reads to explain an empty report.
+	#[cfg(native)]
+	pub fn saved_background_profiling() -> bool {
+		/// The one field read of `settings.json`.
+		#[derive(Deserialize, Default)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::background_profiling`].
+			background_profiling: bool,
+		}
+		saved::<Saved>().background_profiling
 	}
 
 	/// The saved [`Settings::tray_icon`] alone, or the default: what the

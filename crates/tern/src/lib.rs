@@ -69,6 +69,8 @@ pub mod cloud;
 #[cfg(desktop)]
 pub mod completion;
 #[cfg(desktop)]
+pub mod background_profile;
+#[cfg(desktop)]
 pub mod crash;
 #[cfg(windows)]
 pub mod crashlog;

@@ -1516,6 +1516,7 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 			"tern docs [PAGE | search WORD...] [--json]",
 			"core.help.docs",
 		),
+		("tern perf [DAYS]", "core.help.perf"),
 		(
 			"tern themes import SOURCE [--name NAME]",
 			"core.help.themes_import",

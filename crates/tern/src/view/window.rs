@@ -1254,6 +1254,7 @@ impl Doc for Tern {
 			stencil_harness::control::add_source(crate::daemon::ctl::PANE.name, lines);
 		}
 		self.session.enable_relaunch();
+		crate::background_profile::start(self.session.settings.background_profiling);
 	}
 
 	fn waker(&mut self, wake: Wake) {

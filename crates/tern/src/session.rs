@@ -4041,7 +4041,18 @@ impl Session {
 		self.apply_lenses();
 		self.apply_prompt_config();
 		self.apply_omp_dir();
+		self.apply_background_profiling();
 		self.touch();
+	}
+
+	/// Lets the background profiler follow
+	/// [`crate::settings::Settings::background_profiling`] (a headless
+	/// session's settings never reach it).
+	fn apply_background_profiling(&self) {
+		#[cfg(desktop)]
+		if !self.ephemeral {
+			crate::background_profile::apply(self.settings.background_profiling);
+		}
 	}
 
 	/// Applies a changed [`Settings::omp_dir`]: omp's themes and theme
@@ -4085,6 +4096,7 @@ impl Session {
 		self.apply_lenses();
 		self.apply_prompt_config();
 		self.apply_omp_dir();
+		self.apply_background_profiling();
 		self.tell_viewer_settings();
 		if self.ephemeral {
 			return;

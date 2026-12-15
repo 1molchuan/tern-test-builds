@@ -59443,3 +59443,9 @@ ur = "ایکسٹینشن ہٹائی نہیں جا سکی"
 vi = "Không thể gỡ tiện ích mở rộng"
 zh-Hans = "无法移除该扩展"
 zh-Hant = "無法移除擴充功能"
+
+[prefs.pages.background_profiling]
+en = "Background profiling"
+
+[prefs.pages.background_profiling_detail]
+en = "While you use Tern, profile it now and then for a few seconds and keep a summary in the logs folder. `tern perf` reports where the time went. Nothing is sent."

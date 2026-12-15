@@ -40364,3 +40364,6 @@ ur = "فائل ٹری پر فوکس کریں"
 vi = "Chuyển tiêu điểm đến Cây tệp"
 zh-Hans = "聚焦文件树"
 zh-Hant = "聚焦檔案樹"
+
+[core.help.perf]
+en = "where Tern's time went, from background profiling (`tern perf --help`)"

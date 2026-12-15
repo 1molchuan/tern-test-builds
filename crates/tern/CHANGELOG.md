@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Background profiling (Settings › Advanced › Background profiling, off by default): Tern profiles itself for a few seconds now and then while you use it and keeps a summary in the logs folder; `tern perf` prints where the time went
 - `tern remote pair` prints a code that pairs your phone with a computer that has no Tern window, such as a server you reach over SSH
 - Drag a board's lanes by their header to reorder them
 - Settings › Appearance › Pane opacity sets how much the panes' background covers the desktop through glass, apart from the window's Opacity

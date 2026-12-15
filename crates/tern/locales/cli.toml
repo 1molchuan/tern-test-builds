@@ -27764,3 +27764,60 @@ ur = "{path} کاپی نہیں ہو سکا: {why}"
 vi = "Không thể sao chép {path}: {why}"
 zh-Hans = "无法复制 {path}：{why}"
 zh-Hant = "無法複製 {path}：{why}"
+
+[cli.perf.usage]
+en = "usage: tern perf [DAYS]"
+
+[cli.perf.help]
+en = "Where Tern's time went, from background profiling (Settings › Advanced › Background profiling): a Markdown report of the last DAYS days (1 to 30, 7 unless given) — frames, threads, main-thread spans and functions, hot paths.\n\n{usage}"
+
+[cli.perf.usage_error]
+en = "tern perf: {why}\n{usage}"
+
+[cli.perf.unknown_flag]
+en = "unknown flag {flag}"
+
+[cli.perf.extra_word]
+en = "unexpected {word}"
+
+[cli.perf.not_days]
+en = "{value} is not a number of days from 1 to 30"
+
+[cli.perf.cannot_read]
+en = "tern perf: cannot read the profile store: {error}"
+
+[cli.perf.off]
+en = "Background profiling is off, so there is nothing to report. Turn it on in Settings › Advanced › Background profiling (or set {env}=1), use Tern for a while, then run `tern perf` again."
+
+[cli.perf.no_windows_yet]
+en = "Background profiling is on but has recorded nothing in these days yet. Use Tern for a while, then run `tern perf` again."
+
+[cli.perf.title]
+en = "Tern performance, last {days} days"
+
+[cli.perf.summary]
+en = "{windows} windows, {seconds} s sampled, {from} to {to}; builds: {builds}."
+
+[cli.perf.frames]
+en = "Frames"
+
+[cli.perf.no_frames]
+en = "No frames drawn while profiling."
+
+[cli.perf.threads]
+en = "Threads"
+
+[cli.perf.main_spans]
+en = "Main-thread spans by self time"
+
+[cli.perf.main_functions]
+en = "Main-thread functions by self time"
+
+[cli.perf.attributed]
+en = "Main-thread functions by attributed self time"
+
+[cli.perf.hot_paths]
+en = "Hot paths"
+
+[cli.perf.other_spans]
+en = "Other threads' spans by self time"

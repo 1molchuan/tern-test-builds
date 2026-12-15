@@ -1103,6 +1103,17 @@ pub fn advanced(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s| s.crash_reports,
 		|s, v| s.crash_reports = v,
 	);
+	#[cfg(desktop)]
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.background_profiling"),
+		&stencil_i18n::tr!("prefs.pages.background_profiling_detail"),
+		|s| s.background_profiling,
+		|s, v| s.background_profiling = v,
+	);
 
 	if let Some(dir) = crate::themes::folder() {
 		value(
