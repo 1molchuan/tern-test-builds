@@ -212,6 +212,7 @@
 		flex: none;
 		display: flex;
 		align-items: center;
+		justify-content: center;
 		height: var(--ed-video-pill);
 		min-width: var(--ed-video-pill);
 		padding: 0;
@@ -221,6 +222,11 @@
 		background: rgb(0 0 0 / 35%);
 		backdrop-filter: glass(clear);
 		box-shadow: var(--pop-shadow);
+	}
+	/* muted says itself by its glyph: no accent, no plate (before the hover below, which wins) */
+	.ed-video-vol > .ed-av-btn.on {
+		color: #fff;
+		background: transparent;
 	}
 	:is(.ed-av-play, .ed-av-btn, .ed-av-rate) {
 		flex: none;
@@ -243,12 +249,13 @@
 	:is(.ed-av-btn, .ed-av-rate) {
 		background: transparent;
 	}
-	.ed-av-play .ico path {
-		fill: currentColor;
-	}
-	.ed-av-btn.on {
+	/* loop on: a plate; mute says itself by its glyph */
+	.ed-video-opts .ed-av-btn.on {
 		color: #fff;
 		background: rgb(255 255 255 / 22%);
+	}
+	> .ed-video-time {
+		padding: 0 14px;
 	}
 	.ed-av-rate {
 		padding: 0 12px;
@@ -273,14 +280,13 @@
 	opacity: 1;
 }
 .ed-video-time {
-	padding: 0 14px;
 	font: 500 13px var(--sans);
 	font-variant-numeric: tabular-nums;
 	text-box: trim-both cap alphabetic;
 	white-space: nowrap;
 }
 /* small players: smaller pills, then fewer */
-@container ed-video (width < 560px) {
+@container ed-video (width < 440px) {
 	.ed-video-row > .ed-video-steps {
 		display: none;
 	}
@@ -297,11 +303,11 @@
 	.ed-video-row .ed-av-rate {
 		font-size: 12px;
 	}
-	.ed-video-time {
+	.ed-video-row > .ed-video-time {
 		padding: 0 10px;
 	}
 }
-@container ed-video (width < 360px) {
+@container ed-video (width < 340px) {
 	.ed-video-row > .ed-video-opts {
 		display: none;
 	}
