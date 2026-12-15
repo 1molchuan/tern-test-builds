@@ -18,8 +18,9 @@
 //! `sf-fx-*`, their loops phased to the document clock so a redrawn span
 //! carries on where the last one was. `icon` spans hold a Nerd
 //! Font codepoint and render at icon metrics in the Nerd-patched mono face,
-//! with a small gap when text follows. A Nerd codepoint anywhere else (an
-//! editor's buffer, markdown prose) becomes such an `icon` span too
+//! with a small gap on each side text touches ([`icon_gaps`]). A Nerd
+//! codepoint anywhere else (an editor's buffer, markdown prose) becomes such
+//! an `icon` span too
 //! ([`icon_runs`]): drawn inline, a Nerd glyph is wider than its advance and
 //! covers the space after it.
 //!
@@ -356,6 +357,26 @@ fn has_leading_icon(text: &str) -> bool {
 			))
 }
 
+/// Which sides of icon `spans[i]` text touches, before and after: omp drops
+/// the space that padded an icon from its neighbours ("the terminal spaces
+/// icons itself"), so the icon keeps that room itself (`.sf-t-icon.gap-*`).
+/// An icon before it keeps the room between them. `None` for other spans.
+fn icon_gaps(spans: &[Span], i: usize) -> Option<(bool, bool)> {
+	if !spans[i].has("icon") {
+		return None;
+	}
+	let before = spans[..i]
+		.iter()
+		.rev()
+		.find(|s| !s.t.is_empty())
+		.is_some_and(|s| !s.has("icon") && !s.t.ends_with(char::is_whitespace));
+	let after = spans[i + 1..]
+		.iter()
+		.find(|s| !s.t.is_empty())
+		.is_some_and(|s| !s.t.starts_with(char::is_whitespace));
+	Some((before, after))
+}
+
 /// Whether `spans[i]` is already represented by a preceding `icon` span
 /// carrying the same `href` (split by [`icon_runs`] or omp's
 /// `normalizeIconSpans`).
@@ -436,7 +457,7 @@ pub(crate) fn render_cited(
 ) -> Vec<CiteEl> {
 	#[derive(Clone, PartialEq, Eq, Hash)]
 	enum Part {
-		Run(Span, bool, bool, Vec<u32>),
+		Run(Span, Option<(bool, bool)>, bool, Vec<u32>),
 		Sources(Vec<(u32, Cite)>),
 	}
 	let split = icon_runs(spans);
@@ -446,11 +467,7 @@ pub(crate) fn render_cited(
 		if span.t.is_empty() && span.cite.is_empty() {
 			return None;
 		}
-		let gap = tokens::span_classes(&span.s).contains(&"icon")
-			&& spans[i + 1..]
-				.iter()
-				.find(|s| !s.t.is_empty())
-				.is_some_and(|s| !s.t.starts_with(char::is_whitespace));
+		let gaps = icon_gaps(spans, i);
 		let linked = span
 			.href
 			.as_ref()
@@ -460,7 +477,7 @@ pub(crate) fn render_cited(
 			.iter()
 			.map(|cite| number(&numbered, cite))
 			.collect();
-		Some((Part::Run(span.clone(), gap, linked, numbers), Some(i)))
+		Some((Part::Run(span.clone(), gaps, linked, numbers), Some(i)))
 	});
 	let sources = (list && !numbered.is_empty())
 		.then(|| (Part::Sources(numbered.iter().map(|&(n, c)| (n, c.clone())).collect()), None));
@@ -517,10 +534,12 @@ fn append_run(ui: &mut Document, parent: NodeId, spans: &[Span], i: usize) -> No
 	for class in &classes {
 		ui.add_class(el, &format!("sf-t-{class}"));
 	}
-	if classes.contains(&"icon") {
-		let next = spans[i + 1..].iter().find(|s| !s.t.is_empty());
-		if next.is_some_and(|s| !s.t.starts_with(char::is_whitespace)) {
-			ui.add_class(el, "gap");
+	if let Some((before, after)) = icon_gaps(spans, i) {
+		if before {
+			ui.add_class(el, "gap-before");
+		}
+		if after {
+			ui.add_class(el, "gap-after");
 		}
 		ui.set_attr(el, "aria-hidden", "true");
 	}

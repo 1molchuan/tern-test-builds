@@ -1717,14 +1717,17 @@
 			grid-column: 2;
 			grid-row: 1;
 		}
+		/* One line of text, its icons on the text's baseline: as flex items each would center
+		   its own line box and snap to its own device pixel, a whole pixel apart at 1x. Trimmed
+		   to the capitals, the line centers in the chip. */
 		> .sf-head {
-			display: inline-flex;
-			align-items: center;
-			gap: 6px;
 			height: 22px;
 			padding: 0 var(--divider-inset);
 			border-radius: 999px;
 			font-size: 12px;
+			white-space: nowrap;
+			text-box: trim-both cap alphabetic;
+			align-content: center;
 			background: var(--chip-bg);
 			box-shadow: inset 0 0 0 1px var(--l2);
 			transition:

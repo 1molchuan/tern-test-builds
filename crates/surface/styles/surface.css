@@ -453,7 +453,11 @@
 		font-weight: 400;
 		text-decoration: none;
 	}
-	.sf-t-icon.gap {
+	/* the room of the space omp drops on each side text touches */
+	.sf-t-icon.gap-before {
+		margin-left: 0.35em;
+	}
+	.sf-t-icon.gap-after {
 		margin-right: 0.35em;
 	}
 	.sf-t-hide {

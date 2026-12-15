@@ -147,7 +147,7 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `del` | Deleted text: `--sf-c-del`, struck through |
 | `mark` | A highlight (a search match, a selected row): a tinted background, `--sf-mark-bg` when set |
 | `typo` | A misspelled word: a dotted underline in `--spelling-error-color`, as Tern's text fields mark one |
-| `icon` | A Nerd Font glyph at icon metrics (1.2em wide, the Nerd-patched mono face, `aria-hidden`). When the next non-empty span does not start with whitespace, it also gets `.gap` (a small right margin) |
+| `icon` | A Nerd Font glyph at icon metrics (1.2em wide, the Nerd-patched mono face, `aria-hidden`). When the next non-empty span does not start with whitespace, it also gets `.gap-after` (a small right margin); when the text before it does not end with whitespace, `.gap-before` (a small left margin) |
 | `hide` | Not drawn (`display: none`), still in the text |
 
 In a region of a surface opened with [`font: "sans"`](../protocol/surfaces.md#open-and-close), `code` spans (and
@@ -310,7 +310,7 @@ not reach your `event`.
 	<span class="sf-t-path sf-link" data-href="file:///…" title="file:///…  ⌘-click to open">
 		<span class="dir">app/src/routes/</span>users.ts
 	</span>
-	<span class="sf-t-icon gap" aria-hidden="true"></span>
+	<span class="sf-t-icon gap-after" aria-hidden="true"></span>
 	<span class="sf-t-key" title="ctrl+r">⌃R</span>
 	<span class="sf-fx-shimmer">Working…</span>
 </div>
@@ -339,7 +339,7 @@ An unstyled span with no `href` and no effect is a bare text node, not a `span`.
 | A styled span | `.sf-t-<token>` |
 | A link span | `.sf-link`, `[data-href]`, `[data-href^="http"]` |
 | A path's directory, its position (`:12`, `#L3`) | `.sf-t-path .dir`, `.sf-t-path .ln` (inner, may change) |
-| An icon followed by text | `.sf-t-icon.gap` |
+| An icon touching text after it, before it | `.sf-t-icon.gap-after`, `.sf-t-icon.gap-before` |
 | Effects | `.sf-fx-shimmer`, `.sf-fx-pulse` |
 | Citation look | `.sf-text.cite-chip`, `.cite-pill`, `.cite-note` |
 | A cited span: its words, its marker | `.sf-cite[data-href]`, `.sf-cite .run`, `.sf-cite .mk` (inner, may change) |
