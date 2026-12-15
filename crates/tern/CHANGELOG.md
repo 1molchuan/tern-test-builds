@@ -122,6 +122,7 @@ versions (`src/changelog.rs`).
 - Browser blocks keep you logged in after Tern restarts: each profile saves its cookies to disk
 - Download links in browser blocks save to your Downloads folder, numbering the name when the file exists, including files the page can't show and downloads in pages an agent drives
 - Notifications appear while Tern is minimized
+- Screen sharing falls back to view-only when the desktop's remote-control portal fails partway, as on Hyprland, and portal errors name the interface that failed
 
 #### Plugins
 

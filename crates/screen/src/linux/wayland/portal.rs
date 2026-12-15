@@ -22,7 +22,7 @@ use std::{
 	path::PathBuf,
 	pin::Pin,
 	sync::{
-		Arc, OnceLock,
+		Arc,
 		atomic::{AtomicU32, Ordering},
 	},
 	thread::JoinHandle,
@@ -160,7 +160,9 @@ pub struct Portal {
 	/// Answers to requests, from the signal thread.
 	responses: flume::Receiver<Response>,
 	/// The session, once created (the signal thread watches for its end).
-	session:   Arc<OnceLock<OwnedObjectPath>>,
+	session:   Arc<Mutex<Option<OwnedObjectPath>>>,
+	/// Where the session's end goes.
+	status:    Arc<Status>,
 	/// The signal thread, until [`Portal::shutdown`].
 	signals:   Mutex<Option<JoinHandle<()>>>,
 }
@@ -206,10 +208,10 @@ impl Portal {
 				)
 			})?;
 		let (responses_tx, responses) = flume::unbounded();
-		let session = Arc::new(OnceLock::new());
-		let watched = session.clone();
+		let session = Arc::new(Mutex::new(None));
+		let (watched, told) = (session.clone(), status.clone());
 		let signals = stencil_thread::Builder::new("stencil-screen-portal", Qos::User)
-			.spawn(move || route(messages, &responses_tx, &watched, &status, &chores))
+			.spawn(move || route(messages, &responses_tx, &watched, &told, &chores))
 			.map_err(|e| {
 				Failure::new(
 					FailureKind::Other,
@@ -217,7 +219,7 @@ impl Portal {
 				)
 			})?;
 		let signals = Mutex::new(Some(signals));
-		Ok(Self { conn, sender, responses, session, signals })
+		Ok(Self { conn, sender, responses, session, status, signals })
 	}
 
 	/// What the portal offers.
@@ -250,26 +252,44 @@ impl Portal {
 
 	/// Creates a session, selects keyboard, pointer and one monitor (and the
 	/// clipboard) and starts it: the host's dialog shows unless a remembered
-	/// choice restores it. When the portal lists `RemoteDesktop` but cannot
-	/// create its session (the frontend offers it while the backend serving
-	/// the desktop lacks it: GNOME's under niri), the screen is shared alone
-	/// through a `ScreenCast` session, view only.
+	/// choice restores it. When the portal lists `RemoteDesktop` but its
+	/// session fails (the frontend offers it while the backend serving the
+	/// desktop lacks it: GNOME's under niri; or a `RemoteDesktop`-only
+	/// backend's session reaches a `ScreenCast` backend that never made it:
+	/// Hyprland's), the session is closed and the screen shared alone through
+	/// a `ScreenCast` session, view only.
 	pub fn start(&self, plan: &Plan) -> Result<Session, Failure> {
-		let Plan { screen_cast, clipboard, cursor_mode, .. } = *plan;
-		let (remote, path) = match plan.remote {
-			Some(version) => match self.create_session(REMOTE_DESKTOP) {
-				Ok(path) => (Some(version), path),
-				Err(failure) if view_only_instead(&failure) => {
-					tracing::info!(
-						error = %failure,
-						"the desktop portal has no remote desktop session; sharing view only"
-					);
-					(None, self.create_session(SCREEN_CAST)?)
+		if let Some(version) = plan.remote {
+			let failure = match self.create_session(REMOTE_DESKTOP) {
+				Ok(path) => match self.share(plan, Some(version), path) {
+					Err(failure) if view_only_instead(&failure) => {
+						self.abandon();
+						failure
+					},
+					shared => return shared,
 				},
+				Err(failure) if view_only_instead(&failure) => failure,
 				Err(failure) => return Err(failure),
-			},
-			None => (None, self.create_session(SCREEN_CAST)?),
-		};
+			};
+			tracing::info!(
+				error = %failure,
+				"the desktop portal's remote desktop session failed; sharing view only"
+			);
+		}
+		let path = self.create_session(SCREEN_CAST)?;
+		self.share(plan, None, path)
+	}
+
+	/// Selects the devices of a `remote` session (`RemoteDesktop`'s version;
+	/// `None`: `ScreenCast` only) at `path`, one monitor and the clipboard,
+	/// and starts it.
+	fn share(
+		&self,
+		plan: &Plan,
+		remote: Option<u32>,
+		path: OwnedObjectPath,
+	) -> Result<Session, Failure> {
+		let Plan { screen_cast, clipboard, cursor_mode, .. } = *plan;
 		let main = if remote.is_some() {
 			REMOTE_DESKTOP
 		} else {
@@ -345,8 +365,31 @@ impl Portal {
 		let created = self.request(iface, "CreateSession", &token, &(options,))?;
 		let path = session_handle(&created)
 			.ok_or_else(|| Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_session")))?;
-		let _ = self.session.set(path.clone());
+		*self.session.lock() = Some(path.clone());
 		Ok(path)
+	}
+
+	/// Closes the session that failed to start; its end, signaled or still
+	/// to come, ends nothing.
+	fn abandon(&self) {
+		let mut session = self.session.lock();
+		let Some(path) = session.take() else {
+			return;
+		};
+		self.status.closed.store(false, Ordering::SeqCst);
+		drop(session);
+		if let Err(e) = send(&self.conn, path.as_str(), SESSION, "Close", &()) {
+			tracing::debug!(error = %e, "cannot close the failed portal session");
+		}
+	}
+
+	/// Whether `path` is the session's.
+	fn current(&self, path: &str) -> bool {
+		self
+			.session
+			.lock()
+			.as_ref()
+			.is_some_and(|session| session.as_str() == path)
 	}
 
 	/// The `PipeWire` remote that streams the session's frames.
@@ -408,7 +451,8 @@ impl Portal {
 		let Some(signals) = self.signals.lock().take() else {
 			return;
 		};
-		if let Some(session) = self.session.get()
+		let session = self.session.lock().clone();
+		if let Some(session) = session
 			&& let Err(e) = send(&self.conn, session.as_str(), SESSION, "Close", &())
 		{
 			tracing::debug!(error = %e, "cannot close the portal session");
@@ -445,15 +489,18 @@ impl Portal {
 	{
 		let _span = tracing::debug_span!("portal_request", method).entered();
 		let expected = format!("{PATH}/request/{}/{token}", self.sender);
+		let label = Call { iface, method };
 		let handle: OwnedObjectPath = self
 			.call(PATH, iface, method, body)
 			.and_then(|reply| reply.body().deserialize())
-			.map_err(|e| request_error(method, &e))?;
+			.map_err(|e| request_error(&label, &e))?;
 		let deadline = Instant::now() + ANSWER_TIMEOUT;
 		loop {
 			let left = deadline.saturating_duration_since(Instant::now());
 			match self.responses.recv_timeout(left) {
-				Ok(response) if response.code == SESSION_CLOSED => {
+				Ok(response)
+					if response.code == SESSION_CLOSED && self.current(response.path.as_str()) =>
+				{
 					return Err(Failure::new(
 						FailureKind::DisplayGone,
 						stencil_i18n::tr!("portal.ended"),
@@ -464,7 +511,7 @@ impl Portal {
 						|| response.path.as_str() == expected =>
 				{
 					tracing::debug!(code = response.code, "portal answered");
-					return answer(method, response.code, response.results);
+					return answer(&label, response.code, response.results);
 				},
 				Ok(_) => {},
 				Err(flume::RecvTimeoutError::Timeout) => {
@@ -560,13 +607,14 @@ fn next(stream: &mut MessageStream) -> Option<zbus::Result<Message>> {
 fn route(
 	mut messages: MessageStream,
 	responses: &flume::Sender<Response>,
-	session: &OnceLock<OwnedObjectPath>,
+	session: &Mutex<Option<OwnedObjectPath>>,
 	status: &Status,
 	chores: &flume::Sender<Chore>,
 ) {
 	let ours = |path: &str| {
 		session
-			.get()
+			.lock()
+			.as_ref()
 			.is_some_and(|session| session.as_str() == path)
 	};
 	while let Some(message) = next(&mut messages) {
@@ -585,8 +633,15 @@ fn route(
 					let _ = responses.send(Response { path, code, results });
 				}
 			},
-			(SESSION, "Closed") if ours(path.as_str()) => {
-				status.session_closed();
+			(SESSION, "Closed") => {
+				// Under the lock: a session [`Portal::abandon`]s ends nothing.
+				{
+					let current = session.lock();
+					if current.as_ref().is_none_or(|session| session.as_str() != path.as_str()) {
+						continue;
+					}
+					status.session_closed();
+				}
 				// Ends a request still waiting for its answer.
 				let path = OwnedObjectPath::from(path.to_owned());
 				let _ =
@@ -652,32 +707,52 @@ fn persist_options<'a>(options: &mut HashMap<&str, Variant<'a>>, restore: Option
 }
 
 /// A request's outcome from its response code.
-fn answer(method: &str, code: u32, results: Results) -> Result<Results, Failure> {
+fn answer(
+	method: impl std::fmt::Display,
+	code: u32,
+	results: Results,
+) -> Result<Results, Failure> {
 	match code {
 		0 => Ok(results),
 		1 => Err(Failure::new(FailureKind::CapturePermission, stencil_i18n::tr!("portal.declined"))),
 		_ => Err(Failure::new(
 			FailureKind::Other,
-			stencil_i18n::tr!("portal.request_ended", method = method),
+			stencil_i18n::tr!("portal.request_ended", method = stencil_i18n::Arg::display(&method)),
 		)),
 	}
 }
 
-/// Whether a `RemoteDesktop` session that could not be created leaves a
-/// `ScreenCast` session to try: the portal failed the call or ended the
-/// request itself (code 2, as when no backend implements the interface);
-/// not when the host declined, never answered or the session closed.
+/// A portal method as people read it: `ScreenCast.Start`.
+struct Call<'a> {
+	/// Its interface (`org.freedesktop.portal.ScreenCast`).
+	iface:  &'a str,
+	/// Its name.
+	method: &'a str,
+}
+
+impl std::fmt::Display for Call<'_> {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let iface = self.iface.rsplit('.').next().unwrap_or(self.iface);
+		write!(f, "{iface}.{}", self.method)
+	}
+}
+
+/// Whether a `RemoteDesktop` session that failed leaves a `ScreenCast`
+/// session to try: the portal failed a call, ended a request itself (code
+/// 2, as when no backend implements the interface), closed the session (its
+/// backend went away) or shared no screen; not when the host declined or
+/// never answered.
 fn view_only_instead(failure: &Failure) -> bool {
-	failure.kind == FailureKind::Other
+	matches!(failure.kind, FailureKind::Other | FailureKind::DisplayGone)
 }
 
 /// A portal call's error, for people.
-fn request_error(method: &str, error: &impl std::fmt::Display) -> Failure {
+fn request_error(method: impl std::fmt::Display, error: &impl std::fmt::Display) -> Failure {
 	Failure::new(
 		FailureKind::Other,
 		stencil_i18n::tr!(
 			"portal.request_failed",
-			method = method,
+			method = stencil_i18n::Arg::display(&method),
 			error = stencil_i18n::Arg::display(error)
 		),
 	)
@@ -917,11 +992,23 @@ mod tests {
 		assert!(view_only_instead(&ended));
 		let failed = request_error("CreateSession", &"No such interface");
 		assert!(view_only_instead(&failed));
+		// A `ScreenCast` backend handed a session it never made goes away,
+		// and the portal closes the session.
+		let gone = Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("portal.ended"));
+		assert!(view_only_instead(&gone));
 		// The host's own answers stand.
 		let declined = answer("CreateSession", 1, Results::new()).expect_err("declined");
 		assert!(!view_only_instead(&declined));
-		let gone = Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("portal.ended"));
-		assert!(!view_only_instead(&gone));
+		let unanswered =
+			Failure::new(FailureKind::CapturePermission, stencil_i18n::tr!("portal.timeout"));
+		assert!(!view_only_instead(&unanswered));
+	}
+
+	#[test]
+	fn a_failed_call_names_its_interface() {
+		let call = Call { iface: SCREEN_CAST, method: "SelectSources" };
+		let failed = request_error(&call, &"Disconnected");
+		assert!(failed.message.contains("ScreenCast.SelectSources"), "{}", failed.message);
 	}
 
 	#[test]
