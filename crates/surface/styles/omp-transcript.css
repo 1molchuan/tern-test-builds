@@ -1902,7 +1902,7 @@
 	.sf-text[data-role='omp.btw.error'] {
 		font: 13px/1.5 var(--sans);
 	}
-	/* copy and ×: in the head's corner, shown while the note is hovered */
+	/* follow up, steer with this, copy and ×: in the head's corner, shown while the note is hovered */
 	.sf-row[data-role='omp.btw.note.tools'] {
 		flex: none;
 		gap: 4px;

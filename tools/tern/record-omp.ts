@@ -995,6 +995,63 @@ const recipes: Record<string, Recipe> = {
       },
    },
 
+   // /btw follow-up and steer: hovered, a note's head shows Follow up and Steer with this beside copy
+   // and ×; Follow up points the composer at the note and the follow-up answers in it; Steer with this
+   // then sends both turns to the main chat, which answers them.
+   'omp-btw-steer': {
+      cwd: '/tmp/omp-btw-steer-demo',
+      workspace: '/tmp/omp-btw-steer-demo',
+      title: 'Frame queue',
+      script: () => ({
+         'Why does the frame queue stall on a slow pane?': [
+            {
+               text: 'Each pane holds **two credits**. The renderer spends one per frame it sends and gets it back when the terminal acks that frame, so a pane that applies frames slowly runs out of credits and its sender waits.',
+            },
+         ],
+         'Is `Arc<Mutex<Vec<Frame>>>` cheaper than a bounded channel?': [
+            {
+               text: 'For two producers and one consumer, barely, and it gives up backpressure: a bounded `flume` channel blocks the sender at the bound, while the `Vec` grows until you add your own limit.',
+            },
+         ],
+         'Would a pre-push hook catch a std Mutex sneaking in?': [
+            {
+               text: 'Yes: `clippy.toml` already bans `std::sync::Mutex`, so `just clippy` in a pre-push hook fails on it before CI does.',
+            },
+         ],
+         // The steer quotes the /btw question; the longer key wins over it.
+         'Take this /btw side conversation into account:\n\nQ: Is `Arc<Mutex<Vec<Frame>>>` cheaper than a bounded channel?':
+            [
+               {
+                  text: 'Noted: the frame queue keeps its bounded channel, and I will add `just clippy` to the pre-push hook so a `std::sync::Mutex` never lands.',
+               },
+            ],
+      }),
+      setup(cwd) {
+         fresh(cwd);
+      },
+      command: () => '--model demo/demo',
+      async drive({ rig, prompt, slash, finish, send, mark }) {
+         await prompt('Why does the frame queue stall on a slow pane?');
+         const question = 'Is `Arc<Mutex<Vec<Frame>>>` cheaper than a bounded channel?';
+         await slash(`/btw ${question}`);
+         await finish(question);
+         await rig.ctl('hover', "[data-role='omp.btw.note.head']");
+         await rig.settle(800);
+         mark('tools');
+         await rig.ctl('click', "[data-role='omp.btw.note.tool'][title^='Follow up']");
+         await rig.settle(800);
+         mark('reply');
+         const followUp = 'Would a pre-push hook catch a std Mutex sneaking in?';
+         await send(followUp);
+         await finish(followUp);
+         mark('followup');
+         await rig.ctl('hover', "[data-role='omp.btw.note.head']");
+         await rig.ctl('click', "[data-role='omp.btw.note.tool'][title^='Steer']");
+         await finish(`Take this /btw side conversation into account:\n\nQ: ${question}`);
+         mark('steered');
+      },
+   },
+
    // The ask tool's form inline at the transcript's end: the first question (a textarea) open and
    // typed into, Tab onto the radios (the textarea folds to its answer), a pill on the folded
    // checkboxes clicked, Tab onto them; then a click on the folded composer and a draft there (the

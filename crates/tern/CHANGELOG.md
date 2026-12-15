@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 
 - Dismiss All Finished in an agent card's menu clears every finished subagent from the tray at once
 - Click inline code in a chat to copy it; a drag still selects, and ⌘-click and file links work as before
+- `/btw` notes have Follow up and Steer with this: follow up in the same note, or send the whole side conversation to the main chat
 
 ### Changed
 
