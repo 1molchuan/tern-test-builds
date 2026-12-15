@@ -69,10 +69,12 @@ the tint and the status bar: a head line plus the body, indented behind a
 hairline.
 
 **Status.** `status` is one of `pending`, `running`, `done`, `error`,
-`cancelled`, `ask`; anything else reads as `pending`. `running` shows a spinning ring
-as the glyph and a steady left bar; `error` shows an x-circle and a red bar;
+`cancelled`, `ask`; anything else reads as `pending`. `running` shimmers the icon
+and draws a steady left bar; `error` shows an x-circle and a red bar;
 `cancelled` a slashed circle; `done` and `pending` no glyph. `ask` waits for the
 person's approval (see Approval below): no glyph, the icon in the warning color.
+`expired` strikes the icon through: the call ran out its time with nothing to
+show (a wait that timed out).
 
 **Timer.** While `running` or `pending`, `age` (ms already elapsed when sent)
 starts a live timer: it counts up from `age` plus the time since `age` last
@@ -313,6 +315,7 @@ ui.node("tool", {
 | `meta` | array of text | `[]` | Short facts after the target. |
 | `badges` | array of `{ text, tone?, title? }` | `[]` | `.sf-badge` chips in the head; `tone` sets `data-tone`, `title` a tooltip. |
 | `note` | text | none | A short state note ("timed out", "partial") before the timer. |
+| `expired` | boolean | `false` | The call ran out its time with nothing to show (a wait that timed out): the icon is struck through (class `expired`). Send no body with it: there is nothing to unfold. |
 | `exit` | number | none | A non-zero code shows an `exit N` chip (`.sf-chip.st-error.sf-tool-exit`). |
 | `status` | `"pending"` \| `"running"` \| `"done"` \| `"error"` \| `"cancelled"` \| `"ask"` | `"pending"` | State: class `st-<status>`, glyph, tint, timer mode; `"ask"` waits for approval and draws the panel. |
 | `age` | number (ms) | none | Elapsed when sent; live timer while running/pending, frozen fallback after. |
@@ -346,7 +349,7 @@ button, `value` the selected scope. Plus the common `actions` on the node.
 **Styling:**
 
 ```html
-<div class="sf sf-tool card st-running collapsible [collapsed] [nopreview] [clamped] [tail] [clamp-children] [inline] [ask-card|ask-strip|ask-scopes]"
+<div class="sf sf-tool card st-running collapsible [collapsed] [nopreview] [clamped] [tail] [clamp-children] [expired] [inline] [ask-card|ask-strip|ask-scopes]"
 	data-id="…" data-tk="command">
 	<div class="sf-tool-head" role="button" tabindex="0" aria-expanded="true">
 		<span class="sf-tool-ic"><!-- icon --></span>
@@ -362,7 +365,7 @@ button, `value` the selected scope. Plus the common `actions` on the node.
 			<span class="sf-tool-approved" data-tone="ok"><svg class="ico">…</svg>Allowed once</span>
 		</span>
 		<span class="sf-tool-time [fast]" role="timer">1.2s</span>
-		<span class="sf-tool-st"><i class="sf-tool-spin"></i></span>
+		<span class="sf-tool-st"><!-- error and cancelled glyphs --></span>
 		<span class="sf-chev"><!-- chevron --></span>
 		<button class="sf-tool-copy [sf-hidden]" title="Copy command"><svg class="ico">…</svg></button>
 		<span class="sf-tool-acts"><button class="sf-tool-act">Copy<span class="kbd">⌘C</span></button></span>
@@ -387,12 +390,12 @@ button, `value` the selected scope. Plus the common `actions` on the node.
 | --- | --- |
 | The node | `.sf-tool` |
 | Framed / unframed | `.sf-tool.card` / `.sf-tool.inline` |
-| A status | `.sf-tool.st-pending`, `.st-running`, `.st-done`, `.st-error`, `.st-cancelled` |
+| A status | `.sf-tool.st-pending`, `.st-running`, `.st-done`, `.st-error`, `.st-cancelled`; `.expired` |
 | Target kind | `.sf-tool[data-tk='path']` |
 | Collapse states | `.sf-tool.collapsible`, `.collapsed`, `.nopreview` (collapsed without preview), `.clamped` (preview clamp active), `.tail` (tail preview), `.clamp-children` (`preview = "children"`) |
 | Head, icon, line | `.sf-tool-head`, `.sf-tool-ic`, `.sf-tool-line` (inner, may change) |
 | Verb, target, meta | `.sf-tool-title`, `.sf-tool-target.<kind>` with `.cmd .flag .str .var .op` / `.dir .name .ln` / `.q`, `.sf-tool-meta .add` / `.del` (inner, may change) |
-| Note, exit, timer, glyph | `.sf-tool-note`, `.sf-tool-exit`, `.sf-tool-time` (`.fast`), `.sf-tool-st`, `.sf-tool-spin` (inner, may change) |
+| Note, exit, timer, glyph | `.sf-tool-note`, `.sf-tool-exit`, `.sf-tool-time` (`.fast`), `.sf-tool-st` (inner, may change) |
 | Chevron | `.sf-tool-head > .sf-chev` (inner, may change) |
 | Action buttons | `.sf-tool-acts`, `.sf-tool-act`, `.sf-tool-act .kbd` (inner, may change) |
 | Copy command | `.sf-tool-copy`, `.sf-tool-copy.sf-hidden` (nothing to copy) (inner, may change) |
@@ -409,7 +412,7 @@ Variables: the clamp height is set inline as `--sf-clamp` on the node while
 defined, else `--live` / `--sf-bad`; `--sf-run-a` is the running tint's
 alpha (0.04 dark, 0.05 light). The approval card's ring and tint, the strip
 and the chip's dot read `--warn`. Colors are Tern's semantic token colors
-(see [CSS Variables](../styles/variables.md)). The spinner, bar and head
+(see [CSS Variables](../styles/variables.md)). The icon's shimmer, bar and head
 motion and the chip's pulse stop under reduced motion and in still views
 (`.sf-still`); the approval panel then fades in without its drop.
 

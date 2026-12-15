@@ -8,14 +8,18 @@
 //! `omp-tools.css` strips their rings), so a call never shows a frame inside
 //! a frame.
 //!
-//! DOM: `div.sf-tool.{card|inline}.st-<status>[.clamp-children]
+//! DOM: `div.sf-tool.{card|inline}.st-<status>[.clamp-children][.expired]
 //! [data-tk=<targetKind>] >
 //! [div.sf-tool-head(role=button when collapsible) >
 //! [span.sf-tool-ic, span.sf-tool-title, span.sf-tool-target.<kind>,
 //! span.sf-tool-meta…, span.sf-badge…, span.sf-tool-sp, span.sf-tool-note,
-//! span.sf-chip.st-error (exit), span.sf-tool-time, span.sf-tool-st,
+//! span.sf-chip.st-error (exit), span.sf-tool-time, span.sf-tool-st (error
+//! and cancelled glyphs; a running tool's icon shimmers instead),
 //! span.sf-chev, button.sf-tool-copy, span.sf-tool-acts > button…],
 //! div.sf-tool-body, button.sf-tool-more]`.
+//!
+//! `expired` (a call that ran out its time with nothing to show, a `wait`
+//! that timed out) strikes the icon through.
 //!
 //! An IRC send ([`irc::is_tool`]) is also `.sf-irc[data-irc=out]` with the
 //! chat icon and `span.sf-irc-preview` (its first line) after the title; it
@@ -449,6 +453,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	}
 	ui.toggle_class(el_, "inline", inline);
 	ui.toggle_class(el_, "card", !inline);
+	ui.toggle_class(el_, "expired", p.flag("expired"));
 	ui.set_attr(el_, "data-tk", tk.to_owned());
 	// `title` is the head verb here, not the common tooltip the view set.
 	ui.remove_attr(el_, "title");
@@ -512,15 +517,14 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 		chips::set_icon(ui, icon_el, icon);
 		s.shown.0 = icon;
 	}
+	// Running has no glyph: the icon itself shimmers (`omp-tools.css`).
 	if s.shown.1 != status {
 		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 		enum GlyphKey {
-			Spin,
 			Error,
 			Cancelled,
 		}
 		let key = match status {
-			"running" => Some(GlyphKey::Spin),
 			"error" => Some(GlyphKey::Error),
 			"cancelled" => Some(GlyphKey::Cancelled),
 			_ => None,
@@ -529,11 +533,6 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 			glyph,
 			key.into_iter().map(|k| (glyph, k, ())),
 			|doc, parent, &k, ()| match k {
-				GlyphKey::Spin => {
-					let ring = el(doc, parent, Tag::I, "sf-tool-spin");
-					doc.set_attr(ring, "aria-hidden", "true");
-					ring
-				},
 				GlyphKey::Error => chips::append_icon(doc, parent, Icon::XCircle),
 				GlyphKey::Cancelled => chips::append_icon(doc, parent, Icon::SlashCircle),
 			},

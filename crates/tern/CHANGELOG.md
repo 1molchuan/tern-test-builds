@@ -104,6 +104,8 @@ versions (`src/changelog.rs`).
 - A stalled omp request's status line leads with a packet-burst icon in place of its spinner and arrow, turning amber and flashing once the stream needs attention
 - The agent tray's dots follow omp's status words instead of leading the line, so its spinner always comes first
 - omp's Wait rows show a stopwatch and any note from the model instead of repeating how many jobs are listed below
+- A running tool's own icon shimmers instead of a spinner beside its clock
+- A wait that ran out with nothing new strikes its stopwatch through and no longer opens to omp's note; back-to-back waits read as one row counting them
 - The `@` menu's Integrations show a link instead of a plug, and its Computer use and Browser use rows take the Integrations color
 - Diff fences that only add or only remove lines show inline instead of side by side with one half blank; the header still switches them
 - Headings in your messages and a subagent's Shared context are quieter, a step above their text instead of page-title size

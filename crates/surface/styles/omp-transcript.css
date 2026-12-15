@@ -368,10 +368,14 @@
 		-webkit-user-select: none;
 		transition: color 0.15s var(--ease);
 	}
+	/* a line with nothing to open under it (fold.rs `Step::opens`) is no button */
+	.sf-main .sf-work-line.inert {
+		cursor: default;
+	}
 }
 
 @scope (.sf-main) {
-	:scope .sf-work-line:hover {
+	:scope .sf-work-line:not(.inert):hover {
 		color: var(--t1);
 		transition-duration: 0s;
 	}

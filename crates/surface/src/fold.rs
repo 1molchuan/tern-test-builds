@@ -1180,6 +1180,11 @@ struct Call {
 	access:      Option<Access>,
 	/// The lines it and the tools in it changed.
 	stat:        Stat,
+	/// It ran out its time with nothing to show (`expired`): its icon is
+	/// struck through.
+	expired:     bool,
+	/// The tool has a body to show under its line.
+	body:        bool,
 }
 
 /// An event step's block as its line reads it: a finished background
@@ -1441,7 +1446,9 @@ enum Work {
 /// A step's line: `div.sf-deco.sf-work-line > div.sf-work-row >
 /// [span.sf-work-ic, span.sf-work-text, span.sf-work-stat×2, span.sf-work-cmd,
 /// span.sf-work-time, span.sf-work-spot, span.sf-chev]`, `.thought` for
-/// thoughts, `.bare` without an intent, `.open` while its step shows, an
+/// thoughts, `.bare` without an intent, `.open` while its step shows,
+/// `.expired` for a call that ran out its time (its icon struck), `.inert`
+/// (no button) when opening its step would show nothing new, an
 /// event's `data-kind` (`receipt`, `irc`). The icon's `data-access`
 /// (`write`, `execute`) draws its corner dot.
 struct Line {
@@ -2046,6 +2053,7 @@ fn draw(ui: &mut UiDocument, el: NodeId, line: &mut LineBody, step: &Step) {
 				.unwrap_or(if c.intent_only { "" } else { &c.title });
 			ui.set_text(line.cmd, &c.cmd);
 			ui.toggle_class(el, "bare", c.intent.is_none());
+			ui.toggle_class(el, "expired", c.expired);
 			ui.toggle_class(line.text, "sf-fx-shimmer", matches!(&*c.status, "running" | "pending"));
 			ui.set_attr(el, "data-state", c.status.clone());
 			ui.remove_attr(el, "data-kind");
@@ -2092,6 +2100,16 @@ fn draw(ui: &mut UiDocument, el: NodeId, line: &mut LineBody, step: &Step) {
 			text
 		},
 	};
+	// A line with nothing to open is no button.
+	let opens = step.opens();
+	ui.toggle_class(el, "inert", !opens);
+	if opens {
+		ui.set_attr(el, "role", "button");
+		ui.set_attr(el, "tabindex", "0");
+	} else {
+		ui.remove_attr(el, "role");
+		ui.remove_attr(el, "tabindex");
+	}
 	let icon = step.icon();
 	ui.toggle_class(el, "thought", matches!(step.act, Act::Thoughts));
 	ui.set_text(line.text, &text);
@@ -2133,21 +2151,26 @@ fn flip(ui: &mut UiDocument, st: &mut State, key: &str) {
 }
 
 /// The user clicks the line of step `step` (its first block id) of the run
-/// at `key`: it opens ([`open_step`]), or folds back when open.
+/// at `key`: it opens ([`open_step`]) when it has anything to show
+/// ([`Step::opens`]), or folds back when open.
 fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
-	head.moving = true;
-	if !head.opened.insert(step.to_owned()) {
+	if head.opened.contains(step) {
+		head.moving = true;
 		fold_back(ui, st, key, step);
 		return;
 	}
-	let ids = head
-		.steps
-		.iter()
-		.find(|s| s.ids[0] == step)
-		.map_or_default(|s| s.ids.clone());
+	let Some(found) = head.steps.iter().find(|s| s.ids[0] == step) else {
+		return;
+	};
+	if !found.opens() {
+		return;
+	}
+	let ids = found.ids.clone();
+	head.opened.insert(step.to_owned());
+	head.moving = true;
 	// A stub hydrates, and a block joining the unit before it mounts, only
 	// once the step's blocks unfold in the next sync.
 	let unmounted = ids
@@ -3092,6 +3115,19 @@ impl Step {
 	const fn is_event(&self) -> bool {
 		matches!(self.act, Act::Event(_))
 	}
+
+	/// Whether opening it under its line shows anything: a call without a
+	/// body or a block it carries (Spotlight notes stay folded) shows only
+	/// what its line already says.
+	fn opens(&self) -> bool {
+		let Act::Call(c) = &self.act else {
+			return true;
+		};
+		c.body
+			|| self.ids[1..]
+				.iter()
+				.any(|id| self.spot.as_ref().is_none_or(|s| !s.ids.contains(id)))
+	}
 }
 
 /// Thought sections of a reply that are a step of their own, apart from the
@@ -3381,6 +3417,8 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 		status: p.str("status").unwrap_or_default().to_owned(),
 		access: p.str("access").and_then(Access::parse),
 		stat: Stat::of(doc, node),
+		expired: p.flag("expired"),
+		body: doc.children(node).next().is_some(),
 	};
 	Work::Call(call, p.num("took"))
 }

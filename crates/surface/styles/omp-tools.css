@@ -88,6 +88,50 @@
 	.sf-tool.st-cancelled .sf-tool-ic {
 		color: var(--t3);
 	}
+	/* running: the tool's own icon shimmers, a band crossing it on the text shimmer's 2 s beat
+	   (`sf-sh`), instead of a spinner beside the timer */
+	.sf-tool.st-running > .sf-tool-head > .sf-tool-ic .ico {
+		mask-image: linear-gradient(90deg, rgb(0 0 0/50%) 42%, #000 50%, rgb(0 0 0/50%) 58%);
+		mask-size: 300% 100%;
+		animation: sf-ic-sh 2s linear infinite;
+	}
+	.sf-still .sf-tool.st-running > .sf-tool-head > .sf-tool-ic .ico {
+		mask-image: none;
+		animation: none;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.sf-tool.st-running > .sf-tool-head > .sf-tool-ic .ico {
+			mask-image: none;
+			animation: none;
+		}
+	}
+	/* expired (ran out its time with nothing to show): the icon struck through, `\`, its strokes
+	   knocked out around the slash as SF Symbols' slashed variants are; a work line's too */
+	.sf-tool.expired > .sf-tool-head > .sf-tool-ic,
+	.sf-work-line.expired .sf-work-ic {
+		position: relative;
+		color: var(--t3);
+		.ico {
+			mask-image: linear-gradient(
+				45deg,
+				#000 calc(50% - 1.75px),
+				transparent calc(50% - 1.75px),
+				transparent calc(50% + 1.75px),
+				#000 calc(50% + 1.75px)
+			);
+		}
+		&::after {
+			content: '';
+			position: absolute;
+			left: 50%;
+			top: 50%;
+			width: 1.5px;
+			height: 125%;
+			border-radius: 1px;
+			background: currentColor;
+			transform: translate(-50%, -50%) rotate(-45deg);
+		}
+	}
 	.sf-tool-line {
 		flex: 1;
 		min-width: 0;
@@ -103,7 +147,9 @@
 		letter-spacing: -0.006em;
 		color: var(--t1);
 	}
-	.sf-tool[data-role='omp.tool.wait'].clamp-children .sf-tool-line {
+	/* a head reading its verb alone centers the verb's capitals on the icon: the line takes the
+	   head's height (its overflow clip spares ascenders and descenders) */
+	.sf-tool-line:has(> .sf-tool-title + .sf-tool-sp) {
 		align-self: stretch;
 		align-items: center;
 		> .sf-tool-title {
@@ -242,24 +288,6 @@
 	}
 	.sf-tool.st-cancelled .sf-tool-st {
 		color: var(--t3);
-	}
-	.sf-tool-spin {
-		width: 12px;
-		height: 12px;
-		border-radius: 50%;
-		box-shadow: inset 0 0 0 1.5px rgb(from var(--live) r g b/22%);
-		position: relative;
-		animation: sf-turn 0.9s linear infinite;
-	}
-	.sf-tool-spin::after {
-		content: '';
-		position: absolute;
-		left: 4.5px;
-		top: 0;
-		width: 3px;
-		height: 3px;
-		border-radius: 50%;
-		background: var(--live);
 	}
 	.sf-tool-head > .sf-chev {
 		opacity: 0;
@@ -1730,6 +1758,15 @@
 	}
 	.sf-ck-item.fresh .sf-ck-t {
 		animation: sf-ck-strike 0.3s var(--out) both;
+	}
+}
+/* a running tool's icon: the shimmer band crosses it left to right (`sf-sh`'s direction) */
+@keyframes sf-ic-sh {
+	from {
+		mask-position: 100% 0;
+	}
+	to {
+		mask-position: 0% 0;
 	}
 }
 /* runs on the line (see the section in the scope above): the stretch draws down from the node, the

@@ -2558,7 +2558,7 @@
 		letter-spacing: -0.003em;
 		color: var(--t3);
 	}
-	:scope.sf-main .sf-work-line:hover {
+	:scope.sf-main .sf-work-line:not(.inert):hover {
 		color: var(--t1);
 	}
 	:scope.sf-main > .sf-work {

@@ -1436,6 +1436,8 @@ export interface ToolProps {
    readonly meta?: readonly Spans[];
    readonly badges?: readonly Chip[];
    readonly note?: Spans;
+   /** Ran out its time with nothing to show (a wait that timed out): the icon is struck through. Send no body with it. */
+   readonly expired?: boolean;
    readonly exit?: number;
    /** `ask` waits for approval and draws the approval panel. */
    readonly status?: Status | 'ask';
