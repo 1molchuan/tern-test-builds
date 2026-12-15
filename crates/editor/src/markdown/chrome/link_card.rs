@@ -2,7 +2,8 @@
 //!
 //! It shows once the pointer has rested on a link for [`HOVER_MS`] and
 //! hides when the pointer has been off both the link and the card for
-//! [`AWAY_MS`] (time to cross the gap). ⇧⌘K (the editor's
+//! [`AWAY_MS`]; on its way to the card, the link stays hovered
+//! ([`Document::set_aim_host`]: the safe triangle). ⇧⌘K (the editor's
 //! [`EditorEvent::LinkCard`](stencil_markdown::edit::EditorEvent::LinkCard)),
 //! the bubble bar's Link ([`open`]) and the card's Edit show it as a
 //! field: ⏎ links the whole link (or the selection) to what was typed, an
@@ -217,6 +218,9 @@ fn show(ed: &mut MarkdownEditor, ui: &mut Document, shown: Shown, editing: bool)
 	ui.append(ed.col, pop);
 	ui!(patch ui, pop => <div class="pop mde-card" role="dialog" aria-label={stencil_i18n::tr!("markdown_link.link")}/>);
 	let Shown { href, title, at, under } = shown;
+	if let Some(a) = under {
+		ui.set_aim_host(pop, Some(a));
+	}
 	let mut card = Card { pop, input: None, href, title, at, under };
 	if editing {
 		let input = ui.create(Tag::Input);

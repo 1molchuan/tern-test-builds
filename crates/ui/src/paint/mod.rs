@@ -96,7 +96,7 @@ pub(crate) use self::{
 	geometry::{contains_rounded, has_transform, map_rect, to_parent_content},
 	hit::{
 		client_rect, hit_below, hit_ink_covers_subtree, hit_test, hover_bounds, map_hover_bounds,
-		shows_moves, to_local,
+		shows_moves, takes_pointer, to_local,
 	},
 };
 use crate::{

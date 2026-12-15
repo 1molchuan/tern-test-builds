@@ -344,8 +344,9 @@ impl Document {
 	/// Document time (ms) of the earliest timer ([`Document::after_for`],
 	/// [`Document::wake_at`]), paint or animation sample, the focused field's
 	/// next caret blink, the tooltip delay
-	/// ([`crate::input::InputState::tooltip_due`]) and a held touch's long
-	/// press ([`crate::input::InputState::long_press_due`]).
+	/// ([`crate::input::InputState::tooltip_due`]), a held touch's long
+	/// press ([`crate::input::InputState::long_press_due`]) and the end of a
+	/// hover aim's patience ([`crate::input::InputState::aim_due`]).
 	pub fn next_timer_due(&self) -> Option<f64> {
 		self.timer_due_with(self.wake)
 	}
@@ -364,6 +365,7 @@ impl Document {
 			.chain(crate::input::caret_due(self))
 			.chain(self.input.tooltip_due())
 			.chain(self.input.long_press_due())
+			.chain(self.input.aim_due())
 			.reduce(f64::min)
 	}
 

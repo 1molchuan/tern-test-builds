@@ -350,15 +350,8 @@
 		transition:
 			opacity 0.14s var(--ease),
 			transform 0.16s var(--ease);
-		/* the pointer crosses to the tray without leaving the dock */
-		&::after {
-			content: '';
-			position: absolute;
-			left: 0;
-			right: 0;
-			top: 100%;
-			height: 6px;
-		}
+		/* the pointer heading for the tray keeps the capsule hovered across the gap */
+		-stencil-aim: auto;
 		> .tb-cmdk {
 			display: none;
 		}

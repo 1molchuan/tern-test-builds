@@ -100,9 +100,11 @@
 	&.has-subs {
 		overflow: visible;
 	}
+	/* the pointer heading for an open submenu keeps its row hovered over the rows on the way */
 	&.mi-subpop {
 		position: absolute;
 		z-index: 1;
+		-stencil-aim: auto;
 		animation: subIn 0.18s var(--out);
 	}
 }

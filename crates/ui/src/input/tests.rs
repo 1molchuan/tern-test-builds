@@ -4171,6 +4171,128 @@ fn a_set_cursor_beats_css_under_a_still_pointer_until_cleared() {
 	assert_eq!(app.ui.input.cursor, Cursor::Text, "back to CSS");
 }
 
+/// A laid-out document for hover aim: a 400×400 `.box` holding a `.pill`
+/// whose hover reveals the `-stencil-aim` `.x` 20px off its top-left corner,
+/// a `.mid` on the diagonal between them and an `.other` below. Returns
+/// `[box, pill, x, mid, other]`.
+fn aim_app() -> (App, [NodeId; 5]) {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"aim.css",
+		"html,body{margin:0}
+		.box{position:absolute;left:0;top:0;width:400px;height:400px}
+		.box>*{position:absolute}
+		.pill{left:100px;top:100px;width:200px;height:40px}
+		.x{left:60px;top:60px;width:20px;height:20px;pointer-events:none;-stencil-aim:auto}
+		.pill:hover+.x,.x:hover{pointer-events:auto}
+		.mid{left:84px;top:84px;width:8px;height:8px}
+		.other{left:100px;top:280px;width:200px;height:40px}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let boxed = el(&mut app, body, Tag::Div);
+	app.ui.add_class(boxed, "box");
+	let [pill, x, mid, other] = ["pill", "x", "mid", "other"].map(|class| {
+		let node = el(&mut app, boxed, Tag::Div);
+		app.ui.add_class(node, class);
+		node
+	});
+	app.ui.update(16.0);
+	(app, [boxed, pill, x, mid, other])
+}
+
+/// Moves the pointer to `(x, y)` over the laid-out document, then restyles
+/// as the next frame would, the clock standing still.
+fn aim_to(app: &mut App, x: f32, y: f32) {
+	send_real(app, move_at(x, y));
+	let now = app.ui.now;
+	app.ui.update(now);
+}
+
+#[test]
+fn hover_holds_on_the_way_to_what_it_revealed() {
+	let (mut app, [_, pill, x, mid, _]) = aim_app();
+	log(&mut app, mid, EventKind::PointerEnter, "enter mid");
+	log(&mut app, mid, EventKind::PointerMove, "move mid");
+	log(&mut app, pill, EventKind::PointerLeave, "leave pill");
+	aim_to(&mut app, 150.0, 120.0);
+	assert_eq!(app.ui.input.hovered, Some(pill));
+	aim_to(&mut app, 95.0, 95.0);
+	assert_eq!(app.ui.input.hovered, Some(pill), "the gap toward the × keeps the pill hovered");
+	assert!(state(&app, pill, ElementState::HOVER));
+	aim_to(&mut app, 90.0, 90.0);
+	assert_eq!(app.ui.input.hovered, Some(pill), "crossing another element on the way");
+	assert!(app.log.is_empty(), "what it crosses sees nothing: {:?}", app.log);
+	aim_to(&mut app, 70.0, 70.0);
+	assert_eq!(app.ui.input.hovered, Some(x), "arrived");
+	assert!(!state(&app, pill, ElementState::HOVER));
+	assert_eq!(app.log, ["leave pill"]);
+	assert_eq!(app.ui.input.aim_due(), None);
+}
+
+#[test]
+fn a_hover_aim_lets_go_when_the_pointer_turns_away_or_dawdles() {
+	let (mut app, [boxed, pill, _, _, other]) = aim_app();
+	aim_to(&mut app, 150.0, 120.0);
+	aim_to(&mut app, 150.0, 145.0);
+	assert_eq!(app.ui.input.hovered, Some(boxed), "leaving away from the × holds nothing");
+
+	aim_to(&mut app, 150.0, 120.0);
+	aim_to(&mut app, 95.0, 95.0);
+	assert_eq!(app.ui.input.hovered, Some(pill));
+	aim_to(&mut app, 95.0, 200.0);
+	assert_eq!(app.ui.input.hovered, Some(boxed), "turning out of the triangle lets go");
+
+	aim_to(&mut app, 150.0, 120.0);
+	aim_to(&mut app, 95.0, 95.0);
+	let due = app.ui.input.aim_due().expect("held");
+	assert_eq!(due, app.ui.now + tuning().aim_ms);
+	assert!(app.ui.next_timer_due().is_some_and(|at| at <= due), "the driver wakes for it");
+	aim_to(&mut app, 95.0, 95.0);
+	assert_eq!(app.ui.input.aim_due(), Some(due), "no headway, no more patience");
+	app.ui.update(due - 1.0);
+	assert!(!update_hover(&mut app, &crate::paint::hits), "still patient");
+	assert_eq!(app.ui.input.hovered, Some(pill));
+	app.ui.update(due);
+	assert!(update_hover(&mut app, &crate::paint::hits));
+	assert_eq!(app.ui.input.hovered, Some(boxed), "a pointer resting short of the × lets go");
+	assert_eq!(app.ui.input.aim_due(), None);
+
+	aim_to(&mut app, 150.0, 300.0);
+	assert_eq!(app.ui.input.hovered, Some(other));
+	aim_to(&mut app, 95.0, 275.0);
+	assert_eq!(app.ui.input.hovered, Some(boxed), "the × hidden: nothing to aim for");
+}
+
+#[test]
+fn a_linked_overlay_holds_hover_on_its_host() {
+	let (mut app, host) = grip_app(
+		".g{position:absolute;left:0;top:0;width:100px;height:30px}
+		.card{position:absolute;left:0;top:200px;width:200px;height:100px}",
+	);
+	let body = app.ui.body();
+	let card = el(&mut app, body, Tag::Div);
+	app.ui.add_class(card, "card");
+	app.ui.update(16.0);
+	aim_to(&mut app, 50.0, 15.0);
+	aim_to(&mut app, 50.0, 40.0);
+	assert_ne!(app.ui.input.hovered, Some(host), "unlinked: nothing to aim for");
+
+	app.ui.set_aim_host(card, Some(host));
+	aim_to(&mut app, 50.0, 15.0);
+	aim_to(&mut app, 50.0, 40.0);
+	assert_eq!(app.ui.input.hovered, Some(host), "on the way to its card");
+	aim_to(&mut app, 50.0, 120.0);
+	assert_eq!(app.ui.input.hovered, Some(host));
+	aim_to(&mut app, 50.0, 210.0);
+	assert_eq!(app.ui.input.hovered, Some(card), "arrived");
+
+	app.ui.set_aim_host(card, None);
+	aim_to(&mut app, 50.0, 15.0);
+	aim_to(&mut app, 50.0, 40.0);
+	assert_ne!(app.ui.input.hovered, Some(host), "unlinked again");
+}
+
 #[test]
 fn a_custom_cursor_names_its_fallback_and_prints_its_id_and_angle() {
 	let id = crate::register_cursor(crate::CursorImage {

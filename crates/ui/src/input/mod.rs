@@ -17,7 +17,9 @@
 //! `:hover` / `:active` / `:focus*` state flags, pointer capture, the cursor
 //! (CSS `cursor`, I-beam over selectable text) and the tooltip to show
 //! (`title`, or an icon-only control's `aria-label`, after the pointer rests;
-//! see [`Tooltip`]). Popups presented as light-dismiss top layers close when
+//! see [`Tooltip`]). Hover holds while the pointer heads for something hover
+//! revealed (`-stencil-aim`, [`Document::set_aim_host`]: the safe triangle,
+//! [`aim`]). Popups presented as light-dismiss top layers close when
 //! a press, scroll or pinch starts outside them, before any handler sees it.
 //! System drag and drop follows HTML5's (`dragenter`,
 //! `dragover`, `dragleave`, `drop`, `dragend`): drops onto the window reach
@@ -84,6 +86,7 @@
 //! at the end of [`Document::handle_input`] (or by
 //! [`Document::dispatch_pending`]).
 
+mod aim;
 mod assist;
 mod autoscroll;
 mod caret;
@@ -1025,6 +1028,12 @@ pub struct InputState {
 	hovered_pseudo: Option<NodeId>,
 	/// Elements with `:hover`, deepest first.
 	hover_chain: Vec<NodeId>,
+	/// Hover held while the pointer heads for something hover revealed
+	/// ([`aim`]).
+	aim: Option<aim::Aim>,
+	/// Overlays linked to the element whose hover reveals them, as
+	/// `(target, host)` ([`Document::set_aim_host`]).
+	aim_links: Vec<(NodeId, NodeId)>,
 	/// Elements with `:active`, deepest first.
 	active_chain: Vec<NodeId>,
 	/// Elements with `:focus-within`, deepest first.
@@ -1258,6 +1267,12 @@ impl InputState {
 	/// one is pending (drivers wake for it).
 	pub const fn tooltip_due(&self) -> Option<f64> {
 		self.tip.due()
+	}
+
+	/// Document time (ms) a hover aim lets go unless the pointer closes in
+	/// on its target, while one holds hover (drivers wake for it).
+	pub(crate) fn aim_due(&self) -> Option<f64> {
+		self.aim.map(|aim| aim.due)
 	}
 
 	/// Whether hover UI shows at once at document time `now`: a tooltip
@@ -1797,10 +1812,17 @@ fn update_hover(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
 	if doc.needs_flush() {
 		doc.flush();
 	}
+	// A hover aim that ran out of patience lets go under a still pointer
+	// (dropped before any early return: a due in the past wakes every frame).
+	let now = doc.now;
+	let lapsed = doc.input.aim.take_if(|aim| now >= aim.due).is_some();
 	let input = &doc.input;
 	let geometry_dirty = !input.moved.is_empty();
 	let cursor_dirty = input.cursor_dirty;
-	if input.press.is_some() || input.window_blurred || (!geometry_dirty && !cursor_dirty) {
+	if input.press.is_some()
+		|| input.window_blurred
+		|| (!geometry_dirty && !cursor_dirty && !lapsed)
+	{
 		return false;
 	}
 	// A drag released beyond the window's edge leaves the pointer there
@@ -1818,7 +1840,7 @@ fn update_hover(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
 		.into_iter()
 		.flatten()
 		.any(|h| !doc.is_attached(h));
-	if !geometry_dirty && !detached {
+	if !geometry_dirty && !detached && !lapsed {
 		doc.input.cursor_dirty = false;
 		pointer::update_cursor(doc, pos);
 		return false;
@@ -1827,7 +1849,8 @@ fn update_hover(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
 	let input = &doc.input;
 	// The old target is evidence, too: its former hit region need no
 	// longer be inside the current clips after a reparent or restyle.
-	let stale = detached
+	let stale = lapsed
+		|| detached
 		|| input
 			.hover_chain
 			.iter()
@@ -1842,6 +1865,7 @@ fn update_hover(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
 		return false;
 	}
 	let hit = pointer::target(doc, hit_test(doc, pos.x, pos.y).pointer);
+	let hit = aim::steer(doc, hit, None, pos);
 	let before = doc.input.hovered;
 	let generation = doc.generation();
 	let entered = pointer::hover(doc, hit, &pointer::PointerInput::at(pos, Modifiers::default()));

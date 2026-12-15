@@ -6,8 +6,10 @@
 //! - The pointer resting [`DELAY_MS`] on a widget shows its card; while one
 //!   shows, moving to another widget moves it there at once, and for
 //!   [`WARM_MS`] after one hid the next rests no time. It stays while the
-//!   pointer is on its widget or on the card, and goes [`GRACE_MS`] after it
-//!   left both: the house hover card's timing (`files::flyout`).
+//!   pointer is on its widget or on the card (the pointer heading for the
+//!   card keeps its widget hovered: [`stencil_ui::Document::set_aim_host`]),
+//!   and goes [`GRACE_MS`] after it left both: the house hover card's timing
+//!   (`files::flyout`).
 //! - A click on a widget (one without an action of its own, such as a plugin's
 //!   command) pins its card: it stays until a press outside it, Esc, or another
 //!   click on the widget.
@@ -503,6 +505,7 @@ fn show(app: &mut Tern, key: NodeId, pinned: bool) {
 	doc.set_attr(root, "aria-expanded", "true");
 	doc.add_class(root, "open");
 	HoverWatch::<NodeId>::suppress_tooltip(doc, root, true);
+	doc.set_aim_host(handle.root, Some(root));
 	if !warm {
 		let rise = frames([
 			Frame::new()
@@ -526,6 +529,7 @@ pub fn close(app: &mut Tern) {
 	};
 	app.widgets.cards.pinned = false;
 	app.ui.take_state::<Option<Box<dyn Card>>>(handle.root);
+	app.ui.set_aim_host(handle.root, None);
 	handle.close(&mut app.ui);
 	if app.ui.contains(root) {
 		app.ui.remove_attr(root, "aria-expanded");

@@ -400,10 +400,12 @@
 	}
 
 	/* The × on the pill's corner, only while the pointer is over the pill
-	   (or the × itself). */
+	   (or the × itself); the pointer heading for it across the gap keeps the
+	   pill hovered (-stencil-aim). */
 	.cy-close {
 		position: absolute;
 		z-index: 3;
+		-stencil-aim: auto;
 		/* outside the capsule's corner, a 2px gap from its curve (concentric) */
 		top: -11px;
 		left: -11px;

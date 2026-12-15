@@ -9,9 +9,11 @@
 //! the top level closes the menu, typed letters jump to the next row starting
 //! with them, Tab/⇧Tab go through the control rows' controls (a slider,
 //! swatches). The pointer selects what it rests on; a submenu opens after the
-//! pointer rests on its row for [`SUBMENU_DELAY_MS`]; a control row under the
-//! pointer or focus takes the highlight away. Choosing a row closes the menu
-//! unless it is [`MenuItem::keep_open`].
+//! pointer rests on its row for [`SUBMENU_DELAY_MS`], and the pointer heading
+//! for an open submenu keeps its row hovered over the rows on the way (the
+//! safe triangle: `.mi-subpop` declares `-stencil-aim`); a control row under
+//! the pointer or focus takes the highlight away. Choosing a row closes the
+//! menu unless it is [`MenuItem::keep_open`].
 //!
 //! A press, scroll or pinch outside the menu and its invoker closes it, as
 //! does focus moving out of it.
@@ -365,8 +367,9 @@ impl IntoMenuChild for StatusDot {
 }
 
 /// How long the pointer rests on an item before its submenu opens (or an
-/// open sibling submenu closes), ms: long enough to cross other items on
-/// the way into an open submenu.
+/// open sibling submenu closes), ms: a sweep across rows opens none on the
+/// way. Crossing rows into an open submenu never reaches them (the safe
+/// triangle holds hover on its row).
 pub const SUBMENU_DELAY_MS: f64 = 150.0;
 
 /// How long a chosen item blinks before its menu fades (`.mi.chosen` under

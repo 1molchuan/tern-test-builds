@@ -166,6 +166,11 @@ pub struct InputTuning {
 	/// still pointer: hover moves once the scroll pauses, not on every
 	/// frame of it, as browsers do. 100 by default.
 	pub hover_hold_ms:          f64,
+	/// How long (ms) hover holds on what the pointer left while it heads for
+	/// something hover revealed (a submenu, a × beside a pill, a hover card)
+	/// without closing in: the safe triangle's patience
+	/// (`-stencil-aim`, [`crate::Document::set_aim_host`]). 300 by default.
+	pub aim_ms:                 f64,
 	/// How long (ms) after a mouse-wheel tick the next one still scrolls
 	/// the element the first hit (Chrome's wheel latching; Firefox waits
 	/// 1.5 s). 500 by default.
@@ -193,6 +198,7 @@ impl Default for InputTuning {
 			tooltip_delay_ms:       500.0,
 			tooltip_warm_ms:        400.0,
 			hover_hold_ms:          100.0,
+			aim_ms:                 300.0,
 			wheel_ticks_ms:         500.0,
 			fast_wheel:             5.0,
 			undo_limit:             100,

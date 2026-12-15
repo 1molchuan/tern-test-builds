@@ -7,7 +7,7 @@
 
 use super::{
 	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, Pointer, PointerButton, PointerType,
-	Press,
+	Press, aim,
 	dispatch::{dispatch, element_of},
 	field, focus, host_text, resizer, scrollbar, select, set_chain, touch,
 };
@@ -71,9 +71,12 @@ pub(super) fn target(doc: &mut Document, hit: Option<NodeId>) -> Option<NodeId> 
 
 /// Makes `hit` (and its ancestors) the hovered chain: flips `:hover` and
 /// fires `PointerLeave` (deepest first) on nodes that left it and
-/// `PointerEnter` (outermost first) on nodes that joined it. Returns whether a
-/// handler ran.
+/// `PointerEnter` (outermost first) on nodes that joined it, and ends a hover
+/// aim held elsewhere ([`aim`]). Returns whether a handler ran.
 pub(super) fn hover(doc: &mut Document, hit: Option<NodeId>, p: &PointerInput) -> bool {
+	if doc.input.aim.is_some() && doc.input.hovered != hit {
+		doc.input.aim = None;
+	}
 	doc.input.hovered = hit;
 	let Some((left, entered)) = set_chain(doc, ChainKind::Hover, hit) else {
 		return false;
@@ -121,6 +124,7 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 		p.pointer.pressure = 0.5;
 	}
 	let touch = p.touch();
+	doc.input.aim = None;
 	let mut ran = if touch {
 		false
 	} else {
@@ -282,8 +286,9 @@ fn covered_capture(doc: &Document, id: u32) -> bool {
 	})
 }
 
-/// Pointer moved over `hit`.
-pub(super) fn moved(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput) -> bool {
+/// Pointer moved over `hit`: hover, the move and the cursor go to the
+/// element a hover aim holds instead, while one does ([`aim`]).
+pub(super) fn moved(doc: &mut Document, mut hit: Option<NodeId>, mut p: PointerInput) -> bool {
 	if covered_capture(doc, p.pointer.id) {
 		return cancel(doc, p.pointer.id);
 	}
@@ -298,7 +303,9 @@ pub(super) fn moved(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput
 		press.pos = p.pos;
 	}
 	if !touch {
-		doc.input.pointer = Some(p.pos);
+		// Drags never aim.
+		let from = doc.input.pointer.replace(p.pos).filter(|_| doc.input.press.is_none());
+		hit = aim::steer(doc, hit, from, p.pos);
 		ran = hover(doc, hit, &p);
 		match doc.input.drag {
 			Some(Drag::Thumb { node, axis, grab }) => {

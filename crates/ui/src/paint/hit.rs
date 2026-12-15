@@ -92,6 +92,13 @@ fn span_target(doc: &Document, span: NodeId, holder: NodeId) -> Option<NodeId> {
 	None
 }
 
+/// Whether a hit can stop at element `node` itself: visible, not
+/// `pointer-events: none` and not `inert`.
+pub(crate) fn takes_pointer(doc: &Document, node: NodeId) -> bool {
+	let style = &doc.node(node).style.computed;
+	!convert::no_pointer(style) && !convert::hidden(style) && !inert(doc, node, Atom::new("inert"))
+}
+
 /// Whether `node` is `inert` or inside an `inert` element: hits pass
 /// through it as through `pointer-events: none` (HTML `inert`), without
 /// the inherited property restyling the subtree when it is set.

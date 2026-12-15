@@ -638,6 +638,7 @@ properties! {
 		ScrollPaddingLeft => "scroll-padding-left", "auto", false, false, None;
 		TouchAction => "touch-action", "auto", false, false, None;
 		StencilHold => "-stencil-hold", "auto", false, false, None;
+		StencilAim => "-stencil-aim", "none", false, false, None;
 		StencilBackdropSense => "-stencil-backdrop-sense", "none", false, false, Paint;
 		StencilVibrancy => "-stencil-vibrancy", "none", true, false, Paint;
 		ScrollBehavior => "scroll-behavior", "auto", false, false, None;
@@ -2144,7 +2145,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::OverscrollBehaviorX | P::OverscrollBehaviorY => kw(input, &[K::Auto, K::Contain, K::None]),
 		P::TouchAction => touch_action(input),
 		P::StencilHold => hold(input),
-		P::StencilBackdropSense => kw(input, &[K::None, K::Auto]),
+		P::StencilBackdropSense | P::StencilAim => kw(input, &[K::None, K::Auto]),
 		P::StencilVibrancy => kw(input, &[K::None, K::Primary, K::Secondary, K::Tertiary]),
 		P::Content => content(input),
 		P::Stroke | P::Fill => paint(input),

@@ -274,6 +274,8 @@
 		right: 0;
 		top: -19px;
 		z-index: 2;
+		/* the pointer heading up for it keeps the block hovered across the pixel between */
+		-stencil-aim: auto;
 		display: flex;
 		align-items: center;
 		gap: 3px;

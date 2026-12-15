@@ -27,8 +27,10 @@
 //! - the pointer resting [`DELAY_MS`] on a host opens its card, [`WARM_MS`]
 //!   while a tooltip shows or one just hid ([`InputState::tooltip_warm`]);
 //!   moving from an open card's host to another host switches at once;
-//! - it stays open while the pointer is over the host or the card, and closes
-//!   [`GRACE_MS`] after it left both (crossing the gap between them);
+//! - it stays open while the pointer is over the host or the card, the
+//!   pointer heading for the card keeping the host hovered across the gap
+//!   ([`Document::set_aim_host`]: the safe triangle), and closes
+//!   [`GRACE_MS`] after it left both;
 //! - a press, key or scroll ([`InputState::dismissals`]) closes it at once, and
 //!   that host opens none again until the pointer leaves it.
 //!
@@ -83,7 +85,7 @@ pub const DELAY_MS: f64 = 350.0;
 /// Rest time (ms) before a card opens while a tooltip shows or just hid.
 pub const WARM_MS: f64 = 200.0;
 /// How long (ms) an open card waits for the pointer to come back to its
-/// host or onto it.
+/// host or onto it (on its way there, the host stays hovered).
 pub const GRACE_MS: f64 = 150.0;
 
 /// What a host element shows the card of.
@@ -453,6 +455,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 		ui.add_class(host_el, "sf-hc-open");
 		HoverWatch::<NodeId>::suppress_tooltip(ui, host_el, true);
 		HoverWatch::<NodeId>::suppress_tooltip(ui, el, true);
+		ui.set_aim_host(el, Some(host_el));
 		let title = ui.attr(host_el, "title").cloned();
 		ui.set_attr(host_el, "title", String::new());
 		let mut images = Images::default();

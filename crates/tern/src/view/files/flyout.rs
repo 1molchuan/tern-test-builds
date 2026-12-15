@@ -8,9 +8,10 @@
 //!   once (the same card, naming that file; the file itself is read once the
 //!   pointer rests on the row, so rows it only crosses read nothing), and for
 //!   [`WARM_MS`] after one hid the next rests no time;
-//! - it stays while the pointer is on its row or on the card, and goes
-//!   [`GRACE_MS`] after it left both, so the pointer can cross into the card
-//!   and scroll it;
+//! - it stays while the pointer is on its row or on the card, the pointer
+//!   heading for the card keeping its row hovered on the way
+//!   ([`stencil_ui::Document::set_aim_host`]: the safe triangle), and goes
+//!   [`GRACE_MS`] after it left both;
 //! - a press anywhere but on the card or its row, a key (Esc included, the
 //!   card's own text keeping its keys), the wheel over the pane or a drag
 //!   starting hides it, and that row shows none again until the pointer leaves
@@ -43,7 +44,7 @@ pub const DELAY_MS: f64 = 350.0;
 /// How long (ms) after a card hid the next one shows without a rest.
 pub const WARM_MS: f64 = 200.0;
 /// How long (ms) a card waits for the pointer to come back to its row or
-/// onto it.
+/// onto it (on its way there, the row stays hovered).
 pub const GRACE_MS: f64 = 150.0;
 
 /// The hover card's timing (see the module docs).
@@ -245,6 +246,7 @@ fn show(app: &mut Tern, file: &FileRef, host: NodeId, warm: bool) {
 	HoverWatch::<FileRef>::suppress_tooltip(&mut app.ui, host, true);
 	if let Some((card, _)) = quicklook::row_card(app) {
 		HoverWatch::<FileRef>::suppress_tooltip(&mut app.ui, card, true);
+		app.ui.set_aim_host(card, Some(host));
 		if app.tree.flyout.wired != Some(card) {
 			app.tree.flyout.wired = Some(card);
 			for kind in [EventKind::PointerMove, EventKind::PointerLeave] {
@@ -254,10 +256,14 @@ fn show(app: &mut Tern, file: &FileRef, host: NodeId, warm: bool) {
 	}
 }
 
-/// Releases the row's tooltip when a row card closes.
+/// Releases the row's tooltip, and the card's link to it, when a row card
+/// closes.
 pub(crate) fn release_host(app: &mut Tern) {
 	if let Some(host) = app.tree.flyout.host.take() {
 		HoverWatch::<FileRef>::suppress_tooltip(&mut app.ui, host, false);
+	}
+	if let Some(card) = app.tree.flyout.wired {
+		app.ui.set_aim_host(card, None);
 	}
 }
 

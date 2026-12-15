@@ -40,10 +40,13 @@
 			flex: none;
 			display: flex;
 			align-items: center;
+			/* the pointer heading down into an open menu passes the next title without
+			   switching to it */
 			> .sf-menu-pop {
 				display: none;
 				top: calc(100% + 7px);
 				left: 0;
+				-stencil-aim: auto;
 			}
 			&.open > .sf-menu-pop {
 				display: flex;

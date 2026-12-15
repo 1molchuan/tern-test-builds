@@ -93,9 +93,11 @@
 		&.menu-placed-scroll {
 			overflow-y: auto;
 		}
-		/* a submenu beside its row, its first row level with it */
+		/* a submenu beside its row, its first row level with it; the pointer heading for it
+		   keeps its row hovered across the gap and the rows on the way */
 		&.sf-menu-subpop {
 			display: none;
+			-stencil-aim: auto;
 			top: calc(-1 * var(--sf-menu-pad));
 			left: calc(100% + 4px);
 			right: auto;

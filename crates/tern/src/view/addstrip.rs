@@ -38,7 +38,8 @@ const HOLD_MS: f64 = 400.0;
 const HOVER_MS: f64 = 600.0;
 
 /// How long a hover-opened strip stays after the pointer left + and the
-/// strip, so it can cross between them (ms).
+/// strip, so it can come back (ms). On its way from + into the strip, +
+/// stays hovered (the strip is its aim target).
 const LEAVE_MS: f64 = 250.0;
 
 /// The blocks the strip offers, in its order: one icon per block type (no
@@ -102,6 +103,9 @@ pub fn mount(ui: &mut Document, button: NodeId, icon: IconHandle, strip: NodeId)
 		ui.set_attr(btn, "style", format!("--i:{i}"));
 		IconHandle::mount(command.icon(), ui, btn);
 	}
+	// The pointer heading from + into the strip keeps + hovered on the way
+	// (an inert, folded strip takes no pointer and holds nothing).
+	ui.set_aim_host(strip, Some(button));
 	ui.set_attr(strip, "id", "tb-blocks");
 	ui.set_attr(strip, "inert", true);
 	ui.set_attr(button, "aria-haspopup", "true");
