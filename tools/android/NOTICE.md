@@ -1,6 +1,6 @@
 # Third-party components (Android)
 
-Besides Tern's Rust library (`lib/arm64-v8a/libtern.so`, whose crates THIRD-PARTY-NOTICES.txt lists
+Besides Tern's Rust library (`lib/arm64-v8a/libtern.so` or `lib/x86_64/libtern.so`, whose crates THIRD-PARTY-NOTICES.txt lists
 from Cargo.lock) and Stencil's own Java (`crates/platform/src/android/java*`), `build.sh` puts these
 into the APK, unchanged but for D8 compiling the Java classes into `classes.dex`:
 

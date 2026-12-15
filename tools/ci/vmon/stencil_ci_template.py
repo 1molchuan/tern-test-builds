@@ -93,6 +93,7 @@ RUST_TARGETS = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
     "aarch64-linux-android",
+    "x86_64-linux-android",
     "wasm32-unknown-unknown",
 ]
 
@@ -113,6 +114,7 @@ APT_PACKAGES = [
     "mold",
 ]
 
+    "android-x86_64",
 # Retries a flaky download (the Microsoft CDN cuts bodies short now and then).
 RETRY = 'retry() { for i in 1 2 3 4; do "$@" && return 0; sleep $((i * 15)); done; return 1; }'
 
@@ -350,6 +352,7 @@ cargo check --workspace --locked
 echo "check: $((SECONDS - start))s"; start=$SECONDS
 cargo test -p tern-sdk --locked --no-run
 echo "tern-sdk tests: $((SECONDS - start))s"
+run android-x86_64 package android-x86_64
 test -z "$(git status --porcelain --untracked-files=no)"
 du -sh target target/* "$CARGO_HOME/registry" "$RUSTUP_HOME" "$HOME/.cache/cargo-xwin" 2>/dev/null || true
 df -h /

@@ -7,7 +7,7 @@
 #
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
 # linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64,
-# android-arm64. The host is Linux of either arch for macOS, Windows and musl
+# android-arm64, android-x86_64. The host is Linux of either arch for macOS, Windows and musl
 # targets, which are cross-compiled, of the target's arch for glibc ones, and
 # x86_64 Linux or macOS for Android:
 #   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
@@ -74,7 +74,8 @@
 #            tern/tern_console.pdb (tern.com's)
 #   Android  Tern-VERSION-TARGET.apk: what people install (Android Tern never
 #            updates itself, so there is no archive);
-#            Tern-VERSION-TARGET-symbols.tar.gz: arm64-v8a/libtern.so
+#            Tern-VERSION-TARGET-symbols.tar.gz: ABI/libtern.so (arm64-v8a
+#            or x86_64)
 #            unstripped, which ndk-stack and llvm-symbolizer read
 # The fonts are compiled into the executable (stencil-kit), so the build needs
 # stencil-theme-geist's and stencil-fonts-symbols's fonts/ and the packages carry none.
@@ -158,7 +159,8 @@ if [[ $(uname -s) != Linux && $target != android-* ]]; then
 	exit 2
 fi
 case $target in
-android-arm64) triple=aarch64-linux-android ;;
+android-arm64) triple=aarch64-linux-android abi=arm64-v8a ;;
+android-x86_64) triple=x86_64-linux-android abi=x86_64 ;;
 macos-arm64) triple=aarch64-apple-darwin ;;
 macos-x86_64) triple=x86_64-apple-darwin ;;
 linux-x86_64) triple=x86_64-unknown-linux-gnu ;;
@@ -317,13 +319,13 @@ android-*)
 	# Without Luau's native code generator: it calls compiler-rt's
 	# __clear_cache, which rustc's link leaves out, so the library would
 	# fail to load.
-	tools/android/build.sh --profile ci -- --no-default-features --features devtools --locked >&2
+	tools/android/build.sh --profile ci --target "$triple" -- --no-default-features --features devtools --locked >&2
 	artifact=$out/$name.apk
 	symbols=$out/$name-symbols.tar.gz
 	cp target/android/Tern.apk "$artifact"
-	mkdir -p "$stage/symbols/arm64-v8a"
-	cp "target/$triple/ci/libstencil_tern.so" "$stage/symbols/arm64-v8a/libtern.so"
-	tar -C "$stage/symbols" -czf "$symbols" arm64-v8a
+	mkdir -p "$stage/symbols/$abi"
+	cp "target/$triple/ci/libstencil_tern.so" "$stage/symbols/$abi/libtern.so"
+	tar -C "$stage/symbols" -czf "$symbols" "$abi"
 	echo "$artifact"
 	echo "$symbols"
 	exit

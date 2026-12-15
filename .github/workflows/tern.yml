@@ -290,6 +290,8 @@ jobs:
                - { target: linux-arm64, os: blacksmith-8vcpu-ubuntu-2204-arm }
                # The NDK's Linux toolchain is x86_64 only.
                - { target: android-arm64, os: vmon-large/from=stencil-ci }
+               # Chromebooks (and the x86_64 emulator).
+               - { target: android-x86_64, os: vmon-xlarge/from=stencil-ci }
       runs-on: ${{ matrix.os }}
       steps:
          - uses: useblacksmith/checkout@v1

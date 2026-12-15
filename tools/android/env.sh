@@ -1,5 +1,5 @@
 # Sourced by the tools/android scripts: the Android SDK, NDK and JDK, and the
-# NDK's clang for cargo and the cc crate (aarch64-linux-android, API level
+# NDK's clang for cargo and the cc crate (aarch64- and x86_64-linux-android, API level
 # $ANDROID_API). $ANDROID_NDK_TOOLCHAIN is the NDK's LLVM toolchain for this
 # host: x86_64 Linux, or macOS (universal binaries, in a directory still named
 # darwin-x86_64).
@@ -34,3 +34,7 @@ export CC_aarch64_linux_android=$ANDROID_NDK_TOOLCHAIN/bin/aarch64-linux-android
 export CXX_aarch64_linux_android=$ANDROID_NDK_TOOLCHAIN/bin/aarch64-linux-android$ANDROID_API-clang++
 export AR_aarch64_linux_android=$ANDROID_NDK_TOOLCHAIN/bin/llvm-ar
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CC_aarch64_linux_android
+export CC_x86_64_linux_android=$ANDROID_NDK_TOOLCHAIN/bin/x86_64-linux-android$ANDROID_API-clang
+export CXX_x86_64_linux_android=$ANDROID_NDK_TOOLCHAIN/bin/x86_64-linux-android$ANDROID_API-clang++
+export AR_x86_64_linux_android=$ANDROID_NDK_TOOLCHAIN/bin/llvm-ar
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$CC_x86_64_linux_android

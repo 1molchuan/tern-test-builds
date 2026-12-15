@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # Builds Tern for Android and packages target/android/Tern.apk.
 #
-#   tools/android/build.sh [--release | --profile NAME] [--debuggable] [-- CARGO_ARGS...]
+#   tools/android/build.sh [--release | --profile NAME] [--debuggable]
+#                          [--target TRIPLE] [-- CARGO_ARGS...]
 #
-# aarch64-linux-android (phones and the Apple Silicon emulator): cargo builds
+# --target picks the ABI: aarch64-linux-android (the default; phones and the
+# Apple Silicon emulator, lib/arm64-v8a) or x86_64-linux-android (Chromebooks
+# and the x86_64 emulator, lib/x86_64). cargo builds
 # stencil-tern's library as a cdylib (its `android_main` is the activity's
 # entry point) with the NDK's clang (tools/android/env.sh), in the dev
 # profile, --release's or the one named (releases build `ci`,
 # tools/build/package-tern.sh), handing it CARGO_ARGS. aapt2 links the
 # manifest and the launcher and notification icons against the platform's
-# android.jar, the stripped library goes in as lib/arm64-v8a/libtern.so beside
+# android.jar, the stripped library goes in as lib/ABI/libtern.so beside
 # the NDK's libc++_shared.so (profiles but dev strip its symbol table too,
 # keeping the dynamic symbols the loader needs; the unstripped library stays
-# at target/aarch64-linux-android/PROFILE/libstencil_tern.so for
+# at target/TRIPLE/PROFILE/libstencil_tern.so for
 # llvm-symbolizer). javac builds stencil-platform's Java (the NativeActivity
 # subclass with its IME editor and launch-screen gate, its notifications and
 # their receiver, and the live update, which uses Android 16's API: the
@@ -56,6 +59,7 @@ profile=debug
 flags=()
 cargo_args=()
 debuggable=()
+target=aarch64-linux-android
 while (($#)); do
 	case $1 in
 	--release) profile=release flags=(--release) ;;
@@ -69,6 +73,10 @@ while (($#)); do
 		shift
 		;;
 	--debuggable) debuggable=(--debug-mode) ;;
+	--target)
+		target=${2:-}
+		shift
+		;;
 	--)
 		shift
 		cargo_args=("$@")
@@ -123,7 +131,14 @@ for file in "${notices[@]}"; do
 	fi
 done
 
-target=aarch64-linux-android
+case $target in
+aarch64-linux-android) abi=arm64-v8a ;;
+x86_64-linux-android) abi=x86_64 ;;
+*)
+	echo "build.sh: --target is aarch64-linux-android or x86_64-linux-android, not '$target'" >&2
+	exit 2
+	;;
+esac
 rustup target add "$target" >/dev/null
 # Only this build links the library as a shared object: desktop builds of
 # stencil-tern keep it an rlib.
@@ -330,14 +345,14 @@ javac -source 8 -target 8 -bootclasspath "$platform/android.jar:$tools/core-lamb
 	$(find "${java_roots[@]}" -name '*.java')
 jar cf "$work/stencil-platform.jar" -C "$work/java" .
 
-mkdir -p "$work/apk/lib/arm64-v8a"
+mkdir -p "$work/apk/lib/$abi"
 java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" --lib "$platform/android.jar" \
 	--output "$work/apk" "$work/stencil-platform.jar" "$work/verifier/classes.jar" "$deps/$kotlin" \
 	${push_jars[@]+"${push_jars[@]}"}
 "$ANDROID_NDK_TOOLCHAIN/bin/llvm-strip" "$strip" \
-	-o "$work/apk/lib/arm64-v8a/libtern.so" "${CARGO_TARGET_DIR:-target}/$target/$profile/libstencil_tern.so"
+	-o "$work/apk/lib/$abi/libtern.so" "${CARGO_TARGET_DIR:-target}/$target/$profile/libstencil_tern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.
-cp "$ANDROID_NDK_TOOLCHAIN/sysroot/usr/lib/$target/libc++_shared.so" "$work/apk/lib/arm64-v8a/"
+cp "$ANDROID_NDK_TOOLCHAIN/sysroot/usr/lib/$target/libc++_shared.so" "$work/apk/lib/$abi/"
 # zipalign cannot fix a misaligned ELF (including a prebuilt library from the NDK).
 for lib in "$work"/apk/lib/*/*.so; do
 	if ! "$ANDROID_NDK_TOOLCHAIN/bin/llvm-readelf" --elf-output-style=JSON -l "$lib" |
