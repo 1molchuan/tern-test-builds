@@ -131,14 +131,16 @@ fn app() -> App {
 /// time zone, the per-user temporary directory, the SSH agent, the macOS
 /// session (`__CF_USER_TEXT_ENCODING`, `COMMAND_MODE`), what shell
 /// integration reads (`ZDOTDIR`, `XDG_DATA_DIRS`, `TERMINFO_DIRS`), the
-/// user's XDG base directories, the desktop session (X11, Wayland, D-Bus)
-/// and the HTTP proxy (`HTTPS_PROXY`, `NO_PROXY`, … in either case, as a
-/// service or a desktop session sets them); the app's own relocations are
+/// user's XDG base directories, the desktop session (X11, Wayland, D-Bus,
+/// and the compositor's IPC socket: Hyprland's instance, Sway's, i3's and
+/// niri's, which `hyprctl`, `swaymsg` and the like need) and the HTTP proxy
+/// (`HTTPS_PROXY`, `NO_PROXY`, … in either case, as a service or a desktop
+/// session sets them); the app's own relocations are
 /// [`App::kept`]. `XAUTHORITY` goes with `DISPLAY`: display managers keep
 /// the X server's cookie outside `~/.Xauthority` (SDDM's and GDM's under
 /// `$XDG_RUNTIME_DIR`), so X clients and `ssh -X` would find none.
 #[cfg(unix)]
-const KEPT: [&str; 28] = [
+const KEPT: [&str; 32] = [
 	"LANG",
 	"TZ",
 	"TMPDIR",
@@ -159,6 +161,10 @@ const KEPT: [&str; 28] = [
 	"XDG_CURRENT_DESKTOP",
 	"XDG_CONFIG_DIRS",
 	"DBUS_SESSION_BUS_ADDRESS",
+	"HYPRLAND_INSTANCE_SIGNATURE",
+	"SWAYSOCK",
+	"I3SOCK",
+	"NIRI_SOCKET",
 	"HTTPS_PROXY",
 	"https_proxy",
 	"HTTP_PROXY",
@@ -1047,6 +1053,7 @@ mod tests {
 		assert!(is_kept("LC_ALL", &[]));
 		assert!(is_kept("LANG", &[]));
 		assert!(is_kept("XAUTHORITY", &[]), "X clients need the display's cookie");
+		assert!(is_kept("HYPRLAND_INSTANCE_SIGNATURE", &[]), "hyprctl needs its instance");
 		assert!(is_kept("TERN_HOME", &["TERN_HOME"]));
 		assert!(!is_kept("NO_COLOR", &[]));
 		assert!(!is_kept("KDEDIR", &[]));
