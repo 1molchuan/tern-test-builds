@@ -31,7 +31,8 @@
 //!   mark does: its sweep's steps record it alone.
 //! - `span.sf-elapsed[.sf-fast]`, `span.sf-rate`: the formatted number;
 //!   `.sf-fast` while the timer shows tenths (its text changes ten times a
-//!   second), which per-change motion leaves alone.
+//!   second), which per-change motion leaves alone. A running fast timer
+//!   records those changes in its own fragment.
 //! - `div.sf-progress(role=progressbar) > div.track > div.fill + span.lbl`.
 
 use std::{
@@ -145,7 +146,7 @@ fn elapsed(cx: &mut Cx<'_>, node: &Node, el: NodeId) {
 	} else {
 		timer
 	};
-	cx.ui.toggle_class(el, "sf-fast", timer.fast(cx.env.now));
+	elapsed_paint(cx.ui, el, &timer, cx.env.now);
 	// Binding a new clock can reuse the old agent's element while its
 	// ancestors move. Only ticks roll digits, never the previous clock.
 	cx.ui.commit_text(el, &timer.text(cx.env.now));
@@ -159,6 +160,21 @@ fn elapsed(cx: &mut Cx<'_>, node: &Node, el: NodeId) {
 			.timers
 			.insert(node.id().to_owned(), (el, timer));
 	}
+}
+
+/// Keeps the fast text mode and its recording boundary in sync when a timer
+/// is bound or ticks across the tenths cutoff.
+pub(crate) fn elapsed_paint(ui: &mut Document, el: NodeId, timer: &Timer, now: f64) {
+	let fast = timer.fast(now);
+	ui.toggle_class(el, "sf-fast", fast);
+	ui.set_retention(
+		el,
+		if fast && timer.stopped.is_none() {
+			Retention::FRAGMENT
+		} else {
+			Retention::NONE
+		},
+	);
 }
 
 /// Shows `elapsed` node `id` in `format` in place of the one it was sent

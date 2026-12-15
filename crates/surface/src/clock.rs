@@ -254,7 +254,7 @@ impl Timers {
 					None => ui.text_content(*el) == text,
 				};
 				if !same {
-					ui.toggle_class(*el, "sf-fast", timer.fast(now));
+					crate::kinds::motion::elapsed_paint(ui, *el, timer, now);
 					ui.set_text(*el, &text);
 				}
 				self.shown.insert(*el, Shown { step, text });
