@@ -49,6 +49,7 @@ versions (`src/changelog.rs`).
 - The × on Carly's pill, submenus, the dock's tools, block toolbars and hover cards no longer vanish or switch while the pointer is on its way to them
 - Pane cards keep their outline along the top and sides of the window with Settings › Appearance › Edge gap at 0, as they already did along the bottom
 - Dialogs on Windows and Linux show Ctrl+Enter on their send button instead of ⌘⏎
+- Report issue or feature request… sends reports again instead of failing with error 413
 
 ## 0.9.56
 

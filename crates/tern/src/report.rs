@@ -11,7 +11,12 @@
 //!
 //! A shipped build sends it too ([`sends`]): `POST
 //! {build_url}/api/products/tern/reports`, `multipart/form-data` with those
-//! three parts, with the account's access token when it has one. Until the
+//! three parts, with the account's access token when it has one. The build
+//! service refuses a report with any part over its cap (413), so a report is
+//! saved within them: the user's words cut at [`MAX_MESSAGE`], the log's
+//! newest lines as many as fit [`MAX_FIELDS`] ([`fields`]), the screenshot
+//! halved until it fits [`MAX_SCREENSHOT`] ([`screenshot_png`]); a profile
+//! over [`MAX_TRACE`] stays in the folder but does not go. Until the
 //! build service takes the report, or answers that it never will (400, 404,
 //! 413), its folder holds a `pending` mark; then a `receipt.json` (status
 //! and id) takes its place. A report the build service could not take now
@@ -66,6 +71,15 @@ const UPLOAD_TIMEOUT: Duration = Duration::from_mins(10);
 pub const TOKEN_WAIT: Duration = Duration::from_secs(15);
 /// The most of the log a report carries, newest lines kept.
 const MAX_LOG: usize = 192 << 10;
+/// The build service's caps (its `apps/build/reports.go`): the `report`
+/// part, in bytes.
+const MAX_FIELDS: usize = 1 << 20;
+/// The `trace` part.
+const MAX_TRACE: u64 = 32 << 20;
+/// The `screenshot` part.
+const MAX_SCREENSHOT: usize = 8 << 20;
+/// The most of the user's words the build service keeps; it drops the rest.
+const MAX_MESSAGE: usize = 16 << 10;
 /// The product the reports are about.
 const PRODUCT: &str = "tern";
 
@@ -290,15 +304,16 @@ fn write(dir: &Path, draft: &Draft) -> io::Result<()> {
 		out.finish()?.flush()?;
 	}
 	if let Some(shot) = &draft.screenshot {
-		stencil_image::write_png(&dir.join(SCREENSHOT), shot.width, shot.height, &shot.pixels)?;
+		fs::write(dir.join(SCREENSHOT), screenshot_png(shot)?)?;
 	}
 	let mut about = stencil_trace::crash::snapshot(MAX_LOG);
 	for (key, value) in &draft.facts {
 		about.system.insert((*key).to_owned(), value.clone());
 	}
+	let message = draft.message.trim();
 	let body = Body {
 		kind: draft.kind.id(),
-		message: draft.message.trim(),
+		message: &message[..message.floor_char_boundary(MAX_MESSAGE)],
 		reported_at: jiff::Timestamp::now().to_string(),
 		trace_ms: draft
 			.trace
@@ -306,8 +321,59 @@ fn write(dir: &Path, draft: &Draft) -> io::Result<()> {
 			.map(|(_, took)| u32::try_from(took.as_millis()).unwrap_or(u32::MAX)),
 		about,
 	};
-	let json = serde_json::to_vec_pretty(&body).map_err(io::Error::other)?;
-	fs::write(dir.join(REPORT), json)
+	fs::write(dir.join(REPORT), fields(body)?)
+}
+
+/// `body` as the `report` part, within [`MAX_FIELDS`]: when its JSON is
+/// over, the log loses its oldest lines (escaped, a log byte takes at least
+/// one) until it fits.
+fn fields(mut body: Body<'_>) -> io::Result<Vec<u8>> {
+	loop {
+		let json = serde_json::to_vec_pretty(&body).map_err(io::Error::other)?;
+		let Some(over) = json.len().checked_sub(MAX_FIELDS).filter(|&over| over > 0) else {
+			return Ok(json);
+		};
+		let Some(log) = body.about.log.as_mut() else {
+			return Err(io::Error::other(format!(
+				"the report's fields are {} bytes, over the build service's {MAX_FIELDS}",
+				json.len()
+			)));
+		};
+		let max = log.len().saturating_sub(over);
+		keep_tail(log, max);
+		if log.is_empty() {
+			body.about.log = None;
+		}
+	}
+}
+
+/// Cuts `log` to its newest `max` bytes as the build service cuts a log:
+/// at a character boundary, and without the partial line there when a
+/// newer line follows it.
+fn keep_tail(log: &mut String, max: usize) {
+	let Some(cut) = log.len().checked_sub(max).filter(|&cut| cut > 0) else {
+		return;
+	};
+	let cut = log.ceil_char_boundary(cut);
+	let start = match log[cut..].find('\n') {
+		Some(i) if log.as_bytes()[cut - 1] != b'\n' && cut + i + 1 < log.len() => cut + i + 1,
+		_ => cut,
+	};
+	log.drain(..start);
+}
+
+/// `shot` as PNG within [`MAX_SCREENSHOT`]: halved until it fits.
+fn screenshot_png(shot: &stencil_image::Bitmap) -> io::Result<Vec<u8>> {
+	let mut png = Vec::new();
+	stencil_image::encode_png(shot.width, shot.height, &shot.pixels, &mut png)?;
+	let mut small: Option<stencil_image::Bitmap> = None;
+	while png.len() > MAX_SCREENSHOT {
+		let half = stencil_image::halve_premul(small.as_ref().unwrap_or(shot)).unpremultiply();
+		png.clear();
+		stencil_image::encode_png(half.width, half.height, &half.pixels, &mut png)?;
+		small = Some(half);
+	}
+	Ok(png)
 }
 
 /// The report folders in `root`, oldest first.
@@ -398,17 +464,20 @@ fn deliver(agent: &ureq::Agent, url: &str, token: Option<&str>, dir: &Path) -> S
 }
 
 /// The report in `dir` as the build service's form: its fields, then its
-/// profile and screenshot when it has them.
+/// profile and screenshot when it has them within the build service's caps.
 fn form(dir: &Path) -> io::Result<Form> {
 	let mut form = Form::new()?;
-	if !form.file("report", stencil_filetype::mime::APPLICATION_JSON, &dir.join(REPORT))? {
+	let report = &dir.join(REPORT);
+	if !form.file("report", stencil_filetype::mime::APPLICATION_JSON, report, MAX_FIELDS as u64)? {
 		return Err(io::Error::new(
 			io::ErrorKind::NotFound,
 			stencil_i18n::tr!("cli.report.the_report_has_no_fields").into_owned(),
 		));
 	}
-	form.file("trace", stencil_filetype::mime::APPLICATION_GZIP, &dir.join(TRACE))?;
-	form.file("screenshot", stencil_filetype::mime::IMAGE_PNG, &dir.join(SCREENSHOT))?;
+	let trace = &dir.join(TRACE);
+	form.file("trace", stencil_filetype::mime::APPLICATION_GZIP, trace, MAX_TRACE)?;
+	let screenshot = &dir.join(SCREENSHOT);
+	form.file("screenshot", stencil_filetype::mime::IMAGE_PNG, screenshot, MAX_SCREENSHOT as u64)?;
 	Ok(form)
 }
 
@@ -482,13 +551,19 @@ impl Form {
 	}
 
 	/// Appends part `name` of type `kind` holding the file at `path`, named
-	/// as it is: false when there is no such file.
-	fn file(&mut self, name: &str, kind: &str, path: &Path) -> io::Result<bool> {
+	/// as it is: false when there is no such file, or it is over `max` bytes
+	/// (the build service's cap on the part, which would refuse the report).
+	fn file(&mut self, name: &str, kind: &str, path: &Path, max: u64) -> io::Result<bool> {
 		let mut file = match File::open(path) {
 			Ok(file) => file,
 			Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
 			Err(e) => return Err(e),
 		};
+		let bytes = file.metadata()?.len();
+		if bytes > max {
+			tracing::warn!(part = name, bytes, max, "report part over the build service's cap; left out");
+			return Ok(false);
+		}
 		let file_name = path.file_name().unwrap_or_default().to_string_lossy();
 		write!(
 			self.body,
@@ -569,6 +644,40 @@ mod tests {
 	}
 
 	#[test]
+	fn a_long_log_keeps_its_newest_whole_lines_within_the_fields_cap() {
+		let line = "x".repeat(99) + "\n";
+		let log = line.repeat(MAX_FIELDS / 50);
+		let body = Body {
+			kind:        Kind::Issue.id(),
+			message:     "words",
+			reported_at: String::from("2026-12-15T00:00:00Z"),
+			trace_ms:    None,
+			about:       Snapshot { log: Some(log.clone()), ..Snapshot::default() },
+		};
+		let json = fields(body).unwrap();
+		assert!(json.len() <= MAX_FIELDS, "{} bytes", json.len());
+		let fields: serde_json::Value = serde_json::from_slice(&json).unwrap();
+		let kept = fields["log"].as_str().unwrap();
+		assert!(kept.len() > MAX_FIELDS - 1024, "as much as fits: {}", kept.len());
+		assert!(log.ends_with(kept), "the newest lines");
+		assert!(kept.starts_with(&line), "from a line's start");
+		assert_eq!(fields["message"], "words");
+	}
+
+	#[test]
+	fn a_log_cut_inside_its_newest_line_keeps_that_line_s_end() {
+		let mut log = String::from("old line\nnewest é line");
+		keep_tail(&mut log, 6);
+		assert_eq!(log, " line", "past the cut é; no newer line follows, so the partial one stays");
+		let mut log = String::from("old line\nmid line\nnew\n");
+		keep_tail(&mut log, 6);
+		assert_eq!(log, "new\n", "the partial line goes when a newer one follows");
+		let mut log = String::from("é");
+		keep_tail(&mut log, 1);
+		assert_eq!(log, "", "never inside a character");
+	}
+
+	#[test]
 	fn the_folder_keeps_the_newest_reports() {
 		let tmp = tempfile::tempdir().unwrap();
 		for i in 0..KEEP + 2 {
@@ -585,20 +694,27 @@ mod tests {
 		let tmp = tempfile::tempdir().unwrap();
 		fs::write(tmp.path().join(REPORT), "{}").unwrap();
 		fs::write(tmp.path().join(SCREENSHOT), "png").unwrap();
+		fs::write(tmp.path().join(TRACE), "too big").unwrap();
 		let mut form = Form::with_boundary(String::from("b"));
 		assert!(
 			form
-				.file("report", "application/json", &tmp.path().join(REPORT))
+				.file("report", "application/json", &tmp.path().join(REPORT), 2)
 				.unwrap()
 		);
 		assert!(
 			!form
-				.file("trace", "application/gzip", &tmp.path().join(TRACE))
+				.file("trace", "application/gzip", &tmp.path().join(TRACE), 3)
+				.unwrap(),
+			"a part over its cap stays out"
+		);
+		assert!(
+			!form
+				.file("trace", "application/gzip", &tmp.path().join("missing"), 3)
 				.unwrap()
 		);
 		assert!(
 			form
-				.file("screenshot", "image/png", &tmp.path().join(SCREENSHOT))
+				.file("screenshot", "image/png", &tmp.path().join(SCREENSHOT), 3)
 				.unwrap()
 		);
 		let (kind, body) = form.finish();
