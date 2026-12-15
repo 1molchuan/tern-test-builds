@@ -611,10 +611,13 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
    band: a 200% gradient whose band starts and ends just off either edge
    (it travels 1.6× the title's width per sweep), holding still between
    sweeps (surface.css: the engine sleeps through a flat stretch).
+   A light theme dims it further, to --t1 at 60% (72%): dark ink on a light
+   ground is near full contrast at --t3 already, so a --t1 band over it
+   barely reads, and its --t4 can sit as close to --t3.
    Reduced motion holds it at rest, dimmed. */
 .tt.working .nm,
 .tn-vt .nav-row.working .lbl {
-	--sh-lo: var(--t3);
+	--sh-lo: light-dark(rgb(from var(--t1) r g b/60%), var(--t3));
 	color: transparent;
 	background: linear-gradient(
 		90deg,
@@ -629,12 +632,12 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	-webkit-background-clip: text;
 	background-clip: text;
 	animation: tnTabShimmer 2.4s linear infinite;
-	.tt:hover &,
-	.tt.on &,
-	.nav-row:hover &,
-	.nav-row.on & {
-		--sh-lo: var(--t2);
-	}
+}
+/* flat, not nested: under the list above, `.tt.on &` expands to a .tt.on
+   above the .tt (selectors.rs nested_selector_list) and never matches */
+.tt.working:is(:hover, .on) .nm,
+.tn-vt .nav-row.working:is(:hover, .on) .lbl {
+	--sh-lo: light-dark(rgb(from var(--t1) r g b/72%), var(--t2));
 }
 @keyframes tnTabShimmer {
 	0% {

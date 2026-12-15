@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - Your spoken turns in `/live` appear in bubbles on the right, with wrapped text aligned to the left
 
+### Fixed
+
+- A working tab's title shimmer was barely visible in light themes, and the open tab's dimmed too far
+
 ## 0.9.57
 
 ### Breaking Changes
