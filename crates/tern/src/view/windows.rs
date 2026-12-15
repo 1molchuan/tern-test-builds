@@ -1180,7 +1180,7 @@ fn failed(app: &mut Tern, title: &str, error: &ConnectError) {
 
 /// Until a sibling's hello arrives it might not appear in an inspection.
 #[cfg(native)]
-pub(super) fn restoring(app: &Tern) -> bool {
+pub(super) const fn restoring(app: &Tern) -> bool {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	{
 		!app.windows.reopens.is_empty()

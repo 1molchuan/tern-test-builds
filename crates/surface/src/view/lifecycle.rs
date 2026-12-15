@@ -405,7 +405,7 @@ impl View {
 			st.look
 				.skin
 				.filter(|chat| chat.sized())
-				.and(env.chat_width.class()),
+				.and_then(|_| env.chat_width.class()),
 			chat_skin.then_some(env.intro.class()),
 		];
 		if st.sync.classes != classes {

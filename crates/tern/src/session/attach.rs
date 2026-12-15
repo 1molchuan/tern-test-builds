@@ -382,7 +382,7 @@ pub(super) struct Redial {
 /// The worker and window only hold the lock to exchange ownership. In
 /// particular, closing a window never waits for the handshake.
 #[cfg(native)]
-pub(crate) struct Dial<T = (), E = ConnectError> {
+pub struct Dial<T = (), E = ConnectError> {
 	state: Arc<Mutex<Delivery<DialResult<T, E>>>>,
 }
 
@@ -436,7 +436,7 @@ impl<T: Send + 'static, E: Send + 'static> Dial<T, E> {
 
 #[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DialMode {
+pub enum DialMode {
 	/// Launch a missing daemon.
 	Launch,
 	/// Also replace an incompatible one with the user's consent.
@@ -1230,7 +1230,7 @@ impl Session {
 	}
 
 	#[cfg(native)]
-	pub(crate) fn take_kept(&mut self) -> Option<String> {
+	pub(crate) const fn take_kept(&mut self) -> Option<String> {
 		self.attached.kept.take()
 	}
 

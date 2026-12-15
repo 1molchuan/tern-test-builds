@@ -76,7 +76,7 @@ pub type NodeStates = HashMap<TypeId, BoxedState>;
 
 /// Immutable render-node resources built by the Direct3D warm-up, by type.
 #[cfg(windows)]
-pub(crate) type NodePipelines = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
+pub type NodePipelines = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 
 #[cfg(windows)]
 type Build = Arc<dyn Fn(&gpu::Device) -> Box<dyn Any + Send + Sync> + Send + Sync>;
@@ -97,7 +97,7 @@ pub fn register_node_pipelines<T: Any + Send + Sync>(build: fn(&gpu::Device) -> 
 }
 
 #[cfg(windows)]
-pub(crate) fn warm(device: &gpu::Device) -> NodePipelines {
+pub fn warm(device: &gpu::Device) -> NodePipelines {
 	// Build outside the registry lock; an app may be booting at the same time.
 	let builders = BUILDERS.lock().clone();
 	builders

@@ -1380,15 +1380,14 @@ impl PendingMorph {
 				options.blur,
 			),
 			MorphDrive::Css(pending) => {
-				let pending = match pending {
-					Some(css) => css,
-					None => {
-						let css = PendingCss::of(doc, target)?;
-						if css.mode != TextEffect::Numeric {
-							self.numeric = None;
-						}
-						css
-					},
+				let pending = if let Some(css) = pending {
+					css
+				} else {
+					let css = PendingCss::of(doc, target)?;
+					if css.mode != TextEffect::Numeric {
+						self.numeric = None;
+					}
+					css
 				};
 				if !doc.contains(pending.owner) {
 					return None;
