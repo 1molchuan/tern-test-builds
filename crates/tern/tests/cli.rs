@@ -227,6 +227,7 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 		prompt:    None,
 		plugin:    None,
 		limits:    None,
+		reopens:   None,
 	});
 	window.publish(
 		json!({
@@ -417,6 +418,7 @@ fn structure_edits_made_at_once_all_land() {
 		prompt:    None,
 		plugin:    None,
 		limits:    None,
+		reopens:   None,
 	});
 	window.publish(
 		json!({

@@ -191,6 +191,10 @@ pub struct Pane {
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
 	pub end_on_success:       bool,
+	/// The block closed with its tab that it reopens, as its host's daemon
+	/// numbers it: its first start there brings back what that block ran
+	/// ([`Spawn::reopens`](crate::daemon::wire::Spawn::reopens)).
+	pub(super) reopens:       Option<u64>,
 	/// The shell it runs on this machine (the Shell setting's program, else
 	/// the login shell); empty on a remote host, whose daemon picks its own
 	/// ([`Pane::shell`]).
@@ -421,6 +425,7 @@ impl Pane {
 			plugin: None,
 			tmux: None,
 			end_on_success: false,
+			reopens: None,
 			shell: String::new(),
 			echo: RefCell::new(None),
 			place: RefCell::new(None),

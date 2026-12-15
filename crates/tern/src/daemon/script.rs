@@ -930,6 +930,7 @@ impl Script {
 			prompt: settings.prompt(),
 			plugin: None,
 			limits,
+			reopens: None,
 		});
 		SavedPane {
 			id,

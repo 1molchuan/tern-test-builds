@@ -845,4 +845,9 @@ pub struct Spawn {
 	/// Its tab's resource ceilings: the program runs in the tab's sandbox
 	/// ([`crate::limits`]); `None`: unconfined.
 	pub limits:    Option<TabLimits>,
+	/// The block closed with its tab that this one reopens: the daemon
+	/// starts it as a restart would bring that block back, resuming the chat
+	/// or program it ran when [`Request::Kill`] closed it; `None`, or a block
+	/// the daemon no longer keeps: the program afresh.
+	pub reopens:   Option<u64>,
 }

@@ -204,16 +204,17 @@ end)
 
 `reopen` is a synchronous filter over the command Tern opens an agent chat's
 session with again: when a restart of the session daemon (a crash, an
-update, a reboot) brings back a pane that was running omp or a `tern acp`
-chat, and when a chat's `/fork` opens a pane of its own. Tern runs (or types
-at the shell's first prompt) the command, then the flag and the session:
+update, a reboot) or Reopen closed tab brings back a pane that was running
+omp or a `tern acp` chat, and when a chat's `/fork` opens a pane of its own.
+Tern runs (or types at the shell's first prompt) the command, then the flag
+and the session:
 `omp --restore '/…/session.jsonl'`. Tern can't tell a wrapper you ran the
 chat in (`sandbox -k omp`) from the chat's own command, so a filter puts it
 back.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `pane` | `number` | The pane that ran the chat: the pane a restart starts again, or the pane a fork copies |
+| `pane` | `number` | The pane that ran the chat: the pane a restart starts again, the pane reopened in its place, or the pane a fork copies |
 | `cwd` | `string` | The directory it opens in |
 | `shell` | `string` | The pane's shell (`/bin/zsh`), whose syntax the command is written in |
 | `agent` | `"omp" \| "acp"` | omp, or a `tern acp` chat |

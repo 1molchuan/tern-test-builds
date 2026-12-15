@@ -184,6 +184,7 @@ impl Daemon {
 			prompt: source.prompt.filter(|_| self.defaults.looks.native_prompt),
 			plugin: None,
 			limits,
+			reopens: None,
 		};
 		let identity = source.identity.clone();
 		self

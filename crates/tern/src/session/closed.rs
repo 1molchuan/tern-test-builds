@@ -5,9 +5,11 @@
 //! Reopen closed tab ([`Session::reopen_closed_tab`]) builds it again where
 //! it was, newest first, as a browser reopens closed tabs. Its blocks come
 //! back as they were saved (a browser block on its address, a file block
-//! on its file, …); a shell or agent block starts its program afresh in
-//! its folder, as after a restart. A tab whose session closed comes back in
-//! the current session when that is on the same host.
+//! on its file, …); a shell or agent block's daemon brings back what it ran
+//! as a restart would (the omp or `tern acp` chat resumed, an editor run
+//! again: `Spawn::reopens`), else starts its program afresh in its folder.
+//! A tab whose session closed comes back in the current session when that
+//! is on the same host.
 
 use std::collections::HashMap;
 
@@ -126,7 +128,7 @@ impl Session {
 
 	/// Reopens closed tab `id` (`None`: the most recently closed that can
 	/// reopen) in its place among its session's tabs and shows it; its
-	/// blocks come back as they were saved and its programs start afresh.
+	/// blocks come back as they were saved and its programs as they ran.
 	/// False when there is none to reopen.
 	pub fn reopen_closed_tab(&mut self, id: Option<u64>) -> bool {
 		let at = self
@@ -148,8 +150,10 @@ impl Session {
 		for saved in &closed.panes {
 			let id = self.id_on(host);
 			ids.insert(saved.id, id);
-			let pane = saved.pane(host, id);
+			let mut pane = saved.pane(host, id);
 			if pane.body.is_program() {
+				// Its daemon, which kept what the closed block ran, starts it so.
+				pane.reopens = (hosts::host_of(saved.id) == host).then(|| hosts::native(saved.id));
 				programs.push(id);
 			}
 			self.push_pane(pane);

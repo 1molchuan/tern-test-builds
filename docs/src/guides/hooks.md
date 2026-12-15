@@ -42,7 +42,7 @@ window's.
 | `process_exit` | A `tern.process.run` child ends after the VM that started it is gone (a reload, a daemon upgrade) | `{pid, status, stdout, stderr, timed_out}`; see [Events](../reference/events.md#unload-and-process_exit) |
 | `unload` | A reload is about to replace the plugin, or it is being turned off | none (`fn(cx)`) |
 | `spawn` | A shell pane is about to start | the spawn spec; see [below](#the-spawn-filter) |
-| `reopen` | An agent chat's session is about to open again (a daemon restart, a fork) | see [below](#the-reopen-filter) |
+| `reopen` | An agent chat's session is about to open again (a daemon restart, a reopened tab, a fork) | see [below](#the-reopen-filter) |
 
 - `pane` is the pane's id on this host, the id `tern.pane.write` takes.
 - `line` is the command line as the shell reported it, as typed (aliases
@@ -169,8 +169,9 @@ The filter also runs when a window runs its panes without a daemon. There
 When the session daemon starts again after it ended (a crash, an update, a
 reboot), a pane that was running omp or a `tern acp` chat comes back running
 it again on the same session: `omp --restore FILE` typed at the shell's
-first prompt, or the agent pane's own command relaunched with the flag. A
-chat's `/fork` opens its pane the same way with `--fork`. Tern only knows
+first prompt, or the agent pane's own command relaunched with the flag.
+Reopen closed tab brings back its panes' chats the same way with
+`--resume`, and a chat's `/fork` opens its pane with `--fork`. Tern only knows
 `omp` and the agent command, not a wrapper you started the chat in, so
 `sandbox -k omp` would come back as plain `omp`.
 

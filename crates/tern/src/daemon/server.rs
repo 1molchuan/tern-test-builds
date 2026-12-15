@@ -51,7 +51,7 @@
 
 use std::{
 	cell::OnceCell,
-	collections::{BTreeMap, HashMap},
+	collections::{BTreeMap, HashMap, VecDeque},
 	io,
 	num::NonZeroU32,
 	path::{Path, PathBuf},
@@ -147,6 +147,7 @@ mod paste;
 mod persist;
 mod plugins;
 mod prompt;
+mod reopen;
 #[cfg(hosts)]
 mod push;
 mod put;
@@ -451,6 +452,9 @@ struct Waiter {
 struct Daemon {
 	/// Panes by id.
 	panes:      BTreeMap<u64, Pane>,
+	/// Panes windows closed while their programs ran, oldest first, for a
+	/// [`Spawn::reopens`] to start again ([`Daemon::keep_closed`]).
+	closed:     VecDeque<PaneState>,
 	/// Connections by id.
 	clients:    HashMap<u64, Client>,
 	/// Waits not answered yet, oldest first.
@@ -1047,6 +1051,7 @@ impl Daemon {
 		let push = push::Pushes::new(store.push_grants(), &notes);
 		Self {
 			panes: BTreeMap::new(),
+			closed: VecDeque::new(),
 			clients: HashMap::new(),
 			waits: Vec::new(),
 			windows: Windows {
@@ -2430,7 +2435,8 @@ impl Daemon {
 			Request::Kill { pane } if self.is_shadow(pane) => {},
 			Request::Kill { pane } => {
 				self.cc_closed(pane);
-				if self.drop_pane(pane).is_some() {
+				if let Some(closed) = self.drop_pane(pane) {
+					self.keep_closed(pane, &closed);
 					self.saves.dirty = true;
 					self.emit(&Event::PaneClosed { pane, by: from });
 					self.sync_panes();
@@ -3263,7 +3269,7 @@ impl Daemon {
 			.get(&from)
 			.map_or_else(|| self.local.clone(), |c| c.conn.identity.clone());
 		let window = self.window_of(from);
-		match self.start(spawn, identity, window) {
+		match self.start_reopened(spawn, identity, window) {
 			Ok(()) => self.started(spawn.pane, from, Some(from)),
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");

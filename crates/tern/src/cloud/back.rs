@@ -804,6 +804,7 @@ fn return_run(
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	});
 	loop {
 		check()?;

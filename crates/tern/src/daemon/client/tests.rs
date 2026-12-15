@@ -840,6 +840,7 @@ fn mirrors_take_the_daemons_prompt_values_and_config_in_order_with_their_screens
 		prompt:    Some(PromptStyle::Lean),
 		plugin:    None,
 		limits:    None,
+		reopens:   None,
 	};
 	// While a preview shows, a new pane takes it; a commit ends it.
 	let rainbow = PromptConfig { style: PromptStyle::Rainbow, ..config.clone() };

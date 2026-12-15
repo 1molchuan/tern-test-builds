@@ -658,15 +658,16 @@ type ReopenEvent = {
 
 A `reopen` handler runs synchronously before the session daemon opens an
 agent chat's session again: a pane that was running omp or a `tern acp` chat
-when the daemon ended (it crashed, updated, or the machine restarted), or
-the pane a chat's `/fork` opens. Tern runs or types `command`, then the flag
-`how` names and the session. The handler returns the command to run in its
+when the daemon ended (it crashed, updated, or the machine restarted) or its
+tab closed (Reopen closed tab), or the pane a chat's `/fork` opens. Tern runs
+or types `command`, then the flag `how` names and the session. The handler
+returns the command to run in its
 place (Tern still appends the flag and the session, quoted for `shell`), or
 `nil` to keep it.
 
 | Field | Meaning |
 | --- | --- |
-| `pane` | The pane that ran the chat: the pane a restart starts again, or the pane a fork copies |
+| `pane` | The pane that ran the chat: the pane a restart starts again, the pane reopened in its place, or the pane a fork copies |
 | `cwd` | The directory it opens in |
 | `shell` | The pane's shell, whose syntax the result is written in |
 | `agent` | `omp`, or `acp` for a `tern acp` chat |

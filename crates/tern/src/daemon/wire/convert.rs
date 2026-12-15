@@ -476,6 +476,7 @@ impl From<&Spawn> for pb::Spawn {
 			prompt:    spawn.prompt.map(prompt_code),
 			plugin:    spawn.plugin.as_ref().map(pb::PluginLaunch::from),
 			limits:    spawn.limits.as_ref().map(pb::TabLimits::from),
+			reopens:   spawn.reopens,
 		}
 	}
 }
@@ -499,6 +500,7 @@ impl TryFrom<pb::Spawn> for Spawn {
 			prompt:    pb.prompt.as_deref().map(prompt_of),
 			plugin:    pb.plugin.map(PluginLaunch::from),
 			limits:    limits_of(pb.limits)?,
+			reopens:   pb.reopens,
 		})
 	}
 }

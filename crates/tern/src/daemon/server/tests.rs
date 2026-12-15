@@ -2231,6 +2231,7 @@ fn a_load_session_measures_the_panes_programs_alone() {
 			prompt: None,
 			plugin: None,
 			limits: None,
+			reopens: None,
 		}),
 	));
 	let send = |daemon: &mut Daemon, request: &ProcsRequest| {
@@ -2618,6 +2619,7 @@ fn the_socket_is_private_and_requests_wait_for_the_hello() {
 		prompt:    None,
 		plugin:    None,
 		limits:    None,
+		reopens:   None,
 	};
 	wire::write_frame(&mut early, &Request::Spawn(spawn).frame().expect("frame")).expect("write");
 	assert!(wire::read_frame(&mut early).is_err(), "dropped without an answer");
@@ -2701,6 +2703,7 @@ fn a_spawn_never_replaces_a_running_pane() {
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	let pid = |daemon: &Daemon| daemon.panes.get(&pane).and_then(|p| p.term.child_pid());
 	daemon.note(Note::Request(1, Request::Spawn(spawn.clone())));
@@ -2728,6 +2731,61 @@ fn a_spawn_never_replaces_a_running_pane() {
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	let second = pid(&daemon).expect("a fresh program runs");
 	assert_ne!(second, first);
+}
+
+/// A block reopened with its closed tab comes back as a restart would bring
+/// it: an agent block whose omp reported its session relaunches its own
+/// command resuming it. One with nothing to resume, or reopening a block
+/// the daemon no longer keeps, runs its command afresh, never a login shell
+/// in its place.
+#[cfg(unix)]
+#[test]
+fn a_reopened_agent_block_resumes_its_chat_and_else_starts_afresh() {
+	let run = tempfile::tempdir().expect("run dir");
+	let file = run.path().join("session.jsonl");
+	std::fs::write(&file, "").expect("session file");
+	let file = file.to_string_lossy().into_owned();
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+	let window = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	heard(&window);
+	let agent = |pane: u64, reopens: Option<u64>| Spawn {
+		pane,
+		cwd: run.path().to_string_lossy().into_owned(),
+		program: String::from("/bin/sh"),
+		args: vec![String::from("-c"), String::from("sleep 30")],
+		cols: 80,
+		rows: 24,
+		theme: None,
+		keep_open: false,
+		prompt: None,
+		plugin: None,
+		limits: None,
+		reopens,
+	};
+	let args = |daemon: &Daemon, pane: u64| daemon.panes[&pane].args.clone();
+
+	daemon.note(Note::Request(1, Request::Spawn(agent(5, None))));
+	daemon.panes.get_mut(&5).expect("it runs").handles.handle = Some(Handle::Omp(file.clone()));
+	daemon.note(Note::Request(1, Request::Kill { pane: 5 }));
+	daemon.note(Note::Request(1, Request::Spawn(agent(6, Some(5)))));
+	assert_eq!(args(&daemon, 6), ["-c", "sleep 30 --resume \"$1\"", "tern", file.as_str()]);
+
+	daemon.note(Note::Request(1, Request::Spawn(agent(7, None))));
+	daemon.note(Note::Request(1, Request::Kill { pane: 7 }));
+	daemon.note(Note::Request(1, Request::Spawn(agent(8, Some(7)))));
+	assert_eq!(args(&daemon, 8), ["-c", "sleep 30"]);
+	// Pane 5 reopened once already.
+	daemon.note(Note::Request(1, Request::Spawn(agent(9, Some(5)))));
+	assert_eq!(args(&daemon, 9), ["-c", "sleep 30"]);
 }
 
 /// The values window replies carry for `pane`, oldest first.
@@ -2805,6 +2863,7 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
@@ -2938,6 +2997,7 @@ fn a_password_prompt_at_the_end_of_a_long_burst_reaches_the_windows() {
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	// `run_until` skips the loop's periodic poll: only the batch that
@@ -3001,6 +3061,7 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[&first], |_, seen| {
@@ -3092,6 +3153,7 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -3216,6 +3278,7 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 		prompt: Some(PromptStyle::Lean),
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	assert!(daemon.prompts.tracks(pane), "a preset's pane is computed");
@@ -3397,6 +3460,7 @@ fn a_pane_two_windows_show_takes_one_windows_size_and_its_surface_hears_only_tha
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -4643,6 +4707,7 @@ fn a_pane_a_pulling_window_starts_is_in_sync_there_and_reaches_the_others_blank(
 		prompt: None,
 		plugin: None,
 		limits: None,
+		reopens: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	assert!(of_pane(heard(&spawner), pane).is_empty(), "its mirror starts blank");

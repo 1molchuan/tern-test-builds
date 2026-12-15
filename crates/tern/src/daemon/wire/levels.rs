@@ -168,13 +168,15 @@ use super::*;
 /// 79: the file hub serves media preview PNGs ([`THUMBNAIL_LEVEL`]).
 /// 80: windows show the session a `tmux -CC` client in a pane controls as
 /// tabs and panes ([`Reply::TmuxCc`], [`TMUX_CC_LEVEL`]).
+/// 81: a block reopened with its closed tab starts as a restart would bring
+/// it back ([`Spawn::reopens`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 80;
+pub const VERSION: u32 = 81;
 
 /// First level whose windows show the session a `tmux -CC` client in one
 /// of their panes controls ([`Reply::TmuxCc`]): its windows as tabs, their

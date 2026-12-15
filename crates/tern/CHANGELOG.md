@@ -151,6 +151,7 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
+- Reopen closed tab resumes the omp and agent chats its panes ran and starts editors and other interactive programs again, as after a restart, instead of starting them afresh
 - With pane headers on, the open tab of a split shows only its block icons, since the headers already name its panes
 - A tab's hover card shows each pane's full name, an omp session's title included, wrapping long names instead of cutting them short
 - Holding ⌘ (Ctrl+Shift on Windows and Linux) shows the tab numbers too, as holding ⌥ does

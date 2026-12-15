@@ -122,6 +122,7 @@ fn every_message_round_trips_through_a_frame() {
 				tab:    5,
 				limits: Limits { cpus: NonZeroU16::new(3), memory_mib: NonZeroU32::new(4096) },
 			}),
+			reopens:   None,
 		}),
 		Request::Spawn(Spawn {
 			pane:      8,
@@ -142,6 +143,7 @@ fn every_message_round_trips_through_a_frame() {
 				tab:    6,
 				limits: Limits { cpus: None, memory_mib: NonZeroU32::new(512) },
 			}),
+			reopens:   None,
 		}),
 		Request::Spawn(Spawn {
 			pane:      9,
@@ -155,6 +157,7 @@ fn every_message_round_trips_through_a_frame() {
 			prompt:    Some(PromptStyle::Starship),
 			plugin:    Some(PluginLaunch::default()),
 			limits:    None,
+			reopens:   None,
 		}),
 		Request::Input { pane: 7, bytes: Bytes::from_static(b"ls\r\x1b[A") },
 		Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },

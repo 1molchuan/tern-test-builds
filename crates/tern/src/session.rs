@@ -1571,6 +1571,7 @@ impl Session {
 		// A shell block's first prompt shows at once and takes what is typed
 		// before the shell is up.
 		let shell = pane.agent.command.is_none() && pane.plugin.is_none();
+		let reopens = pane.reopens.take();
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
@@ -1591,6 +1592,7 @@ impl Session {
 						state: None,
 					}),
 				limits,
+				reopens,
 			};
 			daemon.surfaces(surfaces);
 			let mut term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
