@@ -276,6 +276,15 @@
 				font-size: var(--tp-text, 15px);
 			}
 		}
+		/* this device's key: the label on one line, the key cut short after it */
+		.tn-hd-dev {
+			margin: 16px 4px 0;
+			.tn-hd-l {
+				width: auto;
+				white-space: nowrap;
+				font: var(--tp-meta, 13px) / 18px var(--sans);
+			}
+		}
 		.tn-hs-hint {
 			margin: 6px 4px 0;
 			font: var(--tp-meta, 13px) / 18px var(--sans);

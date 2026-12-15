@@ -141,6 +141,7 @@ versions (`src/changelog.rs`).
 - On Android, moving Tern between the phone screen and Samsung DeX or another display resizes it for that display instead of keeping the size it opened with
 - Tapping the blurred space beside an omp hold menu closes it
 - Tern on Android no longer keeps a CPU core busy while idle
+- The Add host sheet no longer shows text through its buttons, and This device stays on one line
 
 #### macOS
 

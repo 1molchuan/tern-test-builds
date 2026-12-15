@@ -472,6 +472,8 @@
 		bottom: 0;
 		display: flex;
 		padding: 12px var(--ps-foot-pad) var(--ps-foot-pad);
+		/* the body scrolls under the foot: fade it out so text never shows through the buttons */
+		background: linear-gradient(to bottom, transparent, var(--pop-face) 12px);
 		&[hidden] {
 			display: none;
 		}
