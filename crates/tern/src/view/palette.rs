@@ -95,7 +95,10 @@ use super::{
 	search::{Landed, Light},
 	services::Capability,
 };
-use crate::{session::display_path, settings::LinkTarget};
+use crate::{
+	session::display_path,
+	settings::{LinkTarget, ThemePref},
+};
 
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
