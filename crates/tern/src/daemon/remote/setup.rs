@@ -1788,6 +1788,14 @@ impl<'a> Ssh<'a> {
 		let host = self.host();
 		if on_windows(ran.get("os"), &ran.stderr) {
 			ran = self.powershell(step, &[], WIN_INSPECT, &mut |_, _| {})?;
+		} else if sh_never_ran(&ran) {
+			// The shell printed nothing of ours in a wording `on_windows`
+			// doesn't know (cmd.exe's path-not-found, a localized message):
+			// try PowerShell, keeping the first failure if that fails too.
+			let windows = self.powershell(step, &[], WIN_INSPECT, &mut |_, _| {})?;
+			if windows.status.success() && windows.get("os").is_some() {
+				ran = windows;
+			}
 		}
 		if !ran.status.success() || ran.get("os").is_none() {
 			return Err(self.failure(step, &ran));
@@ -2422,6 +2430,12 @@ fn on_windows(os: Option<&str>, stderr: &str) -> bool {
 	.any(|said| lower.contains(said))
 }
 
+/// Whether `/bin/sh -s` never ran [`INSPECT`]: it failed without printing a
+/// single `@key=value` line, and not with `ssh`'s own exit code 255.
+fn sh_never_ran(ran: &Ran) -> bool {
+	!ran.status.success() && ran.pairs.is_empty() && ran.status.code() != Some(255)
+}
+
 /// `value` as one POSIX `sh` word.
 fn quote(value: &str) -> String {
 	format!("'{}'", value.replace('\'', r"'\''"))
@@ -2795,6 +2809,20 @@ mod tests {
 		assert!(on_windows(Some("Windows_NT"), ""));
 		assert!(!on_windows(Some("Linux"), ""));
 		assert!(!on_windows(None, "sh: 1: uname: not found\n"));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn windows_path_not_found_still_tries_powershell() {
+		use std::os::unix::process::ExitStatusExt as _;
+		let ran = |code: i32, pairs: Vec<(String, String)>| Ran {
+			status: std::process::ExitStatus::from_raw(code << 8),
+			pairs,
+			stderr: "The system cannot find the path specified.\r\n".into(),
+		};
+		assert!(sh_never_ran(&ran(1, Vec::new())));
+		assert!(!sh_never_ran(&ran(255, Vec::new())));
+		assert!(!sh_never_ran(&ran(1, vec![("os".into(), "Linux".into())])));
 	}
 
 	#[test]
