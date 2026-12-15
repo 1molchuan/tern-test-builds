@@ -11,6 +11,8 @@
 //! tab or iOS window runs no git itself: its repositories run on their
 //! hosts' daemons (`super::hosts`'s `link_git`).
 
+#[cfg(native)]
+use std::path::Path;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,26 @@ use stencil_git::{
 use stencil_thread::Later;
 
 use super::{Body, Pane};
+
+/// The open repository on this machine at `root`, however it was spelled
+/// when opened: a shell reports a directory as it resolved it
+/// (`/private/tmp/x`), a git view keeps the path it opened (`/tmp/x`).
+/// Resolves links only when no repository is open at `root` as written.
+#[cfg(native)]
+pub fn local_repo_at(repos: &Repos, root: &Path) -> Option<Place> {
+	let exact = Place::local(root.to_path_buf());
+	if repos.get(&exact).is_some() {
+		return Some(exact);
+	}
+	let real = std::fs::canonicalize(root).ok()?;
+	repos
+		.roots()
+		.find(|place| {
+			place.host == super::hosts::LOCAL
+				&& std::fs::canonicalize(&place.root).is_ok_and(|other| other == real)
+		})
+		.cloned()
+}
 
 /// What a git block shows: the repository at `root`, and the ones it
 /// showed before it went there (a linked worktree opened from its graph),

@@ -1186,8 +1186,9 @@ impl Session {
 
 	/// Tells the git reader which directories are on screen: those of the
 	/// active tab's visible panes on this machine; and what the Files
-	/// pane's engine read of the checkout it shows, which it reads for them
-	/// ([`crate::filetree::covers`]).
+	/// pane's engine and the git views on screen read of the checkouts they
+	/// keep reading, which they read for them ([`crate::filetree::covers`],
+	/// [`crate::filetree::lend::git_covers`]).
 	pub fn watch_git(&mut self) {
 		let dirs = self
 			.visible()
@@ -1198,7 +1199,11 @@ impl Session {
 			})
 			.collect();
 		#[cfg(native)]
-		self.git.cover(crate::filetree::covers(&self.files));
+		{
+			let mut covers = crate::filetree::covers(&self.files);
+			covers.extend(crate::filetree::lend::git_covers(self));
+			self.git.cover(covers);
+		}
 		self.git.watch(dirs);
 	}
 

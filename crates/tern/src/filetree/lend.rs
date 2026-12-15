@@ -22,6 +22,10 @@
 //! - Either way the pane headers in that checkout show the Files root's summary
 //!   ([`super::covers`]) instead of reading it themselves.
 //!
+//! Without the Files pane, the pane headers in a repository a git view
+//! keeps reading show that read ([`git_covers`]), so a terminal and a git
+//! view on one checkout also cost one run per change.
+//!
 //! Remote hosts keep their engine's own runs (it runs in their daemon), as
 //! does a build without in-process git or engine (a browser tab).
 
@@ -71,6 +75,37 @@ pub fn shown(session: &mut Session, roots: &[Place]) {
 /// views open it; `None` while it runs them itself.
 pub fn lent_to(session: &Session) -> Option<&Place> {
 	session.files.lend.to.as_ref().map(|(_, place)| place)
+}
+
+/// The repositories git views on screen keep reading, as covers for the
+/// pane headers there ([`crate::gitinfo::Cover`]).
+///
+/// Each on this machine whose last status read landed, unfailed, within
+/// [`crate::gitinfo::cover_lasts`]; not the lent one, which the Files root's
+/// cover already names ([`super::covers`]).
+#[cfg(native)]
+pub fn git_covers(session: &Session) -> Vec<crate::gitinfo::Cover> {
+	let now = web_time::Instant::now();
+	let lent = lent_to(session);
+	session
+		.files
+		.lend
+		.shown
+		.iter()
+		.filter(|place| place.host == hosts::LOCAL && Some(*place) != lent)
+		.filter_map(|place| {
+			let repo = session.repos.get(place)?;
+			let read = repo.status_read();
+			let at = read.at.filter(|_| !read.failed)?;
+			(now.saturating_duration_since(at) < crate::gitinfo::cover_lasts(read.took)).then(|| {
+				crate::gitinfo::Cover {
+					root:    place.root.clone(),
+					summary: repo.worktree_summary(),
+					reads:   read.count,
+				}
+			})
+		})
+		.collect()
 }
 
 /// Re-reads the shown root's status after a command finished in `dir`.

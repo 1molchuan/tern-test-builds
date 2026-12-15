@@ -193,8 +193,9 @@ impl Session {
 								self.checkout_epoch += 1;
 								if let Some(root) = crate::gitinfo::root_of(&pane.dir.path)
 									&& !crate::filetree::lend::is_lent(&self.files, &root)
+									&& let Some(open) = super::git::local_repo_at(&self.repos, &root)
 								{
-									self.repos.refresh(&stencil_git::repos::Place::local(root));
+									self.repos.refresh(&open);
 								}
 							}
 						}

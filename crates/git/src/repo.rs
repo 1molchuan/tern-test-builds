@@ -67,6 +67,20 @@ pub struct StatusRead {
 	pub failed: bool,
 }
 
+/// How a working-tree file counts in a [`stencil_vcs::WorktreeSummary`] and
+/// shows in the Files pane: a conflict, then untracked, then unstaged
+/// changes over staged ones.
+fn file_status(f: &WorkingFile) -> stencil_vcs::FileStatus {
+	use stencil_vcs::FileStatus;
+
+	match (f.staged, f.unstaged) {
+		(Some(Change::Conflicted), _) | (_, Some(Change::Conflicted)) => FileStatus::Conflicted,
+		(_, Some(Change::Untracked)) => FileStatus::Untracked,
+		(_, Some(_)) => FileStatus::Modified,
+		_ => FileStatus::Staged,
+	}
+}
+
 /// History rows requested first.
 pub const FIRST_PAGE: usize = 500;
 /// The most history rows ever requested.
@@ -1325,7 +1339,25 @@ impl RepoSession {
 	/// (where `git status` alone collapses a wholly untracked folder, so the
 	/// untracked count may be higher) and a rename as one path.
 	pub fn worktree_status(&self) -> stencil_vcs::WorktreeStatus {
-		use stencil_vcs::{FileStatus, PathStatus, WorktreeStatus, WorktreeSummary};
+		let entries = self
+			.snap
+			.working
+			.files
+			.iter()
+			.map(|f| stencil_vcs::PathStatus {
+				path:   f.path.clone().into_bytes(),
+				status: file_status(f),
+				dir:    false,
+			})
+			.collect();
+		stencil_vcs::WorktreeStatus { summary: self.worktree_summary(), entries }
+	}
+
+	/// The branch and change counts of [`Self::worktree_status`], without
+	/// listing the files: what the pane headers show of a repository a git
+	/// view keeps reading.
+	pub fn worktree_summary(&self) -> stencil_vcs::WorktreeSummary {
+		use stencil_vcs::{FileStatus, WorktreeSummary};
 
 		let snap = &self.snap;
 		let branch = snap.head.branch();
@@ -1343,34 +1375,17 @@ impl RepoSession {
 			behind: tracking.map_or(0, |b| b.behind),
 			..WorktreeSummary::default()
 		};
-		let entries = snap
-			.working
-			.files
-			.iter()
-			.map(|f| {
-				let status = match (f.staged, f.unstaged) {
-					(Some(Change::Conflicted), _) | (_, Some(Change::Conflicted)) => {
-						summary.conflicted += 1;
-						FileStatus::Conflicted
-					},
-					(_, Some(Change::Untracked)) => {
-						summary.untracked += 1;
-						FileStatus::Untracked
-					},
-					(staged, unstaged) => {
-						summary.staged += u32::from(staged.is_some());
-						summary.modified += u32::from(unstaged.is_some());
-						if unstaged.is_some() {
-							FileStatus::Modified
-						} else {
-							FileStatus::Staged
-						}
-					},
-				};
-				PathStatus { path: f.path.clone().into_bytes(), status, dir: false }
-			})
-			.collect();
-		WorktreeStatus { summary, entries }
+		for f in &snap.working.files {
+			match file_status(f) {
+				FileStatus::Conflicted => summary.conflicted += 1,
+				FileStatus::Untracked => summary.untracked += 1,
+				_ => {
+					summary.staged += u32::from(f.staged.is_some());
+					summary.modified += u32::from(f.unstaged.is_some());
+				},
+			}
+		}
+		summary
 	}
 
 	/// Doubles the history limit (graph paging), up to [`MAX_LIMIT`].

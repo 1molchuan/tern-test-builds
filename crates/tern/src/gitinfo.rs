@@ -23,14 +23,24 @@
 //! that only a result that differs from the last one; a send wakes the
 //! window, and [`GitInfo::poll`] takes it on the UI thread.
 //!
-//! A checkout the Files pane shows is not read here: its engine runs the
-//! same `git status` on every change of it (or has the git view's
-//! repository read it, [`crate::filetree::lend`]), and the session hands
-//! each of its results over as a [`Cover`] ([`GitInfo::cover`]). The
-//! worker shows a covered checkout's directories what the cover found and
-//! polls it no more; a mark there is answered by the next cover read (the
-//! session asks the Files engine for one as the command finishes), or,
-//! when none comes within [`COVER_WAIT`], by a read of its own.
+//! A checkout another reader keeps reading is not read here, and the
+//! session hands each of its results over as a [`Cover`]
+//! ([`GitInfo::cover`]):
+//!
+//! - the Files pane's root: its engine runs the same `git status` on every
+//!   change of it (or has the git view's repository read it,
+//!   [`crate::filetree::lend`]);
+//! - a repository a git view on screen keeps reading
+//!   ([`crate::filetree::lend::git_covers`]), while its last read is no older
+//!   than this worker would poll the checkout ([`cover_lasts`]): a view that
+//!   stops reading (its window unfocused) lets the cover lapse, and the
+//!   checkout is polled here again.
+//!
+//! The worker shows a covered checkout's directories what the cover found
+//! and polls it no more; a mark there is answered by the next cover read
+//! (the session asks the Files engine or the repository for one as the
+//! command finishes), or, when none comes within [`COVER_WAIT`], by a read
+//! of its own.
 //!
 //! A browser tab reads nothing: its panes' directories are on the daemon's
 //! machine, and it has no worker threads.
@@ -93,6 +103,14 @@ pub fn chip(summary: &Summary) -> stencil_surface::Checkout {
 
 /// How often the worker reads a watched checkout again, at most.
 pub const POLL: Duration = Duration::from_secs(10);
+
+/// How long a cover from a reader with its own schedule (a git view)
+/// stands in for this worker's reads after one that took `took`: as long
+/// as the worker would have waited to poll the checkout itself.
+#[cfg(native)]
+pub fn cover_lasts(took: Duration) -> Duration {
+	POLL.max(took * POLL_SHARE)
+}
 
 /// A checkout's polls take at most `1 / POLL_SHARE` of the time: one whose
 /// last read took `t` is polled again no sooner than `t × POLL_SHARE` after
@@ -389,6 +407,9 @@ impl Reads {
 			entry.read_at = now;
 			match located {
 				Ok(Some((root, repo))) => {
+					// Runs go by the real path: two panes may reach one
+					// checkout through different spellings, one read for both.
+					let root = real(&mut self.reals, &root);
 					// A cd can arrive with a refresh mark. Publish the last
 					// shared read as soon as discovery confirms the worktree,
 					// before waiting for a potentially slow status.
@@ -398,9 +419,6 @@ impl Reads {
 						entry.known = true;
 						entry.shows = Some(checkout.clone());
 						warm((dir, entry.shows.clone()));
-					}
-					if !self.reals.contains_key(&root) {
-						real(&mut self.reals, &root);
 					}
 					let answered = mark
 						.zip(cover_of(&self.covers, &self.reals, &root))
@@ -1042,6 +1060,25 @@ mod tests {
 		// Out of the Files pane: polled again.
 		reads.watch(ask(Vec::new(), Vec::new()), at(6) + COVER_WAIT);
 		assert_eq!(reads.next_due(at(6) + COVER_WAIT), Some(at(5) + COVER_WAIT + POLL));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn two_spellings_of_one_checkout_share_one_read() {
+		let home = tempfile::tempdir().expect("a directory");
+		let repo = std::fs::canonicalize(home.path())
+			.expect("its real path")
+			.join("repo");
+		std::fs::create_dir(&repo).expect("the checkout");
+		let link = home.path().join("link");
+		std::os::unix::fs::symlink(&repo, &link).expect("a link");
+		let now = Instant::now();
+		let mut reads = Reads::default();
+		let watched = vec![repo.clone(), link.clone()];
+		reads.watch(Ask { watched, stale: Vec::new(), covers: Vec::new(), seq: 0 }, now);
+		let quick = (Ok(checkout()), Duration::ZERO);
+		assert_eq!(round(&mut reads, now, own, &quick), vec![repo.clone()], "one read");
+		assert!(staged(&reads, &repo).is_some() && staged(&reads, &link).is_some());
 	}
 
 	#[cfg(unix)]
