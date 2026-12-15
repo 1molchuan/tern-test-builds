@@ -385,6 +385,30 @@ mod tests {
 		assert_eq!(named("nope"), None);
 	}
 
+	/// Every icon of omp's `/debug` menu (`DEBUG_TOOLS` in
+	/// `packages/coding-agent/src/debug/menu.ts`): its rows send these names.
+	#[test]
+	fn every_omp_debug_menu_icon_resolves() {
+		const NAMES: &[&str] = &[
+			"folder",
+			"gauge",
+			"flame",
+			"package",
+			"ram",
+			"list",
+			"computer",
+			"terminal",
+			"stethoscope",
+			"broadcast",
+			"wave",
+			"bug",
+			"export",
+			"eraser",
+		];
+		let missing: Vec<_> = NAMES.iter().filter(|n| named(n).is_none()).collect();
+		assert!(missing.is_empty(), "unresolved debug menu icons: {missing:?}");
+	}
+
 	/// Every name in omp's `SlashCommandIconName`
 	/// (`packages/tui/src/theme/symbols.ts`): each slash command sends one
 	/// (default `action`) for its autocomplete row.
