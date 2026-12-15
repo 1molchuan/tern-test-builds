@@ -3155,6 +3155,7 @@
 		width: 13px;
 		height: 13px;
 		color: var(--t4);
+		stroke: currentColor;
 	}
 	:scope .pk-scope.on .ico {
 		color: var(--t2);
@@ -4703,6 +4704,7 @@
 		width: 13px;
 		height: 13px;
 		color: var(--t4);
+		stroke: currentColor;
 	}
 	:scope .sf-prefs .pf .pf-nav .nav-row:hover {
 		background: var(--l1);

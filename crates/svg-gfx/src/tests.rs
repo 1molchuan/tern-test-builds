@@ -7,9 +7,10 @@ fn parsed(source: &str) -> Svg {
 }
 
 /// The commands `svg` draws into `rect`.
-fn recorded(svg: &Svg, rect: Rect) -> Scene {
+fn recorded(svg: &Svg, rect: Rect, tint: Option<&Paint>) -> Scene {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
-	svg.draw(&mut scene, rect, &Look::default());
+	let tint = tint.map(|paint| Tint { paints: TintPaints::All(paint), strokes_only: false });
+	svg.draw(&mut scene, rect, &Look { tint, ..Look::default() });
 	scene
 }
 
@@ -72,8 +73,8 @@ fn assert_same(left: &Scene, right: &Scene) {
 
 /// How many layers `svg` draws into its own canvas and the alphas of
 /// its solid fills and strokes.
-fn layers_and_alphas(svg: &Svg) -> (usize, Vec<f32>) {
-	let scene = recorded(svg, Rect::new(0.0, 0.0, 16.0, 16.0));
+fn layers_and_alphas(svg: &Svg, tint: Option<&Paint>) -> (usize, Vec<f32>) {
+	let scene = recorded(svg, Rect::new(0.0, 0.0, 16.0, 16.0), tint);
 	let mut layers = 0;
 	let mut alphas = Vec::new();
 	for i in 0..scene.command_count() {
@@ -89,38 +90,43 @@ fn layers_and_alphas(svg: &Svg) -> (usize, Vec<f32>) {
 
 #[test]
 fn an_opacity_over_one_primitive_draws_in_its_alpha() {
-	// Each drawing with its layers and its alphas.
+	let tint = Paint::Solid(Rgba::new(0.2, 0.4, 0.6, 0.8));
+	// Each drawing with its layers and its alphas, untinted and tinted.
 	let cases = [
-		// A translucent fill: no layer.
-		(r##"<path fill="#c70007" fill-opacity="0.5" d="M2 2h12v12H2z"/>"##, 0, vec![0.5]),
+		// A translucent fill: no layer, and a tint takes its opacity.
+		(r##"<path fill="#c70007" fill-opacity="0.5" d="M2 2h12v12H2z"/>"##, 0, vec![0.5], vec![0.4]),
 		// A group opacity over one stroke goes into the stroke.
 		(
 			r##"<g opacity="0.5"><path fill="none" stroke="#c70007" stroke-opacity="0.5" d="M2 2h12v12"/></g>"##,
 			0,
 			vec![0.25],
+			vec![0.2],
 		),
 		// As it does through a plain group.
 		(
 			r##"<g opacity="0.5"><g transform="translate(1 1)"><path fill="#c70007" d="M2 2h12v12H2z"/></g></g>"##,
 			0,
 			vec![0.5],
+			vec![0.4],
 		),
 		// A fill and a stroke under one opacity overlap: the layer stays.
 		(
 			r##"<g opacity="0.5"><path fill="#c70007" stroke="#000" d="M2 2h12v12H2z"/></g>"##,
 			1,
 			vec![1.0, 1.0],
+			vec![0.8, 0.8],
 		),
 	];
-	for (body, layers, alphas) in cases {
+	for (body, layers, own, tinted) in cases {
 		let mut svg = parsed(&format!(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">{body}</svg>"#
 		));
 		assert!(svg.flat.is_some(), "{body}");
-		let list = layers_and_alphas(&svg);
-		assert_eq!(list, (layers, alphas), "{body}");
+		let list = [layers_and_alphas(&svg, None), layers_and_alphas(&svg, Some(&tint))];
+		assert_eq!(list, [(layers, own), (layers, tinted)], "{body}");
 		svg.flat = None;
-		assert_eq!(layers_and_alphas(&svg), list, "{body}");
+		let tree = [layers_and_alphas(&svg, None), layers_and_alphas(&svg, Some(&tint))];
+		assert_eq!(tree, list, "{body}");
 	}
 }
 
@@ -130,7 +136,7 @@ fn a_plain_document_keeps_its_viewport_clip_and_fill() {
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M2 2h12v12H2z"/></svg>"#,
 	);
 	let rect = Rect::new(0.0, 0.0, 16.0, 16.0);
-	let scene = recorded(&svg, rect);
+	let scene = recorded(&svg, rect, None);
 	assert_eq!(scene.command_count(), 3);
 	assert!(scene.inspect_command(0, |c| matches!(c, RecordedCommand::PushClip(r, _) if r == rect)));
 	assert!(scene.inspect_command(1, |c| matches!(c, RecordedCommand::FillPath { .. })));
@@ -147,7 +153,7 @@ fn a_native_blend_uses_an_existing_ancestor_layer() {
 				</g></g>
 			</svg>"#,
 		));
-		let (layers, _) = layers_and_alphas(&svg);
+		let (layers, _) = layers_and_alphas(&svg, None);
 		assert_eq!(layers, 2, "{attrs}: only the ancestor and the blend need layers");
 	}
 }
@@ -161,18 +167,23 @@ fn the_flat_list_draws_what_the_tree_draws() {
 		r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="g"><stop offset="0" stop-color="#44cfff"/><stop offset="1" stop-color="#3b6cff"/></linearGradient><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs><g transform="matrix(0.5 0 0 0.5 1 2)"><path fill-opacity="0.45" d="M2 2h12v12H2z"/><g transform="rotate(30 8 8)" opacity="0.5"><path fill="#c70007" stroke="url(#g)" stroke-width="1.45" stroke-linecap="round" d="m3.5 8.5 3 3 6-7"/><path fill="none" stroke="#000" stroke-opacity="0.3" stroke-dasharray="2 1" d="M1 1h30"/></g></g><g filter="url(#f)"><path d="M1 12h3v3H1z"/></g><path paint-order="stroke" fill="#123456" stroke="#000" d="M40 40h4v4h-4z"/><path paint-order="stroke" fill="#123456" stroke="#000" d="M9 9h4v4H9z"/></svg>"##,
 	);
 	assert!(svg.flat.is_some());
+	let tint = Paint::Solid(Rgba::new(0.2, 0.4, 0.6, 0.8));
 	let rects = [
 		Rect::new(0.0, 0.0, 16.0, 16.0),
 		Rect::new(12.25, 7.5, 21.0, 13.0),
 		Rect::new(-3.0, 4.0, 3.0, 400.0),
 	];
-	let draws =
-		|svg: &Svg| -> Vec<Scene> { rects.iter().map(|&rect| recorded(svg, rect)).collect() };
+	let draws = |svg: &Svg| -> Vec<Scene> {
+		rects
+			.iter()
+			.flat_map(|&rect| [recorded(svg, rect, None), recorded(svg, rect, Some(&tint))])
+			.collect()
+	};
 	// A reveal ending on the last shape draws from the tree, all of it.
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let all = SvgReveal { drawn: svg.shapes(), progress: 0.0 };
 	svg.draw_revealed(&mut scene, rects[1], &Look::default(), all);
-	assert_same(&recorded(&svg, rects[1]), &scene);
+	assert_same(&recorded(&svg, rects[1], None), &scene);
 	let flat = draws(&svg);
 	svg.flat = None;
 	for (flat, tree) in flat.iter().zip(draws(&svg)) {
@@ -189,7 +200,7 @@ fn a_filter_wholly_outside_the_viewport_does_not_take_a_reveal_step() {
 			<rect x="5" y="6" width="10" height="12"/>
 		</svg>"#,
 	);
-	assert_eq!(svg.shapes(), 1);
+	assert_eq!(svg.shape_boxes(), &[Rect::new(5.0, 6.0, 10.0, 12.0)]);
 }
 
 #[test]
@@ -250,4 +261,77 @@ fn pattern_tiles_are_culled_to_the_svg_viewport() {
 	assert!(scene.inspect_command(0, |c| matches!(c, RecordedCommand::PushClip(_, _))));
 	assert!(scene.inspect_command(n - 1, |c| matches!(c, RecordedCommand::PopClip)));
 	assert!(n < 1000, "off-canvas pattern tiles must not be recorded");
+}
+
+fn solid_paints(scene: &Scene) -> Vec<(bool, Rgba)> {
+	(0..scene.command_count())
+		.filter_map(|index| {
+			scene.inspect_command(index, |command| match command {
+				RecordedCommand::FillPath { paint: Paint::Solid(color), .. } => Some((false, *color)),
+				RecordedCommand::StrokePath { paint: Paint::Solid(color), .. } => Some((true, *color)),
+				_ => None,
+			})
+		})
+		.collect()
+}
+
+#[test]
+fn per_shape_stroke_tints_use_local_object_boxes_and_leave_other_paint_alone() {
+	let mut svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24">
+			<g transform="translate(5 2)">
+				<rect x="1" y="2" width="4" height="6" fill="red" stroke="black"/>
+				<path d="M1 12H5" fill="none" stroke="blue"/>
+			</g>
+		</svg>"#,
+	);
+	assert_eq!(svg.shape_boxes(), &[Rect::new(1.0, 2.0, 4.0, 6.0), Rect::new(1.0, 12.0, 4.0, 0.0)]);
+	let paints = [Paint::Solid(Rgba::new(0.0, 1.0, 0.0, 1.0))];
+	let look = Look {
+		tint: Some(Tint { paints: TintPaints::PerShape(&paints), strokes_only: true }),
+		..Look::default()
+	};
+	let draw = |svg: &Svg| {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		svg.draw(&mut scene, Rect::new(0.0, 0.0, 32.0, 24.0), &look);
+		scene
+	};
+	let flat = draw(&svg);
+	svg.flat = None;
+	assert_same(&flat, &draw(&svg));
+	assert_eq!(solid_paints(&flat), [
+		(false, Rgba::new(1.0, 0.0, 0.0, 1.0)),
+		(true, Rgba::new(0.0, 1.0, 0.0, 1.0)),
+		(true, Rgba::new(0.0, 0.0, 1.0, 1.0)),
+	]);
+}
+
+#[test]
+fn a_revealed_image_shares_its_shape_tint_across_its_paths() {
+	let svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+			<rect x="1" y="1" width="3" height="3"/>
+			<image x="8" y="8" width="8" height="8" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='8'%20height='8'%3E%3Cpath%20d='M0%200H4V8H0Z'/%3E%3Cpath%20d='M4%200H8V8H4Z'/%3E%3C/svg%3E"/>
+			<rect x="20" y="20" width="3" height="3"/>
+		</svg>"#,
+	);
+	assert_eq!(svg.shape_boxes()[1], Rect::new(0.0, 0.0, 8.0, 8.0));
+	let red = Rgba::new(1.0, 0.0, 0.0, 1.0);
+	let blue = Rgba::new(0.0, 0.0, 1.0, 1.0);
+	let paints = [Paint::Solid(red), Paint::Solid(blue)];
+	let look = Look {
+		tint: Some(Tint { paints: TintPaints::PerShape(&paints), strokes_only: false }),
+		..Look::default()
+	};
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	svg.draw_revealed(&mut scene, Rect::new(0.0, 0.0, 24.0, 24.0), &look, SvgReveal {
+		drawn:    1,
+		progress: 0.5,
+	});
+	assert_eq!(solid_paints(&scene), [
+		(false, red),
+		(false, blue),
+		(false, blue),
+		(false, Rgba::WHITE)
+	]);
 }

@@ -29,6 +29,10 @@ html.side-collapsed #sidebar {
 	opacity: 0;
 	pointer-events: none;
 }
+/* the active row's icon strokes the shell's accent gradient (#ag); kit's base.css skins the rows */
+.nav-row.on .ico {
+	stroke: url(#ag);
+}
 .side-card {
 	border-radius: 12px;
 	padding: 12px 12px 11px;

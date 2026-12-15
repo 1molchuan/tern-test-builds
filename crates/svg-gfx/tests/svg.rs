@@ -7,7 +7,7 @@ use stencil_gfx::{
 	GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Paint, Radii, Rect, Renderer, Scene,
 };
 use stencil_svg::{ImageKind, Options, Pixels, RasterImage, Tree};
-use stencil_svg_gfx::{Look, Svg, SvgReveal};
+use stencil_svg_gfx::{Look, Svg, SvgReveal, Tint, TintPaints};
 
 #[path = "../../../tools/oracle/native/svg-bench.rs"]
 mod oracle_bench;
@@ -108,14 +108,14 @@ fn render_svg(source: &str) -> Image {
 	render_with_look(source, &Look::default())
 }
 
-fn render_with_look(source: &str, look: &Look) -> Image {
+fn render_with_look(source: &str, look: &Look<'_>) -> Image {
 	let tree = Arc::new(Tree::from_str(source, &Options::default()).unwrap());
 	let svg = Svg::new(tree);
 	let gpu = Gpu::new().unwrap();
 	render_look(&gpu, &mut Renderer::new(&gpu), &svg, look)
 }
 
-fn render_look(gpu: &Gpu, renderer: &mut Renderer, svg: &Svg, look: &Look) -> Image {
+fn render_look(gpu: &Gpu, renderer: &mut Renderer, svg: &Svg, look: &Look<'_>) -> Image {
 	let size = svg.size();
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), look);
@@ -483,12 +483,14 @@ fn svg_blends_do_not_read_the_scene_backdrop() {
 	let mut renderer = Renderer::new(&gpu);
 	let rect = Rect::new(0.0, 0.0, 24.0, 24.0);
 	let background = Paint::Solid(Rgba::new(1.0, 0.0, 1.0, 1.0));
+	let tints =
+		[Paint::Solid(Rgba::new(1.0, 1.0, 0.0, 1.0)), Paint::Solid(Rgba::new(0.0, 1.0, 1.0, 1.0))];
 	let cases = [
 		(
 			"screen",
 			"blue",
 			[255, 255, 128, 255],
-			&[(false, [128, 0, 255, 255]), (true, [128, 0, 255, 255])][..],
+			&[(false, [128, 0, 255, 255]), (true, [128, 128, 255, 255])][..],
 		),
 		("multiply", "cyan", [128, 255, 0, 255], &[(false, [128, 128, 255, 255])][..]),
 	];
@@ -507,8 +509,9 @@ fn svg_blends_do_not_read_the_scene_backdrop() {
 			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fill(rect, Radii::ZERO, &background);
 			if revealed {
-				let reveal = SvgReveal { drawn: 2, progress: 0.0 };
-				svg.draw_revealed(&mut scene, rect, &Look::default(), reveal);
+				let tint = Tint { paints: TintPaints::PerShape(&tints), strokes_only: false };
+				let look = Look { tint: Some(tint), ..Look::default() };
+				svg.draw_revealed(&mut scene, rect, &look, SvgReveal { drawn: 2, progress: 0.0 });
 			} else {
 				svg.draw(&mut scene, rect, &Look::default());
 			}

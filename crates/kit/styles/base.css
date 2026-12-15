@@ -708,10 +708,6 @@ body > .pop.closing {
 		background: var(--sel-bg);
 		color: var(--t1);
 		box-shadow: var(--sel-shadow);
-		/* the plate is the one marker: the icon steps up a tier with the label, as under the pointer */
-		.ico {
-			color: var(--t2);
-		}
 		/* the card's own shadow would replace the theme's focus ring */
 		&:focus-visible {
 			box-shadow:
