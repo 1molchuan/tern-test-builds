@@ -173,6 +173,18 @@ fn show(app: &mut Tern, root: PathBuf, id: &str) -> bool {
 	true
 }
 
+/// Whether every lookup asked came back (`media wait` waits for it).
+#[cfg(desktop)]
+pub const fn settled(app: &Tern) -> bool {
+	app.surface_commits.asked.is_empty()
+}
+
+/// No lookups run off desktop.
+#[cfg(not(desktop))]
+pub const fn settled(_app: &Tern) -> bool {
+	true
+}
+
 /// Hands lookup `id`'s answer to surface `surface` of pane `pane`, when its
 /// view is still there.
 fn give(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, card: Option<CommitCard>) -> bool {

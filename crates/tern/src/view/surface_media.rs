@@ -1323,11 +1323,13 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
 ///
 /// Every viewer loaded and settled (decoded, parsed with its
 /// files, its page loaded; or shows a card), every file named was read
-/// ahead ([`snap`]) and every file a view asked to read came back
-/// ([`super::surface_read`]): what `media wait` waits for.
+/// ahead ([`snap`]), every file a view asked to read came back
+/// ([`super::surface_read`]) and every commit a view asked about was
+/// looked up ([`super::surface_commit`]): what `media wait` waits for.
 pub fn settled(app: &Tern) -> bool {
 	lightbox::settled(app)
 		&& super::surface_read::settled(app)
+		&& super::surface_commit::settled(app)
 		&& app.surface_media.snaps.is_empty()
 		&& app.surface_media.hosted.iter().all(|h| {
 			h.load == Load::Done
@@ -1341,7 +1343,7 @@ pub fn settled(app: &Tern) -> bool {
 pub enum Script {
 	/// Waits until every surface media viewer, and the lightbox's picture or
 	/// model, loaded and settled, and every file a surface asked to read
-	/// came back.
+	/// and every commit it asked about came back.
 	///
 	/// Its file read and decoded, a model with its sibling files, a card
 	/// shown ([`settled`], [`lightbox::settled`]).
