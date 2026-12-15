@@ -1,0 +1,45 @@
+# Copied from oh-my-pi's `crates/voice` (https://github.com/can1357/oh-my-pi); sync `src/` by copying it
+# from there. Workspace-inherited fields are spelled out because `vendor/*` sits outside Tern's workspace.
+[package]
+name = "omp-voice"
+version = "19.6.1"
+edition = "2024"
+license = "MIT"
+authors = ["Stencil Labs, Inc."]
+homepage = "https://omp.sh/"
+repository = "https://github.com/can1357/oh-my-pi"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1"
+flume = "0.12"
+opus = "0.4.0"
+parking_lot = "0.12.5"
+rtc = { version = "0.21.1", default-features = false }
+tokio = { version = "1", features = ["full"] }
+webrtc = "0.21.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# dlopen/dlsym for the PulseAudio and ALSA backends: no link-time dependency
+# on libpulse/libasound.
+libc = "0.2.191"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.62.2", features = [
+   "Win32_Devices_FunctionDiscovery",
+   "Win32_Foundation",
+   "Win32_Media_Audio",
+   "Win32_Media_Multimedia",
+   "Win32_System_Com",
+   "Win32_System_Com_StructuredStorage",
+   "Win32_System_Variant",
+   "Win32_UI_Shell_PropertiesSystem",
+] }
+windows-sys = { version = "0.61", features = [
+   "Win32_Foundation",
+   "Win32_Media_Audio",
+   "Win32_Media_Multimedia",
+   "Win32_System_Com",
+   "Win32_System_Threading",
+] }
