@@ -4304,6 +4304,11 @@
 		.sf-col[data-role='omp.jobs.out'] {
 			gap: 6px;
 		}
+		.sf-ansi[data-role='omp.jobs.output'] {
+			border-radius: 0;
+			background: none;
+			box-shadow: none;
+		}
 		.sf-row[data-role='omp.jobs.source'] {
 			flex-wrap: nowrap;
 			align-items: center;
@@ -4393,8 +4398,15 @@
 		.sf-col[data-role='omp.jobs.widget'] {
 			padding: 8px 10px;
 			border-radius: 8px;
-			background: var(--bg-1);
+			background: var(--bg-3);
 			box-shadow: inset 0 0 0 1px var(--l1);
+		}
+		/* the command, its output and the job's widgets read on the pane's own ground, the
+		   background the theme's syntax and output colors are tuned for: paper on the glass in
+		   light, the terminal's dark in dark. An ink wash over the glass (--bg-4) dims that
+		   ground toward the ink and the colored code with it */
+		.sf-col[data-role='omp.jobs.run'] {
+			background: var(--bg-3);
 		}
 		/* no jobs: what the sheet is for, centered */
 		.sf-col[data-role='omp.jobs.empty'] {
