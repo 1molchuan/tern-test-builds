@@ -120,11 +120,10 @@
 	:scope [data-role^='omp.assistant'] > .sf-md .md p {
 		margin: 0 0 10px;
 	}
-	/* the reply's last block leaves the space after it to the block gap, including when its
-	   hover footer follows `.sf-md` */
+	/* No trailing paragraph margin before the next block, a hover footer or a work head. */
 	:scope
 		[data-role^='omp.assistant']
-		> .sf-md:is(:last-child, :has(+ [data-role='omp.turn.usage']))
+		> .sf-md:is(:last-child, :has(+ [data-role='omp.turn.usage']), :has(+ .sf-work-head))
 		.md:last-child
 		> *:last-child {
 		margin-bottom: 0;
