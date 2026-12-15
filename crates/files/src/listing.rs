@@ -50,7 +50,7 @@ impl Flags {
 	/// Ignored by git (`.gitignore`s, `info/exclude`, `core.excludesFile`),
 	/// or inside an ignored folder.
 	pub const IGNORED: u8 = 1;
-	/// Entry carries `size`, `mtime` and `mode` metadata.
+	/// Entry carries `size`, `mtime`, `btime` and `mode` metadata.
 	pub const META: u8 = 8;
 
 	/// Whether `bit` is set.
@@ -70,6 +70,9 @@ struct Rec {
 	size:  u64,
 	/// Modification time in Unix seconds (valid when `flags.has(Flags::META)`).
 	mtime: i64,
+	/// Creation time in Unix seconds (valid when `flags.has(Flags::META)`;
+	/// 0 where the file system keeps none).
+	btime: i64,
 	/// POSIX permission mode bits (valid when `flags.has(Flags::META)`).
 	mode:  u32,
 	/// What it is.
@@ -91,6 +94,9 @@ pub struct EntryRef<'a> {
 	pub size:  u64,
 	/// Modification time in Unix seconds (when `flags.has(Flags::META)`).
 	pub mtime: i64,
+	/// Creation time in Unix seconds (when `flags.has(Flags::META)`; 0
+	/// where the file system keeps none).
+	pub btime: i64,
 	/// POSIX permission mode bits (when `flags.has(Flags::META)`).
 	pub mode:  u32,
 }
@@ -113,7 +119,7 @@ impl Listing {
 	/// Appends an entry (call [`sort`](Self::sort) after pushing out of
 	/// order).
 	pub fn push(&mut self, name: &[u8], kind: Kind, flags: Flags) {
-		self.push_meta(name, kind, flags, 0, 0, 0);
+		self.push_meta(name, kind, flags, 0, 0, 0, 0);
 	}
 
 	/// Appends an entry with metadata (call [`sort`](Self::sort) after pushing
@@ -125,6 +131,7 @@ impl Listing {
 		flags: Flags,
 		size: u64,
 		mtime: i64,
+		btime: i64,
 		mode: u32,
 	) {
 		self.entries.push(Rec {
@@ -132,11 +139,17 @@ impl Listing {
 			len: name.len() as u32,
 			size,
 			mtime,
+			btime,
 			mode,
 			kind,
 			flags,
 		});
 		self.names.extend_from_slice(name);
+	}
+
+	/// Appends a copy of another listing's entry.
+	fn push_entry(&mut self, e: EntryRef<'_>) {
+		self.push_meta(e.name, e.kind, e.flags, e.size, e.mtime, e.btime, e.mode);
 	}
 
 	/// Sorts the entries into [`sort::order`] (names are rewritten in entry
@@ -179,6 +192,7 @@ impl Listing {
 			flags: rec.flags,
 			size:  rec.size,
 			mtime: rec.mtime,
+			btime: rec.btime,
 			mode:  rec.mode,
 		}
 	}
@@ -228,7 +242,7 @@ impl Listing {
 				},
 				Ordering::Greater => {
 					let b = new.get(j);
-					added.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
+					added.push_entry(b);
 					j += 1;
 				},
 				Ordering::Equal => {
@@ -237,9 +251,10 @@ impl Listing {
 						|| a.flags != b.flags
 						|| a.size != b.size
 						|| a.mtime != b.mtime
+						|| a.btime != b.btime
 						|| a.mode != b.mode
 					{
-						added.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
+						added.push_entry(b);
 					}
 					(i, j) = (i + 1, j + 1);
 				},
@@ -280,18 +295,16 @@ impl Listing {
 				Ordering::Less => {
 					let a = self.get(i);
 					if !gone(a) {
-						out.push_meta(a.name, a.kind, a.flags, a.size, a.mtime, a.mode);
+						out.push_entry(a);
 					}
 					i += 1;
 				},
 				Ordering::Greater => {
-					let b = added.get(j);
-					out.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
+					out.push_entry(added.get(j));
 					j += 1;
 				},
 				Ordering::Equal => {
-					let b = added.get(j);
-					out.push_meta(b.name, b.kind, b.flags, b.size, b.mtime, b.mode);
+					out.push_entry(added.get(j));
 					(i, j) = (i + 1, j + 1);
 				},
 			}
@@ -334,7 +347,7 @@ pub fn read(
 }
 
 /// Like [`read`], additionally reading per-entry metadata (`size`, `mtime`,
-/// `mode`) and setting [`Flags::META`].
+/// `btime`, `mode`) and setting [`Flags::META`].
 ///
 /// # Errors
 /// The folder can't be read (missing, permission, not a folder).
@@ -412,15 +425,9 @@ fn read_inner(
 				}
 				flags |= Flags::META;
 				let size = if kind.is_dir() { 0 } else { m.len() };
-				let mtime = m
-					.modified()
-					.ok()
-					.and_then(|t| match t.duration_since(std::time::UNIX_EPOCH) {
-						Ok(d) => i64::try_from(d.as_secs()).ok(),
-						Err(e) => i64::try_from(e.duration().as_secs()).ok().map(|s| -s),
-					})
-					.unwrap_or(0);
-				out.push_meta(&name, kind, Flags(flags), size, mtime, mode);
+				let mtime = unix_secs(m.modified());
+				let btime = unix_secs(m.created());
+				out.push_meta(&name, kind, Flags(flags), size, mtime, btime, mode);
 			} else {
 				out.push(&name, kind, Flags(flags));
 			}
@@ -433,6 +440,19 @@ fn read_inner(
 	}
 	out.sort();
 	Ok(out)
+}
+
+/// A file time in Unix seconds (0 when the platform or file system keeps
+/// none).
+#[cfg(native)]
+fn unix_secs(time: std::io::Result<std::time::SystemTime>) -> i64 {
+	time
+		.ok()
+		.and_then(|t| match t.duration_since(std::time::UNIX_EPOCH) {
+			Ok(d) => i64::try_from(d.as_secs()).ok(),
+			Err(e) => i64::try_from(e.duration().as_secs()).ok().map(|s| -s),
+		})
+		.unwrap_or(0)
 }
 
 /// POSIX mode bits of `meta` (0 on non-Unix).

@@ -230,7 +230,7 @@ pub fn select_only(app: &mut Tern, i: usize) {
 }
 
 /// After the cursor moved to `i`: redraw, keep it in view and focused.
-fn after_move(app: &mut Tern, i: usize) {
+pub(super) fn after_move(app: &mut Tern, i: usize) {
 	super::sync(app);
 	let focus = has_focus(app) || app.ui.focused().is_none();
 	if focus && let Some(node) = row_node(app, i) {
@@ -681,6 +681,10 @@ fn tree_key(app: &mut Tern, key: Key, m: Modifiers, now: f64) -> bool {
 			{
 				step(app, to, shift);
 			}
+			true
+		},
+		Key::Down | Key::Up if cmd && shift && !alt && super::order::manual(app) => {
+			super::order::move_selection(app, key == Key::Down);
 			true
 		},
 		Key::Up if cmd => {

@@ -1018,6 +1018,13 @@
 	background-color: rgb(from var(--accent) r g b/5%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
 }
+/* a drop between siblings (Sort by Manual): a line along the row's top or bottom edge where the dragged rows land */
+.ft-row.ins-above {
+	box-shadow: inset 0 2px 0 rgb(from var(--accent) r g b/60%);
+}
+.ft-row.ins-below {
+	box-shadow: inset 0 -2px 0 rgb(from var(--accent) r g b/60%);
+}
 
 /* the path line (rows.rs path): the folders the scrolled rows sit in, one row tall over the body's top, outermost
    first, each a crumb (its separator and its name). The outer folders give way first, down to an ellipsis, so the

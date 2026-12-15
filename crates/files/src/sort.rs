@@ -2,13 +2,77 @@
 //!
 //! Folders first, then names compared
 //! case-insensitively and naturally (`file2` < `file10`), ties broken by the
-//! raw bytes so the order is total. Files and the pickers share it.
+//! raw bytes so the order is total. Files and the pickers share it. A view
+//! may show a folder's entries by another key ([`By`]); folders still come
+//! first, and the listing and the tree keep this order underneath.
 
 use std::cmp::Ordering;
+
+/// What a view sorts a folder's entries by (folders always come first).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum By {
+	/// The names ([`natural_cmp`]).
+	#[default]
+	Name,
+	/// Modification time (needs listings with metadata).
+	Modified,
+	/// Creation time (needs listings with metadata; 0 where the file
+	/// system keeps none, so those fall back to their names).
+	Created,
+	/// The order the user arranged ([`crate::model::Tree::set_ranks`]);
+	/// entries never placed follow by name.
+	Manual,
+}
+
+impl By {
+	/// Whether sorting by it needs per-entry metadata in the listings.
+	pub const fn needs_meta(self) -> bool {
+		matches!(self, Self::Modified | Self::Created)
+	}
+}
 
 /// Folders first, then [`natural_cmp`] on the names.
 pub fn order(a_dir: bool, a: &[u8], b_dir: bool, b: &[u8]) -> Ordering {
 	b_dir.cmp(&a_dir).then_with(|| natural_cmp(a, b))
+}
+
+/// One entry's sort keys, for [`ordered`].
+#[derive(Clone, Copy, Debug)]
+pub struct Keys<'a> {
+	/// A folder.
+	pub dir:   bool,
+	/// Its name.
+	pub name:  &'a [u8],
+	/// Modification time (Unix seconds).
+	pub mtime: i64,
+	/// Creation time (Unix seconds; 0 when unknown).
+	pub btime: i64,
+	/// Its place in the folder's manual order.
+	pub rank:  Option<u32>,
+}
+
+/// Folders first, then `by` (reversed when `descending`; a manual order
+/// has no direction), ties broken by the names.
+pub fn ordered(by: By, descending: bool, a: &Keys<'_>, b: &Keys<'_>) -> Ordering {
+	b.dir.cmp(&a.dir).then_with(|| {
+		let key = match by {
+			By::Name => natural_cmp(a.name, b.name),
+			By::Modified => a.mtime.cmp(&b.mtime),
+			By::Created => a.btime.cmp(&b.btime),
+			By::Manual => match (a.rank, b.rank) {
+				(Some(x), Some(y)) => x.cmp(&y),
+				(Some(_), None) => Ordering::Less,
+				(None, Some(_)) => Ordering::Greater,
+				(None, None) => Ordering::Equal,
+			},
+		};
+		let key = if descending && by != By::Manual {
+			key.reverse()
+		} else {
+			key
+		};
+		key.then_with(|| natural_cmp(a.name, b.name))
+	})
 }
 
 /// Case-folded natural compare of two names (raw bytes, UTF-8 or not):

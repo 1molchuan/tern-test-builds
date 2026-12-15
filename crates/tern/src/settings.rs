@@ -1074,6 +1074,36 @@ pub const MIN_TREE_WIDTH: u16 = 180;
 /// window).
 pub const MAX_TREE_WIDTH: u16 = 560;
 
+/// What the Files pane sorts each folder's entries by
+/// ([`FileTreeSettings::sort`]); folders always come first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesSort {
+	/// Names, naturally (`file2` before `file10`).
+	#[default]
+	Name,
+	/// When each entry last changed.
+	Modified,
+	/// When each entry was made (where the file system records it).
+	Created,
+	/// The order the user dragged them into, kept per folder
+	/// (`filetree::persist`); entries never placed follow by name.
+	Manual,
+}
+
+impl FilesSort {
+	/// The tree model's key.
+	pub const fn by(self) -> stencil_files::sort::By {
+		use stencil_files::sort::By;
+		match self {
+			Self::Name => By::Name,
+			Self::Modified => By::Modified,
+			Self::Created => By::Created,
+			Self::Manual => By::Manual,
+		}
+	}
+}
+
 /// The Files pane (`view::files`): whether it shows and what it lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1090,6 +1120,10 @@ pub struct FileTreeSettings {
 	pub search_ignored: bool,
 	/// Chains of single-folder folders show as one row.
 	pub compact:        bool,
+	/// What each folder's entries sort by.
+	pub sort:           FilesSort,
+	/// Z, newest or last first (no effect on [`FilesSort::Manual`]).
+	pub descending:     bool,
 	/// The tree reveals the active editor block's file.
 	pub reveal:         bool,
 	/// A single click glimpses a file (`session::glimpse`); off, it only
@@ -1109,6 +1143,8 @@ impl Default for FileTreeSettings {
 			ignored:        true,
 			search_ignored: false,
 			compact:        true,
+			sort:           FilesSort::Name,
+			descending:     false,
 			reveal:         true,
 			preview_click:  true,
 			view_tabs:      true,

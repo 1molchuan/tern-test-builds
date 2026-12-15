@@ -20,6 +20,14 @@
 //! folder opens it; within 24 px of the body's top or bottom edge it
 //! scrolls.
 //!
+//! **Between siblings** (Sort by Manual). A Files drag of rows from one
+//! folder, all folders or all files, over a row of that folder and kind
+//! drops beside it ([`gap`]: a file row's upper or lower half; a folder
+//! row's top or bottom quarter, its middle still taking the drop into it):
+//! the rows take that place in the folder's manual order
+//! ([`filetree::reorder`]), and the row wears `.ins-above` / `.ins-below`
+//! meanwhile.
+//!
 //! **Onto a terminal pane** ([`attach_pane_body`]). Files from anywhere,
 //! or a Files drag of the pane's host, land in the zones a dragged pane
 //! does ([`panedrag::edge_at`]): toward an edge they open in file blocks
@@ -52,7 +60,7 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_files::{model::NodeIx, ops::Op};
+use stencil_files::{model::NodeIx, ops::Op, proto::rel_of};
 use stencil_kit::{
 	Selection,
 	drag::{self, Arm, AutoScroll, Axis},
@@ -142,6 +150,23 @@ enum Highlight {
 	Body,
 	/// Mounted row `usize`.
 	Row(usize),
+	/// The gap before (`false`) or after (`true`) mounted row `usize`.
+	Insert(usize, bool),
+}
+
+/// The classes [`light`] puts on a drop target.
+const LIT: [&str; 3] = ["drop", "ins-above", "ins-below"];
+
+/// A drop between siblings (Sort by Manual).
+struct Reorder {
+	/// Their folder.
+	dir:    NodeIx,
+	/// The dragged rows' entries, in row order.
+	moving: Vec<NodeIx>,
+	/// The row they land beside.
+	anchor: NodeIx,
+	/// After it (else before).
+	after:  bool,
 }
 
 /// Where a drop into the tree lands.
@@ -153,13 +178,22 @@ struct Target {
 	lit:    Option<Highlight>,
 	/// The hovered folder when closed (springs open).
 	closed: Option<NodeIx>,
+	/// A drop between siblings instead of into `dir`.
+	order:  Option<Reorder>,
 }
 
 /// Drop metadata mirrored onto a mounted `.ft-row` node for synchronous
 /// `DragOver`.
 #[derive(Clone)]
 pub(super) struct RowDropTarget {
-	pub dir: PathBuf,
+	/// The folder a drop on it lands in (its own, or a file's).
+	pub dir:     PathBuf,
+	/// The entry it shows (a compact chain's first folder).
+	pub path:    PathBuf,
+	/// A folder's row.
+	pub dir_row: bool,
+	/// An open folder's row (its children follow it).
+	pub open:    bool,
 }
 
 /// Drop metadata mirrored onto a `.ft-seg` path crumb for synchronous
@@ -189,6 +223,10 @@ struct DragMeta {
 	root_path:    Option<PathBuf>,
 	current_host: HostId,
 	panes:        stencil_hash::HashMap<u64, PaneDropMeta>,
+	/// The folder holding every row the Files drag carries and whether they
+	/// are folders, when they may drop between their siblings
+	/// ([`dragged_siblings`]).
+	siblings:     Option<(PathBuf, bool)>,
 }
 
 /// Mirrors the current tree, session and pane drop capabilities onto
@@ -209,14 +247,103 @@ pub(super) fn sync_meta(app: &mut Tern) {
 			upload_ok,
 		});
 	}
+	let siblings = app.tree.drag.session.as_ref().and_then(|s| {
+		let root = root.filter(|r| r.key.host == s.host)?;
+		let (dir, _, kind) = dragged_siblings(app, &s.paths)?;
+		Some((root.abs(&root.shown().0.rel(dir)), kind))
+	});
 	let meta = DragMeta {
 		session: app.tree.drag.session.clone(),
 		root_host: root.map(|r| r.key.host),
 		root_path: root.map(|r| r.key.path.clone()),
 		current_host: app.session.current_host(),
 		panes,
+		siblings,
 	};
 	app.ui.set_state(app.ui.root(), meta);
+}
+
+/// The dragged rows `paths` as entries of one folder of the shown root, in
+/// row order, with that folder and whether they are folders: `None` unless
+/// the tree shows a manual order and they are all folders or all files of
+/// one folder.
+fn dragged_siblings(app: &Tern, paths: &[PathBuf]) -> Option<(NodeIx, Vec<NodeIx>, bool)> {
+	if !super::order::manual(app) {
+		return None;
+	}
+	let root = app.session.files.root()?;
+	let (tree, flat, _) = root.shown();
+	let mut moving = paths
+		.iter()
+		.map(|p| tree.resolve(&rel_of(&root.key.path, p)?))
+		.collect::<Option<Vec<_>>>()?;
+	let first = *moving.first()?;
+	let (dir, kind) = (tree.parent(first), tree.kind(first).is_dir());
+	if dir == NodeIx::NONE
+		|| moving
+			.iter()
+			.any(|&m| tree.parent(m) != dir || tree.kind(m).is_dir() != kind)
+	{
+		return None;
+	}
+	moving.sort_by_key(|&m| flat.find(tree, m));
+	Some((dir, moving, kind))
+}
+
+/// Where a drop at `y` over a row `top`..`top + h` lands among its
+/// siblings: before it (`Some(false)`), after it (`Some(true)`), or `None`
+/// (into a folder). A file's row splits in halves; a folder's keeps its
+/// middle half for the drop into it, and an open one its lower part too
+/// (its children show there).
+fn gap(y: f32, top: f32, h: f32, dir: bool, open: bool) -> Option<bool> {
+	match drag::row_zone(y, top, h, if dir { 0.5 } else { 0.0 }) {
+		drag::Zone::Before => Some(false),
+		drag::Zone::After if !open => Some(true),
+		_ => None,
+	}
+}
+
+/// Whether a drag over element `node` at `y` drops between its row's
+/// siblings ([`DragMeta::siblings`]): the row is of the dragged rows'
+/// folder and kind and not one of them, and the pointer is in its [`gap`].
+fn reorder_doc(doc: &Document, meta: &DragMeta, node: NodeId, y: f32) -> bool {
+	let (Some((dir, kind)), Some(s)) = (&meta.siblings, &meta.session) else {
+		return false;
+	};
+	let Some(row) = doc.closest(node, ".ft-row") else {
+		return false;
+	};
+	let Some(t) = doc.state::<RowDropTarget>(row) else {
+		return false;
+	};
+	let r = doc.rect_now(row).raw();
+	t.path.parent() == Some(dir.as_path())
+		&& t.dir_row == *kind
+		&& !s.paths.contains(&t.path)
+		&& gap(y, r.y, r.h, t.dir_row, t.open).is_some()
+}
+
+/// The drop between siblings at row `i` for a pointer at `y`, when the
+/// Files drag may land there ([`reorder_doc`]'s rule).
+fn reorder_at(app: &Tern, i: usize, y: f32) -> Option<Reorder> {
+	let s = app.tree.drag.session.as_ref()?;
+	let root = app.session.files.root()?;
+	if s.host != root.key.host {
+		return None;
+	}
+	let (dir, moving, kind) = dragged_siblings(app, &s.paths)?;
+	let (tree, flat, _) = root.shown();
+	let r = flat.get(i)?;
+	if tree.parent(r.node) != dir
+		|| tree.kind(r.node).is_dir() != kind
+		|| moving.contains(&r.node)
+	{
+		return None;
+	}
+	let el = super::items(app).and_then(|items| app.ui.item_element(items, i))?;
+	let rect = app.ui.rect_now(el).raw();
+	let after = gap(y, rect.y, rect.h, kind, kind && tree.is_open(r.tail))?;
+	Some(Reorder { dir, moving, anchor: r.node, after })
 }
 
 /// Mounts drop handling on the tree and the document-level listeners of a
@@ -404,8 +531,12 @@ fn tree_over(doc: &mut Document, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
-	let dir = target_dir_doc(doc, &meta, ev.target);
-	let op = dir.and_then(|dir| answer_doc(&meta, &src, dir, ev.allowed, ev.mods));
+	let op = if reorder_doc(doc, &meta, ev.target, ev.y) {
+		ev.allowed.contains(DropOp::Move).then_some(DropOp::Move)
+	} else {
+		let dir = target_dir_doc(doc, &meta, ev.target);
+		dir.and_then(|dir| answer_doc(&meta, &src, dir, ev.allowed, ev.mods))
+	};
 	ev.set_drop_operation(op);
 	let pt = Vec2::new(ev.x, ev.y);
 	let mods = ev.mods;
@@ -420,7 +551,7 @@ fn tree_over_apply(app: &mut Tern, pt: Vec2, mods: Modifiers, ev_target: NodeId,
 	d.pointer = pt;
 	d.mods = mods;
 	edge_scroll(app, pt.y);
-	let target = target_at(app, ev_target).filter(|_| accepted);
+	let target = target_at(app, ev_target, pt.y).filter(|_| accepted);
 	light(app, target.as_ref().and_then(|t| t.lit));
 	spring(app, target.and_then(|t| t.closed));
 }
@@ -476,8 +607,9 @@ fn target_dir_doc<'a>(doc: &'a Document, meta: &'a DragMeta, node: NodeId) -> Op
 	Some(root_path)
 }
 
-/// The folder a drop on element `node` lands in.
-fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
+/// The folder a drop on element `node` at `y` lands in, or the gap between
+/// siblings it takes.
+fn target_at(app: &Tern, node: NodeId, y: f32) -> Option<Target> {
 	let root = app.session.files.root()?;
 	let items = super::items(app)?;
 	let row = app.ui.item_index(items, node).or_else(|| {
@@ -494,14 +626,26 @@ fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
 			dir:    root.key.path.clone(),
 			lit:    Some(Highlight::Body),
 			closed: None,
+			order:  None,
 		});
 	};
+	if let Some(i) = row
+		&& let Some(order) = reorder_at(app, i, y)
+	{
+		return Some(Target {
+			dir:    root.abs(&tree.rel(order.dir)),
+			lit:    Some(Highlight::Insert(i, order.after)),
+			closed: None,
+			order:  Some(order),
+		});
+	}
 	if tree.kind(r.tail).is_dir() {
 		let i = row?;
 		return Some(Target {
 			dir:    root.abs(&tree.rel(r.tail)),
 			lit:    Some(Highlight::Row(i)),
 			closed: (!tree.is_open(r.tail)).then_some(r.tail),
+			order:  None,
 		});
 	}
 	let parent = tree.parent(r.node);
@@ -510,44 +654,55 @@ fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
 	} else {
 		flat.find(tree, parent).map(Highlight::Row)
 	};
-	Some(Target { dir: root.abs(&tree.rel(parent)), lit, closed: None })
+	Some(Target { dir: root.abs(&tree.rel(parent)), lit, closed: None, order: None })
 }
 
-/// Moves the `.drop` highlight to `target` (a row or the body), or clears it.
+/// Moves the highlight to `target` (`.drop` on a row or the body, or a
+/// row's `.ins-above` / `.ins-below`), or clears it.
 fn light(app: &mut Tern, target: Option<Highlight>) {
-	let node = match target {
+	let row = |app: &Tern, i: usize| {
+		super::items(app).and_then(|items| app.ui.item_element(items, i))
+	};
+	let (node, class) = match target {
 		Some(Highlight::Body) => {
 			let body = super::body(app);
-			(body != NodeId::default()).then_some(body)
+			((body != NodeId::default()).then_some(body), LIT[0])
 		},
-		Some(Highlight::Row(i)) => super::items(app).and_then(|items| app.ui.item_element(items, i)),
-		None => None,
+		Some(Highlight::Row(i)) => (row(app, i), LIT[0]),
+		Some(Highlight::Insert(i, after)) => (row(app, i), LIT[if after { 2 } else { 1 }]),
+		None => (None, LIT[0]),
 	};
 	if let Some(new) = node {
 		let was_lit = std::mem::replace(&mut app.tree.drag.lit, true);
-		if was_lit && app.ui.has_class(new, "drop") {
+		if was_lit && app.ui.has_class(new, class) {
 			return;
 		}
-		clear_lit(app, Some(new));
-		app.ui.add_class(new, "drop");
+		clear_lit(app, Some((new, class)));
+		app.ui.add_class(new, class);
 	} else if std::mem::take(&mut app.tree.drag.lit) {
 		clear_lit(app, None);
 	}
 }
 
-/// Removes `.drop` from the body and any mounted row other than `keep`.
-fn clear_lit(app: &mut Tern, keep: Option<NodeId>) {
+/// Removes the [`LIT`] classes from the body and the mounted rows, all but
+/// `keep`'s.
+fn clear_lit(app: &mut Tern, keep: Option<(NodeId, &str)>) {
+	let unlit = |app: &mut Tern, node: NodeId| {
+		for class in LIT {
+			if keep != Some((node, class)) && app.ui.has_class(node, class) {
+				app.ui.remove_class(node, class);
+			}
+		}
+	};
 	let body = super::body(app);
-	if body != NodeId::default() && Some(body) != keep && app.ui.has_class(body, "drop") {
-		app.ui.remove_class(body, "drop");
+	if body != NodeId::default() {
+		unlit(app, body);
 	}
 	if let Some(items) = super::items(app) {
 		let mut i = 0;
 		while i < app.ui.children(items).len() {
 			let child = app.ui.children(items)[i];
-			if Some(child) != keep && app.ui.has_class(child, "drop") {
-				app.ui.remove_class(child, "drop");
-			}
+			unlit(app, child);
 			i += 1;
 		}
 	}
@@ -617,7 +772,7 @@ fn tick(app: &mut Tern) {
 		let lit = app
 			.ui
 			.hit_test(x, y)
-			.and_then(|n| target_at(app, n))
+			.and_then(|n| target_at(app, n, y))
 			.and_then(|t| t.lit);
 		if app.tree.drag.lit {
 			light(app, lit);
@@ -663,7 +818,7 @@ fn tree_drop(
 		return;
 	}
 	let node = app.ui.hit_test(x, y).unwrap_or(ev_target);
-	let target = target_at(app, node);
+	let target = target_at(app, node, y);
 	let mods = app.tree.drag.mods;
 	app.tree.drag.over = false;
 	clear_hover(app);
@@ -671,6 +826,12 @@ fn tree_drop(
 		finish_tree(app, drag::Finish::Cancel(None));
 		return;
 	};
+	if let Some(order) = target.order {
+		filetree::reorder(&mut app.session, order.dir, &order.moving, order.anchor, order.after);
+		finish_tree(app, drag::Finish::Commit(None));
+		app.render_files();
+		return;
+	}
 	let Some(root) = app.session.files.root() else {
 		return;
 	};

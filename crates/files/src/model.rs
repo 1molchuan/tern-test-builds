@@ -14,6 +14,10 @@
 //!   subtree in, collapsing removes its range, and a folder's refresh rewrites
 //!   only its own range. Chains of folders that each hold one folder show as
 //!   one row (compact folders) when [`View::compact`] is on.
+//! - A [`View`] may show each folder's entries by another key
+//!   ([`View::by`]): the rows follow it while `Tree::kids` keeps the name
+//!   order lookups need. A manual order is the front end's, set per folder
+//!   as ranks ([`Tree::set_ranks`]).
 
 use std::{
 	borrow::Cow,
@@ -76,7 +80,7 @@ impl Bits {
 	const OPEN: u8 = 1;
 }
 
-/// One entry (48 bytes).
+/// One entry (56 bytes).
 #[derive(Clone, Copy, Debug)]
 struct Node {
 	/// Its folder (`NONE` for the root).
@@ -95,6 +99,8 @@ struct Node {
 	size:       u64,
 	/// Modification time in Unix seconds (when `flags.has(Flags::META)`).
 	mtime:      i64,
+	/// Creation time in Unix seconds (when `flags.has(Flags::META)`).
+	btime:      i64,
 	/// POSIX permission bits (when `flags.has(Flags::META)`).
 	mode:       u32,
 	/// What it is.
@@ -136,6 +142,8 @@ pub struct Tree {
 	kid_garbage:  usize,
 	/// Why listings failed.
 	errors:       HashMap<NodeIx, String>,
+	/// Places in their folder's manual order ([`Self::set_ranks`]).
+	ranks:        HashMap<NodeIx, u32>,
 	/// Git status of every changed path (paths relative to the root).
 	status:       StatusMap,
 	/// Bumps on every change.
@@ -162,6 +170,7 @@ impl Tree {
 			kids_len:   0,
 			size:       0,
 			mtime:      0,
+			btime:      0,
 			mode:       0,
 			kind:       Kind::Dir,
 			load:       Load::Unloaded,
@@ -178,6 +187,7 @@ impl Tree {
 			kids:         Vec::new(),
 			kid_garbage:  0,
 			errors:       HashMap::default(),
+			ranks:        HashMap::default(),
 			status:       StatusMap::default(),
 			generation:   next_generation(),
 			scratch:      Vec::new(),
@@ -249,9 +259,47 @@ impl Tree {
 		self.nodes[ix.at()].mtime
 	}
 
+	/// Its creation time in Unix seconds (0 when unknown or `!has_meta`).
+	pub fn btime(&self, ix: NodeIx) -> i64 {
+		self.nodes[ix.at()].btime
+	}
+
 	/// Its POSIX permission mode bits (0 when unavailable or `!has_meta`).
 	pub fn mode(&self, ix: NodeIx) -> u32 {
 		self.nodes[ix.at()].mode
+	}
+
+	/// Its place in its folder's manual order, when it has one.
+	pub fn rank(&self, ix: NodeIx) -> Option<u32> {
+		self.ranks.get(&ix).copied()
+	}
+
+	/// Sets `dir`'s manual order: its children named in `names` take their
+	/// places in that order (names it doesn't hold are skipped); the rest
+	/// have none (they follow by name under [`sort::By::Manual`]).
+	pub fn set_ranks<'a>(&mut self, dir: NodeIx, names: impl IntoIterator<Item = &'a [u8]>) {
+		let mut changed = false;
+		if !self.ranks.is_empty() {
+			let n = &self.nodes[dir.at()];
+			let (start, len) = (n.kids_start as usize, n.kids_len as usize);
+			for kid in &self.kids[start..start + len] {
+				changed |= self.ranks.remove(kid).is_some();
+			}
+		}
+		let mut rank = 0;
+		for name in names {
+			if let Some(kid) = self
+				.child(dir, name, true)
+				.or_else(|| self.child(dir, name, false))
+			{
+				self.ranks.insert(kid, rank);
+				rank += 1;
+				changed = true;
+			}
+		}
+		if changed {
+			self.generation = next_generation();
+		}
 	}
 
 	/// Its listing state.
@@ -504,6 +552,7 @@ impl Tree {
 						kids_len: 0,
 						size: e.size,
 						mtime: e.mtime,
+						btime: e.btime,
 						mode: e.mode,
 						kind: e.kind,
 						load: Load::Unloaded,
@@ -524,6 +573,7 @@ impl Tree {
 					node.flags = e.flags;
 					node.size = e.size;
 					node.mtime = e.mtime;
+					node.btime = e.btime;
 					node.mode = e.mode;
 					self.kids.push(o);
 					(i, j) = (i + 1, j + 1);
@@ -676,6 +726,7 @@ impl Tree {
 					kids_len:   0,
 					size:       0,
 					mtime:      0,
+					btime:      0,
 					mode:       0,
 					kind:       if dir { Kind::Dir } else { Kind::File },
 					load:       Load::Loaded,
@@ -750,6 +801,7 @@ impl Tree {
 			node.kids_len = 0;
 			node.parent = NodeIx::NONE;
 			self.errors.remove(&at);
+			self.ranks.remove(&at);
 			self.free.push(at);
 		}
 	}
@@ -790,20 +842,30 @@ impl Tree {
 	}
 }
 
-/// Which entries show.
+/// Which entries show, and in what order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
 	/// Dotfiles show.
-	pub hidden:  bool,
+	pub hidden:     bool,
 	/// Git-ignored entries show (dimmed).
-	pub ignored: bool,
+	pub ignored:    bool,
 	/// Chains of single-folder folders show as one row.
-	pub compact: bool,
+	pub compact:    bool,
+	/// What each folder's entries sort by (folders first).
+	pub by:         sort::By,
+	/// Newest, last or Z first ([`sort::ordered`]).
+	pub descending: bool,
 }
 
 impl Default for View {
 	fn default() -> Self {
-		Self { hidden: true, ignored: true, compact: true }
+		Self {
+			hidden:     true,
+			ignored:    true,
+			compact:    true,
+			by:         sort::By::Name,
+			descending: false,
+		}
 	}
 }
 
@@ -812,6 +874,49 @@ impl View {
 	pub fn shows(self, tree: &Tree, ix: NodeIx) -> bool {
 		let flags = tree.flags(ix);
 		(self.hidden || !flags.has(Flags::HIDDEN)) && (self.ignored || !flags.has(Flags::IGNORED))
+	}
+
+	/// Whether rows follow the tree's own order (names, ascending).
+	fn tree_order(self) -> bool {
+		self.by == sort::By::Name && !self.descending
+	}
+
+	/// How `a` and `b` (children of one folder) order in the rows.
+	pub fn cmp(self, tree: &Tree, a: NodeIx, b: NodeIx) -> std::cmp::Ordering {
+		if self.tree_order() {
+			let (a_dir, b_dir) = (tree.kind(a).is_dir(), tree.kind(b).is_dir());
+			return sort::order(a_dir, tree.name(a), b_dir, tree.name(b));
+		}
+		sort::ordered(self.by, self.descending, &keys(tree, a), &keys(tree, b))
+	}
+
+	/// `dir`'s children (shown or not) in row order.
+	pub fn kids(self, tree: &Tree, dir: NodeIx) -> Cow<'_, [NodeIx]> {
+		let kids = tree.kids(dir);
+		if self.tree_order() {
+			return Cow::Borrowed(kids);
+		}
+		let mut kids = kids.to_vec();
+		kids.sort_by(|&a, &b| self.cmp(tree, a, b));
+		Cow::Owned(kids)
+	}
+
+	/// Whether an entry made now (`dir`, `name`: the newest, in no manual
+	/// place) would show before `other`.
+	pub fn new_before(self, tree: &Tree, dir: bool, name: &[u8], other: NodeIx) -> bool {
+		let new = sort::Keys { dir, name, mtime: i64::MAX, btime: i64::MAX, rank: None };
+		sort::ordered(self.by, self.descending, &new, &keys(tree, other)).is_lt()
+	}
+}
+
+/// `ix`'s sort keys.
+fn keys(tree: &Tree, ix: NodeIx) -> sort::Keys<'_> {
+	sort::Keys {
+		dir:   tree.kind(ix).is_dir(),
+		name:  tree.name(ix),
+		mtime: tree.mtime(ix),
+		btime: tree.btime(ix),
+		rank:  tree.rank(ix),
 	}
 }
 
@@ -1027,7 +1132,7 @@ impl Flat {
 			}
 		};
 		let mut at = range.start;
-		for &kid in tree.kids(dir) {
+		for &kid in view.kids(tree, dir).iter() {
 			if !view.shows(tree, kid) {
 				continue;
 			}
@@ -1035,7 +1140,7 @@ impl Flat {
 			// (they sort before `kid`, or left the tree).
 			while at < range.end
 				&& self.rows[at].node != kid
-				&& precedes_or_gone(tree, self.rows[at].node, kid)
+				&& precedes_or_gone(tree, view, self.rows[at].node, kid)
 			{
 				let end = self.group_end(at, range.end);
 				splice(rows.len(), end - at, 0);
@@ -1081,15 +1186,10 @@ impl Flat {
 
 /// Whether the old row node `old` sorts before `kid` or is no longer in
 /// the tree (so its group is dropped).
-fn precedes_or_gone(tree: &Tree, old: NodeIx, kid: NodeIx) -> bool {
+fn precedes_or_gone(tree: &Tree, view: View, old: NodeIx, kid: NodeIx) -> bool {
 	!tree.is_live(old)
 		|| tree.parent(old) != tree.parent(kid)
-		|| sort::order(
-			tree.kind(old).is_dir(),
-			tree.name(old),
-			tree.kind(kid).is_dir(),
-			tree.name(kid),
-		) == std::cmp::Ordering::Less
+		|| view.cmp(tree, old, kid) == std::cmp::Ordering::Less
 }
 
 /// The last folder of the compact chain starting at `ix`.
@@ -1125,7 +1225,7 @@ fn push_row(tree: &Tree, view: View, ix: NodeIx, depth: u16, out: &mut Vec<Row>)
 
 /// Pushes the visible subtree under folder `dir` at `depth`.
 fn push_kids(tree: &Tree, view: View, dir: NodeIx, depth: u16, out: &mut Vec<Row>) {
-	for &kid in tree.kids(dir) {
+	for &kid in view.kids(tree, dir).iter() {
 		if view.shows(tree, kid) {
 			push_row(tree, view, kid, depth, out);
 		}
@@ -1217,6 +1317,45 @@ mod tests {
 		tree.merge(tree.root(), &listing(&[("src", false)]));
 		assert_ne!(tree.resolve(b"src"), Some(src));
 		assert!(!tree.is_live(a));
+	}
+
+	#[test]
+	fn rows_follow_the_sort_key_and_a_manual_order() {
+		let entry = |l: &mut Listing, name: &str, dir: bool, mtime: i64| {
+			let kind = if dir { Kind::Dir } else { Kind::File };
+			l.push_meta(name.as_bytes(), kind, Flags(Flags::META), 0, mtime, mtime, 0);
+		};
+		let list = |files: &[(&str, i64)]| {
+			let mut l = Listing::default();
+			entry(&mut l, "lib", true, 1);
+			entry(&mut l, "bin", true, 2);
+			for &(name, mtime) in files {
+				entry(&mut l, name, false, mtime);
+			}
+			l.sort();
+			l
+		};
+		let mut tree = Tree::new();
+		tree.merge(tree.root(), &list(&[("a.md", 30), ("b.md", 10), ("c.md", 20)]));
+		let newest = View { by: sort::By::Modified, descending: true, ..View::default() };
+		let mut flat = Flat::default();
+		flat.rebuild(&tree, newest);
+		assert_eq!(names(&tree, &flat), ["bin", "lib", "a.md", "c.md", "b.md"]);
+		// b.md is written to: its row moves up in place, folders stay first.
+		tree.merge(tree.root(), &list(&[("a.md", 30), ("b.md", 40), ("c.md", 20)]));
+		flat.refresh(&tree, newest, tree.root());
+		assert_eq!(names(&tree, &flat), ["bin", "lib", "b.md", "a.md", "c.md"]);
+		assert_eq!(flat.rows(), naive(&tree, newest));
+		// A manual order: placed entries first, the rest by name after them;
+		// a new listing keeps the places.
+		let manual = View { by: sort::By::Manual, ..View::default() };
+		tree.set_ranks(tree.root(), ["c.md", "lib", "gone.md", "a.md"].map(str::as_bytes));
+		flat.rebuild(&tree, manual);
+		assert_eq!(names(&tree, &flat), ["lib", "bin", "c.md", "a.md", "b.md"]);
+		tree.merge(tree.root(), &list(&[("a.md", 30), ("b.md", 40), ("c.md", 20), ("0.md", 5)]));
+		flat.refresh(&tree, manual, tree.root());
+		assert_eq!(names(&tree, &flat), ["lib", "bin", "c.md", "a.md", "0.md", "b.md"]);
+		assert_eq!(flat.rows(), naive(&tree, manual));
 	}
 
 	#[test]

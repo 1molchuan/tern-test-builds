@@ -87,10 +87,10 @@ impl Sets {
 		if parent == NodeIx::NONE || !self.done.insert(parent) {
 			return (1, 1);
 		}
-		let kids = tree.kids(parent);
+		let kids = view.kids(tree, parent);
 		let size = kids.iter().filter(|&&k| view.shows(tree, k)).count() as u32;
 		let mut at = 0;
-		for &k in kids {
+		for &k in kids.iter() {
 			if view.shows(tree, k) {
 				at += 1;
 				self.rank.insert(k, (at, size));
@@ -324,8 +324,13 @@ impl Fill<'_> {
 			|doc, node| {
 				let parent = if dir { tail } else { tree.parent(r.node) };
 				tree.rel_path(parent, &mut self.scratch);
+				let into = stencil_files::proto::join(self.root_path, &self.scratch);
+				tree.rel_path(r.node, &mut self.scratch);
 				doc.set_state(node, super::drag::RowDropTarget {
-					dir: stencil_files::proto::join(self.root_path, &self.scratch),
+					dir: into,
+					path: stencil_files::proto::join(self.root_path, &self.scratch),
+					dir_row: dir,
+					open,
 				});
 			},
 		);

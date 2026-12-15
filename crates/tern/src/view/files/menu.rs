@@ -1,6 +1,6 @@
 //! The Files pane's context menus, as the house popover
 //! ([`crate::view::menus`]): a row's (file, folder or several items), the
-//! empty area's and the header ⋯ button's.
+//! empty area's and the header ⋯ button's (with Sort By).
 
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
@@ -14,6 +14,7 @@ use super::{
 use crate::{
 	filetree::{self, RootKey},
 	session::hosts,
+	settings::{FileTreeSettings, FilesSort},
 	view::{commands::Command, menus},
 };
 
@@ -315,6 +316,25 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 	}
 	#[cfg(desktop)]
 	items.extend(transfer_rows(local, target == Target::Folder));
+	if super::order::manual(app) {
+		items.extend([
+			MenuItem::separator(),
+			row(
+				&stencil_i18n::tr!("files_carly.files_menu.move_up"),
+				Icon::ArrowUp,
+				"shift+cmd+up",
+				|app| super::order::move_selection(app, false),
+			)
+			.disabled(!super::order::can_move(app, false)),
+			row(
+				&stencil_i18n::tr!("files_carly.files_menu.move_down"),
+				Icon::ArrowDown,
+				"shift+cmd+down",
+				|app| super::order::move_selection(app, true),
+			)
+			.disabled(!super::order::can_move(app, true)),
+		]);
+	}
 	let one = !matches!(target, Target::Many(_));
 	items.extend([
 		MenuItem::separator(),
@@ -415,6 +435,8 @@ fn general(app: &Tern) -> Vec<MenuItem> {
 			super::open_folder,
 		),
 		MenuItem::separator(),
+		MenuItem::submenu(stencil_i18n::tr!("files_carly.files_menu.sort_by"), sort_rows(s))
+			.lead(Icon::ListOrdered),
 		row(
 			&stencil_i18n::tr!("files_carly.files_menu.show_hidden_files"),
 			Icon::EyeOff,
@@ -480,8 +502,51 @@ fn general(app: &Tern) -> Vec<MenuItem> {
 	items
 }
 
+/// Sort By: the keys, then the direction (none for a manual order). Picking
+/// a date shows the newest first, a name A first.
+fn sort_rows(s: &FileTreeSettings) -> Vec<MenuItem> {
+	let key = |label: String, icon: Icon, sort: FilesSort| {
+		row(&label, icon, "", move |app| {
+			toggle(app, |s| {
+				if s.sort != sort {
+					s.sort = sort;
+					s.descending = matches!(sort, FilesSort::Modified | FilesSort::Created);
+				}
+			});
+		})
+		.checked(s.sort == sort)
+	};
+	let manual = s.sort == FilesSort::Manual;
+	let direction = |label: String, icon: Icon, descending: bool| {
+		row(&label, icon, "", move |app| toggle(app, |s| s.descending = descending))
+			.checked(!manual && s.descending == descending)
+			.disabled(manual)
+	};
+	vec![
+		key(stencil_i18n::tr!("files_carly.files_menu.sort_name"), Icon::Type, FilesSort::Name),
+		key(
+			stencil_i18n::tr!("files_carly.files_menu.sort_modified"),
+			Icon::Clock,
+			FilesSort::Modified,
+		),
+		key(
+			stencil_i18n::tr!("files_carly.files_menu.sort_created"),
+			Icon::Calendar,
+			FilesSort::Created,
+		),
+		key(stencil_i18n::tr!("files_carly.files_menu.sort_manual"), Icon::Grip, FilesSort::Manual),
+		MenuItem::separator(),
+		direction(stencil_i18n::tr!("files_carly.files_menu.sort_ascending"), Icon::ArrowUp, false),
+		direction(
+			stencil_i18n::tr!("files_carly.files_menu.sort_descending"),
+			Icon::ArrowDown,
+			true,
+		),
+	]
+}
+
 /// Flips a view setting and saves it (the sync rebuilds the rows).
-fn toggle(app: &mut Tern, flip: impl FnOnce(&mut crate::settings::FileTreeSettings)) {
+fn toggle(app: &mut Tern, flip: impl FnOnce(&mut FileTreeSettings)) {
 	flip(&mut app.session.settings.file_tree);
 	app.session.save_settings();
 	app.render();

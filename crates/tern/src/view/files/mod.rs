@@ -55,6 +55,7 @@ pub mod flyout;
 pub mod input;
 pub mod menu;
 pub mod ops;
+pub mod order;
 pub mod phone;
 pub mod rows;
 mod switch;

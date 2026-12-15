@@ -11,10 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_files::{
-	ops::{Op, validate_name},
-	sort,
-};
+use stencil_files::ops::{Op, validate_name};
 use stencil_kit::{InlineEdit, InlineEditAction, InlineSelection, TREE_ROW, ToastLevel};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::{EventKind, NodeId, Tag, css::Property as P};
@@ -186,6 +183,7 @@ pub fn new_entry(app: &mut Tern, dir: bool) {
 	let Some(root) = app.session.files.root() else {
 		return;
 	};
+	let view = filetree::view_of(&app.session.settings.file_tree);
 	let (tree, flat, _) = root.shown();
 	let (dir_node, start, end, depth) = match folder.and_then(|f| flat.get(f).map(|r| (f, r))) {
 		Some((f, row)) => (row.tail, f + 1, flat.subtree_end(f), row.depth + 1),
@@ -198,11 +196,8 @@ pub fn new_entry(app: &mut Tern, dir: bool) {
 	});
 	let row = (start..end)
 		.find(|&k| {
-			flat.get(k).is_some_and(|r| {
-				r.depth == depth
-					&& sort::order(dir, name.as_bytes(), tree.kind(r.node).is_dir(), tree.name(r.node))
-						.is_lt()
-			})
+			flat.get(k)
+				.is_some_and(|r| r.depth == depth && view.new_before(tree, dir, name.as_bytes(), r.node))
 		})
 		.unwrap_or(end);
 	let label = if dir {

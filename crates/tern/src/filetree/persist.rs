@@ -3,14 +3,19 @@
 //! Open folders,
 //! the scroll anchor (the top row's path and offset) and the selection, in
 //! `files.json` beside `settings.json`, most recently used 64 roots, keyed
-//! by the host's identity and the root's path; and the tab it showed
-//! ([`super::FilesTab`]). Writes are debounced
+//! by the host's identity and the root's path; the tab it showed
+//! ([`super::FilesTab`]); and each folder's manual order (Sort by Manual),
+//! keyed by the host's identity and the folder's path, whatever root shows
+//! it. Writes are debounced
 //! ([`FLUSH_AFTER`]) and atomic (temp file, then rename), off the UI
 //! thread. One shared writer serializes every window's saves, coalescing
 //! queued documents for the same directory; quitting drains it before a
 //! synchronous save. Headless sessions never read or write it.
 
-use std::path::{Path, PathBuf};
+use std::{
+	collections::BTreeMap,
+	path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
@@ -135,12 +140,16 @@ struct Entry {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Doc {
 	/// Format version.
-	v:     u32,
+	v:      u32,
 	/// Roots, most recently used first.
-	roots: Vec<Entry>,
+	roots:  Vec<Entry>,
 	/// The tab shown.
 	#[serde(default)]
-	tab:   FilesTab,
+	tab:    FilesTab,
+	/// Manual orders: host identity → folder path → its entries' names in
+	/// order.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	orders: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// The loaded store.
@@ -218,6 +227,49 @@ impl Store {
 		self.load();
 		if self.doc.tab != tab {
 			self.doc.tab = tab;
+			self.dirty.get_or_insert_with(Instant::now);
+		}
+	}
+
+	/// Folder `dir`'s manual order on host `host` (names; empty when it has
+	/// none).
+	pub fn order(&mut self, host: &str, dir: &Path) -> &[String] {
+		self.load();
+		self
+			.doc
+			.orders
+			.get(host)
+			.and_then(|dirs| dirs.get(&*dir.to_string_lossy()))
+			.map_or(&[], Vec::as_slice)
+	}
+
+	/// Renames `from` to `to` in folder `dir`'s manual order on host `host`
+	/// (`false` when `from` had no place there).
+	pub fn rename_in_order(&mut self, host: &str, dir: &Path, from: &str, to: &str) -> bool {
+		self.load();
+		let Some(names) = self
+			.doc
+			.orders
+			.get_mut(host)
+			.and_then(|dirs| dirs.get_mut(&*dir.to_string_lossy()))
+		else {
+			return false;
+		};
+		let Some(at) = names.iter().position(|n| n == from) else {
+			return false;
+		};
+		to.clone_into(&mut names[at]);
+		self.dirty.get_or_insert_with(Instant::now);
+		true
+	}
+
+	/// Records folder `dir`'s manual order on host `host`.
+	pub fn set_order(&mut self, host: &str, dir: &Path, names: Vec<String>) {
+		self.load();
+		let dirs = self.doc.orders.entry(host.to_owned()).or_default();
+		let dir = dir.to_string_lossy().into_owned();
+		if dirs.get(&dir) != Some(&names) {
+			dirs.insert(dir, names);
 			self.dirty.get_or_insert_with(Instant::now);
 		}
 	}

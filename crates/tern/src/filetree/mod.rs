@@ -190,6 +190,9 @@ pub struct Root {
 	/// (it plays them: [`crate::view::files::rows::Motion`]); a rebuild
 	/// clears them.
 	pub moved:        Vec<Splice>,
+	/// Its host's persistence key ([`host_identity`]): where its folders'
+	/// manual orders are kept.
+	pub identity:     String,
 }
 
 impl Root {
@@ -220,6 +223,7 @@ impl Root {
 			collapsed_at: HashMap::new(),
 			repaint: 0,
 			moved: Vec::new(),
+			identity: String::new(),
 		}
 	}
 
@@ -479,14 +483,20 @@ impl Files {
 		Opts {
 			hidden:         session_settings.hidden,
 			search_ignored: session_settings.search_ignored,
-			metadata:       false,
+			metadata:       session_settings.sort.by().needs_meta(),
 		}
 	}
 }
 
 /// The row view settings.
 pub const fn view_of(settings: &crate::settings::FileTreeSettings) -> View {
-	View { hidden: settings.hidden, ignored: settings.ignored, compact: settings.compact }
+	View {
+		hidden:     settings.hidden,
+		ignored:    settings.ignored,
+		compact:    settings.compact,
+		by:         settings.sort.by(),
+		descending: settings.descending,
+	}
 }
 
 /// Tern's own background-written folders (logs, state, cache).
@@ -718,6 +728,7 @@ pub fn show_root(session: &mut Session, key: RootKey) {
 	root.opened = false;
 	root.opened_at = Instant::now();
 	root.asked.clear();
+	root.identity = identity;
 	let opts = Files::opts(&session.settings.file_tree);
 	let files = &mut session.files;
 	files.roots.insert(0, root);
@@ -1192,6 +1203,8 @@ fn listed(
 	let first = !root.loaded();
 	let held = (rows == Rows::Now).then(|| Held::of(root));
 	root.tree.merge(node, listing);
+	let order = files.store.order(&root.identity, &root.abs(dir));
+	root.tree.set_ranks(node, order.iter().map(String::as_bytes));
 	if first && node == root.tree.root() {
 		root.first_rows = Some(root.opened_at.elapsed().as_secs_f32() * 1000.0);
 	}
@@ -1381,7 +1394,7 @@ fn matches(
 	let (tree, nodes) = Tree::from_paths(paths.iter().copied(), main.statuses());
 	filter.tree = tree;
 	filter.matched = nodes.into_iter().collect();
-	let view = View { hidden: true, ignored: true, compact: false };
+	let view = View { hidden: true, ignored: true, compact: false, ..View::default() };
 	filter.flat.rebuild(&filter.tree, view);
 	let _ = filter.flat.take_splices();
 	filter.sel.clear();
@@ -1550,6 +1563,7 @@ pub fn undo(session: &mut Session, redo: bool) -> bool {
 
 /// An operation finished: history, toast, selection and editor blocks.
 fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<Effect>) {
+	let view = view_of(&session.settings.file_tree);
 	let files = &mut session.files;
 	let Some(pending) = files.pending.remove(&id) else {
 		return;
@@ -1578,6 +1592,9 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 			Step::Redo => files.undo.push(step),
 		}
 		follow_record(host, &record, effects);
+		if let UndoRecord::Renamed { from, to } = &record {
+			keep_place(files, host, from, to, view);
+		}
 	}
 	let (text, error) = match (pending.kind, ok) {
 		(Step::Do, true) => (pending.label.clone(), false),
@@ -1667,6 +1684,34 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 	}
 }
 
+/// A renamed entry keeps its place in its folder's manual order.
+fn keep_place(files: &mut Files, host: HostId, from: &Path, to: &Path, view: View) {
+	let (Some(dir), Some(old), Some(new)) = (from.parent(), from.file_name(), to.file_name()) else {
+		return;
+	};
+	let Some(root) = files.roots.first_mut().filter(|r| r.key.host == host) else {
+		return;
+	};
+	if to.parent() != Some(dir)
+		|| !files.store.rename_in_order(
+			&root.identity,
+			dir,
+			&old.to_string_lossy(),
+			&new.to_string_lossy(),
+		) {
+		return;
+	}
+	let Some(node) = rel_of(&root.key.path, dir).and_then(|rel| root.tree.resolve(&rel)) else {
+		return;
+	};
+	if root.tree.load(node) == Load::Loaded {
+		let order = files.store.order(&root.identity, dir);
+		root.tree.set_ranks(node, order.iter().map(String::as_bytes));
+		root.flat.refresh(&root.tree, view, node);
+		root.follow_splices();
+	}
+}
+
 /// Editor blocks follow what a record did.
 fn follow_record(host: HostId, record: &UndoRecord, effects: &mut Vec<Effect>) {
 	match record {
@@ -1694,6 +1739,50 @@ fn lower_first(text: &str) -> String {
 	chars
 		.next()
 		.map_or_default(|c| c.to_lowercase().chain(chars).collect())
+}
+
+/// Moves `moving` (shown children of folder `dir`, in row order) before
+/// (`after`: after) its child `anchor` in `dir`'s manual order, which is
+/// kept for that folder; the rows move to match. Folders stay first.
+pub fn reorder(
+	session: &mut Session,
+	dir: NodeIx,
+	moving: &[NodeIx],
+	anchor: NodeIx,
+	after: bool,
+) {
+	let view = view_of(&session.settings.file_tree);
+	let files = &mut session.files;
+	let Some(root) = files.roots.first_mut() else {
+		return;
+	};
+	let tree = &root.tree;
+	if root.filtering()
+		|| moving.is_empty()
+		|| moving.contains(&anchor)
+		|| !tree.is_live(dir)
+		|| tree.parent(anchor) != dir
+		|| moving.iter().any(|&m| tree.parent(m) != dir)
+	{
+		return;
+	}
+	let mut order = view.kids(tree, dir).into_owned();
+	order.retain(|k| !moving.contains(k));
+	let Some(at) = order.iter().position(|&k| k == anchor) else {
+		return;
+	};
+	let at = at + usize::from(after);
+	order.splice(at..at, moving.iter().copied());
+	let names: Vec<String> = order
+		.iter()
+		.map(|&k| String::from_utf8_lossy(tree.name(k)).into_owned())
+		.collect();
+	let path = root.abs(&tree.rel(dir));
+	root.tree.set_ranks(dir, names.iter().map(String::as_bytes));
+	files.store.set_order(&root.identity, &path, names);
+	root.flat.refresh(&root.tree, view, dir);
+	root.follow_splices();
+	files.generation += 1;
 }
 
 /// Rebuilds every root's rows (a view setting changed).

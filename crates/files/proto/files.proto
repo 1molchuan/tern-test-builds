@@ -36,7 +36,7 @@ message Opts {
   bool hidden = 1;
   // Ignored folders are descended by the filter index.
   bool search_ignored = 2;
-  // Include per-entry metadata (`size`, `mtime`, `mode`) in listings.
+  // Include per-entry metadata (`size`, `mtime`, `btime`, `mode`) in listings.
   bool metadata = 3;
 }
 
@@ -100,6 +100,8 @@ message Entry {
   optional sint64 mtime = 7;
   // POSIX permission bits (when `Opts.metadata` is set; 0 where unavailable).
   optional uint32 mode = 8;
+  // Creation time in seconds since the Unix epoch (when `Opts.metadata` is set; 0 where the file system keeps none).
+  optional sint64 btime = 9;
 }
 
 // A folder's entries, in listing order.

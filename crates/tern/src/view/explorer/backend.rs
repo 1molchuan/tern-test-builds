@@ -495,6 +495,7 @@ fn kids_listing(tree: &Tree, dir: NodeIx) -> Listing {
 			tree.flags(kid),
 			tree.size(kid),
 			tree.mtime(kid),
+			tree.btime(kid),
 			tree.mode(kid),
 		);
 	}

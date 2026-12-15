@@ -36,7 +36,7 @@ pub struct Opts {
 	pub hidden:         bool,
 	/// Ignored folders are descended by the filter index.
 	pub search_ignored: bool,
-	/// Listings carry per-entry metadata (`size`, `mtime`, `mode`).
+	/// Listings carry per-entry metadata (`size`, `mtime`, `btime`, `mode`).
 	pub metadata:       bool,
 }
 
@@ -432,6 +432,7 @@ impl From<&Listing> for pb::Listing {
 						size:    has_meta.then_some(e.size),
 						mtime:   has_meta.then_some(e.mtime),
 						mode:    has_meta.then_some(e.mode),
+						btime:   has_meta.then_some(e.btime),
 					}
 				})
 				.collect(),
@@ -462,6 +463,7 @@ impl TryFrom<pb::Listing> for Listing {
 					flags,
 					e.size.unwrap_or(0),
 					e.mtime.unwrap_or(0),
+					e.btime.unwrap_or(0),
 					e.mode.unwrap_or(0),
 				);
 			} else {
