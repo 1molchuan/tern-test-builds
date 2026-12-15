@@ -40,10 +40,7 @@
 use serde_json::Value;
 use stencil_i18n::tr;
 use stencil_kit::{Kbd, keycap};
-use stencil_term::{
-	Document as SurfaceDoc, Kind, Node,
-	surface::{Derived, EpochId},
-};
+use stencil_term::{Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Document, EventKind, Key, NodeId, Tag, css::Length};
 
@@ -76,29 +73,10 @@ pub(crate) fn wait_with_details(p: Props<'_>) -> bool {
 	p.str("name") == Some("wait") && p.str("preview") == Some("children")
 }
 
-/// The title of the only job a Wait discloses, if no agents are listed
-/// alongside it.
-pub(crate) fn single_wait_job_title<'a>(doc: &'a SurfaceDoc, wait: &'a Node) -> Option<&'a Node> {
-	let p = Props(wait.props());
-	if !wait_with_details(p) || !p.flag("collapsible") {
-		return None;
-	}
-	let mut tiles = None;
-	for child in doc.children(wait) {
-		match Props(child.props()).str("role") {
-			Some("omp.job.tiles") => tiles = Some(child),
-			Some("omp.wait.agent" | "omp.wait.more") => return None,
-			_ => {},
-		}
-	}
-	let [tile] = tiles?.children() else {
-		return None;
-	};
-	let head = doc
-		.children(doc.get(tile)?)
-		.find(|child| Props(child.props()).str("role") == Some("omp.job.tile.head"))?;
-	doc.children(head)
-		.find(|child| Props(child.props()).str("role") == Some("omp.job.tile.title"))
+/// A single-job Wait carries the job's name as its title and discloses its
+/// output without a body preview.
+pub(crate) fn wait_output_only(p: Props<'_>) -> bool {
+	p.str("name") == Some("wait") && p.str("preview") == Some("none") && p.flag("collapsible")
 }
 
 /// A drawn tool.
@@ -129,8 +107,8 @@ struct Tool {
 	more_n:      Option<NodeId>,
 	/// Hidden line count and tail/head wording last drawn in the affordance.
 	more_at:     Option<(usize, bool)>,
-	/// Epoch-stamped props cache, also keyed by the promoted job title's epoch.
-	props:       Derived<Option<EpochId>>,
+	/// Epoch-stamped props cache.
+	props:       Derived<()>,
 	/// Icon and status drawn.
 	shown:       (Option<Icon>, String),
 	/// `--sf-clamp` CSS px currently set on `body`.
@@ -184,25 +162,22 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		build(cx, node.id(), m);
 	}
-	let doc = cx.doc();
-	let epoch = doc.node_epoch(node);
-	let wait_job = single_wait_job_title(doc, node);
-	let job_epoch = wait_job.map(|job| doc.node_epoch(job));
+	let epoch = cx.doc().node_epoch(node);
 	let force = cx.st.look.force;
 	let props_due = {
 		let s = m.state::<Tool>();
 		if force {
 			s.props.clear();
 		}
-		if s.props.get(epoch) != Some(&job_epoch) {
-			s.props.set(epoch, job_epoch);
+		if s.props.get(epoch).is_none() {
+			s.props.set(epoch, ());
 			true
 		} else {
 			false
 		}
 	};
 	if props_due {
-		props(cx, node, m, pass.first, wait_job);
+		props(cx, node, m, pass.first);
 	}
 	if irc::is_tool(node) {
 		arm_irc(cx, node, m, pass.first);
@@ -452,7 +427,7 @@ fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 }
 
 /// Applies the head props.
-fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool, wait_job: Option<&Node>) {
+fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let id = node.id().to_owned();
 	let el_ = m.el;
@@ -506,7 +481,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool, wait_job: O
 		}
 	}
 	// An IRC send folds to its head line, never to a clamped preview.
-	let preview = match p.get("preview").filter(|_| !is_irc) {
+	s.preview = match p.get("preview").filter(|_| !is_irc) {
 		Some(Value::String(v)) if v == "children" => Preview::Children,
 		Some(Value::Object(o)) => {
 			let o = Props(o);
@@ -520,17 +495,11 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool, wait_job: O
 		},
 		_ => Preview::None,
 	};
-	// A single job moves into the head. Its existing body still draws the
-	// same way when opened, but doesn't mount as a preview.
-	s.preview = if wait_job.is_some() {
-		Preview::None
-	} else {
-		preview
-	};
+	let output_wait = wait_output_only(p);
 	ui.toggle_class(el_, "collapsible", s.collapsible);
-	ui.toggle_class(el_, "tail", matches!(preview, Preview::Tail(_)));
-	ui.toggle_class(el_, "clamp-children", preview == Preview::Children);
-	ui.toggle_class(el_, "single-job-wait", wait_job.is_some());
+	ui.toggle_class(el_, "tail", matches!(s.preview, Preview::Tail(_)));
+	ui.toggle_class(el_, "clamp-children", s.preview == Preview::Children);
+	ui.toggle_class(el_, "single-job-wait", output_wait);
 	let (Some(head), Some(line), Some(icon_el), Some(time), Some(glyph), Some(acts)) =
 		(s.head, s.line, s.icon, s.time, s.glyph, s.acts)
 	else {
@@ -585,9 +554,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool, wait_job: O
 		.unwrap_or("card");
 	let intent = p.str("intent").map(str::trim).filter(|s| !s.is_empty());
 	let wait_details = wait_with_details(p);
-	let title = if let Some(job) = wait_job {
-		Props(job.props()).spans_or_text()
-	} else if wait_details {
+	let title = if wait_details {
 		intent.into_iter().map(Span::plain).collect()
 	} else {
 		p.text("title")
@@ -604,20 +571,13 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool, wait_job: O
 	// note, exit and approval by their own text): a run kept keeps its
 	// element and its content, so a props pass that leaves the line alone
 	// redraws nothing (`Run::Preview`'s element is filled by `render`).
-	let (title_key, title_tok) = if let Some(job) = wait_job {
-		let p = Props(job.props());
-		let text = p
-			.get("spans")
-			.filter(|v| v.is_array())
-			.or_else(|| p.get("text"));
-		(2, text.map(ToString::to_string).unwrap_or_default())
-	} else if wait_details {
-		(1, intent.unwrap_or_default().to_owned())
+	let title_tok = if wait_details {
+		intent.unwrap_or_default().to_owned()
 	} else {
-		(0, p.get("title").map(ToString::to_string).unwrap_or_default())
+		p.get("title").map(ToString::to_string).unwrap_or_default()
 	};
 	let mut runs: Vec<((Run, usize, String), Option<Value>)> =
-		vec![((Run::Title, title_key, title_tok), None)];
+		vec![((Run::Title, usize::from(wait_details), title_tok), None)];
 	if is_irc {
 		runs.push(((Run::Preview, 0, String::new()), None));
 	}
@@ -852,7 +812,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool, wait_job: O
 	ui.set_attr(head, "aria-label", label);
 	if let Some(tooltip) = intent
 		.map(str::to_owned)
-		.or_else(|| wait_job.map(|_| text::plain(&title)))
+		.or_else(|| output_wait.then(|| text::plain(&title)))
 	{
 		ui.set_attr(head, "title", tooltip);
 	} else {

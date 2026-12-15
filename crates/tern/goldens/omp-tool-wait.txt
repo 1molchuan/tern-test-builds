@@ -1,4 +1,4 @@
-# Wait results: one job takes the title and its tiles need a click; several jobs stay visible under the model's intent.
+# Wait results: one job takes the title and expanding shows its output; several jobs stay visible under the model's intent.
 size 1440 900
 ready
 palette "Fold work"

@@ -4455,67 +4455,42 @@ fn a_wait_with_jobs_only_labels_the_row_with_model_intent() {
 }
 
 #[test]
-fn a_single_job_wait_discloses_the_existing_job_details() {
-	let tile = |id: &str, title: &str| {
-		json!({"id": id, "k": "col", "p": {
-			"role": "omp.job.tile", "actions": {"click": format!("job.output={id}")}
-		}, "c": [{"id": format!("{id}.head"), "k": "row", "p": {"role": "omp.job.tile.head"}, "c": [
-			{"id": format!("{id}.title"), "k": "text", "p": {
-				"role": "omp.job.tile.title", "spans": [{"t": title}]
-			}}
-		]}]})
-	};
-	let wait = json!({"id": "wait", "k": "tool", "p": {
-		"name": "wait", "role": "omp.tool.wait", "title": "waiting on 1 job", "status": "done",
-		"intent": "Check the results", "preview": "children", "collapsible": true, "collapsed": true
-	}, "c": [{"id": "tiles", "k": "row", "p": {"role": "omp.job.tiles"}, "c": [
-		tile("suite", "Whole stencil-surface suite")
+fn a_single_job_wait_discloses_output_directly() {
+	let mut wait = json!({"id": "wait", "k": "tool", "p": {
+		"name": "wait", "role": "omp.tool.wait", "title": "Whole stencil-surface suite",
+		"status": "done", "intent": "Check the results",
+		"preview": "none", "collapsible": true, "collapsed": true
+	}, "c": [{"id": "run", "k": "col", "p": {"role": "omp.run"}, "c": [
+		{"id": "out", "k": "ansi", "p": {"role": "omp.wait.output", "text": "Test result: ok.", "follow": true}}
 	]}]});
 	let mut pane = Pane::new();
-	pane.main(&[wait.clone()]);
+	pane.main(std::slice::from_ref(&wait));
 	pane.sync();
-	let tool = pane.el("wait").expect("wait shown");
-	let head = pane.child(tool, "sf-tool-head");
-	let title = |pane: &Pane| pane.child_text(pane.child(head, "sf-tool-line"), "sf-tool-title");
-	assert_eq!(title(&pane), "Whole stencil-surface suite");
-	assert!(pane.el("suite").is_none(), "one job needs no folded preview");
-
-	pane.click(head);
-	pane.sync();
-	let job = pane.el("suite").expect("the original tile was revealed");
-	assert!(pane.shown(job));
-	pane.click_id("suite");
-	let events = pane.events();
-	assert!(
-		events.iter().any(|event| {
-			event["id"] == "suite" && event["act"] == "job.output" && event["value"] == "suite"
-		}),
-		"{events:?}"
+	let head = pane.child(pane.el("wait").expect("wait shown"), "sf-tool-head");
+	assert_eq!(
+		pane.child_text(pane.child(head, "sf-tool-line"), "sf-tool-title"),
+		"Whole stencil-surface suite"
 	);
+	assert!(pane.el("out").is_none(), "collapsed output is not mounted");
+
 	pane.click(head);
 	pane.sync();
-	assert!(!pane.el("suite").is_some_and(|job| pane.shown(job)));
-
-	pane.frame(json!([["set", "suite.title", {"spans": [{"t": "Surface regressions"}]}]]));
+	assert!(pane.shown(pane.el("out").expect("one click opens the output")));
+	pane.click(head);
 	pane.sync();
-	assert_eq!(title(&pane), "Surface regressions", "a child-only update refreshes the title");
-	pane.frame(json!([["add", "build", "tiles", null, tile("build", "Build Tern")]]));
-	pane.sync();
-	assert_eq!(title(&pane), "Check the results", "a second job restores the preview");
-	assert!(pane.shown(pane.el("build").expect("second tile shown in the preview")));
+	assert!(!pane.el("out").is_some_and(|out| pane.shown(out)));
 
 	let mut pane = Pane::new();
 	pane.work = true;
+	wait["p"]["title"] =
+		json!([{"t": "Whole stencil-surface suite"}, {"t": " · 2 waits", "s": "muted"}]);
 	pane.main(&[wait, answer("reply")]);
 	pane.sync();
-	let line = work_line(&pane, "Whole stencil-surface suite");
+	let line = work_line(&pane, "Whole stencil-surface suite · 2 waits");
 	pane.click(line);
 	pane.sync();
 	pane.pass(FOLDED_MS);
-	let job = pane
-		.el("suite")
-		.expect("the folded step opens the same details");
-	assert!(pane.shown(job));
+	assert!(pane.shown(pane.el("out").expect("Fold work also opens the output")));
 }
 
 #[test]
