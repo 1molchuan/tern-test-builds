@@ -34,11 +34,14 @@
 		display: flex !important;
 	}
 
-	/* the status row carrying the tray's dots: the status words never go below 9ch; the todo's
-	   label gives way first, then (tray.rs: .sf-tray-n640 by its width) it goes */
+	/* the status row carrying the tray's dots: the status words (or the idle caption) hug their
+	   text so the dots follow them, the spinner still leading the line; the words never go below
+	   9ch; the todo's label gives way first, then (tray.rs: .sf-tray-n640 by its width) it goes */
 	.sf-row[data-role='omp.hud.activity'].sf-tray-dotted {
+		> :is(.sf-col[data-role='omp.hud.status'], [data-role='omp.tray.caption']) {
+			flex: 0 1 auto;
+		}
 		> .sf-col[data-role='omp.hud.status'] {
-			flex: 1 1 0;
 			min-width: 9ch;
 			:is(.sf-shimmer, [data-role='omp.working.label']) {
 				flex: 0 1 auto;
@@ -1231,7 +1234,7 @@
 	}
 
 	/* ---------- the dots tier: no tray surface; the composer and its context line as without a tray,
-	   and in the status row, before its todo, a dot per card in the cards' order: its state's glyph,
+	   and in the status row, after its words, a dot per card in the cards' order: its state's glyph,
 	   running breathing in the accent, settled ones quiet, cards in a row that settled alike one dot
 	   with their count (`✓7`); at most 8, then `+N`. Resting on a dot floats its card over the
 	   status row (the dot ringed), a click opens it */
@@ -1266,12 +1269,8 @@
 	}
 }
 
-/* the dots open the status row, whatever else it shows (tray.rs `sync_dots`): they never move as
-   its own words come and go */
+/* the dots sit in the status row right after its words, before its todo (tray.rs `sync_dots`) */
 @scope (.sf-region) {
-	.sf-row[data-role='omp.hud.activity'] > .sf-tray-dots {
-		order: -1;
-	}
 	.sf-tray-dots {
 		display: inline-flex;
 		flex: none;

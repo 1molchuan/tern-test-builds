@@ -833,7 +833,7 @@
 	:scope .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
 		margin-bottom: 0;
 	}
-	:scope [data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] {
+	:scope [data-role='omp.hud.activity'] > :is([data-role='omp.hud.todo'], .sf-tray-dots:last-child) {
 		margin-right: 42px;
 	}
 	:scope .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {

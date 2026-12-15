@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 
 - The text caret in chat composers and fields is as tall as the text instead of the whole line; block and underline carets still fill the line
 - A stalled omp request's status line leads with a packet-burst icon in place of its spinner and arrow, turning amber and flashing once the stream needs attention
+- The agent tray's dots follow omp's status words instead of leading the line, so its spinner always comes first
 
 ### Fixed
 

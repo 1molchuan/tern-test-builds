@@ -153,9 +153,9 @@
 //! the wheel and ←/→ rolling through the cards, a click or ⏎ opening;
 //! `dots` no tray surface: the
 //! composer and its context line as without a tray, and in the status row
-//! (`.sf-tray-dotted`), at its start (before its todo in the DOM; CSS
-//! `order` keeps them first, so they never move as the row's own words come
-//! and go), `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]
+//! (`.sf-tray-dotted`), right after its words and before its todo (CSS
+//! sizes the words to their text, so the working row's spinner always leads
+//! the line and the dots follow it), `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]
 //! [data-waiting][.stack]…, button.sf-tray-more]`: a dot per card
 //! ([`sync_dots`], in the cards' order as the scrubber's segments) while any
 //! is queued, running or failed, the settled ones (done, stopped) having
