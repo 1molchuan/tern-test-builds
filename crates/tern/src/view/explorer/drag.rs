@@ -143,7 +143,10 @@ fn hover(
 	}
 	d.mods = mods;
 	light(ui, d, target.as_ref().map(|t| t.node));
-	let spring_dir = target.as_ref().filter(|t| t.folder).map(|t| t.dir.as_path());
+	let spring_dir = target
+		.as_ref()
+		.filter(|t| t.folder)
+		.map(|t| t.dir.as_path());
 	spring(ui, root, pane, d, spring_dir);
 	edge_scroll(ui, pane, d, at, y);
 }

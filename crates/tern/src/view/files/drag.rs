@@ -569,46 +569,37 @@ pub(crate) fn landing(
 		.filter(|&op| allowed.contains(op))
 		.count()
 		== 1;
-	let (items, op) = match &app.tree.drag.session {
-		Some(s) => {
-			if s.host != host {
-				return None;
-			}
-			let op = if single {
-				performed
-			} else {
-				forced(mods).unwrap_or(DropOp::Move)
-			};
-			(s.paths.clone(), op)
-		},
-		None => {
-			if !hosts::on_this_machine(host) {
-				#[cfg(desktop)]
-				crate::view::transfer::upload(
-					app,
-					host,
-					files,
-					dir.to_string_lossy().into_owned(),
-					None,
-				);
-				#[cfg(not(desktop))]
-				let _ = files;
-				return None;
-			}
-			let op = match forced(mods) {
-				_ if single => performed,
-				Some(op) => op,
-				None if same_volume(&files, dir) => DropOp::Move,
-				None => DropOp::Copy,
-			};
-			(files, op)
-		},
+	let (items, op) = if let Some(s) = &app.tree.drag.session {
+		if s.host != host {
+			return None;
+		}
+		let op = if single {
+			performed
+		} else {
+			forced(mods).unwrap_or(DropOp::Move)
+		};
+		(s.paths.clone(), op)
+	} else {
+		if !hosts::on_this_machine(host) {
+			#[cfg(desktop)]
+			crate::view::transfer::upload(app, host, files, dir.to_string_lossy().into_owned(), None);
+			#[cfg(not(desktop))]
+			let _ = files;
+			return None;
+		}
+		let op = match forced(mods) {
+			_ if single => performed,
+			Some(op) => op,
+			None if same_volume(&files, dir) => DropOp::Move,
+			None => DropOp::Copy,
+		};
+		(files, op)
 	};
 	valid(&items, dir, op).then_some((op, items))
 }
 
 /// The file operation a drop by `op` of `items` into `into` runs.
-pub(crate) fn file_op(op: DropOp, items: Vec<PathBuf>, into: PathBuf) -> Op {
+pub(crate) const fn file_op(op: DropOp, items: Vec<PathBuf>, into: PathBuf) -> Op {
 	match op {
 		DropOp::Copy | DropOp::Link => Op::Copy { items, into },
 		DropOp::Move => Op::Move { items, into },
@@ -632,7 +623,8 @@ fn tree_over(doc: &mut Document, ev: &mut Event) {
 		ev.allowed.contains(DropOp::Move).then_some(DropOp::Move)
 	} else {
 		let dir = target_dir_doc(doc, &meta, ev.target);
-		meta.root_host
+		meta
+			.root_host
 			.zip(dir)
 			.and_then(|(host, dir)| answer(&src, host, dir, ev.allowed, ev.mods))
 	};
