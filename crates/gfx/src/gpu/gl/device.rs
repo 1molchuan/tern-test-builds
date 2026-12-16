@@ -533,9 +533,20 @@ mod tests {
 		slots.add(0, 1, Class::Sampler);
 		slots.add(1, 0, Class::Texture);
 		let bindings = slots.into_map();
-		let es = Dialect { es: true, es32: false, draw_parameters: false };
-		let desktop_dp =
-			Dialect { es: false, es32: false, draw_parameters: true };
+		let es = Dialect {
+			es:              true,
+			es32:            false,
+			glsl450:         false,
+			integer_mix:     false,
+			draw_parameters: false,
+		};
+		let desktop_dp = Dialect {
+			es:              false,
+			es32:            false,
+			glsl450:         false,
+			integer_mix:     false,
+			draw_parameters: true,
+		};
 
 		let dir = std::env::temp_dir().join(format!("stencil-gl-stage-cache-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);

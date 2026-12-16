@@ -85,6 +85,15 @@ pub struct Dialect {
 	pub es:              bool,
 	/// GLSL ES 3.20 rather than 3.10 (`sample` interpolation is core).
 	pub es32:            bool,
+	/// Desktop GLSL 4.50 rather than 4.30: a GL 4.5 context. The writer
+	/// translates every vector `select` to `mix(reject, accept, condition)`,
+	/// which picks integer and boolean vectors only from GLSL 4.50 (and
+	/// GLSL ES 3.10) on; GLSL 4.30 picks floats alone, so an integer select
+	/// does not compile there.
+	pub glsl450:         bool,
+	/// `EXT_shader_integer_mix`: GLSL 4.30's `mix` picks integer and
+	/// boolean vectors too, as GLSL 4.50's does.
+	pub integer_mix:     bool,
 	/// `ARB_shader_draw_parameters`: `instance_index` is
 	/// `gl_BaseInstanceARB + gl_InstanceID` and draws pass their first
 	/// instance. Without it the first instance is a uniform
@@ -93,15 +102,23 @@ pub struct Dialect {
 }
 
 impl Dialect {
-	/// Desktop GLSL 4.30 (GL 4.3 is the first with the storage blocks the
-	/// renderer reads), GLSL ES 3.20 or 3.10.
+	/// Desktop GLSL 4.50 or 4.30 (GL 4.3 is the first with the storage
+	/// blocks the renderer reads), GLSL ES 3.20 or 3.10.
 	#[must_use]
 	pub const fn version(self) -> Version {
-		match (self.es, self.es32) {
-			(false, _) => Version::Desktop(430),
-			(true, true) => Version::new_gles(320),
-			(true, false) => Version::new_gles(310),
+		match (self.es, self.es32, self.glsl450) {
+			(false, _, true) => Version::Desktop(450),
+			(false, _, false) => Version::Desktop(430),
+			(true, true, _) => Version::new_gles(320),
+			(true, false, _) => Version::new_gles(310),
 		}
+	}
+
+	/// Whether its source enables `EXT_shader_integer_mix`: GLSL 4.30
+	/// where the context offers it.
+	#[must_use]
+	pub const fn enables_integer_mix(self) -> bool {
+		!self.es && !self.glsl450 && self.integer_mix
 	}
 
 	/// Whether `@interpolate(_, sample)` translates: per-sample shading,
@@ -186,6 +203,11 @@ pub fn translate(
 	let reflection = glsl::Writer::new(&mut source, &module, info, &options, &pipeline, policies)
 		.and_then(|mut writer| writer.write())
 		.map_err(|e| format!("{stage:?} entry point `{entry}`: {e}"))?;
+	if dialect.enables_integer_mix() {
+		// Extensions follow the `#version` line, the writer's first.
+		let at = source.find('\n').map_or(source.len(), |end| end + 1);
+		source.insert_str(at, "#extension GL_EXT_shader_integer_mix : require\n");
+	}
 	let binding =
 		|handle: naga::Handle<naga::GlobalVariable>| module.global_variables[handle].binding;
 	let mut pairs: Vec<_> = reflection
@@ -306,7 +328,13 @@ mod tests {
 
 	#[test]
 	fn textures_pair_with_their_samplers_at_the_layouts_points() {
-		let es = Dialect { es: true, es32: true, draw_parameters: false };
+		let es = Dialect {
+			es:              true,
+			es32:            true,
+			glsl450:         false,
+			integer_mix:     false,
+			draw_parameters: false,
+		};
 		let fragment = glsl(ShaderStage::Fragment, "fs", es);
 		let rb = |group, binding| naga::ResourceBinding { group, binding };
 		assert_eq!(fragment.pairs, [(rb(1, 0), Some(rb(0, 1)))]);
@@ -314,8 +342,13 @@ mod tests {
 		assert!(fragment.source.contains("binding = 0"));
 		// GLSL ES has no `noperspective`.
 		assert!(!fragment.source.contains("noperspective"));
-		let desktop =
-			Dialect { es: false, es32: false, draw_parameters: false };
+		let desktop = Dialect {
+			es:              false,
+			es32:            false,
+			glsl450:         false,
+			integer_mix:     false,
+			draw_parameters: false,
+		};
 		assert!(
 			glsl(ShaderStage::Fragment, "fs", desktop)
 				.source
@@ -325,9 +358,21 @@ mod tests {
 
 	#[test]
 	fn the_first_instance_is_a_uniform_without_draw_parameters() {
-		let plain = Dialect { es: true, es32: false, draw_parameters: false };
+		let plain = Dialect {
+			es:              true,
+			es32:            false,
+			glsl450:         false,
+			integer_mix:     false,
+			draw_parameters: false,
+		};
 		assert!(glsl(ShaderStage::Vertex, "vs", plain).first_instance);
-		let drawn = Dialect { es: false, es32: false, draw_parameters: true };
+		let drawn = Dialect {
+			es:              false,
+			es32:            false,
+			glsl450:         false,
+			integer_mix:     false,
+			draw_parameters: true,
+		};
 		let vertex = glsl(ShaderStage::Vertex, "vs", drawn);
 		assert!(!vertex.first_instance);
 		assert!(vertex.source.contains("gl_BaseInstance"));

@@ -16,13 +16,25 @@ use naga::{
 use translate::{Class, Dialect, Slots, translate};
 
 /// The GLSL of the contexts the backend runs on: OpenGL ES 3.1 and 3.2,
-/// desktop OpenGL 4.3 with and without `ARB_shader_draw_parameters`.
-const DIALECTS: [Dialect; 4] = [
-	Dialect { es: true, es32: false, draw_parameters: false },
-	Dialect { es: true, es32: true, draw_parameters: false },
-	Dialect { es: false, es32: false, draw_parameters: false },
-	Dialect { es: false, es32: false, draw_parameters: true },
+/// desktop OpenGL 4.3 with and without `ARB_shader_draw_parameters` and
+/// `EXT_shader_integer_mix`, desktop OpenGL 4.5.
+const DIALECTS: [Dialect; 6] = [
+	ES31,
+	Dialect { es32: true, ..ES31 },
+	Dialect { es: false, ..ES31 },
+	Dialect { es: false, draw_parameters: true, ..ES31 },
+	Dialect { es: false, integer_mix: true, draw_parameters: true, ..ES31 },
+	Dialect { es: false, glsl450: true, draw_parameters: true, ..ES31 },
 ];
+
+/// OpenGL ES 3.1's GLSL.
+const ES31: Dialect = Dialect {
+	es:              true,
+	es32:            false,
+	glsl450:         false,
+	integer_mix:     false,
+	draw_parameters: false,
+};
 
 /// The binding points a layout naming `module`'s resources in
 /// `@group`/`@binding` order gives them.

@@ -1978,6 +1978,8 @@ unsafe fn probe(gl: &glow::Context, version: Version) -> (Caps, Features) {
 		let dialect = Dialect {
 			es,
 			es32: es && version.at_least(3, 2),
+			glsl450: !es && version.at_least(4, 5),
+			integer_mix: !es && has("GL_EXT_shader_integer_mix"),
 			draw_parameters: !es && has("GL_ARB_shader_draw_parameters"),
 		};
 		// llvmpipe's anisotropic filtering reads zero where a sample's

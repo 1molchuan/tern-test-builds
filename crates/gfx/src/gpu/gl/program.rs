@@ -330,12 +330,16 @@ mod tests {
 	fn translation_key_separates_variants_and_canonicalizes_overrides() {
 		let src_a = SourceId::of("shader a");
 		let src_b = SourceId::of("shader b");
-		let es31 = Dialect { es: true, es32: false, draw_parameters: false };
-		let es32 = Dialect { es: true, es32: true, draw_parameters: false };
-		let desktop =
-			Dialect { es: false, es32: false, draw_parameters: false };
-		let desktop_dp =
-			Dialect { es: false, es32: false, draw_parameters: true };
+		let es31 = Dialect {
+			es:              true,
+			es32:            false,
+			glsl450:         false,
+			integer_mix:     false,
+			draw_parameters: false,
+		};
+		let es32 = Dialect { es32: true, ..es31 };
+		let desktop = Dialect { es: false, ..es31 };
+		let desktop_dp = Dialect { draw_parameters: true, ..desktop };
 		let bindings = sample_bindings();
 		let mut alt_bindings = sample_bindings();
 		alt_bindings.insert(ResourceBinding { group: 1, binding: 0 }, 3);
@@ -492,7 +496,13 @@ mod tests {
 			ShaderStage::Vertex,
 			"vs",
 			&[],
-			Dialect { es: true, es32: false, draw_parameters: false },
+			Dialect {
+				es:              true,
+				es32:            false,
+				glsl450:         false,
+				integer_mix:     false,
+				draw_parameters: false,
+			},
 			&sample_bindings(),
 		);
 		assert_eq!(load_stage(key, &dir), None);
