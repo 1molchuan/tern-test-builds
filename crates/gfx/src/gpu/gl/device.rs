@@ -208,6 +208,8 @@ fn units(
 }
 
 impl Device<Gl> for GlDevice {
+	const PREFETCHES: bool = true;
+
 	fn caps(&self) -> Caps {
 		self.shared.caps
 	}
@@ -279,6 +281,20 @@ impl Device<Gl> for GlDevice {
 		Ok(GlLayout(Arc::new(LayoutInner { groups, bindings: slots.into_map() })))
 	}
 
+	/// Translates `desc` here and asks the device's thread to start its
+	/// program, waiting for nothing: the thread issues every compile and
+	/// link of a batch before its first pipeline request waits for one. The
+	/// request translates again from the shader's stages it cached here.
+	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, Gl>) {
+		// A translation error comes again from the pipeline's request.
+		if let Ok((job, _)) = self.translate(desc) {
+			let _ = self.send(Msg::Prefetch(Box::new(job)));
+		}
+	}
+
+	/// Translates `desc` here, then waits for the device's thread to link
+	/// its program: the one a prefetch started, else started now with both
+	/// stages' compiles issued before either is waited for.
 	fn pipeline(&self, desc: &PipelineDesc<'_, Gl>) -> Result<GlPipeline, Error> {
 		let layout = &desc.layout.0;
 		let (job, pairs) = self.translate(desc)?;

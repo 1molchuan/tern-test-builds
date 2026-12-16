@@ -7,6 +7,7 @@
 use std::{
 	collections::VecDeque,
 	ffi::c_void,
+	hash::{Hash, Hasher},
 	num::NonZeroU32,
 	path::Path,
 	sync::{
@@ -106,6 +107,54 @@ pub struct Job {
 	pub slots:    Vec<VertexSlot>,
 }
 
+/// A stage's GLSL as a key: equal by its text, so stages translated apart
+/// (from two modules, or for a prefetch and then its request) meet.
+#[derive(Clone, Debug)]
+struct Text(Arc<Stage>);
+
+impl PartialEq for Text {
+	fn eq(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.0, &other.0) || self.0.source == other.0.source
+	}
+}
+
+impl Eq for Text {}
+
+impl Hash for Text {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		self.0.source.hash(state);
+	}
+}
+
+/// A shader the driver was asked to compile, attached to `users` started
+/// programs: one compile per distinct stage however many programs use it.
+#[derive(Debug)]
+struct Compiling {
+	/// The shader.
+	shader: glow::NativeShader,
+	/// The started programs it is attached to.
+	users:  usize,
+}
+
+/// A program the driver was asked to make, its status not yet queried, so
+/// the driver works on it while later programs are asked for.
+#[derive(Debug)]
+enum Started {
+	/// Loading a kept binary `bytes` long, `keep`'s entry (compiled from
+	/// the GLSL and kept there again when the driver refuses it).
+	Binary { program: glow::NativeProgram, keep: (Key, &'static Path), bytes: usize },
+	/// Linking its two shaders: its binary is kept as `keep` says once
+	/// linked; `outcome` and `bytes` say how the binary cache answered.
+	Source {
+		program:  glow::NativeProgram,
+		vertex:   glow::NativeShader,
+		fragment: glow::NativeShader,
+		keep:     Option<(Key, &'static Path)>,
+		outcome:  &'static str,
+		bytes:    usize,
+	},
+}
+
 /// A linked program.
 #[derive(Debug)]
 pub struct Linked {
@@ -139,6 +188,9 @@ pub enum Msg {
 		/// Where the memory goes back for the next write.
 		spares: Arc<StreamSpares>,
 	},
+	/// Start a program's compiles and link without waiting for them, for
+	/// the pipeline request that follows (a batch's prefetch).
+	Prefetch(Box<Job>),
 	/// Link a program.
 	Pipeline(Box<Job>, flume::Sender<Result<Linked, Error>>),
 	/// Run recorders, then present.
@@ -191,6 +243,10 @@ pub struct Features {
 	/// Linked programs come back from `glProgramBinary` (the driver lists a
 	/// binary format).
 	pub binaries:    bool,
+	/// The driver compiles and links on threads of its own
+	/// (`KHR_parallel_shader_compile` or `ARB_parallel_shader_compile`), as
+	/// many as it has: started programs compile at once.
+	pub parallel:    bool,
 }
 
 /// Which timer queries the context has.
@@ -324,8 +380,16 @@ pub struct Worker {
 	pub(super) scratch:       [glow::NativeFramebuffer; 2],
 	/// The vertex array of pipelines without vertex buffers.
 	pub(super) empty:         glow::NativeVertexArray,
-	/// The last compiled vertex stage, reused across fragment variants.
-	vertex:                   Option<(Arc<Stage>, glow::NativeShader)>,
+	/// The vertex shader of the last link no started program uses any
+	/// more, reused across fragment variants.
+	vertex:                   Option<(Text, glow::NativeShader)>,
+	/// Shaders being compiled for started programs, by stage and GLSL.
+	shaders:                  HashMap<(u32, Text), Compiling>,
+	/// Programs a prefetch started, by their stages' GLSL, until their
+	/// pipeline requests take them.
+	started:                  HashMap<(Text, Text), Vec<Started>>,
+	/// The program binary formats the driver lists.
+	formats:                  Vec<u32>,
 	/// Native base-instance draws on GLES.
 	pub(super) base_instance: Option<BaseInstance>,
 	/// Compatible desktop draws submitted in batches.
@@ -400,6 +464,23 @@ impl Worker {
 				..features
 			};
 			let caps = Caps { timestamps: features.timer != Timer::None, ..caps };
+			if features.parallel {
+				// Every compiler thread the driver has: a batch's programs,
+				// started before any is waited for, compile at once.
+				gl.max_shader_compiler_threads(u32::MAX);
+			}
+			tracing::debug!(parallel = features.parallel, "gl shader compiler threads");
+			let formats = if features.binaries {
+				let mut formats = vec![
+					0;
+					gl.get_parameter_i32(glow::NUM_PROGRAM_BINARY_FORMATS)
+						.max(0) as usize
+				];
+				gl.get_parameter_i32_slice(glow::PROGRAM_BINARY_FORMATS, &mut formats);
+				formats.into_iter().map(|format| format as u32).collect()
+			} else {
+				Vec::new()
+			};
 			let scratch = [
 				gl.create_framebuffer()
 					.map_err(|e| format!("glGenFramebuffers: {e}"))?,
@@ -449,6 +530,9 @@ impl Worker {
 				scratch,
 				empty,
 				vertex: None,
+				shaders: HashMap::default(),
+				started: HashMap::default(),
+				formats,
 				base_instance,
 				multi_draw,
 				gpu_trace: GpuTrace::default(),
@@ -495,6 +579,7 @@ impl Worker {
 		for pending in self.pending.drain(..) {
 			pending.watch.record(pending.lap, pending.begin, None);
 		}
+		self.forget_started();
 	}
 
 	/// Answers `msg` without the lost context.
@@ -549,6 +634,7 @@ impl Worker {
 				self.write_stream(&buffer, &bytes);
 				spares.recycle(bytes);
 			},
+			Msg::Prefetch(job) => self.prefetch(&job),
 			Msg::Pipeline(job, reply) => {
 				let link = self.link(&job);
 				let _ = reply.send(link);
@@ -929,42 +1015,42 @@ impl Worker {
 		}
 	}
 
-	/// The program of `job`: its driver binary from the cache where the
-	/// driver takes it back, else compiled and linked (and its binary kept
+	/// Starts `job`'s program ahead of its pipeline request, which takes it
+	/// (a batch's prefetch): nothing here waits for the driver.
+	fn prefetch(&mut self, job: &Job) {
+		match self.start_program(job) {
+			Ok(started) => self
+				.started
+				.entry((Text(Arc::clone(&job.vertex)), Text(Arc::clone(&job.fragment))))
+				.or_default()
+				.push(started),
+			// The request starts it again and reports what fails.
+			Err(e) => tracing::debug!(pipeline = %job.label, error = %e, "gl program not started"),
+		}
+	}
+
+	/// The program of `job`: the one a prefetch started, else started now;
+	/// waited for only then (its driver binary from the cache where the
+	/// driver takes it back, else compiled and linked and its binary kept
 	/// for next time); then what is no part of a program, made the same on
 	/// either path (its label, the first-instance uniform's location, its
 	/// vertex array).
 	fn link(&mut self, job: &Job) -> Result<Linked, Error> {
-		let started = Instant::now();
-		let dir = crate::gpu::cache::dir().filter(|_| self.features.binaries);
-		let key = dir.map(|_| program::key(&self.driver, &job.vertex.source, &job.fragment.source));
-		let cached = dir
-			.zip(key)
-			.and_then(|(dir, key)| key.load(dir))
-			.and_then(program::decode);
-		let bytes = cached.as_ref().map_or(0, |(_, binary)| binary.len());
-		let had = cached.is_some();
-		let loaded = cached.and_then(|(format, binary)| self.load(format, binary));
-		let (program, outcome) = if let Some(program) = loaded {
-			(program, "hit")
-		} else {
-			let program = self.build(job, dir.is_some())?;
-			if let (Some(dir), Some(key)) = (dir, key) {
-				self.keep(program, key, dir);
-			}
-			let outcome = match (dir, had) {
-				(None, _) => "off",
-				(Some(_), true) => "refused",
-				(Some(_), false) => "miss",
-			};
-			(program, outcome)
+		let begun = Instant::now();
+		let taken = self.take(job);
+		let ahead = taken.is_some();
+		let started = match taken {
+			Some(started) => started,
+			None => self.start_program(job)?,
 		};
+		let (program, outcome, bytes) = self.finish(job, started)?;
 		let gl = &self.gl;
 		tracing::debug!(
 			pipeline = %job.label,
 			outcome,
+			ahead,
 			bytes,
-			ms = started.elapsed().as_secs_f64() * 1000.0,
+			ms = begun.elapsed().as_secs_f64() * 1000.0,
 			"gl program"
 		);
 		// SAFETY: the context is current on this thread and `program` is
@@ -991,22 +1077,52 @@ impl Worker {
 		}
 	}
 
-	/// A program from a driver binary of `format`; `None` when the driver
-	/// refuses it.
+	/// The program a prefetch started for `job`'s stages, if one waits.
+	fn take(&mut self, job: &Job) -> Option<Started> {
+		let key = (Text(Arc::clone(&job.vertex)), Text(Arc::clone(&job.fragment)));
+		let waiting = self.started.get_mut(&key)?;
+		let started = waiting.pop();
+		if waiting.is_empty() {
+			self.started.remove(&key);
+		}
+		started
+	}
+
+	/// Asks the driver for `job`'s program without querying any status: its
+	/// kept binary where the cache has one in a format the driver lists,
+	/// else both shaders' compiles and the link.
+	fn start_program(&mut self, job: &Job) -> Result<Started, Error> {
+		let dir = crate::gpu::cache::dir().filter(|_| self.features.binaries);
+		let Some(keep) =
+			dir.map(|dir| (program::key(&self.driver, &job.vertex.source, &job.fragment.source), dir))
+		else {
+			return self.issue(job, None, "off", 0);
+		};
+		let Some((format, binary)) = keep.0.load(keep.1).and_then(program::decode) else {
+			return self.issue(job, Some(keep), "miss", 0);
+		};
+		let bytes = binary.len();
+		match self.load(format, binary) {
+			Some(program) => Ok(Started::Binary { program, keep, bytes }),
+			None => self.issue(job, Some(keep), "refused", bytes),
+		}
+	}
+
+	/// A program the driver loads from its binary of `format`, its link
+	/// status not yet queried; `None` for a format the driver does not list
+	/// (which `glProgramBinary` would refuse with `GL_INVALID_ENUM`, a fault
+	/// for the next check).
 	fn load(&self, format: u32, binary: Vec<u8>) -> Option<glow::NativeProgram> {
+		if !self.formats.contains(&format) {
+			return None;
+		}
 		let gl = &self.gl;
 		// SAFETY: the context is current on this thread; the driver checks
 		// the binary and fails the link when it is not one of its own.
 		unsafe {
 			let program = gl.create_program().ok()?;
 			gl.program_binary(program, &glow::ProgramBinary { buffer: binary, format });
-			if gl.get_program_link_status(program) {
-				return Some(program);
-			}
-			gl.delete_program(program);
-			// A format it does not know is `GL_INVALID_ENUM`: no fault.
-			while gl.get_error() != glow::NO_ERROR {}
-			None
+			Some(program)
 		}
 	}
 
@@ -1029,100 +1145,203 @@ impl Worker {
 		});
 	}
 
-	/// Compiles and links `job`'s GLSL; `retrievable` asks the driver to
-	/// keep the binary for [`Self::keep`].
-	fn build(&mut self, job: &Job, retrievable: bool) -> Result<glow::NativeProgram, Error> {
-		// SAFETY: the context is current on this thread.
-		let vertex = unsafe { self.vertex_shader(job) }?;
-		let gl = &self.gl;
-		// SAFETY: the context is current on this thread.
+	/// Asks the driver to compile `job`'s two shaders (each once however
+	/// many started programs share it) and to link them, querying no status,
+	/// so the driver's compiler threads take both stages at once. `keep`
+	/// makes the binary retrievable for [`Self::keep`]; `outcome` and
+	/// `bytes` say how the binary cache answered, for the log.
+	fn issue(
+		&mut self,
+		job: &Job,
+		keep: Option<(Key, &'static Path)>,
+		outcome: &'static str,
+		bytes: usize,
+	) -> Result<Started, Error> {
+		let vertex = self.shader(glow::VERTEX_SHADER, &job.vertex)?;
+		let fragment = match self.shader(glow::FRAGMENT_SHADER, &job.fragment) {
+			Ok(fragment) => fragment,
+			Err(e) => {
+				self.release(glow::VERTEX_SHADER, &job.vertex, false);
+				return Err(e);
+			},
+		};
+		// SAFETY: the context is current on this thread and both shaders
+		// are its own.
 		unsafe {
-			let fragment = self.compile(glow::FRAGMENT_SHADER, &job.fragment.source, &job.label)?;
-			let program = match gl.create_program() {
+			let program = match self.gl.create_program() {
 				Ok(program) => program,
 				Err(e) => {
-					gl.delete_shader(fragment);
+					self.release(glow::VERTEX_SHADER, &job.vertex, false);
+					self.release(glow::FRAGMENT_SHADER, &job.fragment, false);
 					return Err(Error::Gpu(stencil_i18n::tr!("error.glcreateprogram", e = e)));
 				},
 			};
-			if retrievable {
+			let gl = &self.gl;
+			if keep.is_some() {
 				gl.program_binary_retrievable_hint(program, true);
 			}
 			gl.attach_shader(program, vertex);
 			gl.attach_shader(program, fragment);
 			gl.link_program(program);
-			// Executables don't need attached shaders after the link. In
-			// particular, a program mustn't keep an evicted vertex stage alive.
+			Ok(Started::Source { program, vertex, fragment, keep, outcome, bytes })
+		}
+	}
+
+	/// Waits for a started program: its link status, and on a failure the
+	/// stage that failed, raised in the order and with the messages a
+	/// stage at a time raised (vertex, fragment, link); keeps the binary of
+	/// one newly linked. A kept binary the driver refuses is compiled and
+	/// linked from the GLSL instead. Answers the program, how the binary
+	/// cache answered and the cached binary's length.
+	fn finish(
+		&mut self,
+		job: &Job,
+		started: Started,
+	) -> Result<(glow::NativeProgram, &'static str, usize), Error> {
+		let (program, vertex, fragment, keep, outcome, bytes) = match started {
+			Started::Binary { program, keep, bytes } => {
+				// SAFETY: the context is current on this thread and `program`
+				// is its own.
+				unsafe {
+					if self.gl.get_program_link_status(program) {
+						return Ok((program, "hit", bytes));
+					}
+					self.gl.delete_program(program);
+				}
+				let started = self.issue(job, Some(keep), "refused", bytes)?;
+				return self.finish(job, started);
+			},
+			Started::Source { program, vertex, fragment, keep, outcome, bytes } => {
+				(program, vertex, fragment, keep, outcome, bytes)
+			},
+		};
+		let gl = &self.gl;
+		// SAFETY: the context is current on this thread; `program` and the
+		// two shaders attached to it are its own.
+		let (compiled, failure) = unsafe {
+			if gl.get_program_link_status(program) {
+				(true, None)
+			} else if !gl.get_shader_compile_status(vertex) {
+				let log = gl.get_shader_info_log(vertex);
+				(false, Some(stage_error(&job.label, "vertex", log)))
+			} else if !gl.get_shader_compile_status(fragment) {
+				let log = gl.get_shader_info_log(fragment);
+				(true, Some(stage_error(&job.label, "fragment", log)))
+			} else {
+				let log = gl.get_program_info_log(program);
+				(
+					true,
+					Some(Error::Gpu(stencil_i18n::tr!(
+						"error.pipeline_link_failed",
+						detail = &job.label,
+						log = &log
+					))),
+				)
+			}
+		};
+		// SAFETY: as above. Executables don't need attached shaders after
+		// the link. In particular, a program mustn't keep a released shader
+		// alive.
+		unsafe {
 			gl.detach_shader(program, vertex);
 			gl.detach_shader(program, fragment);
-			gl.delete_shader(fragment);
-			if !gl.get_program_link_status(program) {
-				let log = gl.get_program_info_log(program);
-				gl.delete_program(program);
-				return Err(Error::Gpu(stencil_i18n::tr!(
-					"error.pipeline_link_failed",
-					detail = &job.label,
-					log = &log
-				)));
-			}
-			Ok(program)
 		}
+		self.release(glow::VERTEX_SHADER, &job.vertex, compiled);
+		self.release(glow::FRAGMENT_SHADER, &job.fragment, false);
+		if let Some(failure) = failure {
+			// SAFETY: the context is current on this thread and the failed
+			// program is its own, named by nothing else.
+			unsafe { self.gl.delete_program(program) };
+			return Err(failure);
+		}
+		if let Some((key, dir)) = keep {
+			self.keep(program, key, dir);
+		}
+		Ok((program, outcome, bytes))
 	}
 
-	/// Reuses the compiled vertex stage when only the fragment stage changes.
-	///
-	/// # Safety
-	/// The context is current on this thread.
-	unsafe fn vertex_shader(&mut self, job: &Job) -> Result<glow::NativeShader, Error> {
-		if let Some((stage, shader)) = &self.vertex
-			&& Arc::ptr_eq(stage, &job.vertex)
+	/// The shader of `stage`'s GLSL as a `kind` stage for one more started
+	/// program: the one being compiled for another, else the vertex shader
+	/// kept from the last link, else a compile asked of the driver now, its
+	/// status not queried.
+	fn shader(&mut self, kind: u32, stage: &Arc<Stage>) -> Result<glow::NativeShader, Error> {
+		let key = (kind, Text(Arc::clone(stage)));
+		if let Some(compiling) = self.shaders.get_mut(&key) {
+			compiling.users += 1;
+			return Ok(compiling.shader);
+		}
+		let kept = if kind == glow::VERTEX_SHADER
+			&& self.vertex.as_ref().is_some_and(|(text, _)| *text == key.1)
 		{
-			return Ok(*shader);
-		}
-		// SAFETY: the caller's contract; the old shader is no longer attached.
-		unsafe {
-			let shader = self.compile(glow::VERTEX_SHADER, &job.vertex.source, &job.label)?;
-			if let Some((_, previous)) = self.vertex.replace((Arc::clone(&job.vertex), shader)) {
-				self.gl.delete_shader(previous);
+			self.vertex.take().map(|(_, shader)| shader)
+		} else {
+			None
+		};
+		let shader = if let Some(shader) = kept {
+			shader
+		} else {
+			// SAFETY: the context is current on this thread.
+			unsafe {
+				let shader = self
+					.gl
+					.create_shader(kind)
+					.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.glcreateshader", e = e)))?;
+				self.gl.shader_source(shader, &stage.source);
+				self.gl.compile_shader(shader);
+				shader
 			}
-			Ok(shader)
+		};
+		self.shaders.insert(key, Compiling { shader, users: 1 });
+		Ok(shader)
+	}
+
+	/// Lets one started program's `kind` shader of `stage` go: deleted with
+	/// its last user, except a vertex shader that `compiled`, kept for the
+	/// next program of that vertex stage (fragment variants share it).
+	fn release(&mut self, kind: u32, stage: &Arc<Stage>, compiled: bool) {
+		let key = (kind, Text(Arc::clone(stage)));
+		let Some(compiling) = self.shaders.get_mut(&key) else {
+			return;
+		};
+		compiling.users -= 1;
+		if compiling.users > 0 {
+			return;
+		}
+		let Some(Compiling { shader, .. }) = self.shaders.remove(&key) else {
+			return;
+		};
+		let gone = if compiled && kind == glow::VERTEX_SHADER {
+			self
+				.vertex
+				.replace((key.1, shader))
+				.map(|(_, previous)| previous)
+		} else {
+			Some(shader)
+		};
+		if let Some(gone) = gone {
+			// SAFETY: the context is current on this thread; no program has
+			// the shader attached any more.
+			unsafe { self.gl.delete_shader(gone) };
 		}
 	}
 
-	/// Compiles one stage.
-	///
-	/// # Safety
-	/// The context is current on this thread.
-	unsafe fn compile(
-		&self,
-		stage: u32,
-		source: &str,
-		label: &str,
-	) -> Result<glow::NativeShader, Error> {
+	/// Deletes the programs started for requests that never came (a batch
+	/// cut short, a lost context, the thread stopping) and the shaders they
+	/// were compiling: between messages every shader being compiled belongs
+	/// to one of them.
+	fn forget_started(&mut self) {
 		let gl = &self.gl;
-		// SAFETY: the caller's contract.
+		// SAFETY: the context is current on this thread and every object
+		// is its own, named by nothing else; deletion is ignored after a
+		// reset.
 		unsafe {
-			let shader = gl
-				.create_shader(stage)
-				.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.glcreateshader", e = e)))?;
-			gl.shader_source(shader, source);
-			gl.compile_shader(shader);
-			if gl.get_shader_compile_status(shader) {
-				return Ok(shader);
+			for started in self.started.drain().flat_map(|(_, waiting)| waiting) {
+				let (Started::Binary { program, .. } | Started::Source { program, .. }) = started;
+				gl.delete_program(program);
 			}
-			let log = gl.get_shader_info_log(shader);
-			gl.delete_shader(shader);
-			let stage = if stage == glow::VERTEX_SHADER {
-				"vertex"
-			} else {
-				"fragment"
-			};
-			Err(Error::Gpu(stencil_i18n::tr!(
-				"error.pipeline_stage_does_not_compile",
-				label = label.to_string(),
-				stage = stage.to_string(),
-				log = log
-			)))
+			for (_, compiling) in self.shaders.drain() {
+				gl.delete_shader(compiling.shader);
+			}
 		}
 	}
 
@@ -1418,6 +1637,8 @@ impl Worker {
 		for pending in self.pending.drain(..) {
 			pending.watch.record(pending.lap, pending.begin, None);
 		}
+		// Every message is refused from now on: no request takes them.
+		self.forget_started();
 	}
 
 	/// Sets `surface` up: its EGL surface (again, after a loss) at the
@@ -1838,9 +2059,21 @@ unsafe fn probe(gl: &glow::Context, version: Version) -> (Caps, Features) {
 			// them there too).
 			labels: cfg!(debug_assertions) && gl.supports_debug() && !renderer.contains("mali"),
 			binaries: gl.get_parameter_i32(glow::NUM_PROGRAM_BINARY_FORMATS) > 0,
+			parallel: has("GL_KHR_parallel_shader_compile") || has("GL_ARB_parallel_shader_compile"),
 		};
 		(caps, features)
 	}
+}
+
+/// The error of a `stage` ("vertex" or "fragment") of pipeline `label`
+/// that does not compile, with the driver's `log`.
+fn stage_error(label: &str, stage: &str, log: String) -> Error {
+	Error::Gpu(stencil_i18n::tr!(
+		"error.pipeline_stage_does_not_compile",
+		label = label.to_string(),
+		stage = stage.to_string(),
+		log = log
+	))
 }
 
 /// Logs what `KHR_debug` reports.
