@@ -220,6 +220,7 @@ impl Session {
 		let hyperlinks = self.settings.hyperlinks != crate::settings::Permission::Deny;
 		#[cfg(native)]
 		let parsed = self.parse_wake();
+		let now = clock.now_ms();
 		let mut screens = false;
 		for pane in &mut self.panes {
 			if held.contains(&hosts::host_of(pane.id)) {
@@ -233,11 +234,12 @@ impl Session {
 				let Some(term) = mirror.term.as_mut() else {
 					continue;
 				};
-				term.set_surface_clock(clock);
 				#[cfg(native)]
-				if let Some(wake) = &parsed {
-					term.parse_in_background(wake.clone());
+				if !Self::prepare_pump(term, clock, now, parsed.as_ref()) {
+					continue;
 				}
+				#[cfg(wasm)]
+				term.set_surface_clock_ms(clock, now);
 				let overlaid = shown && tmux.view.overlays.iter().any(|o| o.pane == mirror.id);
 				term.set_visible(overlaid);
 				let screen = term.screen_mut();

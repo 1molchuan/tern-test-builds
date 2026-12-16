@@ -473,7 +473,11 @@ impl Pane {
 
 	/// What its program says it is doing ([`Pane::status`]).
 	pub fn state(&self) -> Option<State> {
-		self.status().map(|r| r.state)
+		self
+			.term
+			.as_ref()
+			.or(self.ended.as_ref())?
+			.with_screen_summary(|summary| summary.status.map(|(state, _)| state))
 	}
 
 	/// Progress for pane chrome and inspection: OSC 7501 takes precedence

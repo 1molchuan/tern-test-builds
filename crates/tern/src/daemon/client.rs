@@ -114,6 +114,11 @@ use sqlite_session::SqliteTrack;
 /// daemon.
 #[cfg(native)]
 const HANDSHAKE: Duration = Duration::from_secs(2);
+/// As with the pull scheduler, leave room for the focused pane to come
+/// in while another restores, without queuing a whole session on the pool.
+#[cfg(native)]
+const RESTORE_JOBS: usize = 2;
+
 /// How long a freshly started daemon gets to open its socket.
 #[cfg(native)]
 const STARTUP: Duration = Duration::from_secs(2);
@@ -1383,7 +1388,9 @@ impl Client {
 			let mut panes = self.shared.panes.lock();
 			self.shared.discard_inbox(&mut panes, pane);
 			let inbox = self.shared.pane_inbox(&mut panes, pane);
-			panes.map.entry(pane).or_default().inbox = Some(inbox.clone());
+			let state = panes.map.entry(pane).or_default();
+			state.pending = None;
+			state.inbox = Some(inbox.clone());
 			panes.pull.spawned(pane);
 			inbox
 		};
@@ -1411,21 +1418,105 @@ impl Client {
 	/// handshake, when another window started it, or after a reconnect);
 	/// `None` until it came. A snapshot carries no screen settings: the
 	/// screen gets the ones the window last gave ([`Client::surfaces`]), as
-	/// a pane this window started has them.
+	/// a pane this window started has them. In a driven window the first
+	/// call starts restoring the screen and returns `None`; completion
+	/// wakes the session. Until then its inbox and prompt keep accumulating
+	/// on that exact snapshot, and [`Self::screen_due`] stays true.
 	pub fn take_terminal(&self, pane: u64, config: Config) -> Option<Terminal> {
-		let (Pending { screen, size, inbox }, news) = {
+		#[cfg(native)]
+		let background =
+			matches!(&*self.shared.delivery.lock(), Delivery::Window(bus) if bus.has_driver());
+		let (pending, news) = {
 			let mut panes = self.shared.panes.lock();
+			#[cfg(native)]
+			let room = panes.restoring < RESTORE_JOBS;
 			let state = panes.map.get_mut(&pane)?;
-			let pending = state.pending.take()?;
-			(pending, state.prompt.take())
+			#[cfg(native)]
+			{
+				let pending = state.pending.as_mut()?;
+				if let Some(rx) = &pending.restoring {
+					if rx.is_empty() {
+						return None;
+					}
+				} else if background {
+					if !room {
+						return None;
+					}
+					let (tx, rx) = flume::bounded(1);
+					pending.restoring = Some(rx);
+					let snapshot = std::mem::take(&mut pending.screen);
+					let size = pending.size;
+					panes.restoring += 1;
+					drop(panes);
+					self.restore_later(pane, snapshot, size, config, tx);
+					return None;
+				}
+			}
+			(state.pending.take()?, state.prompt.take())
 		};
-		let mut screen = Screen::restore(&screen, config.clone())
-			.unwrap_or_else(|_| Screen::with_config(size.0, size.1, config));
-		screen.set_surface_env(self.shared.session.lock().looks.surfaces);
+		let Pending {
+			screen,
+			size,
+			inbox,
+			#[cfg(native)]
+			restoring,
+		} = pending;
+		#[cfg(native)]
+		let restored =
+			restoring.map(|rx| *rx.try_recv().expect("the sole consumer saw a ready screen"));
+		#[cfg(wasm)]
+		let restored: Option<Screen> = None;
+		let mut screen = match restored {
+			Some(mut screen) => {
+				// The window may have changed its settings while the job ran.
+				if screen.palette().theme() != &config.theme {
+					screen.set_theme(config.theme);
+				}
+				screen.set_scrollback_lines(config.scrollback_lines);
+				screen
+			},
+			None => Screen::restore(&screen, config.clone())
+				.unwrap_or_else(|_| Screen::with_config(size.0, size.1, config)),
+		};
+		let surfaces = self.shared.session.lock().looks.surfaces;
+		screen.set_surface_env(surfaces);
 		if let Some(news) = news {
 			news.apply(&mut screen);
 		}
 		Some(Terminal::remote(screen, PaneLink { pane, shared: Arc::clone(&self.shared) }, &inbox))
+	}
+
+	/// Replaying a checkpoint can rebuild a large surface tree and read
+	/// referenced blobs from disk. Neither belongs on the window thread
+	/// or inside the pane lock.
+	#[cfg(native)]
+	fn restore_later(
+		&self,
+		pane: u64,
+		bytes: Bytes,
+		size: (u16, u16),
+		config: Config,
+		tx: Sender<Box<Screen>>,
+	) {
+		let shared = Arc::downgrade(&self.shared);
+		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+			if !tx.is_disconnected() {
+				let screen = crate::unwind::isolate(
+					"snapshot",
+					pane,
+					std::panic::AssertUnwindSafe(|| Screen::restore(&bytes, config.clone()).ok()),
+				)
+				.flatten()
+				.unwrap_or_else(|| Screen::with_config(size.0, size.1, config));
+				let _ = tx.send(Box::new(screen));
+			}
+			if let Some(shared) = shared.upgrade() {
+				shared.panes.lock().restoring -= 1;
+				// Even a superseded snapshot freed a slot for another pane.
+				shared.notify(Capability::Session);
+				shared.wake();
+			}
+		});
 	}
 
 	/// The panes in the order the window wants their screens, the first
@@ -1460,6 +1551,29 @@ impl Client {
 	/// [`Client::take_terminal`].
 	pub fn screen_waits(&self, pane: u64) -> bool {
 		self.shared.panes.lock().waits(pane)
+	}
+
+	/// Whether taking this pending screen can make progress. In particular
+	/// don't sort a session's entire queue and clone a config for every
+	/// pane on every frame while all decoder slots are busy.
+	pub(crate) fn screen_ready(&self, pane: u64) -> bool {
+		let panes = self.shared.panes.lock();
+		#[cfg(native)]
+		{
+			let Some(pending) = panes
+				.map
+				.get(&pane)
+				.and_then(|state| state.pending.as_ref())
+			else {
+				return false;
+			};
+			match &pending.restoring {
+				Some(rx) => !rx.is_empty(),
+				None => panes.restoring < RESTORE_JOBS,
+			}
+		}
+		#[cfg(wasm)]
+		panes.waits(pane)
 	}
 
 	/// Whether the daemon runs pane `pane` and its screen is still to come
@@ -1511,7 +1625,17 @@ impl Client {
 	/// call ([`Update::Prompt`]) or since its screen came; `None` when
 	/// nothing did.
 	pub fn take_prompt(&self, pane: u64) -> Option<PromptNews> {
-		self.shared.panes.lock().map.get_mut(&pane)?.prompt.take()
+		// While a replacement is restoring, the screen still on display
+		// belongs to the previous snapshot, not to this prompt.
+		self
+			.shared
+			.panes
+			.lock()
+			.map
+			.get_mut(&pane)
+			.filter(|state| state.pending.is_none())?
+			.prompt
+			.take()
 	}
 
 	/// Gives every native prompt of the daemon `config`, and those started
@@ -2788,11 +2912,9 @@ impl EventFeed {
 
 	/// The events that arrived, without waiting.
 	pub fn drain(&self) -> Vec<Event> {
-		let mut events = Vec::new();
-		while let Ok(event) = self.0.try_recv() {
-			events.push(event);
-		}
-		events
+		// Bound a turn to the batch already here. A producer which keeps
+		// up with the consumer must not keep the window in this call.
+		self.0.try_iter().take(self.0.len()).collect()
 	}
 }
 

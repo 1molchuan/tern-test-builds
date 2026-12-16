@@ -13,11 +13,15 @@ use super::*;
 /// A pane's screen that arrived before the session built its terminal.
 pub(super) struct Pending {
 	/// [`Screen::save`] bytes.
-	pub(super) screen: Bytes,
+	pub(super) screen:    Bytes,
 	/// The screen's size.
-	pub(super) size:   (u16, u16),
+	pub(super) size:      (u16, u16),
 	/// Where its output queues meanwhile.
-	pub(super) inbox:  Inbox,
+	pub(super) inbox:     Inbox,
+	/// Owned by this snapshot, not by the pane id. A newer snapshot or a
+	/// forgotten pane disconnects the old decoder, including on id reuse.
+	#[cfg(native)]
+	pub(super) restoring: Option<Receiver<Box<Screen>>>,
 }
 
 /// A headless consumer drains every queue; a window subscribes by service.
@@ -226,6 +230,9 @@ pub(super) struct Panes {
 	/// Each pane's state.
 	pub(super) map:        HashMap<u64, PaneState>,
 	next_inbox:            u64,
+	/// Snapshot decoders currently running for this connection.
+	#[cfg(native)]
+	pub(super) restoring:  usize,
 	/// The split checkpoint awaiting the snapshot that seals it: its pane,
 	/// its size so far and its parts.
 	pub(super) checkpoint: Option<(u64, usize, Vec<Bytes>)>,
@@ -668,7 +675,7 @@ impl Shared {
 		keep_open: bool,
 		screen: Bytes,
 	) {
-		let (known, waiting) = {
+		let (known, previous) = {
 			let mut panes = self.panes.lock();
 			let inbox = self.pane_inbox(&mut panes, pane);
 			panes.pull.snapshot(pane);
@@ -680,10 +687,20 @@ impl Shared {
 				state.exit = Some(status);
 			}
 			state.kept = keep_open;
-			let pending = Pending { screen, size: (cols, rows), inbox };
-			(known, state.pending.replace(pending).is_some())
+			let pending = Pending {
+				screen,
+				size: (cols, rows),
+				inbox,
+				#[cfg(native)]
+				restoring: None,
+			};
+			(known, state.pending.replace(pending))
 		};
-		if known && !waiting {
+		// The previous snapshot may own a decoded document. Do not free it
+		// under the lock every terminal uses. Its queued history is obsolete
+		// even if the window hadn't installed that snapshot yet.
+		drop(previous);
+		if known {
 			self.push(Update::Resync { pane });
 		}
 	}
@@ -1344,6 +1361,7 @@ impl Link for PaneLink {
 			.lock()
 			.map
 			.get(&self.pane)
+			.filter(|state| state.pending.is_none())
 			.and_then(|state| state.exit)
 	}
 

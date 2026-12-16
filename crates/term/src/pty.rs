@@ -1143,6 +1143,17 @@ impl Terminal {
 		}
 	}
 
+	/// Takes this turn's screen lease without waiting for a background
+	/// parser. On `false`, leave the terminal for a subsequent poll: it
+	/// stays [`Self::backlogged`] and the worker yields after its current
+	/// chunk until the owner takes the screen and calls [`Self::release`].
+	/// A direct [`Self::screen`] read still waits for the current chunk.
+	#[cfg(native)]
+	#[must_use]
+	pub fn try_acquire(&mut self) -> bool {
+		self.state.try_acquire()
+	}
+
 	/// Ends the owner's turn: the screen goes back to the worker
 	/// parsing in the background ([`Terminal::parse_in_background`]) until
 	/// the owner's next access. Nothing for a terminal parsed on its owner's

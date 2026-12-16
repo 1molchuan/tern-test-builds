@@ -1557,8 +1557,9 @@ impl Session {
 			});
 			return;
 		}
-		// A remote directory is the remote daemon's to resolve.
-		let cwd = if !here || pane.dir.path.is_dir() {
+		// The daemon (local or remote) already validates the directory and
+		// falls back to its home, for plugin blocks as well as programs.
+		let cwd = if daemon.is_some() || !here || pane.dir.path.is_dir() {
 			pane.dir.path.clone()
 		} else {
 			home_dir()

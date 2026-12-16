@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Tern could crash when a “Needs you” card changed from one kind of prompt to another
+- Restoring or reconnecting a large session could freeze Tern, especially while terminals were streaming output
 - Opening the Files pane, switching repositories or browsing Git history could stall Tern on slow drives and in large checkouts
 
 ## 0.9.58

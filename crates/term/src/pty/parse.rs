@@ -241,14 +241,19 @@ pub(super) struct Lease {
 	/// The initial, globally unique screen version. Unlike its version this
 	/// stays fixed across edits, so a screen-local surface id can be scoped.
 	pub(super) id: u64,
-	/// The state, shared with the background job.
-	state:         Arc<Mutex<Parsed>>,
+	/// Shared with the background job; taken at teardown so the last
+	/// owner of a large mirror can release it off the window thread.
+	state:         Option<Arc<Mutex<Parsed>>>,
 	/// The lock the owner holds, from its first access until its turn ends.
 	held:          OnceCell<ArcMutexGuard<RawMutex, Parsed>>,
 	/// The last summary the owner released. No lock to read it until a
 	/// completed worker slice changes it.
 	#[cfg(native)]
 	known:         PublishedSummary,
+	/// A poll missed this lease. An intervening screen read can release
+	/// the worker but cannot take the poll's events or observe an exit.
+	#[cfg(native)]
+	deferred:      bool,
 	/// The job parsing in the background, once there is one.
 	#[cfg(native)]
 	job:           Option<Arc<Job>>,
@@ -270,10 +275,12 @@ impl Lease {
 		};
 		Self {
 			id,
-			state: Arc::new(Mutex::new(parsed)),
+			state: Some(Arc::new(Mutex::new(parsed))),
 			held: OnceCell::new(),
 			#[cfg(native)]
 			known: ScreenSummary::default(),
+			#[cfg(native)]
+			deferred: false,
 			#[cfg(native)]
 			job: None,
 		}
@@ -338,17 +345,42 @@ impl Lease {
 		self.held.get_mut().expect("the lease was just taken")
 	}
 
+	const fn state(&self) -> &Arc<Mutex<Parsed>> {
+		self
+			.state
+			.as_ref()
+			.expect("only taken when dropping the lease")
+	}
+
+	/// Reserve the next turn rather than parking the window behind a
+	/// worker parsing an indivisible escape sequence or surface frame.
+	/// A missed turn stays backlogged even if the worker has just gone idle.
+	#[cfg(native)]
+	pub(super) fn try_acquire(&mut self) -> bool {
+		if self.held.get().is_some() {
+			return true;
+		}
+		if let Some(guard) = self.state().try_lock_arc() {
+			let _ = self.held.set(guard);
+			return true;
+		}
+		let job = self.job.as_ref().expect("only the parser shares the state");
+		self.deferred = true;
+		job.waits.store(true, Ordering::Release);
+		false
+	}
+
 	/// Locks the state for the owner; a job parsing it lets go after its
 	/// chunk.
 	fn lock(&self) -> ArcMutexGuard<RawMutex, Parsed> {
-		if let Some(guard) = self.state.try_lock_arc() {
+		if let Some(guard) = self.state().try_lock_arc() {
 			return guard;
 		}
 		#[cfg(native)]
 		if let Some(job) = &self.job {
 			return job.hand_over();
 		}
-		self.state.lock_arc()
+		self.state().lock_arc()
 	}
 
 	/// Whether the owner has output to take: past the last pump's budget, or
@@ -366,7 +398,10 @@ impl Lease {
 			} else {
 				phase != IDLE
 			};
-			return parsing || job.fresh.load(Ordering::Acquire) || job.inbox.pending();
+			return self.deferred
+				|| parsing
+				|| job.fresh.load(Ordering::Acquire)
+				|| job.inbox.pending();
 		}
 		self.get().backlogged()
 	}
@@ -399,6 +434,7 @@ impl Lease {
 			// Locked for the owner's turn first: whatever the job marked
 			// fresh is in the screen by now.
 			self.get();
+			self.deferred = false;
 			let fresh = job.fresh.swap(false, Ordering::AcqRel);
 			if job.phase.load(Ordering::Acquire) != ON_OWNER {
 				return fresh;
@@ -443,7 +479,12 @@ impl Lease {
 					self.known.clone_from(&state.published);
 					job.summary_changed.store(false, Ordering::Release);
 				}
+				job.waits.store(false, Ordering::Release);
 				drop(state);
+			} else if job.waits.load(Ordering::Acquire) {
+				// A nonblocking poll missed the screen. Don't send a parked
+				// worker straight back to it before the owner can try again.
+				return;
 			}
 			// Pairs with the fence in `Job::park`: either the job sees the
 			// state unlocked or this sees the job parked.
@@ -466,7 +507,7 @@ impl Lease {
 		// restored surfaces and status must be published before the job runs.
 		let backlogged = self.get().backlogged();
 		let job = Arc::new(Job {
-			state: Arc::clone(&self.state),
+			state: Arc::clone(self.state()),
 			inbox: inbox.clone(),
 			phase: AtomicU8::new(IDLE),
 			worker: Mutex::new(Worker::Absent),
@@ -492,16 +533,22 @@ impl Lease {
 #[cfg(native)]
 impl Drop for Lease {
 	fn drop(&mut self) {
-		if let Some(job) = &self.job {
+		if let Some(job) = self.job.take() {
 			// The in-flight slice can finish, but neither it nor an inbox
 			// that outlives this terminal may start another.
 			let mut registered = job.inbox.job.lock();
-			if std::ptr::eq(registered.as_ptr(), Arc::as_ptr(job)) {
+			if std::ptr::eq(registered.as_ptr(), Arc::as_ptr(&job)) {
 				*registered = std::sync::Weak::new();
 			}
 			drop(registered);
 			*job.worker.lock() = Worker::Closed;
 			job.ready.notify_one();
+			// Unlock on the leasing thread. A cold pane has no remaining
+			// worker to free its scrollback and surface documents; a whole
+			// host can detach (or replace all its screens) in one turn.
+			drop(self.held.take());
+			drop(self.state.take());
+			stencil_thread::pool(Qos::Background).spawn(move || drop(job));
 		}
 	}
 }
@@ -559,7 +606,7 @@ pub(super) struct Job {
 	worker:          Mutex<Worker>,
 	/// Work arrived, the owner released the screen, or the pane closed.
 	ready:           Condvar,
-	/// The owner waits for the state: the job lets go after its chunk.
+	/// An owner waits or deferred its poll: yield after the current chunk.
 	waits:           AtomicBool,
 	/// Held by an owner checking the state before it sleeps on `freed`, and
 	/// by the job telling it the state is free, so the telling is not lost.
@@ -1313,6 +1360,51 @@ mod tests {
 			assert!(term.pump());
 			assert_eq!(term.screen().surfaces().clock(), second);
 		}
+	}
+
+	#[test]
+	fn a_missed_poll_reserves_the_next_turn_without_losing_output() {
+		let (sent, received) = flume::bounded(1);
+		let inbox = Inbox::with_on_consumed(move |bytes, _| {
+			if bytes > 0 {
+				sent.send(bytes).unwrap();
+			}
+		});
+		let mut term = Terminal::remote(Screen::new(40, 10), Silent, &inbox);
+		term.parse_in_background(Wake::Noop);
+		let job = term.state.job.clone().unwrap();
+		// Hold the parser's lease across a complete window turn. Even if
+		// the burst ended without drawing, that poll must be retried.
+		let parsing = job.state.lock();
+		assert!(!term.try_acquire());
+		term.release();
+		drop(parsing);
+		assert!(term.backlogged());
+		// If another view gets the lease first, rendering it doesn't
+		// satisfy a deferred poll. An exit may be all that's left to take.
+		let _ = term.screen();
+		term.release();
+		assert!(term.backlogged());
+		assert!(!term.pump());
+		assert!(!term.backlogged());
+		term.release();
+
+		// Even an active producer must give the next turn to the owner.
+		let parsing = job.state.lock();
+		assert!(!term.try_acquire());
+		term.release();
+		drop(parsing);
+		inbox.push_output(Bytes::from_static(b"\x07"), 1);
+		assert!(term.try_acquire());
+		assert!(!term.pump(), "the worker yielded to the pending turn");
+		term.release();
+		assert_eq!(
+			received.recv_timeout(Duration::from_secs(2)),
+			Ok(1),
+			"the release must resume the worker"
+		);
+		assert!(term.pump());
+		assert!(matches!(term.events()[..], [Event::Bell]));
 	}
 
 	/// What the job parsed stays owed to the owner after the job goes idle,

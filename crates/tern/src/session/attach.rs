@@ -2336,12 +2336,15 @@ impl Session {
 			.filter(|h| h.link.attached())
 			.map(|h| h.id)
 			.collect();
-		let (order, shown) = self.sync_order();
-		self.prioritize(&order, shown);
 		self.attached.restoring = false;
+		if ids.is_empty() {
+			return changed | self.restore_history();
+		}
+		let (order, shown, ranks) = self.ranked_order();
+		self.prioritize(&order, shown);
 		let mut restored = Restored::default();
 		for id in ids {
-			changed |= self.apply_host(id, &order, shown, &mut restored);
+			changed |= self.apply_host(id, &ranks, shown, &mut restored);
 		}
 		changed | self.restore_history()
 	}
@@ -2354,33 +2357,44 @@ impl Session {
 	/// the other spaces' tabs' and parked panes. The stage warms the tabs'
 	/// panes up in this order too (`view::stage`).
 	pub(crate) fn sync_order(&self) -> (Vec<u64>, usize) {
-		fn add(order: &mut Vec<u64>, panes: impl IntoIterator<Item = u64>) {
-			for pane in panes {
-				if !order.contains(&pane) {
-					order.push(pane);
-				}
+		let (order, shown, _) = self.ranked_order();
+		(order, shown)
+	}
+
+	/// Keep first-seen positions for both deduplication (the focused
+	/// pane and active tab recur) and prioritizing pending restores.
+	/// Neither needs to scan all earlier panes again for every pane.
+	fn ranked_order(&self) -> (Vec<u64>, usize, HashMap<u64, usize>) {
+		let mut ranks = HashMap::with_capacity(self.panes.len());
+		let mut unseen = |pane: &u64| {
+			let at = ranks.len();
+			if let std::collections::hash_map::Entry::Vacant(slot) = ranks.entry(*pane) {
+				slot.insert(at);
+				true
+			} else {
+				false
 			}
-		}
+		};
 		let tab_panes = |tab: &Tab| std::iter::once(tab.focus).chain(tab.visible());
 		let mut order: Vec<u64> = Vec::with_capacity(self.panes.len());
 		if let Some(tab) = self.tab() {
-			add(&mut order, tab_panes(tab));
+			order.extend(tab_panes(tab).filter(&mut unseen));
 		}
-		add(&mut order, self.summoned().first().copied());
+		order.extend(self.summoned().first().copied().filter(&mut unseen));
 		let shown = order.len();
-		add(&mut order, self.park().newest());
+		order.extend(self.park().newest().filter(&mut unseen));
 		let mut near = self.space_tabs(self.space);
 		near.sort_by_key(|&i| i.abs_diff(self.nav.active));
 		for i in near {
-			add(&mut order, tab_panes(&self.tabs[i]));
+			order.extend(tab_panes(&self.tabs[i]).filter(&mut unseen));
 		}
 		for space in self.spaces.iter().filter(|s| s.id != self.space) {
 			for tab in self.tabs.iter().filter(|t| t.space == space.id) {
-				add(&mut order, tab_panes(tab));
+				order.extend(tab_panes(tab).filter(&mut unseen));
 			}
-			add(&mut order, space.park.newest());
+			order.extend(space.park.newest().filter(&mut unseen));
 		}
-		(order, shown)
+		(order, shown, ranks)
 	}
 
 	/// Tells each host's daemon the order of its panes `order` (tagged ids,
@@ -2454,6 +2468,11 @@ impl Session {
 
 	/// Whether pane or tmux pane mirror `id` has a terminal.
 	fn has_terminal(&self, id: u64) -> bool {
+		// A resync's pages belong to the incoming snapshot, not to the
+		// old screen the pane can still draw while it decodes.
+		if self.attached.resyncs.contains(&id) {
+			return false;
+		}
 		match self.pane(id) {
 			Some(pane) => pane.term.is_some(),
 			None => self.mirror_term(id).is_some(),
@@ -2505,7 +2524,7 @@ impl Session {
 	/// Gives host `host`'s panes that wait for a terminal the screens that
 	/// came for them (those marked lost with their host's last connection
 	/// included, and those a reconnect re-sent, [`Update::Resync`]), in the
-	/// order the window wants them (`order`, tagged ids:
+	/// order the window wants them (`ranks`, tagged ids:
 	/// [`Session::sync_order`]): the first `shown`, on screen, all; the
 	/// others a few a poll ([`RESTORES`], [`RESTORE_BUDGET`]); true when one
 	/// was.
@@ -2514,12 +2533,12 @@ impl Session {
 		host: HostId,
 		daemon: &Client,
 		config: &stencil_term::Config,
-		order: &[u64],
+		ranks: &HashMap<u64, usize>,
 		shown: usize,
 		restored: &mut Restored,
 	) -> bool {
 		// Each with its place in the order: past it, as the session lists them.
-		let place = |id: u64| order.iter().position(|&p| p == id).unwrap_or(order.len());
+		let place = |id: u64| ranks.get(&id).copied().unwrap_or(ranks.len());
 		let mut waiting: Vec<(usize, usize)> = self
 			.panes
 			.iter()
@@ -2528,7 +2547,7 @@ impl Session {
 				host_of(p.id) == host
 					&& (self.attached.resyncs.contains(&p.id)
 						|| (p.term.is_none() && p.body.is_program() && p.exited.is_none()))
-					&& daemon.screen_waits(native(p.id))
+					&& daemon.screen_ready(native(p.id))
 			})
 			.map(|(i, p)| (place(p.id), i))
 			.collect();
@@ -2555,13 +2574,13 @@ impl Session {
 		changed
 	}
 
-	/// Applies what host `host`'s daemon sent since the last call; `order`:
+	/// Applies what host `host`'s daemon sent since the last call; `ranks`:
 	/// the panes as the window wants their screens (tagged ids), the first
 	/// `shown` on screen ([`Session::sync_order`]).
 	fn apply_host(
 		&mut self,
 		host: HostId,
-		order: &[u64],
+		ranks: &HashMap<u64, usize>,
 		shown: usize,
 		restored: &mut Restored,
 	) -> bool {
@@ -2583,7 +2602,7 @@ impl Session {
 			.filter(|p| host_of(p.id) == host)
 			.filter_map(|p| p.tmux.as_mut())
 			.flat_map(|t| &mut t.mirrors)
-			.filter(|m| m.term.is_none())
+			.filter(|m| m.term.is_none() && daemon.screen_ready(native(m.id)))
 		{
 			if let Some(term) = daemon.take_terminal(native(mirror.id), (*config).clone()) {
 				mirror.term = Some(term);
@@ -2708,6 +2727,9 @@ impl Session {
 					// the scrollback that waits went with the old one.
 					self.attached.histories.retain(|(id, _)| *id != tag(pane));
 					if self.mirror_host(tag(pane)).is_some() {
+						if !daemon.screen_waits(pane) {
+							continue;
+						}
 						let term = daemon.take_terminal(pane, (*config).clone());
 						let mirror = self
 							.panes
@@ -2717,7 +2739,7 @@ impl Session {
 						if let Some(mirror) = mirror {
 							mirror.term = term;
 						}
-					} else if self.pane(tag(pane)).is_some() {
+					} else if self.pane(tag(pane)).is_some() && daemon.screen_waits(pane) {
 						self.attached.resyncs.insert(tag(pane));
 					}
 				},
@@ -2842,7 +2864,7 @@ impl Session {
 		}
 		// After the updates: a lost host has no screens to give.
 		if self.host(host).is_some_and(|h| h.link.attached()) {
-			changed |= self.restore_screens(host, &daemon, &config, order, shown, restored);
+			changed |= self.restore_screens(host, &daemon, &config, ranks, shown, restored);
 			changed |= self.start_gone(host, &daemon);
 		}
 		changed | self.hear_host(host)

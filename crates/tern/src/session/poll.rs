@@ -16,6 +16,28 @@ pub enum Polled {
 }
 
 impl Session {
+	/// A worker can be inside one large frame or a disk-backed blob read.
+	/// Don't wait for it in the loop over every pane. Starting a parser
+	/// releases the initial lease, so take it again before touching the
+	/// screen; in later turns this merely observes the lease already held.
+	#[cfg(native)]
+	pub(super) fn prepare_pump(
+		term: &mut Terminal,
+		clock: SurfaceClock,
+		now: u64,
+		wake: Option<&Wake>,
+	) -> bool {
+		if !term.try_acquire() {
+			return false;
+		}
+		term.set_surface_clock_ms(clock, now);
+		if let Some(wake) = wake {
+			term.parse_in_background(wake.clone());
+			return term.try_acquire();
+		}
+		true
+	}
+
 	/// Parses queued output of every pane, handles what the programs asked
 	/// for and notices exits; says what changed.
 	pub fn poll(&mut self) -> Polled {
@@ -62,11 +84,12 @@ impl Session {
 			if held.contains(&hosts::host_of(pane.id)) {
 				continue;
 			}
-			term.set_surface_clock_ms(clock, clock_ms);
 			#[cfg(native)]
-			if let Some(wake) = &parsed {
-				term.parse_in_background(wake.clone());
+			if !Self::prepare_pump(term, clock, clock_ms, parsed.as_ref()) {
+				continue;
 			}
+			#[cfg(wasm)]
+			term.set_surface_clock_ms(clock, clock_ms);
 			term.set_visible(visible.contains(&pane.id));
 			let screen = term.screen_mut();
 			screen.set_clipboard_policy(clipboard_policy);

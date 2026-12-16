@@ -1419,6 +1419,69 @@ fn shown_goes_on_change_and_only_to_daemons_that_pull() {
 	assert_eq!(drain(&sent), [Request::Shown { panes: vec![1] }]);
 }
 
+#[cfg(native)]
+#[test]
+fn restoring_a_window_snapshot_keeps_its_own_output_prompt_and_exit() {
+	use stencil_term::PromptStyle;
+
+	let (client, sent) = recording(wire::OUTPUT_CREDIT_LEVEL, None);
+	let bus = CapabilityBus::default();
+	client.set_bus(bus.clone());
+	let session = bus.listen(&[Capability::Session]);
+	bus.set_wake(stencil_thread::Wake::new(|| {}));
+
+	let snapshot = |title: &[u8]| {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(title);
+		Reply::Snapshot {
+			pane:      1,
+			cols:      20,
+			rows:      4,
+			exited:    None,
+			keep_open: true,
+			screen:    Bytes::from(screen.save()),
+		}
+	};
+	client.shared.apply(snapshot(b"\x1b]2;old\x07"));
+	session.try_recv().unwrap();
+	assert!(client.take_terminal(1, Config::default()).is_none());
+	assert!(client.screen_due(1), "a restore in flight must not trigger another spawn");
+	// Replace the screen before the window takes it. The first job may
+	// have finished already or may still be running.
+	client.shared.apply(snapshot(b"\x1b]2;new\x07"));
+	assert!(client.take_terminal(1, Config::default()).is_none());
+	let prompt = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
+	client
+		.shared
+		.apply(Reply::PromptConfig { pane: 1, config: prompt.clone() });
+	assert!(client.take_prompt(1).is_none(), "not for the old mirror");
+	client.shared.apply(Reply::Output {
+		pane:   1,
+		seq:    1,
+		bytes:  Bytes::from_static(b"\x1b]2;last\x07"),
+		credit: 23,
+	});
+	client.shared.apply(Reply::Exited { pane: 1, status: 7 });
+
+	let mut term = loop {
+		session
+			.recv_timeout(Duration::from_secs(2))
+			.expect("restore wakes the session");
+		if let Some(term) = client.take_terminal(1, Config::default()) {
+			break term;
+		}
+	};
+	assert_eq!(term.title(), "new");
+	assert_eq!(term.screen().prompt_config(), &prompt);
+	assert_eq!(term.exit_status(), None, "the final output precedes exit");
+	assert!(drain(&sent).is_empty());
+	assert!(term.pump());
+	assert_eq!(term.title(), "last");
+	assert_eq!(term.exit_status(), Some(7));
+	assert_eq!(drain(&sent), [Request::PaneCredit { pane: 1, bytes: 23 }]);
+	assert!(!client.screen_waits(1));
+}
+
 #[test]
 fn discarding_a_mirror_returns_its_credit_and_fences_the_old_parser() {
 	let (client, sent) = recording(wire::OUTPUT_CREDIT_LEVEL, None);
