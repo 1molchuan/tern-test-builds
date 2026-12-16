@@ -522,34 +522,46 @@ impl<B: Backend> Device<B> {
 		}
 	}
 
-	/// The pipelines `descs` describe, built at once where the API compiles
-	/// them on the CPU (Direct3D compiles HLSL for seconds; one after
-	/// another they held back a window's first frame by their sum): the
-	/// caller builds alongside the interactive pool, once every compile the
-	/// batch needs is under way where the backend starts compiles ahead
-	/// ([`backend::Device::PREFETCHES`]), so the API's compiler rather than
-	/// the pool's width bounds how many run. In turn where building at once
-	/// would only make them wait for each other.
+	/// The pipelines `descs` describe. Where the backend starts compiles
+	/// ahead ([`backend::Device::PREFETCHES`]), every compile the batch needs
+	/// is under way before any pipeline is built, so the API's compiler
+	/// rather than the build order bounds how many run. Then built at once
+	/// where the API compiles them on the CPU (Direct3D compiles HLSL for
+	/// seconds; one after another they held back a window's first frame by
+	/// their sum): the caller builds alongside the interactive pool. In turn
+	/// where building at once would only make them wait for each other.
 	#[must_use]
 	pub fn pipelines<const N: usize>(&self, descs: [PipelineDesc<'_, B>; N]) -> [Pipeline<B>; N] {
 		#[cfg(native)]
-		if self.0.caps.parallel_pipelines && N > 1 {
+		{
 			use stencil_thread::Qos;
 
-			if <B::Device as backend::Device<B>>::PREFETCHES {
-				stencil_thread::fan_out(Qos::Interactive, &descs, |desc| {
+			let parallel = self.0.caps.parallel_pipelines && N > 1;
+			if <B::Device as backend::Device<B>>::PREFETCHES && N > 1 {
+				let prefetch = |desc: &PipelineDesc<'_, B>| {
 					if desc.buffers.len() <= MAX_VERTEX_BUFFERS
 						&& let Some(raw) = Self::raw_pipeline(desc)
 					{
 						self.0.raw.prefetch_pipeline(&raw);
 					}
-				});
+				};
+				if parallel {
+					stencil_thread::fan_out(Qos::Interactive, &descs, prefetch);
+				} else {
+					descs.iter().for_each(prefetch);
+				}
 			}
-			let mut built: [Option<Pipeline<B>>; N] = [const { None }; N];
-			stencil_thread::fan_out(Qos::Interactive, built.iter_mut().zip(&descs), |(slot, desc)| {
-				*slot = Some(self.pipeline(desc));
-			});
-			return built.map(|built| built.expect("fan_out builds every pipeline"));
+			if parallel {
+				let mut built: [Option<Pipeline<B>>; N] = [const { None }; N];
+				stencil_thread::fan_out(
+					Qos::Interactive,
+					built.iter_mut().zip(&descs),
+					|(slot, desc)| {
+						*slot = Some(self.pipeline(desc));
+					},
+				);
+				return built.map(|built| built.expect("fan_out builds every pipeline"));
+			}
 		}
 		descs.map(|desc| self.pipeline(&desc))
 	}

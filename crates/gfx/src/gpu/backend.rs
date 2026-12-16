@@ -184,11 +184,13 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 	/// only where it does, sparing the others a pass for nothing.
 	const PREFETCHES: bool = false;
 
-	/// Starts compiling what [`Self::pipeline`] of `desc` needs without
-	/// waiting for it, so a batch's compiles run at once and its builds
-	/// find them done or in flight. Called from several threads at once
-	/// where [`Caps::parallel_pipelines`] and [`Self::PREFETCHES`]; does
-	/// nothing where compiles cannot start ahead.
+	/// Starts compiling what [`Self::pipeline`] of `desc` needs, so a
+	/// batch's compiles run at once and its builds find them done or in
+	/// flight. Where [`Self::PREFETCHES`], a batch calls it for every
+	/// pipeline before building any: from several threads at once where
+	/// [`Caps::parallel_pipelines`], else in turn on the caller, so there it
+	/// must not wait for the compiles it starts. Does nothing where compiles
+	/// cannot start ahead.
 	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, B>) {
 		let _ = desc;
 	}

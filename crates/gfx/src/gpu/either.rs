@@ -352,6 +352,9 @@ macro_rules! each {
 }
 
 impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, B::Device> {
+	const PREFETCHES: bool =
+		<A::Device as Device<A>>::PREFETCHES || <B::Device as Device<B>>::PREFETCHES;
+
 	fn caps(&self) -> Caps {
 		each!(&self.raw, device => device.caps(), device.caps())
 	}
@@ -393,6 +396,16 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Either<A::Layout, B::Layout>, Error> {
 		each!(&self.raw, device => device.layout(desc).map(Either::A), device.layout(desc).map(Either::B))
+	}
+
+	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, Either<A, B>>) {
+		each!(&self.raw, device =>
+		if let Ok(desc) = pipeline_a(desc) {
+			device.prefetch_pipeline(&desc);
+		},
+		if let Ok(desc) = pipeline_b(desc) {
+			device.prefetch_pipeline(&desc);
+		});
 	}
 
 	fn pipeline(
