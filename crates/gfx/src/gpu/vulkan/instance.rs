@@ -8,12 +8,25 @@ use std::{
 };
 
 use ash::{ext, khr, vk};
+use parking_lot::RwLock;
 
 use super::device::Device;
 use crate::gpu::{
 	AdapterInfo, AdapterKind, Api, Error, Faults, InstanceDesc, MAX_GROUPS,
 	backend::{self, Wait},
 };
+
+/// Orders the loader's records of every instance's drivers and devices
+/// across the process. Loaders before 1.4.350 change those records holding
+/// one lock (`vkCreateInstance` drops drivers that refuse the instance,
+/// `vkEnumeratePhysicalDevices` drops drivers without devices,
+/// `vkCreateDevice` adds a device, `vkDestroyDevice` frees the driver's
+/// device and then the record) but find a device by walking every
+/// instance's records holding another (`vkGetDeviceProcAddr` of
+/// `vkGetDeviceQueue2`, which loading a device's commands asks for, and
+/// `vkCreateSwapchainKHR`), so a lookup on one thread reads records another
+/// thread is freeing. The changes hold it exclusively, the lookups shared.
+pub static LOADER_RECORDS: RwLock<()> = RwLock::new(());
 
 /// The validation layers' name.
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -185,8 +198,13 @@ impl Instance {
 			.application_info(&app)
 			.enabled_extension_names(&enabled)
 			.enabled_layer_names(&layers);
+		// Creating the instance drops the loader's records of drivers that
+		// refuse it.
+		let records = LOADER_RECORDS.write();
 		// SAFETY: `info` names only extensions and layers the loader offers.
-		let raw = match unsafe { entry.create_instance(&info, None) } {
+		let created = unsafe { entry.create_instance(&info, None) };
+		drop(records);
+		let raw = match created {
 			Ok(raw) => raw,
 			Err(error) => {
 				tracing::debug!(%error, "vulkan instance refused");
@@ -280,8 +298,11 @@ pub fn adapters(desc: InstanceDesc) -> Vec<Adapter> {
 	let Some(instance) = Instance::new(desc).map(Arc::new) else {
 		return Vec::new();
 	};
+	// Listing the devices drops the loader's records of drivers without any.
+	let records = LOADER_RECORDS.write();
 	// SAFETY: the instance is live.
 	let physicals = unsafe { instance.raw.enumerate_physical_devices() }.unwrap_or_default();
+	drop(records);
 	physicals
 		.into_iter()
 		.filter_map(|physical| Adapter::probe(&instance, physical, desc))

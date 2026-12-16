@@ -24,7 +24,7 @@ use std::sync::{
 use ash::vk;
 use parking_lot::Mutex;
 
-use super::{Vulkan, conv, device::Core, resources::Texture};
+use super::{Vulkan, conv, device::Core, instance::LOADER_RECORDS, resources::Texture};
 use crate::gpu::{Acquired, Error, Pacing, SurfaceCaps, SurfaceConfig, SurfaceTarget, backend};
 
 /// How long an acquire waits for an image at most: about a refresh, so a
@@ -647,9 +647,13 @@ impl backend::Surface<Vulkan> for Surface {
 				old.as_ref()
 					.map_or(vk::SwapchainKHR::null(), |old| old.handle.raw),
 			);
-		// SAFETY: `info` names a live surface and, when replacing, its last
-		// swapchain, of which no drawable is out.
-		let created = unsafe { swapchains.create_swapchain(&info, None) };
+		let created = {
+			// The loader looks the device's record up to create a swapchain.
+			let _records = LOADER_RECORDS.read();
+			// SAFETY: `info` names a live surface and, when replacing, its last
+			// swapchain, of which no drawable is out.
+			unsafe { swapchains.create_swapchain(&info, None) }
+		};
 		// The old swapchain is retired either way.
 		if let Some(old) = old {
 			let held = old.take_held();

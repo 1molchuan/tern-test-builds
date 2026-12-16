@@ -40,6 +40,7 @@ versions (`src/changelog.rs`).
 
 - Closing a video or switching away from it could freeze Tern while FFmpeg shut down
 - Looking for a font to display a missing character could stall a window with many fonts installed
+- Tern could crash with Vulkan when one window opened while another opened or closed
 
 ## 0.9.58
 

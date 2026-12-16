@@ -20,7 +20,7 @@ use super::{
 	cache::{self, Identity, Saver},
 	commands::Commands,
 	conv,
-	instance::{Adapter, Instance},
+	instance::{Adapter, Instance, LOADER_RECORDS},
 	memory::{Allocation, Allocator, Purpose},
 	pass::{self, PassKey, RenderPass},
 	resources::{
@@ -1299,6 +1299,7 @@ impl Drop for Shared {
 			}
 			self.raw.destroy_pipeline_cache(self.pipeline_cache, None);
 			self.memory.destroy(&self.raw);
+			let _records = LOADER_RECORDS.write();
 			self.raw.destroy_device(None);
 		}
 	}
@@ -1466,22 +1467,31 @@ impl Device {
 		if use_fault {
 			info = info.push_next(&mut enable_fault);
 		}
+		// Creating the device adds the loader's record of it; loading its
+		// commands may look records up.
+		let records = LOADER_RECORDS.write();
 		// SAFETY: `info` names extensions and features the device offers and
 		// no more queues than the selected family offers.
 		let device = unsafe { raw.create_device(physical, &info, None) }
 			.map_err(|e| Error::Device(format!("vkCreateDevice: {e}")))?;
-		// SAFETY: queue zero was requested; queue one only on a family with room.
-		let queue = unsafe { device.get_device_queue(adapter.family, 0) };
-		let background_queue = second_queue.then(|| {
-			// SAFETY: queue one was requested in this family.
-			Arc::new(Mutex::new(unsafe { device.get_device_queue(adapter.family, 1) }))
-		});
 		let rendering = use_dynamic.then(|| {
 			if core_dynamic {
 				Rendering::Core
 			} else {
 				Rendering::Khr(khr::dynamic_rendering::Device::new(raw, &device))
 			}
+		});
+		let swapchain = presents.then(|| khr::swapchain::Device::new(raw, &device));
+		let debug = instance
+			.debug
+			.then(|| ext::debug_utils::Device::new(raw, &device));
+		let fault = use_fault.then(|| ext::device_fault::Device::new(raw, &device));
+		drop(records);
+		// SAFETY: queue zero was requested; queue one only on a family with room.
+		let queue = unsafe { device.get_device_queue(adapter.family, 0) };
+		let background_queue = second_queue.then(|| {
+			// SAFETY: queue one was requested in this family.
+			Arc::new(Mutex::new(unsafe { device.get_device_queue(adapter.family, 1) }))
 		});
 		let limits = &properties.limits;
 		let depth_format = depth_format(raw, physical);
@@ -1554,11 +1564,9 @@ impl Device {
 		}
 		tracing::info!(bytes = kept.as_ref().map_or(0, Vec::len), warm, "vulkan pipeline cache");
 		let shared = Shared {
-			swapchain: presents.then(|| khr::swapchain::Device::new(raw, &device)),
-			debug: instance
-				.debug
-				.then(|| ext::debug_utils::Device::new(raw, &device)),
-			fault: use_fault.then(|| ext::device_fault::Device::new(raw, &device)),
+			swapchain,
+			debug,
+			fault,
 			memory: allocator,
 			rendering,
 			limits,
