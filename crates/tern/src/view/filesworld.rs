@@ -478,9 +478,7 @@ fn model(app: &mut Tern, n: usize) -> Result<(), String> {
 
 /// [`settled`], and the repository the phone's page follows read.
 fn page_settled(app: &Tern) -> bool {
-	settled(app)
-		&& super::git::focused_root(app)
-			.is_none_or(|root| app.session.repos.get(&root).is_some_and(|r| r.ready))
+	settled(app) && super::git::focused_settled(app)
 }
 
 /// Moves the focused block to fixture root `dir` (built as `name`) and

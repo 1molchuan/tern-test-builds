@@ -183,22 +183,11 @@ impl Session {
 						#[cfg(native)]
 						if local {
 							self.git.refresh(&pane.dir.path);
-							// The Files engine reads the checkout it shows
-							// again, for the repository it lends its runs to
-							// too, which then needs no refresh of its own.
-							crate::filetree::lend::command_finished(&self.files, &pane.dir.path);
+							self.command_refresh.queue(&pane.dir.path, cfg!(hosts));
 							#[cfg(hosts)]
 							{
 								// It may also have made or removed a checkout.
 								self.checkout_epoch += 1;
-								if let Some(root) = crate::gitinfo::root_of(&pane.dir.path)
-									&& !crate::filetree::lend::is_lent(&self.files, &root)
-									&& let Some(open) = super::git::local_repo_at(&self.repos, &root)
-									// A watch refreshes it on whatever the command changed.
-									&& !self.gitwatch.covers(&open)
-								{
-									self.repos.refresh(&open);
-								}
 							}
 						}
 						// On another host: the repository found holding the
@@ -303,7 +292,7 @@ impl Session {
 						#[cfg(native)]
 						if local && end.is_some() {
 							self.git.refresh(&pane.dir.path);
-							crate::filetree::lend::command_finished(&self.files, &pane.dir.path);
+							self.command_refresh.queue(&pane.dir.path, false);
 						}
 						// With a prompt waiting, the agent is about to work
 						// again: the turn that ended is not the one asked for.
@@ -415,6 +404,8 @@ impl Session {
 				changed = true;
 			}
 		}
+		#[cfg(native)]
+		self.poll_command_refresh();
 		screens |= self.pump_mirrors(&visible, &held, clock);
 		for (pane, end) in turn_ends {
 			// Only an agent's turns: other programs report status too.

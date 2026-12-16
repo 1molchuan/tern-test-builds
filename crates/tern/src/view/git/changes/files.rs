@@ -67,16 +67,18 @@ const PHONE_TREE_ROW: f32 = 48.0;
 /// Indent per tree level (px).
 const INDENT: f32 = 14.0;
 
-/// The row stride of the file lists: the desktop's compact rows, a finger's
-/// on the phone (two lines with paths, one in a tree).
-pub const fn stride(app: &Tern) -> f32 {
-	if !crate::view::phone::on(app) {
+/// The row stride in window px: compact on desktop, a finger's on the
+/// phone. The inspector and Files both carry --tn-zoom; querying layout
+/// for each list would flush the document on every refresh.
+fn stride(app: &Tern) -> f32 {
+	let height = if !crate::view::phone::on(app) {
 		ROW
 	} else if app.session.settings.git.path_tree {
 		PHONE_TREE_ROW
 	} else {
 		PHONE_ROW
-	}
+	};
+	height * crate::view::zoom::factor(app)
 }
 
 /// Which sheet lists are in: a git block's inspector (a commit, a range or
@@ -649,7 +651,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, host: NodeId, kind: ListKind, entries
 		app.ui.set_state(host, TreeNav::default());
 	}
 	app.ui
-		.set_uniform_items_css(host, stencil_ui::ItemSelection::Widget, items.len(), stride);
+		.set_uniform_items(host, stencil_ui::ItemSelection::Widget, items.len(), stride);
 	if first {
 		app.ui.on(host, EventKind::KeyDown, on_list_key);
 		app.ui.on(host, EventKind::Focus, |doc, ev| {
@@ -1042,7 +1044,7 @@ fn list_key(
 	// What S, U, ⌦, Space and V act on.
 	let paths = |app: &Tern| targets(app, sheet, &kind, at, item.paths(&entries));
 	let scroll = sheet.lists(app).map_or(host, |l| l.scroll);
-	let stride = app.ui.zoom_of(host).window(stride(app));
+	let stride = stride(app);
 	// A review's V marks the file reviewed (no type-ahead).
 	let review = review_id(app, sheet);
 	let rows = nav_rows(&items, &entries);
@@ -1188,7 +1190,7 @@ pub(super) fn relayout(app: &mut Tern, sheet: Sheet) {
 	let (closed, filter) = (&lists.closed, &lists.filter);
 	for list in &mut lists.all {
 		let items = flatten(&list.entries, tree, list.kind.prefix(), closed, filter);
-		ui.set_uniform_items_css(list.host, stencil_ui::ItemSelection::Widget, items.len(), stride);
+		ui.set_uniform_items(list.host, stencil_ui::ItemSelection::Widget, items.len(), stride);
 		ui.toggle_class(list.host, "tree", tree);
 		if list.cursor.is_some_and(|at| at >= items.len()) {
 			list.cursor = items.len().checked_sub(1);
@@ -1274,9 +1276,8 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 		else {
 			return;
 		};
-		// Rows are `stride` px at the sheet's zoom (`--tn-zoom`).
 		app.ui
-			.set_uniform_items_css(host, stencil_ui::ItemSelection::Widget, len, stride);
+			.set_uniform_items(host, stencil_ui::ItemSelection::Widget, len, stride);
 		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 			return;
 		};

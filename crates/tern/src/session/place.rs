@@ -288,7 +288,12 @@ mod tests {
 	fn linked(dir: &str, root: &str, primary: &str, branch: Option<&str>) -> (String, Icon) {
 		let git = Checkout {
 			summary:  Summary { branch: branch.map(str::to_owned), ..Summary::default() },
-			worktree: Some(Worktree { root: root.into(), primary: primary.into() }),
+			worktree: Some(Worktree {
+				root:                root.into(),
+				primary:             primary.into(),
+				#[cfg(desktop)]
+				omp:                 false,
+			}),
 		};
 		let p = Place::of(Path::new(dir), Path::new(HOME), Some(&git));
 		(p.label, p.icon)

@@ -84,6 +84,9 @@ pub struct Worktree {
 	pub root:    PathBuf,
 	/// The primary checkout's root (a bare repository's directory).
 	pub primary: PathBuf,
+	/// An omp session worktree from which new tabs start at the primary.
+	#[cfg(desktop)]
+	pub omp:     bool,
 }
 
 /// `summary` as the composer bar's checkout chip
@@ -548,21 +551,34 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
 	if cfg!(wasm) {
 		return None;
 	}
-	let up = |path: &Path| {
-		path
-			.ancestors()
-			.skip(usize::from(path.is_file()))
-			.find(|dir| dir.join(".git").exists())
-			.map(Path::to_path_buf)
-	};
 	let real = match std::fs::canonicalize(path) {
 		Ok(real) if real != path => real,
-		_ => return up(path),
+		_ => return root_above(path).map(Path::to_owned),
 	};
-	let found = up(&real)?;
-	up(path)
-		.filter(|spelled| std::fs::canonicalize(spelled).is_ok_and(|spelled| spelled == found))
-		.or(Some(found))
+	let found = root_above(&real)?;
+	let spelled = root_above(path)
+		.filter(|spelled| std::fs::canonicalize(spelled).is_ok_and(|spelled| spelled == found));
+	Some(spelled.unwrap_or(found).to_owned())
+}
+
+/// Like [`root_of`], but for matching open repositories: follow links
+/// without walking back up the shell's spelling to recover it. The path
+/// itself may be gone while its checkout is still there.
+#[cfg(native)]
+pub(crate) fn canonical_root(path: &Path) -> Option<PathBuf> {
+	match std::fs::canonicalize(path) {
+		// Simplify the root, not the child: only the latter may need a
+		// verbatim path on Windows.
+		Ok(real) => Some(dunce::simplified(root_above(&real)?).to_owned()),
+		Err(_) => {
+			let root = root_above(path)?;
+			Some(dunce::canonicalize(root).unwrap_or_else(|_| root.to_owned()))
+		},
+	}
+}
+
+fn root_above(path: &Path) -> Option<&Path> {
+	path.ancestors().find(|dir| dir.join(".git").exists())
 }
 
 /// A request to the worker: the directories on screen (those new to it are
@@ -862,9 +878,12 @@ fn summarize(repo: &GitRepo) -> (Result<Checkout, ()>, Duration) {
 #[cfg(native)]
 fn worktree(repo: &GitRepo) -> Option<Worktree> {
 	let info = repo.info();
-	info
-		.primary_root()
-		.map(|primary| Worktree { root: info.repo_root.clone(), primary: primary.to_owned() })
+	info.primary_root().map(|primary| Worktree {
+		root:                info.repo_root.clone(),
+		primary:             primary.to_owned(),
+		#[cfg(desktop)]
+		omp:                 crate::omp::worktree::managed(&info.repo_root, primary),
+	})
 }
 
 #[cfg(all(test, native))]
@@ -1196,6 +1215,7 @@ mod tests {
 		let link = a.join("link");
 		std::os::unix::fs::symlink(b.join("subdir"), &link).expect("a link from A into B");
 		let real_b = std::fs::canonicalize(&b).expect("B's real path");
+		assert_eq!(canonical_root(&link).as_ref(), Some(&real_b));
 		assert_eq!(root_of(&link), Some(real_b), "the pane works in B, not A");
 		assert_eq!(root_of(&a), Some(a));
 	}

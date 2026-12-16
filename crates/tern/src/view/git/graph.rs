@@ -1524,24 +1524,28 @@ fn refresh(app: &mut Tern, id: u64) {
 	let Some(HistoryHandle { rows, .. }) = history(app, id) else {
 		return;
 	};
-	// Rows are `ROW_H` px at the graph's zoom (the phone's, `PHONE_ROW_H`).
+	// `.gb-graph` carries --tn-zoom. Reading the computed zoom here would
+	// flush the entire window's layout in the middle of every presentation.
 	let row_h = if crate::view::phone::on(app) {
 		PHONE_ROW_H
 	} else {
 		ROW_H
 	};
+	let stride = row_h * crate::view::zoom::factor(app);
 	let Some(src) = RowSource::of(app, id) else {
 		let _ = app.ui.take_state::<RowSource>(rows);
 		app.ui
-			.set_uniform_items_css(rows, stencil_ui::ItemSelection::Widget, 0, row_h);
+			.set_uniform_items(rows, stencil_ui::ItemSelection::Widget, 0, stride);
 		return;
 	};
 	let total = src.wips.len() + src.snap.commits.len();
 	app.ui.set_state(rows, src.clone());
 	app.ui
-		.set_uniform_items_css(rows, stencil_ui::ItemSelection::Widget, total, row_h);
-	let slots = graph(&app.stage, id).map_or_default(|g| g.slots.clone());
-	for slot in slots {
+		.set_uniform_items(rows, stencil_ui::ItemSelection::Widget, total, stride);
+	let Some(graph) = graph(&app.stage, id) else {
+		return;
+	};
+	for slot in &graph.slots {
 		if !app.ui.contains(slot.root) {
 			continue;
 		}

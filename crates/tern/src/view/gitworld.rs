@@ -853,8 +853,7 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 /// open it.
 fn settled(app: &Tern) -> bool {
 	let Some(id) = block(app) else {
-		return git::focused_root(app)
-			.is_none_or(|root| app.session.repos.get(&root).is_some_and(|r| r.ready));
+		return git::focused_settled(app);
 	};
 	if git::view(app, id).and_then(GitView::failed).is_some() {
 		return true;

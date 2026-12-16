@@ -15,12 +15,17 @@
 //! report, nor for a repository with more directories than inotify should
 //! spend on it; those keep being polled.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+	sync::{
+		Arc, OnceLock,
+		atomic::{AtomicBool, Ordering},
+	},
+	time::Duration,
+};
 
-use parking_lot::Mutex;
 use stencil_files::watch::RepoWatch;
 use stencil_git::repos::{Place, Repos};
-use stencil_thread::Wake;
+use stencil_thread::{Qos, Wake, blocking};
 use web_time::Instant;
 
 /// How long the OS gathers a burst of changes into one report.
@@ -30,12 +35,78 @@ const LATENCY: Duration = Duration::from_millis(150);
 /// ([`crate::session::Session::gitwatch`]).
 #[derive(Default)]
 pub struct Watches {
-	/// One per watched root; `None` where it could not start.
-	watches: Vec<(Place, Option<RepoWatch>)>,
-	/// Roots a watch saw change, filled on the watches' threads.
-	changed: Arc<Mutex<Vec<Place>>>,
-	/// Changed roots whose last refresh had not rested yet.
-	pending: Vec<Place>,
+	watches: Vec<Arc<Watch>>,
+}
+
+/// One attachment, including its own change bit: a late result for a
+/// retired watch cannot dirty a new attachment at the same path.
+struct Watch {
+	place:     Place,
+	/// Empty until all initial directories are watched, or on failure.
+	installed: OnceLock<RepoWatch>,
+	changed:   AtomicBool,
+	wake:      Wake,
+}
+
+impl Watch {
+	fn start(place: &Place, wake: &Wake) -> Arc<Self> {
+		let watch = Arc::new(Self {
+			place:     place.clone(),
+			installed: OnceLock::new(),
+			changed:   AtomicBool::new(false),
+			wake:      wake.clone(),
+		});
+		let target = Arc::downgrade(&watch);
+		let root = place.root.clone();
+		let start = move || {
+			if target.strong_count() == 0 {
+				return;
+			}
+			let events = target.clone();
+			let result = RepoWatch::start(&root, LATENCY, move || {
+				if let Some(watch) = events.upgrade() {
+					watch.notify();
+				}
+			});
+			let Some(watch) = target.upgrade() else {
+				return;
+			};
+			match result {
+				Ok(installed) => {
+					let _ = watch.installed.set(installed);
+					tracing::debug!(root = %root.display(), "repository watch started");
+					// Close the gap between the last status read and attachment,
+					// including edits deep in a tree still being listed on Linux.
+					watch.notify();
+				},
+				Err(error) => {
+					tracing::debug!(root = %root.display(), %error, "repository polled");
+				},
+			}
+		};
+		if let Err(error) = blocking::run(Qos::Utility, start) {
+			tracing::warn!(root = %place.root.display(), %error, "cannot start repository watch");
+		}
+		watch
+	}
+
+	fn notify(&self) {
+		if !self.changed.swap(true, Ordering::Release) {
+			self.wake.wake();
+		}
+	}
+}
+
+impl Drop for Watch {
+	fn drop(&mut self) {
+		// Stopping an OS watch joins the event and delivery threads. A
+		// delivery thread may still be listing a newly added subtree.
+		if let Some(watch) = self.installed.take()
+			&& let Err(error) = blocking::run(Qos::Utility, move || drop(watch))
+		{
+			tracing::warn!(%error, "cannot queue repository watch shutdown");
+		}
+	}
 }
 
 impl Watches {
@@ -43,30 +114,10 @@ impl Watches {
 	/// to the Files engine) and stops watching the others; `wake` wakes the
 	/// window when one changes.
 	pub fn sync(&mut self, roots: &[Place], wake: &Wake) {
-		self.watches.retain(|(place, _)| roots.contains(place));
-		self.pending.retain(|place| roots.contains(place));
+		self.watches.retain(|watch| roots.contains(&watch.place));
 		for place in roots {
-			if self.watches.iter().any(|(at, _)| at == place) {
-				continue;
-			}
-			let (changed, wake, at) = (Arc::clone(&self.changed), wake.clone(), place.clone());
-			let watch = RepoWatch::start(&place.root, LATENCY, move || {
-				let mut seen = changed.lock();
-				if !seen.contains(&at) {
-					seen.push(at.clone());
-				}
-				drop(seen);
-				wake.wake();
-			});
-			match watch {
-				Ok(watch) => {
-					tracing::debug!(root = %place.root.display(), "repository watch started");
-					self.watches.push((place.clone(), Some(watch)));
-				},
-				Err(error) => {
-					tracing::debug!(root = %place.root.display(), %error, "repository polled");
-					self.watches.push((place.clone(), None));
-				},
+			if !self.watches.iter().any(|watch| &watch.place == place) {
+				self.watches.push(Watch::start(place, wake));
 			}
 		}
 	}
@@ -77,32 +128,56 @@ impl Watches {
 		self
 			.watches
 			.iter()
-			.any(|(at, watch)| at == root && watch.as_ref().is_some_and(RepoWatch::live))
+			.any(|watch| &watch.place == root && watch.installed.get().is_some_and(RepoWatch::live))
 	}
 
 	/// The changed roots to refresh now: those whose last refresh rested
 	/// ([`stencil_git::repo::RepoSession::poll_due`]); the rest wait
 	/// ([`Self::waiting`]).
 	pub fn due(&mut self, repos: &Repos, now: Instant) -> Vec<Place> {
-		for place in self.changed.lock().drain(..) {
-			if !self.pending.contains(&place) {
-				self.pending.push(place);
+		let mut due = Vec::new();
+		for watch in &self.watches {
+			if !watch.changed.swap(false, Ordering::Acquire) {
+				continue;
+			}
+			if let Some(repo) = repos.get(&watch.place) {
+				if repo.poll_due(now) {
+					due.push(watch.place.clone());
+				} else {
+					watch.changed.store(true, Ordering::Release);
+				}
 			}
 		}
-		let mut due = Vec::new();
-		self.pending.retain(|place| match repos.get(place) {
-			Some(repo) if !repo.poll_due(now) => true,
-			Some(_) => {
-				due.push(place.clone());
-				false
-			},
-			None => false,
-		});
 		due
 	}
 
 	/// Whether changed roots wait for their last refresh to rest.
 	pub fn waiting(&self) -> bool {
-		!self.pending.is_empty()
+		self
+			.watches
+			.iter()
+			.any(|watch| watch.changed.load(Ordering::Acquire))
+	}
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn attaching_requests_a_catch_up_and_detaching_retires_it() {
+		let home = tempfile::tempdir().unwrap();
+		std::fs::create_dir(home.path().join(".git")).unwrap();
+		let root = Place::local(home.path().to_owned());
+		let mut watches = Watches::default();
+		let (tx, rx) = flume::bounded(1);
+		let wake = Wake::Channel(tx);
+		watches.sync(std::slice::from_ref(&root), &wake);
+		rx.recv_timeout(Duration::from_secs(5))
+			.expect("catch up with edits during attachment");
+		assert!(watches.waiting());
+		watches.sync(&[], &wake);
+		assert!(!watches.waiting());
+		assert!(!watches.covers(&root));
 	}
 }

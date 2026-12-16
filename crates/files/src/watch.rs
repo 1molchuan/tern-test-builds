@@ -11,7 +11,10 @@
 use std::{
 	io,
 	path::{Path, PathBuf},
-	sync::{Arc, Weak},
+	sync::{
+		Arc, Weak,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::Duration,
 };
 
@@ -19,7 +22,6 @@ use parking_lot::Mutex;
 use stencil_hash::HashSet;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use stencil_os::watch::{Event, TreeWatch, tree};
-use stencil_thread::{Builder, Qos};
 use stencil_vcs::git::{Excludes, GitRepo};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -40,18 +42,20 @@ const MAX_DIRS: usize = 8192;
 ///
 /// One OS watch covers the tree on macOS and Windows. With inotify (Linux)
 /// every directory git does not ignore gets a shallow watch of its own,
-/// with `.git` and `.git/refs/…`: all of them on a thread of the watch's own
-/// as it starts, then those that appear as their parents report them, up
+/// with `.git` and `.git/refs/…`: all of them as it starts, then those
+/// that appear as their parents report them, up
 /// to [`MAX_DIRS`]. Ignore rules are read once, as it starts.
 pub struct RepoWatch {
 	/// The OS watch.
 	tree: Arc<TreeWatch>,
-	/// What it watches.
-	dirs: Arc<Mutex<Dirs>>,
+	/// Coverage must be readable while the event thread walks a new subtree.
+	over: Arc<AtomicBool>,
 }
 
 impl RepoWatch {
 	/// Watches the worktree at `root`; `changed` runs on the watch's thread.
+	/// Start on a worker: this resolves the root, reads ignore rules and
+	/// installs every initial directory watch before returning.
 	///
 	/// # Errors
 	/// When `root` cannot be resolved or watched, or its git directory is
@@ -73,12 +77,13 @@ impl RepoWatch {
 			.ok()
 			.flatten()
 			.and_then(|git| git.excludes().ok());
+		let over = Arc::new(AtomicBool::new(false));
 		let dirs = Arc::new(Mutex::new(Dirs {
 			root: root.clone(),
 			excludes,
 			tree: Weak::new(),
 			watched: HashSet::default(),
-			over: false,
+			over: Arc::clone(&over),
 		}));
 		let shared = Arc::clone(&dirs);
 		let tree = Arc::new(tree(&root, latency, move |events: Vec<Event>| {
@@ -95,28 +100,22 @@ impl RepoWatch {
 			}
 		})?);
 		if !tree.recursive() {
-			dirs.lock().tree = Arc::downgrade(&tree);
-			let (walker, tree) = (Arc::clone(&dirs), Arc::downgrade(&tree));
-			Builder::new("repo-watch", Qos::Utility).spawn(move || {
-				if let Some(tree) = tree.upgrade() {
-					let mut dirs = walker.lock();
-					let root = dirs.root.clone();
-					dirs.walk(&tree, &root);
-					tracing::debug!(
-						dirs = dirs.watched.len(),
-						over = dirs.over,
-						"repository watch listed"
-					);
-				}
-			})?;
+			let mut dirs = dirs.lock();
+			dirs.tree = Arc::downgrade(&tree);
+			dirs.walk(&tree, &root);
+			tracing::debug!(
+				dirs = dirs.watched.len(),
+				over = over.load(Ordering::Relaxed),
+				"repository watch listed"
+			);
 		}
-		Ok(Self { tree, dirs })
+		Ok(Self { tree, over })
 	}
 
 	/// Whether it sees every change: the OS reports the volume's changes and
 	/// no directory was left unwatched.
 	pub fn live(&self) -> bool {
-		self.tree.live() && !self.dirs.lock().over
+		self.tree.live() && !self.over.load(Ordering::Relaxed)
 	}
 }
 
@@ -132,7 +131,7 @@ struct Dirs {
 	/// The directories it watches (one directory at a time only).
 	watched:  HashSet<PathBuf>,
 	/// It would watch more than [`MAX_DIRS`]: some go unseen.
-	over:     bool,
+	over:     Arc<AtomicBool>,
 }
 
 impl Dirs {
@@ -213,10 +212,9 @@ impl Dirs {
 		let mut stack = vec![dir.to_path_buf()];
 		while let Some(dir) = stack.pop() {
 			if self.watched.len() >= MAX_DIRS {
-				if !self.over {
+				if !self.over.swap(true, Ordering::Relaxed) {
 					tracing::debug!(root = %self.root.display(), "repository too large to watch");
 				}
-				self.over = true;
 				return;
 			}
 			tree.add(&dir);
@@ -316,13 +314,7 @@ mod none {
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 mod tests {
-	use std::{
-		io::Write as _,
-		process::Command,
-		sync::atomic::{AtomicUsize, Ordering},
-		thread,
-		time::Instant,
-	};
+	use std::{io::Write as _, process::Command, sync::atomic::AtomicUsize, thread, time::Instant};
 
 	use super::*;
 
@@ -367,7 +359,7 @@ mod tests {
 			excludes: Some(excludes),
 			tree:     Weak::new(),
 			watched:  HashSet::default(),
-			over:     false,
+			over:     Arc::default(),
 		};
 		let mut counts = |event: Event| dirs.counts(&event);
 
@@ -389,7 +381,7 @@ mod tests {
 			seen.fetch_add(1, Ordering::SeqCst);
 		})
 		.expect("a watch");
-		// Setup noise, and on Linux the listing of the folders to watch.
+		// Let setup noise settle.
 		thread::sleep(LATENCY * 8);
 		let quiet = |what: &str| {
 			let before = changes.load(Ordering::SeqCst);
@@ -436,10 +428,6 @@ mod tests {
 			std::fs::create_dir_all(root.join(format!("many/{}/{at}", at / 100))).expect("a folder");
 		}
 		let watch = RepoWatch::start(&root, LATENCY, || {}).expect("a watch");
-		let deadline = Instant::now() + Duration::from_secs(30);
-		while watch.live() {
-			assert!(Instant::now() < deadline, "still live past the folder budget");
-			thread::sleep(Duration::from_millis(20));
-		}
+		assert!(!watch.live(), "still live past the folder budget");
 	}
 }

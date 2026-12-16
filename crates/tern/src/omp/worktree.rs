@@ -11,7 +11,15 @@ use std::{
 
 /// Where a new tab opened from `cwd` starts: the main worktree's root when
 /// `cwd` is inside a linked worktree omp made, else `cwd` unchanged.
-pub fn new_tab_dir(cwd: PathBuf) -> PathBuf {
+pub fn new_tab_dir(cwd: PathBuf, git: &crate::gitinfo::GitInfo) -> PathBuf {
+	// Visible panes already have their checkout read on the git worker.
+	// Resolve directly only when opening before its first observation.
+	if git.has_read(&cwd) {
+		return match git.get(&cwd).and_then(|c| c.worktree.as_ref()) {
+			Some(tree) if tree.omp => tree.primary.clone(),
+			_ => cwd,
+		};
+	}
 	match worktrees_dir(|name| env::var_os(name)) {
 		Some(dir) => main_root_of(&cwd, &dir).unwrap_or(cwd),
 		None => cwd,
@@ -42,16 +50,23 @@ fn worktrees_dir(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 	Some(home.join(name).join("wt"))
 }
 
+/// Classifies a linked checkout on the git reader, including an omp
+/// directory reached through a symlink.
+pub fn managed(root: &Path, primary: &Path) -> bool {
+	worktrees_dir(|name| env::var_os(name)).is_some_and(|dir| managed_by(root, primary, &dir))
+}
+
+fn managed_by(root: &Path, primary: &Path, worktrees: &Path) -> bool {
+	let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+	real(root).starts_with(real(worktrees)) && primary.is_dir()
+}
+
 /// The main worktree root of the linked worktree holding `cwd`, when that
 /// worktree lives under `worktrees` (omp's); `None` for anything else.
 fn main_root_of(cwd: &Path, worktrees: &Path) -> Option<PathBuf> {
 	let info = stencil_vcs::git::discover_info(cwd).ok()??;
 	let primary = info.primary_root()?;
-	let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
-	if !real(&info.repo_root).starts_with(real(worktrees)) {
-		return None;
-	}
-	Some(primary.to_owned()).filter(|root| root.is_dir())
+	managed_by(&info.repo_root, primary, worktrees).then(|| primary.to_owned())
 }
 
 #[cfg(test)]

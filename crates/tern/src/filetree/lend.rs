@@ -29,8 +29,11 @@
 //! Remote hosts keep their engine's own runs (it runs in their daemon), as
 //! does a build without in-process git or engine (a browser tab).
 
-use std::path::{Path, PathBuf};
+#[cfg(native)]
+use std::path::Path;
+use std::path::PathBuf;
 
+#[cfg(native)]
 use stencil_files::proto::Request;
 use stencil_git::repos::Place;
 
@@ -55,10 +58,6 @@ pub struct Lend {
 	/// repository as the engine spelled it, the shown places then, and the
 	/// one that is the same directory.
 	matched:  Option<(PathBuf, Vec<Place>, Option<Place>)>,
-	/// The shown root's repository on this machine as the engine spelled
-	/// it, and its real path, found once per spelling: a shell may report a
-	/// directory in it another way (`/tmp` and `/private/tmp`).
-	real:     Option<(PathBuf, PathBuf)>,
 }
 
 /// Names the repositories on screen in the git views and the Files pane's
@@ -110,49 +109,23 @@ pub fn git_covers(session: &Session) -> Vec<crate::gitinfo::Cover> {
 		.collect()
 }
 
-/// Re-reads the shown root's status after a command finished in `dir`.
-///
-/// Only when that repository holds `dir` (spelled either way), on this
-/// machine: the command may have committed, which only its repository's
-/// directory shows, or changed nothing the pane headers' marks wait on
-/// ([`crate::gitinfo`]).
-pub fn command_finished(files: &super::Files, dir: &Path) {
-	let Some(root) = files
+/// Which repository a local command may need to refresh. The session
+/// resolves shell paths and aliases on a worker, not while pumping output.
+#[cfg(native)]
+pub(crate) fn command_root(files: &super::Files) -> Option<&Path> {
+	files
 		.root()
-		.filter(|r| r.key.host == hosts::LOCAL && files.backend_shown(r.key.host))
-	else {
-		return;
-	};
-	let Some((repo, real)) = files
-		.lend
-		.real
-		.as_ref()
-		.filter(|(repo, _)| root.repo.as_ref() == Some(repo))
-	else {
-		return;
-	};
-	let inside = dir.starts_with(repo)
-		|| dir.starts_with(real)
-		|| std::fs::canonicalize(dir).is_ok_and(|dir| dir.starts_with(real));
-	if inside {
-		files.send(root.key.host, Request::Refresh);
-	}
+		.filter(|root| root.key.host == hosts::LOCAL && files.backend_shown(root.key.host))?
+		.repo
+		.as_deref()
 }
 
-/// Whether the engine lends its runs to the repository at `root`.
-///
-/// Either spelling of `root`, on this machine. A finished command there
-/// needs no refresh of its own, as the engine asks one
-/// ([`command_finished`]).
-pub fn is_lent(files: &super::Files, root: &Path) -> bool {
-	let (Some((lent, place)), Some((spelled, real))) = (&files.lend.to, &files.lend.real) else {
-		return false;
-	};
-	lent == spelled
-		&& (root == place.root
-			|| root == spelled
-			|| root == real
-			|| std::fs::canonicalize(root).is_ok_and(|root| root == *real))
+/// Refresh only if the Files pane still shows the same repository.
+#[cfg(native)]
+pub(crate) fn command_finished(files: &super::Files, root: &Path) {
+	if command_root(files) == Some(root) {
+		files.send(hosts::LOCAL, Request::Refresh);
+	}
 }
 
 /// Brings the lend in step with what shows.
@@ -167,16 +140,6 @@ pub fn sync(session: &mut Session) {
 		let target = target(session);
 		let files = &mut session.files;
 		let lend = &mut files.lend;
-		let repo = files
-			.roots
-			.first()
-			.filter(|root| root.key.host == hosts::LOCAL)
-			.and_then(|root| root.repo.as_ref());
-		if lend.real.as_ref().map(|(spelled, _)| spelled) != repo {
-			lend.real = repo.map(|repo| {
-				(repo.clone(), std::fs::canonicalize(repo).unwrap_or_else(|_| repo.clone()))
-			});
-		}
 		let Some(engine) = files
 			.backends
 			.iter()
@@ -275,9 +238,12 @@ mod tests {
 		let real = std::fs::canonicalize(home.path()).expect("its real path");
 		let repo = real.join("repo");
 		std::fs::create_dir(&repo).expect("the repository");
-		let link = real.join("link");
 		#[cfg(unix)]
-		std::os::unix::fs::symlink(&repo, &link).expect("a link");
+		let link = {
+			let link = real.join("link");
+			std::os::unix::fs::symlink(&repo, &link).expect("a link");
+			link
+		};
 		#[cfg(not(unix))]
 		let link = repo.clone();
 		let mut lend = Lend { shown: vec![Place::local(repo.clone())], ..Lend::default() };

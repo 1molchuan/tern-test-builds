@@ -26,24 +26,150 @@ use stencil_thread::Later;
 
 use super::{Body, Pane};
 
-/// The open repository on this machine at `root`, however it was spelled
-/// when opened: a shell reports a directory as it resolved it
-/// (`/private/tmp/x`), a git view keeps the path it opened (`/tmp/x`).
-/// Resolves links only when no repository is open at `root` as written.
+/// Commands can finish faster than a checkout on a network drive can be
+/// located. Run one lookup batch at a time; a completion while it runs
+/// schedules a fresh look, once per directory. Agent turns only refresh
+/// Files, shell commands also refresh open, unwatched git views.
 #[cfg(native)]
-pub fn local_repo_at(repos: &Repos, root: &Path) -> Option<Place> {
-	let exact = Place::local(root.to_path_buf());
-	if repos.get(&exact).is_some() {
-		return Some(exact);
+#[derive(Default)]
+pub(super) struct CommandRefresh {
+	dirs:    std::collections::HashMap<PathBuf, bool>,
+	running: Option<flume::Receiver<Refresh>>,
+}
+
+#[cfg(native)]
+impl CommandRefresh {
+	pub(super) fn queue(&mut self, dir: &Path, git: bool) {
+		if let Some(also_git) = self.dirs.get_mut(dir) {
+			*also_git |= git;
+		} else {
+			self.dirs.insert(dir.to_path_buf(), git);
+		}
 	}
-	let real = std::fs::canonicalize(root).ok()?;
-	repos
-		.roots()
-		.find(|place| {
-			place.host == super::hosts::LOCAL
-				&& std::fs::canonicalize(&place.root).is_ok_and(|other| other == real)
-		})
-		.cloned()
+}
+
+/// Candidate roots, narrowed on the worker to those the commands ran in.
+#[cfg(native)]
+struct Refresh {
+	files: Option<PathBuf>,
+	repos: Vec<Place>,
+}
+
+#[cfg(native)]
+impl Refresh {
+	fn select(mut self, dirs: &std::collections::HashMap<PathBuf, bool>) -> Self {
+		self.files = self.files.filter(|repo| {
+			dirs.keys().any(|dir| dir.starts_with(repo))
+				|| dunce::canonicalize(repo).is_ok_and(|real| {
+					dirs.keys().any(|dir| {
+						dir.starts_with(&real)
+							|| dunce::canonicalize(dir).is_ok_and(|dir| dir.starts_with(&real))
+					})
+				})
+		});
+		if !self.repos.is_empty() {
+			let roots: std::collections::HashSet<_> = dirs
+				.iter()
+				.filter(|(_, git)| **git)
+				.filter_map(|(dir, _)| crate::gitinfo::canonical_root(dir))
+				.collect();
+			self.repos.retain(|place| {
+				roots.contains(&place.root)
+					|| (!roots.is_empty()
+						&& dunce::canonicalize(&place.root).is_ok_and(|root| roots.contains(&root)))
+			});
+		}
+		self
+	}
+}
+
+#[cfg(native)]
+impl super::Session {
+	/// The Files engine refreshes the repository it lends its runs to,
+	/// too. A watch covers whatever a command changed in any other watched
+	/// repository. Neither needs another read.
+	fn needs_command_refresh(&self, place: &Place) -> bool {
+		place.host == super::hosts::LOCAL
+			&& crate::filetree::lend::lent_to(self) != Some(place)
+			&& !self.gitwatch.covers(place)
+	}
+
+	pub(super) fn poll_command_refresh(&mut self) {
+		use crate::filetree::lend;
+
+		if let Some(rx) = &self.command_refresh.running {
+			match rx.try_recv() {
+				Ok(refresh) => {
+					if let Some(root) = refresh.files {
+						lend::command_finished(&self.files, &root);
+					}
+					for place in refresh.repos {
+						if self.needs_command_refresh(&place) {
+							self.repos.refresh(&place);
+						}
+					}
+				},
+				Err(flume::TryRecvError::Empty) => return,
+				Err(flume::TryRecvError::Disconnected) => {
+					tracing::warn!("command refresh worker stopped");
+				},
+			}
+			self.command_refresh.running = None;
+		}
+		if self.command_refresh.dirs.is_empty() {
+			return;
+		}
+		let dirs = std::mem::take(&mut self.command_refresh.dirs);
+		let files = lend::command_root(&self.files).map(Path::to_owned);
+		let repos = if dirs.values().any(|&git| git) {
+			self
+				.repos
+				.roots()
+				.filter(|place| self.needs_command_refresh(place))
+				.cloned()
+				.collect()
+		} else {
+			Vec::new()
+		};
+		if files.is_none() && repos.is_empty() {
+			return;
+		}
+		let (tx, rx) = flume::bounded(1);
+		let wake = self.waker();
+		match stencil_thread::blocking::run(stencil_thread::Qos::Utility, move || {
+			if tx.send(Refresh { files, repos }.select(&dirs)).is_ok() {
+				wake.wake();
+			}
+		}) {
+			Ok(()) => self.command_refresh.running = Some(rx),
+			Err(error) => tracing::warn!(%error, "cannot start command refresh"),
+		}
+	}
+}
+
+#[cfg(all(test, native, unix))]
+#[test]
+fn command_refresh_follows_aliases_and_selects_the_innermost_checkout() {
+	let tmp = tempfile::tempdir().unwrap();
+	let outer = tmp.path().join("outer");
+	let inner = outer.join("inner");
+	let link = tmp.path().join("link");
+	std::fs::create_dir_all(inner.join("src")).unwrap();
+	std::fs::create_dir(outer.join(".git")).unwrap();
+	std::fs::create_dir(inner.join(".git")).unwrap();
+	std::os::unix::fs::symlink(&inner, &link).unwrap();
+
+	let mut commands = CommandRefresh::default();
+	let dir = link.join("src");
+	commands.queue(&dir, true);
+	commands.queue(&dir, false);
+	let refresh = Refresh {
+		files: Some(outer.clone()),
+		repos: vec![Place::local(outer.clone()), Place::local(inner.clone())],
+	}
+	.select(&commands.dirs);
+	assert_eq!(refresh.files, Some(outer), "Files still shows the containing tree");
+	assert_eq!(refresh.repos, [Place::local(inner)], "git follows the linked directory");
 }
 
 /// What a git block shows: the repository at `root`, and the ones it

@@ -248,6 +248,9 @@ pub struct Session {
 	/// ([`crate::gitwatch`]).
 	#[cfg(native)]
 	pub gitwatch:          crate::gitwatch::Watches,
+	/// Local command completions waiting to refresh open repositories.
+	#[cfg(native)]
+	command_refresh:       git::CommandRefresh,
 	/// The pull requests of the branches the visible omp chats work on
 	/// ([`crate::pulls`]).
 	pub pulls:             crate::pulls::Pulls,
@@ -747,6 +750,8 @@ impl Session {
 			git: crate::gitinfo::GitInfo::default(),
 			#[cfg(native)]
 			gitwatch: crate::gitwatch::Watches::default(),
+			#[cfg(native)]
+			command_refresh: git::CommandRefresh::default(),
 			pulls: crate::pulls::Pulls::default(),
 			files: crate::filetree::Files::new(ephemeral),
 			reviews: crate::reviews::Reviews::new(if ephemeral {
@@ -1787,7 +1792,7 @@ impl Session {
 			// the main checkout, where the next omp makes its own.
 			#[cfg(desktop)]
 			TabDir::Focused if self.current_host() == hosts::LOCAL => {
-				crate::omp::worktree::new_tab_dir(self.start_dir())
+				crate::omp::worktree::new_tab_dir(self.start_dir(), &self.git)
 			},
 			TabDir::Focused => self.start_dir(),
 			TabDir::Home if self.current_host() == hosts::LOCAL => self.local_home(),

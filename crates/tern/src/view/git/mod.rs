@@ -71,10 +71,14 @@ mod ref_label;
 pub mod refdrag;
 pub mod refs;
 pub mod review;
+#[cfg(native)]
+mod roots;
 pub mod toolbar;
 pub mod travel;
 
-use std::{cell::RefCell, fmt::Write as _, path::PathBuf, time::Duration};
+#[cfg(native)]
+use std::cell::RefCell;
+use std::{fmt::Write as _, time::Duration};
 
 use stencil_git::{
 	model::Scope,
@@ -142,9 +146,6 @@ const WATCHED_POLL: Duration = Duration::from_secs(30);
 const WATCH_RETRY_MS: f64 = 250.0;
 /// How often the auto-fetch clocks are checked (ms).
 const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
-/// How long a [`focused_root`] lookup is reused: bounds how late a `git
-/// init` or clone made outside Tern, or a `.git` removed outside it, shows.
-const ROOT_TTL: Duration = Duration::from_secs(2);
 
 /// What every git block and the Files tabs share.
 #[derive(Default)]
@@ -166,8 +167,9 @@ pub struct Git {
 	/// A [`GitTimer::Watched`] is on its way.
 	#[cfg(native)]
 	watch_retry: bool,
-	/// The last [`focused_root`] lookup in a local pane's directory.
-	root:        RefCell<Option<RootLookup>>,
+	/// The [`focused_root`] lookup in a local pane's directory.
+	#[cfg(native)]
+	root:        RefCell<roots::Lookup>,
 	/// Phone merges and branch deletes waiting to land, each then offering
 	/// its Undo toast ([`run_undoable`]).
 	undoable:    Vec<Undoable>,
@@ -191,19 +193,6 @@ struct Undoable {
 	depth:    usize,
 	/// It finished; it lands once the refresh after it applied too.
 	answered: bool,
-}
-
-/// A [`focused_root`] lookup in a local pane's directory.
-struct RootLookup {
-	/// The pane's directory.
-	cwd:   PathBuf,
-	/// [`Session::checkout_epoch`](crate::session::Session::checkout_epoch)
-	/// then.
-	epoch: u64,
-	/// When it was made.
-	at:    Instant,
-	/// The checkout's root, symlinks followed (`None`: outside one).
-	root:  Option<PathBuf>,
 }
 
 /// Where a git block's parts mount.
@@ -834,6 +823,17 @@ fn block_frame(ui: &mut Document, root: NodeId, id: u64, layout: Layout<'_>) -> 
 /// viewers' sibling files, author pictures, undoable operations landing).
 pub fn poll(app: &mut Tern) {
 	let _span = tracing::trace_span!("git_poll").entered();
+	#[cfg(native)]
+	if app
+		.git
+		.root
+		.get_mut()
+		.poll(app.session.checkout_epoch(), Instant::now())
+		&& (super::palette::is_open(app) || super::phone_search::is_open(app))
+	{
+		// The palette may have opened before its repository was known.
+		palette::prepare(app);
+	}
 	for id in blocks(app) {
 		diff::poll(app, id);
 	}
@@ -1060,10 +1060,17 @@ fn checkout(app: &mut Tern) -> Option<Result<Place, String>> {
 	} else {
 		pane_dir(app)
 	};
-	app.git.root.take();
 	Some(dir.and_then(|dir| {
+		#[cfg(native)]
 		let dir = if crate::session::hosts::on_this_machine(dir.host) && !is_block {
-			focused_root(app).ok_or_else(|| {
+			// An explicit Open or Review must answer now, even when the last
+			// negative lookup predates a `git init` in another window.
+			let root = app
+				.git
+				.root
+				.get_mut()
+				.open(&dir.root, app.session.checkout_epoch());
+			root.map(Place::local).ok_or_else(|| {
 				tr!(
 					"git.mod.value_is_not_inside_a_git",
 					value = stencil_i18n::Arg::display(&dir.root.display())
@@ -1108,20 +1115,24 @@ pub fn cannot_open() -> std::borrow::Cow<'static, str> {
 /// # Errors
 /// That machine is not attached to Tern, or no pane has focus.
 pub fn pane_dir(app: &Tern) -> Result<Place, String> {
-	use crate::session::hosts;
-
 	let pane = app
 		.session
 		.focused()
 		.ok_or_else(|| tr!("git.mod.no_pane_has_focus").into_owned())?;
+	Ok(Place::new(pane_host(app, pane)?, pane.dir.path.clone()))
+}
+
+fn pane_host(app: &Tern, pane: &Pane) -> Result<crate::session::hosts::HostId, String> {
+	use crate::session::hosts;
+
 	let Some(name) = pane.dir.host.as_deref() else {
-		return Ok(Place::new(hosts::host_of(pane.id), pane.dir.path.clone()));
+		return Ok(hosts::host_of(pane.id));
 	};
 	let attached = app.session.hosts();
 	attached
 		.iter()
 		.find(|host| hosts::names_machine_of(attached, host.id, name))
-		.map(|host| Place::new(host.id, pane.dir.path.clone()))
+		.map(|host| host.id)
 		.ok_or_else(|| {
 			tr!(
 				"git.mod.unattached_host",
@@ -1391,34 +1402,56 @@ fn poll_undoable(app: &mut Tern) {
 /// The repository the Files pane's Changes and Refs tabs follow.
 ///
 /// The focused git block's, else the checkout holding the focused pane's
-/// directory (on another host, once that host found it: asked there the
-/// first time). The checkout lookup on this machine is reused for the same
-/// directory for [`ROOT_TTL`], until Tern runs a command or creates a
-/// repository.
+/// directory. Discovery runs off the UI thread, on the directory's host.
+/// A new directory shows no repository until it answers.
 pub fn focused_root(app: &Tern) -> Option<Place> {
-	let pane = app.session.focused()?;
+	followed(app).0
+}
+
+/// The current answer and whether discovery is still in flight. A pending
+/// recheck can keep showing the previous answer for this directory.
+fn followed(app: &Tern) -> (Option<Place>, bool) {
+	let Some(pane) = app.session.focused() else {
+		return (None, false);
+	};
 	if pane.git().is_some() {
-		return root(app, pane.id);
+		return (root(app, pane.id), false);
 	}
-	let dir = pane_dir(app).ok()?;
-	if !crate::session::hosts::on_this_machine(dir.host) {
-		return match app.session.repos.locate(&dir) {
-			Located::At(root) => Some(root),
-			Located::Finding | Located::Outside(_) => None,
-		};
+	let Ok(host) = pane_host(app, pane) else {
+		return (None, false);
+	};
+	#[cfg(native)]
+	if crate::session::hosts::on_this_machine(host) {
+		let mut lookup = app.git.root.borrow_mut();
+		let root = lookup.focused(&pane.dir.path, app.session.checkout_epoch(), || {
+			app.service_wake(Capability::Git)
+		});
+		return (root.map(Place::local), lookup.pending());
 	}
-	let epoch = app.session.checkout_epoch();
-	let fresh = |l: &&RootLookup| l.epoch == epoch && l.cwd == dir.root && l.at.elapsed() < ROOT_TTL;
-	if let Some(hit) = app.git.root.borrow().as_ref().filter(fresh) {
-		return hit.root.clone().map(Place::local);
+	match app
+		.session
+		.repos
+		.locate(&Place::new(host, pane.dir.path.clone()))
+	{
+		Located::At(root) => (Some(root), false),
+		Located::Finding => (None, true),
+		Located::Outside(_) => (None, false),
 	}
-	// Spelled as the repositories resolve roots (symlinks followed), so it
-	// matches the blocks' roots.
-	let root =
-		crate::gitinfo::root_of(&dir.root).map(|root| dunce::canonicalize(&root).unwrap_or(root));
-	*app.git.root.borrow_mut() =
-		Some(RootLookup { cwd: dir.root, epoch, at: Instant::now(), root: root.clone() });
-	root.map(Place::local)
+}
+
+/// `git wait` without a block and `files page` wait for discovery, then
+/// for the followed repository's first read. A miss or failure is final.
+pub(super) fn focused_settled(app: &Tern) -> bool {
+	let (root, finding) = followed(app);
+	if finding {
+		return false;
+	}
+	let Some(root) = root else { return true };
+	if let Some(repo) = app.session.repos.holding(&root) {
+		return repo.ready || repo.status_read().failed;
+	}
+	// A .git entry can be present without naming a valid repository.
+	matches!(app.session.repos.locate(&root), Located::Outside(_))
 }
 
 /// A git block on `root` in the active tab, the focused one first.
@@ -1476,7 +1509,7 @@ fn keyed(title: &str, keys: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use std::process::Command;
+	use std::{path::PathBuf, process::Command};
 
 	use super::*;
 
@@ -1514,6 +1547,36 @@ mod tests {
 			"no block; toasts: {:?}",
 			app.session.out.take_toasts()
 		);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn waiting_for_a_plain_folder_stops_only_after_the_lookup_reports_a_miss() {
+		let home = tempfile::tempdir().unwrap();
+		let mut app = app_in(home.path().to_owned());
+		let cwd = home.path().join("plain");
+		std::fs::create_dir(&cwd).unwrap();
+		let pane = app.session.focus_id().unwrap();
+		app.session
+			.pane_mut(pane)
+			.unwrap()
+			.dir
+			.path
+			.clone_from(&cwd);
+		let (tx, wake) = flume::bounded(1);
+		let epoch = app.session.checkout_epoch();
+		assert_eq!(
+			app.git
+				.root
+				.get_mut()
+				.focused(&cwd, epoch, || stencil_thread::Wake::Channel(tx)),
+			None
+		);
+		assert!(!focused_settled(&app), "no answer yet, not a miss");
+		wake.recv_timeout(Duration::from_secs(5)).unwrap();
+		poll(&mut app);
+		assert!(focused_settled(&app), "no repository to wait for");
+		assert_eq!(focused_root(&app), None);
 	}
 
 	#[test]
