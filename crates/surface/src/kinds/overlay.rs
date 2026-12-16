@@ -389,13 +389,15 @@ fn draw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let role = p.str("role").unwrap_or_default();
 	let anchored = matches!(anchor, Anchor::Node { .. } | Anchor::Caret(_));
 	let sheet = cx.env.phone && !anchored;
+	// A read-only panel's phone sheet closes with Done at its head's end.
+	let done = sheet && LIGHT_DISMISS.contains(&role);
 	ui.toggle_class(el, "ph", sheet);
 	let strip = cx.env.phone && matches!(anchor, Anchor::Caret(_));
 	ui.toggle_class(el, "ph-strip", strip);
 	if !strip {
 		ui.remove_class(el, "ph-all");
 	}
-	let large = matches!(size, "lg" | "full")
+	let large = (matches!(size, "lg" | "full") && !phone_sheet::MEDIUM.contains(&role))
 		|| matches!(edge, Some(Edge::Left | Edge::Right))
 		|| phone_sheet::LARGE.contains(&role);
 	ui.toggle_class(el, "ph-lg", sheet && large);
@@ -405,7 +407,7 @@ fn draw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let ui = &mut *cx.ui;
 	let o = m.state::<Ov>();
 	if let Some(parts) = o.phone {
-		parts.show(ui, sheet, sheet && LIGHT_DISMISS.contains(&role));
+		parts.show(ui, sheet, done);
 	}
 	if strip {
 		let (files, count) = phone_sheet::suggestions(cx.doc(), node);
@@ -455,6 +457,12 @@ fn draw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	} else {
 		ui.set_attr(card, "aria-label", text::plain(&spans));
 	}
+	// A sheet showing Done keeps its head: with no title sent, its accessible
+	// name (`aria`) titles it.
+	let spans = match p.str("aria") {
+		Some(label) if done && text::plain(&spans).trim().is_empty() => vec![Span::plain(label)],
+		_ => spans,
+	};
 	if o.spans != spans {
 		if let Some(title) = o.title {
 			text::render(ui, title, &spans);
@@ -478,8 +486,11 @@ fn draw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	}
 	ui.toggle_class(card, "foot", foot_id.is_some());
 	// `head: ""` or blank spans with no meta and no end child are no title:
-	// no empty strip.
-	let blank = text::plain(&o.spans).trim().is_empty() && o.metas.is_empty() && end_id.is_none();
+	// no empty strip, unless it holds Done.
+	let blank = text::plain(&o.spans).trim().is_empty()
+		&& o.metas.is_empty()
+		&& end_id.is_none()
+		&& !done;
 	ui.toggle_class(head, "sf-hidden", blank);
 	ui.toggle_class(card, "nohead", blank);
 	let icon = p

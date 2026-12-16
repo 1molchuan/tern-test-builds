@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- omp's Background jobs sheet shows its tabs' times in a lighter weight; on phones it opens halfway up on glass at one height for every job and turns solid when you pull it up
+
 ### Fixed
 
 - Tern could crash when a “Needs you” card changed from one kind of prompt to another
@@ -31,6 +35,10 @@ versions (`src/changelog.rs`).
 - Chats with file links on slow or unavailable drives could freeze the window
 - Reduced freezes when plugins run frequent timers, process bursts of output or inspect long conversations
 - Holding Space to dictate in omp typed stray spaces into the prompt while it listened, and typing spaces quickly could start a recording
+
+#### iOS & Android
+
+- omp's Background jobs sheet had no Done button, so there was no obvious way to close it once opened
 
 #### macOS
 

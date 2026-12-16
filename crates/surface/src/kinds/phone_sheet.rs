@@ -10,8 +10,9 @@
 //! which the card translates by); released past [`DISMISS`] px down, or
 //! flung down, the sheet asks the program to close it ([`Output::Escape`],
 //! as Escape would); pulled up past [`RAISE`] px, a medium sheet takes the
-//! large detent (`.ph-up`). Done asks the same as a drag down. Styles:
-//! `omp-phone.css`.
+//! large detent (`.ph-up`). Done asks the same as a drag down; a sheet that
+//! shows it always has a head, titled by its `aria` label when the program
+//! sent no title. Styles: `omp-phone.css`.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -31,6 +32,11 @@ use crate::{
 /// long reading or editing, or a settings wizard (full width, as settings are).
 pub const LARGE: [&str; 4] =
 	["omp.overlay.planReview", "omp.overlay.hook-editor", "omp.overlay.usage", "omp.overlay.mcpAdd"];
+
+/// Roles of omp's sheets that open at the medium detent on the modal glass
+/// whatever size they ask for, turning solid once pulled up: live views read
+/// at a glance.
+pub const MEDIUM: [&str; 1] = ["omp.overlay.jobs"];
 
 /// How far down (px) a released drag closes the sheet.
 pub const DISMISS: f32 = 96.0;

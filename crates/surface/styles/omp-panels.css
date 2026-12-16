@@ -4226,9 +4226,11 @@
 				text-overflow: ellipsis;
 				white-space: nowrap;
 			}
+			/* the elapsed time: a quiet regular weight under the medium label */
 			.kit-tab-badge {
 				margin: 0;
 				font-size: 11px;
+				font-weight: 400;
 				font-variant-numeric: tabular-nums;
 			}
 			.kit-tab-close {
@@ -4244,11 +4246,26 @@
 				}
 			}
 		}
-		&.ph .sf-ov-body {
-			padding-top: 16px;
-			.sf-row[data-role='omp.jobs.bar'] {
-				--job-tab-h: 44px;
+		/* a phone sheet's head names the jobs and holds Done (phone_sheet.rs): the strip drops its
+		   icon and lines its first tab's label up under the title */
+		&.ph .sf-row[data-role='omp.jobs.bar'] {
+			--job-tab-h: 44px;
+			padding-inline-start: 12px;
+			.sf-icon[data-role='omp.jobs.prefix'] {
+				display: none;
 			}
+		}
+		/* on a phone it opens at the medium detent on the glass (phone_sheet.rs MEDIUM) at one
+		   height whichever job is open, its body scrolling, so switching tabs never jumps the sheet;
+		   pulled up it fills the pane and turns solid (omp-phone.css .ph-up). No jobs sits centered */
+		&.ph:not(.ph-up) > .sf-ov-card {
+			height: 60%;
+		}
+		&.ph .sf-ov-body > .sf-col {
+			flex-grow: 1;
+		}
+		&.ph .sf-col[data-role='omp.jobs.empty'] {
+			margin-block: auto;
 		}
 		.sf-col[data-role='omp.jobs.detail'] {
 			gap: 8px;

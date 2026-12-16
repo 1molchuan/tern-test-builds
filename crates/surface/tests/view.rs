@@ -15410,6 +15410,32 @@ fn a_press_on_the_spotlight_sheets_backdrop_closes_it() {
 	}
 }
 
+/// A read-only panel the program sends without a title (omp's Background
+/// jobs) still closes from its phone sheet: the head shows, titled by its
+/// `aria` label, with Done; off the phone the card has no head again.
+#[test]
+fn a_headless_jobs_sheet_on_a_phone_closes_with_done() {
+	let mut pane = Pane::new();
+	pane.phone = true;
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {
+			"anchor": "center", "size": "lg", "modal": true,
+			"role": "omp.overlay.jobs", "aria": "Background jobs",
+		}, "c": [{"id": "empty", "k": "text", "p": {"text": "No background jobs"}}]}]]));
+	pane.sync();
+	let done = all(&pane, ".sf-ov-done")[0];
+	assert!(pane.shown(done), "Done shows on the phone sheet");
+	let title = all(&pane, ".sf-ov-title")[0];
+	assert_eq!(pane.app.ui.text_content(title), "Background jobs");
+	pane.view.take();
+	pane.click(done);
+	assert!(pane.view.take().iter().any(|o| matches!(o, Output::Escape)), "Done closes it");
+
+	pane.phone = false;
+	pane.sync();
+	assert!(!pane.shown(all(&pane, ".sf-ov-head")[0]), "no empty head on the desktop");
+}
+
 #[test]
 fn spotlight_notes_fold_with_the_work_run_they_follow() {
 	let mut pane = Pane::new();
