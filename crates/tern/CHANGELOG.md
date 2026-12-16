@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Closing a video or switching away from it could freeze Tern while FFmpeg shut down
+- Looking for a font to display a missing character could stall a window with many fonts installed
 
 ## 0.9.58
 

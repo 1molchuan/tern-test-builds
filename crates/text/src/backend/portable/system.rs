@@ -16,7 +16,10 @@ use std::{
 
 use fontdb::{Database, FaceInfo, ID, Source, Style};
 use parking_lot::Mutex;
-use skrifa::{FontRef, MetadataProvider, raw::TableProvider};
+use skrifa::{
+	FontRef, MetadataProvider,
+	raw::{TableProvider, collections::int_set::U32Set},
+};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
@@ -86,13 +89,13 @@ fn registered() -> Option<Arc<Index>> {
 	REGISTERED.lock().index.clone()
 }
 
-/// Unicode codepoints per coverage block.
-const BLOCK: u32 = 256;
-/// 64-bit words of a [`Blocks`] set over all of Unicode.
-const BLOCK_WORDS: usize = (0x11_0000 / BLOCK as usize).div_ceil(64);
-
-/// The [`BLOCK`]-sized codepoint ranges a face's cmap maps anything in.
-type Blocks = Box<[u64; BLOCK_WORDS]>;
+/// Exact coverage keeps a missing character from reopening every font
+/// with an unrelated glyph in the same Unicode block.
+#[derive(Default)]
+struct Coverage {
+	chars: U32Set,
+	color: bool,
+}
 
 /// Font faces of a set of directories, indexed by family.
 struct Index {
@@ -101,9 +104,9 @@ struct Index {
 	/// [`family_key`] of every family and PostScript name → faces.
 	names:    HashMap<String, SmallVec<[ID; 4]>>,
 	/// Every face once, in coverage-scan order (normal width, upright,
-	/// regular weight first) with its cmap blocks, computed on the first scan
-	/// that reaches the face.
-	scan:     Vec<(ID, OnceLock<Blocks>)>,
+	/// regular weight first). The index worker and first fallback share
+	/// each face's coverage as it becomes available.
+	scan:     Vec<(ID, OnceLock<Coverage>)>,
 	/// Width ranges read on first use, shared across family/name aliases.
 	widths:   Mutex<HashMap<ID, (f32, f32)>>,
 	/// Every family once, as [`Index::families`] lists it on first use.
@@ -221,17 +224,17 @@ impl Index {
 	}
 
 	/// The first face in scan order whose cmap maps `ch`, with color glyphs
-	/// or without when `color` asks. Faces outside the codepoint's block are
-	/// rejected from their cached [`Blocks`] without touching the file.
+	/// or without when `color` asks. Verify only hits against the current
+	/// file: an installed face can disappear after discovery.
 	fn covering(&self, ch: char, color: Option<bool>) -> Option<Pick> {
-		let block = (ch as u32 / BLOCK) as usize;
-		self.scan.iter().find_map(|(id, blocks)| {
-			let blocks = blocks.get_or_init(|| self.blocks(*id));
-			if blocks[block / 64] & (1 << (block % 64)) == 0 {
+		self.scan.iter().find_map(|&(id, ref cached)| {
+			let coverage = cached.get_or_init(|| self.coverage(id));
+			if color.is_some_and(|want| want != coverage.color) || !coverage.chars.contains(ch as u32)
+			{
 				return None;
 			}
-			let maps = self.db.with_face_data(*id, |data, index| {
-				skrifa::FontRef::from_index(data, index).is_ok_and(|font| {
+			let maps = self.db.with_face_data(id, |data, index| {
+				FontRef::from_index(data, index).is_ok_and(|font| {
 					font.charmap().map(ch).is_some()
 						&& color.is_none_or(|color| has_color_tables(&font) == color)
 				})
@@ -239,26 +242,27 @@ impl Index {
 			if maps != Some(true) {
 				return None;
 			}
-			self.db.face(*id).map(Pick::new)
+			self.db.face(id).map(Pick::new)
 		})
 	}
 
-	/// The blocks the cmap of face `id` maps codepoints in (empty when the
-	/// file is gone or unparsable).
-	fn blocks(&self, id: ID) -> Blocks {
-		let mut blocks = Box::new([0u64; BLOCK_WORDS]);
-		self.db.with_face_data(id, |data, index| {
-			let Ok(font) = skrifa::FontRef::from_index(data, index) else {
-				return;
-			};
-			for (codepoint, _) in font.charmap().mappings() {
-				let block = (codepoint / BLOCK) as usize;
-				if let Some(word) = blocks.get_mut(block / 64) {
-					*word |= 1 << (block % 64);
+	fn coverage(&self, id: ID) -> Coverage {
+		self
+			.db
+			.with_face_data(id, |data, index| {
+				let Ok(font) = FontRef::from_index(data, index) else {
+					return Coverage::default();
+				};
+				let cmap = font.charmap();
+				let mut chars: U32Set = cmap.mappings().map(|(cp, _)| cp).collect();
+				// Symbol cmaps alias U+F000..F0FF to the low byte in `map`
+				// but enumerate only the original codepoints in `mappings`.
+				if cmap.is_symbol() {
+					chars.extend((0..=255u32).filter(|&cp| cmap.map(cp).is_some()));
 				}
-			}
-		});
-		blocks
+				Coverage { chars, color: has_color_tables(&font) }
+			})
+			.unwrap_or_default()
 	}
 }
 
@@ -332,9 +336,15 @@ impl Installed {
 			PREWARM.call_once(|| {
 				// Without a thread the first lookup scans instead. It waits
 				// for this one otherwise: the user class.
-				if let Err(error) =
-					Builder::new("font index", Qos::User).spawn(|| LazyLock::force(&PLATFORM))
-				{
+				if let Err(error) = Builder::new("font index", Qos::User).spawn(|| {
+					let index = LazyLock::force(&PLATFORM);
+					// Publish family names before scanning cmaps, so ordinary
+					// text doesn't wait for the rare-glyph fallback index.
+					stencil_thread::set(Qos::Utility);
+					for (id, cached) in &index.scan {
+						cached.get_or_init(|| index.coverage(*id));
+					}
+				}) {
 					tracing::warn!(error = %error, "cannot start font indexing worker");
 				}
 			});
