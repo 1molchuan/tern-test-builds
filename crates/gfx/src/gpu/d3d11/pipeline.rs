@@ -1,12 +1,15 @@
 //! Shaders, layouts and pipelines: WGSL through naga's HLSL writer
 //! ([`hlsl`](super::hlsl)) and FXC ([`fxc`](super::fxc)), and the fixed
-//! function state of a draw.
+//! function state of a draw. A pipeline's vertex and pixel stages compile at
+//! once, and a batch ([`prefetch`]) compiles every stage it needs before
+//! building any of its pipelines.
 
 use std::sync::{Arc, OnceLock};
 
 use naga::{Module, ShaderStage, back::hlsl::Options};
 use parking_lot::Mutex;
 use stencil_hash::HashMap;
+use stencil_thread::Qos;
 use windows::{
 	Win32::Graphics::{
 		Direct3D::{
@@ -59,7 +62,7 @@ pub(super) const IOTA_SLOT: u32 = MAX_VERTEX_BUFFERS as u32;
 #[derive(Clone, Debug)]
 pub struct Shader(pub(super) Arc<ShaderInner>);
 
-/// Cache key for a translated and FXC-compiled fragment stage.
+/// Cache key for a translated fragment stage.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct FragmentKey {
 	layout:    u64,
@@ -67,8 +70,8 @@ struct FragmentKey {
 	constants: Vec<(String, u64)>,
 }
 
-/// Cache key for a translated and FXC-compiled vertex stage (which depends on
-/// the fragment interface it feeds).
+/// Cache key for a translated vertex stage (which depends on the fragment
+/// interface it feeds).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct VertexKey {
 	layout:    u64,
@@ -77,22 +80,39 @@ struct VertexKey {
 	constants: Vec<(String, u64)>,
 }
 
-/// Cached fragment naga output + compiled DXBC.
-#[derive(Clone, Debug)]
-struct CachedFragment {
-	module: Arc<Module>,
-	code:   Arc<[u8]>,
-}
-
-/// Cached vertex HLSL metadata + compiled DXBC.
-#[derive(Clone, Debug)]
-struct CachedVertex {
+/// A stage translated to HLSL, and its DXBC once FXC's output is in, so
+/// later pipelines of it skip FXC's cache.
+#[derive(Debug)]
+struct Stage {
 	hlsl: Hlsl,
-	code: Arc<[u8]>,
+	/// The DXBC, set by the first compile that succeeds.
+	code: OnceLock<Arc<[u8]>>,
 }
 
-/// Single-flight stage cache entry.
-type StageFlight<T> = Arc<OnceLock<Result<T, String>>>;
+impl Stage {
+	/// A stage of `hlsl`, not compiled yet.
+	const fn new(hlsl: Hlsl) -> Self {
+		Self { hlsl, code: OnceLock::new() }
+	}
+
+	/// The DXBC of this `kind` of stage, from FXC (or its caches) on the
+	/// first call that succeeds.
+	fn code(&self, kind: ShaderStage) -> Result<Arc<[u8]>, String> {
+		if let Some(code) = self.code.get() {
+			return Ok(Arc::clone(code));
+		}
+		let code = fxc::bytecode(&self.hlsl, hlsl::profile(kind))?;
+		Ok(Arc::clone(self.code.get_or_init(|| code)))
+	}
+}
+
+/// A translated fragment stage, with naga's module of it whose interface
+/// the vertex stage's translation reads.
+#[derive(Debug)]
+struct Fragment {
+	module: Module,
+	stage:  Stage,
+}
 
 /// Normalizes pipeline override constants for deterministic cache keys.
 fn normalize_constants(constants: &[(&str, f64)]) -> Vec<(String, u64)> {
@@ -114,15 +134,15 @@ fn normalize_constants(constants: &[(&str, f64)]) -> Vec<(String, u64)> {
 pub(super) struct ShaderInner {
 	pub label: String,
 	pub wgsl:  Wgsl,
-	/// Single-flight cache of translated and compiled fragment stages.
-	fragments: Mutex<HashMap<FragmentKey, StageFlight<CachedFragment>>>,
-	/// Single-flight cache of translated and compiled vertex stages.
-	vertices:  Mutex<HashMap<VertexKey, StageFlight<CachedVertex>>>,
+	/// Single-flight cache of translated fragment stages.
+	fragments: Mutex<HashMap<FragmentKey, fxc::Flight<Arc<Fragment>>>>,
+	/// Single-flight cache of translated vertex stages.
+	vertices:  Mutex<HashMap<VertexKey, fxc::Flight<Arc<Stage>>>>,
 }
 
 impl ShaderInner {
-	/// Translates and compiles a fragment stage once per
-	/// `(layout_hash, entry, constants)` across concurrent pipeline builds.
+	/// Translates a fragment stage once per `(layout_hash, entry, constants)`
+	/// across concurrent pipeline builds.
 	fn fragment_stage(
 		&self,
 		layout_hash: u64,
@@ -130,37 +150,25 @@ impl ShaderInner {
 		entry: &str,
 		constants: &[(&str, f64)],
 		norm_constants: &[(String, u64)],
-	) -> Result<CachedFragment, Error> {
+	) -> Result<Arc<Fragment>, Error> {
 		let key = FragmentKey {
 			layout:    layout_hash,
 			entry:     entry.to_owned(),
 			constants: norm_constants.to_vec(),
 		};
-		let flight = {
-			let mut cache = self.fragments.lock();
-			Arc::clone(
-				cache
-					.entry(key)
-					.or_insert_with(|| Arc::new(OnceLock::new())),
-			)
-		};
-		flight
-			.get_or_init(|| {
-				let (module, info) = self
-					.wgsl
-					.stage(ShaderStage::Fragment, entry, constants)
-					.map_err(|e| e.to_string())?;
-				let ps = hlsl::translate(&module, &info, ShaderStage::Fragment, entry, None, options)
-					.map_err(|e| format!("shader {} `{entry}`: {e}", self.label))?;
-				let code = fxc::bytecode(&ps, hlsl::profile(ShaderStage::Fragment))
-					.map_err(|e| format!("shader {} `{entry}`: {e}", self.label))?;
-				Ok(CachedFragment { module: Arc::new(module.into_owned()), code })
-			})
-			.clone()
-			.map_err(Error::Gpu)
+		fxc::single_flight(&self.fragments, key, || {
+			let (module, info) = self
+				.wgsl
+				.stage(ShaderStage::Fragment, entry, constants)
+				.map_err(|e| e.to_string())?;
+			let ps = hlsl::translate(&module, &info, ShaderStage::Fragment, entry, None, options)
+				.map_err(|e| format!("shader {} `{entry}`: {e}", self.label))?;
+			Ok(Arc::new(Fragment { module: module.into_owned(), stage: Stage::new(ps) }))
+		})
+		.map_err(Error::Gpu)
 	}
 
-	/// Translates and compiles a vertex stage once per
+	/// Translates a vertex stage once per
 	/// `(layout_hash, vertex, fragment, constants)` across concurrent pipeline
 	/// builds.
 	fn vertex_stage(
@@ -171,42 +179,30 @@ impl ShaderInner {
 		fragment_entry: &str,
 		fragment_module: &Module,
 		norm_constants: &[(String, u64)],
-	) -> Result<CachedVertex, Error> {
+	) -> Result<Arc<Stage>, Error> {
 		let key = VertexKey {
 			layout:    layout_hash,
 			vertex:    vertex.to_owned(),
 			fragment:  fragment_entry.to_owned(),
 			constants: norm_constants.to_vec(),
 		};
-		let flight = {
-			let mut cache = self.vertices.lock();
-			Arc::clone(
-				cache
-					.entry(key)
-					.or_insert_with(|| Arc::new(OnceLock::new())),
+		fxc::single_flight(&self.vertices, key, || {
+			let (module, info) = self
+				.wgsl
+				.stage(ShaderStage::Vertex, vertex, &[])
+				.map_err(|e| e.to_string())?;
+			let hlsl = hlsl::translate(
+				&module,
+				&info,
+				ShaderStage::Vertex,
+				vertex,
+				Some((fragment_module, fragment_entry)),
+				options,
 			)
-		};
-		flight
-			.get_or_init(|| {
-				let (module, info) = self
-					.wgsl
-					.stage(ShaderStage::Vertex, vertex, &[])
-					.map_err(|e| e.to_string())?;
-				let hlsl = hlsl::translate(
-					&module,
-					&info,
-					ShaderStage::Vertex,
-					vertex,
-					Some((fragment_module, fragment_entry)),
-					options,
-				)
-				.map_err(|e| format!("shader {} `{vertex}`: {e}", self.label))?;
-				let code = fxc::bytecode(&hlsl, hlsl::profile(ShaderStage::Vertex))
-					.map_err(|e| format!("shader {} `{vertex}`: {e}", self.label))?;
-				Ok(CachedVertex { hlsl, code })
-			})
-			.clone()
-			.map_err(Error::Gpu)
+			.map_err(|e| format!("shader {} `{vertex}`: {e}", self.label))?;
+			Ok(Arc::new(Stage::new(hlsl)))
+		})
+		.map_err(Error::Gpu)
 	}
 }
 
@@ -291,16 +287,21 @@ pub(super) struct PipelineInner {
 
 /// Both stages of a pipeline, compiled.
 struct Stages {
-	/// The vertex stage's HLSL: which index inputs it reads.
-	vs:      Hlsl,
+	/// The vertex stage, whose HLSL tells which index inputs it reads.
+	vs:      Arc<Stage>,
 	/// The vertex stage's DXBC.
 	vs_code: Arc<[u8]>,
 	/// The pixel stage's DXBC.
 	ps_code: Arc<[u8]>,
 }
 
+/// A stage's DXBC, or FXC's error, while both stages of a pipeline compile.
+type Slot = Option<Result<Arc<[u8]>, String>>;
+
 /// Both stages of `desc`, cached per shader, layout, entry points, and
-/// override constants so shared shaders translate and compile once.
+/// override constants so shared shaders translate and compile once. When
+/// neither stage is compiled yet, they compile at once: the vertex stage on
+/// the caller, the pixel stage on an idle Interactive thread.
 fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
 	let shader = &desc.shader.0;
 	let layout = &desc.layout.0;
@@ -320,7 +321,36 @@ fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
 		&ps.module,
 		&norm_constants,
 	)?;
-	Ok(Stages { vs: vs.hlsl, vs_code: vs.code, ps_code: ps.code })
+	let (mut vs_code, mut ps_code): (Slot, Slot) = (None, None);
+	let both_cold = vs.code.get().is_none() && ps.stage.code.get().is_none();
+	let jobs =
+		[(&*vs, ShaderStage::Vertex, &mut vs_code), (&ps.stage, ShaderStage::Fragment, &mut ps_code)];
+	let compile = |(stage, kind, slot): (&Stage, ShaderStage, &mut Slot)| {
+		*slot = Some(stage.code(kind));
+	};
+	if both_cold {
+		stencil_thread::fan_out(Qos::Interactive, jobs, compile);
+	} else {
+		jobs.into_iter().for_each(compile);
+	}
+	let failed =
+		|entry: &str, e: String| Error::Gpu(format!("shader {} `{entry}`: {e}", shader.label));
+	// The pixel stage's error comes first, as it did when it compiled first.
+	let ps_code = ps_code
+		.expect("both stages compiled")
+		.map_err(|e| failed(desc.fragment, e))?;
+	let vs_code = vs_code
+		.expect("both stages compiled")
+		.map_err(|e| failed(desc.vertex, e))?;
+	Ok(Stages { vs, vs_code, ps_code })
+}
+
+/// Compiles both stages of `desc` at once ahead of its build, so a batch's
+/// compiles all run before any of its pipelines waits on one. Errors are
+/// left for [`pipeline`] to report: a failed compile is not kept, so it
+/// compiles again there.
+pub(super) fn prefetch(desc: &PipelineDesc<'_, Direct3D11>) {
+	let _ = stages(desc);
 }
 
 /// The format of a vertex attribute.
@@ -525,7 +555,7 @@ pub(super) fn pipeline(
 	let (Some(vertex), Some(pixel)) = (vertex, pixel) else {
 		return Err(Error::Gpu(stencil_i18n::tr!("error.the_driver_made_no_shader", what = what)));
 	};
-	let elements = input_elements(desc, &vs);
+	let elements = input_elements(desc, &vs.hlsl);
 	let input = if elements.is_empty() {
 		None
 	} else {
@@ -555,8 +585,8 @@ pub(super) fn pipeline(
 		depth,
 		layout: desc.layout.clone(),
 		strides,
-		vertex_index: vs.vertex_index.is_some(),
-		instance_index: vs.instance_index.is_some(),
+		vertex_index: vs.hlsl.vertex_index.is_some(),
+		instance_index: vs.hlsl.instance_index.is_some(),
 	})))
 }
 

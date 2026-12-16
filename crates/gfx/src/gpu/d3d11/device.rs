@@ -363,6 +363,8 @@ impl Device {
 }
 
 impl backend::Device<Direct3D11> for Device {
+	const PREFETCHES: bool = true;
+
 	fn caps(&self) -> Caps {
 		self.0.caps
 	}
@@ -391,6 +393,10 @@ impl backend::Device<Direct3D11> for Device {
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Layout, Error> {
 		self.0.live()?;
 		pipeline::layout(desc)
+	}
+
+	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, Direct3D11>) {
+		pipeline::prefetch(desc);
 	}
 
 	fn pipeline(&self, desc: &PipelineDesc<'_, Direct3D11>) -> Result<Pipeline, Error> {

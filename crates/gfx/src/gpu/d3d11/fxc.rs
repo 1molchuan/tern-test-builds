@@ -8,6 +8,7 @@
 
 use std::{
 	ffi::{CString, c_void},
+	hash::Hash,
 	sync::{Arc, LazyLock, OnceLock},
 };
 
@@ -132,30 +133,52 @@ fn identity(module: HMODULE) -> String {
 	}
 }
 
-/// A stage's bytecode once compiled, shared by every pipeline using it.
-type Compiled = Arc<OnceLock<Result<Arc<[u8]>, String>>>;
+/// One computation that every caller asking for its key while it runs
+/// shares, settled with its outcome.
+pub(super) type Flight<T> = Arc<OnceLock<Result<T, String>>>;
+
+/// `init`'s outcome for `key`, run once for every caller asking at the same
+/// time: a success stays in `flights` for later calls; a failure reaches the
+/// callers that shared it and leaves `flights`, so the next call tries again.
+pub(super) fn single_flight<K: Eq + Hash, T: Clone>(
+	flights: &Mutex<HashMap<K, Flight<T>>>,
+	key: K,
+	init: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+	let flight = Arc::clone(flights.lock().entry(key).or_default());
+	let result = flight.get_or_init(init).clone();
+	if result.is_err() {
+		flights
+			.lock()
+			.retain(|_, cached| !Arc::ptr_eq(cached, &flight));
+	}
+	result
+}
 
 static FXC: LazyLock<Result<Fxc, String>> = LazyLock::new(Fxc::load);
-static COMPILED: LazyLock<Mutex<HashMap<Key, Compiled>>> = LazyLock::new(Mutex::default);
+
+/// Stages' DXBC by their [`cache::key`], each compiled once.
+type Dxbc = Mutex<HashMap<Key, Flight<Arc<[u8]>>>>;
+
+/// Every stage's DXBC by its [`cache::key`], shared by every pipeline using it.
+static COMPILED: LazyLock<Dxbc> = LazyLock::new(Mutex::default);
 
 /// The DXBC of `hlsl` for `profile`, shared across devices. Concurrent
-/// requests for the same stage wait for one disk read or compile.
+/// requests for the same stage wait for one disk read or compile; a failed
+/// compile is not kept, so a later request compiles again.
 pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
 	let fxc = FXC.as_ref().map_err(Clone::clone)?;
 	let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
-	let cell = Arc::clone(COMPILED.lock().entry(key).or_default());
-	cell
-		.get_or_init(|| {
-			let dir = crate::gpu::cache::dir();
-			if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
-				return Ok(code.into());
-			}
-			let _span = tracing::debug_span!("fxc", entry = %hlsl.entry, profile).entered();
-			let code = fxc.compile(hlsl, profile)?;
-			if let Some(dir) = dir {
-				key.store(dir, &code);
-			}
-			Ok(code)
-		})
-		.clone()
+	single_flight(&COMPILED, key, || {
+		let dir = crate::gpu::cache::dir();
+		if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
+			return Ok(code.into());
+		}
+		let _span = tracing::debug_span!("fxc", entry = %hlsl.entry, profile).entered();
+		let code = fxc.compile(hlsl, profile)?;
+		if let Some(dir) = dir {
+			key.store(dir, &code);
+		}
+		Ok(code)
+	})
 }
