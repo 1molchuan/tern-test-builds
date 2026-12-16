@@ -117,6 +117,17 @@ impl fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
+/// A default-app launch without a window owner. [`Self::open`] blocks, so a
+/// worker can report the actual launch result without borrowing a [`Host`].
+#[cfg(any(target_os = "macos", windows))]
+#[derive(Clone, Copy, Debug)]
+pub enum OpenTarget<'a> {
+	/// An external URL, not a path or command.
+	Url(&'a str),
+	/// A file or directory.
+	Path(&'a std::path::Path),
+}
+
 /// The tactile feedback an app designs against, named for what happened
 /// rather than how it feels (`UIKit`'s feedback generators are the
 /// reference). Each host plays its closest public equivalent:

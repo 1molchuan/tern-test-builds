@@ -43,7 +43,7 @@
 //! image, and `Host::start_drag` runs `DoDragDrop` with a shell data object
 //! and drag image. File dialogs are the shell's common item dialogs and
 //! message boxes task dialogs, run modally after the app callback; shell
-//! services go through `ShellExecuteW`, `SHOpenFolderAndSelectItems` and
+//! services go through `ShellExecuteExW`, `SHOpenFolderAndSelectItems` and
 //! `IFileOperation`; notifications are `WinRT` toasts under an
 //! `AppUserModelID` of the app's id; the clipboard carries
 //! text, HTML (`CF_HTML`), images (PNG and DIBs) and files (`CF_HDROP`).

@@ -557,7 +557,7 @@ impl Host {
 	}
 
 	/// Opens `url` with the app registered for its scheme
-	/// (`ShellExecuteW`'s `open` verb). Text without a URL scheme is
+	/// (`ShellExecuteExW`'s `open` verb). Text without a URL scheme is
 	/// refused rather than run.
 	pub fn open_url(&mut self, url: &str) -> Result<(), HostError> {
 		shell::open_url(self.shared.hwnd(), url)

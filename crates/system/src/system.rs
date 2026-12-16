@@ -33,6 +33,9 @@ use stencil_window::associations;
 #[cfg(native)]
 use crate::commands::DialogAnswer;
 
+#[cfg(any(target_os = "macos", windows, all(test, native)))]
+mod opening;
+
 /// How many requests the `system` command's `log` keeps.
 #[cfg(native)]
 const LOG_LEN: usize = 256;
@@ -269,7 +272,7 @@ impl fmt::Debug for Then {
 enum Request {
 	/// Show the pending dialog with this id.
 	Dialog(DialogId),
-	/// Run a shell call ([`Call::OpenUrl`] … [`Call::TrashPath`]).
+	/// Open a URL, a file or a settings pane, reveal a file, or trash it.
 	Shell(Call),
 	/// Post (or replace) a notification.
 	Notify(Notification),
@@ -315,8 +318,6 @@ enum Request {
 	Associations(AssocJob),
 	/// Show the system's prompt for a permission.
 	PermissionPrompt(Permission),
-	/// Open a permission's pane of the system settings.
-	PermissionSettings(Permission),
 	/// Play a sound under a key.
 	PlaySound(&'static str, Sound),
 	/// Stop what plays under a key.
@@ -447,6 +448,10 @@ struct State {
 pub struct System {
 	/// One-shot requests since the last push.
 	queue:             Vec<Request>,
+	/// An external launch in progress, and shell calls that must not overtake
+	/// it.
+	#[cfg(any(target_os = "macos", windows))]
+	shell:             opening::Shell,
 	/// The state the app wants.
 	want:              State,
 	/// The state last pushed.
@@ -619,11 +624,14 @@ impl System {
 	}
 
 	/// Opens `url` in its default app (the browser for web URLs).
+	/// On macOS and Windows the launch runs off the UI thread, in order
+	/// with this document's other shell calls. Failures arrive as
+	/// [`SystemEvent::Failed`].
 	pub fn open_url(&mut self, url: impl Into<String>) {
 		self.shell(Call::OpenUrl(url.into()));
 	}
 
-	/// Opens `path` with its default app.
+	/// Opens `path` with its default app, ordered like [`Self::open_url`].
 	pub fn open_path(&mut self, path: impl Into<PathBuf>) {
 		self.shell(Call::OpenPath(path.into()));
 	}
@@ -1062,10 +1070,8 @@ impl System {
 	/// [`System::permission`] once granted, a failure (no such pane off
 	/// macOS) arrives as [`SystemEvent::Failed`].
 	pub fn open_permission_settings(&mut self, permission: Permission) {
-		#[cfg(native)]
-		self.record(json!({ "op": "open-permission-settings", "permission": permission.name() }));
 		self.awaiting[slot(permission)] = true;
-		self.queue.push(Request::PermissionSettings(permission));
+		self.shell(Call::PermissionSettings(permission));
 	}
 
 	/// Plays `sound` under `key`, replacing whatever plays under it; a
@@ -1147,6 +1153,10 @@ impl System {
 	/// Pushes queued requests and changed state to `host`; failures and
 	/// results wait in [`System::take_events`].
 	pub(crate) fn push(&mut self, host: &mut Host) {
+		#[cfg(any(target_os = "macos", windows))]
+		while let Some(call) = self.shell.next(&mut self.events) {
+			self.push_shell(host, call);
+		}
 		for request in std::mem::take(&mut self.queue) {
 			match request {
 				Request::Dialog(id) => {
@@ -1162,27 +1172,7 @@ impl System {
 					};
 					self.host_dialogs.push((shown, id));
 				},
-				Request::Shell(call) => {
-					tracing::debug!(call = call_kind(&call), "system request: shell call");
-					let result = match &call {
-						Call::OpenUrl(url) => host.open_url(url),
-						Call::OpenPath(path) => host.open_path(path),
-						Call::RevealPath(path) => host.reveal_path(path),
-						Call::TrashPath(path) => host.trash_path(path),
-						// Queued as their own requests, never as shell calls.
-						Call::Notify(_)
-						| Call::RegisterShortcut(_)
-						| Call::Share(_)
-						| Call::RegisterAssociations
-						| Call::UnregisterAssociations
-						| Call::PermissionSettings(_)
-						| Call::PlaySound(_) => Ok(()),
-					};
-					if let Err(error) = result {
-						tracing::warn!(call = call_kind(&call), %error, "the host failed a shell call");
-						self.events.push(SystemEvent::Failed { call, error });
-					}
-				},
+				Request::Shell(call) => self.push_shell(host, call),
 				Request::NotificationPermission => {
 					tracing::debug!("system request: notification permission");
 					#[cfg(not(desktop))]
@@ -1277,21 +1267,6 @@ impl System {
 					tracing::debug!(permission = permission.name(), "system request: permission prompt");
 					platform::request_permission(permission);
 				},
-				Request::PermissionSettings(permission) => {
-					tracing::debug!(
-						permission = permission.name(),
-						"system request: permission settings"
-					);
-					let opened = permission
-						.settings_url()
-						.ok_or(HostError::Unsupported)
-						.and_then(|url| host.open_url(url));
-					if let Err(error) = opened {
-						tracing::warn!(%error, "cannot open the permission's settings");
-						let call = Call::PermissionSettings(permission);
-						self.events.push(SystemEvent::Failed { call, error });
-					}
-				},
 				Request::PlaySound(key, sound) => {
 					tracing::trace!(key, "system request: play sound");
 					if let Err(error) = host.play_sound(key, sound) {
@@ -1311,6 +1286,48 @@ impl System {
 			self.push_state(host);
 		}
 		self.poll_permissions(host);
+	}
+
+	/// Run shell calls in request order. Reveal and trash still need the host;
+	/// an earlier open must finish before either can act on the same file.
+	fn push_shell(&mut self, host: &mut Host, call: Call) {
+		#[cfg(any(target_os = "macos", windows))]
+		if self.shell.busy() {
+			self.shell.defer(call);
+			return;
+		}
+		tracing::debug!(call = call_kind(&call), "system request: shell call");
+		let result = match &call {
+			#[cfg(any(target_os = "macos", windows))]
+			Call::OpenUrl(_) | Call::OpenPath(_) | Call::PermissionSettings(_) => {
+				let proxy = host.proxy();
+				self
+					.shell
+					.start(call, move || proxy.wake(), opening::open, &mut self.events);
+				return;
+			},
+			#[cfg(not(any(target_os = "macos", windows)))]
+			Call::OpenUrl(url) => host.open_url(url),
+			#[cfg(not(any(target_os = "macos", windows)))]
+			Call::OpenPath(path) => host.open_path(path),
+			#[cfg(not(any(target_os = "macos", windows)))]
+			Call::PermissionSettings(permission) => permission
+				.settings_url()
+				.ok_or(HostError::Unsupported)
+				.and_then(|url| host.open_url(url)),
+			Call::RevealPath(path) => host.reveal_path(path),
+			Call::TrashPath(path) => host.trash_path(path),
+			// Queued as their own requests, never as shell calls.
+			Call::Notify(_)
+			| Call::RegisterShortcut(_)
+			| Call::Share(_)
+			| Call::RegisterAssociations
+			| Call::UnregisterAssociations
+			| Call::PlaySound(_) => unreachable!(),
+		};
+		if let Err(error) = result {
+			self.events.push(shell_failure(call, error));
+		}
 	}
 
 	/// Runs `job` on a thread of its own that hands its result to the document
@@ -1855,6 +1872,12 @@ fn filters_json(filters: &[platform::FileFilter]) -> Value {
 		.iter()
 		.map(|f| json!({ "name": f.name, "extensions": f.extensions }))
 		.collect()
+}
+
+/// Preserve the request and its native error for the owning document.
+fn shell_failure(call: Call, error: HostError) -> SystemEvent {
+	tracing::warn!(call = call_kind(&call), %error, "the host failed a shell call");
+	SystemEvent::Failed { call, error }
 }
 
 /// The kind of `call` for log lines (never its URL, path or data).

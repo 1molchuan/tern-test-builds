@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - Restoring or reconnecting a large session could freeze Tern, especially while terminals were streaming output
 - Tern could freeze every five minutes while Carly checked scheduled tasks, especially after a window had been in the background
 - Opening the Files pane, switching repositories or browsing Git history could stall Tern on slow drives and in large checkouts
+- Opening a file or link in another app could freeze Tern while macOS or Windows waited for that app to respond
 
 ## 0.9.58
 

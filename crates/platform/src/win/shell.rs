@@ -1,5 +1,5 @@
 //! Shell services (Electron's `shell`): opening URLs and files with their
-//! default apps (`ShellExecuteW`), revealing files in Explorer
+//! default apps (`ShellExecuteExW`), revealing files in Explorer
 //! (`SHOpenFolderAndSelectItems`) and the default beep (the Recycle Bin is
 //! [`stencil_sys::trash`]).
 
@@ -11,7 +11,12 @@ use std::{
 };
 
 use windows::{
-	Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
+	Win32::{
+		System::Com::{
+			COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+		},
+		UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
+	},
 	core::PCWSTR as WinPcwstr,
 };
 use windows_sys::{
@@ -21,7 +26,8 @@ use windows_sys::{
 		UI::{
 			Shell::{
 				SE_ERR_ASSOCINCOMPLETE, SE_ERR_DDEBUSY, SE_ERR_DDEFAIL, SE_ERR_DDETIMEOUT,
-				SE_ERR_DLLNOTFOUND, SE_ERR_NOASSOC, SE_ERR_SHARE, ShellExecuteW,
+				SE_ERR_DLLNOTFOUND, SE_ERR_NOASSOC, SE_ERR_SHARE, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+				ShellExecuteExW,
 			},
 			WindowsAndMessaging::{MB_OK, SW_SHOWNORMAL},
 		},
@@ -30,13 +36,32 @@ use windows_sys::{
 };
 
 use super::menu::wide;
-use crate::HostError;
+use crate::{HostError, OpenTarget};
+
+impl OpenTarget<'_> {
+	/// Opens the target in this worker's own COM apartment. The host may
+	/// already be closed, so shell dialogs must not borrow its window.
+	pub fn open(self) -> Result<(), HostError> {
+		// SAFETY: initializes this thread for shell extensions requiring an
+		// STA; only successful calls (including S_FALSE) need balancing.
+		unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+			.ok()
+			.map_err(|error| HostError::Failed(error.message()))?;
+		let result = match self {
+			Self::Url(url) => open_url(ptr::null_mut(), url),
+			Self::Path(path) => open_path(ptr::null_mut(), path),
+		};
+		// SAFETY: balances the successful call above on this same thread.
+		unsafe { CoUninitialize() };
+		result
+	}
+}
 
 /// Opens `url` with the app registered for its scheme. Only strings with a
 /// URL scheme are opened: anything else (a path, a program name) is
 /// refused rather than executed.
 pub fn open_url(owner: HWND, url: &str) -> Result<(), HostError> {
-	if !has_scheme(url) {
+	if !has_scheme(url) || url.contains('\0') {
 		return Err(HostError::Failed(stencil_i18n::tr!("shell.not_url", url = url)));
 	}
 	execute(owner, &wide(url))
@@ -45,25 +70,45 @@ pub fn open_url(owner: HWND, url: &str) -> Result<(), HostError> {
 /// Opens `path` with its default app (a folder in Explorer; a program is
 /// run).
 pub fn open_path(owner: HWND, path: &Path) -> Result<(), HostError> {
-	execute(owner, &wide_path(path))
+	let file = wide_path(path);
+	if file[..file.len() - 1].contains(&0) {
+		return Err(HostError::Failed(stencil_i18n::tr!(
+			"shell.invalid_path",
+			path = path.to_string_lossy()
+		)));
+	}
+	execute(owner, &file)
 }
 
-/// `ShellExecuteW`'s `open` verb on `file` (NUL-terminated).
+/// `ShellExecuteExW`'s `open` verb on `file` (NUL-terminated).
 fn execute(owner: HWND, file: &[u16]) -> Result<(), HostError> {
 	let _span = tracing::debug_span!("shell_execute").entered();
+	let mut info = SHELLEXECUTEINFOW {
+		cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+		// A worker has no message pump and may exit as soon as we return.
+		fMask: if owner.is_null() { SEE_MASK_NOASYNC } else { 0 },
+		hwnd: owner,
+		lpVerb: w!("open"),
+		lpFile: file.as_ptr(),
+		nShow: SW_SHOWNORMAL,
+		..Default::default()
+	};
 	// SAFETY: every string is NUL-terminated and outlives the call; COM is
 	// initialized on this thread for shell extensions.
-	let code = unsafe {
-		ShellExecuteW(owner, w!("open"), file.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL)
-	} as isize;
-	if code > 32 {
-		Ok(())
-	} else {
-		Err(HostError::Failed(execute_error(code)))
+	if unsafe { ShellExecuteExW(&raw mut info) } != 0 {
+		return Ok(());
 	}
+	let error = io::Error::last_os_error();
+	let code = info.hInstApp as isize;
+	let message = if (1..=32).contains(&code) || error.raw_os_error() == Some(0) {
+		execute_error(code)
+	} else {
+		error.to_string()
+	};
+	Err(HostError::Failed(message))
 }
 
-/// The message for a failed `ShellExecuteW`'s result (at most 32).
+/// The message for a failed `ShellExecuteExW`'s `hInstApp` (at most 32).
 fn execute_error(code: isize) -> String {
 	let code = u32::try_from(code).unwrap_or(0);
 	match code {

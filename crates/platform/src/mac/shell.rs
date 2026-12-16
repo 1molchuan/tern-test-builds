@@ -8,13 +8,25 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSBeep, NSWorkspace};
 use objc2_foundation::{NSArray, NSString, NSURL};
 
-use crate::HostError;
+use crate::{HostError, OpenTarget};
+
+impl OpenTarget<'_> {
+	/// Opens the target on this worker thread. Both the handler lookup and
+	/// `openURL:` are thread-safe; no Cocoa objects leave the pool.
+	pub fn open(self) -> Result<(), HostError> {
+		objc2::rc::autoreleasepool(|_| match self {
+			Self::Url(url) => open_url(url),
+			Self::Path(path) => open_path(path),
+		})
+	}
+}
 
 /// Opens `url` in its default app (browser, mail client, a custom scheme's
 /// handler).
 pub fn open_url(url: &str) -> Result<(), HostError> {
 	let _span = tracing::debug_span!("open_url").entered();
 	let parsed = NSURL::URLWithString(&NSString::from_str(url))
+		.filter(|parsed| parsed.scheme().is_some())
 		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shell.invalid_url", url = url)))?;
 	let workspace = NSWorkspace::sharedWorkspace();
 	// Asked first: `openURL` of a scheme no app claims puts up a modal "no

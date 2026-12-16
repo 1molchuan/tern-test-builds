@@ -467,6 +467,8 @@ pub use stencil_input::{
 pub(crate) use stencil_math::DRect;
 pub(crate) use stencil_math::{DSize, DVec2};
 pub use stencil_math::{Rect, Size, Vec2};
+#[cfg(any(target_os = "macos", windows))]
+pub use system::OpenTarget;
 pub use system::{
 	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
 	PowerEvent, Progress, REVEAL, in_file_manager_label, reveal_label, user_idle,

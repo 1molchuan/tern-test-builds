@@ -376,12 +376,40 @@ impl Doc for Front {
 			host.window().show(true);
 		}
 		for effect in self.take_effects() {
-			let failed = match &effect {
-				Effect::Reveal(path) => host.reveal_path(path),
-				Effect::Open(url) => host.open_url(url),
-			};
-			if let Err(err) = failed {
-				tracing::warn!(?effect, %err, "devtools request failed");
+			#[cfg(all(feature = "sources", any(target_os = "macos", windows)))]
+			{
+				let system = stencil_system::HasSystem::system(self);
+				match effect {
+					Effect::Reveal(path) => system.reveal_path(path),
+					Effect::Open(url) => system.open_url(url),
+				}
+			}
+			#[cfg(not(all(feature = "sources", any(target_os = "macos", windows))))]
+			match effect {
+				Effect::Reveal(path) => {
+					if let Err(err) = host.reveal_path(&path) {
+						tracing::warn!(?path, %err, "devtools request failed");
+					}
+				},
+				// Without Sources the inspector has no System extension.
+				#[cfg(any(target_os = "macos", windows))]
+				Effect::Open(url) => {
+					use stencil_thread::{Qos, blocking};
+
+					if let Err(err) = blocking::run_long("stencil-open", Qos::User, move || {
+						if let Err(err) = stencil_platform::OpenTarget::Url(&url).open() {
+							tracing::warn!(%url, %err, "devtools request failed");
+						}
+					}) {
+						tracing::warn!(%err, "cannot start devtools URL open");
+					}
+				},
+				#[cfg(not(any(target_os = "macos", windows)))]
+				Effect::Open(url) => {
+					if let Err(err) = host.open_url(&url) {
+						tracing::warn!(%url, %err, "devtools request failed");
+					}
+				},
 			}
 		}
 		if self.closed() {
