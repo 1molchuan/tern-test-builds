@@ -16,6 +16,7 @@ use naga::{
 use parking_lot::Mutex;
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
+use stencil_thread::Qos;
 
 use super::{
 	Vulkan, conv,
@@ -962,6 +963,45 @@ impl StageKey {
 /// One in-flight or completed SPIR-V module compilation.
 type ModuleFlight = OnceLock<Result<vk::ShaderModule, Error>>;
 
+/// A stage of a pipeline: what its module is built from.
+#[derive(Clone, Copy)]
+struct Stage<'a> {
+	/// Which stage it is.
+	kind:      ShaderStage,
+	/// Its entry point.
+	entry:     &'a str,
+	/// Values for the overrides it reads.
+	constants: &'a [(&'a str, f64)],
+}
+
+impl<'a> Stage<'a> {
+	/// The vertex and fragment stages of `desc`: the vertex stage takes the
+	/// module's defaults, the fragment stage `desc`'s constants.
+	const fn of(desc: &PipelineDesc<'a, Vulkan>) -> [Self; 2] {
+		[Self { kind: ShaderStage::Vertex, entry: desc.vertex, constants: &[] }, Self {
+			kind:      ShaderStage::Fragment,
+			entry:     desc.fragment,
+			constants: desc.constants,
+		}]
+	}
+}
+
+/// Where a stage's module stood when looked up.
+enum Lookup {
+	/// Built: the module.
+	Built(vk::ShaderModule),
+	/// Not built: the flight every caller of its key shares, and whether
+	/// this lookup made it, which makes its caller the one to compile it.
+	Flight { key: StageKey, flight: Arc<ModuleFlight>, made: bool },
+}
+
+impl Lookup {
+	/// This lookup made the flight: no other caller compiles the module.
+	const fn made(&self) -> bool {
+		matches!(self, Self::Flight { made: true, .. })
+	}
+}
+
 /// A WGSL module and its cached SPIR-V shader modules, translated once per
 /// stage and override set.
 #[derive(Clone, Debug)]
@@ -988,7 +1028,8 @@ impl Drop for ShaderInner {
 			if let Some(Ok(raw)) = flight.get() {
 				// SAFETY: pipelines keep their own compiled code after
 				// `vkCreateGraphicsPipelines`, and `ShaderInner` outlives any
-				// in-flight `pipeline()` call because `desc.shader` borrows it.
+				// in-flight `pipeline()` or `prefetch()` call, pool threads'
+				// compiles included, because `desc.shader` borrows it.
 				unsafe { self.core.raw.destroy_shader_module(*raw, None) };
 			}
 		}
@@ -996,32 +1037,40 @@ impl Drop for ShaderInner {
 }
 
 impl ShaderInner {
-	/// The SPIR-V shader module of `entry` for `stage` with `constants`,
-	/// compiled at most once per unique `(stage, entry, constants)` key and
-	/// owned by this shader until dropped.
-	pub fn module(
-		&self,
-		stage: ShaderStage,
-		entry: &str,
-		constants: &[(&str, f64)],
-	) -> Result<vk::ShaderModule, Error> {
-		let key = StageKey::new(stage, entry, constants);
-		let flight = {
+	/// Where the module of `stage` stands: built, or the one flight every
+	/// caller of its `(stage, entry, constants)` key shares, made here when
+	/// there is none.
+	fn lookup(&self, stage: Stage<'_>) -> Lookup {
+		let key = StageKey::new(stage.kind, stage.entry, stage.constants);
+		let (flight, made) = {
 			let mut modules = self.modules.lock();
 			if let Some(flight) = modules.get(&key) {
 				if let Some(Ok(raw)) = flight.get() {
-					return Ok(*raw);
+					return Lookup::Built(*raw);
 				}
-				Arc::clone(flight)
+				(Arc::clone(flight), false)
 			} else {
 				let flight = Arc::new(OnceLock::new());
 				modules.insert(key.clone(), Arc::clone(&flight));
-				flight
+				(flight, true)
 			}
+		};
+		Lookup::Flight { key, flight, made }
+	}
+
+	/// The SPIR-V shader module of `stage` as `lookup` found it: built, or
+	/// compiled by the first caller of its flight while the others wait,
+	/// so at most once per `(stage, entry, constants)` key, and owned by
+	/// this shader until dropped.
+	fn land(&self, stage: Stage<'_>, lookup: Lookup) -> Result<vk::ShaderModule, Error> {
+		let (key, flight) = match lookup {
+			Lookup::Built(raw) => return Ok(raw),
+			Lookup::Flight { key, flight, .. } => (key, flight),
 		};
 		flight
 			.get_or_init(|| {
-				let result = compile_module(&self.core, &self.wgsl, stage, entry, constants);
+				let result =
+					compile_module(&self.core, &self.wgsl, stage.kind, stage.entry, stage.constants);
 				if result.is_err() {
 					// Waiters see this attempt's diagnostic, while later calls may
 					// retry.
@@ -1035,6 +1084,53 @@ impl ShaderInner {
 				result
 			})
 			.clone()
+	}
+
+	/// The vertex and fragment modules of `desc`'s pipeline. When this call
+	/// is the one to compile both, they compile at once: one on the caller,
+	/// one on the interactive pool. Else it compiles its own before it
+	/// waits on another caller's. The vertex stage's error comes first.
+	fn modules(&self, desc: &PipelineDesc<'_, Vulkan>) -> Result<[vk::ShaderModule; 2], Error> {
+		let stages = Stage::of(desc);
+		let lookups = stages.map(|stage| self.lookup(stage));
+		if lookups.iter().all(Lookup::made) {
+			let mut built = [None, None];
+			stencil_thread::fan_out(
+				Qos::Interactive,
+				built.iter_mut().zip(stages).zip(lookups),
+				|((slot, stage), lookup)| *slot = Some(self.land(stage, lookup)),
+			);
+			let [vertex, fragment] = built.map(|built| built.expect("fan_out lands every module"));
+			return Ok([vertex?, fragment?]);
+		}
+		let [vertex_stage, fragment_stage] = stages;
+		let [vertex, fragment] = lookups;
+		if fragment.made() {
+			// The vertex module is built or another caller's to compile:
+			// the fragment module compiles here before waiting on it.
+			let fragment = self.land(fragment_stage, fragment);
+			return Ok([self.land(vertex_stage, vertex)?, fragment?]);
+		}
+		Ok([self.land(vertex_stage, vertex)?, self.land(fragment_stage, fragment)?])
+	}
+
+	/// Compiles the modules of `desc`'s pipeline no other caller compiles,
+	/// both at once when it is both, without waiting for the others'. A
+	/// failure is left to the pipeline's build, which compiles it again and
+	/// reports it.
+	fn prefetch(&self, desc: &PipelineDesc<'_, Vulkan>) {
+		let stages = Stage::of(desc);
+		let lookups = stages.map(|stage| self.lookup(stage));
+		stencil_thread::fan_out(
+			Qos::Interactive,
+			stages
+				.into_iter()
+				.zip(lookups)
+				.filter(|(_, lookup)| lookup.made()),
+			|(stage, lookup)| {
+				let _ = self.land(stage, lookup);
+			},
+		);
 	}
 }
 
@@ -1290,14 +1386,23 @@ fn compile_module(
 		.map_err(|e| core.error(&format!("shader module `{entry}`"), e))
 }
 
-/// A render pipeline, compiled before it returns.
+/// Builds the shader modules [`pipeline`] of `desc` needs that no other
+/// caller builds, so that a batch's builds, called after every pipeline's
+/// prefetch, are left with `vkCreateGraphicsPipelines` alone. Nothing on a
+/// lost device.
+pub fn prefetch(core: &Core, desc: &PipelineDesc<'_, Vulkan>) {
+	if !core.lost() {
+		desc.shader.0.prefetch(desc);
+	}
+}
+
+/// A render pipeline, compiled before it returns. Its two shader modules,
+/// when neither is built, build at once.
 pub fn pipeline(core: &Arc<Core>, desc: &PipelineDesc<'_, Vulkan>) -> Result<Pipeline, Error> {
 	if core.lost() {
 		return Err(Core::gone("pipeline"));
 	}
-	let shader = &desc.shader.0;
-	let vertex = shader.module(ShaderStage::Vertex, desc.vertex, &[])?;
-	let fragment = shader.module(ShaderStage::Fragment, desc.fragment, desc.constants)?;
+	let [vertex, fragment] = desc.shader.0.modules(desc)?;
 	let raw = build(core, desc, vertex, fragment)?;
 	core.name(raw, desc.label);
 	Ok(Pipeline(Arc::new(PipelineInner {

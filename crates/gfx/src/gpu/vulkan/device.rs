@@ -1595,6 +1595,8 @@ impl Device {
 }
 
 impl backend::Device<Vulkan> for Device {
+	const PREFETCHES: bool = true;
+
 	fn background(&self) -> Option<Self> {
 		let foreground = &self.primary.0;
 		let queue = foreground
@@ -1638,6 +1640,10 @@ impl backend::Device<Vulkan> for Device {
 
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Layout, Error> {
 		resources::layout(&self.core, desc)
+	}
+
+	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, Vulkan>) {
+		resources::prefetch(&self.core, desc);
 	}
 
 	fn pipeline(&self, desc: &PipelineDesc<'_, Vulkan>) -> Result<Pipeline, Error> {
