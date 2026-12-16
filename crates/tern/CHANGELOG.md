@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Reduced stalls when reopening tabs, resizing long chats or loading many images at once
+- Chats with file links on slow or unavailable drives could freeze the window
 
 ## 0.9.58
 

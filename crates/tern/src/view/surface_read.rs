@@ -15,8 +15,6 @@
 //! [`View::file_read`]: stencil_surface::View::file_read
 //! [`View::file_stat`]: stencil_surface::View::file_stat
 
-use std::path::PathBuf;
-
 use stencil_i18n::tr;
 use stencil_surface::{FileKind, ReadId};
 use stencil_term::SurfaceId;
@@ -51,11 +49,41 @@ struct Asked {
 
 /// The file `path` names for pane `pane`: a `file://` URL decoded, any other
 /// path from the pane's working directory, on the pane's machine.
-fn file_of(app: &Tern, pane: u64, path: &str) -> Result<FileRef, String> {
+fn file_of(app: &Tern, pane: u64, path: &str) -> Result<file::HubPath, String> {
 	let (host, cwd) = surface_media::place(app, pane)?;
-	let path =
-		file::file_url(path, host, &cwd).map_or_else(|| PathBuf::from(path), |(path, ..)| path);
-	Ok(FileRef { host, path: file::resolve_at(host, &path, || cwd) })
+	Ok(file::HubPath::at(host, path, cwd))
+}
+
+/// Most names go straight to the hub. If local resolution must run first,
+/// keep the original pane's directory and request id, not its later focus.
+fn submit(
+	app: &mut Tern,
+	pane: u64,
+	surface: SurfaceId,
+	id: ReadId,
+	path: file::HubPath,
+	send: impl FnOnce(&mut Tern, &FileRef) + 'static,
+) {
+	match path {
+		file::HubPath::Ready(file) => send(app, &file),
+		file::HubPath::Resolve(path) => file::worker_io(
+			app,
+			file::ReadOwner::Viewer(pane),
+			move || file::HubPath::resolve(&path),
+			move |app, file| {
+				if app.session.pane(pane).is_some()
+					&& app
+						.stage
+						.surfaces(pane)
+						.is_some_and(|views| views.mounts(surface))
+				{
+					send(app, &file);
+				} else {
+					app.surface_reads.asked.retain(|a| a.id != id);
+				}
+			},
+		),
+	}
 }
 
 /// Reads file `path` (at most `limit` bytes of it) for read `id` of surface
@@ -83,8 +111,10 @@ pub fn ask(
 	reads
 		.asked
 		.push(Asked { key: key.clone(), pane, surface, id, limit });
-	tracing::debug!(pane, path = %file.path.display(), "surface file read asked");
-	file::fetch_range(app, pane, &file, 0..limit.unwrap_or(u64::MAX), key);
+	submit(app, pane, surface, id, file, move |app, file| {
+		tracing::debug!(pane, path = %file.path.display(), "surface file read asked");
+		file::fetch_range(app, pane, file, 0..limit.unwrap_or(u64::MAX), key);
+	});
 }
 
 /// Asks what `path` is for stat `id` of surface `surface` of pane `pane`.
@@ -96,13 +126,15 @@ pub fn stat(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, path: &st
 	// `file::poll` already runs one coalesced `app.render()` after draining all
 	// stat replies in the batch; avoid triggering a full `view_render` per
 	// reply.
-	file::stat(app, &file, move |app, stat| {
-		let kind = match stat.map(|s| s.kind) {
-			Ok(EntryKind::Dir) => FileKind::Dir,
-			Ok(EntryKind::File | EntryKind::Other) => FileKind::File,
-			Err(_) => FileKind::Missing,
-		};
-		give_stat(app, pane, surface, id, kind, false);
+	submit(app, pane, surface, id, file, move |app, file| {
+		file::stat(app, file, move |app, stat| {
+			let kind = match stat.map(|s| s.kind) {
+				Ok(EntryKind::Dir) => FileKind::Dir,
+				Ok(EntryKind::File | EntryKind::Other) => FileKind::File,
+				Err(_) => FileKind::Missing,
+			};
+			give_stat(app, pane, surface, id, kind, false);
+		});
 	});
 }
 
@@ -180,4 +212,98 @@ fn give(
 	app.stage
 		.surfaces_only_mut(pane)
 		.is_some_and(|views| views.file_read(surface, id, text))
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::Path;
+
+	use super::{FileRef, file::HubPath};
+	use crate::session::hosts::HostId;
+
+	fn requested(host: HostId, cwd: &Path, path: &str) -> FileRef {
+		match HubPath::at(host, path, cwd.to_owned()) {
+			HubPath::Ready(file) => file,
+			HubPath::Resolve(path) => HubPath::resolve(&path),
+		}
+	}
+
+	#[test]
+	fn remote_links_stay_on_the_panes_host() {
+		let cwd = Path::new("/work/docs");
+		for (written, expected) in [
+			("../src/lib.rs", "/work/src/lib.rs"),
+			("~/project/../../shared", "~/../shared"),
+			("file://box/home/me/a%20b#L3", "/home/me/a b"),
+		] {
+			let file = requested(3, cwd, written);
+			assert_eq!(file.host, 3);
+			assert_eq!(file.path, Path::new(expected));
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn parent_of_a_symlink_and_parent_of_a_missing_directory() {
+		use crate::session::hosts::LOCAL;
+
+		let dir = tempfile::tempdir().unwrap();
+		let cwd = dir.path();
+		std::fs::create_dir_all(cwd.join("other/sub")).unwrap();
+		std::os::unix::fs::symlink("other/sub", cwd.join("link")).unwrap();
+		std::fs::write(cwd.join("a"), b"here").unwrap();
+		std::fs::write(cwd.join("other/a"), b"there").unwrap();
+		let read = |path| std::fs::read(requested(LOCAL, cwd, path).path).unwrap();
+		assert_eq!(read("link/../a"), b"there");
+		assert_eq!(read("missing/../a"), b"here");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn hub_stats_and_reads_the_alias_at_io_time() {
+		use std::{os::unix::fs::symlink, sync::Arc, time::Duration};
+
+		use crate::{
+			files::{
+				hub::{Access, Hub, Sink},
+				wire::{Reply, Request},
+			},
+			session::hosts::LOCAL,
+		};
+
+		let dir = tempfile::tempdir().unwrap();
+		let cwd = dir.path();
+		let alias = cwd.join("alias");
+		std::fs::write(cwd.join("before"), b"old").unwrap();
+		std::fs::write(cwd.join("after"), b"current").unwrap();
+		symlink("before", &alias).unwrap();
+		let file = requested(LOCAL, cwd, "alias");
+		// A file block still takes its canonical identity immediately.
+		let block = super::file::resolve_at(LOCAL, &alias, || cwd.to_owned());
+		std::fs::remove_file(&alias).unwrap();
+		symlink("after", &alias).unwrap();
+		assert_eq!(std::fs::read(block).unwrap(), b"old");
+
+		let hub = Hub::start(None).unwrap();
+		let (tx, rx) = flume::unbounded();
+		let conn = hub.attach(
+			Access::View,
+			Sink::Values(Arc::new(move |reply| {
+				tx.send(reply).unwrap();
+			})),
+		);
+		let path = stencil_files::proto::path_string(&file.path);
+		hub.request(conn, Request::Stat { id: 1, path: path.clone() });
+		hub.request(conn, Request::Bytes { id: 2, path, offset: 0, len: 7 });
+		let mut results = (None, None);
+		for _ in 0..2 {
+			match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+				Reply::Stat { id: 1, path, stat: Ok(_) } => results.0 = Some(path),
+				Reply::Bytes { id: 2, bytes, .. } => results.1 = Some(bytes),
+				other => panic!("unexpected reply: {other:?}"),
+			}
+		}
+		assert_eq!(Path::new(&results.0.unwrap()), cwd.join("after").canonicalize().unwrap());
+		assert_eq!(results.1.as_deref(), Some(&b"current"[..]));
+	}
 }

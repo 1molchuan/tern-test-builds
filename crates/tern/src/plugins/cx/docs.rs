@@ -190,6 +190,20 @@ struct Prepared {
 	disk:    Option<(Rope, stencil_textbuf::encoding::Meta, Option<Vec<u8>>)>,
 }
 
+/// Reads, path lookups and atomic writes can all block on the filesystem.
+fn disk_job<T: Send + 'static>(
+	job: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> flume::Receiver<Result<T, String>> {
+	let (tx, rx) = flume::bounded(1);
+	let reply = tx.clone();
+	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
+		let _ = reply.send(job());
+	}) {
+		let _ = tx.send(Err(error.to_string()));
+	}
+	rx
+}
+
 fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<AnyUserData> {
 	if path.is_empty() {
 		return Err(mlua::Error::runtime(
@@ -197,8 +211,11 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 		));
 	}
 	let mut target = FileRef::local(path);
-	target.path = file::resolve(app, &target);
-	let mut pane = file::document_pane(app, &target);
+	let mut resolving = (!target.is_note()).then(|| {
+		let resolve = file::resolve_job(app, &target);
+		disk_job(move || Ok(resolve()))
+	});
+	let mut pane = None;
 	let mut receiver: Option<flume::Receiver<Result<Prepared, String>>> = None;
 	let mut version = None;
 	let mut saving = false;
@@ -208,6 +225,15 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 		"docs",
 		Some(Instant::now() + Duration::from_secs(30)),
 		move |app, _| {
+			if let Some(rx) = &resolving {
+				match rx.try_recv() {
+					Err(flume::TryRecvError::Empty) => return None,
+					Err(e) => return Some(Err(e.to_string())),
+					Ok(Err(e)) => return Some(Err(e)),
+					Ok(Ok(path)) => target.path = path,
+				}
+				resolving = None;
+			}
 			if saving {
 				return match file::document_saved(app, pane.unwrap_or_default()) {
 					Ok(false) => None,
@@ -230,32 +256,24 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 								return None;
 							}
 							let path = target.path.clone();
-							let (tx, rx) = flume::bounded(1);
-							receiver = Some(rx);
-							let _ = stencil_thread::Builder::new("docs-read", stencil_thread::Qos::User)
-								.spawn(move || {
-									let _serial = DISK.lock();
-									let result = match std::fs::read(&path) {
-										Ok(bytes) => Ok(Some(bytes)),
-										Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-										Err(e) => Err(e.to_string()),
-									}
-									.and_then(|current| {
-										if current != expected {
-											return Err(
-												stencil_i18n::tr!(
-													"cli.plugins_cx_docs.\
-													 document_changed_on_disk_retry_the_edit"
-												)
-												.into_owned(),
-											);
-										}
-										atomic_write(&path, &text, &meta).map_err(|e| e.to_string())
-									})
-									.map(|()| prepared);
-									let _ = tx.send(result);
-								})
-								.inspect_err(|error| tracing::warn!(%error, "cannot start docs-read"));
+							receiver = Some(disk_job(move || {
+								let _serial = DISK.lock();
+								let current = match std::fs::read(&path) {
+									Ok(bytes) => Some(bytes),
+									Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+									Err(e) => return Err(e.to_string()),
+								};
+								if current != expected {
+									return Err(
+										stencil_i18n::tr!(
+											"cli.plugins_cx_docs.document_changed_on_disk_retry_the_edit"
+										)
+										.into_owned(),
+									);
+								}
+								atomic_write(&path, &text, &meta).map_err(|e| e.to_string())?;
+								Ok(prepared)
+							}));
 							return None;
 						}
 						if let Some(changes) = prepared.changes {
@@ -302,13 +320,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 			} else {
 				let path = target.path.clone();
 				let operation = op.clone();
-				let (tx, rx) = flume::bounded(1);
-				receiver = Some(rx);
-				let _ = stencil_thread::Builder::new("docs-write", stencil_thread::Qos::User)
-					.spawn(move || {
-						let _ = tx.send(on_disk(&path, &operation));
-					})
-					.inspect_err(|error| tracing::warn!(%error, "cannot start docs-write"));
+				receiver = Some(disk_job(move || on_disk(&path, &operation)));
 			}
 			None
 		},

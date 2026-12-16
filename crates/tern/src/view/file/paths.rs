@@ -127,26 +127,35 @@ pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>
 /// path keeps its `~` (the host's hub expands it) and counts as absolute
 /// when rooted: `/home/me` is not absolute to a Windows client.
 pub fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
-	if file.is_note() {
-		return file.path.clone();
-	}
-	// Another host's pane is no directory of this file's.
+	resolve_job(app, file)()
+}
+
+/// Capture the focused directory and expand `~` now, leaving filesystem
+/// access to the caller's worker. Notes have no filesystem identity.
+pub fn resolve_job(app: &Tern, file: &FileRef) -> impl FnOnce() -> PathBuf + Send + use<> {
 	let host = file.host;
-	resolve_at(host, &file.path, || {
-		app.session
-			.focused()
-			.filter(|p| crate::session::hosts::host_of(p.id) == host)
-			.map_or_else(
-				|| {
-					if crate::session::hosts::on_this_machine(host) {
-						crate::session::home_dir()
-					} else {
-						PathBuf::from("~")
-					}
-				},
-				|p| p.dir.path.clone(),
-			)
-	})
+	let note = file.is_note();
+	let path = if note {
+		file.path.clone()
+	} else {
+		anchored(host, &file.path, || {
+			// Another host's pane is no directory of this file's.
+			app.session
+				.focused()
+				.filter(|p| crate::session::hosts::host_of(p.id) == host)
+				.map_or_else(
+					|| {
+						if crate::session::hosts::on_this_machine(host) {
+							crate::session::home_dir()
+						} else {
+							PathBuf::from("~")
+						}
+					},
+					|p| p.dir.path.clone(),
+				)
+		})
+	};
+	move || if note { path } else { identify(host, &path) }
 }
 
 /// `path` on `host` as the session identifies it, relative paths under
@@ -157,14 +166,65 @@ pub fn resolve_at(
 	path: &Path,
 	base: impl FnOnce() -> PathBuf,
 ) -> PathBuf {
-	let path = anchored(host, path, base);
+	identify(host, &anchored(host, path, base))
+}
+
+fn identify(host: crate::session::hosts::HostId, path: &Path) -> PathBuf {
 	if crate::session::hosts::on_this_machine(host) {
-		#[cfg(native)]
-		if let Ok(canonical) = dunce::canonicalize(&path) {
-			return canonical;
-		}
+		return canonical_or_normalized(path);
 	}
-	normalize(&path)
+	normalize(path)
+}
+
+fn canonical_or_normalized(path: &Path) -> PathBuf {
+	#[cfg(native)]
+	if let Ok(canonical) = dunce::canonicalize(path) {
+		return canonical;
+	}
+	normalize(path)
+}
+
+/// A one-shot stat or byte range needs no session identity. The hub's stat
+/// worker canonicalizes the name; opening a range follows symlinks too.
+pub(in crate::view) enum HubPath {
+	/// The hub can resolve this name directly.
+	Ready(FileRef),
+	/// This local spelling needs [`Self::resolve`] on a worker first.
+	Resolve(PathBuf),
+}
+
+impl HubPath {
+	/// A path or `file://` URL from a pane on `host` working in `base`.
+	pub(in crate::view) fn at(host: HostId, path: &str, base: PathBuf) -> Self {
+		let url = file_url(path, host, &base);
+		let path = url
+			.as_ref()
+			.map_or_else(|| Path::new(path), |(path, ..)| path.as_path());
+		let path = anchored(host, path, || base);
+		if crate::session::hosts::on_this_machine(host) {
+			// A symlink before `..` must be followed before folding, but a
+			// *missing* component falls back to lexical folding. Resolve those
+			// cases off-thread, as well as names the hub's absolute UTF-8 path
+			// cannot represent directly. A trailing slash or `/.` can also
+			// make an otherwise readable file fail canonicalization.
+			if !path.is_absolute()
+				|| path.to_str().is_none()
+				|| path
+					.components()
+					.any(|c| c == std::path::Component::ParentDir)
+				|| path.components().as_path().as_os_str() != path.as_os_str()
+			{
+				return Self::Resolve(path);
+			}
+			return Self::Ready(FileRef { host, path });
+		}
+		Self::Ready(FileRef { host, path: normalize(&path) })
+	}
+
+	/// The same canonical name or lexical fallback as [`resolve_at`].
+	pub(in crate::view) fn resolve(path: &Path) -> FileRef {
+		FileRef { host: crate::session::hosts::LOCAL, path: canonical_or_normalized(path) }
+	}
 }
 
 /// `path` on `host` made absolute (not folded): on this machine `~` is its

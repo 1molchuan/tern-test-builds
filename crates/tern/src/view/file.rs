@@ -276,7 +276,9 @@ pub use opening::{Held, open_held};
 pub use opening::{associations, goto, moved, open, open_files, open_from, removed};
 use paste::*;
 pub use paste::{paste_markdown_image, pasted_markdown};
-pub(super) use paths::linked_file;
+#[cfg(desktop)]
+pub(crate) use paths::resolve_job;
+pub(super) use paths::{HubPath, linked_file};
 pub use paths::{file_url, link_path, pane_dir};
 pub(crate) use paths::{normalize, resolve, resolve_at};
 pub use phone::{Return, keep_as_tab, open_page, phone_crumbs, phone_pop};
