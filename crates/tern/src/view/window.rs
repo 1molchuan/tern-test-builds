@@ -1254,6 +1254,8 @@ impl Doc for Tern {
 			stencil_harness::control::add_source(crate::daemon::ctl::PANE.name, lines);
 		}
 		self.session.enable_relaunch();
+		#[cfg(target_os = "macos")]
+		crate::limits::refresh_helper();
 		crate::background_profile::start(self.session.settings.background_profiling);
 	}
 
@@ -1429,7 +1431,10 @@ impl Doc for Tern {
 			crate::filetree::refresh_status(&self.session);
 			super::git::window_focus(self, true);
 			#[cfg(target_os = "macos")]
-			super::permissions::window_focus(self);
+			{
+				crate::limits::refresh_helper();
+				super::permissions::window_focus(self);
+			}
 			self.render();
 		} else {
 			super::git::window_focus(self, false);

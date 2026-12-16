@@ -14,6 +14,7 @@
 use std::{
 	num::{NonZeroU16, NonZeroU32},
 	path::PathBuf,
+	sync::atomic::{AtomicBool, Ordering},
 };
 
 use serde::{Deserialize, Serialize};
@@ -161,10 +162,35 @@ pub fn register_helper() {
 	}
 }
 
-/// Whether this Mac knows [`HELPER`] (its bundle carries it) but doesn't run
-/// it: not registered yet, or waiting for the user to allow it.
-pub fn helper_held_back() -> bool {
-	matches!(stencil_platform::daemon_registered(&HELPER), Ok(false) | Err(AgentError::Disabled))
+// Shared by the windows of one bundle. Service Management may take seconds
+// to answer; opening a tab menu must never wait for it.
+static HELD_BACK: AtomicBool = AtomicBool::new(false);
+
+/// Refreshes the tab menu's helper status at launch and on return from System
+/// Settings.
+#[cfg(target_os = "macos")]
+pub(crate) fn refresh_helper() {
+	static CHECKING: AtomicBool = AtomicBool::new(false);
+	if CHECKING.swap(true, Ordering::Acquire) {
+		return;
+	}
+	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::Utility, || {
+		let held = matches!(
+			stencil_platform::daemon_registered(&HELPER),
+			Ok(false) | Err(AgentError::Disabled)
+		);
+		HELD_BACK.store(held, Ordering::Relaxed);
+		CHECKING.store(false, Ordering::Release);
+	}) {
+		CHECKING.store(false, Ordering::Release);
+		tracing::warn!(%error, "could not check limits helper status");
+	}
+}
+
+/// Whether the last check found a bundled helper waiting for registration or
+/// approval.
+pub(crate) fn helper_held_back() -> bool {
+	HELD_BACK.load(Ordering::Relaxed)
 }
 
 /// Asks the user to allow [`HELPER`]: registers it and opens Login Items,

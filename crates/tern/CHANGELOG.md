@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 - Chats with file links on slow or unavailable drives could freeze the window
 - Reduced freezes when plugins run frequent timers, process bursts of output or inspect long conversations
 
+#### macOS
+
+- Opening a tab’s menu could stall while macOS checked the status of the resource limits helper
+
 ## 0.9.58
 
 ### Changed
