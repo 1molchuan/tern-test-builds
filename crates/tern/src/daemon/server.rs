@@ -3003,10 +3003,11 @@ impl Daemon {
 		})
 	}
 
-	/// What the oldest window attached cannot draw: below
+	/// What the oldest window attached cannot draw or report: below
 	/// [`wire::JOB_LINES_LEVEL`], omp's job lines (as unstyled rows at the
 	/// dock's edge); below [`wire::INLINE_SCREEN_LEVEL`], a screen surface in
-	/// place of the inline one (as a page over the pane).
+	/// place of the inline one (as a page over the pane); below
+	/// [`wire::HOLD_LEVEL`], a held key (as its auto-repeat).
 	fn blind(&self) -> SurfaceBlind {
 		self
 			.clients
@@ -3017,6 +3018,7 @@ impl Daemon {
 			.map_or_default(|level| SurfaceBlind {
 				jobs:   level < wire::JOB_LINES_LEVEL,
 				inline: level < wire::INLINE_SCREEN_LEVEL,
+				hold:   level < wire::HOLD_LEVEL,
 			})
 	}
 
@@ -3031,8 +3033,8 @@ impl Daemon {
 	}
 
 	/// Gives every pane's screen [`Self::screen_env`] and [`Self::blind`],
-	/// and tells the programs listening on one whose `tray`, `jobs` or
-	/// `inline` came or went (a `features` event, as a window tells an older
+	/// and tells the programs listening on one whose `tray`, `jobs`,
+	/// `inline` or `hold` came or went (a `features` event, as a window tells an older
 	/// daemon's, [`wire::FEATURES_LEVEL`]).
 	fn apply_screen_env(&mut self) {
 		let env = self.screen_env();

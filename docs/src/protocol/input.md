@@ -17,7 +17,9 @@ surface, while the focus is an `editor` in `dock` (a chat's composer) and no
 `overlay` is anchored at its caret, plain PgUp and PgDn page the pane, as a
 chat app's message field pages its history: `main` scrolls with the pane, so
 they never reach you there. A field with `typeahead` holds typing back until
-you can read it ([Typeahead](#typeahead)).
+you can read it ([Typeahead](#typeahead)). A key a field lists in `hold`
+comes held as `hold` events instead of its auto-repeat
+([Holding a key](#holding-a-key)).
 
 ## Native editing
 
@@ -162,6 +164,36 @@ launch, and everything typed after it, waits until your focused prompt
 composer reports `sendable:true`, so it submits the text typed before it
 instead of reaching a composer that cannot submit yet. Ctrl+C discards what
 Tern holds; Ctrl+D, Ctrl+Z and Ctrl+\\ go at once, after it.
+
+## Holding a key
+
+Push-to-talk needs to know when a key is held and when it comes up, which
+keys on a pty cannot tell: a held key arrives as its auto-repeat, and fast
+typing looks much the same. With the `hold` terminal feature, an `editor` or
+`input` lists the keys whose holds it wants in its `hold` prop, named as
+Tern's `keybinds` name them (`space`, `f13`, `shift+space`), and hears of
+them while it has the focus:
+
+```json
+{"id": "composer", "k": "editor", "p": {"text": "", "hold": ["space"]}}
+```
+
+- The press reaches you as a key, as always: a tap types.
+- Held 300 ms with no other key pressed, it is a hold:
+  `{"ev":"hold","sf":"s:1","id":"composer","key":"space","on":true}`, `key`
+  the name as your list has it. What the press typed reached you before it:
+  take it back if a hold types nothing (omp removes the space).
+- From its first auto-repeat until it comes up, the key's repeats never
+  reach you, before the hold too.
+- One `on:false` ends every hold: the key came up, another key went down
+  (the event comes ahead of that key), the pane lost the keys or the window
+  went to the background.
+
+List a key only while its hold does something (omp lists Space while
+push-to-talk is on and its composer types): a listed key never repeats.
+Tern leaves the feature out while a Tern too old to report holds shows the
+pane, and tells you when it comes back (`features`); meanwhile, and in any
+other terminal, tell a hold from the repeats yourself.
 
 ## Pointer actions
 
@@ -380,6 +412,7 @@ the rejected message named a surface.
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing: replace UTF-16 `[from, to)` of field `id`'s text with `text` (one undo step), then put the caret at `cursor`. `from == to` with empty `text` only moves the caret. `len` is the length of the text Tern saw: ignore the event when your text has changed since (keys in flight). Only with the `edit` feature. |
 | `undo` | `id` | Undo the last change to field `id` through your own history; nothing when there is none. Written in order with the keys around it. Only with the `undo` feature. |
 | `send` | `id`, `text` | Submit `text` through composer `id`'s normal submission path, keeping multi-line text, commands and attachments. Only to a live, editable field reporting `sendable:true` of a program with the `send` feature; anything else is dropped. |
+| `hold` | `id`, `key`, `on` | Key `key`, which field `id` lists in `hold`, is held (`on:true`), or that hold ended (`on:false`) ([Holding a key](#holding-a-key)). Only with the `hold` terminal feature. |
 | `error` | `s`, `op`, `msg`; or `msg` (with `s` when known); or `sheet`, `msg`; or `id`, `msg` | A rejected op in frame `s` (`op` its index); a rejected message or a dropped chunk; from the view, a stylesheet's parse errors (`sheet`, the messages joined with `; `) or an `el` with an unknown tag (`id`). `msg` is English whatever language Tern shows: a frame or stylesheet for a surface Tern doesn't know reads `unknown surface <sf>`. |
 | `gone` | `ids` | Tern dropped these nodes under its retention budget; dropped a surface whose anchor line left (scrolled out of the scrollback, the scrollback cleared, the alternate screen left), `ids` its own id; or an `adopt` found nothing. Stop referencing them. |
 

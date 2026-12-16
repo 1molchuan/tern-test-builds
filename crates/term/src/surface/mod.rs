@@ -698,8 +698,8 @@ pub struct SurfaceEnv {
 	pub no_tray:       bool,
 }
 
-/// What the views showing a screen cannot draw, which the `hello` reply
-/// leaves out ([`crate::Screen::set_surface_blind`]).
+/// What the views showing a screen cannot draw or report, which the `hello`
+/// reply leaves out ([`crate::Screen::set_surface_blind`]).
 ///
 /// A host sets it while such a view (an older window) shows the screen, and
 /// programs then send none of it. A change reaches programs already running
@@ -712,6 +712,8 @@ pub struct SurfaceBlind {
 	/// A screen surface drawn in place of the inline one (feature
 	/// `inline`, [`Surfaces::stand_in`]).
 	pub inline: bool,
+	/// A held key reported to the field listing it (feature `hold`).
+	pub hold:   bool,
 }
 
 /// The program name and version a host announces to its children

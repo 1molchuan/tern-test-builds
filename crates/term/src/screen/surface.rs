@@ -49,9 +49,9 @@ const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists ([`Screen::surface_features`] leaves
-/// `tray` out while [`SurfaceEnv::no_tray`], and what the views cannot draw,
-/// [`Screen::set_surface_blind`]).
-const FEATURES: [&str; 16] = [
+/// `tray` out while [`SurfaceEnv::no_tray`], and what the views cannot draw
+/// or report, [`Screen::set_surface_blind`]).
+const FEATURES: [&str; 17] = [
 	"blobs",
 	"settle",
 	"adopt",
@@ -68,6 +68,7 @@ const FEATURES: [&str; 16] = [
 	"window",
 	"jobs",
 	"inline",
+	"hold",
 ];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
@@ -242,7 +243,7 @@ impl Screen {
 
 	/// The features the `hello` reply lists now: every one this terminal
 	/// has, but `tray` while [`SurfaceEnv::no_tray`] and what the views
-	/// cannot draw ([`Self::set_surface_blind`]), plus `live-audio` for a
+	/// cannot draw or report ([`Self::set_surface_blind`]), plus `live-audio` for a
 	/// program that asked for it while the host routes it
 	/// ([`Self::set_live_audio`]). A host sends them in a `features` event
 	/// when that changes.
@@ -256,6 +257,7 @@ impl Screen {
 				"tray" => !no_tray,
 				"jobs" => !blind.jobs,
 				"inline" => !blind.inline,
+				"hold" => !blind.hold,
 				_ => true,
 			})
 			.collect();
@@ -323,7 +325,7 @@ impl Screen {
 		}
 	}
 
-	/// What the views showing this screen cannot draw
+	/// What the views showing this screen cannot draw or report
 	/// ([`Self::set_surface_blind`]).
 	#[must_use]
 	pub const fn surface_blind(&self) -> SurfaceBlind {
@@ -331,7 +333,7 @@ impl Screen {
 	}
 
 	/// Leaves out of the `hello` reply what the views showing this screen
-	/// cannot draw ([`SurfaceBlind`]): a host sets it while such a view
+	/// cannot draw or report ([`SurfaceBlind`]): a host sets it while such a view
 	/// shows it, and programs then send none of it. Nothing until told.
 	/// Sends nothing: the host reports the change in a `features` event.
 	pub const fn set_surface_blind(&mut self, blind: SurfaceBlind) {

@@ -1538,6 +1538,15 @@ struct GridOwner {
 	grid: GridHandle,
 }
 
+/// The grid whose input `node` is: the focused grid when `node` has the
+/// keys.
+fn input_grid(doc: &Document, node: NodeId) -> Option<GridHandle> {
+	let &GridOwner { grid, .. } = doc
+		.ancestors(node)
+		.find_map(|n| doc.state::<GridOwner>(n))?;
+	grid.get(doc).is_some_and(|g| g.input() == node).then_some(grid)
+}
+
 /// Subscribes `grid`'s root to [`TermAction`] emissions from
 /// `stencil-termview`.
 pub(super) fn wire_grid_actions(doc: &mut Document, grid: GridHandle, id: u64) {

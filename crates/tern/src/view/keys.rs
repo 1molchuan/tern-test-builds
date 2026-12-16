@@ -1319,6 +1319,10 @@ pub fn install(app: &mut Tern) {
 		.on_capture(body, EventKind::KeyDown, super::surface::tray_keys);
 	app.ui
 		.on_capture(body, EventKind::KeyUp, super::surface::tray_keys);
+	// Keys a program's field hears held, ahead of the grid's own keys.
+	for kind in [EventKind::KeyDown, EventKind::KeyUp, EventKind::FocusOut] {
+		app.ui.on_capture(body, kind, super::surface::hold::event);
+	}
 }
 
 fn follow_numbers_event(doc: &mut Document, ev: &mut Event) {

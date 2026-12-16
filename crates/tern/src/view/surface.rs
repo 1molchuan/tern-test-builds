@@ -53,6 +53,9 @@
 //! showing its raw output, it is one hit when that output's plain text holds
 //! the query, ringed whole.
 //!
+//! A held key reaches a program's focused field as `hold` events when the
+//! field lists it ([`hold`]: omp's push-to-talk Space), not as auto-repeat.
+//!
 //! World command (`surface-play`, [`Play`]): feeds a
 //! recording of a program's TSP output (the SDKs' `TERN_TSP_RECORD` JSONL: one
 //! `{"t","dir","verb","params","body"}` per message; the `out`
@@ -2774,6 +2777,7 @@ pub fn leave_agent(app: &mut Tern, press: &KeyPress) -> bool {
 	popped
 }
 
+pub(super) mod hold;
 #[cfg(test)]
 mod left_taps;
 
@@ -3745,6 +3749,32 @@ pub(crate) fn recorded(recording: &str) -> Vec<u8> {
 		.into_iter()
 		.flat_map(|(_, bytes)| bytes)
 		.collect()
+}
+
+/// An omp chat showing its composer, its focused field (`k.line/input`)
+/// given `props`, what the window writes to omp going to `link`.
+#[cfg(test)]
+pub(crate) fn omp_chat(props: Value, link: impl Into<Box<dyn stencil_term::Link>>) -> Terminal {
+	let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
+		surfaces: true,
+		..stencil_term::Config::default()
+	});
+	let hello = json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "send"]});
+	screen.feed(format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
+	for line in include_str!("../../goldens/fixtures/omp-chat.jsonl").lines() {
+		let mut value: Value = serde_json::from_str(line).expect("fixture JSON");
+		if value["verb"] == "f" && value["body"]["s"] == 1 {
+			value["body"]["ops"]
+				.as_array_mut()
+				.expect("ops")
+				.push(json!(["set", "k.line/input", props]));
+		}
+		let verb = value["verb"].as_str().expect("verb");
+		if value["dir"] == "out" && matches!(verb, "o" | "f") {
+			screen.feed(format!("\x1b_tsp;{verb};{}\x1b\\", value["body"]).as_bytes());
+		}
+	}
+	Terminal::remote(screen, link, &stencil_term::Inbox::new())
 }
 
 /// Appends one TSP message:

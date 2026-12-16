@@ -896,28 +896,8 @@ mod tests {
 
 	/// An omp chat showing its composer, its focused editor `sendable` or not.
 	fn omp_chat(sendable: bool) -> stencil_term::Terminal {
-		let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
-			surfaces: true,
-			..stencil_term::Config::default()
-		});
-		let hello =
-			serde_json::json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "send"]});
-		screen.feed(format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
-		for line in include_str!("../../goldens/fixtures/omp-chat.jsonl").lines() {
-			let mut value: Value = serde_json::from_str(line).expect("fixture JSON");
-			if value["verb"] == "f" && value["body"]["s"] == 1 {
-				value["body"]["ops"]
-					.as_array_mut()
-					.expect("ops")
-					.push(serde_json::json!(["set", "k.line/input", {"sendable": sendable}]));
-			}
-			let verb = value["verb"].as_str().expect("verb");
-			if value["dir"] == "out" && matches!(verb, "o" | "f") {
-				screen.feed(format!("\x1b_tsp;{verb};{}\x1b\\", value["body"]).as_bytes());
-			}
-		}
-		let inbox = stencil_term::Inbox::new();
-		stencil_term::Terminal::remote(screen, crate::session::tests::Played, &inbox)
+		let props = serde_json::json!({"sendable": sendable});
+		super::super::surface::omp_chat(props, crate::session::tests::Played)
 	}
 
 	#[test]

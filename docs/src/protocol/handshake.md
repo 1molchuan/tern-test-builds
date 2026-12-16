@@ -67,7 +67,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
   "tool","checklist","agent","chart","meter","block","effort","select","switch","slider","field","otp",
   "buttons","avatar","avatars","breadcrumb","pager","empty","skeleton","calendar","date","menu","menubar",
   "nav","split","scroll","carousel","message","attachment","trace","stacktrace","shell","suggestions","questions","el"],
- "features":["blobs","settle","adopt","dock","aside","scroll","styles","flow","font","pace","tray","annotate","window","jobs","inline"],
+ "features":["blobs","settle","adopt","dock","aside","scroll","styles","flow","font","pace","tray","annotate","window","jobs","inline","hold"],
  "apc":65536,"credits":2,
  "cols":120,"cell":{"w":8,"h":17},"dark":true,"hour12":false}
 ```
@@ -104,6 +104,7 @@ Terminal features:
 | `window` | A `picker` takes `window = {at, size}`: `order` is a slice of a longer list that Tern lays out whole, asking for the rest with `range` events as it scrolls into sight ([Picker](../elements/lists.md#picker)). Without the feature, send the whole list in `order`. |
 | `tray` | A `col` with `role:"omp.tray"` in the `dock` is a row of live cards over the composer that Tern lays out, scrolls, selects and moves through by keyboard itself, telling you what the user asked for with `tray.*` actions ([Tray](surfaces.md#tray)). Without the feature, describe your running work another way. Tern leaves it out while its Agents tray setting is off, or while a Tern too old to draw the tray shows your session (a phone not yet updated), and a `features` event tells you when that changes. |
 | `live-audio` | Listed only when your `hello` listed it: Tern routes the `live-*` queries to a Tern on another machine that hosts the call's media, and tells you which can (`audio-endpoints`; [Live Audio](live-audio.md)). |
+| `hold` | An `editor` or `input` hears of a key it lists in `hold` being held, and of that hold ending, as `hold` events, and the key never auto-repeats in it ([Holding a key](input.md#holding-a-key)). Tern leaves it out while a Tern too old to report holds shows the pane. |
 | `jobs` | A `col` with `role:"omp.hud.jobs"` in the `dock`, right under the activity line, is the tree of a program's running background jobs: `omp.hud.job` rows (an empty `omp.hud.job.hook` Tern draws the branch in, an empty `omp.hud.job.dot` or `omp.hud.job.dot.queued` it draws the state in, then `omp.hud.job.name`, `omp.hud.job.tail` and an `elapsed` `omp.hud.job.time`) and an `omp.hud.job.more` count. Without the feature, send none: a Tern without it draws them as plain rows. Tern leaves it out while a Tern too old to draw them shows the pane. |
 
 ## Other queries

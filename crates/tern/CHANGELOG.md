@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - Reduced stalls when reopening tabs, resizing long chats or loading many images at once
 - Chats with file links on slow or unavailable drives could freeze the window
 - Reduced freezes when plugins run frequent timers, process bursts of output or inspect long conversations
+- Holding Space to dictate in omp typed stray spaces into the prompt while it listened, and typing spaces quickly could start a recording
 
 #### macOS
 

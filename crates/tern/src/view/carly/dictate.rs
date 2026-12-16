@@ -15,11 +15,7 @@ use stencil_carly::Dictation;
 use stencil_ui::{Document, EventKind, Key, NodeId, TimerId};
 
 use super::Brain;
-use crate::view::Tern;
-
-/// How long Space stays down before the press is a hold (ms): past a typing
-/// tap's release.
-const HOLD: f64 = 300.0;
+use crate::view::{Tern, surface::hold::HOLD};
 
 /// Space held in a Carly field and omp's capture ([`super::Carly`]'s).
 #[derive(Default)]

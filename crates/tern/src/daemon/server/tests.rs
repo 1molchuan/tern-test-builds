@@ -3798,6 +3798,29 @@ fn a_window_too_old_for_a_feature_takes_it_from_programs_while_attached() {
 	let told = features_told(&typed);
 	assert_eq!(told.len(), 1, "{told:?}");
 	assert!(told[0].iter().any(|f| f == "inline"), "{told:?}");
+	// One that sends a held key's auto-repeat: omp tells holds from the
+	// repeats itself while it is there.
+	let phone = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, Request::Hello {
+		version:  wire::HOLD_LEVEL - 1,
+		identity: Some(Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::Tailscale, "phone", "desk", "me"),
+		)),
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	heard(&phone);
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(!told[0].iter().any(|f| f == "hold"), "{told:?}");
+	assert!(told[0].iter().any(|f| f == "inline"), "{told:?}");
+	daemon.note(Note::Gone(4));
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(told[0].iter().any(|f| f == "hold"), "{told:?}");
 }
 
 /// The `visible` of each `visible` event written to a program since the

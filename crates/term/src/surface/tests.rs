@@ -898,7 +898,8 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"annotate",
 			"window",
 			"jobs",
-			"inline"
+			"inline",
+			"hold"
 		])
 	);
 	let kinds = reply["kinds"].as_array().expect("the kinds");
@@ -916,7 +917,7 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	// While a view that cannot draw job lines shows the screen, programs
 	// are told to send none.
 	s.set_surface_env(env);
-	s.set_surface_blind(SurfaceBlind { jobs: true, inline: false });
+	s.set_surface_blind(SurfaceBlind { jobs: true, ..SurfaceBlind::default() });
 	s.feed(&hello);
 	let replies = messages(&s.take_replies());
 	let features = replies[0].1["features"].as_array().expect("the features");
@@ -925,7 +926,7 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	assert!(features.contains(&json!("inline")), "only the job lines go");
 	// Nor a screen surface in place of the inline one while a view that
 	// would draw it as a page shows the screen.
-	s.set_surface_blind(SurfaceBlind { jobs: false, inline: true });
+	s.set_surface_blind(SurfaceBlind { inline: true, ..SurfaceBlind::default() });
 	s.feed(&hello);
 	let replies = messages(&s.take_replies());
 	let features = replies[0].1["features"].as_array().expect("the features");

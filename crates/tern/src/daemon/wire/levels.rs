@@ -173,13 +173,24 @@ use super::*;
 /// 82: a client on another machine hosts the live audio of the panes it
 /// shows for their programs ([`Request::LiveAudio`], [`Reply::LiveCall`],
 /// [`Request::LiveReply`], [`Request::LiveEvent`], [`LIVE_AUDIO_LEVEL`]).
+/// 83: windows report held keys to the fields that list them (the surface
+/// feature `hold`), which daemons leave out while a window below
+/// [`HOLD_LEVEL`] is attached.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 82;
+pub const VERSION: u32 = 83;
+
+/// The first level whose windows report a key held in a program's field to
+/// that field (the surface feature `hold`, a `hold` event).
+///
+/// An older one sends the key's auto-repeat instead, so while one is
+/// attached daemons leave `hold` out of what they tell programs, which then
+/// tell a hold from the repeats themselves.
+pub const HOLD_LEVEL: u32 = 83;
 
 /// First level whose clients on another machine host a pane program's
 /// live audio (TSP feature `live-audio`).
