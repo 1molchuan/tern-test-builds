@@ -31,11 +31,13 @@ pub fn options() -> GpuOptions {
 	let choice = choice_in(saved.renderer, dir().as_deref());
 	let prefer = saved.opengl.then_some(Api::OpenGlEs);
 	tracing::info!(?choice, ?prefer, "renderer");
-	// macOS keeps the pipelines of its apps itself. iOS keeps fewer, but a
-	// Metal binary archive there closed Tern at launch on iOS 18 and 26
-	// (Metal crashed adding pipelines to it and saving it), so iOS rebuilds
-	// the ones it dropped instead.
-	#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+	// macOS's own shader cache drops Tern's pipelines at times (it evicts
+	// the oldest past its cap, and unbundled builds share one cache), and a
+	// launch then compiled them all again before its first frame: Tern keeps
+	// them in a Metal binary archive of its own. On iOS that archive closed
+	// Tern at launch on iOS 18 and 26 (Metal crashed adding pipelines to it
+	// and saving it), so iOS rebuilds the ones it dropped instead.
+	#[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "macos"))]
 	if let Some(root) = stencil_sys::user::Env::current().cache_dir("Tern") {
 		stencil_ui::gfx::set_shader_cache(shader_cache(&root.join(SHADERS), crate::VERSION));
 	}
@@ -51,14 +53,14 @@ pub fn options() -> GpuOptions {
 
 /// The folder in the cache directory the compiled shaders are kept in, a
 /// folder per Tern version.
-#[cfg(any(windows, target_os = "linux", target_os = "android", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "macos", test))]
 const SHADERS: &str = "shaders";
 
 /// The folder in `root` ([`SHADERS`]) that version `version` keeps its
 /// compiled shaders in. Other versions' folders are removed first: a release
 /// never reads the shaders of another, which would otherwise pile up with
 /// each update. A failed removal is logged and tried again next launch.
-#[cfg(any(windows, target_os = "linux", target_os = "android", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "macos", test))]
 fn shader_cache(root: &Path, version: &str) -> PathBuf {
 	if let Ok(entries) = std::fs::read_dir(root) {
 		for entry in entries.flatten() {

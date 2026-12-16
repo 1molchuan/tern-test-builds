@@ -1,8 +1,8 @@
 //! Compiled pipelines kept between launches in a Metal binary archive
 //! ([`Archive`]), in the shared store ([`crate::gpu::cache`]): a launch
 //! looks its pipelines up in what the last one compiled before compiling
-//! them, which spares iOS, where the system's own cache keeps less, the
-//! GPU compiler before a window's first frame.
+//! them, which spares the GPU compiler before a window's first frame when
+//! the system's own shader cache dropped them.
 //!
 //! The archive is a file Metal reads and writes itself, at the place its
 //! key names ([`Key::path`]). The key holds what decides whether Metal
@@ -15,10 +15,8 @@
 //! written off the frame path ([`Archive::tick`]) once the pipelines built
 //! stayed as many for [`STABLE_SUBMITS`] submissions, and as the device
 //! drops; never when nothing was added since the last write. Nothing is
-//! kept without a folder ([`cache::dir`]). Tern names none on macOS, whose
-//! own shader cache already keeps a launch's pipelines, nor on iOS, where
-//! Metal crashed adding to and saving the archive on iOS 18 and 26
-//! (`crates/tern/src/gpu.rs`).
+//! kept without a folder ([`cache::dir`]), which an app leaves unnamed on
+//! iOS: Metal crashed adding to and saving the archive on iOS 18 and 26.
 
 use std::{
 	fmt,
