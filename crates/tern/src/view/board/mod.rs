@@ -820,8 +820,15 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 fn git_paths(dir: &Path) -> Vec<PathBuf> {
 	dir.ancestors()
 		.filter(|a| !a.is_empty())
-		.map(|a| a.join(".git"))
+		.map(|a| under(a, ".git"))
 		.collect()
+}
+
+/// `name` in folder `dir`, spelled as `dir`'s host does: a Windows client
+/// joins with `\`, which a POSIX host reads as part of a name
+/// ([`file::normalize`]).
+fn under(dir: &Path, name: &str) -> PathBuf {
+	file::normalize(&dir.join(name))
 }
 
 /// The project's root for `dir`: the deepest folder whose `.git` is there
@@ -843,7 +850,7 @@ fn pick(root: &Path, files: &[bool]) -> PathBuf {
 		.zip(files)
 		.find(|&(_, &file)| file)
 		.map_or(NEW_FILES[0], |(name, _)| *name);
-	root.join(name)
+	under(root, name)
 }
 
 /// The file New board block opens on this machine from `dir` (the home
@@ -855,7 +862,7 @@ fn project_file(dir: Option<PathBuf>) -> PathBuf {
 	let root = root_of(&dir, &found);
 	let files: Vec<bool> = NEW_FILES
 		.iter()
-		.map(|name| root.join(name).is_file())
+		.map(|name| under(&root, name).is_file())
 		.collect();
 	pick(&root, &files)
 }
@@ -897,6 +904,8 @@ enum Answer {
 /// Starts New board block's look on `host` from `dir` ([`Probe`]), in place
 /// of any look under way.
 fn probe(app: &mut Tern, host: HostId, dir: PathBuf) {
+	// A Windows client may hold a POSIX host's folder as `\home\me`.
+	let dir = file::normalize(&dir);
 	app.boards.probes += 1;
 	let generation = app.boards.probes;
 	let gits = git_paths(&dir);
@@ -952,7 +961,7 @@ fn advance(app: &mut Tern) {
 		probe.root = Some(root.clone());
 		let (host, generation) = (probe.host, probe.generation);
 		for (at, name) in NEW_FILES.iter().enumerate() {
-			file::stat(app, &FileRef { host, path: root.join(name) }, move |app, stat| {
+			file::stat(app, &FileRef { host, path: under(&root, name) }, move |app, stat| {
 				let is_file = stat.is_ok_and(|s| s.kind == EntryKind::File);
 				probed(app, generation, Answer::File(at), is_file);
 			});

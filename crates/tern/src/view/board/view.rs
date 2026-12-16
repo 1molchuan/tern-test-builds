@@ -13,6 +13,7 @@ use stencil_ui::{Document, EventKind, NodeId, ScrollBlock};
 
 use super::{BOARD, model::Phase};
 use crate::{
+	plugins::ops::lua_id,
 	session::{Pane, board::BoardBlock, hosts},
 	view::{Tern, bundled::BundledView, keymap::BoardChord},
 };
@@ -186,7 +187,7 @@ pub(super) fn props_json(
 		block.view
 	};
 	let mut map = Map::new();
-	map.insert("pane".into(), json!(id));
+	map.insert("pane".into(), json!(lua_id(id)));
 	map.insert("path".into(), json!(path));
 	map.insert("dir".into(), json!(dir));
 	map.insert("name".into(), json!(block.name()));
@@ -439,7 +440,7 @@ mod tests {
 		props_json,
 	};
 	use crate::{
-		session::{Session, board::BoardBlock},
+		session::{Session, board::BoardBlock, hosts},
 		settings::Settings,
 		view::Tern,
 	};
@@ -464,7 +465,8 @@ mod tests {
 		cap.refresh(std::iter::once(m));
 		let caps = Caps::default();
 		caps.grant("board", cap.clone());
-		let access = Access::new("tern.board", "board", 0, Some(m.id), vec![
+		let host = u64::from(hosts::host_of(m.id));
+		let access = Access::new("tern.board", "board", host, Some(m.id), vec![
 			String::from("board"),
 			String::from("board.write"),
 		]);
@@ -515,6 +517,19 @@ mod tests {
 				.map(|p| p.text.as_str()),
 			Some("に")
 		);
+	}
+
+	#[test]
+	fn board_luau_shows_a_remote_hosts_block() {
+		let mut app = app();
+		let block = BoardBlock::new("tasks.md".into());
+		let mut m = BoardModel::ready("## Todo\n- [ ] One\n- [ ] Two\n");
+		// Tagged past 2^53: a Luau number would round the low bits away.
+		m.id = hosts::tagged(1, (0x12 << 32) | 3);
+		m.refresh(&block, false);
+		let (instance, _) = mount_with_cap(&mut app, &m, &block);
+		let cards = app.ui.query_all_in(instance.root(), ".bd-card").unwrap();
+		assert_eq!(cards.len(), 2);
 	}
 
 	#[test]

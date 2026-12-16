@@ -43,6 +43,7 @@ use stencil_plugins::{
 };
 
 use super::{Backend, Job, QUEUE_MAX, Query, window::Flight};
+use crate::plugins::ops::{app_id, lua_id};
 
 /// One lease's backend on a plugin worker.
 struct Daemon {
@@ -238,11 +239,13 @@ impl Board {
 		}
 	}
 
-	/// Board block `args.pane` of the lease's connection, by its file.
+	/// Board block `args.pane` (a Lua id, [`app_id`]) of the lease's
+	/// connection, by its file.
 	fn target(&self, cx: &Access, args: &Json) -> Result<PathBuf, String> {
 		let pane = args
 			.get("pane")
-			.and_then(Json::as_u64)
+			.and_then(Json::as_i64)
+			.map(app_id)
 			.ok_or("name a board block's pane")?;
 		self
 			.targets
@@ -396,7 +399,7 @@ impl stencil_plugins::replica::cap::Capability for Board {
 				Ok(Json::Array(
 					list
 						.into_iter()
-						.map(|(pane, revision)| json!({ "pane": pane, "revision": revision }))
+						.map(|(pane, revision)| json!({ "pane": lua_id(pane), "revision": revision }))
 						.collect(),
 				))
 			},

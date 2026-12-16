@@ -6,6 +6,8 @@
 //! `check`, `edit`, `notes`, `subtask`, `remove`, `add_lane`, `rename_lane`,
 //! `move_lane`, `remove_lane`, `complete_lane`, `template`, `undo`, `redo`),
 //! matching the daemon's capability contract on desktop, iOS, and `wasm32`.
+//! Pane ids go both ways as Lua ids ([`lua_id`]): a remote host's tagged
+//! ids are past what a Luau number holds exactly.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -21,7 +23,10 @@ use super::{
 	api::{self, ReadRow},
 	model::BoardModel,
 };
-use crate::view::read::Caps;
+use crate::{
+	plugins::ops::{app_id, lua_id},
+	view::read::Caps,
+};
 
 /// A block's snapshot and bounded read rows as of a model revision.
 struct Snapshot {
@@ -127,6 +132,11 @@ impl BoardCap {
 	}
 }
 
+/// The board block `args.pane` names, a Lua id ([`app_id`]).
+fn pane(args: &Json) -> Option<u64> {
+	args.get("pane").and_then(Json::as_i64).map(app_id)
+}
+
 /// Whether `cx` may reach board block `pane`: its own connection's.
 fn reach(cx: &Access, pane: u64) -> Result<(), String> {
 	cx.same_host(u64::from(crate::session::hosts::host_of(pane)))
@@ -149,24 +159,18 @@ impl Capability for BoardCap {
 				Ok(Json::Array(
 					list
 						.into_iter()
-						.map(|(pane, revision)| json!({ "pane": pane, "revision": revision }))
+						.map(|(pane, revision)| json!({ "pane": lua_id(pane), "revision": revision }))
 						.collect(),
 				))
 			},
 			"read" => {
-				let pane = args
-					.get("pane")
-					.and_then(Json::as_u64)
-					.ok_or("read takes a board block's pane id")?;
+				let pane = pane(args).ok_or("read takes a board block's pane id")?;
 				reach(cx, pane)?;
 				let block = blocks.get(&pane).ok_or("no such board block")?;
 				Ok(api::read_rows_json(&block.rows, block.revision, block.epoch, &Caps::clamp(args)))
 			},
 			"snapshot" => {
-				let pane = args
-					.get("pane")
-					.and_then(Json::as_u64)
-					.ok_or("snapshot takes a board block's pane id")?;
+				let pane = pane(args).ok_or("snapshot takes a board block's pane id")?;
 				reach(cx, pane)?;
 				let block = blocks.get(&pane).ok_or("no such board block")?;
 				Ok(block.snapshot.clone())
@@ -187,10 +191,7 @@ impl Capability for BoardCap {
 				return Err(format!("unknown call: {op}"));
 			}
 			cx.write("board")?;
-			let pane = args
-				.get("pane")
-				.and_then(Json::as_u64)
-				.ok_or("name a board block's pane")?;
+			let pane = pane(args).ok_or("name a board block's pane")?;
 			reach(cx, pane)?;
 			if !self.blocks.borrow().contains_key(&pane) {
 				return Err("no such board block".to_owned());
