@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Tern could crash when a “Needs you” card changed from one kind of prompt to another
+
 ## 0.9.58
 
 ### Changed

@@ -544,8 +544,15 @@ fn sync_surface(app: &mut Tern, shelf: Shelf, home: &std::path::Path) {
 	// Only a change to what is laid out moves anything: where things show is
 	// read before it, and they travel from there after it.
 	let shape = motion::shape(&plan);
-	let before = motion::changes(app, shelf, &shape).then(|| motion::before(app, shelf, &shape));
+	let before = motion::changes(app, shelf, &shape).then(|| motion::before(app, shelf));
 	let cue = apply(app, shelf, plan, &previous);
+	if let Some(before) = &before {
+		// A pane can change the kind of help it needs without changing its
+		// card key. Move the live cards first: an exit may free a whole
+		// stack synchronously, including any controls still inside it.
+		motion::lift(app, shelf, &shape, before);
+		order(app, shelf, &shape);
+	}
 	let sf = surface(app, shelf);
 	let (root, empty) = (sf.root, sf.shown.is_empty());
 	if had_focus && app.ui.focused().is_none() {
@@ -608,14 +615,13 @@ fn plan(app: &Tern, shelf: Shelf, home: &std::path::Path) -> Plan {
 		.collect()
 }
 
-/// Shows `plan` on surface `shelf` (what it no longer holds left already,
-/// [`motion::before`]); what came with it, for the motion.
+/// Mounts and updates the live stacks and cards, moving each card to its
+/// new owner before any old stack leaves. Returns what came, for the motion.
 fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion::Cue {
 	let now = app.ui.now;
 	let quiet = summon::typing(app);
 	let list = surface(app, shelf).list;
 	let mut cue = motion::Cue { quiet, ..motion::Cue::default() };
-	let mut order = Vec::with_capacity(plan.len());
 	for (si, (group, folded, cards)) in plan.into_iter().enumerate() {
 		let at = if let Some(at) = surface(app, shelf)
 			.stacks
@@ -630,11 +636,13 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion
 			sf.stacks.push(nodes);
 			sf.stacks.len() - 1
 		};
-		let (root, head, holder, was_open) = {
-			let st = &surface(app, shelf).stacks[at];
-			(st.root, st.head, st.cards, app.ui.has_class(st.root, "open"))
-		};
-		order.push(root);
+		// Keep the live stacks in plan order, the departing ones at the end.
+		if si != at {
+			surface_mut(app, shelf).stacks.swap(si, at);
+		}
+		let st = &surface(app, shelf).stacks[si];
+		let (root, head, holder) = (st.root, st.head, st.cards);
+		let was_open = app.ui.has_class(root, "open");
 		let multi = cards.len() > 1;
 		let open = multi && !folded;
 		let ui = &mut app.ui;
@@ -662,7 +670,6 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion
 			.iter()
 			.find(|st| st.group == group)
 			.map_or(0, |st| st.cards.iter().map(|card| card.keys.len()).sum::<usize>());
-		let mut wanted = Vec::with_capacity(cards.len());
 		for (ci, (front, face)) in cards.into_iter().enumerate() {
 			let fresh = !surface(app, shelf).cards.contains_key(&front);
 			if fresh {
@@ -677,10 +684,14 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion
 				Shelf::Stage => stage,
 				Shelf::Center => center,
 			};
-			let Some(c) = sf.cards.get_mut(&front) else {
-				continue;
-			};
-			wanted.push(c.root);
+			let c = sf
+				.cards
+				.get_mut(&front)
+				.expect("the card was mounted above");
+			if !fresh && app.ui.parent(c.root) != Some(holder) {
+				app.ui.lift(c.root);
+				app.ui.append(holder, c.root);
+			}
 			let moved = !fresh && c.spot != (si, ci);
 			c.spot = (si, ci);
 			if moved {
@@ -707,21 +718,30 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion
 				arm_later(app, shelf, front, ARM_MS);
 			}
 		}
-		// Moved, not inserted again: what plays in a card goes on.
-		if app.ui.children(holder) != wanted.as_slice() {
-			for &n in &wanted {
-				app.ui.lift(n);
-				app.ui.insert_before(holder, n, None);
-			}
-		}
-	}
-	if app.ui.children(list) != order.as_slice() {
-		for &n in &order {
-			app.ui.lift(n);
-			app.ui.insert_before(list, n, None);
-		}
 	}
 	cue
+}
+
+/// Once departures are out of the way, move only siblings out of order.
+fn order(app: &mut Tern, shelf: Shelf, shape: &motion::Shape) {
+	fn place(ui: &mut Document, parent: NodeId, node: NodeId, index: usize) {
+		let before = ui.children(parent).get(index).copied();
+		if before != Some(node) {
+			ui.lift(node);
+			ui.insert_before(parent, node, before);
+		}
+	}
+
+	let sf = match shelf {
+		Shelf::Stage => &app.needs.stage,
+		Shelf::Center => &app.needs.center,
+	};
+	for (i, (stack, (_, _, keys))) in sf.stacks.iter().zip(shape).enumerate() {
+		place(&mut app.ui, sf.list, stack.root, i);
+		for (j, key) in keys.iter().enumerate() {
+			place(&mut app.ui, stack.cards, sf.cards[key].root, j);
+		}
+	}
 }
 
 /// Mounts the stack of `group` into `list` and wires its header and the
@@ -2010,5 +2030,59 @@ impl Op {
 			},
 		}
 		Ok(())
+	}
+}
+
+#[cfg(all(test, native))]
+mod tests {
+	use stencil_term::{Inbox, Screen, Terminal};
+
+	use super::*;
+	use crate::{
+		session::{Session, tests::Played},
+		settings::{ReduceMotion, Settings},
+	};
+
+	#[test]
+	fn a_wait_changing_stacks_keeps_its_reply_and_updates_its_actions() {
+		// With synchronous exits a departing stack has no grace frame
+		// in which a surviving card can be rescued from its subtree.
+		let settings = Settings { reduce_motion: ReduceMotion::On, ..Settings::default() };
+		let mut session = Session::new(settings, std::env::temp_dir(), true);
+		let pane = session.focus_id().unwrap();
+		let feed = Inbox::new();
+		session.pane_mut(pane).unwrap().term =
+			Some(Terminal::remote(Screen::new(80, 24), Played, &feed));
+		let mut app = Tern::new(session);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let report = |app: &mut Tern, bytes: &[u8]| {
+			app.stage.reclaim_terms(&mut app.session);
+			feed.push(bytes);
+			app.session.poll();
+			app.render();
+		};
+		report(&mut app, b"\x1b]7501;state=blocked:kind=question:app=omp:msg=V2hpY2ggb25lPw==\x07");
+		app.ui.update(ARM_MS);
+		let key = Key::Waits(pane);
+		let root = app.needs.stage.cards[&key].root;
+		assert!(app.ui.text_content(root).contains("Which one?"));
+		let expand = inbox::child(&app.ui, root, "tn-nd-more");
+		assert!(app.ui.click(expand));
+		app.drain_deferred();
+		let field = card::reply(&app.ui, &app.needs.stage.cards[&key]).unwrap();
+		app.ui.set_input_value(field, "my reply");
+
+		report(&mut app, b"\x1b]7501;state=blocked:kind=auth:app=omp:msg=QUJDRC0xMjM0\x07");
+		app.ui.update(2.0 * ARM_MS);
+		let card = &app.needs.stage.cards[&key];
+		assert!(app.ui.text_content(card.root).contains("ABCD-1234"));
+		let reply = card::reply(&app.ui, card).unwrap();
+		assert_eq!(app.ui.input_value(reply), "my reply");
+		let [copy] = card::buttons(&app.ui, card) else {
+			panic!("the sign-in offers Copy code");
+		};
+		assert!(app.ui.click(*copy));
+		app.drain_deferred();
+		assert_eq!(app.ui.copied(), Some("ABCD-1234"));
 	}
 }

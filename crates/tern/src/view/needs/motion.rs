@@ -32,7 +32,7 @@ use stencil_kit::motion::{
 	self as kit, Frame, OUT, fling::SpringParams, frames, spring_frames, timing,
 };
 use stencil_ui::{
-	Document, NodeId,
+	Document, NodeId, Zoom,
 	anim::{AnimId, Fill, Timing},
 	css::{Keyword, Property as P, TimingFunction, Transform},
 	gfx::Rect,
@@ -165,12 +165,11 @@ pub(super) fn put_off(app: &mut Tern, shelf: Shelf, keys: &[Key]) {
 	surface_mut(app, shelf).motion.off.extend_from_slice(keys);
 }
 
-/// Before surface `shelf` changes to lay out `next`: reads where its parts
-/// show, stops the travels under way (the next ones start from there) and
-/// lifts what `next` no longer holds onto the ghost layer, to leave.
-pub(super) fn before(app: &mut Tern, shelf: Shelf, next: &Shape) -> Before {
+/// Start travels at what was actually shown. Don't lay out pending changes
+/// to the window just to measure a tree we're about to rearrange.
+pub(super) fn before(app: &mut Tern, shelf: Shelf) -> Before {
 	let sf = surface(app, shelf);
-	let parts: Vec<(Part, NodeId, u8)> =
+	let was =
 		sf.cards
 			.iter()
 			.map(|(&k, c)| (Part::Card(k), c.root, depth(c.plate, c.spot.1)))
@@ -178,15 +177,11 @@ pub(super) fn before(app: &mut Tern, shelf: Shelf, next: &Shape) -> Before {
 				[(Part::Head(st.group), st.head, 0), (Part::Stack(st.group), st.root, 0)]
 			}))
 			.chain(sf.more.map(|n| (Part::More, n, 0)))
+			.map(|(part, node, depth)| (part, Was { rect: app.ui.rect_now(node).raw(), depth }))
 			.collect();
-	let mut was = HashMap::default();
-	for (part, node, depth) in parts {
-		was.insert(part, Was { rect: app.ui.rect(node).raw(), depth });
-	}
 	for anim in std::mem::take(&mut surface_mut(app, shelf).motion.flights) {
 		app.ui.anim_cancel(anim);
 	}
-	lift(app, shelf, next, &was);
 	Before(was)
 }
 
@@ -194,60 +189,41 @@ pub(super) fn before(app: &mut Tern, shelf: Shelf, next: &Shape) -> Before {
 /// and has them leave where they showed (`was`): a whole stack as one, a
 /// card of a stack that stays alone; a card that stood behind a folded
 /// front just goes.
-fn lift(app: &mut Tern, shelf: Shelf, next: &Shape, was: &HashMap<Part, Was>) {
-	let sf = surface(app, shelf);
-	let stacks: Vec<(Group, NodeId)> = sf
-		.stacks
-		.iter()
-		.filter(|st| !next.iter().any(|(g, ..)| *g == st.group))
-		.map(|st| (st.group, st.root))
-		.collect();
-	let cards: Vec<(Key, NodeId, bool)> = sf
+pub(super) fn lift(app: &mut Tern, shelf: Shelf, next: &Shape, Before(was): &Before) {
+	let sf = surface_mut(app, shelf);
+	// `apply` placed every surviving stack and updated every live card's
+	// spot. Check that one slot, not the whole plan, for each key.
+	let mut stacks: Vec<_> = sf.stacks.drain(next.len()..).map(|st| (st, true)).collect();
+	let cards: Vec<_> = sf
 		.cards
-		.iter()
-		.filter(|(k, _)| !next.iter().any(|(_, _, keys)| keys.contains(k)))
-		.map(|(&k, c)| (k, c.root, c.plate))
-		.collect();
-	if stacks.is_empty() && cards.is_empty() {
-		return;
-	}
-	let off = std::mem::take(&mut surface_mut(app, shelf).motion.off);
-	// Each card: whether it slides off, and the leaving stack it goes with.
-	let cards: Vec<(Key, NodeId, bool, bool, Option<NodeId>)> = cards
-		.into_iter()
-		.map(|(k, node, plate)| {
-			let later = off.contains(&k)
-				|| app
-					.needs
-					.model
-					.item(k)
-					.is_some_and(|i| i.later || i.snoozed.is_some());
-			let stack = stacks
-				.iter()
-				.map(|s| s.1)
-				.find(|&root| app.ui.ancestors(node).any(|a| a == root));
-			(k, node, plate, later, stack)
+		.extract_if(|key, c| {
+			let (si, ci) = c.spot;
+			next.get(si).and_then(|(_, _, keys)| keys.get(ci)) != Some(key)
 		})
 		.collect();
-	let sf = surface_mut(app, shelf);
-	sf.stacks
-		.retain(|st| !stacks.iter().any(|s| s.0 == st.group));
-	sf.cards.retain(|k, _| !cards.iter().any(|c| c.0 == *k));
-	for &(group, root) in &stacks {
-		let mut inside = cards.iter().filter(|c| c.4 == Some(root)).peekable();
-		let later = inside.peek().is_some() && inside.all(|c| c.3);
-		match was.get(&Part::Stack(group)) {
-			Some(w) => ghost(app, shelf, root, w.rect, later),
-			None => drop_node(app, root),
-		}
-	}
-	for &(key, node, plate, later, stack) in &cards {
-		if stack.is_some() {
+	for (key, card) in cards {
+		let later = surface(app, shelf).motion.off.contains(&key)
+			|| app
+				.needs
+				.model
+				.item(key)
+				.is_some_and(|i| i.later || i.snoozed.is_some());
+		let parent = app.ui.parent(card.root);
+		if let Some((_, all_later)) = stacks.iter_mut().find(|(st, _)| Some(st.cards) == parent) {
+			*all_later &= later;
 			continue;
 		}
 		match was.get(&Part::Card(key)) {
-			Some(w) if !plate => ghost(app, shelf, node, w.rect, later),
-			_ => drop_node(app, node),
+			Some(w) if !card.plate => ghost(app, shelf, card.root, w.rect, later),
+			_ => drop_node(app, card.root),
+		}
+	}
+	for (stack, later) in stacks {
+		match was.get(&Part::Stack(stack.group)) {
+			Some(w) if !app.ui.children(stack.cards).is_empty() => {
+				ghost(app, shelf, stack.root, w.rect, later)
+			},
+			_ => drop_node(app, stack.root),
 		}
 	}
 }
@@ -274,8 +250,9 @@ fn ghost(app: &mut Tern, shelf: Shelf, node: NodeId, at: Rect, later: bool) {
 		ui.remove(node);
 		return;
 	}
-	let origin = ui.rect(layer).raw();
-	let zoom = ui.zoom_of(layer);
+	// The same layout as `at`, even when several ghosts leave together.
+	let origin = ui.rect_now(layer).raw();
+	let zoom = Zoom::new(ui.node(layer).style().computed.zoom());
 	// Lifted, not detached: what plays on it (a hand's offset fading, the
 	// answered line) goes on where it was.
 	ui.lift(node);
@@ -366,18 +343,18 @@ pub(super) fn settle(
 		}
 		return;
 	}
-	let tilt = tilt(app, root);
+	// Resolve the new layout once, read every place, then start the travels.
 	let zoom = app.ui.current_zoom(root);
-	// Read every place first, then start the travels.
+	let tilt = tilt(app, root);
 	let mut travels = Vec::with_capacity(cards.len());
 	for &(key, node, group, at, plate) in &cards {
 		// A new stack's cards arrive with it.
 		if fresh(group) {
 			continue;
 		}
-		let to = app.ui.rect(node).raw();
+		let to = app.ui.rect_now(node).raw();
 		let layout = match stacks.iter().find(|s| s.0 == group) {
-			Some(s) if plate => app.ui.rect(s.3).raw(),
+			Some(s) if plate => app.ui.rect_now(s.3).raw(),
 			_ => to,
 		};
 		let lean = tilt * f64::from(depth(plate, at));
@@ -409,11 +386,11 @@ pub(super) fn settle(
 		.filter(|s| !app.ui.is_exiting(s.2))
 		.map(|s| (Part::Head(s.0), s.2))
 		.chain(more.map(|n| (Part::More, n)));
-	for (part, node) in stays.collect::<Vec<_>>() {
+	for (part, node) in stays {
 		let Some(from) = was.get(&part).map(|w| w.rect).filter(|r| r.h > 0.0) else {
 			continue;
 		};
-		let to = app.ui.rect(node).raw();
+		let to = app.ui.rect_now(node).raw();
 		if to.h > 0.0 {
 			slides.push((node, from, to));
 		}
