@@ -7762,6 +7762,7 @@ dependencies = [
  "symphonia",
  "symphonia-opus",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "windows",
  "zune-jpeg",

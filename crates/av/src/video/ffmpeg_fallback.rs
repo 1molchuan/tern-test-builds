@@ -5,12 +5,12 @@
 //! codec — for example H.264/HEVC/VP9 on Linux or VP9 `.webm`/`.mkv` on macOS.
 
 use std::{
-	io::Read,
+	io,
 	path::{Path, PathBuf},
-	process::{Child, Command, Stdio},
+	process::{ExitStatus, Stdio},
 	sync::{
 		Arc,
-		atomic::{AtomicBool, AtomicU32, Ordering},
+		atomic::{AtomicU32, Ordering},
 	},
 	thread::JoinHandle,
 	time::{Duration, Instant},
@@ -18,11 +18,16 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_image::Bitmap;
+use stencil_io::block_on;
 use stencil_platform::audio::open_sink;
 use stencil_thread::{Builder, Qos, Wake};
+use tokio::{
+	io::AsyncReadExt as _,
+	process::{Child, ChildStdout, Command},
+};
 
 use super::{
-	TempMediaFile, VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
+	VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
 	premul_rgba_bytes_to_bitmap,
 };
 use crate::{AvError, MediaSource, Result};
@@ -75,27 +80,31 @@ enum Cmd {
 	SetMuted(bool),
 	SetRate(f32),
 	SetLooping(bool),
-	Stop,
+}
+
+enum Event {
+	Command(Cmd),
+	Frame(Arc<[u8]>),
+	Eof,
 }
 
 /// Optional `ffmpeg` / `ffprobe` runtime fallback video backend.
 pub struct FfmpegVideoBackend {
-	shared: Arc<Mutex<SharedState>>,
-	cmd_tx: flume::Sender<Cmd>,
-	worker: Mutex<Option<JoinHandle<()>>>,
+	// Closing these channels wakes both an in-flight seek and the playback
+	// loop. Shutdown must not queue behind commands or join on the UI thread.
+	_shutdown: flume::Sender<()>,
+	cmd_tx:    flume::Sender<Cmd>,
+	shared:    Arc<Mutex<SharedState>>,
 }
 
 impl FfmpegVideoBackend {
 	/// Probes `source` via `ffprobe`, grabs frame 0 via `ffmpeg`, and starts the
 	/// controller thread.
-	pub fn open(
-		source: &MediaSource,
-		headless: bool,
-		wake: Option<Wake>,
-	) -> Result<(Self, Option<TempMediaFile>)> {
+	pub fn open(source: &MediaSource, headless: bool, wake: Option<Wake>) -> Result<Self> {
 		let (path, temp_file) = materialize_path(source)?;
-		let probed = probe_with_ffprobe(&path)?;
-		let first_frame = grab_single_frame(&path, 0.0, probed.info.width, probed.info.height)?;
+		let (shutdown, stopping) = flume::bounded(0);
+		let probed = probe_with_ffprobe(&path, &stopping)?;
+		let first_frame = grab_single_frame(&path, 0.0, &probed.info, &stopping)?;
 
 		let shared = Arc::new(Mutex::new(SharedState {
 			playing:       false,
@@ -114,23 +123,16 @@ impl FfmpegVideoBackend {
 
 		let (cmd_tx, cmd_rx) = flume::unbounded::<Cmd>();
 		let shared_worker = Arc::clone(&shared);
-		let worker = Builder::new("av-ffmpeg-video", Qos::User)
+		Builder::new("av-ffmpeg-video", Qos::User)
 			.spawn(move || {
-				run_worker(path, probed, headless, shared_worker, wake, cmd_rx);
+				run_worker(path, probed, headless, shared_worker, wake, cmd_rx, stopping);
+				// Keep the materialized source until the last child has been
+				// reaped.
+				drop(temp_file);
 			})
 			.map_err(|err| AvError::Backend(format!("failed to spawn FFmpeg video thread: {err}")))?;
 
-		Ok((Self { shared, cmd_tx, worker: Mutex::new(Some(worker)) }, temp_file))
-	}
-}
-
-impl Drop for FfmpegVideoBackend {
-	fn drop(&mut self) {
-		let _ = self.cmd_tx.send(Cmd::Stop);
-		let worker = self.worker.lock().take();
-		if let Some(handle) = worker {
-			let _ = handle.join();
-		}
+		Ok(Self { _shutdown: shutdown, cmd_tx, shared })
 	}
 }
 
@@ -204,14 +206,89 @@ impl VideoBackend for FfmpegVideoBackend {
 	}
 }
 
-/// Active `ffmpeg` video + optional audio streaming child pair.
+/// All process waits run on the opener or controller, never on the owner of
+/// the player. A partial setup, interrupted read or failed reader launch must
+/// still terminate and reap the child.
+struct Decoder(Child);
+
+impl Decoder {
+	fn spawn(command: &mut Command) -> io::Result<(Self, ChildStdout)> {
+		let mut child = Self(block_on(async {
+			command
+				.stdin(Stdio::null())
+				.stdout(Stdio::piped())
+				.stderr(Stdio::null())
+				.spawn()
+		})?);
+		let stdout = child
+			.0
+			.stdout
+			.take()
+			.ok_or_else(|| io::Error::other("missing media output pipe"))?;
+		Ok((child, stdout))
+	}
+
+	/// Read and wait together under the same cancellation policy. EOF alone
+	/// doesn't guarantee the decoder has exited, or vice versa.
+	fn capture(
+		command: &mut Command,
+		limit: usize,
+		stopping: &flume::Receiver<()>,
+	) -> io::Result<(ExitStatus, Vec<u8>)> {
+		let (mut child, stdout) = Self::spawn(command)?;
+		let mut bytes = Vec::new();
+		let status = block_on(async {
+			tokio::select! {
+				biased;
+				_ = stopping.recv_async() => Err(io::ErrorKind::Interrupted.into()),
+				() = tokio::time::sleep(Duration::from_secs(30)) => Err(io::ErrorKind::TimedOut.into()),
+				result = async {
+					stdout.take(limit as u64 + 1).read_to_end(&mut bytes).await?;
+					if bytes.len() > limit {
+						return Err(io::Error::other("media output exceeded limit"));
+					}
+					child.0.wait().await
+				} => result,
+			}
+		})?;
+		Ok((status, bytes))
+	}
+}
+
+impl Drop for Decoder {
+	fn drop(&mut self) {
+		if !matches!(self.0.try_wait(), Ok(Some(_))) {
+			let _ = self.0.start_kill();
+			let _ = block_on(self.0.wait());
+		}
+	}
+}
+
+fn ffmpeg(path: &Path, start_secs: f64) -> Command {
+	let mut command = Command::new("ffmpeg");
+	command
+		.args(["-v", "error", "-nostdin", "-ss"])
+		.arg(format!("{:.3}", start_secs.max(0.0)))
+		.arg("-i")
+		.arg(path);
+	command
+}
+
+fn frame_bytes(info: &VideoInfo) -> Result<usize> {
+	(info.width as usize)
+		.checked_mul(info.height as usize)
+		.and_then(|n| n.checked_mul(4))
+		.ok_or_else(|| AvError::Decode("video frame byte size overflow".to_string()))
+}
+
+/// The controller reads the video pipe directly. The pipe itself provides
+/// backpressure, without a second thread blocked sending a decoded frame.
 struct ActivePipes {
-	video_child:  Child,
-	video_rx:     flume::Receiver<Arc<[u8]>>,
-	video_reader: Option<JoinHandle<()>>,
-	audio_child:  Option<Child>,
-	audio_stop:   Arc<AtomicBool>,
-	audio_reader: Option<JoinHandle<()>>,
+	_video: Decoder,
+	stdout: ChildStdout,
+	frame:  Vec<u8>,
+	filled: usize,
+	_audio: Option<AudioPipe>,
 }
 
 impl ActivePipes {
@@ -223,124 +300,106 @@ impl ActivePipes {
 		audio_gain_bits: Arc<AtomicU32>,
 		rate: f32,
 	) -> Result<Self> {
-		let frame_bytes = (probed.info.width as usize)
-			.checked_mul(probed.info.height as usize)
-			.and_then(|n| n.checked_mul(4))
-			.ok_or_else(|| AvError::Decode("video frame byte size overflow".to_string()))?;
+		let size = frame_bytes(&probed.info)?;
+		let (video, stdout) = Decoder::spawn(
+			ffmpeg(path, start_secs).args(["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]),
+		)
+		.map_err(|err| AvError::Backend(format!("failed to spawn ffmpeg video pipe: {err}")))?;
 
-		let mut video_child = Command::new("ffmpeg")
-			.args(["-v", "error", "-nostdin", "-ss"])
-			.arg(format!("{:.3}", start_secs.max(0.0)))
-			.arg("-i")
-			.arg(path)
-			.args(["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
-			.stdin(Stdio::null())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::null())
-			.spawn()
-			.map_err(|err| AvError::Backend(format!("failed to spawn ffmpeg video pipe: {err}")))?;
-
-		let mut stdout = video_child
-			.stdout
-			.take()
-			.ok_or_else(|| AvError::Backend("ffmpeg stdout pipe missing".to_string()))?;
-
-		let (video_tx, video_rx) = flume::bounded::<Arc<[u8]>>(2);
-		let video_reader = Builder::new("av-ffmpeg-vread", Qos::User)
-			.spawn(move || {
-				let mut buf = vec![0u8; frame_bytes];
-				loop {
-					if stdout.read_exact(&mut buf).is_err() {
-						break;
-					}
-					let frame = Arc::<[u8]>::from(buf.as_slice());
-					if video_tx.send(frame).is_err() {
-						break;
-					}
-				}
-			})
-			.ok();
-
-		// Spawn synchronized audio pipe when audio is present, not headless, and
-		// playing at ~1.0x.
-		let audio_stop = Arc::new(AtomicBool::new(false));
-		let (audio_child, audio_reader) =
-			if !headless && probed.info.has_audio && (rate - 1.0).abs() < 0.05 {
-				let sr = probed.sample_rate.max(8_000);
-				let ch = probed.channels.clamp(1, 2);
-				match Command::new("ffmpeg")
-					.args(["-v", "error", "-nostdin", "-ss"])
-					.arg(format!("{:.3}", start_secs.max(0.0)))
-					.arg("-i")
-					.arg(path)
-					.args(["-vn", "-f", "f32le", "-ac"])
-					.arg(ch.to_string())
-					.arg("-ar")
-					.arg(sr.to_string())
-					.arg("-")
-					.stdin(Stdio::null())
-					.stdout(Stdio::piped())
-					.stderr(Stdio::null())
-					.spawn()
-				{
-					Ok(mut child) => {
-						if let Some(mut aout) = child.stdout.take() {
-							let stop_flag = Arc::clone(&audio_stop);
-							let reader = Builder::new("av-ffmpeg-aread", Qos::User)
-								.spawn(move || {
-									let mut sink = open_sink(sr, ch, false);
-									let mut raw = vec![0u8; 4096];
-									let mut samples = Vec::<f32>::with_capacity(1024);
-									while !stop_flag.load(Ordering::Relaxed) {
-										match aout.read(&mut raw) {
-											Ok(0) | Err(_) => break,
-											Ok(n) => {
-												let aligned = n & !3;
-												let gain =
-													f32::from_bits(audio_gain_bits.load(Ordering::Relaxed));
-												samples.clear();
-												for c in raw[..aligned].as_chunks::<4>().0 {
-													samples.push(f32::from_le_bytes(*c) * gain);
-												}
-												if !samples.is_empty() && sink.write_f32(&samples).is_err() {
-													break;
-												}
-											},
-										}
-									}
-									sink.flush();
-								})
-								.ok();
-							(Some(child), reader)
-						} else {
-							let _ = child.kill();
-							let _ = child.wait();
-							(None, None)
-						}
-					},
-					Err(_) => (None, None),
-				}
-			} else {
-				(None, None)
-			};
-
-		Ok(Self { video_child, video_rx, video_reader, audio_child, audio_stop, audio_reader })
+		let audio = if !headless && probed.info.has_audio && (rate - 1.0).abs() < 0.05 {
+			AudioPipe::spawn(path, start_secs, probed, audio_gain_bits).ok()
+		} else {
+			None
+		};
+		Ok(Self { _video: video, stdout, frame: vec![0; size], filled: 0, _audio: audio })
 	}
 
-	fn stop(mut self) {
-		self.audio_stop.store(true, Ordering::Relaxed);
-		let _ = self.video_child.kill();
-		if let Some(mut achild) = self.audio_child.take() {
-			let _ = achild.kill();
-			let _ = achild.wait();
+	fn next(&mut self, commands: &flume::Receiver<Cmd>) -> Option<Event> {
+		block_on(async {
+			tokio::select! {
+				biased;
+				cmd = commands.recv_async() => cmd.ok().map(Event::Command),
+				frame = self.read_frame() => Some(frame),
+			}
+		})
+	}
+
+	async fn read_frame(&mut self) -> Event {
+		// A volume or loop command can arrive mid-frame. `read` is
+		// cancellation safe; retain the bytes already consumed.
+		while self.filled < self.frame.len() {
+			match self.stdout.read(&mut self.frame[self.filled..]).await {
+				Ok(0) | Err(_) => return Event::Eof,
+				Ok(n) => self.filled += n,
+			}
 		}
-		drop(self.video_rx);
-		let _ = self.video_child.wait();
-		if let Some(h) = self.video_reader.take() {
-			let _ = h.join();
-		}
-		if let Some(h) = self.audio_reader.take() {
-			let _ = h.join();
+		self.filled = 0;
+		Event::Frame(Arc::from(self.frame.as_slice()))
+	}
+}
+
+/// The device's blocking writes stay on a dedicated thread.
+struct AudioPipe {
+	stop:   flume::Sender<()>,
+	child:  Option<Decoder>,
+	reader: Option<JoinHandle<()>>,
+}
+
+impl AudioPipe {
+	fn spawn(
+		path: &Path,
+		start_secs: f64,
+		probed: &ProbedStream,
+		gain_bits: Arc<AtomicU32>,
+	) -> io::Result<Self> {
+		let sr = probed.sample_rate.max(8_000);
+		let ch = probed.channels.clamp(1, 2);
+		let (child, mut stdout) = Decoder::spawn(
+			ffmpeg(path, start_secs)
+				.args(["-vn", "-f", "f32le", "-ac"])
+				.arg(ch.to_string())
+				.arg("-ar")
+				.arg(sr.to_string())
+				.arg("-"),
+		)?;
+		let (stop, stopped) = flume::bounded(1);
+		let reader = Builder::new("av-ffmpeg-aread", Qos::User).spawn(move || {
+			let mut sink = open_sink(sr, ch, false);
+			let mut raw = [0u8; 4096];
+			let mut samples = Vec::with_capacity(1024);
+			block_on(async {
+				loop {
+					let n = tokio::select! {
+						biased;
+						_ = stopped.recv_async() => break,
+						read = stdout.read(&mut raw) => match read {
+							Ok(0) | Err(_) => break,
+							Ok(n) => n,
+						},
+					};
+					let gain = f32::from_bits(gain_bits.load(Ordering::Relaxed));
+					samples.clear();
+					for c in raw[..n].as_chunks::<4>().0 {
+						samples.push(f32::from_le_bytes(*c) * gain);
+					}
+					if !samples.is_empty() && sink.write_f32(&samples).is_err() {
+						break;
+					}
+				}
+			});
+			// Closing the sink discards queued samples; don't synchronously
+			// flush an output device that is about to be closed.
+		})?;
+		Ok(Self { stop, child: Some(child), reader: Some(reader) })
+	}
+}
+
+impl Drop for AudioPipe {
+	fn drop(&mut self) {
+		let _ = self.stop.try_send(());
+		drop(self.child.take());
+		if let Some(reader) = self.reader.take() {
+			let _ = reader.join();
 		}
 	}
 }
@@ -354,10 +413,10 @@ fn run_worker(
 	shared: Arc<Mutex<SharedState>>,
 	wake: Option<Wake>,
 	cmd_rx: flume::Receiver<Cmd>,
+	stopping: flume::Receiver<()>,
 ) {
 	notify_wake(wake.as_ref());
 
-	let mut playing = false;
 	let mut volume = 1.0f32;
 	let mut muted = headless;
 	let mut rate = 1.0f32;
@@ -376,27 +435,24 @@ fn run_worker(
 	let frame_dur_secs = 1.0 / f64::from(probed.info.fps.max(1.0));
 	let mut pending_cmd: Option<Cmd> = None;
 
-	loop {
-		let cmd = if let Some(c) = pending_cmd.take() {
-			Some(c)
-		} else if playing {
-			cmd_rx.try_recv().ok()
+	while !stopping.is_disconnected() {
+		let event = if let Some(cmd) = pending_cmd.take() {
+			Event::Command(cmd)
+		} else if let Some(p) = pipes.as_mut() {
+			let Some(event) = p.next(&cmd_rx) else { break };
+			event
 		} else {
-			match cmd_rx.recv() {
-				Ok(c) => Some(c),
-				Err(_) => Some(Cmd::Stop),
-			}
+			let Ok(cmd) = cmd_rx.recv() else { break };
+			Event::Command(cmd)
 		};
 
-		if let Some(cmd) = cmd {
-			match cmd {
+		match event {
+			Event::Command(cmd) => match cmd {
 				Cmd::Play => {
 					if shared.lock().ended {
 						position_secs = 0.0;
 					}
-					if let Some(p) = pipes.take() {
-						p.stop();
-					}
+					drop(pipes.take());
 					match ActivePipes::spawn(
 						&path,
 						position_secs,
@@ -407,7 +463,6 @@ fn run_worker(
 					) {
 						Ok(p) => {
 							pipes = Some(p);
-							playing = true;
 							stream_start_pts = position_secs;
 							stream_frame_idx = 0;
 							wall_origin = Instant::now();
@@ -419,14 +474,13 @@ fn run_worker(
 						},
 						Err(err) => {
 							tracing::debug!(%err, "failed to start ffmpeg playback");
+							shared.lock().playing = false;
+							notify_wake(wake.as_ref());
 						},
 					}
 				},
 				Cmd::Pause => {
-					playing = false;
-					if let Some(p) = pipes.take() {
-						p.stop();
-					}
+					drop(pipes.take());
 					shared.lock().playing = false;
 					notify_wake(wake.as_ref());
 				},
@@ -435,14 +489,14 @@ fn run_worker(
 						.info
 						.duration_secs
 						.map_or_else(|| secs.max(0.0), |dur| secs.clamp(0.0, dur));
-					let was_playing = playing;
-					if let Some(p) = pipes.take() {
-						p.stop();
-					}
+					let was_playing = pipes.is_some();
+					drop(pipes.take());
 					position_secs = target;
-					if let Ok(frame) =
-						grab_single_frame(&path, target, probed.info.width, probed.info.height)
-					{
+					let frame = grab_single_frame(&path, target, &probed.info, &stopping);
+					if stopping.is_disconnected() {
+						break;
+					}
+					if let Ok(frame) = frame {
 						publish_frame(&shared, frame, wake.as_ref());
 					} else {
 						shared.lock().position_secs = target;
@@ -463,17 +517,12 @@ fn run_worker(
 							stream_frame_idx = 0;
 							wall_origin = Instant::now();
 						} else {
-							playing = false;
 							shared.lock().playing = false;
 						}
 					}
 				},
 				Cmd::StepFrame(delta) => {
-					if playing {
-						playing = false;
-						if let Some(p) = pipes.take() {
-							p.stop();
-						}
+					if pipes.take().is_some() {
 						shared.lock().playing = false;
 					}
 					let raw_target = (position_secs + f64::from(delta) * frame_dur_secs).max(0.0);
@@ -482,9 +531,11 @@ fn run_worker(
 						.duration_secs
 						.map_or(raw_target, |dur| raw_target.min(dur));
 					position_secs = target;
-					if let Ok(frame) =
-						grab_single_frame(&path, target, probed.info.width, probed.info.height)
-					{
+					let frame = grab_single_frame(&path, target, &probed.info, &stopping);
+					if stopping.is_disconnected() {
+						break;
+					}
+					if let Ok(frame) = frame {
 						shared.lock().ended = false;
 						publish_frame(&shared, frame, wake.as_ref());
 					}
@@ -506,10 +557,7 @@ fn run_worker(
 				Cmd::SetRate(r) => {
 					rate = r;
 					shared.lock().rate = r;
-					if playing {
-						if let Some(p) = pipes.take() {
-							p.stop();
-						}
+					if pipes.take().is_some() {
 						if let Ok(p) = ActivePipes::spawn(
 							&path,
 							position_secs,
@@ -523,7 +571,6 @@ fn run_worker(
 							stream_frame_idx = 0;
 							wall_origin = Instant::now();
 						} else {
-							playing = false;
 							shared.lock().playing = false;
 						}
 					}
@@ -533,42 +580,22 @@ fn run_worker(
 					looping = enabled;
 					shared.lock().looping = enabled;
 				},
-				Cmd::Stop => {
-					if let Some(p) = pipes.take() {
-						p.stop();
-					}
-					break;
-				},
-			}
-			continue;
-		}
-
-		if !playing {
-			continue;
-		}
-
-		let next_frame = if let Some(p) = &pipes {
-			p.video_rx.recv_timeout(Duration::from_millis(50))
-		} else {
-			playing = false;
-			continue;
-		};
-
-		match next_frame {
-			Ok(pixels) => {
+			},
+			Event::Frame(pixels) => {
 				let pts_secs = stream_start_pts + (stream_frame_idx as f64) * frame_dur_secs;
 				let target_wall = ((pts_secs - stream_start_pts) / f64::from(rate)).max(0.0);
 				let elapsed = wall_origin.elapsed().as_secs_f64();
 				if target_wall > elapsed {
 					let wait = Duration::from_secs_f64((target_wall - elapsed).min(0.25));
-					if let Ok(early) = cmd_rx.recv_timeout(wait) {
-						pending_cmd = Some(early);
-						if matches!(
-							pending_cmd,
-							Some(Cmd::Stop | Cmd::Pause | Cmd::Seek(_) | Cmd::StepFrame(_))
-						) {
-							continue;
-						}
+					match cmd_rx.recv_timeout(wait) {
+						Ok(early) => {
+							pending_cmd = Some(early);
+							if matches!(pending_cmd, Some(Cmd::Pause | Cmd::Seek(_) | Cmd::StepFrame(_))) {
+								continue;
+							}
+						},
+						Err(flume::RecvTimeoutError::Disconnected) => break,
+						Err(flume::RecvTimeoutError::Timeout) => {},
 					}
 				}
 				stream_frame_idx += 1;
@@ -579,12 +606,14 @@ fn run_worker(
 					wake.as_ref(),
 				);
 			},
-			Err(flume::RecvTimeoutError::Timeout) => {},
-			Err(flume::RecvTimeoutError::Disconnected) => {
-				if let Some(p) = pipes.take() {
-					p.stop();
+			Event::Eof => {
+				drop(pipes.take());
+				if stopping.is_disconnected() {
+					break;
 				}
-				if looping {
+				// A seek to the end can yield no frames. Restart from zero
+				// once, but don't respawn forever if that also yields nothing.
+				if looping && (stream_frame_idx != 0 || stream_start_pts > 0.0) {
 					position_secs = 0.0;
 					if let Ok(p) = ActivePipes::spawn(
 						&path,
@@ -599,12 +628,10 @@ fn run_worker(
 						stream_frame_idx = 0;
 						wall_origin = Instant::now();
 					} else {
-						playing = false;
 						shared.lock().playing = false;
 						notify_wake(wake.as_ref());
 					}
 				} else {
-					playing = false;
 					let mut s = shared.lock();
 					s.playing = false;
 					s.ended = true;
@@ -629,8 +656,9 @@ fn publish_frame(shared: &Arc<Mutex<SharedState>>, frame: RgbaFrame, wake: Optio
 }
 
 /// Probes stream dimensions, FPS, duration, and codecs via `ffprobe` on `PATH`.
-fn probe_with_ffprobe(path: &Path) -> Result<ProbedStream> {
-	let output = Command::new("ffprobe")
+fn probe_with_ffprobe(path: &Path, stopping: &flume::Receiver<()>) -> Result<ProbedStream> {
+	let mut command = Command::new("ffprobe");
+	command
 		.args([
 			"-v",
 			"error",
@@ -640,18 +668,15 @@ fn probe_with_ffprobe(path: &Path) -> Result<ProbedStream> {
 			"-of",
 			"default=noprint_wrappers=0",
 		])
-		.arg(path)
-		.stdin(Stdio::null())
-		.stdout(Stdio::piped())
-		.stderr(Stdio::null())
-		.output()
+		.arg(path);
+	let (status, output) = Decoder::capture(&mut command, 4 << 20, stopping)
 		.map_err(|err| AvError::Backend(format!("ffprobe unavailable: {err}")))?;
 
-	if !output.status.success() {
+	if !status.success() {
 		return Err(AvError::Backend("ffprobe failed to inspect media".to_string()));
 	}
 
-	let text = String::from_utf8_lossy(&output.stdout);
+	let text = String::from_utf8_lossy(&output);
 	let mut in_stream = false;
 	let mut in_format = false;
 
@@ -774,28 +799,24 @@ fn probe_with_ffprobe(path: &Path) -> Result<ProbedStream> {
 }
 
 /// Decodes a single RGBA8 frame at `pts_secs` by invoking `ffmpeg -frames:v 1`.
-fn grab_single_frame(path: &Path, pts_secs: f64, width: u32, height: u32) -> Result<RgbaFrame> {
-	let expected = (width as usize)
-		.checked_mul(height as usize)
-		.and_then(|n| n.checked_mul(4))
-		.ok_or_else(|| AvError::Decode("video frame byte size overflow".to_string()))?;
+fn grab_single_frame(
+	path: &Path,
+	pts_secs: f64,
+	info: &VideoInfo,
+	stopping: &flume::Receiver<()>,
+) -> Result<RgbaFrame> {
+	let expected = frame_bytes(info)?;
+	let (status, output) = Decoder::capture(
+		ffmpeg(path, pts_secs).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]),
+		expected,
+		stopping,
+	)
+	.map_err(|err| AvError::Backend(format!("ffmpeg unavailable: {err}")))?;
 
-	let output = Command::new("ffmpeg")
-		.args(["-v", "error", "-nostdin", "-ss"])
-		.arg(format!("{:.3}", pts_secs.max(0.0)))
-		.arg("-i")
-		.arg(path)
-		.args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
-		.stdin(Stdio::null())
-		.stdout(Stdio::piped())
-		.stderr(Stdio::null())
-		.output()
-		.map_err(|err| AvError::Backend(format!("ffmpeg unavailable: {err}")))?;
-
-	if !output.status.success() || output.stdout.len() < expected {
+	if !status.success() || output.len() != expected {
 		return Err(AvError::Decode("ffmpeg failed to decode video frame".to_string()));
 	}
-	Ok(RgbaFrame { width, height, pixels: Arc::from(&output.stdout[..expected]), pts_secs })
+	Ok(RgbaFrame { width: info.width, height: info.height, pixels: Arc::from(output), pts_secs })
 }
 
 fn parse_rational_fps(s: &str) -> f32 {
@@ -827,5 +848,82 @@ fn format_ffmpeg_codec(name: &str) -> String {
 		"alac" => "ALAC".to_string(),
 		s if s.starts_with("pcm_") => "PCM".to_string(),
 		other => other.to_ascii_uppercase(),
+	}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+
+	const TIMEOUT: Duration = Duration::from_secs(3);
+
+	#[test]
+	fn closing_does_not_wait_for_the_controller() {
+		for program in ["ffprobe", "ffmpeg"] {
+			if std::process::Command::new(program)
+				.arg("-version")
+				.stdout(Stdio::null())
+				.stderr(Stdio::null())
+				.status()
+				.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+			{
+				return;
+			}
+		}
+
+		// Hold the controller inside its wake callback until after drop returns.
+		let (entered, busy) = flume::bounded(1);
+		let (release, gate) = flume::bounded::<()>(0);
+		let wake = Wake::new(move || {
+			let _ = entered.try_send(());
+			let _ = gate.recv_timeout(Duration::from_secs(10));
+		});
+		let source = MediaSource::bytes(&b"P6\n2 2\n255\nabcdefghijkl"[..], Some("ppm".into()));
+		let player = FfmpegVideoBackend::open(&source, true, Some(wake)).unwrap();
+		busy.recv_timeout(TIMEOUT).unwrap();
+		let (closed, done) = flume::bounded(1);
+		let closer = Builder::new("av-test-close", Qos::User)
+			.spawn(move || {
+				drop(player);
+				let _ = closed.send(());
+			})
+			.unwrap();
+		let result = done.recv_timeout(TIMEOUT);
+		drop(release);
+		closer.join().unwrap();
+		result.expect("closing waited for the video controller");
+	}
+
+	#[test]
+	fn closing_interrupts_a_partial_frame_read() {
+		// The decoder writes an incomplete frame, then holds the pipe open.
+		let (child, mut stdout) =
+			Decoder::spawn(Command::new("sh").args(["-c", "printf x; exec sleep 30"])).unwrap();
+		let mut frame = vec![0; 4];
+		block_on(stdout.read_exact(&mut frame[..1])).unwrap();
+		let mut pipes = ActivePipes { _video: child, stdout, frame, filled: 1, _audio: None };
+		let (commands, rx) = flume::unbounded();
+		let (finished, done) = flume::bounded(1);
+		let reader = Builder::new("av-test-video", Qos::User)
+			.spawn(move || {
+				let closed = pipes.next(&rx).is_none();
+				drop(pipes);
+				let _ = finished.send(closed);
+			})
+			.unwrap();
+		drop(commands);
+		assert!(done.recv_timeout(TIMEOUT).unwrap());
+		reader.join().unwrap();
+	}
+
+	#[test]
+	fn truncated_tail_is_not_a_frame() {
+		let (child, stdout) =
+			Decoder::spawn(Command::new("sh").args(["-c", "printf abcdef"])).unwrap();
+		let mut pipes =
+			ActivePipes { _video: child, stdout, frame: vec![0; 4], filled: 0, _audio: None };
+		let (_commands, rx) = flume::unbounded();
+		assert!(matches!(pipes.next(&rx), Some(Event::Frame(pixels)) if &*pixels == b"abcd"));
+		assert!(matches!(pipes.next(&rx), Some(Event::Eof)));
 	}
 }

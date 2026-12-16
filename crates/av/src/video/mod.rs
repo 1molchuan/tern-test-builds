@@ -171,9 +171,9 @@ pub(crate) trait VideoBackend: Send + Sync {
 
 /// Thread-safe native video player.
 ///
-/// Dropping a `VideoPlayer` cleanly stops playback, terminates any worker
-/// threads or subprocesses, and removes any temporary file created for
-/// in-memory sources.
+/// Dropping a `VideoPlayer` requests shutdown. The `FFmpeg` worker finishes
+/// stopping its subprocesses and removes any temporary file off the caller's
+/// thread.
 pub struct VideoPlayer {
 	// Declared before `_temp_file` so the backend closes any file handle before
 	// cleanup runs.
@@ -238,8 +238,8 @@ impl VideoPlayer {
 
 		#[cfg(not(target_arch = "wasm32"))]
 		match ffmpeg_fallback::FfmpegVideoBackend::open(&source, headless, wake) {
-			Ok((backend, temp_file)) => {
-				return Ok(Self { backend: Box::new(backend), _temp_file: temp_file });
+			Ok(backend) => {
+				return Ok(Self { backend: Box::new(backend), _temp_file: None });
 			},
 			Err(err) => {
 				tracing::debug!(%err, "FFmpeg fallback backend declined video");

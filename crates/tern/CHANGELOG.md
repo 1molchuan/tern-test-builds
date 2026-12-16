@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 
 - Opening a tab’s menu could stall while macOS checked the status of the resource limits helper
 
+#### Linux
+
+- Closing a video or switching away from it could freeze Tern while FFmpeg shut down
+
 ## 0.9.58
 
 ### Changed
