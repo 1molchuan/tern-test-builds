@@ -9,7 +9,7 @@
 
 use std::{
 	borrow::Cow,
-	cell::{Cell, RefCell, RefMut},
+	cell::{RefCell, RefMut},
 	collections::HashSet,
 	fmt::Write as _,
 	hash::{Hash, Hasher},
@@ -49,8 +49,9 @@ const RETRY: Duration = Duration::from_mins(1);
 const LEASE_RETRY: Duration = Duration::from_mins(1);
 #[cfg(native)]
 const CHECK_LIMIT: Duration = Duration::from_millis(50);
-/// How long reads trust the schedule files' last check: edits from other
-/// windows show within this, and the reads of one poll stat them once.
+/// How long reads trust the schedule files' last check before requesting
+/// another in the background.
+#[cfg(native)]
 const RECHECK: Duration = Duration::from_secs(1);
 /// What a check's run records where Luau doesn't run.
 #[cfg(wasm)]
@@ -61,7 +62,10 @@ const NO_CHECKS: &str = "Luau checks run in Tern on the desktop or iOS";
 pub struct State {
 	store:   RefCell<Option<Schedule>>,
 	/// When `store` last checked its files ([`RECHECK`]).
-	checked: Cell<Option<Instant>>,
+	#[cfg(native)]
+	checked: std::cell::Cell<Option<Instant>>,
+	/// Window events received while checking for externally edited watches.
+	waiting: Vec<Event>,
 	#[cfg(native)]
 	checks:  HashMap<TaskId, Check>,
 	pending: HashMap<TaskId, String>,
@@ -73,11 +77,14 @@ pub struct State {
 	owner:   bool,
 	/// The window key whose tasks this window fires, with its lease.
 	#[cfg(native)]
-	lease:   Option<(String, Lease)>,
-	/// When another process last held the lease: asked again only after
-	/// [`RECHECK`], not on every render.
-	#[cfg(native)]
-	refused: Option<(String, Instant)>,
+	lease:   Option<(String, FileLease)>,
+}
+
+#[cfg(native)]
+enum FileLease {
+	Held { _lock: Lease },
+	Retry { at: Instant, owner: bool },
+	Checking(flume::Receiver<std::io::Result<Option<Lease>>>),
 }
 
 /// Whether Carly runs on her host, which keeps the schedule.
@@ -102,46 +109,76 @@ fn leased(app: &mut Tern) -> bool {
 #[cfg(native)]
 fn file_lease(app: &mut Tern) -> bool {
 	let key = app.session.window_key();
-	if app
+	let lease = app
 		.carly
 		.tasks
 		.lease
 		.as_ref()
-		.is_some_and(|(held, _)| held == key)
-	{
-		return true;
-	}
-	app.carly.tasks.lease = None;
+		.filter(|(held, _)| held == key);
 	let now = Instant::now();
-	if app
-		.carly
-		.tasks
-		.refused
-		.as_ref()
-		.is_some_and(|(held, at)| held == key && now.duration_since(*at) < RECHECK)
-	{
-		return false;
-	}
-	let Some(cache) = stencil_sys::user::Env::current().cache_dir("Tern") else {
-		return true;
+	let result = match lease.map(|(_, lease)| lease) {
+		Some(FileLease::Held { .. }) => return true,
+		Some(FileLease::Retry { at, owner }) if now < *at => return *owner,
+		Some(FileLease::Checking(rx)) => match rx.try_recv() {
+			Ok(result) => result,
+			Err(flume::TryRecvError::Empty) => return false,
+			Err(flume::TryRecvError::Disconnected) => {
+				app.carly.tasks.lease = None;
+				return false;
+			},
+		},
+		previous => {
+			let retry = previous.is_some();
+			app.carly.tasks.lease = None;
+			let Some(cache) = stencil_sys::user::Env::current().cache_dir("Tern") else {
+				return true;
+			};
+			let name = if key.is_empty() { "main" } else { key };
+			let path = cache.join("carly/owners").join(format!("{name}.lock"));
+			if retry {
+				let (tx, rx) = flume::bounded(1);
+				let wake = app.service_wake(super::Capability::Carly);
+				let job = move || {
+					if tx.send(Lease::take(&path)).is_ok() {
+						wake.wake();
+					}
+				};
+				match stencil_thread::blocking::run(stencil_thread::Qos::Utility, job) {
+					Ok(()) => {
+						app.carly.tasks.lease = Some((key.to_owned(), FileLease::Checking(rx)));
+						return false;
+					},
+					Err(error) => {
+						tracing::warn!(%error, "starting Carly lease check");
+						app.carly.tasks.lease = Some((key.to_owned(), FileLease::Retry {
+							at:    now + RECHECK,
+							owner: false,
+						}));
+						return false;
+					},
+				}
+			}
+			// Establish ownership alongside the initial authoritative load.
+			Lease::take(&path)
+		},
 	};
-	let name = if key.is_empty() { "main" } else { key };
-	let path = cache.join("carly/owners").join(format!("{name}.lock"));
-	match Lease::take(&path) {
-		Ok(Some(lease)) => {
-			app.carly.tasks.lease = Some((key.to_owned(), lease));
-			app.carly.tasks.refused = None;
-			true
+	let (state, owner) = match result {
+		Ok(Some(lock)) => {
+			// A prior holder could have completed a task right before giving
+			// up its lock. Don't fire from a snapshot taken before handoff.
+			if let Some(schedule) = app.carly.tasks.store.borrow_mut().as_mut() {
+				schedule.recheck(app.service_wake(super::Capability::Carly));
+			}
+			(FileLease::Held { _lock: lock }, true)
 		},
-		Ok(None) => {
-			app.carly.tasks.refused = Some((key.to_owned(), now));
-			false
-		},
+		Ok(None) => (FileLease::Retry { at: now + RECHECK, owner: false }, false),
 		Err(error) => {
 			tracing::warn!(%error, "taking the Carly tasks lease");
-			true
+			(FileLease::Retry { at: now + RECHECK, owner: true }, true)
 		},
-	}
+	};
+	app.carly.tasks.lease = Some((key.to_owned(), state));
+	owner
 }
 
 /// A browser tab has no lease file: before its hosted Carly exists, it
@@ -203,42 +240,56 @@ pub struct TaskEdit {
 	pub check:  Option<String>,
 }
 
-/// The window's schedule: loaded on first use, then re-read when its files
-/// changed, checked at most every [`RECHECK`] (a poll reads it several times).
+/// Display the last valid snapshot while checking for edits. Actual mutations
+/// still read both stores synchronously before writing, including allocating
+/// ids for a Lua caller, and supersede any older check.
 fn store(app: &Tern) -> RefMut<'_, Schedule> {
 	let tasks = &app.carly.tasks;
-	let now = Instant::now();
-	let stale = tasks
-		.checked
-		.get()
-		.is_none_or(|at| now.duration_since(at) >= RECHECK);
 	let mut slot = tasks.store.borrow_mut();
-	match slot.as_mut() {
-		Some(store) if stale => {
-			store.reload();
-		},
-		Some(_) => {},
-		// Her host keeps the schedule: the window mirrors it.
-		None if hosted(app) => *slot = Some(Schedule::mirror()),
-		None => {
+	if slot.is_none() {
+		*slot = Some(if hosted(app) {
+			Schedule::mirror()
+		} else if app.session.ephemeral() {
+			Schedule::load(Path::new(""), Path::new(""))
+		} else {
 			let defs = super::workspace().map(|p| p.join("schedule.json"));
 			let runs = stencil_sys::user::Env::current()
 				.cache_dir("Tern")
 				.map(|p| p.join("carly/runs.json"));
-			*slot = Some(if app.session.ephemeral() {
-				Schedule::load(Path::new(""), Path::new(""))
-			} else {
-				Schedule::load(
-					defs.as_deref().unwrap_or_else(|| Path::new("")),
-					runs.as_deref().unwrap_or_else(|| Path::new("")),
-				)
-			});
-		},
+			let schedule = Schedule::load(
+				defs.as_deref().unwrap_or_else(|| Path::new("")),
+				runs.as_deref().unwrap_or_else(|| Path::new("")),
+			);
+			#[cfg(native)]
+			tasks.checked.set(Some(Instant::now()));
+			schedule
+		});
 	}
-	if stale {
-		tasks.checked.set(Some(now));
+	#[cfg(native)]
+	if let Some(store) = slot.as_mut() {
+		if store.finish_recheck() {
+			tasks.checked.set(Some(Instant::now()));
+		} else if !store.checking()
+			&& tasks
+				.checked
+				.get()
+				.is_some_and(|at| at.elapsed() >= RECHECK)
+		{
+			store.recheck(app.service_wake(super::Capability::Carly));
+			tasks.checked.set(Some(Instant::now()));
+		}
 	}
 	RefMut::map(slot, |slot| slot.as_mut().expect("initialized schedule"))
+}
+
+/// A one-shot Lua query or user action cannot be repainted when a check
+/// lands. Resolve any outstanding read before returning or acting on a task.
+fn current(app: &Tern) -> RefMut<'_, Schedule> {
+	let mut schedule = store(app);
+	if schedule.checking() {
+		schedule.reload();
+	}
+	schedule
 }
 
 fn creator(by: &By) -> String {
@@ -513,7 +564,7 @@ pub fn digest(app: &Tern) -> u64 {
 
 /// Returns the Lua API's task information including all windows and history.
 pub fn info(app: &Tern) -> Json {
-	let store = store(app);
+	let store = current(app);
 	Json::Array(
 		store
 			.tasks()
@@ -562,8 +613,14 @@ pub fn configure(app: &mut Tern) {
 /// Forgets the schedule loaded so far, for the next read to load it where
 /// Carly now thinks (her brain changed).
 pub fn reload(app: &mut Tern) {
-	*app.carly.tasks.store.borrow_mut() = None;
+	*app.carly.tasks.store.get_mut() = None;
+	#[cfg(native)]
 	app.carly.tasks.checked.set(None);
+	app.carly.tasks.waiting.clear();
+	#[cfg(native)]
+	if hosted(app) {
+		app.carly.tasks.lease = None;
+	}
 }
 
 /// Sends a hosted Carly what the window's mirror journaled.
@@ -763,6 +820,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 		no_checks(&task)?;
 		None
 	};
+	drain_events(app);
 	let id = store(app).upsert(task).map_err(|why| why.to_string())?;
 	if let Some(state) = initial {
 		store(app)
@@ -804,7 +862,8 @@ fn prompt_events(app: &Tern, when: &When, pane: Option<u64>) -> Result<(), Strin
 
 /// Edits a task using the same validation and dry run as Lua creation.
 pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
-	let old = store(app)
+	drain_events(app);
+	let old = current(app)
 		.tasks()
 		.iter()
 		.find(|t| t.id == id)
@@ -844,6 +903,7 @@ pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
 
 /// Pauses or resumes a task and re-arms this window's timer.
 pub fn set_paused(app: &mut Tern, id: TaskId, paused: bool) {
+	drain_events(app);
 	if let Err(why) = store(app).set_paused(id, paused) {
 		tracing::warn!(%why, "task pause failed");
 	}
@@ -862,6 +922,7 @@ pub fn remove(app: &mut Tern, id: TaskId) {
 
 /// Cancels a task, returning false for missing tasks or heartbeat zero.
 pub fn cancel(app: &mut Tern, id: TaskId) -> bool {
+	drain_events(app);
 	let removed = store(app).remove(id).is_ok();
 	if removed {
 		#[cfg(native)]
@@ -912,6 +973,8 @@ pub fn finished(app: &mut Tern, id: TaskId, text: &str, error: Option<&str>) {
 
 /// Runs a task immediately, preserving retry when Carly is occupied.
 pub fn run_now(app: &mut Tern, id: TaskId) {
+	drain_events(app);
+	drop(current(app));
 	fire(app, id, json!({"ev":"run_now"}));
 	super::sync(app);
 	super::schedule(app);
@@ -1094,8 +1157,14 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 /// event.
 pub fn poll(app: &mut Tern) {
 	if !leased(app) {
+		app.carly.tasks.waiting.clear();
 		return;
 	}
+	if store(app).checking() {
+		return;
+	}
+	drain_events(app);
+	let now = stencil_time::clock::now();
 	let expired: Vec<_> = store(app)
 		.tasks()
 		.iter()
@@ -1103,16 +1172,17 @@ pub fn poll(app: &mut Tern) {
 			!task.paused
 				&& task.window == app.session.window_key()
 				&& match task.when {
-					When::Once(at) => {
-						stencil_time::clock::now().duration_since(at) > SignedDuration::from_secs(43200)
-					},
-					When::On { expires, .. } => expires <= stencil_time::clock::now(),
+					When::Once(at) => now.duration_since(at) > SignedDuration::from_secs(43200),
+					When::On { expires, .. } => expires <= now,
 					_ => false,
 				}
 		})
 		.map(|task| task.title.clone())
 		.collect();
-	let due = store(app).due(app.session.window_key(), stencil_time::clock::now());
+	let mut due = store(app).due(app.session.window_key(), now);
+	// A busy timer has both a wall-clock deferral and a monotonic retry.
+	// Only the retry owns its pending result, even if both became due.
+	due.retain(|id| !app.carly.tasks.retries.contains_key(id));
 	if !expired.is_empty() {
 		super::task_alert(
 			app,
@@ -1165,6 +1235,11 @@ pub fn due(app: &Tern) -> Option<Instant> {
 	}
 	let now = Instant::now();
 	let store = store(app);
+	if store.checking() {
+		// The read wakes Carly. Polling a stale, overdue cursor meanwhile
+		// would arm another immediate timer on every frame.
+		return None;
+	}
 	let next = store
 		.tasks()
 		.iter()
@@ -1175,6 +1250,7 @@ pub fn due(app: &Tern) -> Option<Instant> {
 		})
 		.filter_map(|task| match task.when {
 			When::On { expires, .. } => Some(expires),
+			_ if app.carly.tasks.retries.contains_key(&task.id) => None,
 			_ => store.next_run(task.id),
 		})
 		.min();
@@ -1203,6 +1279,34 @@ pub fn due(app: &Tern) -> Option<Instant> {
 
 /// Delivers the same drained window events plugins receive to task watches.
 pub fn events(app: &mut Tern, events: &[Event]) {
+	if events.is_empty() {
+		return;
+	}
+	if !app.carly.tasks.waiting.is_empty() || store(app).checking() {
+		app.carly.tasks.waiting.extend_from_slice(events);
+		return;
+	}
+	deliver(app, events);
+}
+
+/// An event predating a local edit belongs to the old watches, not to
+/// one the event's plugin handler is about to install. A normal poll only
+/// reaches here after the check landed. If an edit gets here first it
+/// already requires a synchronous read-modify-write.
+fn drain_events(app: &mut Tern) {
+	if app.carly.tasks.waiting.is_empty() {
+		return;
+	}
+	if let Some(schedule) = app.carly.tasks.store.get_mut()
+		&& schedule.checking()
+	{
+		schedule.reload();
+	}
+	let waiting = std::mem::take(&mut app.carly.tasks.waiting);
+	deliver(app, &waiting);
+}
+
+fn deliver(app: &mut Tern, events: &[Event]) {
 	let mut fired = false;
 	for event in events {
 		let mut payload = match event {
@@ -1256,6 +1360,98 @@ mod tests {
 
 	fn app() -> Tern {
 		Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true))
+	}
+
+	fn due_task(app: &Tern) -> Task {
+		Task {
+			id:     TaskId::NEW,
+			title:  String::from("Remind me"),
+			when:   When::Once(stencil_time::clock::now()),
+			check:  None,
+			prompt: Some(String::from("Check the build")),
+			pane:   None,
+			once:   true,
+			window: app.session.window_key().to_owned(),
+			by:     By::User,
+			paused: false,
+		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_recheck_sees_an_external_pause_without_losing_a_window_event() {
+		let mut app = app();
+		let dir = tempfile::tempdir().unwrap();
+		let defs = dir.path().join("schedule.json");
+		let runs = dir.path().join("runs.json");
+		let mut schedule = Schedule::load(&defs, &runs);
+		let timer = schedule.upsert(due_task(&app)).unwrap();
+		let mut other = Schedule::load(&defs, &runs);
+		other.set_paused(timer, true).unwrap();
+		let pane = app.session.focus_id().unwrap();
+		let watch = other
+			.upsert(Task {
+				when: When::On {
+					event:   String::from("command_finished"),
+					expires: stencil_time::clock::now() + SignedDuration::from_mins(5),
+				},
+				pane: Some(pane),
+				..due_task(&app)
+			})
+			.unwrap();
+
+		let (tx, rx) = flume::bounded(1);
+		schedule.recheck(stencil_thread::Wake::Channel(tx));
+		*app.carly.tasks.store.get_mut() = Some(schedule);
+		events(&mut app, &[Event::CommandFinished {
+			pane,
+			status: 0,
+			line: String::from("make"),
+			took_ms: 10,
+		}]);
+		rx.recv_timeout(Duration::from_secs(5)).unwrap();
+		poll(&mut app);
+		assert_eq!(app.carly.turns.len(), 1);
+		assert_eq!(app.carly.turns[0].task, Some(watch));
+	}
+
+	#[test]
+	fn a_watch_does_not_receive_the_event_that_created_it() {
+		let mut app = app();
+		let pane = app.session.focus_id().unwrap();
+		let event =
+			Event::CommandFinished { pane, status: 0, line: String::from("make"), took_ms: 10 };
+		app.carly.tasks.waiting.push(event.clone());
+		let id = add(
+			&mut app,
+			json!({
+				"title":"Next build", "on":"command_finished", "pane":lua_id(pane),
+				"prompt":"Check the build",
+			}),
+			By::User,
+		)
+		.unwrap();
+		poll(&mut app);
+		assert!(app.carly.turns.is_empty());
+		events(&mut app, &[event]);
+		assert_eq!(app.carly.turns[0].task, Some(id));
+	}
+
+	#[test]
+	fn a_wall_clock_jump_does_not_preempt_a_busy_tasks_retry() {
+		let mut app = app();
+		let id = store(&app).upsert(due_task(&app)).unwrap();
+		app.carly
+			.tasks
+			.pending
+			.insert(id, String::from("Build ready"));
+		app.carly.tasks.retries.insert(id, Instant::now() + RETRY);
+		poll(&mut app);
+		assert!(app.carly.turns.is_empty());
+		app.carly.tasks.retries.insert(id, Instant::now());
+		poll(&mut app);
+		assert_eq!(app.carly.turns.len(), 1);
+		assert_eq!(app.carly.turns[0].task, Some(id));
 	}
 
 	#[test]

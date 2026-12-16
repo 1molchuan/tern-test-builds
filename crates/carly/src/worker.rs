@@ -264,6 +264,7 @@ impl Runner {
 			Request::Open(open) => {
 				self.agent.set_model(&open.model);
 				self.agent.configure(open.host, open.tools);
+				self.schedule.reload();
 				self.schedule.set_heartbeat(open.heartbeat);
 				self.push_schedule();
 			},

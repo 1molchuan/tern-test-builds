@@ -31,7 +31,9 @@ type ShotCallback = Box<dyn FnOnce(&mut Document, crate::gfx::Image)>;
 #[derive(Default)]
 pub(crate) struct ScopedCallbacks {
 	next:   u64,
-	timers: HashMap<NodeId, Vec<(f64, u64, Callback)>>,
+	// A suspended document can resume with many due timers on one owner.
+	// Dispatch in deadline order without searching that owner's list per ID.
+	timers: HashMap<NodeId, HashMap<u64, (f64, Callback)>>,
 	work:   HashMap<NodeId, Vec<(u64, WorkCallback)>>,
 	/// Post-layout effects ([`Document::after_layout`]).
 	layout: HashMap<NodeId, Vec<(u64, Callback)>>,
@@ -57,13 +59,15 @@ impl ScopedCallbacks {
 	}
 
 	fn due(&self) -> impl Iterator<Item = f64> + '_ {
-		self.timers.values().flatten().map(|(due, ..)| *due)
+		self
+			.timers
+			.values()
+			.flat_map(|timers| timers.values().map(|(due, _)| *due))
 	}
 
 	fn take_timer(&mut self, owner: NodeId, id: u64) -> Option<Callback> {
 		let timers = self.timers.get_mut(&owner)?;
-		let at = timers.iter().position(|(_, timer, _)| *timer == id)?;
-		let (_, _, f) = timers.swap_remove(at);
+		let (_, f) = timers.remove(&id)?;
 		if timers.is_empty() {
 			self.timers.remove(&owner);
 		}
@@ -135,11 +139,13 @@ impl Document {
 	) -> TimerId {
 		let id = self.states.tasks.id();
 		if self.contains(owner) {
-			self.states.tasks.timers.entry(owner).or_default().push((
-				self.now + ms.max(0.),
-				id,
-				Box::new(f),
-			));
+			self
+				.states
+				.tasks
+				.timers
+				.entry(owner)
+				.or_default()
+				.insert(id, (self.now + ms.max(0.), Box::new(f)));
 		}
 		TimerId(id)
 	}
@@ -496,12 +502,11 @@ impl Document {
 		}
 		let mut due = smallvec::SmallVec::<[(f64, u64, NodeId); 8]>::new();
 		for (&owner, timers) in &self.states.tasks.timers {
-			due.extend(
-				timers
-					.iter()
-					.filter(|(at, ..)| *at <= self.now)
-					.map(|(at, id, _)| (*at, *id, owner)),
-			);
+			for (&id, (at, _)) in timers {
+				if *at <= self.now {
+					due.push((*at, id, owner));
+				}
+			}
 		}
 		due.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
 		for (_, id, owner) in due {

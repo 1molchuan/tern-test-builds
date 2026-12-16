@@ -5,12 +5,7 @@
 //! host [`apply`](Schedule::apply)s to its files and answers with a
 //! [`Snapshot`]. Whoever holds a window key's [`Lease`] fires its tasks.
 
-use std::{
-	collections::BTreeMap,
-	fs, io,
-	path::{Path, PathBuf},
-	time::SystemTime,
-};
+use std::{cell::LazyCell, collections::BTreeMap, fs, io, path::Path, sync::Arc, time::SystemTime};
 
 use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp, ToSpan, Zoned, civil};
 use serde::{Deserialize, Serialize};
@@ -511,8 +506,8 @@ impl Lease {
 // state and ten runs. Empty paths skip disk I/O. Mutations always re-read both
 // stores before atomic replacement.
 pub struct Schedule {
-	defs_path:  PathBuf,
-	runs_path:  PathBuf,
+	defs_path:  Arc<Path>,
+	runs_path:  Arc<Path>,
 	defs_stamp: Stamp,
 	runs_stamp: Stamp,
 	defs:       Definitions,
@@ -520,22 +515,42 @@ pub struct Schedule {
 	heartbeat:  Option<SignedDuration>,
 	/// A mirror's mutations not taken yet (`None`: not a mirror).
 	journal:    Option<Vec<Op>>,
+	/// A one-shot receiver belongs to exactly one read of this store. A
+	/// synchronous read-modify-write drops it before reading either file.
+	#[cfg(native)]
+	pending:    Option<flume::Receiver<Result<Changes, ScheduleError>>>,
+}
+
+/// Read both changed files before installing either: a corrupt runs file
+/// must not leave new definitions with old cursors.
+struct Changes {
+	defs: Option<(Definitions, Stamp)>,
+	runs: Option<(Runtimes, Stamp)>,
 }
 
 fn stamp(path: &Path) -> Stamp {
+	if path.is_empty() {
+		return None;
+	}
 	let metadata = fs::metadata(path).ok()?;
 	Some((metadata.modified().ok()?, metadata.len()))
 }
 
-fn read_store<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> Result<T, ScheduleError> {
-	if path.is_empty() {
-		return Ok(T::default());
+fn read_store<T: for<'de> Deserialize<'de> + Default>(
+	path: &Path,
+	previous: Stamp,
+	force: bool,
+) -> Result<Option<(T, Stamp)>, ScheduleError> {
+	let current = stamp(path);
+	if path.is_empty() || (!force && previous == current) {
+		return Ok(None);
 	}
-	match fs::read(path) {
-		Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-		Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
-		Err(error) => Err(error.into()),
-	}
+	let value = match fs::read(path) {
+		Ok(bytes) => serde_json::from_slice(&bytes)?,
+		Err(error) if error.kind() == io::ErrorKind::NotFound => T::default(),
+		Err(error) => return Err(error.into()),
+	};
+	Ok(Some((value, current)))
 }
 
 fn atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), ScheduleError> {
@@ -562,14 +577,16 @@ impl Schedule {
 	/// memory.
 	pub fn load(defs: &Path, runs: &Path) -> Self {
 		let mut schedule = Self {
-			defs_path:  defs.to_owned(),
-			runs_path:  runs.to_owned(),
-			defs_stamp: stamp(defs),
-			runs_stamp: stamp(runs),
-			defs:       Definitions::default(),
-			runtime:    Runtimes::default(),
-			heartbeat:  None,
-			journal:    None,
+			defs_path:              defs.into(),
+			runs_path:              runs.into(),
+			defs_stamp:             None,
+			runs_stamp:             None,
+			defs:                   Definitions::default(),
+			runtime:                Runtimes::default(),
+			heartbeat:              None,
+			journal:                None,
+			#[cfg(native)]
+			pending:                None,
 		};
 		if let Err(error) = schedule.refresh(true) {
 			tracing::warn!(%error, "loading Carly schedule");
@@ -645,11 +662,21 @@ impl Schedule {
 	}
 
 	fn refresh(&mut self, force: bool) -> Result<bool, ScheduleError> {
-		let mut changed = false;
+		#[cfg(native)]
+		{
+			self.pending = None;
+		}
+		let changes = Changes {
+			defs: read_store(&self.defs_path, self.defs_stamp, force)?,
+			runs: read_store(&self.runs_path, self.runs_stamp, force)?,
+		};
+		Ok(self.install(changes))
+	}
+
+	fn install(&mut self, changes: Changes) -> bool {
+		let changed = changes.defs.is_some() || changes.runs.is_some();
 		let mut triggers = Vec::new();
-		let defs_stamp = stamp(&self.defs_path);
-		if !self.defs_path.is_empty() && (force || defs_stamp != self.defs_stamp) {
-			let mut defs: Definitions = read_store(&self.defs_path)?;
+		if let Some((mut defs, defs_stamp)) = changes.defs {
 			defs.tasks.sort_by_key(|task| task.id);
 			if !defs.tasks.iter().any(|task| task.id == TaskId(0)) {
 				defs.tasks.insert(0, heartbeat());
@@ -667,18 +694,15 @@ impl Schedule {
 			}
 			self.defs = defs;
 			self.defs_stamp = defs_stamp;
-			changed = true;
 		}
-		let runs_stamp = stamp(&self.runs_path);
-		if !self.runs_path.is_empty() && (force || runs_stamp != self.runs_stamp) {
-			self.runtime = read_store(&self.runs_path)?;
+		if let Some((runtime, runs_stamp)) = changes.runs {
+			self.runtime = runtime;
 			for state in self.runtime.values_mut() {
 				state.runs.truncate(10);
 			}
 			self.runs_stamp = runs_stamp;
-			changed = true;
 		}
-		let now = stencil_time::clock::zoned();
+		let now = LazyCell::new(stencil_time::clock::zoned);
 		for (id, when) in triggers {
 			let state = self.runtime.entry(id).or_default();
 			state.anchor = Some(now.timestamp());
@@ -691,25 +715,18 @@ impl Schedule {
 			};
 			state.deferred = None;
 		}
-		Ok(changed)
+		changed
 	}
 
 	fn initialize(&mut self, now: Timestamp) {
-		let zoned = now.to_zoned(stencil_time::clock::zone());
+		let zoned = LazyCell::new(|| now.to_zoned(stencil_time::clock::zone()));
 		for task in &self.defs.tasks {
 			let state = self.runtime.entry(task.id).or_default();
 			if matches!(task.when, When::Daily { .. }) {
 				let anchor = *state.anchor.get_or_insert(now);
 				state.next = task.when.next(state.last.or(Some(anchor)), &zoned);
 			}
-			if matches!(task.when, When::Heartbeat) {
-				state.next = self.heartbeat.and_then(|every| {
-					state
-						.last
-						.map_or(Some(now), |last| last.min(now).checked_add(every).ok())
-				});
-			}
-			if state.next.is_none() {
+			if state.next.is_none() || matches!(task.when, When::Heartbeat) {
 				state.next = match task.when {
 					When::On { expires, .. } => Some(expires),
 					When::Heartbeat => self.heartbeat.and_then(|every| {
@@ -751,6 +768,74 @@ impl Schedule {
 		}
 	}
 
+	/// Starts a background reload of the file-backed parts of this store.
+	/// Supersedes any earlier request (e.g. one started before taking a
+	/// lease). The window consumes it with [`Self::finish_recheck`] after
+	/// `wake`; [`Self::checking`] allows ordinary reads to share a request.
+	#[cfg(native)]
+	pub fn recheck(&mut self, wake: stencil_thread::Wake) {
+		if self.defs_path.is_empty() && self.runs_path.is_empty() {
+			return;
+		}
+		self.pending = None;
+		let (defs, runs) = (self.defs_path.clone(), self.runs_path.clone());
+		let (defs_stamp, runs_stamp) = (self.defs_stamp, self.runs_stamp);
+		let (tx, rx) = flume::bounded(1);
+		let read = move || {
+			let changes = (|| {
+				Ok(Changes {
+					defs: read_store(&defs, defs_stamp, false)?,
+					runs: read_store(&runs, runs_stamp, false)?,
+				})
+			})();
+			let _ = tx.send(changes);
+			wake.wake();
+		};
+		match stencil_thread::blocking::run(stencil_thread::Qos::Utility, read) {
+			Ok(()) => self.pending = Some(rx),
+			Err(error) => tracing::warn!(%error, "starting Carly schedule reload"),
+		}
+	}
+
+	/// Whether an automatic firing decision still needs a fresh file read.
+	pub const fn checking(&self) -> bool {
+		#[cfg(native)]
+		{
+			self.pending.is_some()
+		}
+		#[cfg(wasm)]
+		{
+			false
+		}
+	}
+
+	/// Installs a completed recheck, returning whether it finished. A
+	/// mutation or synchronous reload supersedes even an already queued
+	/// result; the heartbeat is always the window's current setting.
+	#[cfg(native)]
+	pub fn finish_recheck(&mut self) -> bool {
+		let Some(rx) = &self.pending else {
+			return false;
+		};
+		let changes = match rx.try_recv() {
+			Ok(changes) => changes,
+			Err(flume::TryRecvError::Empty) => return false,
+			Err(flume::TryRecvError::Disconnected) => {
+				self.pending = None;
+				return true;
+			},
+		};
+		self.pending = None;
+		match changes {
+			Ok(changes) => {
+				self.install(changes);
+				self.initialize(stencil_time::clock::now());
+			},
+			Err(error) => tracing::warn!(%error, "reloading Carly schedule"),
+		}
+		true
+	}
+
 	/// The current task definitions, including built-in heartbeat zero.
 	pub fn tasks(&self) -> &[Task] {
 		&self.defs.tasks
@@ -768,7 +853,10 @@ impl Schedule {
 	/// The next wall-clock run, excluding event expirations and paused tasks.
 	pub fn next_run(&self, id: TaskId) -> Option<Timestamp> {
 		let task = self.defs.tasks.iter().find(|task| task.id == id)?;
-		if task.paused || matches!(task.when, When::On { .. }) {
+		if task.paused
+			|| matches!(task.when, When::On { .. })
+			|| (matches!(task.when, When::Heartbeat) && self.heartbeat.is_none())
+		{
 			return None;
 		}
 		let state = self.runtime.get(&id)?;
@@ -947,12 +1035,14 @@ impl Schedule {
 		self.set_paused(id, true)
 	}
 
-	/// Configures the built-in heartbeat, with `None` disabling its timer.
+	/// Configures the built-in heartbeat without reading files. `None`
+	/// disables its timer.
 	pub fn set_heartbeat(&mut self, every: Option<SignedDuration>) {
-		self.reload();
-		self.heartbeat = every.filter(|every| *every > SignedDuration::ZERO);
-		self.runtime.entry(TaskId(0)).or_default().next = None;
-		self.initialize(stencil_time::clock::now());
+		let every = every.filter(|every| *every > SignedDuration::ZERO);
+		if self.heartbeat != every {
+			self.heartbeat = every;
+			self.initialize(stencil_time::clock::now());
+		}
 	}
 
 	/// Defers a due task without claiming that it ran or changing its recurrence
@@ -1468,6 +1558,65 @@ mod tests {
 		first.remove(a).unwrap();
 		let replacement = first.upsert(task(When::Once(now().timestamp()))).unwrap();
 		assert!(replacement > b);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_queued_reload_cannot_undo_a_write_or_revert_heartbeat_settings() {
+		let dir = tempfile::tempdir().unwrap();
+		let defs = dir.path().join("schedule.json");
+		let runs = dir.path().join("runs.json");
+		let mut owner = Schedule::load(&defs, &runs);
+		let mut other = Schedule::load(&defs, &runs);
+		let id = other.upsert(task(When::Once(now().timestamp()))).unwrap();
+		let ready = |schedule: &mut Schedule| {
+			let (tx, rx) = flume::bounded(1);
+			schedule.recheck(stencil_thread::Wake::Channel(tx));
+			rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+		};
+
+		ready(&mut owner);
+		owner.set_heartbeat(Some(SignedDuration::from_mins(5)));
+		assert!(owner.finish_recheck());
+		assert!(owner.next_run(TaskId(0)).is_some());
+		assert_eq!(owner.next_run(id), Some(now().timestamp()));
+
+		other.set_state(id, serde_json::json!({"seen": 1})).unwrap();
+		ready(&mut owner);
+		// Taking over after another owner wrote needs a post-lease
+		// snapshot, not the already queued result.
+		other
+			.set_state(id, serde_json::json!({"seen": 10}))
+			.unwrap();
+		ready(&mut owner);
+		assert!(owner.finish_recheck());
+		assert_eq!(owner.state(id)["seen"], 10);
+
+		other
+			.set_state(id, serde_json::json!({"seen": 100}))
+			.unwrap();
+		ready(&mut owner);
+		owner.set_state(id, serde_json::json!({"seen": 2})).unwrap();
+		owner.finish_recheck();
+		assert_eq!(owner.state(id)["seen"], 2);
+		assert_eq!(Schedule::load(&defs, &runs).state(id), owner.state(id));
+	}
+
+	#[test]
+	fn bad_runtime_does_not_partially_install_a_new_definition() {
+		let dir = tempfile::tempdir().unwrap();
+		let defs = dir.path().join("schedule.json");
+		let runs = dir.path().join("runs.json");
+		let mut reader = Schedule::load(&defs, &runs);
+		let mut writer = Schedule::load(&defs, &runs);
+		let id = writer.upsert(task(When::Once(now().timestamp()))).unwrap();
+		let good = fs::read(&runs).unwrap();
+		fs::write(&runs, "{").unwrap();
+		assert!(!reader.reload());
+		assert!(!reader.tasks().iter().any(|t| t.id == id));
+		fs::write(&runs, good).unwrap();
+		assert!(reader.reload());
+		assert_eq!(reader.next_run(id), Some(now().timestamp()));
 	}
 
 	#[test]

@@ -2191,6 +2191,39 @@ mod retained_tests {
 	}
 
 	#[test]
+	fn overdue_timers_keep_deadline_order_and_can_cancel_a_due_sibling() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let node = doc.create(Tag::Div);
+		doc.append(body, node);
+		let calls = Rc::new(std::cell::RefCell::new(Vec::new()));
+		let held = Rc::new(());
+		let weak = Rc::downgrade(&held);
+		let cancel = doc.after_for(node, 20.0, move |_| {
+			drop(held);
+			panic!("canceled timer ran");
+		});
+		for i in 0..64 {
+			let log = calls.clone();
+			let owner = if i == 1 { body } else { node };
+			doc.after_for(owner, 20.0, move |_| log.borrow_mut().push(i));
+		}
+		let log = calls.clone();
+		doc.after_for(node, 10.0, move |doc| {
+			doc.cancel_timer_for(body, cancel);
+			assert!(weak.upgrade().is_some(), "wrong owner cannot cancel");
+			doc.cancel_timer_for(node, cancel);
+			assert!(weak.upgrade().is_none(), "captures released during dispatch");
+			doc.after_for(node, 0.0, move |_| log.borrow_mut().push(64));
+		});
+		doc.update(100.0);
+		doc.run_callbacks();
+		assert!(calls.borrow().iter().copied().eq(0..64));
+		doc.run_callbacks();
+		assert!(calls.borrow().iter().copied().eq(0..65));
+	}
+
+	#[test]
 	fn caller_site_debounces_restart_per_site_and_may_restart_themselves() {
 		/// One site, reached from several calls.
 		fn poke(doc: &mut Document, node: NodeId, log: &Rc<std::cell::RefCell<Vec<u32>>>, n: u32) {

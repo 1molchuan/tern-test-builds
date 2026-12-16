@@ -78,7 +78,7 @@ use stencil_surface::clock::{self, Format};
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag,
+	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, TimerId,
 	top_layer::{InputTrap, LayerTier},
 	ui,
 };
@@ -146,8 +146,8 @@ pub struct Carly {
 	/// The one timer re-polling window-kind awaits.
 	#[cfg(native)]
 	pub(crate) pending_timer: Option<Instant>,
-	/// When the poll timer fires.
-	timer: Option<Instant>,
+	/// The one poll shared by the agent, tool waits and scheduled tasks.
+	timer: PollTimer,
 	/// The realtime voice.
 	voice: VoiceView,
 	/// Space held in a field and the dictation it started.
@@ -508,7 +508,7 @@ enum PillAction {
 	UseHere,
 	Escape,
 	PeekTimeout(u64),
-	Poll,
+	Poll(u64),
 }
 
 /// View model for the current turn shown inside [`CarlyPill`].
@@ -752,9 +752,10 @@ pub fn mount(app: &mut Tern) {
 					close(app);
 				}
 			},
-			PillAction::Poll => {
-				app.carly.timer = None;
-				poll(app);
+			PillAction::Poll(epoch) => {
+				if app.carly.timer.fired(epoch) {
+					poll(app);
+				}
 			},
 		});
 		true
@@ -845,7 +846,11 @@ pub fn set_wake(app: &mut Tern, wake: Wake) {
 	#[cfg(not(desktop))]
 	let brain = Some(brain(app, wake));
 	app.carly.brain = brain;
-	tasks::reload(app);
+	// Until the brain is attached the window already uses the local
+	// schedule. Only a host changes its source.
+	if !thinks_here(app) {
+		tasks::reload(app);
+	}
 	configure(app);
 }
 
@@ -2159,6 +2164,50 @@ const fn tone_icon(state: ToolState) -> Icon {
 	}
 }
 
+/// The document can stop advancing while a hidden window still processes
+/// service wakes. Keep both deadlines: a passed wall deadline needs a poll
+/// on the next frame, but an already imminent document timer *is* that poll.
+#[derive(Default)]
+struct PollTimer {
+	armed: Option<(Instant, f64, TimerId)>,
+	epoch: u64,
+}
+
+impl PollTimer {
+	fn schedule(&mut self, ui: &mut Document, root: NodeId, now: Instant, due: Option<Instant>) {
+		let Some(mut due) = due else {
+			if let Some((_, _, timer)) = self.armed.take() {
+				ui.cancel_timer_for(root, timer);
+			}
+			return;
+		};
+		if let Some((wall, at, timer)) = self.armed {
+			if at <= ui.now + 1.0 || (wall > now && wall <= due) {
+				return;
+			}
+			// Don't slide an expired rolling deadline (e.g. a tool wait)
+			// forward because a service woke us before the frame ran.
+			due = due.min(wall);
+			ui.cancel_timer_for(root, timer);
+		}
+		self.epoch = self.epoch.wrapping_add(1);
+		let epoch = self.epoch;
+		let ms = (due.saturating_duration_since(now).as_secs_f64() * 1000.0)
+			.ceil()
+			.max(1.0);
+		let timer = ui.after_for(root, ms, move |doc| {
+			doc.emit(root, PillAction::Poll(epoch));
+		});
+		self.armed = Some((due, ui.now + ms, timer));
+	}
+
+	/// A callback can have emitted its action before a cancellation. Only
+	/// its own action can consume the outstanding poll.
+	const fn fired(&mut self, epoch: u64) -> bool {
+		self.epoch == epoch && self.armed.take().is_some()
+	}
+}
+
 /// Sends a hosted Carly the schedule's changes, and schedules a poll for
 /// when the agent next has something to do on its own, or soon while a
 /// wait runs.
@@ -2182,18 +2231,9 @@ fn schedule(app: &mut Tern) {
 		(Some(a), Some(b)) => Some(a.min(b)),
 		(a, b) => a.or(b),
 	};
-	let Some(due) = due else {
-		return;
-	};
-	if app.carly.timer.is_some_and(|t| t > now && t <= due) {
-		return;
-	}
-	app.carly.timer = Some(due);
-	let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
-	let root = app.carly.root;
-	app.ui.after_for(root, ms, move |doc| {
-		doc.emit(root, PillAction::Poll);
-	});
+	app.carly
+		.timer
+		.schedule(&mut app.ui, app.carly.root, now, due);
 }
 
 /// A toast's line for a finished turn: its error, else its answer's first
@@ -2255,6 +2295,76 @@ pub fn state(app: &Tern) -> Value {
 		})).collect::<Vec<_>>(),
 		"last_tool": c.last.as_ref().map(|a| json!({ "text": a.text, "error": a.error })),
 	})
+}
+
+#[cfg(test)]
+mod poll_tests {
+	use std::cell::RefCell;
+
+	use super::*;
+
+	#[test]
+	fn overdue_polls_coalesce_across_service_wakes_and_suspended_frames() {
+		let mut ui = Document::new();
+		let root = ui.body();
+		let delivered = Rc::new(RefCell::new(Vec::new()));
+		let seen = delivered.clone();
+		ui.on_action::<PillAction>(root, move |_, action| {
+			if let PillAction::Poll(epoch) = action {
+				seen.borrow_mut().push(*epoch);
+			}
+			true
+		});
+		let mut timer = PollTimer::default();
+		let now = Instant::now();
+		let later = now + Duration::from_secs(60);
+		timer.schedule(&mut ui, root, now, Some(later));
+		timer.schedule(&mut ui, root, now, Some(now + WAIT_TICK));
+		// No frame since the first requests, but the monotonic deadline
+		// has passed. A moving wait must not postpone that poll.
+		timer.schedule(&mut ui, root, later, Some(later + WAIT_TICK));
+		for _ in 0..128 {
+			timer.schedule(&mut ui, root, later, Some(later));
+		}
+		ui.update(2.0);
+		ui.run_callbacks();
+		assert_eq!(delivered.borrow().len(), 1);
+		let first = delivered.borrow()[0];
+
+		// Delivery to the window is deferred. Cancel and re-arm before
+		// consuming the old action, as an earlier service can do.
+		timer.schedule(&mut ui, root, later, None);
+		timer.schedule(&mut ui, root, later, Some(later + WAIT_TICK));
+		assert!(!timer.fired(first));
+		ui.update(200.0);
+		ui.run_callbacks();
+		assert_eq!(delivered.borrow().len(), 2);
+		assert!(timer.fired(delivered.borrow()[1]));
+
+		timer.schedule(&mut ui, root, now, Some(later));
+		timer.schedule(&mut ui, root, now, None);
+		ui.update(61_000.0);
+		ui.run_callbacks();
+		assert_eq!(delivered.borrow().len(), 2, "no superseded or cancelled poll survived");
+
+		// In an idle window each wake asks for another five minutes from
+		// *now*. Wakes at a frame boundary must not multiply that timer.
+		let nap = Duration::from_mins(5);
+		let mut now = later;
+		delivered.borrow_mut().clear();
+		for _ in 0..4 {
+			timer.schedule(&mut ui, root, now, Some(now + nap));
+			now += nap;
+			for _ in 0..128 {
+				timer.schedule(&mut ui, root, now, Some(now + nap));
+			}
+			ui.update(ui.now + nap.as_secs_f64() * 1000.0);
+			ui.run_callbacks();
+			let mut polls = delivered.borrow_mut();
+			assert_eq!(polls.len(), 1);
+			assert!(timer.fired(polls.pop().unwrap()));
+		}
+	}
 }
 
 #[cfg(all(test, unix, hosts))]
