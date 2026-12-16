@@ -78,13 +78,18 @@ impl Job {
 		Self(shared)
 	}
 
-	/// Takes a result: `None` while pending, `Some(None)` on decode failure.
-	/// wasm calls this only from the view's deferred decode callback.
+	/// Keeps a decoded result pending until the frame can upload it. Failures
+	/// cost no upload and are always delivered.
 	#[expect(clippy::option_option, reason = "outer: finished; inner: decode succeeded")]
-	pub(super) fn take(&self) -> Option<Option<Raster>> {
+	pub(super) fn take_if(&self, ready: impl FnOnce(&Raster) -> bool) -> Option<Option<Raster>> {
 		#[cfg(wasm)]
 		self.0.run();
-		self.0.0.lock().result.take()
+		self
+			.0
+			.0
+			.lock()
+			.result
+			.take_if(|result| result.as_ref().is_none_or(ready))
 	}
 }
 

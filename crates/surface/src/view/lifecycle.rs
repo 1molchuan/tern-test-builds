@@ -45,7 +45,7 @@ impl View {
 				prompts:       Vec::new(),
 				flow:          0.0,
 				spacing:       (0.0, 0.0),
-				paced:         false,
+				pacing:        Pacing::default(),
 				fill:          Filling::default(),
 				back:          false,
 				aside:         false,
@@ -124,9 +124,16 @@ impl View {
 	/// blocks, not its whole window. On later scroll jumps, visible blocks
 	/// have first claim on the frame; a heavy reply can take the whole
 	/// budget. Lookahead fills over subsequent frames. Hidden
-	/// syncs (thumbnails, captures) mount at once.
+	/// syncs (thumbnails, captures) mount at once unless the host opts
+	/// into [`Self::pace_hidden`].
 	pub fn pace(&mut self, on: bool) {
-		self.st.borrow_mut().transcript.paced = on;
+		self.st.borrow_mut().transcript.pacing.visible = on;
+	}
+
+	/// Spend only the ordinary per-frame mount budget while warming a
+	/// hidden pane. Turn off before a capture that needs the full window.
+	pub fn pace_hidden(&mut self, on: bool) {
+		self.st.borrow_mut().transcript.pacing.hidden = on;
 	}
 
 	/// The host shows the view again after it was out of sight (a tab
@@ -635,7 +642,7 @@ impl View {
 		let returned = {
 			let mut st = self.st.borrow_mut();
 			let returned = st.host.follow(env, surface.doc().epoch());
-			let pace = st.transcript.paced && env.visible;
+			let pace = st.transcript.paced(env.visible);
 			if std::mem::replace(&mut st.transcript.fill.measure, pace) != pace {
 				for (id, m) in st.nodes.iter().filter(|(_, m)| m.kind == Kind::Md) {
 					kinds::md::pace_measurements(ui, surface.doc(), id, m.el, pace);
@@ -994,7 +1001,7 @@ impl View {
 	fn remount(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		let (regions, sf, copy, paced) = {
 			let st = self.st.borrow();
-			(st.regions, st.sf.clone(), st.host.copy, st.transcript.paced)
+			(st.regions, st.sf.clone(), st.host.copy, st.transcript.pacing)
 		};
 		let [Some(main), Some(dock), Some(layer)] = regions.map(|el| ui.parent(el)) else {
 			return false;
@@ -1011,7 +1018,7 @@ impl View {
 		let mut st = self.st.borrow_mut();
 		st.sf = sf;
 		st.host.copy = copy;
-		st.transcript.paced = paced;
+		st.transcript.pacing = paced;
 		st.out = out;
 		true
 	}

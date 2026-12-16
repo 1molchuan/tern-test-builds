@@ -318,6 +318,35 @@ struct Decoded {
 	plays:  u32,
 }
 
+/// All views in a window share the cost of generating mipmaps and uploading
+/// decoded images. Keep a burst of completed jobs from landing in one frame.
+struct UploadBatch {
+	refresh: u64,
+	bytes:   usize,
+}
+
+impl UploadBatch {
+	/// One large image must always make progress. When the next image
+	/// doesn't fit, leave it first in line for the next refresh.
+	fn reserve(ui: &mut Document, bytes: usize) -> bool {
+		const BUDGET: usize = 8 * 1024 * 1024;
+		let refresh = ui.refresh_stamp();
+		let root = ui.root();
+		if let Some(batch) = ui.state_mut::<Self>(root)
+			&& batch.refresh == refresh
+		{
+			if bytes > BUDGET.saturating_sub(batch.bytes) {
+				batch.bytes = BUDGET;
+				return false;
+			}
+			batch.bytes += bytes;
+		} else {
+			ui.set_state(root, Self { refresh, bytes });
+		}
+		true
+	}
+}
+
 /// An entry may have mounted references before its pixels arrive.
 enum CachedData {
 	Loading(Job),
@@ -432,7 +461,10 @@ impl ImageCache {
 			.get_mut(id)
 			.filter(|image| image.epoch == epoch)?;
 		if let CachedData::Loading(job) = &image.data {
-			let decoded = job.take()?;
+			let decoded = job.take_if(|image| {
+				let bytes = image.width as usize * image.height as usize * 4 * image.frames.len();
+				UploadBatch::reserve(ui, bytes)
+			})?;
 			self.decoding -= 1;
 			image.data = match decoded {
 				Some(Decoded { width, height, frames, plays }) => {
@@ -1346,6 +1378,21 @@ mod tests {
 			assert!(std::time::Instant::now() < deadline, "decode timed out");
 			std::thread::sleep(std::time::Duration::from_millis(1));
 		}
+	}
+
+	#[test]
+	fn a_burst_of_uploads_waits_for_refresh_not_document_time() {
+		let mut ui = Document::new();
+		ui.set_refresh_time(1.0);
+		assert!(UploadBatch::reserve(&mut ui, 4));
+		let large = usize::try_from(ANIMATION_BYTES).unwrap();
+		assert!(!UploadBatch::reserve(&mut ui, large));
+		assert!(!UploadBatch::reserve(&mut ui, 4), "smaller jobs can't jump the queue");
+		ui.set_refresh_time(2.0);
+		assert!(UploadBatch::reserve(&mut ui, large), "one oversized upload can land");
+		assert!(!UploadBatch::reserve(&mut ui, 4));
+		ui.set_refresh_time(3.0);
+		assert!(UploadBatch::reserve(&mut ui, 4));
 	}
 
 	#[test]

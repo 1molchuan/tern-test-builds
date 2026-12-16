@@ -360,8 +360,10 @@ struct Lag {
 struct Warming {
 	/// The pane.
 	pane:  u64,
-	/// Fits it took ([`WARM_TRIES`]).
+	/// Frames it took ([`WARM_TRIES`]).
 	tries: u8,
+	/// Multiple layout rounds in one frame share one mount budget.
+	frame: Option<u64>,
 }
 
 /// What a tab's panes wear wherever they lay out: on the stage, or out of
@@ -2034,7 +2036,7 @@ fn warm(app: &mut Tern) -> bool {
 	if let Some(handle) = app.stage.grid_handle(pane) {
 		handle.with_grid(&mut app.ui, |grid, doc| grid.adopt_cell(doc, cell));
 	}
-	app.stage.warming = Some(Warming { pane, tries: 0 });
+	app.stage.warming = Some(Warming { pane, tries: 0, frame: None });
 	app.render_screens();
 	true
 }
@@ -2074,11 +2076,12 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 	let Some(mut w) = app.stage.warming else {
 		return;
 	};
-	let tab = app
-		.session
-		.tab_of(w.pane)
-		.map(|at| app.session.tabs[at].clone());
-	let look = Look::of(app, tab.as_ref());
+	let frame = app.ui.frame_count();
+	if w.frame.replace(frame) == Some(frame) {
+		return;
+	}
+	let tab = app.session.tab_of(w.pane).map(|at| &app.session.tabs[at]);
+	let look = Look::of(app, tab);
 	let place = app
 		.session
 		.pane(w.pane)
@@ -2446,7 +2449,9 @@ fn sync(app: &mut Tern) {
 	let pacing = *FOCUS_PACE;
 	let dim = app.session.settings.unfocused_dim;
 	let shown = super::surface::Cx::of(app, true);
-	let hidden = warm.is_some().then(|| shown.hidden());
+	let hidden = warm
+		.is_some()
+		.then(|| shown.hidden(super::surface::Hidden::Warm));
 	let mut unfloated = Vec::new();
 	// Panes that have waited on you long enough to wear the attention ring
 	// while they show unfocused (the needs-you ladder, `inbox::RING_MS`).
@@ -4490,7 +4495,7 @@ pub fn fit(app: &mut Tern) {
 	}
 	super::surface::answer(app, asks);
 	if app.stage.warming.is_some() {
-		fit_warm(app, &shown.hidden());
+		fit_warm(app, &shown.hidden(super::surface::Hidden::Warm));
 	}
 	if resized {
 		super::tabbar::sync(app);

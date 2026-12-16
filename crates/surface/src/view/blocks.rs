@@ -80,6 +80,9 @@ pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -
 		fold::rescan(cx, node);
 	}
 	let regrouped = (fresh || cx.st.transcript.blocks.regroup) && regroup(cx, node, fresh);
+	if reflow || fresh {
+		rewrap(cx, node);
+	}
 	// A new child list or new units leave the engine's window as of the old
 	// ones: the units mounted, followed to where they are now, stay until
 	// the next layout says what it wants.
@@ -240,6 +243,11 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 	let force = cx.st.look.force;
 	let line = cx.st.text_line();
 	let b = &mut cx.st.transcript.blocks;
+	if rebuild {
+		// Exact measurements depend on the pixel width, even when the
+		// number of columns the estimates wrap at stays the same.
+		cx.ui.constrain_items(main, width, line);
+	}
 	// A document read anew (a restored snapshot, a remote reconnect) can
 	// list other blocks under the same sequence: its revisions are no
 	// baseline for the ones taken, so every block is read again.
@@ -348,21 +356,32 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 			b.prompts.restamped(i, is_prompt(block));
 		}
 	}
-	if rebuild {
-		// Rewrapped: what was never laid out is counted at the new width.
-		cx.ui.constrain_items(main, width, line);
-		for id in ids {
-			let Some(&key) = b.keys.get(id) else {
-				continue;
-			};
-			let px = b.wraps.rows(doc, id, cols).max(ESTIMATE_LINES) * line;
-			cx.ui.set_item_estimate(main, key, px);
-		}
-	}
 	b.subtree = Some(doc.subtree_epoch(node));
 	b.dirty_from = dirty;
 	*decor = dirty.is_some();
 	fresh
+}
+
+/// `sync_items` estimates new units and `restamp_item` handles edits.
+/// Re-estimate retained units only when the wrapping inputs change, after
+/// the fold has grouped them: a block folded into another unit has no
+/// extent of its own and needn't have its text read until it opens.
+fn rewrap(cx: &mut Cx<'_>, node: &Node) {
+	let main = cx.st.regions[0];
+	let cols = cx.cols(cx.ui.node(main).layout().width);
+	let line = cx.st.text_line();
+	let doc = cx.doc();
+	let b = &mut cx.st.transcript.blocks;
+	let inputs = (cols, line);
+	if b.estimated.replace(inputs).is_none_or(|old| old == inputs) {
+		return;
+	}
+	let ids = node.children();
+	for &i in &b.units {
+		let id = &ids[i];
+		let px = b.wraps.rows(doc, id, cols).max(ESTIMATE_LINES) * line;
+		cx.ui.set_item_estimate(main, b.keys[id], px);
+	}
 }
 
 /// Groups `main`'s blocks into units anew ([`Blocks`]) as the work fold
@@ -862,7 +881,7 @@ const VISIBLE_MOUNT: usize = 12;
 /// block does, the only one it mounts, and a folded one nothing: it mounts
 /// as a stub, so a long folded transcript fills in one layout.
 fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize]) -> Range<usize> {
-	if !(cx.st.transcript.paced && cx.env.visible) {
+	if !cx.st.transcript.paced(cx.env.visible) {
 		return wanted;
 	}
 	let main = cx.st.regions[0];
@@ -896,8 +915,14 @@ fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>], units: &[usize
 		fill.left = FILL_BLOCKS;
 		fill.visible = VISIBLE_MOUNT;
 	}
-	let visible_cost = charge(visible.clone());
-	let immediate = !visible.is_empty() && (fill.replacing || visible_cost <= fill.visible);
+	// Only a reader looking at the pane needs a screenful immediately.
+	let visible_cost = if cx.env.visible {
+		charge(visible.clone())
+	} else {
+		0
+	};
+	let immediate =
+		cx.env.visible && !visible.is_empty() && (fill.replacing || visible_cost <= fill.visible);
 	if !fill.hidden
 		&& !fill.replacing
 		&& !immediate

@@ -512,7 +512,7 @@ impl Body {
 /// measurements.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let doc = cx.doc();
-	pace_measurements(cx.ui, doc, node.id(), m.el, cx.st.transcript.paced && cx.env.visible);
+	pace_measurements(cx.ui, doc, node.id(), m.el, cx.st.transcript.paced(cx.env.visible));
 	draw_node(cx, node, m, pass.first);
 }
 

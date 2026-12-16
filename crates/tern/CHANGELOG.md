@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 - Opening a file or link in another app could freeze Tern while macOS or Windows waited for that app to respond
 - Less stuttering when graphics work backs up on Linux and Windows
 
+#### omp & agent chats
+
+- Reduced stalls when reopening tabs, resizing long chats or loading many images at once
+
 ## 0.9.58
 
 ### Changed

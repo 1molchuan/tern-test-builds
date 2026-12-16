@@ -116,6 +116,34 @@ fn an_unchanged_child_list_repairs_out_of_slot_and_replaced_elements() {
 }
 
 #[test]
+fn a_long_card_releases_deleted_children_but_keeps_reordered_and_reparented_ones() {
+	let mut pane = Pane::new();
+	let kids: Vec<_> = (0..24)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": "line"}}))
+		.collect();
+	pane.main(&[json!({"id": "card", "k": "card", "c": kids}), json!({"id": "other", "k": "col"})]);
+	let moved = pane.el("t6").expect("child moving out");
+	let first = pane.el("t23").expect("child moving to front");
+	let next = pane.el("t0").expect("previous first child");
+	pane
+		.frame(json!([["move", "t23", "card", "t0"], ["move", "t6", "other", null], ["del", "t7"],]));
+	pane.sync();
+	assert!(pane.el("t7").is_none());
+	assert_eq!(pane.app.ui.parent(moved), pane.el("other"));
+	let body = pane.app.ui.parent(next).expect("card body");
+	assert!(
+		pane
+			.app
+			.ui
+			.children(body)
+			.iter()
+			.copied()
+			.filter(|&el| el == first || el == next)
+			.eq([first, next])
+	);
+}
+
+#[test]
 fn a_card_toggles_locally_and_tells_the_program() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
@@ -3675,6 +3703,38 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 }
 
 #[test]
+fn a_hidden_warmup_paces_even_visible_rows_but_a_capture_finishes_the_window() {
+	let mut pane = Pane::new();
+	pane.unseen = true;
+	pane.view.pace_hidden(true);
+	let blocks: Vec<_> = (0..10)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("line {i}")}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id":"main","k":"col","c":blocks}]]));
+	pane.clip(500.0);
+	let main = pane.region();
+	// The first fit can establish the viewport without mounting rows.
+	// Require progress on successive warm frames before a capture takes over.
+	let mut previous = 0;
+	for _ in 0..4 {
+		pane.sync();
+		let mounted = pane.app.ui.mounted_items(main).len();
+		assert!(mounted <= previous + 3, "warm-up mounted {previous} → {mounted}");
+		assert!(pane.view.window_pending(&pane.app.ui));
+		if previous > 0 && mounted > previous {
+			previous = mounted;
+			break;
+		}
+		previous = mounted;
+	}
+	assert!((4..=6).contains(&previous), "warm-up reached {previous} rows");
+	pane.view.pace_hidden(false);
+	pane.sync();
+	assert_eq!(pane.app.ui.mounted_items(main), 0..10);
+	assert!(!pane.app.ui.has_class(main, "sf-filling"));
+}
+
+#[test]
 fn short_rendered_replies_with_large_sources_do_not_burst_through_a_paced_fit() {
 	let mut pane = Pane::new();
 	pane.view.pace(true);
@@ -4141,6 +4201,30 @@ fn changing_chat_spacing_keeps_a_windowed_tail_stable() {
 			"{chat:?}: changing chat style left an unstable window"
 		);
 	}
+}
+
+#[test]
+fn an_unmeasured_reply_rewraps_after_a_resize_and_reestimates_on_edit() {
+	let mut pane = Pane::new();
+	pane.clip(200.0);
+	let mut blocks: Vec<_> = (0..80)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": "line"}}))
+		.collect();
+	blocks[70]["p"]["text"] = json!("word ".repeat(200));
+	pane.main(&blocks);
+	let main = pane.region();
+	let extent = |pane: &Pane| {
+		assert!(pane.el("t70").is_none());
+		let ui = &pane.app.ui;
+		ui.item_top(main, 71) - ui.item_top(main, 70)
+	};
+	let wide = extent(&pane);
+	pane.app.ui.set_viewport(400.0, 600.0, 1.0);
+	pane.sync();
+	assert!(extent(&pane) > wide);
+	pane.frame(json!([["text", "t70", "replace", "short"]]));
+	pane.sync();
+	assert!(extent(&pane) < wide);
 }
 
 #[test]

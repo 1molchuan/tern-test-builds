@@ -207,6 +207,14 @@ struct Page {
 /// it shows as it stands: a window that never settles must not keep it out.
 const WARM_MS: f64 = 250.0;
 
+/// A capture needs the whole window. A tab warming in the background
+/// can spread the same work over frames without running its live clocks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hidden {
+	Capture,
+	Warm,
+}
+
 /// Presentation shared by all surfaces in the window. The same values
 /// passed to the renderer are the retained inputs, not a second digest.
 #[derive(Clone, Copy, PartialEq)]
@@ -251,8 +259,8 @@ struct Look {
 	pub font:              f32,
 	/// The interface's font size (px), which the views zoom by.
 	pub ui_font:           f32,
-	/// The pane is shown.
-	pub visible:           bool,
+	/// Why a hidden pane is being laid out; `None` when shown.
+	hidden:                Option<Hidden>,
 	/// How wide a program's settings sheet docks (px,
 	/// [`crate::settings::Settings::prefs_width`]).
 	pub aside:             f32,
@@ -323,7 +331,7 @@ impl Look {
 				== crate::settings::ProgramSettings::Window,
 			font: f32::from(app.session.settings.font_size),
 			ui_font: f32::from(app.session.settings.ui_size()),
-			visible,
+			hidden: (!visible).then_some(Hidden::Capture),
 			aside: f32::from(app.session.settings.prefs_width),
 			native_editing: app.session.settings.native_editing,
 			plain_links: app.session.settings.link_click == crate::settings::LinkClick::Click,
@@ -353,8 +361,8 @@ impl Cx {
 	}
 
 	/// This context as a hidden pass (`visible: false`, no stage tick).
-	pub(super) fn hidden(&self) -> Self {
-		Self { stage_tick: None, look: Look { visible: false, ..self.look }, ..self.clone() }
+	pub(super) fn hidden(&self, why: Hidden) -> Self {
+		Self { stage_tick: None, look: Look { hidden: Some(why), ..self.look }, ..self.clone() }
 	}
 
 	#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "only native has host routes"))]
@@ -895,7 +903,7 @@ fn env<'a>(
 		cell,
 		advance,
 		now,
-		visible: cx.visible,
+		visible: cx.hidden.is_none(),
 		sized_headings: cx.sized_headings,
 		theme_markdown: cx.theme_markdown,
 		split_diffs: cx.split_diffs,
@@ -1065,6 +1073,9 @@ impl Views {
 			}
 			let m = &mut self.mounted[at];
 			at += 1;
+			if let Some(why) = cx.look.hidden {
+				m.view.pace_hidden(why == Hidden::Warm);
+			}
 			// A stage draw and its clock can share the same application of
 			// the document. Each block retains its own revision: a changed
 			// sibling does not rebuild the environment for an idle view.
@@ -1176,7 +1187,7 @@ impl Views {
 		let mut environment = None;
 		// Back in sight since the program heard the pane went: a window the
 		// output meanwhile moved off what a view holds fills in over frames.
-		let back = cx.look.visible && self.told.is_some_and(|(.., shown)| !shown);
+		let back = cx.look.hidden.is_none() && self.told.is_some_and(|(.., shown)| !shown);
 		for m in &mut self.mounted {
 			let Some(surface) = surfaces.get(m.key).filter(|_| !m.under) else {
 				continue;
@@ -1429,7 +1440,7 @@ impl Views {
 		}
 		let screen = term.screen();
 		let cell = screen.cell_size();
-		let told = (screen.cols(), (cell.width, cell.height), cx.look.visible);
+		let told = (screen.cols(), (cell.width, cell.height), cx.look.hidden.is_none());
 		if self.told != Some(told)
 			&& let Some(sf) = screen.surfaces().live().map(|s| s.id().to_owned())
 		{
@@ -2290,8 +2301,8 @@ pub fn refresh_hidden(
 	cx: &Cx,
 ) -> bool {
 	let hidden;
-	let cx = if cx.look.visible {
-		hidden = cx.hidden();
+	let cx = if cx.look.hidden.is_none() {
+		hidden = cx.hidden(Hidden::Capture);
 		&hidden
 	} else {
 		cx

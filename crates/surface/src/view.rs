@@ -1710,8 +1710,8 @@ pub struct Host {
 	/// [`Env::phone`] at the last sync: long presses open the hold menu.
 	pub(crate) phone:    bool,
 	/// [`Env::visible`] at the last sync. Out of sight, a host lays the view
-	/// out only for a picture of it (a thumbnail, a parked pane's face), so
-	/// what comes to the dock or leaves it does so at once
+	/// out for a capture or to warm it up, so what comes to the dock or
+	/// leaves it does so at once
 	/// ([`State::out_of_sight`]).
 	visible:             bool,
 	/// The host took the view out of sight ([`View::away`]) and has not
@@ -1989,8 +1989,8 @@ pub struct Transcript {
 	flow:                     f32,
 	/// `main`: resolved row gap and content top, in px.
 	spacing:                  (f32, f32),
-	/// The host paces transcript mounts ([`View::pace`]).
-	pub(crate) paced:         bool,
+	/// The host paces transcript mounts ([`View::pace`], [`View::pace_hidden`]).
+	pacing:                   Pacing,
 	/// Mount budget shared by all syncs and fits in a frame.
 	fill:                     Filling,
 	/// The view comes back into sight ([`View::returned`]), until the end
@@ -2027,6 +2027,22 @@ pub struct Transcript {
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
 	pub thoughts:             HashMap<String, thoughts::Chain>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Pacing {
+	visible: bool,
+	hidden:  bool,
+}
+
+impl Transcript {
+	pub(crate) const fn paced(&self, visible: bool) -> bool {
+		if visible {
+			self.pacing.visible
+		} else {
+			self.pacing.hidden
+		}
+	}
 }
 
 /// The program's `reveal` and `scroll` requests as handled, and the host
@@ -2421,6 +2437,8 @@ pub(crate) struct Blocks {
 	replayed_through:      u64,
 	/// The blocks' content as their estimates count it.
 	wraps:                 Wraps,
+	/// Columns and line height used by the current units' estimates.
+	estimated:             Option<(usize, f32)>,
 	/// Each block's previous child index and [`decor_sig`], by id.
 	sigs:                  HashMap<Arc<str>, (usize, u64)>,
 	/// Earliest child-list or signature change not yet read by the fold.
@@ -2472,6 +2490,7 @@ impl Blocks {
 			conversation:     false,
 			replayed_through: 0,
 			wraps:            Wraps::default(),
+			estimated:        None,
 			sigs:             HashMap::default(),
 			dirty_from:       None,
 			prompts:          queries::Prompts::default(),

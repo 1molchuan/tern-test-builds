@@ -2386,13 +2386,13 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	}
 	if doc.spell_checker().is_some() {
 		if name.is("spellcheck") {
-			spelling_changed(doc, node, SpellScope::Below);
+			doc.spellcheck_changed(node);
 		} else if tag.is_text_field()
 			&& ["type", "readonly", "disabled"]
 				.iter()
 				.any(|attr| name.is(attr))
 		{
-			spelling_changed(doc, node, SpellScope::Field);
+			doc.recheck_field_spelling(node);
 		}
 	}
 	let metadata =
@@ -2438,49 +2438,6 @@ fn direction_changed(doc: &mut Document, root: NodeId, name: Atom) {
 		if n.tag().is_some_and(Tag::is_text_field) {
 			doc.relayout(id);
 		}
-	}
-}
-
-/// The text fields an attribute decides the spell checking of
-/// ([`spelling_changed`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SpellScope {
-	/// The field carrying it (`type`, `readonly`, `disabled`).
-	Field,
-	/// The fields at and below the element carrying it (`spellcheck`
-	/// inherits).
-	Below,
-}
-
-/// Which text fields are spell-checked may have changed with an attribute
-/// of `node`, for the fields in `scope`.
-///
-/// [`Document::recheck_spelling`] walks every node of the document, so it
-/// runs only when one of those fields is checked after the change: it may
-/// hold misspellings to check again, or have focus. A field the change
-/// leaves unchecked only repaints, which is all a recheck does for it (its
-/// marks stop showing; nothing is queued for a field that is not checked),
-/// and a change that reaches no text field does nothing (an input mounted
-/// with `spellcheck="false"` scans nothing).
-fn spelling_changed(doc: &mut Document, node: NodeId, scope: SpellScope) {
-	let mut fields: SmallVec<[NodeId; 4]> = SmallVec::new();
-	let mut stack: SmallVec<[NodeId; 16]> = SmallVec::new();
-	stack.push(node);
-	while let Some(id) = stack.pop() {
-		let n = &doc.nodes[id];
-		if n.tag().is_some_and(|tag| tag.is_text_field()) {
-			fields.push(id);
-		}
-		if scope == SpellScope::Below {
-			stack.extend_from_slice(&n.children);
-		}
-	}
-	if fields.iter().any(|&field| doc.spellchecks(field)) {
-		doc.recheck_spelling();
-		return;
-	}
-	for field in fields {
-		doc.mark_paint(field);
 	}
 }
 
@@ -5913,9 +5870,7 @@ mod incremental {
 		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0, "came back with it");
 	}
 
-	/// An attribute that decides spell checking re-checks the document only
-	/// for a field it leaves checked: one mounted unchecked, or a wrapper
-	/// without fields, queues nothing for the fields checked elsewhere.
+	/// A field being mounted or re-enabled doesn't recheck other fields.
 	#[test]
 	fn spelling_attributes_recheck_only_for_checked_fields() {
 		let mut doc = doc_with("");
@@ -5943,6 +5898,39 @@ mod incremental {
 		assert!(queued(&mut doc).is_empty());
 		doc.set_attr(checked, "spellcheck", "true");
 		assert_eq!(queued(&mut doc), [checked], "checked again");
+		doc.remove_attr(quiet, "spellcheck");
+		assert!(queued(&mut doc).is_empty(), "never focused");
+		doc.focus(quiet);
+		assert_eq!(queued(&mut doc), [quiet]);
+		doc.set_attr(checked, "type", "password");
+		doc.remove_attr(checked, "type");
+		assert_eq!(queued(&mut doc), [checked], "only the field changing type");
+	}
+
+	#[test]
+	fn inherited_spellcheck_reaches_checked_and_focused_fields_up_to_overrides() {
+		let mut doc = doc_with("");
+		doc.set_spell_checker(Some(Arc::new(NoMisspellings)));
+		let body = doc.body();
+		let wrap = el(&mut doc, body, Tag::Div, "");
+		let inherited = el(&mut doc, wrap, Tag::Textarea, "");
+		doc.set_attr(inherited, "spellcheck", "invalid");
+		let override_root = el(&mut doc, wrap, Tag::Div, "");
+		doc.set_attr(override_root, "spellcheck", "true");
+		let independent = el(&mut doc, override_root, Tag::Input, "");
+		let focused = el(&mut doc, wrap, Tag::Input, "");
+		restyle(&mut doc);
+		doc.focus(inherited);
+		doc.focus(independent);
+		doc.check_spelling_now();
+		doc.set_attr(wrap, "spellcheck", "false");
+		doc.focus(focused);
+		assert!(doc.take_spell_requests().is_empty());
+		doc.remove_attr(wrap, "spellcheck");
+		let queued = doc.take_spell_requests();
+		assert_eq!(queued.len(), 2);
+		assert!(queued.iter().any(|r| r.field == inherited));
+		assert!(queued.iter().any(|r| r.field == focused));
 	}
 
 	/// Presentational hints re-run the cascade when their attribute changes

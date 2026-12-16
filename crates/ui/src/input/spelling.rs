@@ -32,6 +32,7 @@
 
 use std::{ops::Range, sync::Arc};
 
+use smallvec::SmallVec;
 use stencil_color::Rgba;
 
 use super::field;
@@ -306,20 +307,51 @@ impl Document {
 		let spellcheck = Atom::new("spellcheck");
 		let mut at = Some(field);
 		while let Some(node) = at {
-			let n = self.node(node);
-			// Read the raw value: `spellcheck={false}` is stored as
-			// `Bool(false)`, which attribute lookups treat as absent.
-			let state = n
-				.attrs
-				.iter()
-				.find(|(name, _)| *name == spellcheck)
-				.and_then(|(_, value)| spellcheck_state(value));
-			if let Some(on) = state {
+			if let Some(on) = self.explicit_spellcheck(node, spellcheck) {
 				return on;
 			}
-			at = n.parent;
+			at = self.node(node).parent;
 		}
 		true
+	}
+
+	fn explicit_spellcheck(&self, node: NodeId, spellcheck: Atom) -> Option<bool> {
+		// Read the raw value: `spellcheck={false}` is stored as
+		// `Bool(false)`, which attribute lookups treat as absent.
+		self
+			.node(node)
+			.attrs
+			.iter()
+			.find(|(name, _)| *name == spellcheck)
+			.and_then(|(_, value)| spellcheck_state(value))
+	}
+
+	/// An inherited `spellcheck` changed. A nearer valid value shields its
+	/// whole subtree; an invalid one still inherits.
+	pub(crate) fn spellcheck_changed(&mut self, root: NodeId) {
+		let spellcheck = Atom::new("spellcheck");
+		let mut stack: SmallVec<[NodeId; 16]> = SmallVec::new();
+		stack.push(root);
+		while let Some(node) = stack.pop() {
+			if node != root && self.explicit_spellcheck(node, spellcheck).is_some() {
+				continue;
+			}
+			if self.node(node).tag().is_some_and(|tag| tag.is_text_field()) {
+				self.recheck_field_spelling(node);
+			}
+			stack.extend_from_slice(self.children(node));
+		}
+	}
+
+	/// An attribute changed this field's eligibility. Hide marks if it
+	/// stopped checking; start checking on focus, never on creation.
+	pub(crate) fn recheck_field_spelling(&mut self, node: NodeId) {
+		if self.node(node).input.field().spelling.is_some() {
+			self.mark_paint(node);
+		} else if self.focused() != Some(node) {
+			return;
+		}
+		request(self, node);
 	}
 
 	/// Installs the spelling service (`None` turns spell checking off and
@@ -336,7 +368,7 @@ impl Document {
 	}
 
 	/// Queues a new check of every field checked so far and of the focused
-	/// one (after the dictionary or the `spellcheck` attributes changed);
+	/// one (after the dictionary or checker changed);
 	/// without a checker, drops every mark.
 	pub fn recheck_spelling(&mut self) {
 		let on = self.input.spelling.checker.is_some();

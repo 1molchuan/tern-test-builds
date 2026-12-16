@@ -165,24 +165,34 @@ pub(super) fn reconcile(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slot: Nod
 		place_mounted(cx.ui, cx.st, slot, &m.kids);
 		return;
 	}
-	// A long child list (a streaming list growing by one) asks by set
-	// rather than scanning every new id per old child.
-	let live: Option<HashSet<&str>> =
-		(ids.len() > LINEAR_LOOKUP).then(|| ids.iter().map(|id| &**id).collect());
-	m.kids.retain(|old| {
-		let kept = live
-			.as_ref()
-			.map_or_else(|| ids.iter().any(|id| **id == **old), |live| live.contains(old.as_str()));
-		if !kept {
-			release(cx.ui, cx.st, cx.surface.doc(), old, node.id());
-		}
-		kept
-	});
+	release_missing(cx, node, &m.kids, ids);
 	cx.place_children_into(slot, ids, &mut m.kids);
 }
 
-/// The most entries [`place`] and [`reconcile`] scan per lookup before they
-/// build a set instead.
+/// A streamed edit usually keeps all the children or appends to them.
+/// Kinds placing their own children (messages, cards, tools) reconcile
+/// on every edit below them, not just when the child list changes.
+fn release_missing<S: AsRef<str>>(cx: &mut Cx<'_>, node: &Node, old: &[String], ids: &[S]) {
+	let prefix = old
+		.iter()
+		.zip(ids)
+		.take_while(|&(a, b)| a.as_str() == b.as_ref())
+		.count();
+	let old = &old[prefix..];
+	let live: Option<HashSet<&str>> =
+		(old.len().min(ids.len()) > LINEAR_LOOKUP).then(|| ids.iter().map(AsRef::as_ref).collect());
+	for id in old {
+		let kept = live.as_ref().map_or_else(
+			|| ids.iter().any(|kid| kid.as_ref() == id.as_str()),
+			|live| live.contains(id.as_str()),
+		);
+		if !kept {
+			release(cx.ui, cx.st, cx.surface.doc(), id, node.id());
+		}
+	}
+}
+
+/// Scan short lists directly; use a set for repeated lookups in longer ones.
 const LINEAR_LOOKUP: usize = 16;
 
 impl Mounted {
@@ -338,11 +348,7 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 				std::mem::take(&mut m.kids)
 			};
 			kinds::render(cx, node, &mut m, pass);
-			for kid in old {
-				if !m.kids.contains(&kid) {
-					release(cx.ui, cx.st, cx.surface.doc(), &kid, id);
-				}
-			}
+			release_missing(cx, node, &old, &m.kids);
 		},
 		Children::None => {
 			if props {
