@@ -180,6 +180,19 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 	/// A binding layout.
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<B::Layout, Error>;
 
+	/// [`Self::prefetch_pipeline`] starts compiles ahead: batches call it
+	/// only where it does, sparing the others a pass for nothing.
+	const PREFETCHES: bool = false;
+
+	/// Starts compiling what [`Self::pipeline`] of `desc` needs without
+	/// waiting for it, so a batch's compiles run at once and its builds
+	/// find them done or in flight. Called from several threads at once
+	/// where [`Caps::parallel_pipelines`] and [`Self::PREFETCHES`]; does
+	/// nothing where compiles cannot start ahead.
+	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, B>) {
+		let _ = desc;
+	}
+
 	/// A render pipeline, compiled before it returns. Called from several
 	/// threads at once where [`Caps::parallel_pipelines`].
 	fn pipeline(&self, desc: &PipelineDesc<'_, B>) -> Result<B::Pipeline, Error>;

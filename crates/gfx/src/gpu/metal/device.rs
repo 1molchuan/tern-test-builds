@@ -13,7 +13,7 @@ use std::{
 use objc2::{
 	available,
 	rc::{Retained, autoreleasepool},
-	runtime::ProtocolObject,
+	runtime::{NSObjectProtocol, ProtocolObject},
 };
 use objc2_metal::{
 	MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
@@ -318,6 +318,16 @@ impl Device {
 					detail = raw.name().to_string()
 				))
 			})?;
+			// A launch whose shader cache misses compiles dozens of libraries
+			// at once, and Metal's compiler runs only a few at a time unless
+			// told to use more threads (from macOS 13.3, iOS 16.4).
+			if raw.respondsToSelector(objc2::sel!(setShouldMaximizeConcurrentCompilation:)) {
+				raw.setShouldMaximizeConcurrentCompilation(true);
+				tracing::debug!(
+					tasks = raw.maximumConcurrentCompilationTaskCount(),
+					"Metal compiles concurrently"
+				);
+			}
 			// Only macOS has managed storage: the iOS simulator's device,
 			// which says it has no unified memory, takes shared buffers too.
 			let unified = raw.hasUnifiedMemory() || cfg!(not(target_os = "macos"));
@@ -575,6 +585,8 @@ impl Shared {
 }
 
 impl backend::Device<Metal> for Device {
+	const PREFETCHES: bool = true;
+
 	fn background(&self) -> Option<Self> {
 		// Graphics queues have no public priority setting. The worker's CPU
 		// QoS and its one-tile completion gate bound interference instead.
@@ -615,6 +627,10 @@ impl backend::Device<Metal> for Device {
 
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Layout, Error> {
 		Layout::new(desc)
+	}
+
+	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, Metal>) {
+		autoreleasepool(|_| Pipeline::prefetch(&self.shared, desc));
 	}
 
 	fn pipeline(&self, desc: &PipelineDesc<'_, Metal>) -> Result<Pipeline, Error> {

@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - Opening the Files pane, switching repositories or browsing Git history could stall Tern on slow drives and in large checkouts
 - Opening a file or link in another app could freeze Tern while macOS or Windows waited for that app to respond
 - Less stuttering when graphics work backs up on Linux and Windows
+- Opening Tern’s first window could take a couple of seconds longer after an update or when the system had discarded its compiled shaders
 - Board blocks on a remote host failed to open with “no such board block”, and New board block from Windows put the task file at a wrong path on Linux and macOS hosts
 
 #### omp & agent chats

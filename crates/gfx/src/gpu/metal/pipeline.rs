@@ -1,5 +1,11 @@
 //! Shaders, layouts and render pipelines: WGSL translated to MSL with the
 //! slots a layout assigns, compiled by the device's Metal compiler.
+//!
+//! Each function compiles once however many pipelines ask for it: the
+//! first asker translates it and hands it to Metal's compiler without
+//! waiting, and every asker waits only once it needs the function. So on
+//! a shader cache miss a pipeline's two functions compile at once, and so
+//! do a batch's ([`Pipeline::prefetch`]).
 
 use std::{
 	collections::{BTreeMap, hash_map},
@@ -7,20 +13,25 @@ use std::{
 	sync::{Arc, OnceLock},
 };
 
+use block2::RcBlock;
 use naga::{
 	ShaderStage,
 	back::msl::{self, BindSamplerTarget, BindTarget, EntryPointResources},
 	proc::{BoundsCheckPolicies, BoundsCheckPolicy},
 };
-use objc2::{available, rc::Retained, runtime::ProtocolObject};
-use objc2_foundation::{NSString, ns_string};
+use objc2::{
+	available,
+	rc::{Retained, autoreleasepool},
+	runtime::ProtocolObject,
+};
+use objc2_foundation::{NSError, NSString, ns_string};
 use objc2_metal::{
 	MTLBlendFactor, MTLBlendOperation, MTLCompileOptions, MTLCullMode, MTLDepthStencilState,
 	MTLDevice, MTLFunction, MTLLanguageVersion, MTLLibrary, MTLPixelFormat, MTLPrimitiveType,
 	MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLVertexDescriptor, MTLVertexFormat,
 	MTLVertexStepFunction,
 };
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
@@ -207,8 +218,45 @@ impl Layout {
 /// A stage's function, and the group and entry of each runtime-sized array
 /// it reads, in the order of its sizes buffer.
 type Compiled = (Retained<ProtocolObject<dyn MTLFunction>>, Option<SizedArrays>);
-type Flight = OnceLock<Result<Compiled, Error>>;
 type ConstantKey = (Box<str>, u64);
+
+/// One compile of a function, which every caller asking for it while it
+/// runs shares: a failed translation or Metal's completion handler settles
+/// it, and callers wait for that only once they need the function.
+#[derive(Default)]
+struct Flight {
+	/// The outcome, once settled.
+	result:  OnceLock<Result<Compiled, Error>>,
+	/// Held while checking for the outcome before sleeping, and while
+	/// announcing it, so no waiter misses the wake.
+	waiting: Mutex<()>,
+	/// Wakes the callers waiting for the outcome.
+	settled: Condvar,
+}
+
+impl Flight {
+	/// Stores the outcome and wakes every caller waiting for it.
+	fn settle(&self, result: Result<Compiled, Error>) {
+		let first = self.result.set(result);
+		debug_assert!(first.is_ok(), "a flight settles once");
+		let _waiting = self.waiting.lock();
+		self.settled.notify_all();
+	}
+
+	/// The outcome, waiting for it while the compile runs.
+	fn wait(&self) -> Result<Compiled, Error> {
+		if let Some(result) = self.result.get() {
+			return result.clone();
+		}
+		let mut waiting = self.waiting.lock();
+		loop {
+			if let Some(result) = self.result.get() {
+				return result.clone();
+			}
+			self.settled.wait(&mut waiting);
+		}
+	}
+}
 
 /// A borrowed specialization key. Like `Wgsl::stage`, use the last value for
 /// each name. Strictly sorted inputs need no duplicate search.
@@ -268,9 +316,13 @@ impl<'a> Constants<'a> {
 	}
 }
 
-/// Indexed by the device's registry ID, MSL version, stage and a content hash.
-/// Lookups check equality inside the bucket without allocating an owned key.
-type Functions = HashMap<(u64, MTLLanguageVersion, ShaderStage, u64), SmallVec<[Cached; 1]>>;
+/// A function's device registry ID, MSL version, stage and content hash.
+type Key = (u64, MTLLanguageVersion, ShaderStage, u64);
+
+/// Indexed by [`Key`]. Lookups check equality inside the bucket without
+/// allocating an owned key. Holds compiled and compiling functions; a
+/// failed compile leaves before it settles, so later calls retry it.
+type Functions = HashMap<Key, SmallVec<[Cached; 1]>>;
 
 struct Cached {
 	entry:     Box<str>,
@@ -303,9 +355,11 @@ impl Shader {
 		Ok(Self(Arc::new(Module { label: label.into(), wgsl, functions: Mutex::default() })))
 	}
 
-	/// The function of `entry` for `stage` with `constants`, its resources
-	/// at the slots of `slots`, and the runtime-sized arrays it reads.
-	fn function(
+	/// The compile of the function of `entry` for `stage` with `constants`,
+	/// its resources at the slots of `slots`, started now unless it is
+	/// compiled or in flight. Its flight gives the function and the
+	/// runtime-sized arrays it reads.
+	fn start(
 		&self,
 		raw: &ProtocolObject<dyn MTLDevice>,
 		version: MTLLanguageVersion,
@@ -313,7 +367,7 @@ impl Shader {
 		entry: &str,
 		constants: &[(&str, f64)],
 		slots: &Arc<Slots>,
-	) -> Result<Compiled, Error> {
+	) -> Arc<Flight> {
 		let constants = Constants::new(constants);
 		let fingerprint = stencil_hash::hash((entry, slots.fingerprint, constants.fingerprint()));
 		let key = (raw.registryID(), version, stage, fingerprint);
@@ -325,51 +379,50 @@ impl Shader {
 					&& (Arc::ptr_eq(&cached.slots, slots) || cached.slots.as_ref() == slots.as_ref())
 					&& constants.matches(&cached.constants)
 			}) {
-				if let Some(Ok(compiled)) = cached.flight.get() {
-					return Ok(compiled.clone());
-				}
-				Arc::clone(&cached.flight)
-			} else {
-				let flight = Arc::new(Flight::new());
-				bucket.push(Cached {
-					entry:     entry.into(),
-					slots:     Arc::clone(slots),
-					constants: constants.owned(),
-					flight:    Arc::clone(&flight),
-				});
-				flight
+				return Arc::clone(&cached.flight);
 			}
+			let flight = Arc::new(Flight::default());
+			bucket.push(Cached {
+				entry:     entry.into(),
+				slots:     Arc::clone(slots),
+				constants: constants.owned(),
+				flight:    Arc::clone(&flight),
+			});
+			flight
 		};
+		if let Err(error) = self.compile(raw, key, entry, constants.values, slots, &flight) {
+			self.fail(key, &flight, error);
+		}
 		flight
-			.get_or_init(|| {
-				let result = self.compile(raw, version, stage, entry, constants.values, slots);
-				if result.is_err() {
-					// Waiters see this attempt's diagnostic, but later calls may
-					// retry.
-					if let hash_map::Entry::Occupied(mut bucket) = self.0.functions.lock().entry(key) {
-						bucket
-							.get_mut()
-							.retain(|cached| !Arc::ptr_eq(&cached.flight, &flight));
-						if bucket.get().is_empty() {
-							bucket.remove();
-						}
-					}
-				}
-				result
-			})
-			.clone()
 	}
 
-	/// Prepare and compile a cache miss outside the cache lock.
+	/// Settles `flight` with `error` once it left the cache: its waiters see
+	/// this attempt's diagnostic, and later calls compile it again.
+	fn fail(&self, key: Key, flight: &Arc<Flight>, error: Error) {
+		if let hash_map::Entry::Occupied(mut bucket) = self.0.functions.lock().entry(key) {
+			bucket
+				.get_mut()
+				.retain(|cached| !Arc::ptr_eq(&cached.flight, flight));
+			if bucket.get().is_empty() {
+				bucket.remove();
+			}
+		}
+		flight.settle(Err(error));
+	}
+
+	/// Translates a cache miss outside the cache lock and hands its MSL to
+	/// Metal's compiler, whose completion handler settles `flight`; the
+	/// translation's error otherwise.
 	fn compile(
 		&self,
 		raw: &ProtocolObject<dyn MTLDevice>,
-		version: MTLLanguageVersion,
-		stage: ShaderStage,
+		key: Key,
 		entry: &str,
 		constants: &[(&str, f64)],
 		slots: &Slots,
-	) -> Result<Compiled, Error> {
+		flight: &Arc<Flight>,
+	) -> Result<(), Error> {
+		let (_, version, stage, _) = key;
 		let label = &self.0.label;
 		let (module, info) = self.0.wgsl.stage(stage, entry, constants)?;
 		let index = if stage == ShaderStage::Vertex {
@@ -409,27 +462,87 @@ impl Shader {
 		if available!(macos = 11.0, ios = 13.0) {
 			compile.setPreserveInvariance(true);
 		}
-		let library = raw
-			.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&compile))
-			.map_err(|error| {
-				tracing::debug!(shader = %label, entry, %source, "MSL Metal rejected");
-				Error::Gpu(stencil_i18n::tr!(
-					"error.shader_2",
-					label = label.to_string(),
-					entry = entry.to_string(),
-					detail_3 = error.localizedDescription().to_string()
-				))
-			})?;
-		let function = library
-			.newFunctionWithName(&NSString::from_str(&name))
-			.ok_or_else(|| {
-				Error::Gpu(stencil_i18n::tr!(
-					"error.shader_no_function",
-					label = label.to_string(),
-					name = name.clone()
-				))
-			})?;
-		Ok((function, sized))
+		let msl = NSString::from_str(&source);
+		let compiling = Compiling {
+			shader: self.clone(),
+			key,
+			flight: Arc::clone(flight),
+			entry: entry.into(),
+			name,
+			source,
+			sized,
+		};
+		let handler =
+			RcBlock::new(move |library: *mut ProtocolObject<dyn MTLLibrary>, error: *mut NSError| {
+				// SAFETY: Metal passes the new library, else the error, each
+				// alive for the call.
+				let (library, error) = unsafe { (library.as_ref(), error.as_ref()) };
+				autoreleasepool(|_| compiling.finish(library, error));
+			});
+		// SAFETY: `handler` is a valid block. Metal copies it (retaining it
+		// and what it holds, past the device's last handle) and calls it
+		// once, on a thread of its own: what it holds crosses threads
+		// (`Compiling` is `Send + Sync`).
+		unsafe {
+			raw.newLibraryWithSource_options_completionHandler(
+				&msl,
+				Some(&compile),
+				RcBlock::as_ptr(&handler),
+			);
+		}
+		Ok(())
+	}
+}
+
+/// What Metal's completion handler needs to settle a function's flight.
+struct Compiling {
+	shader: Shader,
+	key:    Key,
+	flight: Arc<Flight>,
+	entry:  Box<str>,
+	/// The name MSL gives the entry point.
+	name:   String,
+	/// The MSL, logged when Metal rejects it.
+	source: String,
+	sized:  Option<SizedArrays>,
+}
+
+/// The completion handler holding a [`Compiling`] runs on Metal's threads.
+const _: () = {
+	const fn crosses_threads<T: Send + Sync>() {}
+	crosses_threads::<Compiling>();
+};
+
+impl Compiling {
+	/// Settles the flight with the entry point's function from `library`,
+	/// else with Metal's `error`.
+	fn finish(&self, library: Option<&ProtocolObject<dyn MTLLibrary>>, error: Option<&NSError>) {
+		let label = &self.shader.0.label;
+		let entry = &*self.entry;
+		let function = if let Some(library) = library {
+			library
+				.newFunctionWithName(&NSString::from_str(&self.name))
+				.ok_or_else(|| {
+					Error::Gpu(stencil_i18n::tr!(
+						"error.shader_no_function",
+						label = label.to_string(),
+						name = self.name.clone()
+					))
+				})
+		} else {
+			let source = &self.source;
+			tracing::debug!(shader = %label, entry, %source, "MSL Metal rejected");
+			Err(Error::Gpu(stencil_i18n::tr!(
+				"error.shader_2",
+				label = label.to_string(),
+				entry = entry.to_string(),
+				detail_3 = error.map_or_default(|error| error.localizedDescription().to_string())
+			)))
+		};
+		match function {
+			Ok(function) => self.flight.settle(Ok((function, self.sized.clone()))),
+			Err(error) => self.shader.fail(self.key, &self.flight, error),
+		}
 	}
 }
 
@@ -569,6 +682,12 @@ impl fmt::Debug for Pipeline {
 	}
 }
 
+/// Whether the vertex stage's argument table holds `desc`'s vertex buffers
+/// after the buffers its layout binds.
+fn fits_buffers(desc: &PipelineDesc<'_, Metal>) -> bool {
+	usize::from(desc.layout.0.buffers[VERTEX]) + desc.buffers.len() <= usize::from(MAX_BUFFERS)
+}
+
 /// The index of `depth`'s state in [`Shared::depth_states`].
 pub(super) const fn depth_index(depth: DepthState) -> usize {
 	(matches!(depth.compare, Compare::Always) as usize) * 2 + depth.write as usize
@@ -624,6 +743,34 @@ fn vertex_descriptor(buffers: &[VertexLayout<'_>]) -> Retained<MTLVertexDescript
 }
 
 impl Pipeline {
+	/// Starts compiling the functions `desc`'s pipeline needs, unless they
+	/// are compiled or in flight, without waiting for them: a batch has
+	/// every compile in flight before any of its builds waits on one.
+	pub(super) fn prefetch(shared: &Shared, desc: &PipelineDesc<'_, Metal>) {
+		if !fits_buffers(desc) {
+			return;
+		}
+		Self::start(shared, desc);
+	}
+
+	/// The flights of `desc`'s vertex and fragment functions, both started.
+	fn start(shared: &Shared, desc: &PipelineDesc<'_, Metal>) -> [Arc<Flight>; 2] {
+		let slots = &desc.layout.0;
+		[
+			desc
+				.shader
+				.start(&shared.raw, shared.msl, ShaderStage::Vertex, desc.vertex, &[], slots),
+			desc.shader.start(
+				&shared.raw,
+				shared.msl,
+				ShaderStage::Fragment,
+				desc.fragment,
+				desc.constants,
+				slots,
+			),
+		]
+	}
+
 	/// The pipeline `desc` describes, compiled now.
 	pub(super) fn new(shared: &Shared, desc: &PipelineDesc<'_, Metal>) -> Result<Self, Error> {
 		let slots = &desc.layout.0;
@@ -634,25 +781,13 @@ impl Pipeline {
 				error = error
 			))
 		};
-		if usize::from(slots.buffers[VERTEX]) + desc.buffers.len() > usize::from(MAX_BUFFERS) {
+		if !fits_buffers(desc) {
 			return Err(fail("its bindings and vertex buffers pass 31 buffers".to_owned()));
 		}
-		let (vertex, vertex_sized) = desc.shader.function(
-			&shared.raw,
-			shared.msl,
-			ShaderStage::Vertex,
-			desc.vertex,
-			&[],
-			slots,
-		)?;
-		let (fragment, fragment_sized) = desc.shader.function(
-			&shared.raw,
-			shared.msl,
-			ShaderStage::Fragment,
-			desc.fragment,
-			desc.constants,
-			slots,
-		)?;
+		// Both stages compile at once; the vertex stage's error comes first.
+		let [vertex, fragment] = Self::start(shared, desc);
+		let (vertex, vertex_sized) = vertex.wait()?;
+		let (fragment, fragment_sized) = fragment.wait()?;
 		let raw = MTLRenderPipelineDescriptor::new();
 		raw.setVertexFunction(Some(&vertex));
 		raw.setFragmentFunction(Some(&fragment));
@@ -778,8 +913,9 @@ mod tests {
 			let equivalent_slots = Arc::new(Slots::place(&[&entries]).unwrap());
 
 			for _ in 0..2 {
-				let failed =
-					shader.function(&raw, version, ShaderStage::Fragment, "missing", &[], &slots);
+				let failed = shader
+					.start(&raw, version, ShaderStage::Fragment, "missing", &[], &slots)
+					.wait();
 				assert_eq!(
 					failed.err(),
 					Some(Error::Gpu("shader has no Fragment entry point `missing`".to_owned()))
@@ -793,26 +929,30 @@ mod tests {
 					.spawn_scoped(scope, || {
 						autoreleasepool(|_| {
 							ready.wait();
-							shader.function(
-								&raw,
-								version,
-								ShaderStage::Fragment,
-								"fs",
-								&[("GAIN", 1.0), ("BIAS", 0.0), ("GAIN", 2.0)],
-								&equivalent_slots,
-							)
+							shader
+								.start(
+									&raw,
+									version,
+									ShaderStage::Fragment,
+									"fs",
+									&[("GAIN", 1.0), ("BIAS", 0.0), ("GAIN", 2.0)],
+									&equivalent_slots,
+								)
+								.wait()
 						})
 					})
 					.unwrap();
 				ready.wait();
-				let first = shader.function(
-					&raw,
-					version,
-					ShaderStage::Fragment,
-					"fs",
-					&[("BIAS", 0.0), ("GAIN", 2.0)],
-					&slots,
-				);
+				let first = shader
+					.start(
+						&raw,
+						version,
+						ShaderStage::Fragment,
+						"fs",
+						&[("BIAS", 0.0), ("GAIN", 2.0)],
+						&slots,
+					)
+					.wait();
 				(first.unwrap(), worker.join().unwrap().unwrap())
 			});
 			assert_eq!(Retained::as_ptr(&first.0), Retained::as_ptr(&concurrent.0));
@@ -823,7 +963,7 @@ mod tests {
 
 			if version > MTLLanguageVersion::Version2_1 {
 				let older = shader
-					.function(
+					.start(
 						&raw,
 						MTLLanguageVersion::Version2_1,
 						ShaderStage::Fragment,
@@ -831,6 +971,7 @@ mod tests {
 						&[("BIAS", 0.0), ("GAIN", 2.0)],
 						&slots,
 					)
+					.wait()
 					.unwrap();
 				assert!(!Arc::ptr_eq(&sized.entries, &older.1.unwrap().entries));
 			}
