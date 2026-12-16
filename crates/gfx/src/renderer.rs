@@ -502,9 +502,10 @@ pub struct Pipelines {
 	/// [`Self::blit`]'s copy blended over what the final pass holds, for the
 	/// fragment canvases it draws itself, by drawable format and samples.
 	blit_over:                HashMap<(Format, u32), gpu::Pipeline>,
-	/// The pipelines of the registered filter passes, by
-	/// [`FilterKind::slot`].
-	filters:                  Vec<gpu::Pipeline>,
+	/// The registered filter passes this renderer has synced
+	/// ([`Self::sync_custom`]), by [`FilterKind::slot`]: the slots in
+	/// [`Warm::filters`], shared by every renderer on the device.
+	filters:                  Vec<Arc<CustomFilter>>,
 	pub(crate) sampler:       gpu::Sampler,
 	/// Where [`Self::blit`], [`Self::blit_over`] and
 	/// [`Self::prepare_drawable`] find what they build: shared by every
@@ -534,6 +535,56 @@ struct Warm {
 	/// Pipelines drawing straight into a drawable, by format and sample
 	/// count.
 	rasters: Mutex<HashMap<(Format, u32), Built<Raster>>>,
+	/// Every registered filter pass with a slot, by [`FilterKind::slot`]:
+	/// [`Pipelines::sync_custom`] appends the ones registered since and
+	/// starts building them.
+	filters: Mutex<Vec<Arc<CustomFilter>>>,
+}
+
+/// A registered filter pass and its pipeline, built once by whichever needs
+/// it first: the background build [`Pipelines::sync_custom`] starts, or a
+/// frame drawing the pass ([`Pipelines::filter`]), which waits for a build
+/// in flight rather than compiling it again.
+#[derive(Debug)]
+struct CustomFilter {
+	label:    &'static str,
+	wgsl:     Cow<'static, str>,
+	spatial:  bool,
+	pipeline: OnceLock<gpu::Pipeline>,
+}
+
+impl CustomFilter {
+	/// The pass's pipeline, drawing with `layout` ([`Pipelines`]'s filter
+	/// layout): built now unless it is or is being built.
+	fn pipeline(&self, device: &gpu::Device, layout: &gpu::Layout) -> &gpu::Pipeline {
+		self.pipeline.get_or_init(|| {
+			let label = self.label;
+			let _span = tracing::debug_span!("custom_filter", label).entered();
+			let head = if self.spatial {
+				SPATIAL_FILTER_SOURCE
+			} else {
+				FILTER_SOURCE
+			};
+			let module = shader(
+				device,
+				label,
+				&format!("{head}\n{}\n{}", self.wgsl, include_str!("shaders/filter_custom.wgsl")),
+			);
+			let spec = Spec {
+				label,
+				layout,
+				module: &module,
+				vs: "vs_full",
+				fs: "fs_custom",
+				format: TARGET_FORMAT,
+				blend: None,
+				topology: Topology::Triangles,
+				samples: 1,
+				pathless: false,
+			};
+			device.pipeline(&spec.desc())
+		})
+	}
 }
 
 /// The slot of `key`, empty when new.
@@ -1009,16 +1060,19 @@ impl Spec<'_> {
 	}
 }
 
-/// Append in registration order. Each paint includes the entire primitive
-/// shader, so serial FXC calls would add all their compile times to startup.
+/// Append in registration order, built at once where the API builds
+/// pipelines in parallel ([`Caps::parallel_pipelines`]). Each paint includes
+/// the entire primitive shader, so serial compiles (seconds of FXC on
+/// Direct3D 11, the shader compiler service on a cold Metal cache) would add
+/// all their times to the frame that registers them.
 fn extend_custom<T: Send>(
 	device: &gpu::Device,
 	pipelines: &mut Vec<gpu::Pipeline>,
 	kinds: Vec<T>,
 	build: impl Fn(&gpu::Device, T) -> gpu::Pipeline + gpu::Threaded,
 ) {
-	#[cfg(windows)]
-	if kinds.len() > 1 && device.info().api == gpu::Api::Direct3D11 {
+	#[cfg(native)]
+	if kinds.len() > 1 && device.caps().parallel_pipelines {
 		let mut built = vec![None; kinds.len()];
 		stencil_thread::fan_out(
 			stencil_thread::Qos::Interactive,
@@ -1036,7 +1090,7 @@ fn extend_custom<T: Send>(
 }
 
 impl Pipelines {
-	/// The built-in pipelines; the registered ones come with
+	/// The built-in pipelines; the registered filters and paints come with
 	/// [`Self::sync_custom`].
 	pub(crate) fn new(device: &gpu::Device) -> Self {
 		let _span = tracing::debug_span!("pipelines").entered();
@@ -1117,48 +1171,63 @@ impl Pipelines {
 		device.bindings(&self.main_layout, 1, &[Bind::Texture(texture)])
 	}
 
-	/// Builds the pipelines of the filter passes and paint kinds registered
-	/// (by any renderer) since the last call.
+	/// Takes up the filter passes and paint kinds registered (by any
+	/// renderer) since the last call: builds the paints' pipelines now, and
+	/// gives each new filter a slot shared by every renderer on the device
+	/// ([`Warm::filters`]) and starts building its pipeline in the
+	/// background (`build_filters`), so only a frame drawing the filter
+	/// waits for it ([`Self::filter`]).
 	pub(crate) fn sync_custom(&mut self, device: &gpu::Device) {
-		let filters = crate::custom::filters_from(self.filters.len());
-		extend_custom(device, &mut self.filters, filters, |device, (label, wgsl, spatial)| {
-			let _span = tracing::debug_span!("custom_filter", label).entered();
-			let head = if spatial {
-				SPATIAL_FILTER_SOURCE
-			} else {
-				FILTER_SOURCE
-			};
-			let module = shader(
-				device,
-				label,
-				&format!("{head}\n{wgsl}\n{}", include_str!("shaders/filter_custom.wgsl")),
-			);
-			let spec = Spec {
-				label,
-				layout: &self.filter_layout,
-				module: &module,
-				vs: "vs_full",
-				fs: "fs_custom",
-				format: TARGET_FORMAT,
-				blend: None,
-				topology: Topology::Triangles,
-				samples: 1,
-				pathless: false,
-			};
-			device.pipeline(&spec.desc())
-		});
+		{
+			let mut shared = self.warm.filters.lock();
+			let from = shared.len();
+			shared.extend(crate::custom::filters_from(from).into_iter().map(
+				|(label, wgsl, spatial)| {
+					Arc::new(CustomFilter { label, wgsl, spatial, pipeline: OnceLock::new() })
+				},
+			));
+			self
+				.filters
+				.extend_from_slice(&shared[self.filters.len()..]);
+			#[cfg(native)]
+			self.build_filters(device, &shared[from..]);
+		}
 		self.base.sync_paints(device, &self.main_layout);
 		for raster in self.msaa.iter_mut().chain(&mut self.drawables) {
 			raster.sync_paints(device, &self.main_layout);
 		}
 	}
 
+	/// Starts building the pipelines of `filters`, all at once, each on a
+	/// thread of the user pool, and returns: a frame drawing one waits for
+	/// its build alone ([`Self::filter`]). Not where the API builds one
+	/// pipeline at a time ([`Caps::parallel_pipelines`]): the background
+	/// builds would hold up the frames' own pipelines there, so the first
+	/// frame drawing a filter builds it, as it does on wasm32 (no threads).
+	#[cfg(native)]
+	fn build_filters(&self, device: &gpu::Device, filters: &[Arc<CustomFilter>]) {
+		if filters.is_empty() || !device.caps().parallel_pipelines {
+			return;
+		}
+		let pool = stencil_thread::pool(stencil_thread::Qos::User);
+		for filter in filters {
+			let (filter, device, layout) =
+				(Arc::clone(filter), device.clone(), self.filter_layout.clone());
+			pool.spawn(move || {
+				filter.pipeline(&device, &layout);
+			});
+		}
+	}
+
 	/// The pipeline of a filter pass: the built-in filter shader, or a
-	/// registered filter's (`kind`).
-	pub(crate) fn filter(&self, kind: Option<FilterKind>) -> &gpu::Pipeline {
+	/// registered filter's (`kind`), waiting for its build in flight or
+	/// building it now unless built. A kind registered after this renderer
+	/// last synced ([`Self::sync_custom`], as its frame began) draws with
+	/// the built-in shader.
+	pub(crate) fn filter(&self, device: &gpu::Device, kind: Option<FilterKind>) -> &gpu::Pipeline {
 		kind
 			.and_then(|k| self.filters.get(k.slot()))
-			.unwrap_or(&self.base.filter)
+			.map_or(&self.base.filter, |filter| filter.pipeline(device, &self.filter_layout))
 	}
 
 	/// The liquid glass pass ([`Op::Glass`], `shaders/glass.wgsl`), built
@@ -1249,7 +1318,8 @@ impl Pipelines {
 		self.warm.nodes.get()
 	}
 
-	/// Finish the entire FXC workload before publishing the device. Only
+	/// Finish the entire FXC workload before publishing the device, the
+	/// registered filters' builds ([`Self::sync_custom`]) included. Only
 	/// `center` versus `sample` changes the shader ([`sampled_shader`]);
 	/// neither BGRA versus RGBA nor the exact MSAA count changes it.
 	#[cfg(windows)]
@@ -1257,6 +1327,11 @@ impl Pipelines {
 		let _span = tracing::debug_span!("warm_d3d11").entered();
 		let pipes = self;
 		stencil_thread::pool(stencil_thread::Qos::Interactive).in_place_scope(|scope| {
+			for filter in &pipes.filters {
+				scope.spawn(move |_| {
+					filter.pipeline(device, &pipes.filter_layout);
+				});
+			}
 			scope.spawn(|_| {
 				pipes.graph_filter(device);
 			});
@@ -2343,9 +2418,10 @@ impl Renderer {
 	}
 
 	/// Registers a filter pass for [`Filter::Custom`](crate::Filter::Custom)
-	/// and builds its pipeline here (other renderers build it at their next
-	/// frame). Kinds are process-wide: a label registered before returns its
-	/// kind. Apps call it at startup for their layer effects.
+	/// and starts building its pipeline in the background, shared by every
+	/// renderer on the device (the first frame drawing it waits for it).
+	/// Kinds are process-wide: a label registered before returns its kind.
+	/// Apps call it at startup for their layer effects.
 	pub fn register_filter(&mut self, gpu: &Gpu, desc: FilterDesc) -> FilterKind {
 		let kind = crate::custom::register_filter(desc);
 		shared_mut(&mut self.sh).pipes.sync_custom(&gpu.device);
@@ -3866,7 +3942,7 @@ mod tests {
 		let pipes = &renderer.sh.pipes;
 		warmed(pipes.graph_filter(device));
 		warmed(pipes.glass(device));
-		warmed(&pipes.filters[filter.slot()]);
+		warmed(pipes.filter(device, Some(filter)));
 		warmed(&pipes.turbulence(device).pipeline);
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		let paint = Paint::Custom { kind, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };

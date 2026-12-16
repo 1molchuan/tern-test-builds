@@ -355,8 +355,10 @@ fn next_index(len: usize) -> NonZeroU16 {
 }
 
 /// Registers a filter pass without a renderer: the kind of `desc` (the one
-/// registered under its label, else a new one), whose pipeline every
-/// renderer builds at its next frame.
+/// registered under its label, else a new one).
+///
+/// The next renderer frame starts building its pipeline in the background,
+/// shared by every renderer; a frame that draws it waits for it.
 pub fn register_filter(desc: FilterDesc) -> FilterKind {
 	let mut filters = FILTERS.write();
 	if let Some((entry, kind)) = filters.iter().find(|(e, _)| e.label == desc.label) {

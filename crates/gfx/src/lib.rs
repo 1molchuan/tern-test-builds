@@ -932,17 +932,20 @@ pub fn is_software(kind: gpu::AdapterKind, name: &str) -> bool {
 impl Gpu {
 	/// Builds the built-in render pipelines ahead of the first renderer: the
 	/// thread that opened the device calls it, so a window's first renderer
-	/// does not compile them on the main thread. Then starts building, on a
-	/// pool thread, the copies a frame draws into an 8-bit drawable with (its
-	/// retained canvas, and the fragments composited over it as a scroll or
-	/// a hoisted view first does), which frames would otherwise compile as
-	/// they first need them. Direct3D instead finishes all shader variants
-	/// here: even a single cold FXC invocation can take seconds.
+	/// does not compile them on the main thread. Then starts building in the
+	/// background, without waiting for them, the pipelines of the filters
+	/// registered so far (all at once; only a frame drawing one waits for
+	/// it) and, on a pool thread, the copies a frame draws into an 8-bit
+	/// drawable with (its retained canvas, and the fragments composited over
+	/// it as a scroll or a hoisted view first does), which frames would
+	/// otherwise compile as they first need them. Direct3D instead finishes
+	/// all shader variants and filters here: even a single cold FXC
+	/// invocation can take seconds.
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
-		// Filters registered before the device opened compile here too, so a
-		// window's first renderer (`Self::pipelines`) need not.
+		// Filters registered before the device opened start building here,
+		// in slots every renderer (`Self::pipelines`) shares.
 		pipes.sync_custom(&self.device);
 		#[cfg(windows)]
 		if self.api() == gpu::Api::Direct3D11 {
@@ -963,7 +966,8 @@ impl Gpu {
 	}
 
 	/// A new renderer's pipelines: the shared ones ([`Self::warm`], built now
-	/// if not yet) with the filters and paints registered since.
+	/// if not yet) with the paints registered since and the slots of the
+	/// filters registered since, whose builds start in the background.
 	pub(crate) fn pipelines(&self) -> renderer::Pipelines {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));

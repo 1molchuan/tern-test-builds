@@ -482,7 +482,9 @@ impl Canvas {
 					let mut pass = self.begin_cleared(env, commands, *target, Some(*extent), stamp);
 					passes += 1;
 					match op {
-						Op::Filter { kind, .. } => pass.pipeline(env.sh.pipes.filter(*kind)),
+						Op::Filter { kind, .. } => {
+							pass.pipeline(env.sh.pipes.filter(&self.device, *kind));
+						},
 						Op::Graph { scissor, .. } => {
 							if scissor[2] == 0 || scissor[3] == 0 {
 								// The graph result is still read as transparent.
