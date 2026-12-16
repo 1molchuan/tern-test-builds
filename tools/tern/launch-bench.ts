@@ -6,8 +6,9 @@
 //   bun tools/tern/launch-bench.ts [--runs N] [--mode reopen|cold] [--tabs T] [--bin PATH]
 //
 // Marks: boot (app boot done; Tern's `daemon` inside it = daemon handshake + restore, or
-// the daemon's launch), gpu (device ready, on its own thread), gpu_joined (the window
-// took it), attached, hooks, frame (first frame submitted), interactive.
+// the daemon's launch), gpu (device open, on its own thread), gpu_warm (its built-in
+// pipelines built, which the window waits for), gpu_joined (the window took it), attached,
+// hooks, frame (first frame submitted), interactive.
 //
 // --mode reopen (default): a daemon already runs with a full session (T tabs, every
 //   other one split; default 6), restored by each launch: the warm reopen.

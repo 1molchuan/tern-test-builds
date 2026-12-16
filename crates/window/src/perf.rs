@@ -24,11 +24,12 @@
 //! app's own when it marks it first, as an app may) → app boot (an app may
 //! add its own marks inside it, e.g. `instance`, `settings`, `daemon`
 //! handshake and `ui`) and, on the device thread meanwhile, `gpu` (the device
-//! ready) → `gpu_joined` (the window took the device: later than `gpu` only
-//! when boot won the race), with the platform's milestones in between
-//! (macOS: `appkit` → `menus` → `platform` → `launching` → `window`; Windows:
-//! `window`, [`stencil_platform::set_launch_marker`]) → the renderer built
-//! (`renderer`: its pipelines compiled) → window attached → attach hooks
+//! open) → `gpu_warm` (its built-in pipelines built: the window takes the
+//! device only then) → `gpu_joined` (the window took the device: later than
+//! `gpu_warm` only when boot won the race), with the platform's milestones in
+//! between (macOS: `appkit` → `menus` → `platform` → `launching` → `window`;
+//! Windows: `window`, [`stencil_platform::set_launch_marker`]) → the renderer
+//! built (`renderer`: its pipelines compiled) → window attached → attach hooks
 //! done → first frame submitted (`frame`) → `interactive`: the main thread
 //! back in its run loop taking input after presenting that frame
 //! ([`Perf::turn`]). The log file gets them once then, as `startup` (ms

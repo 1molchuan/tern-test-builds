@@ -195,6 +195,7 @@ fn open_selected_gpu(
 		// on the main thread as the window attaches.
 		if let Ok(gpu) = &gpu {
 			gpu.warm();
+			crate::perf::launch_mark("gpu_warm");
 		}
 		gpu
 	})?;
