@@ -263,8 +263,14 @@ mod tests {
 	/// A frame whose drawing goes to the GPU ahead of its present is timed
 	/// without the wait between the two submissions, also where every pass
 	/// draws nothing (Apple GPUs sample no such render pass).
+	///
+	/// Timed with the wait, the frame would last at least as long as the
+	/// wait; without it, as long as its two passes, which a software GPU
+	/// (lavapipe) runs on CPU threads and stretches past any fixed small
+	/// bound under load.
 	#[test]
 	fn a_frame_presented_after_a_wait_leaves_the_wait_out() {
+		let wait = std::time::Duration::from_millis(100);
 		let gpu = Gpu::new().unwrap();
 		let Some(mut timer) = GpuTimer::new(&gpu) else {
 			return;
@@ -282,7 +288,7 @@ mod tests {
 		}));
 		timer.split(&mut commands, true);
 		gpu.device.submit([commands], None);
-		std::thread::sleep(std::time::Duration::from_millis(100));
+		std::thread::sleep(wait);
 		let mut commands = gpu.device.commands();
 		drop(commands.pass(&PassDesc {
 			stamp: timer.last_pass(false),
@@ -294,6 +300,7 @@ mod tests {
 		timer.collect();
 		let times = timer.take();
 		assert_eq!(times.len(), 1, "the frame is timed: {times:?}");
-		assert!(times[0] < 25.0, "without the 100 ms wait: {times:?}");
+		let wait_ms = wait.as_secs_f64() * 1000.0;
+		assert!(times[0] < wait_ms, "without the {wait_ms} ms wait: {times:?}");
 	}
 }
