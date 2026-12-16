@@ -57,7 +57,8 @@ pub fn text(doc: &Document, node: &Node, out: &mut String) {
 pub fn content(doc: &Document, node: &Node) -> String {
 	let mut value = String::new();
 	text(doc, node, &mut value);
-	value.trim_end().to_owned()
+	value.truncate(value.trim_end().len());
+	value
 }
 
 /// The first shown node at or below `node` (depth first) that passes `test`.

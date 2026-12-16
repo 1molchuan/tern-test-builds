@@ -106,6 +106,8 @@ pub struct Window {
 struct Registry {
 	/// The plugins with a window entry that loaded, by id.
 	plugins:      Vec<WindowPlugin>,
+	/// After a burst, give the next plugin the first turn.
+	next_ready:   usize,
 	/// Every local plugin with its status here.
 	entries:      Vec<Entry>,
 	/// Directory entries that are not usable plugins.
@@ -218,6 +220,8 @@ struct Host {
 
 /// One loaded plugin's window half.
 struct WindowPlugin {
+	/// An unfinished batch, in VM order. Drop its Lua handles before the VM.
+	pending:  std::vec::IntoIter<vm::Ready>,
 	/// Its VM.
 	vm:       Vm,
 	/// Its package directory (its sheets' `url()`s resolve there).
@@ -703,6 +707,7 @@ impl WindowPlugin {
 		install(&vm, &handlers, wake).map_err(|e| e.to_string())?;
 		vm.run(&package.path(entry))?;
 		Ok(Self {
+			pending: Default::default(),
 			vm,
 			dir: package.dir.clone(),
 			handlers,
@@ -1341,11 +1346,11 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 /// registrations the call made, runs a reload asked meanwhile, and (with
 /// `render`) re-renders when the call changed the session or queued
 /// toasts.
-fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R) -> R {
-	let window = std::mem::take(&mut app.plugins);
+fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
+	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
-	let out = f(&window, app);
+	let out = f(&mut window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);
 	app.plugins.registry.reload_asked |= inner.registry.reload_asked;
 	settle(app);
@@ -2201,6 +2206,48 @@ pub fn window_start(app: &mut Tern) {
 	});
 }
 
+/// A single child's output can queue a callback per line. Yield between
+/// calls, never in one, and leave the next batch in the VM (with its producer
+/// backpressure) until this one drains. A manual clock uses only the count
+/// limit so headless delivery is deterministic.
+const READY_BATCH: usize = 64;
+const READY_SLICE: Duration = Duration::from_millis(4);
+
+/// Runs one turn of due callbacks. `true` requests another poll: in particular
+/// a wake for fresh results may have arrived while we drained an older batch.
+fn run_ready(registry: &mut Registry, app: &mut Tern) -> bool {
+	let count = registry.plugins.len();
+	let until = Instant::now() + READY_SLICE;
+	let mut left = READY_BATCH;
+	let mut more = false;
+	for offset in 0..count {
+		let index = (registry.next_ready + offset) % count;
+		let p = &mut registry.plugins[index];
+		let mut batch = std::mem::take(&mut p.pending);
+		if batch.len() == 0 {
+			batch = p.vm.ready().into_iter();
+		} else {
+			more = true;
+		}
+		while let Some(ready) = batch.next() {
+			if let Some(vm::Ready { hook, func, args, .. }) = p.vm.unpaused(ready) {
+				invoke(p, app, hook, CALL, &func, |_| Ok(MultiValue::from_vec(args)), |_| Ok(()));
+			}
+			left -= 1;
+			if left == 0 || (!p.vm.clock().is_manual() && Instant::now() >= until) {
+				if batch.len() != 0 {
+					p.pending = batch;
+					more = true;
+				}
+				registry.next_ready = index + 1;
+				return more || offset + 1 < count;
+			}
+		}
+	}
+	registry.next_ready = 0;
+	more
+}
+
 /// Runs what waited for the render (`Tern::poll`); returns when the next
 /// timer is due.
 ///
@@ -2226,8 +2273,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	agent_states(app, &mut events);
 	crate::view::carly::tasks::events(app, &events);
 	crate::view::term_history::events(app, &events);
-	if !app.plugins.registry.plugins.is_empty() {
-		with(app, true, |w, app| {
+	let more = !app.plugins.registry.plugins.is_empty()
+		&& with(app, true, |w, app| {
 			for event in &events {
 				let name = event.name();
 				for p in &w.registry.plugins {
@@ -2247,21 +2294,13 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 					}
 				}
 			}
-			for p in &w.registry.plugins {
-				for ready in p.vm.ready() {
-					let Some(ready) = p.vm.unpaused(ready) else {
-						continue;
-					};
-					let vm::Ready { hook, func, args, .. } = ready;
-					invoke(p, app, hook, CALL, &func, |_| Ok(MultiValue::from_vec(args)), |_| Ok(()));
-				}
-			}
+			let more = run_ready(&mut w.registry, app);
 			for p in &w.registry.plugins {
 				process_exits(p, app);
 				budget_events(p, app);
 			}
+			more
 		});
-	}
 	for (pane, event, canvas) in app.session.take_canvas_actions() {
 		super::deliver_canvas_action(app, pane, &canvas, &event);
 	}
@@ -2272,6 +2311,9 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	// Timers are due on the VMs' clock (virtual in a headless session); the
 	// wake is on real time, as many milliseconds away.
 	let real = Instant::now();
+	if more {
+		return Some(real);
+	}
 	let deadline = app
 		.plugins
 		.registry

@@ -205,41 +205,99 @@ fn the_tab_title_formatter_titles_the_vertical_sidebar() {
 	);
 }
 
+fn start(dir: &std::path::Path, id: &str, entry: &str) -> WindowPlugin {
+	let root = dir.join(id);
+	std::fs::create_dir_all(&root).expect("dir");
+	std::fs::write(root.join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir: root.clone(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: id.to_owned(),
+			name: id.to_owned(),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.to_path_buf(), data: root.join("data") };
+	WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		Clock::manual(),
+		&Children::default(),
+	)
+	.expect("the entry loads")
+}
+
+#[test]
+fn timer_bursts_yield_to_other_plugins_and_resume_in_order() {
+	let dir = tempfile::tempdir().unwrap();
+	let alpha = start(
+		dir.path(),
+		"alpha",
+		&format!(
+			r#"
+		local tern = require("tern")
+		results = {{}}
+		for i = 1, {} do
+			tern.timer(0, function(cx)
+				table.insert(results, i)
+				if i == 1 then
+					tern.timer(0, function() table.insert(results, -1) end)
+				end
+			end)
+		end
+	"#,
+			2 * READY_BATCH + 1
+		),
+	);
+	let beta = start(
+		dir.path(),
+		"beta",
+		r#"
+		local tern = require("tern")
+		tern.timer(0, function() fired = true end)
+	"#,
+	);
+	let results: Table = alpha.vm.lua().globals().get("results").unwrap();
+	let other = beta.vm.lua().globals();
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins.registry.plugins = vec![alpha, beta];
+	app.plugins.registry.live = true;
+
+	assert!(poll(&mut app).is_some());
+	assert!(results.raw_len() > 0 && results.raw_len() < 2 * READY_BATCH + 1);
+	assert!(poll(&mut app).is_some());
+	assert!(other.get::<bool>("fired").unwrap(), "a busy plugin must not starve its neighbour");
+	for _ in 0..5 {
+		if poll(&mut app).is_none() {
+			break;
+		}
+	}
+	let mut expected: Vec<i64> = (1..=2 * READY_BATCH as i64 + 1).collect();
+	expected.push(-1);
+	assert_eq!(
+		results
+			.sequence_values::<i64>()
+			.collect::<mlua::Result<Vec<_>>>()
+			.unwrap(),
+		expected
+	);
+}
+
 /// `tern.chrome.program_icon` choices reach the session once read, the
 /// first plugin's (in id order) for a program winning; nil takes one
 /// back, and an unknown icon or an empty program raises.
 #[test]
 fn program_icons_reach_the_session_first_plugin_first() {
 	let dir = tempfile::tempdir().expect("tmp");
-	let start = |id: &str, entry: &str| {
-		let root = dir.path().join(id);
-		std::fs::create_dir_all(&root).expect("dir");
-		std::fs::write(root.join("window.luau"), entry).expect("entry");
-		let package = Package {
-			dir: root.clone(),
-			manifest: manifest::Manifest {
-				schema: 1,
-				id: id.to_owned(),
-				name: id.to_owned(),
-				version: String::from("0.1.0"),
-				window: Some(String::from("window.luau")),
-				..manifest::Manifest::default()
-			},
-			..Package::default()
-		};
-		let paths = Paths { plugins: dir.path().to_path_buf(), data: root.join("data") };
-		WindowPlugin::start(
-			&package,
-			"window.luau",
-			&paths,
-			"test",
-			stencil_thread::Wake::Noop,
-			Clock::default(),
-			&Children::default(),
-		)
-		.expect("the entry loads")
-	};
 	let alpha = start(
+		dir.path(),
 		"alpha",
 		r#"
 		local tern = require("tern")
@@ -253,6 +311,7 @@ fn program_icons_reach_the_session_first_plugin_first() {
 	"#,
 	);
 	let beta = start(
+		dir.path(),
 		"beta",
 		r#"
 		local tern = require("tern")

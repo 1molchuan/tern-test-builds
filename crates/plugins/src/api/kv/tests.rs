@@ -52,6 +52,20 @@ fn external(error: &mlua::Error) -> &(dyn Error + 'static) {
 }
 
 #[test]
+fn editing_a_returned_table_does_not_change_subsequent_reads_or_writes() {
+	let store = Store::new();
+	fs::create_dir_all(store.path.parent().unwrap()).unwrap();
+	fs::write(&store.path, br#"{"item":{"nested":[1,2]}}"#).unwrap();
+	let item = store.get.call::<Table>("item").unwrap();
+	item.get::<Table>("nested").unwrap().set(1, 42).unwrap();
+	let again = store.get.call::<Table>("item").unwrap();
+	assert_eq!(again.get::<Table>("nested").unwrap().get::<i64>(1).unwrap(), 1);
+	store.set.call::<()>(("other", true)).unwrap();
+	let saved: serde_json::Value = serde_json::from_slice(&fs::read(&store.path).unwrap()).unwrap();
+	assert_eq!(saved["item"]["nested"], serde_json::json!([1, 2]));
+}
+
+#[test]
 fn corrupt_reload_rejects_get_and_set_without_clobbering_keys() {
 	let store = Store::new();
 	store.seed();

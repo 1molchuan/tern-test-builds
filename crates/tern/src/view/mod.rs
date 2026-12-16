@@ -1323,16 +1323,23 @@ impl Tern {
 	/// Schedules a poll for when the plugins' earliest timer is due (one
 	/// timer at a time, moved earlier when a sooner one appears).
 	fn wake_for_plugins(&mut self, due: Instant) {
-		let now = Instant::now();
-		if self.wakes.plugin_wake.is_some_and(|w| w > now && w <= due) {
+		let root = self.ui.root();
+		// Even an overdue timer is still pending until its deferred poll
+		// runs. Service wakes must not each queue another one.
+		if self.wakes.plugin_wake.is_some_and(|at| at <= due) {
 			return;
 		}
 		self.wakes.plugin_wake = Some(due);
-		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
-		let root = self.ui.root();
-		self
-			.ui
-			.after_for(root, ms, |doc| defer_tracked(doc, services::plugin_events));
+		let ms = due.saturating_duration_since(Instant::now()).as_secs_f64() * 1000.0 + 1.0;
+		self.ui.debounce(root, ms, move |doc| {
+			defer_tracked(doc, move |app| {
+				// A service might have replaced this wake since it fired.
+				if app.wakes.plugin_wake == Some(due) {
+					app.wakes.plugin_wake = None;
+					services::plugin_events(app);
+				}
+			});
+		});
 	}
 
 	/// Moves a headless session's plugin clock to app time `now_ms` (the

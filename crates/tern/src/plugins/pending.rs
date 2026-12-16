@@ -50,10 +50,15 @@ pub fn hold(
 ) -> mlua::Result<AnyUserData> {
 	let data = Awaitable::hold(lua, kind)?;
 	let id = data.borrow::<Awaitable>()?.id;
-	app.carly
-		.pending
-		.push(Pending { lua: lua.clone(), id, check: Box::new(check), deadline, kind });
-	poll(app);
+	// Start this operation immediately, not every outstanding operation
+	// again for each item in a batch.
+	let mut pending = Pending { lua: lua.clone(), id, check: Box::new(check), deadline, kind };
+	let now = Instant::now();
+	if !pending.settled(app, now) {
+		let due = pending.due(now);
+		app.carly.pending.push(pending);
+		schedule(app, now, due);
+	}
 	Ok(data)
 }
 
@@ -95,57 +100,59 @@ pub fn cancel(app: &mut Tern, lua: &Lua) {
 	}
 }
 
-/// Settles finished or timed-out operations into their VM and schedules the
-/// next look while any remain.
-pub fn poll(app: &mut Tern) {
-	let now = Instant::now();
-	let pending = std::mem::take(&mut app.carly.pending);
-	for mut pending in pending {
-		let result = match (pending.check)(app, now) {
+impl Pending {
+	fn due(&self, now: Instant) -> Instant {
+		self.deadline.map_or(now + TICK, |at| at.min(now + TICK))
+	}
+
+	fn settled(&mut self, app: &mut Tern, now: Instant) -> bool {
+		let result = match (self.check)(app, now) {
 			Some(result) => result,
-			None if pending.deadline.is_some_and(|at| now >= at) => Err(stencil_i18n::tr!(
+			None if self.deadline.is_some_and(|at| now >= at) => Err(stencil_i18n::tr!(
 				"cli.plugins_pending.timed_out",
-				value_1 = stencil_i18n::Arg::display(&pending.kind),
+				value_1 = stencil_i18n::Arg::display(&self.kind),
 			)),
-			None => {
-				app.carly.pending.push(pending);
-				continue;
-			},
+			None => return false,
 		};
 		// A top-level null is "nothing" (`nil`); nested nulls keep
 		// `tern.json.null`.
 		let value = result.and_then(|json| match json {
 			Json::Null => Ok(mlua::Value::Nil),
-			json => from_json(&pending.lua, &json).map_err(|e| e.to_string()),
+			json => from_json(&self.lua, &json).map_err(|e| e.to_string()),
 		});
-		Awaitable::settle(&pending.lua, pending.id, value);
+		Awaitable::settle(&self.lua, self.id, value);
+		true
 	}
-	let Some(due) = app
-		.carly
-		.pending
-		.iter()
-		.map(|pending| pending.deadline.map_or(now + TICK, |at| at.min(now + TICK)))
-		.min()
-	else {
+}
+
+/// Settles finished or timed-out operations into their VM and schedules the
+/// next look while any remain.
+pub fn poll(app: &mut Tern) {
+	let now = Instant::now();
+	let mut pending = std::mem::take(&mut app.carly.pending);
+	pending.retain_mut(|p| !p.settled(app, now));
+	pending.append(&mut app.carly.pending);
+	app.carly.pending = pending;
+	if let Some(due) = app.carly.pending.iter().map(|p| p.due(now)).min() {
+		schedule(app, now, due);
+	} else {
+		app.carly.pending_timer = None;
+	}
+}
+
+fn schedule(app: &mut Tern, now: Instant, due: Instant) {
+	if app.carly.pending_timer.is_some_and(|timer| timer <= due) {
 		return;
-	};
-	if app
-		.carly
-		.pending_timer
-		.is_none_or(|timer| timer <= now || timer > due)
-	{
-		app.carly.pending_timer = Some(due);
-		let owner = app.ui.root();
-		app.ui.after_for(
-			owner,
-			due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0,
-			// A frame-rate poll: what it delivers renders itself.
-			|doc| {
-				crate::view::defer_tracked(doc, |app| {
-					app.carly.pending_timer = None;
-					app.poll();
-				});
-			},
-		);
 	}
+	app.carly.pending_timer = Some(due);
+	let owner = app.ui.root();
+	let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
+	app.ui.debounce(owner, ms, move |doc| {
+		crate::view::defer_tracked(doc, move |app| {
+			if app.carly.pending_timer == Some(due) {
+				app.carly.pending_timer = None;
+				app.poll();
+			}
+		});
+	});
 }

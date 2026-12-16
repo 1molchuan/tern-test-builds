@@ -645,6 +645,8 @@ pub struct Document {
 	nodes:     Index,
 	/// Program nodes with a blocking overlay role, whether shown or hidden.
 	overlays:  HashSet<Arc<str>, foldhash::fast::RandomState>,
+	/// Model chips, independently of visibility and tree order.
+	models:    HashSet<Arc<str>, foldhash::fast::RandomState>,
 	/// Every card node by id (see the module docs).
 	cards:     Index,
 	/// The focused node.
@@ -701,6 +703,7 @@ impl Document {
 			root,
 			nodes,
 			overlays: HashSet::default(),
+			models: HashSet::default(),
 			cards: Index::default(),
 			focus: None,
 			unfocused: 0,
@@ -743,18 +746,50 @@ impl Document {
 	/// ancestors need a visibility check, regardless of transcript edits.
 	#[must_use]
 	pub fn has_blocking_overlay(&self) -> bool {
-		self.overlays.iter().any(|id| {
+		self.overlays.iter().any(|id| self.shown(id))
+	}
+
+	fn shown(&self, id: &str) -> bool {
+		let mut node = &self.nodes[id];
+		loop {
+			if node.prop("hidden").and_then(Value::as_bool) == Some(true) {
+				return false;
+			}
+			let Some(parent) = &node.parent else {
+				return true;
+			};
+			node = &self.nodes[parent];
+		}
+	}
+
+	/// The first shown model chip in document order. Agent lists ask this
+	/// of every chat, including those with a long transcript before the dock.
+	#[must_use]
+	pub fn chat_model(&self) -> Option<&Node> {
+		let mut shown = self.models.iter().filter(|id| self.shown(id));
+		let first = shown.next()?;
+		let Some(second) = shown.next() else {
+			return Some(&self.nodes[first]);
+		};
+		// With several chips, follow only branches leading to a shown chip.
+		// A move changes the order without changing any of their props.
+		let mut paths: HashSet<&str, foldhash::fast::RandomState> = HashSet::default();
+		for id in [first, second].into_iter().chain(shown) {
 			let mut node = &self.nodes[id];
-			loop {
-				if node.prop("hidden").and_then(Value::as_bool) == Some(true) {
-					return false;
+			while let Some(parent) = &node.parent {
+				if !paths.insert(node.id()) {
+					break;
 				}
-				let Some(parent) = &node.parent else {
-					return true;
-				};
 				node = &self.nodes[parent];
 			}
-		})
+		}
+		let mut node = self.root();
+		while !self.models.contains(&node.id) {
+			node = self
+				.children(node)
+				.find(|child| paths.contains(child.id()))?;
+		}
+		Some(node)
 	}
 
 	/// The node that owns the caret and IME, if any.
@@ -1033,9 +1068,11 @@ impl Document {
 			}
 			assert!(node.subtree >= node.version, "{} stamps", node.id);
 			assert_eq!(self.overlays.contains(&node.id), node.blocking_overlay());
+			assert_eq!(self.models.contains(&node.id), part::model(node));
 		});
 		assert_eq!(reached, self.nodes.len(), "every node is reachable from the root");
 		assert!(self.overlays.iter().all(|id| self.nodes.contains_key(id)));
+		assert!(self.models.iter().all(|id| self.nodes.contains_key(id)));
 		let mut carded = 0;
 		for host in self.nodes.values() {
 			assert!(host.card.is_none() || host.props.contains_key(CARD), "{} card", host.id);
@@ -1175,6 +1212,13 @@ impl Document {
 				}
 				if chat_changed {
 					node.chat.refresh(&node.props);
+				}
+				if props.contains_key("role") || props.contains_key("composerPart") {
+					if part::model(node) {
+						self.models.insert(Arc::clone(&id));
+					} else {
+						self.models.remove(&id);
+					}
 				}
 				self.reweigh(&id);
 				self.unsettle(&id);
@@ -1401,6 +1445,9 @@ impl Document {
 			self.weight += node.weight;
 			if node.blocking_overlay() {
 				self.overlays.insert(Arc::clone(&node.id));
+			}
+			if part::model(&node) {
+				self.models.insert(Arc::clone(&node.id));
 			}
 			self.nodes.insert(Arc::clone(&node.id), node);
 		}
@@ -1714,6 +1761,9 @@ impl Document {
 		self.weight -= node.weight;
 		if !self.overlays.is_empty() && node.blocking_overlay() {
 			self.overlays.remove(id);
+		}
+		if !self.models.is_empty() {
+			self.models.remove(id);
 		}
 		if node.settled {
 			self.settled -= 1;

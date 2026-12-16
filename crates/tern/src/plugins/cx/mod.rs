@@ -19,7 +19,9 @@ use std::{
 	rc::Rc,
 };
 
-use mlua::{AnyUserData, Lua, LuaString, MetaMethod, Scope, Table, UserData, UserDataMethods};
+use mlua::{
+	AnyUserData, Function, Lua, LuaString, MetaMethod, Scope, Table, UserData, UserDataMethods,
+};
 use stencil_kit::ToastLevel;
 
 use crate::{
@@ -191,11 +193,27 @@ pub fn scoped<R>(
 	stencil_plugins::vm::Vm::set_process_env(lua, WINDOW_KEY_ENV, app.session.window_key());
 	let app: Shared<'_> = Rc::new(RefCell::new(app));
 	lua.scope(|scope| {
-		let spaces = SPACES
-			.iter()
-			.map(|s| Ok((s.name, space(s.name, scope, &app, &caller)?)))
-			.collect::<mlua::Result<Vec<_>>>()?;
-		let cx = scope.create_userdata(Cx { app: Rc::clone(&app), caller, spaces })?;
+		// Scoped userdata builds its own method table. A timer or a line of
+		// subprocess output often doesn't use any of the namespaces at all.
+		// The factory and everything it creates expire with this same scope.
+		let spaces = scope.create_function_mut({
+			let app = Rc::clone(&app);
+			let caller = Rc::clone(&caller);
+			let mut built = Vec::<(&'static str, AnyUserData)>::new();
+			move |_, key: LuaString| {
+				let key = key.to_str()?;
+				if let Some((_, value)) = built.iter().find(|(name, _)| *name == &*key) {
+					return Ok(Some(value.clone()));
+				}
+				let Some(spec) = SPACES.iter().find(|s| s.name == &*key) else {
+					return Ok(None);
+				};
+				let value = space(spec.name, scope, &app, &caller)?;
+				built.push((spec.name, value.clone()));
+				Ok(Some(value))
+			}
+		})?;
+		let cx = scope.create_userdata(Cx { app, caller, spaces })?;
 		let previous: Option<AnyUserData> = lua.named_registry_value("tern.window.cx")?;
 		lua.set_named_registry_value("tern.window.cx", cx.clone())?;
 		let result = f(cx);
@@ -265,8 +283,8 @@ struct Cx<'a> {
 	app:    Shared<'a>,
 	/// The caller's identity.
 	caller: Rc<Caller>,
-	/// The namespaces, by name ([`SPACES`]).
-	spaces: Vec<(&'static str, AnyUserData)>,
+	/// Looks up or creates a namespace by name ([`SPACES`]).
+	spaces: Function,
 }
 
 impl UserData for Cx<'_> {
@@ -276,12 +294,7 @@ impl UserData for Cx<'_> {
 		methods.add_meta_method(MetaMethod::ToString, |_, _, ()| Ok("<cx>"));
 		// Methods win; any other key is a namespace or nil.
 		methods.add_meta_method(MetaMethod::Index, |_, cx, key: LuaString| {
-			let key = key.to_str()?;
-			Ok(cx
-				.spaces
-				.iter()
-				.find(|(name, _)| *name == &*key)
-				.map(|(_, space)| space.clone()))
+			cx.spaces.call::<Option<AnyUserData>>(key)
 		});
 		methods.add_method("run", |_, cx, (pane, text): (i64, String)| {
 			let mut app = borrow(&cx.app)?;
@@ -459,6 +472,67 @@ mod tests {
 			profile: Profile::Plugin,
 		})
 		.expect("VM")
+	}
+
+	#[test]
+	fn namespaces_keep_identity_within_a_call_and_expire_with_it() {
+		let dir = Dir(std::env::temp_dir().join(format!("tern-cx-scope-{}", std::process::id())));
+		let vm = window_vm(&dir);
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		run::<()>(
+			&vm,
+			&mut app,
+			r"
+			saved = cx
+			agents = cx.agents
+			assert(cx.unknown == nil and cx.agents == agents)
+			assert(#agents:list() == 0)
+		",
+		);
+		run::<()>(
+			&vm,
+			&mut app,
+			r"
+			assert(not pcall(function() return saved.layout end))
+			assert(not pcall(function() return agents:list() end))
+			assert(#cx.agents:list() == 0)
+		",
+		);
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn docs_read_follows_symlinks_from_the_callers_directory() {
+		let dir = Dir(std::env::temp_dir().join(format!("tern-cx-read-{}", std::process::id())));
+		let vm = window_vm(&dir);
+		std::fs::create_dir_all(dir.0.join("other/sub")).unwrap();
+		std::os::unix::fs::symlink("other/sub", dir.0.join("link")).unwrap();
+		std::fs::write(dir.0.join("note"), "wrong").unwrap();
+		std::fs::write(dir.0.join("other/note"), "right").unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.0.clone(), true));
+		let pane = app.session.focus_id().unwrap();
+		app.session
+			.pane_mut(pane)
+			.unwrap()
+			.dir
+			.path
+			.clone_from(&dir.0);
+		let data: mlua::AnyUserData = run(&vm, &mut app, "return cx.docs:read('link/../note')");
+		let id = data.borrow::<stencil_plugins::vm::Awaitable>().unwrap().id;
+		app.session.pane_mut(pane).unwrap().dir.path = dir.0.join("other");
+		let deadline = std::time::Instant::now() + BUDGET;
+		loop {
+			crate::plugins::pending::poll(&mut app);
+			if let Some(result) = vm.outcome(id) {
+				let mlua::Value::String(text) = result.unwrap() else {
+					panic!("document text")
+				};
+				assert_eq!(text.to_str().unwrap(), "right");
+				break;
+			}
+			assert!(std::time::Instant::now() < deadline, "document read never settled");
+			std::thread::sleep(Duration::from_millis(1));
+		}
 	}
 
 	#[test]

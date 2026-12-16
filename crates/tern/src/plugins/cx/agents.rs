@@ -20,7 +20,7 @@ use stencil_term::{
 use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{
 	plugins::ops::agents::{
-		self as ops, AgentScope, agents, chat, content, exited, find, pane_info, text,
+		self as ops, AgentScope, agents, chat, content, exited, pane_info, text,
 	},
 	session::Pane,
 	view::Tern,
@@ -187,7 +187,7 @@ pub fn state(pane: &Pane) -> &'static str {
 /// model chip), as it reads there.
 pub fn model(pane: &Pane) -> Option<String> {
 	let doc = chat(pane)?.doc();
-	find(doc, doc.root(), &part::model).map(|node| content(doc, node))
+	doc.chat_model().map(|node| content(doc, node))
 }
 
 fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
@@ -223,7 +223,6 @@ impl UserData for AgentsCx<'_> {
 			let app = borrow(&cx.app)?;
 			let list = lua.create_table()?;
 			for pane in agents(&app.session, AgentScope { all_sessions: true }) {
-				let model = model(pane);
 				let mut value = pane_info(&app, pane);
 				value["pane"] = lua_id(pane.id).into();
 				if let Some(id) = value["tab"].as_u64() {
@@ -233,10 +232,10 @@ impl UserData for AgentsCx<'_> {
 					value["session"] = lua_id(id).into();
 				}
 				value["command"] = json!(pane.agent.command);
-				value["model"] = json!(model);
+				value["model"] = model(pane).into();
 				value["state"] = state(pane).into();
 				value["delivery_error"] = json!(pane.agent.error);
-				value["last_message"] = json!(last_message(pane));
+				value["last_message"] = last_message(pane).into();
 				list.push(wire::from_json(lua, &value)?)?;
 			}
 			Ok(list)
@@ -695,6 +694,37 @@ mod tests {
 		screen.feed(format!("\x1b_tsp;o;{open}\x1b\\").as_bytes());
 		screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
 		attach(session, id, screen)
+	}
+
+	#[test]
+	fn model_tracks_visible_tree_order_and_role_changes() {
+		let mut session = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let id = session.new_agent(PathBuf::from("/tmp"), String::from("neutral-agent"), None);
+		neutral_composer(&mut session, id, json!({"composerPart": "model", "text": "dock"}));
+		let pane = session.pane_mut(id).unwrap();
+		assert_eq!(model(pane).as_deref(), Some("dock"));
+		let mut seq = 1;
+		let mut update = |ops: Json| {
+			seq += 1;
+			let frame = json!({"sf": "s:1", "s": seq, "ops": ops});
+			pane.term.as_mut().unwrap().respond(|screen| {
+				screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+			});
+			model(pane)
+		};
+		let status = json!(["set", "note", {"role": "omp.status.model", "text": "status"}]);
+		assert_eq!(update(json!([status])).as_deref(), Some("status"));
+		assert_eq!(update(json!([["move", "dock", "s:1", "main"]])).as_deref(), Some("dock"));
+		assert_eq!(update(json!([["set", "dock", {"hidden": true}]])).as_deref(), Some("status"));
+		assert_eq!(update(json!([["del", "main"]])), None);
+		assert_eq!(
+			update(json!([
+				["set", "dock", {"hidden": false}],
+				["set", "k", {"composerPart": "bar", "role": "omp.composer.model"}]
+			])),
+			None
+		);
+		assert_eq!(update(json!([["set", "k", {"composerPart": null}]])).as_deref(), Some("dock"));
 	}
 
 	#[test]

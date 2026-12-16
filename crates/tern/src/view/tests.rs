@@ -37,6 +37,45 @@ fn fragments_find_their_headings_as_github_anchors_them() {
 	assert_eq!(find("#missing"), None);
 }
 
+#[cfg(native)]
+#[test]
+fn overdue_plugin_wakes_do_not_multiply_a_self_rearming_timer() {
+	use crate::{plugins, session::Session, settings::Settings};
+
+	let dir = tempfile::tempdir().unwrap();
+	let mut app = super::Tern::new(Session::new(Settings::default(), dir.path().to_owned(), true));
+	app.poll();
+	app.ui.update(0.0);
+	app.ui.run_callbacks();
+	app.drain_deferred();
+	plugins::load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local n = 0
+		local function tick()
+			n += 1
+			tern.command({id = "tick" .. n, title = "Tick " .. n, run = function() end})
+			tern.timer(0, tick)
+		end
+		tern.timer(0, tick)
+	"#,
+	);
+	// Several service deliveries find the same due work before a frame.
+	let now = super::Instant::now();
+	for _ in 0..8 {
+		app.wake_for_plugins(now);
+	}
+	for turn in 1..=2 {
+		app.ui.update(turn as f64 * 2.0);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+		assert_eq!(app.plugins.commands().len(), turn);
+	}
+}
+
 #[test]
 fn plugin_scheme_links_are_never_handed_to_the_system() {
 	assert!(super::plugin_scheme("tern-x://hello"));
