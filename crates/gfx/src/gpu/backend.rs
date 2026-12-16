@@ -389,6 +389,12 @@ pub trait Surface<B: Backend>: Debug + 'static {
 	/// [`Error::OutOfMemory`] or [`Error::Gpu`]: it stays unconfigured.
 	fn configure(&mut self, config: &SurfaceConfig) -> Result<(), Error>;
 
+	/// Whether to start painting a window frame. A backend that knows all
+	/// its slots are occupied can defer work before any uploads are queued.
+	fn buffer_free(&self) -> bool {
+		true
+	}
+
 	/// The next drawable of the configured surface.
 	fn acquire(&mut self) -> Acquired<B::Drawable>;
 }

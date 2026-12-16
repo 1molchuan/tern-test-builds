@@ -695,6 +695,10 @@ impl<A: Pairable, B: Pairable> Surface<Either<A, B>> for Either<A::Surface, B::S
 		each!(self, surface => surface.configure(config), surface.configure(config))
 	}
 
+	fn buffer_free(&self) -> bool {
+		each!(self, surface => surface.buffer_free(), surface.buffer_free())
+	}
+
 	fn acquire(&mut self) -> Acquired<Either<A::Drawable, B::Drawable>> {
 		each!(self, surface => surface.acquire().map(Either::A), surface.acquire().map(Either::B))
 	}

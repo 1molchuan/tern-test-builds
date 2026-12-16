@@ -379,13 +379,6 @@ impl Device<Gl> for GlDevice {
 		for (watch, lap) in commands.iter().flat_map(|c| &c.stamps) {
 			watch.submitted(*lap);
 		}
-		// Bounds the frames queued ahead of the display (`surface`'s
-		// invariant); a failed send drops the drawable, which ends its
-		// present.
-		let present = present.map(|mut drawable| {
-			drawable.submit();
-			drawable
-		});
 		self.send(Msg::Submit(commands, present))
 	}
 
@@ -441,6 +434,7 @@ impl Device<Gl> for GlDevice {
 			state:    Arc::new(SurfaceState::new(window, config)),
 			tx:       self.tx.clone(),
 			platform: self.display.platform,
+			latency:  1,
 			texture:  None,
 		})
 	}

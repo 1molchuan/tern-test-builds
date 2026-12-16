@@ -192,6 +192,8 @@ pub(super) struct Immediate {
 	fence:               Option<Option<Fence>>,
 	/// The submissions the GPU may not have run yet, oldest first.
 	submitted:           VecDeque<Submitted>,
+	/// The full queue has already been flushed since its last append.
+	backlog_flushed:     bool,
 	/// Event queries of submissions the GPU ran, for reuse.
 	free_events:         Vec<ID3D11Query>,
 }
@@ -242,6 +244,7 @@ impl Immediate {
 			stamps: Stamps::default(),
 			fence: None,
 			submitted: VecDeque::with_capacity(BACKLOG + 1),
+			backlog_flushed: false,
 			free_events: Vec::new(),
 		}
 	}
@@ -851,6 +854,7 @@ impl Immediate {
 	/// Marks the end of the work replayed so far, which the caller's
 	/// present or flush hands to the GPU, for [`Self::backlog`].
 	pub(super) fn mark_submission(&mut self, shared: &Shared) {
+		self.backlog_flushed = false;
 		if let Some(fence) = self
 			.fence
 			.get_or_insert_with(|| Fence::new(shared, &self.context))
@@ -903,11 +907,16 @@ impl Immediate {
 		}
 	}
 
-	/// Forgets the submissions the GPU ran, then what to wait for before
-	/// another one: nothing while fewer than [`BACKLOG`] are in flight, else
-	/// the oldest, flushed so that it reaches the GPU (an occluded present
-	/// may not flush).
-	pub(super) fn backlog(&mut self) -> Backlog {
+	/// The window can defer drawing before it maps streams or queues more
+	/// work. Don't poll a fence or event on this path unless at the cap.
+	pub(super) fn ready_for_frame(&mut self) -> bool {
+		self.submitted.len() < BACKLOG || !self.backlog_full()
+	}
+
+	/// Retires completed submissions. An occluded present may not flush;
+	/// make sure the oldest marker reaches the GPU, once per full queue,
+	/// not on every refresh or event-query poll.
+	fn backlog_full(&mut self) -> bool {
 		while let Some(oldest) = self.submitted.front() {
 			if !self.ran(oldest) {
 				break;
@@ -917,10 +926,22 @@ impl Immediate {
 			}
 		}
 		if self.submitted.len() < BACKLOG {
+			return false;
+		}
+		if !self.backlog_flushed {
+			// SAFETY: the caller holds the immediate-context lock.
+			unsafe { self.context.Flush() };
+			self.backlog_flushed = true;
+		}
+		true
+	}
+
+	/// What a submission must wait for, including non-window work and any
+	/// submissions since the window checked [`Self::ready_for_frame`].
+	pub(super) fn backlog(&mut self) -> Backlog {
+		if !self.backlog_full() {
 			return Backlog::Clear;
 		}
-		// SAFETY: the caller holds the immediate-context lock.
-		unsafe { self.context.Flush() };
 		match (self.submitted.front(), &self.fence) {
 			(Some(Submitted::Fence(value)), Some(Some(fence))) => {
 				Backlog::Fence(FencePoint { raw: fence.raw.clone(), value: *value })

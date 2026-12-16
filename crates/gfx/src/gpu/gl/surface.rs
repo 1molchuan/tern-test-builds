@@ -5,29 +5,15 @@
 //!
 //! # Frames ahead
 //!
-//! A present is *outstanding* from the [`Device::submit`] that hands it
-//! over until the device's thread is done with it: its swap returned, or
-//! the thread dropped it (a lost surface or device, the thread stopping).
-//! The drawable carries it, and dropping it there ends it.
+//! At most `latency + 1` drawables are outstanding, including the frame
+//! being swapped. The window checks capacity before painting so it queues
+//! neither uploads nor offscreen passes behind a stalled swap. Acquire
+//! reserves the slot; submit never waits for the worker. Dropping the
+//! drawable returns the slot, whether after a swap, a failed submission
+//! or a frame abandoned before submission.
 //!
-//! **Invariant:** at most `latency + 1` presents of a surface are
-//! outstanding, `latency` its configured [`SurfaceConfig::latency`] (1 to
-//! 3). A submit that presents waits, without deadline, while more than
-//! `latency` are; so with one outstanding the next frame is handed over at
-//! once (the frame ahead the renderer's courier relies on), and a slow
-//! device or a swap the display holds back stops the submitting thread
-//! rather than queueing command lists, uploads and resources without end.
-//! The wait is in `submit` rather than in [`Surface::acquire`]: the
-//! submission is what queues the frame's work, and the drawable is one
-//! texture handed out again at once, so acquiring commits nothing.
-//!
-//! Nothing else waits on outstanding presents: a reconfigure (no drawable
-//! is out then) and dropping the surface or the device do not. A swap
-//! never returning would hold its frame for good; Wayland, whose swaps at
-//! interval 1 wait for the compositor's frame callback (never sent to a
-//! hidden window), therefore always swaps at interval 0 ([`interval`]).
-//!
-//! [`Device::submit`]: crate::gpu::backend::Device::submit
+//! Wayland still needs interval 0 ([`interval`]): an interval 1 swap can
+//! wait for a compositor callback a hidden window never gets.
 
 use std::{
 	collections::VecDeque,
@@ -37,7 +23,7 @@ use std::{
 	},
 };
 
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
 
 use super::{
 	Gl,
@@ -55,19 +41,14 @@ use crate::gpu::{
 #[derive(Debug)]
 pub struct SurfaceState {
 	/// The native window.
-	pub window:   Window,
+	pub window: Window,
 	/// How its EGL surfaces are made.
-	pub config:   WindowConfig,
+	pub config: WindowConfig,
 	/// A present or making it current failed: configure it again.
-	pub lost:     AtomicBool,
+	pub lost:   AtomicBool,
 	/// What the device's thread sets up and presents through.
-	pub swap:     Mutex<Swap>,
-	/// Presents more than one past this many outstanding wait.
-	pub latency:  AtomicU32,
-	/// Presents outstanding.
-	pub presents: Mutex<u32>,
-	/// Signalled as a present stops being outstanding.
-	pub done:     Condvar,
+	pub swap:   Mutex<Swap>,
+	frames:     Frames,
 }
 
 impl SurfaceState {
@@ -78,28 +59,31 @@ impl SurfaceState {
 			config,
 			lost: AtomicBool::new(false),
 			swap: Mutex::new(Swap::default()),
-			latency: AtomicU32::new(1),
-			presents: Mutex::new(0),
-			done: Condvar::new(),
+			frames: Frames::default(),
 		}
 	}
+}
 
-	/// Waits while more than `latency` presents are outstanding, then
-	/// counts one more.
-	pub fn enter(&self) {
-		let latency = self.latency.load(Ordering::Relaxed);
-		let mut presents = self.presents.lock();
-		while *presents > latency {
-			self.done.wait(&mut presents);
-		}
-		*presents += 1;
+/// One producer (`&mut GlSurface`); drawables can return on any thread.
+#[derive(Debug, Default)]
+struct Frames(AtomicU32);
+
+impl Frames {
+	fn available(&self, latency: u32) -> bool {
+		self.0.load(Ordering::Relaxed) <= latency
 	}
 
-	/// A present stopped being outstanding.
-	fn leave(&self) {
-		let mut presents = self.presents.lock();
-		*presents = presents.saturating_sub(1);
-		self.done.notify_all();
+	fn acquire(&self, latency: u32) -> bool {
+		if !self.available(latency) {
+			return false;
+		}
+		// Only returns can race this reservation.
+		self.0.fetch_add(1, Ordering::Relaxed);
+		true
+	}
+
+	fn release(&self) {
+		self.0.fetch_sub(1, Ordering::Relaxed);
 	}
 }
 
@@ -366,6 +350,7 @@ pub struct GlSurface {
 	pub(super) state:    Arc<SurfaceState>,
 	pub(super) tx:       Tx,
 	pub(super) platform: Platform,
+	pub(super) latency:  u32,
 	/// The texture of the current setup.
 	pub(super) texture:  Option<GlTexture>,
 }
@@ -383,10 +368,7 @@ impl Surface<Gl> for GlSurface {
 
 	fn configure(&mut self, config: &SurfaceConfig) -> Result<(), Error> {
 		self.texture = None;
-		self
-			.state
-			.latency
-			.store(config.latency.clamp(1, 3), Ordering::Relaxed);
+		self.latency = config.latency.clamp(1, 3);
 		let [width, height] = config.size;
 		let texture = Arc::new(TextureInner {
 			name:    Name::default(),
@@ -419,19 +401,25 @@ impl Surface<Gl> for GlSurface {
 		Ok(())
 	}
 
+	fn buffer_free(&self) -> bool {
+		self.state.frames.available(self.latency)
+	}
+
 	fn acquire(&mut self) -> Acquired<GlDrawable> {
 		if self.state.lost.load(Ordering::Acquire) {
 			return Acquired::Lost;
 		}
-		match &self.texture {
-			Some(texture) => Acquired::Ready(GlDrawable {
-				surface:   Arc::clone(&self.state),
-				texture:   texture.clone(),
-				damage:    None,
-				submitted: false,
-			}),
-			None => Acquired::Outdated,
+		let Some(texture) = &self.texture else {
+			return Acquired::Outdated;
+		};
+		if !self.state.frames.acquire(self.latency) {
+			return Acquired::Timeout;
 		}
+		Acquired::Ready(GlDrawable {
+			surface: Arc::clone(&self.state),
+			texture: texture.clone(),
+			damage:  None,
+		})
 	}
 }
 
@@ -453,32 +441,16 @@ impl Drop for GlSurface {
 /// One frame of a surface.
 #[derive(Debug)]
 pub struct GlDrawable {
-	pub(super) surface:   Arc<SurfaceState>,
-	pub(super) texture:   GlTexture,
+	pub(super) surface: Arc<SurfaceState>,
+	pub(super) texture: GlTexture,
 	/// Top-left surface-pixel regions `[x, y, w, h]` that may differ from the
 	/// last presented frame (`None`: full or unknown).
-	pub(super) damage:    Option<Vec<[u32; 4]>>,
-	/// Handed to [`Device::submit`](crate::gpu::backend::Device::submit):
-	/// its present is outstanding until it drops.
-	pub(super) submitted: bool,
-}
-
-impl GlDrawable {
-	/// Hands its present over: waits while too many of its surface's are
-	/// outstanding (the module's invariant).
-	pub fn submit(&mut self) {
-		if !self.submitted {
-			self.surface.enter();
-			self.submitted = true;
-		}
-	}
+	pub(super) damage:  Option<Vec<[u32; 4]>>,
 }
 
 impl Drop for GlDrawable {
 	fn drop(&mut self) {
-		if self.submitted {
-			self.surface.leave();
-		}
+		self.surface.frames.release();
 	}
 }
 
@@ -494,7 +466,20 @@ impl Drawable<Gl> for GlDrawable {
 
 #[cfg(test)]
 mod tests {
-	use super::{DamageHistory, Pacing, Platform, interval, pacings};
+	use super::{DamageHistory, Frames, Pacing, Platform, interval, pacings};
+
+	#[test]
+	fn stalled_swap_bounds_frames_and_a_missed_acquire_costs_no_slot() {
+		let frames = Frames::default();
+		assert!(frames.acquire(1), "frame being swapped");
+		assert!(frames.acquire(1), "one frame ahead");
+		assert!(!frames.available(1));
+		assert!(!frames.acquire(1));
+		frames.release();
+		assert!(frames.available(1));
+		assert!(frames.acquire(1));
+		assert!(!frames.acquire(1));
+	}
 
 	/// A platform whose interval 0 is a mailbox and which paces as asked.
 	#[cfg(not(windows))]

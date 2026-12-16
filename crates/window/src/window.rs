@@ -685,9 +685,8 @@ const fn on_screen(_: &Host) -> bool {
 	true
 }
 
-/// Whether a frame drawn now can present without waiting: one of the
-/// surfaces macOS presents through is free ([`Surface::buffer_free`]).
-#[cfg(target_os = "macos")]
+/// Skip painting while the drawable pool or swap queue is full.
+#[cfg(not(target_os = "ios"))]
 fn drawable_ready(_: &Host, surface: Option<&Surface>) -> bool {
 	surface.is_none_or(Surface::buffer_free)
 }
@@ -697,12 +696,6 @@ fn drawable_ready(_: &Host, surface: Option<&Surface>) -> bool {
 #[cfg(target_os = "ios")]
 fn drawable_ready(host: &Host, _: Option<&Surface>) -> bool {
 	host.can_present()
-}
-
-/// Other hosts acquire the surface frame in the renderer.
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-const fn drawable_ready(_: &Host, _: Option<&Surface>) -> bool {
-	true
 }
 
 /// Whether the host calls back as soon as a drawable returns (iOS), so an
@@ -2450,6 +2443,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			host.request_frame();
 			#[cfg(target_os = "ios")]
 			host.request_frame_when_presentable(time.target);
+			// Neither a GL swap nor a D3D fence completing wakes the host.
+			#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+			host.request_frame_after(LATE_RETRY_SECS);
 			None
 		} else if behind && (self.stale || self.doc.ui().needs_paint()) {
 			self.perf.deferred();

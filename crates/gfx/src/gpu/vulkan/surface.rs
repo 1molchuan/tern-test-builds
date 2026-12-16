@@ -98,10 +98,11 @@ impl std::fmt::Debug for SwapHandle {
 
 impl Drop for SwapHandle {
 	fn drop(&mut self) {
-		// Presents of its images are queue operations no fence tells of.
-		self.core.queue_idle();
 		if let Some(loader) = &self.core.swapchain {
-			// SAFETY: every image view and submission of it is gone.
+			// SAFETY: every image view and submission of it is gone. The
+			// owning Swapchain already waited out presents before destroying
+			// their semaphores, or setup failed before any present was possible.
+			// Waiting again here would drain unrelated work on the same queue.
 			unsafe { loader.destroy_swapchain(self.raw, None) };
 		}
 	}

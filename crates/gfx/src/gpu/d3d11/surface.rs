@@ -29,7 +29,8 @@ use std::sync::{
 use windows::{
 	Win32::{
 		Foundation::{
-			CloseHandle, DXGI_STATUS_OCCLUDED, E_FAIL, HANDLE, HWND, WAIT_OBJECT_0, WAIT_TIMEOUT,
+			CloseHandle, DXGI_STATUS_OCCLUDED, E_FAIL, HANDLE, HWND, WAIT_EVENT, WAIT_OBJECT_0,
+			WAIT_TIMEOUT,
 		},
 		Graphics::{
 			Direct3D11::ID3D11Texture2D,
@@ -108,6 +109,22 @@ impl Chain {
 /// The frame latency waitable object of a swapchain, closed with it.
 #[derive(Debug)]
 struct Waitable(HANDLE);
+
+impl Waitable {
+	/// Even a zero-time poll consumes the frame signal. Keep it through
+	/// acquire and any abandoned drawables until the actual present.
+	fn reserve(&self, waited: &AtomicBool, timeout: u32) -> WAIT_EVENT {
+		if waited.load(Ordering::Acquire) {
+			return WAIT_OBJECT_0;
+		}
+		// SAFETY: the swapchain's live waitable handle; no lock is held.
+		let result = unsafe { WaitForSingleObjectEx(self.0, timeout, false) };
+		if result == WAIT_OBJECT_0 {
+			waited.store(true, Ordering::Release);
+		}
+		result
+	}
+}
 
 impl Drop for Waitable {
 	fn drop(&mut self) {
@@ -472,6 +489,24 @@ impl backend::Surface<Direct3D11> for Surface {
 		Ok(())
 	}
 
+	fn buffer_free(&self) -> bool {
+		let Some(swap) = &self.swap else {
+			return true;
+		};
+		// After a timeout, retry the same poll before drawing. Even a frame
+		// that gets no drawable submits its offscreen work otherwise.
+		if self.starved && swap.waitable.reserve(&swap.chain.waited, 0) == WAIT_TIMEOUT {
+			return false;
+		}
+		// Brief contention with another recorder isn't a reason to miss a
+		// refresh. Submission still enforces the limit under the lock.
+		self
+			.shared
+			.immediate
+			.try_lock()
+			.is_none_or(|mut immediate| immediate.ready_for_frame())
+	}
+
 	fn acquire(&mut self) -> Acquired<Drawable> {
 		if self.shared.gone() {
 			return Acquired::Lost;
@@ -492,19 +527,14 @@ impl backend::Surface<Direct3D11> for Surface {
 			}
 			chain.occluded.store(false, Ordering::Relaxed);
 		}
-		if !chain.waited.load(Ordering::Acquire) {
-			let timeout = if self.starved { 0 } else { 1000 };
-			// SAFETY: the swapchain's live waitable handle; no lock is held.
-			let waited = unsafe { WaitForSingleObjectEx(swap.waitable.0, timeout, false) };
-			if waited == WAIT_TIMEOUT {
+		let timeout = if self.starved { 0 } else { 1000 };
+		match swap.waitable.reserve(&chain.waited, timeout) {
+			WAIT_OBJECT_0 => self.starved = false,
+			WAIT_TIMEOUT => {
 				self.starved = true;
 				return Acquired::Timeout;
-			}
-			if waited != WAIT_OBJECT_0 {
-				return Acquired::Lost;
-			}
-			self.starved = false;
-			chain.waited.store(true, Ordering::Release);
+			},
+			_ => return Acquired::Lost,
 		}
 		Acquired::Ready(Drawable { chain: Arc::clone(chain), texture: swap.texture.clone() })
 	}
@@ -549,4 +579,23 @@ pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error>
 		return Ok(());
 	}
 	code.ok().map_err(|error| shared.error("present", &error))
+}
+
+#[cfg(test)]
+mod tests {
+	use windows::{Win32::System::Threading::CreateEventW, core::PCWSTR};
+
+	use super::{AtomicBool, Ordering, WAIT_OBJECT_0, WAIT_TIMEOUT, Waitable};
+
+	#[test]
+	fn polling_an_auto_reset_signal_keeps_the_slot_until_present() {
+		// SAFETY: an unnamed, initially signaled auto-reset event owned by
+		// `Waitable`.
+		let signal = Waitable(unsafe { CreateEventW(None, false, true, PCWSTR::null()) }.unwrap());
+		let waited = AtomicBool::new(false);
+		assert_eq!(signal.reserve(&waited, 0), WAIT_OBJECT_0, "preflight");
+		assert_eq!(signal.reserve(&waited, 0), WAIT_OBJECT_0, "acquire");
+		waited.store(false, Ordering::Release);
+		assert_eq!(signal.reserve(&waited, 0), WAIT_TIMEOUT, "no second frame");
+	}
 }

@@ -27,9 +27,8 @@
 //! list of commands, replayed by that thread at submission ([`replay`]).
 //! Only calls whose answer the GL makes wait for the thread: pipelines
 //! (compiled before they return), readback, waits and a surface's setup.
-//! And a submission that presents waits while more than its surface's
-//! latency of earlier presents are still to be swapped, so no more than
-//! `latency + 1` presents wait for the worker or its swap call ([`surface`]).
+//! Each drawable reserves a slot until the worker finishes swapping,
+//! so at most `latency + 1` frames are outstanding ([`surface`]).
 //! This does not bound the GPU's or compositor's own queues.
 //!
 //! Replay tracks GL bindings across passes and gives adjacent compatible

@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 - Tern could freeze every five minutes while Carly checked scheduled tasks, especially after a window had been in the background
 - Opening the Files pane, switching repositories or browsing Git history could stall Tern on slow drives and in large checkouts
 - Opening a file or link in another app could freeze Tern while macOS or Windows waited for that app to respond
+- Less stuttering when graphics work backs up on Linux and Windows
 
 ## 0.9.58
 

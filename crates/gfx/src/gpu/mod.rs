@@ -1532,6 +1532,11 @@ impl<B: Backend> Surface<B> {
 		Ok(())
 	}
 
+	/// Whether the window can start painting without a known full queue.
+	pub(crate) fn buffer_free(&self) -> bool {
+		self.raw.buffer_free()
+	}
+
 	/// The next drawable; [`Acquired::Outdated`] while unconfigured.
 	pub fn acquire(&mut self) -> Acquired<Drawable<B>> {
 		let Some(config) = self.config else {

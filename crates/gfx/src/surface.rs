@@ -402,10 +402,9 @@ impl Surface {
 		self.inner.reset_backing();
 	}
 
-	/// Whether a frame drawn now could take one of the surfaces macOS windows
-	/// present through. The window asks before it draws, so a full pool
-	/// costs a refresh rather than a frame drawn for nothing.
-	#[cfg(target_os = "macos")]
+	/// Whether to start drawing a frame now. A full drawable pool or swap
+	/// queue costs a refresh rather than uploads and passes for an unshown
+	/// frame.
 	pub fn buffer_free(&self) -> bool {
 		self.inner.buffer_free()
 	}

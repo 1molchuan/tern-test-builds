@@ -122,12 +122,6 @@ impl crate::gpu::Surface<Metal> {
 		self.raw.layer.pool.reset_backing();
 	}
 
-	/// Whether a frame could take one of the pool's surfaces now.
-	#[cfg(target_os = "macos")]
-	pub(crate) fn buffer_free(&self) -> bool {
-		self.raw.layer.pool.available()
-	}
-
 	/// The window's presentation measurements.
 	#[cfg(target_os = "macos")]
 	pub(crate) fn display_monitor(&self) -> DisplayMonitor {
@@ -261,6 +255,11 @@ impl backend::Surface<Metal> for Surface {
 			layer.setAllowsNextDrawableTimeout(true);
 		}
 		Ok(())
+	}
+
+	#[cfg(target_os = "macos")]
+	fn buffer_free(&self) -> bool {
+		self.layer.pool.available()
 	}
 
 	fn acquire(&mut self) -> Acquired<Drawable> {
