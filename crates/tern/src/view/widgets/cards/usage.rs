@@ -27,7 +27,7 @@ use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{Card, Cx};
+use super::{super::draw::FittedIcon, Card, Cx};
 use crate::usage::{Account, Amount, Cell, Provider, Quiet, Window, left};
 
 /// Provider `provider`'s usage widget's card.
