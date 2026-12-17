@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- AI usage widgets show Stencil's omp pass 5-hour and weekly limits, and usage cards name your Claude and Stencil plans
+
 ### Changed
 
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did
@@ -32,6 +36,8 @@ versions (`src/changelog.rs`).
 - In a Files block, a tap opens a folder and previews a file, on a phone in a half under the list
 
 ### Fixed
+
+- Provider logos in AI usage cards drew too large and crowded the provider's name
 
 #### Linux
 

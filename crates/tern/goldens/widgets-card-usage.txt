@@ -24,3 +24,8 @@ widgets set cwd git spacer cpu memory usage:google-ai-ultra clock
 widgets card usage:google-ai-ultra
 wait 400
 shot widgets-card-usage-ultra
+# Stencil: one omp pass account on its 5h and 7d windows, its plan as omp names it (omp pass Pro).
+widgets set cwd git spacer cpu memory usage:stencil clock
+widgets card usage:stencil
+wait 400
+shot widgets-card-usage-stencil

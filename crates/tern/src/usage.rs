@@ -126,8 +126,8 @@ pub struct Window {
 pub struct Account {
 	/// Who it is: its email, else its login.
 	pub who:     Option<String>,
-	/// Its plan, as omp names it, in sentence case (`Max`, `Individual
-	/// pro`).
+	/// Its plan: omp's display name as given (`Max 20x`, `omp pass Pro`),
+	/// else its plan id in sentence case (`Max`, `Individual pro`).
 	pub plan:    Option<String>,
 	/// When omp last asked the provider about it.
 	pub fetched: Option<Timestamp>,
@@ -504,7 +504,9 @@ fn account(report: Option<&Map<String, Value>>, cells: Vec<Option<Cell>>) -> Acc
 			.into_iter()
 			.find_map(text)
 			.map(str::to_owned),
-		plan: text("planType").or_else(|| text("plan")).map(plan),
+		plan: text("subscriptionPlan")
+			.map(str::to_owned)
+			.or_else(|| text("planType").or_else(|| text("plan")).map(plan)),
 		fetched: report.and_then(|r| r.get("fetchedAt")).and_then(timestamp),
 		cells,
 	}
@@ -730,8 +732,9 @@ fn timestamp(value: &Value) -> Option<Timestamp> {
 /// and the 7-day Fable meter (two of them spent on Fable, one on its week),
 /// a seventh with only extra usage and one signed out; three Codex accounts
 /// on its chat meter and one without usage; Copilot's and Grok's single
-/// accounts; two Google AI Ultra accounts metered per model (Neon spent on
-/// both, Carbon on one).
+/// accounts; Stencil's omp pass account on its 5h and 7d windows; two
+/// Google AI Ultra accounts metered per model (Neon spent on both, Carbon
+/// on one).
 pub fn fixture(now: Timestamp) -> Report {
 	const HOUR: i64 = 3_600_000;
 	const DAY: i64 = 24 * HOUR;
@@ -831,6 +834,10 @@ pub fn fixture(now: Timestamp) -> Report {
 			],
 			"github-copilot": [{"window": "Monthly", "accounts": 1, "usedAccounts": 0.2747}],
 			"xai-oauth": [{"window": "7d", "durationMs": 7 * DAY, "accounts": 1, "usedAccounts": 0.03}],
+			"stencil": [
+				{"window": "5h", "durationMs": 5 * HOUR, "accounts": 1, "usedAccounts": 0.42},
+				{"window": "7d", "durationMs": 7 * DAY, "accounts": 1, "usedAccounts": 0.61},
+			],
 			"google-ai-ultra": [
 				{"window": "Allowance", "meter": "gemini-3.5-flash-lite", "accounts": 2, "usedAccounts": 0.0},
 				{"window": "Allowance", "meter": "gemini-4-carbon", "accounts": 2, "usedAccounts": 1.0},
@@ -862,6 +869,15 @@ pub fn fixture(now: Timestamp) -> Report {
 			report("xai-oauth", Some("ada@example.com"), "supergrok", vec![
 				limit("xai-oauth", "1w", 7 * DAY, None, 0.03, Some(3 * 1440 + 240)),
 			]),
+			json!({
+				"provider": "stencil",
+				"fetchedAt": at(-2),
+				"metadata": {"email": "ada@example.com", "subscriptionPlan": "omp pass Pro"},
+				"limits": [
+					limit("stencil", "5h", 5 * HOUR, None, 0.42, Some(134)),
+					limit("stencil", "7d", 7 * DAY, None, 0.61, Some(3 * 1440 + 300)),
+				],
+			}),
 			ultra("ada@example.com", [0.0, 1.0, 0.25, 1.0], 14 * 60 + 59),
 			ultra("grace@hopper.dev", [0.0, 0.0, 0.0, 1.0], 6 * 60 + 5),
 		],
@@ -1289,7 +1305,7 @@ mod tests {
 		let now = Timestamp::from_millisecond(NOW).expect("a valid time");
 		let report = fixture(now);
 		let names: Vec<&str> = report.providers.iter().map(|p| p.name.as_str()).collect();
-		assert_eq!(names, ["Claude", "Codex", "Copilot", "Google AI Ultra", "Grok"]);
+		assert_eq!(names, ["Claude", "Codex", "Copilot", "Google AI Ultra", "Grok", "Stencil"]);
 		let claude = report.provider("anthropic").expect("claude");
 		assert_eq!((claude.windows.len(), claude.accounts.len(), claude.quiet.len()), (4, 7, 1));
 		let spent = claude
@@ -1303,6 +1319,46 @@ mod tests {
 				.as_ref()
 				.is_some_and(|c| c.amount.is_some())
 		);
+	}
+
+	#[test]
+	fn stencil_reads_as_omp_writes_it() {
+		// omp's Stencil Cloud (omp pass) report: one shared gauge per window,
+		// the plan by its display name, the email stamped from the credential.
+		let gauge = |id: &str, label: &str, ms: i64, used: f64| {
+			json!({
+				"id": format!("stencil:{id}"),
+				"label": "omp pass",
+				"scope": {"provider": "stencil", "windowId": id, "shared": true},
+				"window": {"id": id, "label": label, "durationMs": ms, "resetsAt": NOW + HOUR},
+				"amount": {"used": used * 100.0, "limit": 100, "usedFraction": used, "unit": "percent"},
+				"status": "ok",
+			})
+		};
+		let doc = json!({
+			"generatedAt": NOW,
+			"reports": [{
+				"provider": "stencil",
+				"metadata": {
+					"email": "ada@example.com",
+					"accountId": "wrk_1",
+					"subscriptionPlan": "omp pass Pro",
+					"planStatus": "active",
+				},
+				"limits": [gauge("5h", "5 Hour", 5 * HOUR, 0.42), gauge("7d", "Weekly", 7 * 24 * HOUR, 0.93)],
+			}],
+		});
+		let report = parse(doc.to_string().as_bytes()).expect("it reads");
+		let stencil = report.provider("stencil").expect("stencil");
+		assert_eq!(stencil.name, "Stencil");
+		assert_eq!(labels(&stencil.headline()), ["5h", "7d"]);
+		assert!((stencil.peak() - 0.93).abs() < 1e-6);
+		let account = &stencil.accounts[0];
+		assert_eq!(account.who.as_deref(), Some("ada@example.com"));
+		// A display name stays as omp gives it, not sentence-cased.
+		assert_eq!(account.plan.as_deref(), Some("omp pass Pro"));
+		// percent amounts are shares, not counted units.
+		assert_eq!(account.cells[0].as_ref().and_then(|c| c.amount.clone()), None);
 	}
 
 	#[test]
