@@ -334,7 +334,6 @@ mod tests {
 			es:              true,
 			es32:            false,
 			glsl450:         false,
-			integer_mix:     false,
 			draw_parameters: false,
 		};
 		let es32 = Dialect { es32: true, ..es31 };
@@ -500,7 +499,6 @@ mod tests {
 				es:              true,
 				es32:            false,
 				glsl450:         false,
-				integer_mix:     false,
 				draw_parameters: false,
 			},
 			&sample_bindings(),

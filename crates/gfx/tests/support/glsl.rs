@@ -16,14 +16,13 @@ use naga::{
 use translate::{Class, Dialect, Slots, translate};
 
 /// The GLSL of the contexts the backend runs on: OpenGL ES 3.1 and 3.2,
-/// desktop OpenGL 4.3 with and without `ARB_shader_draw_parameters` and
-/// `EXT_shader_integer_mix`, desktop OpenGL 4.5.
-const DIALECTS: [Dialect; 6] = [
+/// desktop OpenGL 4.3 with and without `ARB_shader_draw_parameters`,
+/// desktop OpenGL 4.5.
+const DIALECTS: [Dialect; 5] = [
 	ES31,
 	Dialect { es32: true, ..ES31 },
 	Dialect { es: false, ..ES31 },
 	Dialect { es: false, draw_parameters: true, ..ES31 },
-	Dialect { es: false, integer_mix: true, draw_parameters: true, ..ES31 },
 	Dialect { es: false, glsl450: true, draw_parameters: true, ..ES31 },
 ];
 
@@ -32,7 +31,6 @@ const ES31: Dialect = Dialect {
 	es:              true,
 	es32:            false,
 	glsl450:         false,
-	integer_mix:     false,
 	draw_parameters: false,
 };
 

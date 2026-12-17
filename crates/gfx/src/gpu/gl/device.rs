@@ -537,14 +537,12 @@ mod tests {
 			es:              true,
 			es32:            false,
 			glsl450:         false,
-			integer_mix:     false,
 			draw_parameters: false,
 		};
 		let desktop_dp = Dialect {
 			es:              false,
 			es32:            false,
 			glsl450:         false,
-			integer_mix:     false,
 			draw_parameters: true,
 		};
 
