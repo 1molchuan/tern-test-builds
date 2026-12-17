@@ -43,6 +43,48 @@ use crate::{
 /// next one tries again (seconds): about a refresh.
 const LATE_RETRY_SECS: f64 = 1.0 / 60.0;
 
+/// How long after an unpaced frame that found no drawable free the next
+/// one looks again ([`RenderOptions::paced`] off).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const UNPACED_RETRY_SECS: f64 = 0.000_3;
+
+/// The waker a GPU completion sends ([`DocWindow::wait_for_gpu`]): shared
+/// with the completion handler, which takes it.
+#[cfg(target_os = "macos")]
+type GpuWaker = std::sync::Arc<parking_lot::Mutex<Option<stencil_platform::FrameWaker>>>;
+
+/// How long unpaced frames hold their tick while they cannot draw
+/// ([`unpaced_hold`]): a frame later than that ticks anyway, so the app's
+/// timers and animations run as often as on a 60 Hz display. Retries for a
+/// drawable come every [`UNPACED_RETRY_SECS`]; a wait for the GPU ends
+/// with the completion of its frame.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+const UNPACED_HOLD_SECS: f64 = 1.0 / 60.0;
+
+/// Whether an unpaced frame at `now` holds its tick: not when `ready` (a
+/// drawable and the GPU are free), which ends the hold. Otherwise it holds,
+/// counting from the first frame that could not draw (`since`), until it
+/// held [`UNPACED_HOLD_SECS`]: that frame ticks anyway (and draws or defers
+/// as a paced one would), and the next hold counts from it.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn unpaced_hold(since: &mut Option<f64>, now: f64, ready: bool) -> bool {
+	if ready {
+		*since = None;
+		return false;
+	}
+	match *since {
+		Some(at) if now - at >= UNPACED_HOLD_SECS => {
+			*since = Some(now);
+			false
+		},
+		Some(_) => true,
+		None => {
+			*since = Some(now);
+			true
+		},
+	}
+}
+
 /// How long after the user's last input the display keeps its full rate
 /// (ms of app time).
 ///
@@ -247,6 +289,22 @@ pub struct DocWindow<D: Doc> {
 	drawn_at:               Option<f64>,
 	/// The user's cap as last set on the host.
 	frame_limit:            Option<u32>,
+	/// [`RenderOptions::paced`] as last asked of the host.
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	paced_asked:            bool,
+	/// Whether frames wait for the display, as the host answered (Wayland
+	/// keeps them paced either way).
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	paced:                  bool,
+	/// Since when (host seconds) unpaced frames hold their tick for a
+	/// drawable or the GPU ([`unpaced_hold`]).
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	unpaced_hold:           Option<f64>,
+	/// The held frame's wake on the GPU catching up: the submission it is
+	/// registered for, and the waker its completion sends (replaced by each
+	/// held frame, taken by the completion or when the hold ends).
+	#[cfg(target_os = "macos")]
+	gpu_wait:               Option<(u64, GpuWaker)>,
 	/// The display link's cap as last set ([`Host::set_frame_rate`]).
 	#[cfg(target_os = "macos")]
 	display_hz:             Option<f64>,
@@ -925,6 +983,14 @@ impl<D: Doc> DocWindow<D> {
 			input_at: f64::NEG_INFINITY,
 			drawn_at: None,
 			frame_limit: None,
+			#[cfg(any(target_os = "macos", target_os = "linux"))]
+			paced_asked: true,
+			#[cfg(any(target_os = "macos", target_os = "linux"))]
+			paced: true,
+			#[cfg(any(target_os = "macos", target_os = "linux"))]
+			unpaced_hold: None,
+			#[cfg(target_os = "macos")]
+			gpu_wait: None,
 			#[cfg(target_os = "macos")]
 			display_hz: None,
 			pending_move: None,
@@ -1646,6 +1712,46 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
+	/// Asks for a frame once the GPU completed the frame before the last
+	/// drawn, or after `deadline` seconds, whichever comes first. One
+	/// completion is registered per submission: a later held frame waiting
+	/// for the same one only replaces the waker it sends.
+	#[cfg(target_os = "macos")]
+	fn wait_for_gpu(&mut self, host: &mut Host, deadline: f64) {
+		let serial = self.renderer.caught_up_serial();
+		let waker = host.frame_waker(deadline);
+		if let Some((at, slot)) = &self.gpu_wait
+			&& *at == serial
+		{
+			// The waker it replaces is stale already and drops here, on the
+			// main thread.
+			drop(slot.lock().replace(waker));
+			return;
+		}
+		self.end_gpu_wait(host);
+		let slot = GpuWaker::new(parking_lot::Mutex::new(Some(waker)));
+		let sent = std::sync::Arc::clone(&slot);
+		self.renderer.when_caught_up(&self.gpu, move || {
+			// Taken, so whatever drops the slot later drops no waker off the
+			// main thread.
+			let waker = sent.lock().take();
+			if let Some(waker) = waker {
+				waker.wake();
+			}
+		});
+		self.gpu_wait = Some((serial, slot));
+	}
+
+	/// Ends the wait for the GPU: its completion and deadline ask for no
+	/// frame, and the waker drops here, on the main thread.
+	#[cfg(target_os = "macos")]
+	fn end_gpu_wait(&mut self, host: &mut Host) {
+		host.cancel_frame_waker();
+		if let Some((_, slot)) = self.gpu_wait.take() {
+			drop(slot.lock().take());
+		}
+	}
+
 	/// Whether the GPU device is lost; the first time it is, logs it and tells
 	/// the app's GPU policy. The window stops drawing on a lost device.
 	fn device_lost(&mut self) -> bool {
@@ -2339,6 +2445,43 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.scrolls.frame(time.now, time.target);
 		self.send_scrolls(host);
 		self.turn(host);
+		// Unpaced, a frame that cannot draw now holds its tick: the app
+		// would advance a frame nobody sees. Input above went in, and the
+		// render stays pending, not counted against the cap: it runs once
+		// the GPU completes the frame before the last (macOS: that
+		// completion asks for it, or the hold's deadline does, whichever
+		// comes first) or a drawable is free (looked at again after
+		// `UNPACED_RETRY_SECS`: the window server says nothing when it lets
+		// a surface go). A frame that comes [`UNPACED_HOLD_SECS`] or more
+		// after the hold began ticks anyway.
+		#[cfg(any(target_os = "macos", target_os = "linux"))]
+		if !self.paced && visible && !self.lost && !self.gpu.lost() {
+			let ready = !behind && drawable_ready(host, self.surface.as_ref());
+			if unpaced_hold(&mut self.unpaced_hold, time.now, ready) {
+				self.perf.deferred();
+				host.frame_held();
+				#[cfg(target_os = "macos")]
+				if behind {
+					let deadline = self
+						.unpaced_hold
+						.map_or(0.0, |since| since + UNPACED_HOLD_SECS);
+					let remaining = deadline - host.now();
+					if remaining <= 0.0 {
+						// Overdue: the next frame ticks anyway.
+						self.end_gpu_wait(host);
+						host.request_frame();
+					} else {
+						self.wait_for_gpu(host, remaining);
+					}
+					return;
+				}
+				host.request_frame_after(UNPACED_RETRY_SECS);
+				return;
+			}
+			// Running, a completion or deadline still due asks for no frame.
+			#[cfg(target_os = "macos")]
+			self.end_gpu_wait(host);
+		}
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
 		let mut sample =
@@ -2376,6 +2519,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if self.frame_limit != options.max_fps {
 			self.frame_limit = options.max_fps;
 			host.set_frame_limit(options.max_fps.map(f64::from));
+		}
+		// Unpaced, the host runs the next wanted frame as soon as this one
+		// returns, not at the next refresh.
+		#[cfg(any(target_os = "macos", target_os = "linux"))]
+		if self.paced_asked != options.paced {
+			self.paced_asked = options.paced;
+			self.paced = host.set_paced(options.paced);
 		}
 		let ui = self.doc.ui();
 		let policy = ui.frame_policy();
@@ -2693,6 +2843,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 #[cfg(test)]
 mod pacing_tests {
 	use super::*;
+
+	#[test]
+	fn unpaced_frames_hold_their_tick_at_most_a_60_hz_frame() {
+		let mut since = None;
+		assert!(!unpaced_hold(&mut since, 1.0, true), "ready: draws");
+		assert!(unpaced_hold(&mut since, 1.0, false), "no drawable: holds");
+		assert!(unpaced_hold(&mut since, 1.01, false), "still within the hold");
+		assert!(!unpaced_hold(&mut since, 1.02, false), "held long enough: ticks");
+		assert!(unpaced_hold(&mut since, 1.03, false), "the next hold counts from that tick");
+		assert!(!unpaced_hold(&mut since, 1.031, true), "ready again: draws");
+		assert_eq!(since, None);
+		assert!(unpaced_hold(&mut since, 2.0, false), "a new hold starts afresh");
+	}
 
 	#[test]
 	fn only_the_original_refresh_can_finish_a_waiting_update() {

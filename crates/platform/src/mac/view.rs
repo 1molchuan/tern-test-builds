@@ -16,7 +16,7 @@ use std::{
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
 	AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
-	rc::Retained,
+	rc::{Retained, Weak},
 	runtime::{AnyObject, Bool, ProtocolObject, Sel},
 	sel,
 };
@@ -46,7 +46,7 @@ use super::{
 	a11y::Accessibility,
 	cursor::{self, ns_cursor},
 	drag::{self, DropTarget, Outgoing, Source},
-	host::Host,
+	host::{FrameWaker, Host},
 	input::{
 		self, edit_command, key_event, modifier_key_down, modifiers, pc_command, scroll_delta,
 		scroll_phase, swipe_direction, unbound_command, utf16_len,
@@ -245,6 +245,23 @@ pub struct ViewIvars {
 	frame_rate: Cell<Option<f64>>,
 	/// User frame cap, independent of the preferred display-link range.
 	frame_gate: crate::FrameGate,
+	/// Frames run unpaced ([`StencilView::set_paced`]): a
+	/// requested frame runs from the main queue as soon as it is wanted
+	/// instead of at the clock's next tick.
+	unpaced: Cell<bool>,
+	/// Spaces unpaced frames under the user's cap.
+	unpaced_gate: crate::Unpaced,
+	/// An unpaced frame waits on the main queue.
+	unpaced_queued: Cell<bool>,
+	/// Wakes an unpaced frame the user's cap holds back
+	/// ([`StencilView::run_unpaced`]); apart from the app's own
+	/// [`timer`](Self::timer), so it never asks for a frame by itself.
+	unpaced_timer: RefCell<Option<Retained<NSTimer>>>,
+	/// The current [`FrameWaker`]'s generation; a waker of another one is
+	/// stale ([`StencilView::frame_waker`]).
+	waker: Cell<u64>,
+	/// The current waker's deadline.
+	waker_timer: RefCell<Option<Retained<NSTimer>>>,
 	/// Full refresh rate of the screen the clock follows.
 	screen_hz: Cell<f64>,
 	/// A screen, backing scale or color profile change awaiting a new drawable.
@@ -375,6 +392,12 @@ impl ViewIvars {
 			clock: RefCell::new(None),
 			frame_rate: Cell::new(None),
 			frame_gate: crate::FrameGate::default(),
+			unpaced: Cell::new(false),
+			unpaced_gate: crate::Unpaced::default(),
+			unpaced_queued: Cell::new(false),
+			unpaced_timer: RefCell::new(None),
+			waker: Cell::new(0),
+			waker_timer: RefCell::new(None),
 			screen_hz: Cell::new(FALLBACK_HZ),
 			backing_changed: Cell::new(false),
 			frame_requested: Cell::new(false),
@@ -859,6 +882,33 @@ define_class!(
 			self.tick();
 		}
 
+		#[unsafe(method(stencilWakerTimerFired:))]
+		fn waker_timer_fired(&self, timer: &NSTimer) {
+			let iv = self.ivars();
+			let current = iv
+				.waker_timer
+				.borrow()
+				.as_ref()
+				.is_some_and(|ours| std::ptr::eq(&**ours, timer));
+			if current {
+				self.wake_frame(iv.waker.get());
+			}
+		}
+
+		#[unsafe(method(stencilUnpacedTimerFired:))]
+		fn unpaced_timer_fired(&self, timer: &NSTimer) {
+			let iv = self.ivars();
+			let current = iv
+				.unpaced_timer
+				.borrow()
+				.as_ref()
+				.is_some_and(|ours| std::ptr::eq(&**ours, timer));
+			if current {
+				iv.unpaced_timer.replace(None);
+				self.run_unpaced();
+			}
+		}
+
 		#[unsafe(method(stencilTimerFired:))]
 		fn timer_fired(&self, timer: &NSTimer) {
 			let iv = self.ivars();
@@ -1269,6 +1319,10 @@ impl StencilView {
 		if let Some(timer) = iv.timer.replace(None) {
 			timer.invalidate();
 		}
+		if let Some(timer) = iv.unpaced_timer.replace(None) {
+			timer.invalidate();
+		}
+		self.cancel_frame_waker();
 		iv.accessibility.close();
 		let client = iv.client.take();
 		drop(client);
@@ -1477,8 +1531,65 @@ impl StencilView {
 
 	/// Sets the user's frame ceiling and updates the preferred link range.
 	pub(crate) fn set_frame_limit(&self, hz: Option<f64>) {
-		if self.ivars().frame_gate.set_limit(hz) {
+		let iv = self.ivars();
+		if iv.frame_gate.set_limit(hz) {
 			self.apply_frame_rate();
+			// An unpaced frame waiting for the old cap waits for the new.
+			if let Some(timer) = iv.unpaced_timer.replace(None) {
+				timer.invalidate();
+				self.queue_unpaced();
+			}
+		}
+	}
+
+	/// The running frame held back its work (it could not draw): if it is
+	/// an unpaced frame, the user's cap does not count it.
+	pub(crate) fn frame_held(&self) {
+		self.ivars().unpaced_gate.undo();
+	}
+
+	/// A [`FrameWaker`] that requests a frame when another thread calls
+	/// [`FrameWaker::wake`], or at the latest after `deadline` seconds; the
+	/// first of them consumes it. It replaces the waker before.
+	pub(crate) fn frame_waker(&self, deadline: f64) -> FrameWaker {
+		self.cancel_frame_waker();
+		let iv = self.ivars();
+		let target: &AnyObject = self;
+		// SAFETY: the target implements `stencilWakerTimerFired:` taking the
+		// NSTimer, and the timer retains it until it fires or is invalidated.
+		let timer = unsafe {
+			NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+				deadline.max(0.0),
+				target,
+				sel!(stencilWakerTimerFired:),
+				None,
+				false,
+			)
+		};
+		// SAFETY: scheduling on the main run loop from the main thread; the
+		// mode is an immutable Foundation constant.
+		unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+		iv.waker_timer.replace(Some(timer));
+		FrameWaker {
+			view:       MainThreadBound::new(Weak::from(self), self.mtm()),
+			generation: iv.waker.get(),
+		}
+	}
+
+	/// Makes the current [`FrameWaker`] stale and stops its deadline.
+	pub(crate) fn cancel_frame_waker(&self) {
+		let iv = self.ivars();
+		iv.waker.set(iv.waker.get() + 1);
+		if let Some(timer) = iv.waker_timer.replace(None) {
+			timer.invalidate();
+		}
+	}
+
+	/// The waker of `generation` fired: a frame, if it is still current.
+	pub(super) fn wake_frame(&self, generation: u64) {
+		if self.ivars().waker.get() == generation {
+			self.cancel_frame_waker();
+			self.request_frame();
 		}
 	}
 
@@ -1565,10 +1676,111 @@ impl StencilView {
 		}
 	}
 
-	/// Requests a display-link frame.
+	/// Requests a display-link frame, or while unpaced one from the main
+	/// queue right away.
 	pub(crate) fn request_frame(&self) {
-		self.ivars().frame_requested.set(true);
-		self.pause_clock(false);
+		let iv = self.ivars();
+		iv.frame_requested.set(true);
+		if iv.unpaced.get() {
+			self.queue_unpaced();
+		} else {
+			self.pause_clock(false);
+		}
+	}
+
+	/// Whether requested frames wait for the clock's next tick (`true`, the
+	/// default) or run unpaced, as soon as they are wanted (`false`).
+	pub(crate) fn set_paced(&self, paced: bool) {
+		let iv = self.ivars();
+		if iv.unpaced.replace(!paced) != paced {
+			return;
+		}
+		// The gate taking over counts the user's cap from the current frame.
+		let now = CACurrentMediaTime();
+		if paced {
+			iv.frame_gate.ran(now);
+		} else {
+			iv.unpaced_gate.seed(now);
+		}
+		if let Some(timer) = iv.unpaced_timer.replace(None) {
+			timer.invalidate();
+		}
+		if iv.frame_requested.get() {
+			self.request_frame();
+		}
+	}
+
+	/// Queues the unpaced frame on the main queue unless one waits there:
+	/// it runs once the main thread is back in its run loop, after the
+	/// events and work already waiting.
+	fn queue_unpaced(&self) {
+		if self.ivars().unpaced_queued.replace(true) {
+			return;
+		}
+		let view = MainThreadBound::new(Weak::from(self), self.mtm());
+		DispatchQueue::main().post(move || {
+			let Some(mtm) = MainThreadMarker::new() else {
+				return;
+			};
+			if let Some(view) = view.into_inner(mtm).load() {
+				view.run_unpaced();
+			}
+		});
+	}
+
+	/// Runs the requested frame unpaced: now, or once the user's cap allows
+	/// it (woken by [`ViewIvars::unpaced_timer`], it runs only if the frame
+	/// is still requested then). A frame that cannot run (the app is in a
+	/// callback) waits for the clock's next tick, which queues it again.
+	fn run_unpaced(&self) {
+		let iv = self.ivars();
+		iv.unpaced_queued.set(false);
+		if !iv.unpaced.get() || !iv.frame_requested.get() || !iv.attached.get() {
+			return;
+		}
+		let now = CACurrentMediaTime();
+		let limit = iv.frame_gate.limit();
+		let due = iv.unpaced_gate.due(limit);
+		if now < due {
+			self.arm_unpaced_timer(due - now);
+			return;
+		}
+		iv.frame_requested.set(false);
+		let time = FrameTime { now, target: now };
+		let ran = self.with_client(|app, host| {
+			iv.unpaced_gate.ran(now, limit);
+			app.frame(host, time);
+			iv.unpaced_gate.settle();
+		});
+		if ran.is_none() {
+			iv.frame_requested.set(true);
+			self.pause_clock(false);
+		}
+	}
+
+	/// Wakes the unpaced frame in `seconds`, unless a wake is already armed.
+	fn arm_unpaced_timer(&self, seconds: f64) {
+		let iv = self.ivars();
+		if iv.unpaced_timer.borrow().is_some() {
+			return;
+		}
+		let target: &AnyObject = self;
+		// SAFETY: the target implements `stencilUnpacedTimerFired:` taking
+		// the NSTimer, and the timer retains it until it fires or is
+		// invalidated.
+		let timer = unsafe {
+			NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+				seconds,
+				target,
+				sel!(stencilUnpacedTimerFired:),
+				None,
+				false,
+			)
+		};
+		// SAFETY: scheduling on the main run loop from the main thread; the
+		// mode is an immutable Foundation constant.
+		unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+		iv.unpaced_timer.replace(Some(timer));
 	}
 
 	/// Pauses or resumes the vsync clock, if it runs.
@@ -2192,6 +2404,15 @@ impl StencilView {
 		iv.refresh.set(refresh);
 		if !iv.attached.get() {
 			self.pause_clock(true);
+			return;
+		}
+		if iv.unpaced.get() {
+			// Unpaced frames run from the main queue; the clock only numbers
+			// the refreshes of a resize stream.
+			if iv.frame_requested.get() {
+				self.queue_unpaced();
+			}
+			self.pause_clock(!self.streaming(refresh + 1));
 			return;
 		}
 		let target = iv.clock.borrow().as_ref().map(Clock::target_timestamp);

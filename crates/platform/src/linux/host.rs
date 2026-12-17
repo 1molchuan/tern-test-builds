@@ -90,6 +90,25 @@ impl Host {
 		self.win.frame_limit.set(hz);
 	}
 
+	/// Whether requested frames wait for the server's pace (`true`, the
+	/// default: frame callbacks on Wayland, the monitor's refresh on X11) or
+	/// run unpaced (`false`): the next one as soon as the frame
+	/// before returned, at most [`Self::set_frame_limit`]'s cap a second.
+	/// X11 only: on Wayland frame callbacks are the only sign a window is
+	/// covered, so frames there stay paced. No frames run while none is
+	/// requested either way. Returns whether frames now wait for the
+	/// server's pace (always on Wayland).
+	pub fn set_paced(&mut self, paced: bool) -> bool {
+		self.win.set_paced(paced)
+	}
+
+	/// The running frame held back its work because it could not draw yet
+	/// (unpaced): the cap does not count it, so the retry is not held back
+	/// by it.
+	pub fn frame_held(&mut self) {
+		self.win.frame_held();
+	}
+
 	/// Requests a frame after `seconds` (an earlier pending request wins).
 	pub fn request_frame_after(&mut self, seconds: f64) {
 		self.win.request_frame_after(seconds);

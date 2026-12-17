@@ -447,7 +447,7 @@ pub use locale::{NumberFormat, hour12, number_format, preferred_languages};
 #[cfg(all(target_os = "macos", feature = "webview"))]
 pub use mac::webext;
 #[cfg(target_os = "macos")]
-pub use mac::{Host, Proxy, Window};
+pub use mac::{FrameWaker, Host, Proxy, Window};
 #[cfg(feature = "tray")]
 pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
@@ -870,7 +870,7 @@ pub(crate) fn refreshes_per_frame(display_hz: f64, hz: Option<f64>) -> u32 {
 /// period). Counting the next frame from there instead of from `start` keeps
 /// timer wake-up latency from adding up frame after frame (half a
 /// millisecond a frame turns 60 Hz into 58 fps).
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(crate) fn refresh_slot(last: f64, start: f64, period: f64) -> f64 {
 	if !last.is_finite() || !period.is_finite() || period <= 0.0 || start < last {
 		return start;
@@ -917,6 +917,73 @@ impl FrameGate {
 
 	fn ran(&self, target: f64) {
 		self.last.set(target);
+	}
+}
+
+/// Spacing of unpaced frames: a wanted frame starts as soon as
+/// the one before it returned, or under a frame cap `1 / cap` seconds after
+/// the one before it started, counted on the cap's grid
+/// ([`refresh_slot`]). Host clock seconds.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(crate) struct Unpaced {
+	/// The cap's grid point the last frame started on.
+	last:     std::cell::Cell<f64>,
+	/// [`Self::last`] before the running frame charged it, while that frame
+	/// runs ([`Self::undo`]).
+	previous: std::cell::Cell<Option<f64>>,
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl Default for Unpaced {
+	fn default() -> Self {
+		Self { last: f64::NEG_INFINITY.into(), previous: None.into() }
+	}
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+impl Unpaced {
+	/// Seconds between frames under the cap `limit` (0: uncapped).
+	fn period(limit: Option<f64>) -> f64 {
+		limit
+			.filter(|hz| hz.is_finite() && *hz > 0.0)
+			.map_or(0.0, f64::recip)
+	}
+
+	/// When the next frame may start under the cap `limit` (frames a second;
+	/// `None`: at once).
+	fn due(&self, limit: Option<f64>) -> f64 {
+		self.last.get() + Self::period(limit)
+	}
+
+	/// An unpaced frame starts at `start` under the cap `limit`: it is
+	/// charged to the cap until it returns ([`Self::settle`]).
+	fn ran(&self, start: f64, limit: Option<f64>) {
+		let last = self.last.get();
+		self.previous.set(Some(last));
+		self
+			.last
+			.set(refresh_slot(last, start, Self::period(limit)));
+	}
+
+	/// The running frame did no work (it held back until it can draw): if
+	/// this gate charged it, the cap counts from the frame before it again.
+	/// A frame another path ran (a synchronous resize) charged nothing here.
+	fn undo(&self) {
+		if let Some(previous) = self.previous.take() {
+			self.last.set(previous);
+		}
+	}
+
+	/// The frame [`Self::ran`] started returned: it stays charged.
+	fn settle(&self) {
+		self.previous.set(None);
+	}
+
+	/// Frames turn unpaced during the frame that started at `start`: the
+	/// next one keeps the cap's distance from it.
+	fn seed(&self, start: f64) {
+		self.previous.set(None);
+		self.last.set(start);
 	}
 }
 
@@ -1050,7 +1117,69 @@ pub fn run(canvas: web_sys::HtmlCanvasElement, options: WindowOptions, app: impl
 
 #[cfg(test)]
 mod frame_rate_tests {
-	use super::{FrameGate, refresh_slot, refreshes_per_frame};
+	use super::{FrameGate, Unpaced, refresh_slot, refreshes_per_frame};
+
+	#[test]
+	fn turning_unpaced_keeps_the_cap_from_the_current_frame() {
+		let unpaced = Unpaced::default();
+		unpaced.seed(5.0);
+		assert_eq!(unpaced.due(Some(30.0)), 5.0 + 1.0 / 30.0, "a 30 fps cap holds across the switch");
+		assert_eq!(unpaced.due(None), 5.0, "uncapped runs at once");
+		// Back to paced, the paced gate counts from the current frame too.
+		let gate = FrameGate::default();
+		gate.set_limit(Some(30.0));
+		gate.ran(5.0);
+		assert!(!gate.allows(5.0 + 1.0 / 60.0, 60.0), "the next refresh is under the cap");
+		assert!(gate.allows(5.0 + 2.0 / 60.0, 60.0));
+	}
+
+	#[test]
+	fn a_held_frame_does_not_use_up_the_cap() {
+		let unpaced = Unpaced::default();
+		let limit = Some(30.0);
+		unpaced.ran(1.0, limit);
+		// A frame at the cap's next slot could not draw and held back.
+		unpaced.ran(1.0 + 1.0 / 30.0, limit);
+		unpaced.undo();
+		assert_eq!(unpaced.due(limit), 1.0 + 1.0 / 30.0, "its retry may run at once");
+		// A frame the gate did not start (it returned, or another path ran
+		// it) is not undone.
+		unpaced.ran(1.0 + 1.0 / 30.0, limit);
+		unpaced.settle();
+		unpaced.undo();
+		assert!(
+			(unpaced.due(limit) - (1.0 + 2.0 / 30.0)).abs() < 1e-12,
+			"a returned frame stays charged"
+		);
+	}
+
+	#[test]
+	fn unpaced_frames_run_at_once_or_on_the_cap_grid() {
+		let unpaced = Unpaced::default();
+		assert!(unpaced.due(None) <= 0.0, "the first frame runs at once");
+		assert!(unpaced.due(Some(500.0)) <= 0.0, "the first frame runs at once under a cap");
+		// Uncapped, the next frame is due as soon as the last one started,
+		// however close together they come.
+		for start in [1.0, 1.0001, 1.0002] {
+			assert!(unpaced.due(None) <= start);
+			unpaced.ran(start, None);
+		}
+		assert_eq!(unpaced.due(None), 1.0002);
+		assert_eq!(unpaced.due(Some(f64::NAN)), 1.0002, "an invalid cap is none");
+		// Capped at 1000 fps: a millisecond apart, timer lateness not adding
+		// up frame after frame.
+		let limit = Some(1000.0);
+		let unpaced = Unpaced::default();
+		unpaced.ran(2.0, limit);
+		let mut start = 2.0;
+		for _ in 0..1000 {
+			let due = unpaced.due(limit);
+			assert!(due > start, "a capped frame waits for its slot");
+			start = due + 0.000_2;
+			unpaced.ran(start, limit);
+		}
+		assert!((unpaced.due(limit) - 3.001).abs() < 1e-9, "drifted to {}", unpaced.due(limit));
+	}
 
 	#[test]
 	fn late_timer_wakes_stay_on_the_refresh_grid() {

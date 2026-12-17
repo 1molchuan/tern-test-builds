@@ -29,6 +29,12 @@ pub struct RenderOptions {
 	/// Presents on the display's refresh (no tearing); off presents at once,
 	/// where the surface offers that.
 	pub vsync:                 bool,
+	/// Frames run on the display's refresh; off, the host runs the next
+	/// wanted frame as soon as the last one returned, so a window draws as
+	/// fast as it can (benchmarks, profiling; macOS and X11, other hosts
+	/// stay paced). `max_fps` still caps it. The window driver reads it;
+	/// the renderer and surface ignore it.
+	pub paced:                 bool,
 	/// Frames the swapchain may queue ahead of the display (1–3): fewer
 	/// shortens input-to-photon latency, more smooths heavy frames.
 	pub frame_latency:         u32,
@@ -63,6 +69,7 @@ impl Default for RenderOptions {
 			msaa:                  1,
 			max_fps:               None,
 			vsync:                 true,
+			paced:                 true,
 			frame_latency:         2,
 			fragment_retain_bytes: 64 << 20,
 			fragment_retain_age:   Duration::from_secs(30),

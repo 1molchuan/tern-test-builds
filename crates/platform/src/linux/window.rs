@@ -202,6 +202,11 @@ pub struct Win {
 	frame_wanted:    Cell<bool>,
 	/// The user's frame ceiling in Hz.
 	pub frame_limit: Cell<Option<f64>>,
+	/// Frames wait for the server's pace (`true`) or run unpaced, as soon
+	/// as they are wanted (`false`).
+	paced:           Cell<bool>,
+	/// Spaces unpaced frames under the user's cap.
+	unpaced:         crate::Unpaced,
 	/// When a `request_frame_after` timer is due.
 	deadline:        Cell<Option<f64>>,
 	/// The app's frame is running (its commit follows).
@@ -280,6 +285,8 @@ pub fn open(
 		delivered: Cell::new(None),
 		frame_wanted: Cell::new(false),
 		frame_limit: Cell::new(None),
+		paced: Cell::new(true),
+		unpaced: crate::Unpaced::default(),
 		deadline: Cell::new(None),
 		framing: Cell::new(false),
 		exposed: Cell::new(false),
@@ -641,13 +648,50 @@ impl Win {
 		if !self.configured.get() || self.states.get().suspended {
 			return self.deadline.get();
 		}
-		let frame = self
-			.frame_wanted
-			.get()
-			.then(|| native!(&self.native, part => part.frame_due(self.frame_limit.get())));
+		let frame = self.frame_wanted.get().then(|| self.frame_due());
 		match (frame, self.deadline.get()) {
 			(Some(a), Some(b)) => Some(a.min(b)),
 			(a, b) => a.or(b),
+		}
+	}
+
+	/// Frames wait for the server's pace (`true`) or run unpaced (`false`;
+	/// X11 only: on Wayland frame callbacks are all that tells a covered
+	/// window, so its frames stay paced). Turning unpaced, the user's cap
+	/// counts from the current frame; back on paced, the server's pacing
+	/// does already (each frame arms it).
+	/// Returns whether frames now wait for the server's pace.
+	pub fn set_paced(&self, paced: bool) -> bool {
+		let paced = paced || self.wayland().is_some();
+		if self.paced.replace(paced) != paced && !paced {
+			self.unpaced.seed(now());
+		}
+		paced
+	}
+
+	/// The running frame held back its work (it could not draw): if it is
+	/// an unpaced frame, the user's cap does not count it.
+	pub fn frame_held(&self) {
+		self.unpaced.undo();
+	}
+
+	/// When a wanted frame may run: at the server's pace, or unpaced as soon
+	/// as the cap allows.
+	fn frame_due(&self) -> f64 {
+		let limit = self.frame_limit.get();
+		if self.paced.get() {
+			native!(&self.native, part => part.frame_due(limit))
+		} else {
+			self.unpaced.due(limit)
+		}
+	}
+
+	/// Whether a wanted frame may run now ([`Self::frame_due`]).
+	fn frame_ready(&self, now: f64) -> bool {
+		if self.paced.get() {
+			native!(&self.native, part => part.frame_ready(now, self.frame_limit.get()))
+		} else {
+			now >= self.unpaced.due(self.frame_limit.get())
 		}
 	}
 
@@ -658,9 +702,7 @@ impl Win {
 			self.deadline.set(None);
 			self.frame_wanted.set(true);
 		}
-		if self.frame_wanted.get()
-			&& native!(&self.native, part => part.frame_ready(now, self.frame_limit.get()))
-		{
+		if self.frame_wanted.get() && self.frame_ready(now) {
 			self.run_frame();
 		}
 		self.webviews.service(self, now);
@@ -675,6 +717,9 @@ impl Win {
 		}
 		self.frame_wanted.set(false);
 		let start = now();
+		if !self.paced.get() {
+			self.unpaced.ran(start, self.frame_limit.get());
+		}
 		let period = native!(&self.native, part => part.begin_frame(self, start));
 		let time = FrameTime { now: start, target: start + period };
 		self.framing.set(true);
@@ -682,8 +727,11 @@ impl Win {
 			.with_client(|app, host| app.frame(host, time))
 			.is_none()
 		{
+			// No frame ran: the cap charged none.
+			self.unpaced.undo();
 			self.frame_wanted.set(true);
 		}
+		self.unpaced.settle();
 		self.framing.set(false);
 		// Web view geometry no present carried (placed outside the frame's
 		// present), committed once for the window's commit that ends it.

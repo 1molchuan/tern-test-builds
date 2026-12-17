@@ -303,6 +303,13 @@ impl Device<Native> {
 	pub(crate) fn completed(&self) -> u64 {
 		self.0.raw.completed()
 	}
+
+	/// Runs `wake` once every command buffer up to `serial`
+	/// ([`Self::committed`]) completed: on the GPU's completion thread, or
+	/// right away when they already have.
+	pub(crate) fn when_completed(&self, serial: u64, wake: impl FnOnce() + Send + 'static) {
+		self.0.raw.when_completed(serial, Box::new(wake));
+	}
 }
 
 #[cfg(native)]

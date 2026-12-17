@@ -2960,6 +2960,21 @@ impl Renderer {
 		gpu.device.completed() < self.frames_before
 	}
 
+	/// Runs `wake` once the GPU is no longer behind ([`Self::gpu_behind`]):
+	/// from the completion of the frame before the last drawn, on the GPU's
+	/// completion thread, or right away when it completed already.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	pub fn when_caught_up(&self, gpu: &Gpu, wake: impl FnOnce() + Send + 'static) {
+		gpu.device.when_completed(self.frames_before, wake);
+	}
+
+	/// The submission [`Self::when_caught_up`] waits for now: a wake
+	/// registered for the same one need not be registered again.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	pub const fn caught_up_serial(&self) -> u64 {
+		self.frames_before
+	}
+
 	/// Whether the next window frame is shown ahead ([`SHOW_AHEAD`]): not a
 	/// window's first frames, which are submitted and presented on the
 	/// caller's thread, inside its setup's error scopes
