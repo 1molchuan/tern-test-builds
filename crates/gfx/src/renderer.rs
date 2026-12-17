@@ -2281,9 +2281,17 @@ impl Renderer {
 		let pipes = gpu.pipelines();
 		let atlas = Atlas::new(device, geometry);
 		let dummy = create_target(device, &pipes, 1, 1);
-		// What lacks a texture samples it: a new texture holds anything.
-		let texel = TextureWrite { at: [0, 0], size: [1, 1], layer: 0, mip: 0, stride: 4 };
-		device.write_texture(&dummy.texture, &texel, &[0; 4]);
+		// What lacks a texture samples it: a new texture holds anything. A
+		// pass clears it, not a write: a target is private, which only a copy
+		// writes, and a launch that copies nothing keeps the GPU's copy work
+		// (and the driver memory it holds) idle.
+		let mut clear = device.commands();
+		drop(clear.pass(&PassDesc::new(
+			"stencil dummy clear",
+			&dummy.texture,
+			Load::Clear(PremulRgba([0.0; 4])),
+		)));
+		device.submit([clear], None);
 		let split = splits_frame_data(gpu);
 		if split {
 			tracing::info!("splitting per-frame data into a stream per binding for this adapter");

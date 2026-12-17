@@ -2,8 +2,16 @@
 //! copied into a staging belt and blitted into place by one encoder per
 //! batch. The next submission can continue encoding into that command buffer
 //! after the blit ends.
+//!
+//! Shared memory is written in place by the CPU instead while no lane of
+//! the device has GPU work or writes under way (`Quiet::write`), as UI
+//! writes between frames are: a blit
+//! is work for the GPU's compute channel, and the first one makes Metal's
+//! driver hold memory for that channel until the GPU has idled for about a
+//! second (165 MB on an M4 Max, on top of the 230 MB rendering holds), the
+//! bulk of an app's footprint at launch.
 
-use std::sync::Arc;
+use std::{ptr, sync::Arc};
 
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
@@ -11,7 +19,11 @@ use objc2_metal::{
 	MTLResourceOptions, MTLSize,
 };
 
-use super::{Obj, device::Shared, resources::Texture};
+use super::{
+	Obj,
+	device::{Busy, Shared},
+	resources::{Buffer, Texture},
+};
 use crate::gpu::types::{Error, TextureWrite};
 
 /// Bytes of a staging chunk: a frame's glyph uploads fit one.
@@ -118,6 +130,8 @@ struct Batch {
 	blit:   Obj<ProtocolObject<dyn MTLBlitCommandEncoder>>,
 	/// The chunks its copies read.
 	staged: Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
+	/// Counts it until taken: no write in place may overtake its copies.
+	_busy:  Busy,
 }
 
 impl Drop for Uploads {
@@ -145,7 +159,7 @@ impl Batch {
 		if let Some(label) = super::label("stencil writes") {
 			buffer.setLabel(Some(&label));
 		}
-		Ok(batch.insert(Self { buffer, blit, staged: Vec::new() }))
+		Ok(batch.insert(Self { buffer, blit, staged: Vec::new(), _busy: shared.quiet.busy() }))
 	}
 }
 
@@ -198,10 +212,11 @@ impl Uploads {
 	pub(super) fn write_buffer(
 		&mut self,
 		shared: &Shared,
-		buffer: &ProtocolObject<dyn MTLBuffer>,
+		owned: &Buffer,
 		offset: u64,
 		bytes: &[u8],
 	) -> Result<(), Error> {
+		let buffer = owned.raw();
 		let len = bytes.len() as u64;
 		if offset
 			.checked_add(len)
@@ -212,6 +227,24 @@ impl Uploads {
 				len = len.to_string(),
 				offset = offset.to_string()
 			)));
+		}
+		if owned.in_place(&shared.quiet) {
+			let write = || {
+				// SAFETY: `offset..offset + len` lies inside the buffer
+				// (checked above), whose shared contents no GPU work of its
+				// device uses meanwhile, and no other write in place runs on
+				// any of its lanes.
+				unsafe {
+					ptr::copy_nonoverlapping(
+						bytes.as_ptr(),
+						buffer.contents().as_ptr().cast::<u8>().add(offset as usize),
+						bytes.len(),
+					);
+				}
+			};
+			if shared.quiet.write(write).is_some() {
+				return Ok(());
+			}
 		}
 		let (batch, chunk, at) =
 			self.stage(shared, len, 4, |staged| staged.copy_from_slice(bytes))?;
@@ -265,6 +298,11 @@ impl Uploads {
 				"error.a_texture_write_at_past_the_texture",
 				detail = format!("{:?}", to.at)
 			)));
+		}
+		if texture.replaces(to, &shared.quiet)
+			&& shared.quiet.write(|| texture.replace(to, texels)).is_some()
+		{
+			return Ok(());
 		}
 		let (batch, chunk, at) = self.stage(shared, len, texel.max(4), |staged| {
 			if stride == pitch && texels.len() as u64 >= len {

@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 
 - Checked options in an ask form keep their full ink instead of dimming and striking through
 
+#### macOS
+
+- Tern's memory no longer jumps by about 200 MB for a moment while it opens
+
 #### Linux
 
 - Tern opens faster

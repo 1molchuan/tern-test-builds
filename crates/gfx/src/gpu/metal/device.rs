@@ -88,6 +88,12 @@ pub(super) struct Hardware {
 	pub(super) unified:      bool,
 	/// Attachments that are never loaded or stored can have no memory.
 	pub(super) memoryless:   bool,
+	/// Textures the CPU can write in place (Apple GPUs; not the iOS
+	/// simulator's, whose textures are private): those the front end writes
+	/// and never renders into are made shared, for [`Quiet::write`].
+	pub(super) cpu_textures: bool,
+	/// The work of every lane that a CPU write in place could race.
+	pub(super) quiet:        Arc<Quiet>,
 	/// The MSL version shaders are written in and compiled with.
 	pub(super) msl:          MTLLanguageVersion,
 	pub(super) faults:       Arc<Faults>,
@@ -217,6 +223,42 @@ impl Flight {
 	}
 }
 
+/// What a CPU write into memory the GPU reads in place could race or
+/// overtake, counted over every lane of a device: command buffers committed
+/// and not completed, staged writes not yet taken, and submissions from
+/// taking staged writes to their last commit. [`Self::write`] runs only
+/// while there is none, which is where a staged copy would land too.
+#[derive(Debug, Default)]
+pub(super) struct Quiet(PriorityMutex<u64>);
+
+/// One count of a [`Quiet`]'s, given back when dropped.
+pub(super) struct Busy(Arc<Quiet>);
+
+impl Quiet {
+	/// Counts work until the returned guard drops. Waits out a write in
+	/// progress: the work counted starts after it.
+	pub(super) fn busy(self: &Arc<Self>) -> Busy {
+		*self.0.lock() += 1;
+		Busy(Arc::clone(self))
+	}
+
+	/// Runs `write`, the CPU writing memory the GPU reads in place, while
+	/// nothing is counted, holding off new counts until it returns: one
+	/// write at a time on all lanes. `None`, `write` not run, otherwise.
+	pub(super) fn write<R>(&self, write: impl FnOnce() -> R) -> Option<R> {
+		let count = self.0.lock();
+		let ran = (*count == 0).then(write);
+		drop(count);
+		ran
+	}
+}
+
+impl Drop for Busy {
+	fn drop(&mut self) {
+		*self.0.0.lock() -= 1;
+	}
+}
+
 /// `MTLCommandBufferErrorTimeout` and `MTLCommandBufferErrorAccessRevoked`:
 /// the command buffer ran past the GPU watchdog, or macOS ignores the
 /// process's GPU work after it caused too many errors.
@@ -332,6 +374,7 @@ impl Device {
 			// which says it has no unified memory, takes shared buffers too.
 			let unified = raw.hasUnifiedMemory() || cfg!(not(target_os = "macos"));
 			let memoryless = family(&raw, MTLGPUFamily::Apple1);
+			let cpu_textures = memoryless && !cfg!(target_abi = "sim");
 			let msl = pipeline::newest_msl(&raw);
 			let archive = Archive::open(&raw, msl);
 			let samples = [2, 4, 8]
@@ -377,6 +420,8 @@ impl Device {
 				caps,
 				unified,
 				memoryless,
+				cpu_textures,
+				quiet: Arc::default(),
 				msl,
 				faults,
 				failures: AtomicU64::new(0),
@@ -416,6 +461,7 @@ impl Shared {
 	/// Commits pending writes and waits for an earlier fused batch to be
 	/// committed, without waiting for GPU completion.
 	fn flush_uploads(self: &Arc<Self>) {
+		let _busy = self.quiet.busy();
 		let _order = self.upload_order.lock();
 		let batch = self.uploads.lock().take();
 		if let Some((buffer, staged)) = batch {
@@ -667,7 +713,7 @@ impl backend::Device<Metal> for Device {
 				.shared
 				.uploads
 				.lock()
-				.write_buffer(&self.shared, buffer.raw(), offset, bytes)
+				.write_buffer(&self.shared, buffer, offset, bytes)
 		})
 	}
 
@@ -685,6 +731,10 @@ impl backend::Device<Metal> for Device {
 			if let Some(archive) = &shared.archive {
 				archive.tick();
 			}
+			// No write in place from taking the staged writes to the last
+			// commit: a staged write lands after the whole submission, never
+			// between two of its recorders.
+			let _busy = shared.quiet.busy();
 			let mut commands = commands.into_iter().filter(Commands::has_work).peekable();
 			let mut first = commands.next();
 			let has_tail = first.is_some() && commands.peek().is_some();
@@ -833,7 +883,7 @@ mod tests {
 	use crate::gpu::{
 		backend::Device as _,
 		faults::Faults,
-		types::{Format, TextureDesc, TextureWrite, Uses},
+		types::{BufferDesc, BufferUses, Format, TextureDesc, TextureWrite, Uses},
 	};
 
 	/// The address and length of the staging buffer `device` keeps.
@@ -876,6 +926,94 @@ mod tests {
 			round_trip(&device, 4, 4);
 			assert_eq!(kept(&device), Some(grown), "a smaller readback reuses the larger");
 			assert!(grown.1 <= READBACK_KEEP);
+		});
+	}
+
+	#[test]
+	fn an_idle_write_lands_in_place_at_any_stride() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let uses = Uses::SAMPLED | Uses::COPY_DST | Uses::COPY_SRC;
+			let texture = device
+				.texture(&TextureDesc::new("texels", Format::Rgba8, [8, 8], uses))
+				.unwrap();
+			// 3×4 texels at (2, 1), the last row cut short at its last texel:
+			// rows of whole texels (the first three in one go) and rows that
+			// are not (one at a time).
+			for stride in [16, 14] {
+				let texels: Vec<u8> = (0..3 * stride + 12).map(|i| (i + stride) as u8).collect();
+				let to = TextureWrite {
+					at:     [2, 1],
+					size:   [3, 4],
+					layer:  0,
+					mip:    0,
+					stride: stride as u32,
+				};
+				assert_eq!(texture.replaces(&to, &device.shared.quiet), device.shared.cpu_textures);
+				device.write_texture(&texture, &to, &texels).unwrap();
+				let read = device.read_texture(&texture, [2, 1, 3, 4]).unwrap();
+				let rows: Vec<u8> = texels
+					.chunks(stride)
+					.flat_map(|row| row[..12].iter().copied())
+					.collect();
+				assert_eq!(read, rows, "rows {stride} bytes apart");
+			}
+		});
+	}
+
+	#[test]
+	fn another_devices_resources_are_written_staged() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let owner = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let other = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let uses = Uses::SAMPLED | Uses::COPY_DST | Uses::COPY_SRC;
+			let texture = owner
+				.texture(&TextureDesc::new("texels", Format::Rgba8, [4, 4], uses))
+				.unwrap();
+			let buffer = owner
+				.buffer(&BufferDesc { label: "bytes", size: 16, uses: BufferUses::STORAGE }, None)
+				.unwrap();
+			let to = TextureWrite { at: [0, 0], size: [2, 2], layer: 0, mip: 0, stride: 8 };
+			// Its own lanes count the owner's GPU work, not the other's.
+			assert!(!texture.replaces(&to, &other.shared.quiet));
+			assert!(!buffer.in_place(&other.shared.quiet));
+			assert_eq!(buffer.in_place(&owner.shared.quiet), owner.shared.unified);
+			let texels: Vec<u8> = (1..=16).collect();
+			other.write_texture(&texture, &to, &texels).unwrap();
+			assert_eq!(other.read_texture(&texture, [0, 0, 2, 2]).unwrap(), texels);
+		});
+	}
+
+	#[test]
+	fn an_idle_write_past_metals_stride_limit_goes_row_by_row() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let uses = Uses::SAMPLED | Uses::COPY_DST | Uses::COPY_SRC;
+			let texture = device
+				.texture(&TextureDesc::new("texels", Format::R8, [4, 4], uses))
+				.unwrap();
+			// A column of three texels, rows at and past Metal's limit of
+			// 32767 texels apart.
+			for stride in [32_767, 65_536] {
+				let mut texels = vec![0; 2 * stride + 1];
+				for (row, value) in [7, 8, 9].into_iter().enumerate() {
+					texels[row * stride] = value;
+				}
+				let to = TextureWrite {
+					at:     [1, 0],
+					size:   [1, 3],
+					layer:  0,
+					mip:    0,
+					stride: stride as u32,
+				};
+				assert_eq!(texture.replaces(&to, &device.shared.quiet), device.shared.cpu_textures);
+				device.write_texture(&texture, &to, &texels).unwrap();
+				let read = device.read_texture(&texture, [1, 0, 1, 3]).unwrap();
+				assert_eq!(read, [7, 8, 9], "rows {stride} bytes apart");
+			}
 		});
 	}
 }

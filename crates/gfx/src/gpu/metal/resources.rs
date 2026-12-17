@@ -1,21 +1,22 @@
 //! Textures, samplers, buffers and the bindings that group them.
 
-use std::{ops::Range, sync::Arc};
+use std::{ops::Range, ptr::NonNull, sync::Arc};
 
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::{
-	MTLBuffer, MTLDevice, MTLResource, MTLSamplerAddressMode, MTLSamplerDescriptor,
-	MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState, MTLStorageMode, MTLTexture,
-	MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
+	MTLBuffer, MTLDevice, MTLOrigin, MTLRegion, MTLResource, MTLSamplerAddressMode,
+	MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState, MTLSize,
+	MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
 
 use super::{
 	Metal, Obj,
-	device::{Shared, texel},
+	device::{Quiet, Shared, texel},
 	stream::Current,
 };
 use crate::gpu::types::{
-	Address, Bind, BufferDesc, Error, Filter, Format, SamplerDesc, Source, TextureDesc, Uses,
+	Address, Bind, BufferDesc, Error, Filter, Format, SamplerDesc, Source, TextureDesc,
+	TextureWrite, Uses,
 };
 
 /// A texture, which is also its own view. Cloning shares it.
@@ -28,13 +29,15 @@ pub struct Texture {
 	size:   [u32; 2],
 	layers: u32,
 	mips:   u32,
+	/// The device whose writes land in place (shared storage), if any.
+	owner:  Option<Arc<Quiet>>,
 }
 
 impl Texture {
 	/// A texture of a drawable: one layer, one mip.
 	pub(super) fn from_raw(raw: Obj<ProtocolObject<dyn MTLTexture>>, format: Format) -> Self {
 		let size = [raw.width() as u32, raw.height() as u32];
-		Self { raw, format, size, layers: 1, mips: 1 }
+		Self { raw, format, size, layers: 1, mips: 1, owner: None }
 	}
 
 	/// Whether the `size` texels from `at` of mip `mip` lie inside it, in
@@ -54,6 +57,55 @@ impl Texture {
 		&self.raw
 	}
 
+	/// Whether the CPU can write `to` of it ([`Self::replace`]) under
+	/// `quiet`: shared storage of that device (another device's writes and
+	/// GPU work it cannot see), and a row narrower than Metal's stride limit.
+	pub(super) fn replaces(&self, to: &TextureWrite, quiet: &Arc<Quiet>) -> bool {
+		to.size[0] < MAX_REPLACE_STRIDE && self.owner.as_ref().is_some_and(|o| Arc::ptr_eq(o, quiet))
+	}
+
+	/// Writes `texels`, rows `to.stride` bytes apart, into `to` with the
+	/// CPU: a `to` it [`Self::replaces`] and no GPU work uses meanwhile,
+	/// inside it, `texels` holding every row up to the last texel of the last
+	/// (the front end checked both).
+	pub(super) fn replace(&self, to: &TextureWrite, texels: &[u8]) {
+		let [width, height] = to.size;
+		let texel = self.format.texel_bytes() as usize;
+		let row = width as usize * texel;
+		let stride = to.stride as usize;
+		let replace = |y: u32, rows: u32, bytes: &[u8], bytes_per_row: usize| {
+			let region = MTLRegion {
+				origin: MTLOrigin { x: to.at[0] as usize, y: (to.at[1] + y) as usize, z: 0 },
+				size:   MTLSize { width: width as usize, height: rows as usize, depth: 1 },
+			};
+			// SAFETY: the region lies inside mip `to.mip` of layer `to.layer`
+			// (the front end checked), `bytes` holds `rows` rows of
+			// `bytes_per_row` bytes, at least a row and a multiple of the
+			// texel size under Metal's limit, and the texture is shared,
+			// unused by the GPU meanwhile.
+			unsafe {
+				self
+					.raw
+					.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
+						region,
+						to.mip as usize,
+						to.layer as usize,
+						NonNull::from(bytes).cast(),
+						bytes_per_row,
+						0,
+					);
+			}
+		};
+		let whole = whole_rows(stride, texel, texels.len(), height);
+		if whole > 0 {
+			replace(0, whole, &texels[..whole as usize * stride], stride);
+		}
+		for y in whole..height {
+			let start = y as usize * stride;
+			replace(y, 1, &texels[start..start + row], row);
+		}
+	}
+
 	/// Its texel format.
 	pub(super) const fn format(&self) -> Format {
 		self.format
@@ -62,6 +114,27 @@ impl Texture {
 	/// Its address, which tells textures apart while they live.
 	pub(super) fn addr(&self) -> usize {
 		self.raw.addr()
+	}
+}
+
+/// Texels a row stride of `replaceRegion` stays under (Apple: "less than
+/// 32767 × pixel size").
+const MAX_REPLACE_STRIDE: u32 = 32767;
+
+/// How many of `height` rows `stride` bytes apart in `len` bytes of
+/// `texel`-byte texels one `replaceRegion` writes, the rest going one at a
+/// time. Metal takes strides of whole texels under its limit and may read
+/// the last row's whole stride: the rows that many bytes cover, when the
+/// stride is one it takes; none otherwise.
+const fn whole_rows(stride: usize, texel: usize, len: usize, height: u32) -> u32 {
+	if !stride.is_multiple_of(texel) || stride / texel >= MAX_REPLACE_STRIDE as usize {
+		return 0;
+	}
+	let covered = len / stride;
+	if covered < height as usize {
+		covered as u32
+	} else {
+		height
 	}
 }
 
@@ -78,12 +151,22 @@ impl Sampler {
 
 /// A buffer whose contents stay until written. Cloning shares it.
 #[derive(Clone, Debug)]
-pub struct Buffer(Obj<ProtocolObject<dyn MTLBuffer>>);
+pub struct Buffer {
+	raw:   Obj<ProtocolObject<dyn MTLBuffer>>,
+	/// The device whose writes land in place (shared storage), if any.
+	owner: Option<Arc<Quiet>>,
+}
 
 impl Buffer {
 	/// The Metal buffer.
 	pub(super) fn raw(&self) -> &ProtocolObject<dyn MTLBuffer> {
-		&self.0
+		&self.raw
+	}
+
+	/// Whether the CPU can write it in place under `quiet`: shared storage
+	/// of that device, whose writes and GPU work `quiet` counts.
+	pub(super) fn in_place(&self, quiet: &Arc<Quiet>) -> bool {
+		self.owner.as_ref().is_some_and(|o| Arc::ptr_eq(o, quiet))
 	}
 }
 
@@ -180,8 +263,20 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 		usage |= MTLTextureUsage::ShaderRead;
 	}
 	raw_desc.setUsage(usage);
-	raw_desc.setStorageMode(if desc.uses.contains(Uses::TRANSIENT) && shared.memoryless {
+	let memoryless = desc.uses.contains(Uses::TRANSIENT) && shared.memoryless;
+	// Written by the CPU between frames (`Quiet::write`). Only a texture
+	// never rendered into: a private target keeps the GPU's lossless
+	// compression.
+	let in_place = !memoryless
+		&& shared.cpu_textures
+		&& desc.uses.contains(Uses::COPY_DST)
+		&& !desc.uses.contains(Uses::TARGET)
+		&& desc.samples == 1
+		&& !desc.format.is_depth();
+	raw_desc.setStorageMode(if memoryless {
 		MTLStorageMode::Memoryless
+	} else if in_place {
+		MTLStorageMode::Shared
 	} else {
 		MTLStorageMode::Private
 	});
@@ -206,6 +301,7 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 		size:   desc.size,
 		layers: desc.layers.unwrap_or(1),
 		mips:   desc.mips,
+		owner:  in_place.then(|| Arc::clone(&shared.quiet)),
 	})
 }
 
@@ -258,7 +354,7 @@ pub(super) fn iosurface_texture(
 	if let Some(label) = super::label(label) {
 		raw.setLabel(Some(&label));
 	}
-	Ok(Texture { raw: Obj(raw), format: Format::Bgra8, size, layers: 1, mips: 1 })
+	Ok(Texture { raw: Obj(raw), format: Format::Bgra8, size, layers: 1, mips: 1, owner: None })
 }
 
 /// A sampler as `desc` describes it.
@@ -329,5 +425,24 @@ pub(super) fn buffer(
 	if let Some(label) = super::label(desc.label) {
 		raw.setLabel(Some(&label));
 	}
-	Ok(Buffer(Obj(raw)))
+	// Shared storage where memory is unified (`Shared::buffer_storage`).
+	let owner = shared.unified.then(|| Arc::clone(&shared.quiet));
+	Ok(Buffer { raw: Obj(raw), owner })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::whole_rows;
+
+	#[test]
+	fn rows_go_at_once_only_at_whole_texel_strides_under_metals_limit() {
+		// Four RGBA rows 16 bytes apart, the last cut short at its last texel.
+		assert_eq!(whole_rows(16, 4, 3 * 16 + 12, 4), 3);
+		assert_eq!(whole_rows(16, 4, 4 * 16, 4), 4);
+		assert_eq!(whole_rows(14, 4, 3 * 14 + 12, 4), 0, "not whole texels");
+		// R8 rows: under 32767 texels apart, else one at a time.
+		assert_eq!(whole_rows(32_766, 1, 3 * 32_766, 3), 3);
+		assert_eq!(whole_rows(32_767, 1, 3 * 32_767, 3), 0);
+		assert_eq!(whole_rows(65_536 * 4, 4, 3 * 65_536 * 4, 3), 0);
+	}
 }
