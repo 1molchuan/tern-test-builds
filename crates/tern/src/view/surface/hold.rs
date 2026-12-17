@@ -69,7 +69,10 @@ impl Down {
 pub fn event(doc: &mut Document, ev: &mut Event) {
 	let body = doc.body();
 	if ev.kind == EventKind::FocusOut {
-		if doc.state::<Down>(body).is_some_and(|d| d.input == ev.target) {
+		if doc
+			.state::<Down>(body)
+			.is_some_and(|d| d.input == ev.target)
+		{
 			release(doc);
 		}
 		return;
@@ -148,7 +151,8 @@ fn listing(term: &Terminal, press: &KeyPress) -> Option<(String, String, String)
 		.iter()
 		.filter_map(Value::as_str)
 		.find(|name| {
-			name.parse::<Shortcut>()
+			name
+				.parse::<Shortcut>()
 				.is_ok_and(|chord| Shortcut::pressed(press).any(|c| c == chord))
 		})?;
 	Some((surface.id().to_owned(), id.to_owned(), name.to_owned()))

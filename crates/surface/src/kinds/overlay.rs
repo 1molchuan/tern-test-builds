@@ -487,10 +487,8 @@ fn draw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	ui.toggle_class(card, "foot", foot_id.is_some());
 	// `head: ""` or blank spans with no meta and no end child are no title:
 	// no empty strip, unless it holds Done.
-	let blank = text::plain(&o.spans).trim().is_empty()
-		&& o.metas.is_empty()
-		&& end_id.is_none()
-		&& !done;
+	let blank =
+		text::plain(&o.spans).trim().is_empty() && o.metas.is_empty() && end_id.is_none() && !done;
 	ui.toggle_class(head, "sf-hidden", blank);
 	ui.toggle_class(card, "nohead", blank);
 	let icon = p

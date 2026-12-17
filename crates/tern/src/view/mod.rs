@@ -1545,7 +1545,10 @@ fn input_grid(doc: &Document, node: NodeId) -> Option<GridHandle> {
 	let &GridOwner { grid, .. } = doc
 		.ancestors(node)
 		.find_map(|n| doc.state::<GridOwner>(n))?;
-	grid.get(doc).is_some_and(|g| g.input() == node).then_some(grid)
+	grid
+		.get(doc)
+		.is_some_and(|g| g.input() == node)
+		.then_some(grid)
 }
 
 /// Subscribes `grid`'s root to [`TermAction`] emissions from

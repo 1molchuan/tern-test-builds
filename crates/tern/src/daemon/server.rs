@@ -3034,8 +3034,8 @@ impl Daemon {
 
 	/// Gives every pane's screen [`Self::screen_env`] and [`Self::blind`],
 	/// and tells the programs listening on one whose `tray`, `jobs`,
-	/// `inline` or `hold` came or went (a `features` event, as a window tells an older
-	/// daemon's, [`wire::FEATURES_LEVEL`]).
+	/// `inline` or `hold` came or went (a `features` event, as a window tells an
+	/// older daemon's, [`wire::FEATURES_LEVEL`]).
 	fn apply_screen_env(&mut self) {
 		let env = self.screen_env();
 		let blind = self.blind();

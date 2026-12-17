@@ -243,8 +243,8 @@ impl Screen {
 
 	/// The features the `hello` reply lists now: every one this terminal
 	/// has, but `tray` while [`SurfaceEnv::no_tray`] and what the views
-	/// cannot draw or report ([`Self::set_surface_blind`]), plus `live-audio` for a
-	/// program that asked for it while the host routes it
+	/// cannot draw or report ([`Self::set_surface_blind`]), plus `live-audio`
+	/// for a program that asked for it while the host routes it
 	/// ([`Self::set_live_audio`]). A host sends them in a `features` event
 	/// when that changes.
 	#[must_use]
@@ -333,8 +333,8 @@ impl Screen {
 	}
 
 	/// Leaves out of the `hello` reply what the views showing this screen
-	/// cannot draw or report ([`SurfaceBlind`]): a host sets it while such a view
-	/// shows it, and programs then send none of it. Nothing until told.
+	/// cannot draw or report ([`SurfaceBlind`]): a host sets it while such a
+	/// view shows it, and programs then send none of it. Nothing until told.
 	/// Sends nothing: the host reports the change in a `features` event.
 	pub const fn set_surface_blind(&mut self, blind: SurfaceBlind) {
 		self.tsp.blind = blind;
