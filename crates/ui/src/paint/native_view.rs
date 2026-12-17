@@ -11,7 +11,7 @@ use super::{
 	convert, geometry,
 	look::Look,
 	order::{Geo, Item, NO_CLIP, Plan, RasterSpec},
-	plan,
+	settled_plan,
 };
 use crate::{
 	Document, NativeHole, NativeLayer, Node, NodeId, Tag,
@@ -155,7 +155,8 @@ fn fill(
 	layers: &mut Vec<NativeLayer>,
 	holes: &mut Vec<NativeHole>,
 ) {
-	let plan = &*plan(doc);
+	// Slots and the boxes above them are looked up wherever they lie.
+	let plan = &*settled_plan(doc);
 	// Running animations (including value-slot opacity/transform ticks that
 	// bypass `Document::generation`, and `moving()` status changes when an
 	// effect finishes) can change layer geometry, opacity or `moving` without

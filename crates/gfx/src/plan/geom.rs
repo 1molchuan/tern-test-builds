@@ -396,6 +396,8 @@ pub(super) struct LayerGeom {
 	pub(super) scale:              f32,
 	/// Producer-chosen raster translation, wrapped into one texel.
 	pub(super) offset:             Option<Vec2>,
+	/// Phase of the texel grid: `offset`, else the one it inherits.
+	pub(super) phase:              Vec2,
 	/// Texel rect of what the parent can see.
 	pub(super) need:               [i64; 4],
 	/// Texel rect of the layer's whole content.
@@ -404,8 +406,8 @@ pub(super) struct LayerGeom {
 
 impl LayerGeom {
 	/// Phase of the texel grid: texel edges sit at local `(n - f) / scale`.
-	pub(super) fn phase(&self) -> Vec2 {
-		self.offset.unwrap_or(Vec2::splat(0.0))
+	pub(super) const fn phase(&self) -> Vec2 {
+		self.phase
 	}
 
 	/// Local px of the top-left of texel rect `r`.
@@ -419,15 +421,24 @@ impl LayerGeom {
 /// layer's px into the surface's (`device` the frame's device scale, `max`
 /// the texture size limit); `None` when the layer cannot show: transparent
 /// (unless it erases its destination) or entirely outside `visible`.
+/// Without a producer-chosen grid it rasters at phase `inherit`.
 pub(super) fn layer_geom(
 	layer: &Layer,
 	to_parent: &Mat4,
 	visible: &Rect,
-	parent: f32,
+	(parent, inherit): (f32, Vec2),
 	device: f32,
 	max: f32,
 ) -> Option<LayerGeom> {
-	layer_geometry(layer, to_parent, (layer.opacity, &layer.transform), visible, parent, device, max)
+	layer_geometry(
+		layer,
+		to_parent,
+		(layer.opacity, &layer.transform),
+		visible,
+		(parent, inherit),
+		device,
+		max,
+	)
 }
 
 pub(super) fn layer_geometry(
@@ -435,7 +446,7 @@ pub(super) fn layer_geometry(
 	to_parent: &Mat4,
 	(opacity, transform): (f32, &Mat4),
 	visible: &Rect,
-	parent: f32,
+	(parent, inherit): (f32, Vec2),
 	device: f32,
 	max: f32,
 ) -> Option<LayerGeom> {
@@ -547,7 +558,12 @@ pub(super) fn layer_geometry(
 		.raster_offset
 		.filter(|o| o.is_finite())
 		.map(|o| o.rem_euclid(Vec2::ONE));
-	let phase = offset.unwrap_or(Vec2::ZERO);
+	let phase = offset.unwrap_or(inherit);
+	// `area` lies within `full_area`, but its edges come out of f32
+	// intersections (a bottom is `y + h`): rounded out, one may reach a
+	// texel past the layer's own, which a cached raster of the whole layer
+	// then fails to cover.
+	let need = within(texel_rect(&area, scale, phase, max), texel_edges(&full_area, scale, phase));
 	Some(LayerGeom {
 		opacity,
 		clears_transparent,
@@ -556,9 +572,31 @@ pub(super) fn layer_geometry(
 		graph_output,
 		scale,
 		offset,
-		need: texel_rect(&area, scale, phase, max),
+		phase,
+		need,
 		full: texel_rect(&full_area, scale, phase, max),
 	})
+}
+
+/// The texel edges `[left, top, right, bottom]` [`texel_rect`] rounds
+/// `area` out to, each rounded on its own and unbounded.
+fn texel_edges(area: &Rect, scale: f32, offset: Vec2) -> [i64; 4] {
+	[
+		(area.x * scale + offset[0]).floor() as i64,
+		(area.y * scale + offset[1]).floor() as i64,
+		(area.right() * scale + offset[0]).ceil() as i64,
+		(area.bottom() * scale + offset[1]).ceil() as i64,
+	]
+}
+
+/// Texel rect `r` cut to the texel edges `outer` ([`texel_edges`]), keeping
+/// a texel when they do not overlap.
+fn within(r: [i64; 4], outer: [i64; 4]) -> [i64; 4] {
+	let x0 = r[0].max(outer[0]);
+	let y0 = r[1].max(outer[1]);
+	let x1 = r[0].saturating_add(r[2]).min(outer[2]);
+	let y1 = r[1].saturating_add(r[3]).min(outer[3]);
+	[x0, y0, x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1)]
 }
 
 /// The layer-local area in which a filter chain needs its input and

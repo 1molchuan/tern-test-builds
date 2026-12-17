@@ -387,3 +387,27 @@ fn a_smooth_scroll_lands_on_the_content_it_was_heading_for() {
 	assert_eq!(d.node(s).scroll[1], 600.0);
 	assert_eq!(shown_at(&d, s, rows[10]), 0.0);
 }
+
+/// Scrolling on through the same layout resumes the choice where the last
+/// one stopped; scrolling back up chooses from the first row again.
+#[test]
+fn scrolling_down_then_up_anchors_the_row_that_shows_first() {
+	let (mut d, s, rows) = list();
+	for top in [1000.0, 1400.0] {
+		d.scroll_to(s, 0.0, top, ScrollBehavior::Instant);
+		d.flush();
+	}
+	d.add_class(rows[30], "big");
+	d.flush();
+	assert_eq!(d.node(s).scroll[1], 1560.0, "row 35 stays at the top");
+	assert_eq!(shown_at(&d, s, rows[35]), 0.0);
+
+	for top in [1800.0, 600.0] {
+		d.scroll_to(s, 0.0, top, ScrollBehavior::Instant);
+		d.flush();
+	}
+	d.add_class(rows[20], "big");
+	d.flush();
+	assert_eq!(d.node(s).scroll[1], 600.0, "row 15, above the growing row, holds");
+	assert_eq!(shown_at(&d, s, rows[15]), 0.0);
+}

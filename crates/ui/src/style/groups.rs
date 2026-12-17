@@ -94,7 +94,6 @@ const GROUPS: &[&[Property]] = {
 		],
 		&[
 			P::BackgroundColor,
-			P::Opacity,
 			P::OverflowX,
 			P::OverflowY,
 			P::Resize,
@@ -135,7 +134,10 @@ const GROUPS: &[&[Property]] = {
 			P::StencilRimWidth,
 		],
 		&[P::BoxShadow, P::Filter, P::BackdropFilter, P::ClipPath, P::WillChange],
+		// What moves and fades a layer, often written every frame: a write
+		// copies this group alone.
 		&[
+			P::Opacity,
 			P::Transform,
 			P::TransformOrigin,
 			P::TransformBox,

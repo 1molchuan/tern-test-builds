@@ -22,6 +22,12 @@
 //! scrolling, resizing and moving boxes changes where boxes, sticky boxes,
 //! clips and transformed spaces are, not what paints in what order, as long
 //! as no node reads differently to the order ([`Plan::holds_or_affected`]).
+//! A box a scroll container's offset moves wholly outside its clip, whose
+//! subtree paints in its run alone, is held back unplaced ([`Plan::hold`])
+//! and parked away from the scroller's offset ([`Plan::park`]) until what
+//! the scroller shows reaches it ([`Plan::wake`]) or its subtree changes
+//! ([`Plan::touch`]); painting and hit testing pass held boxes over, reading
+//! only what of a scroller's run may show ([`Plan::shown_run`]).
 //!
 //! When the DOM changes or a node reads differently, [`Plan::patch`] walks
 //! again only the subtrees that changed and the boxes and stacking contexts
@@ -36,11 +42,11 @@
 use std::{
 	cell::RefCell,
 	cmp::Reverse,
-	collections::BinaryHeap,
+	collections::{BTreeMap, BinaryHeap},
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use slotmap::SecondaryMap;
+use slotmap::{Key as _, SecondaryMap};
 use smallvec::SmallVec;
 use stencil_hash::HashSet;
 use stencil_math::{Mat4, Vec2};
@@ -809,8 +815,9 @@ struct StepLocation {
 const SWEEP_MIN: usize = 64;
 
 /// The share of all steps (one in this many) that must be scheduled for a
-/// sweep over them to cost less than queueing each.
-const SWEEP_SHARE: usize = 16;
+/// sweep over them to cost less than queueing each: a queued step costs a
+/// heap push and pop, tens of times a swept step's stamp read.
+const SWEEP_SHARE: usize = 64;
 
 /// Reverse dependencies. A patch relinks only new steps; a full walk or
 /// compaction discards the index. Replay visits inputs' users in step order.
@@ -847,6 +854,11 @@ struct Dependencies {
 	/// step the rest are found from by walking `scheduled`, in place of
 	/// `ready`.
 	sweep:       Option<u32>,
+	/// By step ID, the scroller whose user list leaves out the held `Place`
+	/// step ([`Plan::park`]), null for every other step, and the link a
+	/// scheduling of that list since unlinked ([`NONE`] while it holds it),
+	/// linked back on unparking.
+	parked:      Vec<(NodeId, u32)>,
 }
 
 impl Dependencies {
@@ -876,6 +888,7 @@ impl Dependencies {
 		self.ids.clear();
 		self.unlinked.clear();
 		self.live_links = 0;
+		self.parked.clear();
 	}
 
 	/// Reserves IDs for steps the current walk did not copy.
@@ -958,34 +971,46 @@ impl Dependencies {
 	}
 
 	/// Queues the users of an input once each.
-	fn schedule(&mut self, mut head: u32) {
+	fn schedule(&mut self, head: u32) {
+		self.schedule_in(head, None);
+	}
+
+	/// Queues the users of document node `node` once each, leaving out (for
+	/// good) the steps parked away from it ([`Plan::park`]).
+	fn schedule_node(&mut self, node: NodeId) {
+		self.schedule_in(self.of_node(node), Some(node));
+	}
+
+	/// Queues the users in the list from `head`, the list of node `parker`
+	/// when given (whose parked users it unlinks).
+	fn schedule_in(&mut self, mut head: u32, parker: Option<NodeId>) {
 		let mut last = head;
 		while head != NONE {
 			let link = head;
 			let user = self.users[link as usize];
 			head = user.next;
-			let Some(at) = self.position(user.step) else {
+			let live = self.position(user.step);
+			let parked = live.is_some()
+				&& parker.is_some()
+				&& self
+					.parked
+					.get(user.step as usize)
+					.is_some_and(|&(by, _)| Some(by) == parker);
+			let Some(at) = live.filter(|_| !parked) else {
 				// Only live IDs can be copied into the next walk. Splice out
 				// retired links so later replays need not scan them again,
 				// keeping the stored head as an anchor even if it retired.
+				// Parked links go the same way, kept for unparking.
 				if last != link {
 					self.users[last as usize].next = head;
+					if parked {
+						self.parked[user.step as usize].1 = link;
+					}
 				}
 				continue;
 			};
 			last = link;
-			let scheduled = &mut self.scheduled[at as usize];
-			if *scheduled != self.epoch {
-				*scheduled = self.epoch;
-				self.pending += 1;
-				match &mut self.sweep {
-					// Before any step ran, an input may schedule steps ahead
-					// of the first so far; a running step's users come after
-					// it.
-					Some(from) => *from = (*from).min(at),
-					None => self.ready.push(Reverse(at)),
-				}
-			}
+			self.queue(at);
 		}
 		if self.sweep.is_none()
 			&& self.ready.len() > SWEEP_MIN
@@ -995,6 +1020,65 @@ impl Dependencies {
 			// ran come before the first of them.
 			self.sweep = self.ready.peek().map(|&Reverse(at)| at);
 			self.ready.clear();
+		}
+	}
+
+	/// Queues the step at `at` once.
+	fn queue(&mut self, at: u32) {
+		let scheduled = &mut self.scheduled[at as usize];
+		if *scheduled != self.epoch {
+			*scheduled = self.epoch;
+			self.pending += 1;
+			match &mut self.sweep {
+				// Before any step ran, an input may schedule steps ahead
+				// of the first so far; a running step's users come after
+				// it.
+				Some(from) => *from = (*from).min(at),
+				None => self.ready.push(Reverse(at)),
+			}
+		}
+	}
+
+	/// Leaves held `Place` step `id` out of the user list of `scroller`, its
+	/// scroll input, from that list's next scheduling on.
+	fn park(&mut self, id: u32, scroller: NodeId) {
+		let at = id as usize;
+		if at >= self.parked.len() {
+			self.parked.resize(at + 1, (NodeId::default(), NONE));
+		}
+		self.parked[at] = (scroller, NONE);
+	}
+
+	/// The scroller `id` is parked away from, if any.
+	fn parked_by(&self, id: u32) -> Option<NodeId> {
+		self
+			.parked
+			.get(id as usize)
+			.map(|&(by, _)| by)
+			.filter(|n| !n.is_null())
+	}
+
+	/// Links parked step `id` back into the user list of its scroller,
+	/// unless that list still holds it.
+	fn unpark(&mut self, id: u32) {
+		let Some(&(scroller, link)) = self.parked.get(id as usize) else {
+			return;
+		};
+		if scroller.is_null() {
+			return;
+		}
+		self.parked[id as usize] = (NodeId::default(), NONE);
+		if link == NONE {
+			return;
+		}
+		// The unlinked entry goes back at the head of the list.
+		let indexed = self.indexed;
+		match self.nodes.get_mut(scroller) {
+			Some((at, head)) if *at == indexed => {
+				self.users[link as usize].next = *head;
+				*head = link;
+			},
+			_ => self.node(scroller, id),
 		}
 	}
 
@@ -1017,6 +1101,68 @@ impl Dependencies {
 		self.pending -= 1;
 		Some(at)
 	}
+}
+
+/// Changed nodes [`Plan::touch`] leaves unstamped at most.
+const MAX_UNTOUCHED: usize = 4096;
+
+/// How far past a scroller's clip a box must lie to be held back
+/// ([`Plan::hold`]): more than the emitter's culling slack and the pixel
+/// snapping of its edges at device scale `scale`.
+fn hold_slack(scale: f32) -> f32 {
+	4.0 + 4.0 / scale.max(0.25)
+}
+
+/// A scroller's parked boxes ([`Plan::park`]), by the top of their spans;
+/// entries no longer parked go when [`Plan::wake`] meets them, or all at
+/// once past twice as many as `live`.
+#[derive(Default)]
+struct Parked {
+	/// The bottom of each span, by its top ([`ordered`]) and step ID.
+	boxes:   BTreeMap<(i32, u32), f32>,
+	/// At least the length of every span in `boxes`.
+	longest: f32,
+	/// How many of `boxes` are still parked.
+	live:    usize,
+}
+
+/// The top-level entries of a scroller's run that may show
+/// ([`Plan::shown_run`]), for the order whose items are `items` (a
+/// [`Plan::items_id`]) and its box item at `at`.
+#[derive(Default)]
+struct ShownRun {
+	items:   u64,
+	at:      usize,
+	/// Whether every top-level box is laid out in the scroller: otherwise
+	/// nothing is indexed.
+	indexed: bool,
+	/// `[item, len]` of each top-level entry but the held boxes, in order.
+	shown:   Vec<[u32; 2]>,
+	/// Every top-level box with its entry, by node.
+	boxes:   Vec<(NodeId, [u32; 2])>,
+}
+
+/// `v` as an integer in the same total order ([`f32::total_cmp`]).
+const fn ordered(v: f32) -> i32 {
+	let bits = v.to_bits().cast_signed();
+	bits ^ ((bits >> 31).cast_unsigned() >> 1).cast_signed()
+}
+
+/// The inverse of [`ordered`].
+const fn from_ordered(key: i32) -> f32 {
+	f32::from_bits((key ^ ((key >> 31).cast_unsigned() >> 1).cast_signed()).cast_unsigned())
+}
+
+/// What boxes placed from geometry `key[0]` inside clip `key[1]` (both in
+/// space `key[2]`) and scrolled by `scroller` show through ([`Plan::hold`]).
+#[derive(Clone, Copy)]
+struct Shown {
+	key:      [u32; 3],
+	scroller: NodeId,
+	/// The clip's bounds; `None` when it lies in another space.
+	view:     Option<gfx::Rect>,
+	/// Where the base's origin lies, less the scroller's offset.
+	top:      f32,
 }
 
 /// Groups reached by a blending descendant, independently of retention.
@@ -1093,6 +1239,8 @@ pub struct Plan {
 	blends:              Blends,
 	/// What hit tests worked out of the boxes they met ([`Extent`]).
 	extents:             RefCell<NodeMap<Extent>>,
+	/// By scroller, what of its run may show ([`Plan::shown_run`]).
+	shown_runs:          RefCell<NodeMap<ShownRun>>,
 	/// Every positioned box and stacking context the walk deferred, in walk
 	/// order: each box's and context's are a run of it ([`Rec::esc`]).
 	escapes:             Vec<Esc>,
@@ -1121,6 +1269,35 @@ pub struct Plan {
 	/// Nodes whose geometry-dependent decision the last [`Plan::replay`] or
 	/// walk found no longer fitting (a walk that found any is void).
 	misfits:             Vec<NodeId>,
+	/// Boxes whose `Place` step a replay left unrun ([`Plan::is_held`]),
+	/// with the vertical extent each and its run paint over, from its
+	/// base's origin before its scroller's offset: a box scrolled out of
+	/// view is placed again only once it may show, so scrolling costs what
+	/// shows, not the whole scrolled content ([`Plan::hold`]).
+	held:                NodeMap<[f32; 2]>,
+	/// The geometry entries of the boxes in [`Plan::held`], one bit each.
+	held_geos:           Vec<u64>,
+	/// Held boxes to place again ([`Plan::touch`], [`Plan::release`]).
+	unheld:              Vec<NodeId>,
+	/// Scratch of [`Plan::wake`].
+	unheld_keys:         Vec<(i32, u32)>,
+	/// A release runs: nothing is held back.
+	releasing:           bool,
+	/// The nodes changed since the last update and their ancestors, by
+	/// [`Plan::touch`] stamp: their ink bounds may be stale.
+	touched:             NodeMap<u32>,
+	/// The current [`Plan::touch`] stamp.
+	touch:               u32,
+	/// The nodes [`Plan::touch`] has yet to stamp.
+	untouched:           Vec<NodeId>,
+	/// What [`Plan::hold`] last read of a scroller, for its other boxes in
+	/// the same [`Plan::propagate`] (which runs a scroller's steps before
+	/// those of the boxes it scrolls).
+	shown:               Option<Shown>,
+	/// By scroller, the held boxes its offset changes no longer schedule
+	/// ([`Plan::park`]), as of dependency index `parked_index`.
+	parked:              NodeMap<Parked>,
+	parked_index:        u32,
 	/// Geometry and space entries the current walk rewrote, with what they
 	/// held before: copied steps reading one that now holds another value
 	/// run again after the walk ([`Plan::settle`]).
@@ -1174,10 +1351,11 @@ fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 }
 
 /// CSS spatial effects operate in a node's border-box coordinate
-/// space, as does a fragment root's recording
-/// ([`crate::retention::Recording::Fragment`]).
+/// space, as do a fragment root's recording
+/// ([`crate::retention::Recording::Fragment`]) and a box promising motion
+/// ([`Look::moves`]).
 fn local_effects(doc: &Document, node: NodeId, look: &Look, records: bool) -> bool {
-	look.local_space || doc.anim.value_slots.forces_space(node) || records
+	look.local_space || look.moves() || doc.anim.value_slots.forces_space(node) || records
 }
 
 /// Whether a value slot animates `node` ([`crate::anim`]): it stacks and keeps
@@ -1306,6 +1484,8 @@ impl Plan {
 		self.transforms.clear();
 		self.recs.clear();
 		self.extents.get_mut().clear();
+		self.held.clear();
+		self.held_geos.clear();
 		// The viewport's origin (the root's base) and space.
 		self.geos.push(Geo {
 			origin: Vec2::ZERO,
@@ -1329,6 +1509,9 @@ impl Plan {
 		for rec in self.recs.values_mut() {
 			rec.by_node = NONE;
 		}
+		// Every box is placed by the walk.
+		self.held.clear();
+		self.held_geos.clear();
 		self.walk(doc, false);
 		self.prior_geos.clear();
 		self.prior_spaces.clear();
@@ -1601,12 +1784,28 @@ impl Plan {
 		}
 
 		let mut iso = Iso::new(self, other);
+		// A held box and its run are where they were placed last: only the
+		// items themselves must match.
+		let mut held_to = 0;
 		self.items.len() == other.items.len()
 			&& self
 				.items
 				.iter()
 				.zip(&other.items)
-				.all(|(&a, &b)| match (a, b) {
+				.enumerate()
+				.all(|(at, (&a, &b))| match (a, b) {
+					(
+						Item::Box { node: na, geo: ga, run: ra, fold: fa },
+						Item::Box { node: nb, run: rb, fold: fb, .. },
+					) if at < held_to || self.is_held(ga) => {
+						held_to = held_to.max(at + 1 + ra as usize);
+						na == nb && ra == rb && fa == fb
+					},
+					(Item::Over { node: na, geo: ga }, Item::Over { node: nb, .. })
+						if at < held_to || self.is_held(ga) =>
+					{
+						na == nb
+					},
 					(
 						Item::Push { node: na, geo: ga, space: sa },
 						Item::Push { node: nb, geo: gb, space: sb },
@@ -1696,8 +1895,7 @@ impl Plan {
 			self.replayed = 0;
 		}
 		for node in changed {
-			let head = self.dependencies.of_node(node);
-			self.dependencies.schedule(head);
+			self.dependencies.schedule_node(node);
 			self.unbound(doc, node);
 		}
 		self.propagate(doc);
@@ -1714,8 +1912,7 @@ impl Plan {
 	fn settle(&mut self, doc: &Document, changed: &[NodeId]) {
 		self.dependencies.begin();
 		for &node in changed {
-			let head = self.dependencies.of_node(node);
-			self.dependencies.schedule(head);
+			self.dependencies.schedule_node(node);
 			self.unbound(doc, node);
 		}
 		for &(geo, prior) in &self.prior_geos {
@@ -1741,8 +1938,24 @@ impl Plan {
 	/// every geometry or space whose value changed; a step no longer fitting
 	/// lists its decider in [`Plan::misfits`].
 	fn propagate(&mut self, doc: &Document) {
+		self.shown = None;
 		while let Some(at) = self.dependencies.next() {
 			let step = self.steps[at as usize];
+			// Painted from its scroller too: no wrapper's filter or layer
+			// between them reaches past the clip.
+			if let Step::Place { node, geo, base, parent, scroll: Some(scroller), sticky: false } =
+				step
+				&& parent == base
+				&& !self.releasing
+				&& self.hold(doc, node, geo, base, scroller)
+			{
+				self.park(at, node, geo, base, scroller);
+				continue;
+			}
+			if let Step::Place { scroll: Some(_), .. } = step {
+				// It runs: back in its scroller's user list.
+				self.unpark(self.dependencies.ids[at as usize]);
+			}
 			#[cfg(test)]
 			{
 				self.replayed += 1;
@@ -1780,7 +1993,462 @@ impl Plan {
 					.dependencies
 					.schedule(self.dependencies.spaces[space as usize]);
 			}
+			// What a scroller shows moved or changed: its parked boxes that
+			// may show now run again.
+			if let Step::Clip { node, clip, axes: Some(_), .. } = step {
+				self.wake(doc, node, clip);
+			}
 		}
+	}
+
+	/// Holds back the `Place` step of box `node` at geometry `geo`, placed
+	/// from `base` less the scroll offset of `scroller`, when the box would
+	/// land wholly outside its innermost clip: then it and its run (its
+	/// [`emit::flow_extent`](super::emit::flow_extent) bounds them) paint
+	/// nothing, as painting would cull them. Only a box whose subtree paints
+	/// in its run alone qualifies (no positioned box or stacking context
+	/// below it, so every geometry placed from it is its run's), and that is
+	/// none itself, nor one with a change at or below it since the last
+	/// update ([`Plan::touch`]). Its descendants keep the geometry placed
+	/// from where it was ([`Geo::held`]); the step runs again when it is
+	/// scheduled (its own inputs or its scroller's changed) and the box
+	/// would show, or when its subtree changes. Like culling, this is what
+	/// Chromium's cull rect does for content scrolled out of view.
+	fn hold(&mut self, doc: &Document, node: NodeId, geo: u32, base: u32, scroller: NodeId) -> bool {
+		let g = self.geos[geo as usize];
+		if g.clip == NO_CLIP {
+			return false;
+		}
+		self.stamp_untouched(doc);
+		if self.touched.get(node) == Some(&self.touch) {
+			return false;
+		}
+		// Only a box directly in its scroller's content, outside the
+		// scroller's own overflow clip as painted to the scene (not one a
+		// layer applies to its output, whose filters reach past it), with no
+		// separately presented layer anywhere that may be placed from it.
+		let own = self
+			.recs
+			.get(scroller)
+			.map(|rec| (rec.by_node, rec.slots.clip));
+		// At unit scale only: a scaled space rasters (and culls) its layer
+		// at another density, with more slack than [`hold_slack`].
+		let unit = |m: &Mat4| {
+			(m.x_axis.truncate().length() - 1.0).abs() < 1e-5
+				&& (m.y_axis.truncate().length() - 1.0).abs() < 1e-5
+		};
+		if own != Some((base, g.clip))
+			|| self.clips[g.clip as usize].on_layer
+			|| !unit(&self.spaces[g.space as usize].to_viewport)
+			|| !doc.layers.entries.is_empty()
+			|| crate::extension::affects_subtree(doc, node)
+		{
+			return false;
+		}
+		let key = [base, g.clip, g.space];
+		let shown = match self.shown {
+			Some(shown) if shown.key == key && shown.scroller == scroller => shown,
+			_ => {
+				let clip = &self.clips[g.clip as usize];
+				let shown = Shown {
+					key,
+					scroller,
+					// The clip in another space bounds nothing here.
+					view: (clip.space == g.space).then(|| clip.shape.bounds()),
+					top: self.origin_in(base, g.space).y
+						- doc.node(scroller).painted_scroll(doc.scale)[1],
+				};
+				self.shown = Some(shown);
+				shown
+			},
+		};
+		let Some(view) = shown.view.map(|v| v.outset(hold_slack(doc.scale))) else {
+			return false;
+		};
+		// Held already, nothing at or below it changed since (it would be
+		// touched): its walk and extent read as when it was held.
+		let held = self.is_held(geo);
+		let span = match self.held.get(node) {
+			Some(&span) if held => span,
+			_ => {
+				let Some(rec) = self.recs.get(node) else {
+					return false;
+				};
+				// A positioned box's own deferred entry is the first of its
+				// walk's.
+				if !rec.boxed
+					|| rec.by_node != geo
+					|| rec.escaped != u32::from(rec.sig.look.positioned())
+				{
+					return false;
+				}
+				let Some([top, bottom]) = super::emit::flow_extent(doc, self, node) else {
+					return false;
+				};
+				let y = doc.node(node).layout.y;
+				[y + top, y + bottom]
+			},
+		};
+		let y = shown.top;
+		if !(y + span[1] < view.y || view.bottom() < y + span[0]) {
+			return false;
+		}
+		if !held {
+			self.mark_held(geo, true);
+			self.flip_shown(scroller, node, true);
+			self.held.insert(node, span);
+		}
+		true
+	}
+
+	/// Whether the box placed at geometry `geo` is held back
+	/// ([`Plan::hold`]): it lies wholly outside its innermost clip, so its
+	/// geometry is where it was last placed, and what positions against it
+	/// is placed from there. Nothing of its run shows; readers pass it over.
+	pub(super) fn is_held(&self, geo: u32) -> bool {
+		self
+			.held_geos
+			.get(geo as usize / 64)
+			.is_some_and(|word| word & 1 << (geo % 64) != 0)
+	}
+
+	/// Sets whether geometry `geo` is held back ([`Plan::is_held`]); returns
+	/// whether it was.
+	fn mark_held(&mut self, geo: u32, held: bool) -> bool {
+		let (word, bit) = (geo as usize / 64, 1 << (geo % 64));
+		if word >= self.held_geos.len() {
+			if !held {
+				return false;
+			}
+			self.held_geos.resize(word + 1, 0);
+		}
+		let was = self.held_geos[word] & bit != 0;
+		if held {
+			self.held_geos[word] |= bit;
+		} else {
+			self.held_geos[word] &= !bit;
+		}
+		was
+	}
+
+	/// Parks held `Place` step `at` of box `node` (at geometry `geo`, placed
+	/// from `base`) away from its scroller: offset changes of `scroller`
+	/// no longer schedule it; [`Plan::wake`] does once it may show. Only a
+	/// box positioned in the scroller's content and inside its overflow
+	/// clip, as every box [`Plan::wake`] measures against them.
+	fn park(&mut self, at: u32, node: NodeId, geo: u32, base: u32, scroller: NodeId) {
+		let id = self.dependencies.ids[at as usize];
+		if self.dependencies.parked_by(id).is_some() {
+			return;
+		}
+		let Some(&span) = self.held.get(node) else {
+			return;
+		};
+		let g = self.geos[geo as usize];
+		let own = self
+			.recs
+			.get(scroller)
+			.map(|rec| (rec.by_node, rec.slots.clip));
+		if own != Some((base, g.clip)) || self.geos[base as usize].space != g.space {
+			return;
+		}
+		self.sync_parked();
+		self.dependencies.park(id, scroller);
+		if self.parked.get(scroller).is_none() {
+			self.parked.insert(scroller, Parked::default());
+		}
+		let parked = self.parked.get_mut(scroller).expect("inserted");
+		parked.longest = parked.longest.max(span[1] - span[0]);
+		parked.boxes.insert((ordered(span[0]), id), span[1]);
+		parked.live += 1;
+	}
+
+	/// Notes in the [`ShownRun`] of `owner`, if one is up to date, that its
+	/// box `node` was held back (`held`) or placed again.
+	fn flip_shown(&mut self, owner: NodeId, node: NodeId, held: bool) {
+		let items = self.items_id;
+		let runs = self.shown_runs.get_mut();
+		let Some(run) = runs.get_mut(owner).filter(|run| run.items == items) else {
+			return;
+		};
+		let Ok(at) = run.boxes.binary_search_by_key(&node, |&(n, _)| n) else {
+			return;
+		};
+		let entry = run.boxes[at].1;
+		match run.shown.binary_search_by_key(&entry[0], |e| e[0]) {
+			Ok(at) if held => {
+				run.shown.remove(at);
+			},
+			Err(at) if !held => run.shown.insert(at, entry),
+			_ => {},
+		}
+	}
+
+	/// The top-level entries (`[item, len]`: a box with its run, a layered
+	/// context, a scrollbar) of the run of box item `at` that may show, in
+	/// order, leaving out held boxes ([`Plan::is_held`]): for a scroller
+	/// with parked boxes ([`Plan::park`]), whose run is mostly those.
+	/// `None` otherwise: every entry of the run is read.
+	pub(super) fn shown_run(&self, doc: &Document, at: usize) -> Option<SmallVec<[[u32; 2]; 32]>> {
+		let Item::Box { node, run, .. } = self.items[at] else {
+			return None;
+		};
+		if run == 0
+			|| self.parked_index != self.dependencies.indexed
+			|| self.parked.get(node).is_none_or(|parked| parked.live == 0)
+		{
+			return None;
+		}
+		let mut runs = self.shown_runs.borrow_mut();
+		if runs
+			.get(node)
+			.is_none_or(|r| r.items != self.items_id || r.at != at)
+		{
+			runs.insert(node, self.index_run(doc, node, at, run));
+		}
+		let run = runs.get(node)?;
+		run.indexed.then(|| run.shown.iter().copied().collect())
+	}
+
+	/// Indexes the run of box item `at` of `node`, `run` items long
+	/// ([`Plan::shown_run`]): only when every box at its top level is laid
+	/// out in `node`, as the boxes [`Plan::hold`] holds back are.
+	fn index_run(&self, doc: &Document, node: NodeId, at: usize, run: u32) -> ShownRun {
+		let mut built = ShownRun { items: self.items_id, at, indexed: true, ..ShownRun::default() };
+		let (mut item, end) = (at + 1, at + 1 + run as usize);
+		while item < end {
+			let len = match self.items[item] {
+				// A layered context goes whole, as hit tests step over it.
+				Item::Push { node, .. } => self
+					.span(node)
+					.filter(|&len| {
+						let last = item + len as usize - 1;
+						len >= 2 && last < end && matches!(self.items[last], Item::Pop)
+					})
+					.unwrap_or(1),
+				Item::Box { node: child, geo, run, .. } => {
+					if layout::layout_parent(doc, child) != Some(node) {
+						built.indexed = false;
+						break;
+					}
+					let entry = [index(item), run + 1];
+					built.boxes.push((child, entry));
+					if self.is_held(geo) {
+						item += entry[1] as usize;
+						continue;
+					}
+					run + 1
+				},
+				Item::Pop | Item::Over { .. } => 1,
+			};
+			built.shown.push([index(item), len]);
+			item += len as usize;
+		}
+		built.boxes.sort_unstable_by_key(|&(n, _)| n);
+		built
+	}
+
+	/// Links step `id` back into its scroller's user list when parked.
+	fn unpark(&mut self, id: u32) {
+		if let Some(scroller) = self.dependencies.parked_by(id) {
+			self.dependencies.unpark(id);
+			if let Some(parked) = self.parked.get_mut(scroller) {
+				parked.live = parked.live.saturating_sub(1);
+			}
+		}
+	}
+
+	/// Forgets the parked boxes when the dependency index was built anew
+	/// (its step IDs are not the parked ones; every step is linked again).
+	fn sync_parked(&mut self) {
+		if self.parked_index != self.dependencies.indexed {
+			self.parked.clear();
+			self.parked_index = self.dependencies.indexed;
+		}
+	}
+
+	/// Queues the parked boxes of `scroller` that may show through its
+	/// overflow clip `clip` now ([`Plan::hold`] holds the rest again).
+	fn wake(&mut self, doc: &Document, scroller: NodeId, clip: u32) {
+		self.sync_parked();
+		let Some(mut parked) = self.parked.remove(scroller) else {
+			return;
+		};
+		let Some(base) = self.by_node(scroller) else {
+			return;
+		};
+		let space = self.geos[base as usize].space;
+		let c = &self.clips[clip as usize];
+		let top = self.origin_in(base, space).y - doc.node(scroller).painted_scroll(doc.scale)[1];
+		// The spans that reach into the clip; all of them when it lies in
+		// another space.
+		let [lo, hi] = if c.space == space {
+			let view = c.shape.bounds().outset(hold_slack(doc.scale));
+			[view.y - top, view.bottom() - top]
+		} else {
+			[f32::NEG_INFINITY, f32::INFINITY]
+		};
+		let d = &self.dependencies;
+		if parked.boxes.len() > 2 * parked.live + 64 {
+			parked
+				.boxes
+				.retain(|&(_, id), _| d.parked_by(id) == Some(scroller) && d.position(id).is_some());
+			parked.longest = parked
+				.boxes
+				.iter()
+				.map(|(&(top, _), &bottom)| bottom - from_ordered(top))
+				.fold(0.0, f32::max);
+		}
+		// A span reaching `lo` starts at most the longest span before it.
+		let range = (ordered(lo - parked.longest), 0)..=(ordered(hi), u32::MAX);
+		let mut gone = std::mem::take(&mut self.unheld_keys);
+		gone.clear();
+		for (&key, &bottom) in parked.boxes.range(range) {
+			let id = key.1;
+			match self.dependencies.position(id) {
+				Some(_) if self.dependencies.parked_by(id) != Some(scroller) => gone.push(key),
+				Some(at) if bottom >= lo => {
+					self.dependencies.unpark(id);
+					parked.live = parked.live.saturating_sub(1);
+					self.dependencies.queue(at);
+					gone.push(key);
+				},
+				Some(_) => {},
+				None => gone.push(key),
+			}
+		}
+		for key in &gone {
+			parked.boxes.remove(key);
+		}
+		self.unheld_keys = gone;
+		self.parked.insert(scroller, parked);
+	}
+
+	/// Stamps the nodes among `changed` (every node changed since the last
+	/// update) and their ancestors, before the order is brought up to date:
+	/// the ink bounds of a box with a change at or below it are cached by a
+	/// paint generation its pending repaint has yet to move on, so it is
+	/// not held back now, and a held one is placed again after
+	/// ([`Plan::release`]). The stamps hold until a paint has moved the
+	/// generations on (`inked`): an earlier update (a hit test) consumes the
+	/// changed nodes before their repaint.
+	pub(super) fn touch(&mut self, doc: &Document, changed: &[NodeId], inked: bool) {
+		if inked {
+			self.untouched.clear();
+			self.touch = self.touch.wrapping_add(1);
+			if self.touch == 0 {
+				self.touched.clear();
+				self.touch = 1;
+			}
+		}
+		if changed.is_empty() {
+			return;
+		}
+		if self.held.is_empty() {
+			// Nothing to release: stamped only once a box may be held.
+			self.untouched.extend_from_slice(changed);
+			// Repeated changes without a paint or a hold stamp once past a
+			// bound (stamping a stamped node stops at once).
+			if self.untouched.len() > MAX_UNTOUCHED {
+				self.stamp_untouched(doc);
+			}
+		} else {
+			self.stamp_untouched(doc);
+			self.stamp(doc, changed);
+		}
+	}
+
+	/// Stamps the nodes [`Plan::touch`] left for the first box
+	/// [`Plan::hold`] considers.
+	fn stamp_untouched(&mut self, doc: &Document) {
+		if !self.untouched.is_empty() {
+			let untouched = std::mem::take(&mut self.untouched);
+			self.stamp(doc, &untouched);
+			self.untouched = untouched;
+			self.untouched.clear();
+		}
+	}
+
+	/// Stamps `changed` and their ancestors as touched ([`Plan::touch`]),
+	/// listing the held ones to release.
+	fn stamp(&mut self, doc: &Document, changed: &[NodeId]) {
+		let stamp = self.touch;
+		for &node in changed {
+			let mut at = Some(node).filter(|&n| doc.contains(n));
+			while let Some(n) = at {
+				if self.touched.get(n) == Some(&stamp) {
+					break;
+				}
+				self.touched.insert(n, stamp);
+				if self.held.get(n).is_some() {
+					self.unheld.push(n);
+				}
+				at = doc.parent(n);
+			}
+		}
+	}
+
+	/// Places every held box ([`Plan::hold`]) and what positions against
+	/// it, for readers that need every box where it is. `false` when a
+	/// decision no longer fits ([`Plan::misfits`]).
+	pub(super) fn release_held(&mut self, doc: &Document) -> bool {
+		// Rebuilt when next read rather than updated box by box.
+		self.shown_runs.get_mut().clear();
+		self.unheld.extend(self.held.iter().map(|(node, _)| node));
+		self.release(doc)
+	}
+
+	/// Places the held boxes listed in [`Plan::unheld`] and what positions
+	/// against them. `false` when a decision no longer fits
+	/// ([`Plan::misfits`]).
+	pub(super) fn release(&mut self, doc: &Document) -> bool {
+		if self.unheld.is_empty() {
+			return true;
+		}
+		let unheld = std::mem::take(&mut self.unheld);
+		let mut any = false;
+		for &node in &unheld {
+			self.held.remove(node);
+			let Some(geo) = self.recs.get(node).map(|rec| rec.slots.place) else {
+				continue;
+			};
+			if !self.mark_held(geo, false) || !doc.contains(node) {
+				continue;
+			}
+			if let Some(owner) = layout::layout_parent(doc, node) {
+				self.flip_shown(owner, node, false);
+			}
+			if !any {
+				any = true;
+				self.misfits.clear();
+				self.dependencies.begin();
+			}
+			// Unflagged, its step runs; what positions against it runs
+			// again where it lands elsewhere.
+			self.dependencies.schedule_node(node);
+			self.unbound_above(doc, node);
+		}
+		self.unheld = unheld;
+		self.unheld.clear();
+		if any {
+			self.releasing = true;
+			self.propagate(doc);
+			self.releasing = false;
+		}
+		self.misfits.is_empty()
+	}
+
+	/// Drops the extents of the boxes above held box `node`, which hit
+	/// tests work out without it ([`Plan::unbound`]).
+	fn unbound_above(&mut self, doc: &Document, node: NodeId) {
+		if let Some(parent) = doc.parent(node) {
+			self.unbound(doc, parent);
+		}
+	}
+
+	/// Whether replay holds back some box's placement ([`Plan::hold`]).
+	pub(super) fn holds(&self) -> bool {
+		!self.held.is_empty()
 	}
 
 	/// Links the steps the current walk did not copy. Retired IDs may still
@@ -1883,16 +2551,17 @@ impl Plan {
 	/// steps before it. `false` when the result no longer fits the order.
 	fn run(&mut self, doc: &Document, step: Step) -> bool {
 		match step {
-			Step::Place { node, geo, base, parent, scroll, sticky } => {
+			Step::Place { node, geo, base, parent, scroll: scroller, sticky } => {
 				let l = &doc.node(node).layout;
 				let base = self.origin_in(base, self.geos[geo as usize].space);
-				let scroll = scroll.map_or_default(|p| doc.node(p).painted_scroll(doc.scale));
+				let scroll = scroller.map_or_default(|p| doc.node(p).painted_scroll(doc.scale));
 				let sticky = if sticky {
 					geometry::sticky_offset(doc, node)
 				} else {
 					Vec2::ZERO
 				};
 				let snap = self.geos[parent as usize].snap;
+				let released = self.mark_held(geo, false);
 				let g = &mut self.geos[geo as usize];
 				let origin = base + Vec2::new(l.x, l.y) + sticky - scroll;
 				g.border = geometry::SnappedBox::of(doc.node(node), origin, snap, doc.scale);
@@ -1900,6 +2569,13 @@ impl Plan {
 					g.origin = origin;
 					g.snap = snap;
 					self.shifted.push(node);
+				}
+				if released {
+					self.held.remove(node);
+					self.unbound_above(doc, node);
+					if let Some(scroller) = scroller {
+						self.flip_shown(scroller, node, false);
+					}
 				}
 				true
 			},
@@ -2009,6 +2685,8 @@ impl Plan {
 	fn geo_in(&mut self, slot: &mut u32, geo: Geo) -> u32 {
 		if *slot != NONE {
 			self.prior_geos.push((*slot, self.geos[*slot as usize]));
+			// Placed by the walk, no longer held.
+			self.mark_held(*slot, false);
 		}
 		Self::fill(&mut self.geos, &mut self.live, slot, geo)
 	}
@@ -3478,7 +4156,7 @@ mod tests {
 			.collect();
 		doc.update(0.0);
 		let tops = |doc: &Document| -> Vec<f32> {
-			let plan = crate::paint::plan(doc);
+			let plan = crate::paint::settled_plan(doc);
 			rows
 				.iter()
 				.map(|&row| {
@@ -3990,9 +4668,11 @@ mod tests {
 		unmoved(&mut plan, "walked again in place");
 	}
 
-	/// Scrolling a long list schedules most of the order's steps: a sweep
-	/// over the scheduled ones runs each once, in order, and leaves the
-	/// geometry of a fresh build.
+	/// Scrolling a long list first schedules the placement of every row: a
+	/// sweep over the scheduled ones runs each once, in order, holding back
+	/// (and parking) the rows outside the list with their cells; later
+	/// scrolls schedule only the rows that may show. Every row that shows
+	/// has the geometry of a fresh build.
 	#[test]
 	fn scrolling_a_long_list_sweeps_its_steps_once_each() {
 		let mut doc = Document::new();
@@ -4015,20 +4695,26 @@ mod tests {
 			let row = el(&mut doc, list, "row");
 			el(&mut doc, row, "cell");
 		}
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
 		doc.update(0.0);
 		let (initial, _) = cached(&doc);
 		let steps = doc.paint.order.plan.borrow().steps.len();
 		for (i, top) in [333.0, 40.5, 1200.0].into_iter().enumerate() {
+			// A paint takes the changed rows: their ink is current.
+			doc.scene(&gpu, &mut renderer);
 			doc.set_scroll(list, 0.0, top);
 			doc.update(1.0 + i as f64);
 			assert_eq!(cached(&doc).0, initial, "scrolling replays");
 			let plan = doc.paint.order.plan.borrow();
-			assert!(plan.dependencies.sweep.is_some(), "most steps are scheduled: swept");
-			assert!(
-				plan.replayed >= 900 && plan.replayed <= steps,
-				"scroll ran {} of {steps} steps",
-				plan.replayed,
+			assert_eq!(
+				plan.dependencies.sweep.is_some(),
+				i == 0,
+				"the first scroll schedules every row: swept; the rows it holds are parked"
 			);
+			assert!(plan.replayed <= 60, "scroll ran {} of {steps} steps", plan.replayed);
 		}
 		// The few steps reading one changed row go through the queue again.
 		let row = doc.children(list)[7];

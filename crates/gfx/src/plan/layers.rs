@@ -39,7 +39,20 @@ impl Canvas {
 		let max = sh.max_dim as f32;
 		let visible = parent.visible();
 		let backdrop = layer.backdrop_coverage();
-		let Some(geom) = layer_geom(layer, &to_parent, &visible, parent.scale, cx.scale, max) else {
+		// One without a grid of its own that composites at unit scale snaps
+		// onto the parent's texels: rastered at the parent's phase, only its
+		// own fraction is snapped, not the parent's.
+		let inherit = if layer.raster_offset.is_none()
+			&& layer.raster_scale.is_none()
+			&& axis_aligned(&to_parent).is_some_and(|(sx, sy, ..)| sx == 1.0 && sy == 1.0)
+		{
+			parent.phase
+		} else {
+			Vec2::ZERO
+		};
+		let Some(geom) =
+			layer_geom(layer, &to_parent, &visible, (parent.scale, inherit), cx.scale, max)
+		else {
 			*cursor = self.damage.hashes.end[at];
 			// A foreground graph can produce no visible ink while the
 			// separate backdrop still paints (or senses) its own shape.
@@ -156,6 +169,10 @@ impl Canvas {
 				(e.created < frame || e.ordered)
 					&& e.scale == scale
 					&& e.offset.map(step) == Vec2::from([fx, fy].map(step))
+					// A producer-chosen grid is exact: two of them a step
+					// apart (a raster held while moving and the one it
+					// settles on) are told apart.
+					&& (layer.raster_offset.is_none() || e.offset == Vec2::new(fx, fy))
 					&& e.factor == factor
 					&& e.complete
 					&& contains(shift(e.rect, grid), need)
@@ -227,7 +244,8 @@ impl Canvas {
 				origin: origin - base,
 				extent: [w, h],
 				scale,
-				to_parent: to_parent * from_base,
+				// As it composites (snapped): backdrops inside read where it shows.
+				to_parent: m * from_base,
 				see_through: through,
 				anchor: anchor - base,
 			});
@@ -246,6 +264,7 @@ impl Canvas {
 			let mut surf =
 				self.new_surf(sh, target, origin - base, [w, h], scale, PremulRgba::default(), depth);
 			surf.glyph_scale = glyph_scale;
+			surf.phase = Vec2::new(fx, fy);
 			surf.through = through;
 			surf.anchor = anchor - base;
 			surf.offset = -base;

@@ -215,6 +215,11 @@ struct NodeCache {
 	sig:                 MatchSig,
 	/// Inline declarations were present at the last cascade.
 	had_inline:          bool,
+	/// While `Dirty::CASCADE` is set: the [`cascade::PATCHABLE`] longhands
+	/// (bits) typed inline writes changed since it was, each from an
+	/// [`cascade::absolute`] value, when nothing else marked the cascade
+	/// ([`cascade::patch_inline`]); `None` runs the cascade.
+	inline_patch:        Option<u8>,
 	/// The element's custom properties are not simply its parent's (it
 	/// declares some): what changed in them is not what changed in the
 	/// parent's ([`VarMask::between`]).
@@ -2289,6 +2294,12 @@ impl NodeStyle {
 	pub(crate) fn has_starting(&self) -> bool {
 		self.cache.has_starting
 	}
+
+	/// The cascade was marked for more than typed inline writes
+	/// ([`NodeCache::inline_patch`]).
+	pub(crate) const fn forget_inline_patch(&mut self) {
+		self.cache.inline_patch = None;
+	}
 }
 
 /// The synthetic before-change style for first presentation. Never stored as
@@ -2817,6 +2828,10 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// ([`mark_has_anchors`]); both come with `Dirty::STYLE`.
 	let has_changed = std::mem::take(&mut doc.nodes[node].style.cache.has_changed);
 	let rematch_below = std::mem::take(&mut doc.nodes[node].style.cache.rematch_below);
+	// What typed inline writes marked, consumed here whatever runs: a patch
+	// outliving its mark must not stand in for a later cascade.
+	let inline_patch =
+		std::mem::take(&mut doc.nodes[node].style.cache.inline_patch).filter(|_| cascade_dirty);
 	let n = &doc.nodes[node];
 	// Below an element whose features an ancestor compound tests, what
 	// matches one of those selectors' subjects re-matches.
@@ -3030,7 +3045,23 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			doc.nodes[node].style.base = new;
 		}
 	}
-	if need_cascade {
+	// Typed inline writes of composite longhands are all that changed: they
+	// patch the base style without a cascade ([`cascade::patch_inline`]).
+	let patched = inline_patch
+		.filter(|_| styled && !(recascade || rematch || style_dirty || animated || pass.fresh))
+		.and_then(|bits| {
+			let n = &doc.nodes[node];
+			cascade::patch_inline(&n.style.base, n.inline.as_deref()?, &n.style.cache.matched, bits)
+		});
+	if let Some(new) = patched {
+		if doc.nodes[node].style.base.differs(&new, vars) {
+			base_changed = true;
+			let new = Rc::new(new);
+			let old = Rc::clone(&doc.nodes[node].style.base);
+			anim::style_changed(doc, node, Some(&old), &new);
+			doc.nodes[node].style.base = new;
+		}
+	} else if need_cascade {
 		let root = doc.root();
 		let n = &doc.nodes[node];
 		let parent_style = parent.map(|p| Rc::clone(&doc.nodes[p].style.computed));

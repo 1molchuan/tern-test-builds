@@ -233,9 +233,15 @@ pub(super) fn walk_refs(
 						}
 					}
 				}
-				let Some(g) =
-					layer_geometry(layer, values.1, values, visible, level.scale, device, max)
-				else {
+				let Some(g) = layer_geometry(
+					layer,
+					values.1,
+					values,
+					visible,
+					(level.scale, Vec2::ZERO),
+					device,
+					max,
+				) else {
 					skipped = 1;
 					continue;
 				};

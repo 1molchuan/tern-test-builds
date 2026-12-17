@@ -79,6 +79,19 @@ pub struct Anchor {
 	/// A host set the line ([`Document::set_scroll_anchor`]); else the root
 	/// is a scroll container and the line its offset.
 	held:  bool,
+	/// Where the last choice stopped among the root's children.
+	scan:  Option<Scan>,
+}
+
+/// Where a choice of anchor stopped among the root's children: the first
+/// `from` all lay above `line` (or anchor nothing) while the document's
+/// [`Document::structure_generation`] and layout pass are `generation`, so
+/// a choice for a line no higher starts there.
+#[derive(Clone, Copy, Debug)]
+struct Scan {
+	generation: (u64, u64),
+	line:       f32,
+	from:       usize,
 }
 
 /// A virtual container's item an anchor holds by its slot's top.
@@ -141,6 +154,7 @@ impl Anchor {
 			stale: true,
 			line,
 			held,
+			scan: None,
 		}
 	}
 
@@ -230,6 +244,7 @@ pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock, a
 		stale: false,
 		line,
 		held: false,
+		scan: None,
 	});
 }
 
@@ -290,10 +305,21 @@ pub fn select(doc: &mut Document) {
 			border + line + doc.client_size(c).h
 		};
 		let mut slots = SmallVec::new();
-		let node = match pick(doc, c, c, 0.0, [border + line, shows], &mut slots) {
+		// Scrolled further down through the same layout, the children the
+		// last choice passed over all lie above the line still.
+		// A layout also places boxes inserted since (no longer `unplaced`).
+		let generation = (doc.structure_generation(), doc.layout.pass());
+		let mut from = doc
+			.anchors
+			.get(&c)
+			.and_then(|a| a.scan)
+			.filter(|s| !held && s.generation == generation && s.line <= border + line)
+			.map_or(0, |s| s.from);
+		let node = match pick(doc, c, c, 0.0, [border + line, shows], &mut slots, &mut from) {
 			Pick::Box(node) => Some(node),
 			Pick::Slot | Pick::Nothing => None,
 		};
+		let scan = Some(Scan { generation, line: border + line, from });
 		let top = node.map_or_default(|n| doc.offset_in(n, c)[1]);
 		let chain = node.map_or_default(|n| chain(doc, c, n));
 		doc.anchors.insert(c, Anchor {
@@ -305,6 +331,7 @@ pub fn select(doc: &mut Document) {
 			stale: false,
 			line,
 			held,
+			scan,
 		});
 	}
 }
@@ -353,7 +380,8 @@ enum Pick {
 /// `c`'s border-box top) for the line and the bottom of what shows
 /// (`[line, shows]`): the first in-flow box not entirely above the line, a
 /// straddling one giving way to a box inside it. The virtual items it
-/// passes through go into `slots`.
+/// passes through go into `slots`. Looks at `at`'s children from the
+/// `from`th, which it leaves where it stopped.
 fn pick(
 	doc: &Document,
 	c: NodeId,
@@ -361,6 +389,7 @@ fn pick(
 	offset: f32,
 	[line, shows]: [f32; 2],
 	slots: &mut SmallVec<[Slot; 2]>,
+	from: &mut usize,
 ) -> Pick {
 	let v = doc
 		.virtuals
@@ -392,7 +421,7 @@ fn pick(
 			}
 			let clips = !n.style.computed.is(P::OverflowY, K::Visible) && overflows(doc, child);
 			if !clips {
-				match pick(doc, c, child, y, [line, shows], slots) {
+				match pick(doc, c, child, y, [line, shows], slots, &mut 0) {
 					Pick::Nothing => {},
 					found => return found,
 				}
@@ -400,7 +429,10 @@ fn pick(
 			return Pick::Box(child);
 		}
 	}
-	for &child in doc.children(at) {
+	let children = doc.children(at);
+	*from = (*from).min(children.len());
+	for (i, &child) in children.iter().enumerate().skip(*from) {
+		*from = i;
 		let n = &doc.nodes[child];
 		// A box inserted since the last layout is not where that layout put
 		// it (if anywhere): what the user saw holds the line instead.
@@ -441,13 +473,14 @@ fn pick(
 		// clipping only sideways, a disclosure open) is gone into.
 		let clips = !cs.is(P::OverflowY, K::Visible) && overflows(doc, child);
 		if !clips {
-			match pick(doc, c, child, y, [line, shows], slots) {
+			match pick(doc, c, child, y, [line, shows], slots, &mut 0) {
 				Pick::Nothing => {},
 				found => return found,
 			}
 		}
 		return Pick::Box(child);
 	}
+	*from = children.len();
 	Pick::Nothing
 }
 

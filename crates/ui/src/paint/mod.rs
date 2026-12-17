@@ -19,7 +19,9 @@
 //! they are flagged; what painting reads of each computed style is derived
 //! once per style (`look`); and the paint order is walked again only where
 //! the DOM or a flagged node's decisions changed, while resizing, moving and
-//! scrolling replay its geometry (see `Order`). Fragment recordings copy
+//! scrolling replay its geometry (see `Order`); boxes a scroller holds wholly
+//! out of view are not placed again until they may show, so scrolling costs
+//! what shows rather than all a scroller holds. Fragment recordings copy
 //! unchanged canvas-less subsequences without visiting their boxes. Boxes
 //! that paint nothing of their own cost a lookup, and boxes, inline
 //! fragments and glyph runs wholly outside their layer's clips are culled
@@ -31,8 +33,10 @@
 //! transform/opacity`. A decoration-only opaque exclude mask can draw as a
 //! single analytic rim. `isolation: isolate` has a stacking context even
 //! without a layer; it needs a transparent layer only when its paint group
-//! contains a blend. Transformed layers are rasterized at their screen scale
-//! and translation once those settle (see `Emitter::raster`). Opacity alone
+//! contains a blend. `will-change` of a transform keeps the translation in
+//! the layer's transform, so moving it recomposites its raster. Transformed
+//! layers are rasterized at their screen scale and translation once those
+//! settle (see `Emitter::raster`). Opacity alone
 //! over a single primitive needs no layer: a box whose only effect is opacity <
 //! 1 and that paints nothing but its background color, with nothing painting
 //! inside it, fades that color instead, which composites identically (see
@@ -920,6 +924,9 @@ struct Fragmented {
 	/// each short of what barrier roots inside record themselves
 	/// (`stale_up`).
 	stale:        bool,
+	/// A layer inside `last` still moved and settles in a later build: the
+	/// next build records it again (`invalidate`).
+	unsettled:    bool,
 	/// How it was last drawn through its recording at a translation (in a
 	/// layer of its own or without one): then it is a barrier, recording a
 	/// change inside it alone while the recording around it stays (drawing
@@ -967,6 +974,7 @@ impl Fragmented {
 			env: None,
 			recorded_box: gfx::Rect::ZERO,
 			stale: false,
+			unsettled: false,
 			barrier: None,
 			images: Vec::new(),
 			used: 0,
@@ -1485,9 +1493,11 @@ fn plan_key(doc: &Document) -> Option<Key> {
 /// Brings `plan`, up to date at `built`, up to date with `doc`: kept while
 /// the key holds, replayed while the order holds, otherwise patched (walked
 /// afresh in place without a plan up to date at a key,
-/// [`order::Plan::refresh`], which builds one never built).
-/// Consumes every node whose paint-order inputs changed since its last
-/// update. Returns the key the plan is now up to date at.
+/// [`order::Plan::refresh`], which builds one never built). `inked`: a paint
+/// moved the paint generations on since the last update
+/// ([`order::Plan::touch`]). Consumes every node whose paint-order inputs
+/// changed since its last update. Returns the key the plan is now up to date
+/// at.
 ///
 /// Only a build makes every fragment recording stale
 /// ([`shifted_fragments`]). After any other walk the recordings follow what
@@ -1496,10 +1506,11 @@ fn plan_key(doc: &Document) -> Option<Key> {
 /// placements ([`Placement`]) hold values; a list also keys on its clip
 /// context and is marked stale after the arenas are built afresh.
 /// [`PaintState::emitted`] names the items by [`order::Plan::items_id`].
-fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<Key> {
+fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>, inked: bool) -> Option<Key> {
 	let mut changed = doc.paint.order.changed.borrow_mut();
 	let key = plan_key(doc);
 	let replay = doc.paint.order.replay_slots.replace(false);
+	plan.touch(doc, &changed, inked);
 	let span =
 		tracing::trace_span!("paint_order", count = changed.len(), arm = tracing::field::Empty)
 			.entered();
@@ -1580,6 +1591,10 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 			span.record("arm", "refresh");
 			plan.refresh(doc);
 		},
+	}
+	// Held boxes with a change below them are placed where they are.
+	if !plan.release(doc) {
+		plan.patch(doc, &[]);
 	}
 	shifted_fragments(doc, plan);
 	for &node in changed.iter() {
@@ -1678,9 +1693,26 @@ fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 	if built.is_none() || built != plan_key(doc) || order.replay_slots.get() {
 		order
 			.built
-			.set(update(doc, &mut order.plan.borrow_mut(), built));
+			.set(update(doc, &mut order.plan.borrow_mut(), built, false));
 	}
 	order.plan.borrow()
+}
+
+/// [`plan`] with every box placed where it is, none held back
+/// ([`order::Plan::release_held`]), for readers that look at boxes outside
+/// the clips they paint in.
+fn settled_plan(doc: &Document) -> Ref<'_, order::Plan> {
+	if plan(doc).holds() {
+		settle(doc, &mut doc.paint.order.plan.borrow_mut());
+	}
+	doc.paint.order.plan.borrow()
+}
+
+/// Places every box `plan` (up to date) holds back.
+fn settle(doc: &Document, plan: &mut order::Plan) {
+	if !plan.release_held(doc) {
+		plan.patch(doc, &[]);
+	}
 }
 
 /// Every box of `doc` in paint order, bottom to top: which of two overlapping
@@ -1789,6 +1821,20 @@ fn invalidate(doc: &mut Document, frame: u64) -> bool {
 		}
 	}
 	doc.paint.timed = timed;
+	// A recording made while a layer inside moved records again, with the
+	// recordings around it up to the first barrier: the layer settles in it.
+	let unsettled: smallvec::SmallVec<[NodeId; 4]> = doc
+		.paint
+		.fragments
+		.get_mut()
+		.iter_mut()
+		.filter_map(|(&id, state)| std::mem::take(&mut state.unsettled).then_some(id))
+		.collect();
+	for id in unsettled {
+		if doc.nodes.contains_key(id) {
+			stale_fragments(doc, id);
+		}
+	}
 	// The last build's list becomes the buffer the next one's collects in.
 	let mut dirty = std::mem::take(&mut doc.paint.dirty_nodes);
 	dirty.clear();
@@ -2192,7 +2238,9 @@ pub(crate) fn capture_in(
 	let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
 	let built = doc.paint.order.built.get();
 	doc.paint.order.built.set(None);
-	let key = update(doc, &mut plan, built);
+	let key = update(doc, &mut plan, built, false);
+	// A capture paints its subtree wherever it lies.
+	settle(doc, &mut plan);
 	let inline_owner = capture_inline_owner(doc, node);
 	let painted = plan.items.iter().any(|item| {
 		matches!(item, order::Item::Box { node: candidate, .. }
@@ -2514,7 +2562,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		// Placement across spaces may depend on a changing transform. Also
 		// check the scene after updating for a changed key, as before.
 		let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
-		let key = update(doc, &mut plan, built);
+		let key = update(doc, &mut plan, built, true);
 		let kept = key.is_some_and(|k| doc.paint.emitted == Some((plan.items_id, k)))
 			&& !doc.paint.fragments.get_mut().values().any(|s| s.stale);
 		*doc.paint.order.plan.get_mut() = plan;
@@ -2547,7 +2595,11 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
 		scene.push_clip(rect, radii);
 	}
-	let key = update(doc, &mut plan, built);
+	let key = update(doc, &mut plan, built, true);
+	#[cfg(test)]
+	if doc.paint.unculled {
+		settle(doc, &mut plan);
+	}
 	// Painters this build leaves alone keep their repaint times.
 	let wakes = std::mem::take(&mut doc.paint.wakes);
 	let mut requests = std::mem::take(&mut doc.paint.fragment_requests);
@@ -2573,7 +2625,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		for &(ticket, node) in &requests {
 			results.push((ticket, e.fragment_of(&plan, node)));
 		}
-		(e.animating, e.settling, std::mem::take(&mut e.wakes), e.counts)
+		(e.animating, e.settling || e.resettling, std::mem::take(&mut e.wakes), e.counts)
 	};
 	requests.clear();
 	doc.paint.fragment_requests = requests;

@@ -58,6 +58,7 @@ impl Look {
 	const ISOLATES: u32 = 1 << 23;
 	const ITEMS_STACK: u32 = 1 << 3;
 	const LAYER: u32 = 1 << 4;
+	const MOVES: u32 = 1 << 31;
 	const NONE: u32 = 1 << 0;
 	const NO_SCROLLBAR: u32 = 1 << 14;
 	const ORDER_MASK: u32 = !(Self::HIDDEN
@@ -153,6 +154,16 @@ impl Look {
 	#[inline]
 	pub const fn transform(self) -> bool {
 		self.has(Self::TRANSFORM)
+	}
+
+	/// `will-change` of a transform promises motion: the box's layer keeps
+	/// its own space even at a translation, so moving it changes the layer's
+	/// transform, not its content, and its raster composites at the new
+	/// position (`Emitter::raster`). Not with a mask, clip, shape or
+	/// backdrop, whose coverage rasters keep the parent's grid.
+	#[inline]
+	pub const fn moves(self) -> bool {
+		self.has(Self::MOVES)
 	}
 
 	/// `position` other than `static`.
@@ -425,6 +436,11 @@ impl Look {
 		}
 		if perspective {
 			flags |= Self::PERSPECTIVE;
+		}
+		if !(mask || url_clip || clip_path || shape || backdrop)
+			&& convert::will_change(style, &["transform", "translate", "rotate", "scale"])
+		{
+			flags |= Self::MOVES;
 		}
 		if convert::hidden(style) {
 			flags |= Self::HIDDEN;

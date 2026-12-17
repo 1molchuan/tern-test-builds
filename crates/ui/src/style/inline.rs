@@ -19,7 +19,7 @@ use stencil_color::Rgba;
 use stencil_math::FiniteF32;
 
 use crate::{
-	Document, NodeId,
+	Dirty, Document, NodeId,
 	css::{self, CssWide, DeclValue, Declaration, Keyword, Length, Property, Transform, Value},
 };
 
@@ -663,7 +663,20 @@ impl Style<'_> {
 	/// the property reads ([`Property::coerce`]): px for `top`/`width`/…, a
 	/// number for `opacity`/`line-height`, an integer for `z-index`.
 	pub fn set(&mut self, property: Property, value: impl Into<Value>) -> &mut Self {
-		self.edit(|i| i.set(property, value.into()))
+		// Replacing an absolute value of a composite longhand may skip the
+		// cascade ([`super::cascade::patch_inline`]).
+		let patch = super::cascade::PATCHABLE
+			.iter()
+			.position(|&p| p == property)
+			.filter(|_| {
+				self.doc.nodes[self.id]
+					.inline
+					.as_deref()
+					.and_then(|i| i.value(property))
+					.is_some_and(|v| super::cascade::absolute(&v))
+			})
+			.map(|i| 1 << i);
+		self.write(patch, |i| i.set(property, value.into()))
 	}
 
 	/// Removes `property` (a shorthand: its longhands too).
@@ -692,6 +705,12 @@ impl Style<'_> {
 	/// Applies `f` to the inline style; marks the element when it changed and
 	/// drops an emptied style.
 	fn edit(&mut self, f: impl FnOnce(&mut InlineStyle) -> bool) -> &mut Self {
+		self.write(None, f)
+	}
+
+	/// [`Self::edit`] by a typed write of the [`super::cascade::PATCHABLE`]
+	/// longhand at bit `patch`, which replaced an absolute value.
+	fn write(&mut self, patch: Option<u8>, f: impl FnOnce(&mut InlineStyle) -> bool) -> &mut Self {
 		let node = &mut self.doc.nodes[self.id];
 		let inline = node.inline.get_or_insert_default();
 		let changed = f(inline);
@@ -702,7 +721,18 @@ impl Style<'_> {
 			node.inline = None;
 		}
 		if changed {
+			let node = &self.doc.nodes[self.id];
+			let pending = node
+				.dirty
+				.contains(Dirty::CASCADE)
+				.then_some(node.style.cache.inline_patch);
 			self.doc.mark_cascade(self.id);
+			// Patches accumulate only while every mark since the cascade
+			// last ran was one.
+			self.doc.nodes[self.id].style.cache.inline_patch = match pending {
+				None => patch,
+				Some(before) => before.zip(patch).map(|(a, b)| a | b),
+			};
 		}
 		self
 	}

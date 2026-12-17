@@ -181,8 +181,14 @@ fn scan(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 	let mut boxes = Vec::new();
 	let mut depth = 0;
 	let mut rejected = None;
+	// Held boxes and their runs lie outside their clips, where they were
+	// placed last.
+	let mut held_to = 0;
 	for (at, item) in plan.items.iter().enumerate() {
 		match *item {
+			Item::Box { geo, run, .. } if at < held_to || plan.is_held(geo) => {
+				held_to = held_to.max(at + 1 + run as usize);
+			},
 			Item::Push { node, .. } => {
 				depth += 1;
 				if rejected.is_none() && !probe.fragment_clip_passes(node, at + 1) {
@@ -282,28 +288,42 @@ fn extent(doc: &Document, plan: &Plan, at: usize) -> Extent {
 		rect = unite(rect, stops(inline, scroll));
 	}
 	let origin = plan.geos[geo as usize].origin;
-	let (mut child, end) = (at + 1, at + 1 + run as usize);
-	while child < end {
-		let Item::Box { geo: inner, run, .. } = plan.items[child] else {
-			child += 1;
-			continue;
-		};
-		let below = extent(doc, plan, child);
-		let from = plan.geos[inner as usize].origin;
-		let d = from - origin;
-		let follows = below.base.is_none_or(|base| base == geo);
-		rect = if follows && d.x.is_finite() && d.y.is_finite() {
-			let far = from.abs().max(origin.abs()).max_element();
-			let pad = DRIFT * far;
-			let moved = Span {
-				lo: below.rect.lo + d - Vec2::splat(pad),
-				hi: below.rect.hi + d + Vec2::splat(pad),
+	let mut measure = |mut child: usize, end: usize| {
+		while child < end {
+			let Item::Box { geo: inner, run, .. } = plan.items[child] else {
+				child += 1;
+				continue;
 			};
-			unite(rect, moved)
-		} else {
-			UNBOUNDED
-		};
-		child += 1 + run as usize;
+			if plan.is_held(inner) {
+				// No point hits it: placing it again drops this extent.
+				child += 1 + run as usize;
+				continue;
+			}
+			let below = extent(doc, plan, child);
+			let from = plan.geos[inner as usize].origin;
+			let d = from - origin;
+			let follows = below.base.is_none_or(|base| base == geo);
+			rect = if follows && d.x.is_finite() && d.y.is_finite() {
+				let far = from.abs().max(origin.abs()).max_element();
+				let pad = DRIFT * far;
+				let moved = Span {
+					lo: below.rect.lo + d - Vec2::splat(pad),
+					hi: below.rect.hi + d + Vec2::splat(pad),
+				};
+				unite(rect, moved)
+			} else {
+				UNBOUNDED
+			};
+			child += 1 + run as usize;
+		}
+	};
+	match plan.shown_run(doc, at) {
+		Some(shown) => {
+			for [from, len] in shown {
+				measure(from as usize, (from + len) as usize);
+			}
+		},
+		None => measure(at + 1, at + 1 + run as usize),
 	}
 	let found = Extent { rect, base: plan.base(doc, node) };
 	plan.set_extent(node, found);
@@ -345,8 +365,11 @@ fn collect_visits(plan: &Plan, from: usize, to: usize, out: &mut Vec<Visit>) {
 				}
 				at += 1;
 			},
-			Item::Box { run, .. } => {
-				out.push(Visit::Run(at));
+			Item::Box { geo, run, .. } => {
+				// A held box and its run show nowhere ([`Plan::is_held`]).
+				if !plan.is_held(geo) {
+					out.push(Visit::Run(at));
+				}
 				at += 1 + run as usize;
 			},
 			Item::Pop | Item::Over { .. } => {
@@ -548,7 +571,20 @@ impl<'a> Probe<'a> {
 					if run > 0 {
 						// The run paints over its box: it is looked at first.
 						self.scratch.pending.push(Visit::Own(at));
-						collect_visits(plan, at + 1, at + 1 + run as usize, &mut self.scratch.pending);
+						match plan.shown_run(self.doc, at) {
+							Some(shown) => {
+								for [from, len] in shown {
+									let (from, len) = (from as usize, len as usize);
+									collect_visits(plan, from, from + len, &mut self.scratch.pending);
+								}
+							},
+							None => collect_visits(
+								plan,
+								at + 1,
+								at + 1 + run as usize,
+								&mut self.scratch.pending,
+							),
+						}
 						continue;
 					}
 					if let Some(hits) = self.test(node, geo) {
@@ -573,6 +609,10 @@ impl<'a> Probe<'a> {
 	/// the clips of the boxes above it), and its [`Extent`] bounds them.
 	fn reaches(&mut self, at: usize, geo: u32) -> bool {
 		let (doc, plan) = (self.doc, self.plan);
+		// Held outside its clip ([`Plan::is_held`]).
+		if plan.is_held(geo) {
+			return false;
+		}
 		let g = plan.geos[geo as usize];
 		let Some(p) = self.local(g.space) else {
 			return false;

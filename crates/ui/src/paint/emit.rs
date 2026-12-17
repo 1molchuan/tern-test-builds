@@ -198,6 +198,9 @@ pub struct Emitter<'a> {
 	/// Whether a layer moved this build ([`Self::raster`]): it settles at
 	/// its exact raster scale and position in a later build.
 	pub settling:           bool,
+	/// Whether a recording holds a layer that moved ([`Self::record`]): it
+	/// records again in a later build, which settles the layer.
+	pub resettling:         bool,
 	/// Painters' later repaint times ([`super::PaintCx::request_frame_at`]):
 	/// the last build's, each replaced by its painter's request when it runs.
 	pub wakes:              Vec<(NodeId, f64)>,
@@ -381,6 +384,7 @@ impl<'a> Emitter<'a> {
 			timed,
 			animating: false,
 			settling: false,
+			resettling: false,
 			wakes: Vec::new(),
 			snap: Vec2::ZERO,
 			canvas: super::canvas_source(doc),
@@ -580,6 +584,12 @@ impl<'a> Emitter<'a> {
 				},
 				Item::Pop => self.close(plan),
 				Item::Box { node, geo, run, fold } => {
+					if plan.is_held(geo) {
+						// Wholly outside its clip: neither it nor its run shows.
+						self.mark_culled();
+						at += run as usize;
+						continue;
+					}
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
@@ -614,8 +624,22 @@ impl<'a> Emitter<'a> {
 					} else {
 						self.paint_box(node, geo, view, Part::Whole);
 					}
+					// A scroller's run held back but for what shows: only
+					// that is visited, in order, as the run would be.
+					if end <= range.end
+						&& let Some(shown) = plan.shown_run(self.doc, index)
+					{
+						for [from, len] in shown {
+							let (from, len) = (from as usize, len as usize);
+							tail = self.item_range(plan, from..from + len, root, inline_owner, direct);
+						}
+						at = end;
+					}
 				},
 				Item::Over { node, geo } => {
+					if plan.is_held(geo) {
+						continue;
+					}
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
@@ -808,7 +832,10 @@ impl<'a> Emitter<'a> {
 	fn open(&mut self, node: NodeId, effect: Compositing, to_screen: Option<Mat4>, clip: u32) {
 		let Compositing { mut layer, coverage } = effect;
 		let to_screen = to_screen.map(|m| self.local.map_or(m, |local| local * m));
-		let (scale, offset) = self.raster(node, &layer, to_screen);
+		let (scale, offset, snap) = self.raster(node, &layer, to_screen);
+		if let Some(d) = snap {
+			layer.transform = Mat4::from_translation(d.extend(0.0)) * layer.transform;
+		}
 		let raster = |layer: &mut gfx::Layer| {
 			layer.set_raster_grid(scale, offset);
 		};
@@ -1484,8 +1511,13 @@ impl<'a> Emitter<'a> {
 		let view = self
 			.view
 			.and_then(|(rect, s)| (s == inner.space).then_some(rect));
+		// A layer inside still to settle records it again in the next build.
+		let settling = std::mem::take(&mut self.settling);
 		self.paint_box(node, inner, view, Part::Inside);
 		self.items(plan, push + 2..end, None, None);
+		// The recording settles it, not one around it.
+		let unsettled = std::mem::replace(&mut self.settling, settling);
+		self.resettling |= unsettled;
 		// Pops the recording's clips, as the end of a layer.
 		self.sync(plan, self.base);
 		if layered {
@@ -1514,6 +1546,7 @@ impl<'a> Emitter<'a> {
 			state.env = Some(env);
 			state.recorded_box = whole + phase;
 			state.stale = false;
+			state.unsettled = unsettled;
 			state.images = images;
 			state.window = recorded_window;
 			state.full = full;
@@ -1846,15 +1879,27 @@ impl<'a> Emitter<'a> {
 	/// The raster translation (see [`grid_offset`]) follows the same rule:
 	/// while the layer's screen translation moves, the previous one is kept
 	/// (the cached raster stays valid and composites at the exact position);
-	/// once it rests, texels are aligned with device pixels again.
+	/// once it rests, texels are aligned with device pixels again. A box
+	/// promising motion ([`super::look::Look::moves`]) that moves by
+	/// translation alone at unit scale, its layer drawn straight onto the
+	/// root surface (in no other layer, recording or capture), instead moves
+	/// snapped: its translation rounded to device pixels (the third value,
+	/// CSS px to add) over a raster at whole local px, so its text stays as
+	/// sharp as at rest, within half a pixel of its exact position until it
+	/// settles there.
 	/// `to_screen` is the layer's local → viewport transform (`None` for
 	/// effect-only layers, which share the current layer's texel grid).
-	fn raster(&mut self, node: NodeId, layer: &gfx::Layer, to_screen: Option<Mat4>) -> (f32, Vec2) {
+	fn raster(
+		&mut self,
+		node: NodeId,
+		layer: &gfx::Layer,
+		to_screen: Option<Mat4>,
+	) -> (f32, Vec2, Option<Vec2>) {
 		let Some(to_screen) = to_screen else {
 			if self.raster.remove(&node).is_some() {
 				*self.raster_revision += 1;
 			}
-			return (self.scale, self.offset);
+			return (self.scale, self.offset, None);
 		};
 		let prev = self.raster.get(&node).copied();
 		let super::order::Sampling { density: scale, ideal, moving, translation } =
@@ -1867,7 +1912,21 @@ impl<'a> Emitter<'a> {
 				prev.as_ref(),
 			);
 		self.settling |= moving;
+		// Only a move: a new density alone takes the exact grid at once.
+		let moved = prev.is_some_and(|r| {
+			moving
+				&& r.device == self.device
+				&& r.scale == scale
+				&& (r.translation - translation).abs().max_element() > 1e-3
+		});
+		let snap = if moved {
+			self.snap(node, layer, &to_screen, scale)
+		} else {
+			None
+		};
 		let offset = match prev {
+			// Snapped onto device pixels: texels already are.
+			_ if snap.is_some() => Vec2::ZERO,
 			// Moving: keep the raster translation; it composites at the exact
 			// position.
 			Some(r) if moving && r.scale == scale => r.offset,
@@ -1899,7 +1958,35 @@ impl<'a> Emitter<'a> {
 			self.raster.insert(node, raster);
 			*self.raster_revision += 1;
 		}
-		(scale, offset)
+		(scale, offset, snap)
+	}
+
+	/// The CSS px that put moving `layer` of `node` (local → viewport
+	/// `to_screen`, raster `scale`) on whole device pixels when it moves
+	/// snapped ([`Self::raster`]): its parent is the root surface, so its
+	/// transform is `to_screen` and the translation it adds is the one that
+	/// shows and that the scene's damage and cache hashes see.
+	fn snap(&self, node: NodeId, layer: &gfx::Layer, to_screen: &Mat4, scale: f32) -> Option<Vec2> {
+		let top = self.clips.layers.is_empty()
+			&& self.local.is_none()
+			&& self.bound.is_none()
+			&& self.capture_root.is_none()
+			&& self.scale == self.device
+			&& self.offset == Vec2::ZERO
+			&& scale == self.device;
+		if !top
+			|| !Look::of_node(self.doc.node(node)).moves()
+			|| self.doc.paint.is_fragment(node)
+			|| !layer.transform.abs_diff_eq(*to_screen, 1e-4)
+		{
+			return None;
+		}
+		let (sx, sy, tx, ty) = gfx::axis_aligned(to_screen)?;
+		if sx != 1.0 || sy != 1.0 {
+			return None;
+		}
+		let at = Vec2::new(tx, ty) * self.device;
+		Some((at.round() - at) / self.device)
 	}
 
 	/// Snaps a horizontal CSS px coordinate of the current layer to its
@@ -3278,6 +3365,299 @@ mod tests {
 		if let Some(i) = a.pixels.iter().zip(&b.pixels).position(|pq| differ(&pq)) {
 			let (x, y) = (i as u32 % a.width, i as u32 / a.width);
 			panic!("{what}: {count} pixels differ, the first at device ({x}, {y})");
+		}
+	}
+
+	/// Builds `css` and `page` into a 240×160 document at scroll `top` of
+	/// the node `page` returns, after `then`, and paints it.
+	fn scrolled_page(
+		gpu: &gfx::Gpu,
+		css: &str,
+		page: &dyn Fn(&mut Document) -> NodeId,
+		top: f32,
+		then: &dyn Fn(&mut Document),
+	) -> (Document, NodeId) {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet("t.css", css);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(240.0, 160.0, 1.0);
+		let list = page(&mut doc);
+		doc.update(0.0);
+		then(&mut doc);
+		doc.set_scroll(list, 0.0, top);
+		doc.update(1.0);
+		let mut renderer = gfx::Renderer::new(gpu);
+		doc.scene(gpu, &mut renderer);
+		(doc, list)
+	}
+
+	/// Asserts `doc` (painted with `renderer`) and `fresh` render and hit
+	/// test alike.
+	fn same_as_fresh(
+		gpu: &gfx::Gpu,
+		doc: &mut Document,
+		renderer: &mut gfx::Renderer,
+		fresh: &mut Document,
+		what: &str,
+	) {
+		let mut fresh_renderer = gfx::Renderer::new(gpu);
+		fresh.scene(gpu, &mut fresh_renderer);
+		same(&render(doc, gpu, renderer), &render(fresh, gpu, &mut fresh_renderer), what);
+		for y in (2..160).step_by(9) {
+			for x in (2..240).step_by(11) {
+				let (x, y) = (x as f32, y as f32);
+				assert_eq!(doc.hit_test(x, y), fresh.hit_test(x, y), "{what}: hit at ({x}, {y})");
+			}
+		}
+	}
+
+	/// The first `n` rows of a `.list` in the body, each 20px tall.
+	fn rows_page(doc: &mut Document, n: usize) -> (NodeId, Vec<NodeId>) {
+		let list = doc.create(Tag::Div);
+		doc.add_class(list, "list");
+		doc.append(doc.body(), list);
+		let rows = (0..n)
+			.map(|i| {
+				let row = doc.create(Tag::Div);
+				doc.add_class(row, "row");
+				doc.append_text(row, &format!("row {i}"));
+				doc.append(list, row);
+				row
+			})
+			.collect();
+		(list, rows)
+	}
+
+	const ROWS_CSS: &str = "body{margin:0;font:14px/18px sans-serif;color:#222}
+		.list{position:absolute;left:10px;top:10px;width:200px;height:60px;overflow:auto;
+			scrollbar-width:none;background:#eee;overflow-anchor:none}
+		.list.taller{height:140px}
+		.row{height:20px;white-space:nowrap}
+		.long{height:600px;background:#ccf}
+		.far{margin-top:100px;height:20px;background:#2c2}
+		.shadow{filter:drop-shadow(0 80px 0 #e22)}
+		.grow{height:300px;background:#c2c}
+		.pop{position:absolute;left:4px;top:4px;width:30px;height:30px;background:#22e}
+		.pin{position:absolute;left:120px;top:0;width:40px;height:20px;background:#2c2}
+		.rel{position:relative}";
+
+	/// A part of a row lying below the list's clip shows once the list
+	/// grows, its row unmoved.
+	#[test]
+	fn a_part_of_a_row_below_the_clip_shows_when_the_list_grows() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let page = |doc: &mut Document| {
+			let (list, rows) = rows_page(doc, 3);
+			doc.add_class(rows[1], "long");
+			let far = doc.create(Tag::Div);
+			doc.add_class(far, "far");
+			doc.append(rows[1], far);
+			list
+		};
+		let (mut doc, list) = scrolled_page(&gpu, ROWS_CSS, &page, 0.0, &|_| {});
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for top in [10.0, 15.0] {
+			doc.set_scroll(list, 0.0, top);
+			doc.update(2.0);
+			doc.scene(&gpu, &mut renderer);
+		}
+		doc.add_class(list, "taller");
+		doc.update(3.0);
+		doc.scene(&gpu, &mut renderer);
+		let taller = |doc: &mut Document| {
+			let list = doc.children(doc.body())[0];
+			doc.add_class(list, "taller");
+		};
+		let (mut fresh, _) = scrolled_page(&gpu, ROWS_CSS, &page, 15.0, &taller);
+		same_as_fresh(&gpu, &mut doc, &mut renderer, &mut fresh, "list grown");
+	}
+
+	/// A row scrolled above the list still casts the drop shadow of a
+	/// filtered wrapper into it.
+	#[test]
+	fn a_filtered_wrapper_keeps_the_shadow_of_a_row_scrolled_out() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let page = |doc: &mut Document| {
+			let list = doc.create(Tag::Div);
+			doc.add_class(list, "list");
+			doc.append(doc.body(), list);
+			let wrap = doc.create(Tag::Div);
+			doc.add_class(wrap, "shadow");
+			doc.append(list, wrap);
+			for i in 0..20 {
+				let row = doc.create(Tag::Div);
+				doc.add_class(row, "row");
+				doc.append_text(row, &format!("row {i}"));
+				doc.append(wrap, row);
+			}
+			// Placed against the list, painted in the filtered wrapper.
+			let pin = doc.create(Tag::Div);
+			doc.add_class(pin, "pin");
+			doc.append(wrap, pin);
+			list
+		};
+		let (mut doc, list) = scrolled_page(&gpu, ROWS_CSS, &page, 0.0, &|_| {});
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for top in [30.0, 70.0] {
+			doc.set_scroll(list, 0.0, top);
+			doc.update(2.0);
+			doc.scene(&gpu, &mut renderer);
+		}
+		let (mut fresh, _) = scrolled_page(&gpu, ROWS_CSS, &page, 70.0, &|_| {});
+		same_as_fresh(&gpu, &mut doc, &mut renderer, &mut fresh, "shadow");
+	}
+
+	/// A scoped layer placed from a row the list scrolls away stays where
+	/// its row is.
+	#[test]
+	fn a_layer_placed_from_a_scrolled_out_row_moves_with_it() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let page = |doc: &mut Document| {
+			let (list, rows) = rows_page(doc, 20);
+			doc.add_class(rows[1], "rel");
+			let pop = doc.create(Tag::Div);
+			doc.add_class(pop, "pop");
+			doc.append(rows[1], pop);
+			doc.show_scoped_layer(pop, list, crate::top_layer::LayerTier::Popover);
+			list
+		};
+		let (mut doc, list) = scrolled_page(&gpu, ROWS_CSS, &page, 0.0, &|_| {});
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for top in [80.0, 200.0] {
+			doc.set_scroll(list, 0.0, top);
+			doc.update(2.0);
+			doc.scene(&gpu, &mut renderer);
+		}
+		let (mut fresh, _) = scrolled_page(&gpu, ROWS_CSS, &page, 200.0, &|_| {});
+		same_as_fresh(&gpu, &mut doc, &mut renderer, &mut fresh, "scoped layer");
+	}
+
+	/// A row whose content grows into view between a hit test and the
+	/// next paint is placed, though hit tests read the order before.
+	#[test]
+	fn a_row_growing_before_two_hit_tests_shows_after_a_scroll() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let page = |doc: &mut Document| rows_page(doc, 40).0;
+		let (mut doc, list) = scrolled_page(&gpu, ROWS_CSS, &page, 0.0, &|_| {});
+		let mut renderer = gfx::Renderer::new(&gpu);
+		doc.set_scroll(list, 0.0, 400.0);
+		doc.update(2.0);
+		doc.scene(&gpu, &mut renderer);
+		let grow = |doc: &mut Document| {
+			let list = doc.children(doc.body())[0];
+			let row = doc.children(list)[2];
+			let tall = doc.create(Tag::Div);
+			doc.add_class(tall, "grow");
+			doc.append(row, tall);
+		};
+		grow(&mut doc);
+		doc.update(3.0);
+		let _ = doc.hit_test(100.0, 30.0);
+		doc.set_scroll(list, 0.0, 250.0);
+		doc.update(4.0);
+		let _ = doc.hit_test(100.0, 30.0);
+		doc.scene(&gpu, &mut renderer);
+		let (mut fresh, _) = scrolled_page(&gpu, ROWS_CSS, &page, 250.0, &grow);
+		same_as_fresh(&gpu, &mut doc, &mut renderer, &mut fresh, "grown row");
+	}
+
+	/// Rows scrolled out of a list are held back unplaced
+	/// ([`super::super::order::Plan::is_held`]): jumping back and forth, a
+	/// held row changing so that it reaches into view, and the list growing
+	/// while a row above the rows it shows grows paint and hit test as a
+	/// document built afresh in each state does.
+	#[test]
+	fn rows_held_outside_a_scrolled_list_paint_as_built_afresh() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let build = |top: f32, stage: u32| {
+			let mut doc = Document::new();
+			let errors = doc.add_sheet(
+				"t.css",
+				"body{margin:0;font:14px/18px sans-serif;color:#222}
+				.list{position:absolute;left:10px;top:10px;width:200px;height:120px;overflow:auto;
+					scrollbar-width:none;background:#eee;overflow-anchor:none}
+				.row{height:20px;white-space:nowrap}
+				.glow{box-shadow:0 0 12px 6px #e22a}
+				.tall{width:40px;height:1300px;background:#2c2}
+				.list.taller{height:140px}
+				.row.grow{height:61px}",
+			);
+			assert!(errors.is_empty(), "{errors:?}");
+			doc.set_viewport(240.0, 160.0, 1.0);
+			let list = doc.create(Tag::Div);
+			doc.add_class(list, "list");
+			doc.append(doc.body(), list);
+			let rows: Vec<NodeId> = (0..100)
+				.map(|i| {
+					let row = doc.create(Tag::Div);
+					doc.add_class(row, "row");
+					if i % 7 == 3 {
+						doc.add_class(row, "glow");
+					}
+					doc.append_text(row, &format!("row {i}"));
+					doc.append(list, row);
+					row
+				})
+				.collect();
+			let fill = doc.create(Tag::Div);
+			doc.append(rows[5], fill);
+			if stage >= 1 {
+				doc.add_class(fill, "tall");
+			}
+			if stage >= 2 {
+				doc.add_class(list, "taller");
+				doc.add_class(rows[2], "grow");
+			}
+			doc.update(0.0);
+			doc.set_scroll(list, 0.0, top);
+			doc.update(1.0);
+			(doc, list, fill, rows[2])
+		};
+		let shot = |doc: &mut Document| {
+			let mut renderer = gfx::Renderer::new(&gpu);
+			doc.scene(&gpu, &mut renderer);
+			render(doc, &gpu, &mut renderer)
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let (mut doc, list, fill, row) = build(0.0, 0);
+		let mut stage = 0;
+		let tops = [0.0, 600.0, 40.0, 1200.0, 1200.0, 1210.5, 0.0, 1500.0, 1500.0, 700.0];
+		for (step, top) in tops.into_iter().enumerate() {
+			if step == 4 {
+				// Row 5, held far above, grows into view without a scroll.
+				doc.add_class(fill, "tall");
+				stage = 1;
+			}
+			if step == 8 {
+				// The list shows more, and the rows past row 2 move down.
+				doc.add_class(list, "taller");
+				doc.add_class(row, "grow");
+				stage = 2;
+			}
+			doc.set_scroll(list, 0.0, top);
+			doc.update(2.0 + step as f64);
+			// A hit test brings the order up to date before the repaint.
+			let _ = doc.hit_test(100.0, 125.0);
+			doc.scene(&gpu, &mut renderer);
+			if step == 1 {
+				assert!(doc.paint.order.plan.borrow().holds(), "rows out of view are held");
+			}
+			let (mut fresh, ..) = build(top, stage);
+			let what = format!("scrolled to {top}");
+			same(&render(&mut doc, &gpu, &mut renderer), &shot(&mut fresh), &what);
+			for (x, y) in [(20.0, 15.0), (30.0, 70.0), (100.0, 125.0)] {
+				assert_eq!(doc.hit_test(x, y), fresh.hit_test(x, y), "{what}: hit at ({x}, {y})");
+			}
 		}
 	}
 

@@ -1041,3 +1041,15 @@ test_gpu::batch!(shared_device_regressions:
 	nested_graph_content_tracks_in_place_image_updates,
 	oversize_image_tiles_draw_like_one_texture,
 );
+
+/// What shows of a layer far wider than a texture keeps its last texel: the
+/// layer's own right edge is rounded on its own, not from an f32 width.
+#[test]
+fn a_huge_layer_keeps_the_texel_at_its_far_edge() {
+	let mut layer = Layer::new(Rect::new(-16_777_216.0, 0.0, 16_777_220.0, 10.0));
+	layer.raster_offset = Some(Vec2::new(0.25, 0.0));
+	let visible = Rect::new(-10.0, 0.0, 20.0, 10.0);
+	let geom = geom::layer_geom(&layer, &Mat4::IDENTITY, &visible, (1.0, Vec2::ZERO), 1.0, 8192.0)
+		.expect("the layer shows");
+	assert_eq!(geom.need[0] + geom.need[2], 5, "the texel holding x = 4 + 0.25");
+}

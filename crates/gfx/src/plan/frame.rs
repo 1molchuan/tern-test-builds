@@ -606,6 +606,7 @@ impl Canvas {
 			pending: None,
 			anchor: Vec2::splat(0.0),
 			offset: Vec2::splat(0.0),
+			phase: Vec2::ZERO,
 			through: false,
 			blended: false,
 			batch: None,

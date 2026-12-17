@@ -654,6 +654,10 @@ pub(super) struct Surf {
 	/// What moves the scene's local px into this surface's px: minus the
 	/// [`rebase`] of a layer's raster origin, zero elsewhere.
 	pub(super) offset:        Vec2,
+	/// Phase of a layer's raster grid ([`super::geom::LayerGeom::phase`]),
+	/// zero elsewhere: a layer inside without a grid of its own snaps onto
+	/// these texels from the same phase.
+	pub(super) phase:         Vec2,
 	/// A see-through layer's surface (its backdrop work can run up front).
 	pub(super) through:       bool,
 	/// A destination-reading blend has written this surface. A backdrop

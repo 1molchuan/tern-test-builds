@@ -815,3 +815,310 @@ fn icons_center_in_their_row_at_every_size() {
 		);
 	}
 }
+
+/// A `will-change: transform` card moved by fractional translations keeps
+/// one raster: while it moves it composites snapped to device pixels, as
+/// sharp as a card at rest there, and once it rests it draws exactly as a
+/// card placed there from the start.
+#[test]
+fn a_will_change_card_moves_its_raster_and_settles_exact() {
+	use stencil_ui::css::{Property, Transform};
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let card = |at: (f32, f32), scale: f32| {
+		let mut doc = Document::new();
+		doc.fonts.load_dir(Path::new("../text/tests/fixtures"));
+		let errors = doc.add_sheet(
+			"card.css",
+			"body{margin:0;background:#111;font:600 12px/16px sans-serif}
+			.card{will-change:transform;position:absolute;width:72px;height:44px;border-radius:10px;
+			box-shadow:0 2px 8px rgba(0,0,0,.35);background:#3b82f6;color:#fff;display:flex;
+			align-items:center;justify-content:center}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(160.0, 100.0, scale);
+		let card = doc.create(Tag::Div);
+		doc.add_class(card, "card");
+		doc.append_text(card, "#17 Hg");
+		doc.append(doc.body(), card);
+		let place = move |doc: &mut Document, (x, y): (f32, f32)| {
+			doc.style(card)
+				.set(Property::Transform, Transform::translate(x, y));
+		};
+		place(&mut doc, at);
+		(doc, place)
+	};
+	let frame = |doc: &mut Document, renderer: &mut gfx::Renderer, scale: f32| {
+		doc.now += 16.0;
+		doc.update(doc.now);
+		let scene = doc.scene(&gpu, renderer).clone();
+		let (w, h) = ((160.0 * scale) as u32, (100.0 * scale) as u32);
+		let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, w, h, scale, Rgba::BLACK);
+		(image, renderer.frame_timings().passes)
+	};
+	let still = |at, scale| {
+		let (mut doc, _) = card(at, scale);
+		frame(&mut doc, &mut gfx::Renderer::new(&gpu), scale).0
+	};
+	for scale in [1.0, 2.0] {
+		let snap = |(x, y): (f32, f32)| ((x * scale).round() / scale, (y * scale).round() / scale);
+		let (mut doc, place) = card((10.3, 20.6), scale);
+		let mut renderer = gfx::Renderer::new(&gpu);
+		frame(&mut doc, &mut renderer, scale);
+		let path = [(11.7, 21.2), (13.15, 22.9), (15.45, 24.05), (17.8, 26.3)];
+		for (k, at) in path.into_iter().enumerate() {
+			place(&mut doc, at);
+			let (moving, passes) = frame(&mut doc, &mut renderer, scale);
+			if k > 0 {
+				assert_eq!(passes, 1, "{scale}x step {k}: the raster is kept");
+			}
+			assert!(
+				moving.pixels == still(snap(at), scale).pixels,
+				"{scale}x step {k}: snapped, sharp"
+			);
+		}
+		for _ in 0..3 {
+			frame(&mut doc, &mut renderer, scale);
+		}
+		let (rest, _) = frame(&mut doc, &mut renderer, scale);
+		assert!(rest.pixels == still((17.8, 26.3), scale).pixels, "{scale}x: settled exact");
+	}
+}
+
+/// Renders `doc` (`w × h` at 1×) after one more frame.
+fn shot(
+	gpu: &gfx::Gpu,
+	doc: &mut Document,
+	renderer: &mut gfx::Renderer,
+	(w, h): (u32, u32),
+) -> gfx::Image {
+	doc.now += 16.0;
+	doc.update(doc.now);
+	let scene = doc.scene(gpu, renderer).clone();
+	renderer.render_to_image(gpu, &scene, &mut doc.fonts, w, h, 1.0, Rgba::BLACK)
+}
+
+/// A `will-change: transform` box moved in a layer of its own snaps nowhere:
+/// inside a filtered, scaled or retained parent, under a moving parent, or
+/// over a backdrop filter it composites at its exact position while it
+/// moves and, at rest, draws as a box placed there from the start.
+#[test]
+fn will_change_boxes_inside_other_rasters_settle_exact() {
+	use stencil_ui::{
+		Retention,
+		css::{Property, Transform},
+	};
+	const SIZE: (u32, u32) = (200, 140);
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let parents = [
+		"filter:saturate(.5)",
+		"transform:scale(2);transform-origin:0 0",
+		"",
+		"will-change:transform",
+		"will-change:transform;backdrop-filter:blur(2px)",
+	];
+	for (i, parent_css) in parents.iter().enumerate() {
+		let build = |at: (f32, f32)| {
+			let mut doc = Document::new();
+			doc.fonts.load_dir(Path::new("../text/tests/fixtures"));
+			let errors = doc.add_sheet(
+				"nest.css",
+				&format!(
+					"body{{margin:0;background:#123}} \
+					 .p{{position:absolute;left:3px;top:2px;width:90px;height:60px;{parent_css}}}
+					.c{{will-change:transform;position:absolute;width:30px;height:20px;border-radius:5px;\
+					 background:#f80;color:#fff;font:12px/16px sans-serif}}"
+				),
+			);
+			assert!(errors.is_empty(), "{errors:?}");
+			doc.set_viewport(200.0, 140.0, 1.0);
+			let p = doc.create(Tag::Div);
+			doc.add_class(p, "p");
+			doc.append(doc.body(), p);
+			if i == 2 {
+				doc.set_retention(p, Retention::FRAGMENT);
+			}
+			let c = doc.create(Tag::Div);
+			doc.add_class(c, "c");
+			doc.append_text(c, "Hg");
+			doc.append(p, c);
+			let place = move |doc: &mut Document, (x, y): (f32, f32), parent: f32| {
+				doc.style(c)
+					.set(Property::Transform, Transform::translate(x, y));
+				if i == 3 {
+					doc.style(p)
+						.set(Property::Transform, Transform::translate(parent, 0.0));
+				}
+			};
+			place(&mut doc, at, 0.0);
+			(doc, place)
+		};
+		let (mut doc, place) = build((10.2, 5.1));
+		let mut renderer = gfx::Renderer::new(&gpu);
+		shot(&gpu, &mut doc, &mut renderer, SIZE);
+		for (k, at) in [(10.496, 5.3), (10.504, 5.7), (11.4, 6.4)]
+			.into_iter()
+			.enumerate()
+		{
+			// A moving parent (the last steps) moves the child with it.
+			place(&mut doc, at, if k > 0 && i == 3 { 0.4 * k as f32 } else { 0.0 });
+			shot(&gpu, &mut doc, &mut renderer, SIZE);
+		}
+		let parent_at = if i == 3 { 0.8 } else { 0.0 };
+		for _ in 0..4 {
+			shot(&gpu, &mut doc, &mut renderer, SIZE);
+		}
+		let rest = shot(&gpu, &mut doc, &mut renderer, SIZE);
+		let (mut fresh, place) = build((11.4, 6.4));
+		place(&mut fresh, (11.4, 6.4), parent_at);
+		let expected = shot(&gpu, &mut fresh, &mut gfx::Renderer::new(&gpu), SIZE);
+		assert!(rest.pixels == expected.pixels, "parent {parent_css:?}: settled exact");
+	}
+}
+
+/// `will-change: transform` on a box with a mask, and on an inline SVG
+/// group, takes no space of its own: it draws as without it.
+#[test]
+fn will_change_keeps_masked_boxes_and_svg_groups_as_they_were() {
+	use stencil_ui::svg_mount;
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let render = |will: &str| {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"m.css",
+			&format!(
+				"body{{margin:0;background:#fff}} svg{{display:block}}
+				.m{{{will}position:absolute;left:4px;top:60px;width:20px;height:12px;background:#08f;
+				transform:translate(.25px,.4px);mask-image:linear-gradient(90deg,#000,transparent)}}"
+			),
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(120.0, 90.0, 1.0);
+		let m = doc.create(Tag::Div);
+		doc.add_class(m, "m");
+		doc.append(doc.body(), m);
+		let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="50"><g><rect x="3" y="4" width="20" height="13" fill="#c40"/></g></svg>"##;
+		let xml = stencil_xml::Document::parse(svg).unwrap();
+		let body = doc.body();
+		let (root, _) = svg_mount::mount(&mut doc, body, None, &xml, None).unwrap();
+		let g = doc.query_all_in(root, "g").unwrap()[0];
+		doc.set_style(g, &format!("{will}transform:translate(.3px,.45px)"));
+		let mut renderer = gfx::Renderer::new(&gpu);
+		shot(&gpu, &mut doc, &mut renderer, (120, 90));
+		shot(&gpu, &mut doc, &mut renderer, (120, 90)).pixels
+	};
+	assert!(render("will-change:transform;") == render(""), "as without will-change");
+}
+
+/// A page with `css`, a `.p` box holding a `.c` box, at 1×.
+fn nested_page(css: &str) -> (Document, NodeId, NodeId) {
+	let mut doc = Document::new();
+	doc.fonts.load_dir(Path::new("../text/tests/fixtures"));
+	let errors = doc.add_sheet("page.css", &format!("body{{margin:0;background:#fff}} {css}"));
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(120.0, 80.0, 1.0);
+	let p = doc.create(Tag::Div);
+	doc.add_class(p, "p");
+	doc.append(doc.body(), p);
+	let c = doc.create(Tag::Div);
+	doc.add_class(c, "c");
+	doc.append(p, c);
+	(doc, p, c)
+}
+
+/// A masked or clipped box inside a `will-change: transform` box at a
+/// fractional position masks on its own texels: it draws as inside a box
+/// placed there without a layer of its own.
+#[test]
+fn a_mask_inside_a_moving_box_covers_its_texels() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let page = |will: &str, mask: &str| {
+		let (mut doc, ..) = nested_page(&format!(
+			".p{{{will}position:absolute;left:10px;top:10px;width:60px;height:40px;
+			transform:translate(.25px,.4px)}}
+			.c{{position:absolute;left:3px;top:4px;width:20px;height:12px;background:#08f;{mask}}}"
+		));
+		let mut renderer = gfx::Renderer::new(&gpu);
+		shot(&gpu, &mut doc, &mut renderer, (120, 80));
+		shot(&gpu, &mut doc, &mut renderer, (120, 80)).pixels
+	};
+	for mask in [
+		"mask-image:linear-gradient(90deg,#000 50%,transparent 50%)",
+		"mask-image:linear-gradient(90deg,#fff 50%,#000 50%);mask-mode:luminance",
+		"mask-image:linear-gradient(transparent,transparent)",
+		"clip-path:inset(2px round 3px)",
+	] {
+		assert!(page("will-change:transform;", mask) == page("", mask), "{mask}");
+	}
+}
+
+/// A filtered `will-change: transform` box that moved snapped, then rests,
+/// draws as one placed there from the start: the raster it moved with is
+/// not taken for the one it settles on, a sixteenth of a texel apart.
+#[test]
+fn a_box_that_moved_snapped_settles_on_its_own_raster() {
+	use stencil_ui::css::{Property, Transform};
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let css = ".c{will-change:transform;filter:saturate(.5);position:absolute;width:20.25px;height:\
+	           12px;background:#f60}";
+	let (mut doc, _, c) = nested_page(css);
+	let mut renderer = gfx::Renderer::new(&gpu);
+	for x in [10.56, 10.8, 11.02] {
+		doc.style(c)
+			.set(Property::Transform, Transform::translate(x, 5.0));
+		shot(&gpu, &mut doc, &mut renderer, (120, 80));
+	}
+	for _ in 0..4 {
+		shot(&gpu, &mut doc, &mut renderer, (120, 80));
+	}
+	let rest = shot(&gpu, &mut doc, &mut renderer, (120, 80));
+	let (mut fresh, _, c) = nested_page(css);
+	fresh
+		.style(c)
+		.set(Property::Transform, Transform::translate(11.02, 5.0));
+	let expected = shot(&gpu, &mut fresh, &mut gfx::Renderer::new(&gpu), (120, 80));
+	assert!(rest.pixels == expected.pixels, "settled exact");
+}
+
+/// A `will-change: transform` box that stays put draws exactly at once
+/// when the device scale changes: a new density is no move to snap.
+#[test]
+fn a_still_box_keeps_its_place_across_a_scale_change() {
+	use stencil_ui::css::{Property, Transform};
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let css = ".c{will-change:transform;position:absolute;width:20px;height:12px;background:#f60}";
+	let (mut doc, _, c) = nested_page(css);
+	doc.style(c)
+		.set(Property::Transform, Transform::translate(10.25, 5.25));
+	let mut renderer = gfx::Renderer::new(&gpu);
+	shot(&gpu, &mut doc, &mut renderer, (120, 80));
+	shot(&gpu, &mut doc, &mut renderer, (120, 80));
+	doc.set_viewport(120.0, 80.0, 2.0);
+	let scaled = shot2x(&gpu, &mut doc, &mut renderer);
+	let (mut fresh, _, c) = nested_page(css);
+	fresh
+		.style(c)
+		.set(Property::Transform, Transform::translate(10.25, 5.25));
+	fresh.set_viewport(120.0, 80.0, 2.0);
+	let expected = shot2x(&gpu, &mut fresh, &mut gfx::Renderer::new(&gpu));
+	assert!(scaled.pixels == expected.pixels, "exact on the first frame at 2×");
+}
+
+/// [`shot`] at 2×.
+fn shot2x(gpu: &gfx::Gpu, doc: &mut Document, renderer: &mut gfx::Renderer) -> gfx::Image {
+	doc.now += 16.0;
+	doc.update(doc.now);
+	let scene = doc.scene(gpu, renderer).clone();
+	renderer.render_to_image(gpu, &scene, &mut doc.fonts, 240, 160, 2.0, Rgba::BLACK)
+}

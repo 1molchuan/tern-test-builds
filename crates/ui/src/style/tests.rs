@@ -3191,6 +3191,68 @@ fn unchanged_inline_writes_restyle_nothing() {
 	assert_eq!(px(&style(&mut doc, n), Property::Top), 5.0);
 }
 
+/// Typed `opacity` and `transform` writes replacing typed values patch the
+/// base style without a cascade ([`super::cascade::patch_inline`]): they
+/// compute what a cascade of the same declarations does, under a zoom, a
+/// winning `!important` rule, and after an `em` transform.
+#[test]
+fn composite_inline_writes_compute_as_the_cascade_does() {
+	use crate::css::Transform;
+	let css =
+		".z{zoom:2;font-size:10px} .imp{opacity:.25 !important;transform:rotate(1deg) !important}";
+	let pose = |doc: &mut Document, n: NodeId, k: f32| {
+		doc.style(n)
+			.set(Property::Transform, Transform::translate(3.5 * k, 1.0))
+			.set(Property::Opacity, 0.1 * k);
+	};
+	let page = |doc: &mut Document| {
+		let body = doc.body();
+		let z = el(doc, body, Tag::Div, "z");
+		["", "imp", ""].map(|classes| el(doc, z, Tag::Div, classes))
+	};
+	let mut doc = doc_with(css);
+	let nodes = page(&mut doc);
+	doc.style(nodes[2])
+		.text(Property::Transform, "translateX(1em)");
+	for k in 1..4 {
+		for n in nodes {
+			pose(&mut doc, n, k as f32);
+		}
+		restyle(&mut doc);
+	}
+	let mut fresh = doc_with(css);
+	let expected = page(&mut fresh);
+	for n in expected {
+		pose(&mut fresh, n, 3.0);
+	}
+	for (n, e) in nodes.into_iter().zip(expected) {
+		assert_eq!(*style(&mut doc, n), *style(&mut fresh, e));
+	}
+	let Value::Transforms(list) = style(&mut doc, nodes[0]).get(Property::Transform).clone() else {
+		panic!("a transform list");
+	};
+	assert_eq!(list, Transform::translate(21.0, 2.0), "px times the zoom");
+}
+
+/// A patch stands only for the writes it was made of: after the element's
+/// patched restyle, a parent's changed variable its declarations read
+/// cascades it again.
+#[test]
+fn an_old_inline_patch_does_not_stand_in_for_a_later_cascade() {
+	let mut doc = doc_with(".c{width:var(--w)}");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "");
+	let child = el(&mut doc, host, Tag::Div, "c");
+	doc.style(host).var("--w", Length::Px(10.0));
+	doc.style(child).set(Property::Opacity, 0.5);
+	restyle(&mut doc);
+	doc.style(child).set(Property::Opacity, 0.25);
+	restyle(&mut doc);
+	doc.style(host).var("--w", Length::Px(20.0));
+	let s = style(&mut doc, child);
+	assert_eq!((px(&s, Property::Width), s.get(Property::Opacity)), (20.0, &Value::Number(0.25)));
+}
+
 #[test]
 fn inline_slots_spare_and_recascade_like_text() {
 	// A slotted inherited longhand the element declares keeps its value when

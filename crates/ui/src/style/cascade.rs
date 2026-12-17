@@ -262,6 +262,77 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 	compute(input, &declared, vars, reads_scheme)
 }
 
+/// Longhands a typed inline write may change without a cascade
+/// ([`patch_inline`]): composite-only, inherited by nothing and read by no
+/// other longhand's computed value.
+pub(super) const PATCHABLE: [Property; 2] = [Property::Opacity, Property::Transform];
+
+/// Whether typed inline `value` computes to itself up to the element's zoom:
+/// a number, or a transform list whose lengths are px or percentages. Such
+/// a value records no [`LengthReads`].
+pub(super) fn absolute(value: &Value) -> bool {
+	match value {
+		Value::Number(_) => true,
+		Value::Transforms(list) => {
+			let mut relative = false;
+			// At zoom 1 only relative lengths and `calc()` need resolving.
+			list.clone().absolutize(1.0, |_| relative = true);
+			!relative
+		},
+		_ => false,
+	}
+}
+
+/// `base` with the longhands among `patched` (bits over [`PATCHABLE`])
+/// taken from `inline`'s typed values: what [`cascade`] computes when typed
+/// inline writes of those longhands, each replacing an [`absolute`] value,
+/// are all that changed since `base` was computed. `None` when the cascade
+/// must run: a value is gone or not absolute, or an `!important`
+/// declaration of a matched rule or of the inline style beats it.
+pub(super) fn patch_inline(
+	base: &ComputedStyle,
+	inline: &InlineStyle,
+	matched: &[Matched],
+	patched: u8,
+) -> Option<ComputedStyle> {
+	let mut out: Option<ComputedStyle> = None;
+	for (i, &p) in PATCHABLE.iter().enumerate() {
+		if patched & (1 << i) == 0 {
+			continue;
+		}
+		let value = inline.value(p).filter(absolute)?;
+		let important = |d: &Declaration| {
+			d.important
+				&& (d.property == p
+					|| d.property == Property::All
+					|| (d.property.is_shorthand() && d.property.longhands().contains(&p)))
+		};
+		let beaten = inline.rest().iter().any(important)
+			|| matched
+				.iter()
+				.filter(|m| m.pseudo.is_none() && !m.rule.starting)
+				.any(|m| m.rule.declarations().iter().any(important));
+		if beaten {
+			return None;
+		}
+		// As [`compute`] makes declared lengths absolute: px times the zoom.
+		let value = match value {
+			Value::Transforms(mut list) => {
+				let zoom = base.zoom();
+				list.absolutize(zoom, |l| {
+					if let Length::Px(v) = l {
+						*v *= zoom;
+					}
+				});
+				Value::Transforms(list)
+			},
+			value => value,
+		};
+		out.get_or_insert_with(|| base.clone()).set(p, value);
+	}
+	out
+}
+
 /// The custom properties [`cascade`] would compute, without computing the
 /// longhands: an element keeping its values under changed inherited
 /// variables takes these.

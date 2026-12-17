@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Scrolling long lists, documents and transcripts takes a fraction of the CPU it did
+- Tern uses less memory, most of all in long documents and large lists, and lays out large documents faster when they first open
+- Moving a picture-in-picture pane uses far less GPU time
+
 #### omp & agent chats
 
 - Checked options in an ask form keep their full ink instead of dimming and striking through

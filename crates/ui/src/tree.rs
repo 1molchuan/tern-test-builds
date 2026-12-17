@@ -2703,6 +2703,7 @@ impl Document {
 	pub fn mark_cascade(&mut self, id: NodeId) {
 		self.changed(id);
 		self.nodes[id].dirty.insert(Dirty::CASCADE);
+		self.nodes[id].style.forget_inline_patch();
 		self.mark_ancestors(id);
 	}
 
