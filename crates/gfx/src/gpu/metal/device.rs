@@ -165,22 +165,6 @@ struct Books {
 	committed: u64,
 	/// The serials of those committed and not completed, ascending.
 	pending:   VecDeque<u64>,
-	/// Work to run once every command buffer up to its serial completed
-	/// ([`Flight::when_completed`]).
-	wakes:     Vec<(u64, Wake)>,
-}
-
-/// Work a completion runs, on the thread of the completion handler.
-pub(in crate::gpu) type Wake = Box<dyn FnOnce() + Send>;
-
-impl Books {
-	/// The highest serial up to which every command buffer completed.
-	fn completed(&self) -> u64 {
-		self
-			.pending
-			.front()
-			.map_or(self.committed, |first| first - 1)
-	}
 }
 
 impl Flight {
@@ -203,19 +187,6 @@ impl Flight {
 		if books.pending.front().is_none_or(|first| *first > serial) {
 			self.idle.notify_all();
 		}
-		if books.wakes.is_empty() {
-			return;
-		}
-		let completed = books.completed();
-		let due: Vec<Wake> = books
-			.wakes
-			.extract_if(.., |(at, _)| *at <= completed)
-			.map(|(_, wake)| wake)
-			.collect();
-		drop(books);
-		for wake in due {
-			wake();
-		}
 	}
 
 	/// The serial of the last command buffer committed (0: none yet).
@@ -225,20 +196,11 @@ impl Flight {
 
 	/// The highest serial up to which every command buffer completed.
 	pub(super) fn completed(&self) -> u64 {
-		self.books.lock().completed()
-	}
-
-	/// Runs `wake` once every command buffer up to `serial` completed: on
-	/// the completion handler's thread, or right away on the caller's when
-	/// they already have.
-	pub(super) fn when_completed(&self, serial: u64, wake: Wake) {
-		let mut books = self.books.lock();
-		if books.completed() >= serial {
-			drop(books);
-			wake();
-		} else {
-			books.wakes.push((serial, wake));
-		}
+		let books = self.books.lock();
+		books
+			.pending
+			.front()
+			.map_or(books.committed, |first| first - 1)
 	}
 
 	/// Waits only for the prefix committed at entry. Later submissions on
@@ -358,13 +320,6 @@ impl Device {
 	/// buffer completed.
 	pub(in crate::gpu) fn completed(&self) -> u64 {
 		self.shared.flight.completed()
-	}
-
-	/// Runs `wake` once every command buffer up to `serial`
-	/// ([`Self::committed`]) completed: on Metal's completion thread, or
-	/// right away when they already have.
-	pub(in crate::gpu) fn when_completed(&self, serial: u64, wake: Wake) {
-		self.shared.flight.when_completed(serial, wake);
 	}
 
 	fn queue(

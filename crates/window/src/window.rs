@@ -43,21 +43,15 @@ use crate::{
 /// next one tries again (seconds): about a refresh.
 const LATE_RETRY_SECS: f64 = 1.0 / 60.0;
 
-/// How long after an unpaced frame that found no drawable free the next
-/// one looks again ([`RenderOptions::paced`] off).
+/// How long after an unpaced frame that could not draw (no drawable free,
+/// or the GPU behind) the next one looks again ([`RenderOptions::paced`] off).
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const UNPACED_RETRY_SECS: f64 = 0.000_3;
 
-/// The waker a GPU completion sends ([`DocWindow::wait_for_gpu`]): shared
-/// with the completion handler, which takes it.
-#[cfg(target_os = "macos")]
-type GpuWaker = std::sync::Arc<parking_lot::Mutex<Option<stencil_platform::FrameWaker>>>;
-
 /// How long unpaced frames hold their tick while they cannot draw
 /// ([`unpaced_hold`]): a frame later than that ticks anyway, so the app's
-/// timers and animations run as often as on a 60 Hz display. Retries for a
-/// drawable come every [`UNPACED_RETRY_SECS`]; a wait for the GPU ends
-/// with the completion of its frame.
+/// timers and animations run as often as on a 60 Hz display; it looks
+/// again every [`UNPACED_RETRY_SECS`].
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 const UNPACED_HOLD_SECS: f64 = 1.0 / 60.0;
 
@@ -300,11 +294,6 @@ pub struct DocWindow<D: Doc> {
 	/// drawable or the GPU ([`unpaced_hold`]).
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	unpaced_hold:           Option<f64>,
-	/// The held frame's wake on the GPU catching up: the submission it is
-	/// registered for, and the waker its completion sends (replaced by each
-	/// held frame, taken by the completion or when the hold ends).
-	#[cfg(target_os = "macos")]
-	gpu_wait:               Option<(u64, GpuWaker)>,
 	/// The display link's cap as last set ([`Host::set_frame_rate`]).
 	#[cfg(target_os = "macos")]
 	display_hz:             Option<f64>,
@@ -989,8 +978,6 @@ impl<D: Doc> DocWindow<D> {
 			paced: true,
 			#[cfg(any(target_os = "macos", target_os = "linux"))]
 			unpaced_hold: None,
-			#[cfg(target_os = "macos")]
-			gpu_wait: None,
 			#[cfg(target_os = "macos")]
 			display_hz: None,
 			pending_move: None,
@@ -1712,46 +1699,6 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
-	/// Asks for a frame once the GPU completed the frame before the last
-	/// drawn, or after `deadline` seconds, whichever comes first. One
-	/// completion is registered per submission: a later held frame waiting
-	/// for the same one only replaces the waker it sends.
-	#[cfg(target_os = "macos")]
-	fn wait_for_gpu(&mut self, host: &mut Host, deadline: f64) {
-		let serial = self.renderer.caught_up_serial();
-		let waker = host.frame_waker(deadline);
-		if let Some((at, slot)) = &self.gpu_wait
-			&& *at == serial
-		{
-			// The waker it replaces is stale already and drops here, on the
-			// main thread.
-			drop(slot.lock().replace(waker));
-			return;
-		}
-		self.end_gpu_wait(host);
-		let slot = GpuWaker::new(parking_lot::Mutex::new(Some(waker)));
-		let sent = std::sync::Arc::clone(&slot);
-		self.renderer.when_caught_up(&self.gpu, move || {
-			// Taken, so whatever drops the slot later drops no waker off the
-			// main thread.
-			let waker = sent.lock().take();
-			if let Some(waker) = waker {
-				waker.wake();
-			}
-		});
-		self.gpu_wait = Some((serial, slot));
-	}
-
-	/// Ends the wait for the GPU: its completion and deadline ask for no
-	/// frame, and the waker drops here, on the main thread.
-	#[cfg(target_os = "macos")]
-	fn end_gpu_wait(&mut self, host: &mut Host) {
-		host.cancel_frame_waker();
-		if let Some((_, slot)) = self.gpu_wait.take() {
-			drop(slot.lock().take());
-		}
-	}
-
 	/// Whether the GPU device is lost; the first time it is, logs it and tells
 	/// the app's GPU policy. The window stops drawing on a lost device.
 	fn device_lost(&mut self) -> bool {
@@ -2445,42 +2392,22 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.scrolls.frame(time.now, time.target);
 		self.send_scrolls(host);
 		self.turn(host);
-		// Unpaced, a frame that cannot draw now holds its tick: the app
+		// Unpaced, a frame that cannot draw now (the GPU still runs the frame
+		// before the last, or no drawable is free) holds its tick: the app
 		// would advance a frame nobody sees. Input above went in, and the
-		// render stays pending, not counted against the cap: it runs once
-		// the GPU completes the frame before the last (macOS: that
-		// completion asks for it, or the hold's deadline does, whichever
-		// comes first) or a drawable is free (looked at again after
-		// `UNPACED_RETRY_SECS`: the window server says nothing when it lets
-		// a surface go). A frame that comes [`UNPACED_HOLD_SECS`] or more
-		// after the hold began ticks anyway.
+		// render stays pending, not counted against the cap. It looks again
+		// after `UNPACED_RETRY_SECS` (a surface the window server lets go
+		// wakes nothing), and a frame that comes [`UNPACED_HOLD_SECS`] or
+		// more after the hold began ticks anyway.
 		#[cfg(any(target_os = "macos", target_os = "linux"))]
 		if !self.paced && visible && !self.lost && !self.gpu.lost() {
 			let ready = !behind && drawable_ready(host, self.surface.as_ref());
 			if unpaced_hold(&mut self.unpaced_hold, time.now, ready) {
 				self.perf.deferred();
 				host.frame_held();
-				#[cfg(target_os = "macos")]
-				if behind {
-					let deadline = self
-						.unpaced_hold
-						.map_or(0.0, |since| since + UNPACED_HOLD_SECS);
-					let remaining = deadline - host.now();
-					if remaining <= 0.0 {
-						// Overdue: the next frame ticks anyway.
-						self.end_gpu_wait(host);
-						host.request_frame();
-					} else {
-						self.wait_for_gpu(host, remaining);
-					}
-					return;
-				}
 				host.request_frame_after(UNPACED_RETRY_SECS);
 				return;
 			}
-			// Running, a completion or deadline still due asks for no frame.
-			#[cfg(target_os = "macos")]
-			self.end_gpu_wait(host);
 		}
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);

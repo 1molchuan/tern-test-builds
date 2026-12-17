@@ -12,10 +12,7 @@ use std::{
 };
 
 use dispatch2::{DispatchQueue, MainThreadBound};
-use objc2::{
-	MainThreadMarker, MainThreadOnly,
-	rc::{Retained, Weak},
-};
+use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
 	NSApplication, NSApplicationActivationPolicy, NSColor, NSCursor, NSEventType, NSScreen,
 	NSVisualEffectView, NSWindow, NSWindowOcclusionState, NSWindowOrderingMode,
@@ -211,20 +208,6 @@ impl Host {
 	/// by it.
 	pub fn frame_held(&mut self) {
 		self.view.frame_held();
-	}
-
-	/// A one-shot [`FrameWaker`] for work another thread finishes (the GPU
-	/// catching up): it requests a frame when woken, or at the latest after
-	/// `deadline` seconds, whichever comes first. A later waker or
-	/// [`Self::cancel_frame_waker`] makes it stale: it then requests
-	/// nothing.
-	pub fn frame_waker(&mut self, deadline: f64) -> FrameWaker {
-		self.view.frame_waker(deadline)
-	}
-
-	/// Makes the current [`FrameWaker`] stale and stops its deadline.
-	pub fn cancel_frame_waker(&mut self) {
-		self.view.cancel_frame_waker();
 	}
 
 	/// Requests a frame after `seconds` (an earlier pending request wins).
@@ -1739,38 +1722,6 @@ impl Proxy {
 				view.get(mtm).wake();
 			}
 		});
-	}
-}
-
-/// Requests a frame from another thread, unless stale ([`Host::frame_waker`]).
-pub struct FrameWaker {
-	/// The view, touched (and dropped) only on the main thread.
-	pub(super) view:       MainThreadBound<Weak<StencilView>>,
-	/// The waker's generation: current while the view's is the same.
-	pub(super) generation: u64,
-}
-
-impl FrameWaker {
-	/// Requests the frame from any thread: on the main queue, where all of
-	/// it runs, if the waker is still current.
-	pub fn wake(self) {
-		let Self { view, generation } = self;
-		DispatchQueue::main().post(move || {
-			let Some(mtm) = MainThreadMarker::new() else {
-				return;
-			};
-			if let Some(view) = view.into_inner(mtm).load() {
-				view.wake_frame(generation);
-			}
-		});
-	}
-}
-
-impl std::fmt::Debug for FrameWaker {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("FrameWaker")
-			.field("generation", &self.generation)
-			.finish_non_exhaustive()
 	}
 }
 

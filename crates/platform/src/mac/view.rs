@@ -46,7 +46,7 @@ use super::{
 	a11y::Accessibility,
 	cursor::{self, ns_cursor},
 	drag::{self, DropTarget, Outgoing, Source},
-	host::{FrameWaker, Host},
+	host::Host,
 	input::{
 		self, edit_command, key_event, modifier_key_down, modifiers, pc_command, scroll_delta,
 		scroll_phase, swipe_direction, unbound_command, utf16_len,
@@ -257,11 +257,6 @@ pub struct ViewIvars {
 	/// ([`StencilView::run_unpaced`]); apart from the app's own
 	/// [`timer`](Self::timer), so it never asks for a frame by itself.
 	unpaced_timer: RefCell<Option<Retained<NSTimer>>>,
-	/// The current [`FrameWaker`]'s generation; a waker of another one is
-	/// stale ([`StencilView::frame_waker`]).
-	waker: Cell<u64>,
-	/// The current waker's deadline.
-	waker_timer: RefCell<Option<Retained<NSTimer>>>,
 	/// Full refresh rate of the screen the clock follows.
 	screen_hz: Cell<f64>,
 	/// A screen, backing scale or color profile change awaiting a new drawable.
@@ -396,8 +391,6 @@ impl ViewIvars {
 			unpaced_gate: crate::Unpaced::default(),
 			unpaced_queued: Cell::new(false),
 			unpaced_timer: RefCell::new(None),
-			waker: Cell::new(0),
-			waker_timer: RefCell::new(None),
 			screen_hz: Cell::new(FALLBACK_HZ),
 			backing_changed: Cell::new(false),
 			frame_requested: Cell::new(false),
@@ -882,19 +875,6 @@ define_class!(
 			self.tick();
 		}
 
-		#[unsafe(method(stencilWakerTimerFired:))]
-		fn waker_timer_fired(&self, timer: &NSTimer) {
-			let iv = self.ivars();
-			let current = iv
-				.waker_timer
-				.borrow()
-				.as_ref()
-				.is_some_and(|ours| std::ptr::eq(&**ours, timer));
-			if current {
-				self.wake_frame(iv.waker.get());
-			}
-		}
-
 		#[unsafe(method(stencilUnpacedTimerFired:))]
 		fn unpaced_timer_fired(&self, timer: &NSTimer) {
 			let iv = self.ivars();
@@ -1322,7 +1302,6 @@ impl StencilView {
 		if let Some(timer) = iv.unpaced_timer.replace(None) {
 			timer.invalidate();
 		}
-		self.cancel_frame_waker();
 		iv.accessibility.close();
 		let client = iv.client.take();
 		drop(client);
@@ -1546,51 +1525,6 @@ impl StencilView {
 	/// an unpaced frame, the user's cap does not count it.
 	pub(crate) fn frame_held(&self) {
 		self.ivars().unpaced_gate.undo();
-	}
-
-	/// A [`FrameWaker`] that requests a frame when another thread calls
-	/// [`FrameWaker::wake`], or at the latest after `deadline` seconds; the
-	/// first of them consumes it. It replaces the waker before.
-	pub(crate) fn frame_waker(&self, deadline: f64) -> FrameWaker {
-		self.cancel_frame_waker();
-		let iv = self.ivars();
-		let target: &AnyObject = self;
-		// SAFETY: the target implements `stencilWakerTimerFired:` taking the
-		// NSTimer, and the timer retains it until it fires or is invalidated.
-		let timer = unsafe {
-			NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
-				deadline.max(0.0),
-				target,
-				sel!(stencilWakerTimerFired:),
-				None,
-				false,
-			)
-		};
-		// SAFETY: scheduling on the main run loop from the main thread; the
-		// mode is an immutable Foundation constant.
-		unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
-		iv.waker_timer.replace(Some(timer));
-		FrameWaker {
-			view:       MainThreadBound::new(Weak::from(self), self.mtm()),
-			generation: iv.waker.get(),
-		}
-	}
-
-	/// Makes the current [`FrameWaker`] stale and stops its deadline.
-	pub(crate) fn cancel_frame_waker(&self) {
-		let iv = self.ivars();
-		iv.waker.set(iv.waker.get() + 1);
-		if let Some(timer) = iv.waker_timer.replace(None) {
-			timer.invalidate();
-		}
-	}
-
-	/// The waker of `generation` fired: a frame, if it is still current.
-	pub(super) fn wake_frame(&self, generation: u64) {
-		if self.ivars().waker.get() == generation {
-			self.cancel_frame_waker();
-			self.request_frame();
-		}
 	}
 
 	/// The window moved to another screen: its clock takes the cap the app

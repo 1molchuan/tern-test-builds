@@ -447,7 +447,7 @@ pub use locale::{NumberFormat, hour12, number_format, preferred_languages};
 #[cfg(all(target_os = "macos", feature = "webview"))]
 pub use mac::webext;
 #[cfg(target_os = "macos")]
-pub use mac::{FrameWaker, Host, Proxy, Window};
+pub use mac::{Host, Proxy, Window};
 #[cfg(feature = "tray")]
 pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
