@@ -13,6 +13,18 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### iOS & Android
+
+- In a Files block, a tap opens a folder and previews a file, on a phone in a half under the list
+
+### Fixed
+
+#### iOS & Android
+
+- Swiping over a Files block's items scrolls it instead of dragging a file away
+
 ## 0.9.60
 
 ### Fixed

@@ -1220,6 +1220,32 @@
 	}
 }
 
+/* Docked (the phone, `ExplorerProps::dock`): the inspector lies under the
+   stage, half the block, and holds the tapped file's preview under a row a
+   finger takes. The facts and actions under it give the half to the preview
+   (a held item's menu has the actions). */
+.ex-root.dock {
+	.ex-main {
+		flex-direction: column;
+	}
+	.ex-insp {
+		flex: 0 0 50%;
+		max-width: none;
+		border-top: 1px solid var(--l1);
+	}
+	.ex-insp-head {
+		height: 44px;
+		padding: 0 6px 0 12px;
+		.icon-btn {
+			width: 32px;
+			height: 32px;
+		}
+	}
+	.ex-insp-meta {
+		display: none;
+	}
+}
+
 /* ---------- Embedded live FileView host */
 
 .ex-pv-host {

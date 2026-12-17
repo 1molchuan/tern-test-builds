@@ -13,8 +13,8 @@ use std::{
 use stencil_files::model::Load;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, ItemSelection, Key, Modifiers, NodeId, PointerButton, RetainedComponent, ScrollBlock,
-	Tag, ui,
+	Document, Event, EventKind, ItemSelection, Key, Modifiers, NodeId, PointerButton, PointerType,
+	RetainedComponent, ScrollBlock, Tag, ui,
 };
 
 use super::{
@@ -63,29 +63,52 @@ pub(super) struct Cx<'a> {
 /// Typed actions emitted by stage items and headers up to the pane root.
 #[derive(Clone)]
 pub(super) enum StageAct {
-	ItemDown {
-		idx:    usize,
-		entry:  EntryItem,
-		button: PointerButton,
-		clicks: u32,
-		mods:   Modifiers,
-		x:      f32,
-		y:      f32,
+	ItemPress {
+		idx:   usize,
+		entry: EntryItem,
+		press: Press,
 	},
-	ColumnDown {
-		last:   Option<usize>,
-		entry:  EntryItem,
-		button: PointerButton,
-		clicks: u32,
-		mods:   Modifiers,
-		x:      f32,
-		y:      f32,
+	ColumnPress {
+		last:  Option<usize>,
+		entry: EntryItem,
+		press: Press,
 	},
 	BackgroundMenu {
 		x: f32,
 		y: f32,
 	},
 	ToggleSort(SortKey),
+}
+
+/// A press on an item, as its listener saw it ([`Press::of`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Press {
+	pub(super) button: PointerButton,
+	pub(super) clicks: u32,
+	pub(super) mods:   Modifiers,
+	/// A finger's: it arms no drag.
+	pub(super) touch:  bool,
+	pub(super) x:      f32,
+	pub(super) y:      f32,
+}
+
+impl Press {
+	/// `ev` as an item's press, `None` when it isn't one. A finger's primary
+	/// press is its tap (`Click`), so a swipe that starts on an item scrolls
+	/// the view instead of selecting, opening or dragging the item; every
+	/// other press is its `PointerDown`.
+	fn of(ev: &Event) -> Option<Self> {
+		let touch = ev.pointer.kind == PointerType::Touch;
+		let tap = touch && ev.button == PointerButton::Primary;
+		(tap == (ev.kind == EventKind::Click)).then_some(Self {
+			button: ev.button,
+			clicks: ev.clicks,
+			mods: ev.mods,
+			touch,
+			x: ev.x,
+			y: ev.y,
+		})
+	}
 }
 
 /// Actions emitted by [`RenameField`].
@@ -834,27 +857,17 @@ impl RetainedComponent for TileCard {
 	}
 
 	fn render(doc: &mut Document, root: NodeId, state: &mut TileData) {
-		let idx = state.idx;
 		let entry = &state.entry;
 		ui!(patch doc, root =>
 			<div class="ex-tile" class:cut={state.cut} class:ign={entry.is_ignored()}
 				class:hid={entry.is_hidden()} class:sel={state.sel} class:cur={state.cur}
 				role="option" aria-selected={if state.sel { "true" } else { "false" }}
 				title={entry.name.clone()}
-				on:pointerdown={move |doc, ev| {
+				on:pointerdown={|doc, ev| {
 					ev.stop();
-					if let Some(st) = doc.component_state::<TileCard>(ev.current) {
-						doc.emit(ev.current, StageAct::ItemDown {
-							idx,
-							entry: st.entry.clone(),
-							button: ev.button,
-							clicks: ev.clicks,
-							mods: ev.mods,
-							x: ev.x,
-							y: ev.y,
-						});
-					}
-				}}>
+					Self::press(doc, ev);
+				}}
+				on:click={|doc, ev| Self::press(doc, ev)}>
 				<div class="ex-tile-art">
 					<span class="ex-tile-ico" aria-hidden="true"><i:{entry.icon}/></span>
 					if entry.is_thumbnailable() {
@@ -874,6 +887,18 @@ impl RetainedComponent for TileCard {
 				<div class="ex-tile-sub">{state.sub.clone()}</div>
 			</div>
 		);
+	}
+}
+
+impl TileCard {
+	/// Emits [`StageAct::ItemPress`] when `ev` is the tile's [`Press`].
+	fn press(doc: &mut Document, ev: &Event) {
+		if let Some(press) = Press::of(ev)
+			&& let Some(st) = doc.component_state::<Self>(ev.current)
+		{
+			let act = StageAct::ItemPress { idx: st.idx, entry: st.entry.clone(), press };
+			doc.emit(ev.current, act);
+		}
 	}
 }
 
@@ -903,18 +928,9 @@ impl RetainedComponent for StripCard {
 				title={entry.name.clone()}
 				on:pointerdown={|doc, ev| {
 					ev.stop();
-					if let Some(st) = doc.component_state::<StripCard>(ev.current) {
-						doc.emit(ev.current, StageAct::ItemDown {
-							idx: st.idx,
-							entry: st.entry.clone(),
-							button: ev.button,
-							clicks: ev.clicks,
-							mods: ev.mods,
-							x: ev.x,
-							y: ev.y,
-						});
-					}
-				}}>
+					Self::press(doc, ev);
+				}}
+				on:click={|doc, ev| Self::press(doc, ev)}>
 				<div class="ex-strip-art">
 					<span class="ex-strip-ico" aria-hidden="true"><i:{entry.icon}/></span>
 					if entry.is_thumbnailable() {
@@ -927,8 +943,40 @@ impl RetainedComponent for StripCard {
 	}
 }
 
+impl StripCard {
+	/// Emits [`StageAct::ItemPress`] when `ev` is the item's [`Press`].
+	fn press(doc: &mut Document, ev: &Event) {
+		if let Some(press) = Press::of(ev)
+			&& let Some(st) = doc.component_state::<Self>(ev.current)
+		{
+			let act = StageAct::ItemPress { idx: st.idx, entry: st.entry.clone(), press };
+			doc.emit(ev.current, act);
+		}
+	}
+}
+
 /// One Miller column (`<div class="ex-col">`) containing a virtualized listbox.
 struct ColumnPane;
+
+impl ColumnPane {
+	/// Emits [`StageAct::ColumnPress`] when `ev` is the press of the row at
+	/// `index`.
+	fn press(doc: &mut Document, ev: &Event, index: usize) {
+		let Some(press) = Press::of(ev) else {
+			return;
+		};
+		let Some(col) = doc
+			.inclusive_ancestors(ev.current)
+			.find_map(|n| doc.component_state::<Self>(n))
+		else {
+			return;
+		};
+		if let Some(r) = col.rows.get(index) {
+			let act = StageAct::ColumnPress { last: r.last, entry: r.entry.clone(), press };
+			doc.emit(ev.current, act);
+		}
+	}
+}
 
 fn reveal(doc: &mut Document, list: NodeId, at: usize) {
 	doc.after_layout(list, move |doc| doc.reveal_item(list, at, ScrollBlock::Nearest));
@@ -970,21 +1018,9 @@ impl RetainedComponent for ColumnPane {
 						aria-selected={if row_data[index].sel { "true" } else { "false" }}
 						on:pointerdown={move |doc, ev| {
 							ev.stop();
-							let Some(col) = doc.inclusive_ancestors(ev.current).find_map(|n| doc.component_state::<ColumnPane>(n)) else {
-								return;
-							};
-							if let Some(r) = col.rows.get(index) {
-								doc.emit(ev.current, StageAct::ColumnDown {
-									last: r.last,
-									entry: r.entry.clone(),
-									button: ev.button,
-									clicks: ev.clicks,
-									mods: ev.mods,
-									x: ev.x,
-									y: ev.y,
-								});
-							}
-						}}>
+							Self::press(doc, ev, index);
+						}}
+						on:click={move |doc, ev| Self::press(doc, ev, index)}>
 						<span class="ex-row-ico" aria-hidden="true"><i:{row_data[index].entry.icon}/></span>
 						<span class="ex-col-name">{row_data[index].entry.name.clone()}</span>
 						if row_data[index].entry.is_dir() {
@@ -1017,6 +1053,26 @@ impl RetainedComponent for ColumnPane {
 
 /// Retained Files stage (`.ex-stage`).
 pub(super) struct StagePane;
+
+impl StagePane {
+	/// Emits [`StageAct::ItemPress`] when `ev` is the press of the list row at
+	/// line `index`.
+	fn press(doc: &mut Document, ev: &Event, index: usize) {
+		let Some(press) = Press::of(ev) else {
+			return;
+		};
+		let Some(st) = doc
+			.inclusive_ancestors(ev.current)
+			.find_map(|n| doc.component_state::<Self>(n))
+		else {
+			return;
+		};
+		if let Some(LineKind::Row(r)) = st.data.lines.get(index).map(|l| &l.kind) {
+			let act = StageAct::ItemPress { idx: r.idx, entry: r.entry.clone(), press };
+			doc.emit(ev.current, act);
+		}
+	}
+}
 
 impl RetainedComponent for StagePane {
 	type Action = std::convert::Infallible;
@@ -1133,21 +1189,9 @@ impl RetainedComponent for StagePane {
 										role="option" aria-selected={if r.sel { "true" } else { "false" }}
 										on:pointerdown={move |doc, ev| {
 											ev.stop();
-											let Some(st) = doc.inclusive_ancestors(ev.current).find_map(|n| doc.component_state::<StagePane>(n)) else {
-												return;
-											};
-											if let Some(LineKind::Row(r)) = st.data.lines.get(index).map(|l| &l.kind) {
-												doc.emit(ev.current, StageAct::ItemDown {
-													idx: r.idx,
-													entry: r.entry.clone(),
-													button: ev.button,
-													clicks: ev.clicks,
-													mods: ev.mods,
-													x: ev.x,
-													y: ev.y,
-												});
-											}
-										}}>
+											Self::press(doc, ev, index);
+										}}
+										on:click={move |doc, ev| Self::press(doc, ev, index)}>
 										<div class="ex-c-name">
 											<span class="ex-row-ico" aria-hidden="true"><i:{r.entry.icon}/></span>
 											if let Some(ref ren) = r.rename {

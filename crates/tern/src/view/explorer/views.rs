@@ -12,8 +12,8 @@ use super::{
 	ExplorerView, GripDrag,
 	backend::ExplorerBackend,
 	items::{
-		self, ColMetaProps, Cx, GalFolderProps, GalHeadItem, GalHeadProps, RenameAct, StageAct,
-		StagePane, StageProps,
+		self, ColMetaProps, Cx, GalFolderProps, GalHeadItem, GalHeadProps, Press, RenameAct,
+		StageAct, StagePane, StageProps,
 	},
 	model::{
 		EntryItem, breadcrumbs, format_mode, format_mtime, format_size, git_badge, group_entries,
@@ -170,6 +170,9 @@ pub(super) struct ExplorerProps {
 
 	// Inspector & Quick Look
 	insp_open:     bool,
+	/// The inspector docks under the stage and holds one file's preview
+	/// (the phone shell).
+	dock:          bool,
 	preview_width: u16,
 	ql_open:       bool,
 	insp_head:     InspHeadData,
@@ -310,9 +313,14 @@ impl RetainedComponent for ExplorerPane {
 	}
 
 	fn render(doc: &mut Document, root: NodeId, p: &mut ExplorerProps) {
-		let root_cls =
-			format!("ex-root mode-{}{}", p.mode.code(), if p.ql_open { " ql-open" } else { "" },);
-		let insp_style = format!("width:{}px", p.preview_width);
+		let root_cls = format!(
+			"ex-root mode-{}{}{}",
+			p.mode.code(),
+			if p.ql_open { " ql-open" } else { "" },
+			if p.dock { " dock" } else { "" },
+		);
+		let insp_style =
+			if p.dock { String::new() } else { format!("width:{}px", p.preview_width) };
 		let smaller_grid = p.grid_size.saturating_sub(16).max(MIN_GRID_SIZE);
 		let larger_grid = p.grid_size.saturating_add(16).min(MAX_GRID_SIZE);
 
@@ -442,7 +450,7 @@ impl RetainedComponent for ExplorerPane {
 				<div class="ex-main">
 					<StagePane props={p.stage.clone()}/>
 
-					if p.insp_open {
+					if p.insp_open && !p.dock {
 						<Divider props={Grip::Inspector}/>
 					}
 					<aside class="ex-insp" class:off={!p.insp_open} style={insp_style} aria-label="Preview and Inspector">
@@ -468,6 +476,11 @@ impl RetainedComponent for ExplorerPane {
 									<span class="ex-row-ico" aria-hidden="true"><i:folder/></span>
 									<span class="ex-insp-title">{name.clone()}</span>
 								},
+							}
+							if p.dock {
+								<button class="icon-btn sm" type="button" title="Close preview"
+									aria-label="Close preview"
+									on:click={PaneAct::TogglePreview}><i:x/></button>
 							}
 						</div>
 						<div class="ex-insp-pv"/>
@@ -757,50 +770,61 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 
 fn stage_action(app: &mut Tern, pane_id: u64, act: &StageAct) {
 	match act {
-		StageAct::ItemDown { idx, entry, button, clicks, mods, x, y } => {
-			if *button == PointerButton::Secondary {
+		StageAct::ItemPress { idx, entry, press } => {
+			let Press { button, clicks, mods, x, y, .. } = *press;
+			if button == PointerButton::Secondary {
 				items::select_on_context(app, pane_id, *idx, &entry.path);
-				super::menu::show_entry_menu(app, pane_id, entry.clone(), *x, *y);
+				super::menu::show_entry_menu(app, pane_id, entry.clone(), x, y);
 				return;
 			}
-			if *button != PointerButton::Primary {
+			if button != PointerButton::Primary {
 				return;
 			}
-			if *clicks >= 2 {
+			if press.touch {
+				// A finger's tap opens a folder and previews a file, as iOS
+				// Files does; it counts no double taps, whose second would
+				// land in the folder the first opened.
+				if entry.is_dir() {
+					ops::navigate(app, pane_id, entry.path.clone());
+				} else {
+					show_preview(app, pane_id, *idx);
+				}
+			} else if clicks >= 2 {
 				ops::activate_entry(app, pane_id, entry, mods.alt);
 			} else {
-				super::drag::arm(app, pane_id, entry, *mods, *x, *y);
+				super::drag::arm(app, pane_id, entry, mods, x, y);
 				items::select_index(app, pane_id, *idx, mods.primary, mods.shift);
 			}
 		},
-		StageAct::ColumnDown { last, entry, button, clicks, mods, x, y } => {
-			if *button == PointerButton::Primary && *clicks < 2 {
-				super::drag::arm(app, pane_id, entry, *mods, *x, *y);
+		StageAct::ColumnPress { last, entry, press } => {
+			let Press { button, clicks, mods, x, y, .. } = *press;
+			if button == PointerButton::Primary && clicks < 2 && !press.touch {
+				super::drag::arm(app, pane_id, entry, mods, x, y);
 			}
-			let opens = *button == PointerButton::Primary && entry.is_dir();
+			let opens = button == PointerButton::Primary && entry.is_dir();
 			if let Some(idx) = last
 				&& !opens
 			{
-				if *button == PointerButton::Secondary {
+				if button == PointerButton::Secondary {
 					items::select_on_context(app, pane_id, *idx, &entry.path);
-					super::menu::show_entry_menu(app, pane_id, entry.clone(), *x, *y);
+					super::menu::show_entry_menu(app, pane_id, entry.clone(), x, y);
 					return;
 				}
-				if *button != PointerButton::Primary {
+				if button != PointerButton::Primary {
 					return;
 				}
-				if *clicks >= 2 {
+				if clicks >= 2 {
 					ops::activate_entry(app, pane_id, entry, mods.alt);
 				} else {
 					items::select_index(app, pane_id, *idx, mods.primary, mods.shift);
 				}
 				return;
 			}
-			if *button == PointerButton::Secondary {
-				super::menu::show_entry_menu(app, pane_id, entry.clone(), *x, *y);
+			if button == PointerButton::Secondary {
+				super::menu::show_entry_menu(app, pane_id, entry.clone(), x, y);
 				return;
 			}
-			if *button != PointerButton::Primary {
+			if button != PointerButton::Primary {
 				return;
 			}
 			if opens {
@@ -821,6 +845,24 @@ fn stage_action(app: &mut Tern, pane_id: u64, act: &StageAct) {
 			app.render();
 		},
 	}
+}
+
+/// Selects item `idx` (a file) alone and shows the Preview & Inspector in
+/// List and Grid, the item kept in sight of it.
+fn show_preview(app: &mut Tern, pane_id: u64, idx: usize) {
+	let opens = app
+		.session
+		.pane(pane_id)
+		.and_then(|p| p.explorer())
+		.is_some_and(|b| !b.preview_open && matches!(b.mode, ViewMode::List | ViewMode::Grid));
+	if opens {
+		app.session
+			.update_explorer(pane_id, |b| b.preview_open = true);
+	}
+	if let Some(view) = app.stage.registered_mut::<ExplorerView>(pane_id) {
+		view.scroll_cursor_into_view = true;
+	}
+	items::select_index(app, pane_id, idx, false, false);
 }
 
 fn rename_action(app: &mut Tern, pane_id: u64, act: &RenameAct) {
@@ -981,6 +1023,7 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		.registered::<ExplorerView>(pane_id)
 		.and_then(|v| v.backend.repo.as_deref().map(Path::to_path_buf));
 
+	let dock = crate::view::phone::on(app);
 	let (show, cleared) = {
 		let Tern { ui, stage, .. } = app;
 		let Some(view) = stage.registered_mut::<ExplorerView>(pane_id) else {
@@ -992,7 +1035,6 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 
 		let rec = view.recursive_search && !view.filter.is_empty();
 		let ql = view.quicklook_open;
-		let insp = block.preview_open && matches!(block.mode, ViewMode::List | ViewMode::Grid);
 
 		let branch = view
 			.backend
@@ -1021,6 +1063,14 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			.iter()
 			.filter(|e| view.selected.contains(&e.path))
 			.collect();
+		let file = primary
+			.as_ref()
+			.filter(|e| !e.is_dir() && n_sel <= 1)
+			.map(|e| FileRef { host, path: e.path.clone() });
+		// Docked, the inspector shows only while it has a file to preview.
+		let insp = block.preview_open
+			&& matches!(block.mode, ViewMode::List | ViewMode::Grid)
+			&& (!dock || file.is_some());
 
 		let (insp_head, insp_meta) = if insp {
 			build_inspector(&cx, primary.as_ref(), &selected, &view.visible, repo.as_deref())
@@ -1087,11 +1137,6 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			(show_col_preview, gal_head, gal_folder),
 		);
 
-		let file = primary
-			.as_ref()
-			.filter(|e| !e.is_dir() && n_sel <= 1)
-			.map(|e| FileRef { host, path: e.path.clone() });
-
 		// A patch can remove the entire stage branch (including a direct
 		// Gallery ↔ Columns switch). Save the live editor before that happens.
 		let root = view.root;
@@ -1120,6 +1165,7 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			crumbs,
 			branch,
 			insp_open: insp,
+			dock,
 			preview_width: block.preview_width,
 			ql_open: ql,
 			insp_head,
