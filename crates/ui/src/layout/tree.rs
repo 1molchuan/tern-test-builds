@@ -362,6 +362,60 @@ impl BoxData {
 	}
 }
 
+/// The inline formatting contexts a box's layout output rewrites in place:
+/// its own ([`super::NodeLayout::inline`], kept in its box) or those of its
+/// anonymous boxes ([`super::NodeLayout::anonymous`]).
+enum Ifcs {
+	/// The box is the root of one formatting context.
+	Own(Option<Box<InlineLayout>>),
+	/// The formatting contexts of the box's anonymous boxes, in order.
+	Anonymous(Vec<InlineLayout>),
+}
+
+impl Ifcs {
+	/// The formatting context at `index`, as last laid out.
+	fn get(&self, index: usize) -> Option<&InlineLayout> {
+		match self {
+			Self::Own(inline) => inline.as_deref().filter(|_| index == 0),
+			Self::Anonymous(anonymous) => anonymous.get(index),
+		}
+	}
+
+	/// How many formatting contexts there are.
+	fn len(&self) -> usize {
+		match self {
+			Self::Own(inline) => usize::from(inline.is_some()),
+			Self::Anonymous(anonymous) => anonymous.len(),
+		}
+	}
+
+	/// Replaces the context at `index`, or appends it at the end, reusing
+	/// an own context's box.
+	fn set(&mut self, index: usize, ifc: InlineLayout) {
+		match self {
+			Self::Own(Some(inline)) if index == 0 => **inline = ifc,
+			Self::Own(inline) => {
+				debug_assert_eq!(index, 0, "an IFC root holds one formatting context");
+				*inline = Some(Box::new(ifc));
+			},
+			Self::Anonymous(anonymous) if index < anonymous.len() => anonymous[index] = ifc,
+			Self::Anonymous(anonymous) => anonymous.push(ifc),
+		}
+	}
+
+	/// Drops the contexts from `len` on.
+	fn truncate(&mut self, len: usize) {
+		match self {
+			Self::Own(inline) => {
+				if len == 0 {
+					*inline = None;
+				}
+			},
+			Self::Anonymous(anonymous) => anonymous.truncate(len),
+		}
+	}
+}
+
 /// A text field's shaped content.
 #[derive(Clone, Debug)]
 pub(super) struct FieldText {
@@ -1297,6 +1351,7 @@ impl Tree<'_> {
 				.unwrap_or_default();
 			let style = node
 				.style
+				.pseudo
 				.placeholder
 				.clone()
 				.unwrap_or_else(|| Rc::clone(&node.style.computed));
@@ -1597,10 +1652,10 @@ impl Tree<'_> {
 				Ref::Anon(_) => true,
 				Ref::Node(c) => self.doc.nodes[c].layout.data.absolute,
 			});
-		let mut ifcs: Vec<InlineLayout> = if own_ifc {
-			self.doc.nodes[n].layout.inline.take().into_iter().collect()
+		let mut ifcs = if own_ifc {
+			Ifcs::Own(self.doc.nodes[n].layout.inline.take())
 		} else {
-			std::mem::take(&mut self.doc.nodes[n].layout.anonymous)
+			Ifcs::Anonymous(std::mem::take(&mut self.doc.nodes[n].layout.anonymous))
 		};
 		if kind != Kind::Input && !own_ifc && self.doc.nodes[n].layout.inline.take().is_some() {
 			self.doc.nodes[n].layout.inline_changed();
@@ -1639,15 +1694,16 @@ impl Tree<'_> {
 			self.doc.changed_layout(n);
 		}
 		ifcs.truncate(ifc_index);
-		if own_ifc {
-			let layout = &mut self.doc.nodes[n].layout;
-			layout.inline = ifcs.pop();
-			if !layout.anonymous.is_empty() {
-				layout.anonymous.clear();
-				layout.inline_changed();
-			}
-		} else {
-			self.doc.nodes[n].layout.anonymous = ifcs;
+		match ifcs {
+			Ifcs::Own(inline) => {
+				let layout = &mut self.doc.nodes[n].layout;
+				layout.inline = inline;
+				if !layout.anonymous.is_empty() {
+					layout.anonymous.clear();
+					layout.inline_changed();
+				}
+			},
+			Ifcs::Anonymous(anonymous) => self.doc.nodes[n].layout.anonymous = anonymous,
 		}
 
 		let root = self.doc.root();
@@ -1783,14 +1839,7 @@ impl Tree<'_> {
 	/// layout at this position, kept only when it laid out this box's spans (a
 	/// removed sibling run shifts indices; rebuilt nodes shape the same
 	/// paragraph under new ids).
-	fn emit_anon(
-		&mut self,
-		owner: NodeId,
-		k: AnonKey,
-		ifcs: &mut Vec<InlineLayout>,
-		index: usize,
-		shift: f32,
-	) {
+	fn emit_anon(&mut self, owner: NodeId, k: AnonKey, ifcs: &mut Ifcs, index: usize, shift: f32) {
 		let a = &mut self.doc.layout.anon[k];
 		let origin = gfx::Vec2::new(
 			quantize(a.layout.location.x, self.doc.scale),
@@ -1807,11 +1856,7 @@ impl Tree<'_> {
 			let ifc =
 				InlineLayout::new(Rc::clone(paragraph), a.spans.clone(), origin, a.elements.clone());
 			changed = old.is_none_or(|old| !old.same_geometry(&ifc));
-			if index < ifcs.len() {
-				ifcs[index] = ifc;
-			} else {
-				ifcs.push(ifc);
-			}
+			ifcs.set(index, ifc);
 			self.doc.nodes[owner].layout.inline_changed();
 			if changed {
 				self.doc.mark_moved(owner);
@@ -1940,7 +1985,7 @@ impl Tree<'_> {
 		if !same {
 			let ifc = InlineLayout::new(Rc::clone(paragraph), vec![n], origin, Vec::new());
 			let layout = &mut self.doc.nodes[n].layout;
-			layout.inline = Some(ifc);
+			layout.inline = Some(Box::new(ifc));
 			layout.inline_changed();
 			self.doc.mark_moved(n);
 			self.doc.changed_layout(n);
@@ -2131,8 +2176,12 @@ impl Tree<'_> {
 		ml.parent = Some(item);
 		ml.data.visible = true;
 		if text_changed {
-			ml.inline =
-				Some(InlineLayout::new(Rc::new(paragraph), vec![span], gfx::Vec2::ZERO, Vec::new()));
+			ml.inline = Some(Box::new(InlineLayout::new(
+				Rc::new(paragraph),
+				vec![span],
+				gfx::Vec2::ZERO,
+				Vec::new(),
+			)));
 			ml.inline_changed();
 		}
 		ml.symbol = None;
@@ -3322,7 +3371,13 @@ fn swap_text(doc: &mut Document, node: NodeId) -> Option<NodeId> {
 		.data
 		.anons
 		.iter()
-		.zip(layout.inline.iter().chain(&layout.anonymous))
+		.zip(
+			layout
+				.inline
+				.as_deref()
+				.into_iter()
+				.chain(&layout.anonymous),
+		)
 		.enumerate()
 		.find(|(_, (_, ifc))| ifc.spans == [owner, node])?;
 	let NodeKind::Text(value) = &doc.nodes[node].kind else {
@@ -3336,7 +3391,7 @@ fn swap_text(doc: &mut Document, node: NodeId) -> Option<NodeId> {
 	let layout = &mut doc.nodes[owner].layout;
 	let ifc = layout
 		.inline
-		.as_mut()
+		.as_deref_mut()
 		.unwrap_or_else(|| &mut layout.anonymous[index]);
 	ifc.paragraph = paragraph;
 	layout.inline_changed();
@@ -3881,7 +3936,8 @@ mod tests {
 			let l = &d.node(n).layout;
 			let ifcs: Vec<_> = l
 				.inline
-				.iter()
+				.as_deref()
+				.into_iter()
 				.chain(&l.anonymous)
 				.map(|i| format!("{:?} {:?} {:?}", i.origin, i.spans, i.paragraph))
 				.collect();

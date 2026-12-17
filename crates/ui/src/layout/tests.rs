@@ -1704,7 +1704,8 @@ fn geometry(d: &Document) -> Vec<String> {
 		let l = &d.node(n).layout;
 		let ifcs: Vec<_> = l
 			.inline
-			.iter()
+			.as_deref()
+			.into_iter()
 			.chain(&l.anonymous)
 			.map(|i| format!("{:?} {:?} {:?}", i.origin, i.spans, i.paragraph))
 			.collect();

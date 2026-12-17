@@ -2129,7 +2129,7 @@ fn hash_holder(
 	{
 		h.write_u32(value.to_bits());
 	}
-	for inline in l.inline.iter().chain(&l.anonymous) {
+	for inline in l.inline.as_deref().into_iter().chain(&l.anonymous) {
 		h.write_u32(inline.origin[0].to_bits());
 		h.write_u32(inline.origin[1].to_bits());
 		for line in &inline.paragraph.lines {

@@ -2186,13 +2186,18 @@ fn capture_inline_owner(doc: &Document, node: NodeId) -> Option<NodeId> {
 	}
 	doc.inclusive_ancestors(node).skip(1).find(|&ancestor| {
 		let layout = &doc.node(ancestor).layout;
-		layout.inline.iter().chain(&layout.anonymous).any(|inline| {
-			inline.span_rects(node).next().is_some()
-				|| inline
-					.spans
-					.iter()
-					.any(|&span| doc.inclusive_ancestors(span).any(|n| n == node))
-		})
+		layout
+			.inline
+			.as_deref()
+			.into_iter()
+			.chain(&layout.anonymous)
+			.any(|inline| {
+				inline.span_rects(node).next().is_some()
+					|| inline
+						.spans
+						.iter()
+						.any(|&span| doc.inclusive_ancestors(span).any(|n| n == node))
+			})
 	})
 }
 
@@ -2256,7 +2261,13 @@ pub(crate) fn capture_in(
 		let holder = doc.node(owner);
 		let scroll = holder.painted_scroll(doc.scale);
 		let mut local: Option<gfx::Rect> = None;
-		for inline in holder.layout.inline.iter().chain(&holder.layout.anonymous) {
+		for inline in holder
+			.layout
+			.inline
+			.as_deref()
+			.into_iter()
+			.chain(&holder.layout.anonymous)
+		{
 			let mut include = |rect| {
 				let rect = rect - scroll;
 				local = Some(local.map_or(rect, |bounds| bounds.union(&rect)));

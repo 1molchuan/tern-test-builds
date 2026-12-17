@@ -582,6 +582,7 @@ fn color(doc: &Document, owner: Owner) -> Rgba {
 	.unwrap_or_else(|| doc.root());
 	let n = doc.node(el);
 	n.style
+		.pseudo
 		.selection
 		.as_ref()
 		.map(|s| s.color(Property::BackgroundColor))

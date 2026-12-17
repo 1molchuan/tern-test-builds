@@ -93,7 +93,11 @@ fn has_text(doc: &Document, inline: &InlineLayout) -> bool {
 /// ones in mixed block/inline content).
 fn ifcs(doc: &Document, holder: NodeId) -> impl Iterator<Item = &InlineLayout> {
 	let layout = &doc.node(holder).layout;
-	layout.inline.iter().chain(layout.anonymous.iter())
+	layout
+		.inline
+		.as_deref()
+		.into_iter()
+		.chain(layout.anonymous.iter())
 }
 
 /// Viewport point → paragraph coordinates of `inline` held by `holder`.

@@ -687,7 +687,8 @@ fn shows_whole(ui: &UiDocument, el: NodeId, drop: Atom) -> bool {
 	l.scroll_width <= l.width - l.border.left - l.border.right + SLACK
 		&& l
 			.inline
-			.iter()
+			.as_deref()
+			.into_iter()
 			.chain(&l.anonymous)
 			.all(|inline| inline.origin[0] + inline.paragraph.max_content <= right + SLACK)
 		&& ui

@@ -107,9 +107,46 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct NodeStyle {
 	/// Effective style: base plus animation overlay. What layout and paint read.
-	pub computed:       Rc<ComputedStyle>,
+	pub computed:        Rc<ComputedStyle>,
 	/// Cascade result before animations.
-	pub base:           Rc<ComputedStyle>,
+	pub base:            Rc<ComputedStyle>,
+	/// Pseudo-element styles, boxed while the element has one: most
+	/// elements and every text node have none.
+	pub(crate) pseudo:   crate::lazy::Lazy<PseudoStyles>,
+	/// The most expensive kind of change of the last restyle that touched
+	/// `computed`. `Composite` means only transform/opacity/filter-like values
+	/// changed: paint must update the display list but may keep layer rasters.
+	pub last_change:     Invalidation,
+	/// Parsing SVG `d` is independent of the cascade and of the viewport.
+	/// A `use` instance reuses this hint when it re-cascades its source.
+	svg_path_hint:       OnceCell<Rc<Option<Value>>>,
+	/// At this sibling-anchor index revision, a child may have a matching key.
+	has_anchor_children: Cell<(u32, bool)>,
+	/// The element (or text node) has been styled at least once.
+	styled:              bool,
+	/// Matching cache, boxed on the first write: text nodes never write it.
+	cache:               crate::lazy::Lazy<NodeCache>,
+}
+
+impl Default for NodeStyle {
+	fn default() -> Self {
+		let initial = initial_style();
+		Self {
+			computed:            Rc::clone(&initial),
+			base:                initial,
+			pseudo:              crate::lazy::Lazy::default(),
+			last_change:         Invalidation::None,
+			svg_path_hint:       OnceCell::new(),
+			has_anchor_children: Cell::default(),
+			styled:              false,
+			cache:               crate::lazy::Lazy::default(),
+		}
+	}
+}
+
+/// An element's pseudo-element styles ([`NodeStyle::pseudo`]).
+#[derive(Clone, Debug, Default)]
+pub struct PseudoStyles {
 	/// `::before` style when it generates a box (`content` is not `none`).
 	pub before:         Option<Rc<ComputedStyle>>,
 	/// `::after` style when it generates a box.
@@ -133,125 +170,94 @@ pub struct NodeStyle {
 	pub highlights:     Box<[(css::HighlightName, Rc<ComputedStyle>)]>,
 	/// Whether `::-webkit-scrollbar { display: none }` applies.
 	pub hide_scrollbar: bool,
-	/// The most expensive kind of change of the last restyle that touched
-	/// `computed`. `Composite` means only transform/opacity/filter-like values
-	/// changed: paint must update the display list but may keep layer rasters.
-	pub last_change:    Invalidation,
-	/// Matching cache.
-	cache:              NodeCache,
 }
 
-impl Default for NodeStyle {
-	fn default() -> Self {
-		let initial = initial_style();
-		Self {
-			computed:       Rc::clone(&initial),
-			base:           initial,
-			before:         None,
-			after:          None,
-			placeholder:    None,
-			marker:         None,
-			selection:      None,
-			spelling_error: None,
-			highlights:     Box::default(),
-			hide_scrollbar: false,
-			last_change:    Invalidation::None,
-			cache:          NodeCache::default(),
-		}
-	}
-}
+crate::lazy::vacant_default!(PseudoStyles);
 
 /// Cached inputs of an element's style walk.
 #[derive(Clone, Debug, Default)]
 struct NodeCache {
-	/// Parsing SVG `d` is independent of the cascade and of the viewport.
-	/// A `use` instance reuses this hint when it re-cascades its source.
-	svg_path_hint:       OnceCell<Rc<Option<Value>>>,
 	/// Classes in this subtree, this element included. Removals may leave
 	/// bits set; only the absence of a bit rules out descendant selectors.
-	subtree_classes:     u64,
-	/// The element has been styled at least once.
-	styled:              bool,
+	subtree_classes:   u64,
 	/// A demand read published this node without visiting its children. Its
 	/// child inputs share the deferred plan, but are not a reveal (no fresh
 	/// animations). The frame replays them with its other pending changes.
-	refresh_children:    bool,
+	refresh_children:  bool,
 	/// Opt-in boundary: descendants may retain their last-resolved styles
 	/// while this element is `display: none`.
-	defer_hidden:        bool,
+	defer_hidden:      bool,
 	/// A hidden pass omitted the descendants.
-	deferred:            bool,
+	deferred:          bool,
 	/// An omitted pass recomputed everything (sheets or environment).
-	deferred_full:       bool,
+	deferred_full:     bool,
 	/// An omitted pass re-matched every descendant (a feature a universal
 	/// subject's ancestor compound tests changed, a move).
-	deferred_rematch:    bool,
+	deferred_rematch:  bool,
 	/// What the omitted passes changed in the element's computed style, which
 	/// the children last resolved under the style before: the reveal
 	/// recascades only what that reaches, as one change.
-	deferred_change:     Change,
+	deferred_change:   Change,
 	/// Descendant invalidation subjects active when a hidden pass omitted
 	/// the descendants (a hover or focus change on the boundary or above):
 	/// on resolution they re-match only the descendants they reach, not the
 	/// whole subtree ([`defer_children`]).
-	deferred_subjects:   Vec<(Subject, NodeId)>,
+	deferred_subjects: Vec<(Subject, NodeId)>,
 	/// Sparse descendant dirty paths remain to be consumed on resolution.
-	deferred_dirty:      bool,
+	deferred_dirty:    bool,
 	/// Display under which the children were last resolved, before hiding.
-	deferred_display:    Option<Keyword>,
+	deferred_display:  Option<Keyword>,
 	/// CSS effects parked (or never started) while hidden resume on reveal,
 	/// without restyling clean siblings ([`deferred_animation`]).
-	resume_animation:    bool,
+	resume_animation:  bool,
 	/// Moved out of a deferred subtree: its old parent may have unpublished
 	/// inheritance and selector changes.
-	deferred_move:       bool,
+	deferred_move:     bool,
 	/// An ancestor's [`Document::retime_subtree`] delay changed: the
 	/// element's CSS animations are retimed ([`retime_below`]).
-	retime:              bool,
+	retime:            bool,
 	/// Matched rules (element and pseudo-elements), ascending priority.
-	matched:             Vec<Matched>,
-	has_starting:        bool,
+	matched:           Vec<Matched>,
+	has_starting:      bool,
 	/// Inputs of the last match.
-	sig:                 MatchSig,
+	sig:               MatchSig,
 	/// Inline declarations were present at the last cascade.
-	had_inline:          bool,
+	had_inline:        bool,
 	/// While `Dirty::CASCADE` is set: the [`cascade::PATCHABLE`] longhands
 	/// (bits) typed inline writes changed since it was, each from an
 	/// [`cascade::absolute`] value, when nothing else marked the cascade
 	/// ([`cascade::patch_inline`]); `None` runs the cascade.
-	inline_patch:        Option<u8>,
+	inline_patch:      Option<u8>,
 	/// The element's custom properties are not simply its parent's (it
 	/// declares some): what changed in them is not what changed in the
 	/// parent's ([`VarMask::between`]).
-	own_vars:            bool,
+	own_vars:          bool,
 	/// First and last element children at the last restyle (`:first-child` /
 	/// `:last-child` invalidation).
-	edges:               (Option<NodeId>, Option<NodeId>),
+	edges:             (Option<NodeId>, Option<NodeId>),
 	/// The `place` of the last element child when the children were last
 	/// hashed, 0 for none (`:nth-last-*` invalidation: a change of it says
 	/// the element children changed).
-	siblings:            u64,
+	siblings:          u64,
 	/// An element child was marked for restyle since `siblings` was hashed
 	/// ([`child_marked`]): inserted, or a tested class or attribute changed.
-	children_marked:     bool,
+	children_marked:   bool,
 	/// The lowest index in the child list of the children marked since
 	/// `siblings` was hashed, 0 when one was not among the last few
 	/// ([`child_marked`]) and before the first hash: the children before it
 	/// keep their `place` ([`sign_children`]).
-	marked_from:         usize,
+	marked_from:       usize,
 	/// Hash of the element children of the parent up to and including this
 	/// one, with their sibling-tested features, as the parent last hashed
 	/// them ([`sign_children`]; 0 before): one that differs says the element
 	/// or a sibling before it changed (`:nth-child()`, `+`).
-	place:               u64,
+	place:             u64,
 	/// A child was a list item when the walk last left the children: only
 	/// then, or for a child it restyles, does the next walk look at the
 	/// children's `display` to number markers ([`Frame::next_child`]).
-	lists:               bool,
+	lists:             bool,
 	/// What [`mark_has_anchors`] last saw of the element.
-	has_seen:            HasSeen,
-	/// At this sibling-anchor index revision, a child may have a matching key.
-	has_anchor_children: Cell<(u32, bool)>,
+	has_seen:          HasSeen,
 	/// A lower bound on the index, in the child list, of every child with a
 	/// style flag set (`Dirty::STYLE`, `CASCADE`, `ANIMATED` or `DESCENDANT`)
 	/// since the walk last entered the children; `usize::MAX` when none, 0
@@ -260,27 +266,29 @@ struct NodeCache {
 	/// ([`children_changed`], [`children_cleared`]): the walk enters the
 	/// children from there when nothing else reaches them
 	/// ([`Frame::element`]).
-	dirty_from:          usize,
+	dirty_from:        usize,
 	/// How the ancestor compounds holding a `:has()` the element anchors
 	/// matched it when its descendants last re-matched for them
 	/// ([`matching::AncestorDeps::has_results`]); 0 when unknown (never
 	/// tested, or the element's own features changed since).
-	has_results:         u64,
+	has_results:       u64,
 	/// Hash of the previous element sibling and its sibling-tested features
 	/// when its siblings last changed (`+` invalidation; 0 for none).
-	prev:                u64,
+	prev:              u64,
 	/// A `:has()` the element anchors may match differently
 	/// ([`mark_has_anchors`]): the element re-matches, and so do the
 	/// descendants its `:has()` decides for ([`Feature::Has`]).
-	has_changed:         bool,
+	has_changed:       bool,
 	/// A `:has()` one of its children anchors, tested on a sibling
 	/// (`.a:has(.x) + .b`), may match differently: every descendant
 	/// re-matches.
-	rematch_below:       bool,
+	rematch_below:     bool,
 	/// Properties in the last animation overlay. With an unchanged base,
 	/// only these and the current overlay can change computed values.
-	overlay:             Longhands,
+	overlay:           Longhands,
 }
+
+crate::lazy::vacant_default!(NodeCache);
 
 /// What [`mark_has_anchors`] saw of an element when it last ran for it: at
 /// the next change it tells whether the element stood there before and
@@ -1291,7 +1299,7 @@ impl Walk {
 		let matched = &n.style.cache.matched;
 		let hash = hash_shared(matched, blockify);
 		let base = (hash as usize & (SHARED_BUCKETS - 1)) * SHARED_WAYS;
-		let styled = n.style.cache.styled;
+		let styled = n.style.styled;
 		for way in 0..SHARED_WAYS {
 			let Some(s) = &self.shared[base + way] else {
 				break;
@@ -1585,7 +1593,7 @@ impl Document {
 				|| pass.recascade
 				|| (pass.parent_changed && n.is_text())
 				|| !walk.subjects.is_empty()
-				|| !n.style.cache.styled
+				|| !n.style.styled
 				|| n
 					.dirty
 					.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
@@ -2118,8 +2126,11 @@ fn clear_style_flags(doc: &mut Document, node: NodeId) {
 	let n = &mut doc.nodes[node];
 	n.dirty
 		.remove(Dirty::STYLE | Dirty::DESCENDANT | Dirty::ANIMATED | Dirty::CASCADE);
-	n.style.cache.deferred_move = false;
-	n.style.cache.resume_animation = false;
+	// Text nodes hold no cache, so these are false already.
+	if let Some(cache) = n.style.cache.held_mut() {
+		cache.deferred_move = false;
+		cache.resume_animation = false;
+	}
 }
 
 /// The longhand a live SVG hint sets; dimensions on other tags remain geometry.
@@ -2197,7 +2208,7 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 			continue;
 		};
 		if property == Property::D {
-			let parsed = n.style.cache.svg_path_hint.get_or_init(|| {
+			let parsed = n.style.svg_path_hint.get_or_init(|| {
 				Rc::new(
 					value
 						.text()
@@ -2297,8 +2308,10 @@ impl NodeStyle {
 
 	/// The cascade was marked for more than typed inline writes
 	/// ([`NodeCache::inline_patch`]).
-	pub(crate) const fn forget_inline_patch(&mut self) {
-		self.cache.inline_patch = None;
+	pub(crate) fn forget_inline_patch(&mut self) {
+		if let Some(cache) = self.cache.held_mut() {
+			cache.inline_patch = None;
+		}
 	}
 }
 
@@ -2381,7 +2394,7 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	};
 	let svg = tag == Tag::Svg || tag.is_svg_content();
 	if matches!(tag, Tag::SvgElement(SvgElement::Path)) && name.is("d") {
-		doc.nodes[node].style.cache.svg_path_hint.take();
+		doc.nodes[node].style.svg_path_hint.take();
 	}
 	if tag.is_text_field() && (name.is("placeholder") || name.is("type")) {
 		// The placeholder is laid out as the field's text, and a password's
@@ -2410,7 +2423,7 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		name.is("title") || name.is("lang") || name.is("dir") || name.text().starts_with("aria-");
 	if (!metadata && !svg) || doc.styles.deps.tests_attr(doc, node, name) {
 		doc.mark_style(node);
-	} else if [&doc.nodes[node].style.before, &doc.nodes[node].style.after]
+	} else if [&doc.nodes[node].style.pseudo.before, &doc.nodes[node].style.pseudo.after]
 		.into_iter()
 		.flatten()
 		.any(|s| {
@@ -2548,7 +2561,7 @@ fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<us
 	let (fresh, root) = match (tree, event) {
 		(Some(root), HasEvent::Entered) => (epoch, root),
 		(Some(root), HasEvent::Changed) => (seen.fresh, root),
-		(None, HasEvent::Entered) if !n.style.cache.styled => (epoch, node),
+		(None, HasEvent::Entered) if !n.style.styled => (epoch, node),
 		_ => (0, NodeId::default()),
 	};
 	doc.nodes[node].style.cache.has_seen =
@@ -2640,7 +2653,7 @@ fn apply_has_change(doc: &mut Document, node: NodeId, change: HasChange) {
 		return;
 	}
 	let top = doc.inclusive_ancestors(node).last().unwrap_or(node);
-	if top != doc.root() && !doc.nodes[top].style.cache.styled {
+	if top != doc.root() && !doc.nodes[top].style.styled {
 		return;
 	}
 	for (target, reach) in anchors {
@@ -2756,7 +2769,7 @@ fn untouched(doc: &Document, node: NodeId, pass: &Pass, walk: &Walk) -> bool {
 	// Text re-shares a replaced parent style; elements read only `recascade`.
 	(!pass.parent_changed || !n.is_text())
 		&& !walk.subjects_reach(cache)
-		&& cache.styled
+		&& n.style.styled
 		&& !cache.deferred
 		&& !cache.deferred_move
 		&& !cache.resume_animation
@@ -2788,14 +2801,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			|| pass.parent_changed
 			|| pass.full
 			|| flags.contains(Dirty::STYLE)
-			|| !n.style.cache.styled
+			|| !n.style.styled
 		{
 			sync_text(doc, node);
 		}
 		clear_style_flags(doc, node);
 		return None;
 	}
-	let styled = n.style.cache.styled;
+	let styled = n.style.styled;
 	let style_dirty = flags.contains(Dirty::STYLE) || !styled;
 	let animated = flags.contains(Dirty::ANIMATED);
 	let cascade_dirty = flags.contains(Dirty::CASCADE);
@@ -3171,7 +3184,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	{
 		root_length_basis_changed(doc, walk, &old);
 	}
-	doc.nodes[node].style.cache.styled = true;
+	doc.nodes[node].style.styled = true;
 	let none = doc.nodes[node]
 		.style
 		.computed
@@ -3192,7 +3205,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// Generated children exist only for the pseudo-elements styled at the
 	// last synchronization: a host with none before or after has nothing to
 	// synchronize (no child list to search).
-	let generated = |s: &NodeStyle| s.before.is_some() || s.after.is_some() || s.marker.is_some();
+	let generated = |s: &NodeStyle| {
+		s.pseudo.before.is_some() || s.pseudo.after.is_some() || s.pseudo.marker.is_some()
+	};
 	let vars_only = change.inherit && !change.vars.is_empty() && change.prune == Some([0; WORDS]);
 	let pseudo_needs_vars = |doc: &Document| {
 		let n = &doc.nodes[node];
@@ -3607,7 +3622,10 @@ pub(crate) fn child_inserted(nodes: &mut Nodes, parent: NodeId, child: NodeId, i
 		.classes
 		.iter()
 		.fold(n.style.cache.subtree_classes, |bits, c| bits | c.bit());
-	n.style.cache.subtree_classes = bits;
+	// Text nodes have no classes: they keep no cache.
+	if n.style.cache.subtree_classes != bits {
+		n.style.cache.subtree_classes = bits;
+	}
 	include_classes(nodes, parent, bits);
 	let cache = &mut nodes[parent].style.cache;
 	cache.dirty_from = cache.dirty_from.min(index);
@@ -3715,13 +3733,13 @@ fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut stencil_hash::ContentHas
 /// host's pseudo-element style; returns the frame entering its children.
 fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool) -> Option<Frame> {
 	let n = &doc.nodes[node];
-	let styled = n.style.cache.styled;
+	let styled = n.style.styled;
 	let source = n.parent.and_then(|host| {
 		let host = &doc.nodes[host].style;
 		match n.pseudo {
-			Some(PseudoElement::Before) => host.before.clone(),
-			Some(PseudoElement::After) => host.after.clone(),
-			Some(PseudoElement::Marker) => host.marker.clone(),
+			Some(PseudoElement::Before) => host.pseudo.before.clone(),
+			Some(PseudoElement::After) => host.pseudo.after.clone(),
+			Some(PseudoElement::Marker) => host.pseudo.marker.clone(),
 			_ => None,
 		}
 	});
@@ -3743,7 +3761,7 @@ fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool)
 		anim::style_changed(doc, node, None, &new);
 	}
 	let change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
-	doc.nodes[node].style.cache.styled = true;
+	doc.nodes[node].style.styled = true;
 	let pass = Pass {
 		full:           pass.full,
 		rematch:        false,
@@ -3764,7 +3782,7 @@ fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool)
 /// it can change reaches descendants, layout or a still pointer.
 pub(crate) fn repaint_overlay(doc: &mut Document, node: NodeId) -> bool {
 	let n = &doc.nodes[node];
-	if !n.style.cache.styled
+	if !n.style.styled
 		|| n.is_text()
 		|| n
 			.dirty
@@ -3917,7 +3935,7 @@ fn sync_text(doc: &mut Document, node: NodeId) {
 	let n = &mut doc.nodes[node];
 	n.style.base = Rc::clone(&style);
 	n.style.computed = style;
-	n.style.cache.styled = true;
+	n.style.styled = true;
 }
 
 /// Applies the animation overlay onto the base style, stores the result and
@@ -4476,19 +4494,10 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		&& host.is(Property::Display, Keyword::ListItem)
 		&& !host.is(Property::ListStyleType, Keyword::None);
 	if !has_pseudo_rules && !list_marker {
-		let style = &mut doc.nodes[node].style;
-		let highlights_changed = style.spelling_error.is_some() || !style.highlights.is_empty();
-		let scrollbar_changed = style.hide_scrollbar;
-		style.before = None;
-		style.after = None;
-		style.marker = None;
-		style.placeholder = None;
-		style.selection = None;
-		style.spelling_error = None;
-		if !style.highlights.is_empty() {
-			style.highlights = Box::default();
-		}
-		style.hide_scrollbar = false;
+		let pseudo = &mut doc.nodes[node].style.pseudo;
+		let highlights_changed = pseudo.spelling_error.is_some() || !pseudo.highlights.is_empty();
+		let scrollbar_changed = pseudo.hide_scrollbar;
+		*pseudo = crate::lazy::Lazy::default();
 		if scrollbar_changed || highlights_changed {
 			doc.mark_repaint(node);
 		}
@@ -4520,8 +4529,8 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let host_flex = is_flex_or_grid(&host);
 	let content_box = |kind: PseudoElement| {
 		let old_values = match kind {
-			PseudoElement::Before => n.style.before.as_deref(),
-			PseudoElement::After => n.style.after.as_deref(),
+			PseudoElement::Before => n.style.pseudo.before.as_deref(),
+			PseudoElement::After => n.style.pseudo.after.as_deref(),
 			_ => None,
 		}
 		.map(|s| &s.values);
@@ -4534,7 +4543,9 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let marker = (rendered
 		&& host.is(Property::Display, Keyword::ListItem)
 		&& !host.is(Property::ListStyleType, Keyword::None))
-	.then(|| run(PseudoElement::Marker, &host, false, n.style.marker.as_deref().map(|s| &s.values)));
+	.then(|| {
+		run(PseudoElement::Marker, &host, false, n.style.pseudo.marker.as_deref().map(|s| &s.values))
+	});
 	let field = n.tag().is_some_and(Tag::is_text_field);
 	let placeholder = (field
 		&& rules_for(matched, PseudoElement::Placeholder)
@@ -4545,7 +4556,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			PseudoElement::Placeholder,
 			&host,
 			false,
-			n.style.placeholder.as_deref().map(|s| &s.values),
+			n.style.pseudo.placeholder.as_deref().map(|s| &s.values),
 		)
 	});
 	// Highlight pseudo-elements paint only in text fields: their spelling
@@ -4562,7 +4573,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			.is_some())
 	.then(|| {
 		let kind = PseudoElement::SpellingError;
-		let old = n.style.spelling_error.as_deref().map(|s| &s.values);
+		let old = n.style.pseudo.spelling_error.as_deref().map(|s| &s.values);
 		let mut style = run(kind, &host, false, old);
 		if !declares(kind, &[Property::TextDecorationColor, Property::TextDecoration]) {
 			let red = Value::Color(crate::input::spelling::MARK_COLOR);
@@ -4579,6 +4590,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			{
 				let old = n
 					.style
+					.pseudo
 					.highlights
 					.iter()
 					.find(|(h, _)| *h == name)
@@ -4635,7 +4647,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			style.vars = Rc::clone(&styles.initial.vars);
 			let style = n
 				.parent
-				.and_then(|p| doc.nodes[p].style.selection.clone())
+				.and_then(|p| doc.nodes[p].style.pseudo.selection.clone())
 				.filter(|s| **s == style)
 				.unwrap_or_else(|| Rc::new(style));
 			fresh_selection = Some((key, Rc::clone(&style)));
@@ -4647,7 +4659,28 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	if let Some((key, style)) = fresh_selection {
 		doc.styles.cache_selection(key, &host.vars, style);
 	}
-	let style = &mut doc.nodes[node].style;
+	let pseudo = &mut doc.nodes[node].style.pseudo;
+	if before.is_none()
+		&& after.is_none()
+		&& marker.is_none()
+		&& placeholder.is_none()
+		&& selection.is_none()
+		&& spelling_error.is_none()
+		&& highlights.is_empty()
+		&& !hide_scrollbar
+	{
+		// No pseudo-element styles: the element drops its box, if any.
+		if pseudo.held_mut().is_some() {
+			let highlights_changed = pseudo.spelling_error.is_some() || !pseudo.highlights.is_empty();
+			let scrollbar_changed = pseudo.hide_scrollbar;
+			*pseudo = crate::lazy::Lazy::default();
+			if scrollbar_changed || highlights_changed {
+				doc.mark_repaint(node);
+			}
+		}
+		return;
+	}
+	let style = &mut **pseudo;
 	style.before = keep_equal(style.before.as_ref(), before);
 	style.after = keep_equal(style.after.as_ref(), after);
 	style.marker = keep_equal(style.marker.as_ref(), marker);
@@ -4690,10 +4723,17 @@ fn pseudo_reads_viewport(s: &NodeStyle) -> bool {
 }
 
 fn pseudo_styles(s: &NodeStyle) -> impl Iterator<Item = &ComputedStyle> {
-	[&s.before, &s.after, &s.marker, &s.placeholder, &s.selection, &s.spelling_error]
-		.into_iter()
-		.filter_map(|style| style.as_deref())
-		.chain(s.highlights.iter().map(|(_, style)| &**style))
+	[
+		&s.pseudo.before,
+		&s.pseudo.after,
+		&s.pseudo.marker,
+		&s.pseudo.placeholder,
+		&s.pseudo.selection,
+		&s.pseudo.spelling_error,
+	]
+	.into_iter()
+	.filter_map(|style| style.as_deref())
+	.chain(s.pseudo.highlights.iter().map(|(_, style)| &**style))
 }
 
 /// Creates, updates or removes the generated child nodes of `host` to match
@@ -4701,9 +4741,9 @@ fn pseudo_styles(s: &NodeStyle) -> impl Iterator<Item = &ComputedStyle> {
 fn sync_generated(doc: &mut Document, host: NodeId) {
 	let style = &doc.nodes[host].style;
 	let wanted = [
-		(PseudoElement::Marker, style.marker.clone()),
-		(PseudoElement::Before, style.before.clone()),
-		(PseudoElement::After, style.after.clone()),
+		(PseudoElement::Marker, style.pseudo.marker.clone()),
+		(PseudoElement::Before, style.pseudo.before.clone()),
+		(PseudoElement::After, style.pseudo.after.clone()),
 	];
 	for (kind, style) in wanted {
 		let existing = find_generated(doc, host, kind);
@@ -5832,7 +5872,7 @@ mod incremental {
 		let front = doc.create(Tag::Div);
 		doc.insert_before(list, front, Some(rows[1]));
 		assert_eq!(px(&mut doc, deep, Property::MarginLeft), 1.0, "below a late child");
-		assert!(doc.node(front).style.cache.styled, "the inserted one too");
+		assert!(doc.node(front).style.styled, "the inserted one too");
 		doc.style(rows[7]).set(Property::Top, 3.0);
 		doc.remove(rows[1]);
 		doc.remove(rows[3]);

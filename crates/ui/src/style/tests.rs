@@ -222,24 +222,28 @@ fn text_fields_get_spelling_error_and_custom_highlight_styles() {
 	let div = el(&mut doc, body, Tag::Div, "");
 	restyle(&mut doc);
 	let styles = &doc.node(field).style;
-	assert!(styles.spelling_error.is_none(), "no rule, no style: the marks keep the default red");
+	assert!(
+		styles.pseudo.spelling_error.is_none(),
+		"no rule, no style: the marks keep the default red"
+	);
 	let tag = crate::css::HighlightName::new("tag");
 	let chip = crate::css::HighlightName::new("chip");
-	let names: Vec<_> = styles.highlights.iter().map(|(h, _)| *h).collect();
+	let names: Vec<_> = styles.pseudo.highlights.iter().map(|(h, _)| *h).collect();
 	assert_eq!(names, [tag, chip]);
-	let tag_style = &styles.highlights[0].1;
+	let tag_style = &styles.pseudo.highlights[0].1;
 	assert_eq!(rgba(tag_style.color(Property::Color))[2], 7, "vars come from the field");
-	let chip_style = &styles.highlights[1].1;
+	let chip_style = &styles.pseudo.highlights[1].1;
 	assert!(chip_style.is(Property::Color, Keyword::CurrentColor), "unset: the text's own color");
 	assert_eq!(rgba(chip_style.color(Property::BackgroundColor))[1], 5);
-	assert!(doc.node(plain).style.highlights.is_empty());
-	assert!(doc.node(div).style.highlights.is_empty(), "only text fields paint highlights");
+	assert!(doc.node(plain).style.pseudo.highlights.is_empty());
+	assert!(doc.node(div).style.pseudo.highlights.is_empty(), "only text fields paint highlights");
 
 	doc.add_class(plain, "red");
 	restyle(&mut doc);
 	let spelling = doc
 		.node(plain)
 		.style
+		.pseudo
 		.spelling_error
 		.clone()
 		.expect("a ::spelling-error style");
@@ -249,6 +253,7 @@ fn text_fields_get_spelling_error_and_custom_highlight_styles() {
 	let spelling = doc
 		.node(field)
 		.style
+		.pseudo
 		.spelling_error
 		.clone()
 		.expect("a ::spelling-error style");
@@ -1630,10 +1635,11 @@ fn page_stylesheet_styles_nav_row() {
 
 	let side = style(&mut doc, sidebar);
 	assert_eq!(px(&side, Property::Width), 224.0, "800px viewport matches max-width:1360px");
-	assert!(doc.node(sidebar).style.hide_scrollbar);
+	assert!(doc.node(sidebar).style.pseudo.hide_scrollbar);
 	let selection = doc
 		.node(body)
 		.style
+		.pseudo
 		.selection
 		.clone()
 		.expect("::selection style");
@@ -1658,7 +1664,7 @@ fn selection_styles_follow_vars_without_retaining_old_ones() {
 	);
 	let body = doc.body();
 	let selection = |doc: &Document, node: NodeId| {
-		let style = doc.node(node).style.selection.as_ref();
+		let style = doc.node(node).style.pseudo.selection.as_ref();
 		rgba(
 			style
 				.expect("::selection style")
@@ -1710,6 +1716,7 @@ fn pseudo_elements_pick_light_dark_by_the_originating_scheme() {
 		rgba(
 			doc.node(node)
 				.style
+				.pseudo
 				.selection
 				.as_ref()
 				.unwrap()
@@ -3675,7 +3682,7 @@ fn deferred_reads_resolve_nested_roots_and_resume_deferral() {
 	doc.set_retention(outer, DEFERRED);
 	doc.set_retention(inner, DEFERRED);
 	doc.update(doc.now);
-	assert!(!doc.node(leaf).style.cache.styled);
+	assert!(!doc.node(leaf).style.styled);
 	let generation = doc.generation();
 	doc.resolve_styles(leaf);
 	assert_eq!(doc.generation(), generation, "a demand read is not a DOM change");
@@ -4476,13 +4483,13 @@ fn inline_writes_recascade_without_rematching() {
 	doc.style(host).set(Property::Top, 1.0);
 	restyle(&mut doc);
 	let matched = doc.node(host).style.cache.matched.as_ptr();
-	let Some(before) = doc.node(host).style.before.clone() else {
+	let Some(before) = doc.node(host).style.pseudo.before.clone() else {
 		panic!("::before generates a box");
 	};
 	doc.style(host).set(Property::Top, 2.0);
 	assert_eq!(px(&style(&mut doc, host), Property::Top), 2.0);
 	assert_eq!(doc.node(host).style.cache.matched.as_ptr(), matched, "no re-match");
-	let Some(kept) = doc.node(host).style.before.clone() else {
+	let Some(kept) = doc.node(host).style.pseudo.before.clone() else {
 		panic!("::before still generates a box");
 	};
 	assert!(Rc::ptr_eq(&kept, &before), "a non-inherited change keeps the pseudo-element style");

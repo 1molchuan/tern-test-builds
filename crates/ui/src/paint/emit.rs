@@ -2239,7 +2239,7 @@ impl<'a> Emitter<'a> {
 		let n = self.doc.node(node);
 		let l = &n.layout;
 		let mut r = gfx::Rect::new(0.0, 0.0, l.width, l.height);
-		for inline in l.inline.iter().chain(&l.anonymous) {
+		for inline in l.inline.as_deref().into_iter().chain(&l.anonymous) {
 			let p = &inline.paragraph;
 			let w = p
 				.lines
@@ -2966,7 +2966,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 	if let Some(shape) = super::filters::source_bounds(n, l.width, l.height) {
 		r = r.union(&shape);
 	}
-	for inline in l.inline.iter().chain(&l.anonymous) {
+	for inline in l.inline.as_deref().into_iter().chain(&l.anonymous) {
 		r = r.union(&inline.paint_bounds());
 	}
 	let axes = look.clip();

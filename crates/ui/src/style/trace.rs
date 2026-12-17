@@ -567,14 +567,16 @@ impl Document {
 			// first rule matched.
 			let style = &self.nodes[element].style;
 			let has = |kind: PseudoElement| match kind {
-				PseudoElement::Before => style.before.is_some(),
-				PseudoElement::After => style.after.is_some(),
-				PseudoElement::Marker => style.marker.is_some(),
-				PseudoElement::Placeholder => style.placeholder.is_some(),
-				PseudoElement::Selection => style.selection.is_some(),
-				PseudoElement::WebkitScrollbar => style.hide_scrollbar,
-				PseudoElement::SpellingError => style.spelling_error.is_some(),
-				PseudoElement::Highlight(name) => style.highlights.iter().any(|(h, _)| *h == name),
+				PseudoElement::Before => style.pseudo.before.is_some(),
+				PseudoElement::After => style.pseudo.after.is_some(),
+				PseudoElement::Marker => style.pseudo.marker.is_some(),
+				PseudoElement::Placeholder => style.pseudo.placeholder.is_some(),
+				PseudoElement::Selection => style.pseudo.selection.is_some(),
+				PseudoElement::WebkitScrollbar => style.pseudo.hide_scrollbar,
+				PseudoElement::SpellingError => style.pseudo.spelling_error.is_some(),
+				PseudoElement::Highlight(name) => {
+					style.pseudo.highlights.iter().any(|(h, _)| *h == name)
+				},
 			};
 			let mut kinds: Vec<PseudoElement> = Vec::new();
 			for kind in matched.iter().filter_map(|m| m.pseudo) {

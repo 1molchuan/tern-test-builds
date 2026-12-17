@@ -105,7 +105,7 @@ pub(super) fn resizer(doc: &Document, node: NodeId, g: &BoxGeom) -> Option<Resiz
 pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2] {
 	let n = doc.node(node);
 	let style = &*n.style.computed;
-	if n.style.hide_scrollbar || style.is(Property::ScrollbarWidth, Keyword::None) {
+	if n.style.pseudo.hide_scrollbar || style.is(Property::ScrollbarWidth, Keyword::None) {
 		return [None; 2];
 	}
 	let pb = g.padding_box();

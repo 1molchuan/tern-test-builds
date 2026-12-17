@@ -801,10 +801,13 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 	if !current {
 		paragraphs.reserve_exact(count.saturating_sub(paragraphs.len()));
 		paragraphs.resize_with(count, ParagraphInfo::default);
-		for (info, inline) in paragraphs
-			.iter_mut()
-			.zip(n.layout.inline.iter().chain(&n.layout.anonymous))
-		{
+		for (info, inline) in paragraphs.iter_mut().zip(
+			n.layout
+				.inline
+				.as_deref()
+				.into_iter()
+				.chain(&n.layout.anonymous),
+		) {
 			info.update(doc, root, inline);
 		}
 		*inline_revision = n.layout.inline_revision;
@@ -914,7 +917,8 @@ pub fn paint_inline(
 	for ((inline, info), baked) in n
 		.layout
 		.inline
-		.iter()
+		.as_deref()
+		.into_iter()
 		.chain(&n.layout.anonymous)
 		.zip(&cache.paragraphs)
 		.zip(paints.iter_mut())
@@ -962,7 +966,8 @@ pub fn may_paint(
 	let cache = prepared(doc, root, true);
 	n.layout
 		.inline
-		.iter()
+		.as_deref()
+		.into_iter()
 		.chain(&n.layout.anonymous)
 		.zip(&cache.paragraphs)
 		.any(|(inline, info)| info.shows(by + inline.origin[1], view))
@@ -983,7 +988,8 @@ pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
 	for (inline, info) in n
 		.layout
 		.inline
-		.iter()
+		.as_deref()
+		.into_iter()
 		.chain(&n.layout.anonymous)
 		.zip(&cache.paragraphs)
 	{
@@ -1015,7 +1021,8 @@ pub(super) fn effect_extent(doc: &Document, root: NodeId) -> Option<gfx::Rect> {
 	let cache = prepared(doc, root, true);
 	n.layout
 		.inline
-		.iter()
+		.as_deref()
+		.into_iter()
 		.chain(&n.layout.anonymous)
 		.zip(&cache.paragraphs)
 		.filter(|(_, info)| info.effect_outsets != gfx::Insets::ZERO && info.top <= info.bottom)
@@ -1066,7 +1073,8 @@ pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: gfx::Vec2) ->
 	for (inline, info) in n
 		.layout
 		.inline
-		.iter()
+		.as_deref()
+		.into_iter()
 		.chain(&n.layout.anonymous)
 		.zip(&cache.paragraphs)
 	{
@@ -2163,7 +2171,7 @@ impl<'a> FieldAtoms<'a> {
 	/// style of theirs changes how they paint.
 	fn of(doc: &'a Document, root: NodeId) -> Option<Self> {
 		let n = doc.node(root);
-		if !n.tag().is_some_and(Tag::is_text_field) || n.style.highlights.is_empty() {
+		if !n.tag().is_some_and(Tag::is_text_field) || n.style.pseudo.highlights.is_empty() {
 			return None;
 		}
 		let atoms = doc.field_highlights(root);
@@ -2172,6 +2180,7 @@ impl<'a> FieldAtoms<'a> {
 			.map(|atom| {
 				let Some((_, style)) = n
 					.style
+					.pseudo
 					.highlights
 					.iter()
 					.find(|(h, _)| *h == atom.highlight)
@@ -2270,7 +2279,13 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 		let relative = doc.relative_origin(holder, anchor);
 		let geom = BoxGeom::of(doc, holder, relative, stencil_math::Vec2::ZERO, doc.scale);
 		let n = doc.node(holder);
-		for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
+		for inline in n
+			.layout
+			.inline
+			.as_deref()
+			.into_iter()
+			.chain(&n.layout.anonymous)
+		{
 			for line in &inline.paragraph.lines {
 				for run in &line.runs {
 					let Some(&span) = inline.spans.get(run.span as usize) else {
@@ -2384,6 +2399,7 @@ fn span_color(doc: &Document, root: NodeId, span: NodeId, style: &ComputedStyle)
 	if span == root && showing_placeholder(doc, root) {
 		doc.node(root)
 			.style
+			.pseudo
 			.placeholder
 			.as_ref()
 			.map_or_else(|| color.fade(0.5), |p| p.color(Property::Color))
@@ -2672,6 +2688,7 @@ const fn slice(geo: &mut BoxGeom, vertical: bool, start: bool, end: bool) {
 fn selection_color(e: &Emitter<'_>, el: NodeId) -> Rgba {
 	let n = e.doc.node(el);
 	n.style
+		.pseudo
 		.selection
 		.as_ref()
 		.map(|s| s.color(Property::BackgroundColor))
@@ -2753,6 +2770,7 @@ fn spelling_marks(
 	let style = &*n.style.computed;
 	let color = n
 		.style
+		.pseudo
 		.spelling_error
 		.as_ref()
 		.map_or(input::spelling::MARK_COLOR, |s| s.color(Property::TextDecorationColor));

@@ -1051,7 +1051,7 @@ impl HasAnchors {
 		{
 			return true;
 		}
-		let cache = &parent.style.cache.has_anchor_children;
+		let cache = &parent.style.has_anchor_children;
 		let (revision, any) = cache.get();
 		if revision == self.revision {
 			return any;
@@ -1406,7 +1406,7 @@ impl AncestorDeps {
 	/// changed child.
 	pub(super) fn note_has_child(&self, parent: &Node, child: &Node) {
 		let anchors = &self.has_beside;
-		let cache = &parent.style.cache.has_anchor_children;
+		let cache = &parent.style.has_anchor_children;
 		if anchors.any && cache.get() == (anchors.revision, false) && anchors.keyed(child) {
 			cache.set((anchors.revision, true));
 		}

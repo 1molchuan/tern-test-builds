@@ -284,7 +284,7 @@ fn extent(doc: &Document, plan: &Plan, at: usize) -> Extent {
 		Span { lo: Vec2::ZERO, hi: Vec2::new(l.width, l.height) }
 	};
 	let scroll = n.painted_scroll(doc.scale);
-	for inline in l.inline.iter().chain(&l.anonymous) {
+	for inline in l.inline.as_deref().into_iter().chain(&l.anonymous) {
 		rect = unite(rect, stops(inline, scroll));
 	}
 	let origin = plan.geos[geo as usize].origin;

@@ -127,7 +127,7 @@ pub struct NodeLayout {
 	/// elements do not).
 	pub has_box: bool,
 	/// Inline content, when this node is an inline formatting context root.
-	pub inline: Option<InlineLayout>,
+	pub inline: Option<Box<InlineLayout>>,
 	/// Inline formatting contexts of anonymous boxes owned by this node, in
 	/// document order (origins relative to this node's border box).
 	pub anonymous: Vec<InlineLayout>,
@@ -404,7 +404,12 @@ pub fn inline_layout(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLay
 	let n = &doc.nodes.get(node)?.layout;
 	let owner = n.parent?;
 	let l = &doc.nodes.get(owner)?.layout;
-	let ifc = l.inline.iter().chain(&l.anonymous).nth(n.ifc as usize)?;
+	let ifc = l
+		.inline
+		.as_deref()
+		.into_iter()
+		.chain(&l.anonymous)
+		.nth(n.ifc as usize)?;
 	ifc.contains(node).then_some((owner, ifc))
 }
 
@@ -540,7 +545,13 @@ impl Document {
 			{
 				return false;
 			}
-			for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
+			for inline in n
+				.layout
+				.inline
+				.as_deref()
+				.into_iter()
+				.chain(&n.layout.anonymous)
+			{
 				if !usable(id, inline) {
 					return false;
 				}

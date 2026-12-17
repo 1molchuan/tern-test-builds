@@ -482,7 +482,7 @@ impl Sig {
 			has_box: n.layout.has_box,
 			skipped: n.layout.skipped(),
 			parent: layout::layout_parent(doc, node),
-			hide_scrollbar: n.style.hide_scrollbar,
+			hide_scrollbar: n.style.pseudo.hide_scrollbar,
 			// Hidden and clip share Look's clip/scroll bits, but only hidden
 			// is a sticky scrollport. A change must patch and reindex the
 			// descendant dependencies, not merely replay their old inputs.
@@ -1400,8 +1400,8 @@ pub fn box_children(doc: &Document, node: NodeId) -> &[NodeId] {
 
 /// Whether box `n`, whose style looks like `look`, may show an overlay
 /// scrollbar: it scrolls along an axis and its scrollbars are not hidden.
-pub(super) const fn scrollable(n: &Node, look: &Look) -> bool {
-	!n.style.hide_scrollbar && !look.no_scrollbar() && look.scrolls()
+pub(super) fn scrollable(n: &Node, look: &Look) -> bool {
+	!n.style.pseudo.hide_scrollbar && !look.no_scrollbar() && look.scrolls()
 }
 
 /// Whether the overlay scrollbar item of scrollable box `n` is needed: it
