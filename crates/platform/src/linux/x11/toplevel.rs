@@ -128,7 +128,8 @@ pub struct Toplevel {
 	/// Position on the screen in pixels, from the window manager's
 	/// synthetic configures.
 	origin:       Cell<(i32, i32)>,
-	/// When the latest frame started (host clock).
+	/// The refresh the latest frame started on (host clock; see
+	/// [`crate::refresh_slot`]).
 	last_frame:   Cell<f64>,
 	/// Seconds between refreshes of the monitor it is on.
 	period:       Cell<f64>,
@@ -685,8 +686,11 @@ impl Toplevel {
 
 	/// A frame starts at `start`. Returns the refresh period.
 	pub fn begin_frame(&self, _win: &Win, start: f64) -> f64 {
-		self.last_frame.set(start);
-		self.period.get()
+		let period = self.period.get();
+		self
+			.last_frame
+			.set(crate::refresh_slot(self.last_frame.get(), start, period));
+		period
 	}
 
 	/// The frame ran: a window manager waiting for a resize to be drawn

@@ -25,6 +25,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### Linux
+
+- Animations and scrolling ran at about 58 frames per second instead of 60 on X11
+
 #### iOS & Android
 
 - Swiping over a Files block's items scrolls it instead of dragging a file away

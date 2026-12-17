@@ -864,6 +864,20 @@ pub(crate) fn refreshes_per_frame(display_hz: f64, hz: Option<f64>) -> u32 {
 	((display_hz / hz - 1e-3).ceil() as u32).max(1)
 }
 
+/// The refresh a timer-paced frame starting at `start` belongs to, on the
+/// grid of refreshes the frame before it began at `last`: the grid point
+/// nearest `start` (`start` itself for the first frame or an unknown
+/// period). Counting the next frame from there instead of from `start` keeps
+/// timer wake-up latency from adding up frame after frame (half a
+/// millisecond a frame turns 60 Hz into 58 fps).
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) fn refresh_slot(last: f64, start: f64, period: f64) -> f64 {
+	if !last.is_finite() || !period.is_finite() || period <= 0.0 || start < last {
+		return start;
+	}
+	((start - last) / period).round().mul_add(period, last)
+}
+
 /// Main-thread frame spacing on hosts whose display callback may run even
 /// when the next frame is not due. All times are seconds on the host clock.
 #[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "android", wasm))]
@@ -1036,7 +1050,28 @@ pub fn run(canvas: web_sys::HtmlCanvasElement, options: WindowOptions, app: impl
 
 #[cfg(test)]
 mod frame_rate_tests {
-	use super::{FrameGate, refreshes_per_frame};
+	use super::{FrameGate, refresh_slot, refreshes_per_frame};
+
+	#[test]
+	fn late_timer_wakes_stay_on_the_refresh_grid() {
+		let period = 1.0 / 60.0;
+		let mut last = 10.0;
+		for _ in 0..600 {
+			// The timer wakes half a millisecond after the frame is due.
+			last = refresh_slot(last, last + period + 0.0005, period);
+		}
+		assert!((last - 600.0f64.mul_add(period, 10.0)).abs() < 1e-9, "drifted to {last}");
+		// A frame that overran, or ran after an idle gap, takes the nearest
+		// refresh: never more than half a period from its start.
+		assert!(
+			(refresh_slot(10.0, 1.7f64.mul_add(period, 10.0), period) - 2.0f64.mul_add(period, 10.0))
+				.abs()
+				< 1e-9
+		);
+		assert!((refresh_slot(10.0, 25.0, period) - 25.0).abs() <= period / 2.0);
+		assert_eq!(refresh_slot(f64::NEG_INFINITY, 3.0, period), 3.0, "first frame");
+		assert_eq!(refresh_slot(10.0, 11.0, 0.0), 11.0, "unknown refresh");
+	}
 
 	#[test]
 	fn limits_divide_display_refreshes_and_fall_back_when_unknown() {
