@@ -68,6 +68,7 @@ mod outline;
 mod raster;
 mod registrations;
 mod shape;
+mod spaces;
 
 #[cfg(coretext)]
 pub use backend::prefetch_families;

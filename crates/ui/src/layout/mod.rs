@@ -325,6 +325,8 @@ pub struct LayoutState {
 	viewport:      Size,
 	/// The `calc()` expressions behind converted styles' handles.
 	calcs:         convert::Calcs,
+	/// Converted styles recent boxes share ([`tree::SharedStyle`]).
+	shared:        tree::StyleShare,
 }
 
 impl LayoutState {

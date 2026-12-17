@@ -1798,7 +1798,10 @@ impl<D: Doc> DocWindow<D> {
 
 	/// [`perf::Perf::turn`]; the launch turning interactive tells the host
 	/// (macOS installs the app icon then, off the first frame's path; macOS
-	/// and Windows start the web views' host process a moment later).
+	/// and Windows start the web views' host process a moment later) and, on
+	/// the process's first launch with glibc's allocator, hands what the
+	/// launch freed back to the system, off the main thread
+	/// ([`stencil_sys::memory::release_free_heap`]).
 	#[cfg_attr(
 		not(any(target_os = "macos", windows)),
 		expect(
@@ -1810,6 +1813,15 @@ impl<D: Doc> DocWindow<D> {
 		if matches!(self.setup, Setup::Done) && self.perf.turn() {
 			#[cfg(desktop)]
 			stencil_trace::freeze::watch();
+			#[cfg(all(target_os = "linux", target_env = "gnu"))]
+			{
+				// Once per process: the heap is the process's, not the window's.
+				static TRIMMED: std::sync::Once = std::sync::Once::new();
+				TRIMMED.call_once(|| {
+					stencil_thread::pool(stencil_thread::Qos::Utility)
+						.spawn(stencil_sys::memory::release_free_heap);
+				});
+			}
 			#[cfg(any(target_os = "macos", windows))]
 			host.launched();
 		}

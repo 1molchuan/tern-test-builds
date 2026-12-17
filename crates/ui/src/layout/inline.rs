@@ -24,6 +24,13 @@ use crate::{
 /// Most paragraph layouts cached per anonymous box (one per width constraint).
 const MAX_RESULTS: usize = 4;
 
+/// Whether a paragraph cache key (`f32::to_bits` of the width, `None`
+/// unbounded) lays out at an intrinsic size: max-content or min-content
+/// (zero wide), not a definite width.
+fn intrinsic(key: Option<u32>) -> bool {
+	key.is_none_or(|bits| f32::from_bits(bits) == 0.0)
+}
+
 /// An inline element's span range and box edges inside an IFC.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct InlineElement {
@@ -263,6 +270,8 @@ impl AnonBox {
 			// `results` hold.
 			self.items = items;
 		} else {
+			// Most runs hold a strut and one text: keep no room for more.
+			self.items.shrink_to_fit();
 			self.shaped = None;
 			self.results.clear();
 		}
@@ -434,6 +443,12 @@ impl AnonBox {
 			.shaped
 			.get_or_insert_with(|| text::shape(fonts, &self.items, &self.para));
 		let paragraph = text::layout_shaped(fonts, shaped, &self.items, limit, &self.para);
+		// The intrinsic layouts (max- and min-content) answer every pass that
+		// measures the box; a definite width's goes stale with the next one,
+		// as a box is resized: keep the newest of those alone.
+		if !intrinsic(key) {
+			self.results.retain(|&(k, _)| intrinsic(k));
+		}
 		if self.results.len() >= MAX_RESULTS {
 			self.results.remove(0);
 		}
@@ -760,7 +775,7 @@ impl Tree<'_> {
 			},
 			Kind::Input if self.doc.nodes[node].tag() == Some(Tag::Textarea) => None,
 			Kind::Input => {
-				let field = data.input.as_ref()?;
+				let field = data.engine.input.as_ref()?;
 				let b = edges(cs, BORDER, basis);
 				let p = edges(cs, PADDING, basis);
 				let content = height - b.vertical() - p.vertical();

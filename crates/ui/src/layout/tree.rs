@@ -80,6 +80,80 @@ unsafe impl Sync for Empty {}
 /// The state every node without its own reads.
 static EMPTY: Empty = Empty(BoxData::EMPTY);
 
+/// What a [`SharedStyle`] without a style of its own reads as.
+static DEFAULT_STYLE: Style = Style::DEFAULT;
+
+/// A box's converted layout style, shared with the other boxes whose styles
+/// convert alike ([`StyleShare`]): the rows of a list, the cells of a grid
+/// hold one style between them instead of a copy each. Without one (text,
+/// inline and never converted boxes) it reads as [`Style::DEFAULT`].
+#[derive(Clone, Debug, Default)]
+pub(super) struct SharedStyle(Option<Rc<Style>>);
+
+impl std::ops::Deref for SharedStyle {
+	type Target = Style;
+
+	fn deref(&self) -> &Style {
+		self.0.as_deref().unwrap_or(&DEFAULT_STYLE)
+	}
+}
+
+impl PartialEq for SharedStyle {
+	fn eq(&self, other: &Self) -> bool {
+		match (&self.0, &other.0) {
+			(Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
+			_ => **self == **other,
+		}
+	}
+}
+
+impl SharedStyle {
+	/// A style of its own, shared with no other box.
+	fn own(style: Style) -> Self {
+		Self(Some(Rc::new(style)))
+	}
+}
+
+/// The styles the most recently converted boxes took, which a box converting
+/// to an equal style shares ([`StyleShare::share`]): siblings and cousins
+/// styled by the same rules (list rows and their parts) convert alike one
+/// after another. Holds the styles while they are recent, at most
+/// [`StyleShare::RECENT`] of them, even after their boxes are gone.
+#[derive(Default)]
+pub(super) struct StyleShare {
+	recent: Vec<Rc<Style>>,
+	/// The slot the next new style takes once `recent` is full.
+	next:   usize,
+}
+
+impl StyleShare {
+	/// Styles kept for sharing.
+	const RECENT: usize = 16;
+
+	/// `style` as a box whose style was `old` holds it: `old` again when it
+	/// is equal, else a recent equal style, else `style` itself, kept for
+	/// the boxes converting next.
+	fn share(&mut self, style: Style, old: &SharedStyle) -> SharedStyle {
+		if **old == style {
+			return old.clone();
+		}
+		if style == DEFAULT_STYLE {
+			return SharedStyle::default();
+		}
+		if let Some(found) = self.recent.iter().rev().find(|s| ***s == style) {
+			return SharedStyle(Some(Rc::clone(found)));
+		}
+		let style = Rc::new(style);
+		if self.recent.len() < Self::RECENT {
+			self.recent.push(Rc::clone(&style));
+		} else {
+			self.recent[self.next] = Rc::clone(&style);
+			self.next = (self.next + 1) % Self::RECENT;
+		}
+		SharedStyle(Some(style))
+	}
+}
+
 impl std::ops::Deref for Slot {
 	type Target = BoxData;
 
@@ -104,7 +178,7 @@ impl Slot {
 impl BoxData {
 	/// The state of a node never laid out.
 	const EMPTY: Self = Self {
-		style:       Style::DEFAULT,
+		style:       SharedStyle(None),
 		calcs:       Vec::new(),
 		kind:        Kind::Hidden,
 		atomic:      false,
@@ -115,12 +189,11 @@ impl BoxData {
 		children:    Vec::new(),
 		anons:       Vec::new(),
 		out_of_flow: Vec::new(),
-		cache:       Cache::new(),
+		engine:      EngineSlot(None),
 		unrounded:   Layout::ZERO,
 		baseline:    None,
 		stamp:       0,
 		performed:   0,
-		last:        None,
 		measured:    false,
 		styled:      0,
 		built:       0,
@@ -129,7 +202,6 @@ impl BoxData {
 		escapes:     false,
 		placed:      false,
 		visible:     false,
-		input:       None,
 	};
 }
 
@@ -137,7 +209,7 @@ impl BoxData {
 #[derive(Clone, Debug, Default)]
 pub(super) struct BoxData {
 	/// Converted layout style.
-	pub style:       Style,
+	pub style:       SharedStyle,
 	/// The handles of the `calc()` expressions in `style`, which this box
 	/// owns ([`convert::Calcs`]).
 	pub calcs:       Vec<engine::Calc>,
@@ -160,8 +232,8 @@ pub(super) struct BoxData {
 	pub anons:       Vec<AnonKey>,
 	/// Boxes laid out after the flow: fixed descendants and outside markers.
 	pub out_of_flow: Vec<NodeId>,
-	/// Layout cache.
-	pub cache:       Cache,
+	/// What only a box the layout engine lays out holds.
+	pub engine:      EngineSlot,
 	/// Unrounded layout written by the algorithms.
 	pub unrounded:   Layout,
 	/// First baseline of the last full layout, from the border box's top:
@@ -172,12 +244,6 @@ pub(super) struct BoxData {
 	/// Pass of the last `PerformLayout` request recorded in `last`, or that
 	/// ended it, since this box's caches were last cleared.
 	pub performed:   u64,
-	/// The last `PerformLayout` request for this box and its output, which
-	/// a relayout boundary repeats ([`Tree::relayout_boundaries`]): of an
-	/// absolutely positioned box, any; of another, the one request that
-	/// fixed both its dimensions and is all it was asked since `measured`
-	/// was last reset ([`Tree::asked`]).
-	pub last:        Option<(LayoutInput, LayoutOutput)>,
 	/// Whether, since the chain of a change last ran through this box
 	/// ([`Self::forget`]), a request sized it by its content or it was laid
 	/// out for more than one request: its ancestors' cached layouts then
@@ -206,8 +272,81 @@ pub(super) struct BoxData {
 	pub placed:      bool,
 	/// Whether the node was reported as rendered.
 	pub visible:     bool,
+}
+
+/// The state of a box the layout engine lays out (a block, flex, grid, table
+/// or replaced box, a text field): text and inline content, laid out by the
+/// anonymous box of its formatting context, holds none.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Engine {
+	/// Layout cache.
+	pub cache: Cache,
+	/// The last `PerformLayout` request for this box and its output, which
+	/// a relayout boundary repeats ([`Tree::relayout_boundaries`]): of an
+	/// absolutely positioned box, any; of another, the one request that
+	/// fixed both its dimensions and is all it was asked since `measured`
+	/// was last reset ([`Tree::asked`]).
+	pub last:  Option<(LayoutInput, LayoutOutput)>,
 	/// Text-field content, shaped.
-	pub input:       Option<FieldText>,
+	pub input: Option<FieldText>,
+}
+
+impl Engine {
+	/// The state of a box never laid out.
+	const EMPTY: Self = Self { cache: Cache::new(), last: None, input: None };
+}
+
+/// A box's [`Engine`] state, allocated with its first write; until then it
+/// reads as [`Engine::EMPTY`].
+#[derive(Clone, Debug, Default)]
+pub(super) struct EngineSlot(Option<Box<Engine>>);
+
+/// What an [`EngineSlot`] without state reads as.
+struct EmptyEngine(Engine);
+
+// SAFETY: the one `EmptyEngine` is the immutable `EMPTY_ENGINE` below, built
+// from `Engine::EMPTY`, which holds no `Rc` (no field text) and no interior
+// mutability: sharing it between threads shares nothing thread-bound.
+unsafe impl Sync for EmptyEngine {}
+
+/// The state every box without its own reads.
+static EMPTY_ENGINE: EmptyEngine = EmptyEngine(Engine::EMPTY);
+
+impl std::ops::Deref for EngineSlot {
+	type Target = Engine;
+
+	fn deref(&self) -> &Engine {
+		self.0.as_deref().unwrap_or(&EMPTY_ENGINE.0)
+	}
+}
+
+impl std::ops::DerefMut for EngineSlot {
+	fn deref_mut(&mut self) -> &mut Engine {
+		self.0.get_or_insert_default()
+	}
+}
+
+impl EngineSlot {
+	/// Drops the cached results, allocating nothing where there are none.
+	fn clear_cache(&mut self) {
+		if let Some(engine) = &mut self.0 {
+			engine.cache.clear();
+		}
+	}
+
+	/// Forgets the last request, allocating nothing where there is none.
+	fn forget_last(&mut self) {
+		if let Some(engine) = &mut self.0 {
+			engine.last = None;
+		}
+	}
+
+	/// Drops the field text, allocating nothing where there is none.
+	fn clear_input(&mut self) {
+		if let Some(engine) = &mut self.0 {
+			engine.input = None;
+		}
+	}
 }
 
 impl BoxData {
@@ -215,10 +354,10 @@ impl BoxData {
 	/// it to its parent, which lays out again and asks anew. An absolutely
 	/// positioned box keeps its last request (its style says whether it is
 	/// a boundary).
-	const fn forget(&mut self) {
+	fn forget(&mut self) {
 		if !self.absolute {
 			self.measured = false;
-			self.last = None;
+			self.engine.forget_last();
 		}
 	}
 }
@@ -321,7 +460,7 @@ impl Tree<'_> {
 	/// Layout cache of `id`.
 	fn cache_mut(&mut self, id: engine::NodeId) -> &mut Cache {
 		match decode(id) {
-			Ref::Node(n) => &mut self.doc.nodes[n].layout.data.cache,
+			Ref::Node(n) => &mut self.doc.nodes[n].layout.data.engine.cache,
 			Ref::Anon(k) => &mut self.doc.layout.anon[k].cache,
 		}
 	}
@@ -592,19 +731,19 @@ impl Tree<'_> {
 		let data = &self.doc.nodes[n].layout.data;
 		match request.run_mode {
 			RunMode::PerformLayout => {
-				let same = data.last.is_none_or(|(last, _)| last == *request);
+				let same = data.engine.last.is_none_or(|(last, _)| last == *request);
 				let keeps = data.absolute || (!data.measured && fixed && same);
 				if keeps {
 					let data = &mut self.doc.nodes[n].layout.data;
 					data.performed = pass;
-					data.last = Some((*request, output));
-				} else if !data.measured || data.last.is_some() {
+					data.engine.last = Some((*request, output));
+				} else if !data.measured || data.engine.last.is_some() {
 					// No boundary any more; were it waiting to repeat its last
 					// request this pass, this layout stands for that.
 					let data = &mut self.doc.nodes[n].layout.data;
 					data.performed = pass;
 					data.measured = true;
-					data.last = None;
+					data.engine.last = None;
 				}
 			},
 			RunMode::ComputeSize => {
@@ -692,8 +831,8 @@ impl Tree<'_> {
 		// An imposed viewport size must not shrink mounted flex items, stretch
 		// grid rows or distribute main-axis free space. The cross axis is left
 		// untouched, so wrapping uses the real in-flow content width.
-		let style = &mut self.doc.nodes[n].layout.data.style;
-		let saved = (style.size, style.min_size, style.max_size);
+		let saved = self.doc.nodes[n].layout.data.style.clone();
+		let mut style = Style::clone(&saved);
 		if vertical {
 			style.size.height = Dimension::Auto;
 			style.min_size.height = LengthAuto::Auto;
@@ -703,6 +842,7 @@ impl Tree<'_> {
 			style.min_size.width = LengthAuto::Auto;
 			style.max_size.width = LengthAuto::Auto;
 		}
+		self.doc.nodes[n].layout.data.style = SharedStyle::own(style);
 		let mut natural_inputs = inputs;
 		if vertical {
 			natural_inputs.known_dimensions.height = None;
@@ -714,8 +854,7 @@ impl Tree<'_> {
 		// Virtual slots form their own boundary: mounted margins cannot escape
 		// into a parent's block formatting context.
 		let natural = self.container_layout(n, kind, natural_inputs, Bfc::Own);
-		let style = &mut self.doc.nodes[n].layout.data.style;
-		(style.size, style.min_size, style.max_size) = saved;
+		self.doc.nodes[n].layout.data.style = saved;
 
 		let calc = |c, basis| self.calc(c, basis);
 		let style = &self.doc.nodes[n].layout.data.style;
@@ -1091,6 +1230,7 @@ impl Tree<'_> {
 		let width = self.doc.nodes[n]
 			.layout
 			.data
+			.engine
 			.input
 			.as_ref()
 			.map_or(0.0, |field| field.natural);
@@ -1113,7 +1253,7 @@ impl Tree<'_> {
 	/// content's offsets. Reuses the shaped content while the field is clean
 	/// and the wrap width unchanged.
 	fn input_paragraph(&mut self, n: NodeId, wrap: Option<f32>) -> f32 {
-		if let Some(field) = &self.doc.nodes[n].layout.data.input
+		if let Some(field) = &self.doc.nodes[n].layout.data.engine.input
 			&& field.wrap == wrap
 		{
 			return field.line;
@@ -1216,7 +1356,7 @@ impl Tree<'_> {
 		} else {
 			paragraph.height
 		};
-		self.doc.nodes[n].layout.data.input =
+		self.doc.nodes[n].layout.data.engine.input =
 			Some(FieldText { paragraph: Rc::new(paragraph), line, wrap, cut, natural });
 		line
 	}
@@ -1764,6 +1904,7 @@ impl Tree<'_> {
 			let current = self.doc.nodes[n]
 				.layout
 				.data
+				.engine
 				.input
 				.as_ref()
 				.map(|field| field.cut);
@@ -1772,7 +1913,7 @@ impl Tree<'_> {
 			}
 		}
 		let nl = &self.doc.nodes[n].layout;
-		let Some(field) = &nl.data.input else {
+		let Some(field) = &nl.data.engine.input else {
 			return;
 		};
 		let paragraph = &field.paragraph;
@@ -1814,7 +1955,7 @@ impl Tree<'_> {
 	/// clamps its scroll offset into it.
 	fn emit_textarea(&mut self, n: NodeId, from_right: f32) {
 		let nl = &mut self.doc.nodes[n].layout;
-		let Some(field) = &nl.data.input else {
+		let Some(field) = &nl.data.engine.input else {
 			return;
 		};
 		let p = &field.paragraph;
@@ -2298,9 +2439,15 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	let (style, calcs) = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker)
 	{
 		doc.layout.calcs.release(&old);
-		(Style::DEFAULT, Vec::new())
+		(SharedStyle::default(), Vec::new())
 	} else {
-		convert::style(&cs, flags, doc.viewport, &mut doc.layout.calcs, &old)
+		let (style, calcs) = convert::style(&cs, flags, doc.viewport, &mut doc.layout.calcs, &old);
+		(
+			doc.layout
+				.shared
+				.share(style, &doc.nodes[n].layout.data.style),
+			calcs,
+		)
 	};
 	if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
 		&& let Some(v) = doc.virtuals.get_mut(&n)
@@ -2347,7 +2494,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 		_ => 0,
 	};
 	data.styled = pass;
-	data.input = None;
+	data.engine.clear_input();
 }
 
 /// Visits `n`'s children, flattening `display: contents`.
@@ -2811,7 +2958,7 @@ fn boundary(doc: &Document, n: NodeId) -> Boundary {
 	} else if holder == parent
 		&& matches!(h.kind, Kind::Block | Kind::Flex | Kind::Grid)
 		&& data.definite
-		&& data.last.is_some()
+		&& data.engine.last.is_some()
 		&& h.children.contains(&tid(n))
 	{
 		Boundary::Rerun
@@ -2834,7 +2981,7 @@ fn imposed(doc: &Document, n: NodeId, parent: NodeId) -> bool {
 	let data = &doc.nodes[n].layout.data;
 	let h = &doc.nodes[parent].layout.data;
 	!data.measured
-		&& data.last.is_some()
+		&& data.engine.last.is_some()
 		&& !data.atomic
 		&& matches!(data.kind, Kind::Block | Kind::Flex | Kind::Grid)
 		&& matches!(h.kind, Kind::Flex | Kind::Grid)
@@ -2903,7 +3050,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 				&& doc.nodes[n]
 					.parent
 					.is_some_and(|p| matches!(doc.nodes[p].layout.data.kind, Kind::Flex | Kind::Grid)));
-		let before = (data.styled != 0 && stands && data.last.is_some()).then(|| {
+		let before = (data.styled != 0 && stands && data.engine.last.is_some()).then(|| {
 			let class = (data.kind, data.atomic, data.absolute, data.fixed);
 			(data.style.clone(), calc_pairs(doc, n), class, data.order)
 		});
@@ -2912,7 +3059,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 		let data = &doc.nodes[n].layout.data;
 		if let Some((style, calcs, class, order)) = before
 			&& class == (data.kind, data.atomic, data.absolute, data.fixed)
-			&& let Some((last, _)) = &data.last
+			&& let Some((last, _)) = &data.engine.last
 		{
 			let now = calc_pairs(doc, n);
 			let delta = if !data.absolute {
@@ -2947,7 +3094,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 			}
 			data.stamp = pass;
 			data.inner = pass;
-			data.cache.clear();
+			data.engine.clear_cache();
 			let shift = moves.iter().find(|&&(m, _)| m == node).map(|&(_, d)| d);
 			let converted = data.styled == pass;
 			let restyled = converted && shift.is_none();
@@ -2994,7 +3141,7 @@ fn invalidate_above(doc: &mut Document, b: NodeId) -> Option<(NodeId, Boundary)>
 		data.stamp = pass;
 		data.inner = pass;
 		data.performed = 0;
-		data.cache.clear();
+		data.engine.clear_cache();
 		let restyled = data.styled == pass;
 		build_children(doc, n, pass);
 		if !restyled {
@@ -3072,7 +3219,7 @@ impl Tree<'_> {
 			if data.performed == pass {
 				continue;
 			}
-			if let Some((request, before)) = data.last {
+			if let Some((request, before)) = data.engine.last {
 				// An item in the flow also gives its container its baselines, and
 				// its overflow as in-flow content does.
 				let in_flow = !data.absolute;
@@ -3523,7 +3670,7 @@ pub(crate) fn place_over(doc: &mut Document, node: NodeId, parent: NodeId, rect:
 /// that sizes and positions the box.
 pub(crate) fn release_placement(doc: &mut Document, node: NodeId) {
 	if let Some(data) = &mut doc.nodes[node].layout.data.0 {
-		data.last = None;
+		data.engine.forget_last();
 	}
 	doc.mark_layout(node);
 }

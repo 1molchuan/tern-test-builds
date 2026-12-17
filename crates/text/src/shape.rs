@@ -129,6 +129,9 @@ pub struct ShapeCache {
 	advances: HashMap<(u32, u32), Advances>,
 	/// Shape plans by (instance, script, shaping mode).
 	plans:    HashMap<(u32, Option<harfrust::Script>, Shaping), ShapePlan>,
+	/// Whether each face's lookups never involve the space glyph, by face
+	/// ([`crate::spaces::isolated`]): its runs shape word by word.
+	isolated: HashMap<u32, bool>,
 }
 
 impl ShapeCache {
@@ -199,6 +202,9 @@ impl FontSystem {
 			self.shaping.insert(hash, entry);
 			return;
 		}
+		if self.shape_words(font, size, mode, text, out) {
+			return;
+		}
 		let start = out.len();
 		self.shape_with_context(font, size, mode, text, ("", ""), out);
 		self.shaping.insert(hash, Entry {
@@ -208,6 +214,66 @@ impl FontSystem {
 			mode,
 			glyphs: out[start..].into(),
 		});
+	}
+
+	/// Appends the glyphs of `text` shaped a word at a time, each word with the
+	/// spaces after it, through the cache, as Blink's word cache does: a
+	/// paragraph of words seen before shapes nothing. Only where that gives
+	/// the glyphs shaping `text` whole does: left-to-right horizontal text
+	/// in a face whose lookups never involve the space glyph
+	/// ([`crate::spaces::isolated`]), of printable ASCII and precomposed
+	/// Latin letters ([`latin`]) whose every word has a letter, so each word
+	/// takes the run's script (Latin) and the run's shape plan. Returns
+	/// whether it did.
+	fn shape_words(
+		&mut self,
+		font: u32,
+		size: f32,
+		mode: Shaping,
+		text: &str,
+		out: &mut Vec<ShapedGlyph>,
+	) -> bool {
+		if mode.flags & (RIGHT_TO_LEFT | TOP_TO_BOTTOM) != 0 {
+			return false;
+		}
+		if !text.chars().all(latin) {
+			return false;
+		}
+		let bytes = text.as_bytes();
+		let mut words: SmallVec<[Range<usize>; 16]> = SmallVec::new();
+		let mut start = 0;
+		for at in 1..bytes.len() {
+			if bytes[at - 1] == b' ' && bytes[at] != b' ' {
+				words.push(start..at);
+				start = at;
+			}
+		}
+		words.push(start..bytes.len());
+		if words.len() < 2
+			|| !words
+				.iter()
+				.all(|word| text[word.clone()].chars().any(char::is_alphabetic))
+		{
+			return false;
+		}
+		let face = self.fonts[font as usize].face;
+		let faces = &self.faces;
+		let isolated = *self.shaping.isolated.entry(face).or_insert_with(|| {
+			let face = &faces[face as usize];
+			skrifa::FontRef::from_index(&face.data, face.index)
+				.is_ok_and(|font| crate::spaces::isolated(&font))
+		});
+		if !isolated {
+			return false;
+		}
+		for word in words {
+			let at = out.len();
+			self.shape(font, size, mode, &text[word.clone()], out);
+			for glyph in &mut out[at..] {
+				glyph.cluster += word.start as u32;
+			}
+		}
+		true
 	}
 
 	/// Shapes each range of a single unbroken vector line, in bidi visual
@@ -486,6 +552,13 @@ impl FontSystem {
 	}
 }
 
+/// Whether `c` is printable ASCII or a precomposed letter of the Latin-1
+/// Supplement and Latin Extended-A and -B blocks: Latin script or common
+/// punctuation, digits and symbols, none combining, none joining.
+const fn latin(c: char) -> bool {
+	matches!(c, ' '..='~' | '\u{c0}'..='\u{24f}') && !matches!(c, '\u{d7}' | '\u{f7}')
+}
+
 pub fn upright_cluster(cluster: &str, before: &str) -> bool {
 	let base = |ch: &char| {
 		!matches!(*ch, '\u{200c}' | '\u{200d}')
@@ -499,4 +572,108 @@ pub fn upright_cluster(cluster: &str, before: &str) -> bool {
 			// CSS `text-orientation: mixed`: U and Tu stay upright, R and Tr turn.
 			matches!(char_orientation(ch), Orientation::Upright | Orientation::TransformedOrUpright)
 		})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{ShapedGlyph, Shaping};
+	use crate::fonts::{Family, FontSystem, TextStyle};
+
+	/// `fonts` with the test font `file` as the family `Test`, and its
+	/// instance at 15 px.
+	fn font(file: &str) -> (FontSystem, u32) {
+		let mut fonts = FontSystem::new();
+		fonts
+			.add_face(
+				"Test",
+				&std::path::Path::new("tests/fixtures").join(file),
+				(100.0, 900.0),
+				false,
+			)
+			.unwrap();
+		let style = TextStyle {
+			families: vec![Family::Named("Test".to_owned())],
+			size: 15.0,
+			..TextStyle::default()
+		};
+		let font = fonts.primary_font(&style);
+		(fonts, font)
+	}
+
+	fn bits(glyphs: &[ShapedGlyph]) -> Vec<(u16, u32, u32, u32, u32)> {
+		glyphs
+			.iter()
+			.map(|g| {
+				(g.glyph, g.cluster, g.advance.to_bits(), g.x_offset.to_bits(), g.y_offset.to_bits())
+			})
+			.collect()
+	}
+
+	#[test]
+	fn words_shaped_apart_match_the_whole_run() {
+		let (mut fonts, font) = font("GeistVariable.ttf");
+		let mode = Shaping::new(&TextStyle::default());
+		let face = &fonts.faces[fonts.fonts[font as usize].face as usize];
+		let parsed = skrifa::FontRef::from_index(&face.data, face.index).unwrap();
+		assert!(crate::spaces::isolated(&parsed), "Geist's lookups never involve the space");
+		for text in [
+			"AVATAR Toward Yes, Wave. LT fi ffl office",
+			"Hazel Kernel  quietly   types 1st 2nd 3rd naïve piñata façade Ångström Łódź",
+			"To Ty Ta Te We Wa Vo Yo P. F. T, \"quoted\" (paren) [brack]",
+		] {
+			// Twice: the second run takes every word from the cache.
+			for _ in 0..2 {
+				let mut words = Vec::new();
+				fonts.shape(font, 15.0, mode, text, &mut words);
+				let mut whole = Vec::new();
+				fonts.shape_with_context(font, 15.0, mode, text, ("", ""), &mut whole);
+				assert_eq!(bits(&words), bits(&whole), "{text}");
+			}
+		}
+	}
+
+	#[test]
+	fn words_are_shaped_apart_only_where_that_cannot_differ() {
+		let (mut fonts, font) = font("GeistVariable.ttf");
+		let ltr = Shaping::new(&TextStyle::default());
+		let mut out = Vec::new();
+		assert!(fonts.shape_words(font, 15.0, ltr, "naïve words apart", &mut out));
+		for text in [
+			"single",
+			// Another script: each word's guessed script must be the run's.
+			"λόγος καὶ μῦθος",
+			// A word without a letter guesses no script.
+			"chapter 12 ends",
+			" leading space",
+		] {
+			assert!(!fonts.shape_words(font, 15.0, ltr, text, &mut out), "{text}");
+		}
+		let rtl = ltr.for_run(crate::fonts::Kerning::Auto, false, true);
+		assert!(!fonts.shape_words(font, 15.0, rtl, "words apart", &mut out));
+	}
+
+	#[test]
+	fn faces_with_random_alternates_are_not_isolated() {
+		let data = std::fs::read("tests/fixtures/GeistVariable.ttf").unwrap();
+		let isolated = |data: &[u8]| crate::spaces::isolated(&skrifa::FontRef::new(data).unwrap());
+		assert!(isolated(&data));
+		// Rename Geist's `ss01` feature `rand`.
+		let mut patched = data.clone();
+		let gsub = {
+			let font = skrifa::FontRef::new(&data).unwrap();
+			let table = font
+				.table_data(skrifa::Tag::new(b"GSUB"))
+				.unwrap()
+				.as_bytes();
+			table.as_ptr() as usize - data.as_ptr() as usize
+		};
+		let list = gsub + usize::from(u16::from_be_bytes([data[gsub + 6], data[gsub + 7]]));
+		let count = usize::from(u16::from_be_bytes([data[list], data[list + 1]]));
+		let record = (0..count)
+			.map(|i| list + 2 + i * 6)
+			.find(|&at| &data[at..at + 4] == b"ss01")
+			.unwrap();
+		patched[record..record + 4].copy_from_slice(b"rand");
+		assert!(!isolated(&patched));
+	}
 }

@@ -191,6 +191,9 @@ impl Collapsing {
 	}
 }
 
+/// A cache's measurements carrying margin-collapse metadata.
+type Collapsings = [Option<CacheEntry<Collapsing>>; COLLAPSING_SIZE];
+
 /// A box's cached layout results: its last full layout, its [`CACHE_SIZE`]
 /// most recent size measurements, evicted by second chance, and its
 /// [`COLLAPSING_SIZE`] most recent ones carrying margin-collapse metadata.
@@ -211,8 +214,9 @@ pub struct Cache {
 	/// Size measurements with margin-collapse metadata, the newest replacing
 	/// the oldest. Each answers only the request it was measured for: a
 	/// block container asks it again at every layout of its own, and these
-	/// never take a slot of `measure_entries`.
-	collapsing_entries:    [Option<CacheEntry<Collapsing>>; COLLAPSING_SIZE],
+	/// never take a slot of `measure_entries`. Allocated with the first:
+	/// most boxes (flex and grid items, inline content) never store one.
+	collapsing_entries:    Option<Box<Collapsings>>,
 	/// The next collapsing slot to replace.
 	next_collapsing_entry: u8,
 	/// Whether every entry is empty.
@@ -236,7 +240,7 @@ impl Cache {
 			measure_entries:       [const { None }; CACHE_SIZE],
 			recently_used_entries: 0,
 			next_measure_entry:    0,
-			collapsing_entries:    [const { None }; COLLAPSING_SIZE],
+			collapsing_entries:    None,
 			next_collapsing_entry: 0,
 			is_empty:              true,
 			mode:                  CacheMode::INITIAL,
@@ -271,7 +275,12 @@ impl Cache {
 						return Some(LayoutOutput::from_outer_size(entry.content));
 					}
 				}
-				for entry in self.collapsing_entries.iter().flatten() {
+				for entry in self
+					.collapsing_entries
+					.iter()
+					.flat_map(|e| e.iter())
+					.flatten()
+				{
 					if entry.key == key {
 						return Some(entry.content.output());
 					}
@@ -308,7 +317,7 @@ impl Cache {
 				{
 					self.is_empty = false;
 					let index = self.collapsing_slot(&key);
-					self.collapsing_entries[index] = Some(CacheEntry {
+					self.collapsing_entries.get_or_insert_default()[index] = Some(CacheEntry {
 						key,
 						content: Collapsing {
 							size: output.size,
@@ -364,6 +373,7 @@ impl Cache {
 		if let Some(index) = self
 			.collapsing_entries
 			.iter()
+			.flat_map(|e| e.iter())
 			.position(|entry| entry.as_ref().is_some_and(|entry| entry.key == *key))
 		{
 			return index;
@@ -386,7 +396,9 @@ impl Cache {
 		self.measure_entries = [const { None }; CACHE_SIZE];
 		self.recently_used_entries = 0;
 		self.next_measure_entry = 0;
-		self.collapsing_entries = [const { None }; COLLAPSING_SIZE];
+		if let Some(entries) = &mut self.collapsing_entries {
+			**entries = [const { None }; COLLAPSING_SIZE];
+		}
 		self.next_collapsing_entry = 0;
 	}
 }

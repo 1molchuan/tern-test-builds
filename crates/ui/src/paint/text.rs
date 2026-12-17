@@ -796,7 +796,10 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 		paint,
 		painted,
 	} = &mut *cached;
+	// Exact capacity: most holders have one paragraph, which amortized
+	// growth would give room for four.
 	if !current {
+		paragraphs.reserve_exact(count.saturating_sub(paragraphs.len()));
 		paragraphs.resize_with(count, ParagraphInfo::default);
 		for (info, inline) in paragraphs
 			.iter_mut()
@@ -808,8 +811,11 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 		*built = generation;
 		*at = structure;
 	}
+	// Nothing baked yet: the first paint sizes the vector ([`paint_inline`]),
+	// so content only measured for its extent (scrolled away) holds none.
 	let paint = paint.get_mut();
-	if !baked || paint.len() != count {
+	if !paint.is_empty() && (!baked || paint.len() != count) {
+		paint.reserve_exact(count.saturating_sub(paint.len()));
 		paint.resize_with(count, ParagraphPaint::default);
 		for p in paint {
 			p.ready = false;
@@ -899,6 +905,12 @@ pub fn paint_inline(
 	let by = origin[1] - scroll.y;
 	let cache = prepared(doc, root, true);
 	let mut paints = cache.paint.borrow_mut();
+	let count = cache.paragraphs.len();
+	if paints.len() != count {
+		let missing = count.saturating_sub(paints.len());
+		paints.reserve_exact(missing);
+		paints.resize_with(count, ParagraphPaint::default);
+	}
 	for ((inline, info), baked) in n
 		.layout
 		.inline
