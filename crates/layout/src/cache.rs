@@ -204,8 +204,10 @@ type Collapsings = [Option<CacheEntry<Collapsing>>; COLLAPSING_SIZE];
 pub struct Cache {
 	/// The last full layout.
 	final_layout_entry:    Option<CacheEntry<LayoutOutput>>,
-	/// Size measurements.
-	measure_entries:       [Option<CacheEntry<Size<f32>>>; CACHE_SIZE],
+	/// Size measurements, at most [`CACHE_SIZE`]: slots fill in order, so
+	/// only the ones taken are stored, in a buffer grown a step at a time
+	/// (most boxes take a few).
+	measure_entries:       Vec<CacheEntry<Size<f32>>>,
 	/// Measurements read or written since the eviction cursor last passed
 	/// them.
 	recently_used_entries: u16,
@@ -237,7 +239,7 @@ impl Cache {
 	pub const fn new() -> Self {
 		Self {
 			final_layout_entry:    None,
-			measure_entries:       [const { None }; CACHE_SIZE],
+			measure_entries:       Vec::new(),
 			recently_used_entries: 0,
 			next_measure_entry:    0,
 			collapsing_entries:    None,
@@ -265,7 +267,6 @@ impl Cache {
 				.map(|entry| entry.content),
 			RunMode::ComputeSize => {
 				for (index, entry) in self.measure_entries.iter().enumerate() {
-					let Some(entry) = entry else { break };
 					if entry.key.kd_available_space == key.kd_available_space
 						&& entry.key.known_dimensions_are_definite == key.known_dimensions_are_definite
 						&& entry.key.percentage_size() == key.percentage_size()
@@ -330,28 +331,41 @@ impl Cache {
 				}
 				self.is_empty = false;
 				if let Some(index) = self.measure_entries.iter().position(|entry| {
-					entry.as_ref().is_some_and(|entry| {
-						entry.key == key
-							|| (entry.key.kd_available_space == key.kd_available_space
-								&& entry.key.known_dimensions_are_definite
-									== key.known_dimensions_are_definite
-								&& entry.key.percentage_size() == key.percentage_size()
-								&& key.size_is_valid_for(&entry.key))
-					})
+					entry.key == key
+						|| (entry.key.kd_available_space == key.kd_available_space
+							&& entry.key.known_dimensions_are_definite
+								== key.known_dimensions_are_definite
+							&& entry.key.percentage_size() == key.percentage_size()
+							&& key.size_is_valid_for(&entry.key))
 				}) {
-					if let Some(entry) = &mut self.measure_entries[index] {
-						entry.key = key;
-						entry.content = output.size;
-					}
+					let entry = &mut self.measure_entries[index];
+					entry.key = key;
+					entry.content = output.size;
 					self.recently_used_entries |= 1 << index;
 					return;
 				}
+				// Until every slot is taken the cursor rests on the first
+				// free one, which no recently-used bit marks.
 				while self.recently_used_entries & (1 << self.next_measure_entry) != 0 {
 					self.recently_used_entries &= !(1 << self.next_measure_entry);
 					self.advance();
 				}
 				let index = usize::from(self.next_measure_entry);
-				self.measure_entries[index] = Some(CacheEntry { key, content: output.size });
+				let entry = CacheEntry { key, content: output.size };
+				if let Some(slot) = self.measure_entries.get_mut(index) {
+					*slot = entry;
+				} else {
+					let len = self.measure_entries.len();
+					if len == self.measure_entries.capacity() {
+						let target = match len {
+							0..=1 => len + 1,
+							2..=3 => 4,
+							_ => CACHE_SIZE,
+						};
+						self.measure_entries.reserve_exact(target - len);
+					}
+					self.measure_entries.push(entry);
+				}
 				self.recently_used_entries |= 1 << index;
 				self.advance();
 			},
@@ -386,14 +400,14 @@ impl Cache {
 		index
 	}
 
-	/// Drops every entry.
-	pub const fn clear(&mut self) {
+	/// Drops every entry, keeping the measurement buffer for the next ones.
+	pub fn clear(&mut self) {
 		if self.is_empty {
 			return;
 		}
 		self.is_empty = true;
 		self.final_layout_entry = None;
-		self.measure_entries = [const { None }; CACHE_SIZE];
+		self.measure_entries.clear();
 		self.recently_used_entries = 0;
 		self.next_measure_entry = 0;
 		if let Some(entries) = &mut self.collapsing_entries {
@@ -450,7 +464,7 @@ mod tests {
 		cache.store(&input(1.0), output(1.0));
 		cache.store(&input(2.0), output(2.0));
 		cache.store(&input(1.0), output(3.0));
-		assert_eq!(cache.measure_entries.iter().flatten().count(), 2);
+		assert_eq!(cache.measure_entries.len(), 2);
 		assert_eq!(cache.get(&input(1.0)), Some(output(3.0)));
 	}
 
@@ -472,7 +486,7 @@ mod tests {
 		cache.store(&input(3.0), output(3.0));
 		assert_eq!(cache.get(&input_in(3.0, 9.0)), None);
 		assert_eq!(cache.get(&input_in(2.0, 9.0)), None);
-		assert_eq!(cache.measure_entries.iter().flatten().count(), 1, "they take no plain slot");
+		assert_eq!(cache.measure_entries.len(), 1, "they take no plain slot");
 		cache.clear();
 		assert_eq!(cache.get(&input(1.0)), None);
 		assert_eq!(cache.get(&input(2.0)), None);
