@@ -92,9 +92,28 @@ mod retention_tests {
 		path::PathBuf,
 		process::Command,
 		sync::atomic::{AtomicU64, Ordering},
+		thread,
+		time::{Duration, Instant},
 	};
 
 	use super::*;
+
+	/// `retained_root` once the checkout lookup it starts in the background
+	/// has answered, applied as a frame's git poll applies it; `None` when
+	/// nothing is retained or no answer comes within five seconds.
+	fn settled_root(app: &mut Tern) -> Option<PathBuf> {
+		let start = Instant::now();
+		loop {
+			if let Some(place) = retained_root(app) {
+				return Some(place.root);
+			}
+			if start.elapsed() > Duration::from_secs(5) {
+				return None;
+			}
+			thread::sleep(Duration::from_millis(2));
+			crate::view::git::poll(app);
+		}
+	}
 
 	struct Checkouts(PathBuf);
 
@@ -142,14 +161,13 @@ mod retention_tests {
 		let pane = app.session.focus_id().unwrap();
 		assert_eq!(retained_root(&app), None, "closed preferences retain nothing");
 		super::super::open(&mut app, Some(super::super::Page::Git));
-		let root = |app: &Tern| retained_root(app).map(|p| p.root);
-		assert_eq!(root(&app), Some(a));
+		assert_eq!(settled_root(&mut app), Some(a));
 		app.session.pane_mut(pane).unwrap().dir.path = b.clone();
-		assert_eq!(root(&app), Some(b.clone()), "do not pin stale focus");
+		assert_eq!(settled_root(&mut app), Some(b.clone()), "do not pin stale focus");
 		super::super::open(&mut app, Some(super::super::Page::General));
 		assert_eq!(retained_root(&app), None, "leaving Git releases the checkout");
 		kit::set_query(&mut app.ui, app.prefs.kit, "lfs");
-		assert_eq!(root(&app), Some(b), "search builds the Git controls too");
+		assert_eq!(settled_root(&mut app), Some(b), "search builds the Git controls too");
 		kit::set_query(&mut app.ui, app.prefs.kit, "");
 		assert_eq!(retained_root(&app), None);
 		super::super::open(&mut app, Some(super::super::Page::Git));
