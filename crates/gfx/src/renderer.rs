@@ -1327,11 +1327,6 @@ impl Pipelines {
 		let _span = tracing::debug_span!("warm_d3d11").entered();
 		let pipes = self;
 		stencil_thread::pool(stencil_thread::Qos::Interactive).in_place_scope(|scope| {
-			for filter in &pipes.filters {
-				scope.spawn(move |_| {
-					filter.pipeline(device, &pipes.filter_layout);
-				});
-			}
 			scope.spawn(|_| {
 				pipes.graph_filter(device);
 			});
@@ -1370,6 +1365,13 @@ impl Pipelines {
 							.get_or_init(|| raster.d3d11_target(format, samples));
 					}
 				}
+			}
+			// The filters build on the user pool (`Self::build_filters`).
+			// Wait for them on this thread, never on the interactive pool's:
+			// a pool thread parked on a build cannot compile the stages that
+			// build hands the pool.
+			for filter in &pipes.filters {
+				filter.pipeline(device, &pipes.filter_layout);
 			}
 		});
 	}
@@ -3963,6 +3965,39 @@ mod tests {
 				.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [8, 8], 1.0, Rgba::TRANSPARENT)
 				.unwrap();
 			assert_eq!(pixels[4 * 8 + 4].0, [255; 4]);
+		}
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn d3d11_warm_finishes_with_more_filters_than_interactive_threads() {
+		let gpu = Gpu::new().unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 {
+			return;
+		}
+		let threads = stencil_thread::pool(stencil_thread::Qos::Interactive).current_num_threads();
+		let filters: Vec<_> = (0..threads * 3)
+			.map(|at| {
+				crate::register_filter(FilterDesc {
+					label:   format!("warm filter {at}").leak(),
+					wgsl:    format!(
+						"fn filter_main(q: vec2i, p: vec4f) -> vec4f {{ return p * {}.0; }}",
+						at + 2
+					)
+					.into(),
+					margin:  |_| 0.0,
+					passes:  1,
+					spatial: None,
+				})
+			})
+			.collect();
+		gpu.warm();
+		let first_frame = gpu::PIPELINE_SERIAL.load(std::sync::atomic::Ordering::Relaxed);
+		let renderer = Renderer::new(&gpu);
+		for filter in filters {
+			let pipeline = renderer.sh.pipes.filter(&gpu.device, Some(filter));
+			assert!(!pipeline.is_void());
+			assert!(pipeline.serial < first_frame, "a frame built a registered filter");
 		}
 	}
 

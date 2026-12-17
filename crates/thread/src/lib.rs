@@ -50,13 +50,15 @@ use std::sync::{
 	atomic::{AtomicUsize, Ordering},
 };
 #[cfg(native)]
-use std::{fmt, time::Duration};
+use std::{any::Any, fmt, panic, time::Duration};
 use std::{
 	io,
 	sync::Arc,
 	thread::{self, JoinHandle, Scope, ScopedJoinHandle},
 };
 
+#[cfg(native)]
+use parking_lot::Condvar;
 use parking_lot::Mutex;
 
 #[cfg(native)]
@@ -451,9 +453,14 @@ pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 /// on them at once and idle threads of `qos`'s pool take what it has not
 /// started.
 ///
+/// A pool with no idle thread takes none and the caller runs every item
+/// itself: the batch never waits for a pool thread to become free, so it is
+/// safe under a lock or a once-cell the pool's threads may wait on.
+///
 /// Use this for short CPU-bound work on a thread that a frame waits on.
 /// `pool(qos).scope(..)` parks a caller outside the pool until a worker picks
-/// up the scope; `fan_out` starts work on the caller and only waits at the end.
+/// up the scope; `fan_out` starts work on the caller and at the end waits
+/// only for the items other threads are running.
 /// Execution order is unspecified. Where there are no threads (wasm) every
 /// item runs inline, and neither the items nor `job` need to cross threads.
 ///
@@ -497,12 +504,103 @@ pub fn fan_out<T: Send>(qos: Qos, items: impl IntoIterator<Item = T>, job: impl 
 	// Rayon can leave one injected job for an idle worker still yielding.
 	// Queuing another behind it makes Rayon wake a sleeper, if there is one.
 	let helpers = (slots.len() - 1).min(pool.current_num_threads()).max(2);
-	pool.in_place_scope(|scope| {
-		for _ in 0..helpers {
-			scope.spawn(|_| drain());
+	// SAFETY: only the borrow's lifetime changes, and it is kept as a
+	// pointer. Helpers call through it only while `Batch::close`, which runs
+	// before this frame ends (`Closing`), still waits for them.
+	let shared: *const (dyn Fn() + Sync) =
+		unsafe { std::mem::transmute::<&(dyn Fn() + Sync + '_), &'static (dyn Fn() + Sync)>(&drain) };
+	let batch =
+		Arc::new(Batch { drain: shared, helpers: Mutex::default(), idle: Condvar::new() });
+	for _ in 0..helpers {
+		let batch = Arc::clone(&batch);
+		pool.spawn(move || batch.help());
+	}
+	let closing = Closing(&batch);
+	drain();
+	drop(closing);
+	let panicked = batch.helpers.lock().panic.take();
+	if let Some(payload) = panicked {
+		panic::resume_unwind(payload);
+	}
+}
+
+/// What [`fan_out`]'s caller shares with the helpers it queued on the pool.
+/// A helper the pool starts after the caller finished finds the batch closed
+/// and touches nothing of the caller's.
+#[cfg(native)]
+struct Batch {
+	/// Runs the batch's items until none is left. Borrows the caller's
+	/// frame: valid until [`Self::close`] returns.
+	drain:   *const (dyn Fn() + Sync),
+	helpers: Mutex<Helpers>,
+	/// Signalled when the last running helper ends.
+	idle:    Condvar,
+}
+
+/// The helpers of a [`Batch`].
+#[cfg(native)]
+#[derive(Default)]
+struct Helpers {
+	/// Helpers inside [`Batch::drain`].
+	running: usize,
+	/// The caller ran out of items: no helper may start.
+	closed:  bool,
+	/// The first panic of a helper's item, for the caller to re-raise.
+	panic:   Option<Box<dyn Any + Send>>,
+}
+
+// SAFETY: `drain` is `Sync`, and is called only while the caller's frame is
+// alive (`Batch::help`).
+#[cfg(native)]
+unsafe impl Send for Batch {}
+// SAFETY: as for `Send`.
+#[cfg(native)]
+unsafe impl Sync for Batch {}
+
+#[cfg(native)]
+impl Batch {
+	/// A pool thread's share of the batch: nothing once it is closed.
+	fn help(&self) {
+		{
+			let mut helpers = self.helpers.lock();
+			if helpers.closed {
+				return;
+			}
+			helpers.running += 1;
 		}
-		drain();
-	});
+		// SAFETY: `running` rose while the batch was open, and `close`
+		// returns only once it is back to zero: the caller's frame is alive.
+		let result = panic::catch_unwind(panic::AssertUnwindSafe(|| unsafe { (*self.drain)() }));
+		let mut helpers = self.helpers.lock();
+		helpers.running -= 1;
+		if let Err(payload) = result {
+			helpers.panic.get_or_insert(payload);
+		}
+		if helpers.running == 0 {
+			self.idle.notify_all();
+		}
+	}
+
+	/// Lets no further helper start, then waits for the running ones.
+	fn close(&self) {
+		let mut helpers = self.helpers.lock();
+		helpers.closed = true;
+		while helpers.running > 0 {
+			self.idle.wait(&mut helpers);
+		}
+	}
+}
+
+/// Closes its [`Batch`] as the caller's frame ends, also when the caller's
+/// own item panicked.
+#[cfg(native)]
+struct Closing<'a>(&'a Batch);
+
+#[cfg(native)]
+impl Drop for Closing<'_> {
+	fn drop(&mut self) {
+		self.0.close();
+	}
 }
 
 /// [`fan_out`] where there are no threads: every item runs inline.
@@ -699,5 +797,50 @@ mod tests {
 		fan_out(Qos::Interactive, [false, true], |fail| {
 			assert!(!fail, "fan-out job panicked");
 		});
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn fan_out_finishes_while_every_pool_thread_is_blocked() {
+		use std::{
+			sync::atomic::{AtomicUsize, Ordering},
+			time::Duration,
+		};
+
+		let pool = super::pool(Qos::Interactive);
+		let threads = pool.current_num_threads();
+		let (started, starts) = flume::bounded(threads);
+		let (release, held) = flume::bounded::<()>(0);
+		for _ in 0..threads {
+			let (started, held) = (started.clone(), held.clone());
+			pool.spawn(move || {
+				let _ = started.send(());
+				let _ = held.recv();
+			});
+		}
+		for _ in 0..threads {
+			starts
+				.recv_timeout(Duration::from_secs(30))
+				.expect("a pool thread took its job");
+		}
+		let ran = AtomicUsize::new(0);
+		let (done, finished) = flume::bounded(1);
+		thread::scope(|scope| {
+			// On a thread of its own: a batch that waits for the pool fails
+			// the test here instead of hanging it.
+			let _caller = Builder::new("fan-out-caller", Qos::User)
+				.spawn_scoped(scope, || {
+					fan_out(Qos::Interactive, 0..8, |_| {
+						ran.fetch_add(1, Ordering::Relaxed);
+					});
+					let _ = done.send(());
+				})
+				.unwrap();
+			let finished = finished.recv_timeout(Duration::from_secs(10));
+			// Frees the pool either way, so the scope joins the caller.
+			drop(release);
+			assert!(finished.is_ok(), "the batch waited for a pool thread");
+		});
+		assert_eq!(ran.into_inner(), 8);
 	}
 }
