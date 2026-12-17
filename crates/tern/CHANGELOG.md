@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Program stylesheets can draw their content as an 8-bit screen on a CRT with `filter: retro() crt()`: a chunky pixel grid, a dithered palette and scanlines on a curved tube with a shadow mask and glow
+
 ### Changed
 
 - omp's Background jobs sheet shows its tabs' times in a lighter weight; on phones it opens halfway up on glass at one height for every job and turns solid when you pull it up

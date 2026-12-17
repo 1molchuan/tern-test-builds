@@ -850,6 +850,25 @@ Tern registers `monochrome([<color>] [<knockout>] [<stroke>])`: the content in o
 light parts losing `<knockout>` (0–1, default 1) of it, a band `<stroke>` wide (default 0) inside its silhouette's
 edge kept in full ink, so a color emoji reads like line art.
 
+Tern also registers `retro([<length>] [<integer>] [<number>])`: the content as an 8-bit screen draws it. A grid of
+square pixels `<length>` wide (default `2px`; `0` keeps the device pixels) each takes the color at its center, every
+channel quantized to `<integer>` levels (2–256, default 4) through a 4×4 ordered dither over the grid, and the last rows
+of each grid pixel dim by `<number>` (0–1, default `.3`) like a CRT's scanlines.
+
+`crt([<curvature>] [<mask>] [<glow>])` puts the content on a CRT tube, each argument 0–1. The curvature (default `.5`)
+bulges the picture, rounds the screen's corners with black glass past them, darkens the rim and lets the red and blue
+beams converge a little off toward the edges; the mask (default `.5`) splits each triad of device columns into red,
+green and blue like an aperture grille; the glow (default `.4`) bleeds light around bright parts.
+
+In both an argument may be left out only with every one after it, and both interpolate, so a transition can sharpen
+them away. Listed together, `retro()` first, they draw an 8-bit picture on a tube:
+
+```css
+.my-game {
+	filter: retro(3px 4 .35) crt(.6 .5 .4);
+}
+```
+
 ### Layout
 
 Layout supports block (with margin collapsing and floats), inline formatting (text, `inline`, `inline-block`), flex,

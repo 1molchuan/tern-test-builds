@@ -55,6 +55,7 @@ pub(crate) fn register_shaders() {
 	plugins = [
 		stencil_effects::Effects,
 		super::monochrome::Monochrome,
+		super::retro::Retro,
 		stencil_markdown_view::Markdown,
 		stencil_model::Models,
 		stencil_ui_loaders::Files,

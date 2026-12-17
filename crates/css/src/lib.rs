@@ -111,6 +111,7 @@ pub mod grammar {
 	component!("Parses a gradient's color stop list.", values::color_stops -> Vec<ColorStop>);
 	component!("Parses an identifier and lowercases it.", values::ident_lower -> String);
 	component!("Parses an image, including `none`.", values::image -> Image);
+	component!("Parses an integer.", values::integer -> i32);
 	component!("Parses a number.", values::number -> f32);
 	component!("Parses a time in seconds.", values::time -> f32);
 	component!("Parses a `url()` token.", values::url -> String);

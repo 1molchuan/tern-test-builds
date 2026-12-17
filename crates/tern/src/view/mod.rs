@@ -178,6 +178,7 @@ pub mod replay;
 pub(crate) mod replica;
 #[cfg(desktop)]
 pub mod report;
+pub mod retro;
 pub mod runs;
 #[cfg(native)]
 pub mod scan;
