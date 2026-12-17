@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.59
+
 ### Added
 
 - Plugin and theme CSS can draw content as an 8-bit CRT screen with `filter: retro() crt()`
