@@ -115,20 +115,6 @@
 
 /* dock chrome (composer and its bar, working row, HUD): omp-composer.css */
 
-/* an ask form's checked checkboxes struck through, as a checklist's done tasks (omp-tools.css);
-   scoped to the list so it outranks every chat style's label ink */
-@scope (.sf-list[data-role='omp.ask.options']) {
-	.sf-item:is([data-role='omp.ask.check'], [data-role='omp.ask.other.check']):is(
-			[data-tone='accent'],
-			[data-tone='success']
-		)
-		.sf-item-label {
-		color: var(--t3);
-		text-decoration: line-through;
-		text-decoration-color: var(--l4);
-	}
-}
-
 /* todo phases and tasks */
 @scope (.sf-region) {
 	[data-role='omp.todo.phase'] {

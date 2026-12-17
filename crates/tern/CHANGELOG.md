@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+#### omp & agent chats
+
+- Checked options in an ask form keep their full ink instead of dimming and striking through
+
 #### iOS & Android
 
 - In a Files block, a tap opens a folder and previews a file, on a phone in a half under the list
