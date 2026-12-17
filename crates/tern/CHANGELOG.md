@@ -15,44 +15,41 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Program stylesheets can draw their content as an 8-bit screen on a CRT with `filter: retro() crt()`: a chunky pixel grid, a dithered palette and scanlines on a curved tube with a shadow mask and glow
+- Plugin and theme CSS can draw content as an 8-bit CRT screen with `filter: retro() crt()`
 
 ### Changed
 
-- omp's Background jobs sheet shows its tabs' times in a lighter weight; on phones it opens halfway up on glass at one height for every job and turns solid when you pull it up
+#### iOS & Android
+
+- omp's Background jobs sheet opens halfway up on glass and has a Done button
 
 ### Fixed
 
-- Tern could crash when a “Needs you” card changed from one kind of prompt to another
-- Restoring or reconnecting a large session could freeze Tern, especially while terminals were streaming output
-- Tern could freeze every five minutes while Carly checked scheduled tasks, especially after a window had been in the background
-- Opening the Files pane, switching repositories or browsing Git history could stall Tern on slow drives and in large checkouts
-- Opening a file or link in another app could freeze Tern while macOS or Windows waited for that app to respond
-- Less stuttering when graphics work backs up on Linux and Windows
-- Opening Tern’s first window could take a couple of seconds longer after an update or when the system had discarded its compiled shaders
-- Some blur, shadow and SVG filter effects drew nothing on Linux and Windows machines where Tern renders with OpenGL
-- Board blocks on a remote host failed to open with “no such board block”, and New board block from Windows put the task file at a wrong path on Linux and macOS hosts
+- Tern could freeze when restoring large sessions, browsing files or Git history on slow drives, or opening files and links in other apps
+- Tern could crash when a “Needs you” card switched to another kind of prompt
+- The first window could take a few seconds longer to open after an update
+- Graphics could stutter, and some blur, shadow and SVG effects were missing, on Linux and Windows
 
 #### omp & agent chats
 
-- Reduced stalls when reopening tabs, resizing long chats or loading many images at once
-- Chats with file links on slow or unavailable drives could freeze the window
-- Reduced freezes when plugins run frequent timers, process bursts of output or inspect long conversations
-- Holding Space to dictate in omp typed stray spaces into the prompt while it listened, and typing spaces quickly could start a recording
+- Chats could stall when reopening tabs, resizing, loading many images, following file links on slow drives or running busy plugins
+- Holding Space to dictate typed stray spaces, and typing spaces quickly could start a recording
 
-#### iOS & Android
+#### Carly
 
-- omp's Background jobs sheet had no Done button, so there was no obvious way to close it once opened
+- Tern could freeze every five minutes while Carly checked scheduled tasks
+
+#### Remote
+
+- Board blocks failed to open, and ones created from Windows saved their task file to the wrong path
 
 #### macOS
 
-- Opening a tab’s menu could stall while macOS checked the status of the resource limits helper
+- Opening a tab’s menu could stall
 
 #### Linux
 
-- Closing a video or switching away from it could freeze Tern while FFmpeg shut down
-- Looking for a font to display a missing character could stall a window with many fonts installed
-- Tern could crash with Vulkan when one window opened while another opened or closed
+- Tern could freeze when closing a video or showing characters your fonts lack, and crash with Vulkan when opening windows
 
 ## 0.9.58
 
