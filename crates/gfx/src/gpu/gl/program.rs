@@ -41,8 +41,8 @@ pub const TRANSLATION_KIND: &str = "glsl";
 /// encoded [`Stage`] layout changes in a way other key inputs do not capture.
 const TRANSLATION_FORMAT: u32 = 1;
 
-/// Build-time revision of the crate owning the GLSL writer invocation.
-const WRITER_REVISION: &str = env!("CARGO_PKG_VERSION");
+/// The version of naga, whose GLSL writer the translations come from.
+const WRITER_REVISION: &str = crate::gpu::shader::NAGA;
 
 /// The key of the program linked from `vertex` and `fragment` (their GLSL)
 /// by `driver` (its `GL_VENDOR`, `GL_RENDERER` and `GL_VERSION`).

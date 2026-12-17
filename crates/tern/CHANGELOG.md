@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - Checked options in an ask form keep their full ink instead of dimming and striking through
 
+#### Linux
+
+- Tern opens faster
+
 #### iOS & Android
 
 - In a Files block, a tap opens a folder and previews a file, on a phone in a half under the list

@@ -269,6 +269,25 @@ pub struct Gpu {
 	/// The pipelines every renderer on the device starts from, the registered
 	/// filters and paints included ([`Self::warm`], [`Self::pipelines`]).
 	pipelines:                   Arc<parking_lot::Mutex<Option<renderer::Pipelines>>>,
+	/// [`DEFERRING`] from [`Self::defer_drawables`] until the [`Self::warm`]
+	/// it announces finishes, with the [`deferred_bit`] of each drawable
+	/// format [`Self::warm_drawable`] left to that warm meanwhile.
+	#[cfg(target_os = "linux")]
+	deferred:                    Arc<std::sync::atomic::AtomicU8>,
+}
+
+/// [`Gpu::deferred`]'s bit while a warm is announced.
+#[cfg(target_os = "linux")]
+const DEFERRING: u8 = 1;
+
+/// [`Gpu::deferred`]'s bit of a drawable format: the two a surface takes.
+#[cfg(target_os = "linux")]
+const fn deferred_bit(format: gpu::Format) -> Option<u8> {
+	match format {
+		gpu::Format::Bgra8 => Some(2),
+		gpu::Format::Rgba8 => Some(4),
+		_ => None,
+	}
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -333,6 +352,10 @@ struct Picked {
 	/// The CPU renderer was asked for, but none exists
 	/// ([`GpuInfo::cpu_missing`]).
 	cpu_missing: bool,
+	/// GL's adapters, when they were not listed as they could not come
+	/// first ([`gl_decides`]): `rest` holds Vulkan's alone.
+	#[cfg(target_os = "linux")]
+	gl_later:    Option<GlLater>,
 }
 
 /// An adapter [`pick`] may draw on.
@@ -492,13 +515,34 @@ async fn pick(
 	// its order, with no driver defaults ([`rank`]): an escape hatch for
 	// drivers that open but draw wrong or slowly.
 	let forced = named_apis();
-	let mut adapters = gpu::Adapter::list(desc).await;
-	if let Some(forced) = forced {
-		adapters.retain(|adapter| forced.contains(adapter.info().api));
-	}
-	if let Some(without) = without {
-		adapters.retain(|adapter| !same_api(adapter.info().api, without));
-	}
+	let kept = |adapter: &gpu::Adapter| kept(adapter.info().api, forced, without);
+	#[cfg(not(any(target_os = "macos", wasm)))]
+	let boot = boot_vga_vendor();
+	// Starting EGL costs a launch tens of milliseconds (and Mesa's EGL a GL
+	// context on whatever GPU the display runs on), so GL's adapter is only
+	// listed where it could come first, or once a device failed to open.
+	#[cfg(target_os = "linux")]
+	let (mut adapters, without_gl) = {
+		let mut adapters = gpu::Adapter::list_vulkan(desc).await;
+		adapters.retain(kept);
+		let infos: Vec<gpu::AdapterInfo> = adapters
+			.iter()
+			.map(|adapter| adapter.info().clone())
+			.collect();
+		let without_gl = !gl_decides(&infos, &choice, prefer, forced, without, boot);
+		if !without_gl {
+			let mut gl = gpu::Adapter::list_gl(desc).await;
+			gl.retain(kept);
+			adapters.append(&mut gl);
+		}
+		(adapters, without_gl)
+	};
+	#[cfg(not(target_os = "linux"))]
+	let (mut adapters, without_gl) = {
+		let mut adapters = gpu::Adapter::list(desc).await;
+		adapters.retain(kept);
+		(adapters, false)
+	};
 	let mut cpu_missing = false;
 	if choice == GpuChoice::Cpu {
 		let software = adapters
@@ -507,10 +551,12 @@ async fn pick(
 		if let Some(at) = software {
 			let adapter = adapters.swap_remove(at);
 			return Ok(Picked {
-				first:       Candidate { adapter, reason: Reason::Cpu },
-				rest:        Vec::new(),
-				cpu:         true,
+				first: Candidate { adapter, reason: Reason::Cpu },
+				rest: Vec::new(),
+				cpu: true,
 				cpu_missing: false,
+				#[cfg(target_os = "linux")]
+				gl_later: None,
 			});
 		}
 		cpu_missing = true;
@@ -528,6 +574,8 @@ async fn pick(
 			stencil_i18n::tr!("error.no_graphics_driver_runs_the_renderer").into_owned(),
 		));
 	}
+	#[cfg(not(target_os = "linux"))]
+	let _ = without_gl;
 	#[cfg(any(target_os = "macos", wasm))]
 	let (first, rest, cpu) = {
 		// The system's pick comes first.
@@ -539,7 +587,7 @@ async fn pick(
 		(Candidate { adapter, reason: Reason::System }, Vec::new(), false)
 	};
 	#[cfg(not(any(target_os = "macos", wasm)))]
-	let (first, rest, cpu) = {
+	let (first, rest, cpu, policy) = {
 		let infos: Vec<gpu::AdapterInfo> = adapters
 			.iter()
 			.map(|adapter| adapter.info().clone())
@@ -547,7 +595,7 @@ async fn pick(
 		let low_power = match &choice {
 			GpuChoice::Integrated => true,
 			GpuChoice::Auto { .. } => {
-				let hybrid = hybrid(&infos, drives_display());
+				let hybrid = hybrid(&infos, drives_display(boot));
 				if hybrid {
 					tracing::info!(
 						"hybrid graphics: drawing on the integrated gpu that drives the display"
@@ -579,9 +627,139 @@ async fn pick(
 			GpuChoice::Auto { avoid } => avoid_hung(avoid, &mut first, &mut rest),
 			_ => false,
 		};
-		(first, rest, cpu)
+		(first, rest, cpu, policy)
 	};
-	Ok(Picked { first, rest, cpu, cpu_missing })
+	#[cfg(all(not(any(target_os = "macos", wasm)), not(target_os = "linux")))]
+	let _ = policy;
+	Ok(Picked {
+		first,
+		rest,
+		cpu,
+		cpu_missing,
+		#[cfg(target_os = "linux")]
+		gl_later: without_gl.then_some(GlLater { desc, policy, without }),
+	})
+}
+
+/// Whether [`pick`] keeps an adapter of `api`: one of the `forced` APIs
+/// (`STENCIL_GPU_API`), if named, and not `without`.
+fn kept(api: gpu::Api, forced: Option<Apis>, without: Option<gpu::Api>) -> bool {
+	forced.is_none_or(|forced| forced.contains(api))
+		&& without.is_none_or(|without| !same_api(api, without))
+}
+
+/// What lists GL's adapters after [`pick`] left them out ([`gl_decides`]):
+/// once the first adapter refused a device, they join the rest in line.
+#[cfg(target_os = "linux")]
+struct GlLater {
+	desc:    gpu::InstanceDesc,
+	policy:  Policy,
+	without: Option<gpu::Api>,
+}
+
+#[cfg(target_os = "linux")]
+impl GlLater {
+	/// The adapters in line after `failed` (the first, which refused a
+	/// device), `rest` with GL's: ranked together as [`pick`] ranks a
+	/// listing of both APIs, Vulkan's first in the order it gave them.
+	async fn rest(self, failed: &gpu::AdapterInfo, rest: Vec<Candidate>) -> Vec<Candidate> {
+		let Self { desc, policy, without } = self;
+		let mut gl = gpu::Adapter::list_gl(desc).await;
+		gl.retain(|adapter| kept(adapter.info().api, policy.forced, without));
+		if gl.is_empty() {
+			return rest;
+		}
+		let infos: Vec<gpu::AdapterInfo> = std::iter::once(failed.clone())
+			.chain(
+				rest
+					.iter()
+					.map(|candidate| candidate.adapter.info().clone()),
+			)
+			.chain(gl.iter().map(|adapter| adapter.info().clone()))
+			.collect();
+		let mut adapters: Vec<Option<gpu::Adapter>> = std::iter::once(None)
+			.chain(rest.into_iter().map(|candidate| Some(candidate.adapter)))
+			.chain(gl.into_iter().map(Some))
+			.collect();
+		after_failed(&infos, policy)
+			.into_iter()
+			.filter_map(|(at, reason)| {
+				let adapter = adapters.get_mut(at)?.take()?;
+				Some(Candidate { adapter, reason })
+			})
+			.collect()
+	}
+}
+
+/// [`rank`]'s order of `adapters` without the first of them, which refused
+/// a device: the rest are fallbacks, or software.
+#[cfg(any(target_os = "linux", test))]
+fn after_failed(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
+	rank(adapters, policy)
+		.into_iter()
+		.filter(|&(at, _)| at != 0)
+		.map(|(at, reason)| {
+			let reason = if reason == Reason::Software {
+				reason
+			} else {
+				Reason::Fallback
+			};
+			(at, reason)
+		})
+		.collect()
+}
+
+/// Whether GL's adapter, listed beside `vulkan` (Vulkan's adapters that
+/// [`pick`] keeps), could change which adapter comes first for `choice`.
+///
+/// GL lists one adapter at most: never a discrete one ([`gpu::gl`] tells
+/// integrated GPUs from their strings and nothing else), and of a vendor its
+/// strings name ([`gpu::gl::names_vendor`]). So it cannot come before a
+/// hardware discrete Vulkan adapter unless GL is asked for (`forced`,
+/// `prefer`), integrated GPUs come first (`GpuChoice::Integrated`, or a
+/// hybrid system, which GL's adapter makes one only as an integrated GPU of
+/// the boot display's vendor), Linux's defaults hand that adapter to GL
+/// ([`rank`]'s NVK on Kepler), or it is avoided ([`avoid_hung`] then picks
+/// among the rest). `GpuChoice::Cpu` needs GL only for llvmpipe, where
+/// Vulkan has no lavapipe.
+#[cfg(target_os = "linux")]
+fn gl_decides(
+	vulkan: &[gpu::AdapterInfo],
+	choice: &GpuChoice,
+	prefer: Option<gpu::Api>,
+	forced: Option<Apis>,
+	without: Option<gpu::Api>,
+	boot: Option<u32>,
+) -> bool {
+	let named =
+		|forced: Apis| forced.contains(gpu::Api::OpenGl) || forced.contains(gpu::Api::OpenGlEs);
+	if without.is_some_and(gpu::Api::is_gl) || forced.is_some_and(|forced| !named(forced)) {
+		return false;
+	}
+	if forced.is_some() || prefer.is_some_and(gpu::Api::is_gl) {
+		return true;
+	}
+	let software = |info: &gpu::AdapterInfo| is_software(info.kind, &info.name);
+	let avoid = match choice {
+		GpuChoice::Cpu => return !vulkan.iter().any(software),
+		GpuChoice::Integrated => return true,
+		GpuChoice::Discrete => &[][..],
+		GpuChoice::Auto { avoid } => {
+			if hybrid(vulkan, drives_display(boot)) || boot.is_some_and(gpu::gl::names_vendor) {
+				return true;
+			}
+			avoid.as_slice()
+		},
+	};
+	let policy = Policy { forced: None, prefer, low_power: false, linux: true };
+	let Some(&(top, _)) = rank(vulkan, policy).first() else {
+		return true;
+	};
+	let top = &vulkan[top];
+	top.kind != gpu::AdapterKind::Discrete
+		|| software(top)
+		|| is_nvk_kepler(top.api, &top.name)
+		|| avoid.contains(&top.name)
 }
 
 /// Whether `adapters` are a hybrid system's (a laptop with Optimus or
@@ -607,19 +785,21 @@ fn hybrid(adapters: &[gpu::AdapterInfo], drives: impl Fn(&gpu::AdapterInfo) -> b
 /// hang off its discrete GPU); on Linux a GPU of the boot display's vendor
 /// (`/sys/class/drm/card*/device/boot_vga`, what Mesa's device selection
 /// reads); nowhere else.
+/// `boot` is [`boot_vga_vendor`]'s answer, read once per [`pick`].
 #[cfg(not(any(target_os = "macos", wasm)))]
-fn drives_display() -> impl Fn(&gpu::AdapterInfo) -> bool {
+fn drives_display(boot: Option<u32>) -> impl Fn(&gpu::AdapterInfo) -> bool {
 	#[cfg(windows)]
 	{
+		let _ = boot;
 		|info: &gpu::AdapterInfo| info.api == gpu::Api::Direct3D11 && !info.headless
 	}
 	#[cfg(target_os = "linux")]
 	{
-		let boot = boot_vga_vendor();
 		move |info: &gpu::AdapterInfo| boot.is_some_and(|vendor| vendor == info.vendor)
 	}
 	#[cfg(not(any(windows, target_os = "linux")))]
 	{
+		let _ = boot;
 		|_: &gpu::AdapterInfo| false
 	}
 }
@@ -638,6 +818,12 @@ fn boot_vga_vendor() -> Option<u32> {
 		let vendor = std::fs::read_to_string(device.join("vendor")).ok()?;
 		u32::from_str_radix(vendor.trim().trim_start_matches("0x"), 16).ok()
 	})
+}
+
+/// Only Linux tells the boot display's vendor.
+#[cfg(not(any(target_os = "macos", target_os = "linux", wasm)))]
+const fn boot_vga_vendor() -> Option<u32> {
+	None
 }
 
 /// PCI vendor id of Intel's GPUs, as Vulkan and GL (from the vendor
@@ -950,9 +1136,30 @@ impl Gpu {
 		#[cfg(windows)]
 		if self.api() == gpu::Api::Direct3D11 {
 			pipes.warm_d3d11(&self.device);
-			return;
+		} else {
+			pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
 		}
+		#[cfg(not(windows))]
 		pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
+		#[cfg(target_os = "linux")]
+		{
+			let deferred = self.deferred.swap(0, std::sync::atomic::Ordering::AcqRel);
+			for format in [gpu::Format::Bgra8, gpu::Format::Rgba8] {
+				if deferred_bit(format).is_some_and(|bit| deferred & bit != 0) {
+					pipes.warm(&self.device, &[format], true);
+				}
+			}
+		}
+	}
+
+	/// Announces a [`Self::warm`] on another thread: until it finishes,
+	/// [`Self::warm_drawable`] leaves a surface's format to it instead of
+	/// waiting for it (a window configures its surface meanwhile).
+	#[cfg(target_os = "linux")]
+	pub fn defer_drawables(&self) {
+		self
+			.deferred
+			.fetch_or(DEFERRING, std::sync::atomic::Ordering::AcqRel);
 	}
 
 	/// Starts building what frames into a drawable of `format` build as they
@@ -960,6 +1167,20 @@ impl Gpu {
 	/// into it, which macOS frames never do: `Renderer::render_surface`), on
 	/// a pool thread, once the device's pipelines are built.
 	pub(crate) fn warm_drawable(&self, format: gpu::Format) {
+		#[cfg(target_os = "linux")]
+		if let Some(bit) = deferred_bit(format) {
+			use std::sync::atomic::Ordering::{AcqRel, Acquire};
+			let mut state = self.deferred.load(Acquire);
+			while state & DEFERRING != 0 {
+				match self
+					.deferred
+					.compare_exchange_weak(state, state | bit, AcqRel, Acquire)
+				{
+					Ok(_) => return,
+					Err(now) => state = now,
+				}
+			}
+		}
 		if let Some(pipes) = &*self.pipelines.lock() {
 			pipes.warm(&self.device, &[format], !cfg!(target_os = "macos"));
 		}
@@ -1077,13 +1298,24 @@ impl Gpu {
 	)]
 	async fn open_with(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Self, Error> {
 		let GpuOptions { choice, prefer, split_frame_data, without } = options;
-		let Picked { first, rest, cpu, cpu_missing } = pick(desc, choice, prefer, without).await?;
+		let picked = pick(desc, choice, prefer, without).await?;
+		let Picked { first, rest, cpu, cpu_missing, .. } = picked;
+		#[cfg(target_os = "linux")]
+		let mut gl_later = picked.gl_later;
 		let mut rest = rest.into_iter();
 		let mut candidate = first;
 		let device = loop {
 			match candidate.adapter.open().await {
 				Ok(device) => break device,
 				Err(err) => {
+					// GL's adapters join the rest in line.
+					#[cfg(target_os = "linux")]
+					if let Some(gl) = gl_later.take() {
+						rest = gl
+							.rest(candidate.adapter.info(), rest.collect())
+							.await
+							.into_iter();
+					}
 					let Some(next) = rest.next() else {
 						return Err(err);
 					};
@@ -1137,7 +1369,14 @@ impl Gpu {
 				 {info}"
 			);
 		}
-		Ok(Self { device, info: Arc::new(info), split_frame_data, pipelines: Arc::default() })
+		Ok(Self {
+			device,
+			info: Arc::new(info),
+			split_frame_data,
+			pipelines: Arc::default(),
+			#[cfg(target_os = "linux")]
+			deferred: Arc::default(),
+		})
 	}
 
 	/// Whether resources from one handle are valid on the other. Two opens
@@ -1156,10 +1395,12 @@ impl Gpu {
 	#[must_use]
 	pub fn background(&self) -> Self {
 		Self {
-			device:           self.device.background(),
-			info:             Arc::clone(&self.info),
+			device: self.device.background(),
+			info: Arc::clone(&self.info),
 			split_frame_data: self.split_frame_data,
-			pipelines:        Arc::clone(&self.pipelines),
+			pipelines: Arc::clone(&self.pipelines),
+			#[cfg(target_os = "linux")]
+			deferred: Arc::clone(&self.deferred),
 		}
 	}
 
@@ -1265,7 +1506,7 @@ mod test_gpu;
 #[cfg(test)]
 mod tests {
 	use super::{
-		Apis, INTEL, Policy, Reason,
+		Apis, INTEL, Policy, Reason, after_failed,
 		gpu::{
 			AdapterInfo,
 			AdapterKind::{self, Cpu, Discrete, Integrated, Other},
@@ -1302,6 +1543,56 @@ mod tests {
 	/// Mesa's software rasterizer on `api`.
 	fn mesa_software(api: Api) -> AdapterInfo {
 		adapter(api, Cpu, 0x1_0005, "llvmpipe (LLVM 17.0.6, 256 bits)")
+	}
+
+	#[test]
+	fn after_a_refused_device_the_rest_follow_in_line_with_gl_before_software() {
+		let desktop = [
+			adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070"),
+			mesa_software(Vulkan),
+			adapter(OpenGl, Other, 0x10de, "NVIDIA GeForce RTX 5070/PCIe/SSE2"),
+		];
+		assert_eq!(after_failed(&desktop, LINUX), [(2, Reason::Fallback), (1, Reason::Software)]);
+		// Nothing else: nothing in line.
+		assert!(after_failed(&desktop[..1], LINUX).is_empty());
+	}
+
+	/// The skip of GL's listing: only where GL's one adapter (never a
+	/// discrete one, of a vendor its strings name) cannot come first.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn gl_is_listed_only_where_it_could_come_first() {
+		use super::{GpuChoice, gl_decides};
+		const ASPEED: u32 = 0x1a03;
+		let auto = GpuChoice::default();
+		let nvidia =
+			[adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070"), mesa_software(Vulkan)];
+		let decides = |vulkan: &[AdapterInfo], choice: &GpuChoice, prefer, boot| {
+			gl_decides(vulkan, choice, prefer, None, None, boot)
+		};
+		// A BMC drives the boot display: GL cannot make the desktop hybrid.
+		assert!(!decides(&nvidia, &auto, None, Some(ASPEED)));
+		assert!(!decides(&nvidia, &auto, None, None));
+		assert!(!decides(&nvidia, &GpuChoice::Discrete, None, Some(0x10de)));
+		assert!(!decides(&nvidia, &auto, Some(Vulkan), None));
+		// GL's adapter could be an integrated GPU of the boot display's vendor.
+		assert!(decides(&nvidia, &auto, None, Some(0x10de)));
+		assert!(decides(&nvidia, &auto, None, Some(INTEL)));
+		// Asked for, low power, Linux's defaults, avoided or no lavapipe.
+		assert!(decides(&nvidia, &auto, Some(OpenGl), None));
+		assert!(decides(&nvidia, &GpuChoice::Integrated, None, None));
+		assert!(decides(&[iris()[0].clone()], &auto, None, None));
+		let kepler = [adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce GT 710 (NVK GK208B)")];
+		assert!(decides(&kepler, &auto, None, None));
+		let avoid = GpuChoice::Auto { avoid: vec!["NVIDIA GeForce RTX 5070".to_owned()] };
+		assert!(decides(&nvidia, &avoid, None, None));
+		assert!(decides(&nvidia[..1], &GpuChoice::Cpu, None, None));
+		assert!(!decides(&nvidia, &GpuChoice::Cpu, None, None));
+		assert!(decides(&[], &auto, None, None));
+		// Left out by `without` or `STENCIL_GPU_API`, GL never decides.
+		assert!(!gl_decides(&[], &auto, None, None, Some(OpenGlEs), None));
+		assert!(!gl_decides(&[], &auto, None, Apis::named("vulkan"), None, None));
+		assert!(gl_decides(&nvidia, &auto, None, Apis::named("gl,vulkan"), None, None));
 	}
 
 	#[test]

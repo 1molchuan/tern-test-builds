@@ -250,7 +250,7 @@ pub fn window<A: App>(args: Vec<String>, mut launcher: impl Launcher) -> Result<
 	app_args.extend(split.app);
 	// The device the app picks opens while the app boots and the platform
 	// launches.
-	let gpu = match boot::open_gpu(A::gpu_options) {
+	let gpu = match boot::open_gpu(A::DISPLAY_NAME, A::gpu_options) {
 		Ok(gpu) => gpu,
 		Err(err) => {
 			return Ok(fail_window::<A>(stencil_i18n::tr!(

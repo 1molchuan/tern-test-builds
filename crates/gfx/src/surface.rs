@@ -357,14 +357,27 @@ impl Surface {
 	/// are skipped until a real size arrives). The pipelines frames draw into
 	/// its format with start building off this thread ([`Gpu::warm`]).
 	pub fn configure(&mut self, gpu: &Gpu, width_px: u32, height_px: u32) {
+		if let Err(error) = self.try_configure(gpu, width_px, height_px) {
+			gpu.device.faults().raise(error);
+		}
+	}
+
+	/// [`Self::configure`], answering its failure instead of raising it as
+	/// a fault of the device: for a caller that asks whether the device
+	/// presents to the surface while other threads use the device (an
+	/// [`crate::ErrorScope`] would collect their faults too).
+	///
+	/// # Errors
+	/// The backend's, when it cannot make the swapchain.
+	pub fn try_configure(&mut self, gpu: &Gpu, width_px: u32, height_px: u32) -> Result<(), Error> {
 		gpu.warm_drawable(self.config.format);
 		let max = gpu.device.caps().max_texture_size;
 		self.config.size = [width_px.min(max), height_px.min(max)];
 		if self.config.size.contains(&0) {
 			self.configured = false;
-			return;
+			return Ok(());
 		}
-		self.reconfigure(gpu);
+		self.apply()
 	}
 
 	/// Applies the configuration. A failure is a fault of the device (a
@@ -372,13 +385,18 @@ impl Surface {
 	/// surface outdated, not hidden: it has a size to show in, so each frame
 	/// tries again ([`Self::acquire`]) and is late until one takes.
 	fn reconfigure(&mut self, gpu: &Gpu) {
+		if let Err(error) = self.apply() {
+			gpu.device.faults().raise(error);
+		}
+	}
+
+	/// Applies the configuration, answering the backend's failure.
+	fn apply(&mut self) -> Result<(), Error> {
 		#[cfg(native)]
 		self.settle_courier();
 		tracing::debug!(config = ?self.config, "configuring the surface");
 		self.configured = true;
-		if let Err(error) = self.inner.configure(&self.config) {
-			gpu.device.faults().raise(error);
-		}
+		self.inner.configure(&self.config)
 	}
 
 	/// Toggles `CAMetalLayer.presentsWithTransaction` (synchronous presentation

@@ -2050,7 +2050,9 @@ fn linux_surface(gpu: &Gpu, host: &Host) -> Result<Surface, stencil_ui::gfx::Err
 /// A surface of `gpu` on the window `host` shows, configured for the
 /// window's size (compositing with alpha when `translucent` and it can):
 /// whether the device can present to the window at all, asked before the
-/// app's main window is built on it ([`DocWindow::presenting`]).
+/// app's main window is built on it ([`DocWindow::presenting`]). Only the
+/// surface's own failures answer: the device's worker builds pipelines
+/// meanwhile, whose faults are not the surface's.
 ///
 /// # Errors
 /// The device's, when it cannot make the surface or its swapchain.
@@ -2060,18 +2062,15 @@ pub fn checked_surface(
 	host: &Host,
 	translucent: bool,
 ) -> Result<Surface, stencil_ui::gfx::Error> {
-	let scope = gpu.error_scope();
-	let surface = linux_surface(gpu, host).map(|mut surface| {
-		// As the window will (`attached`), before the swapchain is made.
-		if translucent {
-			surface.set_opaque(gpu, false);
-		}
-		let (size, scale) = (host.size(), host.scale());
-		let px = |v: f64| (v * scale).round() as u32;
-		surface.configure(gpu, px(f64::from(size.w)), px(f64::from(size.h)));
-		surface
-	});
-	scope.end().and(surface)
+	let mut surface = linux_surface(gpu, host)?;
+	// As the window will (`attached`), before the swapchain is made.
+	if translucent {
+		surface.set_opaque(gpu, false);
+	}
+	let (size, scale) = (host.size(), host.scale());
+	let px = |v: f64| (v * scale).round() as u32;
+	surface.try_configure(gpu, px(f64::from(size.w)), px(f64::from(size.h)))?;
+	Ok(surface)
 }
 
 /// `D`'s name without its path (`Tern`, `Pet`): which window a frame span

@@ -91,6 +91,8 @@ use std::sync::Arc;
 /// The system's layer under GL: EGL, or WGL on Windows.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use self::egl as platform;
+#[cfg(target_os = "linux")]
+pub(crate) use self::info::names_vendor;
 pub use self::resources::{
 	GlBindings, GlBuffer, GlLayout, GlPipeline, GlSampler, GlShader, GlStopwatch, GlStream,
 	GlTexture,

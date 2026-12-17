@@ -207,6 +207,27 @@ impl<B: Backend> Adapter<B> {
 	}
 }
 
+#[cfg(target_os = "linux")]
+impl Adapter {
+	/// The Vulkan adapters [`Self::list`] lists first.
+	pub(crate) async fn list_vulkan(desc: InstanceDesc) -> Vec<Self> {
+		<vulkan::Vulkan as Backend>::adapters(desc)
+			.await
+			.into_iter()
+			.map(|adapter| Self(Either::A(adapter)))
+			.collect()
+	}
+
+	/// The OpenGL adapters [`Self::list`] lists after the Vulkan ones.
+	pub(crate) async fn list_gl(desc: InstanceDesc) -> Vec<Self> {
+		<gl::Gl as Backend>::adapters(desc)
+			.await
+			.into_iter()
+			.map(|adapter| Self(Either::B(adapter)))
+			.collect()
+	}
+}
+
 /// What every handle of a device shares.
 #[derive(Debug)]
 struct Core<B: Backend> {
@@ -730,6 +751,15 @@ impl<B: Backend> Device<B> {
 	#[cfg(native)]
 	pub fn wait(&self) {
 		self.0.raw.wait();
+	}
+
+	/// Once no pipeline was built for a moment (blocking the caller until
+	/// then), keeps the compiled pipelines for the next launch where the
+	/// backend would otherwise wait for a run of frames: a launch that shows
+	/// a frame and idles keeps them too.
+	#[cfg(native)]
+	pub fn keep_pipelines(&self) {
+		self.0.raw.keep_pipelines();
 	}
 
 	/// Blocks the background worker through its submitted work, without

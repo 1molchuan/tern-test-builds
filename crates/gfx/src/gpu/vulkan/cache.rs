@@ -10,7 +10,9 @@
 //! once the pipelines built since the last write stayed as many for
 //! [`STABLE_SUBMITS`] submissions, which a launch reaches shortly after its
 //! setup and after each later burst (effects, custom kinds), and as the
-//! device drops; never when the driver's data is what was kept.
+//! device drops; never when the driver's data is what was kept. A launch
+//! that shows a frame and idles submits too few frames for that: the thread
+//! that warmed the device writes it once building stops ([`Saver::settle`]).
 //!
 //! Drivers that keep nothing write nothing: lavapipe (software Vulkan)
 //! answers 20 bytes, less than a header, as it compiles every pipeline
@@ -39,6 +41,12 @@ pub const MAX_BYTES: usize = 32 << 20;
 /// Submissions the count of pipelines built must stay the same for before
 /// the cache is written: about a second of frames, after setup's burst.
 pub const STABLE_SUBMITS: u32 = 60;
+
+/// How long no pipeline is built before [`Saver::settle`] writes the cache.
+const SETTLED: Duration = Duration::from_millis(250);
+
+/// Most waits of [`SETTLED`] [`Saver::settle`] takes for building to stop.
+const SETTLE_WAITS: u32 = 20;
 
 /// Bytes of `VkPipelineCacheHeaderVersionOne`.
 const HEADER_BYTES: u32 = 32;
@@ -155,6 +163,10 @@ pub struct Saver {
 	/// Bytes the launch started from (0: none).
 	loaded:   usize,
 	state:    Mutex<State>,
+	/// Held through a write ([`Self::save`]): the submissions' background
+	/// writes ([`Self::tick`]) and the settled or final ones ([`Self::flush`])
+	/// take turns.
+	writer:   Mutex<()>,
 }
 
 impl Saver {
@@ -188,6 +200,7 @@ impl Saver {
 			saving: AtomicBool::new(false),
 			loaded,
 			state: Mutex::new(state),
+			writer: Mutex::new(()),
 		};
 		(saver, blob)
 	}
@@ -242,6 +255,24 @@ impl Saver {
 		});
 	}
 
+	/// Blocks until no pipeline was built for [`SETTLED`] (or after
+	/// [`SETTLE_WAITS`] of them), then writes the cache as [`Self::flush`]
+	/// does.
+	pub fn settle(core: &Arc<Core>) {
+		let saver = &core.cache;
+		let mut seen = saver.built.load(Ordering::Relaxed);
+		for _ in 0..SETTLE_WAITS {
+			std::thread::sleep(SETTLED);
+			let built = saver.built.load(Ordering::Relaxed);
+			if built == seen {
+				break;
+			}
+			seen = built;
+		}
+		let _span = tracing::debug_span!("vulkan_pipeline_cache_settle").entered();
+		saver.flush(core);
+	}
+
 	/// Logs the driver's build time of the `built` pipelines so far.
 	/// `summed_ms` is the driver's time in `vkCreateGraphicsPipelines`
 	/// summed across threads (pipelines build in parallel), not wall time.
@@ -288,6 +319,9 @@ impl Saver {
 			tracing::debug!(lost = core.lost(), "no vulkan pipeline cache to keep");
 			return;
 		}
+		// One write at a time, each reading the driver's data as it writes:
+		// a later write never renames an older snapshot over a newer one.
+		let _writing = self.writer.lock();
 		let _span = tracing::debug_span!("vulkan_pipeline_cache_save").entered();
 		// SAFETY: the core holds the cache, which pipeline creation on other
 		// threads may use meanwhile (pipeline caches synchronize themselves).

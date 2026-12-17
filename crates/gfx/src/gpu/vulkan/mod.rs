@@ -56,6 +56,7 @@ mod resources;
 mod stopwatch;
 mod stream;
 mod surface;
+mod translation;
 
 pub use self::{
 	commands::Commands,

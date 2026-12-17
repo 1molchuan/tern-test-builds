@@ -97,6 +97,13 @@ const INTEGRATED: [&str; 12] = [
 /// Renderer names of CPU rasterizers, lowercase.
 const CPU: [&str; 4] = ["llvmpipe", "softpipe", "swiftshader", "mesa offscreen"];
 
+/// Whether [`adapter`] can name PCI vendor `id` as an adapter's vendor:
+/// one of the vendors its strings name, Mesa's, or none (0).
+#[must_use]
+pub fn names_vendor(id: u32) -> bool {
+	id == 0 || id == MESA || VENDORS.iter().any(|&(_, known)| known == id)
+}
+
 /// The adapter a context with these strings runs on.
 #[must_use]
 pub fn adapter(vendor: &str, renderer: &str, version: &str, es: bool) -> AdapterInfo {

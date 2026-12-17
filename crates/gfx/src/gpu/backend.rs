@@ -273,6 +273,12 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 	#[cfg(native)]
 	fn wait(&self);
 
+	/// Blocks the caller until no pipeline was built for a moment, then
+	/// keeps what the driver compiled for the next launch, where the backend
+	/// keeps it itself rather than as each pipeline compiles.
+	#[cfg(native)]
+	fn keep_pipelines(&self) {}
+
 	/// Whether the device is gone: its driver removed or reset it. Every
 	/// call still returns, doing nothing.
 	fn lost(&self) -> bool;

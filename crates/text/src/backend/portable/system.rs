@@ -104,8 +104,9 @@ struct Index {
 	/// [`family_key`] of every family and PostScript name → faces.
 	names:    HashMap<String, SmallVec<[ID; 4]>>,
 	/// Every face once, in coverage-scan order (normal width, upright,
-	/// regular weight first). The index worker and first fallback share
-	/// each face's coverage as it becomes available.
+	/// regular weight first), with its coverage once a fallback scan
+	/// reached it: scans stop at the first face that covers, so most faces
+	/// are never read.
 	scan:     Vec<(ID, OnceLock<Coverage>)>,
 	/// Width ranges read on first use, shared across family/name aliases.
 	widths:   Mutex<HashMap<ID, (f32, f32)>>,
@@ -329,7 +330,8 @@ pub struct Installed {
 impl Installed {
 	/// No faces loaded yet; starts indexing the platform's font directories
 	/// on a background thread (once per process), so the first lookup rarely
-	/// waits for the scan.
+	/// waits for the scan. Coverage is read by the fallback scans that reach
+	/// a face, not ahead: that is every face's cmap, most never needed.
 	pub fn new() -> Self {
 		static PREWARM: Once = Once::new();
 		if PLATFORM_FONTS {
@@ -337,13 +339,7 @@ impl Installed {
 				// Without a thread the first lookup scans instead. It waits
 				// for this one otherwise: the user class.
 				if let Err(error) = Builder::new("font index", Qos::User).spawn(|| {
-					let index = LazyLock::force(&PLATFORM);
-					// Publish family names before scanning cmaps, so ordinary
-					// text doesn't wait for the rare-glyph fallback index.
-					stencil_thread::set(Qos::Utility);
-					for (id, cached) in &index.scan {
-						cached.get_or_init(|| index.coverage(*id));
-					}
+					LazyLock::force(&PLATFORM);
 				}) {
 					tracing::warn!(error = %error, "cannot start font indexing worker");
 				}

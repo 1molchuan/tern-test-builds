@@ -791,6 +791,8 @@ impl Worker {
 					self.label(glow::TEXTURE, raw.0, label);
 				},
 				Kind::Renderbuffer => {
+					// What failed before is not this renderbuffer's.
+					self.check("work before a renderbuffer");
 					let raw = match gl.create_renderbuffer() {
 						Ok(raw) => raw,
 						Err(e) => {
@@ -814,6 +816,26 @@ impl Worker {
 						height,
 					);
 					gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+					// A renderbuffer without storage stays unnamed, as one GL
+					// could not make: a surface's frame then refuses its
+					// configuration (`configure`), so another API can draw.
+					let what = label.unwrap_or("renderbuffer");
+					let failed = match gl.get_error() {
+						glow::NO_ERROR => None,
+						// The context's loss is the reset check's to report
+						// (`configure` asks it); the renderbuffer has no storage.
+						glow::CONTEXT_LOST => return,
+						glow::OUT_OF_MEMORY => Some(Error::OutOfMemory(what.to_owned())),
+						error => Some(Error::Gpu(stencil_i18n::tr!(
+							"error.gl_error",
+							what = what.to_string(),
+							error = format!("{:#06x}", error)
+						))),
+					};
+					if let Some(error) = failed {
+						gl.delete_renderbuffer(raw);
+						return self.shared.faults.raise(error);
+					}
 					texture.name.set(raw.0);
 					self.label(glow::RENDERBUFFER, raw.0, label);
 				},
@@ -1649,6 +1671,13 @@ impl Worker {
 		texture: Arc<TextureInner>,
 		config: &SurfaceConfig,
 	) -> Result<(), Error> {
+		// A context that was reset presents nothing: the configuration fails,
+		// so a launch's check of the surface falls back to another API.
+		self.check_reset();
+		if self.shared.lost.load(Ordering::Acquire) {
+			let reason = self.shared.reason.lock().clone().unwrap_or_default();
+			return Err(Error::Gpu(stencil_i18n::tr!("error.opengl_context_lost", reason = reason)));
+		}
 		if texture.name.get().is_none() {
 			return Err(Error::OutOfMemory(
 				stencil_i18n::tr!("error.the_surface_s_frame_texture").into_owned(),

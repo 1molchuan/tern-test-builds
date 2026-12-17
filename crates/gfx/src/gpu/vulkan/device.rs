@@ -1390,6 +1390,12 @@ fn render_passes_forced() -> bool {
 }
 
 impl Device {
+	/// What its handles share, for tests that build resources directly.
+	#[cfg(test)]
+	pub(super) const fn core(&self) -> &Arc<Core> {
+		&self.core
+	}
+
 	/// Opens `adapter`'s device.
 	pub fn open(adapter: &Adapter, faults: Arc<Faults>) -> Result<Self, Error> {
 		let instance = &adapter.instance;
@@ -1725,6 +1731,10 @@ impl backend::Device<Vulkan> for Device {
 
 	fn wait(&self) {
 		self.core.finish_background();
+	}
+
+	fn keep_pipelines(&self) {
+		Saver::settle(&self.core);
 	}
 
 	fn lost(&self) -> bool {

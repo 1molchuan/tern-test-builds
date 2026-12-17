@@ -16,6 +16,13 @@ use naga::{
 
 use super::types::Error;
 
+/// The version of naga the workspace's `Cargo.lock` resolves.
+///
+/// It writes every translation the backends keep on disk (Vulkan's SPIR-V,
+/// GL's GLSL) and is part of their cache keys, so a naga upgrade translates
+/// anew. A test fails while it disagrees with `Cargo.lock`.
+pub const NAGA: &str = "30.0.1";
+
 /// A parsed and validated WGSL module.
 #[derive(Debug)]
 pub struct Wgsl {
@@ -94,8 +101,25 @@ impl Wgsl {
 mod tests {
 	use naga::{Expression, Literal, Module, ShaderStage};
 
-	use super::Wgsl;
+	use super::{NAGA, Wgsl};
 	use crate::gpu::Error;
+
+	#[test]
+	fn the_cache_keys_name_the_naga_cargo_lock_resolves() {
+		let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
+			.expect("the workspace's Cargo.lock");
+		let versions: Vec<&str> = lock
+			.split("[[package]]")
+			.filter(|package| package.lines().any(|line| line == "name = \"naga\""))
+			.filter_map(|package| {
+				package
+					.lines()
+					.find_map(|line| line.strip_prefix("version = \""))
+					.and_then(|version| version.strip_suffix('"'))
+			})
+			.collect();
+		assert_eq!(versions, [NAGA], "set `gpu::shader::NAGA` to the naga Cargo.lock resolves");
+	}
 
 	/// The value `module` gives the override `WIDE`; `None` when the stage
 	/// does not read it.

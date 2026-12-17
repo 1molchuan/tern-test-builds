@@ -535,6 +535,11 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 		each!(&self.raw, device => device.wait(), device.wait());
 	}
 
+	#[cfg(native)]
+	fn keep_pipelines(&self) {
+		each!(&self.raw, device => device.keep_pipelines(), device.keep_pipelines());
+	}
+
 	fn lost(&self) -> bool {
 		each!(&self.raw, device => device.lost(), device.lost())
 	}

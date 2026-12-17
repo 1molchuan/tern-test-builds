@@ -2,8 +2,10 @@
 //! and the writes and reads of textures and buffers.
 
 use std::{
+	borrow::Cow,
 	collections::hash_map,
 	ffi::CString,
+	path::Path,
 	sync::{Arc, OnceLock, atomic::Ordering},
 };
 
@@ -25,10 +27,11 @@ use super::{
 	pass::{self, Target},
 	stream::{RingBuffer, StreamShared, StreamView},
 	surface::SwapHandle,
+	translation::{self, SourceId},
 };
 use crate::gpu::{
 	BufferUses, Entry, EntryKind, Error, Filter, MAX_GROUPS, SamplerDesc, TextureDesc, TextureWrite,
-	Uses,
+	Uses, cache,
 	shader::Wgsl,
 	types::{Bind, BufferDesc, LayoutDesc, PipelineDesc, Source},
 };
@@ -1009,11 +1012,18 @@ pub struct Shader(pub Arc<ShaderInner>);
 
 /// What a [`Shader`] is.
 pub struct ShaderInner {
-	core:     Arc<Core>,
-	/// The parsed WGSL module.
-	pub wgsl: Wgsl,
+	core:    Arc<Core>,
+	/// The shader cache folder its translations are kept in, if any.
+	dir:     Option<Cow<'static, Path>>,
+	/// The digest of its WGSL, naming its translations in the shader cache.
+	digest:  SourceId,
+	/// The WGSL, while it is not parsed: the shader cache knew it valid, so
+	/// it parses when a stage is not in the cache.
+	source:  Option<(Box<str>, Box<str>)>,
+	/// The parsed WGSL module, once a stage needed it.
+	wgsl:    OnceLock<Result<Wgsl, Error>>,
 	/// Cached `vk::ShaderModule`s per `(stage, entry, constants)`.
-	modules:  Mutex<HashMap<StageKey, Arc<ModuleFlight>>>,
+	modules: Mutex<HashMap<StageKey, Arc<ModuleFlight>>>,
 }
 
 impl std::fmt::Debug for ShaderInner {
@@ -1037,6 +1047,22 @@ impl Drop for ShaderInner {
 }
 
 impl ShaderInner {
+	/// The parsed WGSL module, parsed now if [`shader`] left it to the first
+	/// stage the shader cache lacks.
+	fn wgsl(&self) -> Result<&Wgsl, Error> {
+		self
+			.wgsl
+			.get_or_init(|| {
+				let (label, source) = self
+					.source
+					.as_ref()
+					.expect("a shader holds its parsed module or its source");
+				Wgsl::parse(label, source)
+			})
+			.as_ref()
+			.map_err(Clone::clone)
+	}
+
 	/// Where the module of `stage` stands: built, or the one flight every
 	/// caller of its `(stage, entry, constants)` key shares, made here when
 	/// there is none.
@@ -1069,8 +1095,7 @@ impl ShaderInner {
 		};
 		flight
 			.get_or_init(|| {
-				let result =
-					compile_module(&self.core, &self.wgsl, stage.kind, stage.entry, stage.constants);
+				let result = compile_module(self, stage.kind, stage.entry, stage.constants);
 				if result.is_err() {
 					// Waiters see this attempt's diagnostic, while later calls may
 					// retry.
@@ -1136,12 +1161,41 @@ impl ShaderInner {
 
 /// A module from WGSL source.
 pub fn shader(core: &Arc<Core>, label: &str, wgsl: &str) -> Result<Shader, Error> {
+	shader_in(core, label, wgsl, cache::dir().map(Cow::Borrowed))
+}
+
+/// [`shader`] keeping its translations in `dir`.
+fn shader_in(
+	core: &Arc<Core>,
+	label: &str,
+	wgsl: &str,
+	dir: Option<Cow<'static, Path>>,
+) -> Result<Shader, Error> {
 	if core.lost() {
 		return Err(Core::gone("shader"));
 	}
-	Wgsl::parse(label, wgsl).map(|wgsl| {
-		Shader(Arc::new(ShaderInner { core: Arc::clone(core), wgsl, modules: Mutex::default() }))
-	})
+	let digest = SourceId::of(wgsl);
+	let parsed = OnceLock::new();
+	let source = if dir
+		.as_deref()
+		.is_some_and(|dir| translation::validated(digest, dir))
+	{
+		Some((label.into(), wgsl.into()))
+	} else {
+		let _ = parsed.set(Ok(Wgsl::parse(label, wgsl)?));
+		if let Some(dir) = &dir {
+			translation::store_validated(digest, dir);
+		}
+		None
+	};
+	Ok(Shader(Arc::new(ShaderInner {
+		core: Arc::clone(core),
+		dir,
+		digest,
+		source,
+		wgsl: parsed,
+		modules: Mutex::default(),
+	})))
 }
 
 /// A set layout, interned by its entries.
@@ -1335,17 +1389,42 @@ impl Drop for PipelineInner {
 	}
 }
 
-/// The SPIR-V module of entry point `entry` of `stage`, written with the
-/// options wgpu used on Vulkan: out-of-range indices read the last element
-/// (`Restrict`), loops are bounded, the y flip is the viewport's.
+/// The SPIR-V module of entry point `entry` of `stage` ([`spv_options`]),
+/// from the shader's cache folder when it holds it.
 fn compile_module(
-	core: &Core,
-	wgsl: &Wgsl,
+	shader: &ShaderInner,
 	stage: ShaderStage,
 	entry: &str,
 	constants: &[(&str, f64)],
 ) -> Result<vk::ShaderModule, Error> {
-	let (module, info) = wgsl.stage(stage, entry, constants)?;
+	let core = &*shader.core;
+	let options = spv_options(core);
+	let dir = shader.dir.as_deref();
+	let key = dir.map(|_| translation::stage_key(shader.digest, stage, entry, constants, &options));
+	let kept = dir
+		.zip(key)
+		.and_then(|(dir, key)| translation::load_stage(key, dir));
+	let words = if let Some(words) = kept {
+		words
+	} else {
+		let words = translate(shader.wgsl()?, &options, stage, entry, constants)?;
+		if let Some((dir, key)) = dir.zip(key) {
+			translation::store_stage(key, dir, &words);
+		}
+		words
+	};
+	let create = vk::ShaderModuleCreateInfo::default().code(&words);
+	// SAFETY: `words` is a SPIR-V module naga wrote, now or when it was kept
+	// (a kept entry holds exactly the words naga wrote: its length and
+	// checksum match).
+	unsafe { core.raw.create_shader_module(&create, None) }
+		.map_err(|e| core.error(&format!("shader module `{entry}`"), e))
+}
+
+/// The options SPIR-V is written with for `core`'s device, wgpu's on
+/// Vulkan: out-of-range indices read the last element (`Restrict`), loops
+/// are bounded, the y flip is the viewport's.
+fn spv_options(core: &Core) -> spv::Options<'static> {
 	let mut flags = spv::WriterFlags::FORCE_POINT_SIZE;
 	if core.vendor != QUALCOMM {
 		flags |= spv::WriterFlags::LABEL_VARYINGS;
@@ -1358,7 +1437,7 @@ fn compile_module(
 		v if v >= vk::API_VERSION_1_2 => (1, 5),
 		_ => (1, 3),
 	};
-	let options = spv::Options {
+	spv::Options {
 		lang_version,
 		flags,
 		bounds_check_policies: BoundsCheckPolicies {
@@ -1371,19 +1450,27 @@ fn compile_module(
 		// `@group(g) @binding(b)` is set `g`, binding `b`.
 		fake_missing_bindings: true,
 		..spv::Options::default()
-	};
+	}
+}
+
+/// The SPIR-V of `wgsl`'s `entry` for `stage` with its overrides at
+/// `constants`, written with `options`.
+fn translate(
+	wgsl: &Wgsl,
+	options: &spv::Options<'_>,
+	stage: ShaderStage,
+	entry: &str,
+	constants: &[(&str, f64)],
+) -> Result<Vec<u32>, Error> {
+	let (module, info) = wgsl.stage(stage, entry, constants)?;
 	let pipeline = spv::PipelineOptions { shader_stage: stage, entry_point: entry.to_owned() };
-	let words = spv::write_vec(&module, &info, &options, Some(&pipeline)).map_err(|e| {
+	spv::write_vec(&module, &info, options, Some(&pipeline)).map_err(|e| {
 		Error::Gpu(stencil_i18n::tr!(
 			"error.shader_entry_point",
 			entry = entry.to_string(),
 			e = e.to_string()
 		))
-	})?;
-	let create = vk::ShaderModuleCreateInfo::default().code(&words);
-	// SAFETY: `words` is a SPIR-V module naga wrote.
-	unsafe { core.raw.create_shader_module(&create, None) }
-		.map_err(|e| core.error(&format!("shader module `{entry}`"), e))
+	})
 }
 
 /// Builds the shader modules [`pipeline`] of `desc` needs that no other
@@ -1891,6 +1978,80 @@ mod tests {
 			[entry(0, EntryKind::Uniform { size: 64, dynamic: false }), entry(1, EntryKind::Storage)];
 		assert_eq!(dynamic_mask(&model, 2, 1), [true, true]);
 		assert_eq!(dynamic_mask(&model, 0, 1), [false, true]);
+	}
+
+	#[test]
+	fn a_shader_the_cache_knows_builds_from_kept_spirv_and_fails_as_before() {
+		use super::{super::instance, Shader, Stage, shader_in, spv_options};
+		use crate::gpu::{
+			types::InstanceDesc,
+			vulkan::{Device, translation},
+		};
+
+		const SOURCE: &str = "
+			override LIFT: f32 = 0.0;
+			@vertex fn vs(@builtin(vertex_index) v: u32) -> @builtin(position) vec4f {
+				return vec4f(f32(v), LIFT, 0.0, 1.0);
+			}
+		";
+		let Some(adapter) = instance::adapters(InstanceDesc::default())
+			.into_iter()
+			.next()
+		else {
+			return; // No Vulkan driver installed.
+		};
+		// A folder of this test's own: the process's shader cache folder stays
+		// unset.
+		let dir = std::env::temp_dir().join(format!("stencil-spirv-cache-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let folder = || Some(std::borrow::Cow::Owned(dir.clone()));
+		let device = Device::open(&adapter, Default::default()).unwrap();
+		let core = device.core();
+		// Built as pipelines build them: the shader owns (and destroys) its
+		// modules.
+		let module = |shader: &Shader, entry, constants| {
+			let stage = Stage { kind: ShaderStage::Vertex, entry, constants };
+			shader.0.land(stage, shader.0.lookup(stage))
+		};
+		let lifted: &[(&str, f64)] = &[("LIFT", 0.5)];
+		let first = shader_in(core, "first", SOURCE, folder()).unwrap();
+		assert!(first.0.source.is_none(), "an unknown source parses as the shader is made");
+		module(&first, "vs", lifted).unwrap();
+		// The entries are written in the background.
+		let digest = translation::SourceId::of(SOURCE);
+		let stage =
+			translation::stage_key(digest, ShaderStage::Vertex, "vs", lifted, &spv_options(core));
+		let kept =
+			|| translation::validated(digest, &dir) && translation::load_stage(stage, &dir).is_some();
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		while !kept() && std::time::Instant::now() < deadline {
+			std::thread::sleep(std::time::Duration::from_millis(10));
+		}
+		assert!(kept(), "the source's mark and the stage's SPIR-V are kept");
+
+		let again = shader_in(core, "again", SOURCE, folder()).unwrap();
+		assert!(again.0.wgsl.get().is_none(), "a known source waits to parse");
+		module(&again, "vs", lifted).unwrap();
+		assert!(again.0.wgsl.get().is_none(), "a kept stage builds without parsing");
+		// What the cache lacks parses then, and fails as it did.
+		assert!(module(&again, "missing", &[]).is_err());
+		assert!(module(&again, "vs", &[("SINK", 1.0)]).is_err());
+		assert!(matches!(again.0.wgsl.get(), Some(Ok(_))));
+		// A damaged entry is translated anew.
+		let path = stage.path(&dir);
+		let mut bytes = std::fs::read(&path).unwrap();
+		*bytes.last_mut().unwrap() ^= 1;
+		std::fs::write(&path, bytes).unwrap();
+		let fresh = shader_in(core, "fresh", SOURCE, folder()).unwrap();
+		module(&fresh, "vs", lifted).unwrap();
+		assert!(matches!(fresh.0.wgsl.get(), Some(Ok(_))), "a damaged stage parses");
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		while !kept() && std::time::Instant::now() < deadline {
+			std::thread::sleep(std::time::Duration::from_millis(10));
+		}
+		assert!(kept(), "the stage is kept again");
+		drop((first, again, fresh, device));
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	#[test]
