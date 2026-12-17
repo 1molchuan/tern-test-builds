@@ -640,7 +640,7 @@ pub struct Node {
 	/// Paint caches and layer bookkeeping.
 	pub(crate) paint:         paint::NodePaint,
 	/// Text-field and pointer bookkeeping.
-	pub(crate) input:         input::NodeInput,
+	pub(crate) input:         crate::lazy::Lazy<input::NodeInput>,
 	/// The text revision captured by UTF-8 boundary points.
 	pub(crate) text_revision: u64,
 	/// `content-visibility: auto` relevance ([`crate::visibility`]).
@@ -673,7 +673,7 @@ impl Node {
 			anim: anim::NodeAnim::default(),
 			layout: layout::NodeLayout::default(),
 			paint: paint::NodePaint::default(),
-			input: input::NodeInput::default(),
+			input: crate::lazy::Lazy::default(),
 			text_revision: 0,
 			visibility: crate::visibility::Visibility::default(),
 			tracked: 0,

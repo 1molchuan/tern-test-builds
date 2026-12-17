@@ -1408,7 +1408,7 @@ impl Document {
 	/// Text field `node`'s behavior when it is a `B`, to change; marks
 	/// nothing for repaint.
 	pub fn field_behavior_mut<B: FieldBehavior>(&mut self, node: NodeId) -> Option<&mut B> {
-		let field = self.node_mut(node).input.field.as_deref_mut()?;
+		let field = self.node_mut(node).input.held_mut()?.field.as_deref_mut()?;
 		let behavior: &mut dyn Any = field.behavior.as_deref_mut()?;
 		behavior.downcast_mut()
 	}

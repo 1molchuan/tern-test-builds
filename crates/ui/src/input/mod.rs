@@ -762,6 +762,24 @@ pub struct NodeInput {
 /// created.
 static EMPTY_FIELD: FieldState = FieldState::EMPTY;
 
+crate::lazy::vacant!(NodeInput, NodeInput {
+	scroll_revision:     0,
+	scroll_x:            0.0,
+	last_scroll:         0.0,
+	overscroll:          gfx::Vec2::ZERO,
+	ime_off:             false,
+	secret:              false,
+	field:               None,
+	edit:                None,
+	host_text:           None,
+	host_value_revision: 0,
+	host_lines_revision: 0,
+	cursor:              None,
+	copy_text:           None,
+	copy_source:         None,
+	painted_text:        None,
+});
+
 impl NodeInput {
 	/// The text field's value (empty for other elements); read by hosts'
 	/// text systems and tools.

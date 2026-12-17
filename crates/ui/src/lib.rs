@@ -90,6 +90,7 @@ pub mod input;
 mod items;
 pub mod layout;
 mod layout_motion;
+mod lazy;
 mod memo;
 mod native_view;
 pub mod paint;

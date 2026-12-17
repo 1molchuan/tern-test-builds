@@ -189,7 +189,12 @@ pub(super) fn publish_caret(doc: &mut Document, node: NodeId) {
 
 /// Edit context `node` lost focus: its composition is over.
 pub(super) fn blurred(doc: &mut Document, node: NodeId) {
-	if let Some(state) = doc.node_mut(node).input.edit.as_deref_mut() {
+	if let Some(state) = doc
+		.node_mut(node)
+		.input
+		.held_mut()
+		.and_then(|i| i.edit.as_deref_mut())
+	{
 		state.composing = false;
 	}
 }
@@ -197,7 +202,12 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 /// Dispatches `input` to edit context `node` as [`EventKind::BeforeInput`];
 /// returns the event (prevented when a handler handled it).
 pub(super) fn deliver(doc: &mut Document, node: NodeId, input: BeforeInput) -> Event {
-	if let Some(state) = doc.node_mut(node).input.edit.as_deref_mut() {
+	if let Some(state) = doc
+		.node_mut(node)
+		.input
+		.held_mut()
+		.and_then(|i| i.edit.as_deref_mut())
+	{
 		match &input {
 			BeforeInput::Preedit { text, .. } => state.composing = !text.is_empty(),
 			BeforeInput::Insert(_) => state.composing = false,
@@ -267,7 +277,7 @@ impl Document {
 		let Some(state) = self
 			.nodes
 			.get_mut(node)
-			.and_then(|n| n.input.edit.as_deref_mut())
+			.and_then(|n| n.input.held_mut()?.edit.as_deref_mut())
 		else {
 			return;
 		};
@@ -288,7 +298,7 @@ impl Document {
 		let Some(state) = self
 			.nodes
 			.get_mut(node)
-			.and_then(|n| n.input.edit.as_deref_mut())
+			.and_then(|n| n.input.held_mut()?.edit.as_deref_mut())
 		else {
 			return;
 		};

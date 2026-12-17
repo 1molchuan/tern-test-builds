@@ -514,7 +514,7 @@ impl Node {
 	}
 
 	/// Text-field and pointer bookkeeping.
-	pub const fn input(&self) -> &input::NodeInput {
+	pub fn input(&self) -> &input::NodeInput {
 		&self.input
 	}
 

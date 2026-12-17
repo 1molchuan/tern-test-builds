@@ -556,7 +556,7 @@ impl Document {
 	/// Drops the marks of `word` in every field, then re-checks them.
 	fn forget_misspelling(&mut self, word: &str) {
 		for (_, n) in self.nodes.iter_mut() {
-			if let Some(input) = n.input.field.as_deref_mut()
+			if let Some(input) = n.input.held_mut().and_then(|i| i.field.as_deref_mut())
 				&& let Some(state) = input.spelling.as_deref_mut()
 			{
 				let value = &input.value;
