@@ -13,8 +13,8 @@ use std::{
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{
 	GWL_EXSTYLE, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, IsIconic, IsWindow,
-	IsWindowVisible, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SetForegroundWindow,
-	SetWindowLongPtrW, ShowWindow, WM_CLOSE,
+	IsWindowVisible, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNA,
+	SetForegroundWindow, SetWindowLongPtrW, ShowWindow, WM_CLOSE,
 };
 
 #[cfg(feature = "global-input")]
@@ -1217,7 +1217,8 @@ impl WindowAction {
 impl Window {
 	/// Shows the window: `activate` also restores it when minimized and
 	/// brings it to the foreground with the keyboard; otherwise it shows
-	/// without activating.
+	/// without activating. A window maximized before it ever showed
+	/// ([`Shared::maximize`]) shows maximized when activated.
 	pub fn show(&self, activate: bool) {
 		self
 			.shared
@@ -1239,6 +1240,8 @@ impl Window {
 				hwnd,
 				if IsIconic(hwnd) != 0 {
 					SW_RESTORE
+				} else if self.shared.take_show_maximized() {
+					SW_SHOWMAXIMIZED
 				} else {
 					SW_SHOW
 				},

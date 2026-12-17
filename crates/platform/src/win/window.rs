@@ -2605,7 +2605,8 @@ impl Shared {
 
 	/// Maximizes the window unless it is in full screen or maximized: a
 	/// shown window after the current callback returns, one not shown yet
-	/// as [`open`] shows it (a non-activating one shows restored).
+	/// as it first shows, from [`open`] or an activating `Window::show` (a
+	/// non-activating one shows restored).
 	pub fn maximize(&self) {
 		if self.is_fullscreen() {
 			return;
@@ -2616,6 +2617,12 @@ impl Shared {
 		} else {
 			self.show_maximized.set(true);
 		}
+	}
+
+	/// Whether [`Self::maximize`] waits for the window's first showing; it
+	/// no longer does.
+	pub(super) fn take_show_maximized(&self) -> bool {
+		self.show_maximized.take()
 	}
 
 	/// While the window is maximized (not in full screen), where it restores

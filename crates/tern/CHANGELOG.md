@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Tern 0.9.59 could show an empty window and never open on Direct3D
+- An empty, see-through window showed for several seconds while Tern started after an update
 
 ## 0.9.59
 

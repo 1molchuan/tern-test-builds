@@ -270,17 +270,22 @@ fn run_window<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'stat
 	// A pending Launch can queue platform events but cannot answer AppKit's
 	// synchronous key equivalent and text input queries. Don't make its view
 	// key until the real client is attached.
-	#[cfg(target_os = "macos")]
+	//
+	// Windows: a window waiting for its device has no frame to show, and
+	// Direct3D 11 compiles every shader before the device is ready: for
+	// seconds after an update the window would be an empty, see-through
+	// frame. It shows once it has drawn its first frame.
+	#[cfg(any(target_os = "macos", windows))]
 	let show_when_ready = options.visible && !gpu.completion.ready();
-	#[cfg(target_os = "macos")]
+	#[cfg(any(target_os = "macos", windows))]
 	let platform = WindowOptions { visible: options.visible && !show_when_ready, ..options.clone() };
-	#[cfg(not(target_os = "macos"))]
+	#[cfg(not(any(target_os = "macos", windows)))]
 	let platform = options.clone();
 	stencil_platform::run(platform, Launch {
 		name,
 		display,
 		pending: Some((build, gpu, options)),
-		#[cfg(target_os = "macos")]
+		#[cfg(any(target_os = "macos", windows))]
 		show_when_ready,
 		#[cfg(target_os = "linux")]
 		first_device: None,
@@ -310,8 +315,9 @@ struct Launch<D: Doc, F> {
 	display:         Option<&'static str>,
 	/// What the window is built from once it opens.
 	pending:         Option<(F, GpuOpening, WindowOptions)>,
-	/// Initial activation held back while the device opens.
-	#[cfg(target_os = "macos")]
+	/// The window's first showing is held back while the device opens:
+	/// until the window opens on macOS, until its first frame on Windows.
+	#[cfg(any(target_os = "macos", windows))]
 	show_when_ready: bool,
 	/// A device that opened but could not present; retained until its
 	/// alternative opens, so failure takes the original window refusal path.
@@ -439,9 +445,13 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static> stenc
 	}
 
 	fn frame(&mut self, host: &mut Host, time: stencil_platform::FrameTime) {
-		// A window waiting for its device shows the view's background.
+		// A window waiting for its device draws nothing.
 		if let Some(window) = &mut self.window {
 			window.frame(host, time);
+			#[cfg(windows)]
+			if std::mem::take(&mut self.show_when_ready) {
+				host.window().show(true);
+			}
 		}
 	}
 
