@@ -252,6 +252,18 @@ impl Group {
 		self.find_descendant(id)
 	}
 
+	/// Calls `f` with each text descendant, in depth-first paint order. Does
+	/// not search embedded images or resource subtrees.
+	pub fn for_each_text<'a>(&'a self, f: &mut impl FnMut(&'a TextNode)) {
+		for child in &self.children {
+			match child {
+				Node::Group(group) => group.for_each_text(f),
+				Node::Text(text) => f(text),
+				Node::Path(_) | Node::Image(_) => {},
+			}
+		}
+	}
+
 	fn find_descendant(&self, id: &str) -> Option<&Node> {
 		self.children.iter().find_map(|child| {
 			if child.id() == id {

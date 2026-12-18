@@ -166,7 +166,7 @@ fn main() {
 				view.fit(&mut app.ui, surface, &env);
 			}
 			if view.pending_images() {
-				settle_images(&mut app, view);
+				settle_images(&mut app, view, &gpu, &mut renderer);
 				// Natural image dimensions can change ancestors' preview fits
 				// and the page height; measure only after the real pixels land.
 				view.sync(&mut app.ui, surface, &env);
@@ -235,11 +235,13 @@ fn stand_in(ui: &mut Document, el: stencil_ui::NodeId, path: &str, rev: Option<S
 	ui.append(el, label);
 }
 
-/// Drives actual image completion callbacks before a headless capture.
-fn settle_images(app: &mut App, view: &View) {
+/// Drives actual image completion callbacks (an SVG plate's measuring picture
+/// drawn on `gpu`) before a headless capture.
+fn settle_images(app: &mut App, view: &View, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	while view.pending_images() {
 		let now = app.ui.now + 16.0;
 		app.ui.update(now);
+		app.ui.render_pictures(gpu, renderer);
 		app.ui.run_callbacks();
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}

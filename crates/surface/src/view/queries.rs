@@ -123,7 +123,8 @@ impl View {
 			|| st.nodes.values().any(kinds::diff::highlight_pending)
 	}
 
-	/// Whether raster callbacks still need to land before a headless capture.
+	/// Whether raster callbacks, or an SVG plate's measure, still need to
+	/// land before a headless capture.
 	pub fn pending_images(&self) -> bool {
 		self.st.borrow().resources.images.pending_images()
 	}

@@ -41,7 +41,6 @@
 //! [`limits::IMAGE_RING`]: stencil_code::limits::IMAGE_RING
 
 mod anim;
-mod backdrop;
 mod camera;
 mod external;
 mod image;

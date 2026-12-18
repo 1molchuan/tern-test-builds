@@ -10,13 +10,13 @@ use std::{cell::RefCell, hash::Hasher, rc::Rc};
 
 use stencil_color::{PremulRgba8, Rgba};
 use stencil_math::{Size, Vec2};
-use stencil_media::Svg;
+use stencil_media::{Backdrop, Svg};
 use stencil_ui::{
 	ImageKey, PaintCx, Painted, VarColor,
 	gfx::{self, Radii, Rect, Sampling},
 };
 
-use super::{backdrop::Backdrop, camera::Pose};
+use super::camera::Pose;
 
 /// Side of the checkerboard's squares (CSS px).
 const CHECK: f32 = 8.0;

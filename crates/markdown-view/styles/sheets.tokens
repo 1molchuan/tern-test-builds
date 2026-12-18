@@ -4,3 +4,4 @@
 
 @use ../../highlight/styles/highlight.tokens
 @use ../../kit/styles/theme.tokens
+@use ../../theme-geist/styles/geist.tokens

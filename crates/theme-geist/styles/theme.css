@@ -26,6 +26,10 @@
 	--t2: light-dark(#55575f, #a1a1a1);
 	--t3: light-dark(#6a6c74, #8a8a92);
 	--t4: light-dark(#b3b5bb, #55555c);
+	/* the solid grounds under a transparent picture drawn for one appearance, whatever the
+	   theme (stencil_media::Backdrop): dark content on --plate-light, light on --plate-dark */
+	--plate-light: #fff;
+	--plate-dark: #000;
 	--a1: #44cfff;
 	--a2: #3b6cff;
 	--grad: linear-gradient(135deg, var(--a1), var(--a2));

@@ -438,7 +438,7 @@ fn draw(
 	app.ui.update(now);
 	view.fit(&mut app.ui, surface, &env);
 	if view.pending_images() {
-		settle_images(&mut app, &view);
+		settle_images(&mut app, &view, gfx);
 		view.sync(&mut app.ui, surface, &env);
 		view.fit(&mut app.ui, surface, &env);
 	}
@@ -475,11 +475,13 @@ fn draw(
 	Ok(Drawn { height, sheet_errors, events })
 }
 
-/// Drives image completion callbacks before a headless capture.
-fn settle_images(app: &mut App, view: &View) {
+/// Drives image completion callbacks (an SVG plate's measuring picture drawn
+/// on `gfx`) before a headless capture.
+fn settle_images(app: &mut App, view: &View, gfx: &mut Gfx) {
 	while view.pending_images() {
 		let now = app.ui.now + 16.0;
 		app.ui.update(now);
+		app.ui.render_pictures(&gfx.gpu, &mut gfx.renderer);
 		app.ui.run_callbacks();
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}

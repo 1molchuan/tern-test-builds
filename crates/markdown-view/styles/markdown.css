@@ -130,6 +130,28 @@
 			animation: mdImgWait 1.6s ease-in-out 0.4s infinite;
 		}
 	}
+	/* a transparent SVG drawn for one appearance (lib.rs `plate`): once measured, on the ground it
+	   was drawn for where the theme's would hide it, as the image viewer shows it */
+	.md-img-frame {
+		&.md-plate-light,
+		&.md-plate-dark {
+			transition:
+				background-color 0.15s var(--ease),
+				filter 0.15s var(--ease);
+		}
+		&.md-plate-light {
+			background: light-dark(transparent, var(--plate-light));
+		}
+		&.md-plate-dark {
+			background: light-dark(var(--plate-dark), transparent);
+		}
+	}
+}
+/* an image on white dims a little in dark */
+@media (prefers-color-scheme: dark) {
+	.md .md-img-frame.md-plate-light {
+		filter: brightness(0.9);
+	}
 }
 /* GitHub's theme variants of an image (`#gh-dark-mode-only`): the other
    appearance's is not drawn */

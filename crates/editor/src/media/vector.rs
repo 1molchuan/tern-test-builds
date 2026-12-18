@@ -6,22 +6,17 @@
 //! readout: a [`BLOCK`]-px block of the grid around the pointer read back
 //! once the view settles, the pixels near it looked up in that copy.
 
-use std::{cell::RefCell, convert::identity, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_code::work::{Budget, Task};
 use stencil_color::Rgba8;
 use stencil_math::{Size, Vec2};
-use stencil_media::{Svg, SvgFonts};
+use stencil_media::{Backdrop, Svg, SvgFonts};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, NodeId,
 	picture::{Picture, PixelRect, PremulBitmap},
 };
-
-use super::backdrop::Backdrop;
-
-/// The longer side (px) of the picture an SVG's backdrop is measured on.
-const MEASURE_SIDE: f32 = 256.0;
 
 /// Side (px) of the grid-aligned blocks the pixel readout reads back.
 const BLOCK: u32 = 64;
@@ -108,37 +103,40 @@ impl Asked {
 	}
 }
 
-/// A parsed SVG waiting for its backdrop: what it reads on is measured on a
-/// picture [`MEASURE_SIDE`] px on its longer side before it shows, so no
-/// frame shows it on the wrong backdrop.
+/// A parsed SVG waiting for its backdrop: what it reads on is measured
+/// ([`Backdrop::of_svg`]) before it shows, so no frame shows it on the wrong
+/// backdrop.
 pub struct Measure {
 	/// The parsed source.
 	parsed: Parsed,
-	/// The measuring picture; `None` when the SVG has no drawable size.
-	asked:  Option<Asked>,
+	/// The measuring picture and its px per SVG px; `None` when the SVG has
+	/// no drawable size.
+	asked:  Option<(Asked, f32)>,
 }
 
 impl Measure {
 	/// Asks for `svg`'s measuring picture owned by `owner`; `wake` runs the
 	/// view's tick when it lands.
 	pub fn new(doc: &mut Document, owner: NodeId, parsed: Parsed, wake: &Wake) -> Self {
-		let Size { w, h } = parsed.svg.size();
-		let asked = Picture::at_scale(parsed.svg.clone(), MEASURE_SIDE / w.max(h))
-			.map(|picture| Asked::new(doc, owner, picture, wake));
+		let scale = Backdrop::measure_scale(&parsed.svg);
+		let asked = Picture::at_scale(parsed.svg.clone(), scale)
+			.map(|picture| (Asked::new(doc, owner, picture, wake), scale));
 		Self { parsed, asked }
 	}
 
 	/// The vector to show once its backdrop is measured (the checkerboard
 	/// when the picture could not be drawn); `None` while it is drawn.
 	pub fn landed(&mut self) -> Option<Vector> {
-		let pixels = match &self.asked {
-			Some(asked) => match asked.take() {
+		let drawn = match &self.asked {
+			Some((asked, scale)) => match asked.take() {
 				Slot::Waiting => return None,
-				Slot::Done(pixels) => pixels,
+				Slot::Done(pixels) => pixels.map(|pixels| (pixels, *scale)),
 			},
 			None => None,
 		};
-		let backdrop = pixels.map_or(Backdrop::Checker, |pixels| Backdrop::of(&pixels, identity));
+		let backdrop = drawn.map_or(Backdrop::Checker, |(pixels, scale)| {
+			Backdrop::of_svg(&self.parsed.svg, &pixels, scale)
+		});
 		Some(Vector { parsed: self.parsed.clone(), backdrop, shown: None, asked: None })
 	}
 }

@@ -16,6 +16,8 @@
 --glass-hi               <color>
 --grid-dot               <color>
 --lift-shadow            <shadow>
+--plate-dark             <color>
+--plate-light            <color>
 --pop-edge               <color>
 --r-card                 <length>
 --r-ctl                  <length>

@@ -2,12 +2,14 @@
 //! GPU drawing. One-off pixels (exports, copies) come from that drawing
 //! through `stencil_ui::picture`.
 
+mod backdrop;
 mod fonts;
 #[cfg(test)]
 mod tests;
 
 use std::sync::{Arc, LazyLock, OnceLock};
 
+pub use backdrop::Backdrop;
 pub use fonts::SvgFonts;
 use fonts::system_typesetter;
 use stencil_image::Limits as ImageLimits;
@@ -55,8 +57,10 @@ pub struct Svg(Arc<Document>);
 
 #[derive(Debug)]
 struct Document {
-	tree:    Arc<Tree>,
-	drawing: OnceLock<Arc<Drawing>>,
+	tree:     Arc<Tree>,
+	drawing:  OnceLock<Arc<Drawing>>,
+	/// What it reads on, once measured ([`Backdrop::of_svg`]).
+	backdrop: OnceLock<Backdrop>,
 }
 
 impl Svg {
@@ -99,7 +103,7 @@ impl Svg {
 
 	/// Wraps an existing resolved tree for drawing without parsing it again.
 	pub fn from_tree(tree: Arc<Tree>) -> Self {
-		Self(Arc::new(Document { tree, drawing: OnceLock::new() }))
+		Self(Arc::new(Document { tree, drawing: OnceLock::new(), backdrop: OnceLock::new() }))
 	}
 
 	/// Whether `self` and `other` are the same loaded document (clones of

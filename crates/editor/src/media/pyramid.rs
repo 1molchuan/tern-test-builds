@@ -65,6 +65,7 @@ use stencil_image::{
 	halve_premul, info_page, thumbnail, tile,
 };
 use stencil_math::{Rect, Size, Vec2};
+use stencil_media::Backdrop;
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, ImageKey, NodeId,
@@ -73,7 +74,6 @@ use stencil_ui::{
 use web_time::Instant;
 
 use super::{
-	backdrop::Backdrop,
 	camera::{self, Camera},
 	paint::Draw,
 };

@@ -59,9 +59,13 @@
 //!   following the picture's ratio, both a box the picture fits inside keeping
 //!   it, still never wider than the column. [`Images::refresh`] fills in what
 //!   arrived later, in place. Raster images use the host's uploads; SVGs retain
-//!   vector commands at every scale. The view keeps the [`Hold`] a host answers
-//!   with while the image's element shows or waits for it, so the host can free
-//!   what no element holds. A source ending in GitHub's `#gh-dark-mode-only` /
+//!   vector commands at every scale; a transparent one drawn for the other
+//!   appearance stands on the ground it was drawn for, as the image viewer
+//!   shows it: `img.md-img-frame.md-plate-light` (dark content) or
+//!   `.md-plate-dark` (light content), measured at its first paint
+//!   ([`Backdrop::of_svg`]). The view keeps the [`Hold`] a host answers with
+//!   while the image's element shows or waits for it, so the host can free what
+//!   no element holds. A source ending in GitHub's `#gh-dark-mode-only` /
 //!   `#gh-light-mode-only` shows in that appearance only (`.md-gh-dark` /
 //!   `.md-gh-light`). With [`Hooks::on_image_zoom`], a click on a drawn image
 //!   outside a link (`.md-img-zoom.framed`) reports it, for the host to show it
@@ -166,13 +170,15 @@ use stencil_markdown::{
 	markup::{self, Element},
 	plain,
 };
-use stencil_media::{Look, Svg};
+use stencil_media::{Backdrop, Look, Svg};
 use stencil_tex::{Paint, Style};
 use stencil_ui::{
 	Document, EventKind, Handle, ImageKey, InlineStyle, Key, NodeId, NodeKind, PaintCx, Painted,
 	Plugin, RetainedComponent, SelectionSerializer, Sheet, SvgElement, Tag, TextPos,
 	css::{Length, Property as P, Value},
-	gfx, sheet,
+	gfx,
+	picture::Picture as SvgPicture,
+	sheet,
 };
 
 pub use self::{
@@ -1009,6 +1015,10 @@ fn show(doc: &mut Document, slot: &mut Slot, answer: Answer) {
 	// A requested size may give the frame another ratio: the picture fits
 	// inside it.
 	let fit = (!slot.size.is_natural()).then_some(size);
+	plate(doc, frame, match &picture {
+		Picture::Vector { svg } => Some(svg),
+		_ => None,
+	});
 	match picture {
 		Picture::Ready { key, .. } => {
 			doc.set_painted(frame, FramePaint { art: Art::Raster(key), fit, hold: drawn });
@@ -1018,6 +1028,51 @@ fn show(doc: &mut Document, slot: &mut Slot, answer: Answer) {
 		},
 		Picture::Loading { .. } | Picture::Missing => doc.clear_painted(frame),
 	}
+}
+
+/// The vector image a frame shows while it is measured ([`plate`]).
+struct Measuring(Svg);
+
+/// Stands image frame `frame` showing `svg` on the plate it reads on,
+/// measuring it at the next paint when nothing measured it yet; no `svg` (a
+/// raster, a placeholder) takes the plate away. `markdown.css` paints a plate
+/// only in the appearance that would hide the picture.
+fn plate(doc: &mut Document, frame: NodeId, svg: Option<&Svg>) {
+	if let (Some(svg), Some(Measuring(measuring))) = (svg, doc.state::<Measuring>(frame))
+		&& svg.ptr_eq(measuring)
+	{
+		return;
+	}
+	doc.take_state::<Measuring>(frame);
+	let backdrop = svg.and_then(Backdrop::measured);
+	mark_plate(doc, frame, backdrop);
+	let Some(svg) = svg.filter(|_| backdrop.is_none()) else {
+		return;
+	};
+	let scale = Backdrop::measure_scale(svg);
+	let Some(picture) = SvgPicture::at_scale(svg.clone(), scale) else {
+		return;
+	};
+	doc.set_state(frame, Measuring(svg.clone()));
+	let svg = svg.clone();
+	doc.picture_for(frame, picture, move |doc, pixels| {
+		if !doc
+			.state::<Measuring>(frame)
+			.is_some_and(|Measuring(measuring)| measuring.ptr_eq(&svg))
+		{
+			return;
+		}
+		doc.take_state::<Measuring>(frame);
+		let backdrop = pixels.map(|pixels| Backdrop::of_svg(&svg, &pixels, scale));
+		mark_plate(doc, frame, backdrop);
+	});
+}
+
+/// Classes image frame `frame` by the solid ground its picture reads on, if
+/// any.
+fn mark_plate(doc: &mut Document, frame: NodeId, backdrop: Option<Backdrop>) {
+	doc.toggle_class(frame, "md-plate-light", backdrop == Some(Backdrop::Light));
+	doc.toggle_class(frame, "md-plate-dark", backdrop == Some(Backdrop::Dark));
 }
 
 /// The inline styles of an image slot (`span.md-img`) and its frame for

@@ -16,23 +16,25 @@
 //!   blobs upload every frame (see `anim`) and play on the document clock. SVG
 //!   frames use the same intrinsic sizing as rasters; their figure tokens
 //!   (`var(--fg)` …) draw in the palette the image holds (`--fig-*`,
-//!   `content.css`), as figures do. `alt` names it. Children are drawn over the
-//!   picture in `div.sf-img-over` (the slot). A blob that is missing (not sent,
-//!   or evicted) or does not decode shows a calm placeholder card instead:
-//!   `div.sf-image.missing > div.sf-img-card > (image icon + alt)`. DOM when
-//!   shown: `div.sf-image > img.sf-img-frame + div.sf-img-over`. The upload is
-//!   shared by blob id within the view; [`unmount`] returns it to a bounded
-//!   idle cache so scrolling an image away and back does not decode it again.
-//!   Raster misses decode on a bounded native worker pool, showing a loading
-//!   card until a weak-view callback installs the pixels. wasm defers decoding
-//!   to the view's next timer turn. A blob arriving after its image drew (a
-//!   program may send the frame first) shows on the next sync ([`arrived`]).
-//!   `builtin` names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of
-//!   any blob. A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor)
-//!   zooms it (the `zoom` action: [`crate::Output::Zoom`]) unless the node has
-//!   a click action of its own; an `annotate` one ([`crate::Output::Annotate`])
-//!   marks it `.sf-annotate` and lays a pen over the picture
-//!   (`div.sf-img-edit`, after the slot) that shows on hover.
+//!   `content.css`), as figures do; a transparent one drawn for the other
+//!   appearance stands on the ground it was drawn for ([`plate`]). `alt` names
+//!   it. Children are drawn over the picture in `div.sf-img-over` (the slot). A
+//!   blob that is missing (not sent, or evicted) or does not decode shows a
+//!   calm placeholder card instead: `div.sf-image.missing > div.sf-img-card >
+//!   (image icon + alt)`. DOM when shown: `div.sf-image > img.sf-img-frame +
+//!   div.sf-img-over`. The upload is shared by blob id within the view;
+//!   [`unmount`] returns it to a bounded idle cache so scrolling an image away
+//!   and back does not decode it again. Raster misses decode on a bounded
+//!   native worker pool, showing a loading card until a weak-view callback
+//!   installs the pixels. wasm defers decoding to the view's next timer turn. A
+//!   blob arriving after its image drew (a program may send the frame first)
+//!   shows on the next sync ([`arrived`]). `builtin` names an image Tern ships
+//!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
+//!   image (`.sf-zoom`, a zoom-in cursor) zooms it (the `zoom` action:
+//!   [`crate::Output::Zoom`]) unless the node has a click action of its own; an
+//!   `annotate` one ([`crate::Output::Annotate`]) marks it `.sf-annotate` and
+//!   lays a pen over the picture (`div.sf-img-edit`, after the slot) that shows
+//!   on hover.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -71,9 +73,11 @@ use crate::{
 
 mod anim;
 mod decode_job;
+mod plate;
 mod thumb;
 use anim::FrameSet;
 use decode_job::Job;
+use plate::Plates;
 pub(crate) use thumb::{thumb, thumb_release};
 
 /// The longest image side decoded, in px.
@@ -397,6 +401,8 @@ pub(crate) struct ImageCache {
 	decoding: usize,
 	/// Mounted thumbnails by key ([`thumb`]).
 	thumbs:   HashMap<String, thumb::Host>,
+	/// What SVG blobs read on ([`plate`]).
+	plates:   Plates,
 }
 
 impl Default for ImageCache {
@@ -406,6 +412,7 @@ impl Default for ImageCache {
 			idle:     Lru::new(usize::MAX),
 			decoding: 0,
 			thumbs:   HashMap::default(),
+			plates:   Plates::default(),
 		}
 	}
 }
@@ -495,9 +502,11 @@ impl ImageCache {
 		Some((result, image.users.iter().cloned().collect()))
 	}
 
-	/// Whether any raster still awaits its completion callback.
+	/// Whether any raster still awaits its completion callback, or an SVG its
+	/// plate's measure.
 	pub(crate) fn pending_images(&self) -> bool {
 		self.decoding != 0
+			|| self.plates.pending()
 			|| self.entries.values().any(|image| {
 				!image.users.is_empty() && matches!(image.data, CachedData::Missing(Missing::Absent))
 			})
@@ -695,9 +704,16 @@ fn picture(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		let missing = match (svg, blob) {
 			(Some(svg), _) => match mount_svg(ui, el, s.over, svg, &format!("sf{}", node.id())) {
 				None => Some(Missing::Undecodable),
-				Some((_, pixels)) => {
+				Some((root, pixels)) => {
 					s.vector = true;
 					s.pixels = pixels;
+					// Tern's own images follow its theme.
+					if let Some(blob) = blob.filter(|_| builtin(&shown.builtin).is_none()) {
+						let images = &cx.st.resources.images;
+						images
+							.plates
+							.show(ui, cx.st.regions[0], root, &shown.blob, blob.shared());
+					}
 					None
 				},
 			},

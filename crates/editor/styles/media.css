@@ -27,8 +27,8 @@
 	--ed-check-b: var(--l2);
 	/* instead of the squares, under an image whose content stands out on one side only
 	   (backdrop.rs): light content on --ed-backdrop-dark, dark content on --ed-backdrop-light */
-	--ed-backdrop-dark: #000;
-	--ed-backdrop-light: #fff;
+	--ed-backdrop-dark: var(--plate-dark);
+	--ed-backdrop-light: var(--plate-light);
 	&.pan,
 	&.space {
 		cursor: grab;

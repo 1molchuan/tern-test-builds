@@ -25,13 +25,14 @@ use stencil_image::{
 	Bitmap, Format, Frame, Frames, PremulBitmap, Tile, decode_frames, halve, halve_premul, tile,
 };
 use stencil_math::Rect;
+use stencil_media::Backdrop;
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, NodeId,
 	gfx::{ImageData, ImageFormat},
 };
 
-use super::{backdrop::Backdrop, paint::Draw, pyramid::LIMITS};
+use super::{paint::Draw, pyramid::LIMITS};
 
 /// Frames kept before the shown one (for ← steps without re-decoding).
 pub const BEHIND: usize = 2;

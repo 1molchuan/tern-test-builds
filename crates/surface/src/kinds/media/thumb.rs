@@ -10,7 +10,9 @@
 //! `object-fit: cover`, or one side set and the other following the ratio)
 //! and shows its own fallback until the flag is set.
 //! Each thumbnail has a view-wide `key` (e.g. `"<node id>#thumb"`); the
-//! caller releases it with [`thumb_release`] when its node unmounts.
+//! caller releases it with [`thumb_release`] when its node unmounts. An SVG
+//! thumbnail stands on the plate it reads on, as an `image` does
+//! ([`super::plate`]).
 
 use super::*;
 
@@ -59,6 +61,10 @@ pub fn thumb(cx: &mut Cx<'_>, key: &str, host: NodeId, blob: Option<&str>, radiu
 				cx.ui
 					.set_intrinsic(img, Some(natural_size((None, None), pixels)));
 				mark(cx.ui, &mut h, img);
+				let images = &cx.st.resources.images;
+				images
+					.plates
+					.show(cx.ui, cx.st.regions[0], img, blob, bytes.shared());
 			}
 		},
 		Some(bytes) => {
