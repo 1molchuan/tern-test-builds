@@ -444,6 +444,50 @@ tern-icons:
     cargo run -p stencil-window --example mask --locked -- crates/tern-icons/svg/tern.svg 36 crates/tern/assets/tray.png
 
 # ---------------------------------------------------------------------------
+# UI bench
+# ---------------------------------------------------------------------------
+
+# Release-build the three ui-bench apps (tools/ui-bench: StencilKit, GPUI, Electron) on Linux. The
+# environment overrides outrank a machine's ~/.cargo/config.toml (xeon's sets release `lto = false`
+# and `incremental = true`), so both Rust apps build with thin LTO and no incremental; the repo's
+# .cargo/config.toml adds force-frame-pointers to both.
+[group('bench')]
+[linux]
+ui-bench-build:
+    CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release -p ui-bench
+    cd tools/ui-bench/gpui && ./unthrottle.sh && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd tools/ui-bench/electron && bun install --frozen-lockfile
+
+# Benchmark StencilKit against Electron and GPUI on the same pages (tools/ui-bench/SPEC.md): launch
+# time, memory, CPU and frame pacing of each app's whole process tree, on the NVIDIA GPU under a
+# headless 60 Hz Xorg (`--display xvfb` for software rendering). Writes
+# tools/ui-bench/results/<date>-<host>-<display>.{json,md}; methodology in tools/ui-bench/README.md.
+# Run on the Linux bench box after tools/ui-bench/sync.sh, e.g. `just ui-bench --cases startup`.
+[group('bench')]
+[linux]
+ui-bench *args: ui-bench-build
+    bun tools/ui-bench/bench.ts {{ args }}
+
+# Release-build the three ui-bench apps on macOS: the same profile overrides as on Linux (this
+# Mac's ~/.cargo/config.toml also overrides release lto and incremental), and for GPUI a
+# DEVELOPER_DIR at Xcode, whose Metal compiler its build script needs (Command Line Tools have none).
+[group('bench')]
+[macos]
+ui-bench-build:
+    CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release -p ui-bench
+    cd tools/ui-bench/gpui && ./unthrottle.sh && DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd tools/ui-bench/electron && bun install --frozen-lockfile
+
+# Benchmark StencilKit against Electron and GPUI on this Mac (tools/ui-bench/SPEC.md): each app opens
+# 1280x800 at scale 1 on the main display and paces to its refresh; the harness samples each app's
+# process tree through libSystem. Windows appear on screen: leave the machine alone while it runs.
+# Writes tools/ui-bench/results/<date>-<host>-macos.{json,md}; methodology in tools/ui-bench/README.md.
+[group('bench')]
+[macos]
+ui-bench *args: ui-bench-build
+    bun tools/ui-bench/bench.ts {{ args }}
+
+# ---------------------------------------------------------------------------
 # Web
 # ---------------------------------------------------------------------------
 

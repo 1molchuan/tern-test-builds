@@ -10887,6 +10887,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui-bench"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "stencil-harness",
+ "stencil-trace",
+ "stencil-ui",
+ "stencil-window",
+]
+
+[[package]]
 name = "uluru"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

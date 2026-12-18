@@ -1,6 +1,6 @@
 # Platform and text-stack names that doc comments use as prose; `..` keeps
 # clippy's built-in list (macOS, WebGPU, OpenType, TrueType, sRGB, …).
-doc-valid-idents = ["..", "ABKit", "AppKit", "AppleDouble", "ClassicVRML", "CommonMark", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "GLib", "GObject", "GTK", "HarfBuzz", "MeshLab", "QoS", "QuartzCore", "TikZ", "WebKit", "WebKitGTK", "ZBrush"]
+doc-valid-idents = ["..", "ABKit", "AppKit", "AppleDouble", "ClassicVRML", "CommonMark", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "GLib", "GObject", "GTK", "HarfBuzz", "MeshLab", "QoS", "QuartzCore", "StencilKit", "TikZ", "WebKit", "WebKitGTK", "ZBrush"]
 
 disallowed-methods = [
 	# These UI entry points are deliberately absent. Keep the bans in place

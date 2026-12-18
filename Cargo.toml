@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "sdk/rust"]
+members = ["crates/*", "sdk/rust", "tools/ui-bench/stencil"]
 # Patched third-party sources (see `[patch.crates-io]`) are not members, nor
 # is vendored omp-voice. `exclude` takes no globs, and a path dependency under
 # the workspace's folder joins it unless named here: as a member its

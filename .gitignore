@@ -20,6 +20,7 @@ __pycache__/
 
 # Rust (Cargo workspace at the root)
 /target/
+/tools/ui-bench/gpui/target/
 **/*.rs.bk
 
 # Logs

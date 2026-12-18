@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="265" viewBox="0 0 960 265" font-family="Geist, ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" style="font-variant-numeric: tabular-nums">
+<text x="24.0" y="42.0" font-size="20" font-weight="600" fill="#e8eaed">Launch and size · lower is better</text>
+<text x="24.0" y="64.0" font-size="13" fill="#8f96a1">Median of 3 runs · vsync off · Electron 45, GPUI 0.3 · warm start of a settings page</text>
+<rect x="24" y="78" width="14" height="10" rx="2" fill="#3d9bff"/>
+<rect x="40" y="78" width="14" height="10" rx="2" fill="#5b626d"/>
+<text x="62.0" y="87.0" font-size="13" fill="#e8eaed">Linux · RTX 5070</text>
+<rect x="205.2" y="78" width="14" height="10" rx="2" fill="#22568f"/>
+<rect x="221.2" y="78" width="14" height="10" rx="2" fill="#363b43"/>
+<text x="243.2" y="87.0" font-size="13" fill="#e8eaed">macOS · Apple M4 Max</text>
+<line x1="24" y1="98" x2="936" y2="98" stroke="#2a2e35" stroke-width="1"/>
+<text x="24.0" y="126.0" font-size="14" font-weight="600" fill="#e8eaed">Launch to first frame</text>
+<text x="24.0" y="143.0" font-size="12" fill="#8f96a1">ms, spawn to presented frame</text>
+<text x="24.0" y="167.5" font-size="12" font-weight="600" fill="#e8eaed">StencilKit</text>
+<rect x="104" y="152" width="70.5" height="10" rx="2" fill="#3d9bff"/>
+<text x="180.5" y="161.0" font-size="12" font-weight="600" fill="#e8eaed">261</text>
+<rect x="104" y="165" width="92.3" height="10" rx="2" fill="#22568f"/>
+<text x="202.3" y="174.0" font-size="12" font-weight="400" fill="#8f96a1">341</text>
+<text x="24.0" y="200.5" font-size="12" font-weight="400" fill="#8f96a1">Electron</text>
+<rect x="104" y="185" width="110.8" height="10" rx="2" fill="#5b626d"/>
+<text x="220.8" y="194.0" font-size="12" font-weight="400" fill="#8f96a1">410</text>
+<rect x="104" y="198" width="124.0" height="10" rx="2" fill="#363b43"/>
+<text x="234.0" y="207.0" font-size="12" font-weight="400" fill="#8f96a1">459</text>
+<text x="24.0" y="233.5" font-size="12" font-weight="400" fill="#8f96a1">GPUI</text>
+<rect x="104" y="218" width="100.9" height="10" rx="2" fill="#5b626d"/>
+<text x="210.9" y="227.0" font-size="12" font-weight="400" fill="#8f96a1">373</text>
+<rect x="104" y="231" width="70.2" height="10" rx="2" fill="#363b43"/>
+<text x="180.2" y="240.0" font-size="12" font-weight="600" fill="#e8eaed">260</text>
+<text x="340.0" y="126.0" font-size="14" font-weight="600" fill="#e8eaed">CPU until first frame</text>
+<text x="340.0" y="143.0" font-size="12" fill="#8f96a1">ms, all threads and processes</text>
+<text x="340.0" y="167.5" font-size="12" font-weight="600" fill="#e8eaed">StencilKit</text>
+<rect x="420" y="152" width="72.9" height="10" rx="2" fill="#3d9bff"/>
+<text x="498.9" y="161.0" font-size="12" font-weight="600" fill="#e8eaed">300</text>
+<rect x="420" y="165" width="62.4" height="10" rx="2" fill="#22568f"/>
+<text x="488.4" y="174.0" font-size="12" font-weight="400" fill="#8f96a1">257</text>
+<text x="340.0" y="200.5" font-size="12" font-weight="400" fill="#8f96a1">Electron</text>
+<rect x="420" y="185" width="124.0" height="10" rx="2" fill="#5b626d"/>
+<text x="550.0" y="194.0" font-size="12" font-weight="400" fill="#8f96a1">510</text>
+<rect x="420" y="198" width="120.7" height="10" rx="2" fill="#363b43"/>
+<text x="546.7" y="207.0" font-size="12" font-weight="400" fill="#8f96a1">497</text>
+<text x="340.0" y="233.5" font-size="12" font-weight="400" fill="#8f96a1">GPUI</text>
+<rect x="420" y="218" width="80.2" height="10" rx="2" fill="#5b626d"/>
+<text x="506.2" y="227.0" font-size="12" font-weight="400" fill="#8f96a1">330</text>
+<rect x="420" y="231" width="36.2" height="10" rx="2" fill="#363b43"/>
+<text x="462.2" y="240.0" font-size="12" font-weight="600" fill="#e8eaed">149</text>
+<text x="656.0" y="126.0" font-size="14" font-weight="600" fill="#e8eaed">Size on disk</text>
+<text x="656.0" y="143.0" font-size="12" fill="#8f96a1">MiB, binary and runtime files</text>
+<text x="656.0" y="167.5" font-size="12" font-weight="600" fill="#e8eaed">StencilKit</text>
+<rect x="736" y="152" width="91.9" height="10" rx="2" fill="#3d9bff"/>
+<text x="833.9" y="161.0" font-size="12" font-weight="400" fill="#8f96a1">43.8</text>
+<rect x="736" y="165" width="62.5" height="10" rx="2" fill="#22568f"/>
+<text x="804.5" y="174.0" font-size="12" font-weight="400" fill="#8f96a1">29.8</text>
+<text x="656.0" y="200.5" font-size="12" font-weight="400" fill="#8f96a1">Electron</text>
+<polygon points="736,185 850,185 846,195 736,195" fill="#5b626d"/>
+<polygon points="854,185 860,185 860,195 850,195" fill="#5b626d"/>
+<text x="866.0" y="194.0" font-size="12" font-weight="400" fill="#8f96a1">274</text>
+<polygon points="736,198 850,198 846,208 736,208" fill="#363b43"/>
+<polygon points="854,198 860,198 860,208 850,208" fill="#363b43"/>
+<text x="866.0" y="207.0" font-size="12" font-weight="400" fill="#8f96a1">253</text>
+<text x="656.0" y="233.5" font-size="12" font-weight="400" fill="#8f96a1">GPUI</text>
+<rect x="736" y="218" width="78.0" height="10" rx="2" fill="#5b626d"/>
+<text x="820.0" y="227.0" font-size="12" font-weight="600" fill="#e8eaed">37.2</text>
+<rect x="736" y="231" width="23.5" height="10" rx="2" fill="#363b43"/>
+<text x="765.5" y="240.0" font-size="12" font-weight="600" fill="#e8eaed">11.2</text>
+</svg>
