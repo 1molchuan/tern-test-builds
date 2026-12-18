@@ -49,6 +49,7 @@ impl View {
 				fill:          Filling::default(),
 				back:          false,
 				aside:         false,
+				covered:       false,
 				folds:         HashMap::default(),
 				fold_scan:     fold::Scan::default(),
 				fold_touched:  HashSet::default(),
@@ -507,6 +508,7 @@ impl View {
 					let [main, dock, _] = cx.st.regions;
 					cx.ui.toggle_class(main, "sf-covered", covered);
 					cx.ui.toggle_class(dock, "sf-covered", covered);
+					cx.st.transcript.covered = covered;
 				}
 			}
 		}

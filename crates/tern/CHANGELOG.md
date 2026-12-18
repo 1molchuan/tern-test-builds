@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Checked options in an ask form keep their full ink instead of dimming and striking through
+- Replies and tool calls that stream in while the model picker or another sheet is open show right away instead of leaving blank gaps until it closes
 
 #### macOS
 

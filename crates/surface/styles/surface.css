@@ -1471,7 +1471,8 @@
 		animation-delay: -60s !important;
 	}
 	/* under a sheet (view.rs): every animation holds its frame until the sheet goes, so nothing
-	   under the dim and blur asks for frames */
+	   under the dim and blur asks for frames; a block arriving meanwhile mounts `.sf-back`
+	   (blocks.rs), its arrival over instead of held at its invisible first frame */
 	.sf-covered *,
 	.sf-covered ::before,
 	.sf-covered ::after {

@@ -824,8 +824,10 @@ fn mount_units(
 /// A block mounted before scrolls back rather than arriving: `.sf-back`
 /// skips its arrival animations, which would fade in every block a scroll
 /// remounts. So does one already present when the pane returned, even if
-/// the transcript's layout budget delayed its mount. The
-/// second result reports whether an existing stub was hydrated.
+/// the transcript's layout budget delayed its mount, and one arriving under
+/// a sheet, whose held animations would keep it at its invisible first
+/// frame until the sheet goes. The second result reports whether an
+/// existing stub was hydrated.
 fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	// A folded block starting a unit (the decorations of its run seat
 	// before it) mounts as a lightweight stub (its whole tree is hidden
@@ -856,6 +858,7 @@ fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	let blocks = &cx.st.transcript.blocks;
 	let back = prior.is_none()
 		&& (cx.st.out_of_sight()
+			|| cx.st.transcript.covered
 			|| blocks.listed.contains(id)
 			|| (blocks.replayed_through != 0 && blocks.keys[id] <= blocks.replayed_through)
 			|| cx

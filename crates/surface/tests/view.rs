@@ -18064,6 +18064,37 @@ fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
 }
 
 #[test]
+fn a_reply_arriving_under_a_picker_shows_while_it_stays_open() {
+	let mut pane = Pane::new();
+	pane.main(&[answer("a0")]);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+		{"id": "pk", "k": "picker", "p": {"size": "md", "items": [{"id": "a", "label": "Alpha"}]}},
+	]}]]));
+	pane.sync();
+	let opacity = |pane: &Pane, id: &str| {
+		let el = pane.el(id).expect("block drawn");
+		pane
+			.app
+			.ui
+			.node(el)
+			.style()
+			.computed
+			.number(Property::Opacity)
+			.unwrap_or(1.0)
+	};
+	pane.frame(json!([["add", "a1", "main", null, answer("a1")]]));
+	pane.sync();
+	pane.pass(400.0);
+	assert_eq!(opacity(&pane, "a1"), 1.0, "covered, the reply shows as arrived");
+
+	pane.frame(json!([["del", "pk"]]));
+	pane.sync();
+	pane.frame(json!([["add", "a2", "main", null, answer("a2")]]));
+	pane.sync();
+	assert!(opacity(&pane, "a2") < 1.0, "uncovered, a reply fades in again");
+}
+
+#[test]
 fn modeless_picker_does_not_cover_main_or_hijack_select_all() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

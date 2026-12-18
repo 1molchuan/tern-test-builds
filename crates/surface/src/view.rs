@@ -1999,6 +1999,9 @@ pub struct Transcript {
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`; never on a phone, where it is a full-width sheet.
 	aside:                    bool,
+	/// A sheet in `layer` covers `main` and `dock` (`.sf-covered`, which
+	/// holds their animations), as of the last sync that drew `layer`.
+	pub(crate) covered:       bool,
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
 	pub folds:                HashMap<String, fold::Head>,
