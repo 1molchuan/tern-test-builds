@@ -41,7 +41,7 @@ use super::{
 };
 use crate::{
 	ComputedStyle, Document, InlinePaintCx, NodeId, SpanMemo, Tag,
-	css::{Keyword, Property, Value},
+	css::{Keyword, Length, Property, Value},
 	extension, gfx,
 	glyphs::{CapturedGlyph, GlyphCluster, GlyphSnapshot},
 	input, layout, style, text,
@@ -311,6 +311,22 @@ pub(super) struct InlineCache {
 	/// The content generation and structure `paint` last held at a paint.
 	/// Once the layout matches, either may hold across scroll and timed paints.
 	painted:         (Option<u64>, Option<u64>),
+	/// What `paragraphs` read besides the inline layouts, as of a paint: they
+	/// stand across repaints of the holder that change none of it (it moved,
+	/// or resized where no percentage reads its width).
+	reads:           Option<Reads>,
+}
+
+/// What [`ParagraphInfo::update`] reads besides the inline layouts.
+#[derive(Clone, Debug)]
+struct Reads {
+	/// The holder's [`NodePaint::inner`](super::NodePaint::inner): its
+	/// descendants' styles and boxes.
+	inner: u64,
+	/// The holder's computed style (held, so its address names no other).
+	style: Rc<ComputedStyle>,
+	/// The holder's width, when a percentage padding reads it.
+	width: Option<f32>,
 }
 
 /// Conservative vertical ink bounds and decoration order of one paragraph.
@@ -334,6 +350,8 @@ struct ParagraphInfo {
 	line_height:    f32,
 	/// Line tops are finite and nondecreasing; heights finite and nonnegative.
 	ordered:        bool,
+	/// Whether a decoration's padding is a percentage of the holder's width.
+	reads_width:    bool,
 }
 
 /// An inline element's contiguous fragment range, in decoration paint order.
@@ -702,6 +720,7 @@ impl ParagraphInfo {
 		self.line_height = height;
 		self.rects.clear();
 		self.decorations.clear();
+		self.reads_width = false;
 		let percent_base = doc.node(root).layout.width;
 		for &el in &self.nodes {
 			let en = doc.node(el);
@@ -711,6 +730,7 @@ impl ParagraphInfo {
 			}
 			// Fragments reach past the content area by the padding and border.
 			let (widths, padding) = inline_insets(style, percent_base);
+			self.reads_width |= reads_percent_base(style);
 			let edges = padding.vertical() + widths.vertical();
 			let spill = Look::of_node(en).spill as f32;
 			grow = grow.max(edges + spill + reach(style.font_size()));
@@ -780,7 +800,17 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 	};
 	let cached = cell.borrow();
 	let same_layout = cached.inline_revision == n.layout.inline_revision;
-	let current = same_layout && holds((cached.generation, cached.structure));
+	// A capture paints before pending repaints reach `inner`; a text field's
+	// spans take its placeholder's color while it shows.
+	let kept = painting
+		&& doc.paint.flagged.is_empty()
+		&& !n.tag().is_some_and(Tag::is_text_field)
+		&& cached.reads.as_ref().is_some_and(|reads| {
+			reads.inner == n.paint.inner
+				&& Rc::ptr_eq(&reads.style, &n.style.computed)
+				&& reads.width.is_none_or(|width| width == n.layout.width)
+		});
+	let current = same_layout && (holds((cached.generation, cached.structure)) || kept);
 	let baked = same_layout && (!painting || holds(cached.painted));
 	if current && baked {
 		return cached;
@@ -795,6 +825,7 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 		paragraphs,
 		paint,
 		painted,
+		reads,
 	} = &mut *cached;
 	// Exact capacity: most holders have one paragraph, which amortized
 	// growth would give room for four.
@@ -813,6 +844,16 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 		*inline_revision = n.layout.inline_revision;
 		*built = generation;
 		*at = structure;
+		*reads = painting.then(|| Reads {
+			inner: n.paint.inner,
+			style: Rc::clone(&n.style.computed),
+			width: paragraphs
+				.iter()
+				.any(|info| info.reads_width)
+				.then_some(n.layout.width),
+		});
+	} else if kept {
+		*built = generation;
 	}
 	// Nothing baked yet: the first paint sizes the vector ([`paint_inline`]),
 	// so content only measured for its extent (scrolled away) holds none.
@@ -2534,6 +2575,8 @@ fn border_width(style: &ComputedStyle, width: Property, side: Property) -> f32 {
 
 /// Border widths and padding `[t, r, b, l]` of inline element `style`, its
 /// percentages against `percent_base`.
+///
+/// [`reads_percent_base`] tells whether `percent_base` matters.
 fn inline_insets(style: &ComputedStyle, percent_base: f32) -> (gfx::Insets, gfx::Insets) {
 	(
 		gfx::Insets::new(
@@ -2549,6 +2592,14 @@ fn inline_insets(style: &ComputedStyle, percent_base: f32) -> (gfx::Insets, gfx:
 			style.px(Property::PaddingLeft, percent_base),
 		),
 	)
+}
+
+/// Whether [`inline_insets`] of `style` reads its percent base: a padding
+/// not resolved to px (a percentage, or a `calc()` holding one).
+fn reads_percent_base(style: &ComputedStyle) -> bool {
+	[Property::PaddingTop, Property::PaddingRight, Property::PaddingBottom, Property::PaddingLeft]
+		.into_iter()
+		.any(|p| matches!(style.get(p), Value::Length(l) if !matches!(l, Length::Px(_))))
 }
 
 /// Box geometry of an inline fragment `border`, pixel-snapped from `at`,
@@ -2887,6 +2938,80 @@ fn field_overlays(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A field showing a transparent placeholder casts no text shadow; its
+	/// value, the same text, casts the field's: the bounds grow to hold it.
+	#[test]
+	fn field_bounds_follow_the_placeholder_giving_way_to_the_same_value() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(200.0, 200.0, 1.0);
+		let errors = doc.add_sheet(
+			"field.css",
+			"
+			body { margin: 0; }
+			input { font: 16px/20px sans-serif; color: black; text-shadow: 0 90px; }
+			input::placeholder { color: transparent; }
+		",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let field = doc.create(Tag::Input);
+		doc.set_attr(field, "placeholder", "A");
+		doc.append(doc.body(), field);
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let shown = extent(&doc, field);
+		doc.set_input_value(field, "A");
+		doc.update(16.0);
+		doc.scene(&gpu, &mut renderer);
+		let typed = extent(&doc, field);
+		assert!(typed[1] >= shown[1] + 90.0, "the shadow reaches past {typed:?} from {shown:?}");
+	}
+
+	/// A paragraph's bounds stand while its holder only moves, and follow a
+	/// span restyled in a frame that moves the holder too.
+	#[test]
+	fn paragraph_bounds_follow_a_restyled_span_of_a_moved_holder() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(200.0, 200.0, 1.0);
+		let errors = doc.add_sheet(
+			"bounds.css",
+			"
+			body { margin: 0; }
+			.gap { height: 10px; }
+			.gap.tall { height: 30px; }
+			.p { font: 16px/20px sans-serif; }
+			.far { text-shadow: 0 90px red; }
+		",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let gap = doc.create(Tag::Div);
+		doc.add_class(gap, "gap");
+		doc.append(doc.body(), gap);
+		let p = doc.create(Tag::Div);
+		doc.add_class(p, "p");
+		doc.append(doc.body(), p);
+		doc.append_text(p, "Some words ");
+		let span = doc.create(Tag::Span);
+		doc.append(p, span);
+		doc.append_text(span, "here");
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let near = extent(&doc, p);
+		doc.add_class(gap, "tall");
+		doc.update(16.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!(extent(&doc, p), near, "moving the holder keeps its bounds");
+		doc.toggle_class(gap, "tall", false);
+		doc.add_class(span, "far");
+		doc.update(32.0);
+		doc.scene(&gpu, &mut renderer);
+		let far = extent(&doc, p);
+		assert!(far[1] >= near[1] + 90.0, "the shadow reaches past {far:?} from {near:?}");
+	}
 
 	#[test]
 	fn shadow_list_paints_front_to_back_and_extends_a_retained_text_fragment() {

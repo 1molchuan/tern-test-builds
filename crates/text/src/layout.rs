@@ -473,26 +473,33 @@ pub enum InlineItem {
 }
 
 /// A laid-out inline formatting context.
+///
+/// Equality compares the cheap fields first (sizes, the stops per line),
+/// where paragraphs that differ nearly always do, and the glyphs last.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Paragraph {
 	/// Writing mode used for this paragraph.
 	pub writing_mode: WritingMode,
-	/// Line boxes in block progression order. Their coordinates, glyph
-	/// positions and the paragraph's metrics are in inline/block axes.
-	pub lines:        Vec<Line>,
+	/// Block extent of the line stack.
+	pub height:       f32,
 	/// Largest inline extent (excluding hanging spaces); laid out around
 	/// floats ([`layout_around`]), the furthest a line's content reaches.
 	pub width:        f32,
-	/// Block extent of the line stack.
-	pub height:       f32,
 	/// Widest unbreakable segment, ceiled to 1/64 px.
 	pub min_content:  f32,
 	/// Width without soft wrapping, ceiled to 1/64 px.
 	pub max_content:  f32,
-	/// Caret stops of every line (flattened).
-	stops:            Vec<Stop>,
+	/// Where [`layout_shaped`] broke the lines and what that tested of the
+	/// width, when it read the width nowhere else: [`relayout_shaped`] keeps
+	/// the lines whose tests answer the same at another width.
+	breaks:           BreakRecord,
 	/// Range of `stops` per line.
 	line_stops:       Vec<Range<u32>>,
+	/// Line boxes in block progression order. Their coordinates, glyph
+	/// positions and the paragraph's metrics are in inline/block axes.
+	pub lines:        Vec<Line>,
+	/// Caret stops of every line (flattened).
+	stops:            Vec<Stop>,
 	/// Caret geometry when there is no line: (x, height).
 	empty_caret:      (f32, f32),
 	/// Bidi layout: stops in visual order with their own direction.
@@ -940,7 +947,8 @@ pub fn layout(
 	para: &ParagraphStyle,
 ) -> Paragraph {
 	let shaped = shape(fonts, items, para);
-	layout_shaped(fonts, &shaped, items, max_width, para)
+	// Shaped for this layout alone: nothing lays it out again.
+	lay_out(fonts, &shaped, items, max_width, para, Reuse::Never).unwrap_or_default()
 }
 
 /// [`layout`] of content [`shape`] shaped from the same `items` and `para`.
@@ -951,22 +959,226 @@ pub fn layout_shaped(
 	max_width: Option<f32>,
 	para: &ParagraphStyle,
 ) -> Paragraph {
+	lay_out(fonts, shaped, items, max_width, para, Reuse::Later).unwrap_or_default()
+}
+
+/// [`layout_shaped`] at `max_width` of the content `previous` is a
+/// [`layout_shaped`] of (the same `shaped`, `items` and `para`) at another
+/// width: `None` when the layout equals `previous`.
+///
+/// Left-aligned lines that no ellipsis cuts, no text fit scales and no
+/// balancing, `line-clamp` or box trim moves read the width only to break:
+/// a line whose fit tests (does the content up to here fit?) answer as they
+/// did breaks where it did, from where the line before it did. A box
+/// resized by a few pixels keeps most of its paragraphs, neither breaking
+/// nor building their lines again, and the leading lines of the rest, which
+/// it copies.
+pub fn relayout_shaped(
+	fonts: &mut FontSystem,
+	shaped: &Shaped,
+	items: &[InlineItem],
+	max_width: Option<f32>,
+	para: &ParagraphStyle,
+	previous: &Paragraph,
+) -> Option<Paragraph> {
+	lay_out(fonts, shaped, items, max_width, para, Reuse::From(previous))
+}
+
+/// What a layout reuses of an earlier one, or keeps for a later one
+/// ([`lay_out`]).
+#[derive(Clone, Copy)]
+enum Reuse<'a> {
+	/// Neither: the content is shaped for this layout alone.
+	Never,
+	/// Nothing yet; a later [`relayout_shaped`] may reuse this layout.
+	Later,
+	/// What still stands of `previous` ([`relayout_shaped`]).
+	From(&'a Paragraph),
+}
+
+/// [`layout_shaped`], or [`relayout_shaped`] of a previous layout: `None`
+/// only when that stands whole.
+fn lay_out(
+	fonts: &mut FontSystem,
+	shaped: &Shaped,
+	items: &[InlineItem],
+	max_width: Option<f32>,
+	para: &ParagraphStyle,
+	reuse: Reuse<'_>,
+) -> Option<Paragraph> {
 	let prepared = &shaped.prepared;
-	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
-	let available = max_width.filter(|w| wraps && w.is_finite());
+	let available = room(max_width, para);
 	let break_anywhere = para.overflow_wrap.breaks_words();
-	let mut lines: LineRanges = prepared.line_ranges(available, break_anywhere).collect();
-	if para.wrap == Wrap::Balance
-		&& let Some(width) = available
-	{
-		prepared.balance(width, break_anywhere, &mut lines);
+	// Left-aligned lines that no ellipsis cuts, no text fit scales and no
+	// balancing, clamp or box trim moves read the width only to break.
+	let width_free = para.align == Align::Left
+		&& !para.ellipsis
+		&& para.fit.is_none()
+		&& para.wrap != Wrap::Balance
+		&& para.line_clamp.is_none()
+		&& para.trim.start.is_none()
+		&& para.trim.end.is_none();
+	if !width_free || matches!(reuse, Reuse::Never) {
+		let mut lines: LineRanges = prepared.line_ranges(available, break_anywhere).collect();
+		if para.wrap == Wrap::Balance
+			&& let Some(width) = available
+		{
+			prepared.balance(width, break_anywhere, &mut lines);
+		}
+		let kept = para
+			.line_clamp
+			.map_or(lines.len(), |n| lines.len().min(n as usize));
+		let clamped = kept < lines.len();
+		lines.truncate(kept);
+		return Some(prepared.build(
+			fonts,
+			items,
+			&lines,
+			max_width,
+			para,
+			clamped,
+			shaped.widths,
+			None,
+			None,
+		));
 	}
-	let kept = para
-		.line_clamp
-		.map_or(lines.len(), |n| lines.len().min(n as usize));
-	let clamped = kept < lines.len();
-	lines.truncate(kept);
-	prepared.build(fonts, items, &lines, max_width, para, clamped, shaped.widths, None)
+	let previous = match reuse {
+		Reuse::From(previous) => previous.breaks.0.as_ref().map(|breaks| (previous, breaks)),
+		Reuse::Never | Reuse::Later => None,
+	};
+	let standing = previous.map_or(0, |(_, breaks)| breaks.standing(available));
+	if previous.is_some_and(|(_, breaks)| standing == breaks.lines.len()) {
+		return None;
+	}
+	let mut ends: Vec<LineBreak> =
+		previous.map_or_else(Vec::new, |(_, breaks)| breaks.lines[..standing].to_vec());
+	let mut start = ends.last().map_or(0, |line| line.end as usize);
+	while start < prepared.clusters.len() {
+		let mut reach = Reach::new();
+		let end = prepared.break_line(
+			start,
+			available.unwrap_or(f32::INFINITY),
+			available.is_some(),
+			break_anywhere,
+			|_, _| None,
+			&mut reach,
+		);
+		ends.push(LineBreak { end: end as u32, reach });
+		start = end;
+	}
+	let lines: LineRanges = ends
+		.iter()
+		.scan(0, |start, line| {
+			let range = *start..line.end as usize;
+			*start = range.end;
+			Some(range)
+		})
+		.collect();
+	let copied = previous
+		.filter(|_| standing > 0)
+		.map(|(previous, _)| (previous, standing));
+	let mut paragraph =
+		prepared.build(fonts, items, &lines, max_width, para, false, shaped.widths, None, copied);
+	paragraph.breaks =
+		BreakRecord(Some(Breaks { room: available.is_some(), lines: ends.into_boxed_slice() }));
+	Some(paragraph)
+}
+
+/// The width lines break in at `max_width`: `None` when they break only
+/// where forced.
+fn room(max_width: Option<f32>, para: &ParagraphStyle) -> Option<f32> {
+	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
+	max_width.filter(|w| wraps && w.is_finite())
+}
+
+/// A paragraph's [`Breaks`], when [`layout_shaped`] read the width only to
+/// break its lines. A record for [`relayout_shaped`], no part of the layout:
+/// paragraphs compare equal whatever theirs hold.
+#[derive(Clone, Debug, Default)]
+struct BreakRecord(Option<Breaks>);
+
+impl PartialEq for BreakRecord {
+	fn eq(&self, _: &Self) -> bool {
+		true
+	}
+}
+
+/// Where [`layout_shaped`] broke a paragraph's lines, and what that tested
+/// of the width.
+#[derive(Clone, Debug)]
+struct Breaks {
+	/// Whether the lines broke in a width (else only where forced).
+	room:  bool,
+	/// Each line's end and fit tests.
+	lines: Box<[LineBreak]>,
+}
+
+impl Breaks {
+	/// How many leading lines break as they did when breaking in `room`
+	/// (`None`: only where forced).
+	fn standing(&self, room: Option<f32>) -> usize {
+		match (self.room, room) {
+			(false, None) => self.lines.len(),
+			(true, Some(available)) => self
+				.lines
+				.iter()
+				.take_while(|line| line.reach.holds(available))
+				.count(),
+			_ => 0,
+		}
+	}
+}
+
+/// Where a line ended and what its breaking tested ([`Breaks`]).
+#[derive(Clone, Copy, Debug)]
+struct LineBreak {
+	/// The cluster after the line.
+	end:   u32,
+	/// The fit tests that ended it there.
+	reach: Reach,
+}
+
+/// What greedy breaking of a line ([`Prepared::break_line`]) learned of the
+/// room it had: the widest content whose fit steered where the line ended
+/// and the narrowest content that ended it by overflowing. A room those
+/// tests answer the same in ends the line at the same cluster.
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+	/// The widest content that had to fit.
+	fit:      f32,
+	/// The narrowest content that had to overflow.
+	overflow: f32,
+}
+
+impl Reach {
+	/// Nothing tested yet.
+	const fn new() -> Self {
+		Self { fit: f32::NEG_INFINITY, overflow: f32::INFINITY }
+	}
+
+	/// Content `x` wide fit the line, which a narrower room overflowing it
+	/// would end elsewhere.
+	const fn fits(&mut self, x: f32) {
+		self.fit = self.fit.max(x);
+	}
+
+	/// Content `x` wide overflowed the line, which a wider room fitting it
+	/// would end elsewhere.
+	const fn overflows(&mut self, x: f32) {
+		self.overflow = self.overflow.min(x);
+	}
+
+	/// The line broke inside a word (`overflow-wrap`), measuring the room
+	/// past the fit tests: no other room is known to end it the same.
+	const fn measured(&mut self) {
+		self.fit = f32::INFINITY;
+	}
+
+	/// Whether every test answers as it did in room `available` (the tests
+	/// compare as [`Prepared::break_line`] does; `fit` is never NaN).
+	fn holds(self, available: f32) -> bool {
+		self.fit <= available + EPSILON && self.overflow > available + EPSILON
+	}
 }
 
 /// The floats beside a paragraph, as [`layout_around`] asks for them.
@@ -1028,7 +1240,7 @@ pub fn layout_around(
 	let clamped = kept < lines.len();
 	lines.truncate(kept);
 	bands.truncate(kept);
-	prepared.build(fonts, items, &lines, Some(width), para, clamped, intrinsic, Some(&bands))
+	prepared.build(fonts, items, &lines, Some(width), para, clamped, intrinsic, Some(&bands), None)
 }
 
 /// Most labels and short paragraphs never spill their line ranges to the heap.
@@ -1722,6 +1934,7 @@ impl Prepared {
 				width.is_some(),
 				break_anywhere,
 				|_, _| None,
+				&mut Reach::new(),
 			);
 			let range = start..end;
 			start = end;
@@ -1733,7 +1946,8 @@ impl Prepared {
 	/// `available` width (soft wraps only when `wraps`); returns where the
 	/// next line starts. A float met on the way goes to `float` with the
 	/// width the line's content takes so far: the line's width once the
-	/// float is beside it, when it changed.
+	/// float is beside it, when it changed. `reach` learns what the fit
+	/// tests found.
 	fn break_line(
 		&self,
 		start: usize,
@@ -1741,6 +1955,7 @@ impl Prepared {
 		wraps: bool,
 		break_anywhere: bool,
 		mut float: impl FnMut(usize, f32) -> Option<f32>,
+		reach: &mut Reach,
 	) -> usize {
 		let count = self.clusters.len();
 		let collapse = self.collapses();
@@ -1750,13 +1965,19 @@ impl Prepared {
 		// vanish if the line ends after the end edges that follow them.
 		let mut pending = 0.0;
 		let mut last_break = None;
+		// The widest content the fit tests found fitting up to the last break
+		// opportunity, and since: past it, a test overflowing at a narrower
+		// width ends the line at the same opportunity.
+		let (mut fit_before, mut fit_after) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
 		let mut index = start;
 		loop {
 			if index >= count {
+				reach.fits(fit_before.max(fit_after));
 				return count;
 			}
 			let cluster = &self.clusters[index];
 			if cluster.kind == Kind::Newline {
+				reach.fits(fit_before.max(fit_after));
 				return index + 1;
 			}
 			if cluster.kind == Kind::Float {
@@ -1772,14 +1993,23 @@ impl Prepared {
 			} else {
 				x
 			};
-			if wraps && index > start && !self.hangs(cluster) && fit_x + advance > available + EPSILON
-			{
-				if let Some(at) = last_break {
-					return at;
-				}
-				// `overflow-wrap` breaks only text allowed to wrap.
-				if break_anywhere && !self.inside_nowrap(index) {
-					return self.overflow_break(start, index, available);
+			if wraps && index > start && !self.hangs(cluster) {
+				let end = fit_x + advance;
+				if end > available + EPSILON {
+					if let Some(at) = last_break {
+						reach.fits(fit_before);
+						reach.overflows(self.reach_to_break(start, index, x, pending));
+						return at;
+					}
+					// `overflow-wrap` breaks only text allowed to wrap.
+					if break_anywhere && !self.inside_nowrap(index) {
+						reach.measured();
+						return self.overflow_break(start, index, available);
+					}
+					// Else the content overflows the line at any narrower
+					// width and the test steers nothing at a wider one.
+				} else {
+					fit_after = fit_after.max(end);
 				}
 			}
 			x += advance;
@@ -1789,13 +2019,57 @@ impl Prepared {
 				pending = 0.0;
 			}
 			if cluster.brk == Break::Mandatory && cluster.kind != Kind::Box {
+				reach.fits(fit_before.max(fit_after));
 				return index + 1;
 			}
 			if wraps && cluster.brk == Break::Allowed {
 				last_break = Some(index + 1);
+				fit_before = fit_before.max(fit_after);
+				fit_after = f32::NEG_INFINITY;
 			}
 			index += 1;
 		}
+	}
+
+	/// The widest content [`Self::break_line`] tests on the line from
+	/// cluster `start` while it goes on from cluster `index`, where the line
+	/// is `x` wide with `pending` collapsible space, to its next break
+	/// opportunity: a room fitting that much breaks the line past it.
+	fn reach_to_break(&self, start: usize, mut index: usize, mut x: f32, mut pending: f32) -> f32 {
+		let collapse = self.collapses();
+		let mut widest = f32::NEG_INFINITY;
+		while let Some(cluster) = self.clusters.get(index) {
+			match cluster.kind {
+				Kind::Newline => break,
+				Kind::Float => {
+					index += 1;
+					continue;
+				},
+				_ => {},
+			}
+			let advance = self.advance(cluster, x);
+			let fit_x = if collapse && cluster.kind == Kind::EdgeEnd {
+				x - pending
+			} else {
+				x
+			};
+			if index > start && !self.hangs(cluster) {
+				widest = widest.max(fit_x + advance);
+			}
+			x += advance;
+			if self.hangs(cluster) {
+				pending += advance;
+			} else if cluster.kind != Kind::EdgeEnd {
+				pending = 0.0;
+			}
+			if cluster.brk == Break::Allowed
+				|| (cluster.brk == Break::Mandatory && cluster.kind != Kind::Box)
+			{
+				break;
+			}
+			index += 1;
+		}
+		widest
 	}
 
 	/// Greedy line breaking around the floats of `exclusions` into `out`,
@@ -1831,8 +2105,12 @@ impl Prepared {
 			loop {
 				waiting.clear();
 				let (mut left, mut width) = exclusions.band(y, height);
-				let end =
-					self.break_line(start, available(width), wraps, break_anywhere, |index, used| {
+				let end = self.break_line(
+					start,
+					available(width),
+					wraps,
+					break_anywhere,
+					|index, used| {
 						if placed.contains(&index) {
 							return None;
 						}
@@ -1846,7 +2124,9 @@ impl Prepared {
 							waiting.push(index);
 							None
 						}
-					});
+					},
+					&mut Reach::new(),
+				);
 				let range = start..end;
 				let (content_end, drawn_end, newline) = self.line_ends(&range);
 				let empty = !newline
@@ -2568,7 +2848,11 @@ impl Prepared {
 	/// max-content) widths; `clamped`: `line-clamp` cut lines after the last
 	/// of `lines`, which then ends in an ellipsis. Laid out around floats,
 	/// each line goes in its band of `bands` (and an empty one gives no
-	/// line box); else lines stack from the top, `max_width` wide.
+	/// line box); else lines stack from the top, `max_width` wide. With
+	/// `copied` (`previous`, `n`), the first `n` lines are those of
+	/// `previous`, a paragraph this content built over the same first `n`
+	/// lines, stacked from the top, unaligned, untrimmed and uncut: they are
+	/// copied from it rather than built.
 	fn build(
 		&self,
 		fonts: &mut FontSystem,
@@ -2579,6 +2863,7 @@ impl Prepared {
 		clamped: bool,
 		intrinsic: (f32, f32),
 		bands: Option<&[Band]>,
+		copied: Option<(&Paragraph, usize)>,
 	) -> Paragraph {
 		let (min_content, max_content) = intrinsic;
 		let first_strut = self
@@ -2611,7 +2896,22 @@ impl Prepared {
 		let mut line_bands = Vec::with_capacity(bands.map_or(0, <[Band]>::len));
 		// The text-fit scales of the first and last lines.
 		let mut edge_scales = (1.0f32, 1.0f32);
-		for (number, range) in lines.iter().enumerate() {
+		let first = copied.map_or(0, |(previous, count)| {
+			let kept = &previous.lines[..count];
+			paragraph.lines.extend_from_slice(kept);
+			for line in kept {
+				paragraph.width = paragraph.width.max(line.width);
+			}
+			let stops = &previous.line_stops[..count];
+			paragraph.line_stops.extend_from_slice(stops);
+			let end = stops.last().map_or(0, |range| range.end as usize);
+			paragraph.stops.extend_from_slice(&previous.stops[..end]);
+			if let Some(last) = kept.last() {
+				y = last.y + last.height;
+			}
+			count
+		});
+		for (number, range) in lines.iter().enumerate().skip(first) {
 			let band = bands.map(|bands| bands[number]);
 			if band.is_some_and(|band| band.empty) {
 				continue;

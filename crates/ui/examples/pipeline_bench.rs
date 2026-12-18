@@ -20,6 +20,9 @@
 //!   viewport width.
 //! - `text`: 2k paragraphs of mixed Latin, CJK and emoji; a frame changes the
 //!   container width.
+//! - `text_page`: ui-bench's `text` page (`tools/ui-bench/SPEC.md`, its data,
+//!   sheet and fonts); a frame sets the `.doc` width of the bench's frame `k`.
+//!   `text_page_scene` adds the scene build.
 //! - `paint`: 200 custom-painted rows (rects and a glyph run each) in a scroll
 //!   container; a frame toggles a class on the container that changes only the
 //!   rows' background color, then builds the scene, so every row restyles and
@@ -42,7 +45,7 @@
 
 use std::{cell::Cell, fmt::Write as _, hint::black_box, rc::Rc, time::Instant};
 
-use stencil_ui::{Document, NodeId, PaintCx, Painted, Tag, color::Rgba, gfx};
+use stencil_ui::{Document, NodeId, PaintCx, Painted, Tag, color::Rgba, css::Property, gfx};
 
 /// Timed frames per scenario unless `--iters` says otherwise.
 const ITERS: usize = 50;
@@ -452,6 +455,90 @@ body{margin:0;font:400 14px/1.5 Geist,sans-serif;color:#1b1c20}
 	});
 }
 
+/// ui-bench's shared page data (`tools/ui-bench/shared/data.rs`).
+#[allow(dead_code, reason = "the data contract serves every app; this bench reads part of it")]
+#[allow(
+	clippy::decimal_bitwise_operands,
+	reason = "mulberry32's constants are written as in data.js, which the port mirrors"
+)]
+#[path = "../../../tools/ui-bench/shared/data.rs"]
+mod data;
+
+/// The ui-bench `text` page (`tools/ui-bench/SPEC.md`) under its own sheet
+/// and fonts at 1280×800, scale 2, first update done. Returns it with the
+/// `.doc` whose width the frames change.
+fn text_page() -> (Document, NodeId) {
+	let mut doc = Document::new();
+	let fonts = stencil_checkout::crate_dir!().join("../theme-geist/fonts");
+	for (file, italic) in [("GeistVariable.ttf", false), ("GeistItalicVariable.ttf", true)] {
+		let path = fonts.join(file);
+		if let Err(e) = doc.fonts.add_face("Geist", &path, (100.0, 900.0), italic) {
+			panic!("loading {}: {e}", path.display());
+		}
+	}
+	let sheet = stencil_checkout::crate_dir!().join("../../tools/ui-bench/shared/bench.css");
+	let sheet = std::fs::read_to_string(&sheet)
+		.unwrap_or_else(|e| panic!("reading {}: {e}", sheet.display()));
+	let errors = doc.add_sheet("bench.css", &sheet);
+	assert!(errors.is_empty(), "bench sheet: {errors:?}");
+	doc.set_viewport(1280.0, 800.0, 2.0);
+	let body = doc.body();
+	let app = element(&mut doc, body, Tag::Div, "app");
+	let scroll = element(&mut doc, app, Tag::Div, "doc-scroll");
+	let page = element(&mut doc, scroll, Tag::Div, "doc");
+	doc.style(page)
+		.set(Property::Width, data::text_width(0) as f32);
+	for section in data::text() {
+		let heading = element(&mut doc, page, Tag::Div, "doc-h");
+		doc.append_text(heading, &section.heading);
+		for paragraph in &section.paragraphs {
+			let p = element(&mut doc, page, Tag::Div, "doc-p");
+			for run in paragraph {
+				let class = match run.style {
+					data::Style::Plain => {
+						doc.append_text(p, &run.text);
+						continue;
+					},
+					data::Style::Bold => "bold",
+					data::Style::Italic => "italic",
+					data::Style::Code => "code",
+				};
+				let span = element(&mut doc, p, Tag::Span, class);
+				doc.append_text(span, &run.text);
+			}
+		}
+	}
+	doc.update(now(0));
+	(doc, page)
+}
+
+/// Times the ui-bench `text` frame without rendering: the `.doc` takes frame
+/// `k`'s width and every paragraph re-breaks.
+fn text_page_update(args: &Args) {
+	let (mut doc, page) = text_page();
+	measure("text_page", args, |k| {
+		doc.style(page)
+			.set(Property::Width, data::text_width(k as u32) as f32);
+		black_box(doc.update(now(k)));
+	});
+}
+
+/// Times `text_page` plus the scene build (paint, plan, encode).
+fn text_page_scene(args: &Args, gpu: Option<&gfx::Gpu>) {
+	let Some(gpu) = gpu else {
+		return skip("text_page_scene");
+	};
+	let mut renderer = gfx::Renderer::new(gpu);
+	let (mut doc, page) = text_page();
+	black_box(doc.scene(gpu, &mut renderer));
+	measure("text_page_scene", args, |k| {
+		doc.style(page)
+			.set(Property::Width, data::text_width(k as u32) as f32);
+		black_box(doc.update(now(k)));
+		black_box(doc.scene(gpu, &mut renderer));
+	});
+}
+
 /// Times display-list rebuilds of 200 custom-painted rows, each marked for
 /// repaint with [`Document::mark_paint`] (painters run, nothing restyles).
 fn scene(args: &Args, gpu: Option<&gfx::Gpu>) {
@@ -490,11 +577,13 @@ type Scenario = fn(&Args, Option<&gfx::Gpu>);
 
 fn main() {
 	let args = Args::parse();
-	let scenarios: [(&str, bool, Scenario); 7] = [
+	let scenarios: [(&str, bool, Scenario); 9] = [
 		("restyle", false, |args, _| restyle(args)),
 		("restyle_leaf", false, |args, _| restyle_leaf(args)),
 		("layout", false, |args, _| layout(args)),
 		("text", false, |args, _| text(args)),
+		("text_page", false, |args, _| text_page_update(args)),
+		("text_page_scene", true, text_page_scene),
 		("paint", true, paint),
 		("scene", true, scene),
 		("scene_scroll", true, scene_scroll),

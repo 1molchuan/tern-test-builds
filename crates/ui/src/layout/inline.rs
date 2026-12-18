@@ -191,6 +191,11 @@ impl AnonBox {
 			.is_some_and(|s| Rc::ptr_eq(s, holder))
 	}
 
+	/// Whether atomic inline boxes or floats are among the content.
+	pub(super) const fn holds_boxes(&self) -> bool {
+		!self.atomics.is_empty() || !self.floats.is_empty()
+	}
+
 	/// Drops built items, shaped text and cached layouts: the fonts shape
 	/// the same text differently.
 	pub(super) fn invalidate(&mut self) {
@@ -442,7 +447,16 @@ impl AnonBox {
 		let shaped = self
 			.shaped
 			.get_or_insert_with(|| text::shape(fonts, &self.items, &self.para));
-		let paragraph = text::layout_shaped(fonts, shaped, &self.items, limit, &self.para);
+		// A box resized keeps the lines of most of its paragraphs: the
+		// definite width's layout stands where they break as they did.
+		let previous = self.results.iter().rev().find(|&&(k, _)| !intrinsic(k));
+		let paragraph = match previous {
+			Some((_, previous)) => {
+				text::relayout_shaped(fonts, shaped, &self.items, limit, &self.para, previous)
+					.map_or_else(|| Rc::clone(previous), Rc::new)
+			},
+			None => Rc::new(text::layout_shaped(fonts, shaped, &self.items, limit, &self.para)),
+		};
 		// The intrinsic layouts (max- and min-content) answer every pass that
 		// measures the box; a definite width's goes stale with the next one,
 		// as a box is resized: keep the newest of those alone.
@@ -452,7 +466,7 @@ impl AnonBox {
 		if self.results.len() >= MAX_RESULTS {
 			self.results.remove(0);
 		}
-		self.results.push((key, Rc::new(paragraph)));
+		self.results.push((key, paragraph));
 		self.results.len() - 1
 	}
 
@@ -1170,13 +1184,17 @@ pub(super) fn segments(paragraph: &text::Paragraph) -> (Vec<Segment>, Vec<u32>) 
 /// The geometry of each run of one span on `line`, ignoring its individual
 /// glyph and caret positions.
 fn line_segments(paragraph: &text::Paragraph, line: usize) -> impl Iterator<Item = Segment> + '_ {
-	let mut boxes = paragraph.logical_stop_boxes(line).peekable();
+	let mut boxes = paragraph.logical_stop_boxes(line);
+	let mut next = boxes.next();
 	std::iter::from_fn(move || {
-		let (span, mut rect) = boxes.next()?;
-		while let Some((_, other)) = boxes.next_if(|&(next, _)| next == span) {
-			rect = rect.union(&other);
+		let (span, mut rect) = next?;
+		loop {
+			next = boxes.next();
+			match next {
+				Some((other_span, other)) if other_span == span => rect = rect.union(&other),
+				_ => return Some(Segment { span, rect }),
+			}
 		}
-		Some(Segment { span, rect })
 	})
 }
 

@@ -82,7 +82,7 @@ mod table;
 #[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 mod tests;
 mod tree;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use slotmap::SlotMap;
 pub use stencil_layout::AvailableSpace;
@@ -221,6 +221,9 @@ pub struct InlineLayout {
 	lines:         Vec<u32>,
 	/// Where each node's fragments are, sorted by node.
 	placements:    Vec<inline::Placement>,
+	/// The corners of the union of the paragraph's caret stop boxes
+	/// ([`Self::stop_bounds`]), once asked for.
+	stop_bounds:   Cell<Option<[Vec2; 2]>>,
 }
 
 impl InlineLayout {
@@ -234,7 +237,35 @@ impl InlineLayout {
 	) -> Self {
 		let (segments, lines) = inline::segments(&paragraph);
 		let placements = inline::placements(&segments, &lines, &spans, &elements);
-		Self { paragraph, spans, origin, elements, segments, lines, placements }
+		Self {
+			paragraph,
+			spans,
+			origin,
+			elements,
+			segments,
+			lines,
+			placements,
+			stop_bounds: Cell::new(None),
+		}
+	}
+
+	/// The top-left and bottom-right corners of the union of the
+	/// paragraph's caret stop boxes ([`text::Paragraph::stop_boxes`]) from
+	/// `origin`; infinitely inverted without any. Worked out once: hit tests
+	/// bound content by it every time a box around moves.
+	pub(crate) fn stop_bounds(&self) -> [Vec2; 2] {
+		if let Some(bounds) = self.stop_bounds.get() {
+			return bounds;
+		}
+		let para = &self.paragraph;
+		let mut bounds = [Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)];
+		for line in 0..para.lines.len() {
+			for (_, r) in para.stop_boxes(line) {
+				bounds = [bounds[0].min(r.origin()), bounds[1].max(r.max())];
+			}
+		}
+		self.stop_bounds.set(Some(bounds));
+		bounds
 	}
 
 	/// The published glyphs usually belong to the same cached layout, requiring

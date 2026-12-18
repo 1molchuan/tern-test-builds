@@ -87,7 +87,7 @@ pub use layout::{
 	Align, BoxAlign, DominantBaseline, EllipsisAt, Exclusions, Fit, FitLines, FitMode, GlyphRun,
 	InlineItem, Line, OverEdge, OverflowWrap, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,
 	RunGlyphs, Shaped, SpanStyle, TextBoxTrim, TextOrientation, UnderEdge, WhiteSpace, Wrap,
-	WritingMode, layout, layout_around, layout_shaped, shape,
+	WritingMode, layout, layout_around, layout_shaped, relayout_shaped, shape,
 };
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap, VectorColorBounds};
 pub use registrations::FontRegistrations;

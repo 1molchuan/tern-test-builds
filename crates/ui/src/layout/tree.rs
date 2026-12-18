@@ -381,6 +381,14 @@ impl Ifcs {
 		}
 	}
 
+	/// The formatting context at `index`, as last laid out, to update.
+	fn get_mut(&mut self, index: usize) -> Option<&mut InlineLayout> {
+		match self {
+			Self::Own(inline) => inline.as_deref_mut().filter(|_| index == 0),
+			Self::Anonymous(anonymous) => anonymous.get_mut(index),
+		}
+	}
+
 	/// How many formatting contexts there are.
 	fn len(&self) -> usize {
 		match self {
@@ -1667,6 +1675,13 @@ impl Tree<'_> {
 		} else {
 			0.0
 		};
+		// Nothing inside `n` was restyled, rebuilt or marked for layout this
+		// pass, and it had a box: its inline content stands as last emitted.
+		let settled = {
+			let pass = self.doc.layout.pass;
+			let data = &self.doc.nodes[n].layout.data;
+			had_box && data.built != pass && data.stamp != pass
+		};
 		let mut ifc_index = 0;
 		let count = self.doc.nodes[n].layout.data.children.len();
 		for i in 0..count {
@@ -1684,7 +1699,7 @@ impl Tree<'_> {
 					self.emit_box(c, Some(n), gfx::Vec2::new(0.0, dy));
 				},
 				Ref::Anon(k) => {
-					self.emit_anon(n, k, &mut ifcs, ifc_index, shift);
+					self.emit_anon(n, k, &mut ifcs, ifc_index, shift, settled);
 					ifc_index += 1;
 				},
 			}
@@ -1838,8 +1853,19 @@ impl Tree<'_> {
 	/// Output for one anonymous box of `owner`; `ifcs[index]` is the previous
 	/// layout at this position, kept only when it laid out this box's spans (a
 	/// removed sibling run shifts indices; rebuilt nodes shape the same
-	/// paragraph under new ids).
-	fn emit_anon(&mut self, owner: NodeId, k: AnonKey, ifcs: &mut Ifcs, index: usize, shift: f32) {
+	/// paragraph under new ids). With `owner`'s content `settled` (nothing in
+	/// it changed this pass), a kept layout leaves its nodes as the last pass
+	/// emitted them, unless atomic boxes or floats among them, whose own
+	/// output may have changed, need emitting.
+	fn emit_anon(
+		&mut self,
+		owner: NodeId,
+		k: AnonKey,
+		ifcs: &mut Ifcs,
+		index: usize,
+		shift: f32,
+		settled: bool,
+	) {
 		let a = &mut self.doc.layout.anon[k];
 		let origin = gfx::Vec2::new(
 			quantize(a.layout.location.x, self.doc.scale),
@@ -1849,10 +1875,19 @@ impl Tree<'_> {
 		let paragraph = a.paragraph.get_or_insert_default();
 		let text_changed =
 			old.is_none_or(|old| old.spans != a.spans || !old.has_paragraph(paragraph));
-		let reusable =
-			!text_changed && old.is_some_and(|old| old.origin == origin && old.elements == a.elements);
+		let same_content = !text_changed && old.is_some_and(|old| old.elements == a.elements);
+		let moved = same_content && old.is_some_and(|old| old.origin != origin);
 		let mut changed = false;
-		if !reusable {
+		if moved {
+			// The same lines elsewhere: their fragments stand, at the new origin.
+			if let Some(ifc) = ifcs.get_mut(index) {
+				ifc.origin = origin;
+			}
+			changed = true;
+			self.doc.nodes[owner].layout.inline_changed();
+			self.doc.mark_moved(owner);
+			self.doc.changed_layout(owner);
+		} else if !same_content {
 			let ifc =
 				InlineLayout::new(Rc::clone(paragraph), a.spans.clone(), origin, a.elements.clone());
 			changed = old.is_none_or(|old| !old.same_geometry(&ifc));
@@ -1864,6 +1899,9 @@ impl Tree<'_> {
 			} else {
 				self.doc.mark_repaint(owner);
 			}
+		}
+		if settled && same_content && !moved && !self.doc.layout.anon[k].holds_boxes() {
+			return;
 		}
 		let text_revision = text_changed.then(|| self.doc.changed_text(owner));
 		let index = u32::try_from(index).expect("IFC count fits u32");

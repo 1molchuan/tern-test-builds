@@ -10,7 +10,7 @@ use stencil_text::{
 	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
 	GlyphMask, InlineItem, Kerning, LineHeight, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,
 	TextBoxTrim, TextSnap, TextStyle, TextTransform, UnderEdge, WhiteSpace, Wrap, layout,
-	layout_shaped, shape,
+	layout_shaped, relayout_shaped, shape,
 };
 
 const FONTS: &str = "tests/fixtures";
@@ -1037,6 +1037,65 @@ fn resized_boxes_lay_out_as_shaped_afresh() {
 			layout(&mut fonts, &items, width, &para),
 			"at {width:?}"
 		);
+	}
+}
+
+/// A box resized step by step (as a window is dragged) relays its text out
+/// from the layout before: what it keeps or copies of it must be what a
+/// fresh layout at each width gives, under every setting that reads the
+/// width.
+#[test]
+fn relaid_out_paragraphs_match_fresh_layouts() {
+	let mut fonts = fonts();
+	let bold = TextStyle { weight: 700.0, ..sans(14.0) };
+	let items = vec![
+		run("Agents draft documents, diagrams and ", 0),
+		edge(6.0, true, 1),
+		InlineItem::Text { text: "reviews on a shared".into(), style: bold, span: 2 },
+		edge(6.0, false, 3),
+		run(" canvas while you steer them with comments, ", 4),
+		InlineItem::Box {
+			width:    28.0,
+			height:   12.0,
+			baseline: 10.0,
+			align:    BoxAlign::Baseline,
+			span:     5,
+		},
+		run(" approvals and supercalifragilisticexpialidocious quick\nedits from the ", 6),
+		InlineItem::Text {
+			text:  "sidebar, then more words to wrap.".into(),
+			style: mono(13.0),
+			span:  7,
+		},
+	];
+	let base = ParagraphStyle::default();
+	let styles = [
+		base.clone(),
+		ParagraphStyle { white_space: WhiteSpace::PreWrap, ..base.clone() },
+		ParagraphStyle { overflow_wrap: OverflowWrap::Anywhere, ..base.clone() },
+		ParagraphStyle { wrap: Wrap::Balance, ..base.clone() },
+		ParagraphStyle { line_clamp: Some(3), ellipsis: true, ..base.clone() },
+		ParagraphStyle {
+			trim: TextBoxTrim { start: Some(OverEdge::Cap), end: Some(UnderEdge::Alphabetic) },
+			..base.clone()
+		},
+		ParagraphStyle { align: stencil_text::Align::Center, ..base },
+	];
+	// Widths growing and shrinking by uneven steps, through ones too narrow
+	// for a word and wide enough for every line, unbounded and min-content.
+	let mut widths: Vec<Option<f32>> = (0..90).map(|i| Some(20.0 + i as f32 * 7.25)).collect();
+	widths.extend((0..90).rev().map(|i| Some(23.5 + i as f32 * 6.5)));
+	widths.extend([None, Some(0.0), Some(310.0), None, Some(311.0), Some(309.0)]);
+	for para in &styles {
+		let shaped = shape(&mut fonts, &items, para);
+		let mut previous = layout_shaped(&mut fonts, &shaped, &items, widths[0], para);
+		for &width in &widths[1..] {
+			let fresh = layout_shaped(&mut fonts, &shaped, &items, width, para);
+			let relaid = relayout_shaped(&mut fonts, &shaped, &items, width, para, &previous)
+				.unwrap_or_else(|| previous.clone());
+			assert_eq!(relaid, fresh, "{para:?} at {width:?}");
+			previous = relaid;
+		}
 	}
 }
 

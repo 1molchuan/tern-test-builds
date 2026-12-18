@@ -604,6 +604,13 @@ pub struct NodePaint {
 	pub generation:    u64,
 	/// The paint that last bumped `generation` ([`PaintState::frame`]).
 	bumped:            u64,
+	/// Bumped whenever a descendant's painted output changes: with the
+	/// node's own style and layout, what its paragraph bounds read
+	/// ([`text::InlineCache`]), which a repaint of the node alone (moved or
+	/// resized) leaves standing.
+	pub(crate) inner:  u64,
+	/// The paint that last bumped `inner`.
+	inner_bumped:      u64,
 	/// The last ancestor walk to visit this node ([`WalkStamp`]).
 	walked:            Cell<WalkStamp>,
 	/// Listed for a paint-order update, independently of display-list paint
@@ -1854,15 +1861,20 @@ fn invalidate(doc: &mut Document, frame: u64) -> bool {
 	});
 	drop(derived);
 	for &id in &dirty {
-		// Ancestors up from one bumped in this build are bumped already.
+		// Ancestors up from one whose `inner` this build bumped are bumped
+		// already; one bumped for its own change may not be yet.
 		let mut at = doc.nodes[id].parent;
 		while let Some(p) = at {
 			let pn = &mut doc.nodes[p];
-			if pn.paint.bumped == frame {
+			if pn.paint.inner_bumped == frame {
 				break;
 			}
-			pn.paint.generation += 1;
-			pn.paint.bumped = frame;
+			pn.paint.inner += 1;
+			pn.paint.inner_bumped = frame;
+			if pn.paint.bumped != frame {
+				pn.paint.generation += 1;
+				pn.paint.bumped = frame;
+			}
 			at = pn.parent;
 		}
 	}

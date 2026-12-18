@@ -232,12 +232,6 @@ const UNBOUNDED: Span = Span {
 	hi: Vec2::new(f32::INFINITY, f32::INFINITY),
 };
 
-/// Bounds holding no point.
-const EMPTY: Span = Span {
-	lo: Vec2::new(f32::INFINITY, f32::INFINITY),
-	hi: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
-};
-
 /// The smallest bounds holding `a` and `b`.
 fn unite(a: Span, b: Span) -> Span {
 	Span { lo: a.lo.min(b.lo), hi: a.hi.max(b.hi) }
@@ -251,12 +245,8 @@ fn stops(inline: &layout::InlineLayout, scroll: Vec2) -> Span {
 	if para.lines.len() > LINES_MAX {
 		return UNBOUNDED;
 	}
-	let mut rect = EMPTY;
-	for line in 0..para.lines.len() {
-		for (_, r) in para.stop_boxes(line) {
-			rect = unite(rect, Span { lo: r.origin(), hi: r.max() });
-		}
-	}
+	let [lo, hi] = inline.stop_bounds();
+	let rect = Span { lo, hi };
 	let d = inline.origin - scroll;
 	Span { lo: rect.lo + d, hi: rect.hi + d }
 }
