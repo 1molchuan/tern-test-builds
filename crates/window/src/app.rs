@@ -66,10 +66,12 @@ pub trait App: Doc + Sized {
 	/// What the app's web views let their pages do (`#[app(web_views =
 	/// POLICY)]`), set before anything else
 	/// ([`stencil_platform::set_webview_policy`]).
-	/// [`WebViewPolicy::DEFAULT`] by default. Only with the `webview`
-	/// feature, which an app naming `web_views` enables.
+	/// `None` by default: an app that shows no web views sets no policy, so
+	/// the platform does not start a web-view host process ahead of a first
+	/// page even when workspace feature unification turns `webview` on. Only
+	/// with the `webview` feature, which an app naming `web_views` enables.
 	#[cfg(all(feature = "webview", native))]
-	const WEB_VIEWS: WebViewPolicy = WebViewPolicy::DEFAULT;
+	const WEB_VIEWS: Option<WebViewPolicy> = None;
 	/// App flags that take a value (`--repo DIR`), passed to [`App::boot`]
 	/// with it.
 	#[cfg(native)]

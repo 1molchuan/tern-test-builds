@@ -133,7 +133,9 @@ pub fn start<A: App>() -> Vec<String> {
 		std::process::exit(1);
 	}
 	#[cfg(feature = "webview")]
-	stencil_platform::set_webview_policy(A::WEB_VIEWS);
+	if let Some(policy) = A::WEB_VIEWS {
+		stencil_platform::set_webview_policy(policy);
+	}
 	launch::set_associations((A::BUNDLE.associations)());
 	A::argv(args)
 }

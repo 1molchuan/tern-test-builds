@@ -360,7 +360,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		.map(|v| quote!(#native const BUNDLE: #rt::BundleConfig = #v;));
 	let web_views = args
 		.web_views
-		.map(|v| quote!(#native const WEB_VIEWS: #rt::WebViewPolicy = #v;));
+		.map(|v| quote!(#native const WEB_VIEWS: ::std::option::Option<#rt::WebViewPolicy> = ::std::option::Option::Some(#v);));
 	let icon = args.icon.and_then(|prefix| {
 		let files = IconFiles::new(&prefix.value())?;
 		let include = |file: &str| {
@@ -844,5 +844,31 @@ mod tests {
 		assert_eq!(parse_error(quote!(icon = "assets/icon/")), rejected);
 		assert_eq!(parse_error(quote!(icon = "/abs/app")), rejected);
 		assert_eq!(parse_error(quote!(icon = "")), rejected);
+	}
+
+	#[test]
+	fn web_views_policy_expands_only_when_declared() {
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<Example, String> {
+				Ok(Example)
+			}
+		);
+		let with = expand(
+			quote!(name = "example", id = "com.example.app", window = options, web_views = crate::WEB_VIEWS),
+			item.clone(),
+		)
+		.expect("app with web_views should expand")
+		.to_string();
+		let expected = quote!(
+			const WEB_VIEWS: ::std::option::Option<::stencil_window::WebViewPolicy> =
+				::std::option::Option::Some(crate::WEB_VIEWS);
+		)
+		.to_string();
+		assert!(with.contains(&expected), "{expected} in {with}");
+
+		let without = expand(quote!(name = "example", id = "com.example.app", window = options), item)
+			.expect("app without web_views should expand")
+			.to_string();
+		assert!(!without.contains("WEB_VIEWS"), "unexpected WEB_VIEWS override in {without}");
 	}
 }
