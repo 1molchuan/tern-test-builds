@@ -45,7 +45,7 @@ use crate::{
 	cmap::CMap,
 	encoding::FontEncoding,
 	error::Result,
-	object::{Dict, Object, Stream},
+	object::{Dict, Object},
 	ops::{FallbackFamily, FallbackFont},
 	type1::Type1Font,
 	xref::XRef,
@@ -201,7 +201,7 @@ pub struct PdfFont {
 	ascent:                f32,
 	descent:               f32,
 	embedded:              EmbeddedFont,
-	type3_char_procs:      HashMap<Arc<str>, Stream>,
+	type3_char_procs:      HashMap<Arc<str>, Box<[u8]>>,
 	type3_resources:       Option<Dict>,
 	simple_cache:          OnceLock<Box<[SimpleGlyphCache; 256]>>,
 	outline_cache:         RwLock<HashMap<(u32, u16), Option<Path>>>,
@@ -441,15 +441,12 @@ impl PdfFont {
 					if let Ok(resolved) = xref.resolve(proc_obj)
 						&& let Some(stream) = resolved.as_stream()
 					{
-						// Store decoded stream bytes so interpreter can execute
-						// directly.
+						// Decrypt and decode once here; the interpreter runs these
+						// bytes as-is, so they must not be filtered again.
 						let decoded = xref
 							.resolve_stream_bytes(stream, obj_ref)
 							.unwrap_or_else(|_| stream.raw_bytes().to_vec());
-						type3_char_procs.insert(
-							Arc::from(glyph_name),
-							Stream::from_bytes(stream.dict.clone(), decoded),
-						);
+						type3_char_procs.insert(Arc::from(glyph_name), decoded.into_boxed_slice());
 					}
 				}
 			}
@@ -552,14 +549,14 @@ impl PdfFont {
 		outline
 	}
 
-	/// Returns the decoded character procedure stream for `code` in a Type 3
-	/// font.
-	pub fn type3_char_proc(&self, code: u32) -> Option<&Stream> {
+	/// Returns the decrypted, filter-decoded content stream bytes of the
+	/// character procedure for `code` in a Type 3 font.
+	pub fn type3_char_proc(&self, code: u32) -> Option<&[u8]> {
 		if self.kind != FontKind::Type3 || code > 255 {
 			return None;
 		}
 		let name = self.encoding.glyph_name(code as u8)?;
-		self.type3_char_procs.get(name)
+		self.type3_char_procs.get(name).map(AsRef::as_ref)
 	}
 
 	/// Returns the optional `/Resources` dictionary attached to a Type 3 font.
@@ -2054,6 +2051,7 @@ fn ascii_width_by_name(name: &str, ascii: &[u16; 95]) -> Option<f32> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::object::Stream;
 
 	/// Builds a minimal valid bare CFF v1 font containing `.notdef` (GID 0) and
 	/// glyph `A` (GID 1) with a 200x400 rectangle charstring.

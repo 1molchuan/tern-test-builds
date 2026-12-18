@@ -408,4 +408,59 @@ mod tests {
 		assert!(empty_ops.ops.is_empty());
 		assert_eq!(runs.len(), 1);
 	}
+
+	#[test]
+	fn type3_glyph_with_flate_compressed_char_proc_draws_its_outline() {
+		// Mirrors Chrome/Skia "Save as PDF" variable fonts: a y-flipped
+		// `/FontMatrix` and `/FlateDecode` char procs.
+		let mut pdf = PdfBuilder::new();
+		let proc_id = pdf.add_stream(
+			"/Filter /FlateDecode",
+			&compress_zlib(b"600 0 0 -700 500 0 d1\n0 0 m 500 0 l 500 -700 l 0 -700 l h f\n"),
+		);
+		let font_id = pdf.add_object(
+			format!(
+				"<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 -0.001 0 0] /FontBBox [0 0 \
+				 500 -700] /CharProcs << /gA {proc_id} 0 R >> /Encoding << /Type /Encoding \
+				 /Differences [65 /gA] >> /FirstChar 65 /LastChar 65 /Widths [600] >>"
+			)
+			.as_bytes(),
+		);
+		let content_id = pdf.add_stream("", b"BT /T3 20 Tf 1 0 0 -1 72 100 Tm (A) Tj ET");
+		let page_id = pdf.add_object(
+			format!(
+				"<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /T3 \
+				 {font_id} 0 R >> >> /Contents {content_id} 0 R >>"
+			)
+			.as_bytes(),
+		);
+		let pages_id =
+			pdf.add_object(format!("<< /Type /Pages /Kids [{page_id} 0 R] /Count 1 >>").as_bytes());
+		assert_eq!(pages_id, 5);
+		let catalog_id =
+			pdf.add_object(format!("<< /Type /Catalog /Pages {pages_id} 0 R >>").as_bytes());
+
+		let doc = get_document(pdf.finish(catalog_id, None), DocumentOptions::default()).unwrap();
+		let ops = doc.page(0).unwrap().operator_list().unwrap();
+		let glyph_ops = ops
+			.ops
+			.iter()
+			.find_map(|op| match op {
+				Op::ShowGlyphs { glyphs, .. } => glyphs.first()?.type3_ops.clone(),
+				_ => None,
+			})
+			.expect("Type 3 glyph compiled to ops");
+		let bounds = glyph_ops
+			.ops
+			.iter()
+			.find_map(|op| match op {
+				Op::DrawPath { path, fill: Some(_), .. } => Some(path.bounds()),
+				_ => None,
+			})
+			.expect("char proc fill");
+		assert_eq!(
+			(bounds.x, bounds.y, bounds.w, bounds.h),
+			(0.0, -700.0, 500.0, 700.0)
+		);
+	}
 }

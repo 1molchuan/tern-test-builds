@@ -15,7 +15,7 @@ use crate::{
 	error::Result,
 	font::{DecodedChar, PdfFont},
 	image::{decode_image_xobject, decode_inline_image},
-	object::{Dict, ObjRef, Object, Stream, object_to_matrix, object_to_rect},
+	object::{Dict, ObjRef, Object, object_to_matrix, object_to_rect},
 	ops::{
 		FallbackFont, Op, OperatorList, PdfBlendMode, PdfImage, PdfPaint, PositionedGlyph,
 		RenderingIntent, SoftMask, TextRenderingMode, TilingPattern,
@@ -1759,12 +1759,11 @@ fn compile_type3_glyph(
 	if let Some(cached) = type3_cache.by_glyph.get(&key) {
 		return Some(Arc::clone(cached));
 	}
-	let proc_stream: &Stream = font.type3_char_proc(code)?;
-	let bytes = xref.resolve_stream_bytes(proc_stream, None).ok()?;
+	let bytes = font.type3_char_proc(code)?;
 	let mut ops = OperatorList::new();
 	let mut ignored_text = Vec::new();
 	interpret_inner(
-		&bytes,
+		bytes,
 		font.type3_resources().or(parent_resources),
 		xref,
 		Affine2::IDENTITY,
