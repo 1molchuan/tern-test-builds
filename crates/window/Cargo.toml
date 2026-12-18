@@ -52,7 +52,7 @@ web-sys.workspace = true
 flume.workspace = true
 # The `effects` example only (never the src unit tests): its kit theme, the
 # chrome, devtools and spelling it registers, and the harness its world and
-# shots run on.
+# shots run on (and the integration tests' headless sessions).
 stencil-chrome.workspace = true
 stencil-devtools.workspace = true
 stencil-effects.workspace = true

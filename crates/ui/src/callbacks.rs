@@ -320,9 +320,18 @@ impl Document {
 		self.callbacks.work.push(Box::new(f));
 	}
 
-	/// Runs one slice of `f` on each subsequent host refresh until it returns
-	/// `true`. Unlike timers, these slices progress on a frozen document
-	/// timeline; input and forced layout cannot spend the same refresh twice.
+	/// Runs `f` on every host refresh from the next one on until it returns
+	/// `true`; frames keep coming while it runs.
+	///
+	/// The document's `requestAnimationFrame`: per-frame motion CSS cannot
+	/// express (a counter following a progress bar) reads the frame's
+	/// document time ([`Document::now`], ms since the first frame, the clock
+	/// CSS animations run on) and writes the DOM, the frame's layout and
+	/// paint seeing the writes; it returns `true` once the motion ends.
+	/// Write it as a function of `doc.now`: it can run twice at one time.
+	/// Unlike timers, it keeps running while the document timeline is
+	/// frozen (`doc.now` then holds still); input and forced layout cannot
+	/// spend the same refresh twice.
 	pub fn on_refresh(&mut self, f: impl FnMut(&mut Document) -> bool + 'static) {
 		let stamp = self.refresh_stamp();
 		self.callbacks.refresh.push((stamp, Box::new(f)));

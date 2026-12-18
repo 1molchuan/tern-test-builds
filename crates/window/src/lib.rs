@@ -130,6 +130,34 @@
 //! use stencil_example::main;
 //! ```
 //!
+//! An app with no [`Doc`] hooks of its own needs no app type: its boot
+//! function returns the [`Document`] (made with `Document::new()`), and
+//! [`#[app]`](app) generates the app, `Page` (the document in its `ui`
+//! field). Motion that CSS cannot express runs from the document's own
+//! callbacks: [`Document::on_refresh`] on every frame until it returns `true`
+//! (reading the frame's document time, `doc.now`), [`Document::after_for`]
+//! on the first frame its delay has passed. Document time is ms since the
+//! first frame, where CSS animations start too: 0 on it, and in a harness
+//! scenario `wait MS` ends on a frame at exactly `MS`, so a shot taken
+//! there shows CSS animations and `doc.now` at the same `MS`.
+//!
+//! ```ignore
+//! #[stencil_window::app(name = "hello", id = "com.example.hello", window = options, harness)]
+//! fn boot(_args: &[String], _mode: Mode) -> Result<Document, String> {
+//! 	let mut ui = Document::new();
+//! 	let mut count = NodeId::default();
+//! 	let body = ui.body();
+//! 	ui!(retain &mut ui, body => <p ref={&mut count}>"0%"</p>);
+//! 	// Counts to 100% over the first two seconds.
+//! 	ui.on_refresh(move |doc| {
+//! 		let p = (doc.now / 2000.0).min(1.0);
+//! 		doc.set_text(count, &format!("{}%", (p * 100.0).round()));
+//! 		p >= 1.0
+//! 	});
+//! 	Ok(ui)
+//! }
+//! ```
+//!
 //! Menus live in the document and report back through its hooks:
 //!
 //! ```ignore
@@ -306,6 +334,9 @@ pub mod prelude {
 /// A document and its app-side behavior, run by [`DocWindow`] and
 /// `stencil-harness`'s headless session.
 ///
+/// An app that needs none of these hooks implements none: its boot function
+/// returns the [`Document`] and [`#[app]`](app) generates the app type.
+///
 /// Every hook has a default; handlers mutate the app and queue host
 /// effects (show another window, quit) that [`Doc::sync`] applies. Hooks
 /// without a [`Host`] run on every driver, headless ones included.
@@ -346,11 +377,13 @@ pub trait Doc: 'static {
 
 	/// Advances app logic to `now_ms` (app time, ms since start) before the
 	/// document updates; the document's clock already reads the frame's
-	/// document time. Runs on app frames: after input, a wake, a due app
-	/// timer, a viewport or appearance change, pending style/layout work,
-	/// or while a previous tick or fit requested more frames. An animation
-	/// or paint sample alone does not call it; a 250 ms heartbeat bounds the
-	/// gap on frames the driver is already drawing.
+	/// document time. While it returns `true` it runs on every frame, so
+	/// per-frame motion can rely on it. It also runs after input, a wake, a
+	/// due app timer, a viewport or appearance change and pending
+	/// style/layout work. Once it returns `false`, frames drawn only for CSS
+	/// animations still call it at least every 250 ms. An app that is just
+	/// its [`Document`] puts per-frame work in [`Document::on_refresh`]
+	/// instead, which runs on every frame until it returns `true`.
 	///
 	/// Returns whether the app needs the next frame: a window
 	/// draws it at the next refresh the frame cap allows for [`INPUT_HOLD_MS`]

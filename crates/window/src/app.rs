@@ -170,7 +170,9 @@ pub trait App: Doc + Sized {
 	/// [`App::register_plugins`], `Document::new`, then
 	/// [`App::install_plugins`]. The app's constructor calls it in place of
 	/// `Document::new`, so constructing the app outside the runtime (tests) sets
-	/// plugins up the same way.
+	/// plugins up the same way. A boot function returning the [`Document`]
+	/// itself makes it with `Document::new` instead: the generated
+	/// [`App::boot`] installs the plugins on what it returns.
 	fn new_ui() -> Document {
 		Self::register_plugins();
 		let mut doc = Document::new();

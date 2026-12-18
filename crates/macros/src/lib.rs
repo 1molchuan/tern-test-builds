@@ -66,7 +66,20 @@ mod ui;
 /// (`use my_app::main;`): the runtime's command line
 /// (`stencil_window::cli::run`), or on the harness `stencil_harness`'s
 /// (`stencil_harness::cli::run`: `shot`, `serve`, `ctl`, `--control`), for
-/// which it also implements `stencil_harness::Harness`. An app is on the
+/// which it also implements `stencil_harness::Harness`.
+///
+/// An app that needs no `Doc` hooks of its own returns its
+/// `stencil_ui::Document` (`-> Result<Document, String>`, made with
+/// `Document::new()`): the attribute then generates the app type, `Page` (a
+/// struct holding the document in its `ui` field, beside the boot function
+/// and as visible), which the generated impls, `state` and `companions`
+/// name. The app's plugins are registered before the boot function runs and
+/// installed on the document it returns. Per-frame motion needs no
+/// `Doc::tick` either: `Document::on_refresh` runs a callback every frame
+/// (reading `doc.now`) until it returns `true`, `Document::after_for` runs
+/// one at a time.
+///
+/// An app is on the
 /// harness with the bare `harness` flag or any of the harness's keys
 /// (`world`, `help`, `default_shots`, `appearances`, `timeout`, `goldens`,
 /// `companions`, `control_sources`); its crate then depends on
@@ -136,6 +149,15 @@ mod ui;
 /// 	world = World, window = window::options, value_flags = ["--repo"], goldens = "goldens",
 /// 	state = Example::state, single_instance, bundle = crate::BUNDLE)]
 /// fn boot(args: &[String], mode: Mode) -> Result<Example, String> { … }
+///
+/// // No app type of its own: the attribute makes `Page`.
+/// #[stencil_window::app(name = "hello", id = "com.example.hello", window = options, harness)]
+/// fn boot(_args: &[String], _mode: Mode) -> Result<Document, String> {
+/// 	let mut ui = Document::new();
+/// 	let body = ui.body();
+/// 	ui!(retain &mut ui, body => <p class="hello">"Hello"</p>);
+/// 	Ok(ui)
+/// }
 /// ```
 #[proc_macro_attribute]
 pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {

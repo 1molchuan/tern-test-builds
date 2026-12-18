@@ -23,6 +23,12 @@
 //! The expansion names the runtime and the harness through `crate = path`
 //! (default `::stencil_window`) and `harness_crate = path` (default
 //! `::stencil_harness`), for apps that reach them under another name.
+//!
+//! A boot function returning `Result<Document, String>` (any path ending in
+//! a bare `Document`) makes the app the generated `Page`, a struct holding
+//! that document (`ui`) whose `Doc` impl is the defaults: its `App::boot`
+//! and `App::web_boot` install the plugins on the document the boot function
+//! (or `web_boot`) returns, before its first frame.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -290,7 +296,10 @@ impl Args {
 /// `T` of a `-> Result<T, String>` boot function.
 fn app_type(item: &ItemFn) -> syn::Result<Type> {
 	let fail = || {
-		syn::Error::new(item.sig.output.span(), "the boot function must return `Result<App, String>`")
+		syn::Error::new(
+			item.sig.output.span(),
+			"the boot function must return `Result<App, String>` or `Result<Document, String>`",
+		)
 	};
 	let ReturnType::Type(_, ty) = &item.sig.output else {
 		return Err(fail());
@@ -308,11 +317,27 @@ fn app_type(item: &ItemFn) -> syn::Result<Type> {
 	}
 }
 
+/// Whether the boot function returns the document itself: a path ending in
+/// a bare `Document`.
+fn is_document(ty: &Type) -> bool {
+	let Type::Path(tp) = ty else {
+		return false;
+	};
+	tp.qself.is_none()
+		&& tp
+			.path
+			.segments
+			.last()
+			.is_some_and(|last| last.ident == "Document" && last.arguments.is_empty())
+}
+
 /// Expands `#[app(attr)] item`.
 pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
 	let args = Args::parse(attr)?;
 	let item: ItemFn = syn::parse2(item)?;
-	let app = app_type(&item)?;
+	let returned = app_type(&item)?;
+	let page = is_document(&returned);
+	let app = if page { quote!(Page) } else { quote!(#returned) };
 	let boot = &item.sig.ident;
 	let missing =
 		|what: &str| syn::Error::new(item.sig.ident.span(), format!("#[app] needs `{what} = …`"));
@@ -481,15 +506,52 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
+	// The app the boot function's result makes: itself, or the `Page`
+	// holding the document, its plugins installed before the first frame.
+	let into_app = |booted: TokenStream| {
+		if page {
+			quote! {
+				let mut ui = #booted?;
+				<Self as #rt::App>::install_plugins(&mut ui);
+				::std::result::Result::Ok(Self { ui })
+			}
+		} else {
+			booted
+		}
+	};
 	// The web boot: `web_boot`, which leaves the boot function native-only,
 	// else the boot function in a window.
-	let (item_cfg, web_boot) = match &args.web_boot {
-		Some(f) => (native.clone(), quote!(#f(args))),
-		None => (TokenStream::new(), quote!(async move { #boot(&args, #rt::Mode::Window) })),
+	let (item_cfg, web_boot) = match (&args.web_boot, page) {
+		(Some(f), false) => (native.clone(), quote!(#f(args))),
+		(Some(f), true) => {
+			let body = into_app(quote!(#f(args).await));
+			(native.clone(), quote!(async move { #body }))
+		},
+		(None, _) => {
+			let body = into_app(quote!(#boot(&args, #rt::Mode::Window)));
+			(TokenStream::new(), quote!(async move { #body }))
+		},
 	};
+	let native_boot = into_app(quote!(#boot(args, mode)));
 	// Plugins register before the boot function runs, whoever boots.
 	let register = quote!(<Self as #rt::App>::register_plugins(););
 	let vis = &item.vis;
+	let page_type = page.then(|| {
+		quote! {
+			/// The app: the document its boot function returns, with the
+			/// default `Doc` hooks.
+			#vis struct Page {
+				/// The window's document.
+				pub ui: #rt::prelude::Document,
+			}
+
+			impl #rt::Doc for Page {
+				fn ui(&mut self) -> &mut #rt::prelude::Document {
+					&mut self.ui
+				}
+			}
+		}
+	});
 	let main = format_ident!("main");
 	let mount = format_ident!("mount");
 	let (harness, cli) = if on_harness {
@@ -516,6 +578,8 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		#item_cfg
 		#item
 
+		#page_type
+
 		impl #rt::App for #app {
 			const NAME: &'static str = #name;
 			const ID: &'static str = #id;
@@ -536,7 +600,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 				mode: #rt::Mode,
 			) -> ::std::result::Result<Self, ::std::string::String> {
 				#register
-				#boot(args, mode)
+				#native_boot
 			}
 
 			#web
@@ -810,6 +874,50 @@ mod tests {
 			assert!(out.contains(&part), "{part} in {out}");
 		}
 		assert_eq!(parse_error(quote!(plugins = [fx::Effects::new()])), "expected a plugin type");
+	}
+
+	#[test]
+	fn a_boot_function_returning_the_document_makes_the_app_a_page_holding_it() {
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<stencil_ui::Document, String> {
+				Ok(Document::new())
+			}
+		);
+		let attr = quote!(name = "example", id = "com.example.app", window = options, harness);
+		let out = expand(attr, item)
+			.expect("the app should expand")
+			.to_string();
+		let install = quote!(
+			let mut ui = boot(args, mode)?;
+			<Self as ::stencil_window::App>::install_plugins(&mut ui);
+			::std::result::Result::Ok(Self { ui })
+		);
+		for part in [
+			quote!(struct Page { #[doc = r" The window's document."] pub ui: ::stencil_window::prelude::Document, }),
+			quote!(impl ::stencil_window::Doc for Page),
+			quote!(impl ::stencil_window::App for Page),
+			quote!(impl ::stencil_harness::Harness for Page),
+			quote!(<Self as ::stencil_window::App>::register_plugins(); #install),
+			quote!(::stencil_harness::cli::run::<Page>()),
+		] {
+			let part = part.to_string();
+			assert!(out.contains(&part), "{part} in {out}");
+		}
+
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<Document, String> {
+				Ok(Document::new())
+			}
+		);
+		let attr =
+			quote!(name = "example", id = "com.example.app", window = options, web_boot = web::boot);
+		let out = expand(attr, item)
+			.expect("the app should expand")
+			.to_string();
+		let web_boot = quote!(async move { let mut ui = web::boot(args).await?; }).to_string();
+		let web_boot = web_boot.trim_end_matches('}').trim_end();
+		assert!(out.contains(web_boot), "{web_boot} in {out}");
+		assert!(!out.contains("Harness"), "{out}");
 	}
 
 	#[test]
