@@ -329,6 +329,12 @@ mod tests {
 	}
 
 	#[test]
+	fn rejects_unkeyed_retained_loop_with_the_keyed_form() {
+		let error = expand_error(quote!(retain doc, parent => <ul>for item in items { <li/> }</ul>));
+		assert!(error.contains("for item in items, key = item.id {"), "{error}");
+	}
+
+	#[test]
 	fn accepts_every_event_kind_by_dom_name() {
 		for kind in EventKind::ALL {
 			let markup = format!("retain doc, parent => <div on:{}={{h}}/>", kind.dom_name());

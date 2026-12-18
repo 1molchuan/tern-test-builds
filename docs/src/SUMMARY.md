@@ -64,6 +64,7 @@
 
 - [Styling Views](styles/index.md)
   - [CSS Variables](styles/variables.md)
+  - [CSS at a Glance](styles/css-summary.md)
   - [Supported CSS](styles/css.md)
 
 # Surface Protocol

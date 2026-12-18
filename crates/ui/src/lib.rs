@@ -32,6 +32,27 @@
 //! doc.toggle_class(canvas, "on", false);
 //! ```
 //!
+//! [`ui!`] markup takes `"text"` and `{expr}` children, `class:name={bool}`,
+//! `style={…}`, `if`/`match`, inline `<svg>` and keyed loops:
+//! `for row in rows, key = row.id { <li>{row.name}</li> }`. A `NodeId`
+//! filled by `ref={&mut id}` changes the element later, like a DOM handle:
+//! [`Document::set_text`], [`Document::toggle_class`],
+//! [`Document::set_attr`] and [`Document::set_style`] (a CSS declaration
+//! list such as `"width: 251px; opacity: .5"`, replacing the inline style).
+//!
+//! [`Document::now`] is the document time in ms, the clock CSS animations
+//! and transitions run on. Per-frame motion CSS cannot express runs in
+//! [`Document::on_refresh`], which reads `doc.now` every frame;
+//! [`Document::after_for`] runs once after a delay:
+//!
+//! ```ignore
+//! doc.on_refresh(move |doc| {
+//!     let p = (doc.now / 2000.0).min(1.0);
+//!     doc.set_text(counter, &format!("{}%", (p * 100.0).round()));
+//!     p >= 1.0 // done: stop the calls
+//! });
+//! ```
+//!
 //! # Architecture
 //!
 //! Each pipeline stage is a module that owns two state types: a per-node one

@@ -1,25 +1,15 @@
 # Supported CSS
 
-Tern draws plugin views with its own engine, not a browser. It accepts a defined subset of CSS, plus a few
-Stencil extensions. This page lists exactly what the engine
-accepts, what it ignores, and what it rejects. For where your sheet comes from and which classes to target, see
-[Styling views](index.md). For the theme variables, see [CSS variables](variables.md).
+StencilKit's engine (`stencil-ui`) styles StencilKit apps and Tern's plugin views without a browser. It accepts a
+defined subset of CSS, plus a few Stencil extensions. This page lists exactly what the engine accepts, what it
+ignores, and what it rejects; [CSS at a glance](css-summary.md) is the short list. For where a Tern plugin's sheet
+comes from, see [Tern plugin and TSP sheets](#tern-plugin-and-tsp-sheets) and [Styling views](index.md); for the
+theme variables, [CSS variables](variables.md).
 
-## Where your CSS goes
+## Errors
 
-| Source | Sheet name | Scope |
-| --- | --- | --- |
-| Manifest `styles` | `plugin:<host>:<id>:styles` (`plugin:local:<id>:styles` on this machine) | Global author sheet |
-| `tern.css(name, source)` | `plugin:local:<id>:<name>` | Global author sheet |
-| A TSP program's surface sheets | `tsp:<scope>:<name>` | Confined to its surface (see [Scoped sheets](#scoped-sheets)) |
-
-A plugin sheet is a normal author sheet. Its rules can match anything in the window, so prefix your selectors with your
-block's region (`[data-surface="plugin.<plugin>.<block>"]`) or your own classes. A new sheet goes last in the cascade;
-replacing a sheet (a reload, or another `tern.css` call with the same name) keeps its place.
-
-### Errors
-
-The parser never fails a whole sheet. It drops what it cannot use and keeps the rest:
+The parser never fails a whole sheet. It drops what it cannot use and keeps the rest, and reports each error with its
+line and column (`Document::add_sheet` returns them):
 
 | What | Result |
 | --- | --- |
@@ -32,15 +22,6 @@ The parser never fails a whole sheet. It drops what it cannot use and keeps the 
 | `var()` that resolves to nothing, without fallback | Property treated as `unset` for that element (no error) |
 | `var()` that resolves to an invalid value | Property treated as `unset` for that element (no error) |
 
-For a plugin sheet, Tern logs the errors as a warning `plugin style sheet has errors`, with the sheet name and each
-error as `file:line:column: message`. Look for it in Tern's log. For a TSP surface sheet, the errors come back to the
-program as one `error` event per sheet: `sheet` holds the sheet name and `msg` every error as
-``line:column: message in `snippet` ``, joined with `; `:
-
-```text
-{"ev":"error","sheet":"main","msg":"2:6: unsupported length unit `dvh` in `width: 2dvh;`; 3:1: unsupported pseudo-class `:enabled` in `.t:enabled {`","sf":"s1"}
-```
-
 These properties are accepted and dropped with no error, for compatibility with web stylesheets:
 `-moz-osx-font-smoothing`, `text-rendering`, `-webkit-tap-highlight-color`, `-webkit-box-orient`.
 
@@ -48,8 +29,8 @@ These properties are accepted and dropped with no error, for compatibility with 
 
 ### Rules and nesting
 
-Style rules, `@media`, `@layer`, `@keyframes` (also `@-webkit-keyframes`) and `@font-face` are the only rules. CSS Nesting works
-and flattens into plain rules at parse time:
+Style rules, `@media`, `@layer`, `@scope`, `@container`, `@starting-style`, `@keyframes` (also `@-webkit-keyframes`) and
+`@font-face` are the only rules. CSS Nesting works and flattens into plain rules at parse time:
 
 ```css
 .my-panel {
@@ -71,7 +52,7 @@ and flattens into plain rules at parse time:
 - A nested selector without `&` is relative: a leading `>` or `+` uses that combinator, else descendant.
 - A nested selector cannot both start with a combinator and contain `&`.
 - Nothing can nest inside a rule whose selector ends in a pseudo-element.
-- Only `@media` can nest inside a style rule. A nested `@keyframes` is an error.
+- Only `@media` and `@starting-style` can nest inside a style rule. A nested `@keyframes` is an error.
 
 ### `!important`
 
@@ -947,7 +928,8 @@ stretch across the whole width.
 | Type `div`, universal `*`, class `.a`, id `#a` | Yes. Type names are case-insensitive, classes and ids are not. |
 | `[attr]` `[attr=v]` `[attr~=v]` `[attr\|=v]` `[attr^=v]` `[attr$=v]` `[attr*=v]` | Yes, with the `i` (case-insensitive) or `s` flag |
 | Descendant (space), child `>`, next sibling `+` | Yes |
-| Subsequent sibling `~`, column `\|\|`, namespaces `ns\|a` | No |
+| Subsequent sibling `~` | Yes |
+| Column `\|\|`, namespaces `ns\|a` | No |
 | Selector lists `a, b` | Yes. One invalid selector drops the whole rule. |
 | `&` | In nested rules (see [Rules and nesting](#rules-and-nesting)) |
 
@@ -1007,8 +989,9 @@ A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()
 
 Features join with `and`; the words `screen`, `all` and `only` are allowed and ignored. Nested `@media` blocks combine
 with their parents. Anything else is an error that drops the block: `min-width`, `min-height`, range syntax
-(`width < 600px`), `prefers-color-scheme`, `orientation`, `hover`, `not`, `or`, comma lists and media types such as
-`print`. For light and dark, use `light-dark()` or the theme variables ([CSS variables](variables.md)).
+(`width < 600px`), `orientation`, `hover`, `not`, `or`, comma lists and media types such as `print`. For light and
+dark, `light-dark()` or the theme variables ([CSS variables](variables.md)) read better than `prefers-color-scheme`
+blocks.
 
 Tern does not honor the system's Reduce Motion or Reduce Transparency settings:
 `@media (prefers-reduced-motion: reduce)` parses and never matches.
@@ -1125,7 +1108,28 @@ Use `@media (prefers-reduced-motion: reduce) { … }` only for what the engine c
 pulse. The caret already does. Rust code that picks its own reduced form calls `Document::animate_exact`, which plays
 its keyframes as given.
 
-## Scoped sheets
+## Tern plugin and TSP sheets
+
+| Source | Sheet name | Scope |
+| --- | --- | --- |
+| Manifest `styles` | `plugin:<host>:<id>:styles` (`plugin:local:<id>:styles` on this machine) | Global author sheet |
+| `tern.css(name, source)` | `plugin:local:<id>:<name>` | Global author sheet |
+| A TSP program's surface sheets | `tsp:<scope>:<name>` | Confined to its surface (see [Scoped sheets](#scoped-sheets)) |
+
+A plugin sheet is a normal author sheet. Its rules can match anything in the window, so prefix your selectors with your
+block's region (`[data-surface="plugin.<plugin>.<block>"]`) or your own classes. A new sheet goes last in the cascade;
+replacing a sheet (a reload, or another `tern.css` call with the same name) keeps its place.
+
+For a plugin sheet, Tern logs the errors as a warning `plugin style sheet has errors`, with the sheet name and each
+error as `file:line:column: message`. Look for it in Tern's log. For a TSP surface sheet, the errors come back to the
+program as one `error` event per sheet: `sheet` holds the sheet name and `msg` every error as
+``line:column: message in `snippet` ``, joined with `; `:
+
+```text
+{"ev":"error","sheet":"main","msg":"2:6: unsupported length unit `dvh` in `width: 2dvh;`; 3:1: unsupported pseudo-class `:enabled` in `.t:enabled {`","sf":"s1"}
+```
+
+### Scoped sheets
 
 Sheets that a TSP program ships with its surface are confined to that surface. Plugin sheets are not scoped. In a
 scoped sheet:
@@ -1139,11 +1143,12 @@ scoped sheet:
 
 ## Coming from the web
 
-- No `~` combinator and no `:has()`. Selector arguments are compound selectors only.
+- No column combinator `||` and no namespaced selectors.
 - `:checked` and `:disabled` test attributes; there is no `:enabled`, `:link`, `:visited`, `:target` or form-state
   pseudo-class beyond those two.
 - `@media` knows only `max-width`, `max-height` (px) and four preference features. No `min-width`. Colors that switch
   with the scheme read better as `light-dark()` than as `prefers-color-scheme` blocks.
-- No `fit-content` sizing keyword, no `repeat(auto-fill | auto-fit, …)`, no named grid lines, no three-value
+- No `fit-content` sizing keyword, no `aspect-ratio`, no `grid-template-areas` or named grid lines, no three-value
   positions, no `linear()` easing, no math beyond `calc()`, `min()`, `max()` and `clamp()`.
+- No `@property` and no counters (`counter()`, `counter-reset`, `counter-increment`).
 - `cursor` takes no `url()`. `::-webkit-scrollbar` only hides the scrollbar; `::selection` only takes colors.

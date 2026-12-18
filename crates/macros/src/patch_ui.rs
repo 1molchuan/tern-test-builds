@@ -661,7 +661,7 @@ impl Compiler<'_> {
 					let Some(key) = &c.key else {
 						return Err(syn::Error::new(
 							Span::call_site(),
-							"retained for loops require `, key = expression`",
+							"retained for loops require `, key = expression`: write `for item in items, key = item.id { <li>{item.name}</li> }` (any `Hash + Eq` value that identifies the row; the index works for a static list)",
 						));
 					};
 					let [Child::Element(row)] = c.body.as_slice() else {
