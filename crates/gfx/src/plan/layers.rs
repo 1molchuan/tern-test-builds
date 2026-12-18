@@ -87,9 +87,13 @@ impl Canvas {
 		let Vec2 { x: fx, y: fy } = geom.phase();
 		let origin_of = |r: [i64; 4]| geom.origin_of(r);
 		// A producer-chosen raster translation already puts the texels on the
-		// right grid; otherwise nudge 1:1 axis-aligned layers onto it.
-		let m = if offset.is_some() {
+		// right grid, but for one a value slot moves since: its rows still
+		// land on the parent's ([`snap_rows`]). Otherwise nudge 1:1
+		// axis-aligned layers onto it.
+		let m = if offset.is_some() && layer.slot.is_none() {
 			to_parent
+		} else if offset.is_some() {
+			snap_rows(&to_parent, origin_of(need), scale, parent)
 		} else {
 			snap_transform(&to_parent, origin_of(need), scale, parent)
 		};
@@ -114,6 +118,13 @@ impl Canvas {
 				&need_src
 			};
 			self.plan_folded(cx, sh, cursor, parent, layer, bounds, shift, opacity, glyph_scale);
+			return;
+		}
+		// Rotated or skewed: drawn through its transform when it can be, so
+		// its edges are antialiased along the transformed geometry instead of
+		// resampled from a raster.
+		if let Some(map) = self.affine_folded(cx, parent, layer, &to_parent, opacity, at) {
+			self.plan_affine(cx, sh, cursor, parent, layer, map);
 			return;
 		}
 		// Minified far below 1 texel per pixel: box-filter down so bilinear

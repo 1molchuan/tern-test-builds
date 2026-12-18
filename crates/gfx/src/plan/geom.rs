@@ -261,6 +261,20 @@ pub(super) fn layer_scale(
 /// layer's texel grid lands on the parent's, when the layer is axis-aligned
 /// and resampled 1:1 (Chrome's raster translation for composited layers).
 pub(super) fn snap_transform(m: &Mat4, origin: Vec2, scale: f32, parent: &Surf) -> Mat4 {
+	snap_axes(m, origin, scale, parent, [true, true])
+}
+
+/// [`snap_transform`] along y alone, for a raster on a grid its producer
+/// chose that a value slot moves: wherever the slot's translation puts it,
+/// its rows land on the parent's, so its glyph baselines sit on whole
+/// pixels, as a browser snaps them under a translation; x keeps its
+/// subpixel position. At the translation the producer recorded, the raster
+/// lands on its grid already.
+pub(super) fn snap_rows(m: &Mat4, origin: Vec2, scale: f32, parent: &Surf) -> Mat4 {
+	snap_axes(m, origin, scale, parent, [false, true])
+}
+
+fn snap_axes(m: &Mat4, origin: Vec2, scale: f32, parent: &Surf, [x, y]: [bool; 2]) -> Mat4 {
 	let Some((sx, sy, tx, ty)) = axis_aligned(m) else {
 		return *m;
 	};
@@ -268,10 +282,16 @@ pub(super) fn snap_transform(m: &Mat4, origin: Vec2, scale: f32, parent: &Surf) 
 	if !ratio(sx) || !ratio(sy) {
 		return *m;
 	}
+	let nudge = |snap: bool, p: f32| {
+		if snap {
+			(p.round() - p) / parent.scale
+		} else {
+			0.0
+		}
+	};
 	let px = (origin[0] * sx + tx - parent.origin[0]) * parent.scale;
 	let py = (origin[1] * sy + ty - parent.origin[1]) * parent.scale;
-	let d = Vec3::new((px.round() - px) / parent.scale, (py.round() - py) / parent.scale, 0.0);
-	Mat4::from_translation(d) * *m
+	Mat4::from_translation(Vec3::new(nudge(x, px), nudge(y, py), 0.0)) * *m
 }
 
 /// Whether a layer's texel grid (`scale` texels per px, a texel starting at

@@ -16,3 +16,4 @@ mod registered_property;
 mod render;
 mod size_observer;
 mod svg;
+mod transform_chrome;

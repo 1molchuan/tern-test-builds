@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 - Provider logos in AI usage cards drew too large and crowded the provider's name
 - PDFs saved from Chrome no longer lose most of their text in the PDF viewer, such as headings and paragraphs set in variable fonts
 - Transparent SVGs drawn for the other appearance, such as charts with dark labels in dark mode, show on the ground they were drawn for in the lightbox, file blocks and agent chats
+- Rotated shapes such as chevrons and spinners drew slightly blurred, rounded borders over a matching fill showed a dark fringe, and text sliding into place looked soft until it settled
 
 #### Linux
 

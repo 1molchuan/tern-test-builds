@@ -45,6 +45,7 @@ use crate::{
 	slots::{SlotId, Slots},
 };
 
+mod affine;
 mod content;
 mod effects;
 mod fragments;

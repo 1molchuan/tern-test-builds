@@ -554,14 +554,51 @@ fn paint_solid_color(
 ) {
 	let color_clip = keyword_at(style, Property::BackgroundClip, bottom, Keyword::BorderBox);
 	if color_clip != Keyword::Text {
-		let (r, radii) = g.area(color_clip);
+		let (r, radii) = clip_area(style, g, color_clip);
 		e.scene.fill(r, radii, &gfx::Paint::Solid(color));
 	}
 }
 
-/// Paints the background color of `style` over `g`, clipped like the
-/// bottom image layer, its alpha multiplied by `opacity` (an opacity folded
-/// into it, see [`super::order::folds`]).
+/// The area a background layer clipped to `clip` paints, `g`'s
+/// ([`BoxGeom::area`]) but under a border that hides its edge: in a rounded
+/// box whose border sides are all present, opaque and solid or double (not
+/// dotted or dashed), a `border-box` clip shrinks by half each side's width
+/// (a sixth with a `double` side), as browsers avoid background bleed. The
+/// box's antialiased outer edge then comes from the border alone; drawn
+/// over a background reaching the same edge, it would cover that edge
+/// twice and come out darker.
+fn clip_area(style: &ComputedStyle, g: &BoxGeom, clip: Keyword) -> (gfx::Rect, gfx::Radii) {
+	const SIDES: [(Property, Property); 4] = [
+		(Property::BorderTopStyle, Property::BorderTopColor),
+		(Property::BorderRightStyle, Property::BorderRightColor),
+		(Property::BorderBottomStyle, Property::BorderBottomColor),
+		(Property::BorderLeftStyle, Property::BorderLeftColor),
+	];
+	let area = g.area(clip);
+	if clip != Keyword::BorderBox || g.radii.is_zero() {
+		return area;
+	}
+	let widths = g.widths.to_array();
+	let mut double = false;
+	for (&(style_property, color), width) in SIDES.iter().zip(widths) {
+		match style.keyword(style_property) {
+			_ if width <= 0.0 || style.color(color).a() < 1.0 => return area,
+			Some(Keyword::Double) => double = true,
+			Some(Keyword::None | Keyword::Hidden | Keyword::Dotted | Keyword::Dashed) | None => {
+				return area;
+			},
+			Some(_) => {},
+		}
+	}
+	let inset = g.widths * if double { 1.0 / 6.0 } else { 0.5 };
+	let rect = gfx::Rect::new(
+		g.border.x + inset.left,
+		g.border.y + inset.top,
+		(g.border.w - inset.left - inset.right).max(0.0),
+		(g.border.h - inset.top - inset.bottom).max(0.0),
+	);
+	(rect, g.radii.inset(inset))
+}
 
 /// Paints one background image layer.
 fn paint_layer(
@@ -573,7 +610,7 @@ fn paint_layer(
 	image: &Image,
 	clip_kw: Keyword,
 ) {
-	let (clip, clip_radii) = g.area(clip_kw);
+	let (clip, clip_radii) = clip_area(style, g, clip_kw);
 	if clip.is_empty() {
 		return;
 	}
