@@ -45,11 +45,11 @@ use objc2_app_kit::{
 	NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventMask,
 };
 use objc2_foundation::{
-	NSArray, NSBundle, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNotification, NSObject,
-	NSObjectProtocol, NSURL, NSUserDefaults, ns_string,
+	NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNotification, NSObject, NSObjectProtocol,
+	NSURL, NSUserDefaults, ns_string,
 };
 #[cfg(feature = "associations")]
-use objc2_foundation::{NSError, NSHomeDirectory, NSRunLoop, NSString};
+use objc2_foundation::{NSBundle, NSError, NSHomeDirectory, NSRunLoop, NSString};
 
 #[cfg(feature = "associations")]
 use crate::{AppIdentity, Associations, FileType, HostError, plist::FOLDER_UTI};

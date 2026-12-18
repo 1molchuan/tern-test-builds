@@ -29,6 +29,10 @@ pub trait Post {
 		target_os = "ios",
 		expect(dead_code, reason = "the iOS backend still posts with `after`")
 	)]
+	#[cfg_attr(
+		all(target_os = "macos", not(feature = "webview")),
+		expect(dead_code, reason = "only the web view code posts delayed work on macOS")
+	)]
 	fn post_after(
 		&self,
 		when: DispatchTime,

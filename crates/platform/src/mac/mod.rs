@@ -91,6 +91,7 @@ mod webinput {
 
 	/// Whether a played key event is being handed to its page right now:
 	/// never, without the driver.
+	#[cfg(feature = "webview")]
 	#[inline]
 	pub const fn playing() -> bool {
 		false
