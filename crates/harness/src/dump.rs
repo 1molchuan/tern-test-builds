@@ -7,6 +7,8 @@
 //! aim the scenario's pointer and accessibility commands (and extensions'
 //! own, `stencil-webview`'s `webview`).
 
+use std::fmt::Write as _;
+
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 use stencil_math::{DRect, Vec2};
@@ -522,6 +524,197 @@ pub fn pick_json(doc: &Document, x: f32, y: f32) -> Json {
 	let (path, nth) = paths(doc, node);
 	let r = doc.rect_now(node).raw();
 	json!({ "path": path, "nth": nth, "rect": [r.x, r.y, r.w, r.h] })
+}
+
+/// One element of [`outline`].
+#[derive(Clone, Debug)]
+pub struct Outlined {
+	/// The element.
+	pub node:    NodeId,
+	/// Its path from `<body>`: `div.card>div.row:nth-of-type(2)>span.dot`,
+	/// a segment carrying `:nth-of-type(N)` when a sibling has the same tag,
+	/// id and classes.
+	pub path:    String,
+	/// Where its own segment starts in `path`.
+	pub name_at: usize,
+	/// Ancestors between it and `<body>`.
+	pub depth:   usize,
+	/// Border box `[x, y, width, height]` in CSS px.
+	pub rect:    [f32; 4],
+	/// `display: none` (its subtree is left out).
+	pub none:    bool,
+}
+
+/// Every element under `<body>` in document order, classless ones included,
+/// with a path that tells siblings apart; a `display: none` element stands
+/// for its subtree. `doc` must be flushed.
+pub fn outline(doc: &Document) -> Vec<Outlined> {
+	let mut out = Vec::new();
+	outline_into(doc, doc.body(), "", 0, &mut out);
+	out
+}
+
+/// Appends `parent`'s element children (and theirs) to `out`.
+fn outline_into(
+	doc: &Document,
+	parent: NodeId,
+	prefix: &str,
+	depth: usize,
+	out: &mut Vec<Outlined>,
+) {
+	let children: Vec<NodeId> = element_children(doc, parent).collect();
+	let segments: Vec<String> = children.iter().map(|&c| segment(doc, c)).collect();
+	let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+	for s in &segments {
+		*counts.entry(s.as_str()).or_default() += 1;
+	}
+	for (i, &child) in children.iter().enumerate() {
+		let mut path = String::from(prefix);
+		if !path.is_empty() {
+			path.push('>');
+		}
+		let name_at = path.len();
+		path.push_str(&segments[i]);
+		if counts[segments[i].as_str()] > 1 {
+			let tag = doc.node(child).tag();
+			let n = children[..i]
+				.iter()
+				.filter(|&&c| doc.node(c).tag() == tag)
+				.count()
+				+ 1;
+			let _ = write!(path, ":nth-of-type({n})");
+		}
+		let n = doc.node(child);
+		let none = !n.layout().has_box && n.style().computed.is(Property::Display, Keyword::None);
+		let r = doc.rect_now(child).raw();
+		out.push(Outlined {
+			node: child,
+			path: path.clone(),
+			name_at,
+			depth,
+			rect: [r.x, r.y, r.w, r.h],
+			none,
+		});
+		if !none {
+			outline_into(doc, child, &path, depth + 1, out);
+		}
+	}
+}
+
+/// Longest own text a [`layout_text`] line quotes (chars).
+const LAYOUT_TEXT: usize = 60;
+
+/// `layout [selector]`: one line per element, for reading positions at a
+/// glance.
+///
+/// Without a selector, every element under `<body>` (indented by depth,
+/// its own path segment); with one, its matches by full path, each
+/// followed by the author rules it matches (`selector  sheet:line`) and its
+/// inline style's properties. A line is `segment  x,y w×h` (CSS px), then
+/// what is not the default: `display:`, `position:`, `visibility:`,
+/// `opacity:`, `transform:`, then the element's own text, quoted.
+///
+/// # Errors
+/// The selector does not parse or matches nothing.
+pub fn layout_text(doc: &mut Document, selector: Option<&str>) -> Result<String, String> {
+	doc.begin_layout_batch();
+	doc.render_components();
+	doc.resolve_styles(doc.body());
+	doc.end_layout_batch();
+	let matches = selector.map(|selector| query(doc, selector)).transpose()?;
+	let doc = &*doc;
+	let outline = outline(doc);
+	let mut out = String::new();
+	let Some(matches) = matches else {
+		for e in &outline {
+			if !out.is_empty() {
+				out.push('\n');
+			}
+			out.push_str(&"  ".repeat(e.depth));
+			layout_line(doc, e.node, &e.path[e.name_at..], &mut out);
+		}
+		return Ok(out);
+	};
+	if matches.is_empty() {
+		return Err(stencil_i18n::tr!(
+			"control.element_missing",
+			selector = selector.unwrap_or_default()
+		));
+	}
+	let labels: std::collections::HashMap<NodeId, &str> =
+		outline.iter().map(|e| (e.node, e.path.as_str())).collect();
+	for node in matches {
+		if !out.is_empty() {
+			out.push('\n');
+		}
+		match labels.get(&node) {
+			Some(path) => layout_line(doc, node, path, &mut out),
+			None => layout_line(doc, node, &paths(doc, node).0, &mut out),
+		}
+		let cascade = doc.cascade(node);
+		for rule in cascade
+			.rules
+			.iter()
+			.filter(|r| !r.user_agent && r.pseudo.is_none())
+		{
+			let selectors: Vec<String> = rule
+				.selectors
+				.iter()
+				.zip(&rule.matched)
+				.filter(|(_, matched)| **matched)
+				.map(|(s, _)| s.to_string())
+				.collect();
+			let _ = write!(out, "\n    {}  {}:{}", selectors.join(", "), rule.sheet, rule.line);
+		}
+		if !cascade.inline.is_empty() {
+			let names: Vec<&str> = cascade.inline.iter().map(|d| d.name()).collect();
+			let _ = write!(out, "\n    style  {}", names.join(" "));
+		}
+	}
+	Ok(out)
+}
+
+/// Appends `label  x,y w×h`, the non-default `display`, `position`,
+/// `visibility`, `opacity` and `transform`, and the own text of `node`.
+fn layout_line(doc: &Document, node: NodeId, label: &str, out: &mut String) {
+	let r = doc.rect_now(node).raw();
+	let _ = write!(out, "{label}  {},{} {}×{}", r2(r.x), r2(r.y), r2(r.w), r2(r.h));
+	let n = doc.node(node);
+	let style = &n.style().computed;
+	for (property, default) in [
+		(Property::Display, &["block", "inline"][..]),
+		(Property::Position, &["static"][..]),
+		(Property::Visibility, &["visible"][..]),
+	] {
+		let value = style.get(property).to_string();
+		if !default.contains(&value.as_str()) {
+			let _ = write!(out, "  {}:{value}", property.name());
+		}
+	}
+	if let Some(opacity) = style.number(Property::Opacity).filter(|&o| o < 1.0) {
+		let _ = write!(out, "  opacity:{}", num(opacity));
+	}
+	let transform = style.get(Property::Transform).to_string();
+	if !transform.is_empty() && transform != "none" {
+		let _ = write!(out, "  transform:{transform}");
+	}
+	let text: Vec<&str> = n
+		.children
+		.iter()
+		.filter_map(|&c| match &doc.node(c).kind {
+			NodeKind::Text(t) => Some(t.as_str()),
+			NodeKind::Element(_) => None,
+		})
+		.flat_map(str::split_whitespace)
+		.collect();
+	if !text.is_empty() {
+		let text = text.join(" ");
+		let mut quoted: String = text.chars().take(LAYOUT_TEXT).collect();
+		if quoted.len() < text.len() {
+			quoted.push('…');
+		}
+		let _ = write!(out, "  {quoted:?}");
+	}
 }
 
 /// `tree [selector]`: the visible element tree under `<body>` (boxless

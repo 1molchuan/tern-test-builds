@@ -33,6 +33,7 @@ pub mod audit;
 mod capture;
 pub mod cli;
 pub mod commands;
+pub mod compare;
 pub mod control;
 pub mod dump;
 mod help;

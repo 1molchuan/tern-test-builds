@@ -141,7 +141,7 @@ pub fn run_file_observed<A: Harness>(
 				break;
 			},
 		}
-		if let Command::Op(Op::Shot(shot)) = &step.cmd {
+		if let Command::Op(Op::Shot(shot) | Op::Compare { name: shot, .. }) = &step.cmd {
 			seen(session, shot);
 			shots.push(format!("{shot}{suffix}"));
 		}

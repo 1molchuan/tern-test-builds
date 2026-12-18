@@ -1323,6 +1323,14 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			None
 		})),
 		Op::Shot(name) => done(shot(window, name)),
+		Op::Compare { name, reference } => done(compare(window, name, reference)),
+		Op::Layout(selector) => {
+			window.update();
+			done(
+				crate::dump::layout_text(window.pane().doc(), selector.as_deref())
+					.map(|text| Some(json!({ "layout": text }))),
+			)
+		},
 		Op::Advance(_) => done(Err(stencil_i18n::tr!("control.advance_headless").into_owned())),
 		Op::Record(_) => done(Err(stencil_i18n::tr!("control.record_headless").into_owned())),
 		// Routed to the hub, never here.
@@ -1460,6 +1468,27 @@ fn press(
 /// `shot <name>`: brings the document up to date and renders it at the
 /// window's pixel size to `<out>/<name>.png` plus its layout dump.
 fn shot(window: &mut dyn ChannelWindow, name: &str) -> Result<Option<Value>, String> {
+	let (out, page, image) = render(window)?;
+	write_shot(window.pane().doc(), &image, &out, page, "live", name).map(Some)
+}
+
+/// `compare <name> <reference>`: [`shot`], diffed against the reference
+/// ([`crate::compare::shoot`]).
+fn compare(
+	window: &mut dyn ChannelWindow,
+	name: &str,
+	reference: &std::path::Path,
+) -> Result<Option<Value>, String> {
+	let (out, page, image) = render(window)?;
+	crate::compare::shoot(window.pane().doc(), &image, reference, &out, page, "live", name)
+		.map(|(shot, _)| Some(shot))
+}
+
+/// Brings the document up to date and renders it at the window's pixel
+/// size; returns it with the hub's shot directory and page name.
+fn render(
+	window: &mut dyn ChannelWindow,
+) -> Result<(PathBuf, &'static str, stencil_ui::gfx::Image), String> {
 	let (out, page) =
 		shot_target().ok_or_else(|| stencil_i18n::tr!("control.no_hub").into_owned())?;
 	window.update();
@@ -1467,7 +1496,7 @@ fn shot(window: &mut dyn ChannelWindow, name: &str) -> Result<Option<Value>, Str
 	let (gpu, renderer, pane) = window.gpu();
 	let image = capture(pane, gpu, renderer, transparent, now, Caret::Hidden);
 	window.redraw();
-	write_shot(window.pane().doc(), &image, &out, page, "live", name).map(Some)
+	Ok((out, page, image))
 }
 
 /// `stats`: clocks, frames, document size, viewport, pointer, cursor,

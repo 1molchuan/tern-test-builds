@@ -80,6 +80,18 @@
 //!   motion starting meanwhile and running past 2 s is warned of. Under a
 //!   stopped timeline (`freeze-anims`, `motion-at`) it shoots the exact frame
 //!   held: freeze to shoot mid-motion.
+//! - `compare <name> <reference.png>`: `shot <name>`, then the frame diffed
+//!   against the reference (same size) printed compactly ([`crate::compare`]):
+//!   the largest and mean channel difference, the pixels over 24 and a verdict
+//!   (`same`, `antialiasing only` when every difference is an edge at most 2 px
+//!   thick holding the same ink, `differs`), then the differing regions largest
+//!   first, each named by the deepest element whose box holds it;
+//!   `<name>.compare.png` shows reference, shot and difference side by side,
+//!   zoomed around them.
+//! - `layout [selector]`: prints every element's box (`x,y w×h`, indented by
+//!   depth) with its non-default `display`, `position`, `visibility`, `opacity`
+//!   and `transform` and its text, or the selector's matches with the author
+//!   rules each matches ([`crate::dump::layout_text`]).
 //! - `freeze-anims`: stops the document timeline; while it stands still,
 //!   animations sample every frame.
 //! - `motion-at <ms>`: stops the document timeline like `freeze-anims` and puts
@@ -478,6 +490,17 @@ pub enum Op {
 	Advance(f64),
 	/// `shot <name>`: capture `<name>.png` + `<name>.layout.json`.
 	Shot(String),
+	/// `compare <name> <reference.png>`: `shot <name>`, then diff it against
+	/// the reference ([`crate::compare`]) and print the report.
+	Compare {
+		/// The shot's name.
+		name:      String,
+		/// The reference PNG.
+		reference: PathBuf,
+	},
+	/// `layout [selector]`: print every element's box, or the selector's
+	/// matches with their rules ([`crate::dump::layout_text`]).
+	Layout(Option<String>),
 	/// `record start|speed|stop`: film the target document (headless).
 	Record(Record),
 	/// `target <name>`: send later commands to the named document.
@@ -627,6 +650,8 @@ impl Op {
 			Self::MotionAt(_) => "motion-at",
 			Self::Advance(_) => "advance",
 			Self::Shot(_) => "shot",
+			Self::Compare { .. } => "compare",
+			Self::Layout(_) => "layout",
 			Self::Record(_) => "record",
 			Self::Target(_) => "target",
 			Self::Menu(_) => "menu",
@@ -829,6 +854,14 @@ impl Op {
 				Self::Advance(ms)
 			},
 			"shot" => Self::Shot(file_stem("shot", a.text()?)?),
+			"compare" => {
+				a.arity(2)?;
+				Self::Compare {
+					name:      file_stem("compare", a.args[0].text.clone())?,
+					reference: PathBuf::from(&a.args[1].text),
+				}
+			},
+			"layout" => Self::Layout(if a.is_empty() { None } else { Some(a.rest(0)?) }),
 			"record" => Self::Record(parse_record(a)?),
 			"target" => Self::Target(a.text()?),
 			"menu" => Self::Menu(a.text()?),
@@ -1012,6 +1045,12 @@ impl fmt::Display for Op {
 			},
 			Self::SelectText { anchor, focus } => write!(f, " {anchor} {focus}"),
 			Self::Shot(name) | Self::Target(name) => write!(f, " {name}"),
+			Self::Compare { name, reference } => {
+				write!(f, " {name} ")?;
+				word(f, &reference.to_string_lossy())
+			},
+			Self::Layout(None) => Ok(()),
+			Self::Layout(Some(selector)) => write!(f, " {selector}"),
 			Self::Menu(id) => {
 				f.write_str(" ")?;
 				word(f, id)

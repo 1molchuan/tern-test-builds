@@ -181,13 +181,7 @@ impl<A: Harness> Session<A> {
 	/// Renders the target and writes `<name><suffix>.png` plus its layout
 	/// dump.
 	pub(super) fn shot(&mut self, name: &str) -> Result<Value, String> {
-		self.settle_motion();
-		self.frame();
-		let start = Instant::now();
-		let now = self.clock.now;
-		let (pane, slot, gpu) = self.parts(self.target);
-		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent, now, Caret::Hidden);
-		self.profile.timings.render = ms_since(start);
+		let image = self.render_target();
 		let name = format!("{name}{}", self.scene.suffix);
 		let (scenario, out_dir) = (self.scene.name.clone(), self.scene.out_dir.clone());
 		let shot = write_shot(self.target().doc(), &image, &out_dir, A::NAME, &scenario, &name)?;
@@ -196,5 +190,44 @@ impl<A: Harness> Session<A> {
 			stencil_i18n::tr!("session.shot_saved", name = name, count = shot["elements"].to_string()),
 		);
 		Ok(shot)
+	}
+
+	/// `compare`: renders the target as [`Self::shot`] does, diffs it against
+	/// `reference` and prints the report.
+	pub(super) fn compare(&mut self, name: &str, reference: &Path) -> Result<Value, String> {
+		let image = self.render_target();
+		let name = format!("{name}{}", self.scene.suffix);
+		let (scenario, out_dir) = (self.scene.name.clone(), self.scene.out_dir.clone());
+		let (shot, report) = crate::compare::shoot(
+			self.target().doc(),
+			&image,
+			reference,
+			&out_dir,
+			A::NAME,
+			&scenario,
+			&name,
+		)?;
+		outln!("{report}");
+		Ok(shot)
+	}
+
+	/// `layout`: brings the target up to date and prints its element boxes.
+	pub(super) fn layout(&mut self, selector: Option<&str>) -> Result<Value, String> {
+		self.frame();
+		let text = dump::layout_text(self.target().doc(), selector)?;
+		outln!("{text}");
+		Ok(json!({ "layout": text }))
+	}
+
+	/// Lets motion under way settle as `shot` does and renders the target.
+	fn render_target(&mut self) -> gfx::Image {
+		self.settle_motion();
+		self.frame();
+		let start = Instant::now();
+		let now = self.clock.now;
+		let (pane, slot, gpu) = self.parts(self.target);
+		let image = capture(pane, gpu, &mut slot.renderer, slot.transparent, now, Caret::Hidden);
+		self.profile.timings.render = ms_since(start);
+		image
 	}
 }

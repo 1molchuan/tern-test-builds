@@ -96,6 +96,8 @@ pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
 	Form::localized("motion-at", "MS", "command.motion_at", crate::i18n::t),
 	Form::localized("advance", "MS", "command.advance", crate::i18n::t),
 	Form::localized("shot", "NAME", "command.shot", crate::i18n::t),
+	Form::localized("compare", "NAME PNG", "command.compare", crate::i18n::t),
+	Form::localized("layout", "[SEL]", "command.layout", crate::i18n::t),
 	Form::localized(
 		"record",
 		"start NAME [fps N] [speed X] | speed X | stop",
