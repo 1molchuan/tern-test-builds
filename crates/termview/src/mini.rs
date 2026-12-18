@@ -19,7 +19,8 @@
 //! `rows` fallbacks (pre-rendered rows at a fixed width). The element is as
 //! tall as the output ([`Mini::lines`] rows); only the window of rows
 //! [`Mini::show`] names is extracted and painted, so a long log costs the
-//! rows on screen.
+//! rows on screen. Runs of empty lines in fed output show at most
+//! [`BLANK_RUN`] long ([`Blanks`]).
 //!
 //! ```ignore
 //! let bytes = b"status\t\x1b[32mok\x1b[0m\r\n";
@@ -53,6 +54,9 @@ use crate::{
 const SCREEN_ROWS: u16 = 24;
 /// Scrollback lines a mini terminal keeps.
 const HISTORY: usize = 100_000;
+/// The most empty lines in a row fed output shows; longer runs (a filtered
+/// build log's separators) collapse to this many.
+pub const BLANK_RUN: u8 = 2;
 
 /// One mounted mini terminal (see the module docs).
 pub struct Mini {
@@ -65,6 +69,69 @@ pub struct Mini {
 	tab_width: NonZeroU8,
 	/// Resizing output that contained HT must parse it at the new stops.
 	has_tabs:  bool,
+	/// Where fed output stands in its current run of empty lines.
+	blanks:    Blanks,
+}
+
+/// Caps runs of empty lines in fed output at [`BLANK_RUN`]: a line feed
+/// ending one more empty line is dropped before the screen parses it. A
+/// line is empty while only `\r` and SGR sequences arrived on it; any other
+/// byte or escape sequence (cursor moves and erases included) is content,
+/// so output positioning itself parses exactly as sent.
+#[derive(Default)]
+struct Blanks {
+	/// Empty lines ended in a row.
+	run:     u8,
+	/// Something other than `\r` and SGR arrived since the last line feed.
+	content: bool,
+	/// Where the stream stands in an escape sequence.
+	esc:     Esc,
+}
+
+/// [`Blanks`]' escape sequence state.
+#[derive(Clone, Copy, Default)]
+enum Esc {
+	/// Not in one.
+	#[default]
+	None,
+	/// Right after ESC.
+	Start,
+	/// In a CSI; `sgr` while it can still end as SGR (no private marker or
+	/// intermediate byte yet).
+	Csi { sgr: bool },
+}
+
+impl Blanks {
+	/// Whether byte `b` reaches the screen: false for a line feed that
+	/// would end empty line [`BLANK_RUN`] + 1 of a run.
+	fn pass(&mut self, b: u8) -> bool {
+		match (self.esc, b) {
+			// Terminals run C0 controls inside a sequence too.
+			(_, b'\n') => {
+				if std::mem::take(&mut self.content) {
+					self.run = 0;
+				} else if self.run >= BLANK_RUN {
+					return false;
+				} else {
+					self.run += 1;
+				}
+			},
+			(_, b'\r') => {},
+			(_, 0x1b) => self.esc = Esc::Start,
+			(Esc::Start, b'[') => self.esc = Esc::Csi { sgr: true },
+			(Esc::Csi { .. }, b'0'..=b'9' | b';' | b':') => {},
+			(Esc::Csi { .. }, 0x20..=0x3f) => self.esc = Esc::Csi { sgr: false },
+			(Esc::Csi { sgr }, 0x40..=0x7e) => {
+				self.esc = Esc::None;
+				self.content |= !(sgr && b == b'm');
+			},
+			_ => {
+				self.esc = Esc::None;
+				self.content = true;
+			},
+		}
+		true
+	}
 }
 
 /// What a [`Mini`] shares with the document's selection through its
@@ -123,7 +190,7 @@ impl Mini {
 			shown: None,
 		}));
 		doc.set_painted_text(root, Some(Rc::new(Cells { inner: Rc::clone(&inner), root })));
-		Self { inner, root, tab_width, has_tabs: false }
+		Self { inner, root, tab_width, has_tabs: false, blanks: Blanks::default() }
 	}
 
 	/// The `.tv-mini` element.
@@ -131,12 +198,19 @@ impl Mini {
 		self.root
 	}
 
-	/// Parses more output.
+	/// Parses more output, runs of empty lines capped at [`BLANK_RUN`].
 	pub fn feed(&mut self, bytes: &[u8]) {
 		self.has_tabs = self.has_tabs || bytes.contains(&b'\t');
 		let mut inner = self.inner.borrow_mut();
 		inner.mirrored = false;
-		inner.screen.feed(bytes);
+		let mut start = 0;
+		for (i, &b) in bytes.iter().enumerate() {
+			if !self.blanks.pass(b) {
+				inner.screen.feed(&bytes[start..i]);
+				start = i + 1;
+			}
+		}
+		inner.screen.feed(&bytes[start..]);
 		inner.stale = true;
 	}
 
@@ -173,6 +247,7 @@ impl Mini {
 
 	fn reset(&mut self, cols: u16) {
 		self.has_tabs = false;
+		self.blanks = Blanks::default();
 		let mut inner = self.inner.borrow_mut();
 		inner.screen = screen(cols, self.tab_width);
 		inner.mirrored = false;
@@ -729,6 +804,38 @@ mod tests {
 		assert_eq!(cells.end(), at(4, 2, 0));
 		assert_eq!(cells.text(at(4, 1, 0), cells.end()), "cd");
 		assert_eq!(cells.text(at(4, 0, 4), at(4, 1, 0)), "");
+	}
+
+	/// Empty lines past two in a row are dropped wherever the run starts and
+	/// however the feeds split it; lines holding only SGR or `\r` count as
+	/// empty, while spaces or a cursor move end the run.
+	#[test]
+	fn runs_of_empty_lines_collapse_to_two() {
+		let text = |feeds: &[&[u8]]| {
+			let (_app, mut mini) = mounted();
+			for bytes in feeds {
+				mini.feed(bytes);
+			}
+			mini.text()
+		};
+		assert_eq!(text(&[b"\r\n\r\n\r\n\r\n\r\na"]), "\n\na\n");
+		assert_eq!(text(&[b"a\r\n\r\n\r\n", b"\r\n\x1b[0m\r\n\r", b"\nb"]), "a\n\n\nb\n");
+		assert_eq!(text(&[b"a\r\n\r\n\x1b[1;31m\r\n\x1b[m\r\nb"]), "a\n\n\nb\n");
+		assert_eq!(text(&[b"a\r\n\r\n\x1b[?25l\r\n\r\n\r\nb"]), "a\n\n\n\n\nb\n");
+		assert_eq!(text(&[b"a\r\n\r\n\x1b[2K\r\n\r\n\r\nb"]), "a\n\n\n\n\nb\n");
+		let (_app, mut mini) = mounted();
+		mini.feed(b"a\r\n\r\n \r\n\r\n\r\nb");
+		assert_eq!(mini.lines(), 6, "a line of spaces is content");
+	}
+
+	/// A refeed after a reset starts a new run.
+	#[test]
+	fn clearing_forgets_the_run() {
+		let (_app, mut mini) = mounted();
+		mini.feed(b"\n\n\n\n");
+		mini.clear();
+		mini.feed(b"\n\nx");
+		assert_eq!(mini.text(), "\n\nx\n");
 	}
 
 	/// A stop depends on the column reached *after* wrapping. Changing the

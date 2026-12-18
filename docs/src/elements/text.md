@@ -1196,8 +1196,9 @@ return ui.col({
 
 Draws raw program output in a mini terminal: SGR colors and styles, OSC 8 hyperlinks, `\r` and `\b`. The output
 wraps at the block's width and reflows when it changes; a bare `\n` moves to the next line's start, as a pty
-would. The block is as tall as its output, but only the lines in view (plus 24 on each side) are painted. ANSI
-colors come from the terminal theme (`--ansiN`); the background is transparent.
+would. More than two empty lines in a row show as two (a line holding only colors or `\r` counts as empty). The
+block is as tall as its output, but only the lines in view (plus 24 on each side) are painted. ANSI colors come
+from the terminal theme (`--ansiN`); the background is transparent.
 
 A literal tab advances to the next tab stop. Dragging into its blank area selects the whole tab and copies one
 `\t`; actual spaces remain individually selectable. Regular terminal panes retain their own tab stops.
@@ -1294,8 +1295,8 @@ return ui.node("ansi", { text = out, preview = { lines = 7 } })
 ## `rows`
 
 The migration fallback: rows a program already rendered for a terminal, shown at exactly `cols` columns with no
-rewrap, every line shown, and a dim `fallback` marker in the corner for debugging. It exists for programs moving
-to the protocol; a plugin should prefer `ansi`, which reflows.
+rewrap, every line shown (runs of empty lines capped at two, as in `ansi`), and a dim `fallback` marker in the
+corner for debugging. It exists for programs moving to the protocol; a plugin should prefer `ansi`, which reflows.
 
 **Build it:** `tern.ui.node("rows", { lines = { … }, cols = 80 })`.
 

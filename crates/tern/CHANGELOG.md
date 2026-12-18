@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did
 - Tern uses less memory, most of all in long documents and large lists, and lays out large documents faster when they first open
 - Moving a picture-in-picture pane uses far less GPU time
+- Command output in chats and plugin blocks shows at most two empty lines in a row, so filtered build logs no longer open with a screenful of blank space
 
 #### omp & agent chats
 
