@@ -130,6 +130,19 @@ const LOAD_MS: f64 = 150.0;
 /// The harness lets the page settle this long after fonts are ready before
 /// the first command (`openPage` in `tools/ref/capture.ts`).
 const BOOT_MS: f64 = 900.0;
+
+/// Virtual time a session lets pass after boot before its first command:
+/// [`LOAD_MS`] + [`BOOT_MS`], unless `STENCIL_BOOT_SETTLE_MS` names another
+/// non-negative duration. `0` starts the scenario on the app's first frame, so
+/// `wait MS`, `freeze-anims`, `shot` shoots the frame MS ms into the app's run
+/// (tools/ui-agent-bench's starter does).
+fn boot_settle_ms() -> f64 {
+	std::env::var("STENCIL_BOOT_SETTLE_MS")
+		.ok()
+		.and_then(|ms| ms.parse::<f64>().ok())
+		.filter(|ms| *ms >= 0.0)
+		.unwrap_or(LOAD_MS + BOOT_MS)
+}
 /// The harness's settle after a mid-scenario viewport change.
 pub const RESIZE_MS: f64 = 300.0;
 /// Playwright `keyboard.type` delay per key in the harness.
@@ -892,7 +905,7 @@ impl<A: Harness> Session<A> {
 				self.frame();
 			}
 		}
-		self.advance(LOAD_MS + BOOT_MS);
+		self.advance(boot_settle_ms());
 		Ok(())
 	}
 
