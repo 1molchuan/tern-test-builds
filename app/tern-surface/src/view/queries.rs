@@ -753,7 +753,12 @@ impl View {
 	/// ([`crate::notes`]); the same ones again change nothing. The next
 	/// [`View::fit`] measures and draws them.
 	pub fn set_notes(&mut self, ui: &mut stencil_ui::Document, notes: Vec<crate::notes::Note>) {
-		crate::notes::set(ui, &mut self.st.borrow_mut(), notes);
+		let mut st = self.st.borrow_mut();
+		// A settled view skips its fits until its document or layout moves
+		// ([`State::fit_idle`]); new notes are neither, so it fits again.
+		if crate::notes::set(ui, &mut st, notes) {
+			st.fit.settled = None;
+		}
 	}
 }
 

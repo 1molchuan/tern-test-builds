@@ -227,11 +227,12 @@ struct Stamp {
 }
 
 /// Sets `notes` in place of the view's (the same ones again change
-/// nothing); the next [`fit`] draws them.
-pub(crate) fn set(ui: &mut Document, st: &mut State, notes: Vec<Note>) {
+/// nothing); the next [`fit`] draws them. True when they changed: the view
+/// must fit again even with nothing else moved.
+pub(crate) fn set(ui: &mut Document, st: &mut State, notes: Vec<Note>) -> bool {
 	let n = &mut st.chrome.notes;
 	if n.list == notes {
-		return;
+		return false;
 	}
 	if let Some(old) = n.hovered.take().and_then(|i| n.list.get(i)) {
 		let (owner, id) = (old.owner.clone(), old.id.clone());
@@ -247,6 +248,7 @@ pub(crate) fn set(ui: &mut Document, st: &mut State, notes: Vec<Note>) {
 		ui.remove(layer);
 	}
 	st.dirty = true;
+	true
 }
 
 /// Measures and draws the notes when what they mark moved or laid out
