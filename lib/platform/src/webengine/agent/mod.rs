@@ -57,12 +57,15 @@ use std::os::windows::process::CommandExt as _;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{
 	cell::{Cell, RefCell},
-	collections::HashMap,
+	collections::{HashMap, VecDeque},
 	io::{BufRead, BufReader, Write},
 	path::{Path, PathBuf},
 	process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
 	rc::{Rc, Weak},
+	sync::Arc,
 };
+
+use parking_lot::Mutex;
 
 #[cfg(target_os = "macos")]
 pub use page::Inspected;
@@ -776,12 +779,16 @@ fn launch(executable: &Path, wake: &Wake, channel: &Channel) -> Result<Launched,
 	let pid = child.id();
 	let (requests, frames) = flume::unbounded();
 	let (heard, incoming) = flume::unbounded();
+	let last = LastWords::default();
 	let threads = [
 		Builder::new("web-host-write", Qos::User).spawn(move || write(input, &frames)),
-		Builder::new("web-host-log", Qos::Utility).spawn(move || log(errors)),
+		Builder::new("web-host-log", Qos::Utility).spawn({
+			let last = Arc::clone(&last);
+			move || log(errors, &last)
+		}),
 		Builder::new("web-host-read", Qos::User).spawn({
 			let (heard, wake) = (heard.clone(), wake.clone());
-			move || read(child, output, &heard, &wake)
+			move || read(child, output, &heard, &wake, &last)
 		}),
 	];
 	// A thread that did not start leaves the host's input closed, so it
@@ -806,9 +813,23 @@ fn write(mut input: ChildStdin, frames: &flume::Receiver<Vec<u8>>) {
 	}
 }
 
+/// How many lines of its standard error a host that ended badly leaves in
+/// the log ([`read`]): what it said as it aborted.
+const LAST_WORDS: usize = 16;
+
+/// The host's last lines of standard error ([`log`]), oldest first.
+type LastWords = Arc<Mutex<VecDeque<String>>>;
+
 /// The reader thread: hands the messages of the host's standard output to
-/// the main thread until the output ends, then says how the host exited.
-fn read(mut child: Child, output: ChildStdout, heard: &flume::Sender<Incoming>, wake: &Wake) {
+/// the main thread until the output ends, then says how the host exited,
+/// logging its last words when it did not exit cleanly.
+fn read(
+	mut child: Child,
+	output: ChildStdout,
+	heard: &flume::Sender<Incoming>,
+	wake: &Wake,
+	last: &LastWords,
+) {
 	let mut output = BufReader::new(output);
 	let broke = loop {
 		let payload = match wire::read(&mut output) {
@@ -833,7 +854,15 @@ fn read(mut child: Child, output: ChildStdout, heard: &flume::Sender<Incoming>, 
 			tracing::debug!(%error, "the web host was not killed");
 		}
 	}
-	let why = match (broke, child.wait()) {
+	let status = child.wait();
+	if !matches!((&broke, &status), (None, Ok(status)) if status.success()) {
+		let words = std::mem::take(&mut *last.lock());
+		if !words.is_empty() {
+			let words = Vec::from(words).join("\n");
+			tracing::warn!(%words, "the web host's last words");
+		}
+	}
+	let why = match (broke, status) {
 		(Some(broke), _) => format!("The web engine's host process broke off ({broke})"),
 		(None, Ok(status)) => format!("The web engine's host process ended ({status})"),
 		(None, Err(error)) => format!("The web engine's host process ended ({error})"),
@@ -844,8 +873,9 @@ fn read(mut child: Child, output: ChildStdout, heard: &flume::Sender<Incoming>, 
 }
 
 /// The log thread: the host's standard error, a line at a time. GLib's
-/// warnings and worse are warnings here; the rest is for debugging.
-fn log(errors: ChildStderr) {
+/// warnings and worse are warnings here; the rest is for debugging. The
+/// last [`LAST_WORDS`] lines stay in `last` for [`read`].
+fn log(errors: ChildStderr, last: &LastWords) {
 	for line in BufReader::new(errors).split(b'\n') {
 		let Ok(line) = line else {
 			return;
@@ -863,6 +893,11 @@ fn log(errors: ChildStderr) {
 		} else {
 			tracing::debug!(line, "web host");
 		}
+		let mut last = last.lock();
+		if last.len() == LAST_WORDS {
+			last.pop_front();
+		}
+		last.push_back(line.to_owned());
 	}
 }
 
