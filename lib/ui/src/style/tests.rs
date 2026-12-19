@@ -4700,9 +4700,9 @@ fn has_far_sibling_invalidation_skips_unrelated_and_matches_full_restyle() {
 #[test]
 fn bounded_scope_cache_shares_identical_limits_across_sheets() {
 	let mut doc = Document::new();
-	doc.add_stylesheet("@scope (.chat) to (.nested) { .line { margin-left: 4px } }");
-	doc.add_stylesheet("@scope (.chat) to (.nested) { .line { margin-top: 6px } }");
-	doc.add_stylesheet("@scope (.chat) to (.other) { .line { margin-right: 8px } }");
+	doc.add_sheet("a.css", "@scope (.chat) to (.nested) { .line { margin-left: 4px } }");
+	doc.add_sheet("b.css", "@scope (.chat) to (.nested) { .line { margin-top: 6px } }");
+	doc.add_sheet("c.css", "@scope (.chat) to (.other) { .line { margin-right: 8px } }");
 	let body = doc.body();
 	let chat = el(&mut doc, body, Tag::Div, "chat");
 	let a = el(&mut doc, chat, Tag::Div, "line");

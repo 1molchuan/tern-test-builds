@@ -508,8 +508,6 @@ fn authority(authority: &str, default: Option<u16>) -> Option<(String, u16)> {
 
 #[cfg(test)]
 mod tests {
-	use tokio::io::AsyncReadExt as _;
-
 	use super::*;
 
 	const CREDENTIALS: &[u8] = b"tern:secret";

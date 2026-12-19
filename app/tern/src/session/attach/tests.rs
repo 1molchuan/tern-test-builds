@@ -1654,6 +1654,7 @@ fn a_window_that_showed_a_remote_session_gets_one_here_only_if_that_host_fails()
 		folded: false,
 		note:   None,
 		park:   Park::default(),
+		protected: Vec::new(),
 	});
 	s.switch_space(remote);
 	s.set_host_state(host, HostState::Connected);

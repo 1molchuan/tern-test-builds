@@ -1386,8 +1386,10 @@ fn unchanged_pane_header_does_not_repatch_dom_on_repeat_render() {
 	let bar = resolve(&app.ui, root, Slot::Header).expect("pane header");
 	let title_before = app
 		.ui
-		.query_from(bar, ".tn-title")
+		.query_all_in(bar, ".tn-title")
 		.expect("parses")
+		.first()
+		.copied()
 		.expect("title node");
 
 	// A repeat render with identical pane state must hit the header memo
@@ -1397,8 +1399,10 @@ fn unchanged_pane_header_does_not_repatch_dom_on_repeat_render() {
 	assert_eq!(app.ui.generation(), gen_before);
 	let title_after = app
 		.ui
-		.query_from(bar, ".tn-title")
+		.query_all_in(bar, ".tn-title")
 		.expect("parses")
+		.first()
+		.copied()
 		.expect("title node");
 	assert_eq!(title_before, title_after);
 }
