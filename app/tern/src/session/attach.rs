@@ -1114,17 +1114,16 @@ impl Session {
 			&& self.host(LOCAL).is_none_or(|h| !h.link.attached())
 	}
 
-	/// Holds [`Session::attach_daemon`] back until [`Session::resume_daemon`]
-	/// (boot, while Tern offers to move itself to Applications: a daemon
-	/// started now would run from the copy that is going away and keep its
-	/// disk image busy). This machine's panes wait meanwhile.
-	#[cfg(target_os = "macos")]
+	/// Holds back the local daemon and its session restore until the user
+	/// leaves recovery mode or answers the offer to move Tern to Applications.
+	/// This machine's panes wait meanwhile.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub const fn defer_daemon(&mut self) {
 		self.daemon.deferred = true;
 	}
 
 	/// Attaches to this machine's daemon after [`Session::defer_daemon`].
-	#[cfg(target_os = "macos")]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub fn resume_daemon(&mut self) {
 		if std::mem::take(&mut self.daemon.deferred) {
 			self.attach_daemon();

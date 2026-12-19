@@ -1669,6 +1669,18 @@ fn back(store: &Store, install: &Install, shared: &Shared) -> Back {
 	}
 }
 
+/// Reads the way back without starting the updater or signing in.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub(crate) fn saved_back() -> Back {
+	let Ok(install) = INSTALLATION.as_ref() else {
+		return Back::default();
+	};
+	let Ok(store) = Store::open() else {
+		return Back::default();
+	};
+	back(&store, install, &store.load())
+}
+
 /// Whether `shared` names an install on disk that this process doesn't run.
 fn restart_pending(shared: &Shared, install: &Install) -> Option<Release> {
 	let installed = shared.installed.as_ref()?;

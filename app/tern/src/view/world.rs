@@ -1757,10 +1757,18 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	// current whatever the setting (Settings shows the registration).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	let integrate = !headless && (cfg!(windows) || settings.desktop_integration);
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	let recovery = !headless && crate::launch_guard::recovering();
+	#[cfg(target_os = "macos")]
+	let relocation = relocation.filter(|_| !recovery);
 	let mut session = Session::new(settings, dir.clone(), headless);
 	// A restart's replacement shows the windows that quit, as they were.
-	#[cfg(hosts)]
-	if !headless {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	if recovery {
+		// In particular, never attach under a saved key with a blank layout.
+		// The daemon keeps every saved structure and program untouched.
+		session.defer_daemon();
+	} else if !headless {
 		session.restore_windows(crate::update::restored_windows().unwrap_or_default());
 	}
 	// Before the daemon's kept sessions replace the fresh tab.
@@ -1774,11 +1782,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	#[cfg(target_os = "macos")]
 	if relocation.is_some() {
 		session.defer_daemon();
-	} else if !headless {
+	} else if !headless && !recovery {
 		session.attach_daemon();
 	}
-	#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-	if !headless {
+	#[cfg(any(target_os = "linux", windows))]
+	if !headless && !recovery {
 		session.attach_daemon();
 	}
 	// A macOS Tern bundle links itself onto the shell's PATH; a packaged
@@ -1832,6 +1840,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		super::account::launch(&mut app);
 		// A desktop window manages omp once the user asks.
 		super::managed::launch(&mut app);
+	}
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	if recovery {
+		super::update::recovery(&mut app);
 	}
 	Ok(app)
 }

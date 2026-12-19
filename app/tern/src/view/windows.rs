@@ -1244,6 +1244,9 @@ pub(super) const fn restoring(app: &Tern) -> bool {
 /// the daemon accepted it. Don't race the launch window's own upgrade.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn open_windows(app: &mut Tern, host: &mut Host) {
+	if super::update::recovering(app) {
+		return;
+	}
 	if let Some(opening) = &app.windows.opening {
 		let Some(result) = opening.dial.take() else {
 			return;

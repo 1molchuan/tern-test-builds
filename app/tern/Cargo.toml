@@ -200,17 +200,16 @@ sysinfo.workspace = true
 sha1.workspace = true
 
 # The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
-# agent hooks and usage limits, on the hosts that open its window.
+# agent hooks and usage limits, on the hosts that open its window. tempfile:
+# the launch record's atomic rewrite (`launch_guard`), and on macOS a private,
+# short-lived editor for `crontab -e` when the user opts into a boot-time host.
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+tempfile.workspace = true
 tern-clawdi = { workspace = true, default-features = false }
 
 # mimalloc's options: its heap tagged as app memory, not IOAccelerator (`main.rs`).
 [target.'cfg(target_vendor = "apple")'.dependencies]
 libmimalloc-sys.workspace = true
-
-# A private, short-lived editor for `crontab -e` when the user opts into a boot-time host.
-[target.'cfg(target_os = "macos")'.dependencies]
-tempfile.workspace = true
 
 # The session daemon's named pipe, its DACL and user checks on Windows;
 # `remote doctor --host`'s UDP table.

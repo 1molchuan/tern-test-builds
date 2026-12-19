@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Startup recovery**: After two crashes on launch, Tern opens without reopening sessions and lets you restore them or go back to a kept version.
+
 ### Changed
 
 - The Files pane's folder name keeps its folder icon, and the folders you've scrolled into line up right under it

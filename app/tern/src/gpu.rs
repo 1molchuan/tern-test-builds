@@ -28,8 +28,15 @@ pub fn options() -> GpuOptions {
 	#[cfg(windows)]
 	crate::view::app::register_shaders();
 	let saved = Settings::saved_gpu();
-	let choice = choice_in(saved.renderer, dir().as_deref());
-	let prefer = saved.opengl.then_some(Api::OpenGlEs);
+	let dir = dir();
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	let recovery = crate::launch_guard::recovering().then(|| recovery_choice(dir.as_deref()));
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	let recovery = None;
+	let (choice, prefer) = recovery.map_or_else(
+		|| (choice_in(saved.renderer, dir.as_deref()), saved.opengl.then_some(Api::OpenGlEs)),
+		|choice| (choice, None),
+	);
 	tracing::info!(?choice, ?prefer, "renderer");
 	// macOS's own shader cache drops Tern's pipelines at times (it evicts
 	// the oldest past its cap, and unbundled builds share one cache), and a
@@ -101,6 +108,23 @@ pub unsafe fn prepare_environment(window: bool, headless: bool) {
 	};
 	// SAFETY: the caller runs no other thread.
 	unsafe { stencil_platform::software_gl::prepare(cpu) };
+}
+
+/// Software on Windows; automatic recovery on Linux (which also applies
+/// its saved driver failures) and macOS (which has no software Metal).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn recovery_choice(dir: Option<&Path>) -> GpuChoice {
+	if cfg!(windows) {
+		return GpuChoice::Cpu;
+	}
+	let mut choice = HungGpus::auto(dir);
+	if let (GpuChoice::Auto { avoid }, Some(name)) =
+		(&mut choice, crate::launch_guard::previous_gpu())
+		&& !avoid.iter().any(|known| known == name)
+	{
+		avoid.push(name.to_owned());
+	}
+	choice
 }
 
 /// The device for `renderer`, with the hung GPUs recorded in `dir`.

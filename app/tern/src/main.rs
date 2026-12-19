@@ -327,6 +327,14 @@ fn main() -> ExitCode {
 			// A restart's wait for its predecessor and the claim of the launches
 			// in the launch timing.
 			stencil_window::perf::launch_mark("instance");
+			#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+			if command.as_deref().is_none_or(|cmd| !is_command_line(cmd))
+				&& !std::env::args_os()
+					.skip(1)
+					.any(|arg| arg == "--exit-after-first-frame")
+			{
+				tern::launch_guard::start();
+			}
 			// Warm the provider-backed CoreText path Tern's bundled UI face uses.
 			#[cfg(target_os = "macos")]
 			if command
@@ -528,6 +536,7 @@ fn is_command_line(command: &str) -> bool {
 			| "tray"
 			| "shot"
 			| "serve"
+			| "audit"
 			| "ctl"
 			| "register"
 			| "unregister"

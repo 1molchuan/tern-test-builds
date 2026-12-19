@@ -94,6 +94,8 @@ pub mod gitwatch;
 pub mod gpu;
 pub mod i18n;
 pub mod inbox;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod launch_guard;
 pub mod layout;
 pub mod limits;
 #[cfg(desktop)]

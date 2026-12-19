@@ -77,6 +77,8 @@ pub struct View {
 	/// Restart to Update's install under way on a worker: what it answers
 	/// ([`restart`], [`poll`]).
 	installing: Option<flume::Receiver<Result<Option<Release>, String>>>,
+	/// Startup held back the daemon and saved sessions.
+	recovering: bool,
 }
 
 /// How long a chrome pill's arrival runs (ms): its color field settles
@@ -98,17 +100,18 @@ pub(in crate::view) fn install(app: &mut Tern) {
 /// Update chrome and preferences inputs provided on the document root.
 #[derive(Clone, PartialEq)]
 pub(super) struct UpdateState {
-	pub show:     bool,
-	pub restart:  bool,
-	pub title:    String,
-	pub busy:     bool,
-	pub label:    String,
-	pub tone:     &'static str,
-	pub icon:     Icon,
-	pub words:    String,
-	pub progress: Option<f64>,
+	pub show:       bool,
+	pub restart:    bool,
+	pub title:      String,
+	pub busy:       bool,
+	pub label:      String,
+	pub tone:       &'static str,
+	pub icon:       Icon,
+	pub words:      String,
+	pub progress:   Option<f64>,
 	/// The Go back button's label, while there is a way back.
-	pub back:     Option<String>,
+	pub back:       Option<String>,
+	pub recovering: bool,
 }
 
 /// Snapshot of the update UI inputs for retained components.
@@ -152,13 +155,9 @@ pub(super) fn snapshot(app: &Tern) -> UpdateState {
 		},
 		_ => None,
 	};
-	let back = way_back(app).map(|release| {
-		stencil_i18n::tr!(
-			"core.update_view.go_back_to_value1",
-			value1 = stencil_i18n::Arg::display(&release.version)
-		)
-	});
-	UpdateState { show, restart, title, busy, label, tone, icon, words, progress, back }
+	let back = back_label(app);
+	let recovering = app.desktop.update.recovering;
+	UpdateState { show, restart, title, busy, label, tone, icon, words, progress, back, recovering }
 }
 
 /// Update and cloud each have a button before the inbox bell and another
@@ -181,7 +180,7 @@ where
 /// Starts the updater in a desktop window (the account worker runs:
 /// [`super::account::attach`]); elsewhere nothing.
 pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
-	if app.desktop.update.updater.is_some() {
+	if app.desktop.update.recovering || app.desktop.update.updater.is_some() {
 		return;
 	}
 	let Some(access) = super::account::access(app) else {
@@ -419,7 +418,7 @@ pub fn restart(app: &mut Tern) {
 /// skipped until a newer one ships ([`update::go_back`]).
 pub fn go_back(app: &mut Tern) {
 	let _span = tracing::debug_span!("update_go_back").entered();
-	let result = if app.desktop.update.updater.is_none() {
+	let result = if !app.desktop.update.recovering && app.desktop.update.updater.is_none() {
 		// A scenario's way back: nothing on disk to install.
 		Err(stencil_i18n::tr!("core.update_view.updates_are_off_in_this_window").into_owned())
 	} else {
@@ -455,6 +454,72 @@ pub fn way_back(app: &Tern) -> Option<&Release> {
 	app.desktop.update.back.previous.as_ref()
 }
 
+fn back_label(app: &Tern) -> Option<String> {
+	way_back(app).map(|release| {
+		stencil_i18n::tr!(
+			"core.update_view.go_back_to_value1",
+			value1 = stencil_i18n::Arg::display(&release.version)
+		)
+	})
+}
+
+/// Explains why no sessions are open and offers the same rollback as Settings.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub(super) fn recovery(app: &mut Tern) {
+	use stencil_system::{DialogResult, MessageBox, MessageKind};
+
+	app.desktop.update.recovering = true;
+	app.desktop.update.back = update::saved_back();
+	let back = back_label(app);
+	let buttons = [
+		Some(stencil_i18n::tr!("core.update_view.stay_in_recovery_mode").into_owned()),
+		Some(stencil_i18n::tr!("core.update_view.restore_sessions").into_owned()),
+		back,
+	]
+	.into_iter()
+	.flatten()
+	.collect();
+	super::ask::message_box_then(
+		app,
+		MessageBox {
+			kind: MessageKind::Warning,
+			title: None,
+			message: stencil_i18n::tr!("core.update_view.tern_started_in_recovery_mode").into_owned(),
+			detail: Some(
+				stencil_i18n::tr!("core.update_view.your_sessions_were_kept_but_not_reopened")
+					.into_owned(),
+			),
+			buttons,
+			default: 0,
+			cancel: Some(0),
+			checkbox: None,
+		},
+		|app, result| match result {
+			DialogResult::Message { button: 1, .. } => restore_sessions(app),
+			DialogResult::Message { button: 2, .. } => go_back(app),
+			_ => {},
+		},
+	);
+	app.render();
+}
+
+pub(super) const fn recovering(app: &Tern) -> bool {
+	app.desktop.update.recovering
+}
+
+fn restore_sessions(app: &mut Tern) {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	if std::mem::take(&mut app.desktop.update.recovering) {
+		app.session
+			.restore_windows(update::restored_windows().unwrap_or_default());
+		app.session.resume_daemon();
+		start(app, app.service_wake(Capability::Update));
+		app.render();
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	let _ = app;
+}
+
 /// What the status line says of the build a Go back left.
 fn skipping(skipped: &Release) -> String {
 	stencil_i18n::tr!(
@@ -482,8 +547,12 @@ pub fn relaunch(app: &mut Tern) {
 /// windows close, and the process exits once it is done.
 pub fn quitting(app: &Tern) {
 	let finish = Finish {
-		auto:     app.session.settings.auto_update,
+		auto:     !app.desktop.update.recovering && app.session.settings.auto_update,
 		relaunch: app.desktop.update.relaunch.map(|why| {
+			if app.desktop.update.recovering {
+				// This window has no saved key of its own to pass on.
+				return (why, update::restored_windows().unwrap_or_default(), update::Place::current());
+			}
 			// The windows the new Tern shows: every window of this process
 			// still open as it quits, or this one alone when none could be
 			// woken.
@@ -643,6 +712,13 @@ pub(super) fn arrive(ui: &mut Document, pill: NodeId, show: bool) {
 /// Where the update stands, for the status line (and the Version widget's
 /// card): a tone class, an icon and the words.
 pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
+	if recovering(app) {
+		return (
+			"warn",
+			Icon::Warn,
+			stencil_i18n::tr!("core.update_view.saved_sessions_weren_t_reopened").into_owned(),
+		);
+	}
 	match &app.desktop.update.status {
 		None if app.desktop.update.updater.is_none() => {
 			("", Icon::Info, stencil_i18n::tr!("core.update_view.off_in_headless_runs").into_owned())
@@ -875,7 +951,13 @@ impl RetainedComponent for UpdateControl {
 		let Some(state) = doc.use_context::<UpdateState>(ctl).cloned() else {
 			return;
 		};
-		// Always in place (hidden while there is no way back), so the two
+		ui!(retain doc, ctl =>
+			<button class="btn sm" hidden={!state.recovering}
+				on:click={|doc, _| crate::view::defer(doc, restore_sessions)}>
+				{stencil_i18n::tr!("core.update_view.restore_sessions")}
+			</button>
+		);
+		// Always in place (hidden while there is no way back), so the
 		// buttons keep their order.
 		let hidden = state.back.is_none();
 		let back = state.back.unwrap_or_default();
@@ -886,7 +968,8 @@ impl RetainedComponent for UpdateControl {
 			</button>
 		);
 		ui!(retain doc, ctl =>
-			<button class="btn sm" class:busy={state.busy} class:tint={state.restart} disabled={state.busy}
+			<button class="btn sm" class:busy={state.busy} class:tint={state.restart}
+				disabled={state.busy} hidden={state.recovering}
 				on:click={|doc, _| crate::view::defer(doc, press)}>
 				<Icon props={if state.restart { Icon::Download } else { Icon::Fetch }}/>{state.label}
 			</button>
@@ -922,6 +1005,7 @@ pub fn state(app: &Tern) -> Value {
 		"message": message,
 		"asked": v.asked,
 		"announced": v.announced,
+		"recovering": v.recovering,
 		"previous": way_back(app).map(Release::label),
 		"skipped": v.back.skipped.as_ref().map(Release::label),
 	})

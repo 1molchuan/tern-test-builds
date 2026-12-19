@@ -27399,6 +27399,21 @@ vi = "Không thể cài đặt bản cập nhật"
 zh-Hans = "安装更新失败"
 zh-Hant = "安裝更新失敗"
 
+[core.update_view.stay_in_recovery_mode]
+en = "Stay in recovery mode"
+
+[core.update_view.restore_sessions]
+en = "Restore sessions"
+
+[core.update_view.tern_started_in_recovery_mode]
+en = "Tern started in recovery mode"
+
+[core.update_view.your_sessions_were_kept_but_not_reopened]
+en = "Your sessions were kept but not reopened. You can restore them now or in Settings › General › Updates."
+
+[core.update_view.saved_sessions_weren_t_reopened]
+en = "Saved sessions weren’t reopened"
+
 [core.update_view.go_back_to_value1]
 en = "Go back to {value1}"
 ar = "العودة إلى {value1}"

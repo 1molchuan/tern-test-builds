@@ -575,8 +575,9 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 /// out, and the first start for a later launch.
 #[cfg(desktop)]
 fn loaded(app: &mut Tern, read: Result<Option<Stored>, String>) {
-	// A saved sign-in, or none, puts the first start behind.
-	let first = read.is_ok() && first_start();
+	// A saved sign-in, or none, puts the first start behind. The welcome
+	// card must not cover the session recovery controls.
+	let first = read.is_ok() && !super::update::recovering(app) && first_start();
 	let acct = &mut app.account;
 	match read {
 		Ok(None) => {

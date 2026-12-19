@@ -83,6 +83,9 @@ pub struct Launch {
 	wake:             Wake,
 	/// Frames begun since the wake arrived, or two once it was handed over.
 	frames:           u8,
+	/// The UI clock's 30-second health timer has been armed in this window.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	health_timer:     bool,
 	/// Last `system_title_bar` value reflected in the Windows menu bar.
 	#[cfg(windows)]
 	system_title_bar: Option<bool>,
@@ -93,6 +96,8 @@ impl Default for Launch {
 		Self {
 			wake: Wake::Noop,
 			frames: 2,
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			health_timer: false,
 			#[cfg(windows)]
 			system_title_bar: None,
 		}
@@ -1547,6 +1552,8 @@ impl Doc for Tern {
 		self.launch = Launch {
 			wake: bus.waker(Capability::Session),
 			frames: 0,
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			health_timer: false,
 			#[cfg(windows)]
 			system_title_bar: None,
 		};
@@ -1742,6 +1749,22 @@ impl Doc for Tern {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_tick").entered();
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		let waiting_for_interactive = if self.launch.health_timer || !crate::launch_guard::pending() {
+			false
+		} else if stencil_window::perf::interactive() {
+			self.launch.health_timer = true;
+			self
+				.ui
+				.after_for(self.stage.root(), crate::launch_guard::HEALTHY_MS, |_| {
+					crate::launch_guard::healthy();
+				});
+			false
+		} else {
+			true
+		};
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		let waiting_for_interactive = false;
 		self.stage.reclaim_terms(&mut self.session);
 		self.drain_deferred();
 		// Frames without a host turn (headless sessions) publish here.
@@ -1804,7 +1827,16 @@ impl Doc for Tern {
 		let quick = super::quick::tick(self, now_ms);
 		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		let quick = false;
-		stage || plane || pip || peek || park || git || quick || launching || backlogged
+		stage
+			|| plane
+			|| pip
+			|| peek
+			|| park
+			|| git
+			|| quick
+			|| launching
+			|| backlogged
+			|| waiting_for_interactive
 	}
 
 	fn frame_clock(&mut self, now_ms: f64) {
@@ -2028,6 +2060,9 @@ impl GpuPolicy for Tern {
 		super::hangs::attach(self);
 		#[cfg(desktop)]
 		crate::crash::gpu(info);
+		// Record the actual adapter, not the renderer setting that requested it.
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		crate::launch_guard::opened(info);
 		super::prefs::set_gpu(self, info);
 	}
 
