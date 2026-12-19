@@ -1894,6 +1894,20 @@ fn rerecorded_fragments_plan_only_what_their_damage_reaches() {
 	}
 }
 
+fn ensure_frame(canvas: &mut Canvas, sh: &Shared, device: &gpu::Device, px: [u32; 2]) {
+	let view = View {
+		px,
+		scale: 1.0,
+		device: 1.0,
+		clear: Rgba::TRANSPARENT,
+		clip: None,
+		window: None,
+		drawable: None,
+	};
+	canvas.frame.frame_dims = view.frame_dims(sh);
+	canvas.ensure_frame(sh, device, view);
+}
+
 /// Free targets move between canvases through the recycler, and only
 /// between frames: a target freed mid-frame stays with its canvas, a
 /// pool's long idle targets and a dropped canvas's targets then serve
@@ -1929,26 +1943,14 @@ fn free_targets_move_between_canvases_through_the_recycler() {
 	assert_eq!(b.timings.created, 0, "another canvas's miss of its size class takes it");
 	assert_eq!(sh.recycler.len(), 0);
 	let mut c = Canvas::new(device);
-	let ensure = |canvas: &mut Canvas, px| {
-		let view = View {
-			px,
-			scale: 1.0,
-			device: 1.0,
-			clear: Rgba::TRANSPARENT,
-			clip: None,
-			window: None,
-			drawable: None,
-		};
-		canvas.frame.frame_dims = view.frame_dims(sh.max_dim);
-		canvas.ensure_frame(sh, device, view);
-	};
-	ensure(&mut c, [200, 100]);
+	ensure_frame(&mut c, sh, device, [200, 100]);
 	assert_eq!(c.timings.created, 1);
+	let dims = c.frame.frame_dims;
 	c.recycle_into(&sh.recycler);
 	assert!(c.frame.frame_target.is_none() && c.damage.full_redraw, "a recycled canvas starts over");
-	ensure(&mut b, [250, 90]);
+	ensure_frame(&mut b, sh, device, [250, 90]);
 	assert_eq!(b.timings.created, 0, "a dropped canvas's frame serves another frame");
-	assert_eq!(b.frame.frame_target.as_ref().map(|t| [t.w, t.h]), Some([256, 128]));
+	assert_eq!(b.frame.frame_target.as_ref().map(|t| [t.w, t.h]), Some(dims));
 }
 
 /// A cache raster sampled for longer than a free pool target lives
@@ -1994,6 +1996,25 @@ fn a_long_lived_cache_raster_returns_to_the_pool_alive() {
 	c.timings.created = 0;
 	c.acquire(sh, device, 64, 64);
 	assert_eq!(c.timings.created, 0, "the next miss reuses it");
+}
+
+#[test]
+fn changing_mask_sizes_keeps_one_llvmpipe_sampler_variant() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let sh = shared_mut(&mut renderer.sh);
+	sh.avoid_pot = true;
+	let mut canvas = Canvas::new(&gpu.device);
+	for px in [[180, 170], [128, 128], [160, 120], [64, 63]] {
+		ensure_frame(&mut canvas, sh, &gpu.device, px);
+		let target = canvas.frame.frame_target.as_ref().unwrap();
+		assert_eq!([target.w, target.h], canvas.frame.frame_dims);
+		for (logical, storage) in px.into_iter().zip([target.w, target.h]) {
+			assert!(storage >= logical && !storage.is_power_of_two());
+		}
+	}
+	let limit = sh.max_dim;
+	assert_eq!(sh.bucket([limit, limit]), [limit, limit]);
 }
 
 /// The persistent frame target is a bucket around the frame's size: a
@@ -2359,10 +2380,10 @@ fn shadow_index_preserves_reuse_priority_and_eviction() {
 	let mut renderer = Renderer::new(&gpu);
 	let canvas = &mut renderer.root;
 	let sh = &renderer.sh;
-	canvas.frame.frame_dims = [64, 64];
 	let p0 = canvas.acquire(sh, &gpu.device, 64, 64);
 	let p1 = canvas.acquire(sh, &gpu.device, 64, 64);
-	assert_eq!(canvas.dims_of(Tex::Pool(p0)), [64, 64]);
+	let dims = canvas.dims_of(Tex::Pool(p0));
+	canvas.frame.frame_dims = dims;
 
 	// Frame gets shadow 0; Pool(p0) of the same size must not evict Frame.
 	let s_frame = canvas.shadow_for(1, &gpu.device, Tex::Frame, 4);
@@ -2391,7 +2412,7 @@ fn shadow_index_preserves_reuse_priority_and_eviction() {
 		canvas
 			.targets
 			.shadow_index
-			.get(&[64, 64])
+			.get(&dims)
 			.map(SmallVec::as_slice),
 		Some(&[0][..])
 	);

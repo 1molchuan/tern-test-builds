@@ -42,10 +42,10 @@ impl Canvas {
 		})
 	}
 
-	/// Pool index of a free target at least `w x h` (64 px buckets), from
+	/// Pool index of a free target at least `w x h`, from
 	/// the recycler or new when the pool has none that fits.
 	pub(crate) fn acquire(&mut self, sh: &Shared, device: &gpu::Device, w: u32, h: u32) -> usize {
-		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
+		let [bw, bh] = sh.bucket([w, h]);
 		let frame = sh.frame;
 		let i = self.best_fit(bw, bh, |_| true).unwrap_or_else(|| {
 			let t = self.fresh_target(sh, device, bw, bh);
@@ -73,7 +73,17 @@ impl Canvas {
 		w: u32,
 		h: u32,
 	) -> Target {
-		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
+		self.take_bucket(sh, device, sh.bucket([w, h]))
+	}
+
+	/// A frame already has a size class. Rounding its padding again would
+	/// make it miss its own bucket on every frame.
+	pub(super) fn take_bucket(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		[bw, bh]: [u32; 2],
+	) -> Target {
 		let frame = sh.frame;
 		let free = self
 			.best_fit(bw, bh, |t| t.named < frame)

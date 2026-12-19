@@ -52,7 +52,7 @@
 //! mutable while planning but the [`Recycler`] (below), whose targets every use
 //! clears, so the output does not depend on which thread planned what.
 //!
-//! Targets. Each canvas plans with its own pool of [`bucket`]-sized
+//! Targets. Each canvas plans with its own pool of [`Shared::bucket`]-sized
 //! targets (`Tex::Pool` slots, layer cache rasters, backdrop atlases and
 //! its frame target, whose bucket holds the used extent so a small resize
 //! allocates nothing). A pool miss takes from the renderer-wide
@@ -553,10 +553,10 @@ pub struct View {
 
 impl View {
 	/// The size class of the plan's frame texture, even before it is allocated.
-	pub(crate) fn frame_dims(self, max_dim: u32) -> [u32; 2] {
+	pub(crate) fn frame_dims(self, sh: &Shared) -> [u32; 2] {
 		let [w, h] = self.px;
 		let [cw, ch] = self.window.map_or(self.px, |v| v.cap);
-		[bucket(max_dim, w.max(cw)), bucket(max_dim, h.max(ch))]
+		sh.bucket([w.max(cw), h.max(ch)])
 	}
 }
 
@@ -905,12 +905,21 @@ fn place_glyphs(
 	(scene.needs_gpu_writes(), whole)
 }
 
-/// Pooled texture extent for a requested extent (64 px steps up to 256 px,
-/// then deterministic 1/4-octave steps), at most `max_dim`.
-fn bucket(max_dim: u32, v: u32) -> u32 {
-	let v = v.max(1);
-	let step = (v.next_power_of_two() >> 2).max(64);
-	(v.div_ceil(step) * step).min(max_dim).max(v.min(max_dim))
+impl Shared {
+	/// Pooled texture size for a logical extent: 64 px steps up to 256 px,
+	/// then deterministic 1/4-octave steps, at most the device limit.
+	fn bucket(&self, extent: [u32; 2]) -> [u32; 2] {
+		extent.map(|v| {
+			let v = v.max(1);
+			let step = (v.next_power_of_two() >> 2).max(64);
+			let size = v.next_multiple_of(step);
+			// llvmpipe bakes pot_width and pot_height into native sampling
+			// code (lp_static_texture_state). Crossing either boundary can
+			// JIT the whole fragment shader again on the first draw.
+			let pad = u32::from(self.avoid_pot && size.is_power_of_two());
+			(size + pad).min(self.max_dim)
+		})
+	}
 }
 
 /// Window or side-render frames a free pool target stays with its canvas
@@ -946,8 +955,8 @@ const fn fits(t: &Target, bw: u32, bh: u32) -> bool {
 /// operation planned later can still name them in their old canvas; they
 /// leave on a canvas's pool miss (planning threads included, hence the
 /// lock, which nothing else takes while canvases plan), each to one canvas.
-/// Every target is a [`TARGET_FORMAT`] texture of a [`bucket`] size, so a
-/// size class is its extent and a take hands out one that [`fits`].
+/// Every target is a [`TARGET_FORMAT`] texture of a [`Shared::bucket`] size, so
+/// a size class is its extent and a take hands out one that [`fits`].
 /// At most [`RECYCLE_BYTES`] stay, each at most [`RECYCLE_FRAMES`].
 #[derive(Debug, Default)]
 pub struct Recycler(Mutex<Recycled>);
@@ -1305,7 +1314,7 @@ impl Canvas {
 			.targets
 			.frame_spare
 			.take_if(|t| fits(t, bw, bh))
-			.unwrap_or_else(|| self.take_target(sh, device, bw, bh));
+			.unwrap_or_else(|| self.take_bucket(sh, device, [bw, bh]));
 		if !fit {
 			tracing::debug!(width = w, height = h, texture = ?[t.w, t.h], ?at, "frame target replaced");
 		}

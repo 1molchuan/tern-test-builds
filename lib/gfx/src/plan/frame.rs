@@ -65,7 +65,7 @@ impl Canvas {
 		self.targets.sense = None;
 		let root = Tex::Frame;
 		let c = clear.clamp().premultiply();
-		self.frame.frame_dims = view.frame_dims(sh.max_dim);
+		self.frame.frame_dims = view.frame_dims(sh);
 		if drawable.is_none() {
 			self.ensure_frame(sh, device, view);
 		}

@@ -800,6 +800,8 @@ pub struct Shared {
 	/// Counter of planned frames (window frames and side renders).
 	pub(crate) frame:            u64,
 	pub(crate) max_dim:          u32,
+	/// Keep llvmpipe's sampler specialization stable across target resizes.
+	pub(crate) avoid_pot:        bool,
 	/// Edge coverage slope of [`Op::Pass`] draws ([`Globals::edge`]): MSAA
 	/// narrows it to the sample spacing, anti-aliasing off makes it a step.
 	pub(crate) edge:             f32,
@@ -3019,6 +3021,7 @@ impl Renderer {
 			drawn: HashMap::default(),
 			frame: 0,
 			max_dim: device.caps().max_texture_size,
+			avoid_pot: gpu.api().is_gl() && device.info().name.contains("llvmpipe"),
 			edge: 1.0,
 			pixel_edge: 1.0,
 			split,
