@@ -4829,7 +4829,7 @@ mod tests {
 			shape:  None,
 		});
 		scene.push_layer(layer);
-		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::RED));
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		scene.pop_layer();
 		let custom_paint =
 			Paint::Custom { kind: paint, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };
