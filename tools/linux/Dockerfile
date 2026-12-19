@@ -19,7 +19,7 @@
 #
 # The build context only needs rust-toolchain.toml; tools/linux/verify.sh
 # builds the image from a context holding just that and runs it.
-FROM debian:trixie
+FROM debian:trixie AS display-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
 	LANG=C.UTF-8 \
@@ -73,6 +73,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		libxkbcommon-x11-0 \
 	&& rm -rf /var/lib/apt/lists/*
 
+FROM display-runtime AS smoke
+COPY --from=oven/bun:1.4.5 /usr/local/bin/bun /usr/local/bin/bun
+ARG SMOKE_UID=1000
+ARG SMOKE_GID=1000
+RUN (getent group "$SMOKE_GID" || groupadd -g "$SMOKE_GID" smoke) \
+	&& useradd -m -s /bin/bash -u "$SMOKE_UID" -g "$SMOKE_GID" smoke
+USER smoke
+
+FROM display-runtime AS verify
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
 
 # The toolchain rust-toolchain.toml pins, installed once into the image.

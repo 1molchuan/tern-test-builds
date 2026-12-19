@@ -94,9 +94,8 @@ echo "== build"
 cargo build -p tern --bin tern 2>&1 | tee "$out/build.log"
 tern="${CARGO_TARGET_DIR:-/src/target}/debug/tern"
 
-weston_pid=
-xvfb_pid=
-wm_pid=
+# shellcheck source=tools/smoke/display.sh
+source "$root/tools/smoke/display.sh"
 x11_running=0
 wayland_failed=0
 # Stops the windows, their pane daemon and whatever server they ran on.
@@ -116,10 +115,8 @@ cleanup() {
 		tail -n 40 "$out/tern-x11.log" 2>/dev/null || true
 	fi
 	stop_tern
-	[[ -z "$weston_pid" ]] || kill "$weston_pid" 2>/dev/null || true
 	pkill -x xclip 2>/dev/null || true
-	[[ -z "$wm_pid" ]] || kill "$wm_pid" 2>/dev/null || true
-	[[ -z "$xvfb_pid" ]] || kill "$xvfb_pid" 2>/dev/null || true
+	stop_displays
 }
 trap cleanup EXIT
 
@@ -129,15 +126,7 @@ echo "== headless goldens"
 "$tern" shot --out "$out/headless" app/tern/goldens/blocks.txt app/tern/goldens/deck.txt
 
 echo "== weston"
-weston --backend=headless --renderer=pixman --width=1920 --height=1200 \
-	--socket=wayland-tern --shell=desktop --idle-time=0 --debug --log="$out/weston.log" &
-weston_pid=$!
-for _ in $(seq 100); do
-	[[ -S "$XDG_RUNTIME_DIR/wayland-tern" ]] && break
-	sleep 0.1
-done
-[[ -S "$XDG_RUNTIME_DIR/wayland-tern" ]] || { echo "weston did not start"; cat "$out/weston.log"; exit 1; }
-export WAYLAND_DISPLAY=wayland-tern
+start_weston "$out/weston.log" --debug
 
 echo "== tern on weston"
 # The protocol log (stderr) keeps only the window-management requests and
@@ -316,7 +305,6 @@ click_pane() {
 	xdotool mousemove "$cx" "$cy" click 1
 	sleep 0.5
 }
-wm_running() { xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; }
 # `wm_state_has ATOM...`: the window's _NET_WM_STATE lists every ATOM.
 wm_state_has() {
 	local state atom
@@ -374,32 +362,17 @@ x11_stage() {
 	: >"$out/x11-ctl.log"
 
 	echo "== xvfb"
-	Xvfb :99 -screen 0 1920x1200x24 -dpi 96 +extension GLX +extension RANDR -nolisten tcp \
-		>"$out/xvfb.log" 2>&1 &
-	xvfb_pid=$!
-	export DISPLAY=:99
-	unset WAYLAND_DISPLAY WAYLAND_SOCKET
-	for _ in $(seq 100); do
-		xdpyinfo >/dev/null 2>&1 && break
-		sleep 0.1
-	done
-	if ! xdpyinfo >"$out/x11-xdpyinfo.txt" 2>&1; then
+	if ! start_xvfb "$out/xvfb.log"; then
 		fail "xvfb: :99 answers (xvfb.log)"
-		cat "$out/xvfb.log"
 		return
 	fi
+	xdpyinfo >"$out/x11-xdpyinfo.txt"
 	pass "xvfb: :99 answers"
 
 	# Openbox draws no frame for a window whose _MOTIF_WM_HINTS ask for no
 	# decorations, and moves or resizes one on _NET_WM_MOVERESIZE.
 	echo "== openbox"
-	openbox --sm-disable >"$out/openbox.log" 2>&1 &
-	wm_pid=$!
-	for _ in $(seq 100); do
-		wm_running && break
-		sleep 0.1
-	done
-	check "openbox: manages the screen (_NET_SUPPORTING_WM_CHECK)" wm_running
+	check "openbox: manages the screen (_NET_SUPPORTING_WM_CHECK)" start_openbox "$out/openbox.log"
 
 	echo "== tern on x11"
 	rm -f "$x11_sock"

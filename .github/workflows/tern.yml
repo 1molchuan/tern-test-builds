@@ -4,8 +4,9 @@ name: Tern
 # Windows; arm64 and x86_64 each) and for Android (arm64) when a release tag
 # `v<version>` is pushed (tools/build/release.sh), and publishes the
 # packages as one build to build.stencil.so (tools/build/upload.sh), where
-# granted Stencil accounts download them. Run by hand on a branch it builds
-# without publishing; tags and main runs save the build cache releases
+# granted Stencil accounts download them. Main pushes build and smoke-test
+# the desktop packages used by the launch gate. Run by hand on a branch it
+# builds without publishing; tags and main runs save the build cache releases
 # start from. The binaries carry $GITHUB_SHA (package-tern.sh): installed
 # Tern updates itself to the newest build of another commit from the
 # portable archives (.zip, .tar.gz); people install from the installers: a
@@ -26,8 +27,10 @@ name: Tern
 # commit passes the CI gate (.github/workflows/ci.yml: formatting, clippy and
 # tests), which main's run or the `ci` job runs beside the builds, or the
 # release skips the gate (a `CI: skip` line in the tag's message, from
-# tools/build/release.sh --skip-ci, or the run's `ci` input). Every
-# build job but `testflight` runs on Linux: macOS, Windows and Android
+# tools/build/release.sh --skip-ci, or the run's `ci` input). Publishing
+# desktop packages also requires the packaged launch smoke, unless skipped
+# by that same emergency bypass. Every build job but `testflight` runs on
+# Linux: macOS, Windows and Android
 # builds are cross-compiled, signed, notarized and packaged there.
 # x86_64 Linux jobs run on vmon runners (`vmon-small`: the base `ci` image;
 # `vmon-*/from=stencil-ci`: tools/ci/vmon/stencil_ci_template.py, which
@@ -50,6 +53,7 @@ name: Tern
 # the Windows signing mode.
 on:
    push:
+      branches: [main]
       tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
    workflow_dispatch:
       inputs:
@@ -63,7 +67,7 @@ on:
          # A tag push takes it from its tag's `CI: skip` line
          # (tools/build/release.sh --skip-ci), else required.
          ci:
-            description: "CI gate on a release tag: required publishes only after CI passes, skip publishes once the builds succeed (emergency releases)"
+            description: "Release gate: required publishes after CI and desktop launch smoke pass, skip bypasses both (emergency releases)"
             type: choice
             options: [required, skip]
             default: required
@@ -90,6 +94,8 @@ jobs:
          save_cache: ${{ github.ref == 'refs/heads/main' || steps.version.outputs.publish == 'true' }}
          signing: ${{ steps.version.outputs.signing }}
          ci: ${{ steps.version.outputs.ci }}
+         main_push: ${{ steps.version.outputs.main_push }}
+         build_matrix: ${{ steps.version.outputs.build_matrix }}
       steps:
          - uses: actions/checkout@v4
          # A release tag names the version and publishes; any other ref
@@ -137,6 +143,25 @@ jobs:
                  echo "publish=false" >>"$GITHUB_OUTPUT"
               fi
               echo "version=$version" >>"$GITHUB_OUTPUT"
+              main_push=false
+              if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/main ]]; then
+                 main_push=true
+              fi
+              echo "main_push=$main_push" >>"$GITHUB_OUTPUT"
+
+              # Smoke needs these three packages on main. Keep the rest of
+              # the release matrix off main pushes; CI already runs there.
+              targets=(macos-arm64 windows-x86_64 linux-x86_64)
+              if [[ $main_push == false ]]; then
+                 targets+=(macos-x86_64 windows-arm64 linux-musl-x86_64 linux-musl-arm64 linux-arm64 android-arm64 android-x86_64)
+              fi
+              matrix=$(python3 -c '
+              import json, sys
+              print(json.dumps({"include": [
+                 {"target": t, "os": "blacksmith-16vcpu-ubuntu-2204-arm" if t == "linux-arm64" else "vmon-large/from=stencil-ci"}
+                 for t in sys.argv[1:]
+              ]}))' "${targets[@]}")
+              echo "build_matrix=$matrix" >>"$GITHUB_OUTPUT"
    # The CI gate for this commit: `publish` and `testflight-upload` wait for
    # it; the builds run beside it, so a passing release costs no extra time.
    # release.sh and retag push main with the tag, so main's own ci.yml run
@@ -147,7 +172,7 @@ jobs:
    main-ci:
       name: Wait for main's CI
       needs: version
-      if: needs.version.outputs.ci != 'skip'
+      if: needs.version.outputs.ci != 'skip' && needs.version.outputs.main_push != 'true'
       runs-on: vmon-small
       permissions:
          actions: read
@@ -177,6 +202,7 @@ jobs:
    web:
       name: Build the web client
       needs: version
+      if: needs.version.outputs.main_push != 'true'
       runs-on: vmon-large/from=stencil-ci
       steps:
          - uses: actions/checkout@v4
@@ -283,25 +309,7 @@ jobs:
          id-token: write
       strategy:
          fail-fast: false
-         matrix:
-            include:
-               # Cross-compiled (package-tern.sh), either arch from either:
-               # on x64, the only arch vmon runs.
-               - { target: macos-arm64, os: vmon-large/from=stencil-ci }
-               - { target: macos-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: windows-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: windows-arm64, os: vmon-large/from=stencil-ci }
-               - { target: linux-musl-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: linux-musl-arm64, os: vmon-large/from=stencil-ci }
-               # Built in an almalinux:8 container of the runner's arch: its
-               # glibc 2.28 keeps the binaries running on older distros. An
-               # arm64 one needs an arm64 host, which only Blacksmith has.
-               - { target: linux-x86_64, os: vmon-large/from=stencil-ci }
-               - { target: linux-arm64, os: blacksmith-16vcpu-ubuntu-2204-arm }
-               # The NDK's Linux toolchain is x86_64 only.
-               - { target: android-arm64, os: vmon-large/from=stencil-ci }
-               # Chromebooks (and the x86_64 emulator).
-               - { target: android-x86_64, os: vmon-large/from=stencil-ci }
+         matrix: ${{ fromJSON(needs.version.outputs.build_matrix) }}
       runs-on: ${{ matrix.os }}
       steps:
          - uses: useblacksmith/checkout@v1
@@ -500,15 +508,77 @@ jobs:
               if-no-files-found: error
               compression-level: 0
 
-   # Only after every package build, the web client and the CI gate
-   # succeed; `ci` is skipped when main's run gated the commit.
+   # Launch the archives installed Terns update from, without rebuilding.
+   smoke:
+      name: Smoke ${{ matrix.leg }}
+      needs: [version, build]
+      if: needs.version.outputs.ci != 'skip'
+      strategy:
+         fail-fast: false
+         matrix:
+            include:
+               - { leg: weston-vulkan, target: linux-x86_64, os: ubuntu-latest, display: weston, api: vulkan }
+               - { leg: weston-gl, target: linux-x86_64, os: ubuntu-latest, display: weston, api: gl }
+               - { leg: sway-vulkan, target: linux-x86_64, os: ubuntu-latest, display: sway, api: vulkan }
+               - { leg: sway-gl, target: linux-x86_64, os: ubuntu-latest, display: sway, api: gl }
+               - { leg: x11-vulkan, target: linux-x86_64, os: ubuntu-latest, display: x11, api: vulkan }
+               - { leg: windows-warp, target: windows-x86_64, os: windows-latest, api: d3d11, gpu: cpu, adapter: 'Microsoft Basic Render Driver.*Direct3D 11' }
+               - { leg: macos-metal, target: macos-arm64, os: blacksmith-12vcpu-macos-26, api: metal, gpu: auto, adapter: '\(Metal[),]' }
+      runs-on: ${{ matrix.os }}
+      timeout-minutes: 12
+      defaults:
+         run:
+            shell: bash
+      env:
+         VERSION: ${{ needs.version.outputs.version }}
+         TARGET: ${{ matrix.target }}
+      steps:
+         - uses: actions/checkout@v4
+         - uses: actions/download-artifact@v4
+           with:
+              name: tern-${{ matrix.target }}
+              path: smoke-download
+         - name: Smoke Linux package
+           if: runner.os == 'Linux'
+           run: |
+              mkdir smoke-package
+              tar -xzf "smoke-download/Tern-$VERSION-$TARGET.tar.gz" -C smoke-package
+              bash tools/smoke/linux.sh "${{ matrix.display }}" "${{ matrix.api }}" smoke-package smoke-logs
+         - name: Unpack macOS package
+           if: runner.os == 'macOS'
+           run: ditto -x -k "smoke-download/Tern-$VERSION-$TARGET.zip" smoke-package
+         - name: Unpack Windows package
+           if: runner.os == 'Windows'
+           shell: pwsh
+           run: Expand-Archive -LiteralPath "smoke-download/Tern-$($env:VERSION)-$($env:TARGET).zip" -DestinationPath smoke-package
+         - uses: oven-sh/setup-bun@v2
+           if: runner.os != 'Linux'
+           with:
+              bun-version: 1.4.5
+         - name: Smoke the native desktop package
+           if: runner.os != 'Linux'
+           env:
+              STENCIL_GPU: ${{ matrix.gpu }}
+              STENCIL_GPU_API: ${{ matrix.api }}
+              SMOKE_EXPECT_GPU: ${{ matrix.adapter }}
+           run: bun tools/smoke/launch.ts smoke-package smoke-logs
+         - uses: actions/upload-artifact@v4
+           if: ${{ !cancelled() }}
+           with:
+              name: smoke-logs-${{ matrix.leg }}
+              path: smoke-logs
+              retention-days: 7
+
+   # Only after every package build, the web client and both gates succeed;
+   # `ci` is skipped when main's run gated the commit.
    publish:
       name: Publish to build.stencil.so
-      needs: [version, web, build, main-ci, ci]
+      needs: [version, web, build, main-ci, ci, smoke]
       if: >-
          ${{ !cancelled() && needs.version.outputs.publish == 'true'
          && needs.web.result == 'success' && needs.build.result == 'success'
-         && (needs.version.outputs.ci == 'skip' || (needs.main-ci.result == 'success'
+         && (needs.version.outputs.ci == 'skip' || (needs.smoke.result == 'success'
+         && needs.main-ci.result == 'success'
          && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success'))) }}
       # The base image has Bun and openssl, which the signed manifest needs;
       # 8 vCPU hash, digest and upload the packages in parallel.
@@ -578,6 +648,7 @@ jobs:
    testflight:
       name: Build for TestFlight
       needs: version
+      if: needs.version.outputs.main_push != 'true'
       runs-on: blacksmith-12vcpu-macos-26
       steps:
          - uses: useblacksmith/checkout@v1

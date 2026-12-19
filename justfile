@@ -309,6 +309,12 @@ _tern-bundle-install prebuilt="":
 tern-shots *scenarios: (assets test_assets)
     cargo run -p tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
 
+# Smoke an existing Tern binary or unpacked package through fresh launch and session restore. Optional arguments: PACKAGE [LOG_DIRECTORY].
+[group('tern')]
+[positional-arguments]
+smoke *args:
+    bun tools/smoke/launch.ts "$@"
+
 # Render the DevTools goldens (lib/devtools/goldens/<name>.txt; all without scenarios) with Tern into
 # `DEVTOOLS_SHOT_OUT` (default target/shots/devtools), e.g. `just devtools-shots devtools-elements`.
 [group('tern')]
