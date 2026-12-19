@@ -89,8 +89,10 @@ pub(super) struct Hardware {
 	/// Attachments that are never loaded or stored can have no memory.
 	pub(super) memoryless:   bool,
 	/// Textures the CPU can write in place (Apple GPUs; not the iOS
-	/// simulator's, whose textures are private): those the front end writes
-	/// and never renders into are made shared, for [`Quiet::write`].
+	/// simulator's, whose textures are private, nor a virtual machine's
+	/// paravirtual device, whose CPU writes put back texels the GPU wrote):
+	/// those the front end writes and never renders into are made shared, for
+	/// [`Quiet::write`].
 	pub(super) cpu_textures: bool,
 	/// The work of every lane that a CPU write in place could race.
 	pub(super) quiet:        Arc<Quiet>,
@@ -374,7 +376,14 @@ impl Device {
 			// which says it has no unified memory, takes shared buffers too.
 			let unified = raw.hasUnifiedMemory() || cfg!(not(target_os = "macos"));
 			let memoryless = family(&raw, MTLGPUFamily::Apple1);
-			let cpu_textures = memoryless && !cfg!(target_abi = "sim");
+			let name = raw.name().to_string();
+			// A macOS guest's "Apple Paravirtual device" claims Apple GPU
+			// families and unified memory, yet a CPU write into a shared
+			// texture hands the host the guest's copy of all of it, which
+			// lacks what blits wrote since: a staged write before an in-place
+			// one is lost. Its buffers stay coherent.
+			let cpu_textures =
+				memoryless && !cfg!(target_abi = "sim") && !name.contains("Paravirtual");
 			let msl = pipeline::newest_msl(&raw);
 			let archive = Archive::open(&raw, msl);
 			let samples = [2, 4, 8]
@@ -404,7 +413,7 @@ impl Device {
 				parallel_pipelines: true,
 			};
 			// Intel GPUs tick at 12 MHz; Apple and AMD GPUs count nanoseconds.
-			let tick_ns = if raw.name().to_string().starts_with("Intel") {
+			let tick_ns = if name.starts_with("Intel") {
 				83.333
 			} else {
 				1.0
