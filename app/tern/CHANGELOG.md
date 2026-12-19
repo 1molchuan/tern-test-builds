@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 - Plugins could freeze the window while listing many tabs and panes, or fall behind and use excessive memory during bursts of events or output
 - On Windows, Tern could freeze for seconds while drawing when the graphics card was busy or fell behind
 - On Linux, Tern could freeze for seconds when the theme changed or the window faded while the computer was short on memory or the graphics card was busy
+- On Windows and Linux, animations that redraw a mask every frame could stall
 
 #### macOS
 

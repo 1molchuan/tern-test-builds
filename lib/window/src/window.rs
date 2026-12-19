@@ -191,6 +191,9 @@ pub struct DocWindow<D: Doc> {
 	/// A document update still eligible to paint if a drawable comes back
 	/// in the same refresh ([`PlatformApp::frame`]). It owns no GPU work.
 	held:                   Option<Held>,
+	/// A scene already painted into `Document::last_frame`, waiting for
+	/// the textures that paint handed to the renderer's courier.
+	prepared:               Option<Prepared>,
 	/// The app, on the heap: boxed once as it boots and never moved again.
 	/// An app can be large (Tern's is some 90 KiB), and one held by value is
 	/// copied onto the main thread's stack (1 MiB on iOS) by every frame that
@@ -691,6 +694,15 @@ impl ScenePass {
 	}
 }
 
+/// Inputs that must travel with an already painted scene, including the
+/// geometry staged by the extensions. The document retains the scene itself.
+struct Prepared {
+	scale: f32,
+	clear: Rgba,
+	web:   bool,
+	now:   f64,
+}
+
 /// A tick that updated the document but could not paint: if a drawable
 /// returns before its target it can finish without ticking twice. Otherwise
 /// the next refresh samples fresh content. No scene or GPU work is held.
@@ -945,6 +957,7 @@ impl<D: Doc> DocWindow<D> {
 			setup,
 			told: None,
 			held: None,
+			prepared: None,
 			doc,
 			locale_rev: stencil_i18n::revision(),
 			name: crate::MAIN,
@@ -1793,28 +1806,49 @@ impl<D: Doc> DocWindow<D> {
 			);
 			self.failures = failures;
 			self.renderer.reset_caches();
+			self.prepared = None;
 			self.stale = true;
 		}
-		surface.set_options(&self.gpu, &options);
-		self.renderer.set_options(&self.gpu, &options);
-		// The frame cap changes when we draw, not the pixels we show.
-		let look = Some((RenderOptions { max_fps: None, ..options }, clear));
-		let forced = std::mem::take(&mut self.stale) || self.look != look;
-		self.look = look;
 		let ui = self.doc.ui();
-		let stale = forced || ui.needs_paint();
-		let scale = ui.scale;
-		if stale {
-			let start = Instant::now();
-			let _paint = tracing::trace_span!("paint").entered();
-			ui.prepare_scene(&self.gpu, &mut self.renderer);
-			sample.paint = start.elapsed().as_secs_f64() * 1000.0;
-			sample.painted(ui.take_paint_counts());
-		}
-		let generation = ui.generation();
-		let dirty = stale && ui.needs_paint();
-		let web = self.extensions.stage(host, ui, now);
-		let drawn = stale || web;
+		let (scene, pass) = if let Some(prepared) = self.prepared.take() {
+			// Painting the newer tick first could start another capture every
+			// turn (an animated filter mask) and never show a frame. Finish
+			// this one, then service any changes made while it was in flight.
+			host.request_frame();
+			let pass = ScenePass { drawn: true, generation: ui.generation(), dirty: false };
+			(Some(prepared), pass)
+		} else {
+			surface.set_options(&self.gpu, &options);
+			self.renderer.set_options(&self.gpu, &options);
+			// The frame cap changes when we draw, not the pixels we show.
+			let look = Some((RenderOptions { max_fps: None, ..options }, clear));
+			let forced = std::mem::take(&mut self.stale) || self.look != look;
+			self.look = look;
+			let stale = forced || ui.needs_paint();
+			let scale = ui.scale;
+			if stale {
+				let start = Instant::now();
+				let _paint = tracing::trace_span!("paint").entered();
+				ui.prepare_scene(&self.gpu, &mut self.renderer);
+				sample.paint = start.elapsed().as_secs_f64() * 1000.0;
+				sample.painted(ui.take_paint_counts());
+			}
+			let generation = ui.generation();
+			let dirty = stale && ui.needs_paint();
+			let web = self.extensions.stage(host, ui, now);
+			if forced || web {
+				self.renderer.forget_screen();
+			}
+			let drawn = stale || web;
+			let scene = drawn.then_some(Prepared { scale, clear, web, now });
+			if drawn && self.renderer.submitting() {
+				self.prepared = scene;
+				self.perf.deferred();
+				host.request_frame_after(LATE_RETRY_SECS);
+				return Some(ScenePass { drawn: false, generation, dirty });
+			}
+			(scene, ScenePass { drawn, generation, dirty })
+		};
 		// Hidden canvases age even while idle. Trim before present: trimming
 		// afterward would join the just-scheduled courier submission here.
 		if std::mem::take(&mut self.short_of_memory) {
@@ -1823,10 +1857,7 @@ impl<D: Doc> DocWindow<D> {
 		if let Some(due) = self.renderer.trim_fragments() {
 			host.request_frame_after(due.as_secs_f64());
 		}
-		if drawn {
-			if forced || web {
-				self.renderer.forget_screen();
-			}
+		if let Some(Prepared { scale, clear, web, now: painted_at }) = scene {
 			let source = if cfg!(any(target_os = "android", target_os = "ios", target_os = "macos")) {
 				FrameSource::Scene { scale, clear }
 			} else {
@@ -1837,12 +1868,14 @@ impl<D: Doc> DocWindow<D> {
 					.draw(&self.gpu, surface, scene, glyphs, scale, clear);
 				FrameSource::Drawn
 			};
-			self.present(host, web, now, source);
+			let redraw = self.stale;
+			self.present(host, web, painted_at, source);
+			self.stale |= redraw;
 			self.drawn_at = Some(now);
 			sample.web = web;
 			sample.gfx = self.renderer.frame_timings();
 		}
-		Some(ScenePass { drawn, generation, dirty })
+		Some(pass)
 	}
 
 	/// Sample deadlines again even when an earlier stage already requested
@@ -2375,6 +2408,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.stale = true;
 		// Drawn for the old size: the next frame draws for the new one.
 		self.held = None;
+		self.prepared = None;
 		self.frame_state.invalidate();
 		self.doc.ui().set_viewport(size.w, size.h, scale as f32);
 		let scope = self.setup_scope();
