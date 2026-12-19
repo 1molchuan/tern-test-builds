@@ -61,7 +61,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// Public keys (SPKI PEM) a manifest may be signed with: Stencil Labs, Inc.'s
 /// Cloud KMS signing key (`stencil-labs-authenticode`, RSA 3072), which also
 /// signs the Windows binaries and omp's `SHA256SUMS.txt`. A rotation adds the
-/// new key here a release before CI signs with it.
+/// new key here a release before CI signs with it, and in the installers
+/// (`install.sh`, `install.ps1`) at the same time.
 ///
 /// The key is omp's `STENCIL_RELEASE_KEYS` (can1357/oh-my-pi#22420). Its DER
 /// `SubjectPublicKeyInfo` has SHA-256

@@ -19,7 +19,19 @@ Tern is a multiplexing terminal built on Stencil's own native UI stack: a retain
 
 ## Download
 
-Builds for every platform are on [build.stencil.so/tern](https://build.stencil.so/tern). [Getting Started](https://docs.stencil.so/tern/guide/getting-started.html) covers installing and the first launch.
+macOS and Linux:
+
+```sh
+curl -fsSL https://stencil.so/tern.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://stencil.so/tern.ps1 | iex
+```
+
+The installers ([`install.sh`](install.sh), [`install.ps1`](install.ps1)) check each download against the release's signed manifest, and Tern then keeps itself up to date. Installers and archives for every platform, phones included, are also on [build.stencil.so/tern](https://build.stencil.so/tern). [Getting Started](https://docs.stencil.so/tern/guide/getting-started.html) covers installing and the first launch.
 
 ## Building from source
 

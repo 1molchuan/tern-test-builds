@@ -16,11 +16,6 @@ same place as the desktop builds:
 | iPhone and iPad | A TestFlight beta. The product page links it under iOS; on an iPhone or iPad the page's download button opens it. The invite is [testflight.apple.com/join/YsjtxpR9](https://testflight.apple.com/join/YsjtxpR9). Install Apple's TestFlight app first. |
 | Android (arm64) | An APK on the product page. Android installs it once you allow installing apps from your browser. The app does not update itself: install the next release's APK over it. |
 
-Tern's builds are behind its waitlist: sign in on build.stencil.so with the
-account that was let in. If you are not in yet, join the waitlist there; you
-get an email ("You're in: Tern") with the download link once you are
-admitted.
-
 ## Pairing with your computer
 
 Pairing needs Tern on the computer and the app on the phone, nothing else.
