@@ -108,12 +108,8 @@ use crate::{
 };
 
 pub(in crate::view) const STAGE_HOST: &str = "tn-stage";
-pub(super) const STAGE: stencil_ui::Sheet = stencil_ui::sheet!(
-	"../../styles/stage.css",
-	effects,
-	filter = "monochrome",
-	filter = "drain"
-);
+pub(super) const STAGE: stencil_ui::Sheet =
+	stencil_ui::sheet!("../../styles/stage.css", effects, filter = "monochrome", filter = "drain");
 
 impl Reaction for Stage {
 	type Props = ();
@@ -2749,7 +2745,9 @@ fn sync(app: &mut Tern, change: Change) {
 			} else {
 				super::asleep::Sleep::Awake
 			};
-			view.asleep.sync(ui, view.root, grid.root(), sleep, now, visible);
+			view
+				.asleep
+				.sync(ui, view.root, grid.root(), sleep, now, visible);
 		}
 		// The tab sliding out keeps the look it last showed.
 		if sliding && placed(&rects).is_none() && lying.is_none() {

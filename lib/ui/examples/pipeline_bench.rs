@@ -20,8 +20,8 @@
 //!   viewport width.
 //! - `text`: 2k paragraphs of mixed Latin, CJK and emoji; a frame changes the
 //!   container width.
-//! - `text_page`: ui-bench's `text` page (`bench/perf/SPEC.md`, its data,
-//!   sheet and fonts); a frame sets the `.doc` width of the bench's frame `k`.
+//! - `text_page`: ui-bench's `text` page (`bench/perf/SPEC.md`, its data, sheet
+//!   and fonts); a frame sets the `.doc` width of the bench's frame `k`.
 //!   `text_page_scene` adds the scene build.
 //! - `paint`: 200 custom-painted rows (rects and a glyph run each) in a scroll
 //!   container; a frame toggles a class on the container that changes only the

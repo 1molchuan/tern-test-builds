@@ -1345,11 +1345,7 @@ impl Main {
 		let dropped = root.nested.len() < before;
 		for at in nested {
 			if let std::collections::hash_map::Entry::Vacant(slot) = root.nested.entry(at) {
-				slot.insert(Nested {
-					git:    None,
-					status: StatusMap::default(),
-					dirty:  true,
-				});
+				slot.insert(Nested { git: None, status: StatusMap::default(), dirty: true });
 				root.nested_due.get_or_insert(now);
 			}
 		}
