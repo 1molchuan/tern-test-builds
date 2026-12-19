@@ -506,11 +506,23 @@ fn forget_window(delegate: usize) {
 	});
 	if let Some((closed, last)) = closed {
 		closed.window.setDelegate(None);
-		let app = NSApplication::sharedApplication(closed.window.mtm());
-		if last && is_accessory(&app) {
-			app.terminate(None);
+		let mtm = closed.window.mtm();
+		if last && is_accessory(&NSApplication::sharedApplication(mtm)) {
+			terminate(mtm);
 		}
 	}
+}
+
+/// The app has committed to quitting and may already have torn down its
+/// session. A modal alert in *any* window can make `terminate:` bring the
+/// alert forward and cancel termination. Lift that veto only here, without
+/// answering the alert or changing how AppKit handles a Dock quit request.
+pub(super) fn terminate(mtm: MainThreadMarker) {
+	let app = NSApplication::sharedApplication(mtm);
+	for window in app.windows().iter() {
+		window.setPreventsApplicationTerminationWhenModal(false);
+	}
+	app.terminate(None);
 }
 
 /// Creates and configures a window, registers it, attaches the app and

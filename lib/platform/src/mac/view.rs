@@ -2528,7 +2528,7 @@ impl StencilView {
 					window.toggleFullScreen(None);
 				}
 			},
-			Deferred::Quit => NSApplication::sharedApplication(self.mtm()).terminate(None),
+			Deferred::Quit => window::terminate(self.mtm()),
 			Deferred::Close => {
 				if let Some(window) = self.window() {
 					window.close();
