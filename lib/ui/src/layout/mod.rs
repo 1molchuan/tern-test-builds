@@ -343,6 +343,9 @@ pub struct LayoutState {
 	anon:          SlotMap<AnonKey, AnonBox>,
 	/// Relayout pass counter (stamps visited nodes).
 	pass:          u64,
+	/// Counts the builds of boxes' child lists, which can run more than once
+	/// a pass ([`tree::BoxData::lists`]).
+	lists:         u64,
 	/// Scratch list of dirty nodes, reused across passes.
 	dirty_nodes:   Vec<NodeId>,
 	/// Pending text-only changes, each listed once until the next layout.

@@ -2051,6 +2051,48 @@ fn many_boundaries_rerun_before_the_boundary_above_them() {
 	assert!(d.scroll_size(outer).h > 300.0, "{:?}", d.scroll_size(outer));
 }
 
+/// A pass that flags every item of a wide flex row for its content, their
+/// styles unchanged, answers which of them are relayout boundaries from
+/// the row's lists as last built, also for an item moved to another row in
+/// the same pass, whose new row does not list it yet.
+#[test]
+fn a_wide_flex_row_with_every_item_changed_matches_a_fresh_layout() {
+	const ITEMS: usize = 300;
+	let css = concat!(
+		".row{display:flex;flex-wrap:wrap;width:600px;font:14px/20px sans-serif}",
+		".item{flex:none;width:60px;height:20px;overflow:hidden}",
+	);
+	let build = |d: &mut Document| {
+		let body = d.body();
+		let row = el(d, body, Tag::Div, "row");
+		let other = el(d, body, Tag::Div, "row");
+		let mut nodes = vec![row, other];
+		for i in 0..ITEMS {
+			let item = el(d, row, Tag::Div, "item");
+			nodes.push(item);
+			nodes.push(d.append_text(item, &format!("item {i}")));
+		}
+		nodes
+	};
+	// Wrapping past the item's height, so its overflow changes and the item
+	// is laid out, not reflowed in place.
+	let rename = |d: &mut Document, nodes: &[NodeId]| {
+		for i in 0..ITEMS {
+			d.set_text(nodes[3 + 2 * i], &format!("renamed item {i} wraps onto lines"));
+		}
+	};
+	let (_, nodes, laid_out) = relayout(css, build, rename);
+	assert!(nodes[2..].iter().step_by(2).all(|item| laid_out.contains(item)), "{laid_out:?}");
+	// One item moves to the other row as they all change.
+	let (d, nodes, _) = relayout(css, build, |d, nodes| {
+		rename(d, nodes);
+		d.append(nodes[1], nodes[2 + 2 * 7]);
+	});
+	let moved = nodes[2 + 2 * 7];
+	assert_eq!(d.parent(moved), Some(nodes[1]));
+	assert_eq!(d.box_size(moved), gfx::Size::new(60.0, 20.0));
+}
+
 #[test]
 fn a_fixed_box_grows_with_its_text_without_its_ancestors() {
 	let css = concat!(

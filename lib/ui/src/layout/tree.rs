@@ -190,6 +190,8 @@ impl BoxData {
 		children:    Vec::new(),
 		anons:       Vec::new(),
 		out_of_flow: Vec::new(),
+		lists:       0,
+		listed:      None,
 		engine:      EngineSlot(None),
 		unrounded:   Layout::ZERO,
 		baseline:    None,
@@ -233,6 +235,11 @@ pub(super) struct BoxData {
 	pub anons:       Vec<AnonKey>,
 	/// Boxes laid out after the flow: fixed descendants and outside markers.
 	pub out_of_flow: Vec<NodeId>,
+	/// The build that last wrote `children` and `out_of_flow`
+	/// ([`build_children`]), unique in the document; 0 before any.
+	pub lists:       u64,
+	/// The lists of the last build that took this box in ([`listed`]).
+	pub listed:      Option<Listed>,
 	/// What only a box the layout engine lays out holds.
 	pub engine:      EngineSlot,
 	/// Unrounded layout written by the algorithms.
@@ -273,6 +280,34 @@ pub(super) struct BoxData {
 	pub placed:      bool,
 	/// Whether the node was reported as rendered.
 	pub visible:     bool,
+}
+
+/// Where a build put a box: in the `children` (`flow`) or `out_of_flow` of
+/// box `owner` as build `lists` wrote them ([`BoxData::lists`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Listed {
+	owner: NodeId,
+	lists: u64,
+	flow:  bool,
+}
+
+/// Whether box `n` is in the `children` (`flow`) or `out_of_flow` of
+/// `owner` as its last build left them: the box's [`Listed`] names that
+/// build. A scan of the lists would cost each box of a wide container its
+/// width, so a pass flagging all its items the square of it.
+fn listed(doc: &Document, n: NodeId, owner: NodeId, flow: bool) -> bool {
+	let lists = doc.nodes[owner].layout.data.lists;
+	let listed = doc.nodes[n].layout.data.listed == Some(Listed { owner, lists, flow });
+	debug_assert_eq!(
+		listed,
+		if flow {
+			doc.nodes[owner].layout.data.children.contains(&tid(n))
+		} else {
+			doc.nodes[owner].layout.data.out_of_flow.contains(&n)
+		},
+		"{n:?} listed by {owner:?} (flow: {flow})"
+	);
+	listed
 }
 
 /// The state of a box the layout engine lays out (a block, flex, grid, table
@@ -2868,10 +2903,22 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	if old_count != children.len() + out_of_flow.len() {
 		doc.changed_layout(n);
 	}
+	// A new build number voids what the boxes the old lists held recorded.
+	doc.layout.lists += 1;
+	let lists = doc.layout.lists;
+	for &id in &children {
+		if let Ref::Node(c) = decode(id) {
+			doc.nodes[c].layout.data.listed = Some(Listed { owner: n, lists, flow: true });
+		}
+	}
+	for &c in &out_of_flow {
+		doc.nodes[c].layout.data.listed = Some(Listed { owner: n, lists, flow: false });
+	}
 	let data = &mut doc.nodes[n].layout.data;
 	data.children = children;
 	data.anons = anons;
 	data.out_of_flow = out_of_flow;
+	data.lists = lists;
 	data.built = pass;
 }
 
@@ -3071,13 +3118,13 @@ fn boundary(doc: &Document, n: NodeId) -> Boundary {
 		}
 	}
 	let h = &doc.nodes[holder].layout.data;
-	if h.out_of_flow.contains(&n) {
+	if listed(doc, n, holder, false) {
 		Boundary::Unread
 	} else if holder == parent
 		&& matches!(h.kind, Kind::Block | Kind::Flex | Kind::Grid)
 		&& data.definite
 		&& data.engine.last.is_some()
-		&& h.children.contains(&tid(n))
+		&& listed(doc, n, holder, true)
 	{
 		Boundary::Rerun
 	} else {
@@ -3103,7 +3150,7 @@ fn imposed(doc: &Document, n: NodeId, parent: NodeId) -> bool {
 		&& !data.atomic
 		&& matches!(data.kind, Kind::Block | Kind::Flex | Kind::Grid)
 		&& matches!(h.kind, Kind::Flex | Kind::Grid)
-		&& h.children.contains(&tid(n))
+		&& listed(doc, n, parent, true)
 		&& !doc
 			.ancestors(n)
 			.take_while(|&a| !doc.nodes[a].layout.data.absolute)
@@ -3238,8 +3285,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 			}
 			doc.nodes[node].layout.data.forget();
 			let parent = doc.nodes[node].parent;
-			structural = parent
-				.is_some_and(|p| converted || !doc.nodes[p].layout.data.children.contains(&tid(node)));
+			structural = parent.is_some_and(|p| converted || !listed(doc, node, p, true));
 			at = parent;
 		}
 	}
