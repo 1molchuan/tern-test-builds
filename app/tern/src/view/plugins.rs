@@ -122,5 +122,5 @@ pub fn effects(app: &mut Tern) {
 			},
 		}
 	}
-	app.render();
+	app.render_heard();
 }

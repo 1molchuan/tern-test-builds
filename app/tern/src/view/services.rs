@@ -304,7 +304,9 @@ pub(crate) fn subscribe(
 
 /// [`subscribe`] for a consumer that renders, or marks the screens stale,
 /// exactly when what it changed needs it: a stream of output or frames must
-/// not cost a full presentation per delivery.
+/// not cost a full presentation per delivery. A consumer whose news needs
+/// every view presented asks with [`Tern::render_heard`], which the
+/// deliveries of one drain share.
 pub(crate) fn subscribe_tracked(
 	doc: &mut Document,
 	owner: NodeId,
@@ -407,7 +409,7 @@ pub(super) fn mount(app: &mut Tern) {
 	}
 	app.subscribe_tracked(stage, &[Capability::Git], |app| {
 		if app.session.poll_git() {
-			app.render();
+			app.render_heard();
 		}
 	});
 }
@@ -524,7 +526,7 @@ fn session_news(app: &mut Tern) {
 	// Reconnected hosts must reach their block sessions before rendering.
 	super::reconnect::poll(app);
 	if super::record::poll(app) || polled == Polled::State {
-		app.render();
+		app.render_heard();
 	} else if polled == Polled::Screens {
 		app.wakes.screens_stale = true;
 	} else {

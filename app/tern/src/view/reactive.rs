@@ -192,6 +192,23 @@ impl Tern {
 		}
 	}
 
+	/// [`Tern::render`] for what a service delivery heard (session news, a
+	/// file read or lookup that ended, plugin effects): inside a drain it
+	/// joins the drain's one trailing full presentation, as an untracked
+	/// action does, so the deliveries of one turn present every view once
+	/// rather than once each. Elsewhere it renders now.
+	///
+	/// Only for a delivery's last step: nothing after it in the same drain
+	/// may read the views it changes before that trailing presentation.
+	pub(crate) fn render_heard(&mut self) {
+		let host = &self.effects;
+		if host.draining.get() && !host.presenting.get() {
+			host.stale.set(true);
+		} else {
+			self.render();
+		}
+	}
+
 	pub(crate) fn drain_deferred(&mut self) {
 		let host = self.effects.clone();
 		if host.presenting.get() || host.draining.replace(true) {
@@ -595,5 +612,67 @@ mod tests {
 		assert_eq!(&*events.borrow(), &[("preview", Change::Screens)]);
 		assert_eq!(app.ui.generation(), gen_before);
 		assert!(app.ui.context::<SessionVersion>(root).is_some());
+	}
+
+	/// Every view's presentation counts once per full render: `Caption`
+	/// reads the local edit each full presentation issues.
+	fn presented(events: &Log) -> usize {
+		events
+			.borrow()
+			.iter()
+			.filter(|&&(name, change)| name == "caption" && change == Change::Full)
+			.count()
+	}
+
+	#[test]
+	fn a_burst_of_heard_news_presents_every_view_once_per_drain() {
+		let mut app = window();
+		let node = host(&mut app);
+		let events = Log::default();
+		install::<Caption>(&mut app.ui, node, events.clone());
+		app.drain_deferred();
+		events.borrow_mut().clear();
+
+		// Deliveries that heard news, untracked actions between them, and
+		// one explicit render last: a single presentation covers them all.
+		for _ in 0..16 {
+			defer_tracked(&mut app.ui, Tern::render_heard);
+			defer(&mut app.ui, |_| {});
+		}
+		app.drain_deferred();
+		assert_eq!(presented(&events), 1);
+
+		events.borrow_mut().clear();
+		for _ in 0..16 {
+			defer_tracked(&mut app.ui, Tern::render_heard);
+		}
+		defer_tracked(&mut app.ui, Tern::render);
+		app.drain_deferred();
+		assert_eq!(presented(&events), 1, "the explicit render covers the news before it");
+
+		// Outside a drain the news still presents at once.
+		events.borrow_mut().clear();
+		app.render_heard();
+		assert_eq!(presented(&events), 1);
+	}
+
+	#[test]
+	fn session_subscribers_of_one_delivery_share_one_presentation() {
+		use super::super::services::{Capability, after_views};
+
+		let mut app = window();
+		let node = host(&mut app);
+		let events = Log::default();
+		install::<Caption>(&mut app.ui, node, events.clone());
+		for _ in 0..8 {
+			after_views(&mut app, node, &[Capability::Session], Tern::render_heard);
+		}
+		// The window's startup replay of every service lands first.
+		app.deliver_services();
+		events.borrow_mut().clear();
+
+		app.service_wake(Capability::Session).wake();
+		app.deliver_services();
+		assert_eq!(presented(&events), 1);
 	}
 }

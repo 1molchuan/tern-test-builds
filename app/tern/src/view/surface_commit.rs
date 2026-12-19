@@ -161,7 +161,7 @@ pub fn poll(app: &mut Tern) {
 		};
 	}
 	if changed {
-		app.render();
+		app.render_heard();
 	}
 }
 
