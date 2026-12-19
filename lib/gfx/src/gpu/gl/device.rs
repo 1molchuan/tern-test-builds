@@ -20,7 +20,7 @@ use super::{
 	resources::{
 		BindingsInner, Bound, BufferInner, GlBindings, GlBuffer, GlLayout, GlPipeline, GlSampler,
 		GlShader, GlStopwatch, GlStream, GlTexture, GroupSlots, LayoutInner, Name, PipelineInner,
-		SamplerInner, ShaderInner, Slot, TextureInner, Tx,
+		Program, SamplerInner, ShaderInner, Slot, TextureInner, Tx,
 	},
 	surface::{GlDrawable, GlSurface, SurfaceState},
 	translate::{self, CLASSES, Class, Dialect, Slots, Stage},
@@ -40,11 +40,13 @@ use crate::gpu::{
 /// An open OpenGL device: the sender of its thread's work.
 #[derive(Debug)]
 pub struct GlDevice {
-	pub(super) tx:      Tx,
-	pub(super) shared:  Arc<Shared>,
-	pub(super) display: Arc<Display>,
+	pub(super) tx:          Tx,
+	pub(super) shared:      Arc<Shared>,
+	pub(super) display:     Arc<Display>,
 	/// The device's thread, joined as the device goes.
-	pub(super) thread:  Option<std::thread::JoinHandle<()>>,
+	pub(super) thread:      Option<std::thread::JoinHandle<()>>,
+	/// llvmpipe pays for linking even the shaders a frame never uses.
+	pub(super) defer_links: bool,
 }
 
 impl Drop for GlDevice {
@@ -286,27 +288,31 @@ impl Device<Gl> for GlDevice {
 	/// link of a batch before its first pipeline request waits for one. The
 	/// request translates again from the shader's stages it cached here.
 	fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, Gl>) {
+		if self.defer_links {
+			return;
+		}
 		// A translation error comes again from the pipeline's request.
 		if let Ok((job, _)) = self.translate(desc) {
 			let _ = self.send(Msg::Prefetch(Box::new(job)));
 		}
 	}
 
-	/// Translates `desc` here, then waits for the device's thread to link
-	/// its program: the one a prefetch started, else started now with both
-	/// stages' compiles issued before either is waited for.
+	/// Translate and validate eagerly. On hardware, finish the native link
+	/// started by prefetch; on llvmpipe hand the job to the first bind.
 	fn pipeline(&self, desc: &PipelineDesc<'_, Gl>) -> Result<GlPipeline, Error> {
 		let layout = &desc.layout.0;
 		let (job, pairs) = self.translate(desc)?;
-		let linked = self.ask(|reply| Msg::Pipeline(Box::new(job), reply))??;
+		let program = if self.defer_links {
+			Program::OnBind { job: Mutex::new(Some(Box::new(job))), result: Default::default() }
+		} else {
+			Program::Ready(self.ask(|reply| Msg::Pipeline(Box::new(job), reply))??)
+		};
 		let mut bases = [[0; CLASSES]; MAX_GROUPS];
 		for (base, group) in bases.iter_mut().zip(&layout.groups) {
 			*base = group.base;
 		}
 		Ok(GlPipeline(Arc::new(PipelineInner {
-			program: linked.program,
-			vao: linked.vao,
-			first_instance: linked.first_instance,
+			program,
 			first_value: std::sync::atomic::AtomicU32::new(0),
 			topology: conv::topology(desc.topology),
 			cull: conv::cull(desc.cull),

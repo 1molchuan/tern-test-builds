@@ -44,7 +44,7 @@ versions (`src/changelog.rs`).
 
 - Tern could quit seconds after opening on Wayland, especially on Hyprland, or crash when closing a window
 - With Renderer set to Automatic, Tern tries another driver after a graphics crash, then X11 if Vulkan and OpenGL both fail on Wayland
-- Resizing a window could stall for several seconds with Mesa’s software OpenGL renderer
+- A window could take an extra second to appear on Wayland, and opening or resizing could stall for seconds with Mesa’s software OpenGL renderer
 
 ## 0.9.61
 

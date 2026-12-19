@@ -26,7 +26,8 @@
 //! any later work could name it. A recorder ([`commands`]) is a compact
 //! list of commands, replayed by that thread at submission ([`replay`]).
 //! Only calls whose answer the GL makes wait for the thread: pipelines
-//! (compiled before they return), readback, waits and a surface's setup.
+//! (except on llvmpipe, which links on first bind), readback, waits and a
+//! surface's setup.
 //! Each drawable reserves a slot until the worker finishes swapping,
 //! so at most `latency + 1` frames are outstanding ([`surface`]).
 //! This does not bound the GPU's or compositor's own queues.
@@ -224,7 +225,13 @@ impl Adapter<Gl> for GlAdapter {
 					))
 				})?;
 			match answer.recv() {
-				Ok(Ok(shared)) => Ok(GlDevice { tx, shared, display, thread: Some(thread) }),
+				Ok(Ok(shared)) => Ok(GlDevice {
+					tx,
+					shared,
+					display,
+					thread: Some(thread),
+					defer_links: self.info.is_llvmpipe(),
+				}),
 				Ok(Err(e)) => {
 					let _ = thread.join();
 					Err(e)

@@ -82,7 +82,15 @@ fn specialized_fragment_stages_read_both_overrides() {
 		(
 			"prim",
 			format!("{caps}{SHAPES}{COMMON}\n{PRIM}"),
-			&["fs_prim", "fs_text", "fs_rect", "fs_fill", "fs_shadow"][..],
+			&[
+				"fs_prim",
+				"fs_text",
+				"fs_rect",
+				"fs_fill",
+				"fs_shadow",
+				"fs_painted_fill",
+				"fs_solid_path",
+			][..],
 		),
 		("composite", format!("{caps}{SHAPES}{COMMON}\n{COMPOSITE}"), &["fs_comp_flat"][..]),
 	];

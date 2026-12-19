@@ -102,9 +102,8 @@ impl Host {
 		self.win.set_paced(paced)
 	}
 
-	/// The running frame held back its work because it could not draw yet
-	/// (unpaced): the cap does not count it, so the retry is not held back
-	/// by it.
+	/// The frame could not draw yet. Don't charge the unpaced frame cap
+	/// or wait for a Wayland callback before the first buffer is attached.
 	pub fn frame_held(&mut self) {
 		self.win.frame_held();
 	}

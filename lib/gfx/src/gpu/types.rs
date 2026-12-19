@@ -841,6 +841,13 @@ pub struct AdapterInfo {
 	pub headless:  bool,
 }
 
+impl AdapterInfo {
+	/// Mesa's LLVM software OpenGL renderer, distinct from Vulkan's lavapipe.
+	pub(crate) fn is_llvmpipe(&self) -> bool {
+		self.api.is_gl() && self.name.contains("llvmpipe")
+	}
+}
+
 /// What a device can do, read once as it opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caps {

@@ -95,6 +95,10 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 	return stop_mix(data[base + i - 1u], data[base + i], t);
 }
 
+// A backdrop can have a ShapeSet of its own even when all its clips are
+// rounded boxes. Keep the shape decoder out of both clip-chain walks.
+override LOCAL_SHAPES: bool = false;
+
 // Alpha at `t` between stop rows `s0` and `s1`.
 fn stop_mix(s0: vec4f, s1: vec4f, t: f32) -> f32 {
 	let f = select(1.0, (t - s0.x) / (s1.x - s0.x), s1.x > s0.x);
@@ -104,7 +108,7 @@ fn stop_mix(s0: vec4f, s1: vec4f, t: f32) -> f32 {
 // Layer coverage apart from its source texture's footprint and alpha.
 fn comp_clip(in: COut, c: Comp, px: f32) -> f32 {
 	var cov = 1.0;
-	if SHAPE_CLIPS && c.shape.z < 0.0 {
+	if (SHAPE_CLIPS || LOCAL_SHAPES) && c.shape.z < 0.0 {
 		if bitcast<u32>(c.sr0.x) != NONE {
 			cov *= edge_cov(shape_sample(bitcast<u32>(c.sr0.x), in.edge).z / px);
 		}

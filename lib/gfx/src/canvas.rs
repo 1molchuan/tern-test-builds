@@ -608,6 +608,8 @@ pub struct Canvas {
 	/// whole.
 	stream:              UploadState,
 	pub(crate) device:   gpu::Device,
+	/// Plan the small first-use shaders available on llvmpipe.
+	pub(crate) compact:  bool,
 	/// Counters of the last plan (and, for the root, the frame's phases).
 	pub(crate) timings:  crate::FrameTimings,
 	/// What replaying the last plan takes ([`Self::replay_plan`]).
@@ -1042,6 +1044,7 @@ impl Canvas {
 	/// A canvas with nothing drawn and no frame streams yet.
 	pub(crate) fn new(device: &gpu::Device) -> Self {
 		Self {
+			compact:  device.info().is_llvmpipe(),
 			frame:    FrameState {
 				frame_target: None,
 				frame_key:    [0; 4],

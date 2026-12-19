@@ -595,18 +595,23 @@ fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 	return shaded_fill(sample.r * opacity);
 }
 
+fn prim_clip(pr: Prim, p: vec2f) -> f32 {
+	if pr.clip == NONE {
+		return 1.0;
+	}
+	let clip = clip_cov(pr.clip, p);
+	if clip <= 0.0 {
+		discard;
+	}
+	return clip;
+}
+
 @fragment
 fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let p = in.p;
 	let fp = in.pos.xy - g.viewport;
-	var clip = 1.0;
-	if pr.clip != NONE {
-		clip = clip_cov(pr.clip, p);
-		if clip <= 0.0 {
-			discard;
-		}
-	}
+	let clip = prim_clip(pr, p);
 	var s = shaded_color(vec4f(0.0));
 	switch prim_kind(pr) {
 		case 0u: {
@@ -694,13 +699,7 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 @fragment
 fn fs_text(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
-	var clip = 1.0;
-	if pr.clip != NONE {
-		clip = clip_cov(pr.clip, in.p);
-		if clip <= 0.0 {
-			discard;
-		}
-	}
+	let clip = prim_clip(pr, in.p);
 	let texel = glyph_texel(pr, pixel_center(in.p));
 	return select(pr.color * texel.r, texel * pr.color.a, pr.kind == 3u) * clip;
 }
@@ -708,13 +707,7 @@ fn fs_text(in: VOut) -> @location(0) vec4f {
 @fragment
 fn fs_rect(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
-	var clip = 1.0;
-	if pr.clip != NONE {
-		clip = clip_cov(pr.clip, in.p);
-		if clip <= 0.0 {
-			discard;
-		}
-	}
+	let clip = prim_clip(pr, in.p);
 	let s = shade_rrect(pr, in.p);
 	return select(s.color, pr.color * s.scale, s.ink == INK_FILL) * clip;
 }
@@ -722,14 +715,29 @@ fn fs_rect(in: VOut) -> @location(0) vec4f {
 @fragment
 fn fs_shadow(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
-	var clip = 1.0;
-	if pr.clip != NONE {
-		clip = clip_cov(pr.clip, in.p);
-		if clip <= 0.0 {
-			discard;
-		}
-	}
+	let clip = prim_clip(pr, in.p);
 	return shade_shadow(pr, in.p) * clip;
+}
+
+// The path itself still uses full coverage; only the clip chain is pathless.
+@fragment
+fn fs_solid_path(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	let clip = prim_clip(pr, in.p);
+	return pr.color * path_cov(pr.extra, in.p, g.scale) * clip;
+}
+
+// A borderless painted box: the RRECT/INK_FILL case of fs_prim without
+// compiling paths, glyphs, shadows and strokes into each registered paint.
+@fragment
+fn fs_painted_fill(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	let clip = prim_clip(pr, in.p);
+	let outer = rrect_cov(in.p, pr.rect, pr.r0, pr.r1, prim_exponent(pr));
+	if outer <= 0.0 {
+		return vec4f(0.0);
+	}
+	return paint_main(pr, in.p, in.pos.xy - g.viewport) * outer * clip;
 }
 
 @fragment

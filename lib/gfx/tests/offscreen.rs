@@ -184,6 +184,7 @@ test_gpu::batch!(shared_device_pixel_regressions:
 	small_path_keeps_its_hole_with_crisp_and_smooth_edges,
 	retained_path_preserves_fractional_clip_coverage,
 	ordinary_draws_and_composites_keep_ancestor_path_clips,
+	fixed_blends_preserve_coverage_and_local_paths,
 	layer_clips_blur_output_without_clipping_its_input,
 	cached_glyphs_and_fills_follow_changing_rounded_clips,
 	pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes,
@@ -336,6 +337,45 @@ fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
 		assert_eq!(image.pixel(x, y), Rgba8([255; 4]), "clip at ({x}, {y})");
 	}
 	assert_eq!(image.pixel(1, 30), Rgba8([0, 255, 0, 255]));
+}
+
+#[cfg_attr(not(target_os = "macos"), test)]
+fn fixed_blends_preserve_coverage_and_local_paths() {
+	use stencil_gfx::LayerOutputClip;
+
+	let gpu = test_gpu::device().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let rect = Rect::new(0.0, 0.0, 32.0, 32.0);
+	let mut circle = PathBuilder::new();
+	circle.push_circle(16.0, 16.0, 12.0);
+	let circle = circle.finish().unwrap();
+	for (mode, alpha) in
+		[(BlendMode::Xor, 128u8), (BlendMode::Plus, 191), (BlendMode::DestinationOut, 96)]
+	{
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 0.5)));
+		scene.push_clip(rect, Radii::all(8.0));
+		let mut layer = Layer::new(rect);
+		layer.blend = mode;
+		if mode == BlendMode::DestinationOut {
+			layer.output_clip = Some(LayerOutputClip::Path(circle.clone(), FillRule::NonZero));
+		}
+		scene.push_layer(layer);
+		scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 0.25)));
+		scene.pop_layer();
+		scene.pop_clip();
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut Blocks, 32, 32, 1.0, Rgba::TRANSPARENT);
+		let center = image.pixel(16, 16).0;
+		assert!(center[3].abs_diff(alpha) <= 1, "{mode:?}: {center:?}");
+		if mode == BlendMode::Xor {
+			assert!(center[2].abs_diff(64) <= 2, "half the blue source survives XOR: {center:?}");
+		}
+		assert_eq!(image.pixel(0, 0), Rgba8([255, 0, 0, 128]));
+		if mode == BlendMode::DestinationOut {
+			assert_eq!(image.pixel(5, 5), image.pixel(0, 0), "outside the circle, inside its bounds");
+		}
+	}
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]

@@ -679,7 +679,12 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static> stenc
 	}
 
 	fn frame(&mut self, host: &mut Host, time: stencil_platform::FrameTime) {
-		// A window waiting for its device draws nothing.
+		// The initial configure can run a frame before there's a device.
+		// Wayland cannot pace the first real frame against a missing buffer.
+		#[cfg(target_os = "linux")]
+		if self.window.is_none() {
+			host.frame_held();
+		}
 		if let Some(window) = &mut self.window {
 			window.frame(host, time);
 			#[cfg(windows)]

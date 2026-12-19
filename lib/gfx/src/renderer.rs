@@ -172,6 +172,15 @@ pub enum Pipe {
 	Shadow,
 	/// Layer/backdrop composite with a blend mode.
 	Comp(BlendMode),
+	/// Fixed-function blend with rounded clip chains, including local backdrop
+	/// shapes.
+	CompactComp(BlendMode),
+	/// Borderless fill with a built-in or registered paint under rounded clips.
+	PaintedFill(Option<PaintKind>),
+	/// Solid fill whose clips include shape sets but no retained paths.
+	ShapeFill,
+	/// Solid retained path with only rounded clips.
+	SolidPath,
 	/// Normal-blend composite whose shape and clips are rounded rects (no
 	/// `ShapeSet` or retained path), reading its instance once per vertex.
 	CompPathless,
@@ -477,6 +486,7 @@ pub struct Raster {
 	pub(crate) samples: u32,
 	prim:               gpu::Pipeline,
 	prim_pathless:      gpu::Pipeline,
+	compact:            Option<Box<CompactRaster>>,
 	comp_pathless:      gpu::Pipeline,
 	comp_blit:          gpu::Pipeline,
 	text:               gpu::Pipeline,
@@ -654,18 +664,7 @@ impl CustomPaint {
 	fn pipeline(&self, device: &gpu::Device, main_layout: &gpu::Layout) -> &gpu::Pipeline {
 		self.pipeline.get_or_init(|| {
 			let module = sampled_shader(device, self.label, &format!("{PRIM_SOURCE}{}", self.wgsl), 1);
-			let spec = Spec {
-				label:    self.label,
-				layout:   main_layout,
-				module:   &module,
-				vs:       "vs_prim",
-				fs:       "fs_prim",
-				format:   TARGET_FORMAT,
-				blend:    Some(Blend::OVER),
-				topology: Topology::TriangleStrip,
-				samples:  1,
-				pathless: false,
-			};
+			let spec = Spec::paint(self.label, main_layout, &module, TARGET_FORMAT, 1);
 			device.pipeline(&spec.desc())
 		})
 	}
@@ -1184,7 +1183,28 @@ struct Spec<'a> {
 	pathless: bool,
 }
 
-impl Spec<'_> {
+impl<'a> Spec<'a> {
+	const fn paint(
+		label: &'a str,
+		layout: &'a gpu::Layout,
+		module: &'a gpu::Shader,
+		format: Format,
+		samples: u32,
+	) -> Self {
+		Self {
+			label,
+			layout,
+			module,
+			vs: "vs_prim",
+			fs: "fs_prim",
+			format,
+			blend: Some(Blend::OVER),
+			topology: Topology::TriangleStrip,
+			samples,
+			pathless: false,
+		}
+	}
+
 	/// The pipeline to create.
 	const fn desc(&self) -> gpu::PipelineDesc<'_> {
 		gpu::PipelineDesc {
@@ -1217,26 +1237,22 @@ impl Spec<'_> {
 /// all their times to the frame that registers them.
 fn extend_custom<T: Send>(
 	device: &gpu::Device,
-	pipelines: &mut Vec<gpu::Pipeline>,
+	pipelines: &mut Vec<Option<gpu::Pipeline>>,
 	kinds: Vec<T>,
 	build: impl Fn(&gpu::Device, T) -> gpu::Pipeline + gpu::Threaded,
 ) {
 	#[cfg(native)]
 	if kinds.len() > 1 && device.caps().parallel_pipelines {
-		let mut built = vec![None; kinds.len()];
+		let start = pipelines.len();
+		pipelines.resize(start + kinds.len(), None);
 		stencil_thread::fan_out(
 			stencil_thread::Qos::Interactive,
-			built.iter_mut().zip(kinds),
+			pipelines[start..].iter_mut().zip(kinds),
 			|(slot, kind)| *slot = Some(build(device, kind)),
-		);
-		pipelines.extend(
-			built
-				.into_iter()
-				.map(|p| p.expect("fan_out built each pipeline")),
 		);
 		return;
 	}
-	pipelines.extend(kinds.into_iter().map(|kind| build(device, kind)));
+	pipelines.extend(kinds.into_iter().map(|kind| Some(build(device, kind))));
 }
 
 impl Pipelines {
@@ -1688,12 +1704,11 @@ impl Pipelines {
 	/// Builds OpenGL's on-demand pipelines (glass, filter graph, turbulence,
 	/// registered custom filters, and blit/blit-over copies) during
 	/// [`crate::Gpu::warm`] on the background GPU-open worker instead of the
-	/// UI thread's first frame using them. GL links one program at a time on
-	/// its single context thread (`Caps::parallel_pipelines == false`), so
-	/// `build_filters` and [`Self::warm`] intentionally skip background builds
-	/// to avoid racing with live frames; doing them here before the window
-	/// starts drawing avoids 5s+ UI-thread stalls on llvmpipe and older Mesa
-	/// drivers, and lets GL's parallel shader compiler overlap all of them.
+	/// UI thread's first frame using them. GL owns a single context thread
+	/// (`Caps::parallel_pipelines == false`), so `build_filters` and
+	/// [`Self::warm`] avoid racing with live frames. Hardware drivers can
+	/// overlap native compiles here; llvmpipe translates here and links just
+	/// the programs that reach the device thread in a draw.
 	#[cfg(native)]
 	pub(crate) fn warm_gl(&self, device: &gpu::Device) {
 		let _span = tracing::debug_span!("warm_gl").entered();
@@ -2189,6 +2204,55 @@ impl Pipelines {
 	}
 }
 
+/// llvmpipe JITs native code on the first draw, separately for each blend
+/// state. Linking programs ahead of time doesn't avoid compiling every arm of
+/// the general shaders. Keep the common first-frame draws on smaller stages.
+#[derive(Clone, Debug)]
+struct CompactRaster {
+	fill:       gpu::Pipeline,
+	shape:      gpu::Pipeline,
+	path:       gpu::Pipeline,
+	paints:     Vec<gpu::Pipeline>,
+	composites: [(BlendMode, gpu::Pipeline); 7],
+}
+
+impl CompactRaster {
+	fn new(
+		device: &gpu::Device,
+		fill: &Spec<'_>,
+		painted: &Spec<'_>,
+		flat: &Spec<'_>,
+		blends: [(BlendMode, &Spec<'_>); 7],
+	) -> Self {
+		let mut shape = fill.desc();
+		shape.label = "stencil shape fill";
+		shape.constants = &[("RETAINED_PATHS", 0.0)];
+		let mut path = painted.desc();
+		path.label = "stencil solid path";
+		path.fragment = "fs_solid_path";
+		let [fill, shape, path] = device.pipelines([painted.desc(), shape, path]);
+		let composites = blends.map(|(mode, spec)| {
+			let mut desc = flat.desc();
+			desc.blend = spec.blend;
+			if matches!(mode, BlendMode::Normal | BlendMode::DestinationOut) {
+				desc.constants =
+					&[("RETAINED_PATHS", 0.0), ("SHAPE_CLIPS", 0.0), ("LOCAL_SHAPES", 1.0)];
+			}
+			(mode, device.pipeline(&desc))
+		});
+		Self { fill, shape, path, composites, paints: Vec::new() }
+	}
+
+	fn composite(&self, mode: BlendMode) -> &gpu::Pipeline {
+		let (_, pipeline) = self
+			.composites
+			.iter()
+			.find(|(m, _)| *m == mode)
+			.expect("fixed-function blend");
+		pipeline
+	}
+}
+
 impl Raster {
 	/// Reuse the compiled shader objects and fixed-function state, including
 	/// any void pipelines, without translating or compiling on a frame.
@@ -2200,6 +2264,7 @@ impl Raster {
 			samples,
 			prim: target(&self.prim),
 			prim_pathless: target(&self.prim_pathless),
+			compact: None,
 			comp_pathless: target(&self.comp_pathless),
 			comp_blit: target(&self.comp_blit),
 			text: target(&self.text),
@@ -2394,6 +2459,23 @@ impl Raster {
 			samples,
 			pathless: false,
 		};
+		let compact = device.info().is_llvmpipe().then(|| {
+			Box::new(CompactRaster::new(
+				device,
+				&fill,
+				&simple("stencil painted fill", "vs_prim", "fs_painted_fill"),
+				&comp_pathless,
+				[
+					(BlendMode::Normal, &comp_normal),
+					(BlendMode::Screen, &comp_screen),
+					(BlendMode::Exclusion, &comp_exclusion),
+					(BlendMode::Xor, &comp_xor),
+					(BlendMode::DestinationOut, &comp_knockout),
+					(BlendMode::DestinationIn, &comp_mask),
+					(BlendMode::Plus, &comp_plus),
+				],
+			))
+		});
 		// Built at once where the API compiles them on the CPU: Direct3D
 		// takes seconds for these large shaders, and one after another on the
 		// main thread they held back a window's first frame by their sum.
@@ -2444,6 +2526,7 @@ impl Raster {
 		let mut raster = Self {
 			format,
 			samples,
+			compact,
 			prim,
 			prim_pathless,
 			comp_pathless,
@@ -2490,9 +2573,8 @@ impl Raster {
 		}
 	}
 
-	/// Builds the primitive pipelines of the paint kinds registered since
-	/// the last call: the uber-shader with the kind's `paint_main`, without
-	/// the pathless specialization (any primitive may take the paint).
+	/// Builds each newly registered `paint_main` for general primitives
+	/// and, on llvmpipe, for rounded fills without paths or shape clips.
 	fn sync_paints(&mut self, device: &gpu::Device, main_layout: &gpu::Layout) {
 		let built_from = self
 			.paints
@@ -2503,31 +2585,35 @@ impl Raster {
 		if paints.is_empty() {
 			return;
 		}
-		let mut built = Vec::with_capacity(paints.len());
-		extend_custom(device, &mut built, paints, |device, (label, wgsl)| {
-			let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), self.samples);
-			let spec = Spec {
-				label,
-				layout: main_layout,
-				module: &module,
-				vs: "vs_prim",
-				fs: "fs_prim",
-				format: self.format,
-				blend: Some(Blend::OVER),
-				topology: Topology::TriangleStrip,
-				samples: self.samples,
-				pathless: false,
-			};
-			device.pipeline(&spec.desc())
-		});
+		let samples = self.samples;
+		let format = self.format;
 		self.paints.truncate(built_from);
-		self.paints.extend(built.into_iter().map(Some));
+		if let Some(compact) = &mut self.compact {
+			for (label, wgsl) in paints {
+				let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples);
+				let full = Spec::paint(label, main_layout, &module, format, samples);
+				let fill = Spec { fs: "fs_painted_fill", pathless: true, ..full };
+				let [full, fill] = device.pipelines([full.desc(), fill.desc()]);
+				self.paints.push(Some(full));
+				compact.paints.push(fill);
+			}
+		} else {
+			extend_custom(device, &mut self.paints, paints, |device, (label, wgsl)| {
+				let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples);
+				device.pipeline(&Spec::paint(label, main_layout, &module, format, samples).desc())
+			});
+		}
 	}
 
 	pub(crate) fn pipeline(&self, p: Pipe) -> &gpu::Pipeline {
 		match p {
 			Pipe::Prim => &self.prim,
 			Pipe::PrimPathless => &self.prim_pathless,
+			Pipe::ShapeFill => &self.compact.as_ref().unwrap().shape,
+			Pipe::SolidPath => &self.compact.as_ref().unwrap().path,
+			Pipe::PaintedFill(None) => &self.compact.as_ref().unwrap().fill,
+			Pipe::PaintedFill(Some(kind)) => &self.compact.as_ref().unwrap().paints[kind.slot()],
+			Pipe::CompactComp(mode) => self.compact.as_ref().unwrap().composite(mode),
 			Pipe::CompPathless => &self.comp_pathless,
 			Pipe::CompBlit => &self.comp_blit,
 			Pipe::Text => &self.text,
@@ -3030,7 +3116,7 @@ impl Renderer {
 			drawn: HashMap::default(),
 			frame: 0,
 			max_dim: device.caps().max_texture_size,
-			avoid_pot: gpu.api().is_gl() && device.info().name.contains("llvmpipe"),
+			avoid_pot: device.info().is_llvmpipe(),
 			edge: 1.0,
 			pixel_edge: 1.0,
 			split,

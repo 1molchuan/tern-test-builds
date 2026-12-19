@@ -472,8 +472,9 @@ pub struct Toplevel {
 	/// Frame callbacks in flight. While the driver holds up their commit
 	/// a timer takes over, without asking for more callbacks.
 	callbacks:   Cell<u32>,
-	/// When the latest frame callback was requested.
-	requested:   Cell<f64>,
+	/// Start of the last frame that could draw. A request made before
+	/// the first buffer can be reused but cannot pace the next frame.
+	requested:   Cell<Option<f64>>,
 	/// Keeps the screen awake.
 	inhibitor:   RefCell<Option<ZwpIdleInhibitorV1>>,
 }
@@ -565,7 +566,7 @@ impl Toplevel {
 			preferred: Cell::new(None),
 			outputs: RefCell::new(Vec::new()),
 			callbacks: Cell::new(0),
-			requested: Cell::new(0.0),
+			requested: Cell::new(None),
 			inhibitor: RefCell::new(None),
 		}
 	}
@@ -955,20 +956,26 @@ impl Toplevel {
 	/// driver to commit is not evidence the compositor covered the window:
 	/// tick at the display's pace instead of waiting a second for it.
 	pub fn frame_due(&self, limit: Option<f64>) -> f64 {
+		let Some(start) = self.requested.get() else {
+			return 0.0;
+		};
 		let due = if self.callbacks.get() == 0 {
 			0.0
 		} else if self.commits.pending() {
-			self.requested.get() + self.wl.refresh_period(&self.outputs.borrow())
+			start + self.wl.refresh_period(&self.outputs.borrow())
 		} else {
-			self.requested.get() + CALLBACK_TIMEOUT
+			start + CALLBACK_TIMEOUT
 		};
-		due.max(self.limit_due(limit))
+		due.max(self.limit_due(start, limit))
 	}
 
 	/// Whether the callback (or its substitute clock) and cap allow a frame.
 	pub fn frame_ready(&self, now: f64, limit: Option<f64>) -> bool {
 		if self.callbacks.get() > 0
-			&& now >= self.requested.get() + CALLBACK_TIMEOUT
+			&& self
+				.requested
+				.get()
+				.is_some_and(|start| now >= start + CALLBACK_TIMEOUT)
 			&& !self.commits.pending()
 		{
 			self.callbacks.set(0);
@@ -976,7 +983,7 @@ impl Toplevel {
 		now >= self.frame_due(limit)
 	}
 
-	fn limit_due(&self, limit: Option<f64>) -> f64 {
+	fn limit_due(&self, start: f64, limit: Option<f64>) -> f64 {
 		if limit.is_none() {
 			return 0.0;
 		}
@@ -985,7 +992,7 @@ impl Toplevel {
 		if n == 1 {
 			0.0
 		} else {
-			self.requested.get() + (f64::from(n) - 0.5) * period
+			start + (f64::from(n) - 0.5) * period
 		}
 	}
 
@@ -993,12 +1000,18 @@ impl Toplevel {
 	/// tick: the driver will arm it even if the app never draws again.
 	/// Returns the display's refresh period.
 	pub fn begin_frame(&self, win: &Win, start: f64) -> f64 {
-		if self.callbacks.get() == 0 || !self.commits.pending() {
+		if self.callbacks.get() == 0 || (self.requested.get().is_some() && !self.commits.pending()) {
 			let _ = self.surface.frame(&self.wl.qh, win.id);
 			self.callbacks.update(|n| n + 1);
 		}
-		self.requested.set(start);
+		self.requested.set(Some(start));
 		self.wl.refresh_period(&self.outputs.borrow())
+	}
+
+	/// A configure ran before GPU setup finished. The compositor won't
+	/// send the callback until the first buffer maps the surface.
+	pub fn frame_held(&self) {
+		self.requested.set(None);
 	}
 
 	/// A callback request can safely join a driver's pending surface state.

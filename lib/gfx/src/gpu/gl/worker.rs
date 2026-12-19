@@ -1057,7 +1057,7 @@ impl Worker {
 	/// for next time); then what is no part of a program, made the same on
 	/// either path (its label, the first-instance uniform's location, its
 	/// vertex array).
-	fn link(&mut self, job: &Job) -> Result<Linked, Error> {
+	pub(super) fn link(&mut self, job: &Job) -> Result<Linked, Error> {
 		let begun = Instant::now();
 		let taken = self.take(job);
 		let ahead = taken.is_some();

@@ -5,7 +5,7 @@
 use std::{
 	num::NonZeroU32,
 	sync::{
-		Arc,
+		Arc, OnceLock,
 		atomic::{AtomicU32, Ordering},
 	},
 };
@@ -19,7 +19,7 @@ use super::{
 	program::SourceId,
 	translate::{CLASSES, Class, Stage},
 	watch::Watch,
-	worker::{Gone, Msg},
+	worker::{Gone, Job, Linked, Msg, Worker},
 };
 use crate::gpu::{
 	backend::Stream,
@@ -237,16 +237,35 @@ pub struct Slot {
 	pub step:   Step,
 }
 
-/// A linked program and the state its draws run under.
+/// Native drivers link ahead of time. On llvmpipe the device thread links
+/// only the programs the window actually draws with.
+#[derive(Debug)]
+pub(super) enum Program {
+	Ready(Linked),
+	OnBind { job: Mutex<Option<Box<Job>>>, result: OnceLock<Result<Linked, Error>> },
+}
+
+impl Program {
+	/// The job is consumed once, by the device thread. Do not keep sources
+	/// alive after linking, or retry a broken program on every draw.
+	pub(super) fn resolve(&self, worker: &mut Worker) -> Result<&Linked, &Error> {
+		match self {
+			Self::Ready(linked) => Ok(linked),
+			Self::OnBind { job, result } => result
+				.get_or_init(|| {
+					let job = job.lock().take().expect("first bind");
+					worker.link(&job)
+				})
+				.as_ref(),
+		}
+	}
+}
+
+/// A program and the state its draws run under.
 #[derive(Debug)]
 pub struct PipelineInner {
-	/// The program.
-	pub program:        glow::NativeProgram,
-	/// Its vertex array (`None`: it reads no vertex buffer).
-	pub vao:            Option<glow::NativeVertexArray>,
-	/// The location of the first-instance uniform, where `instance_index`
-	/// adds one.
-	pub first_instance: Option<glow::NativeUniformLocation>,
+	/// The native program or the work to link it.
+	pub(super) program: Program,
 	/// The value the program's first-instance uniform holds.
 	pub first_value:    AtomicU32,
 	/// The primitive mode.
@@ -271,7 +290,14 @@ pub struct PipelineInner {
 
 impl Drop for PipelineInner {
 	fn drop(&mut self) {
-		delete(&self.tx, Gone::Program(self.program, self.vao));
+		let linked = match &self.program {
+			Program::Ready(linked) => linked,
+			Program::OnBind { result, .. } => match result.get() {
+				Some(Ok(linked)) => linked,
+				_ => return,
+			},
+		};
+		delete(&self.tx, Gone::Program(linked.program, linked.vao));
 	}
 }
 

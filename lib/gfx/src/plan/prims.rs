@@ -222,10 +222,15 @@ impl Canvas {
 
 	/// Rounded-rect clips need neither retained-path coverage nor `ShapeSet`s.
 	/// Links only point backward, as in the shader's clip walk.
-	pub(super) fn pathless_clip(&self, mut clip: u32) -> bool {
+	pub(super) fn pathless_clip(&self, clip: u32) -> bool {
+		self.clips_fit(clip, 0.0)
+	}
+
+	/// Clip records are rounded boxes (0), shape sets (1) or paths (2).
+	fn clips_fit(&self, mut clip: u32, max_kind: f32) -> bool {
 		while clip != NONE {
 			let record = self.bufs.data[clip as usize + 3];
-			if record[0] > 0.5 {
+			if record[0] > max_kind {
 				return false;
 			}
 			let parent = record[1].to_bits();
@@ -245,7 +250,9 @@ impl Canvas {
 		if let Some(kind) = self.custom_paint(paint) {
 			return Pipe::Paint(kind);
 		}
-		if kind != kind::PATH && pathless {
+		if kind == kind::PATH && paint == NONE && pathless && self.compact {
+			Pipe::SolidPath
+		} else if kind != kind::PATH && pathless {
 			match kind {
 				kind::RRECT if paint == NONE => Pipe::Rect,
 				kind::SHADOW => Pipe::Shadow,
@@ -273,18 +280,30 @@ impl Canvas {
 	/// blend: a pathless or blit composite for a normal blend whose shape and
 	/// clips are rounded rects.
 	pub(super) fn comp_pipe(&self, surf: &Surf, pipe: Pipe, comp: &Comp) -> Pipe {
-		if pipe == Pipe::Comp(BlendMode::Normal)
-			&& self.pathless_clip(comp.params[2].to_bits())
-			&& comp.shape.w >= 0.0
+		let Pipe::Comp(mode) = pipe else { return pipe };
+		if (mode != BlendMode::Normal && !self.compact)
+			|| !self.pathless_clip(comp.params[2].to_bits())
 		{
-			if self.blit_comp(surf, comp) {
+			return pipe;
+		}
+		if mode == BlendMode::Normal && comp.shape.w >= 0.0 {
+			return if self.blit_comp(surf, comp) {
 				Pipe::CompBlit
 			} else {
 				Pipe::CompPathless
-			}
-		} else {
-			pipe
+			};
 		}
+		// A backdrop and its punch can have a local ShapeSet. Its local
+		// clip is a separate chain and can itself include a retained path.
+		if self.compact
+			&& !mode.needs_destination()
+			&& (comp.shape.w >= 0.0
+				|| matches!(mode, BlendMode::Normal | BlendMode::DestinationOut)
+					&& self.pathless_clip(comp.sr0[1].to_bits()))
+		{
+			return Pipe::CompactComp(mode);
+		}
+		pipe
 	}
 
 	/// A whole, pixel-aligned raster needs no geometric edge coverage. Keep
@@ -386,9 +405,20 @@ impl Canvas {
 			p.quad = p.rect;
 			pipe
 		} else {
-			match self.prim_pipe(p.kind & kind::BITS, clips_pathless(&surf.clips, kept), p.paint) {
-				Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
-				pipe => pipe,
+			let pathless = clips_pathless(&surf.clips, kept);
+			let pipe = self.prim_pipe(p.kind & kind::BITS, pathless, p.paint);
+			if p.kind & kind::BITS == kind::RRECT && p.p0 == [0.0; 4] {
+				match pipe {
+					Pipe::Rect => Pipe::Fill,
+					Pipe::PrimPathless if self.compact => Pipe::PaintedFill(None),
+					Pipe::Paint(kind) if self.compact && pathless => Pipe::PaintedFill(Some(kind)),
+					Pipe::Prim if self.compact && p.paint == NONE && self.clips_fit(p.clip, 1.0) => {
+						Pipe::ShapeFill
+					},
+					_ => pipe,
+				}
+			} else {
+				pipe
 			}
 		};
 		let quad = p.quad;

@@ -323,6 +323,8 @@ pub struct Replay {
 	pass:           Option<Pass>,
 	scissoring:     bool,
 	pipeline:       Option<Arc<PipelineInner>>,
+	/// The first-instance uniform of the pipeline currently bound.
+	first_instance: Option<glow::NativeUniformLocation>,
 	/// The samplers bound at each sampler point.
 	samplers:       [Option<glow::NativeSampler>; SAMPLERS],
 	samplers_dirty: bool,
@@ -341,6 +343,7 @@ impl Default for Replay {
 			pass:           None,
 			scissoring:     false,
 			pipeline:       None,
+			first_instance: None,
 			samplers:       [None; SAMPLERS],
 			samplers_dirty: false,
 			vertices:       [const { None }; MAX_VERTEX_BUFFERS],
@@ -434,7 +437,7 @@ impl Worker {
 			},
 			_ => return 0,
 		};
-		let (mode, needs_uniform) = (pipeline.topology, pipeline.first_instance.is_some());
+		let (mode, needs_uniform) = (pipeline.topology, replay.first_instance.is_some());
 		let Some((first, first_instance)) = kind.arguments(op, offset) else {
 			return 0;
 		};
@@ -708,6 +711,16 @@ impl Worker {
 		{
 			return;
 		}
+		let linked = match pipeline.program.resolve(self) {
+			Ok(linked) => linked,
+			Err(error) => {
+				// Never issue this draw with the previous program.
+				replay.pipeline = None;
+				self.shared.faults.raise(error.clone());
+				return;
+			},
+		};
+		replay.first_instance = linked.first_instance;
 		replay.pipeline = Some(Arc::clone(pipeline));
 		replay.samplers_dirty = true;
 		replay.vertices_dirty = u8::MAX;
@@ -716,11 +729,11 @@ impl Worker {
 		let shadow = &mut self.shadow;
 		// SAFETY: the caller's contract.
 		unsafe {
-			if shadow.program != Some(pipeline.program) {
-				gl.use_program(Some(pipeline.program));
-				shadow.program = Some(pipeline.program);
+			if shadow.program != Some(linked.program) {
+				gl.use_program(Some(linked.program));
+				shadow.program = Some(linked.program);
 			}
-			let vao = pipeline.vao.unwrap_or(self.empty);
+			let vao = linked.vao.unwrap_or(self.empty);
 			if shadow.vao != Some(vao) {
 				gl.bind_vertex_array(Some(vao));
 				shadow.vao = Some(vao);
@@ -949,7 +962,7 @@ impl Worker {
 					.and_then(|(buffer, _)| buffer_name(buffer));
 				gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, buffer);
 			}
-			if let Some(location) = &pipeline.first_instance
+			if let Some(location) = &replay.first_instance
 				&& pipeline
 					.first_value
 					.swap(first_instance, std::sync::atomic::Ordering::Relaxed)

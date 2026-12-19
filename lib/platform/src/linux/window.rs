@@ -669,10 +669,13 @@ impl Win {
 		paced
 	}
 
-	/// The running frame held back its work (it could not draw): if it is
-	/// an unpaced frame, the user's cap does not count it.
+	/// A frame held for device setup or an unpaced retry didn't draw.
 	pub fn frame_held(&self) {
-		self.unpaced.undo();
+		if let Some(wayland) = self.wayland() {
+			wayland.frame_held();
+		} else {
+			self.unpaced.undo();
+		}
 	}
 
 	/// When a wanted frame may run: at the server's pace, or unpaced as soon
