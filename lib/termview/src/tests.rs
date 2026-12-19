@@ -773,7 +773,8 @@ fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
 	doc.set_viewport(800.0, 600.0, 1.0);
 	let body = doc.body();
 	let inbox = stencil_term::Inbox::new();
-	let term = Rc::new(RefCell::new(Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox)));
+	let term =
+		Rc::new(RefCell::new(Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox)));
 	let handle = GridHandle::mount(&mut doc, body, term.clone());
 	let root = handle.root();
 	doc.set_style(root, "width:800px;height:600px");

@@ -182,8 +182,8 @@ pub enum Plan {
 /// line deletes (⌥⌫/⌥⌦, ⌘⌫/⌘⌦, Ctrl+⌫/Ctrl+Del) while they reach
 /// something, a line's to its drawn start or end as ⌘←/⌘→ go; everything
 /// else is the program's own editing (⌫ and ⌦ among it), and so is ↑ on the
-/// first line and ↓ on the last (omp's history). With one, moves collapse it, and
-/// deletes, typing, cut and copy act on it. An empty text has nothing to
+/// first line and ↓ on the last (omp's history). With one, moves collapse it,
+/// and deletes, typing, cut and copy act on it. An empty text has nothing to
 /// select: every key stays the program's (omp's ⇧↑ recalls a queued message
 /// there). Undo always applies, so a draft cleared by mistake comes back.
 pub fn plan(

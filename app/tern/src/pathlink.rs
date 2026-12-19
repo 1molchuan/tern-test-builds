@@ -155,7 +155,11 @@ pub fn windows_split(path: &str) -> Option<(&str, &str)> {
 	let path = stencil_editor::file::drive_path(path).trim_end_matches(sep);
 	let at = path.rfind(sep)?;
 	// The root keeps its separator: `C:` alone is the drive's current folder.
-	let dir = if at == root.len() { &path[..=at] } else { &path[..at] };
+	let dir = if at == root.len() {
+		&path[..=at]
+	} else {
+		&path[..at]
+	};
 	Some((dir, &path[at + 1..]))
 }
 

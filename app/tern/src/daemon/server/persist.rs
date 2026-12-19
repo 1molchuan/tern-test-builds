@@ -560,7 +560,12 @@ impl Daemon {
 				}
 				continue;
 			}
-			if !self.saves.awaiting.get(&id).is_some_and(|waiting| waiting.dir.is_dir()) {
+			if !self
+				.saves
+				.awaiting
+				.get(&id)
+				.is_some_and(|waiting| waiting.dir.is_dir())
+			{
 				continue;
 			}
 			let Some(waiting) = self.saves.awaiting.remove(&id) else {

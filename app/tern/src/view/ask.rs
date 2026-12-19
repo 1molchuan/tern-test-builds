@@ -311,7 +311,14 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 /// The buttons before Cancel that a paste question about `pastes` shows
 /// ([`paste`]): Sanitize and Paste anyway, or Paste.
 fn paste_choices(pastes: &[(u64, Paste)]) -> usize {
-	if pastes.iter().any(|(_, p)| matches!(p, Paste::Dangerous { .. })) { 2 } else { 1 }
+	if pastes
+		.iter()
+		.any(|(_, p)| matches!(p, Paste::Dangerous { .. }))
+	{
+		2
+	} else {
+		1
+	}
 }
 
 /// Pastes each of `pastes` into its pane, `button` choosing a dangerous

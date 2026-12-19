@@ -428,7 +428,11 @@ mod tests {
 			context:  String::new(),
 		});
 		until(|| !worker.pending_calls().is_empty());
-		assert!(std::fs::read_to_string(log).unwrap().contains("--model @Carly"));
+		assert!(
+			std::fs::read_to_string(log)
+				.unwrap()
+				.contains("--model @Carly")
+		);
 		// Nothing was taken: everything queued so far comes out in order.
 		thread::sleep(FLUSH * 3);
 		let replies = worker.take();

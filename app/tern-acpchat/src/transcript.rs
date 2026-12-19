@@ -188,17 +188,17 @@ pub struct Usage {
 #[derive(Clone, Debug, Default)]
 pub struct Session {
 	/// `available_commands_update`.
-	pub commands:   Vec<acp::AvailableCommand>,
+	pub commands: Vec<acp::AvailableCommand>,
 	/// The current mode id (`current_mode_update`).
-	pub mode:       Option<String>,
+	pub mode:     Option<String>,
 	/// `config_option_update` (the whole set).
-	pub config:     Vec<acp::SessionConfigOption>,
+	pub config:   Vec<acp::SessionConfigOption>,
 	/// `usage_update`.
-	pub usage:      Option<Usage>,
+	pub usage:    Option<Usage>,
 	/// `session_info_update.title`.
-	pub title:      Option<String>,
+	pub title:    Option<String>,
 	/// Plan windows arrive one at a time, independently of context usage.
-	pub limits:     Limits,
+	pub limits:   Limits,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -911,7 +911,9 @@ impl Transcript {
 
 	fn track_job(&mut self, id: &str) {
 		let running = self.tool(id).is_some_and(|t| {
-			t.name == "bash" && t.status == ToolStatus::Running && t.term.as_ref().is_none_or(|b| b.exit.is_none())
+			t.name == "bash"
+				&& t.status == ToolStatus::Running
+				&& t.term.as_ref().is_none_or(|b| b.exit.is_none())
 		});
 		match self.jobs.iter().position(|key| key == id) {
 			None if running && self.live.is_some() => self.jobs.push(id.to_owned()),
@@ -1134,14 +1136,23 @@ impl Transcript {
 		// after the reply. Ordinary calls must still settle with their turn.
 		if !cancelled && finished {
 			for job in self.jobs() {
-				if job.raw_input.as_ref().and_then(|i| i.get("run_in_background")).and_then(Value::as_bool) == Some(true) {
+				if job
+					.raw_input
+					.as_ref()
+					.and_then(|i| i.get("run_in_background"))
+					.and_then(Value::as_bool)
+					== Some(true)
+				{
 					spared.insert(job.id.clone());
 				}
 			}
 		}
 		let tools = &self.tools;
 		self.jobs.retain(|id| {
-			spared.contains(id) || tools.get(id).is_some_and(|loc| !indices.contains(&loc.entry))
+			spared.contains(id)
+				|| tools
+					.get(id)
+					.is_some_and(|loc| !indices.contains(&loc.entry))
 		});
 		for index in indices {
 			if let Some(Item { entry: Entry::Turn(turn), rev, .. }) = self.items.get_mut(index) {
@@ -1348,11 +1359,16 @@ impl Transcript {
 	pub fn rewind_point(&self, index: usize, can_cut: bool) -> Option<Rewind> {
 		self.user_text(index)?;
 		let earlier = &self.items[..index];
-		if !earlier.iter().any(|item| matches!(item.entry, Entry::User(_))) {
+		if !earlier
+			.iter()
+			.any(|item| matches!(item.entry, Entry::User(_)))
+		{
 			return Some(Rewind::Start);
 		}
 		if can_cut
-			&& let Some(turn) = earlier.iter().rposition(|item| matches!(item.entry, Entry::Turn(_)))
+			&& let Some(turn) = earlier
+				.iter()
+				.rposition(|item| matches!(item.entry, Entry::Turn(_)))
 			&& let Some(point) = self.fork_point(turn)
 		{
 			return Some(Rewind::At(point));
@@ -2011,9 +2027,14 @@ fn commands(mut commands: Vec<acp::AvailableCommand>) -> Vec<acp::AvailableComma
 		true
 	});
 	for command in &mut commands {
-		let other = command.name.strip_prefix("ck:").and_then(|n| aliases.get(n));
+		let other = command
+			.name
+			.strip_prefix("ck:")
+			.and_then(|n| aliases.get(n));
 		let description = &mut command.description;
-		if description.trim().is_empty() && let Some(alias) = other {
+		if description.trim().is_empty()
+			&& let Some(alias) = other
+		{
 			description.clone_from(alias);
 		}
 		let mut hint = match &command.input {
@@ -2046,7 +2067,12 @@ fn commands(mut commands: Vec<acp::AvailableCommand>) -> Vec<acp::AvailableComma
 				acp::UnstructuredCommandInput::new(hint),
 			));
 		}
-		let line = description.trim().lines().next().unwrap_or_default().trim_end();
+		let line = description
+			.trim()
+			.lines()
+			.next()
+			.unwrap_or_default()
+			.trim_end();
 		if line.len() != description.len() {
 			*description = line.to_owned();
 		}

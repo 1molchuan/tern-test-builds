@@ -245,10 +245,22 @@ mod tests {
 			(r#"return { id = "x", ranges = { { node = "a", from = -1, to = 1 } } }"#, "byte offset"),
 			(r#"return { id = "x", ranges = { { node = "a", from = 0.5, to = 1 } } }"#, "byte offset"),
 			(r#"return { id = "x", ranges = { { from = 0, to = 1 } } }"#, "no `node`"),
-			(r#"return { id = "x", ranges = { { node = "a", from = 0, to = 1, of = "bytes" } } }"#, "`of`"),
-			(r#"return { id = "x", tone = "pink", ranges = { { node = "a", from = 0, to = 1 } } }"#, "`tone`"),
-			(r#"return { id = "x", look = "box", ranges = { { node = "a", from = 0, to = 1 } } }"#, "`look`"),
-			(r#"return { id = "x", colour = "red", ranges = { { node = "a", from = 0, to = 1 } } }"#, "unknown field colour"),
+			(
+				r#"return { id = "x", ranges = { { node = "a", from = 0, to = 1, of = "bytes" } } }"#,
+				"`of`",
+			),
+			(
+				r#"return { id = "x", tone = "pink", ranges = { { node = "a", from = 0, to = 1 } } }"#,
+				"`tone`",
+			),
+			(
+				r#"return { id = "x", look = "box", ranges = { { node = "a", from = 0, to = 1 } } }"#,
+				"`look`",
+			),
+			(
+				r#"return { id = "x", colour = "red", ranges = { { node = "a", from = 0, to = 1 } } }"#,
+				"unknown field colour",
+			),
 			(
 				r#"return { id = "x", badge = string.rep("b", 33), ranges = { { node = "a", from = 0, to = 1 } } }"#,
 				"`badge` is 1 to 32",
@@ -258,7 +270,8 @@ mod tests {
 			assert!(err.contains(why), "{src}: {err}");
 		}
 		let many = format!(
-			"local r = {{}} for i = 1, {} do r[i] = {{ node = 'a', from = 0, to = 1 }} end return {{ id = 'x', ranges = r }}",
+			"local r = {{}} for i = 1, {} do r[i] = {{ node = 'a', from = 0, to = 1 }} end return {{ \
+			 id = 'x', ranges = r }}",
 			RANGES_MAX + 1
 		);
 		assert!(read(&many).unwrap_err().contains("ranges (1 to 16)"));

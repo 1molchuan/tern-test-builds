@@ -24,9 +24,9 @@ const UNDO_LIMIT: usize = 200;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
 	/// The encoded image.
-	pub data: Vec<u8>,
+	pub data:    Vec<u8>,
 	/// Its MIME type (`image/png`).
-	pub mime: String,
+	pub mime:    String,
 	/// Its thumbnail in Tern, uploaded once on paste; it stays with the image
 	/// while it queues or comes back to the draft.
 	pub preview: Option<Preview>,
@@ -51,7 +51,9 @@ impl Attachment {
 	/// as pasted. An upload that fails leaves the plain pill.
 	pub fn upload_preview(&mut self, upload: impl FnOnce(Vec<u8>, &str) -> Option<String>) {
 		if let Some(blob) = upload(self.data.clone(), &self.mime) {
-			let size = stencil_image::info(&self.data).ok().map(|i| (i.width, i.height));
+			let size = stencil_image::info(&self.data)
+				.ok()
+				.map(|i| (i.width, i.height));
 			self.preview = Some(Preview { blob, size });
 		}
 	}

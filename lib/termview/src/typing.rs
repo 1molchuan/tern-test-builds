@@ -31,7 +31,8 @@ impl Typing {
 		let Some(caret) = screen.input_caret() else {
 			return false;
 		};
-		let mut sel = self.selection
+		let mut sel = self
+			.selection
 			.filter(|_| screen.has_selection())
 			.unwrap_or(InputSelection { anchor: caret, head: caret });
 		let Some(head) = screen.input_step(sel.head, key == TermKey::Right) else {
@@ -177,7 +178,8 @@ impl Grid {
 			return;
 		}
 		let sending = key == TermKey::Enter && mods == Mods::EMPTY;
-		self.type_stroke(ui, term, stroke(key, mods), sending, |term| send_key(term, key, mods, base));
+		self
+			.type_stroke(ui, term, stroke(key, mods), sending, |term| send_key(term, key, mods, base));
 	}
 
 	fn type_stroke(
@@ -450,12 +452,20 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		});
 		let kitty = term.screen().key_flags() != 0;
 		let p = press(grid.options.keyboard, &pressed, composing, option, kitty);
-		let p = if pages || term.screen().at_prompt() { page_scrollback(p) } else { p };
+		let p = if pages || term.screen().at_prompt() {
+			page_scrollback(p)
+		} else {
+			p
+		};
 		// On the alternate screen this goes to the program too, through
 		// the same host policy as any other key.
 		computed_press = Some(match p {
 			Press::Page(dir) if term.screen().alt_screen() => {
-				let key = if dir > 0 { TermKey::PageUp } else { TermKey::PageDown };
+				let key = if dir > 0 {
+					TermKey::PageUp
+				} else {
+					TermKey::PageDown
+				};
 				Press::Send(key, Mods::SHIFT)
 			},
 			_ => p,
@@ -497,7 +507,10 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 						&& matches!(key, TermKey::Left | TermKey::Right)
 						&& grid.typing.shift_arrow(term, key);
 					if !selecting {
-						grid.typing.predict.key(stroke(key, mods), term.screen(), ui.now);
+						grid
+							.typing
+							.predict
+							.key(stroke(key, mods), term.screen(), ui.now);
 						// A plain Return follows the live end even from the composer.
 						let sending = key == TermKey::Enter && mods == Mods::EMPTY;
 						let base = pressed.us_char();

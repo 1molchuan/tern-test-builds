@@ -319,7 +319,11 @@ pub(super) fn menu(summary: &Summary, shown: Shown) -> Menu {
 		.item(Choice::NewWindow.action(stencil_i18n::tr!("core.tray.new_window")));
 	// With no local window Open Tern brings the kept windows back. A
 	// window shown only on another device is attached, but can reopen here.
-	let kept = if has_window(summary) { summary.kept.as_slice() } else { &[] };
+	let kept = if has_window(summary) {
+		summary.kept.as_slice()
+	} else {
+		&[]
+	};
 	let remote = summary.attached.iter().filter(|key| {
 		*key != QUICK_WINDOW
 			&& !summary

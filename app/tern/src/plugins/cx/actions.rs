@@ -84,19 +84,23 @@ fn keys() -> Value {
 }
 
 fn arguments(args: Option<mlua::Table>) -> mlua::Result<Option<Value>> {
-	args.map(|table| tern_plugins::api::json::to_json_at(&mlua::Value::Table(table), "args"))
+	args
+		.map(|table| tern_plugins::api::json::to_json_at(&mlua::Value::Table(table), "args"))
 		.transpose()
 }
 
 /// Keeps the shortcut's named keymap actions beside shared palette dispatch.
 pub fn shortcut(app: &mut Tern, name: &str, args: Option<mlua::Table>) -> mlua::Result<()> {
-	if args.is_none() && !name.starts_with("plugin.")
+	if args.is_none()
+		&& !name.starts_with("plugin.")
 		&& Command::from_id(name).is_none()
 		&& name.parse::<keymap::Action>().is_ok()
 	{
 		return crate::view::keys::named(app, name).map_err(mlua::Error::runtime);
 	}
-	run(app, name, arguments(args)?.as_ref()).map(|_| ()).map_err(mlua::Error::runtime)
+	run(app, name, arguments(args)?.as_ref())
+		.map(|_| ())
+		.map_err(mlua::Error::runtime)
 }
 
 #[cfg(test)]

@@ -1,11 +1,11 @@
-//! A review's comments on files and lines (`git::review`): the composer, and what the
-//! comments' buttons and the comment key do.
+//! A review's comments on files and lines (`git::review`): the composer, and
+//! what the comments' buttons and the comment key do.
 //!
-//! A comment is on the file itself, or lines of one side of its diff ([`Lines`]):
-//! the picked lines, else the line its row's comment button (`.kd-ca`, on
-//! hover) or the line cursor is on (C, the picked-lines bar's Comment).
-//! The composer floats over the rows' foot (`.kd-cmt`, in place of the
-//! picked-lines bar) while the rows of its lines show it (`.cm`); ⌘↩
+//! A comment is on the file itself, or lines of one side of its diff
+//! ([`Lines`]): the picked lines, else the line its row's comment button
+//! (`.kd-ca`, on hover) or the line cursor is on (C, the picked-lines bar's
+//! Comment). The composer floats over the rows' foot (`.kd-cmt`, in place of
+//! the picked-lines bar) while the rows of its lines show it (`.cm`); ⌘↩
 //! (Ctrl+Enter) saves, Esc cancels, and Ask agent sends what it says as a
 //! question about the lines instead ([`ask_about`]). Comments show under
 //! their lines as rows of their own (`body`'s `Vis::Note` rows), each with
@@ -315,7 +315,9 @@ fn ask_about(app: &mut Tern, id: u64, target: Option<Lines>, question: &str) {
 		return;
 	};
 	let file = root.root.join(&open.request.path);
-	let snippet = target.as_ref().and_then(|l| super::hunk_snippet(app, id, l.side, l.start, l.end));
+	let snippet = target
+		.as_ref()
+		.and_then(|l| super::hunk_snippet(app, id, l.side, l.start, l.end));
 	let (question, host) = (question.trim().to_owned(), root.host);
 	git::review::ask_agent(app, id, move |cwd| {
 		question_prompt(&question, target.as_ref(), &file, snippet.as_ref(), host, cwd)
@@ -335,7 +337,10 @@ fn question_prompt(
 	cwd: &Path,
 ) -> String {
 	let Some(target) = target else {
-		return format!("{question}\n\nAbout the whole file: {}\n", shown(file, host, host, cwd).display());
+		return format!(
+			"{question}\n\nAbout the whole file: {}\n",
+			shown(file, host, host, cwd).display()
+		);
 	};
 	let side = match target.side {
 		reviews::Side::Old => "old",

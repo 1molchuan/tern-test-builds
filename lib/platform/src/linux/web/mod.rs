@@ -250,7 +250,9 @@ impl WebViews {
 			store = store.kind(),
 			"web view created"
 		);
-		if win.wayland().is_some_and(|top| top.wl.globals.text_input.is_some())
+		if win
+			.wayland()
+			.is_some_and(|top| top.wl.globals.text_input.is_some())
 			&& let Some(view) = page.view()
 		{
 			match ime::Context::install(engine.glib(), view, self.ime_dirty.clone()) {

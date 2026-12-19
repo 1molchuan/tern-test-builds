@@ -16,8 +16,8 @@ use stencil_git::{
 	fastforward::{self, Outcome},
 };
 use stencil_hash::HashMap;
-use stencil_kit::ToastLevel;
 use stencil_i18n::tr;
+use stencil_kit::ToastLevel;
 
 use super::hosts;
 
@@ -73,7 +73,10 @@ impl super::Session {
 			|| minutes == 0
 			|| !hosts::runs_git_here(hosts::LOCAL)
 			|| self.fast_forward.running.is_some()
-			|| self.fast_forward.at.is_some_and(|at| at.elapsed() < interval)
+			|| self
+				.fast_forward
+				.at
+				.is_some_and(|at| at.elapsed() < interval)
 		{
 			return;
 		}
@@ -150,7 +153,9 @@ impl super::Session {
 						changed = true;
 					}
 				},
-				Ok(Outcome::Skipped(skip)) => tracing::debug!(?skip, "default branch not fast-forwarded"),
+				Ok(Outcome::Skipped(skip)) => {
+					tracing::debug!(?skip, "default branch not fast-forwarded")
+				},
 				// Offline or signed out: the next interval tries again.
 				Err(error) => tracing::debug!(%error, "fast-forwarding failed"),
 			}

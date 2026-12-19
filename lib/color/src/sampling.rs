@@ -113,11 +113,7 @@ pub fn next_mip_rows<const N: usize>(
 	// at any `y`, since `taps` spans at most 3 source rows and `y.first`
 	// is monotonic).
 	let mut ring_y = [usize::MAX; 3];
-	let mut ring = [
-		vec![[0u32; N]; dw_usize],
-		vec![[0u32; N]; dw_usize],
-		vec![[0u32; N]; dw_usize],
-	];
+	let mut ring = [vec![[0u32; N]; dw_usize], vec![[0u32; N]; dw_usize], vec![[0u32; N]; dw_usize]];
 	let horiz_row = |sy: usize, out: &mut [[u32; N]]| {
 		let row = &src[sy * w_usize..(sy + 1) * w_usize];
 		if let Some(xs) = xs {

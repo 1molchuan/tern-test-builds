@@ -28,7 +28,10 @@ pub fn takes(app: &Tern, press: &KeyPress) -> bool {
 /// inside a block belongs to the document.
 fn selects(app: &Tern, id: u64) -> bool {
 	if app.session.pane(id).is_some_and(|p| {
-		p.term.as_ref().or(p.ended.as_ref()).is_some_and(|t| t.screen().has_selection())
+		p.term
+			.as_ref()
+			.or(p.ended.as_ref())
+			.is_some_and(|t| t.screen().has_selection())
 	}) {
 		return true;
 	}
@@ -54,7 +57,10 @@ pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
 	let Some(handle) = app.stage.grid_handle(id) else {
 		return false;
 	};
-	let term = app.session.pane_mut(id).and_then(|p| p.term.as_mut().or(p.ended.as_mut()));
+	let term = app
+		.session
+		.pane_mut(id)
+		.and_then(|p| p.term.as_mut().or(p.ended.as_mut()));
 	let outcome = handle
 		.with_grid(&mut app.ui, |grid, ui| {
 			let outcome = grid.copy_outcome(ui, term.as_deref(), true);

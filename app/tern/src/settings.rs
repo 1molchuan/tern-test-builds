@@ -3,10 +3,10 @@
 //! (`view::prefs`).
 //!
 //! Stored as pretty JSON in `settings.json` under [`config_dir`], with
-//! device-local UI state in `state.json`, written off the window's thread (`writer`);
-//! a browser tab keeps the same JSON in the page's local storage. The file
-//! keeps only the values off their defaults (`Settings::changes`), so a
-//! default a later version changes reaches everyone who never picked that
+//! device-local UI state in `state.json`, written off the window's thread
+//! (`writer`); a browser tab keeps the same JSON in the page's local storage.
+//! The file keeps only the values off their defaults (`Settings::changes`), so
+//! a default a later version changes reaches everyone who never picked that
 //! setting. A missing, unreadable or unparsable file yields the defaults;
 //! headless sessions never read or write it.
 
@@ -1600,11 +1600,12 @@ impl Settings {
 		let mut settings = Self::deserialize(&json).unwrap_or_else(|_| {
 			// One unreadable value (a misspelled enum word) leaves just
 			// that setting at its default, not the whole file.
-			serde_json::from_value(Value::Object(Self::readable(values.clone(), &[])))
-				.unwrap_or_else(|error| {
+			serde_json::from_value(Value::Object(Self::readable(values.clone(), &[]))).unwrap_or_else(
+				|error| {
 					tracing::warn!(%error, "cannot read settings; using defaults");
 					Self::default()
-				})
+				},
+			)
 		});
 		settings.migrate(values);
 		settings.clamp();
@@ -1970,7 +1971,9 @@ fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &
 #[cfg(native)]
 fn write(dir: &Path, changes: Value) -> io::Result<()> {
 	let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
-	let Value::Object(changes) = changes else { unreachable!("settings serialize as an object") };
+	let Value::Object(changes) = changes else {
+		unreachable!("settings serialize as an object")
+	};
 	ui_state::save(dir, changes)
 }
 

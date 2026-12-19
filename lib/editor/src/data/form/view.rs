@@ -422,8 +422,12 @@ impl FormView {
 			match state {
 				ScriptState::Idle => ("", String::new(), None),
 				ScriptState::Running { since } => ("ok", String::new(), Some(since)),
-				ScriptState::Passed { elapsed } => ("", tr!("data_form.passed", time = short(elapsed)), None),
-				ScriptState::Failed { elapsed } => ("bad", tr!("data_form.failed", time = short(elapsed)), None),
+				ScriptState::Passed { elapsed } => {
+					("", tr!("data_form.passed", time = short(elapsed)), None)
+				},
+				ScriptState::Failed { elapsed } => {
+					("bad", tr!("data_form.failed", time = short(elapsed)), None)
+				},
 			}
 		};
 		let members = self

@@ -537,14 +537,12 @@ fn apply_login_status(
 	}
 	let hint = login_hint(read);
 	let hint_node = doc.parent(ctl).and_then(|row_root| {
-		doc
-			.children(row_root)
+		doc.children(row_root)
 			.iter()
 			.copied()
 			.find(|&child| doc.has_class(child, "pf-lbl"))
 			.and_then(|lbl| {
-				doc
-					.children(lbl)
+				doc.children(lbl)
 					.iter()
 					.copied()
 					.find(|&sub| doc.has_class(sub, "h"))
@@ -565,10 +563,8 @@ fn login(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: Nod
 	let label = stencil_i18n::tr!("prefs.pages.start_at_login").into_owned();
 	let default_hint = stencil_i18n::tr!("prefs.pages.the_daemon_starts_when_you_log_in");
 	let ctl = row(doc, prefs, sec, &label, &default_hint);
-	let sw = doc.mount_component::<Switch>(
-		ctl,
-		Switch::default().checked(false).aria_label(label.clone()),
-	);
+	let sw = doc
+		.mount_component::<Switch>(ctl, Switch::default().checked(false).aria_label(label.clone()));
 	let label_change = label.clone();
 	doc.on_action::<SwitchAction>(sw, move |doc, &SwitchAction::Changed(now)| {
 		let label = label_change.clone();
@@ -609,29 +605,26 @@ fn start_at_login(app: &mut Tern, sw: NodeId, label: String, on: bool) {
 	}
 	let (tx, rx) = flume::bounded(1);
 	let shown = label.clone();
-	let wake = app.ui.receive(sw, rx, move |doc, done: Result<(), stencil_platform::AgentError>| {
-		doc.remove_attr(sw, "disabled");
-		let Err(error) = done else {
-			tracing::info!(on, "start at login changed");
-			return;
-		};
-		tracing::warn!(on, error = %error, "cannot change whether Tern starts at login");
-		doc.patch_component::<Switch>(
-			sw,
-			Switch::default().checked(!on).aria_label(shown.clone()),
-		);
-		let title = if on {
-			stencil_i18n::tr!("prefs.pages.could_not_start_tern_at_login")
-		} else {
-			stencil_i18n::tr!("prefs.pages.could_not_stop_starting_tern_at_login")
-		};
-		stencil_kit::toast_level(
-			doc,
-			stencil_kit::ToastLevel::Error,
-			&title,
-			&error.to_string(),
-		);
-	});
+	let wake = app
+		.ui
+		.receive(sw, rx, move |doc, done: Result<(), stencil_platform::AgentError>| {
+			doc.remove_attr(sw, "disabled");
+			let Err(error) = done else {
+				tracing::info!(on, "start at login changed");
+				return;
+			};
+			tracing::warn!(on, error = %error, "cannot change whether Tern starts at login");
+			doc.patch_component::<Switch>(
+				sw,
+				Switch::default().checked(!on).aria_label(shown.clone()),
+			);
+			let title = if on {
+				stencil_i18n::tr!("prefs.pages.could_not_start_tern_at_login")
+			} else {
+				stencil_i18n::tr!("prefs.pages.could_not_stop_starting_tern_at_login")
+			};
+			stencil_kit::toast_level(doc, stencil_kit::ToastLevel::Error, &title, &error.to_string());
+		});
 	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
 		let done = if on {
 			stencil_platform::register_login_agent(&crate::daemon::LOGIN)

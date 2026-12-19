@@ -582,9 +582,9 @@ pub enum BrowserAction {
 		/// The source tab's key.
 		tab: u64,
 		/// The receiving view's root.
-		to: NodeId,
+		to:  NodeId,
 		/// The gap, from zero through the receiving tab count.
-		at: usize,
+		at:  usize,
 	},
 	/// The user typed this into the address field, text that may go out to
 	/// the policy's suggestion service ([`BrowserPolicy`]): hosts that reach
@@ -1808,13 +1808,7 @@ impl TabView {
 	/// showed `was` (`None`: a new tab). A page sent somewhere keeps a still
 	/// of the page it leaves and draws its new address's kept still until
 	/// its first frame.
-	fn render(
-		&mut self,
-		ui: &mut Document,
-		page: &Page,
-		was: Option<&Page>,
-		frozen: bool,
-	) {
+	fn render(&mut self, ui: &mut Document, page: &Page, was: Option<&Page>, frozen: bool) {
 		let sent = was.is_none_or(|was| was.sent != page.sent);
 		if let Some(was) = was.filter(|_| sent) {
 			// Kept as it last showed, while its frame still does.
@@ -2308,7 +2302,11 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 					return;
 				};
 				let grab = x - ui.rect(head).raw().x;
-				let axis = if view.transfers { Axis::Both } else { Axis::Horizontal };
+				let axis = if view.transfers {
+					Axis::Both
+				} else {
+					Axis::Horizontal
+				};
 				let arm = Arm::new(Vec2::new(x, y), DRAG_PX, axis);
 				view.drag = Some(Drag { key, arm, grab, mark: None });
 				ui.set_pointer_capture(view.strip);
@@ -2346,7 +2344,11 @@ fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usiz
 /// Marks drop place `node` ([`destination`]): the strip element after the
 /// gap makes room, a toolbar lights up.
 fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
-	let class = if doc.has_class(node, "kit-web-bar") { "drop-into" } else { "drop-before" };
+	let class = if doc.has_class(node, "kit-web-bar") {
+		"drop-into"
+	} else {
+		"drop-before"
+	};
 	doc.toggle_class(node, class, on);
 }
 
@@ -3616,7 +3618,9 @@ mod tests {
 		let to = BrowserView::mount(&mut ui, body, to_tabs.clone());
 		ui.update(0.0);
 		let page = from.page(&ui).expect("b shows");
-		let (new, whole) = from_tabs.transfer(b, &mut to_tabs, 1, true).expect("b is open");
+		let (new, whole) = from_tabs
+			.transfer(b, &mut to_tabs, 1, true)
+			.expect("b is open");
 		assert!(whole, "same store, same route");
 		to.adopt(&mut ui, from, b, new);
 		from.with(&mut ui, |ui, view| view.show(ui, &from_tabs));

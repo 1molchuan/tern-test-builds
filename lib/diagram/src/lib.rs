@@ -301,8 +301,8 @@ impl Fonts {
 	pub fn from_svg_system(fonts: FontSystem) -> Self {
 		Self {
 			registrations: fonts.registrations(),
-			labels: OnceLock::new(),
-			svg: Self::svg_fonts(fonts),
+			labels:        OnceLock::new(),
+			svg:           Self::svg_fonts(fonts),
 		}
 	}
 

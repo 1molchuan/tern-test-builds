@@ -263,7 +263,10 @@ fn the_files_server_streams_what_the_window_reads_from_the_host() {
 				(ask.path.as_str(), ask.range.clone()),
 				("/home/me/report/app.js", 0..u64::MAX)
 			);
-			assert!(ask.piece(bytes::Bytes::from_static(b"export const a "), 19, false), "the page reads");
+			assert!(
+				ask.piece(bytes::Bytes::from_static(b"export const a "), 19, false),
+				"the page reads"
+			);
 			assert!(ask.piece(bytes::Bytes::from_static(b"= 1;"), 19, true), "the page reads");
 		};
 		let missing = async {

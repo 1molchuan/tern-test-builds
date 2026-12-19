@@ -332,7 +332,21 @@ mod tests {
 		assert_eq!(claude.version.as_deref(), Some("0.99.0"));
 		assert!(matches!(&claude.launch, Launch::Npm { version, .. } if version == "0.99.0"));
 		assert!(claude.launch.supports_message_cut());
-		assert!(agents.iter().find(|a| a.id == "codex").unwrap().launch.supports_message_cut());
-		assert!(!agents.iter().find(|a| a.id == "agy").unwrap().launch.supports_message_cut());
+		assert!(
+			agents
+				.iter()
+				.find(|a| a.id == "codex")
+				.unwrap()
+				.launch
+				.supports_message_cut()
+		);
+		assert!(
+			!agents
+				.iter()
+				.find(|a| a.id == "agy")
+				.unwrap()
+				.launch
+				.supports_message_cut()
+		);
 	}
 }

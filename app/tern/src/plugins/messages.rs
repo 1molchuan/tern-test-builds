@@ -28,17 +28,15 @@ pub fn send(
 ) -> mlua::Result<AnyUserData> {
 	static NEXT: AtomicU64 = AtomicU64::new(1);
 	let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
-	let mut failed = app
-		.session
-		.plugin_message(host, plugin, ticket, data)
-		.err();
+	let mut failed = app.session.plugin_message(host, plugin, ticket, data).err();
 	let deadline = Instant::now() + Duration::from_millis(timeout_ms);
 	super::pending::hold(lua, app, "send", Some(deadline), move |app, _| {
 		if let Some(why) = failed.take() {
 			return Some(Err(why));
 		}
-		take(&mut app.session.plugin.message_answers, host, ticket)
-			.map(|answer| answer.and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string())))
+		take(&mut app.session.plugin.message_answers, host, ticket).map(|answer| {
+			answer.and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()))
+		})
 	})
 }
 

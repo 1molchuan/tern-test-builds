@@ -1086,21 +1086,21 @@ struct CaretPlacement {
 #[derive(Default)]
 struct Typing {
 	/// The hidden `<textarea>` holding keyboard focus.
-	input:   NodeId,
+	input:     NodeId,
 	/// The grid never takes keyboard focus nor reports focus to its
 	/// program ([`Grid::set_keyless`]).
-	keyless: bool,
+	keyless:   bool,
 	/// The IME composition as last drawn: inline at the terminal cursor
 	/// ([`compose`]); at a surface caret the host draws it in the editor
 	/// ([`Grid::composition`]).
-	preedit: Option<Preedit>,
+	preedit:   Option<Preedit>,
 	/// Typing held back from the program, in typing order
 	/// ([`TermPolicy::holds`]).
-	held:    VecDeque<typing::Held>,
+	held:      VecDeque<typing::Held>,
 	/// The two caret positions of a Shift+arrow selection at a prompt.
 	selection: Option<typing::InputSelection>,
 	/// Predictive local echo for a far-away program ([`predict`]).
-	predict: predict::Predictor,
+	predict:   predict::Predictor,
 }
 
 /// What fits the cells to the element: font, cell and box.

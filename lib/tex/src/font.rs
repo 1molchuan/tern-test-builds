@@ -73,10 +73,16 @@ pub fn fallback(ch: char) -> Option<(Outline, f32, f32)> {
 		let data = fonts.outline_data(id)?;
 		let font = FontRef::from_index(&data, index).ok()?;
 		let glyph = font.charmap().map(ch)?;
-		let advance = font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(glyph)?;
+		let advance = font
+			.glyph_metrics(Size::unscaled(), LocationRef::default())
+			.advance_width(glyph)?;
 		let mut path = Vec::new();
 		let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
-		font.outline_glyphs().get(glyph)?.draw(settings, &mut path).ok()?;
+		font
+			.outline_glyphs()
+			.get(glyph)?
+			.draw(settings, &mut path)
+			.ok()?;
 		let bounds = ink_bounds(&path, unit);
 		Some((Outline { path, bounds }, unit, advance * unit))
 	})

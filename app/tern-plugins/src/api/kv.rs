@@ -180,7 +180,8 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 				} else {
 					cache.map.insert(key, value);
 				}
-				// Persist off the UI thread so APFS rename/sync never stalls frames.
+				// Persist off the UI thread so APFS rename/sync never stalls
+				// frames.
 				w.enqueue(cache.map.clone());
 				return Ok(());
 			}

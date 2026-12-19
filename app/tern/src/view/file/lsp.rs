@@ -22,6 +22,7 @@ use stencil_code::{
 	Diagnostic as CodeDiag, InlayHint as CodeInlay, InlayKind, InlayTooltip, Severity,
 };
 use stencil_hash::HashMap;
+use stencil_highlight::Token;
 use stencil_kit::{
 	Completion as CompletionView, ListboxAction, ListboxReveal, ListboxRow, MenuItem, ToastLevel,
 	toast_level,
@@ -38,7 +39,6 @@ use stencil_lsp::{
 	},
 	uri::uri_to_path,
 };
-use stencil_highlight::Token;
 use stencil_textbuf::{EditKind, fuzzy, segment::identifier_at};
 use stencil_ui::{
 	Document, Key, KeyPress, Modifiers, NodeId, RetainedComponent, Tag, css::Property as P, gfx, ui,
@@ -780,8 +780,12 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 					request_visible_semantic(app);
 					return false;
 				}
-				let kinds: Vec<Option<Token>> =
-					answer.types.iter().map(String::as_str).map(Token::semantic).collect();
+				let kinds: Vec<Option<Token>> = answer
+					.types
+					.iter()
+					.map(String::as_str)
+					.map(Token::semantic)
+					.collect();
 				let list = answer
 					.tokens
 					.into_iter()
@@ -1367,12 +1371,9 @@ fn request_visible_semantic(app: &mut Tern) {
 		let borrowed = text.borrow();
 		let version = borrowed.version;
 		let shown = view.visible_byte_range(&borrowed);
-		if app
-			.ui
-			.state::<SemanticRange>(code.root())
-			.is_some_and(|r| {
-				r.version == version && r.bytes.start <= shown.start && shown.end <= r.bytes.end
-			}) {
+		if app.ui.state::<SemanticRange>(code.root()).is_some_and(|r| {
+			r.version == version && r.bytes.start <= shown.start && shown.end <= r.bytes.end
+		}) {
 			continue;
 		}
 		// A screen above and below, so scrolling a little keeps its colors.
@@ -1380,16 +1381,22 @@ fn request_visible_semantic(app: &mut Tern) {
 		let (first, last) = (rope.byte_to_line(shown.start), rope.byte_to_line(shown.end));
 		let screen = last - first + 1;
 		let bytes = rope.line_to_byte(first.saturating_sub(screen))
-			..rope.line_range((last + screen).min(rope.len_lines() - 1)).end;
+			..rope
+				.line_range((last + screen).min(rope.len_lines() - 1))
+				.end;
 		drop(borrowed);
 		let params = json!({ "startByte": bytes.start, "endByte": bytes.end }).to_string();
-		if let Some(ticket) = app.files.client.lsp_request(doc_id, "semanticTokens", params) {
-			app.ui.set_state(code.root(), SemanticRange { version, bytes });
-			app.files.lsp.pending.insert(ticket, Pending::SemanticTokens {
-				block: block_id,
-				doc: doc_id,
-				version,
-			});
+		if let Some(ticket) = app
+			.files
+			.client
+			.lsp_request(doc_id, "semanticTokens", params)
+		{
+			app.ui
+				.set_state(code.root(), SemanticRange { version, bytes });
+			app.files
+				.lsp
+				.pending
+				.insert(ticket, Pending::SemanticTokens { block: block_id, doc: doc_id, version });
 		}
 	}
 }

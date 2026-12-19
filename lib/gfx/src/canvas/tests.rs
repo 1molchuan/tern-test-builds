@@ -1491,6 +1491,7 @@ fn flight_is_done_tracks_queued_and_landed_without_blocking() {
 	struct Value(u32);
 	impl Cargo for Value {
 		type Out = u32;
+
 		fn run(self) -> u32 {
 			self.0
 		}

@@ -957,7 +957,11 @@ impl Install {
 			if (!notices && NOTICES.contains(&name.as_str())) || from.symlink_metadata().is_err() {
 				continue;
 			}
-			let packaged = if exe == name.as_str() { PACKAGED_EXE } else { name.as_str() };
+			let packaged = if exe == name.as_str() {
+				PACKAGED_EXE
+			} else {
+				name.as_str()
+			};
 			link_tree(&from, &folder.join(packaged))?;
 		}
 		Ok(())
@@ -2456,7 +2460,7 @@ impl Place {
 	pub fn current() -> Self {
 		Self {
 			#[cfg(target_os = "linux")]
-			workspace: hyprland::special_workspace(std::process::id()),
+			workspace:                             hyprland::special_workspace(std::process::id()),
 		}
 	}
 }

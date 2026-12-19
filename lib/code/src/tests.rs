@@ -2236,7 +2236,11 @@ fn semantic_tokens_color_over_the_grammar_and_follow_edits() {
 
 	let (mut app, _) = app("let x: Foo = bar.baz();\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
-	let spans = |app: &App| app.code.view(&app.ui).unwrap().rows.frame.borrow().rows[0].spans.to_vec();
+	let spans = |app: &App| {
+		app.code.view(&app.ui).unwrap().rows.frame.borrow().rows[0]
+			.spans
+			.to_vec()
+	};
 	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.set_semantic_tokens(ui, doc, vec![(Token::Type, 7..10), (Token::Function, 17..20)]);
 	});

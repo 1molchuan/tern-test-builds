@@ -848,7 +848,11 @@ impl Queries<'_> {
 	/// one. Kept for the next delta when the server names it.
 	fn semantic_full(&self, path: &Path, delta: bool) -> Result<Arc<Vec<u32>>, LspError> {
 		let uri = path_to_uri(path);
-		let last = if delta { self.client.semantic_last.lock().get(path).cloned() } else { None };
+		let last = if delta {
+			self.client.semantic_last.lock().get(path).cloned()
+		} else {
+			None
+		};
 		let edited = match last {
 			Some(last) => match self.request::<Option<SemanticTokensDelta>>(
 				"textDocument/semanticTokens/full/delta",

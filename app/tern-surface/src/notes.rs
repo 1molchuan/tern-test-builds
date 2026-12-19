@@ -6,9 +6,9 @@
 //! - [`Of::Source`]: an `md` node's Markdown source (its `text` prop), so a
 //!   range over rendered Markdown names the Markdown that draws it, which a
 //!   redraw at another width draws again.
-//! - [`Of::Drawn`]: the text the node itself draws (its element's text
-//!   without its child nodes' or the view's decorations, as the find counts
-//!   it): a `text` node's spans, a `code` node's lines.
+//! - [`Of::Drawn`]: the text the node itself draws (its element's text without
+//!   its child nodes' or the view's decorations, as the find counts it): a
+//!   `text` node's spans, a `code` node's lines.
 //!
 //! Hosts read where the window's text selection lies in a view
 //! ([`View::selection`]): a [`Selected`] per node whose own text it covers,
@@ -272,9 +272,7 @@ pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 	for note in &cx.st.chrome.notes.list {
 		let shown = note.surface.as_deref().is_none_or(|s| s == surface);
 		for range in &note.ranges {
-			let el = shown
-				.then(|| drawn_el(cx.ui, cx.st, &range.node))
-				.flatten();
+			let el = shown.then(|| drawn_el(cx.ui, cx.st, &range.node)).flatten();
 			stamp.push(el.map(|el| Stamp {
 				el,
 				layout: cx.ui.layout_revision(el),
@@ -343,7 +341,8 @@ fn boxes_of(ui: &Document, m: &Mounted, range: &TextRange) -> Vec<gfx::Rect> {
 		(Kind::Md, Of::Source) => kinds::md::text_span(ui, m, range.from, range.to),
 		_ => drawn_span(ui, m.el, range.from, range.to),
 	};
-	ends.filter(|(from, to)| from != to)
+	ends
+		.filter(|(from, to)| from != to)
 		.map_or_default(|(from, to)| ui.text_rects(from, to).into_vec())
 }
 
@@ -496,10 +495,18 @@ fn hover(st: &mut State, at: Option<usize>) {
 	}
 	let mut out = Vec::new();
 	if let Some(old) = notes.hovered.and_then(|i| notes.list.get(i)) {
-		out.push(Output::Note { owner: old.owner.clone(), id: old.id.clone(), act: NoteAct::Leave });
+		out.push(Output::Note {
+			owner: old.owner.clone(),
+			id:    old.id.clone(),
+			act:   NoteAct::Leave,
+		});
 	}
 	if let Some(new) = at.and_then(|i| notes.list.get(i)) {
-		out.push(Output::Note { owner: new.owner.clone(), id: new.id.clone(), act: NoteAct::Enter });
+		out.push(Output::Note {
+			owner: new.owner.clone(),
+			id:    new.id.clone(),
+			act:   NoteAct::Enter,
+		});
 	}
 	notes.hovered = at;
 	st.out.extend(out);
@@ -508,7 +515,12 @@ fn hover(st: &mut State, at: Option<usize>) {
 
 /// The part of the selection in drawn node `node` (`m`), when it covers
 /// some of the node's own text (see [`View::selection`]).
-fn selected(ui: &Document, doc: &stencil_term::Document, node: &Node, m: &Mounted) -> Option<Selected> {
+fn selected(
+	ui: &Document,
+	doc: &stencil_term::Document,
+	node: &Node,
+	m: &Mounted,
+) -> Option<Selected> {
 	let (text, runs) = find::drawn_text(ui, m.el);
 	let mut first = None;
 	let mut last = None;
@@ -532,10 +544,7 @@ fn selected(ui: &Document, doc: &stencil_term::Document, node: &Node, m: &Mounte
 		.flatten();
 	let (range, text) = match source {
 		Some(found) => found,
-		None => (
-			TextRange { node: id, from, to, of: Of::Drawn },
-			text.get(from..to)?.to_owned(),
-		),
+		None => (TextRange { node: id, from, to, of: Of::Drawn }, text.get(from..to)?.to_owned()),
 	};
 	let (message, part, thought) = message_of(doc, node);
 	Some(Selected { range, kind: node.kind().as_str(), text, message, part, thought })

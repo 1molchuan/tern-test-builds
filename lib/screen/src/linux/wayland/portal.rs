@@ -278,9 +278,15 @@ impl Portal {
 	/// A view-only fallback must not spend or replace a remote-control
 	/// grant. Keep the original file for the host's primary interface.
 	fn share(&self, plan: &Plan, remote: Option<u32>) -> Result<Session, Failure> {
-		let main = if remote.is_some() { REMOTE_DESKTOP } else { SCREEN_CAST };
+		let main = if remote.is_some() {
+			REMOTE_DESKTOP
+		} else {
+			SCREEN_CAST
+		};
 		let persist = remote.map_or(plan.screen_cast >= 4, |version| version >= 2);
-		let file = persist.then(|| token_path(remote.is_none() && plan.remote())).flatten();
+		let file = persist
+			.then(|| token_path(remote.is_none() && plan.remote()))
+			.flatten();
 		let (started, (path, clipboard)) = with_restore(file.as_deref(), |restore| {
 			// A rejected selection cannot be repeated on the same session.
 			self.abandon();
@@ -309,7 +315,11 @@ impl Portal {
 		restore: Option<&str>,
 	) -> Result<(Started, bool), RequestFailure> {
 		let Plan { screen_cast, clipboard, cursor_mode, .. } = *plan;
-		let main = if remote.is_some() { REMOTE_DESKTOP } else { SCREEN_CAST };
+		let main = if remote.is_some() {
+			REMOTE_DESKTOP
+		} else {
+			SCREEN_CAST
+		};
 		tracing::debug!(remote = remote.is_some(), restoring = restore.is_some(), "portal session");
 
 		if let Some(version) = remote {
@@ -339,12 +349,17 @@ impl Portal {
 		if remote.is_none() && screen_cast >= 4 {
 			persist_options(&mut options, restore);
 		}
-		self.request(SCREEN_CAST, "SelectSources", &token, &(path, options))
+		self
+			.request(SCREEN_CAST, "SelectSources", &token, &(path, options))
 			.map_err(|error| {
 				// For RemoteDesktop this call did not carry the token. A
 				// ScreenCast backend rejecting a foreign session needs the
 				// view-only fallback, not another remote-control session.
-				if remote.is_some() { error.failure().into() } else { error }
+				if remote.is_some() {
+					error.failure().into()
+				} else {
+					error
+				}
 			})?;
 
 		let clipboard = clipboard
@@ -509,7 +524,10 @@ impl Portal {
 							name.as_str(),
 							"org.freedesktop.portal.Error.InvalidArgument"
 								| "org.freedesktop.DBus.Error.InvalidArgs"
-						) => RequestFailure::Rejected(failure),
+						) =>
+					{
+						RequestFailure::Rejected(failure)
+					},
 					_ => RequestFailure::Failed(failure),
 				}
 			})?;
@@ -520,10 +538,9 @@ impl Portal {
 				Ok(response)
 					if response.code == SESSION_CLOSED && self.current(response.path.as_str()) =>
 				{
-					return Err(Failure::new(
-						FailureKind::DisplayGone,
-						stencil_i18n::tr!("portal.ended"),
-					).into());
+					return Err(
+						Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("portal.ended")).into(),
+					);
 				},
 				Ok(response)
 					if response.path.as_str() == handle.as_str()
@@ -535,13 +552,15 @@ impl Portal {
 				Ok(_) => {},
 				Err(flume::RecvTimeoutError::Timeout) => {
 					let _ = send(&self.conn, handle.as_str(), REQUEST, "Close", &());
-					return Err(Failure::new(
-						FailureKind::CapturePermission,
-						stencil_i18n::tr!("portal.timeout"),
-					).into());
+					return Err(
+						Failure::new(FailureKind::CapturePermission, stencil_i18n::tr!("portal.timeout"))
+							.into(),
+					);
 				},
 				Err(_) => {
-					return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.closed")).into());
+					return Err(
+						Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.closed")).into(),
+					);
 				},
 			}
 		}
@@ -1050,23 +1069,26 @@ mod tests {
 	fn restore_grants_rotate_and_a_revoked_grant_prompts_once() {
 		let dir = std::env::temp_dir().join(new_token());
 		let path = dir.join("token");
-		let grant = |token: &str| Started {
-			restore_token: Some(token.to_owned()),
-			..Started::default()
-		};
+		let grant =
+			|token: &str| Started { restore_token: Some(token.to_owned()), ..Started::default() };
 		with_restore(Some(&path), |old| {
 			assert_eq!(old, None);
 			Ok((grant("first"), ()))
-		}).unwrap();
+		})
+		.unwrap();
 		with_restore(Some(&path), |old| {
 			assert_eq!(old, Some("first"));
 			Ok((grant("second"), ()))
-		}).unwrap();
-		let refused = |code| Response {
-			path: OwnedObjectPath::try_from("/request").expect("path"),
-			code,
-			results: Results::new(),
-		}.answer("Start");
+		})
+		.unwrap();
+		let refused = |code| {
+			Response {
+				path: OwnedObjectPath::try_from("/request").expect("path"),
+				code,
+				results: Results::new(),
+			}
+			.answer("Start")
+		};
 		let mut attempts = Vec::new();
 		with_restore(Some(&path), |old| {
 			attempts.push(old.map(str::to_owned));
@@ -1074,25 +1096,27 @@ mod tests {
 				refused(2)?;
 			}
 			Ok((grant("renewed"), ()))
-		}).expect("fresh approval");
+		})
+		.expect("fresh approval");
 		assert_eq!(attempts, [Some("second".to_owned()), None]);
-		for (code, expected, kind) in [
-			(1, 1, FailureKind::CapturePermission),
-			(2, 2, FailureKind::Other),
-		] {
+		for (code, expected, kind) in
+			[(1, 1, FailureKind::CapturePermission), (2, 2, FailureKind::Other)]
+		{
 			let mut calls = 0;
 			let failure = with_restore(Some(&path), |_| {
 				calls += 1;
 				refused(code)?;
 				Ok((Started::default(), ()))
-			}).expect_err("not granted");
+			})
+			.expect_err("not granted");
 			assert_eq!(calls, expected);
 			assert_eq!(failure.kind, kind);
 		}
 		with_restore(Some(&path), |old| {
 			assert_eq!(old, Some("renewed"));
 			Ok((Started::default(), ()))
-		}).unwrap();
+		})
+		.unwrap();
 		assert!(!path.exists());
 		fs::remove_dir(dir).unwrap();
 	}

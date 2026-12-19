@@ -37,10 +37,10 @@ pub(super) struct Wiki {
 
 /// An unresolved click. Wait for the complete walk before ranking matches.
 struct Link {
-	file: FileRef,
-	name: String,
+	file:    FileRef,
+	name:    String,
 	heading: Option<String>,
-	beside: bool,
+	beside:  bool,
 }
 
 /// A walk for the Markdown files under a folder.
@@ -98,16 +98,12 @@ pub(super) fn notes(app: &mut Tern, id: u64) {
 
 fn search(app: &mut Tern, id: u64, host: HostId, dir: PathBuf, link: Option<Link>) {
 	let now = app.ui.now;
-	if let Some(walk) = app
-		.files
-		.wiki
-		.walk
-		.as_mut()
-		.filter(|w| {
-			w.host == host && w.dir == dir && (w.link.is_none() || w.block == id)
-				&& (!w.done || now - w.started < FRESH_MS)
-		})
-	{
+	if let Some(walk) = app.files.wiki.walk.as_mut().filter(|w| {
+		w.host == host
+			&& w.dir == dir
+			&& (w.link.is_none() || w.block == id)
+			&& (!w.done || now - w.started < FRESH_MS)
+	}) {
 		walk.block = id;
 		if link.is_some() {
 			walk.link = link;
@@ -123,7 +119,12 @@ fn search(app: &mut Tern, id: u64, host: HostId, dir: PathBuf, link: Option<Link
 /// Probe on the document's host, not the client's filesystem. A worktree
 /// may have a `.git` file rather than a directory.
 fn discover(
-	app: &mut Tern, id: u64, host: HostId, dir: PathBuf, root: PathBuf, marker: &'static str,
+	app: &mut Tern,
+	id: u64,
+	host: HostId,
+	dir: PathBuf,
+	root: PathBuf,
+	marker: &'static str,
 	link: Option<Link>,
 ) {
 	let file = FileRef { host, path: root.join(marker) };
@@ -131,7 +132,9 @@ fn discover(
 		if !base(app, id).is_some_and(|(h, d)| h == host && d == dir) {
 			return;
 		}
-		if let Err(error) = &result && !matches!(error, wire::Error::NotFound) {
+		if let Err(error) = &result
+			&& !matches!(error, wire::Error::NotFound)
+		{
 			stencil_kit::toast(&mut app.ui, "Wikilinks", &error.to_string());
 		} else if result.is_ok() {
 			start(app, id, host, dir, root, link);
@@ -152,8 +155,17 @@ fn start(app: &mut Tern, id: u64, host: HostId, dir: PathBuf, root: PathBuf, lin
 		.session
 		.source_of(id)
 		.walk(&root, false, app.service_wake(Capability::Files));
-	app.files.wiki.walk =
-		Some(Walk { host, dir, root, listing, found: Vec::new(), done: false, started: now, block: id, link });
+	app.files.wiki.walk = Some(Walk {
+		host,
+		dir,
+		root,
+		listing,
+		found: Vec::new(),
+		done: false,
+		started: now,
+		block: id,
+		link,
+	});
 }
 
 /// Takes what the walk found since; the block that asked gets the notes.
@@ -193,7 +205,9 @@ fn answer(app: &mut Tern, id: u64) {
 		return;
 	}
 	if walk.link.is_some() {
-		if walk.done && let Some(link) = walk.link.take() {
+		if walk.done
+			&& let Some(link) = walk.link.take()
+		{
 			if let Some(path) = pick(&walk.found, &dir, &walk.root, &link.name) {
 				go(app, id, &path, link.heading, link.beside);
 			} else {
@@ -286,7 +300,11 @@ fn pick(found: &[PathBuf], dir: &Path, root: &Path, name: &str) -> Option<PathBu
 				&& (!qualified || path.strip_prefix(root).ok().and_then(Path::parent) == parent)
 		})
 		.min_by_key(|path| {
-			let common = dir.components().zip(path.components()).take_while(|(a, b)| a == b).count();
+			let common = dir
+				.components()
+				.zip(path.components())
+				.take_while(|(a, b)| a == b)
+				.count();
 			(depth + path.components().count() - 2 * common, *path)
 		})
 		.cloned()

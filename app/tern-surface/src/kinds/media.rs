@@ -320,9 +320,9 @@ struct Decoded {
 	/// fitted to a smaller side ([`decode`]) keeps.
 	natural: (u32, u32),
 	/// Each frame's pixels and delay in ms (one frame for a still).
-	frames: Vec<(Vec<u8>, u32)>,
+	frames:  Vec<(Vec<u8>, u32)>,
 	/// How many times the animation plays: 0 forever.
-	plays:  u32,
+	plays:   u32,
 }
 
 /// All views in a window share the cost of generating mipmaps and uploading

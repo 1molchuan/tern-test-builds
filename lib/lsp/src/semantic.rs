@@ -130,13 +130,13 @@ pub struct SemanticTokens {
 /// A line's text and a cursor walking its UTF-16 columns forward.
 struct LineCursor<'a> {
 	/// The line.
-	line:  usize,
+	line: usize,
 	/// Byte where the line starts in the text.
-	base:  usize,
-	text:  Cow<'a, str>,
+	base: usize,
+	text: Cow<'a, str>,
 	/// Cursor: UTF-16 column and the byte (in `text`) it is at.
-	col:   u32,
-	byte:  usize,
+	col:  u32,
+	byte: usize,
 }
 
 impl LineCursor<'_> {

@@ -184,7 +184,7 @@ enum Note {
 	/// Waiting for the first frame.
 	Connecting {
 		/// Who shares.
-		host: String,
+		host:   String,
 		/// The host may be showing a Wayland sharing dialog.
 		portal: bool,
 	},
@@ -1454,7 +1454,8 @@ fn face(app: &Tern, view: &ScreenView, block: &ScreenBlock, reach: &Reach) -> Fa
 		})
 	});
 	let portal = selected.is_some_and(|d| d.id == stencil_screen::Display::PORTAL_ID);
-	let display = selected.map_or_else(|| tr!("widgets.screen.display").into_owned(), |d| d.name.clone());
+	let display =
+		selected.map_or_else(|| tr!("widgets.screen.display").into_owned(), |d| d.name.clone());
 	let mut status = name.clone();
 	if let Some(d) = &view.display {
 		status.push_str(" · ");
@@ -1559,7 +1560,8 @@ fn failure_text(failure: &Failure, host: &str, os: Option<Os>, here: bool) -> (S
 		),
 		FailureKind::CapturePermission => (
 			if os == Some(Os::Linux) && !failure.message.is_empty() {
-				// The host distinguishes an unanswered portal dialog from a refusal.
+				// The host distinguishes an unanswered portal dialog from a
+				// refusal.
 				failure.message.clone()
 			} else {
 				tr!(

@@ -786,7 +786,8 @@ fn open_pane_menu(
 		if super::session_link::shows(app, id) {
 			items.push(item(Command::CopySessionLink));
 		}
-		// Its id for `tern capture`/`process`/`wait` (the press focused the pane).
+		// Its id for `tern capture`/`process`/`wait` (the press focused the
+		// pane).
 		if running {
 			items.push(item(Command::CopyPaneId));
 		}

@@ -76,8 +76,12 @@ pub(super) fn catalog_for(json: String, version: u32) -> String {
 	match tern_plugins::catalog::Catalog::from_json(&json) {
 		Ok(catalog) => {
 			let old = catalog.before_large_ui();
-			if version >= super::wire::NAMED_UI_LEVEL { old } else { old.before_named_ui() }
-				.to_json()
+			if version >= super::wire::NAMED_UI_LEVEL {
+				old
+			} else {
+				old.before_named_ui()
+			}
+			.to_json()
 		},
 		Err(_) => json,
 	}
@@ -799,8 +803,8 @@ impl Daemon {
 
 	/// Window `from` sent plugin `plugin`'s host half `data` (JSON,
 	/// `cx.hosts:send`): to its `message` hooks, which answer
-	/// [`Reply::PluginAnswer`] with `ticket` (the runtime's `Out::Answer`); a plugin
-	/// that isn't running here is answered at once.
+	/// [`Reply::PluginAnswer`] with `ticket` (the runtime's `Out::Answer`); a
+	/// plugin that isn't running here is answered at once.
 	pub(super) fn plugin_message(&self, from: u64, ticket: u64, plugin: &str, data: String) {
 		#[cfg(hosts)]
 		if let Some(plugins) = &self.hubs.plugins

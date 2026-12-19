@@ -247,13 +247,13 @@ pub enum TurnStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tokens {
 	/// All tokens.
-	pub total:  u64,
+	pub total:       u64,
 	/// Input tokens.
-	pub input:  u64,
+	pub input:       u64,
 	/// Output tokens.
-	pub output: u64,
+	pub output:      u64,
 	/// Prompt tokens read from the cache (`cachedReadTokens`).
-	pub cache_read: u64,
+	pub cache_read:  u64,
 	/// Prompt tokens written to the cache (`cachedWriteTokens`).
 	pub cache_write: u64,
 }

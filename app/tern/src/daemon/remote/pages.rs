@@ -638,10 +638,9 @@ mod tests {
 		let at = listener.local_addr().expect("address");
 		// No connection to the host: every tunnel fails to open.
 		let tunnels = Arc::new(Tunnels::default());
-		for (first, answered) in [
-			("CONNECT example.com:443 HTTP/1.1", false),
-			("GET http://example.com/ HTTP/1.1", true),
-		] {
+		for (first, answered) in
+			[("CONNECT example.com:443 HTTP/1.1", false), ("GET http://example.com/ HTTP/1.1", true)]
+		{
 			let mut client = TcpStream::connect(at).await.expect("connect");
 			let (server, _) = listener.accept().await.expect("accept");
 			let serving = tokio::spawn(serve(server, Arc::clone(&tunnels), Arc::from(CREDENTIALS)));

@@ -452,7 +452,12 @@ pub(crate) fn source_span(
 /// on to the first text after it, an end in markup back to the last text
 /// before it, across chunks. `None` when no text the chunks draw lies
 /// between them.
-pub(crate) fn text_span(ui: &Document, m: &Mounted, from: usize, to: usize) -> Option<(TextPos, TextPos)> {
+pub(crate) fn text_span(
+	ui: &Document,
+	m: &Mounted,
+	from: usize,
+	to: usize,
+) -> Option<(TextPos, TextPos)> {
 	let s = m.get::<MdState>()?;
 	let to = s.source.floor_char_boundary(to.min(s.source.len()));
 	let from = s.source.floor_char_boundary(from.min(to));

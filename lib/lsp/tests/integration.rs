@@ -132,9 +132,7 @@ fn run_mock_server() {
 						"data": [0, 3, 5, 0, 1, 1, 4, 5, 0, 0],
 					}),
 					// The call becomes a variable, against result 1 only.
-					"textDocument/semanticTokens/full/delta"
-						if params["previousResultId"] == "1" =>
-					{
+					"textDocument/semanticTokens/full/delta" if params["previousResultId"] == "1" => {
 						json!({
 							"resultId": "2",
 							"edits": [{ "start": 8, "deleteCount": 1, "data": [1] }],
@@ -471,8 +469,16 @@ fn run_tests() {
 	assert!(saw_diag, "expected initial publishDiagnostics");
 
 	let process = mgr.client_for(&file).expect("ready client");
-	let (_, answer) = process.send_request("fixture/initializationOptions", None).unwrap();
-	assert_eq!(answer.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(), options);
+	let (_, answer) = process
+		.send_request("fixture/initializationOptions", None)
+		.unwrap();
+	assert_eq!(
+		answer
+			.recv_timeout(Duration::from_secs(5))
+			.unwrap()
+			.unwrap(),
+		options
+	);
 	let client = process.queries(None);
 
 	// 3. Completion + completionItem/resolve.

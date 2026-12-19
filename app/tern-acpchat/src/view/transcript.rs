@@ -725,7 +725,10 @@ fn footer(turn: &Turn, entry: u64) -> Node<Msg> {
 /// end, so the wait for the model to start doesn't dilute it.
 fn output_rate(turn: &Turn, output: u64) -> Option<f64> {
 	let end = turn.started.checked_add(turn.took?)?;
-	let from = turn.first.filter(|&f| f >= turn.started).unwrap_or(turn.started);
+	let from = turn
+		.first
+		.filter(|&f| f >= turn.started)
+		.unwrap_or(turn.started);
 	let ms = end.checked_sub(from).filter(|&ms| ms > 0)?;
 	(output > 0).then(|| output as f64 * 1000.0 / ms as f64)
 }

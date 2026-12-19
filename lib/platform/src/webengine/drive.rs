@@ -795,7 +795,8 @@ impl Inner {
 
 	/// Starts the next queued find, or clears the last one's highlights.
 	fn find_next(&self) {
-		/// `WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND`.
+		/// `WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE |
+		/// WEBKIT_FIND_OPTIONS_WRAP_AROUND`.
 		const CASE_INSENSITIVE_WRAP: c_uint = 1 | 16;
 		loop {
 			let Some((call, text, backwards)) = self.drive.borrow().find.front().cloned() else {
@@ -1519,7 +1520,9 @@ impl Inner {
 		// references released.
 		unsafe {
 			self.glib.disconnect_data(self.view, data);
-			self.glib.disconnect_data((self.api.webkit_web_view_get_find_controller)(self.view), data);
+			self
+				.glib
+				.disconnect_data((self.api.webkit_web_view_get_find_controller)(self.view), data);
 			self.glib.disconnect_data(self.manager, data);
 			if !self.source.is_null() {
 				self.glib.disconnect_data(self.source, data);

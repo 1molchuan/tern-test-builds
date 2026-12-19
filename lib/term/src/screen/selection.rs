@@ -277,7 +277,9 @@ impl Screen {
 		};
 		let cells = self.visible_line(usize::from(row))?.cells();
 		let col = end - 1;
-		let spacer = cells.get(usize::from(col)).is_some_and(|c| c.width() == Width::Spacer);
+		let spacer = cells
+			.get(usize::from(col))
+			.is_some_and(|c| c.width() == Width::Spacer);
 		Some((row, col.saturating_sub(u16::from(spacer))))
 	}
 
@@ -290,7 +292,11 @@ impl Screen {
 			return None;
 		}
 		let line = self.visible_line(usize::from(to.0))?;
-		if line.cells().get(usize::from(to.1)).is_some_and(|c| c.width() == Width::Spacer) {
+		if line
+			.cells()
+			.get(usize::from(to.1))
+			.is_some_and(|c| c.width() == Width::Spacer)
+		{
 			to.1 = to.1.saturating_sub(1);
 		}
 		let right = to > at;
@@ -544,7 +550,11 @@ impl Screen {
 			// A block occupies the whole row even when its anchor has no
 			// cells. A drag from its lower half starts at the last column.
 			let len = line.cells().len();
-			let columns = if line.surface.is_some() { self.cols } else { len.max(1) };
+			let columns = if line.surface.is_some() {
+				self.cols
+			} else {
+				len.max(1)
+			};
 			let Some((from, to)) = selection.span(abs, columns) else {
 				continue;
 			};

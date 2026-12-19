@@ -2520,7 +2520,9 @@ impl Client {
 	pub fn plugin_message(&self, ticket: u64, plugin: &str, data: String) -> bool {
 		let answers = self.shared.level() >= wire::PLUGIN_MESSAGE_LEVEL;
 		if answers {
-			self.shared.send(&Request::PluginMessage { ticket, plugin: plugin.to_owned(), data });
+			self
+				.shared
+				.send(&Request::PluginMessage { ticket, plugin: plugin.to_owned(), data });
 		}
 		answers
 	}

@@ -334,18 +334,14 @@ impl Session {
 
 	/// Moves a tab to another block, returning its new key and whether
 	/// its live page can follow it there.
-	pub fn transfer_tab(
-		&mut self,
-		from: u64,
-		key: u64,
-		to: u64,
-		at: usize,
-	) -> Option<(u64, bool)> {
+	pub fn transfer_tab(&mut self, from: u64, key: u64, to: u64, at: usize) -> Option<(u64, bool)> {
 		let index = |id| self.panes.iter().position(|pane| pane.id == id);
 		let indices = [index(from)?, index(to)?];
 		let [src, dst] = self.panes.get_disjoint_mut(indices).ok()?;
 		let same_host = super::hosts::host_of(from) == super::hosts::host_of(to);
-		let moved = src.tabs_mut()?.transfer(key, dst.tabs_mut()?, at, same_host)?;
+		let moved = src
+			.tabs_mut()?
+			.transfer(key, dst.tabs_mut()?, at, same_host)?;
 		self.touch();
 		Some(moved)
 	}

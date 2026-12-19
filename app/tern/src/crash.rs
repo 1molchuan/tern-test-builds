@@ -85,7 +85,8 @@ fn context() {
 	}
 }
 
-/// The report command has no window or crash hooks and needs the facts before it exits.
+/// The report command has no window or crash hooks and needs the facts before
+/// it exits.
 pub(crate) fn report_context() {
 	build_context();
 	system();

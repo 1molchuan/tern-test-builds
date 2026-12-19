@@ -93,8 +93,12 @@ const SCRATCH_FRAMES: u64 = 600;
 /// presents on its own GL worker thread. The other hosts present without
 /// waiting.
 #[cfg(native)]
-const SHOW_AHEAD: bool =
-	cfg!(any(target_os = "android", target_os = "macos", target_os = "windows", target_os = "linux"));
+const SHOW_AHEAD: bool = cfg!(any(
+	target_os = "android",
+	target_os = "macos",
+	target_os = "windows",
+	target_os = "linux"
+));
 /// The primitive shader's source up to its `paint_main`, which follows: the
 /// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
 const PRIM_SOURCE: &str = concat!(
@@ -599,10 +603,7 @@ impl std::fmt::Debug for Warm {
 				.d3d11_warming
 				.load(std::sync::atomic::Ordering::Relaxed),
 		)
-		.field(
-			"ready_epoch",
-			&self.ready_epoch.load(std::sync::atomic::Ordering::Relaxed),
-		);
+		.field("ready_epoch", &self.ready_epoch.load(std::sync::atomic::Ordering::Relaxed));
 		s.finish_non_exhaustive()
 	}
 }
@@ -1008,12 +1009,12 @@ pub struct Renderer {
 	/// drawing: every earlier window frame's work is at or below it
 	/// ([`Self::gpu_behind`]).
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	frames_before: u64,
+	frames_before:            u64,
 	/// `Warm::ready_epoch` observed when the last window frame skipped a
 	/// still-compiling Direct3D 11 effect; `Some(_)` causes
 	/// [`Self::pipelines_landed`] to report once a background shader lands.
 	#[cfg(windows)]
-	pending_pipeline_epoch: Option<u64>,
+	pending_pipeline_epoch:   Option<u64>,
 }
 
 /// Lands the frame with the courier before the shared state drops: its
@@ -1342,9 +1343,13 @@ impl Pipelines {
 			let shared = {
 				let mut shared = self.warm.paints.lock();
 				let from = shared.len();
-				shared.extend(crate::custom::paints_from(from).into_iter().map(|(label, wgsl)| {
-					Arc::new(CustomPaint { label, wgsl, pipeline: OnceLock::new() })
-				}));
+				shared.extend(
+					crate::custom::paints_from(from)
+						.into_iter()
+						.map(|(label, wgsl)| {
+							Arc::new(CustomPaint { label, wgsl, pipeline: OnceLock::new() })
+						}),
+				);
 				shared.clone()
 			};
 			let defer = !eager || self.d3d11_warming();
@@ -1522,7 +1527,10 @@ impl Pipelines {
 	/// compile synchronously on first use.
 	#[cfg(windows)]
 	pub(crate) fn d3d11_warming(&self) -> bool {
-		self.warm.d3d11_warming.load(std::sync::atomic::Ordering::Acquire)
+		self
+			.warm
+			.d3d11_warming
+			.load(std::sync::atomic::Ordering::Acquire)
 	}
 
 	/// Whether `kind`'s filter pipeline can be used on this frame without
@@ -1745,7 +1753,11 @@ impl Pipelines {
 		for over in [false, true] {
 			if copy_missing(over) {
 				specs.push(Spec {
-					label:    if over { "stencil blit over" } else { "stencil blit" },
+					label:    if over {
+						"stencil blit over"
+					} else {
+						"stencil blit"
+					},
 					layout:   &self.filter_layout,
 					module:   &self.filter_module,
 					vs:       "vs_full",
@@ -1760,15 +1772,15 @@ impl Pipelines {
 		}
 		for (filter, module) in &custom_modules {
 			specs.push(Spec {
-				label:    filter.label,
-				layout:   &self.filter_layout,
+				label: filter.label,
+				layout: &self.filter_layout,
 				module,
-				vs:       "vs_full",
-				fs:       "fs_custom",
-				format:   TARGET_FORMAT,
-				blend:    None,
+				vs: "vs_full",
+				fs: "fs_custom",
+				format: TARGET_FORMAT,
+				blend: None,
 				topology: Topology::Triangles,
-				samples:  1,
+				samples: 1,
 				pathless: false,
 			});
 		}
@@ -1816,15 +1828,15 @@ impl Pipelines {
 			filter.pipeline.get_or_init(|| {
 				device.pipeline(
 					&Spec {
-						label:    filter.label,
-						layout:   &self.filter_layout,
+						label: filter.label,
+						layout: &self.filter_layout,
 						module,
-						vs:       "vs_full",
-						fs:       "fs_custom",
-						format:   TARGET_FORMAT,
-						blend:    None,
+						vs: "vs_full",
+						fs: "fs_custom",
+						format: TARGET_FORMAT,
+						blend: None,
 						topology: Topology::Triangles,
-						samples:  1,
+						samples: 1,
 						pathless: false,
 					}
 					.desc(),
@@ -1847,13 +1859,10 @@ impl Pipelines {
 		let blit = self.copy(device, TARGET_FORMAT, false, 1);
 		let over = self.copy(device, TARGET_FORMAT, true, 1);
 		for format in formats {
-			slot(&self.warm.copies, (format, 1, false))
-				.get_or_init(|| blit.d3d11_target(format, 1));
-			slot(&self.warm.copies, (format, 1, true))
-				.get_or_init(|| over.d3d11_target(format, 1));
+			slot(&self.warm.copies, (format, 1, false)).get_or_init(|| blit.d3d11_target(format, 1));
+			slot(&self.warm.copies, (format, 1, true)).get_or_init(|| over.d3d11_target(format, 1));
 			if format != TARGET_FORMAT {
-				slot(&self.warm.rasters, (format, 1))
-					.get_or_init(|| self.base.d3d11_target(format, 1));
+				slot(&self.warm.rasters, (format, 1)).get_or_init(|| self.base.d3d11_target(format, 1));
 			}
 		}
 		self
@@ -2024,14 +2033,17 @@ impl Pipelines {
 			// Paint kinds registered since the warm-up built it.
 			#[cfg(windows)]
 			if device.info().api == gpu::Api::Direct3D11 && samples == 1 {
-				let shared = {
-					let mut shared = self.warm.paints.lock();
-					let from = shared.len();
-					shared.extend(crate::custom::paints_from(from).into_iter().map(|(label, wgsl)| {
-						Arc::new(CustomPaint { label, wgsl, pipeline: OnceLock::new() })
-					}));
-					shared.clone()
-				};
+				let shared =
+					{
+						let mut shared = self.warm.paints.lock();
+						let from = shared.len();
+						shared.extend(crate::custom::paints_from(from).into_iter().map(
+							|(label, wgsl)| {
+								Arc::new(CustomPaint { label, wgsl, pipeline: OnceLock::new() })
+							},
+						));
+						shared.clone()
+					};
 				if self.d3d11_warming() {
 					raster.sync_d3d11_paints_ready(&shared);
 				} else {
@@ -2176,11 +2188,7 @@ impl Raster {
 			comp_mask: target(&self.comp_mask),
 			comp_plus: target(&self.comp_plus),
 			filter: target(&self.filter),
-			paints: self
-				.paints
-				.iter()
-				.map(|p| p.as_ref().map(target))
-				.collect(),
+			paints: self.paints.iter().map(|p| p.as_ref().map(target)).collect(),
 		}
 	}
 
@@ -3373,7 +3381,9 @@ impl Renderer {
 		self.finish_shown();
 		#[cfg(target_os = "macos")]
 		self.hand_back();
-		self.fragments.release_hidden(&self.sh, web_time::Instant::now());
+		self
+			.fragments
+			.release_hidden(&self.sh, web_time::Instant::now());
 		self.release_side_canvases();
 		let sh = shared_mut(&mut self.sh);
 		sh.recycler.clear();
@@ -3486,13 +3496,13 @@ impl Renderer {
 	/// drawn since the last present, an upload failed, or the surface
 	/// changed size or format since the draw.
 	///
-	/// On Android, macOS, Windows and Linux (Vulkan) the frame is shown ahead ([`SHOW_AHEAD`]),
-	/// unless it presents inside its Core Animation transaction: its passes
-	/// go to the renderer's courier thread, which submits them and presents
-	/// the drawable with them, while this returns [`Presented::Shown`] at
-	/// once. The frame ends (its canvases' targets go back to their pools)
-	/// when whatever this renderer does next that plans, submits or writes
-	/// waits for that: the next [`Self::draw`] or
+	/// On Android, macOS, Windows and Linux (Vulkan) the frame is shown ahead
+	/// ([`SHOW_AHEAD`]), unless it presents inside its Core Animation
+	/// transaction: its passes go to the renderer's courier thread, which
+	/// submits them and presents the drawable with them, while this returns
+	/// [`Presented::Shown`] at once. The frame ends (its canvases' targets go
+	/// back to their pools) when whatever this renderer does next that plans,
+	/// submits or writes waits for that: the next [`Self::draw`] or
 	/// present, an upload, a side render. So does the surface before it
 	/// hands out another drawable, reconfigures or drops. Until then the
 	/// caller's thread is free: the next frame's style, layout and paint
@@ -3677,7 +3687,10 @@ impl Renderer {
 	#[cfg(native)]
 	#[cfg_attr(
 		not(any(target_os = "macos", target_os = "ios", target_os = "linux")),
-		expect(clippy::missing_const_for_fn, reason = "macOS/iOS read layer state and Linux reads gpu.api()")
+		expect(
+			clippy::missing_const_for_fn,
+			reason = "macOS/iOS read layer state and Linux reads gpu.api()"
+		)
 	)]
 	fn shows_ahead(&self, gpu: &Gpu, surface: &Surface) -> bool {
 		SHOW_AHEAD
@@ -4779,13 +4792,15 @@ mod tests {
 		}
 		let paint = crate::register_paint(PaintDesc {
 			label:  "d3d11 phase2 deferred paint",
-			wgsl:   "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(0.0, 0.0, 1.0, 1.0); }"
+			wgsl:   "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(0.0, 0.0, \
+			         1.0, 1.0); }"
 				.into(),
 			encode: None,
 		});
 		let filter = crate::register_filter(FilterDesc {
 			label:   "d3d11 phase2 deferred filter",
-			wgsl:    "fn filter_main(q: vec2i, p: vec4f) -> vec4f { return vec4f(0.0, 1.0, 0.0, 1.0); }"
+			wgsl:    "fn filter_main(q: vec2i, p: vec4f) -> vec4f { return vec4f(0.0, 1.0, 0.0, \
+			          1.0); }"
 				.into(),
 			margin:  |_| 0.0,
 			passes:  1,
@@ -4822,7 +4837,8 @@ mod tests {
 
 		let before = gpu::PIPELINE_SERIAL.load(std::sync::atomic::Ordering::Relaxed);
 		let mut target = renderer.offscreen_target(&gpu.device, [8, 8], Format::Bgra8);
-		let placement = Placement { size: [8, 8], origin: None, format: Format::Bgra8, opaque: None };
+		let placement =
+			Placement { size: [8, 8], origin: None, format: Format::Bgra8, opaque: None };
 		renderer.draw_frame(
 			&gpu,
 			placement,

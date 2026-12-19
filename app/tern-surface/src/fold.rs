@@ -1859,10 +1859,7 @@ fn unmark(cx: &mut Cx<'_>, marked: &[String]) {
 /// creation to [`mount_head`] when its first block enters the window).
 fn draw_run(cx: &mut Cx<'_>, key: &str, run: Run) {
 	if !cx.st.transcript.folds.contains_key(key) {
-		cx.st
-			.transcript
-			.folds
-			.insert(key.to_owned(), Head::empty());
+		cx.st.transcript.folds.insert(key.to_owned(), Head::empty());
 	}
 	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
 		return;
@@ -1995,17 +1992,7 @@ fn build_dom(cx: &mut Cx<'_>, key: &str) -> HeadDom {
 		});
 	}
 	let more = More::build(cx, key);
-	HeadDom {
-		el,
-		counter,
-		label,
-		stat,
-		spot,
-		more,
-		shots,
-		drawn_header: None,
-		painted_all: None,
-	}
+	HeadDom { el, counter, label, stat, spot, more, shots, drawn_header: None, painted_all: None }
 }
 
 /// Freezes the requested run's changes when its review opens.

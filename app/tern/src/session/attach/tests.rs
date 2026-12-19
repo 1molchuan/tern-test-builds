@@ -743,7 +743,9 @@ fn a_compositor_placed_window_keeps_its_restore_size_without_a_screen_origin() {
 	assert!(s.set_window_place(size, None, Some(true)));
 	let saved = s.structure(LOCAL);
 	assert_eq!(saved.window_at, None);
-	s.attached.geometry.opens_at(saved.window, saved.window_at, saved.window_zoomed);
+	s.attached
+		.geometry
+		.opens_at(saved.window, saved.window_at, saved.window_zoomed);
 	assert_eq!(s.take_open_place(), Place { size: Some(size), at: None, zoomed: true });
 }
 
@@ -1647,13 +1649,13 @@ fn a_window_that_showed_a_remote_session_gets_one_here_only_if_that_host_fails()
 	// stays here.
 	let remote = tagged(host, 1);
 	s.spaces.push(Space {
-		id:     remote,
-		name:   String::from("work"),
-		key:    String::new(),
-		locked: false,
-		folded: false,
-		note:   None,
-		park:   Park::default(),
+		id:        remote,
+		name:      String::from("work"),
+		key:       String::new(),
+		locked:    false,
+		folded:    false,
+		note:      None,
+		park:      Park::default(),
 		protected: Vec::new(),
 	});
 	s.switch_space(remote);

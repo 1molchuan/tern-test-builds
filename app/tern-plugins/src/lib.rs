@@ -109,10 +109,16 @@ mod tests {
 		let mut seen = HashMap::new();
 		for (line, text) in super::TYPES.lines().enumerate() {
 			let text = text.trim_start();
-			let Some(rest) = text.strip_prefix("export type ").or_else(|| text.strip_prefix("type ")) else {
+			let Some(rest) = text
+				.strip_prefix("export type ")
+				.or_else(|| text.strip_prefix("type "))
+			else {
 				continue;
 			};
-			let name = rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default();
+			let name = rest
+				.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+				.next()
+				.unwrap_or_default();
 			if let Some(first) = seen.insert(name.to_owned(), line + 1) {
 				panic!("type {name} is declared at lines {first} and {}", line + 1);
 			}

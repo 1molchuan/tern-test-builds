@@ -769,14 +769,14 @@ fn panes_move_into_other_sessions_on_their_host_only() {
 	// Another host's session and tabs refuse it, with a toast.
 	let remote = hosts::tagged(1, 50);
 	s.spaces.push(Space {
-		id:     remote,
-		name:   String::from("far"),
-		key:    webdata::space_key(),
-		locked: false,
+		id:        remote,
+		name:      String::from("far"),
+		key:       webdata::space_key(),
+		locked:    false,
 		protected: Vec::new(),
-		folded: false,
-		note:   None,
-		park:   Park::default(),
+		folded:    false,
+		note:      None,
+		park:      Park::default(),
 	});
 	s.tabs
 		.push(Tab::alone(hosts::tagged(1, 51), remote, hosts::tagged(1, 52)));
@@ -939,14 +939,14 @@ fn moving_a_tab_rejects_missing_same_and_cross_host_destinations() {
 	let id = s.tab().unwrap().id;
 	let remote = hosts::tagged(1, 50);
 	s.spaces.push(Space {
-		id:     remote,
-		name:   String::from("remote"),
-		key:    webdata::space_key(),
-		locked: false,
+		id:        remote,
+		name:      String::from("remote"),
+		key:       webdata::space_key(),
+		locked:    false,
 		protected: Vec::new(),
-		folded: false,
-		note:   None,
-		park:   Park::default(),
+		folded:    false,
+		note:      None,
+		park:      Park::default(),
 	});
 	let before = s.tabs.clone();
 	assert!(!s.move_tab_to_space(id, s.space));

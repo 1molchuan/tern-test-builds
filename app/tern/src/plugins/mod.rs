@@ -16,10 +16,10 @@
 pub mod cli;
 pub(crate) mod css;
 #[cfg(native)]
+pub(crate) mod cx;
+#[cfg(native)]
 pub mod messages;
 pub mod notes;
-#[cfg(native)]
-pub(crate) mod cx;
 pub mod ops;
 #[cfg(native)]
 pub(crate) mod pending;

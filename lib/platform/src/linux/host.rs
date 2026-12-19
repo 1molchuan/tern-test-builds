@@ -288,7 +288,10 @@ impl Host {
 	/// restore. Wayland keeps ordinary toplevel positions private; the
 	/// origin in their frame is local, not the top left of a display.
 	pub fn can_position_window(&self) -> bool {
-		self.win.wayland().is_none_or(|w| w.screen_origin().is_some())
+		self
+			.win
+			.wayland()
+			.is_none_or(|w| w.screen_origin().is_some())
 	}
 
 	/// While the window is maximized (not in full screen), where it restores

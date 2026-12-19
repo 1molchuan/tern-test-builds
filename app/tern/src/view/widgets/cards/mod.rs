@@ -760,7 +760,11 @@ fn sections(rows: &[CardRow]) -> Vec<Vec<Item<'_>>> {
 	let mut sections: Vec<Vec<Item<'_>>> = Vec::new();
 	for (i, row) in rows.iter().enumerate() {
 		let ordinal = rows[..i].iter().filter(|prev| prev.id == row.id).count();
-		let (bars, marks) = row.chart.as_ref().map(CardChart::places).unwrap_or_default();
+		let (bars, marks) = row
+			.chart
+			.as_ref()
+			.map(CardChart::places)
+			.unwrap_or_default();
 		let item = Item { key: (row.id.clone(), ordinal), row, bars, marks };
 		match sections.last_mut() {
 			Some(section) if !row.heading => section.push(item),

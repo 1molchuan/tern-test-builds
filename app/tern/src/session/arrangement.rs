@@ -1046,14 +1046,14 @@ mod tests {
 		// A session opened since parks a pane the snapshot had in a tab.
 		let other = s.id_on(hosts::LOCAL);
 		s.spaces.push(Space {
-			id:     other,
-			name:   String::from("other"),
-			key:    crate::session::webdata::space_key(),
-			locked: false,
+			id:        other,
+			name:      String::from("other"),
+			key:       crate::session::webdata::space_key(),
+			locked:    false,
 			protected: Vec::new(),
-			folded: false,
-			note:   None,
-			park:   Park::default(),
+			folded:    false,
+			note:      None,
+			park:      Park::default(),
 		});
 		assert!(s.move_pane_to_space(panes[2], other));
 		assert!(s.park_pane(panes[2]));
@@ -1302,14 +1302,14 @@ mod tests {
 		let remote = hosts::tagged(1, 50);
 		let pane = hosts::tagged(1, 52);
 		s.spaces.push(Space {
-			id:     remote,
-			name:   String::from("far"),
-			key:    crate::session::webdata::space_key(),
-			locked: false,
+			id:        remote,
+			name:      String::from("far"),
+			key:       crate::session::webdata::space_key(),
+			locked:    false,
 			protected: Vec::new(),
-			folded: false,
-			note:   None,
-			park:   Park::default(),
+			folded:    false,
+			note:      None,
+			park:      Park::default(),
 		});
 		s.tabs.push(Tab::alone(hosts::tagged(1, 51), remote, pane));
 		let before = s.snapshot();

@@ -105,8 +105,8 @@ mod window;
 #[cfg(feature = "webview")]
 pub mod wpe;
 
-pub(crate) use host::QueuedCommand;
 pub use clipboard::GeneralClipboard;
+pub(crate) use host::QueuedCommand;
 pub use host::{Host, Proxy, Window};
 pub use keyboard::keyboard_layout;
 use objc2::{ClassType as _, msg_send, rc::Retained};

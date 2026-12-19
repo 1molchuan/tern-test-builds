@@ -126,8 +126,11 @@ impl Completion {
 			let canonical;
 			if let Some(skill) = query.strip_prefix("ck-")
 				&& !commands.iter().any(|(name, _)| name.starts_with(query))
-				&& commands.iter().any(|(name, _)| name.strip_prefix("ck:").is_some_and(|s| s.starts_with(skill)))
-			{
+				&& commands.iter().any(|(name, _)| {
+					name
+						.strip_prefix("ck:")
+						.is_some_and(|s| s.starts_with(skill))
+				}) {
 				canonical = format!("ck:{skill}");
 				query = &canonical;
 			}
@@ -368,7 +371,8 @@ mod tests {
 		let composer = composer("/ck-co");
 		completion.update(&composer, &[], &[], &mut Files::default(), Path::new("/"));
 		assert!(!completion.is_open(), "the agent listed nothing yet");
-		let commands = [("ck:cook".to_owned(), "Cook".to_owned()), ("cost".to_owned(), String::new())];
+		let commands =
+			[("ck:cook".to_owned(), "Cook".to_owned()), ("cost".to_owned(), String::new())];
 		completion.commands_changed();
 		completion.update(&composer, &commands, &[], &mut Files::default(), Path::new("/"));
 		assert_eq!(completion.rows.first().map(|r| r.label.as_str()), Some("ck:cook"));

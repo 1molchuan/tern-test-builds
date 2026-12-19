@@ -108,7 +108,10 @@ fn a_tap_on_interactive_console_output_keeps_the_keyboard_input_focused() {
 	}
 	run(&mut session, "wait 300");
 	let ui = &session.app().ui;
-	assert!(ui.focused().is_some_and(|node| ui.has_class(node, "tv-input")));
+	assert!(
+		ui.focused()
+			.is_some_and(|node| ui.has_class(node, "tv-input"))
+	);
 }
 
 #[test]

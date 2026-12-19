@@ -159,9 +159,8 @@ mod tests {
 			systemd_cgroup(unified),
 			Some("/user.slice/user-1000.slice/user@1000.service/app.slice/a.scope")
 		);
-		let legacy = "12:cpu,cpuacct:/user.slice\n\
-			1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/b.scope\n\
-			0::/\n";
+		let legacy = "12:cpu,cpuacct:/user.slice\n1:name=systemd:/user.slice/user-1000.slice/user@\
+		              1000.service/app.slice/b.scope\n0::/\n";
 		assert_eq!(
 			systemd_cgroup(legacy),
 			Some("/user.slice/user-1000.slice/user@1000.service/app.slice/b.scope")

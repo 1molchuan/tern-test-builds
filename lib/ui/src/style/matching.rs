@@ -1954,9 +1954,15 @@ impl AncestorDeps {
 			if run_beside && let Some(parent) = parent {
 				// The siblings `x` is within `span` `+` steps of; with a
 				// matching `~` anchor or positional test, every earlier one.
-				let far = self
-					.has_beside
-					.far_may_apply(doc, &self.has_args, node, change, level, leaf, &mut below);
+				let far = self.has_beside.far_may_apply(
+					doc,
+					&self.has_args,
+					node,
+					change,
+					level,
+					leaf,
+					&mut below,
+				);
 				let near = if self.has_beside.positional || far {
 					usize::MAX
 				} else {
@@ -1970,7 +1976,8 @@ impl AncestorDeps {
 						.index
 						.filter(|&i| level == 0 && siblings.get(i) == Some(&x))
 						.or_else(|| {
-							if !(level == 0 && self.has_beside.positional) && siblings.first() == Some(&x) {
+							if !(level == 0 && self.has_beside.positional) && siblings.first() == Some(&x)
+							{
 								None
 							} else {
 								siblings.iter().rposition(|&c| c == x)

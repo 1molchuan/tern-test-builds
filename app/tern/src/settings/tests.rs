@@ -2,7 +2,8 @@ use super::*;
 
 #[test]
 fn key_row_preserves_order_and_ignores_unknown_and_duplicate_keys() {
-	let row = serde_json::json!({"key_row":["paste","ctrl","paste",null,"other","hide_keyboard","enter"]});
+	let row =
+		serde_json::json!({"key_row":["paste","ctrl","paste",null,"other","hide_keyboard","enter"]});
 	let settings: Settings = serde_json::from_value(row).expect("a partial key row");
 	assert_eq!(settings.key_row, [RowKey::Paste, RowKey::Ctrl, RowKey::HideKeyboard, RowKey::Enter]);
 	assert_eq!(
@@ -16,7 +17,13 @@ fn key_row_missing_or_unusable_restores_the_built_in_keys() {
 	for json in [r#"{}"#, r#"{"key_row":[]}"#, r#"{"key_row":["other"]}"#, r#"{"key_row":false}"#] {
 		let settings: Settings = serde_json::from_str(json).expect("settings still load");
 		assert_eq!(settings.key_row, RowKey::ALL);
-		assert!(settings.changes().expect("settings diff").get("key_row").is_none());
+		assert!(
+			settings
+				.changes()
+				.expect("settings diff")
+				.get("key_row")
+				.is_none()
+		);
 	}
 }
 
@@ -584,12 +591,16 @@ fn local_state_migrates_without_moving_preferences_or_unknown_fields() {
 	let dir = tempfile::tempdir().unwrap();
 	let config = dir.path().join(FILE);
 	let state = dir.path().join("state.json");
-	std::fs::write(&config, br#"{
+	std::fs::write(
+		&config,
+		br#"{
 		"tabs_width": 294, "park_pile": 0.75, "font_size": 17,
 		"file_tree": {"width": 321, "open": true, "hidden": false},
 		"git": {"inspector_width": 410, "message_column_width": 540, "future": true},
 		"sqlite": {"last_dir": "/data", "max_recent": 8}
-	}"#).unwrap();
+	}"#,
+	)
+	.unwrap();
 	std::fs::write(&state, br#"{"future":42,"font_size":22}"#).unwrap();
 	let mut settings = Settings::load_from(dir.path());
 	assert_eq!(settings.tabs_width, Some(294));
@@ -598,10 +609,13 @@ fn local_state_migrates_without_moving_preferences_or_unknown_fields() {
 	assert!((settings.git.inspector_width - 410.0).abs() < f32::EPSILON);
 	assert_eq!(settings.sqlite.last_dir, "/data");
 	let json = |file: &Path| serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap();
-	assert_eq!(json(&config), serde_json::json!({
-		"font_size": 17, "file_tree": {"hidden": false}, "git": {"future": true},
-		"sqlite": {"max_recent": 8}
-	}));
+	assert_eq!(
+		json(&config),
+		serde_json::json!({
+			"font_size": 17, "file_tree": {"hidden": false}, "git": {"future": true},
+			"sqlite": {"max_recent": 8}
+		})
+	);
 	assert_eq!(json(&state)["git"]["message_column_width"], 540);
 	assert_eq!(json(&state)["park_pile"], 0.75);
 	let before = std::fs::read(&config).unwrap();
@@ -624,8 +638,10 @@ fn local_state_changes_leave_a_linked_dotfile_untouched_after_migration() {
 	std::fs::write(&target, br#"{"tabs_width":290,"font_size":17}"#).unwrap();
 	let mut settings = Settings::load_from(dir.path());
 	assert_eq!(std::fs::read_link(&config).unwrap(), Path::new("dotfile.json"));
-	assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&target).unwrap()).unwrap(),
-		serde_json::json!({"font_size": 17}));
+	assert_eq!(
+		serde_json::from_slice::<Value>(&std::fs::read(&target).unwrap()).unwrap(),
+		serde_json::json!({"font_size": 17})
+	);
 	let custom = "{ \"font_size\":17 }\n";
 	std::fs::write(&target, custom).unwrap();
 	settings.tabs_width = Some(370);
@@ -641,7 +657,10 @@ fn model_roles_keep_their_case_across_settings_saves() {
 	let mut settings = Settings::default();
 	#[cfg(desktop)]
 	{
-		use crate::{session::Session, view::{Tern, prefs}};
+		use crate::{
+			session::Session,
+			view::{Tern, prefs},
+		};
 		let mut app = Tern::new(Session::new(settings, dir.path().to_owned(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
@@ -650,7 +669,8 @@ fn model_roles_keep_their_case_across_settings_saves() {
 		// Settings › Files & Editor › Prediction model.
 		let input = app.ui.query_all("input[placeholder='@smol']").unwrap()[0];
 		app.ui.focus(input);
-		app.ui.handle_input(stencil_ui::InputEvent::Text("@Prediction".into()));
+		app.ui
+			.handle_input(stencil_ui::InputEvent::Text("@Prediction".into()));
 		prefs::close(&mut app);
 		settings = app.session.settings.clone();
 	}

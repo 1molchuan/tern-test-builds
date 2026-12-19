@@ -16,7 +16,8 @@
 //!   thoughts send their `age` from it, Tern clocks them after.
 //! - `cx.logo` is the blob id of the welcome logo: upload
 //!   [`welcome::logo_svg`]'s bytes as `image/svg+xml`.
-//! - Every user card offers Edit (`Action::Edit(index)`, the app rewinds to it).
+//! - Every user card offers Edit (`Action::Edit(index)`, the app rewinds to
+//!   it).
 //! - Handlers send `Msg::Transcript(Action)`: a tool fold
 //!   (`Transcript::toggle`), the user card's Copy (`Transcript::user_text`,
 //!   then OSC 52) and Edit, and card buttons.

@@ -476,7 +476,11 @@ mod lua {
 				.collect::<Result<Vec<_>, _>>()?,
 			other => return Err(format!("`actions` is a list, not a {}", other.type_name())),
 		};
-		let max = if tabs { CARD_TABS_MAX } else { CARD_ACTIONS_MAX };
+		let max = if tabs {
+			CARD_TABS_MAX
+		} else {
+			CARD_ACTIONS_MAX
+		};
 		if actions.len() > max {
 			return Err(format!("{} buttons (at most {max})", actions.len()));
 		}
@@ -539,8 +543,9 @@ mod lua {
 				Value::Table(bar) => {
 					let value = bar.get::<Value>("value").map_err(|e| e.to_string())?;
 					ChartBar {
-						value: lua_number(&value)
-							.ok_or_else(|| format!("chart `{key}` entry {} has no number `value`", at + 1))?,
+						value: lua_number(&value).ok_or_else(|| {
+							format!("chart `{key}` entry {} has no number `value`", at + 1)
+						})?,
 						label: opt_text(&bar, "label", CARD_TEXT_MAX)?,
 						title: opt_text(&bar, "title", CARD_TEXT_MAX)?,
 						tone:  opt_text(&bar, "tone", CARD_ID_MAX)?,
@@ -693,11 +698,11 @@ mod tests {
 		.unwrap();
 		assert_eq!(v.card, vec![
 			CardRow {
-				id:      Some("web".into()),
-				label:   Some("web".into()),
-				text:    "http://localhost:3000".into(),
-				href:    Some("http://localhost:3000".into()),
-				tone:    Some("ok".into()),
+				id: Some("web".into()),
+				label: Some("web".into()),
+				text: "http://localhost:3000".into(),
+				href: Some("http://localhost:3000".into()),
+				tone: Some("ok".into()),
 				actions: vec![CardButton {
 					id: "stop".into(),
 					label: "Stop".into(),
@@ -834,10 +839,7 @@ mod tests {
 		};
 		assert_eq!(chart.places().0, [0.25, 1.0, 0.0, 0.0]);
 		// Nothing above the floor: every bar a stub.
-		let flat = CardChart {
-			series: vec![ChartBar::default(); 2],
-			..CardChart::default()
-		};
+		let flat = CardChart { series: vec![ChartBar::default(); 2], ..CardChart::default() };
 		assert_eq!(flat.places().0, [0.0, 0.0]);
 	}
 

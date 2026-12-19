@@ -198,7 +198,12 @@ impl App {
 			Event::Request { id, method, params } => self.agent_request(ui, id, &method, &params),
 			Event::Notification { method, params } => self.agent_notification(ui, &method, &params),
 			Event::AuthStatus(status) => {
-				if self.sign_in.account.as_ref().is_some_and(|old| *old != status) {
+				if self
+					.sign_in
+					.account
+					.as_ref()
+					.is_some_and(|old| *old != status)
+				{
 					self.transcript.session.limits = transcript::Limits::default();
 				}
 				self.sign_in.account = Some(status);

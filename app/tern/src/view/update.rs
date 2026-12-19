@@ -751,7 +751,8 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 			if on {
 				"Tern installs downloaded updates when you quit."
 			} else {
-				"Choose Check for updates to download a new build, then Restart to update to install it."
+				"Choose Check for updates to download a new build, then Restart to update to install \
+				 it."
 			}
 		}),
 		|s| s.auto_update,
@@ -768,7 +769,8 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 			if on {
 				"Tern installs new builds of omp, ovnfs and ABKit as it finds them."
 			} else {
-				"Tern still manages these tools. Choose Check for updates in a tool’s section to install a new build."
+				"Tern still manages these tools. Choose Check for updates in a tool’s section to \
+				 install a new build."
 			}
 		}),
 		|s| s.update_tools,
@@ -1101,7 +1103,9 @@ mod tests {
 		app.desktop.update.installing = Some(outcome);
 		installed(&mut app);
 		assert!(!app.quit && app.desktop.update.installing.is_some(), "still installing");
-		done.send(Err(String::from("Access is denied. (os error 5)"))).unwrap();
+		done
+			.send(Err(String::from("Access is denied. (os error 5)")))
+			.unwrap();
 		installed(&mut app);
 		assert!(!app.quit && app.desktop.update.relaunch.is_none(), "the failed install stays");
 		assert!(app.desktop.update.installing.is_none(), "Restart to Update can try again");

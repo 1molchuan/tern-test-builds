@@ -31,7 +31,9 @@ fn cjk_symbols_and_text_use_the_drawable_fallback() {
 	}
 	for formula in ["中", r"\text{中}"] {
 		let bx = hlist(formula, DISPLAY);
-		assert!(matches!(&bx.items[..], [Item::Fallback { outline, .. }] if !outline.path.is_empty()));
+		assert!(
+			matches!(&bx.items[..], [Item::Fallback { outline, .. }] if !outline.path.is_empty())
+		);
 		assert!(bx.width > 0.0 && bx.height > 0.0);
 	}
 }

@@ -38,12 +38,12 @@
 //!   distributed and `NSApplication` notifications, idle time comes from
 //!   `CGEventSource` (a windowless process's, [`user_idle`], from the `IOKit`
 //!   HID system's `HIDIdleTime`), and `IOKit` power assertions keep the system
-//!   or display awake. A listen-only `CGEventTap` reports key downs and
-//!   scrolls anywhere (`Host::set_input_monitor`, Input Monitoring),
-//!   [`permission`] reads the privacy permissions macOS tells (Accessibility,
-//!   Input Monitoring, Full Disk Access) and [`request_permission`] prompts
-//!   (those two, Local Network). Linux's and Windows' counterparts are
-//!   described below; iOS and the web have none of these.
+//!   or display awake. A listen-only `CGEventTap` reports key downs and scrolls
+//!   anywhere (`Host::set_input_monitor`, Input Monitoring), [`permission`]
+//!   reads the privacy permissions macOS tells (Accessibility, Input
+//!   Monitoring, Full Disk Access) and [`request_permission`] prompts (those
+//!   two, Local Network). Linux's and Windows' counterparts are described
+//!   below; iOS and the web have none of these.
 //! - iOS: [`run`] hands the app to `UIApplicationMain`; the scene's one window
 //!   shows the app's `CAMetalLayer`-backed view inside the safe area and above
 //!   the software keyboard. Fingers and Apple Pencil are touch and pen pointers

@@ -93,7 +93,10 @@ impl Source {
 			return Err(mlua::Error::runtime("UI source budget exceeded"));
 		}
 		if self.modules.len() > crate::catalog::MODULE_LIMIT
-			|| !self.modules.keys().all(|k| crate::catalog::module_name_ok(k))
+			|| !self
+				.modules
+				.keys()
+				.all(|k| crate::catalog::module_name_ok(k))
 		{
 			return Err(mlua::Error::runtime("invalid UI module set"));
 		}

@@ -786,7 +786,10 @@ fn request_edits(app: &mut Tern, id: u64) {
 	}
 	comments.sort_by(|a, b| {
 		a.path.cmp(&b.path).then_with(|| {
-			a.lines.as_ref().map(|l| l.start).cmp(&b.lines.as_ref().map(|l| l.start))
+			a.lines
+				.as_ref()
+				.map(|l| l.start)
+				.cmp(&b.lines.as_ref().map(|l| l.start))
 		})
 	});
 	let what = match &source {
@@ -843,12 +846,12 @@ fn edits_prompt(what: &str, comments: &[reviews::Comment], root: &Place, cwd: &P
 fn whole_file_review_prompt() {
 	let root = Place::local("/repo".into());
 	let comment = reviews::Comment {
-		id: 1,
+		id:     1,
 		source: reviews::Source::Worktree,
-		path: "logo.png".into(),
-		lines: None,
-		text: "Use a transparent background".into(),
-		at: 1,
+		path:   "logo.png".into(),
+		lines:  None,
+		text:   "Use a transparent background".into(),
+		at:     1,
 	};
 	let saved = serde_json::to_string(&comment).unwrap();
 	let restored = serde_json::from_str(&saved).unwrap();

@@ -207,7 +207,11 @@ mod tests {
 
 		/// What pane `id`'s program received since last asked.
 		fn sent(&self, id: u64) -> String {
-			let (_, rx) = self.input.iter().find(|(pane, _)| *pane == id).expect("a program");
+			let (_, rx) = self
+				.input
+				.iter()
+				.find(|(pane, _)| *pane == id)
+				.expect("a program");
 			String::from_utf8(rx.drain().flatten().collect()).expect("UTF-8")
 		}
 

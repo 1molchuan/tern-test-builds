@@ -2420,10 +2420,12 @@ exit
 			.filter_map(|s| s.split_once('\x07').map(|(mark, _)| mark))
 			.filter(|m| m.starts_with("C;") || m.starts_with("D;"))
 			.collect();
-		assert_eq!(
-			marks,
-			[r"C;cmdline=ll;cmdline_expanded=echo\ listing", "D;0", r"C;cmdline=echo\ second", "D;7"]
-		);
+		assert_eq!(marks, [
+			r"C;cmdline=ll;cmdline_expanded=echo\ listing",
+			"D;0",
+			r"C;cmdline=echo\ second",
+			"D;7"
+		]);
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&integration);
 	}

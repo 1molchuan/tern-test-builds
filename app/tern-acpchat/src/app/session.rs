@@ -156,12 +156,16 @@ pub(super) fn saved_model(
 	}
 	let old = legacy.and_then(|models| legacy_find(models, saved));
 	let label = old.map_or(saved, |m| m.name.as_str());
-	if let Some((name, level)) = label.strip_suffix(')').and_then(|s| s.rsplit_once(" ("))
+	if let Some((name, level)) = label
+		.strip_suffix(')')
+		.and_then(|s| s.rsplit_once(" ("))
 		.or_else(|| saved.rsplit_once('-'))
 		&& let Some((id, value, current)) = config_pick(config, &Model, name)
-		&& let Some((_, effort, same)) = config_pick(config, &ThoughtLevel, &level.to_ascii_lowercase())
+		&& let Some((_, effort, same)) =
+			config_pick(config, &ThoughtLevel, &level.to_ascii_lowercase())
 	{
-		return (!(current && same)).then_some((overlay::ModelChoice::Config(id, value), Some(effort)));
+		return (!(current && same))
+			.then_some((overlay::ModelChoice::Config(id, value), Some(effort)));
 	}
 	let old = old?;
 	(old.id != legacy?.current).then(|| (overlay::ModelChoice::Legacy(old.id.clone()), None))

@@ -26,15 +26,15 @@ fn error(e: impl std::fmt::Display) -> AvError {
 
 pub(super) struct Decoder {
 	// Release the codec before its output surface.
-	codec: MediaCodec,
-	reader: ImageReader,
-	ready: flume::Receiver<()>,
+	codec:       MediaCodec,
+	reader:      ImageReader,
+	ready:       flume::Receiver<()>,
 	length_size: usize,
-	bt709: bool,
-	full_range: bool,
-	finishing: bool,
-	ended: bool,
-	frames: VecDeque<RgbaFrame>,
+	bt709:       bool,
+	full_range:  bool,
+	finishing:   bool,
+	ended:       bool,
+	frames:      VecDeque<RgbaFrame>,
 }
 
 impl Decoder {
@@ -69,7 +69,9 @@ impl Decoder {
 		let window = reader.window().map_err(error)?;
 		let codec = MediaCodec::from_decoder_type("video/avc")
 			.ok_or_else(|| error("no AVC decoder installed"))?;
-		codec.configure(&format, Some(&window), MediaCodecDirection::Decoder).map_err(error)?;
+		codec
+			.configure(&format, Some(&window), MediaCodecDirection::Decoder)
+			.map_err(error)?;
 		codec.start().map_err(error)?;
 		Ok(Self {
 			codec,
@@ -115,11 +117,18 @@ impl Decoder {
 		// An output buffer may need releasing before another input is available.
 		let start = std::time::Instant::now();
 		loop {
-			match self.codec.dequeue_input_buffer(Duration::from_millis(1)).map_err(error)? {
+			match self
+				.codec
+				.dequeue_input_buffer(Duration::from_millis(1))
+				.map_err(error)?
+			{
 				Input::Buffer(mut buffer) => {
 					let len = avc::write_sample(data, self.length_size, buffer.buffer_mut())
 						.ok_or_else(|| error("invalid or oversized AVC sample"))?;
-					return self.codec.queue_input_buffer(buffer, 0, len, pts, flags).map_err(error);
+					return self
+						.codec
+						.queue_input_buffer(buffer, 0, len, pts, flags)
+						.map_err(error);
 				},
 				Input::TryAgainLater => {},
 			}
@@ -147,14 +156,21 @@ impl Decoder {
 					let info = *buffer.info();
 					self.ended = info.flags() & EOS != 0;
 					let render = info.size() > 0;
-					self.codec.release_output_buffer(buffer, render).map_err(error)?;
+					self
+						.codec
+						.release_output_buffer(buffer, render)
+						.map_err(error)?;
 					if render {
 						self.ready.recv_timeout(WAIT).map_err(error)?;
-						let AcquireResult::Image(image) = self.reader.acquire_next_image().map_err(error)? else {
+						let AcquireResult::Image(image) =
+							self.reader.acquire_next_image().map_err(error)?
+						else {
 							return Err(error("decoder output image unavailable"));
 						};
 						let pts = info.presentation_time_us() as f64 / 1e6;
-						self.frames.push_back(frame(&image, pts, self.bt709, self.full_range)?);
+						self
+							.frames
+							.push_back(frame(&image, pts, self.bt709, self.full_range)?);
 					}
 					return Ok(());
 				},
@@ -174,7 +190,17 @@ fn frame(image: &Image, pts_secs: f64, bt709: bool, full: bool) -> Result<RgbaFr
 	let (u, us) = plane(image, 1, origin, 2, uv_pixel)?;
 	let (v, vs) = plane(image, 2, origin, 2, uv_pixel)?;
 	let pixels = yuv420_8bit_to_rgba8(
-		width as usize, height as usize, uv_pixel, bt709, full, y, ys, u, us, v, vs,
+		width as usize,
+		height as usize,
+		uv_pixel,
+		bt709,
+		full,
+		y,
+		ys,
+		u,
+		us,
+		v,
+		vs,
 	)?;
 	Ok(RgbaFrame { width, height, pixels: pixels.into(), pts_secs })
 }

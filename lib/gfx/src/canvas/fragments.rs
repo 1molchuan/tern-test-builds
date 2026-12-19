@@ -799,36 +799,36 @@ impl Shown {
 #[derive(Debug, Default)]
 pub struct Rendered {
 	/// How to open a serial recorder after the last one was cut.
-	pub(super) encoding:      Encoding,
+	pub(super) encoding:          Encoding,
 	/// Recorders in submission order (children first): each level's worker
 	/// recorders after the caller's recorder for the levels below.
-	pub(crate) closed:        Vec<gpu::Commands>,
+	pub(crate) closed:            Vec<gpu::Commands>,
 	/// The recorder the canvases rendered on the caller's thread since the
 	/// last of `closed` recorded into: left open for the frame's own canvas
 	/// ([`Self::take_commands`]), submitted last.
-	pub(crate) open:          Option<gpu::Commands>,
+	pub(crate) open:              Option<gpu::Commands>,
 	/// What every fragment canvas publishes now that these rendered
 	/// ([`Self::take_views`]; `None` when none did).
-	pub(super) views:         Option<FragViews>,
+	pub(super) views:             Option<FragViews>,
 	/// The canvases the present pass draws over the frame's own, which
 	/// planned without them ([`Schedule::pieces`]); `None` when that canvas
 	/// composites every fragment itself.
-	pub(crate) pieces:        Option<Vec<Piece>>,
+	pub(crate) pieces:            Option<Vec<Piece>>,
 	/// The fragments rendered, children before their parents.
-	pub(crate) planned:       Vec<FragmentId>,
+	pub(crate) planned:           Vec<FragmentId>,
 	/// Of those, the ones that replayed their last plan
 	/// ([`Canvas::replay_plan`]).
-	pub(crate) replayed:      u32,
+	pub(crate) replayed:          u32,
 	/// Targets created by the fragment canvases.
-	pub(crate) created:       u32,
+	pub(crate) created:           u32,
 	/// Backdrop results recomputed by the fragment canvases.
-	pub(crate) backdrops:     u32,
+	pub(crate) backdrops:         u32,
 	/// Render passes they began.
-	pub(crate) passes:        u32,
+	pub(crate) passes:            u32,
 	/// Instanced draws they issued.
-	pub(crate) draws:         u32,
+	pub(crate) draws:             u32,
 	/// The frame's start timestamp was written by one of them.
-	pub(crate) stamped:       bool,
+	pub(crate) stamped:           bool,
 	/// A canvas could not write all of its frame streams.
 	pub(crate) upload_failed:     bool,
 	/// At least one fragment canvas skipped a still-compiling Direct3D 11

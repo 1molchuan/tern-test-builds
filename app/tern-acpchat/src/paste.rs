@@ -269,6 +269,9 @@ mod tests {
 			.iter()
 			.flat_map(|p| paste.feed(p.as_bytes()))
 			.collect();
-		assert_eq!(steps, [PasteStep::Image(Attachment::new(b"\x89PNG".to_vec(), "image/png".into()))]);
+		assert_eq!(steps, [PasteStep::Image(Attachment::new(
+			b"\x89PNG".to_vec(),
+			"image/png".into()
+		))]);
 	}
 }

@@ -1252,7 +1252,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		.get::<Ed>()
 		.and_then(|ed| ed.unsent.as_ref())
 		.map(|u| u.draft.clone());
-	let text = unsent.as_ref().map_or_else(|| node.text(), |d| d.text.as_str());
+	let text = unsent
+		.as_ref()
+		.map_or_else(|| node.text(), |d| d.text.as_str());
 	let readonly = p.flag("readonly");
 	let placeholder = p.text("placeholder");
 	let placeholder_text = text::plain(&placeholder);

@@ -1488,7 +1488,11 @@ fn fork_points_name_the_last_message_with_its_fingerprint_and_occurrence() {
 	let nodes = render(&t);
 	for entry in [0, 2, 4, 10] {
 		let card = at(&nodes, &format!("main.e{}", t.items()[entry].id)).expect("the card");
-		assert!(with_role(card, "omp.user.tool").iter().any(|b| b.props()["key"] == "edit"));
+		assert!(
+			with_role(card, "omp.user.tool")
+				.iter()
+				.any(|b| b.props()["key"] == "edit")
+		);
 	}
 }
 

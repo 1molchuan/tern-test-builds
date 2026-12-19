@@ -571,8 +571,7 @@ impl CodeView {
 	/// wheel's remaining distance relative to it, not to the old rows.
 	pub(super) fn rebase_wheel(&mut self) {
 		if self.scroll.wheel_y.active() {
-			self.scroll.wheel_target_y =
-				self.scroll.wheel_y.target(self.offset(), self.max_offset());
+			self.scroll.wheel_target_y = self.scroll.wheel_y.target(self.offset(), self.max_offset());
 		}
 	}
 

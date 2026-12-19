@@ -656,8 +656,8 @@ fn ui_source(
 /// Why UI entry `name` does not fit [`crate::replica::SOURCE_LIMIT`].
 fn over_source_limit(name: &str) -> String {
 	format!(
-		"ui.{name}: its entry, modules and messages are over the {}-byte UI source limit \
-		 (comments count)",
+		"ui.{name}: its entry, modules and messages are over the {}-byte UI source limit (comments \
+		 count)",
 		crate::replica::SOURCE_LIMIT
 	)
 }

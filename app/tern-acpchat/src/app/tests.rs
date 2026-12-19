@@ -20,7 +20,8 @@ use super::{
 	render::{legacy_current, placeholder},
 	requests::{Cancel, Scope, Sheet, withdrawn_error},
 	session::{
-		config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model, usable_dirs,
+		config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model,
+		usable_dirs,
 	},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
@@ -411,9 +412,12 @@ fn saved_antigravity_model_resolves_orchestrators_and_separate_effort() {
 		"options":[{"value":"neon","name":"Gemini Neon"},{"value":"orch","name":"Orchestrator (Neon)"}]},
 		{"id":"level","name":"Effort","category":"thought_level","type":"select","currentValue":"low",
 		"options":[{"value":"xhigh","name":"Extra"},{"value":"low","name":"Low"}]}
-	])).expect("options");
+	]))
+	.expect("options");
 	let pick = |s: &str| saved_model(&config, None, s);
-	assert!(matches!(pick(&saved), Some((crate::overlay::ModelChoice::Config(_, id), None)) if &*id.0 == "orch"));
+	assert!(
+		matches!(pick(&saved), Some((crate::overlay::ModelChoice::Config(_, id), None)) if &*id.0 == "orch")
+	);
 	assert!(matches!(pick("Gemini Neon (XHigh)"), Some((_, Some(id))) if &*id.0 == "xhigh"));
 	assert!(pick("Gemini Neon (Low)").is_none());
 	assert!(pick("Retired").is_none());

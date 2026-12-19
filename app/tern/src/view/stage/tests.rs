@@ -1289,7 +1289,16 @@ fn shrinking_grid_resizes_once_when_the_split_lands() {
 	frame_at(&mut app, 0.0);
 	frame_at(&mut app, 1000.0);
 	let id = app.session.focus_id().unwrap();
-	let cols = |app: &Tern| app.session.pane(id).unwrap().term.as_ref().unwrap().screen().cols();
+	let cols = |app: &Tern| {
+		app.session
+			.pane(id)
+			.unwrap()
+			.term
+			.as_ref()
+			.unwrap()
+			.screen()
+			.cols()
+	};
 	let initial = cols(&app);
 	app.session.split(crate::layout::Axis::Row);
 	app.render();

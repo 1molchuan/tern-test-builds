@@ -62,7 +62,8 @@ fn select_word(pane: &mut Pane, el: NodeId) {
 
 /// The note outputs the view queued since the last take.
 fn note_outputs(pane: &mut Pane) -> Vec<(String, NoteAct)> {
-	pane.view
+	pane
+		.view
 		.take()
 		.into_iter()
 		.filter_map(|out| match out {
@@ -150,7 +151,9 @@ fn a_note_marks_its_range_and_follows_a_rewrap() {
 	let mut pane = chat(&markdown);
 	let from = markdown.find("target").expect("in the source");
 	let range = TextRange { node: "m".into(), from, to: from + 6, of: Of::Source };
-	pane.view.set_notes(&mut pane.app.ui, vec![note("t1", vec![range], None)]);
+	pane
+		.view
+		.set_notes(&mut pane.app.ui, vec![note("t1", vec![range], None)]);
 	pane.sync();
 	let m = pane.el("m").expect("drawn");
 	let target = holding(&pane, m, "target");
@@ -186,14 +189,16 @@ fn a_note_marks_every_line_it_spans_and_skips_what_is_not_drawn() {
 	pane.app.ui.set_viewport(240.0, 600.0, 1.0);
 	pane.main(&[json!({"id": "t", "k": "text", "p": {
 		"text": "one two three four five six seven eight nine ten eleven twelve"}})]);
-	let ranges = vec![
-		TextRange { node: "t".into(), from: 0, to: 10_000, of: Of::Drawn },
-		TextRange { node: "gone".into(), from: 0, to: 4, of: Of::Drawn },
-	];
-	pane.view.set_notes(&mut pane.app.ui, vec![Note {
-		look: Look::Underline,
-		..note("u", ranges, None)
-	}]);
+	let ranges =
+		vec![TextRange { node: "t".into(), from: 0, to: 10_000, of: Of::Drawn }, TextRange {
+			node: "gone".into(),
+			from: 0,
+			to:   4,
+			of:   Of::Drawn,
+		}];
+	pane
+		.view
+		.set_notes(&mut pane.app.ui, vec![Note { look: Look::Underline, ..note("u", ranges, None) }]);
 	pane.sync();
 	let drawn = marks(&mut pane);
 	assert!(drawn.len() >= 2, "a mark per wrapped line: {drawn:?}");
@@ -207,7 +212,9 @@ fn a_note_marks_every_line_it_spans_and_skips_what_is_not_drawn() {
 fn clicks_and_hovers_reach_the_notes_owner() {
 	let mut pane = chat("Say **hello** to hello.");
 	let range = TextRange { node: "m".into(), from: 6, to: 11, of: Of::Source };
-	pane.view.set_notes(&mut pane.app.ui, vec![note("q1", vec![range], Some("Question"))]);
+	pane
+		.view
+		.set_notes(&mut pane.app.ui, vec![note("q1", vec![range], Some("Question"))]);
 	pane.sync();
 	let badge = pane.app.ui.query_all(".sf-note-badge").expect("selector");
 	assert_eq!(badge.len(), 1);

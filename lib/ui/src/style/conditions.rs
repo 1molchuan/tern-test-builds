@@ -380,8 +380,9 @@ pub(super) struct ScopeCache {
 	last:    Option<(NodeId, ActiveScopes)>,
 	nodes:   HashMap<NodeId, ActiveScopes>,
 	nearest: HashMap<(NodeId, ScopeId), Option<Host>>,
-	/// Like `nearest`, for scopes with limits: keyed by `(node, root_id, limit_id)`
-	/// so every sheet with the same `@scope (roots) to (limits)` shares one entry.
+	/// Like `nearest`, for scopes with limits: keyed by `(node, root_id,
+	/// limit_id)` so every sheet with the same `@scope (roots) to (limits)`
+	/// shares one entry.
 	bounded: HashMap<(NodeId, ScopeId, u32), Option<Host>>,
 }
 

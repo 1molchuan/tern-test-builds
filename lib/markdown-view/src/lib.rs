@@ -806,7 +806,8 @@ fn text_at(doc: &Document, root: NodeId, mut at: usize, end: bool) -> Option<Tex
 			NodeKind::Element(_) => stack.extend(n.children.iter().rev()),
 		}
 	}
-	last.filter(|_| at == 0)
+	last
+		.filter(|_| at == 0)
 		.map(|(node, len)| TextPos::new(doc, node, len))
 }
 

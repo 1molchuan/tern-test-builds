@@ -885,7 +885,8 @@ enum ClipboardTarget {
 pub struct Pastes {
 	/// The workers' channel, made at the first encode.
 	workers: Option<(flume::Sender<Encoded>, Wake)>,
-	/// Channel delivering macOS background clipboard reads back to the UI thread.
+	/// Channel delivering macOS background clipboard reads back to the UI
+	/// thread.
 	#[cfg(target_os = "macos")]
 	reads:   Option<(flume::Sender<(ClipboardTarget, stencil_window::ClipboardData)>, Wake)>,
 	/// Queued pastes by pane, oldest first.

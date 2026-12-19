@@ -37,9 +37,14 @@ pub fn remove(app: &mut Tern, pane: u64, owner: &str, id: Option<&str>) -> bool 
 
 /// Plugin `owner`'s notes on pane `pane`, in the order set.
 pub fn of(app: &Tern, pane: u64, owner: &str) -> Vec<Note> {
-	app.session
-		.pane(pane)
-		.map_or_default(|p| p.notes.list.iter().filter(|n| n.owner == owner).cloned().collect())
+	app.session.pane(pane).map_or_default(|p| {
+		p.notes
+			.list
+			.iter()
+			.filter(|n| n.owner == owner)
+			.cloned()
+			.collect()
+	})
 }
 
 /// Removes every note of plugin `owner` (it reloads or turned off).

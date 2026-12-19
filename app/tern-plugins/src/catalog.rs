@@ -62,7 +62,11 @@ pub fn module_name_ok(name: &str) -> bool {
 /// this, so an entry that links also publishes and runs. Styles count
 /// against [`STYLES_MAX`], images against [`IMAGES_MAX`].
 #[must_use]
-pub fn source_size(entry: &str, modules: &BTreeMap<String, String>, messages: &UiMessages) -> usize {
+pub fn source_size(
+	entry: &str,
+	modules: &BTreeMap<String, String>,
+	messages: &UiMessages,
+) -> usize {
 	entry.len()
 		+ modules
 			.iter()
@@ -210,7 +214,10 @@ impl UiBundle {
 		let limit = crate::replica::SOURCE_LIMIT;
 		let size = self.source_size();
 		if size > limit {
-			Some(format!("UI entry {} is {size} bytes, over the {limit}-byte UI source limit", self.name))
+			Some(format!(
+				"UI entry {} is {size} bytes, over the {limit}-byte UI source limit",
+				self.name
+			))
 		} else if self.styles.len() > STYLES_MAX {
 			Some(format!("UI entry {} styles exceed {STYLES_MAX} bytes", self.name))
 		} else if !self.images_fit() {
@@ -743,7 +750,9 @@ mod tests {
 		let catalog = Catalog { plugins: vec![big, ok], ..Catalog::default() };
 
 		let back = Catalog::from_json(&catalog.to_json()).expect("one bad plugin keeps the catalog");
-		assert!(matches!(&back.plugins[0].status, Status::Failed(why) if why.contains(&limit.to_string())));
+		assert!(
+			matches!(&back.plugins[0].status, Status::Failed(why) if why.contains(&limit.to_string()))
+		);
 		assert!(back.plugins[0].ui.is_empty());
 		assert_eq!(back.plugins[1].status, Status::Ready);
 		let (e, b) = back.block("ok.b").expect("the other plugin's block type");
@@ -768,7 +777,11 @@ mod tests {
 		assert_eq!(Catalog::from_json(&catalog.to_json()).unwrap().plugins[0].status, Status::Ready);
 
 		let old = catalog.before_large_ui();
-		assert_eq!(old.plugins[0].status, Status::Failed(LARGER_HOST_UI.into()), "styles count there");
+		assert_eq!(
+			old.plugins[0].status,
+			Status::Failed(LARGER_HOST_UI.into()),
+			"styles count there"
+		);
 		assert!(old.plugins[0].ui.is_empty());
 		assert_eq!(old.plugins[1], catalog.plugins[1]);
 	}

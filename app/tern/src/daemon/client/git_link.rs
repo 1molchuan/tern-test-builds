@@ -207,14 +207,14 @@ impl GitLine {
 	pub(super) fn new() -> Self {
 		Self {
 			state: Mutex::new(LineState {
-				conn:    Weak::new(),
-				tracks:  HashMap::default(),
-				finds:   HashMap::default(),
-				creates: HashMap::default(),
-				watch: None,
+				conn:      Weak::new(),
+				tracks:    HashMap::default(),
+				finds:     HashMap::default(),
+				creates:   HashMap::default(),
+				watch:     None,
 				summaries: None,
-				avatars: AvatarAsks::default(),
-				down:    false,
+				avatars:   AvatarAsks::default(),
+				down:      false,
 			}),
 			epoch: AtomicU64::new(0),
 			next:  AtomicU64::new(1),
@@ -247,7 +247,11 @@ impl GitLine {
 		match serde_json::from_str::<GitReply>(json) {
 			Ok(GitReply::Summaries(summaries)) => {
 				let mut state = self.state.lock();
-				if state.watch.as_ref().is_some_and(|(current, _)| *current == id) {
+				if state
+					.watch
+					.as_ref()
+					.is_some_and(|(current, _)| *current == id)
+				{
 					state.summaries = Some(summaries);
 				}
 			},
@@ -371,7 +375,8 @@ impl GitLine {
 			if shared.level() >= wire::GIT_SUMMARY_LEVEL {
 				self.send(&state, *id, request);
 			} else {
-				// Reconnected to an older daemon: retire the previous host's answers.
+				// Reconnected to an older daemon: retire the previous host's
+				// answers.
 				state.summaries = Some(Vec::new());
 			}
 		}
@@ -385,16 +390,17 @@ impl GitLine {
 /// A daemon's machine as a git host ([`Client::git_link`]).
 #[derive(Clone, Debug)]
 pub struct GitLink {
-	/// Sorted visible pane directories and the matching snapshot on the UI thread.
-	dirs: Vec<PathBuf>,
+	/// Sorted visible pane directories and the matching snapshot on the UI
+	/// thread.
+	dirs:      Vec<PathBuf>,
 	summaries: Vec<Option<stencil_vcs::WorktreeSummary>>,
 	/// The window's git sessions with the daemon.
-	line: Arc<GitLine>,
+	line:      Arc<GitLine>,
 	/// The host's name, for "too old" answers.
-	host: Arc<str>,
+	host:      Arc<str>,
 	/// The daemon's omp, AI help's gateway (none below
 	/// [`wire::OMP_LEVEL`]).
-	omp:  Option<Arc<Mutex<OmpSession>>>,
+	omp:       Option<Arc<Mutex<OmpSession>>>,
 }
 
 impl GitLink {
@@ -407,12 +413,18 @@ impl GitLink {
 			return;
 		}
 		let request = GitRequest::Watch(
-			dirs.iter().map(|dir| stencil_files::proto::path_string(dir)).collect(),
+			dirs
+				.iter()
+				.map(|dir| stencil_files::proto::path_string(dir))
+				.collect(),
 		);
 		let id = self.line.id();
 		let mut state = self.line.state.lock();
 		if !state.down
-			&& state.conn.upgrade().is_some_and(|s| s.level() >= wire::GIT_SUMMARY_LEVEL)
+			&& state
+				.conn
+				.upgrade()
+				.is_some_and(|s| s.level() >= wire::GIT_SUMMARY_LEVEL)
 		{
 			self.line.send(&state, id, &request);
 		}
@@ -436,7 +448,10 @@ impl GitLink {
 
 	/// Last observed checkout of a visible directory on this host.
 	pub fn summary(&self, dir: &Path) -> Option<&stencil_vcs::WorktreeSummary> {
-		let i = self.dirs.binary_search_by(|path| path.as_path().cmp(dir)).ok()?;
+		let i = self
+			.dirs
+			.binary_search_by(|path| path.as_path().cmp(dir))
+			.ok()?;
 		self.summaries.get(i)?.as_ref()
 	}
 

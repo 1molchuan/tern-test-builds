@@ -4075,7 +4075,14 @@ fn sync_head(
 	let locale = stencil_i18n::revision();
 	let bindings = Bindings(super::keymap::current());
 	let key = (
-		(head.title.clone(), head.cwd.to_owned(), head.path.to_owned(), head.size, head.busy, head.failed),
+		(
+			head.title.clone(),
+			head.cwd.to_owned(),
+			head.path.to_owned(),
+			head.size,
+			head.busy,
+			head.failed,
+		),
 		(head.zoomed, head.float, head.lone, head.agent, head.git.clone(), head.file.clone()),
 		locale,
 		bindings,
@@ -4591,7 +4598,11 @@ pub fn fit(app: &mut Tern) {
 		// A shrinking card animates its real box. Keep its old grid clipped
 		// until the spring lands; a live divider drag has no travel and
 		// keeps fitting immediately. Force the final fit even if capped.
-		if stage.motion.as_ref().is_some_and(|m| m.travels.contains_key(&view.id)) {
+		if stage
+			.motion
+			.as_ref()
+			.is_some_and(|m| m.travels.contains_key(&view.id))
+		{
 			view.pace.unsettled = true;
 			continue;
 		}

@@ -535,11 +535,11 @@ pub fn keep_answer(
 pub struct PluginState {
 	/// Current direct UI models and their accumulated browser images, keyed by
 	/// tagged pane.
-	ui_models:       std::collections::HashMap<u64, plugin::Replica>,
+	ui_models:           std::collections::HashMap<u64, plugin::Replica>,
 	/// Answers to directory capabilities asked of the daemon that owns the
 	/// pane ([`crate::daemon::client::Client::cap_call`]): host, ticket,
 	/// result; drained by `caps::window::poll`.
-	pub cap_answers: Vec<(hosts::HostId, u64, Result<String, String>)>,
+	pub cap_answers:     Vec<(hosts::HostId, u64, Result<String, String>)>,
 	/// Answers of plugins' host halves to their window halves' messages
 	/// (`cx.hosts:send`, [`crate::plugins::messages`]): host, ticket, what
 	/// a `message` hook answered (JSON) or why none did; each taken by the
@@ -547,33 +547,33 @@ pub struct PluginState {
 	pub message_answers: Vec<(hosts::HostId, u64, Result<String, String>)>,
 	/// What happened since the window's plugins last heard, oldest first
 	/// ([`crate::plugins::poll`] drains it after the render).
-	pub events:      Vec<crate::plugins::Event>,
+	pub events:          Vec<crate::plugins::Event>,
 	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
-	focus:           Option<u64>,
+	focus:               Option<u64>,
 	/// Bumped whenever a host's plugin catalog changes (the palette's block
 	/// rows and the plugins' style sheets follow).
-	pub version:     u64,
+	pub version:         u64,
 	/// The icons this window's plugins chose for programs
 	/// (`tern.chrome.program_icon`: program key or command name, icon),
 	/// first registered first; [`Self::set_plugin_icons`] keeps it.
-	pub icons:       Vec<(String, tern_icons::Icon)>,
+	pub icons:           Vec<(String, tern_icons::Icon)>,
 	/// Lens views that arrived before their block ([`plugin`]), retried
 	/// on every poll for a while.
-	pending_views:   Vec<plugin::PendingView>,
+	pending_views:       Vec<plugin::PendingView>,
 	/// Canvas envelopes waiting for their pane's terminal transport.
-	pending_canvas:  Vec<(u64, Vec<u8>)>,
+	pending_canvas:      Vec<(u64, Vec<u8>)>,
 	/// The window's resolved locale, also for hosts that attach later.
-	locale:          stencil_i18n::Locale,
+	locale:              stencil_i18n::Locale,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
 	#[cfg(desktop)]
-	local:           Option<plugin::Local>,
+	local:               Option<plugin::Local>,
 	/// What the timers of those host halves read: real time, or in an
 	/// ephemeral (headless) session its virtual time, which its frames move
 	/// ([`Self::tick_plugin_clock`]).
 	#[cfg(desktop)]
-	clock:           Clock,
+	clock:               Clock,
 }
 
 /// How background work wakes the window.
@@ -660,14 +660,14 @@ impl Session {
 		};
 		let mut session = Self {
 			spaces: vec![Space {
-				id:     1,
-				name:   String::from(DEFAULT_SPACE),
-				key:    webdata::space_key(),
-				locked: false,
+				id:        1,
+				name:      String::from(DEFAULT_SPACE),
+				key:       webdata::space_key(),
+				locked:    false,
 				protected: Vec::new(),
-				folded: false,
-				note:   None,
-				park:   Park::default(),
+				folded:    false,
+				note:      None,
+				park:      Park::default(),
 			}],
 			space: 1,
 			tabs: Vec::new(),
@@ -1166,7 +1166,11 @@ impl Session {
 		if hosts::on_this_machine(host) {
 			return self.checkout(pane).map(|c| &c.summary);
 		}
-		self.host(host)?.git.as_ref()?.summary(Self::pane_dir(pane)?)
+		self
+			.host(host)?
+			.git
+			.as_ref()?
+			.summary(Self::pane_dir(pane)?)
 	}
 
 	/// Whether pane `pane`'s directory is one this window reads git in: on
@@ -4616,7 +4620,9 @@ fn command_word_of(line: &str) -> Option<&str> {
 		})
 	};
 	crate::program::display_command(
-		line.split_whitespace().skip_while(|word| assignment(word) || word_base(word) == "env"),
+		line
+			.split_whitespace()
+			.skip_while(|word| assignment(word) || word_base(word) == "env"),
 	)
 }
 

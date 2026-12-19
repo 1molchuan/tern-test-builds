@@ -942,7 +942,8 @@ mod tests {
 		assert!(!fills.is_empty());
 		let slot = slot_at(&app, 0).unwrap();
 		let before = app.ui.text_content(slot);
-		app.widgets.feeds.usage = Some(crate::usage::fixture(now - jiff::SignedDuration::from_mins(2)));
+		app.widgets.feeds.usage =
+			Some(crate::usage::fixture(now - jiff::SignedDuration::from_mins(2)));
 		sync(&mut app);
 		assert_ne!(app.ui.text_content(slot), before);
 		assert_eq!(app.ui.query_all("#widgetbar .wg-usage-f").unwrap(), fills);

@@ -149,7 +149,15 @@ impl Canvas {
 			Cmd::Ring { rect, radii, width, paint } => {
 				if *width > 0.0 {
 					paint.with(scene, |p| {
-						self.rrect(sh, scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width));
+						self.rrect(
+							sh,
+							scale,
+							surf,
+							moved(rect),
+							radii.get(scene),
+							p,
+							Insets::splat(*width),
+						);
 					});
 				}
 			},

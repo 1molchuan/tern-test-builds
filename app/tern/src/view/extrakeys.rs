@@ -18,13 +18,13 @@
 //! - At a prompt a dim History clock in `↑`'s corner says that holding it .4s
 //!   opens History ([`history`]); a full-screen program or a chat has no
 //!   History, and the clock fades out.
-//! - ctrl latches for the next key: caps cross-fade to the chords they
-//!   make, named (`^C stop`, `^D eof`, `^R search`,
-//!   `^L clear`, `^Z suspend`, `^A start`, `^E end`). Tapping one sends it; a
-//!   letter the keyboard types goes with Control too ([`text`]), as does a key
-//!   it sends ([`held_key`]). Either lets go of ctrl. A double tap locks it (a
-//!   lock glyph) until it's tapped again. alt latches for the next key the same
-//!   way, without a layer of its own.
+//! - ctrl latches for the next key: caps cross-fade to the chords they make,
+//!   named (`^C stop`, `^D eof`, `^R search`, `^L clear`, `^Z suspend`, `^A
+//!   start`, `^E end`). Tapping one sends it; a letter the keyboard types goes
+//!   with Control too ([`text`]), as does a key it sends ([`held_key`]). Either
+//!   lets go of ctrl. A double tap locks it (a lock glyph) until it's tapped
+//!   again. alt latches for the next key the same way, without a layer of its
+//!   own.
 //! - In a chat (omp's composer has the keys) the arrows move in the composer or
 //!   reach omp as a hardware keyboard's do, and History stays with the
 //!   terminal. ctrl's layer there names what omp does with each chord (`^C
@@ -35,8 +35,8 @@
 //!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
-//!   over the built-ins, named by their keycaps (`⌃B %`, on PCs `Ctrl+B
-//!   %`): a tap presses the chords in turn ([`press_mine`]). The strip scrolls
+//!   over the built-ins, named by their keycaps (`⌃B %`, on PCs `Ctrl+B %`): a
+//!   tap presses the chords in turn ([`press_mine`]). The strip scrolls
 //!   sideways when they outgrow it.
 //!
 //! Caps tint the frame a finger lands and fade over .2s, with no dip, like
@@ -337,7 +337,8 @@ fn sync_order(app: &mut Tern) {
 	extra.look.held = Held::default();
 	extra.look.locked = false;
 	for key in RowKey::ALL {
-		app.ui.set_attr(extra.caps[key as usize], "hidden", !order.contains(&key));
+		app.ui
+			.set_attr(extra.caps[key as usize], "hidden", !order.contains(&key));
 	}
 	for &key in order {
 		app.ui.append(extra.main, extra.caps[key as usize]);
@@ -476,7 +477,8 @@ pub fn sync(app: &mut Tern, typing: bool, chat: bool) {
 		let panel = app.regions.panel;
 		app.ui.toggle_class(panel, "ph-keys", shown);
 		if !shown {
-			app.ui.take_state::<Finger>(app.phone_ui.softkeys.extra.main);
+			app.ui
+				.take_state::<Finger>(app.phone_ui.softkeys.extra.main);
 			cancel_hold(app);
 			let look = &mut app.phone_ui.softkeys.extra.look;
 			look.held = Held::default();
@@ -993,10 +995,8 @@ mod tests {
 
 		use crate::{session::Session, settings::Settings, view::Paste};
 
-		let settings = Settings {
-			key_row: vec![RowKey::Paste, RowKey::HideKeyboard],
-			..Settings::default()
-		};
+		let settings =
+			Settings { key_row: vec![RowKey::Paste, RowKey::HideKeyboard], ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
 		app.ui.set_viewport(390.0, 844.0, 1.0);
 		phone::Script::Phone(None).run(&mut app).expect("phone");
@@ -1006,7 +1006,10 @@ mod tests {
 		app.ui.focus(input);
 		super::super::softkeys::resume(&mut app, true);
 		app.render();
-		let keys = app.ui.query_all(".ek-main > .ek-k:not([hidden])").expect("caps");
+		let keys = app
+			.ui
+			.query_all(".ek-main > .ek-k:not([hidden])")
+			.expect("caps");
 		let [paste, hide] = keys[..] else {
 			panic!("expected only two keys");
 		};

@@ -80,11 +80,11 @@ use webview2_com::{
 		COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW,
 		COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4,
 		ICoreWebView2_10, ICoreWebView2_14, ICoreWebView2_28, ICoreWebView2Cookie,
-		ICoreWebView2CookieList, ICoreWebView2Environment15, ICoreWebView2Find,
-		ICoreWebView2CookieManager, ICoreWebView2Deferral,
+		ICoreWebView2CookieList, ICoreWebView2CookieManager, ICoreWebView2Deferral,
 		ICoreWebView2DevToolsProtocolEventReceiver, ICoreWebView2DownloadStartingEventArgs,
-		ICoreWebView2NavigationStartingEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
-		ICoreWebView2Settings, ICoreWebView2Settings2, ICoreWebView2WebResourceRequestedEventArgs,
+		ICoreWebView2Environment15, ICoreWebView2Find, ICoreWebView2NavigationStartingEventArgs,
+		ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2Settings, ICoreWebView2Settings2,
+		ICoreWebView2WebResourceRequestedEventArgs,
 	},
 	NavigationCompletedEventHandler, NavigationStartingEventHandler,
 	ScriptDialogOpeningEventHandler, ServerCertificateErrorDetectedEventHandler,
@@ -989,7 +989,11 @@ impl Inner {
 		if let Some(backwards) = backwards {
 			// SAFETY: as above.
 			let stepped = unsafe {
-				if backwards { finder.FindPrevious() } else { finder.FindNext() }
+				if backwards {
+					finder.FindPrevious()
+				} else {
+					finder.FindNext()
+				}
 			};
 			return match stepped {
 				Ok(()) => Some(Ok(find_answer(&finder, Some(backwards)))),
@@ -1034,7 +1038,9 @@ impl Inner {
 		// SAFETY: a live web view on its own thread; the handler runs later
 		// on it.
 		let start = unsafe {
-			finder.Stop().and_then(|()| finder.Start(&options, &handler))
+			finder
+				.Stop()
+				.and_then(|()| finder.Start(&options, &handler))
 		};
 		match start {
 			Ok(()) => None,
@@ -1483,7 +1489,9 @@ fn find_answer(finder: &ICoreWebView2Find, stepped: Option<bool>) -> WebAnswer {
 		let _ = finder.ActiveMatchIndex(&mut active);
 	}
 	let count = usize::try_from(count).unwrap_or_default();
-	let active = usize::try_from(active).ok().filter(|&i| (1..=count).contains(&i));
+	let active = usize::try_from(active)
+		.ok()
+		.filter(|&i| (1..=count).contains(&i));
 	let current = match (stepped, active) {
 		(Some(true), Some(i)) => Some(if i == 1 { count } else { i - 1 }),
 		(Some(false), Some(i)) => Some(i % count + 1),

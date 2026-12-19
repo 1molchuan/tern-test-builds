@@ -1079,7 +1079,10 @@ fn saves(app: &Tern) -> Awaiting {
 /// Whether every file block of the current tab shows semantic tokens.
 fn semantic(app: &Tern) -> bool {
 	let blocks = waited(app);
-	!blocks.is_empty() && blocks.into_iter().all(|id| file::lsp::semantic_shown(app, id))
+	!blocks.is_empty()
+		&& blocks
+			.into_iter()
+			.all(|id| file::lsp::semantic_shown(app, id))
 }
 
 /// Whether every file block of the current tab loaded (or failed).

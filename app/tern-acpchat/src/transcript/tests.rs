@@ -47,12 +47,12 @@ fn state(id: &str, state: SubagentState) -> Subagent {
 fn render(t: &Transcript) -> Vec<Node<Msg>> {
 	let lookup = |_: &str| None;
 	let cx = Context {
-		cwd: Path::new("/work/app"),
-		now: 6_000,
+		cwd:      Path::new("/work/app"),
+		now:      6_000,
 		terminal: &lookup,
-		name: "Agent",
-		version: "",
-		logo: None,
+		name:     "Agent",
+		version:  "",
+		logo:     None,
 	};
 	Main::new().nodes(t, &cx).child_nodes().to_vec()
 }
@@ -254,7 +254,9 @@ fn a_rewind_without_a_native_cut_carries_only_prior_dialogue_once() {
 	assert_eq!(t.items().len(), 2);
 	let context = t.rewind_context().unwrap();
 	assert!(crate::model::assistant_only(&context));
-	let acp::ContentBlock::Text(history) = context else { panic!("text context") };
+	let acp::ContentBlock::Text(history) = context else {
+		panic!("text context")
+	};
 	assert!(history.text.contains("first") && history.text.contains("reply"));
 	for excluded in ["private", "replace", "later"] {
 		assert!(!history.text.contains(excluded));
@@ -270,7 +272,11 @@ fn a_new_session_replaces_the_conversation_and_its_title() {
 	let mut t = Transcript::new();
 	t.session.title = Some("old topic".into());
 	t.submit("old question", 0, 1_000);
-	apply(&mut t, json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old reply"}}), 1_100);
+	apply(
+		&mut t,
+		json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old reply"}}),
+		1_100,
+	);
 	t.start_session(0);
 	assert!(t.session.title.is_none());
 	assert!(matches!(t.get(0), Some(Entry::Welcome)));
@@ -1291,7 +1297,10 @@ fn a_finished_turns_footer_copies_and_tells_rate_cache_and_first_output() {
 	let nodes = render(&t);
 	let footer = with_role_in(&nodes, "omp.turn.usage");
 	let title = footer[0].props()["title"].as_str().expect("title");
-	assert!(title.ends_with("\nCache: 300 read · 100 written · 60% hit\nFirst output after 500ms"), "{title}");
+	assert!(
+		title.ends_with("\nCache: 300 read · 100 written · 60% hit\nFirst output after 500ms"),
+		"{title}"
+	);
 	let text = with_role(footer[0], "omp.turn.usage")[0]
 		.child_nodes()
 		.iter()
@@ -1330,10 +1339,20 @@ fn a_rate_limit_stays_until_another_replaces_it() {
 	assert_eq!(limit.resets_at, Some(1_767_225_600));
 	usage(&mut t, None);
 	usage(&mut t, Some(json!({"_claude/model": "claude-sonnet-4-5"})));
-	usage(&mut t, Some(json!({"_claude/rateLimit": {
-		"status":"allowed","rateLimitType":"seven_day","utilization":0.08
-	}})));
-	assert_eq!(t.session.limits.seven_day.as_ref().and_then(|l| l.utilization), Some(0.08));
+	usage(
+		&mut t,
+		Some(json!({"_claude/rateLimit": {
+			"status":"allowed","rateLimitType":"seven_day","utilization":0.08
+		}})),
+	);
+	assert_eq!(
+		t.session
+			.limits
+			.seven_day
+			.as_ref()
+			.and_then(|l| l.utilization),
+		Some(0.08)
+	);
 	assert_eq!(t.session.limits.five_hour.as_ref(), Some(&limit), "independent windows");
 	usage(&mut t, Some(json!({"_claude/rateLimit": {"status": "rejected"}})));
 	assert_eq!(t.session.limits.other.as_ref().map(|l| l.status), Some(LimitStatus::Rejected));

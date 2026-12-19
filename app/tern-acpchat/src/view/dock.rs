@@ -186,12 +186,16 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 			list = list.child(job_row(job, cx.now, hook));
 		}
 		if count > 2 {
-			let mut more = ui::row().key("more").role("omp.hud.job.more").align("center");
+			let mut more = ui::row()
+				.key("more")
+				.role("omp.hud.job.more")
+				.align("center");
 			if hook {
 				more = more.child(ui::row().key("hook").role("omp.hud.job.hook"));
 			}
 			list = list.child(
-				more.on_click(msg(Action::NextJobs))
+				more
+					.on_click(msg(Action::NextJobs))
 					.child(ui::text(format!("+{}", count - 2)).key("count"))
 					.child(ui::icon("chevron-right").key("next")),
 			);
@@ -225,7 +229,10 @@ fn column(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Node<Msg> {
 /// The agents segment opens the roster; the terminal opens the first
 /// command or pages through the jobs when more than two are running.
 fn counters(agents: Option<usize>, job: Option<&crate::model::Tool>, jobs: usize) -> Node<Msg> {
-	let mut pill = ui::row().align("center").key("running").role("omp.hud.pill");
+	let mut pill = ui::row()
+		.align("center")
+		.key("running")
+		.role("omp.hud.pill");
 	if let Some(count) = agents {
 		let label = if count == 0 {
 			stencil_i18n::tr!("overlays_roster.agents").into_owned()
@@ -243,11 +250,20 @@ fn counters(agents: Option<usize>, job: Option<&crate::model::Tool>, jobs: usize
 				.actions(Actions::new().click("agents.open"))
 				.on_click(msg(Action::Agents))
 				.child(ui::icon("users").key("icon").tone("accent"))
-				.child(ui::text(count.to_string()).key("count").hidden(count == 0).wrap("none")),
+				.child(
+					ui::text(count.to_string())
+						.key("count")
+						.hidden(count == 0)
+						.wrap("none"),
+				),
 		);
 	}
 	if let Some(job) = job {
-		let action = if jobs > 2 { Action::NextJobs } else { Action::Task(job.id.clone()) };
+		let action = if jobs > 2 {
+			Action::NextJobs
+		} else {
+			Action::Task(job.id.clone())
+		};
 		let label = format!("{} · {jobs}", stencil_i18n::tr!("view_tools_shell.running"));
 		pill = pill.child(
 			ui::row()
@@ -261,7 +277,12 @@ fn counters(agents: Option<usize>, job: Option<&crate::model::Tool>, jobs: usize
 				.child(ui::text(jobs.to_string()).key("count").wrap("none")),
 		);
 	}
-	ui::row().justify("end").key("agents-hud").role("omp.hud").child(pill).into()
+	ui::row()
+		.justify("end")
+		.key("agents-hud")
+		.role("omp.hud")
+		.child(pill)
+		.into()
 }
 
 fn job_row(tool: &crate::model::Tool, now: u64, hook: bool) -> Node<Msg> {
@@ -434,7 +455,12 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 			.role("omp.composer.chips")
 			.prop("composerPart", "attachments")
 			.wrap(true)
-			.children(attachments.iter().enumerate().map(|(i, a)| image_chip(i, a))),
+			.children(
+				attachments
+					.iter()
+					.enumerate()
+					.map(|(i, a)| image_chip(i, a)),
+			),
 	);
 	let mut editor = ui::editor()
 		.key("input")
@@ -668,11 +694,12 @@ fn plan_fact(window: &str, limit: Option<&RateLimit>) -> (String, &'static str) 
 	if limit.status == LimitStatus::Rejected {
 		return (format!("{window} {}", stencil_i18n::tr!("view_dock.limit_reached")), "error");
 	}
-	let style = if limit.status == LimitStatus::Warning || limit.utilization.is_some_and(|u| u >= 0.8) {
-		"warning"
-	} else {
-		"muted"
-	};
+	let style =
+		if limit.status == LimitStatus::Warning || limit.utilization.is_some_and(|u| u >= 0.8) {
+			"warning"
+		} else {
+			"muted"
+		};
 	let text = match limit.utilization {
 		Some(u) => format!("{window} {:.0}%", u * 100.0),
 		None => format!("{window} N/A"),
@@ -809,26 +836,47 @@ mod tests {
 		let mut t = Transcript::new();
 		let composer = Composer::new(crate::history::History::default());
 		t.submit("start it", 0, 1_000);
-		for (i, command) in ["sleep 90", "cargo build", "ls", "make"].into_iter().enumerate() {
+		for (i, command) in ["sleep 90", "cargo build", "ls", "make"]
+			.into_iter()
+			.enumerate()
+		{
 			apply(&mut t, bash(&format!("c{i}"), command, i == 0), 2_000);
 		}
 		let nodes = dock_nodes(&t, &composer);
-		let jobs: Vec<_> = nodes.iter().flat_map(|n| with_role(n, "omp.hud.job")).collect();
+		let jobs: Vec<_> = nodes
+			.iter()
+			.flat_map(|n| with_role(n, "omp.hud.job"))
+			.collect();
 		assert_eq!(jobs.len(), 2, "two lines, then +N");
-		let more = nodes.iter().flat_map(|n| with_role(n, "omp.hud.job.more")).count();
+		let more = nodes
+			.iter()
+			.flat_map(|n| with_role(n, "omp.hud.job.more"))
+			.count();
 		assert_eq!(more, 1);
-		let segs: Vec<_> = nodes.iter().flat_map(|n| with_role(n, "omp.hud.seg")).collect();
+		let segs: Vec<_> = nodes
+			.iter()
+			.flat_map(|n| with_role(n, "omp.hud.seg"))
+			.collect();
 		assert_eq!(segs.len(), 1, "no agents segment without subagents");
 		assert_eq!(segs[0].child_nodes()[1].props()["text"], "4");
 		t.next_jobs();
 		let names: Vec<_> = t.jobs().map(|j| j.id.as_str()).collect();
 		assert_eq!(names, ["c2", "c3", "c0", "c1"], "the next page leads");
 
-		t.end_turn(crate::transcript::End::Response(serde_json::json!({"stopReason": "end_turn"})), 3_000);
+		t.end_turn(
+			crate::transcript::End::Response(serde_json::json!({"stopReason": "end_turn"})),
+			3_000,
+		);
 		let names: Vec<_> = t.jobs().map(|j| j.id.as_str()).collect();
 		assert_eq!(names, ["c0"], "only the backgrounded command outlives its turn");
 		let nodes = dock_nodes(&t, &composer);
-		assert_eq!(nodes.iter().flat_map(|n| with_role(n, "omp.hud.job")).count(), 1);
+		assert_eq!(
+			nodes
+				.iter()
+				.flat_map(|n| with_role(n, "omp.hud.job"))
+				.count(),
+			1
+		);
 
 		apply(
 			&mut t,
@@ -853,7 +901,10 @@ mod tests {
 			.expect("the picture");
 		assert_eq!(picture.props()["blob"], "blob1");
 		assert!(picture.props().get("w").is_none(), "an unreadable header has no size");
-		let caption = chip.child_nodes().iter().find(|n| n.props()["key"] == "size");
+		let caption = chip
+			.child_nodes()
+			.iter()
+			.find(|n| n.props()["key"] == "size");
 		assert_eq!(caption.map(|n| n.props()["text"].clone()), Some("image/png".into()));
 
 		let plain = image_chip(1, &Attachment::new(Vec::new(), "image/png".into()));
@@ -869,14 +920,14 @@ mod tests {
 			resets_at: None,
 		};
 		assert_eq!(plan_fact("7d", None), ("7d N/A".to_owned(), "muted"));
-		assert_eq!(plan_fact("7d", Some(&at(LimitStatus::Allowed, Some(0.08)))), (
-			"7d 8%".to_owned(),
-			"muted"
-		));
-		assert_eq!(plan_fact("7d", Some(&at(LimitStatus::Allowed, None))), (
-			"7d N/A".to_owned(),
-			"muted"
-		));
+		assert_eq!(
+			plan_fact("7d", Some(&at(LimitStatus::Allowed, Some(0.08)))),
+			("7d 8%".to_owned(), "muted")
+		);
+		assert_eq!(
+			plan_fact("7d", Some(&at(LimitStatus::Allowed, None))),
+			("7d N/A".to_owned(), "muted")
+		);
 		assert_eq!(plan_fact("7d", Some(&at(LimitStatus::Allowed, Some(0.9)))).1, "warning");
 		assert_eq!(plan_fact("7d", Some(&at(LimitStatus::Rejected, None))).1, "error");
 		let mut past = at(LimitStatus::Rejected, Some(1.0));

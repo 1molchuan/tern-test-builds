@@ -235,7 +235,8 @@ impl Grid {
 				.and_then(|&(row, _)| self.view.layout.block(row));
 			// A grid selection reads the entire block at its anchor, even
 			// when the block has not moved since the previous draw.
-			let selected = span.is_some_and(|s| selection.as_ref().is_some_and(|r| r.contains(&s.row)));
+			let selected =
+				span.is_some_and(|s| selection.as_ref().is_some_and(|r| r.contains(&s.row)));
 			for el in std::iter::once(block.el).chain(block.copies.iter().map(|&(_, el)| el)) {
 				window_content(doc, el);
 				doc.toggle_class(el, "grid-selected", selected);

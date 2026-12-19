@@ -181,11 +181,11 @@ pub struct Glib {
 	#[cfg(target_os = "linux")]
 	pub library: Library,
 	/// Its functions.
-	pub api: Api,
+	pub api:     Api,
 	/// The default main context (acquired by the main thread).
-	context: *mut c_void,
+	context:     *mut c_void,
 	/// Its descriptors for the current poll, and the priority it prepared.
-	polled:  RefCell<(Vec<PollFd>, c_int)>,
+	polled:      RefCell<(Vec<PollFd>, c_int)>,
 }
 
 impl Glib {

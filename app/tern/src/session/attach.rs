@@ -283,56 +283,56 @@ impl WindowGeometry {
 pub(super) struct Attached {
 	/// A worker redialling this machine's daemon, which went away or has
 	/// not answered yet ([`Redial::awaited`]).
-	redial:                Option<Redial>,
+	redial:                  Option<Redial>,
 	/// Initial attach or replacement of a daemon too old to talk to.
 	#[cfg(native)]
-	connecting:            Option<Dial>,
+	connecting:              Option<Dial>,
 	/// Owns the successor's hello, even when the old link goes away first.
 	#[cfg(native)]
-	restart:               Option<Dial<Restart, RestartError>>,
+	restart:                 Option<Dial<Restart, RestartError>>,
 	/// A handover failed; the view may ask permission to stop the programs.
 	#[cfg(native)]
-	kept:                  Option<String>,
+	kept:                    Option<String>,
 	/// The window's size and place ([`WindowGeometry`]).
-	geometry:              WindowGeometry,
+	geometry:                WindowGeometry,
 	/// Who else is attached to each host.
-	presence:              HashMap<HostId, Presence>,
+	presence:                HashMap<HostId, Presence>,
 	/// How often another client changed each tab (tagged id).
-	changed:               HashMap<u64, u32>,
+	changed:                 HashMap<u64, u32>,
 	/// The keys of the other windows this machine's daemon keeps sessions
 	/// for that no window shows, for the view to open (the first window,
 	/// as it attaches at launch).
-	reopen:                StartupWindows,
+	reopen:                  StartupWindows,
 	/// Scrollback pages that came, by pane (tagged id), oldest first: a poll
 	/// puts one on its pane's screen once that has a terminal
 	/// ([`Session::restore_history`]).
-	histories:             VecDeque<(u64, u64, Bytes)>,
+	histories:               VecDeque<(u64, u64, Bytes)>,
 	/// Panes (tagged ids) whose screen came again after a reconnect: their
 	/// terminal is replaced as [`Session::restore_screens`] gets to them.
-	resyncs:               HashSet<u64>,
+	resyncs:                 HashSet<u64>,
 	/// Program panes (tagged ids) [`Session::start_waiting`] left to their
 	/// daemon, which runs them, until their screen comes: one the daemon
 	/// says it runs no more starts as `start_waiting` would have started it
 	/// ([`Session::start_gone`]).
-	pub(super) deferred:   HashSet<u64>,
+	pub(super) deferred:     HashSet<u64>,
 	/// Screens or scrollback wait for a later poll
 	/// ([`Session::backlogged`]).
-	pub(super) restoring:  bool,
+	pub(super) restoring:    bool,
 	/// The window closed for good ([`Session::close_window`]), or left this
 	/// machine's daemon quitting with the app ([`Session::leave_daemon`]):
 	/// it publishes nothing more.
-	closed:                bool,
+	closed:                  bool,
 	/// The window takes its key as it is at launch ([`Attach::Restore`]):
 	/// a restart's replacement showing its predecessor's window
 	/// ([`Session::restore_windows`]), not a launch opening afresh.
 	#[cfg(native)]
-	restore:               bool,
+	restore:                 bool,
 	/// The address of the remote host whose session the window last showed,
 	/// as remembered for the next launch
 	/// ([`crate::daemon::remote::set_last_shown`]): a
 	/// phone keeps no local structure naming it.
 	#[cfg(not(hosts))]
-	pub(super) last_shown: String,
+	pub(super) last_shown:   String,
 	/// This machine's daemon kept no session for the window, which showed a
 	/// remote host's last: this machine's default session waits for that
 	/// host to come back ([`Session::wait_for_remote`]).
@@ -638,28 +638,28 @@ pub struct Structure {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedSpace {
 	/// Id.
-	pub(crate) id:     u64,
+	pub(crate) id:        u64,
 	/// Name.
-	pub(crate) name:   String,
+	pub(crate) name:      String,
 	/// Its website data key ([`Space::key`]; older structures have none,
 	/// and get one as a window adopts them).
 	#[serde(default, skip_serializing_if = "String::is_empty")]
-	pub(crate) key:    String,
+	pub(crate) key:       String,
 	/// Locked against closing ([`Space::locked`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) locked: bool,
+	pub(crate) locked:    bool,
 	/// Native IDs in the lock snapshot. Absent for pre-snapshot locks.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) protected: Option<Vec<u64>>,
 	/// Folded in the vertical tab list ([`Space::folded`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) folded: bool,
+	pub(crate) folded:    bool,
 	/// Its note (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) note:   Option<String>,
+	pub(crate) note:      Option<String>,
 	/// Its parked panes ([`Space::park`]; older structures have none).
 	#[serde(default, skip_serializing_if = "Park::is_empty")]
-	pub(crate) park:   Park,
+	pub(crate) park:      Park,
 }
 
 /// A saved [`Tab`].
@@ -1044,7 +1044,9 @@ impl Session {
 			!h.link.attached()
 				&& matches!(
 					h.link.state,
-					hosts::HostState::Connecting | hosts::HostState::Resuming | hosts::HostState::Verify(_)
+					hosts::HostState::Connecting
+						| hosts::HostState::Resuming
+						| hosts::HostState::Verify(_)
 				)
 		}) || self
 			.attached
@@ -2029,14 +2031,16 @@ impl Session {
 				.iter()
 				.filter(|s| on(s.id))
 				.map(|s| SavedSpace {
-					id:     native(s.id),
-					name:   s.name.clone(),
-					key:    s.key.clone(),
-					locked: s.locked,
-					protected: s.locked.then(|| s.protected.iter().copied().map(native).collect()),
-					folded: s.folded,
-					note:   s.note.clone(),
-					park:   s.park.filter_map(|id| on(id).then_some(native(id))),
+					id:        native(s.id),
+					name:      s.name.clone(),
+					key:       s.key.clone(),
+					locked:    s.locked,
+					protected: s
+						.locked
+						.then(|| s.protected.iter().copied().map(native).collect()),
+					folded:    s.folded,
+					note:      s.note.clone(),
+					park:      s.park.filter_map(|id| on(id).then_some(native(id))),
 				})
 				.collect(),
 			space: space.map_or_default(native),
@@ -2283,20 +2287,25 @@ impl Session {
 			.spaces
 			.into_iter()
 			.map(|x| Space {
-				id:     tag(x.id),
-				name:   x.name,
-				key:    if x.key.is_empty() {
+				id:        tag(x.id),
+				name:      x.name,
+				key:       if x.key.is_empty() {
 					keys
 						.remove(&tag(x.id))
 						.unwrap_or_else(super::webdata::space_key)
 				} else {
 					x.key
 				},
-				locked: x.locked,
-				protected: x.protected.unwrap_or_default().into_iter().map(tag).collect(),
-				folded: x.folded,
-				note:   x.note,
-				park:   x.park.filter_map(|id| Some(tag(id))),
+				locked:    x.locked,
+				protected: x
+					.protected
+					.unwrap_or_default()
+					.into_iter()
+					.map(tag)
+					.collect(),
+				folded:    x.folded,
+				note:      x.note,
+				park:      x.park.filter_map(|id| Some(tag(id))),
 			})
 			.collect();
 		self.spaces.splice(at..at, spaces);
@@ -4364,9 +4373,14 @@ fn seed(pane: &mut Pane) {
 		// A TUI can replace its title with the conversation topic. Restore
 		// the command without replaying start hooks or restarting its clock.
 		if let Some(line) = screen.command_line() {
-			if pane.commands.running.as_ref().is_none_or(|run| run.line != line) {
+			if pane
+				.commands
+				.running
+				.as_ref()
+				.is_none_or(|run| run.line != line)
+			{
 				pane.commands.running = Some(super::Running {
-					line: line.to_owned(),
+					line:    line.to_owned(),
 					started: stencil_time::clock::instant(),
 				});
 			}

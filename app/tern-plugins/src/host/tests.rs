@@ -1509,5 +1509,11 @@ end)
 	assert_eq!(got[0], (Some(3), 1, Ok(json!({"echo": 5, "window": "w1"}))));
 	assert_eq!(got[1], (Some(3), 2, Ok(json!({"echo": 6, "window": "w1"}))));
 	assert_eq!(got[2].0, None);
-	assert!(got[2].2.as_ref().is_err_and(|why| why.contains("no `message` handler")), "{got:?}");
+	assert!(
+		got[2]
+			.2
+			.as_ref()
+			.is_err_and(|why| why.contains("no `message` handler")),
+		"{got:?}"
+	);
 }

@@ -285,7 +285,8 @@ impl PaneNotes {
 	/// when any went.
 	pub fn remove(&mut self, owner: &str, id: Option<&str>) -> bool {
 		let before = self.list.len();
-		self.list
+		self
+			.list
 			.retain(|n| n.owner != owner || id.is_some_and(|id| n.id != id));
 		let gone = self.list.len() != before;
 		if gone {

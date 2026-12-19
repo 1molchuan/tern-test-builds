@@ -129,7 +129,8 @@ impl Window {
 	/// How long it recurs: its duration, else 30 days for omp's untimed
 	/// calendar month, so a monthly limit heads beside 5h and 7d.
 	pub fn period(&self) -> Option<Duration> {
-		self.duration
+		self
+			.duration
 			.or_else(|| (self.label == MONTH).then(|| Duration::from_hours(30 * 24)))
 	}
 }

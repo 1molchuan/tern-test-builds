@@ -251,7 +251,10 @@ mod tests {
 		prefs::open(&mut app, None);
 		stencil_window::update(&mut app, 1100.0);
 		stencil_window::update(&mut app, 1700.0);
-		let close = app.ui.query_all(".tn-stage > .pf.sheet.wide .pf-close").unwrap()[0];
+		let close = app
+			.ui
+			.query_all(".tn-stage > .pf.sheet.wide .pf-close")
+			.unwrap()[0];
 		press(&mut app, close);
 		assert!(!prefs::is_open(&app), "the document header must not take the close click");
 

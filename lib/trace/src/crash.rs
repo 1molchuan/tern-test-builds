@@ -185,7 +185,9 @@ pub fn log_tail(path: &Path, max: usize) -> io::Result<String> {
 	let mut bytes = Vec::new();
 	file.take(max as u64).read_to_end(&mut bytes)?;
 	let mut tail = bytes.as_slice();
-	if start > 0 && let Some(n) = tail.iter().position(|&b| b == b'\n') {
+	if start > 0
+		&& let Some(n) = tail.iter().position(|&b| b == b'\n')
+	{
 		tail = &tail[n + 1..];
 	}
 	Ok(tilde(&String::from_utf8_lossy(tail), home().as_deref()))

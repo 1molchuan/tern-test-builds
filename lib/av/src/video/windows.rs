@@ -1128,8 +1128,7 @@ fn run_worker(
 		};
 		match ctx.reader.reader_read_sample(stream_query) {
 			Ok((actual_stream, flags, ts_hns, sample)) => {
-				if flags & FLAG_CURRENT_MEDIA_TYPE_CHANGED != 0 && actual_stream == ctx.video_stream
-				{
+				if flags & FLAG_CURRENT_MEDIA_TYPE_CHANGED != 0 && actual_stream == ctx.video_stream {
 					ctx.refresh_video_format();
 				}
 				if flags & FLAG_END_OF_STREAM != 0 {

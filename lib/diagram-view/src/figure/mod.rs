@@ -82,7 +82,10 @@ thread_local! {
 /// The web page loads fonts after the first frame. Use its current
 /// registrations and ask its loader about characters unique to a figure.
 #[cfg(wasm)]
-pub fn set_web_fonts(fonts: &stencil_ui::text::FontSystem, missing: impl FnMut(char) + Send + 'static) {
+pub fn set_web_fonts(
+	fonts: &stencil_ui::text::FontSystem,
+	missing: impl FnMut(char) + Send + 'static,
+) {
 	let registrations = fonts.registrations();
 	WEB_FONTS.with_borrow_mut(|(generation, current)| {
 		*current = Some(WebFonts::new(Box::new(move || {
@@ -106,7 +109,8 @@ fn parse(svg: &str, palette: &Palette) -> Result<Svg, SvgError> {
 	#[cfg(native)]
 	let mut options = FONTS.options();
 	#[cfg(wasm)]
-	let mut options = WEB_FONTS.with_borrow(|fonts| fonts.1.as_deref().unwrap_or_else(|| &FONTS).options());
+	let mut options =
+		WEB_FONTS.with_borrow(|fonts| fonts.1.as_deref().unwrap_or_else(|| &FONTS).options());
 	options.properties = palette.properties();
 	Svg::parse_with(source::normalize(svg).as_bytes(), options)
 }

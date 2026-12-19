@@ -27,7 +27,7 @@ pub(super) struct Sessions {
 	/// One checkout reader for the window's visible panes, not a repository
 	/// engine (history, refs and diffs) per terminal.
 	#[cfg(hosts)]
-	summaries:           Option<Box<SummaryWatch>>,
+	summaries:            Option<Box<SummaryWatch>>,
 	/// Its process sessions by session id.
 	#[cfg_attr(
 		not(hosts),
@@ -917,7 +917,8 @@ impl Daemon {
 					let mut watch = Box::<SummaryWatch>::default();
 					let notes = Arc::clone(&self.notes);
 					watch.info.start(stencil_thread::Wake::new(move || {
-						// Engine ids start at one. The watch spans changes of request id.
+						// Engine ids start at one. The watch spans changes of request
+						// id.
 						notes.send(Note::Git { client: from, id: 0 });
 					}));
 					watch

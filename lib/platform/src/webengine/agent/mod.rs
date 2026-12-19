@@ -65,11 +65,10 @@ use std::{
 	sync::Arc,
 };
 
-use parking_lot::Mutex;
-
 #[cfg(target_os = "macos")]
 pub use page::Inspected;
 pub use page::Page;
+use parking_lot::Mutex;
 use serde_json::{Value as Json, json};
 use stencil_thread::{Builder, Qos, Wake};
 #[cfg(target_os = "macos")]

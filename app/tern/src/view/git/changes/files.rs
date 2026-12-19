@@ -1799,7 +1799,11 @@ pub fn submodule_preview(app: &Tern, file: &crate::session::file::FileRef) -> Op
 	}
 	let repo = app.session.repos.get(root)?;
 	let rel = file.path.strip_prefix(&root.root).ok()?;
-	let module = repo.snap.submodules.iter().find(|m| rel == std::path::Path::new(&m.path))?;
+	let module = repo
+		.snap
+		.submodules
+		.iter()
+		.find(|m| rel == std::path::Path::new(&m.path))?;
 	let dirty = module.state == stencil_git::model::SubmoduleState::Current
 		&& repo.snap.working.unstaged().any(|f| f.path == module.path);
 	let suffix = if dirty { "-dirty" } else { "" };

@@ -199,9 +199,8 @@ mod tests {
 		];
 		assert_eq!(
 			exec_line(&command, &kept).unwrap(),
-			"cd '/home/o'\\''brien' && exec env 'TERN_RESTARTED_FROM=42' \
-			 'TERN_RESTARTED_WINDOWS=,3' 'TERN_CONFIG_DIR=/home/o'\\''brien/.tern dev' \
-			 '/opt/My Apps/tern'"
+			"cd '/home/o'\\''brien' && exec env 'TERN_RESTARTED_FROM=42' 'TERN_RESTARTED_WINDOWS=,3' \
+			 'TERN_CONFIG_DIR=/home/o'\\''brien/.tern dev' '/opt/My Apps/tern'"
 		);
 	}
 }

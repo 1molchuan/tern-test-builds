@@ -56,12 +56,7 @@ use stencil_ui::{
 };
 use tern_icons::Icon;
 
-use super::{
-	comments,
-	font, minimap, model,
-	snippet::Picked,
-	split, surface, surface_mut,
-};
+use super::{comments, font, minimap, model, snippet::Picked, split, surface, surface_mut};
 use crate::{
 	reviews::{self, Comment, Lines as Target},
 	view::{
@@ -674,7 +669,10 @@ fn annotations(app: &Tern, id: u64) -> Option<u64> {
 	let notes = app.session.reviews.get(&view.root)?;
 	let source = git::review::notes_source(app, id);
 	let path = &super::open(app, id)?.request.path;
-	let mut comments = notes.on(&source, path).filter(|c| c.lines.is_some()).peekable();
+	let mut comments = notes
+		.on(&source, path)
+		.filter(|c| c.lines.is_some())
+		.peekable();
 	comments.peek()?;
 	let mut h = stencil_hash::hasher();
 	for comment in comments {

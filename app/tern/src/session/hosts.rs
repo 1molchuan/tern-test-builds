@@ -1258,14 +1258,14 @@ impl Session {
 		if self.spaces.is_empty() {
 			let space = self.id_on(LOCAL);
 			self.spaces.push(Space {
-				id:     space,
-				name:   String::from(DEFAULT_SPACE),
-				key:    super::webdata::space_key(),
-				locked: false,
+				id:        space,
+				name:      String::from(DEFAULT_SPACE),
+				key:       super::webdata::space_key(),
+				locked:    false,
 				protected: Vec::new(),
-				folded: false,
-				note:   None,
-				park:   Park::default(),
+				folded:    false,
+				note:      None,
+				park:      Park::default(),
 			});
 			self.space = space;
 			self.open_tab(space, self.local_home());

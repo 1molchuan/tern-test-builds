@@ -8,27 +8,27 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
 	/// Stable id.
-	pub id:     u64,
+	pub id:               u64,
 	/// What the user calls it ("drifting cedar").
-	pub name:   String,
+	pub name:             String,
 	/// Its own random key (128 bits, hex), made when it is created and kept
 	/// in the published structure: what names its browser blocks' website
 	/// data store ([`webdata`]), so the store outlives restarts and renames
 	/// and no later session shares it.
-	pub key:    String,
+	pub key:              String,
 	/// Locked by the user against closing (`view::guard`).
-	pub locked: bool,
+	pub locked:           bool,
 	/// Tabs and blocks protected when locked. Later additions are temporary
 	/// until the next lock; IDs share the host's allocator.
 	pub(crate) protected: Vec<u64>,
 	/// Folded in the vertical tab list: its group shows only its head.
-	pub folded: bool,
+	pub folded:           bool,
 	/// The session's note (`note:<id>`, [`Session::session_note`]): the
 	/// structure names it, so it outlives every block showing it.
-	pub note:   Option<String>,
+	pub note:             Option<String>,
 	/// Its parked panes (the deck): out of every tab, their programs still
 	/// running ([`park`]).
-	pub park:   Park,
+	pub park:             Park,
 }
 
 /// A tab: panes in a split tree.

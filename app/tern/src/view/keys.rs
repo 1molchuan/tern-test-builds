@@ -789,9 +789,7 @@ fn applies_at(app: &Tern, here: &Here, action: &Action) -> bool {
 		Action::Run(Command::Copy) => {
 			!browser && file.is_none() && draft.is_none() && !git && !super::surface::doc_editing(app)
 		},
-		Action::Run(Command::Find) => {
-			file.is_none() && draft.is_none() && !git && !screen && !disasm
-		},
+		Action::Run(Command::Find) => file.is_none() && draft.is_none() && !git && !screen && !disasm,
 		// A screen block pastes on its host; a focused text field takes the
 		// editor's paste.
 		Action::Run(Command::Paste) => {
@@ -2647,14 +2645,23 @@ mod tests {
 		app.render();
 		let input = app.stage.grid(&app.ui, id).unwrap().input();
 		app.ui.focus(input);
-		let screen = app.session.pane_mut(id).unwrap().term.as_mut().unwrap().screen_mut();
+		let screen = app
+			.session
+			.pane_mut(id)
+			.unwrap()
+			.term
+			.as_mut()
+			.unwrap()
+			.screen_mut();
 		screen.feed(b"\x1b[2J\x1b[H$ ls\r\nfile");
 		screen.select((0, 2), (1, 3));
 		let copy = KeyPress::new(Key::Char('c'), Modifiers { primary: true, ..NONE });
 		type_key(&mut app, &copy);
 		let mut requests = Vec::new();
 		app.ui.drain_host_requests(&mut requests);
-		assert!(requests.iter().any(|r| matches!(r, stencil_ui::HostRequest::Clipboard { text, .. } if text == "ls\nfile")));
+		assert!(requests.iter().any(
+			|r| matches!(r, stencil_ui::HostRequest::Clipboard { text, .. } if text == "ls\nfile")
+		));
 		assert!(!super::super::transcript::takes(&app, &copy));
 	}
 

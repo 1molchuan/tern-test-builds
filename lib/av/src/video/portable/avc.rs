@@ -30,7 +30,9 @@ fn parameter_sets(data: &mut &[u8], count: u8) -> Option<Vec<u8>> {
 
 impl Config {
 	pub fn parse(data: &[u8]) -> Option<Self> {
-		let [1, _, _, _, lengths, sequences, rest @ ..] = data else { return None };
+		let [1, _, _, _, lengths, sequences, rest @ ..] = data else {
+			return None;
+		};
 		let length_size = usize::from(lengths & 3) + 1;
 		let mut data = rest;
 		let sps = parameter_sets(&mut data, sequences & 31)?;
@@ -40,7 +42,8 @@ impl Config {
 	}
 }
 
-/// Write directly into a dequeued codec buffer, without a frame-sized temporary.
+/// Write directly into a dequeued codec buffer, without a frame-sized
+/// temporary.
 pub(super) fn write_sample(
 	mut data: &[u8],
 	length_size: usize,

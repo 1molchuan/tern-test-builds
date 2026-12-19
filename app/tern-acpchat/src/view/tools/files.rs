@@ -105,8 +105,13 @@ pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 		}
 	} else {
 		if !images.is_empty() {
-			let row = ui::row().key("images").role("omp.reads.images").children(images);
-			card.body.push(ui::col().key("reads").role("omp.reads").child(row).into());
+			let row = ui::row()
+				.key("images")
+				.role("omp.reads.images")
+				.children(images);
+			card
+				.body
+				.push(ui::col().key("reads").role("omp.reads").child(row).into());
 		}
 		card.target = Some(file_names(files.iter().map(|f| f.path.as_str())));
 		card.target_kind = "text";
@@ -151,7 +156,11 @@ fn settled_body(tool: &Tool, file: &ReadFile) -> Vec<Node<Msg>> {
 }
 
 fn read_image(file: &ReadFile, blob: &str, key: &str, role: &str) -> Node<Msg> {
-	let mut image = ui::image().key(key).role(role).blob(blob).alt(file.path.as_str());
+	let mut image = ui::image()
+		.key(key)
+		.role(role)
+		.blob(blob)
+		.alt(file.path.as_str());
 	if let Some(abs) = &file.abs {
 		image = image.path(abs.display().to_string());
 	}
@@ -1565,6 +1574,10 @@ mod tests {
 		assert_eq!(p(images[0], "blob"), "blob1");
 		assert_eq!(p(images[1], "blob"), "blob2");
 		assert_eq!(p(images[1], "alt"), "/work/repo/next.png");
-		assert!(images.iter().all(|image| p(image, "role") == "omp.reads.image"));
+		assert!(
+			images
+				.iter()
+				.all(|image| p(image, "role") == "omp.reads.image")
+		);
 	}
 }

@@ -113,7 +113,8 @@ pub struct Toplevel {
 	focus_on_map: Cell<bool>,
 	/// Mapped (viewable).
 	mapped:       Cell<bool>,
-	/// Fully obscured by other windows (`VisibilityNotify` / `VisibilityFullyObscured`).
+	/// Fully obscured by other windows (`VisibilityNotify` /
+	/// `VisibilityFullyObscured`).
 	obscured:     Cell<bool>,
 	/// Iconified (ICCCM `WM_STATE`).
 	iconic:       Cell<bool>,

@@ -143,7 +143,11 @@ pub enum Outcome {
 /// remote.
 fn remote(repo: &Repo) -> Result<Option<String>, GitError> {
 	let out = repo.git(&["remote"])?;
-	let remotes: Vec<&str> = out.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
+	let remotes: Vec<&str> = out
+		.lines()
+		.map(str::trim)
+		.filter(|r| !r.is_empty())
+		.collect();
 	Ok(match remotes.as_slice() {
 		[one] => Some((*one).to_owned()),
 		_ => remotes.contains(&"origin").then(|| String::from("origin")),
@@ -166,7 +170,10 @@ fn default_branch(repo: &Repo, remote: &str) -> Result<Option<DefaultBranch>, Gi
 	let Some(upstream) = ask(repo, &["symbolic-ref", "--quiet", "--short", &head])? else {
 		return Ok(None);
 	};
-	let Some(branch) = upstream.strip_prefix(&format!("{remote}/")).map(str::to_owned) else {
+	let Some(branch) = upstream
+		.strip_prefix(&format!("{remote}/"))
+		.map(str::to_owned)
+	else {
 		return Ok(None);
 	};
 	// `@{upstream}` takes a branch's short name: `refs/heads/main@{upstream}`
@@ -184,16 +191,25 @@ pub fn facts(repo: &Repo, remote: &str, busy: bool) -> Result<Facts, GitError> {
 	};
 	let range = format!("refs/heads/{0}...{0}@{{upstream}}", default.branch);
 	let counts = repo.git(&["rev-list", "--left-right", "--count", &range])?;
-	let mut counts = counts.split_whitespace().map(|n| n.parse::<u32>().unwrap_or_default());
+	let mut counts = counts
+		.split_whitespace()
+		.map(|n| n.parse::<u32>().unwrap_or_default());
 	let (ahead, behind) = (counts.next().unwrap_or_default(), counts.next().unwrap_or_default());
 	let dirty = !repo
 		.git(&["status", "--porcelain", "--untracked-files=no"])?
 		.trim()
 		.is_empty();
 	let dir = repo.git_dir()?;
-	let operation = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "index.lock"]
-		.iter()
-		.any(|name| dir.join(name).exists());
+	let operation = [
+		"MERGE_HEAD",
+		"CHERRY_PICK_HEAD",
+		"REVERT_HEAD",
+		"rebase-merge",
+		"rebase-apply",
+		"index.lock",
+	]
+	.iter()
+	.any(|name| dir.join(name).exists());
 	let checked_out = format!("branch refs/heads/{}", default.branch);
 	let elsewhere = head.as_deref() != Some(default.branch.as_str())
 		&& repo
@@ -228,7 +244,14 @@ pub fn run(repo: &Repo, prune: bool, busy: bool) -> Result<Outcome, GitError> {
 			let upstream = format!("{}@{{upstream}}", default.branch);
 			let new = repo.git(&["rev-parse", "--verify", &upstream])?;
 			// From the commit read, so a branch that moved since stays.
-			repo.git(&["update-ref", "-m", "fast-forward to upstream", &local, new.trim(), old.trim()])?;
+			repo.git(&[
+				"update-ref",
+				"-m",
+				"fast-forward to upstream",
+				&local,
+				new.trim(),
+				old.trim(),
+			])?;
 			Ok(Outcome::Moved { branch: default.branch, commits })
 		},
 		Plan::Diverged(default) => {
@@ -253,7 +276,12 @@ mod tests {
 
 	/// On `main`, clean, 3 commits behind.
 	fn behind() -> Facts {
-		Facts { head: Some(String::from("main")), default: Some(main_branch()), behind: 3, ..Facts::default() }
+		Facts {
+			head: Some(String::from("main")),
+			default: Some(main_branch()),
+			behind: 3,
+			..Facts::default()
+		}
 	}
 
 	#[test]
@@ -270,10 +298,17 @@ mod tests {
 
 	#[test]
 	fn another_branch_checked_out_moves_only_the_ref_and_ignores_the_worktree() {
-		let feature = Facts { head: Some(String::from("feature")), dirty: true, busy: true, ..behind() };
+		let feature =
+			Facts { head: Some(String::from("feature")), dirty: true, busy: true, ..behind() };
 		assert_eq!(decide(&feature), Plan::Ref { default: main_branch(), commits: 3 });
-		assert_eq!(decide(&Facts { head: None, ..feature.clone() }), Plan::Ref { default: main_branch(), commits: 3 });
-		assert_eq!(decide(&Facts { elsewhere: true, ..feature.clone() }), Plan::Skip(Skip::Elsewhere));
+		assert_eq!(decide(&Facts { head: None, ..feature.clone() }), Plan::Ref {
+			default: main_branch(),
+			commits: 3,
+		});
+		assert_eq!(
+			decide(&Facts { elsewhere: true, ..feature.clone() }),
+			Plan::Skip(Skip::Elsewhere)
+		);
 		assert_eq!(decide(&Facts { operation: true, ..feature }), Plan::Skip(Skip::Operation));
 	}
 

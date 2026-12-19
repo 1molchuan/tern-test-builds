@@ -181,8 +181,14 @@ impl Daemon {
 			&& model.is_empty()
 			&& let Some(dirs) = &self.agents.carly_dirs
 		{
-			let config = dirs.workspace.parent().expect("Carly lives under the host config");
-			crate::settings::Settings::load_from(config).carly.model().clone_into(model);
+			let config = dirs
+				.workspace
+				.parent()
+				.expect("Carly lives under the host config");
+			crate::settings::Settings::load_from(config)
+				.carly
+				.model()
+				.clone_into(model);
 		}
 		if let CarlyRequest::Open(open) = request {
 			self.carly_open(from, id, open);

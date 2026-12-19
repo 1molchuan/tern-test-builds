@@ -317,7 +317,11 @@ pub fn send_key(term: &mut Terminal, key: TermKey, mods: Mods, base: Option<char
 /// A click moves across the command in one write rather than one PTY
 /// round trip per character. Only plain shell prompts use this path.
 pub(super) fn move_input(term: &mut Terminal, delta: i32) {
-	let key = if delta < 0 { TermKey::Left } else { TermKey::Right };
+	let key = if delta < 0 {
+		TermKey::Left
+	} else {
+		TermKey::Right
+	};
 	let event = key_event(key, Mods::EMPTY, None);
 	let mut bytes = stencil_term::encode_key(&event, 0, term.screen().app_cursor());
 	let len = bytes.len();
@@ -336,14 +340,7 @@ fn key_event(key: TermKey, mods: Mods, base: Option<char>) -> KeyEvent<'static> 
 		},
 		_ => None,
 	};
-	KeyEvent {
-		key,
-		mods,
-		action: KeyAction::Press,
-		shifted_key,
-		base_layout_key: base,
-		text: "",
-	}
+	KeyEvent { key, mods, action: KeyAction::Press, shifted_key, base_layout_key: base, text: "" }
 }
 
 /// The terminal modifiers of a UI event, its `mods` as `keyboard` reports

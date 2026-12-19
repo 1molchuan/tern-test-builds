@@ -1195,7 +1195,12 @@ fn a_chat_whose_folder_is_missing_waits_for_it_instead_of_resuming_elsewhere() {
 	// Its folder is not there (an unmounted drive or checkout): a login
 	// shell at home stands in, and the chat is saved as it was kept.
 	assert!(daemon.restore_pane(saved.clone(), String::new()), "a login shell in its place");
-	assert!(!daemon.panes[&7].args.iter().any(|arg| arg.contains("--resume")));
+	assert!(
+		!daemon.panes[&7]
+			.args
+			.iter()
+			.any(|arg| arg.contains("--resume"))
+	);
 	assert_ne!(daemon.panes[&7].cwd, folder);
 	assert_eq!(daemon.state().expect("a state").panes, [saved.clone()]);
 	daemon.resume_awaiting();

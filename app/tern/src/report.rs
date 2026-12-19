@@ -114,7 +114,9 @@ pub(crate) fn load_image(path: &Path) -> io::Result<stencil_image::Bitmap> {
 	use stencil_image::{Format, Limits};
 	const MAX_FILE: u64 = 64 << 20;
 	let mut bytes = Vec::new();
-	File::open(path)?.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+	File::open(path)?
+		.take(MAX_FILE + 1)
+		.read_to_end(&mut bytes)?;
 	if bytes.len() as u64 > MAX_FILE {
 		return Err(io::Error::other("Screenshot exceeds 64 MiB"));
 	}

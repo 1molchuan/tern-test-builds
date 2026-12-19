@@ -342,9 +342,7 @@ fn a_draft_typed_while_the_link_is_lost_is_what_the_program_gets() {
 	pane
 		.screen
 		.feed(b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"t\",\"features\":[\"edit\",\"send\"]}\x1b\\");
-	let composer = |text: &str, cursor: usize| {
-		json!(["set","ed",{"text":text,"cursor":cursor}])
-	};
+	let composer = |text: &str, cursor: usize| json!(["set","ed",{"text":text,"cursor":cursor}]);
 	pane.frame(json!([
 		["add","dock","s1",null,{"id":"dock","k":"col","c":[
 			{"id":"col","k":"col","p":{"composerPart":"composer"},"c":[
@@ -354,7 +352,8 @@ fn a_draft_typed_while_the_link_is_lost_is_what_the_program_gets() {
 		["focus","ed"]
 	]));
 	let edits = |pane: &mut Keyboard| -> Vec<Value> {
-		pane.view
+		pane
+			.view
 			.take()
 			.into_iter()
 			.filter_map(|out| match out {
@@ -382,7 +381,10 @@ fn a_draft_typed_while_the_link_is_lost_is_what_the_program_gets() {
 	pane.sync();
 	let sent = edits(&mut pane);
 	assert_eq!(sent.len(), 1, "{sent:?}");
-	assert_eq!((&sent[0]["from"], &sent[0]["to"], &sent[0]["len"]), (&json!(0), &json!(3), &json!(3)));
+	assert_eq!(
+		(&sent[0]["from"], &sent[0]["to"], &sent[0]["len"]),
+		(&json!(0), &json!(3), &json!(3))
+	);
 	assert_eq!(sent[0]["text"], "abc def ghi");
 	assert!(pane.view.unsent(), "a Return waits until the program shows it");
 	pane.sync();

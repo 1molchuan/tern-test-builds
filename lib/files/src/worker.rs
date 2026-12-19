@@ -485,14 +485,13 @@ fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 								.ok()
 								.map(|e| (repo.git.root().to_path_buf(), generation, e));
 						}
-						excludes
-							.as_mut()
-							.map(|(_, _, e)| {
-								// A nested checkout's rules see paths below its own folder.
-								let strip = rel_of(&root, repo.git.root())
-									.map_or(0, |p| if p.is_empty() { 0 } else { p.len() + 1 });
-								(e, repo.prefix.as_slice(), strip)
-							})
+						excludes.as_mut().map(|(_, _, e)| {
+							// A nested checkout's rules see paths below its own
+							// folder.
+							let strip = rel_of(&root, repo.git.root())
+								.map_or(0, |p| if p.is_empty() { 0 } else { p.len() + 1 });
+							(e, repo.prefix.as_slice(), strip)
+						})
 					});
 					let reader = if metadata {
 						listing::read_meta
@@ -500,12 +499,14 @@ fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 						listing::read
 					};
 					match matcher {
-						Some((ex, prefix, strip)) => reader(&path, &dir, parent_ignored, &mut |rel, is_dir| {
-							path_buf.clear();
-							path_buf.extend_from_slice(prefix);
-							path_buf.extend_from_slice(&rel[strip..]);
-							ex.is_ignored(&path_buf, is_dir)
-						}),
+						Some((ex, prefix, strip)) => {
+							reader(&path, &dir, parent_ignored, &mut |rel, is_dir| {
+								path_buf.clear();
+								path_buf.extend_from_slice(prefix);
+								path_buf.extend_from_slice(&rel[strip..]);
+								ex.is_ignored(&path_buf, is_dir)
+							})
+						},
 						None => reader(&path, &dir, parent_ignored, &mut |_, _| false),
 					}
 					.map_err(|e| io_message(&e))
@@ -662,13 +663,16 @@ impl Root {
 			}
 			true
 		};
-		let outer = self.status.entries().filter(|&(p, _, d)| owns(b"".as_slice(), p, d));
-		let inner = self
-			.nested
-			.iter()
-			.flat_map(|(dir, repo)| {
-				repo.status.entries().filter(move |&(p, _, d)| owns(dir.as_slice(), p, d))
-			});
+		let outer = self
+			.status
+			.entries()
+			.filter(|&(p, _, d)| owns(b"".as_slice(), p, d));
+		let inner = self.nested.iter().flat_map(|(dir, repo)| {
+			repo
+				.status
+				.entries()
+				.filter(move |&(p, _, d)| owns(dir.as_slice(), p, d))
+		});
 		Some(StatusMap::build(outer.chain(inner)))
 	}
 
@@ -1335,11 +1339,17 @@ impl Main {
 		// The folder's checkouts are what this read found: new ones read
 		// their status now, gone ones leave.
 		let before = root.nested.len();
-		root.nested.retain(|d, _| parent(d) != dir.as_slice() || nested.contains(d));
+		root
+			.nested
+			.retain(|d, _| parent(d) != dir.as_slice() || nested.contains(d));
 		let dropped = root.nested.len() < before;
 		for at in nested {
 			if !root.nested.contains_key(&at) {
-				root.nested.insert(at, Nested { git: None, status: StatusMap::default(), dirty: true });
+				root.nested.insert(at, Nested {
+					git:    None,
+					status: StatusMap::default(),
+					dirty:  true,
+				});
 				root.nested_due.get_or_insert(now);
 			}
 		}
@@ -1512,10 +1522,16 @@ impl Main {
 	/// Sends what changed in the shown status: `outer` is the root's
 	/// repository's new status, `None` when only nested checkouts changed.
 	fn publish_status(&mut self, outer: Option<StatusMap>, took: Duration) {
-		let Some(root) = self.root.as_mut() else { return };
+		let Some(root) = self.root.as_mut() else {
+			return;
+		};
 		let old = outer.map(|map| std::mem::replace(&mut root.status, map));
 		let overlay = root.compose();
-		let before = root.overlay.as_ref().or(old.as_ref()).unwrap_or(&root.status);
+		let before = root
+			.overlay
+			.as_ref()
+			.or(old.as_ref())
+			.unwrap_or(&root.status);
 		let delta = before.diff(overlay.as_ref().unwrap_or(&root.status));
 		root.overlay = overlay;
 		if old.is_none() && delta.is_empty() {
@@ -1536,7 +1552,9 @@ impl Main {
 
 	/// Reads the changed nested checkouts' status on `files-git`.
 	fn run_nested(&mut self) {
-		let Some(root) = self.root.as_mut() else { return };
+		let Some(root) = self.root.as_mut() else {
+			return;
+		};
 		root.nested_due = None;
 		let mut repos = Vec::new();
 		for (dir, repo) in &mut root.nested {
@@ -1587,7 +1605,9 @@ impl Main {
 					let start = Instant::now();
 					let msg = match job {
 						GitJob::Root(session, repo) => {
-							let result = repo.git.status()
+							let result = repo
+								.git
+								.status()
 								.map(|s| (status_map(&s.entries, &repo.prefix), s.summary))
 								.map_err(|e| e.to_string());
 							Msg::Status { session, result, took: start.elapsed() }
@@ -2199,7 +2219,14 @@ mod tests {
 		let temp = tempfile::tempdir().unwrap();
 		let root = std::fs::canonicalize(temp.path()).unwrap();
 		let child = root.join("child");
-		assert!(Command::new("git").args(["init", "-q"]).arg(&child).status().unwrap().success());
+		assert!(
+			Command::new("git")
+				.args(["init", "-q"])
+				.arg(&child)
+				.status()
+				.unwrap()
+				.success()
+		);
 		std::fs::write(child.join("new.txt"), "new").unwrap();
 		std::fs::create_dir(root.join("plain")).unwrap();
 		let (tx, woke) = flume::unbounded();
@@ -2221,8 +2248,7 @@ mod tests {
 		assert_eq!(summary.untracked, 0);
 		std::fs::remove_file(child.join("new.txt")).unwrap();
 		w.send(Request::Refresh);
-		let Event::Status { delta, .. } =
-			wait_for(&w, &woke, |e| matches!(e, Event::Status { .. }))
+		let Event::Status { delta, .. } = wait_for(&w, &woke, |e| matches!(e, Event::Status { .. }))
 		else {
 			unreachable!()
 		};

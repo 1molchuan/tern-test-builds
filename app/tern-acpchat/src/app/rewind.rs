@@ -25,7 +25,9 @@ impl App {
 			Some(Rewind::Start) => self.new_session(),
 			Some(Rewind::WithContext(keep)) => self.new_session_with_prefix(keep),
 			Some(Rewind::At(point)) => {
-				let Some(id) = self.session.id.clone() else { return };
+				let Some(id) = self.session.id.clone() else {
+					return;
+				};
 				self.fork_session(id, Some(&point));
 			},
 			None => return,

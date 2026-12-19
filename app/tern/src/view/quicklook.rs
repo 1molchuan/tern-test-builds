@@ -1606,7 +1606,11 @@ mod tests {
 			panic!("expected rules text");
 		};
 		show_text(&mut app, text, meta, size, cut);
-		assert!(app.ui.text_content(card(&app).unwrap()).contains("generated-output"));
+		assert!(
+			app.ui
+				.text_content(card(&app).unwrap())
+				.contains("generated-output")
+		);
 	}
 
 	#[test]

@@ -7463,7 +7463,9 @@ fn slash_completion_caps_the_viewport_at_whole_suggestions() {
 	let mut pane = chat_pane();
 	pane.app.ui.set_viewport(1280.0, 800.0, 2.0);
 	let items: Vec<_> = (0..12)
-		.map(|i| json!({"id": format!("cmd{i}"), "k": "item", "p": {"label": format!("command {i}")}}))
+		.map(
+			|i| json!({"id": format!("cmd{i}"), "k": "item", "p": {"label": format!("command {i}")}}),
+		)
 		.collect();
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -19055,7 +19057,8 @@ fn clicking_a_paste_card_or_inline_paste_atom_emits_edit_paste() {
 }
 
 /// Offscreen work runs keep only their lightweight model during rescan and
-/// build their `.sf-work-head` DOM lazily when scrolled into the mounted window.
+/// build their `.sf-work-head` DOM lazily when scrolled into the mounted
+/// window.
 #[test]
 fn offscreen_work_runs_materialize_head_dom_lazily_on_scroll() {
 	let mut pane = Pane::new();
@@ -19063,7 +19066,9 @@ fn offscreen_work_runs_materialize_head_dom_lazily_on_scroll() {
 	pane.clip(240.0);
 	let mut nodes = Vec::new();
 	for turn in 0..40 {
-		nodes.push(json!({"id": format!("q{turn}"), "k": "md", "p": {"text": format!("Question {turn}")}}));
+		nodes.push(
+			json!({"id": format!("q{turn}"), "k": "md", "p": {"text": format!("Question {turn}")}}),
+		);
 		nodes.push(json!({
 			"id": format!("t{turn}"),
 			"k": "tool",
@@ -19090,8 +19095,9 @@ fn offscreen_work_runs_materialize_head_dom_lazily_on_scroll() {
 	let host = pane.app.ui.rect(pane.host).raw();
 	let tail_heads = with_class(&pane, "sf-work-head");
 	assert!(!tail_heads.is_empty(), "tail run materialized after scrolling to the end");
-	// `with_class` iterates slotmap order and includes overscan heads above/below
-	// the 240px scroll clip; pick a head actually visible inside `pane.host`.
+	// `with_class` iterates slotmap order and includes overscan heads
+	// above/below the 240px scroll clip; pick a head actually visible inside
+	// `pane.host`.
 	let visible_head = tail_heads
 		.into_iter()
 		.find(|&h| {

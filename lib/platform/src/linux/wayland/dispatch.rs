@@ -1043,7 +1043,8 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 				if let Some(win) = seat.text_focus.get().and_then(|id| state.window(id)) {
 					#[cfg(feature = "webview")]
 					if win.webviews.keyed() || state.wl.seat.web_input.get().is_some() {
-						win.webviews.ime_done(&win, state.wl.seat.web_input.get(), ime);
+						win.webviews
+							.ime_done(&win, state.wl.seat.web_input.get(), ime);
 						return;
 					}
 					win.ime_done(ime.preedit, ime.commit);

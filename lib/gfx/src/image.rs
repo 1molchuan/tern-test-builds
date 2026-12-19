@@ -35,7 +35,11 @@ const PARALLEL_BAND_PIXELS: usize = 32_768;
 /// Computes one mip level of `src` into `dst`, fanning large levels across the
 /// interactive worker pool so a high-resolution image does not stall the UI
 /// thread.
-fn downsample_into<const N: usize>(src: &[[u8; N]], size: [u32; 2], dst: &mut Vec<[u8; N]>) -> Option<[u32; 2]> {
+fn downsample_into<const N: usize>(
+	src: &[[u8; N]],
+	size: [u32; 2],
+	dst: &mut Vec<[u8; N]>,
+) -> Option<[u32; 2]> {
 	let [dw, dh] = next_mip_size(size)?;
 	let (dw_usize, dh_usize) = (dw as usize, dh as usize);
 	let total = dw_usize * dh_usize;

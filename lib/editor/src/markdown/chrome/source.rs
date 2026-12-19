@@ -19,9 +19,7 @@
 use std::sync::Arc;
 
 use stencil_code::Document;
-use stencil_markdown::edit::{
-	Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, source,
-};
+use stencil_markdown::edit::{Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, source};
 use stencil_markdown_view::Drawing;
 use stencil_ui::{
 	Document as UiDoc, Event, EventKind, Key, KeyPress, NodeId, Tag,

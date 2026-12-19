@@ -525,12 +525,12 @@ mod tests {
 	/// changes, the last reading `quote`.
 	fn comment(start: u32, end: u32, quote: &str) -> Comment {
 		Comment {
-			id: 0,
+			id:     0,
 			source: Source::Worktree,
-			path: String::from("a.rs"),
-			lines: Some(Lines { side: Side::New, start, end, quote: quote.to_owned() }),
-			text: String::from("why?"),
-			at: 0,
+			path:   String::from("a.rs"),
+			lines:  Some(Lines { side: Side::New, start, end, quote: quote.to_owned() }),
+			text:   String::from("why?"),
+			at:     0,
 		}
 	}
 
@@ -576,7 +576,8 @@ mod tests {
 
 	#[test]
 	fn line_comments_keep_their_format_and_file_comments_have_no_lines() {
-		let old = r#"{"id":1,"path":"a.rs","side":"new","start":2,"end":3,"quote":"x","text":"t","at":0}"#;
+		let old =
+			r#"{"id":1,"path":"a.rs","side":"new","start":2,"end":3,"quote":"x","text":"t","at":0}"#;
 		let line: Comment = serde_json::from_str(old).unwrap();
 		assert_eq!(line.lines, Some(Lines { side: Side::New, start: 2, end: 3, quote: "x".into() }));
 		let saved = serde_json::to_value(&line).unwrap();
@@ -594,7 +595,10 @@ mod tests {
 		let on_branch = Source::Branch { name: String::from("feature") };
 		notes.add(Comment { source: on_branch.clone(), ..comment(2, 2, "y") });
 		let lines = |source: &Source| {
-			notes.on(source, "a.rs").filter_map(|c| Some(c.lines.as_ref()?.end)).collect::<Vec<_>>()
+			notes
+				.on(source, "a.rs")
+				.filter_map(|c| Some(c.lines.as_ref()?.end))
+				.collect::<Vec<_>>()
 		};
 		assert_eq!(lines(&Source::Worktree), [1]);
 		assert_eq!(lines(&on_branch), [2]);

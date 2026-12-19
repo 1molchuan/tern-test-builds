@@ -697,7 +697,11 @@ pub(super) fn send_kept(app: &mut Tern, id: u64) {
 pub(super) fn hold(app: &mut Tern, id: u64) -> Hold {
 	// A draft typed while the link to its host was lost goes first: a Return
 	// sends it only once the program shows it ([`tern_surface::View::unsent`]).
-	if app.stage.surfaces(id).is_some_and(super::surface::Views::unsent) {
+	if app
+		.stage
+		.surfaces(id)
+		.is_some_and(super::surface::Views::unsent)
+	{
 		return Hold::Return;
 	}
 	let Some(pane) = app.session.pane_mut(id) else {

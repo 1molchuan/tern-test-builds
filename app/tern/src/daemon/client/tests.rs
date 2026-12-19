@@ -1221,14 +1221,14 @@ fn remote_git_summaries_ignore_late_answers_and_resume_after_reconnect() {
 	let watch = |link: &mut GitLink, dir: &str| {
 		link.watch(vec![dir.into()]);
 		let requests = sent.lock();
-		let Some(Request::Git { id, .. }) = requests.last() else { panic!("no request") };
+		let Some(Request::Git { id, .. }) = requests.last() else {
+			panic!("no request")
+		};
 		*id
 	};
 	let answer = |id, branch: &str| {
-		let summary = stencil_vcs::WorktreeSummary {
-			branch: Some(branch.to_owned()),
-			..Default::default()
-		};
+		let summary =
+			stencil_vcs::WorktreeSummary { branch: Some(branch.to_owned()), ..Default::default() };
 		let reply = GitReply::Summaries(vec![Some(summary)]);
 		shared.apply(Reply::Git { id, json: serde_json::to_string(&reply).unwrap() });
 	};
@@ -1701,8 +1701,10 @@ fn a_reconnect_offers_the_daemon_again_what_the_window_offered() {
 				matches!(
 					r,
 					Request::Browsers
-						| Request::Controls | Request::Relaunches
-						| Request::LiveAudio | Request::Opens
+						| Request::Controls
+						| Request::Relaunches
+						| Request::LiveAudio
+						| Request::Opens
 				)
 			})
 			.collect()

@@ -67,7 +67,7 @@ pub enum WebCall {
 	/// [`WebAnswer::Done`].
 	Find {
 		/// The literal text.
-		text: String,
+		text:      String,
 		/// The direction for a step, or `None` for a new query.
 		backwards: Option<bool>,
 	},
@@ -299,7 +299,7 @@ pub enum WebAnswer {
 	/// A find result. Some engines only know a count for no matches.
 	Find {
 		/// Number of matches on the page.
-		count: usize,
+		count:   usize,
 		/// One-based index when the engine reports one.
 		current: Option<usize>,
 	},
@@ -328,7 +328,9 @@ impl std::fmt::Debug for WebAnswer {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::Done => f.write_str("Done"),
-			Self::Find { count, current } => f.debug_tuple("Find").field(count).field(current).finish(),
+			Self::Find { count, current } => {
+				f.debug_tuple("Find").field(count).field(current).finish()
+			},
 			Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
 			Self::Image { data, mime, width, height } => {
 				write!(f, "Image({mime} {width}x{height}, {} bytes)", data.len())
@@ -357,13 +359,21 @@ pub(crate) fn wk_find(
 	backwards: Option<bool>,
 	answer: impl Fn(WebAnswer) + 'static,
 ) {
-	use objc2::{msg_send, rc::Retained, runtime::{AnyClass, AnyObject}};
+	use objc2::{
+		msg_send,
+		rc::Retained,
+		runtime::{AnyClass, AnyObject},
+	};
 	let class = AnyClass::get(c"WKFindConfiguration").expect("WebKit defines it");
 	let clear = text.is_empty();
 	let done = block2::RcBlock::new(move |result: *mut AnyObject| {
 		// SAFETY: WebKit passes a live WKFindResult on the main thread.
 		let found: bool = unsafe { msg_send![result, matchFound] };
-		answer(if clear || found { WebAnswer::Done } else { WebAnswer::Find { count: 0, current: None } });
+		answer(if clear || found {
+			WebAnswer::Done
+		} else {
+			WebAnswer::Find { count: 0, current: None }
+		});
 	});
 	let text = objc2_foundation::NSString::from_str(text);
 	// SAFETY: both callers pass a live WKWebView on the main thread.
@@ -373,7 +383,8 @@ pub(crate) fn wk_find(
 		let _: () = msg_send![&*config, setCaseSensitive: false];
 		let _: () = msg_send![&*config, setWraps: true];
 		let _: () = msg_send![&*config, setBackwards: backwards.unwrap_or(false)];
-		let _: () = msg_send![web, findString: &*text, withConfiguration: &*config, completionHandler: &*done];
+		let _: () =
+			msg_send![web, findString: &*text, withConfiguration: &*config, completionHandler: &*done];
 	}
 }
 

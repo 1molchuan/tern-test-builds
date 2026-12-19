@@ -13,8 +13,15 @@ use crate::font::font;
 pub(super) enum Item {
 	/// A glyph with its origin at (`x`, `y`), drawn `scale` em tall.
 	Glyph { glyph: u16, x: f32, y: f32, scale: f32, color: Option<Rgba8> },
-	/// A glyph outside the math face, with font units already factored into `scale`.
-	Fallback { outline: crate::font::Outline, x: f32, y: f32, scale: f32, color: Option<Rgba8> },
+	/// A glyph outside the math face, with font units already factored into
+	/// `scale`.
+	Fallback {
+		outline: crate::font::Outline,
+		x:       f32,
+		y:       f32,
+		scale:   f32,
+		color:   Option<Rgba8>,
+	},
 	/// A filled rule.
 	Rule { rect: Rect, color: Option<Rgba8> },
 	/// A box background, painted beneath everything else.
@@ -82,10 +89,10 @@ impl MathBox {
 			return Self::kern(super::node::MISSING_ADVANCE * scale);
 		};
 		Self {
-			width: advance * scale,
+			width:  advance * scale,
 			height: outline.bounds.y_max * scale,
-			depth: -outline.bounds.y_min * scale,
-			items: vec![Item::Fallback { outline, x: 0.0, y: 0.0, scale: unit * scale, color }],
+			depth:  -outline.bounds.y_min * scale,
+			items:  vec![Item::Fallback { outline, x: 0.0, y: 0.0, scale: unit * scale, color }],
 		}
 	}
 

@@ -66,7 +66,9 @@ mod tests {
 			serde_json::from_value(list).expect("options")
 		};
 		assert!(!has_extra(&options(serde_json::Value::Null)));
-		assert!(has_extra(&options(json!({"id": "orchestrator_planner", "name": "Orchestrator Planner",
-			"type": "select", "currentValue": "a", "options": [{"value": "a", "name": "A"}]}))));
+		assert!(has_extra(&options(
+			json!({"id": "orchestrator_planner", "name": "Orchestrator Planner",
+			"type": "select", "currentValue": "a", "options": [{"value": "a", "name": "A"}]})
+		)));
 	}
 }

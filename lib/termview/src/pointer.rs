@@ -118,8 +118,8 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 /// the mouse (unless shift is held), opens a URL on ⌘-click, else the
 /// primary button selects (double-click: word, triple: line, shift:
 /// extend), the secondary opens the context menu (on Windows, pastes
-/// unless Shift is down or there's a selection or link), the middle button pastes
-/// the primary selection and the Back side button goes back
+/// unless Shift is down or there's a selection or link), the middle button
+/// pastes the primary selection and the Back side button goes back
 /// ([`TermAction::Back`]). On surface content the secondary opens the
 /// context menu, the middle button pastes and Back goes back too (a node
 /// with its own `menu` actions stopped the press before it got here).
@@ -163,10 +163,13 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 				Pressed::Back
 			} else if !secondary(ev) {
 				grid.mouse.surface_press = ev.button == PointerButton::Primary;
-				if grid.mouse.surface_press && !ui.direct(ev.pointer)
+				if grid.mouse.surface_press
+					&& !ui.direct(ev.pointer)
 					&& let Some(el) = ui.closest(ev.target, ".tv-block")
 					&& let Some(block) = grid.surfaces.blocks.iter().find(|b| b.el == el)
-					&& let Some(surface) = term.as_deref().and_then(|t| t.screen().surfaces().get(block.key))
+					&& let Some(surface) = term
+						.as_deref()
+						.and_then(|t| t.screen().surfaces().get(block.key))
 					&& surface.block_raw().is_some()
 				{
 					grid.mouse.lens_press = Some(block.key);

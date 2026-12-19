@@ -320,7 +320,12 @@ impl Reaction for TabDrag {
 	// Both lists have patched their rows. Re-measure a drag even if only
 	// a label changed, or end it if its tab is no longer listed.
 	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
-		if app.tab_drag.press.as_ref().is_some_and(|p| p.shown_space != app.session.space) {
+		if app
+			.tab_drag
+			.press
+			.as_ref()
+			.is_some_and(|p| p.shown_space != app.session.space)
+		{
 			cancel(app);
 		} else if lifted(app) {
 			place(app);
