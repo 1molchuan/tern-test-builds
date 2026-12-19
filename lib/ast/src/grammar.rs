@@ -266,16 +266,24 @@ impl WasmGrammar {
 		}
 		let path =
 			module_path(self.file).ok_or(GrammarError::NotInstalled { language: self.language })?;
+		let bytes = std::fs::read(&path).map_err(|err| GrammarError::Invalid {
+			language: self.language,
+			reason:   format!("reading {}: {err}", path.display()),
+		})?;
+		let language = self.compile(&bytes)?;
+		Ok(self.loaded.get_or_init(|| language).clone())
+	}
+
+	/// Compiles `bytes` as this grammar's `.wasm` module into a [`Language`].
+	#[cfg(native)]
+	fn compile(&self, bytes: &[u8]) -> Result<Language, GrammarError> {
 		let invalid = |reason: String| GrammarError::Invalid { language: self.language, reason };
-		let bytes = std::fs::read(&path)
-			.map_err(|err| invalid(format!("reading {}: {err}", path.display())))?;
 		#[cfg(desktop)]
 		{
 			let mut store = WasmStore::new(&ENGINE).map_err(|err| invalid(err.to_string()))?;
-			let language = store
-				.load_language(self.symbol, &bytes)
-				.map_err(|err| invalid(err.to_string()))?;
-			Ok(self.loaded.get_or_init(|| language).clone())
+			store
+				.load_language(self.symbol, bytes)
+				.map_err(|err| invalid(err.to_string()))
 		}
 		#[cfg(not(desktop))]
 		{
@@ -616,4 +624,43 @@ fn parse_wasm_rope(
 	old_tree: Option<&Tree>,
 ) -> Result<Option<Tree>, GrammarError> {
 	with_wasm_parser(language, rope.len(), |parser| parse_rope_with(parser, rope, old_tree))
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+	use super::*;
+
+	static BROKEN: WasmGrammar = WasmGrammar::new("broken", "broken", "broken.wasm", "", 0);
+
+	/// A damaged or foreign `.wasm` in the grammar directory is an error, not
+	/// a crash. Creating the store is what crashed Windows builds whose
+	/// tree-sitter called wasmtime through dllimport stubs (0.9.55–0.9.56).
+	#[test]
+	fn damaged_wasm_grammar_is_an_error() {
+		let cases: [&[u8]; 5] = [
+			b"",
+			b"\0asm",
+			// A header and a section whose length runs past the end.
+			b"\0asm\x01\0\0\0\x01\xff\xff\xff\xff\x0f",
+			b"not a wasm module",
+			// A valid empty module: no dylink section, no language.
+			b"\0asm\x01\0\0\0",
+		];
+		for bytes in cases {
+			assert!(
+				matches!(BROKEN.compile(bytes), Err(GrammarError::Invalid { language: "broken", .. })),
+				"{bytes:?}"
+			);
+		}
+	}
+
+	/// A thread's wasm-capable parser parses with a store attached.
+	#[test]
+	fn wasm_store_parser_parses() {
+		let language: Language = tree_sitter_json::LANGUAGE.into();
+		let tree = with_wasm_parser(&language, 0, |parser| parser.parse("[1]", None))
+			.expect("a wasm store starts")
+			.expect("the source parses");
+		assert!(!tree.root_node().has_error());
+	}
 }
