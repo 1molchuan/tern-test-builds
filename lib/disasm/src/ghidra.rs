@@ -444,9 +444,12 @@ impl ProvisionLock {
 			fs::create_dir_all(parent)?;
 		}
 		let mem_guard = INSTALL_LOCK.lock();
+		// Windows locks need read or write access; an append-only handle
+		// fails `LockFileEx` with access denied.
 		let file = OpenOptions::new()
+			.write(true)
 			.create(true)
-			.append(true)
+			.truncate(false)
 			.open(lock_path)?;
 		file
 			.lock()

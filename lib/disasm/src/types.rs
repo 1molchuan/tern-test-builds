@@ -92,7 +92,7 @@ impl BackendId {
 		}
 	}
 
-	/// Whether the backend requires a non-hidden symlink alias for its project
+	/// Whether the backend requires a non-hidden link alias for its project
 	/// directory.
 	pub const fn needs_project_alias(self) -> bool {
 		matches!(self, Self::Ghidra)

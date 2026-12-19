@@ -958,8 +958,9 @@ fn generate_token() -> String {
 	out
 }
 
-/// Create a directory symlink (Unix) or directory symlink/junction (Windows)
-/// for Ghidra projects.
+/// Create a directory symlink (Unix) or junction (Windows) for Ghidra
+/// projects. A Windows symlink needs Developer Mode or an elevated
+/// privilege; a junction needs neither.
 fn create_dir_link(target: &Path, link: &Path) -> std::io::Result<()> {
 	#[cfg(unix)]
 	{
@@ -967,7 +968,7 @@ fn create_dir_link(target: &Path, link: &Path) -> std::io::Result<()> {
 	}
 	#[cfg(windows)]
 	{
-		std::os::windows::fs::symlink_dir(target, link)
+		stencil_sys::fs::junction(target, link)
 	}
 }
 

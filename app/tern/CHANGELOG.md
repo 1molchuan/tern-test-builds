@@ -166,6 +166,7 @@ versions (`src/changelog.rs`).
 - Tern could stay hidden for up to half a minute after an update, or never show its window, on Direct3D 11
 - Pages using `filter: crt()`, such as omp's /wrapped, drew blank on Direct3D 11
 - Tern could freeze for a moment while redrawing on Direct3D 11
+- Disassembly with the Ghidra backend fell back to Static unless Developer Mode was on
 - Videos flickered with black or corrupted frames
 - With Vulkan or OpenGL, Glass and Clear materials drew light grey instead of the dark theme
 - Tern stopped responding for several seconds while it installed an update and restarted

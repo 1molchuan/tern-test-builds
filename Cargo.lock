@@ -8023,6 +8023,7 @@ dependencies = [
  "stencil-filetype",
  "stencil-hash",
  "stencil-os",
+ "stencil-sys",
  "stencil-thread",
  "tar",
  "tempfile",
