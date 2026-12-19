@@ -1,7 +1,7 @@
 //! The daemon's machine as a git host ([`Client::git_link`]): finds,
 //! repository engines, creates and avatars, kept across reconnects.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use stencil_git::worker::{Event, Job};
 use stencil_hash::{HashMap, HashSet};
@@ -182,6 +182,10 @@ pub(super) struct LineState {
 	/// Clones and inits in flight by git id (never asked again: one may
 	/// have run).
 	creates:           HashMap<u64, GitFound>,
+	/// Only the latest set of visible directories survives a reconnect or
+	/// accepts a reply. The slot holds the newest unread snapshot.
+	watch:             Option<(u64, GitRequest)>,
+	summaries:         Option<Vec<Option<stencil_vcs::WorktreeSummary>>>,
 	/// Avatars asked for and arrived.
 	avatars:           AvatarAsks,
 	/// The link is down: git requests wait for [`GitLine::reopen`].
@@ -207,6 +211,8 @@ impl GitLine {
 				tracks:  HashMap::default(),
 				finds:   HashMap::default(),
 				creates: HashMap::default(),
+				watch: None,
+				summaries: None,
 				avatars: AvatarAsks::default(),
 				down:    false,
 			}),
@@ -239,6 +245,12 @@ impl GitLine {
 	/// Files git session `id`'s reply ([`crate::daemon::git::GitReply`] JSON).
 	pub(super) fn reply(&self, id: u64, json: &str) {
 		match serde_json::from_str::<GitReply>(json) {
+			Ok(GitReply::Summaries(summaries)) => {
+				let mut state = self.state.lock();
+				if state.watch.as_ref().is_some_and(|(current, _)| *current == id) {
+					state.summaries = Some(summaries);
+				}
+			},
 			Ok(GitReply::Found(found)) => {
 				let done = self.state.lock().finds.remove(&id);
 				if let Some((_, done)) = done {
@@ -355,6 +367,14 @@ impl GitLine {
 				}
 			}
 		}
+		if let Some((id, request)) = &state.watch {
+			if shared.level() >= wire::GIT_SUMMARY_LEVEL {
+				self.send(&state, *id, request);
+			} else {
+				// Reconnected to an older daemon: retire the previous host's answers.
+				state.summaries = Some(Vec::new());
+			}
+		}
 		for (&id, (request, _)) in &state.finds {
 			self.send(&state, id, request);
 		}
@@ -365,6 +385,9 @@ impl GitLine {
 /// A daemon's machine as a git host ([`Client::git_link`]).
 #[derive(Clone, Debug)]
 pub struct GitLink {
+	/// Sorted visible pane directories and the matching snapshot on the UI thread.
+	dirs: Vec<PathBuf>,
+	summaries: Vec<Option<stencil_vcs::WorktreeSummary>>,
 	/// The window's git sessions with the daemon.
 	line: Arc<GitLine>,
 	/// The host's name, for "too old" answers.
@@ -375,6 +398,48 @@ pub struct GitLink {
 }
 
 impl GitLink {
+	/// Watches visible pane directories on their own machine, even across a
+	/// reconnect. A reply for an earlier set cannot name a new pane's branch.
+	pub fn watch(&mut self, mut dirs: Vec<PathBuf>) {
+		dirs.sort();
+		dirs.dedup();
+		if dirs == self.dirs {
+			return;
+		}
+		let request = GitRequest::Watch(
+			dirs.iter().map(|dir| stencil_files::proto::path_string(dir)).collect(),
+		);
+		let id = self.line.id();
+		let mut state = self.line.state.lock();
+		if !state.down
+			&& state.conn.upgrade().is_some_and(|s| s.level() >= wire::GIT_SUMMARY_LEVEL)
+		{
+			self.line.send(&state, id, &request);
+		}
+		state.watch = (!dirs.is_empty()).then_some((id, request));
+		state.summaries = None;
+		self.dirs = dirs;
+		self.summaries.clear();
+	}
+
+	/// Takes new summaries once per window poll.
+	pub fn poll_summaries(&mut self) -> bool {
+		let Some(summaries) = self.line.state.lock().summaries.take() else {
+			return false;
+		};
+		if summaries == self.summaries {
+			return false;
+		}
+		self.summaries = summaries;
+		true
+	}
+
+	/// Last observed checkout of a visible directory on this host.
+	pub fn summary(&self, dir: &Path) -> Option<&stencil_vcs::WorktreeSummary> {
+		let i = self.dirs.binary_search_by(|path| path.as_path().cmp(dir)).ok()?;
+		self.summaries.get(i)?.as_ref()
+	}
+
 	/// Moves every git session (and the AI gateway's omp session) to
 	/// `client`, a new connection to the same daemon: opens, unanswered
 	/// reads, finds and avatar asks go out again; creates and operations in
@@ -653,6 +718,6 @@ impl Client {
 		let omp = self
 			.runs_omp()
 			.then(|| Arc::new(Mutex::new(self.omp_session())));
-		GitLink { line, host: Arc::from(host), omp }
+		GitLink { line, host: Arc::from(host), omp, dirs: Vec::new(), summaries: Vec::new() }
 	}
 }

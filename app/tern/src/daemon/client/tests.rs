@@ -1209,6 +1209,58 @@ fn git_sent(sent: &Mutex<Vec<Request>>) -> Vec<super::super::git::GitRequest> {
 		.collect()
 }
 
+#[test]
+fn remote_git_summaries_ignore_late_answers_and_resume_after_reconnect() {
+	use super::super::git::{GitReply, GitRequest};
+
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
+	shared.welcomed(0, wire::GIT_SUMMARY_LEVEL, None);
+	let mut link = Client::from_shared(Arc::clone(&shared)).git_link("box");
+	let watch = |link: &mut GitLink, dir: &str| {
+		link.watch(vec![dir.into()]);
+		let requests = sent.lock();
+		let Some(Request::Git { id, .. }) = requests.last() else { panic!("no request") };
+		*id
+	};
+	let answer = |id, branch: &str| {
+		let summary = stencil_vcs::WorktreeSummary {
+			branch: Some(branch.to_owned()),
+			..Default::default()
+		};
+		let reply = GitReply::Summaries(vec![Some(summary)]);
+		shared.apply(Reply::Git { id, json: serde_json::to_string(&reply).unwrap() });
+	};
+	let old = watch(&mut link, "/old");
+	let current = watch(&mut link, "/new");
+	answer(current, "feature");
+	answer(old, "main");
+	assert!(link.poll_summaries());
+	assert_eq!(link.summary(Path::new("/new")).unwrap().branch.as_deref(), Some("feature"));
+	assert!(link.summary(Path::new("/old")).is_none());
+	shared.end_pending("gone");
+	sent.lock().clear();
+	shared.reconnected();
+	assert_eq!(git_sent(&sent), [GitRequest::Watch(vec![String::from("/new")])]);
+	link.watch(Vec::new());
+	answer(current, "stale");
+	assert!(!link.poll_summaries());
+	assert!(link.summary(Path::new("/new")).is_none());
+}
+
+#[test]
+fn remote_git_summaries_do_not_ask_an_older_daemon() {
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
+	shared.welcomed(0, wire::GIT_SUMMARY_LEVEL - 1, None);
+	let mut link = Client::from_shared(Arc::clone(&shared)).git_link("box");
+	link.watch(vec!["/project".into()]);
+	shared.end_pending("gone");
+	shared.reconnected();
+	assert!(git_sent(&sent).is_empty());
+	assert!(link.summary(Path::new("/project")).is_none());
+}
+
 /// A dropped link fails the operations in flight and any asked while
 /// it is down (their answers could never come), sends nothing until the
 /// reconnect, then reopens each engine before anything else reaches it

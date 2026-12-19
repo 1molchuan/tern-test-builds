@@ -117,6 +117,11 @@
 .gb-swipe {
 	zoom: var(--tn-zoom, 1);
 }
+/* Keep the graph laid out for a back swipe, but don't paint commits
+   through the diff on a translucent window. */
+.gb.surface-open:not(.gb-swiping) .gb-graph {
+	visibility: hidden;
+}
 .gb.surface-open .gb-surface {
 	display: flex;
 	flex-direction: column;

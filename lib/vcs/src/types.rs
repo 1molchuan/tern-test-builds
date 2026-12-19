@@ -82,7 +82,7 @@ impl HeadState {
 /// A working tree at a glance, from one `git status --porcelain=v2 --branch`:
 /// the checkout, its distance from its upstream and how many paths changed.
 /// What a pane header or a prompt shows, not a file list.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorktreeSummary {
 	/// The checked-out branch; `None` when HEAD is detached.
 	pub branch:     Option<String>,

@@ -475,6 +475,62 @@ mod tests {
 		app.drain_deferred();
 	}
 
+	#[test]
+	fn stage_all_includes_changes_in_different_folders() {
+		use stencil_ui::{Pointer, PointerButton};
+
+		let repo = TempRepo::new("stage-all");
+		for folder in ["one", "two"] {
+			let dir = repo.0.join(folder);
+			std::fs::create_dir(&dir).unwrap();
+			std::fs::write(dir.join("new.txt"), "new").unwrap();
+		}
+		let mut app = changes_app(&repo.0);
+		settle(&mut app, |app| shown_repo(app).snap.working.unstaged().count() == 2);
+		let stage = app.ui.query_all(".ki-stage-all").unwrap()[0];
+		let r = app.ui.rect(stage).raw();
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let button = PointerButton::Primary;
+		let pointer = Pointer::MOUSE;
+		let mods = Modifiers::default();
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		settle(&mut app, |app| shown_repo(app).snap.working.staged().count() == 3);
+		assert_eq!(
+			repo.git(&["diff", "--cached", "--name-only"]),
+			"one/new.txt\nstaged.txt\ntwo/new.txt\n"
+		);
+	}
+
+	#[test]
+	fn changes_hover_shows_a_dirty_gitlink_instead_of_reading_the_directory() {
+		use crate::session::file::FileRef;
+
+		let repo = TempRepo::new("dirty-link");
+		let child = TempRepo::new("child");
+		repo.git(&[
+			"-c",
+			"protocol.file.allow=always",
+			"submodule",
+			"add",
+			"--quiet",
+			child.0.to_str().unwrap(),
+			"nested",
+		]);
+		repo.git(&["commit", "-qm", "add submodule"]);
+		std::fs::write(repo.0.join("nested/new.txt"), "new").unwrap();
+		let mut app = changes_app(&repo.0);
+		settle(&mut app, |app| shown_repo(app).snap.working.unstaged().count() == 1);
+		let root = &shown_repo(&app).root;
+		let link = FileRef::local(root.join("nested"));
+		let oid = child.git(&["rev-parse", "HEAD"]);
+		assert_eq!(
+			files::submodule_preview(&app, &link),
+			Some(format!("Subproject commit {}-dirty\n", oid.trim()))
+		);
+		assert!(files::submodule_preview(&app, &FileRef::local(root.join("a.txt"))).is_none());
+	}
+
 	fn summary_field(app: &Tern) -> NodeId {
 		composer::summary(app, Sheet::Changes).expect("the working tree mounts the composer")
 	}

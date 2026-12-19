@@ -1,7 +1,7 @@
 //! The working tree: unstaged and staged changes.
 //!
-//! The Unstaged header shows line totals on desktop and Stage all on the
-//! phone; Staged offers Unstage all. Rows carry a checkbox (unstaged), the
+//! Unstaged offers Stage all (Stage selected for checked rows) and Staged
+//! offers Unstage all. Rows carry a checkbox (unstaged), the
 //! status pill and hover actions (Stage / discard, Unstage). An operation
 //! in progress (merge, rebase…) shows as a banner with its conflicts; a
 //! clean tree shows a calm empty state. The composer sits under the lists
@@ -291,9 +291,12 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			<span class="grow"/>
 			<span class="ki-gtools">
 				if let Some(checked) = checked {
-					<button class="btn sm on" title={tr!("git.changes_wip.stage_the_checked_files")}
-						on:click={WipAction::Run(origin.clone(), Op::Stage(checked))}>
+					<button class="btn sm on" on:click={WipAction::Run(origin.clone(), Op::Stage(checked))}>
 						<i:plus/>{tr!("git.changes_wip.stage_selected_k", k = checked_k)}
+					</button>
+				} else if !phone && unstaged_n > 0 {
+					<button class="btn sm ki-stage-all" on:click={WipAction::Run(origin.clone(), Op::StageAll)}>
+						{tr!("git.changes_wip.stage_all")}
 					</button>
 				}
 				if let Some((stage_op, stage_label, stage_title)) = phone_stage {

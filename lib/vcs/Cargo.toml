@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+serde.workspace = true
 stencil-i18n.workspace = true
 
 # A browser has no filesystem to discover repositories in: only `types` and

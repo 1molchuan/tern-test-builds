@@ -9297,6 +9297,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gix",
  "parking_lot",
+ "serde",
  "stencil-cfg",
  "stencil-data",
  "stencil-hash",

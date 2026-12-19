@@ -336,23 +336,24 @@ fn mount_block(ui: &mut Document, body: NodeId, id: u64, root: Place) -> GitView
 	}
 }
 
-/// Gives git block `id` the keys: its commit list (a review: its diff)
-/// takes focus unless something in the block (a field, a list, the diff)
-/// already holds it (the block's part of
+/// Gives git block `id` the keys: its diff or commit list takes focus
+/// unless a visible control in the block already holds it (the block's part of
 /// [`stage::focus_grid`](super::stage::focus_grid)).
 pub fn focus(app: &mut Tern, id: u64) {
-	let Some(root) = view(app, id).map(|v| v.regions.root) else {
+	let Some(regions) = view(app, id).map(|v| &v.regions) else {
 		return;
 	};
-	let inside = app
-		.ui
-		.focused()
-		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == root));
-	if inside {
+	let open = repo(app, id).is_some_and(|r| r.open.is_some());
+	if app.ui.focused().is_some_and(|f| {
+		app.ui.ancestors(f).any(|a| a == regions.root)
+			&& !(open && app.ui.ancestors(f).any(|a| a == regions.graph))
+	}) {
 		return;
 	}
 	if review::is(app, id) {
 		review::focus(app, id);
+	} else if open {
+		diff::focus(app, id);
 	} else {
 		graph::focus(app, id);
 	}

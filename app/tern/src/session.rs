@@ -1121,17 +1121,24 @@ impl Session {
 	/// The git summary of pane `id`'s directory, when it is known and a
 	/// git checkout this window reads.
 	pub fn git_of(&self, id: u64) -> Option<&crate::gitinfo::Summary> {
-		self
-			.pane(id)
-			.and_then(|p| self.checkout(p))
-			.map(|c| &c.summary)
+		let pane = self.pane(id)?;
+		let host = hosts::host_of(id);
+		if hosts::on_this_machine(host) {
+			return self.checkout(pane).map(|c| &c.summary);
+		}
+		self.host(host)?.git.as_ref()?.summary(Self::pane_dir(pane)?)
 	}
 
 	/// Whether pane `pane`'s directory is one this window reads git in: on
 	/// this machine (a directory a program reports over ssh names another
 	/// machine's), and not a Carly block's, which names no directory.
 	fn reads_here(pane: &Pane) -> bool {
-		hosts::host_of(pane.id) == hosts::LOCAL && pane.dir.host.is_none() && !pane.is_carly()
+		hosts::on_this_machine(hosts::host_of(pane.id)) && Self::pane_dir(pane).is_some()
+	}
+
+	/// A directory on the pane's own machine, not a nested ssh session's.
+	fn pane_dir(pane: &Pane) -> Option<&std::path::Path> {
+		(pane.dir.host.is_none() && !pane.is_carly()).then_some(&pane.dir.path)
 	}
 
 	/// What pane `pane`'s directory shows as a git checkout, when it is
@@ -1205,14 +1212,25 @@ impl Session {
 	/// keep reading, which they read for them ([`crate::filetree::covers`],
 	/// [`crate::filetree::lend::git_covers`]).
 	pub fn watch_git(&mut self) {
-		let dirs = self
-			.visible()
-			.into_iter()
-			.filter_map(|id| {
-				let pane = self.pane(id)?;
-				Self::reads_here(pane).then(|| pane.dir.path.clone())
-			})
-			.collect();
+		let visible = self.visible();
+		let mut dirs = Vec::new();
+		let mut remote = std::collections::BTreeMap::<_, Vec<_>>::new();
+		for id in visible {
+			let Some(dir) = self.pane(id).and_then(Self::pane_dir) else {
+				continue;
+			};
+			let host = hosts::host_of(id);
+			if hosts::on_this_machine(host) {
+				dirs.push(dir.to_path_buf());
+			} else {
+				remote.entry(host).or_default().push(dir.to_path_buf());
+			}
+		}
+		for host in &mut self.hosts {
+			if let Some(link) = &mut host.git {
+				link.watch(remote.remove(&host.id).unwrap_or_default());
+			}
+		}
 		#[cfg(native)]
 		{
 			let mut covers = crate::filetree::covers(&self.files);

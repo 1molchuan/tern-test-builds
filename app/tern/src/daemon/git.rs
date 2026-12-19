@@ -20,6 +20,9 @@ use stencil_git::{
 /// What a window asks a git session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GitRequest {
+	/// Replace the connection's visible directories (empty stops the watch).
+	/// Answered by [`GitReply::Summaries`] under this request's id.
+	Watch(Vec<String>),
 	/// Find the worktree holding `dir` (answered by [`GitReply::Found`]).
 	Find {
 		/// The directory, as the host spells it.
@@ -119,6 +122,8 @@ impl From<Create> for stencil_git::repos::Create {
 	)
 )]
 pub enum GitReply {
+	/// The current git summaries in [`GitRequest::Watch`] order, on change.
+	Summaries(Vec<Option<stencil_vcs::WorktreeSummary>>),
 	/// The worktree root on the host, or why there is none.
 	Found(Result<String, String>),
 	/// An event of the job `ticket`.

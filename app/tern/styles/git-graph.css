@@ -1161,9 +1161,6 @@
 	}
 }
 html.glass .gb {
-	&.surface-open.gb-swiping .gb-graph {
-		visibility: visible;
-	}
 	&.gb-swiping .kd {
 		background: var(--bg-3);
 	}

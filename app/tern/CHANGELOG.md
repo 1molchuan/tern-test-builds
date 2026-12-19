@@ -58,6 +58,9 @@ versions (`src/changelog.rs`).
 - Chinese and other CJK text vanished or showed as codes in math formulas, and as boxes in SVG figures in the web client
 - Closing a diagram's source left the whole block selected and could reopen the source
 - Wiki links in files only found notes next to the file instead of anywhere in the vault or repository
+- The Git panel's History showed through the working-tree diff in translucent windows
+- Stage all was missing from the Git panel's Unstaged section on desktop
+- Hovering a changed submodule in Git changes could show a permission error instead of its commit
 
 #### Linux
 
@@ -74,6 +77,10 @@ versions (`src/changelog.rs`).
 - Files could open the wrong folder or fail to list a WSL folder from fish or an omp block
 - Ctrl+wheel in the code editor jumped several zoom steps per notch
 - Markdown links to files on a drive showed no file icon
+
+#### Remote
+
+- The status bar showed no Git branch for terminals on remote hosts
 
 ## 0.9.60
 

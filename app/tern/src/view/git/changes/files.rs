@@ -1791,6 +1791,21 @@ fn glimpsed(app: &Tern, root: &Place) -> Option<u64> {
 	(git::root(app, id).as_ref() == Some(root) && !git::review::is(app, id)).then_some(id)
 }
 
+/// The gitlink in the Changes tab, not a file the preview can read from disk.
+pub fn submodule_preview(app: &Tern, file: &crate::session::file::FileRef) -> Option<String> {
+	let root = app.git.changes.panel.root.as_ref()?;
+	if root.host != file.host {
+		return None;
+	}
+	let repo = app.session.repos.get(root)?;
+	let rel = file.path.strip_prefix(&root.root).ok()?;
+	let module = repo.snap.submodules.iter().find(|m| rel == std::path::Path::new(&m.path))?;
+	let dirty = module.state == stencil_git::model::SubmoduleState::Current
+		&& repo.snap.working.unstaged().any(|f| f.path == module.path);
+	let suffix = if dirty { "-dirty" } else { "" };
+	Some(format!("Subproject commit {}{suffix}\n", module.oid))
+}
+
 /// The working-tree file Changes tab row element `row` (`.ki-file`) shows,
 /// for the Files pane's hover card; `None` for other rows and deleted
 /// files.

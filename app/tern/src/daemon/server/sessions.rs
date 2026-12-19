@@ -24,6 +24,10 @@ pub(super) struct Sessions {
 		expect(clippy::zero_sized_map_values, reason = "no such session exists in this build")
 	)]
 	pub(super) gits:      HashMap<u64, GitWorker>,
+	/// One checkout reader for the window's visible panes, not a repository
+	/// engine (history, refs and diffs) per terminal.
+	#[cfg(hosts)]
+	summaries:           Option<Box<SummaryWatch>>,
 	/// Its process sessions by session id.
 	#[cfg_attr(
 		not(hosts),
@@ -62,6 +66,7 @@ impl Sessions {
 		#[cfg(hosts)]
 		{
 			self.errands.leave();
+			self.summaries = None;
 			retire(self.avatars.take().into_iter().collect());
 			for (_, posts) in self.omps.drain() {
 				posts.close();
@@ -87,6 +92,26 @@ impl Sessions {
 		let stop = Arc::new(AtomicBool::new(false));
 		self.listings.insert(id, Arc::clone(&stop));
 		stop
+	}
+}
+
+#[cfg(hosts)]
+#[derive(Default)]
+struct SummaryWatch {
+	id:   u64,
+	dirs: Vec<PathBuf>,
+	info: crate::gitinfo::GitInfo,
+}
+
+#[cfg(hosts)]
+impl SummaryWatch {
+	fn publish(&self, tx: &Outbox) {
+		let summaries = self
+			.dirs
+			.iter()
+			.map(|dir| self.info.get(dir).map(|c| c.summary.clone()))
+			.collect();
+		send_git(tx, self.id, &crate::daemon::git::GitReply::Summaries(summaries));
 	}
 }
 
@@ -880,6 +905,37 @@ impl Daemon {
 			return;
 		};
 		match request {
+			GitRequest::Watch(dirs) => {
+				if client.conn.version < wire::GIT_SUMMARY_LEVEL {
+					return;
+				}
+				if dirs.is_empty() {
+					client.sessions.summaries = None;
+					return;
+				}
+				let watch = client.sessions.summaries.get_or_insert_with(|| {
+					let mut watch = Box::<SummaryWatch>::default();
+					let notes = Arc::clone(&self.notes);
+					watch.info.start(stencil_thread::Wake::new(move || {
+						// Engine ids start at one. The watch spans changes of request id.
+						notes.send(Note::Git { client: from, id: 0 });
+					}));
+					watch
+				});
+				watch.id = id;
+				watch.dirs = dirs
+					.into_iter()
+					.map(|dir| {
+						crate::pathlink::host_path(Path::new(&dir)).unwrap_or_else(|| PathBuf::from(dir))
+					})
+					.collect();
+				watch.info.watch(watch.dirs.clone());
+				// A recently hidden directory may already be cached; the
+				// worker only wakes us for new results.
+				if watch.dirs.iter().any(|dir| watch.info.has_read(dir)) {
+					watch.publish(&client.conn.tx);
+				}
+			},
 			GitRequest::Find { dir, config } => {
 				let Some(running) = client.sessions.errands.start(Errand::Find) else {
 					let reply =
@@ -969,10 +1025,16 @@ impl Daemon {
 	}
 
 	/// Sends client `client` what its git session `id` queued.
-	pub(super) fn git_events(&self, client: u64, id: u64) {
-		let Some(c) = self.clients.get(&client) else {
+	pub(super) fn git_events(&mut self, client: u64, id: u64) {
+		let Some(c) = self.clients.get_mut(&client) else {
 			return;
 		};
+		if id == 0
+			&& let Some(watch) = &mut c.sessions.summaries
+			&& watch.info.poll()
+		{
+			watch.publish(&c.conn.tx);
+		}
 		let Some(worker) = c.sessions.gits.get(&id) else {
 			return;
 		};

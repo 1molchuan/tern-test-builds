@@ -182,13 +182,18 @@ use super::*;
 /// [`Request::SurfaceSearch`]), pin panes awake ([`Request::SetKeepAwake`])
 /// and restart panes atomically ([`Request::RestartPane`],
 /// [`HIBERNATE_LEVEL`]).
+/// 85: a window can watch git summaries of its visible panes' directories
+/// on the daemon's machine ([`GIT_SUMMARY_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 84;
+pub const VERSION: u32 = 85;
+
+/// The first level that watches git summaries for remote pane headers.
+pub const GIT_SUMMARY_LEVEL: u32 = 85;
 
 /// The first level whose windows report a key held in a program's field to
 /// that field (the surface feature `hold`, a `hold` event).

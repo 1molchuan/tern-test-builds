@@ -2293,6 +2293,48 @@ fn git_daemon() -> (Daemon, Wakeup, Frames) {
 	(daemon, wakeup, rx)
 }
 
+#[test]
+fn remote_git_summaries_follow_the_panes_directory_without_opening_history() {
+	use super::super::git::{GitReply, GitRequest};
+
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = tmp.path().join("repo");
+	let dir = root.join("src");
+	std::fs::create_dir_all(&dir).unwrap();
+	assert!(
+		std::process::Command::new("git")
+			.current_dir(&root)
+			.args(["init", "-q", "-b", "pane-branch"])
+			.status()
+			.unwrap()
+			.success()
+	);
+	std::fs::write(dir.join("new"), "new").unwrap();
+	let (mut daemon, wakeup, rx) = git_daemon();
+	let watch = GitRequest::Watch(vec![stencil_files::proto::path_string(&dir)]);
+	send_git_request(&mut daemon, 7, &watch);
+	let summary = git_reply(&mut daemon, &wakeup, &rx, |id, reply| match reply {
+		GitReply::Summaries(mut entries) if id == 7 => entries.pop().flatten(),
+		_ => None,
+	});
+	assert_eq!(summary.branch.as_deref(), Some("pane-branch"));
+	assert_eq!(summary.untracked, 1);
+	assert!(daemon.clients[&1].sessions.gits.is_empty());
+	send_git_request(&mut daemon, 8, &GitRequest::Watch(Vec::new()));
+}
+
+#[test]
+fn remote_git_summaries_are_not_sent_to_older_windows() {
+	use super::super::git::GitRequest;
+
+	let (_, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let rx = hello_at(&mut daemon, 1, wire::GIT_SUMMARY_LEVEL - 1);
+	heard(&rx);
+	send_git_request(&mut daemon, 7, &GitRequest::Watch(vec![String::from("/project")]));
+	assert!(heard(&rx).is_empty());
+}
+
 /// Sends window 1's git session `id` `request`.
 fn send_git_request(daemon: &mut Daemon, id: u64, request: &super::super::git::GitRequest) {
 	let json = serde_json::to_string(request).expect("encode");

@@ -1003,6 +1003,10 @@
 		align-items: center;
 		gap: 6px;
 	}
+	.ki-ghead,
+	.ki-gtools {
+		flex-wrap: wrap;
+	}
 	.ki-counts {
 		display: flex;
 		flex-wrap: wrap;

@@ -409,9 +409,12 @@ impl super::Session {
 	pub(crate) fn poll_git(&mut self) -> bool {
 		self.watch_git();
 		#[cfg(native)]
-		let changed = self.git.poll();
+		let mut changed = self.git.poll();
 		#[cfg(wasm)]
-		let changed = false;
+		let mut changed = false;
+		for link in self.hosts.iter_mut().filter_map(|host| host.git.as_mut()) {
+			changed |= link.poll_summaries();
+		}
 		// After the summaries this poll applied: the first one names the
 		// branch, and the git reader wakes again only when one changes.
 		self.watch_pulls();

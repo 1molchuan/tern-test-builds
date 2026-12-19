@@ -979,6 +979,19 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 /// else its bytes through the host's hub.
 fn load(app: &mut Tern, n: u64, file: &FileRef) {
 	let _span = tracing::debug_span!("quicklook_load", path = %file.path.display()).entered();
+	if let Some(summary) = crate::view::git::changes::files::submodule_preview(app, file) {
+		if let Some(row) = app.quicklook.pop.as_mut().and_then(|p| p.row.as_mut()) {
+			(row.text, row.git) = (true, true);
+		}
+		set_kind(app, Kind::Code);
+		present_preview(
+			app,
+			Kind::Code,
+			summary.len() as u64,
+			file::PreviewData::Bytes(summary.into_bytes()),
+		);
+		return;
+	}
 	if let Some((text, meta)) = file::open_text(app, file) {
 		if wants_held(app) && file::hold_peek(app, Some(file)) {
 			follow_held(app);
