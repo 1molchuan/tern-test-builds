@@ -194,7 +194,8 @@ impl GlideFrom {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlipTravel {
 	/// The box it sets off from, as drawn at that instant, in layout px of
-	/// the node's carrier, else the document's: with [`Self::to`], the sizes
+	/// the indicator's parent, or for ordinary FLIP its nearest FLIP ancestor
+	/// (else the document): with [`Self::to`], the sizes
 	/// and offset a drawing riding the travel needs.
 	pub from:     Rect,
 	/// The box it goes to, in the same px.
@@ -265,9 +266,10 @@ impl Document {
 	/// Make `indicator`, an absolutely positioned element sharing a layout
 	/// ancestor with `target` (its layout parent holding it, or a layer
 	/// beside it; scroll offsets between them count as drawn), cover
-	/// `target`'s border box. The final layout pass places it, so a target that
-	/// moves or resizes is followed without an app measurement or a forced
-	/// flush; each change travels on `flip` from the box drawn at that instant
+	/// `target`'s border box. The indicator rides its layout parent; only a
+	/// change relative to that parent starts a travel. The final layout pass
+	/// follows the target without an app measurement or a forced flush;
+	/// each change travels on `flip` from the box drawn at that instant
 	/// (retargeting mid-flight). The first placement lands without motion.
 	/// When `target` leaves the document (or loses its box), the indicator
 	/// keeps its last box until a new target. `None` releases the indicator
@@ -484,10 +486,16 @@ fn box_at(doc: &Document, n: NodeId) -> Option<BoxAt> {
 	if !l.has_box || l.width <= 0.0 || l.height <= 0.0 {
 		return None;
 	}
-	let carrier = doc
-		.inclusive_ancestors(n)
-		.skip(1)
-		.find(|p| doc.layout_motion.targets.contains_key(p));
+	// `cover` places an indicator in its parent's coordinates. If the
+	// whole control slides, comparing viewport boxes would start its
+	// spring from rest again on every frame of the slide.
+	let carrier = if doc.layout_motion.glides.contains_key(&n) {
+		crate::layout::layout_parent(doc, n)
+	} else {
+		doc.inclusive_ancestors(n)
+			.skip(1)
+			.find(|p| doc.layout_motion.targets.contains_key(p))
+	};
 	let abs = doc.offset_in(n, doc.root());
 	let loc = carrier.map_or(abs, |p| doc.offset_in(n, p));
 	Some(BoxAt {
@@ -886,6 +894,28 @@ mod tests {
 		assert!((turned.x - midway.x).abs() < 0.5, "{turned:?} vs {midway:?}");
 		d.update(1000.0);
 		assert_eq!(d.rect_now(plate).raw(), Rect::new(100.0, 0.0, 120.0, 30.0));
+	}
+
+	#[test]
+	fn a_glide_keeps_its_pace_inside_a_sliding_control() {
+		let (mut d, plate, [a, b]) = track();
+		let strip = d.parent(a).expect("the track");
+		let flip = Flip::spring(270.0, 0.0).translate_only();
+		d.glide_from(plate, GlideFrom::Drawn(a), b, flip);
+		d.update(0.0);
+
+		// The whole strip moves faster than the indicator, in the opposite
+		// direction. Its displacement must not enter the indicator's spring.
+		for frame in 1..=36 {
+			let ms = f64::from(frame) * 1000.0 / 120.0;
+			d.style(strip).set(Property::Left, -3.0 * f64::from(frame));
+			d.update(ms);
+			let left = d.rect_now(a).raw().x;
+			let right = d.rect_now(b).raw().x;
+			let shown = d.rect_now(plate).raw().x;
+			let expected = left + (right - left) * flip.progress(ms);
+			assert!((shown - expected).abs() < 0.5, "at {ms} ms: {shown} vs {expected}");
+		}
 	}
 
 	#[test]

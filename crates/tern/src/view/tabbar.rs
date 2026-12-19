@@ -1867,14 +1867,8 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 	// The travel is in layout px; the pill is drawn inside the zoomed strip
 	// (`#tabbar`'s `zoom`), in its own px as the rest shape is ([`place`]),
 	// else the zoom applies twice and the fill rides too big.
-	let zoom = f64::from(doc.node(glide).style().computed.zoom().max(f32::EPSILON));
-	let local = |r: stencil_math::DRect| stencil_math::DRect {
-		x: r.x / zoom,
-		y: r.y / zoom,
-		w: r.w / zoom,
-		h: r.h / zoom,
-	};
-	let (from, to) = (local(travel.from.as_drect()), local(travel.to.as_drect()));
+	let zoom = Zoom::new(doc.node(glide).style().computed.zoom()).at_least(f32::EPSILON);
+	let (from, to) = (local_box(zoom, travel.from), local_box(zoom, travel.to));
 	let last = WAYS.0.len().saturating_sub(1);
 	let step = 1000.0 / SAMPLE_HZ;
 	// The tail's box when the travel sets off: the head's, or, on a
@@ -1947,11 +1941,17 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 	}
 	if travel.retarget {
 		let heads: Vec<DRect> = plan.iter().map(|blobs| blobs[0].0).collect();
-		let inks = reink(doc, inks, &heads, travel.deferred);
+		let layer = doc.parent(glide).expect("the fill rides in a layer");
+		let inks = reink(doc, layer, zoom, inks, &heads, travel.deferred);
 		if let Some(ride) = doc.state_mut::<Ride>(glide) {
 			ride.inks = inks;
 		}
 	}
+}
+
+/// A layout box in the strip's own px, for both the fill and its labels.
+fn local_box(zoom: Zoom, rect: Rect) -> DRect {
+	DRect::from(rect.as_drect().to_array().map(|px| zoom.local_f64(px)))
 }
 
 /// Replans the ink of the labels a retargeted fill may pass ([`Ink`]) from
@@ -1960,9 +1960,19 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 /// tab's ink as much as the fill covers it, frame for frame with the
 /// body's new plan; a label it now reaches gets an ink of its own, one
 /// already inked restarts on the new plan. Returns the inks as they are.
-fn reink(doc: &mut Document, mut inks: Vec<Ink>, heads: &[DRect], deferred: bool) -> Vec<Ink> {
+fn reink(
+	doc: &mut Document,
+	layer: NodeId,
+	zoom: Zoom,
+	mut inks: Vec<Ink>,
+	heads: &[DRect],
+	deferred: bool,
+) -> Vec<Ink> {
 	let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
+	// The labels are siblings of the view carrying the fill. Compare in
+	// that view's content coordinates, including any scroll between them.
 	let root = doc.root();
+	let origin = doc.scrolled_offset_in(layer, root) - doc.node(layer).scroll;
 	let restart =
 		|doc: &mut Document, anim: Option<AnimId>, node: NodeId, keys: Vec<Keyframe>| match anim {
 			Some(anim) => {
@@ -1986,10 +1996,8 @@ fn reink(doc: &mut Document, mut inks: Vec<Ink>, heads: &[DRect], deferred: bool
 		if !doc.contains(ink.root) || !doc.layout_ready(ink.root) {
 			continue;
 		}
-		let at = doc.offset_in(ink.root, root);
-		let size = doc.box_size(ink.root);
-		let label =
-			DRect::new(f64::from(at.x), f64::from(at.y), f64::from(size.w), f64::from(size.h));
+		let at = doc.scrolled_offset_in(ink.root, root) - origin;
+		let label = local_box(zoom, Rect::from_origin_size(at, doc.box_size(ink.root)));
 		let covers: Vec<f64> = heads.iter().map(|&head| covered(head, label)).collect();
 		if ink.color.is_none() && !ink.end && covers.iter().all(|&c| c <= 0.0) {
 			continue;
@@ -2639,6 +2647,9 @@ mod tests {
 			n
 		};
 		let (mut doc, glide, pill, anim) = riding(Vec::new());
+		// In document coordinates the label is beyond the entire flight.
+		// It is the label's position in the moving strip that the fill covers.
+		doc.set_style(doc.body(), "position:absolute;left:480px;top:0;width:900px;height:24px");
 		let far = label(&mut doc);
 		doc.update(0.0);
 		if let Some(ride) = doc.state_mut::<Ride>(glide) {
