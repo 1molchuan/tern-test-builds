@@ -12847,13 +12847,19 @@ fn a_toast_drawn_after_its_stay_ended_stays_quiet() {
 	);
 }
 
-/// Elements in the document with class `class`.
+/// Elements in the document with class `class`, in document order: the
+/// arena order of their ids says only when each was created.
 fn with_class(pane: &Pane, class: &str) -> Vec<NodeId> {
 	let ui = &pane.app.ui;
-	ui.nodes
-		.iter()
-		.filter_map(|(nid, _)| (ui.is_attached(nid) && ui.has_class(nid, class)).then_some(nid))
-		.collect()
+	let mut found = Vec::new();
+	let mut stack = vec![ui.root()];
+	while let Some(nid) = stack.pop() {
+		if ui.has_class(nid, class) {
+			found.push(nid);
+		}
+		stack.extend(ui.children(nid).iter().rev());
+	}
+	found
 }
 
 /// Lets document time run `ms` and the view tick, as a host's frames do.
