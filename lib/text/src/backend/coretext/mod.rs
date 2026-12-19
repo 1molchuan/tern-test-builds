@@ -24,7 +24,7 @@ use harfrust::{
 };
 use objc2::{AnyThread, rc::Retained};
 use objc2_core_foundation::{
-	CFData, CFDictionary, CFError, CFNotificationCenter, CFNotificationName,
+	CFArray, CFData, CFDictionary, CFError, CFNotificationCenter, CFNotificationName,
 	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFSet, CFString, CFType, CFURL,
 	CGAffineTransform, CGSize, kCFTypeSetCallBacks,
 };
@@ -1019,16 +1019,33 @@ pub fn fallback(
 	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
 }
 
+/// Languages whose cascade lists bring in the CJK faces with glyph tables
+/// (Hiragino Sans GB for simplified-only Han, say) that an English or
+/// Japanese user's list leaves out ([`drawable_fallback`]).
+const CJK_LANGUAGES: [&str; 4] = ["zh-Hans", "zh-Hant", "ja", "ko"];
+
 /// The first face of CoreText's cascade list from `primary` (the user's
-/// preferred languages) that maps `ch` and carries [`GLYPH_TABLES`], for
-/// consumers that draw glyphs from the font's own tables. Faces that fail
-/// either test are never loaded.
+/// preferred languages, then [`CJK_LANGUAGES`]) that maps `ch` and carries
+/// [`GLYPH_TABLES`], for consumers that draw glyphs from the font's own
+/// tables. Faces that fail either test are never loaded.
 pub fn drawable_fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
 	let face = &mut fonts.faces[primary as usize];
 	let base = face.platform.base(&face.data, face.index)?;
 	// SAFETY: plain CoreText query; `None` selects the user's languages.
-	let list = unsafe { base.default_cascade_list_for_languages(None) }?;
-	// SAFETY: the array holds only font descriptors.
+	let users = unsafe { base.default_cascade_list_for_languages(None) };
+	if let Some(found) = users.and_then(|list| drawable_in(fonts, primary, ch, &list)) {
+		return Some(found);
+	}
+	let languages = CFArray::from_retained_objects(&CJK_LANGUAGES.map(CFString::from_static_str));
+	// SAFETY: plain CoreText query with an array of language strings.
+	let cjk = unsafe { base.default_cascade_list_for_languages(Some(languages.as_opaque())) }?;
+	drawable_in(fonts, primary, ch, &cjk)
+}
+
+/// The first face of cascade `list` other than `primary` that maps `ch` and
+/// carries [`GLYPH_TABLES`] ([`drawable_fallback`]).
+fn drawable_in(fonts: &mut FontSystem, primary: FaceId, ch: char, list: &CFArray) -> Option<FaceId> {
+	// SAFETY: a cascade list holds only font descriptors.
 	let list = unsafe { list.cast_unchecked::<CTFontDescriptor>() };
 	for descriptor in list.iter() {
 		// SAFETY: a null matrix selects the identity transform.
