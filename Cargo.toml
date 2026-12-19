@@ -1,11 +1,7 @@
 [workspace]
 members = ["crates/*", "sdk/rust", "tools/ui-bench/stencil"]
-# Patched third-party sources (see `[patch.crates-io]`) are not members, nor
-# is vendored omp-voice. `exclude` takes no globs, and a path dependency under
-# the workspace's folder joins it unless named here: as a member its
-# desktop-only dependencies' features (uuid's `v4`) would unify into the
-# wasm build.
-exclude = ["vendor/*", "vendor/omp-voice"]
+# Patched third-party sources (see `[patch.crates-io]`) are not members.
+exclude = ["vendor/*"]
 resolver = "3"
 
 # Members inherit every key here (`version.workspace = true`, …) and opt into
@@ -134,10 +130,10 @@ stencil-vim = { path = "crates/vim" }
 stencil-webview = { path = "crates/webview" }
 stencil-window = { path = "crates/window" }
 tern-sdk = { path = "sdk/rust" }
-# omp's voice engine (microphone, speaker, the WebRTC live peer), copied from
-# oh-my-pi's crates/voice into vendor/: a Tern viewing a pane on another
-# machine hosts its omp's `/live` audio (crates/tern/src/live_audio.rs).
-omp-voice = { path = "vendor/omp-voice" }
+# omp's voice engine (microphone, speaker, the WebRTC live peer), from
+# oh-my-pi's crates/voice: a Tern viewing a pane on another machine hosts its
+# omp's `/live` audio (crates/tern/src/live_audio.rs).
+omp-voice = { git = "https://github.com/can1357/oh-my-pi" }
 
 # stencil-ui's incremental accessibility updates feed a native AppKit bridge
 # and the Windows UI Automation adapter. UI tests use the reference consumer.
