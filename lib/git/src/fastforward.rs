@@ -169,7 +169,9 @@ fn default_branch(repo: &Repo, remote: &str) -> Result<Option<DefaultBranch>, Gi
 	let Some(branch) = upstream.strip_prefix(&format!("{remote}/")).map(str::to_owned) else {
 		return Ok(None);
 	};
-	let tracked = format!("refs/heads/{branch}@{{upstream}}");
+	// `@{upstream}` takes a branch's short name: `refs/heads/main@{upstream}`
+	// names no branch.
+	let tracked = format!("{branch}@{{upstream}}");
 	let tracks = ask(repo, &["rev-parse", "--abbrev-ref", &tracked])?;
 	Ok((tracks.as_deref() == Some(upstream.as_str())).then_some(DefaultBranch { branch, upstream }))
 }
@@ -180,7 +182,7 @@ pub fn facts(repo: &Repo, remote: &str, busy: bool) -> Result<Facts, GitError> {
 	let Some(default) = default_branch(repo, remote)? else {
 		return Ok(Facts { head, busy, ..Facts::default() });
 	};
-	let range = format!("refs/heads/{0}...refs/heads/{0}@{{upstream}}", default.branch);
+	let range = format!("refs/heads/{0}...{0}@{{upstream}}", default.branch);
 	let counts = repo.git(&["rev-list", "--left-right", "--count", &range])?;
 	let mut counts = counts.split_whitespace().map(|n| n.parse::<u32>().unwrap_or_default());
 	let (ahead, behind) = (counts.next().unwrap_or_default(), counts.next().unwrap_or_default());
@@ -223,14 +225,16 @@ pub fn run(repo: &Repo, prune: bool, busy: bool) -> Result<Outcome, GitError> {
 		Plan::Ref { default, commits } => {
 			let local = format!("refs/heads/{}", default.branch);
 			let old = repo.git(&["rev-parse", "--verify", &local])?;
-			let new = repo.git(&["rev-parse", "--verify", &format!("{local}@{{upstream}}")])?;
+			let upstream = format!("{}@{{upstream}}", default.branch);
+			let new = repo.git(&["rev-parse", "--verify", &upstream])?;
 			// From the commit read, so a branch that moved since stays.
 			repo.git(&["update-ref", "-m", "fast-forward to upstream", &local, new.trim(), old.trim()])?;
 			Ok(Outcome::Moved { branch: default.branch, commits })
 		},
 		Plan::Diverged(default) => {
 			let local = format!("refs/heads/{}", default.branch);
-			let tips = repo.git(&["rev-parse", &local, &format!("{local}@{{upstream}}")])?;
+			let upstream = format!("{}@{{upstream}}", default.branch);
+			let tips = repo.git(&["rev-parse", &local, &upstream])?;
 			let key = tips.split_whitespace().collect::<Vec<_>>().join("..");
 			Ok(Outcome::Diverged { branch: default.branch, key })
 		},
