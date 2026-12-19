@@ -215,6 +215,12 @@ windows-sys = { workspace = true, features = [
 	"Win32_Networking_WinSock",
 ] }
 
+# libopus's Arm CPU detection (omp-voice's opusic-sys) calls MSVC's `__emit`,
+# which clang-cl, the Windows Arm64 cross build's compiler, lacks. Arm64
+# always has NEON, so presume it instead of detecting it.
+[target.'cfg(all(windows, target_arch = "aarch64"))'.dependencies]
+opusic-sys = { workspace = true, features = ["no-runtime-feature-detection"] }
+
 # The web client: the daemon's WebSocket and the page's timers.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true

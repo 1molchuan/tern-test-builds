@@ -9819,6 +9819,7 @@ dependencies = [
  "mlua",
  "noq",
  "omp-voice",
+ "opusic-sys",
  "parking_lot",
  "prost",
  "prost-build",
