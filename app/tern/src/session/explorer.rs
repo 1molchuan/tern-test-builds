@@ -337,6 +337,7 @@ impl Pane {
 impl Session {
 	/// Opens a Files (Explorer) block at `dir` on `host` using `how` placement.
 	pub fn new_explorer(&mut self, host: hosts::HostId, dir: PathBuf, how: Where) -> u64 {
+		let dir = crate::pathlink::tree_dir(host, dir);
 		if self.current_host() != host {
 			self.switch_host(host);
 		}

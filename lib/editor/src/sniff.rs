@@ -157,6 +157,19 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		Kind::Audio => Kind::Audio,
 		Kind::Video if !binary => Kind::Code,
 		Kind::Video => Kind::Video,
+		// Pkl source shares `.pkl` with Python pickles. The ML probe above
+		// already recognized pickle streams, including the text protocols.
+		Kind::Unsupported
+			if identity == Some(FileType::Pickle)
+				&& path
+					.extension()
+					.and_then(|ext| ext.to_str())
+					.is_some_and(|ext| ext.eq_ignore_ascii_case("pkl"))
+				&& !binary
+				&& crate::facts_ml::valid_utf8_prefix(head) =>
+		{
+			Kind::Code
+		},
 		Kind::External | Kind::Unsupported | Kind::Hex => guess,
 	}
 }
@@ -384,6 +397,16 @@ mod tests {
 	use stencil_code::Mode;
 
 	use super::*;
+
+	#[test]
+	fn pkl_source_and_python_pickles_share_an_extension() {
+		let path = Path::new("config.pkl");
+		assert_eq!(sniff(path, b"name = \"demo\"\n"), Kind::Code);
+		assert_eq!(sniff(path, b"name = \"\xe2\x82"), Kind::Code);
+		assert_eq!(sniff(path, b"\x80\x04N."), Kind::Unsupported);
+		assert_eq!(sniff(path, b"N."), Kind::Unsupported);
+		assert_eq!(sniff(path, b"\xff\x01"), Kind::Unsupported);
+	}
 
 	#[test]
 	fn data_files_are_text_unless_nul_and_binary_data_by_name() {

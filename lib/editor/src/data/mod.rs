@@ -49,7 +49,7 @@ pub struct Net {
 }
 
 /// A package script's run as the host saw it
-/// ([`crate::FileView::set_script`]); times are the app clock (ms).
+/// ([`crate::FileView::set_script`]); times in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScriptState {
 	/// Not run here.
@@ -59,15 +59,15 @@ pub enum ScriptState {
 		/// When it started.
 		since: f64,
 	},
-	/// Exited 0 at `at`.
+	/// Exited 0.
 	Passed {
-		/// When it ended.
-		at: f64,
+		/// How long the command ran.
+		elapsed: f64,
 	},
-	/// Exited non-zero at `at`.
+	/// Exited non-zero.
 	Failed {
-		/// When it ended.
-		at: f64,
+		/// How long the command ran.
+		elapsed: f64,
 	},
 }
 

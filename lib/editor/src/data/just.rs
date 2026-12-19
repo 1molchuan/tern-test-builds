@@ -760,8 +760,8 @@ impl JustView {
 			let text = match state {
 				ScriptState::Idle => String::new(),
 				ScriptState::Running { since } => tr!("data_just.running", time = short(now - since)),
-				ScriptState::Passed { at } => tr!("data_just.passed", time = short(now - at)),
-				ScriptState::Failed { at } => tr!("data_just.failed", time = short(now - at)),
+				ScriptState::Passed { elapsed } => tr!("data_just.passed", time = short(elapsed)),
+				ScriptState::Failed { elapsed } => tr!("data_just.failed", time = short(elapsed)),
 			};
 			doc.set_text(s.state, &text);
 		}

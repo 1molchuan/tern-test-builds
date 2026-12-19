@@ -103,6 +103,7 @@ fn jump_label(jump: Jump) -> Option<String> {
 #[derive(Default)]
 struct Bindings {
 	marks:  Vec<(Sel, NodeId)>,
+	clocks: Vec<(f64, NodeId)>,
 	inputs: Vec<NodeId>,
 	texts:  Vec<String>,
 	pop:    Option<NodeId>,
@@ -112,6 +113,11 @@ impl Bindings {
 	fn mark(&mut self, sel: Sel) -> &mut NodeId {
 		self.marks.push((sel, NodeId::default()));
 		&mut self.marks.last_mut().unwrap().1
+	}
+
+	fn clock(&mut self, since: f64) -> &mut NodeId {
+		self.clocks.push((since, NodeId::default()));
+		&mut self.clocks.last_mut().unwrap().1
 	}
 
 	fn input(&mut self, initial: &str) -> &mut NodeId {
@@ -156,8 +162,13 @@ fn activate_button(doc: &mut Document, root: NodeId, ev: &mut Event, sel: Sel) {
 
 impl FormView {
 	pub(super) fn render(&mut self, doc: &mut Document) {
-		let mut b = Bindings { marks: std::mem::take(&mut self.marks), ..Bindings::default() };
+		let mut b = Bindings {
+			marks: std::mem::take(&mut self.marks),
+			clocks: std::mem::take(&mut self.clocks),
+			..Bindings::default()
+		};
 		b.marks.clear();
+		b.clocks.clear();
 		if let Some(e) = &mut self.editing {
 			let focused = doc.focused();
 			if let Some(i) = e.inputs.iter().position(|&n| Some(n) == focused) {
@@ -180,6 +191,8 @@ impl FormView {
 		self.render_side(doc, &mut b);
 		self.render_deps(doc, &mut b);
 		self.marks = b.marks;
+		self.clocks = b.clocks;
+		self.tick(doc);
 		self.paint_sel(doc);
 		if let Some(e) = &mut self.editing {
 			e.inputs = b.inputs;
@@ -399,7 +412,6 @@ impl FormView {
 
 	fn render_side(&self, doc: &mut Document, b: &mut Bindings) {
 		let root = self.root;
-		let now = doc.now;
 		let selected = match &self.sel {
 			Some(Sel::Feature(f)) => Some(f),
 			_ => None,
@@ -408,12 +420,10 @@ impl FormView {
 		let state = |name: &String| {
 			let state = self.scripts.get(name).copied().unwrap_or(ScriptState::Idle);
 			match state {
-				ScriptState::Idle => ("", String::new()),
-				ScriptState::Running { since } => {
-					("ok", tr!("data_form.running", time = short(now - since)))
-				},
-				ScriptState::Passed { at } => ("", tr!("data_form.passed", time = short(now - at))),
-				ScriptState::Failed { at } => ("bad", tr!("data_form.failed", time = short(now - at))),
+				ScriptState::Idle => ("", String::new(), None),
+				ScriptState::Running { since } => ("ok", String::new(), Some(since)),
+				ScriptState::Passed { elapsed } => ("", tr!("data_form.passed", time = short(elapsed)), None),
+				ScriptState::Failed { elapsed } => ("bad", tr!("data_form.failed", time = short(elapsed)), None),
 			}
 		};
 		let members = self
@@ -429,7 +439,7 @@ impl FormView {
 								aria-label={tr!("data_form.scripts")}
 								on:click={move |doc, ev| activate_button(doc, root, ev, Sel::AddScript)}><i:plus/></button>
 						</div>
-						for ((name, command), (class, label), run_name) in m.scripts.iter().map(|pair| (pair, state(&pair.0), pair.0.clone())), key = name.clone() {
+						for ((name, command), (class, label, since), run_name) in m.scripts.iter().map(|pair| (pair, state(&pair.0), pair.0.clone())), key = name.clone() {
 							<div ref={b.mark(Sel::Script(name.clone()))} class="ed-df-script" class:running={class == "ok"}
 								on:click={move |doc, ev| clicked(doc, root, ev, false)}
 								on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
@@ -443,7 +453,11 @@ impl FormView {
 										placeholder={tr!("data_form.command_hint")} aria-label={tr!("data_form.command_hint")}/>
 								} else {
 									<span class="ed-df-cmd mono" title={command}>{command}</span>
-									if !label.is_empty() { <span class={format!("ed-df-state {class}")}>{label}</span> }
+									if let Some(start) = since {
+										<span ref={b.clock(start)} class="ed-df-state ok"/>
+									} else if !label.is_empty() {
+										<span class={format!("ed-df-state {class}")}>{label}</span>
+									}
 								}
 							</div>
 						}

@@ -521,6 +521,15 @@ fn present_text(
 	parsed: Option<Parsed>,
 ) {
 	meta.read_only = Some(String::from("Preview — double-click or press ⏎ to open"));
+	// Data views skip a document that still reports itself as opening.
+	let note = cut.then(|| {
+		format!(
+			"Showing first {} of {} — open file to view all",
+			human_size(file::TEXT_BYTES),
+			human_size(size)
+		)
+	});
+	set_status(app, pane_id, Load::Ready, note);
 	let files_settings = app.session.settings.files.clone();
 	{
 		let Tern { ui, stage, .. } = app;
@@ -540,14 +549,6 @@ fn present_text(
 			});
 		}
 	}
-	let note = cut.then(|| {
-		format!(
-			"Showing first {} of {} — open file to view all",
-			human_size(file::TEXT_BYTES),
-			human_size(size)
-		)
-	});
-	set_status(app, pane_id, Load::Ready, note);
 }
 
 fn set_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>) {

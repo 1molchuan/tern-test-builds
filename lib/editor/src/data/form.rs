@@ -42,7 +42,7 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_textbuf::{ChangeSet, EditKind};
 use stencil_thread::Wake;
-use stencil_ui::{Document, Event, EventKind, Key, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, ScrollBlock, TimerId, ui};
 
 pub(super) use self::job::{Job, Poll};
 use self::model::{Group, Manifest, Origin, Preview, Recipe, Row};
@@ -55,8 +55,6 @@ const REGISTRY_AGE: Duration = Duration::from_hours(1);
 const FETCHES: usize = 6;
 /// How often the lockfile's modification time is checked (ms).
 const LOCK_POLL: f64 = 1500.0;
-/// How often a running script's elapsed time ticks (ms).
-const TICK: f64 = 15_000.0;
 /// How long typing in "Add package…" rests before the registry is asked
 /// (ms).
 const SEARCH_DELAY: f64 = 220.0;
@@ -309,8 +307,10 @@ pub struct FormView {
 	pop:       Option<Pop>,
 	/// Script runs by name.
 	scripts:   HashMap<String, ScriptState>,
-	/// A tick timer is set.
-	ticking:   bool,
+	/// Running scripts' start times and elapsed labels, bound at render.
+	clocks:    Vec<(f64, NodeId)>,
+	/// One timer for the next label change.
+	timer:     Option<TimerId>,
 }
 
 impl FormView {
@@ -367,7 +367,8 @@ impl FormView {
 			editing: None,
 			pop: None,
 			scripts: HashMap::default(),
-			ticking: false,
+			clocks: Vec::new(),
+			timer: None,
 		};
 		doc.set_state(root, view);
 		FormHandle { root }
@@ -793,30 +794,30 @@ impl FormView {
 		if self.recipe == Some(Recipe::Npm) {
 			self.render(doc);
 		}
-		self.tick(doc);
 	}
 
-	/// Keeps running scripts' elapsed time ticking while the form shows.
+	/// Only the elapsed labels change on a tick, not the manifest or its fields.
 	fn tick(&mut self, doc: &mut Document) {
-		let running = self
-			.scripts
-			.values()
-			.any(|s| matches!(s, ScriptState::Running { .. }));
-		if !running || self.ticking {
+		if let Some(timer) = self.timer.take() {
+			doc.cancel_timer_for(self.root, timer);
+		}
+		if self.clocks.is_empty() {
 			return;
 		}
-		self.ticking = true;
+		let mut delay = f64::INFINITY;
+		for &(since, node) in &self.clocks {
+			let elapsed = (doc.now - since).max(0.0);
+			doc.set_text(node, &tr!("data_form.running", time = short(elapsed)));
+			let unit = if elapsed < 60_000.0 { 1000.0 } else { 60_000.0 };
+			delay = delay.min(unit - elapsed % unit);
+		}
 		let root = self.root;
-		doc.after_for(root, TICK, move |doc| {
+		self.timer = Some(doc.after_for(root, delay, move |doc| {
 			with(doc, root, |doc, f| {
-				f.ticking = false;
-				let shown = doc.rect_now(f.root).raw().w > 0.0;
-				if shown {
-					f.render(doc);
-					f.tick(doc);
-				}
+				f.timer = None;
+				f.tick(doc);
 			});
-		});
+		}));
 	}
 
 	/// Moves the selection to `sel`, marking its row.
@@ -2110,6 +2111,27 @@ fn engine_label(name: &str, range: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn running_script_ticks_and_keeps_its_duration_after_exit() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let form = FormView::mount(&mut doc, body, &Wake::Noop);
+		let start = doc.now;
+		form.with(&mut doc, |doc, f| {
+			f.recipe = Some(Recipe::Npm);
+			f.manifest = Manifest::parse(Recipe::Npm, r#"{"scripts":{"build":"sleep 10"}}"#);
+			f.set_script(doc, "build", ScriptState::Running { since: start });
+		});
+		doc.update(start + 1050.0);
+		let label = |doc: &Document| doc.text_content(doc.query_all(".ed-df-state").unwrap()[0]);
+		assert_eq!(label(&doc), tr!("data_form.running", time = short(1000.0)));
+		form.with(&mut doc, |doc, f| {
+			f.set_script(doc, "build", ScriptState::Passed { elapsed: 10_400.0 });
+		});
+		doc.update(start + 20_000.0);
+		assert_eq!(label(&doc), tr!("data_form.passed", time = short(10_400.0)));
+	}
 
 	#[test]
 	fn chip_labels_read_as_people_say_them() {

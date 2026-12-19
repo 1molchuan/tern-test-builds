@@ -226,10 +226,16 @@ fn sync_runs(app: &mut Tern) {
 		let commands = &pane.commands;
 		let state = match (&commands.last, commands.finished) {
 			(Some(last), Some(done)) if done > run.generation => match run.state {
-				// Seen finished before: when it ended stays.
+				// A later command in the same pane must not replace this result.
 				ScriptState::Passed { .. } | ScriptState::Failed { .. } => run.state,
-				_ if last.status == 0 => ScriptState::Passed { at: now },
-				_ => ScriptState::Failed { at: now },
+				_ => {
+					let elapsed = last.took.as_secs_f64() * 1000.0;
+					if last.status == 0 {
+						ScriptState::Passed { elapsed }
+					} else {
+						ScriptState::Failed { elapsed }
+					}
+				},
 			},
 			_ => match run.state {
 				ScriptState::Running { .. } => run.state,

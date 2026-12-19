@@ -634,13 +634,16 @@ pub fn set_watching(session: &mut Session, on: bool) {
 pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
 	let tab = session.tab()?;
 	if let Some(pin) = session.files.pins.get(&tab.id) {
-		return Some((pin.host, pin.path.clone(), true));
+		return Some((pin.host, crate::pathlink::tree_dir(pin.host, &pin.path), true));
 	}
 	let pane = session.pane(tab.focus)?;
 	let host = crate::session::hosts::host_of(pane.id);
 	if let Some(file) = pane.file() {
 		// A note has no folder: keep the last root.
-		return (!file.file.is_note()).then(|| (file.file.host, file.file.dir(), false));
+		return (!file.file.is_note()).then(|| {
+			let host = file.file.host;
+			(host, crate::pathlink::tree_dir(host, file.file.dir()), false)
+		});
 	}
 	if pane.dir.host.is_some() {
 		// The shell reports a directory on another machine (ssh): keep
@@ -664,7 +667,7 @@ pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
 		// `is_absolute`: wasm32 paths have no absolute form.
 		return None;
 	}
-	Some((host, pane.dir.path.clone(), false))
+	Some((host, crate::pathlink::tree_dir(host, &pane.dir.path), false))
 }
 
 /// Follows the active tab: resolves the focused block's project (cached,
@@ -1861,6 +1864,18 @@ pub fn under_root(root: &Root, host: HostId, path: &Path) -> Option<RelPath> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(windows)]
+	#[test]
+	fn local_files_follow_wsl_directories_in_either_spelling() {
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let id = session.focus_id().unwrap();
+		for dir in [r"\mnt\d\work\project", "/mnt/d/work/project"] {
+			session.pane_mut(id).unwrap().dir.path = PathBuf::from(dir);
+			assert_eq!(wanted(&session), Some((LOCAL, PathBuf::from(r"D:\work\project"), false)));
+		}
+	}
 
 	#[test]
 	fn only_the_shown_roots_host_runs_periodic_work() {

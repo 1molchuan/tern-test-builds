@@ -1175,6 +1175,16 @@ fn present_text(
 	parsed: Option<Parsed>,
 ) {
 	meta.read_only = Some(tr!("stage.quicklook.a_peek_is_read_only_open_it").into_owned());
+	// Structured views only consume a ready document. Unlike a file block,
+	// a peek presents its text once, not again on the next frame.
+	let note = cut.then(|| {
+		tr!(
+			"stage.quicklook.the_first_of_open_it_for_the",
+			human_text_bytes = human(TEXT_BYTES),
+			human_size = human(size),
+		)
+	});
+	status(app, Load::Ready, note);
 	let waker = file::editor_host::waker(app);
 	let Some(pop) = &app.quicklook.pop else {
 		return;
@@ -1196,14 +1206,6 @@ fn present_text(
 		app.ui.set_state(preview.handle.root(), target);
 		reveal(&mut app.ui, preview.handle);
 	}
-	let note = cut.then(|| {
-		tr!(
-			"stage.quicklook.the_first_of_open_it_for_the",
-			human_text_bytes = human(TEXT_BYTES),
-			human_size = human(size),
-		)
-	});
-	status(app, Load::Ready, note);
 }
 
 /// Only a force-click card has a line target. Closing it disposes the
@@ -1572,6 +1574,26 @@ mod tests {
 		assert_eq!(app.ui.query_all(".tn-ql").unwrap().len(), 1, "one card on the document");
 		let head = head_text(&app);
 		assert!(head.contains("one.rs") && !head.contains("two.md"), "{head}");
+	}
+
+	#[test]
+	fn a_hover_card_shows_the_rules_on_the_first_read() {
+		let mut app = app();
+		let file = FileRef { host: LOCAL, path: "/nowhere/.gitignore".into() };
+		let row = Rect::new(20.0, 120.0, 200.0, 22.0);
+		let side = Rect::new(0.0, 0.0, 240.0, 800.0);
+		assert!(hover_row(&mut app, &file, row, side, true));
+		let bytes = b"generated-output\n";
+		let Ready::Text { text, meta, size, cut } = ready(
+			bytes.to_vec(),
+			file.path.to_string_lossy().into_owned(),
+			Kind::Rules,
+			bytes.len() as u64,
+		) else {
+			panic!("expected rules text");
+		};
+		show_text(&mut app, text, meta, size, cut);
+		assert!(app.ui.text_content(card(&app).unwrap()).contains("generated-output"));
 	}
 
 	#[test]

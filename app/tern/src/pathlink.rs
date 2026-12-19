@@ -244,6 +244,17 @@ pub fn join(dir: &Path, path: &Path) -> PathBuf {
 	}
 }
 
+/// Local file trees run in the window, bypassing the daemon's translation
+/// of WSL paths. Remote trees must use the distribution on their own host.
+pub fn tree_dir(host: HostId, dir: impl AsRef<Path> + Into<PathBuf>) -> PathBuf {
+	if hosts::on_this_machine(host)
+		&& let Some(native) = host_path(dir.as_ref())
+	{
+		return native;
+	}
+	dir.into()
+}
+
 /// Where this machine reaches `path`, which a window sent its daemon or hub,
 /// when it names that file otherwise.
 ///

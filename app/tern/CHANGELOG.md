@@ -50,6 +50,9 @@ versions (`src/changelog.rs`).
 - PDFs saved from Chrome no longer lose most of their text in the PDF viewer, such as headings and paragraphs set in variable fonts
 - Transparent SVGs drawn for the other appearance, such as charts with dark labels in dark mode, show on the ground they were drawn for in the lightbox, file blocks and agent chats
 - Rotated shapes such as chevrons and spinners drew slightly blurred, rounded borders over a matching fill showed a dark fringe, and text sliding into place looked soft until it settled
+- Hovering a manifest, lockfile or ignore file in Files could show a blank preview
+- Pkl source files opened as Python pickles
+- Script timers in `package.json` stayed at 0s while the script ran
 
 #### Linux
 
@@ -58,6 +61,10 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Swiping over a Files block's items scrolls it instead of dragging a file away
+
+#### Windows
+
+- Files could open the wrong folder or fail to list a WSL folder from fish or an omp block
 
 ## 0.9.60
 

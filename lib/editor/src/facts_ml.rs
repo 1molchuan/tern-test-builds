@@ -223,7 +223,7 @@ fn is_safetensors_head(head: &[u8]) -> bool {
 
 /// Returns `true` if `bytes` is valid UTF-8 except possibly an incomplete final
 /// multi-byte code point (up to 3 bytes).
-const fn valid_utf8_prefix(bytes: &[u8]) -> bool {
+pub(crate) const fn valid_utf8_prefix(bytes: &[u8]) -> bool {
 	match std::str::from_utf8(bytes) {
 		Ok(_) => true,
 		Err(err) => err.error_len().is_none() && bytes.len() - err.valid_up_to() < 4,
