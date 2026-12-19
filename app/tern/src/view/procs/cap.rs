@@ -6,9 +6,9 @@
 //!
 //! `request("snapshot")` delivers the raw [`Snapshot`], meter history, note,
 //! and window settings. `ui.luau` owns sorting, filtering, folding, selection,
-//! column/detail formatting, and command routing, and posts the ordered row
-//! metadata back via `call("sync", { rows })` so the windowed `vlist` (`Table`)
-//! pages only visible rows cleanly.
+//! column/detail formatting, and command routing, and posts the ordered rows
+//! back packed in one string (`call("sync", { rows })`, [`ViewRow::parse`])
+//! so the windowed `vlist` (`Table`) pages only visible rows cleanly.
 
 use std::{
 	cell::RefCell,
@@ -148,6 +148,25 @@ pub struct ViewRow {
 }
 
 impl ViewRow {
+	/// A row as `ui.luau` packs it for `sync`: `pid:depth:helpers:flags`, the
+	/// flags kids 1, shut 2, context 4, on 8 and cur 16.
+	fn parse(packed: &str) -> Option<Self> {
+		let mut fields = packed.split(':');
+		let mut next = || fields.next()?.parse::<u32>().ok();
+		let (pid, depth, helpers, flags) = (next()?, next()?, next()?, next()?);
+		Some(Self {
+			pid,
+			depth: u16::try_from(depth).ok()?,
+			kids: flags & 1 != 0,
+			helpers,
+			shut: flags & 2 != 0,
+			context: flags & 4 != 0,
+			on: flags & 8 != 0,
+			cur: flags & 16 != 0,
+			stamp: 0,
+		})
+	}
+
 	fn signature(&self) -> (u16, bool, u32, bool, bool, bool, bool) {
 		(self.depth, self.kids, self.helpers, self.shut, self.context, self.on, self.cur)
 	}
@@ -334,12 +353,13 @@ impl Shared {
 		}
 	}
 
-	/// Accepts ordered rows synced from `ui.luau` (`ui.cap.call("procs", "sync",
-	/// ...)`), restamping only rows whose state or sample metrics changed.
+	/// Accepts the ordered rows `ui.luau` arranged (`ui.cap.call("procs",
+	/// "sync", { rows })`, comma-separated [`ViewRow::parse`] rows), restamping
+	/// only rows whose state or sample metrics changed.
 	fn sync_rows(&mut self, args: &Json) -> Result<(), String> {
-		let arr = args
+		let rows = args
 			.get("rows")
-			.and_then(Json::as_array)
+			.and_then(Json::as_str)
 			.ok_or("sync expects rows")?;
 		let seq = self.snap.as_ref().map(|s| s.seq);
 		let new_seq = seq.is_some() && self.stamped_seq != seq;
@@ -352,38 +372,14 @@ impl Shared {
 			.enumerate()
 			.map(|(i, r)| (r.pid, (i, r.stamp)))
 			.collect();
-		let mut next = Vec::with_capacity(arr.len());
-		let mut any_changed = arr.len() != self.rows.len();
-		for item in arr {
-			let Some(pid) = item
-				.get("pid")
-				.and_then(Json::as_u64)
-				.and_then(|n| u32::try_from(n).ok())
-			else {
-				continue;
-			};
+		let mut next = Vec::with_capacity(self.rows.len());
+		let mut any_changed = false;
+		for item in rows.split(',').filter(|item| !item.is_empty()) {
+			let mut row = ViewRow::parse(item).ok_or_else(|| format!("bad sync row {item:?}"))?;
+			let pid = row.pid;
 			if !self.by_pid.contains_key(&pid) {
 				continue;
 			}
-			let mut row = ViewRow {
-				pid,
-				depth: item
-					.get("depth")
-					.and_then(Json::as_u64)
-					.and_then(|n| u16::try_from(n).ok())
-					.unwrap_or(0),
-				kids: item.get("kids").and_then(Json::as_bool).unwrap_or(false),
-				helpers: item
-					.get("helpers")
-					.and_then(Json::as_u64)
-					.and_then(|n| u32::try_from(n).ok())
-					.unwrap_or(0),
-				shut: item.get("shut").and_then(Json::as_bool).unwrap_or(false),
-				context: item.get("context").and_then(Json::as_bool).unwrap_or(false),
-				on: item.get("on").and_then(Json::as_bool).unwrap_or(false),
-				cur: item.get("cur").and_then(Json::as_bool).unwrap_or(false),
-				stamp: 0,
-			};
 			if !new_seq
 				&& let Some(&(old_idx, old_stamp)) = old_by_pid.get(&pid)
 				&& self.rows[old_idx].signature() == row.signature()
@@ -399,7 +395,7 @@ impl Shared {
 			}
 			next.push(row);
 		}
-		if any_changed {
+		if any_changed || next.len() != self.rows.len() {
 			self.rows = next;
 			self.rebuild_row_index();
 			self.view_revision = self.view_revision.wrapping_add(1);
@@ -892,16 +888,7 @@ mod tests {
 		shared.borrow_mut().sample(Some(&snap));
 		shared
 			.borrow_mut()
-			.call(
-				"sync",
-				&json!({
-					"rows": [
-						{ "pid": 1 },
-						{ "pid": 2 },
-						{ "pid": 3 },
-					]
-				}),
-			)
+			.call("sync", &json!({ "rows": "1:0:0:0,2:0:0:0,3:0:0:0" }))
 			.unwrap();
 		let cap = ProcsCap::new(shared.clone(), Signal::default());
 		let rows = cap
@@ -912,18 +899,10 @@ mod tests {
 		assert_eq!(record["pid"], 2);
 		assert_eq!(record["own"], true, "Tern's own process is marked");
 		let before: Vec<_> = (0..3).map(|i| rows.key(i)).collect();
+		// Row 3 turns on (8) and current (16).
 		shared
 			.borrow_mut()
-			.call(
-				"sync",
-				&json!({
-					"rows": [
-						{ "pid": 1 },
-						{ "pid": 2 },
-						{ "pid": 3, "on": true, "cur": true },
-					]
-				}),
-			)
+			.call("sync", &json!({ "rows": "1:0:0:0,2:0:0:0,3:0:0:24" }))
 			.unwrap();
 		let after: Vec<_> = (0..3).map(|i| rows.key(i)).collect();
 		assert_eq!(before[0], after[0], "an untouched row keeps its stamp");

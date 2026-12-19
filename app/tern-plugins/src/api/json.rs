@@ -31,9 +31,24 @@ pub fn to_json_at(value: &Value, path: &str) -> mlua::Result<Json> {
 /// `value` as a Lua value: arrays get the array tag, `null` in arrays is
 /// `tern.json.null`, `null` object members are left out.
 ///
+/// Converts with `lua`'s memory limit lifted: under a limit mlua guards every
+/// string and table write with a protected call, which cost more than the
+/// conversion itself (a task manager's snapshot of every process). The limit
+/// holds again for whatever Lua allocates next.
+///
 /// # Errors
 /// When Lua runs out of memory.
 pub fn from_json(lua: &Lua, value: &Json) -> mlua::Result<Value> {
+	let limit = lua.set_memory_limit(0).ok();
+	let converted = lua_value(lua, value);
+	if let Some(limit) = limit {
+		lua.set_memory_limit(limit)?;
+	}
+	converted
+}
+
+/// [`from_json`] under whatever memory limit `lua` has.
+fn lua_value(lua: &Lua, value: &Json) -> mlua::Result<Value> {
 	Ok(match value {
 		Json::Null => Value::NULL,
 		Json::Bool(b) => Value::Boolean(*b),
@@ -45,7 +60,7 @@ pub fn from_json(lua: &Lua, value: &Json) -> mlua::Result<Value> {
 		Json::Array(items) => {
 			let t = lua.create_table_with_capacity(items.len(), 0)?;
 			for item in items {
-				t.raw_push(from_json(lua, item)?)?;
+				t.raw_push(lua_value(lua, item)?)?;
 			}
 			t.set_metatable(Some(lua.array_metatable()))?;
 			Value::Table(t)
@@ -54,7 +69,7 @@ pub fn from_json(lua: &Lua, value: &Json) -> mlua::Result<Value> {
 			let t = lua.create_table_with_capacity(0, map.len())?;
 			for (key, item) in map {
 				if !item.is_null() {
-					t.raw_set(key.as_str(), from_json(lua, item)?)?;
+					t.raw_set(key.as_str(), lua_value(lua, item)?)?;
 				}
 			}
 			Value::Table(t)
@@ -218,3 +233,4 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 	json.set("null", Value::NULL)?;
 	tern.set("json", json)
 }
+

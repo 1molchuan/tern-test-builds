@@ -53,7 +53,7 @@ local modes: any = nil
 local rowActions: any = nil
 local rowOn: any = nil
 local lastMirrorJson = ""
-local lastSyncedSig = ""
+local lastSyncedRows = ""
 
 -- View state owned in Luau.
 local st = {
@@ -840,24 +840,20 @@ end
 
 local function syncToCapAndWindow(ui)
 	computeArrangement()
-	local syncRows = {}
+	-- The table's rows, packed as `pid:depth:helpers:flags` (kids 1, shut 2,
+	-- context 4, on 8, cur 16) and joined by commas. Sent only when they
+	-- change: a new sample restamps the host's rows by itself.
+	local packed = table.create(#arranged)
 	local readRows = {}
-	local sigParts = { tostring(snap and snap.seq or 0) }
 	for i, r in arranged do
 		local on = st.selected[r.pid] ~= nil
 		local cur = st.cursor == r.pid
-		local row = {
-			pid = r.pid,
-			depth = r.depth,
-			kids = r.kids,
-			helpers = r.helpers,
-			shut = r.shut,
-			context = r.context,
-			on = on,
-			cur = cur,
-		}
-		table.insert(syncRows, row)
-		table.insert(sigParts, string.format("%d:%d:%s:%s:%s:%s", r.pid, r.depth, tostring(r.shut), tostring(r.context), tostring(on), tostring(cur)))
+		local flags = (if r.kids then 1 else 0)
+			+ (if r.shut then 2 else 0)
+			+ (if r.context then 4 else 0)
+			+ (if on then 8 else 0)
+			+ (if cur then 16 else 0)
+		packed[i] = string.format("%d:%d:%d:%d", r.pid, r.depth, r.helpers, flags)
 		if i <= PROJECTED_ROWS then
 			local p = r.proc
 			table.insert(readRows, {
@@ -873,10 +869,10 @@ local function syncToCapAndWindow(ui)
 			})
 		end
 	end
-	local sig = table.concat(sigParts, "|")
-	if sig ~= lastSyncedSig then
-		lastSyncedSig = sig
-		ui.cap.call("procs", "sync", { rows = syncRows })
+	local rows = table.concat(packed, ",")
+	if rows ~= lastSyncedRows then
+		lastSyncedRows = rows
+		ui.cap.call("procs", "sync", { rows = rows })
 	end
 	local picked = pickedProcs()
 	local first = picked[1]
