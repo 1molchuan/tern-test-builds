@@ -1053,10 +1053,12 @@ fn determine_flex_base_size(
 			let min_cap = child.size.main(dir).maybe_min(child.max_size.main(dir));
 			let pb_main = padding_border_axes_sums.main(dir);
 
-			// No measurement can beat a content box already at or above its cap,
-			// nor one that can never shrink below its padding and border.
+			// An inflexible item freezes at its clamped basis. A capped
+			// auto minimum no larger than that basis cannot raise it, nor
+			// its intrinsic contribution (also floored by the basis).
 			if let (Some(cap), Some(pb)) = (min_cap, pb_main)
-				&& cap <= pb
+				&& (cap <= pb
+					|| (child.flex_grow == 0.0 && child.flex_shrink == 0.0 && cap <= child.flex_basis))
 			{
 				return pb;
 			}

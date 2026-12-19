@@ -9,6 +9,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use slotmap::{Key, KeyData};
+use smallvec::SmallVec;
 use stencil_layout::{
 	self as engine, AbsoluteAxis, AlignItems, AvailableSpace, Bfc, BoxKind, BoxSizing, Cache,
 	CollapsibleMarginSet, Dimension, Display, Float, Layout, LayoutInput, LayoutOutput, LayoutTree,
@@ -2821,12 +2822,11 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 							// (a child list change relays the holder out without
 							// restyling it) and its content's.
 							let holder = &doc.nodes[n].style.computed;
-							let restyled = !doc.layout.anon[k].built_from(holder);
-							let dirty =
-								restyled || run.iter().any(|&c| doc.nodes[c].layout.data.stamp == pass);
 							let a = &mut doc.layout.anon[k];
-							if dirty || a.flex_item != flex_like {
+							if !a.built_from(holder) || a.flex_item != flex_like {
 								a.stale();
+							} else if run.iter().any(|&c| doc.nodes[c].layout.data.stamp == pass) {
+								a.refresh_content(&doc.nodes);
 							}
 							a.flex_item = flex_like;
 							k
@@ -3122,7 +3122,6 @@ fn imposed(doc: &Document, n: NodeId, parent: NodeId) -> bool {
 /// location. An ancestor's structure is rebuilt only where the chain comes
 /// through a child whose place in it may have changed.
 fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
-	doc.layout.pass += 1;
 	let pass = doc.layout.pass;
 	let mut dirty = std::mem::take(&mut doc.layout.dirty_nodes);
 	dirty.clear();
@@ -3467,8 +3466,10 @@ fn swap_text(doc: &mut Document, node: NodeId) -> Option<NodeId> {
 	Some(owner)
 }
 
-/// Resolves pending text after restyle, before walking geometry dirt.
-fn prepare_text(doc: &mut Document, geometry_pending: bool) {
+/// Resolves pending text after restyle. Only labels reflowed at their
+/// previous width need output without a trip through the layout engine.
+fn prepare_text(doc: &mut Document, geometry_pending: bool) -> SmallVec<[AnonKey; 8]> {
+	let mut reflowed = SmallVec::new();
 	let mut dirty = std::mem::take(&mut doc.layout.text_dirty);
 	#[expect(
 		clippy::iter_with_drain,
@@ -3481,36 +3482,59 @@ fn prepare_text(doc: &mut Document, geometry_pending: bool) {
 		n.dirty.remove(Dirty::TEXT);
 		if !geometry_pending && let Some(owner) = swap_text(doc, node) {
 			doc.mark_repaint(owner);
+		} else if let Some(owner) = doc.nodes[node].parent
+			&& doc.nodes[node].layout.parent == Some(owner)
+			&& doc.nodes[owner].layout.inline.is_some()
+			&& doc.nodes[owner].layout.data.style.flow == engine::FlowAxes::DEFAULT
+			&& let [key] = doc.nodes[owner].layout.data.anons.as_slice()
+			&& !whitespace_only(doc, &[node])
+			&& doc.is_attached(node)
+			&& doc.layout.anon[*key].reflow(&doc.nodes, &mut doc.fonts, node)
+		{
+			reflowed.push(*key);
 		} else {
 			doc.relayout(node);
 		}
 	}
 	doc.layout.text_dirty = dirty;
+	reflowed
 }
 
 /// A relayout pass: text-only swaps, dirty chains from the root, then the
 /// boundaries they stopped at and output.
 pub(super) fn run(doc: &mut Document) {
 	let viewport = doc.viewport;
-	if !doc.layout.text_dirty.is_empty() {
-		prepare_text(doc, geometry_pending(doc, viewport));
-	}
+	let reflowed = if doc.layout.text_dirty.is_empty() {
+		SmallVec::new()
+	} else {
+		prepare_text(doc, geometry_pending(doc, viewport))
+	};
 	doc.layout.dirty = false;
-	if !geometry_pending(doc, viewport) {
+	let geometry = geometry_pending(doc, viewport);
+	if !geometry && reflowed.is_empty() {
 		return;
 	}
-	let pending = prepare(doc);
-	// Nothing to lay out: what was flagged is gone or hidden since, and the
-	// root's layout answers the same viewport.
-	if doc.layout.dirty_nodes.is_empty() && doc.layout.viewport == viewport {
-		return;
-	}
-	doc.layout.viewport = viewport;
+	doc.layout.pass += 1;
 	let root = doc.root();
 	let mut tree = Tree::new(doc);
-	tree.layout_root();
-	if tree.relayout_boundaries(pending) {
+	// Publish new fragments through ordinary emission. Mark their owners
+	// before preparation can replace the anonymous boxes.
+	for key in &reflowed {
+		tree.wrote(aid(*key));
+	}
+	if geometry {
+		let pending = prepare(tree.doc);
+		if tree.doc.layout.dirty_nodes.is_empty()
+			&& tree.doc.layout.viewport == viewport
+			&& reflowed.is_empty()
+		{
+			return;
+		}
+		tree.doc.layout.viewport = viewport;
 		tree.layout_root();
+		if tree.relayout_boundaries(pending) {
+			tree.layout_root();
+		}
 	}
 	tree.emit_box(root, None, gfx::Vec2::ZERO);
 }
@@ -4129,13 +4153,75 @@ mod tests {
 		let boxes = d.layout_revision(line);
 		let text = d.text_revision(line);
 
-		// Wrapping paragraphs must go through ordinary layout. Even there,
-		// the geometry revision stays put when the line boxes are identical.
 		d.set_text(node, "12.4s");
 		d.flush();
-		assert!(d.take_flush_times().laid_out > 0);
 		assert_eq!(d.layout_revision(line), boxes);
 		assert!(d.text_revision(line) > text);
+	}
+
+	#[test]
+	fn reflowing_a_label_republishes_fragments_and_respects_new_constraints() {
+		let mut d = doc(
+			".row{display:flex;width:240px}.label{flex:1;min-width:0;white-space:nowrap;overflow:\
+			 hidden;text-overflow:ellipsis;font:14px/20px \
+			 sans-serif}.side{width:24px;flex:none}.side.wide{width:180px}",
+		);
+		let body = d.body();
+		let row = el(&mut d, body, Tag::Div, "row");
+		let label = el(&mut d, row, Tag::Div, "label");
+		let text = d.append_text(label, "a");
+		let side = el(&mut d, row, Tag::Div, "side");
+		d.flush();
+		let width = |doc: &Document| {
+			doc.node(label)
+				.layout
+				.inline
+				.as_ref()
+				.unwrap()
+				.span_rects(text)
+				.next()
+				.unwrap()
+				.w
+		};
+		let old = width(&d);
+		let rev = d.layout_revision(row);
+		d.take_flush_times();
+		d.set_text(text, "a longer title");
+		d.flush();
+		assert!(width(&d) > old && d.layout_revision(row) > rev);
+		assert_eq!(d.take_flush_times().laid_out, 0, "the imposed line still fits");
+		// An unrelated dirty box must not mask fragment publication in this pass.
+		d.set_text(text, "next");
+		d.mark_layout(side);
+		assert_current(&mut d, "the sibling changed in the same frame");
+		d.set_text(text, LONG);
+		d.add_class(side, "wide");
+		d.flush();
+		assert!(width(&d) <= 60.0);
+		assert_current(&mut d, "the new width cuts the replacement label");
+		d.remove_class(side, "wide");
+		d.set_text(text, "short");
+		assert_current(&mut d, "the label fits again");
+	}
+
+	#[test]
+	fn a_label_losing_its_fit_reaches_the_parent_overflow_and_height() {
+		let mut d = doc(".label{width:100px;font:14px/20px sans-serif}.one{white-space:nowrap}");
+		let body = d.body();
+		let label = el(&mut d, body, Tag::Div, "label");
+		d.add_class(label, "one");
+		let text = d.append_text(label, "short");
+		d.flush();
+		d.set_text(text, LONG);
+		d.flush();
+		assert!(d.node(label).layout.scroll_width > 100.0);
+		d.remove_class(label, "one");
+		d.set_text(text, "x");
+		d.flush();
+		d.set_text(text, LONG);
+		d.flush();
+		assert!(d.box_size(label).h > 20.0);
+		assert_current(&mut d, "a replacement that wraps must resize its block");
 	}
 
 	#[test]

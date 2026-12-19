@@ -140,6 +140,9 @@ pub(super) struct AnonBox {
 	/// Whether its lines close it: its last line is the holder's last
 	/// formatted line (`trim-end`).
 	last_lines:    bool,
+	/// Width imposed by all measurements of this content. Intrinsic,
+	/// mixed-width or float-dependent requests preclude an in-place reflow.
+	demand:        WidthDemand,
 	/// Layout cache.
 	pub cache:     Cache,
 	/// Unrounded layout (location relative to the holder's border box).
@@ -174,6 +177,19 @@ pub(super) struct AnonBox {
 	pub paragraph: Option<Rc<text::Paragraph>>,
 	/// The last full layout flowed around internal or external floats.
 	excluded:      bool,
+}
+
+/// The widths an anonymous box's content was measured at since it was
+/// last built ([`AnonBox::reflow`] needs one fixed width).
+#[derive(Debug, Default)]
+enum WidthDemand {
+	/// Not measured yet.
+	#[default]
+	Unseen,
+	/// Every measurement imposed this width.
+	Fixed(f32),
+	/// Measured at several widths, intrinsically or beside floats.
+	Variable,
 }
 
 impl AnonBox {
@@ -220,7 +236,74 @@ impl AnonBox {
 	/// them again and keeps the shaped text when they came out the same.
 	pub(super) fn stale(&mut self) {
 		self.built = false;
+		self.demand = WidthDemand::Unseen;
 		self.cache.clear();
+	}
+
+	/// Reflows a label in its imposed width. Its parent sees the same size,
+	/// baselines and scrollable overflow, but its inline fragments may change.
+	pub(super) fn reflow(
+		&mut self,
+		nodes: &Nodes,
+		fonts: &mut text::FontSystem,
+		node: NodeId,
+	) -> bool {
+		let WidthDemand::Fixed(width) = self.demand else {
+			return false;
+		};
+		let Some(before) = &self.paragraph else {
+			return false;
+		};
+		if self.flex_item
+			|| self.excluded
+			|| self.para.writing_mode.is_vertical()
+			|| self.children != [node]
+			|| self.layout.size.width != width
+			|| !self.built_from(&nodes[self.holder].style.computed)
+			|| before.lines.len() != 1
+			|| before.width > width
+		{
+			return false;
+		}
+		let (height, baseline) = (before.height, before.lines[0].baseline);
+		self.refresh_content(nodes);
+		if !self.built {
+			return false;
+		}
+		let index = self.paragraph_at(fonts, Some(width));
+		let paragraph = &self.results[index].1;
+		if paragraph.lines.len() != 1
+			|| paragraph.height != height
+			|| paragraph.lines[0].baseline != baseline
+			|| paragraph.width > width
+		{
+			return false;
+		}
+		self.layout.scrollable_overflow.right = paragraph.width;
+		self.paragraph = Some(Rc::clone(paragraph));
+		true
+	}
+
+	/// The holder and child list still match. A direct text child's only
+	/// input besides its bytes is the holder style; keep the resolved span,
+	/// strut and paragraph settings when the label changes in place.
+	pub(super) fn refresh_content(&mut self, nodes: &Nodes) {
+		if self.built
+			&& !self.para.writing_mode.is_vertical()
+			&& let [child] = self.children.as_slice()
+			&& nodes[*child].parent == Some(self.holder)
+			&& let NodeKind::Text(value) = &nodes[*child].kind
+			&& let [_, text::InlineItem::Text { text, .. }] = self.items.as_mut_slice()
+		{
+			self.cache.clear();
+			if text != value {
+				text.clone_from(value);
+				self.shaped = None;
+				self.results.clear();
+			}
+		} else {
+			self.stale();
+		}
 	}
 
 	/// Rebuilds the inline items from the DOM. The shaped text and the
@@ -919,6 +1002,13 @@ pub(super) fn measure(
 			doc.layout.anon[k].build(&doc.nodes, &mut doc.fonts, direction);
 		}
 	}
+	let a = &mut tree.doc.layout.anon[k];
+	let beside = matches!(&bfc, Bfc::Parent(floats) if floats.reaches_below(0.0));
+	a.demand = match (&a.demand, known.width) {
+		(WidthDemand::Unseen, Some(w)) if !beside => WidthDemand::Fixed(w),
+		(WidthDemand::Fixed(w), Some(at)) if !beside && at == *w => WidthDemand::Fixed(at),
+		_ => WidthDemand::Variable,
+	};
 	let limit = known.width.or(match available.width {
 		AvailableSpace::Definite(w) => Some(w),
 		AvailableSpace::MinContent => Some(0.0),
@@ -1014,7 +1104,6 @@ pub(super) fn measure(
 	// Content holding floats, or beside its formatting context's floats, is
 	// laid out around them, for this context alone (no cached paragraph).
 	let own = matches!(bfc, Bfc::Own);
-	let beside = matches!(&bfc, Bfc::Parent(floats) if floats.reaches_below(0.0));
 	let rtl = a.results[index].1.is_rtl();
 	let around = if a.floats.is_empty() && !beside {
 		None
@@ -1191,7 +1280,15 @@ fn line_segments(paragraph: &text::Paragraph, line: usize) -> impl Iterator<Item
 		loop {
 			next = boxes.next();
 			match next {
-				Some((other_span, other)) if other_span == span => rect = rect.union(&other),
+				Some((other_span, other)) if other_span == span => {
+					// A plain label starts at zero and grows to the right.
+					// Only the far edge can extend its content box.
+					if rect.x == 0.0 && other.x >= 0.0 && rect.y == other.y && rect.h == other.h {
+						rect.w = rect.w.max(other.right());
+					} else {
+						rect = rect.union(&other);
+					}
+				},
 				_ => return Some(Segment { span, rect }),
 			}
 		}
@@ -1212,7 +1309,7 @@ pub(super) fn placements(
 	spans: &[NodeId],
 	elements: &[InlineElement],
 ) -> Vec<Placement> {
-	let mut span_lines = vec![NO_LINES; spans.len()];
+	let mut span_lines = smallvec::SmallVec::<[Range<u32>; 4]>::from_elem(NO_LINES, spans.len());
 	for (line, &[start, end]) in lines.array_windows().enumerate() {
 		let line = index(line);
 		for s in &segments[start as usize..end as usize] {

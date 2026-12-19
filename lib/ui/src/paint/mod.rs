@@ -1219,14 +1219,14 @@ impl PaintState {
 	}
 
 	/// Notes for the paint order that element `child` joined a child list.
-	pub(crate) fn joined(&mut self, child: NodeId) {
-		self.order.plan.get_mut().joined(child);
+	pub(crate) fn joined(&mut self, parent: NodeId, child: NodeId) {
+		self.order.plan.get_mut().joined(parent, child);
 		self.promotion.invalidate();
 	}
 
 	/// Notes for the paint order that an element left `parent`'s child list.
-	pub(crate) fn left(&mut self, parent: NodeId) {
-		self.order.plan.get_mut().left(parent);
+	pub(crate) fn left(&mut self, parent: NodeId, child: NodeId) {
+		self.order.plan.get_mut().left(parent, child);
 		self.promotion.invalidate();
 	}
 }

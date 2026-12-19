@@ -1842,14 +1842,14 @@ fn a_change_in_a_hidden_subtree_beside_a_boundary_lays_out_only_the_boundary() {
 		vec![b, shown, hidden]
 	};
 	let (_, nodes, laid_out) = relayout(css, build, |d, nodes| {
-		d.set_text(nodes[1], "three");
+		d.set_text(nodes[1], "three words that wrap");
 		d.set_text(nodes[2], "four");
 	});
 	assert_eq!(laid_out, [nodes[0]]);
 }
 
 #[test]
-fn a_text_change_in_a_fixed_size_box_lays_out_only_its_subtree() {
+fn a_fitting_label_in_a_fixed_size_box_keeps_the_pool_layout() {
 	let label = |rows: usize| {
 		let (d, nodes, laid_out) = relayout(
 			POOL_CSS,
@@ -1858,14 +1858,10 @@ fn a_text_change_in_a_fixed_size_box_lays_out_only_its_subtree() {
 				d.set_text(nodes[4 + rows + 3], "a renamed row");
 			},
 		);
-		let row = nodes[4 + 3];
-		assert!(!laid_out.is_empty());
-		assert!(
-			laid_out
-				.iter()
-				.all(|&n| d.inclusive_ancestors(n).any(|a| a == row)),
-			"laid out outside the row: {laid_out:?}"
-		);
+		let text = nodes[4 + rows + 3];
+		let (_, ifc) = super::inline_layout(&d, text).unwrap();
+		assert_eq!(ifc.paragraph.lines[0].runs.last().unwrap().text_range.end, "a renamed row".len());
+		assert!(laid_out.is_empty(), "relayed out {laid_out:?}");
 		d.flush_times.laid_out
 	};
 	assert_eq!(label(10), label(200), "the work grew with the pool");
@@ -1993,7 +1989,7 @@ fn nested_boundaries_stop_at_the_innermost() {
 		let mid = el(d, outer, Tag::Div, "mid");
 		let first = d.append_text(mid, "static text above");
 		let inner = el(d, mid, Tag::Div, "inner");
-		let text = d.append_text(inner, "one");
+		let text = d.append_text(inner, "one line of text that also wraps inside the nested box");
 		vec![outer, mid, inner, text, first]
 	};
 	let inside = |d: &Document, laid_out: &[NodeId], at: NodeId| {
@@ -2002,7 +1998,7 @@ fn nested_boundaries_stop_at_the_innermost() {
 			.all(|&n| d.inclusive_ancestors(n).any(|a| a == at))
 	};
 	let (_, nodes, laid_out) = relayout(css, build, |d, nodes| {
-		d.set_text(nodes[3], "two");
+		d.set_text(nodes[3], "two lines of text that wrap inside the nested boundary");
 	});
 	assert_eq!(laid_out, [nodes[2]]);
 	// Overflowing the inner box reaches the outer one, which clips it.

@@ -646,7 +646,7 @@ enum Moved {
 	Joined(NodeId),
 	/// An element left the child list of this node: [`Plan::patch`] walks
 	/// its children again.
-	Left(NodeId),
+	Left { parent: NodeId, child: NodeId },
 }
 
 /// A deferred member of a stacking context's lists.
@@ -1547,14 +1547,23 @@ impl Plan {
 
 	/// Notes that element `child` joined a child list since the order was
 	/// last brought up to date.
-	pub fn joined(&mut self, child: NodeId) {
-		self.moved(Moved::Joined(child));
+	pub fn joined(&mut self, parent: NodeId, child: NodeId) {
+		// The same element reinserted under its own parent keeps its
+		// geometry inputs and relative paint slots. Walking the parent
+		// already restores sibling order; changed descendants and stacking
+		// decisions have their own marks. A walk between the two clears the log.
+		if !matches!(
+			self.moves.last(),
+			Some(Moved::Left { parent: from, child: el }) if *from == parent && *el == child
+		) {
+			self.moved(Moved::Joined(child));
+		}
 	}
 
 	/// Notes that an element left the child list of `parent` since the order
 	/// was last brought up to date.
-	pub fn left(&mut self, parent: NodeId) {
-		self.moved(Moved::Left(parent));
+	pub fn left(&mut self, parent: NodeId, child: NodeId) {
+		self.moved(Moved::Left { parent, child });
 	}
 
 	/// How many items stacking context `node`'s part of the order spans from
@@ -2890,7 +2899,7 @@ impl Plan {
 		for &m in &moves {
 			match m {
 				Moved::Joined(child) => self.mark(doc, child, true),
-				Moved::Left(parent) => {
+				Moved::Left { parent, .. } => {
 					if self.descended(doc, parent) {
 						self.mark(doc, parent, false);
 					}
@@ -3667,6 +3676,38 @@ mod tests {
 			}
 		}
 		([plan.builds, plan.patches], plan.visits)
+	}
+
+	#[test]
+	fn reordered_siblings_keep_their_layers_and_pick_up_nested_changes() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let [a, b] = [0, 1].map(|_| {
+			let row = doc.create(Tag::Div);
+			let inner = doc.create(Tag::Div);
+			doc.set_style(inner, "opacity:0.6;height:20px");
+			doc.append(row, inner);
+			doc.append(body, row);
+			row
+		});
+		doc.update(0.0);
+		cached(&doc);
+		let child = doc.children(a)[0];
+		doc.append(body, a);
+		doc.update(1.0);
+		cached(&doc);
+		let painted = boxes(&doc.paint.order.plan.borrow());
+		assert!(
+			painted.iter().position(|&n| n == b).unwrap()
+				< painted.iter().position(|&n| n == child).unwrap()
+		);
+		doc.insert_before(body, a, Some(b));
+		doc.set_style(child, "transform:rotate(8deg);height:32px");
+		doc.update(2.0);
+		cached(&doc);
+		doc.append(b, child);
+		doc.update(3.0);
+		cached(&doc);
 	}
 
 	/// A change outside a shown top layer copies the layer's part of the
@@ -4612,7 +4653,7 @@ mod tests {
 				.map(|_| {
 					let n = doc.create(Tag::Div);
 					doc.append(pool, n);
-					plan.joined(n);
+					plan.joined(pool, n);
 					n
 				})
 				.collect();
@@ -4622,7 +4663,7 @@ mod tests {
 			plan.patch(doc, &changed);
 			for &n in &added {
 				doc.remove(n);
-				plan.left(pool);
+				plan.left(pool, n);
 			}
 			doc.flush();
 			plan.patch(doc, kept);

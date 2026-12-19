@@ -1315,9 +1315,9 @@ impl Document {
 			self.anim.invalidate_scroll_resolution();
 		}
 		if joined {
-			self.paint.joined(child);
+			self.paint.joined(parent, child);
 		} else {
-			self.paint.left(parent);
+			self.paint.left(parent, child);
 		}
 		self.input.moved_inside(parent);
 	}

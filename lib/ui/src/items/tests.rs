@@ -942,6 +942,37 @@ fn batched_scroll_recycles_the_same_rows_across_fractional_clips_and_reversals()
 }
 
 #[test]
+fn a_recycler_prepares_ahead_only_when_refilling_and_keeps_a_reversal_buffer() {
+	let (mut d, s, c, binds) = budget_doc(1000);
+	d.set_item_bind_budget(c, 0);
+	let frame = |d: &mut Document, top: f32| {
+		d.begin_layout_batch();
+		d.set_scroll(s, 0.0, top);
+		d.update(0.0);
+		d.run_callbacks();
+		d.finish_layout(|_| {});
+		check_bound_slots(d, c);
+		let visible = d.visible_items(c);
+		assert!(visible.clone().all(|i| d.item_element(c, i).is_some()));
+		(visible, d.mounted_items(c))
+	};
+	frame(&mut d, 0.0);
+	let (_, initial) = frame(&mut d, 600.0);
+	let first = binds.get();
+	frame(&mut d, 640.0);
+	assert_eq!(binds.get(), first, "scrolling inside the buffer costs no binds");
+	let (visible, down) = frame(&mut d, 680.0);
+	assert_eq!(down.len(), initial.len());
+	assert!(down.start < visible.start && down.end - visible.end > visible.start - down.start);
+	let after = binds.get();
+	frame(&mut d, 667.5);
+	assert_eq!(binds.get(), after, "a small reversal uses the retained slot");
+	let (visible, up) = frame(&mut d, 600.0);
+	assert_eq!(up.len(), initial.len());
+	assert!(up.end > visible.end && visible.start - up.start > up.end - visible.end);
+}
+
+#[test]
 fn uniform_block_slots_keep_margins_and_do_not_shift_clean_siblings() {
 	let (mut d, _, c) =
 		scroller(".v{padding:9px 0;border:2px solid}.r{height:25px;margin:3px 0 6px}");

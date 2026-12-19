@@ -440,7 +440,25 @@ impl Virtual {
 			let full = (f64::from(self.view_len) / f64::from(stride)).ceil() as usize;
 			end = end.max(visible.start.saturating_add(full).saturating_add(1));
 		}
-		visible.start.saturating_sub(buffer)..end.saturating_add(buffer).min(len)
+		// On a refill during a continuous scroll, spend more of the same
+		// pool preparing rows ahead. Leave one behind for small reversals;
+		// never change the demand of a paced recycler or an initial jump.
+		let (mut before, mut after) = (buffer, buffer);
+		if recycle
+			&& self.bind_budget == 0
+			&& buffer > 1
+			&& previous.start < visible.end
+			&& visible.start < previous.end
+		{
+			if visible.end > previous.end {
+				before -= 1;
+				after = after.saturating_add(1);
+			} else if visible.start < previous.start {
+				before = before.saturating_add(1);
+				after -= 1;
+			}
+		}
+		visible.start.saturating_sub(before)..end.saturating_add(after).min(len)
 	}
 
 	/// Whether the items map onto a shorter scroll range (past
@@ -1509,8 +1527,8 @@ impl Document {
 	/// Refill a virtual container with `items` extra items on either side
 	/// of its visible range. Dense grids use this instead of mounting whole
 	/// extra viewports; scrolling within the buffer keeps its elements.
-	/// A buffered uniform recycler also reserves room for a partial row
-	/// so fractional scrolling can keep the pool the same size.
+	/// A buffered uniform recycler reserves room for a partial row and
+	/// can shift one spare slot ahead during continuous scrolling.
 	pub fn set_item_overscan(&mut self, container: NodeId, items: usize) {
 		if let Some(v) = self.virtuals.get_mut(&container)
 			&& v.overscan != Some(items)
