@@ -247,6 +247,9 @@
 			0 0 0 2px var(--accent),
 			var(--btn-shadow);
 	}
+	&[hidden] {
+		display: none;
+	}
 }
 .btn {
 	&.sm {
