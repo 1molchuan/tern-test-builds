@@ -9,11 +9,11 @@
  * per release, newest first, its bullets optionally grouped under
  * `### <kind>` headings and, within a kind, under `#### <area>` subsections
  * after its bullets of no area (app/tern/src/changelog.rs reads them; CI
- * publishes a version's section with its build). Its product is its directory's name:
- * app/tern/CHANGELOG.md is released by `tern-v*` tags.
+ * publishes a version's section with its build). A `v<version>` tag releases
+ * the matching section of app/tern/CHANGELOG.md.
  *
  * `fix` (`bun run fix:changelog`; every {lib,app}/<product>/CHANGELOG.md by
- * default) diffs each changelog against its product's newest tag (`--since`
+ * default) diffs each changelog against the newest release tag (`--since`
  * overrides) and
  * - moves bullets added to a released section since then into Unreleased,
  *   under the same kind and area, since no release shipped them; bullets that were
@@ -32,16 +32,15 @@
  * before) stays as it is while Unreleased is empty.
  */
 import { realpath } from 'node:fs/promises';
-import { basename, dirname, relative, resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { $, Glob } from 'bun';
+import { releaseTags, VERSION } from './release-tags';
 
 /** The section collecting the next release's notes. */
 const UNRELEASED = 'Unreleased';
 /** Unreleased's `### <kind>` order; other kinds follow in their own order. */
 const KINDS: readonly string[] = ['Breaking Changes', 'Added', 'Changed', 'Fixed', 'Removed'];
-/** A release title, `MAJOR.MINOR.PATCH[-PRE][+BUILD]`, as release.sh accepts versions. */
-const VERSION = /^\d+\.\d+\.\d+([-+][0-9A-Za-z.+-]*)?$/;
 
 /** A changelog line; `at` is its 1-based number in the parsed file, 0 for lines the fixer adds. */
 interface Line {
@@ -399,15 +398,11 @@ interface Loaded {
    since: string | undefined;
 }
 
-/** Reads and fixes `file`, diffing it against `since` or its product's newest tag. */
+/** Reads and fixes `file`, diffing it against `since` or the newest release tag. */
 async function load(file: string, since: string | undefined): Promise<Loaded> {
    // Real paths: git's top level has its symlinks resolved.
    const path = relative(root, await realpath(file));
-   const tags = `${basename(dirname(path))}-v*`;
-   since ??=
-      (
-         await $`git -C ${root} -c versionsort.suffix=- tag --list ${tags} --sort=-v:refname`.text()
-      ).split('\n')[0] || undefined;
+   since ??= (await releaseTags())[0];
    // Patience anchors on unique lines such as the `## ` headings, so a bullet
    // added under a release keeps out of the hunk of a section added above it;
    // a user's `diff.algorithm = histogram` can merge the two.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Dumps what went into a product release, for writing its CHANGELOG.md section:
- * the commits between the previous `<product>-v*` tag and this version's tag,
+ * Dumps what went into a Tern release, for writing its CHANGELOG.md section:
+ * the commits between the previous `v<version>` tag and this version's tag,
  * and the omp prompts typed in this repo (or its worktrees) during that window,
  * grouped by session with the session's title and recaps, since prompts carry
  * the intent that commit messages leave out.
@@ -19,14 +19,15 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { $ } from 'bun';
+import { releaseTags } from './release-tags';
 
 const { positionals, values } = parseArgs({
    allowPositionals: true,
    options: { 'max-prompt': { type: 'string', default: '2000' } },
 });
 const [product, version] = positionals;
-if (!product || !version) {
-   console.error('usage: bun tools/build/release-context.ts PRODUCT VERSION [--max-prompt N]');
+if (product !== 'tern' || !version) {
+   console.error('usage: bun tools/build/release-context.ts tern VERSION [--max-prompt N]');
    process.exit(2);
 }
 const maxPrompt = Number(values['max-prompt']);
@@ -44,12 +45,12 @@ async function bound(ref: string): Promise<Bound> {
    return { ref, time: Number((await git('log', '-1', '--format=%ct', ref)).trim()) };
 }
 
-const tags = (await git('tag', '-l', `${product}-v*`, '--sort=v:refname')).split('\n').filter(Boolean);
-const tag = `${product}-v${version}`;
+const tags = await releaseTags();
+const tag = `v${version}`;
 const at = tags.indexOf(tag);
 const end: Bound = at < 0 ? { ref: 'HEAD', time: Math.floor(Date.now() / 1000) } : await bound(tag);
 // Untagged: the release follows the newest tag; tagged: the one before it.
-const priorTag = at < 0 ? tags.at(-1) : tags[at - 1];
+const priorTag = tags[at + 1];
 const start: Bound = priorTag ? await bound(priorTag) : { ref: '', time: 0 };
 
 const iso = (t: number) => (t ? new Date(t * 1000).toISOString().replace('.000Z', 'Z') : 'beginning');

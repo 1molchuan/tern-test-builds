@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Releases a Stencil product: cuts its changelog's Unreleased notes into the
-# version's section, commits them on HEAD, tags that commit
-# `<product>-v<version>` and pushes both to main, which builds the product and
-# publishes it with those notes to build.stencil.so
-# (.github/workflows/<product>.yml).
+# Cuts Tern's Unreleased notes into the version's section, commits them on
+# HEAD, tags that commit `v<version>` and pushes both to origin. The tag
+# builds Tern and publishes it with those notes to build.stencil.so
+# (.github/workflows/tern.yml).
 #
 #   tools/build/release.sh PRODUCT [VERSION | patch | minor | major]
 #                          [--signing best-effort | required | skip] [--skip-ci] [-y]
 #
-#   tools/build/release.sh tern           # next patch after the newest tern-v* tag
+#   tools/build/release.sh tern           # next patch after the newest v<version> tag
 #   tools/build/release.sh tern minor     # 0.3.4 -> 0.4.0
 #   tools/build/release.sh tern 1.0.0-rc.1
 #   tools/build/release.sh tern --signing required
@@ -79,9 +78,7 @@ if ! git diff --quiet HEAD -- "$changelog"; then
 	exit 1
 fi
 
-# versionsort.suffix puts 1.0.0-rc.1 before 1.0.0.
-latest=$(git -c versionsort.suffix=- tag --list "$product-v*" --sort=-v:refname | sed -n 1p)
-latest=${latest#"$product-v"}
+latest=$(bun tools/build/release-tags.ts)
 
 # Bumps one field of the newest tag's major.minor.patch (its pre-release and
 # build suffixes dropped); a patch bump of a pre-release releases it.
@@ -107,11 +104,11 @@ major | minor | patch)
 *) version=$request ;;
 esac
 
-if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$ ]]; then
+if [[ ${#version} -gt 64 || ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
 	echo "$0: $version is not a version (MAJOR.MINOR.PATCH[-PRE][+BUILD])" >&2
 	exit 2
 fi
-tag=$product-v$version
+tag=v$version
 if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
 	echo "$0: $tag already exists" >&2
 	exit 1

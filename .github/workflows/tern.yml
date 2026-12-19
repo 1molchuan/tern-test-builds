@@ -2,7 +2,7 @@ name: Tern
 
 # Builds Tern for every platform omp ships on (macOS, Linux glibc and musl,
 # Windows; arm64 and x86_64 each) and for Android (arm64) when a release tag
-# `tern-v<version>` is pushed (tools/build/release.sh), and publishes the
+# `v<version>` is pushed (tools/build/release.sh), and publishes the
 # packages as one build to build.stencil.so (tools/build/upload.sh), where
 # granted Stencil accounts download them. Run by hand on a branch it builds
 # without publishing; tags and main runs save the build cache releases
@@ -50,7 +50,7 @@ name: Tern
 # the Windows signing mode.
 on:
    push:
-      tags: ["tern-v*"]
+      tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
    workflow_dispatch:
       inputs:
          # A tag push takes the mode from its tag's `Signing:` line
@@ -71,12 +71,6 @@ on:
 permissions:
    contents: read
 
-env:
-   # Whether the jobs that keep an actions/cache (web, the Blacksmith legs)
-   # save it; vmon legs start from stencil-ci's pre-built target/ instead,
-   # since vmon's 50 GiB per-repository cache budget evicted theirs.
-   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/tern-v') }}
-
 # A retag (the same tag on a newer commit) cancels the run it replaces.
 concurrency:
    group: tern-${{ github.ref }}
@@ -92,6 +86,8 @@ jobs:
       outputs:
          version: ${{ steps.version.outputs.version }}
          publish: ${{ steps.version.outputs.publish }}
+         # Only main and release tags populate the web and Blacksmith caches.
+         save_cache: ${{ github.ref == 'refs/heads/main' || steps.version.outputs.publish == 'true' }}
          signing: ${{ steps.version.outputs.signing }}
          ci: ${{ steps.version.outputs.ci }}
       steps:
@@ -107,7 +103,8 @@ jobs:
            run: |
               signing=$SIGNING
               ci=$CI_GATE
-              if [[ $GITHUB_REF == refs/tags/tern-v* ]] && [[ -z $signing || -z $ci ]]; then
+              release_tag() { [[ $GITHUB_REF == refs/tags/v[0-9]* ]]; }
+              if release_tag && [[ -z $signing || -z $ci ]]; then
                  # Explicitly, so the annotated tag object is here to read.
                  git fetch --quiet --depth=1 origin "+$GITHUB_REF:$GITHUB_REF"
                  if [[ $(git cat-file -t "$GITHUB_REF") == tag ]]; then
@@ -130,9 +127,9 @@ jobs:
               *) echo "::error::unknown CI gate $ci"; exit 1 ;;
               esac
               echo "ci=$ci" >>"$GITHUB_OUTPUT"
-              if [[ $GITHUB_REF == refs/tags/tern-v* ]]; then
-                 version=${GITHUB_REF_NAME#tern-v}
-                 [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$ ]] ||
+              if release_tag; then
+                 version=${GITHUB_REF_NAME#v}
+                 [[ ${#version} -le 64 && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] ||
                     { echo "::error::$GITHUB_REF_NAME does not name a version"; exit 1; }
                  echo "publish=true" >>"$GITHUB_OUTPUT"
               else
@@ -246,7 +243,7 @@ jobs:
 
          - name: Record the cache's source tree
            id: record
-           if: env.SAVE_CACHE == 'true'
+           if: needs.version.outputs.save_cache == 'true'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
@@ -337,7 +334,7 @@ jobs:
          # .cargo/config.toml's checksum freshness reuses: a build recompiles
          # only the crates changed since the template's commit. Blacksmith
          # legs restore the newest target directory and Cargo registry a
-         # main or tag run saved (SAVE_CACHE), with the mtimes recorded with
+         # main or release tag run saved, with the mtimes recorded with
          # it; only with Blacksmith's per-branch cache isolation off
          # (dashboard settings) does a release read an earlier release's.
          - name: Restore the build cache
@@ -466,7 +463,7 @@ jobs:
          # Never publish a partial build with the previous tree's mtimes.
          - name: Record the cache's source tree
            id: record
-           if: env.SAVE_CACHE == 'true' && startsWith(matrix.os, 'blacksmith-')
+           if: needs.version.outputs.save_cache == 'true' && startsWith(matrix.os, 'blacksmith-')
            run: tools/build/cache-mtimes.py record
 
          - name: Own the container build cache
@@ -695,7 +692,7 @@ jobs:
 
          - name: Record the cache's source tree
            id: record
-           if: env.SAVE_CACHE == 'true'
+           if: needs.version.outputs.save_cache == 'true'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache

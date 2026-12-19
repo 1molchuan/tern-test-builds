@@ -2,7 +2,7 @@
 
 User-facing changes per released version. New notes go under `## Unreleased`;
 `tools/build/release.sh` turns that into the `## <version>` section of the
-`tern-v<version>` tag it pushes, which CI publishes with the build and the
+`v<version>` tag it pushes, which CI publishes with the build and the
 Discord build announcement shows. `bun run fix:changelog` moves notes added to
 an already released section back under Unreleased. To write notes,
 `bun tools/build/release-context.ts tern <version>` dumps the version's commits

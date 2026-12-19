@@ -9,9 +9,9 @@
 #
 # Usage: lib/net/tests/interop.sh OLD_TERN NEW_TERN
 #
-# OLD_TERN is the last released Tern (`tern-v*` tag) built from its tag:
-#   git worktree add ../tern-release tern-v0.9.7
-#   (cd ../tern-release && cango build --release --bin tern)
+# OLD_TERN is the last released Tern built from its tag, for example:
+#   old=$(ovnfs new --name tern-release --rev v0.9.61)
+#   (cd "$old" && cango build --release --bin tern)
 # NEW_TERN is this branch's: cango build -p tern --release --bin tern
 #
 # The cases run over UDP on loopback with the server's relay off
