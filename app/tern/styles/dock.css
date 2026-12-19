@@ -416,7 +416,7 @@
 			}
 		}
 	}
-	&.tn-widgets.tabs-v #widgetbar {
+	&.tn-widgets.tabs-v:not(.tabs-auto) #widgetbar {
 		padding-left: 16px;
 	}
 	&.tn-widgets.csd #widgetbar {
@@ -652,6 +652,12 @@
 			top: auto;
 			bottom: 0;
 		}
+	}
+	/* The island moves the nav and document as separate layers. The
+	   nav owns the wide header's close and peek buttons over the sticky
+	   document heading, so it must also win the hit test there. */
+	.tn-stage > .pf.sheet.wide > .pf-nav {
+		z-index: 5;
 	}
 	.tn-stage > .pf.sheet.wide > .pf-nav,
 	.tn-pane.foot .sf-prefs.sf-window > .pf > .pf-nav {

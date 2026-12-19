@@ -249,6 +249,13 @@ mod tests {
 		assert!(!hosts::popover_open(&app), "the same invoker toggles off");
 
 		prefs::open(&mut app, None);
+		stencil_window::update(&mut app, 1100.0);
+		stencil_window::update(&mut app, 1700.0);
+		let close = app.ui.query_all(".tn-stage > .pf.sheet.wide .pf-close").unwrap()[0];
+		press(&mut app, close);
+		assert!(!prefs::is_open(&app), "the document header must not take the close click");
+
+		prefs::open(&mut app, None);
 		press(&mut app, commands);
 		assert!(palette::is_open(&app) && !prefs::is_open(&app));
 		app.ui.handle_input(InputEvent::KeyDown {

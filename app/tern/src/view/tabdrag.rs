@@ -129,6 +129,9 @@ struct Press {
 	id:           u64,
 	/// The tab's session, or the session itself.
 	space:        u64,
+	/// The session shown when armed. The vertical list can keep the
+	/// dragged tab mounted even after the window switches sessions.
+	shown_space:  u64,
 	/// The pointer at the press (viewport px).
 	start:        Vec2,
 	/// The armed press and its movement threshold.
@@ -186,7 +189,14 @@ impl Slot {
 pub fn attach(ui: &mut Document, host: NodeId, list: List) {
 	ui.on_event(host, EventKind::PointerMove, move |doc, ev| {
 		let (x, y) = (ev.x, ev.y);
-		super::defer(doc, move |app| follow(app, list, x, y));
+		let held = doc.input().pressed() == Some(PointerButton::Primary);
+		super::defer(doc, move |app| {
+			if held {
+				follow(app, list, x, y);
+			} else if app.tab_drag.press.as_ref().is_some_and(|p| p.list == list) {
+				cancel(app);
+			}
+		});
 	});
 	ui.on_event(host, EventKind::PointerUp, move |doc, _| {
 		super::defer(doc, move |app| drop_held(app, list));
@@ -231,6 +241,9 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 	if ev.button != PointerButton::Primary
 		|| (cfg!(target_os = "macos") && ev.mods.secondary)
 		|| app.ui.direct(ev.pointer)
+		// Deferred past the release: capture would be a no-op, leaving
+		// an armed tab to lift on the next ordinary hover.
+		|| app.ui.input().pressed() != Some(PointerButton::Primary)
 	{
 		return;
 	}
@@ -245,6 +258,7 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 		what,
 		id,
 		space,
+		shown_space: app.session.space,
 		start: Vec2::new(ev.x, ev.y),
 		arm: Arm::new(
 			Vec2::new(ev.x, ev.y),
@@ -306,7 +320,9 @@ impl Reaction for TabDrag {
 	// Both lists have patched their rows. Re-measure a drag even if only
 	// a label changed, or end it if its tab is no longer listed.
 	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
-		if lifted(app) {
+		if app.tab_drag.press.as_ref().is_some_and(|p| p.shown_space != app.session.space) {
+			cancel(app);
+		} else if lifted(app) {
 			place(app);
 		}
 	}
@@ -325,6 +341,7 @@ pub fn cancel(app: &mut Tern) -> bool {
 		return false;
 	};
 	let lifted = p.lifted;
+	app.ui.release_pointer_capture();
 	drag::finish(app, drag::Finish::Cancel(p), commit, cancel_press, None);
 	lifted
 }
@@ -857,6 +874,27 @@ mod tests {
 	fn send(app: &mut Tern, ev: InputEvent) {
 		app.ui.handle_input(ev);
 		app.drain_deferred();
+	}
+
+	#[test]
+	fn switching_sessions_releases_a_lifted_vertical_tab_even_while_its_row_stays() {
+		let (mut app, [first, _]) = window(["alpha", "beta"]);
+		app.session.settings.tabs = crate::settings::TabOrientation::Vertical;
+		app.render();
+		app.ui.update(2000.0);
+		app.ui.update(3000.0);
+		let row = vtabs::row(&app, first).expect("tab in sidebar");
+		let Vec2 { x, y } = app.ui.rect(row).raw().center();
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		send(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		send(&mut app, InputEvent::PointerMove { x, y: y + 24.0, pointer, mods });
+		assert!(lifted(&app));
+		app.session.new_space(Some(String::from("other")));
+		app.render();
+		app.ui.update(4000.0);
+		assert!(!lifted(&app));
+		let row = vtabs::row(&app, first).expect("the old session is still listed");
+		assert!(!app.ui.has_class(row, "lifted"));
 	}
 
 	/// A tab longer than the one before it, dragged onto it, takes its

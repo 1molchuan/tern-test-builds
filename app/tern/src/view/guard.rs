@@ -4,8 +4,8 @@
 //! ⌘W and ⌥⌘W with no tab open close the window ([`close_or_window`]).
 //!
 //! A locked session ([`crate::session::Space::locked`], Lock session in the
-//! palette and the session menus) refuses to close it, its tabs or its
-//! blocks, with a toast. Otherwise
+//! palette and the session menus) refuses to close it or the tabs and
+//! blocks it held when locked, with a toast. Otherwise
 //! [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 //! says whether a dialog ([`super::ask::close`]) asks first: never,
 //! when a program other than an idle shell would end, or always. Closing a
@@ -271,8 +271,17 @@ const fn asks(policy: ConfirmClose, running: usize) -> bool {
 fn locked(app: &Tern, target: Target) -> Option<u64> {
 	let s = &app.session;
 	let space = match target {
-		Target::Pane(id) => s.pane_space(id)?,
-		Target::Tab(id) => s.tab_by_id(id)?.space,
+		Target::Pane(id) => {
+			let space = s.space_of(s.pane_space(id)?)?;
+			return (space.locked && space.protected.contains(&id)).then_some(space.id);
+		},
+		Target::Tab(id) => {
+			let tab = s.tab_by_id(id)?;
+			let space = s.space_of(tab.space)?;
+			// A tab opened later can still hold an original block moved into it.
+			return (space.locked && space.protected.iter().any(|&p| p == id || tab.holds(p)))
+				.then_some(space.id);
+		},
 		Target::Space(id) => id,
 		Target::Window if super::windows::close_ends_sessions(app) => {
 			return s.spaces.iter().map(|sp| sp.id).find(|&id| s.is_locked(id));
@@ -327,6 +336,27 @@ mod tests {
 			..Default::default()
 		};
 		Tern::new(Session::new(settings, std::env::temp_dir(), true))
+	}
+
+	#[test]
+	fn session_lock_protects_existing_tabs_and_blocks_but_not_new_ones() {
+		let mut app = app();
+		let space = app.session.space;
+		let tab = app.session.tab().expect("initial tab").id;
+		let pane = app.session.focus_id().expect("initial block");
+		app.session.set_locked(space, true);
+		Command::SplitRight.run(&mut app);
+		let split = app.session.focus_id().expect("new block");
+		assert_ne!(split, pane);
+		assert_eq!(close(&mut app, Target::Pane(split)), Closing::Closed);
+		app.session.new_tab();
+		let extra = app.session.tab().expect("new tab").id;
+		assert_eq!(close_tabs(&mut app, &[extra, tab]), Closing::Refused);
+		assert_eq!(close(&mut app, Target::Tab(extra)), Closing::Closed);
+		assert_eq!(close(&mut app, Target::Pane(pane)), Closing::Refused);
+		assert_eq!(close(&mut app, Target::Space(space)), Closing::Refused);
+		app.session.set_locked(space, false);
+		assert_eq!(close(&mut app, Target::Tab(tab)), Closing::Closed);
 	}
 
 	#[test]

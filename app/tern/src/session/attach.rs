@@ -212,15 +212,15 @@ impl WindowGeometry {
 	}
 
 	/// Remembers the window at content size `size`, its frame's top-left
-	/// corner at `at` (`None`: where it was) and maximized as `zoomed`
-	/// (`None`: as it was); true when that changed what the structure
+	/// corner at `at` (`None`: compositor-managed) and maximized as `zoomed`
+	/// (`None`: size update only); true when that changed what the structure
 	/// keeps. A size below the smallest, or one before the view applied the
 	/// opening geometry, is not kept.
 	fn remember(&mut self, size: (u32, u32), at: Option<(i32, i32)>, zoomed: Option<bool>) -> bool {
 		if !self.fits(size) || self.opening() {
 			return false;
 		}
-		let at = at.or(self.at);
+		let at = if zoomed.is_some() { at } else { at.or(self.at) };
 		let zoomed = zoomed.unwrap_or(self.zoomed);
 		if self.size == Some(size) && self.at == at && self.zoomed == zoomed {
 			return false;
@@ -631,6 +631,9 @@ pub struct SavedSpace {
 	/// Locked against closing ([`Space::locked`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) locked: bool,
+	/// Native IDs in the lock snapshot. Absent for pre-snapshot locks.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) protected: Option<Vec<u64>>,
 	/// Folded in the vertical tab list ([`Space::folded`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) folded: bool,
@@ -1611,6 +1614,7 @@ impl Session {
 			name,
 			key: super::webdata::space_key(),
 			locked: false,
+			protected: Vec::new(),
 			folded: false,
 			note: None,
 			park: Park::default(),
@@ -1848,6 +1852,7 @@ impl Session {
 					name:   s.name.clone(),
 					key:    s.key.clone(),
 					locked: s.locked,
+					protected: s.locked.then(|| s.protected.iter().copied().map(native).collect()),
 					folded: s.folded,
 					note:   s.note.clone(),
 					park:   s.park.filter_map(|id| on(id).then_some(native(id))),
@@ -2080,6 +2085,12 @@ impl Session {
 			.map(|x| (x.id, x.name))
 			.collect();
 		let at = at.min(self.spaces.len());
+		let legacy_locks: Vec<_> = s
+			.spaces
+			.iter()
+			.filter(|x| x.locked && x.protected.is_none())
+			.map(|x| tag(x.id))
+			.collect();
 		let spaces: Vec<Space> = s
 			.spaces
 			.into_iter()
@@ -2094,6 +2105,7 @@ impl Session {
 					x.key
 				},
 				locked: x.locked,
+				protected: x.protected.unwrap_or_default().into_iter().map(tag).collect(),
 				folded: x.folded,
 				note:   x.note,
 				park:   x.park.filter_map(|id| Some(tag(id))),
@@ -2140,6 +2152,11 @@ impl Session {
 		self.settle_workplanes(host);
 		self.refill_spaces(&closed);
 		self.note_skipped(&skipped);
+		for id in legacy_locks {
+			if let Some(space) = self.spaces.iter_mut().find(|space| space.id == id) {
+				space.protected = Self::lock_targets(&self.tabs, space);
+			}
+		}
 		// The covers come with the structure: a block another window or a
 		// script closed gave its pane back there.
 		let known: HashSet<u64> = self.panes.iter().map(|p| p.id).collect();

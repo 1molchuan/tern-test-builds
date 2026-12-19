@@ -11,7 +11,10 @@ use stencil_platform::{Action, DialogResult, Menu, MessageBox, MessageKind, Tray
 use super::{has_window, icon::Icons};
 use crate::{
 	attention::{AttentionState, notice_line},
-	daemon::wire::{PaneSummary, Summary},
+	daemon::{
+		QUICK_WINDOW,
+		wire::{ClientKind, PaneSummary, Summary},
+	},
 };
 
 /// The app's name: what the tooltip leads with and Stop Sessions…'s boxes
@@ -314,9 +317,19 @@ pub(super) fn menu(summary: &Summary, shown: Shown) -> Menu {
 		.separator()
 		.item(Choice::Open.action(stencil_i18n::tr!("core.tray.open_tern")))
 		.item(Choice::NewWindow.action(stencil_i18n::tr!("core.tray.new_window")));
-	// With no window attached Open Tern brings every kept window back.
-	if has_window(summary) && !summary.kept.is_empty() {
-		let windows = summary.kept.iter().fold(Menu::new(), |windows, key| {
+	// With no local window Open Tern brings the kept windows back. A
+	// window shown only on another device is attached, but can reopen here.
+	let kept = if has_window(summary) { summary.kept.as_slice() } else { &[] };
+	let remote = summary.attached.iter().filter(|key| {
+		*key != QUICK_WINDOW
+			&& !summary
+				.clients
+				.iter()
+				.any(|c| c.kind == ClientKind::Window && c.window == **key)
+	});
+	let mut keys = kept.iter().chain(remote).peekable();
+	if keys.peek().is_some() {
+		let windows = keys.fold(Menu::new(), |windows, key| {
 			windows.item(Choice::Window(key.clone()).action(literal(&window(key, summary))))
 		});
 		menu = menu.submenu(stencil_i18n::tr!("core.tray.reopen_window"), windows);
@@ -428,7 +441,7 @@ mod tests {
 	use stencil_platform::{Image, MenuItem};
 
 	use super::*;
-	use crate::daemon::wire::{ClientKind, ClientSummary};
+	use crate::daemon::wire::ClientSummary;
 
 	/// The check marks of a machine that shares its sessions and does not
 	/// start at login.
@@ -604,6 +617,17 @@ mod tests {
 		]);
 		summary.clients = vec![client(ClientKind::Window)];
 		assert!(!reopens(&summary), "nothing is kept");
+		summary.attached = vec![String::from("3"), String::from("5"), String::from(QUICK_WINDOW)];
+		summary.clients.push(ClientSummary {
+			conn: 2,
+			window: String::from("5"),
+			..client(ClientKind::Remote)
+		});
+		let choices = ids(&menu(&summary, SHOWN));
+		assert!(choices.contains(&Choice::Window(String::from("5")).id()));
+		assert!(!choices.contains(&Choice::Window(String::from("3")).id()));
+		assert!(!choices.contains(&Choice::Window(String::from(QUICK_WINDOW)).id()));
+		summary.attached.clear();
 
 		summary.kept = vec![String::new(), String::from("2"), String::from("7")];
 		summary.clients.clear();

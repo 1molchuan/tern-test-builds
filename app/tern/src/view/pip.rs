@@ -607,6 +607,35 @@ mod tests {
 		assert!(sized(Size::new(80.0, 24.0), frame, None, 24.0).is_err(), "no measured cell");
 	}
 
+	#[test]
+	fn floating_terminal_has_separate_corner_and_edge_resize_targets() {
+		let mut app = Tern::new(crate::session::Session::new(
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() },
+			std::env::temp_dir(),
+			true,
+		));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		Command::SplitRight.run(&mut app);
+		let id = app.session.focus_id().expect("split");
+		assert!(app.session.float(id, None, Some(Corner::BottomLeft)));
+		app.session.focus(id);
+		app.render();
+		app.ui.update(1000.0);
+		app.ui.update(2000.0);
+		let pane = app.stage.pane_root(id).expect("floating pane");
+		let r = app.ui.rect(pane).raw();
+		for (axis, x, y) in [
+			("c", r.right() - 7.0, r.y + 7.0),
+			("x", r.right() - 3.0, r.center().y),
+			("y", r.center().x, r.y + 3.0),
+		] {
+			let hit = app.ui.hit_test(x, y).expect("inside the card");
+			assert!(app.ui.has_class(hit, "tn-pip-grip") && app.ui.has_class(hit, axis), "{axis}");
+		}
+	}
+
 	/// A dragged float let go tells the plugins where it snapped; a keyboard
 	/// move is no drag.
 	#[test]

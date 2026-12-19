@@ -736,6 +736,18 @@ fn a_minimized_window_keeps_its_last_place_and_a_saved_one_opens_once() {
 }
 
 #[test]
+fn a_compositor_placed_window_keeps_its_restore_size_without_a_screen_origin() {
+	let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+	let size = DSize::new(1100.0, 700.0);
+	assert!(s.set_window_place(size, Some(DVec2::new(0.0, 0.0)), Some(false)));
+	assert!(s.set_window_place(size, None, Some(true)));
+	let saved = s.structure(LOCAL);
+	assert_eq!(saved.window_at, None);
+	s.attached.geometry.opens_at(saved.window, saved.window_at, saved.window_zoomed);
+	assert_eq!(s.take_open_place(), Place { size: Some(size), at: None, zoomed: true });
+}
+
+#[test]
 fn a_maximized_window_reopens_maximized_where_it_restores_to() {
 	let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 	let saved = |s: &Session| {
@@ -884,6 +896,23 @@ fn tab_limits_round_trip_and_older_tabs_read_unlimited() {
 	let old = r#"{"id":1,"space":1,"name":null,"root":{"Leaf":1},"focus":1,"zoomed":false}"#;
 	let tab: SavedTab = serde_json::from_str(old).expect("an older tab parses");
 	assert!(tab.limits.is_none());
+}
+
+#[test]
+fn lock_snapshot_survives_reopen_and_legacy_locks_cover_restored_tabs() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	let first = s.tab().expect("initial tab").id;
+	s.set_locked(s.space, true);
+	s.new_tab();
+	let extra = s.tab().expect("new tab").id;
+	let mut saved = s.structure(LOCAL);
+	s.adopt(LOCAL, saved.clone(), Adopt::Update);
+	assert!(s.current_space().protected.contains(&first));
+	assert!(!s.current_space().protected.contains(&extra));
+	saved.spaces[0].protected = None;
+	s.adopt(LOCAL, saved, Adopt::Update);
+	assert!(s.current_space().protected.contains(&extra));
 }
 
 #[test]

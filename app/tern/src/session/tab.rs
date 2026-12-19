@@ -16,9 +16,11 @@ pub struct Space {
 	/// data store ([`webdata`]), so the store outlives restarts and renames
 	/// and no later session shares it.
 	pub key:    String,
-	/// Locked by the user: closing it, its tabs or its blocks is refused
-	/// (`view::guard`), so a stray ⌘W cannot end its programs.
+	/// Locked by the user against closing (`view::guard`).
 	pub locked: bool,
+	/// Tabs and blocks protected when locked. Later additions are temporary
+	/// until the next lock; IDs share the host's allocator.
+	pub(crate) protected: Vec<u64>,
 	/// Folded in the vertical tab list: its group shows only its head.
 	pub folded: bool,
 	/// The session's note (`note:<id>`, [`Session::session_note`]): the

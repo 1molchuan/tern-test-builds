@@ -42,6 +42,10 @@ versions (`src/changelog.rs`).
 
 - In a Files block, a tap opens a folder and previews a file, on a phone in a half under the list
 
+#### Tabs
+
+- Locking a session protects the tabs and blocks already open; new ones can be closed without unlocking
+
 ### Fixed
 
 - The active tab highlight could move in slow motion when the tab strip shifted during a switch
@@ -61,12 +65,16 @@ versions (`src/changelog.rs`).
 - The Git panel's History showed through the working-tree diff in translucent windows
 - Stage all was missing from the Git panel's Unstaged section on desktop
 - Hovering a changed submodule in Git changes could show a permission error instead of its commit
+- Reopen Window left out windows open only on another device
+- Picture-in-picture terminals couldn't be resized by dragging their edges or corner
+- In Dock layout, the Settings close button could ignore clicks
 
 #### Linux
 
 - Animations and scrolling ran at about 58 frames per second instead of 60 on X11
 - Screen sharing on Wayland stalled after a saved permission vanished; the host is asked again and viewers are told where to approve
 - Input methods such as fcitx5 didn't work in browser block text fields on Wayland
+- On Wayland, Tern could fail to reopen maximized
 
 #### iOS & Android
 
@@ -88,10 +96,17 @@ versions (`src/changelog.rs`).
 - The rewind picker offered only the first prompt in Antigravity and other ACP chats
 - Two or more image reads in a row lost their thumbnails in ACP chats
 - The `/` menu cut off the bottom of its last row
+- In the Spine chat style, text showed through command menus and pickers in translucent windows
 
 #### Tabs
 
 - Terminal programs such as Claude Code and Antigravity lost their tab icons after a window reconnected
+- Right-clicking a tab no longer offered Lock session or Unlock session
+- A dragged tab could stay lifted after switching sessions
+
+#### macOS
+
+- Hiding vertical tabs in Dock layout slid widgets under the traffic lights
 
 ## 0.9.60
 

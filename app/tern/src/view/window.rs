@@ -163,6 +163,16 @@ fn reopen(app: &mut Tern, host: &mut Host) {
 	if let Some(size) = place.size {
 		host.set_content_size(size.as_size());
 	}
+	// A Wayland toplevel has no global position. Older builds saved its
+	// local origin, which can even fail the work-area check on a monitor
+	// with a top panel. Maximizing doesn't require a position.
+	#[cfg(target_os = "linux")]
+	if !host.can_position_window() {
+		if place.zoomed {
+			host.maximize();
+		}
+		return;
+	}
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if let Some(at) = place.at {
 		let window = host.window();
@@ -188,13 +198,19 @@ fn reopen(app: &mut Tern, host: &mut Host) {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn keep_place(app: &mut Tern, host: &Host) {
 	let restored = host.restored_place();
-	let (size, at) = restored.unwrap_or_else(|| {
-		let frame = host.window().frame();
-		(host.size(), frame.origin())
+	let size = restored.map_or_else(|| host.size(), |(size, _)| size);
+	#[cfg(target_os = "linux")]
+	let positioned = host.can_position_window();
+	#[cfg(not(target_os = "linux"))]
+	let positioned = true;
+	let at = positioned.then(|| {
+		restored
+			.map_or_else(|| host.window().frame().origin(), |(_, at)| at)
+			.as_dvec2()
 	});
 	if app
 		.session
-		.set_window_place(DSize::from(size), Some(at.as_dvec2()), Some(restored.is_some()))
+		.set_window_place(DSize::from(size), at, Some(restored.is_some()))
 	{
 		app.session.publish();
 	}

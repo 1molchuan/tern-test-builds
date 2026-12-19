@@ -633,6 +633,7 @@ impl Session {
 				name:   String::from(DEFAULT_SPACE),
 				key:    webdata::space_key(),
 				locked: false,
+				protected: Vec::new(),
 				folded: false,
 				note:   None,
 				park:   Park::default(),
@@ -1283,6 +1284,18 @@ impl Session {
 		}
 	}
 
+	/// Take a snapshot rather than an ID cutoff: each connected window
+	/// allocates from a separate block of IDs.
+	fn lock_targets(tabs: &[Tab], space: &Space) -> Vec<u64> {
+		let mut targets: Vec<_> = space.park.cards().collect();
+		for tab in tabs.iter().filter(|t| t.space == space.id) {
+			targets.push(tab.id);
+			targets.extend(tab.blocks());
+			targets.extend(tab.glimpse.map(|g| g.pane));
+		}
+		targets
+	}
+
 	/// Locks (or unlocks) space `id` against closing.
 	pub fn set_locked(&mut self, id: u64, locked: bool) {
 		if let Some(space) = self
@@ -1291,6 +1304,11 @@ impl Session {
 			.find(|s| s.id == id && s.locked != locked)
 		{
 			space.locked = locked;
+			space.protected = if locked {
+				Self::lock_targets(&self.tabs, space)
+			} else {
+				Vec::new()
+			};
 			self.touch();
 		}
 	}
@@ -3157,6 +3175,7 @@ impl Session {
 			name,
 			key: webdata::space_key(),
 			locked: false,
+			protected: Vec::new(),
 			folded: false,
 			note: None,
 			park: Park::default(),

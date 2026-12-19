@@ -1645,6 +1645,12 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
+	/* Spine's paper has no backdrop filter. Use the pane's opaque ink,
+	   including on its pinned bars, not the window's see-through fill. */
+	:scope.sf-region .sf-ov-card,
+	:scope.sf-region .pk-sheet {
+		--bg-3: var(--tv-bg, var(--bg-6));
+	}
 	:scope.sf-region .sf-ov-card {
 		border-radius: 10px;
 		background: var(--bg-3);

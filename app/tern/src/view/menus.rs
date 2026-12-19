@@ -1170,9 +1170,8 @@ fn copy_item(label: &str, text: String) -> MenuItem {
 /// that runs a command on the active tab selects the tab first.
 ///
 /// Rename (which offers the tidy title), color label, resource limits and
-/// Send to cloud, then new, Move ([`tab_moves`]) and close: what acts on
-/// the tab itself (its session's lock is the session's menu's). Toggle
-/// control `invoker` (the phone's title) opens and closes it.
+/// Send to cloud, then new, Move ([`tab_moves`]), session lock and close.
+/// Toggle control `invoker` (the phone's title) opens and closes it.
 pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f32, y: f32) {
 	if invoker.is_some_and(|i| untoggle(app, i)) {
 		return;
@@ -1182,8 +1181,8 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 		Some(id) => s.tab_by_id(id),
 		None => s.tab(),
 	};
-	let Some((id, color, limits, leaves)) =
-		target.map(|t| (t.id, t.color, t.limits, t.root.leaves().len()))
+	let Some((id, space, color, limits, leaves)) =
+		target.map(|t| (t.id, t.space, t.color, t.limits, t.root.leaves().len()))
 	else {
 		open(app, x, y, invoker, vec![item(Command::NewTab)]);
 		return;
@@ -1217,6 +1216,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	}
 	items.extend([MenuItem::separator(), item(Command::NewTab)]);
 	items.extend(tab_moves(app, id, inactive));
+	let lock_at = items.len();
 	items.push(MenuItem::separator());
 	if split {
 		items.push(item(Command::ClosePane));
@@ -1231,6 +1231,9 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	if inactive {
 		items = items.into_iter().map(|row| opening(row, id)).collect();
 	}
+	// The horizontal strip has no session heading to right-click. Target
+	// this tab's session without switching tabs to change its lock.
+	items.insert(lock_at, session_lock(app, space));
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
 	draft(app, menu, id);
@@ -1290,6 +1293,23 @@ fn opening(mut row: MenuItem, id: u64) -> MenuItem {
 	row
 }
 
+fn session_lock(app: &Tern, space: u64) -> MenuItem {
+	let label = if app.session.is_locked(space) {
+		stencil_i18n::tr!("core.menus.unlock_session")
+	} else {
+		stencil_i18n::tr!("core.menus.lock_session")
+	};
+	MenuItem::new(label)
+		.lead(Icon::Lock)
+		.on_click(move |doc: &mut Document| {
+			super::defer(doc, move |app| {
+				let locked = app.session.is_locked(space);
+				app.session.set_locked(space, !locked);
+				app.render();
+			});
+		})
+}
+
 /// The menu of session `space`'s head `head` in the vertical tab list:
 /// rename, a new tab in it, lock and close, about that session without
 /// switching to it (but for New tab, which shows the tab it makes).
@@ -1297,11 +1317,6 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 	if app.session.space_of(space).is_none() {
 		return;
 	}
-	let lock = if app.session.is_locked(space) {
-		stencil_i18n::tr!("core.menus.unlock_session")
-	} else {
-		stencil_i18n::tr!("core.menus.lock_session")
-	};
 	let row = |command: Command| {
 		MenuItem::new(command.label_in(app))
 			.lead(command.icon())
@@ -1321,15 +1336,7 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 			});
 		}),
 		MenuItem::separator(),
-		MenuItem::new(lock)
-			.lead(Icon::Lock)
-			.on_click(move |doc: &mut Document| {
-				super::defer(doc, move |app| {
-					let locked = app.session.is_locked(space);
-					app.session.set_locked(space, !locked);
-					app.render();
-				});
-			}),
+		session_lock(app, space),
 		row(Command::CloseSession).on_click(move |doc: &mut Document| {
 			super::defer(doc, move |app| {
 				guard::close(app, guard::Target::Space(space));

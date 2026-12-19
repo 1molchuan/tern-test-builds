@@ -104,7 +104,11 @@ pub(super) fn wire(ui: &mut Document, root: NodeId, id: u64) {
 		("x", (true, false), tr!("blocks.pip.resize_picture_in_picture_width")),
 		("y", (false, true), tr!("blocks.pip.resize_picture_in_picture_height")),
 	] {
-		let grip = ui!(retain ui, root => <div class="tn-pip-grip" aria-label={label}/>);
+		// Each grip needs its own hit target and drag handlers. A retained
+		// root here would reuse one node for all three iterations.
+		let grip = ui.create(stencil_ui::Tag::Div);
+		ui.append(root, grip);
+		ui!(patch ui, grip => <div class="tn-pip-grip" aria-label={label}/>);
 		ui.add_class(grip, axis);
 		ui.on_event(grip, EventKind::PointerDown, move |doc, ev| {
 			if ev.button != PointerButton::Primary {
