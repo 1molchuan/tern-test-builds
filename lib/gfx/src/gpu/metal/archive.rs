@@ -190,7 +190,15 @@ impl Archive {
 		device: &ProtocolObject<dyn MTLDevice>,
 		msl: MTLLanguageVersion,
 	) -> Option<Arc<Self>> {
-		let dir = cache::dir()?;
+		Self::open_in(device, msl, cache::dir()?)
+	}
+
+	/// [`Self::open`] in the store at `dir`.
+	fn open_in(
+		device: &ProtocolObject<dyn MTLDevice>,
+		msl: MTLLanguageVersion,
+		dir: &Path,
+	) -> Option<Arc<Self>> {
 		if cfg!(target_abi = "sim") || !available!(macos = 11.0, ios = 14.0) {
 			return None;
 		}
@@ -483,7 +491,17 @@ fn refused(error: &NSError) {
 
 #[cfg(test)]
 mod tests {
-	use super::{Due, Identity, STABLE_SUBMITS, Settle, kept};
+	use std::{sync::atomic::Ordering, time::Duration};
+
+	use objc2::rc::autoreleasepool;
+	use objc2_foundation::NSString;
+	use objc2_metal::{
+		MTLCreateSystemDefaultDevice, MTLDevice, MTLLanguageVersion, MTLLibrary, MTLPixelFormat,
+		MTLRenderPipelineDescriptor,
+	};
+	use stencil_thread::{Builder, Qos};
+
+	use super::{Archive, Due, Identity, STABLE_SUBMITS, Settle, kept};
 
 	const IDLE: Due = Due { log: false, save: false };
 
@@ -545,6 +563,56 @@ mod tests {
 		] {
 			assert_ne!(key, other.key());
 		}
+	}
+
+	/// A frame that builds a pipeline while a background addition or write
+	/// holds the archive (`serializeToURL:` takes seconds on a busy GPU)
+	/// compiles it directly instead of waiting for the archive.
+	#[test]
+	fn a_pipeline_built_while_the_archive_is_written_never_waits_for_it() {
+		autoreleasepool(|_| {
+			let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let dir =
+				std::env::temp_dir().join(format!("stencil-metal-archive-busy-{}", std::process::id()));
+			let archive = Archive::open_in(&device, MTLLanguageVersion::Version2_1, &dir)
+				.expect("Metal makes binary archives");
+			let (sent, built) = flume::bounded(1);
+			std::thread::scope(|scope| {
+				// What an addition or a save holds while Metal writes the archive.
+				let writing = archive.lock.write();
+				Builder::new("metal-archive-test", Qos::User)
+					.spawn_scoped(scope, || {
+						autoreleasepool(|_| {
+							let source = NSString::from_str(
+								"#include <metal_stdlib>
+								using namespace metal;
+								vertex float4 vs(uint id [[vertex_id]]) {
+									return float4(float(id), 0.0, 0.0, 1.0);
+								}
+								fragment float4 fs() { return float4(1.0); }",
+							);
+							let library = device
+								.newLibraryWithSource_options_error(&source, None)
+								.expect("the test's MSL compiles");
+							let function = |name| library.newFunctionWithName(&NSString::from_str(name));
+							let desc = MTLRenderPipelineDescriptor::new();
+							desc.setVertexFunction(function("vs").as_deref());
+							desc.setFragmentFunction(function("fs").as_deref());
+							// SAFETY: attachment 0 exists on every device.
+							unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) }
+								.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+							let _ = sent.send(archive.build(&device, desc).is_ok());
+						});
+					})
+					.unwrap();
+				let built = built.recv_timeout(Duration::from_secs(10));
+				drop(writing);
+				assert_eq!(built, Ok(true), "the build waited for the archive's writer");
+			});
+			assert_eq!(archive.hits.load(Ordering::Relaxed), 0);
+			assert_eq!(archive.missed.load(Ordering::Relaxed), 1, "compiled directly, queued to add");
+			let _ = std::fs::remove_dir_all(&dir);
+		});
 	}
 
 	#[test]

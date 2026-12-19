@@ -555,8 +555,11 @@ impl<A: Harness> Session<A> {
 			stencil_window::gpu_options(gfx::GpuOptions::default()).map_err(|e| e.to_string())?;
 		let gpu = Gpu::with_options(options).map_err(|e| e.to_string())?;
 		// Pipelines the first renderer builds next anyway, plus the drawable
-		// copies a first scroll needs, built off this thread (`Gpu::warm`).
+		// copies a first scroll needs, built off this thread (`Gpu::warm`),
+		// and the effects a window would build after its first frame: every
+		// headless frame draws them.
 		gpu.warm();
+		gpu.warm_background();
 		let launch = platform::split_launch(args);
 		let cwd = std::env::current_dir().unwrap_or_default();
 		let opens = stencil_window::opens(launch.urls, launch.files, &cwd);

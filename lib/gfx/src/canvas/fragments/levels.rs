@@ -523,7 +523,7 @@ impl Fragments {
 			if let Some(f) = self.map.get_mut(&id) {
 				out.created += f.canvas.timings.created;
 				out.backdrops += f.canvas.timings.backdrops;
-				#[cfg(windows)]
+				#[cfg(native)]
 				{
 					out.skipped_pipelines |= f.canvas.bufs.skipped_pipelines;
 				}

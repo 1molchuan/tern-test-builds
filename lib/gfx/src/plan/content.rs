@@ -402,7 +402,7 @@ impl Canvas {
 		if !sh.pipes.turbulence_ready() {
 			self.bufs.missing += 1;
 			surf.missing = true;
-			#[cfg(windows)]
+			#[cfg(native)]
 			{
 				self.bufs.skipped_pipelines = true;
 			}

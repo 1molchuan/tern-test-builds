@@ -2,6 +2,8 @@
 //! the pool of surfaces shown on a sublayer of its `CAMetalLayer`
 //! ([`super::pool`]), on iOS through the layer's own drawables.
 
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 use std::{
 	ffi::c_void,
 	fmt,
@@ -319,10 +321,17 @@ pub struct Drawable {
 	mode:    PresentationMode,
 }
 
+/// Longest the thread committing a window's Core Animation transaction waits
+/// for Metal to schedule the frame shown inside it (live resize, a display
+/// change): Metal schedules within a millisecond unless the GPU is backed up
+/// or hung, when the frame shows from its scheduled handler instead.
+#[cfg(target_os = "macos")]
+const NEST_WAIT: Duration = Duration::from_millis(250);
+
 /// A frame to show inside the window's Core Animation transaction, on the
 /// thread committing it, once its command buffer is scheduled.
 #[cfg(target_os = "macos")]
-pub(super) struct Scheduled(super::pool::Lease);
+pub(super) struct Scheduled(super::pool::Nest);
 
 /// A frame to show inside the window's Core Animation transaction, on the
 /// thread committing it, once its command buffer is scheduled.
@@ -330,9 +339,16 @@ pub(super) struct Scheduled(super::pool::Lease);
 pub(super) struct Scheduled(Obj<ProtocolObject<dyn MTLDrawable>>);
 
 impl Scheduled {
+	/// On macOS waits at most [`NEST_WAIT`] for the command buffer to be
+	/// scheduled; on iOS the caller waited for it.
 	pub(super) fn present(self) {
 		#[cfg(target_os = "macos")]
-		self.0.publish_nested();
+		if !self.0.publish(NEST_WAIT) {
+			tracing::debug!(
+				wait_ms = NEST_WAIT.as_millis(),
+				"Metal had not scheduled the frame: it shows outside the window's transaction"
+			);
+		}
 		#[cfg(target_os = "ios")]
 		self.0.present();
 	}
@@ -357,6 +373,9 @@ impl Drawable {
 	) -> Option<Scheduled> {
 		self.layer.presented.store(true, Ordering::Relaxed);
 		if self.mode == PresentationMode::SyncTransaction {
+			#[cfg(target_os = "macos")]
+			return Some(Scheduled(self.raw.nest_when_scheduled(buffer)));
+			#[cfg(target_os = "ios")]
 			return Some(Scheduled(self.raw));
 		}
 		*self.layer.pending.lock() += 1;

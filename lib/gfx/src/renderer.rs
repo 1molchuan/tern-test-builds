@@ -568,25 +568,27 @@ struct Warm {
 	/// starts building them.
 	filters:       Mutex<Vec<Arc<CustomFilter>>>,
 	/// Single-sample (`center`) Direct3D 11 pipelines of registered paint
-	/// kinds, built lazily in phase 2 (`warm_d3d11_rest`) so their full
+	/// kinds, built lazily in phase 2 ([`Pipelines::warm_rest`]) so their full
 	/// uber-shader FXC compiles do not delay frame 1.
 	#[cfg(windows)]
 	paints:        Mutex<Vec<Arc<CustomPaint>>>,
-	/// True while Direct3D 11's phase-2 background warm-up is compiling
-	/// non-essential pipelines (custom paints, custom filters, glass, filter
-	/// graph, turbulence, models, MSAA rasters) after the first frame. Frames
+	/// True while the phase-2 background warm-up ([`Pipelines::warm_rest`])
+	/// is compiling non-essential pipelines (glass, filter graph, turbulence,
+	/// custom filters; on Direct3D 11 also custom paints, models and MSAA
+	/// rasters) after the first frame: Direct3D 11 compiles them with FXC
+	/// and Metal cold (after an update) for seconds on Intel Macs. Frames
 	/// drawing a not-yet-compiled effect while this is true skip that effect
-	/// instead of stalling the UI thread on FXC and redraw as each pipeline
-	/// lands.
-	#[cfg(windows)]
-	d3d11_warming: std::sync::atomic::AtomicBool,
-	/// Bumped whenever a deferred Direct3D 11 pipeline finishes compiling in
-	/// the background, so windows that skipped it wake and redraw.
-	#[cfg(windows)]
+	/// instead of stalling the UI thread on its compile and redraw as each
+	/// pipeline lands.
+	#[cfg(native)]
+	warming:       std::sync::atomic::AtomicBool,
+	/// Bumped whenever a deferred pipeline finishes compiling in the
+	/// background, so windows that skipped it wake and redraw.
+	#[cfg(native)]
 	ready_epoch:   std::sync::atomic::AtomicU64,
 	/// Wakes registered by windows on this device to redraw as phase-2
-	/// Direct3D 11 pipelines land.
-	#[cfg(windows)]
+	/// pipelines land.
+	#[cfg(native)]
 	wakes:         Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
 }
 
@@ -596,11 +598,11 @@ impl std::fmt::Debug for Warm {
 		s.field("graph", &self.graph.get().is_some())
 			.field("glass", &self.glass.get().is_some())
 			.field("noise", &self.noise.get().is_some());
-		#[cfg(windows)]
+		#[cfg(native)]
 		s.field(
-			"d3d11_warming",
+			"warming",
 			&self
-				.d3d11_warming
+				.warming
 				.load(std::sync::atomic::Ordering::Relaxed),
 		)
 		.field("ready_epoch", &self.ready_epoch.load(std::sync::atomic::Ordering::Relaxed));
@@ -608,8 +610,13 @@ impl std::fmt::Debug for Warm {
 	}
 }
 
-#[cfg(windows)]
+#[cfg(native)]
 impl Warm {
+	/// Whether phase 2 is under way ([`Pipelines::warming`]).
+	fn warming(&self) -> bool {
+		self.warming.load(std::sync::atomic::Ordering::Acquire)
+	}
+
 	fn notify_ready(&self) {
 		self
 			.ready_epoch
@@ -671,7 +678,7 @@ impl CustomPaint {
 
 impl CustomFilter {
 	/// The pass's pipeline if already compiled.
-	#[cfg(windows)]
+	#[cfg(native)]
 	fn ready(&self) -> Option<&gpu::Pipeline> {
 		self.pipeline.get()
 	}
@@ -1031,10 +1038,10 @@ pub struct Renderer {
 	/// ([`Self::gpu_behind`]).
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	frames_before:            u64,
-	/// `Warm::ready_epoch` observed when the last window frame skipped a
-	/// still-compiling Direct3D 11 effect; `Some(_)` causes
+	/// `Warm::ready_epoch` observed when the last window frame skipped an
+	/// effect still compiling in phase 2; `Some(_)` causes
 	/// [`Self::pipelines_landed`] to report once a background shader lands.
-	#[cfg(windows)]
+	#[cfg(native)]
 	pending_pipeline_epoch:   Option<u64>,
 }
 
@@ -1278,7 +1285,7 @@ impl Pipelines {
 		});
 		// On Direct3D 11, defer registered custom paints out of phase 1:
 		// each custom paint embeds the full primitive uber-shader (~1700 lines)
-		// and compiles in phase 2 (`warm_d3d11_rest`) alongside custom filters.
+		// and compiles in phase 2 (`warm_rest`) alongside custom filters.
 		let build_paints = !cfg!(windows) || device.info().api != gpu::Api::Direct3D11;
 		let base = Raster::new_inner(
 			device,
@@ -1373,7 +1380,7 @@ impl Pipelines {
 				);
 				shared.clone()
 			};
-			let defer = !eager || self.d3d11_warming();
+			let defer = !eager || self.warming();
 			if defer {
 				self.base.sync_d3d11_paints_ready(&shared);
 				for raster in self.drawables.iter_mut().filter(|r| r.samples == 1) {
@@ -1435,12 +1442,11 @@ impl Pipelines {
 		for filter in filters {
 			let (filter, device, layout) =
 				(Arc::clone(filter), device.clone(), self.filter_layout.clone());
-			#[cfg(windows)]
 			let warm = Arc::clone(&self.warm);
 			pool.spawn(move || {
 				filter.pipeline(&device, &layout);
-				#[cfg(windows)]
-				if device.info().api == gpu::Api::Direct3D11 {
+				// A frame skipped it only while phase 2 runs.
+				if warm.warming() {
 					warm.notify_ready();
 				}
 			});
@@ -1542,90 +1548,97 @@ impl Pipelines {
 	}
 
 	/// Whether a frame drawing a non-essential effect should skip it rather
-	/// than stall the UI thread on a cold FXC compile while Direct3D 11
-	/// phase-2 background warming is still compiling it. Offscreen / test
+	/// than stall the UI thread on a cold compile while phase-2 background
+	/// warming ([`Self::warm_rest`]) is still compiling it. Offscreen / test
 	/// paths (which never enter background warming) return `false` and
 	/// compile synchronously on first use.
-	#[cfg(windows)]
-	pub(crate) fn d3d11_warming(&self) -> bool {
+	#[cfg(native)]
+	pub(crate) fn warming(&self) -> bool {
+		self.warm.warming()
+	}
+
+	/// Phase 1 left effects to phase 2 ([`Self::warm_rest`]): until it
+	/// finishes, frames skip those not built yet ([`Self::warming`]).
+	#[cfg(native)]
+	pub(crate) fn begin_warming(&self) {
 		self
 			.warm
-			.d3d11_warming
-			.load(std::sync::atomic::Ordering::Acquire)
+			.warming
+			.store(true, std::sync::atomic::Ordering::Release);
 	}
 
 	/// Whether `kind`'s filter pipeline can be used on this frame without
-	/// blocking on Direct3D 11 phase-2 background compilation.
+	/// blocking on phase-2 background compilation.
 	#[cfg_attr(
-		not(windows),
+		not(native),
 		expect(
 			clippy::missing_const_for_fn,
 			clippy::unused_self,
-			reason = "checks Direct3D 11 phase-2 readiness on Windows"
+			reason = "checks phase-2 readiness where pipelines build in the background"
 		)
 	)]
 	pub(crate) fn filter_ready(&self, kind: FilterKind) -> bool {
-		#[cfg(windows)]
-		if self.d3d11_warming() {
+		#[cfg(native)]
+		if self.warming() {
 			return self
 				.filters
 				.get(kind.slot())
 				.is_some_and(|filter| filter.ready().is_some());
 		}
-		#[cfg(not(windows))]
+		#[cfg(not(native))]
 		let _ = kind;
 		true
 	}
 
 	/// Whether the liquid glass pipeline is ready without blocking on
-	/// Direct3D 11 phase-2 background compilation.
+	/// phase-2 background compilation.
 	#[cfg_attr(
-		not(windows),
+		not(native),
 		expect(
 			clippy::missing_const_for_fn,
 			clippy::unused_self,
-			reason = "checks Direct3D 11 phase-2 readiness on Windows"
+			reason = "checks phase-2 readiness where pipelines build in the background"
 		)
 	)]
 	pub(crate) fn glass_ready(&self) -> bool {
-		#[cfg(windows)]
-		if self.d3d11_warming() {
+		#[cfg(native)]
+		if self.warming() {
 			return self.warm.glass.get().is_some();
 		}
 		true
 	}
 
 	/// Whether the SVG filter-graph pipeline is ready without blocking on
-	/// Direct3D 11 phase-2 background compilation.
+	/// phase-2 background compilation.
 	#[cfg_attr(
-		not(windows),
+		not(native),
 		expect(
 			clippy::missing_const_for_fn,
 			clippy::unused_self,
-			reason = "checks Direct3D 11 phase-2 readiness on Windows"
+			reason = "checks phase-2 readiness where pipelines build in the background"
 		)
 	)]
 	pub(crate) fn graph_ready(&self) -> bool {
-		#[cfg(windows)]
-		if self.d3d11_warming() {
+		#[cfg(native)]
+		if self.warming() {
 			return self.warm.graph.get().is_some();
 		}
 		true
 	}
 
 	/// Whether the turbulence noise pipeline is ready without blocking on
-	/// Direct3D 11 phase-2 background compilation.
+	/// phase-2 background compilation.
 	#[cfg_attr(
-		not(windows),
+		not(native),
 		expect(
 			clippy::missing_const_for_fn,
 			clippy::unused_self,
-			reason = "checks Direct3D 11 phase-2 readiness on Windows"
+			reason = "checks phase-2 readiness where pipelines build in the background"
 		)
 	)]
 	pub(crate) fn turbulence_ready(&self) -> bool {
-		#[cfg(windows)]
-		if self.d3d11_warming() {
+		#[cfg(native)]
+		if self.warming() {
 			return self.warm.noise.get().is_some();
 		}
 		true
@@ -1643,7 +1656,7 @@ impl Pipelines {
 	)]
 	pub(crate) fn paint_ready(&self, kind: PaintKind) -> bool {
 		#[cfg(windows)]
-		if self.d3d11_warming() {
+		if self.warming() {
 			return self
 				.base
 				.paints
@@ -1655,9 +1668,9 @@ impl Pipelines {
 		true
 	}
 
-	/// Epoch bumped whenever a phase-2 Direct3D 11 pipeline finishes
-	/// compiling in the background.
-	#[cfg(windows)]
+	/// Epoch bumped whenever a phase-2 pipeline finishes compiling in the
+	/// background.
+	#[cfg(native)]
 	pub(crate) fn ready_epoch(&self) -> u64 {
 		self
 			.warm
@@ -1665,9 +1678,9 @@ impl Pipelines {
 			.load(std::sync::atomic::Ordering::Acquire)
 	}
 
-	/// Registers `wake` to be called as each phase-2 Direct3D 11 pipeline
-	/// finishes compiling so windows that skipped it redraw promptly.
-	#[cfg(windows)]
+	/// Registers `wake` to be called as each phase-2 pipeline finishes
+	/// compiling so windows that skipped it redraw promptly.
+	#[cfg(native)]
 	pub(crate) fn on_pipeline_ready(&self, wake: impl Fn() + Send + Sync + 'static) {
 		self.warm.wakes.lock().push(Box::new(wake));
 	}
@@ -1886,22 +1899,22 @@ impl Pipelines {
 				slot(&self.warm.rasters, (format, 1)).get_or_init(|| self.base.d3d11_target(format, 1));
 			}
 		}
-		self
-			.warm
-			.d3d11_warming
-			.store(true, std::sync::atomic::Ordering::Release);
+		self.begin_warming();
 	}
 
-	/// Phase 2 of Direct3D 11 warm-up (runs in the background after the
-	/// device is published and the window shows its first frame): compiles
-	/// glass, registered custom filters, SVG filter graph, turbulence,
-	/// render-node (3D model) pipelines, and MSAA (`sample`-interpolated)
-	/// raster variants without delaying startup. Notifies windows as each
-	/// effect lands so any frame that skipped an effect redraws at once.
-	#[cfg(windows)]
-	pub(crate) fn warm_d3d11_rest(&self, device: &gpu::Device) {
-		let _span = tracing::debug_span!("warm_d3d11_rest").entered();
+	/// Phase 2 of the warm-up (runs in the background after the device is
+	/// published and the window shows its first frame, once phase 1 left it
+	/// effects: [`Self::begin_warming`]): compiles glass, registered custom
+	/// filters, SVG filter graph and turbulence, and on Direct3D 11 (the
+	/// only Windows backend that defers) also custom paints, render-node
+	/// (3D model) pipelines and MSAA (`sample`-interpolated) raster
+	/// variants, without delaying startup. Notifies windows as each effect
+	/// lands so any frame that skipped an effect redraws at once.
+	#[cfg(native)]
+	pub(crate) fn warm_rest(&self, device: &gpu::Device) {
+		let _span = tracing::debug_span!("warm_rest").entered();
 		let pipes = self;
+		#[cfg(windows)]
 		let build_msaa = || {
 			let formats = [Format::Rgba8, Format::Bgra8];
 			let counts = device.caps().samples;
@@ -1932,34 +1945,34 @@ impl Pipelines {
 		// first.
 		enum Task {
 			Glass,
+			#[cfg(windows)]
 			Paint(Arc<CustomPaint>),
 			Filter(Arc<CustomFilter>),
 			Graph,
 			Turbulence,
-			#[cfg(feature = "custom-gpu")]
+			#[cfg(all(windows, feature = "custom-gpu"))]
 			Nodes,
+			#[cfg(windows)]
 			Msaa,
 		}
-		let paints = pipes.warm.paints.lock().clone();
 		let filters = pipes.warm.filters.lock().clone();
-		let mut tasks = Vec::with_capacity(5 + paints.len() + filters.len());
+		let mut tasks = Vec::with_capacity(5 + filters.len());
 		tasks.push(Task::Glass);
-		for paint in paints {
-			tasks.push(Task::Paint(paint));
-		}
-		for filter in filters {
-			tasks.push(Task::Filter(filter));
-		}
+		#[cfg(windows)]
+		tasks.extend(pipes.warm.paints.lock().iter().cloned().map(Task::Paint));
+		tasks.extend(filters.into_iter().map(Task::Filter));
 		tasks.push(Task::Graph);
 		tasks.push(Task::Turbulence);
-		#[cfg(feature = "custom-gpu")]
+		#[cfg(all(windows, feature = "custom-gpu"))]
 		tasks.push(Task::Nodes);
+		#[cfg(windows)]
 		tasks.push(Task::Msaa);
 		stencil_thread::fan_out(stencil_thread::Qos::User, tasks, |task| match task {
 			Task::Glass => {
 				pipes.glass(device);
 				pipes.warm.notify_ready();
 			},
+			#[cfg(windows)]
 			Task::Paint(paint) => {
 				paint.pipeline(device, &pipes.main_layout);
 				pipes.warm.notify_ready();
@@ -1976,11 +1989,12 @@ impl Pipelines {
 				pipes.turbulence(device);
 				pipes.warm.notify_ready();
 			},
-			#[cfg(feature = "custom-gpu")]
+			#[cfg(all(windows, feature = "custom-gpu"))]
 			Task::Nodes => {
 				pipes.warm.nodes.get_or_init(|| crate::node::warm(device));
 				pipes.warm.notify_ready();
 			},
+			#[cfg(windows)]
 			Task::Msaa => {
 				build_msaa();
 			},
@@ -1989,7 +2003,7 @@ impl Pipelines {
 		// sees every deferred pipeline as ready.
 		pipes
 			.warm
-			.d3d11_warming
+			.warming
 			.store(false, std::sync::atomic::Ordering::Release);
 		pipes.warm.notify_ready();
 	}
@@ -2065,7 +2079,7 @@ impl Pipelines {
 						));
 						shared.clone()
 					};
-				if self.d3d11_warming() {
+				if self.warming() {
 					raster.sync_d3d11_paints_ready(&shared);
 				} else {
 					for paint in &shared {
@@ -3049,7 +3063,7 @@ impl Renderer {
 			waited_ms: 0.0,
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			frames_before: 0,
-			#[cfg(windows)]
+			#[cfg(native)]
 			pending_pipeline_epoch: None,
 		}
 	}
@@ -3260,20 +3274,20 @@ impl Renderer {
 		self.fragments.settling()
 	}
 
-	/// Whether the last frame skipped an effect whose Direct3D 11 shader was
-	/// still compiling in phase-2 background warming, and at least one
-	/// deferred shader has finished compiling since (or background warming
+	/// Whether the last frame skipped an effect whose shader was still
+	/// compiling in phase-2 background warming, and at least one deferred
+	/// shader has finished compiling since (or background warming
 	/// completed) so a redraw now will draw it.
-	#[cfg(windows)]
+	#[cfg(native)]
 	pub fn pipelines_landed(&self) -> bool {
 		self
 			.pending_pipeline_epoch
-			.is_some_and(|seen| self.sh.pipes.ready_epoch() != seen || !self.sh.pipes.d3d11_warming())
+			.is_some_and(|seen| self.sh.pipes.ready_epoch() != seen || !self.sh.pipes.warming())
 	}
 
 	/// Registers `wake` to fire when background-compiled pipelines finish so
 	/// a window that skipped an effect redraws promptly.
-	#[cfg(windows)]
+	#[cfg(native)]
 	pub fn on_pipeline_ready(&self, wake: impl Fn() + Send + Sync + 'static) {
 		self.sh.pipes.on_pipeline_ready(wake);
 	}
@@ -4052,7 +4066,7 @@ impl Renderer {
 			.gpu_timer
 			.as_ref()
 			.and_then(crate::timing::GpuTimer::first_stamp);
-		#[cfg(windows)]
+		#[cfg(native)]
 		let ready_epoch = self.sh.pipes.ready_epoch();
 		let (mut rendered, views) = self.plan_window(gpu, Frame {
 			scene,
@@ -4065,7 +4079,7 @@ impl Renderer {
 			compose,
 			encoding,
 		});
-		#[cfg(windows)]
+		#[cfg(native)]
 		{
 			let skipped = self.root.bufs.skipped_pipelines || rendered.skipped_pipelines;
 			self.pending_pipeline_epoch = skipped.then_some(ready_epoch);
@@ -4996,7 +5010,7 @@ mod tests {
 		// custom filters, glass, graph, and turbulence for phase 2.
 		gpu.warm();
 		let mut renderer = Renderer::new(&gpu);
-		assert!(renderer.sh.pipes.d3d11_warming());
+		assert!(renderer.sh.pipes.warming());
 		assert!(!renderer.sh.pipes.glass_ready());
 		assert!(!renderer.sh.pipes.graph_ready());
 		assert!(!renderer.sh.pipes.turbulence_ready());
@@ -5059,7 +5073,7 @@ mod tests {
 		// Phase 2 compiles the deferred paint and filter in the background and
 		// signals the renderer to redraw; the next frame draws both effects.
 		gpu.warm_background();
-		assert!(!renderer.sh.pipes.d3d11_warming());
+		assert!(!renderer.sh.pipes.warming());
 		assert!(renderer.sh.pipes.paint_ready(paint));
 		assert!(renderer.sh.pipes.filter_ready(filter));
 		assert!(renderer.pipelines_landed());
@@ -5087,6 +5101,64 @@ mod tests {
 			[255, 0, 0, 255],
 			"BGRA blue custom paint output shows once phase 2 finishes"
 		);
+	}
+
+	/// Metal's warm-up leaves liquid glass, the filter graph and noise to
+	/// phase 2 ([`Gpu::warm_background`]): compiled cold (after an update)
+	/// they take seconds on Intel Macs, which the window frame first drawing
+	/// glass spent on the UI thread. Until phase 2 lands, a frame skips them
+	/// without building them, and the window redraws once they land.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn metal_frames_skip_glass_until_phase_2_builds_it_and_then_redraw() {
+		let gpu = Gpu::new().unwrap();
+		gpu.warm();
+		let mut renderer = Renderer::new(&gpu);
+		assert!(renderer.sh.pipes.warming());
+		assert!(!renderer.sh.pipes.glass_ready());
+		assert!(!renderer.sh.pipes.graph_ready());
+		assert!(!renderer.sh.pipes.turbulence_ready());
+
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.fill(Rect::new(0.0, 0.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		let rect = Rect::new(4.0, 4.0, 8.0, 8.0);
+		let mut layer = crate::Layer::new(rect);
+		layer.shape = Some(crate::ShapeSet::new(
+			vec![crate::Shape { rect, radii: Radii::all(4.0), exponent: 2.0 }],
+			0.0,
+		));
+		layer.backdrop = vec![crate::Filter::Glass(crate::Glass::new(0.5, false))];
+		scene.push_layer(layer);
+		scene.pop_layer();
+		let placement =
+			Placement { size: [16, 16], origin: None, format: Format::Bgra8, opaque: None };
+		let draw = |renderer: &mut Renderer| {
+			let target = renderer.offscreen_target(&gpu.device, [16, 16], Format::Bgra8);
+			renderer.draw_frame(
+				&gpu,
+				placement,
+				&scene,
+				&mut NoGlyphs,
+				1.0,
+				Rgba::TRANSPARENT,
+				Compose::Present,
+				Encoding::Here,
+			);
+			let drawn = renderer.drawn.take().expect("the frame drew");
+			renderer.submit_frame(&gpu, &target, drawn, None, None);
+			renderer.end_window_frame();
+		};
+
+		draw(&mut renderer);
+		assert!(renderer.sh.pipes.warm.glass.get().is_none(), "the frame compiled glass");
+		assert!(renderer.pending_pipeline_epoch.is_some(), "the frame did not skip glass");
+
+		gpu.warm_background();
+		assert!(!renderer.sh.pipes.warming());
+		assert!(renderer.sh.pipes.warm.glass.get().is_some());
+		assert!(renderer.pipelines_landed(), "the window would not redraw with glass");
+		draw(&mut renderer);
+		assert!(!renderer.pipelines_landed(), "the redraw skipped glass again");
 	}
 
 	#[cfg(target_os = "macos")]

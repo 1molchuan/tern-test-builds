@@ -36,6 +36,8 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - With the Solid material, an idle Tern window kept the GPU busy and the Mac warm, especially on large high-refresh displays
+- Tern could freeze for seconds the first time it showed glass or an SVG filter effect after an update, especially on Intel Macs
+- Tern could freeze for seconds when moving a window to another display or while the graphics card or window server was busy
 
 #### Linux
 

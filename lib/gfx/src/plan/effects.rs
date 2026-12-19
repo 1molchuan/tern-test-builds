@@ -734,7 +734,7 @@ impl Canvas {
 				Filter::Graph(graph) => {
 					if !sh.pipes.graph_ready() {
 						self.bufs.missing += 1;
-						#[cfg(windows)]
+						#[cfg(native)]
 						{
 							self.bufs.skipped_pipelines = true;
 						}
@@ -756,7 +756,7 @@ impl Canvas {
 					}
 					if !sh.pipes.glass_ready() {
 						self.bufs.missing += 1;
-						#[cfg(windows)]
+						#[cfg(native)]
 						{
 							self.bufs.skipped_pipelines = true;
 						}
@@ -808,7 +808,7 @@ impl Canvas {
 				Filter::Custom { kind, params, aux, shape } => {
 					if !sh.pipes.filter_ready(*kind) {
 						self.bufs.missing += 1;
-						#[cfg(windows)]
+						#[cfg(native)]
 						{
 							self.bufs.skipped_pipelines = true;
 						}

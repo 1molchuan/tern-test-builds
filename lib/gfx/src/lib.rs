@@ -1217,7 +1217,12 @@ impl Gpu {
 	/// for frame 1) and leaves custom paints, custom filters, liquid glass,
 	/// filter graphs, turbulence, render-node models, and MSAA rasters to
 	/// [`Self::warm_background`] once the window shows, so cold FXC compiles
-	/// after an update do not keep the window hidden.
+	/// after an update do not keep the window hidden. Metal leaves liquid
+	/// glass, filter graphs, turbulence and the filters' builds to it too:
+	/// compiled cold (after an update) they take seconds on Intel Macs, which
+	/// the frame first drawing them spent on the UI thread. Until
+	/// [`Self::warm_background`] finishes, frames skip those effects and
+	/// redraw as each lands, so a caller of this calls it next.
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
@@ -1237,6 +1242,10 @@ impl Gpu {
 			pipes.warm_gl(&self.device);
 		} else {
 			pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
+			// Glass, filter graphs, noise and the filters' builds: phase 2.
+			if self.api() == gpu::Api::Metal {
+				pipes.begin_warming();
+			}
 		}
 		#[cfg(wasm)]
 		pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
@@ -1252,23 +1261,26 @@ impl Gpu {
 	}
 
 	/// Finishes phase-2 pipeline warming in the background after the device
-	/// has been published and the window can show its first frame. On Windows
-	/// Direct3D 11 this compiles custom paints, custom filters, glass, SVG
-	/// filter graphs, turbulence, registered render-node (3D model)
-	/// pipelines, and MSAA rasters without holding the `self.pipelines` lock,
-	/// notifying windows as each effect lands. No-op on other backends.
-	#[cfg(windows)]
+	/// has been published and the window can show its first frame, where
+	/// [`Self::warm`] left it effects: on Direct3D 11 custom paints, custom
+	/// filters, glass, SVG filter graphs, turbulence, registered render-node
+	/// (3D model) pipelines and MSAA rasters, on Metal glass, filter graphs,
+	/// turbulence and custom filters. Builds them without holding the
+	/// `self.pipelines` lock, notifying windows as each effect lands. No-op
+	/// on other backends.
+	#[cfg(native)]
 	pub fn warm_background(&self) {
-		if self.api() != gpu::Api::Direct3D11 {
-			return;
-		}
 		let pipes = {
 			let mut pipelines = self.pipelines.lock();
 			let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+			if !pipes.warming() {
+				return;
+			}
+			#[cfg(windows)]
 			pipes.sync_custom_inner(&self.device, false);
 			pipes.clone()
 		};
-		pipes.warm_d3d11_rest(&self.device);
+		pipes.warm_rest(&self.device);
 	}
 
 	/// Announces a [`Self::warm`] on another thread: until it finishes,
@@ -1312,7 +1324,7 @@ impl Gpu {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
 		#[cfg(windows)]
-		let spawn_filters = !(self.api() == gpu::Api::Direct3D11 && pipes.d3d11_warming());
+		let spawn_filters = !(self.api() == gpu::Api::Direct3D11 && pipes.warming());
 		#[cfg(not(windows))]
 		let spawn_filters = true;
 		pipes.sync_custom_inner(&self.device, spawn_filters);

@@ -26,7 +26,7 @@ impl Canvas {
 		self.timings.created = 0;
 		self.timings.backdrops = 0;
 		self.bufs.missing = 0;
-		#[cfg(windows)]
+		#[cfg(native)]
 		{
 			self.bufs.skipped_pipelines = false;
 		}

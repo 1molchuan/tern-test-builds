@@ -15,7 +15,9 @@
 //! Frames publish from their command buffer's scheduled handler, so no thread
 //! waits for Metal to schedule them ([`Lease::publish_when_scheduled`]);
 //! frames presented inside the window's Core Animation transaction (live
-//! resize, web view geometry) publish on the thread committing it. Publishing
+//! resize, a display change, web view geometry) publish on the thread
+//! committing it once scheduled, or from the scheduled handler when Metal
+//! takes longer than that thread waits ([`Nest::publish`]). Publishing
 //! is ordered by frame: an older frame whose handler runs late is dropped. The
 //! sublayer's size always equals its contents', pinned top-left, and it never
 //! animates, so a resize neither stretches nor slides a frame.
@@ -32,6 +34,7 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
+	time::{Duration, Instant},
 };
 
 use block2::RcBlock;
@@ -50,7 +53,7 @@ use objc2_metal::{
 use objc2_quartz_core::{
 	CAAction, CAAutoresizingMask, CACurrentMediaTime, CALayer, CAMetalLayer, CATransaction,
 };
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use super::{Obj, device::Shared, resources::Texture};
 use crate::{
@@ -105,6 +108,12 @@ struct State {
 	/// Published surfaces not yet released, while frames are measured or
 	/// traced ([`Pool::observe`]).
 	watched: Vec<Watch>,
+	/// Frames published so far, set with the last one's [`Self::watched`]
+	/// entry: [`Pool::observe`] reads it here, never under
+	/// [`Pool::published`], which a frame publishing on Metal's thread holds
+	/// across a transaction commit and flush that wait for the window
+	/// server.
+	published: u64,
 	/// The last published frame [`Pool::observe`] accounted for.
 	settled: u64,
 }
@@ -313,6 +322,7 @@ impl Pool {
 		}
 		let mut state = self.state.lock();
 		state.front = Some(Arc::clone(slot));
+		state.published = frame;
 		if watch {
 			state
 				.watched
@@ -325,8 +335,8 @@ impl Pool {
 	/// a surface it released was replaced on screen by the frame published
 	/// after it. The window calls it once per refresh.
 	pub(super) fn observe(&self, vsync: f64) {
-		let published = self.published.lock().count;
 		let mut state = self.state.lock();
+		let published = state.published;
 		if state.watched.is_empty() {
 			state.settled = published;
 			return;
@@ -406,6 +416,32 @@ impl Lease {
 		self.pool.publish(&self, true);
 	}
 
+	/// Shows the frame inside the window's open Core Animation transaction,
+	/// on the thread committing it, once `buffer` (not committed yet) is
+	/// scheduled ([`Nest::publish`]).
+	pub(super) fn nest_when_scheduled(self, buffer: &ProtocolObject<dyn MTLCommandBuffer>) -> Nest {
+		let handoff = Arc::new(Handoff {
+			state:     Mutex::new(Handing { lease: Some(self), scheduled: false, late: false }),
+			scheduled: Condvar::new(),
+		});
+		let handed = Arc::clone(&handoff);
+		let handler = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+			let mut state = handed.state.lock();
+			state.scheduled = true;
+			let late = if state.late { state.lease.take() } else { None };
+			drop(state);
+			handed.scheduled.notify_all();
+			if let Some(lease) = late {
+				lease.pool.publish(&lease, false);
+			}
+		});
+		// SAFETY: the buffer is not committed yet; Metal copies the block
+		// (retaining it) and calls it once, with the buffer, on its own
+		// thread; the block owns everything it reads.
+		unsafe { buffer.addScheduledHandler(RcBlock::as_ptr(&handler)) };
+		Nest(handoff)
+	}
+
 	/// Shows the frame from `buffer`'s scheduled handler: Metal has taken
 	/// its work, which the window server waits for before reading the
 	/// surface.
@@ -427,6 +463,54 @@ impl Lease {
 impl Drop for Lease {
 	fn drop(&mut self) {
 		self.slot.leased.store(false, Ordering::Release);
+	}
+}
+
+/// A frame to show inside the window's open Core Animation transaction once
+/// its command buffer is scheduled ([`Lease::nest_when_scheduled`]).
+pub(super) struct Nest(Arc<Handoff>);
+
+/// A [`Nest`]'s frame, handed between the thread committing the transaction
+/// and its command buffer's scheduled handler.
+struct Handoff {
+	state:     Mutex<Handing>,
+	/// Notified as Metal schedules the command buffer.
+	scheduled: Condvar,
+}
+
+struct Handing {
+	/// The frame, until one side shows it.
+	lease:     Option<Lease>,
+	/// Metal scheduled the command buffer.
+	scheduled: bool,
+	/// The committing thread stopped waiting: the scheduled handler shows
+	/// the frame.
+	late:      bool,
+}
+
+impl Nest {
+	/// On the thread committing the window's transaction: shows the frame
+	/// inside it once Metal scheduled its command buffer, waiting at most
+	/// `wait`. A frame scheduled later shows from its scheduled handler,
+	/// outside the transaction, so a GPU backed up or hung for seconds never
+	/// holds the thread; a frame published since supersedes it. Whether it
+	/// showed the frame.
+	pub(super) fn publish(self, wait: Duration) -> bool {
+		let deadline = Instant::now() + wait;
+		let mut state = self.0.state.lock();
+		while !state.scheduled
+			&& !self.0.scheduled.wait_until(&mut state, deadline).timed_out()
+		{}
+		if !state.scheduled {
+			state.late = true;
+			return false;
+		}
+		let lease = state.lease.take();
+		drop(state);
+		if let Some(lease) = lease {
+			lease.publish_nested();
+		}
+		true
 	}
 }
 
@@ -479,7 +563,8 @@ fn make(shared: &Shared, [width, height]: [u32; 2]) -> Result<Slot, Error> {
 
 #[cfg(test)]
 mod tests {
-	use objc2_metal::MTLCreateSystemDefaultDevice;
+	use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice};
+	use stencil_thread::{Builder, Qos};
 
 	use super::*;
 	use crate::gpu::{
@@ -556,6 +641,55 @@ mod tests {
 		let front = state.front.as_ref().expect("a frame showed");
 		assert_eq!(NonNull::from(&*front.surface), newer_surface);
 		assert_eq!(pool.published.lock().count, 1);
+	}
+
+	/// A frame presented inside the window's transaction whose command
+	/// buffer Metal does not schedule (here: behind one enqueued and not
+	/// committed) lets the committing thread go after the wait, unshown.
+	#[test]
+	fn a_nested_frame_never_holds_the_thread_past_its_wait_for_scheduling() {
+		let (pool, shared) = pool();
+		let blocker = shared.queue.commandBuffer().expect("a command buffer");
+		// Command buffers are scheduled in the order they were enqueued.
+		blocker.enqueue();
+		let buffer = shared.queue.commandBuffer().expect("a command buffer");
+		let nest = pool
+			.lease(&shared)
+			.unwrap()
+			.unwrap()
+			.nest_when_scheduled(&buffer);
+		buffer.commit();
+		let wait = Duration::from_millis(50);
+		let start = Instant::now();
+		assert!(!nest.publish(wait), "Metal scheduled a command buffer behind an uncommitted one");
+		assert!(start.elapsed() < wait + Duration::from_secs(2));
+		assert_eq!(pool.published.lock().count, 0, "the late frame showed in the transaction");
+		blocker.commit();
+		buffer.waitUntilCompleted();
+	}
+
+	/// The window accounts for the frames shown every refresh on the UI
+	/// thread, while a frame publishing from Metal's thread may hold the
+	/// transaction lock for as long as the window server takes to commit:
+	/// the accounting never waits for it.
+	#[test]
+	fn accounting_for_shown_frames_never_waits_for_a_frame_publishing() {
+		let (pool, shared) = pool();
+		pool.lease(&shared).unwrap().unwrap().publish_nested();
+		let (sent, observed) = flume::bounded(1);
+		std::thread::scope(|scope| {
+			let publishing = pool.published.lock();
+			Builder::new("metal-pool-test", Qos::User)
+				.spawn_scoped(scope, || {
+					pool.observe(CACurrentMediaTime());
+					let _ = sent.send(());
+				})
+				.unwrap();
+			let observed = observed.recv_timeout(Duration::from_secs(5));
+			drop(publishing);
+			assert!(observed.is_ok(), "the accounting waited for the publishing frame");
+		});
+		assert_eq!(pool.state.lock().settled, 1);
 	}
 
 	#[test]

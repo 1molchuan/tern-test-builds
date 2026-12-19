@@ -796,7 +796,9 @@ impl backend::Device<Metal> for Device {
 			drop(upload_order);
 			if let Some(drawable) = transaction {
 				// Join the window's transaction on the thread committing it,
-				// never a transaction opened on Metal's scheduling thread.
+				// never a transaction opened on Metal's scheduling thread
+				// (macOS waits for the scheduling in `present`, for a while).
+				#[cfg(target_os = "ios")]
 				buffer.waitUntilScheduled();
 				drawable.present();
 			}

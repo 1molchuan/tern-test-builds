@@ -831,9 +831,9 @@ pub struct Rendered {
 	pub(crate) stamped:           bool,
 	/// A canvas could not write all of its frame streams.
 	pub(crate) upload_failed:     bool,
-	/// At least one fragment canvas skipped a still-compiling Direct3D 11
-	/// phase-2 shader this frame.
-	#[cfg(windows)]
+	/// At least one fragment canvas skipped a shader still compiling in
+	/// phase 2 this frame.
+	#[cfg(native)]
 	pub(crate) skipped_pipelines: bool,
 	/// The sense rows these canvases and the frame's own wrote, read back
 	/// once [`Self::submit`] submitted them ([`crate::sense`]).

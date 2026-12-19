@@ -274,7 +274,6 @@ fn open_selected_gpu(
 					let _finished = Finished(finished);
 					warm(&warmed);
 				}
-				#[cfg(windows)]
 				warmed.warm_background();
 				warmed.device.keep_pipelines();
 			};
