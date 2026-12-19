@@ -1629,3 +1629,47 @@ fn a_view_scrolling_by_itself_drives_a_timeline_through_its_reported_position() 
 	doc.update(48.0);
 	assert_eq!(edge_opacity(&doc, top), Some(0.0), "nothing to scroll back to: inactive");
 }
+
+/// A reveal starts the CSS animations of the elements it shows and leaves
+/// the ones still hidden elsewhere as they were: each would otherwise take a
+/// starting-style cascade and an effect update on every reveal anywhere.
+#[test]
+fn a_reveal_updates_only_the_pending_animations_it_shows() {
+	let (mut doc, panes) = doc_with(
+		"@keyframes fade{from{opacity:0}to{opacity:1}}
+		 .off{display:none}
+		 .spin{animation:fade 1s linear infinite}",
+		&["off", "off"],
+	);
+	let [kept, shown] = panes[..] else {
+		unreachable!()
+	};
+	let spin = |doc: &mut Document, pane: NodeId| {
+		let node = doc.create(Tag::Div);
+		doc.add_class(node, "spin");
+		doc.append(pane, node);
+		node
+	};
+	let hidden: Vec<NodeId> = (0..32).map(|_| spin(&mut doc, kept)).collect();
+	let revealed = spin(&mut doc, shown);
+	doc.update(0.0);
+	assert!(doc.anim.pending.contains(&revealed));
+	let epochs = |doc: &Document| -> Vec<u64> {
+		hidden
+			.iter()
+			.map(|&node| doc.node(node).anim.tracks_epoch)
+			.collect()
+	};
+	let before = epochs(&doc);
+
+	doc.remove_class(shown, "off");
+	doc.update(100.0);
+	assert!(!doc.anim.pending.contains(&revealed), "the reveal starts its animation");
+	assert!(!doc.node(revealed).anim.is_empty());
+	assert_eq!(epochs(&doc), before, "the elements still hidden are not updated");
+	assert!(hidden.iter().all(|node| doc.anim.pending.contains(node)));
+
+	doc.remove_class(kept, "off");
+	doc.update(200.0);
+	assert!(hidden.iter().all(|&node| !doc.node(node).anim.is_empty()));
+}

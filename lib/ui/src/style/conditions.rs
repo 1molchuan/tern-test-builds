@@ -25,6 +25,18 @@ pub(super) fn host_attribute() -> Atom {
 	HOST_ATTRIBUTE.with(|atom| *atom)
 }
 
+#[cfg(test)]
+thread_local! {
+	/// Elements scope resolution examined on this thread: each extension of
+	/// an element's scope state and each ancestor a scope root search visits.
+	pub(super) static SCOPE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn visited() {
+	SCOPE_VISITS.with(|visits| visits.set(visits.get() + 1));
+}
+
 /// Identifies a registered `@scope` prelude or component host boundary for
 /// O(1) bitmask pruning in [`super::sheet::RuleIndex`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -417,6 +429,8 @@ impl ScopeCache {
 			if let Some(&cached) = self.nearest.get(&(current, id)) {
 				break cached;
 			}
+			#[cfg(test)]
+			visited();
 			let result = if roots.iter().any(|root| root.matches(doc, current)) {
 				Some(Host { node: current, hops: 0 })
 			} else if let Some(parent) = doc.nodes[current].parent {
@@ -463,6 +477,8 @@ impl ScopeCache {
 			if let Some(&cached) = self.bounded.get(&(current, id, chain)) {
 				break cached;
 			}
+			#[cfg(test)]
+			visited();
 			let n = &doc.nodes[current];
 			let found = if roots.iter().any(|root| root.matches(doc, current)) {
 				Some(Host { node: current, hops: 0 })
@@ -500,7 +516,7 @@ impl ScopeCache {
 		self.sync(doc.styles.has_epoch);
 		// Probes outside a walk must see pending mutations. Don't read or
 		// publish any ancestor state until the next walk starts.
-		let cache = !doc.styles.dirty;
+		let cache = doc.styles.scopes_settled();
 		let mut active = ActiveScopes::default();
 		let mut chain: SmallVec<[NodeId; 16]> = SmallVec::new();
 		let mut cur = doc.nodes[node].parent;
@@ -522,12 +538,16 @@ impl ScopeCache {
 			cur = doc.nodes[id].parent;
 		}
 		for &id in chain.iter().rev() {
+			#[cfg(test)]
+			visited();
 			registry.extend(doc, id, &mut active);
 			if cache {
 				self.nodes.insert(id, active);
 				self.last = Some((id, active));
 			}
 		}
+		#[cfg(test)]
+		visited();
 		registry.extend(doc, node, &mut active);
 		if cache && !doc.nodes[node].children.is_empty() {
 			self.nodes.insert(node, active);
@@ -793,7 +813,11 @@ impl Conditions {
 					let (root, hops) = css::scoped_ancestor(
 						node,
 						outer,
-						|n| doc.nodes[n].parent,
+						|n| {
+							#[cfg(test)]
+							visited();
+							doc.nodes[n].parent
+						},
 						|n| {
 							(roots.is_empty() && ctx.root.unwrap_or(outer) == n)
 								|| roots
@@ -857,9 +881,10 @@ pub(super) struct Contexts<'a> {
 }
 
 impl<'a> Contexts<'a> {
-	/// Reuses ancestor resolutions while matching a mutation-free style pass.
+	/// Reuses ancestor resolutions while matching a style pass, or a probe
+	/// with no mutation pending.
 	pub(super) fn for_walk(cache: &'a RefCell<ScopeCache>, doc: &Document) -> Self {
-		Self { cache: (!doc.styles.dirty).then_some(cache), ..Self::default() }
+		Self { cache: doc.styles.scopes_settled().then_some(cache), ..Self::default() }
 	}
 
 	/// Resolve each condition chain once per distinct way of crossing a host.

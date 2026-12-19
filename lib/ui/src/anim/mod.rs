@@ -1430,10 +1430,21 @@ fn update<'k>(
 /// (`display: none`) that render now: the style walk prunes a revealed
 /// element's clean subtree, so their unchanged styles never report the
 /// reveal. Marks the nodes whose overlay changed; returns whether any did.
+///
+/// Most pending elements usually stay hidden (an inactive pane's spinners):
+/// those are told apart by one walk over the ancestors they share, without
+/// a starting-style cascade or an effect update each on every reveal.
 pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 	let now = doc.now;
 	let mut stack = std::mem::take(&mut doc.anim.stack);
-	stack.extend(doc.anim.pending.iter().copied());
+	let mut hidden = HashMap::default();
+	stack.extend(
+		doc.anim
+			.pending
+			.iter()
+			.copied()
+			.filter(|&node| !unrendered(&doc.nodes, &mut hidden, node)),
+	);
 	let mut changed = false;
 	while let Some(node) = stack.pop() {
 		let Some(base) = doc.nodes.get(node).map(|n| Rc::clone(&n.style.base)) else {
@@ -1459,6 +1470,42 @@ pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 	}
 	doc.anim.stack = stack;
 	changed
+}
+
+/// Whether `node` is gone or still renders nothing: its base style or an
+/// ancestor's computed style is `display: none`, the test [`update`] makes
+/// ([`ancestors`]). `hidden` keeps the answer for each ancestor visited (it
+/// or one above it is `display: none`), so nodes sharing ancestors walk them
+/// once.
+fn unrendered(nodes: &Nodes, hidden: &mut HashMap<NodeId, bool>, node: NodeId) -> bool {
+	let Some(n) = nodes.get(node) else {
+		return true;
+	};
+	if n.style.base.is(Property::Display, Keyword::None) {
+		return true;
+	}
+	let mut path = SmallVec::<[NodeId; 16]>::new();
+	let mut at = n.parent;
+	let result = loop {
+		let Some(id) = at else {
+			break false;
+		};
+		if let Some(&known) = hidden.get(&id) {
+			break known;
+		}
+		let Some(ancestor) = nodes.get(id) else {
+			break false;
+		};
+		path.push(id);
+		if ancestor.style.computed.is(Property::Display, Keyword::None) {
+			break true;
+		}
+		at = ancestor.parent;
+	};
+	for id in path {
+		hidden.insert(id, result);
+	}
+	result
 }
 
 /// Cancels the CSS transitions and animations of the elements and generated

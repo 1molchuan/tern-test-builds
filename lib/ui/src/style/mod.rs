@@ -753,6 +753,8 @@ const SELECTION_PRUNE_MIN: usize = 64;
 pub struct Styles {
 	/// Something needs restyling (set by [`Document::mark_style`] and friends).
 	pub dirty: bool,
+	/// A style walk is running ([`Styles::scopes_settled`]).
+	walking: bool,
 	/// Rules by subject feature.
 	index: RuleIndex,
 	/// `@keyframes` by name (later definitions win).
@@ -843,6 +845,7 @@ impl Default for Styles {
 	fn default() -> Self {
 		let mut styles = Self {
 			dirty: true,
+			walking: false,
 			index: RuleIndex::default(),
 			keyframes: HashMap::default(),
 			keyframe_properties: [0; WORDS],
@@ -927,6 +930,15 @@ impl Styles {
 	/// to any `:has()` anchors the change may affect.
 	pub(crate) fn tests_state(&self, node: &Node, flag: ElementState) -> bool {
 		self.deps.tests_state(node, flag)
+	}
+
+	/// Whether the scope state memoized since the walk began still holds
+	/// ([`conditions::ScopeCache`]): no mutation is pending, or a walk is
+	/// running. The walk's own marks (generated children, which no selector
+	/// sees, retimed animations) leave every element's matches as they were,
+	/// so they must not send each later element up all its ancestors again.
+	pub(super) const fn scopes_settled(&self) -> bool {
+		self.walking || !self.dirty
 	}
 
 	/// Schedules a full re-match and recompute.
@@ -1471,6 +1483,7 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	flush_has_changes(doc);
 	let previous_demand = std::mem::replace(&mut doc.styles.demand_resolution, resolve.is_some());
 	doc.styles.dirty = false;
+	let walking = std::mem::replace(&mut doc.styles.walking, true);
 	let full = std::mem::take(&mut doc.styles.full);
 	let mut walk = begin_walk(doc, full);
 	walk.resolve = resolve;
@@ -1502,6 +1515,7 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 		walk.revealed = false;
 		walk.hid.clear();
 	}
+	doc.styles.walking = walking;
 	doc.styles.walk = walk;
 	update_hiding(doc);
 	// Nothing parks while every opted-in boundary shows.
@@ -1596,6 +1610,7 @@ impl Document {
 		// Like a frame cascade, don't re-enter the same dirty pass from an
 		// extension notified while publishing a computed style.
 		self.styles.dirty = false;
+		let walking = std::mem::replace(&mut self.styles.walking, true);
 		walk.reading_path = true;
 		walk.resolve = None;
 		let mut pass =
@@ -1645,6 +1660,7 @@ impl Document {
 			request_resolution(self, node);
 		}
 		walk.reading_path = false;
+		self.styles.walking = walking;
 		self.styles.dirty = true;
 		let visibility_changed = walk.revealed || !walk.hid.is_empty();
 		self.styles.walk = walk;
@@ -4071,7 +4087,13 @@ fn finalize(
 			doc.bump();
 		}
 	}
+	let generation = doc.generation();
 	crate::extension::style_changed(doc, node, &computed);
+	if doc.generation() != generation {
+		// An extension changed the document: the rest of the walk matches
+		// what it left ([`Styles::scopes_settled`]).
+		doc.styles.index.clear_scope_cache();
+	}
 	let skippable = |s: &ComputedStyle| {
 		s.keyword(Property::ContentVisibility)
 			.filter(|&k| k != Keyword::Visible)

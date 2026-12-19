@@ -4740,6 +4740,55 @@ fn bounded_scope_cache_shares_identical_limits_across_sheets() {
 	assert_eq!(px(&style(&mut doc, c), Property::MarginRight), 0.0);
 }
 
+/// The `::before` children a walk generates or restyles mark the document
+/// mid-walk. Scope resolution must still reuse the ancestors' memoized scope
+/// state, not send every later element up all its ancestors (elements ×
+/// depth): a first walk and a class flip re-matching every line both stay
+/// linear in the elements.
+#[test]
+fn scope_resolution_stays_linear_while_the_walk_generates_children() {
+	const DEPTH: usize = 64;
+	const LINES: usize = 256;
+	let visits = || super::conditions::SCOPE_VISITS.with(std::cell::Cell::take);
+	let mut doc = doc_with(
+		"@scope (.region) {
+			.line { margin-left: 4px }
+			.line::before { content: 'a' }
+			.dark .line::before { content: 'b' }
+		}",
+	);
+	let body = doc.body();
+	let region = el(&mut doc, body, Tag::Div, "region");
+	let outer = el(&mut doc, region, Tag::Div, "");
+	let mut parent = outer;
+	for _ in 1..DEPTH {
+		parent = el(&mut doc, parent, Tag::Div, "");
+	}
+	let lines: Vec<NodeId> = (0..LINES)
+		.map(|_| el(&mut doc, parent, Tag::Div, "line"))
+		.collect();
+	// The root, body, region, the nested divs and the lines.
+	let elements = 3 + DEPTH + LINES;
+	let last = lines[LINES - 1];
+
+	visits();
+	restyle(&mut doc);
+	let first = visits();
+	assert!(first <= 4 * elements, "the first walk examined {first} for {elements} elements");
+	assert_eq!(px(&doc.node(last).style.computed, Property::MarginLeft), 4.0);
+	let before = generated(&doc, last, PseudoElement::Before).expect("::before");
+	assert_eq!(first_text(&doc, before).as_deref(), Some("a"));
+
+	doc.add_class(outer, "dark");
+	visits();
+	restyle(&mut doc);
+	let flip = visits();
+	assert!(flip <= 4 * elements, "the class flip examined {flip} for {elements} elements");
+	assert_eq!(px(&doc.node(last).style.computed, Property::MarginLeft), 4.0);
+	let before = generated(&doc, last, PseudoElement::Before).expect("::before");
+	assert_eq!(first_text(&doc, before).as_deref(), Some("b"));
+}
+
 /// `Document::aria_modals` tracks `aria-modal="true"` incrementally and agrees
 /// with `query_all("[aria-modal=\"true\"]")` across mutations and detachments.
 #[test]
