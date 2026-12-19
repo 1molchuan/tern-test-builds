@@ -632,14 +632,14 @@ impl Chat {
 		}
 	}
 
-	/// The band the transcript fades out across at its end (px): it runs on
-	/// under the dock, behind the rows floating over the composer (HUD,
-	/// queue, working row), down to the composer's column ([`View::floor`])
-	/// or, under a floating composer card, past it ([`Self::docking`]),
-	/// instead of ending at a hard edge above the dock. This style's sheet
-	/// keeps that band clear at the dock's top (its `.sf-dock` padding) for
-	/// a dock with nothing over the composer. `None`: the transcript ends
-	/// at the dock (Console's flush prompt line).
+	/// The band the dock keeps clear at its top (px) as the transcript runs
+	/// on under it, fading out, behind the rows floating over the composer
+	/// (HUD, queue, working row), down to the composer's column
+	/// ([`View::floor`]) or, under a floating composer card, past it
+	/// ([`Self::docking`]), instead of ending at a hard edge above the dock.
+	/// This style's sheet keeps it clear (its `.sf-dock` padding) for a dock
+	/// with nothing over the composer. `None`: the transcript ends at the
+	/// dock (Console's flush prompt line).
 	pub const fn underlap(self) -> Option<f32> {
 		match self {
 			Self::Reader => Some(24.0),

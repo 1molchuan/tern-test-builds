@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- Scrolled back, the chat fades out gradually toward the composer instead of blurring behind the activity line and agents
+
 ### Fixed
 
 - Chinese characters used only in Simplified Chinese, such as 积, were blank in math formulas on macOS

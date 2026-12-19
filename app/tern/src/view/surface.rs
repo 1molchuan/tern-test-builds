@@ -1198,9 +1198,7 @@ impl Views {
 					.ok()?;
 				Some((&self.mounted[at].view, s))
 			});
-			let floor = live.and_then(|(view, s)| view.floor(ui, s));
-			grid.set_floor(floor);
-			grid.set_bare(live.and_then(|(view, _)| view.bare(ui, floor?)));
+			grid.set_floor(live.and_then(|(view, s)| view.floor(ui, s)));
 			grid.set_slot(live.and_then(|(view, _)| view.slot(ui)));
 			grid.suppress_scrollbar(live_inline.is_some_and(View::empty_chat));
 		});
@@ -1975,7 +1973,6 @@ impl Views {
 		self.fit_pending = true;
 		grid.set_cover(ui, Cover::Off);
 		grid.set_floor(None);
-		grid.set_bare(None);
 		grid.set_slot(None);
 		grid.suppress_scrollbar(false);
 		grid.set_live(ui, false);

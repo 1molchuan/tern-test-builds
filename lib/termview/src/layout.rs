@@ -125,7 +125,7 @@ impl Grid {
 		// What ends above the dock takes its height itself: a custom property
 		// on `.tv` would restyle every surface block whenever the dock grows.
 		// While the grid itself has no box (a hidden tab returning before its
-		// first layout), `floor`, `bare` and `slot` all read unboxed; keep the
+		// first layout), `floor` and `slot` both read unboxed; keep the
 		// last valid dock styles instead of clobbering them and restarting
 		// `rise`.
 		if has_box || self.dock.docked.is_none() {

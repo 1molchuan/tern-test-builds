@@ -771,9 +771,9 @@
 	/* ---------- dock: quiet rows over a glass composer inside the transcript's measure, a mono
 	   footer under it; whatever else omp docks (a pending diff, a live tool) sits 8px inside it too.
 	   Scrolled back, the transcript slides on under the rows over the composer
-	   and on under the floating composer itself (Chat::docking), sinking into the
-	   scroll edge from the dock's top, whose 24px the dock keeps clear when nothing
-	   floats there (Chat::underlap) */
+	   and on under the floating composer itself (Chat::docking), fading out on the
+	   scroll edge, the dock keeping 24px clear at its top when nothing floats there
+	   (Chat::underlap) */
 	:scope.sf-dock {
 		padding-top: 24px;
 	}

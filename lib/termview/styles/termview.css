@@ -137,10 +137,10 @@
    anchor rows' place (the grid sets top; height is the content's), the live
    surface's dock pinned to the bottom, overlays over the pane, and a
    screen-mode surface covering it. The blocks end above the dock, or run
-   on under it to its floor, or under all of a floating one, sinking into
-   the background and blurring on the way, as Apple's soft scroll edge
-   (Grid::set_underlap, Grid::set_floor, Grid::set_docking: bottom,
-   mask-image and filter): the grid sets them inline (and --tv-dock-h on
+   on under it to its floor, or under all of a floating one, fading into
+   the background on a long eased ramp (Grid::set_underlap,
+   Grid::set_floor, Grid::set_docking: bottom and mask-image): the grid
+   sets them inline (and --tv-dock-h on
    the back pill and scrollbar), never a custom property on .tv, which
    every block would inherit */
 .tv-blocks {

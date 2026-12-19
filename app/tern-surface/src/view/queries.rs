@@ -158,27 +158,6 @@ impl View {
 			.filter(|&el| st.composer.fresh && ui.contains(el))
 	}
 
-	/// The first of the dock's children over its `floor` ([`View::floor`])
-	/// drawn bare, without a fill of its own (the activity line, not the
-	/// pills of the chat parts `hud` and `queue`): the transcript running on
-	/// under the dock blurs from just above it
-	/// ([`stencil_termview::Grid::set_bare`]). `None` while none shows.
-	pub fn bare(&self, ui: &stencil_ui::Document, floor: NodeId) -> Option<NodeId> {
-		let dock = self.st.borrow().regions[1];
-		let filled = [part::Chat::Hud, part::Chat::Queue].map(part::Chat::name);
-		ui.children(dock)
-			.iter()
-			.copied()
-			.take_while(|&c| c != floor)
-			.find(|&c| {
-				ui.node(c).layout().has_box
-					&& !ui
-						.attr(c, "data-chat-part")
-						.and_then(|v| v.text())
-						.is_some_and(|name| filled.contains(&&*name))
-			})
-	}
-
 	/// Where what `main` shows across `band` (viewport px, top and bottom)
 	/// starts: the left edge (viewport px) of its leftmost child there,
 	/// which a chat style lays on a measure centered in a wide pane

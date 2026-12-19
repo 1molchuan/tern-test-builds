@@ -129,13 +129,11 @@
 //! a chat's ends above its composer; the blocks may run on under the dock,
 //! behind the rows floating over its floor, and fade out at that floor, or
 //! under all of a floating dock ([`Grid::set_docking`],
-//! [`Grid::set_underlap`], [`Grid::set_floor`]). As
-//! Apple's soft scroll edge effect does, what runs on under the dock (the
-//! view scrolled back from the end) sinks into the background and blurs
-//! from the top of the first row floating bare ([`Grid::set_bare`]),
-//! deeper and deeper toward the floor
-//! ([`Docked::edge`]: the blocks' own mask and filter, so nothing paints
-//! over the background), following rows coming or going over
+//! [`Grid::set_underlap`], [`Grid::set_floor`]). Scrolled back from the
+//! end, what runs on under the dock fades into the background on a long
+//! eased ramp that starts above the dock's top, as far up as the content
+//! runs on under it ([`Docked::edge`]: the blocks' own mask, so nothing
+//! paints over the background), following rows coming or going over
 //! [`RISE_MS`]. At the end nothing runs on under
 //! the dock and the edge is dropped, so the blocks draw without a layer
 //! ([`Grid::sync_edge`]). A chat with nothing said yet seats the dock
@@ -271,13 +269,15 @@ const GLIDE_MS: f64 = 420.0;
 /// How long the scroll edge takes to follow rows coming or going over the
 /// dock's floor (ms, [`Rise`]).
 const RISE_MS: f64 = 320.0;
-/// How much of the content under the dock stays at its first floating row
-/// (the scroll edge's mask, [`Docked::edge`]).
-const SINK_ROW: f32 = 0.48;
-/// How much stays at a floating dock's floor, fading out past it.
+/// How much of the content under a floating dock stays at its floor,
+/// fading out past it (the scroll edge's mask, [`Docked::edge`]).
 const SINK_FLOOR: f32 = 0.18;
-/// The scroll edge's blur at its deepest (CSS px).
-const EDGE_BLUR: f32 = 8.0;
+/// How far above the dock's top the scroll edge's fade starts once the
+/// content runs on that far under it (px, [`Grid::sync_edge`]).
+const EDGE_RUN: f32 = 96.0;
+/// The linear spans the scroll edge's eased fade is drawn with
+/// ([`dock::Edge::mask`]).
+const EDGE_STEPS: u8 = 8;
 /// Room a mark glided to keeps above it at the viewport's top (px).
 const MARK_LEAD: f64 = 12.0;
 /// How far down the viewport a mark may start and still be the one being
@@ -1244,10 +1244,6 @@ struct Dock {
 	/// The dock element whose top the underlapping blocks end at
 	/// ([`Grid::set_floor`]).
 	floor:    Option<NodeId>,
-	/// The first of the dock's rows floating over its floor drawn without
-	/// a fill of its own, which the scroll edge blurs behind
-	/// ([`Grid::set_bare`]).
-	bare:     Option<NodeId>,
 	/// The element in a surface block the dock sits over instead of the
 	/// pane's bottom ([`Grid::set_slot`]).
 	slot:     Option<NodeId>,
@@ -1259,11 +1255,12 @@ struct Dock {
 	docking:  Docking,
 	/// The floating rows as the scroll edge draws them.
 	rise:     Rise,
-	/// The mask and blur stops last applied to the blocks
-	/// ([`Grid::edge_styles`]).
+	/// The scroll edge last applied to the blocks ([`Grid::edge_styles`]).
 	edge:     Option<dock::Edge>,
-	/// Content runs on under the dock: the edge shows ([`Grid::sync_edge`]).
-	edged:    bool,
+	/// How far content runs on under the dock, in whole px up to
+	/// [`EDGE_RUN`]; the edge shows while it is positive
+	/// ([`Grid::sync_edge`]).
+	reach:    f32,
 	/// How much of the pane shows, from its top (px, [`Grid::set_shown`]);
 	/// `None`: all of it.
 	shown:    Option<f32>,
@@ -1565,13 +1562,10 @@ struct Docked {
 	h:       f32,
 	/// How far the blocks run on under its top edge (px).
 	under:   f32,
-	/// The band above the blocks' end they fade out across (px).
+	/// The band it keeps clear at its top (px, [`Grid::set_underlap`]).
 	fade:    f32,
 	/// Its floor's top below its top edge (px; `under` without a floor).
 	floor:   f32,
-	/// Its first bare row's top below its top edge (px, [`Grid::set_bare`];
-	/// `floor` without one).
-	bare:    f32,
 	/// How it sits in the pane.
 	docking: Docking,
 	/// The pane's px hidden below what shows of it ([`Grid::set_shown`]):

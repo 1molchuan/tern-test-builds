@@ -410,16 +410,16 @@ struct Views {
 	mounted:  Vec<Mounted>,
 	/// Continuous motion or pending fits from the last [`Views::tick`].
 	stepping: bool,
-	/// The live inline view's floor, bare row and slot as last read, with
-	/// the surface, its document version and the UI document's structure
+	/// The live inline view's floor and slot as last read, with the
+	/// surface, its document version and the UI document's structure
 	/// generation they were read at.
 	docked:   Option<Docked>,
 }
 
-/// The live inline view's floor, bare row and slot, with what they were
-/// read at: the surface, its document epoch and the UI document's
-/// structure generation.
-type Docked = ((SurfaceId, EpochId, u64), [Option<NodeId>; 3]);
+/// The live inline view's floor and slot, with what they were read at:
+/// the surface, its document epoch and the UI document's structure
+/// generation.
+type Docked = ((SurfaceId, EpochId, u64), [Option<NodeId>; 2]);
 
 impl Views {
 	/// Mounts views for new surfaces, drops those of gone ones and diffs
@@ -455,7 +455,7 @@ impl Views {
 			.iter()
 			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
 			.map(stencil_term::Surface::key);
-		let (mut floor, mut bare, mut slot) = (None, None, None);
+		let (mut floor, mut slot) = (None, None);
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -490,18 +490,15 @@ impl Views {
 				let parts = match self.docked {
 					Some((seen, parts)) if seen == at => parts,
 					_ => {
-						let floor = m.view.floor(ui, surface);
-						let bare = floor.and_then(|f| m.view.bare(ui, f));
-						let parts = [floor, bare, m.view.slot(ui)];
+						let parts = [m.view.floor(ui, surface), m.view.slot(ui)];
 						self.docked = Some((at, parts));
 						parts
 					},
 				};
-				[floor, bare, slot] = parts;
+				[floor, slot] = parts;
 			}
 		}
 		grid.set_floor(floor);
-		grid.set_bare(bare);
 		grid.set_slot(slot);
 	}
 
