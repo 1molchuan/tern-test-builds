@@ -920,10 +920,11 @@ fn a_bound_proof_logs_in_at_once_and_only_on_its_own_connection() {
 /// client's machine takes a `CONNECT` carrying its credentials, the host
 /// connects to a TCP echo server on its loopback and bytes go round
 /// trip; a host whose policy forwards nothing says so in its
-/// acceptance and refuses with its reason, and a request without the
-/// proxy's credentials is asked for them. With `localhost` on this
-/// machine, the same loopback server answers through a host that forwards
-/// nothing: the connection stays here.
+/// acceptance, ends the `CONNECT` without an answer (a network error to
+/// the engine) and tells a plain `http://` request its reason, and a
+/// request without the proxy's credentials is asked for them. With
+/// `localhost` on this machine, the same loopback server answers through
+/// a host that forwards nothing: the connection stays here.
 #[test]
 fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() {
 	use std::net::Ipv4Addr;
@@ -1048,8 +1049,8 @@ fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() 
 					.write_all(connect(true).as_bytes())
 					.await
 					.expect("request");
-				let answer = head(&mut page).await;
 				if forward == Forward::Any {
+					let answer = head(&mut page).await;
 					assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
 					page
 						.write_all(b"ping through the host")
@@ -1059,9 +1060,25 @@ fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() 
 					page.read_exact(&mut echoed).await.expect("echo");
 					assert_eq!(&echoed, b"ping through the host");
 				} else {
-					assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+					let mut answer = String::new();
+					page.read_to_string(&mut answer).await.expect("the end");
+					assert_eq!(answer, "", "a refused tunnel ends unanswered");
+					let mut plain = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port))
+						.await
+						.expect("proxy");
+					plain
+						.write_all(
+							format!(
+								"GET http://127.0.0.1:{echo_port}/ HTTP/1.1\r\nHost: \
+								 127.0.0.1:{echo_port}\r\nProxy-Authorization: Basic {token}\r\n\r\n"
+							)
+							.as_bytes(),
+						)
+						.await
+						.expect("request");
 					let mut why = String::new();
-					page.read_to_string(&mut why).await.expect("the reason");
+					plain.read_to_string(&mut why).await.expect("the reason");
+					assert!(why.starts_with("HTTP/1.1 502 "), "{why}");
 					assert!(why.contains("forwards no connections"), "{why}");
 				}
 
