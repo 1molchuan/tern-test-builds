@@ -1975,6 +1975,35 @@ fn percentage_sized_boundaries_follow_their_container() {
 }
 
 #[test]
+fn an_absolute_box_returning_to_a_detached_parent_uses_its_size_again() {
+	let mut d = doc(concat!(
+		".stage{position:relative;width:240px;height:100px}.wide{width:400px}",
+		".box{position:absolute;left:0;top:0;width:50%;height:20px}",
+		".content{height:60px}",
+	));
+	let body = d.body();
+	let a = el(&mut d, body, Tag::Div, "stage");
+	let b = el(&mut d, body, Tag::Div, "stage wide");
+	let child = el(&mut d, a, Tag::Div, "box");
+	d.flush();
+	assert_eq!(d.box_size(child), Size::new(120.0, 20.0));
+
+	d.detach(a);
+	d.append(b, child);
+	d.flush();
+	assert_eq!(d.box_size(child), Size::new(200.0, 20.0));
+
+	// A never rebuilt its old list. The content change must not reuse B's
+	// layout request as a boundary inside A.
+	d.append(body, a);
+	d.append(a, child);
+	let content = el(&mut d, child, Tag::Div, "content");
+	d.flush();
+	assert_eq!(d.box_size(child), Size::new(120.0, 20.0));
+	assert_eq!(d.box_size(content), Size::new(120.0, 60.0));
+}
+
+#[test]
 fn nested_boundaries_stop_at_the_innermost() {
 	let css = concat!(
 		".stage{position:relative;height:300px;font:14px/20px sans-serif}",

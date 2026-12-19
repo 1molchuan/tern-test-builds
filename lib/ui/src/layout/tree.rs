@@ -291,19 +291,26 @@ pub(super) struct Listed {
 	flow:  bool,
 }
 
-/// Whether box `n` is in the `children` (`flow`) or `out_of_flow` of
-/// `owner` as its last build left them: the box's [`Listed`] names that
-/// build. A scan of the lists would cost each box of a wide container its
-/// width, so a pass flagging all its items the square of it.
+/// Whether the last build to list `n` was `owner`'s current `children`
+/// (`flow`) or `out_of_flow`. A scan of the lists would cost each box of a
+/// wide container its width, so a pass flagging all its items the square of it.
 fn listed(doc: &Document, n: NodeId, owner: NodeId, flow: bool) -> bool {
-	let lists = doc.nodes[owner].layout.data.lists;
-	let listed = doc.nodes[n].layout.data.listed == Some(Listed { owner, lists, flow });
+	let Some(stamp) = doc.nodes[n].layout.data.listed else {
+		return false;
+	};
+	let data = &doc.nodes[owner].layout.data;
+	// A detached owner can still list a box another owner has since laid
+	// out. Even if it moved back, its last request belongs to the newer list.
+	if stamp.lists > data.lists {
+		return false;
+	}
+	let listed = stamp == Listed { owner, lists: data.lists, flow };
 	debug_assert_eq!(
 		listed,
 		if flow {
-			doc.nodes[owner].layout.data.children.contains(&tid(n))
+			data.children.contains(&tid(n))
 		} else {
-			doc.nodes[owner].layout.data.out_of_flow.contains(&n)
+			data.out_of_flow.contains(&n)
 		},
 		"{n:?} listed by {owner:?} (flow: {flow})"
 	);
