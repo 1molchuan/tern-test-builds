@@ -1,4 +1,4 @@
-//! The key row: one row of eight keys a phone keyboard lacks, riding it.
+//! The key row above the software keyboard (Settings › Keyboard › Key row).
 //!
 //! It's drawn at the window's foot, just over the software keyboard, while
 //! a pane's input has the keys ([`super::softkeys::key_row`]) on every
@@ -6,12 +6,11 @@
 //! iOS app, Android, or a window a scenario's `phone` made the phone
 //! client): in the phone shell's card, and in the window's own body where
 //! the shell is off (a phone on its side, a tablet), as the keyboard covers
-//! the foot there too ([`place_row`]). Eight caps, each 47pt wide in a 48pt
-//! bar, labelled in lowercase:
+//! the foot there too ([`place_row`]). The row scrolls horizontally when
+//! the selected caps don't fit.
 //!
-//! - Everywhere: `esc tab ctrl alt ← ↓ ↑ →`. The arrows edit a command line as
-//!   much as they move in a full-screen program (the alternate screen), so all
-//!   four stay; the keyboard types the shell's characters.
+//! - By default: `esc tab ctrl alt ← ↓ ↑ →`, Paste, Enter and Hide keyboard.
+//!   The arrows edit a command line as well as moving in a full-screen program.
 //! - Swiping up on an arrow presses its page key, as Termux's row does: `←`
 //!   Home, `↓` Page Down, `↑` Page Up, `→` End, each named small in its cap's
 //!   corner ([`slide`]); with ctrl or alt held the key goes with them. The
@@ -19,8 +18,8 @@
 //! - At a prompt a dim History clock in `↑`'s corner says that holding it .4s
 //!   opens History ([`history`]); a full-screen program or a chat has no
 //!   History, and the clock fades out.
-//! - ctrl latches for the next key: the other seven caps cross-fade outward
-//!   from it to the chords they make, named (`^C stop`, `^D eof`, `^R search`,
+//! - ctrl latches for the next key: caps cross-fade to the chords they
+//!   make, named (`^C stop`, `^D eof`, `^R search`,
 //!   `^L clear`, `^Z suspend`, `^A start`, `^E end`). Tapping one sends it; a
 //!   letter the keyboard types goes with Control too ([`text`]), as does a key
 //!   it sends ([`held_key`]). Either lets go of ctrl. A double tap locks it (a
@@ -36,7 +35,7 @@
 //!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
-//!   over the eight, a cap each, named by their keycaps (`⌃B %`, on PCs `Ctrl+B
+//!   over the built-ins, named by their keycaps (`⌃B %`, on PCs `Ctrl+B
 //!   %`): a tap presses the chords in turn ([`press_mine`]). The strip scrolls
 //!   sideways when they outgrow it.
 //!
@@ -62,6 +61,7 @@ use super::{
 	Tern, keymap, phone,
 	touch::{self, Haptic},
 };
+use crate::settings::RowKey;
 
 /// Whether this build draws the row: the iOS app and Android shrink the
 /// window above the software keyboard, so the row at its foot rides the
@@ -71,8 +71,8 @@ const DRAWN: bool = !cfg!(wasm);
 
 /// How long a finger rests on `↑` before History opens (ms).
 const HOLD_MS: f64 = 400.0;
-/// The ctrl cap's place in the row.
-const CTRL: usize = 2;
+/// Caps are indexed by identity, not visual order.
+const CTRL: usize = RowKey::Ctrl as usize;
 
 /// What a cap does when tapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +83,10 @@ enum Does {
 	Ctrl,
 	/// Holds Alt for the next key.
 	Alt,
+	/// Paste from the device clipboard.
+	Paste,
+	/// End typing in the focused pane.
+	HideKeyboard,
 }
 
 /// A cap: what it shows, its accessible name and what a tap does.
@@ -103,8 +107,8 @@ impl Face {
 	}
 }
 
-/// The row, in every layer: the four arrows after esc, tab, ctrl and alt.
-const ROW: [Face; 8] = [
+/// Faces by [`RowKey`] identity.
+const ROW: [Face; RowKey::ALL.len()] = [
 	Face::press("esc", "phone.extrakeys.key_escape", Key::Escape),
 	Face::press("tab", "phone.extrakeys.key_tab", Key::Tab),
 	Face { label: "ctrl", name: "phone.extrakeys.key_control", does: Does::Ctrl },
@@ -113,10 +117,18 @@ const ROW: [Face; 8] = [
 	Face::press("↓", "phone.extrakeys.key_down", Key::Down),
 	Face::press("↑", "phone.extrakeys.key_up", Key::Up),
 	Face::press("→", "phone.extrakeys.key_right", Key::Right),
+	Face { label: "", name: "phone.term_actions.paste", does: Does::Paste },
+	Face::press("", "phone.extrakeys.key_enter", Key::Enter),
+	Face { label: "", name: "phone.extrakeys.hide_keyboard", does: Does::HideKeyboard },
 ];
 
-/// `↑`'s place in the row: held at a prompt, it opens History.
-const UP: usize = 6;
+/// Settings names a key independently of its active layer and gestures.
+pub(super) fn key_name(key: RowKey) -> String {
+	crate::i18n::t(ROW[key as usize].name).into_owned()
+}
+
+/// Held at a prompt, `↑` opens History.
+const UP: usize = RowKey::Up as usize;
 
 /// How far a finger goes up from where it landed on an arrow before the
 /// arrow's page key presses (px): a third of a cap, past a tap's wobble.
@@ -135,7 +147,7 @@ struct Swipe {
 }
 
 /// Each cap's swipe up: the arrows' page keys, the same in every layer.
-const SWIPES: [Option<Swipe>; 8] = [
+const SWIPES: [Option<Swipe>; ROW.len()] = [
 	None,
 	None,
 	None,
@@ -144,6 +156,9 @@ const SWIPES: [Option<Swipe>; 8] = [
 	Some(Swipe { label: "pgdn", name: "phone.term_actions.key_pgdn", key: Key::PageDown }),
 	Some(Swipe { label: "pgup", name: "phone.term_actions.key_pgup", key: Key::PageUp }),
 	Some(Swipe { label: "end", name: "phone.term_actions.key_end", key: Key::End }),
+	None,
+	None,
+	None,
 ];
 
 /// A finger down on an arrow, which a swipe up turns into its page key.
@@ -166,7 +181,7 @@ struct Chord {
 }
 
 /// The ctrl layer, cap by cap (ctrl itself keeps its place).
-const CHORDS: [Option<Chord>; 8] = [
+const CHORDS: [Option<Chord>; ROW.len()] = [
 	Some(Chord { letter: 'c', name: "phone.extrakeys.stop" }),
 	Some(Chord { letter: 'd', name: "phone.extrakeys.eof" }),
 	None,
@@ -175,12 +190,15 @@ const CHORDS: [Option<Chord>; 8] = [
 	Some(Chord { letter: 'z', name: "phone.extrakeys.suspend" }),
 	Some(Chord { letter: 'a', name: "phone.extrakeys.chord_start" }),
 	Some(Chord { letter: 'e', name: "phone.extrakeys.chord_end" }),
+	None,
+	None,
+	None,
 ];
 
 /// The ctrl layer in a chat, named by what omp does with each chord: a new
 /// line in suspend's place (Return sends), and the shell's clear leaves, its
 /// cap's arrow going with Control.
-const CHAT_CHORDS: [Option<Chord>; 8] = [
+const CHAT_CHORDS: [Option<Chord>; ROW.len()] = [
 	Some(Chord { letter: 'c', name: "phone.extrakeys.clear" }),
 	Some(Chord { letter: 'd', name: "phone.extrakeys.chord_exit" }),
 	None,
@@ -189,6 +207,9 @@ const CHAT_CHORDS: [Option<Chord>; 8] = [
 	Some(Chord { letter: 'j', name: "phone.extrakeys.chord_newline" }),
 	Some(Chord { letter: 'a', name: "phone.extrakeys.chord_start" }),
 	Some(Chord { letter: 'e', name: "phone.extrakeys.chord_end" }),
+	None,
+	None,
+	None,
 ];
 
 /// The modifiers held for the next key.
@@ -243,11 +264,14 @@ pub struct ExtraKeys {
 	row:     NodeId,
 	/// The phone shell's card, where the row rides while the shell shows.
 	card:    NodeId,
-	/// Its caps, left to right.
-	caps:    [NodeId; 8],
+	/// The built-in strip and its current left-to-right order.
+	main:    NodeId,
+	order:   Vec<RowKey>,
+	/// Caps by key identity.
+	caps:    [NodeId; ROW.len()],
 	/// Each cap's chord, its letter (`.ek-cc`) and name (`.ek-cn`), where
 	/// either ctrl layer gives it one.
-	chords:  [Option<(NodeId, NodeId)>; 8],
+	chords:  [Option<(NodeId, NodeId)>; ROW.len()],
 	/// The strip of the user's own keys (`.ek-mine`).
 	strip:   NodeId,
 	/// The user's own keys, left to right.
@@ -283,18 +307,41 @@ pub fn mount(app: &mut Tern) {
 		<div id="tn-ph-keys" role="toolbar" aria-label={tr!("phone.extrakeys.terminal_keys")} hidden
 			on:pointerdown={|_, ev: &mut Event| ev.keep_focus()}/>
 	);
-	let mut caps = [row; 8];
-	let mut chords = [None; 8];
-	for (i, (cap, chord)) in caps.iter_mut().zip(&mut chords).enumerate() {
-		(*cap, *chord) = mount_cap(ui, row, i);
-	}
 	let strip = ui!(retain ui, row =>
 		<div class="ek-mine" role="group" aria-label={tr!("phone.extrakeys.your_keys")} hidden/>
 	);
+	let main = ui.create(Tag::Div);
+	ui.add_class(main, "ek-main");
+	ui.append(row, main);
+	let mut caps = [row; ROW.len()];
+	let mut chords = [None; ROW.len()];
+	for (i, (cap, chord)) in caps.iter_mut().zip(&mut chords).enumerate() {
+		(*cap, *chord) = mount_cap(ui, main, i);
+	}
 	ui.on_capture_event(body, EventKind::KeyDown, held_key);
 	app.phone_ui.softkeys.extra =
-		ExtraKeys { row, card, caps, chords, strip, ..ExtraKeys::default() };
+		ExtraKeys { row, card, main, caps, chords, strip, ..ExtraKeys::default() };
+	sync_order(app);
 	paint(app);
+}
+
+/// Move existing caps so gestures and modifier layers travel with each key.
+fn sync_order(app: &mut Tern) {
+	let order = &app.session.settings.key_row;
+	let extra = &mut app.phone_ui.softkeys.extra;
+	if extra.order == *order {
+		return;
+	}
+	extra.order.clone_from(order);
+	app.ui.set_scroll(extra.main, 0.0, 0.0);
+	extra.look.held = Held::default();
+	extra.look.locked = false;
+	for key in RowKey::ALL {
+		app.ui.set_attr(extra.caps[key as usize], "hidden", !order.contains(&key));
+	}
+	for &key in order {
+		app.ui.append(extra.main, extra.caps[key as usize]);
+	}
 }
 
 /// Mounts cap `i` into `row`: its face, its chord, `↑`'s History glyph,
@@ -312,7 +359,6 @@ fn mount_cap(ui: &mut Document, row: NodeId, i: usize) -> (NodeId, Option<(NodeI
 			}}/>
 	);
 	ui.on_event(cap, EventKind::PointerDown, move |doc, ev: &mut Event| {
-		ev.prevent();
 		if SWIPES[i].is_some() {
 			doc.set_state(row, Finger { cap: i, y: ev.y });
 		} else {
@@ -362,6 +408,18 @@ fn mount_cap(ui: &mut Document, row: NodeId, i: usize) -> (NodeId, Option<(NodeI
 	}
 	let label = ui.create(Tag::Span);
 	ui.append(cap, label);
+	let icon = match face.does {
+		Does::Paste => Some(Icon::Clipboard),
+		Does::Press(Key::Enter) => Some(Icon::CornerDownLeft),
+		Does::HideKeyboard => Some(Icon::Keyboard),
+		_ => None,
+	};
+	if let Some(icon) = icon {
+		ui.add_class(cap, "ek-nc");
+		ui.add_class(label, "ek-l");
+		stencil_kit::decorative_icon(ui, icon, label);
+		return (cap, None);
+	}
 	ui!(patch ui, label =>
 		<span class="ek-l"><span class="ek-f">{face.label}</span></span>
 	);
@@ -407,6 +465,7 @@ pub fn sync(app: &mut Tern, typing: bool, chat: bool) {
 	if !DRAWN {
 		return;
 	}
+	sync_order(app);
 	sync_mine(app);
 	place_row(app);
 	let shown = typing && super::softkeys::key_row(app);
@@ -417,7 +476,7 @@ pub fn sync(app: &mut Tern, typing: bool, chat: bool) {
 		let panel = app.regions.panel;
 		app.ui.toggle_class(panel, "ph-keys", shown);
 		if !shown {
-			app.ui.take_state::<Finger>(row);
+			app.ui.take_state::<Finger>(app.phone_ui.softkeys.extra.main);
 			cancel_hold(app);
 			let look = &mut app.phone_ui.softkeys.extra.look;
 			look.held = Held::default();
@@ -575,6 +634,7 @@ pub fn state(app: &Tern) -> Value {
 		"shown": extra.shown,
 		"layer": layer,
 		"mine": mine,
+		"order": extra.order,
 		"ctrl": look.held.ctrl,
 		"locked": look.locked,
 		"alt": look.held.alt,
@@ -605,6 +665,11 @@ fn tap(app: &mut Tern, i: usize, clicks: u32) {
 	let look = app.phone_ui.softkeys.extra.look;
 	match does(look, i) {
 		Does::Ctrl => ctrl(app, clicks),
+		Does::Paste => {
+			let_go(app);
+			super::commands::Command::Paste.run(app);
+		},
+		Does::HideKeyboard => super::softkeys::resume(app, false),
 		Does::Alt => {
 			app.phone_ui.softkeys.extra.look.held.alt = !look.held.alt;
 			paint(app);
@@ -653,9 +718,8 @@ fn history(app: &mut Tern) {
 	super::term_history::open(app);
 }
 
-/// A finger (or the mouse) went down on cap `i`: the row claims the press
-/// (no context menu, no pan), an arrow waits for a swipe up, and `↑` at a
-/// prompt starts its hold.
+/// A finger went down on cap `i`: an arrow waits for a swipe up, and `↑`
+/// at a prompt starts its hold. A sideways pan cancels the press.
 fn down(app: &mut Tern, i: usize) {
 	cancel_hold(app);
 	let look = app.phone_ui.softkeys.extra.look;
@@ -902,8 +966,6 @@ mod tests {
 	/// a prompt holds for History.
 	#[test]
 	fn every_layer_gets_the_four_arrows() {
-		let labels: Vec<&str> = ROW.iter().map(|f| f.label).collect();
-		assert_eq!(labels.join(" "), "esc tab ctrl alt ← ↓ ↑ →");
 		let looks = [Look::default(), Look { full: true, ..Look::default() }, Look {
 			chat: true,
 			..Look::default()
@@ -922,6 +984,40 @@ mod tests {
 		assert_eq!(label(looks[1], UP), "Up, swipe up for Page up");
 		assert_eq!(label(looks[2], 4), "Left, swipe up for Home");
 		assert!((0..8).all(|i| !history_on(looks[1], i) && !history_on(looks[2], i)));
+	}
+
+	#[test]
+	#[cfg(native)]
+	fn reordered_key_row_pastes_then_dismisses_without_typing() {
+		use std::path::PathBuf;
+
+		use crate::{session::Session, settings::Settings, view::Paste};
+
+		let settings = Settings {
+			key_row: vec![RowKey::Paste, RowKey::HideKeyboard],
+			..Settings::default()
+		};
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(390.0, 844.0, 1.0);
+		phone::Script::Phone(None).run(&mut app).expect("phone");
+		app.render();
+		let id = app.session.focus_id().expect("a pane");
+		let input = app.stage.grid(&app.ui, id).expect("grid").input();
+		app.ui.focus(input);
+		super::super::softkeys::resume(&mut app, true);
+		app.render();
+		let keys = app.ui.query_all(".ek-main > .ek-k:not([hidden])").expect("caps");
+		let [paste, hide] = keys[..] else {
+			panic!("expected only two keys");
+		};
+		app.ui.click(paste);
+		app.drain_deferred();
+		assert_eq!(app.input.paste.take(), Some(Paste::Pane));
+		assert_eq!(app.ui.focused(), Some(input));
+		app.ui.click(hide);
+		app.drain_deferred();
+		assert!(!app.phone_ui.softkeys.extra.shown);
+		assert_ne!(app.ui.focused(), Some(input));
 	}
 
 	/// Swiping up on an arrow presses its page key at a prompt and in a
@@ -1133,7 +1229,7 @@ mod tests {
 		tap(&mut app, CTRL, 1);
 		assert!(text(&mut app, "e"), "the keyboard's letter goes as ^E");
 		tap(&mut app, 3, 1);
-		stroke(&mut app, Key::Enter, Modifiers::default());
+		tap(&mut app, RowKey::Enter as usize, 1);
 		app.drain_deferred();
 		tap(&mut app, 0, 1);
 		assert_eq!(*seen.borrow(), [

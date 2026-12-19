@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn key_row_preserves_order_and_ignores_unknown_and_duplicate_keys() {
+	let row = serde_json::json!({"key_row":["paste","ctrl","paste",null,"other","hide_keyboard","enter"]});
+	let settings: Settings = serde_json::from_value(row).expect("a partial key row");
+	assert_eq!(settings.key_row, [RowKey::Paste, RowKey::Ctrl, RowKey::HideKeyboard, RowKey::Enter]);
+	assert_eq!(
+		settings.changes().expect("settings diff"),
+		serde_json::json!({"key_row":["paste","ctrl","hide_keyboard","enter"]})
+	);
+}
+
+#[test]
+fn key_row_missing_or_unusable_restores_the_built_in_keys() {
+	for json in [r#"{}"#, r#"{"key_row":[]}"#, r#"{"key_row":["other"]}"#, r#"{"key_row":false}"#] {
+		let settings: Settings = serde_json::from_str(json).expect("settings still load");
+		assert_eq!(settings.key_row, RowKey::ALL);
+		assert!(settings.changes().expect("settings diff").get("key_row").is_none());
+	}
+}
+
+#[test]
 fn hibernate_defaults_partial_override_and_clamp() {
 	let defaults = HibernateSettings::default();
 	assert_eq!(

@@ -33,6 +33,20 @@ The palette also changes the look directly: **Change theme…** ⌃⌘T
 **Decrease font size** ⌘- (Ctrl+Shift+-) and **Reset font size** ⌘0
 (Ctrl+Shift+Backspace).
 
+## Mobile key row
+
+In the iOS and Android apps, swipe sideways above the keyboard to reach
+more keys, including Paste, Enter and Hide keyboard. In **Settings ›
+Keyboard › Key row**, use the arrows to reorder keys, × to remove one
+and + to put it back. The order stays on this device. Swipe up on an
+arrow key to use Home, Page Down, Page Up or End.
+
+The `key_row` setting lists the keys from left to right. Its default is
+`["esc", "tab", "ctrl", "alt", "left", "down", "up", "right", "paste", "enter", "hide_keyboard"]`.
+**Your keys** (`extra_keys`) adds a separate row of shortcuts above them:
+separate shortcuts with spaces and steps of a sequence with `>`, for
+example `ctrl+alt+delete ctrl+b>%`.
+
 ## Changing shortcuts
 
 Settings › Keyboard lists every shortcut by area. Hover a command: **+**

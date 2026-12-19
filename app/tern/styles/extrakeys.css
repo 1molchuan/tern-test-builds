@@ -1,8 +1,8 @@
-/* The key row (html.tn-touch, view/extrakeys.rs): eight caps just over the
+/* The key row (html.tn-touch, view/extrakeys.rs): caps just over the
    software keyboard while a terminal or a chat's composer has the keys,
    the pane stopping above them, in the phone shell's card or, with the
    shell off (a phone on its side, a tablet), at the window's foot. Each cap
-   is 47pt wide in a 48pt bar and 44pt tall, labelled in lowercase sans;
+   is 44–52pt wide in a 48pt bar and 44pt tall, labelled in lowercase sans;
    an arrow's top-left corner names the page key a swipe up on it presses;
    at a prompt a dim History clock marks ↑, fading .2s away in a
    full-screen program or a chat (#tn-ph-keys.ek-full). A cap tints the
@@ -10,11 +10,10 @@
    keyboard's own keys.
 
    A cap stacks its face (.ek-l) and .ek-c, the chord ctrl makes of it.
-   Latching ctrl (#tn-ph-keys.ek-chords) cross-fades the other seven to
-   their chords in 150ms, staggered 15ms outward from ctrl; ctrl fills with
-   the accent (snappy) and draws a lock glyph once locked. The user's own
-   keys (.ek-mine, html.ek-two) ride a second row over the eight, scrolling
-   sideways when they outgrow it. */
+   Latching ctrl (#tn-ph-keys.ek-chords) cross-fades caps to their chords;
+   ctrl fills with the accent and draws a lock glyph once locked. The
+   user's keys (.ek-mine, html.ek-two) ride above the built-ins. Either
+   strip scrolls sideways when its keys outgrow it. */
 
 @layer defaults;
 
@@ -27,35 +26,23 @@
 		right: 0;
 		bottom: 0;
 		height: var(--ek-bar);
-		display: grid;
-		/* as wide as a phone's keys share it, at most 52pt: a foldable opened
-		   up (the phone shell up to 960 wide) centers the group */
-		grid-template-columns: repeat(8, minmax(0, 52px));
-		justify-content: center;
-		gap: 1px;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 4px;
 		padding: 2px 3px;
 		background: var(--bg-2);
 		box-shadow: 0 -1px 0 var(--l2);
 		&[hidden] {
 			display: none;
 		}
-		> .ek-k {
-			touch-action: none;
-		}
 	}
-	/* two rows: the user's keys over the eight */
-	&.ek-two {
-		#tn-ph-keys {
-			grid-template-rows: 44px 44px;
-			row-gap: 4px;
-			> .ek-k {
-				grid-row: 2;
-			}
-		}
-	}
+	.ek-main,
 	.ek-mine {
-		grid-row: 1;
-		grid-column: 1 / -1;
+		width: max-content;
+		max-width: 100%;
+		height: 44px;
+		flex: none;
 		display: flex;
 		gap: 1px;
 		min-width: 0;
@@ -64,6 +51,19 @@
 		touch-action: pan-x;
 		&[hidden] {
 			display: none;
+		}
+	}
+	.ek-main > .ek-k {
+		width: 52px;
+		min-width: 44px;
+		flex: 0 1 52px;
+		touch-action: pan-x;
+		&[hidden] {
+			display: none;
+		}
+		.ico {
+			width: 18px;
+			height: 18px;
 		}
 	}
 	.ek-k.ek-u {
@@ -168,35 +168,6 @@
 			opacity: 0;
 		}
 	}
-	/* outward from ctrl, the third cap */
-	#tn-ph-keys .ek-k {
-		&:nth-child(1),
-		&:nth-child(5) {
-			.ek-l,
-			.ek-c {
-				transition-delay: 15ms;
-			}
-		}
-		&:nth-child(6) {
-			.ek-l,
-			.ek-c {
-				transition-delay: 30ms;
-			}
-		}
-		&:nth-child(7) {
-			.ek-l,
-			.ek-c {
-				transition-delay: 45ms;
-			}
-		}
-		&:nth-child(8) {
-			.ek-l,
-			.ek-c {
-				transition-delay: 60ms;
-			}
-		}
-	}
-
 	/* ---------- ctrl: latched, it fills with the accent and underlines;
 	   locked, it shows the lock */
 	.ek-ctl {

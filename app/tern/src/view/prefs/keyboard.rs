@@ -36,10 +36,10 @@ use stencil_kit::{
 use stencil_ui::{Document, Key, KeyPress, Modifiers, Shortcut, Tag, ui};
 use tern_icons::Icon;
 
-use super::TernPrefsModel;
+use super::{At, TernPrefsModel};
 use crate::{
 	layout::Dir,
-	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle, Settings},
+	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle, RowKey, Settings},
 	view::{
 		commands::Command,
 		keymap::{self, Action, Keymap},
@@ -476,9 +476,8 @@ fn quick_terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMo
 	);
 }
 
-/// Key row (touch clients): keys of your own on the row over the software
-/// keyboard, spelled as `keybinds` spells keys, a space between two; a
-/// key that names none is left off the row, and the hint says why.
+/// Touch clients: the built-in row in screen order, then any keys left
+/// off it. Custom chords and sequences have a strip of their own.
 fn key_row(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.keyboard.key_row"));
 	let settings = &model.settings;
@@ -505,6 +504,43 @@ fn key_row(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.extra_keys.join(" "),
 		|s, v| s.extra_keys = v.split_whitespace().map(str::to_owned).collect(),
 	);
+	let keys = &model.settings.key_row;
+	let list = kit::EditableList::mount(doc, sec, RowKey::ALL.len(), "");
+	let available = RowKey::ALL.iter().filter(|key| !keys.contains(key));
+	for (i, &key) in keys.iter().chain(available).enumerate() {
+		let row = list.row(doc, "pf-row-key");
+		let name = crate::view::extrakeys::key_name(key);
+		ui!(retain doc, row => <span>{name.clone()}</span>);
+		let mut action = |icon: Icon, title: &str, edit: fn(&mut Vec<RowKey>, usize, RowKey)| {
+			kit::EditableList::action(
+				doc,
+				row,
+				icon,
+				title,
+				&format!("{title}: {name}"),
+				move |doc| {
+					super::with_model(doc, prefs, |model| edit(&mut model.settings.key_row, i, key));
+					kit::refresh(doc, prefs);
+					kit::save_with::<TernPrefsModel>(doc, prefs, At::Client);
+				},
+			);
+		};
+		if i >= keys.len() {
+			action(Icon::Plus, &tr!("prefs.databases.add"), |keys, _, key| keys.push(key));
+			continue;
+		}
+		if i > 0 {
+			action(Icon::ChevUp, &tr!("prefs.databases.move_up"), |keys, i, _| keys.swap(i, i - 1));
+		}
+		if i + 1 < keys.len() {
+			action(Icon::Chev, &tr!("prefs.databases.move_down"), |keys, i, _| keys.swap(i, i + 1));
+		}
+		if keys.len() > 1 {
+			action(Icon::X, &tr!("prefs.databases.remove"), |keys, i, _| {
+				keys.remove(i);
+			});
+		}
+	}
 }
 
 /// Input method: whether input methods (IME) compose in terminals and in

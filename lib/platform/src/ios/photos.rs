@@ -29,6 +29,9 @@ unsafe extern "C" {}
 /// `PHPickerConfigurationAssetRepresentationModeCompatible`: the picker
 /// transcodes what other apps may not read (HEIC photos to JPEG).
 const COMPATIBLE: isize = 2;
+/// `PHPickerConfigurationSelectionOrdered`: number the selections and
+/// deliver the results in tap order, not library order.
+const ORDERED: isize = 1;
 
 extern_protocol!(
 	/// `PHPickerViewControllerDelegate`.
@@ -103,6 +106,9 @@ pub fn open(
 		let filter: Retained<AnyObject> = msg_send![filter_class, imagesFilter];
 		let _: () = msg_send![&*config, setFilter: &*filter];
 		let _: () = msg_send![&*config, setSelectionLimit: isize::from(!dialog.multiple)];
+		if dialog.multiple {
+			let _: () = msg_send![&*config, setSelection: ORDERED];
+		}
 		let _: () = msg_send![&*config, setPreferredAssetRepresentationMode: COMPATIBLE];
 		let picker: Allocated<AnyObject> = msg_send![picker_class, alloc];
 		msg_send![picker, initWithConfiguration: &*config]

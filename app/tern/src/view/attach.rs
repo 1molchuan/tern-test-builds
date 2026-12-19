@@ -64,9 +64,7 @@ pub fn menu(app: &mut Tern, pane: u64, _anchor: NodeId) {
 	pick(app, pane, PickSource::Photos);
 }
 
-/// Asks `source`'s picker for what to attach to pane `pane`'s prompt: one
-/// picture from the photo library or the camera, any files from the file
-/// picker.
+/// Asks for photos, a camera shot or files for pane `pane`'s prompt.
 fn pick(app: &mut Tern, pane: u64, source: PickSource) {
 	let pictures = || FileFilter {
 		name:       tr!("stage.attach.images").into_owned(),
@@ -87,6 +85,7 @@ fn pick(app: &mut Tern, pane: u64, source: PickSource) {
 			title: Some(tr!("stage.attach.attach_image").into_owned()),
 			button: Some(tr!("stage.attach.attach").into_owned()),
 			filters: vec![pictures()],
+			multiple: source == PickSource::Photos,
 			source,
 			..OpenDialog::default()
 		},
@@ -118,34 +117,38 @@ pub fn shared(app: &mut Tern, pane: u64, paths: &[PathBuf]) {
 	attach(app, pane, PickSource::Files, paths, &[]);
 }
 
-/// Attaches what `source` handed over to pane `pane`'s prompt. One picture
-/// alone goes as a pasted image; anything else from the file picker goes as
-/// files ([`files`]), and the photo library's or the camera's says it is no
-/// picture programs read.
+/// A photo selection is an ordered series of pastes, not alternative
+/// clipboard flavors of one image. A file selection stays a single drop.
 fn attach(app: &mut Tern, pane: u64, source: PickSource, paths: &[PathBuf], blobs: &[Blob]) {
-	// One item alone: its name, and its type and bytes when it is a picture.
-	let one: Option<(String, PictureRead<'_>)> = match (blobs, paths) {
-		// Canceled.
-		([], []) => return,
-		([blob], []) => {
-			let picture = sniff_picture(&blob.bytes).map(|kind| (kind.mime(), blob.bytes.to_vec()));
-			Some((blob.name.clone(), Ok(picture)))
-		},
-		#[cfg(native)]
-		([], [path]) => Some((super::upload::name_of(path), picture_at(path))),
-		_ => None,
-	};
-	match one {
-		Some((_, Ok(Some((mime, bytes))))) => {
+	if paths.is_empty() && blobs.is_empty() {
+		return;
+	}
+	if source == PickSource::Files && paths.len() + blobs.len() > 1 {
+		return files(app, pane, paths, blobs);
+	}
+	let mut attached = false;
+	let mut paste = |name: &str, picture: PictureRead<'_>| match picture {
+		Ok(Some((mime, bytes))) => {
 			tracing::debug!(pane, mime, bytes = bytes.len(), "picture attached");
 			app.paste_into(pane, "", vec![(String::from(mime), bytes)]);
-			super::touch::haptic(app, Haptic::Success);
+			attached = true;
 		},
-		Some((name, Err(why))) => failed(app, &name, &why.to_string()),
-		Some((name, Ok(None))) if source != PickSource::Files => {
-			failed(app, &name, &tr!("stage.attach.unsupported_picture"));
+		Err(why) => failed(app, name, &why.to_string()),
+		Ok(None) if source != PickSource::Files => {
+			failed(app, name, &tr!("stage.attach.unsupported_picture"));
 		},
-		_ => files(app, pane, paths, blobs),
+		Ok(None) => files(app, pane, paths, blobs),
+	};
+	for blob in blobs {
+		let picture = sniff_picture(&blob.bytes).map(|kind| (kind.mime(), blob.bytes.to_vec()));
+		paste(&blob.name, Ok(picture));
+	}
+	#[cfg(native)]
+	for path in paths {
+		paste(&super::upload::name_of(path), picture_at(path));
+	}
+	if attached {
+		super::touch::haptic(app, Haptic::Success);
 	}
 }
 

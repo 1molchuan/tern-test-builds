@@ -18,6 +18,11 @@ versions (`src/changelog.rs`).
 - **Pane hibernation** (experimental, off by default): turn on Settings › Agents › Hibernate idle panes and idle resumable panes sleep to free memory, waking on input; `tern hibernate`/`tern wake`
 - AI usage widgets show Stencil's omp pass 5-hour and weekly limits, and usage cards name your Claude and Stencil plans
 
+#### iOS & Android
+
+- On iOS, pick several photos at once and they attach in the order you picked them
+- **Customizable key row**: Paste, Enter and Hide keyboard join the keys above the keyboard; reorder or remove them in Settings › Keyboard › Key row
+
 ### Changed
 
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did

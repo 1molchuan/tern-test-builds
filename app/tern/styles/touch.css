@@ -166,12 +166,26 @@
 	}
 	}
 }
-/* the tablet's key row (no phone shell): a centered group of caps, not
-   stretched */
-@scope (:root.tn-touch:not(.tn-phone)) {
-	:scope:is(html) #tn-ph-keys {
-		grid-template-columns: repeat(8, 52px);
-		justify-content: center;
+/* Key row editor: always show the list's actions, including on a tablet
+   with no pointer to reveal them. */
+@scope (:root.tn-touch) {
+	.pf-item.pf-row-key {
+		height: 48px;
+		gap: 0;
+		font-size: 15px;
+		> span {
+			flex: 1;
+			min-width: 0;
+		}
+		.icon-btn {
+			width: 44px;
+			height: 44px;
+			opacity: 1;
+			.ico {
+				width: 18px;
+				height: 18px;
+			}
+		}
 	}
 }
 /* the iPad's tab bar (no phone shell; html.tn-desk keeps the desktop's):

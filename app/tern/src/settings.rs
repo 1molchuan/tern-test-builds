@@ -400,6 +400,71 @@ pub enum CrossSessionClick {
 	Stay,
 }
 
+/// Built-in keys above a touch keyboard. Their identities don't change
+/// when their places do (including the arrows' swipe and hold actions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowKey {
+	/// Escape.
+	Esc,
+	/// Tab.
+	Tab,
+	/// Latch or lock Control.
+	Ctrl,
+	/// Latch Alt.
+	Alt,
+	/// Left, or Home on a swipe.
+	Left,
+	/// Down, or Page Down on a swipe.
+	Down,
+	/// Up, or Page Up on a swipe.
+	Up,
+	/// Right, or End on a swipe.
+	Right,
+	/// Paste from the device clipboard.
+	Paste,
+	/// Press Return.
+	Enter,
+	/// Dismiss the software keyboard.
+	HideKeyboard,
+}
+
+impl RowKey {
+	/// The default order, also the inventory offered in Settings.
+	pub const ALL: [Self; 11] = [
+		Self::Esc,
+		Self::Tab,
+		Self::Ctrl,
+		Self::Alt,
+		Self::Left,
+		Self::Down,
+		Self::Up,
+		Self::Right,
+		Self::Paste,
+		Self::Enter,
+		Self::HideKeyboard,
+	];
+}
+
+/// Keep the first occurrence of each known key; a row without a single
+/// usable key gets the defaults rather than hiding the controls.
+fn key_row_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<RowKey>, D::Error> {
+	let mut keys = Vec::new();
+	if let Value::Array(values) = Value::deserialize(d)? {
+		for value in values {
+			if let Ok(key) = RowKey::deserialize(value)
+				&& !keys.contains(&key)
+			{
+				keys.push(key);
+			}
+		}
+	}
+	if keys.is_empty() {
+		keys.extend(RowKey::ALL);
+	}
+	Ok(keys)
+}
+
 /// Everything Tern remembers between launches; each field's `#[side]` says
 /// which machine it applies on in a remote tab ([`side`]: the window's
 /// unless marked).
@@ -1061,6 +1126,9 @@ pub struct Settings {
 	pub terminal_ime:            bool = TERMINAL_IME,
 	/// The same for file blocks' editors (code, text and Markdown).
 	pub editor_ime:              bool = true,
+	/// Built-in keys above this device's software keyboard, left to right.
+	#[serde(deserialize_with = "key_row_lenient")]
+	pub key_row:                 Vec<RowKey> = RowKey::ALL.to_vec(),
 	/// Keys of your own on the phone's key row, a cap each, spelled like a
 	/// `keybinds` key: a chord (`ctrl+alt+delete`) or a sequence pressed in
 	/// turn (`ctrl+b>%`). Empty (the default): the row's own keys alone.
