@@ -568,10 +568,9 @@
 		font-size: 0.9em;
 		color: var(--t4);
 	}
+	/* its ink and underline color: surface.css, as a rendered link's */
 	.sf-editor.markdown .md-link {
-		color: var(--omp-mdLink, var(--accent-ink));
-		text-decoration: underline;
-		text-decoration-color: var(--accent-ring);
+		text-decoration-line: underline;
 	}
 	.sf-editor.markdown :is(.md-h1, .md-h2, .md-h3, .md-h4) {
 		font-weight: 650;

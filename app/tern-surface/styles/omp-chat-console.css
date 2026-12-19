@@ -818,13 +818,6 @@
 	:scope.sf-main .sf-md > .md:first-child > :is(h1, h2, h3, h4):first-child {
 		margin-top: 0;
 	}
-	:scope .sf-md .md a {
-		color: var(--omp-mdLink, var(--accent-ink));
-		text-decoration-color: var(--accent-ring);
-	}
-	:scope .sf-md .md a:hover {
-		text-decoration-color: var(--omp-mdLink, var(--accent-ink));
-	}
 	:scope .sf-md .md strong {
 		color: var(--t1);
 	}

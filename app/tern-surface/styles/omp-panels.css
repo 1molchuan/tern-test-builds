@@ -3914,7 +3914,7 @@
 				margin-bottom: 0;
 			}
 			.md a {
-				text-decoration-color: var(--accent-border);
+				text-decoration-color: rgb(from var(--sf-link) r g b/22%);
 			}
 		}
 		.sf-text[data-role='omp.btw.pending'] {

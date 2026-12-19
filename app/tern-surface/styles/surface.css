@@ -510,7 +510,7 @@
 	}
 	.sf-link:hover {
 		text-decoration: underline;
-		text-decoration-color: var(--accent-ring);
+		text-decoration-color: rgb(from var(--sf-c-link) r g b/40%);
 	}
 	.sf-t-del {
 		color: var(--sf-c-del);
@@ -1673,8 +1673,16 @@
 	.sf-region .tk-deleted {
 		color: var(--sf-c-error);
 	}
-	.sf-region .md a {
-		color: var(--omp-mdLink, var(--accent-ink));
+	/* a link wears the theme's link ink (omp's mdLink) and underlines in a faint line of that ink,
+	   never the accent: a theme may hue the two apart (celestial: a pink accent, cyan links) */
+	.sf-region .md a,
+	.sf-editor.markdown .md-link {
+		--sf-link: var(--omp-mdLink, var(--accent-ink));
+		color: var(--sf-link);
+		text-decoration-color: rgb(from var(--sf-link) r g b/40%);
+	}
+	.sf-region .md a:hover {
+		text-decoration-color: var(--sf-link);
 	}
 	.sf-region .md :not(pre) > code {
 		color: var(--omp-mdCode, var(--t1));

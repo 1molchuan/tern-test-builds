@@ -194,6 +194,7 @@ versions (`src/changelog.rs`).
 - In the Spine chat style with a translucent material, command menus, omp's panels, pickers and settings showed the chat sharp through them
 - Commenting on a plan scrolled it back to the section last picked in its Contents
 - With Bring to the middle on, an agent waiting on you could take the keys while you typed in a file, page or other field
+- Links in chats were underlined in the theme's accent color instead of their own, such as red under cyan links in Celestial
 
 #### Tabs
 
