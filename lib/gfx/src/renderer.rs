@@ -801,7 +801,8 @@ pub struct Shared {
 	/// Counter of planned frames (window frames and side renders).
 	pub(crate) frame:            u64,
 	pub(crate) max_dim:          u32,
-	/// Keep llvmpipe's sampler specialization stable across target resizes.
+	/// Keep OpenGL's llvmpipe sampler specialization stable across target
+	/// resizes.
 	pub(crate) avoid_pot:        bool,
 	/// Edge coverage slope of [`Op::Pass`] draws ([`Globals::edge`]): MSAA
 	/// narrows it to the sample spacing, anti-aliasing off makes it a step.
@@ -1228,31 +1229,6 @@ impl<'a> Spec<'a> {
 			alpha_to_coverage: false,
 		}
 	}
-}
-
-/// Append in registration order, built at once where the API builds
-/// pipelines in parallel ([`Caps::parallel_pipelines`]). Each paint includes
-/// the entire primitive shader, so serial compiles (seconds of FXC on
-/// Direct3D 11, the shader compiler service on a cold Metal cache) would add
-/// all their times to the frame that registers them.
-fn extend_custom<T: Send>(
-	device: &gpu::Device,
-	pipelines: &mut Vec<Option<gpu::Pipeline>>,
-	kinds: Vec<T>,
-	build: impl Fn(&gpu::Device, T) -> gpu::Pipeline + gpu::Threaded,
-) {
-	#[cfg(native)]
-	if kinds.len() > 1 && device.caps().parallel_pipelines {
-		let start = pipelines.len();
-		pipelines.resize(start + kinds.len(), None);
-		stencil_thread::fan_out(
-			stencil_thread::Qos::Interactive,
-			pipelines[start..].iter_mut().zip(kinds),
-			|(slot, kind)| *slot = Some(build(device, kind)),
-		);
-		return;
-	}
-	pipelines.extend(kinds.into_iter().map(|kind| Some(build(device, kind))));
 }
 
 impl Pipelines {
@@ -2205,14 +2181,14 @@ impl Pipelines {
 }
 
 /// llvmpipe JITs native code on the first draw, separately for each blend
-/// state. Linking programs ahead of time doesn't avoid compiling every arm of
-/// the general shaders. Keep the common first-frame draws on smaller stages.
+/// state. Neither linking GL programs nor creating Vulkan pipelines avoids
+/// that cost. Keep common first-frame draws on smaller stages.
 #[derive(Clone, Debug)]
 struct CompactRaster {
 	fill:       gpu::Pipeline,
 	shape:      gpu::Pipeline,
 	path:       gpu::Pipeline,
-	paints:     Vec<gpu::Pipeline>,
+	paints:     Vec<Option<gpu::Pipeline>>,
 	composites: [(BlendMode, gpu::Pipeline); 7],
 }
 
@@ -2231,15 +2207,19 @@ impl CompactRaster {
 		path.label = "stencil solid path";
 		path.fragment = "fs_solid_path";
 		let [fill, shape, path] = device.pipelines([painted.desc(), shape, path]);
-		let composites = blends.map(|(mode, spec)| {
+		let descs = blends.map(|(mode, spec)| {
 			let mut desc = flat.desc();
+			desc.label = spec.label;
 			desc.blend = spec.blend;
 			if matches!(mode, BlendMode::Normal | BlendMode::DestinationOut) {
 				desc.constants =
 					&[("RETAINED_PATHS", 0.0), ("SHAPE_CLIPS", 0.0), ("LOCAL_SHAPES", 1.0)];
 			}
-			(mode, device.pipeline(&desc))
+			desc
 		});
+		let mut built = device.pipelines(descs).into_iter();
+		let composites =
+			blends.map(|(mode, _)| (mode, built.next().expect("one pipeline per blend")));
 		Self { fill, shape, path, composites, paints: Vec::new() }
 	}
 
@@ -2587,21 +2567,39 @@ impl Raster {
 		}
 		let samples = self.samples;
 		let format = self.format;
-		self.paints.truncate(built_from);
-		if let Some(compact) = &mut self.compact {
-			for (label, wgsl) in paints {
-				let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples);
-				let full = Spec::paint(label, main_layout, &module, format, samples);
-				let fill = Spec { fs: "fs_painted_fill", pathless: true, ..full };
-				let [full, fill] = device.pipelines([full.desc(), fill.desc()]);
-				self.paints.push(Some(full));
-				compact.paints.push(fill);
-			}
-		} else {
-			extend_custom(device, &mut self.paints, paints, |device, (label, wgsl)| {
-				let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples);
-				device.pipeline(&Spec::paint(label, main_layout, &module, format, samples).desc())
+		let end = built_from + paints.len();
+		self.paints.resize(end, None);
+		let mut fills = self.compact.as_mut().map_or_default(|compact| {
+			compact.paints.resize(end, None);
+			compact.paints[built_from..].iter_mut()
+		});
+		// Pair each registration with both of its slots before dispatching.
+		// On Vulkan building even a few paints serially can dominate startup.
+		let jobs = self.paints[built_from..]
+			.iter_mut()
+			.zip(paints)
+			.map(|(slot, (label, wgsl))| {
+				let fill = fills.next();
+				move || {
+					let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples);
+					let spec = Spec::paint(label, main_layout, &module, format, samples);
+					*slot = Some(if let Some(fill) = fill {
+						let compact = Spec { fs: "fs_painted_fill", pathless: true, ..spec };
+						let [full, small] = device.pipelines([spec.desc(), compact.desc()]);
+						*fill = Some(small);
+						full
+					} else {
+						device.pipeline(&spec.desc())
+					});
+				}
 			});
+		#[cfg(native)]
+		if jobs.len() > 1 && device.caps().parallel_pipelines {
+			stencil_thread::fan_out(stencil_thread::Qos::Interactive, jobs, |build| build());
+			return;
+		}
+		for build in jobs {
+			build();
 		}
 	}
 
@@ -2612,7 +2610,9 @@ impl Raster {
 			Pipe::ShapeFill => &self.compact.as_ref().unwrap().shape,
 			Pipe::SolidPath => &self.compact.as_ref().unwrap().path,
 			Pipe::PaintedFill(None) => &self.compact.as_ref().unwrap().fill,
-			Pipe::PaintedFill(Some(kind)) => &self.compact.as_ref().unwrap().paints[kind.slot()],
+			Pipe::PaintedFill(Some(kind)) => self.compact.as_ref().unwrap().paints[kind.slot()]
+				.as_ref()
+				.expect("registered compact paint"),
 			Pipe::CompactComp(mode) => self.compact.as_ref().unwrap().composite(mode),
 			Pipe::CompPathless => &self.comp_pathless,
 			Pipe::CompBlit => &self.comp_blit,
@@ -3116,7 +3116,7 @@ impl Renderer {
 			drawn: HashMap::default(),
 			frame: 0,
 			max_dim: device.caps().max_texture_size,
-			avoid_pot: device.info().is_llvmpipe(),
+			avoid_pot: gpu.api().is_gl() && device.info().is_llvmpipe(),
 			edge: 1.0,
 			pixel_edge: 1.0,
 			split,

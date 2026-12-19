@@ -842,9 +842,17 @@ pub struct AdapterInfo {
 }
 
 impl AdapterInfo {
-	/// Mesa's LLVM software OpenGL renderer, distinct from Vulkan's lavapipe.
+	/// Mesa's LLVM rasterizer. Its Vulkan frontend (lavapipe) normally
+	/// reports the same device name as OpenGL: `llvmpipe (LLVM …)`.
 	pub(crate) fn is_llvmpipe(&self) -> bool {
-		self.api.is_gl() && self.name.contains("llvmpipe")
+		match self.api {
+			Api::OpenGl | Api::OpenGlEs => self.name.contains("llvmpipe"),
+			Api::Vulkan => {
+				self.kind == AdapterKind::Cpu
+					&& (self.name.contains("llvmpipe") || self.name.contains("lavapipe"))
+			},
+			_ => false,
+		}
 	}
 }
 
