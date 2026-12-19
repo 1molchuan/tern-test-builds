@@ -163,7 +163,7 @@ versions (`src/changelog.rs`).
 - Ctrl+wheel in the code editor jumped several zoom steps per notch
 - Markdown links to files on a drive showed no file icon
 - Right-click stopped pasting into terminal panes, including WSL and Codex CLI
-- Tern 0.9.60 could still hang before showing its window on Direct3D 11
+- Tern could stay hidden for up to half a minute after an update, or never show its window, on Direct3D 11
 - Pages using `filter: crt()`, such as omp's /wrapped, drew blank on Direct3D 11
 - Tern could freeze for a moment while redrawing on Direct3D 11
 - Videos flickered with black or corrupted frames
@@ -171,7 +171,6 @@ versions (`src/changelog.rs`).
 - Tern stopped responding for several seconds while it installed an update and restarted
 - The session daemon could refuse every window, the tray and `tern` commands until restarted, offering to replace “an older Tern” that wasn't older
 - App sounds such as Clawdi's purrs crackled
-- After an update, Tern stayed hidden for up to half a minute on Direct3D while it compiled effect shaders
 
 #### Remote
 
