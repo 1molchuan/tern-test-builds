@@ -273,6 +273,31 @@ fn a_comment_whose_quote_is_gone_is_orphaned() {
 	assert!(pane.app.ui.rect(gone).raw().y < pane.app.ui.rect(here).raw().y);
 }
 
+/// A program that moves its doc mounts it anew with the jump it made last
+/// (omp's plan review, once a comment hides its Contents): the doc stays at
+/// its top instead of scrolling back to that heading, and a later jump
+/// still scrolls.
+#[test]
+fn a_doc_mounted_with_a_jump_does_not_replay_it() {
+	let mut pane = Pane::new();
+	let mut text = String::new();
+	for h in 0..4 {
+		writeln!(text, "## Part {h}\n").unwrap();
+		for p in 0..4 {
+			writeln!(text, "Paragraph {p} of part {h} says enough to take a line.\n").unwrap();
+		}
+	}
+	show(&mut pane, json!({"text": text, "max": {"h": "8lines"}, "jump": {"heading": 2, "n": 3}}));
+	let scroll = part(&pane, "sf-doc-scroll");
+	assert!(pane.app.ui.max_scroll(scroll)[1] > 0.0, "the doc has scrollable content");
+	assert_eq!(pane.app.ui.node(scroll).scroll[1], 0.0, "the old jump is not replayed");
+	pane.frame(
+		json!([["set", "d", {"text": text, "max": {"h": "8lines"}, "jump": {"heading": 1, "n": 4}}]]),
+	);
+	pane.sync();
+	assert!(pane.app.ui.node(scroll).scroll[1] > 0.0, "a new jump scrolls");
+}
+
 #[test]
 fn jump_scrolls_the_heading_to_the_top() {
 	let mut pane = Pane::new();

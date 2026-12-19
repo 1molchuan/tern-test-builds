@@ -41,7 +41,8 @@
 //! its id), its × sends `uncomment`.
 //!
 //! **Jump.** `jump: {heading, n}` scrolls heading `heading` (document order,
-//! every level) to the top of the doc's scroller, once per new `n`.
+//! every level) to the top of the doc's scroller, once per new `n` while it
+//! is mounted: a doc mounted with a `jump` takes its `n` as shown.
 //!
 //! Offsets on the wire are UTF-16 code units; the editor's are UTF-8 bytes
 //! of the source ([`Editor::offset_of`], [`Editor::pos_of`] map them to tree
@@ -380,8 +381,13 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		&& let Some(n) = jump.num("n")
 		&& live.jump != Some(n)
 	{
+		// A doc mounted anew (a program that moves it, as omp's plan review
+		// does when its Contents give way to comments) was handed the jump it
+		// last made, already shown: only a new `n` while mounted scrolls.
+		if !pass.first {
+			live.jump_due = jump.count("heading");
+		}
 		live.jump = Some(n);
-		live.jump_due = jump.count("heading");
 	}
 	draw_cards(ui, live, el);
 	for ev in out {

@@ -19,9 +19,14 @@
 	@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 		/* ---------- column and rail: --sp-col is the column's width, --sp-measure the prose's (Tern's Chat width:
 		   Standard here, .sf-width-wide and .sf-width-full on the regions widen both) */
+		/* --sp-sheet is the pane's color made opaque: the paper of the flat panels (overlays,
+		   pickers, prefs). Under Glass or Clear material the pane's --bg-3 is translucent, and a
+		   panel that is paper without glass must still hide the transcript under it; inside a
+		   panel --bg-3 rebinds to it, so the knockouts drawn in --bg-3 match the paper. */
 		:scope {
 			--sp-col: 920px;
 			--sp-measure: 760px;
+			--sp-sheet: rgb(from var(--bg-3) r g b/1);
 		}
 		:scope.sf-width-wide {
 			--sp-col: 1240px;
@@ -1645,13 +1650,8 @@
 }
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
-	/* Spine's paper has no backdrop filter. Use the pane's opaque ink,
-	   including on its pinned bars, not the window's see-through fill. */
-	:scope.sf-region .sf-ov-card,
-	:scope.sf-region .pk-sheet {
-		--bg-3: var(--tv-bg, var(--bg-6));
-	}
 	:scope.sf-region .sf-ov-card {
+		--bg-3: var(--sp-sheet);
 		border-radius: 10px;
 		background: var(--bg-3);
 		backdrop-filter: none;
@@ -1905,6 +1905,7 @@
 
 @scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 	:scope.sf-region .pk-sheet {
+		--bg-3: var(--sp-sheet);
 		border-radius: 10px;
 		background: var(--bg-3);
 		backdrop-filter: none;
@@ -1918,7 +1919,7 @@
 	}
 	/* the scope bar on the panel's paper, its rim the sheet's hairline */
 	:scope .pk-sb-body {
-		background: var(--bg-3);
+		background: var(--sp-sheet);
 		backdrop-filter: none;
 	}
 	:scope .pk-sb-rim {
@@ -2958,6 +2959,7 @@
 
 	/* ---------- prefs: a flat page, the nav beside a hairline, settings as table rows on a 920px measure */
 	:scope .sf-prefs {
+		--bg-3: var(--sp-sheet);
 		background: var(--bg-3);
 	}
 }

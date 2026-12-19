@@ -810,6 +810,10 @@ pub enum Command {
 	/// never reads as one of Tern's sessions.
 	#[key(label = "core.commands.copy_chat_link", icon = Icon::Link)]
 	CopySessionLink,
+	/// Copy the focused pane's id as its daemon knows it (`$TERN_PANE`,
+	/// what `tern capture`, `tern process` and `tern wait` take on its host).
+	#[key(label = "core.commands.copy_pane_id", icon = Icon::Copy)]
+	CopyPaneId,
 	/// Record the focused pane's output and upload it to live.omp.sh, or
 	/// stop recording it (`record`).
 	#[key(
@@ -1891,6 +1895,12 @@ impl Command {
 			Self::CopySessionLink => super::session_link::tab_pane(app).is_some(),
 			#[cfg(not(desktop))]
 			Self::CopySessionLink => false,
+			// The focused pane runs a program in its daemon.
+			Self::CopyPaneId => app
+				.session
+				.focus_id()
+				.and_then(|id| app.session.pane(id))
+				.is_some_and(|p| p.term.is_some()),
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
 			// A desktop window, which keeps and sends reports; one
@@ -2506,6 +2516,18 @@ impl Command {
 				palette::close(app);
 				#[cfg(desktop)]
 				super::session_link::copy(app);
+			},
+			Self::CopyPaneId => {
+				palette::close(app);
+				if let Some(id) = app.session.focus_id() {
+					let native = crate::session::hosts::native(id).to_string();
+					app.ui.copy(native.clone());
+					stencil_kit::toast(
+						&mut app.ui,
+						&stencil_i18n::tr!("core.command_feedback.copied_pane_id"),
+						&native,
+					);
+				}
 			},
 			Self::RecordPane => {
 				palette::close(app);

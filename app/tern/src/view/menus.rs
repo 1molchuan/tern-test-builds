@@ -648,7 +648,8 @@ fn open_pane_menu(
 		return;
 	}
 	let pane = app.session.pane(id);
-	let shell = pane.is_some_and(|p| p.term.is_some() || p.ended.is_some());
+	let running = pane.is_some_and(|p| p.term.is_some());
+	let shell = running || pane.is_some_and(|p| p.ended.is_some());
 	// A chat (omp's, an agent's) stands over the terminal: its grid,
 	// scrollback and shell are out of sight, and so out of its menu.
 	let chat = pane.is_some_and(Pane::shows_chat);
@@ -769,6 +770,10 @@ fn open_pane_menu(
 		#[cfg(desktop)]
 		if super::session_link::shows(app, id) {
 			items.push(item(Command::CopySessionLink));
+		}
+		// Its id for `tern capture`/`process`/`wait` (the press focused the pane).
+		if running {
+			items.push(item(Command::CopyPaneId));
 		}
 		items.push(MenuItem::separator());
 	}
@@ -1169,9 +1174,10 @@ fn copy_item(label: &str, text: String) -> MenuItem {
 /// on another tab opens its menu without switching to it: choosing a row
 /// that runs a command on the active tab selects the tab first.
 ///
-/// Rename (which offers the tidy title), color label, resource limits and
-/// Send to cloud, then new, Move ([`tab_moves`]), session lock and close.
-/// Toggle control `invoker` (the phone's title) opens and closes it.
+/// Rename (which offers the tidy title), Copy link to chat for a tab running
+/// an omp chat, color label, resource limits and Send to cloud, then new,
+/// Move ([`tab_moves`]), session lock and close. Toggle control `invoker`
+/// (the phone's title) opens and closes it.
 pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f32, y: f32) {
 	if invoker.is_some_and(|i| untoggle(app, i)) {
 		return;
@@ -1192,11 +1198,17 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	// Close block lives here, beside Close tab, which would end them all.
 	let split = super::phone::on(app) && leaves > 1;
 	let swatches = swatches(id, color);
-	let mut items = vec![
-		item(Command::Rename),
+	let mut items = vec![item(Command::Rename)];
+	// A tab running an omp chat: a link back to it, as its block's menu
+	// offers (in another tab's menu the row opens the tab first).
+	#[cfg(desktop)]
+	if super::session_link::tab_shows(app, id) {
+		items.push(item(Command::CopySessionLink));
+	}
+	items.extend([
 		MenuItem::row(stencil_i18n::tr!("core.menus.color"), swatches).lead(Icon::Palette),
 		MenuItem::separator(),
-	];
+	]);
 	items.extend(limit_rows(app, id));
 	#[cfg(cloud)]
 	let send = send_row(app, limits);

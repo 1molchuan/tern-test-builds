@@ -35,7 +35,7 @@ run recorded. Select a file in the tree to read its diff, or press `[` and
 the agent keeps editing; it does not read or change your working tree.
 
 **Copy link to chat** ⌥⇧⌘C (Ctrl+Alt+Shift+C), in an omp chat's
-right-click menu, copies a `tern://omp?…` link to that
+right-click menu and its tab's, copies a `tern://omp?…` link to that
 chat; notes that keep rich text get it named after the chat. Opening the
 link later brings Tern forward on the chat, in whichever tab, session or
 window it has moved to. Once its block has closed, the link resumes the

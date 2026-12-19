@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Pane hibernation** (experimental, off by default): turn on Settings › Agents › Hibernate idle panes and idle resumable panes sleep to free memory, waking on input; `tern hibernate`/`tern wake`
 - AI usage widgets show Stencil's omp pass 5-hour and weekly limits, and usage cards name your Claude and Stencil plans
+- Copy pane ID in a block's right-click menu and the command palette copies the pane's `$TERN_PANE`, remote hosts included
 
 #### iOS & Android
 
@@ -112,12 +113,15 @@ versions (`src/changelog.rs`).
 - Two or more image reads in a row lost their thumbnails in ACP chats
 - The `/` menu cut off the bottom of its last row
 - In the Spine chat style, text showed through command menus and pickers in translucent windows
+- In the Spine chat style with a translucent material, omp's panels, pickers and settings showed the chat sharp through them
+- Commenting on a plan scrolled it back to the section last picked in its Contents
 
 #### Tabs
 
 - Terminal programs such as Claude Code and Antigravity lost their tab icons after a window reconnected
 - Right-clicking a tab no longer offered Lock session or Unlock session
 - A dragged tab could stay lifted after switching sessions
+- A tab running an omp chat no longer offered Copy link to chat in its right-click menu
 
 #### macOS
 

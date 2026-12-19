@@ -7740,6 +7740,9 @@ vi = "Sao chép liên kết đến cuộc trò chuyện"
 zh-Hans = "复制聊天链接"
 zh-Hant = "複製聊天連結"
 
+[core.commands.copy_pane_id]
+en = "Copy pane ID"
+
 [core.commands.record_pane]
 en = "Record pane"
 ar = "سجّل الجزء"
@@ -38555,6 +38558,9 @@ ur = "وقت دکھانے کا انداز۔"
 vi = "Cách hiển thị thời gian."
 zh-Hans = "设置时间的显示格式。"
 zh-Hant = "設定時間的顯示格式。"
+
+[core.command_feedback.copied_pane_id]
+en = "Copied pane ID"
 
 [core.command_feedback.reloaded_settings]
 en = "Reloaded settings"
