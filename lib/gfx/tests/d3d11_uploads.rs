@@ -252,3 +252,42 @@ fn readback_preserves_pixels_when_the_extent_or_format_changes() {
 	assert_eq!(device.read_texture(&rgba, [1, 1, 2, 1]), [17, 18, 19, 20, 21, 22, 23, 24]);
 	assert_eq!(device.faults().take_since(mark), None);
 }
+
+#[test]
+fn concurrent_readbacks_and_stream_writes_stay_consistent() {
+	let device = device();
+	let mark = device.faults().mark();
+	let size = [4, 2];
+	let pixels: Vec<u8> = (0..(4 * 2 * 4) as u8).collect();
+	let texture = device.texture(&TextureDesc::new(
+		"concurrent readback",
+		Format::Rgba8,
+		size,
+		Uses::COPY_SRC | Uses::COPY_DST,
+	));
+	device.write_texture(
+		&texture,
+		&TextureWrite { at: [0, 0], size, layer: 0, mip: 0, stride: 16 },
+		&pixels,
+	);
+	let mut uniform = device.stream("concurrent uniform", UNIFORM_ALIGN, BufferUses::UNIFORM);
+	let mut storage = device.stream("concurrent storage", 64, BufferUses::STORAGE);
+	std::thread::scope(|scope| {
+		let dev = device.clone();
+		let tex = texture.clone();
+		let expected = pixels.clone();
+		let reader = stencil_thread::Builder::new("readback-test", stencil_thread::Qos::User)
+			.spawn_scoped(scope, move || {
+				for _ in 0..8 {
+					assert_eq!(dev.read_texture(&tex, [0, 0, 4, 2]), expected);
+				}
+			})
+			.unwrap();
+		for iter in 0..32u32 {
+			assert!(uniform.write(16, |bytes| bytes[..4].copy_from_slice(&iter.to_le_bytes())));
+			assert!(storage.write(16, |bytes| bytes[..4].copy_from_slice(&iter.to_le_bytes())));
+		}
+		reader.join().unwrap();
+	});
+	assert_eq!(device.faults().take_since(mark), None);
+}

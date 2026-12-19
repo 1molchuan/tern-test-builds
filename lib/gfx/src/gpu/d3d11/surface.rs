@@ -564,8 +564,9 @@ impl backend::Drawable<Direct3D11> for Drawable {
 	}
 }
 
-/// Presents `drawable`, as its surface paces it; the caller holds the
-/// context's lock.
+/// Presents `drawable`, as its surface paces it. Runs outside the backend's
+/// `immediate` mutex (`ID3D11Multithread` serializes DXGI against context
+/// calls) so a slow present never holds back other threads' stream writes.
 pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error> {
 	let chain = &drawable.chain;
 	let interval = chain.interval.load(Ordering::Relaxed);

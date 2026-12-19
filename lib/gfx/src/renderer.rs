@@ -80,9 +80,17 @@ const SCRATCH_FRAMES: u64 = 600;
 /// otherwise wait out. Not a frame presented inside its Core Animation
 /// transaction (`CAMetalLayer.presentsWithTransaction`: native views moving
 /// with it, a live resize), which presents on the thread committing that
-/// transaction. The other hosts present without waiting.
+/// transaction.
+///
+/// Windows: replaying passes onto the Direct3D 11 immediate context,
+/// signaling its fence (`ID3D11DeviceContext4::Signal`), flushing, and
+/// calling `IDXGISwapChain::Present` can stall for seconds during GPU/DWM
+/// contention or driver flushes; handing the submission to the courier keeps
+/// the Win32 message loop responsive. The other hosts present without
+/// waiting.
 #[cfg(native)]
-const SHOW_AHEAD: bool = cfg!(any(target_os = "android", target_os = "macos"));
+const SHOW_AHEAD: bool =
+	cfg!(any(target_os = "android", target_os = "macos", target_os = "windows"));
 /// The primitive shader's source up to its `paint_main`, which follows: the
 /// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
 const PRIM_SOURCE: &str = concat!(
@@ -1326,21 +1334,7 @@ impl Pipelines {
 	pub(crate) fn warm_d3d11(&self, device: &gpu::Device) {
 		let _span = tracing::debug_span!("warm_d3d11").entered();
 		let pipes = self;
-		stencil_thread::pool(stencil_thread::Qos::Interactive).in_place_scope(|scope| {
-			scope.spawn(|_| {
-				pipes.graph_filter(device);
-			});
-			scope.spawn(|_| {
-				pipes.glass(device);
-			});
-			scope.spawn(|_| {
-				pipes.turbulence(device);
-			});
-			#[cfg(feature = "custom-gpu")]
-			scope.spawn(|_| {
-				pipes.warm.nodes.get_or_init(|| crate::node::warm(device));
-			});
-
+		let build_rasters = || {
 			let formats = [Format::Rgba8, Format::Bgra8];
 			let blit = pipes.copy(device, TARGET_FORMAT, false, 1);
 			for format in formats {
@@ -1366,14 +1360,49 @@ impl Pipelines {
 					}
 				}
 			}
-			// The filters build on the user pool (`Self::build_filters`).
-			// Wait for them on this thread, never on the interactive pool's:
-			// a pool thread parked on a build cannot compile the stages that
-			// build hands the pool.
-			for filter in &pipes.filters {
-				filter.pipeline(device, &pipes.filter_layout);
-			}
+		};
+		// Run the extra shader groups through `fan_out` rather than
+		// `pool(Interactive).in_place_scope`: every task calls back into
+		// `fan_out(Interactive, ..)` for its stage compiles, and on a pool
+		// with few threads `in_place_scope` would occupy the pool waiting for
+		// nested work (or park if another thread saturated the pool).
+		enum Task {
+			Graph,
+			Glass,
+			Turbulence,
+			#[cfg(feature = "custom-gpu")]
+			Nodes,
+			Rasters,
+		}
+		let tasks = [
+			Task::Rasters,
+			Task::Graph,
+			Task::Glass,
+			Task::Turbulence,
+			#[cfg(feature = "custom-gpu")]
+			Task::Nodes,
+		];
+		stencil_thread::fan_out(stencil_thread::Qos::Interactive, tasks, |task| match task {
+			Task::Graph => {
+				pipes.graph_filter(device);
+			},
+			Task::Glass => {
+				pipes.glass(device);
+			},
+			Task::Turbulence => {
+				pipes.turbulence(device);
+			},
+			#[cfg(feature = "custom-gpu")]
+			Task::Nodes => {
+				pipes.warm.nodes.get_or_init(|| crate::node::warm(device));
+			},
+			Task::Rasters => build_rasters(),
 		});
+		// Join the registered filters (`Self::build_filters` started them on
+		// the user pool) on this thread, never on the interactive pool.
+		for filter in &pipes.filters {
+			filter.pipeline(device, &pipes.filter_layout);
+		}
 	}
 
 	/// The multisampled pass pipelines. Direct3D prepares the same slots
@@ -3974,6 +4003,45 @@ mod tests {
 				.unwrap();
 			assert_eq!(pixels[4 * 8 + 4].0, [255; 4]);
 		}
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn d3d11_warm_finishes_while_every_interactive_thread_is_blocked() {
+		use std::time::Duration;
+
+		let gpu = Gpu::new().unwrap();
+		if gpu.api() != gpu::Api::Direct3D11 {
+			return;
+		}
+		let pool = stencil_thread::pool(stencil_thread::Qos::Interactive);
+		let threads = pool.current_num_threads();
+		let (started, starts) = flume::bounded(threads);
+		let (release, held) = flume::bounded::<()>(0);
+		for _ in 0..threads {
+			let (started, held) = (started.clone(), held.clone());
+			pool.spawn(move || {
+				let _ = started.send(());
+				let _ = held.recv();
+			});
+		}
+		for _ in 0..threads {
+			starts
+				.recv_timeout(Duration::from_secs(30))
+				.expect("an interactive pool thread took its job");
+		}
+		let (done, finished) = flume::bounded(1);
+		std::thread::scope(|scope| {
+			let _caller = stencil_thread::Builder::new("warm-caller", stencil_thread::Qos::User)
+				.spawn_scoped(scope, || {
+					gpu.warm();
+					let _ = done.send(());
+				})
+				.unwrap();
+			let finished = finished.recv_timeout(Duration::from_secs(60));
+			drop(release);
+			assert!(finished.is_ok(), "d3d11 warm waited for a blocked interactive pool thread");
+		});
 	}
 
 	#[cfg(windows)]

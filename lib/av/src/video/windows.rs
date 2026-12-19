@@ -35,12 +35,10 @@ const MF_VERSION: u32 = 0x0002_0070;
 /// `MFSTARTUP_LITE`.
 const MFSTARTUP_LITE: u32 = 1;
 
-/// `MF_SOURCE_READER_FIRST_VIDEO_STREAM`.
-const FIRST_VIDEO_STREAM: u32 = 0xffff_fffc;
-/// `MF_SOURCE_READER_FIRST_AUDIO_STREAM`.
-const FIRST_AUDIO_STREAM: u32 = 0xffff_fffd;
 /// `MF_SOURCE_READER_ANY_STREAM`.
 const ANY_STREAM: u32 = 0xffff_fffe;
+/// `MF_SOURCE_READER_ALL_STREAMS`.
+const ALL_STREAMS: u32 = 0xffff_fffe;
 /// `MF_SOURCE_READER_MEDIASOURCE`.
 const MEDIASOURCE: u32 = 0xffff_ffff;
 
@@ -653,7 +651,10 @@ impl VideoBackend for WindowsVideoBackend {
 /// Active Media Foundation reader context owned by the worker thread.
 struct MfContext {
 	reader:         ComPtr,
+	/// Concrete zero-based stream index of the selected video stream (matched
+	/// against `actual_stream` returned by `ReadSample(ANY_STREAM)`).
 	video_stream:   u32,
+	/// Concrete zero-based stream index of the selected audio stream, if any.
 	audio_stream:   Option<u32>,
 	width:          u32,
 	height:         u32,
@@ -663,6 +664,29 @@ struct MfContext {
 	/// Last: Media Foundation shuts down once the reader and the audio sink
 	/// are released.
 	_mf:            MfSession,
+}
+
+/// Finds the concrete zero-based stream indices of the first video and first
+/// audio streams in `reader`. `IMFSourceReader::ReadSample(ANY_STREAM)` always
+/// reports a concrete numeric stream index in `actual_stream`, never the
+/// `MF_SOURCE_READER_FIRST_*_STREAM` pseudo-constants (`0xffff_fffc`/`d`).
+fn find_stream_indices(reader: &ComPtr) -> (Option<u32>, Option<u32>) {
+	let mut video = None;
+	let mut audio = None;
+	for index in 0..64u32 {
+		let Some(native) = reader.reader_get_native_media_type(index, 0) else {
+			break;
+		};
+		match native.attr_get_guid(&MF_MT_MAJOR_TYPE) {
+			Some(major) if major == MF_MEDIA_TYPE_VIDEO && video.is_none() => video = Some(index),
+			Some(major) if major == MF_MEDIA_TYPE_AUDIO && audio.is_none() => audio = Some(index),
+			_ => {},
+		}
+		if video.is_some() && audio.is_some() {
+			break;
+		}
+	}
+	(video, audio)
 }
 
 /// Initializes Media Foundation, opens `path` in `IMFSourceReader`, configures
@@ -708,10 +732,16 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 		AvError::Backend(format!("MFCreateSourceReaderFromURL failed (HRESULT {hr:#x})"))
 	})?;
 
-	// Inspect native video type to read codec name and verify a video stream
-	// exists.
+	// Deselect every stream first so extra subtitle/metadata/secondary tracks
+	// are never emitted by `ReadSample(ANY_STREAM)`, then resolve concrete
+	// zero-based indices for the first video and first audio streams.
+	reader.reader_set_stream_selection(ALL_STREAMS, false);
+	let (found_video, found_audio) = find_stream_indices(&reader);
+	let video_stream = found_video.ok_or(AvError::NoVideoTrack)?;
+
+	// Inspect native video type to read codec name.
 	let native_video = reader
-		.reader_get_native_media_type(FIRST_VIDEO_STREAM, 0)
+		.reader_get_native_media_type(video_stream, 0)
 		.ok_or(AvError::NoVideoTrack)?;
 	let video_codec = native_video
 		.attr_get_guid(&MF_MT_SUBTYPE)
@@ -730,16 +760,16 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 	.ok_or_else(|| AvError::Backend(format!("MFCreateMediaType failed (HRESULT {hr:#x})")))?;
 	rgb_type.attr_set_guid(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO);
 	rgb_type.attr_set_guid(&MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_RGB32);
-	let hr = reader.reader_set_current_media_type(FIRST_VIDEO_STREAM, &rgb_type);
+	let hr = reader.reader_set_current_media_type(video_stream, &rgb_type);
 	if hr < 0 {
 		return Err(AvError::Backend(format!(
 			"Media Foundation RGB32 negotiation failed (HRESULT {hr:#x})"
 		)));
 	}
-	reader.reader_set_stream_selection(FIRST_VIDEO_STREAM, true);
+	reader.reader_set_stream_selection(video_stream, true);
 
 	let current_video = reader
-		.reader_get_current_media_type(FIRST_VIDEO_STREAM)
+		.reader_get_current_media_type(video_stream)
 		.ok_or_else(|| AvError::Backend("failed to query current video media type".to_string()))?;
 	let (width, height) =
 		unpack_u64_pair(current_video.attr_get_u64(&MF_MT_FRAME_SIZE).unwrap_or(0));
@@ -762,7 +792,9 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 	let mut audio_codec = None;
 	let mut audio_stream = None;
 	let mut audio_sink = None;
-	if let Some(native_audio) = reader.reader_get_native_media_type(FIRST_AUDIO_STREAM, 0) {
+	if let Some(audio_idx) = found_audio
+		&& let Some(native_audio) = reader.reader_get_native_media_type(audio_idx, 0)
+	{
 		audio_codec = native_audio
 			.attr_get_guid(&MF_MT_SUBTYPE)
 			.map(mf_guid_codec_name);
@@ -773,9 +805,9 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 		{
 			pcm_type.attr_set_guid(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_AUDIO);
 			pcm_type.attr_set_guid(&MF_MT_SUBTYPE, &MF_AUDIO_FORMAT_FLOAT);
-			if reader.reader_set_current_media_type(FIRST_AUDIO_STREAM, &pcm_type) >= 0 {
-				reader.reader_set_stream_selection(FIRST_AUDIO_STREAM, true);
-				if let Some(cur_audio) = reader.reader_get_current_media_type(FIRST_AUDIO_STREAM) {
+			if reader.reader_set_current_media_type(audio_idx, &pcm_type) >= 0 {
+				reader.reader_set_stream_selection(audio_idx, true);
+				if let Some(cur_audio) = reader.reader_get_current_media_type(audio_idx) {
 					let sample_rate = cur_audio
 						.attr_get_u32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)
 						.unwrap_or(48_000);
@@ -786,7 +818,7 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 					let sink = open_sink(sample_rate, channels, headless);
 					has_audio = true;
 					audio_sink = Some(sink);
-					audio_stream = Some(FIRST_AUDIO_STREAM);
+					audio_stream = Some(audio_idx);
 				}
 			}
 		}
@@ -807,7 +839,7 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 	let mut ctx = MfContext {
 		_mf: libs,
 		reader,
-		video_stream: FIRST_VIDEO_STREAM,
+		video_stream,
 		audio_stream,
 		width,
 		height,
@@ -872,14 +904,21 @@ impl MfContext {
 		};
 		let bottom_up = self.default_stride < 0;
 
+		let min_bytes = height
+			.checked_sub(1)
+			.and_then(|rows| rows.checked_mul(stride))
+			.and_then(|off| off.checked_add(row_bytes))?;
 		let pixels = buf.buffer_with_bytes(|src| {
+			// Guard against truncated or non-video buffers so a bad sample
+			// never publishes a partially zeroed (black-flashing) frame.
+			if src.len() < min_bytes {
+				return None;
+			}
 			let mut out = vec![0u8; row_bytes * height];
 			for y in 0..height {
 				let src_y = if bottom_up { height - 1 - y } else { y };
 				let start = src_y * stride;
-				let Some(src_row) = src.get(start..start + row_bytes) else {
-					break;
-				};
+				let src_row = &src[start..start + row_bytes];
 				let dst_row = &mut out[y * row_bytes..(y + 1) * row_bytes];
 				for (s, d) in src_row
 					.as_chunks::<4>()
@@ -895,8 +934,8 @@ impl MfContext {
 					d[3] = 255;
 				}
 			}
-			Arc::<[u8]>::from(out)
-		})?;
+			Some(Arc::<[u8]>::from(out))
+		})??;
 
 		let pts_secs = (ts_hns.max(0) as f64) / 10_000_000.0;
 		Some(RgbaFrameData { width: self.width, height: self.height, pixels, pts_secs })
@@ -1089,10 +1128,17 @@ fn run_worker(
 		};
 		match ctx.reader.reader_read_sample(stream_query) {
 			Ok((actual_stream, flags, ts_hns, sample)) => {
-				if flags & FLAG_CURRENT_MEDIA_TYPE_CHANGED != 0 {
+				if flags & FLAG_CURRENT_MEDIA_TYPE_CHANGED != 0 && actual_stream == ctx.video_stream
+				{
 					ctx.refresh_video_format();
 				}
 				if flags & FLAG_END_OF_STREAM != 0 {
+					// Only the video stream ending ends playback: an audio
+					// track that finishes slightly earlier must not cut off
+					// the remaining video frames.
+					if actual_stream != ctx.video_stream {
+						continue;
+					}
 					if looping {
 						let _ = ctx.reader.reader_set_current_position(0);
 						last_pts = 0.0;
@@ -1114,8 +1160,7 @@ fn run_worker(
 				let Some(sample) = sample else {
 					continue;
 				};
-				if actual_stream == 0 || Some(actual_stream) != ctx.audio_stream {
-					// Video stream sample (stream 0 is standard first video stream).
+				if actual_stream == ctx.video_stream {
 					if let Some(frame) = ctx.decode_video_sample(&sample, ts_hns) {
 						let target_wall = ((frame.pts_secs - pts_origin) / f64::from(rate)).max(0.0);
 						let elapsed = wall_origin.elapsed().as_secs_f64();
@@ -1137,7 +1182,7 @@ fn run_worker(
 						last_pts = frame.pts_secs;
 						publish_frame(&shared, frame, wake.as_ref());
 					}
-				} else if !muted {
+				} else if Some(actual_stream) == ctx.audio_stream && !muted {
 					ctx.push_audio_sample(&sample, volume);
 				}
 			},

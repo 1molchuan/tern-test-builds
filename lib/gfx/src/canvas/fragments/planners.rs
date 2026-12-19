@@ -350,6 +350,13 @@ impl Showing {
 	pub(crate) fn wait(&self) {
 		self.0.wait();
 	}
+
+	/// Whether the courier has not finished submitting and presenting this
+	/// frame yet.
+	#[cfg(windows)]
+	pub(crate) fn busy(&self) -> bool {
+		matches!(*self.0.state.lock(), FlightState::Queued(_) | FlightState::Flying)
+	}
 }
 
 /// A [`Flight`] as the courier thread sees it.

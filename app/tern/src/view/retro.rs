@@ -85,6 +85,13 @@ static RETRO: LazyLock<gfx::FilterKind> =
 static CRT: LazyLock<gfx::FilterKind> =
 	LazyLock::new(|| kind("tern-crt", include_str!("crt.wgsl")));
 
+/// Registers both filter passes ahead of the first frame (for Windows
+/// Direct3D 11's device-opening warm-up).
+#[cfg(windows)]
+pub(crate) fn kinds() -> [gfx::FilterKind; 2] {
+	[*RETRO, *CRT]
+}
+
 /// The next argument, a number in [0, 1] (`what` names it in the error), or
 /// `default` when no argument is left.
 fn fraction(input: &mut Parser<'_>, default: f32, what: &'static str) -> PResult<f32> {

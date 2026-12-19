@@ -14,6 +14,7 @@ use super::Tern;
 pub(crate) fn register_shaders() {
 	stencil_effects::gpu::register();
 	super::monochrome::kinds();
+	super::retro::kinds();
 	super::power_off::filter();
 	super::colors::shader();
 	tern_clawdi::render::outline::filter();

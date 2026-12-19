@@ -320,13 +320,59 @@ impl Device {
 		}
 		immediate.close_stamps();
 		immediate.mark_submission(shared);
-		match present {
-			Some(drawable) => surface::present(shared, &drawable)?,
+		if present.is_none() {
 			// SAFETY: hands the replayed work to the GPU.
-			None => unsafe { immediate.context.Flush() },
+			unsafe { immediate.context.Flush() };
 		}
 		shared.log_messages();
+		// Drop the immediate-context lock before presenting: `Present` uses
+		// D3D11's own multithread lock (`SetMultithreadProtected`), so a slow
+		// or vsync-stalled present no longer blocks concurrent uploads on
+		// `shared.immediate`.
+		drop(guard);
+		if let Some(drawable) = present {
+			surface::present(shared, &drawable)?;
+		}
 		Ok(())
+	}
+
+	/// Waits for the GPU to reach everything recorded on the immediate context
+	/// so far, releasing the context lock while waiting. Returns whether the
+	/// device is still live.
+	fn wait_idle(&self) -> bool {
+		let shared = &*self.0;
+		let mut immediate = shared.immediate.lock();
+		if shared.gone() {
+			immediate.poll_stamps(shared);
+			return false;
+		}
+		let point = match immediate.signal_fence(shared) {
+			Ok(None) => {
+				Immediate::wait_query(immediate, shared);
+				return !shared.gone();
+			},
+			point => point,
+		};
+		drop(immediate);
+
+		let waited = point.and_then(|point| point.map_or(Ok(()), |point| point.wait()));
+		let mut immediate = shared.immediate.lock();
+		match waited {
+			Ok(()) => immediate.poll_stamps(shared),
+			Err(error) => {
+				immediate.disable_fence();
+				if REMOVALS.iter().any(|(removal, _)| *removal == error.code()) {
+					shared.lose();
+				}
+				if backend::Device::lost(self) {
+					immediate.poll_stamps(shared);
+				} else {
+					tracing::debug!(%error, "D3D11 fence wait failed; using event queries");
+					Immediate::wait_query(immediate, shared);
+				}
+			},
+		}
+		!shared.gone()
 	}
 
 	/// Waits until the GPU ran all but the last few submissions
@@ -597,42 +643,86 @@ impl backend::Device<Direct3D11> for Device {
 			back:   1,
 		};
 		let mut texels = vec![0; bytes];
-		let mut immediate = self.0.immediate.lock();
-		let Immediate { context, readback, .. } = &mut *immediate;
-		let staging = if let Some(temporary) = &temporary {
-			&temporary.raw
-		} else {
-			readback.take_if(|r| r.size != size || r.format != inner.format);
-			let cached = match readback {
-				Some(cached) => cached,
-				None => readback.insert(Readback::new(&self.0, size, inner.format)?),
+		// Record the GPU->staging copy under the context lock, then wait for
+		// the GPU to finish it *without* holding `immediate`. Calling
+		// `Map(D3D11_MAP_READ)` while holding `immediate` blocked the UI
+		// thread's `Stream::write` and `Device::run` for the entire GPU frame
+		// (hundreds of ms to seconds in F9/R61) whenever `gfx-sense` read a
+		// backdrop row back.
+		// Take ownership of the WARP cached staging texture (if reusing) for
+		// the duration of the wait so another concurrent `read_texture` cannot
+		// overwrite it while `immediate` is unlocked, then put it back once
+		// unmapped.
+		let staging = {
+			let mut immediate = self.0.immediate.lock();
+			self.0.live()?;
+			let Immediate { context, readback, .. } = &mut *immediate;
+			let staging = if let Some(temporary) = temporary {
+				temporary
+			} else {
+				match readback.take() {
+					Some(cached) if cached.size == size && cached.format == inner.format => cached,
+					_ => Readback::new(&self.0, size, inner.format)?,
+				}
 			};
-			&cached.raw
+			// SAFETY: the region lies in mip 0 of the texture (the front
+			// checks it); `staging.raw` has the exact extent and format.
+			unsafe {
+				context.CopySubresourceRegion(
+					&staging.raw,
+					0,
+					0,
+					0,
+					0,
+					&inner.raw,
+					0,
+					Some(&raw const region),
+				);
+			}
+			staging
 		};
-		let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-		// SAFETY: the region lies in mip 0 of the texture (the front checks
-		// it); mapping for reading waits for the copy.
-		let result = unsafe {
-			context.CopySubresourceRegion(staging, 0, 0, 0, 0, &inner.raw, 0, Some(&raw const region));
-			context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-		};
-		result.map_err(|error| self.0.error("readback", &error))?;
-		for (line, out) in texels.chunks_exact_mut(row.max(1)).enumerate() {
-			// SAFETY: the mapping holds `height` rows of at least `row`
-			// bytes, `RowPitch` apart.
-			let source = unsafe {
-				std::slice::from_raw_parts(
-					mapped
-						.pData
-						.cast::<u8>()
-						.add(line * mapped.RowPitch as usize),
-					row,
-				)
-			};
-			out.copy_from_slice(source);
+		if !self.wait_idle() {
+			return Err(Error::Gpu(
+				stencil_i18n::tr!("error.the_direct3d_11_device_is_lost_3").into_owned(),
+			));
 		}
-		// SAFETY: the texture mapped above.
-		unsafe { context.Unmap(staging, 0) };
+		let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+		let mapped_res = {
+			let mut immediate = self.0.immediate.lock();
+			self.0.live()?;
+			// SAFETY: the copy above completed on the GPU before `wait_idle`
+			// returned, so `Map(D3D11_MAP_READ)` reads the finished staging
+			// texture without stalling the context lock.
+			let result = unsafe {
+				immediate
+					.context
+					.Map(&staging.raw, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+			};
+			let result = result.map_err(|error| self.0.error("readback", &error));
+			if result.is_ok() {
+				for (line, out) in texels.chunks_exact_mut(row.max(1)).enumerate() {
+					// SAFETY: the mapping holds `height` rows of at least `row`
+					// bytes, `RowPitch` apart.
+					let source = unsafe {
+						std::slice::from_raw_parts(
+							mapped
+								.pData
+								.cast::<u8>()
+								.add(line * mapped.RowPitch as usize),
+							row,
+						)
+					};
+					out.copy_from_slice(source);
+				}
+				// SAFETY: the texture mapped above.
+				unsafe { immediate.context.Unmap(&staging.raw, 0) };
+			}
+			if reuse {
+				immediate.readback = Some(staging);
+			}
+			result
+		};
+		mapped_res?;
 		Ok(texels)
 	}
 
@@ -641,35 +731,7 @@ impl backend::Device<Direct3D11> for Device {
 	}
 
 	fn wait(&self) {
-		let shared = &*self.0;
-		let mut immediate = shared.immediate.lock();
-		if shared.gone() {
-			immediate.poll_stamps(shared);
-			return;
-		}
-		let point = match immediate.signal_fence(shared) {
-			Ok(None) => return Immediate::wait_query(immediate, shared),
-			point => point,
-		};
-		drop(immediate);
-
-		let waited = point.and_then(|point| point.map_or(Ok(()), |point| point.wait()));
-		let mut immediate = shared.immediate.lock();
-		match waited {
-			Ok(()) => immediate.poll_stamps(shared),
-			Err(error) => {
-				immediate.disable_fence();
-				if REMOVALS.iter().any(|(removal, _)| *removal == error.code()) {
-					shared.lose();
-				}
-				if self.lost() {
-					immediate.poll_stamps(shared);
-				} else {
-					tracing::debug!(%error, "D3D11 fence wait failed; using event queries");
-					Immediate::wait_query(immediate, shared);
-				}
-			},
-		}
+		let _ = self.wait_idle();
 	}
 
 	fn lost(&self) -> bool {

@@ -146,6 +146,11 @@ versions (`src/changelog.rs`).
 - Ctrl+wheel in the code editor jumped several zoom steps per notch
 - Markdown links to files on a drive showed no file icon
 - Right-click stopped pasting into terminal panes, including WSL and Codex CLI
+- Tern 0.9.60 could still hang before showing its window on Direct3D 11
+- Pages using `filter: crt()`, such as omp's /wrapped, drew blank on Direct3D 11
+- Tern could freeze for a moment while redrawing on Direct3D 11
+- Videos flickered with black or corrupted frames
+- With Vulkan or OpenGL, Glass and Clear materials drew light grey instead of the dark theme
 
 #### Remote
 

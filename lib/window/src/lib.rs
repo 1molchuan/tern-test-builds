@@ -523,6 +523,13 @@ pub trait GpuPolicy {
 	/// CPU rendering). Called once, right before [`Doc::waker`].
 	fn opened(&mut self, _info: &stencil_ui::gfx::GpuInfo) {}
 
+	/// The window asked for a translucent surface (`material` or bare chrome),
+	/// but this graphics API or driver presents opaque only (for example
+	/// Vulkan or OpenGL on Windows, or Direct3D 11 without DirectComposition).
+	/// Documents whose glass styles leave their background translucent can
+	/// switch to opaque surfaces here instead of blending over an opaque clear.
+	fn surface_opaque(&mut self) {}
+
 	/// The device `info` names hung on command buffers since the window's
 	/// last frame (the GPU's watchdog reset it): `hangs` is the process's
 	/// count so far ([`Gpu::hangs`](stencil_ui::gfx::Gpu::hangs)). Checked

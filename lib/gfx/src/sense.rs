@@ -46,10 +46,10 @@
 //! Reading back needs [`gpu::Device::read_texture`], which blocks, so it
 //! exists off the web: Metal, Direct3D 11, Vulkan and OpenGL. In the browser
 //! (WebGPU), whose reads resolve on the page's thread, layers are not sensed
-//! and their sinks never hear back. On Direct3D 11 and OpenGL the read is a
-//! sync point of the device: the immediate context (Direct3D 11) or the GL
-//! thread waits for the GPU to finish the frame that sensed, once per such
-//! frame.
+//! and their sinks never hear back. Direct3D 11 records its copy under the
+//! immediate-context lock and waits on a fence outside it, so the reader
+//! thread never stalls the window's frame uploads; on OpenGL the GL thread
+//! still waits for the frame that sensed.
 
 use std::sync::{
 	Arc,

@@ -424,6 +424,10 @@ impl Surface {
 	/// queue costs a refresh rather than uploads and passes for an unshown
 	/// frame.
 	pub fn buffer_free(&self) -> bool {
+		#[cfg(windows)]
+		if self.showing.lock().as_ref().is_some_and(Showing::busy) {
+			return false;
+		}
 		self.inner.buffer_free()
 	}
 

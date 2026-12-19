@@ -2238,6 +2238,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.sync_inset(host);
 		if let Some(gpu) = self.doc.gpu() {
 			gpu.opened(&self.gpu.info);
+			if !self.transparent {
+				gpu.surface_opaque();
+			}
 		}
 		#[cfg(native)]
 		{

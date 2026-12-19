@@ -130,6 +130,18 @@ fn modules() -> Vec<(String, String)> {
 			filter(FILTER, include_str!("../../../app/tern/src/view/monochrome.wgsl")),
 		),
 		(
+			"colors filter",
+			filter(FILTER, include_str!("../../../app/tern/src/view/colors.wgsl")),
+		),
+		(
+			"retro filter",
+			filter(FILTER, include_str!("../../../app/tern/src/view/retro.wgsl")),
+		),
+		(
+			"crt filter",
+			filter(FILTER, include_str!("../../../app/tern/src/view/crt.wgsl")),
+		),
+		(
 			"outline filter",
 			filter(FILTER, include_str!("../../../app/tern-clawdi/src/render/outline.wgsl")),
 		),
@@ -206,6 +218,19 @@ fn every_entry_point_translates_to_shader_model_5_hlsl() {
 						let leftovers = [", space", "nagaSamplerHeap", "SV_VertexID", "SV_InstanceID"];
 						if let Some(left) = leftovers.iter().find(|left| out.source.contains(*left)) {
 							failures.push(format!("{name} ({sampling}) {}: `{left}` is left", point.name));
+						}
+						// FXC (`ps_5_0`/`vs_5_0`) rejects dynamic l-value indexing
+						// into a local vector (`error X3500: array reference cannot
+						// be used as an l-value`). Naga lowers such writes to
+						// `<ident>[min(uint(...), ...)] = ...`.
+						if out.source.contains("min(uint(")
+							&& out.source.lines().any(|line| {
+								line.contains("[min(uint(") && line.contains(" = ")
+							}) {
+							failures.push(format!(
+								"{name} ({sampling}) {}: dynamic l-value index triggers FXC X3500",
+								point.name
+							));
 						}
 						assert!(!out.entry.is_empty());
 						assert!(backend::profile(point.stage).ends_with("_5_0"));

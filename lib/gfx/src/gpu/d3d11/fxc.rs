@@ -102,15 +102,37 @@ impl Fxc {
 			(Ok(()), Some(code)) => Ok(Arc::from(bytes(&code))),
 			(result, _) => {
 				let message = errors.as_ref().map_or_else(String::new, |errors| {
-					String::from_utf8_lossy(bytes(errors))
-						.trim_end_matches('\0')
-						.to_owned()
+					format_errors(&String::from_utf8_lossy(bytes(errors)))
 				});
 				let code = result.err().map_or_else(String::new, |e| e.to_string());
 				Err(format!("FXC: {code} {message}"))
 			},
 		}
 	}
+}
+
+/// Keeps every line of FXC's diagnostic blob on one log line, error lines
+/// before warnings so a line-oriented log reader sees the failing error even
+/// when FXC emitted warnings earlier in the shader.
+fn format_errors(raw: &str) -> String {
+	let lines: Vec<&str> = raw
+		.trim_end_matches('\0')
+		.lines()
+		.map(str::trim)
+		.filter(|line| !line.is_empty())
+		.collect();
+	let mut ordered = Vec::with_capacity(lines.len());
+	for &line in &lines {
+		if line.contains(": error ") {
+			ordered.push(line);
+		}
+	}
+	for &line in &lines {
+		if !line.contains(": error ") {
+			ordered.push(line);
+		}
+	}
+	ordered.join(" | ")
 }
 
 /// The bytes `blob` holds.
@@ -181,4 +203,21 @@ pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> 
 		}
 		Ok(code)
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::format_errors;
+
+	#[test]
+	fn fxc_errors_precede_warnings_on_one_line() {
+		let blob = concat!(
+			"Shader(48,19-31): warning X3556: integer divides may be much slower.\r\n",
+			"Shader(130,5-48): error X3500: array reference cannot be used as an l-value\r\n\0"
+		);
+		let formatted = format_errors(blob);
+		assert!(!formatted.contains('\n'));
+		assert!(formatted.starts_with("Shader(130,5-48): error X3500:"));
+		assert!(formatted.contains("warning X3556:"));
+	}
 }

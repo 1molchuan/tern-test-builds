@@ -61,10 +61,11 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 	rgb *= pow(clamp(16.0 * rim.x * rim.y, 1e-4, 1.0), 0.35 * curve);
 
 	// Aperture grille: one of each triad's columns per beam, the others dimmed,
-	// the triad's mean light kept.
+	// the triad's mean light kept. Built with `select` rather than writing a
+	// dynamic vector component index, which FXC (`ps_5_0`) rejects (X3500).
 	let dim = 1.0 - 0.5 * mask;
-	var grille = vec3f(dim);
-	grille[q.x % 3] = 1.0;
+	let beam = u32(max(q.x, 0)) % 3u;
+	let grille = select(vec3f(dim), vec3f(1.0), vec3u(beam) == vec3u(0u, 1u, 2u));
 	rgb *= grille * 3.0 / (1.0 + 2.0 * dim);
 
 	let tube = vec4f(0.0, 0.0, 0.0, crt_at(clamp(uv, vec2f(0.0), vec2f(1.0))).a);

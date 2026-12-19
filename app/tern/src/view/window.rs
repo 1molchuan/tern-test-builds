@@ -1897,6 +1897,10 @@ impl GpuPolicy for Tern {
 		super::prefs::set_gpu(self, info);
 	}
 
+	fn surface_opaque(&mut self) {
+		super::picker::set_opaque_surface(self);
+	}
+
 	#[cfg(native)]
 	fn hung(&mut self, info: &stencil_ui::gfx::GpuInfo, hangs: u64) {
 		super::hangs::stopped(self, info, hangs);

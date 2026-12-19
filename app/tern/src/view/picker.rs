@@ -379,8 +379,12 @@ pub struct Picker {
 	/// Where focus was before it opened ([`super::stage::return_focus`]).
 	restore:  Option<NodeId>,
 	/// The window has glass (`html.glass`, set at boot outside headless
-	/// runs), which the solid material takes off.
+	/// runs), which the solid material or an opaque surface takes off.
 	glass:    bool,
+	/// The window's swapchain cannot composite with the desktop (Vulkan or
+	/// OpenGL on Windows, or Direct3D 11 without DirectComposition), so
+	/// `html.glass` must stay off even when settings ask for Glass/Clear.
+	opaque:   bool,
 	/// Last corrections installed on the document root.
 	colors:   crate::settings::ColorAdjustments,
 	/// Takes the answer to a plugin's question ([`ask`]).
@@ -550,7 +554,11 @@ pub fn sync_style(app: &mut Tern) {
 	if ui.has_class(html, "glass") {
 		app.picker.glass = true;
 	}
-	ui.toggle_class(html, "glass", app.picker.glass && material != Material::Solid);
+	ui.toggle_class(
+		html,
+		"glass",
+		app.picker.glass && !app.picker.opaque && material != Material::Solid,
+	);
 	ui.toggle_class(html, "mat-glass", material == Material::Glass);
 	ui.toggle_class(html, "mat-clear", material == Material::Clear);
 	ui.toggle_class(html, "mat-solid", material == Material::Solid);
@@ -581,6 +589,16 @@ fn glass_alpha(opacity: u8, dark: bool) -> (f32, f32) {
 		(1.0 - (1.0 - o) / 2.0, 0.38 / 0.2)
 	};
 	(panel, (1.0 - (1.0 - panel) * stretch).max(0.0))
+}
+
+/// Marks this window's surface as opaque (no desktop translucency): takes
+/// `html.glass` off and keeps it off so dark themes render opaque instead of
+/// blending translucent glass over a white opaque clear color.
+pub(super) fn set_opaque_surface(app: &mut Tern) {
+	if !app.picker.opaque {
+		app.picker.opaque = true;
+		sync_style(app);
+	}
 }
 
 /// `#pick`, which the dock uses to position unanchored pickers.
@@ -2795,8 +2813,32 @@ mod tests {
 
 	use super::{
 		Browse, Entry, PathKind, PathPick, Pick, Picker, absolute, browse_rows,
-		fixed_language_choice, glass_alpha, language_rows, path_line, save_name, tree_root,
+		fixed_language_choice, glass_alpha, language_rows, path_line, save_name, set_opaque_surface,
+		sync_style, tree_root,
 	};
+
+	#[cfg(native)]
+	#[test]
+	fn opaque_surface_keeps_glass_off_across_material_changes() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = crate::view::Tern::new(crate::session::Session::new(
+			crate::settings::Settings::default(),
+			dir.path().to_owned(),
+			true,
+		));
+		let html = app.ui.root();
+		stencil_kit::set_glass(&mut app.ui);
+		app.session.settings.material = crate::settings::Material::Glass;
+		sync_style(&mut app);
+		assert!(app.ui.has_class(html, "glass"));
+
+		set_opaque_surface(&mut app);
+		assert!(!app.ui.has_class(html, "glass"));
+
+		app.session.settings.material = crate::settings::Material::Clear;
+		sync_style(&mut app);
+		assert!(!app.ui.has_class(html, "glass"));
+	}
 
 	#[test]
 	fn absolute_queries_go_to_their_directory_and_keep_the_name() {
