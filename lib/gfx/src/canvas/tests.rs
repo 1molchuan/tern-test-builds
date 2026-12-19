@@ -1076,6 +1076,75 @@ fn a_frame_shown_ahead_ends_before_the_next_render() {
 	}
 }
 
+/// A window's renderer past its setup (Linux Vulkan, Windows) leaves a
+/// capture's submission to the courier, where a submit that sits in the
+/// driver holds nobody up: while the courier is still on it, trimming
+/// leaves it there and the renderer says it is submitting, so a window
+/// draws nothing rather than wait. Whatever plans next lands it, ends its
+/// canvases' frame and draws the pixels a capture submitted on the caller's
+/// thread holds.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn a_capture_goes_to_the_courier_and_holds_nobody_up() {
+	use crate::renderer::Held;
+
+	/// Keeps the courier busy until the test lets go of the sender (also
+	/// when an assertion unwinds, so a failure cannot hang the courier's
+	/// join).
+	struct Hold(flume::Receiver<()>);
+	impl Cargo for Hold {
+		type Out = ();
+
+		fn run(self) {
+			let _ = self.0.recv();
+		}
+	}
+
+	let gpu = Gpu::new().unwrap();
+	if cfg!(target_os = "linux") && gpu.api() != crate::gpu::Api::Vulkan {
+		// OpenGL submits on its own worker thread already.
+		return;
+	}
+	let blank = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	let mut source = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	fill(&mut source, Rect::new(4.0, 2.0, 12.0, 8.0), Rgba::WHITE);
+	let shows = |renderer: &mut Renderer, image: crate::ImageId| {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.image(
+			Rect::new(0.0, 0.0, 32.0, 16.0),
+			Radii::ZERO,
+			image,
+			1.0,
+			crate::Sampling::Nearest,
+		);
+		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK)
+	};
+	let mut here = Renderer::new(&gpu);
+	let image = here.render_to_texture(&gpu, &source, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+	assert_eq!(here.held, None, "a renderer setting up submits it on its own thread");
+	let expected = shows(&mut here, image);
+	assert_ne!(expected.pixels[5 * 32 + 8].0, expected.pixels[0].0, "the capture holds the fill");
+
+	let mut renderer = Renderer::new(&gpu);
+	// A frame submitted on this thread ends the setup.
+	renderer.render_offscreen(&gpu, &blank, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+	// Declared after the renderer: dropped first, before it joins the courier.
+	let (gate, held_up) = flume::bounded::<()>(0);
+	assert!(renderer.fragments.courier.send(Flight::new(Hold(held_up))));
+	let image = renderer.render_to_texture(&gpu, &source, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+	assert_eq!(renderer.held, Some(Held::Side([32, 16])), "the courier submits it");
+	assert!(renderer.submitting());
+	assert_eq!(renderer.trim_fragments(), None);
+	assert!(renderer.submitting(), "trimming left it to the courier instead of running it here");
+	drop(gate);
+	let shown = shows(&mut renderer, image);
+	assert_eq!(renderer.held, None, "the next render landed it and ended its frame");
+	assert!(!renderer.submitting());
+	for (i, (p, q)) in shown.pixels.iter().zip(&expected.pixels).enumerate() {
+		assert_eq!(p.0, q.0, "pixel {} {}", i % 32, i / 32);
+	}
+}
+
 /// A flight's cargo runs once, whoever gets to it: taken back by the
 /// caller, the courier leaves it; flown by the courier, the caller
 /// collects what it yielded once, and nothing when it panicked there.

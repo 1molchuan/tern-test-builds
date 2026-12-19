@@ -2469,7 +2469,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// more after the hold began ticks anyway.
 		#[cfg(any(target_os = "macos", target_os = "linux"))]
 		if !self.paced && visible && !self.lost && !self.gpu.lost() {
-			let ready = !behind && drawable_ready(host, self.surface.as_ref());
+			let ready =
+				!behind && drawable_ready(host, self.surface.as_ref()) && !self.renderer.submitting();
 			if unpaced_hold(&mut self.unpaced_hold, time.now, ready) {
 				self.perf.deferred();
 				host.frame_held();
@@ -2586,8 +2587,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// no new drawable. Wait for the actual return rather than submitting
 		// passes on that guess. Only a return before this target can finish
 		// this update; afterward the next tick paints its own content.
-		let full =
-			visible && !lost && self.surface.is_some() && !drawable_ready(host, self.surface.as_ref());
+		// A side render or unshown frame the renderer's courier still submits
+		// defers the frame too: painting would wait for it here
+		// (`Renderer::submitting`).
+		let full = visible
+			&& !lost
+			&& self.surface.is_some()
+			&& (!drawable_ready(host, self.surface.as_ref()) || self.renderer.submitting());
 		let waiting = (full && DRAWABLE_RETURNS).then(|| self.doc.ui().generation());
 		let scene = if !visible {
 			self.stale = true;

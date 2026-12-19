@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 - Tern could freeze for seconds when a font, zoom or theme change laid out a large window again
 - Tern could freeze for seconds while a plugin handled a burst of events, timers or process output, or listed many tabs and panes
 - On Windows, Tern could freeze for seconds while drawing when the graphics card was busy or fell behind
+- On Linux, Tern could freeze for seconds when the theme changed or the window faded while the computer was short on memory or the graphics card was busy
 
 #### macOS
 

@@ -838,6 +838,21 @@ struct Work {
 	commands: gpu::Commands,
 }
 
+/// Work this renderer handed its courier thread with no present
+/// ([`Renderer::submitting`]), and what ends once the courier submitted it
+/// ([`Renderer::finish_shown`]).
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Held {
+	/// The passes of a window frame that showed nothing
+	/// ([`Renderer::present`]): every canvas ends its frame.
+	Window,
+	/// A side render into the scratch canvas of this size
+	/// ([`Renderer::render_to_texture`]): it and the fragment canvases it
+	/// planned end theirs.
+	Side([u32; 2]),
+}
+
 /// The drawable a window frame is drawn for: the document's place in it
 /// (device px), its format and how the surface composites it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1003,6 +1018,10 @@ pub struct Renderer {
 	/// present ([`Self::show_frame`]) and has not ended: it does, and its
 	/// canvases with it, once that is done ([`Self::finish_shown`]).
 	pub(crate) ending:        bool,
+	/// Passes handed to the courier with no present, not yet landed: their
+	/// canvases end their frame once they are ([`Self::finish_shown`]).
+	#[cfg(any(windows, target_os = "linux"))]
+	pub(crate) held:          Option<Held>,
 	/// Time (ms) this thread waited for such frames since the last present.
 	waited_ms:                f64,
 	/// The last command buffer committed as the latest window frame began
@@ -3022,6 +3041,8 @@ impl Renderer {
 			side_created: 0,
 			timings: crate::FrameTimings::default(),
 			ending: false,
+			#[cfg(any(windows, target_os = "linux"))]
+			held: None,
 			waited_ms: 0.0,
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			frames_before: 0,
@@ -3366,6 +3387,11 @@ impl Renderer {
 	/// until the next one would go, to run this again then (`None`: none is
 	/// left). Window frames do it themselves. Between frames.
 	pub fn trim_fragments(&mut self) -> Option<std::time::Duration> {
+		// Trimming waits for the courier: a window waiting for it draws
+		// nothing this turn, and trims on the turn that draws.
+		if self.submitting() {
+			return None;
+		}
 		self.finish_shown();
 		#[cfg(target_os = "macos")]
 		self.hand_back();
@@ -3428,7 +3454,9 @@ impl Renderer {
 	/// shows already uploads nothing for its root canvas (on macOS, encoding is
 	/// deferred to the courier thread after setup unless `surface` presents
 	/// inside a Core Animation transaction, as [`Self::render_surface`] does).
-	/// False when the surface has nothing to draw
+	/// False when the surface has nothing to draw, or while the courier
+	/// still submits passes handed to it with no present
+	/// ([`Self::submitting`]): drawing would wait for them on this thread.
 	pub fn draw(
 		&mut self,
 		gpu: &Gpu,
@@ -3438,6 +3466,9 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> bool {
+		if self.submitting() {
+			return false;
+		}
 		self.begin_window_frame(gpu);
 		let Some(placement) = Placement::of(surface) else {
 			return false;
@@ -3494,7 +3525,11 @@ impl Renderer {
 	/// surface has nothing to show it in (unconfigured, empty or occluded)
 	/// and as [`Presented::Late`] when no drawable came in time, nothing was
 	/// drawn since the last present, an upload failed, or the surface
-	/// changed size or format since the draw.
+	/// changed size or format since the draw. While the courier still
+	/// submits passes handed to it with no present ([`Self::submitting`]) it
+	/// returns as skipped without waiting, keeping a frame drawn before for a
+	/// later present or the next draw. A frame that shows nothing has its
+	/// passes submitted on the courier too where frames are shown ahead.
 	///
 	/// On Android, macOS, Windows and Linux (Vulkan) the frame is shown ahead
 	/// ([`SHOW_AHEAD`]), unless it presents inside its Core Animation
@@ -3522,21 +3557,27 @@ impl Renderer {
 		surface: &mut Surface,
 		before_present: impl FnOnce(),
 	) -> Presented {
-		// The final pass follows the work submitted ahead and the previous frame.
-		self.finish_shown();
 		let placement = Placement::of(surface);
 		let skip = if placement.is_some() {
 			Presented::Late
 		} else {
 			Presented::Hidden
 		};
+		// Passes the courier still submits with no present would hold this
+		// thread here: a frame drawn before them waits, to go out or be
+		// dropped by the next draw ([`Self::submitting`]).
+		if self.submitting() {
+			return skip;
+		}
+		// The final pass follows the work submitted ahead and the previous frame.
+		self.finish_shown();
 		let Some(mut drawn) = self.drawn.take() else {
 			return skip;
 		};
 		// A side render since the draw may have changed the retained pieces.
 		if placement != Some(drawn.placement) || !self.pieces_hold(&drawn) {
 			self.present_damage_base = None;
-			self.submit_and_end(gpu, &mut drawn);
+			self.submit_unshown(gpu, surface, &mut drawn);
 			return skip;
 		}
 		let screen = Screen {
@@ -3554,12 +3595,12 @@ impl Renderer {
 			// Nothing the user sees changed. Don't ask offscreen fragments
 			// to keep repainting just to retry their unshown statistics.
 			drawn.senses.clear();
-			self.submit_and_end(gpu, &mut drawn);
+			self.submit_unshown(gpu, surface, &mut drawn);
 			return Presented::Shown;
 		}
 		if drawn.shown {
 			self.present_damage_base = None;
-			self.submit_and_end(gpu, &mut drawn);
+			self.submit_unshown(gpu, surface, &mut drawn);
 			return Presented::Late;
 		}
 		// Presentation damage is trustworthy only when the last presented frame
@@ -3583,7 +3624,7 @@ impl Renderer {
 		let mut drawable = match acquired {
 			Acquired::Drawable(drawable) => drawable,
 			Acquired::Skip(skip) => {
-				self.submit_and_end(gpu, &mut drawn);
+				self.submit_unshown(gpu, surface, &mut drawn);
 				return skip;
 			},
 		};
@@ -3643,6 +3684,58 @@ impl Renderer {
 	fn submit_and_end(&mut self, gpu: &Gpu, drawn: &mut Drawn) {
 		Self::submit_work(gpu, drawn);
 		self.end_window_frame();
+	}
+
+	/// [`Self::submit_and_end`] for a drawn window frame [`Self::present`]
+	/// shows nothing of (unchanged on screen, late, misplaced, or no
+	/// drawable came). Where frames are shown ahead (Linux Vulkan, Windows),
+	/// its passes go to the courier like a shown frame's, since a submission
+	/// can block there for seconds (Direct3D 11 replay and flush, a
+	/// `vkQueueSubmit` the kernel holds), and its canvases end their frame
+	/// once they landed ([`Self::finish_shown`]); until then the window
+	/// draws nothing ([`Self::submitting`]). The frame ends with no GPU timer
+	/// lap: it stamped no end, as on this thread.
+	fn submit_unshown(&mut self, gpu: &Gpu, surface: &Surface, drawn: &mut Drawn) {
+		#[cfg(any(windows, target_os = "linux"))]
+		if self.shows_ahead(gpu, surface) {
+			crate::sense::discard(&mut drawn.senses);
+			if let Some(Work { rendered, commands }) = drawn.work.take() {
+				self.fragments.submit_ahead(&gpu.device, rendered, commands);
+			}
+			self.timings = self.root.timings;
+			if self.fragments.handed_off() {
+				self.held = Some(Held::Window);
+			} else {
+				self.end_canvases();
+			}
+			return;
+		}
+		#[cfg(not(any(windows, target_os = "linux")))]
+		let _ = surface;
+		self.submit_and_end(gpu, drawn);
+	}
+
+	/// Whether the courier thread still submits passes this renderer handed
+	/// it with no present: a side render ([`Self::render_to_texture`]) or a
+	/// window frame [`Self::present`] showed nothing of. Never blocks. A
+	/// submission can sit in the driver for seconds (Linux Vulkan: a
+	/// `vkQueueSubmit` the kernel holds; Direct3D 11: replay and flush), and
+	/// whatever this renderer plans, submits or
+	/// writes next waits for it; meanwhile [`Self::draw`], [`Self::present`]
+	/// and [`Self::trim_fragments`] do nothing, so a window leaves its frame
+	/// to a later turn as it does while [`Surface::buffer_free`] is false.
+	/// Always false where nothing is handed over that way.
+	#[cfg_attr(
+		not(any(windows, target_os = "linux")),
+		expect(clippy::missing_const_for_fn, reason = "Linux and Windows ask the courier")
+	)]
+	pub fn submitting(&self) -> bool {
+		#[cfg(any(windows, target_os = "linux"))]
+		{
+			self.held.is_some() && self.fragments.in_flight()
+		}
+		#[cfg(not(any(windows, target_os = "linux")))]
+		false
 	}
 
 	/// Submits the passes of the frame [`Self::draw`] drew now, for a frame that
@@ -3727,6 +3820,9 @@ impl Renderer {
 	fn finish_shown(&mut self) {
 		if !self.ending {
 			self.fragments.land();
+			// Handed over only once the frame shown before ended.
+			#[cfg(any(windows, target_os = "linux"))]
+			self.end_held();
 			return;
 		}
 		self.ending = false;
@@ -4431,17 +4527,77 @@ impl Renderer {
 		i: usize,
 		rendered: Rendered,
 	) {
-		let frame = self.sh.frame;
 		rendered.submit(&gpu.device, commands, None);
+		self.count_side_render(i);
+		self.end_side_render(Some(i));
+	}
+
+	/// [`Self::submit_side_render`] for a side render whose pixels stay on
+	/// the GPU for this renderer to draw ([`Self::render_to_texture`]).
+	/// Where window frames are shown ahead (Linux Vulkan, Windows), a
+	/// window's renderer hands the submission to its courier thread, as it
+	/// does those frames: the `vkQueueSubmit` of a capture's fresh scratch
+	/// targets has sat in the driver for seconds (Mesa on Intel, short of
+	/// memory).
+	/// The canvases end their frame once it landed ([`Self::finish_shown`]),
+	/// and everything this renderer submits after follows it, so whatever
+	/// draws the image runs after it is rendered.
+	fn hand_off_side_render(
+		&mut self,
+		gpu: &Gpu,
+		commands: gpu::Commands,
+		i: usize,
+		rendered: Rendered,
+	) {
+		#[cfg(any(windows, target_os = "linux"))]
+		if !cfg!(target_os = "linux") || gpu.api() == gpu::Api::Vulkan {
+			self.fragments.submit_ahead(&gpu.device, rendered, commands);
+			self.count_side_render(i);
+			if self.fragments.handed_off() {
+				self.held = Some(Held::Side(self.scratch[i].px));
+			} else {
+				// Submitted here: a window setting up, or no courier thread.
+				self.end_side_render(Some(i));
+			}
+			return;
+		}
+		self.submit_side_render(gpu, commands, i, rendered);
+	}
+
+	/// Counts a side render into the scratch canvas `i` in the timings.
+	fn count_side_render(&mut self, i: usize) {
 		let scratch = &mut self.scratch[i];
-		scratch.used = frame;
-		self.sh.recycler.age(frame);
-		scratch.canvas.end_frame(&self.sh, frame);
+		scratch.used = self.sh.frame;
 		let t = scratch.canvas.timings;
 		self.timings = t;
 		self.side_renders += 1;
 		self.side_created += t.created;
+	}
+
+	/// Ends a submitted side render's frame for the scratch canvas `i`
+	/// (`None`: let go of since, [`Self::release_side_canvases`]) and the
+	/// fragment canvases it planned.
+	fn end_side_render(&mut self, i: Option<usize>) {
+		let frame = self.sh.frame;
+		self.sh.recycler.age(frame);
+		if let Some(i) = i {
+			self.scratch[i].canvas.end_frame(&self.sh, frame);
+		}
 		self.fragments.end_frame(&self.sh, frame, false);
+	}
+
+	/// Ends the frame of the passes handed to the courier with no present
+	/// ([`Held`]), once they landed.
+	#[cfg(any(windows, target_os = "linux"))]
+	fn end_held(&mut self) {
+		match self.held.take() {
+			None => {},
+			Some(Held::Window) => self.end_canvases(),
+			Some(Held::Side(px)) => {
+				let i = self.scratch.iter().position(|s| s.px == px);
+				self.end_side_render(i);
+			},
+		}
 	}
 
 	/// Renders `scene` like [`Self::render_to_image`] but keeps the pixels on
@@ -4450,6 +4606,12 @@ impl Renderer {
 	/// transitions capture the frame they play over with it. Like every side
 	/// render it draws a scratch canvas of its size, never the window's.
 	/// A failed upload returns a missing image rather than stale pixels.
+	///
+	/// On Linux (Vulkan) and Windows a window's renderer leaves the
+	/// submission to its courier thread ([`Self::submitting`]) rather than
+	/// wait in the driver for it; a submission that fails there raises its
+	/// device fault later, which resets the renderer as after a failed
+	/// window frame.
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	pub fn render_to_texture(
 		&mut self,
@@ -4463,7 +4625,7 @@ impl Renderer {
 	) -> ImageId {
 		let size = [width_px, height_px].map(|side| side.clamp(1, self.sh.max_dim));
 		self
-			.prepare_image(gpu, scene, glyphs, size, scale, clear)
+			.capture(gpu, scene, glyphs, size, scale, clear, true)
 			.map_or(ImageId(0), |image| shared_mut(&mut self.sh).insert_image(image.entry))
 	}
 
@@ -4483,6 +4645,23 @@ impl Renderer {
 		size: [u32; 2],
 		scale: f32,
 		clear: Rgba,
+	) -> Option<PreparedImage> {
+		self.capture(gpu, scene, glyphs, size, scale, clear, false)
+	}
+
+	/// [`Self::prepare_image`]; with `ahead`, for this renderer alone to draw
+	/// ([`Self::render_to_texture`]): its submission may go to the courier
+	/// ([`Self::hand_off_side_render`]), which another renderer or queue
+	/// would not wait for.
+	fn capture(
+		&mut self,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		size: [u32; 2],
+		scale: f32,
+		clear: Rgba,
+		ahead: bool,
 	) -> Option<PreparedImage> {
 		if !self.root.device.same_device(&gpu.device)
 			|| !size
@@ -4523,7 +4702,11 @@ impl Renderer {
 				});
 				Some(ImageEntry::rendered(texture, bind))
 			});
-		self.submit_side_render(gpu, commands, i, rendered);
+		if ahead {
+			self.hand_off_side_render(gpu, commands, i, rendered);
+		} else {
+			self.submit_side_render(gpu, commands, i, rendered);
+		}
 		let entry = entry?;
 		(faults.mark() == mark && !gpu.lost()).then(|| PreparedImage {
 			device: Arc::clone(faults),

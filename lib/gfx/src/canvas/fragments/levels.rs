@@ -651,6 +651,22 @@ impl Fragments {
 		self.past_setup
 	}
 
+	/// Whether [`Self::submit_ahead`] left its passes with the courier, for
+	/// [`Self::land`] to collect: false once landed, and when they were
+	/// submitted here instead (a window setting up, or no courier thread).
+	#[cfg(any(windows, target_os = "linux"))]
+	pub(crate) const fn handed_off(&self) -> bool {
+		self.ahead.is_some()
+	}
+
+	/// Whether the courier is still on what [`Self::submit_ahead`] or
+	/// [`Self::show_ahead`] handed it, which [`Self::land`] would wait for.
+	/// Never blocks.
+	#[cfg(any(windows, target_os = "linux"))]
+	pub(crate) fn in_flight(&self) -> bool {
+		self.ahead.as_ref().is_some_and(|flight| !flight.is_done())
+	}
+
 	/// Returns once the passes [`Self::submit_ahead`] handed to the courier
 	/// are submitted, and the frame [`Self::show_ahead`] handed it
 	/// presented (running them here when it has not started them). Nothing
