@@ -45,7 +45,7 @@ use stencil_termview::{Align, Target};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, Key, NodeId,
-	css::{Calc, Length, Property as P, Transform},
+	css::{Calc, CssBox, Length, Property as P, Transform},
 	gfx, ui,
 };
 
@@ -396,9 +396,9 @@ fn place(app: &mut Tern) {
 	}
 	let nudge = nudge / super::zoom::factor(app);
 	let edge = |pct: f32, px: f32| {
-		Length::Calc(Box::new(Calc::Sum(
-			Box::new(Calc::Leaf(Length::Percent(pct))),
-			Box::new(Calc::Leaf(Length::Px(px))),
+		Length::Calc(CssBox::new(Calc::Sum(
+			CssBox::new(Calc::Leaf(Length::Percent(pct))),
+			CssBox::new(Calc::Leaf(Length::Px(px))),
 		)))
 	};
 	app.ui.set_style(

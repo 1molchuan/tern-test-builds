@@ -309,7 +309,7 @@ impl Link {
 		if self.cache.1 != prog {
 			self.cache.1 = prog;
 			#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
-			let dash = Value::Dashes(vec![Length::Px(prog as f32), Length::Px(1.0)]);
+			let dash = Value::Dashes([Length::Px(prog as f32), Length::Px(1.0)].into());
 			for p in &self.paths[..2] {
 				ui.style(*p).set(Property::StrokeDasharray, dash.clone());
 			}

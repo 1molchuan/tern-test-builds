@@ -145,7 +145,7 @@ impl From<Length> for FrameValue {
 
 impl From<FilterFn> for FrameValue {
 	fn from(f: FilterFn) -> Self {
-		Self::Value(Value::Filters(vec![f]))
+		Self::Value(Value::Filters([f].into()))
 	}
 }
 

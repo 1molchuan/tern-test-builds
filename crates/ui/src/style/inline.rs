@@ -395,7 +395,7 @@ impl InlineStyle {
 			return false;
 		}
 		let existing = self.rest.iter_mut().find_map(|e| match &mut e.value {
-			DeclValue::Custom { name: n, value } if n == name => Some(value),
+			DeclValue::Custom { name: n, value } if n.as_str() == name => Some(value),
 			_ => None,
 		});
 		if let Some(text) = existing {
@@ -404,13 +404,17 @@ impl InlineStyle {
 			if matcher.same && matcher.rest.is_empty() {
 				return false;
 			}
-			text.clear();
-			let _ = write!(text, "{value}");
+			if let css::CssText::Owned(buffer) = text {
+				buffer.clear();
+				let _ = write!(buffer, "{value}");
+			} else {
+				*text = value.to_string().into();
+			}
 			return true;
 		}
 		self.push_rest(Declaration {
 			property:  Property::Custom,
-			value:     DeclValue::Custom { name: name.to_owned(), value: value.to_string() },
+			value:     DeclValue::Custom { name: name.into(), value: value.to_string().into() },
 			important: false,
 		});
 		true

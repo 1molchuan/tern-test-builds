@@ -141,7 +141,7 @@ fn parse_name(input: &mut Parser<'_>) -> PResult<Value> {
 	if grammar::none(input) {
 		Ok(Value::Keyword(Keyword::None))
 	} else {
-		Ok(Value::Str(name(input)?))
+		Ok(Value::Str(name(input)?.into()))
 	}
 }
 

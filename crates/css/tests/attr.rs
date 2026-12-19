@@ -4,7 +4,7 @@ use stencil_css::{AttrOp, AttrSelector};
 
 /// `[a<op>value]`, with the `i` flag when `insensitive`.
 fn attr(op: AttrOp, value: &str, insensitive: bool) -> AttrSelector {
-	AttrSelector { name: "a".to_owned(), op, value: value.to_owned(), case_insensitive: insensitive }
+	AttrSelector { name: "a".into(), op, value: value.into(), case_insensitive: insensitive }
 }
 
 #[test]

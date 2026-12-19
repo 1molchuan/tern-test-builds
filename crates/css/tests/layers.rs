@@ -32,7 +32,7 @@ fn layers_are_declared_in_first_appearance_order_with_dotted_sublayers() {
 		 .d { color: black }
 		 @layer { .e { color: white } }",
 	);
-	assert_eq!(sheet.layers, [
+	assert_eq!(sheet.layers.as_slice(), [
 		named(None, "base"),
 		named(None, "theme"),
 		named(Some(1), "dark"),
@@ -47,7 +47,7 @@ fn layers_are_declared_in_first_appearance_order_with_dotted_sublayers() {
 fn layers_reach_into_media_and_nested_rules() {
 	let sheet =
 		parse("@layer ui { @media (max-width: 600px) { .a { color: red; .b { opacity: 0 } } } }");
-	assert_eq!(sheet.layers, [named(None, "ui")]);
+	assert_eq!(sheet.layers.as_slice(), [named(None, "ui")]);
 	assert!(
 		sheet
 			.rules
@@ -65,6 +65,19 @@ fn malformed_layer_rules_are_rejected() {
 	assert_eq!(errors("@layer;").len(), 1, "a statement names at least one layer");
 	assert_eq!(errors("@layer a..b;").len(), 1);
 	assert!(errors("@layer a.b, c;").is_empty());
+}
+
+#[test]
+fn compiled_and_parsed_highlights_find_the_same_ranges() {
+	use std::collections::{BTreeSet, HashSet};
+
+	const NAME: HighlightName = HighlightName::from_static("attachment");
+	let range = HighlightName::new("attachment");
+	assert_eq!(NAME, range);
+	assert_eq!(NAME.name(), range.name());
+	assert!(HashSet::from([range]).contains(&NAME));
+	assert!(BTreeSet::from([NAME]).contains(&range));
+	assert_ne!(NAME, HighlightName::new("Attachment"));
 }
 
 #[test]

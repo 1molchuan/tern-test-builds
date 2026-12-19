@@ -13,23 +13,37 @@ use crate::{Length, Unit};
 /// Only lists that cannot be packed store these, never nested transform lists.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+	/// Translation along the three axes.
 	Translate(Length, Length, Length),
+	/// Independent scale factors along the three axes.
 	Scale(f32, f32, f32),
+	/// Axis-angle rotation, preserving whole turns.
 	Rotate {
+		/// Rotation axis x component.
 		x:     f32,
+		/// Rotation axis y component.
 		y:     f32,
+		/// Rotation axis z component.
 		z:     f32,
+		/// Rotation in degrees.
 		angle: f32,
 	},
+	/// Skew angles in degrees.
 	Skew(Vec2),
+	/// Perspective depth, or `none` for infinite depth.
 	Perspective(Option<Length>),
+	/// Authored transform matrix in column-major order.
 	Matrix(Mat4),
 	/// Endpoints share their original storage; only the suffix needs a reference
 	/// box.
 	Interpolated {
+		/// Initial transform list.
 		from:     Transform,
+		/// Final transform list.
 		to:       Transform,
+		/// First operation requiring matrix interpolation.
 		start:    usize,
+		/// Eased progress between the two lists.
 		progress: f32,
 	},
 }
@@ -38,8 +52,20 @@ pub enum Op {
 ///
 /// Empty means `none`, distinct from a nonempty identity transform. Clones
 /// share longer lists, matrices and expression trees.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Transform(Storage);
+
+impl PartialEq for Transform {
+	fn eq(&self, other: &Self) -> bool {
+		match (&self.0, &other.0) {
+			(Storage::Static(a), Storage::Static(b)) => a == b,
+			(Storage::Static(_), _) | (_, Storage::Static(_)) => {
+				self.len() == other.len() && self.iter().eq(other.iter())
+			},
+			(a, b) => a == b,
+		}
+	}
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Storage {
@@ -54,6 +80,8 @@ enum Storage {
 	},
 	Many(ThinArc<(), Primitive>),
 	Complex(ThinArc<(), Op>),
+	// Keep the slice descriptor in read-only storage, not in every inline slot.
+	Static(&'static &'static [Op]),
 }
 
 /// All non-calc lengths are a magnitude and one byte of unit. Group the
@@ -113,6 +141,16 @@ impl Primitive {
 }
 
 impl Transform {
+	/// Borrow a compiled list of transform functions directly.
+	#[must_use]
+	pub const fn from_static(operations: &'static &'static [Op]) -> Self {
+		if operations.is_empty() {
+			Self(Storage::None)
+		} else {
+			Self(Storage::Static(operations))
+		}
+	}
+
 	/// `translate(x, y)`. Bare numbers are CSS pixels.
 	pub fn translate(x: impl Into<Length>, y: impl Into<Length>) -> Self {
 		Self::translate3d(x, y, Length::ZERO)
@@ -205,6 +243,13 @@ impl Transform {
 	pub const fn as_translation(&self) -> Option<([Unit; 3], Vec3)> {
 		match self.0 {
 			Storage::One(Primitive::Translate { units, xyz }) => Some((units, xyz)),
+			Storage::Static([Op::Translate(x, y, z)]) => {
+				let (Some((ux, x)), Some((uy, y)), Some((uz, z))) = (x.split(), y.split(), z.split())
+				else {
+					return None;
+				};
+				Some(([ux, uy, uz], Vec3::new(x, y, z)))
+			},
 			_ => None,
 		}
 	}
@@ -214,6 +259,7 @@ impl Transform {
 	pub const fn as_scale(&self) -> Option<Vec3> {
 		match self.0 {
 			Storage::One(Primitive::Scale(v)) => Some(v),
+			Storage::Static([Op::Scale(x, y, z)]) => Some(Vec3::new(*x, *y, *z)),
 			_ => None,
 		}
 	}
@@ -223,6 +269,7 @@ impl Transform {
 	pub const fn as_rotate_z(&self) -> Option<f32> {
 		match self.0 {
 			Storage::One(Primitive::RotateZ(angle)) => Some(angle),
+			Storage::Static([Op::Rotate { x: 0.0, y: 0.0, z: 1.0, angle }]) => Some(*angle),
 			_ => None,
 		}
 	}
@@ -236,6 +283,7 @@ impl Transform {
 			Storage::TranslateScale { .. } => 2,
 			Storage::Many(ops) => ops.len(),
 			Storage::Complex(ops) => ops.len(),
+			Storage::Static(ops) => ops.len(),
 		}
 	}
 
@@ -262,12 +310,13 @@ impl Transform {
 			},
 			Storage::Many(ops) => ops.slice().get(index)?.expand(),
 			Storage::Complex(ops) => return ops.slice().get(index).map(Cow::Borrowed),
+			Storage::Static(ops) => return ops.get(index).map(Cow::Borrowed),
 			_ => return None,
 		}))
 	}
 
 	/// Functions in CSS order. Complex functions are borrowed, not deep-cloned.
-	pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = Cow<'_, Op>> + DoubleEndedIterator {
+	pub fn iter(&self) -> impl ExactSizeIterator<Item = Cow<'_, Op>> + DoubleEndedIterator {
 		(0..self.len()).map(|i| self.get(i).unwrap())
 	}
 

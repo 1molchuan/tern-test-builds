@@ -40,6 +40,8 @@
 //! - `ref={&mut slot}` writes the visited `NodeId` into a `NodeId` or
 //!   `Option<NodeId>`.
 
+#![feature(proc_macro_tracked_path)]
+
 use proc_macro::TokenStream;
 
 mod app;
@@ -49,14 +51,19 @@ mod markup;
 mod props;
 mod settings;
 mod sheet;
-
-/// Checks a `sheet!` file against the CSS grammar and the provider manifests it
-/// links.
-#[proc_macro]
-pub fn validate_sheet(input: TokenStream) -> TokenStream {
-	sheet::validate(input)
-}
 mod ui;
+
+/// Compiles the CSS file named by `stencil_ui::sheet!` into a linked rule tree.
+#[proc_macro]
+pub fn sheet_impl(input: TokenStream) -> TokenStream {
+	sheet::Source::File.expand(input)
+}
+
+/// Compiles `stencil_ui::css!` into an immutable linked CSS tree.
+#[proc_macro]
+pub fn css_impl(input: TokenStream) -> TokenStream {
+	sheet::Source::Inline.expand(input)
+}
 
 /// Makes an app binary out of its boot function (re-exported as
 /// `stencil_window::app`).

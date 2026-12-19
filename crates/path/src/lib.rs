@@ -22,6 +22,8 @@ mod decoration;
 mod storage;
 mod trim;
 
+#[doc(hidden)]
+pub use data::Command as PathCommand;
 pub use data::PathData;
 pub use decoration::{DecorationGeometry, DecorationLine, DecorationStyle};
 use storage::Retained;

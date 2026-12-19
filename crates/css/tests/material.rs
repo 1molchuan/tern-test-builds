@@ -4,14 +4,14 @@
 //! arrive by ramping its material at `opacity: 1`.
 
 use stencil_color::Rgba;
-use stencil_css::{FilterFn, Length, Property, Value, interpolate_property, parse_value};
+use stencil_css::{CssList, FilterFn, Length, Property, Value, interpolate_property, parse_value};
 
 fn value(property: Property, css: &str) -> Value {
 	parse_value(property, css).unwrap_or_else(|error| panic!("{css}: {error:?}"))
 }
 
 /// The backdrop filter list `from` → `to` at `t`.
-fn backdrop(from: &str, to: &str, t: f32) -> Option<Vec<FilterFn>> {
+fn backdrop(from: &str, to: &str, t: f32) -> Option<CssList<FilterFn>> {
 	let (a, b) = (value(Property::BackdropFilter, from), value(Property::BackdropFilter, to));
 	match interpolate_property(Property::BackdropFilter, &a, &b, t)? {
 		Value::Filters(list) => Some(list),

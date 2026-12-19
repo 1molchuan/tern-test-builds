@@ -41,7 +41,7 @@ pub use tokens::{CONTRACT, Token, ValueSyntax, missing_tokens, tokens};
 
 /// Kit's CSS longhands as a [`Plugin`]: the [`rail`]'s colors.
 ///
-/// [`add_sheets`] registers them before it parses; tests parsing a sheet
+/// [`add_sheets`] registers them before loading sheets; tests parsing a sheet
 /// that sets them on their own call `<Kit as Plugin>::register()` first.
 pub struct Kit;
 

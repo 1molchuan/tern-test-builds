@@ -188,8 +188,8 @@ impl StyleIndex {
 			{
 				continue;
 			}
-			let scopes = (!rule.conditions.is_empty()).then(|| Rc::from(rule.conditions));
-			let declarations: Rc<[_]> = rule.declarations.into();
+			let scopes = (!rule.conditions.is_empty()).then(|| Rc::from(rule.conditions.into_vec()));
+			let declarations: Rc<[_]> = rule.declarations.into_vec().into();
 			for selector in rule.selectors {
 				let Some((_, subject)) = selector.parts.last() else {
 					continue;
@@ -198,11 +198,11 @@ impl StyleIndex {
 					continue;
 				}
 				let bucket = if let Some(id) = &subject.id {
-					self.by_id.entry(id.clone()).or_default()
+					self.by_id.entry(id.to_string()).or_default()
 				} else if let Some(class) = subject.classes.first() {
-					self.by_class.entry(class.clone()).or_default()
+					self.by_class.entry(class.to_string()).or_default()
 				} else if let Some(tag) = &subject.tag {
-					self.by_tag.entry(tag.clone()).or_default()
+					self.by_tag.entry(tag.to_string()).or_default()
 				} else {
 					&mut self.universal
 				};
@@ -429,8 +429,7 @@ struct Defaults {
 }
 
 thread_local! {
-	// CSS Value uses Rc for list payloads, so these are shared across documents
-	// on each parsing thread, not synchronized across threads.
+	// Share defaults across documents on each parsing thread.
 	static INITIAL: Rc<[Value; COUNT]> = Rc::new(array::from_fn(|i| match PROPERTIES[i] {
 		P::TransformOrigin => Value::Position(Position { x: Length::ZERO, y: Length::ZERO }),
 		// With no authored override, decorations use the text paint.
@@ -467,7 +466,7 @@ impl Defaults {
 		Self {
 			css:         INITIAL.with(Rc::clone),
 			font_size:   Value::Length(Length::Px(options.font_size)),
-			font_family: Value::FontFamilies(Rc::new([default_family(&options.font_family)])),
+			font_family: Value::FontFamilies([default_family(&options.font_family)].into()),
 			rendering:   [
 				Value::Keyword(match options.shape_rendering {
 					ShapeRendering::OptimizeSpeed => K::OptimizeSpeed,
@@ -517,7 +516,7 @@ fn default_family(name: &str) -> FontFamily {
 	{
 		FontFamily::Generic(family)
 	} else {
-		FontFamily::Named(name.to_owned())
+		FontFamily::Named(name.into())
 	}
 }
 

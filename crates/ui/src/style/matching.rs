@@ -84,7 +84,7 @@ pub(super) struct CompiledCompound {
 	/// The type selector names a tag the document cannot contain.
 	never:   bool,
 	/// Required `id` attribute value.
-	id:      Option<Box<str>>,
+	id:      Option<css::CssText>,
 	/// Required classes.
 	classes: SmallVec<[Atom; 2]>,
 	/// Attribute selectors with interned names.
@@ -2282,7 +2282,7 @@ impl CompiledCompound {
 		Self {
 			tag,
 			never,
-			id: compound.id.as_deref().map(Box::from),
+			id: compound.id.clone(),
 			classes: compound.classes.iter().map(|c| Atom::new(c)).collect(),
 			attrs: compound
 				.attrs
@@ -2517,7 +2517,7 @@ impl CompiledCompound {
 		let key = if let Some(id) = &self.id
 			&& except != Some(Atom::ID)
 		{
-			BucketKey::Id(id.clone())
+			BucketKey::Id(id.as_str().into())
 		} else if let Some((name, a)) = value {
 			BucketKey::Value(*name, a.value.as_str().into())
 		} else if let Some(&class) = self.classes.first() {
@@ -2935,9 +2935,9 @@ fn presence_attr(pseudo: &PseudoClass) -> Option<AttrSelector> {
 		_ => return None,
 	};
 	Some(AttrSelector {
-		name:             name.into(),
+		name:             css::CssText::Static(name),
 		op:               css::AttrOp::Exists,
-		value:            String::new(),
+		value:            css::CssText::default(),
 		case_insensitive: false,
 	})
 }

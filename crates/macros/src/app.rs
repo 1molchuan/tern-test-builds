@@ -337,7 +337,11 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let item: ItemFn = syn::parse2(item)?;
 	let returned = app_type(&item)?;
 	let page = is_document(&returned);
-	let app = if page { quote!(Page) } else { quote!(#returned) };
+	let app = if page {
+		quote!(Page)
+	} else {
+		quote!(#returned)
+	};
 	let boot = &item.sig.ident;
 	let missing =
 		|what: &str| syn::Error::new(item.sig.ident.span(), format!("#[app] needs `{what} = …`"));
@@ -914,7 +918,10 @@ mod tests {
 		let out = expand(attr, item)
 			.expect("the app should expand")
 			.to_string();
-		let web_boot = quote!(async move { let mut ui = web::boot(args).await?; }).to_string();
+		let web_boot = quote!(async move {
+			let mut ui = web::boot(args).await?;
+		})
+		.to_string();
 		let web_boot = web_boot.trim_end_matches('}').trim_end();
 		assert!(out.contains(web_boot), "{web_boot} in {out}");
 		assert!(!out.contains("Harness"), "{out}");
@@ -962,7 +969,12 @@ mod tests {
 			}
 		);
 		let with = expand(
-			quote!(name = "example", id = "com.example.app", window = options, web_views = crate::WEB_VIEWS),
+			quote!(
+				name = "example",
+				id = "com.example.app",
+				window = options,
+				web_views = crate::WEB_VIEWS
+			),
 			item.clone(),
 		)
 		.expect("app with web_views should expand")
@@ -974,9 +986,10 @@ mod tests {
 		.to_string();
 		assert!(with.contains(&expected), "{expected} in {with}");
 
-		let without = expand(quote!(name = "example", id = "com.example.app", window = options), item)
-			.expect("app without web_views should expand")
-			.to_string();
+		let without =
+			expand(quote!(name = "example", id = "com.example.app", window = options), item)
+				.expect("app without web_views should expand")
+				.to_string();
 		assert!(!without.contains("WEB_VIEWS"), "unexpected WEB_VIEWS override in {without}");
 	}
 }

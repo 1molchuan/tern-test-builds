@@ -17,6 +17,7 @@ use stencil_trace::{errln, outln};
 use stencil_ui::{
 	Document, ItemSelection, Items, NodeId, NodeKind, Tag,
 	css::{Property, Transform},
+	sheet,
 };
 use stencil_window::{
 	Chrome, Doc, GpuPolicy, Mode, RenderOptions, Size, Vec2, WindowOptions, perf,
@@ -30,8 +31,6 @@ use stencil_window::{
 #[path = "../../shared/data.rs"]
 mod data;
 
-/// The one stylesheet, verbatim.
-const SHEET: &str = include_str!("../../shared/bench.css");
 /// Geist, upright (variable weight).
 const GEIST: &[u8] = include_bytes!("../../../../crates/theme-geist/fonts/GeistVariable.ttf");
 /// Geist, italic (variable weight).
@@ -649,9 +648,7 @@ fn boot(args: &[String], mode: Mode) -> Result<Bench, String> {
 	ui.fonts
 		.add_face_data("Geist", GEIST_ITALIC, (100.0, 900.0), true)
 		.map_err(|e| e.to_string())?;
-	for err in ui.add_sheet("bench.css", SHEET) {
-		errln!("ui-bench-stencil: bench.css: {err:?}");
-	}
+	ui.add_style(sheet!("../../shared/bench.css"));
 	let app = ui.create(Tag::Div);
 	ui.add_class(app, "app");
 	let scene = match args.case {

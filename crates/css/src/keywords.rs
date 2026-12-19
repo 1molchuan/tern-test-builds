@@ -14,6 +14,14 @@ macro_rules! keywords {
 		}
 
 		impl Keyword {
+			/// Rust variant used by the stylesheet compiler.
+			#[doc(hidden)]
+			pub const fn rust_name(self) -> &'static str {
+				match self {
+					$(Self::$variant => stringify!($variant),)*
+				}
+			}
+
 			/// The keyword's canonical (lowercase) CSS spelling.
 			#[must_use]
 			pub const fn name(self) -> &'static str {

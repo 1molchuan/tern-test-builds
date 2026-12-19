@@ -119,7 +119,7 @@ fn fill_ring(ui: &mut Document, [svg, fill]: [NodeId; 2], done: usize, total: us
 		done as f32 / total as f32
 	};
 	ui.style(fill)
-		.set(P::StrokeDasharray, CssValue::Dashes(vec![Length::Px(frac), Length::Px(1.0)]));
+		.set(P::StrokeDasharray, CssValue::Dashes([Length::Px(frac), Length::Px(1.0)].into()));
 	ui.toggle_class(svg, "full", total > 0 && done == total);
 }
 

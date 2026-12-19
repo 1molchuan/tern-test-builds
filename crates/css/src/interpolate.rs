@@ -7,7 +7,7 @@ use stencil_color::{PremulRgba, Rgba};
 use stencil_math::{DMat4, DQuat, DVec3, DVec4, Mat4, Vec2, Vec3};
 
 use crate::{
-	Property, Syntax, Transform,
+	CssBox, CssList, CssShared, Property, Syntax, Transform,
 	transform::Op,
 	values::{
 		BgSize, Calc, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackList,
@@ -90,7 +90,7 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 			if x == y {
 				return Some(a.clone());
 			}
-			V::ClipPath(Box::new(crate::ClipPath {
+			V::ClipPath(CssBox::new(crate::ClipPath {
 				reference: x.reference,
 				shape:     Some(lerp_clip(x.shape.as_ref()?, y.shape.as_ref()?, t)?),
 			}))
@@ -165,8 +165,11 @@ pub fn lerp_length(a: &Length, b: &Length, t: f32) -> Length {
 		}
 	}
 	Length::from_calc(Calc::Sum(
-		Box::new(Calc::Product(Box::new(a.clone().into_calc()), Box::new(Calc::Number(1.0 - t)))),
-		Box::new(Calc::Product(Box::new(b.clone().into_calc()), Box::new(Calc::Number(t)))),
+		CssBox::new(Calc::Product(
+			CssBox::new(a.clone().into_calc()),
+			CssBox::new(Calc::Number(1.0 - t)),
+		)),
+		CssBox::new(Calc::Product(CssBox::new(b.clone().into_calc()), CssBox::new(Calc::Number(t)))),
 	))
 }
 
@@ -221,7 +224,7 @@ fn lerp_shadow(a: &Shadow, b: &Shadow, t: f32) -> Option<Shadow> {
 
 /// Interpolates shadow lists, padding the shorter with transparent zero
 /// shadows.
-fn lerp_shadows(a: &[Shadow], b: &[Shadow], t: f32) -> Option<Vec<Shadow>> {
+fn lerp_shadows(a: &[Shadow], b: &[Shadow], t: f32) -> Option<CssList<Shadow>> {
 	let n = a.len().max(b.len());
 	(0..n)
 		.map(|i| {
@@ -247,7 +250,7 @@ fn lerp_track(a: &TrackSize, b: &TrackSize, t: f32) -> Option<TrackSize> {
 			TrackSize::FitContent(lerp_length(x, y, t))
 		},
 		(TrackSize::MinMax(a0, a1), TrackSize::MinMax(b0, b1)) => {
-			TrackSize::MinMax(Box::new(lerp_track(a0, b0, t)?), Box::new(lerp_track(a1, b1, t)?))
+			TrackSize::MinMax(CssBox::new(lerp_track(a0, b0, t)?), CssBox::new(lerp_track(a1, b1, t)?))
 		},
 		_ => return (a == b).then(|| a.clone()),
 	})
@@ -260,7 +263,7 @@ const fn gcd(a: usize, b: usize) -> usize {
 
 /// Interpolates dash arrays after repeating both to their least common multiple
 /// length.
-fn lerp_dashes(a: &[Length], b: &[Length], t: f32) -> Vec<Length> {
+fn lerp_dashes(a: &[Length], b: &[Length], t: f32) -> CssList<Length> {
 	let n = a.len() / gcd(a.len(), b.len()) * b.len();
 	(0..n)
 		.map(|i| lerp_length(&a[i % a.len()], &b[i % b.len()], t))
@@ -324,7 +327,7 @@ fn lerp_filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
 /// Interpolates a registered function's arguments pairwise by value kind;
 /// `None` (discrete) when their counts differ or a pair does not
 /// interpolate.
-pub fn lerp_args(a: &[Value], b: &[Value], t: f32) -> Option<std::rc::Rc<[Value]>> {
+pub fn lerp_args(a: &[Value], b: &[Value], t: f32) -> Option<CssShared<Value>> {
 	if a.len() != b.len() {
 		return None;
 	}
@@ -336,7 +339,7 @@ pub fn lerp_args(a: &[Value], b: &[Value], t: f32) -> Option<std::rc::Rc<[Value]
 /// (`none` is empty) is padded with the identity of the longer one's
 /// functions. Any mismatch or a function without an identity animates the
 /// whole list discretely.
-fn lerp_filters(a: &[FilterFn], b: &[FilterFn], t: f32) -> Option<Vec<FilterFn>> {
+fn lerp_filters(a: &[FilterFn], b: &[FilterFn], t: f32) -> Option<CssList<FilterFn>> {
 	let n = a.len().max(b.len());
 	(0..n)
 		.map(|i| {

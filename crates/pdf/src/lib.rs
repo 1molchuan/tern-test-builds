@@ -420,9 +420,9 @@ mod tests {
 		);
 		let font_id = pdf.add_object(
 			format!(
-				"<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 -0.001 0 0] /FontBBox [0 0 \
-				 500 -700] /CharProcs << /gA {proc_id} 0 R >> /Encoding << /Type /Encoding \
-				 /Differences [65 /gA] >> /FirstChar 65 /LastChar 65 /Widths [600] >>"
+				"<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 -0.001 0 0] /FontBBox [0 0 500 \
+				 -700] /CharProcs << /gA {proc_id} 0 R >> /Encoding << /Type /Encoding /Differences \
+				 [65 /gA] >> /FirstChar 65 /LastChar 65 /Widths [600] >>"
 			)
 			.as_bytes(),
 		);
@@ -458,9 +458,6 @@ mod tests {
 				_ => None,
 			})
 			.expect("char proc fill");
-		assert_eq!(
-			(bounds.x, bounds.y, bounds.w, bounds.h),
-			(0.0, -700.0, 500.0, 700.0)
-		);
+		assert_eq!((bounds.x, bounds.y, bounds.w, bounds.h), (0.0, -700.0, 500.0, 700.0));
 	}
 }

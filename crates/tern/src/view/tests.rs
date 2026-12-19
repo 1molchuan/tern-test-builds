@@ -86,9 +86,8 @@ fn plugin_scheme_links_are_never_handed_to_the_system() {
 	assert!(!super::plugin_scheme("file:///tmp/tern-x"));
 }
 
-/// Every sheet Tern adds parses without errors, and parses the same with
-/// its declarations deferred to their rule's first match, as
-/// `Document::add_compiled` registers it.
+/// Live edits parse without errors, whether the source parser reads
+/// declarations with their rules or separately.
 #[test]
 fn stylesheets_parse() -> std::io::Result<()> {
 	use std::{fs, path::Path};

@@ -211,9 +211,9 @@ pub(super) fn transform_of(
 
 /// `calc(<frac>% ± <px>px)`: stage-relative anchoring.
 pub(super) fn anchor(frac: f32, px: f32) -> Length {
-	Length::Calc(Box::new(Calc::Sum(
-		Box::new(Calc::Leaf(Length::Percent(frac * 100.0))),
-		Box::new(Calc::Leaf(Length::Px(px))),
+	Length::Calc(CssBox::new(Calc::Sum(
+		CssBox::new(Calc::Leaf(Length::Percent(frac * 100.0))),
+		CssBox::new(Calc::Leaf(Length::Px(px))),
 	)))
 }
 

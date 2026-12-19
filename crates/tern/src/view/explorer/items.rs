@@ -63,20 +63,9 @@ pub(super) struct Cx<'a> {
 /// Typed actions emitted by stage items and headers up to the pane root.
 #[derive(Clone)]
 pub(super) enum StageAct {
-	ItemPress {
-		idx:   usize,
-		entry: EntryItem,
-		press: Press,
-	},
-	ColumnPress {
-		last:  Option<usize>,
-		entry: EntryItem,
-		press: Press,
-	},
-	BackgroundMenu {
-		x: f32,
-		y: f32,
-	},
+	ItemPress { idx: usize, entry: EntryItem, press: Press },
+	ColumnPress { last: Option<usize>, entry: EntryItem, press: Press },
+	BackgroundMenu { x: f32, y: f32 },
 	ToggleSort(SortKey),
 }
 

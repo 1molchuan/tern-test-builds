@@ -708,10 +708,9 @@ mod tests {
 	/// An outer component sheet, as a scoped app pane's (the profiler's), that
 	/// reaches the table's exported parts through the host class the app puts
 	/// on the grid.
-	const PROBE: Sheet = Sheet {
-		name:    "probe.css",
-		css:     ".fl-table::part(scroller){flex-grow:2} .fl-table::part(sort-icon){opacity:0.25}",
-		include: None,
+	const PROBE: Sheet = stencil_ui::css! { "probe.css" =>
+		.fl-table::part(scroller) { flex-grow: 2 }
+		.fl-table::part(sort-icon) { opacity: 0.25 }
 	};
 
 	fn attr(doc: &Document, node: NodeId, name: &str) -> String {

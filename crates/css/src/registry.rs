@@ -21,7 +21,7 @@ use parking_lot::Mutex;
 use stencil_math::Vec2;
 
 use crate::{
-	PResult,
+	CssText, PResult,
 	diagnostic::{Cause, ResultAt, Text, reject},
 	keywords::Keyword,
 	properties::{
@@ -88,7 +88,8 @@ impl Syntax {
 			Self::List(Self::Time) => Value::Times(input.parse_comma_separated(values::time)?.into()),
 			Self::List(Self::Ident(names)) => {
 				let names: &'static [&'static str] = names;
-				Value::Idents(input.parse_comma_separated(|i| ident(i, names).map(str::to_owned))?)
+				let list = input.parse_comma_separated(|i| ident(i, names).map(CssText::Static))?;
+				Value::Idents(list.into())
 			},
 			Self::Pair(_) | Self::List(_) => {
 				return reject!("error.unsupported_registered_syntax");

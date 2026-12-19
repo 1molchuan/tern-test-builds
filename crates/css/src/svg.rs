@@ -1,13 +1,12 @@
 //! SVG presentation attributes shared by live and static cascades.
 
-use std::rc::Rc;
-
 use cssparser::{Parser, Token};
 use stencil_color::{Rgb8, Rgba, Rgba8};
 use stencil_path::{PathData, Scanner};
 
 use crate::{
-	CssWide, Image, Keyword as K, Length, PaintFallback, Position, Property, Property as P, Value,
+	CssBox, CssList, CssWide, Image, Keyword as K, Length, PaintFallback, Position, Property,
+	Property as P, Value,
 	diagnostic::{ResultAt, unexpected},
 	properties::{POINTER_EVENTS, clip_path_with_dpi, dasharray_with_dpi, longhand_value},
 	values::{
@@ -244,7 +243,7 @@ pub fn parse_presentation_with_dpi(property: Property, text: &str, dpi: f32) -> 
 	}
 	let parsed = input.try_parse(|i| {
 		i.parse_entirely(|i| match property {
-			P::Filter => filters_with_units(i, true, dpi).map(Value::Filters),
+			P::Filter => filters_with_units(i, true, dpi).map(Value::from),
 			P::ClipPath => clip_path_with_dpi(i, dpi),
 			P::StrokeDasharray => dasharray_with_dpi(i, dpi),
 			P::TransformOrigin => position_with_units(i, true, dpi).map(Value::Position),
@@ -275,7 +274,7 @@ pub fn parse_presentation_with_dpi(property: Property, text: &str, dpi: f32) -> 
 					Some(())
 				},
 			)?;
-			(!lengths.is_empty()).then_some(Value::Dashes(lengths))
+			(!lengths.is_empty()).then_some(Value::Dashes(lengths.into()))
 		},
 		Err(_) => longhand_value(property, &mut input)
 			.ok()
@@ -445,7 +444,9 @@ fn presentation_keyword(property: P, text: &str) -> Option<Value> {
 			}
 			return presentation_color(text);
 		},
-		P::Filter if text.eq_ignore_ascii_case("none") => return Some(Value::Filters(Vec::new())),
+		P::Filter if text.eq_ignore_ascii_case("none") => {
+			return Some(Value::Filters(CssList::new()));
+		},
 		P::Transform if text.eq_ignore_ascii_case("none") => {
 			return Some(Value::Transforms(crate::Transform::default()));
 		},
@@ -530,9 +531,9 @@ fn presentation_reference(property: P, text: &str) -> Option<Value> {
 	}
 	if rest.is_empty() {
 		return Some(if property == P::MaskImage {
-			Value::Images(Rc::new([Image::Url(url.to_owned())]))
+			Value::Images([Image::Url(url.into())].into())
 		} else {
-			Value::Url(url.to_owned())
+			Value::Url(url.into())
 		});
 	}
 	if !matches!(property, P::Fill | P::Stroke) {
@@ -548,7 +549,7 @@ fn presentation_reference(property: P, text: &str) -> Option<Value> {
 			_ => unreachable!("a simple paint fallback is a color"),
 		}
 	};
-	Some(Value::PaintUrl(Box::new((url.to_owned(), fallback))))
+	Some(Value::PaintUrl(CssBox::new((url.into(), fallback))))
 }
 
 const fn bare_svg_length(property: P) -> bool {

@@ -61,7 +61,7 @@ pub(super) fn linked<'i>(
 		// Kept as its text under its name, for `validate_sheet`.
 		return Ok(vec![Declaration {
 			property: Property::Custom,
-			value: DeclValue::Custom { name: lower, value: value.to_owned() },
+			value: DeclValue::Custom { name: lower.into(), value: value.into() },
 			important,
 		}]);
 	}
@@ -80,7 +80,7 @@ pub(super) fn linked<'i>(
 					}
 					Ok(vec![Declaration {
 						property: Property::from_name(&lower).unwrap_or(Property::Custom),
-						value: DeclValue::Unresolved(raw.trim().to_owned()),
+						value: DeclValue::Unresolved(raw.trim().into()),
 						important,
 					}])
 				},
@@ -301,7 +301,7 @@ impl<'s> Group<'s> {
 					&& c.id.is_none()
 					&& c.classes.is_empty()
 					&& c.attrs.is_empty()
-					&& c.pseudo == [PseudoClass::Scope])
+					&& c.pseudo.as_slice() == [PseudoClass::Scope])
 		};
 		let scope_root = scope.is_some()
 			&& rule.media.is_none()
@@ -552,9 +552,18 @@ fn variants(raw: &str, options: impl Fn(&str) -> Vec<Candidate>) -> Vec<Variant>
 /// types (`*`) is not checked further.
 #[must_use]
 pub fn validate_sheet(src: &str, file: &str, links: &Links) -> Vec<ParseError> {
+	link_sheet(src, file, links).err().unwrap_or_default()
+}
+
+/// The validated tree for the stylesheet compiler. Extension longhands are
+/// still named, not numbered: only the target process owns their registry.
+///
+/// # Errors
+/// Returns all diagnostics from [`validate_sheet`] in source order.
+pub fn link_sheet(src: &str, file: &str, links: &Links) -> Result<Stylesheet, Vec<ParseError>> {
 	if let Err((pos, message)) = balanced(src) {
 		let before = &src[..pos];
-		return vec![ParseError {
+		return Err(vec![ParseError {
 			file:    file.into(),
 			line:    1 + before.bytes().filter(|&b| b == b'\n').count() as u32,
 			column:  1
@@ -565,10 +574,10 @@ pub fn validate_sheet(src: &str, file: &str, links: &Links) -> Vec<ParseError> {
 					.chars()
 					.count() as u32,
 			message: message.into(),
-		}];
+		}]);
 	}
 	let providers = &links.reads;
-	let (sheet, mut errors) = parse_sheet::<Vec<Declaration>>(src, file, Some(providers));
+	let (sheet, mut errors) = parse_sheet::<CssList<Declaration>>(src, file, Some(providers));
 	let mut groups: Vec<Group<'_>> = sheet.rules.iter().map(Group::rule).collect();
 	groups.extend(sheet.keyframes.iter().flat_map(|k| {
 		k.frames.iter().map(|f| Group {
@@ -701,8 +710,12 @@ pub fn validate_sheet(src: &str, file: &str, links: &Links) -> Vec<ParseError> {
 			}
 		}
 	}
-	errors.sort_by_key(|e| (e.line, e.column));
-	errors
+	if errors.is_empty() {
+		Ok(sheet)
+	} else {
+		errors.sort_by_key(|e| (e.line, e.column));
+		Err(errors)
+	}
 }
 
 /// CSS's runtime recovery at EOF is useful for live edits, not for shipping

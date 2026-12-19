@@ -3414,7 +3414,7 @@ impl<'b> Builder<'b> {
 				self
 					.doc
 					.style(li)
-					.set(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k))));
+					.set(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k)).into()));
 			}
 			let t = self.el(li, Tag::Span, &["li-t"]);
 			self.source_row(li, |this| {

@@ -497,7 +497,7 @@ fn paint_sample(ui: &mut Document, node: NodeId, f: &CondFormat) {
 	if !f.font.is_empty() {
 		style = style.with(
 			P::FontFamily,
-			Value::FontFamilies([FontFamily::Named(f.font.replace('"', ""))].into()),
+			Value::FontFamilies([FontFamily::Named(f.font.replace('"', "").into())].into()),
 		);
 	}
 	if f.size > 0.0 {

@@ -269,7 +269,7 @@ fn info(effect: &Effect, node: NodeId, now: f64) -> AnimInfo {
 		Kind::Transition { property, .. } => {
 			(AnimKind::Transition { property: *property }, effect.timing.easing)
 		},
-		Kind::Css { name, easing, .. } => (AnimKind::Css { name: name.clone() }, *easing),
+		Kind::Css { name, easing, .. } => (AnimKind::Css { name: name.as_str().to_owned() }, *easing),
 		Kind::Waapi => (AnimKind::Waapi, effect.timing.easing),
 	};
 	AnimInfo {

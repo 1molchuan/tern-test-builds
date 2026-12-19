@@ -33,7 +33,7 @@ fn is_class_rule(rule: &StyleRule, class: &str) -> bool {
 		&& compound.tag.is_none()
 		&& compound.pseudo.is_empty()
 		&& compound.attrs.is_empty()
-		&& compound.classes == [class]
+		&& compound.classes.as_slice() == [class]
 }
 
 /// The unique `.class` rule.
@@ -73,7 +73,7 @@ fn tokens(sheet: &Stylesheet, dark: bool) -> HashMap<String, String> {
 		let [(_, compound)] = selector.parts.as_slice() else {
 			continue;
 		};
-		let is_root = compound.pseudo == [PseudoClass::Root]
+		let is_root = compound.pseudo.as_slice() == [PseudoClass::Root]
 			&& compound.attrs.is_empty()
 			&& compound.classes.is_empty();
 		let is_dark = compound.pseudo.is_empty()
@@ -85,7 +85,7 @@ fn tokens(sheet: &Stylesheet, dark: bool) -> HashMap<String, String> {
 		if is_root || (dark && is_dark) {
 			for d in &rule.declarations {
 				if let DeclValue::Custom { name, value } = &d.value {
-					map.insert(name.clone(), value.clone());
+					map.insert(name.as_str().to_owned(), value.as_str().to_owned());
 				}
 			}
 		}
@@ -280,7 +280,7 @@ fn blur_interpolates_from_keyframes() {
 		}
 	};
 	let mid = interpolate(&filter(0), &filter(1), 0.5);
-	assert_eq!(mid, Some(Value::Filters(vec![FilterFn::Blur(Length::Px(2.0))])));
+	assert_eq!(mid, Some(Value::Filters([FilterFn::Blur(Length::Px(2.0))].into())));
 }
 
 #[test]

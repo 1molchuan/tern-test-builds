@@ -10,8 +10,8 @@ use cssparser::{
 };
 
 use crate::{
-	DeclValue, Declaration, Deferred, FontFace, Keyframe, Keyframes, MediaQuery, ParseError, Scheme,
-	StyleRule, Stylesheet,
+	CssList, CssText, DeclValue, Declaration, Deferred, FontFace, Keyframe, Keyframes, MediaQuery,
+	ParseError, Scheme, StyleRule, Stylesheet,
 	diagnostic::{Cause, GrammarError, ResultAt, Text, reject, unexpected},
 	manifest::Providers,
 	properties::{
@@ -24,7 +24,7 @@ use crate::{
 
 #[path = "validation.rs"]
 mod validation;
-pub use validation::{Links, validate_sheet};
+pub use validation::{Links, link_sheet, validate_sheet};
 
 /// Longest source excerpt quoted in an error message.
 const SNIPPET_CHARS: usize = 80;
@@ -206,20 +206,19 @@ impl Deferred {
 	/// When `src` is shorter than the source the deferred parse read, or the
 	/// span does not fall on character boundaries of it.
 	#[must_use]
-	pub fn parse(self, src: &str, file: &str) -> (Vec<Declaration>, Vec<ParseError>) {
+	pub fn parse(self, src: &str, file: &str) -> (CssList<Declaration>, Vec<ParseError>) {
 		let mut errors = Vec::new();
 		let mut ctx = Ctx { file, errors: Some(&mut errors), link: None };
 		let declarations = declaration_block(&mut Parser::new(&src[self.start..self.end]), &mut ctx);
 		for error in &mut errors {
 			error.line += self.line;
 		}
-		(declarations, errors)
+		(declarations.into(), errors)
 	}
 }
 
-/// What a style rule's body gathers its declarations into: parsed
-/// (`Vec<Declaration>`) or as where they are ([`Deferred`]).
-trait Run: Default {
+/// A declaration run holds values or a source range to parse separately.
+trait Run: Clone + Default + 'static {
 	/// Adds the declaration `name: raw` (`!important` when `important`),
 	/// spanning `span` of the source from 0-based line `line`, with the
 	/// extension grammar of the providers it is `link`ed to.
@@ -237,7 +236,7 @@ trait Run: Default {
 	fn is_empty(&self) -> bool;
 }
 
-impl Run for Vec<Declaration> {
+impl Run for CssList<Declaration> {
 	fn add<'i>(
 		&mut self,
 		link: Option<&Providers>,
@@ -311,7 +310,7 @@ fn has_block(raw: &str) -> bool {
 }
 
 /// Top-level (and `@media` body) rule parser.
-struct TopLevel<'a, 'e, D> {
+struct TopLevel<'a, 'e, D: 'static> {
 	/// Error sink.
 	ctx:   &'a mut Ctx<'e>,
 	/// Output.
@@ -465,7 +464,10 @@ impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, '_, D> {
 						Err((error, snippet, loc)) => self.ctx.error(loc, &error, snippet),
 					}
 				}
-				self.sheet.keyframes.push(Keyframes { name, frames });
+				self
+					.sheet
+					.keyframes
+					.push(Keyframes { name: name.into(), frames: frames.into() });
 			},
 		}
 		Ok(())
@@ -516,7 +518,7 @@ fn scope_query<'i>(input: &mut Parser<'i>) -> ResultAt<'i, crate::RuleCondition>
 		input.parse_nested_block(selectors::selector_list)?
 	};
 	input.expect_exhausted()?;
-	Ok(crate::RuleCondition::Scope { roots, limits })
+	Ok(crate::RuleCondition::Scope { roots: roots.into(), limits: limits.into() })
 }
 
 /// Unlike a declaration accepting unitless numbers, a query needs a length
@@ -609,7 +611,7 @@ fn container_query<'i>(input: &mut Parser<'i>) -> ResultAt<'i, crate::RuleCondit
 		}
 		let raw = i.slice_from(start);
 		validation::variable_syntax(&mut Parser::new(raw))?;
-		Ok(SizeThreshold::Deferred(raw.to_owned()))
+		Ok(SizeThreshold::Deferred(raw.into()))
 	}
 	let name = input
 		.try_parse(|i| i.expect_ident_cloned())
@@ -668,7 +670,10 @@ fn container_query<'i>(input: &mut Parser<'i>) -> ResultAt<'i, crate::RuleCondit
 		}
 		input.expect_ident_matching("and")?;
 	}
-	Ok(crate::RuleCondition::Container(crate::ContainerQuery { name, bounds }))
+	Ok(crate::RuleCondition::Container(crate::ContainerQuery {
+		name:   name.map(CssText::from),
+		bounds: bounds.into(),
+	}))
 }
 
 /// Parses an `@layer` prelude: comma-separated dotted names (`base`,
@@ -700,7 +705,7 @@ fn layer_names<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<Vec<String>>> {
 /// Declarations after a nested rule form a rule of their own at their place
 /// (CSS Nesting's nested declarations rules), so they still beat that nested
 /// rule at equal specificity.
-struct StyleBody<'a, 'e, D> {
+struct StyleBody<'a, 'e, D: 'static> {
 	/// Error sink.
 	ctx:       &'a mut Ctx<'e>,
 	/// Output.
@@ -769,14 +774,14 @@ impl<D: Run> StyleBody<'_, '_, D> {
 			.take()
 			.expect("a run of declarations has a position");
 		self.sheet.rules.push(StyleRule {
-			selectors,
+			selectors:    selectors.into(),
 			declarations: std::mem::take(&mut self.run),
-			media: self.media,
-			layer: self.layer,
-			conditions: Vec::new(),
-			starting: false,
-			line: Ctx::line(at),
-			column: at.column,
+			media:        self.media,
+			layer:        self.layer,
+			conditions:   CssList::new(),
+			starting:     false,
+			line:         Ctx::line(at),
+			column:       at.column,
 		});
 	}
 }
@@ -947,15 +952,7 @@ fn media_feature<'i>(input: &mut Parser<'i>, query: &mut MediaQuery) -> ResultAt
 					other = Text::Lowercase(value),
 				);
 			};
-			#[cfg(feature = "reduce-transparency")]
-			{
-				query.reduced_transparency = Some(reduce);
-			}
-			// Without the feature nothing prefers reduced transparency.
-			#[cfg(not(feature = "reduce-transparency"))]
-			{
-				query.never_matches |= reduce;
-			}
+			query.reduced_transparency = Some(reduce);
 		},
 		"prefers-contrast" => {
 			let value = input.expect_ident_cloned()?;
@@ -1019,7 +1016,10 @@ impl<'i> QualifiedRuleParser<'i> for KeyframesBody<'_, '_> {
 		_start: &ParserState,
 		input: &mut Parser<'i>,
 	) -> Result<Keyframe, CssError<Cause<'i>>> {
-		Ok(Keyframe { offsets, declarations: declaration_block(input, self.ctx) })
+		Ok(Keyframe {
+			offsets:      offsets.into(),
+			declarations: declaration_block(input, self.ctx).into(),
+		})
 	}
 }
 
@@ -1048,9 +1048,9 @@ impl<'i> RuleBodyItemParser<'i, Keyframe, Cause<'i>> for KeyframesBody<'_, '_> {
 #[derive(Default)]
 struct FontFaceBody {
 	/// `font-family`.
-	family: Option<String>,
+	family: Option<CssText>,
 	/// First `url()` of `src`.
-	src:    Option<String>,
+	src:    Option<CssText>,
 	/// `font-weight` range.
 	weight: Option<(f32, f32)>,
 }
@@ -1096,7 +1096,7 @@ impl<'i> DeclarationParser<'i> for FontFaceBody {
 				self.family = Some(family);
 			},
 			"src" => {
-				self.src = Some(values::url(input)?);
+				self.src = Some(values::url(input)?.into());
 				skip_rest(input);
 			},
 			"font-weight" => self.weight = Some(font_face_weight(input)?),
@@ -1242,7 +1242,7 @@ fn declarations<'i>(
 	if name.starts_with("--") {
 		return Ok(vec![Declaration {
 			property: Property::Custom,
-			value: DeclValue::Custom { name: name.to_string(), value: raw.to_owned() },
+			value: DeclValue::Custom { name: name.to_string().into(), value: raw.into() },
 			important,
 		}]);
 	}
@@ -1269,7 +1269,7 @@ fn declaration_value(
 	if contains_deferred_function(raw) {
 		return Ok(vec![Declaration {
 			property,
-			value: DeclValue::Unresolved(raw.to_owned()),
+			value: DeclValue::Unresolved(raw.into()),
 			important,
 		}]);
 	}

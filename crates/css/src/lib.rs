@@ -35,6 +35,7 @@ mod properties;
 mod registry;
 mod selectors;
 mod serialize;
+mod storage;
 /// SVG presentation-attribute lookup and value parsing.
 pub mod svg;
 mod timing;
@@ -46,6 +47,15 @@ pub mod values;
 
 /// The CSS tokenizer-parser a [`Syntax::Native`] grammar reads.
 pub use cssparser::Parser;
+// Constructor paths for compiled sheet expressions, including in crates
+// that only depend on the UI facade.
+#[doc(hidden)]
+pub use {
+	stencil_color::Rgba,
+	stencil_math::{Mat4, Vec2},
+	stencil_path::{FillRule, PathCommand, PathData},
+	transform::Op as TransformOp,
+};
 
 pub use crate::{
 	diagnostic::{GrammarError, PResult, invalid},
@@ -60,8 +70,8 @@ pub use crate::{
 	keywords::Keyword,
 	native_value::{Absolutize, Native, NativeValue},
 	parse::{
-		Links, contains_light_dark, contains_var, for_each_var, parse_expanded, parse_inline,
-		parse_stylesheet, parse_stylesheet_deferred, parse_value, pick_light_dark,
+		Links, contains_light_dark, contains_var, for_each_var, link_sheet, parse_expanded,
+		parse_inline, parse_stylesheet, parse_stylesheet_deferred, parse_value, pick_light_dark,
 		resolve_unresolved, substitute_vars, validate_sheet,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
@@ -73,6 +83,7 @@ pub use crate::{
 		parse_selectors,
 	},
 	serialize::CssColor,
+	storage::{CssBox, CssList, CssShared, CssText, Storage},
 	timing::{StepPosition, TimingFunction},
 	transform::Transform,
 	uncomment::{uncomment, uncommented_len},
@@ -170,20 +181,20 @@ impl ParseError {
 	}
 }
 
-/// A parsed stylesheet: its rules' declarations parsed (`D` =
-/// `Vec<Declaration>`, [`parse_stylesheet`]) or left as source text
-/// ([`Deferred`], [`parse_stylesheet_deferred`]).
+/// A stylesheet with declarations stored as values ([`parse_stylesheet`]),
+/// source ranges ([`parse_stylesheet_deferred`]) or borrowed declaration
+/// slices for compiled sheets.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Stylesheet<D = Vec<Declaration>> {
+pub struct Stylesheet<D: 'static = CssList<Declaration>> {
 	/// Style rules in source order (rules inside `@media` carry their query).
-	pub rules:      Vec<StyleRule<D>>,
+	pub rules:      CssList<StyleRule<D>>,
 	/// `@keyframes` blocks in source order.
-	pub keyframes:  Vec<Keyframes>,
+	pub keyframes:  CssList<Keyframes>,
 	/// `@font-face` blocks in source order.
-	pub font_faces: Vec<FontFace>,
+	pub font_faces: CssList<FontFace>,
 	/// Cascade layers the sheet declares (`@layer`), in order of first
 	/// declaration: the order they cascade in, sublayers within their parent.
-	pub layers:     Vec<Layer>,
+	pub layers:     CssList<Layer>,
 }
 
 /// A cascade layer a sheet declares ([`Stylesheet::layers`]).
@@ -193,7 +204,7 @@ pub struct Layer {
 	pub parent: Option<usize>,
 	/// Its name within the parent; `None` for an anonymous `@layer { }`,
 	/// which no other block joins.
-	pub name:   Option<String>,
+	pub name:   Option<CssText>,
 }
 
 impl<D> Stylesheet<D> {
@@ -212,7 +223,7 @@ impl<D> Stylesheet<D> {
 			at = Some(found.unwrap_or_else(|| {
 				self
 					.layers
-					.push(Layer { parent: at, name: Some(part.clone()) });
+					.push(Layer { parent: at, name: Some(part.clone().into()) });
 				self.layers.len() - 1
 			}));
 		}
@@ -239,16 +250,16 @@ impl<D> Stylesheet<D> {
 /// are another rule on the parent's selectors at their place. A rule with no
 /// declarations files nothing.
 #[derive(Clone, Debug, PartialEq)]
-pub struct StyleRule<D = Vec<Declaration>> {
+pub struct StyleRule<D = CssList<Declaration>> {
 	/// The selector list.
-	pub selectors:    Vec<Selector>,
+	pub selectors:    CssList<Selector>,
 	/// Declarations in source order, shorthands expanded where possible; or
 	/// where their text is ([`Deferred`]).
 	pub declarations: D,
 	/// Enclosing `@media` conditions, combined.
 	pub media:        Option<MediaQuery>,
 	/// Enclosing selector scopes and size queries, outermost first.
-	pub conditions:   Vec<RuleCondition>,
+	pub conditions:   CssList<RuleCondition>,
 	/// Included only in the before-change cascade on first presentation.
 	pub starting:     bool,
 	/// Enclosing cascade layer ([`Stylesheet::layers`] index; `None`:
@@ -291,14 +302,64 @@ pub enum DeclValue {
 	/// A typed value.
 	Value(Value),
 	/// Raw text containing `var()`; shorthands expand after substitution.
-	Unresolved(String),
+	Unresolved(CssText),
 	/// A custom property (`--name: raw text`).
 	Custom {
 		/// The property name including `--`.
-		name:  String,
+		name:  CssText,
 		/// The raw value text (trimmed).
-		value: String,
+		value: CssText,
 	},
+}
+
+impl Declaration {
+	fn needs_binding(&self) -> bool {
+		match &self.value {
+			DeclValue::Custom { name, .. } => !name.starts_with("--"),
+			DeclValue::Value(Value::TransitionProperties(targets)) => targets.iter().any(|target| {
+				matches!(target, TransitionTarget::Unknown(name) if Property::from_name(name).is_some())
+			}),
+			_ => false,
+		}
+	}
+}
+
+impl CssList<Declaration> {
+	/// Whether a linked property needs a process-local id.
+	#[must_use]
+	pub fn needs_binding(&self) -> bool {
+		self.iter().any(Declaration::needs_binding)
+	}
+
+	/// Bind plugin property names after registration. Ordinary rules continue
+	/// borrowing their original declaration slices.
+	///
+	/// # Panics
+	/// If a provider's linked longhand has not been registered.
+	pub fn bind_extensions(&mut self) {
+		let Some(first) = self.iter().position(Declaration::needs_binding) else {
+			return;
+		};
+		for decl in &mut self[first..] {
+			match &mut decl.value {
+				DeclValue::Custom { name, value } if !name.starts_with("--") => {
+					decl.property = Property::from_name(name)
+						.unwrap_or_else(|| panic!("unregistered CSS property: {name}"));
+					decl.value = DeclValue::Unresolved(std::mem::take(value));
+				},
+				DeclValue::Value(Value::TransitionProperties(targets)) => {
+					for index in 0..targets.len() {
+						if let TransitionTarget::Unknown(name) = &targets[index]
+							&& let Some(property) = Property::from_name(name)
+						{
+							targets[index] = TransitionTarget::Property(property);
+						}
+					}
+				},
+				_ => {},
+			}
+		}
+	}
 }
 
 /// An enclosing stylesheet condition that depends on the matched element.
@@ -307,9 +368,9 @@ pub enum RuleCondition {
 	/// The nearest matching ancestor (inclusive), excluding limit subtrees.
 	Scope {
 		/// Selector list introducing a scope, empty for an implicit root.
-		roots:  Vec<Selector>,
+		roots:  CssList<Selector>,
 		/// Selector list excluding subtrees within that scope.
-		limits: Vec<Selector>,
+		limits: CssList<Selector>,
 	},
 	/// A size query against the nearest eligible ancestor with the given name.
 	Container(ContainerQuery),
@@ -360,9 +421,9 @@ pub fn scoped_ancestor<E: Copy + Eq>(
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContainerQuery {
 	/// The optional case-sensitive container name.
-	pub name:   Option<String>,
+	pub name:   Option<CssText>,
 	/// Feature comparisons in prelude order, in local CSS pixels.
-	pub bounds: Vec<(SizeAxis, SizeComparison, SizeThreshold)>,
+	pub bounds: CssList<(SizeAxis, SizeComparison, SizeThreshold)>,
 }
 
 /// A size query reads custom properties on the selected container, not on
@@ -372,7 +433,7 @@ pub enum SizeThreshold {
 	/// An absolute length folded at parse time.
 	Px(f32),
 	/// A length expression requiring `var()` substitution.
-	Deferred(String),
+	Deferred(CssText),
 }
 
 /// Relates the container's local CSS size to a threshold.
@@ -436,9 +497,8 @@ pub struct MediaQuery {
 	pub max_height:           Option<f32>,
 	/// `(prefers-reduced-motion: reduce)`.
 	pub reduced_motion:       bool,
-	/// `prefers-reduced-transparency`: `reduce` is true, `no-preference` false;
-	/// requires `reduce-transparency`.
-	#[cfg(feature = "reduce-transparency")]
+	/// Preserve the query even when the compiler host lacks the target's
+	/// `reduce-transparency` feature. Only the matching environment varies.
 	pub reduced_transparency: Option<bool>,
 	/// `prefers-contrast`: `more` is true, `no-preference` false.
 	pub increased_contrast:   Option<bool>,
@@ -476,7 +536,7 @@ impl MediaQuery {
 			.reduced_transparency
 			.is_none_or(|v| v == env.reduced_transparency);
 		#[cfg(not(feature = "reduce-transparency"))]
-		let transparency_matches = true;
+		let transparency_matches = self.reduced_transparency != Some(true);
 		!self.never_matches
 			&& self.max_width.is_none_or(|w| env.width <= w)
 			&& self.max_height.is_none_or(|h| env.height <= h)
@@ -495,19 +555,15 @@ impl MediaQuery {
 			(Some(a), Some(b)) => Some(a.min(b)),
 			(a, b) => a.or(b),
 		};
-		#[cfg(feature = "reduce-transparency")]
 		let transparency_conflicts = matches!((self.reduced_transparency, other.reduced_transparency), (Some(a), Some(b)) if a != b);
-		#[cfg(not(feature = "reduce-transparency"))]
-		let transparency_conflicts = false;
 		Self {
-			max_width: min(self.max_width, other.max_width),
-			max_height: min(self.max_height, other.max_height),
-			reduced_motion: self.reduced_motion || other.reduced_motion,
-			#[cfg(feature = "reduce-transparency")]
+			max_width:            min(self.max_width, other.max_width),
+			max_height:           min(self.max_height, other.max_height),
+			reduced_motion:       self.reduced_motion || other.reduced_motion,
 			reduced_transparency: self.reduced_transparency.or(other.reduced_transparency),
-			increased_contrast: self.increased_contrast.or(other.increased_contrast),
-			color_scheme: self.color_scheme.or(other.color_scheme),
-			never_matches: self.never_matches
+			increased_contrast:   self.increased_contrast.or(other.increased_contrast),
+			color_scheme:         self.color_scheme.or(other.color_scheme),
+			never_matches:        self.never_matches
 				|| other.never_matches
 				|| transparency_conflicts
 				|| matches!((self.increased_contrast, other.increased_contrast), (Some(a), Some(b)) if a != b)
@@ -520,27 +576,27 @@ impl MediaQuery {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keyframes {
 	/// Animation name.
-	pub name:   String,
+	pub name:   CssText,
 	/// Keyframe rules in source order.
-	pub frames: Vec<Keyframe>,
+	pub frames: CssList<Keyframe>,
 }
 
 /// One keyframe rule.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keyframe {
 	/// Offsets in `0..=1` (`from` = 0, `to` = 1, `70%,100%` = two offsets).
-	pub offsets:      Vec<f32>,
+	pub offsets:      CssList<f32>,
 	/// Declarations (may include `animation-timing-function`).
-	pub declarations: Vec<Declaration>,
+	pub declarations: CssList<Declaration>,
 }
 
 /// A `@font-face` block.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontFace {
 	/// `font-family`.
-	pub family: String,
+	pub family: CssText,
 	/// The first `url()` in `src`.
-	pub src:    String,
+	pub src:    CssText,
 	/// `font-weight` range (single weights are `(w, w)`; default 400).
 	pub weight: (f32, f32),
 }

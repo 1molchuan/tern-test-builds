@@ -21,7 +21,7 @@
 //!
 //! ```ignore
 //! let mut doc = Document::new();
-//! doc.add_sheet("nav.css", NAV_CSS);
+//! doc.add_style(css! { .nav-row { padding: 8px } });
 //! let mut canvas = NodeId::default();
 //! let body = doc.body();
 //! ui!(retain &mut doc, body =>
@@ -208,10 +208,10 @@ pub use tree::{
 };
 pub use wheel_scroll::WheelScroll;
 
-/// What `ui!`'s expansion reaches through `$crate`; not public API.
+/// Helpers reached through `$crate` by `ui!`, `sheet!` and `css!`.
 #[doc(hidden)]
 pub mod __private {
-	pub use stencil_macros::{ui_impl, validate_sheet};
+	pub use stencil_macros::{css_impl, sheet_impl, ui_impl};
 }
 
 /// Builds retained UI from markup (the grammar is `stencil_macros`' crate

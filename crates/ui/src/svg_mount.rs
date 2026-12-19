@@ -255,7 +255,8 @@ mod tests {
 			else {
 				panic!("stroke keeps its paint server and fallback");
 			};
-			assert_eq!(*stroke, (format!("#{paint}"), css::PaintFallback::CurrentColor));
+			assert_eq!(stroke.0, format!("#{paint}"));
+			assert_eq!(stroke.1, css::PaintFallback::CurrentColor);
 			for (node, name) in [(*use_href, "href"), (*use_xlink, "xlink:href")] {
 				let href = attr(node, name);
 				let id = parse_href_id(&href).unwrap();

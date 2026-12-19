@@ -8,13 +8,17 @@
 //! the enclosing rule's selectors here, so everything downstream sees plain
 //! complex selectors.
 
-use std::sync::Arc;
+use std::{
+	cmp::Ordering,
+	hash::{Hash, Hasher},
+	sync::Arc,
+};
 
 use cssparser::{Parser, Token};
 use parking_lot::Mutex;
 
 use crate::{
-	ParseError,
+	CssList, CssText, ParseError,
 	diagnostic::{ResultAt, reject, unexpected},
 };
 
@@ -65,11 +69,11 @@ pub enum AttrOp {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AttrSelector {
 	/// Attribute name (lowercase).
-	pub name:             String,
+	pub name:             CssText,
 	/// Match operator.
 	pub op:               AttrOp,
 	/// Operand (empty for [`AttrOp::Exists`]).
-	pub value:            String,
+	pub value:            CssText,
 	/// `i` flag: ASCII case-insensitive value comparison.
 	pub case_insensitive: bool,
 }
@@ -129,9 +133,9 @@ pub enum PseudoClass {
 	OnlyChild,
 	/// `:nth-child(An+B [of <compound>#]?)`; the list filters which siblings
 	/// count (and must match the element itself).
-	NthChild(Nth, Option<Vec<Compound>>),
+	NthChild(Nth, Option<CssList<Compound>>),
 	/// `:nth-last-child(An+B [of <compound>#]?)`, counting from the end.
-	NthLastChild(Nth, Option<Vec<Compound>>),
+	NthLastChild(Nth, Option<CssList<Compound>>),
 	/// `:nth-of-type(An+B)`; `:first-of-type` is `NthOfType(Nth::FIRST)`.
 	NthOfType(Nth),
 	/// `:nth-last-of-type(An+B)`; `:last-of-type` is
@@ -157,18 +161,18 @@ pub enum PseudoClass {
 	/// a busy one, text or detail (stencil-ui's `sense` module).
 	BackdropBusy,
 	/// `:not(<complex-selector>#)`: none of the listed selectors.
-	Not(Vec<Selector>),
+	Not(CssList<Selector>),
 	/// `:is(<complex-selector>#)`: any of the listed selectors, each matched
 	/// with the element as its subject.
-	Is(Vec<Selector>),
+	Is(CssList<Selector>),
 	/// `:where(<complex-selector>#)`: `:is()` that adds no specificity.
-	Where(Vec<Selector>),
+	Where(CssList<Selector>),
 	/// `:has(<relative-selector>#)`: some element related to this one (its
 	/// anchor) as an argument says matches it. Each argument's first
 	/// combinator links it to the anchor: a descendant (none written), a
 	/// child (`>`), the next sibling (`+`) or any later sibling (`~`). Never
 	/// inside another `:has()`.
-	Has(Vec<Selector>),
+	Has(CssList<Selector>),
 }
 
 impl PseudoClass {
@@ -719,16 +723,28 @@ pub enum PseudoElement {
 	Highlight(HighlightName),
 }
 
-/// A custom highlight's name, interned: equal names are one id, so
-/// `::highlight()` rules and the ranges they style compare without text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct HighlightName(u32);
+/// A custom highlight's case-sensitive name. A compiled selector's literal
+/// and a run-time range's interned name match by spelling.
+#[derive(Clone, Copy, Debug, Eq)]
+pub struct HighlightName(HighlightSpelling);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HighlightSpelling {
+	Static(&'static str),
+	Interned(u32),
+}
 
 /// Interned highlight names, by id (a document names few).
 static HIGHLIGHTS: Mutex<Vec<Arc<str>>> = Mutex::new(Vec::new());
 
 impl HighlightName {
-	/// The id of highlight `name` (case-sensitive, like every custom ident).
+	/// A literal highlight name, without touching the intern table.
+	#[must_use]
+	pub const fn from_static(name: &'static str) -> Self {
+		Self(HighlightSpelling::Static(name))
+	}
+
+	/// Interns highlight `name` (case-sensitive, like every custom ident).
 	///
 	/// # Panics
 	/// When more than `u32::MAX` names were interned.
@@ -739,13 +755,52 @@ impl HighlightName {
 			names.push(Arc::from(name));
 			names.len() - 1
 		});
-		Self(u32::try_from(at).expect("fewer than 2^32 highlight names"))
+		let id = u32::try_from(at).expect("fewer than 2^32 highlight names");
+		Self(HighlightSpelling::Interned(id))
 	}
 
 	/// The name.
 	#[must_use]
 	pub fn name(self) -> Arc<str> {
-		Arc::clone(&HIGHLIGHTS.lock()[self.0 as usize])
+		match self.0 {
+			HighlightSpelling::Static(name) => Arc::from(name),
+			HighlightSpelling::Interned(id) => Arc::clone(&HIGHLIGHTS.lock()[id as usize]),
+		}
+	}
+
+	/// Borrow literals directly and release the intern table before calling `f`.
+	pub(crate) fn with_name<R>(self, f: impl FnOnce(&str) -> R) -> R {
+		match self.0 {
+			HighlightSpelling::Static(name) => f(name),
+			HighlightSpelling::Interned(_) => f(&self.name()),
+		}
+	}
+}
+
+impl PartialEq for HighlightName {
+	fn eq(&self, other: &Self) -> bool {
+		match (self.0, other.0) {
+			(HighlightSpelling::Interned(a), HighlightSpelling::Interned(b)) => a == b,
+			_ => self.cmp(other).is_eq(),
+		}
+	}
+}
+
+impl Ord for HighlightName {
+	fn cmp(&self, other: &Self) -> Ordering {
+		self.with_name(|a| other.with_name(|b| a.cmp(b)))
+	}
+}
+
+impl PartialOrd for HighlightName {
+	fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl Hash for HighlightName {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		self.with_name(|name| name.hash(state));
 	}
 }
 
@@ -753,7 +808,7 @@ impl HighlightName {
 #[cfg(feature = "serde")]
 impl serde::Serialize for HighlightName {
 	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-		serializer.serialize_str(&self.name())
+		self.with_name(|name| serializer.serialize_str(name))
 	}
 }
 
@@ -769,15 +824,15 @@ impl<'de> serde::Deserialize<'de> for HighlightName {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Compound {
 	/// Type selector (lowercase), `None` for `*` or none.
-	pub tag:     Option<String>,
+	pub tag:     Option<CssText>,
 	/// `#id`.
-	pub id:      Option<String>,
+	pub id:      Option<CssText>,
 	/// `.class` list.
-	pub classes: Vec<String>,
+	pub classes: CssList<CssText>,
 	/// Attribute selectors.
-	pub attrs:   Vec<AttrSelector>,
+	pub attrs:   CssList<AttrSelector>,
 	/// Pseudo-classes.
-	pub pseudo:  Vec<PseudoClass>,
+	pub pseudo:  CssList<PseudoClass>,
 }
 
 impl Compound {
@@ -844,7 +899,7 @@ pub struct Selector {
 	/// previous compound. The first entry's links a `:has()` argument to its
 	/// anchor; anywhere else it is meaningless and is
 	/// [`Combinator::Descendant`].
-	pub parts:          Vec<(Combinator, Compound)>,
+	pub parts:          CssList<(Combinator, Compound)>,
 	/// Pseudo-element applying to the last compound.
 	pub pseudo_element: Option<PseudoElement>,
 	/// Packed specificity `a << 20 | b << 10 | c` (each saturating at 1023);
@@ -1012,7 +1067,7 @@ impl Draft {
 		let specificity = pack_specificity(specificity);
 		let mut partial: Vec<Vec<(Combinator, Compound)>> = if amps == 0 {
 			// No `&`: the selector is relative to the parent.
-			parents.iter().map(|p| p.parts.clone()).collect()
+			parents.iter().map(|p| p.parts.to_vec()).collect()
 		} else {
 			vec![Vec::new()]
 		};
@@ -1038,7 +1093,7 @@ impl Draft {
 			partial = next;
 		}
 		out.extend(partial.into_iter().map(|parts| Selector {
-			parts,
+			parts: parts.into(),
 			pseudo_element: self.pseudo_element,
 			specificity,
 		}));
@@ -1109,9 +1164,9 @@ fn draft<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Draft> {
 		if let Some(name) = part {
 			let mut subject = Compound::default();
 			subject.attrs.push(AttrSelector {
-				name:             "part".into(),
+				name:             CssText::Static("part"),
 				op:               AttrOp::Includes,
-				value:            name,
+				value:            name.into(),
 				case_insensitive: false,
 			});
 			if !input.is_exhausted() {
@@ -1217,17 +1272,17 @@ fn compound<'i>(
 			break;
 		};
 		match token {
-			Token::Ident(name) if !any => out.tag = Some(name.to_ascii_lowercase()),
+			Token::Ident(name) if !any => out.tag = Some(name.to_ascii_lowercase().into()),
 			Token::Delim('*') if !any => {},
 			Token::Delim('&') if place == Place::Nested => *amp = true,
 			Token::Delim('&') => {
 				return reject!("error.nesting_selector_outside_nested_rule");
 			},
-			Token::IDHash(id) => out.id = Some(id.to_string()),
+			Token::IDHash(id) => out.id = Some(id.to_string().into()),
 			Token::Delim('.') => {
 				let class = input.next_including_whitespace()?.clone();
 				match class {
-					Token::Ident(c) => out.classes.push(c.to_string()),
+					Token::Ident(c) => out.classes.push(c.to_string().into()),
 					t => return unexpected(t),
 				}
 			},
@@ -1256,11 +1311,11 @@ fn compound<'i>(
 							},
 							Token::Function(name) if name.eq_ignore_ascii_case("highlight") => {
 								let name = input.parse_nested_block(|i| {
-									let name = i.expect_ident()?.to_string();
+									let name = i.expect_ident()?.clone();
 									i.expect_exhausted()?;
-									Ok(name)
+									Ok(HighlightName::new(&name))
 								})?;
-								PseudoElement::Highlight(HighlightName::new(&name))
+								PseudoElement::Highlight(name)
 							},
 							t => return unexpected(t),
 						};
@@ -1286,18 +1341,18 @@ fn compound<'i>(
 							"only-child" => PseudoClass::OnlyChild,
 							"first-of-type" => PseudoClass::NthOfType(Nth::FIRST),
 							"last-of-type" => PseudoClass::NthLastOfType(Nth::FIRST),
-							"only-of-type" => PseudoClass::Is(vec![Selector {
-								parts:          vec![(Combinator::Descendant, Compound {
-									pseudo: vec![
+							"only-of-type" => PseudoClass::Is(CssList::from([Selector {
+								parts:          CssList::from([(Combinator::Descendant, Compound {
+									pseudo: CssList::from([
 										PseudoClass::NthOfType(Nth::FIRST),
 										PseudoClass::NthLastOfType(Nth::FIRST),
-									],
+									]),
 									..Compound::default()
-								})],
+								})]),
 								pseudo_element: None,
 								// Despite the two predicates, this is one pseudo-class.
 								specificity:    pack_specificity((0, 1, 0)),
-							}]),
+							}])),
 							"root" => PseudoClass::Root,
 							"scope" => PseudoClass::Scope,
 							"host" => PseudoClass::Host,
@@ -1315,19 +1370,20 @@ fn compound<'i>(
 					Token::Function(name) => {
 						let lower = name.to_ascii_lowercase();
 						let inner = place.argument();
+						let mut args = |place| {
+							input
+								.parse_nested_block(|i| arguments(i, place))
+								.map(CssList::from)
+						};
 						let pseudo = match lower.as_str() {
 							"host" => {
 								out.pseudo.push(PseudoClass::Host);
-								PseudoClass::Is(input.parse_nested_block(|i| arguments(i, inner))?)
+								PseudoClass::Is(args(inner)?)
 							},
-							"not" => PseudoClass::Not(input.parse_nested_block(|i| arguments(i, inner))?),
-							"is" => PseudoClass::Is(input.parse_nested_block(|i| arguments(i, inner))?),
-							"where" => {
-								PseudoClass::Where(input.parse_nested_block(|i| arguments(i, inner))?)
-							},
-							"has" if place.allows_has() => {
-								PseudoClass::Has(input.parse_nested_block(|i| arguments(i, Place::Has))?)
-							},
+							"not" => PseudoClass::Not(args(inner)?),
+							"is" => PseudoClass::Is(args(inner)?),
+							"where" => PseudoClass::Where(args(inner)?),
+							"has" if place.allows_has() => PseudoClass::Has(args(Place::Has)?),
 							"has" => {
 								return reject!("error.has_cannot_stand_inside_a_has_argument");
 							},
@@ -1363,7 +1419,7 @@ fn arguments<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Vec<Selec
 			return reject!("error.pseudo_elements_are_not_allowed_in_a_selector");
 		}
 		let specificity = pack_specificity(draft.own_specificity());
-		let mut parts: Vec<_> = draft
+		let mut parts: CssList<_> = draft
 			.parts
 			.into_iter()
 			.map(|(combinator, compound, _)| (combinator, compound))
@@ -1398,9 +1454,9 @@ fn structural<'i>(name: String, input: &mut Parser<'i>, place: Place) -> ResultA
 		let (a, b) = cssparser::parse_nth(i)?;
 		Ok(Nth { a, b })
 	};
-	let of = |i: &mut Parser<'i>| -> ResultAt<'i, Option<Vec<Compound>>> {
+	let of = |i: &mut Parser<'i>| -> ResultAt<'i, Option<CssList<Compound>>> {
 		if i.try_parse(|i| i.expect_ident_matching("of")).is_ok() {
-			return compound_list(i, place).map(Some);
+			return compound_list(i, place).map(|list| Some(list.into()));
 		}
 		Ok(None)
 	};
@@ -1421,12 +1477,12 @@ fn structural<'i>(name: String, input: &mut Parser<'i>, place: Place) -> ResultA
 
 /// Parses the inside of `[...]`.
 fn attribute<'i>(input: &mut Parser<'i>) -> ResultAt<'i, AttrSelector> {
-	let name = input.expect_ident()?.to_ascii_lowercase();
+	let name = input.expect_ident()?.to_ascii_lowercase().into();
 	if input.is_exhausted() {
 		return Ok(AttrSelector {
 			name,
 			op: AttrOp::Exists,
-			value: String::new(),
+			value: CssText::default(),
 			case_insensitive: false,
 		});
 	}
@@ -1440,7 +1496,7 @@ fn attribute<'i>(input: &mut Parser<'i>) -> ResultAt<'i, AttrSelector> {
 		Token::SubstringMatch => AttrOp::Substring,
 		t => return unexpected(t),
 	};
-	let value = input.expect_ident_or_string()?.to_string();
+	let value = input.expect_ident_or_string()?.to_string().into();
 	let case_insensitive = input.try_parse(|i| i.expect_ident_matching("i")).is_ok();
 	if !case_insensitive {
 		let _ = input.try_parse(|i| i.expect_ident_matching("s"));

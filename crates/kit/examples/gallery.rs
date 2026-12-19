@@ -44,7 +44,7 @@ use stencil_kit::{
 };
 use stencil_markdown_view::MarkdownView;
 use stencil_ui::{
-	Document, InputEvent, ItemSelection, Key, Modifiers, NodeId, Tag, gfx,
+	Document, InputEvent, ItemSelection, Key, Modifiers, NodeId, Tag, gfx, sheet,
 	top_layer::{InputTrap, LayerTier},
 	ui,
 };
@@ -145,11 +145,6 @@ next line, and inline <kbd>html</kbd> stays literal.
 </details>
 "#;
 
-/// The app-side shell the shape windows borrow: the panel (an app's
-/// `shell.css`), a git sidebar's filter and hairline branch foot, and a
-/// stand-in diff stage.
-const SHAPE_CSS: &str = include_str!("gallery-shapes.css");
-
 /// `--css DIR`: where the documents read their compiled style sheets again
 /// from before each shot ([`restyle`]).
 static CSS_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(css_arg);
@@ -249,8 +244,7 @@ fn main() {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
 		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
-		let errors = doc.add_sheet("gallery.css", SHAPE_CSS);
-		assert!(errors.is_empty(), "{errors:?}");
+		doc.add_style(sheet!("gallery.css", "gallery-shapes.css", tokens = "examples/gallery-shapes.tokens"));
 		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 		doc.set_viewport(SHAPE_SIZE.0 as f32, SHAPE_SIZE.1 as f32, SCALE);
 		build(&mut doc);

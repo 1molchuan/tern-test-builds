@@ -133,12 +133,12 @@ fn to_gfx(cx: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>) {
 mod tests {
 	use stencil_ui::{
 		color::Rgba,
-		css::{FilterFn, Property, Value, parse_value},
+		css::{CssList, FilterFn, Property, Value, parse_value},
 	};
 
 	use super::{Monochrome, Plugin};
 
-	fn filters(css: &str) -> Result<Vec<FilterFn>, String> {
+	fn filters(css: &str) -> Result<CssList<FilterFn>, String> {
 		Monochrome::register();
 		match parse_value(Property::Filter, css) {
 			Ok(Value::Filters(list)) => Ok(list),

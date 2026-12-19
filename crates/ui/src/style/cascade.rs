@@ -1343,13 +1343,13 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 			length(&mut p.y, cx);
 		},
 		Value::Positions(list) => {
-			for p in Rc::make_mut(list).iter_mut() {
+			for p in list.iter_mut() {
 				length(&mut p.x, cx);
 				length(&mut p.y, cx);
 			}
 		},
 		Value::Sizes(list) => {
-			for size in Rc::make_mut(list).iter_mut() {
+			for size in list.iter_mut() {
 				if let BgSize::Explicit(w, h) = size {
 					w.iter_mut().chain(h.iter_mut()).for_each(|l| length(l, cx));
 				}
@@ -1405,10 +1405,8 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 				Some(ClipShape::Path(..)) | None => {},
 			}
 		},
-		Value::Images(list) => Rc::make_mut(list)
-			.iter_mut()
-			.for_each(|image| self::image(image, cx)),
-		Value::Ranges(list) => Rc::make_mut(list)
+		Value::Images(list) => list.iter_mut().for_each(|image| self::image(image, cx)),
+		Value::Ranges(list) => list
 			.iter_mut()
 			.flatten()
 			.flatten()
@@ -1426,12 +1424,12 @@ fn length(l: &mut Length, units: &mut Units<'_>) {
 			let Length::Calc(boxed) = std::mem::replace(l, Length::ZERO) else {
 				return;
 			};
-			let mut tree = *boxed;
+			let mut tree = boxed.into_inner();
 			calc(&mut tree, units);
 			*l = match tree.simplify() {
 				Calc::Leaf(leaf) => leaf,
 				Calc::Number(n) => Length::Px(n),
-				other => Length::Calc(Box::new(other)),
+				other => Length::Calc(css::CssBox::new(other)),
 			};
 		},
 		_ => {
@@ -1547,10 +1545,10 @@ fn image(image: &mut Image, cx: &mut Units) {
 
 /// Absolutizes a registered function's arguments, copying them only when
 /// one has a length.
-fn args(args: &mut Rc<[Value]>, cx: &mut Units) {
+fn args(args: &mut css::CssShared<Value>, cx: &mut Units) {
 	let plain = |a: &Value| matches!(a, Value::Number(_) | Value::Color(_) | Value::Keyword(_));
 	if !args.iter().all(plain) {
-		for a in Rc::make_mut(args).iter_mut() {
+		for a in args.iter_mut() {
 			absolutize(a, cx);
 		}
 	}

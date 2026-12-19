@@ -209,7 +209,7 @@ fn apply_style(ui: &mut Document, node: NodeId, old: Option<&CellStyle>, new: Op
 		match &n.family {
 			Some(f) => ui.style(node).set(
 				Property::FontFamily,
-				Value::FontFamilies([FontFamily::Named(f.replace('"', ""))].into()),
+				Value::FontFamilies([FontFamily::Named(f.replace('"', "").into())].into()),
 			),
 			None => ui.style(node).clear(Property::FontFamily),
 		};

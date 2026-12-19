@@ -27,7 +27,7 @@ use stencil_kit::{
 	motion::{self, FlipRect, Spring, SpringAnimation, SpringCallbacks, SpringRun},
 };
 use stencil_ui::{
-	AttrValue, CaretAnimation, Document, EventKind, Key, NodeId, Preferences, Tag,
+	AttrValue, CaretAnimation, Document, EventKind, Key, NodeId, Preferences, Tag, sheet,
 	snapshot::{Snapshot, SnapshotStatus},
 };
 use stencil_window::{
@@ -173,7 +173,7 @@ fn options() -> stencil_platform::WindowOptions {
 pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	let mut ui = <Gallery as stencil_window::App>::new_ui();
 	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
-	ui.add_sheet("effects.css", include_str!("effects/effects.css"));
+	ui.add_style(sheet!("effects/effects.css", tokens = "examples/effects/sheets.tokens"));
 	let actions = Actions::default();
 	let body = ui.body();
 	let top = node(&mut ui, body, Tag::Header, "fx-top", "");

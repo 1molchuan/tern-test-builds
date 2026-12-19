@@ -2,7 +2,7 @@
 //! layers; topology changes are discrete.
 
 use crate::{
-	ColorStop, Image, Value,
+	ColorStop, CssList, Image, Value,
 	interpolate::{lerp_color, lerp_length, lerp_position},
 	values::lerp,
 };
@@ -36,7 +36,7 @@ pub fn value(a: &Value, b: &Value, t: f32) -> Option<Value> {
 		_ => return (a == b).then(|| a.clone()),
 	})
 }
-fn stops(a: &[ColorStop], b: &[ColorStop], t: f32) -> Option<Vec<ColorStop>> {
+fn stops(a: &[ColorStop], b: &[ColorStop], t: f32) -> Option<CssList<ColorStop>> {
 	if a.len() != b.len() {
 		return None;
 	}

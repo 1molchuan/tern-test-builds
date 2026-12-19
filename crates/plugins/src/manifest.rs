@@ -726,7 +726,11 @@ fn ui_bundle(
 		if let Some(error) = errors.first() {
 			return Err(error.to_string());
 		}
-		if !sheet.font_faces.is_empty() || sheet.rules.iter().any(|r|!matches!(r.conditions.first(),Some(stencil_ui::css::RuleCondition::Scope{roots,limits}) if *roots==expected && limits.is_empty())){
+		if !sheet.font_faces.is_empty()
+			|| sheet.rules.iter().any(|r| {
+				!matches!(r.conditions.first(), Some(stencil_ui::css::RuleCondition::Scope { roots, limits })
+					if roots.as_slice() == expected.as_slice() && limits.is_empty())
+			}) {
 			return Err(format!("{style}: rule outside the UI subtree"));
 		}
 		*styled += styles.len() - start;

@@ -42,7 +42,7 @@ use stencil_hash::HashMap;
 use super::{Effect, NodeAnim, effect::ScrollLink, refresh, slots, timing::Timing};
 use crate::{
 	ComputedStyle, Document, NodeId,
-	css::{Keyword, LengthContext, Property, ScrollAxis, Scroller, Timeline, Value},
+	css::{CssText, Keyword, LengthContext, Property, ScrollAxis, Scroller, Timeline, Value},
 	gfx::Vec2,
 };
 
@@ -553,7 +553,7 @@ impl<'a> Resolver<'a> {
 /// Timeline declarations with their corresponding (cyclic) axis.
 fn names(doc: &Document, node: NodeId) -> impl Iterator<Item = (&str, usize)> {
 	let style = &doc.node(node).style.computed;
-	let names: &[String] = match style.get(Property::ScrollTimelineName) {
+	let names: &[CssText] = match style.get(Property::ScrollTimelineName) {
 		Value::Idents(list) => list,
 		_ => &[],
 	};

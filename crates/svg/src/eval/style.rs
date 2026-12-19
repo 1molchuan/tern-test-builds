@@ -870,7 +870,7 @@ pub fn color_interpolation(style: &impl Style, property: P) -> ColorInterpolatio
 
 pub(super) fn font_family(family: &CssFamily) -> FontFamily {
 	match family {
-		CssFamily::Named(name) => FontFamily::Named(name.clone()),
+		CssFamily::Named(name) => FontFamily::Named(name.to_string()),
 		CssFamily::Generic(GenericFamily::Serif | GenericFamily::UiSerif) => FontFamily::Serif,
 		CssFamily::Generic(GenericFamily::Monospace | GenericFamily::UiMonospace) => {
 			FontFamily::Monospace
@@ -896,7 +896,7 @@ pub fn font(style: &impl Style) -> Font {
 	let weight = number(style, P::FontWeight)
 		.map_or_else(FontWeight::default, |n| FontWeight(n.round().clamp(1.0, 1000.0) as u16));
 	let variations = match style.get(P::FontVariationSettings) {
-		Value::FontVariations(settings) => Some(Arc::clone(settings)),
+		Value::FontVariations(settings) => Some(settings.clone().into_arc()),
 		_ => None,
 	};
 	let (stretch, stretch_percent) = match requested_stretch(style) {

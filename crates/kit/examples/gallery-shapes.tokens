@@ -1,0 +1,4 @@
+@use ../../theme-geist/styles/geist.tokens
+
+# Every shape window sets html.side-docked, where tree.css supplies the panel inset.
+--side <length>

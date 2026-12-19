@@ -6,7 +6,7 @@
 //! in `0..=1`. `none` for list-valued properties (`box-shadow`, `transform`,
 //! `filter`) is the empty list.
 
-use std::{fmt, iter, rc::Rc, sync::Arc, time::Duration};
+use std::{fmt, iter, time::Duration};
 
 use cssparser::{CowRcStr, ParseError as CssError, Parser, Token};
 use stencil_color::{
@@ -16,7 +16,7 @@ use stencil_color::{
 use stencil_math::{Mat4, Vec2, Vec3};
 
 use crate::{
-	Transform,
+	CssBox, CssList, CssShared, CssText, Transform,
 	diagnostic::{Cause, ResultAt, Text, reject, unexpected},
 	keywords::Keyword,
 	properties::Property,
@@ -132,7 +132,7 @@ pub enum Length {
 	/// Percent of the viewport's block dimension.
 	Vb(f32),
 	/// `calc()` / `min()` / `max()` / `clamp()` that did not fold to one unit.
-	Calc(Box<Calc>),
+	Calc(CssBox<Calc>),
 }
 
 impl Length {
@@ -296,14 +296,14 @@ impl Length {
 		match calc.simplify() {
 			Calc::Leaf(l) => l,
 			Calc::Number(n) => Self::Px(n),
-			other => Self::Calc(Box::new(other)),
+			other => Self::Calc(CssBox::new(other)),
 		}
 	}
 
 	/// Converts to a calc node (calc lengths unwrap).
 	pub(crate) fn into_calc(self) -> Calc {
 		match self {
-			Self::Calc(c) => *c,
+			Self::Calc(c) => c.into_inner(),
 			other => Calc::Leaf(other),
 		}
 	}
@@ -400,17 +400,17 @@ pub enum Calc {
 	/// A unitless number (multiplier or divisor).
 	Number(f32),
 	/// `a + b`.
-	Sum(Box<Self>, Box<Self>),
+	Sum(CssBox<Self>, CssBox<Self>),
 	/// `a - b`.
-	Difference(Box<Self>, Box<Self>),
+	Difference(CssBox<Self>, CssBox<Self>),
 	/// `a * b`.
-	Product(Box<Self>, Box<Self>),
+	Product(CssBox<Self>, CssBox<Self>),
 	/// `a / b`.
-	Quotient(Box<Self>, Box<Self>),
+	Quotient(CssBox<Self>, CssBox<Self>),
 	/// `min(...)`.
-	Min(Vec<Self>),
+	Min(CssList<Self>),
 	/// `max(...)`.
-	Max(Vec<Self>),
+	Max(CssList<Self>),
 }
 
 /// CSS Values 4 censors a top-level NaN to zero. Do not do this inside
@@ -487,26 +487,30 @@ impl Calc {
 	#[must_use]
 	pub fn simplify(self) -> Self {
 		match self {
-			Self::Leaf(Length::Calc(inner)) => (*inner).simplify(),
-			Self::Sum(a, b) => fold_additive((*a).simplify(), (*b).simplify(), 1.0),
-			Self::Difference(a, b) => fold_additive((*a).simplify(), (*b).simplify(), -1.0),
-			Self::Product(a, b) => match ((*a).simplify(), (*b).simplify()) {
+			Self::Leaf(Length::Calc(inner)) => inner.into_inner().simplify(),
+			Self::Sum(a, b) => {
+				fold_additive(a.into_inner().simplify(), b.into_inner().simplify(), 1.0)
+			},
+			Self::Difference(a, b) => {
+				fold_additive(a.into_inner().simplify(), b.into_inner().simplify(), -1.0)
+			},
+			Self::Product(a, b) => match (a.into_inner().simplify(), b.into_inner().simplify()) {
 				(Self::Number(x), Self::Number(y)) => Self::Number(x * y),
 				(Self::Leaf(l), Self::Number(n)) | (Self::Number(n), Self::Leaf(l)) => {
 					match l.split() {
 						Some((unit, v)) => Self::Leaf(unit.make(v * n)),
-						None => Self::Product(Box::new(Self::Leaf(l)), Box::new(Self::Number(n))),
+						None => Self::Product(CssBox::new(Self::Leaf(l)), CssBox::new(Self::Number(n))),
 					}
 				},
-				(a, b) => Self::Product(Box::new(a), Box::new(b)),
+				(a, b) => Self::Product(CssBox::new(a), CssBox::new(b)),
 			},
-			Self::Quotient(a, b) => match ((*a).simplify(), (*b).simplify()) {
+			Self::Quotient(a, b) => match (a.into_inner().simplify(), b.into_inner().simplify()) {
 				(Self::Number(x), Self::Number(y)) if !is_zero(y) => Self::Number(x / y),
 				(Self::Leaf(l), Self::Number(n)) if !is_zero(n) => match l.split() {
 					Some((unit, v)) => Self::Leaf(unit.make(v / n)),
-					None => Self::Quotient(Box::new(Self::Leaf(l)), Box::new(Self::Number(n))),
+					None => Self::Quotient(CssBox::new(Self::Leaf(l)), CssBox::new(Self::Number(n))),
 				},
-				(a, b) => Self::Quotient(Box::new(a), Box::new(b)),
+				(a, b) => Self::Quotient(CssBox::new(a), CssBox::new(b)),
 			},
 			Self::Min(items) => fold_extremum(items, true),
 			Self::Max(items) => fold_extremum(items, false),
@@ -613,16 +617,16 @@ fn fold_additive(a: Calc, b: Calc, sign: f32) -> Calc {
 		_ => {},
 	}
 	if sign > 0.0 {
-		Calc::Sum(Box::new(a), Box::new(b))
+		Calc::Sum(CssBox::new(a), CssBox::new(b))
 	} else {
-		Calc::Difference(Box::new(a), Box::new(b))
+		Calc::Difference(CssBox::new(a), CssBox::new(b))
 	}
 }
 
 /// Folds `min()` / `max()` when every argument is a number or every one
 /// shares a unit.
-fn fold_extremum(items: Vec<Calc>, min: bool) -> Calc {
-	let items: Vec<Calc> = items.into_iter().map(Calc::simplify).collect();
+fn fold_extremum(items: CssList<Calc>, min: bool) -> Calc {
+	let items: CssList<Calc> = items.into_iter().map(Calc::simplify).collect();
 	if let Some(n) = number_extremum(&items, min) {
 		return Calc::Number(n);
 	}
@@ -655,7 +659,7 @@ fn same_unit_extremum(items: &[Calc], min: bool) -> Option<Length> {
 }
 
 /// Rebuilds an unfoldable `min()` / `max()`.
-const fn rebuild_extremum(items: Vec<Calc>, min: bool) -> Calc {
+const fn rebuild_extremum(items: CssList<Calc>, min: bool) -> Calc {
 	if min {
 		Calc::Min(items)
 	} else {
@@ -721,7 +725,7 @@ pub struct LinearGradient {
 	/// Gradient line direction.
 	pub direction:     LinearDirection,
 	/// Rgba stops in order.
-	pub stops:         Vec<ColorStop>,
+	pub stops:         CssList<ColorStop>,
 	/// `repeating-` variant.
 	pub repeating:     bool,
 }
@@ -764,7 +768,7 @@ pub struct RadialGradient {
 	/// Center.
 	pub position:      Position,
 	/// Rgba stops in order.
-	pub stops:         Vec<ColorStop>,
+	pub stops:         CssList<ColorStop>,
 	/// `repeating-` variant.
 	pub repeating:     bool,
 }
@@ -780,7 +784,7 @@ pub struct ConicGradient {
 	pub position:      Position,
 	/// Rgba stops in order, positioned in percentages of a turn (`90deg` is
 	/// `25%`).
-	pub stops:         Vec<ColorStop>,
+	pub stops:         CssList<ColorStop>,
 	/// `repeating-` variant.
 	pub repeating:     bool,
 }
@@ -791,7 +795,7 @@ pub enum Image {
 	/// `none`.
 	None,
 	/// `url(...)` (including `data:` URLs).
-	Url(String),
+	Url(CssText),
 	/// Linear gradient.
 	Linear(LinearGradient),
 	/// Radial gradient.
@@ -803,7 +807,7 @@ pub enum Image {
 		/// The function.
 		id:   crate::ImageFnId,
 		/// What its grammar read.
-		args: Rc<[Value]>,
+		args: CssShared<Value>,
 	},
 	/// `paint(name[, <arg>]*)`: a registered paint source draws it
 	/// ([`crate::register_paint_name`]).
@@ -811,7 +815,7 @@ pub enum Image {
 		/// The paint source.
 		source: crate::PaintSourceId,
 		/// Its arguments.
-		args:   Rc<[Value]>,
+		args:   CssShared<Value>,
 	},
 }
 
@@ -888,7 +892,7 @@ pub enum FilterFn {
 		/// The function.
 		id:   crate::FilterFnId,
 		/// What its grammar read.
-		args: Rc<[Value]>,
+		args: CssShared<Value>,
 	},
 	/// `blur(<length>)` (σ = length).
 	Blur(Length),
@@ -911,7 +915,7 @@ pub enum FilterFn {
 	/// `drop-shadow()` (no spread, never inset).
 	DropShadow(Shadow),
 	/// `url(#id)` reference to an SVG filter.
-	Url(String),
+	Url(CssText),
 	/// `glass([<frost>] [<formed>] [, <tint>])`: liquid glass over what lies
 	/// behind the element (`backdrop-filter`; as a `filter` it changes
 	/// nothing).
@@ -1013,7 +1017,7 @@ pub enum ClipShape {
 	/// An ellipse with horizontal and vertical radii and center.
 	Ellipse(ShapeRadius, ShapeRadius, Position),
 	/// A closed outline given by a fill rule and coordinate pairs.
-	Polygon(stencil_path::FillRule, Vec<(Length, Length)>),
+	Polygon(stencil_path::FillRule, CssList<(Length, Length)>),
 	/// SVG path data with a fill rule.
 	Path(stencil_path::FillRule, stencil_path::PathData),
 }
@@ -1151,7 +1155,7 @@ pub enum TrackSize {
 	MaxContent,
 	/// `minmax(min, max)`: `min` is never [`Self::Fr`]; neither is a
 	/// `MinMax` or a `FitContent`.
-	MinMax(Box<Self>, Box<Self>),
+	MinMax(CssBox<Self>, CssBox<Self>),
 	/// `fit-content(limit)`: a non-negative length or percentage.
 	FitContent(Length),
 }
@@ -1178,14 +1182,14 @@ impl TrackSize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackList {
 	/// The tracks; an auto repetition's appear once, where it stands.
-	pub tracks: Vec<TrackSize>,
+	pub tracks: CssList<TrackSize>,
 	/// The auto repetition among `tracks`.
 	pub repeat: Option<AutoRepeat>,
 }
 
 impl From<Vec<TrackSize>> for TrackList {
 	fn from(tracks: Vec<TrackSize>) -> Self {
-		Self { tracks, repeat: None }
+		Self { tracks: tracks.into(), repeat: None }
 	}
 }
 
@@ -1232,7 +1236,7 @@ pub enum GenericFamily {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FontFamily {
 	/// A named family (`"Geist"`, `SFMono-Regular`, `Menlo`).
-	Named(String),
+	Named(CssText),
 	/// A generic family.
 	Generic(GenericFamily),
 }
@@ -1335,9 +1339,9 @@ impl Ligatures {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContentItem {
 	/// A literal string.
-	Str(String),
+	Str(CssText),
 	/// `attr(name)`.
-	Attr(String),
+	Attr(CssText),
 }
 
 /// `text-fit` (CSS Text 5): how a block container scales the text of its
@@ -1404,7 +1408,7 @@ pub enum TransitionTarget {
 	/// A known property (shorthands expand to their longhands at use).
 	Property(Property),
 	/// An unrecognized identifier (valid CSS, never matches).
-	Unknown(String),
+	Unknown(CssText),
 }
 
 /// One `animation-timeline` entry (Scroll-driven Animations 1).
@@ -1417,7 +1421,7 @@ pub enum Timeline {
 	/// `<dashed-ident>`: the scroll progress timeline an element declares
 	/// with `scroll-timeline-name` (visible to its descendants, and through
 	/// `timeline-scope` to an ancestor's subtree).
-	Named(String),
+	Named(CssText),
 	/// `scroll([<scroller>] [<axis>])`: an anonymous scroll progress
 	/// timeline.
 	Scroll(Scroller, ScrollAxis),
@@ -1487,7 +1491,7 @@ pub enum PaintFallback {
 /// A typed property value.
 ///
 /// The list payloads that appear in initial values (`Images` … `FontFamilies`)
-/// are `Rc<[T]>`, so cloning a computed value never allocates.
+/// use [`CssShared`], so cloning those lists never allocates.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
 	/// Caret on/off/fade seconds, or document defaults for `auto`.
@@ -1515,9 +1519,9 @@ pub enum Value {
 	/// A concrete color.
 	Color(Rgba),
 	/// A `url()` reference without a fallback.
-	Url(String),
+	Url(CssText),
 	/// An SVG paint server URL with an explicit fallback.
-	PaintUrl(Box<(String, PaintFallback)>),
+	PaintUrl(CssBox<(CssText, PaintFallback)>),
 	/// SVG `d: path("…")`, retained as commands rather than drawing segments.
 	SvgPath(stencil_path::PathData),
 	/// A position (`transform-origin`, `perspective-origin`).
@@ -1525,61 +1529,61 @@ pub enum Value {
 	/// One corner radius: horizontal and vertical.
 	Radius(Length, Length),
 	/// Image layers (`background-image`, `mask-image`, `list-style-image`).
-	Images(Rc<[Image]>),
+	Images(CssShared<Image>),
 	/// Position layers (`background-position`, `mask-position`).
-	Positions(Rc<[Position]>),
+	Positions(CssShared<Position>),
 	/// Size layers.
-	Sizes(Rc<[BgSize]>),
+	Sizes(CssShared<BgSize>),
 	/// Repeat layers.
-	Repeats(Rc<[BgRepeat]>),
+	Repeats(CssShared<BgRepeat>),
 	/// A keyword list (clip/origin layers, composite ops, animation keyword
 	/// lists, decoration lines).
-	Keywords(Rc<[Keyword]>),
+	Keywords(CssShared<Keyword>),
 	/// Shadows, front to back (`none` is empty).
-	Shadows(Vec<Shadow>),
+	Shadows(CssList<Shadow>),
 	/// Transform functions in application order (`none` is empty).
 	Transforms(Transform),
 	/// Filter functions in order (`none` is empty).
-	Filters(Vec<FilterFn>),
+	Filters(CssList<FilterFn>),
 	/// Easing functions.
-	Timings(Rc<[TimingFunction]>),
+	Timings(CssShared<TimingFunction>),
 	/// Times in seconds.
-	Times(Rc<[f32]>),
+	Times(CssShared<f32>),
 	/// `transition-property`.
-	TransitionProperties(Rc<[TransitionTarget]>),
+	TransitionProperties(CssShared<TransitionTarget>),
 	/// `animation-name` (`None` is `none`).
-	AnimationNames(Rc<[Option<String>]>),
+	AnimationNames(CssShared<Option<CssText>>),
 	/// `animation-iteration-count` (`infinite` is `f32::INFINITY`).
-	IterationCounts(Rc<[f32]>),
+	IterationCounts(CssShared<f32>),
 	/// `animation-timeline`.
-	Timelines(Rc<[Timeline]>),
+	Timelines(CssShared<Timeline>),
 	/// `animation-range`: each entry's start and end scroll offsets
 	/// (`None` is `normal`: the scroll range's start or end).
-	Ranges(Rc<[[Option<Length>; 2]]>),
+	Ranges(CssShared<[Option<Length>; 2]>),
 	/// Grid track list.
 	GridTracks(TrackList),
 	/// A `grid-column` / `grid-row` placement: the start and end `<grid-line>`.
 	GridPlacement(GridLine, GridLine),
 	/// `font-family` list.
-	FontFamilies(Rc<[FontFamily]>),
+	FontFamilies(CssShared<FontFamily>),
 	/// Explicit group keywords in `font-variant-ligatures`.
 	FontLigatures(Ligatures),
 	/// OpenType `font-variation-settings` design coordinates, in cascade order.
-	FontVariations(Arc<[([u8; 4], f32)]>),
+	FontVariations(CssShared<([u8; 4], f32)>),
 	/// An authored `font-style: oblique` angle, in degrees.
 	FontOblique(f32),
 	/// `content` items.
-	Content(Vec<ContentItem>),
+	Content(CssList<ContentItem>),
 	/// `stroke-dasharray` lengths.
-	Dashes(Vec<Length>),
+	Dashes(CssList<Length>),
 	/// A `clip-path` basic shape and/or reference box.
-	ClipPath(Box<ClipPath>),
+	ClipPath(CssBox<ClipPath>),
 	/// Identifier list (`will-change`).
-	Idents(Vec<String>),
+	Idents(CssList<CssText>),
 	/// Rgba list (`scrollbar-color`: thumb, track).
-	Colors(Vec<Rgba>),
+	Colors(CssList<Rgba>),
 	/// A string (`list-style-type: "-"`).
-	Str(String),
+	Str(CssText),
 	/// One identifier of a registered property's
 	/// [`Syntax::Ident`](crate::Syntax::Ident) list.
 	Ident(&'static str),
@@ -1666,7 +1670,7 @@ impl From<i32> for Value {
 }
 impl From<InsetRect> for Value {
 	fn from(inset: InsetRect) -> Self {
-		Self::ClipPath(Box::new(ClipPath {
+		Self::ClipPath(CssBox::new(ClipPath {
 			reference: ClipBox::Border,
 			shape:     Some(ClipShape::Inset(inset)),
 		}))
@@ -1711,12 +1715,12 @@ impl From<Transform> for Value {
 }
 impl From<FilterFn> for Value {
 	fn from(v: FilterFn) -> Self {
-		Self::Filters(vec![v])
+		Self::Filters([v].into())
 	}
 }
 impl From<Vec<FilterFn>> for Value {
 	fn from(v: Vec<FilterFn>) -> Self {
-		Self::Filters(v)
+		Self::Filters(v.into())
 	}
 }
 
@@ -1880,9 +1884,9 @@ fn math_fn_with_dpi<'i>(name: String, input: &mut Parser<'i>, dpi: f32) -> Resul
 		"min" | "max" => {
 			let items = input.parse_comma_separated(|i| calc_sum(i, dpi))?;
 			Ok(if name == "min" {
-				Calc::Min(items)
+				Calc::Min(items.into())
 			} else {
-				Calc::Max(items)
+				Calc::Max(items.into())
 			})
 		},
 		"clamp" => {
@@ -1893,7 +1897,7 @@ fn math_fn_with_dpi<'i>(name: String, input: &mut Parser<'i>, dpi: f32) -> Resul
 			let max = items.pop().unwrap_or(Calc::Number(0.0));
 			let value = items.pop().unwrap_or(Calc::Number(0.0));
 			let min = items.pop().unwrap_or(Calc::Number(0.0));
-			Ok(Calc::Max(vec![min, Calc::Min(vec![value, max])]))
+			Ok(Calc::Max([min, Calc::Min([value, max].into())].into()))
 		},
 		_ => reject!("error.unsupported_math_function", name = name),
 	}
@@ -1907,10 +1911,10 @@ fn calc_sum<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Calc> {
 		let token = input.next().ok().cloned();
 		match token {
 			Some(Token::Delim('+')) => {
-				acc = Calc::Sum(Box::new(acc), Box::new(calc_product(input, dpi)?));
+				acc = Calc::Sum(CssBox::new(acc), CssBox::new(calc_product(input, dpi)?));
 			},
 			Some(Token::Delim('-')) => {
-				acc = Calc::Difference(Box::new(acc), Box::new(calc_product(input, dpi)?));
+				acc = Calc::Difference(CssBox::new(acc), CssBox::new(calc_product(input, dpi)?));
 			},
 			_ => {
 				input.reset(&state);
@@ -1928,10 +1932,10 @@ fn calc_product<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Calc> {
 		let token = input.next().ok().cloned();
 		match token {
 			Some(Token::Delim('*')) => {
-				acc = Calc::Product(Box::new(acc), Box::new(calc_value(input, dpi)?));
+				acc = Calc::Product(CssBox::new(acc), CssBox::new(calc_value(input, dpi)?));
 			},
 			Some(Token::Delim('/')) => {
-				acc = Calc::Quotient(Box::new(acc), Box::new(calc_value(input, dpi)?));
+				acc = Calc::Quotient(CssBox::new(acc), CssBox::new(calc_value(input, dpi)?));
 			},
 			_ => {
 				input.reset(&state);
@@ -2632,8 +2636,8 @@ const fn edge_percent(edge: Edge) -> Length {
 fn offset_from(edge: Edge, offset: Length) -> Length {
 	match edge {
 		Edge::Right | Edge::Bottom => Length::from_calc(Calc::Difference(
-			Box::new(Calc::Leaf(Length::Percent(100.0))),
-			Box::new(offset.into_calc()),
+			CssBox::new(Calc::Leaf(Length::Percent(100.0))),
+			CssBox::new(offset.into_calc()),
 		)),
 		_ => offset,
 	}
@@ -2743,7 +2747,7 @@ pub fn image<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Image> {
 		return Ok(Image::None);
 	}
 	if let Ok(u) = input.try_parse(url) {
-		return Ok(Image::Url(u));
+		return Ok(Image::Url(u.into()));
 	}
 	let name = input.expect_function()?.to_ascii_lowercase();
 	match name.as_str() {
@@ -2791,10 +2795,10 @@ fn paint_arg<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 		return Ok(c.map_or(Value::Keyword(Keyword::CurrentColor), Value::Color));
 	}
 	if let Ok(u) = input.try_parse(url) {
-		return Ok(Value::Url(u));
+		return Ok(Value::Url(u.into()));
 	}
 	let text: &str = input.expect_string()?;
-	Ok(Value::Str(text.to_owned()))
+	Ok(Value::Str(text.into()))
 }
 
 /// Parses the color stop list (after the optional prelude).
@@ -2903,7 +2907,7 @@ fn linear_gradient<'i>(input: &mut Parser<'i>, repeating: bool) -> ResultAt<'i, 
 			.or_else(|_| linear_to(i))
 	})?;
 	let direction = direction.unwrap_or(LinearDirection::Angle(180.0));
-	let stops = color_stops(input)?;
+	let stops = color_stops(input)?.into();
 	Ok(Image::Linear(LinearGradient { direction, stops, repeating, interpolation }))
 }
 
@@ -2974,7 +2978,7 @@ fn radial_gradient<'i>(input: &mut Parser<'i>, repeating: bool) -> ResultAt<'i, 
 	let (geometry, interpolation) = gradient_prelude(input, radial_prelude)?;
 	let (shape, size, position) = geometry
 		.unwrap_or_else(|| (RadialShape::Ellipse, RadialSize::FarthestCorner, Position::center()));
-	let stops = color_stops(input)?;
+	let stops = color_stops(input)?.into();
 	Ok(Image::Radial(RadialGradient { shape, size, position, stops, repeating, interpolation }))
 }
 
@@ -3014,7 +3018,7 @@ fn turn_position<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 fn conic_gradient<'i>(input: &mut Parser<'i>, repeating: bool) -> ResultAt<'i, Image> {
 	let (geometry, interpolation) = gradient_prelude(input, conic_prelude)?;
 	let (from, position) = geometry.unwrap_or_else(|| (0.0, Position::center()));
-	let stops = stop_list(input, turn_position)?;
+	let stops = stop_list(input, turn_position)?.into();
 	Ok(Image::Conic(ConicGradient { from, position, stops, repeating, interpolation }))
 }
 
@@ -3400,7 +3404,7 @@ pub fn filters_with_units<'i>(
 	let mut list = Vec::new();
 	while !input.is_exhausted() {
 		if let Ok(u) = input.try_parse(url) {
-			list.push(FilterFn::Url(u));
+			list.push(FilterFn::Url(u.into()));
 			continue;
 		}
 		let name = input.expect_function()?.to_ascii_lowercase();
@@ -3453,10 +3457,10 @@ fn length_no_percentage_with_dpi<'i>(
 				Calc::Number(n) => Length::Px(n),
 				Calc::Leaf(length) => length,
 				calc => {
-					return Ok(Length::Calc(Box::new(if nonnegative {
+					return Ok(Length::Calc(CssBox::new(if nonnegative {
 						// CSS reports range errors only for literals; clamp math
 						// expressions after their relative units are resolved.
-						Calc::Max(vec![calc, Calc::Leaf(Length::ZERO)])
+						Calc::Max([calc, Calc::Leaf(Length::ZERO)].into())
 					} else {
 						calc
 					})));
@@ -3575,7 +3579,7 @@ pub fn track_size<'i>(input: &mut Parser<'i>) -> ResultAt<'i, TrackSize> {
 			}
 			i.expect_comma()?;
 			let max = track_breadth(i)?;
-			Ok(TrackSize::MinMax(Box::new(min), Box::new(max)))
+			Ok(TrackSize::MinMax(CssBox::new(min), CssBox::new(max)))
 		});
 	}
 	if input
@@ -3634,7 +3638,7 @@ enum RepeatCount {
 /// `repeat(<integer>, …)` expands; one `repeat(auto-fill | auto-fit, …)`
 /// may stand among tracks that are all `<fixed-size>`s, its own included.
 pub fn track_list<'i>(input: &mut Parser<'i>) -> ResultAt<'i, TrackList> {
-	let mut list = TrackList { tracks: Vec::new(), repeat: None };
+	let mut list = TrackList { tracks: CssList::new(), repeat: None };
 	loop {
 		let state = input.state();
 		let at_end = matches!(input.next(), Err(_) | Ok(Token::Delim('/')));
@@ -3711,7 +3715,7 @@ fn generic_family(name: &str) -> Option<GenericFamily> {
 /// Parses one `font-family` entry.
 fn font_family<'i>(input: &mut Parser<'i>) -> ResultAt<'i, FontFamily> {
 	if let Ok(s) = input.try_parse(|i| i.expect_string_cloned()) {
-		return Ok(FontFamily::Named(s.to_string()));
+		return Ok(FontFamily::Named(s.as_ref().into()));
 	}
 	let mut words: Vec<String> = vec![input.expect_ident()?.to_string()];
 	while let Ok(word) = input.try_parse(|i| i.expect_ident_cloned()) {
@@ -3722,7 +3726,7 @@ fn font_family<'i>(input: &mut Parser<'i>) -> ResultAt<'i, FontFamily> {
 	{
 		return Ok(FontFamily::Generic(g));
 	}
-	Ok(FontFamily::Named(words.join(" ")))
+	Ok(FontFamily::Named(words.join(" ").into()))
 }
 
 /// Parses a `font-family` list.

@@ -319,8 +319,11 @@ impl RetainedComponent for ExplorerPane {
 			if p.ql_open { " ql-open" } else { "" },
 			if p.dock { " dock" } else { "" },
 		);
-		let insp_style =
-			if p.dock { String::new() } else { format!("width:{}px", p.preview_width) };
+		let insp_style = if p.dock {
+			String::new()
+		} else {
+			format!("width:{}px", p.preview_width)
+		};
 		let smaller_grid = p.grid_size.saturating_sub(16).max(MIN_GRID_SIZE);
 		let larger_grid = p.grid_size.saturating_add(16).min(MAX_GRID_SIZE);
 

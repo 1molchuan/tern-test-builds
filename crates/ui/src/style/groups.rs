@@ -23,10 +23,7 @@
 use std::{
 	cell::{Cell, OnceCell},
 	rc::Rc,
-	sync::{
-		Arc,
-		atomic::{AtomicU32, Ordering},
-	},
+	sync::atomic::{AtomicU32, Ordering},
 };
 
 use super::ComputedStyle;
@@ -427,26 +424,30 @@ pub(super) fn initial_value(p: Property) -> Value {
 	p.initial().unwrap_or(Value::Keyword(Keyword::Auto))
 }
 
-/// Value equality that short-circuits shared `Rc`/`Arc` payloads by pointer
+/// Value equality that short-circuits shared and static slices by pointer
 /// before comparing element by element (matching [`Values`]'s `Rc::ptr_eq`
 /// shortcut at the group level).
 #[inline]
 pub(super) fn value_eq(a: &Value, b: &Value) -> bool {
 	match (a, b) {
-		(Value::Images(x), Value::Images(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Positions(x), Value::Positions(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Sizes(x), Value::Sizes(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Repeats(x), Value::Repeats(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Keywords(x), Value::Keywords(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Timings(x), Value::Timings(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Times(x), Value::Times(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::TransitionProperties(x), Value::TransitionProperties(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::AnimationNames(x), Value::AnimationNames(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::IterationCounts(x), Value::IterationCounts(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Timelines(x), Value::Timelines(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::Ranges(x), Value::Ranges(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::FontFamilies(x), Value::FontFamilies(y)) if Rc::ptr_eq(x, y) => true,
-		(Value::FontVariations(x), Value::FontVariations(y)) if Arc::ptr_eq(x, y) => true,
+		(Value::Images(x), Value::Images(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Positions(x), Value::Positions(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Sizes(x), Value::Sizes(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Repeats(x), Value::Repeats(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Keywords(x), Value::Keywords(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Timings(x), Value::Timings(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Times(x), Value::Times(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::TransitionProperties(x), Value::TransitionProperties(y))
+			if std::ptr::eq(&**x, &**y) =>
+		{
+			true
+		},
+		(Value::AnimationNames(x), Value::AnimationNames(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::IterationCounts(x), Value::IterationCounts(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Timelines(x), Value::Timelines(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::Ranges(x), Value::Ranges(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::FontFamilies(x), Value::FontFamilies(y)) if std::ptr::eq(&**x, &**y) => true,
+		(Value::FontVariations(x), Value::FontVariations(y)) if std::ptr::eq(&**x, &**y) => true,
 		_ => a == b,
 	}
 }

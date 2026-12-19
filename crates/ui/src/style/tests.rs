@@ -345,12 +345,23 @@ fn later_sheets_win_ties_wherever_their_rules_sit() {
 }
 
 #[test]
-fn compiled_sheet_reload_uses_the_workspace_path_not_the_build_checkout() {
-	let sheet = crate::sheet!("example.css", "ua.css");
+fn compiled_file_applies_without_source_and_reloads_from_the_workspace() {
+	let sheet = crate::Sheet { css: "", ..crate::sheet!("example.css", "ua.css") };
+	let mut doc = Document::new();
+	doc.remove_sheet("ua.css");
+	doc.add_style(sheet);
+	let body = doc.body();
+	let div = el(&mut doc, body, Tag::Div, "test");
+	assert!(style(&mut doc, div).is(Property::Display, Keyword::Block));
 	if cfg!(any(stencil_shipping, feature = "strip-css")) {
 		assert_eq!(sheet.file(), None);
 	} else {
 		assert_eq!(sheet.file().as_deref(), Some(Path::new("crates/ui/src/style/ua.css")));
+		doc.reload_sheets(|file| {
+			assert_eq!(file, Path::new("crates/ui/src/style/ua.css"));
+			Ok::<_, ()>("div { display: flex }".into())
+		});
+		assert!(style(&mut doc, div).is(Property::Display, Keyword::Flex));
 	}
 }
 
@@ -545,14 +556,12 @@ fn a_skin_scope_excludes_another_skins_region() {
 fn component_parts_and_reload_keep_host_boundary() {
 	let mut doc = doc_with(".card::part(label){color:rgb(5,0,0)}");
 	const CARD: crate::Sheet = crate::Sheet {
-		name:    "card.css",
-		css:     ":host{padding:2px}.row{height:20px}.control{width:37px}",
 		include: Some(("src/widget.rs", "card.css")),
+		..crate::css!("card.css", ":host{padding:2px}.row{height:20px}.control{width:37px}")
 	};
-	const COMPACT: crate::Sheet = crate::Sheet {
-		name:    "compact.css",
-		css:     "html.compact :host{padding:1px} @scope (html.compact){.row{height:12px}}",
-		include: None,
+	const COMPACT: crate::Sheet = crate::css! { "compact.css" =>
+		html.compact :host { padding: 1px }
+		@scope (html.compact) { .row { height: 12px } }
 	};
 	let body = doc.body();
 	let host = el(&mut doc, body, Tag::Div, "card");
@@ -591,8 +600,7 @@ fn component_parts_and_reload_keep_host_boundary() {
 
 #[test]
 fn a_component_host_can_itself_be_an_exported_part() {
-	const ROW: crate::Sheet =
-		crate::Sheet { name: "row.css", css: ".chord::part(key){width:17px}", include: None };
+	const ROW: crate::Sheet = crate::css!("row.css", ".chord::part(key){width:17px}");
 	let mut doc = Document::new();
 	let body = doc.body();
 	let row = el(&mut doc, body, Tag::Div, "");

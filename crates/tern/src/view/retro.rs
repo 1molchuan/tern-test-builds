@@ -161,11 +161,11 @@ fn crt_to_gfx(_: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>) 
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::css::{FilterFn, Length, Property, Value, parse_value};
+	use stencil_ui::css::{CssList, FilterFn, Length, Property, Value, parse_value};
 
 	use super::{Plugin, Retro};
 
-	fn filters(css: &str) -> Result<Vec<FilterFn>, String> {
+	fn filters(css: &str) -> Result<CssList<FilterFn>, String> {
 		Retro::register();
 		match parse_value(Property::Filter, css) {
 			Ok(Value::Filters(list)) => Ok(list),

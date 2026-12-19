@@ -454,7 +454,7 @@ pub(crate) fn paint(ui: &mut Document, el: NodeId, st: &mut Glyph, level: &str, 
 	ui.set_attr(el, "aria-valuenow", n.to_string());
 	let frac = n as f32 / (LADDER.len() - 1) as f32;
 	ui.style(arc)
-		.set(Property::StrokeDasharray, Value::Dashes(vec![Length::Px(frac), Length::Px(1.0)]))
+		.set(Property::StrokeDasharray, Value::Dashes([Length::Px(frac), Length::Px(1.0)].into()))
 		.text(Property::Stroke, &tokens::fill_color(token).unwrap_or_default());
 	ui.toggle_class(arc, "sf-hidden", n == 0);
 	if first && !still && n > 0 {

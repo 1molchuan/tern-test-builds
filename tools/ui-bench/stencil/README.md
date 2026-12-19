@@ -1,6 +1,6 @@
 # ui-bench: StencilKit
 
-The six pages of [`../SPEC.md`](../SPEC.md) on this repo's stack: `stencil-ui`'s retained DOM and CSS engine, laid out by `stencil-layout`, shaped by `stencil-text`, drawn by `stencil-gfx` and run by `stencil-window`. It is a normal windowed app booted through `#[stencil_window::app]` (`src/main.rs`), with no kit components and no Geist Glass theme: the only stylesheet is `../shared/bench.css`, loaded verbatim (`include_str!`), and every string and per-frame state comes from `../shared/data.rs` (`#[path]` include).
+The six pages of [`../SPEC.md`](../SPEC.md) on this repo's stack: `stencil-ui`'s retained DOM and CSS engine, laid out by `stencil-layout`, shaped by `stencil-text`, drawn by `stencil-gfx` and run by `stencil-window`. It is a normal windowed app booted through `#[stencil_window::app]` (`src/main.rs`), with no kit components and no Geist Glass theme: `sheet!` compiles `../shared/bench.css` as the only stylesheet, and every string and per-frame state comes from `../shared/data.rs` (`#[path]` include).
 
 ## Build and run
 
@@ -63,7 +63,7 @@ On macOS the same binary runs on Metal; build with `CARGO_PROFILE_RELEASE_LTO=th
 
 ## Deltas: how StencilKit reads `bench.css`
 
-- `add_sheet` reports no parse errors for `bench.css`, and every property it uses is in the engine's property table. That includes `* { box-sizing: border-box }`, `scrollbar-width: none`, `text-overflow: ellipsis`, `font-variant-numeric: tabular-nums`, `box-shadow` and `overflow-y: scroll`.
+- `sheet!` checks `bench.css` at build time. The engine supports every property it uses, including `* { box-sizing: border-box }`, `scrollbar-width: none`, `text-overflow: ellipsis`, `font-variant-numeric: tabular-nums`, `box-shadow` and `overflow-y: scroll`.
 - Looking at the frame-0 shots of all six pages turned up no visual deltas. They have not been pixel-diffed against Chrome.
 - Structural delta, `list-idiomatic` only: one extra wrapper element (the virtual container) sits between `.list` and the rows, and the engine places the rows instead of block flow. It is pixel-identical at frame 0.
 

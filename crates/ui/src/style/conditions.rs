@@ -513,20 +513,23 @@ fn compile_selector(styles: &mut Styles, source: &Selector) -> CompiledSelector 
 }
 
 fn host_boundary(styles: &mut Styles) -> CompiledSelector {
-	let selector = Selector {
-		parts:          vec![(Combinator::Descendant, Compound {
-			attrs: vec![css::AttrSelector {
-				name:             "data-component".into(),
+	static HOST: Selector = Selector {
+		parts:          css::CssList::Static(&[(Combinator::Descendant, Compound {
+			tag:     None,
+			id:      None,
+			classes: css::CssList::Static(&[]),
+			pseudo:  css::CssList::Static(&[]),
+			attrs:   css::CssList::Static(&[css::AttrSelector {
+				name:             css::CssText::Static("data-component"),
 				op:               css::AttrOp::Exists,
-				value:            String::new(),
+				value:            css::CssText::Static(""),
 				case_insensitive: false,
-			}],
-			..Default::default()
-		})],
+			}]),
+		})]),
 		specificity:    0,
 		pseudo_element: None,
 	};
-	CompiledSelector::new(&selector, &mut styles.deps)
+	CompiledSelector::new(&HOST, &mut styles.deps)
 }
 
 fn boundary(styles: &mut Styles, root: &CompiledSelector, subjects: &[CompiledSelector]) {
@@ -547,7 +550,7 @@ pub(super) struct Conditions {
 	pub ids:   SmallVec<[ScopeId; 2]>,
 }
 
-type Group = (Vec<css::RuleCondition>, Rc<Conditions>);
+type Group = (css::CssList<css::RuleCondition>, Rc<Conditions>);
 
 /// Temporary interner for one sheet, whose rules all have the same binding.
 #[derive(Default)]
@@ -562,7 +565,7 @@ impl Groups {
 	pub(super) fn compile(
 		&mut self,
 		styles: &mut Styles,
-		conditions: Vec<css::RuleCondition>,
+		conditions: css::CssList<css::RuleCondition>,
 		component: Option<&'static str>,
 		source: &[Selector],
 	) -> (Box<[CompiledSelector]>, Option<Rc<Conditions>>) {
@@ -592,7 +595,7 @@ impl Groups {
 	fn intern(
 		&mut self,
 		styles: &mut Styles,
-		conditions: Vec<css::RuleCondition>,
+		conditions: css::CssList<css::RuleCondition>,
 		component: Option<&'static str>,
 	) -> Option<Rc<Conditions>> {
 		if component.is_none() && conditions.is_empty() {

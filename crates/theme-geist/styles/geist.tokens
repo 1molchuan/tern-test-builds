@@ -28,3 +28,4 @@
 --sheet-in               <shadow>
 --sheet-rim              <image>
 --top                    <length>                   inline
+--topbar-bg              <color>

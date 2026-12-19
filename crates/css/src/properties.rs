@@ -10,6 +10,7 @@ use cssparser::{ParseError as CssError, Parser, Token};
 use stencil_color::Rgba;
 
 use crate::{
+	CssBox, CssText,
 	diagnostic::{Cause, ResultAt, Text, reject, unexpected},
 	keywords::Keyword as K,
 	registry::Syntax,
@@ -204,6 +205,13 @@ impl Property {
 	#[inline]
 	pub const fn is_registered(self) -> bool {
 		self.0 as usize >= BUILTIN_LONGHAND_COUNT && self.0 < SHORTHAND_BASE
+	}
+
+	/// Rust constant used by the stylesheet compiler for built-in
+	/// properties.
+	#[doc(hidden)]
+	pub fn rust_name(self) -> &'static str {
+		self.meta().ident
 	}
 
 	/// This property's metadata row.
@@ -1343,19 +1351,19 @@ fn transition_properties<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 				"all" => TransitionTarget::All,
 				"none" => TransitionTarget::None,
 				_ => Property::from_name(&name)
-					.map_or(TransitionTarget::Unknown(name), TransitionTarget::Property),
+					.map_or(TransitionTarget::Unknown(name.into()), TransitionTarget::Property),
 			})
 		})
 		.map(|list| Value::TransitionProperties(list.into()))
 }
 
 /// Parses an `animation-name` entry.
-fn animation_name<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Option<String>> {
+fn animation_name<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Option<CssText>> {
 	let token = input.next()?.clone();
 	match token {
 		Token::Ident(name) if name.eq_ignore_ascii_case("none") => Ok(None),
-		Token::Ident(name) => Ok(Some(name.to_string())),
-		Token::QuotedString(name) => Ok(Some(name.to_string())),
+		Token::Ident(name) => Ok(Some(name.as_ref().into())),
+		Token::QuotedString(name) => Ok(Some(name.as_ref().into())),
 		t => unexpected(t),
 	}
 }
@@ -1388,7 +1396,7 @@ fn timeline<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Timeline> {
 	}
 	let token = input.next()?.clone();
 	match token {
-		Token::Ident(name) if name.starts_with("--") => Ok(Timeline::Named(name.to_string())),
+		Token::Ident(name) if name.starts_with("--") => Ok(Timeline::Named(name.as_ref().into())),
 		Token::Ident(name) if name.eq_ignore_ascii_case("auto") => Ok(Timeline::Auto),
 		Token::Ident(name) if name.eq_ignore_ascii_case("none") => Ok(Timeline::None),
 		t => unexpected(t),
@@ -1421,11 +1429,11 @@ fn dashed_idents_or<'i>(input: &mut Parser<'i>, alone: &[K]) -> ResultAt<'i, Val
 		.parse_comma_separated(|i| {
 			let token = i.next()?.clone();
 			match token {
-				Token::Ident(name) if name.starts_with("--") => Ok(name.to_string()),
+				Token::Ident(name) if name.starts_with("--") => Ok(name.as_ref().into()),
 				t => unexpected(t),
 			}
 		})
-		.map(Value::Idents)
+		.map(|list| Value::Idents(list.into()))
 }
 
 /// Parses an iteration count (`infinite` is `f32::INFINITY`).
@@ -1452,12 +1460,12 @@ fn content<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	while !input.is_exhausted() {
 		let token = input.next()?.clone();
 		match token {
-			Token::QuotedString(s) => items.push(ContentItem::Str(s.to_string())),
+			Token::QuotedString(s) => items.push(ContentItem::Str(s.as_ref().into())),
 			Token::Function(name) if name.eq_ignore_ascii_case("attr") => {
 				let attr = input.parse_nested_block(|i| -> ResultAt<'i, String> {
 					Ok(i.expect_ident()?.to_string())
 				})?;
-				items.push(ContentItem::Attr(attr));
+				items.push(ContentItem::Attr(attr.into()));
 			},
 			t => return unexpected(t),
 		}
@@ -1465,7 +1473,7 @@ fn content<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if items.is_empty() {
 		return reject!("error.expected_content");
 	}
-	Ok(Value::Content(items))
+	Ok(Value::Content(items.into()))
 }
 
 /// Parses `fill` / `stroke` paint.
@@ -1487,14 +1495,14 @@ fn paint<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	input.reset(&start);
 	if url && let Ok(url) = input.try_parse(values::url) {
 		if input.is_exhausted() {
-			return Ok(Value::Url(url));
+			return Ok(Value::Url(url.into()));
 		}
 		let fallback = if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 			PaintFallback::None
 		} else {
 			values::color_or_current(input)?.map_or(PaintFallback::CurrentColor, PaintFallback::Color)
 		};
-		return Ok(Value::PaintUrl(Box::new((url, fallback))));
+		return Ok(Value::PaintUrl(CssBox::new((url.into(), fallback))));
 	}
 	color_value(input)
 }
@@ -1518,7 +1526,7 @@ pub fn dasharray_with_dpi<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, 
 	if dashes.is_empty() {
 		return reject!("error.expected_dash_lengths");
 	}
-	Ok(Value::Dashes(dashes))
+	Ok(Value::Dashes(dashes.into()))
 }
 
 /// Parses `none` or a bare `url()` reference.
@@ -1526,7 +1534,7 @@ fn url_or_none<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Value::Keyword(K::None));
 	}
-	values::url(input).map(Value::Url)
+	values::url(input).map(|url| Value::Url(url.into()))
 }
 
 /// Parses `clip-path` including geometry boxes in either order.
@@ -1556,7 +1564,7 @@ pub fn clip_path_with_dpi<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, 
 		};
 		(reference, Some(shape))
 	};
-	Ok(Value::ClipPath(Box::new(ClipPath { reference, shape })))
+	Ok(Value::ClipPath(CssBox::new(ClipPath { reference, shape })))
 }
 
 fn clip_box<'i>(input: &mut Parser<'i>) -> ResultAt<'i, values::ClipBox> {
@@ -1657,7 +1665,7 @@ fn clip_shape<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, values::Clip
 						values::length_with_dpi(i, false, dpi)?,
 					))
 				})?;
-				S::Polygon(rule, points)
+				S::Polygon(rule, points.into())
 			},
 			"path" => {
 				let rule = rule(i)?;
@@ -1688,8 +1696,8 @@ fn will_change<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 		return Ok(Value::Keyword(K::Auto));
 	}
 	input
-		.parse_comma_separated(values::ident_lower)
-		.map(Value::Idents)
+		.parse_comma_separated(|i| values::ident_lower(i).map(CssText::from))
+		.map(|list| Value::Idents(list.into()))
 }
 
 /// Parses `scrollbar-color`.
@@ -1699,13 +1707,13 @@ fn scrollbar_color<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	}
 	let thumb = values::color(input)?;
 	let track = values::color(input)?;
-	Ok(Value::Colors(vec![thumb, track]))
+	Ok(Value::Colors([thumb, track].into()))
 }
 
 /// Parses `list-style-type`.
 fn list_style_type<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(s) = input.try_parse(|i| i.expect_string_cloned()) {
-		return Ok(Value::Str(s.to_string()));
+		return Ok(Value::Str(s.as_ref().into()));
 	}
 	kw(input, &[K::None, K::Disc, K::Circle, K::Square, K::Decimal])
 }
@@ -2002,7 +2010,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 			}
 		},
 		P::BoxShadow | P::TextShadow => {
-			values::shadows(input, property == P::BoxShadow).map(Value::Shadows)
+			values::shadows(input, property == P::BoxShadow).map(|list| Value::Shadows(list.into()))
 		},
 		P::WebkitTextStrokeWidth => text_stroke_width(input).map(Value::Length),
 		P::Opacity | P::StrokeOpacity | P::FillOpacity | P::StopOpacity | P::FloodOpacity => {
@@ -2018,7 +2026,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		},
 		P::Perspective => values::perspective(input)
 			.map(|depth| depth.map_or(Value::Keyword(K::None), Value::Length)),
-		P::Filter | P::BackdropFilter => values::filters(input).map(Value::Filters),
+		P::Filter | P::BackdropFilter => values::filters(input).map(Value::from),
 		P::StencilCaretAnimation => crate::native::property(property, input),
 		P::MixBlendMode => kw(input, BLEND),
 		P::ClipPath => clip_path(input),
@@ -2286,7 +2294,7 @@ impl Property {
 			| Self::BorderTopRightRadius
 			| Self::BorderBottomRightRadius
 			| Self::BorderBottomLeftRadius => Value::Radius(Length::Px(n), Length::Px(n)),
-			Self::StrokeDasharray => Value::Dashes(vec![Length::Px(n)]),
+			Self::StrokeDasharray => Value::Dashes([Length::Px(n)].into()),
 			Self::ZIndex | Self::Order | Self::LineClamp => {
 				debug_assert!(n.fract() == 0.0, "{} takes an integer, got {n}", self.name());
 				Value::Integer(n as i32)
@@ -2937,7 +2945,7 @@ fn transition_item<'i>(input: &mut Parser<'i>) -> ResultAt<'i, TransitionItem> {
 				"all" => TransitionTarget::All,
 				"none" => TransitionTarget::None,
 				_ => Property::from_name(&name)
-					.map_or(TransitionTarget::Unknown(name), TransitionTarget::Property),
+					.map_or(TransitionTarget::Unknown(name.into()), TransitionTarget::Property),
 			});
 			continue;
 		}
@@ -2977,7 +2985,7 @@ fn transition<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 #[derive(Default)]
 struct AnimationItem {
 	/// Name (`None` with `has_name` is an explicit `none`).
-	name:      Option<String>,
+	name:      Option<CssText>,
 	/// Whether a name (possibly `none`) was given.
 	has_name:  bool,
 	/// Duration in seconds.
@@ -3026,7 +3034,7 @@ fn animation_item<'i>(input: &mut Parser<'i>) -> ResultAt<'i, AnimationItem> {
 		let name = match &token {
 			Token::Ident(n) => n.to_ascii_lowercase(),
 			Token::QuotedString(s) if !item.has_name => {
-				item.name = Some(s.to_string());
+				item.name = Some(s.as_ref().into());
 				item.has_name = true;
 				continue;
 			},
@@ -3048,7 +3056,7 @@ fn animation_item<'i>(input: &mut Parser<'i>) -> ResultAt<'i, AnimationItem> {
 			_ if !item.has_name => {
 				item.has_name = true;
 				if let Token::Ident(n) = token {
-					item.name = Some(n.to_string());
+					item.name = Some(n.as_ref().into());
 				}
 			},
 			_ => return reject!("error.unexpected_in_animation", name = name),
@@ -3412,10 +3420,10 @@ fn container_names<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 		{
 			return reject!("error.unexpected_identifier", name = Text::Lowercase(name));
 		}
-		names.push(name.to_string());
+		names.push(name.as_ref().into());
 		next = input.try_parse(|i| i.expect_ident_cloned()).ok();
 	}
-	Ok(Value::Idents(names))
+	Ok(Value::Idents(names.into()))
 }
 
 /// Expands a shorthand's value (CSS-wide keywords apply to every longhand).

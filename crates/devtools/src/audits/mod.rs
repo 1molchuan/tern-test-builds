@@ -520,10 +520,10 @@ fn author_sheets(doc: &Document) -> Vec<(String, css::Stylesheet)> {
 }
 
 /// A declaration's property as CSS spells it.
-fn property_name(d: &css::Declaration) -> String {
+fn property_name(d: &css::Declaration) -> &str {
 	match &d.value {
-		css::DeclValue::Custom { name, .. } => name.clone(),
-		_ => d.property.name().to_owned(),
+		css::DeclValue::Custom { name, .. } => name,
+		_ => d.property.name(),
 	}
 }
 

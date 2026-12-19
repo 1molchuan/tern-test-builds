@@ -51,7 +51,7 @@ pub enum Kind {
 	/// A CSS `@keyframes` animation.
 	Css {
 		/// `animation-name`.
-		name:         String,
+		name:         css::CssText,
 		/// Which occurrence of `name` in the `animation-name` list this is.
 		occurrence:   usize,
 		/// Position in the `animation-name` list (composite order).

@@ -191,7 +191,7 @@ fn font_family(style: &ComputedStyle) -> String {
 	let names: Vec<String> = list
 		.iter()
 		.map(|family| match family {
-			FontFamily::Named(name) if is_ident(name) => name.clone(),
+			FontFamily::Named(name) if is_ident(name) => name.to_string(),
 			FontFamily::Named(name) => {
 				format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
 			},

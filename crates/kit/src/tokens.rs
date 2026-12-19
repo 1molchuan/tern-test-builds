@@ -13,7 +13,7 @@
 use std::sync::LazyLock;
 
 pub use stencil_ui::css::manifest::{Token, ValueSyntax};
-use stencil_ui::css::{DeclValue, Declaration, Stylesheet, manifest::Manifest, parse_stylesheet};
+use stencil_ui::css::{DeclValue, Declaration, Stylesheet, manifest::Manifest};
 
 use crate::ThemePack;
 
@@ -37,15 +37,14 @@ pub fn tokens() -> &'static [Token] {
 /// order.
 ///
 /// Empty for a complete design system; most of them for an overlay
-/// that extends one. Parses the pack's sheets: for tests and tools, not
-/// per frame.
+/// that extends one. Visits every compiled declaration: for tests and tools,
+/// not per frame.
 #[must_use]
 pub fn missing_tokens(pack: &ThemePack) -> Vec<&'static Token> {
 	let mut declared = Vec::new();
 	for sheet in pack.tokens.iter().chain(pack.skins) {
-		let (parsed, _) = parse_stylesheet(sheet.css, sheet.name);
-		declared.extend(declarations(&parsed).filter_map(|d| match &d.value {
-			DeclValue::Custom { name, .. } => Some(name.clone()),
+		declared.extend(declarations(sheet.compiled).filter_map(|d| match &d.value {
+			DeclValue::Custom { name, .. } if name.starts_with("--") => Some(name.as_str()),
 			_ => None,
 		}));
 	}
@@ -122,7 +121,7 @@ mod tests {
 				match &decl.value {
 					DeclValue::Unresolved(text) => unfallbacked(text, &mut read),
 					DeclValue::Custom { name, value } => {
-						defined.insert(name.clone());
+						defined.insert(name.to_string());
 						unfallbacked(value, &mut read);
 					},
 					DeclValue::Value(_) => {},

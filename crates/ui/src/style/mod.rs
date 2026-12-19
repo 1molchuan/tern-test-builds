@@ -972,7 +972,7 @@ impl Styles {
 			.flat_map(|s| s.rules.iter().cloned())
 			.collect();
 		for old in removed.iter().flat_map(|s| &s.keyframes) {
-			if let Some(active) = self.keyframes.get_mut(&old.name)
+			if let Some(active) = self.keyframes.get_mut(old.name.as_str())
 				&& Rc::ptr_eq(active, old)
 			{
 				if let Some(previous) = self
@@ -984,7 +984,7 @@ impl Styles {
 				{
 					*active = Rc::clone(previous);
 				} else {
-					self.keyframes.remove(&old.name);
+					self.keyframes.remove(old.name.as_str());
 				}
 			}
 		}
@@ -2274,7 +2274,7 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 fn var_hint(property: Property, text: &str) -> Option<css::Declaration> {
 	(text.contains('(') && css::contains_var(text)).then(|| css::Declaration {
 		property,
-		value: DeclValue::Unresolved(text.to_owned()),
+		value: DeclValue::Unresolved(text.into()),
 		important: false,
 	})
 }
@@ -4859,7 +4859,7 @@ fn marker_text(host: &ComputedStyle, ordinal: usize) -> String {
 		Value::Keyword(Keyword::Circle) => "\u{25e6} ".to_owned(),
 		Value::Keyword(Keyword::Square) => "\u{25aa} ".to_owned(),
 		Value::Keyword(Keyword::Decimal) => format!("{ordinal}. "),
-		Value::Str(s) => s.clone(),
+		Value::Str(s) => s.as_str().to_owned(),
 		_ => String::new(),
 	}
 }
@@ -4907,7 +4907,7 @@ pub(super) fn font_selection<'a>(get: impl Fn(Property) -> &'a Value) -> text::T
 		width: get(Property::FontStretch).font_stretch_percent(),
 		oblique: get(Property::FontStyle).oblique_angle(),
 		variations: match get(Property::FontVariationSettings) {
-			Value::FontVariations(list) => Some(list.clone()),
+			Value::FontVariations(list) => Some(list.clone().into_arc()),
 			_ => None,
 		},
 		disable_optical_sizing: matches!(

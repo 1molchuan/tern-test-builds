@@ -6,14 +6,14 @@
 use std::{
 	any::Any,
 	fmt::{self, Debug, Display, Formatter},
-	rc::Rc,
+	sync::Arc,
 };
 
 use crate::{Image, Length};
 
 /// A registrant's typed CSS value. `Display` prints it exactly as its
 /// grammar reads it back.
-pub trait Native: Any + Clone + Debug + Display + PartialEq {
+pub trait Native: Any + Clone + Debug + Display + PartialEq + Send + Sync {
 	/// The value at progress `t` from `self` to `other`; `None` (the
 	/// default) animates discretely.
 	fn interpolate(&self, _other: &Self, _t: f32) -> Option<Self> {
@@ -39,7 +39,7 @@ pub trait Absolutize {
 }
 
 /// [`Native`] with its type erased.
-trait Erased: Any + Debug + Display {
+trait Erased: Any + Debug + Display + Send + Sync {
 	/// `self` as `Any`, for downcasts.
 	fn any(&self) -> &dyn Any;
 	/// Whether `other` is an equal value of the same type.
@@ -73,12 +73,12 @@ impl<T: Native> Erased for T {
 
 /// A shared [`Native`] value; cloning copies a pointer.
 #[derive(Clone)]
-pub struct NativeValue(Rc<dyn Erased>);
+pub struct NativeValue(Arc<dyn Erased>);
 
 impl NativeValue {
 	/// Wraps `value`.
 	pub fn new<T: Native>(value: T) -> Self {
-		Self(Rc::new(value))
+		Self(Arc::new(value))
 	}
 
 	/// The value when it is a `T`.
@@ -103,7 +103,7 @@ impl NativeValue {
 
 impl PartialEq for NativeValue {
 	fn eq(&self, other: &Self) -> bool {
-		Rc::ptr_eq(&self.0, &other.0) || self.0.equals(&*other.0)
+		Arc::ptr_eq(&self.0, &other.0) || self.0.equals(&*other.0)
 	}
 }
 

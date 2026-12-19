@@ -123,9 +123,8 @@ fn saving_the_changes_patch_can_cancel_write_and_report_failure() {
 	use stencil_window::{App, Doc, Extensions, Mode};
 
 	const CSS: Sheet = Sheet {
-		name:    "patch.css",
-		css:     ".card { color: red; }",
 		include: Some(("crates/example/src/view.rs", "../styles/patch.css")),
+		..stencil_ui::css!("patch.css", ".card { color: red; }")
 	};
 
 	struct Lab(Document);

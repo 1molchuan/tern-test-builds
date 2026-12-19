@@ -8,45 +8,69 @@ use super::{PathBuilder, Scanner};
 /// Coordinates are absolute, but shorthand curves, axis-aligned lines and arcs
 /// retain their command identity for interpolation.
 #[derive(Clone, Debug)]
-pub struct PathData(Arc<[Command]>);
+pub struct PathData(Commands);
+
+#[derive(Clone, Debug)]
+enum Commands {
+	Static(&'static [Command]),
+	Shared(Arc<[Command]>),
+}
 
 impl PartialEq for PathData {
 	fn eq(&self, other: &Self) -> bool {
-		Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+		let (a, b) = (self.commands(), other.commands());
+		std::ptr::eq(a, b) || a == b
 	}
 }
 
 impl PathData {
+	/// The absolute commands the stylesheet compiler embeds without serializing
+	/// SVG text.
+	#[doc(hidden)]
+	pub fn commands(&self) -> &[Command] {
+		match &self.0 {
+			Commands::Static(commands) => commands,
+			Commands::Shared(commands) => commands,
+		}
+	}
+
+	/// Builds path data from commands already parsed by the stylesheet compiler.
+	#[doc(hidden)]
+	pub const fn from_static(commands: &'static [Command]) -> Self {
+		Self(Commands::Static(commands))
+	}
+
 	/// Parses a complete SVG path-data string.
 	pub fn parse(d: &str) -> Option<Self> {
 		let mut commands = Vec::new();
-		parse_commands(d, |cmd| commands.push(cmd)).then(|| Self(commands.into()))
+		parse_commands(d, |cmd| commands.push(cmd)).then(|| Self(Commands::Shared(commands.into())))
 	}
 
 	/// Parses an SVG attribute, keeping the valid prefix before a syntax error.
 	pub fn parse_prefix(d: &str) -> Option<Self> {
 		let mut commands = Vec::new();
 		parse_commands(d, |cmd| commands.push(cmd));
-		(!commands.is_empty()).then(|| Self(commands.into()))
+		(!commands.is_empty()).then(|| Self(Commands::Shared(commands.into())))
 	}
 
 	/// Appends the drawing geometry without going through path-data syntax.
 	pub fn append_to(&self, out: &mut PathBuilder) {
 		let mut pen = Pen::default();
-		for &cmd in self.0.iter() {
+		for &cmd in self.commands() {
 			pen.draw(out, cmd);
 		}
 	}
 
 	/// Interpolates identical command sequences. Other pairs animate discretely.
 	pub fn interpolate(&self, other: &Self, t: f32) -> Option<Self> {
-		if Arc::ptr_eq(&self.0, &other.0) {
+		let (a, b) = (self.commands(), other.commands());
+		if std::ptr::eq(a, b) {
 			return Some(self.clone());
 		}
-		if self.0.len() != other.0.len() {
+		if a.len() != b.len() {
 			return None;
 		}
-		let pairs = self.0.iter().zip(other.0.iter());
+		let pairs = a.iter().zip(b);
 		let equal = pairs.clone().try_fold(true, |equal, (a, b)| {
 			(discriminant(a) == discriminant(b)).then(|| equal && a == b)
 		})?;
@@ -56,14 +80,14 @@ impl PathData {
 		if t == 1.0 {
 			return Some(other.clone());
 		}
-		Some(Self(pairs.map(|(&a, &b)| a.interpolate(b, t)).collect()))
+		Some(Self(Commands::Shared(pairs.map(|(&a, &b)| a.interpolate(b, t)).collect())))
 	}
 }
 
 impl fmt::Display for PathData {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		use Command as C;
-		for &cmd in self.0.iter() {
+		for &cmd in self.commands() {
 			match cmd {
 				C::Move(p) => write!(f, "M{} {}", p.x, p.y),
 				C::Line(p) => write!(f, "L{} {}", p.x, p.y),
@@ -90,17 +114,39 @@ impl fmt::Display for PathData {
 	}
 }
 
+/// Absolute SVG commands retained by [`PathData`] for path interpolation.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Command {
+pub enum Command {
+	/// Start a subpath.
 	Move(Vec2),
+	/// Straight line to a point.
 	Line(Vec2),
+	/// Horizontal line to x.
 	Horizontal(f32),
+	/// Vertical line to y.
 	Vertical(f32),
+	/// Cubic curve with two control points and an endpoint.
 	Cubic(Vec2, Vec2, Vec2),
+	/// Cubic curve with a reflected first control point.
 	SmoothCubic(Vec2, Vec2),
+	/// Quadratic curve with a control point and endpoint.
 	Quad(Vec2, Vec2),
+	/// Quadratic curve with a reflected control point.
 	SmoothQuad(Vec2),
-	Arc { radii: Vec2, rotate: f32, large: bool, sweep: bool, end: Vec2 },
+	/// Rotated elliptical arc to an endpoint.
+	Arc {
+		/// Ellipse radii along its local axes.
+		radii:  Vec2,
+		/// Rotation of the ellipse's x axis.
+		rotate: f32,
+		/// Take the longer arc.
+		large:  bool,
+		/// Sweep in the positive-angle direction.
+		sweep:  bool,
+		/// Absolute endpoint.
+		end:    Vec2,
+	},
+	/// Close the subpath.
 	Close,
 }
 

@@ -471,7 +471,7 @@ mod tests {
 			.iter()
 			.map(|d| {
 				let name = match &d.value {
-					DeclValue::Custom { name, .. } => name.clone(),
+					DeclValue::Custom { name, .. } => name.to_string(),
 					_ => d.property.name().to_owned(),
 				};
 				(name, d.value.to_string())

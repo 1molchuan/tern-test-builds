@@ -247,7 +247,7 @@ struct Trace {
 	/// Per longhand: `(run, declaration)` of the last to declare it.
 	longhands: Vec<Option<(usize, usize)>>,
 	/// Per custom property name: its last declaration.
-	customs:   HashMap<String, (usize, usize)>,
+	customs:   HashMap<css::CssText, (usize, usize)>,
 }
 
 impl Trace {
@@ -456,7 +456,7 @@ impl Trace {
 			.map(|(record, layer)| sheet::layer_name(record, layer));
 		TracedRule {
 			pseudo: m.pseudo,
-			selectors: rule.source.clone(),
+			selectors: rule.source.to_vec(),
 			matched,
 			specificity: unpack(m.specificity),
 			user_agent: rule.origin == SheetOrigin::UserAgent,
@@ -494,7 +494,7 @@ struct Blocked {
 	/// Per longhand.
 	longhands: Vec<bool>,
 	/// Custom property names.
-	customs:   HashSet<String>,
+	customs:   HashSet<css::CssText>,
 }
 
 impl Blocked {
@@ -681,7 +681,7 @@ mod tests {
 		s.parts
 			.iter()
 			.map(|(_, c)| {
-				let mut out = c.tag.clone().unwrap_or_default();
+				let mut out = c.tag.as_deref().unwrap_or_default().to_owned();
 				if let Some(id) = &c.id {
 					out.push('#');
 					out.push_str(id);

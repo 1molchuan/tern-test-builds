@@ -1,9 +1,11 @@
 //! `ui!` retained/patch markup against the real runtime: element trees,
 //! refs, props, components and slots.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::Path, rc::Rc};
 
-use stencil_ui::{Document, EventKind, InlineStyle, NodeId, Props, RetainedComponent, ui};
+use stencil_ui::{
+	Document, EventKind, InlineStyle, NodeId, Props, RetainedComponent, css, sheet, ui,
+};
 
 #[derive(Props)]
 struct RowProps<'a> {
@@ -143,4 +145,101 @@ fn footer_and_kbd_tags_with_ua_styles_and_text_transform() {
 	assert_eq!(ui.text_content(up), "real straßej");
 	let (up, plain) = (ui.rect(up).raw(), ui.rect(plain).raw());
 	assert!((up.w - plain.w).abs() < 0.01, "{} vs {}", up.w, plain.w);
+}
+
+#[test]
+fn compiled_rule_trees_match_loaded_css() {
+	const INLINE: stencil_ui::Sheet = css! {
+		@layer layout {
+			:root { --gap: 4px }
+			.card.active .label[data-kind="title"]:not(:first-child) {
+				margin: 1px 2px !important;
+				padding: var(--gap);
+				font: 14px "Geist", sans-serif;
+				background: linear-gradient(90deg, #fff, #171717);
+				transform: translateX(calc(50% - 4px)) scale(1.25);
+				animation: pulse 2s ease-in-out infinite;
+				&:hover { opacity: .5 }
+			}
+		}
+		@media (prefers-reduced-transparency: reduce) {
+			@container (width > 200px) { .card { opacity: .75 } }
+		}
+		@keyframes pulse { from { opacity: .25 } to { opacity: 1 } }
+		@font-face { font-family: Geist; src: url("geist.ttf") }
+		.icon { clip-path: path("M0 0 L10 0 L10 20 Z") }
+		.label::highlight(search) { color: red }
+		.grid {
+			grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+			font-variation-settings: "wght" 500;
+			box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+			transition: opacity 100ms, --progress 150ms;
+		}
+	};
+	const FILE: stencil_ui::Sheet = sheet!("../src/style/ua.css");
+	for source in [INLINE, FILE] {
+		let (loaded, errors) = css::parse_stylesheet(source.css, source.name);
+		assert!(errors.is_empty(), "{errors:?}");
+		assert_eq!(source.compiled, &loaded);
+	}
+}
+
+#[test]
+fn editing_a_compiled_tree_detaches_only_the_changed_buffers() {
+	const SHEET: stencil_ui::Sheet = css! {
+		.title { color: red }
+		.label { color: blue }
+	};
+	let mut edited = SHEET.compiled.clone();
+	edited.rules[0].declarations[0].important = true;
+	let original = &SHEET.compiled.rules;
+	assert!(!original[0].declarations[0].important);
+	assert!(edited.rules[0].declarations[0].important);
+	assert!(std::ptr::eq(original[0].selectors.as_slice(), edited.rules[0].selectors.as_slice()));
+	assert!(std::ptr::eq(
+		original[1].declarations.as_slice(),
+		edited.rules[1].declarations.as_slice()
+	));
+}
+
+#[test]
+fn only_file_sheets_reload_and_inline_styles_keep_their_slot() {
+	let mut doc = Document::new();
+	doc.remove_sheet("ua.css");
+	doc.add_style(sheet!("../src/style/ua.css",));
+	doc.add_style(css!("/* inline */ .item { font-size: 1.2em; opacity: .25 }"));
+	let body = doc.body();
+	let item = ui!(retain &mut doc, body => <div class="item"/>);
+
+	let stripped = cfg!(any(stencil_shipping, feature = "strip-css"));
+	let reloads = doc.reload_sheets(|path| {
+		assert_eq!(path, Path::new("crates/ui/src/style/ua.css"));
+		Ok::<_, ()>(".item { opacity: .5 }".to_owned())
+	});
+	if stripped {
+		assert!(reloads.is_empty());
+	} else {
+		assert_eq!(reloads.len(), 1);
+		assert_eq!(reloads[0].name, "ua.css");
+	}
+	let inline = doc
+		.sheets()
+		.into_iter()
+		.find(|s| s.name == "markup.css")
+		.unwrap();
+	assert!(inline.file.is_none());
+	assert_eq!(inline.source.contains("/* inline */"), !stripped);
+	let opacity = |doc: &Document| {
+		doc.node(item)
+			.style()
+			.computed
+			.number(css::Property::Opacity)
+	};
+	doc.update(0.0);
+	assert_eq!(opacity(&doc), Some(0.25));
+	if !stripped {
+		doc.remove_sheet("markup.css");
+		doc.update(1.0);
+		assert_eq!(opacity(&doc), Some(0.5));
+	}
 }

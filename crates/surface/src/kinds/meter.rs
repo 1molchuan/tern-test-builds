@@ -639,7 +639,7 @@ pub(crate) fn inline_ring(ui: &mut Document, parent: NodeId, value: f64) {
 	ui.set_attr(arc, "pathLength", 1.0);
 	ui.set_attr(arc, "transform", "rotate(-90 8 8)");
 	#[expect(clippy::cast_possible_truncation, reason = "a dash length")]
-	let dash = CssValue::Dashes(vec![Length::Px(value as f32), Length::Px(1.0)]);
+	let dash = CssValue::Dashes([Length::Px(value as f32), Length::Px(1.0)].into());
 	ui.style(arc).set(Property::StrokeDasharray, dash);
 	ui.toggle_class(arc, "sf-hidden", value <= 0.0);
 	ui.append(svg, arc);
@@ -661,7 +661,7 @@ fn fill_ring(ui: &mut Document, arcs: &[NodeId], parts: &[Part], grow: bool) {
 	let mut at = 0.0;
 	for (&arc, part) in arcs.iter().zip(parts) {
 		#[expect(clippy::cast_possible_truncation, reason = "a dash length")]
-		let dash = CssValue::Dashes(vec![Length::Px(part.value as f32), Length::Px(1.0)]);
+		let dash = CssValue::Dashes([Length::Px(part.value as f32), Length::Px(1.0)].into());
 		ui.style(arc)
 			.set(Property::StrokeDasharray, dash)
 			.set(Property::StrokeDashoffset, -at);

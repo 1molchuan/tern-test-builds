@@ -126,7 +126,7 @@ fn registered_functions_parse_serialize_and_interpolate() {
 		Value::Length(Length::Px(2.0)),
 		Value::Number(0.5),
 		Value::Color(Rgba::new(1.0, 0.0, 0.0, 1.0)),
-		Value::Str("x".to_owned()),
+		Value::Str("x".into()),
 	]);
 	let images = Value::Images(images);
 	let text = images.css(Property::BackgroundImage).to_string();

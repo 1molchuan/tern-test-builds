@@ -70,16 +70,16 @@ impl Sheet {
 		let (sheet, errors) = css::parse_stylesheet(&body, file);
 		let mut vars = BTreeMap::new();
 		let mut dark = None;
-		let roots = sheet.rules.iter().filter(|r| {
+		let roots = sheet.rules.into_iter().filter(|r| {
 			!r.starting
 				&& r.conditions.is_empty()
 				&& r.media.is_none()
 				&& r.selectors.iter().all(is_root)
 		});
-		for declaration in roots.flat_map(|r| &r.declarations) {
-			match &declaration.value {
+		for declaration in roots.flat_map(|r| r.declarations) {
+			match declaration.value {
 				DeclValue::Custom { name, value } => {
-					vars.insert(name.clone(), value.clone());
+					vars.insert(name.into_owned(), value.into_owned());
 				},
 				DeclValue::Value(Value::Keywords(list))
 					if declaration.property == Property::ColorScheme =>
@@ -169,7 +169,7 @@ fn parse(text: &str) -> Option<Rgb8> {
 /// Whether `selector` is a bare `:root`.
 fn is_root(selector: &Selector) -> bool {
 	let root = |c: &Compound| {
-		c.pseudo == [PseudoClass::Root]
+		c.pseudo.as_slice() == [PseudoClass::Root]
 			&& c.tag.is_none()
 			&& c.id.is_none()
 			&& c.classes.is_empty()

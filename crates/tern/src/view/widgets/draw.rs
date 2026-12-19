@@ -268,7 +268,7 @@ fn paint(doc: &mut Document, root: NodeId, previous: Option<&Face>, face: &Face)
 				doc.style(fill).var("--v", v);
 			}
 			if let Some(arc) = arc {
-				let dash = CssValue::Dashes(vec![Length::Px(v), Length::Px(1.0)]);
+				let dash = CssValue::Dashes([Length::Px(v), Length::Px(1.0)].into());
 				doc.style(arc).set(Property::StrokeDasharray, dash);
 				doc.toggle_class(arc, "empty", v <= 0.0);
 			}

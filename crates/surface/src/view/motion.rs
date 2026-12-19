@@ -3,7 +3,7 @@
 //! swapped text.
 
 use stencil_kit::motion::inset;
-use stencil_ui::css::{ClipBox, ClipPath, ClipShape, InsetRect, Length, Transform, Value};
+use stencil_ui::css::{ClipBox, ClipPath, ClipShape, CssBox, InsetRect, Length, Transform, Value};
 
 use super::*;
 
@@ -299,7 +299,7 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 					.set(Property::Transform, Transform::translate_y((h * 0.25).min(4.0)))
 					.set(
 						Property::ClipPath,
-						Value::ClipPath(Box::new(ClipPath {
+						Value::ClipPath(CssBox::new(ClipPath {
 							reference: ClipBox::Border,
 							shape:     Some(ClipShape::Inset(InsetRect {
 								top:    Length::Percent(100.0),

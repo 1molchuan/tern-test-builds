@@ -13,7 +13,7 @@
 //! luminance, as SVG masks do. The arguments serialize space-separated
 //! (`variable-blur(12px linear-gradient(…))`), which the grammar reads too.
 
-use std::{rc::Rc, sync::LazyLock};
+use std::sync::LazyLock;
 
 use stencil_math::Size;
 use stencil_ui::{
@@ -54,13 +54,13 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	if matches!(mask, Image::None) {
 		return invalid(stencil_i18n::tr!("css.blur-mask", function = "variable-blur"));
 	}
-	Ok(vec![Value::Length(sigma), Value::Images(Rc::from([mask]))])
+	Ok(vec![Value::Length(sigma), Value::Images([mask].into())])
 }
 
 /// The other side's mask at sigma zero.
 fn identity(other: &[Value]) -> Option<Vec<Value>> {
 	let (_, mask) = blur(other)?;
-	Some(vec![Value::Length(Length::ZERO), Value::Images(Rc::from([mask.clone()]))])
+	Some(vec![Value::Length(Length::ZERO), Value::Images([mask.clone()].into())])
 }
 
 /// The sigma and mask `args` hold.
@@ -259,7 +259,7 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 			let rect = gfx::Rect::from_origin_size(-bounds.origin(), gfx::Size::new(w, h));
 			if !cx.draw_url(url, &mut scene, rect, gfx::Sampling::Linear) {
 				tracing::warn!(
-					url,
+					url = url.as_str(),
 					"cannot load CSS variable-blur mask; supported URLs are data:, file:// and local \
 					 paths"
 				);
