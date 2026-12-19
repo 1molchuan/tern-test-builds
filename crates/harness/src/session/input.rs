@@ -211,7 +211,7 @@ impl<A: Harness> Session<A> {
 		Ok(shot)
 	}
 
-	/// `layout`: brings the target up to date and prints its element boxes.
+	/// `boxes`: brings the target up to date and prints its element boxes.
 	pub(super) fn layout(&mut self, selector: Option<&str>) -> Result<Value, String> {
 		self.frame();
 		let text = dump::layout_text(self.target().doc(), selector)?;

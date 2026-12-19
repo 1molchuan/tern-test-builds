@@ -88,7 +88,7 @@
 //!   first, each named by the deepest element whose box holds it;
 //!   `<name>.compare.png` shows reference, shot and difference side by side,
 //!   zoomed around them.
-//! - `layout [selector]`: prints every element's box (`x,y w×h`, indented by
+//! - `boxes [selector]`: prints every element's box (`x,y w×h`, indented by
 //!   depth) with its non-default `display`, `position`, `visibility`, `opacity`
 //!   and `transform` and its text, or the selector's matches with the author
 //!   rules each matches ([`crate::dump::layout_text`]).
@@ -498,9 +498,9 @@ pub enum Op {
 		/// The reference PNG.
 		reference: PathBuf,
 	},
-	/// `layout [selector]`: print every element's box, or the selector's
+	/// `boxes [selector]`: print every element's box, or the selector's
 	/// matches with their rules ([`crate::dump::layout_text`]).
-	Layout(Option<String>),
+	Boxes(Option<String>),
 	/// `record start|speed|stop`: film the target document (headless).
 	Record(Record),
 	/// `target <name>`: send later commands to the named document.
@@ -651,7 +651,7 @@ impl Op {
 			Self::Advance(_) => "advance",
 			Self::Shot(_) => "shot",
 			Self::Compare { .. } => "compare",
-			Self::Layout(_) => "layout",
+			Self::Boxes(_) => "boxes",
 			Self::Record(_) => "record",
 			Self::Target(_) => "target",
 			Self::Menu(_) => "menu",
@@ -861,7 +861,7 @@ impl Op {
 					reference: PathBuf::from(&a.args[1].text),
 				}
 			},
-			"layout" => Self::Layout(if a.is_empty() { None } else { Some(a.rest(0)?) }),
+			"boxes" => Self::Boxes(if a.is_empty() { None } else { Some(a.rest(0)?) }),
 			"record" => Self::Record(parse_record(a)?),
 			"target" => Self::Target(a.text()?),
 			"menu" => Self::Menu(a.text()?),
@@ -1049,8 +1049,8 @@ impl fmt::Display for Op {
 				write!(f, " {name} ")?;
 				word(f, &reference.to_string_lossy())
 			},
-			Self::Layout(None) => Ok(()),
-			Self::Layout(Some(selector)) => write!(f, " {selector}"),
+			Self::Boxes(None) => Ok(()),
+			Self::Boxes(Some(selector)) => write!(f, " {selector}"),
 			Self::Menu(id) => {
 				f.write_str(" ")?;
 				word(f, id)

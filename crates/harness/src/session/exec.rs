@@ -256,7 +256,7 @@ impl<A: Harness> Session<A> {
 			},
 			Op::Shot(name) => return self.shot(name).map(Some),
 			Op::Compare { name, reference } => return self.compare(name, reference).map(Some),
-			Op::Layout(selector) => return self.layout(selector.as_deref()).map(Some),
+			Op::Boxes(selector) => return self.layout(selector.as_deref()).map(Some),
 			Op::Record(cmd) => return self.record(cmd),
 			Op::Target(name) => {
 				self.target = self.shown(name).ok_or_else(|| {

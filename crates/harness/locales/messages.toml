@@ -2788,7 +2788,7 @@ vi = "các lớp tổng hợp của khung hình cuối cùng theo thứ tự v�
 zh-Hans = "按绘制顺序列出上一帧的合成图层"
 zh-Hant = "按繪製順序列出上一幀的合成圖層"
 
-[command.layout]
+[command.boxes]
 en = "print every element's box, display, position and text (only SEL's matches, with the rules they match)"
 ar = "يطبع مربع كل عنصر وعرضه وموضعه ونصه (مطابقات SEL فقط، مع القواعد التي تطابقها)"
 bg = "отпечатай кутията, display, position и текста на всеки елемент (само съвпаденията на SEL, с правилата, на които отговарят)"

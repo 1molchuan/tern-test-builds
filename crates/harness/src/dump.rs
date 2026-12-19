@@ -604,7 +604,7 @@ fn outline_into(
 /// Longest own text a [`layout_text`] line quotes (chars).
 const LAYOUT_TEXT: usize = 60;
 
-/// `layout [selector]`: one line per element, for reading positions at a
+/// `boxes [selector]`: one line per element, for reading positions at a
 /// glance.
 ///
 /// Without a selector, every element under `<body>` (indented by depth,

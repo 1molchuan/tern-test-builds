@@ -1324,7 +1324,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		})),
 		Op::Shot(name) => done(shot(window, name)),
 		Op::Compare { name, reference } => done(compare(window, name, reference)),
-		Op::Layout(selector) => {
+		Op::Boxes(selector) => {
 			window.update();
 			done(
 				crate::dump::layout_text(window.pane().doc(), selector.as_deref())
