@@ -65,6 +65,7 @@ impl CodeView {
 							self.sels.map(cs);
 							self.diags.map(cs);
 							self.inlays.map(cs);
+							self.semantic.map(cs);
 							self.atoms.map(cs);
 							self
 								.blame
@@ -82,6 +83,7 @@ impl CodeView {
 						Change::Reset => {
 							self.diags.list.clear();
 							self.inlays.clear();
+							self.semantic.clear();
 							self.blame.clear();
 							self.atoms.rescan(doc.text.len());
 							self.reset(doc);
@@ -93,6 +95,7 @@ impl CodeView {
 			Since::Lost => {
 				self.diags.list.clear();
 				self.inlays.clear();
+				self.semantic.clear();
 				self.blame.clear();
 				self.atoms.rescan(doc.text.len());
 				self.reset(doc);

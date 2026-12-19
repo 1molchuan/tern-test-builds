@@ -117,8 +117,29 @@ fn run_mock_server() {
 							"documentFormattingProvider": true,
 							"documentRangeFormattingProvider": true,
 							"inlayHintProvider": true,
+							"semanticTokensProvider": {
+								"legend": {
+									"tokenTypes": ["function", "variable"],
+									"tokenModifiers": ["declaration"],
+								},
+								"full": { "delta": true },
+							},
 						}
 					}),
+					// `greet` declared on line 0 and called on line 1.
+					"textDocument/semanticTokens/full" => json!({
+						"resultId": "1",
+						"data": [0, 3, 5, 0, 1, 1, 4, 5, 0, 0],
+					}),
+					// The call becomes a variable, against result 1 only.
+					"textDocument/semanticTokens/full/delta"
+						if params["previousResultId"] == "1" =>
+					{
+						json!({
+							"resultId": "2",
+							"edits": [{ "start": 8, "deleteCount": 1, "data": [1] }],
+						})
+					},
 					"shutdown" => Value::Null,
 					"textDocument/completion" => json!({
 						"isIncomplete": false,
@@ -537,6 +558,35 @@ fn run_tests() {
 		.expect("inlay hints");
 	assert_eq!(hints.len(), 1);
 	assert_eq!(hints[0].label.text(), ": &str");
+
+	// 8b. Semantic tokens: a whole result, then a delta edit of it.
+	let rope = Rope::from(initial);
+	let caps = process.capabilities();
+	assert!(caps.semantic_tokens);
+	let named = |r: &stencil_lsp::semantic::SemanticTokens| -> Vec<(String, String)> {
+		r.tokens
+			.iter()
+			.map(|t| (initial[t.bytes.clone()].to_owned(), r.types[t.ty as usize].clone()))
+			.collect()
+	};
+	let full = client
+		.semantic_tokens(&file, &rope, 0..rope.len())
+		.expect("semantic tokens");
+	assert_eq!(named(&full), [
+		("greet".to_owned(), "function".to_owned()),
+		("greet".to_owned(), "function".to_owned()),
+	]);
+	let delta = client
+		.semantic_tokens(&file, &rope, 0..rope.len())
+		.expect("semantic tokens delta");
+	assert_eq!(named(&delta)[1], ("greet".to_owned(), "variable".to_owned()));
+	// Only the asked lines are decoded.
+	let line1 = rope.line_to_byte(1);
+	let tail = client
+		.semantic_tokens(&file, &rope, line1..line1 + 1)
+		.expect("semantic tokens of line 1");
+	assert_eq!(tail.tokens.len(), 1);
+	assert_eq!(tail.tokens[0].bytes.start, line1 + 4);
 
 	// 9. Incremental didChange updates diagnostics.
 	let before = Rope::from(initial);

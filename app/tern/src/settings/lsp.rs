@@ -17,6 +17,9 @@ pub struct LspSettings {
 	pub enabled:         bool = true,
 	/// Show inline type and parameter inlay hints when LSP is enabled.
 	pub inlay_hints:     bool = true,
+	/// Color code with the server's semantic tokens (types, calls, fields,
+	/// constants) over the grammar's highlighting when LSP is enabled.
+	pub semantic_tokens: bool = true,
 	/// Show hover documentation popovers when LSP is enabled.
 	pub hover:           bool = true,
 	/// Show LSP autocomplete popups when LSP is enabled.

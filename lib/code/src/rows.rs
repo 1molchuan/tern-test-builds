@@ -5,6 +5,7 @@
 use std::{ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
+use stencil_highlight::overlay;
 use stencil_textbuf::encoding::Indent;
 use stencil_ui::css::Property as P;
 
@@ -479,17 +480,17 @@ impl CodeView {
 		row.byte0 = start.byte as usize;
 		row.col0 = start.col;
 		row.x0 = start.indent;
-		// Token spans in the row, clamped (an edited line keeps its old spans
-		// until re-lexed).
+		// Token spans in the row, the server's semantic tokens over the
+		// grammar's, clamped (an edited line keeps its old spans until
+		// re-lexed).
 		let (lo, hi) = (row.byte0 as u32, (row.byte0 + row.text.len()) as u32);
-		if let Some((spans, _)) = self.spans(doc, line) {
-			for (token, r) in spans {
-				let (a, b) = (r.start.max(lo), r.end.min(hi).min(len as u32));
-				if a < b {
-					row.spans.push((token_ink(*token), a - lo, b - lo));
-				}
+		let grammar = self.spans(doc, line).map_or(&[][..], |(spans, _)| spans);
+		overlay(grammar, self.semantic.line(range.clone()), |token, r| {
+			let (a, b) = (r.start.max(lo), r.end.min(hi).min(len as u32));
+			if a < b {
+				row.spans.push((token_ink(token), a - lo, b - lo));
 			}
-		}
+		});
 		// Leading and trailing whitespace boundaries (for WhitespaceMode
 		// rendering).
 		row.leading = if row.byte0 == 0 {

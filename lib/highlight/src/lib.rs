@@ -68,7 +68,7 @@ pub use self::{
 	job::{Checkpoint, Checkpoints, Job},
 	syntax::{HighlightStream, Lang, language, lookup},
 	tags::{Tags, tags},
-	token::{Exact, Lines, Run, Spans, Token},
+	token::{Exact, Lines, Run, Spans, Token, overlay},
 };
 #[cfg(native)]
 pub use self::{

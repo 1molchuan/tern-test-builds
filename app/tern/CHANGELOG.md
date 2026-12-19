@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 - **Go back to the previous version**: after an update, Settings › General › Updates and the palette offer to reinstall the version it replaced; Tern skips the version you left until a newer one ships
 - **Fast-forward the default branch**: Settings › Git can keep your checkouts' default branch current after each auto-fetch, only when it has no commits of its own and never touching uncommitted changes
 - Reviews can comment on a whole file, images and binary files included, from the comment button in the file's header
+- **Semantic highlighting**: with a language server running, file editors color types, method calls, fields, constants and `self` the way the server resolves them; Settings › Files & Editor › Semantic highlighting turns it off
 
 #### iOS & Android
 

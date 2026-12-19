@@ -959,6 +959,10 @@ pub struct ServerCapabilities {
 	pub range_formatting:     bool,
 	/// Server supports `textDocument/inlayHint`.
 	pub inlay_hint:           bool,
+	/// Server supports `textDocument/semanticTokens` (the whole document or a
+	/// range).
+	#[serde(default)]
+	pub semantic_tokens:      bool,
 }
 
 impl ServerCapabilities {
@@ -1019,6 +1023,7 @@ impl ServerCapabilities {
 			formatting: flag("documentFormattingProvider"),
 			range_formatting: flag("documentRangeFormattingProvider"),
 			inlay_hint: flag("inlayHintProvider"),
+			semantic_tokens: crate::semantic::SemanticProvider::from_raw(raw).is_some(),
 		}
 	}
 }

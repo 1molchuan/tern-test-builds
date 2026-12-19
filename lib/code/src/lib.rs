@@ -122,6 +122,7 @@ mod quote;
 mod rows;
 mod scroll;
 mod scrollbar;
+mod semantic;
 pub mod select;
 mod selection;
 mod settings;
@@ -496,6 +497,8 @@ pub struct CodeView {
 	diags:      diag::Diagnostics,
 	/// The host's inline inlay hints.
 	inlays:     inlay::InlayHints,
+	/// The host's semantic tokens, laid over the grammar's highlighting.
+	semantic:   semantic::SemanticTokens,
 	/// The host's atoms and their occurrences.
 	atoms:      atom::Atoms,
 	/// Active ghost-text edit prediction at the primary caret.
@@ -977,6 +980,7 @@ impl CodeView {
 			minimap_on: false,
 			diags: diag::Diagnostics::default(),
 			inlays: inlay::InlayHints::default(),
+			semantic: semantic::SemanticTokens::default(),
 			atoms: atom::Atoms::default(),
 			ghost: ghost::GhostState::default(),
 			inline_ai: None,

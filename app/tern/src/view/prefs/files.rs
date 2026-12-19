@@ -94,6 +94,16 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			prefs,
 			model,
 			sec,
+			&stencil_i18n::tr!("prefs.files.lsp_semantic_tokens"),
+			&stencil_i18n::tr!("prefs.files.lsp_semantic_tokens_hint"),
+			|s| s.lsp.semantic_tokens,
+			|s, v| s.lsp.semantic_tokens = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
 			&stencil_i18n::tr!("prefs.files.lsp_diagnostics"),
 			&stencil_i18n::tr!("prefs.files.lsp_diagnostics_hint"),
 			|s| s.lsp.diagnostics,

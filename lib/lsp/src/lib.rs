@@ -13,6 +13,7 @@ pub mod manager;
 pub mod position;
 pub mod registry;
 pub mod rpc;
+pub mod semantic;
 pub mod types;
 pub mod uri;
 

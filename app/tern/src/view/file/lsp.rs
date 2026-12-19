@@ -2,6 +2,7 @@
 //! - Host configuration and server lifecycle for installed language servers
 //! - Diagnostics feeding `CodeView::set_diagnostics`
 //! - Inlay hints feeding `CodeView::set_inlay_hints`
+//! - Semantic tokens feeding `CodeView::set_semantic_tokens`
 //! - Fuzzy-filtered autocomplete popup (`Ctrl+Space` or trigger characters)
 //! - Hover documentation popover (350ms dwell or `LspHover`)
 //! - Signature help bar while typing inside `(...)`
@@ -37,6 +38,7 @@ use stencil_lsp::{
 	},
 	uri::uri_to_path,
 };
+use stencil_highlight::Token;
 use stencil_textbuf::{EditKind, fuzzy, segment::identifier_at};
 use stencil_ui::{
 	Document, Key, KeyPress, Modifiers, NodeId, RetainedComponent, Tag, css::Property as P, gfx, ui,
@@ -44,7 +46,7 @@ use stencil_ui::{
 
 use super::*;
 use crate::{
-	files::wire::{LspDiagnostic, LspInlay},
+	files::wire::{LspDiagnostic, LspInlay, LspSemantic},
 	view::commands::Command,
 };
 
@@ -81,6 +83,8 @@ enum Pending {
 	ApplyWorkspaceEdit { label: String },
 	/// Inlay hints for `(block, doc, doc_version)`.
 	InlayHints { block: u64, doc: u64, version: u64 },
+	/// Semantic tokens around `block`'s viewport at `(doc, doc_version)`.
+	SemanticTokens { block: u64, doc: u64, version: u64 },
 	/// Manual server restart.
 	Restart,
 }
@@ -211,6 +215,8 @@ pub(super) fn sync_config(app: &mut Tern) {
 		let previous = app.files.lsp.config.replace(desired.clone());
 		let turning_off = !desired.enabled && previous.as_ref().is_some_and(|p| p.enabled);
 		let inlays_off = !desired.inlay_hints && previous.as_ref().is_some_and(|p| p.inlay_hints);
+		let semantic_off =
+			!desired.semantic_tokens && previous.as_ref().is_some_and(|p| p.semantic_tokens);
 		let hover_off = !desired.hover && previous.as_ref().is_some_and(|p| p.hover);
 		let signatures_off =
 			!desired.signature_help && previous.as_ref().is_some_and(|p| p.signature_help);
@@ -227,6 +233,9 @@ pub(super) fn sync_config(app: &mut Tern) {
 		}
 		if inlays_off {
 			clear_annotations(app, false);
+		}
+		if semantic_off {
+			clear_semantic(app);
 		}
 		if hover_off || inlays_off {
 			hover::close(app);
@@ -251,6 +260,9 @@ pub(super) fn sync_queries(app: &mut Tern) {
 	sync_completion(app);
 	if app.session.settings.lsp.enabled && app.session.settings.lsp.inlay_hints {
 		request_visible_inlays(app);
+	}
+	if app.session.settings.lsp.enabled && app.session.settings.lsp.semantic_tokens {
+		request_visible_semantic(app);
 	}
 	if let Some(nav) = &app.files.lsp.navigation {
 		if !nav.current(app) {
@@ -298,6 +310,23 @@ fn clear_all(app: &mut Tern) {
 	app.files.lsp.servers.clear();
 	app.files.lsp.diagnostics.clear();
 	clear_annotations(app, true);
+	clear_semantic(app);
+}
+
+/// Drops every code renderer's semantic tokens, back to the grammar's
+/// colors alone.
+fn clear_semantic(app: &mut Tern) {
+	for block in &app.files.blocks {
+		let Some(code) = views::code_handle(app, block.id) else {
+			continue;
+		};
+		let _ = app.ui.take_state::<SemanticRange>(code.root());
+		if let Some(text) = app.files.doc(block.doc).and_then(|d| d.text.as_ref()) {
+			code.with_view(&mut app.ui, |ui, view| {
+				view.set_semantic_tokens(ui, &text.borrow(), Vec::new());
+			});
+		}
+	}
 }
 
 fn clear_annotations(app: &mut Tern, diagnostics: bool) {
@@ -483,6 +512,9 @@ pub(super) fn on_diagnostics(app: &mut Tern, doc_id: u64, diagnostics: Vec<LspDi
 			first.with_view(&mut app.ui, |ui, view| view.set_diagnostics(ui, &borrowed, code_diags));
 		}
 	}
+	// A server publishes after analyzing, which can name more types than its
+	// last tokens did (one that was still loading the workspace).
+	refresh_semantic(app, doc_id);
 	true
 }
 
@@ -514,6 +546,9 @@ pub(super) fn on_status(
 			}
 		}
 		request_visible_inlays(app);
+	}
+	if ready {
+		refresh_semantic(app, doc);
 	}
 	true
 }
@@ -722,6 +757,40 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 					});
 					return true;
 				}
+			}
+		},
+		Pending::SemanticTokens { block, doc, version } => {
+			if !app.session.settings.lsp.enabled
+				|| !app.session.settings.lsp.semantic_tokens
+				|| !app.files.doc_of_block(block).is_some_and(|d| d.id == doc)
+			{
+				return false;
+			}
+			let text = app.files.doc(doc).and_then(|d| d.text.clone());
+			if let (Some(text), Some(code), Ok(answer)) = (
+				text,
+				views::code_handle(app, block),
+				serde_json::from_str::<LspSemantic>(&payload_json),
+			) {
+				let borrowed = text.borrow();
+				if borrowed.version != version {
+					drop(borrowed);
+					// Typed past the answer: ask again for the text as it is now
+					// (the tokens shown follow the edits meanwhile).
+					request_visible_semantic(app);
+					return false;
+				}
+				let kinds: Vec<Option<Token>> =
+					answer.types.iter().map(String::as_str).map(Token::semantic).collect();
+				let list = answer
+					.tokens
+					.into_iter()
+					.filter_map(|(a, b, ty)| Some((kinds.get(ty as usize).copied().flatten()?, a..b)))
+					.collect();
+				code.with_view(&mut app.ui, |ui, view| {
+					view.set_semantic_tokens(ui, &borrowed, list);
+				});
+				return true;
 			}
 		},
 		Pending::Restart => {
@@ -1249,6 +1318,101 @@ fn request_visible_inlays(app: &mut Tern) {
 			});
 		}
 	}
+}
+
+/// The bytes a code renderer's semantic tokens cover: its viewport and a
+/// screen above and below it, at one text version.
+#[derive(PartialEq, Eq)]
+struct SemanticRange {
+	version: u64,
+	bytes:   std::ops::Range<usize>,
+}
+
+/// Asks the servers for the semantic tokens around each code renderer's
+/// viewport once its text changed or its viewport left the range it has,
+/// one request per renderer at a time: one typing faster than its server
+/// answers asks again, for the text as it is then, when the answer lands.
+fn request_visible_semantic(app: &mut Tern) {
+	for block in &app.files.blocks {
+		let (block_id, doc_id) = (block.id, block.doc);
+		let Some(doc) = app.files.doc(doc_id) else {
+			continue;
+		};
+		if doc.load != Load::Ready || doc.file.is_note() || !app.files.client.lsp_synced(doc_id) {
+			continue;
+		}
+		let Some(text) = &doc.text else {
+			continue;
+		};
+		if !app
+			.files
+			.lsp
+			.capabilities(doc_id)
+			.is_some_and(|caps| caps.semantic_tokens)
+			|| app
+				.files
+				.lsp
+				.pending
+				.values()
+				.any(|p| matches!(p, Pending::SemanticTokens { block, .. } if *block == block_id))
+		{
+			continue;
+		}
+		let Some(code) = views::code_handle(app, block_id) else {
+			continue;
+		};
+		let Some(view) = code.view(&app.ui) else {
+			continue;
+		};
+		let borrowed = text.borrow();
+		let version = borrowed.version;
+		let shown = view.visible_byte_range(&borrowed);
+		if app
+			.ui
+			.state::<SemanticRange>(code.root())
+			.is_some_and(|r| {
+				r.version == version && r.bytes.start <= shown.start && shown.end <= r.bytes.end
+			}) {
+			continue;
+		}
+		// A screen above and below, so scrolling a little keeps its colors.
+		let rope = &borrowed.text;
+		let (first, last) = (rope.byte_to_line(shown.start), rope.byte_to_line(shown.end));
+		let screen = last - first + 1;
+		let bytes = rope.line_to_byte(first.saturating_sub(screen))
+			..rope.line_range((last + screen).min(rope.len_lines() - 1)).end;
+		drop(borrowed);
+		let params = json!({ "startByte": bytes.start, "endByte": bytes.end }).to_string();
+		if let Some(ticket) = app.files.client.lsp_request(doc_id, "semanticTokens", params) {
+			app.ui.set_state(code.root(), SemanticRange { version, bytes });
+			app.files.lsp.pending.insert(ticket, Pending::SemanticTokens {
+				block: block_id,
+				doc: doc_id,
+				version,
+			});
+		}
+	}
+}
+
+/// Whether block `block`'s code renderer shows a language server's semantic
+/// tokens.
+pub(in crate::view) fn semantic_shown(app: &Tern, block: u64) -> bool {
+	views::code_handle(app, block)
+		.and_then(|code| code.view(&app.ui))
+		.is_some_and(|view| view.has_semantic_tokens())
+}
+
+/// Asks again for the semantic tokens of `doc`'s renderers, at the same text.
+fn refresh_semantic(app: &mut Tern, doc: u64) {
+	if !app.session.settings.lsp.semantic_tokens {
+		return;
+	}
+	for block in app.files.blocks.iter().filter(|b| b.doc == doc) {
+		if let Some(code) = views::code_handle(app, block.id) {
+			let _ = app.ui.take_state::<SemanticRange>(code.root());
+		}
+	}
+	request_visible_semantic(app);
 }
 
 // ---- CodePolicy / CodeAction interactive hooks ----

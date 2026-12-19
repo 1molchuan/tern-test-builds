@@ -155,15 +155,13 @@ impl CodeView {
 				srow.text.push_str(chunk);
 			}
 			let len = srow.text.len() as u32;
-			if let Some((runs, _)) = self.spans(doc, line) {
-				for (token, r) in runs {
-					let a = r.start.min(len);
-					let b = r.end.min(len);
-					if a < b {
-						srow.spans.push((paint::token_ink(*token), a, b));
-					}
+			let grammar = self.spans(doc, line).map_or(&[][..], |(runs, _)| runs);
+			stencil_highlight::overlay(grammar, self.semantic.line(range), |token, r| {
+				let (a, b) = (r.start.min(len), r.end.min(len));
+				if a < b {
+					srow.spans.push((paint::token_ink(token), a, b));
 				}
-			}
+			});
 			count += 1;
 		}
 		frame.sticky_len = count;

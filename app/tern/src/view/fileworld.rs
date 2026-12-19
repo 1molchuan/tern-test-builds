@@ -192,6 +192,13 @@ pub enum File {
 	/// The hub answers on its own thread, in real time.
 	#[op("file wait saved")]
 	Saved,
+	/// Waits until every file block of the tab shows its language server's
+	/// semantic tokens over its highlighting (LSP on, a server offering
+	/// them installed).
+	///
+	/// The server answers on its own process, in real time.
+	#[op("file wait semantic")]
+	Semantic,
 	/// Waits until the open peek (a Files pane row's hover card included)
 	/// loaded and highlighted its file.
 	///
@@ -688,6 +695,7 @@ impl File {
 			Self::Wait => return Ok(loaded),
 			Self::Loaded => return Ok(Settle::Until { done: all_loaded, then: 0.0 }),
 			Self::Saved => return Ok(Settle::Await { on: saves, then: SETTLED_MS }),
+			Self::Semantic => return Ok(Settle::Until { done: semantic, then: SETTLED_MS }),
 			Self::PeekLoaded if !super::quicklook::is_open(app) => {
 				return Err(fail(String::from("file wait peek: no peek is open")));
 			},
@@ -934,6 +942,7 @@ impl File {
 			| Self::Wait
 			| Self::Loaded
 			| Self::Saved
+			| Self::Semantic
 			| Self::PeekLoaded
 			| Self::Hold
 			| Self::Release
@@ -1065,6 +1074,12 @@ fn saves(app: &Tern) -> Awaiting {
 	} else {
 		Awaiting::clock(!file::auto_save_pending(app))
 	}
+}
+
+/// Whether every file block of the current tab shows semantic tokens.
+fn semantic(app: &Tern) -> bool {
+	let blocks = waited(app);
+	!blocks.is_empty() && blocks.into_iter().all(|id| file::lsp::semantic_shown(app, id))
 }
 
 /// Whether every file block of the current tab loaded (or failed).

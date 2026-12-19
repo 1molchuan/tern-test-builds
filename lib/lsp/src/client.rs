@@ -8,7 +8,7 @@
 
 use std::{
 	io::{BufReader, BufWriter},
-	path::Path,
+	path::{Path, PathBuf},
 	process::{Child, Command, Stdio},
 	sync::{
 		Arc,
@@ -30,6 +30,10 @@ use crate::{
 	position::{byte_range_to_lsp, changeset_to_lsp_changes},
 	registry::ResolvedServer,
 	rpc::{IncomingMessage, OutgoingResponse, RequestId, RpcError, read_frame, write_frame},
+	semantic::{
+		SemanticProvider, SemanticTokens, SemanticTokensDelta, SemanticTokensResult, apply_edits,
+		decode,
+	},
 	types::{
 		CodeAction, CodeActionOrCommand, CompletionContext, CompletionItem, CompletionList,
 		CompletionResponse, Diagnostic, DocumentHighlight, DocumentSymbolResponse, FormattingOptions,
@@ -114,6 +118,11 @@ pub struct LspClient {
 	capabilities:  Mutex<ServerCapabilities>,
 	/// Document synchronization requested in `InitializeResult`.
 	sync:          Mutex<SyncOptions>,
+	/// Its `semanticTokensProvider` (populated after `initialize`).
+	semantic:      Mutex<Option<SemanticProvider>>,
+	/// Each open document's last `semanticTokens/full` result, which the
+	/// next `full/delta` request edits.
+	semantic_last: Mutex<HashMap<PathBuf, SemanticResult>>,
 	/// Child process handle for graceful shutdown / kill.
 	child:         Mutex<Option<Child>>,
 	/// Set to true once explicit shutdown has begun.
@@ -168,6 +177,8 @@ impl LspClient {
 			next_id:       AtomicI64::new(1),
 			capabilities:  Mutex::new(ServerCapabilities::default()),
 			sync:          Mutex::new(SyncOptions::default()),
+			semantic:      Mutex::new(None),
+			semantic_last: Mutex::new(HashMap::default()),
 			child:         Mutex::new(Some(child)),
 			shutting_down: Arc::clone(&shutting_down),
 		});
@@ -317,6 +328,7 @@ impl LspClient {
 			})?;
 		*self.capabilities.lock() = ServerCapabilities::from_raw(caps);
 		*self.sync.lock() = SyncOptions::from_raw(caps);
+		*self.semantic.lock() = SemanticProvider::from_raw(caps);
 		self.notify("initialized", Some(json!({})))?;
 		Ok(())
 	}
@@ -498,6 +510,7 @@ impl LspClient {
 
 	/// Sends `textDocument/didClose`.
 	pub fn did_close(&self, path: &Path) -> Result<(), LspError> {
+		self.semantic_last.lock().remove(path);
 		if !self.sync.lock().open_close {
 			return Ok(());
 		}
@@ -794,6 +807,98 @@ impl Queries<'_> {
 	) -> Result<Vec<InlayHint>, LspError> {
 		self.inlay_hint(path, byte_range_to_lsp(rope, bytes))
 	}
+
+	/// `textDocument/semanticTokens` on the lines holding `bytes` of `rope`
+	/// (the text the server has). A server with `full` results answers for
+	/// the whole document, kept per document and brought up to date with
+	/// `full/delta` when it offers that; one with only `range` answers for
+	/// those lines. Either way only the tokens on those lines are decoded.
+	pub fn semantic_tokens(
+		&self,
+		path: &Path,
+		rope: &Rope,
+		bytes: std::ops::Range<usize>,
+	) -> Result<SemanticTokens, LspError> {
+		let Some(provider) = self.client.semantic.lock().clone() else {
+			return Err(LspError::Unsupported("semantic tokens"));
+		};
+		let end = bytes.end.min(rope.len());
+		let lines = rope.byte_to_line(bytes.start.min(end))..rope.byte_to_line(end) + 1;
+		let data = if provider.full {
+			self.semantic_full(path, provider.delta)?
+		} else {
+			let range = byte_range_to_lsp(
+				rope,
+				rope.line_to_byte(lines.start)..rope.line_range(lines.end - 1).end,
+			);
+			let resp: Option<SemanticTokensResult> = self.request(
+				"textDocument/semanticTokens/range",
+				Some(json!({
+					"textDocument": { "uri": path_to_uri(path) },
+					"range": range,
+				})),
+			)?;
+			Arc::new(resp.map_or_default(|r| r.data))
+		};
+		Ok(SemanticTokens { types: provider.types, tokens: decode(&data, rope, lines) })
+	}
+
+	/// The document's whole result: the last one edited by a `full/delta`
+	/// answer when `delta` and the server still knows it, else a new `full`
+	/// one. Kept for the next delta when the server names it.
+	fn semantic_full(&self, path: &Path, delta: bool) -> Result<Arc<Vec<u32>>, LspError> {
+		let uri = path_to_uri(path);
+		let last = if delta { self.client.semantic_last.lock().get(path).cloned() } else { None };
+		let edited = match last {
+			Some(last) => match self.request::<Option<SemanticTokensDelta>>(
+				"textDocument/semanticTokens/full/delta",
+				Some(json!({
+					"textDocument": { "uri": uri },
+					"previousResultId": last.id,
+				})),
+			) {
+				Ok(Some(SemanticTokensDelta::Edits { result_id, mut edits })) => {
+					let mut data = Vec::clone(&last.data);
+					apply_edits(&mut data, &mut edits);
+					Some(SemanticTokensResult { result_id, data })
+				},
+				Ok(Some(SemanticTokensDelta::Full(result))) => Some(result),
+				// It no longer holds that result: ask for the whole one.
+				Ok(None) | Err(LspError::Rpc { .. }) => None,
+				Err(err) => return Err(err),
+			},
+			None => None,
+		};
+		let result = match edited {
+			Some(result) => result,
+			None => self
+				.request::<Option<SemanticTokensResult>>(
+					"textDocument/semanticTokens/full",
+					Some(json!({ "textDocument": { "uri": uri } })),
+				)?
+				.unwrap_or_default(),
+		};
+		let data = Arc::new(result.data);
+		let mut last = self.client.semantic_last.lock();
+		match result.result_id.filter(|_| delta) {
+			Some(id) => {
+				last.insert(path.to_owned(), SemanticResult { id, data: Arc::clone(&data) });
+			},
+			None => {
+				last.remove(path);
+			},
+		}
+		Ok(data)
+	}
+}
+
+/// A document's last whole semantic tokens result.
+#[derive(Clone)]
+struct SemanticResult {
+	/// The id the server named it with.
+	id:   String,
+	/// Its data.
+	data: Arc<Vec<u32>>,
 }
 
 impl Drop for LspClient {
@@ -1018,6 +1123,33 @@ fn client_capabilities_json() -> Value {
 			},
 			"inlayHint": {
 				"dynamicRegistration": false,
+			},
+			"semanticTokens": {
+				"dynamicRegistration": false,
+				"requests": { "range": true, "full": { "delta": true } },
+				// The standard types and modifiers, and the extra types the
+				// common servers use that the highlighter maps (servers like
+				// gopls emit only the types listed here).
+				"tokenTypes": [
+					"namespace", "type", "class", "enum", "interface", "struct",
+					"typeParameter", "parameter", "variable", "property", "enumMember",
+					"event", "function", "method", "macro", "keyword", "modifier",
+					"comment", "string", "number", "regexp", "operator", "decorator",
+					"label", "selfKeyword", "selfTypeKeyword", "selfParameter",
+					"clsParameter", "builtinType", "builtinConstant", "boolean",
+					"typeAlias", "union", "trait", "attribute", "derive", "lifetime",
+					"const", "static", "procMacro", "builtinAttribute", "deriveHelper",
+				],
+				"tokenModifiers": [
+					"declaration", "definition", "readonly", "static", "deprecated",
+					"abstract", "async", "modification", "documentation", "defaultLibrary",
+				],
+				"formats": ["relative"],
+				"overlappingTokenSupport": false,
+				"multilineTokenSupport": false,
+				"serverCancelSupport": true,
+				// Tern colors strings, comments and keywords itself.
+				"augmentsSyntaxTokens": true,
 			},
 		},
 	})

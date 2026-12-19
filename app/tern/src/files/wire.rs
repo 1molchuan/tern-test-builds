@@ -269,6 +269,17 @@ pub struct LspInlay {
 	pub tooltip:       Option<Documentation>,
 }
 
+/// Semantic tokens resolved against the hub's text, for the window to color
+/// by type.
+#[derive(Serialize, Deserialize)]
+pub struct LspSemantic {
+	/// The server's token type names (its legend).
+	pub types:  Vec<String>,
+	/// `(start, end, type)`: a UTF-8 byte range in the buffer and an index
+	/// into `types`, in text order.
+	pub tokens: Vec<(usize, usize, u32)>,
+}
+
 /// An LSP diagnostic paired with its UTF-8 byte range in the hub's buffer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LspDiagnostic {

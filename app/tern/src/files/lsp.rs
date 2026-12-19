@@ -32,7 +32,7 @@ use stencil_thread::Qos;
 use super::{
 	disk,
 	hub::Sink,
-	wire::{LspDiagnostic, LspInlay, Reply},
+	wire::{LspDiagnostic, LspInlay, LspSemantic, Reply},
 };
 
 /// In-flight cancellable LSP request keyed by `(conn, request_id)`.
@@ -442,6 +442,19 @@ fn run_method(
 				tooltip:       hint.tooltip,
 			});
 			Ok(ValueSerializer.collect_seq(resolved)?)
+		},
+		"semanticTokens" => {
+			let byte = |key: &str| params.get(key).and_then(Value::as_u64).map(|b| b as usize);
+			let bytes = byte("startByte").unwrap_or(0)..byte("endByte").unwrap_or(rope.len());
+			let answer = client.semantic_tokens(path, rope, bytes)?;
+			Ok(serde_json::to_value(LspSemantic {
+				types:  answer.types.to_vec(),
+				tokens: answer
+					.tokens
+					.into_iter()
+					.map(|t| (t.bytes.start, t.bytes.end, t.ty))
+					.collect(),
+			})?)
 		},
 		_ => Err(LspError::Unsupported("method")),
 	}

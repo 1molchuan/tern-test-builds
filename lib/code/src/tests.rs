@@ -2227,3 +2227,28 @@ fn an_unnamed_script_highlights_as_its_interpreter_line_names_but_a_named_file_k
 	let notes = open("notes.txt", "#!/bin/sh\necho hi\n");
 	assert_eq!(notes.meta.language, None);
 }
+
+#[test]
+fn semantic_tokens_color_over_the_grammar_and_follow_edits() {
+	use stencil_highlight::Token;
+
+	use crate::paint::token_ink;
+
+	let (mut app, _) = app("let x: Foo = bar.baz();\n", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	let spans = |app: &App| app.code.view(&app.ui).unwrap().rows.frame.borrow().rows[0].spans.to_vec();
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		view.set_semantic_tokens(ui, doc, vec![(Token::Type, 7..10), (Token::Function, 17..20)]);
+	});
+	frame(&mut app, 16.0);
+	assert_eq!(spans(&app), [(token_ink(Token::Type), 7, 10), (token_ink(Token::Function), 17, 20)]);
+	// Typing before `Foo` shifts both; typing inside `baz` drops it until
+	// the server answers again.
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		doc.apply_remote(&ChangeSet::insert(doc.text.len(), 7, "&"));
+		doc.apply_remote(&ChangeSet::insert(doc.text.len(), 19, "_"));
+		view.show(ui, doc);
+	});
+	frame(&mut app, 32.0);
+	assert_eq!(spans(&app), [(token_ink(Token::Type), 8, 11)]);
+}
