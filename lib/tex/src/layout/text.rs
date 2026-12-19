@@ -49,7 +49,7 @@ pub(super) fn run(text: &str, text_font: TextFont, st: St, color: Option<Rgba8>)
 				.map_or(MISSING_ADVANCE, |space| font.advance(space))
 				* scale;
 		} else {
-			out.width += MISSING_ADVANCE * scale;
+			out.append(MathBox::fallback(ch, scale, color));
 		}
 	}
 	out

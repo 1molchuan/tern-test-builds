@@ -71,10 +71,42 @@ const KEEP: usize = 48;
 /// with, loaded by the first.
 static FONTS: LazyLock<Fonts> = LazyLock::new(crate::page_fonts);
 
+#[cfg(wasm)]
+type WebFonts = std::cell::LazyCell<Fonts, Box<dyn FnOnce() -> Fonts>>;
+
+#[cfg(wasm)]
+thread_local! {
+	static WEB_FONTS: RefCell<(u64, Option<WebFonts>)> = const { RefCell::new((0, None)) };
+}
+
+/// The web page loads fonts after the first frame. Use its current
+/// registrations and ask its loader about characters unique to a figure.
+#[cfg(wasm)]
+pub fn set_web_fonts(fonts: &stencil_ui::text::FontSystem, missing: impl FnMut(char) + Send + 'static) {
+	let registrations = fonts.registrations();
+	WEB_FONTS.with_borrow_mut(|(generation, current)| {
+		*current = Some(WebFonts::new(Box::new(move || {
+			let mut fonts = registrations.font_system();
+			fonts.on_missing(missing);
+			Fonts::from_svg_system(fonts)
+		})));
+		*generation += 1;
+	});
+}
+
+fn drawing_key(source: u64, palette: Palette) -> u64 {
+	#[cfg(wasm)]
+	let source = (source, WEB_FONTS.with_borrow(|fonts| fonts.0));
+	hash((source, palette))
+}
+
 /// Parses a figure with inherited palette properties and the page's fonts.
 /// The default image resolver only reads images embedded in `data:` URLs.
 fn parse(svg: &str, palette: &Palette) -> Result<Svg, SvgError> {
+	#[cfg(native)]
 	let mut options = FONTS.options();
+	#[cfg(wasm)]
+	let mut options = WEB_FONTS.with_borrow(|fonts| fonts.1.as_deref().unwrap_or_else(|| &FONTS).options());
 	options.properties = palette.properties();
 	Svg::parse_with(source::normalize(svg).as_bytes(), options)
 }
@@ -576,7 +608,7 @@ fn request(st: &mut State, f: &mut Figures, palette: Palette, now: f64) -> Optio
 		}
 	}
 	let (hash_of, source) = st.source.clone()?;
-	let key = hash((hash_of, palette));
+	let key = drawing_key(hash_of, palette);
 	if st.flying.is_some() || st.shown.as_ref().is_some_and(|(k, _)| *k == key) {
 		return None;
 	}
@@ -818,7 +850,7 @@ mod tests {
 		let hash_of = hash(&*source);
 		let mut st = fresh();
 		st.source = Some((hash_of, source));
-		(st, hash((hash_of, Palette::default())))
+		(st, drawing_key(hash_of, Palette::default()))
 	}
 
 	#[test]

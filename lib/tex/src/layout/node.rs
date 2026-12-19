@@ -144,7 +144,7 @@ pub(super) fn symbol(ch: char, st: St, color: Option<Rgba8>) -> Laid {
 	let font = font();
 	let scale = st.scale();
 	let Some(glyph) = font.glyph(ch).or_else(|| font.glyph(unstyled(ch)?)) else {
-		return Laid::plain(MathBox::kern(MISSING_ADVANCE * scale));
+		return Laid::plain(MathBox::fallback(ch, scale, color));
 	};
 	let glyph = font.at_level(glyph, st.level());
 	let mut bx = MathBox::glyph(glyph, scale, color);

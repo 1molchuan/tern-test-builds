@@ -26,7 +26,12 @@ pub(super) fn paint(formula: &MathBox) -> Math {
 				rect_path(&mut shape.d, rect);
 			},
 			Item::Glyph { glyph, x, y, scale, color } => {
-				glyph_path(&mut shape_for(&mut fills, *color, Paint::Fill).d, *glyph, *x, *y, *scale);
+				let d = &mut shape_for(&mut fills, *color, Paint::Fill).d;
+				glyph_path(d, &font().outline(*glyph).path, *x, *y, font().unit() * scale);
+			},
+			Item::Fallback { outline, x, y, scale, color } => {
+				let d = &mut shape_for(&mut fills, *color, Paint::Fill).d;
+				glyph_path(d, &outline.path, *x, *y, *scale);
 			},
 			Item::Rule { rect, color } => {
 				rect_path(&mut shape_for(&mut fills, *color, Paint::Fill).d, rect);
@@ -79,15 +84,11 @@ fn rect_path(d: &mut String, rect: &Rect) {
 	d.push('Z');
 }
 
-/// Appends the outline of `glyph` drawn `scale` em tall with its origin at
-/// (`x`, `y`), flipping the font's y-up units into the y-down em space.
-fn glyph_path(d: &mut String, glyph: u16, x: f32, y: f32, scale: f32) {
-	let font = font();
-	let outline = font.outline(glyph);
-	let factor = font.unit() * scale;
+/// Appends the outline at (`x`, `y`), flipping font units into y-down em.
+fn glyph_path(d: &mut String, path: &[PathElement], x: f32, y: f32, factor: f32) {
 	let px = |value: f32| x + value * factor;
 	let py = |value: f32| y - value * factor;
-	for element in &outline.path {
+	for element in path {
 		match *element {
 			PathElement::MoveTo { x, y } => command(d, 'M', &[px(x), py(y)]),
 			PathElement::LineTo { x, y } => command(d, 'L', &[px(x), py(y)]),

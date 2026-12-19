@@ -50,11 +50,36 @@ pub struct Bounds {
 }
 
 /// A decoded glyph outline in font units (`y` up) with its ink bounds in em.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Outline {
 	/// Path elements.
 	pub path:   Vec<PathElement>,
 	/// Exact ink bounds (curve extrema included), em.
 	pub bounds: Bounds,
+}
+
+/// Unstyled characters outside the math face use the platform's drawable
+/// text cascade. Keep glyph ids local to their face; MATH metrics apply
+/// only to the bundled font.
+pub fn fallback(ch: char) -> Option<(Outline, f32, f32)> {
+	use stencil_text::{FontSystem, TextStyle};
+	thread_local! {
+		static TEXT: std::cell::RefCell<(FontSystem, TextStyle)> = Default::default();
+	}
+	TEXT.with_borrow_mut(|(fonts, style)| {
+		let (id, face) = fonts.drawable_face_for_char(style, ch)?;
+		let index = face.index;
+		let unit = 1.0 / face.upem;
+		let data = fonts.outline_data(id)?;
+		let font = FontRef::from_index(&data, index).ok()?;
+		let glyph = font.charmap().map(ch)?;
+		let advance = font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(glyph)?;
+		let mut path = Vec::new();
+		let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+		font.outline_glyphs().get(glyph)?.draw(settings, &mut path).ok()?;
+		let bounds = ink_bounds(&path, unit);
+		Some((Outline { path, bounds }, unit, advance * unit))
+	})
 }
 
 /// The optical-size step a glyph is drawn at.
@@ -289,7 +314,7 @@ fn signed_area(path: &[PathElement]) -> f32 {
 
 /// Exact ink bounds of a path in font units, returned in em: on-curve points
 /// plus the extrema of every curve.
-fn ink_bounds(path: &[PathElement], unit: f32) -> Bounds {
+pub(crate) fn ink_bounds(path: &[PathElement], unit: f32) -> Bounds {
 	let mut bounds: Option<Bounds> = None;
 	let mut add = |x: f32, y: f32| {
 		let b = bounds.get_or_insert(Bounds { x_min: x, y_min: y, x_max: x, y_max: y });

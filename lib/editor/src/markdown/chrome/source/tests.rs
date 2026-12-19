@@ -132,4 +132,7 @@ fn clicking_a_figure_opens_its_source_inside_the_pane() {
 	// Editing the diagram rewrites its fence's text only.
 	set_source(&mut app, "graph LR\n  A --> C");
 	assert_eq!(app.text(), "Top.\n\n```mermaid\ngraph LR\n  A --> C\n```\n");
+	press(&mut app, Key::Escape, Modifiers::default());
+	assert_eq!(app.text(), text);
+	assert!(app.md().editor.state().selection.empty());
 }

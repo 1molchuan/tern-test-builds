@@ -858,7 +858,10 @@ impl<'s, 'a> Scanner<'s, 'a> {
 					|| (i > 0 && (c.is_ascii_digit() || matches!(c, b'+' | b'.' | b'-')))
 			})
 			.count();
-		if (2..=32).contains(&scheme) && b.get(start + scheme) == Some(&b':') {
+		// A drive path in URL form, as emitted by Windows tools, starts
+		// with `/C:/` rather than a URI scheme. Keep the slash for the host.
+		let drive = matches!(&b[start..], [b'/', letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
+		if drive || ((2..=32).contains(&scheme) && b.get(start + scheme) == Some(&b':')) {
 			let len = b[start + scheme + 1..]
 				.iter()
 				.take_while(|&&c| c > b' ' && c != b'<' && c != b'>' && c != 0x7f)

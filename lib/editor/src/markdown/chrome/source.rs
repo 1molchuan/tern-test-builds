@@ -20,8 +20,7 @@ use std::sync::Arc;
 
 use stencil_code::Document;
 use stencil_markdown::edit::{
-	Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, commands::core::set_node_selection,
-	source,
+	Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, source,
 };
 use stencil_markdown_view::Drawing;
 use stencil_ui::{
@@ -414,8 +413,8 @@ fn keydown(ui: &mut UiDoc, root: NodeId, ev: &mut Event) {
 	report(ui, root, out);
 }
 
-/// Closes the popover, undoing its edits with `revert`: the atom stays
-/// selected; `refocus` gives the document its focus back.
+/// Closes the popover, undoing its edits with `revert`. Leave a caret, not
+/// the temporary node selection, when returning focus to the document.
 fn finish(
 	ed: &mut MarkdownEditor,
 	ui: &mut UiDoc,
@@ -437,14 +436,20 @@ fn finish(
 		doc.history.break_group();
 	}
 	let pos = s.pos;
-	if ed
-		.editor
-		.state()
-		.doc
-		.node_at(pos)
-		.is_some_and(|n| n.kind() == s.node)
+	let state = ed.editor.state();
+	if let Some(node) = state.doc.node_at(pos).filter(|n| n.kind() == s.node)
+		&& (refocus || (state.selection.is_node() && state.selection.from() == pos))
 	{
-		run(ed, ui, doc, out, move |cx: &mut Cx<'_>| set_node_selection(pos)(cx));
+		let end = pos + node.node_size();
+		let caret = Selection::find_from(&state.doc.resolve(end), 1, true)
+			.or_else(|| Selection::find_from(&state.doc.resolve(pos), -1, true))
+			.unwrap_or_else(|| Selection::gap(end));
+		run(ed, ui, doc, out, move |cx: &mut Cx<'_>| {
+			cx.apply(|tr| {
+				tr.set_selection(caret.clone());
+				Ok(())
+			})
+		});
 	}
 	if refocus {
 		ed.focus(ui);

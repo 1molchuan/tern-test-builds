@@ -292,7 +292,22 @@ impl Fonts {
 	/// Maps SVG generic names to their page faces for text in figures and
 	/// diagrams.
 	fn new(registrations: FontRegistrations, labels: OnceLock<Mutex<LabelFonts>>) -> Self {
-		let svg = SvgFonts::from_system(registrations.font_system())
+		let svg = Self::svg_fonts(registrations.font_system());
+		Self { registrations, labels, svg }
+	}
+
+	/// A figure typesetter using a live font system, including any
+	/// missing-character callback installed by the embedding page.
+	pub fn from_svg_system(fonts: FontSystem) -> Self {
+		Self {
+			registrations: fonts.registrations(),
+			labels: OnceLock::new(),
+			svg: Self::svg_fonts(fonts),
+		}
+	}
+
+	fn svg_fonts(fonts: FontSystem) -> SvgFonts {
+		SvgFonts::from_system(fonts)
 			.with_generic("sans-serif", SANS_FAMILY)
 			.with_generic("system-ui", SANS_FAMILY)
 			.with_generic("monospace", MONO_FAMILY)
@@ -301,8 +316,7 @@ impl Fonts {
 			.with_generic("serif", SANS_FAMILY)
 			.with_generic("ui-serif", SANS_FAMILY)
 			.with_generic("fantasy", SANS_FAMILY)
-			.with_fallback(SANS_FAMILY);
-		Self { registrations, labels, svg }
+			.with_fallback(SANS_FAMILY)
 	}
 
 	/// Advances in em of the printable ASCII characters and those in `text`,

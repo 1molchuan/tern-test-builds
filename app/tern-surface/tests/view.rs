@@ -14545,6 +14545,17 @@ fn icon_of(pane: &Pane, el: NodeId) -> Option<&'static str> {
 }
 
 #[test]
+fn windows_angle_paths_get_file_icons() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "a", "k": "md", "p": {"text": "see </C:/work/a.rs#L3>"}})]);
+	let [(id, path)]: [_; 1] = stats(&mut pane).try_into().expect("one path");
+	assert_eq!(path, "/C:/work/a.rs");
+	pane.view.file_stat(id, tern_surface::FileKind::File);
+	pane.sync();
+	assert_eq!(icon_of(&pane, link_text(&pane, "/C:/work/a.rs#L3")), Some("file"));
+}
+
+#[test]
 fn links_to_files_and_folders_the_host_finds_wear_their_icon() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "a", "k": "md", "p": {"text":

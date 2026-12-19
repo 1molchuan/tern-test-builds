@@ -21,6 +21,21 @@ fn hlist(tex: &str, st: St) -> MathBox {
 	list::hlist(&parse(tex).expect("valid TeX"), st, Ctx::default())
 }
 
+#[test]
+fn cjk_symbols_and_text_use_the_drawable_fallback() {
+	if stencil_text::FontSystem::new()
+		.drawable_face_for_char(&stencil_text::TextStyle::default(), '中')
+		.is_none()
+	{
+		return;
+	}
+	for formula in ["中", r"\text{中}"] {
+		let bx = hlist(formula, DISPLAY);
+		assert!(matches!(&bx.items[..], [Item::Fallback { outline, .. }] if !outline.path.is_empty()));
+		assert!(bx.width > 0.0 && bx.height > 0.0);
+	}
+}
+
 fn axis() -> f32 {
 	font().constants().axis_height
 }
@@ -66,6 +81,10 @@ fn ink(bx: &MathBox) -> (f32, f32, f32, f32) {
 			Item::Glyph { glyph, x, y, scale, .. } => {
 				let b = font.bounds(glyph);
 				(x + b.x_min * scale, y - b.y_max * scale, x + b.x_max * scale, y - b.y_min * scale)
+			},
+			Item::Fallback { ref outline, x, y, scale, .. } => {
+				let b = crate::font::ink_bounds(&outline.path, scale);
+				(x + b.x_min, y - b.y_max, x + b.x_max, y - b.y_min)
 			},
 			Item::Rule { rect, .. } | Item::Background { rect, .. } | Item::Frame { rect, .. } => {
 				(rect.x, rect.y, rect.x + rect.w, rect.y + rect.h)

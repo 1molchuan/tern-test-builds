@@ -122,10 +122,26 @@ fn install(app: &mut Tern, server: Option<Server>) {
 	if let Some(server) = server {
 		fonts.0.lock().server = Some(server);
 		follow_settings(app);
-		app.ui.fonts.on_missing(move |ch| fonts.want(ch));
-	} else {
-		app.ui.fonts.on_missing(move |ch| public::want(&fonts, ch));
 	}
+	let missing = missing_hook(app);
+	app.ui.fonts.on_missing(missing);
+	figure_fonts(app);
+}
+
+fn missing_hook(app: &Tern) -> impl Fn(char) + Send + 'static + use<> {
+	let fonts = app.web_fonts.clone();
+	let hosted = fonts.0.lock().server.is_some();
+	move |ch| {
+		if hosted {
+			fonts.want(ch);
+		} else {
+			public::want(&fonts, ch);
+		}
+	}
+}
+
+fn figure_fonts(app: &Tern) {
+	stencil_diagram_view::figure::set_web_fonts(&app.ui.fonts, missing_hook(app));
 }
 
 /// Takes the font settings' families for the lookups to come (on attach,
@@ -151,6 +167,7 @@ pub fn set_wake(app: &Tern, wake: Wake) {
 /// grids shape their text again with them at the next frame.
 pub fn land(app: &mut Tern) {
 	let landed = std::mem::take(&mut app.web_fonts.0.lock().landed);
+	let before = app.ui.fonts.cascade_generation();
 	for face in landed {
 		let _span = tracing::debug_span!("web_font_land", id = face.id).entered();
 		if let Err(error) = app
@@ -160,6 +177,9 @@ pub fn land(app: &mut Tern) {
 		{
 			tracing::warn!(id = face.id, %error, "a fallback font does not parse");
 		}
+	}
+	if app.ui.fonts.cascade_generation() != before {
+		figure_fonts(app);
 	}
 }
 

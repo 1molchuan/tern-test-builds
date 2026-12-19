@@ -9,8 +9,8 @@
 //! the next `[[` at once for [`FRESH_MS`].
 //!
 //! ⌘-clicking `[[name]]` (a click while read-only) opens `name.md` beside
-//! the document if the walk found it, else the note named so the walk found
-//! nearest; otherwise it asks the host, and when there is no such file
+//! the document when it exists, else the nearest note in its vault or
+//! checkout, walking even without a prior completion. When there is no match it
 //! offers to create it beside the document: Create opens it as a new file
 //! and saves it at once, so it exists on disk. `[[name#Heading]]` scrolls
 //! to the heading, `[[#Heading]]` in the document itself.
@@ -35,10 +35,22 @@ pub(super) struct Wiki {
 	creating: Vec<FileRef>,
 }
 
+/// An unresolved click. Wait for the complete walk before ranking matches.
+struct Link {
+	file: FileRef,
+	name: String,
+	heading: Option<String>,
+	beside: bool,
+}
+
 /// A walk for the Markdown files under a folder.
 struct Walk {
 	/// The host walked.
 	host:    HostId,
+	/// The document folder whose vault or checkout was discovered.
+	dir:     PathBuf,
+	/// Click waiting on this walk, if any.
+	link:    Option<Link>,
 	/// The folder walked.
 	root:    PathBuf,
 	/// The walk.
@@ -81,31 +93,67 @@ pub(super) fn notes(app: &mut Tern, id: u64) {
 		send(app, id, Rc::from(Vec::<String>::new()));
 		return;
 	};
-	let root = crate::session::hosts::on_this_machine(host)
-		.then(|| crate::gitinfo::root_of(&dir))
-		.flatten()
-		.unwrap_or(dir);
+	search(app, id, host, dir, None);
+}
+
+fn search(app: &mut Tern, id: u64, host: HostId, dir: PathBuf, link: Option<Link>) {
 	let now = app.ui.now;
 	if let Some(walk) = app
 		.files
 		.wiki
 		.walk
 		.as_mut()
-		.filter(|w| w.host == host && w.root == root && (!w.done || now - w.started < FRESH_MS))
+		.filter(|w| {
+			w.host == host && w.dir == dir && (w.link.is_none() || w.block == id)
+				&& (!w.done || now - w.started < FRESH_MS)
+		})
 	{
 		walk.block = id;
+		if link.is_some() {
+			walk.link = link;
+		}
 		if walk.done || !walk.found.is_empty() {
 			answer(app, id);
 		}
 		return;
 	}
+	discover(app, id, host, dir.clone(), dir, ".obsidian", link);
+}
+
+/// Probe on the document's host, not the client's filesystem. A worktree
+/// may have a `.git` file rather than a directory.
+fn discover(
+	app: &mut Tern, id: u64, host: HostId, dir: PathBuf, root: PathBuf, marker: &'static str,
+	link: Option<Link>,
+) {
+	let file = FileRef { host, path: root.join(marker) };
+	stat(app, &file, move |app, result| {
+		if !base(app, id).is_some_and(|(h, d)| h == host && d == dir) {
+			return;
+		}
+		if let Err(error) = &result && !matches!(error, wire::Error::NotFound) {
+			stencil_kit::toast(&mut app.ui, "Wikilinks", &error.to_string());
+		} else if result.is_ok() {
+			start(app, id, host, dir, root, link);
+		} else if marker == ".obsidian" {
+			discover(app, id, host, dir, root, ".git", link);
+		} else if let Some(parent) = root.parent().filter(|p| p.parent().is_some()) {
+			discover(app, id, host, dir, parent.to_owned(), ".obsidian", link);
+		} else {
+			start(app, id, host, dir.clone(), dir, link);
+		}
+	});
+}
+
+fn start(app: &mut Tern, id: u64, host: HostId, dir: PathBuf, root: PathBuf, link: Option<Link>) {
 	let _span = tracing::debug_span!("wiki_walk", root = %root.display()).entered();
+	let now = app.ui.now;
 	let listing = app
 		.session
 		.source_of(id)
 		.walk(&root, false, app.service_wake(Capability::Files));
 	app.files.wiki.walk =
-		Some(Walk { host, root, listing, found: Vec::new(), done: false, started: now, block: id });
+		Some(Walk { host, dir, root, listing, found: Vec::new(), done: false, started: now, block: id, link });
 }
 
 /// Takes what the walk found since; the block that asked gets the notes.
@@ -126,6 +174,11 @@ pub(super) fn poll(app: &mut Tern) {
 			.filter(|p| is_markdown(p)),
 	);
 	walk.done = done;
+	if done && let Some(error) = walk.listing.error() {
+		app.files.wiki.walk = None;
+		stencil_kit::toast(&mut app.ui, "Wikilinks", &error);
+		return;
+	}
 	let block = walk.block;
 	answer(app, block);
 }
@@ -133,9 +186,22 @@ pub(super) fn poll(app: &mut Tern) {
 /// Hands block `id` the notes found but its own, relative to its folder,
 /// nearest first.
 fn answer(app: &mut Tern, id: u64) {
-	let (Some((_, dir)), Some(walk)) = (base(app, id), app.files.wiki.walk.as_ref()) else {
+	let (Some((host, dir)), Some(walk)) = (base(app, id), app.files.wiki.walk.as_mut()) else {
 		return;
 	};
+	if host != walk.host || dir != walk.dir {
+		return;
+	}
+	if walk.link.is_some() {
+		if walk.done && let Some(link) = walk.link.take() {
+			if let Some(path) = pick(&walk.found, &dir, &walk.root, &link.name) {
+				go(app, id, &path, link.heading, link.beside);
+			} else {
+				ask(app, id, link.file, link.beside);
+			}
+		}
+		return;
+	}
 	let own = app
 		.session
 		.pane(id)
@@ -192,48 +258,50 @@ pub(super) fn open(app: &mut Tern, id: u64, target: &str, beside: bool) {
 		format!("{name}.md")
 	};
 	let path = paths::linked_path(host, &dir, &written);
-	let found = app
-		.files
-		.wiki
-		.walk
-		.as_ref()
-		.filter(|w| w.host == host)
-		.and_then(|w| pick(&w.found, &path, name));
-	if let Some(found) = found {
-		go(app, id, &found, heading, beside);
-		return;
-	}
 	let file = FileRef { host, path };
-	stat(app, &file.clone(), move |app, stat| match stat {
-		Err(wire::Error::NotFound) => ask(app, id, file, beside),
-		_ => go(app, id, &file.path, heading, beside),
+	stat(app, &file.clone(), move |app, stat| {
+		if !base(app, id).is_some_and(|(h, d)| h == host && d == dir) {
+			return;
+		}
+		if matches!(stat, Err(wire::Error::NotFound)) {
+			search(app, id, host, dir, Some(Link { file, name: written, heading, beside }));
+		} else {
+			go(app, id, &file.path, heading, beside);
+		}
 	});
 }
 
-/// The note `[[name]]` opens among those `found`: `exact` (the name beside
-/// the document), else the one with its file name (and, for a path, ending
-/// in it) nearest the root.
-fn pick(found: &[PathBuf], exact: &Path, name: &str) -> Option<PathBuf> {
-	if found.iter().any(|p| p == exact) {
-		return Some(exact.to_path_buf());
-	}
+/// After the document-relative stat, a qualified path names a note from
+/// the root. Rank bare names by directory hops, breaking ties by path.
+fn pick(found: &[PathBuf], dir: &Path, root: &Path, name: &str) -> Option<PathBuf> {
 	let name = Path::new(name);
-	let name = if is_markdown(name) {
-		name.with_extension("")
-	} else {
-		name.to_path_buf()
-	};
-	let leaf = name.file_name()?.to_str()?;
+	let stem = name.file_stem()?;
+	let qualified = name.components().count() > 1;
+	let depth = dir.components().count();
+	let parent = name.parent();
 	found
 		.iter()
-		.filter(|p| {
-			p.file_stem()
-				.and_then(|s| s.to_str())
-				.is_some_and(|s| s.eq_ignore_ascii_case(leaf))
-				&& p.with_extension("").ends_with(&name)
+		.filter(|path| {
+			path.file_stem() == Some(stem)
+				&& (!qualified || path.strip_prefix(root).ok().and_then(Path::parent) == parent)
 		})
-		.min_by_key(|p| p.components().count())
+		.min_by_key(|path| {
+			let common = dir.components().zip(path.components()).take_while(|(a, b)| a == b).count();
+			(depth + path.components().count() - 2 * common, *path)
+		})
 		.cloned()
+}
+
+#[test]
+fn wiki_matches_from_the_document_then_the_vault() {
+	let root = Path::new("/vault");
+	let dir = Path::new("/vault/sub/deep");
+	let files = ["/vault/b.md", "/vault/sub/b.md", "/vault/sub/c.md", "/vault/other/sub/c.md"]
+		.map(PathBuf::from);
+	assert_eq!(pick(&files, dir, root, "b.md"), Some(files[1].clone()));
+	assert_eq!(pick(&files, dir, root, "sub/c.md"), Some(files[2].clone()));
+	assert_eq!(pick(&files, root, root, "c.md"), Some(files[2].clone()));
+	assert_eq!(pick(&files, dir, root, "missing/c.md"), None);
 }
 
 /// Opens `path` from block `id` as its links open (in place, `beside`

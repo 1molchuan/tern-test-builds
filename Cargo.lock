@@ -9102,6 +9102,7 @@ dependencies = [
  "stencil-hash",
  "stencil-i18n",
  "stencil-math",
+ "stencil-text",
  "tracing",
  "xutf",
 ]
