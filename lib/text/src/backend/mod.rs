@@ -39,7 +39,7 @@ pub use coretext::{prepare_raster, rasterize_prepared};
 #[cfg(dwrite)]
 pub use dwrite::{
 	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_families,
-	installed_generation, rasterize, system,
+	installed_generation, latin, rasterize, system,
 };
 #[cfg(portable)]
 pub use portable::{

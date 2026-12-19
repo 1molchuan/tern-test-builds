@@ -60,6 +60,86 @@ const MONOSPACE: &str = "Menlo";
 /// Family Chrome on macOS resolves the generic `cursive` to.
 const CURSIVE: &str = "Apple Chancery";
 
+/// A TrueType font of one empty `.notdef` glyph half an em wide, with an
+/// ascent of 0.8 em and a descent of 0.2 em, and no character map: what
+/// text lays out with when no font resolves or is installed
+/// ([`FontSystem::first_face`]). Its `head`, `hhea`, `hmtx` and `maxp`
+/// tables, in tag order, follow the table directory.
+static BLANK_FONT: [u8; 180] = blank_font();
+
+/// Builds [`BLANK_FONT`].
+const fn blank_font() -> [u8; 180] {
+	const fn put(font: &mut [u8; 180], at: usize, bytes: &[u8]) {
+		let mut i = 0;
+		while i < bytes.len() {
+			font[at + i] = bytes[i];
+			i += 1;
+		}
+	}
+	/// The sum of the big-endian `u32`s of `len` bytes from a 4-aligned
+	/// `at`, zero-padded to a multiple of 4.
+	const fn checksum(font: &[u8; 180], at: usize, len: usize) -> u32 {
+		let mut sum = 0u32;
+		let mut i = 0;
+		while i < len {
+			sum = sum.wrapping_add((font[at + i] as u32) << (24 - 8 * (i % 4)));
+			i += 1;
+		}
+		sum
+	}
+	const UPEM: u16 = 1000;
+	const ADVANCE: u16 = UPEM / 2;
+	const ASCENT: i16 = 800;
+	const DESCENT: i16 = -200;
+	// Tag, offset (4-aligned, the padding zero) and length of each table.
+	const TABLES: [(&[u8; 4], u32, u32); 4] =
+		[(b"head", 76, 54), (b"hhea", 132, 36), (b"hmtx", 168, 4), (b"maxp", 172, 6)];
+	let mut font = [0; 180];
+	// Offset table: TrueType outlines, 4 tables (search range 4 × 16,
+	// entry selector log2 4, range shift 0).
+	put(&mut font, 0, &0x0001_0000u32.to_be_bytes());
+	put(&mut font, 4, &4u16.to_be_bytes());
+	put(&mut font, 6, &64u16.to_be_bytes());
+	put(&mut font, 8, &2u16.to_be_bytes());
+	// head 1.0, revision 1.0, its magic number, the em, fonts drawn
+	// left to right (hint 2), short loca offsets, no glyph data.
+	let head = TABLES[0].1 as usize;
+	put(&mut font, head, &0x0001_0000u32.to_be_bytes());
+	put(&mut font, head + 4, &0x0001_0000u32.to_be_bytes());
+	put(&mut font, head + 12, &0x5F0F_3CF5u32.to_be_bytes());
+	put(&mut font, head + 18, &UPEM.to_be_bytes());
+	put(&mut font, head + 48, &2i16.to_be_bytes());
+	// hhea 1.0: ascent, descent, the widest advance, a vertical caret
+	// (rise 1, run 0) and one horizontal metric.
+	let hhea = TABLES[1].1 as usize;
+	put(&mut font, hhea, &0x0001_0000u32.to_be_bytes());
+	put(&mut font, hhea + 4, &ASCENT.to_be_bytes());
+	put(&mut font, hhea + 6, &DESCENT.to_be_bytes());
+	put(&mut font, hhea + 10, &ADVANCE.to_be_bytes());
+	put(&mut font, hhea + 18, &1i16.to_be_bytes());
+	put(&mut font, hhea + 34, &1u16.to_be_bytes());
+	// hmtx: `.notdef`'s advance and left side bearing 0.
+	put(&mut font, TABLES[2].1 as usize, &ADVANCE.to_be_bytes());
+	// maxp 0.5 (no TrueType instructions): one glyph.
+	let maxp = TABLES[3].1 as usize;
+	put(&mut font, maxp, &0x0000_5000u32.to_be_bytes());
+	put(&mut font, maxp + 4, &1u16.to_be_bytes());
+	let mut table = 0;
+	while table < TABLES.len() {
+		let (tag, offset, len) = TABLES[table];
+		let record = 12 + 16 * table;
+		put(&mut font, record, tag);
+		let sum = checksum(&font, offset as usize, len as usize);
+		put(&mut font, record + 4, &sum.to_be_bytes());
+		put(&mut font, record + 8, &offset.to_be_bytes());
+		put(&mut font, record + 12, &len.to_be_bytes());
+		table += 1;
+	}
+	let adjustment = 0xB1B0_AFBAu32.wrapping_sub(checksum(&font, 0, 180));
+	put(&mut font, head + 8, &adjustment.to_be_bytes());
+	font
+}
+
 /// Errors from registering fonts.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -1664,29 +1744,51 @@ impl FontSystem {
 	}
 
 	/// What `style` draws with when none of its families resolves: the
-	/// system UI font, then the first registered face (with none registered,
-	/// an installed face drawing Latin where the system UI font needs an
-	/// alias: the portable backend's `latin`).
+	/// system UI font, then the first loaded face ([`Self::first_face`]).
 	fn last_resort(&mut self, style: &TextStyle) -> Resolved {
 		if let Some(found) =
 			self.resolve(&Family::SystemUi, style.weight, style.slanted(), style.width)
 		{
 			return found;
 		}
-		// Loading it makes it the first face.
-		#[cfg(portable)]
-		if self.faces.is_empty() {
-			backend::latin(self);
-		}
-		let first = self
-			.faces
-			.first()
-			.expect("no font resolves or is installed: register one with FontSystem::add_face_data");
+		let face = self.first_face();
 		Resolved {
-			face:      0,
-			synthetic: style.slanted() && !first.italic,
+			face,
+			synthetic: style.slanted() && !self.faces[face as usize].italic,
 			weight:    style.weight,
 		}
+	}
+
+	/// The first loaded face. With none loaded, an installed face drawing
+	/// Latin where the system UI font needs an alias (DirectWrite's and the
+	/// portable backend's `latin`), else, with no font installed either,
+	/// the [`BLANK_FONT`]: text lays out in blank `.notdef` glyphs and
+	/// [`Self::face_for_char`] finds no face, rather than failing.
+	fn first_face(&mut self) -> FaceId {
+		if !self.faces.is_empty() {
+			return 0;
+		}
+		#[cfg(not(coretext))]
+		if let Some(id) = backend::latin(self) {
+			return id;
+		}
+		tracing::warn!("no font resolves or is installed; text draws blank");
+		self.push_blank_face()
+	}
+
+	/// Loads the [`BLANK_FONT`] as a face.
+	fn push_blank_face(&mut self) -> FaceId {
+		let face = Face::new(
+			FaceData::from(&BLANK_FONT[..]),
+			0,
+			None,
+			false,
+			false,
+			Some(false),
+			FaceHandle::default(),
+		)
+		.expect("the blank font parses");
+		self.push_face(face)
 	}
 
 	/// Resolves every family of `style` into `chain` (unresolvable entries
@@ -3039,5 +3141,43 @@ mod tests {
 		assert_eq!(drawn(2), [(0, false), (1, false), (2, true)]);
 		// Every family synthesizing: the upright-only one slants too.
 		assert_eq!(drawn(0), [(0, true), (1, false), (2, true)]);
+	}
+
+	/// The blank font text draws with when no font resolves or is installed
+	/// loads as a face (the last resort expects it to) with its em box, 0.8
+	/// em up and 0.2 em down, a half-em `.notdef` and no character mapped,
+	/// and text in it lays out a line an em high.
+	#[test]
+	fn the_blank_last_resort_font_lays_out_a_line() {
+		use skrifa::{GlyphId, instance::LocationRef};
+
+		let mut fonts = FontSystem::new();
+		let blank = fonts.push_blank_face();
+		let face = &mut fonts.faces[blank as usize];
+		assert!((face.upem - 1000.0).abs() < f32::EPSILON);
+		assert_eq!(face.glyph('a'), 0);
+		let font = FontRef::new(&super::BLANK_FONT).unwrap();
+		let advance = font
+			.glyph_metrics(Size::unscaled(), LocationRef::default())
+			.advance_width(GlyphId::NOTDEF);
+		assert_eq!(advance, Some(500.0));
+
+		fonts
+			.add_face_data("Blank", &super::BLANK_FONT[..], (400.0, 400.0), false)
+			.unwrap();
+		let style = TextStyle {
+			families: vec![Family::Named("Blank".to_owned())],
+			size: 20.0,
+			..TextStyle::default()
+		};
+		let metrics = fonts.primary_unrounded_metrics(&style);
+		assert!((metrics.ascent - 16.0).abs() < 1e-3, "{metrics:?}");
+		assert!((metrics.descent - 4.0).abs() < 1e-3, "{metrics:?}");
+		// An unassigned code point: no face maps it, so the blank face's
+		// `.notdef` draws it wherever no host font claims every one.
+		let item = InlineItem::Text { text: "\u{378}".to_owned(), style, span: 0 };
+		let para = crate::layout(&mut fonts, &[item], None, &ParagraphStyle::default());
+		assert_eq!(para.lines.len(), 1);
+		assert!(para.height >= 20.0 - 1e-3, "{}", para.height);
 	}
 }

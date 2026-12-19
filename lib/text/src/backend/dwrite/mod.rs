@@ -11,7 +11,8 @@
 //! [`super::color`]).
 //!
 //! Generic families (`system-ui`, `monospace`) resolve through
-//! [`FontSystem::alias`] as they do with the portable backend.
+//! [`FontSystem::alias`] as they do with the portable backend; with none
+//! registered, text draws with [`latin`].
 
 mod fallback;
 mod files;
@@ -611,6 +612,23 @@ impl Installed {
 	}
 }
 
+/// Windows' UI font (`NONCLIENTMETRICS::lfMessageFont` on every Windows
+/// Tern supports), Chrome's `system-ui` there.
+const UI_FAMILY: &str = "Segoe UI";
+
+/// An installed face drawing Latin text: [`UI_FAMILY`], else the face
+/// DirectWrite's system fallback maps `a` to ([`fallback::latin`]). What
+/// text draws with when nothing registered or aliased resolves, as the
+/// portable backend's `latin` does.
+pub fn latin(fonts: &mut FontSystem) -> Option<FaceId> {
+	if let Some((id, _)) = system(fonts, UI_FAMILY, 400.0, false, 100.0)
+		&& fonts.faces[id as usize].glyph('a') != 0
+	{
+		return Some(id);
+	}
+	fallback::latin(fonts)
+}
+
 /// Map only the winning face, once per file and index. Layout reads the
 /// font bytes directly; only rasterization needs DirectWrite's native face.
 fn load(fonts: &mut FontSystem, face: IDWriteFontFaceReference, italic: bool) -> Option<FaceId> {
@@ -752,7 +770,7 @@ mod tests {
 	use windows_core::{HSTRING, Interface};
 
 	use super::{Catalog, Collection, dwrite, family_faces, named_faces, pick};
-	use crate::fonts::{FontSystem, family_key};
+	use crate::fonts::{FontSystem, TextStyle, family_key};
 
 	/// A private DirectWrite collection, without changing the machine's fonts.
 	fn snapshot(files: &[&str]) -> Collection {
@@ -807,5 +825,17 @@ mod tests {
 		// SAFETY: one input code point and one writable glyph index.
 		unsafe { raster.GetGlyphIndices(&raw const code, 1, &raw mut drawn) }.unwrap();
 		assert_eq!(drawn, glyph, "the native raster face must agree with shaping");
+	}
+
+	/// With nothing registered or aliased, `system-ui` text draws with an
+	/// installed face, and characters it lacks fall back from it (Hangul to
+	/// Malgun Gothic): stencil-tex's fallback font system found no face and
+	/// panicked on every formula with Hangul.
+	#[test]
+	fn unregistered_system_ui_draws_with_an_installed_face() {
+		let mut fonts = FontSystem::new();
+		let style = TextStyle::default();
+		assert!(fonts.face_for_char(&style, 'a').is_some());
+		assert!(fonts.drawable_face_for_char(&style, '가').is_some());
 	}
 }

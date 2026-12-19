@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Chinese characters used only in Simplified Chinese, such as 积, were blank in math formulas on macOS
+- Math formulas with Korean, Chinese or other characters the math font lacks crashed Tern on Windows
 
 ## 0.9.61
 

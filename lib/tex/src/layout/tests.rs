@@ -470,6 +470,18 @@ fn unknown_characters_advance_without_ink() {
 	assert!(math.width > super::node::MISSING_ADVANCE);
 }
 
+/// Characters the math font lacks take a text face's glyph, or advance
+/// without ink when no face maps them, whatever fonts the system has: on
+/// Windows the text fallback's font system resolved no face at all, and
+/// every formula with Hangul panicked.
+#[test]
+fn hangul_lays_out_with_or_without_a_text_face() {
+	for formula in ["가", r"\text{한글}", "x^{가}"] {
+		let bx = hlist(formula, TEXT);
+		assert!(bx.width > 0.0, "{formula} takes no width");
+	}
+}
+
 #[test]
 fn path_numbers_are_compact() {
 	let mut d = String::new();

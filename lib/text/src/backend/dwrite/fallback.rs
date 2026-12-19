@@ -11,8 +11,9 @@ use skrifa::{MetadataProvider, attribute::Style, string::StringId};
 use windows::Win32::{
 	Globalization::GetUserDefaultLocaleName,
 	Graphics::DirectWrite::{
-		DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
-		DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT, DWRITE_READING_DIRECTION,
+		DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
+		DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
+		DWRITE_FONT_WEIGHT_NORMAL, DWRITE_READING_DIRECTION,
 		DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, IDWriteNumberSubstitution, IDWriteTextAnalysisSource,
 		IDWriteTextAnalysisSource_Impl,
 	},
@@ -190,6 +191,19 @@ fn family_face(fonts: &mut FontSystem, family: &str, ch: char, color: bool) -> O
 	(face_ref.color == color && face_ref.glyph(ch) != 0).then_some(face)
 }
 
+/// The face DirectWrite's system fallback draws `a` with from no family,
+/// regular and upright: what Latin text draws with when Segoe UI is missing.
+pub fn latin(fonts: &mut FontSystem) -> Option<FaceId> {
+	map_characters(
+		fonts,
+		&HSTRING::new(),
+		DWRITE_FONT_WEIGHT_NORMAL,
+		DWRITE_FONT_STYLE_NORMAL,
+		'a',
+		Presentation::Text,
+	)
+}
+
 /// `MapCharacters`' face for `ch` in `presentation` (see [`fallback`]);
 /// `None` unless it maps `ch` and is not `primary`.
 fn map(
@@ -198,7 +212,6 @@ fn map(
 	ch: char,
 	presentation: Presentation,
 ) -> Option<FaceId> {
-	let dwrite = dwrite()?;
 	let (family, weight, style) = {
 		let face = &fonts.faces[primary as usize];
 		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
@@ -212,6 +225,21 @@ fn map(
 		let weight = DWRITE_FONT_WEIGHT(attributes.weight.value().round().clamp(1.0, 999.0) as i32);
 		(HSTRING::from(family.unwrap_or_default()), weight, style)
 	};
+	map_characters(fonts, &family, weight, style, ch, presentation).filter(|&found| found != primary)
+}
+
+/// `MapCharacters`' face for `ch` in `presentation` from base family
+/// `family` (empty: none) at `weight` and `style`, in the [`locale`] Blink
+/// would use; `None` unless it maps `ch`.
+fn map_characters(
+	fonts: &mut FontSystem,
+	family: &HSTRING,
+	weight: DWRITE_FONT_WEIGHT,
+	style: DWRITE_FONT_STYLE,
+	ch: char,
+	presentation: Presentation,
+) -> Option<FaceId> {
+	let dwrite = dwrite()?;
 	let selector = match presentation {
 		Presentation::Emoji if !emoji_presentation(ch) => Some('\u{FE0F}'),
 		Presentation::Text if emoji_presentation(ch) => Some('\u{FE0E}'),
@@ -249,5 +277,5 @@ fn map(
 	// SAFETY: plain getters on a live font.
 	let italic = unsafe { font.GetStyle() != DWRITE_FONT_STYLE_NORMAL };
 	let found = load(fonts, face_reference(&font)?, italic)?;
-	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
+	(fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
 }
