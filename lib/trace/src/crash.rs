@@ -106,7 +106,9 @@ pub struct Report {
 	/// The panic message or freeze description.
 	pub message:    String,
 	/// Where it panicked (`file:line:col`; `<redacted>:0:0` in a shipped
-	/// build).
+	/// build); for a freeze, how its frames were found when the usual walk
+	/// could not, or what the system said the thread was doing when it could
+	/// not be stopped.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub location:   Option<String>,
 	/// Where the executable is loaded, `0x` hex.
@@ -309,15 +311,15 @@ pub(crate) fn enabled() -> bool {
 }
 
 /// Spools a UI freeze using the watched thread's sampled stack, not the
-/// watchdog's.
+/// watchdog's, and the sampler's `note` on it as the location.
 #[cfg(desktop)]
-pub(crate) fn report_freeze(thread: &str, stack: &[usize]) {
+pub(crate) fn report_freeze(thread: &str, stack: &[usize], note: Option<&str>) {
 	let Some(setup) = SETUP.get() else { return };
-	spool(setup, freeze_incident(thread, stack));
+	spool(setup, freeze_incident(thread, stack, note));
 }
 
 #[cfg(desktop)]
-fn freeze_incident<'a>(thread: &'a str, stack: &[usize]) -> Incident<'a> {
+fn freeze_incident<'a>(thread: &'a str, stack: &[usize], note: Option<&'a str>) -> Incident<'a> {
 	let frames = stack
 		.iter()
 		.take(MAX_FRAMES)
@@ -327,7 +329,7 @@ fn freeze_incident<'a>(thread: &'a str, stack: &[usize]) -> Incident<'a> {
 		// sampled frame is already an instruction pointer.
 		.map(|(i, &address)| format!("{:#x}", address + usize::from(i == 0)))
 		.collect();
-	Incident { thread, message: "Desktop UI froze", location: None, frames }
+	Incident { thread, message: "Desktop UI froze", location: note, frames }
 }
 
 /// Writes the incident with bounded context and hands its path to the app.
@@ -694,15 +696,16 @@ mod tests {
 		stencil_thread::Builder::new("freeze-test", stencil_thread::Qos::Utility)
 			.spawn(move || {
 				let mut stack = [0; crate::sample::MAX_DEPTH];
-				let len = target.capture(&mut stack);
+				let capture = target.capture(&mut stack);
+				let len = capture.depth;
 				assert!(len > 0 && stack[0] != 0, "could not capture the blocked test thread");
-				spool(&setup, freeze_incident("ui", &stack[..len]));
+				spool(&setup, freeze_incident("ui", &stack[..len], capture.note.as_deref()));
 				let files = pending(&setup.dir);
 				let report: Report = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
 				assert_eq!(report.thread.as_deref(), Some("ui"));
 				assert_eq!(report.message, "Desktop UI froze");
 				assert_eq!(report.frames[0], format!("{:#x}", stack[0] + 1));
-				assert!(report.location.is_none());
+				assert_eq!(report.location, capture.note, "the sampler's note is the location");
 			})
 			.unwrap()
 			.join()

@@ -112,9 +112,9 @@ impl Target {
 		Self { port, stack: stack_extent(pthread) }
 	}
 
-	/// Samples this thread from another thread, returning the number of frames.
-	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> usize {
-		walk_suspended(self.port, self.stack, frames)
+	/// Samples this thread from another thread.
+	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> super::Capture {
+		super::Capture { depth: walk_suspended(self.port, self.stack, frames), note: None }
 	}
 }
 

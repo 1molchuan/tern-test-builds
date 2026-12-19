@@ -141,12 +141,12 @@ fn monitor(heartbeat: &Heartbeat, target: sample::Target, name: &str) {
 			continue;
 		}
 		let mut stack = [0; sample::MAX_DEPTH];
-		let depth = target.capture(&mut stack);
+		let capture = target.capture(&mut stack);
 		if heartbeat.busy.load(Ordering::Acquire) != busy {
 			continue; // The UI recovered before the sample could identify the stalled callback.
 		}
 		remaining -= 1;
-		crash::report_freeze(name, &stack[..depth]);
+		crash::report_freeze(name, &stack[..capture.depth], capture.note.as_deref());
 		progress.reported(busy, heartbeat.now());
 	}
 }

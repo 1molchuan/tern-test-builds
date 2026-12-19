@@ -185,13 +185,13 @@ impl Target {
 		Self(unsafe { GetCurrentThreadId() })
 	}
 
-	/// Samples this thread from another thread, returning the number of frames.
-	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> usize {
+	/// Samples this thread from another thread.
+	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> super::Capture {
 		let access = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION;
 		// SAFETY: no preconditions; null when refused or ended.
 		let handle = unsafe { OpenThread(access, 0, self.0) };
 		if handle.is_null() {
-			return 0;
+			return super::Capture::default();
 		}
 		// SAFETY: the handle is open with query access. Never suspend a thread
 		// in another process if the original id has since been reused.
@@ -202,7 +202,7 @@ impl Target {
 			0
 		};
 		close(handle);
-		depth
+		super::Capture { depth, note: None }
 	}
 }
 

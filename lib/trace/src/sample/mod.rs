@@ -66,6 +66,18 @@ pub const INTERVAL: Duration = Duration::from_millis(1);
 /// The most frames a stack keeps, innermost first.
 pub const MAX_DEPTH: usize = 256;
 
+/// What [`Target::capture`] took.
+#[cfg(desktop)]
+#[derive(Debug, Default)]
+pub(crate) struct Capture {
+	/// How many frames it wrote.
+	pub(crate) depth: usize,
+	/// What the frames alone do not say: how they were found when the usual
+	/// walk could not, or what the system says the thread is doing when it
+	/// could not be stopped.
+	pub(crate) note:  Option<String>,
+}
+
 /// One thread's stack at one instant ([`Samples::stacks`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Stack {
