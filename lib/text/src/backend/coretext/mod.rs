@@ -1030,7 +1030,7 @@ const CJK_LANGUAGES: [&str; 4] = ["zh-Hans", "zh-Hant", "ja", "ko"];
 /// tables. Faces that fail either test are never loaded.
 pub fn drawable_fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
 	let face = &mut fonts.faces[primary as usize];
-	let base = face.platform.base(&face.data, face.index)?;
+	let base: CFRetained<CTFont> = face.platform.base(&face.data, face.index)?.into();
 	// SAFETY: plain CoreText query; `None` selects the user's languages.
 	let users = unsafe { base.default_cascade_list_for_languages(None) };
 	if let Some(found) = users.and_then(|list| drawable_in(fonts, primary, ch, &list)) {
