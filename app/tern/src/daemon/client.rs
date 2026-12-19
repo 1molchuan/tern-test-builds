@@ -422,8 +422,25 @@ impl io::Read for HelloReader<'_> {
 		if left.is_zero() {
 			return Err(io::ErrorKind::TimedOut.into());
 		}
-		self.stream.set_read_timeout(Some(left))?;
+		timeout(self.stream.set_read_timeout(Some(left)))?;
 		io::Read::read(self.stream, buf)
+	}
+}
+
+/// A socket timeout set for the hello. macOS refuses socket options with
+/// EINVAL once the far end has hung up, as a daemon handing itself over
+/// does with the hello it read: the timeout is skipped, since the read or
+/// write after it returns what is buffered, the end or the hang-up at once,
+/// so that the hello is asked again instead of failing on "Invalid
+/// argument".
+#[cfg(native)]
+fn timeout(set: io::Result<()>) -> io::Result<()> {
+	match set {
+		Err(error) if error.raw_os_error() == Some(libc::EINVAL) => {
+			tracing::debug!(error = %error, "socket timeout refused; the daemon hung up");
+			Ok(())
+		},
+		set => set,
 	}
 }
 
@@ -1296,7 +1313,7 @@ impl Client {
 	) -> io::Result<(Self, Welcome)> {
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
 		let peer = transport::peer_pid(&stream).ok();
-		stream.set_write_timeout(Some(wait))?;
+		timeout(stream.set_write_timeout(Some(wait)))?;
 		wire::write_frame(
 			&mut stream,
 			&Request::Hello {
@@ -1309,7 +1326,7 @@ impl Client {
 			}
 			.frame()?,
 		)?;
-		stream.set_write_timeout(None)?;
+		timeout(stream.set_write_timeout(None))?;
 		let malformed = |e: DecodeError| io::Error::new(io::ErrorKind::InvalidData, e);
 		let mut hello = HelloReader { stream: &mut stream, deadline: Instant::now() + wait };
 		let first = match wire::read_frame(&mut hello) {
@@ -1358,14 +1375,14 @@ impl Client {
 		// Older daemons push every pane before switching to live traffic.
 		// Give each a full idle timeout, not the remainder of the hello.
 		if panes != 0 {
-			stream.set_read_timeout(Some(wait))?;
+			timeout(stream.set_read_timeout(Some(wait)))?;
 		}
 		for _ in 0..panes {
 			let reply =
 				Reply::decode(Bytes::from(wire::read_frame(&mut stream)?)).map_err(malformed)?;
 			shared.apply(reply);
 		}
-		stream.set_read_timeout(None)?;
+		timeout(stream.set_read_timeout(None))?;
 		let reader = Arc::clone(&shared);
 		stencil_thread::Builder::new("tern-daemon-client", stencil_thread::Qos::User).spawn(
 			move || {
