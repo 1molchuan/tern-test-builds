@@ -15,7 +15,7 @@
 use std::{
 	collections::HashSet,
 	fs::File,
-	io::{Seek as _, SeekFrom},
+	io::{Read as _, Seek as _, SeekFrom},
 };
 
 use serde::{Deserialize, Serialize};

@@ -52,7 +52,7 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
-- **Broadcast input**: ⌃⌘B (Ctrl+Alt+Shift+B) types into every terminal in the tab at once; switching tabs ends it
+- **Broadcast input**: ⌃⌘B (Ctrl+Alt+Shift+Y) types into every terminal in the tab at once; switching tabs ends it
 
 #### Browser blocks
 

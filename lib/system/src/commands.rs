@@ -563,7 +563,7 @@ mod tests {
 		);
 		assert_eq!(
 			line("power nap"),
-			"power: expected suspend|resume|display-wake|lock|unlock, got \"nap\""
+			"power: expected suspend|resume|display-wake|lock|unlock|low-memory, got \"nap\""
 		);
 		assert_eq!(
 			line("app-phase asleep"),
