@@ -16,14 +16,14 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Pane hibernation** (experimental, off by default): turn on Settings › Agents › Hibernate idle panes and idle resumable panes sleep to free memory, waking on input; `tern hibernate`/`tern wake`
+- **Go back to the previous version**: after an update, Settings › General › Updates and the palette offer to reinstall the version it replaced; Tern skips the version you left until a newer one ships
+- **Semantic highlighting**: with a language server running, file editors color types, method calls, fields, constants and `self` the way the server resolves them; Settings › Files & Editor › Semantic highlighting turns it off
+- **Fast-forward the default branch**: Settings › Git can keep your checkouts' default branch current after each auto-fetch, only when it has no commits of its own and never touching uncommitted changes
+- **Command-line reports**: `tern report issue|feature|performance` sends feedback from `--message` or standard input, with an optional `--screenshot`, and prints the report id
 - AI usage widgets show Stencil's omp pass 5-hour and weekly limits, and usage cards name your Claude and Stencil plans
 - Copy pane ID in a block's right-click menu and the command palette copies the pane's `$TERN_PANE`, remote hosts included
-- **Command-line reports**: `tern report issue|feature|performance` sends feedback from `--message` or standard input, with an optional `--screenshot`, and prints the report id
 - Report issue and feature request can attach an image file instead of a window screenshot, and dragging over the preview blacks out private details before sending
-- **Go back to the previous version**: after an update, Settings › General › Updates and the palette offer to reinstall the version it replaced; Tern skips the version you left until a newer one ships
-- **Fast-forward the default branch**: Settings › Git can keep your checkouts' default branch current after each auto-fetch, only when it has no commits of its own and never touching uncommitted changes
 - Reviews can comment on a whole file, images and binary files included, from the comment button in the file's header
-- **Semantic highlighting**: with a language server running, file editors color types, method calls, fields, constants and `self` the way the server resolves them; Settings › Files & Editor › Semantic highlighting turns it off
 
 #### iOS & Android
 
