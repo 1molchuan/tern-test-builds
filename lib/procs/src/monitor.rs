@@ -178,8 +178,6 @@ fn run(shared: &Shared, wake: &Wake) {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::atomic::{AtomicUsize, Ordering};
-
 	use super::*;
 
 	#[test]
@@ -228,20 +226,21 @@ mod tests {
 		}
 	}
 
+	/// Driven by the wakes, not by polling for each sample: a sample slower
+	/// than the interval (a /proc walk on a loaded Linux runner) is followed
+	/// at once by the next, which can replace it between two polls.
 	#[test]
 	fn samples_repeatedly_and_wakes() {
-		let wakes = Arc::new(AtomicUsize::new(0));
-		let monitor = Monitor::start(Duration::from_millis(20), {
-			let wakes = wakes.clone();
-			Wake::new(move || {
-				wakes.fetch_add(1, Ordering::SeqCst);
-			})
-		})
-		.unwrap();
-		let first = until(&monitor, 1);
-		let later = until(&monitor, 2);
-		assert!(later.seq > first.seq);
-		assert!(wakes.load(Ordering::SeqCst) >= 2);
+		// Unbounded: every wake is counted, none coalesced.
+		let (woke, wakes) = flume::unbounded();
+		let monitor = Monitor::start(Duration::from_millis(20), Wake::Channel(woke)).unwrap();
+		for n in 1..=2 {
+			wakes
+				.recv_timeout(Duration::from_secs(10))
+				.expect("a wake after each sample");
+			// The nth wake follows the nth publication.
+			assert!(monitor.latest().is_some_and(|s| s.seq >= n), "wake {n} before its sample");
+		}
 	}
 
 	#[test]
