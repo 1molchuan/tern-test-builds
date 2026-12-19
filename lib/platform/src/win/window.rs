@@ -528,6 +528,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		}
 		dispatch(&msg);
 	}
+	crate::finish_exit_work();
 	std::process::exit(0)
 }
 

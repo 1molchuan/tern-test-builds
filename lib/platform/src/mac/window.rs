@@ -176,6 +176,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	crate::launch_mark("platform");
 	ns_app.run();
 	drop(delegate);
+	crate::finish_exit_work();
 	std::process::exit(0)
 }
 
@@ -231,6 +232,13 @@ define_class!(
 		#[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
 		fn should_terminate_after_last_window_closed(&self, sender: &NSApplication) -> bool {
 			!is_accessory(sender)
+		}
+
+		// `terminate:` exits the process once this returns: the last chance
+		// for what the app queued to finish on its way out.
+		#[unsafe(method(applicationWillTerminate:))]
+		fn will_terminate(&self, _notification: &NSNotification) {
+			crate::finish_exit_work();
 		}
 
 		#[cfg(feature = "tray")]

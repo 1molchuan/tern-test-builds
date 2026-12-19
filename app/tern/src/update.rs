@@ -146,6 +146,8 @@ use crate::{
 	signed,
 };
 
+#[cfg(target_os = "linux")]
+mod hyprland;
 mod tree;
 
 /// Environment variable naming another build service origin (a local one
@@ -2433,6 +2435,32 @@ pub enum Relaunch {
 	Update,
 }
 
+/// Where the windows of the Tern a restart starts open ([`relaunch`]): on
+/// Linux under Hyprland, the special workspace (a scratchpad, a drop-down
+/// console) this process's windows are on; elsewhere, and for windows on
+/// regular workspaces, where the system puts a new window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+	/// The special workspace ([`hyprland::special_workspace`]).
+	#[cfg(target_os = "linux")]
+	workspace: Option<String>,
+}
+
+impl Place {
+	/// Where this process's windows are now: ask while they are open (it
+	/// asks the window manager).
+	#[cfg_attr(
+		not(target_os = "linux"),
+		expect(clippy::missing_const_for_fn, reason = "only Linux asks the window manager")
+	)]
+	pub fn current() -> Self {
+		Self {
+			#[cfg(target_os = "linux")]
+			workspace: hyprland::special_workspace(std::process::id()),
+		}
+	}
+}
+
 /// Starts Tern again, detached from this process (which then quits).
 ///
 /// Once this process has exited ([`await_predecessor`]), its windows
@@ -2446,12 +2474,18 @@ pub enum Relaunch {
 /// A process starts Tern again once, however often it is asked: a window
 /// that quits is replaced by one window. The new Tern is the only one that
 /// opens it (the session daemon opens none), and it opens it only if no
-/// other Tern this window started got there first ([`superseded`]).
+/// other Tern this window started got there first ([`superseded`]). Its
+/// windows open at `place`: a restart of windows on a Hyprland special
+/// workspace has Hyprland start it there (`hyprland::exec_on`), else (or
+/// when Hyprland refuses) this process starts it.
+///
+/// Starting a program can take seconds (Windows scans a new executable
+/// before it runs): the window's quit calls this off the UI thread.
 ///
 /// # Errors
 /// An update relaunch of a Tern that doesn't update itself, or the process
 /// could not start.
-pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
+pub fn relaunch(why: Relaunch, windows: &[String], place: &Place) -> Result<(), String> {
 	if RELAUNCHED.load(Ordering::Relaxed) {
 		return Ok(());
 	}
@@ -2481,6 +2515,23 @@ pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null());
+	#[cfg(target_os = "linux")]
+	if let Some(workspace) = &place.workspace {
+		let kept = [crate::settings::CONFIG_DIR_ENV, crate::daemon::SOCKET_ENV];
+		match hyprland::exec_on(workspace, &command, &kept) {
+			Ok(()) => {
+				RELAUNCHED.store(true, Ordering::Relaxed);
+				return Ok(());
+			},
+			Err(error) => tracing::warn!(
+				%error,
+				%workspace,
+				"cannot have Hyprland start Tern on its workspace; starting it here"
+			),
+		}
+	}
+	#[cfg(not(target_os = "linux"))]
+	let _ = place;
 	#[cfg(unix)]
 	{
 		use std::os::unix::process::CommandExt as _;

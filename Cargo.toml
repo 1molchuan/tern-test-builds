@@ -1343,9 +1343,13 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 # waker posted a completion packet on every wake, and one refused under the
 # same pressure crashed them as well ("failed to wake I/O driver"): a wake is
 # left pending for the next poll and posted only while a thread may wait on
-# the port, again until it goes through. The changes are also kept as
-# vendor/mio.patch, to reapply on an upgrade; drop it once upstream retries
-# such sockets and posts no needless wakes.
+# the port, again until it goes through. A named pipe read started before a
+# client connected that completes later with ERROR_PIPE_LISTENING (536) was
+# kept as the connected client's first read, so the session daemon dropped
+# every client on machines that pend such reads; it is now read again. The
+# changes are also kept as vendor/mio.patch, to reapply on an upgrade; drop it
+# once upstream retries such sockets, posts no needless wakes and reads past
+# a stale ERROR_PIPE_LISTENING.
 # Syntect 5.3.0 propagates lazy regex compilation failures (including
 # Oniguruma running out of memory) through parsing errors instead of
 # panicking. Reapply vendor/syntect.patch until upstream does the same.

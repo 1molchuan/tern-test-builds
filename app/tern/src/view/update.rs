@@ -18,7 +18,11 @@
 //! [`restart`] installs the ready build, starts it and quits (the session
 //! daemon keeps every program, so the new window reattaches to them);
 //! with "Update automatically" on quitting installs it too (`window`), off
-//! it stays ready for Restart. Preferences › General › Updates
+//! it stays ready for Restart. Neither waits on the UI thread: renaming the
+//! installation and starting the new Tern can take seconds (Windows scans a
+//! new executable before it runs), so a worker does them and the process
+//! exits once it is done ([`stencil_platform::before_exit`]). Preferences ›
+//! General › Updates
 //! ([`section`]) shows this build, where the update stands, the Check or
 //! Restart button and "Update automatically".
 //!
@@ -50,26 +54,29 @@ use crate::update::{self, Back, Relaunch, Release, Status, Updater};
 #[derive(Debug, Default)]
 pub struct View {
 	/// The updater, in a desktop window.
-	updater:   Option<Updater>,
+	updater:    Option<Updater>,
 	/// What it last reported (or a scenario put in place).
-	status:    Option<Status>,
+	status:     Option<Status>,
 	/// The release a restart would bring as of the last settled status:
 	/// it stays ready on disk while the updater checks or downloads a
 	/// newer one ([`pending`]).
-	ready:     Option<Release>,
+	ready:      Option<Release>,
 	/// The user asked (Check for Updates): the next settled status
 	/// answers with a toast.
-	asked:     bool,
+	asked:      bool,
 	/// The release the "Update ready" toast announced.
-	announced: Option<String>,
+	announced:  Option<String>,
 	/// Restart Tern or Restart to Update (which installed the build): the
 	/// quit starts Tern again ([`quitting`]).
-	relaunch:  Option<Relaunch>,
+	relaunch:   Option<Relaunch>,
 	/// Automatic checks as the updater was last told.
-	auto:      bool,
+	auto:       bool,
 	/// The way back to the build the installed one replaced (or a
 	/// scenario's).
-	back:      Back,
+	back:       Back,
+	/// Restart to Update's install under way on a worker: what it answers
+	/// ([`restart`], [`poll`]).
+	installing: Option<flume::Receiver<Result<Option<Release>, String>>>,
 }
 
 /// How long a chrome pill's arrival runs (ms): its color field settles
@@ -116,7 +123,10 @@ pub(super) fn snapshot(app: &Tern) -> UpdateState {
 		)
 	});
 	let (busy, label) = if restart {
-		(false, stencil_i18n::tr!("core.update_view.restart_to_update").into_owned())
+		(
+			app.desktop.update.installing.is_some(),
+			stencil_i18n::tr!("core.update_view.restart_to_update").into_owned(),
+		)
 	} else {
 		match app.desktop.update.status {
 			Some(Status::Downloading { .. }) => {
@@ -190,7 +200,8 @@ pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 	}
 }
 
-/// Applies what the updater reported since the last poll.
+/// Applies what the updater reported since the last poll, and Restart to
+/// Update's install once it is done.
 pub fn poll(app: &mut Tern) {
 	let Some(updater) = &app.desktop.update.updater else {
 		return;
@@ -205,6 +216,35 @@ pub fn poll(app: &mut Tern) {
 	if let Some(status) = status {
 		apply(app, status);
 	}
+	installed(app);
+}
+
+/// Restart to Update's install finished: Tern starts again with the build
+/// it installed, or the window stays and says why it couldn't.
+fn installed(app: &mut Tern) {
+	let Some(outcome) = &app.desktop.update.installing else {
+		return;
+	};
+	let outcome = match outcome.try_recv() {
+		Ok(outcome) => outcome,
+		Err(flume::TryRecvError::Empty) => return,
+		// The worker ended without a word: it panicked, mid-install or not.
+		Err(flume::TryRecvError::Disconnected) => Err(String::new()),
+	};
+	app.desktop.update.installing = None;
+	match outcome {
+		Ok(_) => {
+			app.desktop.update.relaunch = Some(Relaunch::Update);
+			app.quit = true;
+		},
+		Err(message) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&stencil_i18n::tr!("core.update_view.couldn_t_install_the_update"),
+			&message,
+		),
+	}
+	app.render();
 }
 
 /// Takes `status` in: announces a release the first time it is pending,
@@ -341,18 +381,37 @@ pub fn restart(app: &mut Tern) {
 		);
 		return;
 	}
-	if let Err(message) = update::install() {
-		tracing::error!(error = %message, "cannot install update");
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			&stencil_i18n::tr!("core.update_view.couldn_t_install_the_update"),
-			&message,
-		);
+	if app.desktop.update.installing.is_some() {
+		// The install under way restarts once it is done.
 		return;
 	}
-	app.desktop.update.relaunch = Some(Relaunch::Update);
-	app.quit = true;
+	let (done, outcome) = flume::bounded(1);
+	let wake = app.service_wake(Capability::Update);
+	let spawned = stencil_thread::Builder::new("tern-update-install", stencil_thread::Qos::User)
+		.spawn(move || {
+			if done.send(update::install()).is_ok() {
+				wake.wake();
+			}
+		});
+	match spawned {
+		Ok(worker) => {
+			// A quit meanwhile exits only once the swap is done or rolled
+			// back, never with the installation half replaced.
+			stencil_platform::before_exit(move || {
+				let _ = worker.join();
+			});
+			app.desktop.update.installing = Some(outcome);
+		},
+		Err(error) => {
+			tracing::error!(%error, "cannot start the update install");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&stencil_i18n::tr!("core.update_view.couldn_t_install_the_update"),
+				&error.to_string(),
+			);
+		},
+	}
 	app.render();
 }
 
@@ -421,22 +480,57 @@ pub fn relaunch(app: &mut Tern) {
 /// Update automatically is on (off, it stays ready:
 /// only Restart to Update installs it, [`restart`] before it quits), and
 /// after Restart Tern or Restart to Update Tern starts again (only now, so
-/// it finds everything this window kept).
+/// it finds everything this window kept). A worker does both while the
+/// windows close, and the process exits once it is done.
 pub fn quitting(app: &Tern) {
-	if let Err(message) = update::install_on_quit(app.session.settings.auto_update) {
-		tracing::error!(error = %message, "cannot install update");
-	}
-	let Some(why) = app.desktop.update.relaunch else {
-		return;
+	let finish = Finish {
+		auto:     app.session.settings.auto_update,
+		relaunch: app.desktop.update.relaunch.map(|why| {
+			// The windows the new Tern shows: every window of this process
+			// still open as it quits, or this one alone when none could be
+			// woken.
+			let mut windows = super::windows::open_keys();
+			if windows.is_empty() {
+				windows.push(app.session.window_key().to_owned());
+			}
+			(why, windows, update::Place::current())
+		}),
 	};
-	// The windows the new Tern shows: every window of this process still
-	// open as it quits, or this one alone when none could be woken.
-	let mut windows = super::windows::open_keys();
-	if windows.is_empty() {
-		windows.push(app.session.window_key().to_owned());
+	let job = finish.clone();
+	match stencil_thread::Builder::new("tern-update-quit", stencil_thread::Qos::User)
+		.spawn(move || job.run())
+	{
+		Ok(worker) => stencil_platform::before_exit(move || {
+			let _ = worker.join();
+		}),
+		Err(error) => {
+			tracing::warn!(%error, "cannot start the quit's update worker; finishing on the way out");
+			stencil_platform::before_exit(move || finish.run());
+		},
 	}
-	if let Err(message) = update::relaunch(why, &windows) {
-		tracing::error!(error = %message, "cannot relaunch application");
+}
+
+/// What the last window's quit leaves to do ([`quitting`]).
+#[derive(Clone, Debug)]
+struct Finish {
+	/// Update automatically: the ready build installs.
+	auto:     bool,
+	/// Restart Tern or Restart to Update: why, the windows the new Tern
+	/// shows, and where.
+	relaunch: Option<(Relaunch, Vec<String>, update::Place)>,
+}
+
+impl Finish {
+	/// Installs, then starts Tern again: the new Tern is the build installed.
+	fn run(self) {
+		if let Err(message) = update::install_on_quit(self.auto) {
+			tracing::error!(error = %message, "cannot install update");
+		}
+		if let Some((why, windows, place)) = self.relaunch
+			&& let Err(message) = update::relaunch(why, &windows, &place)
+		{
+			tracing::error!(error = %message, "cannot relaunch application");
+		}
 	}
 }
 
@@ -997,5 +1091,34 @@ mod tests {
 		assert_eq!(way_back(&app), None, "downloading");
 		apply(&mut app, Status::Failed(String::from("offline")));
 		assert_eq!(way_back(&app), Some(&release), "settled");
+	}
+
+	/// Restart to Update installs on a worker and quits only once that
+	/// install succeeded: one that failed, or a worker that died, leaves the
+	/// window open, saying so, and ready for another try.
+	#[test]
+	fn restart_to_update_quits_once_its_install_succeeded() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let (done, outcome) = flume::bounded(1);
+		app.desktop.update.installing = Some(outcome);
+		installed(&mut app);
+		assert!(!app.quit && app.desktop.update.installing.is_some(), "still installing");
+		done.send(Err(String::from("Access is denied. (os error 5)"))).unwrap();
+		installed(&mut app);
+		assert!(!app.quit && app.desktop.update.relaunch.is_none(), "the failed install stays");
+		assert!(app.desktop.update.installing.is_none(), "Restart to Update can try again");
+
+		let (done, outcome) = flume::bounded::<Result<Option<Release>, String>>(1);
+		app.desktop.update.installing = Some(outcome);
+		drop(done);
+		installed(&mut app);
+		assert!(!app.quit && app.desktop.update.installing.is_none(), "the worker died");
+
+		let (done, outcome) = flume::bounded(1);
+		app.desktop.update.installing = Some(outcome);
+		done.send(Ok(Some(sample().0))).unwrap();
+		installed(&mut app);
+		assert!(app.quit);
+		assert_eq!(app.desktop.update.relaunch, Some(Relaunch::Update));
 	}
 }

@@ -815,6 +815,7 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 	}
 	shared.close_all();
 	let _ = x.xcb.flush();
+	crate::finish_exit_work();
 	std::process::exit(0)
 }
 

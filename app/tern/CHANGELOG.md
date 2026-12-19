@@ -128,6 +128,7 @@ versions (`src/changelog.rs`).
 - Screen sharing on Wayland stalled after a saved permission vanished; the host is asked again and viewers are told where to approve
 - Input methods such as fcitx5 didn't work in browser block text fields on Wayland
 - On Wayland, Tern could fail to reopen maximized
+- Restart to update brought Tern back as a normal window instead of in a Hyprland scratchpad such as Omarchy's drop-down
 
 #### iOS & Android
 
@@ -151,6 +152,8 @@ versions (`src/changelog.rs`).
 - Tern could freeze for a moment while redrawing on Direct3D 11
 - Videos flickered with black or corrupted frames
 - With Vulkan or OpenGL, Glass and Clear materials drew light grey instead of the dark theme
+- Tern stopped responding for several seconds while it installed an update and restarted
+- The session daemon could refuse every window, the tray and `tern` commands until restarted, offering to replace “an older Tern” that wasn't older
 
 #### Remote
 

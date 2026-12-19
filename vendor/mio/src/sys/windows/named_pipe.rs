@@ -347,6 +347,9 @@ struct Io {
     read: State,
     write: State,
     connect_error: Option<io::Error>,
+    // stencil patch: a client is connected (a connect finished, and no
+    // `disconnect` since), so a read now reaches it (`read_done`).
+    connected: bool,
 }
 
 #[derive(Debug)]
@@ -440,6 +443,7 @@ impl NamedPipe {
             // reads/writes and such.
             Ok(true) => {
                 self.inner.connecting.store(false, SeqCst);
+                self.inner.io.lock().unwrap().connected = true;
                 Inner::post_register(&self.inner, None);
                 Ok(())
             }
@@ -484,7 +488,9 @@ impl NamedPipe {
     /// After a `disconnect` is issued, then a `connect` may be called again to
     /// connect to another client.
     pub fn disconnect(&self) -> io::Result<()> {
-        self.inner.disconnect()
+        self.inner.disconnect()?;
+        self.inner.io.lock().unwrap().connected = false;
+        Ok(())
     }
 }
 
@@ -504,6 +510,7 @@ impl FromRawHandle for NamedPipe {
                     read: State::None,
                     write: State::None,
                     connect_error: None,
+                    connected: false,
                 }),
                 pool: Mutex::new(BufferPool::with_capacity(2)),
             }),
@@ -860,7 +867,10 @@ fn connect_done(status: &OVERLAPPED_ENTRY, events: Option<&mut Vec<Event>>) {
     debug_assert_eq!(status.bytes_transferred(), 0);
     unsafe {
         match me.result(status.overlapped()) {
-            Ok(n) => debug_assert_eq!(n, 0),
+            Ok(n) => {
+                debug_assert_eq!(n, 0);
+                me.io.lock().unwrap().connected = true;
+            }
             Err(e) => me.io.lock().unwrap().connect_error = Some(e),
         }
     }
@@ -910,6 +920,23 @@ fn read_done(status: &OVERLAPPED_ENTRY, events: Option<&mut Vec<Event>>) {
             Err(e) if e.raw_os_error() == Some(ERROR_MORE_DATA as i32) => {
                 buf.set_len(status.bytes_transferred() as usize);
                 io.read = State::Ok(buf, 0);
+            }
+            // stencil patch: a read issued before a client connected (as
+            // registering a server instance does) can be pended and then
+            // complete with ERROR_PIPE_LISTENING instead of failing at once,
+            // which `schedule_read` takes for no error. Some Windows machines
+            // do that for every instance a process makes from some point on.
+            // Kept as the read's outcome, it was the first thing each
+            // instance's client read, so the server dropped every client.
+            // It is no error here either: a connect still to come schedules
+            // the first read (`post_register`); one that finished meanwhile
+            // found this read in flight, so the read starts again now.
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_LISTENING as i32) => {
+                me.put_buffer(buf);
+                if io.connected {
+                    Inner::schedule_read(&me, &mut io, events);
+                }
+                return;
             }
             Err(e) => {
                 debug_assert_eq!(status.bytes_transferred(), 0);

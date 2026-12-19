@@ -1057,6 +1057,36 @@ pub fn launch_mark(name: &'static str) {
 	}
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+thread_local! {
+	/// What [`before_exit`] queued, in order.
+	static EXIT_WORK: std::cell::RefCell<Vec<Box<dyn FnOnce()>>> =
+		const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Has `work` run on this (the main) thread once [`run`] stops serving the
+/// windows, right before the process exits: on Windows and Linux after the
+/// last window is gone, on macOS as the app terminates
+/// (`applicationWillTerminate:`, its windows still up). For what the
+/// process must finish on its way out (files to move, a program to start,
+/// a worker doing those to join) but no window callback may wait on: none
+/// runs meanwhile, so the freeze watchdog times none. Queued work runs in
+/// order, once; work queued where [`run`] never ends (a headless run, a
+/// test) never runs.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn before_exit(work: impl FnOnce() + 'static) {
+	EXIT_WORK.with_borrow_mut(|queued| queued.push(Box::new(work)));
+}
+
+/// Runs what [`before_exit`] queued on this thread, taking it.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub(crate) fn finish_exit_work() {
+	let queued = EXIT_WORK.with_borrow_mut(std::mem::take);
+	for work in queued {
+		work();
+	}
+}
+
 /// Runs the AppKit application, opening the first window with `options`
 /// driven by `app`, until the last window closes or the app quits. Must be
 /// called on the main thread; never returns.
