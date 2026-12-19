@@ -36,7 +36,7 @@ use windows::{
 	core::Interface,
 };
 
-use super::{Direct3D11, device::Shared, hlsl::Class, pipeline::Layout};
+use super::{Direct3D11, device::Shared, hlsl::Class, pipeline::Layout, stream::Upload};
 use crate::gpu::types::{
 	Address, Bind, BufferDesc, BufferUses, EntryKind, Error, Filter, Format, SamplerDesc, Source,
 	TextureDesc, UNIFORM_ALIGN, Uses,
@@ -519,16 +519,21 @@ pub(super) struct Bound {
 	/// The fragment stage reads it.
 	pub fragment: bool,
 	pub resource: Resource,
+	/// The stream it reads: binding it uploads the stream's last write.
+	pub upload:   Option<Arc<Upload>>,
 }
 
 /// The resources of one group, in its entries' order. Cloning shares them.
 #[derive(Clone, Debug)]
 pub struct Bindings(pub(super) Arc<[Bound]>);
 
-/// The buffer and in-memory contents a buffer binding reads.
-fn parts(source: &Source<'_, Direct3D11>) -> (Option<ID3D11Buffer>, Option<Shadow>) {
+/// The buffer and in-memory contents a buffer binding reads, and the
+/// stream it uploads.
+fn parts(
+	source: &Source<'_, Direct3D11>,
+) -> (Option<ID3D11Buffer>, Option<Shadow>, Option<Arc<Upload>>) {
 	match source {
-		Source::Buffer(buffer) => (buffer.0.raw.clone(), buffer.0.shadow.clone()),
+		Source::Buffer(buffer) => (buffer.0.raw.clone(), buffer.0.shadow.clone(), None),
 		Source::Stream(stream) => stream.parts(),
 	}
 }
@@ -588,9 +593,11 @@ pub(super) fn bindings(
 		.zip(binds)
 		.zip(layout.0.registers.locals(group as usize))
 	{
+		let mut upload = None;
 		let resource = match (entry.kind, bind) {
 			(EntryKind::Uniform { size: block, dynamic }, Bind::Buffer { source, offset, .. }) => {
-				let (buffer, shadow) = parts(source);
+				let (buffer, shadow, stream) = parts(source);
+				upload = stream;
 				Resource::Constant(Window {
 					buffer,
 					shadow,
@@ -602,7 +609,9 @@ pub(super) fn bindings(
 				})
 			},
 			(EntryKind::Storage, Bind::Buffer { source, offset, size }) => {
-				Resource::View(Some(raw_view(shared, parts(source).0, *offset, *size)?))
+				let (buffer, _, stream) = parts(source);
+				upload = stream;
+				Resource::View(Some(raw_view(shared, buffer, *offset, *size)?))
 			},
 			(EntryKind::Texture { .. }, Bind::Texture(texture)) => {
 				Resource::View(texture.0.srv.clone())
@@ -621,6 +630,7 @@ pub(super) fn bindings(
 			vertex: entry.stages.vertex(),
 			fragment: entry.stages.fragment(),
 			resource,
+			upload,
 		});
 	}
 	Ok(Bindings(bound.into()))

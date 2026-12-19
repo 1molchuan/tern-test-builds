@@ -1,7 +1,11 @@
-//! Per-frame data ([`Stream`]): dynamic buffers renamed by `Map(WRITE_DISCARD)`
-//! for uniforms and on WARP for raw storage where the driver accepts it.
-//! Other raw storage buffers upload from reusable CPU memory. Without
-//! constant buffer offsetting, uniforms live in a shadow used at bind time.
+//! Per-frame data ([`Stream`]): a write fills memory of the stream's own and
+//! touches no context, so the threads planning a frame never wait for the
+//! immediate context, which a replay, a fence signal or a present can hold
+//! for as long as the driver waits for the GPU. The first replay that binds a
+//! stream after a write uploads it ([`Upload::flush`]): by `Map(WRITE_DISCARD)`
+//! for uniforms and on WARP for raw storage where the driver accepts it,
+//! else with `UpdateSubresource` into a default buffer. Without constant
+//! buffer offsetting, uniforms live in a shadow used at bind time.
 
 use std::sync::Arc;
 
@@ -37,32 +41,106 @@ pub struct Stream {
 
 #[derive(Debug)]
 enum Backing {
-	Dynamic(ID3D11Buffer),
-	Storage { raw: ID3D11Buffer, upload: Vec<u8> },
+	Buffer(Arc<Upload>),
 	Shadow(Shadow),
 }
 
 impl Stream {
-	/// The resource a binding retains independently of this stream.
-	pub(super) fn parts(&self) -> (Option<ID3D11Buffer>, Option<Shadow>) {
+	/// The resources a binding retains independently of this stream.
+	pub(super) fn parts(&self) -> (Option<ID3D11Buffer>, Option<Shadow>, Option<Arc<Upload>>) {
 		match &self.backing {
-			Backing::Dynamic(raw) | Backing::Storage { raw, .. } => (Some(raw.clone()), None),
-			Backing::Shadow(shadow) => (None, Some(Arc::clone(shadow))),
+			Backing::Buffer(upload) => (Some(upload.raw.clone()), None, Some(Arc::clone(upload))),
+			Backing::Shadow(shadow) => (None, Some(Arc::clone(shadow)), None),
 		}
 	}
 }
 
-/// Ends a successful map, including if the caller's fill unwinds.
-struct Unmap<'a> {
-	shared: &'a Shared,
-	raw:    &'a ID3D11Buffer,
+/// A stream's buffer and what its last write left for it, which the
+/// bindings of the stream share.
+#[derive(Debug)]
+pub(super) struct Upload {
+	raw:    ID3D11Buffer,
+	/// A dynamic buffer, renamed by each upload's discard map; else a
+	/// default buffer that `UpdateSubresource` writes.
+	mapped: bool,
+	staged: Mutex<Staged>,
 }
 
-impl Drop for Unmap<'_> {
-	fn drop(&mut self) {
-		let immediate = self.shared.immediate.lock();
-		// SAFETY: this guards the one successful map of `raw`.
-		unsafe { immediate.context.Unmap(self.raw, 0) };
+/// The bytes of a stream's last write.
+#[derive(Debug, Default)]
+struct Staged {
+	bytes: Vec<u8>,
+	/// How many of `bytes` to upload: the write's, in whole 4-byte words.
+	len:   usize,
+	/// Written since the last upload.
+	dirty: bool,
+}
+
+impl Upload {
+	/// Replaces the contents with what `fill` writes into the first `len`
+	/// bytes, for the next replay that binds the stream. Raw views address
+	/// 4-byte words: the caller need not fill the rest of its last word,
+	/// whose bytes are undefined.
+	fn stage(&self, len: usize, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
+		let end = len.next_multiple_of(4);
+		// Uncontended: by the stream's contract, no replay binds it while
+		// it is written (every recorder that bound it before was submitted).
+		let mut staged = self.staged.lock();
+		let Staged { bytes, .. } = &mut *staged;
+		if end > bytes.len() {
+			bytes.try_reserve(end - bytes.len()).map_err(|_| {
+				Error::OutOfMemory(stencil_i18n::tr!("error.stream_upload_bytes", end = end.to_string()))
+			})?;
+			bytes.resize(end, 0);
+		}
+		fill(&mut bytes[..len]);
+		staged.len = end;
+		staged.dirty = end != 0;
+		Ok(())
+	}
+
+	/// Uploads what the last write left, unless a replay did since: draws
+	/// replayed before read what the buffer held then. The caller holds the
+	/// immediate-context lock, replaying a bind of the stream.
+	pub(super) fn flush(&self, shared: &Shared, context: &ID3D11DeviceContext1) {
+		let mut staged = self.staged.lock();
+		if !std::mem::take(&mut staged.dirty) {
+			return;
+		}
+		let bytes = &staged.bytes[..staged.len];
+		if self.mapped {
+			let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+			// SAFETY: a dynamic buffer mapped for writing; the discard renames
+			// it so draws replayed before keep their contents.
+			let result =
+				unsafe { context.Map(&self.raw, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped)) };
+			if let Err(error) = result {
+				shared.raise("stream upload", &error);
+				return;
+			}
+			// SAFETY: the mapping holds the whole buffer, at least `bytes`
+			// (a write is at most the stream's size, within its width), and
+			// is released right after the copy.
+			unsafe {
+				std::ptr::copy_nonoverlapping(bytes.as_ptr(), mapped.pData.cast::<u8>(), bytes.len());
+				context.Unmap(&self.raw, 0);
+			}
+		} else {
+			let region = buffer_region(0, bytes.len() as u32);
+			// SAFETY: `bytes` holds the whole region, which fits the default
+			// buffer. The context copies it before returning and orders the
+			// update with draws.
+			unsafe {
+				context.UpdateSubresource(
+					&self.raw,
+					0,
+					Some(&raw const region),
+					bytes.as_ptr().cast(),
+					0,
+					0,
+				);
+			}
+		}
 	}
 }
 
@@ -162,11 +240,7 @@ pub(super) fn stream(
 		};
 		let raw = shared.made(&format!("stream {name}"), result, raw)?;
 		label(&raw, name);
-		if mapped {
-			Backing::Dynamic(raw)
-		} else {
-			Backing::Storage { raw, upload: Vec::new() }
-		}
+		Backing::Buffer(Arc::new(Upload { raw, mapped, staged: Mutex::default() }))
 	};
 	Ok(Stream { backing, size, shared: Arc::clone(shared) })
 }
@@ -175,60 +249,9 @@ impl backend::Stream for Stream {
 	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
 		self.shared.live()?;
 		let len = len.min(self.size) as usize;
-		match &mut self.backing {
+		match &self.backing {
 			Backing::Shadow(shadow) => fill(&mut shadow.lock()[..len]),
-			Backing::Storage { raw, upload } => {
-				// Raw views address 4-byte words. The caller need not fill
-				// the rest of its last word; those bytes are undefined.
-				let end = len.next_multiple_of(4);
-				if end > upload.len() {
-					upload.try_reserve(end - upload.len()).map_err(|_| {
-						Error::OutOfMemory(stencil_i18n::tr!(
-							"error.stream_upload_bytes",
-							end = end.to_string()
-						))
-					})?;
-					upload.resize(end, 0);
-				}
-				fill(&mut upload[..len]);
-				if end != 0 {
-					let region = buffer_region(0, end as u32);
-					let immediate = self.shared.immediate.lock();
-					self.shared.live()?;
-					// SAFETY: `upload` holds the whole region, which fits the
-					// default buffer. The context copies it before returning
-					// and orders the update with draws.
-					unsafe {
-						immediate.context.UpdateSubresource(
-							&*raw,
-							0,
-							Some(&raw const region),
-							upload.as_ptr().cast(),
-							0,
-							0,
-						);
-					}
-				}
-			},
-			Backing::Dynamic(raw) => {
-				let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-				let result = {
-					let immediate = self.shared.immediate.lock();
-					// SAFETY: a dynamic buffer mapped for writing; discard
-					// renames it so earlier draws keep their contents.
-					unsafe {
-						immediate
-							.context
-							.Map(&*raw, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
-					}
-				};
-				result.map_err(|error| self.shared.error("stream write", &error))?;
-				let _unmap = Unmap { shared: &self.shared, raw };
-				// SAFETY: the mapping holds at least `len` bytes and is
-				// exclusive until `_unmap` drops, after `fill` is done.
-				let bytes = unsafe { std::slice::from_raw_parts_mut(mapped.pData.cast::<u8>(), len) };
-				fill(bytes);
-			},
+			Backing::Buffer(upload) => upload.stage(len, fill)?,
 		}
 		Ok(())
 	}

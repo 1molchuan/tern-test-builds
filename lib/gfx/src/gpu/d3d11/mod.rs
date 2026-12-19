@@ -16,11 +16,16 @@
 //!   by the pipeline bound at replay; a frame's few hundred calls replay in
 //!   microseconds. Recorders return empty storage to the device for reuse.
 //!   Direct3D 11 keeps what submitted work reads.
-//! - **Uniform streams** use `Map(WRITE_DISCARD)` where constant buffers can be
-//!   offset. The fill runs outside the context lock, and the mapping is
-//!   released even if it panics. **Storage streams** normally fill reusable CPU
-//!   memory and upload to a default buffer. WARP uses discard maps too if it
-//!   can create, view and map a dynamic raw buffer.
+//! - **Streams and writes never take the context lock**: its holder may wait
+//!   in the driver for the GPU for seconds (a fence signal or a flush behind
+//!   a busy GPU), and the caller is often the UI thread. A stream write fills
+//!   reusable CPU memory of the stream's own, which the first replay binding
+//!   the stream afterwards uploads: with `Map(WRITE_DISCARD)` for uniforms
+//!   where constant buffers can be offset (and on WARP for storage, if it can
+//!   create, view and map a dynamic raw buffer), else `UpdateSubresource`
+//!   into a default buffer. Texture and buffer writes copy their bytes into
+//!   a queue that whoever next locks the context for a submission, wait or
+//!   readback applies first, in the order they were made.
 //! - **Bindings** keep their group's resources in the entries' order with their
 //!   register relative to the group's base registers; binding them adds the
 //!   bases the current pipeline's layout gives the group ([`hlsl::Registers`]).
@@ -39,11 +44,9 @@
 //!   given (tracked as it is written). Free per draw.
 //! - **Passes** set their attachments, clear, and at their end resolve
 //!   (`ResolveSubresource`), discard (`DiscardView`) what is not kept, and
-//!   unbind the views and constant buffers they bound, so the next pass can
-//!   render into what this one sampled, and no stream another thread maps for
-//!   its next write is bound while some other replay draws (Direct3D 11 forbids
-//!   drawing with a mapped resource bound). Shaders and fixed-function state
-//!   stay bound across passes until they change or the context is cleared.
+//!   unbind the views they bound, so the next pass can render into what this
+//!   one sampled. Shaders, constant buffers and fixed-function state stay
+//!   bound across passes until they change or the context is cleared.
 //! - **Shaders** go through naga's HLSL writer and FXC ([`fxc`]), compiled once
 //!   per process and kept on disk ([`crate::set_shader_cache`]); pipelines are
 //!   built on several threads at once.

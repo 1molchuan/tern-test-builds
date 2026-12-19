@@ -516,12 +516,10 @@ impl backend::Surface<Direct3D11> for Surface {
 		};
 		let chain = &swap.chain;
 		if chain.occluded.load(Ordering::Relaxed) {
-			let tested = {
-				let _immediate = self.shared.immediate.lock();
-				// SAFETY: a test present, which shows nothing; under the
-				// context's lock, as every present.
-				unsafe { chain.raw.Present(0, DXGI_PRESENT_TEST) }
-			};
+			// SAFETY: a test present, which shows nothing. Outside the
+			// backend's `immediate` mutex, as every present ([`present`]):
+			// whoever holds that may be waiting for the GPU.
+			let tested = unsafe { chain.raw.Present(0, DXGI_PRESENT_TEST) };
 			if tested == DXGI_STATUS_OCCLUDED {
 				return Acquired::Occluded;
 			}

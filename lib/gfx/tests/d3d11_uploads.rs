@@ -138,8 +138,8 @@ fn uploads_do_not_change_draws_already_submitted() {
 fn submissions_past_the_backlog_wait_and_keep_what_each_one_read() {
 	// Three times the submissions the backend lets the GPU fall behind,
 	// none presenting: each rewrites the uniform stream it draws with (its
-	// buffer renamed by the map, then unbound as its pass ends), so each
-	// pixel shows the value of its own submission.
+	// buffer renamed by the map its bind uploads with), so each pixel shows
+	// the value of its own submission.
 	const FRAMES: u32 = 48;
 	let device = device();
 	let mark = device.faults().mark();

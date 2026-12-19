@@ -43,10 +43,6 @@ use crate::gpu::types::{Error, MAX_DYNAMIC, MAX_VERTEX_BUFFERS};
 /// Nothing, for every resource register of a stage.
 static NO_VIEWS: [Option<ID3D11ShaderResourceView>; 128] = [const { None }; 128];
 
-/// Nothing, for every constant buffer register of a stage.
-static NO_BUFFERS: [Option<ID3D11Buffer>; REGISTERS[0] as usize] =
-	[const { None }; REGISTERS[0] as usize];
-
 /// Submissions the GPU may be behind: the next waits until it ran the oldest
 /// ([`Immediate::backlog`]). Presents are paced by the swapchain's frame
 /// latency; this bounds the work submitted without one (passes submitted
@@ -212,9 +208,6 @@ struct State<'a> {
 	/// Per stage (vertex, fragment): one past the last resource register
 	/// set in the pass.
 	views:     [u32; 2],
-	/// Per stage: one past the last constant buffer register set in the
-	/// pass.
-	constants: [u32; 2],
 }
 
 impl Immediate {
@@ -462,18 +455,6 @@ impl Immediate {
 					_ => {},
 				}
 			}
-			// A stream's constant buffer left bound would still be bound
-			// when a planning thread maps it to write the next frame,
-			// while another thread's replay draws: Direct3D 11 forbids a
-			// draw with a mapped resource bound.
-			for (stage, &buffers) in state.constants.iter().enumerate() {
-				let none = Some(&NO_BUFFERS[..buffers as usize]);
-				match stage {
-					0 if buffers > 0 => self.context.VSSetConstantBuffers(0, none),
-					1 if buffers > 0 => self.context.PSSetConstantBuffers(0, none),
-					_ => {},
-				}
-			}
 			if let Some(resolve) = &begin.resolve {
 				self
 					.context
@@ -656,6 +637,12 @@ impl Immediate {
 		let mut counts = [0; REGISTERS[0] as usize];
 		let mut dynamic = offsets.iter();
 		for bound in bindings.0.iter() {
+			// A stream written since it was last bound uploads here, ordered
+			// after the draws replayed before (its writer never touches the
+			// context).
+			if let Some(upload) = &bound.upload {
+				upload.flush(shared, &self.context);
+			}
 			let register = (bases[bound.class as usize] + bound.local) as usize;
 			match &bound.resource {
 				Resource::Constant(window) => {
@@ -725,7 +712,6 @@ impl Immediate {
 					);
 				}
 				for slots in constants.runs(stage) {
-					state.constants[stage] = state.constants[stage].max(slots.end as u32);
 					let start = slots.start;
 					let count = slots.len() as u32;
 					if shared.offsetting {
