@@ -2368,6 +2368,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			|| host.display_monitor(),
 			self.channel.is_some(),
 		);
+		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+		self.perf.set_refresh_ms((time.target - time.now) * 1000.0);
 		self.sync_locale();
 		let visible = on_screen(host);
 		// Do not queue more work behind two GPU frames. A full drawable

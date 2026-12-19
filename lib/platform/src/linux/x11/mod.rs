@@ -613,6 +613,13 @@ impl Conn {
 					toplevel.mapped(&win, false);
 				}
 			},
+			Event::VisibilityNotify(e) => {
+				if let Some(win) = Self::window_of(shared, e.window)
+					&& let Some(toplevel) = win.x11()
+				{
+					toplevel.visibility_changed(&win, e.state);
+				}
+			},
 			Event::PropertyNotify(e) if e.window == self.root => {
 				if e.atom == self.atoms.RESOURCE_MANAGER {
 					let scale = read_scale(self.xcb);

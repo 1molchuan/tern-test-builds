@@ -711,6 +711,16 @@ impl Perf {
 		}
 	}
 
+	/// Sets the display's refresh period in ms on hosts without Apple's
+	/// hardware presentation monitor (Linux, Windows, Android). Ignores
+	/// non-positive or implausible periods.
+	#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+	pub(crate) fn set_refresh_ms(&mut self, ms: f64) {
+		if ms.is_finite() && (1.0..=100.0).contains(&ms) {
+			self.refresh_ms = Some(ms);
+		}
+	}
+
 	/// Whether frames name the elements they restyled, laid out and wrote
 	/// (`STENCIL_PERF_NODES=1`): the driver then keeps
 	/// `Document::set_work_trace` on and hands their paths over with
@@ -972,5 +982,21 @@ mod tests {
 		{
 			assert_eq!(summary[key], 1, "{key}");
 		}
+	}
+
+	#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+	#[test]
+	fn refresh_period_from_frame_time_avoids_false_drops_on_60hz_displays() {
+		let mut perf = Perf { count: 1, ..Perf::default() };
+		perf.set_refresh_ms(1000.0 / 60.0);
+		perf.record(Sample::default(), &[], Some(1.0), true);
+		perf.record(Sample::default(), &[], Some(1.018), true);
+		let summary = perf.all.summary();
+		assert_eq!(summary["refreshHz"], 60.0);
+		assert_eq!(summary["dropped"], 0);
+		// Implausible periods are ignored rather than corrupting the budget.
+		perf.set_refresh_ms(0.0);
+		perf.set_refresh_ms(f64::NAN);
+		assert_eq!(perf.refresh_ms, Some(1000.0 / 60.0));
 	}
 }

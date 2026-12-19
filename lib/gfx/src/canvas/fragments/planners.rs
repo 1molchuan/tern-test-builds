@@ -352,10 +352,10 @@ impl Showing {
 	}
 
 	/// Whether the courier has not finished submitting and presenting this
-	/// frame yet.
-	#[cfg(windows)]
+	/// frame yet (never blocks).
+	#[cfg(any(windows, target_os = "linux"))]
 	pub(crate) fn busy(&self) -> bool {
-		matches!(*self.0.state.lock(), FlightState::Queued(_) | FlightState::Flying)
+		!self.0.is_done()
 	}
 }
 
@@ -425,6 +425,12 @@ impl<C: Cargo> Flight<C> {
 		while matches!(*state, FlightState::Flying) {
 			self.landed.wait(&mut state);
 		}
+	}
+
+	/// Whether the cargo already ran (`Landed` or `Taken`), without blocking.
+	#[cfg(any(windows, target_os = "linux", test))]
+	pub(in crate::canvas) fn is_done(&self) -> bool {
+		matches!(*self.state.lock(), FlightState::Landed(_) | FlightState::Taken)
 	}
 }
 

@@ -121,6 +121,7 @@ versions (`src/changelog.rs`).
 - Large images could freeze Tern briefly when they first appeared
 - AI usage widgets left out a monthly (30d) limit beside the 5h and 7d limits, and their time to reset froze without a Clock widget
 - Settings › General › Updates described the Off state under the Update automatically switches while they were on
+- Performance reports on Linux and Windows counted normal 60 Hz frames as dropped
 
 #### Linux
 
@@ -129,6 +130,9 @@ versions (`src/changelog.rs`).
 - Input methods such as fcitx5 didn't work in browser block text fields on Wayland
 - On Wayland, Tern could fail to reopen maximized
 - Restart to update brought Tern back as a normal window instead of in a Hyprland scratchpad such as Omarchy's drop-down
+- Tern could freeze for seconds while presenting frames with software Vulkan (llvmpipe), or while OpenGL compiled glass and filter effects on first use
+- With many panes open on NVIDIA GPUs, Tern could stall and use gigabytes of video memory
+- Windows fully covered by others on X11 kept drawing in the background
 
 #### iOS & Android
 

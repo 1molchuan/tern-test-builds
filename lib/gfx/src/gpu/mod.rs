@@ -512,6 +512,18 @@ impl<B: Backend> Device<B> {
 		})
 	}
 
+	/// Starts compiling `desc` on backends that support ahead-of-time prefetch
+	/// without waiting for it to finish.
+	#[cfg(native)]
+	pub fn prefetch_pipeline(&self, desc: &PipelineDesc<'_, B>) {
+		if <B::Device as backend::Device<B>>::PREFETCHES
+			&& desc.buffers.len() <= MAX_VERTEX_BUFFERS
+			&& let Some(raw) = Self::raw_pipeline(desc)
+		{
+			self.0.raw.prefetch_pipeline(&raw);
+		}
+	}
+
 	/// A render pipeline, compiled before this returns; void when its
 	/// module or layout is, or the driver rejects it.
 	#[must_use]

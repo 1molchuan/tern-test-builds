@@ -424,7 +424,12 @@ impl Surface {
 	/// queue costs a refresh rather than uploads and passes for an unshown
 	/// frame.
 	pub fn buffer_free(&self) -> bool {
-		#[cfg(windows)]
+		// Submitting and presenting run on the courier thread there and can
+		// block for seconds (D3D11 Signal/Present under DWM or driver
+		// contention, Vulkan vkQueuePresentKHR on llvmpipe or with a
+		// compositor holding buffers): defer the next frame until that one
+		// lands instead of blocking the UI thread in `settle_courier()`.
+		#[cfg(any(windows, target_os = "linux"))]
 		if self.showing.lock().as_ref().is_some_and(Showing::busy) {
 			return false;
 		}

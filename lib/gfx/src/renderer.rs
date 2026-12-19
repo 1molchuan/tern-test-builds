@@ -85,12 +85,16 @@ const SCRATCH_FRAMES: u64 = 600;
 /// Windows: replaying passes onto the Direct3D 11 immediate context,
 /// signaling its fence (`ID3D11DeviceContext4::Signal`), flushing, and
 /// calling `IDXGISwapChain::Present` can stall for seconds during GPU/DWM
-/// contention or driver flushes; handing the submission to the courier keeps
-/// the Win32 message loop responsive. The other hosts present without
+/// contention or driver flushes. Linux Vulkan: `vkQueuePresentKHR` can block
+/// inside the WSI or driver for seconds (on llvmpipe it waits for CPU
+/// rasterization; a compositor can hold buffers). Handing the submission to
+/// the courier keeps the UI thread responsive, and [`Surface::buffer_free`]
+/// defers the next frame while it is in flight. Linux OpenGL already
+/// presents on its own GL worker thread. The other hosts present without
 /// waiting.
 #[cfg(native)]
 const SHOW_AHEAD: bool =
-	cfg!(any(target_os = "android", target_os = "macos", target_os = "windows"));
+	cfg!(any(target_os = "android", target_os = "macos", target_os = "windows", target_os = "linux"));
 /// The primitive shader's source up to its `paint_main`, which follows: the
 /// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
 const PRIM_SOURCE: &str = concat!(
@@ -1324,6 +1328,192 @@ impl Pipelines {
 	#[cfg(all(windows, feature = "custom-gpu"))]
 	pub(crate) fn node_pipelines(&self) -> Option<&crate::node::NodePipelines> {
 		self.warm.nodes.get()
+	}
+
+	/// Builds OpenGL's on-demand pipelines (glass, filter graph, turbulence,
+	/// registered custom filters, and blit/blit-over copies) during
+	/// [`crate::Gpu::warm`] on the background GPU-open worker instead of the
+	/// UI thread's first frame using them. GL links one program at a time on
+	/// its single context thread (`Caps::parallel_pipelines == false`), so
+	/// `build_filters` and [`Self::warm`] intentionally skip background builds
+	/// to avoid racing with live frames; doing them here before the window
+	/// starts drawing avoids 5s+ UI-thread stalls on llvmpipe and older Mesa
+	/// drivers, and lets GL's parallel shader compiler overlap all of them.
+	#[cfg(native)]
+	pub(crate) fn warm_gl(&self, device: &gpu::Device) {
+		let _span = tracing::debug_span!("warm_gl").entered();
+		let glass_module = shader(
+			device,
+			"stencil glass",
+			&format!(
+				"{SPATIAL_FILTER_SOURCE}\n{}\n{}",
+				include_str!("shaders/glass.wgsl"),
+				include_str!("shaders/filter_custom.wgsl"),
+			),
+		);
+		let graph_module = shader(
+			device,
+			"stencil filter graph",
+			concat!(
+				include_str!("shaders/filter_common.wgsl"),
+				"\n",
+				include_str!("shaders/blend.wgsl"),
+				"\n",
+				include_str!("shaders/turbulence_common.wgsl"),
+				"\n",
+				include_str!("shaders/filter_graph.wgsl"),
+				"\n",
+				include_str!("shaders/filter_graph_spatial.wgsl"),
+			),
+		);
+		let custom_modules: Vec<_> = self
+			.filters
+			.iter()
+			.filter(|filter| filter.pipeline.get().is_none())
+			.map(|filter| {
+				let head = if filter.spatial {
+					SPATIAL_FILTER_SOURCE
+				} else {
+					FILTER_SOURCE
+				};
+				let module = shader(
+					device,
+					filter.label,
+					&format!("{head}\n{}\n{}", filter.wgsl, include_str!("shaders/filter_custom.wgsl")),
+				);
+				(filter, module)
+			})
+			.collect();
+		// Prefetch every program onto the GL worker before querying link status
+		// so drivers with KHR_parallel_shader_compile compile them concurrently.
+		let mut specs = Vec::with_capacity(4 + custom_modules.len());
+		if self.warm.glass.get().is_none() {
+			specs.push(Spec {
+				label:    "stencil glass",
+				layout:   &self.filter_layout,
+				module:   &glass_module,
+				vs:       "vs_full",
+				fs:       "fs_custom",
+				format:   TARGET_FORMAT,
+				blend:    None,
+				topology: Topology::Triangles,
+				samples:  1,
+				pathless: false,
+			});
+		}
+		if self.warm.graph.get().is_none() {
+			specs.push(Spec {
+				label:    "stencil filter graph",
+				layout:   &self.filter_layout,
+				module:   &graph_module,
+				vs:       "vs_full",
+				fs:       "fs_graph",
+				format:   TARGET_FORMAT,
+				blend:    None,
+				topology: Topology::Triangles,
+				samples:  1,
+				pathless: false,
+			});
+		}
+		let copy_missing = |over| {
+			self
+				.warm
+				.copies
+				.lock()
+				.get(&(TARGET_FORMAT, 1, over))
+				.and_then(|slot| slot.get())
+				.is_none()
+		};
+		for over in [false, true] {
+			if copy_missing(over) {
+				specs.push(Spec {
+					label:    if over { "stencil blit over" } else { "stencil blit" },
+					layout:   &self.filter_layout,
+					module:   &self.filter_module,
+					vs:       "vs_full",
+					fs:       "fs_copy",
+					format:   TARGET_FORMAT,
+					blend:    over.then_some(Blend::OVER),
+					topology: Topology::Triangles,
+					samples:  1,
+					pathless: false,
+				});
+			}
+		}
+		for (filter, module) in &custom_modules {
+			specs.push(Spec {
+				label:    filter.label,
+				layout:   &self.filter_layout,
+				module,
+				vs:       "vs_full",
+				fs:       "fs_custom",
+				format:   TARGET_FORMAT,
+				blend:    None,
+				topology: Topology::Triangles,
+				samples:  1,
+				pathless: false,
+			});
+		}
+		for spec in &specs {
+			device.prefetch_pipeline(&spec.desc());
+		}
+		self.warm.glass.get_or_init(|| {
+			device.pipeline(
+				&Spec {
+					label:    "stencil glass",
+					layout:   &self.filter_layout,
+					module:   &glass_module,
+					vs:       "vs_full",
+					fs:       "fs_custom",
+					format:   TARGET_FORMAT,
+					blend:    None,
+					topology: Topology::Triangles,
+					samples:  1,
+					pathless: false,
+				}
+				.desc(),
+			)
+		});
+		self.warm.graph.get_or_init(|| {
+			device.pipeline(
+				&Spec {
+					label:    "stencil filter graph",
+					layout:   &self.filter_layout,
+					module:   &graph_module,
+					vs:       "vs_full",
+					fs:       "fs_graph",
+					format:   TARGET_FORMAT,
+					blend:    None,
+					topology: Topology::Triangles,
+					samples:  1,
+					pathless: false,
+				}
+				.desc(),
+			)
+		});
+		for over in [false, true] {
+			self.copy(device, TARGET_FORMAT, over, 1);
+		}
+		for (filter, module) in &custom_modules {
+			filter.pipeline.get_or_init(|| {
+				device.pipeline(
+					&Spec {
+						label:    filter.label,
+						layout:   &self.filter_layout,
+						module,
+						vs:       "vs_full",
+						fs:       "fs_custom",
+						format:   TARGET_FORMAT,
+						blend:    None,
+						topology: Topology::Triangles,
+						samples:  1,
+						pathless: false,
+					}
+					.desc(),
+				)
+			});
+		}
+		self.turbulence(device);
 	}
 
 	/// Finish the entire FXC workload before publishing the device, the
@@ -2753,7 +2943,7 @@ impl Renderer {
 		let Some(placement) = Placement::of(surface) else {
 			return false;
 		};
-		let encoding = self.frame_encoding(surface);
+		let encoding = self.frame_encoding(gpu, surface);
 		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, encoding);
 		self.drawn.is_some()
 	}
@@ -2785,7 +2975,7 @@ impl Renderer {
 		} else {
 			placement.immediate(gpu, self.samples(), clear)
 		};
-		let encoding = self.frame_encoding(surface);
+		let encoding = self.frame_encoding(gpu, surface);
 		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose, encoding);
 		self.present(gpu, surface)
 	}
@@ -2807,7 +2997,7 @@ impl Renderer {
 	/// drawn since the last present, an upload failed, or the surface
 	/// changed size or format since the draw.
 	///
-	/// On Android and macOS the frame is shown ahead ([`SHOW_AHEAD`]),
+	/// On Android, macOS, Windows and Linux (Vulkan) the frame is shown ahead ([`SHOW_AHEAD`]),
 	/// unless it presents inside its Core Animation transaction: its passes
 	/// go to the renderer's courier thread, which submits them and presents
 	/// the drawable with them, while this returns [`Presented::Shown`] at
@@ -2901,7 +3091,7 @@ impl Renderer {
 		drawable.set_damage(damage);
 		before_present();
 		#[cfg(native)]
-		if self.shows_ahead(surface) {
+		if self.shows_ahead(gpu, surface) {
 			self.show_frame(gpu, surface, drawable, drawn);
 			self.screen = Some(screen);
 			self.present_damage_base = next_base;
@@ -2993,20 +3183,24 @@ impl Renderer {
 	/// window's first frames, which are submitted and presented on the
 	/// caller's thread, inside its setup's error scopes
 	/// ([`Fragments::end_setup`]), nor one `surface` presents inside its Core
-	/// Animation transaction.
+	/// Animation transaction. On Linux only Vulkan needs the courier (OpenGL
+	/// submits and swaps on its own worker thread).
 	#[cfg(native)]
 	#[cfg_attr(
-		not(any(target_os = "macos", target_os = "ios")),
-		expect(clippy::missing_const_for_fn, reason = "not const where the layer is read")
+		not(any(target_os = "macos", target_os = "ios", target_os = "linux")),
+		expect(clippy::missing_const_for_fn, reason = "macOS/iOS read layer state and Linux reads gpu.api()")
 	)]
-	fn shows_ahead(&self, surface: &Surface) -> bool {
-		SHOW_AHEAD && self.fragments.past_setup() && !surface.presents_with_transaction()
+	fn shows_ahead(&self, gpu: &Gpu, surface: &Surface) -> bool {
+		SHOW_AHEAD
+			&& self.fragments.past_setup()
+			&& !surface.presents_with_transaction()
+			&& (!cfg!(target_os = "linux") || gpu.api() == gpu::Api::Vulkan)
 	}
 
 	/// How a window frame's serial passes encode for `surface`.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	fn frame_encoding(&self, surface: &Surface) -> Encoding {
-		if cfg!(target_os = "macos") && self.shows_ahead(surface) {
+	fn frame_encoding(&self, gpu: &Gpu, surface: &Surface) -> Encoding {
+		if cfg!(target_os = "macos") && self.shows_ahead(gpu, surface) {
 			Encoding::Ahead
 		} else {
 			Encoding::Here
@@ -3016,7 +3210,7 @@ impl Renderer {
 	/// How a window frame's serial passes encode for `surface`.
 	#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 	#[expect(clippy::unused_self, reason = "macOS reads setup and layer transaction state")]
-	const fn frame_encoding(&self, _surface: &Surface) -> Encoding {
+	const fn frame_encoding(&self, _gpu: &Gpu, _surface: &Surface) -> Encoding {
 		Encoding::Here
 	}
 
@@ -3476,7 +3670,7 @@ impl Renderer {
 			timer.collect();
 		}
 		let target = drawable.texture().clone();
-		let encoding = self.frame_encoding(surface);
+		let encoding = self.frame_encoding(gpu, surface);
 		let (commands, rendered) = self.record_present(gpu, &target, drawn, encoding);
 		drop(span);
 		self.root.timings.encode_ms += ms_since(start);

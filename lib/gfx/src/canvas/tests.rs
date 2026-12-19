@@ -1455,6 +1455,29 @@ fn canvas_allocates_frame_data_only_on_first_upload() {
 	assert_eq!(canvas.memory().frame_data, 0);
 	assert!(canvas.upload(&renderer.sh));
 	assert!(canvas.memory().frame_data > 0);
+	// Idle canvases release even first-sized frame streams once idle past
+	// STREAM_IDLE_FRAMES, and resident_bytes includes them until then.
+	assert_eq!(canvas.resident_bytes(), canvas.memory().total());
+	canvas.age_pool(&renderer.sh, STREAM_IDLE_FRAMES);
+	assert_eq!(canvas.memory().frame_data, 0);
+}
+
+#[cfg(native)]
+#[test]
+fn flight_is_done_tracks_queued_and_landed_without_blocking() {
+	struct Value(u32);
+	impl Cargo for Value {
+		type Out = u32;
+		fn run(self) -> u32 {
+			self.0
+		}
+	}
+	let flight = Flight::new(Value(42));
+	assert!(!flight.is_done());
+	flight.fly();
+	assert!(flight.is_done());
+	assert_eq!(flight.land(), Some(42));
+	assert!(flight.is_done());
 }
 
 /// A prepass of the recording the last prepass had keeps its content

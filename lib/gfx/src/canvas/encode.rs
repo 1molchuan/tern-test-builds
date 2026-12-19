@@ -266,15 +266,12 @@ impl Canvas {
 		self.stream.held = true;
 	}
 
-	/// Lets go of frame streams that grew, once no upload came for
-	/// [`POOL_FRAMES`]: the next upload makes them again.
+	/// Lets go of frame streams once no upload came for [`STREAM_IDLE_FRAMES`]:
+	/// the next upload makes them again. Releasing even first-sized streams
+	/// keeps idle panes and hidden fragments from pinning stream ring buffers
+	/// indefinitely.
 	pub(super) fn shrink_frame_data(&mut self) {
-		if self
-			.stream
-			.frame_data
-			.as_ref()
-			.is_some_and(|d| d.buf.caps != FIRST_CAPS)
-		{
+		if self.stream.frame_data.is_some() {
 			self.stream.frame_data = None;
 			self.stream.held = false;
 		}

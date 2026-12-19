@@ -33,7 +33,8 @@ use x11rb::{
 		xproto::{
 			AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ConfigureNotifyEvent,
 			ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, GrabMode, GrabStatus,
-			Gravity, InputFocus, PropMode, Rectangle, UnmapNotifyEvent, Window, WindowClass,
+			Gravity, InputFocus, PropMode, Rectangle, UnmapNotifyEvent, Visibility, Window,
+			WindowClass,
 		},
 	},
 	wrapper::ConnectionExt as _,
@@ -112,6 +113,8 @@ pub struct Toplevel {
 	focus_on_map: Cell<bool>,
 	/// Mapped (viewable).
 	mapped:       Cell<bool>,
+	/// Fully obscured by other windows (`VisibilityNotify` / `VisibilityFullyObscured`).
+	obscured:     Cell<bool>,
 	/// Iconified (ICCCM `WM_STATE`).
 	iconic:       Cell<bool>,
 	/// The window manager's `_NET_WM_STATE`, as states.
@@ -183,6 +186,7 @@ impl Toplevel {
 			.event_mask(
 				EventMask::EXPOSURE
 					| EventMask::STRUCTURE_NOTIFY
+					| EventMask::VISIBILITY_CHANGE
 					| EventMask::PROPERTY_CHANGE
 					| EventMask::FOCUS_CHANGE
 					| EventMask::KEY_PRESS
@@ -326,6 +330,7 @@ impl Toplevel {
 			took_from: Cell::new(None),
 			focus_on_map: Cell::new(false),
 			mapped: Cell::new(false),
+			obscured: Cell::new(false),
 			iconic: Cell::new(false),
 			wm_states: Cell::new(States::default()),
 			wm_resizes: Cell::new(false),
@@ -398,7 +403,7 @@ impl Toplevel {
 		let wm = self.wm_states.get();
 		let states = States {
 			activated: self.active.get(),
-			suspended: !self.mapped.get() || self.iconic.get() || wm.suspended,
+			suspended: !self.mapped.get() || self.obscured.get() || self.iconic.get() || wm.suspended,
 			..wm
 		};
 		(size, states)
@@ -440,6 +445,7 @@ impl Toplevel {
 			return;
 		}
 		if mapped {
+			self.obscured.set(false);
 			self.update_period();
 			if self.focus_on_map.take() {
 				let _ =
@@ -450,6 +456,16 @@ impl Toplevel {
 			}
 		}
 		self.reconfigure(win);
+	}
+
+	/// `VisibilityNotify`: stops presenting while completely covered by other
+	/// opaque windows (or uncomposited off-screen).
+	pub fn visibility_changed(&self, win: &Win, state: Visibility) {
+		let obscured = state == Visibility::FULLY_OBSCURED;
+		if self.obscured.replace(obscured) != obscured {
+			tracing::debug!(window = self.window, obscured, "window visibility changed");
+			self.reconfigure(win);
+		}
 	}
 
 	/// `_NET_WM_STATE`, `WM_STATE` or `_NET_WM_ALLOWED_ACTIONS` changed.

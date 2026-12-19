@@ -913,14 +913,14 @@ fn bucket(max_dim: u32, v: u32) -> u32 {
 /// before moving to the [`Recycler`]; also how long an unused multisampled
 /// shadow is kept.
 const POOL_FRAMES: u64 = 30;
-/// Idle frames before shrinking a canvas's grown frame streams (~3.6s at
-/// 165Hz).
-const STREAM_IDLE_FRAMES: u64 = 600;
+/// Idle frames before releasing a canvas's idle frame streams (~2.5s at
+/// 120Hz).
+const STREAM_IDLE_FRAMES: u64 = 300;
 /// Most texel bytes of free targets the [`Recycler`] keeps (the oldest
 /// arrivals are dropped beyond it).
-const RECYCLE_BYTES: u64 = 128 << 20;
+const RECYCLE_BYTES: u64 = 64 << 20;
 /// Frames a target stays in the [`Recycler`] at most.
-const RECYCLE_FRAMES: u64 = 1200;
+const RECYCLE_FRAMES: u64 = 300;
 
 /// Whether target `t` can serve a `bw x bh` bucket: it is of that size
 /// class, the texture a miss would create. Pixels sampled from a target
@@ -1422,11 +1422,10 @@ impl Canvas {
 		self.damage.full_redraw = true;
 	}
 
-	/// Texel bytes of the textures this canvas holds: its frame, pool,
-	/// layer cache, backdrop atlases and multisampled shadows.
+	/// GPU bytes this canvas holds: its frame, pool, layer cache, backdrop
+	/// atlases, multisampled shadows and per-frame streams.
 	pub(crate) fn resident_bytes(&self) -> u64 {
-		let m = self.memory();
-		m.frames + m.pool + m.cache + m.backdrops + m.msaa
+		self.memory().total()
 	}
 
 	/// The GPU memory it holds, by role ([`crate::Renderer::memory`]).

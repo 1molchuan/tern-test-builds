@@ -45,7 +45,9 @@ impl Purpose {
 	}
 
 	/// How well a memory type of `flags` serves it: higher is better.
-	fn score(self, flags: vk::MemoryPropertyFlags) -> i32 {
+	/// `discrete` is true when the device has a dedicated `DEVICE_LOCAL`
+	/// VRAM heap distinct from system RAM (discrete desktop/laptop GPUs).
+	fn score(self, flags: vk::MemoryPropertyFlags, discrete: bool) -> i32 {
 		let has = |flag| i32::from(flags.contains(flag));
 		let local = has(vk::MemoryPropertyFlags::DEVICE_LOCAL);
 		let visible = has(vk::MemoryPropertyFlags::HOST_VISIBLE);
@@ -55,23 +57,49 @@ impl Purpose {
 			// Memory the CPU can see is scarcer on discrete GPUs (the BAR).
 			Self::Device => 4 * local - 2 * visible - 8 * lazy,
 			Self::Transient => 8 * lazy + 4 * local - 2 * visible,
-			// Phones' memory is all device-local and host-visible: the GPU
-			// reads the stream where the CPU wrote it.
-			Self::Stream => 4 * local - cached,
+			// On discrete GPUs, `DEVICE_LOCAL | HOST_VISIBLE` is the PCIe BAR
+			// (often only 256 MiB without ReBAR, and mapped uncached/WC over
+			// PCIe): placing per-canvas ring streams there burns VRAM/BAR and
+			// stalls `memcpy` when BAR fills or faults. Prefer host-visible
+			// system RAM on discrete GPUs, and unified device-local memory on
+			// integrated/mobile GPUs.
+			Self::Stream => {
+				if discrete {
+					-local - cached
+				} else {
+					4 * local - cached
+				}
+			},
 			Self::Upload => -local - cached,
 			Self::Readback => 4 * cached,
 		}
 	}
 }
 
+/// Whether `types` looks like a discrete GPU with separate non-host-visible
+/// VRAM and host-visible system RAM (as opposed to unified/mobile memory).
+fn is_discrete(types: &[vk::MemoryPropertyFlags]) -> bool {
+	let has_vram_only = types.iter().any(|f| {
+		f.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+			&& !f.contains(vk::MemoryPropertyFlags::HOST_VISIBLE)
+			&& !f.contains(vk::MemoryPropertyFlags::LAZILY_ALLOCATED)
+	});
+	let has_sys_ram = types.iter().any(|f| {
+		f.contains(vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)
+			&& !f.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+	});
+	has_vram_only && has_sys_ram
+}
+
 /// The memory types among `types` that `bits` allows and `purpose` takes,
 /// the best first.
 pub fn candidates(types: &[vk::MemoryPropertyFlags], bits: u32, purpose: Purpose) -> Vec<u32> {
 	let required = purpose.required();
+	let discrete = is_discrete(types);
 	let mut found: Vec<u32> = (0..types.len() as u32)
 		.filter(|&index| bits & (1 << index) != 0 && types[index as usize].contains(required))
 		.collect();
-	found.sort_by_key(|&index| -purpose.score(types[index as usize]));
+	found.sort_by_key(|&index| -purpose.score(types[index as usize], discrete));
 	found
 }
 
@@ -450,7 +478,10 @@ mod tests {
 			F::HOST_VISIBLE | F::HOST_COHERENT | F::HOST_CACHED,
 		];
 		assert_eq!(candidates(&discrete, 0b1111, Purpose::Device)[0], 0);
-		assert_eq!(candidates(&discrete, 0b1111, Purpose::Stream)[0], 1);
+		// Discrete GPUs keep per-canvas ring streams in system memory instead
+		// of the finite PCIe BAR / VRAM, falling back to BAR only if needed.
+		assert_eq!(candidates(&discrete, 0b1111, Purpose::Stream)[0], 2);
+		assert_eq!(candidates(&discrete, 0b0011, Purpose::Stream)[0], 1);
 		assert_eq!(candidates(&discrete, 0b1111, Purpose::Upload)[0], 2);
 		assert_eq!(candidates(&discrete, 0b1111, Purpose::Readback)[0], 3);
 		// Without lazily allocated memory a transient attachment is in VRAM.

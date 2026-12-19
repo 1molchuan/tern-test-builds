@@ -1136,10 +1136,18 @@ impl Gpu {
 		#[cfg(windows)]
 		if self.api() == gpu::Api::Direct3D11 {
 			pipes.warm_d3d11(&self.device);
+		} else if self.api().is_gl() {
+			pipes.warm_gl(&self.device);
 		} else {
 			pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
 		}
-		#[cfg(not(windows))]
+		#[cfg(all(native, not(windows)))]
+		if self.api().is_gl() {
+			pipes.warm_gl(&self.device);
+		} else {
+			pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
+		}
+		#[cfg(wasm)]
 		pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
 		#[cfg(target_os = "linux")]
 		{
