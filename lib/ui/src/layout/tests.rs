@@ -2015,6 +2015,42 @@ fn nested_boundaries_stop_at_the_innermost() {
 	assert!(inside(&d, &laid_out, nodes[0]), "{laid_out:?}");
 }
 
+/// Every sibling boundary changing in one pass reruns before the boundary
+/// they all overflow into, whichever of them comes up last.
+#[test]
+fn many_boundaries_rerun_before_the_boundary_above_them() {
+	const INNER: usize = 64;
+	let css = concat!(
+		".stage{position:relative;height:300px;font:14px/20px sans-serif}",
+		".outer{position:absolute;left:0;top:0;width:300px;height:200px;overflow:hidden}",
+		".inner{position:absolute;left:0;top:0;width:100px;height:20px}",
+	);
+	let build = |d: &mut Document| {
+		let body = d.body();
+		let stage = el(d, body, Tag::Div, "stage");
+		let outer = el(d, stage, Tag::Div, "outer");
+		let mut nodes = vec![outer];
+		for _ in 0..INNER {
+			let inner = el(d, outer, Tag::Div, "inner");
+			nodes.push(inner);
+			nodes.push(d.append_text(inner, "one"));
+		}
+		nodes
+	};
+	let (d, nodes, laid_out) = relayout(css, build, |d, nodes| {
+		for i in 0..INNER {
+			let words = if i == 0 { 60 } else { 4 };
+			d.set_text(nodes[2 + 2 * i], &"word ".repeat(words));
+		}
+	});
+	// Each inner box's text overflows it; the first's, the longest, sets how
+	// far the outer box scrolls.
+	let outer = nodes[0];
+	assert!(nodes[1..].iter().step_by(2).all(|b| laid_out.contains(b)), "{laid_out:?}");
+	assert!(laid_out.contains(&outer), "{laid_out:?}");
+	assert!(d.scroll_size(outer).h > 300.0, "{:?}", d.scroll_size(outer));
+}
+
 #[test]
 fn a_fixed_box_grows_with_its_text_without_its_ancestors() {
 	let css = concat!(

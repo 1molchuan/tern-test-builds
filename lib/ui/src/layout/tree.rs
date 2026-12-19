@@ -6,7 +6,7 @@
 //! paragraphs, never both. Reused paragraphs must still name the current DOM
 //! spans; identical glyphs alone do not establish node identity.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::BinaryHeap, rc::Rc};
 
 use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
@@ -3156,7 +3156,10 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 			}
 		}
 	}
-	let mut moves: Vec<(NodeId, Point<f32>)> = Vec::new();
+	// Looked up for every node on every chain below: a list would make a
+	// pass that flags most of the document (a font or zoom change) cost the
+	// square of its size.
+	let mut moves = stencil_hash::HashMap::<NodeId, Point<f32>>::default();
 	for &n in &dirty {
 		let data = &doc.nodes[n].layout.data;
 		// A laid out boundary: its restyle may only have moved it (when
@@ -3187,7 +3190,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 				None
 			};
 			if let Some(delta) = delta {
-				moves.push((n, delta));
+				moves.insert(n, delta);
 			}
 		}
 	}
@@ -3212,7 +3215,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 			data.stamp = pass;
 			data.inner = pass;
 			data.engine.clear_cache();
-			let shift = moves.iter().find(|&&(m, _)| m == node).map(|&(_, d)| d);
+			let shift = moves.get(&node).copied();
 			let converted = data.styled == pass;
 			let restyled = converted && shift.is_none();
 			if !restyled {
@@ -3322,16 +3325,18 @@ impl Tree<'_> {
 	/// its parent's padding box.
 	fn relayout_boundaries(&mut self, pending: Vec<(NodeId, Option<Point<f32>>)>) -> bool {
 		let pass = self.doc.layout.pass;
-		let mut queue: Vec<(usize, NodeId, Option<Point<f32>>)> = pending
-			.into_iter()
-			.map(|(b, from)| (self.doc.ancestors(b).count(), b, from))
+		// Deepest first, by depth and index into `boundaries`: sorting the
+		// whole queue again for every boundary taken would cost the square of
+		// their number when a pass reruns many (every item of a long list).
+		let mut queue: BinaryHeap<(usize, usize)> = pending
+			.iter()
+			.enumerate()
+			.map(|(i, &(b, _))| (self.doc.ancestors(b).count(), i))
 			.collect();
+		let mut boundaries = pending;
 		let mut root = false;
-		loop {
-			queue.sort_unstable_by_key(|&(depth, ..)| depth);
-			let Some((_, b, from)) = queue.pop() else {
-				break;
-			};
+		while let Some((_, i)) = queue.pop() {
+			let (b, from) = boundaries[i];
 			let data = &self.doc.nodes[b].layout.data;
 			if data.performed == pass {
 				continue;
@@ -3373,7 +3378,8 @@ impl Tree<'_> {
 			}
 			match invalidate_above(self.doc, b) {
 				Some((next, Boundary::Rerun)) => {
-					queue.push((self.doc.ancestors(next).count(), next, None));
+					queue.push((self.doc.ancestors(next).count(), boundaries.len()));
+					boundaries.push((next, None));
 				},
 				Some(_) => {},
 				None => root = true,
