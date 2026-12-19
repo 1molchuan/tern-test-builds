@@ -55,8 +55,12 @@ impl FileRef {
 		Self { host: hosts::LOCAL, path: path.into() }
 	}
 
-	/// The file's name (the path itself when it has none).
+	/// The file's name (the path itself when it has none): a Windows
+	/// host's by Windows' rules on any machine.
 	pub fn name(&self) -> &str {
+		if let Some((_, name)) = self.path.to_str().and_then(crate::pathlink::windows_split) {
+			return name;
+		}
 		self
 			.path
 			.file_name()
@@ -65,8 +69,13 @@ impl FileRef {
 			.unwrap_or_default()
 	}
 
-	/// The directory holding the file (none for a note).
+	/// The directory holding the file (none for a note): a Windows host's
+	/// by Windows' rules on any machine, where [`Path::parent`] on a Mac
+	/// finds none in `E:\x\y.rs` and the Files pane would follow nothing.
 	pub fn dir(&self) -> PathBuf {
+		if let Some((dir, _)) = self.path.to_str().and_then(crate::pathlink::windows_split) {
+			return PathBuf::from(dir);
+		}
 		self
 			.path
 			.parent()

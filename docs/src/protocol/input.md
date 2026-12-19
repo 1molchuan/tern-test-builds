@@ -81,6 +81,13 @@ reach it as an event it drops.
   reach you as typed and in order, so a Return typed after the text sends
   it. On iPhone and iPad the system's caret sits after it while the input
   travels to you.
+- While the link to a program on another machine is lost, a field keeps
+  what is typed into it (and what was on its way when the link went) as a
+  draft, drawn in place of your text; nothing goes to you. Once the link is
+  back you get the draft as one `edit` replacing all your text, measured by
+  `len` against the text you show; when that text moves on first (input
+  that was already on its way), the `edit` comes again against it, until
+  you show the draft. A Return typed meanwhile reaches you after it.
 
 **Undo.** With the `undo` feature too, ⌘Z or ⌃Z (Ctrl+Z on PC keyboards) in a
 natively edited field goes to you as one `undo` event instead of a key, with

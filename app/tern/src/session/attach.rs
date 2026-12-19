@@ -1033,6 +1033,26 @@ impl Session {
 		self.wakes.ready && !self.opening_daemon()
 	}
 
+	/// Whether remote host `host` has yet to show this window what it
+	/// holds: on its way with no daemon attached (connecting, resuming, or
+	/// waiting for the user to verify its key), or attached with the first
+	/// list of its panes (where they are, the omp sessions they run) still
+	/// to come.
+	#[cfg(native)]
+	pub fn host_arriving(&self, host: HostId) -> bool {
+		self.host(host).is_some_and(|h| {
+			!h.link.attached()
+				&& matches!(
+					h.link.state,
+					hosts::HostState::Connecting | hosts::HostState::Resuming | hosts::HostState::Verify(_)
+				)
+		}) || self
+			.attached
+			.presence
+			.get(&host)
+			.is_some_and(|p| p.listed.is_some())
+	}
+
 	/// The launch's temporary tabs might still be replaced by a welcome.
 	#[cfg(native)]
 	pub(crate) const fn opening_daemon(&self) -> bool {
@@ -1411,9 +1431,9 @@ impl Session {
 	/// Tells host `host`'s daemon, reached through `client` at protocol
 	/// `level`, what this window does for it: runs its scripts' browser
 	/// ops, hosts its panes' live audio, takes its opens, control lines and
-	/// restarts. Said on joining, and again whenever the link reaches a new
-	/// connection ([`Session::link_changed`]): that connection's daemon
-	/// heard none of it, so scripts there would get `no_window`.
+	/// restarts. Said on joining; the client says it again to each new
+	/// connection a reconnected link reaches (`Shared::reconnected`), whose
+	/// daemon heard none of it, so scripts there would get `no_window`.
 	fn offer(&self, host: HostId, client: &Client, level: u32) {
 		super::web::offer_browsers(host, client, level);
 		// A desktop window hosts the live audio of another machine's panes
@@ -2968,7 +2988,6 @@ impl Session {
 						}
 						#[cfg(native)]
 						daemon.set_plugin_locale(&self.plugin.locale);
-						self.offer(host, &daemon, daemon.level());
 						self.relist(host);
 					}
 				},

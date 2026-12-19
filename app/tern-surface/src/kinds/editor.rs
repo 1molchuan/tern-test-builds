@@ -157,7 +157,7 @@ use xutf::Text as _;
 pub use self::clip::{Copied, CopiedDecor, OMP_RICHTEXT_FLAVOR, OMP_RICHTEXT_MIME};
 use self::markdown::{DrawnMath, Look, Preview};
 use super::editing::{
-	self, Echo, Motion, Op, Plan, Predict, Sel, Sent, Splice, byte_to_utf16, len16,
+	self, EXPECT_MS, Echo, Motion, Op, Plan, Predict, Sel, Sent, Splice, byte_to_utf16, len16,
 };
 use crate::{
 	icons,
@@ -541,6 +541,10 @@ struct Ed {
 	/// The text and caret expected once the program reads the input sent
 	/// to it ([`editing::Predict`]).
 	predict:    Predict,
+	/// What the user edited while the program's link was lost
+	/// ([`go_offline`]), drawn in place of the program's text until the
+	/// program shows it ([`resend`]).
+	unsent:     Option<Unsent>,
 	/// The text's geometry as last read for the host's text system
 	/// ([`host_text`]); dropped when the text draws anew.
 	geom:       Option<Geom>,
@@ -597,6 +601,17 @@ struct Ed {
 	reveal:     Option<bool>,
 	/// The node's local-state identity while secret (the eye's choice).
 	key:        Option<LocalKey<'static>>,
+}
+
+/// A draft edited while the program's link was lost ([`Ed::unsent`]).
+#[derive(Clone, Debug)]
+struct Unsent {
+	/// Its text and caret (UTF-16).
+	draft: Echo,
+	/// The program's text the last `edit` sending it was measured against,
+	/// and when that went (document ms): it goes again only once the
+	/// program's text moved on ([`resend`]).
+	over:  Option<(String, f64)>,
 }
 
 /// A finger's long press in the focused field ([`hold`]).
@@ -893,6 +908,9 @@ impl Ed {
 	/// newest expected state ([`editing::Predict`]), else the text it last
 	/// sent with the caret drawn. `None` before the first draw.
 	fn state(&self, now: f64) -> Option<(&str, usize)> {
+		if let Some(u) = &self.unsent {
+			return Some((u.draft.text.as_str(), u.draft.cursor));
+		}
 		if let Some(e) = self.predict.newest().filter(|_| !self.predict.expired(now)) {
 			return Some((e.text.as_str(), e.cursor));
 		}
@@ -1228,7 +1246,13 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	}
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
-	let text = node.text();
+	// Edited while the program's link was lost: the draft draws in place of
+	// the program's text until the program shows it ([`resend`]).
+	let unsent = m
+		.get::<Ed>()
+		.and_then(|ed| ed.unsent.as_ref())
+		.map(|u| u.draft.clone());
+	let text = unsent.as_ref().map_or_else(|| node.text(), |d| d.text.as_str());
 	let readonly = p.flag("readonly");
 	let placeholder = p.text("placeholder");
 	let placeholder_text = text::plain(&placeholder);
@@ -1262,6 +1286,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	};
 	ui.toggle_class(el, "focused", focused);
 	ui.toggle_class(el, "readonly", readonly);
+	ui.toggle_class(el, "unsent", unsent.is_some());
 	ui.set_attr(el, "role", "textbox");
 	ui.set_attr(el, "aria-multiline", if multi { "true" } else { "false" });
 	if readonly {
@@ -1286,14 +1311,20 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	} else {
 		ui.set_attr(el, "aria-placeholder", placeholder_text);
 	}
-	let cursor = p.count("cursor").unwrap_or(usize::MAX);
-	let anchor = p.count("anchor");
+	let cursor = unsent
+		.as_ref()
+		.map_or_else(|| p.count("cursor").unwrap_or(usize::MAX), |d| d.cursor);
+	let anchor = p.count("anchor").filter(|_| unsent.is_none());
 	let len = len16(text);
-	let decor: Vec<_> = p
-		.arr("decor")
-		.iter()
-		.filter_map(|d| Decor::parse(d, text, len))
-		.collect();
+	// The program's decorations mark its own text, not a draft's.
+	let decor: Vec<_> = if unsent.is_some() {
+		Vec::new()
+	} else {
+		p.arr("decor")
+			.iter()
+			.filter_map(|d| Decor::parse(d, text, len))
+			.collect()
+	};
 	let gutter = lines(p, "gutter");
 	let virt = lines(p, "virt");
 	// A secret is never highlighted: its colors would tell its tokens.
@@ -1743,6 +1774,80 @@ pub fn edit(
 	}
 	ed.reselect(ui, el);
 	Some(out)
+}
+
+/// The program's link is lost: what editor `m` expects it to show at `now`
+/// (input that may never reach it) becomes its unsent draft, which native
+/// editing edits here from now on ([`drafted`]) and which goes to the
+/// program once the link is back ([`resend`]). False when nothing changed:
+/// it expected nothing new, already kept a draft, or is a secret.
+pub fn go_offline(m: &mut Mounted, now: f64) -> bool {
+	let Some(ed) = m.get::<Ed>() else {
+		return false;
+	};
+	if ed.unsent.is_some() || ed.masked() || ed.predict.expired(now) {
+		return false;
+	}
+	let ed = m.state::<Ed>();
+	let Some(draft) = ed.predict.newest().cloned() else {
+		return false;
+	};
+	ed.predict.clear();
+	ed.unsent = Some(Unsent { draft, over: None });
+	true
+}
+
+/// Native editing just applied an edit to editor `m` here ([`edit`] with
+/// `local`), as its program's link is lost or what was typed meanwhile has
+/// yet to reach it: the text and caret it now expects are the draft, sent
+/// again from scratch ([`resend`]).
+pub fn drafted(m: &mut Mounted) {
+	let ed = m.state::<Ed>();
+	let Some(draft) = ed.predict.newest().cloned() else {
+		return;
+	};
+	ed.predict.clear();
+	ed.unsent = Some(Unsent { draft, over: None });
+}
+
+/// Whether editor `m` keeps a draft its program has not shown yet
+/// ([`go_offline`]).
+pub fn unsent(m: &Mounted) -> bool {
+	m.get::<Ed>().is_some_and(|ed| ed.unsent.is_some())
+}
+
+/// The `edit` event bringing editor `m`'s program (node `id`, its text
+/// `program`) to the draft edited while its link was lost, the link being
+/// back at `now`: all of the program's text replaced, measured against it.
+/// It goes again only once the program's text moved on from what the last
+/// one was measured against: an edit that went before the link was lost,
+/// landing late, makes the program drop this one (the event's `len`).
+/// The draft settles once the program shows its text, or [`EXPECT_MS`]
+/// after the program kept showing what the last one was measured against
+/// (it took the draft its own way, or would not take it): `None` then, as
+/// while nothing is to send.
+pub fn resend(m: &mut Mounted, id: &str, program: &str, now: f64) -> Option<Value> {
+	if !unsent(m) {
+		return None;
+	}
+	let ed = m.state::<Ed>();
+	let unsent = ed.unsent.as_mut()?;
+	if unsent.draft.text == program {
+		ed.unsent = None;
+		return None;
+	}
+	if let Some((over, at)) = &unsent.over
+		&& over == program
+	{
+		if now - at > EXPECT_MS {
+			ed.unsent = None;
+		}
+		return None;
+	}
+	unsent.over = Some((program.to_owned(), now));
+	let len = len16(program);
+	let cursor = unsent.draft.cursor.min(len16(&unsent.draft.text));
+	Some(edit_event(id, program, (0, len), &unsent.draft.text, cursor))
 }
 
 /// The host wrote `sent` to editor `m`'s program at its caret; whether the

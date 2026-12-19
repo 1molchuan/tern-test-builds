@@ -557,6 +557,8 @@ impl View {
 		changed |= decos;
 		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);
+		send_unsent(&mut cx);
+		changed |= redraw_edited(&mut cx);
 		let blobs = env.surfaces.blob_version();
 		if cx.st.resources.blob_version != blobs {
 			cx.st.resources.blob_version = blobs;

@@ -1685,6 +1685,38 @@ fn a_reconnect_asks_a_files_engine_again_for_its_root_and_an_unanswered_resoluti
 	assert_eq!(sent_fs(), [open], "the answered resolution stays answered");
 }
 
+/// A daemon keeps what a window offered per connection: a reconnected
+/// link says the window's offers again (a remote viewer's live audio
+/// among them, else the host's programs hear no audio endpoint), each
+/// once, and nothing it never offered.
+#[test]
+fn a_reconnect_offers_the_daemon_again_what_the_window_offered() {
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
+	let client = Client::from_shared(Arc::clone(&shared));
+	let offered = |sent: &Mutex<Vec<Request>>| -> Vec<Request> {
+		drain(sent)
+			.into_iter()
+			.filter(|r| {
+				matches!(
+					r,
+					Request::Browsers
+						| Request::Controls | Request::Relaunches
+						| Request::LiveAudio | Request::Opens
+				)
+			})
+			.collect()
+	};
+	client.offer_live_audio();
+	client.take_opens();
+	client.offer_live_audio();
+	assert_eq!(offered(&sent), [Request::LiveAudio, Request::Opens, Request::LiveAudio]);
+	shared.reconnected();
+	assert_eq!(offered(&sent), [Request::LiveAudio, Request::Opens]);
+	shared.reconnected();
+	assert_eq!(offered(&sent), [Request::LiveAudio, Request::Opens], "every connection anew");
+}
+
 /// Takes what a recording client sent since the last call.
 fn drain(sent: &Mutex<Vec<Request>>) -> Vec<Request> {
 	std::mem::take(&mut *sent.lock())

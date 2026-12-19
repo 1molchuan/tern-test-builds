@@ -111,13 +111,68 @@ impl View {
 			return None;
 		}
 		let m = st.nodes.get_mut(&id)?;
-		let mut edited = kinds::editor::edit(ui, m, &id, op, st.host.hibernated)?;
+		// The link to the program is lost, or what was typed meanwhile has
+		// yet to reach it: the draft edits here and goes as a whole once the
+		// link is back ([`View::set_offline`]).
+		let drafting = !st.host.hibernated && (st.host.offline || kinds::editor::unsent(m));
+		let mut edited = kinds::editor::edit(ui, m, &id, op, st.host.hibernated || drafting)?;
+		if drafting {
+			kinds::editor::drafted(m);
+			edited.event = None;
+			st.editing.redraw.push(id.clone());
+			st.editing.waiting = true;
+		}
 		if let Some(Value::Object(ev)) = &mut edited.event {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
 		}
 		st.refit.push(id);
 		st.dirty = true;
 		Some(edited)
+	}
+
+	/// Takes the state of the link to the program: `offline`, lost (what is
+	/// written to it waits until it is back), at `now`. Going offline, what
+	/// each editor expects the program to show (input that may never reach
+	/// it) becomes its unsent draft, edited here from then on
+	/// ([`View::edit`]); once the link is back, the next sync sends each
+	/// draft as one `edit` replacing the program's text, again until the
+	/// program shows it, and a Return waits for that ([`View::unsent`]).
+	pub fn set_offline(&mut self, offline: bool, now: f64) {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		if st.host.offline == offline {
+			return;
+		}
+		st.host.offline = offline;
+		// A hibernated surface's editors edit locally anyway, their draft
+		// handed to the program it wakes ([`View::local_draft`]); a program
+		// without `edit` events takes its text as keys only, which the link
+		// keeps for it.
+		if offline && !st.host.hibernated && st.host.features.edit {
+			let mut fields = Vec::new();
+			for kind in [Kind::Editor, Kind::Input] {
+				fields.extend(st.nodes.entries_of_kind(kind).map(|(id, _)| id.clone()));
+			}
+			for id in fields {
+				if let Some(m) = st.nodes.get_mut(&id)
+					&& kinds::editor::go_offline(m, now)
+				{
+					st.editing.redraw.push(id);
+					st.editing.waiting = true;
+				}
+			}
+		}
+		st.dirty = true;
+	}
+
+	/// Whether an editor keeps a draft the program has not shown yet
+	/// ([`View::set_offline`]): input that would act on the program's text,
+	/// a Return sending it, waits for it.
+	pub fn unsent(&self) -> bool {
+		let st = self.st.borrow();
+		[Kind::Editor, Kind::Input]
+			.into_iter()
+			.any(|kind| st.nodes.of_kind(kind).any(kinds::editor::unsent))
 	}
 
 	/// The host wrote `sent` to the program at the focused editor's caret
@@ -139,6 +194,16 @@ impl View {
 		};
 		if kinds::editor::sent(ui, m, sent) {
 			st.refit.push(id.clone());
+			st.dirty = true;
+		}
+		// Typing while the draft waits for the link: it edits the draft.
+		if !st.host.hibernated
+			&& st.host.features.edit
+			&& (st.host.offline || kinds::editor::unsent(m))
+		{
+			kinds::editor::drafted(m);
+			st.editing.redraw.push(id.clone());
+			st.editing.waiting = true;
 			st.dirty = true;
 		}
 	}

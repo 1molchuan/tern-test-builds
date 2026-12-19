@@ -45,6 +45,10 @@
 	.sf-input.readonly {
 		cursor: default;
 	}
+	/* a draft typed while the program's link was lost (kinds/editor.rs `unsent`): not sent yet */
+	:is(.sf-editor, .sf-input).unsent .sf-ed-text {
+		color: var(--t2);
+	}
 	.sf-ed-scroll {
 		flex: 1;
 		min-width: 0;

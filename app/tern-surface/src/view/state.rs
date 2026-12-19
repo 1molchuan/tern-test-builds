@@ -214,6 +214,7 @@ impl State {
 		look: (u32, u32, u32, u32, u32),
 	) -> bool {
 		!self.dirty
+			&& !(self.editing.waiting && !self.host.offline)
 			&& !self.look.force
 			&& !self.transcript.blocks.regroup
 			&& self.pointer.acts.is_empty()

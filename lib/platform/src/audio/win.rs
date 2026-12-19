@@ -17,7 +17,14 @@ use windows_sys::Win32::Media::{
 
 use super::{AudioError, AudioSink};
 
-const BUFFER_COUNT: usize = 4;
+/// Buffers queued on the device. Every write takes at least one of its own,
+/// and [`LiveOutput`](super::LiveOutput) writes 10 ms periods: ten keep
+/// 100 ms queued, enough to ride out its worker waking late on a busy
+/// machine, where four (40 ms) ran dry and played crackling.
+const BUFFER_COUNT: usize = 10;
+/// Buffers a second of audio is cut into at most: a write longer than one
+/// buffer (50 ms) fills several.
+const BUFFERS_PER_SECOND: u32 = 20;
 const HEADER_SIZE: u32 = size_of::<WAVEHDR>() as u32;
 
 struct CallbackCtx {
@@ -136,7 +143,8 @@ impl WaveOutSink {
 			return Err(AudioError::Failed(format!("waveOutOpen failed ({status})")));
 		}
 
-		let samples_per_buf = (sample_rate / 50).max(256) as usize * usize::from(channels);
+		let samples_per_buf =
+			(sample_rate / BUFFERS_PER_SECOND).max(256) as usize * usize::from(channels);
 		let slots = std::array::from_fn(|idx| BufferSlot {
 			header:   Box::new(WAVEHDR { dwUser: idx, ..WAVEHDR::default() }),
 			pcm:      vec![0; samples_per_buf].into_boxed_slice(),

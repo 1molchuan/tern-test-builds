@@ -66,6 +66,63 @@ pub(super) fn refocus(cx: &mut Cx<'_>) -> bool {
 	true
 }
 
+/// Sends the program, once its link is back, the drafts its editors kept
+/// while it was lost ([`View::set_offline`], [`kinds::editor::resend`]),
+/// and has those it now shows draw its text again.
+pub(super) fn send_unsent(cx: &mut Cx<'_>) {
+	if cx.st.host.offline {
+		return;
+	}
+	let mut fields = Vec::new();
+	for kind in [Kind::Editor, Kind::Input] {
+		fields.extend(
+			cx.st
+				.nodes
+				.entries_of_kind(kind)
+				.filter(|&(_, m)| kinds::editor::unsent(m))
+				.map(|(id, _)| id.clone()),
+		);
+	}
+	let now = cx.env.now;
+	for id in fields {
+		let Some(program) = cx.doc().get(&id).map(Node::text) else {
+			continue;
+		};
+		let Some(m) = cx.st.nodes.get_mut(&id) else {
+			continue;
+		};
+		if let Some(Value::Object(mut event)) = kinds::editor::resend(m, &id, program, now) {
+			event.insert("sf".into(), Value::String(cx.st.sf.clone()));
+			cx.st.out.push(Output::Event(Value::Object(event)));
+		}
+		if !kinds::editor::unsent(m) {
+			cx.st.editing.redraw.push(id);
+		}
+	}
+	cx.st.editing.waiting = [Kind::Editor, Kind::Input]
+		.into_iter()
+		.any(|kind| cx.st.nodes.of_kind(kind).any(kinds::editor::unsent));
+}
+
+/// Draws again the editors whose drawing changed here since the last sync
+/// ([`Editing::redraw`]); true when any did.
+pub(super) fn redraw_edited(cx: &mut Cx<'_>) -> bool {
+	let ids = std::mem::take(&mut cx.st.editing.redraw);
+	let mut changed = false;
+	for id in ids {
+		let Some(node) = cx.doc().get(&id) else {
+			continue;
+		};
+		let Some((key, mut m)) = cx.st.nodes.remove_entry(&id) else {
+			continue;
+		};
+		kinds::render(cx, node, &mut m, Pass::REDRAW);
+		cx.st.nodes.insert(key, m);
+		changed = true;
+	}
+	changed
+}
+
 /// Handles a new `reveal` request: lists scroll their own item; for a
 /// node in `main`, the work fold first shows the step holding it
 /// ([`fold::open`]), then a page scrolls its own `main` and the host scrolls

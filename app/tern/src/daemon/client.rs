@@ -25,7 +25,7 @@ use std::{
 	path::Path,
 	sync::{
 		Arc, Weak,
-		atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering},
 	},
 	time::Duration,
 };
@@ -105,7 +105,7 @@ pub use profile_session::ProfileSession;
 pub use screen_session::ScreenSession;
 use screen_session::Shown;
 pub(super) use shared::Shared;
-use shared::{Delivery, PaneLink, Pending};
+use shared::{Delivery, Offer, PaneLink, Pending};
 pub(super) use socket::*;
 pub use sqlite_session::SqliteSession;
 use sqlite_session::SqliteTrack;
@@ -2270,7 +2270,7 @@ impl Client {
 	/// Tells the daemon this window runs browser ops ([`Request::Browsers`]):
 	/// only then does it get [`Update::BrowserCall`]s.
 	pub fn offer_browsers(&self) {
-		self.shared.send(&Request::Browsers);
+		self.shared.offer(Offer::Browsers);
 	}
 
 	/// Runs the control-protocol command line `line` in the window showing
@@ -2296,21 +2296,21 @@ impl Client {
 	/// ([`Request::Controls`]): only then does it get
 	/// [`Update::ControlCall`]s.
 	pub fn take_controls(&self) {
-		self.shared.send(&Request::Controls);
+		self.shared.offer(Offer::Controls);
 	}
 
 	/// Tells the daemon this window starts Tern again when a restart asks
 	/// ([`Request::Relaunches`]): only then does it get
 	/// [`Update::Relaunch`].
 	pub fn offer_relaunch(&self) {
-		self.shared.send(&Request::Relaunches);
+		self.shared.offer(Offer::Relaunches);
 	}
 
 	/// Tells the daemon this window hosts the live audio of the panes it
 	/// shows ([`Request::LiveAudio`]): a desktop Tern on another machine
 	/// then gets [`Update::LiveCall`]s.
 	pub fn offer_live_audio(&self) {
-		self.shared.send(&Request::LiveAudio);
+		self.shared.offer(Offer::LiveAudio);
 	}
 
 	/// Answers query `op` of pane `pane`'s live audio call `call`
@@ -2587,7 +2587,7 @@ impl Client {
 	/// Tells the daemon this window takes relayed opens ([`Request::Opens`]):
 	/// only then does it get [`Update::OpenCall`]s.
 	pub fn take_opens(&self) {
-		self.shared.send(&Request::Opens);
+		self.shared.offer(Offer::Opens);
 	}
 
 	/// Answers the open the daemon relayed as call `call`

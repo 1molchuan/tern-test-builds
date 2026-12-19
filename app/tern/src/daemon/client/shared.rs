@@ -174,10 +174,57 @@ pub(super) struct ConnMeta {
 	/// for active.
 	#[cfg(native)]
 	pub(super) away:     AtomicBool,
+	/// What the window offered the daemon ([`Offer`] bits): said again to
+	/// each connection a reconnected link reaches, which keeps none of it.
+	pub(super) offers:   AtomicU8,
 	/// [`Panes::pull`]'s generation, stored under the panes lock whenever it
 	/// can change, so pane credit and the link's queue check it without
 	/// that lock.
 	pub(super) pull_gen: AtomicU64,
+}
+
+/// What a window offers to do for the daemon after its hello, which the
+/// daemon keeps for that connection only ([`Shared::offer`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum Offer {
+	/// Runs browser ops ([`Request::Browsers`]).
+	Browsers   = 1,
+	/// Runs relayed control lines ([`Request::Controls`]).
+	Controls   = 1 << 1,
+	/// Starts Tern again when a restart asks ([`Request::Relaunches`]).
+	Relaunches = 1 << 2,
+	/// Hosts the live audio of the panes it shows ([`Request::LiveAudio`]).
+	LiveAudio  = 1 << 3,
+	/// Takes relayed opens ([`Request::Opens`]).
+	Opens      = 1 << 4,
+}
+
+impl Offer {
+	/// Every offer, in the order a reconnected link says them again.
+	#[cfg(native)]
+	const ALL: [Self; 5] =
+		[Self::Browsers, Self::Controls, Self::Relaunches, Self::LiveAudio, Self::Opens];
+
+	/// The request that makes it.
+	const fn request(self) -> Request {
+		match self {
+			Self::Browsers => Request::Browsers,
+			Self::Controls => Request::Controls,
+			Self::Relaunches => Request::Relaunches,
+			Self::LiveAudio => Request::LiveAudio,
+			Self::Opens => Request::Opens,
+		}
+	}
+
+	/// The offers set in `bits` ([`ConnMeta::offers`]), in [`Offer::ALL`]'s
+	/// order.
+	#[cfg(native)]
+	fn of(bits: u8) -> impl Iterator<Item = Self> {
+		Self::ALL
+			.into_iter()
+			.filter(move |&offer| bits & offer as u8 != 0)
+	}
 }
 
 /// What the connection keeps of one pane.
@@ -376,6 +423,7 @@ impl Shared {
 				stalled: AtomicBool::new(false),
 				#[cfg(native)]
 				away: AtomicBool::new(false),
+				offers: AtomicU8::new(0),
 				pull_gen,
 			},
 			panes: PriorityMutex::new(panes),
@@ -1431,6 +1479,11 @@ impl Shared {
 		if self.level() >= wire::PUSH_LEVEL && self.meta.away.load(Ordering::Relaxed) {
 			self.send(&Request::Presence { active: false });
 		}
+		// Browser ops, relayed control lines and opens, restarts, a remote
+		// pane's live audio: the new connection hears none of them otherwise.
+		for offer in Offer::of(self.meta.offers.load(Ordering::Relaxed)) {
+			self.send(&offer.request());
+		}
 		let (trees, git, screens, procs, profiles, omps, notebooks, sqlites) = {
 			let mut subsystems = self.subsystems();
 			subsystems.sqlite_down = false;
@@ -1468,6 +1521,13 @@ impl Shared {
 			track.reconnect(self, id);
 		}
 		self.notify_all();
+	}
+
+	/// Offers `offer` to the daemon, and again to each connection a
+	/// reconnected link reaches ([`Shared::reconnected`]).
+	pub(super) fn offer(&self, offer: Offer) {
+		self.meta.offers.fetch_or(offer as u8, Ordering::Relaxed);
+		self.send(&offer.request());
 	}
 
 	/// Tells the daemon this window is focused and resends its sizes, which

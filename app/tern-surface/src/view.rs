@@ -1732,6 +1732,9 @@ pub struct Host {
 	/// timers, rates or streams ([`View::tick`]), and its composer edits
 	/// locally ([`View::local_draft`]).
 	pub(crate) hibernated: bool,
+	/// The link to the program is lost ([`View::set_offline`]): its editors
+	/// edit their drafts here until it is back.
+	pub(crate) offline:    bool,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
 	pub native_edit:       bool,
@@ -2109,6 +2112,14 @@ pub struct Editing {
 	/// Whether an internal widget handler mutated a hibernated composer draft
 	/// locally since the host last checked ([`View::take_local_draft_dirty`]).
 	pub(crate) local_draft_dirty: bool,
+	/// Editors whose drawing changed here since the last sync, which draws
+	/// them again: a draft edited while the program's link was lost, or one
+	/// the program now shows ([`View::set_offline`]).
+	pub(crate) redraw: Vec<String>,
+	/// An editor keeps a draft the program does not show yet: every sync
+	/// once the link is back sees to it until it settles
+	/// ([`kinds::editor::resend`]).
+	pub(crate) waiting: bool,
 }
 
 /// Pointer actions: each node's `actions` prop, and the actions waiting

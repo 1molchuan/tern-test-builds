@@ -140,6 +140,25 @@ pub fn windows_absolute(path: &str) -> Option<&str> {
 		.then(|| stencil_editor::file::drive_path(path))
 }
 
+/// `path`, a Windows path rooted at a drive or a server
+/// ([`windows_absolute`]), split into the folder holding its last name and
+/// that name, by Windows' rules on any machine (either separator), where
+/// [`Path`] on a Mac reads `C:\x\y.rs` as one name: `C:\x\y.rs` is
+/// (`C:\x`, `y.rs`), `C:\y.rs` is (`C:\`, `y.rs`). `None` for any other
+/// path, and for a root.
+pub fn windows_split(path: &str) -> Option<(&str, &str)> {
+	let sep = |c: char| c == '/' || c == '\\';
+	let (root, rest) = windows_root(path).filter(|(root, _)| !root.is_empty())?;
+	if rest.trim_matches(sep).is_empty() {
+		return None;
+	}
+	let path = stencil_editor::file::drive_path(path).trim_end_matches(sep);
+	let at = path.rfind(sep)?;
+	// The root keeps its separator: `C:` alone is the drive's current folder.
+	let dir = if at == root.len() { &path[..=at] } else { &path[..at] };
+	Some((dir, &path[at + 1..]))
+}
+
 /// `path` below directory `dir` (empty for `dir` itself), as written in
 /// `path`; `None` when it is not `dir` or inside it.
 ///
@@ -691,6 +710,22 @@ mod tests {
 		assert_eq!(at(r"\x\y", Path::new(r"D:\proj")), Path::new(r"D:\x\y"));
 		// `~` is still the home directory.
 		assert_eq!(at("~/notes.txt", cwd), Path::new("/home/me/notes.txt"));
+	}
+
+	#[test]
+	fn windows_paths_split_into_folder_and_name_on_any_machine() {
+		// A file a remote Windows host's hub names, seen from a Mac.
+		assert_eq!(windows_split(r"E:\imrik\src\main.rs"), Some((r"E:\imrik\src", "main.rs")));
+		assert_eq!(windows_split("E:/imrik/"), Some(("E:/", "imrik")));
+		assert_eq!(windows_split(r"C:\y.rs"), Some((r"C:\", "y.rs")));
+		assert_eq!(windows_split("/C:/Users/me/a.png"), Some(("C:/Users/me", "a.png")));
+		assert_eq!(windows_split(r"\\server\share\x\y"), Some((r"\\server\share\x", "y")));
+		assert_eq!(windows_split(r"\\server\share\y"), Some((r"\\server\share\", "y")));
+		// A root has no folder above it; other paths are not Windows'.
+		assert_eq!(windows_split(r"C:\"), None);
+		assert_eq!(windows_split(r"\\server\share"), None);
+		assert_eq!(windows_split("/home/me/a.rs"), None);
+		assert_eq!(windows_split(r"\x\y"), None);
 	}
 
 	#[test]

@@ -55,6 +55,10 @@ versions (`src/changelog.rs`).
 - **Find on page**: ⌘F (Ctrl+F or Ctrl+Shift+F on PC) opens the find bar over a browser block, with next and previous and a match count where the browser reports one
 - Drag a tab from one browser block onto another's tab strip or toolbar to move it there, with its history when both share website data
 
+#### Remote
+
+- Text typed into a remote chat while its host is unreachable stays in the composer, marked not sent, and goes exactly as shown once the host is back
+
 ### Changed
 
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did
@@ -162,6 +166,7 @@ versions (`src/changelog.rs`).
 - With Vulkan or OpenGL, Glass and Clear materials drew light grey instead of the dark theme
 - Tern stopped responding for several seconds while it installed an update and restarted
 - The session daemon could refuse every window, the tray and `tern` commands until restarted, offering to replace “an older Tern” that wasn't older
+- App sounds such as Clawdi's purrs crackled
 
 #### Remote
 
@@ -171,6 +176,10 @@ versions (`src/changelog.rs`).
 - Requests a remote host's access.toml doesn't forward could look successful to a page instead of failing
 - Opening or downloading a large file from a remote host could drop the connection
 - Seeking videos stored on a remote host in browser blocks could stall or drop the link
+- Remote chats could send less than the composer showed after a reconnect
+- Opening a `tern://omp` link that started Tern could select another chat instead of waiting for the session's host
+- After a reconnect, a remote host's programs lost this computer's microphone and speaker for live voice
+- The Files pane didn't follow a file opened from a remote Windows host, and its tab showed the whole path
 
 #### omp & agent chats
 

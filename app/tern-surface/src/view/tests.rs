@@ -8,8 +8,8 @@ use stencil_term::{
 use stencil_ui::{Document as UiDocument, EditCommand, ScrollBehavior, Tag, css::Property};
 
 use super::{
-	Chat, ChatWidth, DESIGN_FONT, EditOp, Env, FIT_SIGHT_READS, Hosts, Intro, Output, Place,
-	Settled, TAB_WIDTH, Tags, View, isolating, list_at_caret, spacing,
+	Chat, ChatWidth, DESIGN_FONT, EditOp, EditSent, Env, FIT_SIGHT_READS, Hosts, Intro, Output,
+	Place, Settled, TAB_WIDTH, Tags, View, isolating, list_at_caret, spacing,
 };
 use crate::LocalDraft;
 
@@ -328,6 +328,75 @@ fn a_hibernated_non_composer_field_leaves_keys_for_the_program() {
 		assert!(pane.view.edit(&mut pane.ui, EditOp::Insert("x")).is_none());
 		assert_eq!(pane.view.local_draft(&pane.ui).unwrap().text, "draft");
 	}
+}
+
+/// What a field expects the program to show when the link to it is lost
+/// (typing still on its way) and what is typed meanwhile is a draft: it
+/// draws, sends nothing while the link is down and makes a Return wait;
+/// once the link is back it goes as one `edit` replacing the program's
+/// text, again when an edit landing late moved that text on, until the
+/// program shows it: the text sent is the text shown.
+#[test]
+fn a_draft_typed_while_the_link_is_lost_is_what_the_program_gets() {
+	let mut pane = Keyboard::new();
+	pane
+		.screen
+		.feed(b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"t\",\"features\":[\"edit\",\"send\"]}\x1b\\");
+	let composer = |text: &str, cursor: usize| {
+		json!(["set","ed",{"text":text,"cursor":cursor}])
+	};
+	pane.frame(json!([
+		["add","dock","s1",null,{"id":"dock","k":"col","c":[
+			{"id":"col","k":"col","p":{"composerPart":"composer"},"c":[
+				{"id":"ed","k":"editor","p":{"text":"abc","cursor":3}}
+			]}
+		]}],
+		["focus","ed"]
+	]));
+	let edits = |pane: &mut Keyboard| -> Vec<Value> {
+		pane.view
+			.take()
+			.into_iter()
+			.filter_map(|out| match out {
+				Output::Event(ev) if ev["ev"] == "edit" => Some(ev),
+				_ => None,
+			})
+			.collect()
+	};
+	// Typed while the link still seemed up: it went, and is still on its way.
+	pane.view.sent(&mut pane.ui, EditSent::Text(" def"));
+	assert!(!pane.view.unsent());
+	pane.view.set_offline(true, pane.ui.now);
+	assert!(pane.view.unsent(), "what never reached the program is a draft");
+	pane.view.sent(&mut pane.ui, EditSent::Text(" ghi"));
+	pane.sync();
+	assert_eq!(
+		pane.view.local_draft(&pane.ui).map(|d| d.text).as_deref(),
+		Some("abc def ghi"),
+		"the draft draws"
+	);
+	assert!(edits(&mut pane).is_empty());
+
+	// Back over a new connection: the program lost " def" and still shows "abc".
+	pane.view.set_offline(false, pane.ui.now);
+	pane.sync();
+	let sent = edits(&mut pane);
+	assert_eq!(sent.len(), 1, "{sent:?}");
+	assert_eq!((&sent[0]["from"], &sent[0]["to"], &sent[0]["len"]), (&json!(0), &json!(3), &json!(3)));
+	assert_eq!(sent[0]["text"], "abc def ghi");
+	assert!(pane.view.unsent(), "a Return waits until the program shows it");
+	pane.sync();
+	assert!(edits(&mut pane).is_empty(), "the same text is not measured against twice");
+
+	// An edit sent before the link went lands late: the program dropped the
+	// one measured against "abc", so it goes again against what it shows.
+	pane.frame(json!([composer("abc def", 7)]));
+	let sent = edits(&mut pane);
+	assert_eq!(sent.len(), 1, "{sent:?}");
+	assert_eq!((&sent[0]["to"], &sent[0]["len"]), (&json!(7), &json!(7)));
+	pane.frame(json!([composer("abc def ghi", 11)]));
+	assert!(!pane.view.unsent(), "the program shows the draft");
+	assert!(edits(&mut pane).is_empty());
 }
 
 #[test]

@@ -1006,6 +1006,9 @@ impl Views {
 		cx: &Cx,
 		pane: &PaneCx<'_>,
 	) -> bool {
+		// The link to a remote program is lost: its fields keep what is typed
+		// as drafts until it is back ([`View::set_offline`]).
+		let offline = term.input_held();
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		let stand_in = surfaces.stand_in();
@@ -1113,6 +1116,7 @@ impl Views {
 			if let Some(why) = cx.look.hidden {
 				m.view.pace_hidden(why == Hidden::Warm);
 			}
+			m.view.set_offline(offline, ui.now);
 			// A stage draw and its clock can share the same application of
 			// the document. Each block retains its own revision: a changed
 			// sibling does not rebuild the environment for an idle view.
@@ -2045,6 +2049,12 @@ impl Views {
 	pub fn send_event(&mut self, term: &mut Terminal, event: Value) {
 		term.respond(|s| s.surface_event(&event));
 		self.hear(event);
+	}
+
+	/// Whether a view keeps a draft typed while the program's link was lost
+	/// that the program does not show yet ([`View::unsent`]).
+	pub fn unsent(&self) -> bool {
+		self.mounted.iter().any(|m| m.view.unsent())
 	}
 
 	/// Applies native editing `op` to the live view's focused editor

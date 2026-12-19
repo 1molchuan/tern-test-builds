@@ -7,9 +7,14 @@
 //! the pane it ran in, by its daemon's id, with its host by name when that
 //! is not this machine.
 //!
-//! The system hands Tern the link when it is opened later ([`open_url`]).
-//! Tern comes forward on the pane running that session, wherever its tab
-//! moved since: in this window, else (a session on this machine) in the one
+//! The system hands Tern the link when it is opened later ([`open_url`]),
+//! often as it launches Tern: the link then waits for what it names
+//! ([`open_held`]), this machine's daemon and, for a session on another
+//! host, that host's daemon attached with its panes listed, so the session
+//! the launch restores there does not stay in front; a host that cannot be
+//! reached says so. Tern comes forward on the pane running that session,
+//! wherever its tab moved since: in this window, else (a session on this
+//! machine) in the one
 //! the daemon says holds it, which a worker asks it to show
 //! ([`Show::Pane`]). Once no pane runs the session any more, it resumes in
 //! a new tab (`omp --resume`) in a session on its host, once the user
@@ -116,8 +121,9 @@ fn is_link(url: &str) -> bool {
 pub struct Lookups {
 	/// Each worker's answer, with the link it looked up.
 	asks: Vec<Receiver<(Link, Found)>>,
-	/// This machine's links that came while its daemon could still replace
-	/// the launch's tabs ([`open_held`]).
+	/// Links that came before what they name could show ([`open_held`]):
+	/// while this machine's daemon could still replace the launch's tabs,
+	/// or their host was on its way.
 	held: Vec<Link>,
 }
 
@@ -241,20 +247,19 @@ pub fn open_url(app: &mut Tern, url: &str) -> bool {
 }
 
 /// Brings Tern forward on the pane running `link`'s session, asks the
-/// daemon for it when this window holds none, else resumes it.
+/// daemon for it when this window holds none, else resumes it. A link
+/// whose session cannot show yet waits ([`open_held`]).
 fn open(app: &mut Tern, link: Link) {
+	// A launch's link comes before the window attached: neither the daemon,
+	// the tabs it keeps nor the hosts it reconnects were asked yet.
+	if !app.session.local_settled() {
+		app.desktop.session_links.held.push(link);
+		return;
+	}
 	let host = match &link.host {
-		// A launch's link comes before the window attached: neither the
-		// daemon nor the tabs it keeps were asked yet.
-		None if app.session.opening_daemon() => {
-			app.desktop.session_links.held.push(link);
-			return;
-		},
 		None => LOCAL,
 		Some(name) => {
-			if let Some(host) = app.session.hosts().iter().find(|h| h.name == *name) {
-				host.id
-			} else {
+			let Some(host) = app.session.hosts().iter().find(|h| h.name == *name) else {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
@@ -262,7 +267,25 @@ fn open(app: &mut Tern, link: Link) {
 					&tr!("stage.session_link.connect_to_it_in_this_window_then"),
 				);
 				return;
+			};
+			// Its sessions, the one the link names among them, show once its
+			// daemon attached and listed its panes: the session a relaunch
+			// shows there first must not stay in front.
+			if app.session.host_arriving(host.id) {
+				app.desktop.session_links.held.push(link);
+				return;
 			}
+			if host.link.client().is_none() {
+				let why = host.link.state.describe();
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&tr!("stage.session_link.couldn_t_reach", name = AsRef::<str>::as_ref(&name)),
+					&why,
+				);
+				return;
+			}
+			host.id
 		},
 	};
 	if let Some(id) = find(app, host, &link) {
@@ -277,14 +300,22 @@ fn open(app: &mut Tern, link: Link) {
 	resume(app, host, link.session.as_deref());
 }
 
-/// Follows the links [`open`] held back, once this machine's daemon
-/// settled.
+/// Follows the links [`open`] held back once this machine's daemon settled;
+/// a link to another host's session waits on until that host attached and
+/// listed its panes, or failed.
 pub(in crate::view) fn open_held(app: &mut Tern) {
 	if app.desktop.session_links.held.is_empty() || !app.session.local_settled() {
 		return;
 	}
-	for link in std::mem::take(&mut app.desktop.session_links.held) {
+	let held = std::mem::take(&mut app.desktop.session_links.held);
+	let count = held.len();
+	for link in held {
 		open(app, link);
+	}
+	// Only a link that went somewhere changed what shows; one still waiting
+	// asks for no frame.
+	if app.desktop.session_links.held.len() < count {
+		app.render();
 	}
 }
 

@@ -44430,6 +44430,9 @@ vi = "Không tìm thấy phiên"
 zh-Hans = "找不到会话"
 zh-Hant = "找不到工作階段"
 
+[stage.session_link.couldn_t_reach]
+en = "Couldn't reach {name}"
+
 [stage.session_link.couldn_t_resume_the_session]
 en = "Couldn't resume the session"
 ar = "تعذّر استئناف الجلسة"

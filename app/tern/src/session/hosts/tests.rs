@@ -126,6 +126,23 @@ fn a_host_is_arriving_only_while_it_first_connects() {
 	assert!(s.arriving().is_none(), "it gave up");
 }
 
+/// A link to a session on a host waits while the host is on its way,
+/// waiting for its key to be verified included, and stops waiting once
+/// it failed: a host that never attached has nothing to show.
+#[test]
+#[cfg(native)]
+fn a_link_waits_for_a_host_only_while_it_is_on_its_way() {
+	let mut s =
+		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+	let host = s.stage_host("me@example.com").expect("a host");
+	assert!(s.host_arriving(host), "connecting");
+	s.set_host_state(host, HostState::Verify(String::from("SHA256:abc")));
+	assert!(s.host_arriving(host), "its key waits for the user");
+	s.set_host_state(host, HostState::Failed(String::from("timed out")));
+	assert!(!s.host_arriving(host), "it gave up");
+	assert!(!s.host_arriving(LOCAL), "this machine is no host on its way");
+}
+
 /// Moving a host reorders the window's hosts and the hosts file alike;
 /// the ends and this machine stay put, and disconnecting keeps it saved.
 #[test]
