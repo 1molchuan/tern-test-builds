@@ -1107,6 +1107,111 @@ fn each_window_key_keeps_and_relays_its_own_structure() {
 }
 
 #[test]
+fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
+	let hello = |window: &str, fresh: bool| Request::Hello {
+		version: wire::VERSION,
+		identity: None,
+		kind: ClientKind::Window,
+		window: window.to_owned(),
+		fresh,
+		every: false,
+	};
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let window = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello("2", false)));
+	heard(&window);
+	// Every block closed, the sessions its user kept (Close empty sessions
+	// off, or locked) stay until closed.
+	let several = r#"{"panes":[],"spaces":[{"id":1,"name":"main"},{"id":2,"name":"ledger"}]}"#;
+	daemon.note(Note::Request(1, Request::Layout(several.to_owned())));
+	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(several));
+	let locked = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger","locked":true}]}"#;
+	daemon.note(Note::Request(1, Request::Layout(locked.to_owned())));
+	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(locked));
+	// Its window quits; the daemon idles out saving what it keeps, and the
+	// next one gives it to the next launch.
+	daemon.note(Note::Gone(1));
+	let saved = daemon.state().expect("a structure to save");
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut next = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	next.restore(saved);
+	let launch = join(&mut next, 1);
+	next.note(Note::Request(1, hello("", true)));
+	match &heard(&launch)[..] {
+		[Reply::Welcome { layout, .. }, ..] => assert_eq!(layout.as_deref(), Some(locked)),
+		other => panic!("no welcome: {other:?}"),
+	}
+	// One empty session nobody locked is a window whose blocks are all
+	// closed: it goes.
+	next.note(Note::Request(
+		1,
+		Request::Layout(String::from(r#"{"panes":[],"spaces":[{"id":2,"name":"ledger"}]}"#)),
+	));
+	assert!(!next.windows.layouts.contains_key("2"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_folder_is_missing_waits_for_it_instead_of_resuming_elsewhere() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let folder = dir.path().join("checkout");
+	let session = dir.path().join("chat.jsonl");
+	std::fs::write(&session, "").expect("a session file");
+	let saved = PaneState {
+		pane:               7,
+		program:            String::from("/bin/sh"),
+		args:               vec![String::from("-c"), String::from("omp")],
+		omp_session_file:   Some(session.to_string_lossy().into_owned()),
+		acp_session:        None,
+		command:            None,
+		cut_off:            false,
+		resume:             Vec::new(),
+		saved_at_ms:        None,
+		cwd:                folder.to_string_lossy().into_owned(),
+		width:              0,
+		height:             0,
+		identity:           Identity::local(),
+		cols:               80,
+		rows:               24,
+		exited:             None,
+		keep_open:          false,
+		prompt:             None,
+		screen:             Bytes::new(),
+		history:            Bytes::new(),
+		plugin:             None,
+		limits:             None,
+		hibernated:         false,
+		keep_awake:         false,
+		hibernate_snapshot: None,
+		hibernate_draft:    None,
+	};
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	daemon
+		.windows
+		.layouts
+		.insert(String::new(), String::from(r#"{"panes":[{"id":7}]}"#));
+	// Its folder is not there (an unmounted drive or checkout): a login
+	// shell at home stands in, and the chat is saved as it was kept.
+	assert!(daemon.restore_pane(saved.clone(), String::new()), "a login shell in its place");
+	assert!(!daemon.panes[&7].args.iter().any(|arg| arg.contains("--resume")));
+	assert_ne!(daemon.panes[&7].cwd, folder);
+	assert_eq!(daemon.state().expect("a state").panes, [saved.clone()]);
+	daemon.resume_awaiting();
+	assert!(daemon.saves.awaiting.contains_key(&7), "still waiting");
+	// The folder is back: the chat resumes there, in the same pane.
+	std::fs::create_dir(&folder).expect("the folder back");
+	daemon.resume_awaiting();
+	assert!(daemon.saves.awaiting.is_empty());
+	let pane = &daemon.panes[&7];
+	assert_eq!(pane.instance, 2);
+	assert_eq!(pane.cwd, folder);
+	assert!(pane.args.iter().any(|arg| arg.contains("--resume")), "{:?}", pane.args);
+	assert_ne!(daemon.state().expect("a state").panes, [saved]);
+}
+
+#[test]
 fn a_script_edit_goes_in_only_over_the_structure_it_was_made_from() {
 	let (_wakeup, notes) = channel().expect("channel");
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);

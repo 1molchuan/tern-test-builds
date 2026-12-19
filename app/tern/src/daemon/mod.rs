@@ -10,8 +10,10 @@
 //! bundle: a process a window spawned would keep Tern in the Dock as
 //! "Running in Background" once Tern quit (one a window spawned, by an
 //! older build or while the agent was off, moves under the agent when the
-//! window restarts it: [`client::Client::restart_local`]). With Settings ›
-//! Sessions › Start at login on, the system starts it at login too
+//! window restarts it: [`client::Client::restart_local`]). On Linux it
+//! leaves the systemd unit a desktop launched the window in for a scope of
+//! its own as it starts (`scope`), so that unit ends with the window. With
+//! Settings › Sessions › Start at login on, the system starts it at login too
 //! ([`LOGIN`]), with no window, so what it kept comes back on its own. It
 //! exits once
 //! no window is attached and no program is left running (seconds later, or
@@ -104,6 +106,11 @@
 //! `--restore`); otherwise an agent pane whose session file is still there runs
 //! its command again with `--resume`, and every other pane starts a login shell
 //! that reopens its chat or restartable command at its first prompt.
+//! A program whose directory is not there (an unmounted drive or checkout)
+//! runs nowhere else: a login shell at home stands in, saying so, and the
+//! pane is saved as it was kept until the directory is back, when its
+//! program starts there in its place (`server::persist`); a command its
+//! user runs in that shell keeps the shell instead.
 //! It offers each saved structure to the next window of its key, the login
 //! shells marked restored.
 //!
@@ -744,6 +751,8 @@ mod relay;
 pub mod remote;
 #[cfg(unix)]
 mod rescue;
+#[cfg(target_os = "linux")]
+mod scope;
 #[cfg(native)]
 pub mod script;
 #[cfg(native)]

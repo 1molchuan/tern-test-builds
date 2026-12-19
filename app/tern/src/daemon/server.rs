@@ -744,6 +744,12 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		return Ok(None);
 	};
 	tracing::info!(path = %socket.display(), handed = handoff.is_some(), "daemon started");
+	// The unit a desktop launched the window in is the window's: the daemon
+	// leaves it before it starts any program (tern-sdk#657).
+	#[cfg(target_os = "linux")]
+	if process {
+		super::scope::leave_launcher();
+	}
 	#[cfg(unix)]
 	if process {
 		stencil_login::env::warm();
@@ -1114,6 +1120,7 @@ impl Daemon {
 				relaid_at: None,
 				retire_snapshots: Vec::new(),
 				retained_snapshots: std::collections::HashSet::new(),
+				awaiting: HashMap::new(),
 			},
 			life: Lifecycle {
 				idle_since:        None,
@@ -2054,6 +2061,7 @@ impl Daemon {
 			}
 		}
 		self.check_resumes();
+		self.resume_awaiting();
 		self.tmux_sweep();
 	}
 

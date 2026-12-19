@@ -9,6 +9,7 @@ use std::{
 	ffi::c_void,
 	mem::ManuallyDrop,
 	ptr,
+	time::Duration,
 };
 
 use objc2::{MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject, sel};
@@ -19,11 +20,16 @@ use objc2_app_kit::{
 	NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
 	NSWorkspaceWillSleepNotification,
 };
+use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{
 	MainThreadMarker, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
 	NSNotificationSuspensionBehavior, NSObject, NSObjectProtocol, NSProcessInfo, NSRect, NSSize,
 	NSString, ns_string,
+};
+use objc2_io_kit::{
+	IOObjectRelease, IORegistryEntryCreateCFProperty, IOServiceGetMatchingService,
+	IOServiceMatching, kIOMainPortDefault,
 };
 use stencil_color::Rgba;
 
@@ -251,6 +257,35 @@ pub fn idle_seconds() -> f64 {
 		CGEventSourceStateID::CombinedSessionState,
 		CGEventType(!0),
 	)
+}
+
+/// How long ago the last keyboard, mouse or trackpad input reached the HID
+/// system: its `HIDIdleTime` in the `IORegistry`.
+///
+/// Unlike [`idle_seconds`] it never contacts the window server. A process
+/// without windows running the app's executable (Tern's session daemon)
+/// that does checks in with Launch Services as the app: macOS then sends
+/// the app's launches to it and lists it as not responding, as it never
+/// handles window server events. `None` when the registry has no HID
+/// system or the property does not read.
+pub fn hid_idle() -> Option<Duration> {
+	// SAFETY: the class name is NUL-terminated.
+	let matching = unsafe { IOServiceMatching(c"IOHIDSystem".as_ptr()) }?;
+	// SAFETY: a mutable dictionary is a dictionary.
+	let matching: CFRetained<CFDictionary> = unsafe { CFRetained::cast_unchecked(matching) };
+	// SAFETY: the call consumes `matching`; the service it returns is
+	// released below.
+	let service = unsafe { IOServiceGetMatchingService(kIOMainPortDefault, Some(matching)) };
+	if service == 0 {
+		return None;
+	}
+	let key = CFString::from_static_str("HIDIdleTime");
+	// SAFETY: `service` is a registry entry; `key` and the default allocator
+	// are valid.
+	let value = unsafe { IORegistryEntryCreateCFProperty(service, Some(&key), None, 0) };
+	IOObjectRelease(service);
+	let nanos = value?.downcast::<CFNumber>().ok()?.as_i64()?;
+	u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
 
 /// `NSColor.controlAccentColor` in sRGB.

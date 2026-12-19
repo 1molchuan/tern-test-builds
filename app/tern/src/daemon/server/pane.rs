@@ -338,6 +338,9 @@ impl Daemon {
 		self.live_dropped(pane);
 		let mut dropped = self.panes.remove(&pane);
 		self.sleep_states.remove(&pane);
+		// A start in its place (a restart, a pane waiting for its folder
+		// starting its program) or a close ends its wait.
+		self.saves.awaiting.remove(&pane);
 		if let Some(pending) = dropped.as_mut().and_then(|p| p.sleep.take_pending()) {
 			self.resolve_input(pane, pending, Some("Input rejected: the pane closed or restarted"));
 		}

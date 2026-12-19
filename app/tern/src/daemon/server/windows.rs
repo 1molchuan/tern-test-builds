@@ -286,6 +286,25 @@ pub(super) fn shows_remote(layout: &str) -> bool {
 		.is_ok_and(|value| value.get("shown").is_some_and(|shown| !shown.is_null()))
 }
 
+/// Whether structure `layout` holds sessions its user kept without any
+/// block in them (`crate::session::attach::SavedSpace`): more than one
+/// (Close empty sessions is off), or one that is locked or has a note. A
+/// window that closed its last block keeps one empty session and none of
+/// that.
+pub(super) fn keeps_sessions(layout: &str) -> bool {
+	let Ok(value) = serde_json::from_str::<serde_json::Value>(layout) else {
+		return false;
+	};
+	let Some(spaces) = value.get("spaces").and_then(serde_json::Value::as_array) else {
+		return false;
+	};
+	spaces.len() > 1
+		|| spaces.iter().any(|space| {
+			space.get("locked").and_then(serde_json::Value::as_bool) == Some(true)
+				|| space.get("note").is_some_and(|note| !note.is_null())
+		})
+}
+
 /// The first window's structure `layout` with `"windows"`: the keys of
 /// the other windows whose structures no window shows, for it to open
 /// (`crate::session::attach::Structure::windows`). Without any, or when
@@ -880,9 +899,11 @@ impl Daemon {
 		let named = pane_ids(&json);
 		// Another window whose blocks are all closed is forgotten
 		// (no launch reopens it); the first window's stays, as does one
-		// showing a remote host's session: its sessions are there, and it
-		// reopens to show them again.
-		let kept = !named.is_empty() || window.is_empty() || shows_remote(&json);
+		// showing a remote host's session (its sessions are there, and it
+		// reopens to show them again) and one holding sessions its user
+		// kept empty (tern-sdk#656): only closing them ends them.
+		let kept =
+			!named.is_empty() || window.is_empty() || shows_remote(&json) || keeps_sessions(&json);
 		let revision = if kept {
 			self.windows.revise(&window)
 		} else {

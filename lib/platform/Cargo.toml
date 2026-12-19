@@ -126,6 +126,8 @@ objc2-core-media = { workspace = true, optional = true, features = [
 	"objc2-core-audio-types",
 ] }
 objc2-foundation.workspace = true
+# The HID system's idle time a windowless process reads (`mac::hid_idle`).
+objc2-io-kit.workspace = true
 objc2-io-surface = { workspace = true, optional = true }
 objc2-quartz-core.workspace = true
 objc2-screen-capture-kit = { workspace = true, optional = true }

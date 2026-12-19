@@ -20,6 +20,36 @@ pub(super) struct Restart {
 	pub(super) resume_file: Option<PathBuf>,
 }
 
+impl Restart {
+	/// Whether it runs the pane's program again rather than a bare shell.
+	const fn resumes(&self) -> bool {
+		self.relaunched || self.typed.is_some() || self.resume_file.is_some()
+	}
+}
+
+/// A restored pane whose program's folder was not there
+/// ([`Daemon::restore_pane`]; an unmounted network drive or checkout): a
+/// login shell at home stands in for the program until the folder is back
+/// ([`Daemon::resume_awaiting`]), rather than the program running anywhere
+/// else or not at all.
+pub(super) struct Awaiting {
+	/// The folder its program starts in.
+	pub(super) dir:   PathBuf,
+	/// The pane as the state file kept it, which it keeps saving while it
+	/// waits: a daemon starting meanwhile waits again.
+	pub(super) saved: PaneState,
+}
+
+/// The folder `cwd` (a restart's: empty or `~` for the start folder) names
+/// when it is not there now.
+fn unavailable(cwd: &str) -> Option<PathBuf> {
+	if cwd.is_empty() || cwd == "~" {
+		return None;
+	}
+	let dir = expand_home(cwd);
+	(!dir.is_dir()).then_some(dir)
+}
+
 /// The state file and when the state last went into it.
 pub(super) struct Saves {
 	/// The state file.
@@ -43,6 +73,8 @@ pub(super) struct Saves {
 	/// Cold snapshot filenames retained from GC after failed or panicked
 	/// pane restores.
 	pub(super) retained_snapshots: std::collections::HashSet<String>,
+	/// Restored panes waiting for their program's folder, by pane.
+	pub(super) awaiting:           HashMap<u64, Awaiting>,
 }
 
 impl Saves {
@@ -152,6 +184,8 @@ impl Daemon {
 			return;
 		}
 		self.saves.hold();
+		// A pane waiting for its folder saves as it was kept.
+		let awaiting = &self.saves.awaiting;
 		let live_ids: Vec<u64> = self
 			.panes
 			.iter()
@@ -167,7 +201,10 @@ impl Daemon {
 			.map(|(&pane, p)| {
 				p.state_dirty = false;
 				p.persisted = true;
-				Self::snapshot_pane(pane, p, state::PANE_HISTORY_CAP)
+				awaiting.get(&pane).map_or_else(
+					|| Self::snapshot_pane(pane, p, state::PANE_HISTORY_CAP),
+					|waiting| waiting.saved.clone(),
+				)
 			})
 			.collect();
 		let retire = std::mem::take(&mut self.saves.retire_snapshots);
@@ -195,7 +232,14 @@ impl Daemon {
 	pub(super) fn state(&mut self) -> Option<State> {
 		if !self.windows.layouts.is_empty() {
 			self.saves.hold();
-			return Some(self.snapshot(state::PANE_HISTORY_CAP));
+			let mut kept = self.snapshot(state::PANE_HISTORY_CAP);
+			// A pane waiting for its folder is kept as it was.
+			for pane in &mut kept.panes {
+				if let Some(waiting) = self.saves.awaiting.get(&pane.pane) {
+					pane.clone_from(&waiting.saved);
+				}
+			}
+			return Some(kept);
 		}
 		self.saves.release().then(|| State {
 			next_block: self.windows.next_block,
@@ -408,7 +452,27 @@ impl Daemon {
 			),
 		);
 		let running = pane.cut_off || seed.as_ref().is_some_and(|s| s.running);
-		let restart = self.restart_plan(&pane, running);
+		let mut restart = self.restart_plan(&pane, running);
+		// Its program runs again in its own folder or nowhere: while that is
+		// not there, a login shell at home stands in for it.
+		let awaits = restart
+			.resumes()
+			.then(|| unavailable(&restart.cwd))
+			.flatten()
+			.map(|dir| Awaiting { dir, saved: pane.clone() });
+		if awaits.is_some() {
+			if let Some(path) = restart.resume_file.take() {
+				let _ = std::fs::remove_file(path);
+			}
+			restart = Restart {
+				program:     pane.program.clone(),
+				args:        profile::login_args(&pane.program),
+				cwd:         crate::session::home_dir().to_string_lossy().into_owned(),
+				relaunched:  false,
+				typed:       None,
+				resume_file: None,
+			};
+		}
 		let relaunched = restart.relaunched;
 		// Its program, arguments and folder are the restart's.
 		let spawn = Spawn {
@@ -451,8 +515,68 @@ impl Daemon {
 					screen.feed(format!("\x1b]2;{title}\x07").as_bytes());
 				}
 			}
+			if let Some(waiting) = &awaits {
+				let notice = stencil_i18n::tr!(
+					"daemon.server_persist.waiting_for_folder",
+					folder = waiting.dir.display().to_string(),
+				);
+				let screen = p.term.screen_mut();
+				screen.feed(format!("\r\n\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+			}
+		}
+		if let Some(waiting) = awaits {
+			tracing::info!(
+				id = pane.pane,
+				dir = %waiting.dir.display(),
+				"pane waits for its folder to start its program"
+			);
+			self.saves.awaiting.insert(pane.pane, waiting);
 		}
 		!relaunched
+	}
+
+	/// Starts each pane waiting for its folder ([`Awaiting`]) again as it
+	/// was kept once the folder is back, in place of the login shell standing
+	/// in for it; one whose user ran a command in that shell (or that ended)
+	/// keeps the shell, and waits no more.
+	pub(super) fn resume_awaiting(&mut self) {
+		if self.saves.awaiting.is_empty() {
+			return;
+		}
+		let ids: Vec<u64> = self.saves.awaiting.keys().copied().collect();
+		for id in ids {
+			let (taken, window) = match self.panes.get(&id) {
+				Some(p) => {
+					let taken = p.running.is_some() || p.cut_off.is_some() || p.exited.is_some();
+					(taken, p.window.clone())
+				},
+				None => (true, String::new()),
+			};
+			if taken {
+				self.saves.awaiting.remove(&id);
+				if let Some(p) = self.panes.get_mut(&id) {
+					p.state_dirty = true;
+					self.saves.dirty = true;
+				}
+				continue;
+			}
+			if !self.saves.awaiting.get(&id).is_some_and(|waiting| waiting.dir.is_dir()) {
+				continue;
+			}
+			let Some(waiting) = self.saves.awaiting.remove(&id) else {
+				continue;
+			};
+			tracing::info!(
+				id,
+				dir = %waiting.dir.display(),
+				"folder back: pane's program starts again"
+			);
+			self.restore_pane(waiting.saved, window);
+			if let Some(p) = self.panes.get_mut(&id) {
+				p.state_dirty = true;
+			}
+			self.saves.dirty = true;
+		}
 	}
 
 	/// How saved pane `pane` starts again: as [`Self::plan_launch`] says,

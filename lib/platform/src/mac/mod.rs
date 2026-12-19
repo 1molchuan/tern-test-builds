@@ -111,7 +111,7 @@ pub use host::{Host, Proxy, Window};
 pub use keyboard::keyboard_layout;
 use objc2::{ClassType as _, msg_send, rc::Retained};
 use objc2_foundation::NSBundle;
-pub use system::idle_seconds;
+pub use system::{hid_idle, idle_seconds};
 #[cfg(feature = "webview")]
 pub use webstore::proxies as web_proxies;
 pub use window::run;

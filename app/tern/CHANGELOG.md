@@ -122,6 +122,8 @@ versions (`src/changelog.rs`).
 - AI usage widgets left out a monthly (30d) limit beside the 5h and 7d limits, and their time to reset froze without a Clock widget
 - Settings › General › Updates described the Off state under the Update automatically switches while they were on
 - Performance reports on Linux and Windows counted normal 60 Hz frames as dropped
+- Empty sessions you keep (Close empty sessions off, or locked) could vanish after you quit Tern
+- An agent chat or program whose folder wasn't available when Tern restored it (an unmounted drive or checkout) started elsewhere or was lost; it now waits for the folder and resumes there
 
 #### Linux
 
@@ -133,6 +135,7 @@ versions (`src/changelog.rs`).
 - Tern could freeze for seconds while presenting frames with software Vulkan (llvmpipe), or while OpenGL compiled glass and filter effects on first use
 - With many panes open on NVIDIA GPUs, Tern could stall and use gigabytes of video memory
 - Windows fully covered by others on X11 kept drawing in the background
+- Closing Tern left the desktop's Tern launch unit running with your sessions inside
 
 #### iOS & Android
 

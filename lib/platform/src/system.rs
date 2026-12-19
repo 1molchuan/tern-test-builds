@@ -24,19 +24,31 @@ use crate::{Clipboard, ClipboardData, Host, Rect};
 ///
 /// It is [`Host::idle_seconds`] for a process without a window to ask
 /// through: Tern's session daemon, which pushes nothing to a phone while its
-/// user is at the machine.
+/// user is at the machine. On macOS it asks the HID system, never the window
+/// server: a windowless process running the app's executable that contacts
+/// the window server checks in with Launch Services as the app, which then
+/// sends the app's launches to it and lists it as not responding.
 ///
 /// `None` where the system tells no such process: on Linux the display
 /// server tells its clients only, and phones and browsers tell nobody.
 #[must_use]
+#[cfg_attr(
+	not(any(target_os = "macos", windows)),
+	expect(clippy::missing_const_for_fn, reason = "the macOS and Windows bodies ask the system")
+)]
 pub fn user_idle() -> Option<Duration> {
 	#[cfg(target_os = "macos")]
-	let seconds = Some(crate::mac::idle_seconds());
+	{
+		crate::mac::hid_idle()
+	}
 	#[cfg(windows)]
-	let seconds = crate::win::idle_seconds();
+	{
+		crate::win::idle_seconds().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+	}
 	#[cfg(not(any(target_os = "macos", windows)))]
-	let seconds = None::<f64>;
-	seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+	{
+		None
+	}
 }
 
 /// An action's label naming the system's file manager.
