@@ -571,7 +571,7 @@ fn with<R>(
 	hook: impl FnOnce(&mut dyn ElementExtension, &mut Document) -> R,
 ) -> R {
 	let mut extension = std::mem::replace(&mut doc.extensions.slots[i], Box::new(Vacant));
-	let out = hook(&mut *extension, doc);
+	let out = crate::style::extension_hook(doc, |doc| hook(&mut *extension, doc));
 	let extensions = &mut doc.extensions;
 	if extension.reaches() {
 		extensions.reach |= 1 << i;

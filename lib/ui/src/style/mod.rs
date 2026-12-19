@@ -753,7 +753,8 @@ const SELECTION_PRUNE_MIN: usize = 64;
 pub struct Styles {
 	/// Something needs restyling (set by [`Document::mark_style`] and friends).
 	pub dirty: bool,
-	/// A style walk is running ([`Styles::scopes_settled`]).
+	/// A style walk is running outside an extension hook
+	/// ([`Styles::scopes_settled`]).
 	walking: bool,
 	/// Rules by subject feature.
 	index: RuleIndex,
@@ -934,9 +935,10 @@ impl Styles {
 
 	/// Whether the scope state memoized since the walk began still holds
 	/// ([`conditions::ScopeCache`]): no mutation is pending, or a walk is
-	/// running. The walk's own marks (generated children, which no selector
-	/// sees, retimed animations) leave every element's matches as they were,
-	/// so they must not send each later element up all its ancestors again.
+	/// running outside a hook. The walk's own marks (generated children, which
+	/// no selector sees, retimed animations) leave every element's matches as
+	/// they were, so they must not send each later element up all its ancestors
+	/// again.
 	pub(super) const fn scopes_settled(&self) -> bool {
 		self.walking || !self.dirty
 	}
@@ -1441,6 +1443,23 @@ impl std::ops::Deref for Cascaded {
 /// what changed.
 pub(crate) fn restyle(doc: &mut Document) {
 	restyle_for(doc, None);
+}
+
+/// A hook can mutate the tree and probe the cascade before returning. Suspend
+/// the walk's exception for pending marks ([`Styles::scopes_settled`]) and
+/// discard stale ancestor state before the walk resumes.
+pub(crate) fn extension_hook<R>(doc: &mut Document, hook: impl FnOnce(&mut Document) -> R) -> R {
+	if !doc.styles.walking {
+		return hook(doc);
+	}
+	let generation = doc.generation();
+	doc.styles.walking = false;
+	let result = hook(doc);
+	doc.styles.walking = true;
+	if doc.generation() != generation {
+		doc.styles.index.clear_scope_cache();
+	}
+	result
 }
 
 /// Takes and prepares the reusable cascade state for either kind of walk.
@@ -4087,13 +4106,7 @@ fn finalize(
 			doc.bump();
 		}
 	}
-	let generation = doc.generation();
 	crate::extension::style_changed(doc, node, &computed);
-	if doc.generation() != generation {
-		// An extension changed the document: the rest of the walk matches
-		// what it left ([`Styles::scopes_settled`]).
-		doc.styles.index.clear_scope_cache();
-	}
 	let skippable = |s: &ComputedStyle| {
 		s.keyword(Property::ContentVisibility)
 			.filter(|&k| k != Keyword::Visible)

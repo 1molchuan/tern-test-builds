@@ -818,6 +818,50 @@ mod tests {
 	}
 
 	#[test]
+	fn a_style_hook_can_inspect_a_scope_it_just_opened() {
+		use crate::{ComputedStyle, ElementExtension, ExtensionDesc, Interest, register_extension};
+
+		struct Probe(Cascade);
+		impl ElementExtension for Probe {
+			fn style_changed(
+				&mut self,
+				doc: &mut Document,
+				node: NodeId,
+				_style: &ComputedStyle,
+			) -> Interest {
+				doc.add_class(doc.parent(node).unwrap(), "region");
+				self.0 = doc.cascade(node);
+				Interest::Ignore
+			}
+		}
+
+		let id = register_extension(ExtensionDesc {
+			name:       "test-scope-probe",
+			properties: Vec::new(),
+			paints:     None,
+			transforms: None,
+			prepare:    None,
+			finish:     None,
+			create:     |_| Box::new(Probe(Cascade::default())),
+		});
+		let mut doc = doc_with("@scope (.region) { .leaf { width: 17px } }");
+		let body = doc.body();
+		let parent = el(&mut doc, body, Tag::Div, "");
+		let leaf = el(&mut doc, parent, Tag::Div, "leaf");
+		let next = el(&mut doc, parent, Tag::Span, "leaf");
+		doc.track_extension(id, leaf);
+		restyle(&mut doc);
+
+		let rules = statuses(&doc.extension::<Probe>(id).unwrap().0);
+		assert!(rules.contains(&(".leaf".into(), "width".into(), DeclStatus::Applied)), "{rules:?}");
+		// The rest of this walk must see the new scope as well.
+		assert_eq!(
+			doc.node(next).style.computed.get(Property::Width),
+			&Value::Length(css::Length::Px(17.0))
+		);
+	}
+
+	#[test]
 	fn ancestors_contribute_only_what_reaches_the_element() {
 		let mut doc = doc_with(
 			".outer{color:rgb(1,0,0); font-size:20px; --v:1} .inner{color:rgb(2,0,0); width:10px; \
