@@ -152,6 +152,9 @@ impl MathBox {
 					let bounds = font.bounds(glyph);
 					(x + bounds.x_min * scale, x + bounds.x_max * scale)
 				},
+				Item::Fallback { ref outline, x, scale, .. } => {
+					(x + outline.bounds.x_min * scale, x + outline.bounds.x_max * scale)
+				},
 				Item::Rule { rect, .. } | Item::Background { rect, .. } => (rect.x, rect.x + rect.w),
 				Item::Frame { rect, stroke, .. } => {
 					(rect.x - stroke / 2.0, rect.x + rect.w + stroke / 2.0)
