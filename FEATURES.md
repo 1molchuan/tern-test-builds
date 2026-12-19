@@ -522,15 +522,15 @@ Built on maintained libraries, with the integration here: Mermaid layout by merm
 
 ## Performance
 
-[`tools/ui-bench/README.md`](tools/ui-bench/README.md) compares StencilKit, Electron, GPUI and Rune rendering the same pages.
+[`bench/perf/README.md`](bench/perf/README.md) compares StencilKit, Electron, GPUI and Rune rendering the same pages.
 
 With vsync off, StencilKit had the lowest median CPU time per frame in all five animated cases on both machines. It had the highest median throughput in all five on Linux (RTX 5070) and four on macOS (M4 Max). Electron and GPUI scrolled the virtualized list faster on macOS. Rune launched fastest on both machines and used the least memory on Linux.
 
-The [results](tools/ui-bench/README.md#results) combine the full comparison with later StencilKit measurements for virtual scrolling, text reflow and grid updates. The Mac was under heavier load during those later runs.
+The [results](bench/perf/README.md#results) combine the full comparison with later StencilKit measurements for virtual scrolling, text reflow and grid updates. The Mac was under heavier load during those later runs.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="tools/ui-bench/results/charts/cpu-dark.svg">
-  <img alt="CPU time per frame and frames per second with vsync off in five animated cases for StencilKit, Electron, GPUI and Rune" src="tools/ui-bench/results/charts/cpu-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="bench/perf/results/charts/cpu-dark.svg">
+  <img alt="CPU time per frame and frames per second with vsync off in five animated cases for StencilKit, Electron, GPUI and Rune" src="bench/perf/results/charts/cpu-light.svg">
 </picture>
 
 The repository also carries the benchmarks Tern is measured with:

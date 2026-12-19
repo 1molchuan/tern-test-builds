@@ -20,11 +20,13 @@ __pycache__/
 
 # Rust (Cargo workspace at the root)
 /target/
-/tools/ui-bench/gpui/target/
-/tools/ui-bench/rune/target/
-/tools/ui-agent-bench/results/*/*
-!/tools/ui-agent-bench/results/*/result.json
-!/tools/ui-agent-bench/results/*/report.md
+/bench/target/
+/bench/perf/gpui/target/
+/bench/perf/rune/target/
+/bench/friend/results/*/*
+!/bench/friend/results/*/result.json
+!/bench/friend/results/*/report.md
+!/bench/friend/results/charts/*
 **/*.rs.bk
 
 # Logs

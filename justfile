@@ -447,57 +447,66 @@ tern-icons:
 # UI bench
 # ---------------------------------------------------------------------------
 
-# Release-build the four ui-bench apps (tools/ui-bench: StencilKit, GPUI, Rune, Electron) on Linux.
+# Release-build the four ui-bench apps (bench/perf: StencilKit, GPUI, Rune, Electron) on Linux.
 # The environment overrides outrank a machine's ~/.cargo/config.toml (xeon's sets release
 # `lto = false` and `incremental = true`), so the Rust apps build with thin LTO and no incremental;
 # the repo's .cargo/config.toml adds force-frame-pointers to all three.
 [group('bench')]
 [linux]
 ui-bench-build:
-    CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release -p ui-bench
-    cd tools/ui-bench/gpui && ./unthrottle.sh && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
-    cd tools/ui-bench/rune && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
-    cd tools/ui-bench/electron && bun install --frozen-lockfile
+    cd bench && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd bench/perf/gpui && ./unthrottle.sh && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd bench/perf/rune && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd bench/perf/electron && bun install --frozen-lockfile
 
-# Benchmark StencilKit against Electron, GPUI and Rune on the same pages (tools/ui-bench/SPEC.md): launch
+# Benchmark StencilKit against Electron, GPUI and Rune on the same pages (bench/perf/SPEC.md): launch
 # time, memory, CPU and frame pacing of each app's whole process tree, on the NVIDIA GPU under a
 # headless 60 Hz Xorg (`--display xvfb` for software rendering). Writes
-# tools/ui-bench/results/<date>-<host>-<display>.{json,md}; methodology in tools/ui-bench/README.md.
-# Run on the Linux bench box after tools/ui-bench/sync.sh, e.g. `just ui-bench --cases startup`.
+# bench/perf/results/<date>-<host>-<display>.{json,md}; methodology in bench/perf/README.md.
+# Run on the Linux bench box after bench/perf/sync.sh, e.g. `just ui-bench --cases startup`.
 [group('bench')]
 [linux]
 ui-bench *args: ui-bench-build
-    bun tools/ui-bench/bench.ts {{ args }}
+    bun bench/perf/bench.ts {{ args }}
 
 # Release-build the four ui-bench apps on macOS: the same profile overrides as on Linux (this
 # Mac's ~/.cargo/config.toml also overrides release lto and incremental), for GPUI a DEVELOPER_DIR
 # at Xcode, whose Metal compiler its build script needs (Command Line Tools have none), and for Rune
-# its pinned sources with tools/ui-bench/rune/unthrottle.patch (macOS only; Linux builds pristine).
+# its pinned sources with bench/perf/rune/unthrottle.patch (macOS only; Linux builds pristine).
 [group('bench')]
 [macos]
 ui-bench-build:
-    CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release -p ui-bench
-    cd tools/ui-bench/gpui && ./unthrottle.sh && DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
-    cd tools/ui-bench/rune && ./unthrottle.sh && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release --config target/patched/config.toml
-    cd tools/ui-bench/electron && bun install --frozen-lockfile
+    cd bench && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd bench/perf/gpui && ./unthrottle.sh && DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd bench/perf/rune && ./unthrottle.sh && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release --config target/patched/config.toml
+    cd bench/perf/electron && bun install --frozen-lockfile
 
-# Benchmark StencilKit against Electron, GPUI and Rune on this Mac (tools/ui-bench/SPEC.md): each app opens
+# Benchmark StencilKit against Electron, GPUI and Rune on this Mac (bench/perf/SPEC.md): each app opens
 # 1280x800 at scale 1 on the main display and paces to its refresh; the harness samples each app's
 # process tree through libSystem. Windows appear on screen: leave the machine alone while it runs.
-# Writes tools/ui-bench/results/<date>-<host>-macos.{json,md}; methodology in tools/ui-bench/README.md.
+# Writes bench/perf/results/<date>-<host>-macos.{json,md}; methodology in bench/perf/README.md.
 [group('bench')]
 [macos]
 ui-bench *args: ui-bench-build
-    bun tools/ui-bench/bench.ts {{ args }}
+    bun bench/perf/bench.ts {{ args }}
 
 # Tokens an LLM agent (pi's omp, from ../pi) spends building the same designs (a still dashboard, an
-# animation) in StencilKit, Electron and GPUI (tools/ui-agent-bench/README.md), e.g.
+# animation) in StencilKit, Electron and GPUI (bench/friend/README.md), e.g.
 # `just ui-agent-bench --model anthropic/claude-sonnet-5-5 --tasks motion`.
-# Writes tools/ui-agent-bench/results/<label>/{result.json,report.md}. macOS only (GPUI's offscreen shot).
+# Writes bench/friend/results/<label>/{result.json,report.md}. macOS only (GPUI's offscreen shot).
 [group('bench')]
 [macos]
 ui-agent-bench *args:
-    bun tools/ui-agent-bench/bench.ts {{ args }}
+    bun bench/friend/bench.ts {{ args }}
+
+# Delete the benchmarks' build outputs, all rebuilt on the next run: bench/'s, GPUI's and
+# Rune's target/ (the unthrottle-patched sources with them), Electron's node_modules/, and
+# ui-agent-bench's cache (its Cargo build dir, StencilKit snapshot, templates and installs).
+# Results stay.
+[group('bench')]
+clean-bench:
+    rm -rf bench/target bench/perf/gpui/target bench/perf/rune/target bench/perf/electron/node_modules
+    rm -rf "$HOME/.cache/ui-agent-bench"
 
 # ---------------------------------------------------------------------------
 # Web

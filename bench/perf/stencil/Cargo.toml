@@ -1,0 +1,19 @@
+[package]
+name = "ui-bench"
+description = "ui-bench on StencilKit: the six benchmark pages (../SPEC.md) as a windowed StencilKit app."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ui-bench-stencil"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+stencil-harness.workspace = true
+stencil-trace.workspace = true
+stencil-ui.workspace = true
+stencil-window.workspace = true

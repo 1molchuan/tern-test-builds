@@ -1,5 +1,5 @@
 [workspace]
-members = ["lib/*", "app/*", "sdk/rust", "tools/ui-bench/stencil"]
+members = ["lib/*", "app/*", "sdk/rust"]
 # Patched third-party sources (see `[patch.crates-io]`) are not members.
 exclude = ["vendor/*"]
 resolver = "3"

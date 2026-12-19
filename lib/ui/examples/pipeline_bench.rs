@@ -20,7 +20,7 @@
 //!   viewport width.
 //! - `text`: 2k paragraphs of mixed Latin, CJK and emoji; a frame changes the
 //!   container width.
-//! - `text_page`: ui-bench's `text` page (`tools/ui-bench/SPEC.md`, its data,
+//! - `text_page`: ui-bench's `text` page (`bench/perf/SPEC.md`, its data,
 //!   sheet and fonts); a frame sets the `.doc` width of the bench's frame `k`.
 //!   `text_page_scene` adds the scene build.
 //! - `paint`: 200 custom-painted rows (rects and a glyph run each) in a scroll
@@ -455,16 +455,16 @@ body{margin:0;font:400 14px/1.5 Geist,sans-serif;color:#1b1c20}
 	});
 }
 
-/// ui-bench's shared page data (`tools/ui-bench/shared/data.rs`).
+/// ui-bench's shared page data (`bench/perf/shared/data.rs`).
 #[allow(dead_code, reason = "the data contract serves every app; this bench reads part of it")]
 #[allow(
 	clippy::decimal_bitwise_operands,
 	reason = "mulberry32's constants are written as in data.js, which the port mirrors"
 )]
-#[path = "../../../tools/ui-bench/shared/data.rs"]
+#[path = "../../../bench/perf/shared/data.rs"]
 mod data;
 
-/// The ui-bench `text` page (`tools/ui-bench/SPEC.md`) under its own sheet
+/// The ui-bench `text` page (`bench/perf/SPEC.md`) under its own sheet
 /// and fonts at 1280×800, scale 2, first update done. Returns it with the
 /// `.doc` whose width the frames change.
 fn text_page() -> (Document, NodeId) {
@@ -476,7 +476,7 @@ fn text_page() -> (Document, NodeId) {
 			panic!("loading {}: {e}", path.display());
 		}
 	}
-	let sheet = stencil_checkout::crate_dir!().join("../../tools/ui-bench/shared/bench.css");
+	let sheet = stencil_checkout::crate_dir!().join("../../bench/perf/shared/bench.css");
 	let sheet = std::fs::read_to_string(&sheet)
 		.unwrap_or_else(|e| panic!("reading {}: {e}", sheet.display()));
 	let errors = doc.add_sheet("bench.css", &sheet);

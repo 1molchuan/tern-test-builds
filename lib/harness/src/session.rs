@@ -135,7 +135,7 @@ const BOOT_MS: f64 = 900.0;
 /// [`LOAD_MS`] + [`BOOT_MS`], unless `STENCIL_BOOT_SETTLE_MS` names another
 /// non-negative duration. `0` starts the scenario on the app's first frame, so
 /// `wait MS`, `freeze-anims`, `shot` shoots the frame MS ms into the app's run
-/// (tools/ui-agent-bench's starter does).
+/// (bench/friend's starter does).
 fn boot_settle_ms() -> f64 {
 	std::env::var("STENCIL_BOOT_SETTLE_MS")
 		.ok()

@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="538" viewBox="0 0 960 538" font-family="Geist, ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" style="font-variant-numeric: tabular-nums">
+<text x="24.0" y="42.0" font-size="20" font-weight="600" fill="#17191c">Agent tokens per build, thousands · lower is better</text>
+<text x="24.0" y="64.0" font-size="13" fill="#6b7280">Mean of 5 omp sessions · every run passed · median turns after each value · Electron 45, GPUI 0.3, Rune fd7aa09</text>
+<line x1="24" y1="74" x2="936" y2="74" stroke="#e4e6ea" stroke-width="1"/>
+<text x="24.0" y="102.0" font-size="14" font-weight="600" fill="#17191c">chat</text>
+<text x="24.0" y="119.0" font-size="12" fill="#6b7280">Claude Opus 5.5</text>
+<text x="24.0" y="139.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="104" y="128" width="43.3" height="14" rx="2" fill="#b9bec6"/>
+<text x="153.3" y="139.0" font-size="12" font-weight="400" fill="#6b7280">38.4<tspan dx="4" font-weight="400" fill="#6b7280">· 10 turns</tspan></text>
+<text x="24.0" y="163.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="104" y="152" width="38.0" height="14" rx="2" fill="#0a6cf5"/>
+<text x="148.0" y="163.0" font-size="12" font-weight="600" fill="#17191c">33.7<tspan dx="4" font-weight="400" fill="#6b7280">· 10 turns</tspan></text>
+<text x="24.0" y="187.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="104" y="176" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="202.0" y="187.0" font-size="12" font-weight="400" fill="#6b7280">81.5<tspan dx="4" font-weight="400" fill="#6b7280">· 29 turns</tspan></text>
+<text x="24.0" y="211.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="104" y="200" width="50.3" height="14" rx="2" fill="#b9bec6"/>
+<text x="160.3" y="211.0" font-size="12" font-weight="400" fill="#6b7280">44.6<tspan dx="4" font-weight="400" fill="#6b7280">· 19 turns</tspan></text>
+<text x="340.0" y="102.0" font-size="14" font-weight="600" fill="#17191c">chat</text>
+<text x="340.0" y="119.0" font-size="12" fill="#6b7280">Claude Sonnet 5.5</text>
+<text x="340.0" y="139.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="420" y="128" width="79.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="505.0" y="139.0" font-size="12" font-weight="400" fill="#6b7280">46.4<tspan dx="4" font-weight="400" fill="#6b7280">· 11 turns</tspan></text>
+<text x="340.0" y="163.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="420" y="152" width="51.2" height="14" rx="2" fill="#0a6cf5"/>
+<text x="477.2" y="163.0" font-size="12" font-weight="600" fill="#17191c">30.1<tspan dx="4" font-weight="400" fill="#6b7280">· 6 turns</tspan></text>
+<text x="340.0" y="187.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="420" y="176" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="518.0" y="187.0" font-size="12" font-weight="400" fill="#6b7280">54.0<tspan dx="4" font-weight="400" fill="#6b7280">· 8 turns</tspan></text>
+<text x="340.0" y="211.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="420" y="200" width="77.3" height="14" rx="2" fill="#b9bec6"/>
+<text x="503.3" y="211.0" font-size="12" font-weight="400" fill="#6b7280">45.4<tspan dx="4" font-weight="400" fill="#6b7280">· 17 turns</tspan></text>
+<text x="656.0" y="102.0" font-size="14" font-weight="600" fill="#17191c">chat</text>
+<text x="656.0" y="119.0" font-size="12" fill="#6b7280">DeepSeek V4.1 Flash</text>
+<text x="656.0" y="139.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="736" y="128" width="14.8" height="14" rx="2" fill="#0a6cf5"/>
+<text x="756.8" y="139.0" font-size="12" font-weight="600" fill="#17191c">62.2<tspan dx="4" font-weight="400" fill="#6b7280">· 21 turns</tspan></text>
+<text x="656.0" y="163.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="736" y="152" width="26.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="768.0" y="163.0" font-size="12" font-weight="400" fill="#6b7280">110<tspan dx="4" font-weight="400" fill="#6b7280">· 28 turns</tspan></text>
+<text x="656.0" y="187.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="736" y="176" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="834.0" y="187.0" font-size="12" font-weight="400" fill="#6b7280">388<tspan dx="4" font-weight="400" fill="#6b7280">· 77 turns</tspan></text>
+<text x="656.0" y="211.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="736" y="200" width="85.3" height="14" rx="2" fill="#b9bec6"/>
+<text x="827.3" y="211.0" font-size="12" font-weight="400" fill="#6b7280">360<tspan dx="4" font-weight="400" fill="#6b7280">· 72 turns</tspan></text>
+<text x="24.0" y="252.0" font-size="14" font-weight="600" fill="#17191c">dashboard</text>
+<text x="24.0" y="269.0" font-size="12" fill="#6b7280">Claude Opus 5.5</text>
+<text x="24.0" y="289.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="104" y="278" width="50.7" height="14" rx="2" fill="#b9bec6"/>
+<text x="160.7" y="289.0" font-size="12" font-weight="400" fill="#6b7280">29.7<tspan dx="4" font-weight="400" fill="#6b7280">· 8 turns</tspan></text>
+<text x="24.0" y="313.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="104" y="302" width="39.7" height="14" rx="2" fill="#0a6cf5"/>
+<text x="149.7" y="313.0" font-size="12" font-weight="600" fill="#17191c">23.3<tspan dx="4" font-weight="400" fill="#6b7280">· 7 turns</tspan></text>
+<text x="24.0" y="337.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="104" y="326" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="202.0" y="337.0" font-size="12" font-weight="400" fill="#6b7280">53.9<tspan dx="4" font-weight="400" fill="#6b7280">· 18 turns</tspan></text>
+<text x="24.0" y="361.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="104" y="350" width="72.1" height="14" rx="2" fill="#b9bec6"/>
+<text x="182.1" y="361.0" font-size="12" font-weight="400" fill="#6b7280">42.2<tspan dx="4" font-weight="400" fill="#6b7280">· 23 turns</tspan></text>
+<text x="340.0" y="252.0" font-size="14" font-weight="600" fill="#17191c">dashboard</text>
+<text x="340.0" y="269.0" font-size="12" fill="#6b7280">Claude Sonnet 5.5</text>
+<text x="340.0" y="289.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="420" y="278" width="65.3" height="14" rx="2" fill="#b9bec6"/>
+<text x="491.3" y="289.0" font-size="12" font-weight="400" fill="#6b7280">28.6<tspan dx="4" font-weight="400" fill="#6b7280">· 7 turns</tspan></text>
+<text x="340.0" y="313.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="420" y="302" width="48.9" height="14" rx="2" fill="#0a6cf5"/>
+<text x="474.9" y="313.0" font-size="12" font-weight="600" fill="#17191c">21.4<tspan dx="4" font-weight="400" fill="#6b7280">· 5 turns</tspan></text>
+<text x="340.0" y="337.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="420" y="326" width="65.9" height="14" rx="2" fill="#b9bec6"/>
+<text x="491.9" y="337.0" font-size="12" font-weight="400" fill="#6b7280">28.9<tspan dx="4" font-weight="400" fill="#6b7280">· 6 turns</tspan></text>
+<text x="340.0" y="361.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="420" y="350" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="518.0" y="361.0" font-size="12" font-weight="400" fill="#6b7280">40.3<tspan dx="4" font-weight="400" fill="#6b7280">· 18 turns</tspan></text>
+<text x="656.0" y="252.0" font-size="14" font-weight="600" fill="#17191c">dashboard</text>
+<text x="656.0" y="269.0" font-size="12" fill="#6b7280">DeepSeek V4.1 Flash</text>
+<text x="656.0" y="289.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="736" y="278" width="25.5" height="14" rx="2" fill="#b9bec6"/>
+<text x="767.5" y="289.0" font-size="12" font-weight="400" fill="#6b7280">46.1<tspan dx="4" font-weight="400" fill="#6b7280">· 24 turns</tspan></text>
+<text x="656.0" y="313.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="736" y="302" width="16.7" height="14" rx="2" fill="#0a6cf5"/>
+<text x="758.7" y="313.0" font-size="12" font-weight="600" fill="#17191c">30.2<tspan dx="4" font-weight="400" fill="#6b7280">· 15 turns</tspan></text>
+<text x="656.0" y="337.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="736" y="326" width="74.6" height="14" rx="2" fill="#b9bec6"/>
+<text x="816.6" y="337.0" font-size="12" font-weight="400" fill="#6b7280">135<tspan dx="4" font-weight="400" fill="#6b7280">· 44 turns</tspan></text>
+<text x="656.0" y="361.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="736" y="350" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="834.0" y="361.0" font-size="12" font-weight="400" fill="#6b7280">166<tspan dx="4" font-weight="400" fill="#6b7280">· 62 turns</tspan></text>
+<text x="24.0" y="402.0" font-size="14" font-weight="600" fill="#17191c">motion</text>
+<text x="24.0" y="419.0" font-size="12" fill="#6b7280">Claude Opus 5.5</text>
+<text x="24.0" y="439.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="104" y="428" width="25.7" height="14" rx="2" fill="#0a6cf5"/>
+<text x="135.7" y="439.0" font-size="12" font-weight="600" fill="#17191c">29.8<tspan dx="4" font-weight="400" fill="#6b7280">· 8 turns</tspan></text>
+<text x="24.0" y="463.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="104" y="452" width="27.1" height="14" rx="2" fill="#b9bec6"/>
+<text x="137.1" y="463.0" font-size="12" font-weight="400" fill="#6b7280">31.4<tspan dx="4" font-weight="400" fill="#6b7280">· 10 turns</tspan></text>
+<text x="24.0" y="487.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="104" y="476" width="61.1" height="14" rx="2" fill="#b9bec6"/>
+<text x="171.1" y="487.0" font-size="12" font-weight="400" fill="#6b7280">70.8<tspan dx="4" font-weight="400" fill="#6b7280">· 29 turns</tspan></text>
+<text x="24.0" y="511.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="104" y="500" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="202.0" y="511.0" font-size="12" font-weight="400" fill="#6b7280">107<tspan dx="4" font-weight="400" fill="#6b7280">· 51 turns</tspan></text>
+<text x="340.0" y="402.0" font-size="14" font-weight="600" fill="#17191c">motion</text>
+<text x="340.0" y="419.0" font-size="12" fill="#6b7280">Claude Sonnet 5.5</text>
+<text x="340.0" y="439.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="420" y="428" width="34.0" height="14" rx="2" fill="#0a6cf5"/>
+<text x="460.0" y="439.0" font-size="12" font-weight="600" fill="#17191c">29.5<tspan dx="4" font-weight="400" fill="#6b7280">· 5 turns</tspan></text>
+<text x="340.0" y="463.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="420" y="452" width="40.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="466.0" y="463.0" font-size="12" font-weight="400" fill="#6b7280">34.7<tspan dx="4" font-weight="400" fill="#6b7280">· 7 turns</tspan></text>
+<text x="340.0" y="487.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="420" y="476" width="58.5" height="14" rx="2" fill="#b9bec6"/>
+<text x="484.5" y="487.0" font-size="12" font-weight="400" fill="#6b7280">50.7<tspan dx="4" font-weight="400" fill="#6b7280">· 15 turns</tspan></text>
+<text x="340.0" y="511.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="420" y="500" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="518.0" y="511.0" font-size="12" font-weight="400" fill="#6b7280">79.7<tspan dx="4" font-weight="400" fill="#6b7280">· 31 turns</tspan></text>
+<text x="656.0" y="402.0" font-size="14" font-weight="600" fill="#17191c">motion</text>
+<text x="656.0" y="419.0" font-size="12" fill="#6b7280">DeepSeek V4.1 Flash</text>
+<text x="656.0" y="439.0" font-size="12" fill="#17191c">StencilKit</text>
+<rect x="736" y="428" width="19.3" height="14" rx="2" fill="#0a6cf5"/>
+<text x="761.3" y="439.0" font-size="12" font-weight="600" fill="#17191c">78.4<tspan dx="4" font-weight="400" fill="#6b7280">· 25 turns</tspan></text>
+<text x="656.0" y="463.0" font-size="12" fill="#17191c">Electron</text>
+<rect x="736" y="452" width="28.1" height="14" rx="2" fill="#b9bec6"/>
+<text x="770.1" y="463.0" font-size="12" font-weight="400" fill="#6b7280">114<tspan dx="4" font-weight="400" fill="#6b7280">· 35 turns</tspan></text>
+<text x="656.0" y="487.0" font-size="12" fill="#17191c">GPUI</text>
+<rect x="736" y="476" width="71.2" height="14" rx="2" fill="#b9bec6"/>
+<text x="813.2" y="487.0" font-size="12" font-weight="400" fill="#6b7280">289<tspan dx="4" font-weight="400" fill="#6b7280">· 79 turns</tspan></text>
+<text x="656.0" y="511.0" font-size="12" fill="#17191c">Rune</text>
+<rect x="736" y="500" width="92.0" height="14" rx="2" fill="#b9bec6"/>
+<text x="834.0" y="511.0" font-size="12" font-weight="400" fill="#6b7280">374<tspan dx="4" font-weight="400" fill="#6b7280">· 148 turns</tspan></text>
+</svg>

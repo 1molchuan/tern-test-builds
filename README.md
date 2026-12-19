@@ -49,7 +49,8 @@ lib/       the native stack Tern runs on: reusable crates that never depend on a
 app/       Tern's own crates: the app, its CLI, web and tray clients, plugins, agents
 sdk/       the Tern SDK: Surface Protocol libraries and example plugins
 docs/      Tern's user guide and plugin SDK book (mdBook)
-tools/     build, packaging, release, benchmark and test-oracle scripts
+bench/     benchmarks: perf (StencilKit vs Electron, GPUI, Rune), friend (agent tokens); a Cargo workspace of their own
+tools/     build, packaging, release and test-oracle scripts
 vendor/    patched third-party crates
 ```
 
