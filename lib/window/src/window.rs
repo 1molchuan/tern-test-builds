@@ -1685,8 +1685,14 @@ impl<D: Doc> DocWindow<D> {
 		// Glyphs the atlas had no room for draw next frame, which makes
 		// room, and fragment canvases held at a coarse raster scale through a
 		// zoom draw at the exact one: render it even when nothing else
-		// changes.
-		if self.renderer.missing_glyphs() || self.renderer.settling() {
+		// changes. On Windows Direct3D 11, a background shader that finished
+		// while this frame drew also asks for a redraw right away.
+		let mut redraw = self.renderer.missing_glyphs() || self.renderer.settling();
+		#[cfg(windows)]
+		{
+			redraw |= self.renderer.pipelines_landed();
+		}
+		if redraw {
 			self.stale = true;
 			host.request_frame();
 		}
@@ -2260,6 +2266,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(native)]
 		{
 			let proxy = host.proxy();
+			#[cfg(windows)]
+			{
+				let ready = proxy.clone();
+				self.renderer.on_pipeline_ready(move || ready.wake());
+			}
 			let wake = Wake::new(move || proxy.wake());
 			crate::Pane::waker(&mut *self.doc, wake);
 			self.channel_attach(host);
@@ -2780,6 +2791,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(native)]
 		self.pump(host);
 		self.sync(host);
+		#[cfg(windows)]
+		if self.renderer.pipelines_landed() {
+			self.stale = true;
+		}
 		let now = ((host.now() - self.start) * 1000.0).max(self.now);
 		let wait = self.paced(now).unwrap_or(0.0);
 		self.deliver_queued(host);

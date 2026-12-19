@@ -28,7 +28,7 @@ impl Canvas {
 		let glyph_scale = surf.glyph_scale;
 		let scaled = scale != glyph_scale;
 		// Glyph runs have no rect: their paints lie in the scene's px.
-		let (paint_idx, color) = self.push_paint(paint, surf.offset, scale);
+		let (paint_idx, color) = self.push_paint(sh, surf, paint, surf.offset, scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -399,6 +399,15 @@ impl Canvas {
 		let Some(noise) = source.turbulence() else {
 			return;
 		};
+		if !sh.pipes.turbulence_ready() {
+			self.bufs.missing += 1;
+			surf.missing = true;
+			#[cfg(windows)]
+			{
+				self.bufs.skipped_pipelines = true;
+			}
+			return;
+		}
 		let need = texel_rect(&visible, scale, Vec2::splat(0.0), f32::MAX);
 		// Neighboring tiles sample a shared one-texel guard, but draw disjoint
 		// quads so transformed tile boundaries never double-composite.
@@ -593,7 +602,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.scale);
+		let (paint_idx, color) = self.push_paint(sh, surf, paint, rect.origin(), surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -609,6 +618,7 @@ impl Canvas {
 
 	pub(super) fn stroke(
 		&mut self,
+		sh: &Shared,
 		scale: f32,
 		surf: &mut Surf,
 		pts: &[Vec2],
@@ -631,7 +641,7 @@ impl Canvas {
 			return;
 		}
 		// Strokes have no rect: their paints lie in the scene's px.
-		let (paint_idx, color) = self.push_paint(paint, surf.offset, surf.scale);
+		let (paint_idx, color) = self.push_paint(sh, surf, paint, surf.offset, surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}

@@ -830,10 +830,14 @@ pub struct Rendered {
 	/// The frame's start timestamp was written by one of them.
 	pub(crate) stamped:       bool,
 	/// A canvas could not write all of its frame streams.
-	pub(crate) upload_failed: bool,
+	pub(crate) upload_failed:     bool,
+	/// At least one fragment canvas skipped a still-compiling Direct3D 11
+	/// phase-2 shader this frame.
+	#[cfg(windows)]
+	pub(crate) skipped_pipelines: bool,
 	/// The sense rows these canvases and the frame's own wrote, read back
 	/// once [`Self::submit`] submitted them ([`crate::sense`]).
-	pub(crate) senses:        Vec<crate::sense::SenseBatch>,
+	pub(crate) senses:            Vec<crate::sense::SenseBatch>,
 }
 
 /// Independent work on the caller's root canvas: its command count,

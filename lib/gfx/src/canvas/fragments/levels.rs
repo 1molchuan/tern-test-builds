@@ -523,6 +523,10 @@ impl Fragments {
 			if let Some(f) = self.map.get_mut(&id) {
 				out.created += f.canvas.timings.created;
 				out.backdrops += f.canvas.timings.backdrops;
+				#[cfg(windows)]
+				{
+					out.skipped_pipelines |= f.canvas.bufs.skipped_pipelines;
+				}
 				out.senses.extend(f.canvas.take_senses());
 				if let Some(published) = &f.published {
 					self.views.insert(id, Arc::clone(published));

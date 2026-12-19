@@ -174,7 +174,7 @@ impl Canvas {
 			.caches
 			.backdrops
 			.get_mut(&key)
-			.filter(|e| e.created < frame)
+			.filter(|e| e.created < frame && e.complete)
 			.map(|e| {
 				e.used = frame;
 				(e.atlas, e.origin)
@@ -370,7 +370,19 @@ impl Canvas {
 		{
 			batch.late.push(bounds);
 		}
-		let how = composite_params(layer, &sh.images);
+		let mut how = composite_params(layer, &sh.images);
+		// If any filter in this backdrop chain is still compiling in phase-2
+		// background warming, give the backdrop's parent item a frame-unique
+		// hash so tile damage redraws this region once the shader lands.
+		let pending = filters.iter().any(|f| match f {
+			Filter::Glass(_) => !sh.pipes.glass_ready(),
+			Filter::Graph(_) => !sh.pipes.graph_ready(),
+			Filter::Custom { kind, .. } => !sh.pipes.filter_ready(*kind),
+			_ => false,
+		});
+		if pending {
+			how = mix(how, frame);
+		}
 		self.finish_item(sh, parent, mix(key, how));
 		Some(planned)
 	}
@@ -606,6 +618,7 @@ impl Canvas {
 						origin: [0, 0],
 						created: frame,
 						used: frame,
+						complete: true,
 					});
 				}
 				continue;
@@ -639,9 +652,14 @@ impl Canvas {
 				.collect();
 			// Only a group of one can hold a displacement (placed per layer).
 			let space = at_slot(&jobs[0], &slots[0]);
+			let missing_before = self.bufs.missing;
 			let out = self.apply_filters(
 				cx, sh, scale, tmp, ext, &filters, true, &space, &glass, &mut ops, false,
 			);
+			let complete = self.bufs.missing == missing_before;
+			if !complete {
+				surf.missing = true;
+			}
 			let target = self.take_target(sh, device, ext[0], ext[1]);
 			self
 				.caches
@@ -657,6 +675,7 @@ impl Canvas {
 					origin: *slot,
 					created: frame,
 					used: frame,
+					complete,
 				});
 				let (src, texel) = self.backdrop_src(atlas, *slot, j.tex_origin);
 				for at in j.comps {
@@ -713,6 +732,14 @@ impl Canvas {
 			}
 			let next = match f {
 				Filter::Graph(graph) => {
+					if !sh.pipes.graph_ready() {
+						self.bufs.missing += 1;
+						#[cfg(windows)]
+						{
+							self.bufs.skipped_pipelines = true;
+						}
+						continue;
+					}
 					self.plan_filter_graph(cx, sh, graph, cur, ext, space, scale, ops, release)
 				},
 				Filter::ColorMatrix(rows) => self.color_matrix(sh, device, cur, ext, *rows, ops),
@@ -727,7 +754,16 @@ impl Canvas {
 					if glass.is_empty() {
 						continue;
 					}
-					self.glass(sh, device, cur, ext, g, glass, scale, ops, release)
+					if !sh.pipes.glass_ready() {
+						self.bufs.missing += 1;
+						#[cfg(windows)]
+						{
+							self.bufs.skipped_pipelines = true;
+						}
+						self.blur(sh, device, cur, ext, g.sigma() * scale, true, ops, release)
+					} else {
+						self.glass(sh, device, cur, ext, g, glass, scale, ops, release)
+					}
 				},
 				Filter::Saturate(s) => {
 					self.color_matrix(sh, device, cur, ext, matrix::saturate(*s), ops)
@@ -770,6 +806,14 @@ impl Canvas {
 					out
 				},
 				Filter::Custom { kind, params, aux, shape } => {
+					if !sh.pipes.filter_ready(*kind) {
+						self.bufs.missing += 1;
+						#[cfg(windows)]
+						{
+							self.bufs.skipped_pipelines = true;
+						}
+						continue;
+					}
 					let (aux, a8) = match aux {
 						Some(image) => match sh.images.get(&image.0) {
 							Some(entry) => (Tex::Image(image.0), entry.a8),

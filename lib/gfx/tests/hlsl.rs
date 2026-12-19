@@ -222,10 +222,13 @@ fn every_entry_point_translates_to_shader_model_5_hlsl() {
 						// FXC (`ps_5_0`/`vs_5_0`) rejects dynamic l-value indexing
 						// into a local vector (`error X3500: array reference cannot
 						// be used as an l-value`). Naga lowers such writes to
-						// `<ident>[min(uint(...), ...)] = ...`.
-						if out.source.contains("min(uint(")
+						// `<ident>[min(uint(...), ...)] = ...` on the assignment's
+						// left-hand side (reads on the right-hand side are fine).
+						if out.source.contains("[min(uint(")
 							&& out.source.lines().any(|line| {
-								line.contains("[min(uint(") && line.contains(" = ")
+								line
+									.split_once(" = ")
+									.is_some_and(|(lhs, _)| lhs.contains("[min(uint("))
 							}) {
 							failures.push(format!(
 								"{name} ({sampling}) {}: dynamic l-value index triggers FXC X3500",

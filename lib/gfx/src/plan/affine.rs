@@ -158,25 +158,25 @@ impl Canvas {
 				},
 				Cmd::Fill { rect, radii, paint } => {
 					paint.with(scene, |p| {
-						self.affine_ring(parent, map, *rect, radii.get(scene), Insets::ZERO, p);
+						self.affine_ring(sh, parent, map, *rect, radii.get(scene), Insets::ZERO, p);
 					});
 				},
 				Cmd::Ring { rect, radii, width, paint } => {
 					if *width > 0.0 {
 						paint.with(scene, |p| {
 							let widths = Insets::splat(*width);
-							self.affine_ring(parent, map, *rect, radii.get(scene), widths, p);
+							self.affine_ring(sh, parent, map, *rect, radii.get(scene), widths, p);
 						});
 					}
 				},
 				Cmd::Border { rect, radii, style } => {
 					let (widths, colors, _) = *scene.data.border(*style);
-					self.affine_border(parent, map, *rect, *radii, widths, colors, how);
+					self.affine_border(sh, parent, map, *rect, *radii, widths, colors, how);
 				},
 				Cmd::FillPath { path, rule, edges, paint } => {
 					let (path, transform) = scene.data.path(*path);
 					paint.with(scene, |p| {
-						self.path_prim(parent, path, (*rule, *edges), None, map * *transform, p);
+						self.path_prim(sh, parent, path, (*rule, *edges), None, map * *transform, p);
 					});
 				},
 				Cmd::StrokePath { path, stroke, edges, paint } => {
@@ -184,7 +184,7 @@ impl Canvas {
 					let stroke = scene.data.stroke(*stroke);
 					paint.with(scene, |p| {
 						let coverage = (FillRule::NonZero, *edges);
-						self.path_prim(parent, path, coverage, Some(stroke), map * *transform, p);
+						self.path_prim(sh, parent, path, coverage, Some(stroke), map * *transform, p);
 					});
 				},
 				_ => unreachable!("affine_folded admits only these commands"),
@@ -222,6 +222,7 @@ impl Canvas {
 	/// coordinates start.
 	fn affine_ring(
 		&mut self,
+		sh: &Shared,
 		surf: &mut Surf,
 		map: Affine2,
 		rect: Rect,
@@ -233,7 +234,7 @@ impl Canvas {
 			return;
 		};
 		let placed = map * Affine2::from_translation(rect.origin());
-		self.path_prim(surf, &path, (FillRule::EvenOdd, Edges::Smooth), None, placed, paint);
+		self.path_prim(sh, surf, &path, (FillRule::EvenOdd, Edges::Smooth), None, placed, paint);
 	}
 
 	/// A solid border of per-side `colors` through `map`: one ring in a
@@ -248,6 +249,7 @@ impl Canvas {
 	#[expect(clippy::too_many_arguments, reason = "a border command's fields")]
 	fn affine_border(
 		&mut self,
+		sh: &Shared,
 		surf: &mut Surf,
 		map: Affine2,
 		rect: Rect,
@@ -260,7 +262,7 @@ impl Canvas {
 			return;
 		};
 		if others.is_empty() {
-			self.affine_ring(surf, map, rect, radii, widths, &Paint::Solid(base));
+			self.affine_ring(sh, surf, map, rect, radii, widths, &Paint::Solid(base));
 			return;
 		}
 		let placed = map * Affine2::from_translation(rect.origin());
@@ -272,7 +274,7 @@ impl Canvas {
 				let hash = mix(how, hash_of(&rect));
 				self.path_clip(surf, &boxed, (FillRule::NonZero, Edges::Smooth), placed, hash);
 			}
-			self.affine_ring(surf, map, rect, radii, widths, &Paint::Solid(base));
+			self.affine_ring(sh, surf, map, rect, radii, widths, &Paint::Solid(base));
 			surf.clips.truncate(clips);
 		}
 		let w = widths.to_array();
@@ -304,7 +306,7 @@ impl Canvas {
 			};
 			let hash = mix(how, hash_of(&(rect, color)));
 			self.path_clip(surf, &wedges, (FillRule::NonZero, Edges::Smooth), placed, hash);
-			self.affine_ring(surf, map, rect, radii, widths, &Paint::Solid(color));
+			self.affine_ring(sh, surf, map, rect, radii, widths, &Paint::Solid(color));
 			surf.clips.truncate(clips);
 		}
 	}

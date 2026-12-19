@@ -718,6 +718,11 @@ pub struct PlanBuffers {
 	pub(crate) node_passes:       Vec<crate::node::NodePass>,
 	/// Glyph lookups of this plan that found no atlas room.
 	pub(crate) missing:           u64,
+	/// At least one non-essential effect in this plan was skipped because
+	/// its Direct3D 11 shader was still compiling in phase-2 background
+	/// warming.
+	#[cfg(windows)]
+	pub(crate) skipped_pipelines: bool,
 	/// Backdrop sense requests of this plan, in the order of their texels in
 	/// its sense row (`Tex::Sense`).
 	pub(crate) senses:            Vec<crate::sense::Ticket>,
@@ -1073,6 +1078,8 @@ impl Canvas {
 				#[cfg(feature = "custom-gpu")]
 				node_passes: Vec::new(),
 				missing: 0,
+				#[cfg(windows)]
+				skipped_pipelines: false,
 				senses: Vec::new(),
 			},
 			targets:  TargetPool {

@@ -212,10 +212,10 @@ impl Canvas {
 		}
 		// Where the layer's drawn items are read from: its cache entry, or
 		// the planning scratch of its depth.
-		let (out, rect, [uw, uh], items_at) = if hit {
+		let (out, rect, [uw, uh], items_at, layer_complete) = if hit {
 			self.keep(sh, key);
 			let e = &self.caches.cache[&key];
-			let found = (Tex::Cache(key), shift(e.rect, grid), e.ext, None);
+			let found = (Tex::Cache(key), shift(e.rect, grid), e.ext, None, true);
 			*cursor = self.damage.hashes.end[at];
 			found
 		} else {
@@ -380,6 +380,7 @@ impl Canvas {
 			} else {
 				self.bufs.ops.extend(ops);
 			}
+			let complete = self.bufs.missing == missing;
 			if let Some(e) = self
 				.caches
 				.cache
@@ -393,9 +394,9 @@ impl Canvas {
 					.extend(self.surfaces.items[depth].iter().map(|(b, h)| (*b + d, *h)));
 				e.nested.clone_from(&self.surfaces.nested[depth]);
 				// A raster missing glyphs is drawn again next frame, not reused.
-				e.complete = self.bufs.missing == missing;
+				e.complete = complete;
 			}
-			(out, rect, ext, Some(depth))
+			(out, rect, ext, Some(depth), complete)
 		};
 		if out == Tex::Cache(key)
 			&& let Some(nested) = self.surfaces.nested.get_mut(parent.depth)
@@ -509,7 +510,14 @@ impl Canvas {
 		// (brightness, shadow color/direction, ...). Include them here too,
 		// not just in the raster cache key, so parents redraw those pixels.
 		let placed = hash_of(&(((rect.map(|v| v as f32), anchor), [scale, fx, fy, factor]), m));
-		let how = mix(placed, composite_look(layer, &sh.images));
+		let mut how = mix(placed, composite_look(layer, &sh.images));
+		// When a deferred filter or custom paint inside this layer was skipped
+		// while Direct3D 11 phase-2 warming runs, give its parent items a
+		// frame-unique hash so the next frame's tile damage redraws them once
+		// the shader finishes compiling.
+		if !layer_complete {
+			how = mix(how, frame);
+		}
 		let spread = margin + factor / scale;
 		let clip = parent.clip_hash();
 		if parent.depth >= self.surfaces.items.len() {
@@ -1036,6 +1044,7 @@ impl Canvas {
 		// see `plan_fragment_layer`), so no copy of them is made first.
 		space.src_at = Vec2::new((x0 - ax) as f32, (y0 - ay) as f32);
 		let canvas = Tex::Fragment(id);
+		let missing_before = self.bufs.missing;
 		let mut filtered = self.apply_filters(
 			cx,
 			sh,
@@ -1049,6 +1058,7 @@ impl Canvas {
 			&mut ops,
 			true,
 		);
+		let complete = self.bufs.missing == missing_before;
 		if filtered == canvas {
 			// No filter ran (masks not uploaded): the band is the canvas's
 			// texels, copied out.
@@ -1098,7 +1108,7 @@ impl Canvas {
 				e.created = frame;
 				e.used = frame;
 				e.ordered = ordered;
-				e.complete = true;
+				e.complete = complete;
 				e.content = content;
 			}
 			Tex::Cache(key)
@@ -1106,7 +1116,12 @@ impl Canvas {
 			filtered
 		};
 		self.bufs.ops.extend(ops);
-		BandRaster { tex: out, read, key, shows: content }
+		let shows = if complete {
+			content
+		} else {
+			mix(content, frame) | 1
+		};
+		BandRaster { tex: out, read, key, shows }
 	}
 
 	/// Vibrant ink's pass ([`Read::Vibrant`]) over its raster `src` (`ext`

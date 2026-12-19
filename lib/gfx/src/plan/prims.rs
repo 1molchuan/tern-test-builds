@@ -103,7 +103,7 @@ impl Canvas {
 			Cmd::FillPath { path, rule, edges, paint } => {
 				let (path, transform) = scene.data.path(*path);
 				paint.with(scene, |p| {
-					self.path_prim(surf, path, (*rule, *edges), None, placed(transform), p);
+					self.path_prim(sh, surf, path, (*rule, *edges), None, placed(transform), p);
 				});
 			},
 			Cmd::StrokePath { path, stroke, edges, paint } => {
@@ -111,6 +111,7 @@ impl Canvas {
 				let stroke = scene.data.stroke(*stroke);
 				paint.with(scene, |p| {
 					self.path_prim(
+						sh,
 						surf,
 						path,
 						(FillRule::NonZero, *edges),
@@ -121,7 +122,7 @@ impl Canvas {
 				});
 			},
 			Cmd::FillShape { shape, paint } => {
-				paint.with(scene, |p| self.shape_prim(scale, surf, scene.data.shape(*shape), p));
+				paint.with(scene, |p| self.shape_prim(sh, scale, surf, scene.data.shape(*shape), p));
 			},
 			Cmd::GlyphsEffects { range, effects, paint } => {
 				paint.with(scene, |p| {
@@ -138,7 +139,7 @@ impl Canvas {
 			},
 			Cmd::Fill { rect, radii, paint } => {
 				paint.with(scene, |p| {
-					self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::ZERO);
+					self.rrect(sh, scale, surf, moved(rect), radii.get(scene), p, Insets::ZERO);
 				});
 			},
 			Cmd::Border { rect, radii, style } => {
@@ -148,7 +149,7 @@ impl Canvas {
 			Cmd::Ring { rect, radii, width, paint } => {
 				if *width > 0.0 {
 					paint.with(scene, |p| {
-						self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width));
+						self.rrect(sh, scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width));
 					});
 				}
 			},
@@ -184,7 +185,7 @@ impl Canvas {
 					pts.iter().map(|p| *p + offset).collect()
 				};
 				let dash = dash.map(|d| scene.data.dash(d).as_ref());
-				paint.with(scene, |p| self.stroke(scale, surf, &pts, *width, p, dash, *round_caps));
+				paint.with(scene, |p| self.stroke(sh, scale, surf, &pts, *width, p, dash, *round_caps));
 			},
 			_ => debug_assert!(false, "command {at} draws beyond its surface"),
 		}
@@ -483,6 +484,7 @@ impl Canvas {
 
 	pub(super) fn path_prim(
 		&mut self,
+		sh: &Shared,
 		surf: &mut Surf,
 		path: &Path,
 		coverage: (FillRule, Edges),
@@ -491,7 +493,7 @@ impl Canvas {
 		paint: &Paint,
 	) {
 		// Path paints are evaluated in the path's own space.
-		let (paint, color) = self.push_paint(paint, Vec2::ZERO, surf.scale);
+		let (paint, color) = self.push_paint(sh, surf, paint, Vec2::ZERO, surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -623,6 +625,7 @@ impl Canvas {
 
 	pub(super) fn shape_prim(
 		&mut self,
+		sh: &Shared,
 		scale: f32,
 		surf: &mut Surf,
 		shape: &ShapeSet,
@@ -637,7 +640,7 @@ impl Canvas {
 		if !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint, color) = self.push_paint(paint, rect.origin(), surf.scale);
+		let (paint, color) = self.push_paint(sh, surf, paint, rect.origin(), surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -654,6 +657,8 @@ impl Canvas {
 	/// logical px, with geometry placed relative to the primitive's `origin`.
 	pub(super) fn push_paint(
 		&mut self,
+		sh: &Shared,
+		surf: &mut Surf,
 		paint: &Paint,
 		origin: Vec2,
 		scale: f32,
@@ -676,6 +681,15 @@ impl Canvas {
 				(base, PremulRgba::default())
 			},
 			Paint::Custom { kind, data, tile, offset } => {
+				if !sh.pipes.paint_ready(*kind) {
+					self.bufs.missing += 1;
+					surf.missing = true;
+					#[cfg(windows)]
+					{
+						self.bufs.skipped_pipelines = true;
+					}
+					return (NONE, PremulRgba::default());
+				}
 				let at = [origin[0] + offset[0], origin[1] + offset[1]];
 				let header = [CUSTOM_PAINT, f32::from(kind.id()), at[0], at[1]];
 				let base = self.push_data(&[header]);
@@ -922,6 +936,7 @@ impl Canvas {
 	/// Fill (`widths` zero) or uniform ring.
 	pub(super) fn rrect(
 		&mut self,
+		sh: &Shared,
 		scale: f32,
 		surf: &mut Surf,
 		rect: Rect,
@@ -933,7 +948,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.scale);
+		let (paint_idx, color) = self.push_paint(sh, surf, paint, rect.origin(), surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}

@@ -171,6 +171,7 @@ versions (`src/changelog.rs`).
 - Tern stopped responding for several seconds while it installed an update and restarted
 - The session daemon could refuse every window, the tray and `tern` commands until restarted, offering to replace “an older Tern” that wasn't older
 - App sounds such as Clawdi's purrs crackled
+- After an update, Tern stayed hidden for up to half a minute on Direct3D while it compiled effect shaders
 
 #### Remote
 

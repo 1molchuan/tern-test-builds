@@ -1124,24 +1124,27 @@ impl Gpu {
 	/// it) and, on a pool thread, the copies a frame draws into an 8-bit
 	/// drawable with (its retained canvas, and the fragments composited over
 	/// it as a scroll or a hoisted view first does), which frames would
-	/// otherwise compile as they first need them. Direct3D instead finishes
-	/// all shader variants and filters here: even a single cold FXC
-	/// invocation can take seconds.
+	/// otherwise compile as they first need them. Direct3D compiles only
+	/// phase 1 here (the core single-sample raster + swapchain copies needed
+	/// for frame 1) and leaves custom paints, custom filters, liquid glass,
+	/// filter graphs, turbulence, render-node models, and MSAA rasters to
+	/// [`Self::warm_background`] once the window shows, so cold FXC compiles
+	/// after an update do not keep the window hidden.
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+		#[cfg(windows)]
+		if self.api() == gpu::Api::Direct3D11 {
+			// Register slots for custom filters and paints without running
+			// their FXC compiles until phase 2 (`Self::warm_background`).
+			pipes.sync_custom_inner(&self.device, false);
+			pipes.warm_d3d11_core(&self.device);
+			return;
+		}
 		// Filters registered before the device opened start building here,
 		// in slots every renderer (`Self::pipelines`) shares.
 		pipes.sync_custom(&self.device);
-		#[cfg(windows)]
-		if self.api() == gpu::Api::Direct3D11 {
-			pipes.warm_d3d11(&self.device);
-		} else if self.api().is_gl() {
-			pipes.warm_gl(&self.device);
-		} else {
-			pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
-		}
-		#[cfg(all(native, not(windows)))]
+		#[cfg(native)]
 		if self.api().is_gl() {
 			pipes.warm_gl(&self.device);
 		} else {
@@ -1158,6 +1161,26 @@ impl Gpu {
 				}
 			}
 		}
+	}
+
+	/// Finishes phase-2 pipeline warming in the background after the device
+	/// has been published and the window can show its first frame. On Windows
+	/// Direct3D 11 this compiles custom paints, custom filters, glass, SVG
+	/// filter graphs, turbulence, registered render-node (3D model)
+	/// pipelines, and MSAA rasters without holding the `self.pipelines` lock,
+	/// notifying windows as each effect lands. No-op on other backends.
+	#[cfg(windows)]
+	pub fn warm_background(&self) {
+		if self.api() != gpu::Api::Direct3D11 {
+			return;
+		}
+		let pipes = {
+			let mut pipelines = self.pipelines.lock();
+			let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+			pipes.sync_custom_inner(&self.device, false);
+			pipes.clone()
+		};
+		pipes.warm_d3d11_rest(&self.device);
 	}
 
 	/// Announces a [`Self::warm`] on another thread: until it finishes,
@@ -1200,7 +1223,11 @@ impl Gpu {
 	pub(crate) fn pipelines(&self) -> renderer::Pipelines {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
-		pipes.sync_custom(&self.device);
+		#[cfg(windows)]
+		let spawn_filters = !(self.api() == gpu::Api::Direct3D11 && pipes.d3d11_warming());
+		#[cfg(not(windows))]
+		let spawn_filters = true;
+		pipes.sync_custom_inner(&self.device, spawn_filters);
 		pipes.clone()
 	}
 
