@@ -310,6 +310,14 @@ fn event_bursts_yield_between_polls_and_arrive_in_order() {
 	app.plugins.registry.plugins = vec![probe];
 	app.plugins.registry.live = true;
 	let pane = app.session.focus_id().expect("a pane");
+	// A new session's own events (its first pane and tab) go out first, so
+	// the burst starts a turn of its own.
+	for _ in 0..5 {
+		if poll(&mut app).is_none() {
+			break;
+		}
+	}
+	assert_eq!(heard.raw_len(), 0);
 	let titles: Vec<String> = (0..=2 * READY_BATCH).map(|n| n.to_string()).collect();
 	app.session
 		.plugin
