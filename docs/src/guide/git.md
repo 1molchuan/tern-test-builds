@@ -48,6 +48,17 @@ identity, SSH and signing, git notifications, an external editor and the
 git executable. Large file storage and Sparse checkout apply to the
 repository in focus.
 
+**Fast-forward the default branch** (Settings › Git, off by default) keeps
+the checkouts your panes and git blocks work in current: after each
+auto-fetch interval Tern fetches each one's remote (`origin`, or its only
+remote) and moves the branch the remote's `HEAD` names to what the remote
+has, when it has no commits of its own. It never merges. A checked-out
+default branch waits while tracked files have uncommitted changes, a merge,
+rebase, cherry-pick or revert runs, or an agent or command works in that
+checkout; with another branch checked out only the branch moves, unless
+another worktree has it checked out. A toast says when a branch moved, and
+once when it diverged from the remote.
+
 ## Reviewing
 
 **Review changes** reads your changes file after file: the working tree's,
@@ -63,7 +74,9 @@ a branch's menu reviews that branch.
   line and click its **+**. Write the comment and press ⌘↩ (Ctrl+Enter).
   It shows under its lines, with Edit and Delete, and follows its line
   when lines above it change. A comment whose line is gone says
-  **Outdated**.
+  **Outdated**. The comment button in the file's header comments on the
+  whole file (an image, a binary file, or the change as a whole); those
+  comments show under the header.
 - **Ask an agent**: **Ask agent** in the comment box sends what you wrote
   as a question about the lines, with the file, the line numbers and the
   change around them, to the agent working in the repository (one is

@@ -58,8 +58,63 @@ use crate::{
 	watch,
 };
 
-/// A git status request: generation, repo and the paths to look up.
-type GitJob = (u64, Arc<GitRepo>, Vec<u8>);
+/// A status run on `files-git`: the root's repository (root session, the
+/// repository and the root's path in it), or nested checkouts.
+enum GitJob {
+	Root(u64, RepoCtx),
+	Nested(u64, Vec<NestedJob>),
+}
+
+/// One nested checkout's status run: its folder (relative and on disk) and
+/// its repository once opened.
+struct NestedJob {
+	dir:  RelPath,
+	path: PathBuf,
+	git:  Option<Arc<GitRepo>>,
+}
+
+/// A checkout of its own in a folder of the tree (`.git` inside it, a clone
+/// beside others, a submodule), found when its parent folder is listed.
+struct Nested {
+	/// Its repository, opened by its first status run.
+	git:    Option<Arc<GitRepo>>,
+	/// Its last status, paths relative to the tree's root.
+	status: StatusMap,
+	/// A change under it since that status.
+	dirty:  bool,
+}
+
+/// The folders among `listing`'s (`dir`'s entries, `path` on disk) with a
+/// `.git` of their own: one probe per folder git does not ignore.
+fn nested_dirs(path: &Path, dir: &[u8], listing: &Listing) -> Vec<RelPath> {
+	listing
+		.iter()
+		.filter(|e| e.kind == Kind::Dir && !e.flags.has(Flags::IGNORED))
+		.filter(|e| join(path, e.name).join(".git").exists())
+		.map(|e| child_rel(dir, e.name))
+		.collect()
+}
+
+/// Opens the checkout at `path` and reads its status, paths prefixed with
+/// `dir`. `None` when `path` is not a checkout's root (a malformed `.git`
+/// makes git find the one above) or git fails.
+fn nested_status(job: &mut NestedJob) -> Option<StatusMap> {
+	if job.git.is_none() {
+		let git = GitRepo::discover(&job.path).ok()??;
+		let own = std::fs::canonicalize(git.root()).ok()? == std::fs::canonicalize(&job.path).ok()?;
+		job.git = own.then(|| Arc::new(git));
+	}
+	let mut read = job
+		.git
+		.as_ref()?
+		.status()
+		.inspect_err(|e| tracing::debug!(error = %e, "nested status failed"))
+		.ok()?;
+	for entry in &mut read.entries {
+		entry.path = child_rel(&job.dir, &entry.path);
+	}
+	Some(status_map(&read.entries, &[]))
+}
 
 /// Most paths a filter index holds.
 const INDEX_CAP: usize = 2_000_000;
@@ -204,6 +259,8 @@ enum Msg {
 		dir:     RelPath,
 		/// Its entries or the error.
 		result:  Result<Listing, String>,
+		/// Its folders with a checkout of their own ([`nested_dirs`]).
+		nested:  Vec<RelPath>,
 	},
 	/// A project was resolved.
 	Resolved {
@@ -218,6 +275,16 @@ enum Msg {
 		session: u64,
 		/// What changed.
 		events:  Vec<watch::Event>,
+	},
+	/// A status run of nested checkouts finished.
+	Nested {
+		/// The root it belongs to.
+		session: u64,
+		/// Each checkout's folder, repository and status (paths relative to
+		/// the root).
+		maps:    Vec<(RelPath, Arc<GitRepo>, StatusMap)>,
+		/// How long git took.
+		took:    Duration,
 	},
 	/// A status run finished.
 	Status {
@@ -420,7 +487,12 @@ fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 						}
 						excludes
 							.as_mut()
-							.map(|(_, _, e)| (e, repo.prefix.as_slice()))
+							.map(|(_, _, e)| {
+								// A nested checkout's rules see paths below its own folder.
+								let strip = rel_of(&root, repo.git.root())
+									.map_or(0, |p| if p.is_empty() { 0 } else { p.len() + 1 });
+								(e, repo.prefix.as_slice(), strip)
+							})
 					});
 					let reader = if metadata {
 						listing::read_meta
@@ -428,17 +500,21 @@ fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 						listing::read
 					};
 					match matcher {
-						Some((ex, prefix)) => reader(&path, &dir, parent_ignored, &mut |rel, is_dir| {
+						Some((ex, prefix, strip)) => reader(&path, &dir, parent_ignored, &mut |rel, is_dir| {
 							path_buf.clear();
 							path_buf.extend_from_slice(prefix);
-							path_buf.extend_from_slice(rel);
+							path_buf.extend_from_slice(&rel[strip..]);
 							ex.is_ignored(&path_buf, is_dir)
 						}),
 						None => reader(&path, &dir, parent_ignored, &mut |_, _| false),
 					}
 					.map_err(|e| io_message(&e))
 				};
-				Msg::Listed { session, dir, result }
+				let nested = result
+					.as_ref()
+					.map(|listing| nested_dirs(&path, &dir, listing))
+					.unwrap_or_default();
+				Msg::Listed { session, dir, result, nested }
 			},
 			JobKind::Resolve(dir) => {
 				let root = project_root(&dir);
@@ -524,8 +600,17 @@ struct Root {
 	watch:               Option<watch::TreeWatch>,
 	/// Whether the watcher is live.
 	live:                bool,
-	/// The last status map sent.
+	/// The root's own repository's last status (its reader's, when lent).
 	status:              StatusMap,
+	/// The checkouts of their own in listed folders, by folder.
+	nested:              HashMap<RelPath, Nested>,
+	/// [`Self::status`] with every nested checkout's laid over it: what the
+	/// front end last saw (`None`: no nested checkouts).
+	overlay:             Option<StatusMap>,
+	/// When the dirty nested checkouts' next status run should start.
+	nested_due:          Option<Instant>,
+	/// A nested status run is in flight.
+	nested_run:          bool,
 	/// A status run is in flight.
 	status_run:          bool,
 	/// That run is an ask of the lent repository's reader, not `files-git`'s
@@ -550,6 +635,54 @@ struct Root {
 }
 
 impl Root {
+	/// What the front end shows.
+	fn displayed(&self) -> &StatusMap {
+		self.overlay.as_ref().unwrap_or(&self.status)
+	}
+
+	/// [`Self::status`] and the nested checkouts' as one map: each path's
+	/// status comes from the innermost checkout holding it. The outer one
+	/// keeps its word on a nested folder itself (a submodule's moved
+	/// commit) unless that is a collapsed `?? child/`, which would mark
+	/// every file in it untracked.
+	fn compose(&self) -> Option<StatusMap> {
+		if self.nested.is_empty() {
+			return None;
+		}
+		let owns = |dir: &[u8], path: &[u8], untracked_dir: bool| {
+			if untracked_dir && path != dir && self.nested.contains_key(path) {
+				return false;
+			}
+			let mut at = parent(path);
+			while at.len() > dir.len() {
+				if self.nested.contains_key(at) {
+					return false;
+				}
+				at = parent(at);
+			}
+			true
+		};
+		let outer = self.status.entries().filter(|&(p, _, d)| owns(b"".as_slice(), p, d));
+		let inner = self
+			.nested
+			.iter()
+			.flat_map(|(dir, repo)| {
+				repo.status.entries().filter(move |&(p, _, d)| owns(dir.as_slice(), p, d))
+			});
+		Some(StatusMap::build(outer.chain(inner)))
+	}
+
+	/// Marks the nested checkouts at, above or below `rel` changed, their
+	/// status due at `at`.
+	fn refresh_nested(&mut self, rel: &[u8], at: Instant) {
+		for (dir, nested) in &mut self.nested {
+			if under(rel, dir) || under(dir, rel) {
+				nested.dirty = true;
+				self.nested_due.get_or_insert(at);
+			}
+		}
+	}
+
 	/// Forgets an ask of the lent repository's reader still in flight
 	/// ([`Worker::lend_status`]), which will not be answered: git runs
 	/// instead at `now`, or once the root shows again.
@@ -776,6 +909,7 @@ impl Main {
 			Msg::Listed { session, .. }
 			| Msg::Watch { session, .. }
 			| Msg::Status { session, .. }
+			| Msg::Nested { session, .. }
 			| Msg::Found { session, .. }
 			| Msg::OpDone { session, .. } => Some(*session),
 			_ => None,
@@ -798,7 +932,21 @@ impl Main {
 		}
 		match msg {
 			Msg::Req(request) => self.request(request),
-			Msg::Listed { session, dir, result } => self.listed(session, dir, result),
+			Msg::Listed { session, dir, result, nested } => {
+				self.listed(session, dir, result, nested);
+			},
+			Msg::Nested { session, maps, took } => {
+				if let Some(root) = self.root.as_mut().filter(|r| r.session == session) {
+					root.nested_run = false;
+					for (dir, git, status) in maps {
+						if let Some(repo) = root.nested.get_mut(&dir) {
+							repo.git = Some(git);
+							repo.status = status;
+						}
+					}
+					self.publish_status(None, took);
+				}
+			},
 			Msg::Resolved { dir, root } => {
 				self.projects.insert(dir.clone(), root.clone());
 				self.emit(Event::Resolved { dir, root });
@@ -856,6 +1004,11 @@ impl Main {
 					{
 						watch.remove(&join(&root.path, &dir));
 					}
+					let count = root.nested.len();
+					root.nested.retain(|d, _| !under(d, &dir));
+					if count != root.nested.len() {
+						self.publish_status(None, Duration::ZERO);
+					}
 				}
 			},
 			Request::Filter { generation, query } => self.filter(generation, query),
@@ -889,7 +1042,10 @@ impl Main {
 			Request::Shown(on) => self.shown(on),
 			// The watcher's report of what the command changed, a moment
 			// later, joins this run.
-			Request::Refresh => self.status_soon(STATUS_DEBOUNCE),
+			Request::Refresh => {
+				self.refresh_nested(STATUS_DEBOUNCE);
+				self.status_soon(STATUS_DEBOUNCE);
+			},
 			Request::Watch(on) => {
 				self.polling = !on;
 				if !on {
@@ -980,7 +1136,7 @@ impl Main {
 			let repo = root.repo.as_ref().map(|r| r.git.root().to_path_buf());
 			let error = root.error.clone();
 			let status = root.summary.clone().map(|summary| Event::Status {
-				delta: StatusMap::default().diff(&root.status),
+				delta: StatusMap::default().diff(root.displayed()),
 				summary,
 				ms: root
 					.status_end
@@ -1032,6 +1188,10 @@ impl Main {
 			watch: None,
 			live: true,
 			status: StatusMap::default(),
+			nested: HashMap::default(),
+			overlay: None,
+			nested_due: None,
+			nested_run: false,
 			status_run: false,
 			status_lent: false,
 			status_due: None,
@@ -1135,6 +1295,15 @@ impl Main {
 		root.reading.insert(dir.clone(), asked);
 		root.due.remove(&dir);
 		let (parent_ignored, link) = entry_facts(&root.cache, &dir);
+		// Inside a nested checkout its own rules say what is ignored.
+		let repo = root
+			.nested
+			.iter()
+			.filter(|(d, r)| under(&dir, d) && r.git.is_some())
+			.max_by_key(|(d, _)| d.len())
+			.and_then(|(_, r)| r.git.clone())
+			.map(|git| RepoCtx { git, prefix: Vec::new() })
+			.or_else(|| root.repo.clone());
 		let kind = JobKind::List {
 			session: root.session,
 			path: join(&root.path, &dir),
@@ -1142,7 +1311,7 @@ impl Main {
 			parent_ignored,
 			link,
 			root: root.path.clone(),
-			repo: root.repo.clone(),
+			repo,
 			excludes: root.excludes_generation,
 			metadata: self.opts.metadata,
 		};
@@ -1150,13 +1319,30 @@ impl Main {
 	}
 
 	/// A folder was read.
-	fn listed(&mut self, session: u64, dir: RelPath, result: Result<Listing, String>) {
+	fn listed(
+		&mut self,
+		session: u64,
+		dir: RelPath,
+		result: Result<Listing, String>,
+		nested: Vec<RelPath>,
+	) {
 		let Some(root) = self.root.as_mut().filter(|r| r.session == session) else {
 			return;
 		};
 		let asked = root.reading.remove(&dir).unwrap_or(false);
 		let now = Instant::now();
 		root.last_read.insert(dir.clone(), now);
+		// The folder's checkouts are what this read found: new ones read
+		// their status now, gone ones leave.
+		let before = root.nested.len();
+		root.nested.retain(|d, _| parent(d) != dir.as_slice() || nested.contains(d));
+		let dropped = root.nested.len() < before;
+		for at in nested {
+			if !root.nested.contains_key(&at) {
+				root.nested.insert(at, Nested { git: None, status: StatusMap::default(), dirty: true });
+				root.nested_due.get_or_insert(now);
+			}
+		}
 		// Changes seen while it was read wait for the next read, a gap away.
 		if let Some(at) = root.due.get_mut(&dir) {
 			*at = (*at).max(now + RELIST_GAP);
@@ -1184,6 +1370,7 @@ impl Main {
 						.collect();
 					for g in gone {
 						root.cache.retain(|d, _| !under(d, &g));
+						root.nested.retain(|d, _| !under(d, &g));
 					}
 				}
 				if !root.cache.contains_key(&dir)
@@ -1201,6 +1388,9 @@ impl Main {
 				root.cache.remove(&dir);
 				self.emit(Event::Failed { dir, error });
 			},
+		}
+		if dropped || self.root.as_ref().is_some_and(|r| r.nested.len() < before) {
+			self.publish_status(None, Duration::ZERO);
 		}
 	}
 
@@ -1233,6 +1423,7 @@ impl Main {
 				continue;
 			}
 			if rescan {
+				root.refresh_nested(&rel, now + STATUS_DEBOUNCE);
 				root.index_dirty = true;
 				for dir in root.cache.keys() {
 					if under(dir, &rel) {
@@ -1252,6 +1443,7 @@ impl Main {
 			if root.quiet.iter().any(|q| under(&rel, q)) {
 				continue;
 			}
+			root.refresh_nested(&rel, now + STATUS_DEBOUNCE);
 			rules |= touches_gitignore(root.cache.get(&rel));
 			if let (Some(ex), Some(repo)) = (root.excludes.as_mut(), root.repo.as_ref()) {
 				rel_buf.clear();
@@ -1312,10 +1504,51 @@ impl Main {
 		root.status_run = false;
 		root.status_end = Some((Instant::now(), took));
 		if let Ok((map, summary)) = result {
-			let delta = root.status.diff(&map);
-			root.status = map;
-			root.summary = Some(summary.clone());
-			self.emit(Event::Status { delta, summary, ms: took.as_secs_f32() * 1000.0 });
+			root.summary = Some(summary);
+			self.publish_status(Some(map), took);
+		}
+	}
+
+	/// Sends what changed in the shown status: `outer` is the root's
+	/// repository's new status, `None` when only nested checkouts changed.
+	fn publish_status(&mut self, outer: Option<StatusMap>, took: Duration) {
+		let Some(root) = self.root.as_mut() else { return };
+		let old = outer.map(|map| std::mem::replace(&mut root.status, map));
+		let overlay = root.compose();
+		let before = root.overlay.as_ref().or(old.as_ref()).unwrap_or(&root.status);
+		let delta = before.diff(overlay.as_ref().unwrap_or(&root.status));
+		root.overlay = overlay;
+		if old.is_none() && delta.is_empty() {
+			return;
+		}
+		// Nested checkouts mark rows only; the summary stays the root's
+		// repository's (the front end keeps none without one).
+		let summary = root.summary.get_or_insert_default().clone();
+		self.emit(Event::Status { delta, summary, ms: took.as_secs_f32() * 1000.0 });
+	}
+
+	/// Marks every nested checkout changed, its status due `after` now.
+	fn refresh_nested(&mut self, after: Duration) {
+		if let Some(root) = self.root.as_mut() {
+			root.refresh_nested(&[], Instant::now() + after);
+		}
+	}
+
+	/// Reads the changed nested checkouts' status on `files-git`.
+	fn run_nested(&mut self) {
+		let Some(root) = self.root.as_mut() else { return };
+		root.nested_due = None;
+		let mut repos = Vec::new();
+		for (dir, repo) in &mut root.nested {
+			if std::mem::take(&mut repo.dirty) {
+				let (path, git) = (join(&root.path, dir), repo.git.clone());
+				repos.push(NestedJob { dir: dir.clone(), path, git });
+			}
+		}
+		if !repos.is_empty() {
+			root.nested_run = true;
+			let session = root.session;
+			self.git_job(GitJob::Nested(session, repos));
 		}
 	}
 
@@ -1340,18 +1573,36 @@ impl Main {
 			self.dirty = true;
 			return;
 		}
+		self.git_job(GitJob::Root(session, repo));
+	}
+
+	/// Sends `job` to `files-git`, starting it first.
+	fn git_job(&mut self, job: GitJob) {
 		if self.git.is_none() {
-			let (tx, rx) = flume::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
+			let (tx, rx) = flume::unbounded::<GitJob>();
 			let back = self.tx.clone();
 			let spawned = Builder::new("files-git", Qos::User).spawn(move || {
 				tracing::debug!("git thread started");
-				while let Ok((session, git, prefix)) = rx.recv() {
+				while let Ok(job) = rx.recv() {
 					let start = Instant::now();
-					let result = git
-						.status()
-						.map(|s| (status_map(&s.entries, &prefix), s.summary))
-						.map_err(|e| e.to_string());
-					let msg = Msg::Status { session, result, took: start.elapsed() };
+					let msg = match job {
+						GitJob::Root(session, repo) => {
+							let result = repo.git.status()
+								.map(|s| (status_map(&s.entries, &repo.prefix), s.summary))
+								.map_err(|e| e.to_string());
+							Msg::Status { session, result, took: start.elapsed() }
+						},
+						GitJob::Nested(session, repos) => {
+							let maps = repos
+								.into_iter()
+								.filter_map(|mut job| {
+									let status = nested_status(&mut job)?;
+									Some((job.dir, job.git?, status))
+								})
+								.collect();
+							Msg::Nested { session, maps, took: start.elapsed() }
+						},
+					};
 					if back.send(msg).is_err() {
 						return;
 					}
@@ -1365,7 +1616,7 @@ impl Main {
 			self.git = Some(tx);
 		}
 		if let Some(git) = &self.git {
-			let _ = git.send((session, repo.git, repo.prefix));
+			let _ = git.send(job);
 		}
 	}
 
@@ -1524,6 +1775,9 @@ impl Main {
 		if self.shown && !root.status_run {
 			take(root.status_due);
 		}
+		if self.shown && !root.nested_run {
+			take(root.nested_due);
+		}
 		take(
 			self
 				.hidden_at
@@ -1579,6 +1833,7 @@ impl Main {
 			.map(|(d, _)| d.clone())
 			.collect();
 		if poll {
+			self.refresh_nested(Duration::ZERO);
 			self.status_soon(Duration::ZERO);
 		}
 		for dir in due {
@@ -1598,6 +1853,13 @@ impl Main {
 		};
 		if self.shown && !root.status_run && root.status_due.is_some_and(|at| at <= now) {
 			self.run_status();
+		}
+		if self
+			.root
+			.as_ref()
+			.is_some_and(|r| !r.nested_run && r.nested_due.is_some_and(|at| at <= now))
+		{
+			self.run_nested();
 		}
 	}
 }
@@ -1715,7 +1977,7 @@ mod tests {
 		assert!(main.root.as_ref().unwrap().watch.is_some());
 		let mut listing = Listing::default();
 		listing.push(b"kept.txt", Kind::File, Flags::default());
-		main.listed(session, Vec::new(), Ok(listing.clone()));
+		main.listed(session, Vec::new(), Ok(listing.clone()), Vec::new());
 		let summary =
 			stencil_vcs::WorktreeSummary { branch: Some(String::from("main")), ..Default::default() };
 		main.status_done(session, Ok((StatusMap::default(), summary.clone())), Duration::ZERO);
@@ -1933,6 +2195,42 @@ mod tests {
 	}
 
 	#[test]
+	fn nested_checkouts_mark_their_changes_in_a_folder_outside_git() {
+		let temp = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(temp.path()).unwrap();
+		let child = root.join("child");
+		assert!(Command::new("git").args(["init", "-q"]).arg(&child).status().unwrap().success());
+		std::fs::write(child.join("new.txt"), "new").unwrap();
+		std::fs::create_dir(root.join("plain")).unwrap();
+		let (tx, woke) = flume::unbounded();
+		let w = Worker::start(Config::default(), Wake::Channel(tx)).unwrap();
+		w.send(Request::Open { root, opts: Opts::default() });
+		// Listing the root finds the checkout among its folders; it shows
+		// its changes while still folded.
+		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
+		let Event::Status { delta, summary, .. } =
+			wait_for(&w, &woke, |e| matches!(e, Event::Status { .. }))
+		else {
+			unreachable!()
+		};
+		let mut map = StatusMap::default();
+		map.apply(&delta);
+		assert_eq!(map.own(b"child/new.txt"), Status::Untracked);
+		assert_eq!(map.aggregate(b"child"), Status::Untracked);
+		assert_eq!(map.own(b"new.txt"), Status::Clean);
+		assert_eq!(summary.untracked, 0);
+		std::fs::remove_file(child.join("new.txt")).unwrap();
+		w.send(Request::Refresh);
+		let Event::Status { delta, .. } =
+			wait_for(&w, &woke, |e| matches!(e, Event::Status { .. }))
+		else {
+			unreachable!()
+		};
+		map.apply(&delta);
+		assert!(map.is_empty());
+	}
+
+	#[test]
 	fn lists_watches_deltas_status_and_operations() {
 		let dir = tempfile::tempdir().unwrap();
 		let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -2037,7 +2335,7 @@ mod tests {
 		let mut main = Main::new(config, tx, out, Wake::Noop);
 		main.open(root.clone(), Opts::default());
 		let session = main.root.as_ref().unwrap().session;
-		main.listed(session, b"logs".to_vec(), Ok(Listing::default()));
+		main.listed(session, b"logs".to_vec(), Ok(Listing::default()), Vec::new());
 		// The opening run is not what this is about.
 		main.root.as_mut().unwrap().status_due = None;
 		main.root.as_mut().unwrap().status_first = None;

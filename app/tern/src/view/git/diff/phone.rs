@@ -39,6 +39,7 @@ use crate::view::{
 
 #[derive(Clone, Copy)]
 enum PhoneDiffAction {
+	CommentFile,
 	ToggleScope(bool),
 	BackToDiff,
 	ViewSheet,
@@ -52,6 +53,7 @@ enum PhoneDiffAction {
 pub(super) fn install(doc: &mut Document, root: NodeId, id: u64) {
 	doc.on_action::<PhoneDiffAction>(root, move |doc, &action| {
 		crate::view::defer(doc, move |app| match action {
+			PhoneDiffAction::CommentFile => super::comments::file(app, id),
 			PhoneDiffAction::ToggleScope(staged) => {
 				touch::haptic(app, Haptic::Selection);
 				head::toggle_scope(
@@ -131,6 +133,7 @@ pub(super) fn sync_head(app: &mut Tern, id: u64, ctl: NodeId) {
 	});
 	let mut sides_node = None;
 	let locked = sides.as_ref().is_some_and(|(_, other)| !other);
+	let comment_file = git::review::is(app, id) && open.mode == OpenMode::Diff;
 	ui!(patch &mut app.ui, ctl =>
 		<div>
 		<div class="kp-sides">
@@ -166,6 +169,11 @@ pub(super) fn sync_head(app: &mut Tern, id: u64, ctl: NodeId) {
 				</span>
 			}
 		</span>
+		if comment_file {
+			<button class="kp-vbtn tp-press tp-btn kd-comment-file"
+				aria-label={tr!("git.diff_head.comment_file")}
+				on:click={PhoneDiffAction::CommentFile}><i:message/></button>
+		}
 		<button class="kp-vbtn tp-press tp-btn"
 			title={tr!("git.diff_phone.view_options")}
 			aria-label={tr!("git.diff_phone.view_options")}

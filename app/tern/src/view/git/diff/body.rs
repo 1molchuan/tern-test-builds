@@ -57,13 +57,13 @@ use stencil_ui::{
 use tern_icons::Icon;
 
 use super::{
-	comments::{self, Target},
+	comments,
 	font, minimap, model,
 	snippet::Picked,
 	split, surface, surface_mut,
 };
 use crate::{
-	reviews::{self, Comment},
+	reviews::{self, Comment, Lines as Target},
 	view::{
 		Tern,
 		git::{self, Origin, dialog, editor, fmt, menus, patch_view},
@@ -674,13 +674,49 @@ fn annotations(app: &Tern, id: u64) -> Option<u64> {
 	let notes = app.session.reviews.get(&view.root)?;
 	let source = git::review::notes_source(app, id);
 	let path = &super::open(app, id)?.request.path;
-	let mut comments = notes.on(&source, path).peekable();
+	let mut comments = notes.on(&source, path).filter(|c| c.lines.is_some()).peekable();
 	comments.peek()?;
 	let mut h = stencil_hash::hasher();
 	for comment in comments {
 		comment.hash(&mut h);
 	}
 	Some(h.finish())
+}
+
+/// File comments live above the body: a binary diff has no visual rows.
+pub(super) fn file_notes(app: &mut Tern, id: u64) {
+	let source = git::review::is(app, id).then(|| git::review::notes_source(app, id));
+	let Tern { ui, stage, session, .. } = app;
+	let Some(view) = stage.registered_mut::<git::GitView>(id) else {
+		return;
+	};
+	let slot = super::child(ui, view.diff.n.root, "kd-file-notes");
+	let notes = source.as_ref().and_then(|source| {
+		let open = session.repos.get(&view.root)?.open.as_ref()?;
+		let notes = session.reviews.get(&view.root)?;
+		(open.mode == OpenMode::Diff).then(|| notes.on(source, &open.request.path))
+	});
+	let comments = notes.into_iter().flatten().filter(|c| c.lines.is_none());
+	ui!(patch ui, slot =>
+		<div class="kd-file-notes">
+			for (comment, c) in comments.map(|c| (c.id, c)), key = comment {
+				<div class="kd-file-note">
+					<div class="kd-nh">
+						<i:message class="kd-ni"/>
+						<span class="kd-nw">{tr!("git.diff_sheets.whole_file")}</span>
+						<span class="kd-nd">{fmt::short_date(c.at, fmt::now())}</span>
+						<button class="icon-btn kd-nb" type="button" aria-haspopup="menu"
+							aria-label={tr!("git.toolbar.more_actions")}
+							title={tr!("git.toolbar.more_actions")}
+							on:click={move |doc: &mut Document, ev: &mut Event| {
+								doc.emit(ev.current, RowsAction::NoteMenu { comment, anchor: ev.current });
+							}}><i:more/></button>
+					</div>
+					<div class="kd-file-text">{c.text.as_str()}</div>
+				</div>
+			}
+		</div>
+	);
 }
 
 /// The file and side block `id` has open.
@@ -1195,7 +1231,7 @@ fn shape(b: &mut Body, doc: &DiffDoc, wrap: Option<u32>) {
 
 /// Puts `comments` under their lines ([`Vis::Note`] rows, [`NoteRow`]):
 /// each under the last row showing a line up to the one it ends on now
-/// ([`Comment::locate`]; a folded gap holding it, when hidden), its text
+/// ([`Target::locate`]; a folded gap holding it, when hidden), its text
 /// wrapped to the available width.
 fn place_notes<'a>(
 	b: &mut Body,
@@ -1207,14 +1243,15 @@ fn place_notes<'a>(
 	let cols = note_cols(b, width, b.data.split);
 	let mut inserts = Vec::new();
 	for c in comments {
-		let now = c.locate(|no| side_text(b.sides.as_ref(), &known, c.side, no));
-		let (start, end) = now.unwrap_or((c.start, c.end));
+		let Some(lines) = &c.lines else { continue };
+		let now = lines.locate(|no| side_text(b.sides.as_ref(), &known, lines.side, no));
+		let (start, end) = now.unwrap_or((lines.start, lines.end));
 		let after = b
 			.data
 			.layout
 			.vis
 			.iter()
-			.rposition(|&v| model::side_line(doc, v, c.side).is_some_and(|no| no <= end))
+			.rposition(|&v| model::side_line(doc, v, lines.side).is_some_and(|no| no <= end))
 			.unwrap_or(0);
 		let text = model::wrap_note(&c.text, cols);
 		let rows = u32::try_from(text.len() + 1).unwrap_or(u32::MAX);
@@ -1872,7 +1909,7 @@ fn note_row(ui: &mut Document, b: &Body, node: NodeId, note: usize, line: u32) {
 		return;
 	}
 	let (comment, outdated) = (n.id, n.outdated);
-	let lines_lbl = Comment::lines_label(n.lines.0, n.lines.1);
+	let lines_lbl = Target::lines_label(n.lines.0, n.lines.1);
 	let date_str = fmt::short_date(n.at, fmt::now());
 	ui!(patch ui, node =>
 		<div>

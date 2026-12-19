@@ -1,7 +1,7 @@
-//! A review's comments on lines (`git::review`): the composer, and what the
+//! A review's comments on files and lines (`git::review`): the composer, and what the
 //! comments' buttons and the comment key do.
 //!
-//! A comment is on lines of one side of the open file's diff ([`Target`]):
+//! A comment is on the file itself, or lines of one side of its diff ([`Lines`]):
 //! the picked lines, else the line its row's comment button (`.kd-ca`, on
 //! hover) or the line cursor is on (C, the picked-lines bar's Comment).
 //! The composer floats over the rows' foot (`.kd-cmt`, in place of the
@@ -24,7 +24,7 @@ use tern_icons::Icon;
 
 use super::{DiffSnippet, body, nodes, surface, surface_mut};
 use crate::{
-	reviews::{self, Comment, Notes},
+	reviews::{self, Comment, Lines, Notes},
 	session::hosts::HostId,
 	view::{
 		Tern,
@@ -34,25 +34,12 @@ use crate::{
 	},
 };
 
-/// The lines a comment is on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-	/// Their side.
-	pub side:  reviews::Side,
-	/// The first (1-based).
-	pub start: u32,
-	/// The last.
-	pub end:   u32,
-	/// The last one's text.
-	pub quote: String,
-}
-
 /// The comment being written in a review, its composer mounted.
 pub struct Draft {
 	/// The file and side of the diff it is on.
 	owner:   (String, Scope),
 	/// Its lines.
-	target:  Target,
+	target:  Option<Lines>,
 	/// The comment it rewrites (`None`: a new one).
 	editing: Option<u64>,
 	/// The live editor owns the unsubmitted text.
@@ -95,7 +82,7 @@ fn notes(app: &Tern, id: u64) -> Option<&Notes> {
 /// the picked lines, else on the line cursor's line.
 pub fn comment(app: &mut Tern, id: u64) {
 	if let Some(target) = body::comment_target(app, id, None) {
-		open(app, id, target, None);
+		open(app, id, Some(target), None);
 	}
 }
 
@@ -103,20 +90,30 @@ pub fn comment(app: &mut Tern, id: u64) {
 /// split row's old half).
 pub(super) fn on_row(app: &mut Tern, id: u64, idx: usize, old: bool) {
 	if let Some(target) = body::comment_target(app, id, Some((idx, old))) {
-		open(app, id, target, None);
+		open(app, id, Some(target), None);
 	}
+}
+
+/// The header's comment button also works for images and binary changes.
+pub(super) fn file(app: &mut Tern, id: u64) {
+	open(app, id, None, None);
+}
+
+fn current(app: &Tern, id: u64, comment: u64) -> Option<Comment> {
+	let mut c = notes(app, id)?.comment(comment)?.clone();
+	if let Some(lines) = &mut c.lines
+		&& let Some(range) = surface(app, id)?.body.note_lines(comment)
+	{
+		(lines.start, lines.end) = range;
+	}
+	Some(c)
 }
 
 /// Edit, on comment `comment`'s header in review `id`.
 pub(super) fn edit(app: &mut Tern, id: u64, comment: u64) {
-	let Some(c) = notes(app, id).and_then(|n| n.comment(comment)).cloned() else {
-		return;
-	};
-	let (start, end) = surface(app, id)
-		.and_then(|d| d.body.note_lines(comment))
-		.unwrap_or((c.start, c.end));
-	let target = Target { side: c.side, start, end, quote: c.quote };
-	open(app, id, target, Some((comment, c.text)));
+	if let Some(c) = current(app, id, comment) {
+		open(app, id, c.lines, Some((comment, c.text)));
+	}
 }
 
 /// Delete, on comment `comment`'s header in review `id` (a composer
@@ -140,8 +137,8 @@ pub(super) fn delete(app: &mut Tern, id: u64, comment: u64) {
 
 /// The lines of review `id`'s comment being written.
 pub(super) fn draft_lines(app: &Tern, id: u64) -> Option<(reviews::Side, u32, u32)> {
-	let d = surface(app, id)?.draft.as_ref()?;
-	Some((d.target.side, d.target.start, d.target.end))
+	let lines = surface(app, id)?.draft.as_ref()?.target.as_ref()?;
+	Some((lines.side, lines.start, lines.end))
 }
 
 /// Whether a comment is being written in block `id`.
@@ -162,12 +159,15 @@ pub(super) fn sync(app: &mut Tern, id: u64) {
 
 /// Opens review `id`'s composer on `target`, rewriting `editing` (its id
 /// and text) when given; it takes the keys.
-fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>) {
+fn open(app: &mut Tern, id: u64, target: Option<Lines>, editing: Option<(u64, String)>) {
 	close(app, id);
 	let (Some(owner), Some(n)) = (owner(app, id), nodes(app, id)) else {
 		return;
 	};
-	let lines = Comment::lines_label(target.start, target.end);
+	let lines = target.as_ref().map_or_else(
+		|| tr!("git.diff_sheets.whole_file").into_owned(),
+		|l| Lines::lines_label(l.start, l.end),
+	);
 	let (title, action) = match editing {
 		Some(_) => (
 			tr!("git.diff_comments.edit_comment_lines", lines = &lines),
@@ -261,18 +261,18 @@ fn submit(app: &mut Tern, id: u64) {
 	};
 	let source = git::review::notes_source(app, id);
 	let at = fmt::now();
+	let picked = editing.is_none() && target.is_some();
 	app.session.reviews.change(&root, |n| {
 		if let Some(comment) = editing {
 			n.edit(comment, text, at)
 		} else {
-			let Target { side, start, end, quote } = target;
 			let text = text.to_owned();
-			n.add(Comment { id: 0, source, path, side, start, end, quote, text, at });
+			n.add(Comment { id: 0, source, path, lines: target, text, at });
 			true
 		}
 	});
 	// The picked lines are commented on.
-	if editing.is_none() {
+	if picked {
 		git::with_repo(app, id, |repo, _| repo.clear_rows());
 	}
 	close(app, id);
@@ -291,40 +291,34 @@ fn ask(app: &mut Tern, id: u64) {
 	if question.trim().is_empty() {
 		return;
 	}
-	let (target, picked) = (d.target.clone(), d.editing.is_none());
+	let (target, picked) = (d.target.clone(), d.editing.is_none() && d.target.is_some());
 	close(app, id);
 	if picked {
 		git::with_repo(app, id, |repo, _| repo.clear_rows());
 	}
-	ask_about(app, id, &target, &question);
+	ask_about(app, id, target, &question);
 }
 
 /// Ask agent, on comment `comment`'s header in review `id`: what it says,
 /// as a question about its lines ([`ask_about`]).
 pub(super) fn ask_comment(app: &mut Tern, id: u64, comment: u64) {
-	let Some(c) = notes(app, id).and_then(|n| n.comment(comment)).cloned() else {
-		return;
-	};
-	let (start, end) = surface(app, id)
-		.and_then(|d| d.body.note_lines(comment))
-		.unwrap_or((c.start, c.end));
-	let target = Target { side: c.side, start, end, quote: c.quote };
-	ask_about(app, id, &target, &c.text);
+	if let Some(c) = current(app, id, comment) {
+		ask_about(app, id, c.lines, &c.text);
+	}
 }
 
 /// Sends `question` about `target`'s lines of review `id`'s open file to
 /// an agent in its repository (`git::review::ask_agent`), with the hunks
 /// holding the lines ([`super::hunk_snippet`]).
-fn ask_about(app: &mut Tern, id: u64, target: &Target, question: &str) {
+fn ask_about(app: &mut Tern, id: u64, target: Option<Lines>, question: &str) {
 	let (Some(open), Some(root)) = (super::open(app, id), git::root(app, id)) else {
 		return;
 	};
 	let file = root.root.join(&open.request.path);
-	let snippet = super::hunk_snippet(app, id, target.side, target.start, target.end);
-	let (question, target, host) = (question.trim().to_owned(), target.clone(), root.host);
-	tracing::debug!(id, path = %file.display(), start = target.start, end = target.end, "lines asked about");
+	let snippet = target.as_ref().and_then(|l| super::hunk_snippet(app, id, l.side, l.start, l.end));
+	let (question, host) = (question.trim().to_owned(), root.host);
 	git::review::ask_agent(app, id, move |cwd| {
-		question_prompt(&question, &target, &file, snippet.as_ref(), host, cwd)
+		question_prompt(&question, target.as_ref(), &file, snippet.as_ref(), host, cwd)
 	});
 }
 
@@ -334,12 +328,15 @@ fn ask_about(app: &mut Tern, id: u64, target: &Target, question: &str) {
 /// else the last line's text.
 fn question_prompt(
 	question: &str,
-	target: &Target,
+	target: Option<&Lines>,
 	file: &Path,
 	snippet: Option<&DiffSnippet>,
 	host: HostId,
 	cwd: &Path,
 ) -> String {
+	let Some(target) = target else {
+		return format!("{question}\n\nAbout the whole file: {}\n", shown(file, host, host, cwd).display());
+	};
 	let side = match target.side {
 		reviews::Side::Old => "old",
 		reviews::Side::New => "new",

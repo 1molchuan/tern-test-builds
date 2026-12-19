@@ -8,6 +8,11 @@ keyboard there. It follows the block you work in; **Files: Pin folder /
 Follow block** keeps it on one folder, and **Files: Open folder…** picks one.
 **Files: Filter…** narrows the tree by name.
 
+Rows show git's state: modified, staged, untracked and conflicted files,
+and folders holding them. A folder that is a checkout of its own (a clone
+inside the folder you browse, a submodule) shows its own changes too, even
+outside any repository.
+
 A click on a file glimpses it: Tern shows it in a card over your blocks
 until you click elsewhere. ↑ and ↓ step through files and Esc closes the
 card. Double-click a file, or drag it onto a pane or tab, to keep it open

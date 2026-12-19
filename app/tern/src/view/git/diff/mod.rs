@@ -174,6 +174,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let root = ui!(retain ui, surface =>
 		<div class="kd">
 			<header class="kd-head"/>
+			<div class="kd-file-notes"/>
 			<div class="kd-body">
 				<aside class="kd-hist">
 					<div class="kd-hist-h">{tr!("git.diff.history")}</div>
@@ -384,6 +385,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 	};
 	let (was, root) = (diff.open, diff.n.root);
 	comments::sync(app, id);
+	body::file_notes(app, id);
 	if open(app, id).is_none() {
 		app.ui.set_state(root, false);
 		if was {

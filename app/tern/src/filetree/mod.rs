@@ -1165,7 +1165,9 @@ fn apply(
 		},
 		Event::Status { delta, summary, ms } => {
 			root.status = (root.status.0 + 1, ms);
-			root.summary = Some(summary);
+			// Without a repository of its own a root has no summary: the
+			// status only marks nested checkouts' rows.
+			root.summary = root.repo.is_some().then_some(summary);
 			if !delta.is_empty() {
 				root.tree.apply_status(&delta);
 				root.repaint += 1;

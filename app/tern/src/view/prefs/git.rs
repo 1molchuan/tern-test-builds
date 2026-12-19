@@ -263,6 +263,16 @@ fn fetching(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.git.auto_prune,
 		|s, v| s.git.auto_prune = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.git.fast_forward_the_default_branch"),
+		&stencil_i18n::tr!("prefs.git.after_each_auto_fetch_move_the_default"),
+		|s| s.git.fast_forward_default,
+		|s, v| s.git.fast_forward_default = v,
+	);
 	segmented(
 		doc,
 		prefs,

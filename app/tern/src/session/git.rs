@@ -421,6 +421,8 @@ impl super::Session {
 		#[cfg(desktop)]
 		let changed = self.pulls.poll() || changed;
 		let changed = self.poll_repos() || changed;
+		#[cfg(desktop)]
+		let changed = self.poll_fast_forward() || changed;
 		if changed {
 			self.touch();
 		}

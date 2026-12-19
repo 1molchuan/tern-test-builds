@@ -15525,6 +15525,18 @@ vi = "Bình luận về các dòng đã chọn  C"
 zh-Hans = "评论所选行  C"
 zh-Hant = "評論所選行  C"
 
+[git.fast_forward.moved]
+en = "Fast-forwarded {branch} by {count, plural, one {{count} commit} other {{count} commits}}"
+
+[git.fast_forward.diverged]
+en = "{branch} has diverged from its upstream"
+
+[git.fast_forward.diverged_sub]
+en = "{name}: not fast-forwarded, merge or rebase it yourself"
+
+[git.diff_head.comment_file]
+en = "Comment on the whole file"
+
 [git.diff_head.comment]
 en = "Comment"
 ar = "تعليق"

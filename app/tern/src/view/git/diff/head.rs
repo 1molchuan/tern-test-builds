@@ -36,6 +36,7 @@ enum HeadAction {
 	Apply(RowAction),
 	DiscardRows,
 	Comment,
+	CommentFile,
 	CopyPicked,
 	ClearRows,
 }
@@ -92,6 +93,7 @@ pub(super) fn install(doc: &mut Document, root: NodeId, id: u64) {
 				}
 			},
 			HeadAction::Comment => super::comment(app, id),
+			HeadAction::CommentFile => super::comments::file(app, id),
 			HeadAction::CopyPicked => {
 				let text = super::picked_text(app, id);
 				menus::copy(app, &text);
@@ -189,6 +191,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		&& !open.file.as_ref().is_some_and(|f| f.binary)
 		&& editor::can_edit(app, &Origin::repo(repo.location()), &req.path);
 	let review = git::review::is(app, id);
+	let comment_file = review && open.mode == OpenMode::Diff;
 	let (dir, name) = fmt::split_path(&req.path);
 	let stat_parts = match (kind.as_deref(), stats) {
 		(None, Some((a, d))) => Some(patch_view::diffstat_parts(
@@ -277,6 +280,12 @@ pub fn sync(app: &mut Tern, id: u64) {
 			</div>
 			<span class="spacer"/>
 			<div class="kd-acts">
+				if comment_file {
+					<button class="icon-btn kd-comment-file"
+						title={tr!("git.diff_head.comment_file")}
+						aria-label={tr!("git.diff_head.comment_file")}
+						on:click={HeadAction::CommentFile}><i:message/></button>
+				}
 					if can_edit {
 						<button class="btn sm kd-edit-btn" title={tr!("git.diff_head.edit_the_file_in_a_file")}
 							on:click={HeadAction::StartEdit}>

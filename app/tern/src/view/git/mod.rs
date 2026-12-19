@@ -483,7 +483,10 @@ pub(in crate::view) fn install(app: &mut Tern) {
 				schedule_poll(app);
 			},
 			GitTimer::AutoFetch => {
-				if app.session.repos.auto_fetch() {
+				let fetching = app.session.repos.auto_fetch();
+				#[cfg(desktop)]
+				app.session.fast_forward();
+				if fetching {
 					app.render();
 				}
 				schedule_auto_fetch(app);

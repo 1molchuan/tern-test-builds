@@ -251,6 +251,10 @@ pub struct Session {
 	/// Local command completions waiting to refresh open repositories.
 	#[cfg(native)]
 	command_refresh:       git::CommandRefresh,
+	/// Keeping checkouts' default branches fast-forwarded
+	/// ([`fastforward`]).
+	#[cfg(desktop)]
+	fast_forward:          fastforward::FastForward,
 	/// The pull requests of the branches the visible omp chats work on
 	/// ([`crate::pulls`]).
 	pub pulls:             crate::pulls::Pulls,
@@ -758,6 +762,8 @@ impl Session {
 			gitwatch: crate::gitwatch::Watches::default(),
 			#[cfg(native)]
 			command_refresh: git::CommandRefresh::default(),
+			#[cfg(desktop)]
+			fast_forward: fastforward::FastForward::default(),
 			pulls: crate::pulls::Pulls::default(),
 			files: crate::filetree::Files::new(ephemeral),
 			reviews: crate::reviews::Reviews::new(if ephemeral {
@@ -4342,6 +4348,8 @@ impl NotificationFilters {
 
 mod arrangement;
 mod bundled;
+#[cfg(desktop)]
+mod fastforward;
 mod looks;
 mod outbox;
 mod pane;

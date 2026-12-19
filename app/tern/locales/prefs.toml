@@ -48740,6 +48740,12 @@ vi = "Đang fetch"
 zh-Hans = "获取"
 zh-Hant = "擷取"
 
+[prefs.git.fast_forward_the_default_branch]
+en = "Fast-forward the default branch"
+
+[prefs.git.after_each_auto_fetch_move_the_default]
+en = "After each auto-fetch, move a checkout's default branch to the remote's when it has no commits of its own. Never merges, and leaves uncommitted changes and busy checkouts alone."
+
 [prefs.git.auto_fetch]
 en = "Auto-fetch"
 ar = "الجلب التلقائي"

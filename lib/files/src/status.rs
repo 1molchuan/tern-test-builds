@@ -120,6 +120,13 @@ impl StatusMap {
 		map
 	}
 
+	/// Own entries, for composing the visible tree from multiple checkouts.
+	pub(crate) fn entries(&self) -> impl Iterator<Item = (&[u8], Status, bool)> {
+		self.own.iter().map(|(path, status)| {
+			(path.as_ref(), *status, self.untracked.contains(path.as_ref()))
+		})
+	}
+
 	/// Whether no path has a status.
 	pub fn is_empty(&self) -> bool {
 		self.own.is_empty()

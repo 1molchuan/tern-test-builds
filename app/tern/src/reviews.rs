@@ -1,5 +1,5 @@
 //! What reviews (`view::git::review`) remember per repository across
-//! restarts: the comments written on lines of its files, and the files
+//! restarts: the comments written on files or their lines, and the files
 //! marked reviewed.
 //!
 //! One JSON file per repository in `reviews/` beside `settings.json`, named
@@ -17,7 +17,7 @@
 //! A comment sits on lines `start..=end` of one side of a file's diff (the
 //! new side, or the old one for removed lines) and remembers the text of
 //! its last line, so it finds that line again after edits above it moved
-//! it ([`Comment::locate`]). A reviewed mark is on one change of a file
+//! it ([`Lines::locate`]). A reviewed mark is on one change of a file
 //! ([`Part`]: a working-tree side's, or a source's) and holds its stamp
 //! when marked (`WorkingFile::stamp`, `FileChange::stamp`): once the change
 //! is another, the mark goes ([`Notes::prune`]).
@@ -33,7 +33,7 @@ use stencil_git::{
 /// The file format's version.
 const VERSION: u32 = 1;
 /// How many lines away from where it was a comment's line is looked for
-/// ([`Comment::locate`]).
+/// ([`Lines::locate`]).
 const REACH: u32 = 2000;
 
 /// The side of a diff a comment's lines are on.
@@ -46,7 +46,7 @@ pub enum Side {
 	New,
 }
 
-/// A comment on lines of a file.
+/// A comment on a file, optionally anchored to a range of lines.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Comment {
 	/// Its id in its repository.
@@ -56,22 +56,30 @@ pub struct Comment {
 	pub source: Source,
 	/// The file (repository-relative).
 	pub path:   String,
-	/// The side its lines are on.
-	pub side:   Side,
-	/// Its first line (1-based).
-	pub start:  u32,
-	/// Its last line (1-based).
-	pub end:    u32,
-	/// Line `end`'s text when it was written.
-	#[serde(default)]
-	pub quote:  String,
+	/// No range means the whole file. Keep existing line notes flat on disk.
+	#[serde(flatten)]
+	pub lines:  Option<Lines>,
 	/// What it says.
 	pub text:   String,
 	/// When it was written or last edited (Unix seconds).
 	pub at:     i64,
 }
 
-impl Comment {
+/// A line anchor on one side of the diff.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Lines {
+	/// The side its lines are on.
+	pub side:  Side,
+	/// Its first line (1-based).
+	pub start: u32,
+	/// Its last line (1-based).
+	pub end:   u32,
+	/// Line `end`'s text when it was written.
+	#[serde(default)]
+	pub quote: String,
+}
+
+impl Lines {
 	/// Where its lines are now, given `text(no)`, the text of line `no` on
 	/// its side where known: `start..=end` while line `end` still reads its
 	/// quote (or is not known), else moved by as many lines as the nearest
@@ -520,10 +528,7 @@ mod tests {
 			id: 0,
 			source: Source::Worktree,
 			path: String::from("a.rs"),
-			side: Side::New,
-			start,
-			end,
-			quote: quote.to_owned(),
+			lines: Some(Lines { side: Side::New, start, end, quote: quote.to_owned() }),
 			text: String::from("why?"),
 			at: 0,
 		}
@@ -533,15 +538,15 @@ mod tests {
 	fn a_comment_follows_its_line_when_lines_above_move_it() {
 		let lines = ["fn a() {}", "", "let x = 1;", "", "let y = 2;"];
 		let text = |no: u32| lines.get((no as usize).checked_sub(1)?).copied();
-		assert_eq!(comment(3, 3, "let x = 1;").locate(text), Some((3, 3)));
+		assert_eq!(comment(3, 3, "let x = 1;").lines.unwrap().locate(text), Some((3, 3)));
 		// Two lines went in above it.
-		assert_eq!(comment(1, 3, "let y = 2;").locate(text), Some((3, 5)));
+		assert_eq!(comment(1, 3, "let y = 2;").lines.unwrap().locate(text), Some((3, 5)));
 		// One went away above it.
-		assert_eq!(comment(4, 4, "let x = 1;").locate(text), Some((3, 3)));
+		assert_eq!(comment(4, 4, "let x = 1;").lines.unwrap().locate(text), Some((3, 3)));
 		// Its line is gone: outdated.
-		assert_eq!(comment(3, 3, "let z = 3;").locate(text), None);
+		assert_eq!(comment(3, 3, "let z = 3;").lines.unwrap().locate(text), None);
 		// Unknown lines leave it where it was.
-		assert_eq!(comment(40, 41, "far").locate(text), Some((40, 41)));
+		assert_eq!(comment(40, 41, "far").lines.unwrap().locate(text), Some((40, 41)));
 	}
 
 	#[test]
@@ -570,12 +575,27 @@ mod tests {
 	}
 
 	#[test]
+	fn line_comments_keep_their_format_and_file_comments_have_no_lines() {
+		let old = r#"{"id":1,"path":"a.rs","side":"new","start":2,"end":3,"quote":"x","text":"t","at":0}"#;
+		let line: Comment = serde_json::from_str(old).unwrap();
+		assert_eq!(line.lines, Some(Lines { side: Side::New, start: 2, end: 3, quote: "x".into() }));
+		let saved = serde_json::to_value(&line).unwrap();
+		assert_eq!(saved["start"], 2, "line anchors stay flat on disk");
+		let file = Comment { lines: None, ..line };
+		let saved = serde_json::to_string(&file).unwrap();
+		assert!(!saved.contains("side"));
+		assert_eq!(serde_json::from_str::<Comment>(&saved).unwrap(), file);
+	}
+
+	#[test]
 	fn comments_belong_to_what_their_review_read() {
 		let mut notes = Notes::default();
 		notes.add(comment(1, 1, "x"));
 		let on_branch = Source::Branch { name: String::from("feature") };
 		notes.add(Comment { source: on_branch.clone(), ..comment(2, 2, "y") });
-		let lines = |source: &Source| notes.on(source, "a.rs").map(|c| c.end).collect::<Vec<_>>();
+		let lines = |source: &Source| {
+			notes.on(source, "a.rs").filter_map(|c| Some(c.lines.as_ref()?.end)).collect::<Vec<_>>()
+		};
 		assert_eq!(lines(&Source::Worktree), [1]);
 		assert_eq!(lines(&on_branch), [2]);
 		// A branch's notes are its name's: they stay as its tip moves.
@@ -599,7 +619,8 @@ mod tests {
 		let mut again = Reviews::new(Some(dir.path().to_path_buf()));
 		again.open(&root, "local");
 		let notes = again.get(&root).unwrap();
-		assert_eq!(notes.comment(id).map(|c| (c.start, c.end)), Some((2, 3)));
+		let lines = notes.comment(id).unwrap().lines.as_ref().unwrap();
+		assert_eq!((lines.start, lines.end), (2, 3));
 		assert!(notes.is_read("a.rs", &Part::Staged, 5));
 		// Another repository has notes of its own.
 		again.open(&Place::local(PathBuf::from("/work/other")), "local");

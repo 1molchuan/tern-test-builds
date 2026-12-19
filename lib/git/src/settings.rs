@@ -38,6 +38,9 @@ pub struct GitSettings {
 	pub auto_fetch_minutes:  u16 = 5,
 	/// `fetch --prune` stale remote-tracking branches.
 	pub auto_prune:          bool = true,
+	/// After each auto-fetch, fast-forward checkouts' default branch to
+	/// their remote's when nothing can be lost (`fastforward`).
+	pub fast_forward_default: bool = false,
 	/// Branch name for new repositories.
 	pub default_branch_name: String = String::from("main"),
 	/// How the toolbar's Pull button integrates.
@@ -200,6 +203,7 @@ mod tests {
 	fn configured() -> GitSettings {
 		GitSettings {
 			auto_fetch_minutes: 17,
+			fast_forward_default: true,
 			auto_prune: false,
 			pull_mode: PullMode::Rebase,
 			initial_commits: 1000,

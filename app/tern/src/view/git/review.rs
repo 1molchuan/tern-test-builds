@@ -784,7 +784,11 @@ fn request_edits(app: &mut Tern, id: u64) {
 	if comments.is_empty() {
 		return;
 	}
-	comments.sort_by(|a, b| (a.path.as_str(), a.start).cmp(&(b.path.as_str(), b.start)));
+	comments.sort_by(|a, b| {
+		a.path.cmp(&b.path).then_with(|| {
+			a.lines.as_ref().map(|l| l.start).cmp(&b.lines.as_ref().map(|l| l.start))
+		})
+	});
 	let what = match &source {
 		reviews::Source::Worktree => tr!("git.review.my_uncommitted_changes").into_owned(),
 		reviews::Source::Branch { name } => tr!("git.review.branch_name", name = name),
@@ -809,29 +813,47 @@ fn edits_prompt(what: &str, comments: &[reviews::Comment], root: &Place, cwd: &P
 	);
 	for (i, c) in comments.iter().enumerate() {
 		let path = root.root.join(&c.path);
-		let side = match c.side {
-			reviews::Side::Old => "old",
-			reviews::Side::New => "new",
-		};
-		let lines = if c.start == c.end {
-			tr!("git.review.side_line_value", side = side, value = c.end)
+		let path = shown(&path, root.host, root.host, cwd);
+		let _ = write!(out, "\n{}. {} ", i + 1, path.display());
+		if let Some(l) = &c.lines {
+			let side = match l.side {
+				reviews::Side::Old => "old",
+				reviews::Side::New => "new",
+			};
+			let lines = if l.start == l.end {
+				tr!("git.review.side_line_value", side = side, value = l.end)
+			} else {
+				tr!("git.review.side_lines_value_value3", side = side, value = l.start, value3 = l.end)
+			};
+			let _ = writeln!(out, "({lines}):");
+			if !l.quote.trim().is_empty() {
+				let _ = writeln!(out, "   > {}", l.quote.trim());
+			}
 		} else {
-			tr!("git.review.side_lines_value_value3", side = side, value = c.start, value3 = c.end)
-		};
-		let _ = write!(
-			out,
-			"\n{}. {} ({lines}):\n",
-			i + 1,
-			shown(&path, root.host, root.host, cwd).display()
-		);
-		if !c.quote.trim().is_empty() {
-			let _ = writeln!(out, "   > {}", c.quote.trim());
+			out.push_str("(whole file):\n");
 		}
 		for line in c.text.lines() {
 			let _ = writeln!(out, "   {line}");
 		}
 	}
 	out
+}
+
+#[test]
+fn whole_file_review_prompt() {
+	let root = Place::local("/repo".into());
+	let comment = reviews::Comment {
+		id: 1,
+		source: reviews::Source::Worktree,
+		path: "logo.png".into(),
+		lines: None,
+		text: "Use a transparent background".into(),
+		at: 1,
+	};
+	let saved = serde_json::to_string(&comment).unwrap();
+	let restored = serde_json::from_str(&saved).unwrap();
+	let prompt = edits_prompt("my changes", &[restored], &root, &root.root);
+	assert!(prompt.ends_with("\n1. logo.png (whole file):\n   Use a transparent background\n"));
 }
 
 /// Remembers the open file's place `at` in review `id`'s files.
