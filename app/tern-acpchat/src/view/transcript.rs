@@ -104,10 +104,7 @@ pub fn entry(
 	let node = match &item.entry {
 		Entry::Turn(turn) => return self::turn(transcript, turn, item.id, key, cx),
 		Entry::Welcome => super::welcome::node(key, cx),
-		Entry::User(user) => {
-			let edit = cx.rewind || transcript.first_prompt() == Some(index);
-			user_node(user, index, key, edit)
-		},
+		Entry::User(user) => user_node(user, index, key),
 		Entry::Notice { tone, text, href } => {
 			let mut span = Span::new(text.as_str());
 			if let Some(href) = href {
@@ -123,8 +120,8 @@ pub fn entry(
 	vec![node]
 }
 
-/// A prompt's card; `edit` offers Edit (rewinding to it) beside Copy.
-fn user_node(user: &User, index: usize, key: &str, edit: bool) -> Node<Msg> {
+/// A prompt's card offers Edit (rewinding to it) beside Copy.
+fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 	// The hover footer: `⧉ ✎ · 09:45 PM`, Copy and Edit then the time sent.
 	let mut tools = ui::row()
 		.key("tools")
@@ -139,9 +136,8 @@ fn user_node(user: &User, index: usize, key: &str, edit: bool) -> Node<Msg> {
 				.aria(stencil_i18n::tr!("view_transcript.copy_message").into_owned())
 				.actions(Actions::new().click("copy-message"))
 				.on_click(Msg::Transcript(Action::Copy(index))),
-		);
-	if edit {
-		tools = tools.child(
+		)
+		.child(
 			ui::icon("pencil")
 				.key("edit")
 				.role("omp.user.tool")
@@ -150,7 +146,6 @@ fn user_node(user: &User, index: usize, key: &str, edit: bool) -> Node<Msg> {
 				.actions(Actions::new().click("edit-message"))
 				.on_click(Msg::Transcript(Action::Edit(index))),
 		);
-	}
 	if let Ok(at) = Timestamp::from_millisecond(i64::try_from(user.at).unwrap_or(i64::MAX))
 		&& user.at > 0
 	{

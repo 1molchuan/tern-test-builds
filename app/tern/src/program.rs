@@ -23,7 +23,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use tern_icons::Icon;
-use tern_lens::command::{program_name, words};
+use tern_lens::command::words;
 
 use crate::session::{Pane, dir_name, file::FileGlyph};
 
@@ -392,7 +392,9 @@ impl Program {
 		if lower.contains("codex") {
 			return Self::Codex;
 		}
-		program_name(line).map_or(Self::Other, |name| Self::named(&name.to_lowercase()))
+		let words = words(line);
+		display_command(words.iter().map(String::as_str))
+			.map_or(Self::Other, |name| Self::named(&base(name).to_lowercase()))
 	}
 
 	/// The program called `name` (lowercase, no directories); process
@@ -630,6 +632,20 @@ pub fn chosen_icon(
 	})
 }
 
+/// `tern plain` replaces itself with its argument. Only unwrap it for
+/// display, never when deciding to launch a chat or restore a command.
+pub(crate) fn display_command<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+	let command = words.next()?;
+	if matches!(base(command), "tern" | "tern.exe")
+		&& words.next() == Some("plain")
+		&& let Some(program) = words.next()
+		&& !matches!(program, "-h" | "--help")
+	{
+		return Some(program);
+	}
+	Some(command)
+}
+
 /// `word` without directories.
 fn base(word: &str) -> &str {
 	word.rsplit(['/', '\\']).next().unwrap_or(word)
@@ -809,6 +825,9 @@ mod tests {
 	fn agy_lines_name_antigravity_past_assignments() {
 		assert_eq!(Program::of_line("agy -i hello"), Program::Antigravity);
 		assert_eq!(Program::of_line("FOO=1 agy"), Program::Antigravity);
+		assert_eq!(Program::of_line("tern plain agy"), Program::Antigravity);
+		assert_eq!(Program::of_line("/bin/tern plain /opt/bin/antigravity"), Program::Antigravity);
+		assert!(!Program::launches_chat("tern plain omp"));
 		assert_eq!(Program::Antigravity.icon(), Icon::TileAntigravity);
 	}
 

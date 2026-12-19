@@ -64,7 +64,8 @@ pub(super) fn read(tool: &Tool, cx: &Cx<'_>) -> Card {
 /// off): inline `Read`; one file → its `path:range` head, the reads' content
 /// folded under it as a lone read's is; several → their [`file_names`] over
 /// one row per read (role `omp.tool.file`: range, link, status tone, error
-/// detail), always shown.
+/// detail), always shown. Completed image reads go in a gallery instead
+/// of file rows, even when the same path was read several times.
 pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 	let files: Vec<ReadFile> = reads.iter().map(|t| ReadFile::of(t, cx)).collect();
 	let mut targets: Vec<String> = files.iter().map(ReadFile::target).collect();
@@ -73,7 +74,15 @@ pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 	let failed = reads.iter().find(|t| t.status == ToolStatus::Error);
 	let mut card = Card::new(stencil_i18n::tr!("view_tools_files.read").into_owned(), "path");
 	card.inline = true;
-	if targets.len() <= 1 {
+	let mut images = Vec::new();
+	for (tool, file) in reads.iter().zip(&files) {
+		if tool.status == ToolStatus::Done {
+			for (i, (_, blob)) in tool.images.iter().enumerate() {
+				images.push(read_image(file, blob, &format!("{}:{i}", tool.id), "omp.reads.image"));
+			}
+		}
+	}
+	if targets.len() <= 1 && images.is_empty() {
 		if let Some(file) = files.first() {
 			card.target = Some(file.target());
 			card.href.clone_from(&file.href);
@@ -95,12 +104,19 @@ pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 			fail(&mut card, &read_error(tool));
 		}
 	} else {
+		if !images.is_empty() {
+			let row = ui::row().key("images").role("omp.reads.images").children(images);
+			card.body.push(ui::col().key("reads").role("omp.reads").child(row).into());
+		}
 		card.target = Some(file_names(files.iter().map(|f| f.path.as_str())));
 		card.target_kind = "text";
 		if failed.is_some() {
 			card.tone = Some("error");
 		}
 		for (tool, file) in reads.iter().zip(&files) {
+			if tool.status == ToolStatus::Done && !tool.images.is_empty() {
+				continue;
+			}
 			let error = (tool.status == ToolStatus::Error).then(|| read_error(tool));
 			let tone = match tool.status {
 				ToolStatus::Error => Some("error"),
@@ -132,6 +148,14 @@ fn settled_body(tool: &Tool, file: &ReadFile) -> Vec<Node<Msg>> {
 	} else {
 		Vec::new()
 	}
+}
+
+fn read_image(file: &ReadFile, blob: &str, key: &str, role: &str) -> Node<Msg> {
+	let mut image = ui::image().key(key).role(role).blob(blob).alt(file.path.as_str());
+	if let Some(abs) = &file.abs {
+		image = image.path(abs.display().to_string());
+	}
+	image.into()
 }
 
 /// A failed read's message (omp's `#errorFor`: `Read failed` without one).
@@ -239,15 +263,7 @@ fn title_path(title: &str) -> Option<&str> {
 /// `code`, or `md` for Markdown).
 fn read_body(tool: &Tool, file: &ReadFile) -> Vec<Node<Msg>> {
 	if let Some((_, blob)) = tool.images.first() {
-		let mut image = ui::image()
-			.key("image")
-			.role("omp.tool.read.image")
-			.blob(blob.as_str())
-			.alt(file.path.as_str());
-		if let Some(abs) = &file.abs {
-			image = image.path(abs.display().to_string());
-		}
-		return vec![image.into()];
+		return vec![read_image(file, blob, "image", "omp.tool.read.image")];
 	}
 	let response = tool_response(tool);
 	match response.and_then(|r| r.get("type")).and_then(Value::as_str) {
@@ -1534,5 +1550,21 @@ mod tests {
 		assert_eq!(p(image[0], "blob"), "blob1");
 		assert_eq!(p(image[0], "alt"), "/work/repo/shot.png");
 		assert_eq!(p(image[0], "role"), "omp.tool.read.image");
+
+		let update = serde_json::from_value(json!({
+			"sessionUpdate":"tool_call", "toolCallId":"item_0008", "name":"view_image",
+			"kind":"read", "title":"View Image /work/repo/next.png", "status":"completed",
+			"content":[{"type":"content","content":{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}}],
+			"locations":[{"path":"/work/repo/next.png"}], "rawInput":{"path":"/work/repo/next.png"}
+		})).expect("second read");
+		t.apply(update, 1_200, &mut |_, _| Some("blob2".to_owned()));
+		let nodes = render(&t);
+		let group = tool(&nodes, "item_0007");
+		let images = all(group, "image");
+		assert_eq!(images.len(), 2);
+		assert_eq!(p(images[0], "blob"), "blob1");
+		assert_eq!(p(images[1], "blob"), "blob2");
+		assert_eq!(p(images[1], "alt"), "/work/repo/next.png");
+		assert!(images.iter().all(|image| p(image, "role") == "omp.reads.image"));
 	}
 }

@@ -47,7 +47,6 @@ pub fn render(t: &Transcript) -> Vec<Node<Msg>> {
 		name:     "Agent",
 		version:  "",
 		logo:     None,
-		rewind:   true,
 	};
 	Main::new().nodes(t, &cx).child_nodes().to_vec()
 }

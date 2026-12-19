@@ -178,6 +178,12 @@ impl Screen {
 		self.shell.command_running
 	}
 
+	/// The shell's active command line, if the shell reported one.
+	#[must_use]
+	pub fn command_line(&self) -> Option<&str> {
+		(!self.shell.command_line.is_empty()).then_some(self.shell.command_line.as_str())
+	}
+
 	/// Whether the running command (since its `OSC 133;C`; the pane's
 	/// program without shell integration) began a synchronized update
 	/// (?2026 / BSU): it draws its frames in the cells, not on a surface.
@@ -573,6 +579,7 @@ impl Screen {
 					);
 				tracing::debug!("shell command started");
 				self.shell.command_running = true;
+				self.shell.command_line.clone_from(&cmdline);
 				self.shell.command_drew = false;
 				self.shell.command_hello = false;
 				// A program's own marks inside the command keep the shell's
@@ -612,6 +619,7 @@ impl Screen {
 			return;
 		}
 		self.shell.command_running = false;
+		self.shell.command_line.clear();
 		self.shell.last_exit_status = exit_status;
 		// The bar of the prompt it ran at, still live over it, keeps how it
 		// ended.

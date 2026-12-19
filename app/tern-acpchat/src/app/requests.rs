@@ -14,8 +14,8 @@ use crate::{osc, overlay::Stack};
 pub(super) enum Pending {
 	/// `initialize`.
 	Initialize,
-	/// `session/new`.
-	New,
+	/// `session/new`, retaining this many transcript entries for a rewind.
+	New(usize),
 	/// `session/load` of this session.
 	Load(acp::SessionId),
 	/// `session/resume` of this session.

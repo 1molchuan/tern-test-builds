@@ -321,6 +321,8 @@ pub struct ForkPoint {
 pub enum Rewind {
 	/// Before the first prompt: a new session.
 	Start,
+	/// A fresh session with this many earlier entries as context.
+	WithContext(usize),
 	/// A copy of the session cut after this message, the answer before the
 	/// prompt.
 	At(ForkPoint),
@@ -395,6 +397,8 @@ pub struct Transcript {
 	items:         Vec<Item>,
 	/// The next entry id.
 	next:          u64,
+	/// The prefix the first edited prompt must bring to a fresh session.
+	rewind_prefix: usize,
 	/// The streaming turn's index.
 	live:          Option<usize>,
 	/// The live turn's earlier segments (entry indices, oldest first): each
@@ -467,16 +471,76 @@ impl Transcript {
 		}
 	}
 
+	/// A fresh conversation. Keep agent settings (including updates sent
+	/// before `session/new` answered), but not the old title or usage.
+	pub fn start_session(&mut self, keep: usize) {
+		if keep != 0 {
+			self.forget_observed();
+		}
+		self.reset(keep);
+		self.session.title = None;
+		self.session.usage = None;
+		if keep == 0 {
+			self.push(Entry::Welcome);
+		}
+	}
+
+	/// The prefix belongs only to the new session it was created for.
+	/// A session switch without replay can leave those entries on screen.
+	pub fn forget_rewind_context(&mut self) {
+		self.rewind_prefix = 0;
+	}
+
+	/// One model-only block of prior conversation, never a sequence of
+	/// prompts to run. JSON string quoting keeps even multiline messages
+	/// within their own record. Exclude tools, attachments and thoughts.
+	pub fn rewind_context(&self) -> Option<acp::ContentBlock> {
+		if self.rewind_prefix == 0 {
+			return None;
+		}
+		let mut history = b"Prior conversation (context only):\n".to_vec();
+		let mut record = |role: &str, text: &str| {
+			history.extend_from_slice(role.as_bytes());
+			history.extend_from_slice(b": ");
+			serde_json::to_writer(&mut history, text).expect("writing a string to memory");
+			history.push(b'\n');
+		};
+		for item in self.items.iter().take(self.rewind_prefix) {
+			match &item.entry {
+				Entry::User(user) => record("User", &user.text),
+				Entry::Turn(turn) => {
+					for block in &turn.blocks {
+						if let Block::Text(text, _) = block {
+							record("Assistant", text);
+						}
+					}
+				},
+				_ => {},
+			}
+		}
+		history.extend_from_slice(b"End of prior conversation.\n");
+		let history = String::from_utf8(history).expect("JSON text is UTF-8");
+		Some(acp::ContentBlock::Text(
+			acp::TextContent::new(history)
+				.annotations(acp::Annotations::new().audience(vec![acp::Role::Assistant])),
+		))
+	}
+
 	/// Drops every entry and the session's turn state (not [`Session`]).
 	pub fn clear(&mut self) {
-		self.items.clear();
+		self.reset(0);
+	}
+
+	fn reset(&mut self, keep: usize) {
+		self.items.truncate(keep);
+		self.rewind_prefix = self.items.len();
 		self.live = None;
 		self.segments.clear();
 		self.submission = None;
-		self.tools.clear();
+		self.tools.retain(|_, loc| loc.entry < keep);
 		self.threads.clear();
-		self.compactions.clear();
-		self.plans.clear();
+		self.compactions.retain(|_, loc| loc.entry < keep);
+		self.plans.retain(|_, loc| loc.entry < keep);
 		self.relays.clear();
 		self.unplaced.clear();
 		self.agents.clear();
@@ -966,6 +1030,7 @@ impl Transcript {
 		let mut cancelled = false;
 		match end {
 			End::Response(response) => {
+				self.rewind_prefix = 0;
 				let reason = response
 					.get("stopReason")
 					.and_then(|r| serde_json::from_value::<acp::StopReason>(r.clone()).ok());
@@ -1215,31 +1280,21 @@ impl Transcript {
 		})
 	}
 
-	/// Where rewinding to user entry `index` (Edit, Esc Esc) takes the
-	/// session: right before its prompt, so the [`fork_point`](Self::fork_point)
-	/// of the last turn before it, or [`Rewind::Start`] when no turn comes
-	/// before it. `None` when `index` isn't a user entry or that turn names no
-	/// message.
-	pub fn rewind_point(&self, index: usize) -> Option<Rewind> {
-		if !matches!(self.get(index)?, Entry::User(_)) {
-			return None;
+	/// Cut immediately before the chosen prompt. Even a capable adapter
+	/// can omit a message id, in which case a native cut isn't possible.
+	pub fn rewind_point(&self, index: usize, can_cut: bool) -> Option<Rewind> {
+		self.user_text(index)?;
+		let earlier = &self.items[..index];
+		if !earlier.iter().any(|item| matches!(item.entry, Entry::User(_))) {
+			return Some(Rewind::Start);
 		}
-		match (0..index)
-			.rev()
-			.find(|&i| matches!(self.get(i), Some(Entry::Turn(_))))
+		if can_cut
+			&& let Some(turn) = earlier.iter().rposition(|item| matches!(item.entry, Entry::Turn(_)))
+			&& let Some(point) = self.fork_point(turn)
 		{
-			Some(turn) => self.fork_point(turn).map(Rewind::At),
-			None => Some(Rewind::Start),
+			return Some(Rewind::At(point));
 		}
-	}
-
-	/// The first user entry: the prompt any agent can rewind to (with a new
-	/// session).
-	pub fn first_prompt(&self) -> Option<usize> {
-		self
-			.items
-			.iter()
-			.position(|item| matches!(item.entry, Entry::User(_)))
+		Some(Rewind::WithContext(index))
 	}
 
 	/// A replayed prompt chunk: it extends the last entry when that is a user

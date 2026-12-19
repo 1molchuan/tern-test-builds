@@ -304,7 +304,12 @@ impl App {
 	/// The state routing submissions and draining the queue.
 	fn gate(&self) -> Gate {
 		Gate {
-			session:  self.session.id.is_some(),
+			// A promptly edited message must not reach the old session while
+			// its replacement is still opening.
+			session:  self.session.id.is_some()
+				&& !self.requests.in_flight(|p| {
+					matches!(p, Pending::New(_) | Pending::Fork | Pending::Load(_) | Pending::Resume(_))
+				}),
 			turn:     self.prompts.turn.is_some(),
 			stopping: self.prompts.turn.as_ref().is_some_and(|t| t.stopping),
 			steering: self.prompts.steering.is_some(),
@@ -379,9 +384,12 @@ impl App {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
-		let built = self.build(&prompt.text, prompt.attachments);
+		let mut built = self.build(&prompt.text, prompt.attachments);
 		if built.blocks.is_empty() {
 			return;
+		}
+		if let Some(history) = self.transcript.rewind_context() {
+			built.blocks.insert(0, history);
 		}
 		self
 			.transcript

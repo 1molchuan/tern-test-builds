@@ -1711,6 +1711,7 @@ fn a_save_in_one_window_keeps_what_another_saved() {
 #[test]
 fn command_words_skip_assignments_and_env() {
 	assert_eq!(command_word_of("FOO=1 agy -i"), Some("agy"));
+	assert_eq!(command_word_of("env A=1 tern plain agy -i"), Some("agy"));
 	assert_eq!(command_word_of("env A=b _x=1 /usr/bin/omp"), Some("/usr/bin/omp"));
 	assert_eq!(command_word_of("nvim a=b"), Some("nvim"));
 	assert_eq!(command_word_of("A=1"), None);

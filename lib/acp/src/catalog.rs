@@ -116,6 +116,17 @@ pub enum BuiltinLaunch {
 	},
 }
 
+const CLAUDE_ADAPTER: &str = "@agentclientprotocol/claude-agent-acp";
+const CODEX_ADAPTER: &str = "@agentclientprotocol/codex-acp";
+
+impl Launch {
+	/// Whether this adapter understands the AIR message-cut extension to
+	/// `session/fork`. ACP's fork capability alone copies the whole session.
+	pub fn supports_message_cut(&self) -> bool {
+		matches!(self, Self::Npm { package, .. } if matches!(package.as_str(), CLAUDE_ADAPTER | CODEX_ADAPTER))
+	}
+}
+
 /// Tern's own agents. Typing any of their CLIs in a Tern shell opens Tern's
 /// chat unless the user switches that off.
 pub const BUILTINS: &[Builtin] = &[
@@ -123,7 +134,7 @@ pub const BUILTINS: &[Builtin] = &[
 		id:       "claude",
 		name:     "Claude Code",
 		launch:   BuiltinLaunch::Npm {
-			package: "@agentclientprotocol/claude-agent-acp",
+			package: CLAUDE_ADAPTER,
 			pin:     "0.116.0",
 			cli_env: "CLAUDE_CODE_EXECUTABLE",
 		},
@@ -134,7 +145,7 @@ pub const BUILTINS: &[Builtin] = &[
 		id:       "codex",
 		name:     "Codex",
 		launch:   BuiltinLaunch::Npm {
-			package: "@agentclientprotocol/codex-acp",
+			package: CODEX_ADAPTER,
 			pin:     "2.13.0",
 			cli_env: "CODEX_PATH",
 		},
@@ -320,5 +331,8 @@ mod tests {
 		let claude = agents.iter().find(|agent| agent.id == "claude").unwrap();
 		assert_eq!(claude.version.as_deref(), Some("0.99.0"));
 		assert!(matches!(&claude.launch, Launch::Npm { version, .. } if version == "0.99.0"));
+		assert!(claude.launch.supports_message_cut());
+		assert!(agents.iter().find(|a| a.id == "codex").unwrap().launch.supports_message_cut());
+		assert!(!agents.iter().find(|a| a.id == "agy").unwrap().launch.supports_message_cut());
 	}
 }

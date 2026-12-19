@@ -219,7 +219,7 @@ impl App {
 		let creating = self.session.id.is_none()
 			|| self
 				.requests
-				.in_flight(|p| matches!(p, Pending::New | Pending::Fork));
+				.in_flight(|p| matches!(p, Pending::New(_) | Pending::Fork));
 		if creating {
 			Route::Either
 		} else {

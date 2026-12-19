@@ -43,14 +43,8 @@ fn state(id: &str, state: SubagentState) -> Subagent {
 	Subagent::State { id: id.to_owned(), state }
 }
 
-/// The `main` nodes at t=6000, for an agent that can rewind to any prompt.
+/// The `main` nodes at t=6000.
 fn render(t: &Transcript) -> Vec<Node<Msg>> {
-	render_with(t, true)
-}
-
-/// The `main` nodes at t=6000; `rewind`: the agent can rewind to any
-/// prompt.
-fn render_with(t: &Transcript, rewind: bool) -> Vec<Node<Msg>> {
 	let lookup = |_: &str| None;
 	let cx = Context {
 		cwd: Path::new("/work/app"),
@@ -59,7 +53,6 @@ fn render_with(t: &Transcript, rewind: bool) -> Vec<Node<Msg>> {
 		name: "Agent",
 		version: "",
 		logo: None,
-		rewind,
 	};
 	Main::new().nodes(t, &cx).child_nodes().to_vec()
 }
@@ -208,7 +201,6 @@ fn an_edit_with_a_diff_carries_clawdis_props() {
 		name:     "Claude Code",
 		version:  "",
 		logo:     None,
-		rewind:   true,
 	};
 	let main = Main::new().nodes(&t, &cx);
 	let tool = find(&main, "tool").expect("a tool node");
@@ -243,6 +235,49 @@ fn a_cancelled_turn_cancels_its_unfinished_tools() {
 		panic!("{:?}", turn.blocks[0])
 	};
 	assert_eq!((tool.name.as_str(), tool.status), ("bash", ToolStatus::Cancelled));
+}
+
+#[test]
+fn a_rewind_without_a_native_cut_carries_only_prior_dialogue_once() {
+	let mut t = Transcript::new();
+	let done = || End::Response(json!({"stopReason":"end_turn"}));
+	t.submit("first", 0, 1_000);
+	for (kind, text) in [("agent_thought_chunk", "private"), ("agent_message_chunk", "reply")] {
+		apply(&mut t, json!({"sessionUpdate":kind,"content":{"type":"text","text":text}}), 1_100);
+	}
+	t.end_turn(done(), 1_200);
+	t.submit("replace", 0, 2_000);
+	t.end_turn(done(), 2_100);
+	t.submit("later", 0, 3_000);
+	t.end_turn(done(), 3_100);
+	t.start_session(2);
+	assert_eq!(t.items().len(), 2);
+	let context = t.rewind_context().unwrap();
+	assert!(crate::model::assistant_only(&context));
+	let acp::ContentBlock::Text(history) = context else { panic!("text context") };
+	assert!(history.text.contains("first") && history.text.contains("reply"));
+	for excluded in ["private", "replace", "later"] {
+		assert!(!history.text.contains(excluded));
+	}
+	t.submit("edited", 0, 4_000);
+	t.end_turn(done(), 4_100);
+	assert!(t.rewind_context().is_none());
+	assert_eq!(t.user_text(2), Some("edited"));
+}
+
+#[test]
+fn a_new_session_replaces_the_conversation_and_its_title() {
+	let mut t = Transcript::new();
+	t.session.title = Some("old topic".into());
+	t.submit("old question", 0, 1_000);
+	apply(&mut t, json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old reply"}}), 1_100);
+	t.start_session(0);
+	assert!(t.session.title.is_none());
+	assert!(matches!(t.get(0), Some(Entry::Welcome)));
+	t.submit("new question", 0, 2_000);
+	assert_eq!(t.user_text(1), Some("new question"));
+	assert!(turn(&t, 2).blocks.is_empty());
+	assert_eq!(t.items().len(), 3);
 }
 
 #[test]
@@ -593,7 +628,6 @@ fn a_claude_agents_child_calls_nest_under_it() {
 		name:     "Claude Code",
 		version:  "",
 		logo:     None,
-		rewind:   true,
 	};
 	let main = Main::new().nodes(&t, &cx);
 	let keys = main

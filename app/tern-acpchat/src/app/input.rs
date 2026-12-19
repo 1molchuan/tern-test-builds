@@ -234,7 +234,7 @@ impl App {
 				let opening = |p: &Pending| {
 					matches!(
 						p,
-						Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Authenticate
+						Pending::New(_) | Pending::Load(_) | Pending::Resume(_) | Pending::Authenticate
 					)
 				};
 				if self.prompts.turn.is_none() && !draft && self.requests.in_flight(opening) {

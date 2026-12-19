@@ -270,6 +270,8 @@ message Screen {
   // The running command began a synchronized update since it started
   // (`Screen::command_drew`): it draws its frames in the cells.
   bool command_drew = 51;
+  // The active OSC 133;C command line, independent of the program's OSC title.
+  string command_line = 52;
 }
 
 // The frame a held synchronized update draws (`screen/sync.rs`, `Frame`).

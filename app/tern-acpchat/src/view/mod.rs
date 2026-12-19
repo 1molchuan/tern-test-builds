@@ -5,7 +5,7 @@
 //! [`transcript::entry`]):
 //!
 //! ```text
-//! let cx = Context { cwd: &cwd, now: now_ms(), terminal: &lookup, name, version, logo, rewind };
+//! let cx = Context { cwd: &cwd, now: now_ms(), terminal: &lookup, name, version, logo };
 //! let view = View::new().main(main.nodes(&transcript, &cx)).dock(…);
 //! ```
 //!
@@ -16,9 +16,7 @@
 //!   thoughts send their `age` from it, Tern clocks them after.
 //! - `cx.logo` is the blob id of the welcome logo: upload
 //!   [`welcome::logo_svg`]'s bytes as `image/svg+xml`.
-//! - `cx.rewind`: every user card offers Edit (`Action::Edit(index)`, the app
-//!   rewinds to it; `Transcript::rewind_point(index)`), else only the first one
-//!   (`Transcript::first_prompt`).
+//! - Every user card offers Edit (`Action::Edit(index)`, the app rewinds to it).
 //! - Handlers send `Msg::Transcript(Action)`: a tool fold
 //!   (`Transcript::toggle`), the user card's Copy (`Transcript::user_text`,
 //!   then OSC 52) and Edit, and card buttons.
@@ -76,9 +74,6 @@ pub struct Context<'a> {
 	pub version:  &'a str,
 	/// The welcome logo's blob id.
 	pub logo:     Option<&'a str>,
-	/// The chat can rewind to any prompt: every user card offers Edit, not
-	/// only the first.
-	pub rewind:   bool,
 }
 
 /// The `main` region's nodes, cached per entry revision.
@@ -94,8 +89,6 @@ pub struct Main {
 	blocks:     Vec<Vec<Node<Msg>>>,
 	/// The `main` root over `blocks`, rebuilt only when one of them changes.
 	root:       Option<Node<Msg>>,
-	/// The [`Context::rewind`] the cached nodes were built with.
-	rewind:     bool,
 	/// The name, version and logo the welcome card was built with.
 	welcome:    Option<(String, String, Option<String>)>,
 	/// Entries built by the last [`Main::nodes`].
@@ -174,12 +167,6 @@ impl Main {
 		#[cfg(test)]
 		{
 			self.rebuilt = 0;
-		}
-		if cx.rewind != self.rewind {
-			// Every user card's Edit changes.
-			self.built.clear();
-			self.blocks.clear();
-			self.rewind = cx.rewind;
 		}
 		let relabelled = self.welcome.as_ref().is_none_or(|(name, version, logo)| {
 			(name.as_str(), version.as_str(), logo.as_deref()) != (cx.name, cx.version, cx.logo)
@@ -418,7 +405,6 @@ mod tests {
 			name:     "Agent",
 			version:  "",
 			logo:     None,
-			rewind:   true,
 		};
 		let mut main = Main::new();
 		let entries = main.nodes(&t, &cx).child_nodes().len();

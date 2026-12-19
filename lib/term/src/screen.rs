@@ -634,6 +634,8 @@ struct ShellState {
 	last_exit_status: i32,
 	/// Whether an `OSC 133;C` started a command that has not ended yet.
 	command_running:  bool,
+	/// The running command's OSC 133;C line, empty when not supplied.
+	command_line:     String,
 	/// The shell's input modes at the last `OSC 133;C`, which `OSC 133;D`
 	/// gives back: a program killed before it could reset them leaves them
 	/// behind.
@@ -853,6 +855,7 @@ impl Screen {
 				prompt_redraw:    false,
 				last_exit_status: 0,
 				command_running:  false,
+				command_line:     String::new(),
 				command_input:    None,
 				ends_reported:    false,
 				command_row:      None,

@@ -7459,6 +7459,32 @@ fn spine_lays_a_bare_docked_composer_on_the_paper_omps_column_gets() {
 }
 
 #[test]
+fn slash_completion_caps_the_viewport_at_whole_suggestions() {
+	let mut pane = chat_pane();
+	pane.app.ui.set_viewport(1280.0, 800.0, 2.0);
+	let items: Vec<_> = (0..12)
+		.map(|i| json!({"id": format!("cmd{i}"), "k": "item", "p": {"label": format!("command {i}")}}))
+		.collect();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "/", "cursor": 1}}
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "ac", "layer", null, {"id": "ac", "k": "overlay",
+			"p": {"anchor": {"caret": "ed"}, "role": "omp.autocomplete"},
+			"c": [{"id": "list", "k": "list", "p": {"max": {"lines": 8}}, "c": items}]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let viewport = ui.query_all(".sf-list-scroll.max").unwrap()[0];
+	let row = ui.query_all(".sf-item").unwrap()[0];
+	let height = ui.box_size(row).h;
+	assert!(height > 0.0);
+	assert_eq!(ui.box_size(viewport).h, height * 8.0);
+}
+
+#[test]
 fn a_completion_waits_out_its_pane_or_window_unfocus() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

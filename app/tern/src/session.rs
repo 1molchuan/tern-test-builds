@@ -4531,9 +4531,9 @@ fn command_word_of(line: &str) -> Option<&str> {
 				&& name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 		})
 	};
-	line
-		.split_whitespace()
-		.find(|&word| !assignment(word) && word_base(word) != "env")
+	crate::program::display_command(
+		line.split_whitespace().skip_while(|word| assignment(word) || word_base(word) == "env"),
+	)
 }
 
 /// Command word `word` without directories or the `-` that marks a login

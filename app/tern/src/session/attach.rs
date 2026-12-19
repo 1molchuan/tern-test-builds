@@ -4152,6 +4152,18 @@ fn seed(pane: &mut Pane) {
 	}
 	if let Some(screen) = pane.term.as_ref().map(stencil_term::Terminal::screen) {
 		screen.title().clone_into(&mut pane.title);
+		// A TUI can replace its title with the conversation topic. Restore
+		// the command without replaying start hooks or restarting its clock.
+		if let Some(line) = screen.command_line() {
+			if pane.commands.running.as_ref().is_none_or(|run| run.line != line) {
+				pane.commands.running = Some(super::Running {
+					line: line.to_owned(),
+					started: stencil_time::clock::instant(),
+				});
+			}
+		} else if !screen.command_running() {
+			pane.commands.running = None;
+		}
 		if let Some(cwd) = screen.cwd() {
 			pane.dir.path = cwd.to_path_buf();
 		}

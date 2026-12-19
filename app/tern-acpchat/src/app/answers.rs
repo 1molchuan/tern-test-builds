@@ -51,7 +51,7 @@ impl App {
 		// Gemini, Qwen and OpenCode answer with the legacy `models` state.
 		if matches!(
 			request.what,
-			Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Fork
+			Pending::New(_) | Pending::Load(_) | Pending::Resume(_) | Pending::Fork
 		) && let Some(models) = legacy::Models::from_response(&result)
 		{
 			self.session.legacy = Some(models);
@@ -100,12 +100,23 @@ impl App {
 				},
 				Err(err) => self.malformed("initialize", &err),
 			},
-			Pending::New => match serde_json::from_value::<acp::NewSessionResponse>(result) {
+			Pending::New(keep) => match serde_json::from_value::<acp::NewSessionResponse>(result) {
 				Ok(r) => {
 					if self.session.id.is_some() {
-						self
-							.transcript
-							.notice(Tone::Info, stencil_i18n::tr!("app_answers.new_session").into_owned());
+						// Only replace the old conversation once the agent accepts
+						// the switch. A rejected /new leaves it usable.
+						// A cancelled turn's answer may arrive after session/new.
+						// It cannot end a turn in the replacement session.
+						self.requests.forget(self.agent.client.as_ref(), |p| {
+							matches!(p, Pending::Prompt | Pending::Steer)
+						});
+						if self.prompts.turn.take().is_some() {
+							ui.raw(osc::IDLE);
+						}
+						self.prompts.steering = None;
+						self.prompts.sent = None;
+						self.transcript.start_session(keep);
+						ui.raw(&osc::title(self.name()));
 					}
 					self.adopt(ui, r.session_id, r.modes, r.config_options);
 				},
@@ -118,6 +129,7 @@ impl App {
 			Pending::Resume(id) => {
 				match serde_json::from_value::<acp::ResumeSessionResponse>(result) {
 					Ok(r) => {
+						self.transcript.forget_rewind_context();
 						self.transcript.notice(
 							Tone::Info,
 							stencil_i18n::tr!(
@@ -132,7 +144,10 @@ impl App {
 			},
 			Pending::Fork => match serde_json::from_value::<acp::ForkSessionResponse>(result) {
 				Ok(r) if self.agent.caps().is_some_and(|c| c.load_session) => self.reopen(r.session_id),
-				Ok(r) => self.adopt(ui, r.session_id, r.modes, r.config_options),
+				Ok(r) => {
+					self.transcript.forget_rewind_context();
+					self.adopt(ui, r.session_id, r.modes, r.config_options);
+				},
 				Err(err) => self.malformed("session/fork", &err),
 			},
 			Pending::Newest => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
@@ -238,18 +253,18 @@ impl App {
 			Pending::Prompt => {
 				self.end_turn(ui, End::Failed { code: err.code, message: err.message });
 			},
-			Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Fork if auth => {
+			Pending::New(_) | Pending::Load(_) | Pending::Resume(_) | Pending::Fork if auth => {
 				self.sign_in.retry = Some(request);
 				self.open_auth_for(&err, need);
 			},
-			Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Fork => {
+			Pending::New(_) | Pending::Load(_) | Pending::Resume(_) | Pending::Fork => {
 				self.transcript.error(
 					stencil_i18n::tr!("app_answers.couldn_t_open_a_session", agent = self.name()),
 					Some(err.code.to_string()),
 					err.message,
 					Vec::new(),
 				);
-				if self.session.id.is_none() && !matches!(request.what, Pending::New) {
+				if self.session.id.is_none() && !matches!(request.what, Pending::New(_)) {
 					self.new_session();
 				}
 			},
@@ -307,7 +322,7 @@ impl App {
 					self.new_session();
 				}
 			},
-			Pending::New | Pending::Fork if self.session.id.is_none() => {
+			Pending::New(_) | Pending::Fork if self.session.id.is_none() => {
 				self.transcript.notice(
 					Tone::Info,
 					stencil_i18n::tr!("app_answers.stopped_opening_the_session_new_starts_one")

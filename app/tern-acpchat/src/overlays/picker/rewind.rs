@@ -6,12 +6,8 @@ use super::{Pick, Picker, Row};
 use crate::{model::Entry, transcript::Transcript};
 
 impl Picker {
-	/// Lists prompts newest first, limiting agents without cut support to the
-	/// first prompt.
-	pub fn rewind(transcript: &Transcript, can_cut: bool) -> Option<Self> {
-		let first = transcript.first_prompt()?;
-		let items = transcript.items();
-		let last = if can_cut { items.len() } else { first + 1 };
+	/// Lists every prompt, newest first.
+	pub fn rewind(transcript: &Transcript) -> Option<Self> {
 		let zone = TimeZone::system();
 		let mut picker = Self::new(
 			"rewind",
@@ -20,7 +16,8 @@ impl Picker {
 			"overlays_picker.noun_prompts",
 		);
 		picker.verb = "overlays_picker.verb_edit";
-		picker.rows = items[..last]
+		picker.rows = transcript
+			.items()
 			.iter()
 			.enumerate()
 			.rev()
@@ -44,7 +41,7 @@ impl Picker {
 				})
 			})
 			.collect();
-		picker.selected = picker.rows.first().map(|row| row.id.clone());
+		picker.selected = Some(picker.rows.first()?.id.clone());
 		Some(picker)
 	}
 }
@@ -59,25 +56,20 @@ mod tests {
 		overlay::{Effect, Overlay, Step},
 	};
 
-	/// Navigation reaches every eligible entry and cannot reach an unsupported
-	/// cut.
 	#[test]
-	fn enter_rewinds_only_to_eligible_prompts() {
+	fn rewind_reaches_repeated_prompts_by_position_without_message_ids() {
 		let mut chat = Transcript::new();
 		chat.notice(Tone::Info, "connected");
 		let first = chat.push(Entry::User(User::new("same".into(), 0, 1000)));
 		chat.notice(Tone::Info, "done");
 		let last = chat.push(Entry::User(User::new("same".into(), 0, 2000)));
-		for (can_cut, expected, count) in [(true, last, 2), (false, first, 1)] {
-			let mut picker = Picker::rewind(&chat, can_cut).unwrap();
-			assert_eq!(picker.rows.len(), count);
-			assert!(
-				matches!(picker.key_press(&Key::named("enter")), Step::Finish(Effect::Rewind(i)) if i == expected)
-			);
-			picker.key_press(&Key::named("down"));
-			assert!(
-				matches!(picker.key_press(&Key::named("enter")), Step::Finish(Effect::Rewind(i)) if i == first)
-			);
-		}
+		let mut picker = Picker::rewind(&chat).unwrap();
+		assert!(
+			matches!(picker.key_press(&Key::named("enter")), Step::Finish(Effect::Rewind(i)) if i == last)
+		);
+		picker.key_press(&Key::named("down"));
+		assert!(
+			matches!(picker.key_press(&Key::named("enter")), Step::Finish(Effect::Rewind(i)) if i == first)
+		);
 	}
 }

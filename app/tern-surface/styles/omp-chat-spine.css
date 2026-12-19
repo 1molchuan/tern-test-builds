@@ -2461,9 +2461,10 @@
 	:scope .sf-overlay[data-role='omp.autocomplete'] .sf-ov-body {
 		padding: 4px;
 	}
+	:scope .sf-overlay[data-role='omp.autocomplete'] .sf-list {
+		--sf-row: 28px;
+	}
 	:scope .sf-overlay[data-role='omp.autocomplete'] .sf-item {
-		height: 28px;
-		min-height: 28px;
 		gap: 10px;
 		padding: 0 8px;
 		border-radius: 6px;

@@ -1111,7 +1111,6 @@ fn native_children_share_neither_tool_ids_nor_folds_and_keep_their_own_message_o
 		name:     "Agent",
 		version:  "",
 		logo:     None,
-		rewind:   false,
 	};
 	let mut main = Main::child(t.observed().next().unwrap());
 	let show =
@@ -1479,23 +1478,18 @@ fn fork_points_name_the_last_message_with_its_fingerprint_and_occurrence() {
 	// Rewinding to a prompt cuts after the answer before it.
 	let (first, seventh) = (point(1), point(7));
 	t.submit("f", 0, 6_000);
-	assert_eq!(t.rewind_point(0), Some(Rewind::Start), "the first prompt: a new session");
-	assert_eq!(t.rewind_point(2), Some(Rewind::At(first)));
-	assert_eq!(t.rewind_point(8), Some(Rewind::At(seventh)));
-	assert_eq!(t.rewind_point(10), None, "the answer before it names no message");
-	assert_eq!(t.rewind_point(1), None, "a turn");
+	assert_eq!(t.rewind_point(0, true), Some(Rewind::Start));
+	assert_eq!(t.rewind_point(2, true), Some(Rewind::At(first)));
+	assert_eq!(t.rewind_point(8, true), Some(Rewind::At(seventh)));
+	assert_eq!(t.rewind_point(8, false), Some(Rewind::WithContext(8)), "whole forks cannot cut");
+	assert_eq!(t.rewind_point(10, true), Some(Rewind::WithContext(10)), "no message id");
+	assert_eq!(t.rewind_point(1, true), None, "a turn");
 
-	let edits = |rewind: bool| {
-		let nodes = render_with(&t, rewind);
-		[0, 2, 4, 10].map(|entry| {
-			let card = at(&nodes, &format!("main.e{}", t.items()[entry].id)).expect("the card");
-			with_role(card, "omp.user.tool")
-				.iter()
-				.any(|b| b.props()["key"] == "edit")
-		})
-	};
-	assert_eq!(edits(true), [true; 4]);
-	assert_eq!(edits(false), [true, false, false, false], "only the first prompt");
+	let nodes = render(&t);
+	for entry in [0, 2, 4, 10] {
+		let card = at(&nodes, &format!("main.e{}", t.items()[entry].id)).expect("the card");
+		assert!(with_role(card, "omp.user.tool").iter().any(|b| b.props()["key"] == "edit"));
+	}
 }
 
 #[test]

@@ -1,6 +1,24 @@
 use super::*;
 use crate::session::hosts::HostState;
 
+#[test]
+fn reattach_keeps_the_program_behind_a_conversation_title() {
+	use stencil_term::{Inbox, Screen, Terminal};
+
+	use crate::{program::Program, session::tests::Played};
+
+	let mut screen = Screen::new(80, 24);
+	screen.feed(b"\x1b]133;C;cmdline=agy\x07\x1b]2;Casual Greeting\x07");
+	let mut pane = Pane::new(1, std::env::temp_dir(), None);
+	for expected in [Program::Antigravity, Program::Shell] {
+		let restored = Screen::restore(&screen.save(), Default::default()).unwrap();
+		pane.term = Some(Terminal::remote(restored, Played, &Inbox::new()));
+		seed(&mut pane);
+		assert_eq!(Program::of(&pane), expected);
+		screen.feed(b"\x1b]133;D;0\x07");
+	}
+}
+
 #[cfg(desktop)]
 #[test]
 fn restart_is_one_replacement_even_if_the_mirror_missed_the_wake() {

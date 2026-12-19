@@ -82,6 +82,17 @@ versions (`src/changelog.rs`).
 
 - The status bar showed no Git branch for terminals on remote hosts
 
+#### omp & agent chats
+
+- `/new` left the previous conversation on screen in Antigravity and other ACP chats
+- The rewind picker offered only the first prompt in Antigravity and other ACP chats
+- Two or more image reads in a row lost their thumbnails in ACP chats
+- The `/` menu cut off the bottom of its last row
+
+#### Tabs
+
+- Terminal programs such as Claude Code and Antigravity lost their tab icons after a window reconnected
+
 ## 0.9.60
 
 ### Fixed

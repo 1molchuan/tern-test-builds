@@ -234,13 +234,19 @@ impl App {
 
 	/// `session/new`.
 	pub(super) fn new_session(&mut self) {
+		self.new_session_with_prefix(0);
+	}
+
+	/// Keep the cut on the request, so a failed switch leaves the old
+	/// transcript intact and a retried request uses the same boundary.
+	pub(super) fn new_session_with_prefix(&mut self, keep: usize) {
 		let dirs = self.launch.add_dirs.clone();
 		let (servers, dirs) = self.extras(&dirs);
 		let request = acp::NewSessionRequest::new(self.launch.cwd.clone())
 			.mcp_servers(servers)
 			.additional_directories(dirs)
 			.meta(self.session_meta());
-		self.request(acp::AGENT_METHOD_NAMES.session_new, &request, Pending::New);
+		self.request(acp::AGENT_METHOD_NAMES.session_new, &request, Pending::New(keep));
 	}
 
 	/// The launch's MCP servers and the directories `add_dirs` as this agent

@@ -328,6 +328,7 @@ impl Screen {
 		s.look.cursor_shape_set = m.cursor_shape_set;
 		s.shell.last_exit_status = m.last_exit_status;
 		s.shell.command_running = m.command_running;
+		s.shell.command_line = m.command_line;
 		s.shell.command_drew = m.command_drew;
 		let percent = u8::try_from(m.progress_percent)
 			.ok()
@@ -446,6 +447,7 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		cursor_shape_set: s.look.cursor_shape_set,
 		last_exit_status: s.shell.last_exit_status,
 		command_running: s.shell.command_running,
+		command_line: s.shell.command_line.clone(),
 		command_drew: s.shell.command_drew,
 		active_link: s.vt.active_link,
 		link_keys: s.vt.links.keys().map(<[u8]>::to_vec).collect(),

@@ -4511,9 +4511,10 @@
 	:scope .sf-overlay[data-role='omp.autocomplete'] .sf-ov-body {
 		padding: 4px 0;
 	}
+	:scope .sf-overlay[data-role='omp.autocomplete'] .sf-list {
+		--sf-row: calc(var(--sf-lh) + 6px);
+	}
 	:scope .sf-overlay[data-role='omp.autocomplete'] .sf-item {
-		height: calc(var(--sf-lh) + 6px);
-		min-height: 0;
 		gap: var(--sf-cw);
 		padding-right: 10px;
 	}
