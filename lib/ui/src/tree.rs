@@ -4,6 +4,7 @@ use std::{
 	any::{Any, TypeId},
 	borrow::Cow,
 	cell::{Cell, RefCell},
+	collections::VecDeque,
 	ops::{Index, IndexMut},
 	rc::Rc,
 };
@@ -25,7 +26,11 @@ const REAP_NODES: usize = 1024;
 /// frame that discarded them.
 const REAP_MS: f64 = 8.0;
 
-type ReapBatches = SmallVec<[ReapBatch; 1]>;
+#[derive(Clone, Copy)]
+enum Disposal {
+	Immediate,
+	Deferred,
+}
 
 /// One frame's discarded storage. Fill chunks without reallocating and
 /// copying large `Node`s, even when the size of the subtree is not known.
@@ -36,23 +41,19 @@ struct ReapBatch {
 }
 
 impl ReapBatch {
-	fn keep(batches: &mut ReapBatches, node: Node, frontier: usize) {
-		if batches.last().is_none_or(|b| b.len == REAP_NODES) {
-			batches.push(Self::default());
-		}
-		let batch = batches.last_mut().expect("a batch was opened");
-		if batch.chunks.last().is_none_or(|c| c.len() == c.capacity()) {
+	fn keep(&mut self, node: Node, frontier: usize) {
+		if self.chunks.last().is_none_or(|c| c.len() == c.capacity()) {
 			// A wide subtree already has these nodes waiting; for a deep
 			// one grow geometrically, without moving any earlier chunk.
-			let capacity = frontier.max(batch.len).min(REAP_NODES - batch.len);
-			batch.chunks.push(Vec::with_capacity(capacity));
+			let capacity = frontier.max(self.len).min(REAP_NODES - self.len);
+			self.chunks.push(Vec::with_capacity(capacity));
 		}
-		batch
+		self
 			.chunks
 			.last_mut()
 			.expect("a chunk was opened")
 			.push(node);
-		batch.len += 1;
+		self.len += 1;
 	}
 }
 
@@ -1021,6 +1022,9 @@ pub struct Document {
 	pub(crate) states: crate::state::NodeStates,
 	/// Timers and animation-finish callbacks ([`crate::callbacks`]).
 	pub(crate) callbacks: crate::callbacks::Callbacks,
+	/// Dead node storage across all subtrees, with one root timer for the head.
+	discarded: VecDeque<ReapBatch>,
+	reap_at: f64,
 	/// One-shot callbacks waiting for retained subtree captures.
 	pub(crate) snapshot_callbacks: crate::snapshot::SnapshotCallbacks,
 	/// Drivers' and extensions' typed per-document state, one value per type
@@ -1213,6 +1217,8 @@ impl Document {
 			memos: crate::memo::Memos::default(),
 			states: crate::state::NodeStates::default(),
 			callbacks: crate::callbacks::Callbacks::default(),
+			discarded: VecDeque::new(),
+			reap_at: 0.0,
 			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
 			exts: HashMap::default(),
 			unplaced: HashSet::default(),
@@ -2044,18 +2050,16 @@ impl Document {
 	/// Unlike [`Self::detach`], it leaves the subtree's animations alone: they
 	/// are freed with it.
 	pub fn remove(&mut self, id: NodeId) {
-		self.free(id, None);
+		self.free(id, Disposal::Immediate);
 	}
 
 	/// [`Self::remove`], the one place nodes stop existing: every node of
 	/// the subtree leaves the document's tables and its id is dead at once
-	/// ([`Self::contains`] is false). With `kept`, the nodes' own storage
-	/// (their styles, layout and paint records) is not dropped here but
-	/// handed over in batches of at most [`REAP_NODES`], for the caller to
-	/// drop when it has the time ([`Document::discard`]).
+	/// ([`Self::contains`] is false). Only the nodes' storage (styles,
+	/// layout and paint records) may wait for a later frame to drop.
 	/// Returns early for an id that is no longer live, so touching a removed
 	/// subtree's storage is a no-op.
-	fn free(&mut self, id: NodeId, kept: Option<&mut ReapBatches>) {
+	fn free(&mut self, id: NodeId, disposal: Disposal) {
 		if !self.contains(id) {
 			return;
 		}
@@ -2063,11 +2067,11 @@ impl Document {
 		if let Some(parent) = self.unlink(id, false) {
 			crate::extension::unlinked(self, id, parent, false);
 		}
-		self.free_unlinked(id, kept);
+		self.free_unlinked(id, disposal);
 	}
 
 	/// The original item paths are captured and the root is detached.
-	fn free_unlinked(&mut self, id: NodeId, mut kept: Option<&mut ReapBatches>) {
+	fn free_unlinked(&mut self, id: NodeId, disposal: Disposal) {
 		let mut containers = SmallVec::<[NodeId; 8]>::new();
 		let mut stack = SmallVec::<[NodeId; 32]>::new();
 		stack.push(id);
@@ -2116,9 +2120,9 @@ impl Document {
 			self.a11y.freed(node);
 			self.free_node_scope(node);
 			if let Some(freed) = self.nodes.take(node)
-				&& let Some(kept) = &mut kept
+				&& matches!(disposal, Disposal::Deferred)
 			{
-				ReapBatch::keep(kept, freed, stack.len() + 1);
+				self.keep_discarded(freed, stack.len() + 1);
 			}
 		}
 		// Transfer inner models to their still-registered owners first. The
@@ -2255,7 +2259,7 @@ impl Document {
 				svg_styles |= self.link_svg_styles(id, child, false);
 				self.element_moved(id, child, false);
 				self.a11y.reparented(child);
-				self.free_unlinked(child, None);
+				self.free_unlinked(child, Disposal::Immediate);
 				removed = true;
 			}
 		}
@@ -2989,15 +2993,34 @@ impl Document {
 	/// nodes' own storage is dropped on the following frames, at most
 	/// [`REAP_NODES`] nodes each, instead of on this one.
 	pub fn discard(&mut self, id: NodeId) {
-		let mut dead = ReapBatches::new();
-		self.free(id, Some(&mut dead));
-		// Only the document's storage remains. The discarded view is dead
-		// and even its former parent may go before the next frame.
-		let mut delay = REAP_MS;
-		for batch in dead {
-			self.after_for(self.root, delay, move |_| drop(batch));
-			delay += REAP_MS;
+		self.free(id, Disposal::Deferred);
+	}
+
+	fn keep_discarded(&mut self, node: Node, frontier: usize) {
+		// A due head can run later in this very turn. Pack new nodes into
+		// the tail only if they will survive until a future frame.
+		let due = self.discarded.len() == 1 && self.now >= self.reap_at;
+		if self.discarded.is_empty() {
+			self.schedule_reap();
 		}
+		let batch =
+			if !due && let Some(tail) = self.discarded.back_mut().filter(|b| b.len < REAP_NODES) {
+				tail
+			} else {
+				self.discarded.push_back_mut(ReapBatch::default())
+			};
+		batch.keep(node, frontier);
+	}
+
+	fn schedule_reap(&mut self) {
+		// Arm only the next batch. A late frame runs every due timer.
+		self.reap_at = self.now + REAP_MS;
+		self.after_for(self.root, REAP_MS, |doc| {
+			doc.discarded.pop_front();
+			if !doc.discarded.is_empty() {
+				doc.schedule_reap();
+			}
+		});
 	}
 }
 
@@ -3049,6 +3072,37 @@ mod tests {
 		assert!(!doc.has_callbacks());
 	}
 
+	#[test]
+	fn simultaneous_discards_share_one_budget_even_after_a_missed_frame() {
+		let mut doc = Document::new();
+		for _ in 0..4 {
+			let root = doc.create(Tag::Div);
+			doc.append(doc.body(), root);
+			for _ in 1..REAP_NODES / 2 {
+				let child = doc.create(Tag::Span);
+				doc.append(root, child);
+			}
+			doc.discard(root);
+			assert!(!doc.contains(root));
+		}
+		doc.set_time(100.0);
+		assert!(doc.run_callbacks(), "the second half waits even after a long stall");
+		doc.set_time(100.0 + REAP_MS);
+		assert!(!doc.run_callbacks(), "small subtrees share the same batch");
+	}
+
+	#[test]
+	fn a_new_discard_never_joins_a_batch_due_this_turn() {
+		let mut doc = Document::new();
+		let first = doc.create(Tag::Span);
+		doc.discard(first);
+		doc.set_time(REAP_MS);
+		let second = doc.create(Tag::Span);
+		doc.discard(second);
+		assert!(doc.run_callbacks());
+		doc.set_time(2.0 * REAP_MS);
+		assert!(!doc.run_callbacks());
+	}
 	/// Telling a virtual container the items it already holds changes
 	/// nothing; the same elements under another window are bound anew.
 	#[test]
