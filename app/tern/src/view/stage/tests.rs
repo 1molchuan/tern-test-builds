@@ -286,6 +286,96 @@ fn panes_shed_on_a_memory_warning_mount_again_as_they_show() {
 	assert!(mounted(&app, away), "shown again, its transcript mounts");
 }
 
+/// The daemon starts waking sleeping pane `id` of `app`.
+fn wakes(app: &mut Tern, client: &Client, id: u64) {
+	let native = crate::session::hosts::native(id);
+	client.replay(wire::Reply::Waking { pane: native, instance: 1 });
+	app.session.poll();
+}
+
+/// Waking pane `id` of `app` is back: its daemon sends its program's live
+/// screen, the chat it showed asleep.
+fn woke(app: &mut Tern, client: &Client, id: u64) {
+	let lenses = std::sync::Arc::new(tern_lens::Registry::default());
+	let config = crate::profile::config(stencil_term::Theme::default(), 1000, lenses);
+	let mut live = stencil_term::Screen::with_config(80, 24, config);
+	live.set_surface_env(stencil_term::SurfaceEnv {
+		enabled: true,
+		..stencil_term::SurfaceEnv::default()
+	});
+	live.feed(&chat_surface(10));
+	client.replay(wire::Reply::Snapshot {
+		pane:       crate::session::hosts::native(id),
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  false,
+		screen:     live.save().into(),
+		instance:   1,
+		restart_id: 0,
+	});
+	app.session.poll();
+	app.render();
+}
+
+/// The circle in colour of the drain the grid of pane view `root` wears
+/// now; `None` without one.
+fn drained(app: &Tern, root: NodeId) -> Option<f32> {
+	let grid = app
+		.ui
+		.query_all(".tv")
+		.expect("a selector")
+		.into_iter()
+		.find(|&el| app.ui.ancestors(el).any(|a| a == root))
+		.expect("its grid");
+	match app
+		.ui
+		.node(grid)
+		.style()
+		.computed
+		.get(stencil_ui::css::Property::Filter)
+	{
+		stencil_ui::css::Value::Filters(list) => match &list[..] {
+			[stencil_ui::css::FilterFn::Registered { args, .. }] => match &args[..] {
+				[stencil_ui::css::Value::Number(reveal)] => Some(*reveal),
+				other => panic!("drain's args: {other:?}"),
+			},
+			[] => None,
+			other => panic!("filters: {other:?}"),
+		},
+		_ => None,
+	}
+}
+
+/// A sleeping pane drains to grey; woken, with what resumes named on its
+/// card, a circle of it in colour grows from the middle; back, the circle
+/// opens to the corners from where it stood.
+#[test]
+fn a_sleeping_pane_drains_to_grey_and_floods_back_as_it_wakes() {
+	let Asleep { mut app, pane, client, .. } = asleep();
+	frame_at(&mut app, 16.66);
+	let root = app.stage.pane_root(pane).expect("its view");
+	let has = |app: &Tern, class| app.ui.has_class(root, class);
+	assert!(has(&app, "asleep") && !has(&app, "waking"), "asleep");
+	assert_eq!(drained(&app, root), Some(0.0), "drained whole");
+	wakes(&mut app, &client, pane);
+	app.render();
+	frame_at(&mut app, 33.33);
+	assert!(has(&app, "waking") && !has(&app, "asleep"), "waking");
+	frame_at(&mut app, 500.0);
+	let early = drained(&app, root).expect("draining");
+	assert!(early > 0.0, "growing: {early}");
+	frame_at(&mut app, 2000.0);
+	let grown = drained(&app, root).expect("draining");
+	assert!(grown > early && grown < 0.7, "toward its hold: {grown}");
+	woke(&mut app, &client, pane);
+	frame_at(&mut app, 2016.66);
+	assert!(!has(&app, "waking") && !has(&app, "asleep"), "awake");
+	let opening = drained(&app, root).expect("opening");
+	assert!(opening >= grown - 1e-3 && opening < 1.0, "opens from where it stood: {opening}");
+	frame_at(&mut app, 2500.0);
+	assert_eq!(drained(&app, root), None, "open");
+}
 /// Whether pane `id` wakes ([`Pane::waking`]).
 fn waking(app: &Tern, id: u64) -> bool {
 	app.session.pane(id).expect("the pane").waking
@@ -310,29 +400,8 @@ fn a_woken_pane_keeps_its_transcript_on_screen() {
 			.map_or(0, |els| els.len())
 	};
 	assert!(blocks(&app) > 0, "asleep, its blocks are mounted");
-	let native = crate::session::hosts::native(pane);
-	client.replay(wire::Reply::Waking { pane: native, instance: 1 });
-	app.session.poll();
-	let lenses = std::sync::Arc::new(tern_lens::Registry::default());
-	let config = crate::profile::config(stencil_term::Theme::default(), 1000, lenses);
-	let mut live = stencil_term::Screen::with_config(80, 24, config);
-	live.set_surface_env(stencil_term::SurfaceEnv {
-		enabled: true,
-		..stencil_term::SurfaceEnv::default()
-	});
-	live.feed(&chat_surface(10));
-	client.replay(wire::Reply::Snapshot {
-		pane:       native,
-		cols:       80,
-		rows:       24,
-		exited:     None,
-		keep_open:  false,
-		screen:     live.save().into(),
-		instance:   1,
-		restart_id: 0,
-	});
-	app.session.poll();
-	app.render();
+	wakes(&mut app, &client, pane);
+	woke(&mut app, &client, pane);
 	for n in 0..20 {
 		t += 8.33;
 		frame_at(&mut app, t);

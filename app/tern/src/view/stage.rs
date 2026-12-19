@@ -108,8 +108,12 @@ use crate::{
 };
 
 pub(in crate::view) const STAGE_HOST: &str = "tn-stage";
-pub(super) const STAGE: stencil_ui::Sheet =
-	stencil_ui::sheet!("../../styles/stage.css", effects, filter = "monochrome");
+pub(super) const STAGE: stencil_ui::Sheet = stencil_ui::sheet!(
+	"../../styles/stage.css",
+	effects,
+	filter = "monochrome",
+	filter = "drain"
+);
 
 impl Reaction for Stage {
 	type Props = ();
@@ -727,6 +731,8 @@ struct PaneView {
 	/// Its failed wake ([`crate::session::Pane::wake_error`]) was toasted:
 	/// the next one toasts once this one cleared.
 	wake_told: bool,
+	/// Its program's sleep, worn drained to grey ([`super::asleep`]).
+	asleep:    super::asleep::Asleep,
 }
 
 impl PaneView {
@@ -1575,6 +1581,17 @@ fn mount_pane(app: &mut Tern, id: u64) {
 				<i:broadcast/>
 			</span>
 		));
+		// Three dots in the middle of a wake that takes a moment
+		// ([`super::asleep`]).
+		ui!(retain ui, inner =>
+			<div class="tn-resume" aria-hidden="true">
+				<div class="tn-resume-card">
+					<span/>
+					<span/>
+					<span/>
+				</div>
+			</div>
+		);
 		BodyView::Grid(grid, slot)
 	};
 	card_host(ui, inner);
@@ -1658,6 +1675,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		placed: false,
 		pace: PanePace::default(),
 		wake_told: false,
+		asleep: super::asleep::Asleep::default(),
 	});
 }
 
@@ -2721,6 +2739,17 @@ fn sync(app: &mut Tern, change: Change) {
 			if let Some(toast) = toast {
 				session.out.toast(toast);
 			}
+		}
+		// Its program's sleep, worn drained to grey.
+		if let (Some(grid), Some(p)) = (view.body.grid_handle(), session.pane(me)) {
+			let sleep = if p.waking {
+				super::asleep::Sleep::Waking
+			} else if p.hibernated {
+				super::asleep::Sleep::Asleep
+			} else {
+				super::asleep::Sleep::Awake
+			};
+			view.asleep.sync(ui, view.root, grid.root(), sleep, now, visible);
 		}
 		// The tab sliding out keeps the look it last showed.
 		if sliding && placed(&rects).is_none() && lying.is_none() {

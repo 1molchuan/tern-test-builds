@@ -132,6 +132,7 @@ fn modules() -> Vec<(String, String)> {
 		("colors filter", filter(FILTER, include_str!("../../../app/tern/src/view/colors.wgsl"))),
 		("retro filter", filter(FILTER, include_str!("../../../app/tern/src/view/retro.wgsl"))),
 		("crt filter", filter(FILTER, include_str!("../../../app/tern/src/view/crt.wgsl"))),
+		("drain filter", filter(FILTER, include_str!("../../../app/tern/src/view/drain.wgsl"))),
 		(
 			"outline filter",
 			filter(FILTER, include_str!("../../../app/tern-clawdi/src/render/outline.wgsl")),

@@ -512,6 +512,80 @@ html.tn-w-git .tn-head .tn-git {
 	}
 }
 
+/* a program pane's sleep, worn drained to grey and as readable (view/asleep.rs, drain.wgsl); waking, a circle of the
+   pane in colour grows from the middle; the motion between is the grid's own run, from wherever the look stood */
+.tn-pane.asleep > .tn-body > .tv {
+	filter: drain(0);
+}
+.tn-pane.waking > .tn-body > .tv {
+	filter: drain(0.7);
+}
+/* three dots, in the middle once a wake has taken a moment (250ms): the card fades in then, and out at once as the
+   circle opens; each dot bobs up in turn, a sine's rhythm, while the pane wakes */
+.tn-resume {
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
+	opacity: 0;
+	visibility: hidden;
+	transition:
+		opacity 0.12s var(--ease),
+		visibility 0s linear 0.12s;
+	.tn-pane.waking & {
+		opacity: 1;
+		visibility: visible;
+		transition:
+			opacity 0.22s var(--out) 0.25s,
+			visibility 0s linear 0.25s;
+	}
+}
+.tn-resume-card {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	height: 36px;
+	padding: 0 16px;
+	border-radius: 18px;
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	-stencil-backdrop-sense: auto;
+
+	span {
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--t2);
+		opacity: 0.5;
+		.tn-pane.waking & {
+			animation: tnResumeDot 1.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+
+			&:nth-child(2) {
+				animation-delay: 0.15s;
+			}
+
+			&:nth-child(3) {
+				animation-delay: 0.3s;
+			}
+		}
+	}
+}
+@keyframes tnResumeDot {
+	0%,
+	50%,
+	100% {
+		opacity: 0.5;
+		transform: none;
+	}
+
+	25% {
+		opacity: 1;
+		transform: translateY(-5px);
+	}
+}
 /* an agent at work on Carly's prompt (session.rs `Pane::carly_working`: she prompted the turn through cx.agents and
    it reports progress; the user's own turns stay plain): light running round the body's edge, --accent
    turning into --live and back the warm way round the hue circle (oklch, increasing from the accent: through violet

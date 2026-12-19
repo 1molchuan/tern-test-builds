@@ -15,6 +15,7 @@ pub(crate) fn register_shaders() {
 	stencil_effects::gpu::register();
 	super::monochrome::kinds();
 	super::retro::kinds();
+	super::drain::kind();
 	super::power_off::filter();
 	super::colors::shader();
 	tern_clawdi::render::outline::filter();
@@ -57,6 +58,7 @@ pub(crate) fn register_shaders() {
 		stencil_effects::Effects,
 		super::monochrome::Monochrome,
 		super::retro::Retro,
+		super::drain::Drain,
 		stencil_markdown_view::Markdown,
 		stencil_model::Models,
 		stencil_ui_loaders::Files,
