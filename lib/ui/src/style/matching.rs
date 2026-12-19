@@ -2289,11 +2289,11 @@ impl CompiledSelector {
 	/// subject is universal and a child (`.row > *`), by its parent's.
 	/// Also returns the subject's required state and whether the filing
 	/// proves everything else about it.
-	pub(super) fn filing(&self) -> (Filing, ElementState, bool) {
+	pub(super) fn filing(&self, roots: &[Self]) -> (Filing, ElementState, bool) {
 		let mut keys = SmallVec::new();
 		let filing = match &*self.parts {
-			[.., (_, subject)] if subject.buckets(&mut keys, None) => Filing::Subject(keys),
-			[.., (_, parent), (Combinator::Child, _)] if parent.buckets(&mut keys, None) => {
+			[.., (_, subject)] if subject.rule_buckets(&mut keys, roots) => Filing::Subject(keys),
+			[.., (_, parent), (Combinator::Child, _)] if parent.rule_buckets(&mut keys, roots) => {
 				Filing::Parent(keys)
 			},
 			_ => Filing::Universal,
@@ -2606,6 +2606,28 @@ impl CompiledCompound {
 			}
 		}
 		keys <= usize::from(own_bucket)
+	}
+
+	/// `:scope` itself must match one of the scope's root selectors. File
+	/// `:scope` and `:scope > *` under those keys rather than resolving the
+	/// enclosing scope on every descendant. The keys don't prove the match:
+	/// nested scopes, limits and the rest of the selector still apply.
+	fn rule_buckets(&self, out: &mut SmallVec<[BucketKey; 2]>, roots: &[CompiledSelector]) -> bool {
+		if self.buckets(out, None) {
+			return true;
+		}
+		if roots.is_empty() || !self.pseudo.contains(&CompiledPseudo::Scope) {
+			return false;
+		}
+		for root in roots.iter().filter(|root| !root.never_matches()) {
+			let (_, subject) = root.parts.last().expect("a selector has a subject");
+			if !subject.buckets(out, None) {
+				// One unkeyed alternative can introduce the scope anywhere.
+				out.clear();
+				return false;
+			}
+		}
+		true
 	}
 
 	/// Pushes onto `out` (once each) the index buckets of the elements this

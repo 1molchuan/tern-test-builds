@@ -530,7 +530,7 @@ enum Deferred {
 /// needed). A node keeps them across [`Plan::patch`] walks, which rewrite
 /// them in place, so the copied items and steps of other nodes keep naming
 /// the right geometry and clips; each role has its own entry, so a node that
-/// changes roles leaves the old entry to no one.
+/// changes roles keeps the old entry until the node is freed.
 #[derive(Clone, Copy, Debug)]
 struct Slots {
 	/// The geometry of its box ([`Plan::place`]).
@@ -1212,6 +1212,15 @@ impl Blends {
 	}
 }
 
+/// Slots available to new nodes, by the arena they index.
+#[derive(Default)]
+struct Vacant {
+	geos:       Vec<u32>,
+	clips:      Vec<u32>,
+	spaces:     Vec<u32>,
+	transforms: Vec<u32>,
+}
+
 /// The flattened paint order with its geometry, clip and space arenas.
 /// Reused across builds.
 #[derive(Default)]
@@ -1234,6 +1243,9 @@ pub struct Plan {
 	dependencies:        Dependencies,
 	/// Inputs of [`Step::Transform`].
 	transforms:          Vec<Transform>,
+	/// Arena indices returned by destroyed nodes. A virtual list can turn
+	/// over its entire window without forcing an unrelated full walk.
+	vacant:              Vacant,
 	/// What the walks recorded of each node.
 	recs:                NodeMap<Rec>,
 	blends:              Blends,
@@ -1482,6 +1494,7 @@ impl Plan {
 		self.clips.clear();
 		self.spaces.clear();
 		self.transforms.clear();
+		self.vacant = Vacant::default();
 		self.recs.clear();
 		self.extents.get_mut().clear();
 		self.held.clear();
@@ -1543,6 +1556,37 @@ impl Plan {
 			}
 		}
 		self.placed = placed;
+	}
+
+	/// A destroyed node can't be copied into the next order. Its entries
+	/// stay intact until that walk, where new steps can overwrite them.
+	/// A detach alone isn't enough: a reparented node keeps its slots.
+	pub(super) fn forget(&mut self, node: NodeId) {
+		let Some(rec) = self.recs.remove(node) else {
+			return;
+		};
+		let slots = rec.slots;
+		if slots.place != NONE {
+			self.mark_held(slots.place, false);
+			self.held.remove(node);
+		}
+		let vacant = &mut self.vacant;
+		for geo in [slots.place, slots.folded, slots.local, slots.inner] {
+			if geo != NONE {
+				vacant.geos.push(geo);
+			}
+		}
+		for clip in [slots.clip, slots.scope_clip, slots.basic] {
+			if clip != NONE {
+				vacant.clips.push(clip);
+			}
+		}
+		if slots.space != NONE {
+			vacant.spaces.push(slots.space);
+		}
+		if slots.transform != NONE {
+			vacant.transforms.push(slots.transform);
+		}
 	}
 
 	/// Notes that element `child` joined a child list since the order was
@@ -2678,14 +2722,23 @@ impl Plan {
 
 	/// Fills arena entry `slot` of `arena` with `value` (adding the entry
 	/// first when `slot` names none) and returns its index.
-	fn fill<T>(arena: &mut Vec<T>, live: &mut u32, slot: &mut u32, value: T) -> u32 {
+	fn fill<T>(
+		arena: &mut Vec<T>,
+		vacant: &mut Vec<u32>,
+		live: &mut u32,
+		slot: &mut u32,
+		value: T,
+	) -> u32 {
 		*live += 1;
 		if *slot == NONE {
-			arena.push(value);
-			*slot = index(arena.len() - 1);
-		} else {
-			arena[*slot as usize] = value;
+			let Some(reused) = vacant.pop() else {
+				*slot = index(arena.len());
+				arena.push(value);
+				return *slot;
+			};
+			*slot = reused;
 		}
+		arena[*slot as usize] = value;
 		*slot
 	}
 
@@ -2697,7 +2750,7 @@ impl Plan {
 			// Placed by the walk, no longer held.
 			self.mark_held(*slot, false);
 		}
-		Self::fill(&mut self.geos, &mut self.live, slot, geo)
+		Self::fill(&mut self.geos, &mut self.vacant.geos, &mut self.live, slot, geo)
 	}
 
 	/// The clip chain for the children of `node` (looking like `look`) at
@@ -2733,7 +2786,7 @@ impl Plan {
 			parent:   g.clip,
 			space:    g.space,
 		};
-		let clip = Self::fill(&mut self.clips, &mut self.live, slot, empty);
+		let clip = Self::fill(&mut self.clips, &mut self.vacant.clips, &mut self.live, slot, empty);
 		self.record(doc, Step::Clip { node, clip, geo, axes: Some(axes) });
 		clip
 	}
@@ -3200,7 +3253,8 @@ impl Plan {
 				});
 			let t = Transform { node, outer, local, force_space, persp };
 			let slot = &mut rec.slots.transform;
-			let transform = Self::fill(&mut self.transforms, &mut self.live, slot, t);
+			let transform =
+				Self::fill(&mut self.transforms, &mut self.vacant.transforms, &mut self.live, slot, t);
 			let (matrix, residual) = self.matrix(&t, doc.scale);
 			let outcome = if !force_space && geometry::as_translation(&matrix).is_some() {
 				let g = self.geos[outer as usize];
@@ -3211,7 +3265,13 @@ impl Plan {
 				if *slot != NONE {
 					self.prior_spaces.push((*slot, self.spaces[*slot as usize]));
 				}
-				let s = Self::fill(&mut self.spaces, &mut self.live, slot, Space::VIEWPORT);
+				let s = Self::fill(
+					&mut self.spaces,
+					&mut self.vacant.spaces,
+					&mut self.live,
+					slot,
+					Space::VIEWPORT,
+				);
 				space = Some(s);
 				local_origin = t.local_origin(doc, records, residual);
 				Outcome::Space(s)
@@ -3241,7 +3301,13 @@ impl Plan {
 			&& let Some(shape) = clip_shape(doc, node, g, None)
 		{
 			let shape = Clip { shape, on_layer: layered, parent: g.clip, space: g.space };
-			let clip = Self::fill(&mut self.clips, &mut self.live, &mut rec.slots.basic, shape);
+			let clip = Self::fill(
+				&mut self.clips,
+				&mut self.vacant.clips,
+				&mut self.live,
+				&mut rec.slots.basic,
+				shape,
+			);
 			self.steps.push(Step::Clip { node, clip, geo, axes: None });
 			let inner = self.geo_in(&mut rec.slots.inner, Geo { clip, ..g });
 			self.steps.push(Step::Follow { geo: inner, from: geo });
@@ -3676,6 +3742,41 @@ mod tests {
 			}
 		}
 		([plan.builds, plan.patches], plan.visits)
+	}
+
+	/// Replacing rows as a list scrolls should never make a frame walk the
+	/// whole page. Hit testing should still agree with a fresh walk.
+	#[test]
+	fn replacing_clipped_rows_keeps_the_rest_of_the_page_cached() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let list = doc.create(Tag::Div);
+		doc.append(body, list);
+		for _ in 0..128 {
+			let keep = doc.create(Tag::Div);
+			doc.append(body, keep);
+		}
+		let mut rows = Vec::new();
+		for frame in 0..32 {
+			for row in rows.drain(..) {
+				doc.remove(row);
+			}
+			for _ in 0..16 {
+				let row = doc.create(Tag::Div);
+				doc.set_style(row, "height:12px;width:120px;overflow:hidden;transform:rotate(1deg)");
+				let cell = doc.create(Tag::Div);
+				doc.set_style(cell, "height:18px;transform:translateX(6px)");
+				doc.append(row, cell);
+				doc.append(list, row);
+				rows.push(row);
+			}
+			doc.update(f64::from(frame));
+			let (_, [walked, _]) = cached(&doc);
+			if frame > 0 {
+				assert!(walked < 128, "frame {frame} walked unrelated boxes ({walked})");
+			}
+		}
+		same_geometry_and_hits(&doc);
 	}
 
 	#[test]

@@ -1132,6 +1132,7 @@ impl PaintState {
 	/// build drops its renderer canvases.
 	pub(crate) fn forget(&mut self, node: NodeId) {
 		self.promotion.forget(node);
+		self.order.plan.get_mut().forget(node);
 		if !self.blending.is_empty() {
 			self.blending.remove(&node);
 		}

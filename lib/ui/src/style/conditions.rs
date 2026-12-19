@@ -310,7 +310,7 @@ impl ScopeRegistry {
 			if sel.never_matches() {
 				continue;
 			}
-			match sel.filing().0 {
+			match sel.filing(&[]).0 {
 				Filing::Subject(keys) => {
 					for k in keys {
 						self.buckets.file(k, id);
@@ -764,6 +764,20 @@ impl Conditions {
 			})
 			.collect();
 		Self { component, chain, mask, ids }
+	}
+
+	/// An implicit scope inherits its enclosing root. A container query
+	/// restricts the match but does not bind `:scope`.
+	pub(super) fn scope_roots(&self) -> &[CompiledSelector] {
+		self
+			.chain
+			.iter()
+			.rev()
+			.find_map(|condition| match condition {
+				Condition::Scope { roots, .. } if !roots.is_empty() => Some(roots.as_ref()),
+				_ => None,
+			})
+			.unwrap_or_default()
 	}
 
 	/// Whether the subject test needs the resolved scope or host.

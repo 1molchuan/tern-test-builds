@@ -847,7 +847,11 @@ impl SelectorIndex {
 	fn insert(&mut self, rule: &Rc<Rule>, selector: u16, values: &mut BloomValues) {
 		let compiled = &rule.selectors[usize::from(selector)];
 		let filter = compiled.ancestor_filter(values);
-		let (filing, state, proven) = compiled.filing();
+		let roots = rule
+			.conditions
+			.as_deref()
+			.map_or_default(Conditions::scope_roots);
+		let (filing, state, proven) = compiled.filing(roots);
 		let (scopes, contextual) = rule
 			.conditions
 			.as_ref()

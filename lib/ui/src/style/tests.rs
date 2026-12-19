@@ -4740,6 +4740,58 @@ fn bounded_scope_cache_shares_identical_limits_across_sheets() {
 	assert_eq!(px(&style(&mut doc, c), Property::MarginRight), 0.0);
 }
 
+/// Nested content entering a long list must not resolve every surrounding
+/// scope just to discover that it isn't the root or a direct child.
+#[test]
+fn scope_only_rules_skip_deep_descendants() {
+	let mut doc = Document::new();
+	for i in 0..32 {
+		let css = format!(
+			"@scope (.region, .extra{i}) {{
+				:scope {{ margin-left: 4px }}
+				:scope > * {{ margin-top: 6px }}
+			}}"
+		);
+		assert!(doc.add_sheet(&format!("{i}.css"), &css).is_empty());
+	}
+	let body = doc.body();
+	let region = el(&mut doc, body, Tag::Div, "region");
+	let list = el(&mut doc, region, Tag::Div, "");
+	let rows: Vec<_> = (0..100).map(|_| el(&mut doc, list, Tag::Div, "")).collect();
+	let visits = || super::conditions::SCOPE_VISITS.with(std::cell::Cell::take);
+	visits();
+	restyle(&mut doc);
+	let examined = visits();
+	assert!(examined < 5 * rows.len(), "examined {examined} elements");
+	assert_eq!(px(&style(&mut doc, region), Property::MarginLeft), 4.0);
+	assert_eq!(px(&style(&mut doc, list), Property::MarginTop), 6.0);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginTop), 0.0);
+	doc.add_class(rows[0], "extra31");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginLeft), 4.0);
+}
+
+#[test]
+fn nested_scope_uses_the_inner_roots_including_unkeyed_alternatives() {
+	let mut doc = doc_with(
+		"@scope (.outer) {
+			@scope (.other, .inner.active) { :scope { margin-left: 8px } }
+			@scope (.other, :first-child) { :scope > * { margin-top: 6px } }
+		}",
+	);
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "outer");
+	let inner = el(&mut doc, outer, Tag::Div, "inner");
+	el(&mut doc, inner, Tag::Div, "");
+	let child = el(&mut doc, inner, Tag::Div, "");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, inner), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, child), Property::MarginTop), 6.0);
+	doc.add_class(inner, "active");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, inner), Property::MarginLeft), 8.0);
+}
+
 /// The `::before` children a walk generates or restyles mark the document
 /// mid-walk. Scope resolution must still reuse the ancestors' memoized scope
 /// state, not send every later element up all its ancestors (elements ×

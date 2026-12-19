@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Scrolling through long chats could stutter as older messages came into view
 - Short folder names in the Files pane's scrolled path left a wide gap after them, and the innermost folder got cut short while outer ones still had room
 - Chinese characters used only in Simplified Chinese, such as 积, were blank in math formulas on macOS
 - Math formulas with Korean, Chinese or other characters the math font lacks crashed Tern on Windows
