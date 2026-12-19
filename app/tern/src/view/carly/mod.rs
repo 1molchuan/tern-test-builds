@@ -901,7 +901,7 @@ fn opening(app: &Tern) -> tern_carly::remote::Open {
 	tern_carly::remote::Open {
 		take:      false,
 		seen:      None,
-		model:     app.session.settings.carly.model().to_owned(),
+		model:     app.session.settings.carly.model.trim().to_owned(),
 		host:      host(),
 		tools:     tools::definitions(),
 		heartbeat: tasks::heartbeat(app),
@@ -943,11 +943,9 @@ fn agent(app: &Tern) -> Option<tern_carly::Agent> {
 /// Applies Settings › Carly: the model, and the heartbeat where this
 /// window fires it.
 pub fn configure(app: &mut Tern) {
-	let settings = &app.session.settings.carly;
-	let model = settings.model().to_owned();
 	let heartbeat = tasks::heartbeat(app);
 	if let Some(brain) = &mut app.carly.brain {
-		brain.set_model(&model);
+		brain.set_model(&app.session.settings.carly);
 		if let Some(host) = brain.host_mut() {
 			host.set_heartbeat(heartbeat);
 		}
@@ -2508,6 +2506,7 @@ done
 	/// `read_block` on the window and then replies "Read"; any other gets
 	/// "Hello there".
 	const HOSTED_OMP: &str = r#"
+printf '%s\n' "$@" > "$0.args"
 echo '{"type":"ready"}'
 reply() {
 	echo '{"type":"agent_start"}'
@@ -2596,6 +2595,7 @@ done
 		let dir = tempfile::tempdir().expect("a temporary directory");
 		let script = dir.path().join("omp.sh");
 		std::fs::write(&script, HOSTED_OMP).unwrap();
+		std::fs::write(dir.path().join("settings.json"), br#"{"carly":{"model":"@Carly"}}"#).unwrap();
 		let socket = crate::daemon::private_socket(dir.path());
 		crate::daemon::carly_for_tests(
 			&socket,
@@ -2619,6 +2619,8 @@ done
 
 		ask(&mut first, "use-tool on what I see");
 		until(&mut first, "the reply", |app| app.carly.turns.first().is_some_and(|t| t.done));
+		let args = std::fs::read_to_string(dir.path().join("omp.sh.args")).unwrap();
+		assert!(args.contains("--model\n@Carly\n"), "{args}");
 		// The omp replies only once the window answered her `read_block`.
 		let turn = &first.carly.turns[0];
 		assert_eq!((turn.reply.as_str(), turn.error.as_deref()), ("Read", None));

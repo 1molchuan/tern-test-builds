@@ -186,3 +186,5 @@ can switch tabs, open files, start agents and draw on canvas blocks.
 Settings › Carly sets her model, her memory (Markdown files she reads at
 the start of every conversation and writes as she learns), her voice and
 how often she goes through her heartbeat checklist.
+Leave the model blank on a phone or in the browser to use the host’s Carly
+model. If the host has no model selected, Carly uses `@smol`.

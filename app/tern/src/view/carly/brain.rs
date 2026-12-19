@@ -209,12 +209,12 @@ impl Brain {
 		}
 	}
 
-	/// Uses model selector `model` from the next request on.
-	pub fn set_model(&mut self, model: &str) {
+	/// Only the machine that runs omp resolves a missing selector.
+	pub fn set_model(&mut self, settings: &crate::settings::carly::CarlySettings) {
 		match self {
 			#[cfg(desktop)]
-			Self::Local(agent) => agent.set_model(model),
-			Self::Host(host) => host.set_model(model),
+			Self::Local(agent) => agent.set_model(settings.model()),
+			Self::Host(host) => host.set_model(settings.model.trim()),
 		}
 	}
 

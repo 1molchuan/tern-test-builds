@@ -3013,10 +3013,8 @@ fn split_hint(hint: &str) -> (&str, &str) {
 /// Each paragraph leads with its row's `label` (`.pf-fn-row`, `--t2`), so
 /// it reads on its own, and carries the row's search text `q`: search shows
 /// it with its row only ([`filter`]).
-fn footnote(doc: &mut Document, rows: NodeId, label: &str, q: &str, text: &str) {
-	let Some(sec) = doc.parent(rows) else {
-		return;
-	};
+fn footnote(doc: &mut Document, rows: NodeId, label: &str, q: &str, text: &str) -> Option<NodeId> {
+	let sec = doc.parent(rows)?;
 	let note = match doc
 		.children(sec)
 		.iter()
@@ -3038,7 +3036,8 @@ fn footnote(doc: &mut Document, rows: NodeId, label: &str, q: &str, text: &str) 
 		<p data-q={q.to_owned()}><span ref={&mut row} class="pf-fn-row"/></p>
 	);
 	doc.set_text(row, label);
-	doc.append_text(p_root, &format!(": {text}"));
+	doc.append_text(p_root, ": ");
+	Some(doc.append_text(p_root, text))
 }
 
 /// A tap on a stacked row: off its controls, a row holding a switch flips
@@ -3828,9 +3827,29 @@ pub fn switch<M: PrefsModel>(
 	get: Get<M::Settings, bool>,
 	set: Set<M::Settings, bool>,
 ) -> NodeId {
+	switch_with_note(doc, prefs, model, sec, label, hint, None, get, set)
+}
+
+/// A switch with a footnote explaining the effect of its current value.
+#[expect(clippy::too_many_arguments, reason = "matches existing row helper ergonomics")]
+pub fn switch_with_note<M: PrefsModel>(
+	doc: &mut Document,
+	prefs: Prefs,
+	model: &mut M,
+	sec: NodeId,
+	label: &str,
+	hint: &str,
+	note: Option<fn(bool) -> &'static str>,
+	get: Get<M::Settings, bool>,
+	set: Set<M::Settings, bool>,
+) -> NodeId {
 	let ctl = row(doc, prefs, sec, label, hint);
 	let place = model.place(doc, ctl, &|s| set(s, !get(s)));
 	let on = get(model.settings(place));
+	let note = note.and_then(|text| {
+		let q = format!("{label} {hint}").to_lowercase();
+		footnote(doc, sec, label, &q, text(on)).map(|node| (node, text))
+	});
 	doc.mount_component::<crate::Switch>(
 		ctl,
 		crate::Switch::default()
@@ -3841,6 +3860,9 @@ pub fn switch<M: PrefsModel>(
 	let toggle: Rc<dyn Fn(&mut Document, bool)> = Rc::new(move |doc: &mut Document, next: bool| {
 		if let Some(cell) = model_cell::<M>(doc, root) {
 			set(cell.borrow_mut().settings(place), next);
+		}
+		if let Some((node, text)) = note {
+			doc.set_text(node, text(next));
 		}
 		save_with::<M>(doc, Prefs { root }, place);
 	});

@@ -578,6 +578,105 @@ fn old_fold_switches_carry_over_to_the_fold_switches() {
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(native)]
+#[test]
+fn local_state_migrates_without_moving_preferences_or_unknown_fields() {
+	let dir = tempfile::tempdir().unwrap();
+	let config = dir.path().join(FILE);
+	let state = dir.path().join("state.json");
+	std::fs::write(&config, br#"{
+		"tabs_width": 294, "park_pile": 0.75, "font_size": 17,
+		"file_tree": {"width": 321, "open": true, "hidden": false},
+		"git": {"inspector_width": 410, "message_column_width": 540, "future": true},
+		"sqlite": {"last_dir": "/data", "max_recent": 8}
+	}"#).unwrap();
+	std::fs::write(&state, br#"{"future":42,"font_size":22}"#).unwrap();
+	let mut settings = Settings::load_from(dir.path());
+	assert_eq!(settings.tabs_width, Some(294));
+	assert_eq!(settings.font_size, 17);
+	assert_eq!(settings.file_tree.width, 321);
+	assert!((settings.git.inspector_width - 410.0).abs() < f32::EPSILON);
+	assert_eq!(settings.sqlite.last_dir, "/data");
+	let json = |file: &Path| serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap();
+	assert_eq!(json(&config), serde_json::json!({
+		"font_size": 17, "file_tree": {"hidden": false}, "git": {"future": true},
+		"sqlite": {"max_recent": 8}
+	}));
+	assert_eq!(json(&state)["git"]["message_column_width"], 540);
+	assert_eq!(json(&state)["park_pile"], 0.75);
+	let before = std::fs::read(&config).unwrap();
+	settings.tabs_width = None;
+	settings.file_tree.width = 352;
+	write(dir.path(), settings.changes().unwrap()).unwrap();
+	assert_eq!(std::fs::read(&config).unwrap(), before);
+	assert_eq!(json(&state)["future"], 42);
+	assert!(json(&state).get("tabs_width").is_none());
+	assert_eq!(Settings::load_from(dir.path()), settings);
+}
+
+#[cfg(unix)]
+#[test]
+fn local_state_changes_leave_a_linked_dotfile_untouched_after_migration() {
+	let dir = tempfile::tempdir().unwrap();
+	let config = dir.path().join(FILE);
+	let target = dir.path().join("dotfile.json");
+	std::os::unix::fs::symlink("dotfile.json", &config).unwrap();
+	std::fs::write(&target, br#"{"tabs_width":290,"font_size":17}"#).unwrap();
+	let mut settings = Settings::load_from(dir.path());
+	assert_eq!(std::fs::read_link(&config).unwrap(), Path::new("dotfile.json"));
+	assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&target).unwrap()).unwrap(),
+		serde_json::json!({"font_size": 17}));
+	let custom = "{ \"font_size\":17 }\n";
+	std::fs::write(&target, custom).unwrap();
+	settings.tabs_width = Some(370);
+	write(dir.path(), settings.changes().unwrap()).unwrap();
+	assert_eq!(std::fs::read_to_string(&target).unwrap(), custom);
+	assert_eq!(Settings::load_from(dir.path()).tabs_width, Some(370));
+}
+
+#[cfg(native)]
+#[test]
+fn model_roles_keep_their_case_across_settings_saves() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut settings = Settings::default();
+	#[cfg(desktop)]
+	{
+		use crate::{session::Session, view::{Tern, prefs}};
+		let mut app = Tern::new(Session::new(settings, dir.path().to_owned(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		prefs::open(&mut app, Some(prefs::Page::Files));
+		app.render();
+		// Settings › Files & Editor › Prediction model.
+		let input = app.ui.query_all("input[placeholder='@smol']").unwrap()[0];
+		app.ui.focus(input);
+		app.ui.handle_input(stencil_ui::InputEvent::Text("@Prediction".into()));
+		prefs::close(&mut app);
+		settings = app.session.settings.clone();
+	}
+	#[cfg(not(desktop))]
+	{
+		settings.files.edit_prediction_model = "@Prediction".into();
+	}
+	settings.carly.model = "@Carly".into();
+	write(dir.path(), settings.changes().unwrap()).unwrap();
+	let saved = Settings::load_from(dir.path());
+	assert_eq!(saved.files.edit_prediction_model, "@Prediction");
+	assert_eq!(saved.carly.model(), "@Carly");
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_creates_the_target_of_a_dangling_settings_link() {
+	let dir = tempfile::tempdir().unwrap();
+	let link = dir.path().join(FILE);
+	std::os::unix::fs::symlink("dotfile.json", &link).unwrap();
+	let settings = Settings { font_size: 17, ..Settings::default() };
+	write(dir.path(), settings.changes().unwrap()).unwrap();
+	assert_eq!(std::fs::read_link(link).unwrap(), Path::new("dotfile.json"));
+	assert_eq!(Settings::load_from(dir.path()).font_size, 17);
+}
+
 #[cfg(unix)]
 #[test]
 fn saving_keeps_a_symlinked_file_a_link() {

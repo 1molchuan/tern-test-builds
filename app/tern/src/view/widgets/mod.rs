@@ -932,6 +932,22 @@ mod tests {
 		app
 	}
 
+	#[test]
+	fn a_newer_usage_report_patches_the_drawn_meters_in_place() {
+		let mut app = app(&["usage:anthropic"]);
+		let now = stencil_time::clock::now();
+		app.widgets.feeds.fixture(now);
+		sync(&mut app);
+		let fills = app.ui.query_all("#widgetbar .wg-usage-f").unwrap();
+		assert!(!fills.is_empty());
+		let slot = slot_at(&app, 0).unwrap();
+		let before = app.ui.text_content(slot);
+		app.widgets.feeds.usage = Some(crate::usage::fixture(now - jiff::SignedDuration::from_mins(2)));
+		sync(&mut app);
+		assert_ne!(app.ui.text_content(slot), before);
+		assert_eq!(app.ui.query_all("#widgetbar .wg-usage-f").unwrap(), fills);
+	}
+
 	/// A plugin's status segment draws a brand logo (`provider:openai`, a
 	/// 24-unit mark) as large as any other icon, not at its own 24 px.
 	#[test]

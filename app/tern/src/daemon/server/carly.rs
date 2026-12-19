@@ -166,10 +166,24 @@ impl Daemon {
 		&mut self,
 		from: u64,
 		id: u64,
-		request: tern_carly::remote::Request,
+		mut request: tern_carly::remote::Request,
 	) {
 		use tern_carly::remote::Request as CarlyRequest;
 
+		// A browser or phone without an override inherits this host's
+		// selector. An explicit @smol is different from leaving it unset.
+		let selector = match &mut request {
+			CarlyRequest::Open(open) => Some(&mut open.model),
+			CarlyRequest::SetModel(model) => Some(model),
+			_ => None,
+		};
+		if let Some(model) = selector
+			&& model.is_empty()
+			&& let Some(dirs) = &self.agents.carly_dirs
+		{
+			let config = dirs.workspace.parent().expect("Carly lives under the host config");
+			crate::settings::Settings::load_from(config).carly.model().clone_into(model);
+		}
 		if let CarlyRequest::Open(open) = request {
 			self.carly_open(from, id, open);
 			return;

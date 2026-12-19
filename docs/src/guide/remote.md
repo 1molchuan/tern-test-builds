@@ -97,9 +97,14 @@ fingerprint against `sudo tern remote host-key` when reconnecting.
 
 ## Serving this machine
 
-To let your other devices reach this computer, Settings › Hosts › Sharing ›
-Share sessions lets the remote service offer this machine's sessions. On
-Windows, phones and other computers can't connect yet. From a shell:
+Turn on **Settings › Hosts › Sharing › Share sessions** to offer this
+computer's sessions to your other devices, on macOS, Linux and Windows
+alike. To pair a phone, choose **Connect from mobile…** here and scan the
+code with Tern on Android or iOS. Another computer connects with **Add
+remote host…** ([Adding a host](#adding-a-host)), which needs an SSH server
+on this computer (on Windows, the OpenSSH Server optional feature).
+
+From a shell:
 
 - `tern remote install --user` sets up your own remote service and prints
   the host key fingerprint clients are asked to trust.

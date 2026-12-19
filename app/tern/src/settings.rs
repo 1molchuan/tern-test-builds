@@ -2,8 +2,8 @@
 //! keybinds and the rest, all editable on the preferences page
 //! (`view::prefs`).
 //!
-//! Stored as pretty JSON in `settings.json` under [`config_dir`], written
-//! atomically (temporary file + rename) off the window's thread (`writer`);
+//! Stored as pretty JSON in `settings.json` under [`config_dir`], with
+//! device-local UI state in `state.json`, written off the window's thread (`writer`);
 //! a browser tab keeps the same JSON in the page's local storage. The file
 //! keeps only the values off their defaults (`Settings::changes`), so a
 //! default a later version changes reaches everyone who never picked that
@@ -1564,37 +1564,49 @@ impl Settings {
 			}
 			Vec::new()
 		});
+		#[cfg(native)]
+		let settings = {
+			let mut values = Self::values(&text);
+			if let Err(error) = ui_state::restore(dir, &mut values) {
+				tracing::warn!(path = %path.display(), %error, "cannot restore or migrate UI state");
+			}
+			Self::from_values(values)
+		};
+		#[cfg(wasm)]
 		let settings = Self::parse(&text);
 		tracing::info!(path = %path.display(), "settings loaded");
 		settings
 	}
 
-	/// Settings from their JSON, or the defaults; out-of-range values are
-	/// clamped.
+	#[cfg(any(test, wasm))]
 	fn parse(text: &[u8]) -> Self {
-		let mut settings = serde_json::from_slice::<Self>(text).unwrap_or_else(|error| {
-			if text.is_empty() {
-				return Self::default();
-			}
+		Self::from_values(Self::values(text))
+	}
+
+	fn values(text: &[u8]) -> Map<String, Value> {
+		if text.is_empty() {
+			return Map::new();
+		}
+		serde_json::from_slice(text).unwrap_or_else(|error| {
+			tracing::warn!(%error, "cannot parse settings; using defaults");
+			Map::new()
+		})
+	}
+
+	/// Apply migrations and bounds to restored state and preferences together.
+	fn from_values(values: Map<String, Value>) -> Self {
+		let json = Value::Object(values);
+		let values = json.as_object().expect("settings object");
+		let mut settings = Self::deserialize(&json).unwrap_or_else(|_| {
 			// One unreadable value (a misspelled enum word) leaves just
 			// that setting at its default, not the whole file.
-			if let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text) {
-				serde_json::from_value(Value::Object(Self::readable(values, &[]))).unwrap_or_else(
-					|error| {
-						tracing::warn!(%error, "cannot read settings; using defaults");
-						Self::default()
-					},
-				)
-			} else {
-				tracing::warn!(
-					line = error.line(),
-					column = error.column(),
-					"cannot parse settings; using defaults"
-				);
-				Self::default()
-			}
+			serde_json::from_value(Value::Object(Self::readable(values.clone(), &[])))
+				.unwrap_or_else(|error| {
+					tracing::warn!(%error, "cannot read settings; using defaults");
+					Self::default()
+				})
 		});
-		settings.migrate(text);
+		settings.migrate(values);
 		settings.clamp();
 		settings
 	}
@@ -1605,7 +1617,7 @@ impl Settings {
 	/// `"bell_ripple": true` [`Ripples::Full`]; the omp look names
 	/// [`Self::theme_dark`] and [`Self::theme_light`] kept (`dark-nord`) as
 	/// the ids of their themes (`nord`, [`crate::themes::id_of`]).
-	fn migrate(&mut self, text: &[u8]) {
+	fn migrate(&mut self, values: &Map<String, Value>) {
 		for slot in [&mut self.theme_dark, &mut self.theme_light] {
 			if let Some(name) = slot.as_mut() {
 				let id = crate::themes::id_of(name);
@@ -1614,9 +1626,6 @@ impl Settings {
 				}
 			}
 		}
-		let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text) else {
-			return;
-		};
 		if !values.contains_key("widgets") && values.get("status_bar") == Some(&Value::Bool(true)) {
 			self.widgets = crate::widgets::classic();
 		}
@@ -1919,6 +1928,7 @@ const ANSWERED_ELSEWHERE: &[&str] = &["agents.auto_acp"];
 
 /// `changes` ([`Settings::changes`]) with what the file's previous `old`
 /// text holds that the settings did not read ([`keep_unread`]).
+#[cfg(wasm)]
 fn with_unread(changes: Value, old: Option<&[u8]>) -> Value {
 	let Value::Object(mut changes) = changes else {
 		return changes;
@@ -1956,23 +1966,12 @@ fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &
 	});
 }
 
-/// Writes `changes` ([`Settings::changes`]) to `dir/settings.json`
-/// atomically, keeping what the file held that the settings did not read
-/// ([`with_unread`]). A symlinked `settings.json` (dotfiles managers) stays a
-/// link: the file it points at is replaced instead.
+/// Write both parts of the snapshot, leaving unchanged files alone.
 #[cfg(native)]
 fn write(dir: &Path, changes: Value) -> io::Result<()> {
 	let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
-	std::fs::create_dir_all(dir)?;
-	let link = dir.join(FILE);
-	let target = std::fs::canonicalize(&link).unwrap_or(link);
-	let old = std::fs::read(&target).ok();
-	let json =
-		serde_json::to_vec_pretty(&with_unread(changes, old.as_deref())).map_err(io::Error::other)?;
-	let mut tmp = target.clone().into_os_string();
-	tmp.push(".tmp");
-	std::fs::write(&tmp, json)?;
-	std::fs::rename(&tmp, &target)
+	let Value::Object(changes) = changes else { unreachable!("settings serialize as an object") };
+	ui_state::save(dir, changes)
 }
 
 /// The window's own settings a plugin UI's `settings` capability reads
@@ -2096,6 +2095,8 @@ mod shell;
 pub mod side;
 pub mod sqlite;
 mod theme;
+#[cfg(native)]
+mod ui_state;
 #[cfg(native)]
 mod writer;
 

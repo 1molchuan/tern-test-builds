@@ -225,7 +225,12 @@ fn needs(app: &Tern) -> Needs {
 		match w.kind() {
 			Some(Kind::Builtin(Builtin::Clock)) => needs.clock = true,
 			Some(Kind::Builtin(b)) if b.metered() => needs.vitals = true,
-			Some(Kind::Usage(_)) => needs.usage = true,
+			Some(Kind::Usage(_)) => {
+				needs.usage = true;
+				// Count down the existing report in place, independently of
+				// both the next fetch and a separate Clock widget.
+				needs.clock = true;
+			},
 			_ => {},
 		}
 	}
@@ -621,4 +626,24 @@ fn poll_usage(feeds: &mut Feeds) -> bool {
 #[cfg(not(desktop))]
 const fn poll_usage(_: &mut Feeds) -> bool {
 	false
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use crate::{session::Session, settings::Settings, view::Tern, widgets::Placed};
+
+	/// A usage widget's time to reset counts down each minute even without
+	/// a Clock widget, instead of freezing until the next fetch.
+	#[test]
+	fn a_usage_widget_alone_ticks_each_minute() {
+		let settings =
+			Settings { widgets: vec![Placed::new("usage:anthropic")], ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		super::super::sync(&mut app);
+		assert!(app.widgets.feeds.tick.is_some());
+	}
 }

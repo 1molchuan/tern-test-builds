@@ -20,8 +20,8 @@ pub const MAX_HEARTBEAT_MINUTES: u32 = 24 * 60;
 #[serde(default)]
 pub struct CarlySettings {
 	/// The omp model selector her agent runs on (`@smol`, `@default`, a
-	/// model name); empty: [`DEFAULT_MODEL`].
-	pub model:         String = String::from(DEFAULT_MODEL),
+	/// model name); empty: the machine running Carly picks its own model.
+	pub model:         String,
 	/// Minutes between runs of built-in scheduled task 0 (0: off; otherwise at
 	/// least 5, at most [`MAX_HEARTBEAT_MINUTES`]). The heartbeat runs only
 	/// while `HEARTBEAT.md` holds a task; its interval remains a setting, not a

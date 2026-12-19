@@ -1750,6 +1750,7 @@ done
 	#[test]
 	fn a_question_streams_its_reply_and_settles_as_a_turn() {
 		let mut fake = Fake::new();
+		fake.carly.set_model("@Carly");
 		fake.carly.ask("hi", Vec::new(), "Focused: block 3");
 		let events = fake.settled();
 		assert_eq!(events.first(), Some(&Event::Started(Origin::User)));
@@ -1759,7 +1760,8 @@ done
 		);
 		assert!(!fake.carly.busy());
 		let log = fake.log();
-		assert!(log.contains("--model @smol"), "{log}");
+		assert!(log.contains("--model @Carly"), "{log}");
+		assert!(!log.contains("--model @smol"), "{log}");
 		assert!(!log.contains("--continue"), "a first conversation starts fresh: {log}");
 		assert!(log.contains(r#""name":"read_block","label":"Read block""#), "{log}");
 		assert!(log.contains(r#""properties":{}},"loadMode":"essential"}"#), "{log}");

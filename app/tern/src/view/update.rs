@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	Meter, ToastLevel,
-	prefs::{Prefs, PrefsModel, actions, section as prefs_section, switch},
+	prefs::{Prefs, PrefsModel, actions, section as prefs_section, switch, switch_with_note},
 };
 use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, TimerId, sheet, ui};
 use stencil_window::grammar::{Arg, Grammar};
@@ -648,26 +648,37 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 		&stencil_i18n::tr!("core.update_view.new_builds_come_from_build_stencil_so_restart_to"),
 	);
 	doc.mount_component::<UpdateControl>(ctl, ());
-	switch(
+	switch_with_note(
 		doc,
 		prefs,
 		model,
 		sec,
 		&stencil_i18n::tr!("core.update_view.update_automatically"),
-		"Check every hour, download new builds in the background and install them when you quit. \
-		 Off, Tern checks only when you choose Check for updates, and a downloaded build installs \
-		 only when you choose Restart to update.",
+		"Check for Tern updates every hour and download them in the background.",
+		Some(|on| {
+			if on {
+				"Tern installs downloaded updates when you quit."
+			} else {
+				"Choose Check for updates to download a new build, then Restart to update to install it."
+			}
+		}),
 		|s| s.auto_update,
 		|s, v| s.auto_update = v,
 	);
-	switch(
+	switch_with_note(
 		doc,
 		prefs,
 		model,
 		sec,
 		&stencil_i18n::tr!("core.update_view.update_tools_automatically"),
-		"Install new builds of omp, ovnfs and ABKit as Tern finds them. Off, Tern keeps managing \
-		 them, and a new build installs only when you choose Check for updates in its section below.",
+		"Keep Tern’s managed tools up to date in the background.",
+		Some(|on| {
+			if on {
+				"Tern installs new builds of omp, ovnfs and ABKit as it finds them."
+			} else {
+				"Tern still manages these tools. Choose Check for updates in a tool’s section to install a new build."
+			}
+		}),
 		|s| s.update_tools,
 		|s, v| s.update_tools = v,
 	);

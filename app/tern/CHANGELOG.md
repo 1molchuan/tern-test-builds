@@ -61,6 +61,7 @@ versions (`src/changelog.rs`).
 - Moving a picture-in-picture pane uses far less GPU time
 - Command output in chats and plugin blocks shows at most two empty lines in a row, so filtered build logs no longer open with a screenful of blank space
 - The Files pane marks changes inside folders that are git checkouts of their own, such as clones inside the folder you browse
+- `settings.json` holds only the preferences you chose: sidebar, pane and column widths, recent databases and other remembered view state move to `state.json` in your system's state folder, so a dotfiles repository stops changing when you resize things
 
 #### omp & agent chats
 
@@ -117,6 +118,8 @@ versions (`src/changelog.rs`).
 - ⌘⌫, ⌘⌦, ⌥⌫ and ⌥⌦ (Ctrl+Backspace and Ctrl+Delete on PC) didn't delete to the line's start or end, or by word, in plugin fields
 - Opening, scrolling or restyling long chats and transcripts could freeze Tern for several seconds
 - Large images could freeze Tern briefly when they first appeared
+- AI usage widgets left out a monthly (30d) limit beside the 5h and 7d limits, and their time to reset froze without a Clock widget
+- Settings › General › Updates described the Off state under the Update automatically switches while they were on
 
 #### Linux
 
@@ -183,6 +186,10 @@ versions (`src/changelog.rs`).
 - Switches in Settings looked stretched when Tern ran in a window
 - A long press in a terminal opened the menu instead of selecting text, on Android tablets too
 - The chat box caret stayed at its old place after accepting a completion or inserting a line with ⌥Return
+
+#### Carly
+
+- Carly on a phone or in the browser ignored the model set on the computer she runs on, and a changed model reverted after a reconnect
 
 ## 0.9.60
 

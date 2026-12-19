@@ -139,8 +139,22 @@ impl OmpSession {
 	/// [`Open`](tern_carly::remote::Request::Open) is kept, to be sent
 	/// again on the next connection.
 	pub fn agent(&self, request: tern_carly::remote::Request) {
-		if let tern_carly::remote::Request::Open(open) = &request {
-			self.inbox.state.lock().open = Some(open.clone());
+		use tern_carly::remote::Request;
+		// Reattaching must replay the current configuration, not the
+		// model and schedule in effect when the window first connected.
+		match &request {
+			Request::Open(open) => self.inbox.state.lock().open = Some(open.clone()),
+			Request::SetModel(model) => {
+				if let Some(open) = &mut self.inbox.state.lock().open {
+					open.model.clone_from(model);
+				}
+			},
+			Request::SetHeartbeat(every) => {
+				if let Some(open) = &mut self.inbox.state.lock().open {
+					open.heartbeat = *every;
+				}
+			},
+			_ => {},
 		}
 		send_omp(&self.shared, self.id, &crate::daemon::omp::OmpRequest::Agent(request));
 	}

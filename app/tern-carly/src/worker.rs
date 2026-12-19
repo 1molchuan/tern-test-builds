@@ -385,7 +385,7 @@ mod tests {
 		let open = Open {
 			take:      true,
 			seen:      None,
-			model:     String::from("@smol"),
+			model:     String::from("@Carly"),
 			host:      prompt::Host { name: String::from("Tern"), guide: String::from("Tabs.") },
 			tools:     vec![Tool {
 				name:        Cow::Borrowed("read_block"),
@@ -421,13 +421,14 @@ mod tests {
 	#[test]
 	fn a_hosted_call_waits_in_order_until_answered() {
 		let dir = tempfile::tempdir().unwrap();
-		let (worker, _) = worker(&dir);
+		let (worker, log) = worker(&dir);
 		worker.send(Request::Ask {
 			text:     String::from("use-tool"),
 			attached: Vec::new(),
 			context:  String::new(),
 		});
 		until(|| !worker.pending_calls().is_empty());
+		assert!(std::fs::read_to_string(log).unwrap().contains("--model @Carly"));
 		// Nothing was taken: everything queued so far comes out in order.
 		thread::sleep(FLUSH * 3);
 		let replies = worker.take();

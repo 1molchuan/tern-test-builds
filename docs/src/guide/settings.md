@@ -28,6 +28,18 @@ applies edits made by hand; Settings › Advanced › Settings file shows where
 it is. Custom CSS themes go in the themes folder shown there ([Custom
 Themes](../guides/themes.md)).
 
+Tern keeps window and sidebar sizes, the parked panes’ position, recent
+databases and other last-used view options in
+`state.json` on this device. It moves these entries out of `settings.json`
+on first load, following symlinks. You can sync `settings.json` without
+syncing that state.
+
+- Linux: `$XDG_STATE_HOME/tern/state.json` (default `~/.local/state/tern/state.json`)
+- macOS: `~/Library/Application Support/Tern/state.json`
+- Windows: `%LOCALAPPDATA%\Tern\state.json`
+
+If you set `TERN_CONFIG_DIR`, both files live in that directory.
+
 The palette also changes the look directly: **Change theme…** ⌃⌘T
 (Ctrl+Shift+M), **Next layout**, **Increase font size** ⌘= (Ctrl+Shift+=),
 **Decrease font size** ⌘- (Ctrl+Shift+-) and **Reset font size** ⌘0

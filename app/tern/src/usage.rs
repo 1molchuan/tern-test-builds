@@ -53,13 +53,14 @@ pub struct Provider {
 
 impl Provider {
 	/// The windows a compact widget shows, as indices into `windows`: the
-	/// timed ones, shortest first (a meter after the plain window as long
-	/// as it), else all of them.
+	/// recurring limits, shortest first (a meter after the plain window as
+	/// long as it), else all of them. Calendar months have no fixed duration.
 	pub fn columns(&self) -> Vec<usize> {
 		let mut shown: Vec<usize> = (0..self.windows.len()).collect();
-		if self.windows.iter().any(|w| w.duration.is_some()) {
-			shown.retain(|&i| self.windows[i].duration.is_some());
-			shown.sort_by_key(|&i| (self.windows[i].duration, self.windows[i].meter.is_some()));
+		let period = |i: usize| self.windows[i].period();
+		if shown.iter().any(|&i| period(i).is_some()) {
+			shown.retain(|&i| period(i).is_some());
+			shown.sort_by_key(|&i| (period(i), self.windows[i].meter.is_some()));
 		}
 		shown
 	}
@@ -100,6 +101,9 @@ impl Provider {
 	}
 }
 
+/// What omp's untimed calendar-month window (`Monthly`) is called.
+const MONTH: &str = "30d";
+
 /// One usage window of a provider, pooled over its accounts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
@@ -119,6 +123,15 @@ pub struct Window {
 	pub resets:   Option<Timestamp>,
 	/// How many accounts it pools.
 	pub accounts: u32,
+}
+
+impl Window {
+	/// How long it recurs: its duration, else 30 days for omp's untimed
+	/// calendar month, so a monthly limit heads beside 5h and 7d.
+	pub fn period(&self) -> Option<Duration> {
+		self.duration
+			.or_else(|| (self.label == MONTH).then(|| Duration::from_hours(30 * 24)))
+	}
 }
 
 /// One account of a provider: who it is and its own limits.
@@ -690,7 +703,7 @@ fn compact(duration_ms: Option<u64>, word: &str) -> String {
 	match duration_ms {
 		Some(ms) if ms % DAY == 0 => format!("{}d", ms / DAY),
 		Some(ms) if ms % HOUR == 0 => format!("{}h", ms / HOUR),
-		None if word.eq_ignore_ascii_case("monthly") => "30d".to_owned(),
+		None if word.eq_ignore_ascii_case("monthly") => MONTH.to_owned(),
 		_ => word.to_owned(),
 	}
 }
@@ -1419,7 +1432,7 @@ mod tests {
 		assert_eq!((derived[0].0, derived[0].2, derived[0].3), ("5h", 2, at(3)));
 		assert!((derived[0].1 - 0.3).abs() < 1e-6);
 		assert_eq!(derived[1], ("30d", 0.25, 1, None));
-		assert_eq!(labels(&acme.headline()), ["5h"]);
+		assert_eq!(labels(&acme.headline()), ["5h", "30d"]);
 	}
 
 	#[test]

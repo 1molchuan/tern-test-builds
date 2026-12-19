@@ -60,7 +60,7 @@ pub enum Request {
 		/// The answer.
 		answer: Answer,
 	},
-	/// Use this model selector from the next request on.
+	/// Use this model selector from the next request on (empty: host's choice).
 	SetModel(String),
 	/// The heartbeat's interval (`None`: off).
 	SetHeartbeat(Option<SignedDuration>),
@@ -82,7 +82,7 @@ pub struct Open {
 	/// The last reply `seq` this window process saw; `None` from a new
 	/// process.
 	pub seen:      Option<u64>,
-	/// The omp model selector.
+	/// The omp model selector, empty to use the host's own setting.
 	pub model:     String,
 	/// What the window says about itself (its build's guide).
 	pub host:      prompt::Host,
