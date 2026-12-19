@@ -1907,6 +1907,23 @@ impl Views {
 		self.mounted.is_empty()
 	}
 
+	/// Whether a view's composer holds text ([`tern_surface::View::has_draft`]).
+	pub fn has_draft(&self, ui: &Document) -> bool {
+		self.mounted.iter().any(|m| m.view.has_draft(ui))
+	}
+
+	/// Lets go of the pictures the views keep after they scrolled out of
+	/// them ([`tern_surface::View::release_idle_images`]), the system being
+	/// short of memory.
+	pub fn release_idle_images(&self, ui: &mut Document) {
+		for m in &self.mounted {
+			m.view.release_idle_images(ui);
+			for (_, copy) in &m.copies {
+				copy.release_idle_images(ui);
+			}
+		}
+	}
+
 	/// Unmounts every view of pane `pane` (a hibernated pane out of sight
 	/// lets its mirror go, [`crate::session::Session::evict_hibernated_pane`]):
 	/// their DOM, thumbnail copies and grid blocks go, their media asks and

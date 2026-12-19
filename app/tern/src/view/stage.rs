@@ -718,6 +718,10 @@ struct PaneView {
 	/// Laid out at its place in its tab since it mounted: shown, or warmed
 	/// up out of sight ([`Warming`]).
 	warm:      bool,
+	/// Laid out by the last [`sync`]: shown, or warming up out of sight. A
+	/// pane not placed lets go of its views when memory runs short
+	/// ([`shed`]).
+	placed:    bool,
 	/// Coalesces writes to the grid and the program's surface views.
 	pace:      PanePace,
 	/// Its failed wake ([`crate::session::Pane::wake_error`]) was toasted:
@@ -1650,9 +1654,91 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		profile: None,
 		tmux: super::tmux::Layer::default(),
 		warm: false,
+		placed: false,
 		pace: PanePace::default(),
 		wake_told: false,
 	});
+}
+
+/// Lets panes `panes`, out of sight, go of their views: the draft editor
+/// open over one commits first, then their surface views, DOM and pictures
+/// go and their teardown asks are answered. A sleeping pane also lets its
+/// mirror go ([`crate::session::Session::evict_hibernated_pane`]); its
+/// draft rides its wake ([`super::composer::keep_draft`]). An awake one
+/// keeps its terminal, its program's screen, from which its views mount
+/// again as it shows.
+fn drop_views(app: &mut Tern, panes: &[u64]) {
+	let mut asks = Vec::new();
+	for &me in panes {
+		if super::draft::owner(app) == Some(me) {
+			super::draft::close(app);
+		}
+		let Tern { ui, stage, .. } = app;
+		if let Some(view) = stage.panes.iter_mut().find(|v| v.id == me) {
+			if let Some(handle) = view.body.grid_handle() {
+				handle.with_grid(ui, |grid, doc| view.surfaces.unmount_all(doc, grid, me));
+			}
+			view.surfaces.take_parted(&mut asks);
+		}
+		app.session.evict_hibernated_pane(me);
+	}
+	if !asks.is_empty() {
+		super::surface::answer(app, asks);
+	}
+}
+
+/// What a memory warning reads of a mounted pane ([`sheddable`]).
+#[derive(Clone, Copy, Debug)]
+struct Held {
+	/// The pane.
+	id:      u64,
+	/// Laid out by the last sync: shown, or warming up out of sight.
+	placed:  bool,
+	/// It has surface views to let go of.
+	mounted: bool,
+	/// Asleep: its daemon keeps its program, and its draft rides its wake.
+	asleep:  bool,
+	/// Its composer holds text, which an awake program may not have taken
+	/// yet (its host unreachable, its edits on their way).
+	draft:   bool,
+}
+
+/// The panes a memory warning lets go of their views: those with views
+/// that the last sync did not lay out, but an awake pane whose composer
+/// holds text, which keeps its views so no keystroke is lost.
+fn sheddable(panes: impl IntoIterator<Item = Held>) -> Vec<u64> {
+	panes
+		.into_iter()
+		.filter(|p| !p.placed && p.mounted && (p.asleep || !p.draft))
+		.map(|p| p.id)
+		.collect()
+}
+
+/// The system is short of memory: every pane out of sight lets go of its
+/// views as a sleeping one does ([`drop_views`], [`sheddable`]), and those
+/// in sight of the pictures scrolled out of them; all come back as they
+/// show. The window then lets go of what it no longer draws.
+pub(super) fn shed(app: &mut Tern) {
+	let held: Vec<Held> = app
+		.stage
+		.panes
+		.iter()
+		.map(|view| Held {
+			id:      view.id,
+			placed:  view.placed,
+			mounted: !view.surfaces.is_empty(),
+			asleep:  app.session.pane(view.id).is_some_and(|p| p.hibernated),
+			draft:   view.surfaces.has_draft(&app.ui),
+		})
+		.collect();
+	let dropped = sheddable(held);
+	tracing::info!(panes = dropped.len(), "memory short: dropping the views out of sight");
+	drop_views(app, &dropped);
+	let Tern { ui, stage, .. } = app;
+	for view in &stage.panes {
+		view.surfaces.release_idle_images(ui);
+	}
+	app.render();
 }
 
 /// Lays the theme each pane's omp profile shows over its body.
@@ -2568,6 +2654,7 @@ fn sync(app: &mut Tern, change: Change) {
 			Some((_, r, warm_look)) => (Some(*r), warm_look),
 			None => (rect, &look),
 		};
+		view.placed = rect.is_some();
 		let visible = rect.is_some() && warming.is_none();
 		ui.toggle_class(view.root, "off", !visible);
 		if pacing {
@@ -2788,25 +2875,7 @@ fn sync(app: &mut Tern, change: Change) {
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
 	}
 	reactive::through(app, Phase::Documents);
-	if !evicted.is_empty() {
-		let mut evicted_asks = Vec::new();
-		for me in evicted {
-			if super::draft::owner(app) == Some(me) {
-				super::draft::close(app);
-			}
-			let Tern { ui, stage, .. } = app;
-			if let Some(view) = stage.panes.iter_mut().find(|v| v.id == me) {
-				if let Some(handle) = view.body.grid_handle() {
-					handle.with_grid(ui, |grid, doc| view.surfaces.unmount_all(doc, grid, me));
-				}
-				view.surfaces.take_parted(&mut evicted_asks);
-			}
-			app.session.evict_hibernated_pane(me);
-		}
-		if !evicted_asks.is_empty() {
-			super::surface::answer(app, evicted_asks);
-		}
-	}
+	drop_views(app, &evicted);
 	super::quicklook::sync(app);
 	if full {
 		reactive::blocks(app);

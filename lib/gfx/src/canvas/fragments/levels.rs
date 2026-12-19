@@ -942,7 +942,30 @@ impl Fragments {
 	/// tab's panes) stays warm for switching back. Returns how long until the
 	/// oldest left outlives the age (`None`: none is left).
 	pub(crate) fn trim(&mut self, sh: &Shared, now: Instant) -> Option<Duration> {
-		let Self { map, views, hidden, retain, scheduling, .. } = self;
+		let shown = self.gather_hidden();
+		let keep = retained(now, self.retain.budget(shown), self.retain.age, &mut self.hidden[..]);
+		self.drop_hidden(sh, keep, now);
+		let oldest = self.hidden[..keep].last()?;
+		Some(
+			self
+				.retain
+				.age
+				.saturating_sub(now.saturating_duration_since(oldest.shown)),
+		)
+	}
+
+	/// Between frames, drops every canvas the last window frame did not
+	/// draw, whatever its [`Retention`]: the system is short of memory. A
+	/// canvas dropped is made again when a frame draws its fragment.
+	pub(crate) fn release_hidden(&mut self, sh: &Shared, now: Instant) {
+		self.gather_hidden();
+		self.drop_hidden(sh, 0, now);
+	}
+
+	/// Lists in `hidden` the canvases the last window frame did not draw;
+	/// returns the resident bytes of those it drew.
+	fn gather_hidden(&mut self) -> u64 {
+		let Self { map, hidden, .. } = self;
 		hidden.clear();
 		let mut shown = 0u64;
 		for (&id, f) in map.iter() {
@@ -953,7 +976,13 @@ impl Fragments {
 				hidden.push(Hidden { id, shown: f.shown, bytes });
 			}
 		}
-		let keep = retained(now, retain.budget(shown), retain.age, &mut hidden[..]);
+		shown
+	}
+
+	/// Drops the canvases of `hidden` past its first `keep`, their targets
+	/// handed to the renderer-wide recycler.
+	fn drop_hidden(&mut self, sh: &Shared, keep: usize, now: Instant) {
+		let Self { map, views, hidden, scheduling, .. } = self;
 		for h in &hidden[keep..] {
 			if let Some(mut f) = map.remove(&h.id) {
 				views.remove(h.id);
@@ -972,12 +1001,6 @@ impl Fragments {
 				f.canvas.recycle_into(&sh.recycler);
 			}
 		}
-		let oldest = hidden[..keep].last()?;
-		Some(
-			retain
-				.age
-				.saturating_sub(now.saturating_duration_since(oldest.shown)),
-		)
 	}
 
 	/// Draws `fragment` for its id wherever a scene references an older

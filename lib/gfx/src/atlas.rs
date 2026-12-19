@@ -188,6 +188,24 @@ impl Sheet {
 		true
 	}
 
+	/// Gives the array back its first layer alone, into a new texture (the
+	/// pages were emptied): the glyphs drawn next fill it and grow it again
+	/// ([`Self::grow`]). Returns whether it shrank.
+	fn shrink(&mut self, gpu: &Gpu) -> bool {
+		if self.pages.len() <= 1 {
+			return false;
+		}
+		let texture = array_texture(&gpu.device, self.format, self.edge, 1);
+		if texture.is_void() {
+			return false;
+		}
+		tracing::debug!(from = self.pages.len(), format = ?self.format, "shrinking the glyph atlas");
+		self.texture = texture;
+		self.pages = vec![Page::default()];
+		self.overflow = 0;
+		true
+	}
+
 	/// Starts `frame`. Right after a frame in which a glyph found no room,
 	/// empties every page, so this frame packs the glyphs it draws instead of
 	/// finding them pinned again: eviction takes whole pages, and once a
@@ -402,6 +420,18 @@ impl Atlas {
 			.iter()
 			.map(|s| u64::from(s.edge).pow(2) * s.pages.len() as u64 * u64::from(s.bpp))
 			.sum()
+	}
+
+	/// Forgets every glyph and gives each array back its first layer (the
+	/// system is short of memory): the glyphs the next frames draw are
+	/// rasterized again into arrays as large as they need. Between frames.
+	pub fn shrink(&mut self, gpu: &Gpu) {
+		self.clear();
+		let mono = self.mono.shrink(gpu);
+		let color = self.color.shrink(gpu);
+		if mono || color {
+			self.textures += 1;
+		}
 	}
 
 	/// Forgets every glyph (a new key space, e.g. a new font system).

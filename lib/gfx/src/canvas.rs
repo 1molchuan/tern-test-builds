@@ -1010,6 +1010,14 @@ impl Recycler {
 		self.0.lock().bytes
 	}
 
+	/// Drops every free target kept (the system is short of memory). Only
+	/// between frames, as [`Self::age`].
+	pub(crate) fn clear(&self) {
+		let mut r = self.0.lock();
+		r.free.clear();
+		r.bytes = 0;
+	}
+
 	/// Free targets kept.
 	#[cfg(test)]
 	fn len(&self) -> usize {

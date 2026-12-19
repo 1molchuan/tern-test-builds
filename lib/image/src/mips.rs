@@ -46,7 +46,7 @@ pub fn halve_premul(bitmap: &Bitmap) -> PremulBitmap {
 /// Fit an upright bitmap in a square without upscaling, filtering only
 /// premultiplied samples. After the cheap half steps each final footprint
 /// spans at most three source pixels per axis.
-pub(super) fn fit(bitmap: Bitmap, side: u32) -> PremulBitmap {
+pub fn fit(bitmap: Bitmap, side: u32) -> PremulBitmap {
 	let (w, h) = (bitmap.width, bitmap.height);
 	let long = w.max(h);
 	if long <= side {

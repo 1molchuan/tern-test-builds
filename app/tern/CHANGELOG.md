@@ -152,6 +152,7 @@ versions (`src/changelog.rs`).
 - The Files tile in a pane's actions showed a whole Windows path instead of the folder's name
 - H.264 videos didn't play on Android
 - Tern could crash on iPhone and iPad when dictating or picking a keyboard suggestion after the text changed, such as when `/switch` opened the model picker
+- Tern could run out of memory and close on phones and tablets with many sessions, several hosts or chats full of pictures
 
 #### Windows
 

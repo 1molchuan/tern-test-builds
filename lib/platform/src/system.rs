@@ -512,7 +512,7 @@ pub enum Progress {
 	Paused(f64),
 }
 
-/// A power or session change ([`Event::Power`](crate::Event::Power)).
+/// A power, session or memory change ([`Event::Power`](crate::Event::Power)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PowerEvent {
 	/// The system is going to sleep.
@@ -526,6 +526,11 @@ pub enum PowerEvent {
 	Lock,
 	/// The session was unlocked.
 	Unlock,
+	/// The system is short of memory and ends apps that keep holding on
+	/// (iOS's memory warning, Android's `onLowMemory` and `onTrimMemory`
+	/// while running low or in the background): what can be made again
+	/// should go.
+	LowMemory,
 }
 
 /// Where a phone app is for its user

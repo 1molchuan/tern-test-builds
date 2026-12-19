@@ -443,6 +443,12 @@ impl FreeImages {
 		}
 	}
 
+	/// Drops every image kept for reuse.
+	fn clear(&mut self) {
+		self.entries.clear();
+		self.bytes = 0;
+	}
+
 	/// Takes the most recently freed image of `size` and `format`.
 	fn take(&mut self, size: [u32; 2], format: Format, mips: u32) -> Option<ImageEntry> {
 		let i = self
@@ -2891,6 +2897,24 @@ impl Renderer {
 		#[cfg(target_os = "macos")]
 		self.hand_back();
 		self.fragments.trim(&self.sh, web_time::Instant::now())
+	}
+
+	/// Lets go of what the last window frame did not draw, the system being
+	/// short of memory: the canvases of fragments out of sight, whatever
+	/// their retention, the targets and image textures kept for reuse, side
+	/// renders' canvases, and the glyph atlas beyond its first page. What
+	/// a later frame draws is made again. Between frames.
+	pub fn release_unseen(&mut self, gpu: &Gpu) {
+		self.finish_shown();
+		#[cfg(target_os = "macos")]
+		self.hand_back();
+		self.fragments.release_hidden(&self.sh, web_time::Instant::now());
+		self.release_side_canvases();
+		let sh = shared_mut(&mut self.sh);
+		sh.recycler.clear();
+		sh.free_images.clear();
+		sh.atlas.shrink(gpu);
+		tracing::info!(memory = ?self.memory(0), "released what no frame draws");
 	}
 
 	/// The GPU memory this renderer holds, by what holds it, with the

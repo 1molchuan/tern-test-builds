@@ -92,6 +92,10 @@ static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 /// The software keyboard is visible, as the activity last pushed it.
 static KEYBOARD_VISIBLE: AtomicBool = AtomicBool::new(false);
 
+/// The activity heard the system run short of memory
+/// (`onTrimMemory`) since the native loop last looked ([`Ime::memory_short`]).
+static MEMORY_SHORT: AtomicBool = AtomicBool::new(false);
+
 /// The system Back gesture's left and right insets in device pixels, as the
 /// activity last pushed them (zero with button navigation).
 static BACK_INSETS: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
@@ -171,10 +175,11 @@ impl Ime {
 			// borrow neither deletes it nor escapes the attachment.
 			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
 			let class = env.get_object_class(&object)?;
-			// SAFETY: nativeEdit, nativeInsets, nativeOpenUrl and
-			// nativeReceived are static and their Java signatures exactly
-			// match native_edit's, native_insets', native_open_url's and
-			// native_received's JNI arguments and void returns.
+			// SAFETY: nativeEdit, nativeInsets, nativeOpenUrl,
+			// nativeReceived and nativeMemoryShort are static and their Java
+			// signatures exactly match native_edit's, native_insets',
+			// native_open_url's, native_received's and native_memory_short's
+			// JNI arguments and void returns.
 			unsafe {
 				env.register_native_methods(class, &[
 					NativeMethod::from_raw_parts(
@@ -196,6 +201,11 @@ impl Ime {
 						jni_str!("nativeReceived"),
 						jni_str!("([Ljava/lang/String;)V"),
 						native_received as *mut c_void,
+					),
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeMemoryShort"),
+						jni_str!("()V"),
+						native_memory_short as *mut c_void,
 					),
 				])?;
 			}
@@ -361,6 +371,12 @@ impl Ime {
 		self.arrivals.try_recv().ok()
 	}
 
+	/// Whether the system ran short of memory (`onTrimMemory`) since the
+	/// last call.
+	pub fn memory_short(&self) -> bool {
+		MEMORY_SHORT.swap(false, Ordering::Relaxed)
+	}
+
 	/// The next edit to handle, counted as handled for the reports that
 	/// follow. Discards callbacks from connections invalidated by blur or
 	/// suspend; edit menu picks pass.
@@ -480,6 +496,16 @@ extern "system" fn native_received<'local>(
 		Ok(())
 	})
 	.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// Called only by StencilActivity.nativeMemoryShort on its UI thread, from
+/// `onTrimMemory` while the system runs low on memory or keeps the app in
+/// the background: the native loop wakes to let go of what it can.
+extern "system" fn native_memory_short<'local>(_env: EnvUnowned<'local>, _class: JClass<'local>) {
+	MEMORY_SHORT.store(true, Ordering::Relaxed);
+	if let Some(bridge) = BRIDGE.get() {
+		bridge.wake.wake();
+	}
 }
 
 /// Called only by StencilActivity.nativeInsets on its UI thread, whenever

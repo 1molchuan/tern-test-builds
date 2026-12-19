@@ -103,8 +103,8 @@ pub use host::{Host, Proxy};
 use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 
 use crate::{
-	App, AppPhase, DSize, DVec2, DialogResult, Event, Vec2, WindowOptions, conventions::Press,
-	menu::Entry,
+	App, AppPhase, DSize, DVec2, DialogResult, Event, PowerEvent, Vec2, WindowOptions,
+	conventions::Press, menu::Entry,
 };
 
 /// The activity `android_main` received.
@@ -550,6 +550,9 @@ impl Looper {
 		self.release_edge();
 		self.text_input();
 		self.arrivals();
+		if self.state.ime.memory_short() {
+			self.low_memory();
+		}
 		self.picked();
 		#[cfg(feature = "share")]
 		self.shared();
@@ -663,7 +666,7 @@ impl Looper {
 				self.state.sync_keyboard(false);
 				self.dispatch(Event::WindowFocus(false));
 			},
-			MainEvent::LowMemory => tracing::warn!("low memory"),
+			MainEvent::LowMemory => self.low_memory(),
 			MainEvent::Start => {
 				tracing::debug!("activity started");
 				self.visible = true;
@@ -691,6 +694,14 @@ impl Looper {
 			MainEvent::Destroy => self.running = false,
 			_ => {},
 		}
+	}
+
+	/// The system is short of memory: the app lets go of what it can make
+	/// again ([`PowerEvent::LowMemory`]). Before the app runs there is
+	/// nothing to let go of.
+	fn low_memory(&mut self) {
+		tracing::warn!("low memory");
+		self.dispatch(Event::Power(PowerEvent::LowMemory));
 	}
 
 	/// Tells the app where the activity now is for its user. The first

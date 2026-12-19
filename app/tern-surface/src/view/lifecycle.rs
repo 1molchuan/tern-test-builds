@@ -1066,6 +1066,13 @@ impl View {
 		self.crash = Some(notice(ui, main, why, &self.reload));
 	}
 
+	/// Lets go of the decoded pictures no mounted image shows (those kept so
+	/// scrolling back shows them at once): the system is short of memory.
+	/// One scrolled back into view decodes again.
+	pub fn release_idle_images(&self, ui: &mut stencil_ui::Document) {
+		self.st.borrow_mut().resources.images.drop_idle(ui);
+	}
+
 	/// Removes the regions, their handlers and the program's stylesheets.
 	/// Returns what the host must still do about its media viewers, as it
 	/// would on [`View::take`]'s outputs: the [`Output::Media`] and

@@ -719,8 +719,10 @@ export function commands(z: Zod): Command[] {
       def({
          name: 'power',
          tier: 'write',
-         description: 'A power or session change.',
-         params: params({ event: z.enum(['suspend', 'resume', 'lock', 'unlock']) }),
+         description: 'A power or session change, or the system running short of memory.',
+         params: params({
+            event: z.enum(['suspend', 'resume', 'display-wake', 'lock', 'unlock', 'low-memory']),
+         }),
          line: p => `power ${p.event}`,
       }),
       def({

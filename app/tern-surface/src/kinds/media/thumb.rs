@@ -69,7 +69,9 @@ pub fn thumb(cx: &mut Cx<'_>, key: &str, host: NodeId, blob: Option<&str>, radiu
 		},
 		Some(bytes) => {
 			h.source = Source::Raster(None);
-			match cx.st.resources.images.acquire(blob, key, bytes.shared()) {
+			let images = &mut cx.st.resources.images;
+			images.fit_to(super::decode_side(cx.ui, cx.env.phone));
+			match images.acquire(blob, key, bytes.shared()) {
 				Acquired::Ready(upload) => show(cx.ui, &mut h, &upload),
 				Acquired::Loading { epoch, start } => {
 					h.source = Source::Raster(Some(epoch));

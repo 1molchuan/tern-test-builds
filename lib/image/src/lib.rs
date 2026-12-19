@@ -110,7 +110,7 @@ pub use encode::{
 pub use frames::{Blend, Dispose, Frame, Frames, decode_frames};
 pub use info::{ColorType, Info, components, info, info_page, page_count, read as read_info};
 pub use jpeg::{Reduced, decode_reduced, thumbnail};
-pub use mips::{halve, halve_premul, mips};
+pub use mips::{fit, halve, halve_premul, mips};
 pub use orient::{Orientation, orient};
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_filetype::FileType;

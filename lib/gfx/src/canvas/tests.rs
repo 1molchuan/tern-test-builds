@@ -1363,6 +1363,29 @@ fn a_screen_switched_away_from_stays_warm_within_a_screenful() {
 	);
 }
 
+/// Short of memory, the renderer lets go of the canvases of a screen
+/// switched away from, which its budget would keep warm, and keeps those
+/// of the screen shown; switching back draws it anew.
+#[test]
+fn short_of_memory_only_the_screen_shown_keeps_its_canvases() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let (a, b) = (FragmentId::next(), FragmentId::next());
+	let rect = Rect::new(8.0, 8.0, 40.0, 30.0);
+	let screen = |id| {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.fragment(rect, &fragment(1, id));
+		scene
+	};
+	frame(&mut renderer, &gpu, &screen(a));
+	frame(&mut renderer, &gpu, &screen(b));
+	assert!(renderer.fragments.get(a).is_some(), "kept warm while memory lasts");
+	renderer.release_unseen(&gpu);
+	assert!(renderer.fragments.get(a).is_none(), "the screen switched away from goes");
+	assert!(renderer.fragments.get(b).is_some(), "the screen shown stays");
+	assert_eq!(frame(&mut renderer, &gpu, &screen(a)).canvases, 1, "switched back, drawn anew");
+}
+
 /// A canvas trimmed while the window graph still schedules it (a host
 /// trims between a frame's draw and its end, when the canvases the
 /// frame made do not count as on screen yet) is planned anew, its

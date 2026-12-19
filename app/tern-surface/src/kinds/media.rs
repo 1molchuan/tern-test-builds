@@ -314,8 +314,11 @@ struct Upload {
 
 /// Decoded premultiplied RGBA8 frames of one size, ready for upload.
 struct Decoded {
-	width:  u32,
-	height: u32,
+	width:   u32,
+	height:  u32,
+	/// The source's size, px: the picture's natural size, which a decode
+	/// fitted to a smaller side ([`decode`]) keeps.
+	natural: (u32, u32),
 	/// Each frame's pixels and delay in ms (one frame for a still).
 	frames: Vec<(Vec<u8>, u32)>,
 	/// How many times the animation plays: 0 forever.
@@ -403,6 +406,8 @@ pub(crate) struct ImageCache {
 	thumbs:   HashMap<String, thumb::Host>,
 	/// What SVG blobs read on ([`plate`]).
 	plates:   Plates,
+	/// The longest side a raster decodes to ([`decode_side`]).
+	side:     u32,
 }
 
 impl Default for ImageCache {
@@ -413,11 +418,37 @@ impl Default for ImageCache {
 			decoding: 0,
 			thumbs:   HashMap::default(),
 			plates:   Plates::default(),
+			side:     MAX_SIDE,
 		}
 	}
 }
 
+/// The longest side a raster decodes to: on a phone, the screen's in device
+/// px, more than any picture there shows (zooming one decodes its blob
+/// anew); else, or before the screen's size is known, [`MAX_SIDE`].
+#[expect(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "a screen's side in px, clamped to MAX_SIDE"
+)]
+pub(crate) fn decode_side(ui: &Document, phone: bool) -> u32 {
+	if !phone {
+		return MAX_SIDE;
+	}
+	let long = f64::from(ui.viewport.w.max(ui.viewport.h) * ui.scale);
+	if long < 1.0 {
+		return MAX_SIDE;
+	}
+	long.ceil().min(f64::from(MAX_SIDE)) as u32
+}
+
 impl ImageCache {
+	/// Decodes the rasters acquired from now on to at most `side` px a side
+	/// ([`decode_side`]); those decoded already stay.
+	pub(crate) const fn fit_to(&mut self, side: u32) {
+		self.side = side;
+	}
+
 	/// Acquires a mounted reference. A miss only queues shared bytes; no
 	/// raster decoding or upload happens on the native UI thread.
 	fn acquire(&mut self, id: &str, node: &str, bytes: Arc<[u8]>) -> Acquired {
@@ -434,7 +465,7 @@ impl ImageCache {
 			if matches!(image.data, CachedData::Missing(Missing::Absent)) {
 				// The source returned before the old poll installed its absent
 				// card. Reuse that pending generation and all its subscribers.
-				image.data = CachedData::Loading(Job::start(bytes));
+				image.data = CachedData::Loading(Job::start(bytes, self.side));
 				self.decoding += 1;
 			}
 			image.users.insert(node.to_owned());
@@ -447,7 +478,7 @@ impl ImageCache {
 		let epoch = IMAGE_GENERATION.fetch_add(1, Ordering::Relaxed);
 		self.decoding += 1;
 		self.entries.insert(id.to_owned(), CachedImage {
-			data: CachedData::Loading(Job::start(bytes)),
+			data: CachedData::Loading(Job::start(bytes, self.side)),
 			users: HashSet::<_>::from_iter([node.to_owned()]),
 			epoch,
 		});
@@ -474,7 +505,7 @@ impl ImageCache {
 			})?;
 			self.decoding -= 1;
 			image.data = match decoded {
-				Some(Decoded { width, height, frames, plays }) => {
+				Some(Decoded { width, height, natural, frames, plays }) => {
 					let mut bytes = 0;
 					let mut keys = Vec::with_capacity(frames.len());
 					let mut delays = Vec::with_capacity(frames.len());
@@ -489,7 +520,7 @@ impl ImageCache {
 						}));
 					}
 					let frames = FrameSet { owner, keys: keys.into(), delays: delays.into(), plays };
-					CachedData::Ready(Upload { frames: Rc::new(frames), pixels: (width, height), bytes })
+					CachedData::Ready(Upload { frames: Rc::new(frames), pixels: natural, bytes })
 				},
 				None => CachedData::Missing(Missing::Undecodable),
 			};
@@ -536,6 +567,11 @@ impl ImageCache {
 		}
 		self.idle.insert(id.to_owned(), (), image.bytes());
 		self.trim(ui, IDLE_IMAGE_BYTES);
+	}
+
+	/// Evicts every unused upload ([`Self::trim`] to nothing).
+	pub(crate) fn drop_idle(&mut self, ui: &mut Document) {
+		self.trim(ui, 0);
 	}
 
 	/// Evicts only unused uploads, oldest first.
@@ -602,10 +638,11 @@ enum Missing {
 	Undecodable,
 }
 
-/// Decodes `bytes` to premultiplied RGBA8 frames: every frame of an
-/// animation within [`ANIMATION_BYTES`] and [`MAX_FRAMES`], else the first.
-/// A frame that fails to decode ends the animation where it is.
-fn decode(bytes: &[u8]) -> Option<Decoded> {
+/// Decodes `bytes` to premultiplied RGBA8 frames, each fitted to at most
+/// `side` px a side (its natural size kept): every frame of an animation
+/// within [`ANIMATION_BYTES`] and [`MAX_FRAMES`], else the first. A frame
+/// that fails to decode ends the animation where it is.
+fn decode(bytes: &[u8], side: u32) -> Option<Decoded> {
 	let format = Format::sniff(bytes)?;
 	let limits = Limits { side: MAX_SIDE, pixels: u64::from(MAX_SIDE) * u64::from(MAX_SIDE) };
 	let mut source = stencil_image::decode_frames(format, bytes, limits).ok()?;
@@ -614,11 +651,12 @@ fn decode(bytes: &[u8]) -> Option<Decoded> {
 	let animate = (2..=MAX_FRAMES).contains(&count)
 		&& u64::from(count).saturating_mul(frame_bytes) <= ANIMATION_BYTES;
 	let plays = source.plays();
-	let (mut width, mut height) = (0, 0);
+	let (mut width, mut height, mut natural) = (0, 0, (0, 0));
 	let mut frames = Vec::new();
 	for frame in source.by_ref() {
 		let Ok(frame) = frame else { break };
-		let bitmap = frame.bitmap.premultiply();
+		natural = (frame.bitmap.width, frame.bitmap.height);
+		let bitmap = stencil_image::fit(frame.bitmap, side);
 		(width, height) = (bitmap.width, bitmap.height);
 		frames.push((bytemuck::allocation::cast_vec(bitmap.pixels), frame.delay_ms));
 		if !animate {
@@ -628,7 +666,7 @@ fn decode(bytes: &[u8]) -> Option<Decoded> {
 	if frames.len() == 1 {
 		frames[0].1 = 0;
 	}
-	(!frames.is_empty()).then_some(Decoded { width, height, frames, plays })
+	(!frames.is_empty()).then_some(Decoded { width, height, natural, frames, plays })
 }
 
 /// The natural CSS size of an image: `w`/`h` when given (one of them
@@ -720,12 +758,9 @@ fn picture(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 			(None, None) => Some(Missing::Absent),
 			(None, Some(blob)) => {
 				s.raster = true;
-				match cx
-					.st
-					.resources
-					.images
-					.acquire(&shown.blob, node.id(), blob.shared())
-				{
+				let images = &mut cx.st.resources.images;
+				images.fit_to(decode_side(ui, cx.env.phone));
+				match images.acquire(&shown.blob, node.id(), blob.shared()) {
 					Acquired::Ready(upload) => {
 						s.frames = Some(upload.frames);
 						s.pixels = upload.pixels;
@@ -1341,13 +1376,30 @@ mod tests {
 
 	#[test]
 	fn animated_gifs_decode_every_frame_with_delays_and_plays() {
-		let decoded = decode(&gif(true)).expect("GIF");
+		let decoded = decode(&gif(true), MAX_SIDE).expect("GIF");
 		assert_eq!((decoded.width, decoded.height, decoded.plays), (1, 1, 0));
 		assert_eq!(decoded.frames, [(vec![255, 0, 0, 255], 100), (vec![0, 0, 255, 255], 200)]);
-		assert_eq!(decode(&gif(false)).expect("GIF").plays, 1);
+		assert_eq!(decode(&gif(false), MAX_SIDE).expect("GIF").plays, 1);
 		// A still decodes to one frame with no delay.
-		let still = decode(&png(2, 1)).expect("PNG");
+		let still = decode(&png(2, 1), MAX_SIDE).expect("PNG");
 		assert_eq!((still.width, still.frames.len(), still.frames[0].1), (2, 1, 0));
+	}
+
+	/// A phone decodes a picture no larger than its screen: fitted to the
+	/// side, laid out at its own size all the same, and never upscaled.
+	#[test]
+	fn pictures_decode_fitted_to_the_screen_and_keep_their_natural_size() {
+		let wide = decode(&png(64, 32), 16).expect("PNG");
+		assert_eq!((wide.width, wide.height), (16, 8), "fitted to the side");
+		assert_eq!(wide.frames[0].0.len(), 16 * 8 * 4, "only the fitted pixels");
+		assert_eq!(wide.natural, (64, 32), "laid out at its own size");
+		let small = decode(&png(8, 4), 16).expect("PNG");
+		assert_eq!((small.width, small.height, small.natural), (8, 4, (8, 4)), "never upscaled");
+
+		let mut ui = Document::new();
+		ui.set_viewport(390.0, 844.0, 3.0);
+		assert_eq!(decode_side(&ui, true), 2532, "the screen's long side in device px");
+		assert_eq!(decode_side(&ui, false), MAX_SIDE, "a window decodes as large as it may");
 	}
 
 	/// Real straight-alpha pixels shared by the cache/job regressions.

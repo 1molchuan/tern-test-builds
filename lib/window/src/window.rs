@@ -174,6 +174,10 @@ pub struct DocWindow<D: Doc> {
 	/// waking can leave unreported until a later frame (an idle window has
 	/// none).
 	woke:                   bool,
+	/// The system is short of memory ([`PowerEvent::LowMemory`]): the next
+	/// frame lets go of what it does not draw (the renderer's
+	/// `release_unseen`), after the app let go of what is out of sight.
+	short_of_memory:        bool,
 	/// The device was lost ([`Gpu::lost`]) and the app told
 	/// ([`GpuPolicy::lost`](crate::GpuPolicy::lost)): frames render no more,
 	/// as each would fail.
@@ -922,6 +926,7 @@ impl<D: Doc> DocWindow<D> {
 			hangs,
 			failures,
 			woke: false,
+			short_of_memory: false,
 			lost: false,
 			setup,
 			told: None,
@@ -1764,6 +1769,9 @@ impl<D: Doc> DocWindow<D> {
 		let drawn = stale || web;
 		// Hidden canvases age even while idle. Trim before present: trimming
 		// afterward would join the just-scheduled courier submission here.
+		if std::mem::take(&mut self.short_of_memory) {
+			self.renderer.release_unseen(&self.gpu);
+		}
 		if let Some(due) = self.renderer.trim_fragments() {
 			host.request_frame_after(due.as_secs_f64());
 		}
@@ -2036,6 +2044,13 @@ impl<D: Doc> DocWindow<D> {
 			// The event path requests the frame that redraws.
 			Event::Power(PowerEvent::Resume | PowerEvent::DisplayWake) => {
 				self.woke = true;
+				self.doc.host_event(host, &event)
+			},
+			// The app drops what is out of sight first; the frame this asks
+			// for then lets go of what it no longer draws.
+			Event::Power(PowerEvent::LowMemory) => {
+				self.short_of_memory = true;
+				host.request_frame();
 				self.doc.host_event(host, &event)
 			},
 			Event::Menu(id) => {

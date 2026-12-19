@@ -32,8 +32,8 @@
 //!   `--open-file` requests arrive as their own events).
 //! - `receive PATH...`: another app shares files with this one through the
 //!   system's share sheet (iOS and Android deliver them as copies).
-//! - `power suspend|resume|display-wake|lock|unlock`: a power or session
-//!   change.
+//! - `power suspend|resume|display-wake|lock|unlock|low-memory`: a power or
+//!   session change, or the system running short of memory.
 //! - `app-phase active|inactive|background`: a phone app becomes active, is
 //!   interrupted or leaves the screen.
 //! - `push-token TOKEN`, `push-token fail "REASON"`: the push service answers
@@ -194,8 +194,8 @@ pub enum Word {
 	Receive(Vec<PathBuf>),
 	/// `second-instance [ARG...]`: a second launch hands over its arguments.
 	SecondInstance(Vec<String>),
-	/// `power suspend|resume|display-wake|lock|unlock`: a power or session
-	/// change.
+	/// `power suspend|resume|display-wake|lock|unlock|low-memory`: a power or
+	/// session change, or the system running short of memory.
 	Power(PowerEvent),
 	/// `app-phase active|inactive|background`: where a phone app is for its
 	/// user.
@@ -227,12 +227,13 @@ pub enum Word {
 }
 
 /// The `power` command's events by name.
-const POWER_EVENTS: [(&str, PowerEvent); 5] = [
+const POWER_EVENTS: [(&str, PowerEvent); 6] = [
 	("suspend", PowerEvent::Suspend),
 	("resume", PowerEvent::Resume),
 	("display-wake", PowerEvent::DisplayWake),
 	("lock", PowerEvent::Lock),
 	("unlock", PowerEvent::Unlock),
+	("low-memory", PowerEvent::LowMemory),
 ];
 
 /// The `app-phase` command's phases by name.

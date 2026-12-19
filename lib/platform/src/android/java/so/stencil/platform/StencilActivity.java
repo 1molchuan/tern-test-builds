@@ -166,6 +166,9 @@ public final class StencilActivity extends NativeActivity {
 
     private static native void nativeReceived(String[] paths);
 
+    /** The system runs short of memory: the native loop lets go of what it can make again. */
+    private static native void nativeMemoryShort();
+
     private static native void nativeNotificationClicked(String id, String action);
 
     private static native void nativeLiveUpdateAnswer(String grant, String ask, String answer);
@@ -268,6 +271,18 @@ public final class StencilActivity extends NativeActivity {
             forwardUrl(getIntent());
             forwardReceived(getIntent());
             forwardClick(getIntent());
+        }
+    }
+
+    // NativeActivity hands only onLowMemory to the native side; the levels
+    // of onTrimMemory that mean the system is reclaiming memory (running
+    // low, or the app kept in the background) go too. UI_HIDDEN alone only
+    // says the app left the screen.
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (nativeReady && level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) {
+            nativeMemoryShort();
         }
     }
 

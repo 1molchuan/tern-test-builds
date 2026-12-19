@@ -55,7 +55,7 @@ use super::{
 	},
 	view::StencilView,
 };
-use crate::{App, AppPhase, Event, WindowOptions, instance};
+use crate::{App, AppPhase, Event, PowerEvent, WindowOptions, instance};
 
 thread_local! {
 	/// The first window's options and app, until the app starts.
@@ -253,9 +253,15 @@ define_class!(
 			}
 		}
 
+		/// Ends the app unless it lets go of memory: the app drops what it
+		/// can make again ([`PowerEvent::LowMemory`]). One before the app
+		/// runs finds nothing to drop.
 		#[unsafe(method(applicationDidReceiveMemoryWarning:))]
 		fn did_receive_memory_warning(&self, _app: &AnyObject) {
 			tracing::warn!("memory warning");
+			if let Some(view) = view().filter(|view| view.is_attached()) {
+				view.dispatch(Event::Power(PowerEvent::LowMemory));
+			}
 		}
 	}
 );

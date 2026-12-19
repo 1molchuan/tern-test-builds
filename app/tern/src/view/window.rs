@@ -1837,6 +1837,12 @@ impl HasSystem for Tern {
 				super::push::answered(self, id, ask, answer);
 				return;
 			},
+			// The system is short of memory: what is out of sight lets go of
+			// its views and pictures, and comes back as it shows.
+			SystemEvent::Power(stencil_platform::PowerEvent::LowMemory) => {
+				super::stage::shed(self);
+				return;
+			},
 			// A phone's app came to the front or left it: what posts follows.
 			SystemEvent::AppPhase(phase) => {
 				super::notices::phase(self, *phase);

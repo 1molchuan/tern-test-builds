@@ -1,4 +1,6 @@
 use stencil_kit::Select;
+use stencil_platform::PowerEvent;
+use stencil_system::{HasSystem, SystemEvent};
 use stencil_ui::{InputEvent, Key, KeyPress, Modifiers, Pointer, PointerButton};
 
 use super::*;
@@ -216,6 +218,72 @@ pub(in crate::view) fn asleep() -> Asleep {
 	frame_at(&mut app, 8.33);
 	deliver(&mut app);
 	Asleep { app, pane, other, archive, client }
+}
+
+/// A memory warning drops the views of the panes the last sync did not lay
+/// out, but an awake one's whose composer holds text, which no keystroke
+/// may lose; a sleeping pane's draft rides its wake, so it goes all the
+/// same.
+#[test]
+fn a_memory_warning_sheds_panes_out_of_sight_but_awake_drafts() {
+	let held = |id, placed, asleep, draft| Held { id, placed, mounted: true, asleep, draft };
+	let dropped = sheddable([
+		held(1, true, false, false),
+		held(2, false, false, false),
+		held(3, false, false, true),
+		held(4, false, true, true),
+		held(5, true, true, false),
+		Held { id: 6, placed: false, mounted: false, asleep: false, draft: false },
+	]);
+	assert_eq!(dropped, [2, 4], "out of sight with views, and no awake draft");
+}
+
+/// After a memory warning a pane out of sight has let go of its views and
+/// kept its terminal, the pane in sight kept its own, and the first mounts
+/// its transcript again from its program's screen once it shows.
+#[test]
+fn panes_shed_on_a_memory_warning_mount_again_as_they_show() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.session.new_tab();
+	let away = app.session.focus_id().expect("the second tab's pane");
+	app.session.select_tab(0);
+	let shown = app.session.focus_id().expect("the first tab's pane");
+	for pane in [shown, away] {
+		app.session
+			.pane_mut(pane)
+			.and_then(|p| p.term.as_mut())
+			.expect("a terminal")
+			.screen_mut()
+			.feed(&chat_surface(3));
+	}
+	// Each tab shown once, the second one left last.
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 8.33);
+	deliver(&mut app);
+	app.session.select_tab(0);
+	app.render();
+	frame_at(&mut app, 16.66);
+	deliver(&mut app);
+	let mounted = |app: &Tern, pane| app.stage.surfaces(pane).is_some_and(|v| !v.is_empty());
+	assert!(mounted(&app, shown) && mounted(&app, away), "out of sight, it keeps its views");
+
+	app.system_event(&SystemEvent::Power(PowerEvent::LowMemory));
+	assert!(mounted(&app, shown), "the pane in sight keeps its views");
+	assert!(!mounted(&app, away), "the pane out of sight lets them go");
+	assert!(
+		app.session.pane(away).is_some_and(|p| p.term.is_some()),
+		"awake, it keeps its program's screen"
+	);
+
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 25.0);
+	deliver(&mut app);
+	assert!(mounted(&app, away), "shown again, its transcript mounts");
 }
 
 /// Whether pane `id` wakes ([`Pane::waking`]).
