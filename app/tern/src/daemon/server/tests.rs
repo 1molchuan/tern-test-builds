@@ -6186,13 +6186,10 @@ mod hibernation {
 		let store = Store::new(Some(dir.path().join("daemon.state")));
 		let mut daemon = hibernating(&dir.path().join("daemon.sock"), store, notes);
 		let _window = hello_at(&mut daemon, 1, wire::VERSION);
-		let integrated_shell = if Path::new("/bin/zsh").is_file() {
-			"/bin/zsh"
-		} else {
-			"/bin/bash"
-		};
+		// bash takes the integration whatever the home holds; zsh only when
+		// the home has startup files to keep (a CI runner's has none).
 		let mut spawn = shell(dir.path(), &[]);
-		spawn.program = integrated_shell.into();
+		spawn.program = "/bin/bash".into();
 		daemon.request(1, Request::Spawn(spawn));
 		assert!(daemon.panes[&7].term.integrated());
 		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
