@@ -110,7 +110,6 @@ impl Attention {
 	}
 
 	/// What it is doing.
-	#[cfg(hosts)]
 	pub(super) const fn state(&self) -> AttentionState {
 		self.state
 	}
