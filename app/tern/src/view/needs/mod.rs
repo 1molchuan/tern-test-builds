@@ -33,7 +33,7 @@
 //! where they showed; the stylesheet moves what a state alone decides (a
 //! card opening, the eyebrow, the clock's colors, the hover controls).
 //!
-//! Cards land without motion while keys go to a terminal (`.quiet`,
+//! Cards land without motion while you type (`.quiet`,
 //! [`super::summon::typing`]); every card's buttons and keys take presses
 //! only [`ARM_MS`] after it lands or moves (`.armed`). An answer from a card
 //! says so (✓) for [`crate::needs::ANSWERED_MS`] before the card leaves. One

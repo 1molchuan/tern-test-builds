@@ -1476,6 +1476,12 @@ impl Doc for Tern {
 		if let Event::PointerDown { pos, .. } = event {
 			self.input.pressed_at = Some(*pos);
 		}
+		// An editing command (a dictation app's ⌘V) is for what had the keys
+		// before a right-click's menu took them: the menu goes, and the
+		// command goes on there.
+		if matches!(event, Event::Command(_)) {
+			menus::pressed_input(self);
+		}
 		// Typing on puts away a menu that left the keys in the field (the
 		// composer's +); Escape does only that.
 		if matches!(event, Event::Key { down: true, .. } | Event::Text(_))

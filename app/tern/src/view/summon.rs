@@ -12,8 +12,9 @@
 //! after it wait behind it, their cards peeking out above it with the
 //! pane's label and what it asks (the nearest [`BEHIND`], `.tn-sm-stack`);
 //! a press on one brings it forward. A pane that would arrive into an empty
-//! stack while keys go to a grid waits for the typing to pause
-//! ([`QUIET_MS`]), so keys meant for the pane under it never answer it.
+//! stack while you type (in a terminal, an editor or any other field) waits
+//! for the typing to pause ([`QUIET_MS`]), so keys meant for what has them
+//! never answer it.
 //!
 //! A card leaves one of three ways:
 //! - **Answered**: its program no longer waits (one reporting its status leaves
@@ -296,15 +297,15 @@ pub fn visit(app: &mut Tern) {
 	app.render();
 }
 
-/// A key went to a grid: a pane summoned into an empty stack waits for the
-/// typing to pause.
+/// A key was typed in the window (into a grid, or any field): a pane
+/// summoned into an empty stack waits for the typing to pause.
 pub fn typed(app: &mut Tern) {
 	app.summon.typed = Some(app.ui.now);
 }
 
-/// Whether keys go to a terminal: one reached a grid within the last
-/// [`QUIET_MS`]. What arrives meanwhile arrives without motion (the
-/// needs-you cards, [`super::needs`]).
+/// Whether you are typing: a key was typed within the last [`QUIET_MS`].
+/// What arrives meanwhile arrives without motion (the needs-you cards,
+/// [`super::needs`]).
 pub fn typing(app: &Tern) -> bool {
 	app.summon
 		.typed
@@ -512,6 +513,23 @@ mod tests {
 		play(&mut app, &agent, BLOCKED);
 		assert!(app.session.summoned().is_empty(), "keys meant for the pane shown stay there");
 		assert!(keyed(&mut app, here.0));
+		stencil_window::update(&mut app, 100.0 + QUIET_MS);
+		app.drain_deferred();
+		assert_eq!(app.session.summoned(), [agent.0]);
+	}
+
+	#[test]
+	fn typing_in_a_field_holds_a_waiting_pane_back_as_typing_in_a_terminal_does() {
+		let (mut app, [agent, ..]) = window();
+		stencil_window::update(&mut app, 100.0);
+		app.drain_deferred();
+		let ui = &mut app.ui;
+		let body = ui.body();
+		let field = ui!(retain ui, body => <input/>);
+		app.ui.focus(field);
+		press(&mut app, Key::Char('a'));
+		play(&mut app, &agent, BLOCKED);
+		assert!(app.session.summoned().is_empty(), "the next keys still go to the field");
 		stencil_window::update(&mut app, 100.0 + QUIET_MS);
 		app.drain_deferred();
 		assert_eq!(app.session.summoned(), [agent.0]);

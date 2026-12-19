@@ -1371,10 +1371,18 @@ fn interrupt_event(doc: &mut Document, ev: &mut Event) {
 }
 
 /// The document's capture-phase key and pointer press listener: ends the
-/// modifier tap under way, whatever handles the press ([`Taps`]).
+/// modifier tap under way, whatever handles the press ([`Taps`]). A key
+/// other than a bare modifier is typing wherever it goes (a terminal, an
+/// editor, a page's or a dialog's field), which a pane waiting on you
+/// waits out ([`super::summon::typed`]).
 fn interrupt(app: &mut Tern, press: Option<&KeyPress>) {
 	match press {
-		Some(press) => app.input.taps.interrupt(press),
+		Some(press) => {
+			app.input.taps.interrupt(press);
+			if press.key.modifier().is_none() {
+				super::summon::typed(app);
+			}
+		},
 		None => app.input.taps = Taps::default(),
 	}
 }

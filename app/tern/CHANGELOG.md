@@ -162,6 +162,7 @@ versions (`src/changelog.rs`).
 - The `/` menu cut off the bottom of its last row
 - In the Spine chat style with a translucent material, command menus, omp's panels, pickers and settings showed the chat sharp through them
 - Commenting on a plan scrolled it back to the section last picked in its Contents
+- With Bring to the middle on, an agent waiting on you could take the keys while you typed in a file, page or other field
 
 #### Tabs
 
@@ -174,6 +175,7 @@ versions (`src/changelog.rs`).
 
 - Hiding vertical tabs in Dock layout slid widgets under the traffic lights
 - Tern could freeze for several seconds shortly after launch, when pasting from slow apps, checking battery status, saving plugin state, or toggling Start at login
+- Pasting with ⌘V while a right-click menu was open, as dictation apps do, was lost instead of landing where you were typing
 
 #### Plugins
 

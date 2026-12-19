@@ -57,6 +57,9 @@ pub struct Menus {
 	open:    Option<MenuHandle>,
 	/// The control the open menu was opened from ([`toggle_at`]).
 	invoker: Option<NodeId>,
+	/// The open menu is a secondary press's ([`at_pointer`]): it stands
+	/// over what had the keys.
+	pressed: bool,
 	/// The rename layer, which owns its target and input.
 	rename:  Option<NodeId>,
 	/// Where focus was when the popover opened (outside any popover): the
@@ -326,6 +329,7 @@ fn show(app: &mut Tern, x: f32, y: f32, invoker: Option<NodeId>, mut menu: Menu)
 fn at_pointer(app: &mut Tern, menu: MenuHandle, invoker: Option<NodeId>) {
 	if invoker.is_none() {
 		app.ui.add_class(menu.root, "ctx");
+		app.menus.pressed = true;
 	}
 }
 
@@ -349,6 +353,7 @@ fn settle(app: &mut Tern) {
 pub fn close(app: &mut Tern) -> bool {
 	let mut closed = false;
 	app.menus.invoker = None;
+	app.menus.pressed = false;
 	if let Some(menu) = app.menus.open.take() {
 		closed = menu.is_open(&app.ui);
 		menu.close(&mut app.ui);
@@ -385,6 +390,16 @@ pub fn typed(app: &mut Tern) -> bool {
 			.any(|node| node == menu.root)
 	});
 	!keys && close(app)
+}
+
+/// An editing command came in (Edit › Paste: what a dictation app sends
+/// with ⌘V; Cut, Copy, Select All, Undo) while a secondary press's menu
+/// ([`at_pointer`]) holds the keys, which it has no use for. It is for what
+/// had them before the press (the composer a stray right-click landed on or
+/// beside): the menu closes, which gives them back there, to take it.
+/// Typed letters stay the menu's (they pick its rows). Whether one closed.
+pub fn pressed_input(app: &mut Tern) -> bool {
+	app.menus.pressed && app.menus.open.is_some_and(|menu| menu.is_open(&app.ui)) && close(app)
 }
 
 /// Whether a menu or the rename field is open.
@@ -2065,5 +2080,23 @@ mod tests {
 		assert!(!super::is_open(&app), "the menu closed");
 		assert_eq!(app.ui.focused(), Some(input), "the field has the keys again");
 		assert!(softkeys::engaged(&app), "typing stays engaged");
+	}
+
+	/// A paste arriving while a right-click's menu holds the keys (a
+	/// dictation app's ⌘V after a stray right-click on the composer) is the
+	/// field's: the menu goes and the field takes it. A control's menu stays.
+	#[test]
+	#[cfg(native)]
+	fn input_meant_for_the_field_puts_a_right_clicks_menu_away() {
+		let (mut app, id, input) = typing();
+		super::field_menu(&mut app, id, 100.0, 300.0);
+		assert_ne!(app.ui.focused(), Some(input), "the menu has the keys");
+		assert!(super::pressed_input(&mut app));
+		assert!(!super::is_open(&app), "the menu closed");
+		assert_eq!(app.ui.focused(), Some(input), "the field has the keys again");
+
+		super::open_at(&mut app, 100.0, 300.0, vec![MenuItem::new("Rename")]);
+		assert!(!super::pressed_input(&mut app));
+		assert!(super::is_open(&app), "a menu no right-click opened stays");
 	}
 }
