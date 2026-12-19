@@ -2374,34 +2374,33 @@ impl Shared {
 		unsafe { ScreenToClient(self.hwnd(), &mut client) };
 		let pos: crate::Vec2 = self.point((client.x, client.y)).as_vec2();
 		let notches = input::wheel_notches(wparam);
+		let held = input::held();
+		if held.ctrl && !horizontal && !held.shift {
+			self.dispatch(Event::Magnify {
+				pos,
+				delta: conventions::notch_magnification(notches),
+				phase: ScrollPhase::None,
+			});
+			return;
+		}
 		let size = self.size.get();
 		let (mut dx, mut dy) = if horizontal {
 			(notches * input::wheel_step(true, size.w), 0.0)
 		} else {
 			(0.0, -notches * input::wheel_step(false, size.h))
 		};
-		let held = input::held();
 		if held.shift && dx == 0.0 {
 			(dx, dy) = (dy, 0.0);
 		}
-		let event = if held.ctrl {
-			Event::Magnify {
-				pos,
-				delta: conventions::wheel_magnification(dy),
-				phase: ScrollPhase::None,
-			}
-		} else {
-			Event::Scroll {
-				pos,
-				dx,
-				dy,
-				precise: false,
-				phase: ScrollPhase::None,
-				momentum: ScrollPhase::None,
-				mods: held.modifiers(Keymap::Pc),
-			}
-		};
-		self.dispatch(event);
+		self.dispatch(Event::Scroll {
+			pos,
+			dx,
+			dy,
+			precise: false,
+			phase: ScrollPhase::None,
+			momentum: ScrollPhase::None,
+			mods: held.modifiers(Keymap::Pc),
+		});
 	}
 
 	/// Sets the cursor shape and applies it when the pointer is over (or

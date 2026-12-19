@@ -152,6 +152,41 @@ fn wheel_glides_both_axes_reverses_and_finishes_at_the_target() {
 }
 
 #[test]
+fn wheel_keeps_travel_when_edits_arrive_before_the_next_frame() {
+	let (mut app, _) = app(&"line\n".repeat(100), Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	frame(&mut app, 16.0);
+	let insert = |app: &mut App| {
+		let mut doc = app.doc.borrow_mut();
+		let len = doc.text.len();
+		doc.apply_remote(&ChangeSet::insert(len, len, "more\n"));
+	};
+	insert(&mut app);
+	wheel(&mut app, 0.0, 40.0, false);
+	insert(&mut app);
+	for now in (32..=400).step_by(16) {
+		frame(&mut app, f64::from(now));
+	}
+	let view = app.code.view(&app.ui).unwrap();
+	assert!((view.offset() - 3.0 * view.row_h()).abs() < 1e-4);
+}
+
+#[test]
+fn wheel_can_reach_deleted_lines_below_the_last_text_row() {
+	let (mut app, _) = app("first", Layout::Block, 320.0, 200.0);
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		let base = Rope::from("first\n".repeat(100).as_str());
+		let hunk = crate::git::Hunk { kind: crate::git::Kind::Deleted, new: 1..1, old: 1..100 };
+		view.set_git_inline(ui, doc, true);
+		view.set_git_diff(ui, doc, base, vec![hunk]);
+	});
+	frame(&mut app, 0.0);
+	frame(&mut app, 16.0);
+	wheel(&mut app, 0.0, 400.0, true);
+	assert_eq!(app.code.view(&app.ui).unwrap().offset(), 400.0);
+}
+
+#[test]
 fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_drag() {
 	let text = format!("{}\n", "wide ".repeat(80)).repeat(100);
 	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
@@ -2071,6 +2106,28 @@ fn vim_mode_updates_caret_shape_facts_and_edits() {
 	let esc = KeyPress::new(Key::Escape, Modifiers::default());
 	assert!(crate::vim::handle_keydown(&mut app.ui, app.code.root(), &esc));
 	assert_eq!(app.code.view(&app.ui).unwrap().effective_cursor_shape(), Some(CaretShape::Block));
+}
+
+#[test]
+fn vim_shifted_insert_append_and_change_use_the_line_boundaries() {
+	use stencil_ui::{Key, KeyPress, Modifiers};
+
+	let text = "  alpha beta\nnext";
+	for (key, head, expected) in [('i', 2, text), ('a', 12, text), ('c', 5, "  alp\nnext")] {
+		let (mut app, _) = app(text, Layout::Block, 320.0, 200.0);
+		frame(&mut app, 0.0);
+		app.code.with(&mut app.ui, |ui, view, doc| {
+			view.set_vim_mode(ui, true);
+			view.set_caret(ui, doc, 5);
+		});
+		let press = KeyPress::new(Key::Char(key), Modifiers { shift: true, ..Default::default() });
+		assert!(crate::vim::handle_keydown(&mut app.ui, app.code.root(), &press));
+		let view = app.code.view(&app.ui).unwrap();
+		assert_eq!(view.vim_status().unwrap().mode, crate::VimMode::Insert);
+		assert_eq!(view.primary_head(), head);
+		let doc = app.doc.borrow();
+		assert_eq!(doc.text.text(0..doc.text.len()), expected);
+	}
 }
 
 #[test]

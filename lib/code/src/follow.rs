@@ -44,7 +44,9 @@ impl CodeView {
 	/// Replays the document's changes since the version shown.
 	pub(crate) fn follow(&mut self, doc: &Document) {
 		if self.rows.seen != Some(doc.version) {
-			self.clear_wheel();
+			// A jump targets a byte in the old text. Wheel travel, unlike a
+			// jump, follows the mapped anchor until a caret reveal takes over.
+			self.scroll.glide.clear();
 			// Read-side catch-up may consume the version before show or tick
 			// rebuilds the rows.
 			self.rows.stale = true;
@@ -114,6 +116,7 @@ impl CodeView {
 		self.git.changes.follow(doc);
 		self.text.map.drop_blank_folds(&doc.text);
 		self.sync_phantoms(false);
+		self.rebase_wheel();
 		self.rows.seen = Some(doc.version);
 	}
 
@@ -158,6 +161,7 @@ impl CodeView {
 
 	/// Starts over on `doc`: the map, rows and clamped carets.
 	fn reset(&mut self, doc: &Document) {
+		self.drop_travel();
 		let lines = if self.layout == Layout::Block {
 			0..doc.text.len_lines()
 		} else {

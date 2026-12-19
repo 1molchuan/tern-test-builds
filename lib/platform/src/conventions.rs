@@ -220,9 +220,17 @@ pub fn function_key_characters(n: u32) -> Option<char> {
 /// (px): the inverse of Chrome's pinch-to-wheel mapping (browsers and
 /// Windows precision touchpads report pinches as Ctrl+wheel, which Chrome
 /// zooms by `exp(-dy / 100)`). iOS has no wheel pinches.
-#[cfg(any(windows, target_os = "linux", wasm))]
+#[cfg(any(target_os = "linux", wasm))]
 pub fn wheel_magnification(dy: f64) -> f64 {
 	(-dy / 100.0).exp() - 1.0
+}
+
+/// Windows sends Ctrl+wheel in signed notches, including fractions for a
+/// precision touchpad. Zoom independently of the user's lines/page per
+/// scroll setting. Opposite travel undoes the zoom.
+#[cfg(any(windows, test))]
+pub fn notch_magnification(notches: f64) -> f64 {
+	1.5_f64.powf(notches) - 1.0
 }
 
 /// How close in time and space the presses of one multi-click must be (iOS
@@ -295,6 +303,14 @@ mod tests {
 
 	const PLAIN: Held = Held { shift: false, ctrl: false, alt: false, meta: false };
 	const CTRL: Held = Held { ctrl: true, ..PLAIN };
+
+	#[test]
+	fn ctrl_wheel_zooms_one_step_per_windows_notch() {
+		let scale = |delta: f64| 1.0 + notch_magnification(delta / 120.0);
+		assert_eq!((8.0 * scale(120.0)).round(), 12.0);
+		assert_eq!((12.0 * scale(-120.0)).round(), 8.0);
+		assert!((scale(30.0).powi(4) - scale(120.0)).abs() < 1e-12);
+	}
 
 	#[test]
 	fn pc_clipboard_shortcuts_and_alternatives() {

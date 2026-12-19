@@ -53,6 +53,8 @@ versions (`src/changelog.rs`).
 - Hovering a manifest, lockfile or ignore file in Files could show a blank preview
 - Pkl source files opened as Python pickles
 - Script timers in `package.json` stayed at 0s while the script ran
+- Scrolling a file could stall while edits arrived, or stop short of the last lines of an inline diff
+- Vim mode ignored shifted commands such as `I`, `A` and `C`
 
 #### Linux
 
@@ -65,6 +67,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Files could open the wrong folder or fail to list a WSL folder from fish or an omp block
+- Ctrl+wheel in the code editor jumped several zoom steps per notch
 
 ## 0.9.60
 

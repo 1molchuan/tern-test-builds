@@ -135,7 +135,6 @@ impl CodeView {
 		let changed = self.text.map.set_phantoms(rows);
 		if changed {
 			self.rail.marks_key = None;
-			self.drop_travel();
 			let after = self.text.map.phantoms_above(self.scroll.anchor.line);
 			let a = &mut self.scroll.anchor;
 			a.sub = if a.sub >= before {
@@ -143,6 +142,7 @@ impl CodeView {
 			} else {
 				a.sub.min(after)
 			};
+			self.rebase_wheel();
 		}
 		if changed || refill {
 			for row in &mut self.rows.frame.borrow_mut().rows {

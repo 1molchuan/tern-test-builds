@@ -557,14 +557,23 @@ impl CodeView {
 	}
 
 	/// Drops the wheel's glides, a finger's flick and any fraction of a
-	/// wheel notch, which rows moving under them (a rewrap, rows measured,
-	/// phantom rows) would carry elsewhere. A jump's glide finds its place
+	/// wheel notch when the view changes scale or rewraps.
+	/// A jump's glide finds its place
 	/// again every frame and goes on.
 	pub(super) const fn drop_travel(&mut self) {
 		self.scroll.wheel_x.clear();
 		self.scroll.wheel_y.clear();
 		self.scroll.wheel = 0.0;
 		self.input.flick = None;
+	}
+
+	/// A background edit or an updated diff moved the anchor. Keep the
+	/// wheel's remaining distance relative to it, not to the old rows.
+	pub(super) fn rebase_wheel(&mut self) {
+		if self.scroll.wheel_y.active() {
+			self.scroll.wheel_target_y =
+				self.scroll.wheel_y.target(self.offset(), self.max_offset());
+		}
 	}
 
 	/// One frame of a jump's glide ([`CodeView::glide_from`]), toward its
@@ -2477,6 +2486,7 @@ fn wheel(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	}
 	host::run(ui, root, |ui, view, doc, out| {
 		out.push(CodeAction::LspHover(None));
+		view.catch_up(doc);
 		view.input.flick = None;
 		if ev.precise {
 			view.clear_wheel();

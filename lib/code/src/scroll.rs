@@ -13,9 +13,15 @@ impl CodeView {
 	/// The visual row at the viewport's top.
 	pub(crate) fn anchor_row(&self) -> u64 {
 		let line = self.scroll.anchor.line;
-		let span = self.text.map.phantoms_above(line) + self.text.map.line_rows(line);
-		let sub = self.scroll.anchor.sub.min(span.saturating_sub(1));
-		self.text.map.top_of(line) + u64::from(sub)
+		let map = &self.text.map;
+		let top = map.top_of(line);
+		// span_of stores deletions below EOF on the last line too.
+		let span = if line + 1 == map.lines().end {
+			map.rows().saturating_sub(top)
+		} else {
+			u64::from(map.phantoms_above(line)) + u64::from(map.line_rows(line))
+		};
+		top + u64::from(self.scroll.anchor.sub).min(span.saturating_sub(1))
 	}
 
 	/// The scroll offset from the top (px, f64).

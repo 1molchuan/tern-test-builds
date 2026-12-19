@@ -16,7 +16,7 @@ use std::{
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_lsp::{
-	LspConfig, LspManager, ManagerEvent, ServerOverride, ServerStatus,
+	LspConfig, LspManager, ManagerEvent, ServerStatus,
 	manager::{DocumentStatus, HostEnvironment},
 	position::text_edits_to_changeset,
 	rpc::{IncomingMessage, OutgoingNotification, OutgoingResponse, read_frame, write_frame},
@@ -56,6 +56,7 @@ fn run_mock_server() {
 	let mut doc_uri = String::new();
 	let mut canceled_hover = false;
 	let mut held_hover = None;
+	let mut initialization_options = Value::Null;
 
 	while let Ok(Some(msg)) = read_frame(&mut reader) {
 		match msg {
@@ -87,7 +88,11 @@ fn run_mock_server() {
 					.unwrap();
 					continue;
 				}
+				if method == "initialize" {
+					initialization_options = params["initializationOptions"].clone();
+				}
 				let result: Value = match method.as_str() {
+					"fixture/initializationOptions" => initialization_options.clone(),
 					"initialize" => json!({
 						"capabilities": {
 							"textDocumentSync": 2,
@@ -399,13 +404,16 @@ fn run_tests() {
 	let missing = await_status(&mgr, &file, |s| matches!(s, ServerStatus::Error(_)));
 	assert!(matches!(&missing.status, ServerStatus::Error(msg) if msg.contains("rust-analyzer")));
 	assert_eq!(missing.workspace, dir);
-	enabled_cfg
-		.servers
-		.insert("rust".to_owned(), ServerOverride {
-			command: Some(exe.to_string_lossy().into_owned()),
-			args: Some(vec!["--mock-server".to_owned()]),
-			..ServerOverride::default()
-		});
+	let options = json!({"cargo": {"features": ["extra"], "allTargets": false}});
+	enabled_cfg.servers.insert(
+		"rust".to_owned(),
+		serde_json::from_value(json!({
+			"command": exe,
+			"args": ["--mock-server"],
+			"initialization_options": options,
+		}))
+		.unwrap(),
+	);
 	mgr.set_config(enabled_cfg.clone());
 
 	// Wait for Ready status and initial published diagnostics.
@@ -442,6 +450,8 @@ fn run_tests() {
 	assert!(saw_diag, "expected initial publishDiagnostics");
 
 	let process = mgr.client_for(&file).expect("ready client");
+	let (_, answer) = process.send_request("fixture/initializationOptions", None).unwrap();
+	assert_eq!(answer.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(), options);
 	let client = process.queries(None);
 
 	// 3. Completion + completionItem/resolve.

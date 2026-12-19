@@ -239,6 +239,9 @@ pub const fn key_press_to_vim(press: &KeyPress) -> Option<KeyStroke> {
 	}
 	let mods = VimMods { ctrl, alt: press.mods.alt, shift: press.mods.shift };
 	let key = match press.key {
+		// Window key events fold ASCII letters for shortcut matching. Vim
+		// distinguishes e.g. `i` from `I`; punctuation is already shifted.
+		Key::Char(c) if mods.shift => VimKey::Char(c.to_ascii_uppercase()),
 		Key::Char(c) => VimKey::Char(c),
 		Key::Space => VimKey::Char(' '),
 		Key::Enter => VimKey::Enter,
