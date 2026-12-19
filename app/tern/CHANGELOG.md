@@ -208,6 +208,7 @@ versions (`src/changelog.rs`).
 - Hiding vertical tabs in Dock layout slid widgets under the traffic lights
 - Tern could freeze for several seconds shortly after launch, when pasting from slow apps, checking battery status, saving plugin state, or toggling Start at login
 - Pasting with ⌘V while a right-click menu was open, as dictation apps do, was lost instead of landing where you were typing
+- Tern crashed on launch on macOS before 15.4 when a session had a browser block
 
 #### Plugins
 

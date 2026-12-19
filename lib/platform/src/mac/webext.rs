@@ -270,11 +270,15 @@ pub(super) fn configure(configuration: &WKWebViewConfiguration, store: WebStore<
 /// Web view `id` (`web`, in the app's view `view`) opened: a tab, when its
 /// page joined the extensions ([`configure`]).
 pub(super) fn opened(id: WebViewId, web: &WKWebView, view: &NSView) {
-	// SAFETY: plain property reads on the main thread.
-	let joined = unsafe { web.configuration().webExtensionController() }.is_some();
-	let Some(controller) = controller().filter(|_| joined) else {
+	// A controller exists only on macOS 15.4+ ([`availability`]); before
+	// that `webExtensionController` is an unrecognized selector and aborts.
+	let Some(controller) = controller() else {
 		return;
 	};
+	// SAFETY: plain property reads on the main thread, on macOS 15.4+.
+	if unsafe { web.configuration().webExtensionController() }.is_none() {
+		return;
+	}
 	let tab = ExtTab::new(web.mtm(), id, web);
 	TABS.with_borrow_mut(|tabs| tabs.push(Tab { id, tab: tab.clone(), view: Weak::from(view) }));
 	// SAFETY: a tab object the tab list keeps alive until it closes.
