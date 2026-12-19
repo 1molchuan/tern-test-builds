@@ -719,13 +719,9 @@ impl Canvas {
 				(base, PremulRgba::default())
 			},
 			Paint::Custom { kind, data, tile, offset } => {
-				if !sh.pipes.paint_ready(*kind) {
-					self.bufs.missing += 1;
-					surf.missing = true;
-					#[cfg(windows)]
-					{
-						self.bufs.skipped_pipelines = true;
-					}
+				let state = sh.pipes.paint_state(*kind);
+				if state != EffectState::Ready {
+					surf.missing |= self.skip_effect(state);
 					return (NONE, PremulRgba::default());
 				}
 				let at = [origin[0] + offset[0], origin[1] + offset[1]];

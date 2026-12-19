@@ -417,6 +417,15 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 			device.pipeline(&pipeline_b(desc)?).map(Either::B))
 	}
 
+	fn effect_pipeline(
+		&self,
+		desc: &PipelineDesc<'_, Either<A, B>>,
+	) -> Result<Either<A::Pipeline, B::Pipeline>, Error> {
+		each!(&self.raw, device =>
+			device.effect_pipeline(&pipeline_a(desc)?).map(Either::A),
+			device.effect_pipeline(&pipeline_b(desc)?).map(Either::B))
+	}
+
 	fn bindings(
 		&self,
 		layout: &Either<A::Layout, B::Layout>,

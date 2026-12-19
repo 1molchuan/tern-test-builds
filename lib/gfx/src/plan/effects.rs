@@ -374,12 +374,16 @@ impl Canvas {
 		// If any filter in this backdrop chain is still compiling in phase-2
 		// background warming, give the backdrop's parent item a frame-unique
 		// hash so tile damage redraws this region once the shader lands.
-		let pending = filters.iter().any(|f| match f {
-			Filter::Glass(_) => !sh.pipes.glass_ready(),
-			Filter::Graph(_) => !sh.pipes.graph_ready(),
-			Filter::Custom { kind, .. } => !sh.pipes.filter_ready(*kind),
-			_ => false,
-		});
+		let pending = sh.pipes.warming()
+			&& filters.iter().any(|f| {
+				let state = match f {
+					Filter::Glass(_) => sh.pipes.glass_state(cx.device),
+					Filter::Graph(_) => sh.pipes.graph_state(cx.device),
+					Filter::Custom { kind, .. } => sh.pipes.filter_state(cx.device, *kind),
+					_ => return false,
+				};
+				state == EffectState::Pending
+			});
 		if pending {
 			how = mix(how, frame);
 		}
@@ -703,6 +707,20 @@ impl Canvas {
 		}
 	}
 
+	/// Only a pending effect needs another frame. An effect the GPU refused
+	/// is left out without invalidating the cached raster.
+	pub(super) fn skip_effect(&mut self, state: EffectState) -> bool {
+		let pending = state == EffectState::Pending;
+		if pending {
+			self.bufs.missing += 1;
+			#[cfg(native)]
+			{
+				self.bufs.skipped_pipelines = true;
+			}
+		}
+		pending
+	}
+
 	/// Applies `filters` in order to `input` (extent `ext`), appending passes
 	/// to `ops`. Glass draws the regions of `glass` (a backdrop atlas's; none
 	/// for a layer's own filters, where it changes nothing). With `release`,
@@ -732,12 +750,9 @@ impl Canvas {
 			}
 			let next = match f {
 				Filter::Graph(graph) => {
-					if !sh.pipes.graph_ready() {
-						self.bufs.missing += 1;
-						#[cfg(native)]
-						{
-							self.bufs.skipped_pipelines = true;
-						}
+					let state = sh.pipes.graph_state(device);
+					if state != EffectState::Ready {
+						self.skip_effect(state);
 						continue;
 					}
 					self.plan_filter_graph(cx, sh, graph, cur, ext, space, scale, ops, release)
@@ -754,15 +769,15 @@ impl Canvas {
 					if glass.is_empty() {
 						continue;
 					}
-					if !sh.pipes.glass_ready() {
-						self.bufs.missing += 1;
-						#[cfg(native)]
-						{
-							self.bufs.skipped_pipelines = true;
-						}
-						self.blur(sh, device, cur, ext, g.sigma() * scale, true, ops, release)
-					} else {
-						self.glass(sh, device, cur, ext, g, glass, scale, ops, release)
+					match sh.pipes.glass_state(device) {
+						EffectState::Disabled => continue,
+						EffectState::Pending => {
+							self.skip_effect(EffectState::Pending);
+							self.blur(sh, device, cur, ext, g.sigma() * scale, true, ops, release)
+						},
+						EffectState::Ready => {
+							self.glass(sh, device, cur, ext, g, glass, scale, ops, release)
+						},
 					}
 				},
 				Filter::Saturate(s) => {
@@ -806,12 +821,9 @@ impl Canvas {
 					out
 				},
 				Filter::Custom { kind, params, aux, shape } => {
-					if !sh.pipes.filter_ready(*kind) {
-						self.bufs.missing += 1;
-						#[cfg(native)]
-						{
-							self.bufs.skipped_pipelines = true;
-						}
+					let state = sh.pipes.filter_state(device, *kind);
+					if state != EffectState::Ready {
+						self.skip_effect(state);
 						continue;
 					}
 					let (aux, a8) = match aux {

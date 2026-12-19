@@ -557,6 +557,23 @@ pub struct Pipelines {
 /// compiling it again.
 type Built<V> = Arc<OnceLock<V>>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EffectState {
+	Ready,
+	Pending,
+	Disabled,
+}
+
+impl EffectState {
+	const fn pipeline(pipeline: &gpu::Pipeline) -> Self {
+		if pipeline.is_void() {
+			Self::Disabled
+		} else {
+			Self::Ready
+		}
+	}
+}
+
 /// What window frames build for their drawable's format as they first draw
 /// into it ([`Pipelines::blit`], [`Pipelines::blit_over`],
 /// [`Pipelines::prepare_drawable`]).
@@ -663,20 +680,15 @@ impl CustomPaint {
 
 	fn pipeline(&self, device: &gpu::Device, main_layout: &gpu::Layout) -> &gpu::Pipeline {
 		self.pipeline.get_or_init(|| {
-			let module = sampled_shader(device, self.label, &format!("{PRIM_SOURCE}{}", self.wgsl), 1);
+			let module =
+				sampled_shader(device, self.label, &format!("{PRIM_SOURCE}{}", self.wgsl), 1, true);
 			let spec = Spec::paint(self.label, main_layout, &module, TARGET_FORMAT, 1);
-			device.pipeline(&spec.desc())
+			device.effect_pipeline(&spec.desc())
 		})
 	}
 }
 
 impl CustomFilter {
-	/// The pass's pipeline if already compiled.
-	#[cfg(native)]
-	fn ready(&self) -> Option<&gpu::Pipeline> {
-		self.pipeline.get()
-	}
-
 	/// The pass's pipeline, drawing with `layout` ([`Pipelines`]'s filter
 	/// layout): built now unless it is or is being built.
 	fn pipeline(&self, device: &gpu::Device, layout: &gpu::Layout) -> &gpu::Pipeline {
@@ -688,7 +700,7 @@ impl CustomFilter {
 			} else {
 				FILTER_SOURCE
 			};
-			let module = shader(
+			let module = effect_shader(
 				device,
 				label,
 				&format!("{head}\n{}\n{}", self.wgsl, include_str!("shaders/filter_custom.wgsl")),
@@ -705,7 +717,7 @@ impl CustomFilter {
 				samples: 1,
 				pathless: false,
 			};
-			device.pipeline(&spec.desc())
+			device.effect_pipeline(&spec.desc())
 		})
 	}
 }
@@ -1136,6 +1148,14 @@ fn split_policy(vendor: u32, forced: Option<bool>) -> bool {
 
 /// A 2D shader module: the loop caps it reads ([`limits::wgsl`]), then `src`.
 pub fn shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
+	build_shader(device, label, src, false)
+}
+
+pub(crate) fn effect_shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
+	build_shader(device, label, src, true)
+}
+
+fn build_shader(device: &gpu::Device, label: &str, src: &str, optional: bool) -> gpu::Shader {
 	let src = limits::wgsl() + src;
 	let src = if let Cow::Owned(patched) = crate::patch_wgsl(&src) {
 		patched
@@ -1143,7 +1163,11 @@ pub fn shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
 		src
 	};
 	let _span = tracing::debug_span!("shader", label, bytes = src.len()).entered();
-	device.shader(label, &src)
+	if optional {
+		device.effect_shader(label, &src)
+	} else {
+		device.shader(label, &src)
+	}
 }
 
 /// A `common.wgsl`-based module for targets of `samples` samples: its
@@ -1151,7 +1175,13 @@ pub fn shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
 /// the `path_row` of `device`: the one reading the rows of the paths kept
 /// across frames where the main group binds them ([`main_entries`]), else
 /// the one reading every path from the frame's data.
-fn sampled_shader(device: &gpu::Device, label: &str, src: &str, samples: u32) -> gpu::Shader {
+fn sampled_shader(
+	device: &gpu::Device,
+	label: &str,
+	src: &str,
+	samples: u32,
+	optional: bool,
+) -> gpu::Shader {
 	let sampling = if samples > 1 { "sample" } else { "center" };
 	let mut src = src.replace("SAMPLING", sampling);
 	src.push('\n');
@@ -1160,7 +1190,7 @@ fn sampled_shader(device: &gpu::Device, label: &str, src: &str, samples: u32) ->
 	} else {
 		include_str!("shaders/path_inline.wgsl")
 	});
-	shader(device, label, &src)
+	build_shader(device, label, &src, optional)
 }
 
 /// A pipeline of the 2D renderer: vertices from their index alone, no
@@ -1456,7 +1486,7 @@ impl Pipelines {
 	pub(crate) fn glass(&self, device: &gpu::Device) -> &gpu::Pipeline {
 		self.warm.glass.get_or_init(|| {
 			let label = "stencil glass";
-			let module = shader(
+			let module = effect_shader(
 				device,
 				label,
 				&format!(
@@ -1465,7 +1495,7 @@ impl Pipelines {
 					include_str!("shaders/filter_custom.wgsl"),
 				),
 			);
-			device.pipeline(
+			device.effect_pipeline(
 				&Spec {
 					label,
 					layout: &self.filter_layout,
@@ -1486,7 +1516,7 @@ impl Pipelines {
 	pub(crate) fn graph_filter(&self, device: &gpu::Device) -> &gpu::Pipeline {
 		self.warm.graph.get_or_init(|| {
 			let label = "stencil filter graph";
-			let module = shader(
+			let module = effect_shader(
 				device,
 				label,
 				concat!(
@@ -1501,7 +1531,7 @@ impl Pipelines {
 					include_str!("shaders/filter_graph_spatial.wgsl"),
 				),
 			);
-			device.pipeline(
+			device.effect_pipeline(
 				&Spec {
 					label,
 					layout: &self.filter_layout,
@@ -1539,9 +1569,12 @@ impl Pipelines {
 	/// warming ([`Self::warm_rest`]) is still compiling it. Offscreen / test
 	/// paths (which never enter background warming) return `false` and
 	/// compile synchronously on first use.
-	#[cfg(native)]
+	#[cfg_attr(not(native), expect(clippy::unused_self, clippy::missing_const_for_fn))]
 	pub(crate) fn warming(&self) -> bool {
-		self.warm.warming()
+		#[cfg(native)]
+		return self.warm.warming();
+		#[cfg(not(native))]
+		false
 	}
 
 	/// Phase 1 left effects to phase 2 ([`Self::warm_rest`]): until it
@@ -1554,105 +1587,64 @@ impl Pipelines {
 			.store(true, std::sync::atomic::Ordering::Release);
 	}
 
-	/// Whether `kind`'s filter pipeline can be used on this frame without
-	/// blocking on phase-2 background compilation.
-	#[cfg_attr(
-		not(native),
-		expect(
-			clippy::missing_const_for_fn,
-			clippy::unused_self,
-			reason = "checks phase-2 readiness where pipelines build in the background"
-		)
-	)]
-	pub(crate) fn filter_ready(&self, kind: FilterKind) -> bool {
-		#[cfg(native)]
-		if self.warming() {
-			return self
-				.filters
-				.get(kind.slot())
-				.is_some_and(|filter| filter.ready().is_some());
-		}
-		#[cfg(not(native))]
-		let _ = kind;
-		true
+	/// A cached effect, or a synchronous build on backends and offscreen
+	/// paths that are not warming it in the background.
+	fn effect<'a, T>(&self, slot: &'a OnceLock<T>, build: impl FnOnce() -> &'a T) -> Option<&'a T> {
+		slot.get().or_else(|| (!self.warming()).then(build))
 	}
 
-	/// Whether the liquid glass pipeline is ready without blocking on
-	/// phase-2 background compilation.
-	#[cfg_attr(
-		not(native),
-		expect(
-			clippy::missing_const_for_fn,
-			clippy::unused_self,
-			reason = "checks phase-2 readiness where pipelines build in the background"
-		)
-	)]
-	pub(crate) fn glass_ready(&self) -> bool {
-		#[cfg(native)]
-		if self.warming() {
-			return self.warm.glass.get().is_some();
-		}
-		true
+	pub(crate) fn filter_state(&self, device: &gpu::Device, kind: FilterKind) -> EffectState {
+		let Some(filter) = self.filters.get(kind.slot()) else {
+			return EffectState::Disabled;
+		};
+		self
+			.effect(&filter.pipeline, || filter.pipeline(device, &self.filter_layout))
+			.map_or(EffectState::Pending, EffectState::pipeline)
 	}
 
-	/// Whether the SVG filter-graph pipeline is ready without blocking on
-	/// phase-2 background compilation.
-	#[cfg_attr(
-		not(native),
-		expect(
-			clippy::missing_const_for_fn,
-			clippy::unused_self,
-			reason = "checks phase-2 readiness where pipelines build in the background"
-		)
-	)]
-	pub(crate) fn graph_ready(&self) -> bool {
-		#[cfg(native)]
-		if self.warming() {
-			return self.warm.graph.get().is_some();
-		}
-		true
+	pub(crate) fn glass_state(&self, device: &gpu::Device) -> EffectState {
+		self
+			.effect(&self.warm.glass, || self.glass(device))
+			.map_or(EffectState::Pending, EffectState::pipeline)
 	}
 
-	/// Whether the turbulence noise pipeline is ready without blocking on
-	/// phase-2 background compilation.
-	#[cfg_attr(
-		not(native),
-		expect(
-			clippy::missing_const_for_fn,
-			clippy::unused_self,
-			reason = "checks phase-2 readiness where pipelines build in the background"
-		)
-	)]
-	pub(crate) fn turbulence_ready(&self) -> bool {
-		#[cfg(native)]
-		if self.warming() {
-			return self.warm.noise.get().is_some();
-		}
-		true
+	pub(crate) fn graph_state(&self, device: &gpu::Device) -> EffectState {
+		self
+			.effect(&self.warm.graph, || self.graph_filter(device))
+			.map_or(EffectState::Pending, EffectState::pipeline)
 	}
 
-	/// Whether `kind`'s custom paint pipeline can be used on this frame
-	/// without blocking on Direct3D 11 phase-2 background compilation.
-	#[cfg_attr(
-		not(windows),
-		expect(
-			clippy::missing_const_for_fn,
-			clippy::unused_self,
-			reason = "checks Direct3D 11 phase-2 readiness on Windows"
-		)
-	)]
-	pub(crate) fn paint_ready(&self, kind: PaintKind) -> bool {
-		#[cfg(windows)]
-		if self.warming() {
-			return self
-				.base
-				.paints
-				.get(kind.slot())
-				.is_some_and(Option::is_some);
+	pub(crate) fn turbulence_state(&self, device: &gpu::Device) -> EffectState {
+		self
+			.effect(&self.warm.noise, || self.turbulence(device))
+			.map_or(EffectState::Pending, |pipe| EffectState::pipeline(&pipe.pipeline))
+	}
+
+	/// The frame may draw custom paints on the base, MSAA or drawable
+	/// raster. Don't record a draw for a paint that one of them refused.
+	pub(crate) fn paint_state(&self, kind: PaintKind) -> EffectState {
+		for raster in std::iter::once(&self.base)
+			.chain(&self.msaa)
+			.chain(&self.drawables)
+		{
+			let state = |paints: &[Option<gpu::Pipeline>]| {
+				paints
+					.get(kind.slot())
+					.and_then(Option::as_ref)
+					.map_or(EffectState::Pending, EffectState::pipeline)
+			};
+			let full = state(&raster.paints);
+			if full != EffectState::Ready {
+				return full;
+			}
+			if let Some(compact) = &raster.compact {
+				let compact = state(&compact.paints);
+				if compact != EffectState::Ready {
+					return compact;
+				}
+			}
 		}
-		#[cfg(not(windows))]
-		let _ = kind;
-		true
+		EffectState::Ready
 	}
 
 	/// Epoch bumped whenever a phase-2 pipeline finishes compiling in the
@@ -1688,7 +1680,7 @@ impl Pipelines {
 	#[cfg(native)]
 	pub(crate) fn warm_gl(&self, device: &gpu::Device) {
 		let _span = tracing::debug_span!("warm_gl").entered();
-		let glass_module = shader(
+		let glass_module = effect_shader(
 			device,
 			"stencil glass",
 			&format!(
@@ -1697,7 +1689,7 @@ impl Pipelines {
 				include_str!("shaders/filter_custom.wgsl"),
 			),
 		);
-		let graph_module = shader(
+		let graph_module = effect_shader(
 			device,
 			"stencil filter graph",
 			concat!(
@@ -1722,7 +1714,7 @@ impl Pipelines {
 				} else {
 					FILTER_SOURCE
 				};
-				let module = shader(
+				let module = effect_shader(
 					device,
 					filter.label,
 					&format!("{head}\n{}\n{}", filter.wgsl, include_str!("shaders/filter_custom.wgsl")),
@@ -1808,7 +1800,7 @@ impl Pipelines {
 			device.prefetch_pipeline(&spec.desc());
 		}
 		self.warm.glass.get_or_init(|| {
-			device.pipeline(
+			device.effect_pipeline(
 				&Spec {
 					label:    "stencil glass",
 					layout:   &self.filter_layout,
@@ -1825,7 +1817,7 @@ impl Pipelines {
 			)
 		});
 		self.warm.graph.get_or_init(|| {
-			device.pipeline(
+			device.effect_pipeline(
 				&Spec {
 					label:    "stencil filter graph",
 					layout:   &self.filter_layout,
@@ -1846,7 +1838,7 @@ impl Pipelines {
 		}
 		for (filter, module) in &custom_modules {
 			filter.pipeline.get_or_init(|| {
-				device.pipeline(
+				device.effect_pipeline(
 					&Spec {
 						label: filter.label,
 						layout: &self.filter_layout,
@@ -2305,6 +2297,7 @@ impl Raster {
 			"stencil prim",
 			&format!("{PRIM_SOURCE}{}", include_str!("shaders/prim_paint.wgsl")),
 			samples,
+			false,
 		);
 		let comp_module = sampled_shader(
 			device,
@@ -2321,6 +2314,7 @@ impl Raster {
 				include_str!("shaders/composite.wgsl")
 			),
 			samples,
+			false,
 		);
 		let strip = Topology::TriangleStrip;
 		let over = Blend::OVER;
@@ -2581,15 +2575,17 @@ impl Raster {
 			.map(|(slot, (label, wgsl))| {
 				let fill = fills.next();
 				move || {
-					let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples);
+					let module =
+						sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples, true);
 					let spec = Spec::paint(label, main_layout, &module, format, samples);
 					*slot = Some(if let Some(fill) = fill {
 						let compact = Spec { fs: "fs_painted_fill", pathless: true, ..spec };
-						let [full, small] = device.pipelines([spec.desc(), compact.desc()]);
+						let full = device.effect_pipeline(&spec.desc());
+						let small = device.effect_pipeline(&compact.desc());
 						*fill = Some(small);
 						full
 					} else {
-						device.pipeline(&spec.desc())
+						device.effect_pipeline(&spec.desc())
 					});
 				}
 			});
@@ -4934,10 +4930,123 @@ mod tests {
 		}
 	}
 
+	#[cfg(native)]
+	#[test]
+	fn every_renderer_pipeline_builds_on_the_active_backend() {
+		let gpu = crate::test_gpu::device().expect("GPU device");
+		#[cfg(windows)]
+		if gpu.info.cpu {
+			// Printed by nextest in the Windows gate, even when the test succeeds.
+			println!("D3D11 software adapter (WARP): {}", gpu.info.name);
+		}
+
+		let paint = crate::register_paint(PaintDesc {
+			label:  "pipeline test paint",
+			wgsl:   "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }"
+				.into(),
+			encode: None,
+		});
+		let filter = crate::register_filter(FilterDesc {
+			label:   "pipeline test filter",
+			wgsl:    "fn filter_main(q: vec2i, p: vec4f) -> vec4f { return p; }".into(),
+			margin:  |_| 0.0,
+			passes:  1,
+			spatial: None,
+		});
+		let spatial = crate::register_filter(FilterDesc {
+			label:   "pipeline test spatial filter",
+			wgsl:    "fn filter_main(q: vec2i, p: vec4f) -> vec4f { return p; }".into(),
+			margin:  |_| 0.0,
+			passes:  1,
+			spatial: Some(crate::Spatial::default()),
+		});
+		let scope = gpu.error_scope();
+		gpu.warm();
+		gpu.warm_background();
+		let device = &gpu.device;
+		let mut pipes = gpu.pipelines();
+		for (label, pipe) in [
+			("glass", pipes.glass(device)),
+			("filter graph", pipes.graph_filter(device)),
+			("turbulence", &pipes.turbulence(device).pipeline),
+			("custom filter", pipes.filter(device, Some(filter))),
+			("spatial filter", pipes.filter(device, Some(spatial))),
+		] {
+			assert!(!pipe.is_void(), "{label} pipeline refused on {}", gpu.info);
+		}
+		for format in [Format::Rgba8, Format::Bgra8] {
+			assert!(!pipes.copy(device, format, false, 1).is_void(), "{format:?} blit");
+			for samples in Caps::sample_counts(device.caps().samples) {
+				pipes.prepare_drawable(device, format, samples);
+				assert!(
+					!pipes.copy(device, format, true, samples).is_void(),
+					"{format:?} {samples}× blended blit"
+				);
+				let raster = pipes.drawable(format, samples);
+				assert!(
+					raster.paints[paint.slot()]
+						.as_ref()
+						.is_some_and(|p| !p.is_void()),
+					"{format:?} {samples}× custom paint"
+				);
+				if let Some(compact) = &raster.compact {
+					assert!(
+						compact.paints[paint.slot()]
+							.as_ref()
+							.is_some_and(|p| !p.is_void()),
+						"{format:?} {samples}× compact custom paint"
+					);
+				}
+			}
+		}
+		scope.end().expect("built-in raster pipelines");
+	}
+
+	#[test]
+	fn a_broken_filter_preserves_its_layer_and_other_effects() {
+		let broken = crate::register_filter(FilterDesc {
+			label:   "uncompilable effect",
+			wgsl:    "fn filter_main( broken".into(),
+			margin:  |_| 0.0,
+			passes:  1,
+			spatial: None,
+		});
+		let gpu = crate::test_gpu::device().expect("GPU device");
+		let scope = gpu.error_scope();
+		let mut renderer = Renderer::new(&gpu);
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let rect = Rect::new(0.0, 0.0, 8.0, 8.0);
+		let mut layer = crate::Layer::new(rect);
+		layer.filters = vec![
+			crate::Filter::Custom {
+				kind:   broken,
+				params: Vec::new().into(),
+				aux:    None,
+				shape:  None,
+			},
+			crate::Filter::ColorMatrix([
+				[0.0, 0.0, 0.0, 0.0, 0.0],
+				[1.0, 0.0, 0.0, 0.0, 0.0],
+				[0.0, 0.0, 0.0, 0.0, 0.0],
+				[0.0, 0.0, 0.0, 1.0, 0.0],
+			]),
+		];
+		scene.push_layer(layer);
+		scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)));
+		scene.pop_layer();
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [8, 8], 1.0, Rgba::TRANSPARENT)
+			.expect("RGBA readback");
+		assert_eq!(pixels[4 * 8 + 4].0, [0, 255, 0, 255]);
+		scope
+			.end()
+			.expect("a disabled effect must not refuse window setup");
+	}
+
 	#[cfg(windows)]
 	#[test]
 	fn d3d11_frames_reuse_the_workers_pipelines_at_every_sample_count() {
-		let gpu = Gpu::new().unwrap();
+		let gpu = crate::test_gpu::device().expect("GPU device");
 		if gpu.api() != gpu::Api::Direct3D11 {
 			return;
 		}
@@ -4995,7 +5104,7 @@ mod tests {
 	fn d3d11_warm_finishes_while_every_interactive_thread_is_blocked() {
 		use std::time::Duration;
 
-		let gpu = Gpu::new().unwrap();
+		let gpu = crate::test_gpu::device().expect("GPU device");
 		if gpu.api() != gpu::Api::Direct3D11 {
 			return;
 		}
@@ -5033,7 +5142,7 @@ mod tests {
 	#[cfg(windows)]
 	#[test]
 	fn d3d11_warm_finishes_with_more_filters_than_interactive_threads() {
-		let gpu = Gpu::new().unwrap();
+		let gpu = crate::test_gpu::device().expect("GPU device");
 		if gpu.api() != gpu::Api::Direct3D11 {
 			return;
 		}
@@ -5067,7 +5176,7 @@ mod tests {
 	#[cfg(windows)]
 	#[test]
 	fn d3d11_phase1_leaves_deferred_shaders_for_background_and_skips_them_without_stalling() {
-		let gpu = Gpu::new().unwrap();
+		let gpu = crate::test_gpu::device().expect("GPU device");
 		if gpu.api() != gpu::Api::Direct3D11 {
 			return;
 		}
@@ -5092,11 +5201,11 @@ mod tests {
 		gpu.warm();
 		let mut renderer = Renderer::new(&gpu);
 		assert!(renderer.sh.pipes.warming());
-		assert!(!renderer.sh.pipes.glass_ready());
-		assert!(!renderer.sh.pipes.graph_ready());
-		assert!(!renderer.sh.pipes.turbulence_ready());
-		assert!(!renderer.sh.pipes.paint_ready(paint));
-		assert!(!renderer.sh.pipes.filter_ready(filter));
+		assert_eq!(renderer.sh.pipes.glass_state(&gpu.device), EffectState::Pending);
+		assert_eq!(renderer.sh.pipes.graph_state(&gpu.device), EffectState::Pending);
+		assert_eq!(renderer.sh.pipes.turbulence_state(&gpu.device), EffectState::Pending);
+		assert_eq!(renderer.sh.pipes.paint_state(paint), EffectState::Pending);
+		assert_eq!(renderer.sh.pipes.filter_state(&gpu.device, filter), EffectState::Pending);
 
 		// A frame referencing the not-yet-compiled filter and custom paint
 		// draws without compiling or waiting on FXC, omits those effects, and
@@ -5110,7 +5219,8 @@ mod tests {
 			shape:  None,
 		});
 		scene.push_layer(layer);
-		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		let red = Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0));
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &red);
 		scene.pop_layer();
 		let custom_paint =
 			Paint::Custom { kind: paint, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };
@@ -5135,8 +5245,8 @@ mod tests {
 		renderer.end_window_frame();
 		let after = gpu::PIPELINE_SERIAL.load(std::sync::atomic::Ordering::Relaxed);
 		assert_eq!(after, before, "frame 1 must not compile deferred shaders synchronously");
-		assert!(!renderer.sh.pipes.paint_ready(paint));
-		assert!(!renderer.sh.pipes.filter_ready(filter));
+		assert_eq!(renderer.sh.pipes.paint_state(paint), EffectState::Pending);
+		assert_eq!(renderer.sh.pipes.filter_state(&gpu.device, filter), EffectState::Pending);
 		assert!(!renderer.pipelines_landed());
 		// Layer still drew its unfiltered red content rather than vanishing,
 		// and the skipped custom paint did not cover the top-left corner yet.
@@ -5155,8 +5265,7 @@ mod tests {
 		// signals the renderer to redraw; the next frame draws both effects.
 		gpu.warm_background();
 		assert!(!renderer.sh.pipes.warming());
-		assert!(renderer.sh.pipes.paint_ready(paint));
-		assert!(renderer.sh.pipes.filter_ready(filter));
+		assert_eq!(renderer.sh.pipes.filter_state(&gpu.device, filter), EffectState::Ready);
 		assert!(renderer.pipelines_landed());
 		target = renderer.offscreen_target(&gpu.device, [8, 8], Format::Bgra8);
 		renderer.draw_frame(
@@ -5196,9 +5305,9 @@ mod tests {
 		gpu.warm();
 		let mut renderer = Renderer::new(&gpu);
 		assert!(renderer.sh.pipes.warming());
-		assert!(!renderer.sh.pipes.glass_ready());
-		assert!(!renderer.sh.pipes.graph_ready());
-		assert!(!renderer.sh.pipes.turbulence_ready());
+		assert_eq!(renderer.sh.pipes.glass_state(&gpu.device), EffectState::Pending);
+		assert_eq!(renderer.sh.pipes.graph_state(&gpu.device), EffectState::Pending);
+		assert_eq!(renderer.sh.pipes.turbulence_state(&gpu.device), EffectState::Pending);
 
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));

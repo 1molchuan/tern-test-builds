@@ -34,8 +34,8 @@ use crate::{
 	limits::{MAX_TAPS, MAX_TILE_SEGMENTS},
 	raster::{axis_aligned, raster_stretch, transform_scale},
 	renderer::{
-		BackdropAtlas, BackdropEntry, CacheEntry, DeferredRasterCache, DeferredRasterEntry, Draw, Op,
-		Pipe, SLOT, Shared, Slot, Tex,
+		BackdropAtlas, BackdropEntry, CacheEntry, DeferredRasterCache, DeferredRasterEntry, Draw,
+		EffectState, Op, Pipe, SLOT, Shared, Slot, Tex,
 	},
 	scene::{
 		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,

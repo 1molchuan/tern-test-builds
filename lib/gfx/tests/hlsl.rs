@@ -2,8 +2,8 @@
 //! build translates to the HLSL the Direct3D 11 backend hands FXC: shader
 //! model 5.0, registers from the layout of the module's bindings, samplers
 //! out of naga's sampler heap and `vertex_index` / `instance_index` as
-//! vertex inputs (`src/gpu/d3d11/hlsl.rs`, included as it is). FXC itself
-//! runs only on Windows; this runs everywhere.
+//! vertex inputs (`src/gpu/d3d11/hlsl.rs`, included as it is). On Windows
+//! every translation is also compiled with the system FXC.
 
 use naga::{
 	AddressSpace, Module, ShaderStage, TypeInner,
@@ -181,9 +181,16 @@ fn layout(module: &Module) -> Vec<Vec<(u32, Class)>> {
 fn every_entry_point_translates_to_shader_model_5_hlsl() {
 	let mut failures = Vec::new();
 	let mut written = 0;
+	#[cfg(windows)]
+	let mut compiles = Vec::new();
 	for (name, source) in modules() {
 		// Both interpolations the renderer substitutes: single-sample and MSAA.
-		for sampling in ["center", "sample"] {
+		let samplings: &[_] = if source.contains("SAMPLING") {
+			&["center", "sample"]
+		} else {
+			&["center"]
+		};
+		for &sampling in samplings {
 			let source = source.replace("SAMPLING", sampling);
 			let module = wgsl::parse_str(&source)
 				.unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
@@ -232,11 +239,33 @@ fn every_entry_point_translates_to_shader_model_5_hlsl() {
 						if point.stage != ShaderStage::Vertex {
 							assert_eq!((out.vertex_index, out.instance_index), (None, None));
 						}
+						#[cfg(windows)]
+						compiles.push((
+							format!("{name} ({sampling}) {}", point.name),
+							point.stage,
+							out,
+							None,
+						));
 					},
 					Err(e) => failures.push(format!("{name} ({sampling}) {}: {e}", point.name)),
 				}
 			}
 		}
+	}
+	#[cfg(windows)]
+	{
+		stencil_thread::fan_out(
+			stencil_thread::Qos::User,
+			&mut compiles,
+			|(_, stage, out, error)| {
+				*error = stencil_gfx::gpu::d3d11::compile_hlsl(&out.source, &out.entry, *stage).err();
+			},
+		);
+		failures.extend(
+			compiles
+				.into_iter()
+				.filter_map(|(label, _, _, error)| error.map(|error| format!("{label}: {error}"))),
+		);
 	}
 	assert!(failures.is_empty(), "{failures:#?}");
 	assert!(written > 40, "only {written} entry points were written");

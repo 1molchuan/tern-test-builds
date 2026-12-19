@@ -23,6 +23,22 @@ pub(crate) fn device() -> Result<Gpu, Error> {
 	if let Some(gpu) = ACTIVE.with_borrow(|batch| batch.as_ref()?.device.clone()) {
 		return Ok(gpu);
 	}
+	#[cfg(windows)]
+	let gpu = if std::env::var("STENCIL_GPU_API").as_deref() == Ok("d3d11") {
+		use super::gfx::{GpuChoice, GpuOptions, set_shader_cache};
+		static CACHE: std::sync::Once = std::sync::Once::new();
+		CACHE.call_once(|| {
+			if let Some(dir) = std::env::var_os("STENCIL_GFX_TEST_SHADER_CACHE") {
+				set_shader_cache(dir.into());
+			}
+		});
+		let gpu = Gpu::with_options(GpuOptions { choice: GpuChoice::Cpu, ..GpuOptions::default() })?;
+		assert!(gpu.info.cpu && gpu.info.backend == "Direct3D 11", "expected WARP, got {}", gpu.info);
+		gpu
+	} else {
+		Gpu::new()?
+	};
+	#[cfg(not(windows))]
 	let gpu = Gpu::new()?;
 	#[cfg(target_os = "macos")]
 	ACTIVE.with_borrow_mut(|batch| {

@@ -85,6 +85,41 @@ const fn class(kind: EntryKind) -> Class {
 }
 
 impl GlDevice {
+	fn build_pipeline(
+		&self,
+		desc: &PipelineDesc<'_, Gl>,
+		defer_link: bool,
+	) -> Result<GlPipeline, Error> {
+		let layout = &desc.layout.0;
+		let (job, pairs) = self.translate(desc)?;
+		let program = if defer_link {
+			Program::OnBind { job: Mutex::new(Some(Box::new(job))), result: Default::default() }
+		} else {
+			Program::Ready(self.ask(|reply| Msg::Pipeline(Box::new(job), reply))??)
+		};
+		let mut bases = [[0; CLASSES]; MAX_GROUPS];
+		for (base, group) in bases.iter_mut().zip(&layout.groups) {
+			*base = group.base;
+		}
+		Ok(GlPipeline(Arc::new(PipelineInner {
+			program,
+			first_value: std::sync::atomic::AtomicU32::new(0),
+			topology: conv::topology(desc.topology),
+			cull: conv::cull(desc.cull),
+			blend: desc.blend,
+			depth: desc.depth,
+			coverage: desc.alpha_to_coverage,
+			bases,
+			pairs,
+			slots: desc
+				.buffers
+				.iter()
+				.map(|buffer| Slot { stride: buffer.stride, step: buffer.step })
+				.collect(),
+			tx: self.tx.clone(),
+		})))
+	}
+
 	/// Hands `msg` to the device's thread.
 	fn send(&self, msg: Msg) -> Result<(), Error> {
 		self.tx.send(msg).map_err(|_| gone())
@@ -300,34 +335,11 @@ impl Device<Gl> for GlDevice {
 	/// Translate and validate eagerly. On hardware, finish the native link
 	/// started by prefetch; on llvmpipe hand the job to the first bind.
 	fn pipeline(&self, desc: &PipelineDesc<'_, Gl>) -> Result<GlPipeline, Error> {
-		let layout = &desc.layout.0;
-		let (job, pairs) = self.translate(desc)?;
-		let program = if self.defer_links {
-			Program::OnBind { job: Mutex::new(Some(Box::new(job))), result: Default::default() }
-		} else {
-			Program::Ready(self.ask(|reply| Msg::Pipeline(Box::new(job), reply))??)
-		};
-		let mut bases = [[0; CLASSES]; MAX_GROUPS];
-		for (base, group) in bases.iter_mut().zip(&layout.groups) {
-			*base = group.base;
-		}
-		Ok(GlPipeline(Arc::new(PipelineInner {
-			program,
-			first_value: std::sync::atomic::AtomicU32::new(0),
-			topology: conv::topology(desc.topology),
-			cull: conv::cull(desc.cull),
-			blend: desc.blend,
-			depth: desc.depth,
-			coverage: desc.alpha_to_coverage,
-			bases,
-			pairs,
-			slots: desc
-				.buffers
-				.iter()
-				.map(|buffer| Slot { stride: buffer.stride, step: buffer.step })
-				.collect(),
-			tx: self.tx.clone(),
-		})))
+		self.build_pipeline(desc, self.defer_links)
+	}
+
+	fn effect_pipeline(&self, desc: &PipelineDesc<'_, Gl>) -> Result<GlPipeline, Error> {
+		self.build_pipeline(desc, false)
 	}
 
 	fn bindings(

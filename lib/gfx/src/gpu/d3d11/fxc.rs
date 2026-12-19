@@ -74,9 +74,9 @@ impl Fxc {
 		Ok(Self { compile, identity: identity(module) })
 	}
 
-	/// The DXBC of `hlsl`'s entry point for `profile`.
-	fn compile(&self, hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
-		let entry = CString::new(hlsl.entry.as_str()).map_err(|e| e.to_string())?;
+	/// The DXBC of `entry` in `source`, for `profile`.
+	fn compile(&self, source: &str, entry: &str, profile: &str) -> Result<Arc<[u8]>, String> {
+		let entry = CString::new(entry).map_err(|e| e.to_string())?;
 		let profile = CString::new(profile).map_err(|e| e.to_string())?;
 		let mut code = None;
 		let mut errors = None;
@@ -85,8 +85,8 @@ impl Fxc {
 		// the out-parameters are valid `Option<ID3DBlob>` slots.
 		let result = unsafe {
 			(self.compile)(
-				hlsl.source.as_ptr().cast(),
-				hlsl.source.len(),
+				source.as_ptr().cast(),
+				source.len(),
 				PCSTR::null(),
 				std::ptr::null(),
 				std::ptr::null_mut(),
@@ -179,6 +179,13 @@ pub(super) fn single_flight<K: Eq + Hash, T: Clone>(
 
 static FXC: LazyLock<Result<Fxc, String>> = LazyLock::new(Fxc::load);
 
+/// Calls the system compiler even when a cached result is available.
+pub(super) fn compile(source: &str, entry: &str, profile: &str) -> Result<Arc<[u8]>, String> {
+	FXC.as_ref()
+		.map_err(Clone::clone)?
+		.compile(source, entry, profile)
+}
+
 /// Stages' DXBC by their [`cache::key`], each compiled once.
 type Dxbc = Mutex<HashMap<Key, Flight<Arc<[u8]>>>>;
 
@@ -197,7 +204,7 @@ pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> 
 			return Ok(code.into());
 		}
 		let _span = tracing::debug_span!("fxc", entry = %hlsl.entry, profile).entered();
-		let code = fxc.compile(hlsl, profile)?;
+		let code = fxc.compile(&hlsl.source, &hlsl.entry, profile)?;
 		if let Some(dir) = dir {
 			key.store(dir, &code);
 		}

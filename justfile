@@ -150,6 +150,17 @@ test: (assets test_assets) && doctest
 test-pkg pkg: (assets test_assets) && (doctest pkg)
     cargo nextest run -p {{ pkg }} --tests --locked --no-tests=pass
 
+# Exercise the renderer and shader compiler on native Windows.
+[windows]
+[group('test')]
+test-windows-gpu:
+    # Git Bash on Windows does not guarantee a python3.exe on PATH.
+    python3() { uv run --no-project python "$@"; }; export -f python3; just assets lib tools/oracle/native
+    # Compile shared FXC stages once before separate test processes start drawing.
+    export STENCIL_GPU_API=d3d11 STENCIL_GFX_TEST_SHADER_CACHE="$(pwd -W)/target/test-shaders"; \
+        cargo nextest run --profile ci -p stencil-gfx -p stencil-svg-gfx --tests --locked --success-output final -E 'test(=renderer::tests::every_renderer_pipeline_builds_on_the_active_backend)' && \
+        cargo nextest run --profile ci -p stencil-gfx -p stencil-svg-gfx --tests --locked -E 'not test(=renderer::tests::every_renderer_pipeline_builds_on_the_active_backend)'
+
 # Run nextest and doctests for changed packages and their dependents, against HEAD by default.
 [group('test')]
 test-changed base="HEAD": (_changed "test" base)

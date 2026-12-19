@@ -199,6 +199,12 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 	/// threads at once where [`Caps::parallel_pipelines`].
 	fn pipeline(&self, desc: &PipelineDesc<'_, B>) -> Result<B::Pipeline, Error>;
 
+	/// Builds an optional effect before planning a pass that would discard
+	/// its input. Backends that defer shader linking must finish it here.
+	fn effect_pipeline(&self, desc: &PipelineDesc<'_, B>) -> Result<B::Pipeline, Error> {
+		self.pipeline(desc)
+	}
+
 	/// The resources of `layout`'s group `group`: one of `binds` per entry,
 	/// in the entries' order. They bind to any group, of any layout, whose
 	/// entries equal that group's.

@@ -274,6 +274,106 @@ fn small_path_keeps_its_hole_with_crisp_and_smooth_edges() {
 	assert!((1..255).contains(&green(21)));
 }
 
+/// Compare a glyph row and a curved, multiply perforated path with their
+/// analytic masks. Leave the curves' AA fringe to the backend.
+#[test]
+fn glyphs_and_curved_paths_match_coverage_reference() {
+	use stencil_gfx::Edges;
+	use stencil_math::Affine2;
+
+	const WIDTH: u32 = 96;
+	const HEIGHT: u32 = 52;
+	const GLYPH: [[u8; 5]; 7] = [
+		[255, 255, 255, 255, 255],
+		[255, 0, 0, 0, 0],
+		[255, 0, 0, 0, 0],
+		[255, 255, 255, 192, 0],
+		[255, 0, 0, 0, 0],
+		[255, 0, 0, 0, 0],
+		[255, 255, 255, 255, 255],
+	];
+
+	struct Letter;
+	impl GlyphSource for Letter {
+		fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
+			Some(GlyphImage {
+				width:  5,
+				height: 7,
+				left:   0,
+				top:    7,
+				data:   GLYPH.into_iter().flatten().collect(),
+				color:  false,
+			})
+		}
+	}
+
+	let gpu = test_gpu::device().expect("GPU device");
+	let ink = Paint::Solid(Rgba::BLACK);
+	let mut scene = Scene::new(Rgba8::TRANSPARENT);
+	scene.glyphs(&[GlyphInstance { key: GlyphKey(0), x: 4.0, y: 10.0 }], &ink);
+	let mut path = PathBuilder::new();
+	path.push_rect(2.0, 2.0, 36.0, 32.0, 0.0, 0.0);
+	let holes = [(11.25_f32, 11.25_f32), (28.5, 11.25), (11.25, 24.5), (28.5, 24.5)];
+	let radius = 5.25_f32;
+	for (x, y) in holes {
+		path.push_circle(x, y, radius);
+	}
+	let path = path.finish().expect("perforated path");
+	let copies = [(4.0, Edges::Crisp), (52.0, Edges::Smooth)];
+	for (x, edges) in copies {
+		scene.fill_path_edges(
+			&path,
+			FillRule::EvenOdd,
+			Affine2::from_translation(Vec2::new(x, 14.0)),
+			&ink,
+			edges,
+		);
+	}
+	let pixels = Renderer::new(&gpu)
+		.render_to_premul_rgba(&gpu, &scene, &mut Letter, [WIDTH, HEIGHT], 1.0, Rgba::TRANSPARENT)
+		.expect("RGBA readback");
+	let alpha = |x, y| pixels[(y * WIDTH + x) as usize].0[3];
+	for y in 0..14 {
+		for x in 0..WIDTH {
+			let covered = (4..9).contains(&x) && (3..10).contains(&y);
+			let expected = if covered {
+				GLYPH[(y - 3) as usize][(x - 4) as usize]
+			} else {
+				0
+			};
+			assert!(
+				alpha(x, y).abs_diff(expected) <= 3,
+				"glyph at ({x}, {y}): alpha {} vs {expected}",
+				alpha(x, y)
+			);
+		}
+	}
+	for (offset, _) in copies {
+		for y in 0..38 {
+			for x in 0..42 {
+				let px = x as f32 + 0.5;
+				let py = y as f32 + 0.5;
+				let outside = [2.0 - px, px - 38.0, 2.0 - py, py - 34.0]
+					.into_iter()
+					.fold(f32::NEG_INFINITY, f32::max);
+				let cutout = holes
+					.into_iter()
+					.map(|(cx, cy)| radius - (px - cx).hypot(py - cy))
+					.fold(f32::NEG_INFINITY, f32::max);
+				let distance = outside.max(cutout);
+				if distance.abs() > 0.7 {
+					let expected = if distance < 0.0 { 255 } else { 0 };
+					let actual = alpha(x + offset as u32, y + 14);
+					assert!(
+						actual.abs_diff(expected) <= 8,
+						"path at ({x}, {y}) + {offset}: alpha {actual} vs {expected}"
+					);
+				}
+			}
+		}
+	}
+}
+
 #[cfg_attr(not(target_os = "macos"), test)]
 fn retained_path_preserves_fractional_clip_coverage() {
 	let clip = Rect::new(10.75, 0.0, 10.0, 32.0);

@@ -399,13 +399,9 @@ impl Canvas {
 		let Some(noise) = source.turbulence() else {
 			return;
 		};
-		if !sh.pipes.turbulence_ready() {
-			self.bufs.missing += 1;
-			surf.missing = true;
-			#[cfg(native)]
-			{
-				self.bufs.skipped_pipelines = true;
-			}
+		let state = sh.pipes.turbulence_state(&gpu.device);
+		if state != EffectState::Ready {
+			surf.missing |= self.skip_effect(state);
 			return;
 		}
 		let need = texel_rect(&visible, scale, Vec2::splat(0.0), f32::MAX);

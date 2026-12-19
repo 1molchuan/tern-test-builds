@@ -107,6 +107,15 @@ use super::{
 #[derive(Clone, Copy, Debug)]
 pub struct Direct3D11;
 
+/// Runs the system FXC compiler on HLSL using the backend's flags and profile.
+///
+/// # Errors
+/// Returns the compiler's diagnostics if it rejects the shader.
+#[doc(hidden)]
+pub fn compile_hlsl(source: &str, entry: &str, stage: naga::ShaderStage) -> Result<(), String> {
+	fxc::compile(source, entry, hlsl::profile(stage)).map(|_| ())
+}
+
 impl Handles for Direct3D11 {
 	type Buffer = Buffer;
 	type Layout = Layout;

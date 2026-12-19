@@ -26,6 +26,8 @@ name: CI
 #   waits for it.
 # - `windows`: `just check-windows`'s clippy for x86_64-pc-windows-msvc,
 #   through the cargo-xwin and MSVC sysroot stencil-ci bakes in.
+# - `windows-test`: renderer and FXC tests on Direct3D 11's software
+#   rasterizer (WARP), on main pushes and release tags.
 #
 # `linux` and `macos-test` link with mold: the compilers run the `ld` in
 # $COMPILER_PATH ahead of the system's. On Linux that is the mold package's
@@ -44,8 +46,8 @@ name: CI
 # Clippy runs at the workspace's lint levels, as `just clippy` does: denied
 # lints and compile errors fail the gate, warnings do not.
 #
-# Build caches work like tern.yml's: each job restores the newest target
-# directory a main run saved and the source mtimes recorded with it
+# Except for `windows-test` (rust-cache), build caches work like tern.yml's:
+# jobs restore the newest target directory a main run saved and its source mtimes
 # (tools/build/cache-mtimes.py). On a miss, keep stencil-ci's pre-built
 # checkout and target together. Only main saves, and only with a new record
 # after a complete build. `just test` propagates nextest's exit 100 for a
@@ -352,6 +354,32 @@ jobs:
                  ~/.cargo/registry/cache
                  ~/.cargo/git/db
               key: ci-macos-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+   windows-test:
+      name: Windows (D3D11 WARP tests)
+      if: github.event_name != 'pull_request'
+      runs-on: windows-latest
+      steps:
+         - uses: actions/checkout@v4
+
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - uses: Swatinem/rust-cache@v2
+           with:
+              save-if: ${{ github.ref == 'refs/heads/main' }}
+
+         - uses: astral-sh/setup-uv@v6
+           with:
+              python-version: "3.13"
+
+         - name: Install just and cargo-nextest
+           uses: taiki-e/install-action@v2
+           with:
+              tool: just,cargo-nextest
+
+         - name: Test
+           run: just test-windows-gpu
 
    windows:
       name: Windows (clippy)

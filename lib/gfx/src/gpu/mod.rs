@@ -462,6 +462,24 @@ impl<B: Backend> Device<B> {
 		Shader { raw: self.made(self.0.raw.shader(label, wgsl)) }
 	}
 
+	/// A shader for an effect the renderer can omit, without poisoning window
+	/// setup.
+	pub(crate) fn effect_shader(&self, label: &str, wgsl: &str) -> Shader<B> {
+		Shader { raw: self.effect_made(label, self.0.raw.shader(label, wgsl)) }
+	}
+
+	fn effect_made<T>(&self, label: &str, made: Result<T, Error>) -> Option<T> {
+		made
+			.map_err(|error| {
+				if matches!(error, Error::Gpu(_)) {
+					tracing::error!(%label, %error, "disabled GPU effect");
+				} else {
+					self.0.faults.raise(error);
+				}
+			})
+			.ok()
+	}
+
 	/// The number of the group of `entries`: the same for equal entries.
 	fn shape(&self, entries: &[Entry]) -> (u32, Arc<[Entry]>) {
 		let mut shapes = self.0.layouts.shapes.lock();
@@ -534,6 +552,15 @@ impl<B: Backend> Device<B> {
 	/// module or layout is, or the driver rejects it.
 	#[must_use]
 	pub fn pipeline(&self, desc: &PipelineDesc<'_, B>) -> Pipeline<B> {
+		self.build_pipeline(desc, false)
+	}
+
+	/// A pipeline for an effect the renderer can omit.
+	pub(crate) fn effect_pipeline(&self, desc: &PipelineDesc<'_, B>) -> Pipeline<B> {
+		self.build_pipeline(desc, true)
+	}
+
+	fn build_pipeline(&self, desc: &PipelineDesc<'_, B>, optional: bool) -> Pipeline<B> {
 		let _span =
 			tracing::debug_span!("pipeline", label = desc.label, samples = desc.samples).entered();
 		let sound = admit(
@@ -541,9 +568,13 @@ impl<B: Backend> Device<B> {
 			desc.buffers.len() <= MAX_VERTEX_BUFFERS,
 			format_args!("pipeline {}: too many vertex buffers", desc.label),
 		);
-		let raw = Self::raw_pipeline(desc)
-			.filter(|_| sound)
-			.and_then(|raw| self.made(self.0.raw.pipeline(&raw)));
+		let raw = Self::raw_pipeline(desc).filter(|_| sound).and_then(|raw| {
+			if optional {
+				self.effect_made(desc.label, self.0.raw.effect_pipeline(&raw))
+			} else {
+				self.made(self.0.raw.pipeline(&raw))
+			}
+		});
 		let mut shapes = [0; MAX_GROUPS];
 		for (shape, group) in shapes.iter_mut().zip(&*desc.layout.groups) {
 			*shape = group.shape;
