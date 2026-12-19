@@ -1364,6 +1364,9 @@ fn a_tab_opened_during_a_restart_stays_with_the_successor() {
 		.host(LOCAL)
 		.and_then(|h| h.link.client().cloned())
 		.expect("attached to the successor");
+	// Until the successor lists the panes it runs, the tab's pane may be
+	// one of them: its start waits for that list, which the window takes
+	// as it polls (`Session::start_gone`).
 	let deadline = Instant::now() + Duration::from_secs(5);
 	while !successor
 		.inspect()
@@ -1374,6 +1377,7 @@ fn a_tab_opened_during_a_restart_stays_with_the_successor() {
 	{
 		assert!(Instant::now() < deadline, "its program runs in the successor");
 		thread::sleep(Duration::from_millis(10));
+		s.poll();
 	}
 	s.close_window();
 }
